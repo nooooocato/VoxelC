@@ -1,6 +1,8 @@
 package dev.voxelc.adapter.world;
 
-import dev.voxelc.core.layout.GeneralQuadLayout;
+import dev.voxelc.adapter.registry.BlockProfileRegistry;
+import dev.voxelc.adapter.registry.BlockRenderProfile;
+import dev.voxelc.adapter.registry.VoxelCRenderWiring;
 import dev.voxelc.core.layout.QuadDirection;
 import dev.voxelc.core.meshing.SectionSnapshot;
 import java.util.ArrayList;
@@ -18,10 +20,8 @@ import net.minecraft.client.resources.model.geometry.BakedQuad;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.SectionPos;
-import net.minecraft.tags.FluidTags;
 import net.minecraft.util.RandomSource;
 import net.minecraft.world.level.LightLayer;
-import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.RenderShape;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.lighting.LevelLightEngine;
@@ -38,6 +38,7 @@ public final class MinecraftSubchunkSource implements SubchunkExtractor.Subchunk
 
     private final SectionPos sectionPos;
     private final RenderSectionRegion region;
+    private final BlockProfileRegistry blockProfiles;
     private final BlockPos.MutableBlockPos mutablePos = new BlockPos.MutableBlockPos();
     private final int[] biomePalette = new int[256];
     private int biomePaletteCount = 1;
@@ -49,8 +50,20 @@ public final class MinecraftSubchunkSource implements SubchunkExtractor.Subchunk
      * @param region     immutable 3x3x3 section region snapshot
      */
     public MinecraftSubchunkSource(SectionPos sectionPos, RenderSectionRegion region) {
+        this(sectionPos, region, VoxelCRenderWiring.shared().blockProfiles());
+    }
+
+    /**
+     * Creates a section source with an explicit {@link BlockProfileRegistry} (Pure DI).
+     */
+    public MinecraftSubchunkSource(
+            SectionPos sectionPos,
+            RenderSectionRegion region,
+            BlockProfileRegistry blockProfiles
+    ) {
         this.sectionPos = Objects.requireNonNull(sectionPos, "sectionPos");
         this.region = Objects.requireNonNull(region, "region");
+        this.blockProfiles = Objects.requireNonNull(blockProfiles, "blockProfiles");
         Arrays.fill(this.biomePalette, 0xFFFFFFFF);
     }
 
@@ -66,26 +79,26 @@ public final class MinecraftSubchunkSource implements SubchunkExtractor.Subchunk
                 sectionPos.minBlockY() + y,
                 sectionPos.minBlockZ() + z);
         BlockState state = region.getBlockState(mutablePos);
-        if (state.isAir()) {
+        BlockRenderProfile profile = blockProfiles.resolve(state);
+        BlockRenderProfile.StreamRoute route = profile.streamRoute();
+        if (route == BlockRenderProfile.StreamRoute.AIR) {
             return SubchunkExtractor.BlockClassification.AIR;
         }
 
-        boolean hasBe = state.hasBlockEntity();
-        RenderShape shape = state.getRenderShape();
-        boolean fullSolid = !hasBe && shape == RenderShape.MODEL && state.isSolidRender();
-        boolean lightPermeable = !state.canOcclude();
+        boolean fullSolid = route == BlockRenderProfile.StreamRoute.STREAM0_SOLID;
+        boolean hasBe = route == BlockRenderProfile.StreamRoute.BLOCK_ENTITY;
+        FluidQuadExtractor.FluidKind fluidKind = switch (route) {
+            case FLUID_WATER -> FluidQuadExtractor.FluidKind.WATER;
+            case FLUID_LAVA -> FluidQuadExtractor.FluidKind.LAVA;
+            default -> FluidQuadExtractor.FluidKind.NONE;
+        };
 
-        FluidState fluid = region.getFluidState(mutablePos);
-        FluidQuadExtractor.FluidKind fluidKind = FluidQuadExtractor.FluidKind.NONE;
         float fluidHeight = 0.0f;
         int fluidColor = 0xFFFFFFFF;
-        if (!fluid.isEmpty()) {
-            boolean isLava = fluid.is(FluidTags.LAVA);
-            fluidKind = isLava ? FluidQuadExtractor.FluidKind.LAVA : FluidQuadExtractor.FluidKind.WATER;
+        if (fluidKind != FluidQuadExtractor.FluidKind.NONE) {
+            FluidState fluid = region.getFluidState(mutablePos);
             fluidHeight = fluid.getHeight(region, mutablePos);
-            if (isLava) {
-                fluidColor = 0xFFFFFFFF;
-            } else {
+            if (fluidKind == FluidQuadExtractor.FluidKind.WATER) {
                 int rgb = region.getBlockTint(mutablePos, BiomeColors.WATER_COLOR_RESOLVER);
                 int r = (rgb >>> 16) & 0xFF;
                 int g = (rgb >>> 8) & 0xFF;
@@ -94,15 +107,16 @@ public final class MinecraftSubchunkSource implements SubchunkExtractor.Subchunk
             }
         }
 
-        boolean hasStaticModel = !fullSolid && shape == RenderShape.MODEL;
-        float shadeBrightness = fullSolid ? 0.2f : 1.0f;
+        boolean hasStaticModel = route == BlockRenderProfile.StreamRoute.STREAM1_STATIC_MODEL
+                || (fluidKind != FluidQuadExtractor.FluidKind.NONE && profile.hasRandomOffset());
+        float shadeBrightness = profile.castsAo() ? 0.2f : 1.0f;
         return new SubchunkExtractor.BlockClassification(
                 fullSolid,
                 hasBe,
                 fluidKind,
                 fluidHeight,
                 shadeBrightness,
-                lightPermeable,
+                profile.lightPermeable(),
                 hasStaticModel,
                 fluidColor);
     }
@@ -126,17 +140,19 @@ public final class MinecraftSubchunkSource implements SubchunkExtractor.Subchunk
                 sectionPos.minBlockY() + y,
                 sectionPos.minBlockZ() + z);
         BlockState state = region.getBlockState(mutablePos);
-        if (state.isAir()) {
+        BlockRenderProfile profile = blockProfiles.resolve(state);
+        if (profile.streamRoute() == BlockRenderProfile.StreamRoute.AIR) {
             return new SectionSnapshot.FaceMaterial(0, 0, false);
         }
         int materialId = BlockMaterialRegistry.shared().resolveMaterialId(state, dir);
-        boolean tinted = BlockMaterialRegistry.shared().isTintedFace(state, dir);
+        boolean tinted = profile.isTintedFace(dir);
         int biomeIdx = 0;
         if (tinted) {
-            boolean foliage = BlockMaterialRegistry.shared().isFoliageTinted(state);
             int rgb = region.getBlockTint(
                     mutablePos,
-                    foliage ? BiomeColors.FOLIAGE_COLOR_RESOLVER : BiomeColors.GRASS_COLOR_RESOLVER);
+                    profile.isFoliageTint()
+                            ? BiomeColors.FOLIAGE_COLOR_RESOLVER
+                            : BiomeColors.GRASS_COLOR_RESOLVER);
             biomeIdx = internBiomeColor(0xFF000000 | (rgb & 0x00FFFFFF));
         }
         return new SectionSnapshot.FaceMaterial(materialId, biomeIdx, tinted);
@@ -186,9 +202,11 @@ public final class MinecraftSubchunkSource implements SubchunkExtractor.Subchunk
             return List.of();
         }
 
-        int layer = state.canOcclude() ? GeneralQuadLayout.LAYER_OPAQUE : GeneralQuadLayout.LAYER_CUTOUT;
-        boolean emissive = state.getLightEmission() > 0;
-        Vec3 blockOffset = state.getOffset(mutablePos);
+        BlockRenderProfile profile = blockProfiles.resolve(state);
+        int layer = profile.renderLayer();
+        boolean emissive = profile.emissive();
+        boolean foliageTint = profile.isFoliageTint();
+        Vec3 blockOffset = profile.hasRandomOffset() ? state.getOffset(mutablePos) : Vec3.ZERO;
         float baseX = x + (float) blockOffset.x;
         float baseY = y + (float) blockOffset.y;
         float baseZ = z + (float) blockOffset.z;
@@ -198,7 +216,7 @@ public final class MinecraftSubchunkSource implements SubchunkExtractor.Subchunk
 
         for (BlockStateModelPart part : parts) {
             collectStaticQuads(
-                    part.getQuads(null), baseX, baseY, baseZ, null, state, layer, emissive,
+                    part.getQuads(null), baseX, baseY, baseZ, null, foliageTint, layer, emissive,
                     packUniformByteWord(255), selfLightWord, out);
             for (Direction mcDir : ALL_DIRECTIONS) {
                 QuadDirection qDir = fromMcDirection(mcDir);
@@ -211,7 +229,7 @@ public final class MinecraftSubchunkSource implements SubchunkExtractor.Subchunk
                 int faceShade = directionalShadeByte(qDir);
                 mutablePos.set(wx, wy, wz);
                 collectStaticQuads(
-                        part.getQuads(mcDir), baseX, baseY, baseZ, qDir, state, layer, emissive,
+                        part.getQuads(mcDir), baseX, baseY, baseZ, qDir, foliageTint, layer, emissive,
                         packUniformByteWord(faceShade), packUniformByteWord(faceLight), out);
             }
         }
@@ -236,7 +254,7 @@ public final class MinecraftSubchunkSource implements SubchunkExtractor.Subchunk
             List<BakedQuad> quads,
             float baseX, float baseY, float baseZ,
             QuadDirection dirHint,
-            BlockState state,
+            boolean foliageTint,
             int layer,
             boolean emissive,
             int bakedShadeWord,
@@ -262,10 +280,9 @@ public final class MinecraftSubchunkSource implements SubchunkExtractor.Subchunk
 
             int packedColor = 0xFFFFFFFF;
             if (q.materialInfo().isTinted()) {
-                boolean foliage = BlockMaterialRegistry.shared().isFoliageTinted(state);
                 int rgb = region.getBlockTint(
                         mutablePos,
-                        foliage ? BiomeColors.FOLIAGE_COLOR_RESOLVER : BiomeColors.GRASS_COLOR_RESOLVER);
+                        foliageTint ? BiomeColors.FOLIAGE_COLOR_RESOLVER : BiomeColors.GRASS_COLOR_RESOLVER);
                 int r = (rgb >>> 16) & 0xFF;
                 int g = (rgb >>> 8) & 0xFF;
                 int b = rgb & 0xFF;

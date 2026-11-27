@@ -6,6 +6,7 @@ import common.packing;
 import common.quad_math;
 import common.quad_setup_common;
 import common.shading_common;
+import common.debug_shading;
 
 // Pass 5: Deferred-Shading Batched 4-Layer K-Buffer for Bin 1 Translucent (Spec 3.4 & 4.4).
 // Splits each 32x32 tile into two 32x16 half-tile passes (512 px) within <= 23 KiB shared mem:
@@ -96,39 +97,8 @@ float4 shadeKBufferPrim(
     if (mode != DEBUG_MODE_SHADED && mode != DEBUG_MODE_WHITE_AO)
     {
         let uvC = clamp(uv, float2(0.0, 0.0), float2(1.0, 1.0));
-        let dirHint = getGeneralNormalDirHint(gq);
-        let normal = dirHint < 6u ? faceDirNormal(dirHint) : decodeOct16Normal((gq.packedLight >> 16u) & 0xFFFFu);
-        if (mode == DEBUG_MODE_WIREFRAME)
-        {
-            let pxScaleU = max(length(float2(duvDx.x, duvDy.x)), 1.0e-5);
-            let pxScaleV = max(length(float2(duvDx.y, duvDy.y)), 1.0e-5);
-            var edgePx = min(min(uvC.x, 1.0 - uvC.x) / pxScaleU, min(uvC.y, 1.0 - uvC.y) / pxScaleV);
-            if (isGeneralTriangle(gq))
-            {
-                let distDiag = max(0.0, 1.0 - uvC.x - uvC.y);
-                let pxScaleDiag = max(length(float2(duvDx.x + duvDx.y, duvDy.x + duvDy.y)), 1.0e-5);
-                edgePx = min(min(uvC.x / pxScaleU, uvC.y / pxScaleV), distDiag / pxScaleDiag);
-            }
-            let wire = 1.0 - smoothstep(0.4, 1.4, edgePx);
-            let wireCol = isGeneralTriangle(gq) ? float3(1.00, 0.85, 0.20) : float3(0.35, 1.00, 0.65);
-            let fillCol = float3(0.15, 0.55, 0.85);
-            return float4(lerp(fillCol, wireCol, wire), lerp(0.30, 0.95, wire));
-        }
-        if (mode == DEBUG_MODE_NORMAL_MATERIAL)
-        {
-            return float4(normal * 0.5 + 0.5, 0.65);
-        }
-        if (mode == DEBUG_MODE_REVERSED_Z_DEPTH)
-        {
-            let v = saturate(log2(1.0 + fragDepth * 128.0) / 7.0);
-            return float4(v, v, v, 0.65);
-        }
-        if (mode == DEBUG_MODE_UV_AO)
-        {
-            return float4(uvC.x, uvC.y, 1.0, 0.65);
-        }
-        let slot = unpackPrimOwnerSlot(primId);
-        return float4(hashMaterialColor(slot * 2654435761u), 0.55);
+        return evalGeneralQuadDebugColor(
+            mode, gq, primId, fragDepth, uvC, duvDx, duvDy, isDynamic, true);
     }
 
     let camRelPos = originCamRel + gq.edgeU * uv.x + gq.edgeV * uv.y;

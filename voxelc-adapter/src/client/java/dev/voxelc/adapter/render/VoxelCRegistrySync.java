@@ -1,6 +1,7 @@
 package dev.voxelc.adapter.render;
 
 import dev.voxelc.adapter.dynamic.DynamicCollectionController;
+import dev.voxelc.adapter.registry.VoxelCRenderWiring;
 import dev.voxelc.core.arena.ArenaPoolBackend;
 import dev.voxelc.core.arena.ArenaPoolId;
 import dev.voxelc.core.arena.DynamicQuadRingBuffer;
@@ -134,10 +135,11 @@ public final class VoxelCRegistrySync {
         return lastDynamicUploadBytes;
     }
 
-    /** Clears mask and animation registries on resource-pack reload. */
+    /** Clears mask, animation, and flat block-profile caches on resource-pack reload. */
     public synchronized void clearOnResourceReload() {
         cutoutAlphaMaskRegistry.clear();
         dynamicAnimRegistry.clear();
+        VoxelCRenderWiring.shared().blockProfiles().clearCache();
         uploadedCutoutMaskCount = 0;
     }
 }

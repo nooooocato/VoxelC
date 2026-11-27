@@ -1,5 +1,8 @@
 package dev.voxelc.adapter.world;
 
+import dev.voxelc.adapter.registry.BlockProfileRegistry;
+import dev.voxelc.adapter.registry.BlockRenderProfile;
+import dev.voxelc.adapter.registry.VoxelCRenderWiring;
 import dev.voxelc.core.arena.ArenaPoolBackend;
 import dev.voxelc.core.arena.ArenaPoolId;
 import dev.voxelc.core.layout.GeneralQuadLayout;
@@ -26,11 +29,9 @@ import net.minecraft.client.renderer.block.dispatch.WeightedVariants;
 import net.minecraft.client.resources.model.geometry.BakedQuad;
 import net.minecraft.client.renderer.texture.TextureAtlasSprite;
 import net.minecraft.core.Direction;
-import net.minecraft.tags.BlockTags;
 import net.minecraft.util.RandomSource;
 import net.minecraft.util.random.Weighted;
 import net.minecraft.util.random.WeightedList;
-import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
 import org.joml.Vector3fc;
 
@@ -59,11 +60,17 @@ public final class BlockMaterialRegistry {
     private record Key(BlockState state, int dir) {
     }
 
+    private final BlockProfileRegistry blockProfiles;
     private final MaterialTable table = new MaterialTable();
     private final ConcurrentHashMap<Key, Integer> idByKey = new ConcurrentHashMap<>();
     private final AtomicInteger version = new AtomicInteger(0);
 
     public BlockMaterialRegistry() {
+        this(VoxelCRenderWiring.shared().blockProfiles());
+    }
+
+    public BlockMaterialRegistry(BlockProfileRegistry blockProfiles) {
+        this.blockProfiles = Objects.requireNonNull(blockProfiles, "blockProfiles");
         int defaultFlags = MaterialEntryLayout.packFlags(false, false, GeneralQuadLayout.ALPHA_CUTOFF_NONE, 0);
         table.registerMaterial(
                 MaterialEntryLayout.TINT_NONE,
@@ -97,24 +104,12 @@ public final class BlockMaterialRegistry {
 
     /** Returns whether {@code (state, dir)} requires per-biome tinting. */
     public boolean isTintedFace(BlockState state, QuadDirection dir) {
-        if (state == null || dir == null) {
-            return false;
-        }
-        if (state.is(Blocks.GRASS_BLOCK)) {
-            return dir != QuadDirection.DOWN;
-        }
-        return state.is(Blocks.SHORT_GRASS)
-                || state.is(Blocks.TALL_GRASS)
-                || state.is(Blocks.FERN)
-                || state.is(Blocks.LARGE_FERN)
-                || state.is(BlockTags.LEAVES)
-                || state.is(Blocks.VINE)
-                || state.is(Blocks.LILY_PAD);
+        return state != null && dir != null && blockProfiles.resolve(state).isTintedFace(dir);
     }
 
     /** Returns whether {@code state} uses foliage colormap rather than grass colormap. */
     public boolean isFoliageTinted(BlockState state) {
-        return state != null && (state.is(BlockTags.LEAVES) || state.is(Blocks.VINE));
+        return state != null && blockProfiles.resolve(state).isFoliageTint();
     }
 
     /**
@@ -207,29 +202,10 @@ public final class BlockMaterialRegistry {
     ) {
     }
 
-    private static int resolveTintType(BlockState state, QuadDirection dir) {
-        if (state.is(Blocks.GRASS_BLOCK)) {
-            if (dir == QuadDirection.UP) {
-                return MaterialEntryLayout.TINT_GRASS;
-            }
-            if (dir != QuadDirection.DOWN) {
-                return MaterialEntryLayout.TINT_GRASS_SIDE;
-            }
-            return MaterialEntryLayout.TINT_NONE;
-        }
-        if (state.is(Blocks.SHORT_GRASS) || state.is(Blocks.TALL_GRASS)
-                || state.is(Blocks.FERN) || state.is(Blocks.LARGE_FERN) || state.is(Blocks.LILY_PAD)) {
-            return MaterialEntryLayout.TINT_GRASS;
-        }
-        if (state.is(BlockTags.LEAVES) || state.is(Blocks.VINE)) {
-            return MaterialEntryLayout.TINT_FOLIAGE;
-        }
-        return MaterialEntryLayout.TINT_NONE;
-    }
-
-    private static ResolvedFaceMaterial resolveFaceMaterial(BlockState state, QuadDirection dir) {
-        int tintType = resolveTintType(state, dir);
-        boolean emissive = state.getLightEmission() > 0;
+    private ResolvedFaceMaterial resolveFaceMaterial(BlockState state, QuadDirection dir) {
+        BlockRenderProfile profile = blockProfiles.resolve(state);
+        int tintType = profile.tintTypeForDirection(dir);
+        boolean emissive = profile.emissive();
         List<MaterialTable.WeightedVariantInput> fallback = List.of(
                 new MaterialTable.WeightedVariantInput(0.0f, 0.0f, 1.0f, 1.0f, 0, 0, 1));
         try {

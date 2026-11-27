@@ -1,0 +1,25 @@
+# Track 1 Implementation Plan: M1 Contracts, Binary Layouts & Slang Common Library
+
+## Phase 1: `voxelc-api` SPI & Routing Contracts
+
+- [x] Initialize Conductor Track 1 (`conductor/index.md`, `conductor/tracks.md`, `conductor/tracks/m1_contracts_20261127/*`)
+- [x] Write failing JUnit 5 tests (Red phase) for `DebugViewMode`, `RenderStageId`, `ShaderPackHookDescriptor`, `HardwareSnapshot`, `FrameTelemetryRecord`, and `DiagnosticsSpi`
+- [x] Implement `DebugViewMode` (10 modes, exact cycle order, `shaderModeId`, blit branch, depth write, auto vanilla suppression, translucent dispatch, cycling helpers)
+- [x] Implement `RenderStageId`, `ShaderPackHookDescriptor`, `HardwareSnapshot`, and `FrameTelemetryRecord`
+- [x] Implement `TelemetrySink`, `DetailedHudProvider`, `ControlHostBridge`, `GpuDiagnosticsReader` (`MemorySegment`), `DiagnosticsProvider`, and `DiagnosticsSpi` with zero-alloc no-op defaults, `ServiceLoader` discovery, and explicit `premain` registration
+- [x] Run `:voxelc-api:test` and confirm all Phase 1 tests pass (Green phase)
+- [ ] Independent verification: `@verifier` audits `voxelc-api` against Spec 1/3.1/3.2/3.6, runs `:voxelc-api:test` and `jscpd`
+
+## Phase 2: `voxelc-core` CPU/GPU Binary Layouts & Codecs
+
+- [ ] Write failing JUnit 5 tests for `PrimId`, 64-bit `VisBuffer`, `QuadData`, `SectionMeta`, `GeneralQuad`, `EdgeEq`, `RasterQuad`, `TileWorkItem`, `MaterialEntry`, `MaterialVariant`, `DynamicAnimFrame`, `CutoutAlphaMask`, `FrameUniforms`, `ShadingUniforms`, and auxiliary pools
+- [ ] Implement `dev.voxelc.core.layout.*` binary layouts, bitfield codecs, and unified constants (`MAX_RESIDENT_SECTIONS = 16,384`, `MAX_RASTER_QUADS = 4,194,304`)
+- [ ] Run `:voxelc-core:test --tests "dev.voxelc.core.layout.*"` and confirm all Phase 2 tests pass
+- [ ] Independent verification: `@verifier` audits `dev.voxelc.core.layout` byte offsets/bitfields against Spec 2.x/5.2, runs layout tests and `jscpd`
+
+## Phase 3: Slang Common Library, Compiler & SPIR-V `ArrayStride` Contracts
+
+- [ ] Author all 9 `shaders/common/*.slang` modules and `shaders/api/voxelc_api.slang` with all Section 5.1 bug fixes
+- [ ] Implement `SlangShaderCompiler` (`dev.voxelc.core.shader`) and `SpirvTestAssertions` (`dev.voxelc.testutil`)
+- [ ] Write and pass SPIR-V 1.5 probe compilation & `OpDecorate ArrayStride` tests (`8`, `16`, `24`, `32`, `48`, `64`, `80`, `144`) under both `USE_SHARED_INT64_ATOMICS=1` and `USE_SHARED_INT64_ATOMICS=0`
+- [ ] Independent verification: `@verifier` audits Slang shaders & SPIR-V stride assertions against Spec 2.x/3.4/5.1/6.1, runs shader tests and `jscpd`

@@ -169,7 +169,7 @@ void quadSetupMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
             frame.camRelViewProj,
             viewport,
             nearEps,
-            false,
+            true,
             false,
             primId,
             RENDER_LAYER_OPAQUE,

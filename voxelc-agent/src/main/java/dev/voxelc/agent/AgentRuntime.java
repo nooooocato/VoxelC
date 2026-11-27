@@ -18,7 +18,7 @@ import java.util.Map;
  * has been placed on the Bootstrap ClassLoader so {@link DiagnosticsSpi} is never split across
  * {@code AppClassLoader} and Fabric's {@code KnotClassLoader}.
  */
-final class AgentRuntime {
+public final class AgentRuntime {
 
     private static final Object LOCK = new Object();
     private static volatile boolean attached;
@@ -30,7 +30,7 @@ final class AgentRuntime {
     private AgentRuntime() {
     }
 
-    static void attach(String agentArgs, Instrumentation instrumentation) {
+    public static void attach(String agentArgs, Instrumentation instrumentation) {
         synchronized (LOCK) {
             closeActiveInspector();
 
@@ -61,7 +61,7 @@ final class AgentRuntime {
         }
     }
 
-    static void detach() {
+    public static void detach() {
         synchronized (LOCK) {
             closeActiveInspector();
             attached = false;
@@ -72,28 +72,28 @@ final class AgentRuntime {
         }
     }
 
-    static boolean isAttached() {
+    public static boolean isAttached() {
         return attached;
     }
 
-    static int inspectorPort() {
+    public static int inspectorPort() {
         WebInspectorServer inspector = activeInspector;
         return inspector != null ? inspector.boundPort() : -1;
     }
 
-    static AgentDiagnosticsProvider activeProvider() {
+    public static AgentDiagnosticsProvider activeProvider() {
         return activeProvider;
     }
 
-    static VoxelCBytecodeProbeTransformer activeTransformer() {
+    public static VoxelCBytecodeProbeTransformer activeTransformer() {
         return activeTransformer;
     }
 
-    static String targetModId() {
+    public static String targetModId() {
         return VoxelCApi.MOD_ID;
     }
 
-    static int parseRequestedPort(String agentArgs) {
+    public static int parseRequestedPort(String agentArgs) {
         if (agentArgs == null || agentArgs.isBlank()) {
             return WebInspectorServer.DEFAULT_PORT;
         }

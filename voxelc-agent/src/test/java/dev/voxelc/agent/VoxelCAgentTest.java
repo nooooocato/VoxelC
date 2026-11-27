@@ -109,4 +109,10 @@ class VoxelCAgentTest {
             Files.deleteIfExists(tempJar);
         }
     }
+
+    @Test
+    void agentRuntimeIsPublicForCrossLoaderBootstrapInvocation() {
+        assertTrue(java.lang.reflect.Modifier.isPublic(AgentRuntime.class.getModifiers()),
+                "AgentRuntime must be public so VoxelCAgent (AppClassLoader) can call it when agent JAR is on BootstrapClassLoader");
+    }
 }

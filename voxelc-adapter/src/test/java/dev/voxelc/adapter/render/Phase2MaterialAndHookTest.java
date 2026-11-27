@@ -196,6 +196,8 @@ final class Phase2MaterialAndHookTest {
         assertEquals(MaterialEntryLayout.TINT_GRASS_SIDE, sideEntry.tintType());
         assertEquals(overlayId, sideEntry.overlayMatId());
         assertEquals(2, sideEntry.variantCount());
+        assertEquals(0, sideEntry.flags() & MaterialEntryLayout.FLAG_EMISSIVE,
+                "Multi-variant non-emissive blocks (grass/dirt/stone/sand) must never set FLAG_EMISSIVE");
     }
 
     @Test

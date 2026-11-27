@@ -232,7 +232,37 @@ void debugBlitMain(uint3 tid : SV_DispatchThreadID)
         }
         else if (mode == DEBUG_MODE_WIREFRAME)
         {
-            outRgb = isGeneralTriangle(gq) ? float3(1.0, 0.85, 0.2) : float3(0.2, 0.9, 1.0);
+            var originCamRel = gq.origin;
+            var wireCol = float3(1.00, 0.60, 0.25);
+            if (streamType == PRIM_STREAM_STATIC_GENERAL)
+            {
+                let meta = uSectionMetas[unpackPrimOwnerSlot(primId)];
+                let secRel = float3((meta.sectionCoord - frame.camSectionAndSlots.xyz) * 16) - frame.camFracAndMaxDist.xyz;
+                originCamRel = isGeneralCameraRelative(gq) ? gq.origin : (secRel + gq.origin);
+                wireCol = isGeneralTriangle(gq) ? float3(1.00, 0.85, 0.20) : float3(0.35, 1.00, 0.65);
+            }
+            float3 invH0, invH1, invH2;
+            computeInvScreenHomography(
+                originCamRel, gq.edgeU, gq.edgeV,
+                frame.camRelViewProj, float2(float(width), float(height)),
+                invH0, invH1, invH2);
+            float2 dUvDx, dUvDy;
+            let uvC = clamp(
+                solveScreenToPlaneUv(invH0, invH1, invH2, float2(tid.xy) + float2(0.5, 0.5), dUvDx, dUvDy),
+                float2(0.0, 0.0), float2(1.0, 1.0));
+            let pxScaleU = max(length(float2(dUvDx.x, dUvDy.x)), 1.0e-5);
+            let pxScaleV = max(length(float2(dUvDx.y, dUvDy.y)), 1.0e-5);
+            var edgePx = min(min(uvC.x, 1.0 - uvC.x) / pxScaleU, min(uvC.y, 1.0 - uvC.y) / pxScaleV);
+            if (isGeneralTriangle(gq))
+            {
+                let distDiag = max(0.0, 1.0 - uvC.x - uvC.y);
+                let pxScaleDiag = max(length(float2(dUvDx.x + dUvDx.y, dUvDy.x + dUvDy.y)), 1.0e-5);
+                edgePx = min(min(uvC.x / pxScaleU, uvC.y / pxScaleV), distDiag / pxScaleDiag);
+            }
+            let wire = 1.0 - smoothstep(0.4, 1.4, edgePx);
+            let shade = dirHint == 2u ? 1.0 : (dirHint == 3u ? 0.5 : (dirHint <= 1u ? 0.6 : 0.8));
+            let pastel = lerp(float3(0.42, 0.44, 0.48), hashMaterialColor(primId), 0.55) * (0.55 + 0.45 * shade);
+            outRgb = lerp(pastel, wireCol, wire);
         }
         else
         {

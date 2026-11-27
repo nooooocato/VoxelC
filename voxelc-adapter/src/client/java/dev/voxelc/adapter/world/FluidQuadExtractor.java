@@ -226,11 +226,12 @@ public final class FluidQuadExtractor {
             int meta = GeneralQuadLayout.packMeta(
                     renderLayer, GeneralQuadLayout.ALPHA_CUTOFF_NONE, doubleSided, false, true,
                     disableDirShade, QuadDirection.UP.dir(), false, 0);
+            // Outward +Y CCW: edgeU along +Z, edgeV along +X -> cross(+Z, +X) = +Y.
             out.add(new GeneralQuadLayout.GeneralQuad(
                     x, y + h00, z, meta,
-                    1f, h10 - h00, 0f, color,
-                    0f, h01 - h00, 1f, 0,
-                    uvMinU, uvMinV, uvSizeU, 0f, 0f, uvSizeV,
+                    0f, h01 - h00, 1f, color,
+                    1f, h10 - h00, 0f, 0,
+                    uvMinU, uvMinV, 0f, uvSizeV, uvSizeU, 0f,
                     0, 0));
             return;
         }
@@ -238,22 +239,22 @@ public final class FluidQuadExtractor {
         int triMeta = GeneralQuadLayout.packMeta(
                 renderLayer, GeneralQuadLayout.ALPHA_CUTOFF_NONE, doubleSided, false, true,
                 disableDirShade, QuadDirection.UP.dir(), true, 0);
-        // Triangle 1: (0,h00,0) -> (1,h10,0) -> (0,h01,1)
+        // Triangle 1 (+Y CCW): (0,h00,0) -> (0,h01,1) -> (1,h10,0)
         if (out.size() < maxQuads) {
             out.add(new GeneralQuadLayout.GeneralQuad(
                     x, y + h00, z, triMeta,
-                    1f, h10 - h00, 0f, color,
-                    0f, h01 - h00, 1f, 0,
-                    uvMinU, uvMinV, uvSizeU, 0f, 0f, uvSizeV,
+                    0f, h01 - h00, 1f, color,
+                    1f, h10 - h00, 0f, 0,
+                    uvMinU, uvMinV, 0f, uvSizeV, uvSizeU, 0f,
                     0, 0));
         }
-        // Triangle 2: (1,h11,1) -> (0,h01,1) -> (1,h10,0)
+        // Triangle 2 (+Y CCW): (1,h11,1) -> (1,h10,0) -> (0,h01,1)
         if (out.size() < maxQuads) {
             out.add(new GeneralQuadLayout.GeneralQuad(
                     x + 1f, y + h11, z + 1f, triMeta,
-                    -1f, h01 - h11, 0f, color,
-                    0f, h10 - h11, -1f, 0,
-                    uvMinU + uvSizeU, uvMinV + uvSizeV, -uvSizeU, 0f, 0f, -uvSizeV,
+                    0f, h10 - h11, -1f, color,
+                    -1f, h01 - h11, 0f, 0,
+                    uvMinU + uvSizeU, uvMinV + uvSizeV, 0f, -uvSizeV, -uvSizeU, 0f,
                     0, 0));
         }
     }

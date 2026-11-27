@@ -26,6 +26,7 @@ import net.minecraft.world.level.block.RenderShape;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.lighting.LevelLightEngine;
 import net.minecraft.world.level.material.FluidState;
+import net.minecraft.world.phys.Vec3;
 import org.joml.Vector3fc;
 
 /**
@@ -186,13 +187,17 @@ public final class MinecraftSubchunkSource implements SubchunkExtractor.Subchunk
 
         int layer = state.canOcclude() ? GeneralQuadLayout.LAYER_OPAQUE : GeneralQuadLayout.LAYER_CUTOUT;
         boolean emissive = state.getLightEmission() > 0;
+        Vec3 blockOffset = state.getOffset(mutablePos);
+        float baseX = x + (float) blockOffset.x;
+        float baseY = y + (float) blockOffset.y;
+        float baseZ = z + (float) blockOffset.z;
         int selfLight = samplePackedLight(x, y, z) & 0xFF;
         int selfLightWord = packUniformByteWord(selfLight);
         List<SubchunkExtractor.StaticModelQuad> out = new ArrayList<>();
 
         for (BlockStateModelPart part : parts) {
             collectStaticQuads(
-                    part.getQuads(null), x, y, z, null, state, layer, emissive,
+                    part.getQuads(null), baseX, baseY, baseZ, null, state, layer, emissive,
                     packUniformByteWord(230), selfLightWord, out);
             for (Direction mcDir : ALL_DIRECTIONS) {
                 QuadDirection qDir = fromMcDirection(mcDir);
@@ -205,7 +210,7 @@ public final class MinecraftSubchunkSource implements SubchunkExtractor.Subchunk
                 int faceShade = directionalShadeByte(qDir);
                 mutablePos.set(wx, wy, wz);
                 collectStaticQuads(
-                        part.getQuads(mcDir), x, y, z, qDir, state, layer, emissive,
+                        part.getQuads(mcDir), baseX, baseY, baseZ, qDir, state, layer, emissive,
                         packUniformByteWord(faceShade), packUniformByteWord(faceLight), out);
             }
         }
@@ -228,7 +233,7 @@ public final class MinecraftSubchunkSource implements SubchunkExtractor.Subchunk
 
     private void collectStaticQuads(
             List<BakedQuad> quads,
-            int x, int y, int z,
+            float baseX, float baseY, float baseZ,
             QuadDirection dirHint,
             BlockState state,
             int layer,
@@ -266,9 +271,9 @@ public final class MinecraftSubchunkSource implements SubchunkExtractor.Subchunk
                 packedColor = 0xFF000000 | (b << 16) | (g << 8) | r;
             }
             out.add(new SubchunkExtractor.StaticModelQuad(
-                    x + p0.x(), y + p0.y(), z + p0.z(),
-                    x + p1.x(), y + p1.y(), z + p1.z(),
-                    x + p3.x(), y + p3.y(), z + p3.z(),
+                    baseX + p0.x(), baseY + p0.y(), baseZ + p0.z(),
+                    baseX + p1.x(), baseY + p1.y(), baseZ + p1.z(),
+                    baseX + p3.x(), baseY + p3.y(), baseZ + p3.z(),
                     layer, emissive, dirHint, packedColor, 0,
                     u0, v0, duU, dvU, duV, dvV,
                     bakedShadeWord, bakedLightWord));

@@ -2,7 +2,7 @@
   "trackId": "m2_core_engine_20261127",
   "title": "M2: Core Engine Subsystems",
   "milestone": "M2",
-  "status": "in_progress",
+  "status": "completed",
   "createdAt": "2026-11-27",
   "modules": [
     "voxelc-core"

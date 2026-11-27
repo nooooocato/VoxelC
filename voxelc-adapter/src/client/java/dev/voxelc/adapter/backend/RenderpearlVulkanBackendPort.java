@@ -78,6 +78,11 @@ public final class RenderpearlVulkanBackendPort implements VulkanBackendPort {
         /** Returns enabled Renderpearl feature/extension names. */
         Set<String> enabledFeatures();
 
+        /** Returns the composite Renderpearl {@link FeatureSet} if available from the live device. */
+        default Optional<FeatureSet> enabledFeatureSet() {
+            return Optional.empty();
+        }
+
         /** Probes physical device properties (may return empty if non-Vulkan or unavailable). */
         Optional<VulkanPhysicalDeviceInfo> probeVulkanPhysicalDevice(
                 boolean shaderInt64,
@@ -177,6 +182,10 @@ public final class RenderpearlVulkanBackendPort implements VulkanBackendPort {
 
     @Override
     public boolean isBufferInt64AtomicsEnabled() {
+        Optional<FeatureSet> fs = source.enabledFeatureSet();
+        if (fs.isPresent() && fs.get().contains(VoxelCFeatureSets.INT64_ATOMICS)) {
+            return true;
+        }
         Set<String> features = enabledFeatures();
         return hasFeature(features, "shaderInt64")
                 && hasFeature(features, "shaderBufferInt64Atomics");
@@ -184,11 +193,19 @@ public final class RenderpearlVulkanBackendPort implements VulkanBackendPort {
 
     @Override
     public boolean isSharedInt64AtomicsEnabled() {
+        Optional<FeatureSet> fs = source.enabledFeatureSet();
+        if (fs.isPresent() && fs.get().contains(VoxelCFeatureSets.SHARED_INT64_ATOMICS)) {
+            return true;
+        }
         return hasFeature(enabledFeatures(), "shaderSharedInt64Atomics");
     }
 
     @Override
     public boolean isBindlessTexturesEnabled() {
+        Optional<FeatureSet> fs = source.enabledFeatureSet();
+        if (fs.isPresent() && fs.get().contains(VoxelCFeatureSets.BINDLESS_TEXTURES)) {
+            return true;
+        }
         Set<String> features = enabledFeatures();
         return hasFeature(features, "descriptorIndexing")
                 || hasFeature(features, "runtimeDescriptorArray")
@@ -197,6 +214,10 @@ public final class RenderpearlVulkanBackendPort implements VulkanBackendPort {
 
     @Override
     public boolean isSubgroupSizeControlEnabled() {
+        Optional<FeatureSet> fs = source.enabledFeatureSet();
+        if (fs.isPresent() && fs.get().contains(VoxelCFeatureSets.SUBGROUP_SIZE_CONTROL)) {
+            return true;
+        }
         Set<String> features = enabledFeatures();
         return hasFeature(features, "subgroupSizeControl")
                 || hasFeature(features, "VK_EXT_subgroup_size_control");
@@ -205,14 +226,20 @@ public final class RenderpearlVulkanBackendPort implements VulkanBackendPort {
     private ProbeResult executeProbe(boolean enabledByUser) {
         try {
             boolean vulkanActive = source.isVulkanBackendActive();
+            Optional<FeatureSet> fs = vulkanActive ? source.enabledFeatureSet() : Optional.empty();
             Set<String> features = vulkanActive ? source.enabledFeatures() : Set.of();
-            boolean shaderInt64 = hasFeature(features, "shaderInt64");
-            boolean bufferInt64Atomics = hasFeature(features, "shaderBufferInt64Atomics");
-            boolean sharedInt64Atomics = hasFeature(features, "shaderSharedInt64Atomics");
-            boolean bindless = hasFeature(features, "descriptorIndexing")
+            boolean shaderInt64 = (fs.isPresent() && fs.get().contains(VoxelCFeatureSets.INT64_ATOMICS))
+                    || hasFeature(features, "shaderInt64");
+            boolean bufferInt64Atomics = (fs.isPresent() && fs.get().contains(VoxelCFeatureSets.INT64_ATOMICS))
+                    || hasFeature(features, "shaderBufferInt64Atomics");
+            boolean sharedInt64Atomics = (fs.isPresent() && fs.get().contains(VoxelCFeatureSets.SHARED_INT64_ATOMICS))
+                    || hasFeature(features, "shaderSharedInt64Atomics");
+            boolean bindless = (fs.isPresent() && fs.get().contains(VoxelCFeatureSets.BINDLESS_TEXTURES))
+                    || hasFeature(features, "descriptorIndexing")
                     || hasFeature(features, "runtimeDescriptorArray")
                     || hasFeature(features, "VK_EXT_descriptor_indexing");
-            boolean subgroupControl = hasFeature(features, "subgroupSizeControl")
+            boolean subgroupControl = (fs.isPresent() && fs.get().contains(VoxelCFeatureSets.SUBGROUP_SIZE_CONTROL))
+                    || hasFeature(features, "subgroupSizeControl")
                     || hasFeature(features, "VK_EXT_subgroup_size_control");
 
             CapabilityEvaluator.CapabilityDecision decision = CapabilityEvaluator.evaluate(
@@ -335,12 +362,17 @@ public final class RenderpearlVulkanBackendPort implements VulkanBackendPort {
         }
 
         @Override
-        public Set<String> enabledFeatures() {
+        public Optional<FeatureSet> enabledFeatureSet() {
             VulkanDevice vd = unwrapVulkanDevice();
             if (vd == null) {
-                return Set.of();
+                return Optional.empty();
             }
-            FeatureSet fs = ((VulkanDeviceAccessor) (Object) vd).voxelc$getEnabledFeatures();
+            return Optional.ofNullable(((VulkanDeviceAccessor) (Object) vd).voxelc$getEnabledFeatures());
+        }
+
+        @Override
+        public Set<String> enabledFeatures() {
+            FeatureSet fs = enabledFeatureSet().orElse(null);
             if (fs == null) {
                 return Set.of();
             }

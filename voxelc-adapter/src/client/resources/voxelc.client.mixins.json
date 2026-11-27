@@ -11,7 +11,8 @@
     "LevelRendererMixin",
     "VulkanCommandEncoderAccessor",
     "VulkanConstMixin",
-    "VulkanDeviceAccessor"
+    "VulkanDeviceAccessor",
+    "VulkanFeatureSetsMixin"
   ],
   "injectors": {
     "defaultRequire": 1

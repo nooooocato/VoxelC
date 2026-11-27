@@ -213,7 +213,7 @@ public final class FluidQuadExtractor {
         // Bottom face (-Y): inset inward by FACE_INSET (0.001f).
         if (visibility.shouldRenderFace(x, y, z, QuadDirection.DOWN) && out.size() < maxQuads) {
             int meta = GeneralQuadLayout.packMeta(
-                    renderLayer, GeneralQuadLayout.ALPHA_CUTOFF_NONE, !isLava, false, true,
+                    renderLayer, GeneralQuadLayout.ALPHA_CUTOFF_NONE, false, false, true,
                     disableDirShade, QuadDirection.DOWN.dir(), false, 0);
             out.add(new GeneralQuadLayout.GeneralQuad(
                     x, y + FACE_INSET, z, meta,
@@ -223,23 +223,23 @@ public final class FluidQuadExtractor {
                     0, 0));
         }
 
-        // 4 Horizontal sides: outward CCW winding, inset inward by FACE_INSET, downward flowing UVs.
-        boolean sideDoubleSided = !isLava;
+        // 4 Horizontal sides: outward CCW winding, single-sided (matches vanilla waterlogged translucency),
+        // inset inward by FACE_INSET, downward flowing UVs.
         emitSideFace(visibility, x, y, z, QuadDirection.NORTH,
                 x + 1f, z + FACE_INSET, -1f, 0f, h10, h00,
-                renderLayer, sideDoubleSided, disableDirShade, color,
+                renderLayer, false, disableDirShade, color,
                 flowU0, flowV0, flowSizeU, flowSizeV, out, maxQuads);
         emitSideFace(visibility, x, y, z, QuadDirection.SOUTH,
                 x, z + 1f - FACE_INSET, 1f, 0f, h01, h11,
-                renderLayer, sideDoubleSided, disableDirShade, color,
+                renderLayer, false, disableDirShade, color,
                 flowU0, flowV0, flowSizeU, flowSizeV, out, maxQuads);
         emitSideFace(visibility, x, y, z, QuadDirection.WEST,
                 x + FACE_INSET, z, 0f, 1f, h00, h01,
-                renderLayer, sideDoubleSided, disableDirShade, color,
+                renderLayer, false, disableDirShade, color,
                 flowU0, flowV0, flowSizeU, flowSizeV, out, maxQuads);
         emitSideFace(visibility, x, y, z, QuadDirection.EAST,
                 x + 1f - FACE_INSET, z + 1f, 0f, -1f, h11, h10,
-                renderLayer, sideDoubleSided, disableDirShade, color,
+                renderLayer, false, disableDirShade, color,
                 flowU0, flowV0, flowSizeU, flowSizeV, out, maxQuads);
     }
 

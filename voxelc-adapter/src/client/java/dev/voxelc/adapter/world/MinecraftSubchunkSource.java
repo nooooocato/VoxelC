@@ -10,6 +10,7 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Objects;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.color.block.BlockTintSource;
 import net.minecraft.client.model.geom.builders.UVPair;
 import net.minecraft.client.renderer.BiomeColors;
 import net.minecraft.client.renderer.block.BlockStateModelSet;
@@ -112,7 +113,9 @@ public final class MinecraftSubchunkSource implements SubchunkExtractor.Subchunk
         }
 
         boolean hasStaticModel = route == BlockRenderProfile.StreamRoute.STREAM1_STATIC_MODEL
-                || (fluidKind != FluidQuadExtractor.FluidKind.NONE && profile.hasRandomOffset());
+                || ((route == BlockRenderProfile.StreamRoute.BLOCK_ENTITY
+                        || fluidKind != FluidQuadExtractor.FluidKind.NONE)
+                    && profile.hasRandomOffset());
         float shadeBrightness = profile.castsAo() ? 0.2f : 1.0f;
         return new SubchunkExtractor.BlockClassification(
                 fullSolid,
@@ -221,9 +224,8 @@ public final class MinecraftSubchunkSource implements SubchunkExtractor.Subchunk
         List<SubchunkExtractor.StaticModelQuad> out = new ArrayList<>();
 
         for (BlockStateModelPart part : parts) {
-            collectStaticQuads(
-                    part.getQuads(null), baseX, baseY, baseZ, null, foliageTint, layer, emissive,
-                    packUniformByteWord(255), selfLightWord, out);
+            collectUnculledStaticQuads(
+                    part.getQuads(null), baseX, baseY, baseZ, foliageTint, layer, emissive, selfLightWord, out);
             for (Direction mcDir : ALL_DIRECTIONS) {
                 QuadDirection qDir = fromMcDirection(mcDir);
                 mutablePos.set(wx + qDir.normalX(), wy + qDir.normalY(), wz + qDir.normalZ());
@@ -331,6 +333,33 @@ public final class MinecraftSubchunkSource implements SubchunkExtractor.Subchunk
         return neighbor == 0 ? center : neighbor;
     }
 
+    private void collectUnculledStaticQuads(
+            List<BakedQuad> quads,
+            float baseX, float baseY, float baseZ,
+            boolean foliageTint,
+            int layer,
+            boolean emissive,
+            int selfLightWord,
+            List<SubchunkExtractor.StaticModelQuad> out
+    ) {
+        if (quads.isEmpty()) {
+            return;
+        }
+        for (BakedQuad q : quads) {
+            boolean quadEmissive = emissive || q.materialInfo().lightEmission() > 0;
+            Direction shadeDir = q.materialInfo().shadeDirectionOverride() != null
+                    ? q.materialInfo().shadeDirectionOverride()
+                    : q.direction();
+            int shadeByte = quadEmissive
+                    ? 255
+                    : (shadeDir != null ? directionalShadeByte(fromMcDirection(shadeDir)) : 255);
+            int lightWord = quadEmissive ? packUniformByteWord(0xFF) : selfLightWord;
+            collectStaticQuads(
+                    List.of(q), baseX, baseY, baseZ, null, foliageTint, layer, quadEmissive,
+                    packUniformByteWord(shadeByte), lightWord, out);
+        }
+    }
+
     private void collectStaticQuads(
             List<BakedQuad> quads,
             float baseX, float baseY, float baseZ,
@@ -361,9 +390,7 @@ public final class MinecraftSubchunkSource implements SubchunkExtractor.Subchunk
 
             int packedColor = 0xFFFFFFFF;
             if (q.materialInfo().isTinted()) {
-                int rgb = region.getBlockTint(
-                        mutablePos,
-                        foliageTint ? BiomeColors.FOLIAGE_COLOR_RESOLVER : BiomeColors.GRASS_COLOR_RESOLVER);
+                int rgb = resolveBlockQuadTintRgb(region.getBlockState(mutablePos), q.materialInfo().tintIndex(), foliageTint);
                 int r = (rgb >>> 16) & 0xFF;
                 int g = (rgb >>> 8) & 0xFF;
                 int b = rgb & 0xFF;
@@ -377,6 +404,19 @@ public final class MinecraftSubchunkSource implements SubchunkExtractor.Subchunk
                     u0, v0, duU, dvU, duV, dvV,
                     bakedShadeWord, bakedLightWord));
         }
+    }
+
+    private int resolveBlockQuadTintRgb(BlockState state, int tintIndex, boolean foliageTint) {
+        Minecraft mc = Minecraft.getInstance();
+        if (mc != null && mc.getBlockColors() != null) {
+            BlockTintSource src = mc.getBlockColors().getTintSource(state, tintIndex);
+            if (src != null) {
+                return src.colorInWorld(state, region, mutablePos);
+            }
+        }
+        return region.getBlockTint(
+                mutablePos,
+                foliageTint ? BiomeColors.FOLIAGE_COLOR_RESOLVER : BiomeColors.GRASS_COLOR_RESOLVER);
     }
 
     private static QuadDirection fromMcDirection(Direction dir) {

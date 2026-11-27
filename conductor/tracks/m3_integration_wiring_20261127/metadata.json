@@ -1,0 +1,31 @@
+{
+  "trackId": "m3_integration_wiring_20261127",
+  "title": "M3 Integration: End-to-End Wiring & Non-Mock Verification",
+  "type": "fix",
+  "milestone": "M3",
+  "status": "new",
+  "executionMode": "single-threaded",
+  "createdAt": "2026-11-27T20:11:00+08:00",
+  "updatedAt": "2026-11-27T20:11:00+08:00",
+  "modules": [
+    "voxelc-core",
+    "voxelc-adapter",
+    "voxelc-agent"
+  ],
+  "phases": [
+    {
+      "id": "phase-1",
+      "name": "Composition Root Wiring & Non-Mock Verification Tests (TDD Red -> Green)"
+    },
+    {
+      "id": "phase-2",
+      "name": "Walking Skeleton — Minimal Visible Frame & Agent Loop on Real GPU",
+      "manualClientCheck": true
+    },
+    {
+      "id": "phase-3",
+      "name": "Remaining Core Subsystem Wiring & Registry Hygiene",
+      "manualClientCheck": true
+    }
+  ]
+}

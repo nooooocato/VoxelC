@@ -17,12 +17,12 @@
 - [x] Implement shared `testFixtures` (`RecordingArenaPoolBackend`, `RecordingBindlessBackend`, `FakeDynamicQuadRingBackend`, `StubRegionSource`) and pass JUnit 5 tests (`37edb6e`)
 - [x] Independent verification: `@verifier` audits Phase 2, runs tests and `jscpd` (`37edb6e`)
 
-## Phase 3: Vulkan Compute Dispatch Template & RenderGraph [checkpoint: f471ac8]
+## Phase 3: Vulkan Compute Dispatch Template & RenderGraph
 
-- [x] Implement `dev.voxelc.core.vulkan.compute.*` (`DescriptorPlan`, `ComputePassId`, `ComputePipelineRegistry`, `ComputeDispatchTemplate`, `ComputePipelineHandle`, `SectionSortOrder`) and `dev.voxelc.core.telemetry.*` (`VulkanTimestampProfiler`, `CounterReadbackLedger`) (`f471ac8`)
-- [x] Implement `dev.voxelc.core.rendergraph.*` (`RenderGraph`, `BarrierPlanner`, `RenderResourceRegistry`, `Sync2BarrierEmitter`) (`f471ac8`)
-- [x] Pass all compute, rendergraph, and telemetry JUnit 5 tests (`f471ac8`)
-- [x] Independent verification: `@verifier` audits Phase 3, runs tests and `jscpd` (`f471ac8`)
+- [ ] Implement `dev.voxelc.core.vulkan.compute.*` (`DescriptorPlan`, `ComputePassId`, `ComputePipelineRegistry`, `ComputeDispatchTemplate`, `VulkanComputePipelineHandle`, `CounterReadbackLedger`)
+- [ ] Implement `dev.voxelc.core.rendergraph.*` (`RenderGraph`, `BarrierPlanner`, `RenderResourceRegistry`, `Sync2BarrierEmitter`)
+- [ ] Pass all compute & rendergraph JUnit 5 tests
+- [ ] Independent verification: `@verifier` audits Phase 3, runs tests and `jscpd`
 
 ## Phase 4: All 11 Slang Compute Passes, `resolve.slang` & Async Hot-Reload [checkpoint: 55d2ee0]
 

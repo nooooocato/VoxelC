@@ -30,8 +30,10 @@ replay_*.log
 *.jfr
 *.log
 logs/
+mods/
 
 # Local analysis / agent scratch
 .claude/
 jscpd-report/
 NEW_REPO_MAP.xml
+.fabric

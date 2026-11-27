@@ -111,11 +111,11 @@ public final class VoxelCControlController implements ControlHostBridge {
     public boolean toggleDetailedF3() {
         boolean next = !config.detailedF3Mode();
         config.setDetailedF3Mode(next);
-        LOGGER.info(
-                "[VoxelC] F7 detailed F3: {} (agentAttached={})",
-                next ? "ON" : "OFF",
-                DiagnosticsSpi.isAgentAttached()
-        );
+        boolean attached = DiagnosticsSpi.isAgentAttached();
+        LOGGER.info("[VoxelC] F7 detailed F3: {} (agentAttached={})", next ? "ON" : "OFF", attached);
+        if (next && !attached) {
+            LOGGER.warn("[VoxelC] F7 detailed F3 is ON, but voxelc-agent is NOT attached; launch with :voxelc-adapter:runClientWithAgent for the 19-line HUD and Web Inspector.");
+        }
         return next;
     }
 

@@ -83,6 +83,7 @@ final class VoxelCGpuBridge implements AutoCloseable {
             ByteBuffer.allocate(256 * Integer.BYTES).order(ByteOrder.LITTLE_ENDIAN);
 
     private final SectionSortOrder sectionSortOrder = new SectionSortOrder();
+    private final VoxelCGpuTelemetry gpuTelemetry = new VoxelCGpuTelemetry();
     private VmaVulkanRuntime runtime;
     private VmaRegionArena arena;
     private VulkanComputePipelineSet pipelines;
@@ -90,6 +91,7 @@ final class VoxelCGpuBridge implements AutoCloseable {
     private VoxelCLiveRenderer.CompiledPipelineBundle activeBundle;
     private int allocatedQuadSlots;
     private boolean sectionSortDirty;
+    private boolean loggedFirstSectionUpload;
     private boolean loggedFirstDispatch;
     private boolean loggedSkippedFrameWarning;
     private boolean loggedMissingMainTargetWarning;
@@ -117,6 +119,7 @@ final class VoxelCGpuBridge implements AutoCloseable {
             arena = new VmaRegionArena(
                     runtime, config.quadArenaCapacitySlots(), config.maxResidentSections());
             uploadBaselineMaterialTable(runtime);
+            gpuTelemetry.ensureReady(runtime);
             resolveBridge = new RenderpearlResolveBridge();
             LOGGER.info(
                     "VoxelC initialized VmaVulkanRuntime & 9-pool VmaRegionArena (quadCap={}, maxSections={}).",
@@ -194,6 +197,11 @@ final class VoxelCGpuBridge implements AutoCloseable {
             allocatedQuadSlots += uploaded.voxelQuadCount();
             sectionSortDirty = true;
         }
+        if (!loggedFirstSectionUpload && arena.residentCount() > 0) {
+            loggedFirstSectionUpload = true;
+            LOGGER.info("VoxelC uploaded first {} sections (total resident={}, allocatedQuadSlots={}).",
+                    completed.size(), arena.residentCount(), allocatedQuadSlots);
+        }
     }
 
     /**
@@ -202,6 +210,7 @@ final class VoxelCGpuBridge implements AutoCloseable {
      */
     void executeFrame(
             VkCommandBuffer cmd,
+            long frameIndex,
             DebugViewMode mode,
             TerrainConfig config,
             RenderpearlCameraExtractor.CapturedCameraFrame camFrame,
@@ -264,6 +273,8 @@ final class VoxelCGpuBridge implements AutoCloseable {
                 sectionSortDirty);
         sectionSortDirty = false;
 
+        gpuTelemetry.pollAndBeginFrame(cmd, frameIndex, mode, residentSections());
+
         VulkanFrameExecutor.recordFrame(
                 cmd,
                 pipelines,
@@ -278,6 +289,8 @@ final class VoxelCGpuBridge implements AutoCloseable {
                 lightmap.samplerHandle(),
                 0L
         );
+
+        gpuTelemetry.recordEndAndCounterCopy(cmd, frameIndex, vr.diagCounters().buffer(), mode);
 
         copyOverlayToResolveTargets(cmd, vr, w, h, mode.writesDepth());
 
@@ -308,6 +321,10 @@ final class VoxelCGpuBridge implements AutoCloseable {
 
     int allocatedQuadSlots() {
         return allocatedQuadSlots;
+    }
+
+    VoxelCGpuTelemetry telemetry() {
+        return gpuTelemetry;
     }
 
     static void uploadBaselineMaterialTable(ArenaPoolBackend backend) {
@@ -578,6 +595,7 @@ final class VoxelCGpuBridge implements AutoCloseable {
     public void close() {
         if (!closed) {
             closed = true;
+            gpuTelemetry.close();
             if (resolveBridge != null) {
                 resolveBridge.close();
                 resolveBridge = null;

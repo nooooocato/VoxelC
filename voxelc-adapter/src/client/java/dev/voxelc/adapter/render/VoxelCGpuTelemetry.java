@@ -1,0 +1,326 @@
+package dev.voxelc.adapter.render;
+
+import dev.voxelc.api.DebugViewMode;
+import dev.voxelc.api.DiagnosticsSpi;
+import dev.voxelc.api.FrameTelemetryRecord;
+import dev.voxelc.core.VoxelCCore;
+import dev.voxelc.core.layout.GpuDiagnosticCountersLayout;
+import dev.voxelc.core.telemetry.CounterReadbackLedger;
+import dev.voxelc.core.telemetry.VulkanTimestampProfiler;
+import dev.voxelc.core.vulkan.runtime.VmaVulkanRuntime;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import java.nio.LongBuffer;
+import java.util.Arrays;
+import java.util.Objects;
+import org.lwjgl.PointerBuffer;
+import org.lwjgl.system.MemoryStack;
+import org.lwjgl.system.MemoryUtil;
+import org.lwjgl.util.vma.Vma;
+import org.lwjgl.util.vma.VmaAllocationCreateInfo;
+import org.lwjgl.util.vma.VmaAllocationInfo;
+import org.lwjgl.vulkan.VK10;
+import org.lwjgl.vulkan.VkBufferCopy;
+import org.lwjgl.vulkan.VkBufferCreateInfo;
+import org.lwjgl.vulkan.VkBufferMemoryBarrier;
+import org.lwjgl.vulkan.VkCommandBuffer;
+import org.lwjgl.vulkan.VkDevice;
+import org.lwjgl.vulkan.VkPhysicalDeviceProperties;
+import org.lwjgl.vulkan.VkQueryPoolCreateInfo;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+/**
+ * Manages triple-buffered Vulkan GPU timestamp queries ({@link VulkanTimestampProfiler}) and
+ * 80-byte {@code GpuDiagnosticCounters} host-visible readback ({@link CounterReadbackLedger}),
+ * emitting structured diagnostic logs when GPU counters are read back or anomalous (0 visible
+ * sections / 0 emitted quads despite resident sections).
+ */
+final class VoxelCGpuTelemetry implements AutoCloseable {
+
+    private static final Logger LOGGER = LoggerFactory.getLogger(VoxelCCore.modId());
+    private static final int FRAMES_IN_FLIGHT = CounterReadbackLedger.FRAMES_IN_FLIGHT;
+
+    private final CounterReadbackLedger counterLedger = new CounterReadbackLedger();
+    private final long[] readbackBuffers = new long[FRAMES_IN_FLIGHT];
+    private final long[] readbackAllocations = new long[FRAMES_IN_FLIGHT];
+    private final ByteBuffer[] readbackMapped = new ByteBuffer[FRAMES_IN_FLIGHT];
+
+    private VkDevice device;
+    private long vmaAllocator;
+    private long queryPool;
+    private VulkanTimestampProfiler timestampProfiler;
+
+    private CounterReadbackLedger.ReadbackResult lastCounters = CounterReadbackLedger.ReadbackResult.UNAVAILABLE;
+    private VulkanTimestampProfiler.Snapshot lastTimings = VulkanTimestampProfiler.Snapshot.EMPTY;
+    private int loggedCounterSamples;
+    private boolean closed;
+
+    void ensureReady(VmaVulkanRuntime runtime) {
+        Objects.requireNonNull(runtime, "runtime");
+        if (closed || this.device != null) {
+            return;
+        }
+        this.device = runtime.device();
+        this.vmaAllocator = runtime.allocatorHandle();
+
+        float periodNs = 1.0f;
+        try (MemoryStack stack = MemoryStack.stackPush()) {
+            VkPhysicalDeviceProperties props = VkPhysicalDeviceProperties.calloc(stack);
+            VK10.vkGetPhysicalDeviceProperties(device.getPhysicalDevice(), props);
+            float reported = props.limits().timestampPeriod();
+            if (Float.isFinite(reported) && reported > 0.0f) {
+                periodNs = reported;
+            }
+
+            VkQueryPoolCreateInfo qpInfo = VkQueryPoolCreateInfo.calloc(stack)
+                    .sType(VK10.VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO)
+                    .queryType(VK10.VK_QUERY_TYPE_TIMESTAMP)
+                    .queryCount(VulkanTimestampProfiler.TOTAL_QUERIES);
+            LongBuffer pPool = stack.mallocLong(1);
+            int err = VK10.vkCreateQueryPool(device, qpInfo, null, pPool);
+            if (err == VK10.VK_SUCCESS) {
+                this.queryPool = pPool.get(0);
+            } else {
+                LOGGER.warn("VoxelC vkCreateQueryPool failed (VkResult {}); GPU timestamps unavailable.", err);
+            }
+
+            for (int i = 0; i < FRAMES_IN_FLIGHT; i++) {
+                VkBufferCreateInfo bInfo = VkBufferCreateInfo.calloc(stack)
+                        .sType(VK10.VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO)
+                        .size(GpuDiagnosticCountersLayout.BYTE_SIZE)
+                        .usage(VK10.VK_BUFFER_USAGE_TRANSFER_DST_BIT);
+                VmaAllocationCreateInfo aInfo = VmaAllocationCreateInfo.calloc(stack)
+                        .usage(Vma.VMA_MEMORY_USAGE_AUTO_PREFER_HOST)
+                        .flags(Vma.VMA_ALLOCATION_CREATE_HOST_ACCESS_RANDOM_BIT
+                                | Vma.VMA_ALLOCATION_CREATE_MAPPED_BIT);
+                LongBuffer pBuf = stack.mallocLong(1);
+                PointerBuffer pAlloc = stack.mallocPointer(1);
+                VmaAllocationInfo allocOut = VmaAllocationInfo.calloc(stack);
+                int bErr = Vma.vmaCreateBuffer(vmaAllocator, bInfo, aInfo, pBuf, pAlloc, allocOut);
+                if (bErr == VK10.VK_SUCCESS && allocOut.pMappedData() != 0L) {
+                    readbackBuffers[i] = pBuf.get(0);
+                    readbackAllocations[i] = pAlloc.get(0);
+                    readbackMapped[i] = MemoryUtil.memByteBuffer(
+                            allocOut.pMappedData(), GpuDiagnosticCountersLayout.BYTE_SIZE)
+                            .order(ByteOrder.LITTLE_ENDIAN);
+                } else {
+                    LOGGER.warn("VoxelC VMA readback slot {} allocation failed (VkResult {}).", i, bErr);
+                }
+            }
+        }
+        this.timestampProfiler = new VulkanTimestampProfiler(periodNs);
+        LOGGER.info("VoxelC GPU telemetry initialized (timestampPeriod={} ns, queryPool=0x{}).",
+                periodNs, Long.toHexString(queryPool));
+    }
+
+    /**
+     * Polls completed {@code frameIndex - 3} timestamps &amp; diagnostic counters before resetting
+     * the current ring slot for {@code frameIndex}.
+     */
+    void pollAndBeginFrame(
+            VkCommandBuffer cmd,
+            long frameIndex,
+            DebugViewMode mode,
+            int residentSections) {
+        if (closed || device == null || frameIndex < 0L) {
+            return;
+        }
+        if (timestampProfiler != null && queryPool != 0L) {
+            VulkanTimestampProfiler.Snapshot snap = timestampProfiler.readback(
+                    frameIndex,
+                    (firstQuery, queryCount, flags, out) -> {
+                        int res = VK10.vkGetQueryPoolResults(device, queryPool, firstQuery, queryCount, out, Long.BYTES * 2L, flags);
+                        return res == VK10.VK_SUCCESS || res == VK10.VK_NOT_READY;
+                    });
+            if (snap.readbackFrameIndex() >= 0L) {
+                lastTimings = snap;
+            }
+            timestampProfiler.beginFrame(frameIndex, mode.isEnabled());
+            int base = VulkanTimestampProfiler.baseQueryIndex(frameIndex);
+            VK10.vkCmdResetQueryPool(cmd, queryPool, base, VulkanTimestampProfiler.QUERIES_PER_FRAME);
+            if (mode.isEnabled()) {
+                VK10.vkCmdWriteTimestamp(
+                        cmd,
+                        VK10.VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,
+                        queryPool,
+                        VulkanTimestampProfiler.startQueryIndex(frameIndex, VulkanTimestampProfiler.Pass.FRAME_SPAN));
+            }
+        }
+
+        CounterReadbackLedger.ReadbackResult rb = counterLedger.readback(frameIndex, slot -> {
+            ByteBuffer mapped = readbackMapped[slot];
+            if (mapped == null) {
+                return null;
+            }
+            mapped.position(0).limit(GpuDiagnosticCountersLayout.BYTE_SIZE);
+            return mapped;
+        });
+        if (rb.activeFrame() && rb.counters() != null) {
+            lastCounters = rb;
+            logCountersIfNeeded(rb, residentSections);
+        }
+    }
+
+    /**
+     * Records end-of-frame GPU timestamp and copies the 80-byte {@code diagCounters} SSBO to the
+     * host-visible readback slot for {@code frameIndex}.
+     */
+    void recordEndAndCounterCopy(
+            VkCommandBuffer cmd,
+            long frameIndex,
+            long srcDiagCountersBuffer,
+            DebugViewMode mode) {
+        if (closed || device == null || frameIndex < 0L) {
+            return;
+        }
+        boolean active = mode.isEnabled();
+        counterLedger.recordFrameSubmission(frameIndex, mode, active);
+        if (!active) {
+            return;
+        }
+
+        if (timestampProfiler != null && queryPool != 0L) {
+            VK10.vkCmdWriteTimestamp(
+                    cmd,
+                    VK10.VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT,
+                    queryPool,
+                    VulkanTimestampProfiler.endQueryIndex(frameIndex, VulkanTimestampProfiler.Pass.FRAME_SPAN));
+            timestampProfiler.markPassWritten(frameIndex, VulkanTimestampProfiler.Pass.FRAME_SPAN);
+        }
+
+        int slot = CounterReadbackLedger.slotIndex(frameIndex);
+        long dstBuf = readbackBuffers[slot];
+        if (srcDiagCountersBuffer != 0L && dstBuf != 0L) {
+            try (MemoryStack stack = MemoryStack.stackPush()) {
+                VkBufferMemoryBarrier.Buffer barrier = VkBufferMemoryBarrier.calloc(1, stack)
+                        .sType(VK10.VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER)
+                        .srcAccessMask(VK10.VK_ACCESS_SHADER_WRITE_BIT)
+                        .dstAccessMask(VK10.VK_ACCESS_TRANSFER_READ_BIT)
+                        .srcQueueFamilyIndex(VK10.VK_QUEUE_FAMILY_IGNORED)
+                        .dstQueueFamilyIndex(VK10.VK_QUEUE_FAMILY_IGNORED)
+                        .buffer(srcDiagCountersBuffer)
+                        .offset(0L)
+                        .size(GpuDiagnosticCountersLayout.BYTE_SIZE);
+                VK10.vkCmdPipelineBarrier(
+                        cmd,
+                        VK10.VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+                        VK10.VK_PIPELINE_STAGE_TRANSFER_BIT,
+                        0, null, barrier, null);
+
+                VkBufferCopy.Buffer copy = VkBufferCopy.calloc(1, stack)
+                        .srcOffset(0L).dstOffset(0L).size(GpuDiagnosticCountersLayout.BYTE_SIZE);
+                VK10.vkCmdCopyBuffer(cmd, srcDiagCountersBuffer, dstBuf, copy);
+            }
+        }
+    }
+
+    /** Records an {@code OFF}-mode frame into the ledger so stale ring slots are isolated. */
+    void recordInactiveFrame(long frameIndex) {
+        counterLedger.recordFrameSubmission(frameIndex, DebugViewMode.OFF, false);
+        if (timestampProfiler != null && frameIndex >= 0L) {
+            timestampProfiler.beginFrame(frameIndex, false);
+        }
+    }
+
+    double gpuTotalMs() {
+        double span = lastTimings.gpuSpanMs();
+        return Double.isFinite(span) ? span : lastTimings.gpuTotalMs();
+    }
+
+    double gpuSpanMs() {
+        return lastTimings.gpuSpanMs();
+    }
+
+    int measuredPassesMask() {
+        return lastTimings.measuredPassesMask();
+    }
+
+    double[] passTimingsMs() {
+        return lastTimings.passTimingsMs();
+    }
+
+    int[] diagnosticCountersArray() {
+        int[] out = new int[FrameTelemetryRecord.DIAGNOSTIC_COUNTER_COUNT];
+        fillDiagnosticCounters(lastCounters, out);
+        return out;
+    }
+
+    boolean rasterCountersAvailable() {
+        return lastCounters.rasterCountersAvailable();
+    }
+
+    static void fillDiagnosticCounters(CounterReadbackLedger.ReadbackResult rb, int[] out) {
+        if (rb == null || !rb.activeFrame() || rb.counters() == null) {
+            Arrays.fill(out, 0);
+            return;
+        }
+        GpuDiagnosticCountersLayout.GpuDiagnosticCounters c = rb.counters();
+        out[0] = (int) c.binIndexOverflows();
+        out[1] = (int) c.visibleSections();
+        out[2] = (int) c.culledSections();
+        out[3] = (int) c.binnedQuads();
+        out[4] = (int) c.rasterizedQuads();
+        out[5] = (int) c.maxTileQuads();
+        out[6] = (int) c.activeTiles();
+        out[7] = (int) c.totalTileQuadsSum();
+        out[8] = (int) c.hiZCulledSections();
+        out[9] = (int) c.hiZResurrectedSections();
+        out[10] = (int) c.setupOverflows();
+        out[11] = (int) c.microRasterizedQuads();
+        out[12] = (int) c.splitHeavyTiles();
+        out[13] = (int) c.cutoutMaskHits();
+        out[14] = (int) c.subblockEarlyZPruned();
+        out[15] = (int) c.minActiveTileQuads();
+        out[16] = c.heaviestTileId();
+        out[17] = (int) c.rasterSharedAtomics();
+        out[18] = (int) c.subblockSlotsTested();
+        out[19] = (int) c.subblockSlotsAccepted();
+    }
+
+    private void logCountersIfNeeded(CounterReadbackLedger.ReadbackResult rb, int residentSections) {
+        GpuDiagnosticCountersLayout.GpuDiagnosticCounters c = rb.counters();
+        boolean zeroVisibleAnomaly = residentSections > 0
+                && c.visibleSections() == 0
+                && c.microRasterizedQuads() == 0
+                && c.rasterizedQuads() == 0;
+        if (loggedCounterSamples < 3 || (rb.readbackFrameIndex() % 120L == 0L) || (zeroVisibleAnomaly && loggedCounterSamples < 10)) {
+            loggedCounterSamples++;
+            if (zeroVisibleAnomaly) {
+                LOGGER.warn(
+                        "VoxelC GPU counters [frame={}, residentSections={}]: visibleSections=0, culledSections={}, hiZCulled={}, microQuads=0, rasterQuads=0 (check camera/frustum/sectionOrder).",
+                        rb.readbackFrameIndex(), residentSections, c.culledSections(), c.hiZCulledSections());
+            } else {
+                LOGGER.info(
+                        "VoxelC GPU counters [frame={}, gpuSpanMs={}]: visibleSections={}, culled={}, microQuads={}, rasterQuads={}, binnedQuads={}, activeTiles={}, overflows(setup={}, bin={}).",
+                        rb.readbackFrameIndex(),
+                        Double.isFinite(lastTimings.gpuSpanMs()) ? String.format("%.3f", lastTimings.gpuSpanMs()) : "n/a",
+                        c.visibleSections(), c.culledSections(), c.microRasterizedQuads(),
+                        c.rasterizedQuads(), c.binnedQuads(), c.activeTiles(),
+                        c.setupOverflows(), c.binIndexOverflows());
+            }
+        }
+    }
+
+    @Override
+    public void close() {
+        if (closed) {
+            return;
+        }
+        closed = true;
+        if (device != null && queryPool != 0L) {
+            VK10.vkDestroyQueryPool(device, queryPool, null);
+            queryPool = 0L;
+        }
+        if (vmaAllocator != 0L) {
+            for (int i = 0; i < FRAMES_IN_FLIGHT; i++) {
+                if (readbackBuffers[i] != 0L && readbackAllocations[i] != 0L) {
+                    Vma.vmaDestroyBuffer(vmaAllocator, readbackBuffers[i], readbackAllocations[i]);
+                    readbackBuffers[i] = 0L;
+                    readbackAllocations[i] = 0L;
+                    readbackMapped[i] = null;
+                }
+            }
+        }
+    }
+}

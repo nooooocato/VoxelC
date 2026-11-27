@@ -232,6 +232,7 @@ public final class VoxelCLiveRenderer implements AutoCloseable {
         } else {
             loggedInactiveWarning = false;
             loggedDispatchUnavailableWarning = false;
+            gpuBridge.telemetry().recordInactiveFrame(frameIndex);
         }
 
         lastCpuTotalMs = cpuMs;
@@ -390,7 +391,7 @@ public final class VoxelCLiveRenderer implements AutoCloseable {
                 controller.viewMode(),
                 controller.isVanillaSuppressionEffective(),
                 lastFrameIntervalMs,
-                Double.NaN,
+                gpuBridge.telemetry().gpuTotalMs(),
                 lastCpuTotalMs,
                 residentSections,
                 controller.config().maxResidentSections(),
@@ -487,6 +488,7 @@ public final class VoxelCLiveRenderer implements AutoCloseable {
         float elapsedSeconds = (float) Math.max(0.0, (nanoTimeSupplier.getAsLong() - startNanos) / 1_000_000_000.0);
         gpuBridge.executeFrame(
                 vkCmd,
+                frameIndex,
                 mode,
                 controller.config(),
                 camFrame,
@@ -550,22 +552,23 @@ public final class VoxelCLiveRenderer implements AutoCloseable {
         if (!DiagnosticsSpi.isAgentAttached()) {
             return;
         }
+        VoxelCGpuTelemetry tel = gpuBridge.telemetry();
         FrameTelemetryRecord record = new FrameTelemetryRecord(
                 frameIndex,
                 mode,
                 frameIntervalMs,
                 Double.isFinite(cpuMs) ? cpuMs : 0.0,
-                0,
-                emptyPassTimings,
-                emptyDiagCounters,
-                Double.NaN,
-                Double.NaN,
+                tel.measuredPassesMask(),
+                tel.passTimingsMs(),
+                tel.diagnosticCountersArray(),
+                tel.gpuTotalMs(),
+                tel.gpuSpanMs(),
                 Math.max(0, viewportWidth),
                 Math.max(0, viewportHeight),
                 residentSections,
                 residentSections,
                 0L,
-                false,
+                tel.rasterCountersAvailable(),
                 lastHardwareSnapshot
         );
         DiagnosticsSpi.telemetrySink().recordFrame(record);

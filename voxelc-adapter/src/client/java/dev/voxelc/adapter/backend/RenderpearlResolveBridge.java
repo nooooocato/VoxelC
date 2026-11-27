@@ -24,10 +24,13 @@ import com.mojang.renderpearl.backend.vulkan.VulkanGpuTexture;
 import com.mojang.renderpearl.backend.vulkan.VulkanGpuTextureView;
 import dev.voxelc.adapter.port.VulkanBackendPort;
 import dev.voxelc.api.DebugViewMode;
+import dev.voxelc.core.VoxelCCore;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.OptionalDouble;
 import net.minecraft.resources.Identifier;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 /**
  * Bridges VoxelC's compute-rendered {@code overlayColor} ({@code RGBA8_UNORM}) and
@@ -37,6 +40,7 @@ import net.minecraft.resources.Identifier;
  */
 public final class RenderpearlResolveBridge implements AutoCloseable {
 
+    private static final Logger LOGGER = LoggerFactory.getLogger(VoxelCCore.modId());
     private static final Identifier VERTEX_ID = Identifier.fromNamespaceAndPath("voxelc", "resolve_vertex");
     private static final Identifier FRAG_OVERLAY_ID = Identifier.fromNamespaceAndPath("voxelc", "resolve_frag_overlay");
     private static final Identifier FRAG_DEPTH_ID = Identifier.fromNamespaceAndPath("voxelc", "resolve_frag_depth");
@@ -53,6 +57,7 @@ public final class RenderpearlResolveBridge implements AutoCloseable {
     private String compiledVertexGlsl;
     private String compiledOverlayFragGlsl;
     private String compiledDepthFragGlsl;
+    private boolean loggedFirstResolve;
 
     /**
      * Ensures Renderpearl-owned storage-enabled {@code overlayColor} and {@code overlayDepth}
@@ -179,6 +184,12 @@ public final class RenderpearlResolveBridge implements AutoCloseable {
                 pass.setUniform("InDepthSampler", overlayDepthView, nearest);
             }
             pass.draw(0, 3, 0, 1);
+            if (!loggedFirstResolve) {
+                loggedFirstResolve = true;
+                LOGGER.info(
+                        "VoxelC RenderpearlResolveBridge drew first fullscreen resolve ({}x{}, mode={}, writeDepth={}).",
+                        currentWidth, currentHeight, viewMode.name(), writeDepth);
+            }
         }
     }
 

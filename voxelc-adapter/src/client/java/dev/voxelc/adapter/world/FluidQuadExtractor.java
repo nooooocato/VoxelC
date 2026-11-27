@@ -102,6 +102,9 @@ public final class FluidQuadExtractor {
         float centerH = sameFluidHeight(source, x, y, z, kind);
         float side1H = sameFluidHeight(source, x + dx, y, z, kind);
         float side2H = sameFluidHeight(source, x, y, z + dz, kind);
+        if (side1H >= 1.0f || side2H >= 1.0f) {
+            return 1.0f;
+        }
 
         float sum = 0f;
         int weight = 0;
@@ -126,6 +129,9 @@ public final class FluidQuadExtractor {
         // Spec 4.2 & 5.3: diagonal-behind-solid guard.
         if (side1H > 0f || side2H > 0f) {
             float diagH = sameFluidHeight(source, x + dx, y, z + dz, kind);
+            if (diagH >= 1.0f) {
+                return 1.0f;
+            }
             if (diagH > 0f) {
                 sum += weightedHeight(diagH);
                 weight += heightWeight(diagH);
@@ -190,7 +196,7 @@ public final class FluidQuadExtractor {
 
         boolean isLava = cell.kind() == FluidKind.LAVA;
         int renderLayer = isLava ? GeneralQuadLayout.LAYER_OPAQUE : GeneralQuadLayout.LAYER_TRANSLUCENT;
-        boolean disableDirShade = isLava;
+        boolean disableDirShade = false;
         int color = cell.packedColor();
 
         float h00 = computeCornerHeight(source, x, y, z, cell.kind(), -1, -1);

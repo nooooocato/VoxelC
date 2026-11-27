@@ -205,7 +205,7 @@ final class SubchunkAndFluidExtractorTest {
         assertEquals(1, lavaQuads.size());
         int lavaMeta = lavaQuads.getFirst().packedMeta();
         assertEquals(GeneralQuadLayout.LAYER_OPAQUE, GeneralQuadLayout.renderLayer(lavaMeta));
-        assertTrue(GeneralQuadLayout.disableDirShade(lavaMeta));
+        assertFalse(GeneralQuadLayout.disableDirShade(lavaMeta));
         assertFalse(GeneralQuadLayout.isDoubleSided(lavaMeta));
     }
 

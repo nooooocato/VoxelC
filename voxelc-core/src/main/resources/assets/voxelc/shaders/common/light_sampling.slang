@@ -74,33 +74,39 @@ public float2 smoothBlendCorner(float2 c00, float2 c10, float2 c01, float2 c11)
     return (c00 + n10 + n01 + n11) * 0.25;
 }
 
+// Matches vanilla MC 26.3 FluidRenderer.getLightCoords:
+// bottom face samples pos.below(); top and side faces take max(light(pos), light(pos.above())).
 public float2 sampleGeneralQuadSmoothLight(
     StructuredBuffer<uint> lightGridWords,
     uint lightGridSlot,
     float3 localPos,
     float3 normal)
 {
-    let samplePos = localPos + normal * 0.5;
+    let samplePos = normal.y < -0.5
+        ? (localPos + float3(0.0, -0.5, 0.0))
+        : (localPos - normal * 0.05);
     let baseCoord = int3(floor(samplePos));
     let fracPos = saturate(samplePos - float3(baseCoord));
 
-    let c000 = sampleLightGrid(lightGridWords, lightGridSlot, baseCoord + int3(0, 0, 0));
-    let c100 = fixZeroLightNeighbor(c000, sampleLightGrid(lightGridWords, lightGridSlot, baseCoord + int3(1, 0, 0)));
-    let c010 = fixZeroLightNeighbor(c000, sampleLightGrid(lightGridWords, lightGridSlot, baseCoord + int3(0, 1, 0)));
-    let c110 = fixZeroLightNeighbor(c000, sampleLightGrid(lightGridWords, lightGridSlot, baseCoord + int3(1, 1, 0)));
-    let c001 = fixZeroLightNeighbor(c000, sampleLightGrid(lightGridWords, lightGridSlot, baseCoord + int3(0, 0, 1)));
-    let c101 = fixZeroLightNeighbor(c000, sampleLightGrid(lightGridWords, lightGridSlot, baseCoord + int3(1, 0, 1)));
-    let c011 = fixZeroLightNeighbor(c000, sampleLightGrid(lightGridWords, lightGridSlot, baseCoord + int3(0, 1, 1)));
-    let c111 = fixZeroLightNeighbor(c000, sampleLightGrid(lightGridWords, lightGridSlot, baseCoord + int3(1, 1, 1)));
+    let selfLight = sampleLightGrid(lightGridWords, lightGridSlot, baseCoord);
+    let aboveLight = normal.y < -0.5
+        ? selfLight
+        : sampleLightGrid(lightGridWords, lightGridSlot, baseCoord + int3(0, 1, 0));
+    let c00 = max(selfLight, aboveLight);
 
-    let x00 = lerp(c000, c100, fracPos.x);
-    let x10 = lerp(c010, c110, fracPos.x);
-    let x01 = lerp(c001, c101, fracPos.x);
-    let x11 = lerp(c011, c111, fracPos.x);
+    let c10 = fixZeroLightNeighbor(c00, max(
+        sampleLightGrid(lightGridWords, lightGridSlot, baseCoord + int3(1, 0, 0)),
+        sampleLightGrid(lightGridWords, lightGridSlot, baseCoord + int3(1, 1, 0))));
+    let c01 = fixZeroLightNeighbor(c00, max(
+        sampleLightGrid(lightGridWords, lightGridSlot, baseCoord + int3(0, 0, 1)),
+        sampleLightGrid(lightGridWords, lightGridSlot, baseCoord + int3(0, 1, 1))));
+    let c11 = fixZeroLightNeighbor(c00, max(
+        sampleLightGrid(lightGridWords, lightGridSlot, baseCoord + int3(1, 0, 1)),
+        sampleLightGrid(lightGridWords, lightGridSlot, baseCoord + int3(1, 1, 1))));
 
-    let y0 = lerp(x00, x10, fracPos.y);
-    let y1 = lerp(x01, x11, fracPos.y);
-    return lerp(y0, y1, fracPos.z);
+    let x0 = lerp(c00, c10, fracPos.x);
+    let x1 = lerp(c01, c11, fracPos.x);
+    return lerp(x0, x1, fracPos.z);
 }
 
 public float2 unpackBakedVertexLight(uint packedVertexLight, uint cornerIdx)

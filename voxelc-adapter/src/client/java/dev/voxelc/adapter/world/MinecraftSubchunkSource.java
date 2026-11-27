@@ -222,8 +222,10 @@ public final class MinecraftSubchunkSource implements SubchunkExtractor.Subchunk
         List<SubchunkExtractor.StaticModelQuad> out = new ArrayList<>();
 
         for (BlockStateModelPart part : parts) {
+            boolean useAo = part.useAmbientOcclusion();
             collectUnculledStaticQuads(
-                    part.getQuads(null), baseX, baseY, baseZ, foliageTint, layer, emissive, selfLightWord, out);
+                    part.getQuads(null), state, x, y, z, baseX, baseY, baseZ,
+                    foliageTint, layer, emissive, useAo, selfLightWord, out);
             for (Direction mcDir : ALL_DIRECTIONS) {
                 QuadDirection qDir = fromMcDirection(mcDir);
                 mutablePos.set(wx + qDir.normalX(), wy + qDir.normalY(), wz + qDir.normalZ());
@@ -333,29 +335,90 @@ public final class MinecraftSubchunkSource implements SubchunkExtractor.Subchunk
 
     private void collectUnculledStaticQuads(
             List<BakedQuad> quads,
+            BlockState state,
+            int lx, int ly, int lz,
             float baseX, float baseY, float baseZ,
             boolean foliageTint,
             int layer,
             boolean emissive,
+            boolean useAo,
             int selfLightWord,
             List<SubchunkExtractor.StaticModelQuad> out
     ) {
         if (quads.isEmpty()) {
             return;
         }
+        int blockEmission = state.getLightEmission() & 0xF;
+        int selfByte = selfLightWord & 0xFF;
         for (BakedQuad q : quads) {
-            boolean quadEmissive = emissive || q.materialInfo().lightEmission() > 0;
+            int emission = Math.max(blockEmission, q.materialInfo().lightEmission() & 0xF);
+            boolean fullBright = emissive || emission >= 15;
             Direction shadeDir = q.materialInfo().shadeDirectionOverride() != null
                     ? q.materialInfo().shadeDirectionOverride()
                     : q.direction();
-            int shadeByte = quadEmissive
-                    ? 255
-                    : (shadeDir != null ? directionalShadeByte(fromMcDirection(shadeDir)) : 255);
-            int lightWord = quadEmissive ? packUniformByteWord(0xFF) : selfLightWord;
+            float dirShade = fullBright
+                    ? 1.0f
+                    : (shadeDir != null ? directionalShadeByte(fromMcDirection(shadeDir)) / 255.0f : 1.0f);
+            int blendedBlock = Math.max(selfByte & 0xF, emission);
+            int blendedLightByte = (selfByte & 0xF0) | (blendedBlock & 0xF);
+            int lightWord = fullBright ? packUniformByteWord(0xFF) : packUniformByteWord(blendedLightByte);
+
+            int shadeWord;
+            if (useAo && !fullBright && q.direction() != null) {
+                QuadDirection qDir = fromMcDirection(q.direction());
+                boolean flush = isQuadFlushWithBoundary(q, qDir);
+                int aoX = flush ? lx + qDir.normalX() : lx;
+                int aoY = flush ? ly + qDir.normalY() : ly;
+                int aoZ = flush ? lz + qDir.normalZ() : lz;
+                shadeWord = computeQuadVertexAoShadeWord(q, aoX, aoY, aoZ, qDir, dirShade);
+                mutablePos.set(
+                        sectionPos.minBlockX() + lx,
+                        sectionPos.minBlockY() + ly,
+                        sectionPos.minBlockZ() + lz);
+            } else {
+                shadeWord = packUniformByteWord(Math.max(1, Math.min(255, Math.round(dirShade * 255.0f))));
+            }
             collectStaticQuads(
-                    List.of(q), baseX, baseY, baseZ, null, foliageTint, layer, quadEmissive,
-                    packUniformByteWord(shadeByte), lightWord, out);
+                    List.of(q), baseX, baseY, baseZ, null, foliageTint, layer, fullBright,
+                    shadeWord, lightWord, out);
         }
+    }
+
+    private static boolean isQuadFlushWithBoundary(BakedQuad q, QuadDirection dir) {
+        Vector3fc p0 = q.position0();
+        return switch (dir) {
+            case EAST -> p0.x() >= 0.999f;
+            case WEST -> p0.x() <= 0.001f;
+            case UP -> p0.y() >= 0.999f;
+            case DOWN -> p0.y() <= 0.001f;
+            case SOUTH -> p0.z() >= 0.999f;
+            case NORTH -> p0.z() <= 0.001f;
+        };
+    }
+
+    private int computeQuadVertexAoShadeWord(
+            BakedQuad q, int bx, int by, int bz, QuadDirection qDir, float dirShade) {
+        int ux = qDir.tangentUX();
+        int uy = qDir.tangentUY();
+        int uz = qDir.tangentUZ();
+        int vx = qDir.tangentVX();
+        int vy = qDir.tangentVY();
+        int vz = qDir.tangentVZ();
+        int shadeWord = 0;
+        for (int c = 0; c < 4; c++) {
+            Vector3fc p = q.position(c);
+            int du = (p.x() * ux + p.y() * uy + p.z() * uz) >= 0.5f ? 1 : -1;
+            int dv = (p.x() * vx + p.y() * vy + p.z() * vz) >= 0.5f ? 1 : -1;
+            boolean o1 = castsAoAt(bx + du * ux, by + du * uy, bz + du * uz);
+            boolean o2 = castsAoAt(bx + dv * vx, by + dv * vy, bz + dv * vz);
+            boolean oc = (o1 && o2) || castsAoAt(
+                    bx + du * ux + dv * vx, by + du * uy + dv * vy, bz + du * uz + dv * vz);
+            int ao = (o1 && o2) ? 0 : (3 - ((o1 ? 1 : 0) + (o2 ? 1 : 0) + (oc ? 1 : 0)));
+            float aoMul = 0.40f + 0.20f * ao;
+            int shadeByte = Math.max(1, Math.min(255, Math.round(dirShade * aoMul * 255.0f)));
+            shadeWord |= (shadeByte & 0xFF) << (c * 8);
+        }
+        return shadeWord;
     }
 
     private void collectStaticQuads(

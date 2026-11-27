@@ -1,0 +1,37 @@
+# Gradle
+.gradle/
+build/
+out/
+classes/
+
+# IDEs
+*.launch
+.idea/
+*.iml
+*.ipr
+*.iws
+.settings/
+.vscode/
+bin/
+.classpath
+.project
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Fabric / Runtime
+run/
+
+# Java / Profiling / Logs
+hs_err_*.log
+replay_*.log
+*.hprof
+*.jfr
+*.log
+logs/
+
+# Local analysis / agent scratch
+.claude/
+jscpd-report/
+NEW_REPO_MAP.xml

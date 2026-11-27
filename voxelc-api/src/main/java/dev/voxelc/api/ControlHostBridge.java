@@ -119,4 +119,14 @@ public interface ControlHostBridge {
      * @return {@code true} if the patch was applied
      */
     boolean applyConfigPatch(Map<String, Object> patch);
+
+    /**
+     * Inspects the block or entity currently targeted by the client crosshair and returns a
+     * formatted diagnostic report (or empty string if unavailable).
+     *
+     * @return diagnostic report text
+     */
+    default String inspectCrosshair() {
+        return "";
+    }
 }

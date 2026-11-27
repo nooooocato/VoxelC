@@ -3,6 +3,7 @@ package dev.voxelc.adapter;
 import dev.voxelc.adapter.backend.RenderpearlVulkanBackendPort;
 import dev.voxelc.adapter.control.VoxelCControlController;
 import dev.voxelc.adapter.control.VoxelCKeybinds;
+import dev.voxelc.adapter.debug.CrosshairRenderInspector;
 import dev.voxelc.adapter.hud.CompactF3HudFormatter;
 import dev.voxelc.adapter.hud.F3LinePadder;
 import dev.voxelc.adapter.port.VulkanBackendPort;
@@ -303,6 +304,11 @@ public final class VoxelCClientMod implements ClientModInitializer {
                     return false;
                 }
                 return renderer.queueShaderReload();
+            }
+
+            @Override
+            public String inspectCrosshair() {
+                return CrosshairRenderInspector.inspectAndPublish();
             }
         };
     }

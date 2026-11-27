@@ -147,6 +147,7 @@ public final class WebInspectorServer implements AutoCloseable {
                 case "/api/metrics" -> handleMetrics(ex, method);
                 case "/api/config" -> handleConfig(ex, method);
                 case "/api/actions" -> handleActions(ex, method);
+                case "/api/inspect/crosshair" -> handleCrosshairInspect(ex, method);
                 default -> sendJson(ex, 404, "{\"error\":\"not_found\",\"message\":\"Unknown route\"}");
             }
         } catch (RuntimeConfigSchema.ValidationException ve) {
@@ -264,6 +265,19 @@ public final class WebInspectorServer implements AutoCloseable {
         String msg = ok ? "ok" : "action_rejected";
         String json = "{\"action\":\"" + action + "\",\"ok\":" + ok + ",\"message\":\"" + msg + "\"}";
         sendJson(ex, ok ? 200 : 409, json);
+    }
+
+    private void handleCrosshairInspect(HttpExchange ex, String method)
+            throws IOException, TimeoutException, ExecutionException, InterruptedException {
+        if (!"GET".equals(method)) {
+            sendJson(ex, 405, errorJson("method_not_allowed", "Expected GET"));
+            return;
+        }
+        String report = runOnClientThread(() -> {
+            String r = controlHost.inspectCrosshair();
+            return r != null ? r : "";
+        });
+        sendJson(ex, 200, "{\"report\":\"" + MetricsJsonSerializer.escapeJson(report) + "\"}");
     }
 
     private String readJsonBody(HttpExchange ex) throws IOException {

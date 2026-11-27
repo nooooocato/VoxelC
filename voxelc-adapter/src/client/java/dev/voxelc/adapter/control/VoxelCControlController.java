@@ -37,6 +37,11 @@ public final class VoxelCControlController implements ControlHostBridge {
         /** Notifies the host that an uncaught frame error forced fallback to {@code INIT_FAILED}. */
         default void onInitFailed(Throwable error) {
         }
+
+        /** Inspects the crosshair target block/entity and returns a formatted diagnostic report. */
+        default String inspectCrosshair() {
+            return "";
+        }
     }
 
     private final TerrainConfig config;
@@ -226,6 +231,11 @@ public final class VoxelCControlController implements ControlHostBridge {
         boolean accepted = hooks.queueShaderReloadNextFrame();
         LOGGER.info("[VoxelC] F9 shader reload (async-queued): accepted={}", accepted);
         return accepted;
+    }
+
+    @Override
+    public String inspectCrosshair() {
+        return hooks.inspectCrosshair();
     }
 
     @Override

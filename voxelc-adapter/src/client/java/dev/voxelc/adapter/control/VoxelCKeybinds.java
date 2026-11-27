@@ -80,7 +80,11 @@ public final class VoxelCKeybinds {
             controller.reloadShaders();
         }
         while (toggleVanillaSuppressionKey.consumeClick()) {
-            controller.toggleManualVanillaSuppression();
+            if (shiftHeld) {
+                controller.inspectCrosshair();
+            } else {
+                controller.toggleManualVanillaSuppression();
+            }
         }
     }
 }

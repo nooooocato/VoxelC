@@ -94,9 +94,14 @@ public final class MinecraftSubchunkSource implements SubchunkExtractor.Subchunk
 
         float fluidHeight = 0.0f;
         int fluidColor = 0xFFFFFFFF;
+        float flowX = 0.0f;
+        float flowZ = 0.0f;
         if (fluidKind != FluidQuadExtractor.FluidKind.NONE) {
             FluidState fluid = region.getFluidState(mutablePos);
             fluidHeight = fluid.getHeight(region, mutablePos);
+            Vec3 flow = fluid.getFlow(region, mutablePos);
+            flowX = (float) flow.x;
+            flowZ = (float) flow.z;
             if (fluidKind == FluidQuadExtractor.FluidKind.WATER) {
                 int rgb = region.getBlockTint(mutablePos, BiomeColors.WATER_COLOR_RESOLVER);
                 int r = (rgb >>> 16) & 0xFF;
@@ -117,7 +122,9 @@ public final class MinecraftSubchunkSource implements SubchunkExtractor.Subchunk
                 shadeBrightness,
                 profile.lightPermeable(),
                 hasStaticModel,
-                fluidColor);
+                fluidColor,
+                flowX,
+                flowZ);
     }
 
     @Override
@@ -223,13 +230,13 @@ public final class MinecraftSubchunkSource implements SubchunkExtractor.Subchunk
                 if (region.getBlockState(mutablePos).isSolidRender()) {
                     continue;
                 }
-                int faceLight = samplePackedLight(
-                        x + qDir.normalX(), y + qDir.normalY(), z + qDir.normalZ()) & 0xFF;
-                int faceShade = directionalShadeByte(qDir);
+                List<BakedQuad> faceQuads = part.getQuads(mcDir);
+                if (faceQuads.isEmpty()) {
+                    continue;
+                }
                 mutablePos.set(wx, wy, wz);
-                collectStaticQuads(
-                        part.getQuads(mcDir), baseX, baseY, baseZ, qDir, foliageTint, layer, emissive,
-                        packUniformByteWord(faceShade), packUniformByteWord(faceLight), out);
+                collectCardinalStaticQuads(
+                        faceQuads, x, y, z, baseX, baseY, baseZ, qDir, foliageTint, layer, emissive, out);
             }
         }
         return out;
@@ -247,6 +254,81 @@ public final class MinecraftSubchunkSource implements SubchunkExtractor.Subchunk
             case NORTH, SOUTH -> 204;// 0.8
             case EAST, WEST -> 153;  // 0.6
         };
+    }
+
+    private boolean castsAoAt(int lx, int ly, int lz) {
+        mutablePos.set(
+                sectionPos.minBlockX() + lx,
+                sectionPos.minBlockY() + ly,
+                sectionPos.minBlockZ() + lz);
+        return blockProfiles.resolve(region.getBlockState(mutablePos)).castsAo();
+    }
+
+    private void collectCardinalStaticQuads(
+            List<BakedQuad> quads,
+            int lx, int ly, int lz,
+            float baseX, float baseY, float baseZ,
+            QuadDirection qDir,
+            boolean foliageTint,
+            int layer,
+            boolean emissive,
+            List<SubchunkExtractor.StaticModelQuad> out
+    ) {
+        int bx = lx + qDir.normalX();
+        int by = ly + qDir.normalY();
+        int bz = lz + qDir.normalZ();
+        int centerLight = samplePackedLight(bx, by, bz) & 0xFF;
+        float dirShade = directionalShadeByte(qDir) / 255.0f;
+        int ux = qDir.tangentUX();
+        int uy = qDir.tangentUY();
+        int uz = qDir.tangentUZ();
+        int vx = qDir.tangentVX();
+        int vy = qDir.tangentVY();
+        int vz = qDir.tangentVZ();
+
+        for (BakedQuad q : quads) {
+            int shadeWord = 0;
+            int lightWord = 0;
+            for (int c = 0; c < 4; c++) {
+                Vector3fc p = q.position(c);
+                int du = (p.x() * ux + p.y() * uy + p.z() * uz) >= 0.5f ? 1 : -1;
+                int dv = (p.x() * vx + p.y() * vy + p.z() * vz) >= 0.5f ? 1 : -1;
+                int s1x = bx + du * ux;
+                int s1y = by + du * uy;
+                int s1z = bz + du * uz;
+                int s2x = bx + dv * vx;
+                int s2y = by + dv * vy;
+                int s2z = bz + dv * vz;
+                int dx = bx + du * ux + dv * vx;
+                int dy = by + du * uy + dv * vy;
+                int dz = bz + du * uz + dv * vz;
+
+                boolean o1 = castsAoAt(s1x, s1y, s1z);
+                boolean o2 = castsAoAt(s2x, s2y, s2z);
+                boolean oc = (o1 && o2) || castsAoAt(dx, dy, dz);
+                int ao = (o1 && o2) ? 0 : (3 - ((o1 ? 1 : 0) + (o2 ? 1 : 0) + (oc ? 1 : 0)));
+                float aoMul = emissive ? 1.0f : (0.40f + 0.20f * ao);
+                int shadeByte = Math.max(1, Math.min(255, Math.round(dirShade * aoMul * 255.0f)));
+                shadeWord |= (shadeByte & 0xFF) << (c * 8);
+
+                int l1 = o1 ? centerLight : fixZeroLight(centerLight, samplePackedLight(s1x, s1y, s1z) & 0xFF);
+                int l2 = o2 ? centerLight : fixZeroLight(centerLight, samplePackedLight(s2x, s2y, s2z) & 0xFF);
+                int lc = (o1 && o2) ? centerLight : fixZeroLight(centerLight, samplePackedLight(dx, dy, dz) & 0xFF);
+                int avgBlock = ((centerLight & 0xF) + (l1 & 0xF) + (l2 & 0xF) + (lc & 0xF) + 2) >> 2;
+                int avgSky = (((centerLight >>> 4) & 0xF) + ((l1 >>> 4) & 0xF)
+                        + ((l2 >>> 4) & 0xF) + ((lc >>> 4) & 0xF) + 2) >> 2;
+                int packedCornerLight = ((avgSky & 0xF) << 4) | (avgBlock & 0xF);
+                lightWord |= (packedCornerLight & 0xFF) << (c * 8);
+            }
+            mutablePos.set(sectionPos.minBlockX() + lx, sectionPos.minBlockY() + ly, sectionPos.minBlockZ() + lz);
+            collectStaticQuads(
+                    List.of(q), baseX, baseY, baseZ, qDir, foliageTint, layer, emissive,
+                    shadeWord, lightWord, out);
+        }
+    }
+
+    private static int fixZeroLight(int center, int neighbor) {
+        return neighbor == 0 ? center : neighbor;
     }
 
     private void collectStaticQuads(

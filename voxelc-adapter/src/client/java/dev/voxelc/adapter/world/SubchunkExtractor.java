@@ -53,10 +53,26 @@ public final class SubchunkExtractor {
             float shadeBrightness,
             boolean lightPermeable,
             boolean hasStaticModel,
-            int fluidColor
+            int fluidColor,
+            float fluidFlowX,
+            float fluidFlowZ
     ) {
+        public BlockClassification(
+                boolean fullSolidCube,
+                boolean blockEntity,
+                FluidQuadExtractor.FluidKind fluidKind,
+                float fluidHeight,
+                float shadeBrightness,
+                boolean lightPermeable,
+                boolean hasStaticModel,
+                int fluidColor
+        ) {
+            this(fullSolidCube, blockEntity, fluidKind, fluidHeight, shadeBrightness,
+                    lightPermeable, hasStaticModel, fluidColor, 0f, 0f);
+        }
+
         public static final BlockClassification AIR = new BlockClassification(
-                false, false, FluidQuadExtractor.FluidKind.NONE, 0f, 1.0f, true, false, 0xFFFFFFFF);
+                false, false, FluidQuadExtractor.FluidKind.NONE, 0f, 1.0f, true, false, 0xFFFFFFFF, 0f, 0f);
     }
 
     /**
@@ -222,7 +238,8 @@ public final class SubchunkExtractor {
             }
             BlockClassification bc = cached[VoxelCoords.paddedIndex(fx, fy, fz)];
             return new FluidQuadExtractor.FluidCell(
-                    bc.fluidKind(), bc.fluidHeight(), bc.fullSolidCube(), bc.fluidColor());
+                    bc.fluidKind(), bc.fluidHeight(), bc.fullSolidCube(), bc.fluidColor(),
+                    bc.fluidFlowX(), bc.fluidFlowZ());
         };
 
         for (int y = 0; y < 16; y++) {
@@ -302,6 +319,9 @@ public final class SubchunkExtractor {
                 ? mq.cardinalHint().dir()
                 : GeneralQuadLayout.NORMAL_DIR_HINT_OCT16;
 
+        int bakedShadeWord = mq.bakedShadeWord();
+        int bakedLightWord = mq.bakedLightWord();
+
         // Canonicalize CW winding to outward CCW for cardinal normals (Spec 4.2 & 5.3).
         if (mq.cardinalHint() != null) {
             float nx = euY * evZ - euZ * evY;
@@ -311,7 +331,7 @@ public final class SubchunkExtractor {
                     + ny * mq.cardinalHint().normalY()
                     + nz * mq.cardinalHint().normalZ();
             if (dot < 0f) {
-                // Swap edgeU and edgeV (and their UV axes) to flip winding to outward CCW.
+                // Swap edgeU and edgeV (and their UV axes + corners 1 & 3) to flip winding to outward CCW.
                 float tx = euX;
                 float ty = euY;
                 float tz = euZ;
@@ -328,6 +348,9 @@ public final class SubchunkExtractor {
                 uvUy = uvVy;
                 uvVx = tu;
                 uvVy = tv;
+
+                bakedShadeWord = swapCorners1And3(bakedShadeWord);
+                bakedLightWord = swapCorners1And3(bakedLightWord);
             }
         }
 
@@ -352,8 +375,16 @@ public final class SubchunkExtractor {
                 euX, euY, euZ, mq.packedColor(),
                 evX, evY, evZ, packedLight,
                 uvOx, uvOy, uvUx, uvUy, uvVx, uvVy,
-                mq.bakedShadeWord(),
-                mq.bakedLightWord());
+                bakedShadeWord,
+                bakedLightWord);
+    }
+
+    private static int swapCorners1And3(int packed4Bytes) {
+        int c0 = packed4Bytes & 0xFF;
+        int c1 = (packed4Bytes >>> 8) & 0xFF;
+        int c2 = (packed4Bytes >>> 16) & 0xFF;
+        int c3 = (packed4Bytes >>> 24) & 0xFF;
+        return c0 | (c3 << 8) | (c2 << 16) | (c1 << 24);
     }
 
     private static boolean isBuriedBySixSolids(boolean[] solidOpaque, int x, int y, int z) {

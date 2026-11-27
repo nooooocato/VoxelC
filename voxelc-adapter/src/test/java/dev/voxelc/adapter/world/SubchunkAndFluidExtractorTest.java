@@ -206,4 +206,43 @@ final class SubchunkAndFluidExtractorTest {
         assertTrue(GeneralQuadLayout.disableDirShade(lavaMeta));
         assertFalse(GeneralQuadLayout.isDoubleSided(lavaMeta));
     }
+
+    @Test
+    void fluidSideFacesHaveOutwardCcwWindingDownwardFlowUvsAndTopRotatesWithFlowVector() {
+        FluidQuadExtractor.FluidCell flowingLava = new FluidQuadExtractor.FluidCell(
+                FluidQuadExtractor.FluidKind.LAVA, 0.888f, false, 0xFFFF6600, 1.0f, 0.0f);
+        List<GeneralQuadLayout.GeneralQuad> quads = new ArrayList<>();
+        FluidQuadExtractor.extractCell(
+                (x, y, z) -> (x == 0 && y == 0 && z == 0) ? flowingLava : FluidQuadExtractor.FluidCell.EMPTY,
+                (_, _, _, _) -> true,
+                0, 0, 0,
+                0.0f, 0.0f, 0.25f, 0.25f,
+                0.5f, 0.5f, 0.25f, 0.25f,
+                quads, SubchunkExtractor.MAX_STREAM1_QUADS);
+
+        for (QuadDirection dir : new QuadDirection[]{
+                QuadDirection.NORTH, QuadDirection.SOUTH, QuadDirection.WEST, QuadDirection.EAST}) {
+            List<GeneralQuadLayout.GeneralQuad> side = quads.stream()
+                    .filter(q -> GeneralQuadLayout.normalDirHint(q.packedMeta()) == dir.dir())
+                    .toList();
+            assertFalse(side.isEmpty(), "Expected side face for " + dir);
+            for (GeneralQuadLayout.GeneralQuad q : side) {
+                float nx = q.edgeUY() * q.edgeVZ() - q.edgeUZ() * q.edgeVY();
+                float ny = q.edgeUZ() * q.edgeVX() - q.edgeUX() * q.edgeVZ();
+                float nz = q.edgeUX() * q.edgeVY() - q.edgeUY() * q.edgeVX();
+                float dot = nx * dir.normalX() + ny * dir.normalY() + nz * dir.normalZ();
+                assertTrue(dot > 0f, "Side face " + dir + " must have outward CCW winding, got dot=" + dot);
+                if (!GeneralQuadLayout.isTriangle(q.packedMeta())) {
+                    assertTrue(q.uvAxisVV() < 0f, "Waterfall side V must decrease upward so flow moves downward");
+                }
+            }
+        }
+
+        // Flowing east (+X): top face UV V must increase along edgeV (+X), i.e. uvAxisVV > 0.
+        GeneralQuadLayout.GeneralQuad top = quads.stream()
+                .filter(q -> GeneralQuadLayout.normalDirHint(q.packedMeta()) == QuadDirection.UP.dir())
+                .findFirst().orElseThrow();
+        assertTrue(top.uvAxisVV() > 0.1f,
+                "Eastward flowing top face must orient increasing V along +X, got " + top.uvAxisVV());
+    }
 }

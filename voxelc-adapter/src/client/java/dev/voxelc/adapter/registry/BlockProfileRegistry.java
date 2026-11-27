@@ -116,12 +116,13 @@ public final class BlockProfileRegistry {
                 ? GeneralQuadLayout.LAYER_OPAQUE
                 : GeneralQuadLayout.LAYER_CUTOUT;
         BlockRenderProfile.TintChannel tint = classifyTint(state);
+        boolean castsAo = fullSolid || state.is(BlockTags.LEAVES);
         return new BlockRenderProfile(
                 route,
                 layer,
                 tint,
                 emissive,
-                fullSolid,
+                castsAo,
                 lightPermeable,
                 !fullSolid && shape == RenderShape.MODEL);
     }

@@ -64,8 +64,24 @@ public float linearFogValue(float dist, float fogStart, float fogEnd)
     {
         return 0.0;
     }
+    if (dist >= fogEnd)
+    {
+        return 1.0;
+    }
     let span = max(fogEnd - fogStart, 1e-4);
     return saturate((dist - fogStart) / span);
+}
+
+// Matches Minecraft 26.3 fog.glsl: spherical distance for environmental fog,
+// cylindrical max(length(xz), abs(y)) distance for render-distance fog.
+public float3 applyVanillaFog(float3 rgb, float3 camRelPos, ShadingUniforms uShading)
+{
+    let sphericalDist = length(camRelPos);
+    let cylindricalDist = max(length(camRelPos.xz), abs(camRelPos.y));
+    let envFog = linearFogValue(sphericalDist, uShading.fogDistances.x, uShading.fogDistances.y);
+    let renderFog = linearFogValue(cylindricalDist, uShading.fogDistances.z, uShading.fogDistances.w);
+    let fogFactor = max(envFog, renderFog);
+    return lerp(rgb, uShading.fogColor.rgb, fogFactor * uShading.fogColor.a);
 }
 
 // Stream 2 overlayFlags: bit 0 HURT_FLASH, bit 1 WHITE_FLASH, bit 2 ENCHANT_GLINT,
@@ -224,11 +240,7 @@ public float4 shadeGeneralQuadPixel(
         shadedRgb = applyDynamicOverlay(shadedRgb, getGeneralOverlayFlags(gq), elapsedSeconds);
     }
 
-    let dist = length(camRelPos);
-    let envFog = linearFogValue(dist, uShading.fogDistances.x, uShading.fogDistances.y);
-    let renderFog = linearFogValue(dist, uShading.fogDistances.z, uShading.fogDistances.w);
-    let fogFactor = max(envFog, renderFog);
-    shadedRgb = lerp(shadedRgb, uShading.fogColor.rgb, fogFactor * uShading.fogColor.a);
+    shadedRgb = applyVanillaFog(shadedRgb, camRelPos, uShading);
 
     return float4(shadedRgb, albedo.a);
 }

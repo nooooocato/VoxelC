@@ -182,11 +182,7 @@ void blitVoxelMain(uint3 tid : SV_DispatchThreadID)
     var shaded = albedo * lightColor * aoShade * dirShade;
 
     let camRelPos = quadOrigin + edgeU * quadUv.x + edgeV * quadUv.y;
-    let dist = length(camRelPos);
-    let fogFactor = max(
-        linearFogValue(dist, shading.fogDistances.x, shading.fogDistances.y),
-        linearFogValue(dist, shading.fogDistances.z, shading.fogDistances.w));
-    shaded = lerp(shaded, shading.fogColor.rgb, fogFactor * shading.fogColor.a);
+    shaded = applyVanillaFog(shaded, camRelPos, shading);
 
     uOutColor[tid.xy] = float4(shaded, 1.0);
     uOutDepth[tid.xy] = revZ;

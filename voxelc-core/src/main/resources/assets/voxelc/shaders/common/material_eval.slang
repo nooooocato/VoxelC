@@ -129,11 +129,13 @@ public uint testCutoutAlphaMask(
 
 public uint worldVoxelHash(int3 worldVoxel)
 {
-    uint h = uint(worldVoxel.x) * 3129871u
-           ^ (uint(worldVoxel.z) * 116129781u)
-           ^ uint(worldVoxel.y);
-    h = h * h * 42317861u + h * 11u;
-    return h >> 16u;
+    int64_t i = int64_t(worldVoxel.x * 3129871)
+              ^ (int64_t(worldVoxel.z) * 116129781LL)
+              ^ int64_t(worldVoxel.y);
+    i = i * i * 42317861LL + i * 11LL;
+    uint64_t seed = (uint64_t(i >> 16) ^ 25214903917ULL) & 0xFFFFFFFFFFFFULL;
+    uint64_t nextSeed = (seed * 25214903917ULL + 11ULL) & 0xFFFFFFFFFFFFULL;
+    return uint(nextSeed >> 17);
 }
 
 public uint selectVariantIndex(uint variantOffset, uint variantCount, int3 worldVoxel)
@@ -142,7 +144,12 @@ public uint selectVariantIndex(uint variantOffset, uint variantCount, int3 world
     {
         return variantOffset;
     }
-    return variantOffset + (worldVoxelHash(worldVoxel) % variantCount);
+    let h = worldVoxelHash(worldVoxel);
+    if ((variantCount & (variantCount - 1u)) == 0u)
+    {
+        return variantOffset + uint((uint64_t(variantCount) * uint64_t(h)) >> 31);
+    }
+    return variantOffset + (h % variantCount);
 }
 
 public void evalAnimFrameUvs(

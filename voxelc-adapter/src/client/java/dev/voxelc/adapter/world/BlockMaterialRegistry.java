@@ -7,6 +7,7 @@ import dev.voxelc.core.layout.MaterialEntryLayout;
 import dev.voxelc.core.layout.MaterialVariantLayout;
 import dev.voxelc.core.layout.QuadDirection;
 import dev.voxelc.core.material.MaterialTable;
+import java.lang.reflect.Field;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.ArrayList;
@@ -21,11 +22,14 @@ import net.minecraft.client.model.geom.builders.UVPair;
 import net.minecraft.client.renderer.block.BlockStateModelSet;
 import net.minecraft.client.renderer.block.dispatch.BlockStateModel;
 import net.minecraft.client.renderer.block.dispatch.BlockStateModelPart;
+import net.minecraft.client.renderer.block.dispatch.WeightedVariants;
 import net.minecraft.client.resources.model.geometry.BakedQuad;
 import net.minecraft.client.renderer.texture.TextureAtlasSprite;
 import net.minecraft.core.Direction;
 import net.minecraft.tags.BlockTags;
 import net.minecraft.util.RandomSource;
+import net.minecraft.util.random.Weighted;
+import net.minecraft.util.random.WeightedList;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
 import org.joml.Vector3fc;
@@ -37,6 +41,20 @@ import org.joml.Vector3fc;
 public final class BlockMaterialRegistry {
 
     private static final BlockMaterialRegistry SHARED = new BlockMaterialRegistry();
+    private static final Field WEIGHTED_LIST_FIELD = findWeightedListField();
+
+    private static Field findWeightedListField() {
+        try {
+            for (Field f : WeightedVariants.class.getDeclaredFields()) {
+                if (WeightedList.class.isAssignableFrom(f.getType())) {
+                    f.setAccessible(true);
+                    return f;
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return null;
+    }
 
     private record Key(BlockState state, int dir) {
     }
@@ -213,10 +231,19 @@ public final class BlockMaterialRegistry {
                 return new ResolvedFaceMaterial(tintType, fallback, null);
             }
             Direction mcDir = toMcDirection(dir);
-            Map<VariantKey, Integer> variantCounts = new LinkedHashMap<>();
             List<BlockStateModelPart> parts = new ArrayList<>(2);
             float[] overlayUv = null;
 
+            List<MaterialTable.WeightedVariantInput> direct = tryExtractWeightedVariants(
+                    model, dir, mcDir, tintType, parts);
+            if (!direct.isEmpty()) {
+                if (tintType == MaterialEntryLayout.TINT_GRASS_SIDE) {
+                    overlayUv = findOverlayUv(model, mcDir, parts);
+                }
+                return new ResolvedFaceMaterial(tintType, direct, overlayUv);
+            }
+
+            Map<VariantKey, Integer> variantCounts = new LinkedHashMap<>();
             for (int probe = 0; probe < 16; probe++) {
                 parts.clear();
                 model.collectParts(RandomSource.create(0x9E3779B97F4A7C15L * (probe + 1L)), parts);
@@ -258,6 +285,76 @@ public final class BlockMaterialRegistry {
         } catch (Throwable ignored) {
             return new ResolvedFaceMaterial(tintType, fallback, null);
         }
+    }
+
+    @SuppressWarnings("unchecked")
+    private static List<MaterialTable.WeightedVariantInput> tryExtractWeightedVariants(
+            BlockStateModel model,
+            QuadDirection dir,
+            Direction mcDir,
+            int tintType,
+            List<BlockStateModelPart> parts
+    ) {
+        if (!(model instanceof WeightedVariants weighted) || WEIGHTED_LIST_FIELD == null) {
+            return List.of();
+        }
+        try {
+            Object rawList = WEIGHTED_LIST_FIELD.get(weighted);
+            if (!(rawList instanceof WeightedList<?> weightedList)) {
+                return List.of();
+            }
+            List<Weighted<BlockStateModel>> entries = ((WeightedList<BlockStateModel>) weightedList).unwrap();
+            if (entries == null || entries.isEmpty()) {
+                return List.of();
+            }
+            List<MaterialTable.WeightedVariantInput> result = new ArrayList<>(entries.size());
+            for (Weighted<BlockStateModel> entry : entries) {
+                parts.clear();
+                BlockStateModel sub = entry.value();
+                sub.collectParts(RandomSource.create(42L), parts);
+                BakedQuad primary = findFirstQuad(parts, mcDir);
+                VariantKey vk = buildVariantKey(sub, primary, dir);
+                result.add(new MaterialTable.WeightedVariantInput(
+                        vk.u0(), vk.v0(), vk.u1(), vk.v1(), vk.uvTransform(), 0, Math.max(1, entry.weight())));
+            }
+            return List.copyOf(result);
+        } catch (Throwable ignored) {
+            return List.of();
+        }
+    }
+
+    private static BakedQuad findFirstQuad(List<BlockStateModelPart> parts, Direction mcDir) {
+        for (BlockStateModelPart part : parts) {
+            List<BakedQuad> quads = part.getQuads(mcDir);
+            if (quads.isEmpty()) {
+                quads = part.getQuads(null);
+            }
+            if (!quads.isEmpty()) {
+                return quads.getFirst();
+            }
+        }
+        return null;
+    }
+
+    private static float[] findOverlayUv(BlockStateModel model, Direction mcDir, List<BlockStateModelPart> parts) {
+        parts.clear();
+        model.collectParts(RandomSource.create(42L), parts);
+        boolean seenPrimary = false;
+        for (BlockStateModelPart part : parts) {
+            List<BakedQuad> quads = part.getQuads(mcDir);
+            if (quads.isEmpty()) {
+                quads = part.getQuads(null);
+            }
+            for (BakedQuad q : quads) {
+                if (!seenPrimary) {
+                    seenPrimary = true;
+                } else if (q.materialInfo().isTinted() && q.materialInfo().sprite() != null) {
+                    TextureAtlasSprite s = q.materialInfo().sprite();
+                    return new float[]{s.getU0(), s.getV0(), s.getU1(), s.getV1()};
+                }
+            }
+        }
+        return null;
     }
 
     private static VariantKey buildVariantKey(BlockStateModel model, BakedQuad quad, QuadDirection dir) {
@@ -320,8 +417,8 @@ public final class BlockMaterialRegistry {
             boolean flipV = dvDt < 0.0f;
             return MaterialVariantLayout.packUvTransform(0, flipU, flipV);
         }
-        boolean flipU = duDt < 0.0f;
-        boolean flipV = dvDs > 0.0f;
+        boolean flipU = dvDs < 0.0f;
+        boolean flipV = duDt > 0.0f;
         return MaterialVariantLayout.packUvTransform(1, flipU, flipV);
     }
 

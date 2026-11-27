@@ -268,6 +268,12 @@ public final class VoxelCClientMod implements ClientModInitializer {
                 if (mc == null || mc.level == null || mc.levelRenderer == null) {
                     return false;
                 }
+                VoxelCLiveRenderer renderer = liveRenderer;
+                if (renderer != null && renderer.residentSections() > 0) {
+                    // Draw-time suppression in ChunkSectionsToRenderMixin switches instantaneously
+                    // without discarding vanilla's compiled section buffers.
+                    return true;
+                }
                 mc.execute(() -> {
                     if (mc.levelRenderer != null) {
                         mc.levelRenderer.clearVisibleSections();

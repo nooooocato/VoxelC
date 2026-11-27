@@ -2,7 +2,7 @@
   "trackId": "m1_contracts_20261127",
   "title": "M1: Contracts, CPU/GPU Binary Layouts & Slang Common Library",
   "milestone": "M1",
-  "status": "in_progress",
+  "status": "completed",
   "createdAt": "2026-11-27",
   "modules": [
     "voxelc-api",

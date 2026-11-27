@@ -17,9 +17,9 @@
 - [x] Run `:voxelc-core:test --tests "dev.voxelc.core.layout.*"` and confirm all Phase 2 tests pass (`2706909`)
 - [x] Independent verification: `@verifier` audits `dev.voxelc.core.layout` byte offsets/bitfields against Spec 2.x/5.2, runs layout tests and `jscpd` (`2706909`)
 
-## Phase 3: Slang Common Library, Compiler & SPIR-V `ArrayStride` Contracts
+## Phase 3: Slang Common Library, Compiler & SPIR-V `ArrayStride` Contracts [checkpoint: 13a66ae]
 
-- [ ] Author all 9 `shaders/common/*.slang` modules and `shaders/api/voxelc_api.slang` with all Section 5.1 bug fixes
-- [ ] Implement `SlangShaderCompiler` (`dev.voxelc.core.shader`) and `SpirvTestAssertions` (`dev.voxelc.testutil`)
-- [ ] Write and pass SPIR-V 1.5 probe compilation & `OpDecorate ArrayStride` tests (`8`, `16`, `24`, `32`, `48`, `64`, `80`, `144`) under both `USE_SHARED_INT64_ATOMICS=1` and `USE_SHARED_INT64_ATOMICS=0`
-- [ ] Independent verification: `@verifier` audits Slang shaders & SPIR-V stride assertions against Spec 2.x/3.4/5.1/6.1, runs shader tests and `jscpd`
+- [x] Author all 9 `shaders/common/*.slang` modules and `shaders/api/voxelc_api.slang` with all Section 5.1 bug fixes (`13a66ae`)
+- [x] Implement `SlangShaderCompiler` (`dev.voxelc.core.shader`) and `SpirvTestAssertions` (`dev.voxelc.testutil`) (`13a66ae`)
+- [x] Write and pass SPIR-V 1.5 probe compilation & `OpDecorate ArrayStride` tests (`8`, `16`, `24`, `32`, `48`, `64`, `80`, `144`, `256`) under both `USE_SHARED_INT64_ATOMICS=1` and `USE_SHARED_INT64_ATOMICS=0` (`13a66ae`)
+- [x] Independent verification: `@verifier` audits Slang shaders & SPIR-V stride assertions against Spec 2.x/3.4/5.1/6.1, runs shader tests and `jscpd` (`13a66ae`)

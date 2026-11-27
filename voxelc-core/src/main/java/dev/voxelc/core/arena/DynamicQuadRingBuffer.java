@@ -1,0 +1,126 @@
+package dev.voxelc.core.arena;
+
+import dev.voxelc.core.layout.GeneralQuadLayout;
+
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import java.util.Objects;
+
+/**
+ * Triple-buffered Stream 2 dynamic quad ring buffer ({@code 3 x capacityQuads x 80B},
+ * Spec Sections 2.8, 4.3, and 5.3).
+ *
+ * <p>Skips GPU transfer completely when {@code quadCount == 0} and supports {@link #rollbackLastQuad()}
+ * so degenerate quads never leave 3-frame-old stale slot data visible.
+ */
+public final class DynamicQuadRingBuffer {
+
+    /** Triple-buffered frame ring depth. */
+    public static final int FRAMES_IN_FLIGHT = 3;
+    /** Default per-slot quad capacity ({@code 131,072} quads, ~10 MiB). */
+    public static final int DEFAULT_CAPACITY_QUADS = 131_072;
+    /** Maximum per-slot quad capacity ({@code 262,144} quads). */
+    public static final int MAX_CAPACITY_QUADS = 262_144;
+
+    /** Backend upload port for Stream 2 staging -> device-local SSBO copy. */
+    public interface DynamicQuadRingBackend {
+        /**
+         * Copies {@code byteLength} bytes from {@code src} into the device-local SSBO for {@code ringSlot}.
+         *
+         * @param ringSlot   ring slot index {@code 0..2}
+         * @param src        little-endian staging buffer
+         * @param byteLength exact byte count ({@code quadCount * 80})
+         */
+        void uploadSlot(int ringSlot, ByteBuffer src, int byteLength);
+    }
+
+    private final DynamicQuadRingBackend backend;
+    private final int capacityQuads;
+    private final ByteBuffer[] stagingSlots = new ByteBuffer[FRAMES_IN_FLIGHT];
+    private int currentSlot;
+    private int quadCount;
+
+    /**
+     * Creates a triple-buffered dynamic quad ring.
+     *
+     * @param backend       upload backend
+     * @param capacityQuads quads per ring slot in {@code [1, 262_144]}
+     */
+    public DynamicQuadRingBuffer(DynamicQuadRingBackend backend, int capacityQuads) {
+        this.backend = Objects.requireNonNull(backend, "backend");
+        if (capacityQuads < 1 || capacityQuads > MAX_CAPACITY_QUADS) {
+            throw new IllegalArgumentException(
+                    "capacityQuads must be in [1, " + MAX_CAPACITY_QUADS + "], got " + capacityQuads);
+        }
+        this.capacityQuads = capacityQuads;
+        int slotBytes = capacityQuads * GeneralQuadLayout.BYTE_SIZE;
+        for (int i = 0; i < FRAMES_IN_FLIGHT; i++) {
+            stagingSlots[i] = ByteBuffer.allocate(slotBytes).order(ByteOrder.LITTLE_ENDIAN);
+        }
+    }
+
+    /**
+     * Begins dynamic collection for {@code frameIndex}.
+     *
+     * @param frameIndex monotonic frame index
+     */
+    public void beginFrame(long frameIndex) {
+        currentSlot = Math.floorMod(frameIndex, FRAMES_IN_FLIGHT);
+        quadCount = 0;
+    }
+
+    /**
+     * Appends one 80B {@link GeneralQuadLayout.GeneralQuad} to the active staging slot.
+     *
+     * @param quad quad to append
+     * @return assigned dynamic quad index, or {@code -1} if the ring slot is full
+     */
+    public int appendQuad(GeneralQuadLayout.GeneralQuad quad) {
+        Objects.requireNonNull(quad, "quad");
+        if (quadCount >= capacityQuads) {
+            return -1;
+        }
+        int idx = quadCount;
+        GeneralQuadLayout.writeTo(quad, stagingSlots[currentSlot], idx * GeneralQuadLayout.BYTE_SIZE);
+        quadCount++;
+        return idx;
+    }
+
+    /**
+     * Rolls back the most recently appended quad (called when geometric normal is degenerate).
+     */
+    public void rollbackLastQuad() {
+        if (quadCount > 0) {
+            quadCount--;
+        }
+    }
+
+    /**
+     * Uploads {@code quadCount * 80} bytes to the active ring slot, skipping the copy when {@code quadCount == 0}.
+     *
+     * @return number of bytes uploaded ({@code 0} when skipped)
+     */
+    public int flushAndUpload() {
+        if (quadCount == 0) {
+            return 0;
+        }
+        int bytes = quadCount * GeneralQuadLayout.BYTE_SIZE;
+        backend.uploadSlot(currentSlot, stagingSlots[currentSlot].slice(0, bytes).order(ByteOrder.LITTLE_ENDIAN), bytes);
+        return bytes;
+    }
+
+    /** @return number of quads recorded in the active frame. */
+    public int quadCount() {
+        return quadCount;
+    }
+
+    /** @return active ring slot index {@code 0..2}. */
+    public int currentSlot() {
+        return currentSlot;
+    }
+
+    /** @return per-slot quad capacity. */
+    public int capacityQuads() {
+        return capacityQuads;
+    }
+}

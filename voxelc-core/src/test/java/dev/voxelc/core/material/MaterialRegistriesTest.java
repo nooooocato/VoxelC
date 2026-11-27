@@ -1,0 +1,143 @@
+package dev.voxelc.core.material;
+
+import dev.voxelc.core.layout.CutoutAlphaMaskLayout;
+import dev.voxelc.core.layout.DynamicAnimFrameLayout;
+import dev.voxelc.core.layout.GeneralQuadLayout;
+import dev.voxelc.core.layout.MaterialEntryLayout;
+import dev.voxelc.core.layout.MaterialVariantLayout;
+import dev.voxelc.testutil.RecordingBindlessBackend;
+import org.junit.jupiter.api.Test;
+
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import java.util.List;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+class MaterialRegistriesTest {
+
+    @Test
+    void cutoutAlphaMaskRegistryBakesVanilla100PercentAndMixedHdIndeterminate() {
+        CutoutAlphaMaskRegistry registry = new CutoutAlphaMaskRegistry();
+
+        // Vanilla 16x16 checkerboard -> 100% hit rate
+        byte[] vanillaAlpha = new byte[16 * 16];
+        for (int y = 0; y < 16; y++) {
+            for (int x = 0; x < 16; x++) {
+                vanillaAlpha[y * 16 + x] = ((x + y) & 1) == 0 ? (byte) 255 : (byte) 0;
+            }
+        }
+        int id = registry.registerOrGet("block/oak_leaves", GeneralQuadLayout.ALPHA_CUTOFF_0_5,
+                16, 16, vanillaAlpha, false);
+        assertEquals(1, id);
+        // Deduplication
+        assertEquals(1, registry.registerOrGet("block/oak_leaves", GeneralQuadLayout.ALPHA_CUTOFF_0_5,
+                16, 16, vanillaAlpha, false));
+        // Animated sprites return 0
+        assertEquals(0, registry.registerOrGet("block/fire", GeneralQuadLayout.ALPHA_CUTOFF_0_5,
+                16, 16, vanillaAlpha, true));
+
+        CutoutAlphaMaskLayout.CutoutAlphaMask mask = registry.getMask(id);
+        assertTrue(mask.isFullHitRate());
+        assertEquals(CutoutAlphaMaskLayout.MaskClassification.OPAQUE, mask.classifyCell(0, 0));
+        assertEquals(CutoutAlphaMaskLayout.MaskClassification.EMPTY, mask.classifyCell(1, 0));
+
+        // 32x32 HD sprite with mixed cell (0,0) -> INDETERMINATE
+        byte[] hdAlpha = new byte[32 * 32];
+        hdAlpha[0] = (byte) 255; // (0,0) top-left subpixel opaque, other 3 subpixels 0
+        int hdId = registry.registerOrGet("block/hd_leaves", GeneralQuadLayout.ALPHA_CUTOFF_0_5,
+                32, 32, hdAlpha, false);
+        assertEquals(2, hdId);
+        CutoutAlphaMaskLayout.CutoutAlphaMask hdMask = registry.getMask(hdId);
+        assertFalse(hdMask.isFullHitRate());
+        assertEquals(CutoutAlphaMaskLayout.MaskClassification.INDETERMINATE, hdMask.classifyCell(0, 0));
+        assertEquals(CutoutAlphaMaskLayout.MaskClassification.EMPTY, hdMask.classifyCell(1, 0));
+
+        // Clear on pack reload resets IDs
+        registry.clear();
+        assertEquals(0, registry.size());
+    }
+
+    @Test
+    void materialTableGcdExpansionD4JacobianAndReloadReset() {
+        MaterialTable table = new MaterialTable();
+        // GCD(6, 4) = 2 -> expands to 3 + 2 = 5 variants
+        int matId = table.registerMaterial(
+                MaterialEntryLayout.TINT_GRASS,
+                MaterialEntryLayout.packFlags(false, false, 0, 0),
+                0, 0, 0, 0,
+                List.of(
+                        new MaterialTable.WeightedVariantInput(0f, 0f, 0.5f, 0.5f, 0, 0, 6),
+                        new MaterialTable.WeightedVariantInput(0.5f, 0f, 1f, 0.5f, 0, 0, 4)
+                )
+        );
+        assertEquals(0, matId);
+        assertEquals(5, table.entry(matId).variantCount());
+        assertEquals(5, table.variantCount());
+
+        // Capped at <= 64 variants even with large weights
+        int bigMat = table.registerMaterial(
+                0, 0, 0, 0, 0, 0,
+                List.of(
+                        new MaterialTable.WeightedVariantInput(0f, 0f, 1f, 1f, 0, 0, 100),
+                        new MaterialTable.WeightedVariantInput(0f, 0f, 1f, 1f, 0, 0, 99)
+                )
+        );
+        assertTrue(table.entry(bigMat).variantCount() <= MaterialTable.MAX_EXPANDED_VARIANTS);
+
+        // D4 Jacobian: mirrored UV (det < 0) sets flipU
+        int identity = MaterialTable.classifyD4Transform(1f, 0f, 0f, 1f);
+        assertEquals(0, MaterialVariantLayout.rot90(identity));
+        assertFalse(MaterialVariantLayout.flipU(identity));
+
+        int mirrored = MaterialTable.classifyD4Transform(-1f, 0f, 0f, 1f);
+        assertTrue(MaterialVariantLayout.flipU(mirrored));
+
+        // Reset on resource-pack reload eliminates orphan growth
+        table.reset();
+        assertEquals(0, table.entryCount());
+        assertEquals(0, table.variantCount());
+    }
+
+    @Test
+    void bindlessTextureRegistryAndDynamicAnimRegistryContracts() {
+        RecordingBindlessBackend backend = new RecordingBindlessBackend();
+        BindlessTextureRegistry bindless = new BindlessTextureRegistry(backend);
+
+        // Slot 0 pinned to uBlockAtlas; 0L handles rejected without poisoning cache
+        bindless.pinBlockAtlas(100L, 200L);
+        assertEquals(0, bindless.registerOrUpdate("entity/null", 0L, 200L));
+        assertEquals(0, bindless.registerOrUpdate("entity/null", 100L, 0L));
+
+        int s1 = bindless.registerOrUpdate("entity/creeper", 101L, 201L);
+        assertEquals(1, s1);
+        // Same handle -> no duplicate update
+        int updateCount = backend.updates().size();
+        assertEquals(1, bindless.registerOrUpdate("entity/creeper", 101L, 201L));
+        assertEquals(updateCount, backend.updates().size());
+        // Changed handle -> updates same slot
+        assertEquals(1, bindless.registerOrUpdate("entity/creeper", 102L, 201L));
+        assertEquals(updateCount + 1, backend.updates().size());
+
+        // Deferred 3-frame reclamation on reload
+        bindless.beginResourceReload(10L);
+        int s2 = bindless.registerOrUpdate("entity/creeper", 103L, 201L);
+        assertNotEquals(s1, s2);
+        bindless.reclaimRetiredSlots(12L); // not yet 10 + 3
+        assertEquals(1, bindless.pendingReclamationCount());
+        bindless.reclaimRetiredSlots(13L);
+        assertEquals(0, bindless.pendingReclamationCount());
+
+        // DynamicAnimRegistry: 1-based slot
+        DynamicAnimRegistry anims = new DynamicAnimRegistry();
+        var frame = new DynamicAnimFrameLayout.DynamicAnimFrame(0f, 0f, 0f, 0.1f, 0.1f, 0.1f, 0.25f, 1);
+        int slot = anims.register("block/water_still", frame);
+        assertEquals(1, slot);
+        ByteBuffer buf = ByteBuffer.allocate(DynamicAnimFrameLayout.BYTE_SIZE).order(ByteOrder.LITTLE_ENDIAN);
+        anims.writeAllTo(buf, 0);
+        assertEquals(frame, DynamicAnimFrameLayout.readFrom(buf, 0));
+    }
+}

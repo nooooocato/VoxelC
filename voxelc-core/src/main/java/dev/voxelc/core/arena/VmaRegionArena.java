@@ -1,0 +1,282 @@
+package dev.voxelc.core.arena;
+
+import dev.voxelc.core.layout.GeneralQuadLayout;
+import dev.voxelc.core.layout.PrimId;
+import dev.voxelc.core.layout.QuadData;
+import dev.voxelc.core.layout.SectionMetaLayout;
+
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.function.Predicate;
+import java.util.function.ToIntFunction;
+
+/**
+ * Persistent 9-pool VMA Region Arena managing static Stream 0/1 geometry, per-section auxiliary pools,
+ * residency eviction, and hard 14-bit {@code MAX_RESIDENT_SECTIONS = 16,384} enforcement (Spec 2.8 & 4.2).
+ */
+public final class VmaRegionArena implements AutoCloseable {
+
+    /** World section coordinate key. */
+    public record SectionKey(int sx, int sy, int sz) {
+    }
+
+    /** Metadata describing a resident section in the arena. */
+    public record ResidentSection(
+            SectionKey key,
+            int sectionSlot,
+            int voxelQuadOffset,
+            int voxelQuadCount,
+            int generalQuadOffset,
+            int generalQuadCount,
+            long lastUsedFrame
+    ) {
+    }
+
+    private final ArenaPoolBackend backend;
+    private final RegionArenaAllocator sectionSlotAllocator;
+    private final RegionArenaAllocator voxelQuadAllocator;
+    private final RegionArenaAllocator generalQuadAllocator;
+    private final Map<SectionKey, ResidentSection> residents = new HashMap<>();
+    private final ByteBuffer metaScratch =
+            ByteBuffer.allocate(SectionMetaLayout.BYTE_SIZE).order(ByteOrder.LITTLE_ENDIAN);
+
+    /**
+     * Initializes all 9 VMA Arena pools via {@code backend}.
+     *
+     * @param backend      pool storage backend
+     * @param quadCapacity Stream 0 quad slot capacity ({@code > 0})
+     * @param maxSections  maximum resident sections ({@code [1, 16_384]})
+     */
+    public VmaRegionArena(ArenaPoolBackend backend, int quadCapacity, int maxSections) {
+        this.backend = Objects.requireNonNull(backend, "backend");
+        Map<ArenaPoolId, VmaBufferFactory.PoolSpec> specs =
+                VmaBufferFactory.createArenaPoolSpecs(quadCapacity, maxSections);
+        for (VmaBufferFactory.PoolSpec spec : specs.values()) {
+            backend.allocatePool(spec.pool(), spec.byteSize(), spec.usageFlags());
+        }
+        this.sectionSlotAllocator = new RegionArenaAllocator(maxSections);
+        this.voxelQuadAllocator = new RegionArenaAllocator(quadCapacity);
+        this.generalQuadAllocator = new RegionArenaAllocator(
+                VmaBufferFactory.staticGeneralQuadCapacity(quadCapacity));
+    }
+
+    /**
+     * Uploads or re-uploads a compiled section into the arena, reusing its existing {@code sectionSlot}
+     * on re-upload and evicting lower-priority sections on capacity pressure.
+     *
+     * @param key              section world coordinates
+     * @param voxelQuads       packed Stream 0 quads ({@code voxelQuadCount * 8} bytes)
+     * @param voxelQuadCount   Stream 0 quad count
+     * @param generalQuads     packed Stream 1 quads ({@code generalQuadCount * 80} bytes)
+     * @param generalQuadCount Stream 1 quad count
+     * @param occupancy        optional 512B occupancy bitmap
+     * @param lightGrid        optional 5,832B light grid
+     * @param biomePalette     optional 1,024B biome palette
+     * @param hasTranslucent   whether section contains translucent Stream 1 quads
+     * @param frameIndex       current frame index
+     * @param inFrustumFn      frustum predicate for eviction candidates
+     * @param chebyshevDistFn  Chebyshev distance function for eviction candidates
+     * @return resident section record
+     */
+    public ResidentSection uploadSection(
+            SectionKey key,
+            ByteBuffer voxelQuads,
+            int voxelQuadCount,
+            ByteBuffer generalQuads,
+            int generalQuadCount,
+            ByteBuffer occupancy,
+            ByteBuffer lightGrid,
+            ByteBuffer biomePalette,
+            boolean hasTranslucent,
+            long frameIndex,
+            Predicate<SectionKey> inFrustumFn,
+            ToIntFunction<SectionKey> chebyshevDistFn
+    ) {
+        Objects.requireNonNull(key, "key");
+        ResidentSection existing = residents.get(key);
+        int sectionSlot;
+        if (existing != null) {
+            sectionSlot = existing.sectionSlot();
+            voxelQuadAllocator.free(existing.voxelQuadOffset(), existing.voxelQuadCount());
+            generalQuadAllocator.free(existing.generalQuadOffset(), existing.generalQuadCount());
+        } else {
+            sectionSlot = ArenaEvictionHelper.allocateWithEviction(
+                    () -> sectionSlotAllocator.allocate(1),
+                    () -> buildCandidates(key, inFrustumFn, chebyshevDistFn),
+                    this::evictSection
+            );
+            if (sectionSlot < 0 || sectionSlot >= PrimId.MAX_RESIDENT_SECTIONS) {
+                throw new IllegalStateException("Unable to allocate sectionSlot for " + key);
+            }
+        }
+
+        int voxelOffset = ArenaEvictionHelper.allocateWithEviction(
+                () -> voxelQuadAllocator.allocate(voxelQuadCount),
+                () -> buildCandidates(key, inFrustumFn, chebyshevDistFn),
+                this::evictSection
+        );
+        if (voxelOffset < 0) {
+            throw new IllegalStateException("Unable to allocate " + voxelQuadCount + " voxel quads");
+        }
+
+        int generalOffset = ArenaEvictionHelper.allocateWithEviction(
+                () -> generalQuadAllocator.allocate(generalQuadCount),
+                () -> buildCandidates(key, inFrustumFn, chebyshevDistFn),
+                this::evictSection
+        );
+        if (generalOffset < 0) {
+            voxelQuadAllocator.free(voxelOffset, voxelQuadCount);
+            throw new IllegalStateException("Unable to allocate " + generalQuadCount + " general quads");
+        }
+
+        if (voxelQuadCount > 0 && voxelQuads != null && voxelQuads.remaining() > 0) {
+            backend.writePool(ArenaPoolId.QUAD_DATA, (long) voxelOffset * QuadData.BYTE_SIZE, voxelQuads);
+        }
+        if (generalQuadCount > 0 && generalQuads != null && generalQuads.remaining() > 0) {
+            backend.writePool(ArenaPoolId.STATIC_GENERAL_QUAD,
+                    (long) generalOffset * GeneralQuadLayout.BYTE_SIZE, generalQuads);
+        }
+        writeSectionAux(ArenaPoolId.OCCUPANCY_BITMAP, sectionSlot, occupancy);
+        writeSectionAux(ArenaPoolId.LIGHT_GRID, sectionSlot, lightGrid);
+        writeSectionAux(ArenaPoolId.BIOME_PALETTE, sectionSlot, biomePalette);
+
+        SectionMetaLayout.SectionMeta meta = new SectionMetaLayout.SectionMeta(
+                key.sx(), key.sy(), key.sz(),
+                voxelOffset, voxelQuadCount,
+                generalOffset, generalQuadCount,
+                sectionSlot * SectionMetaLayout.OCCUPANCY_WORDS_PER_SECTION,
+                SectionMetaLayout.packLodAndFlags(0, true, hasTranslucent),
+                sectionSlot
+        );
+        metaScratch.clear();
+        SectionMetaLayout.writeTo(meta, metaScratch, 0);
+        metaScratch.position(0).limit(SectionMetaLayout.BYTE_SIZE);
+        backend.writePool(ArenaPoolId.SECTION_META, (long) sectionSlot * SectionMetaLayout.BYTE_SIZE, metaScratch);
+
+        ResidentSection updated = new ResidentSection(
+                key, sectionSlot, voxelOffset, voxelQuadCount, generalOffset, generalQuadCount, frameIndex);
+        residents.put(key, updated);
+        return updated;
+    }
+
+    private void writeSectionAux(ArenaPoolId pool, int sectionSlot, ByteBuffer data) {
+        if (data != null && data.remaining() > 0) {
+            backend.writePool(pool, (long) sectionSlot * pool.elementByteSize(), data);
+        }
+    }
+
+    private List<ArenaEvictionHelper.ResidentCandidate<SectionKey>> buildCandidates(
+            SectionKey protectedKey,
+            Predicate<SectionKey> inFrustumFn,
+            ToIntFunction<SectionKey> chebyshevDistFn
+    ) {
+        List<ArenaEvictionHelper.ResidentCandidate<SectionKey>> list = new ArrayList<>(residents.size());
+        for (ResidentSection sec : residents.values()) {
+            if (!sec.key().equals(protectedKey)) {
+                list.add(new ArenaEvictionHelper.ResidentCandidate<>(
+                        sec.key(),
+                        inFrustumFn.test(sec.key()),
+                        sec.lastUsedFrame(),
+                        chebyshevDistFn.applyAsInt(sec.key())
+                ));
+            }
+        }
+        return list;
+    }
+
+    /**
+     * Evicts a resident section, freeing its quad and section slots and zeroing its 48B {@code SectionMeta}.
+     *
+     * @param key section key to evict
+     * @return {@code true} if the section was resident and evicted
+     */
+    public boolean evictSection(SectionKey key) {
+        ResidentSection removed = residents.remove(key);
+        if (removed == null) {
+            return false;
+        }
+        voxelQuadAllocator.free(removed.voxelQuadOffset(), removed.voxelQuadCount());
+        generalQuadAllocator.free(removed.generalQuadOffset(), removed.generalQuadCount());
+        sectionSlotAllocator.free(removed.sectionSlot(), 1);
+
+        metaScratch.clear();
+        SectionMetaLayout.writeZeroed(metaScratch, 0);
+        metaScratch.position(0).limit(SectionMetaLayout.BYTE_SIZE);
+        backend.writePool(ArenaPoolId.SECTION_META,
+                (long) removed.sectionSlot() * SectionMetaLayout.BYTE_SIZE, metaScratch);
+        return true;
+    }
+
+    /**
+     * Evicts all resident sections failing the Spec 4.2 retention policy.
+     *
+     * @param maxFrustumDist            maximum frustum distance in sections
+     * @param outOfFrustumRetentionDist out-of-frustum retention distance in sections
+     * @param inFrustumFn               frustum membership predicate
+     * @param chebyshevDistFn           Chebyshev distance function
+     * @return number of sections evicted
+     */
+    public int evictOutOfRetention(
+            int maxFrustumDist,
+            int outOfFrustumRetentionDist,
+            Predicate<SectionKey> inFrustumFn,
+            ToIntFunction<SectionKey> chebyshevDistFn
+    ) {
+        List<SectionKey> toEvict = new ArrayList<>();
+        for (SectionKey key : residents.keySet()) {
+            boolean keep = ArenaEvictionHelper.shouldRetain(
+                    inFrustumFn.test(key),
+                    chebyshevDistFn.applyAsInt(key),
+                    maxFrustumDist,
+                    outOfFrustumRetentionDist
+            );
+            if (!keep) {
+                toEvict.add(key);
+            }
+        }
+        for (SectionKey key : toEvict) {
+            evictSection(key);
+        }
+        return toEvict.size();
+    }
+
+    /** @return exclusive upper bound of active section slots (shrinks on tail eviction). */
+    public int activeSectionSlotBound() {
+        return sectionSlotAllocator.activeBound();
+    }
+
+    /** @return count of currently resident sections. */
+    public int residentCount() {
+        return residents.size();
+    }
+
+    /**
+     * Looks up a resident section by key.
+     *
+     * @param key section key
+     * @return optional resident section
+     */
+    public Optional<ResidentSection> findSection(SectionKey key) {
+        return Optional.ofNullable(residents.get(key));
+    }
+
+    /** Clears all resident state and resets allocators (used on world switch). */
+    public void reset() {
+        residents.clear();
+        sectionSlotAllocator.reset();
+        voxelQuadAllocator.reset();
+        generalQuadAllocator.reset();
+    }
+
+    @Override
+    public void close() {
+        reset();
+        backend.destroyAll();
+    }
+}

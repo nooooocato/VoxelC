@@ -1,0 +1,222 @@
+package dev.voxelc.core.meshing;
+
+import dev.voxelc.core.layout.QuadData;
+import dev.voxelc.core.layout.QuadDirection;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Objects;
+
+/**
+ * Stream 0 2D greedy mesher for full solid opaque voxel faces (Spec Sections 4.2, 5.2.6, and 5.3).
+ *
+ * <p>Key guarantees:
+ * <ul>
+ *   <li>Strictly gated on {@code snapshot.solidVoxelCount() > 0} (Stream-1-only sections skip scan completely).</li>
+ *   <li>Buried 6-solid interior voxels skip material/AO queries while preserving {@code OccupancyBitmap} bits.</li>
+ *   <li>Merges coplanar exposed faces up to {@code 16x16} using a 64-bit key that excludes per-voxel light.</li>
+ * </ul>
+ */
+public final class GreedyMesher {
+
+    private static final int SIZE = VoxelCoords.SECTION_SIZE;
+    private static final long KEY_ACTIVE = 1L << 63;
+    private static final long KEY_BIOME_TINT = 1L << 34;
+    private static final long KEY_CENTER_OCCLUDED = 1L << 17;
+
+    private static final int[][] CORNER_OFFSETS = {
+            {-1, -1},
+            {1, -1},
+            {1, 1},
+            {-1, 1}
+    };
+
+    private GreedyMesher() {
+    }
+
+    /**
+     * Output of Stream 0 greedy meshing for one section.
+     *
+     * @param quads              merged 8B {@link QuadData} faces
+     * @param occupancyBitmap    64x {@code uint64} reserved occupancy bitmap
+     * @param buriedSolidSkipped count of buried solid voxels fast-skipped
+     * @param materialQueries    count of exposed face material queries executed
+     */
+    public record MeshResult(
+            List<QuadData> quads,
+            long[] occupancyBitmap,
+            int buriedSolidSkipped,
+            int materialQueries
+    ) {
+    }
+
+    /**
+     * Greedily meshes all exposed Stream 0 faces in {@code snapshot}.
+     *
+     * @param snapshot pure section snapshot DTO
+     * @return {@link MeshResult}
+     */
+    public static MeshResult mesh(SectionSnapshot snapshot) {
+        Objects.requireNonNull(snapshot, "snapshot");
+        long[] occupancy = new long[VoxelCoords.OCCUPANCY_WORDS];
+        if (snapshot.solidVoxelCount() <= 0) {
+            return new MeshResult(List.of(), occupancy, 0, 0);
+        }
+
+        boolean[] solid = snapshot.solidOpaque();
+        boolean[] aoSolid = snapshot.aoSolid();
+        boolean[] exposed = new boolean[VoxelCoords.CORE_VOLUME];
+        int buriedSkipped = 0;
+
+        for (int y = 0; y < SIZE; y++) {
+            for (int z = 0; z < SIZE; z++) {
+                for (int x = 0; x < SIZE; x++) {
+                    if (!solid[VoxelCoords.paddedIndex(x, y, z)]) {
+                        continue;
+                    }
+                    int coreIdx = VoxelCoords.coreIndex(x, y, z);
+                    occupancy[coreIdx >>> 6] |= 1L << (coreIdx & 63);
+                    if (isBuried(solid, x, y, z)) {
+                        buriedSkipped++;
+                    } else {
+                        exposed[coreIdx] = true;
+                    }
+                }
+            }
+        }
+
+        List<QuadData> quads = new ArrayList<>();
+        long[] sliceKeys = new long[SIZE * SIZE];
+        int materialQueries = 0;
+
+        for (QuadDirection dir : QuadDirection.values()) {
+            int nx = dir.normalX();
+            int ny = dir.normalY();
+            int nz = dir.normalZ();
+            int tux = dir.tangentUX();
+            int tuy = dir.tangentUY();
+            int tuz = dir.tangentUZ();
+            int tvx = dir.tangentVX();
+            int tvy = dir.tangentVY();
+            int tvz = dir.tangentVZ();
+
+            for (int slice = 0; slice < SIZE; slice++) {
+                boolean anyInSlice = false;
+                for (int v = 0; v < SIZE; v++) {
+                    for (int u = 0; u < SIZE; u++) {
+                        int x = coordAlongAxis(nx, slice) + u * tux + v * tvx;
+                        int y = coordAlongAxis(ny, slice) + u * tuy + v * tvy;
+                        int z = coordAlongAxis(nz, slice) + u * tuz + v * tvz;
+                        int cell = v * SIZE + u;
+                        int coreIdx = VoxelCoords.coreIndex(x, y, z);
+                        if (!exposed[coreIdx] || solid[VoxelCoords.paddedIndex(x + nx, y + ny, z + nz)]) {
+                            sliceKeys[cell] = 0L;
+                            continue;
+                        }
+                        SectionSnapshot.FaceMaterial mat = snapshot.materialResolver().resolve(x, y, z, dir);
+                        materialQueries++;
+                        int ao0 = cornerAo(aoSolid, x + nx, y + ny, z + nz, dir, 0);
+                        int ao1 = cornerAo(aoSolid, x + nx, y + ny, z + nz, dir, 1);
+                        int ao2 = cornerAo(aoSolid, x + nx, y + ny, z + nz, dir, 2);
+                        int ao3 = cornerAo(aoSolid, x + nx, y + ny, z + nz, dir, 3);
+                        int packedAo = QuadData.packCornerAo(ao0, ao1, ao2, ao3);
+                        boolean centerOcc = aoSolid[VoxelCoords.paddedIndex(x + nx, y + ny, z + nz)];
+                        sliceKeys[cell] = buildMergeKey(mat, packedAo, centerOcc);
+                        anyInSlice = true;
+                    }
+                }
+                if (!anyInSlice) {
+                    continue;
+                }
+                greedyMergeSlice(sliceKeys, dir, slice, quads);
+            }
+        }
+
+        return new MeshResult(List.copyOf(quads), occupancy, buriedSkipped, materialQueries);
+    }
+
+    private static boolean isBuried(boolean[] solid, int x, int y, int z) {
+        return solid[VoxelCoords.paddedIndex(x + 1, y, z)]
+                && solid[VoxelCoords.paddedIndex(x - 1, y, z)]
+                && solid[VoxelCoords.paddedIndex(x, y + 1, z)]
+                && solid[VoxelCoords.paddedIndex(x, y - 1, z)]
+                && solid[VoxelCoords.paddedIndex(x, y, z + 1)]
+                && solid[VoxelCoords.paddedIndex(x, y, z - 1)];
+    }
+
+    private static int coordAlongAxis(int normalComponent, int slice) {
+        return normalComponent != 0 ? slice : 0;
+    }
+
+    private static int cornerAo(boolean[] aoSolid, int bx, int by, int bz, QuadDirection dir, int corner) {
+        int du = CORNER_OFFSETS[corner][0];
+        int dv = CORNER_OFFSETS[corner][1];
+        boolean s1 = aoSolid[VoxelCoords.paddedIndex(
+                bx + du * dir.tangentUX(), by + du * dir.tangentUY(), bz + du * dir.tangentUZ())];
+        boolean s2 = aoSolid[VoxelCoords.paddedIndex(
+                bx + dv * dir.tangentVX(), by + dv * dir.tangentVY(), bz + dv * dir.tangentVZ())];
+        if (s1 && s2) {
+            return 0;
+        }
+        boolean c = aoSolid[VoxelCoords.paddedIndex(
+                bx + du * dir.tangentUX() + dv * dir.tangentVX(),
+                by + du * dir.tangentUY() + dv * dir.tangentVY(),
+                bz + du * dir.tangentUZ() + dv * dir.tangentVZ())];
+        return 3 - ((s1 ? 1 : 0) + (s2 ? 1 : 0) + (c ? 1 : 0));
+    }
+
+    private static long buildMergeKey(SectionSnapshot.FaceMaterial mat, int packedAo, boolean centerOccluded) {
+        return KEY_ACTIVE
+                | (mat.biomeTint() ? KEY_BIOME_TINT : 0L)
+                | ((long) (packedAo & 0xFF) << 26)
+                | ((long) (mat.biomeColorIdx() & 0xFF) << 18)
+                | (centerOccluded ? KEY_CENTER_OCCLUDED : 0L)
+                | (mat.materialId() & 0xFFFFL);
+    }
+
+    private static void greedyMergeSlice(long[] sliceKeys, QuadDirection dir, int slice, List<QuadData> out) {
+        for (int v = 0; v < SIZE; v++) {
+            for (int u = 0; u < SIZE; u++) {
+                long key = sliceKeys[v * SIZE + u];
+                if (key == 0L) {
+                    continue;
+                }
+                int width = 1;
+                while (u + width < SIZE && sliceKeys[v * SIZE + (u + width)] == key) {
+                    width++;
+                }
+                int height = 1;
+                outer:
+                while (v + height < SIZE) {
+                    for (int du = 0; du < width; du++) {
+                        if (sliceKeys[(v + height) * SIZE + (u + du)] != key) {
+                            break outer;
+                        }
+                    }
+                    height++;
+                }
+                for (int dv = 0; dv < height; dv++) {
+                    for (int du = 0; du < width; du++) {
+                        sliceKeys[(v + dv) * SIZE + (u + du)] = 0L;
+                    }
+                }
+
+                int x = coordAlongAxis(dir.normalX(), slice) + u * dir.tangentUX() + v * dir.tangentVX();
+                int y = coordAlongAxis(dir.normalY(), slice) + u * dir.tangentUY() + v * dir.tangentVY();
+                int z = coordAlongAxis(dir.normalZ(), slice) + u * dir.tangentUZ() + v * dir.tangentVZ();
+                int packedAo = (int) ((key >>> 26) & 0xFF);
+                out.add(new QuadData(
+                        x, y, z, width, height, dir,
+                        packedAo & 0x3,
+                        (packedAo >>> 2) & 0x3,
+                        (packedAo >>> 4) & 0x3,
+                        (packedAo >>> 6) & 0x3,
+                        (key & KEY_BIOME_TINT) != 0L,
+                        (int) (key & 0xFFFFL),
+                        (key & KEY_CENTER_OCCLUDED) != 0L,
+                        (int) ((key >>> 18) & 0xFF)
+                ));
+            }
+        }
+    }
+}

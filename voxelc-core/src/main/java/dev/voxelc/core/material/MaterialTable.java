@@ -1,0 +1,215 @@
+package dev.voxelc.core.material;
+
+import dev.voxelc.core.layout.MaterialEntryLayout;
+import dev.voxelc.core.layout.MaterialVariantLayout;
+
+import java.nio.ByteBuffer;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Objects;
+
+/**
+ * Global {@code MaterialEntry} (32B) and {@code MaterialVariant} (24B) table with weighted GCD expansion
+ * ({@code <= 64} variants), D4 Jacobian classification, and clean reset on resource-pack reload
+ * (Spec Sections 2.6, 4.2, and 5.2.7).
+ */
+public final class MaterialTable {
+
+    /** Maximum expanded variants per material entry. */
+    public static final int MAX_EXPANDED_VARIANTS = 64;
+
+    /**
+     * Input variant specification with positive selection weight.
+     *
+     * @param uvMinU      minimum atlas U
+     * @param uvMinV      minimum atlas V
+     * @param uvMaxU      maximum atlas U
+     * @param uvMaxV      maximum atlas V
+     * @param uvTransform packed D4 UV transform
+     * @param extraFlags  additional flags
+     * @param weight      positive selection weight ({@code >= 1})
+     */
+    public record WeightedVariantInput(
+            float uvMinU, float uvMinV,
+            float uvMaxU, float uvMaxV,
+            int uvTransform, int extraFlags,
+            int weight
+    ) {
+        public WeightedVariantInput {
+            if (weight < 1) {
+                throw new IllegalArgumentException("weight must be >= 1, got " + weight);
+            }
+        }
+    }
+
+    private final List<MaterialEntryLayout.MaterialEntry> entries = new ArrayList<>();
+    private final List<MaterialVariantLayout.MaterialVariant> variants = new ArrayList<>();
+
+    /**
+     * Registers a material entry and expands its weighted variants via GCD normalization (capped at 64).
+     *
+     * @param tintType     tint type ({@code 0..6})
+     * @param flags        packed {@code MaterialEntry.flags}
+     * @param overlayMatId overlay material ID ({@code 0 = none})
+     * @param textureSlot  bindless texture slot ({@code 0 = uBlockAtlas})
+     * @param animSlot     1-based animation slot ({@code 0 = static})
+     * @param cutoutMaskId 1-based cutout mask ID ({@code 0 = none})
+     * @param weighted     non-empty list of weighted variants
+     * @return assigned material ID
+     */
+    public int registerMaterial(
+            int tintType,
+            int flags,
+            int overlayMatId,
+            int textureSlot,
+            int animSlot,
+            int cutoutMaskId,
+            List<WeightedVariantInput> weighted
+    ) {
+        Objects.requireNonNull(weighted, "weighted");
+        if (weighted.isEmpty()) {
+            throw new IllegalArgumentException("weighted variants must not be empty");
+        }
+        if (entries.size() >= MaterialEntryLayout.MAX_ENTRIES) {
+            throw new IllegalStateException("MaterialEntry table full (" + MaterialEntryLayout.MAX_ENTRIES + ")");
+        }
+
+        int[] counts = expandWeights(weighted);
+        int totalExpanded = 0;
+        for (int c : counts) {
+            totalExpanded += c;
+        }
+        if (variants.size() + totalExpanded > MaterialVariantLayout.MAX_VARIANTS) {
+            throw new IllegalStateException("MaterialVariant table full (" + MaterialVariantLayout.MAX_VARIANTS + ")");
+        }
+
+        int variantOffset = variants.size();
+        for (int i = 0; i < weighted.size(); i++) {
+            WeightedVariantInput w = weighted.get(i);
+            MaterialVariantLayout.MaterialVariant v = new MaterialVariantLayout.MaterialVariant(
+                    w.uvMinU(), w.uvMinV(), w.uvMaxU(), w.uvMaxV(), w.uvTransform(), w.extraFlags());
+            for (int r = 0; r < counts[i]; r++) {
+                variants.add(v);
+            }
+        }
+
+        int materialId = entries.size();
+        entries.add(new MaterialEntryLayout.MaterialEntry(
+                variantOffset, totalExpanded, tintType, flags,
+                overlayMatId, textureSlot, animSlot, cutoutMaskId));
+        return materialId;
+    }
+
+    private static int[] expandWeights(List<WeightedVariantInput> weighted) {
+        int n = weighted.size();
+        int g = weighted.getFirst().weight();
+        for (int i = 1; i < n; i++) {
+            g = gcd(g, weighted.get(i).weight());
+        }
+        int[] counts = new int[n];
+        int sum = 0;
+        for (int i = 0; i < n; i++) {
+            counts[i] = weighted.get(i).weight() / g;
+            sum += counts[i];
+        }
+        if (sum <= MAX_EXPANDED_VARIANTS) {
+            return counts;
+        }
+        // Proportional downscale preserving >= 1 per variant and total <= 64
+        double scale = (double) MAX_EXPANDED_VARIANTS / sum;
+        int scaledSum = 0;
+        for (int i = 0; i < n; i++) {
+            counts[i] = Math.max(1, (int) Math.floor(counts[i] * scale));
+            scaledSum += counts[i];
+        }
+        for (int i = n - 1; i >= 0 && scaledSum > MAX_EXPANDED_VARIANTS; i--) {
+            if (counts[i] > 1) {
+                int drop = Math.min(counts[i] - 1, scaledSum - MAX_EXPANDED_VARIANTS);
+                counts[i] -= drop;
+                scaledSum -= drop;
+            }
+        }
+        return counts;
+    }
+
+    private static int gcd(int a, int b) {
+        int x = a;
+        int y = b;
+        while (y != 0) {
+            int t = x % y;
+            x = y;
+            y = t;
+        }
+        return Math.max(1, x);
+    }
+
+    /**
+     * Classifies a 2D sprite UV Jacobian {@code [[duDs, duDt], [dvDs, dvDt]]} into a canonical D4
+     * transform, detecting mirrored models via {@code det < 0} (Spec Section 4.2).
+     *
+     * @param duDs {@code dU / ds}
+     * @param dvDs {@code dV / ds}
+     * @param duDt {@code dU / dt}
+     * @param dvDt {@code dV / dt}
+     * @return packed {@code uvTransform} ({@code [1:0]} rot90, {@code [2]} flipU, {@code [3]} flipV)
+     */
+    public static int classifyD4Transform(float duDs, float dvDs, float duDt, float dvDt) {
+        float det = duDs * dvDt - dvDs * duDt;
+        boolean flipU = det < 0.0f;
+        float adjDuDs = flipU ? -duDs : duDs;
+        float adjDvDs = flipU ? -dvDs : dvDs;
+
+        int rot90;
+        if (Math.abs(adjDuDs) >= Math.abs(adjDvDs)) {
+            rot90 = adjDuDs >= 0.0f ? 0 : 2;
+        } else {
+            rot90 = adjDvDs >= 0.0f ? 1 : 3;
+        }
+        return MaterialVariantLayout.packUvTransform(rot90, flipU, false);
+    }
+
+    /** @param materialId entry index @return {@link MaterialEntryLayout.MaterialEntry}. */
+    public MaterialEntryLayout.MaterialEntry entry(int materialId) {
+        return entries.get(materialId);
+    }
+
+    /** @return number of registered material entries. */
+    public int entryCount() {
+        return entries.size();
+    }
+
+    /** @return number of expanded material variants. */
+    public int variantCount() {
+        return variants.size();
+    }
+
+    /**
+     * Writes all material entries into {@code buf} starting at {@code byteOffset}.
+     *
+     * @param buf        target little-endian buffer
+     * @param byteOffset starting byte offset
+     */
+    public void writeEntriesTo(ByteBuffer buf, int byteOffset) {
+        for (int i = 0; i < entries.size(); i++) {
+            MaterialEntryLayout.writeTo(entries.get(i), buf, byteOffset + i * MaterialEntryLayout.BYTE_SIZE);
+        }
+    }
+
+    /**
+     * Writes all material variants into {@code buf} starting at {@code byteOffset}.
+     *
+     * @param buf        target little-endian buffer
+     * @param byteOffset starting byte offset
+     */
+    public void writeVariantsTo(ByteBuffer buf, int byteOffset) {
+        for (int i = 0; i < variants.size(); i++) {
+            MaterialVariantLayout.writeTo(variants.get(i), buf, byteOffset + i * MaterialVariantLayout.BYTE_SIZE);
+        }
+    }
+
+    /** Resets both entry and variant tables on resource-pack reload (prevents orphan growth, Spec 5.2.7). */
+    public void reset() {
+        entries.clear();
+        variants.clear();
+    }
+}

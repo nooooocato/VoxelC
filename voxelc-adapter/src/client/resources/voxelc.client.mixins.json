@@ -6,9 +6,11 @@
   "client": [
     "ClientLevelMixin",
     "DebugScreenOverlayMixin",
+    "FrontendGpuDeviceAccessor",
     "GameRendererMixin",
     "LevelRendererMixin",
     "VulkanCommandEncoderAccessor",
+    "VulkanConstMixin",
     "VulkanDeviceAccessor"
   ],
   "injectors": {

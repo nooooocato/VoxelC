@@ -1,0 +1,156 @@
+package dev.voxelc.adapter.backend;
+
+import dev.voxelc.core.hardware.CapabilityEvaluator;
+import dev.voxelc.core.hardware.OpenClDeviceInfo;
+import dev.voxelc.core.hardware.VulkanPhysicalDeviceInfo;
+import dev.voxelc.testutil.HardwareProbeFixtures;
+import java.util.List;
+import java.util.Optional;
+import java.util.Set;
+import org.junit.jupiter.api.Test;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+class RenderpearlVulkanBackendPortTest {
+
+    @Test
+    void probesActiveVulkanHardwareAndSolvesAdaptiveParameters() {
+        VulkanPhysicalDeviceInfo rtx4090 = HardwareProbeFixtures.rtx4090();
+        RenderpearlVulkanBackendPort port = new RenderpearlVulkanBackendPort(
+                new StubProbeSource(
+                        true,
+                        101L,
+                        202L,
+                        303L,
+                        Set.of(
+                                "shaderInt64",
+                                "shaderBufferInt64Atomics",
+                                "shaderSharedInt64Atomics",
+                                "descriptorIndexing",
+                                "VK_EXT_subgroup_size_control"
+                        ),
+                        Optional.of(rtx4090),
+                        null
+                )
+        );
+
+        assertTrue(port.isVulkanBackendActive());
+        assertEquals(101L, port.physicalDeviceHandle());
+        assertEquals(202L, port.deviceHandle());
+        assertEquals(303L, port.currentCommandBufferHandle());
+        assertTrue(port.isBufferInt64AtomicsEnabled());
+        assertTrue(port.isSharedInt64AtomicsEnabled());
+        assertTrue(port.isBindlessTexturesEnabled());
+        assertTrue(port.isSubgroupSizeControlEnabled());
+
+        RenderpearlVulkanBackendPort.ProbeResult result = port.probeIfNeeded(true);
+        assertEquals(CapabilityEvaluator.BackendStatus.ACTIVE, result.decision().status());
+        assertTrue(result.decision().isActive());
+        assertTrue(result.solvedParameters().isPresent());
+        assertEquals(rtx4090.deviceName(), result.hardwareSnapshot().gpuName());
+        assertEquals(result, port.probeIfNeeded(true));
+    }
+
+    @Test
+    void reportsMissingInt64AtomicsAndUnsupportedBackendClearly() {
+        RenderpearlVulkanBackendPort missingAtomics = new RenderpearlVulkanBackendPort(
+                new StubProbeSource(
+                        true,
+                        10L,
+                        20L,
+                        0L,
+                        Set.of("shaderInt64"),
+                        Optional.of(HardwareProbeFixtures.pascal1070()),
+                        null
+                )
+        );
+        RenderpearlVulkanBackendPort.ProbeResult missingResult = missingAtomics.probeIfNeeded(true);
+        assertEquals(CapabilityEvaluator.BackendStatus.MISSING_INT64_ATOMICS, missingResult.decision().status());
+        assertFalse(missingResult.decision().isActive());
+        assertTrue(missingResult.decision().reason().contains("shaderBufferInt64Atomics"));
+
+        RenderpearlVulkanBackendPort nonVulkan = new RenderpearlVulkanBackendPort(
+                new StubProbeSource(false, 0L, 0L, 0L, Set.of(), Optional.empty(), null)
+        );
+        RenderpearlVulkanBackendPort.ProbeResult nonVkResult = nonVulkan.probeIfNeeded(true);
+        assertEquals(CapabilityEvaluator.BackendStatus.UNSUPPORTED_BACKEND, nonVkResult.decision().status());
+        assertFalse(nonVkResult.decision().isActive());
+    }
+
+    @Test
+    void catchesProbeExceptionsAndReturnsInitFailedWithReason() {
+        RenderpearlVulkanBackendPort broken = new RenderpearlVulkanBackendPort(
+                new StubProbeSource(
+                        true,
+                        1L,
+                        2L,
+                        0L,
+                        Set.of("shaderInt64", "shaderBufferInt64Atomics"),
+                        Optional.empty(),
+                        new IllegalStateException("vkGetPhysicalDeviceProperties failed")
+                )
+        );
+
+        RenderpearlVulkanBackendPort.ProbeResult result = broken.probeIfNeeded(true);
+        assertEquals(CapabilityEvaluator.BackendStatus.INIT_FAILED, result.decision().status());
+        assertFalse(result.decision().isActive());
+        assertEquals("vkGetPhysicalDeviceProperties failed", result.decision().reason());
+    }
+
+    private record StubProbeSource(
+            boolean vulkanActive,
+            long physHandle,
+            long devHandle,
+            long cmdHandle,
+            Set<String> features,
+            Optional<VulkanPhysicalDeviceInfo> vkInfo,
+            RuntimeException probeError
+    ) implements RenderpearlVulkanBackendPort.BackendProbeSource {
+
+        @Override
+        public boolean isVulkanBackendActive() {
+            return vulkanActive;
+        }
+
+        @Override
+        public long physicalDeviceHandle() {
+            return physHandle;
+        }
+
+        @Override
+        public long deviceHandle() {
+            return devHandle;
+        }
+
+        @Override
+        public long currentCommandBufferHandle() {
+            return cmdHandle;
+        }
+
+        @Override
+        public Set<String> enabledFeatures() {
+            return features;
+        }
+
+        @Override
+        public Optional<VulkanPhysicalDeviceInfo> probeVulkanPhysicalDevice(
+                boolean shaderInt64,
+                boolean shaderBufferInt64Atomics,
+                boolean shaderSharedInt64Atomics,
+                boolean bindlessTextures,
+                boolean subgroupSizeControl
+        ) {
+            if (probeError != null) {
+                throw probeError;
+            }
+            return vkInfo;
+        }
+
+        @Override
+        public List<OpenClDeviceInfo> probeOpenClDevices() {
+            return List.of();
+        }
+    }
+}

@@ -1,0 +1,397 @@
+package dev.voxelc.adapter.backend;
+
+import com.mojang.blaze3d.systems.RenderSystem;
+import com.mojang.renderpearl.api.device.GpuDevice;
+import com.mojang.renderpearl.backend.api.GpuDeviceBackend;
+import com.mojang.renderpearl.backend.vulkan.VulkanCommandEncoder;
+import com.mojang.renderpearl.backend.vulkan.VulkanDevice;
+import com.mojang.renderpearl.backend.vulkan.init.FeatureSet;
+import com.mojang.renderpearl.backend.vulkan.init.VulkanFeature;
+import dev.voxelc.adapter.mixin.FrontendGpuDeviceAccessor;
+import dev.voxelc.adapter.mixin.VulkanCommandEncoderAccessor;
+import dev.voxelc.adapter.mixin.VulkanDeviceAccessor;
+import dev.voxelc.adapter.port.VulkanBackendPort;
+import dev.voxelc.api.HardwareSnapshot;
+import dev.voxelc.core.hardware.AdaptiveParameterSolver;
+import dev.voxelc.core.hardware.CapabilityEvaluator;
+import dev.voxelc.core.hardware.OpenClDeviceInfo;
+import dev.voxelc.core.hardware.OpenClDeviceProber;
+import dev.voxelc.core.hardware.VulkanOpenClDeviceMatcher;
+import dev.voxelc.core.hardware.VulkanPhysicalDeviceInfo;
+import dev.voxelc.core.hardware.VulkanPhysicalDeviceProber;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.Set;
+import org.lwjgl.vulkan.VkCommandBuffer;
+import org.lwjgl.vulkan.VkDevice;
+import org.lwjgl.vulkan.VkPhysicalDevice;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+/**
+ * Live Renderpearl {@link VulkanBackendPort} implementation that unwraps Minecraft 26.3's active
+ * {@link VulkanDevice}, runs hardware probing and {@link CapabilityEvaluator} /
+ * {@link AdaptiveParameterSolver} lazily on first frame, and emits explicit INFO/WARN/ERROR
+ * diagnostics (Spec Sections 3.7 &amp; 4.1).
+ */
+public final class RenderpearlVulkanBackendPort implements VulkanBackendPort {
+
+    private static final Logger LOGGER = LoggerFactory.getLogger("voxelc");
+
+    /**
+     * Immutable outcome of lazy hardware probing and capability evaluation.
+     *
+     * @param decision         evaluated capability decision
+     * @param hardwareSnapshot API hardware snapshot (defaults to {@link HardwareSnapshot#UNKNOWN})
+     * @param solvedParameters solved adaptive parameters, if Vulkan hardware was probed
+     */
+    public record ProbeResult(
+            CapabilityEvaluator.CapabilityDecision decision,
+            HardwareSnapshot hardwareSnapshot,
+            Optional<AdaptiveParameterSolver.SolvedParameters> solvedParameters
+    ) {
+        public ProbeResult {
+            Objects.requireNonNull(decision, "decision");
+            Objects.requireNonNull(hardwareSnapshot, "hardwareSnapshot");
+            Objects.requireNonNull(solvedParameters, "solvedParameters");
+        }
+    }
+
+    /**
+     * Low-level backend probe source decoupled from live RenderSystem singletons for headless tests.
+     */
+    public interface BackendProbeSource {
+        /** Returns whether Renderpearl's active backend is Vulkan. */
+        boolean isVulkanBackendActive();
+
+        /** Returns native {@code VkPhysicalDevice} handle, or {@code 0L}. */
+        long physicalDeviceHandle();
+
+        /** Returns native {@code VkDevice} handle, or {@code 0L}. */
+        long deviceHandle();
+
+        /** Returns active {@code VkCommandBuffer} handle, or {@code 0L}. */
+        long currentCommandBufferHandle();
+
+        /** Returns enabled Renderpearl feature/extension names. */
+        Set<String> enabledFeatures();
+
+        /** Probes physical device properties (may return empty if non-Vulkan or unavailable). */
+        Optional<VulkanPhysicalDeviceInfo> probeVulkanPhysicalDevice(
+                boolean shaderInt64,
+                boolean shaderBufferInt64Atomics,
+                boolean shaderSharedInt64Atomics,
+                boolean bindlessTextures,
+                boolean subgroupSizeControl
+        );
+
+        /** Probes available OpenCL GPU devices (must never throw). */
+        default List<OpenClDeviceInfo> probeOpenClDevices() {
+            return OpenClDeviceProber.probeGpuDevices();
+        }
+    }
+
+    private final BackendProbeSource source;
+    private volatile ProbeResult cachedProbeResult;
+
+    /**
+     * Creates a live backend port backed by Minecraft 26.3's {@link RenderSystem#tryGetDevice()}.
+     */
+    public RenderpearlVulkanBackendPort() {
+        this(new LiveRenderpearlProbeSource());
+    }
+
+    /**
+     * Creates a backend port backed by a custom {@link BackendProbeSource} (for unit testing).
+     *
+     * @param source backend probe source
+     */
+    public RenderpearlVulkanBackendPort(BackendProbeSource source) {
+        this.source = Objects.requireNonNull(source, "source");
+    }
+
+    /**
+     * Lazily probes the Vulkan/OpenCL hardware, evaluates {@link CapabilityEvaluator}, solves
+     * adaptive parameters, and logs a clear diagnostic summary once.
+     *
+     * @param enabledByUser whether VoxelC is enabled by user config
+     * @return cached or newly computed {@link ProbeResult}
+     */
+    public ProbeResult probeIfNeeded(boolean enabledByUser) {
+        ProbeResult existing = cachedProbeResult;
+        if (existing != null) {
+            return existing;
+        }
+        synchronized (this) {
+            if (cachedProbeResult != null) {
+                return cachedProbeResult;
+            }
+            ProbeResult computed = executeProbe(enabledByUser);
+            cachedProbeResult = computed;
+            return computed;
+        }
+    }
+
+    /**
+     * Returns the last cached {@link ProbeResult}, if {@link #probeIfNeeded(boolean)} has run.
+     *
+     * @return optional probe result
+     */
+    public Optional<ProbeResult> lastProbeResult() {
+        return Optional.ofNullable(cachedProbeResult);
+    }
+
+    /** Clears the cached probe result (e.g. after device teardown). */
+    public void resetProbe() {
+        synchronized (this) {
+            cachedProbeResult = null;
+        }
+    }
+
+    @Override
+    public boolean isVulkanBackendActive() {
+        return source.isVulkanBackendActive();
+    }
+
+    @Override
+    public long physicalDeviceHandle() {
+        return source.physicalDeviceHandle();
+    }
+
+    @Override
+    public long deviceHandle() {
+        return source.deviceHandle();
+    }
+
+    @Override
+    public long currentCommandBufferHandle() {
+        return source.currentCommandBufferHandle();
+    }
+
+    @Override
+    public Set<String> enabledFeatures() {
+        return source.enabledFeatures();
+    }
+
+    @Override
+    public boolean isBufferInt64AtomicsEnabled() {
+        Set<String> features = enabledFeatures();
+        return hasFeature(features, "shaderInt64")
+                && hasFeature(features, "shaderBufferInt64Atomics");
+    }
+
+    @Override
+    public boolean isSharedInt64AtomicsEnabled() {
+        return hasFeature(enabledFeatures(), "shaderSharedInt64Atomics");
+    }
+
+    @Override
+    public boolean isBindlessTexturesEnabled() {
+        Set<String> features = enabledFeatures();
+        return hasFeature(features, "descriptorIndexing")
+                || hasFeature(features, "runtimeDescriptorArray")
+                || hasFeature(features, "VK_EXT_descriptor_indexing");
+    }
+
+    @Override
+    public boolean isSubgroupSizeControlEnabled() {
+        Set<String> features = enabledFeatures();
+        return hasFeature(features, "subgroupSizeControl")
+                || hasFeature(features, "VK_EXT_subgroup_size_control");
+    }
+
+    private ProbeResult executeProbe(boolean enabledByUser) {
+        try {
+            boolean vulkanActive = source.isVulkanBackendActive();
+            Set<String> features = vulkanActive ? source.enabledFeatures() : Set.of();
+            boolean shaderInt64 = hasFeature(features, "shaderInt64");
+            boolean bufferInt64Atomics = hasFeature(features, "shaderBufferInt64Atomics");
+            boolean sharedInt64Atomics = hasFeature(features, "shaderSharedInt64Atomics");
+            boolean bindless = hasFeature(features, "descriptorIndexing")
+                    || hasFeature(features, "runtimeDescriptorArray")
+                    || hasFeature(features, "VK_EXT_descriptor_indexing");
+            boolean subgroupControl = hasFeature(features, "subgroupSizeControl")
+                    || hasFeature(features, "VK_EXT_subgroup_size_control");
+
+            CapabilityEvaluator.CapabilityDecision decision = CapabilityEvaluator.evaluate(
+                    new CapabilityEvaluator.CapabilityInput(
+                            enabledByUser,
+                            vulkanActive,
+                            shaderInt64,
+                            bufferInt64Atomics,
+                            false,
+                            "",
+                            sharedInt64Atomics,
+                            bindless,
+                            subgroupControl
+                    )
+            );
+
+            HardwareSnapshot hwSnapshot = HardwareSnapshot.UNKNOWN;
+            Optional<AdaptiveParameterSolver.SolvedParameters> solvedOpt = Optional.empty();
+
+            if (vulkanActive) {
+                Optional<VulkanPhysicalDeviceInfo> vkInfoOpt = source.probeVulkanPhysicalDevice(
+                        shaderInt64, bufferInt64Atomics, sharedInt64Atomics, bindless, subgroupControl
+                );
+                if (vkInfoOpt.isPresent()) {
+                    VulkanPhysicalDeviceInfo vkInfo = vkInfoOpt.get();
+                    List<OpenClDeviceInfo> clDevices = source.probeOpenClDevices();
+                    VulkanOpenClDeviceMatcher.MatchResult match =
+                            VulkanOpenClDeviceMatcher.match(vkInfo, clDevices);
+                    AdaptiveParameterSolver.SolvedParameters solved =
+                            AdaptiveParameterSolver.solve(vkInfo, match.matchedDevice());
+                    hwSnapshot = solved.toHardwareSnapshot(vkInfo);
+                    solvedOpt = Optional.of(solved);
+                }
+            }
+
+            logProbeSummary(decision, hwSnapshot);
+            return new ProbeResult(decision, hwSnapshot, solvedOpt);
+        } catch (Throwable t) {
+            String reason = t.getMessage() != null ? t.getMessage() : t.getClass().getSimpleName();
+            LOGGER.error("[VoxelC] Vulkan backend probe failed (falling back to vanilla): {}", reason, t);
+            CapabilityEvaluator.CapabilityDecision failed = CapabilityEvaluator.evaluate(
+                    new CapabilityEvaluator.CapabilityInput(
+                            enabledByUser, true, true, true, true, reason, false, false, false
+                    )
+            );
+            return new ProbeResult(failed, HardwareSnapshot.UNKNOWN, Optional.empty());
+        }
+    }
+
+    private static void logProbeSummary(
+            CapabilityEvaluator.CapabilityDecision decision,
+            HardwareSnapshot hw
+    ) {
+        if (decision.isActive()) {
+            LOGGER.info(
+                    "[VoxelC] Backend ACTIVE | GPU: {} | Vulkan: {} | Tier: {} | Optional[sharedInt64={}, bindless={}, subgroupCtrl={}]",
+                    hw.gpuName(),
+                    hw.vulkanApiVersion(),
+                    hw.architectureTier(),
+                    decision.shaderSharedInt64Atomics(),
+                    decision.bindlessTextures(),
+                    decision.subgroupSizeControl()
+            );
+        } else {
+            LOGGER.warn(
+                    "[VoxelC] Backend {} | Reason: {} | GPU: {} | Vulkan: {} | Tier: {}",
+                    decision.status().name(),
+                    decision.reason(),
+                    hw.gpuName(),
+                    hw.vulkanApiVersion(),
+                    hw.architectureTier()
+            );
+        }
+    }
+
+    private static boolean hasFeature(Set<String> features, String name) {
+        for (String f : features) {
+            if (f.equalsIgnoreCase(name)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static final class LiveRenderpearlProbeSource implements BackendProbeSource {
+
+        @Override
+        public boolean isVulkanBackendActive() {
+            return unwrapVulkanDevice() != null;
+        }
+
+        @Override
+        public long physicalDeviceHandle() {
+            VkDevice device = unwrapVkDevice();
+            if (device == null) {
+                return 0L;
+            }
+            VkPhysicalDevice phys = device.getPhysicalDevice();
+            return phys != null ? phys.address() : 0L;
+        }
+
+        @Override
+        public long deviceHandle() {
+            VkDevice device = unwrapVkDevice();
+            return device != null ? device.address() : 0L;
+        }
+
+        @Override
+        public long currentCommandBufferHandle() {
+            VulkanDevice vd = unwrapVulkanDevice();
+            if (vd == null) {
+                return 0L;
+            }
+            VulkanCommandEncoder encoder = ((VulkanDeviceAccessor) (Object) vd).voxelc$getCommandEncoder();
+            if (encoder == null) {
+                return 0L;
+            }
+            VkCommandBuffer cmd = ((VulkanCommandEncoderAccessor) (Object) encoder).voxelc$getCurrentCommandBuffer();
+            return cmd != null ? cmd.address() : 0L;
+        }
+
+        @Override
+        public Set<String> enabledFeatures() {
+            VulkanDevice vd = unwrapVulkanDevice();
+            if (vd == null) {
+                return Set.of();
+            }
+            FeatureSet fs = ((VulkanDeviceAccessor) (Object) vd).voxelc$getEnabledFeatures();
+            if (fs == null) {
+                return Set.of();
+            }
+            Set<String> names = new LinkedHashSet<>(fs.extensions());
+            for (VulkanFeature f : fs.features()) {
+                if (f != null && f.name() != null) {
+                    names.add(f.name());
+                }
+            }
+            return Set.copyOf(names);
+        }
+
+        @Override
+        public Optional<VulkanPhysicalDeviceInfo> probeVulkanPhysicalDevice(
+                boolean shaderInt64,
+                boolean shaderBufferInt64Atomics,
+                boolean shaderSharedInt64Atomics,
+                boolean bindlessTextures,
+                boolean subgroupSizeControl
+        ) {
+            VkDevice device = unwrapVkDevice();
+            if (device == null || device.getPhysicalDevice() == null) {
+                return Optional.empty();
+            }
+            return Optional.of(VulkanPhysicalDeviceProber.probe(
+                    device.getPhysicalDevice(),
+                    shaderInt64,
+                    shaderBufferInt64Atomics,
+                    shaderSharedInt64Atomics,
+                    bindlessTextures,
+                    subgroupSizeControl
+            ));
+        }
+
+        private static VulkanDevice unwrapVulkanDevice() {
+            GpuDevice frontend = RenderSystem.tryGetDevice();
+            if (frontend instanceof FrontendGpuDeviceAccessor accessor) {
+                GpuDeviceBackend backend = accessor.voxelc$getBackend();
+                if (backend instanceof VulkanDevice vd) {
+                    return vd;
+                }
+            }
+            return null;
+        }
+
+        private static VkDevice unwrapVkDevice() {
+            VulkanDevice vd = unwrapVulkanDevice();
+            if (vd == null) {
+                return null;
+            }
+            return ((VulkanDeviceAccessor) (Object) vd).voxelc$getVkDevice();
+        }
+    }
+}

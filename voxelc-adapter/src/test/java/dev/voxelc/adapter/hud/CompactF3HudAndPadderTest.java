@@ -24,7 +24,7 @@ class CompactF3HudAndPadderTest {
     }
 
     @Test
-    void formatsFourLineCompactHudWithNaAndZeroAgentAllocationWhenDetached() {
+    void formatsCompactHudAndReflectsF7ToggleVisiblyWhenAgentDetached() {
         DiagnosticsSpi.reset();
         assertFalse(DiagnosticsSpi.isAgentAttached());
         assertSame(TelemetrySink.NO_OP, DiagnosticsSpi.telemetrySink());
@@ -42,17 +42,47 @@ class CompactF3HudAndPadderTest {
                 40960
         );
 
-        // Even with detailedF3Mode=true, detached agent returns 4 compact lines with zero probe allocation.
-        List<String> lines = CompactF3HudFormatter.buildHudLines(snapshot, true);
-        assertEquals(CompactF3HudFormatter.COMPACT_LINE_COUNT, lines.size());
-        assertTrue(lines.get(0).contains("Status: ACTIVE"));
-        assertTrue(lines.get(0).contains("View: Shaded"));
-        assertTrue(lines.get(0).contains("Suppress: ON"));
-        assertTrue(lines.get(1).contains("Frame: n/a"));
-        assertTrue(lines.get(1).contains("GPU: n/a"));
-        assertTrue(lines.get(1).contains("CPU: 1.25 ms"));
-        assertTrue(lines.get(2).contains("128/16384 sections"));
-        assertTrue(lines.get(3).contains("Agent: detached"));
+        // F7 OFF -> 4 compact lines showing detail=OFF
+        List<String> offLines = CompactF3HudFormatter.buildHudLines(snapshot, false);
+        assertEquals(CompactF3HudFormatter.COMPACT_LINE_COUNT, offLines.size());
+        assertTrue(offLines.get(0).contains("Status: ACTIVE"));
+        assertTrue(offLines.get(0).contains("View: Shaded"));
+        assertTrue(offLines.get(0).contains("Suppress: ON"));
+        assertTrue(offLines.get(1).contains("Frame: n/a"));
+        assertTrue(offLines.get(1).contains("GPU: n/a"));
+        assertTrue(offLines.get(1).contains("CPU: 1.25 ms"));
+        assertTrue(offLines.get(2).contains("128/16384 sections"));
+        assertTrue(offLines.get(3).contains("Agent: detached"));
+        assertTrue(offLines.get(3).contains("detail=OFF"));
+
+        // F7 ON while detached -> visibly reflects detail=ON + expands built-in [VoxelC|DIAG] line
+        List<String> onLines = CompactF3HudFormatter.buildHudLines(snapshot, true);
+        assertEquals(5, onLines.size());
+        assertTrue(onLines.get(3).contains("detail=ON (attach voxelc-agent for 19-line HUD)"));
+        assertTrue(onLines.get(4).contains("[VoxelC|DIAG]"));
+    }
+
+    @Test
+    void surfacesFailureReasonAndPipelineStatusDirectlyInF3() {
+        DiagnosticsSpi.reset();
+        CompactF3HudFormatter.CompactHudSnapshot failed = new CompactF3HudFormatter.CompactHudSnapshot(
+                CapabilityEvaluator.BackendStatus.INIT_FAILED,
+                DebugViewMode.OFF,
+                false,
+                16.6,
+                Double.NaN,
+                0.5,
+                0,
+                16384,
+                0,
+                "FALLBACK_ERROR",
+                "Slang compile failed: missing slangc"
+        );
+
+        List<String> lines = CompactF3HudFormatter.buildHudLines(failed, false);
+        assertEquals(5, lines.size());
+        assertTrue(lines.get(4).contains("Pipeline: FALLBACK_ERROR"));
+        assertTrue(lines.get(4).contains("Error: Slang compile failed: missing slangc"));
     }
 
     @Test
@@ -113,7 +143,6 @@ class CompactF3HudAndPadderTest {
 
     @Test
     void padsProportionalFontLinesByBothCharLengthAndPixelWidth() {
-        // Proportional font: 'W' = 9px, 'i' = 2px, ' ' = 4px, others = 6px
         java.util.function.ToIntFunction<String> proportionalFont = s -> {
             int width = 0;
             for (int i = 0; i < s.length(); i++) {
@@ -129,7 +158,6 @@ class CompactF3HudAndPadderTest {
         };
 
         List<String> input = List.of("WWWW", "iiiiii", "ab");
-        // Max chars = 6 ("iiiiii"), max pixels = 36 ("WWWW" = 4*9 = 36px)
         List<String> padded = F3LinePadder.padLines(input, proportionalFont);
         assertEquals(3, padded.size());
         for (String line : padded) {

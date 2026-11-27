@@ -2,6 +2,7 @@ package dev.voxelc.adapter.control;
 
 import dev.voxelc.api.ControlHostBridge;
 import dev.voxelc.api.DebugViewMode;
+import dev.voxelc.api.DiagnosticsSpi;
 import dev.voxelc.core.config.TerrainConfig;
 import dev.voxelc.core.hardware.CapabilityEvaluator;
 import java.util.LinkedHashMap;
@@ -79,8 +80,18 @@ public final class VoxelCControlController implements ControlHostBridge {
      * @param reason diagnostic reason
      */
     public void setBackendStatus(CapabilityEvaluator.BackendStatus status, String reason) {
-        this.backendStatus = Objects.requireNonNull(status, "status");
-        this.failureReason = reason == null ? "" : reason;
+        Objects.requireNonNull(status, "status");
+        String normalizedReason = reason == null ? "" : reason;
+        CapabilityEvaluator.BackendStatus previous = this.backendStatus;
+        this.backendStatus = status;
+        this.failureReason = normalizedReason;
+        if (previous != status) {
+            if (status == CapabilityEvaluator.BackendStatus.ACTIVE) {
+                LOGGER.info("[VoxelC] Backend status: {} -> ACTIVE", previous);
+            } else {
+                LOGGER.warn("[VoxelC] Backend status: {} -> {} ({})", previous, status, normalizedReason);
+            }
+        }
     }
 
     /**
@@ -100,6 +111,11 @@ public final class VoxelCControlController implements ControlHostBridge {
     public boolean toggleDetailedF3() {
         boolean next = !config.detailedF3Mode();
         config.setDetailedF3Mode(next);
+        LOGGER.info(
+                "[VoxelC] F7 detailed F3: {} (agentAttached={})",
+                next ? "ON" : "OFF",
+                DiagnosticsSpi.isAgentAttached()
+        );
         return next;
     }
 
@@ -125,6 +141,13 @@ public final class VoxelCControlController implements ControlHostBridge {
     public boolean toggleManualVanillaSuppression() {
         boolean next = !config.suppressVanillaFullBlocks();
         config.setSuppressVanillaFullBlocks(next);
+        boolean effective = isVanillaSuppressionEffective();
+        LOGGER.info(
+                "[VoxelC] F10 manual vanilla suppression: {} (viewMode={}, effective={})",
+                next ? "ON" : "OFF",
+                config.viewMode().name(),
+                effective
+        );
         hooks.rebuildSections();
         return next;
     }
@@ -158,9 +181,25 @@ public final class VoxelCControlController implements ControlHostBridge {
     @Override
     public void setViewMode(DebugViewMode mode) {
         Objects.requireNonNull(mode, "mode");
+        DebugViewMode previous = config.viewMode();
         boolean wasSuppressed = isVanillaSuppressionEffective();
         config.setViewMode(mode);
         boolean nowSuppressed = isVanillaSuppressionEffective();
+        LOGGER.info(
+                "[VoxelC] ViewMode: {} -> {} (backend={}, suppression={})",
+                previous.name(),
+                mode.name(),
+                backendStatus.name(),
+                nowSuppressed ? "ON" : "OFF"
+        );
+        if (mode.isEnabled() && backendStatus != CapabilityEvaluator.BackendStatus.ACTIVE) {
+            LOGGER.warn(
+                    "[VoxelC] ViewMode {} selected while backend is {} ({})",
+                    mode.name(),
+                    backendStatus.name(),
+                    failureReason.isBlank() ? "no detail" : failureReason
+            );
+        }
         if (wasSuppressed != nowSuppressed) {
             hooks.rebuildSections();
         }
@@ -181,10 +220,14 @@ public final class VoxelCControlController implements ControlHostBridge {
 
     @Override
     public boolean reloadShaders() {
-        if (!config.viewMode().isEnabled()) {
-            return hooks.reloadShadersImmediate();
-        }
-        return hooks.queueShaderReloadNextFrame();
+        boolean immediate = !config.viewMode().isEnabled();
+        boolean accepted = immediate ? hooks.reloadShadersImmediate() : hooks.queueShaderReloadNextFrame();
+        LOGGER.info(
+                "[VoxelC] F9 shader reload ({}): accepted={}",
+                immediate ? "immediate" : "queued-next-frame",
+                accepted
+        );
+        return accepted;
     }
 
     @Override

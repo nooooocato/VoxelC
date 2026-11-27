@@ -1,0 +1,28 @@
+{
+  "trackId": "m3_fabric_adapter_20261127",
+  "title": "M3: Fabric & Minecraft 26.3 Adapter Layer",
+  "milestone": "M3",
+  "status": "in_progress",
+  "createdAt": "2026-11-27",
+  "modules": [
+    "voxelc-adapter"
+  ],
+  "phases": [
+    {
+      "id": "phase-1",
+      "name": "Adapter Ports, World Extraction & Dynamic Stream 2 Collection",
+      "owner": "shader-common"
+    },
+    {
+      "id": "phase-2",
+      "name": "Controls, F3 HUD, Mixin Consolidation & Fabric Client Entrypoint",
+      "owner": "rendergraph-author"
+    },
+    {
+      "id": "phase-3",
+      "name": "User Real-GPU Client Verification (runClient)",
+      "owner": "user",
+      "manual": true
+    }
+  ]
+}

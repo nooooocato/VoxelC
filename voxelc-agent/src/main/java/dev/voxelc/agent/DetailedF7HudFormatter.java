@@ -1,0 +1,158 @@
+package dev.voxelc.agent;
+
+import dev.voxelc.api.DetailedHudProvider;
+import dev.voxelc.api.FrameTelemetryRecord;
+import dev.voxelc.api.HardwareSnapshot;
+
+import java.util.List;
+import java.util.Locale;
+import java.util.Objects;
+
+/**
+ * Formats the 18-20 line tagged {@code [VoxelC|*]} detailed F7 diagnostic HUD view, strictly
+ * rendering unmeasured GPU timings and counters as {@code n/a} rather than {@code 0} (Spec Sections 3.1, 3.3).
+ */
+public final class DetailedF7HudFormatter implements DetailedHudProvider {
+
+    private static final String NA = "n/a";
+
+    private final FrameTelemetryRing ring;
+
+    /**
+     * Creates a formatter backed by {@code ring}.
+     *
+     * @param ring rolling telemetry history ring
+     */
+    public DetailedF7HudFormatter(FrameTelemetryRing ring) {
+        this.ring = Objects.requireNonNull(ring, "ring");
+    }
+
+    @Override
+    public boolean isAvailable() {
+        return true;
+    }
+
+    @Override
+    public List<String> buildDetailedLines() {
+        FrameTelemetryRecord r = ring.latest().orElse(null);
+        if (r == null) {
+            return buildEmptyLines();
+        }
+
+        boolean active = r.viewMode().isEnabled();
+        BottleneckClassifier.BottleneckKind bottleneck = BottleneckClassifier.classify(r);
+        BandwidthEstimator.BandwidthEstimate bw = BandwidthEstimator.estimate(r);
+        HardwareSnapshot hw = r.hardwareSnapshot();
+
+        String intervalStr = r.frameIntervalMs() > 0.0 ? fmtMs(r.frameIntervalMs()) : NA;
+        String gpuTotalStr = active && Double.isFinite(r.gpuTotalMs()) ? fmtMs(r.gpuTotalMs()) : NA;
+        String gpuSpanStr = active && Double.isFinite(r.gpuSpanMs()) ? fmtMs(r.gpuSpanMs()) : NA;
+        String unattributedStr = active && Double.isFinite(r.gpuSpanMs()) && Double.isFinite(r.gpuTotalMs())
+                ? fmtMs(Math.max(0.0, r.gpuSpanMs() - r.gpuTotalMs()))
+                : NA;
+
+        int visibleSec = r.diagnosticCounter(1);
+        int culledSec = r.diagnosticCounter(2);
+        int hiZCulled = r.diagnosticCounter(8);
+        int hiZResurrected = r.diagnosticCounter(9);
+        int netHiZCulled = Math.max(0, hiZCulled - hiZResurrected);
+        String hiZRateStr = active && (visibleSec + netHiZCulled) > 0
+                ? String.format(Locale.ROOT, "%.1f%%", (netHiZCulled * 100.0) / (visibleSec + netHiZCulled))
+                : NA;
+
+        int activeTiles = r.diagnosticCounter(6);
+        int maxTileQuads = r.diagnosticCounter(5);
+        int totalTileQuads = r.diagnosticCounter(7);
+        String avgTileStr = active && activeTiles > 0
+                ? String.format(Locale.ROOT, "%.1f", totalTileQuads / (double) activeTiles)
+                : NA;
+
+        boolean occAvail = active && r.rasterCountersAvailable();
+        int minTileQuads = FfmGpuDiagnosticsReader.decodeMinActiveTileQuads(r.diagnosticCounter(15));
+        int heaviestTileId = FfmGpuDiagnosticsReader.decodeHeaviestTileId(r.diagnosticCounter(16));
+        String minTileStr = occAvail ? Integer.toString(minTileQuads) : NA;
+        String heaviestTileStr = occAvail && heaviestTileId >= 0 ? Integer.toString(heaviestTileId) : NA;
+        String imbalanceStr = occAvail ? Integer.toString(Math.max(0, maxTileQuads - minTileQuads)) : NA;
+
+        int slotsTested = r.diagnosticCounter(18);
+        int slotsAccepted = r.diagnosticCounter(19);
+        String subblockAcceptStr = occAvail && slotsTested > 0
+                ? String.format(Locale.ROOT, "%.1f%%", (slotsAccepted * 100.0) / slotsTested)
+                : NA;
+
+        return List.of(
+                "[VoxelC|Status] Mode=" + r.viewMode().displayLabel() + " Bottleneck=" + bottleneck,
+                "[VoxelC|Frame] Index=" + r.frameIndex() + " Interval=" + intervalStr
+                        + " Viewport=" + r.viewportWidth() + "x" + r.viewportHeight(),
+                "[VoxelC|CPU] Total=" + fmtMs(r.cpuTotalMs()) + " Staging=" + r.stagingUploadBytes() + "B",
+                "[VoxelC|GPU] Total=" + gpuTotalStr + " Span=" + gpuSpanStr + " Unattributed=" + unattributedStr,
+                "[VoxelC|Pass0] Clear=" + passStr(r, 0, active) + " QuadSetup=" + passStr(r, 1, active),
+                "[VoxelC|Pass2] PrefixSum=" + passStr(r, 2, active) + " Scatter=" + passStr(r, 3, active),
+                "[VoxelC|Pass3] Larrabee=" + passStr(r, 4, active) + " HiZ=" + passStr(r, 5, active)
+                        + " Phase2=" + passStr(r, 6, active),
+                "[VoxelC|Pass4] BlitVoxel=" + passStr(r, 7, active) + " BlitGeneral=" + passStr(r, 8, active)
+                        + " DebugBlit=" + passStr(r, 11, active),
+                "[VoxelC|Pass5] Translucent=" + passStr(r, 9, active) + " Resolve=" + passStr(r, 10, active),
+                "[VoxelC|Culling] VisSec=" + activeInt(active, visibleSec) + " Culled=" + activeInt(active, culledSec)
+                        + " HiZRate=" + hiZRateStr,
+                "[VoxelC|HiZ] Culled=" + activeInt(active, hiZCulled)
+                        + " Resurrected=" + activeInt(active, hiZResurrected),
+                "[VoxelC|Routing] MicroQuads=" + activeInt(active, r.diagnosticCounter(11))
+                        + " SplitTiles=" + activeInt(active, r.diagnosticCounter(12))
+                        + " CutoutHits=" + activeInt(active, r.diagnosticCounter(13)),
+                "[VoxelC|EarlyZ] SubblockPruned=" + activeInt(active, r.diagnosticCounter(14))
+                        + " RasterQuads=" + activeInt(active, r.diagnosticCounter(4)),
+                "[VoxelC|Tiles] Active=" + activeInt(active, activeTiles) + " Avg=" + avgTileStr
+                        + " Max=" + activeInt(active, maxTileQuads) + " Min=" + minTileStr,
+                "[VoxelC|Hotspot] HeaviestTile=" + heaviestTileStr + " Imbalance=" + imbalanceStr
+                        + " Overflows=" + activeInt(active, r.diagnosticCounter(0))
+                        + "/" + activeInt(active, r.diagnosticCounter(10)),
+                "[VoxelC|Subblock] Accept=" + subblockAcceptStr
+                        + " SharedAtomics=" + (occAvail ? Integer.toString(r.diagnosticCounter(17)) : NA),
+                "[VoxelC|Arena] Resident=" + r.residentSections() + " SlotBound=" + r.activeSectionSlotBound(),
+                "[VoxelC|Bandwidth] Est=" + String.format(Locale.ROOT, "%.2f GB/s", bw.gbps())
+                        + " (" + bw.estimatedBytes() + "B)",
+                "[VoxelC|Hardware] " + hw.gpuName() + " [" + hw.architectureTier() + " CU=" + hw.computeUnits() + "]"
+        );
+    }
+
+    private static List<String> buildEmptyLines() {
+        return List.of(
+                "[VoxelC|Status] Mode=n/a Bottleneck=INACTIVE",
+                "[VoxelC|Frame] Index=n/a Interval=n/a Viewport=n/a",
+                "[VoxelC|CPU] Total=n/a Staging=n/a",
+                "[VoxelC|GPU] Total=n/a Span=n/a Unattributed=n/a",
+                "[VoxelC|Pass0] Clear=n/a QuadSetup=n/a",
+                "[VoxelC|Pass2] PrefixSum=n/a Scatter=n/a",
+                "[VoxelC|Pass3] Larrabee=n/a HiZ=n/a Phase2=n/a",
+                "[VoxelC|Pass4] BlitVoxel=n/a BlitGeneral=n/a DebugBlit=n/a",
+                "[VoxelC|Pass5] Translucent=n/a Resolve=n/a",
+                "[VoxelC|Culling] VisSec=n/a Culled=n/a HiZRate=n/a",
+                "[VoxelC|HiZ] Culled=n/a Resurrected=n/a",
+                "[VoxelC|Routing] MicroQuads=n/a SplitTiles=n/a CutoutHits=n/a",
+                "[VoxelC|EarlyZ] SubblockPruned=n/a RasterQuads=n/a",
+                "[VoxelC|Tiles] Active=n/a Avg=n/a Max=n/a Min=n/a",
+                "[VoxelC|Hotspot] HeaviestTile=n/a Imbalance=n/a Overflows=n/a",
+                "[VoxelC|Subblock] Accept=n/a SharedAtomics=n/a",
+                "[VoxelC|Arena] Resident=n/a SlotBound=n/a",
+                "[VoxelC|Bandwidth] Est=n/a",
+                "[VoxelC|Hardware] unknown [OTHER]"
+        );
+    }
+
+    private static String passStr(FrameTelemetryRecord record, int ordinal, boolean active) {
+        if (!active || !record.isPassMeasured(ordinal)) {
+            return NA;
+        }
+        double value = record.passTimingMs(ordinal);
+        return Double.isFinite(value) ? fmtMs(value) : NA;
+    }
+
+    private static String activeInt(boolean active, int value) {
+        return active ? Integer.toString(value) : NA;
+    }
+
+    private static String fmtMs(double ms) {
+        return String.format(Locale.ROOT, "%.2fms", ms);
+    }
+}

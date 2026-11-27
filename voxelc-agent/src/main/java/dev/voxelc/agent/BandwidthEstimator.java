@@ -1,0 +1,69 @@
+package dev.voxelc.agent;
+
+import dev.voxelc.api.FrameTelemetryRecord;
+
+import java.util.Objects;
+
+/**
+ * Estimates per-frame effective GPU memory bandwidth using the exact Spec Section 3.3 formula
+ * (including the 50 microsecond GPU window floor).
+ */
+public final class BandwidthEstimator {
+
+    /** Minimum GPU time window floor in milliseconds (50 microseconds). */
+    public static final double MIN_GPU_WINDOW_MS = 0.05;
+
+    private BandwidthEstimator() {
+    }
+
+    /**
+     * Immutable bandwidth estimate result.
+     *
+     * @param estimatedBytes estimated total bytes transferred on the frame
+     * @param gbps           effective throughput in gigabytes per second (SI {@code 1e9} bytes/sec)
+     */
+    public record BandwidthEstimate(long estimatedBytes, double gbps) {
+    }
+
+    /**
+     * Estimates effective GPU memory bandwidth for a {@link FrameTelemetryRecord}.
+     *
+     * @param record frame telemetry sample
+     * @return bandwidth estimate
+     */
+    public static BandwidthEstimate estimate(FrameTelemetryRecord record) {
+        Objects.requireNonNull(record, "record");
+        long stagingBytes = Math.max(0L, record.stagingUploadBytes());
+        long bytes;
+        if (record.viewMode().isEnabled()) {
+            long pixels = Math.max(0L, (long) record.viewportWidth() * record.viewportHeight());
+            long visibleSections = Integer.toUnsignedLong(record.diagnosticCounter(1));
+            long culledSections = Integer.toUnsignedLong(record.diagnosticCounter(2));
+            long binnedQuads = Integer.toUnsignedLong(record.diagnosticCounter(3));
+            long microQuads = Integer.toUnsignedLong(record.diagnosticCounter(11));
+            bytes = pixels * 48L
+                    + (visibleSections + culledSections) * 32L
+                    + binnedQuads * 12L
+                    + microQuads * 16L
+                    + stagingBytes;
+        } else {
+            bytes = stagingBytes;
+        }
+
+        double gpuWindowMs = selectGpuWindowMs(record.gpuSpanMs(), record.gpuTotalMs());
+        double gbps = bytes <= 0L
+                ? 0.0
+                : (bytes / 1e9) / (Math.max(gpuWindowMs, MIN_GPU_WINDOW_MS) / 1000.0);
+        return new BandwidthEstimate(bytes, gbps);
+    }
+
+    private static double selectGpuWindowMs(double gpuSpanMs, double gpuTotalMs) {
+        if (Double.isFinite(gpuSpanMs) && gpuSpanMs > 0.0) {
+            return gpuSpanMs;
+        }
+        if (Double.isFinite(gpuTotalMs) && gpuTotalMs > 0.0) {
+            return gpuTotalMs;
+        }
+        return 0.0;
+    }
+}

@@ -1,13 +1,13 @@
 # Track 2 Implementation Plan: M2 Core Engine Subsystems
 
-## Phase 1: Hardware Probing, Capability Evaluation, Adaptive Solver & `TerrainConfig`
+## Phase 1: Hardware Probing, Capability Evaluation, Adaptive Solver & `TerrainConfig` [checkpoint: 45ac38c]
 
-- [x] Initialize Conductor Track 2 (`conductor/tracks.md`, `conductor/tracks/m2_core_engine_20261127/*`)
-- [x] Write failing JUnit 5 tests (Red phase) for `CapabilityEvaluator`, `VulkanPhysicalDeviceProber`, `OpenClDeviceProber`, `VulkanOpenClDeviceMatcher`, `AdaptiveParameterSolver`, `TerrainConfig`, and `HardwareProbeFixtures`
-- [x] Implement `dev.voxelc.core.hardware.*` (`CapabilityEvaluator`, `GpuArchitectureTier`, `PciBusInfo`, `VulkanPhysicalDeviceInfo`, `OpenClDeviceInfo`, `VulkanPhysicalDeviceProber`, `OpenClInfoReader`, `OpenClDeviceProber`, `VulkanOpenClDeviceMatcher`, `AdaptiveParameterSolver`)
-- [x] Implement `dev.voxelc.core.config.TerrainConfig` and `dev.voxelc.testutil.HardwareProbeFixtures`
-- [x] Run `:voxelc-core:test --tests "dev.voxelc.core.hardware.*" --tests "dev.voxelc.core.config.*"` and confirm all Phase 1 tests pass (Green phase)
-- [ ] Independent verification: `@verifier` audits Phase 1 against Spec 3.6/4.1/5.2/5.3/6.2/6.3, runs tests and `jscpd`
+- [x] Initialize Conductor Track 2 (`conductor/tracks.md`, `conductor/tracks/m2_core_engine_20261127/*`) (`3cb028c`)
+- [x] Write failing JUnit 5 tests (Red phase) for `CapabilityEvaluator`, `VulkanPhysicalDeviceProber`, `OpenClDeviceProber`, `VulkanOpenClDeviceMatcher`, `AdaptiveParameterSolver`, `TerrainConfig`, and `HardwareProbeFixtures` (`45ac38c`)
+- [x] Implement `dev.voxelc.core.hardware.*` (`CapabilityEvaluator`, `GpuArchitectureTier`, `PciBusInfo`, `VulkanPhysicalDeviceInfo`, `OpenClDeviceInfo`, `VulkanPhysicalDeviceProber`, `OpenClInfoReader`, `OpenClDeviceProber`, `VulkanOpenClDeviceMatcher`, `AdaptiveParameterSolver`) (`45ac38c`)
+- [x] Implement `dev.voxelc.core.config.TerrainConfig` and `dev.voxelc.testutil.HardwareProbeFixtures` (`45ac38c`)
+- [x] Run `:voxelc-core:test --tests "dev.voxelc.core.hardware.*" --tests "dev.voxelc.core.config.*"` and confirm all Phase 1 tests pass (Green phase) (`45ac38c`)
+- [x] Independent verification: `@verifier` audits Phase 1 against Spec 3.6/4.1/5.2/5.3/6.2/6.3, runs tests and `jscpd` (`45ac38c`)
 
 ## Phase 2: Arena, Stream 0 Greedy Mesher, `CutoutAlphaMask` & Material/Bindless Registries
 

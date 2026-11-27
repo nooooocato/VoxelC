@@ -9,13 +9,13 @@
 - [x] Run `:voxelc-core:test --tests "dev.voxelc.core.hardware.*" --tests "dev.voxelc.core.config.*"` and confirm all Phase 1 tests pass (Green phase) (`45ac38c`)
 - [x] Independent verification: `@verifier` audits Phase 1 against Spec 3.6/4.1/5.2/5.3/6.2/6.3, runs tests and `jscpd` (`45ac38c`)
 
-## Phase 2: Arena, Stream 0 Greedy Mesher, `CutoutAlphaMask` & Material/Bindless Registries
+## Phase 2: Arena, Stream 0 Greedy Mesher, `CutoutAlphaMask` & Material/Bindless Registries [checkpoint: 37edb6e]
 
-- [ ] Implement `dev.voxelc.core.arena.*` (`RegionArenaAllocator`, `ArenaEvictionHelper`, `SectionSortOrder`, `DynamicQuadRingBuffer`, `StagingTransferBuffer`)
-- [ ] Implement `dev.voxelc.core.meshing.*` (`VoxelCoords`, `GreedyMesher`)
-- [ ] Implement `dev.voxelc.core.material.*` (`CutoutAlphaMaskRegistry`, `MaterialTable`, `BindlessTextureRegistry`, `DynamicAnimRegistry`)
-- [ ] Implement shared `testFixtures` (`RecordingArenaPoolBackend`, `RecordingBindlessBackend`, `FakeDynamicQuadRingBackend`, `StubRegionSource`) and pass JUnit 5 tests
-- [ ] Independent verification: `@verifier` audits Phase 2, runs tests and `jscpd`
+- [x] Implement `dev.voxelc.core.arena.*` (`RegionArenaAllocator`, `ArenaEvictionHelper`, `VmaBufferFactory`, `VmaRegionArena`, `DynamicQuadRingBuffer`, `StagingTransferBuffer`) (`37edb6e`)
+- [x] Implement `dev.voxelc.core.meshing.*` (`VoxelCoords`, `SectionSnapshot`, `GreedyMesher`) (`37edb6e`)
+- [x] Implement `dev.voxelc.core.material.*` (`CutoutAlphaMaskRegistry`, `MaterialTable`, `BindlessTextureRegistry`, `DynamicAnimRegistry`) (`37edb6e`)
+- [x] Implement shared `testFixtures` (`RecordingArenaPoolBackend`, `RecordingBindlessBackend`, `FakeDynamicQuadRingBackend`, `StubRegionSource`) and pass JUnit 5 tests (`37edb6e`)
+- [x] Independent verification: `@verifier` audits Phase 2, runs tests and `jscpd` (`37edb6e`)
 
 ## Phase 3: Vulkan Compute Dispatch Template & RenderGraph
 

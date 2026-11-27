@@ -65,14 +65,26 @@ void debugBlitMain(uint3 tid : SV_DispatchThreadID)
         return;
     }
 
-    // Mode 3: TILE_HEATMAP (32x32 tile quad count ramp).
+    // Mode 3: TILE_HEATMAP (32x32 tile quad count ramp with non-linear sensitivity).
     let tileIdx = (tid.y >> kTileHShift) * frame.viewportAndTiles.z + (tid.x >> kTileWShift);
     if (mode == DEBUG_MODE_TILE_HEATMAP)
     {
         let tileCount = uTileTotalCounts[tileIdx];
         let border = ((tid.x & (kTileW - 1u)) == 0u) || ((tid.y & (kTileH - 1u)) == 0u);
-        let baseCol = tileCount == 0u ? float3(0.02, 0.02, 0.05) : heatRamp(float(tileCount) / 256.0);
-        uOutColor[tid.xy] = float4(border ? lerp(baseCol, float3(1.0, 1.0, 1.0), 0.25) : baseCol, 0.75);
+        if (tileCount == 0u)
+        {
+            uOutColor[tid.xy] = border ? float4(0.18, 0.22, 0.28, 0.25) : float4(0.0, 0.0, 0.0, 0.0);
+            uOutDepth[tid.xy] = 0.0;
+            return;
+        }
+        let norm = float(min(tileCount, 128u)) / 128.0;
+        var col = heatRamp(pow(norm, 0.55));
+        if (border)
+        {
+            col = lerp(col, float3(1.0, 1.0, 1.0), 0.35);
+        }
+        let hit = !isSkyVis(uVisBuffer[tid.y * width + tid.x]);
+        uOutColor[tid.xy] = float4(col, hit ? 0.72 : 0.45);
         uOutDepth[tid.xy] = 0.0;
         return;
     }
@@ -99,12 +111,50 @@ void debugBlitMain(uint3 tid : SV_DispatchThreadID)
     {
         if (streamType == PRIM_STREAM_DYNAMIC_GENERAL)
         {
-            outRgb = hashMaterialColor(dynamicStableHash(unpackPrimDynamicIndex(primId)));
+            outRgb = lerp(float3(0.20, 0.80, 0.95), hashMaterialColor(dynamicStableHash(unpackPrimDynamicIndex(primId))), 0.45);
         }
         else
         {
             let slot = unpackPrimOwnerSlot(primId);
-            outRgb = hashMaterialColor(slot * 37u + 11u);
+            let meta = uSectionMetas[slot];
+            let secHash = uint(meta.sectionCoord.x * 73856093)
+                    ^ uint(meta.sectionCoord.y * 19349663)
+                    ^ uint(meta.sectionCoord.z * 83492791)
+                    ^ (slot * 2654435761u);
+            let secCol = hashMaterialColor(secHash);
+            let secRel = float3((meta.sectionCoord - frame.camSectionAndSlots.xyz) * 16) - frame.camFracAndMaxDist.xyz;
+            var onBoundary = false;
+            var shade = 0.85;
+            if (streamType == PRIM_STREAM_STATIC_VOXEL)
+            {
+                let q = uQuads[meta.voxelQuadOffset + unpackPrimLocalIndex(primId)];
+                let dir = unpackQuadDir(q);
+                let basis = buildPlaneBasis(dir);
+                let localOrigin = float3(unpackQuadPos(q));
+                let size = float2(unpackQuadSize(q));
+                float3 invH0, invH1, invH2;
+                computeInvScreenHomography(
+                    secRel + localOrigin + basis.originOffset, basis.tU, basis.tV,
+                    frame.camRelViewProj, float2(float(width), float(height)),
+                    invH0, invH1, invH2);
+                float2 dUvDx, dUvDy;
+                let uvPlane = clamp(
+                    solveScreenToPlaneUv(invH0, invH1, invH2, float2(tid.xy) + float2(0.5, 0.5), dUvDx, dUvDy),
+                    float2(0.0, 0.0), size);
+                let localHit = localOrigin + basis.tU * uvPlane.x + basis.tV * uvPlane.y;
+                let edgeDist = min(
+                    min(min(localHit.x, 16.0 - localHit.x), min(localHit.y, 16.0 - localHit.y)),
+                    min(localHit.z, 16.0 - localHit.z));
+                onBoundary = edgeDist < 0.08;
+                shade = dir == 2u ? 1.0 : (dir == 3u ? 0.5 : (dir <= 1u ? 0.6 : 0.8));
+            }
+            else
+            {
+                let gq = uStaticGeneralQuads[meta.generalQuadOffset + unpackPrimLocalIndex(primId)];
+                let dirHint = getGeneralNormalDirHint(gq);
+                shade = dirHint == 2u ? 1.0 : (dirHint == 3u ? 0.5 : (dirHint <= 1u ? 0.6 : 0.8));
+            }
+            outRgb = onBoundary ? float3(1.0, 0.98, 0.85) : secCol * shade;
         }
     }
     else if (streamType == PRIM_STREAM_STATIC_VOXEL)

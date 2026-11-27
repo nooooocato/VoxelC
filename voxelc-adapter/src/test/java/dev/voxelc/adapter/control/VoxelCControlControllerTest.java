@@ -29,10 +29,10 @@ class VoxelCControlControllerTest {
         assertTrue(config.detailedF3Mode());
         assertFalse(controller.toggleDetailedF3());
 
-        // F9 when OFF -> immediate shader reload
+        // F9 when OFF -> async queued shader reload (never blocks render thread)
         assertTrue(controller.reloadShaders());
-        assertEquals(1, hooks.immediateReloads.get());
-        assertEquals(0, hooks.queuedReloads.get());
+        assertEquals(0, hooks.immediateReloads.get());
+        assertEquals(1, hooks.queuedReloads.get());
 
         // F8 forward: OFF -> SHADED flips vanilla suppression false -> true -> triggers section rebuild
         assertEquals(DebugViewMode.SHADED, controller.cycleViewMode(false));
@@ -41,8 +41,8 @@ class VoxelCControlControllerTest {
 
         // F9 when active -> queues next-frame shader reload
         assertTrue(controller.reloadShaders());
-        assertEquals(1, hooks.immediateReloads.get());
-        assertEquals(1, hooks.queuedReloads.get());
+        assertEquals(0, hooks.immediateReloads.get());
+        assertEquals(2, hooks.queuedReloads.get());
 
         // F8 forward: SHADED -> NORMAL_MATERIAL flips vanilla suppression true -> false -> rebuilds
         assertEquals(DebugViewMode.NORMAL_MATERIAL, controller.cycleViewMode(false));

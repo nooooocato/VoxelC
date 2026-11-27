@@ -220,13 +220,8 @@ public final class VoxelCControlController implements ControlHostBridge {
 
     @Override
     public boolean reloadShaders() {
-        boolean immediate = !config.viewMode().isEnabled();
-        boolean accepted = immediate ? hooks.reloadShadersImmediate() : hooks.queueShaderReloadNextFrame();
-        LOGGER.info(
-                "[VoxelC] F9 shader reload ({}): accepted={}",
-                immediate ? "immediate" : "queued-next-frame",
-                accepted
-        );
+        boolean accepted = hooks.queueShaderReloadNextFrame();
+        LOGGER.info("[VoxelC] F9 shader reload (async-queued): accepted={}", accepted);
         return accepted;
     }
 

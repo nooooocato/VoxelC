@@ -418,7 +418,7 @@ public final class VulkanFrameExecutor {
                     .sType(VK13.VK_STRUCTURE_TYPE_DEPENDENCY_INFO)
                     .pMemoryBarriers(mem)
                     .pImageMemoryBarriers(imgBarriers);
-            VK13.vkCmdPipelineBarrier2(cmd, dep);
+            VulkanSync2.cmdPipelineBarrier2(cmd, dep);
             runtime.markViewportImagesInitialized();
         }
     }
@@ -452,7 +452,7 @@ public final class VulkanFrameExecutor {
             VkDependencyInfo dep = VkDependencyInfo.calloc(stack)
                     .sType(VK13.VK_STRUCTURE_TYPE_DEPENDENCY_INFO)
                     .pMemoryBarriers(mem);
-            VK13.vkCmdPipelineBarrier2(cmd, dep);
+            VulkanSync2.cmdPipelineBarrier2(cmd, dep);
         }
     }
 
@@ -466,7 +466,7 @@ public final class VulkanFrameExecutor {
             VkDependencyInfo dep = VkDependencyInfo.calloc(stack)
                     .sType(VK13.VK_STRUCTURE_TYPE_DEPENDENCY_INFO)
                     .pImageMemoryBarriers(imgs);
-            VK13.vkCmdPipelineBarrier2(cmd, dep);
+            VulkanSync2.cmdPipelineBarrier2(cmd, dep);
         }
     }
 

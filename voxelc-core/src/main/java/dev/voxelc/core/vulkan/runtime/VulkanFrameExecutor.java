@@ -4,6 +4,7 @@ import dev.voxelc.api.DebugViewMode;
 import dev.voxelc.core.arena.ArenaPoolId;
 import dev.voxelc.core.layout.FrameUniformsLayout;
 import dev.voxelc.core.layout.ShadingUniformsLayout;
+import dev.voxelc.core.telemetry.VulkanTimestampProfiler;
 import dev.voxelc.core.vulkan.compute.ComputePassId;
 import org.lwjgl.system.MemoryStack;
 import org.lwjgl.vulkan.KHRPushDescriptor;
@@ -31,6 +32,12 @@ public final class VulkanFrameExecutor {
     private static final long INDIRECT_RASTER_LARRABEE_OFFSET = 0L;
     private static final long INDIRECT_RASTER_TRANSLUCENT_OFFSET = 16L;
     private static final long INDIRECT_TILE_SCATTER_OFFSET = 32L;
+
+    /** Callback for recording per-pass Vulkan GPU timestamp queries around each compute pass. */
+    @FunctionalInterface
+    public interface PassTimestampSink {
+        void record(VulkanTimestampProfiler.Pass pass, boolean isStart);
+    }
 
     private VulkanFrameExecutor() {
     }
@@ -76,6 +83,31 @@ public final class VulkanFrameExecutor {
             long lightmapSampler,
             long dynamicQuadsBuffer
     ) {
+        recordFrame(
+                cmd, pipelines, runtime, mode, activeSectionSlots,
+                frameUniformsBytes, shadingUniformsBytes,
+                blockAtlasView, blockAtlasSampler, lightmapView, lightmapSampler,
+                dynamicQuadsBuffer, null);
+    }
+
+    /**
+     * Records the full VoxelC compute pipeline for one frame with optional per-pass GPU timestamps.
+     */
+    public static void recordFrame(
+            VkCommandBuffer cmd,
+            VulkanComputePipelineSet pipelines,
+            VmaVulkanRuntime runtime,
+            DebugViewMode mode,
+            int activeSectionSlots,
+            ByteBuffer frameUniformsBytes,
+            ByteBuffer shadingUniformsBytes,
+            long blockAtlasView,
+            long blockAtlasSampler,
+            long lightmapView,
+            long lightmapSampler,
+            long dynamicQuadsBuffer,
+            PassTimestampSink timestampSink
+    ) {
         Objects.requireNonNull(cmd, "cmd");
         Objects.requireNonNull(pipelines, "pipelines");
         Objects.requireNonNull(runtime, "runtime");
@@ -108,19 +140,24 @@ public final class VulkanFrameExecutor {
         int h = vr.sizing().height();
 
         // Pass 0: clear
+        markTs(timestampSink, VulkanTimestampProfiler.Pass.CLEAR, true);
         bindAndPushSsbos(cmd, pipelines.get(ComputePassId.CLEAR), new long[] {
                 vr.frameUniforms().buffer(), vr.visBuffer().buffer(), vr.tileCounts().buffer(),
                 vr.diagCounters().buffer(), vr.setupCountBuf().buffer(), vr.indirectDispatchArgs().buffer(),
                 vr.tileTotalCounts().buffer()
         });
         VK10.vkCmdDispatch(cmd, Math.max(1, (w * h + 63) / 64), 1, 1);
+        markTs(timestampSink, VulkanTimestampProfiler.Pass.CLEAR, false);
         emitComputeBarrier(cmd);
 
         // Pass 1a: quad_setup
+        markTs(timestampSink, VulkanTimestampProfiler.Pass.QUAD_SETUP, true);
         recordQuadSetup(cmd, pipelines, runtime, vr, activeSectionSlots, atlasView, atlasSmp);
+        markTs(timestampSink, VulkanTimestampProfiler.Pass.QUAD_SETUP, false);
         emitComputeBarrier(cmd);
 
         // Pass 2a: tile_prefix_sum
+        markTs(timestampSink, VulkanTimestampProfiler.Pass.TILE_PREFIX_SUM, true);
         bindAndPushSsbos(cmd, pipelines.get(ComputePassId.TILE_PREFIX_SUM), new long[] {
                 vr.frameUniforms().buffer(), vr.tileCounts().buffer(), vr.tileOffsets().buffer(),
                 vr.tileCursors().buffer(), vr.activeTileWorkList().buffer(), vr.indirectDispatchArgs().buffer(),
@@ -128,41 +165,62 @@ public final class VulkanFrameExecutor {
                 vr.tileTotalCounts().buffer()
         });
         VK10.vkCmdDispatch(cmd, 2, 1, 1);
+        markTs(timestampSink, VulkanTimestampProfiler.Pass.TILE_PREFIX_SUM, false);
         emitComputeBarrier(cmd);
 
         // Pass 2b: tile_scatter (indirect [2] at +32)
+        markTs(timestampSink, VulkanTimestampProfiler.Pass.TILE_SCATTER, true);
         bindAndPushSsbos(cmd, pipelines.get(ComputePassId.TILE_SCATTER), new long[] {
                 vr.frameUniforms().buffer(), vr.quadTileRects().buffer(), vr.setupCountBuf().buffer(),
                 vr.tileCursors().buffer(), vr.tileQuadIndices().buffer()
         });
         VK10.vkCmdDispatchIndirect(cmd, vr.indirectDispatchArgs().buffer(), INDIRECT_TILE_SCATTER_OFFSET);
+        markTs(timestampSink, VulkanTimestampProfiler.Pass.TILE_SCATTER, false);
         emitComputeBarrier(cmd);
 
         // Pass 3: raster_larrabee (indirect [0] at +0)
+        markTs(timestampSink, VulkanTimestampProfiler.Pass.RASTER_LARRABEE, true);
         recordRasterLarrabee(cmd, pipelines, runtime, vr, dynBuf, atlasView, atlasSmp);
+        markTs(timestampSink, VulkanTimestampProfiler.Pass.RASTER_LARRABEE, false);
         emitComputeBarrier(cmd);
 
         // Hi-Z build (Mip 0 + Mips 1..N-1)
+        markTs(timestampSink, VulkanTimestampProfiler.Pass.HIZ_BUILD, true);
         recordHiZBuild(cmd, pipelines.get(ComputePassId.HIZ_BUILD), vr);
+        markTs(timestampSink, VulkanTimestampProfiler.Pass.HIZ_BUILD, false);
 
         // Pass 4: Blit (Shaded split vs Debug)
         if (mode.isShaded()) {
+            markTs(timestampSink, VulkanTimestampProfiler.Pass.BLIT_VOXEL, true);
             recordBlitVoxel(cmd, pipelines.get(ComputePassId.BLIT_VOXEL), runtime, vr, atlasView, atlasSmp, lmView, lmSmp);
+            markTs(timestampSink, VulkanTimestampProfiler.Pass.BLIT_VOXEL, false);
             emitComputeBarrier(cmd);
+            markTs(timestampSink, VulkanTimestampProfiler.Pass.BLIT_GENERAL, true);
             recordBlitGeneral(cmd, pipelines.get(ComputePassId.BLIT_GENERAL), runtime, vr, dynBuf, atlasView, atlasSmp, lmView, lmSmp);
+            markTs(timestampSink, VulkanTimestampProfiler.Pass.BLIT_GENERAL, false);
         } else if (mode.isOverlay()) {
+            markTs(timestampSink, VulkanTimestampProfiler.Pass.DEBUG_BLIT, true);
             recordDebugBlit(cmd, pipelines.get(ComputePassId.DEBUG_BLIT), runtime, vr, dynBuf);
+            markTs(timestampSink, VulkanTimestampProfiler.Pass.DEBUG_BLIT, false);
         }
 
         // Pass 5: raster_translucent (if mode dispatches translucent)
         if (mode.dispatchesTranslucent()) {
             emitComputeBarrier(cmd);
+            markTs(timestampSink, VulkanTimestampProfiler.Pass.TRANSLUCENT, true);
             recordRasterTranslucent(cmd, pipelines.get(ComputePassId.RASTER_TRANSLUCENT), runtime, vr,
                     dynBuf, atlasView, atlasSmp, lmView, lmSmp);
+            markTs(timestampSink, VulkanTimestampProfiler.Pass.TRANSLUCENT, false);
         }
 
         // Final transition of overlayColor & overlayDepth to SHADER_READ_ONLY_OPTIMAL for resolve
         emitOverlayToShaderReadBarrier(cmd, vr);
+    }
+
+    private static void markTs(PassTimestampSink sink, VulkanTimestampProfiler.Pass pass, boolean isStart) {
+        if (sink != null) {
+            sink.record(pass, isStart);
+        }
     }
 
     private static void recordQuadSetup(

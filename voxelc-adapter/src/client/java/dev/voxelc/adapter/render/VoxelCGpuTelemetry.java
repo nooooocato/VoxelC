@@ -166,6 +166,30 @@ final class VoxelCGpuTelemetry implements AutoCloseable {
     }
 
     /**
+     * Records a start or end GPU timestamp query for a single compute/resolve pass.
+     */
+    void recordPassTimestamp(
+            VkCommandBuffer cmd,
+            long frameIndex,
+            VulkanTimestampProfiler.Pass pass,
+            boolean isStart) {
+        if (closed || device == null || timestampProfiler == null || queryPool == 0L
+                || frameIndex < 0L || pass == null || !pass.hasHardwareQueries()) {
+            return;
+        }
+        int stage = isStart
+                ? VK10.VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT
+                : VK10.VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT;
+        int queryIdx = isStart
+                ? VulkanTimestampProfiler.startQueryIndex(frameIndex, pass)
+                : VulkanTimestampProfiler.endQueryIndex(frameIndex, pass);
+        VK10.vkCmdWriteTimestamp(cmd, stage, queryPool, queryIdx);
+        if (!isStart) {
+            timestampProfiler.markPassWritten(frameIndex, pass);
+        }
+    }
+
+    /**
      * Records end-of-frame GPU timestamp and copies the 80-byte {@code diagCounters} SSBO to the
      * host-visible readback slot for {@code frameIndex}.
      */

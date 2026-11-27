@@ -292,11 +292,11 @@ final class VoxelCGpuBridge implements AutoCloseable {
                 atlas.samplerHandle(),
                 lightmap.imageViewHandle(),
                 lightmap.samplerHandle(),
-                0L
+                0L,
+                (pass, isStart) -> gpuTelemetry.recordPassTimestamp(cmd, frameIndex, pass, isStart)
         );
 
-        gpuTelemetry.recordEndAndCounterCopy(cmd, frameIndex, vr.diagCounters().buffer(), mode);
-
+        gpuTelemetry.recordPassTimestamp(cmd, frameIndex, dev.voxelc.core.telemetry.VulkanTimestampProfiler.Pass.RESOLVE, true);
         copyOverlayToResolveTargets(cmd, vr, w, h, mode.writesDepth());
 
         Minecraft mc = Minecraft.getInstance();
@@ -311,6 +311,8 @@ final class VoxelCGpuBridge implements AutoCloseable {
             LOGGER.warn("VoxelC computed frame ({}x{}, mode={}) but Minecraft mainRenderTarget was null; resolve skipped.",
                     w, h, mode.name());
         }
+        gpuTelemetry.recordPassTimestamp(cmd, frameIndex, dev.voxelc.core.telemetry.VulkanTimestampProfiler.Pass.RESOLVE, false);
+        gpuTelemetry.recordEndAndCounterCopy(cmd, frameIndex, vr.diagCounters().buffer(), mode);
 
         if (!loggedFirstDispatch) {
             loggedFirstDispatch = true;

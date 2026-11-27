@@ -1,21 +1,31 @@
 package dev.voxelc.adapter.world;
 
+import dev.voxelc.core.layout.GeneralQuadLayout;
 import dev.voxelc.core.layout.QuadDirection;
 import dev.voxelc.core.meshing.SectionSnapshot;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Objects;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.model.geom.builders.UVPair;
 import net.minecraft.client.renderer.BiomeColors;
+import net.minecraft.client.renderer.block.BlockStateModelSet;
+import net.minecraft.client.renderer.block.dispatch.BlockStateModel;
+import net.minecraft.client.renderer.block.dispatch.BlockStateModelPart;
 import net.minecraft.client.renderer.chunk.RenderSectionRegion;
+import net.minecraft.client.resources.model.geometry.BakedQuad;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.core.SectionPos;
-import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.tags.FluidTags;
+import net.minecraft.util.RandomSource;
 import net.minecraft.world.level.LightLayer;
 import net.minecraft.world.level.block.RenderShape;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.lighting.LevelLightEngine;
 import net.minecraft.world.level.material.FluidState;
+import org.joml.Vector3fc;
 
 /**
  * Adapts Minecraft 26.3's immutable {@link RenderSectionRegion} snapshot into
@@ -135,13 +145,134 @@ public final class MinecraftSubchunkSource implements SubchunkExtractor.Subchunk
         return biomePaletteCount - 1;
     }
 
+    private static final Direction[] ALL_DIRECTIONS = Direction.values();
+
     @Override
     public List<SubchunkExtractor.StaticModelQuad> extractStaticModelQuads(int x, int y, int z) {
-        return List.of();
+        int wx = sectionPos.minBlockX() + x;
+        int wy = sectionPos.minBlockY() + y;
+        int wz = sectionPos.minBlockZ() + z;
+        mutablePos.set(wx, wy, wz);
+        BlockState state = region.getBlockState(mutablePos);
+        if (state.isAir() || state.getRenderShape() != RenderShape.MODEL) {
+            return List.of();
+        }
+        Minecraft mc = Minecraft.getInstance();
+        if (mc == null || mc.getModelManager() == null) {
+            return List.of();
+        }
+        BlockStateModelSet modelSet = mc.getModelManager().getBlockStateModelSet();
+        if (modelSet == null) {
+            return List.of();
+        }
+        BlockStateModel model = modelSet.get(state);
+        if (model == null) {
+            return List.of();
+        }
+        List<BlockStateModelPart> parts = new ArrayList<>(2);
+        model.collectParts(RandomSource.create(state.getSeed(mutablePos)), parts);
+        if (parts.isEmpty()) {
+            return List.of();
+        }
+
+        int layer = state.canOcclude() ? GeneralQuadLayout.LAYER_OPAQUE : GeneralQuadLayout.LAYER_CUTOUT;
+        boolean emissive = state.getLightEmission() > 0;
+        int packedLight = samplePackedLight(x, y, z) & 0xFF;
+        int bakedLightWord = packedLight | (packedLight << 8) | (packedLight << 16) | (packedLight << 24);
+        int bakedShadeWord = 0xFFFFFFFF;
+        List<SubchunkExtractor.StaticModelQuad> out = new ArrayList<>();
+
+        for (BlockStateModelPart part : parts) {
+            collectStaticQuads(part.getQuads(null), x, y, z, null, state, layer, emissive, bakedShadeWord, bakedLightWord, out);
+            for (Direction mcDir : ALL_DIRECTIONS) {
+                QuadDirection qDir = fromMcDirection(mcDir);
+                mutablePos.set(wx + qDir.normalX(), wy + qDir.normalY(), wz + qDir.normalZ());
+                if (region.getBlockState(mutablePos).isSolidRender()) {
+                    continue;
+                }
+                mutablePos.set(wx, wy, wz);
+                collectStaticQuads(part.getQuads(mcDir), x, y, z, qDir, state, layer, emissive, bakedShadeWord, bakedLightWord, out);
+            }
+        }
+        return out;
+    }
+
+    private void collectStaticQuads(
+            List<BakedQuad> quads,
+            int x, int y, int z,
+            QuadDirection dirHint,
+            BlockState state,
+            int layer,
+            boolean emissive,
+            int bakedShadeWord,
+            int bakedLightWord,
+            List<SubchunkExtractor.StaticModelQuad> out
+    ) {
+        if (quads.isEmpty()) {
+            return;
+        }
+        for (BakedQuad q : quads) {
+            Vector3fc p0 = q.position0();
+            Vector3fc p1 = q.position(1);
+            Vector3fc p3 = q.position(3);
+            long uv0 = q.packedUV0();
+            long uv1 = q.packedUV(1);
+            long uv3 = q.packedUV(3);
+            float u0 = UVPair.unpackU(uv0);
+            float v0 = UVPair.unpackV(uv0);
+            float duU = UVPair.unpackU(uv1) - u0;
+            float dvU = UVPair.unpackV(uv1) - v0;
+            float duV = UVPair.unpackU(uv3) - u0;
+            float dvV = UVPair.unpackV(uv3) - v0;
+
+            int packedColor = 0xFFFFFFFF;
+            if (q.materialInfo().isTinted()) {
+                boolean foliage = BlockMaterialRegistry.shared().isFoliageTinted(state);
+                int rgb = region.getBlockTint(
+                        mutablePos,
+                        foliage ? BiomeColors.FOLIAGE_COLOR_RESOLVER : BiomeColors.GRASS_COLOR_RESOLVER);
+                int r = (rgb >>> 16) & 0xFF;
+                int g = (rgb >>> 8) & 0xFF;
+                int b = rgb & 0xFF;
+                packedColor = 0xFF000000 | (b << 16) | (g << 8) | r;
+            }
+            out.add(new SubchunkExtractor.StaticModelQuad(
+                    x + p0.x(), y + p0.y(), z + p0.z(),
+                    x + p1.x(), y + p1.y(), z + p1.z(),
+                    x + p3.x(), y + p3.y(), z + p3.z(),
+                    layer, emissive, dirHint, packedColor, 0,
+                    u0, v0, duU, dvU, duV, dvV,
+                    bakedShadeWord, bakedLightWord));
+        }
+    }
+
+    private static QuadDirection fromMcDirection(Direction dir) {
+        return switch (dir) {
+            case EAST -> QuadDirection.EAST;
+            case WEST -> QuadDirection.WEST;
+            case UP -> QuadDirection.UP;
+            case DOWN -> QuadDirection.DOWN;
+            case SOUTH -> QuadDirection.SOUTH;
+            case NORTH -> QuadDirection.NORTH;
+        };
     }
 
     @Override
     public boolean shouldRenderFluidFace(int x, int y, int z, QuadDirection dir) {
-        return false;
+        int wx = sectionPos.minBlockX() + x;
+        int wy = sectionPos.minBlockY() + y;
+        int wz = sectionPos.minBlockZ() + z;
+        mutablePos.set(wx, wy, wz);
+        FluidState self = region.getFluidState(mutablePos);
+        if (self.isEmpty()) {
+            return false;
+        }
+        mutablePos.set(wx + dir.normalX(), wy + dir.normalY(), wz + dir.normalZ());
+        FluidState neighborFluid = region.getFluidState(mutablePos);
+        if (!neighborFluid.isEmpty() && neighborFluid.getType().isSame(self.getType())) {
+            return false;
+        }
+        BlockState neighborState = region.getBlockState(mutablePos);
+        return !neighborState.isSolidRender();
     }
 }

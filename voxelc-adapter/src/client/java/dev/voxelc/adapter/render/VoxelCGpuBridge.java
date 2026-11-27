@@ -85,6 +85,7 @@ final class VoxelCGpuBridge implements AutoCloseable {
 
     private final SectionSortOrder sectionSortOrder = new SectionSortOrder();
     private final VoxelCGpuTelemetry gpuTelemetry = new VoxelCGpuTelemetry();
+    private final VoxelCRegistrySync registrySync = new VoxelCRegistrySync();
     private VmaVulkanRuntime runtime;
     private VmaRegionArena arena;
     private VulkanComputePipelineSet pipelines;
@@ -334,12 +335,19 @@ final class VoxelCGpuBridge implements AutoCloseable {
         return gpuTelemetry;
     }
 
+    VoxelCRegistrySync registrySync() {
+        return registrySync;
+    }
+
     private void renderpearlSyncMaterials() {
         BlockMaterialRegistry registry = BlockMaterialRegistry.shared();
         int currentVersion = registry.version();
         if (runtime != null && currentVersion != uploadedMaterialVersion) {
             registry.uploadTo(runtime);
             uploadedMaterialVersion = currentVersion;
+        }
+        if (runtime != null) {
+            registrySync.syncCutoutAlphaMasks(runtime);
         }
     }
 

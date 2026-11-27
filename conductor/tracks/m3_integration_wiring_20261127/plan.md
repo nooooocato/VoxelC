@@ -1,16 +1,19 @@
 # Implementation Plan — M3 End-to-End Integration, Wiring & Non-Mock Verification (`m3_integration_wiring_20261127`)
 
-## Phase 1: Composition Root Wiring & Non-Mock Verification Tests (TDD Red → Green)
+## Phase 1: Composition Root Wiring, Mixin/ClassLoader Fixes & Non-Mock Verification Tests (TDD Red → Green)
 
 - [ ] Task: Write failing non-mock `WiringVerificationTest` (Red Phase)
-    - [ ] Verify every Mixin class declared in `voxelc.client.mixins.json` exists and loads cleanly via reflection
-    - [ ] Assert `VoxelCLiveRenderer` / `VoxelCClientMod` registers a non-null `SectionCompilerMixin.SectionCompileListener` on creation/init and clears it on `close()`
+    - [ ] Verify every Mixin class declared in `voxelc.client.mixins.json` exists, loads cleanly, and declares **zero non-private `static` methods** (preventing `InvalidMixinException` like `crash-2026-11-27_20.10.48-client.txt`)
+    - [ ] Simulate Fabric's child-first `KnotClassLoader` with an isolated `URLClassLoader` and assert `DiagnosticsSpi` state (`isAgentAttached()`, `registerControlHost()`, `telemetrySink()`) is shared across ClassLoader boundaries
+    - [ ] Assert `VoxelCLiveRenderer` / `VoxelCClientMod` registers a non-null `SectionCompileHooks.SectionCompileListener` on creation/init and clears it on `close()`
     - [ ] Assert feeding a synthetic `SectionSnapshot` through the production ingestion chain (`TerrainCoordinator` → `GreedyMesher` → upload staging) yields `residentSections > 0` and `allocatedQuadSlots > 0`
     - [ ] Assert `VoxelCLiveRenderer.reloadShadersImmediate()` replaces the active `CompiledPipelineBundle` inside `ShaderPackHotReloadBridge`
     - [ ] Run `.\gradlew :voxelc-adapter:test --offline --console=plain` and confirm the new tests fail as expected (Red)
 
-- [ ] Task: Wire section ingestion, hot-reload swap, and remove silent early returns (Green Phase)
-    - [ ] Register `SectionCompilerMixin.setCompileListener(...)` in `VoxelCLiveRenderer` / `VoxelCClientMod` to extract sections via `SubchunkExtractor` and enqueue them into `TerrainCoordinator`, and clear on `close()`
+- [ ] Task: Fix `SectionCompilerMixin` visibility, `DiagnosticsSpi` ClassLoader split, section ingestion, hot-reload swap & silent early returns (Green Phase)
+    - [ ] Extract `SectionCompileListener`, `setCompileListener(...)`, and `resolveSuppressedRenderShape(...)` from `SectionCompilerMixin` into a non-Mixin `SectionCompileHooks` bridge class so `SectionCompilerMixin` only has `private` `@Inject`/`@Redirect` methods
+    - [ ] Fix `DiagnosticsSpi` cross-ClassLoader sharing so `VoxelCAgent.premain` (Bootstrap) and `VoxelCClientMod` (`KnotClassLoader`) share the exact same provider/host/sink state
+    - [ ] Register `SectionCompileHooks.setCompileListener(...)` in `VoxelCLiveRenderer` / `VoxelCClientMod` to extract sections via `SubchunkExtractor` and enqueue them into `TerrainCoordinator`, and clear on `close()`
     - [ ] Fix `VoxelCLiveRenderer.reloadShadersImmediate()` to publish the newly compiled `CompiledPipelineBundle` into `ShaderPackHotReloadBridge` (adding a synchronous swap method if needed)
     - [ ] Replace all silent `return;` early exits in active rendering (`VoxelCLiveRenderer.executeActiveFrameStep` and `VoxelCGpuBridge.executeFrame` / `copyOverlayToResolveTargets`) with rate-limited `LOGGER.warn` / `LOGGER.error` logs (keeping compact F3 strictly 4 lines)
     - [ ] Run `.\gradlew test --offline --console=plain` and confirm `WiringVerificationTest` and all existing tests pass (Green)

@@ -15,12 +15,17 @@ import dev.voxelc.adapter.world.SubchunkExtractor;
 import dev.voxelc.adapter.world.TerrainCoordinator;
 import dev.voxelc.api.DebugViewMode;
 import dev.voxelc.core.VoxelCCore;
+import dev.voxelc.core.arena.ArenaPoolBackend;
+import dev.voxelc.core.arena.ArenaPoolId;
 import dev.voxelc.core.arena.VmaRegionArena;
 import dev.voxelc.core.config.TerrainConfig;
 import dev.voxelc.core.layout.FrameUniformsLayout;
 import dev.voxelc.core.layout.GeneralQuadLayout;
+import dev.voxelc.core.layout.MaterialEntryLayout;
+import dev.voxelc.core.layout.MaterialVariantLayout;
 import dev.voxelc.core.layout.QuadData;
 import dev.voxelc.core.layout.ShadingUniformsLayout;
+import dev.voxelc.core.material.MaterialTable;
 import dev.voxelc.core.meshing.GreedyMesher;
 import dev.voxelc.core.meshing.SectionSnapshot;
 import dev.voxelc.core.meshing.VoxelCoords;
@@ -107,6 +112,7 @@ final class VoxelCGpuBridge implements AutoCloseable {
             runtime = new VmaVulkanRuntime(device);
             arena = new VmaRegionArena(
                     runtime, config.quadArenaCapacitySlots(), config.maxResidentSections());
+            uploadBaselineMaterialTable(runtime);
             resolveBridge = new RenderpearlResolveBridge();
             LOGGER.info(
                     "VoxelC initialized VmaVulkanRuntime & 9-pool VmaRegionArena (quadCap={}, maxSections={}).",
@@ -286,6 +292,28 @@ final class VoxelCGpuBridge implements AutoCloseable {
 
     int allocatedQuadSlots() {
         return allocatedQuadSlots;
+    }
+
+    static void uploadBaselineMaterialTable(ArenaPoolBackend backend) {
+        Objects.requireNonNull(backend, "backend");
+        MaterialTable table = new MaterialTable();
+        int flags = MaterialEntryLayout.packFlags(false, false, GeneralQuadLayout.ALPHA_CUTOFF_NONE, 0);
+        List<MaterialTable.WeightedVariantInput> defaultVariant = List.of(
+                new MaterialTable.WeightedVariantInput(0.0f, 0.0f, 1.0f, 1.0f, 0, 0, 1));
+        for (int i = 0; i < 256; i++) {
+            table.registerMaterial(MaterialEntryLayout.TINT_NONE, flags, 0, 0, 0, 0, defaultVariant);
+        }
+        ByteBuffer entriesBuf = ByteBuffer.allocate(table.entryCount() * MaterialEntryLayout.BYTE_SIZE)
+                .order(ByteOrder.LITTLE_ENDIAN);
+        table.writeEntriesTo(entriesBuf, 0);
+        entriesBuf.position(0).limit(table.entryCount() * MaterialEntryLayout.BYTE_SIZE);
+        backend.writePool(ArenaPoolId.MATERIAL_TABLE, 0L, entriesBuf);
+
+        ByteBuffer variantsBuf = ByteBuffer.allocate(table.variantCount() * MaterialVariantLayout.BYTE_SIZE)
+                .order(ByteOrder.LITTLE_ENDIAN);
+        table.writeVariantsTo(variantsBuf, 0);
+        variantsBuf.position(0).limit(table.variantCount() * MaterialVariantLayout.BYTE_SIZE);
+        backend.writePool(ArenaPoolId.MATERIAL_VARIANTS, 0L, variantsBuf);
     }
 
     static VkDevice tryUnwrapVkDevice() {

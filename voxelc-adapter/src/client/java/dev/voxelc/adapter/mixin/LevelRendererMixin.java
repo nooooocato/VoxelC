@@ -38,6 +38,26 @@ public abstract class LevelRendererMixin {
                 ? mc.gameRenderer.mainRenderTarget().height
                 : 1;
         RenderpearlCameraExtractor.captureFrameState(cameraRenderState, fogColor, width, height);
+    }
+
+    @Inject(
+            method = "render",
+            at = @At(
+                    value = "INVOKE",
+                    target = "Lcom/mojang/blaze3d/framegraph/FrameGraphBuilder;execute(Lcom/mojang/blaze3d/resource/GraphicsResourceAllocator;Lcom/mojang/blaze3d/framegraph/FrameGraphBuilder$Inspector;)V",
+                    shift = At.Shift.AFTER
+            )
+    )
+    private void voxelc$onAfterFrameGraphExecute(
+            GraphicsResourceAllocator allocator,
+            boolean renderBlockOutline,
+            CameraRenderState cameraRenderState,
+            GpuBufferSlice fogBuffer,
+            Vector4f fogColor,
+            boolean renderSky,
+            boolean renderClouds,
+            CallbackInfo ci
+    ) {
         VoxelCClientMod.onLevelRenderFrame();
     }
 

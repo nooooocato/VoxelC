@@ -238,6 +238,7 @@ final class VoxelCGpuBridge implements AutoCloseable {
         VmaVulkanRuntime.ViewportResources vr = runtime.viewportResources();
         if (vr == null || vr.sizing().width() != w || vr.sizing().height() != h) {
             vr = runtime.allocateViewportResources(w, h, config.maxSetupQuads(), MAX_INDICES_PER_BIN);
+            sectionSortDirty = true;
         }
         resolveBridge.ensureTargets(w, h);
 

@@ -287,7 +287,6 @@ public final class BlockMaterialRegistry {
         }
     }
 
-    @SuppressWarnings("unchecked")
     private static List<MaterialTable.WeightedVariantInput> tryExtractWeightedVariants(
             BlockStateModel model,
             QuadDirection dir,
@@ -303,14 +302,16 @@ public final class BlockMaterialRegistry {
             if (!(rawList instanceof WeightedList<?> weightedList)) {
                 return List.of();
             }
-            List<Weighted<BlockStateModel>> entries = ((WeightedList<BlockStateModel>) weightedList).unwrap();
+            List<? extends Weighted<?>> entries = weightedList.unwrap();
             if (entries == null || entries.isEmpty()) {
                 return List.of();
             }
             List<MaterialTable.WeightedVariantInput> result = new ArrayList<>(entries.size());
-            for (Weighted<BlockStateModel> entry : entries) {
+            for (Weighted<?> entry : entries) {
+                if (!(entry.value() instanceof BlockStateModel sub)) {
+                    continue;
+                }
                 parts.clear();
-                BlockStateModel sub = entry.value();
                 sub.collectParts(RandomSource.create(42L), parts);
                 BakedQuad primary = findFirstQuad(parts, mcDir);
                 VariantKey vk = buildVariantKey(sub, primary, dir);

@@ -330,7 +330,12 @@ public final class RenderpearlCameraExtractor {
         if (atlas == null) {
             return SamplerHandles.NONE;
         }
-        return unwrapHandles(atlas.getTextureView(), atlas.getSampler());
+        GpuSampler mipSampler = RenderSystem.getSamplerCache().getClampToEdge(FilterMode.NEAREST, true);
+        SamplerHandles handles = unwrapHandles(atlas.getTextureView(), mipSampler);
+        if (!handles.isValid()) {
+            handles = unwrapHandles(atlas.getTextureView(), atlas.getSampler());
+        }
+        return handles;
     }
 
     /**

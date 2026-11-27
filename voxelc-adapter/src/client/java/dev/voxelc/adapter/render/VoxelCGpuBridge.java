@@ -331,6 +331,26 @@ final class VoxelCGpuBridge implements AutoCloseable {
         return allocatedQuadSlots;
     }
 
+    /** Evicts all GPU-resident sections in chunk column {@code (chunkX, chunkZ)}. */
+    void evictChunkColumn(int chunkX, int chunkZ) {
+        if (arena == null || closed) {
+            return;
+        }
+        if (arena.evictChunkColumn(chunkX, chunkZ) > 0) {
+            sectionSortDirty = true;
+        }
+    }
+
+    /** Clears all GPU-resident sections on world unload / dimension switch. */
+    void resetWorld() {
+        if (arena != null && !closed) {
+            arena.reset();
+            sectionSortDirty = true;
+        }
+        allocatedQuadSlots = 0;
+        loggedFirstSectionUpload = false;
+    }
+
     VoxelCGpuTelemetry telemetry() {
         return gpuTelemetry;
     }

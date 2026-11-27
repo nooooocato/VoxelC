@@ -294,8 +294,35 @@ public final class VmaRegionArena implements SectionSortOrder.ResidentSectionSou
         return s != null ? s.key().sz() : 0;
     }
 
-    /** Clears all resident state and resets allocators (used on world switch). */
+    /**
+     * Evicts all resident sections belonging to chunk column {@code (chunkX, chunkZ)}.
+     *
+     * @param chunkX chunk X coordinate
+     * @param chunkZ chunk Z coordinate
+     * @return number of sections evicted
+     */
+    public int evictChunkColumn(int chunkX, int chunkZ) {
+        List<SectionKey> toEvict = new ArrayList<>();
+        for (SectionKey key : residents.keySet()) {
+            if (key.sx() == chunkX && key.sz() == chunkZ) {
+                toEvict.add(key);
+            }
+        }
+        for (SectionKey key : toEvict) {
+            evictSection(key);
+        }
+        return toEvict.size();
+    }
+
+    /** Clears all resident state, zeroes active GPU SectionMeta entries, and resets allocators (used on world switch). */
     public void reset() {
+        for (ResidentSection sec : residents.values()) {
+            metaScratch.clear();
+            SectionMetaLayout.writeZeroed(metaScratch, 0);
+            metaScratch.position(0).limit(SectionMetaLayout.BYTE_SIZE);
+            backend.writePool(ArenaPoolId.SECTION_META,
+                    (long) sec.sectionSlot() * SectionMetaLayout.BYTE_SIZE, metaScratch);
+        }
         residents.clear();
         Arrays.fill(slotToResident, null);
         sectionSlotAllocator.reset();

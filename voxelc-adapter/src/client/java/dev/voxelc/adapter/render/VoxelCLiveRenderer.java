@@ -110,6 +110,7 @@ public final class VoxelCLiveRenderer implements AutoCloseable {
 
     private long frameIndex;
     private long lastFrameNanos = -1L;
+    private Object lastObservedLevel;
     private boolean capabilityProbed;
     private boolean loggedInactiveWarning;
     private boolean loggedDispatchUnavailableWarning;
@@ -191,6 +192,7 @@ public final class VoxelCLiveRenderer implements AutoCloseable {
         frameIndex++;
 
         pollCompletedShaderSwap();
+        detectLevelSwitch();
 
         if (pendingShaderReload) {
             pendingShaderReload = false;
@@ -364,19 +366,24 @@ public final class VoxelCLiveRenderer implements AutoCloseable {
      * @param chunkZ chunk Z
      */
     public void onChunkUnload(int chunkX, int chunkZ) {
+        gpuBridge.evictChunkColumn(chunkX, chunkZ);
+        residentSections = gpuBridge.residentSections();
         LOGGER.debug("VoxelC chunk unloaded: ({}, {}).", chunkX, chunkZ);
     }
 
     /**
-     * Handles world switch / disconnect: advances {@link TerrainCoordinator#onWorldSwitch()} and
-     * resets resident section counters.
+     * Handles world switch / disconnect: advances {@link TerrainCoordinator#onWorldSwitch()},
+     * clears GPU-resident sections in {@link VoxelCGpuBridge#resetWorld()}, and resets counters.
      */
     public void onWorldUnload() {
         long nextEpoch = terrainCoordinator.onWorldSwitch();
+        gpuBridge.resetWorld();
         gpuBridge.registrySync().clearOnResourceReload();
         residentSections = 0;
         allocatedQuadSlots = 0;
-        LOGGER.info("VoxelC world unloaded; advanced terrain worldEpoch to {}.", nextEpoch);
+        requestedInitialSectionRebuild = false;
+        lastObservedLevel = null;
+        LOGGER.info("VoxelC world unloaded; cleared GPU arena & advanced terrain worldEpoch to {}.", nextEpoch);
     }
 
     /**
@@ -506,6 +513,19 @@ public final class VoxelCLiveRenderer implements AutoCloseable {
                 elapsedSeconds,
                 viewportWidth,
                 viewportHeight);
+    }
+
+    private void detectLevelSwitch() {
+        try {
+            net.minecraft.client.Minecraft mc = net.minecraft.client.Minecraft.getInstance();
+            Object currentLevel = mc != null ? mc.level : null;
+            if (lastObservedLevel != null && currentLevel != lastObservedLevel) {
+                onWorldUnload();
+            }
+            lastObservedLevel = currentLevel;
+        } catch (Throwable ignored) {
+            // Headless unit test without Minecraft client singleton.
+        }
     }
 
     private void pollCompletedShaderSwap() {

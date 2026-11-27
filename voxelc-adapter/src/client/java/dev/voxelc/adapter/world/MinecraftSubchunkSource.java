@@ -98,8 +98,7 @@ public final class MinecraftSubchunkSource implements SubchunkExtractor.Subchunk
         if (state.isAir()) {
             return new SectionSnapshot.FaceMaterial(0, 0, false);
         }
-        int blockId = BuiltInRegistries.BLOCK.getId(state.getBlock());
-        int materialId = 1 + Math.floorMod(blockId, 255);
+        int materialId = BlockMaterialRegistry.shared().resolveMaterialId(state, dir);
         return new SectionSnapshot.FaceMaterial(materialId, 0, false);
     }
 

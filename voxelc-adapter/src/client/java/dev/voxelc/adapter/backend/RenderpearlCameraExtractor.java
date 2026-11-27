@@ -91,8 +91,57 @@ public final class RenderpearlCameraExtractor {
     }
 
     private static volatile CapturedCameraFrame latestFrame;
+    private static volatile Matrix4f capturedProjection;
 
     private RenderpearlCameraExtractor() {
+    }
+
+    /**
+     * Captures the final per-frame level projection matrix from {@code GameRenderer.renderLevel()}.
+     *
+     * @param projection level projection matrix
+     */
+    public static void captureProjectionMatrix(Matrix4f projection) {
+        if (projection != null) {
+            capturedProjection = new Matrix4f(projection);
+        }
+    }
+
+    /**
+     * Returns {@code true} if {@code projection} already maps near to a larger NDC Z than far.
+     *
+     * @param projection projection matrix to inspect
+     * @return {@code true} for Reversed-Z
+     */
+    public static boolean isReversedZProjection(Matrix4f projection) {
+        Objects.requireNonNull(projection, "projection");
+        Vector4f nearSample = new Vector4f(0.0f, 0.0f, -1.0f, 1.0f).mul(projection);
+        Vector4f farSample = new Vector4f(0.0f, 0.0f, -100.0f, 1.0f).mul(projection);
+        if (nearSample.w <= 0.0f || farSample.w <= 0.0f) {
+            return false;
+        }
+        return (nearSample.z / nearSample.w) > (farSample.z / farSample.w);
+    }
+
+    /**
+     * Converts a Forward-Z {@code [0, 1]} projection matrix into Vulkan Reversed-Z {@code [0, 1]}
+     * ({@code z_rev = w - z_fwd}), or returns a copy unchanged if already Reversed-Z.
+     *
+     * @param projection source projection matrix
+     * @return Reversed-Z {@code [0, 1]} projection matrix
+     */
+    public static Matrix4f ensureReversedZProjection(Matrix4f projection) {
+        Objects.requireNonNull(projection, "projection");
+        if (isReversedZProjection(projection)) {
+            return new Matrix4f(projection);
+        }
+        Matrix4f zFlip = new Matrix4f().set(
+                1.0f, 0.0f, 0.0f, 0.0f,
+                0.0f, 1.0f, 0.0f, 0.0f,
+                0.0f, 0.0f, -1.0f, 0.0f,
+                0.0f, 0.0f, 1.0f, 1.0f
+        );
+        return zFlip.mul(projection, new Matrix4f());
     }
 
     /**
@@ -112,7 +161,10 @@ public final class RenderpearlCameraExtractor {
         if (cameraState == null) {
             return;
         }
-        Matrix4f proj = cameraState.projectionMatrix != null ? cameraState.projectionMatrix : new Matrix4f();
+        Matrix4f rawProj = capturedProjection != null
+                ? capturedProjection
+                : (cameraState.projectionMatrix != null ? cameraState.projectionMatrix : new Matrix4f());
+        Matrix4f proj = ensureReversedZProjection(rawProj);
         Matrix4f viewRot = cameraState.viewRotationMatrix != null ? cameraState.viewRotationMatrix : new Matrix4f();
         Matrix4f combined = new Matrix4f(proj).mul(viewRot);
 

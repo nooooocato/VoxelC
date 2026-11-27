@@ -4,6 +4,7 @@
   "package": "dev.voxelc.adapter.mixin",
   "compatibilityLevel": "JAVA_25",
   "client": [
+    "ChunkSectionsToRenderMixin",
     "ClientLevelMixin",
     "DebugScreenOverlayMixin",
     "FrontendGpuDeviceAccessor",

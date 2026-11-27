@@ -194,6 +194,20 @@ public final class VoxelCClientMod implements ClientModInitializer {
         return inWorldRender;
     }
 
+    /**
+     * Returns whether vanilla {@link net.minecraft.client.renderer.chunk.ChunkSectionsToRender}
+     * draws should be skipped because VoxelC suppression is active and live sections are resident.
+     */
+    public static boolean isVanillaTerrainRenderSuppressed() {
+        VoxelCControlController ctrl = controller;
+        VoxelCLiveRenderer renderer = liveRenderer;
+        return ctrl != null
+                && ctrl.isVanillaSuppressionEffective()
+                && renderer != null
+                && renderer.pipelineState() == VoxelCLiveRenderer.PipelineState.READY
+                && renderer.residentSections() > 0;
+    }
+
     /** Called at {@code LevelRenderer.render} HEAD. */
     public static void onLevelRenderFrame() {
         VoxelCLiveRenderer renderer = liveRenderer;

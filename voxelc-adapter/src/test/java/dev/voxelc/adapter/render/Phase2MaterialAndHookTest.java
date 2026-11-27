@@ -1,6 +1,8 @@
 package dev.voxelc.adapter.render;
 
+import dev.voxelc.adapter.backend.RenderpearlCameraExtractor;
 import dev.voxelc.adapter.mixin.LevelRendererMixin;
+import dev.voxelc.adapter.world.BlockMaterialRegistry;
 import dev.voxelc.core.arena.ArenaPoolBackend;
 import dev.voxelc.core.arena.ArenaPoolId;
 import dev.voxelc.core.arena.VmaRegionArena;
@@ -16,6 +18,8 @@ import java.util.ArrayList;
 import java.util.EnumMap;
 import java.util.List;
 import java.util.Map;
+import org.joml.Matrix4f;
+import org.joml.Vector4f;
 import org.junit.jupiter.api.Test;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
@@ -55,10 +59,10 @@ final class Phase2MaterialAndHookTest {
     }
 
     @Test
-    void baselineMaterialTablePopulatesAll256EntriesAndUploadsToMaterialPools() throws Exception {
-        Method uploadMethod = VoxelCGpuBridge.class.getDeclaredMethod(
-                "uploadBaselineMaterialTable", ArenaPoolBackend.class);
-        uploadMethod.setAccessible(true);
+    void blockMaterialRegistryPopulatesAndUploadsMaterialPools() {
+        BlockMaterialRegistry registry = new BlockMaterialRegistry();
+        int matId = registry.registerDirect(MaterialEntryLayout.TINT_GRASS, 0.25f, 0.5f, 0.375f, 0.625f);
+        assertEquals(1, matId);
 
         Map<ArenaPoolId, ByteBuffer> written = new EnumMap<>(ArenaPoolId.class);
         ArenaPoolBackend recordingBackend = new ArenaPoolBackend() {
@@ -79,19 +83,34 @@ final class Phase2MaterialAndHookTest {
             }
         };
 
-        uploadMethod.invoke(null, recordingBackend);
+        registry.uploadTo(recordingBackend);
 
         ByteBuffer tableBuf = written.get(ArenaPoolId.MATERIAL_TABLE);
         ByteBuffer varBuf = written.get(ArenaPoolId.MATERIAL_VARIANTS);
         assertNotNull(tableBuf, "MATERIAL_TABLE pool must be written");
         assertNotNull(varBuf, "MATERIAL_VARIANTS pool must be written");
-        assertEquals(256 * MaterialEntryLayout.BYTE_SIZE, tableBuf.remaining());
-        assertEquals(256 * MaterialVariantLayout.BYTE_SIZE, varBuf.remaining());
+        assertEquals(2 * MaterialEntryLayout.BYTE_SIZE, tableBuf.remaining());
+        assertEquals(2 * MaterialVariantLayout.BYTE_SIZE, varBuf.remaining());
 
         MaterialEntryLayout.MaterialEntry entry1 =
                 MaterialEntryLayout.readFrom(tableBuf, MaterialEntryLayout.BYTE_SIZE);
         assertEquals(1, entry1.variantCount());
-        assertTrue(entry1.variantOffset() >= 1);
+        assertEquals(1, entry1.variantOffset());
+        assertEquals(MaterialEntryLayout.TINT_GRASS, entry1.tintType());
+    }
+
+    @Test
+    void ensureReversedZProjectionConvertsForwardZToReversedZ() {
+        Matrix4f forwardProj = new Matrix4f().setPerspective((float) Math.toRadians(70.0), 16f / 9f, 0.05f, 256.0f, true);
+        assertEquals(false, RenderpearlCameraExtractor.isReversedZProjection(forwardProj));
+
+        Matrix4f reversedProj = RenderpearlCameraExtractor.ensureReversedZProjection(forwardProj);
+        assertTrue(RenderpearlCameraExtractor.isReversedZProjection(reversedProj));
+
+        Vector4f nearClip = new Vector4f(0f, 0f, -0.05f, 1f).mul(reversedProj);
+        Vector4f farClip = new Vector4f(0f, 0f, -256.0f, 1f).mul(reversedProj);
+        assertEquals(1.0f, nearClip.z / nearClip.w, 1e-4f);
+        assertEquals(0.0f, farClip.z / farClip.w, 1e-4f);
     }
 
     @Test

@@ -115,6 +115,7 @@ public final class VoxelCLiveRenderer implements AutoCloseable {
     private boolean loggedDispatchUnavailableWarning;
     private boolean loggedUncompiledBundleWarning;
     private boolean loggedFirstSectionCompile;
+    private boolean requestedInitialSectionRebuild;
     private boolean closed;
 
     /**
@@ -421,6 +422,11 @@ public final class VoxelCLiveRenderer implements AutoCloseable {
         return frameIndex;
     }
 
+    /** @return current resident section count in the GPU arena. */
+    public int residentSections() {
+        return residentSections;
+    }
+
     private void executeActiveFrameStep(DebugViewMode mode, int viewportWidth, int viewportHeight) {
         terrainCoordinator.beginFrame();
         if (pipelineState != PipelineState.READY) {
@@ -475,6 +481,11 @@ public final class VoxelCLiveRenderer implements AutoCloseable {
 
         boolean subgroupControl = lastCapabilityDecision != null && lastCapabilityDecision.subgroupSizeControl();
         gpuBridge.ensureReady(vkDevice, bundle, controller.config(), subgroupControl);
+
+        if (!requestedInitialSectionRebuild && gpuBridge.residentSections() == 0) {
+            requestedInitialSectionRebuild = true;
+            controller.rebuildSections();
+        }
 
         RenderpearlCameraExtractor.CapturedCameraFrame camFrame = RenderpearlCameraExtractor.latestFrame();
         gpuBridge.drainAndUploadSections(

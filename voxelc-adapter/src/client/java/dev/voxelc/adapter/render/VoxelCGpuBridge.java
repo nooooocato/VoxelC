@@ -11,6 +11,7 @@ import dev.voxelc.adapter.backend.RenderpearlResolveBridge;
 import dev.voxelc.adapter.mixin.FrontendGpuDeviceAccessor;
 import dev.voxelc.adapter.mixin.VulkanCommandEncoderAccessor;
 import dev.voxelc.adapter.mixin.VulkanDeviceAccessor;
+import dev.voxelc.adapter.world.BlockMaterialRegistry;
 import dev.voxelc.adapter.world.SubchunkExtractor;
 import dev.voxelc.adapter.world.TerrainCoordinator;
 import dev.voxelc.api.DebugViewMode;
@@ -90,6 +91,7 @@ final class VoxelCGpuBridge implements AutoCloseable {
     private RenderpearlResolveBridge resolveBridge;
     private VoxelCLiveRenderer.CompiledPipelineBundle activeBundle;
     private int allocatedQuadSlots;
+    private int uploadedMaterialVersion = -1;
     private boolean sectionSortDirty;
     private boolean loggedFirstSectionUpload;
     private boolean loggedFirstDispatch;
@@ -275,6 +277,8 @@ final class VoxelCGpuBridge implements AutoCloseable {
 
         gpuTelemetry.pollAndBeginFrame(cmd, frameIndex, mode, residentSections());
 
+        renderpearlSyncMaterials();
+
         VulkanFrameExecutor.recordFrame(
                 cmd,
                 pipelines,
@@ -327,28 +331,18 @@ final class VoxelCGpuBridge implements AutoCloseable {
         return gpuTelemetry;
     }
 
+    private void renderpearlSyncMaterials() {
+        BlockMaterialRegistry registry = BlockMaterialRegistry.shared();
+        int currentVersion = registry.version();
+        if (runtime != null && currentVersion != uploadedMaterialVersion) {
+            registry.uploadTo(runtime);
+            uploadedMaterialVersion = currentVersion;
+        }
+    }
+
     static void uploadBaselineMaterialTable(ArenaPoolBackend backend) {
         Objects.requireNonNull(backend, "backend");
-        MaterialTable table = new MaterialTable();
-        int flags = MaterialEntryLayout.packFlags(false, false, GeneralQuadLayout.ALPHA_CUTOFF_NONE, 0);
-        List<MaterialTable.WeightedVariantInput> defaultVariant = List.of(
-                new MaterialTable.WeightedVariantInput(0.0f, 0.0f, 1.0f, 1.0f, 0, 0, 1));
-        for (int i = 0; i < 256; i++) {
-            table.registerMaterial(MaterialEntryLayout.TINT_NONE, flags, 0, 0, 0, 0, defaultVariant);
-        }
-        ByteBuffer entriesBuf = ByteBuffer.allocate(table.entryCount() * MaterialEntryLayout.BYTE_SIZE)
-                .order(ByteOrder.LITTLE_ENDIAN);
-        table.writeEntriesTo(entriesBuf, 0);
-        entriesBuf.position(0).limit(table.entryCount() * MaterialEntryLayout.BYTE_SIZE);
-        backend.writePool(ArenaPoolId.MATERIAL_TABLE, 0L, entriesBuf);
-
-        ByteBuffer variantsBuf = ByteBuffer.allocate(table.variantCount() * MaterialVariantLayout.BYTE_SIZE)
-                .order(ByteOrder.LITTLE_ENDIAN);
-        table.writeVariantsTo(variantsBuf, 0);
-        variantsBuf.position(0).limit(table.variantCount() * MaterialVariantLayout.BYTE_SIZE);
-        backend.writePool(ArenaPoolId.MATERIAL_VARIANTS, 0L, variantsBuf);
-        LOGGER.info("VoxelC uploaded baseline MaterialTable ({} entries, {} variants).",
-                table.entryCount(), table.variantCount());
+        BlockMaterialRegistry.shared().uploadTo(backend);
     }
 
     static VkDevice tryUnwrapVkDevice() {

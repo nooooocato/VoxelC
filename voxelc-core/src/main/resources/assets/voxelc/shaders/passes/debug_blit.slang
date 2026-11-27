@@ -117,7 +117,7 @@ void debugBlitMain(uint3 tid : SV_DispatchThreadID)
         let basis = buildPlaneBasis(dir);
         if (mode == DEBUG_MODE_NORMAL_MATERIAL)
         {
-            outRgb = hashMaterialColor(unpackQuadMaterialId(q));
+            outRgb = lerp(basis.normal * 0.5 + 0.5, hashMaterialColor(unpackQuadMaterialId(q)), 0.35);
         }
         else if (mode == DEBUG_MODE_UV_AO)
         {
@@ -127,8 +127,27 @@ void debugBlitMain(uint3 tid : SV_DispatchThreadID)
         }
         else
         {
-            // Mode 9: WIREFRAME
-            outRgb = abs(basis.normal) * 0.8 + float3(0.2, 0.2, 0.2);
+            // Mode 9: WIREFRAME (perspective-correct edge distance in pixels).
+            let secRel = float3((meta.sectionCoord - frame.camSectionAndSlots.xyz) * 16) - frame.camFracAndMaxDist.xyz;
+            let pos = float3(unpackQuadPos(q));
+            let size = float2(unpackQuadSize(q));
+            let quadOrigin = secRel + pos + basis.originOffset;
+            float3 invH0, invH1, invH2;
+            computeInvScreenHomography(
+                quadOrigin, basis.tU, basis.tV,
+                frame.camRelViewProj, float2(float(width), float(height)),
+                invH0, invH1, invH2);
+            float2 dUvDx, dUvDy;
+            let uvPlane = solveScreenToPlaneUv(invH0, invH1, invH2, float2(tid.xy) + float2(0.5, 0.5), dUvDx, dUvDy);
+            let pxScaleU = max(length(float2(dUvDx.x, dUvDy.x)), 1.0e-5);
+            let pxScaleV = max(length(float2(dUvDx.y, dUvDy.y)), 1.0e-5);
+            let distU = min(uvPlane.x, size.x - uvPlane.x);
+            let distV = min(uvPlane.y, size.y - uvPlane.y);
+            let edgePx = min(distU / pxScaleU, distV / pxScaleV);
+            let wire = 1.0 - smoothstep(0.4, 1.4, edgePx);
+            let shade = dir == 2u ? 1.0 : (dir == 3u ? 0.5 : (dir <= 1u ? 0.6 : 0.8));
+            let pastel = lerp(float3(0.42, 0.44, 0.48), hashMaterialColor(primId), 0.55) * (0.55 + 0.45 * shade);
+            outRgb = lerp(pastel, float3(0.98, 0.98, 0.90), wire);
         }
     }
     else

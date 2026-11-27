@@ -6,9 +6,7 @@ import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.Supplier;
-import net.minecraft.tags.BlockTags;
 import net.minecraft.tags.FluidTags;
-import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.RenderShape;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.material.FluidState;
@@ -115,32 +113,13 @@ public final class BlockProfileRegistry {
         int layer = fullSolid || state.canOcclude()
                 ? GeneralQuadLayout.LAYER_OPAQUE
                 : GeneralQuadLayout.LAYER_CUTOUT;
-        BlockRenderProfile.TintChannel tint = classifyTint(state);
-        boolean castsAo = fullSolid || state.is(BlockTags.LEAVES);
         return new BlockRenderProfile(
                 route,
                 layer,
-                tint,
+                BlockRenderProfile.TintChannel.NONE,
                 emissive,
-                castsAo,
+                fullSolid,
                 lightPermeable,
                 !fullSolid && shape == RenderShape.MODEL);
-    }
-
-    private static BlockRenderProfile.TintChannel classifyTint(BlockState state) {
-        if (state.is(Blocks.GRASS_BLOCK)) {
-            return BlockRenderProfile.TintChannel.GRASS_SIDE_OVERLAY;
-        }
-        if (state.is(Blocks.SHORT_GRASS)
-                || state.is(Blocks.TALL_GRASS)
-                || state.is(Blocks.FERN)
-                || state.is(Blocks.LARGE_FERN)
-                || state.is(Blocks.LILY_PAD)) {
-            return BlockRenderProfile.TintChannel.GRASS;
-        }
-        if (state.is(BlockTags.LEAVES) || state.is(Blocks.VINE)) {
-            return BlockRenderProfile.TintChannel.FOLIAGE;
-        }
-        return BlockRenderProfile.TintChannel.NONE;
     }
 }

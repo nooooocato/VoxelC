@@ -149,6 +149,16 @@ public final class SubchunkExtractor {
 
         boolean shouldRenderFluidFace(int x, int y, int z, QuadDirection dir);
 
+        /**
+         * Optional native fluid quad extraction hook (e.g. delegating directly to Minecraft 26.3's
+         * {@code FluidRenderer}). Returns {@code true} if handled natively, or {@code false} to
+         * fall back to {@link FluidQuadExtractor}.
+         */
+        default boolean extractNativeFluidQuads(
+                int x, int y, int z, List<GeneralQuadLayout.GeneralQuad> out, int maxQuads) {
+            return false;
+        }
+
         /** Returns {@code [u0, v0, u1, v1]} block-atlas UV bounds for still {@code fluidKind}. */
         default float[] resolveFluidSpriteUv(FluidQuadExtractor.FluidKind fluidKind) {
             return new float[]{0f, 0f, 1f, 1f};
@@ -290,15 +300,17 @@ public final class SubchunkExtractor {
                     }
                     if (bc.fluidKind() != FluidQuadExtractor.FluidKind.NONE
                             && stream1.size() < MAX_STREAM1_QUADS) {
-                        float[] suv = source.resolveFluidSpriteUv(bc.fluidKind());
-                        float[] fuv = source.resolveFluidFlowSpriteUv(bc.fluidKind());
-                        FluidQuadExtractor.extractCell(
-                                fluidSource,
-                                source::shouldRenderFluidFace,
-                                x, y, z,
-                                suv[0], suv[1], suv[2] - suv[0], suv[3] - suv[1],
-                                fuv[0], fuv[1], fuv[2] - fuv[0], fuv[3] - fuv[1],
-                                stream1, MAX_STREAM1_QUADS);
+                        if (!source.extractNativeFluidQuads(x, y, z, stream1, MAX_STREAM1_QUADS)) {
+                            float[] suv = source.resolveFluidSpriteUv(bc.fluidKind());
+                            float[] fuv = source.resolveFluidFlowSpriteUv(bc.fluidKind());
+                            FluidQuadExtractor.extractCell(
+                                    fluidSource,
+                                    source::shouldRenderFluidFace,
+                                    x, y, z,
+                                    suv[0], suv[1], suv[2] - suv[0], suv[3] - suv[1],
+                                    fuv[0], fuv[1], fuv[2] - fuv[0], fuv[3] - fuv[1],
+                                    stream1, MAX_STREAM1_QUADS);
+                        }
                     }
                 }
             }

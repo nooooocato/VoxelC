@@ -47,6 +47,7 @@ public final class MinecraftSubchunkSource implements SubchunkExtractor.Subchunk
     private final BlockPos.MutableBlockPos mutablePos = new BlockPos.MutableBlockPos();
     private final BlockModelLighter modelLighter = new BlockModelLighter();
     private final QuadInstance quadInstance = new QuadInstance();
+    private final VanillaFluidQuadBridge fluidQuadBridge = new VanillaFluidQuadBridge();
     private final int[] biomePalette = new int[256];
     private int biomePaletteCount = 1;
 
@@ -165,10 +166,11 @@ public final class MinecraftSubchunkSource implements SubchunkExtractor.Subchunk
             return new SectionSnapshot.FaceMaterial(0, 0, false);
         }
         int materialId = BlockMaterialRegistry.shared().resolveMaterialId(state, dir);
-        boolean tinted = profile.isTintedFace(dir);
+        int tintIndex = BlockMaterialRegistry.shared().resolveFaceTintIndex(state, dir);
+        boolean tinted = tintIndex >= 0;
         int biomeIdx = 0;
         if (tinted) {
-            int rgb = resolveBlockQuadTintRgb(state, 0, profile.isFoliageTint());
+            int rgb = resolveBlockQuadTintRgb(state, tintIndex, profile.isFoliageTint());
             biomeIdx = internBiomeColor(0xFF000000 | (rgb & 0x00FFFFFF));
         }
         return new SectionSnapshot.FaceMaterial(materialId, biomeIdx, tinted);
@@ -368,6 +370,21 @@ public final class MinecraftSubchunkSource implements SubchunkExtractor.Subchunk
             case SOUTH -> QuadDirection.SOUTH;
             case NORTH -> QuadDirection.NORTH;
         };
+    }
+
+    @Override
+    public boolean extractNativeFluidQuads(
+            int x, int y, int z, List<GeneralQuadLayout.GeneralQuad> out, int maxQuads) {
+        int wx = sectionPos.minBlockX() + x;
+        int wy = sectionPos.minBlockY() + y;
+        int wz = sectionPos.minBlockZ() + z;
+        mutablePos.set(wx, wy, wz);
+        BlockState blockState = region.getBlockState(mutablePos);
+        FluidState fluidState = blockState.getFluidState();
+        if (fluidState.isEmpty()) {
+            return true;
+        }
+        return fluidQuadBridge.extractFluidQuads(region, mutablePos, blockState, fluidState, out, maxQuads);
     }
 
     @Override

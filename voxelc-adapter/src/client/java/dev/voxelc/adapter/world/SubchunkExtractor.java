@@ -54,7 +54,9 @@ public final class SubchunkExtractor {
             boolean hasStaticModel,
             int fluidColor,
             float fluidFlowX,
-            float fluidFlowZ
+            float fluidFlowZ,
+            boolean fluidSolidOccludes,
+            int lightEmission
     ) {
         public BlockClassification(
                 boolean fullSolidCube,
@@ -67,11 +69,27 @@ public final class SubchunkExtractor {
                 int fluidColor
         ) {
             this(fullSolidCube, blockEntity, fluidKind, fluidHeight, shadeBrightness,
-                    lightPermeable, hasStaticModel, fluidColor, 0f, 0f);
+                    lightPermeable, hasStaticModel, fluidColor, 0f, 0f, fullSolidCube, 0);
+        }
+
+        public BlockClassification(
+                boolean fullSolidCube,
+                boolean blockEntity,
+                FluidQuadExtractor.FluidKind fluidKind,
+                float fluidHeight,
+                float shadeBrightness,
+                boolean lightPermeable,
+                boolean hasStaticModel,
+                int fluidColor,
+                float fluidFlowX,
+                float fluidFlowZ
+        ) {
+            this(fullSolidCube, blockEntity, fluidKind, fluidHeight, shadeBrightness,
+                    lightPermeable, hasStaticModel, fluidColor, fluidFlowX, fluidFlowZ, fullSolidCube, 0);
         }
 
         public static final BlockClassification AIR = new BlockClassification(
-                false, false, FluidQuadExtractor.FluidKind.NONE, 0f, 1.0f, true, false, 0xFFFFFFFF, 0f, 0f);
+                false, false, FluidQuadExtractor.FluidKind.NONE, 0f, 1.0f, true, false, 0xFFFFFFFF, 0f, 0f, false, 0);
     }
 
     /**
@@ -220,6 +238,10 @@ public final class SubchunkExtractor {
                 for (int x = -1; x <= 16; x++) {
                     int idx = VoxelCoords.paddedIndex(x, y, z);
                     if (solidOpaque[idx]) {
+                        int emit = cached[idx].lightEmission() & 0xF;
+                        if (emit > 0) {
+                            lightGrid[idx] = (byte) emit;
+                        }
                         continue;
                     }
                     int sampled = source.samplePackedLight(x, y, z);
@@ -238,7 +260,7 @@ public final class SubchunkExtractor {
             }
             BlockClassification bc = cached[VoxelCoords.paddedIndex(fx, fy, fz)];
             return new FluidQuadExtractor.FluidCell(
-                    bc.fluidKind(), bc.fluidHeight(), bc.fullSolidCube(), bc.fluidColor(),
+                    bc.fluidKind(), bc.fluidHeight(), bc.fluidSolidOccludes(), bc.fluidColor(),
                     bc.fluidFlowX(), bc.fluidFlowZ());
         };
 

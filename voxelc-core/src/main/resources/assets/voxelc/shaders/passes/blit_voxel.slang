@@ -139,6 +139,8 @@ void blitVoxelMain(uint3 tid : SV_DispatchThreadID)
     }
 
     // Smooth 3x3 LightGrid bilinear interpolation across the exposed face (matching vanilla smooth lighting).
+    let selfEmit = sampleLightGrid(uLightGridWords, meta.lightGridSlot, localVoxel).x;
+    let isLightEmitter = isMaterialEmissive(mat) || selfEmit > 0.0;
     float2 lightCoords;
     if (isMaterialEmissive(mat))
     {
@@ -168,6 +170,7 @@ void blitVoxelMain(uint3 tid : SV_DispatchThreadID)
         let l11 = smoothBlendCorner(cL, nU1, nV1, n11);
         let l01 = smoothBlendCorner(cL, nU0, nV1, n01);
         lightCoords = lerp(lerp(l00, l10, localFrac.x), lerp(l01, l11, localFrac.x), localFrac.y);
+        lightCoords.x = max(lightCoords.x, selfEmit);
     }
     let lmUv = lightCoordsToLightmapUv(lightCoords);
     let lightColor = uLightmap.SampleLevel(lmUv, 0.0).rgb;
@@ -177,8 +180,9 @@ void blitVoxelMain(uint3 tid : SV_DispatchThreadID)
     let aoTop = lerp(aoCorners.w, aoCorners.z, localFrac.x);
     let aoVal = lerp(aoBottom, aoTop, localFrac.y);
     let aoFloor = isQuadCenterOccluded(q) ? 0.20 : 0.40;
-    let aoShade = clamp(aoFloor + 0.20 * aoVal, aoFloor, 1.0);
-    let dirShade = isMaterialEmissive(mat) ? 1.0 : directionalShade(dir, shading);
+    // Matches vanilla: blocks with getLightEmission() > 0 disable Ambient Occlusion.
+    let aoShade = isLightEmitter ? 1.0 : clamp(aoFloor + 0.20 * aoVal, aoFloor, 1.0);
+    let dirShade = directionalShade(dir, shading);
     var shaded = albedo * lightColor * aoShade * dirShade;
 
     let camRelPos = quadOrigin + edgeU * quadUv.x + edgeV * quadUv.y;

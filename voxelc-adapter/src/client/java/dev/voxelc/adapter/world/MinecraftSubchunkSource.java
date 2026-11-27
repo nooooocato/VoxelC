@@ -157,11 +157,7 @@ public final class MinecraftSubchunkSource implements SubchunkExtractor.Subchunk
         boolean tinted = profile.isTintedFace(dir);
         int biomeIdx = 0;
         if (tinted) {
-            int rgb = region.getBlockTint(
-                    mutablePos,
-                    profile.isFoliageTint()
-                            ? BiomeColors.FOLIAGE_COLOR_RESOLVER
-                            : BiomeColors.GRASS_COLOR_RESOLVER);
+            int rgb = resolveBlockQuadTintRgb(state, 0, profile.isFoliageTint());
             biomeIdx = internBiomeColor(0xFF000000 | (rgb & 0x00FFFFFF));
         }
         return new SectionSnapshot.FaceMaterial(materialId, biomeIdx, tinted);

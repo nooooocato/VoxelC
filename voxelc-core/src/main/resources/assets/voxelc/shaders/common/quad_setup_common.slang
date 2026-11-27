@@ -304,7 +304,6 @@ public void emitQuadToBin(
             let tileIdx = ty * numTilesX + tx;
             uint prevTile = 0u;
             InterlockedAdd(tileCounts[binBase + tileIdx], 1u, prevTile);
-            tileTotalCounts[tileIdx] = 1u;
         }
     }
 
@@ -341,22 +340,30 @@ bool evalMicroQuadPixel(
 }
 
 bool commitMicroQuadPixel(
-    int px,
-    int py,
-    uint numTilesX,
     uint pixelIdx,
     uint64_t packed,
-    RWStructuredBuffer<uint64_t> visBuffer,
+    RWStructuredBuffer<uint64_t> visBuffer)
+{
+    return writeVisMaxPrechecked(visBuffer, pixelIdx, packed);
+}
+
+void recordMicroQuadTiles(
+    int4 pixelRect,
+    uint numTilesX,
     RWStructuredBuffer<uint> tileTotalCounts)
 {
-    if (!writeVisMaxPrechecked(visBuffer, pixelIdx, packed))
+    let tx0 = uint(pixelRect.x) >> kTileWShift;
+    let ty0 = uint(pixelRect.y) >> kTileHShift;
+    let tx1 = uint(pixelRect.z) >> kTileWShift;
+    let ty1 = uint(pixelRect.w) >> kTileHShift;
+    for (uint ty = ty0; ty <= ty1; ++ty)
     {
-        return false;
+        for (uint tx = tx0; tx <= tx1; ++tx)
+        {
+            uint prev = 0u;
+            InterlockedAdd(tileTotalCounts[ty * numTilesX + tx], 1u, prev);
+        }
     }
-    // Spec 5.1 #6: plain non-atomic store prevents Blit from skipping micro-quad-only tiles.
-    let tileIdx = (uint(py) >> kTileHShift) * numTilesX + (uint(px) >> kTileWShift);
-    tileTotalCounts[tileIdx] = 1u;
-    return true;
 }
 
 // Nanite Micro-Quad Direct Scatter (Opaque) (Spec 4.4 & 5.1 #6).
@@ -383,11 +390,15 @@ public bool rasterizeMicroQuadOpaque(
             {
                 continue;
             }
-            if (commitMicroQuadPixel(px, py, numTilesX, pixelIdx, packed, visBuffer, tileTotalCounts))
+            if (commitMicroQuadPixel(pixelIdx, packed, visBuffer))
             {
                 wroteAny = true;
             }
         }
+    }
+    if (wroteAny)
+    {
+        recordMicroQuadTiles(pixelRect, numTilesX, tileTotalCounts);
     }
     return wroteAny;
 }
@@ -458,13 +469,17 @@ public bool rasterizeMicroQuadCutout(
                 }
             }
 
-            if (commitMicroQuadPixel(px, py, numTilesX, pixelIdx, packed, visBuffer, tileTotalCounts))
+            if (commitMicroQuadPixel(pixelIdx, packed, visBuffer))
             {
                 wroteAny = true;
             }
         }
     }
 
+    if (wroteAny)
+    {
+        recordMicroQuadTiles(pixelRect, numTilesX, tileTotalCounts);
+    }
     if (maskHits > 0u)
     {
         uint prevHits = 0u;

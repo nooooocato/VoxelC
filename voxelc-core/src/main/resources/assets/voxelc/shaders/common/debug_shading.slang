@@ -27,6 +27,8 @@ public float evalGeneralQuadWireframe(GeneralQuad gq, float2 uvC, float2 dUvDx, 
 {
     let pxScaleU = max(length(float2(dUvDx.x, dUvDy.x)), 1.0e-5);
     let pxScaleV = max(length(float2(dUvDx.y, dUvDy.y)), 1.0e-5);
+    let minSpanPx = min(rcp(pxScaleU), rcp(pxScaleV));
+    let fade = saturate((minSpanPx - 2.0) / 3.0);
     var edgePx = min(min(uvC.x, 1.0 - uvC.x) / pxScaleU, min(uvC.y, 1.0 - uvC.y) / pxScaleV);
     if (isGeneralTriangle(gq))
     {
@@ -34,7 +36,7 @@ public float evalGeneralQuadWireframe(GeneralQuad gq, float2 uvC, float2 dUvDx, 
         let pxScaleDiag = max(length(float2(dUvDx.x + dUvDx.y, dUvDy.x + dUvDy.y)), 1.0e-5);
         edgePx = min(min(uvC.x / pxScaleU, uvC.y / pxScaleV), distDiag / pxScaleDiag);
     }
-    return 1.0 - smoothstep(0.4, 1.4, edgePx);
+    return (1.0 - smoothstep(0.0, 1.0, edgePx)) * fade;
 }
 
 public float4 evalGeneralQuadDebugColor(

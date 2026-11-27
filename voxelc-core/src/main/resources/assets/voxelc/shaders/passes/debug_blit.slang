@@ -68,8 +68,8 @@ void debugBlitMain(uint3 tid : SV_DispatchThreadID)
             uOutDepth[tid.xy] = 0.0;
             return;
         }
-        let norm = float(min(tileCount, 128u)) / 128.0;
-        var col = heatRamp(pow(norm, 0.55));
+        let norm = saturate(log2(1.0 + float(tileCount)) / log2(1.0 + 256.0));
+        var col = heatRamp(norm);
         if (border)
         {
             col = lerp(col, float3(1.0, 1.0, 1.0), 0.35);
@@ -200,10 +200,12 @@ void debugBlitMain(uint3 tid : SV_DispatchThreadID)
             let uvPlane = solveScreenToPlaneUv(invH0, invH1, invH2, float2(tid.xy) + float2(0.5, 0.5), dUvDx, dUvDy);
             let pxScaleU = max(length(float2(dUvDx.x, dUvDy.x)), 1.0e-5);
             let pxScaleV = max(length(float2(dUvDx.y, dUvDy.y)), 1.0e-5);
+            let minSpanPx = min(size.x / pxScaleU, size.y / pxScaleV);
+            let fade = saturate((minSpanPx - 2.0) / 3.0);
             let distU = min(uvPlane.x, size.x - uvPlane.x);
             let distV = min(uvPlane.y, size.y - uvPlane.y);
             let edgePx = min(distU / pxScaleU, distV / pxScaleV);
-            let wire = 1.0 - smoothstep(0.4, 1.4, edgePx);
+            let wire = (1.0 - smoothstep(0.0, 1.0, edgePx)) * fade;
             let pastel = lerp(float3(0.42, 0.44, 0.48), hashMaterialColor(primId), 0.55)
                 * (0.55 + 0.45 * dirHintShade(dir));
             outRgb = lerp(pastel, float3(0.98, 0.98, 0.90), wire);

@@ -1,0 +1,40 @@
+# Technology Stack — VoxelC
+
+## Build System & Runtime
+- **Build Tool**: Gradle `9.8.2` (Wrapper, `org.gradle.parallel=true`, `org.gradle.configuration-cache=true`, `org.gradle.jvmargs=-Xmx2G`)
+- **Multi-Module Layout**:
+  - `voxelc-api`: Public SPI & zero-alloc no-op defaults
+  - `voxelc-core`: Pure Vulkan + Slang compute rendering engine (+ `java-test-fixtures`)
+  - `voxelc-adapter`: Fabric mod entrypoint, Mixins, Minecraft/Renderpearl integration
+  - `voxelc-agent`: Standalone `-javaagent` diagnostics & Web Inspector JAR
+- **Dependency Management**: Centralized Gradle Version Catalog (`gradle/libs.versions.toml`)
+- **Language & JDK**: Java `25` (`org.gradle.toolchains.foojay-resolver-convention` `1.0.0`, `options.release = 25`, `--enable-native-access=ALL-UNNAMED`)
+
+## Minecraft & Modding Platform (`voxelc-adapter`)
+- **Minecraft**: `26.3`
+- **Mod Loader**: Fabric Loader `0.20.1`
+- **Build Plugin**: Fabric Loom `1.19-SNAPSHOT` (`splitEnvironmentSourceSets()`)
+- **Fabric API**: `0.166.2+26.3`
+- **Vulkan Integration**: Renderpearl backend (unwrapped via consolidated `VulkanBackendPort` Mixins)
+
+## Graphics & Compute Pipeline (`voxelc-core`)
+- **Graphics API**: Vulkan `1.2+`
+  - Mandatory features: `shaderInt64`, `shaderBufferInt64Atomics`
+  - Optional features: `shaderSharedInt64Atomics`, `VK_EXT_descriptor_indexing` (bindless `set=1`), `VK_EXT_subgroup_size_control` (or VK 1.3), `VK_KHR_synchronization2` (or VK 1.3), `VK_EXT_memory_budget`
+- **Native Bindings & Math**: LWJGL `3.4.3` (Vulkan, VMA, OpenCL `org.lwjgl:lwjgl-opencl:3.4.3`), JOML
+- **Shader Language & Compiler**: Slang runtime compilation via `io.github.refux:slang-java:0.0.12` (natives per platform, including `windows-x86_64`) targeting SPIR-V `1.5` (compute passes) and GLSL `460` (fullscreen hardware resolve)
+- **Logging**: SLF4J
+
+## Diagnostics Agent (`voxelc-agent`)
+- **Instrumentation**: JDK 25 `java.instrument` + Class-File API (`java.lang.classfile`)
+- **Context Propagation**: JDK 25 `ScopedValue`
+- **Native GPU Readback**: JDK 25 Foreign Function & Memory API (`java.lang.foreign`)
+- **Embedded Web Inspector**: JDK `jdk.httpserver` (`127.0.0.1:26300`, static HTML/CSS/JS served from classpath)
+- **Sampling**: Custom lock-free ring sampler (**no JFR dependency**)
+
+## Testing, Quality Gates & Profiling
+- **Unit Testing**: JUnit Jupiter `5.12.2` + `org.junit.platform:junit-platform-launcher`
+- **Test Doubles**: Gradle `java-test-fixtures` (`dev.voxelc.testutil.*`)
+- **Duplication Gate**: `npx jscpd` (`--threshold 3` across Java and Slang/HLSL)
+- **CI**: GitHub Actions (GPU-free headless Gradle build, JUnit 5 test suite, Slang SPIR-V contract checks, `jscpd` gate)
+- **Local GPU Debugging**: Real-GPU Minecraft 26.3 client runs (`-XX:+IgnoreUnrecognizedVMOptions`, `-XX:+AllowEnhancedClassRedefinition`, `--enable-native-access=ALL-UNNAMED`) + NVIDIA Nsight Graphics `2026.1.0`

@@ -331,6 +331,7 @@ public final class VmaVulkanRuntime implements ArenaPoolBackend, AutoCloseable {
                     .tiling(VK10.VK_IMAGE_TILING_OPTIMAL)
                     .usage(VK10.VK_IMAGE_USAGE_STORAGE_BIT
                             | VK10.VK_IMAGE_USAGE_SAMPLED_BIT
+                            | VK10.VK_IMAGE_USAGE_TRANSFER_SRC_BIT
                             | VK10.VK_IMAGE_USAGE_TRANSFER_DST_BIT)
                     .sharingMode(VK10.VK_SHARING_MODE_EXCLUSIVE)
                     .initialLayout(VK10.VK_IMAGE_LAYOUT_UNDEFINED);

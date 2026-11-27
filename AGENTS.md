@@ -1,5 +1,9 @@
 # VoxelC Agent & Contributor Rules
 
+## ENV
+- $env:JAVA_HOME = "H:\Coding Tools\jbrsdk-25.0.5.1-windows-x64-b635.102"
+- $env:PATH = "$env:JAVA_HOME\bin;$env:PATH"
+
 ## Project Context
 Read [conductor/index.md](conductor/index.md) before making architectural or workflow decisions.
 

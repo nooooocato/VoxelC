@@ -3,7 +3,14 @@
   "minVersion": "0.8",
   "package": "dev.voxelc.adapter.mixin",
   "compatibilityLevel": "JAVA_25",
-  "client": [],
+  "client": [
+    "ClientLevelMixin",
+    "DebugScreenOverlayMixin",
+    "GameRendererMixin",
+    "LevelRendererMixin",
+    "VulkanCommandEncoderAccessor",
+    "VulkanDeviceAccessor"
+  ],
   "injectors": {
     "defaultRequire": 1
   }

@@ -1,0 +1,168 @@
+package dev.voxelc.adapter.control;
+
+import dev.voxelc.api.DebugViewMode;
+import dev.voxelc.core.config.TerrainConfig;
+import dev.voxelc.core.hardware.CapabilityEvaluator;
+import dev.voxelc.testutil.FakeClientHost;
+import java.util.Map;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
+import org.junit.jupiter.api.Test;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+class VoxelCControlControllerTest {
+
+    @Test
+    void handlesF7F8ShiftF8F9AndF10KeybindSemantics() {
+        RecordingHooks hooks = new RecordingHooks();
+        TerrainConfig config = new TerrainConfig();
+        VoxelCControlController controller = new VoxelCControlController(config, hooks);
+
+        // F7 toggles detailed F3 mode
+        assertFalse(config.detailedF3Mode());
+        assertTrue(controller.toggleDetailedF3());
+        assertTrue(config.detailedF3Mode());
+        assertFalse(controller.toggleDetailedF3());
+
+        // F9 when OFF -> immediate shader reload
+        assertTrue(controller.reloadShaders());
+        assertEquals(1, hooks.immediateReloads.get());
+        assertEquals(0, hooks.queuedReloads.get());
+
+        // F8 forward: OFF -> SHADED flips vanilla suppression false -> true -> triggers section rebuild
+        assertEquals(DebugViewMode.SHADED, controller.cycleViewMode(false));
+        assertTrue(controller.isVanillaSuppressionEffective());
+        assertEquals(1, hooks.rebuilds.get());
+
+        // F9 when active -> queues next-frame shader reload
+        assertTrue(controller.reloadShaders());
+        assertEquals(1, hooks.immediateReloads.get());
+        assertEquals(1, hooks.queuedReloads.get());
+
+        // F8 forward: SHADED -> NORMAL_MATERIAL flips vanilla suppression true -> false -> rebuilds
+        assertEquals(DebugViewMode.NORMAL_MATERIAL, controller.cycleViewMode(false));
+        assertFalse(controller.isVanillaSuppressionEffective());
+        assertEquals(2, hooks.rebuilds.get());
+
+        // F10 toggles manual vanilla suppression in debug view and triggers rebuild
+        assertTrue(controller.toggleManualVanillaSuppression());
+        assertTrue(controller.isVanillaSuppressionEffective());
+        assertEquals(3, hooks.rebuilds.get());
+
+        // Shift+F8 backward: NORMAL_MATERIAL -> SHADED (suppression stays true -> no extra rebuild)
+        assertEquals(DebugViewMode.SHADED, controller.cycleViewMode(true));
+        assertTrue(controller.isVanillaSuppressionEffective());
+        assertEquals(3, hooks.rebuilds.get());
+
+        // Shift+F8 backward: SHADED -> OFF (suppression true -> false -> rebuilds)
+        assertEquals(DebugViewMode.OFF, controller.cycleViewMode(true));
+        assertFalse(controller.isVanillaSuppressionEffective());
+        assertEquals(4, hooks.rebuilds.get());
+    }
+
+    @Test
+    void resetDefaultsPreservesStartupOnlyTerrainConfigFields() {
+        RecordingHooks hooks = new RecordingHooks();
+        TerrainConfig config = new TerrainConfig();
+        config.setQuadArenaCapacitySlots(1_048_576);
+        config.setMaxResidentSections(8_192);
+        VoxelCControlController controller = new VoxelCControlController(config, hooks);
+
+        controller.setViewMode(DebugViewMode.SHADED);
+        controller.applyConfigPatch(Map.of("maxFrustumDistance", 64, "detailedF3Mode", true));
+        assertEquals(1, hooks.rebuilds.get());
+
+        assertTrue(controller.resetDefaults());
+        assertEquals(DebugViewMode.OFF, controller.viewMode());
+        assertEquals(TerrainConfig.DEFAULT_MAX_FRUSTUM_DISTANCE, config.maxFrustumDistance());
+        assertFalse(config.detailedF3Mode());
+        // Startup-only fields preserved
+        assertEquals(1_048_576, config.quadArenaCapacitySlots());
+        assertEquals(8_192, config.maxResidentSections());
+        // Suppression flipped true -> false on reset
+        assertEquals(2, hooks.rebuilds.get());
+    }
+
+    @Test
+    void applyConfigPatchIsAtomicOnValidationFailure() {
+        RecordingHooks hooks = new RecordingHooks();
+        TerrainConfig config = new TerrainConfig();
+        VoxelCControlController controller = new VoxelCControlController(config, hooks);
+
+        assertThrows(IllegalArgumentException.class, () ->
+                controller.applyConfigPatch(Map.of(
+                        "maxFrustumDistance", 48,
+                        "unknownField", true
+                ))
+        );
+        // Original value untouched because patch validation is atomic
+        assertEquals(TerrainConfig.DEFAULT_MAX_FRUSTUM_DISTANCE, config.maxFrustumDistance());
+    }
+
+    @Test
+    void failSafeOnFrameThrowableMarksInitFailedAndRestoresVanillaRendering() {
+        RecordingHooks hooks = new RecordingHooks();
+        TerrainConfig config = new TerrainConfig();
+        VoxelCControlController controller = new VoxelCControlController(config, hooks);
+        controller.setViewMode(DebugViewMode.SHADED);
+        assertEquals(1, hooks.rebuilds.get());
+        assertTrue(controller.isVanillaSuppressionEffective());
+
+        RuntimeException boom = new RuntimeException("VK_ERROR_DEVICE_LOST");
+        controller.onFrameThrowable(boom);
+
+        assertEquals(CapabilityEvaluator.BackendStatus.INIT_FAILED, controller.backendStatus());
+        assertEquals("VK_ERROR_DEVICE_LOST", controller.failureReason());
+        assertEquals(DebugViewMode.OFF, controller.viewMode());
+        assertFalse(controller.isVanillaSuppressionEffective());
+        assertEquals(2, hooks.rebuilds.get());
+        assertSame(boom, hooks.lastError.get());
+    }
+
+    @Test
+    void fakeClientHostFixtureTracksSuppressionFlipAndActions() {
+        FakeClientHost host = new FakeClientHost();
+        host.setViewMode(DebugViewMode.SHADED);
+        assertEquals(1, host.rebuildCount());
+        assertTrue(host.reloadShaders());
+        assertEquals(1, host.reloadCount());
+        assertTrue(host.resetDefaults());
+        assertEquals(2, host.rebuildCount());
+        assertEquals(1, host.resetCount());
+    }
+
+    private static final class RecordingHooks implements VoxelCControlController.ClientRuntimeHooks {
+        final AtomicInteger rebuilds = new AtomicInteger();
+        final AtomicInteger immediateReloads = new AtomicInteger();
+        final AtomicInteger queuedReloads = new AtomicInteger();
+        final AtomicReference<Throwable> lastError = new AtomicReference<>();
+
+        @Override
+        public boolean rebuildSections() {
+            rebuilds.incrementAndGet();
+            return true;
+        }
+
+        @Override
+        public boolean reloadShadersImmediate() {
+            immediateReloads.incrementAndGet();
+            return true;
+        }
+
+        @Override
+        public boolean queueShaderReloadNextFrame() {
+            queuedReloads.incrementAndGet();
+            return true;
+        }
+
+        @Override
+        public void onInitFailed(Throwable error) {
+            lastError.set(error);
+        }
+    }
+}

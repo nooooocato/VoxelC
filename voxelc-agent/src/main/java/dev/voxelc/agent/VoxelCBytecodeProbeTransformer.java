@@ -98,6 +98,9 @@ public final class VoxelCBytecodeProbeTransformer implements ClassFileTransforme
         if (className == null || classfileBuffer == null) {
             return null;
         }
+        if (loader != null && loader.getResource("dev/voxelc/agent/ProbeRuntime.class") == null) {
+            return null;
+        }
         String binaryName = className.replace('/', '.');
         return transformClassBytes(binaryName, classfileBuffer);
     }

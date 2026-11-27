@@ -6,17 +6,24 @@ base {
     archivesName = 'voxelc'
 }
 
+def withAgent = providers.gradleProperty('withAgent').isPresent()
+def bootApiJar = rootProject.file("voxelc-api/build/libs/voxelc-api-${project.version}.jar").absolutePath
+def agentJarPath = rootProject.file("voxelc-agent/build/libs/voxelc-agent-${project.version}.jar").absolutePath
+
 loom {
     splitEnvironmentSourceSets()
 
     runs {
         client {
             vmArgs '-XX:+IgnoreUnrecognizedVMOptions', '-XX:+AllowEnhancedClassRedefinition', '--enable-native-access=ALL-UNNAMED'
-            if (project.hasProperty('withAgent')) {
-                def apiJar = rootProject.file("voxelc-api/build/libs/voxelc-api-${project.version}.jar").absolutePath
-                def agentJar = rootProject.file("voxelc-agent/build/libs/voxelc-agent-${project.version}.jar").absolutePath
-                vmArgs "-Xbootclasspath/a:${apiJar}", "-javaagent:${agentJar}"
+            if (withAgent) {
+                vmArgs "-Xbootclasspath/a:${bootApiJar}", "-javaagent:${agentJarPath}"
             }
+        }
+        clientWithAgent {
+            inherit client
+            vmArgs '-XX:+IgnoreUnrecognizedVMOptions', '-XX:+AllowEnhancedClassRedefinition', '--enable-native-access=ALL-UNNAMED',
+                    "-Xbootclasspath/a:${bootApiJar}", "-javaagent:${agentJarPath}"
         }
     }
 
@@ -59,8 +66,6 @@ processResources {
     }
 }
 
-if (project.hasProperty('withAgent')) {
-    tasks.matching { it.name == 'runClient' }.configureEach {
-        dependsOn ':voxelc-api:jar', ':voxelc-agent:jar'
-    }
+tasks.matching { it.name == 'runClientWithAgent' || (it.name == 'runClient' && withAgent) }.configureEach {
+    dependsOn ':voxelc-api:jar', ':voxelc-agent:jar'
 }

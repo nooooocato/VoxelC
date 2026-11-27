@@ -1,0 +1,32 @@
+# Track 2 Implementation Plan: M2 Core Engine Subsystems
+
+## Phase 1: Hardware Probing, Capability Evaluation, Adaptive Solver & `TerrainConfig`
+
+- [x] Initialize Conductor Track 2 (`conductor/tracks.md`, `conductor/tracks/m2_core_engine_20261127/*`)
+- [x] Write failing JUnit 5 tests (Red phase) for `CapabilityEvaluator`, `VulkanPhysicalDeviceProber`, `OpenClDeviceProber`, `VulkanOpenClDeviceMatcher`, `AdaptiveParameterSolver`, `TerrainConfig`, and `HardwareProbeFixtures`
+- [x] Implement `dev.voxelc.core.hardware.*` (`CapabilityEvaluator`, `GpuArchitectureTier`, `PciBusInfo`, `VulkanPhysicalDeviceInfo`, `OpenClDeviceInfo`, `VulkanPhysicalDeviceProber`, `OpenClInfoReader`, `OpenClDeviceProber`, `VulkanOpenClDeviceMatcher`, `AdaptiveParameterSolver`)
+- [x] Implement `dev.voxelc.core.config.TerrainConfig` and `dev.voxelc.testutil.HardwareProbeFixtures`
+- [x] Run `:voxelc-core:test --tests "dev.voxelc.core.hardware.*" --tests "dev.voxelc.core.config.*"` and confirm all Phase 1 tests pass (Green phase)
+- [ ] Independent verification: `@verifier` audits Phase 1 against Spec 3.6/4.1/5.2/5.3/6.2/6.3, runs tests and `jscpd`
+
+## Phase 2: Arena, Stream 0 Greedy Mesher, `CutoutAlphaMask` & Material/Bindless Registries
+
+- [ ] Implement `dev.voxelc.core.arena.*` (`RegionArenaAllocator`, `ArenaEvictionHelper`, `SectionSortOrder`, `DynamicQuadRingBuffer`, `StagingTransferBuffer`)
+- [ ] Implement `dev.voxelc.core.meshing.*` (`VoxelCoords`, `GreedyMesher`)
+- [ ] Implement `dev.voxelc.core.material.*` (`CutoutAlphaMaskRegistry`, `MaterialTable`, `BindlessTextureRegistry`, `DynamicAnimRegistry`)
+- [ ] Implement shared `testFixtures` (`RecordingArenaPoolBackend`, `RecordingBindlessBackend`, `FakeDynamicQuadRingBackend`, `StubRegionSource`) and pass JUnit 5 tests
+- [ ] Independent verification: `@verifier` audits Phase 2, runs tests and `jscpd`
+
+## Phase 3: Vulkan Compute Dispatch Template & RenderGraph
+
+- [ ] Implement `dev.voxelc.core.vulkan.compute.*` (`DescriptorPlan`, `ComputePassId`, `ComputePipelineRegistry`, `ComputeDispatchTemplate`, `VulkanComputePipelineHandle`, `CounterReadbackLedger`)
+- [ ] Implement `dev.voxelc.core.rendergraph.*` (`RenderGraph`, `BarrierPlanner`, `RenderResourceRegistry`, `Sync2BarrierEmitter`)
+- [ ] Pass all compute & rendergraph JUnit 5 tests
+- [ ] Independent verification: `@verifier` audits Phase 3, runs tests and `jscpd`
+
+## Phase 4: All 11 Slang Compute Passes, `resolve.slang` & Async Hot-Reload
+
+- [ ] Implement all 11 `shaders/passes/*.slang` compute passes and `shaders/resolve.slang`
+- [ ] Implement `ShaderReloadState` and `ShaderPackHotReloadBridge`
+- [ ] Pass SPIR-V 1.5 (all 11 passes, `raster_larrabee` under both `USE_SHARED_INT64_ATOMICS=0/1`) and GLSL 460 (`resolve.slang`) contract tests
+- [ ] Independent verification: `@verifier` audits Phase 4, runs tests and `jscpd`

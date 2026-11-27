@@ -1,0 +1,32 @@
+{
+  "trackId": "m2_core_engine_20261127",
+  "title": "M2: Core Engine Subsystems",
+  "milestone": "M2",
+  "status": "in_progress",
+  "createdAt": "2026-11-27",
+  "modules": [
+    "voxelc-core"
+  ],
+  "phases": [
+    {
+      "id": "phase-1",
+      "name": "Hardware Probing, Capability Evaluation, Adaptive Solver & TerrainConfig",
+      "owner": "api-architect"
+    },
+    {
+      "id": "phase-2",
+      "name": "VMA Region Arena, Stream 0 Greedy Mesher, CutoutAlphaMask & Material/Bindless Registries",
+      "owner": "layout-author"
+    },
+    {
+      "id": "phase-3",
+      "name": "Vulkan Compute Dispatch Template & RenderGraph Barrier Planner",
+      "owner": "graph-author"
+    },
+    {
+      "id": "phase-4",
+      "name": "All 11 Slang Compute Passes, Resolve Shader & Async Hot-Reload",
+      "owner": "shader-common"
+    }
+  ]
+}

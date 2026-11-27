@@ -1,14 +1,19 @@
 package dev.voxelc.adapter;
 
+import dev.voxelc.adapter.backend.RenderpearlVulkanBackendPort;
 import dev.voxelc.adapter.control.VoxelCControlController;
 import dev.voxelc.adapter.control.VoxelCKeybinds;
 import dev.voxelc.adapter.hud.CompactF3HudFormatter;
 import dev.voxelc.adapter.hud.F3LinePadder;
+import dev.voxelc.adapter.port.VulkanBackendPort;
+import dev.voxelc.adapter.render.VoxelCLiveRenderer;
+import dev.voxelc.adapter.world.TerrainCoordinator;
 import dev.voxelc.api.DiagnosticsSpi;
 import dev.voxelc.core.VoxelCCore;
 import dev.voxelc.core.config.TerrainConfig;
 import java.util.List;
 import java.util.Objects;
+import java.util.Set;
 import java.util.function.ToIntFunction;
 import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
@@ -18,22 +23,73 @@ import org.slf4j.LoggerFactory;
 
 /**
  * Fabric client entrypoint for VoxelC bridging Minecraft 26.3 mixins, keybinds (F7–F10),
- * compact/detailed F3 HUD formatting, and {@link DiagnosticsSpi}.
+ * compact/detailed F3 HUD formatting, {@link VoxelCLiveRenderer}, and {@link DiagnosticsSpi}.
  */
 public final class VoxelCClientMod implements ClientModInitializer {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(VoxelCCore.modId());
 
+    private static final VulkanBackendPort UNAVAILABLE_BACKEND_PORT = new VulkanBackendPort() {
+        @Override
+        public boolean isVulkanBackendActive() {
+            return false;
+        }
+
+        @Override
+        public long physicalDeviceHandle() {
+            return 0L;
+        }
+
+        @Override
+        public long deviceHandle() {
+            return 0L;
+        }
+
+        @Override
+        public long currentCommandBufferHandle() {
+            return 0L;
+        }
+
+        @Override
+        public Set<String> enabledFeatures() {
+            return Set.of();
+        }
+
+        @Override
+        public boolean isBufferInt64AtomicsEnabled() {
+            return false;
+        }
+
+        @Override
+        public boolean isSharedInt64AtomicsEnabled() {
+            return false;
+        }
+
+        @Override
+        public boolean isBindlessTexturesEnabled() {
+            return false;
+        }
+
+        @Override
+        public boolean isSubgroupSizeControlEnabled() {
+            return false;
+        }
+    };
+
     private static volatile VoxelCControlController controller;
+    private static volatile VoxelCLiveRenderer liveRenderer;
     private static volatile VoxelCKeybinds keybinds;
     private static volatile boolean inWorldRender;
-    private static volatile boolean pendingShaderReload;
 
     @Override
     public void onInitializeClient() {
         TerrainConfig config = new TerrainConfig();
         VoxelCControlController ctrl = new VoxelCControlController(config, createRuntimeHooks());
         controller = ctrl;
+
+        VulkanBackendPort backendPort = discoverVulkanBackendPort();
+        TerrainCoordinator coordinator = new TerrainCoordinator();
+        liveRenderer = new VoxelCLiveRenderer(ctrl, backendPort, coordinator);
 
         DiagnosticsSpi.registerControlHost(ctrl);
         DiagnosticsSpi.discoverFromServiceLoader();
@@ -49,9 +105,10 @@ public final class VoxelCClientMod implements ClientModInitializer {
         });
 
         LOGGER.info(
-                "VoxelC client adapter initialized (mod id: {}, agent attached: {}).",
+                "VoxelC client adapter initialized (mod id: {}, agent attached: {}, backendPort: {}).",
                 VoxelCCore.modId(),
-                DiagnosticsSpi.isAgentAttached()
+                DiagnosticsSpi.isAgentAttached(),
+                backendPort.getClass().getSimpleName()
         );
     }
 
@@ -65,8 +122,17 @@ public final class VoxelCClientMod implements ClientModInitializer {
     }
 
     /**
-     * Appends pixel-width-padded VoxelC F3 lines (4 compact lines, or detailed F7 lines when
-     * enabled and {@code voxelc-agent} is attached) to the right F3 column.
+     * Returns the active {@link VoxelCLiveRenderer}, if initialized.
+     *
+     * @return live renderer, or {@code null} before client init
+     */
+    public static VoxelCLiveRenderer liveRenderer() {
+        return liveRenderer;
+    }
+
+    /**
+     * Appends pixel-width-padded VoxelC F3 lines (compact summary or detailed F7 lines)
+     * to the right F3 column.
      *
      * @param rightColumnLines mutable F3 right-column line list
      * @param fontWidth        proportional pixel width provider ({@code Font::width})
@@ -78,17 +144,21 @@ public final class VoxelCClientMod implements ClientModInitializer {
         if (active == null) {
             return;
         }
-        CompactF3HudFormatter.CompactHudSnapshot snapshot = new CompactF3HudFormatter.CompactHudSnapshot(
-                active.backendStatus(),
-                active.viewMode(),
-                active.isVanillaSuppressionEffective(),
-                0.0,
-                Double.NaN,
-                Double.NaN,
-                0,
-                active.config().maxResidentSections(),
-                0
-        );
+        VoxelCLiveRenderer renderer = liveRenderer;
+        CompactF3HudFormatter.CompactHudSnapshot snapshot = renderer != null
+                ? renderer.buildCompactHudSnapshot()
+                : new CompactF3HudFormatter.CompactHudSnapshot(
+                        active.backendStatus(),
+                        active.viewMode(),
+                        active.isVanillaSuppressionEffective(),
+                        0.0,
+                        Double.NaN,
+                        Double.NaN,
+                        0,
+                        active.config().maxResidentSections(),
+                        0,
+                        VoxelCLiveRenderer.PipelineState.UNINITIALIZED.name(),
+                        active.failureReason());
         List<String> rawLines = CompactF3HudFormatter.buildHudLines(snapshot, active.config().detailedF3Mode());
         List<String> padded = F3LinePadder.padLines(rawLines, fontWidth);
         if (!rightColumnLines.isEmpty()) {
@@ -114,25 +184,54 @@ public final class VoxelCClientMod implements ClientModInitializer {
 
     /** Called at {@code LevelRenderer.render} HEAD. */
     public static void onLevelRenderFrame() {
-        if (pendingShaderReload) {
-            pendingShaderReload = false;
-            LOGGER.info("VoxelC executing queued shader reload on active frame.");
+        VoxelCLiveRenderer renderer = liveRenderer;
+        if (renderer == null) {
+            return;
         }
+        int width = 0;
+        int height = 0;
+        Minecraft mc = Minecraft.getInstance();
+        if (mc != null && mc.getWindow() != null) {
+            width = mc.getWindow().getWidth();
+            height = mc.getWindow().getHeight();
+        }
+        renderer.onLevelRenderFrame(width, height);
     }
 
     /** Called on {@code ClientLevel.unload(LevelChunk)}. */
     public static void onChunkUnload(int chunkX, int chunkZ) {
-        // Forwarded to arena residency manager once live GPU pipeline is attached.
+        VoxelCLiveRenderer renderer = liveRenderer;
+        if (renderer != null) {
+            renderer.onChunkUnload(chunkX, chunkZ);
+        }
     }
 
     /** Called on {@code ClientLevel.disconnect(Component)}. */
     public static void onWorldUnload() {
         inWorldRender = false;
+        VoxelCLiveRenderer renderer = liveRenderer;
+        if (renderer != null) {
+            renderer.onWorldUnload();
+        }
     }
 
     /** Called on {@code LevelRenderer.close()}. */
     public static void onRendererClose() {
         inWorldRender = false;
+        VoxelCLiveRenderer renderer = liveRenderer;
+        if (renderer != null) {
+            renderer.close();
+            liveRenderer = null;
+        }
+    }
+
+    private static VulkanBackendPort discoverVulkanBackendPort() {
+        try {
+            return new RenderpearlVulkanBackendPort();
+        } catch (Throwable t) {
+            LOGGER.error("Failed to instantiate RenderpearlVulkanBackendPort; falling back to unavailable port.", t);
+            return UNAVAILABLE_BACKEND_PORT;
+        }
     }
 
     private static VoxelCControlController.ClientRuntimeHooks createRuntimeHooks() {
@@ -153,16 +252,22 @@ public final class VoxelCClientMod implements ClientModInitializer {
 
             @Override
             public boolean reloadShadersImmediate() {
-                pendingShaderReload = false;
-                LOGGER.info("VoxelC immediate shader reload requested (viewMode=OFF).");
-                return true;
+                VoxelCLiveRenderer renderer = liveRenderer;
+                if (renderer == null) {
+                    LOGGER.warn("VoxelC immediate shader reload ignored: liveRenderer not initialized.");
+                    return false;
+                }
+                return renderer.reloadShadersImmediate();
             }
 
             @Override
             public boolean queueShaderReloadNextFrame() {
-                pendingShaderReload = true;
-                LOGGER.info("VoxelC queued asynchronous shader reload for next active frame.");
-                return true;
+                VoxelCLiveRenderer renderer = liveRenderer;
+                if (renderer == null) {
+                    LOGGER.warn("VoxelC queued shader reload ignored: liveRenderer not initialized.");
+                    return false;
+                }
+                return renderer.queueShaderReload();
             }
         };
     }

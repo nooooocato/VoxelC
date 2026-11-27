@@ -1,0 +1,577 @@
+package dev.voxelc.adapter.render;
+
+import dev.voxelc.adapter.backend.RenderpearlVulkanBackendPort;
+import dev.voxelc.adapter.control.VoxelCControlController;
+import dev.voxelc.adapter.hud.CompactF3HudFormatter;
+import dev.voxelc.adapter.port.VulkanBackendPort;
+import dev.voxelc.adapter.world.TerrainCoordinator;
+import dev.voxelc.api.DebugViewMode;
+import dev.voxelc.api.DiagnosticsSpi;
+import dev.voxelc.api.FrameTelemetryRecord;
+import dev.voxelc.api.HardwareSnapshot;
+import dev.voxelc.core.VoxelCCore;
+import dev.voxelc.core.hardware.CapabilityEvaluator;
+import dev.voxelc.core.shader.CompiledShader;
+import dev.voxelc.core.shader.GlslPostProcessor;
+import dev.voxelc.core.shader.ShaderCompileOptions;
+import dev.voxelc.core.shader.ShaderPackHotReloadBridge;
+import dev.voxelc.core.shader.SlangShaderCompiler;
+import dev.voxelc.core.vulkan.compute.ComputePassId;
+import java.lang.reflect.InvocationTargetException;
+import java.lang.reflect.Method;
+import java.util.EnumMap;
+import java.util.Map;
+import java.util.Objects;
+import java.util.concurrent.CompletableFuture;
+import java.util.function.LongSupplier;
+import java.util.function.Supplier;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+/**
+ * Coordinates VoxelC's live per-frame client lifecycle: lazy Vulkan capability probing,
+ * asynchronous compilation of all 11 Slang compute passes + {@code resolve.slang}, real wall-clock
+ * frame interval sampling (including {@code OFF} mode), {@link FrameTelemetryRecord} publication to
+ * {@link DiagnosticsSpi}, and fail-safe {@code INIT_FAILED} recovery (Spec Sections 3.1, 4.1, 4.4,
+ * 4.5 &amp; 5.3).
+ */
+public final class VoxelCLiveRenderer implements AutoCloseable {
+
+    private static final Logger LOGGER = LoggerFactory.getLogger(VoxelCCore.modId());
+
+    /** Pause clamp threshold in milliseconds per Spec Section 4.4 &amp; 5.3. */
+    public static final double MAX_FRAME_INTERVAL_MS = 2_000.0;
+
+    /** Live pipeline compilation / readiness state. */
+    public enum PipelineState {
+        UNINITIALIZED,
+        COMPILING_SHADERS,
+        READY,
+        FALLBACK_ERROR
+    }
+
+    /**
+     * Immutable bundle of all compiled VoxelC shaders produced by {@link SlangShaderCompiler}.
+     *
+     * @param computeSpirv           SPIR-V 1.5 bytecode for all 11 {@link ComputePassId} passes
+     * @param resolveVertGlsl        GLSL 460 fullscreen resolve vertex shader
+     * @param resolveFragNoDepthGlsl GLSL 460 debug resolve fragment shader (no depth write)
+     * @param resolveFragDepthGlsl   GLSL 460 shaded resolve fragment shader ({@code VOXELC_WRITE_DEPTH})
+     * @param compileElapsedMs       total compilation wall time in milliseconds
+     */
+    public record CompiledPipelineBundle(
+            EnumMap<ComputePassId, byte[]> computeSpirv,
+            String resolveVertGlsl,
+            String resolveFragNoDepthGlsl,
+            String resolveFragDepthGlsl,
+            long compileElapsedMs
+    ) {
+        public static final CompiledPipelineBundle EMPTY = new CompiledPipelineBundle(
+                new EnumMap<>(ComputePassId.class), "", "", "", 0L);
+
+        public boolean isCompiled() {
+            return computeSpirv.size() == ComputePassId.PASS_COUNT
+                    && !resolveVertGlsl.isEmpty()
+                    && !resolveFragNoDepthGlsl.isEmpty()
+                    && !resolveFragDepthGlsl.isEmpty();
+        }
+    }
+
+    private final VoxelCControlController controller;
+    private final VulkanBackendPort backendPort;
+    private final TerrainCoordinator terrainCoordinator;
+    private final Supplier<SlangShaderCompiler> compilerFactory;
+    private final LongSupplier nanoTimeSupplier;
+    private final ShaderPackHotReloadBridge<CompiledPipelineBundle> hotReloadBridge;
+
+    private final double[] emptyPassTimings = new double[FrameTelemetryRecord.PASS_COUNT];
+    private final int[] emptyDiagCounters = new int[FrameTelemetryRecord.DIAGNOSTIC_COUNTER_COUNT];
+
+    private volatile PipelineState pipelineState = PipelineState.UNINITIALIZED;
+    private volatile String lastError = "";
+    private volatile CapabilityEvaluator.CapabilityDecision lastCapabilityDecision;
+    private volatile HardwareSnapshot lastHardwareSnapshot = HardwareSnapshot.UNKNOWN;
+    private volatile double lastFrameIntervalMs;
+    private volatile double lastCpuTotalMs = Double.NaN;
+    private volatile int residentSections;
+    private volatile int allocatedQuadSlots;
+    private volatile boolean pendingShaderReload;
+
+    private long frameIndex;
+    private long lastFrameNanos = -1L;
+    private boolean capabilityProbed;
+    private boolean loggedInactiveWarning;
+    private boolean loggedDispatchUnavailableWarning;
+    private boolean closed;
+
+    /**
+     * Creates a live renderer using the default {@link SlangShaderCompiler} and {@link System#nanoTime()}.
+     *
+     * @param controller         runtime control controller
+     * @param backendPort        Vulkan backend port
+     * @param terrainCoordinator background terrain coordinator
+     */
+    public VoxelCLiveRenderer(
+            VoxelCControlController controller,
+            VulkanBackendPort backendPort,
+            TerrainCoordinator terrainCoordinator) {
+        this(controller, backendPort, terrainCoordinator, SlangShaderCompiler::new, System::nanoTime);
+    }
+
+    /**
+     * Creates a live renderer with injectable compiler factory and clock for headless testing.
+     *
+     * @param controller         runtime control controller
+     * @param backendPort        Vulkan backend port
+     * @param terrainCoordinator background terrain coordinator
+     * @param compilerFactory    factory creating {@link SlangShaderCompiler} instances
+     * @param nanoTimeSupplier   monotonic nanosecond clock
+     */
+    public VoxelCLiveRenderer(
+            VoxelCControlController controller,
+            VulkanBackendPort backendPort,
+            TerrainCoordinator terrainCoordinator,
+            Supplier<SlangShaderCompiler> compilerFactory,
+            LongSupplier nanoTimeSupplier) {
+        this.controller = Objects.requireNonNull(controller, "controller");
+        this.backendPort = Objects.requireNonNull(backendPort, "backendPort");
+        this.terrainCoordinator = Objects.requireNonNull(terrainCoordinator, "terrainCoordinator");
+        this.compilerFactory = Objects.requireNonNull(compilerFactory, "compilerFactory");
+        this.nanoTimeSupplier = Objects.requireNonNull(nanoTimeSupplier, "nanoTimeSupplier");
+        this.hotReloadBridge = new ShaderPackHotReloadBridge<>(
+                CompiledPipelineBundle.EMPTY, () -> CompiledPipelineBundle.EMPTY);
+    }
+
+    /**
+     * Executes per-frame VoxelC lifecycle: samples wall interval (even in {@code OFF} mode),
+     * polls completed async shader compilations, runs lazy initialization and active frame step
+     * when {@code viewMode.isEnabled()}, and publishes {@link FrameTelemetryRecord} to
+     * {@link DiagnosticsSpi#telemetrySink()}.
+     *
+     * @param viewportWidth  active viewport width in pixels
+     * @param viewportHeight active viewport height in pixels
+     */
+    public void onLevelRenderFrame(int viewportWidth, int viewportHeight) {
+        if (closed) {
+            return;
+        }
+        long frameStartNanos = nanoTimeSupplier.getAsLong();
+        double frameIntervalMs = sampleWallIntervalMs(frameStartNanos);
+        lastFrameIntervalMs = frameIntervalMs;
+        frameIndex++;
+
+        pollCompletedShaderSwap();
+
+        if (pendingShaderReload) {
+            pendingShaderReload = false;
+            LOGGER.info("VoxelC executing queued asynchronous shader reload on frame {}.", frameIndex);
+            triggerAsyncShaderCompile();
+        }
+
+        DebugViewMode activeMode = controller.viewMode();
+        double cpuMs = Double.NaN;
+
+        if (activeMode.isEnabled()) {
+            try {
+                if (!capabilityProbed) {
+                    probeBackendCapabilities();
+                }
+
+                CapabilityEvaluator.BackendStatus status = controller.backendStatus();
+                if (status != CapabilityEvaluator.BackendStatus.ACTIVE) {
+                    if (!loggedInactiveWarning) {
+                        loggedInactiveWarning = true;
+                        LOGGER.warn(
+                                "VoxelC viewMode={} cannot render because backend status is {} ({}).",
+                                activeMode.name(),
+                                status.name(),
+                                controller.failureReason()
+                        );
+                    }
+                } else {
+                    loggedInactiveWarning = false;
+                    if (pipelineState == PipelineState.UNINITIALIZED) {
+                        triggerAsyncShaderCompile();
+                    }
+                    executeActiveFrameStep(activeMode, viewportWidth, viewportHeight);
+                    cpuMs = (nanoTimeSupplier.getAsLong() - frameStartNanos) / 1_000_000.0;
+                }
+            } catch (Throwable t) {
+                recordFailure(t);
+            }
+        } else {
+            loggedInactiveWarning = false;
+            loggedDispatchUnavailableWarning = false;
+        }
+
+        lastCpuTotalMs = cpuMs;
+        publishTelemetry(activeMode, frameIntervalMs, cpuMs, viewportWidth, viewportHeight);
+    }
+
+    /**
+     * Probes Vulkan backend capabilities once and updates {@link VoxelCControlController} status.
+     *
+     * @return evaluated capability decision
+     */
+    public CapabilityEvaluator.CapabilityDecision probeBackendCapabilities() {
+        capabilityProbed = true;
+        CapabilityEvaluator.CapabilityDecision decision;
+        if (backendPort instanceof RenderpearlVulkanBackendPort renderpearlPort) {
+            RenderpearlVulkanBackendPort.ProbeResult probe = renderpearlPort.probeIfNeeded(true);
+            decision = probe.decision();
+            lastHardwareSnapshot = probe.hardwareSnapshot();
+        } else {
+            boolean vulkanActive = backendPort.isVulkanBackendActive();
+            boolean int64Atomics = backendPort.isBufferInt64AtomicsEnabled();
+            CapabilityEvaluator.CapabilityInput input = new CapabilityEvaluator.CapabilityInput(
+                    true,
+                    vulkanActive,
+                    int64Atomics,
+                    int64Atomics,
+                    false,
+                    "",
+                    backendPort.isSharedInt64AtomicsEnabled(),
+                    backendPort.isBindlessTexturesEnabled(),
+                    backendPort.isSubgroupSizeControlEnabled()
+            );
+            decision = CapabilityEvaluator.evaluate(input);
+            lastHardwareSnapshot = HardwareSnapshot.UNKNOWN;
+        }
+        lastCapabilityDecision = decision;
+        controller.setBackendStatus(decision.status(), decision.reason());
+
+        if (decision.isActive()) {
+            LOGGER.info(
+                    "VoxelC Vulkan backend ACTIVE (device=0x{}, sharedInt64Atomics={}, bindless={}, subgroupSizeControl={}).",
+                    Long.toHexString(backendPort.deviceHandle()),
+                    decision.shaderSharedInt64Atomics(),
+                    decision.bindlessTextures(),
+                    decision.subgroupSizeControl()
+            );
+        } else {
+            LOGGER.error(
+                    "VoxelC backend unavailable: status={} reason='{}' (vulkanActive={}, int64Atomics={}).",
+                    decision.status().name(),
+                    decision.reason(),
+                    backendPort.isVulkanBackendActive(),
+                    backendPort.isBufferInt64AtomicsEnabled()
+            );
+        }
+        return decision;
+    }
+
+    /**
+     * Triggers an asynchronous compilation of all 11 compute passes + {@code resolve.slang}
+     * on the {@code VoxelC-Slang-Compiler} daemon thread.
+     *
+     * @return future completing when compilation finishes
+     */
+    public CompletableFuture<Void> triggerAsyncShaderCompile() {
+        if (closed) {
+            return CompletableFuture.completedFuture(null);
+        }
+        boolean useSharedInt64 = lastCapabilityDecision != null
+                && lastCapabilityDecision.shaderSharedInt64Atomics();
+        pipelineState = PipelineState.COMPILING_SHADERS;
+        LOGGER.info(
+                "VoxelC starting async Slang shader compilation ({} compute passes + resolve.slang, USE_SHARED_INT64_ATOMICS={}).",
+                ComputePassId.PASS_COUNT,
+                useSharedInt64 ? 1 : 0
+        );
+
+        return hotReloadBridge.requestReload(() -> compileAllShaders(useSharedInt64));
+    }
+
+    /**
+     * Executes an immediate synchronous shader reload (used by F9 when {@code viewMode == OFF}).
+     *
+     * @return {@code true} if all shaders compiled cleanly
+     */
+    public boolean reloadShadersImmediate() {
+        if (closed) {
+            return false;
+        }
+        pendingShaderReload = false;
+        boolean useSharedInt64 = lastCapabilityDecision != null
+                && lastCapabilityDecision.shaderSharedInt64Atomics();
+        try {
+            pipelineState = PipelineState.COMPILING_SHADERS;
+            CompiledPipelineBundle bundle = compileAllShaders(useSharedInt64);
+            LOGGER.info(
+                    "VoxelC immediate shader reload succeeded ({} compute passes + 3 resolve variants in {} ms).",
+                    bundle.computeSpirv().size(),
+                    bundle.compileElapsedMs()
+            );
+            pipelineState = PipelineState.READY;
+            lastError = "";
+            return true;
+        } catch (Throwable t) {
+            recordFailure(t);
+            return false;
+        }
+    }
+
+    /**
+     * Queues an asynchronous shader reload for the next active frame (used by F9 when enabled).
+     *
+     * @return {@code true} if queued
+     */
+    public boolean queueShaderReload() {
+        if (closed) {
+            return false;
+        }
+        pendingShaderReload = true;
+        LOGGER.info("VoxelC queued asynchronous shader reload for next active frame.");
+        return true;
+    }
+
+    /**
+     * Handles chunk column unload notifications.
+     *
+     * @param chunkX chunk X
+     * @param chunkZ chunk Z
+     */
+    public void onChunkUnload(int chunkX, int chunkZ) {
+        LOGGER.debug("VoxelC chunk unloaded: ({}, {}).", chunkX, chunkZ);
+    }
+
+    /**
+     * Handles world switch / disconnect: advances {@link TerrainCoordinator#onWorldSwitch()} and
+     * resets resident section counters.
+     */
+    public void onWorldUnload() {
+        long nextEpoch = terrainCoordinator.onWorldSwitch();
+        residentSections = 0;
+        allocatedQuadSlots = 0;
+        LOGGER.info("VoxelC world unloaded; advanced terrain worldEpoch to {}.", nextEpoch);
+    }
+
+    /**
+     * Builds a live {@link CompactF3HudFormatter.CompactHudSnapshot} reflecting current frame
+     * timings, backend status, and arena residency.
+     *
+     * @return compact HUD snapshot
+     */
+    public CompactF3HudFormatter.CompactHudSnapshot buildCompactHudSnapshot() {
+        String effectiveError = !lastError.isBlank() ? lastError : controller.failureReason();
+        return new CompactF3HudFormatter.CompactHudSnapshot(
+                controller.backendStatus(),
+                controller.viewMode(),
+                controller.isVanillaSuppressionEffective(),
+                lastFrameIntervalMs,
+                Double.NaN,
+                lastCpuTotalMs,
+                residentSections,
+                controller.config().maxResidentSections(),
+                allocatedQuadSlots,
+                pipelineState.name(),
+                effectiveError
+        );
+    }
+
+    /** @return current pipeline compilation/readiness state. */
+    public PipelineState pipelineState() {
+        return pipelineState;
+    }
+
+    /** @return last compilation or frame error message (empty if none). */
+    public String lastError() {
+        return lastError;
+    }
+
+    /** @return last recorded wall-clock frame interval in milliseconds. */
+    public double lastFrameIntervalMs() {
+        return lastFrameIntervalMs;
+    }
+
+    /** @return monotonic rendered frame count. */
+    public long frameIndex() {
+        return frameIndex;
+    }
+
+    private void executeActiveFrameStep(DebugViewMode mode, int viewportWidth, int viewportHeight) {
+        terrainCoordinator.beginFrame();
+        if (pipelineState == PipelineState.COMPILING_SHADERS) {
+            return;
+        }
+        if (pipelineState == PipelineState.FALLBACK_ERROR) {
+            return;
+        }
+
+        long device = backendPort.deviceHandle();
+        long cmdBuf = backendPort.currentCommandBufferHandle();
+        if (device == 0L || cmdBuf == 0L) {
+            if (!loggedDispatchUnavailableWarning) {
+                loggedDispatchUnavailableWarning = true;
+                LOGGER.warn(
+                        "VoxelC shaders are READY (viewMode={}, viewport={}x{}), but native Vulkan dispatch handles are unavailable (VkDevice=0x{}, VkCommandBuffer=0x{}).",
+                        mode.name(),
+                        viewportWidth,
+                        viewportHeight,
+                        Long.toHexString(device),
+                        Long.toHexString(cmdBuf)
+                );
+            }
+            return;
+        }
+        loggedDispatchUnavailableWarning = false;
+    }
+
+    private void pollCompletedShaderSwap() {
+        boolean swapped = hotReloadBridge.pollRenderThread(frameIndex, _ -> { });
+        if (!swapped) {
+            return;
+        }
+        if (hotReloadBridge.isUsingFallback()) {
+            String reason = hotReloadBridge.lastFallbackReason().orElse("Shader compilation failed");
+            recordFailure(new IllegalStateException("Async Slang shader compilation failed: " + reason));
+            return;
+        }
+        CompiledPipelineBundle active = hotReloadBridge.activePack().orElse(CompiledPipelineBundle.EMPTY);
+        if (active.isCompiled()) {
+            pipelineState = PipelineState.READY;
+            lastError = "";
+            LOGGER.info(
+                    "VoxelC shader pipeline READY ({} compute passes + 3 resolve GLSL variants compiled in {} ms).",
+                    active.computeSpirv().size(),
+                    active.compileElapsedMs()
+            );
+        }
+    }
+
+    private CompiledPipelineBundle compileAllShaders(boolean useSharedInt64Atomics) {
+        long startNanos = nanoTimeSupplier.getAsLong();
+        ShaderCompileOptions computeOptions = ShaderCompileOptions.spirv15(Map.of(
+                "USE_SHARED_INT64_ATOMICS", useSharedInt64Atomics ? "1" : "0"
+        ));
+
+        EnumMap<ComputePassId, byte[]> spirvByPass = new EnumMap<>(ComputePassId.class);
+        try (SlangShaderCompiler compiler = Objects.requireNonNull(
+                compilerFactory.get(), "compilerFactory returned null")) {
+            for (ComputePassId pass : ComputePassId.values()) {
+                String moduleName = stripSlangExtension(pass.shaderPath());
+                CompiledShader compiled = invokeCompileModule(
+                        compiler,
+                        moduleName,
+                        pass.entryPoint(),
+                        computeOptions
+                );
+                spirvByPass.put(pass, compiled.bytecode());
+            }
+
+            String resolveVert = GlslPostProcessor.stripResolveSamplerSuffixes(
+                    invokeCompileModule(compiler, "resolve", "vertexMain", ShaderCompileOptions.glsl460(Map.of()))
+                            .asUtf8Text());
+            String resolveFragNoDepth = GlslPostProcessor.stripResolveSamplerSuffixes(
+                    invokeCompileModule(compiler, "resolve", "fragmentMain", ShaderCompileOptions.glsl460(Map.of()))
+                            .asUtf8Text());
+            String resolveFragDepth = GlslPostProcessor.stripResolveSamplerSuffixes(
+                    invokeCompileModule(compiler, "resolve", "fragmentMain",
+                            ShaderCompileOptions.glsl460(Map.of("VOXELC_WRITE_DEPTH", "1")))
+                            .asUtf8Text());
+
+            long elapsedMs = Math.max(0L, (nanoTimeSupplier.getAsLong() - startNanos) / 1_000_000L);
+            return new CompiledPipelineBundle(
+                    spirvByPass, resolveVert, resolveFragNoDepth, resolveFragDepth, elapsedMs);
+        }
+    }
+
+    private static CompiledShader invokeCompileModule(
+            SlangShaderCompiler compiler,
+            String moduleName,
+            String entryPoint,
+            ShaderCompileOptions options) {
+        try {
+            Method compileMethod = findCompileModuleMethod();
+            return (CompiledShader) compileMethod.invoke(compiler, moduleName, entryPoint, null, options);
+        } catch (InvocationTargetException e) {
+            Throwable cause = e.getCause();
+            if (cause instanceof RuntimeException re) {
+                throw re;
+            }
+            throw new IllegalStateException("Slang shader compilation failed for " + moduleName, cause);
+        } catch (ReflectiveOperationException e) {
+            throw new IllegalStateException("Unable to invoke SlangShaderCompiler.compileModule", e);
+        }
+    }
+
+    private static volatile Method cachedCompileModuleMethod;
+
+    private static Method findCompileModuleMethod() throws ReflectiveOperationException {
+        Method m = cachedCompileModuleMethod;
+        if (m != null) {
+            return m;
+        }
+        for (Method candidate : SlangShaderCompiler.class.getMethods()) {
+            if ("compileModule".equals(candidate.getName()) && candidate.getParameterCount() == 4) {
+                cachedCompileModuleMethod = candidate;
+                return candidate;
+            }
+        }
+        throw new NoSuchMethodException("SlangShaderCompiler.compileModule(4)");
+    }
+
+    private void recordFailure(Throwable error) {
+        String msg = error.getMessage() != null ? error.getMessage() : error.getClass().getSimpleName();
+        pipelineState = PipelineState.FALLBACK_ERROR;
+        lastError = msg;
+        controller.onFrameThrowable(error);
+    }
+
+    private double sampleWallIntervalMs(long nowNanos) {
+        if (lastFrameNanos < 0L) {
+            lastFrameNanos = nowNanos;
+            return 0.0;
+        }
+        double intervalMs = (nowNanos - lastFrameNanos) / 1_000_000.0;
+        lastFrameNanos = nowNanos;
+        if (!Double.isFinite(intervalMs) || intervalMs <= 0.0 || intervalMs > MAX_FRAME_INTERVAL_MS) {
+            return 0.0;
+        }
+        return intervalMs;
+    }
+
+    private void publishTelemetry(
+            DebugViewMode mode,
+            double frameIntervalMs,
+            double cpuMs,
+            int viewportWidth,
+            int viewportHeight) {
+        if (!DiagnosticsSpi.isAgentAttached()) {
+            return;
+        }
+        FrameTelemetryRecord record = new FrameTelemetryRecord(
+                frameIndex,
+                mode,
+                frameIntervalMs,
+                Double.isFinite(cpuMs) ? cpuMs : 0.0,
+                0,
+                emptyPassTimings,
+                emptyDiagCounters,
+                Double.NaN,
+                Double.NaN,
+                Math.max(0, viewportWidth),
+                Math.max(0, viewportHeight),
+                residentSections,
+                residentSections,
+                0L,
+                false,
+                lastHardwareSnapshot
+        );
+        DiagnosticsSpi.telemetrySink().recordFrame(record);
+    }
+
+    private static String stripSlangExtension(String path) {
+        return path.endsWith(".slang") ? path.substring(0, path.length() - ".slang".length()) : path;
+    }
+
+    @Override
+    public void close() {
+        if (!closed) {
+            closed = true;
+            hotReloadBridge.close();
+            terrainCoordinator.close();
+            LOGGER.info("VoxelC live renderer closed cleanly.");
+        }
+    }
+}

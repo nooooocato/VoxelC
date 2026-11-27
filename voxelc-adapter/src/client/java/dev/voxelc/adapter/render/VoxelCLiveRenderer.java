@@ -373,6 +373,7 @@ public final class VoxelCLiveRenderer implements AutoCloseable {
      */
     public void onWorldUnload() {
         long nextEpoch = terrainCoordinator.onWorldSwitch();
+        gpuBridge.registrySync().clearOnResourceReload();
         residentSections = 0;
         allocatedQuadSlots = 0;
         LOGGER.info("VoxelC world unloaded; advanced terrain worldEpoch to {}.", nextEpoch);

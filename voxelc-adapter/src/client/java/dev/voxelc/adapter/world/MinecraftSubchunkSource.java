@@ -22,7 +22,6 @@ import net.minecraft.core.Direction;
 import net.minecraft.core.SectionPos;
 import net.minecraft.util.RandomSource;
 import net.minecraft.world.level.LightLayer;
-import net.minecraft.world.level.block.RenderShape;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.lighting.LevelLightEngine;
 import net.minecraft.world.level.material.FluidState;
@@ -181,7 +180,8 @@ public final class MinecraftSubchunkSource implements SubchunkExtractor.Subchunk
         int wz = sectionPos.minBlockZ() + z;
         mutablePos.set(wx, wy, wz);
         BlockState state = region.getBlockState(mutablePos);
-        if (state.isAir() || state.getRenderShape() != RenderShape.MODEL) {
+        BlockRenderProfile profile = blockProfiles.resolve(state);
+        if (profile.streamRoute() == BlockRenderProfile.StreamRoute.AIR || !profile.hasRandomOffset()) {
             return List.of();
         }
         Minecraft mc = Minecraft.getInstance();
@@ -202,7 +202,6 @@ public final class MinecraftSubchunkSource implements SubchunkExtractor.Subchunk
             return List.of();
         }
 
-        BlockRenderProfile profile = blockProfiles.resolve(state);
         int layer = profile.renderLayer();
         boolean emissive = profile.emissive();
         boolean foliageTint = profile.isFoliageTint();

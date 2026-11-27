@@ -114,6 +114,7 @@ public final class VoxelCLiveRenderer implements AutoCloseable {
     private boolean loggedInactiveWarning;
     private boolean loggedDispatchUnavailableWarning;
     private boolean loggedUncompiledBundleWarning;
+    private boolean loggedFirstSectionCompile;
     private boolean closed;
 
     /**
@@ -153,16 +154,22 @@ public final class VoxelCLiveRenderer implements AutoCloseable {
         this.startNanos = nanoTimeSupplier.getAsLong();
         this.hotReloadBridge = new ShaderPackHotReloadBridge<>(
                 CompiledPipelineBundle.EMPTY, () -> CompiledPipelineBundle.EMPTY);
-        SectionCompileHooks.setCompileListener((sectionPos, region) ->
-                this.terrainCoordinator.submitSection(
-                        sectionPos.x(),
-                        sectionPos.y(),
-                        sectionPos.z(),
-                        true,
-                        false,
-                        () -> SubchunkExtractor.extract(
-                                new MinecraftSubchunkSource(sectionPos, region),
-                                DEFAULT_BIOME_PALETTE)));
+        SectionCompileHooks.setCompileListener((sectionPos, region) -> {
+            if (!loggedFirstSectionCompile) {
+                loggedFirstSectionCompile = true;
+                LOGGER.info("VoxelC received first section compile hook at ({}, {}, {}).",
+                        sectionPos.x(), sectionPos.y(), sectionPos.z());
+            }
+            this.terrainCoordinator.submitSection(
+                    sectionPos.x(),
+                    sectionPos.y(),
+                    sectionPos.z(),
+                    true,
+                    false,
+                    () -> SubchunkExtractor.extract(
+                            new MinecraftSubchunkSource(sectionPos, region),
+                            DEFAULT_BIOME_PALETTE));
+        });
     }
 
     /**

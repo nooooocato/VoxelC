@@ -100,10 +100,11 @@ public final class VulkanComputePipelineSet implements AutoCloseable {
             long bindlessSet1Layout,
             boolean subgroupSizeControlEnabled
     ) {
+        String spirvEntryPoint = extractSpirvEntryPointName(spirv, passId.entryPoint());
         long shaderModule = createShaderModule(spirv);
         long set0Layout = createPushDescriptorSetLayout(passId.descriptorPlan());
         long pipelineLayout = createPipelineLayout(passId.descriptorPlan(), set0Layout, bindlessSet1Layout);
-        long pipeline = createComputePipeline(passId, shaderModule, pipelineLayout, subgroupSizeControlEnabled);
+        long pipeline = createComputePipeline(passId, spirvEntryPoint, shaderModule, pipelineLayout, subgroupSizeControlEnabled);
         return new PassPipeline(passId, shaderModule, set0Layout, pipelineLayout, pipeline);
     }
 
@@ -181,6 +182,7 @@ public final class VulkanComputePipelineSet implements AutoCloseable {
 
     private long createComputePipeline(
             ComputePassId passId,
+            String entryPointName,
             long shaderModule,
             long pipelineLayout,
             boolean subgroupSizeControlEnabled
@@ -190,7 +192,7 @@ public final class VulkanComputePipelineSet implements AutoCloseable {
                     .sType(VK10.VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO)
                     .stage(VK10.VK_SHADER_STAGE_COMPUTE_BIT)
                     .module(shaderModule)
-                    .pName(stack.UTF8(passId.entryPoint()));
+                    .pName(stack.UTF8(entryPointName));
 
             if (passId.requireSubgroupSize32() && subgroupSizeControlEnabled) {
                 VkPipelineShaderStageRequiredSubgroupSizeCreateInfo subgroupInfo =
@@ -213,6 +215,47 @@ public final class VulkanComputePipelineSet implements AutoCloseable {
             }
             return pPipeline.get(0);
         }
+    }
+
+    /**
+     * Reads the first {@code OpEntryPoint} (opcode 15) name from a little-endian SPIR-V binary.
+     * Slang's SPIR-V emitter renames entry points to {@code "main"} by default.
+     */
+    static String extractSpirvEntryPointName(byte[] spirv, String fallback) {
+        if (spirv == null || spirv.length < 20) {
+            return fallback;
+        }
+        ByteBuffer buf = ByteBuffer.wrap(spirv).order(java.nio.ByteOrder.LITTLE_ENDIAN);
+        int wordCountTotal = spirv.length / Integer.BYTES;
+        int idx = 5;
+        while (idx < wordCountTotal) {
+            int word0 = buf.getInt(idx * Integer.BYTES);
+            int wc = word0 >>> 16;
+            int opcode = word0 & 0xFFFF;
+            if (wc < 1 || idx + wc > wordCountTotal) {
+                break;
+            }
+            if (opcode == 15 && wc >= 4) {
+                byte[] raw = new byte[(wc - 3) * Integer.BYTES];
+                int len = 0;
+                outer:
+                for (int w = 3; w < wc; w++) {
+                    int val = buf.getInt((idx + w) * Integer.BYTES);
+                    for (int b = 0; b < 4; b++) {
+                        byte ch = (byte) ((val >>> (b * 8)) & 0xFF);
+                        if (ch == 0) {
+                            break outer;
+                        }
+                        raw[len++] = ch;
+                    }
+                }
+                if (len > 0) {
+                    return new String(raw, 0, len, java.nio.charset.StandardCharsets.UTF_8);
+                }
+            }
+            idx += wc;
+        }
+        return fallback;
     }
 
     @Override

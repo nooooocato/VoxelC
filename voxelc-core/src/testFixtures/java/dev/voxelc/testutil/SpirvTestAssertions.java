@@ -31,6 +31,9 @@ public final class SpirvTestAssertions {
     /** SPIR-V opcode {@code OpName}. */
     private static final int OP_NAME = 5;
 
+    /** SPIR-V opcode {@code OpEntryPoint}. */
+    private static final int OP_ENTRY_POINT = 15;
+
     /** SPIR-V opcode {@code OpCapability}. */
     private static final int OP_CAPABILITY = 17;
 
@@ -73,6 +76,29 @@ public final class SpirvTestAssertions {
                     "Truncated SPIR-V instruction at word " + index + " (wordCount=" + wordCount + ")");
             index += wordCount;
         }
+    }
+
+    /**
+     * Extracts all {@code OpEntryPoint} names from a SPIR-V binary.
+     *
+     * @param spirv compiled SPIR-V bytes
+     * @return set of entry point names
+     */
+    public static Set<String> extractEntryPointNames(byte[] spirv) {
+        assertValidSpirv(spirv);
+        int[] words = toWords(spirv);
+        Set<String> names = new HashSet<>();
+        int index = HEADER_WORDS;
+        while (index < words.length) {
+            int word0 = words[index];
+            int wordCount = word0 >>> 16;
+            int opcode = word0 & 0xFFFF;
+            if (opcode == OP_ENTRY_POINT && wordCount >= 4) {
+                names.add(decodeSpirvString(words, index + 3, wordCount - 3));
+            }
+            index += wordCount;
+        }
+        return names;
     }
 
     /**

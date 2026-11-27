@@ -83,19 +83,31 @@ public final class VoxelCClientMod implements ClientModInitializer {
 
     @Override
     public void onInitializeClient() {
+        LOGGER.info("VoxelC client initialization starting (mod id: {}, java: {}).",
+                VoxelCCore.modId(), System.getProperty("java.version"));
         TerrainConfig config = new TerrainConfig();
         VoxelCControlController ctrl = new VoxelCControlController(config, createRuntimeHooks());
         controller = ctrl;
+        LOGGER.info("VoxelC [1/5] ControlController ready (initial viewMode={}, maxSections={}, quadCap={}).",
+                ctrl.viewMode(), config.maxResidentSections(), config.quadArenaCapacitySlots());
 
         VulkanBackendPort backendPort = discoverVulkanBackendPort();
+        LOGGER.info("VoxelC [2/5] BackendPort discovered: {}.", backendPort.getClass().getSimpleName());
+
         TerrainCoordinator coordinator = new TerrainCoordinator();
         liveRenderer = new VoxelCLiveRenderer(ctrl, backendPort, coordinator);
+        LOGGER.info("VoxelC [3/5] LiveRenderer & TerrainCoordinator ready ({} mesher threads, SectionCompileHooks wired).",
+                TerrainCoordinator.MESHER_THREAD_COUNT);
 
         DiagnosticsSpi.registerControlHost(ctrl);
         DiagnosticsSpi.discoverFromServiceLoader();
+        LOGGER.info("VoxelC [4/5] DiagnosticsSpi wired (agent attached: {}, provider: {}).",
+                DiagnosticsSpi.isAgentAttached(),
+                DiagnosticsSpi.activeProviderId().orElse("none"));
 
         VoxelCKeybinds registeredKeys = VoxelCKeybinds.register();
         keybinds = registeredKeys;
+        LOGGER.info("VoxelC [5/5] Keybinds registered (F7=Detail, F8=ViewMode, F9=ShaderReload, F10=Suppression).");
 
         ClientTickEvents.END_CLIENT_TICK.register(client -> {
             VoxelCControlController active = controller;

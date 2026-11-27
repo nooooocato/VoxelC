@@ -65,6 +65,9 @@ final class AllPassesSpirvContractTest {
         byte[] spirv = compiled.bytecode();
         SpirvTestAssertions.assertValidSpirv(spirv);
         SpirvTestAssertions.assertSpirvVersionAtLeast(spirv, 1, 5);
+        java.util.Set<String> entryPoints = SpirvTestAssertions.extractEntryPointNames(spirv);
+        assertFalse(entryPoints.isEmpty(),
+                "SPIR-V OpEntryPoint missing for passes/raster_larrabee");
     }
 
     @ParameterizedTest
@@ -86,6 +89,9 @@ final class AllPassesSpirvContractTest {
         byte[] spirv = compiled.bytecode();
         SpirvTestAssertions.assertValidSpirv(spirv);
         SpirvTestAssertions.assertSpirvVersionAtLeast(spirv, 1, 5);
+        java.util.Set<String> entryPoints = SpirvTestAssertions.extractEntryPointNames(spirv);
+        assertFalse(entryPoints.isEmpty(),
+                "SPIR-V OpEntryPoint missing for passes/raster_larrabee");
         SpirvTestAssertions.assertStructArrayStride(spirv, "RasterQuad", 144);
         SpirvTestAssertions.assertStructArrayStride(spirv, "TileWorkItem", 16);
         SpirvTestAssertions.assertStructArrayStride(spirv, "CutoutAlphaMask", 64);

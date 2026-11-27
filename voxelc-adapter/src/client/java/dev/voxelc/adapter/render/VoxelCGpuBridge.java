@@ -314,6 +314,8 @@ final class VoxelCGpuBridge implements AutoCloseable {
         table.writeVariantsTo(variantsBuf, 0);
         variantsBuf.position(0).limit(table.variantCount() * MaterialVariantLayout.BYTE_SIZE);
         backend.writePool(ArenaPoolId.MATERIAL_VARIANTS, 0L, variantsBuf);
+        LOGGER.info("VoxelC uploaded baseline MaterialTable ({} entries, {} variants).",
+                table.entryCount(), table.variantCount());
     }
 
     static VkDevice tryUnwrapVkDevice() {

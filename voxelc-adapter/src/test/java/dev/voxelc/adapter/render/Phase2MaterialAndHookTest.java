@@ -10,6 +10,8 @@ import dev.voxelc.core.material.MaterialTable;
 import dev.voxelc.core.vulkan.compute.SectionSortOrder;
 import java.lang.reflect.Method;
 import java.nio.ByteBuffer;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.EnumMap;
 import java.util.List;
@@ -132,5 +134,13 @@ final class Phase2MaterialAndHookTest {
             assertTrue(ran);
             assertEquals(List.of(0), uploadedSlots);
         }
+    }
+
+    @Test
+    void renderpearlResolveBridgeDraws3Vertices1InstanceAtOffset0() throws Exception {
+        String src = Files.readString(Path.of(
+                "src/client/java/dev/voxelc/adapter/backend/RenderpearlResolveBridge.java"));
+        assertTrue(src.contains("pass.draw(3, 1, 0, 0);"),
+                "RenderPass.draw forwards (vertexCount, instanceCount, firstVertex, firstInstance) to vkCmdDraw; must be (3, 1, 0, 0)");
     }
 }

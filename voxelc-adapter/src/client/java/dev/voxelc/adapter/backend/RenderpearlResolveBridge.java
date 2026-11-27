@@ -183,7 +183,7 @@ public final class RenderpearlResolveBridge implements AutoCloseable {
             if (writeDepth) {
                 pass.setUniform("InDepthSampler", overlayDepthView, nearest);
             }
-            pass.draw(0, 3, 0, 1);
+            pass.draw(3, 1, 0, 0);
             if (!loggedFirstResolve) {
                 loggedFirstResolve = true;
                 LOGGER.info(

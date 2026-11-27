@@ -46,8 +46,8 @@ FSOut fragmentMain(VSOut input)
     FSOut o;
     o.color = color;
 #ifdef VOXELC_WRITE_DEPTH
-    // Renderpearl mainRenderTarget uses Forward-Z [0, 1] (near=0, far=1); convert from Reversed-Z.
-    o.depth = 1.0 - saturate(InDepthSampler.Sample(input.uv));
+    // Renderpearl mainRenderTarget uses native Reversed-Z [1=near, 0=far].
+    o.depth = saturate(InDepthSampler.Sample(input.uv));
 #endif
     return o;
 }

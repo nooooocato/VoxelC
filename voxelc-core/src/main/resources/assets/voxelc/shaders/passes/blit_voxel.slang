@@ -172,7 +172,12 @@ void blitVoxelMain(uint3 tid : SV_DispatchThreadID)
     let lmUv = lightCoordsToLightmapUv(lightCoords);
     let lightColor = uLightmap.SampleLevel(lmUv, 0.0).rgb;
 
-    let aoShade = evalBilinearCornerAo(unpackQuadCornerAoBits(q), quadUv);
+    let aoCorners = unpackCornerAo(unpackQuadCornerAoBits(q));
+    let aoBottom = lerp(aoCorners.x, aoCorners.y, localFrac.x);
+    let aoTop = lerp(aoCorners.w, aoCorners.z, localFrac.x);
+    let aoVal = lerp(aoBottom, aoTop, localFrac.y);
+    let aoFloor = isQuadCenterOccluded(q) ? 0.20 : 0.40;
+    let aoShade = clamp(aoFloor + 0.20 * aoVal, aoFloor, 1.0);
     let dirShade = isMaterialEmissive(mat) ? 1.0 : directionalShade(dir, shading);
     var shaded = albedo * lightColor * aoShade * dirShade;
 

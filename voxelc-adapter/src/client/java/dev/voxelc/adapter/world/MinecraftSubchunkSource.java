@@ -198,7 +198,7 @@ public final class MinecraftSubchunkSource implements SubchunkExtractor.Subchunk
         for (BlockStateModelPart part : parts) {
             collectStaticQuads(
                     part.getQuads(null), baseX, baseY, baseZ, null, state, layer, emissive,
-                    packUniformByteWord(230), selfLightWord, out);
+                    packUniformByteWord(255), selfLightWord, out);
             for (Direction mcDir : ALL_DIRECTIONS) {
                 QuadDirection qDir = fromMcDirection(mcDir);
                 mutablePos.set(wx + qDir.normalX(), wy + qDir.normalY(), wz + qDir.normalZ());

@@ -55,15 +55,15 @@ class CompactF3HudAndPadderTest {
         assertTrue(offLines.get(3).contains("Agent: detached"));
         assertTrue(offLines.get(3).contains("detail=OFF"));
 
-        // F7 ON while detached -> visibly reflects detail=ON + expands built-in [VoxelC|DIAG] line
+        // F7 ON while detached -> strictly 4 lines, visibly reflects detail=ON without error/diag dump
         List<String> onLines = CompactF3HudFormatter.buildHudLines(snapshot, true);
-        assertEquals(5, onLines.size());
-        assertTrue(onLines.get(3).contains("detail=ON (attach voxelc-agent for 19-line HUD)"));
-        assertTrue(onLines.get(4).contains("[VoxelC|DIAG]"));
+        assertEquals(CompactF3HudFormatter.COMPACT_LINE_COUNT, onLines.size());
+        assertTrue(onLines.get(3).contains("detail=ON"));
+        assertFalse(onLines.stream().anyMatch(line -> line.contains("[VoxelC|DIAG]")));
     }
 
     @Test
-    void surfacesFailureReasonAndPipelineStatusDirectlyInF3() {
+    void keepsStrictlyFourLinesAndDoesNotDumpErrorStringsIntoF3() {
         DiagnosticsSpi.reset();
         CompactF3HudFormatter.CompactHudSnapshot failed = new CompactF3HudFormatter.CompactHudSnapshot(
                 CapabilityEvaluator.BackendStatus.INIT_FAILED,
@@ -80,9 +80,11 @@ class CompactF3HudAndPadderTest {
         );
 
         List<String> lines = CompactF3HudFormatter.buildHudLines(failed, false);
-        assertEquals(5, lines.size());
-        assertTrue(lines.get(4).contains("Pipeline: FALLBACK_ERROR"));
-        assertTrue(lines.get(4).contains("Error: Slang compile failed: missing slangc"));
+        assertEquals(CompactF3HudFormatter.COMPACT_LINE_COUNT, lines.size());
+        assertTrue(lines.get(0).contains("Status: INIT_FAILED"));
+        assertFalse(lines.stream().anyMatch(line -> line.contains("Slang compile failed")));
+        assertFalse(lines.stream().anyMatch(line -> line.contains("FALLBACK_ERROR")));
+        assertFalse(lines.stream().anyMatch(line -> line.contains("[VoxelC|DIAG]")));
     }
 
     @Test

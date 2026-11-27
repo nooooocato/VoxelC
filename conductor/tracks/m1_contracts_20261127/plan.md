@@ -10,12 +10,12 @@
 - [x] Run `:voxelc-api:test` and confirm all Phase 1 tests pass (Green phase) (`6c1eb0d`)
 - [x] Independent verification: `@verifier` audits `voxelc-api` against Spec 1/3.1/3.2/3.6, runs `:voxelc-api:test` and `jscpd` (`6c1eb0d`)
 
-## Phase 2: `voxelc-core` CPU/GPU Binary Layouts & Codecs
+## Phase 2: `voxelc-core` CPU/GPU Binary Layouts & Codecs [checkpoint: 2706909]
 
-- [ ] Write failing JUnit 5 tests for `PrimId`, 64-bit `VisBuffer`, `QuadData`, `SectionMeta`, `GeneralQuad`, `EdgeEq`, `RasterQuad`, `TileWorkItem`, `MaterialEntry`, `MaterialVariant`, `DynamicAnimFrame`, `CutoutAlphaMask`, `FrameUniforms`, `ShadingUniforms`, and auxiliary pools
-- [ ] Implement `dev.voxelc.core.layout.*` binary layouts, bitfield codecs, and unified constants (`MAX_RESIDENT_SECTIONS = 16,384`, `MAX_RASTER_QUADS = 4,194,304`)
-- [ ] Run `:voxelc-core:test --tests "dev.voxelc.core.layout.*"` and confirm all Phase 2 tests pass
-- [ ] Independent verification: `@verifier` audits `dev.voxelc.core.layout` byte offsets/bitfields against Spec 2.x/5.2, runs layout tests and `jscpd`
+- [x] Write failing JUnit 5 tests for `PrimId`, 64-bit `VisBuffer`, `QuadData`, `SectionMeta`, `GeneralQuad`, `EdgeEq`, `RasterQuad`, `TileWorkItem`, `MaterialEntry`, `MaterialVariant`, `DynamicAnimFrame`, `CutoutAlphaMask`, `FrameUniforms`, `ShadingUniforms`, and auxiliary pools (`2706909`)
+- [x] Implement `dev.voxelc.core.layout.*` binary layouts, bitfield codecs, and unified constants (`MAX_RESIDENT_SECTIONS = 16,384`, `MAX_RASTER_QUADS = 4,194,304`) (`2706909`)
+- [x] Run `:voxelc-core:test --tests "dev.voxelc.core.layout.*"` and confirm all Phase 2 tests pass (`2706909`)
+- [x] Independent verification: `@verifier` audits `dev.voxelc.core.layout` byte offsets/bitfields against Spec 2.x/5.2, runs layout tests and `jscpd` (`2706909`)
 
 ## Phase 3: Slang Common Library, Compiler & SPIR-V `ArrayStride` Contracts
 

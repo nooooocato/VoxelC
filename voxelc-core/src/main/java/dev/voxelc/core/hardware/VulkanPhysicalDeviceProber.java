@@ -1,0 +1,284 @@
+package dev.voxelc.core.hardware;
+
+import org.lwjgl.system.MemoryStack;
+import org.lwjgl.vulkan.AMDShaderCoreProperties;
+import org.lwjgl.vulkan.EXTMemoryBudget;
+import org.lwjgl.vulkan.EXTPciBusInfo;
+import org.lwjgl.vulkan.EXTSubgroupSizeControl;
+import org.lwjgl.vulkan.VK10;
+import org.lwjgl.vulkan.VK11;
+import org.lwjgl.vulkan.VkExtensionProperties;
+import org.lwjgl.vulkan.VkPhysicalDevice;
+import org.lwjgl.vulkan.VkPhysicalDeviceIDProperties;
+import org.lwjgl.vulkan.VkPhysicalDeviceMemoryBudgetPropertiesEXT;
+import org.lwjgl.vulkan.VkPhysicalDeviceMemoryProperties;
+import org.lwjgl.vulkan.VkPhysicalDeviceMemoryProperties2;
+import org.lwjgl.vulkan.VkPhysicalDevicePCIBusInfoPropertiesEXT;
+import org.lwjgl.vulkan.VkPhysicalDeviceProperties;
+import org.lwjgl.vulkan.VkPhysicalDeviceProperties2;
+import org.lwjgl.vulkan.VkPhysicalDeviceShaderCorePropertiesAMD;
+import org.lwjgl.vulkan.VkPhysicalDeviceSubgroupProperties;
+import org.lwjgl.vulkan.VkPhysicalDeviceSubgroupSizeControlProperties;
+
+import java.nio.ByteBuffer;
+import java.nio.IntBuffer;
+import java.util.HashSet;
+import java.util.Objects;
+import java.util.Set;
+
+/**
+ * Probes Vulkan physical device properties, limits, extensions, subgroup capabilities, and memory budgets.
+ */
+public final class VulkanPhysicalDeviceProber {
+
+    private VulkanPhysicalDeviceProber() {
+    }
+
+    /**
+     * Returns whether {@link VkPhysicalDeviceSubgroupSizeControlProperties} may be chained into
+     * {@code vkGetPhysicalDeviceProperties2} (Spec Section 5.2.5: gated on Vulkan 1.3+ OR
+     * {@code VK_EXT_subgroup_size_control}).
+     *
+     * @param apiVersion packed Vulkan API version
+     * @param extensions supported device extension names
+     * @return {@code true} if safe to query subgroup size control properties
+     */
+    public static boolean shouldQuerySubgroupSizeControl(int apiVersion, Set<String> extensions) {
+        int major = VK10.VK_API_VERSION_MAJOR(apiVersion);
+        int minor = VK10.VK_API_VERSION_MINOR(apiVersion);
+        boolean hasVk13 = major > 1 || (major == 1 && minor >= 3);
+        if (hasVk13) {
+            return true;
+        }
+        return extensions != null
+                && extensions.contains(EXTSubgroupSizeControl.VK_EXT_SUBGROUP_SIZE_CONTROL_EXTENSION_NAME);
+    }
+
+    /**
+     * Returns whether pinning compute pipelines to subgroup size 32 is supported.
+     *
+     * @param minSubgroupSize     minimum supported subgroup size
+     * @param maxSubgroupSize     maximum supported subgroup size
+     * @param subgroupSizeControl whether subgroup size control is enabled
+     * @return {@code true} when {@code minSubgroupSize <= 32 <= maxSubgroupSize}
+     */
+    public static boolean supportsSubgroupSize32(
+            int minSubgroupSize,
+            int maxSubgroupSize,
+            boolean subgroupSizeControl
+    ) {
+        return subgroupSizeControl && minSubgroupSize > 0 && minSubgroupSize <= 32 && maxSubgroupSize >= 32;
+    }
+
+    /**
+     * Formats a packed Vulkan API version as {@code major.minor.patch}.
+     *
+     * @param apiVersion packed Vulkan API version
+     * @return formatted version string
+     */
+    public static String formatApiVersion(int apiVersion) {
+        return VK10.VK_API_VERSION_MAJOR(apiVersion)
+                + "." + VK10.VK_API_VERSION_MINOR(apiVersion)
+                + "." + VK10.VK_API_VERSION_PATCH(apiVersion);
+    }
+
+    /**
+     * Probes a live {@link VkPhysicalDevice} for hardware properties and limits.
+     *
+     * @param physicalDevice           live Vulkan physical device
+     * @param shaderInt64              enabled {@code shaderInt64} flag
+     * @param shaderBufferInt64Atomics enabled {@code shaderBufferInt64Atomics} flag
+     * @param shaderSharedInt64Atomics enabled {@code shaderSharedInt64Atomics} flag
+     * @param bindlessTextures         enabled bindless texture flag
+     * @param subgroupSizeControl      enabled subgroup size control flag
+     * @return immutable probed device info
+     */
+    public static VulkanPhysicalDeviceInfo probe(
+            VkPhysicalDevice physicalDevice,
+            boolean shaderInt64,
+            boolean shaderBufferInt64Atomics,
+            boolean shaderSharedInt64Atomics,
+            boolean bindlessTextures,
+            boolean subgroupSizeControl
+    ) {
+        Objects.requireNonNull(physicalDevice, "physicalDevice");
+        try (MemoryStack stack = MemoryStack.stackPush()) {
+            VkPhysicalDeviceProperties baseProps = VkPhysicalDeviceProperties.calloc(stack);
+            VK10.vkGetPhysicalDeviceProperties(physicalDevice, baseProps);
+
+            String deviceName = baseProps.deviceNameString();
+            int vendorId = baseProps.vendorID();
+            int deviceId = baseProps.deviceID();
+            int deviceType = baseProps.deviceType();
+            int apiVersion = baseProps.apiVersion();
+            int sharedMem = baseProps.limits().maxComputeSharedMemorySize();
+            int maxWorkGroupInvocations = baseProps.limits().maxComputeWorkGroupInvocations();
+
+            Set<String> extensions = queryExtensions(physicalDevice, stack);
+            boolean hasVk11 = VK10.VK_API_VERSION_MAJOR(apiVersion) > 1
+                    || (VK10.VK_API_VERSION_MAJOR(apiVersion) == 1
+                            && VK10.VK_API_VERSION_MINOR(apiVersion) >= 1);
+
+            int subgroupSize = 32;
+            int minSubgroupSize = 0;
+            int maxSubgroupSize = 0;
+            int amdComputeUnits = 0;
+            byte[] uuid = null;
+            byte[] luid = null;
+            PciBusInfo pciBusInfo = null;
+
+            if (hasVk11) {
+                VkPhysicalDeviceProperties2 props2 = VkPhysicalDeviceProperties2.calloc(stack)
+                        .sType$Default();
+                VkPhysicalDeviceIDProperties idProps = VkPhysicalDeviceIDProperties.calloc(stack)
+                        .sType$Default();
+                VkPhysicalDeviceSubgroupProperties subgroupProps = VkPhysicalDeviceSubgroupProperties.calloc(stack)
+                        .sType$Default();
+
+                props2.pNext(idProps.address());
+                idProps.pNext(subgroupProps.address());
+                long tailAddr = subgroupProps.address();
+
+                VkPhysicalDevicePCIBusInfoPropertiesEXT pciProps = null;
+                if (extensions.contains(EXTPciBusInfo.VK_EXT_PCI_BUS_INFO_EXTENSION_NAME)) {
+                    pciProps = VkPhysicalDevicePCIBusInfoPropertiesEXT.calloc(stack).sType$Default();
+                    subgroupProps.pNext(pciProps.address());
+                    tailAddr = pciProps.address();
+                }
+
+                VkPhysicalDeviceSubgroupSizeControlProperties sscProps = null;
+                if (shouldQuerySubgroupSizeControl(apiVersion, extensions)) {
+                    sscProps = VkPhysicalDeviceSubgroupSizeControlProperties.calloc(stack).sType$Default();
+                    if (pciProps != null) {
+                        pciProps.pNext(sscProps.address());
+                    } else {
+                        subgroupProps.pNext(sscProps.address());
+                    }
+                    tailAddr = sscProps.address();
+                }
+
+                VkPhysicalDeviceShaderCorePropertiesAMD amdProps = null;
+                if (extensions.contains(AMDShaderCoreProperties.VK_AMD_SHADER_CORE_PROPERTIES_EXTENSION_NAME)) {
+                    amdProps = VkPhysicalDeviceShaderCorePropertiesAMD.calloc(stack).sType$Default();
+                    if (sscProps != null) {
+                        sscProps.pNext(amdProps.address());
+                    } else if (pciProps != null) {
+                        pciProps.pNext(amdProps.address());
+                    } else {
+                        subgroupProps.pNext(amdProps.address());
+                    }
+                }
+                if (tailAddr == 0L) {
+                    throw new IllegalStateException("Unexpected null pNext chain");
+                }
+
+                VK11.vkGetPhysicalDeviceProperties2(physicalDevice, props2);
+                subgroupSize = subgroupProps.subgroupSize();
+                uuid = copyBytes(idProps.deviceUUID());
+                if (idProps.deviceLUIDValid()) {
+                    luid = copyBytes(idProps.deviceLUID());
+                }
+                if (pciProps != null) {
+                    pciBusInfo = new PciBusInfo(
+                            pciProps.pciDomain(),
+                            pciProps.pciBus(),
+                            pciProps.pciDevice(),
+                            pciProps.pciFunction()
+                    );
+                }
+                if (sscProps != null) {
+                    minSubgroupSize = sscProps.minSubgroupSize();
+                    maxSubgroupSize = sscProps.maxSubgroupSize();
+                }
+                if (amdProps != null) {
+                    amdComputeUnits = amdProps.shaderEngineCount()
+                            * amdProps.shaderArraysPerEngineCount()
+                            * amdProps.computeUnitsPerShaderArray();
+                }
+            }
+
+            long dedicatedVram = queryDedicatedVramBytes(physicalDevice, hasVk11, extensions, stack);
+            return new VulkanPhysicalDeviceInfo(
+                    deviceName,
+                    vendorId,
+                    deviceId,
+                    deviceType,
+                    apiVersion,
+                    sharedMem,
+                    maxWorkGroupInvocations,
+                    subgroupSize,
+                    minSubgroupSize,
+                    maxSubgroupSize,
+                    amdComputeUnits,
+                    dedicatedVram,
+                    uuid,
+                    luid,
+                    pciBusInfo,
+                    extensions,
+                    shaderInt64,
+                    shaderBufferInt64Atomics,
+                    shaderSharedInt64Atomics,
+                    bindlessTextures,
+                    subgroupSizeControl
+            );
+        }
+    }
+
+    private static Set<String> queryExtensions(VkPhysicalDevice physicalDevice, MemoryStack stack) {
+        IntBuffer countBuf = stack.ints(0);
+        VK10.vkEnumerateDeviceExtensionProperties(physicalDevice, (String) null, countBuf, null);
+        int count = countBuf.get(0);
+        if (count <= 0) {
+            return Set.of();
+        }
+        VkExtensionProperties.Buffer extBuf = VkExtensionProperties.calloc(count, stack);
+        VK10.vkEnumerateDeviceExtensionProperties(physicalDevice, (String) null, countBuf, extBuf);
+        Set<String> names = new HashSet<>(count);
+        for (int i = 0; i < count; i++) {
+            names.add(extBuf.get(i).extensionNameString());
+        }
+        return Set.copyOf(names);
+    }
+
+    private static long queryDedicatedVramBytes(
+            VkPhysicalDevice physicalDevice,
+            boolean hasVk11,
+            Set<String> extensions,
+            MemoryStack stack
+    ) {
+        if (hasVk11 && extensions.contains(EXTMemoryBudget.VK_EXT_MEMORY_BUDGET_EXTENSION_NAME)) {
+            VkPhysicalDeviceMemoryBudgetPropertiesEXT budget =
+                    VkPhysicalDeviceMemoryBudgetPropertiesEXT.calloc(stack).sType$Default();
+            VkPhysicalDeviceMemoryProperties2 mem2 = VkPhysicalDeviceMemoryProperties2.calloc(stack)
+                    .sType$Default()
+                    .pNext(budget);
+            VK11.vkGetPhysicalDeviceMemoryProperties2(physicalDevice, mem2);
+            VkPhysicalDeviceMemoryProperties mem = mem2.memoryProperties();
+            long total = 0L;
+            for (int i = 0; i < mem.memoryHeapCount(); i++) {
+                if ((mem.memoryHeaps(i).flags() & VK10.VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) != 0) {
+                    long heapBudget = budget.heapBudget(i);
+                    total += heapBudget > 0L ? heapBudget : mem.memoryHeaps(i).size();
+                }
+            }
+            return total;
+        }
+        VkPhysicalDeviceMemoryProperties mem = VkPhysicalDeviceMemoryProperties.calloc(stack);
+        VK10.vkGetPhysicalDeviceMemoryProperties(physicalDevice, mem);
+        long total = 0L;
+        for (int i = 0; i < mem.memoryHeapCount(); i++) {
+            if ((mem.memoryHeaps(i).flags() & VK10.VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) != 0) {
+                total += mem.memoryHeaps(i).size();
+            }
+        }
+        return total;
+    }
+
+    private static byte[] copyBytes(ByteBuffer src) {
+        byte[] out = new byte[src.remaining()];
+        for (int i = 0; i < out.length; i++) {
+            out[i] = src.get(src.position() + i);
+        }
+        return out;
+    }
+}

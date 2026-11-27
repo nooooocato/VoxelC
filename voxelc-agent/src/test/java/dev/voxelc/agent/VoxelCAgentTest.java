@@ -6,10 +6,19 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
+import java.lang.instrument.Instrumentation;
+import java.lang.reflect.Proxy;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.jar.JarFile;
+import java.util.jar.JarOutputStream;
+import java.util.zip.ZipEntry;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -70,5 +79,34 @@ class VoxelCAgentTest {
         assertEquals(0, VoxelCAgent.parseRequestedPort("port=0"));
         assertEquals(26_400, VoxelCAgent.parseRequestedPort("foo=bar, port=26400"));
         assertEquals(-1, VoxelCAgent.parseRequestedPort("noInspector"));
+    }
+
+    @Test
+    void appendJarToBootstrapRegistersJarFileForKnotClassLoaderVisibility() throws Exception {
+        Path tempJar = Files.createTempFile("voxelc-agent-boot-test-", ".jar");
+        try {
+            try (JarOutputStream jos = new JarOutputStream(Files.newOutputStream(tempJar))) {
+                jos.putNextEntry(new ZipEntry("dev/voxelc/agent/ProbeRuntime.class"));
+                jos.write(new byte[]{1, 2, 3, 4});
+                jos.closeEntry();
+            }
+            List<String> appended = new ArrayList<>();
+            Instrumentation proxy = (Instrumentation) Proxy.newProxyInstance(
+                    getClass().getClassLoader(),
+                    new Class<?>[]{Instrumentation.class},
+                    (_, method, args) -> {
+                        if ("appendToBootstrapClassLoaderSearch".equals(method.getName()) && args != null) {
+                            JarFile jf = (JarFile) args[0];
+                            appended.add(jf.getName());
+                            jf.close();
+                        }
+                        return null;
+                    });
+            assertTrue(VoxelCAgent.appendJarToBootstrap(proxy, tempJar));
+            assertEquals(1, appended.size());
+            assertFalse(VoxelCAgent.appendJarToBootstrap(proxy, tempJar.getParent()));
+        } finally {
+            Files.deleteIfExists(tempJar);
+        }
     }
 }

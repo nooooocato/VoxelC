@@ -21,6 +21,7 @@ public final class VoxelCAgent {
 
     private static final String EMBEDDED_API_JAR_RESOURCE = "/META-INF/voxelc/voxelc-api.jar";
     private static final String DIAGNOSTICS_SPI_CLASS = "dev.voxelc.api.DiagnosticsSpi";
+    private static final String PROBE_RUNTIME_CLASS = "dev.voxelc.agent.ProbeRuntime";
 
     private VoxelCAgent() {
     }
@@ -33,8 +34,11 @@ public final class VoxelCAgent {
      */
     public static void premain(String agentArgs, Instrumentation instrumentation) {
         try {
+            System.out.println("[VoxelC-Agent] premain starting (args=" + (agentArgs == null ? "" : agentArgs) + ").");
             ensureApiOnBootstrapClassLoader(instrumentation);
+            ensureAgentOnBootstrapClassLoader(instrumentation);
             AgentRuntime.attach(agentArgs, instrumentation);
+            System.out.println("[VoxelC-Agent] Attached (Web Inspector port=" + AgentRuntime.inspectorPort() + ").");
         } catch (Throwable t) {
             System.err.println("[VoxelC-Agent] Failed to attach agent: " + t);
             t.printStackTrace(System.err);
@@ -42,7 +46,7 @@ public final class VoxelCAgent {
     }
 
     private static void ensureApiOnBootstrapClassLoader(Instrumentation instrumentation) {
-        if (instrumentation == null || isDiagnosticsSpiOnBootstrap()) {
+        if (instrumentation == null || isClassOnBootstrap(DIAGNOSTICS_SPI_CLASS)) {
             return;
         }
         try (InputStream in = VoxelCAgent.class.getResourceAsStream(EMBEDDED_API_JAR_RESOURCE)) {
@@ -60,9 +64,31 @@ public final class VoxelCAgent {
         }
     }
 
-    private static boolean isDiagnosticsSpiOnBootstrap() {
+    private static void ensureAgentOnBootstrapClassLoader(Instrumentation instrumentation) {
+        if (instrumentation == null || isClassOnBootstrap(PROBE_RUNTIME_CLASS)) {
+            return;
+        }
         try {
-            Class.forName(DIAGNOSTICS_SPI_CLASS, false, null);
+            var codeSource = VoxelCAgent.class.getProtectionDomain().getCodeSource();
+            if (codeSource != null && codeSource.getLocation() != null) {
+                appendJarToBootstrap(instrumentation, Path.of(codeSource.getLocation().toURI()));
+            }
+        } catch (Exception e) {
+            System.err.println("[VoxelC-Agent] Failed to append voxelc-agent to bootstrap classloader: " + e);
+        }
+    }
+
+    static boolean appendJarToBootstrap(Instrumentation instrumentation, Path jarPath) throws IOException {
+        if (instrumentation == null || jarPath == null || !Files.isRegularFile(jarPath)) {
+            return false;
+        }
+        instrumentation.appendToBootstrapClassLoaderSearch(new JarFile(jarPath.toFile()));
+        return true;
+    }
+
+    private static boolean isClassOnBootstrap(String className) {
+        try {
+            Class.forName(className, false, null);
             return true;
         } catch (ClassNotFoundException _) {
             return false;

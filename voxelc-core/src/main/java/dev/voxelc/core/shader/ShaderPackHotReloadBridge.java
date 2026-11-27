@@ -129,6 +129,23 @@ public final class ShaderPackHotReloadBridge<T> implements AutoCloseable {
     }
 
     /**
+     * Synchronously installs a newly compiled pack bundle on the render thread (e.g. immediate F9
+     * reload in {@code OFF} mode) and retires any previous bundle.
+     *
+     * @param bundle       newly compiled pack bundle
+     * @param currentFrame current render frame index
+     * @param destroyer    callback releasing retired bundles after {@code framesInFlight} frames
+     */
+    public void installSync(T bundle, long currentFrame, Consumer<T> destroyer) {
+        Objects.requireNonNull(bundle, "bundle");
+        Objects.requireNonNull(destroyer, "destroyer");
+        ensureOpen();
+        usingFallback = false;
+        lastFallbackReason = null;
+        reloadState.installSync(bundle, currentFrame, framesInFlight, destroyer);
+    }
+
+    /**
      * Returns the currently active pack bundle.
      *
      * @return active bundle

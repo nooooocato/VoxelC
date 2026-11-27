@@ -3,23 +3,16 @@ package dev.voxelc.api;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.ServiceLoader;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * Lightweight, zero-allocation service registry connecting {@code voxelc-core}/{@code voxelc-adapter}
  * with an optional {@code voxelc-agent} implementation.
  *
- * <p>When no provider is registered, all accessors return immutable zero-allocation {@code NO_OP}
- * singletons without allocating probe buffers, telemetry rings, or background threads.
+ * <p>Backing state is stored in a JVM-wide {@link System#getProperties()} map so bootstrap/app
+ * {@code voxelc-agent} and Fabric's child-first {@code KnotClassLoader} share identical state.
  */
 public final class DiagnosticsSpi {
-
-    private static final Object LIFECYCLE_LOCK = new Object();
-
-    private static volatile DiagnosticsProvider activeProvider;
-    private static volatile TelemetrySink telemetrySink = TelemetrySink.NO_OP;
-    private static volatile DetailedHudProvider detailedHudProvider = DetailedHudProvider.NO_OP;
-    private static volatile GpuDiagnosticsReader gpuDiagnosticsReader = GpuDiagnosticsReader.NO_OP;
-    private static volatile ControlHostBridge controlHostBridge = ControlHostBridge.NO_OP;
 
     private DiagnosticsSpi() {
     }
@@ -36,24 +29,23 @@ public final class DiagnosticsSpi {
         if (providerId.isBlank()) {
             throw new IllegalArgumentException("providerId must not be blank");
         }
-        synchronized (LIFECYCLE_LOCK) {
-            DiagnosticsProvider previous = activeProvider;
+        ConcurrentHashMap<String, Object> state = DiagnosticsSpiBridge.sharedState();
+        synchronized (state) {
+            Object previous = state.get(DiagnosticsSpiBridge.KEY_PROVIDER);
             if (previous != null && previous != provider) {
-                previous.onDetach();
+                DiagnosticsSpiBridge.invokeLifecycleDetach(previous);
             }
-            activeProvider = provider;
-            telemetrySink = Objects.requireNonNullElse(provider.telemetrySink(), TelemetrySink.NO_OP);
-            detailedHudProvider = Objects.requireNonNullElse(
-                    provider.detailedHudProvider(),
-                    DetailedHudProvider.NO_OP
-            );
-            gpuDiagnosticsReader = Objects.requireNonNullElse(
-                    provider.gpuDiagnosticsReader(),
-                    GpuDiagnosticsReader.NO_OP
-            );
-            ControlHostBridge currentHost = controlHostBridge;
-            if (currentHost != ControlHostBridge.NO_OP) {
-                provider.onAttach(currentHost);
+            state.put(DiagnosticsSpiBridge.KEY_PROVIDER, provider);
+            state.put(DiagnosticsSpiBridge.KEY_PROVIDER_ID, providerId);
+            state.put(DiagnosticsSpiBridge.KEY_TELEMETRY_SINK,
+                    Objects.requireNonNullElse(provider.telemetrySink(), TelemetrySink.NO_OP));
+            state.put(DiagnosticsSpiBridge.KEY_DETAILED_HUD,
+                    Objects.requireNonNullElse(provider.detailedHudProvider(), DetailedHudProvider.NO_OP));
+            state.put(DiagnosticsSpiBridge.KEY_GPU_READER,
+                    Objects.requireNonNullElse(provider.gpuDiagnosticsReader(), GpuDiagnosticsReader.NO_OP));
+            Object currentHost = state.get(DiagnosticsSpiBridge.KEY_CONTROL_HOST);
+            if (currentHost != null && currentHost != ControlHostBridge.NO_OP) {
+                DiagnosticsSpiBridge.invokeLifecycleAttach(provider, currentHost);
             }
         }
     }
@@ -81,8 +73,9 @@ public final class DiagnosticsSpi {
      */
     public static boolean discoverFromServiceLoader(ClassLoader classLoader) {
         Objects.requireNonNull(classLoader, "classLoader");
-        synchronized (LIFECYCLE_LOCK) {
-            if (activeProvider != null) {
+        ConcurrentHashMap<String, Object> state = DiagnosticsSpiBridge.sharedState();
+        synchronized (state) {
+            if (state.containsKey(DiagnosticsSpiBridge.KEY_PROVIDER)) {
                 return false;
             }
             ServiceLoader<DiagnosticsProvider> loader =
@@ -103,11 +96,12 @@ public final class DiagnosticsSpi {
      */
     public static void registerControlHost(ControlHostBridge hostBridge) {
         Objects.requireNonNull(hostBridge, "hostBridge");
-        synchronized (LIFECYCLE_LOCK) {
-            controlHostBridge = hostBridge;
-            DiagnosticsProvider provider = activeProvider;
+        ConcurrentHashMap<String, Object> state = DiagnosticsSpiBridge.sharedState();
+        synchronized (state) {
+            state.put(DiagnosticsSpiBridge.KEY_CONTROL_HOST, hostBridge);
+            Object provider = state.get(DiagnosticsSpiBridge.KEY_PROVIDER);
             if (provider != null && hostBridge != ControlHostBridge.NO_OP) {
-                provider.onAttach(hostBridge);
+                DiagnosticsSpiBridge.invokeLifecycleAttach(provider, hostBridge);
             }
         }
     }
@@ -118,7 +112,7 @@ public final class DiagnosticsSpi {
      * @return {@code true} if an agent provider is registered
      */
     public static boolean isAgentAttached() {
-        return activeProvider != null;
+        return DiagnosticsSpiBridge.sharedState().containsKey(DiagnosticsSpiBridge.KEY_PROVIDER);
     }
 
     /**
@@ -127,8 +121,8 @@ public final class DiagnosticsSpi {
      * @return optional provider id
      */
     public static Optional<String> activeProviderId() {
-        DiagnosticsProvider provider = activeProvider;
-        return provider == null ? Optional.empty() : Optional.of(provider.providerId());
+        Object id = DiagnosticsSpiBridge.sharedState().get(DiagnosticsSpiBridge.KEY_PROVIDER_ID);
+        return id instanceof String s ? Optional.of(s) : Optional.empty();
     }
 
     /**
@@ -137,7 +131,8 @@ public final class DiagnosticsSpi {
      * @return telemetry sink
      */
     public static TelemetrySink telemetrySink() {
-        return telemetrySink;
+        return DiagnosticsSpiBridge.adaptTelemetrySink(
+                DiagnosticsSpiBridge.sharedState().get(DiagnosticsSpiBridge.KEY_TELEMETRY_SINK));
     }
 
     /**
@@ -146,7 +141,8 @@ public final class DiagnosticsSpi {
      * @return detailed HUD provider
      */
     public static DetailedHudProvider detailedHudProvider() {
-        return detailedHudProvider;
+        return DiagnosticsSpiBridge.adaptDetailedHud(
+                DiagnosticsSpiBridge.sharedState().get(DiagnosticsSpiBridge.KEY_DETAILED_HUD));
     }
 
     /**
@@ -155,7 +151,8 @@ public final class DiagnosticsSpi {
      * @return control host bridge
      */
     public static ControlHostBridge controlHostBridge() {
-        return controlHostBridge;
+        return DiagnosticsSpiBridge.adaptControlHost(
+                DiagnosticsSpiBridge.sharedState().get(DiagnosticsSpiBridge.KEY_CONTROL_HOST));
     }
 
     /**
@@ -164,22 +161,24 @@ public final class DiagnosticsSpi {
      * @return GPU diagnostics reader
      */
     public static GpuDiagnosticsReader gpuDiagnosticsReader() {
-        return gpuDiagnosticsReader;
+        return DiagnosticsSpiBridge.adaptGpuReader(
+                DiagnosticsSpiBridge.sharedState().get(DiagnosticsSpiBridge.KEY_GPU_READER));
     }
 
     /**
      * Detaches any active provider and resets all SPI endpoints to zero-allocation {@code NO_OP} defaults.
      */
     public static void reset() {
-        synchronized (LIFECYCLE_LOCK) {
-            DiagnosticsProvider previous = activeProvider;
-            activeProvider = null;
-            telemetrySink = TelemetrySink.NO_OP;
-            detailedHudProvider = DetailedHudProvider.NO_OP;
-            gpuDiagnosticsReader = GpuDiagnosticsReader.NO_OP;
-            controlHostBridge = ControlHostBridge.NO_OP;
+        ConcurrentHashMap<String, Object> state = DiagnosticsSpiBridge.sharedState();
+        synchronized (state) {
+            Object previous = state.remove(DiagnosticsSpiBridge.KEY_PROVIDER);
+            state.remove(DiagnosticsSpiBridge.KEY_PROVIDER_ID);
+            state.remove(DiagnosticsSpiBridge.KEY_TELEMETRY_SINK);
+            state.remove(DiagnosticsSpiBridge.KEY_DETAILED_HUD);
+            state.remove(DiagnosticsSpiBridge.KEY_GPU_READER);
+            state.remove(DiagnosticsSpiBridge.KEY_CONTROL_HOST);
             if (previous != null) {
-                previous.onDetach();
+                DiagnosticsSpiBridge.invokeLifecycleDetach(previous);
             }
         }
     }

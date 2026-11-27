@@ -82,6 +82,9 @@ final class VoxelCGpuBridge implements AutoCloseable {
     private VoxelCLiveRenderer.CompiledPipelineBundle activeBundle;
     private int allocatedQuadSlots;
     private boolean loggedFirstDispatch;
+    private boolean loggedSkippedFrameWarning;
+    private boolean loggedMissingMainTargetWarning;
+    private boolean loggedMissingResolveTargetWarning;
     private boolean closed;
 
     /**
@@ -195,8 +198,18 @@ final class VoxelCGpuBridge implements AutoCloseable {
             int viewportWidth,
             int viewportHeight) {
         if (runtime == null || pipelines == null || resolveBridge == null || camFrame == null || closed) {
+            if (!closed && !loggedSkippedFrameWarning) {
+                loggedSkippedFrameWarning = true;
+                LOGGER.warn(
+                        "VoxelC skipping GPU frame execution (runtime={}, pipelines={}, resolveBridge={}, camFrame={}).",
+                        runtime != null,
+                        pipelines != null,
+                        resolveBridge != null,
+                        camFrame != null);
+            }
             return;
         }
+        loggedSkippedFrameWarning = false;
         int w = Math.max(1, viewportWidth);
         int h = Math.max(1, viewportHeight);
 
@@ -251,7 +264,12 @@ final class VoxelCGpuBridge implements AutoCloseable {
                 ? mc.gameRenderer.mainRenderTarget()
                 : null;
         if (mainTarget != null) {
+            loggedMissingMainTargetWarning = false;
             resolveBridge.resolveToMainTarget(mode, mainTarget);
+        } else if (!loggedMissingMainTargetWarning) {
+            loggedMissingMainTargetWarning = true;
+            LOGGER.warn("VoxelC computed frame ({}x{}, mode={}) but Minecraft mainRenderTarget was null; resolve skipped.",
+                    w, h, mode.name());
         }
 
         if (!loggedFirstDispatch) {
@@ -302,8 +320,17 @@ final class VoxelCGpuBridge implements AutoCloseable {
         long dstColor = resolveBridge.overlayColorImageHandle();
         long dstDepth = resolveBridge.overlayDepthImageHandle();
         if (dstColor == 0L || (copyDepth && dstDepth == 0L)) {
+            if (!loggedMissingResolveTargetWarning) {
+                loggedMissingResolveTargetWarning = true;
+                LOGGER.warn(
+                        "VoxelC skipping overlay copy: resolve target handles unavailable (dstColor=0x{}, dstDepth=0x{}, copyDepth={}).",
+                        Long.toHexString(dstColor),
+                        Long.toHexString(dstDepth),
+                        copyDepth);
+            }
             return;
         }
+        loggedMissingResolveTargetWarning = false;
         try (MemoryStack stack = MemoryStack.stackPush()) {
             int count = copyDepth ? 2 : 1;
             VkImageMemoryBarrier2.Buffer preBarriers = VkImageMemoryBarrier2.calloc(count * 2, stack);

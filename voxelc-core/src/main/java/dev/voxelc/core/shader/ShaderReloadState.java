@@ -121,6 +121,23 @@ public final class ShaderReloadState<T> {
     }
 
     /**
+     * Synchronously installs {@code nextHandle} as the active handle on the render thread and
+     * schedules any previous handle for deferred destruction.
+     *
+     * @param nextHandle     newly compiled handle
+     * @param currentFrame   current render frame index
+     * @param framesInFlight minimum frames to wait before destroying superseded handles
+     * @param destroyer      callback releasing retired handles
+     */
+    public void installSync(T nextHandle, long currentFrame, int framesInFlight, Consumer<T> destroyer) {
+        Objects.requireNonNull(nextHandle, "nextHandle");
+        Objects.requireNonNull(destroyer, "destroyer");
+        reloading = false;
+        pendingOutcome.set(new PendingSuccess<>(nextHandle));
+        pollAndSwap(currentFrame, framesInFlight, destroyer);
+    }
+
+    /**
      * Destroys all retired handles that have aged at least {@code framesInFlight} frames.
      *
      * @param currentFrame   current render frame index

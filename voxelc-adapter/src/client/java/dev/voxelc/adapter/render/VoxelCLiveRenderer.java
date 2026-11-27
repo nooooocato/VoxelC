@@ -5,6 +5,9 @@ import dev.voxelc.adapter.backend.RenderpearlVulkanBackendPort;
 import dev.voxelc.adapter.control.VoxelCControlController;
 import dev.voxelc.adapter.hud.CompactF3HudFormatter;
 import dev.voxelc.adapter.port.VulkanBackendPort;
+import dev.voxelc.adapter.world.MinecraftSubchunkSource;
+import dev.voxelc.adapter.world.SectionCompileHooks;
+import dev.voxelc.adapter.world.SubchunkExtractor;
 import dev.voxelc.adapter.world.TerrainCoordinator;
 import dev.voxelc.api.DebugViewMode;
 import dev.voxelc.api.DiagnosticsSpi;
@@ -15,6 +18,7 @@ import dev.voxelc.core.hardware.CapabilityEvaluator;
 import dev.voxelc.core.shader.ShaderPackHotReloadBridge;
 import dev.voxelc.core.shader.SlangShaderCompiler;
 import dev.voxelc.core.vulkan.compute.ComputePassId;
+import java.util.Arrays;
 import java.util.EnumMap;
 import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
@@ -38,6 +42,14 @@ public final class VoxelCLiveRenderer implements AutoCloseable {
 
     /** Pause clamp threshold in milliseconds per Spec Section 4.4 &amp; 5.3. */
     public static final double MAX_FRAME_INTERVAL_MS = 2_000.0;
+
+    private static final int[] DEFAULT_BIOME_PALETTE = createDefaultBiomePalette();
+
+    private static int[] createDefaultBiomePalette() {
+        int[] palette = new int[256];
+        Arrays.fill(palette, 0xFFFFFFFF);
+        return palette;
+    }
 
     /** Live pipeline compilation / readiness state. */
     public enum PipelineState {
@@ -101,6 +113,7 @@ public final class VoxelCLiveRenderer implements AutoCloseable {
     private boolean capabilityProbed;
     private boolean loggedInactiveWarning;
     private boolean loggedDispatchUnavailableWarning;
+    private boolean loggedUncompiledBundleWarning;
     private boolean closed;
 
     /**
@@ -140,6 +153,16 @@ public final class VoxelCLiveRenderer implements AutoCloseable {
         this.startNanos = nanoTimeSupplier.getAsLong();
         this.hotReloadBridge = new ShaderPackHotReloadBridge<>(
                 CompiledPipelineBundle.EMPTY, () -> CompiledPipelineBundle.EMPTY);
+        SectionCompileHooks.setCompileListener((sectionPos, region) ->
+                this.terrainCoordinator.submitSection(
+                        sectionPos.x(),
+                        sectionPos.y(),
+                        sectionPos.z(),
+                        true,
+                        false,
+                        () -> SubchunkExtractor.extract(
+                                new MinecraftSubchunkSource(sectionPos, region),
+                                DEFAULT_BIOME_PALETTE)));
     }
 
     /**
@@ -297,6 +320,7 @@ public final class VoxelCLiveRenderer implements AutoCloseable {
         try {
             pipelineState = PipelineState.COMPILING_SHADERS;
             CompiledPipelineBundle bundle = compileAllShaders(useSharedInt64);
+            hotReloadBridge.installSync(bundle, frameIndex, _ -> { });
             LOGGER.info(
                     "VoxelC immediate shader reload succeeded ({} compute passes + 3 resolve variants in {} ms).",
                     bundle.computeSpirv().size(),
@@ -416,13 +440,30 @@ public final class VoxelCLiveRenderer implements AutoCloseable {
         VkDevice vkDevice = VoxelCGpuBridge.tryUnwrapVkDevice();
         VkCommandBuffer vkCmd = VoxelCGpuBridge.tryUnwrapCommandBuffer();
         if (vkDevice == null || vkCmd == null) {
+            if (!loggedDispatchUnavailableWarning) {
+                loggedDispatchUnavailableWarning = true;
+                LOGGER.warn(
+                        "VoxelC skipping active frame (viewMode={}): Renderpearl VkDevice ({}) or VkCommandBuffer ({}) unwrapped to null.",
+                        mode.name(),
+                        vkDevice != null ? "non-null" : "null",
+                        vkCmd != null ? "non-null" : "null");
+            }
             return;
         }
+        loggedDispatchUnavailableWarning = false;
 
         CompiledPipelineBundle bundle = hotReloadBridge.activePack().orElse(CompiledPipelineBundle.EMPTY);
         if (!bundle.isCompiled()) {
+            if (!loggedUncompiledBundleWarning) {
+                loggedUncompiledBundleWarning = true;
+                LOGGER.warn(
+                        "VoxelC skipping active frame (viewMode={}): active shader bundle is not compiled (passes={}).",
+                        mode.name(),
+                        bundle.computeSpirv().size());
+            }
             return;
         }
+        loggedUncompiledBundleWarning = false;
 
         boolean subgroupControl = lastCapabilityDecision != null && lastCapabilityDecision.subgroupSizeControl();
         gpuBridge.ensureReady(vkDevice, bundle, controller.config(), subgroupControl);
@@ -531,6 +572,7 @@ public final class VoxelCLiveRenderer implements AutoCloseable {
     public void close() {
         if (!closed) {
             closed = true;
+            SectionCompileHooks.setCompileListener(null);
             gpuBridge.close();
             hotReloadBridge.close();
             terrainCoordinator.close();

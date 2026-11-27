@@ -1,6 +1,6 @@
 package dev.voxelc.adapter.backend;
 
-import dev.voxelc.adapter.mixin.SectionCompilerMixin;
+import dev.voxelc.adapter.world.SectionCompileHooks;
 import dev.voxelc.core.config.TerrainConfig;
 import dev.voxelc.core.layout.FrameUniformsLayout;
 import dev.voxelc.core.layout.ShadingUniformsLayout;
@@ -80,22 +80,22 @@ class RenderpearlCameraAndSectionTest {
         // Suppression OFF -> preserves MODEL
         assertEquals(
                 RenderShape.MODEL,
-                SectionCompilerMixin.resolveSuppressedRenderShape(false, RenderShape.MODEL, false)
+                SectionCompileHooks.resolveSuppressedRenderShape(false, RenderShape.MODEL, false)
         );
         // Suppression ON + MODEL + no BlockEntity -> INVISIBLE
         assertEquals(
                 RenderShape.INVISIBLE,
-                SectionCompilerMixin.resolveSuppressedRenderShape(true, RenderShape.MODEL, false)
+                SectionCompileHooks.resolveSuppressedRenderShape(true, RenderShape.MODEL, false)
         );
         // Suppression ON + BlockEntity -> preserves MODEL
         assertEquals(
                 RenderShape.MODEL,
-                SectionCompilerMixin.resolveSuppressedRenderShape(true, RenderShape.MODEL, true)
+                SectionCompileHooks.resolveSuppressedRenderShape(true, RenderShape.MODEL, true)
         );
         // Suppression ON + already INVISIBLE -> INVISIBLE
         assertEquals(
                 RenderShape.INVISIBLE,
-                SectionCompilerMixin.resolveSuppressedRenderShape(true, RenderShape.INVISIBLE, false)
+                SectionCompileHooks.resolveSuppressedRenderShape(true, RenderShape.INVISIBLE, false)
         );
     }
 }

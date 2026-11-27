@@ -3,6 +3,7 @@ package dev.voxelc.adapter.world;
 import dev.voxelc.adapter.registry.BlockProfileRegistry;
 import dev.voxelc.adapter.registry.BlockRenderProfile;
 import dev.voxelc.adapter.registry.VoxelCRenderWiring;
+import dev.voxelc.core.layout.GeneralQuadLayout;
 import dev.voxelc.core.layout.QuadDirection;
 import dev.voxelc.core.meshing.SectionSnapshot;
 import java.util.ArrayList;
@@ -16,6 +17,7 @@ import net.minecraft.client.renderer.BiomeColors;
 import net.minecraft.client.renderer.block.BlockStateModelSet;
 import net.minecraft.client.renderer.block.dispatch.BlockStateModel;
 import net.minecraft.client.renderer.block.dispatch.BlockStateModelPart;
+import net.minecraft.client.renderer.chunk.ChunkSectionLayer;
 import net.minecraft.client.renderer.chunk.RenderSectionRegion;
 import net.minecraft.client.resources.model.geometry.BakedQuad;
 import net.minecraft.core.BlockPos;
@@ -392,14 +394,27 @@ public final class MinecraftSubchunkSource implements SubchunkExtractor.Subchunk
                 int b = rgb & 0xFF;
                 packedColor = 0xFF000000 | (b << 16) | (g << 8) | r;
             }
+            int quadLayer = resolveQuadRenderLayer(q, layer);
             out.add(new SubchunkExtractor.StaticModelQuad(
                     baseX + p0.x(), baseY + p0.y(), baseZ + p0.z(),
                     baseX + p1.x(), baseY + p1.y(), baseZ + p1.z(),
                     baseX + p3.x(), baseY + p3.y(), baseZ + p3.z(),
-                    layer, emissive, dirHint, packedColor, 0,
+                    quadLayer, emissive, dirHint, packedColor, 0,
                     u0, v0, duU, dvU, duV, dvV,
                     bakedShadeWord, bakedLightWord));
         }
+    }
+
+    private static int resolveQuadRenderLayer(BakedQuad quad, int fallbackLayer) {
+        ChunkSectionLayer mcLayer = quad.materialInfo().layer();
+        if (mcLayer == null) {
+            return fallbackLayer;
+        }
+        return switch (mcLayer) {
+            case SOLID -> GeneralQuadLayout.LAYER_OPAQUE;
+            case CUTOUT -> GeneralQuadLayout.LAYER_CUTOUT;
+            case TRANSLUCENT -> GeneralQuadLayout.LAYER_TRANSLUCENT;
+        };
     }
 
     private int resolveBlockQuadTintRgb(BlockState state, int tintIndex, boolean foliageTint) {

@@ -1,0 +1,33 @@
+{
+  "schemaVersion": 1,
+  "id": "voxelc",
+  "version": "${version}",
+  "name": "VoxelC",
+  "description": "Hybrid Nanite + Larrabee Vulkan 1.2+ compute voxel rendering engine for Minecraft 26.3.",
+  "authors": [
+    "nocato"
+  ],
+  "contact": {
+    "homepage": "https://github.com/nooooocato/VoxelC",
+    "sources": "https://github.com/nooooocato/VoxelC"
+  },
+  "license": "MIT",
+  "environment": "client",
+  "entrypoints": {
+    "client": [
+      "dev.voxelc.adapter.VoxelCClientMod"
+    ]
+  },
+  "mixins": [
+    {
+      "config": "voxelc.client.mixins.json",
+      "environment": "client"
+    }
+  ],
+  "depends": {
+    "fabricloader": ">=0.20.1",
+    "minecraft": "~26.3",
+    "java": ">=25",
+    "fabric-api": "*"
+  }
+}

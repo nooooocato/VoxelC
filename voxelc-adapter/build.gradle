@@ -1,0 +1,55 @@
+plugins {
+    alias(libs.plugins.fabric.loom)
+}
+
+base {
+    archivesName = 'voxelc'
+}
+
+loom {
+    splitEnvironmentSourceSets()
+
+    runs {
+        client {
+            vmArgs '-XX:+IgnoreUnrecognizedVMOptions', '-XX:+AllowEnhancedClassRedefinition', '--enable-native-access=ALL-UNNAMED'
+        }
+    }
+
+    mods {
+        'voxelc' {
+            sourceSet sourceSets.main
+            sourceSet sourceSets.client
+        }
+    }
+}
+
+sourceSets {
+    test {
+        compileClasspath += sourceSets.client.compileClasspath + sourceSets.client.output
+        runtimeClasspath += sourceSets.client.runtimeClasspath + sourceSets.client.output
+    }
+}
+
+dependencies {
+    minecraft libs.minecraft
+    implementation libs.fabric.loader
+    implementation libs.fabric.api
+
+    implementation project(':voxelc-api')
+    implementation project(':voxelc-core')
+    include project(':voxelc-api')
+    include project(':voxelc-core')
+
+    testImplementation testFixtures(project(':voxelc-core'))
+    testImplementation libs.junit.jupiter
+    testRuntimeOnly libs.junit.platform.launcher
+}
+
+processResources {
+    def modVersion = project.version
+    inputs.property 'version', modVersion
+
+    filesMatching('fabric.mod.json') {
+        expand 'version': modVersion
+    }
+}

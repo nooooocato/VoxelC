@@ -24,9 +24,9 @@
 - [ ] Pass all compute & rendergraph JUnit 5 tests
 - [ ] Independent verification: `@verifier` audits Phase 3, runs tests and `jscpd`
 
-## Phase 4: All 11 Slang Compute Passes, `resolve.slang` & Async Hot-Reload
+## Phase 4: All 11 Slang Compute Passes, `resolve.slang` & Async Hot-Reload [checkpoint: 55d2ee0]
 
-- [ ] Implement all 11 `shaders/passes/*.slang` compute passes and `shaders/resolve.slang`
-- [ ] Implement `ShaderReloadState` and `ShaderPackHotReloadBridge`
-- [ ] Pass SPIR-V 1.5 (all 11 passes, `raster_larrabee` under both `USE_SHARED_INT64_ATOMICS=0/1`) and GLSL 460 (`resolve.slang`) contract tests
-- [ ] Independent verification: `@verifier` audits Phase 4, runs tests and `jscpd`
+- [x] Implement all 11 `shaders/passes/*.slang` compute passes and `shaders/resolve.slang` (`55d2ee0`)
+- [x] Implement `ShaderReloadState` and `ShaderPackHotReloadBridge` (`55d2ee0`)
+- [x] Pass SPIR-V 1.5 (all 11 passes, `raster_larrabee` under both `USE_SHARED_INT64_ATOMICS=0/1`) and GLSL 460 (`resolve.slang`) contract tests (`55d2ee0`)
+- [x] Independent verification: `@verifier` audits Phase 4, runs tests and `jscpd` (`55d2ee0`)

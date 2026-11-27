@@ -15,6 +15,8 @@ import net.minecraft.client.renderer.fog.FogData;
 import net.minecraft.client.renderer.state.level.CameraRenderState;
 import net.minecraft.client.renderer.texture.AbstractTexture;
 import net.minecraft.client.renderer.texture.TextureAtlas;
+import net.minecraft.core.Direction;
+import net.minecraft.world.level.CardinalLighting;
 import org.joml.Matrix4f;
 import org.joml.Vector4f;
 
@@ -281,12 +283,34 @@ public final class RenderpearlCameraExtractor {
     public static ShadingUniformsLayout.ShadingUniforms buildShadingUniforms(CapturedCameraFrame frame) {
         Objects.requireNonNull(frame, "frame");
         ShadingUniformsLayout.ShadingUniforms defaults = ShadingUniformsLayout.vanillaOverworldDefaults();
+        float shadePosX = defaults.shadePosX();
+        float shadeNegX = defaults.shadeNegX();
+        float shadePosY = defaults.shadePosY();
+        float shadeNegY = defaults.shadeNegY();
+        float shadePosZ = defaults.shadePosZ();
+        float shadeNegZ = defaults.shadeNegZ();
+        try {
+            Minecraft mc = Minecraft.getInstance();
+            if (mc != null && mc.level != null) {
+                CardinalLighting cl = mc.level.cardinalLighting();
+                if (cl != null) {
+                    shadePosX = cl.byFace(Direction.EAST);
+                    shadeNegX = cl.byFace(Direction.WEST);
+                    shadePosY = cl.byFace(Direction.UP);
+                    shadeNegY = cl.byFace(Direction.DOWN);
+                    shadePosZ = cl.byFace(Direction.SOUTH);
+                    shadeNegZ = cl.byFace(Direction.NORTH);
+                }
+            }
+        } catch (Throwable ignored) {
+            // Headless unit test without Minecraft client singleton.
+        }
         return new ShadingUniformsLayout.ShadingUniforms(
                 frame.fogR(), frame.fogG(), frame.fogB(), frame.fogA(),
                 frame.fogEnvStart(), frame.fogEnvEnd(), frame.fogRenderStart(), frame.fogRenderEnd(),
                 frame.skyEnd(), frame.cloudEnd(), 1.0f, defaults.nearClip(),
-                defaults.shadePosX(), defaults.shadeNegX(), defaults.shadePosY(), defaults.shadeNegY(),
-                defaults.shadePosZ(), defaults.shadeNegZ(), frame.depthFar(), defaults.ambientMin()
+                shadePosX, shadeNegX, shadePosY, shadeNegY,
+                shadePosZ, shadeNegZ, frame.depthFar(), defaults.ambientMin()
         );
     }
 

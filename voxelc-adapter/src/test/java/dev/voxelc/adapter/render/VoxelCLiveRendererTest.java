@@ -175,6 +175,32 @@ final class VoxelCLiveRendererTest {
             assertEquals(CapabilityEvaluator.BackendStatus.UNSUPPORTED_BACKEND, controller.backendStatus());
             assertFalse(controller.failureReason().isBlank());
             assertEquals(VoxelCLiveRenderer.PipelineState.UNINITIALIZED, renderer.pipelineState());
+            assertFalse(renderer.isTerrainReadyForTakeover());
+        }
+    }
+
+    @Test
+    void takeoverReadinessWaitsForUploadedSectionsAndTracksPendingBacklog() {
+        TerrainConfig config = new TerrainConfig();
+        config.setViewMode(DebugViewMode.OFF);
+        VoxelCControlController controller = new VoxelCControlController(config, NOOP_HOOKS);
+        TerrainCoordinator coordinator = new TerrainCoordinator();
+
+        try (VoxelCLiveRenderer renderer = new VoxelCLiveRenderer(
+                controller,
+                fakeBackendPort(true, true, 0x100L, 0x200L),
+                coordinator,
+                SlangShaderCompiler::new,
+                System::nanoTime)) {
+
+            assertFalse(renderer.hasPendingSections());
+            assertFalse(renderer.isTerrainReadyForTakeover());
+
+            coordinator.enqueueSection(0, 4, 0, () -> null);
+            // World unload must clear backlog and keep takeover disabled.
+            renderer.onWorldUnload();
+            assertFalse(renderer.hasPendingSections());
+            assertFalse(renderer.isTerrainReadyForTakeover());
         }
     }
 

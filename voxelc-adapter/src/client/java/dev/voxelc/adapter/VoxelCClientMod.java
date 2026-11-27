@@ -196,7 +196,7 @@ public final class VoxelCClientMod implements ClientModInitializer {
 
     /**
      * Returns whether vanilla {@link net.minecraft.client.renderer.chunk.ChunkSectionsToRender}
-     * draws should be skipped because VoxelC suppression is active and live sections are resident.
+     * draws should be skipped because VoxelC suppression is active and live sections have caught up.
      */
     public static boolean isVanillaTerrainRenderSuppressed() {
         VoxelCControlController ctrl = controller;
@@ -204,8 +204,7 @@ public final class VoxelCClientMod implements ClientModInitializer {
         return ctrl != null
                 && ctrl.isVanillaSuppressionEffective()
                 && renderer != null
-                && renderer.pipelineState() == VoxelCLiveRenderer.PipelineState.READY
-                && renderer.residentSections() > 0;
+                && renderer.isTerrainReadyForTakeover();
     }
 
     /** Called at {@code LevelRenderer.render} HEAD. */
@@ -269,14 +268,18 @@ public final class VoxelCClientMod implements ClientModInitializer {
                     return false;
                 }
                 VoxelCLiveRenderer renderer = liveRenderer;
-                if (renderer != null && renderer.residentSections() > 0) {
+                if (renderer != null && (renderer.residentSections() > 0 || renderer.hasPendingSections())) {
                     // Draw-time suppression in ChunkSectionsToRenderMixin switches instantaneously
-                    // without discarding vanilla's compiled section buffers.
+                    // without discarding vanilla's compiled section buffers or visible section list.
                     return true;
                 }
                 mc.execute(() -> {
-                    if (mc.levelRenderer != null) {
-                        mc.levelRenderer.clearVisibleSections();
+                    if (mc.levelRenderer != null && mc.level != null && mc.gameRenderer != null) {
+                        mc.levelRenderer.invalidateCompiledGeometry(
+                                mc.level,
+                                mc.options,
+                                mc.gameRenderer.mainCamera(),
+                                mc.getBlockColors());
                     }
                 });
                 return true;

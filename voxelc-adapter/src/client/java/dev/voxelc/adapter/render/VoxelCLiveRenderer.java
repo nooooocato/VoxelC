@@ -107,6 +107,7 @@ public final class VoxelCLiveRenderer implements AutoCloseable {
     private volatile int residentSections;
     private volatile int allocatedQuadSlots;
     private volatile boolean pendingShaderReload;
+    private volatile boolean initialTakeoverReady;
 
     private long frameIndex;
     private long lastFrameNanos = -1L;
@@ -117,6 +118,7 @@ public final class VoxelCLiveRenderer implements AutoCloseable {
     private boolean loggedUncompiledBundleWarning;
     private boolean loggedFirstSectionCompile;
     private boolean requestedInitialSectionRebuild;
+    private int initialCatchUpFrames;
     private boolean closed;
 
     /**
@@ -167,8 +169,13 @@ public final class VoxelCLiveRenderer implements AutoCloseable {
                     sectionPos.y(),
                     sectionPos.z(),
                     () -> {
-                        MinecraftSubchunkSource source = new MinecraftSubchunkSource(sectionPos, region);
-                        return SubchunkExtractor.extract(source, source.biomePalette());
+                        net.minecraft.client.renderer.block.BlockModelLighter.enableCaching();
+                        try {
+                            MinecraftSubchunkSource source = new MinecraftSubchunkSource(sectionPos, region);
+                            return SubchunkExtractor.extract(source, source.biomePalette());
+                        } finally {
+                            net.minecraft.client.renderer.block.BlockModelLighter.clearCache();
+                        }
                     });
         });
     }
@@ -382,6 +389,8 @@ public final class VoxelCLiveRenderer implements AutoCloseable {
         residentSections = 0;
         allocatedQuadSlots = 0;
         requestedInitialSectionRebuild = false;
+        initialTakeoverReady = false;
+        initialCatchUpFrames = 0;
         lastObservedLevel = null;
         LOGGER.info("VoxelC world unloaded; cleared GPU arena & advanced terrain worldEpoch to {}.", nextEpoch);
     }
@@ -432,6 +441,23 @@ public final class VoxelCLiveRenderer implements AutoCloseable {
     /** @return current resident section count in the GPU arena. */
     public int residentSections() {
         return residentSections;
+    }
+
+    /** @return {@code true} if any sections are queued, meshing, or waiting for GPU upload. */
+    public boolean hasPendingSections() {
+        return terrainCoordinator.queuedCount() > 0
+                || terrainCoordinator.pendingUploadCount() > 0
+                || terrainCoordinator.inFlightCount() > 0;
+    }
+
+    /**
+     * Returns whether VoxelC's shader pipeline and initial section upload catch-up are complete,
+     * allowing {@code ChunkSectionsToRenderMixin} to suppress vanilla terrain without a blank skybox.
+     */
+    public boolean isTerrainReadyForTakeover() {
+        return pipelineState == PipelineState.READY
+                && residentSections > 0
+                && initialTakeoverReady;
     }
 
     private void executeActiveFrameStep(DebugViewMode mode, int viewportWidth, int viewportHeight) {
@@ -489,19 +515,39 @@ public final class VoxelCLiveRenderer implements AutoCloseable {
         boolean subgroupControl = lastCapabilityDecision != null && lastCapabilityDecision.subgroupSizeControl();
         gpuBridge.ensureReady(vkDevice, bundle, controller.config(), subgroupControl);
 
-        if (!requestedInitialSectionRebuild && gpuBridge.residentSections() == 0) {
+        if (!requestedInitialSectionRebuild && gpuBridge.residentSections() == 0 && !hasPendingSections()) {
             requestedInitialSectionRebuild = true;
             controller.rebuildSections();
         }
 
         RenderpearlCameraExtractor.CapturedCameraFrame camFrame = RenderpearlCameraExtractor.latestFrame();
+        int uploadBudget = initialTakeoverReady
+                ? controller.config().maxUploadsPerFrame()
+                : Math.max(controller.config().maxUploadsPerFrame(), TerrainCoordinator.MAX_PENDING_UPLOADS);
         gpuBridge.drainAndUploadSections(
                 terrainCoordinator,
-                controller.config().maxUploadsPerFrame(),
+                uploadBudget,
                 frameIndex,
                 camFrame);
         residentSections = gpuBridge.residentSections();
         allocatedQuadSlots = gpuBridge.allocatedQuadSlots();
+
+        if (!initialTakeoverReady && residentSections > 0) {
+            initialCatchUpFrames++;
+            boolean backlogDrained = !hasPendingSections();
+            boolean safetyTimeoutReached = residentSections >= 256 && initialCatchUpFrames >= 120;
+            if (backlogDrained || safetyTimeoutReached) {
+                initialTakeoverReady = true;
+                LOGGER.info(
+                        "VoxelC initial terrain catch-up complete ({} resident sections in {} frames); enabling seamless takeover.",
+                        residentSections,
+                        initialCatchUpFrames);
+            }
+        }
+        if (mode.autoSuppressesVanilla() && !initialTakeoverReady) {
+            // Keep vanilla terrain visible with zero blank-skybox flash while draining initial sections.
+            return;
+        }
 
         float elapsedSeconds = (float) Math.max(0.0, (nanoTimeSupplier.getAsLong() - startNanos) / 1_000_000_000.0);
         gpuBridge.executeFrame(

@@ -26,6 +26,7 @@ import net.minecraft.world.level.block.RenderShape;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.lighting.LevelLightEngine;
 import net.minecraft.world.level.material.FluidState;
+import net.minecraft.world.level.material.Fluids;
 import net.minecraft.world.phys.Vec3;
 import org.joml.Vector3fc;
 
@@ -312,16 +313,36 @@ public final class MinecraftSubchunkSource implements SubchunkExtractor.Subchunk
 
     @Override
     public float[] resolveFluidSpriteUv(FluidQuadExtractor.FluidKind fluidKind) {
+        return resolveFluidModelUv(fluidKind, false);
+    }
+
+    @Override
+    public float[] resolveFluidFlowSpriteUv(FluidQuadExtractor.FluidKind fluidKind) {
+        return resolveFluidModelUv(fluidKind, true);
+    }
+
+    private static float[] resolveFluidModelUv(FluidQuadExtractor.FluidKind fluidKind, boolean flowing) {
         try {
             Minecraft mc = Minecraft.getInstance();
-            if (mc != null && mc.getModelManager() != null && mc.getModelManager().getBlockStateModelSet() != null) {
-                BlockState fluidBlock = fluidKind == FluidQuadExtractor.FluidKind.LAVA
-                        ? Blocks.LAVA.defaultBlockState()
-                        : Blocks.WATER.defaultBlockState();
-                BlockStateModel model = mc.getModelManager().getBlockStateModelSet().get(fluidBlock);
-                if (model != null && model.particleMaterial() != null && model.particleMaterial().sprite() != null) {
-                    var s = model.particleMaterial().sprite();
-                    return new float[]{s.getU0(), s.getV0(), s.getU1(), s.getV1()};
+            if (mc != null && mc.getModelManager() != null) {
+                FluidState fs = fluidKind == FluidQuadExtractor.FluidKind.LAVA
+                        ? Fluids.LAVA.defaultFluidState()
+                        : Fluids.WATER.defaultFluidState();
+                var fluidModelSet = mc.getModelManager().getFluidStateModelSet();
+                if (fluidModelSet != null) {
+                    var fm = fluidModelSet.get(fs);
+                    if (fm != null) {
+                        var mat = flowing ? fm.flowingMaterial() : fm.stillMaterial();
+                        if (mat == null) {
+                            mat = fm.stillMaterial();
+                        }
+                        if (mat != null && mat.sprite() != null) {
+                            var s = mat.sprite();
+                            return flowing
+                                    ? new float[]{s.getU0(), s.getV0(), s.getU(0.5f), s.getV(0.5f)}
+                                    : new float[]{s.getU0(), s.getV0(), s.getU1(), s.getV1()};
+                        }
+                    }
                 }
             }
         } catch (Throwable ignored) {

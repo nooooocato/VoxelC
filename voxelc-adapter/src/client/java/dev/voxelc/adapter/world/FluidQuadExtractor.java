@@ -158,6 +158,25 @@ public final class FluidQuadExtractor {
             float uvSizeV,
             List<GeneralQuadLayout.GeneralQuad> out,
             int maxQuads) {
+        extractCell(
+                source, visibility, x, y, z,
+                uvMinU, uvMinV, uvSizeU, uvSizeV,
+                uvMinU, uvMinV, uvSizeU, uvSizeV,
+                out, maxQuads);
+    }
+
+    /**
+     * Extracts all visible fluid faces for voxel {@code (x, y, z)} using separate still and flowing
+     * sprite UV bounds (sloped tops and vertical sides use flowing UVs; flat still tops use still UVs).
+     */
+    public static void extractCell(
+            FluidFieldSource source,
+            FaceVisibilityPredicate visibility,
+            int x, int y, int z,
+            float stillU0, float stillV0, float stillSizeU, float stillSizeV,
+            float flowU0, float flowV0, float flowSizeU, float flowSizeV,
+            List<GeneralQuadLayout.GeneralQuad> out,
+            int maxQuads) {
         FluidCell cell = source.sample(x, y, z);
         if (cell.kind() == FluidKind.NONE || out.size() >= maxQuads) {
             return;
@@ -177,10 +196,18 @@ public final class FluidQuadExtractor {
         if (visibility.shouldRenderFace(x, y, z, QuadDirection.UP)) {
             boolean topDoubleSided = !isLava;
             boolean nonCoplanar = Math.abs((h00 + h11) - (h10 + h01)) >= SPLIT_EPSILON;
+            boolean sloped = nonCoplanar
+                    || Math.abs(h00 - h10) >= SPLIT_EPSILON
+                    || Math.abs(h00 - h01) >= SPLIT_EPSILON
+                    || Math.abs(h00 - h11) >= SPLIT_EPSILON;
+            float topU0 = sloped ? flowU0 : stillU0;
+            float topV0 = sloped ? flowV0 : stillV0;
+            float topSizeU = sloped ? flowSizeU : stillSizeU;
+            float topSizeV = sloped ? flowSizeV : stillSizeV;
             emitTopFace(
                     x, y, z, h00, h10, h01, h11,
                     renderLayer, topDoubleSided, disableDirShade, color,
-                    uvMinU, uvMinV, uvSizeU, uvSizeV, nonCoplanar, out, maxQuads);
+                    topU0, topV0, topSizeU, topSizeV, nonCoplanar, out, maxQuads);
         }
 
         // Bottom face (-Y): inset inward by FACE_INSET (0.001f).
@@ -192,23 +219,23 @@ public final class FluidQuadExtractor {
                     x, y + FACE_INSET, z, meta,
                     1f, 0f, 0f, color,
                     0f, 0f, 1f, 0,
-                    uvMinU, uvMinV, uvSizeU, 0f, 0f, uvSizeV,
+                    stillU0, stillV0, stillSizeU, 0f, 0f, stillSizeV,
                     0, 0));
         }
 
-        // 4 Horizontal sides: inset inward by FACE_INSET; skip zero-height; split trapezoids.
+        // 4 Horizontal sides: inset inward by FACE_INSET; skip zero-height; split trapezoids (use flowing UVs).
         emitSideFace(visibility, x, y, z, QuadDirection.NORTH,
                 x, z + FACE_INSET, 1f, 0f, h00, h10,
-                renderLayer, disableDirShade, color, uvMinU, uvMinV, uvSizeU, uvSizeV, out, maxQuads);
+                renderLayer, disableDirShade, color, flowU0, flowV0, flowSizeU, flowSizeV, out, maxQuads);
         emitSideFace(visibility, x, y, z, QuadDirection.SOUTH,
                 x, z + 1f - FACE_INSET, 1f, 0f, h01, h11,
-                renderLayer, disableDirShade, color, uvMinU, uvMinV, uvSizeU, uvSizeV, out, maxQuads);
+                renderLayer, disableDirShade, color, flowU0, flowV0, flowSizeU, flowSizeV, out, maxQuads);
         emitSideFace(visibility, x, y, z, QuadDirection.WEST,
                 x + FACE_INSET, z, 0f, 1f, h00, h01,
-                renderLayer, disableDirShade, color, uvMinU, uvMinV, uvSizeU, uvSizeV, out, maxQuads);
+                renderLayer, disableDirShade, color, flowU0, flowV0, flowSizeU, flowSizeV, out, maxQuads);
         emitSideFace(visibility, x, y, z, QuadDirection.EAST,
                 x + 1f - FACE_INSET, z, 0f, 1f, h10, h11,
-                renderLayer, disableDirShade, color, uvMinU, uvMinV, uvSizeU, uvSizeV, out, maxQuads);
+                renderLayer, disableDirShade, color, flowU0, flowV0, flowSizeU, flowSizeV, out, maxQuads);
     }
 
     private static void emitTopFace(

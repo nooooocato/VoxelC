@@ -1,5 +1,6 @@
 package dev.voxelc.adapter.render;
 
+import dev.voxelc.adapter.backend.RenderpearlCameraExtractor;
 import dev.voxelc.adapter.backend.RenderpearlVulkanBackendPort;
 import dev.voxelc.adapter.control.VoxelCControlController;
 import dev.voxelc.adapter.hud.CompactF3HudFormatter;
@@ -11,20 +12,16 @@ import dev.voxelc.api.FrameTelemetryRecord;
 import dev.voxelc.api.HardwareSnapshot;
 import dev.voxelc.core.VoxelCCore;
 import dev.voxelc.core.hardware.CapabilityEvaluator;
-import dev.voxelc.core.shader.CompiledShader;
-import dev.voxelc.core.shader.GlslPostProcessor;
-import dev.voxelc.core.shader.ShaderCompileOptions;
 import dev.voxelc.core.shader.ShaderPackHotReloadBridge;
 import dev.voxelc.core.shader.SlangShaderCompiler;
 import dev.voxelc.core.vulkan.compute.ComputePassId;
-import java.lang.reflect.InvocationTargetException;
-import java.lang.reflect.Method;
 import java.util.EnumMap;
-import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
 import java.util.function.LongSupplier;
 import java.util.function.Supplier;
+import org.lwjgl.vulkan.VkCommandBuffer;
+import org.lwjgl.vulkan.VkDevice;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -83,6 +80,8 @@ public final class VoxelCLiveRenderer implements AutoCloseable {
     private final Supplier<SlangShaderCompiler> compilerFactory;
     private final LongSupplier nanoTimeSupplier;
     private final ShaderPackHotReloadBridge<CompiledPipelineBundle> hotReloadBridge;
+    private final VoxelCGpuBridge gpuBridge = new VoxelCGpuBridge();
+    private final long startNanos;
 
     private final double[] emptyPassTimings = new double[FrameTelemetryRecord.PASS_COUNT];
     private final int[] emptyDiagCounters = new int[FrameTelemetryRecord.DIAGNOSTIC_COUNTER_COUNT];
@@ -138,6 +137,7 @@ public final class VoxelCLiveRenderer implements AutoCloseable {
         this.terrainCoordinator = Objects.requireNonNull(terrainCoordinator, "terrainCoordinator");
         this.compilerFactory = Objects.requireNonNull(compilerFactory, "compilerFactory");
         this.nanoTimeSupplier = Objects.requireNonNull(nanoTimeSupplier, "nanoTimeSupplier");
+        this.startNanos = nanoTimeSupplier.getAsLong();
         this.hotReloadBridge = new ShaderPackHotReloadBridge<>(
                 CompiledPipelineBundle.EMPTY, () -> CompiledPipelineBundle.EMPTY);
     }
@@ -391,10 +391,7 @@ public final class VoxelCLiveRenderer implements AutoCloseable {
 
     private void executeActiveFrameStep(DebugViewMode mode, int viewportWidth, int viewportHeight) {
         terrainCoordinator.beginFrame();
-        if (pipelineState == PipelineState.COMPILING_SHADERS) {
-            return;
-        }
-        if (pipelineState == PipelineState.FALLBACK_ERROR) {
+        if (pipelineState != PipelineState.READY) {
             return;
         }
 
@@ -415,6 +412,39 @@ public final class VoxelCLiveRenderer implements AutoCloseable {
             return;
         }
         loggedDispatchUnavailableWarning = false;
+
+        VkDevice vkDevice = VoxelCGpuBridge.tryUnwrapVkDevice();
+        VkCommandBuffer vkCmd = VoxelCGpuBridge.tryUnwrapCommandBuffer();
+        if (vkDevice == null || vkCmd == null) {
+            return;
+        }
+
+        CompiledPipelineBundle bundle = hotReloadBridge.activePack().orElse(CompiledPipelineBundle.EMPTY);
+        if (!bundle.isCompiled()) {
+            return;
+        }
+
+        boolean subgroupControl = lastCapabilityDecision != null && lastCapabilityDecision.subgroupSizeControl();
+        gpuBridge.ensureReady(vkDevice, bundle, controller.config(), subgroupControl);
+
+        RenderpearlCameraExtractor.CapturedCameraFrame camFrame = RenderpearlCameraExtractor.latestFrame();
+        gpuBridge.drainAndUploadSections(
+                terrainCoordinator,
+                controller.config().maxUploadsPerFrame(),
+                frameIndex,
+                camFrame);
+        residentSections = gpuBridge.residentSections();
+        allocatedQuadSlots = gpuBridge.allocatedQuadSlots();
+
+        float elapsedSeconds = (float) Math.max(0.0, (nanoTimeSupplier.getAsLong() - startNanos) / 1_000_000_000.0);
+        gpuBridge.executeFrame(
+                vkCmd,
+                mode,
+                controller.config(),
+                camFrame,
+                elapsedSeconds,
+                viewportWidth,
+                viewportHeight);
     }
 
     private void pollCompletedShaderSwap() {
@@ -440,75 +470,7 @@ public final class VoxelCLiveRenderer implements AutoCloseable {
     }
 
     private CompiledPipelineBundle compileAllShaders(boolean useSharedInt64Atomics) {
-        long startNanos = nanoTimeSupplier.getAsLong();
-        ShaderCompileOptions computeOptions = ShaderCompileOptions.spirv15(Map.of(
-                "USE_SHARED_INT64_ATOMICS", useSharedInt64Atomics ? "1" : "0"
-        ));
-
-        EnumMap<ComputePassId, byte[]> spirvByPass = new EnumMap<>(ComputePassId.class);
-        try (SlangShaderCompiler compiler = Objects.requireNonNull(
-                compilerFactory.get(), "compilerFactory returned null")) {
-            for (ComputePassId pass : ComputePassId.values()) {
-                String moduleName = stripSlangExtension(pass.shaderPath());
-                CompiledShader compiled = invokeCompileModule(
-                        compiler,
-                        moduleName,
-                        pass.entryPoint(),
-                        computeOptions
-                );
-                spirvByPass.put(pass, compiled.bytecode());
-            }
-
-            String resolveVert = GlslPostProcessor.stripResolveSamplerSuffixes(
-                    invokeCompileModule(compiler, "resolve", "vertexMain", ShaderCompileOptions.glsl460(Map.of()))
-                            .asUtf8Text());
-            String resolveFragNoDepth = GlslPostProcessor.stripResolveSamplerSuffixes(
-                    invokeCompileModule(compiler, "resolve", "fragmentMain", ShaderCompileOptions.glsl460(Map.of()))
-                            .asUtf8Text());
-            String resolveFragDepth = GlslPostProcessor.stripResolveSamplerSuffixes(
-                    invokeCompileModule(compiler, "resolve", "fragmentMain",
-                            ShaderCompileOptions.glsl460(Map.of("VOXELC_WRITE_DEPTH", "1")))
-                            .asUtf8Text());
-
-            long elapsedMs = Math.max(0L, (nanoTimeSupplier.getAsLong() - startNanos) / 1_000_000L);
-            return new CompiledPipelineBundle(
-                    spirvByPass, resolveVert, resolveFragNoDepth, resolveFragDepth, elapsedMs);
-        }
-    }
-
-    private static CompiledShader invokeCompileModule(
-            SlangShaderCompiler compiler,
-            String moduleName,
-            String entryPoint,
-            ShaderCompileOptions options) {
-        try {
-            Method compileMethod = findCompileModuleMethod();
-            return (CompiledShader) compileMethod.invoke(compiler, moduleName, entryPoint, null, options);
-        } catch (InvocationTargetException e) {
-            Throwable cause = e.getCause();
-            if (cause instanceof RuntimeException re) {
-                throw re;
-            }
-            throw new IllegalStateException("Slang shader compilation failed for " + moduleName, cause);
-        } catch (ReflectiveOperationException e) {
-            throw new IllegalStateException("Unable to invoke SlangShaderCompiler.compileModule", e);
-        }
-    }
-
-    private static volatile Method cachedCompileModuleMethod;
-
-    private static Method findCompileModuleMethod() throws ReflectiveOperationException {
-        Method m = cachedCompileModuleMethod;
-        if (m != null) {
-            return m;
-        }
-        for (Method candidate : SlangShaderCompiler.class.getMethods()) {
-            if ("compileModule".equals(candidate.getName()) && candidate.getParameterCount() == 4) {
-                cachedCompileModuleMethod = candidate;
-                return candidate;
-            }
-        }
-        throw new NoSuchMethodException("SlangShaderCompiler.compileModule(4)");
+        return VoxelCGpuBridge.compileAllShaders(compilerFactory, nanoTimeSupplier, useSharedInt64Atomics);
     }
 
     private void recordFailure(Throwable error) {
@@ -569,6 +531,7 @@ public final class VoxelCLiveRenderer implements AutoCloseable {
     public void close() {
         if (!closed) {
             closed = true;
+            gpuBridge.close();
             hotReloadBridge.close();
             terrainCoordinator.close();
             LOGGER.info("VoxelC live renderer closed cleanly.");

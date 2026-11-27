@@ -283,12 +283,14 @@ public final class BlockMaterialRegistry {
         float dvDs = 0.0f;
         float duDt = 0.0f;
         float dvDt = 0.0f;
-        int ux = dir.tangentUX();
-        int uy = dir.tangentUY();
-        int uz = dir.tangentUZ();
-        int vx = dir.tangentVX();
-        int vy = dir.tangentVY();
-        int vz = dir.tangentVZ();
+        int stSignX = (dir == QuadDirection.EAST || dir == QuadDirection.NORTH) ? -1 : 1;
+        int stSignY = (dir == QuadDirection.UP) ? 1 : -1;
+        int ux = dir.tangentUX() * stSignX;
+        int uy = dir.tangentUY() * stSignX;
+        int uz = dir.tangentUZ() * stSignX;
+        int vx = dir.tangentVX() * stSignY;
+        int vy = dir.tangentVY() * stSignY;
+        int vz = dir.tangentVZ() * stSignY;
         for (int i = 1; i < 4; i++) {
             Vector3fc pi = quad.position(i);
             float dx = pi.x() - p0.x();

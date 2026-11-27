@@ -252,13 +252,12 @@ public final class SubchunkExtractor {
             }
         }
 
-        int[] paletteCopy = Arrays.copyOf(biomePalette, 256);
         SectionSnapshot snapshot = new SectionSnapshot(
                 solidOpaque,
                 aoSolid,
                 lightBlocking,
                 lightGrid,
-                paletteCopy,
+                biomePalette,
                 solidVoxelCount,
                 source::resolveSolidFaceMaterial);
 

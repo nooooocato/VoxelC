@@ -139,6 +139,7 @@ public final class VoxelCControlController implements ControlHostBridge {
      * @return new manual suppression toggle state
      */
     public boolean toggleManualVanillaSuppression() {
+        boolean wasSuppressed = isVanillaSuppressionEffective();
         boolean next = !config.suppressVanillaFullBlocks();
         config.setSuppressVanillaFullBlocks(next);
         boolean effective = isVanillaSuppressionEffective();
@@ -148,7 +149,9 @@ public final class VoxelCControlController implements ControlHostBridge {
                 config.viewMode().name(),
                 effective
         );
-        hooks.rebuildSections();
+        if (wasSuppressed != effective) {
+            hooks.rebuildSections();
+        }
         return next;
     }
 

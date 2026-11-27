@@ -197,4 +197,50 @@ final class Phase2MaterialAndHookTest {
         assertEquals(overlayId, sideEntry.overlayMatId());
         assertEquals(2, sideEntry.variantCount());
     }
+
+    @Test
+    void subchunkExtractorPreservesLazyBiomePaletteMutations() {
+        int[] palette = new int[256];
+        java.util.Arrays.fill(palette, 0xFFFFFFFF);
+        var source = new dev.voxelc.adapter.world.SubchunkExtractor.SubchunkSource() {
+            @Override
+            public dev.voxelc.adapter.world.SubchunkExtractor.BlockClassification classify(int x, int y, int z) {
+                if (x == 0 && y == 0 && z == 0) {
+                    return new dev.voxelc.adapter.world.SubchunkExtractor.BlockClassification(
+                            true, false, dev.voxelc.adapter.world.FluidQuadExtractor.FluidKind.NONE,
+                            0f, 0.2f, false, false, 0xFFFFFFFF);
+                }
+                return dev.voxelc.adapter.world.SubchunkExtractor.BlockClassification.AIR;
+            }
+
+            @Override
+            public int samplePackedLight(int x, int y, int z) {
+                return 0xF0;
+            }
+
+            @Override
+            public dev.voxelc.core.meshing.SectionSnapshot.FaceMaterial resolveSolidFaceMaterial(
+                    int x, int y, int z, dev.voxelc.core.layout.QuadDirection dir) {
+                palette[1] = 0xFF79C05A;
+                return new dev.voxelc.core.meshing.SectionSnapshot.FaceMaterial(1, 1, true);
+            }
+
+            @Override
+            public List<dev.voxelc.adapter.world.SubchunkExtractor.StaticModelQuad> extractStaticModelQuads(
+                    int x, int y, int z) {
+                return List.of();
+            }
+
+            @Override
+            public boolean shouldRenderFluidFace(int x, int y, int z, dev.voxelc.core.layout.QuadDirection dir) {
+                return false;
+            }
+        };
+
+        var extracted = dev.voxelc.adapter.world.SubchunkExtractor.extract(source, palette);
+        var mesh = dev.voxelc.core.meshing.GreedyMesher.mesh(extracted.snapshot());
+        assertEquals(6, mesh.quads().size());
+        assertEquals(0xFF79C05A, extracted.snapshot().biomePalette()[1],
+                "Snapshot must retain biome colors interned lazily during GreedyMesher.mesh()");
+    }
 }

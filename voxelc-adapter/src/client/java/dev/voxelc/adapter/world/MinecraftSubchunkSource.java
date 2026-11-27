@@ -2,8 +2,10 @@ package dev.voxelc.adapter.world;
 
 import dev.voxelc.core.layout.QuadDirection;
 import dev.voxelc.core.meshing.SectionSnapshot;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Objects;
+import net.minecraft.client.renderer.BiomeColors;
 import net.minecraft.client.renderer.chunk.RenderSectionRegion;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.SectionPos;
@@ -24,6 +26,8 @@ public final class MinecraftSubchunkSource implements SubchunkExtractor.Subchunk
     private final SectionPos sectionPos;
     private final RenderSectionRegion region;
     private final BlockPos.MutableBlockPos mutablePos = new BlockPos.MutableBlockPos();
+    private final int[] biomePalette = new int[256];
+    private int biomePaletteCount = 1;
 
     /**
      * Creates a section source backed by {@code region} at {@code sectionPos}.
@@ -34,6 +38,12 @@ public final class MinecraftSubchunkSource implements SubchunkExtractor.Subchunk
     public MinecraftSubchunkSource(SectionPos sectionPos, RenderSectionRegion region) {
         this.sectionPos = Objects.requireNonNull(sectionPos, "sectionPos");
         this.region = Objects.requireNonNull(region, "region");
+        Arrays.fill(this.biomePalette, 0xFFFFFFFF);
+    }
+
+    /** @return 256-entry packed ARGB biome palette populated during solid face material resolution. */
+    public int[] biomePalette() {
+        return biomePalette;
     }
 
     @Override
@@ -99,7 +109,30 @@ public final class MinecraftSubchunkSource implements SubchunkExtractor.Subchunk
             return new SectionSnapshot.FaceMaterial(0, 0, false);
         }
         int materialId = BlockMaterialRegistry.shared().resolveMaterialId(state, dir);
-        return new SectionSnapshot.FaceMaterial(materialId, 0, false);
+        boolean tinted = BlockMaterialRegistry.shared().isTintedFace(state, dir);
+        int biomeIdx = 0;
+        if (tinted) {
+            boolean foliage = BlockMaterialRegistry.shared().isFoliageTinted(state);
+            int rgb = region.getBlockTint(
+                    mutablePos,
+                    foliage ? BiomeColors.FOLIAGE_COLOR_RESOLVER : BiomeColors.GRASS_COLOR_RESOLVER);
+            biomeIdx = internBiomeColor(0xFF000000 | (rgb & 0x00FFFFFF));
+        }
+        return new SectionSnapshot.FaceMaterial(materialId, biomeIdx, tinted);
+    }
+
+    private int internBiomeColor(int argb) {
+        for (int i = 0; i < biomePaletteCount; i++) {
+            if (biomePalette[i] == argb) {
+                return i;
+            }
+        }
+        if (biomePaletteCount < biomePalette.length) {
+            int idx = biomePaletteCount++;
+            biomePalette[idx] = argb;
+            return idx;
+        }
+        return biomePaletteCount - 1;
     }
 
     @Override

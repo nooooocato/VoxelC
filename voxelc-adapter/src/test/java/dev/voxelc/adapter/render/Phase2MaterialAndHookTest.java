@@ -162,4 +162,39 @@ final class Phase2MaterialAndHookTest {
         assertTrue(src.contains("pass.draw(3, 1, 0, 0);"),
                 "RenderPass.draw forwards (vertexCount, instanceCount, firstVertex, firstInstance) to vkCmdDraw; must be (3, 1, 0, 0)");
     }
+
+    @Test
+    void blockMaterialRegistrySupportsMultipleD4VariantsAndOverlay() {
+        BlockMaterialRegistry registry = new BlockMaterialRegistry();
+        int overlayId = registry.registerDirect(MaterialEntryLayout.TINT_GRASS, 0.25f, 0.25f, 0.5f, 0.5f);
+        int grassSideId = registry.registerDirect(
+                MaterialEntryLayout.TINT_GRASS_SIDE,
+                overlayId,
+                List.of(
+                        new dev.voxelc.core.material.MaterialTable.WeightedVariantInput(
+                                0.0f, 0.0f, 0.25f, 0.25f, MaterialVariantLayout.packUvTransform(0, false, false), 0, 1),
+                        new dev.voxelc.core.material.MaterialTable.WeightedVariantInput(
+                                0.0f, 0.0f, 0.25f, 0.25f, MaterialVariantLayout.packUvTransform(1, false, false), 0, 1)
+                ));
+        assertEquals(1, overlayId);
+        assertEquals(2, grassSideId);
+
+        Map<ArenaPoolId, ByteBuffer> written = new EnumMap<>(ArenaPoolId.class);
+        registry.uploadTo(new ArenaPoolBackend() {
+            @Override public void allocatePool(ArenaPoolId pool, long byteSize, int usageFlags) { }
+            @Override public void writePool(ArenaPoolId pool, long dstByteOffset, ByteBuffer src) {
+                ByteBuffer copy = ByteBuffer.allocate(src.remaining()).order(src.order());
+                copy.put(src.duplicate());
+                copy.flip();
+                written.put(pool, copy);
+            }
+            @Override public void destroyAll() { }
+        });
+
+        MaterialEntryLayout.MaterialEntry sideEntry =
+                MaterialEntryLayout.readFrom(written.get(ArenaPoolId.MATERIAL_TABLE), 2 * MaterialEntryLayout.BYTE_SIZE);
+        assertEquals(MaterialEntryLayout.TINT_GRASS_SIDE, sideEntry.tintType());
+        assertEquals(overlayId, sideEntry.overlayMatId());
+        assertEquals(2, sideEntry.variantCount());
+    }
 }

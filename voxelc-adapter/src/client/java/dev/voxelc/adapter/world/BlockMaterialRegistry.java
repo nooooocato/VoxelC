@@ -10,11 +10,14 @@ import dev.voxelc.core.material.MaterialTable;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.model.geom.builders.UVPair;
 import net.minecraft.client.renderer.block.BlockStateModelSet;
 import net.minecraft.client.renderer.block.dispatch.BlockStateModel;
 import net.minecraft.client.renderer.block.dispatch.BlockStateModelPart;
@@ -25,6 +28,7 @@ import net.minecraft.tags.BlockTags;
 import net.minecraft.util.RandomSource;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
+import org.joml.Vector3fc;
 
 /**
  * Thread-safe registry mapping {@code (BlockState, QuadDirection)} pairs to GPU {@link MaterialTable}
@@ -69,32 +73,71 @@ public final class BlockMaterialRegistry {
         if (existing != null) {
             return existing;
         }
-        float[] uv = resolveAtlasUv(state, dir);
-        int tintType = resolveTintType(state);
-        return registerOrGet(key, tintType, uv[0], uv[1], uv[2], uv[3]);
+        ResolvedFaceMaterial resolved = resolveFaceMaterial(state, dir);
+        return registerOrGet(key, resolved);
+    }
+
+    /** Returns whether {@code (state, dir)} requires per-biome tinting. */
+    public boolean isTintedFace(BlockState state, QuadDirection dir) {
+        if (state == null || dir == null) {
+            return false;
+        }
+        if (state.is(Blocks.GRASS_BLOCK)) {
+            return dir != QuadDirection.DOWN;
+        }
+        return state.is(Blocks.SHORT_GRASS)
+                || state.is(Blocks.TALL_GRASS)
+                || state.is(Blocks.FERN)
+                || state.is(Blocks.LARGE_FERN)
+                || state.is(BlockTags.LEAVES)
+                || state.is(Blocks.VINE)
+                || state.is(Blocks.LILY_PAD);
+    }
+
+    /** Returns whether {@code state} uses foliage colormap rather than grass colormap. */
+    public boolean isFoliageTinted(BlockState state) {
+        return state != null && (state.is(BlockTags.LEAVES) || state.is(Blocks.VINE));
     }
 
     /**
      * Registers a material entry with explicit UVs (used for headless testing and custom blocks).
      */
     public synchronized int registerDirect(int tintType, float u0, float v0, float u1, float v1) {
-        int flags = MaterialEntryLayout.packFlags(false, false, GeneralQuadLayout.ALPHA_CUTOFF_NONE, 0);
-        int id = table.registerMaterial(
-                tintType, flags, 0, 0, 0, 0,
+        return registerDirect(
+                tintType,
+                0,
                 List.of(new MaterialTable.WeightedVariantInput(u0, v0, u1, v1, 0, 0, 1)));
+    }
+
+    /**
+     * Registers a material entry with explicit variants and optional overlay material ID.
+     */
+    public synchronized int registerDirect(
+            int tintType,
+            int overlayMatId,
+            List<MaterialTable.WeightedVariantInput> variants
+    ) {
+        int flags = MaterialEntryLayout.packFlags(
+                variants.size() > 1, false, GeneralQuadLayout.ALPHA_CUTOFF_NONE, 0);
+        int id = table.registerMaterial(tintType, flags, overlayMatId, 0, 0, 0, variants);
         version.incrementAndGet();
         return id;
     }
 
-    private synchronized int registerOrGet(Key key, int tintType, float u0, float v0, float u1, float v1) {
+    private synchronized int registerOrGet(Key key, ResolvedFaceMaterial resolved) {
         Integer existing = idByKey.get(key);
         if (existing != null) {
             return existing;
         }
-        if (table.entryCount() >= MaterialEntryLayout.MAX_ENTRIES - 1) {
+        if (table.entryCount() >= MaterialEntryLayout.MAX_ENTRIES - 2) {
             return 0;
         }
-        int id = registerDirect(tintType, u0, v0, u1, v1);
+        int overlayMatId = 0;
+        if (resolved.overlayUv() != null) {
+            float[] ov = resolved.overlayUv();
+            overlayMatId = registerDirect(MaterialEntryLayout.TINT_GRASS, ov[0], ov[1], ov[2], ov[3]);
+        }
+        int id = registerDirect(resolved.tintType(), overlayMatId, resolved.variants());
         idByKey.put(key, id);
         return id;
     }
@@ -122,9 +165,28 @@ public final class BlockMaterialRegistry {
         backend.writePool(ArenaPoolId.MATERIAL_VARIANTS, 0L, variantsBuf);
     }
 
-    private static int resolveTintType(BlockState state) {
-        if (state.is(Blocks.GRASS_BLOCK) || state.is(Blocks.SHORT_GRASS) || state.is(Blocks.TALL_GRASS)
-                || state.is(Blocks.FERN) || state.is(Blocks.LARGE_FERN)) {
+    private record VariantKey(float u0, float v0, float u1, float v1, int uvTransform) {
+    }
+
+    private record ResolvedFaceMaterial(
+            int tintType,
+            List<MaterialTable.WeightedVariantInput> variants,
+            float[] overlayUv
+    ) {
+    }
+
+    private static int resolveTintType(BlockState state, QuadDirection dir) {
+        if (state.is(Blocks.GRASS_BLOCK)) {
+            if (dir == QuadDirection.UP) {
+                return MaterialEntryLayout.TINT_GRASS;
+            }
+            if (dir != QuadDirection.DOWN) {
+                return MaterialEntryLayout.TINT_GRASS_SIDE;
+            }
+            return MaterialEntryLayout.TINT_NONE;
+        }
+        if (state.is(Blocks.SHORT_GRASS) || state.is(Blocks.TALL_GRASS)
+                || state.is(Blocks.FERN) || state.is(Blocks.LARGE_FERN) || state.is(Blocks.LILY_PAD)) {
             return MaterialEntryLayout.TINT_GRASS;
         }
         if (state.is(BlockTags.LEAVES) || state.is(Blocks.VINE)) {
@@ -133,43 +195,132 @@ public final class BlockMaterialRegistry {
         return MaterialEntryLayout.TINT_NONE;
     }
 
-    private static float[] resolveAtlasUv(BlockState state, QuadDirection dir) {
+    private static ResolvedFaceMaterial resolveFaceMaterial(BlockState state, QuadDirection dir) {
+        int tintType = resolveTintType(state, dir);
+        List<MaterialTable.WeightedVariantInput> fallback = List.of(
+                new MaterialTable.WeightedVariantInput(0.0f, 0.0f, 1.0f, 1.0f, 0, 0, 1));
         try {
             Minecraft mc = Minecraft.getInstance();
             if (mc == null || mc.getModelManager() == null) {
-                return new float[]{0.0f, 0.0f, 1.0f, 1.0f};
+                return new ResolvedFaceMaterial(tintType, fallback, null);
             }
             BlockStateModelSet modelSet = mc.getModelManager().getBlockStateModelSet();
             if (modelSet == null) {
-                return new float[]{0.0f, 0.0f, 1.0f, 1.0f};
+                return new ResolvedFaceMaterial(tintType, fallback, null);
             }
             BlockStateModel model = modelSet.get(state);
             if (model == null) {
-                return new float[]{0.0f, 0.0f, 1.0f, 1.0f};
+                return new ResolvedFaceMaterial(tintType, fallback, null);
             }
             Direction mcDir = toMcDirection(dir);
+            Map<VariantKey, Integer> variantCounts = new LinkedHashMap<>();
             List<BlockStateModelPart> parts = new ArrayList<>(2);
-            model.collectParts(RandomSource.create(42L), parts);
-            for (BlockStateModelPart part : parts) {
-                List<BakedQuad> quads = part.getQuads(mcDir);
-                if (quads.isEmpty()) {
-                    quads = part.getQuads(null);
-                }
-                if (!quads.isEmpty()) {
-                    TextureAtlasSprite sprite = quads.getFirst().materialInfo().sprite();
-                    if (sprite != null) {
-                        return new float[]{sprite.getU0(), sprite.getV0(), sprite.getU1(), sprite.getV1()};
+            float[] overlayUv = null;
+
+            for (int probe = 0; probe < 16; probe++) {
+                parts.clear();
+                model.collectParts(RandomSource.create(0x9E3779B97F4A7C15L * (probe + 1L)), parts);
+                BakedQuad primary = null;
+                BakedQuad overlay = null;
+                for (BlockStateModelPart part : parts) {
+                    List<BakedQuad> quads = part.getQuads(mcDir);
+                    if (quads.isEmpty()) {
+                        quads = part.getQuads(null);
+                    }
+                    for (BakedQuad q : quads) {
+                        if (primary == null) {
+                            primary = q;
+                        } else if (tintType == MaterialEntryLayout.TINT_GRASS_SIDE
+                                && overlay == null
+                                && q.materialInfo().isTinted()) {
+                            overlay = q;
+                        }
                     }
                 }
+                if (overlayUv == null && overlay != null && overlay.materialInfo().sprite() != null) {
+                    TextureAtlasSprite ovSprite = overlay.materialInfo().sprite();
+                    overlayUv = new float[]{ovSprite.getU0(), ovSprite.getV0(), ovSprite.getU1(), ovSprite.getV1()};
+                }
+                VariantKey vk = buildVariantKey(model, primary, dir);
+                variantCounts.merge(vk, 1, Integer::sum);
             }
-            if (model.particleMaterial() != null && model.particleMaterial().sprite() != null) {
-                TextureAtlasSprite fallback = model.particleMaterial().sprite();
-                return new float[]{fallback.getU0(), fallback.getV0(), fallback.getU1(), fallback.getV1()};
+
+            List<MaterialTable.WeightedVariantInput> variants = new ArrayList<>(variantCounts.size());
+            for (Map.Entry<VariantKey, Integer> e : variantCounts.entrySet()) {
+                VariantKey vk = e.getKey();
+                variants.add(new MaterialTable.WeightedVariantInput(
+                        vk.u0(), vk.v0(), vk.u1(), vk.v1(), vk.uvTransform(), 0, e.getValue()));
             }
+            if (variants.isEmpty()) {
+                return new ResolvedFaceMaterial(tintType, fallback, overlayUv);
+            }
+            return new ResolvedFaceMaterial(tintType, List.copyOf(variants), overlayUv);
         } catch (Throwable ignored) {
-            // Fall back to full atlas UV if called before model manager is ready.
+            return new ResolvedFaceMaterial(tintType, fallback, null);
         }
-        return new float[]{0.0f, 0.0f, 1.0f, 1.0f};
+    }
+
+    private static VariantKey buildVariantKey(BlockStateModel model, BakedQuad quad, QuadDirection dir) {
+        TextureAtlasSprite sprite = quad != null ? quad.materialInfo().sprite() : null;
+        if (sprite == null && model.particleMaterial() != null) {
+            sprite = model.particleMaterial().sprite();
+        }
+        int uvTransform = detectUvTransform(quad, dir);
+        if (sprite == null) {
+            return new VariantKey(0.0f, 0.0f, 1.0f, 1.0f, uvTransform);
+        }
+        return new VariantKey(sprite.getU0(), sprite.getV0(), sprite.getU1(), sprite.getV1(), uvTransform);
+    }
+
+    private static int detectUvTransform(BakedQuad quad, QuadDirection dir) {
+        if (quad == null) {
+            return 0;
+        }
+        Vector3fc p0 = quad.position0();
+        float u0 = UVPair.unpackU(quad.packedUV0());
+        float v0 = UVPair.unpackV(quad.packedUV0());
+        float duDs = 0.0f;
+        float dvDs = 0.0f;
+        float duDt = 0.0f;
+        float dvDt = 0.0f;
+        int ux = dir.tangentUX();
+        int uy = dir.tangentUY();
+        int uz = dir.tangentUZ();
+        int vx = dir.tangentVX();
+        int vy = dir.tangentVY();
+        int vz = dir.tangentVZ();
+        for (int i = 1; i < 4; i++) {
+            Vector3fc pi = quad.position(i);
+            float dx = pi.x() - p0.x();
+            float dy = pi.y() - p0.y();
+            float dz = pi.z() - p0.z();
+            float ds = dx * ux + dy * uy + dz * uz;
+            float dt = dx * vx + dy * vy + dz * vz;
+            long packed = quad.packedUV(i);
+            float du = UVPair.unpackU(packed) - u0;
+            float dv = UVPair.unpackV(packed) - v0;
+            if (Math.abs(ds) > 0.5f && Math.abs(dt) < 0.25f) {
+                duDs = du / ds;
+                dvDs = dv / ds;
+            } else if (Math.abs(dt) > 0.5f && Math.abs(ds) < 0.25f) {
+                duDt = du / dt;
+                dvDt = dv / dt;
+            }
+        }
+        return classifyD4Jacobian(duDs, dvDs, duDt, dvDt);
+    }
+
+    /** Classifies a 2x2 atlas UV Jacobian into canonical packed D4 {@code uvTransform}. */
+    static int classifyD4Jacobian(float duDs, float dvDs, float duDt, float dvDt) {
+        boolean uAlongS = Math.abs(duDs) >= Math.abs(dvDs);
+        if (uAlongS) {
+            boolean flipU = duDs < 0.0f;
+            boolean flipV = dvDt < 0.0f;
+            return MaterialVariantLayout.packUvTransform(0, flipU, flipV);
+        }
+        boolean flipU = duDt < 0.0f;
+        boolean flipV = dvDs > 0.0f;
+        return MaterialVariantLayout.packUvTransform(1, flipU, flipV);
     }
 
     private static Direction toMcDirection(QuadDirection dir) {

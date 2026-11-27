@@ -161,15 +161,14 @@ public final class VoxelCLiveRenderer implements AutoCloseable {
                 LOGGER.info("VoxelC received first section compile hook at ({}, {}, {}).",
                         sectionPos.x(), sectionPos.y(), sectionPos.z());
             }
-            this.terrainCoordinator.submitSection(
+            this.terrainCoordinator.enqueueSection(
                     sectionPos.x(),
                     sectionPos.y(),
                     sectionPos.z(),
-                    true,
-                    false,
-                    () -> SubchunkExtractor.extract(
-                            new MinecraftSubchunkSource(sectionPos, region),
-                            DEFAULT_BIOME_PALETTE));
+                    () -> {
+                        MinecraftSubchunkSource source = new MinecraftSubchunkSource(sectionPos, region);
+                        return SubchunkExtractor.extract(source, source.biomePalette());
+                    });
         });
     }
 

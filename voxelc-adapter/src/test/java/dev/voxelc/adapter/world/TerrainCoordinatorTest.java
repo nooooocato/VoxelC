@@ -127,4 +127,25 @@ final class TerrainCoordinatorTest {
             assertEquals(8, coordinator.pendingUploadCount());
         }
     }
+
+    @Test
+    void enqueueSectionDrainsAllSectionsWithoutDroppingUnderBackpressure() throws Exception {
+        try (TerrainCoordinator coordinator = new TerrainCoordinator()) {
+            int total = 64;
+            for (int i = 0; i < total; i++) {
+                coordinator.enqueueSection(i, 0, 0, TerrainCoordinatorTest::dummyExtracted);
+            }
+            int drainedTotal = 0;
+            long deadline = System.currentTimeMillis() + 5_000L;
+            while (drainedTotal < total && System.currentTimeMillis() < deadline) {
+                List<TerrainCoordinator.CompletedSection> batch = coordinator.drainPendingUploads(16);
+                drainedTotal += batch.size();
+                if (batch.isEmpty()) {
+                    Thread.sleep(5L);
+                }
+            }
+            assertEquals(total, drainedTotal, "enqueueSection must eventually drain all 64 sections");
+            assertEquals(0, coordinator.queuedCount());
+        }
+    }
 }

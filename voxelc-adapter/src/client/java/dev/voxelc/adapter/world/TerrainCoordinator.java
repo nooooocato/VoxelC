@@ -4,6 +4,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -63,11 +64,25 @@ public final class TerrainCoordinator implements AutoCloseable {
         REJECTED_CLOSED
     }
 
+    private record SectionCoordKey(int x, int y, int z) {
+    }
+
+    private record QueuedSection(
+            int sectionX,
+            int sectionY,
+            int sectionZ,
+            long epoch,
+            Supplier<SubchunkExtractor.ExtractedSection> task
+    ) {
+    }
+
     private final ExecutorService mesherPool;
     private final AtomicLong worldEpoch = new AtomicLong(0L);
     private final AtomicInteger inFlightCount = new AtomicInteger(0);
     private final AtomicInteger pendingUploadCount = new AtomicInteger(0);
     private final ConcurrentLinkedQueue<CompletedSection> pendingUploads = new ConcurrentLinkedQueue<>();
+    private final ConcurrentHashMap<SectionCoordKey, QueuedSection> queuedByCoord = new ConcurrentHashMap<>();
+    private final ConcurrentLinkedQueue<SectionCoordKey> queuedOrder = new ConcurrentLinkedQueue<>();
 
     private int outOfFrustumThisFrame;
     private volatile boolean closed;
@@ -100,10 +115,78 @@ public final class TerrainCoordinator implements AutoCloseable {
      */
     public long onWorldSwitch() {
         long nextEpoch = worldEpoch.incrementAndGet();
+        queuedByCoord.clear();
+        queuedOrder.clear();
         while (pendingUploads.poll() != null) {
             pendingUploadCount.decrementAndGet();
         }
         return nextEpoch;
+    }
+
+    /**
+     * Enqueues a section extraction job without dropping it under backpressure, deduplicating
+     * repeated compiles for the same section coordinate and pumping up to {@link #MAX_IN_FLIGHT}.
+     *
+     * @param sectionX world section X
+     * @param sectionY world section Y
+     * @param sectionZ world section Z
+     * @param task     background extraction task
+     */
+    public void enqueueSection(
+            int sectionX,
+            int sectionY,
+            int sectionZ,
+            Supplier<SubchunkExtractor.ExtractedSection> task
+    ) {
+        Objects.requireNonNull(task, "task");
+        if (closed) {
+            return;
+        }
+        SectionCoordKey key = new SectionCoordKey(sectionX, sectionY, sectionZ);
+        QueuedSection entry = new QueuedSection(sectionX, sectionY, sectionZ, worldEpoch.get(), task);
+        if (queuedByCoord.put(key, entry) == null) {
+            queuedOrder.add(key);
+        }
+        pumpQueuedSections();
+    }
+
+    /**
+     * Dispatches queued section extraction jobs while {@code inFlightCount < MAX_IN_FLIGHT} and
+     * {@code pendingUploadCount < MAX_PENDING_UPLOADS}.
+     *
+     * @return number of jobs dispatched
+     */
+    public synchronized int pumpQueuedSections() {
+        int dispatched = 0;
+        while (!closed
+                && inFlightCount.get() < MAX_IN_FLIGHT
+                && (inFlightCount.get() + pendingUploadCount.get()) < MAX_PENDING_UPLOADS) {
+            SectionCoordKey key = queuedOrder.poll();
+            if (key == null) {
+                break;
+            }
+            QueuedSection item = queuedByCoord.remove(key);
+            if (item == null || item.epoch() != worldEpoch.get()) {
+                continue;
+            }
+            SubmitResult res = submitSection(
+                    item.sectionX(), item.sectionY(), item.sectionZ(), true, false, item.task());
+            if (res == SubmitResult.ACCEPTED) {
+                dispatched++;
+            } else if (res == SubmitResult.REJECTED_IN_FLIGHT_CAP
+                    || res == SubmitResult.REJECTED_PENDING_UPLOAD_CAP) {
+                if (queuedByCoord.putIfAbsent(key, item) == null) {
+                    queuedOrder.add(key);
+                }
+                break;
+            }
+        }
+        return dispatched;
+    }
+
+    /** @return number of sections currently waiting in the extraction backlog queue. */
+    public int queuedCount() {
+        return queuedByCoord.size();
     }
 
     /**
@@ -163,6 +246,7 @@ public final class TerrainCoordinator implements AutoCloseable {
                 }
             } finally {
                 inFlightCount.decrementAndGet();
+                pumpQueuedSections();
             }
         }, mesherPool);
 
@@ -191,6 +275,7 @@ public final class TerrainCoordinator implements AutoCloseable {
                 drained.add(item);
             }
         }
+        pumpQueuedSections();
         return drained;
     }
 

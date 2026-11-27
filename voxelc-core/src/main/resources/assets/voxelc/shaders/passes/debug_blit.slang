@@ -121,9 +121,28 @@ void debugBlitMain(uint3 tid : SV_DispatchThreadID)
         }
         else if (mode == DEBUG_MODE_UV_AO)
         {
-            let ao = unpackCornerAo(unpackQuadCornerAoBits(q));
-            let avgAo = (ao.x + ao.y + ao.z + ao.w) * 0.25;
-            outRgb = float3(basis.normal.x * 0.5 + 0.5, basis.normal.z * 0.5 + 0.5, evalAoShade(avgAo));
+            let secRel = float3((meta.sectionCoord - frame.camSectionAndSlots.xyz) * 16) - frame.camFracAndMaxDist.xyz;
+            let pos = float3(unpackQuadPos(q));
+            let size = float2(unpackQuadSize(q));
+            let quadOrigin = secRel + pos + basis.originOffset;
+            float3 invH0, invH1, invH2;
+            computeInvScreenHomography(
+                quadOrigin, basis.tU * size.x, basis.tV * size.y,
+                frame.camRelViewProj, float2(float(width), float(height)),
+                invH0, invH1, invH2);
+            float2 dUvDx, dUvDy;
+            let quadUv = clamp(
+                solveScreenToPlaneUv(invH0, invH1, invH2, float2(tid.xy) + float2(0.5, 0.5), dUvDx, dUvDy),
+                float2(0.0, 0.0), float2(1.0, 1.0));
+            let st = frac(quadUv * size);
+            let ao = evalBilinearCornerAo(unpackQuadCornerAoBits(q), quadUv);
+            let texelGrid = (frac(st.x * 16.0) < 0.08) || (frac(st.y * 16.0) < 0.08);
+            var uvAoCol = float3(st.x, st.y, ao);
+            if (texelGrid)
+            {
+                uvAoCol *= 0.82;
+            }
+            outRgb = uvAoCol;
         }
         else
         {

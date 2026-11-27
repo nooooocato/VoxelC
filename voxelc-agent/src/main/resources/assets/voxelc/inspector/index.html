@@ -1,0 +1,53 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>VoxelC Web Inspector</title>
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <h1>VoxelC Web Inspector</h1>
+    <span id="status-badge" class="badge">Connecting...</span>
+  </header>
+
+  <main class="grid">
+    <section class="card">
+      <h2>Live Frame Telemetry</h2>
+      <dl id="metrics-list" class="kv"></dl>
+    </section>
+
+    <section class="card">
+      <h2>Runtime Controls</h2>
+      <form id="config-form" class="controls">
+        <label>
+          View Mode
+          <select id="viewMode" name="viewMode"></select>
+        </label>
+        <label>
+          Max Frustum Distance
+          <input id="maxFrustumDistance" name="maxFrustumDistance" type="number" min="2" max="256">
+        </label>
+        <label>
+          Max Setup Quads
+          <input id="maxSetupQuads" name="maxSetupQuads" type="number" min="1" max="4194304">
+        </label>
+        <label class="checkbox">
+          <input id="twoPhaseHiZEnabled" name="twoPhaseHiZEnabled" type="checkbox">
+          Two-Phase Hi-Z
+        </label>
+        <button type="submit">Apply Config</button>
+      </form>
+      <div class="actions">
+        <button type="button" data-action="reloadShaders">Reload Shaders</button>
+        <button type="button" data-action="rebuildSections">Rebuild Sections</button>
+        <button type="button" data-action="resetDefaults">Reset Defaults</button>
+      </div>
+      <p id="action-status" class="muted"></p>
+    </section>
+  </main>
+
+  <script type="module" src="/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,209 @@
+package dev.voxelc.adapter.world;
+
+import dev.voxelc.core.layout.GeneralQuadLayout;
+import dev.voxelc.core.layout.QuadDirection;
+import dev.voxelc.core.meshing.SectionSnapshot;
+import dev.voxelc.core.meshing.VoxelCoords;
+import org.junit.jupiter.api.Test;
+
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/**
+ * Headless unit tests for {@link SubchunkExtractor} and {@link FluidQuadExtractor}
+ * covering Spec Sections 4.2 and 5.3 regressions.
+ */
+final class SubchunkAndFluidExtractorTest {
+
+    private static final SubchunkExtractor.BlockClassification SOLID_STONE =
+            new SubchunkExtractor.BlockClassification(
+                    true, false, FluidQuadExtractor.FluidKind.NONE, 0f, 1.0f, false, false, 0xFFFFFFFF);
+
+    private static final SubchunkExtractor.BlockClassification SOLID_FURNACE_BE =
+            new SubchunkExtractor.BlockClassification(
+                    true, true, FluidQuadExtractor.FluidKind.NONE, 0f, 1.0f, false, true, 0xFFFFFFFF);
+
+    @Test
+    void decouplesSolidOpaqueFromAoSolidForBlockEntitiesAndSkipsBuriedSixSolidInteriors() {
+        int[] palette = new int[256];
+        Arrays.fill(palette, 0xFFFFFFFF);
+
+        SubchunkExtractor.SubchunkSource source = new SubchunkExtractor.SubchunkSource() {
+            @Override
+            public SubchunkExtractor.BlockClassification classify(int x, int y, int z) {
+                // 3x3x3 stone cube centered at (5,5,5) -> (5,5,5) is buried by 6 solid neighbors.
+                if (x >= 4 && x <= 6 && y >= 4 && y <= 6 && z >= 4 && z <= 6) {
+                    return SOLID_STONE;
+                }
+                // Solid BlockEntity (furnace) at (10, 5, 5): must NOT be solidOpaque, MUST be aoSolid.
+                if (x == 10 && y == 5 && z == 5) {
+                    return SOLID_FURNACE_BE;
+                }
+                return SubchunkExtractor.BlockClassification.AIR;
+            }
+
+            @Override
+            public int samplePackedLight(int x, int y, int z) {
+                return 0xF0;
+            }
+
+            @Override
+            public SectionSnapshot.FaceMaterial resolveSolidFaceMaterial(
+                    int x, int y, int z, QuadDirection dir) {
+                return new SectionSnapshot.FaceMaterial(1, 0, false);
+            }
+
+            @Override
+            public List<SubchunkExtractor.StaticModelQuad> extractStaticModelQuads(int x, int y, int z) {
+                if (x == 10 && y == 5 && z == 5) {
+                    // Intentionally CW winding on +Y face to verify CCW canonicalization.
+                    return List.of(new SubchunkExtractor.StaticModelQuad(
+                            10f, 6f, 5f,
+                            11f, 6f, 5f,
+                            10f, 6f, 6f,
+                            GeneralQuadLayout.LAYER_CUTOUT,
+                            false,
+                            QuadDirection.UP,
+                            0xFFFFFFFF,
+                            7,
+                            0f, 0f, 1f, 0f, 0f, 1f,
+                            0xFFFFFFFF,
+                            0xF0F0F0F0));
+                }
+                return List.of();
+            }
+
+            @Override
+            public boolean shouldRenderFluidFace(int x, int y, int z, QuadDirection dir) {
+                return false;
+            }
+        };
+
+        SubchunkExtractor.ExtractedSection res = SubchunkExtractor.extract(source, palette);
+        SectionSnapshot snap = res.snapshot();
+
+        int furnaceIdx = VoxelCoords.paddedIndex(10, 5, 5);
+        assertFalse(snap.solidOpaque()[furnaceIdx], "BlockEntity must not be solidOpaque (prevents border holes)");
+        assertTrue(snap.aoSolid()[furnaceIdx], "Solid BlockEntity must remain aoSolid (preserves contact AO)");
+        assertTrue(snap.lightBlocking()[furnaceIdx], "Solid BlockEntity must block light");
+
+        // Buried stone (5,5,5) keeps its OccupancyBitmap bit and is counted as fast-skipped.
+        assertEquals(27, snap.solidVoxelCount());
+        assertEquals(1, res.buriedSolidSkippedCount());
+        assertTrue((res.occupancyBitmap()[VoxelCoords.occupancyWord(5, 5, 5)]
+                & VoxelCoords.occupancyBitMask(5, 5, 5)) != 0L);
+        assertEquals(VoxelCoords.PADDED_VOLUME - 27, res.lightQueriesExecuted(),
+                "Solid voxels must skip light grid queries");
+
+        // Stream 1 quad: doubleSided=false, cutoff 0.5, CCW canonicalized (+Y normal).
+        assertEquals(1, res.stream1Quads().size());
+        GeneralQuadLayout.GeneralQuad mq = res.stream1Quads().getFirst();
+        assertFalse(GeneralQuadLayout.isDoubleSided(mq.packedMeta()),
+                "Static BakedQuads must emit doubleSided=false");
+        assertEquals(GeneralQuadLayout.ALPHA_CUTOFF_0_5, GeneralQuadLayout.alphaCutoffMode(mq.packedMeta()));
+        assertEquals(7, GeneralQuadLayout.packedCutoutMaskId(mq.packedLight()));
+        float ny = mq.edgeUZ() * mq.edgeVX() - mq.edgeUX() * mq.edgeVZ();
+        assertTrue(ny > 0f, "Canonicalized +Y quad must have outward CCW normal (+Y)");
+    }
+
+    @Test
+    void fluidCornerHeightEnforcesDiagonalBehindSolidGuard() {
+        FluidQuadExtractor.FluidCell shallowWater =
+                new FluidQuadExtractor.FluidCell(FluidQuadExtractor.FluidKind.WATER, 0.25f, false, 0xFF3F76E4);
+        FluidQuadExtractor.FluidCell fullWater =
+                new FluidQuadExtractor.FluidCell(FluidQuadExtractor.FluidKind.WATER, 0.888f, false, 0xFF3F76E4);
+        FluidQuadExtractor.FluidCell solidBlock =
+                new FluidQuadExtractor.FluidCell(FluidQuadExtractor.FluidKind.NONE, 0f, true, 0xFFFFFFFF);
+
+        // Diagonal full water at (1, 0, 1) hidden behind two solid blocks at (1, 0, 0) and (0, 0, 1).
+        FluidQuadExtractor.FluidFieldSource blockedDiag = (x, y, z) -> {
+            if (y != 0) {
+                return FluidQuadExtractor.FluidCell.EMPTY;
+            }
+            if (x == 0 && z == 0) {
+                return shallowWater;
+            }
+            if ((x == 1 && z == 0) || (x == 0 && z == 1)) {
+                return solidBlock;
+            }
+            if (x == 1 && z == 1) {
+                return fullWater;
+            }
+            return FluidQuadExtractor.FluidCell.EMPTY;
+        };
+
+        float guardedH = FluidQuadExtractor.computeCornerHeight(
+                blockedDiag, 0, 0, 0, FluidQuadExtractor.FluidKind.WATER, +1, +1);
+        assertEquals(0.25f, guardedH, 1e-4f,
+                "Diagonal water behind two solid blocks must NOT distort corner height");
+
+        // Open side at (1, 0, 0) allows diagonal water to contribute.
+        FluidQuadExtractor.FluidFieldSource openSide = (x, y, z) -> {
+            if (y == 0 && x == 1 && z == 0) {
+                return shallowWater;
+            }
+            return blockedDiag.sample(x, y, z);
+        };
+        float openH = FluidQuadExtractor.computeCornerHeight(
+                openSide, 0, 0, 0, FluidQuadExtractor.FluidKind.WATER, +1, +1);
+        assertTrue(openH > 0.7f, "Diagonal water should contribute when an adjacent side has fluid");
+    }
+
+    @Test
+    void fluidSplitsNonCoplanarTopsAndTrapezoidsIntoTrianglesWithInsetAndLavaFlags() {
+        FluidQuadExtractor.FluidCell waterSource =
+                new FluidQuadExtractor.FluidCell(FluidQuadExtractor.FluidKind.WATER, 0.888f, false, 0xFF3F76E4);
+        FluidQuadExtractor.FluidCell waterLow =
+                new FluidQuadExtractor.FluidCell(FluidQuadExtractor.FluidKind.WATER, 0.25f, false, 0xFF3F76E4);
+
+        // Asymmetric neighbors produce non-coplanar top and trapezoidal side.
+        FluidQuadExtractor.FluidFieldSource slopedField = (x, y, z) -> {
+            if (y != 0) {
+                return FluidQuadExtractor.FluidCell.EMPTY;
+            }
+            if (x == 0 && z == 0) {
+                return waterLow;
+            }
+            if (x == 1 && z == 0) {
+                return waterSource;
+            }
+            return FluidQuadExtractor.FluidCell.EMPTY;
+        };
+
+        List<GeneralQuadLayout.GeneralQuad> waterQuads = new ArrayList<>();
+        FluidQuadExtractor.extractCell(
+                slopedField, (_, _, _, _) -> true, 0, 0, 0,
+                0f, 0f, 1f, 1f, waterQuads, SubchunkExtractor.MAX_STREAM1_QUADS);
+
+        assertTrue(waterQuads.stream().anyMatch(q -> GeneralQuadLayout.isTriangle(q.packedMeta())),
+                "Non-coplanar fluid top / trapezoidal side must split into native triangles");
+        assertTrue(waterQuads.stream().anyMatch(q ->
+                        GeneralQuadLayout.normalDirHint(q.packedMeta()) == QuadDirection.UP.dir()
+                                && GeneralQuadLayout.isDoubleSided(q.packedMeta())
+                                && GeneralQuadLayout.renderLayer(q.packedMeta()) == GeneralQuadLayout.LAYER_TRANSLUCENT),
+                "Water top must be translucent and doubleSided=true");
+        assertTrue(waterQuads.stream().anyMatch(q ->
+                        GeneralQuadLayout.normalDirHint(q.packedMeta()) == QuadDirection.DOWN.dir()
+                                && Math.abs(q.originY() - FluidQuadExtractor.FACE_INSET) < 1e-6f),
+                "Bottom face must be inset inward by 0.001f");
+
+        // Lava cell: opaque + disableDirShade=true.
+        FluidQuadExtractor.FluidCell lava =
+                new FluidQuadExtractor.FluidCell(FluidQuadExtractor.FluidKind.LAVA, 0.888f, false, 0xFFFF6600);
+        List<GeneralQuadLayout.GeneralQuad> lavaQuads = new ArrayList<>();
+        FluidQuadExtractor.extractCell(
+                (x, y, z) -> (x == 0 && y == 0 && z == 0) ? lava : FluidQuadExtractor.FluidCell.EMPTY,
+                (_, _, _, dir) -> dir == QuadDirection.UP,
+                0, 0, 0, 0f, 0f, 1f, 1f, lavaQuads, SubchunkExtractor.MAX_STREAM1_QUADS);
+        assertEquals(1, lavaQuads.size());
+        int lavaMeta = lavaQuads.getFirst().packedMeta();
+        assertEquals(GeneralQuadLayout.LAYER_OPAQUE, GeneralQuadLayout.renderLayer(lavaMeta));
+        assertTrue(GeneralQuadLayout.disableDirShade(lavaMeta));
+        assertFalse(GeneralQuadLayout.isDoubleSided(lavaMeta));
+    }
+}

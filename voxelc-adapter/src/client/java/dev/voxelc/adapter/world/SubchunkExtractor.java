@@ -1,0 +1,355 @@
+package dev.voxelc.adapter.world;
+
+import dev.voxelc.core.layout.GeneralQuadLayout;
+import dev.voxelc.core.layout.QuadDirection;
+import dev.voxelc.core.meshing.SectionSnapshot;
+import dev.voxelc.core.meshing.VoxelCoords;
+
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
+import java.util.Objects;
+
+/**
+ * 3-pass {@code 18^3} padded-skirt subchunk extractor producing pure DTOs for {@code voxelc-core}
+ * (Spec Sections 4.2 & 5.3).
+ *
+ * <ul>
+ *   <li>Pass 1 (Classify): strictly decouples {@code solidOpaque}, {@code aoSolid},
+ *       {@code lightBlocking}, and {@code generalCandidate} (so solid BlockEntities cast AO
+ *       without causing border holes).</li>
+ *   <li>Pass 2 (Light Grid): queries light ONLY for {@code !solidOpaque} cells (defaulting missing
+ *       neighbors to {@code block=0, sky=15}), skipping buried solid interiors completely.</li>
+ *   <li>Pass 3 (Materials & Stream 1): fast-skips buried 6-solid voxels while preserving their
+ *       {@code OccupancyBitmap} bits; emits up to {@code 65,535} Stream 1 {@code GeneralQuad}s
+ *       with {@code doubleSided = false} on static models and outward CCW canonicalization.</li>
+ * </ul>
+ */
+public final class SubchunkExtractor {
+
+    /** Hard 16-bit {@code PrimId.localIndex} ceiling for Stream 1 quads per section (Spec 4.2). */
+    public static final int MAX_STREAM1_QUADS = 65_535;
+
+    /** Default packed light for missing neighbors: {@code block=0, sky=15} (Spec 4.2). */
+    public static final byte DEFAULT_MISSING_LIGHT = (byte) 0xF0;
+
+    /**
+     * Pure block classification sample at padded coordinate {@code (x, y, z) in [-1..16]^3}.
+     *
+     * @param fullSolidCube   full opaque solid cube (excluding BlockEntities & fluids)
+     * @param blockEntity     whether the block has a BlockEntity
+     * @param fluidKind       fluid kind ({@link FluidQuadExtractor.FluidKind#NONE} if none)
+     * @param fluidHeight     fluid height in {@code [0, 1]}
+     * @param shadeBrightness vanilla shade brightness ({@code < 0.8f} casts AO)
+     * @param lightPermeable  whether light passes through the block
+     * @param hasStaticModel  whether the block emits Stream 1 static model quads
+     * @param fluidColor      packed RGBA8 fluid color
+     */
+    public record BlockClassification(
+            boolean fullSolidCube,
+            boolean blockEntity,
+            FluidQuadExtractor.FluidKind fluidKind,
+            float fluidHeight,
+            float shadeBrightness,
+            boolean lightPermeable,
+            boolean hasStaticModel,
+            int fluidColor
+    ) {
+        public static final BlockClassification AIR = new BlockClassification(
+                false, false, FluidQuadExtractor.FluidKind.NONE, 0f, 1.0f, true, false, 0xFFFFFFFF);
+    }
+
+    /**
+     * Pure static model quad candidate emitted by a non-full block model.
+     *
+     * @param p0x             origin X (section-local)
+     * @param p0y             origin Y
+     * @param p0z             origin Z
+     * @param p1x             corner 1 X
+     * @param p1y             corner 1 Y
+     * @param p1z             corner 1 Z
+     * @param p3x             corner 3 X
+     * @param p3y             corner 3 Y
+     * @param p3z             corner 3 Z
+     * @param renderLayer     {@code 0=OPAQUE, 1=CUTOUT, 2=TRANSLUCENT}
+     * @param emissive        whether the quad is emissive (selects 0.1 vs 0.5 cutout cutoff)
+     * @param cardinalHint    cardinal face direction, or {@code null} for non-axial
+     * @param packedColor     little-endian RGBA8 tint
+     * @param cutoutMaskId    16-bit {@code CutoutAlphaMask} ID ({@code 0 = none})
+     * @param uvOriginU       UV origin U
+     * @param uvOriginV       UV origin V
+     * @param uvAxisUU        UV U delta along edgeU
+     * @param uvAxisUV        UV V delta along edgeU
+     * @param uvAxisVU        UV U delta along edgeV
+     * @param uvAxisVV        UV V delta along edgeV
+     * @param bakedShadeWord  4x uint8 baked vertex shade multipliers (for {@code BlockModelLighter})
+     * @param bakedLightWord  4x uint8 baked vertex light nibbles
+     */
+    public record StaticModelQuad(
+            float p0x, float p0y, float p0z,
+            float p1x, float p1y, float p1z,
+            float p3x, float p3y, float p3z,
+            int renderLayer,
+            boolean emissive,
+            QuadDirection cardinalHint,
+            int packedColor,
+            int cutoutMaskId,
+            float uvOriginU, float uvOriginV,
+            float uvAxisUU, float uvAxisUV,
+            float uvAxisVU, float uvAxisVV,
+            int bakedShadeWord,
+            int bakedLightWord
+    ) {
+    }
+
+    /** World sampling port implemented by Minecraft chunk regions or headless test fixtures. */
+    public interface SubchunkSource {
+        BlockClassification classify(int x, int y, int z);
+
+        /** Returns packed {@code (skyLight << 4) | blockLight} byte, or {@code -1} if missing. */
+        int samplePackedLight(int x, int y, int z);
+
+        SectionSnapshot.FaceMaterial resolveSolidFaceMaterial(
+                int x, int y, int z, QuadDirection dir);
+
+        List<StaticModelQuad> extractStaticModelQuads(int x, int y, int z);
+
+        boolean shouldRenderFluidFace(int x, int y, int z, QuadDirection dir);
+    }
+
+    /**
+     * Extraction result containing the Stream 0 {@link SectionSnapshot}, reserved
+     * {@code OccupancyBitmap}, Stream 1 {@code GeneralQuad} list, and diagnostic counters.
+     */
+    public record ExtractedSection(
+            SectionSnapshot snapshot,
+            long[] occupancyBitmap,
+            List<GeneralQuadLayout.GeneralQuad> stream1Quads,
+            int buriedSolidSkippedCount,
+            int lightQueriesExecuted
+    ) {
+    }
+
+    private SubchunkExtractor() {
+    }
+
+    /**
+     * Runs the 3-pass {@code 18^3} extraction pipeline on {@code source}.
+     *
+     * @param source       world section sampling source
+     * @param biomePalette 256-entry packed ARGB biome palette (padded with {@code 0xFFFFFFFF})
+     * @return extracted section DTOs
+     */
+    public static ExtractedSection extract(SubchunkSource source, int[] biomePalette) {
+        Objects.requireNonNull(source, "source");
+        Objects.requireNonNull(biomePalette, "biomePalette");
+
+        boolean[] solidOpaque = new boolean[VoxelCoords.PADDED_VOLUME];
+        boolean[] aoSolid = new boolean[VoxelCoords.PADDED_VOLUME];
+        boolean[] lightBlocking = new boolean[VoxelCoords.PADDED_VOLUME];
+        byte[] lightGrid = new byte[VoxelCoords.PADDED_VOLUME];
+        Arrays.fill(lightGrid, DEFAULT_MISSING_LIGHT);
+        long[] occupancyBitmap = new long[VoxelCoords.OCCUPANCY_WORDS];
+
+        BlockClassification[] cached = new BlockClassification[VoxelCoords.PADDED_VOLUME];
+        boolean[] generalCandidate = new boolean[VoxelCoords.CORE_VOLUME];
+        int solidVoxelCount = 0;
+
+        // Pass 1: Classify 18^3 padded skirt with strictly decoupled solid/AO/light flags.
+        for (int y = -1; y <= 16; y++) {
+            for (int z = -1; z <= 16; z++) {
+                for (int x = -1; x <= 16; x++) {
+                    int idx = VoxelCoords.paddedIndex(x, y, z);
+                    BlockClassification c = Objects.requireNonNull(source.classify(x, y, z));
+                    cached[idx] = c;
+
+                    boolean isFluid = c.fluidKind() != FluidQuadExtractor.FluidKind.NONE;
+                    boolean isSolidOpaque = c.fullSolidCube() && !c.blockEntity() && !isFluid;
+                    boolean isAoSolid = isSolidOpaque
+                            || (c.fullSolidCube() && c.blockEntity())
+                            || c.shadeBrightness() < 0.8f;
+                    boolean isLightBlocking = isAoSolid || !c.lightPermeable();
+
+                    solidOpaque[idx] = isSolidOpaque;
+                    aoSolid[idx] = isAoSolid;
+                    lightBlocking[idx] = isLightBlocking;
+
+                    if (x >= 0 && x < 16 && y >= 0 && y < 16 && z >= 0 && z < 16) {
+                        if (isSolidOpaque) {
+                            solidVoxelCount++;
+                            occupancyBitmap[VoxelCoords.occupancyWord(x, y, z)] |=
+                                    VoxelCoords.occupancyBitMask(x, y, z);
+                        } else if (c.hasStaticModel() || isFluid) {
+                            generalCandidate[VoxelCoords.coreIndex(x, y, z)] = true;
+                        }
+                    }
+                }
+            }
+        }
+
+        // Pass 2: Sample LightGrid ONLY for !solidOpaque cells (buried solid interiors skipped).
+        int lightQueries = 0;
+        for (int y = -1; y <= 16; y++) {
+            for (int z = -1; z <= 16; z++) {
+                for (int x = -1; x <= 16; x++) {
+                    int idx = VoxelCoords.paddedIndex(x, y, z);
+                    if (solidOpaque[idx]) {
+                        continue;
+                    }
+                    int sampled = source.samplePackedLight(x, y, z);
+                    lightQueries++;
+                    lightGrid[idx] = sampled < 0 ? DEFAULT_MISSING_LIGHT : (byte) (sampled & 0xFF);
+                }
+            }
+        }
+
+        // Pass 3: Count buried 6-solid fast-skips & emit Stream 1 GeneralQuads (up to 65,535).
+        int buriedSkipped = 0;
+        List<GeneralQuadLayout.GeneralQuad> stream1 = new ArrayList<>();
+        FluidQuadExtractor.FluidFieldSource fluidSource = (fx, fy, fz) -> {
+            if (fx < -1 || fx > 16 || fy < -1 || fy > 16 || fz < -1 || fz > 16) {
+                return FluidQuadExtractor.FluidCell.EMPTY;
+            }
+            BlockClassification bc = cached[VoxelCoords.paddedIndex(fx, fy, fz)];
+            return new FluidQuadExtractor.FluidCell(
+                    bc.fluidKind(), bc.fluidHeight(), bc.fullSolidCube(), bc.fluidColor());
+        };
+
+        for (int y = 0; y < 16; y++) {
+            for (int z = 0; z < 16; z++) {
+                for (int x = 0; x < 16; x++) {
+                    int pIdx = VoxelCoords.paddedIndex(x, y, z);
+                    if (solidOpaque[pIdx]) {
+                        if (isBuriedBySixSolids(solidOpaque, x, y, z)) {
+                            buriedSkipped++;
+                        }
+                        continue;
+                    }
+                    if (!generalCandidate[VoxelCoords.coreIndex(x, y, z)]
+                            || stream1.size() >= MAX_STREAM1_QUADS) {
+                        continue;
+                    }
+
+                    BlockClassification bc = cached[pIdx];
+                    if (bc.hasStaticModel()) {
+                        for (StaticModelQuad mq : source.extractStaticModelQuads(x, y, z)) {
+                            if (stream1.size() >= MAX_STREAM1_QUADS) {
+                                break;
+                            }
+                            stream1.add(encodeStaticModelQuad(mq));
+                        }
+                    }
+                    if (bc.fluidKind() != FluidQuadExtractor.FluidKind.NONE
+                            && stream1.size() < MAX_STREAM1_QUADS) {
+                        FluidQuadExtractor.extractCell(
+                                fluidSource,
+                                source::shouldRenderFluidFace,
+                                x, y, z,
+                                0f, 0f, 1f, 1f,
+                                stream1, MAX_STREAM1_QUADS);
+                    }
+                }
+            }
+        }
+
+        int[] paletteCopy = Arrays.copyOf(biomePalette, 256);
+        SectionSnapshot snapshot = new SectionSnapshot(
+                solidOpaque,
+                aoSolid,
+                lightBlocking,
+                lightGrid,
+                paletteCopy,
+                solidVoxelCount,
+                source::resolveSolidFaceMaterial);
+
+        return new ExtractedSection(snapshot, occupancyBitmap, stream1, buriedSkipped, lightQueries);
+    }
+
+    /**
+     * Encodes a Stream 1 static model quad with {@code doubleSided = false} (prevents
+     * {@code cross.json} Z-fighting) and outward CCW canonicalization for cardinal normals.
+     */
+    static GeneralQuadLayout.GeneralQuad encodeStaticModelQuad(StaticModelQuad mq) {
+        float ox = mq.p0x();
+        float oy = mq.p0y();
+        float oz = mq.p0z();
+        float euX = mq.p1x() - ox;
+        float euY = mq.p1y() - oy;
+        float euZ = mq.p1z() - oz;
+        float evX = mq.p3x() - ox;
+        float evY = mq.p3y() - oy;
+        float evZ = mq.p3z() - oz;
+        float uvOx = mq.uvOriginU();
+        float uvOy = mq.uvOriginV();
+        float uvUx = mq.uvAxisUU();
+        float uvUy = mq.uvAxisUV();
+        float uvVx = mq.uvAxisVU();
+        float uvVy = mq.uvAxisVV();
+
+        int dirHint = mq.cardinalHint() != null
+                ? mq.cardinalHint().dir()
+                : GeneralQuadLayout.NORMAL_DIR_HINT_OCT16;
+
+        // Canonicalize CW winding to outward CCW for cardinal normals (Spec 4.2 & 5.3).
+        if (mq.cardinalHint() != null) {
+            float nx = euY * evZ - euZ * evY;
+            float ny = euZ * evX - euX * evZ;
+            float nz = euX * evY - euY * evX;
+            float dot = nx * mq.cardinalHint().normalX()
+                    + ny * mq.cardinalHint().normalY()
+                    + nz * mq.cardinalHint().normalZ();
+            if (dot < 0f) {
+                // Swap edgeU and edgeV (and their UV axes) to flip winding to outward CCW.
+                float tx = euX;
+                float ty = euY;
+                float tz = euZ;
+                euX = evX;
+                euY = evY;
+                euZ = evZ;
+                evX = tx;
+                evY = ty;
+                evZ = tz;
+
+                float tu = uvUx;
+                float tv = uvUy;
+                uvUx = uvVx;
+                uvUy = uvVy;
+                uvVx = tu;
+                uvVy = tv;
+            }
+        }
+
+        int cutoffMode = mq.renderLayer() == GeneralQuadLayout.LAYER_CUTOUT
+                ? (mq.emissive() ? GeneralQuadLayout.ALPHA_CUTOFF_0_1 : GeneralQuadLayout.ALPHA_CUTOFF_0_5)
+                : GeneralQuadLayout.ALPHA_CUTOFF_NONE;
+
+        int meta = GeneralQuadLayout.packMeta(
+                mq.renderLayer(),
+                cutoffMode,
+                false, // Spec 5.3: doubleSided = false on all static BakedQuads
+                false,
+                false,
+                mq.emissive(),
+                dirHint,
+                false,
+                0);
+
+        int packedLight = GeneralQuadLayout.packCutoutMaskAndOct16(mq.cutoutMaskId(), 128, 128);
+        return new GeneralQuadLayout.GeneralQuad(
+                ox, oy, oz, meta,
+                euX, euY, euZ, mq.packedColor(),
+                evX, evY, evZ, packedLight,
+                uvOx, uvOy, uvUx, uvUy, uvVx, uvVy,
+                mq.bakedShadeWord(),
+                mq.bakedLightWord());
+    }
+
+    private static boolean isBuriedBySixSolids(boolean[] solidOpaque, int x, int y, int z) {
+        return solidOpaque[VoxelCoords.paddedIndex(x + 1, y, z)]
+                && solidOpaque[VoxelCoords.paddedIndex(x - 1, y, z)]
+                && solidOpaque[VoxelCoords.paddedIndex(x, y + 1, z)]
+                && solidOpaque[VoxelCoords.paddedIndex(x, y - 1, z)]
+                && solidOpaque[VoxelCoords.paddedIndex(x, y, z + 1)]
+                && solidOpaque[VoxelCoords.paddedIndex(x, y, z - 1)];
+    }
+}

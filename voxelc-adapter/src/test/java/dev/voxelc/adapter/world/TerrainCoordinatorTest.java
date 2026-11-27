@@ -1,0 +1,130 @@
+package dev.voxelc.adapter.world;
+
+import dev.voxelc.core.meshing.SectionSnapshot;
+import dev.voxelc.core.meshing.VoxelCoords;
+import org.junit.jupiter.api.Test;
+
+import java.util.List;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/**
+ * Headless unit tests for {@link TerrainCoordinator} (Spec Section 4.2).
+ */
+final class TerrainCoordinatorTest {
+
+    private static SubchunkExtractor.ExtractedSection dummyExtracted() {
+        SectionSnapshot snapshot = new SectionSnapshot(
+                new boolean[VoxelCoords.PADDED_VOLUME],
+                new boolean[VoxelCoords.PADDED_VOLUME],
+                new boolean[VoxelCoords.PADDED_VOLUME],
+                new byte[VoxelCoords.PADDED_VOLUME],
+                new int[256],
+                0,
+                (_, _, _, _) -> new SectionSnapshot.FaceMaterial(0, 0, false));
+        return new SubchunkExtractor.ExtractedSection(
+                snapshot, new long[VoxelCoords.OCCUPANCY_WORDS], List.of(), 0, 0);
+    }
+
+    @Test
+    void shortCircuitsAirOnlySectionsAndEnforcesOutOfFrustumBudget() {
+        try (TerrainCoordinator coordinator = new TerrainCoordinator()) {
+            AtomicBoolean invoked = new AtomicBoolean(false);
+            TerrainCoordinator.SubmitResult airRes = coordinator.submitSection(
+                    0, 0, 0, true, true, () -> {
+                        invoked.set(true);
+                        return dummyExtracted();
+                    });
+            assertEquals(TerrainCoordinator.SubmitResult.SKIPPED_AIR_ONLY, airRes);
+            assertFalse(invoked.get(), "Air-only section must never invoke extraction task");
+
+            coordinator.beginFrame();
+            assertEquals(TerrainCoordinator.SubmitResult.ACCEPTED,
+                    coordinator.submitSection(1, 0, 0, false, false, TerrainCoordinatorTest::dummyExtracted));
+            assertEquals(TerrainCoordinator.SubmitResult.REJECTED_OUT_OF_FRUSTUM_BUDGET,
+                    coordinator.submitSection(2, 0, 0, false, false, TerrainCoordinatorTest::dummyExtracted));
+
+            coordinator.beginFrame();
+            assertEquals(TerrainCoordinator.SubmitResult.ACCEPTED,
+                    coordinator.submitSection(2, 0, 0, false, false, TerrainCoordinatorTest::dummyExtracted));
+        }
+    }
+
+    @Test
+    void enforcesInFlightCapAndDropsStaleEpochJobsOnWorldSwitch() throws Exception {
+        try (TerrainCoordinator coordinator = new TerrainCoordinator()) {
+            CountDownLatch started = new CountDownLatch(2);
+            CountDownLatch release = new CountDownLatch(1);
+            Set<String> workerNames = ConcurrentHashMap.newKeySet();
+
+            for (int i = 0; i < TerrainCoordinator.MAX_IN_FLIGHT; i++) {
+                assertEquals(TerrainCoordinator.SubmitResult.ACCEPTED,
+                        coordinator.submitSection(i, 0, 0, true, false, () -> {
+                            workerNames.add(Thread.currentThread().getName());
+                            assertTrue(Thread.currentThread().isDaemon());
+                            assertEquals(Thread.NORM_PRIORITY - 1, Thread.currentThread().getPriority());
+                            started.countDown();
+                            try {
+                                release.await(5, TimeUnit.SECONDS);
+                            } catch (InterruptedException _) {
+                                Thread.currentThread().interrupt();
+                            }
+                            return dummyExtracted();
+                        }));
+            }
+
+            assertEquals(TerrainCoordinator.SubmitResult.REJECTED_IN_FLIGHT_CAP,
+                    coordinator.submitSection(99, 0, 0, true, false, TerrainCoordinatorTest::dummyExtracted));
+
+            assertTrue(started.await(5, TimeUnit.SECONDS));
+            long nextEpoch = coordinator.onWorldSwitch();
+            assertEquals(1L, nextEpoch);
+            release.countDown();
+
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+            while (coordinator.inFlightCount() > 0 && System.nanoTime() < deadline) {
+                Thread.onSpinWait();
+            }
+            assertEquals(0, coordinator.inFlightCount());
+            assertEquals(0, coordinator.pendingUploadCount(),
+                    "In-flight jobs from stale epoch must be dropped on world switch");
+            assertTrue(workerNames.stream().allMatch(n -> n.startsWith("voxelc-mesher-")));
+        }
+    }
+
+    @Test
+    void enforcesPendingUploadCapAndDrainsBoundedBatch() throws Exception {
+        try (TerrainCoordinator coordinator = new TerrainCoordinator()) {
+            int accepted = 0;
+            while (accepted < TerrainCoordinator.MAX_PENDING_UPLOADS) {
+                TerrainCoordinator.SubmitResult res = coordinator.submitSection(
+                        accepted, 0, 0, true, false, TerrainCoordinatorTest::dummyExtracted);
+                if (res == TerrainCoordinator.SubmitResult.ACCEPTED) {
+                    accepted++;
+                } else {
+                    Thread.sleep(2);
+                }
+            }
+
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+            while (coordinator.pendingUploadCount() < TerrainCoordinator.MAX_PENDING_UPLOADS
+                    && System.nanoTime() < deadline) {
+                Thread.sleep(2);
+            }
+            assertEquals(TerrainCoordinator.MAX_PENDING_UPLOADS, coordinator.pendingUploadCount());
+            assertEquals(TerrainCoordinator.SubmitResult.REJECTED_PENDING_UPLOAD_CAP,
+                    coordinator.submitSection(100, 0, 0, true, false, TerrainCoordinatorTest::dummyExtracted));
+
+            List<TerrainCoordinator.CompletedSection> batch = coordinator.drainPendingUploads(16);
+            assertEquals(16, batch.size());
+            assertEquals(8, coordinator.pendingUploadCount());
+        }
+    }
+}

@@ -11,8 +11,10 @@ import dev.voxelc.core.vulkan.runtime.VmaVulkanRuntime;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.LongBuffer;
+import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.Objects;
+import net.minecraft.client.Minecraft;
 import org.lwjgl.PointerBuffer;
 import org.lwjgl.system.MemoryStack;
 import org.lwjgl.system.MemoryUtil;
@@ -54,6 +56,7 @@ final class VoxelCGpuTelemetry implements AutoCloseable {
     private CounterReadbackLedger.ReadbackResult lastCounters = CounterReadbackLedger.ReadbackResult.UNAVAILABLE;
     private VulkanTimestampProfiler.Snapshot lastTimings = VulkanTimestampProfiler.Snapshot.EMPTY;
     private int loggedCounterSamples;
+    private VoxelCPerfLogWriter perfLogWriter;
     private boolean closed;
 
     void ensureReady(VmaVulkanRuntime runtime) {
@@ -291,15 +294,26 @@ final class VoxelCGpuTelemetry implements AutoCloseable {
                         "VoxelC GPU counters [frame={}, residentSections={}]: visibleSections=0, culledSections={}, hiZCulled={}, microQuads=0, rasterQuads=0 (check camera/frustum/sectionOrder).",
                         rb.readbackFrameIndex(), residentSections, c.culledSections(), c.hiZCulledSections());
             } else {
-                LOGGER.info(
-                        "VoxelC GPU counters [frame={}, gpuSpanMs={}]: visibleSections={}, culled={}, microQuads={}, rasterQuads={}, binnedQuads={}, activeTiles={}, overflows(setup={}, bin={}).",
+                String line = String.format(
+                        "frame=%d gpuSpanMs=%s resident=%d visibleSections=%d culled=%d hiZCulled=%d microQuads=%d rasterQuads=%d binnedQuads=%d activeTiles=%d overflows=(%d,%d)",
                         rb.readbackFrameIndex(),
                         Double.isFinite(lastTimings.gpuSpanMs()) ? String.format("%.3f", lastTimings.gpuSpanMs()) : "n/a",
-                        c.visibleSections(), c.culledSections(), c.microRasterizedQuads(),
-                        c.rasterizedQuads(), c.binnedQuads(), c.activeTiles(),
+                        residentSections,
+                        c.visibleSections(), c.culledSections(), c.hiZCulledSections(),
+                        c.microRasterizedQuads(), c.rasterizedQuads(), c.binnedQuads(), c.activeTiles(),
                         c.setupOverflows(), c.binIndexOverflows());
+                getOrCreatePerfLogWriter().appendLine(line);
             }
         }
+    }
+
+    private VoxelCPerfLogWriter getOrCreatePerfLogWriter() {
+        if (perfLogWriter == null) {
+            Minecraft mc = Minecraft.getInstance();
+            Path gameDir = (mc != null && mc.gameDirectory != null) ? mc.gameDirectory.toPath() : Path.of(".");
+            perfLogWriter = VoxelCPerfLogWriter.forGameDirectory(gameDir);
+        }
+        return perfLogWriter;
     }
 
     @Override
@@ -308,6 +322,10 @@ final class VoxelCGpuTelemetry implements AutoCloseable {
             return;
         }
         closed = true;
+        if (perfLogWriter != null) {
+            perfLogWriter.close();
+            perfLogWriter = null;
+        }
         if (device != null && queryPool != 0L) {
             VK10.vkDestroyQueryPool(device, queryPool, null);
             queryPool = 0L;

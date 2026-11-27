@@ -1,0 +1,451 @@
+package dev.voxelc.core.vulkan.runtime;
+
+import dev.voxelc.core.arena.ArenaPoolBackend;
+import dev.voxelc.core.arena.ArenaPoolId;
+import org.lwjgl.PointerBuffer;
+import org.lwjgl.system.MemoryStack;
+import org.lwjgl.system.MemoryUtil;
+import org.lwjgl.util.vma.Vma;
+import org.lwjgl.util.vma.VmaAllocationCreateInfo;
+import org.lwjgl.util.vma.VmaAllocationInfo;
+import org.lwjgl.util.vma.VmaAllocatorCreateInfo;
+import org.lwjgl.util.vma.VmaVulkanFunctions;
+import org.lwjgl.vulkan.VK10;
+import org.lwjgl.vulkan.VK12;
+import org.lwjgl.vulkan.VkBufferCopy;
+import org.lwjgl.vulkan.VkBufferCreateInfo;
+import org.lwjgl.vulkan.VkCommandBuffer;
+import org.lwjgl.vulkan.VkDevice;
+import org.lwjgl.vulkan.VkImageCreateInfo;
+import org.lwjgl.vulkan.VkImageViewCreateInfo;
+import org.lwjgl.vulkan.VkSamplerCreateInfo;
+
+import java.nio.ByteBuffer;
+import java.nio.LongBuffer;
+import java.util.ArrayList;
+import java.util.EnumMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+
+/**
+ * Real LWJGL Vulkan 1.2 + VMA GPU resource runtime implementing {@link ArenaPoolBackend}
+ * and managing per-viewport SSBOs, Hi-Z pyramid, and overlay color/depth images.
+ */
+public final class VmaVulkanRuntime implements ArenaPoolBackend, AutoCloseable {
+
+    private static final int STORAGE_SSBO_FLAGS =
+            VK10.VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK10.VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+
+    /** Allocated VMA buffer handle + allocation pair. */
+    public record GpuBuffer(long buffer, long allocation, long byteSize) {
+    }
+
+    /** Allocated VMA image + view(s) + sampler bundle. */
+    public record GpuImage(
+            long image,
+            long allocation,
+            long fullView,
+            long[] mipViews,
+            long sampler,
+            int format,
+            int width,
+            int height,
+            int mipLevels
+    ) {
+    }
+
+    /** Complete per-viewport Vulkan buffer and image set. */
+    public record ViewportResources(
+            ViewportSizing sizing,
+            GpuBuffer visBuffer,
+            GpuBuffer tileCounts,
+            GpuBuffer tileOffsets,
+            GpuBuffer tileCursors,
+            GpuBuffer tileTotalCounts,
+            GpuBuffer tileQuadIndices,
+            GpuBuffer activeTileWorkList,
+            GpuBuffer rasterQuads,
+            GpuBuffer quadTileRects,
+            GpuBuffer setupCountBuf,
+            GpuBuffer occludedSectionList,
+            GpuBuffer sectionOrder,
+            GpuBuffer indirectDispatchArgs,
+            GpuBuffer frameUniforms,
+            GpuBuffer shadingUniforms,
+            GpuBuffer diagCounters,
+            GpuImage hizPyramid,
+            GpuImage overlayColor,
+            GpuImage overlayDepth
+    ) {
+    }
+
+    private record PendingStagingCopy(GpuBuffer staging, long dstBuffer, long dstOffset, long byteLength) {
+    }
+
+    private final VkDevice device;
+    private final long allocator;
+    private final Map<ArenaPoolId, GpuBuffer> arenaPools = new EnumMap<>(ArenaPoolId.class);
+    private final List<PendingStagingCopy> pendingCopies = new ArrayList<>();
+    private final List<GpuBuffer> retiredStaging = new ArrayList<>();
+    private ViewportResources viewportResources;
+    private boolean viewportImagesInitialized;
+    private boolean closed;
+
+    /**
+     * Creates a {@link VmaVulkanRuntime} backed by the given LWJGL {@link VkDevice}.
+     *
+     * @param device active Vulkan 1.2+ logical device
+     */
+    public VmaVulkanRuntime(VkDevice device) {
+        this.device = Objects.requireNonNull(device, "device");
+        try (MemoryStack stack = MemoryStack.stackPush()) {
+            VmaVulkanFunctions funcs = VmaVulkanFunctions.calloc(stack)
+                    .set(device.getPhysicalDevice().getInstance(), device);
+            VmaAllocatorCreateInfo info = VmaAllocatorCreateInfo.calloc(stack)
+                    .physicalDevice(device.getPhysicalDevice())
+                    .device(device)
+                    .instance(device.getPhysicalDevice().getInstance())
+                    .pVulkanFunctions(funcs)
+                    .vulkanApiVersion(VK12.VK_API_VERSION_1_2);
+            PointerBuffer pAlloc = stack.mallocPointer(1);
+            int err = Vma.vmaCreateAllocator(info, pAlloc);
+            if (err != VK10.VK_SUCCESS) {
+                throw new IllegalStateException("vmaCreateAllocator failed with VkResult " + err);
+            }
+            this.allocator = pAlloc.get(0);
+        }
+    }
+
+    /** @return underlying LWJGL {@link VkDevice}. */
+    public VkDevice device() {
+        return device;
+    }
+
+    /** @return native {@code VmaAllocator} handle. */
+    public long allocatorHandle() {
+        return allocator;
+    }
+
+    /**
+     * Returns the native {@code VkBuffer} handle for an allocated arena pool, or {@code 0L} if not allocated.
+     *
+     * @param pool arena pool ID
+     * @return {@code VkBuffer} handle
+     */
+    public long poolBufferHandle(ArenaPoolId pool) {
+        GpuBuffer buf = arenaPools.get(pool);
+        return buf != null ? buf.buffer() : 0L;
+    }
+
+    /** @return active {@link ViewportResources}, or {@code null} if not yet allocated. */
+    public ViewportResources viewportResources() {
+        return viewportResources;
+    }
+
+    /** @return {@code true} once viewport image layouts have been transitioned from {@code UNDEFINED}. */
+    public boolean viewportImagesInitialized() {
+        return viewportImagesInitialized;
+    }
+
+    /** Marks viewport image layouts as initialized to {@code GENERAL}. */
+    public void markViewportImagesInitialized() {
+        this.viewportImagesInitialized = true;
+    }
+
+    @Override
+    public void allocatePool(ArenaPoolId pool, long byteSize, int usageFlags) {
+        ensureOpen();
+        GpuBuffer old = arenaPools.remove(pool);
+        if (old != null) {
+            Vma.vmaDestroyBuffer(allocator, old.buffer(), old.allocation());
+        }
+        arenaPools.put(pool, createDeviceBuffer(byteSize, usageFlags));
+    }
+
+    @Override
+    public void writePool(ArenaPoolId pool, long dstByteOffset, ByteBuffer src) {
+        ensureOpen();
+        GpuBuffer target = arenaPools.get(pool);
+        if (target == null) {
+            throw new IllegalStateException("Arena pool not allocated: " + pool);
+        }
+        int len = src.remaining();
+        if (len == 0) {
+            return;
+        }
+        GpuBuffer staging = createMappedStagingBuffer(len, src);
+        pendingCopies.add(new PendingStagingCopy(staging, target.buffer(), dstByteOffset, len));
+    }
+
+    /**
+     * Records any queued {@link #writePool} staging copies onto {@code cmd} and retires previous
+     * frame staging buffers.
+     *
+     * @param cmd active Vulkan command buffer
+     * @return {@code true} if one or more copy commands were recorded
+     */
+    public boolean flushPendingUploads(VkCommandBuffer cmd) {
+        destroyRetiredStaging();
+        if (pendingCopies.isEmpty()) {
+            return false;
+        }
+        try (MemoryStack stack = MemoryStack.stackPush()) {
+            VkBufferCopy.Buffer region = VkBufferCopy.calloc(1, stack);
+            for (PendingStagingCopy copy : pendingCopies) {
+                region.get(0).set(0L, copy.dstOffset(), copy.byteLength());
+                VK10.vkCmdCopyBuffer(cmd, copy.staging().buffer(), copy.dstBuffer(), region);
+                retiredStaging.add(copy.staging());
+            }
+        }
+        pendingCopies.clear();
+        return true;
+    }
+
+    /**
+     * Allocates (or reallocates on resize) all per-viewport SSBOs and images per Spec Section 2.8.
+     *
+     * @param width            viewport width
+     * @param height           viewport height
+     * @param maxSetupQuads    setup quad ceiling
+     * @param maxIndicesPerBin per-bin tile quad index capacity
+     * @return allocated {@link ViewportResources}
+     */
+    public ViewportResources allocateViewportResources(
+            int width, int height, int maxSetupQuads, int maxIndicesPerBin
+    ) {
+        ensureOpen();
+        destroyViewportResources();
+        ViewportSizing s = ViewportSizing.compute(width, height, maxSetupQuads, maxIndicesPerBin);
+        int uniformAndSsbo = STORAGE_SSBO_FLAGS | VK10.VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT;
+        int indirectAndSsbo = STORAGE_SSBO_FLAGS | VK10.VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT;
+        int diagFlags = STORAGE_SSBO_FLAGS | VK10.VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
+
+        viewportResources = new ViewportResources(
+                s,
+                createDeviceBuffer(s.visBufferBytes(), STORAGE_SSBO_FLAGS),
+                createDeviceBuffer(s.tileCountsBytes(), STORAGE_SSBO_FLAGS),
+                createDeviceBuffer(s.tileOffsetsBytes(), STORAGE_SSBO_FLAGS),
+                createDeviceBuffer(s.tileCursorsBytes(), STORAGE_SSBO_FLAGS),
+                createDeviceBuffer(s.tileTotalCountsBytes(), STORAGE_SSBO_FLAGS),
+                createDeviceBuffer(s.tileQuadIndicesBytes(), STORAGE_SSBO_FLAGS),
+                createDeviceBuffer(s.activeTileWorkListBytes(), STORAGE_SSBO_FLAGS),
+                createDeviceBuffer(s.rasterQuadsBytes(), STORAGE_SSBO_FLAGS),
+                createDeviceBuffer(s.quadTileRectsBytes(), STORAGE_SSBO_FLAGS),
+                createDeviceBuffer(s.setupCountBufBytes(), STORAGE_SSBO_FLAGS),
+                createDeviceBuffer(s.occludedSectionListBytes(), STORAGE_SSBO_FLAGS),
+                createDeviceBuffer(s.sectionOrderBytes(), STORAGE_SSBO_FLAGS),
+                createDeviceBuffer(s.indirectDispatchArgsBytes(), indirectAndSsbo),
+                createDeviceBuffer(s.frameUniformsBytes(), uniformAndSsbo),
+                createDeviceBuffer(s.shadingUniformsBytes(), uniformAndSsbo),
+                createDeviceBuffer(s.diagCountersBytes(), diagFlags),
+                createImageWithViews(VK10.VK_FORMAT_R32_SFLOAT, width, height, s.hiZMipCount()),
+                createImageWithViews(VK10.VK_FORMAT_R8G8B8A8_UNORM, width, height, 1),
+                createImageWithViews(VK10.VK_FORMAT_R32_SFLOAT, width, height, 1)
+        );
+        viewportImagesInitialized = false;
+        return viewportResources;
+    }
+
+    /** Destroys active viewport resources if allocated. */
+    public void destroyViewportResources() {
+        ViewportResources vr = viewportResources;
+        if (vr == null) {
+            return;
+        }
+        viewportResources = null;
+        viewportImagesInitialized = false;
+        destroyImage(vr.hizPyramid());
+        destroyImage(vr.overlayColor());
+        destroyImage(vr.overlayDepth());
+        destroyBuffer(vr.visBuffer());
+        destroyBuffer(vr.tileCounts());
+        destroyBuffer(vr.tileOffsets());
+        destroyBuffer(vr.tileCursors());
+        destroyBuffer(vr.tileTotalCounts());
+        destroyBuffer(vr.tileQuadIndices());
+        destroyBuffer(vr.activeTileWorkList());
+        destroyBuffer(vr.rasterQuads());
+        destroyBuffer(vr.quadTileRects());
+        destroyBuffer(vr.setupCountBuf());
+        destroyBuffer(vr.occludedSectionList());
+        destroyBuffer(vr.sectionOrder());
+        destroyBuffer(vr.indirectDispatchArgs());
+        destroyBuffer(vr.frameUniforms());
+        destroyBuffer(vr.shadingUniforms());
+        destroyBuffer(vr.diagCounters());
+    }
+
+    private GpuBuffer createDeviceBuffer(long byteSize, int usageFlags) {
+        try (MemoryStack stack = MemoryStack.stackPush()) {
+            VkBufferCreateInfo bufInfo = VkBufferCreateInfo.calloc(stack)
+                    .sType(VK10.VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO)
+                    .size(Math.max(4L, byteSize))
+                    .usage(usageFlags)
+                    .sharingMode(VK10.VK_SHARING_MODE_EXCLUSIVE);
+            VmaAllocationCreateInfo allocInfo = VmaAllocationCreateInfo.calloc(stack)
+                    .usage(Vma.VMA_MEMORY_USAGE_GPU_ONLY);
+            LongBuffer pBuf = stack.mallocLong(1);
+            PointerBuffer pAlloc = stack.mallocPointer(1);
+            int err = Vma.vmaCreateBuffer(allocator, bufInfo, allocInfo, pBuf, pAlloc, null);
+            if (err != VK10.VK_SUCCESS) {
+                throw new IllegalStateException("vmaCreateBuffer failed with VkResult " + err);
+            }
+            return new GpuBuffer(pBuf.get(0), pAlloc.get(0), byteSize);
+        }
+    }
+
+    private GpuBuffer createMappedStagingBuffer(int byteSize, ByteBuffer src) {
+        try (MemoryStack stack = MemoryStack.stackPush()) {
+            VkBufferCreateInfo bufInfo = VkBufferCreateInfo.calloc(stack)
+                    .sType(VK10.VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO)
+                    .size(byteSize)
+                    .usage(VK10.VK_BUFFER_USAGE_TRANSFER_SRC_BIT)
+                    .sharingMode(VK10.VK_SHARING_MODE_EXCLUSIVE);
+            VmaAllocationCreateInfo allocInfo = VmaAllocationCreateInfo.calloc(stack)
+                    .usage(Vma.VMA_MEMORY_USAGE_CPU_ONLY)
+                    .flags(Vma.VMA_ALLOCATION_CREATE_MAPPED_BIT);
+            LongBuffer pBuf = stack.mallocLong(1);
+            PointerBuffer pAlloc = stack.mallocPointer(1);
+            VmaAllocationInfo outInfo = VmaAllocationInfo.calloc(stack);
+            int err = Vma.vmaCreateBuffer(allocator, bufInfo, allocInfo, pBuf, pAlloc, outInfo);
+            if (err != VK10.VK_SUCCESS) {
+                throw new IllegalStateException("vmaCreateBuffer (staging) failed with VkResult " + err);
+            }
+            ByteBuffer dst = MemoryUtil.memByteBuffer(outInfo.pMappedData(), byteSize);
+            dst.put(src.slice());
+            return new GpuBuffer(pBuf.get(0), pAlloc.get(0), byteSize);
+        }
+    }
+
+    private GpuImage createImageWithViews(int format, int width, int height, int mipLevels) {
+        try (MemoryStack stack = MemoryStack.stackPush()) {
+            VkImageCreateInfo imgInfo = VkImageCreateInfo.calloc(stack)
+                    .sType(VK10.VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO)
+                    .imageType(VK10.VK_IMAGE_TYPE_2D)
+                    .format(format)
+                    .extent(e -> e.width(width).height(height).depth(1))
+                    .mipLevels(mipLevels)
+                    .arrayLayers(1)
+                    .samples(VK10.VK_SAMPLE_COUNT_1_BIT)
+                    .tiling(VK10.VK_IMAGE_TILING_OPTIMAL)
+                    .usage(VK10.VK_IMAGE_USAGE_STORAGE_BIT
+                            | VK10.VK_IMAGE_USAGE_SAMPLED_BIT
+                            | VK10.VK_IMAGE_USAGE_TRANSFER_DST_BIT)
+                    .sharingMode(VK10.VK_SHARING_MODE_EXCLUSIVE)
+                    .initialLayout(VK10.VK_IMAGE_LAYOUT_UNDEFINED);
+            VmaAllocationCreateInfo allocInfo = VmaAllocationCreateInfo.calloc(stack)
+                    .usage(Vma.VMA_MEMORY_USAGE_GPU_ONLY);
+            LongBuffer pImg = stack.mallocLong(1);
+            PointerBuffer pAlloc = stack.mallocPointer(1);
+            int err = Vma.vmaCreateImage(allocator, imgInfo, allocInfo, pImg, pAlloc, null);
+            if (err != VK10.VK_SUCCESS) {
+                throw new IllegalStateException("vmaCreateImage failed with VkResult " + err);
+            }
+            long image = pImg.get(0);
+            long fullView = createImageView(stack, image, format, 0, mipLevels);
+            long[] mipViews = new long[mipLevels];
+            for (int m = 0; m < mipLevels; m++) {
+                mipViews[m] = mipLevels == 1 ? fullView : createImageView(stack, image, format, m, 1);
+            }
+            long sampler = createNearestClampSampler(stack);
+            return new GpuImage(image, pAlloc.get(0), fullView, mipViews, sampler, format, width, height, mipLevels);
+        }
+    }
+
+    private long createImageView(MemoryStack stack, long image, int format, int baseMip, int levelCount) {
+        VkImageViewCreateInfo viewInfo = VkImageViewCreateInfo.calloc(stack)
+                .sType(VK10.VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO)
+                .image(image)
+                .viewType(VK10.VK_IMAGE_VIEW_TYPE_2D)
+                .format(format)
+                .subresourceRange(r -> r
+                        .aspectMask(VK10.VK_IMAGE_ASPECT_COLOR_BIT)
+                        .baseMipLevel(baseMip)
+                        .levelCount(levelCount)
+                        .baseArrayLayer(0)
+                        .layerCount(1));
+        LongBuffer pView = stack.mallocLong(1);
+        int err = VK10.vkCreateImageView(device, viewInfo, null, pView);
+        if (err != VK10.VK_SUCCESS) {
+            throw new IllegalStateException("vkCreateImageView failed with VkResult " + err);
+        }
+        return pView.get(0);
+    }
+
+    private long createNearestClampSampler(MemoryStack stack) {
+        VkSamplerCreateInfo samplerInfo = VkSamplerCreateInfo.calloc(stack)
+                .sType(VK10.VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO)
+                .magFilter(VK10.VK_FILTER_NEAREST)
+                .minFilter(VK10.VK_FILTER_NEAREST)
+                .mipmapMode(VK10.VK_SAMPLER_MIPMAP_MODE_NEAREST)
+                .addressModeU(VK10.VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE)
+                .addressModeV(VK10.VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE)
+                .addressModeW(VK10.VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE)
+                .minLod(0.0f)
+                .maxLod(16.0f);
+        LongBuffer pSampler = stack.mallocLong(1);
+        int err = VK10.vkCreateSampler(device, samplerInfo, null, pSampler);
+        if (err != VK10.VK_SUCCESS) {
+            throw new IllegalStateException("vkCreateSampler failed with VkResult " + err);
+        }
+        return pSampler.get(0);
+    }
+
+    private void destroyBuffer(GpuBuffer buf) {
+        if (buf != null) {
+            Vma.vmaDestroyBuffer(allocator, buf.buffer(), buf.allocation());
+        }
+    }
+
+    private void destroyImage(GpuImage img) {
+        if (img == null) {
+            return;
+        }
+        VK10.vkDestroySampler(device, img.sampler(), null);
+        if (img.mipLevels() > 1) {
+            for (long mv : img.mipViews()) {
+                VK10.vkDestroyImageView(device, mv, null);
+            }
+        }
+        VK10.vkDestroyImageView(device, img.fullView(), null);
+        Vma.vmaDestroyImage(allocator, img.image(), img.allocation());
+    }
+
+    private void destroyRetiredStaging() {
+        for (GpuBuffer buf : retiredStaging) {
+            destroyBuffer(buf);
+        }
+        retiredStaging.clear();
+    }
+
+    private void ensureOpen() {
+        if (closed) {
+            throw new IllegalStateException("VmaVulkanRuntime is closed");
+        }
+    }
+
+    @Override
+    public void destroyAll() {
+        destroyViewportResources();
+        for (GpuBuffer buf : arenaPools.values()) {
+            destroyBuffer(buf);
+        }
+        arenaPools.clear();
+        for (PendingStagingCopy copy : pendingCopies) {
+            destroyBuffer(copy.staging());
+        }
+        pendingCopies.clear();
+        destroyRetiredStaging();
+    }
+
+    @Override
+    public void close() {
+        if (closed) {
+            return;
+        }
+        closed = true;
+        destroyAll();
+        Vma.vmaDestroyAllocator(allocator);
+    }
+}

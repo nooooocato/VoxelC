@@ -1,0 +1,81 @@
+package dev.voxelc.core.vulkan.runtime;
+
+import dev.voxelc.api.DebugViewMode;
+import dev.voxelc.core.layout.FrameUniformsLayout;
+import dev.voxelc.core.layout.GpuDiagnosticCountersLayout;
+import dev.voxelc.core.layout.PrimId;
+import dev.voxelc.core.layout.RasterQuadLayout;
+import dev.voxelc.core.layout.ShadingUniformsLayout;
+import dev.voxelc.core.layout.TileWorkItemLayout;
+import dev.voxelc.core.layout.VisBuffer64;
+import dev.voxelc.core.vulkan.compute.ComputePassId;
+import org.junit.jupiter.api.Test;
+
+import java.util.EnumMap;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+class VulkanRuntimeTest {
+
+    @Test
+    void viewportSizingComputesExactSpecBufferByteSizes() {
+        ViewportSizing sizing = ViewportSizing.compute(1920, 1080, 2_097_152, 2_097_152);
+        assertEquals(60, sizing.numTilesX());
+        assertEquals(34, sizing.numTilesY());
+        assertEquals(2040, sizing.totalTiles());
+        assertEquals(11, sizing.hiZMipCount());
+
+        assertEquals(1920L * 1080L * VisBuffer64.BYTE_SIZE, sizing.visBufferBytes());
+        assertEquals(2L * 2040L * 4L, sizing.tileCountsBytes());
+        assertEquals(2L * 2040L * 4L, sizing.tileOffsetsBytes());
+        assertEquals(2L * 2040L * 4L, sizing.tileCursorsBytes());
+        assertEquals(2040L * 4L, sizing.tileTotalCountsBytes());
+        assertEquals(2L * 2_097_152L * 4L, sizing.tileQuadIndicesBytes());
+        assertEquals(2L * sizing.maxWorkItemsPerBin() * TileWorkItemLayout.BYTE_SIZE,
+                sizing.activeTileWorkListBytes());
+        assertEquals(2_097_152L * RasterQuadLayout.BYTE_SIZE, sizing.rasterQuadsBytes());
+        assertEquals(2_097_152L * 16L, sizing.quadTileRectsBytes());
+        assertEquals(8L, sizing.setupCountBufBytes());
+        assertEquals((1L + PrimId.MAX_RESIDENT_SECTIONS) * 4L, sizing.occludedSectionListBytes());
+        assertEquals((long) PrimId.MAX_RESIDENT_SECTIONS * 4L, sizing.sectionOrderBytes());
+        assertEquals((4L + 11L) * 16L, sizing.indirectDispatchArgsBytes());
+        assertEquals(FrameUniformsLayout.BYTE_SIZE, sizing.frameUniformsBytes());
+        assertEquals(ShadingUniformsLayout.BYTE_SIZE, sizing.shadingUniformsBytes());
+        assertEquals(GpuDiagnosticCountersLayout.BYTE_SIZE, sizing.diagCountersBytes());
+
+        assertThrows(IllegalArgumentException.class, () -> ViewportSizing.compute(0, 1080, 1024, 1024));
+        assertThrows(IllegalArgumentException.class,
+                () -> ViewportSizing.compute(1920, 1080, FrameUniformsLayout.MAX_RASTER_QUADS + 1, 1024));
+    }
+
+    @Test
+    void descriptorBindingCountsMatchSpec34AcrossAll11Passes() {
+        assertEquals(7, ComputePassId.CLEAR.descriptorPlan().totalBindings());
+        assertEquals(17, ComputePassId.QUAD_SETUP.descriptorPlan().totalBindings());
+        assertEquals(12, ComputePassId.QUAD_SETUP_DYNAMIC.descriptorPlan().totalBindings());
+        assertEquals(10, ComputePassId.TILE_PREFIX_SUM.descriptorPlan().totalBindings());
+        assertEquals(5, ComputePassId.TILE_SCATTER.descriptorPlan().totalBindings());
+        assertEquals(14, ComputePassId.RASTER_LARRABEE.descriptorPlan().totalBindings());
+        assertEquals(3, ComputePassId.HIZ_BUILD.descriptorPlan().totalBindings());
+        assertEquals(14, ComputePassId.BLIT_VOXEL.descriptorPlan().totalBindings());
+        assertEquals(12, ComputePassId.BLIT_GENERAL.descriptorPlan().totalBindings());
+        assertEquals(10, ComputePassId.DEBUG_BLIT.descriptorPlan().totalBindings());
+        assertEquals(17, ComputePassId.RASTER_TRANSLUCENT.descriptorPlan().totalBindings());
+    }
+
+    @Test
+    void pipelineSetAndFrameExecutorRejectNullOrMissingPassesSafely() {
+        assertThrows(NullPointerException.class, () -> new VmaVulkanRuntime(null));
+        assertThrows(NullPointerException.class,
+                () -> new VulkanComputePipelineSet(null, new EnumMap<>(ComputePassId.class), 0L, false));
+
+        assertFalse(VulkanFrameExecutor.shouldRecordMode(DebugViewMode.OFF));
+        assertTrue(VulkanFrameExecutor.shouldRecordMode(DebugViewMode.SHADED));
+        assertTrue(VulkanFrameExecutor.shouldRecordMode(DebugViewMode.TILE_HEATMAP));
+        assertFalse(DebugViewMode.TILE_HEATMAP.dispatchesTranslucent());
+        assertTrue(DebugViewMode.SHADED.dispatchesTranslucent());
+    }
+}

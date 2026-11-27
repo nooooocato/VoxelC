@@ -1,0 +1,226 @@
+package dev.voxelc.agent;
+
+import dev.voxelc.agent.inspector.WebInspectorServer;
+import dev.voxelc.api.ControlHostBridge;
+import dev.voxelc.api.DebugViewMode;
+import dev.voxelc.api.DiagnosticsSpi;
+import dev.voxelc.api.FrameTelemetryRecord;
+import dev.voxelc.api.HardwareSnapshot;
+import dev.voxelc.api.VoxelCApi;
+
+import java.io.IOException;
+import java.lang.instrument.Instrumentation;
+import java.util.List;
+import java.util.Map;
+
+/**
+ * Post-bootstrap runtime wiring for {@link VoxelCAgent}. Loaded strictly after {@code voxelc-api}
+ * has been placed on the Bootstrap ClassLoader so {@link DiagnosticsSpi} is never split across
+ * {@code AppClassLoader} and Fabric's {@code KnotClassLoader}.
+ */
+final class AgentRuntime {
+
+    private static final Object LOCK = new Object();
+    private static volatile boolean attached;
+    private static volatile boolean shutdownHookRegistered;
+    private static volatile AgentDiagnosticsProvider activeProvider;
+    private static volatile VoxelCBytecodeProbeTransformer activeTransformer;
+    private static volatile WebInspectorServer activeInspector;
+
+    private AgentRuntime() {
+    }
+
+    static void attach(String agentArgs, Instrumentation instrumentation) {
+        synchronized (LOCK) {
+            closeActiveInspector();
+
+            FrameTelemetryRing ring = new FrameTelemetryRing();
+            AgentDiagnosticsProvider provider = new AgentDiagnosticsProvider(ring);
+            DiagnosticsSpi.registerProvider(provider);
+
+            VoxelCBytecodeProbeTransformer transformer = VoxelCBytecodeProbeTransformer.defaultTransformer();
+            if (instrumentation != null) {
+                instrumentation.addTransformer(transformer, false);
+            }
+
+            int requestedPort = parseRequestedPort(agentArgs);
+            WebInspectorServer inspector = startInspector(requestedPort, ring);
+            ensureShutdownHook();
+
+            activeProvider = provider;
+            activeTransformer = transformer;
+            activeInspector = inspector;
+            attached = true;
+
+            if (inspector != null) {
+                System.out.println("[VoxelC-Agent] Attached (Web Inspector: http://"
+                        + WebInspectorServer.BIND_HOST + ":" + inspector.boundPort() + ")");
+            } else {
+                System.out.println("[VoxelC-Agent] Attached (Web Inspector disabled/unavailable)");
+            }
+        }
+    }
+
+    static void detach() {
+        synchronized (LOCK) {
+            closeActiveInspector();
+            attached = false;
+            activeProvider = null;
+            activeTransformer = null;
+            DiagnosticsSpi.reset();
+            ProbeRuntime.reset();
+        }
+    }
+
+    static boolean isAttached() {
+        return attached;
+    }
+
+    static int inspectorPort() {
+        WebInspectorServer inspector = activeInspector;
+        return inspector != null ? inspector.boundPort() : -1;
+    }
+
+    static AgentDiagnosticsProvider activeProvider() {
+        return activeProvider;
+    }
+
+    static VoxelCBytecodeProbeTransformer activeTransformer() {
+        return activeTransformer;
+    }
+
+    static String targetModId() {
+        return VoxelCApi.MOD_ID;
+    }
+
+    static int parseRequestedPort(String agentArgs) {
+        if (agentArgs == null || agentArgs.isBlank()) {
+            return WebInspectorServer.DEFAULT_PORT;
+        }
+        for (String token : agentArgs.split(",")) {
+            String trimmed = token.trim();
+            if ("noInspector".equalsIgnoreCase(trimmed)) {
+                return -1;
+            }
+            if (trimmed.startsWith("port=")) {
+                try {
+                    return Integer.parseInt(trimmed.substring("port=".length()).trim());
+                } catch (NumberFormatException _) {
+                    return WebInspectorServer.DEFAULT_PORT;
+                }
+            }
+        }
+        return WebInspectorServer.DEFAULT_PORT;
+    }
+
+    private static WebInspectorServer startInspector(int requestedPort, FrameTelemetryRing ring) {
+        if (requestedPort < 0) {
+            return null;
+        }
+        ControlHostBridge dynamicHost = new DelegatingControlHostBridge();
+        WebInspectorServer server = new WebInspectorServer(
+                requestedPort,
+                dynamicHost,
+                () -> buildMetricsSnapshot(ring),
+                Runnable::run,
+                WebInspectorServer.DEFAULT_CLIENT_TIMEOUT
+        );
+        // Start from a daemon thread so HttpServer's internal HTTP-Dispatcher inherits daemon=true
+        // and never blocks JVM exit (e.g. standalone -javaagent runs).
+        IOException[] failure = new IOException[1];
+        Thread starter = Thread.ofPlatform()
+                .daemon(true)
+                .name("voxelc-agent-inspector-init")
+                .start(() -> {
+                    try {
+                        server.start();
+                    } catch (IOException e) {
+                        failure[0] = e;
+                    }
+                });
+        try {
+            starter.join();
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            server.close();
+            System.err.println("[VoxelC-Agent] Interrupted while starting Web Inspector");
+            return null;
+        }
+        if (failure[0] != null) {
+            System.err.println("[VoxelC-Agent] Failed to start Web Inspector: " + failure[0].getMessage());
+            return null;
+        }
+        return server;
+    }
+
+    private static void ensureShutdownHook() {
+        if (!shutdownHookRegistered) {
+            shutdownHookRegistered = true;
+            Runtime.getRuntime().addShutdownHook(
+                    Thread.ofPlatform().daemon(true).name("voxelc-agent-shutdown").unstarted(AgentRuntime::closeActiveInspector)
+            );
+        }
+    }
+
+    private static WebInspectorServer.MetricsSnapshot buildMetricsSnapshot(FrameTelemetryRing ring) {
+        FrameTelemetryRecord latest = ring.latest().orElse(null);
+        List<FrameTelemetryRecord> history = ring.snapshot(90);
+        HardwareSnapshot hardware = latest != null ? latest.hardwareSnapshot() : HardwareSnapshot.UNKNOWN;
+        return new WebInspectorServer.MetricsSnapshot(latest, history, hardware);
+    }
+
+    private static void closeActiveInspector() {
+        WebInspectorServer inspector = activeInspector;
+        activeInspector = null;
+        if (inspector != null) {
+            inspector.close();
+        }
+    }
+
+    private static final class DelegatingControlHostBridge implements ControlHostBridge {
+        @Override
+        public DebugViewMode viewMode() {
+            return DiagnosticsSpi.controlHostBridge().viewMode();
+        }
+
+        @Override
+        public void setViewMode(DebugViewMode mode) {
+            DiagnosticsSpi.controlHostBridge().setViewMode(mode);
+        }
+
+        @Override
+        public boolean isVanillaSuppressionEffective() {
+            return DiagnosticsSpi.controlHostBridge().isVanillaSuppressionEffective();
+        }
+
+        @Override
+        public boolean rebuildSections() {
+            return DiagnosticsSpi.controlHostBridge().rebuildSections();
+        }
+
+        @Override
+        public boolean reloadShaders() {
+            return DiagnosticsSpi.controlHostBridge().reloadShaders();
+        }
+
+        @Override
+        public boolean resetDefaults() {
+            return DiagnosticsSpi.controlHostBridge().resetDefaults();
+        }
+
+        @Override
+        public Map<String, Object> configValues() {
+            return DiagnosticsSpi.controlHostBridge().configValues();
+        }
+
+        @Override
+        public Map<String, Object> configDefaults() {
+            return DiagnosticsSpi.controlHostBridge().configDefaults();
+        }
+
+        @Override
+        public boolean applyConfigPatch(Map<String, Object> patch) {
+            return DiagnosticsSpi.controlHostBridge().applyConfigPatch(patch);
+        }
+    }
+}

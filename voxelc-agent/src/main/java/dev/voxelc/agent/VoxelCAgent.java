@@ -1,60 +1,79 @@
 package dev.voxelc.agent;
 
-import dev.voxelc.api.DiagnosticsSpi;
-import dev.voxelc.api.VoxelCApi;
-
+import java.io.IOException;
+import java.io.InputStream;
 import java.lang.instrument.Instrumentation;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
+import java.util.jar.JarFile;
 
 /**
  * Standalone {@code -javaagent} entrypoint for VoxelC diagnostics, Class-File API instrumentation,
- * and Web Inspector integration (Spec Section 3.1).
+ * and embedded Web Inspector integration (Spec Section 3.1).
+ *
+ * <p>Intentionally avoids direct references to {@code dev.voxelc.api.*} so {@link #premain} can
+ * append the embedded {@code voxelc-api.jar} to the Bootstrap ClassLoader before {@link AgentRuntime}
+ * resolves {@code DiagnosticsSpi}. This guarantees Fabric's {@code KnotClassLoader} and the agent
+ * share the exact same {@code DiagnosticsSpi} class.
  */
 public final class VoxelCAgent {
 
-    private static final Object LOCK = new Object();
-    private static volatile boolean attached;
-    private static volatile AgentDiagnosticsProvider activeProvider;
-    private static volatile VoxelCBytecodeProbeTransformer activeTransformer;
+    private static final String EMBEDDED_API_JAR_RESOURCE = "/META-INF/voxelc/voxelc-api.jar";
+    private static final String DIAGNOSTICS_SPI_CLASS = "dev.voxelc.api.DiagnosticsSpi";
 
     private VoxelCAgent() {
     }
 
     /**
      * JVM {@code -javaagent} entrypoint invoked before application/mod initialization.
-     * Registers the real {@link AgentDiagnosticsProvider} into {@link DiagnosticsSpi} and installs
-     * the JDK 25 Class-File API {@link VoxelCBytecodeProbeTransformer}.
      *
-     * @param agentArgs       optional agent argument string
+     * @param agentArgs       optional comma-separated agent arguments (e.g. {@code port=26300})
      * @param instrumentation JVM instrumentation handle (may be {@code null} in unit tests)
      */
     public static void premain(String agentArgs, Instrumentation instrumentation) {
-        synchronized (LOCK) {
-            FrameTelemetryRing ring = new FrameTelemetryRing();
-            AgentDiagnosticsProvider provider = new AgentDiagnosticsProvider(ring);
-            DiagnosticsSpi.registerProvider(provider);
+        try {
+            ensureApiOnBootstrapClassLoader(instrumentation);
+            AgentRuntime.attach(agentArgs, instrumentation);
+        } catch (Throwable t) {
+            System.err.println("[VoxelC-Agent] Failed to attach agent: " + t);
+            t.printStackTrace(System.err);
+        }
+    }
 
-            VoxelCBytecodeProbeTransformer transformer = VoxelCBytecodeProbeTransformer.defaultTransformer();
-            if (instrumentation != null) {
-                instrumentation.addTransformer(transformer, false);
+    private static void ensureApiOnBootstrapClassLoader(Instrumentation instrumentation) {
+        if (instrumentation == null || isDiagnosticsSpiOnBootstrap()) {
+            return;
+        }
+        try (InputStream in = VoxelCAgent.class.getResourceAsStream(EMBEDDED_API_JAR_RESOURCE)) {
+            if (in == null) {
+                System.err.println("[VoxelC-Agent] Warning: embedded " + EMBEDDED_API_JAR_RESOURCE
+                        + " not found; DiagnosticsSpi may not be visible to Fabric KnotClassLoader.");
+                return;
             }
+            Path tempJar = Files.createTempFile("voxelc-api-boot-", ".jar");
+            tempJar.toFile().deleteOnExit();
+            Files.copy(in, tempJar, StandardCopyOption.REPLACE_EXISTING);
+            instrumentation.appendToBootstrapClassLoaderSearch(new JarFile(tempJar.toFile()));
+        } catch (IOException e) {
+            System.err.println("[VoxelC-Agent] Failed to append voxelc-api to bootstrap classloader: " + e);
+        }
+    }
 
-            activeProvider = provider;
-            activeTransformer = transformer;
-            attached = true;
+    private static boolean isDiagnosticsSpiOnBootstrap() {
+        try {
+            Class.forName(DIAGNOSTICS_SPI_CLASS, false, null);
+            return true;
+        } catch (ClassNotFoundException _) {
+            return false;
         }
     }
 
     /**
-     * Detaches the agent and resets {@link DiagnosticsSpi} and {@link ProbeRuntime} state.
+     * Detaches the agent, stops the embedded Web Inspector, and resets SPI/probe state.
      */
     public static void detach() {
-        synchronized (LOCK) {
-            attached = false;
-            activeProvider = null;
-            activeTransformer = null;
-            DiagnosticsSpi.reset();
-            ProbeRuntime.reset();
-        }
+        AgentRuntime.detach();
     }
 
     /**
@@ -63,16 +82,16 @@ public final class VoxelCAgent {
      * @return {@code true} if attached
      */
     public static boolean isAttached() {
-        return attached;
+        return AgentRuntime.isAttached();
     }
 
     /**
-     * Returns the active {@link AgentDiagnosticsProvider}, or {@code null} when detached.
+     * Returns the bound HTTP port of the active Web Inspector server, or {@code -1} if not running.
      *
-     * @return active diagnostics provider
+     * @return bound loopback port, or {@code -1}
      */
-    public static AgentDiagnosticsProvider activeProvider() {
-        return activeProvider;
+    public static int inspectorPort() {
+        return AgentRuntime.inspectorPort();
     }
 
     /**
@@ -81,7 +100,7 @@ public final class VoxelCAgent {
      * @return active bytecode transformer
      */
     public static VoxelCBytecodeProbeTransformer activeTransformer() {
-        return activeTransformer;
+        return AgentRuntime.activeTransformer();
     }
 
     /**
@@ -90,6 +109,10 @@ public final class VoxelCAgent {
      * @return {@code "voxelc"}
      */
     public static String targetModId() {
-        return VoxelCApi.MOD_ID;
+        return AgentRuntime.targetModId();
+    }
+
+    static int parseRequestedPort(String agentArgs) {
+        return AgentRuntime.parseRequestedPort(agentArgs);
     }
 }

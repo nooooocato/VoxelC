@@ -9,7 +9,14 @@ dependencies {
     testRuntimeOnly libs.junit.platform.launcher
 }
 
+def apiJarTask = project(':voxelc-api').tasks.named('jar')
+
 jar {
+    dependsOn apiJarTask
+    from(apiJarTask.map { it.archiveFile }) {
+        into 'META-INF/voxelc'
+        rename { 'voxelc-api.jar' }
+    }
     manifest {
         attributes(
                 'Premain-Class': 'dev.voxelc.agent.VoxelCAgent',

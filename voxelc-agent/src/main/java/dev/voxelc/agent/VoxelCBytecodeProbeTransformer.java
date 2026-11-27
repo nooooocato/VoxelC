@@ -28,7 +28,7 @@ import java.util.function.Predicate;
  */
 public final class VoxelCBytecodeProbeTransformer implements ClassFileTransformer {
 
-    private static final ClassDesc CD_ProbeRuntime = ClassDesc.of("dev.voxelc.agent", "ProbeRuntime");
+    private static final ClassDesc CD_ProbeRuntime = ClassDesc.of("dev.voxelc.api", "ProbeHooks");
     private static final MethodTypeDesc MTD_OnMethodEnter =
             MethodTypeDesc.of(ConstantDescs.CD_long, ConstantDescs.CD_String);
     private static final MethodTypeDesc MTD_OnMethodExit =

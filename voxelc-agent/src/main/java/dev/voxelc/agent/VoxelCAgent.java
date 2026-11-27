@@ -36,7 +36,6 @@ public final class VoxelCAgent {
         try {
             System.out.println("[VoxelC-Agent] premain starting (args=" + (agentArgs == null ? "" : agentArgs) + ").");
             ensureApiOnBootstrapClassLoader(instrumentation);
-            ensureAgentOnBootstrapClassLoader(instrumentation);
             AgentRuntime.attach(agentArgs, instrumentation);
             System.out.println("[VoxelC-Agent] Attached (Web Inspector port=" + AgentRuntime.inspectorPort() + ").");
         } catch (Throwable t) {

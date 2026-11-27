@@ -3,12 +3,16 @@ package dev.voxelc.adapter.render;
 import dev.voxelc.adapter.mixin.LevelRendererMixin;
 import dev.voxelc.core.arena.ArenaPoolBackend;
 import dev.voxelc.core.arena.ArenaPoolId;
+import dev.voxelc.core.arena.VmaRegionArena;
 import dev.voxelc.core.layout.MaterialEntryLayout;
 import dev.voxelc.core.layout.MaterialVariantLayout;
 import dev.voxelc.core.material.MaterialTable;
+import dev.voxelc.core.vulkan.compute.SectionSortOrder;
 import java.lang.reflect.Method;
 import java.nio.ByteBuffer;
+import java.util.ArrayList;
 import java.util.EnumMap;
+import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
 import org.spongepowered.asm.mixin.injection.At;
@@ -86,5 +90,47 @@ final class Phase2MaterialAndHookTest {
                 MaterialEntryLayout.readFrom(tableBuf, MaterialEntryLayout.BYTE_SIZE);
         assertEquals(1, entry1.variantCount());
         assertTrue(entry1.variantOffset() >= 1);
+    }
+
+    @Test
+    void vmaRegionArenaSupportsSectionSortOrderUpload() {
+        ArenaPoolBackend noop = new ArenaPoolBackend() {
+            @Override
+            public void allocatePool(ArenaPoolId pool, long byteSize, int usageFlags) {
+            }
+
+            @Override
+            public void writePool(ArenaPoolId pool, long dstByteOffset, ByteBuffer src) {
+            }
+
+            @Override
+            public void destroyAll() {
+            }
+        };
+        try (VmaRegionArena arena = new VmaRegionArena(noop, 1024, 16)) {
+            arena.uploadSection(
+                    new VmaRegionArena.SectionKey(1, 4, -2),
+                    ByteBuffer.allocate(8), 1,
+                    ByteBuffer.allocate(0), 0,
+                    null, null, null, false, 1L, _ -> true, _ -> 0);
+
+            assertTrue(arena.isActive(0));
+            assertEquals(1, arena.sectionX(0));
+            assertEquals(4, arena.sectionY(0));
+            assertEquals(-2, arena.sectionZ(0));
+
+            List<Integer> uploadedSlots = new ArrayList<>();
+            SectionSortOrder sort = new SectionSortOrder();
+            boolean ran = sort.updateAndUpload(
+                    0x1234L, 0.0, 64.0, 0.0,
+                    arena.activeSectionSlotBound(), arena, true,
+                    (_, _, data) -> {
+                        while (data.remaining() >= 4) {
+                            uploadedSlots.add(data.getInt());
+                        }
+                    });
+            assertTrue(ran);
+            assertEquals(List.of(0), uploadedSlots);
+        }
     }
 }

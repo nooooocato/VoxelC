@@ -34,6 +34,7 @@ import dev.voxelc.core.shader.GlslPostProcessor;
 import dev.voxelc.core.shader.ShaderCompileOptions;
 import dev.voxelc.core.shader.SlangShaderCompiler;
 import dev.voxelc.core.vulkan.compute.ComputePassId;
+import dev.voxelc.core.vulkan.compute.SectionSortOrder;
 import dev.voxelc.core.vulkan.runtime.VmaVulkanRuntime;
 import dev.voxelc.core.vulkan.runtime.VulkanComputePipelineSet;
 import dev.voxelc.core.vulkan.runtime.VulkanFrameExecutor;
@@ -81,12 +82,14 @@ final class VoxelCGpuBridge implements AutoCloseable {
     private final ByteBuffer biomePaletteScratch =
             ByteBuffer.allocate(256 * Integer.BYTES).order(ByteOrder.LITTLE_ENDIAN);
 
+    private final SectionSortOrder sectionSortOrder = new SectionSortOrder();
     private VmaVulkanRuntime runtime;
     private VmaRegionArena arena;
     private VulkanComputePipelineSet pipelines;
     private RenderpearlResolveBridge resolveBridge;
     private VoxelCLiveRenderer.CompiledPipelineBundle activeBundle;
     private int allocatedQuadSlots;
+    private boolean sectionSortDirty;
     private boolean loggedFirstDispatch;
     private boolean loggedSkippedFrameWarning;
     private boolean loggedMissingMainTargetWarning;
@@ -189,6 +192,7 @@ final class VoxelCGpuBridge implements AutoCloseable {
                             Math.max(Math.abs(key.sy() - camSecY), Math.abs(key.sz() - camSecZ)))
             );
             allocatedQuadSlots += uploaded.voxelQuadCount();
+            sectionSortDirty = true;
         }
     }
 
@@ -248,6 +252,17 @@ final class VoxelCGpuBridge implements AutoCloseable {
 
         RenderpearlCameraExtractor.SamplerHandles atlas = RenderpearlCameraExtractor.unwrapBlockAtlas();
         RenderpearlCameraExtractor.SamplerHandles lightmap = RenderpearlCameraExtractor.unwrapLightmap();
+
+        sectionSortOrder.updateAndUpload(
+                cmd,
+                vr.sectionOrder().buffer(),
+                camFrame.camPosX(),
+                camFrame.camPosY(),
+                camFrame.camPosZ(),
+                arena.activeSectionSlotBound(),
+                arena,
+                sectionSortDirty);
+        sectionSortDirty = false;
 
         VulkanFrameExecutor.recordFrame(
                 cmd,

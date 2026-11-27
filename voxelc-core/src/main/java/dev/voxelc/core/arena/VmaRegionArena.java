@@ -4,10 +4,12 @@ import dev.voxelc.core.layout.GeneralQuadLayout;
 import dev.voxelc.core.layout.PrimId;
 import dev.voxelc.core.layout.QuadData;
 import dev.voxelc.core.layout.SectionMetaLayout;
+import dev.voxelc.core.vulkan.compute.SectionSortOrder;
 
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -20,7 +22,7 @@ import java.util.function.ToIntFunction;
  * Persistent 9-pool VMA Region Arena managing static Stream 0/1 geometry, per-section auxiliary pools,
  * residency eviction, and hard 14-bit {@code MAX_RESIDENT_SECTIONS = 16,384} enforcement (Spec 2.8 & 4.2).
  */
-public final class VmaRegionArena implements AutoCloseable {
+public final class VmaRegionArena implements SectionSortOrder.ResidentSectionSource, AutoCloseable {
 
     /** World section coordinate key. */
     public record SectionKey(int sx, int sy, int sz) {
@@ -43,6 +45,7 @@ public final class VmaRegionArena implements AutoCloseable {
     private final RegionArenaAllocator voxelQuadAllocator;
     private final RegionArenaAllocator generalQuadAllocator;
     private final Map<SectionKey, ResidentSection> residents = new HashMap<>();
+    private final ResidentSection[] slotToResident = new ResidentSection[PrimId.MAX_RESIDENT_SECTIONS];
     private final ByteBuffer metaScratch =
             ByteBuffer.allocate(SectionMetaLayout.BYTE_SIZE).order(ByteOrder.LITTLE_ENDIAN);
 
@@ -162,6 +165,7 @@ public final class VmaRegionArena implements AutoCloseable {
         ResidentSection updated = new ResidentSection(
                 key, sectionSlot, voxelOffset, voxelQuadCount, generalOffset, generalQuadCount, frameIndex);
         residents.put(key, updated);
+        slotToResident[sectionSlot] = updated;
         return updated;
     }
 
@@ -204,6 +208,7 @@ public final class VmaRegionArena implements AutoCloseable {
         voxelQuadAllocator.free(removed.voxelQuadOffset(), removed.voxelQuadCount());
         generalQuadAllocator.free(removed.generalQuadOffset(), removed.generalQuadCount());
         sectionSlotAllocator.free(removed.sectionSlot(), 1);
+        slotToResident[removed.sectionSlot()] = null;
 
         metaScratch.clear();
         SectionMetaLayout.writeZeroed(metaScratch, 0);
@@ -266,9 +271,33 @@ public final class VmaRegionArena implements AutoCloseable {
         return Optional.ofNullable(residents.get(key));
     }
 
+    @Override
+    public boolean isActive(int slot) {
+        return slot >= 0 && slot < slotToResident.length && slotToResident[slot] != null;
+    }
+
+    @Override
+    public int sectionX(int slot) {
+        ResidentSection s = slotToResident[slot];
+        return s != null ? s.key().sx() : 0;
+    }
+
+    @Override
+    public int sectionY(int slot) {
+        ResidentSection s = slotToResident[slot];
+        return s != null ? s.key().sy() : 0;
+    }
+
+    @Override
+    public int sectionZ(int slot) {
+        ResidentSection s = slotToResident[slot];
+        return s != null ? s.key().sz() : 0;
+    }
+
     /** Clears all resident state and resets allocators (used on world switch). */
     public void reset() {
         residents.clear();
+        Arrays.fill(slotToResident, null);
         sectionSlotAllocator.reset();
         voxelQuadAllocator.reset();
         generalQuadAllocator.reset();

@@ -115,6 +115,11 @@ public final class SubchunkExtractor {
         List<StaticModelQuad> extractStaticModelQuads(int x, int y, int z);
 
         boolean shouldRenderFluidFace(int x, int y, int z, QuadDirection dir);
+
+        /** Returns {@code [u0, v0, u1, v1]} block-atlas UV bounds for {@code fluidKind}. */
+        default float[] resolveFluidSpriteUv(FluidQuadExtractor.FluidKind fluidKind) {
+            return new float[]{0f, 0f, 1f, 1f};
+        }
     }
 
     /**
@@ -241,11 +246,12 @@ public final class SubchunkExtractor {
                     }
                     if (bc.fluidKind() != FluidQuadExtractor.FluidKind.NONE
                             && stream1.size() < MAX_STREAM1_QUADS) {
+                        float[] fuv = source.resolveFluidSpriteUv(bc.fluidKind());
                         FluidQuadExtractor.extractCell(
                                 fluidSource,
                                 source::shouldRenderFluidFace,
                                 x, y, z,
-                                0f, 0f, 1f, 1f,
+                                fuv[0], fuv[1], fuv[2], fuv[3],
                                 stream1, MAX_STREAM1_QUADS);
                     }
                 }

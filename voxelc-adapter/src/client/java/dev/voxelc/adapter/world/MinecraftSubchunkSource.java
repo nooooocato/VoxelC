@@ -21,6 +21,7 @@ import net.minecraft.core.SectionPos;
 import net.minecraft.tags.FluidTags;
 import net.minecraft.util.RandomSource;
 import net.minecraft.world.level.LightLayer;
+import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.RenderShape;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.lighting.LevelLightEngine;
@@ -80,7 +81,15 @@ public final class MinecraftSubchunkSource implements SubchunkExtractor.Subchunk
             boolean isLava = fluid.is(FluidTags.LAVA);
             fluidKind = isLava ? FluidQuadExtractor.FluidKind.LAVA : FluidQuadExtractor.FluidKind.WATER;
             fluidHeight = fluid.getHeight(region, mutablePos);
-            fluidColor = isLava ? 0xFFE86A28 : 0xFF3F76E4;
+            if (isLava) {
+                fluidColor = 0xFFFFFFFF;
+            } else {
+                int rgb = region.getBlockTint(mutablePos, BiomeColors.WATER_COLOR_RESOLVER);
+                int r = (rgb >>> 16) & 0xFF;
+                int g = (rgb >>> 8) & 0xFF;
+                int b = rgb & 0xFF;
+                fluidColor = 0xFF000000 | (b << 16) | (g << 8) | r;
+            }
         }
 
         boolean hasStaticModel = !fullSolid && shape == RenderShape.MODEL;
@@ -274,5 +283,24 @@ public final class MinecraftSubchunkSource implements SubchunkExtractor.Subchunk
         }
         BlockState neighborState = region.getBlockState(mutablePos);
         return !neighborState.isSolidRender();
+    }
+
+    @Override
+    public float[] resolveFluidSpriteUv(FluidQuadExtractor.FluidKind fluidKind) {
+        try {
+            Minecraft mc = Minecraft.getInstance();
+            if (mc != null && mc.getModelManager() != null && mc.getModelManager().getBlockStateModelSet() != null) {
+                BlockState fluidBlock = fluidKind == FluidQuadExtractor.FluidKind.LAVA
+                        ? Blocks.LAVA.defaultBlockState()
+                        : Blocks.WATER.defaultBlockState();
+                BlockStateModel model = mc.getModelManager().getBlockStateModelSet().get(fluidBlock);
+                if (model != null && model.particleMaterial() != null && model.particleMaterial().sprite() != null) {
+                    var s = model.particleMaterial().sprite();
+                    return new float[]{s.getU0(), s.getV0(), s.getU1(), s.getV1()};
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return new float[]{0f, 0f, 1f, 1f};
     }
 }

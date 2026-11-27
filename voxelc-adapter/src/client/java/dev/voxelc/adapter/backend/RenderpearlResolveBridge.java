@@ -135,7 +135,7 @@ public final class RenderpearlResolveBridge implements AutoCloseable {
                         .withUniform("InDepthSampler", UniformType.COMBINED_IMAGE_SAMPLER)
                         .build())
                 .withColorTargetState(new ColorTargetState(Optional.empty(), GpuFormat.RGBA8_UNORM, ColorTargetState.WRITE_ALL))
-                .withDepthStencilState(new DepthStencilState(CompareOp.ALWAYS_PASS, true))
+                .withDepthStencilState(new DepthStencilState(CompareOp.LESS_THAN_OR_EQUAL, true))
                 .withPrimitiveTopology(PrimitiveTopology.TRIANGLES)
                 .withCull(false)
                 .build();

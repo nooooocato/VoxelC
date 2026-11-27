@@ -138,11 +138,38 @@ void blitVoxelMain(uint3 tid : SV_DispatchThreadID)
         }
     }
 
-    // Coalesced X-row LightGrid lookup in the air voxel adjacent to the face.
-    let lightVoxel = localVoxel + faceNormalIvec(dir);
-    float2 rowL[4];
-    sampleLightGridRowX(uLightGridWords, meta.lightGridSlot, lightVoxel.x, lightVoxel.y, lightVoxel.z, rowL);
-    let lmUv = lightCoordsToLightmapUv(rowL[0]);
+    // Smooth 3x3 LightGrid bilinear interpolation across the exposed face (matching vanilla smooth lighting).
+    float2 lightCoords;
+    if (isMaterialEmissive(mat))
+    {
+        lightCoords = float2(15.0, 15.0);
+    }
+    else
+    {
+        let iU = int3(basis.tU);
+        let iV = int3(basis.tV);
+        let pCenter = localVoxel + faceNormalIvec(dir);
+        var cL = sampleLightGrid(uLightGridWords, meta.lightGridSlot, pCenter);
+        if (isQuadCenterOccluded(q) && cL.x <= 0.0 && cL.y <= 0.0 && dir != 2u && dir != 3u)
+        {
+            cL = sampleLightGrid(uLightGridWords, meta.lightGridSlot, pCenter + int3(0, 1, 0));
+        }
+        let nU0 = sampleLightGrid(uLightGridWords, meta.lightGridSlot, pCenter - iU);
+        let nU1 = sampleLightGrid(uLightGridWords, meta.lightGridSlot, pCenter + iU);
+        let nV0 = sampleLightGrid(uLightGridWords, meta.lightGridSlot, pCenter - iV);
+        let nV1 = sampleLightGrid(uLightGridWords, meta.lightGridSlot, pCenter + iV);
+        let n00 = sampleLightGrid(uLightGridWords, meta.lightGridSlot, pCenter - iU - iV);
+        let n10 = sampleLightGrid(uLightGridWords, meta.lightGridSlot, pCenter + iU - iV);
+        let n11 = sampleLightGrid(uLightGridWords, meta.lightGridSlot, pCenter + iU + iV);
+        let n01 = sampleLightGrid(uLightGridWords, meta.lightGridSlot, pCenter - iU + iV);
+
+        let l00 = smoothBlendCorner(cL, nU0, nV0, n00);
+        let l10 = smoothBlendCorner(cL, nU1, nV0, n10);
+        let l11 = smoothBlendCorner(cL, nU1, nV1, n11);
+        let l01 = smoothBlendCorner(cL, nU0, nV1, n01);
+        lightCoords = lerp(lerp(l00, l10, localFrac.x), lerp(l01, l11, localFrac.x), localFrac.y);
+    }
+    let lmUv = lightCoordsToLightmapUv(lightCoords);
     let lightColor = uLightmap.SampleLevel(lmUv, 0.0).rgb;
 
     let aoShade = evalBilinearCornerAo(unpackQuadCornerAoBits(q), quadUv);

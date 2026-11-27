@@ -193,11 +193,10 @@ public ClipSetupResult setupClipQuad(
     let invH1 = float3(cof0.y, cof1.y, cof2.y) * invDet;
     let invH2 = float3(cof0.z, cof1.z, cof2.z) * invDet;
 
-    // Sign ensures w > 0 yields positive edge functions for inside pixels.
-    let wSign = det >= 0.0 ? 1.0 : -1.0;
-    let eU = invH0 * wSign;
-    let eV = invH1 * wSign;
-    let eW = invH2 * wSign;
+    // inv(H) * (px, py, 1) = (u/w, v/w, 1/w), which is already positive for w > 0 regardless of det sign.
+    let eU = invH0;
+    let eV = invH1;
+    let eW = invH2;
 
     // Depth plane: ndcZ = (du.z*u + dv.z*v + c0.z) / w = dot(float3(du.z, dv.z, c0.z), inv(H) * (px, py, 1)).
     let hz = float3(du.z, dv.z, c0.z);

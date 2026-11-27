@@ -1,0 +1,279 @@
+package dev.voxelc.core.shader;
+
+import dev.voxelc.testutil.SpirvTestAssertions;
+import io.github.refux.slang.Stage;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+
+import java.util.Map;
+
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/**
+ * Contract tests verifying that all 9 {@code shaders/common/*.slang} modules and
+ * {@code shaders/api/voxelc_api.slang} compile cleanly to SPIR-V 1.5 with exact
+ * {@code std430} {@code ArrayStride} layouts under both {@code USE_SHARED_INT64_ATOMICS=1}
+ * and {@code USE_SHARED_INT64_ATOMICS=0}.
+ */
+final class SlangCommonLibraryContractTest {
+
+    private static final String COMMON_PROBE_SOURCE = """
+            module test_common_probe;
+
+            import common.config;
+            import common.v2_types;
+            import common.visibility;
+            import common.packing;
+            import common.light_sampling;
+            import common.shading_common;
+            import common.quad_setup_common;
+            import common.quad_math;
+            import common.material_eval;
+
+            [[vk::binding(0, 0)]] StructuredBuffer<FrameUniforms> uFrame;
+            [[vk::binding(1, 0)]] StructuredBuffer<ShadingUniforms> uShading;
+            [[vk::binding(2, 0)]] StructuredBuffer<QuadData> uQuads;
+            [[vk::binding(3, 0)]] StructuredBuffer<EdgeEq> uEdges;
+            [[vk::binding(4, 0)]] StructuredBuffer<TileWorkItem> uWorkItems;
+            [[vk::binding(5, 0)]] StructuredBuffer<MaterialVariant> uVariants;
+            [[vk::binding(6, 0)]] StructuredBuffer<MaterialEntry> uMaterials;
+            [[vk::binding(7, 0)]] StructuredBuffer<DynamicAnimFrame> uAnimFrames;
+            [[vk::binding(8, 0)]] StructuredBuffer<SectionMeta> uSections;
+            [[vk::binding(9, 0)]] StructuredBuffer<CutoutAlphaMask> uCutoutMasks;
+            [[vk::binding(10, 0)]] StructuredBuffer<GeneralQuad> uGeneralQuads;
+            [[vk::binding(11, 0)]] StructuredBuffer<RasterQuad> uRasterQuads;
+            [[vk::binding(12, 0)]] StructuredBuffer<uint> uLightGrid;
+            [[vk::binding(13, 0)]] RWStructuredBuffer<uint64_t> uVisBuffer;
+            [[vk::binding(14, 0)]] RWStructuredBuffer<uint> uTileTotals;
+            [[vk::binding(15, 0)]] RWStructuredBuffer<uint> uDiagCounters;
+            [[vk::binding(16, 0)]] RWStructuredBuffer<float4> uOut;
+            [[vk::binding(17, 0)]] Sampler2D<float4> uAtlas;
+            [[vk::binding(18, 0)]] Sampler2D<float4> uLightmap;
+            [[vk::binding(19, 0)]] Sampler2D<float> uHiZ;
+
+            #if USE_SHARED_INT64_ATOMICS
+            groupshared uint64_t g_TileVis[64];
+            #else
+            groupshared uint g_TileDepth[64];
+            groupshared uint g_TilePrimId[64];
+            #endif
+
+            [shader("compute")]
+            [numthreads(64, 1, 1)]
+            void probeMain(uint3 tid : SV_DispatchThreadID, uint gtid : SV_GroupIndex)
+            {
+                let idx = tid.x;
+                let frame = uFrame[0];
+                let shading = uShading[0];
+                let q = uQuads[idx];
+                let edge = uEdges[idx];
+                let work = uWorkItems[idx];
+                let variant = uVariants[idx];
+                let mat = uMaterials[idx];
+                let anim = uAnimFrames[idx];
+                let sec = uSections[idx];
+                let gq = uGeneralQuads[idx];
+                var rq = uRasterQuads[idx];
+
+                let dir = unpackQuadDir(q);
+                let basis = buildPlaneBasis(dir);
+                let col0 = extractColumn(frame.camRelViewProj, 0);
+                let inFrustum = intersectsFrustumAabb(frame.frustumPlanes, float3(0.0), float3(16.0));
+                let front = isAxialFrontFacing(dir, basis.originOffset, frame.timingAndClip.z);
+                let occluded = isSectionOccludedByHiZ(
+                    uHiZ, frame.camRelViewProj, frame.hiZParams, float3(0.0), float3(16.0), frame.timingAndClip.y);
+
+                let primId = packStaticPrimId(PRIM_STREAM_STATIC_VOXEL, 0u, idx);
+                let visPacked = packVis64(0.75, primId);
+
+            #if USE_SHARED_INT64_ATOMICS
+                g_TileVis[gtid] = EMPTY_VIS_ENTRY;
+                GroupMemoryBarrierWithGroupSync();
+                uint64_t prevShared = 0ULL;
+                InterlockedMax(g_TileVis[gtid], visPacked, prevShared);
+                let mergedVis = g_TileVis[gtid];
+            #else
+                g_TileDepth[gtid] = 0u;
+                g_TilePrimId[gtid] = EMPTY_PRIM_ID;
+                GroupMemoryBarrierWithGroupSync();
+                g_TileDepth[gtid] = asuint(unpackVisRevZ(visPacked));
+                g_TilePrimId[gtid] = unpackVisPrimId(visPacked);
+                let mergedVis = packVis64(asfloat(g_TileDepth[gtid]), g_TilePrimId[gtid]);
+            #endif
+
+                let setup = setupClipQuad(
+                    gq.origin, gq.edgeU, gq.edgeV,
+                    frame.camRelViewProj, frame.viewportAndTiles.xy, frame.timingAndClip.y,
+                    isGeneralDoubleSided(gq), isGeneralTriangle(gq),
+                    primId, getGeneralRenderLayer(gq), gq.materialId);
+                if (setup.valid)
+                {
+                    var localRq = setup.rq;
+                    applyDepthBiasTier(localRq, getGeneralDepthBiasTier(gq));
+                    if (setup.pixelArea <= kMicroMaxPixels)
+                    {
+                        rasterizeMicroQuadOpaque(localRq, setup.pixelRect, frame.viewportAndTiles, uVisBuffer, uTileTotals);
+                    }
+                    else if (setup.pixelArea <= kMicroCutoutMaxPixels)
+                    {
+                        let maskId = getCutoutMaskId(gq, uMaterials);
+                        rasterizeMicroQuadCutout(
+                            localRq, setup.pixelRect, frame.viewportAndTiles,
+                            gq.uvOrigin, gq.uvAxisU, gq.uvAxisV, maskId, 0.5,
+                            uCutoutMasks, uAtlas, uVisBuffer, uTileTotals, uDiagCounters);
+                    }
+                }
+
+                float2 duvDx;
+                float2 duvDy;
+                let planeUv = solveScreenToPlaneUv(
+                    rq.invH_row0, rq.invH_row1, rq.invH_row2, float2(0.5, 0.5), duvDx, duvDy);
+
+                float2 d4Uv;
+                float2 d4Dx;
+                float2 d4Dy;
+                applyD4UvAndDerivs(planeUv, duvDx, duvDy, variant.uvTransform, d4Uv, d4Dx, d4Dy);
+
+                float2 animA;
+                float2 animB;
+                float animBlend;
+                evalAnimFrameUvs(anim, d4Uv, animA, animB, animBlend);
+
+                let vIdx = selectVariantIndex(mat.variantOffset, mat.variantCount, sec.sectionCoord);
+                let aoShade = evalBilinearCornerAo(unpackQuadCornerAoBits(q), d4Uv);
+                let octN = decodeOct16Normal(encodeOct16Normal(basis.normal));
+                let shaded = shadeGeneralQuadPixel(
+                    gq, d4Uv, d4Dx, d4Dy, float3(1.0, 2.0, 3.0), float3(1.0, 1.0, 1.0),
+                    sec.lightGridSlot, false, frame.binAndDebug.y, frame.timingAndClip.x,
+                    shading, uLightGrid, uAtlas, uLightmap);
+
+                let tone = acesFilmicToneMap(shaded.rgb * aoShade + hashMaterialColor(vIdx) * 0.01);
+                let misc = float(isSplitTileWorkItem(work)) + float(inFrustum) + float(front)
+                         + float(occluded) + dot(octN, edge.abc) + col0.x + animA.x + animB.x
+                         + animBlend + float(isSkyVis(mergedVis));
+                uOut[idx] = float4(tone + misc * 1e-6, shaded.a);
+            }
+            """;
+
+    private static final String API_PROBE_SOURCE = """
+            module test_api_probe;
+
+            import api.voxelc_api;
+
+            [shader("compute")]
+            [numthreads(8, 8, 1)]
+            void apiProbeMain(uint3 tid : SV_DispatchThreadID)
+            {
+                let px = tid.xy;
+                if (voxelcIsSky(px))
+                {
+                    g_SceneColor[px] = float4(0.0, 0.0, 0.0, 1.0);
+                    g_SceneDepth[px] = 0.0;
+                    return;
+                }
+                let depth = voxelcReadVisDepth(px);
+                let primId = voxelcReadVisPrimId(px);
+                let tex = g_Textures[0].SampleLevel(float2(0.5, 0.5), 0.0);
+                g_SceneColor[px] = float4(tex.rgb + hashMaterialColor(primId) * 0.01, 1.0);
+                g_SceneDepth[px] = depth;
+            }
+            """;
+
+    private static SlangShaderCompiler compiler;
+
+    @BeforeAll
+    static void setUpCompiler() {
+        compiler = new SlangShaderCompiler();
+    }
+
+    @AfterAll
+    static void tearDownCompiler() {
+        if (compiler != null) {
+            compiler.close();
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"0", "1"})
+    void compilesCommonProbeAndVerifiesExactStd430ArrayStrides(String useSharedInt64Atomics) {
+        ShaderCompileOptions options = ShaderCompileOptions.spirv15(Map.of(
+                "USE_SHARED_INT64_ATOMICS", useSharedInt64Atomics,
+                "RASTER_BATCH_SIZE", "8",
+                "TRANSLUCENT_BATCH_SIZE", "4",
+                "HEAVY_TILE_CHUNK_QUADS", "256",
+                "MICRO_MAX_PIXELS", "16",
+                "MICRO_CUTOUT_MAX_PIXELS", "8"
+        ));
+
+        CompiledShader compiled = compiler.compileSource(
+                "test_common_probe",
+                COMMON_PROBE_SOURCE,
+                "probeMain",
+                Stage.COMPUTE,
+                options
+        );
+
+        byte[] spirv = compiled.bytecode();
+        SpirvTestAssertions.assertValidSpirv(spirv);
+        SpirvTestAssertions.assertSpirvVersionAtLeast(spirv, 1, 5);
+
+        // Spec 7 & 2.x exact std430 ArrayStride contract:
+        // 8 (QuadData), 16 (EdgeEq, TileWorkItem), 24 (MaterialVariant),
+        // 32 (MaterialEntry, DynamicAnimFrame), 48 (SectionMeta),
+        // 64 (CutoutAlphaMask), 80 (GeneralQuad, ShadingUniforms),
+        // 144 (RasterQuad), 256 (FrameUniforms).
+        SpirvTestAssertions.assertContainsArrayStrides(
+                spirv, 8, 16, 24, 32, 48, 64, 80, 144, 256);
+
+        SpirvTestAssertions.assertStructArrayStride(spirv, "QuadData", 8);
+        SpirvTestAssertions.assertStructArrayStride(spirv, "EdgeEq", 16);
+        SpirvTestAssertions.assertStructArrayStride(spirv, "TileWorkItem", 16);
+        SpirvTestAssertions.assertStructArrayStride(spirv, "MaterialVariant", 24);
+        SpirvTestAssertions.assertStructArrayStride(spirv, "MaterialEntry", 32);
+        SpirvTestAssertions.assertStructArrayStride(spirv, "DynamicAnimFrame", 32);
+        SpirvTestAssertions.assertStructArrayStride(spirv, "SectionMeta", 48);
+        SpirvTestAssertions.assertStructArrayStride(spirv, "CutoutAlphaMask", 64);
+        SpirvTestAssertions.assertStructArrayStride(spirv, "GeneralQuad", 80);
+        SpirvTestAssertions.assertStructArrayStride(spirv, "ShadingUniforms", 80);
+        SpirvTestAssertions.assertStructArrayStride(spirv, "RasterQuad", 144);
+        SpirvTestAssertions.assertStructArrayStride(spirv, "FrameUniforms", 256);
+    }
+
+    @Test
+    void compilesPublicVoxelcApiSdkModuleToSpirv15() {
+        CompiledShader compiled = compiler.compileSource(
+                "test_api_probe",
+                API_PROBE_SOURCE,
+                "apiProbeMain",
+                Stage.COMPUTE,
+                ShaderCompileOptions.spirv15()
+        );
+
+        byte[] spirv = compiled.bytecode();
+        SpirvTestAssertions.assertValidSpirv(spirv);
+        SpirvTestAssertions.assertSpirvVersionAtLeast(spirv, 1, 5);
+        SpirvTestAssertions.assertStructArrayStride(spirv, "FrameUniforms", 256);
+    }
+
+    @Test
+    void reportsBuildTagAndThrowsOnInvalidSlangSource() {
+        assertFalse(compiler.slangBuildTag().isBlank());
+
+        ShaderCompilationException ex = assertThrows(
+                ShaderCompilationException.class,
+                () -> compiler.compileSource(
+                        "broken_probe",
+                        "module broken_probe; [shader(\"compute\")] void main() { syntax error here; }",
+                        "main",
+                        Stage.COMPUTE,
+                        ShaderCompileOptions.spirv15()
+                )
+        );
+        assertTrue(ex.getMessage().contains("broken_probe"));
+    }
+}

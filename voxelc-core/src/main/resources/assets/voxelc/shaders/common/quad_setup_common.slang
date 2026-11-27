@@ -1,0 +1,408 @@
+module quad_setup_common;
+
+import common.config;
+import common.v2_types;
+import common.visibility;
+import common.quad_math;
+import common.material_eval;
+
+// Shared near-plane clipping, screen homography setup, depth bias, and Nanite micro-quad
+// direct scatter for both quad_setup and quad_setup_dynamic (Spec 2.5, 4.4, 5.1 #6, 6.1).
+
+public struct ClipSetupResult
+{
+    public bool valid;
+    public RasterQuad rq;
+    public int4 pixelRect; // (minPx, minPy, maxPx, maxPy)
+    public uint pixelArea;
+};
+
+public uint packCornerBits(float a, float b)
+{
+    return (a > 0.0 ? 1u : 0u) | (b > 0.0 ? 2u : 0u);
+}
+
+public EdgeEq makeEdgeEq(float3 abc)
+{
+    EdgeEq e;
+    e.abc = abc;
+    e.cornerBits = packCornerBits(abc.x, abc.y);
+    return e;
+}
+
+// Clips a convex clip-space polygon (up to 4 input vertices) against w >= nearEps.
+// Returns the clipped vertex count (0..5).
+public int clipPolygonNearW(
+    float4 inVerts[4],
+    int inCount,
+    float nearEps,
+    out float4 outVerts[5])
+{
+    int outCount = 0;
+    [unroll]
+    for (int i = 0; i < 5; ++i)
+    {
+        outVerts[i] = float4(0.0, 0.0, 0.0, 1.0);
+    }
+    if (inCount <= 0)
+    {
+        return 0;
+    }
+
+    var prev = inVerts[inCount - 1];
+    var prevInside = prev.w >= nearEps;
+
+    for (int i = 0; i < inCount; ++i)
+    {
+        let curr = inVerts[i];
+        let currInside = curr.w >= nearEps;
+
+        if (currInside != prevInside)
+        {
+            let denom = curr.w - prev.w;
+            let t = abs(denom) > 1e-12 ? saturate((nearEps - prev.w) / denom) : 0.0;
+            if (outCount < 5)
+            {
+                outVerts[outCount++] = lerp(prev, curr, t);
+            }
+        }
+        if (currInside && outCount < 5)
+        {
+            outVerts[outCount++] = curr;
+        }
+        prev = curr;
+        prevInside = currInside;
+    }
+    return outCount;
+}
+
+// Scales Reversed-Z depth plane, maxNdcZ, and 5th edge by (1.0 + tier * 5e-4) (Spec 4.4).
+public void applyDepthBiasTier(inout RasterQuad rq, uint tier)
+{
+    if (tier == 0u)
+    {
+        return;
+    }
+    let scale = 1.0 + float(tier) * 5e-4;
+    rq.depthPlane *= scale;
+    rq.maxNdcZ = clamp(rq.maxNdcZ * scale, 0.0, 1.0);
+    // 5th edge: ndcZ <= 1.0  <=>  1.0 - dot(depthPlane, (px, py, 1)) >= 0
+    rq.edges[4] = makeEdgeEq(float3(-rq.depthPlane.x, -rq.depthPlane.y, 1.0 - rq.depthPlane.z));
+}
+
+// Builds a 144B RasterQuad and clamped screen pixel AABB from camera-relative origin, edgeU, edgeV.
+public ClipSetupResult setupClipQuad(
+    float3 originCamRel,
+    float3 edgeU,
+    float3 edgeV,
+    float4x4 camRelViewProj,
+    uint2 viewport,
+    float nearEps,
+    bool doubleSided,
+    bool isTriangle,
+    uint primId,
+    uint renderLayer,
+    uint materialId)
+{
+    ClipSetupResult res;
+    res.valid = false;
+    res.pixelRect = int4(0, 0, -1, -1);
+    res.pixelArea = 0u;
+
+    let c0 = mul(camRelViewProj, float4(originCamRel, 1.0));
+    let du = mul(camRelViewProj, float4(edgeU, 0.0));
+    let dv = mul(camRelViewProj, float4(edgeV, 0.0));
+
+    float4 polyIn[4];
+    polyIn[0] = c0;
+    polyIn[1] = c0 + du;
+    if (isTriangle)
+    {
+        polyIn[2] = c0 + dv;
+        polyIn[3] = c0;
+    }
+    else
+    {
+        polyIn[2] = c0 + du + dv;
+        polyIn[3] = c0 + dv;
+    }
+
+    float4 clipped[5];
+    let clipCount = clipPolygonNearW(polyIn, isTriangle ? 3 : 4, nearEps, clipped);
+    if (clipCount < 3)
+    {
+        return res;
+    }
+
+    let fw = float(viewport.x);
+    let fh = float(viewport.y);
+    var minPx = float2(fw, fh);
+    var maxPx = float2(-1.0, -1.0);
+    var maxNdcZ = 0.0;
+
+    for (int i = 0; i < clipCount; ++i)
+    {
+        let invW = rcp(max(clipped[i].w, nearEps));
+        let ndc = clipped[i].xyz * invW;
+        let px = float2((ndc.x * 0.5 + 0.5) * fw, (ndc.y * 0.5 + 0.5) * fh);
+        minPx = min(minPx, px);
+        maxPx = max(maxPx, px);
+        maxNdcZ = max(maxNdcZ, clamp(ndc.z, 0.0, 1.0));
+    }
+
+    let iMinX = max(0, int(floor(minPx.x)));
+    let iMinY = max(0, int(floor(minPx.y)));
+    let iMaxX = min(int(viewport.x) - 1, int(floor(maxPx.x)));
+    let iMaxY = min(int(viewport.y) - 1, int(floor(maxPx.y)));
+    if (iMinX > iMaxX || iMinY > iMaxY)
+    {
+        return res;
+    }
+
+    // Build 3x3 screen homography H mapping (u, v, 1) -> (px * w, py * w, w).
+    let hx = float3(
+        (du.x + du.w) * 0.5 * fw,
+        (dv.x + dv.w) * 0.5 * fw,
+        (c0.x + c0.w) * 0.5 * fw
+    );
+    let hy = float3(
+        (du.y + du.w) * 0.5 * fh,
+        (dv.y + dv.w) * 0.5 * fh,
+        (c0.y + c0.w) * 0.5 * fh
+    );
+    let hw = float3(du.w, dv.w, c0.w);
+
+    // Cofactor matrix of H = [hx; hy; hw].
+    let cof0 = cross(hy, hw);
+    let cof1 = cross(hw, hx);
+    let cof2 = cross(hx, hy);
+    let det = dot(hx, cof0);
+
+    if (abs(det) < 1e-12)
+    {
+        return res;
+    }
+    if (!doubleSided && det < 0.0)
+    {
+        return res;
+    }
+
+    let invDet = rcp(det);
+    // Rows of inv(H) = transpose([cof0, cof1, cof2]) * invDet.
+    let invH0 = float3(cof0.x, cof1.x, cof2.x) * invDet;
+    let invH1 = float3(cof0.y, cof1.y, cof2.y) * invDet;
+    let invH2 = float3(cof0.z, cof1.z, cof2.z) * invDet;
+
+    // Sign ensures w > 0 yields positive edge functions for inside pixels.
+    let wSign = det >= 0.0 ? 1.0 : -1.0;
+    let eU = invH0 * wSign;
+    let eV = invH1 * wSign;
+    let eW = invH2 * wSign;
+
+    // Depth plane: ndcZ = (du.z*u + dv.z*v + c0.z) / w = dot(float3(du.z, dv.z, c0.z), inv(H) * (px, py, 1)).
+    let hz = float3(du.z, dv.z, c0.z);
+    let depthPlane = float3(
+        dot(hz, float3(invH0.x, invH1.x, invH2.x)),
+        dot(hz, float3(invH0.y, invH1.y, invH2.y)),
+        dot(hz, float3(invH0.z, invH1.z, invH2.z))
+    );
+
+    RasterQuad rq;
+    if (isTriangle)
+    {
+        rq.edges[0] = makeEdgeEq(eU);
+        rq.edges[1] = makeEdgeEq(eV);
+        rq.edges[2] = makeEdgeEq(eW - eU - eV);
+        rq.edges[3] = rq.edges[2];
+    }
+    else
+    {
+        rq.edges[0] = makeEdgeEq(eU);
+        rq.edges[1] = makeEdgeEq(eW - eU);
+        rq.edges[2] = makeEdgeEq(eV);
+        rq.edges[3] = makeEdgeEq(eW - eV);
+    }
+    rq.edges[4] = makeEdgeEq(float3(-depthPlane.x, -depthPlane.y, 1.0 - depthPlane.z));
+    rq.invH_row0 = invH0;
+    rq.primId = primId;
+    rq.invH_row1 = invH1;
+    rq.rasterFlags = (renderLayer & 0x3u) | ((materialId & 0x3FFFFFFFu) << 2u);
+    rq.invH_row2 = invH2;
+    rq.maxNdcZ = maxNdcZ;
+    rq.depthPlane = depthPlane;
+    rq.pad0 = 0u;
+
+    res.valid = true;
+    res.rq = rq;
+    res.pixelRect = int4(iMinX, iMinY, iMaxX, iMaxY);
+    res.pixelArea = uint((iMaxX - iMinX + 1) * (iMaxY - iMinY + 1));
+    return res;
+}
+
+bool testFiveEdges(RasterQuad rq, float3 p)
+{
+    return dot(rq.edges[0].abc, p) >= 0.0
+        && dot(rq.edges[1].abc, p) >= 0.0
+        && dot(rq.edges[2].abc, p) >= 0.0
+        && dot(rq.edges[3].abc, p) >= 0.0
+        && dot(rq.edges[4].abc, p) >= 0.0;
+}
+
+bool evalMicroQuadPixel(
+    RasterQuad rq,
+    int px,
+    int py,
+    uint width,
+    out float3 p,
+    out uint pixelIdx,
+    out uint64_t packed)
+{
+    p = float3(float(px) + 0.5, float(py) + 0.5, 1.0);
+    pixelIdx = 0u;
+    packed = EMPTY_VIS_ENTRY;
+    if (!testFiveEdges(rq, p))
+    {
+        return false;
+    }
+    let revZ = clamp(dot(rq.depthPlane, p), 0.0, 1.0);
+    if (revZ <= 0.0)
+    {
+        return false;
+    }
+    pixelIdx = uint(py) * width + uint(px);
+    packed = packVis64(revZ, rq.primId);
+    return true;
+}
+
+bool commitMicroQuadPixel(
+    int px,
+    int py,
+    uint numTilesX,
+    uint pixelIdx,
+    uint64_t packed,
+    RWStructuredBuffer<uint64_t> visBuffer,
+    RWStructuredBuffer<uint> tileTotalCounts)
+{
+    if (!writeVisMaxPrechecked(visBuffer, pixelIdx, packed))
+    {
+        return false;
+    }
+    // Spec 5.1 #6: plain non-atomic store prevents Blit from skipping micro-quad-only tiles.
+    let tileIdx = (uint(py) >> kTileHShift) * numTilesX + (uint(px) >> kTileWShift);
+    tileTotalCounts[tileIdx] = 1u;
+    return true;
+}
+
+// Nanite Micro-Quad Direct Scatter (Opaque) (Spec 4.4 & 5.1 #6).
+// Returns true if at least one pixel was written to visBuffer.
+public bool rasterizeMicroQuadOpaque(
+    RasterQuad rq,
+    int4 pixelRect,
+    uint4 viewportAndTiles,
+    RWStructuredBuffer<uint64_t> visBuffer,
+    RWStructuredBuffer<uint> tileTotalCounts)
+{
+    let width = viewportAndTiles.x;
+    let numTilesX = viewportAndTiles.z;
+    var wroteAny = false;
+
+    for (int py = pixelRect.y; py <= pixelRect.w; ++py)
+    {
+        for (int px = pixelRect.x; px <= pixelRect.z; ++px)
+        {
+            float3 p;
+            uint pixelIdx;
+            uint64_t packed;
+            if (!evalMicroQuadPixel(rq, px, py, width, p, pixelIdx, packed))
+            {
+                continue;
+            }
+            if (commitMicroQuadPixel(px, py, numTilesX, pixelIdx, packed, visBuffer, tileTotalCounts))
+            {
+                wroteAny = true;
+            }
+        }
+    }
+    return wroteAny;
+}
+
+// Nanite Micro-Quad Direct Scatter (Cutout with 16x16 CutoutAlphaMask fast path) (Spec 4.4 & 5.1 #6).
+public bool rasterizeMicroQuadCutout(
+    RasterQuad rq,
+    int4 pixelRect,
+    uint4 viewportAndTiles,
+    float2 uvOrigin,
+    float2 uvAxisU,
+    float2 uvAxisV,
+    uint cutoutMaskId,
+    float alphaThreshold,
+    StructuredBuffer<CutoutAlphaMask> cutoutAlphaMasks,
+    Sampler2D<float4> albedoSampler,
+    RWStructuredBuffer<uint64_t> visBuffer,
+    RWStructuredBuffer<uint> tileTotalCounts,
+    RWStructuredBuffer<uint> diagCounters)
+{
+    let width = viewportAndTiles.x;
+    let numTilesX = viewportAndTiles.z;
+    var wroteAny = false;
+    var maskHits = 0u;
+
+    for (int py = pixelRect.y; py <= pixelRect.w; ++py)
+    {
+        for (int px = pixelRect.x; px <= pixelRect.z; ++px)
+        {
+            float3 p;
+            uint pixelIdx;
+            uint64_t packed;
+            if (!evalMicroQuadPixel(rq, px, py, width, p, pixelIdx, packed))
+            {
+                continue;
+            }
+            // Read-Before-Atomic Early-Z BEFORE alpha test (Spec 4.4).
+            if (packed <= visBuffer[pixelIdx])
+            {
+                continue;
+            }
+
+            float2 duvDx;
+            float2 duvDy;
+            let quadUv = solveScreenToPlaneUv(
+                rq.invH_row0, rq.invH_row1, rq.invH_row2, p.xy, duvDx, duvDy);
+
+            let maskResult = testCutoutAlphaMask(cutoutAlphaMasks, cutoutMaskId, quadUv);
+            if (maskResult == CUTOUT_MASK_EMPTY)
+            {
+                maskHits++;
+                continue;
+            }
+            if (maskResult == CUTOUT_MASK_OPAQUE)
+            {
+                maskHits++;
+            }
+            else
+            {
+                float2 texUv;
+                float2 dtexDx;
+                float2 dtexDy;
+                evalAffineUvAndDerivs(uvOrigin, uvAxisU, uvAxisV, quadUv, duvDx, duvDy, texUv, dtexDx, dtexDy);
+                let alpha = albedoSampler.SampleGrad(texUv, dtexDx, dtexDy).a;
+                if (alpha < alphaThreshold)
+                {
+                    continue;
+                }
+            }
+
+            if (commitMicroQuadPixel(px, py, numTilesX, pixelIdx, packed, visBuffer, tileTotalCounts))
+            {
+                wroteAny = true;
+            }
+        }
+    }
+
+    if (maskHits > 0u)
+    {
+        uint prevHits = 0u;
+        InterlockedAdd(diagCounters[DIAG_CUTOUT_MASK_HITS], maskHits, prevHits);
+    }
+    return wroteAny;
+}

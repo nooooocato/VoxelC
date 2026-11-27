@@ -1,0 +1,159 @@
+module material_eval;
+
+import common.v2_types;
+
+// Material UV evaluation, D4 symmetry transforms, 16x16 CutoutAlphaMask testing,
+// variant hashing, and DynamicAnimFrame UV interpolation (Spec 2.6, 4.2, 6.1).
+
+public static const uint CUTOUT_MASK_EMPTY = 0u;
+public static const uint CUTOUT_MASK_OPAQUE = 1u;
+public static const uint CUTOUT_MASK_INDETERMINATE = 2u;
+
+// Canonicalizes D4 transform bitfield: [1:0] rot90 (0..3), [2] flipU, [3] flipV.
+public uint canonicalizeUvTransform(uint rawTransform)
+{
+    var rot = rawTransform & 0x3u;
+    var flipU = (rawTransform >> 2u) & 0x1u;
+    var flipV = (rawTransform >> 3u) & 0x1u;
+    // flipU + flipV == 180-degree rotation.
+    if (flipU != 0u && flipV != 0u)
+    {
+        rot = (rot + 2u) & 0x3u;
+        flipU = 0u;
+        flipV = 0u;
+    }
+    return rot | (flipU << 2u) | (flipV << 3u);
+}
+
+// Applies D4 transform (flipU, flipV, rot90) to tile-local UV [0, 1]^2 and its screen-space Jacobian.
+public void applyD4UvAndDerivs(
+    float2 st,
+    float2 dstDx,
+    float2 dstDy,
+    uint uvTransform,
+    out float2 outUv,
+    out float2 outDuvDx,
+    out float2 outDuvDy)
+{
+    let canon = canonicalizeUvTransform(uvTransform);
+    let rot = canon & 0x3u;
+    let flipU = ((canon >> 2u) & 0x1u) != 0u;
+    let flipV = ((canon >> 3u) & 0x1u) != 0u;
+
+    var p = st;
+    var dx = dstDx;
+    var dy = dstDy;
+
+    if (flipU)
+    {
+        p.x = 1.0 - p.x;
+        dx.x = -dx.x;
+        dy.x = -dy.x;
+    }
+    if (flipV)
+    {
+        p.y = 1.0 - p.y;
+        dx.y = -dx.y;
+        dy.y = -dy.y;
+    }
+
+    switch (rot)
+    {
+        case 1u: // 90 deg CW: (x, y) -> (1 - y, x)
+            outUv = float2(1.0 - p.y, p.x);
+            outDuvDx = float2(-dx.y, dx.x);
+            outDuvDy = float2(-dy.y, dy.x);
+            break;
+        case 2u: // 180 deg: (x, y) -> (1 - x, 1 - y)
+            outUv = float2(1.0 - p.x, 1.0 - p.y);
+            outDuvDx = float2(-dx.x, -dx.y);
+            outDuvDy = float2(-dy.x, -dy.y);
+            break;
+        case 3u: // 270 deg CW: (x, y) -> (y, 1 - x)
+            outUv = float2(p.y, 1.0 - p.x);
+            outDuvDx = float2(dx.y, -dx.x);
+            outDuvDy = float2(dy.y, -dy.x);
+            break;
+        default:
+            outUv = p;
+            outDuvDx = dx;
+            outDuvDy = dy;
+            break;
+    }
+}
+
+public void evalAffineUvAndDerivs(
+    float2 uvOrigin,
+    float2 uvAxisU,
+    float2 uvAxisV,
+    float2 uv,
+    float2 duvDx,
+    float2 duvDy,
+    out float2 outTexUv,
+    out float2 outDtexDx,
+    out float2 outDtexDy)
+{
+    outTexUv = uvOrigin + uvAxisU * uv.x + uvAxisV * uv.y;
+    outDtexDx = uvAxisU * duvDx.x + uvAxisV * duvDx.y;
+    outDtexDy = uvAxisU * duvDy.x + uvAxisV * duvDy.y;
+}
+
+// Conservative 16x16 CutoutAlphaMask bit-test (Spec 2.6 & 4.4).
+// maskId is 1-based (0 = no mask -> CUTOUT_MASK_INDETERMINATE).
+public uint testCutoutAlphaMask(
+    StructuredBuffer<CutoutAlphaMask> masks,
+    uint maskId,
+    float2 spriteLocalUv)
+{
+    if (maskId == 0u)
+    {
+        return CUTOUT_MASK_INDETERMINATE;
+    }
+    let tx = uint(clamp(floor(frac(spriteLocalUv.x) * 16.0), 0.0, 15.0));
+    let ty = uint(clamp(floor(frac(spriteLocalUv.y) * 16.0), 0.0, 15.0));
+    let bitIdx = (ty << 4u) | tx;
+    let wordIdx = bitIdx >> 5u;
+    let bitMask = 1u << (bitIdx & 31u);
+
+    let mask = masks[maskId - 1u];
+    if ((mask.emptyBits[wordIdx] & bitMask) != 0u)
+    {
+        return CUTOUT_MASK_EMPTY;
+    }
+    if ((mask.opaqueBits[wordIdx] & bitMask) != 0u)
+    {
+        return CUTOUT_MASK_OPAQUE;
+    }
+    return CUTOUT_MASK_INDETERMINATE;
+}
+
+public uint worldVoxelHash(int3 worldVoxel)
+{
+    uint h = uint(worldVoxel.x) * 3129871u
+           ^ (uint(worldVoxel.z) * 116129781u)
+           ^ uint(worldVoxel.y);
+    h = h * h * 42317861u + h * 11u;
+    return h >> 16u;
+}
+
+public uint selectVariantIndex(uint variantOffset, uint variantCount, int3 worldVoxel)
+{
+    if (variantCount <= 1u)
+    {
+        return variantOffset;
+    }
+    return variantOffset + (worldVoxelHash(worldVoxel) % variantCount);
+}
+
+public void evalAnimFrameUvs(
+    DynamicAnimFrame anim,
+    float2 localUv,
+    out float2 uvA,
+    out float2 uvB,
+    out float blend)
+{
+    let wrapped = frac(localUv);
+    uvA = anim.uvOffsetA + wrapped * anim.uvSize;
+    uvB = anim.uvOffsetB + wrapped * anim.uvSize;
+    blend = (anim.flags & 0x1u) != 0u ? saturate(anim.blendFactor) : 0.0;
+}

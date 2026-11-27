@@ -1,0 +1,105 @@
+module config;
+
+// VoxelC compile-time specialization macros (Spec 3.4 & 6.1).
+// Session-level preprocessor defines override these defaults before module compilation.
+
+#ifndef TILE_W
+#define TILE_W 32
+#endif
+
+#ifndef TILE_H
+#define TILE_H 32
+#endif
+
+#ifndef TILE_W_SHIFT
+#define TILE_W_SHIFT 5
+#endif
+
+#ifndef TILE_H_SHIFT
+#define TILE_H_SHIFT 5
+#endif
+
+#ifndef SUB_TILE_COUNT
+#define SUB_TILE_COUNT 1
+#endif
+
+#ifndef RASTER_LOCAL_X
+#define RASTER_LOCAL_X 8
+#endif
+
+#ifndef RASTER_LOCAL_Y
+#define RASTER_LOCAL_Y 8
+#endif
+
+#ifndef CULL_LOCAL_X
+#define CULL_LOCAL_X 64
+#endif
+
+#ifndef CLEAR_LOCAL_X
+#define CLEAR_LOCAL_X 64
+#endif
+
+#ifndef HIZ_LOCAL_X
+#define HIZ_LOCAL_X 8
+#endif
+
+#ifndef HIZ_LOCAL_Y
+#define HIZ_LOCAL_Y 8
+#endif
+
+#ifndef RASTER_BATCH_SIZE
+#define RASTER_BATCH_SIZE 8
+#endif
+
+#ifndef TRANSLUCENT_BATCH_SIZE
+#define TRANSLUCENT_BATCH_SIZE 4
+#endif
+
+#ifndef HEAVY_TILE_CHUNK_QUADS
+#define HEAVY_TILE_CHUNK_QUADS 256
+#endif
+
+#ifndef MICRO_MAX_PIXELS
+#define MICRO_MAX_PIXELS 16
+#endif
+
+#ifndef MICRO_CUTOUT_MAX_PIXELS
+#define MICRO_CUTOUT_MAX_PIXELS 8
+#endif
+
+#ifndef USE_SHARED_INT64_ATOMICS
+#define USE_SHARED_INT64_ATOMICS 0
+#endif
+
+#ifndef ENABLE_TILE_LIGHTS
+#define ENABLE_TILE_LIGHTS 0
+#endif
+
+public static const uint kTileW = TILE_W;
+public static const uint kTileH = TILE_H;
+public static const uint kTileWShift = TILE_W_SHIFT;
+public static const uint kTileHShift = TILE_H_SHIFT;
+public static const uint kSubTileCount = SUB_TILE_COUNT;
+public static const uint kTilePixels = TILE_W * TILE_H;
+public static const uint kHalfTileH = TILE_H / 2;
+public static const uint kHalfTilePixels = TILE_W * (TILE_H / 2);
+
+public static const uint kRasterLocalX = RASTER_LOCAL_X;
+public static const uint kRasterLocalY = RASTER_LOCAL_Y;
+public static const uint kCullLocalX = CULL_LOCAL_X;
+public static const uint kClearLocalX = CLEAR_LOCAL_X;
+public static const uint kHizLocalX = HIZ_LOCAL_X;
+public static const uint kHizLocalY = HIZ_LOCAL_Y;
+
+public static const uint kRasterBatchSize = RASTER_BATCH_SIZE;
+public static const uint kTranslucentBatchSize = TRANSLUCENT_BATCH_SIZE;
+public static const uint kHeavyTileChunkQuads = HEAVY_TILE_CHUNK_QUADS;
+public static const uint kMicroMaxPixels = MICRO_MAX_PIXELS;
+public static const uint kMicroCutoutMaxPixels = MICRO_CUTOUT_MAX_PIXELS;
+public static const uint kUseSharedInt64Atomics = USE_SHARED_INT64_ATOMICS;
+public static const uint kEnableTileLights = ENABLE_TILE_LIGHTS;
+
+// Hard architectural ceilings (Spec 2.1, 3.6, 5.2).
+public static const uint kMaxResidentSections = 16384u;
+public static const uint kMaxRasterQuads = 4194304u;
+public static const uint kNoTileSentinel = 0xFFFFFFFFu;

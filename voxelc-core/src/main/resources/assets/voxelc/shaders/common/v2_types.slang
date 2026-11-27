@@ -1,0 +1,391 @@
+module v2_types;
+
+// Authoritative std430 GPU structs and bitfield contracts (Spec 2.1 - 2.8, 3.3).
+// Every struct size and ArrayStride MUST match Java codecs and SPIR-V contract tests.
+
+// --- PrimId Constants & Bitfields (Spec 2.1) ---
+public static const uint PRIM_STREAM_STATIC_VOXEL = 0u;
+public static const uint PRIM_STREAM_STATIC_GENERAL = 1u;
+public static const uint PRIM_STREAM_DYNAMIC_GENERAL = 2u;
+public static const uint PRIM_STREAM_RESERVED = 3u;
+public static const uint EMPTY_PRIM_ID = 0xFFFFFFFFu;
+
+// --- Render Layer & Alpha Cutoff Constants (Spec 2.4) ---
+public static const uint RENDER_LAYER_OPAQUE = 0u;
+public static const uint RENDER_LAYER_CUTOUT = 1u;
+public static const uint RENDER_LAYER_TRANSLUCENT = 2u;
+
+public static const uint ALPHA_CUTOFF_NONE = 0u;
+public static const uint ALPHA_CUTOFF_0_1 = 1u;
+public static const uint ALPHA_CUTOFF_0_5 = 2u;
+public static const uint ALPHA_CUTOFF_DITHER = 3u;
+
+// --- Material Tint Types (Spec 2.6) ---
+public static const uint TINT_NONE = 0u;
+public static const uint TINT_GRASS = 1u;
+public static const uint TINT_FOLIAGE = 2u;
+public static const uint TINT_DRY_FOLIAGE = 3u;
+public static const uint TINT_WATER = 4u;
+public static const uint TINT_CONSTANT = 5u;
+public static const uint TINT_GRASS_SIDE = 6u;
+
+// --- QuadData Flags (Spec 2.2) ---
+public static const uint QUAD_FLAG_BIOME_TINT = 1u;
+
+// --- Debug View Mode IDs (Spec 3.2) ---
+public static const uint DEBUG_MODE_OFF = 0u;
+public static const uint DEBUG_MODE_NORMAL_MATERIAL = 1u;
+public static const uint DEBUG_MODE_REVERSED_Z_DEPTH = 2u;
+public static const uint DEBUG_MODE_TILE_HEATMAP = 3u;
+public static const uint DEBUG_MODE_SHADED = 5u;
+public static const uint DEBUG_MODE_SECTION_BOUNDARY = 6u;
+public static const uint DEBUG_MODE_UV_AO = 7u;
+public static const uint DEBUG_MODE_HIZ_PYRAMID = 8u;
+public static const uint DEBUG_MODE_WIREFRAME = 9u;
+public static const uint DEBUG_MODE_WHITE_AO = 10u;
+
+// --- GpuDiagnosticCounters Indices (Spec 3.3, 20 x uint32 = 80B) ---
+public static const uint DIAG_BIN_INDEX_OVERFLOWS = 0u;
+public static const uint DIAG_VISIBLE_SECTIONS = 1u;
+public static const uint DIAG_CULLED_SECTIONS = 2u;
+public static const uint DIAG_BINNED_QUADS = 3u;
+public static const uint DIAG_RASTERIZED_QUADS = 4u;
+public static const uint DIAG_MAX_TILE_QUADS = 5u;
+public static const uint DIAG_ACTIVE_TILES = 6u;
+public static const uint DIAG_TOTAL_TILE_QUADS_SUM = 7u;
+public static const uint DIAG_HIZ_CULLED_SECTIONS = 8u;
+public static const uint DIAG_HIZ_RESURRECTED_SECTIONS = 9u;
+public static const uint DIAG_SETUP_OVERFLOWS = 10u;
+public static const uint DIAG_MICRO_RASTERIZED_QUADS = 11u;
+public static const uint DIAG_SPLIT_HEAVY_TILES = 12u;
+public static const uint DIAG_CUTOUT_MASK_HITS = 13u;
+public static const uint DIAG_SUBBLOCK_EARLYZ_PRUNED = 14u;
+public static const uint DIAG_MIN_ACTIVE_TILE_QUADS = 15u;
+public static const uint DIAG_HEAVIEST_TILE_ID = 16u;
+public static const uint DIAG_RASTER_SHARED_ATOMICS = 17u;
+public static const uint DIAG_SUBBLOCK_SLOTS_TESTED = 18u;
+public static const uint DIAG_SUBBLOCK_SLOTS_ACCEPTED = 19u;
+
+// --- PrimId Helpers (Spec 2.1) ---
+public uint packStaticPrimId(uint streamType, uint ownerSlot, uint localIndex)
+{
+    return ((streamType & 0x3u) << 30u)
+         | ((ownerSlot & 0x3FFFu) << 16u)
+         | (localIndex & 0xFFFFu);
+}
+
+public uint packDynamicPrimId(uint dynamicIndex)
+{
+    return (PRIM_STREAM_DYNAMIC_GENERAL << 30u) | (dynamicIndex & 0x3FFFFFFFu);
+}
+
+public uint unpackPrimStreamType(uint primId)
+{
+    return (primId >> 30u) & 0x3u;
+}
+
+public uint unpackPrimOwnerSlot(uint primId)
+{
+    return (primId >> 16u) & 0x3FFFu;
+}
+
+public uint unpackPrimLocalIndex(uint primId)
+{
+    return primId & 0xFFFFu;
+}
+
+public uint unpackPrimDynamicIndex(uint primId)
+{
+    return primId & 0x3FFFFFFFu;
+}
+
+// --- 2.2 QuadData (8 Bytes, std430 ArrayStride = 8) ---
+public struct QuadData
+{
+    public uint word0;
+    public uint word1;
+};
+
+public uint3 unpackQuadPos(QuadData q)
+{
+    return uint3(q.word0 & 0xFu, (q.word0 >> 4u) & 0xFu, (q.word0 >> 8u) & 0xFu);
+}
+
+public uint2 unpackQuadSize(QuadData q)
+{
+    return uint2(((q.word0 >> 12u) & 0xFu) + 1u, ((q.word0 >> 16u) & 0xFu) + 1u);
+}
+
+public uint unpackQuadDir(QuadData q)
+{
+    return (q.word0 >> 20u) & 0x7u;
+}
+
+public uint unpackQuadCornerAoBits(QuadData q)
+{
+    return (q.word0 >> 23u) & 0xFFu;
+}
+
+public uint unpackQuadFlags(QuadData q)
+{
+    return (q.word0 >> 31u) & 0x1u;
+}
+
+public uint unpackQuadMaterialId(QuadData q)
+{
+    return q.word1 & 0xFFFFu;
+}
+
+public bool isQuadCenterOccluded(QuadData q)
+{
+    return ((q.word1 >> 16u) & 0x1u) != 0u;
+}
+
+public uint unpackQuadBiomeIdx(QuadData q)
+{
+    return (q.word1 >> 24u) & 0xFFu;
+}
+
+// --- 2.5 EdgeEq (16 Bytes, std430 ArrayStride = 16) ---
+public struct EdgeEq
+{
+    public float3 abc;
+    public uint cornerBits;
+};
+
+// --- 2.5 TileWorkItem (16 Bytes, std430 ArrayStride = 16) ---
+public struct TileWorkItem
+{
+    public uint tileId;
+    public uint quadOffset;
+    public uint quadCount;
+    public uint flags;
+};
+
+public bool isSplitTileWorkItem(TileWorkItem item)
+{
+    return (item.flags & 0x1u) != 0u;
+}
+
+// --- 2.6 MaterialVariant (24 Bytes, std430 ArrayStride = 24) ---
+public struct MaterialVariant
+{
+    public float2 uvMin;
+    public float2 uvMax;
+    public uint uvTransform;
+    public uint extraFlags;
+};
+
+// --- 2.6 MaterialEntry (32 Bytes, std430 ArrayStride = 32) ---
+public struct MaterialEntry
+{
+    public uint variantOffset;
+    public uint variantCount;
+    public uint tintType;
+    public uint flags;
+    public uint overlayMatId;
+    public uint textureSlot;
+    public uint animSlot;
+    public uint cutoutMaskId;
+};
+
+public bool isMaterialEmissive(MaterialEntry m)
+{
+    return (m.flags & 0x1u) != 0u;
+}
+
+public bool isMaterialDoubleSided(MaterialEntry m)
+{
+    return ((m.flags >> 1u) & 0x1u) != 0u;
+}
+
+public uint getMaterialAlphaCutoffMode(MaterialEntry m)
+{
+    return (m.flags >> 2u) & 0x3u;
+}
+
+// --- 2.6 DynamicAnimFrame (32 Bytes, std430 ArrayStride = 32) ---
+public struct DynamicAnimFrame
+{
+    public float2 uvOffsetA;
+    public float2 uvOffsetB;
+    public float2 uvSize;
+    public float blendFactor;
+    public uint flags;
+};
+
+// --- 2.3 SectionMeta (48 Bytes, std430 ArrayStride = 48) ---
+public struct SectionMeta
+{
+    public int3 sectionCoord;
+    public uint voxelQuadOffset;
+    public uint voxelQuadCount;
+    public uint generalQuadOffset;
+    public uint generalQuadCount;
+    public uint occupancyOffset;
+    public uint lodAndFlags;
+    public uint lightGridSlot;
+    public uint2 reserved;
+};
+
+public bool isSectionActive(SectionMeta meta)
+{
+    return ((meta.lodAndFlags >> 2u) & 0x1u) != 0u;
+}
+
+public bool sectionHasTranslucent(SectionMeta meta)
+{
+    return ((meta.lodAndFlags >> 3u) & 0x1u) != 0u;
+}
+
+// --- 2.6 CutoutAlphaMask (64 Bytes, std430 ArrayStride = 64) ---
+public struct CutoutAlphaMask
+{
+    public uint opaqueBits[8];
+    public uint emptyBits[8];
+};
+
+// --- 2.4 GeneralQuad (80 Bytes = 5 x float4, std430 ArrayStride = 80) ---
+public struct GeneralQuad
+{
+    public float3 origin;
+    public uint packedMeta;
+    public float3 edgeU;
+    public uint packedColor;
+    public float3 edgeV;
+    public uint packedLight;
+    public float2 uvOrigin;
+    public float2 uvAxisU;
+    public float2 uvAxisV;
+    public uint materialId;
+    public uint animAndFlags;
+};
+
+public uint getGeneralRenderLayer(GeneralQuad q)
+{
+    return q.packedMeta & 0x3u;
+}
+
+public uint getGeneralAlphaCutoffMode(GeneralQuad q)
+{
+    return (q.packedMeta >> 2u) & 0x3u;
+}
+
+public bool isGeneralDoubleSided(GeneralQuad q)
+{
+    return ((q.packedMeta >> 4u) & 0x1u) != 0u;
+}
+
+public bool isGeneralCameraRelative(GeneralQuad q)
+{
+    return ((q.packedMeta >> 5u) & 0x1u) != 0u;
+}
+
+public bool useGeneralSmoothLightGrid(GeneralQuad q)
+{
+    return ((q.packedMeta >> 6u) & 0x1u) != 0u;
+}
+
+public bool isGeneralDirShadeDisabled(GeneralQuad q)
+{
+    return ((q.packedMeta >> 7u) & 0x1u) != 0u;
+}
+
+public uint getGeneralNormalDirHint(GeneralQuad q)
+{
+    return (q.packedMeta >> 8u) & 0xFu;
+}
+
+public bool isGeneralTriangle(GeneralQuad q)
+{
+    return ((q.packedMeta >> 12u) & 0x1u) != 0u;
+}
+
+public uint getGeneralTextureSlot(GeneralQuad q)
+{
+    return (q.packedMeta >> 16u) & 0xFFFFu;
+}
+
+// Stream 1 BlockModelLighter quads carry baked per-vertex light & shade when static,
+// non-smooth-light-grid, and materialId carries 4 x uint8 shade multipliers (> 0 in all bytes).
+public bool hasBakedVertexLight(GeneralQuad q)
+{
+    return !isGeneralCameraRelative(q)
+        && !useGeneralSmoothLightGrid(q)
+        && (q.materialId & 0xFFu) != 0u
+        && ((q.materialId >> 8u) & 0xFFu) != 0u
+        && ((q.materialId >> 16u) & 0xFFu) != 0u
+        && ((q.materialId >> 24u) & 0xFFu) != 0u;
+}
+
+public uint getGeneralAnimSlot(GeneralQuad q)
+{
+    return q.animAndFlags & 0xFFFFu;
+}
+
+public uint getGeneralOverlayFlags(GeneralQuad q)
+{
+    return (q.animAndFlags >> 16u) & 0xFFFFu;
+}
+
+public uint getGeneralDepthBiasTier(GeneralQuad q)
+{
+    return (q.animAndFlags >> 24u) & 0xFu;
+}
+
+// Cutout Mask ID Resolution Contract (Spec 2.4).
+public uint getCutoutMaskId(GeneralQuad q, StructuredBuffer<MaterialEntry> materials)
+{
+    if (hasBakedVertexLight(q))
+    {
+        return q.packedLight & 0xFFFFu;
+    }
+    return materials[q.materialId & 0xFFFFu].cutoutMaskId;
+}
+
+// --- 2.7 ShadingUniforms (80 Bytes = 5 x vec4, std430 ArrayStride = 80) ---
+public struct ShadingUniforms
+{
+    public float4 fogColor;
+    public float4 fogDistances;
+    public float4 fogAndSky;
+    public float4 shadeXY;
+    public float4 shadeZAndDepth;
+};
+
+// --- 2.5 RasterQuad (144 Bytes, std430 ArrayStride = 144) ---
+public struct RasterQuad
+{
+    public EdgeEq edges[5];
+    public float3 invH_row0;
+    public uint primId;
+    public float3 invH_row1;
+    public uint rasterFlags;
+    public float3 invH_row2;
+    public float maxNdcZ;
+    public float3 depthPlane;
+    public uint pad0;
+};
+
+public uint getRasterRenderLayer(RasterQuad rq)
+{
+    return rq.rasterFlags & 0x3u;
+}
+
+public uint getRasterMaterialId(RasterQuad rq)
+{
+    return (rq.rasterFlags >> 2u) & 0x3FFFFFFFu;
+}
+
+// --- 2.7 FrameUniforms (256 Bytes = 16 x vec4, std430 ArrayStride = 256) ---
+public struct FrameUniforms
+{
+    public float4x4 camRelViewProj;
+    public float4 frustumPlanes[6];
+    public int4 camSectionAndSlots;
+    public float4 camFracAndMaxDist;
+    public uint4 viewportAndTiles;
+    public uint4 binAndDebug;
+    public float4 timingAndClip;
+    public uint4 hiZParams;
+};

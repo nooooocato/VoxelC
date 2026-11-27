@@ -1,0 +1,214 @@
+module tile_prefix_sum;
+
+import common.config;
+import common.v2_types;
+
+// Pass 2a: Dual-bin exclusive prefix sum, heavy-tile splitting into TileWorkItems,
+// uniform-flow occupancy stats, and indirect dispatch argument emission (Spec 3.3, 3.4, 4.4, 5.3).
+
+[[vk::binding(0, 0)]] StructuredBuffer<FrameUniforms> uFrame;
+[[vk::binding(1, 0)]] StructuredBuffer<uint> uTileCounts;
+[[vk::binding(2, 0)]] RWStructuredBuffer<uint> uTileOffsets;
+[[vk::binding(3, 0)]] RWStructuredBuffer<uint> uTileCursors;
+[[vk::binding(4, 0)]] RWStructuredBuffer<TileWorkItem> uActiveTileWorkList;
+[[vk::binding(5, 0)]] RWStructuredBuffer<uint4> uIndirectArgs;
+[[vk::binding(6, 0)]] RWStructuredBuffer<uint> uDiagCounters;
+[[vk::binding(7, 0)]] RWStructuredBuffer<uint> uSetupCountBuf;
+[[vk::binding(8, 0)]] StructuredBuffer<uint> uOccludedList;
+[[vk::binding(9, 0)]] RWStructuredBuffer<uint> uTileTotalCounts;
+
+groupshared uint g_BlockCounts[256];
+groupshared uint g_CarryOffset;
+groupshared uint g_WorkItemCount;
+groupshared uint g_MaxTileCount;
+groupshared uint g_MinActiveTileCount;
+groupshared uint g_ActiveTiles;
+groupshared uint g_SplitHeavyTiles;
+
+[shader("compute")]
+[numthreads(256, 1, 1)]
+void tilePrefixSumMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
+{
+    let binLayer = wgid.x; // 0 = Bin 0 (Opaque+Cutout), 1 = Bin 1 (Translucent)
+    if (binLayer > 1u)
+    {
+        return;
+    }
+
+    let frame = uFrame[0];
+    let totalTiles = frame.viewportAndTiles.z * frame.viewportAndTiles.w;
+    let maxIndicesPerBin = frame.binAndDebug.x;
+    let maxWorkItemsPerBin = uint(max(frame.timingAndClip.w, 1.0));
+    let binBase = binLayer * totalTiles;
+    let workBase = binLayer * maxWorkItemsPerBin;
+
+    if (gtid == 0u)
+    {
+        g_CarryOffset = 0u;
+        g_WorkItemCount = 0u;
+        g_MaxTileCount = 0u;
+        g_MinActiveTileCount = kNoTileSentinel;
+        g_ActiveTiles = 0u;
+        g_SplitHeavyTiles = 0u;
+    }
+    GroupMemoryBarrierWithGroupSync();
+
+    let numBlocks = (totalTiles + 255u) >> 8u;
+    for (uint block = 0u; block < numBlocks; ++block)
+    {
+        let tileId = (block << 8u) + gtid;
+        let inRange = tileId < totalTiles;
+        let count = inRange ? uTileCounts[binBase + tileId] : 0u;
+
+        // Track Bin 0 occupancy using uniform-flow sentinel kNoTileSentinel (Spec 5.3).
+        let activeCountForMin = (inRange && count > 0u) ? count : kNoTileSentinel;
+        let waveMin = WaveActiveMin(activeCountForMin);
+        let waveMax = WaveActiveMax(count);
+        let waveActive = WaveActiveCountBits(inRange && count > 0u);
+        if (WaveIsFirstLane())
+        {
+            uint dummy = 0u;
+            if (waveMax > 0u)
+            {
+                InterlockedMax(g_MaxTileCount, waveMax, dummy);
+            }
+            if (waveMin != kNoTileSentinel)
+            {
+                InterlockedMin(g_MinActiveTileCount, waveMin, dummy);
+            }
+            if (waveActive > 0u)
+            {
+                InterlockedAdd(g_ActiveTiles, waveActive, dummy);
+            }
+        }
+
+        // Workgroup-wide exclusive prefix sum across 256 lanes.
+        g_BlockCounts[gtid] = count;
+        GroupMemoryBarrierWithGroupSync();
+
+        for (uint stride = 1u; stride < 256u; stride <<= 1u)
+        {
+            let addVal = gtid >= stride ? g_BlockCounts[gtid - stride] : 0u;
+            GroupMemoryBarrierWithGroupSync();
+            g_BlockCounts[gtid] += addVal;
+            GroupMemoryBarrierWithGroupSync();
+        }
+
+        let inclusive = g_BlockCounts[gtid];
+        let exclusive = inclusive - count;
+        let globalOffset = g_CarryOffset + exclusive;
+
+        if (inRange)
+        {
+            let clampedOffset = min(globalOffset, maxIndicesPerBin);
+            uTileOffsets[binBase + tileId] = clampedOffset;
+            uTileCursors[binBase + tileId] = clampedOffset;
+
+            if (count > 0u && clampedOffset < maxIndicesPerBin)
+            {
+                let clampedCount = min(count, maxIndicesPerBin - clampedOffset);
+                if (binLayer == 0u && clampedCount > kHeavyTileChunkQuads)
+                {
+                    // Heavy-tile splitting across multiple SMs (Spec 4.4 & 5.3).
+                    let chunks = (clampedCount + kHeavyTileChunkQuads - 1u) / kHeavyTileChunkQuads;
+                    uint baseSlot = 0u;
+                    InterlockedAdd(g_WorkItemCount, chunks, baseSlot);
+                    uint prevSplit = 0u;
+                    InterlockedAdd(g_SplitHeavyTiles, 1u, prevSplit);
+
+                    for (uint c = 0u; c < chunks; ++c)
+                    {
+                        let outIdx = baseSlot + c;
+                        if (outIdx < maxWorkItemsPerBin)
+                        {
+                            let chunkOff = clampedOffset + c * kHeavyTileChunkQuads;
+                            let chunkCnt = min(kHeavyTileChunkQuads, clampedCount - c * kHeavyTileChunkQuads);
+                            TileWorkItem item;
+                            item.tileId = tileId;
+                            item.quadOffset = chunkOff;
+                            item.quadCount = chunkCnt;
+                            item.flags = 1u; // isSplit = 1
+                            uActiveTileWorkList[workBase + outIdx] = item;
+                        }
+                    }
+                }
+                else
+                {
+                    uint outIdx = 0u;
+                    InterlockedAdd(g_WorkItemCount, 1u, outIdx);
+                    if (outIdx < maxWorkItemsPerBin)
+                    {
+                        TileWorkItem item;
+                        item.tileId = tileId;
+                        item.quadOffset = clampedOffset;
+                        item.quadCount = clampedCount;
+                        item.flags = 0u; // isSplit = 0
+                        uActiveTileWorkList[workBase + outIdx] = item;
+                    }
+                }
+            }
+        }
+
+        GroupMemoryBarrierWithGroupSync();
+        if (gtid == 0u)
+        {
+            g_CarryOffset += g_BlockCounts[255];
+        }
+        GroupMemoryBarrierWithGroupSync();
+    }
+
+    if (gtid == 0u)
+    {
+        let totalWork = min(g_WorkItemCount, maxWorkItemsPerBin);
+        uIndirectArgs[binLayer] = uint4(totalWork, 1u, 1u, 0u);
+
+        if (g_CarryOffset > maxIndicesPerBin)
+        {
+            uint prevOv = 0u;
+            InterlockedAdd(uDiagCounters[DIAG_BIN_INDEX_OVERFLOWS], g_CarryOffset - maxIndicesPerBin, prevOv);
+        }
+
+        if (binLayer == 0u)
+        {
+            // Phase 2 safe diagnostic updates (Spec 5.3).
+            uint dummy = 0u;
+            if (g_MaxTileCount > 0u)
+            {
+                InterlockedMax(uDiagCounters[DIAG_MAX_TILE_QUADS], g_MaxTileCount, dummy);
+            }
+            if (g_ActiveTiles > 0u)
+            {
+                InterlockedMax(uDiagCounters[DIAG_ACTIVE_TILES], g_ActiveTiles, dummy);
+            }
+            if (g_MinActiveTileCount != kNoTileSentinel)
+            {
+                InterlockedMin(uDiagCounters[DIAG_MIN_ACTIVE_TILE_QUADS], g_MinActiveTileCount, dummy);
+            }
+            if (g_SplitHeavyTiles > 0u)
+            {
+                InterlockedAdd(uDiagCounters[DIAG_SPLIT_HEAVY_TILES], g_SplitHeavyTiles, dummy);
+            }
+
+            let setupCount = min(uSetupCountBuf[0], min(frame.binAndDebug.w, kMaxRasterQuads));
+            uIndirectArgs[2] = uint4((setupCount + 63u) >> 6u, 1u, 1u, 0u);
+
+            let occCount = min(uOccludedList[0], kMaxResidentSections);
+            uIndirectArgs[3] = uint4(occCount, 1u, 1u, 0u);
+        }
+    }
+
+    GroupMemoryBarrierWithGroupSync();
+
+    // Strided rescan for heaviestTileId (Bin 0 only, Spec 3.3 & 5.3).
+    if (binLayer == 0u && g_MaxTileCount > 0u && uDiagCounters[DIAG_MAX_TILE_QUADS] == g_MaxTileCount)
+    {
+        for (uint tileId = gtid; tileId < totalTiles; tileId += 256u)
+        {
+            if (uTileCounts[tileId] == g_MaxTileCount)
+            {
+                uint prevId = 0u;
+                InterlockedMin(uDiagCounters[DIAG_HEAVIEST_TILE_ID], tileId, prevId);
+            }
+        }
+    }
+}

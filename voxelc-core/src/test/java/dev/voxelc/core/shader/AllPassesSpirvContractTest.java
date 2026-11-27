@@ -1,0 +1,133 @@
+package dev.voxelc.core.shader;
+
+import dev.voxelc.testutil.SpirvTestAssertions;
+import io.github.refux.slang.Stage;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
+
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.Map;
+import java.util.stream.Stream;
+
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/**
+ * Contract tests verifying that all 11 VoxelC compute passes compile cleanly to SPIR-V 1.5,
+ * {@code raster_larrabee.slang} compiles under both {@code USE_SHARED_INT64_ATOMICS=1} and
+ * {@code 0}, {@code resolve.slang} compiles to GLSL 460 with {@code _0} sampler suffixes stripped,
+ * and no deleted V1 {@code phase1_test.slang} references exist (Spec 3.4, 5.3, 7).
+ */
+final class AllPassesSpirvContractTest {
+
+    private static SlangShaderCompiler compiler;
+
+    @BeforeAll
+    static void setUp() {
+        compiler = new SlangShaderCompiler();
+    }
+
+    @AfterAll
+    static void tearDown() {
+        if (compiler != null) {
+            compiler.close();
+        }
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+            "passes/clear, clearMain",
+            "passes/quad_setup, quadSetupMain",
+            "passes/quad_setup_dynamic, quadSetupDynamicMain",
+            "passes/tile_prefix_sum, tilePrefixSumMain",
+            "passes/tile_scatter, tileScatterMain",
+            "passes/hiz_build, hiZBuildMain",
+            "passes/blit_voxel, blitVoxelMain",
+            "passes/blit_general, blitGeneralMain",
+            "passes/debug_blit, debugBlitMain",
+            "passes/raster_translucent, rasterTranslucentMain"
+    })
+    void compilesComputePassToSpirv15(String moduleName, String entryPoint) {
+        CompiledShader compiled = compiler.compileModule(
+                moduleName,
+                entryPoint,
+                Stage.COMPUTE,
+                ShaderCompileOptions.spirv15()
+        );
+
+        byte[] spirv = compiled.bytecode();
+        SpirvTestAssertions.assertValidSpirv(spirv);
+        SpirvTestAssertions.assertSpirvVersionAtLeast(spirv, 1, 5);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"0", "1"})
+    void compilesRasterLarrabeeUnderBothSharedInt64AtomicModes(String useSharedInt64Atomics) {
+        ShaderCompileOptions options = ShaderCompileOptions.spirv15(Map.of(
+                "USE_SHARED_INT64_ATOMICS", useSharedInt64Atomics,
+                "RASTER_BATCH_SIZE", "8",
+                "HEAVY_TILE_CHUNK_QUADS", "256"
+        ));
+
+        CompiledShader compiled = compiler.compileModule(
+                "passes/raster_larrabee",
+                "rasterLarrabeeMain",
+                Stage.COMPUTE,
+                options
+        );
+
+        byte[] spirv = compiled.bytecode();
+        SpirvTestAssertions.assertValidSpirv(spirv);
+        SpirvTestAssertions.assertSpirvVersionAtLeast(spirv, 1, 5);
+        SpirvTestAssertions.assertStructArrayStride(spirv, "RasterQuad", 144);
+        SpirvTestAssertions.assertStructArrayStride(spirv, "TileWorkItem", 16);
+        SpirvTestAssertions.assertStructArrayStride(spirv, "CutoutAlphaMask", 64);
+    }
+
+    @Test
+    void compilesResolveShaderToGlsl460WithAndWithoutDepthAndStripsSuffixes() {
+        String vertNoDepth = GlslPostProcessor.compileResolveGlsl460(
+                compiler, "vertexMain", Stage.VERTEX, false);
+        String fragNoDepth = GlslPostProcessor.compileResolveGlsl460(
+                compiler, "fragmentMain", Stage.FRAGMENT, false);
+        String fragWithDepth = GlslPostProcessor.compileResolveGlsl460(
+                compiler, "fragmentMain", Stage.FRAGMENT, true);
+
+        assertTrue(vertNoDepth.contains("#version 460"), "Expected GLSL 460 header in vertex shader");
+        assertTrue(fragNoDepth.contains("#version 460"), "Expected GLSL 460 header in fragment shader");
+        assertTrue(fragNoDepth.contains("InColorSampler"), "Expected InColorSampler in fragment shader");
+        assertFalse(fragNoDepth.contains("InColorSampler_0"), "Slang _0 suffix must be stripped");
+        assertFalse(fragNoDepth.contains("InDepthSampler"), "Depth sampler must be omitted when disabled");
+
+        assertTrue(fragWithDepth.contains("InColorSampler"), "Expected InColorSampler with depth enabled");
+        assertTrue(fragWithDepth.contains("InDepthSampler"), "Expected InDepthSampler with depth enabled");
+        assertTrue(fragWithDepth.contains("gl_FragDepth"), "Expected gl_FragDepth write when depth enabled");
+        assertFalse(fragWithDepth.contains("InColorSampler_0"), "Slang _0 suffix must be stripped");
+        assertFalse(fragWithDepth.contains("InDepthSampler_0"), "Slang _0 suffix must be stripped");
+    }
+
+    @Test
+    void shaderTreeContainsZeroDeletedV1Phase1TestReferences() throws IOException {
+        Path shadersRoot = Path.of("src/main/resources/assets/voxelc/shaders");
+        assertTrue(Files.isDirectory(shadersRoot), "Shader resource root must exist");
+        assertFalse(Files.exists(shadersRoot.resolve("passes/phase1_test.slang")),
+                "Deleted V1 phase1_test.slang must not exist");
+
+        try (Stream<Path> walk = Files.walk(shadersRoot)) {
+            for (Path file : walk.filter(Files::isRegularFile).toList()) {
+                String content = Files.readString(file, StandardCharsets.UTF_8);
+                assertFalse(content.contains("phase1_test"),
+                        "Unexpected V1 phase1_test reference in " + file);
+                assertFalse(content.contains("PHASE1_OVERLAY"),
+                        "Unexpected V1 PHASE1_OVERLAY reference in " + file);
+            }
+        }
+    }
+}

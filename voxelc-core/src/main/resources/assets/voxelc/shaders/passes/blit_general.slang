@@ -1,0 +1,92 @@
+module blit_general;
+
+import common.config;
+import common.v2_types;
+import common.visibility;
+import common.quad_math;
+import common.shading_common;
+
+// Pass 4b: Shaded blit for Stream 1 (static general) & Stream 2 (dynamic general)
+// using bindless set=1 and shared shadeGeneralQuadPixel (Spec 3.4, 4.4, 5.1 #4).
+
+[[vk::binding(0, 0)]] StructuredBuffer<FrameUniforms> uFrame;
+[[vk::binding(1, 0)]] StructuredBuffer<ShadingUniforms> uShading;
+[[vk::binding(2, 0)]] StructuredBuffer<SectionMeta> uSectionMetas;
+[[vk::binding(3, 0)]] StructuredBuffer<uint64_t> uVisBuffer;
+[[vk::binding(4, 0)]] StructuredBuffer<uint> uLightGridWords;
+[[vk::binding(5, 0)]] StructuredBuffer<uint> uTileTotalCounts;
+[[vk::binding(6, 0)]] StructuredBuffer<GeneralQuad> uStaticGeneralQuads;
+[[vk::binding(7, 0)]] StructuredBuffer<GeneralQuad> uDynamicGeneralQuads;
+[[vk::binding(8, 0)]] Sampler2D<float4> uBlockAtlas;
+[[vk::binding(9, 0)]] Sampler2D<float4> uLightmap;
+[[vk::binding(10, 0)]] RWTexture2D<float4> uOutColor;
+[[vk::binding(11, 0)]] RWTexture2D<float> uOutDepth;
+
+[[vk::binding(0, 1)]] Sampler2D<float4> g_Textures[];
+
+[shader("compute")]
+[numthreads(kRasterLocalX, kRasterLocalY, 1)]
+void blitGeneralMain(uint3 tid : SV_DispatchThreadID)
+{
+    let frame = uFrame[0];
+    let width = frame.viewportAndTiles.x;
+    let height = frame.viewportAndTiles.y;
+    if (tid.x >= width || tid.y >= height)
+    {
+        return;
+    }
+
+    let tileIdx = (tid.y >> kTileHShift) * frame.viewportAndTiles.z + (tid.x >> kTileWShift);
+    if (uTileTotalCounts[tileIdx] == 0u)
+    {
+        return;
+    }
+
+    let packed = uVisBuffer[tid.y * width + tid.x];
+    if (isSkyVis(packed))
+    {
+        return;
+    }
+
+    let primId = unpackVisPrimId(packed);
+    let streamType = unpackPrimStreamType(primId);
+    if (streamType != PRIM_STREAM_STATIC_GENERAL && streamType != PRIM_STREAM_DYNAMIC_GENERAL)
+    {
+        return;
+    }
+
+    bool isDynamic;
+    float3 originCamRel;
+    uint lightGridSlot;
+    let gq = resolveGeneralQuadForPrim(
+        primId, frame, uSectionMetas, uStaticGeneralQuads, uDynamicGeneralQuads,
+        isDynamic, originCamRel, lightGridSlot);
+
+    float3 invH0;
+    float3 invH1;
+    float3 invH2;
+    computeInvScreenHomography(
+        originCamRel, gq.edgeU, gq.edgeV, frame.camRelViewProj, float2(float(width), float(height)),
+        invH0, invH1, invH2);
+
+    float2 duvDx;
+    float2 duvDy;
+    let uv = solveScreenToPlaneUv(
+        invH0, invH1, invH2, float2(float(tid.x) + 0.5, float(tid.y) + 0.5), duvDx, duvDy);
+
+    let camRelPos = originCamRel + gq.edgeU * uv.x + gq.edgeV * uv.y;
+    let sectionLocalPos = gq.origin + gq.edgeU * uv.x + gq.edgeV * uv.y;
+    let texSlot = getGeneralTextureSlot(gq);
+    let shaded = texSlot == 0u
+        ? shadeGeneralQuadPixel(
+            gq, uv, duvDx, duvDy, camRelPos, sectionLocalPos, lightGridSlot, isDynamic,
+            frame.binAndDebug.y, frame.timingAndClip.x,
+            uShading[0], uLightGridWords, uBlockAtlas, uLightmap)
+        : shadeGeneralQuadPixel(
+            gq, uv, duvDx, duvDy, camRelPos, sectionLocalPos, lightGridSlot, isDynamic,
+            frame.binAndDebug.y, frame.timingAndClip.x,
+            uShading[0], uLightGridWords, g_Textures[NonUniformResourceIndex(texSlot)], uLightmap);
+
+    uOutColor[tid.xy] = float4(shaded.rgb, 1.0);
+    uOutDepth[tid.xy] = unpackVisRevZ(packed);
+}

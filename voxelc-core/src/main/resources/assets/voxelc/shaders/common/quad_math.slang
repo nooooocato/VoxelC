@@ -76,6 +76,35 @@ public float4 extractColumn(float4x4 m, int col)
     return float4(m[0][col], m[1][col], m[2][col], m[3][col]);
 }
 
+// Computes inverse 3x3 screen homography rows mapping pixel (px, py, 1) -> (u*w, v*w, w).
+public void computeInvScreenHomography(
+    float3 originCamRel,
+    float3 edgeU,
+    float3 edgeV,
+    float4x4 camRelViewProj,
+    float2 viewport,
+    out float3 invH0,
+    out float3 invH1,
+    out float3 invH2)
+{
+    let c0 = mul(camRelViewProj, float4(originCamRel, 1.0));
+    let du = mul(camRelViewProj, float4(edgeU, 0.0));
+    let dv = mul(camRelViewProj, float4(edgeV, 0.0));
+
+    let hx = float3((du.x + du.w) * 0.5 * viewport.x, (dv.x + dv.w) * 0.5 * viewport.x, (c0.x + c0.w) * 0.5 * viewport.x);
+    let hy = float3((du.y + du.w) * 0.5 * viewport.y, (dv.y + dv.w) * 0.5 * viewport.y, (c0.y + c0.w) * 0.5 * viewport.y);
+    let hw = float3(du.w, dv.w, c0.w);
+
+    let cof0 = cross(hy, hw);
+    let cof1 = cross(hw, hx);
+    let cof2 = cross(hx, hy);
+    let det = dot(hx, cof0);
+    let invDet = abs(det) > 1e-12 ? rcp(det) : 0.0;
+    invH0 = float3(cof0.x, cof1.x, cof2.x) * invDet;
+    invH1 = float3(cof0.y, cof1.y, cof2.y) * invDet;
+    invH2 = float3(cof0.z, cof1.z, cof2.z) * invDet;
+}
+
 // Evaluates perspective-correct plane (u, v) from inverse screen homography rows at pixel center.
 public float2 solveScreenToPlaneUv(
     float3 invHRow0,

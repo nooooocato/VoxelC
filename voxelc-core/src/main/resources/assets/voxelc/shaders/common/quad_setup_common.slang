@@ -239,13 +239,80 @@ public ClipSetupResult setupClipQuad(
     return res;
 }
 
-bool testFiveEdges(RasterQuad rq, float3 p)
+public bool testFiveEdges(RasterQuad rq, float3 p)
 {
     return dot(rq.edges[0].abc, p) >= 0.0
         && dot(rq.edges[1].abc, p) >= 0.0
         && dot(rq.edges[2].abc, p) >= 0.0
         && dot(rq.edges[3].abc, p) >= 0.0
         && dot(rq.edges[4].abc, p) >= 0.0;
+}
+
+public bool testSubblockEdges8x4(RasterQuad rq, float2 sbOrigin)
+{
+    [unroll]
+    for (int e = 0; e < 5; ++e)
+    {
+        let eq = rq.edges[e];
+        let cx = (eq.cornerBits & 1u) != 0u ? (sbOrigin.x + 8.0) : sbOrigin.x;
+        let cy = (eq.cornerBits & 2u) != 0u ? (sbOrigin.y + 4.0) : sbOrigin.y;
+        if (dot(eq.abc, float3(cx, cy, 1.0)) < 0.0)
+        {
+            return false;
+        }
+    }
+    return true;
+}
+
+public void emitQuadToBin(
+    FrameUniforms frame,
+    RasterQuad rq,
+    int4 pixelRect,
+    uint binLayer,
+    RWStructuredBuffer<RasterQuad> rasterQuads,
+    RWStructuredBuffer<uint4> quadTileRects,
+    RWStructuredBuffer<uint> setupCountBuf,
+    RWStructuredBuffer<uint> tileCounts,
+    RWStructuredBuffer<uint> tileTotalCounts,
+    RWStructuredBuffer<uint> diagCounters)
+{
+    let maxSetupQuads = min(frame.binAndDebug.w, kMaxRasterQuads);
+    uint setupIdx = 0u;
+    InterlockedAdd(setupCountBuf[0], 1u, setupIdx);
+    if (setupIdx >= maxSetupQuads)
+    {
+        uint prevOv = 0u;
+        InterlockedAdd(diagCounters[DIAG_SETUP_OVERFLOWS], 1u, prevOv);
+        return;
+    }
+
+    let numTilesX = frame.viewportAndTiles.z;
+    let totalTiles = numTilesX * frame.viewportAndTiles.w;
+    let tx0 = uint(pixelRect.x) >> kTileWShift;
+    let ty0 = uint(pixelRect.y) >> kTileHShift;
+    let tx1 = uint(pixelRect.z) >> kTileWShift;
+    let ty1 = uint(pixelRect.w) >> kTileHShift;
+
+    rasterQuads[setupIdx] = rq;
+    quadTileRects[setupIdx] = uint4(tx0, ty0, tx1, (ty1 & 0xFFFFu) | ((binLayer & 0xFFFFu) << 16u));
+
+    let binBase = binLayer * totalTiles;
+    let tileRefs = (tx1 - tx0 + 1u) * (ty1 - ty0 + 1u);
+    for (uint ty = ty0; ty <= ty1; ++ty)
+    {
+        for (uint tx = tx0; tx <= tx1; ++tx)
+        {
+            let tileIdx = ty * numTilesX + tx;
+            uint prevTile = 0u;
+            InterlockedAdd(tileCounts[binBase + tileIdx], 1u, prevTile);
+            tileTotalCounts[tileIdx] = 1u;
+        }
+    }
+
+    uint prevR = 0u;
+    InterlockedAdd(diagCounters[DIAG_RASTERIZED_QUADS], 1u, prevR);
+    InterlockedAdd(diagCounters[DIAG_BINNED_QUADS], tileRefs, prevR);
+    InterlockedAdd(diagCounters[DIAG_TOTAL_TILE_QUADS_SUM], tileRefs, prevR);
 }
 
 bool evalMicroQuadPixel(

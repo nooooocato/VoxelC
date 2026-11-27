@@ -120,6 +120,35 @@ public float3 acesFilmicToneMap(float3 x)
     return saturate((x * (a * x + b)) / (x * (c * x + d) + e));
 }
 
+// Resolves a Stream 1 or Stream 2 GeneralQuad, its camera-relative origin, and its LightGrid slot.
+public GeneralQuad resolveGeneralQuadForPrim(
+    uint primId,
+    FrameUniforms frame,
+    StructuredBuffer<SectionMeta> sectionMetas,
+    StructuredBuffer<GeneralQuad> staticGeneralQuads,
+    StructuredBuffer<GeneralQuad> dynamicGeneralQuads,
+    out bool isDynamic,
+    out float3 originCamRel,
+    out uint lightGridSlot)
+{
+    isDynamic = unpackPrimStreamType(primId) == PRIM_STREAM_DYNAMIC_GENERAL;
+    if (isDynamic)
+    {
+        let gq = dynamicGeneralQuads[unpackPrimDynamicIndex(primId)];
+        originCamRel = gq.origin;
+        lightGridSlot = 0u;
+        return gq;
+    }
+    let slot = unpackPrimOwnerSlot(primId);
+    let localIdx = unpackPrimLocalIndex(primId);
+    let meta = sectionMetas[slot];
+    let gq = staticGeneralQuads[meta.generalQuadOffset + localIdx];
+    let secDelta = meta.sectionCoord - frame.camSectionAndSlots.xyz;
+    originCamRel = float3(secDelta) * 16.0 - frame.camFracAndMaxDist.xyz + gq.origin;
+    lightGridSlot = meta.lightGridSlot;
+    return gq;
+}
+
 // Shared pixel shading routine for Stream 1 & Stream 2 GeneralQuads (Spec 4.4 & 6.1).
 // Used by both blit_general and raster_translucent deferred K-buffer flush.
 public float4 shadeGeneralQuadPixel(

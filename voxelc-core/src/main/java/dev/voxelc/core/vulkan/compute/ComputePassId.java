@@ -1,0 +1,295 @@
+package dev.voxelc.core.vulkan.compute;
+
+/**
+ * Declarative table of all 11 VoxelC compute passes and their authoritative Set 0 / Set 1
+ * descriptor contracts matching Spec Section 3.4.
+ */
+public enum ComputePassId {
+
+    CLEAR(
+            "passes/clear.slang",
+            "clearMain",
+            false,
+            DescriptorPlan.builder()
+                    .ssbo("uFrame")
+                    .ssbo("visBuffer")
+                    .ssbo("tileCounts")
+                    .ssbo("diagCounters")
+                    .ssbo("setupCountBuf")
+                    .ssbo("indirectArgs")
+                    .ssbo("tileTotalCounts")
+                    .pushConstants(0)
+                    .bindlessSet1(false)
+                    .build()
+    ),
+
+    QUAD_SETUP(
+            "passes/quad_setup.slang",
+            "quadSetupMain",
+            false,
+            DescriptorPlan.builder()
+                    .ssbo("uFrame")
+                    .ssbo("sectionMetas")
+                    .ssbo("quads")
+                    .ssbo("sectionOrder")
+                    .ssbo("rasterQuads")
+                    .ssbo("quadTileRects")
+                    .ssbo("setupCountBuf")
+                    .ssbo("tileCounts")
+                    .ssbo("occludedList")
+                    .ssbo("diagCounters")
+                    .ssbo("staticGeneralQuads")
+                    .ssbo("visBuffer")
+                    .ssbo("tileTotalCounts")
+                    .ssbo("materials")
+                    .ssbo("cutoutAlphaMasks")
+                    .sampler("hiZSampler")
+                    .sampler("uBlockAtlas")
+                    .pushConstants(0)
+                    .bindlessSet1(true)
+                    .build()
+    ),
+
+    QUAD_SETUP_DYNAMIC(
+            "passes/quad_setup_dynamic.slang",
+            "quadSetupDynamicMain",
+            false,
+            DescriptorPlan.builder()
+                    .ssbo("uFrame")
+                    .ssbo("dynamicGeneralQuads")
+                    .ssbo("rasterQuads")
+                    .ssbo("quadTileRects")
+                    .ssbo("setupCountBuf")
+                    .ssbo("tileCounts")
+                    .ssbo("diagCounters")
+                    .ssbo("visBuffer")
+                    .ssbo("tileTotalCounts")
+                    .ssbo("materials")
+                    .ssbo("cutoutAlphaMasks")
+                    .sampler("uBlockAtlas")
+                    .pushConstants(4)
+                    .bindlessSet1(true)
+                    .build()
+    ),
+
+    TILE_PREFIX_SUM(
+            "passes/tile_prefix_sum.slang",
+            "tilePrefixSumMain",
+            false,
+            DescriptorPlan.builder()
+                    .ssbo("uFrame")
+                    .ssbo("tileCounts")
+                    .ssbo("tileOffsets")
+                    .ssbo("tileCursors")
+                    .ssbo("activeTileWorkList")
+                    .ssbo("indirectArgs")
+                    .ssbo("diagCounters")
+                    .ssbo("setupCountBuf")
+                    .ssbo("occludedList")
+                    .ssbo("tileTotalCounts")
+                    .pushConstants(0)
+                    .bindlessSet1(false)
+                    .build()
+    ),
+
+    TILE_SCATTER(
+            "passes/tile_scatter.slang",
+            "tileScatterMain",
+            false,
+            DescriptorPlan.builder()
+                    .ssbo("uFrame")
+                    .ssbo("quadTileRects")
+                    .ssbo("setupCountBuf")
+                    .ssbo("tileCursors")
+                    .ssbo("tileQuadIndices")
+                    .pushConstants(0)
+                    .bindlessSet1(false)
+                    .build()
+    ),
+
+    RASTER_LARRABEE(
+            "passes/raster_larrabee.slang",
+            "rasterLarrabeeMain",
+            true,
+            DescriptorPlan.builder()
+                    .ssbo("uFrame")
+                    .ssbo("rasterQuads")
+                    .ssbo("tileOffsets")
+                    .ssbo("tileCounts")
+                    .ssbo("tileQuadIndices")
+                    .ssbo("activeTileWorkList")
+                    .ssbo("visBuffer")
+                    .ssbo("sectionMetas")
+                    .ssbo("staticGeneralQuads")
+                    .ssbo("dynamicGeneralQuads")
+                    .ssbo("diagCounters")
+                    .ssbo("materials")
+                    .ssbo("cutoutAlphaMasks")
+                    .sampler("uBlockAtlas")
+                    .pushConstants(0)
+                    .bindlessSet1(true)
+                    .build()
+    ),
+
+    HIZ_BUILD(
+            "passes/hiz_build.slang",
+            "hiZBuildMain",
+            false,
+            DescriptorPlan.builder()
+                    .ssbo("visBuffer")
+                    .storageImage("srcMip")
+                    .storageImage("dstMip")
+                    .pushConstants(20)
+                    .bindlessSet1(false)
+                    .build()
+    ),
+
+    BLIT_VOXEL(
+            "passes/blit_voxel.slang",
+            "blitVoxelMain",
+            false,
+            DescriptorPlan.builder()
+                    .ssbo("uFrame")
+                    .ssbo("uShading")
+                    .ssbo("sectionMetas")
+                    .ssbo("quads")
+                    .ssbo("materials")
+                    .ssbo("biomePalettes")
+                    .ssbo("visBuffer")
+                    .ssbo("lightGridWords")
+                    .ssbo("tileTotalCounts")
+                    .ssbo("materialVariants")
+                    .sampler("uBlockAtlas")
+                    .sampler("uLightmap")
+                    .storageImage("uOutColor")
+                    .storageImage("uOutDepth")
+                    .pushConstants(0)
+                    .bindlessSet1(false)
+                    .build()
+    ),
+
+    BLIT_GENERAL(
+            "passes/blit_general.slang",
+            "blitGeneralMain",
+            false,
+            DescriptorPlan.builder()
+                    .ssbo("uFrame")
+                    .ssbo("uShading")
+                    .ssbo("sectionMetas")
+                    .ssbo("visBuffer")
+                    .ssbo("lightGridWords")
+                    .ssbo("tileTotalCounts")
+                    .ssbo("staticGeneralQuads")
+                    .ssbo("dynamicGeneralQuads")
+                    .sampler("uBlockAtlas")
+                    .sampler("uLightmap")
+                    .storageImage("uOutColor")
+                    .storageImage("uOutDepth")
+                    .pushConstants(0)
+                    .bindlessSet1(true)
+                    .build()
+    ),
+
+    DEBUG_BLIT(
+            "passes/debug_blit.slang",
+            "debugBlitMain",
+            false,
+            DescriptorPlan.builder()
+                    .ssbo("uFrame")
+                    .ssbo("sectionMetas")
+                    .ssbo("quads")
+                    .ssbo("visBuffer")
+                    .ssbo("tileTotalCounts")
+                    .ssbo("staticGeneralQuads")
+                    .ssbo("dynamicGeneralQuads")
+                    .sampler("hiZSampler")
+                    .storageImage("uOutColor")
+                    .storageImage("uOutDepth")
+                    .pushConstants(0)
+                    .bindlessSet1(false)
+                    .build()
+    ),
+
+    RASTER_TRANSLUCENT(
+            "passes/raster_translucent.slang",
+            "rasterTranslucentMain",
+            true,
+            DescriptorPlan.builder()
+                    .ssbo("uFrame")
+                    .ssbo("uShading")
+                    .ssbo("rasterQuads")
+                    .ssbo("tileOffsets")
+                    .ssbo("tileCounts")
+                    .ssbo("tileQuadIndices")
+                    .ssbo("activeTileWorkList")
+                    .ssbo("sectionMetas")
+                    .ssbo("staticGeneralQuads")
+                    .ssbo("dynamicGeneralQuads")
+                    .ssbo("lightGridWords")
+                    .ssbo("diagCounters")
+                    .sampler("uBlockAtlas")
+                    .sampler("g_Lightmap")
+                    .sampler("hiZSampler")
+                    .storageImage("g_SceneDepth")
+                    .storageImage("g_SceneColor")
+                    .pushConstants(0)
+                    .bindlessSet1(true)
+                    .build()
+    );
+
+    /** Total number of core compute passes defined in Spec Section 3.4. */
+    public static final int PASS_COUNT = 11;
+
+    private final String shaderPath;
+    private final String entryPoint;
+    private final boolean requireSubgroupSize32;
+    private final DescriptorPlan descriptorPlan;
+
+    ComputePassId(
+            String shaderPath,
+            String entryPoint,
+            boolean requireSubgroupSize32,
+            DescriptorPlan descriptorPlan
+    ) {
+        this.shaderPath = shaderPath;
+        this.entryPoint = entryPoint;
+        this.requireSubgroupSize32 = requireSubgroupSize32;
+        this.descriptorPlan = descriptorPlan;
+    }
+
+    /**
+     * Returns the classpath-relative Slang shader path (e.g. {@code "passes/clear.slang"}).
+     *
+     * @return Slang shader resource path
+     */
+    public String shaderPath() {
+        return shaderPath;
+    }
+
+    /**
+     * Returns the Slang compute entry point function name.
+     *
+     * @return entry point name
+     */
+    public String entryPoint() {
+        return entryPoint;
+    }
+
+    /**
+     * Returns whether this pass requests Wave32 subgroup size control ({@code VK_EXT_subgroup_size_control}).
+     *
+     * @return {@code true} if subgroup size 32 is requested
+     */
+    public boolean requireSubgroupSize32() {
+        return requireSubgroupSize32;
+    }
+
+    /**
+     * Returns the authoritative {@link DescriptorPlan} for this compute pass.
+     *
+     * @return descriptor plan
+     */
+    public DescriptorPlan descriptorPlan() {
+        return descriptorPlan;
+    }
+}

@@ -1,0 +1,239 @@
+package dev.voxelc.core.vulkan.compute;
+
+import java.nio.ByteBuffer;
+import java.util.ArrayList;
+import java.util.List;
+import org.junit.jupiter.api.Test;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+class ComputeDispatchAndDescriptorPlanTest {
+
+    @Test
+    void enforcesStrictSet0OrderingInBuilderAndPlan() {
+        DescriptorPlan plan = DescriptorPlan.builder()
+                .ssbo("buf0")
+                .ssbo("buf1")
+                .sampler("samp0")
+                .storageImage("img0")
+                .pushConstants(16)
+                .bindlessSet1(true)
+                .build();
+
+        assertEquals(2, plan.ssboCount());
+        assertEquals(1, plan.samplerCount());
+        assertEquals(1, plan.storageImageCount());
+        assertEquals(4, plan.totalBindings());
+        assertEquals(16, plan.pushConstantBytes());
+        assertTrue(plan.usesBindlessSet1());
+
+        // Builder rejects out-of-order declarations
+        assertThrows(IllegalStateException.class, () ->
+                DescriptorPlan.builder().sampler("s").ssbo("b")
+        );
+        assertThrows(IllegalStateException.class, () ->
+                DescriptorPlan.builder().storageImage("i").sampler("s")
+        );
+        assertThrows(IllegalArgumentException.class, () ->
+                DescriptorPlan.builder().ssbo("dup").ssbo("dup")
+        );
+        assertThrows(IllegalArgumentException.class, () ->
+                DescriptorPlan.builder().pushConstants(6)
+        );
+    }
+
+    @Test
+    void definesAll11ComputePassesMatchingSpecSection34() {
+        assertEquals(11, ComputePassId.values().length);
+        assertPassSchema(ComputePassId.CLEAR, 7, 0, 0, 0, false);
+        assertPassSchema(ComputePassId.QUAD_SETUP, 15, 2, 0, 0, true);
+        assertPassSchema(ComputePassId.QUAD_SETUP_DYNAMIC, 11, 1, 0, 4, true);
+        assertPassSchema(ComputePassId.TILE_PREFIX_SUM, 10, 0, 0, 0, false);
+        assertPassSchema(ComputePassId.TILE_SCATTER, 5, 0, 0, 0, false);
+        assertPassSchema(ComputePassId.RASTER_LARRABEE, 13, 1, 0, 0, true);
+        assertPassSchema(ComputePassId.HIZ_BUILD, 1, 0, 2, 20, false);
+        assertPassSchema(ComputePassId.BLIT_VOXEL, 10, 2, 2, 0, false);
+        assertPassSchema(ComputePassId.BLIT_GENERAL, 8, 2, 2, 0, true);
+        assertPassSchema(ComputePassId.DEBUG_BLIT, 7, 1, 2, 0, false);
+        assertPassSchema(ComputePassId.RASTER_TRANSLUCENT, 12, 3, 2, 0, true);
+
+        assertTrue(ComputePassId.RASTER_LARRABEE.requireSubgroupSize32());
+        assertTrue(ComputePassId.RASTER_TRANSLUCENT.requireSubgroupSize32());
+        assertFalse(ComputePassId.CLEAR.requireSubgroupSize32());
+    }
+
+    @Test
+    void pipelineRegistrySupportsAtomicReloadAndDeferredRetirement() {
+        List<ComputePipelineHandle> destroyed = new ArrayList<>();
+        ComputePipelineRegistry registry = new ComputePipelineRegistry(destroyed::add);
+
+        assertFalse(registry.isComplete());
+        long nextId = 1L;
+        for (ComputePassId passId : ComputePassId.values()) {
+            registry.install(makeHandle(passId, nextId++, 1L), 0L);
+        }
+        assertTrue(registry.isComplete());
+
+        // Hot-reload CLEAR on frame 5 with retire delay 3 -> retires on frame 8
+        ComputePipelineHandle oldClear = registry.require(ComputePassId.CLEAR);
+        ComputePipelineHandle newClear = makeHandle(ComputePassId.CLEAR, 999L, 2L);
+        registry.install(newClear, 5L, 3);
+        assertEquals(newClear, registry.require(ComputePassId.CLEAR));
+
+        assertEquals(0, registry.drainRetired(7L));
+        assertEquals(1, registry.drainRetired(8L));
+        assertEquals(List.of(oldClear), destroyed);
+
+        registry.destroyAll();
+        assertEquals(12, destroyed.size());
+    }
+
+    @Test
+    void dispatchTemplateRecordsPhase1DirectAndPhase2IndirectSubgraphs() {
+        ComputePipelineRegistry registry = new ComputePipelineRegistry(_ -> { });
+        long handleId = 100L;
+        for (ComputePassId passId : ComputePassId.values()) {
+            registry.install(makeHandle(passId, handleId++, 1L), 0L);
+        }
+
+        RecordingComputeSink sink = new RecordingComputeSink();
+        ComputeDispatchTemplate template = new ComputeDispatchTemplate(registry, sink);
+
+        ComputeDispatchTemplate.BinAndRasterBindings bindings = new ComputeDispatchTemplate.BinAndRasterBindings(
+                1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21,
+                101, 201, 102, 202, 5000L
+        );
+        ComputeDispatchTemplate.SubgraphTimestamps ts =
+                new ComputeDispatchTemplate.SubgraphTimestamps(2, 3, 4, 5, 6, 7, 8, 9);
+
+        // Phase 1: direct quad_setup (64 sections)
+        template.recordBinAndRasterSubgraph(bindings, false, 64, ts);
+        assertEquals(
+                List.of(
+                        "ts:2", "bind:QUAD_SETUP", "push0:15/2/0", "bindless:5000", "dispatch:64,1,1", "ts:3", "barrier",
+                        "ts:4", "bind:TILE_PREFIX_SUM", "push0:10/0/0", "dispatch:2,1,1", "ts:5", "barrier",
+                        "ts:6", "bind:TILE_SCATTER", "push0:5/0/0", "indirect:13@32", "ts:7", "barrier",
+                        "ts:8", "bind:RASTER_LARRABEE", "push0:13/1/0", "bindless:5000", "indirect:13@0", "ts:9", "barrier"
+                ),
+                sink.events
+        );
+
+        // Phase 2: indirect quad_setup at slot [3] (+48)
+        sink.events.clear();
+        template.recordBinAndRasterSubgraph(bindings, true, 0, ComputeDispatchTemplate.SubgraphTimestamps.NONE);
+        assertTrue(sink.events.contains("indirect:13@48"));
+        assertTrue(sink.events.contains("indirect:13@32"));
+        assertTrue(sink.events.contains("indirect:13@0"));
+    }
+
+    @Test
+    void recorderRejectsDescriptorAndPushConstantMismatches() {
+        ComputePipelineRegistry registry = new ComputePipelineRegistry(_ -> { });
+        registry.install(makeHandle(ComputePassId.HIZ_BUILD, 10L, 1L), 0L);
+
+        ComputeDispatchTemplate template = new ComputeDispatchTemplate(registry, new RecordingComputeSink());
+
+        // Missing push constants (HIZ_BUILD requires 20B)
+        assertThrows(IllegalStateException.class, () ->
+                template.pass(ComputePassId.HIZ_BUILD)
+                        .ssbo(1L)
+                        .storageImage(2L)
+                        .storageImage(3L)
+                        .dispatch(8, 8, 1)
+        );
+
+        // Wrong descriptor count
+        assertThrows(IllegalStateException.class, () ->
+                template.pass(ComputePassId.HIZ_BUILD)
+                        .ssbo(1L)
+                        .storageImage(2L)
+                        .pushConstants(ByteBuffer.allocate(20))
+                        .dispatch(8, 8, 1)
+        );
+    }
+
+    private static void assertPassSchema(
+            ComputePassId passId,
+            int ssbos,
+            int samplers,
+            int images,
+            int pushBytes,
+            boolean bindless
+    ) {
+        DescriptorPlan plan = passId.descriptorPlan();
+        assertEquals(ssbos, plan.ssboCount(), passId + " ssboCount");
+        assertEquals(samplers, plan.samplerCount(), passId + " samplerCount");
+        assertEquals(images, plan.storageImageCount(), passId + " storageImageCount");
+        assertEquals(pushBytes, plan.pushConstantBytes(), passId + " pushConstantBytes");
+        assertEquals(bindless, plan.usesBindlessSet1(), passId + " usesBindlessSet1");
+    }
+
+    private static ComputePipelineHandle makeHandle(ComputePassId passId, long id, long generation) {
+        return new ComputePipelineHandle(
+                passId,
+                id,
+                id + 1000L,
+                id + 2000L,
+                id + 3000L,
+                passId.descriptorPlan(),
+                passId.requireSubgroupSize32(),
+                generation
+        );
+    }
+
+    private static final class RecordingComputeSink implements ComputePassRecorder.ComputeCommandSink {
+        final List<String> events = new ArrayList<>();
+
+        @Override
+        public void writeTimestamp(int queryIndex) {
+            events.add("ts:" + queryIndex);
+        }
+
+        @Override
+        public void bindPipeline(ComputePipelineHandle handle) {
+            events.add("bind:" + handle.passId().name());
+        }
+
+        @Override
+        public void pushDescriptorsSet0(
+                ComputePipelineHandle handle,
+                long[] ssboHandles,
+                int ssboCount,
+                long[] samplerViews,
+                long[] samplerHandles,
+                int samplerCount,
+                long[] storageImgViews,
+                int storageImgCount
+        ) {
+            events.add("push0:" + ssboCount + "/" + samplerCount + "/" + storageImgCount);
+        }
+
+        @Override
+        public void bindBindlessSet1(ComputePipelineHandle handle, long bindlessSetHandle) {
+            events.add("bindless:" + bindlessSetHandle);
+        }
+
+        @Override
+        public void pushConstants(ComputePipelineHandle handle, ByteBuffer data) {
+            events.add("pc:" + data.remaining());
+        }
+
+        @Override
+        public void dispatch(int groupCountX, int groupCountY, int groupCountZ) {
+            events.add("dispatch:" + groupCountX + "," + groupCountY + "," + groupCountZ);
+        }
+
+        @Override
+        public void dispatchIndirect(long indirectBuffer, long byteOffset) {
+            events.add("indirect:" + indirectBuffer + "@" + byteOffset);
+        }
+
+        @Override
+        public void computeMemoryBarrier() {
+            events.add("barrier");
+        }
+    }
+}

@@ -251,7 +251,7 @@ public final class SubchunkExtractor {
                                 fluidSource,
                                 source::shouldRenderFluidFace,
                                 x, y, z,
-                                fuv[0], fuv[1], fuv[2], fuv[3],
+                                fuv[0], fuv[1], fuv[2] - fuv[0], fuv[3] - fuv[1],
                                 stream1, MAX_STREAM1_QUADS);
                     }
                 }

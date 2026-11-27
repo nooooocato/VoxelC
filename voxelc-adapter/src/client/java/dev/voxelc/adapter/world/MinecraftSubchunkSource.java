@@ -186,24 +186,44 @@ public final class MinecraftSubchunkSource implements SubchunkExtractor.Subchunk
 
         int layer = state.canOcclude() ? GeneralQuadLayout.LAYER_OPAQUE : GeneralQuadLayout.LAYER_CUTOUT;
         boolean emissive = state.getLightEmission() > 0;
-        int packedLight = samplePackedLight(x, y, z) & 0xFF;
-        int bakedLightWord = packedLight | (packedLight << 8) | (packedLight << 16) | (packedLight << 24);
-        int bakedShadeWord = 0xFFFFFFFF;
+        int selfLight = samplePackedLight(x, y, z) & 0xFF;
+        int selfLightWord = packUniformByteWord(selfLight);
         List<SubchunkExtractor.StaticModelQuad> out = new ArrayList<>();
 
         for (BlockStateModelPart part : parts) {
-            collectStaticQuads(part.getQuads(null), x, y, z, null, state, layer, emissive, bakedShadeWord, bakedLightWord, out);
+            collectStaticQuads(
+                    part.getQuads(null), x, y, z, null, state, layer, emissive,
+                    packUniformByteWord(230), selfLightWord, out);
             for (Direction mcDir : ALL_DIRECTIONS) {
                 QuadDirection qDir = fromMcDirection(mcDir);
                 mutablePos.set(wx + qDir.normalX(), wy + qDir.normalY(), wz + qDir.normalZ());
                 if (region.getBlockState(mutablePos).isSolidRender()) {
                     continue;
                 }
+                int faceLight = samplePackedLight(
+                        x + qDir.normalX(), y + qDir.normalY(), z + qDir.normalZ()) & 0xFF;
+                int faceShade = directionalShadeByte(qDir);
                 mutablePos.set(wx, wy, wz);
-                collectStaticQuads(part.getQuads(mcDir), x, y, z, qDir, state, layer, emissive, bakedShadeWord, bakedLightWord, out);
+                collectStaticQuads(
+                        part.getQuads(mcDir), x, y, z, qDir, state, layer, emissive,
+                        packUniformByteWord(faceShade), packUniformByteWord(faceLight), out);
             }
         }
         return out;
+    }
+
+    private static int packUniformByteWord(int b) {
+        int v = b & 0xFF;
+        return v | (v << 8) | (v << 16) | (v << 24);
+    }
+
+    private static int directionalShadeByte(QuadDirection dir) {
+        return switch (dir) {
+            case UP -> 255;          // 1.0
+            case DOWN -> 128;        // 0.5
+            case NORTH, SOUTH -> 204;// 0.8
+            case EAST, WEST -> 153;  // 0.6
+        };
     }
 
     private void collectStaticQuads(

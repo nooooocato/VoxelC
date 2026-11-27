@@ -100,6 +100,11 @@ void tilePrefixSumMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
 
         if (inRange)
         {
+            if (binLayer == 0u)
+            {
+                let combinedTileQuads = count + uTileCounts[totalTiles + tileId];
+                uTileTotalCounts[tileId] = max(uTileTotalCounts[tileId], combinedTileQuads);
+            }
             let clampedOffset = min(globalOffset, maxIndicesPerBin);
             uTileOffsets[binBase + tileId] = clampedOffset;
             uTileCursors[binBase + tileId] = clampedOffset;

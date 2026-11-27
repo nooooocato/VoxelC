@@ -9,6 +9,7 @@
     "FrontendGpuDeviceAccessor",
     "GameRendererMixin",
     "LevelRendererMixin",
+    "SectionCompilerMixin",
     "VulkanCommandEncoderAccessor",
     "VulkanConstMixin",
     "VulkanDeviceAccessor",

@@ -1,0 +1,322 @@
+package dev.voxelc.adapter.backend;
+
+import com.mojang.blaze3d.systems.RenderSystem;
+import com.mojang.renderpearl.api.textures.FilterMode;
+import com.mojang.renderpearl.api.textures.GpuSampler;
+import com.mojang.renderpearl.api.textures.GpuTextureView;
+import com.mojang.renderpearl.backend.vulkan.VulkanGpuSampler;
+import com.mojang.renderpearl.backend.vulkan.VulkanGpuTextureView;
+import dev.voxelc.core.config.TerrainConfig;
+import dev.voxelc.core.layout.FrameUniformsLayout;
+import dev.voxelc.core.layout.ShadingUniformsLayout;
+import java.util.Objects;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.renderer.fog.FogData;
+import net.minecraft.client.renderer.state.level.CameraRenderState;
+import net.minecraft.client.renderer.texture.AbstractTexture;
+import net.minecraft.client.renderer.texture.TextureAtlas;
+import org.joml.Matrix4f;
+import org.joml.Vector4f;
+
+/**
+ * Extracts per-frame Minecraft 26.3 camera, projection, frustum, fog, and Renderpearl sampler
+ * handles into {@link FrameUniformsLayout.FrameUniforms} (256B) and
+ * {@link ShadingUniformsLayout.ShadingUniforms} (80B) (Spec Sections 2.7 &amp; 3.7).
+ */
+public final class RenderpearlCameraExtractor {
+
+    /** Maximum valid fractional section coordinate strictly below 16.0. */
+    private static final float MAX_FRAC_COORD = Math.nextDown(16.0f);
+
+    /**
+     * Immutable CPU snapshot of per-frame Minecraft camera and fog state.
+     *
+     * @param camRelViewProj  combined {@code projection * viewRotation} matrix (Vulkan Reversed-Z)
+     * @param camPosX         camera world X in blocks
+     * @param camPosY         camera world Y in blocks
+     * @param camPosZ         camera world Z in blocks
+     * @param viewportWidth   main render target width in pixels
+     * @param viewportHeight  main render target height in pixels
+     * @param fogR            fog red in {@code [0, 1]}
+     * @param fogG            fog green in {@code [0, 1]}
+     * @param fogB            fog blue in {@code [0, 1]}
+     * @param fogA            fog alpha in {@code [0, 1]}
+     * @param fogEnvStart     environmental fog start distance
+     * @param fogEnvEnd       environmental fog end distance
+     * @param fogRenderStart  render-distance fog start
+     * @param fogRenderEnd    render-distance fog end
+     * @param skyEnd          sky fog end distance
+     * @param cloudEnd        cloud fog end distance
+     * @param depthFar        far clip distance
+     */
+    public record CapturedCameraFrame(
+            Matrix4f camRelViewProj,
+            double camPosX,
+            double camPosY,
+            double camPosZ,
+            int viewportWidth,
+            int viewportHeight,
+            float fogR,
+            float fogG,
+            float fogB,
+            float fogA,
+            float fogEnvStart,
+            float fogEnvEnd,
+            float fogRenderStart,
+            float fogRenderEnd,
+            float skyEnd,
+            float cloudEnd,
+            float depthFar
+    ) {
+        public CapturedCameraFrame {
+            Objects.requireNonNull(camRelViewProj, "camRelViewProj");
+            camRelViewProj = new Matrix4f(camRelViewProj);
+        }
+    }
+
+    /**
+     * Unwrapped native Vulkan image view and sampler handles.
+     *
+     * @param imageViewHandle native {@code VkImageView} handle ({@code 0L} if unavailable)
+     * @param samplerHandle   native {@code VkSampler} handle ({@code 0L} if unavailable)
+     */
+    public record SamplerHandles(long imageViewHandle, long samplerHandle) {
+        /** Empty handle pair. */
+        public static final SamplerHandles NONE = new SamplerHandles(0L, 0L);
+
+        /** Returns whether both handles are non-zero. */
+        public boolean isValid() {
+            return imageViewHandle != 0L && samplerHandle != 0L;
+        }
+    }
+
+    private static volatile CapturedCameraFrame latestFrame;
+
+    private RenderpearlCameraExtractor() {
+    }
+
+    /**
+     * Captures camera and fog state from {@code LevelRenderer.render(...)} on the client render thread.
+     *
+     * @param cameraState Minecraft 26.3 {@link CameraRenderState}
+     * @param fogColor    per-frame fog color vector
+     * @param width       viewport width in pixels
+     * @param height      viewport height in pixels
+     */
+    public static void captureFrameState(
+            CameraRenderState cameraState,
+            Vector4f fogColor,
+            int width,
+            int height
+    ) {
+        if (cameraState == null) {
+            return;
+        }
+        Matrix4f proj = cameraState.projectionMatrix != null ? cameraState.projectionMatrix : new Matrix4f();
+        Matrix4f viewRot = cameraState.viewRotationMatrix != null ? cameraState.viewRotationMatrix : new Matrix4f();
+        Matrix4f combined = new Matrix4f(proj).mul(viewRot);
+
+        double px = cameraState.pos != null ? cameraState.pos.x() : 0.0;
+        double py = cameraState.pos != null ? cameraState.pos.y() : 0.0;
+        double pz = cameraState.pos != null ? cameraState.pos.z() : 0.0;
+
+        ShadingUniformsLayout.ShadingUniforms defaults = ShadingUniformsLayout.vanillaOverworldDefaults();
+        FogData fog = cameraState.fogData;
+        float fr = fogColor != null ? fogColor.x() : (fog != null && fog.color != null ? fog.color.x() : defaults.fogR());
+        float fg = fogColor != null ? fogColor.y() : (fog != null && fog.color != null ? fog.color.y() : defaults.fogG());
+        float fb = fogColor != null ? fogColor.z() : (fog != null && fog.color != null ? fog.color.z() : defaults.fogB());
+        float fa = fogColor != null ? fogColor.w() : (fog != null && fog.color != null ? fog.color.w() : defaults.fogA());
+
+        float envStart = fog != null ? fog.environmentalStart : defaults.fogEnvStart();
+        float envEnd = fog != null ? fog.environmentalEnd : defaults.fogEnvEnd();
+        float renderStart = fog != null ? fog.renderDistanceStart : defaults.fogRenderStart();
+        float renderEnd = fog != null ? fog.renderDistanceEnd : defaults.fogRenderEnd();
+        float skyEnd = fog != null ? fog.skyEnd : defaults.skyEnd();
+        float cloudEnd = fog != null ? fog.cloudEnd : defaults.cloudEnd();
+        float depthFar = cameraState.depthFar > 0.0f ? cameraState.depthFar : defaults.depthFar();
+
+        latestFrame = new CapturedCameraFrame(
+                combined,
+                px, py, pz,
+                Math.max(1, width),
+                Math.max(1, height),
+                fr, fg, fb, fa,
+                envStart, envEnd, renderStart, renderEnd, skyEnd, cloudEnd,
+                depthFar
+        );
+    }
+
+    /**
+     * Returns the most recently captured {@link CapturedCameraFrame}, or {@code null} before first frame.
+     *
+     * @return latest captured frame or {@code null}
+     */
+    public static CapturedCameraFrame latestFrame() {
+        return latestFrame;
+    }
+
+    /**
+     * Builds a 256-byte {@link FrameUniformsLayout.FrameUniforms} from a captured camera frame and config.
+     *
+     * @param frame              captured camera frame
+     * @param config             active {@link TerrainConfig}
+     * @param activeSectionSlots active resident section slot bound in {@code [0, 16_384]}
+     * @param debugModeId        shader debug mode ID
+     * @param flags              frame flags bitmask
+     * @param elapsedSeconds     elapsed render seconds
+     * @param maxWorkItemsPerBin per-bin {@code activeTileWorkList} capacity
+     * @return immutable {@link FrameUniformsLayout.FrameUniforms}
+     */
+    public static FrameUniformsLayout.FrameUniforms buildFrameUniforms(
+            CapturedCameraFrame frame,
+            TerrainConfig config,
+            int activeSectionSlots,
+            int debugModeId,
+            int flags,
+            float elapsedSeconds,
+            float maxWorkItemsPerBin
+    ) {
+        Objects.requireNonNull(frame, "frame");
+        Objects.requireNonNull(config, "config");
+
+        float[] mat = new float[16];
+        frame.camRelViewProj().get(mat);
+        float[] planes = extractReversedZFrustumPlanes(frame.camRelViewProj());
+
+        int camSecX = Math.floorDiv((int) Math.floor(frame.camPosX()), 16);
+        int camSecY = Math.floorDiv((int) Math.floor(frame.camPosY()), 16);
+        int camSecZ = Math.floorDiv((int) Math.floor(frame.camPosZ()), 16);
+
+        float camFracX = clampFrac((float) (frame.camPosX() - camSecX * 16.0));
+        float camFracY = clampFrac((float) (frame.camPosY() - camSecY * 16.0));
+        float camFracZ = clampFrac((float) (frame.camPosZ() - camSecZ * 16.0));
+
+        int w = Math.max(1, frame.viewportWidth());
+        int h = Math.max(1, frame.viewportHeight());
+        int tilesX = FrameUniformsLayout.tileCount(w);
+        int tilesY = FrameUniformsLayout.tileCount(h);
+        int hiZMipCount = Math.max(1, 32 - Integer.numberOfLeadingZeros(Math.max(w, h)));
+        float maxDistBlocks = Math.max(16.0f, config.maxFrustumDistance() * 16.0f);
+
+        return new FrameUniformsLayout.FrameUniforms(
+                mat,
+                planes,
+                camSecX, camSecY, camSecZ,
+                Math.min(Math.max(0, activeSectionSlots), FrameUniformsLayout.MAX_RESIDENT_SECTIONS),
+                camFracX, camFracY, camFracZ, maxDistBlocks,
+                w, h, tilesX, tilesY,
+                2_097_152,
+                debugModeId,
+                flags,
+                config.maxSetupQuads(),
+                elapsedSeconds,
+                config.nearEpsilon(),
+                config.bobMargin(),
+                maxWorkItemsPerBin,
+                0,
+                hiZMipCount,
+                w,
+                h
+        );
+    }
+
+    /**
+     * Builds an 80-byte {@link ShadingUniformsLayout.ShadingUniforms} from a captured camera frame.
+     *
+     * @param frame captured camera frame
+     * @return immutable {@link ShadingUniformsLayout.ShadingUniforms}
+     */
+    public static ShadingUniformsLayout.ShadingUniforms buildShadingUniforms(CapturedCameraFrame frame) {
+        Objects.requireNonNull(frame, "frame");
+        ShadingUniformsLayout.ShadingUniforms defaults = ShadingUniformsLayout.vanillaOverworldDefaults();
+        return new ShadingUniformsLayout.ShadingUniforms(
+                frame.fogR(), frame.fogG(), frame.fogB(), frame.fogA(),
+                frame.fogEnvStart(), frame.fogEnvEnd(), frame.fogRenderStart(), frame.fogRenderEnd(),
+                frame.skyEnd(), frame.cloudEnd(), 1.0f, defaults.nearClip(),
+                defaults.shadePosX(), defaults.shadeNegX(), defaults.shadePosY(), defaults.shadeNegY(),
+                defaults.shadePosZ(), defaults.shadeNegZ(), frame.depthFar(), defaults.ambientMin()
+        );
+    }
+
+    /**
+     * Extracts 6 normalized frustum planes {@code (nx, ny, nz, d)} for Vulkan Reversed-Z {@code [0, 1]}
+     * clip space in order: Left, Right, Bottom, Top, Near ({@code row3 - row2}), Far ({@code row2})
+     * (Spec Section 2.7).
+     *
+     * @param m combined column-major {@code proj * viewRot} matrix
+     * @return 24-float normalized plane array
+     */
+    public static float[] extractReversedZFrustumPlanes(Matrix4f m) {
+        Objects.requireNonNull(m, "m");
+        float[] planes = new float[24];
+        // Left: row3 + row0
+        writeNormalizedPlane(planes, 0, m.m03() + m.m00(), m.m13() + m.m10(), m.m23() + m.m20(), m.m33() + m.m30());
+        // Right: row3 - row0
+        writeNormalizedPlane(planes, 4, m.m03() - m.m00(), m.m13() - m.m10(), m.m23() - m.m20(), m.m33() - m.m30());
+        // Bottom: row3 + row1
+        writeNormalizedPlane(planes, 8, m.m03() + m.m01(), m.m13() + m.m11(), m.m23() + m.m21(), m.m33() + m.m31());
+        // Top: row3 - row1
+        writeNormalizedPlane(planes, 12, m.m03() - m.m01(), m.m13() - m.m11(), m.m23() - m.m21(), m.m33() - m.m31());
+        // Near (Reversed-Z z <= w): row3 - row2
+        writeNormalizedPlane(planes, 16, m.m03() - m.m02(), m.m13() - m.m12(), m.m23() - m.m22(), m.m33() - m.m32());
+        // Far (Reversed-Z z >= 0): row2
+        writeNormalizedPlane(planes, 20, m.m02(), m.m12(), m.m22(), m.m32());
+        return planes;
+    }
+
+    /**
+     * Unwraps Minecraft 26.3's block atlas {@code VkImageView} and {@code VkSampler}.
+     *
+     * @return block atlas handles, or {@link SamplerHandles#NONE} if unavailable
+     */
+    public static SamplerHandles unwrapBlockAtlas() {
+        Minecraft mc = Minecraft.getInstance();
+        if (mc == null || mc.getTextureManager() == null) {
+            return SamplerHandles.NONE;
+        }
+        AbstractTexture atlas = mc.getTextureManager().getTexture(TextureAtlas.LOCATION_BLOCKS);
+        if (atlas == null) {
+            return SamplerHandles.NONE;
+        }
+        return unwrapHandles(atlas.getTextureView(), atlas.getSampler());
+    }
+
+    /**
+     * Unwraps Minecraft 26.3's level lightmap {@code VkImageView} and linear-clamp {@code VkSampler}.
+     *
+     * @return lightmap handles, or {@link SamplerHandles#NONE} if unavailable
+     */
+    public static SamplerHandles unwrapLightmap() {
+        Minecraft mc = Minecraft.getInstance();
+        if (mc == null || mc.gameRenderer == null) {
+            return SamplerHandles.NONE;
+        }
+        GpuTextureView view = mc.gameRenderer.levelLightmap();
+        GpuSampler sampler = RenderSystem.getSamplerCache().getClampToEdge(FilterMode.LINEAR);
+        return unwrapHandles(view, sampler);
+    }
+
+    private static SamplerHandles unwrapHandles(GpuTextureView view, GpuSampler sampler) {
+        long viewHandle = view instanceof VulkanGpuTextureView vkView ? vkView.vkImageView() : 0L;
+        long samplerHandle = sampler instanceof VulkanGpuSampler vkSampler ? vkSampler.vkSampler() : 0L;
+        return new SamplerHandles(viewHandle, samplerHandle);
+    }
+
+    private static void writeNormalizedPlane(float[] out, int offset, float nx, float ny, float nz, float d) {
+        float len = (float) Math.sqrt(nx * nx + ny * ny + nz * nz);
+        if (len > 1e-12f) {
+            float inv = 1.0f / len;
+            out[offset] = nx * inv;
+            out[offset + 1] = ny * inv;
+            out[offset + 2] = nz * inv;
+            out[offset + 3] = d * inv;
+        }
+    }
+
+    private static float clampFrac(float value) {
+        if (value < 0.0f) {
+            return 0.0f;
+        }
+        return Math.min(value, MAX_FRAC_COORD);
+    }
+}

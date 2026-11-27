@@ -1,0 +1,274 @@
+package dev.voxelc.adapter.backend;
+
+import com.mojang.blaze3d.pipeline.RenderTarget;
+import com.mojang.blaze3d.systems.RenderSystem;
+import com.mojang.renderpearl.api.GpuFormat;
+import com.mojang.renderpearl.api.commands.RenderPass;
+import com.mojang.renderpearl.api.device.GpuDevice;
+import com.mojang.renderpearl.api.pipeline.BindGroupLayout;
+import com.mojang.renderpearl.api.pipeline.BlendFunction;
+import com.mojang.renderpearl.api.pipeline.ColorTargetState;
+import com.mojang.renderpearl.api.pipeline.CompareOp;
+import com.mojang.renderpearl.api.pipeline.CompiledRenderPipeline;
+import com.mojang.renderpearl.api.pipeline.DepthStencilState;
+import com.mojang.renderpearl.api.pipeline.PrimitiveTopology;
+import com.mojang.renderpearl.api.pipeline.RenderPipeline;
+import com.mojang.renderpearl.api.pipeline.ShaderSource;
+import com.mojang.renderpearl.api.pipeline.ShaderType;
+import com.mojang.renderpearl.api.pipeline.UniformType;
+import com.mojang.renderpearl.api.textures.FilterMode;
+import com.mojang.renderpearl.api.textures.GpuSampler;
+import com.mojang.renderpearl.api.textures.GpuTexture;
+import com.mojang.renderpearl.api.textures.GpuTextureView;
+import com.mojang.renderpearl.backend.vulkan.VulkanGpuTexture;
+import com.mojang.renderpearl.backend.vulkan.VulkanGpuTextureView;
+import dev.voxelc.adapter.port.VulkanBackendPort;
+import dev.voxelc.api.DebugViewMode;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.OptionalDouble;
+import net.minecraft.resources.Identifier;
+
+/**
+ * Bridges VoxelC's compute-rendered {@code overlayColor} ({@code RGBA8_UNORM}) and
+ * {@code overlayDepth} ({@code R32_SFLOAT}) images into Renderpearl's graphics pipeline,
+ * compiling and executing the 3-vertex fullscreen {@code resolve} pass onto Minecraft's main
+ * {@link RenderTarget} (Spec Sections 3.4, 3.7 &amp; 4.4 Pass 6).
+ */
+public final class RenderpearlResolveBridge implements AutoCloseable {
+
+    private static final Identifier VERTEX_ID = Identifier.fromNamespaceAndPath("voxelc", "resolve_vertex");
+    private static final Identifier FRAG_OVERLAY_ID = Identifier.fromNamespaceAndPath("voxelc", "resolve_frag_overlay");
+    private static final Identifier FRAG_DEPTH_ID = Identifier.fromNamespaceAndPath("voxelc", "resolve_frag_depth");
+
+    private int currentWidth;
+    private int currentHeight;
+    private GpuTexture overlayColorTex;
+    private GpuTextureView overlayColorView;
+    private GpuTexture overlayDepthTex;
+    private GpuTextureView overlayDepthView;
+
+    private CompiledRenderPipeline debugOverlayPipeline;
+    private CompiledRenderPipeline shadedWriteDepthPipeline;
+    private String compiledVertexGlsl;
+    private String compiledOverlayFragGlsl;
+    private String compiledDepthFragGlsl;
+
+    /**
+     * Ensures Renderpearl-owned storage-enabled {@code overlayColor} and {@code overlayDepth}
+     * textures exist for {@code width x height}. Recreates them on viewport resize.
+     *
+     * @param width  viewport width in pixels ({@code > 0})
+     * @param height viewport height in pixels ({@code > 0})
+     */
+    public void ensureTargets(int width, int height) {
+        if (width <= 0 || height <= 0) {
+            throw new IllegalArgumentException("Viewport must be positive, got " + width + "x" + height);
+        }
+        if (overlayColorTex != null && currentWidth == width && currentHeight == height) {
+            return;
+        }
+        destroyTargets();
+
+        GpuDevice device = RenderSystem.getDevice();
+        int usage = GpuTexture.USAGE_TEXTURE_BINDING
+                | GpuTexture.USAGE_COPY_DST
+                | VulkanBackendPort.CUSTOM_STORAGE_IMAGE_USAGE_BIT;
+
+        overlayColorTex = device.createTexture("voxelc_overlay_color", usage, GpuFormat.RGBA8_UNORM, width, height, 1, 1);
+        overlayColorView = device.createTextureView(overlayColorTex);
+        overlayDepthTex = device.createTexture("voxelc_overlay_depth", usage, GpuFormat.R32_FLOAT, width, height, 1, 1);
+        overlayDepthView = device.createTextureView(overlayDepthTex);
+        currentWidth = width;
+        currentHeight = height;
+    }
+
+    /**
+     * Compiles or updates the cached Renderpearl {@link CompiledRenderPipeline}s from
+     * {@code resolve.slang}'s GLSL 460 sources.
+     *
+     * @param vertexGlsl      GLSL 460 vertex shader source
+     * @param overlayFragGlsl GLSL 460 fragment shader source without depth write
+     * @param depthFragGlsl   GLSL 460 fragment shader source with {@code VOXELC_WRITE_DEPTH}
+     */
+    public void ensurePipelines(String vertexGlsl, String overlayFragGlsl, String depthFragGlsl) {
+        Objects.requireNonNull(vertexGlsl, "vertexGlsl");
+        Objects.requireNonNull(overlayFragGlsl, "overlayFragGlsl");
+        Objects.requireNonNull(depthFragGlsl, "depthFragGlsl");
+
+        if (debugOverlayPipeline != null
+                && shadedWriteDepthPipeline != null
+                && vertexGlsl.equals(compiledVertexGlsl)
+                && overlayFragGlsl.equals(compiledOverlayFragGlsl)
+                && depthFragGlsl.equals(compiledDepthFragGlsl)) {
+            return;
+        }
+
+        destroyPipelines();
+        GpuDevice device = RenderSystem.getDevice();
+        ShaderSource source = new InMemoryShaderSource(vertexGlsl, overlayFragGlsl, depthFragGlsl);
+
+        RenderPipeline overlaySpec = RenderPipeline.builder()
+                .withLocation("voxelc/resolve_overlay")
+                .withVertexShader(VERTEX_ID)
+                .withFragmentShader(FRAG_OVERLAY_ID)
+                .withBindGroupLayout(BindGroupLayout.builder()
+                        .withUniform("InColorSampler", UniformType.COMBINED_IMAGE_SAMPLER)
+                        .build())
+                .withColorTargetState(new ColorTargetState(BlendFunction.TRANSLUCENT_PREMULTIPLIED_ALPHA))
+                .withDepthStencilState(new DepthStencilState(CompareOp.ALWAYS_PASS, false))
+                .withPrimitiveTopology(PrimitiveTopology.TRIANGLES)
+                .withCull(false)
+                .build();
+
+        RenderPipeline depthSpec = RenderPipeline.builder()
+                .withLocation("voxelc/resolve_shaded")
+                .withVertexShader(VERTEX_ID)
+                .withFragmentShader(FRAG_DEPTH_ID)
+                .withBindGroupLayout(BindGroupLayout.builder()
+                        .withUniform("InColorSampler", UniformType.COMBINED_IMAGE_SAMPLER)
+                        .withUniform("InDepthSampler", UniformType.COMBINED_IMAGE_SAMPLER)
+                        .build())
+                .withColorTargetState(new ColorTargetState(Optional.empty(), GpuFormat.RGBA8_UNORM, ColorTargetState.WRITE_ALL))
+                .withDepthStencilState(new DepthStencilState(CompareOp.ALWAYS_PASS, true))
+                .withPrimitiveTopology(PrimitiveTopology.TRIANGLES)
+                .withCull(false)
+                .build();
+
+        CompiledRenderPipeline.Pending pendingOverlay =
+                device.compilePipeline(overlaySpec, source, Runnable::run).join();
+        CompiledRenderPipeline.Pending pendingDepth =
+                device.compilePipeline(depthSpec, source, Runnable::run).join();
+
+        this.debugOverlayPipeline = pendingOverlay.finishCompile();
+        this.shadedWriteDepthPipeline = pendingDepth.finishCompile();
+        this.compiledVertexGlsl = vertexGlsl;
+        this.compiledOverlayFragGlsl = overlayFragGlsl;
+        this.compiledDepthFragGlsl = depthFragGlsl;
+    }
+
+    /**
+     * Executes the 3-vertex fullscreen {@code resolve} draw pass into {@code mainTarget}.
+     *
+     * @param viewMode   active {@link DebugViewMode}
+     * @param mainTarget Minecraft's main {@link RenderTarget}
+     */
+    public void resolveToMainTarget(DebugViewMode viewMode, RenderTarget mainTarget) {
+        Objects.requireNonNull(viewMode, "viewMode");
+        Objects.requireNonNull(mainTarget, "mainTarget");
+        if (!viewMode.isEnabled() || overlayColorView == null || overlayDepthView == null) {
+            return;
+        }
+        boolean writeDepth = viewMode.writesDepth();
+        CompiledRenderPipeline pipeline = writeDepth ? shadedWriteDepthPipeline : debugOverlayPipeline;
+        if (pipeline == null || pipeline.isClosed()) {
+            return;
+        }
+
+        GpuSampler nearest = RenderSystem.getSamplerCache().getClampToEdge(FilterMode.NEAREST);
+        try (RenderPass pass = RenderSystem.getDevice().createCommandEncoder().createRenderPass(
+                () -> "VoxelC Resolve",
+                mainTarget.getColorTextureView(),
+                Optional.empty(),
+                mainTarget.getDepthTextureView(),
+                OptionalDouble.empty()
+        )) {
+            pass.setPipeline(pipeline);
+            pass.setUniform("InColorSampler", overlayColorView, nearest);
+            if (writeDepth) {
+                pass.setUniform("InDepthSampler", overlayDepthView, nearest);
+            }
+            pass.draw(0, 3, 0, 1);
+        }
+    }
+
+    /** Returns the unwrapped {@code VkImage} handle for {@code overlayColor}, or {@code 0L}. */
+    public long overlayColorImageHandle() {
+        return overlayColorTex instanceof VulkanGpuTexture vk ? vk.vkImage() : 0L;
+    }
+
+    /** Returns the unwrapped {@code VkImageView} handle for {@code overlayColor}, or {@code 0L}. */
+    public long overlayColorViewHandle() {
+        return overlayColorView instanceof VulkanGpuTextureView vk ? vk.vkImageView() : 0L;
+    }
+
+    /** Returns the unwrapped {@code VkImage} handle for {@code overlayDepth}, or {@code 0L}. */
+    public long overlayDepthImageHandle() {
+        return overlayDepthTex instanceof VulkanGpuTexture vk ? vk.vkImage() : 0L;
+    }
+
+    /** Returns the unwrapped {@code VkImageView} handle for {@code overlayDepth}, or {@code 0L}. */
+    public long overlayDepthViewHandle() {
+        return overlayDepthView instanceof VulkanGpuTextureView vk ? vk.vkImageView() : 0L;
+    }
+
+    @Override
+    public void close() {
+        destroyPipelines();
+        destroyTargets();
+    }
+
+    private void destroyTargets() {
+        if (overlayColorView != null) {
+            overlayColorView.close();
+            overlayColorView = null;
+        }
+        if (overlayColorTex != null) {
+            overlayColorTex.close();
+            overlayColorTex = null;
+        }
+        if (overlayDepthView != null) {
+            overlayDepthView.close();
+            overlayDepthView = null;
+        }
+        if (overlayDepthTex != null) {
+            overlayDepthTex.close();
+            overlayDepthTex = null;
+        }
+        currentWidth = 0;
+        currentHeight = 0;
+    }
+
+    private void destroyPipelines() {
+        if (debugOverlayPipeline != null) {
+            debugOverlayPipeline.close();
+            debugOverlayPipeline = null;
+        }
+        if (shadedWriteDepthPipeline != null) {
+            shadedWriteDepthPipeline.close();
+            shadedWriteDepthPipeline = null;
+        }
+    }
+
+    private record InMemoryShaderSource(
+            String vertexGlsl,
+            String overlayFragGlsl,
+            String depthFragGlsl
+    ) implements ShaderSource {
+
+        @Override
+        public String getShader(Identifier id, ShaderType type) {
+            if (type == ShaderType.VERTEX && VERTEX_ID.equals(id)) {
+                return vertexGlsl;
+            }
+            if (type == ShaderType.FRAGMENT) {
+                if (FRAG_OVERLAY_ID.equals(id)) {
+                    return overlayFragGlsl;
+                }
+                if (FRAG_DEPTH_ID.equals(id)) {
+                    return depthFragGlsl;
+                }
+            }
+            return null;
+        }
+
+        @Override
+        public CachedIncludeSource getInclude(Identifier id) {
+            return null;
+        }
+
+        @Override
+        public void close() {
+        }
+    }
+}

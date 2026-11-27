@@ -3,6 +3,8 @@ package dev.voxelc.adapter.mixin;
 import com.mojang.blaze3d.resource.GraphicsResourceAllocator;
 import com.mojang.renderpearl.api.buffers.GpuBufferSlice;
 import dev.voxelc.adapter.VoxelCClientMod;
+import dev.voxelc.adapter.backend.RenderpearlCameraExtractor;
+import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.LevelRenderer;
 import net.minecraft.client.renderer.state.level.CameraRenderState;
 import org.joml.Vector4f;
@@ -28,6 +30,14 @@ public abstract class LevelRendererMixin {
             boolean renderClouds,
             CallbackInfo ci
     ) {
+        Minecraft mc = Minecraft.getInstance();
+        int width = mc != null && mc.gameRenderer != null && mc.gameRenderer.mainRenderTarget() != null
+                ? mc.gameRenderer.mainRenderTarget().width
+                : 1;
+        int height = mc != null && mc.gameRenderer != null && mc.gameRenderer.mainRenderTarget() != null
+                ? mc.gameRenderer.mainRenderTarget().height
+                : 1;
+        RenderpearlCameraExtractor.captureFrameState(cameraRenderState, fogColor, width, height);
         VoxelCClientMod.onLevelRenderFrame();
     }
 

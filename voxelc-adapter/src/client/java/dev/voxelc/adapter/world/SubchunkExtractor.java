@@ -6,7 +6,6 @@ import dev.voxelc.core.meshing.SectionSnapshot;
 import dev.voxelc.core.meshing.VoxelCoords;
 
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.List;
 import java.util.Objects;
 
@@ -173,8 +172,9 @@ public final class SubchunkExtractor {
         boolean[] solidOpaque = new boolean[VoxelCoords.PADDED_VOLUME];
         boolean[] aoSolid = new boolean[VoxelCoords.PADDED_VOLUME];
         boolean[] lightBlocking = new boolean[VoxelCoords.PADDED_VOLUME];
+        // Solid opaque cells stay 0x00 so shader fixZeroLightNeighbor treats them as occluded
+        // instead of leaking sky=15 (0xF0) into caves and concave corners.
         byte[] lightGrid = new byte[VoxelCoords.PADDED_VOLUME];
-        Arrays.fill(lightGrid, DEFAULT_MISSING_LIGHT);
         long[] occupancyBitmap = new long[VoxelCoords.OCCUPANCY_WORDS];
 
         BlockClassification[] cached = new BlockClassification[VoxelCoords.PADDED_VOLUME];

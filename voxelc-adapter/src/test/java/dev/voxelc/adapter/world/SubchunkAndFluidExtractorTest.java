@@ -99,6 +99,8 @@ final class SubchunkAndFluidExtractorTest {
                 & VoxelCoords.occupancyBitMask(5, 5, 5)) != 0L);
         assertEquals(VoxelCoords.PADDED_VOLUME - 27, res.lightQueriesExecuted(),
                 "Solid voxels must skip light grid queries");
+        assertEquals((byte) 0x00, snap.lightGrid()[VoxelCoords.paddedIndex(5, 5, 5)],
+                "Solid opaque cells must stay 0x00 in lightGrid to prevent sky=15 leak into caves");
 
         // Stream 1 quad: doubleSided=false, cutoff 0.5, CCW canonicalized (+Y normal).
         assertEquals(1, res.stream1Quads().size());

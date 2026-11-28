@@ -1,8 +1,10 @@
 package dev.voxelc.api;
 
 import java.lang.foreign.MemorySegment;
+import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.lang.reflect.Proxy;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Properties;
@@ -393,6 +395,7 @@ final class DiagnosticsSpiBridge {
         private final Method configValuesMethod;
         private final Method configDefaultsMethod;
         private final Method applyPatchMethod;
+        private final Method inspectCrosshairMethod;
 
         private ForeignControlHostBridge(Object delegate) {
             this.delegate = delegate;
@@ -407,6 +410,13 @@ final class DiagnosticsSpiBridge {
                 this.configValuesMethod = findMethod(cls, "configValues", 0);
                 this.configDefaultsMethod = findMethod(cls, "configDefaults", 0);
                 this.applyPatchMethod = findMethod(cls, "applyConfigPatch", 1);
+                Method inspectMethod;
+                try {
+                    inspectMethod = findMethod(cls, "inspectCrosshair", 0);
+                } catch (NoSuchMethodException _) {
+                    inspectMethod = null;
+                }
+                this.inspectCrosshairMethod = inspectMethod;
             } catch (NoSuchMethodException e) {
                 throw new IllegalStateException("Incompatible foreign ControlHostBridge", e);
             }
@@ -476,7 +486,41 @@ final class DiagnosticsSpiBridge {
         @Override
         public boolean applyConfigPatch(Map<String, Object> patch) {
             try {
-                return (boolean) applyPatchMethod.invoke(delegate, patch);
+                Map<String, Object> converted = new LinkedHashMap<>(patch.size());
+                ClassLoader targetLoader = delegate.getClass().getClassLoader();
+                for (Map.Entry<String, Object> entry : patch.entrySet()) {
+                    Object val = entry.getValue();
+                    if (val instanceof DebugViewMode mode) {
+                        val = convertEnumByName(mode, targetLoader, DebugViewMode.class.getName());
+                    }
+                    converted.put(entry.getKey(), val);
+                }
+                return (boolean) applyPatchMethod.invoke(delegate, converted);
+            } catch (InvocationTargetException e) {
+                Throwable cause = e.getCause();
+                if (cause instanceof RuntimeException re) {
+                    throw re;
+                }
+                throw new IllegalStateException(cause != null ? cause : e);
+            } catch (ReflectiveOperationException e) {
+                throw new IllegalStateException(e);
+            }
+        }
+
+        @Override
+        public String inspectCrosshair() {
+            if (inspectCrosshairMethod == null) {
+                return "";
+            }
+            try {
+                Object result = inspectCrosshairMethod.invoke(delegate);
+                return result instanceof String s ? s : "";
+            } catch (InvocationTargetException e) {
+                Throwable cause = e.getCause();
+                if (cause instanceof RuntimeException re) {
+                    throw re;
+                }
+                throw new IllegalStateException(cause != null ? cause : e);
             } catch (ReflectiveOperationException e) {
                 throw new IllegalStateException(e);
             }

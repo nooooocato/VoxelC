@@ -153,6 +153,13 @@ public final class WebInspectorServer implements AutoCloseable {
             }
         } catch (RuntimeConfigSchema.ValidationException ve) {
             sendJson(ex, 400, errorJson("bad_request", ve.getMessage()));
+        } catch (ExecutionException ee) {
+            Throwable cause = ee.getCause() != null ? ee.getCause() : ee;
+            if (cause instanceof IllegalArgumentException) {
+                sendJson(ex, 400, errorJson("bad_request", cause.getMessage()));
+            } else {
+                sendJson(ex, 500, errorJson("internal_error", cause.getMessage()));
+            }
         } catch (TimeoutException | RejectedExecutionException te) {
             sendJson(ex, 503, errorJson("service_unavailable", te.getMessage()));
         } catch (Throwable t) {

@@ -223,7 +223,11 @@ public final class SubchunkExtractor {
                     boolean isAoSolid = isSolidOpaque
                             || (c.fullSolidCube() && c.blockEntity())
                             || c.shadeBrightness() < 0.8f;
-                    boolean isLightBlocking = isAoSolid || !c.lightPermeable();
+                    // Translucent AO-casters (ice, slime_block) have shadeBrightness < 0.8 but lightPermeable = true,
+                    // so they cast AO without blocking diagonal corner light visibility.
+                    boolean isLightBlocking = isSolidOpaque
+                            || (c.fullSolidCube() && c.blockEntity())
+                            || !c.lightPermeable();
 
                     solidOpaque[idx] = isSolidOpaque;
                     aoSolid[idx] = isAoSolid;

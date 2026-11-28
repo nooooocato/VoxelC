@@ -65,6 +65,7 @@ public final class GreedyMesher {
 
         boolean[] solid = snapshot.solidOpaque();
         boolean[] aoSolid = snapshot.aoSolid();
+        boolean[] lightBlocking = snapshot.lightBlocking();
         boolean[] exposed = new boolean[VoxelCoords.CORE_VOLUME];
         int buriedSkipped = 0;
 
@@ -115,10 +116,10 @@ public final class GreedyMesher {
                         }
                         SectionSnapshot.FaceMaterial mat = snapshot.materialResolver().resolve(x, y, z, dir);
                         materialQueries++;
-                        int ao0 = cornerAo(aoSolid, x + nx, y + ny, z + nz, dir, 0);
-                        int ao1 = cornerAo(aoSolid, x + nx, y + ny, z + nz, dir, 1);
-                        int ao2 = cornerAo(aoSolid, x + nx, y + ny, z + nz, dir, 2);
-                        int ao3 = cornerAo(aoSolid, x + nx, y + ny, z + nz, dir, 3);
+                        int ao0 = cornerAo(aoSolid, lightBlocking, x + nx, y + ny, z + nz, dir, 0);
+                        int ao1 = cornerAo(aoSolid, lightBlocking, x + nx, y + ny, z + nz, dir, 1);
+                        int ao2 = cornerAo(aoSolid, lightBlocking, x + nx, y + ny, z + nz, dir, 2);
+                        int ao3 = cornerAo(aoSolid, lightBlocking, x + nx, y + ny, z + nz, dir, 3);
                         int packedAo = QuadData.packCornerAo(ao0, ao1, ao2, ao3);
                         boolean centerOcc = aoSolid[VoxelCoords.paddedIndex(x + nx, y + ny, z + nz)];
                         sliceKeys[cell] = buildMergeKey(mat, packedAo, centerOcc);
@@ -148,14 +149,19 @@ public final class GreedyMesher {
         return normalComponent != 0 ? slice : 0;
     }
 
-    private static int cornerAo(boolean[] aoSolid, int bx, int by, int bz, QuadDirection dir, int corner) {
+    private static int cornerAo(
+            boolean[] aoSolid, boolean[] lightBlocking, int bx, int by, int bz, QuadDirection dir, int corner) {
         int du = CORNER_OFFSETS[corner][0];
         int dv = CORNER_OFFSETS[corner][1];
-        boolean s1 = aoSolid[VoxelCoords.paddedIndex(
-                bx + du * dir.tangentUX(), by + du * dir.tangentUY(), bz + du * dir.tangentUZ())];
-        boolean s2 = aoSolid[VoxelCoords.paddedIndex(
-                bx + dv * dir.tangentVX(), by + dv * dir.tangentVY(), bz + dv * dir.tangentVZ())];
-        if (s1 && s2) {
+        int idx1 = VoxelCoords.paddedIndex(
+                bx + du * dir.tangentUX(), by + du * dir.tangentUY(), bz + du * dir.tangentUZ());
+        int idx2 = VoxelCoords.paddedIndex(
+                bx + dv * dir.tangentVX(), by + dv * dir.tangentVY(), bz + dv * dir.tangentVZ());
+        boolean s1 = aoSolid[idx1];
+        boolean s2 = aoSolid[idx2];
+        // Only occlude the diagonal when BOTH sides actually block light (!isLightPermeable),
+        // matching vanilla/Indigo for translucent AO-casters such as ice and slime blocks.
+        if (s1 && s2 && lightBlocking[idx1] && lightBlocking[idx2]) {
             return 0;
         }
         boolean c = aoSolid[VoxelCoords.paddedIndex(

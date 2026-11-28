@@ -139,7 +139,7 @@ function renderKpis(latest, history) {
  * Renders hardware snapshot capabilities and adaptive thresholds.
  * @param {?Object} hw
  */
-function renderHardware(hw) {
+function renderHardware(hw, latest) {
   const list = document.getElementById('hardware-list');
   const pills = document.getElementById('hw-features');
   const tier = document.getElementById('hw-tier-badge');
@@ -160,6 +160,13 @@ function renderHardware(hw) {
       `<span class="pill ${on ? 'pill-on' : 'pill-off'}">${name}</span>`
     ).join('');
   }
+  let tileGridStr = 'n/a';
+  if (latest && latest.viewportWidth > 0 && latest.viewportHeight > 0) {
+    const tx = Math.ceil(latest.viewportWidth / 32);
+    const ty = Math.ceil(latest.viewportHeight / 32);
+    const aspect = (latest.viewportWidth / latest.viewportHeight).toFixed(2);
+    tileGridStr = `${tx}x${ty} (${tx * ty} tiles, ${aspect}:1)`;
+  }
   const rows = [
     ['GPU', formatMetric(hw.gpuName)],
     ['Vulkan API', formatMetric(hw.vulkanApiVersion)],
@@ -167,9 +174,10 @@ function renderHardware(hw) {
     ['Subgroup Size', formatMetric(hw.subgroupSize)],
     ['Dedicated VRAM', formatBytes(hw.dedicatedVramBytes)],
     ['Max Shared Mem', formatBytes(hw.maxSharedMemoryBytes)],
+    ['Viewport Tile Grid', tileGridStr],
+    ['Heavy Tile Chunk (Dynamic)', `${formatMetric(hw.heavyTileChunkQuads)} quads`],
     ['Micro Quad Threshold', `${formatMetric(hw.microMaxPixels)} px`],
     ['Micro Cutout Threshold', `${formatMetric(hw.microCutoutMaxPixels)} px`],
-    ['Heavy Tile Chunk', `${formatMetric(hw.heavyTileChunkQuads)} quads`],
     ['Raster / Translucent Batch',
         `${formatMetric(hw.rasterBatchSize)} / ${formatMetric(hw.translucentBatchSize)}`],
   ];
@@ -188,7 +196,7 @@ function renderMetrics(payload) {
   const history = Array.isArray(payload.history) ? payload.history : [];
 
   drawTimelineChart(document.getElementById('timeline-canvas'), history);
-  renderHardware(payload.hardware);
+  renderHardware(payload.hardware, payload.latest);
 
   if (!list || !badge) {
     return;

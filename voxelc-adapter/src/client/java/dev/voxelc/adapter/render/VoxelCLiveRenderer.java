@@ -15,6 +15,7 @@ import dev.voxelc.api.DiagnosticsSpi;
 import dev.voxelc.api.FrameTelemetryRecord;
 import dev.voxelc.api.HardwareSnapshot;
 import dev.voxelc.core.VoxelCCore;
+import dev.voxelc.core.hardware.AdaptiveParameterSolver;
 import dev.voxelc.core.hardware.CapabilityEvaluator;
 import dev.voxelc.core.shader.ShaderPackHotReloadBridge;
 import dev.voxelc.core.shader.SlangShaderCompiler;
@@ -579,6 +580,7 @@ public final class VoxelCLiveRenderer implements AutoCloseable {
         }
 
         float elapsedSeconds = (float) Math.max(0.0, (nanoTimeSupplier.getAsLong() - startNanos) / 1_000_000_000.0);
+        int dynamicChunkQuads = solveActiveHeavyTileChunkQuads(viewportWidth, viewportHeight);
         gpuBridge.executeFrame(
                 vkCmd,
                 frameIndex,
@@ -587,7 +589,16 @@ public final class VoxelCLiveRenderer implements AutoCloseable {
                 camFrame,
                 elapsedSeconds,
                 viewportWidth,
-                viewportHeight);
+                viewportHeight,
+                dynamicChunkQuads);
+    }
+
+    private int solveActiveHeavyTileChunkQuads(int viewportWidth, int viewportHeight) {
+        HardwareSnapshot hw = lastHardwareSnapshot;
+        int baseChunk = hw != null && hw.heavyTileChunkQuads() > 0 ? hw.heavyTileChunkQuads() : 256;
+        int cus = hw != null && hw.computeUnits() > 0 ? hw.computeUnits() : 16;
+        return AdaptiveParameterSolver.solveDynamicHeavyTileChunkQuads(
+                baseChunk, viewportWidth, viewportHeight, cus);
     }
 
     private void detectLevelSwitch() {
@@ -665,6 +676,28 @@ public final class VoxelCLiveRenderer implements AutoCloseable {
             return;
         }
         VoxelCGpuTelemetry tel = gpuBridge.telemetry();
+        HardwareSnapshot baseHw = lastHardwareSnapshot;
+        int activeChunk = solveActiveHeavyTileChunkQuads(viewportWidth, viewportHeight);
+        HardwareSnapshot liveHw = baseHw != null && baseHw.heavyTileChunkQuads() != activeChunk
+                ? new HardwareSnapshot(
+                        baseHw.gpuName(),
+                        baseHw.vendorId(),
+                        baseHw.architectureTier(),
+                        baseHw.vulkanApiVersion(),
+                        baseHw.computeUnits(),
+                        baseHw.subgroupSize(),
+                        baseHw.maxSharedMemoryBytes(),
+                        baseHw.dedicatedVramBytes(),
+                        baseHw.shaderBufferInt64Atomics(),
+                        baseHw.shaderSharedInt64Atomics(),
+                        baseHw.bindlessTextures(),
+                        baseHw.subgroupSizeControl(),
+                        baseHw.microMaxPixels(),
+                        baseHw.microCutoutMaxPixels(),
+                        activeChunk,
+                        baseHw.rasterBatchSize(),
+                        baseHw.translucentBatchSize())
+                : baseHw;
         FrameTelemetryRecord record = new FrameTelemetryRecord(
                 frameIndex,
                 mode,
@@ -681,7 +714,7 @@ public final class VoxelCLiveRenderer implements AutoCloseable {
                 residentSections,
                 0L,
                 tel.rasterCountersAvailable(),
-                lastHardwareSnapshot
+                liveHw
         );
         DiagnosticsSpi.telemetrySink().recordFrame(record);
     }

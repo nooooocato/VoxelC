@@ -113,11 +113,13 @@ void tilePrefixSumMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
 
             if (count > 0u && clampedOffset < maxIndicesPerBin)
             {
+                let dynChunk = (frame.binAndDebug.z >> 16u) & 0xFFFFu;
+                let heavyChunk = dynChunk > 0u ? dynChunk : kHeavyTileChunkQuads;
                 let clampedCount = min(count, maxIndicesPerBin - clampedOffset);
-                if (binLayer == 0u && clampedCount > kHeavyTileChunkQuads)
+                if (binLayer == 0u && clampedCount > heavyChunk)
                 {
                     // Heavy-tile splitting across multiple SMs (Spec 4.4 & 5.3).
-                    let chunks = (clampedCount + kHeavyTileChunkQuads - 1u) / kHeavyTileChunkQuads;
+                    let chunks = (clampedCount + heavyChunk - 1u) / heavyChunk;
                     uint baseSlot = 0u;
                     InterlockedAdd(g_WorkItemCount, chunks, baseSlot);
                     uint prevSplit = 0u;
@@ -128,8 +130,8 @@ void tilePrefixSumMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
                         let outIdx = baseSlot + c;
                         if (outIdx < maxWorkItemsPerBin)
                         {
-                            let chunkOff = clampedOffset + c * kHeavyTileChunkQuads;
-                            let chunkCnt = min(kHeavyTileChunkQuads, clampedCount - c * kHeavyTileChunkQuads);
+                            let chunkOff = clampedOffset + c * heavyChunk;
+                            let chunkCnt = min(heavyChunk, clampedCount - c * heavyChunk);
                             TileWorkItem item;
                             item.tileId = tileId;
                             item.quadOffset = chunkOff;

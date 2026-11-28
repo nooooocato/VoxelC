@@ -18,7 +18,62 @@ public final class AdaptiveParameterSolver {
     private static final long VRAM_8_GIB = 8L << 30;
     private static final long VRAM_4_GIB = 4L << 30;
 
+    /** Minimum dynamically solved heavy-tile split chunk size. */
+    public static final int MIN_DYNAMIC_HEAVY_TILE_CHUNK_QUADS = 64;
+
+    /** Maximum dynamically solved heavy-tile split chunk size. */
+    public static final int MAX_DYNAMIC_HEAVY_TILE_CHUNK_QUADS = 512;
+
     private AdaptiveParameterSolver() {
+    }
+
+    /**
+     * Deterministically solves the per-frame heavy-tile split chunk size before rendering based on
+     * viewport resolution, aspect ratio, and GPU compute-unit count (zero frame-time feedback noise).
+     *
+     * <p>Small viewports produce fewer 32x32 tiles and benefit from finer heavy-tile splitting to
+     * saturate all GPU compute units; high-resolution viewports already saturate all CUs and use
+     * larger chunks to minimize work-list and atomic writeout overhead.
+     *
+     * @param baseChunkQuads hardware-solved baseline chunk size (e.g. {@code 128} or {@code 256})
+     * @param viewportWidth  active viewport width in pixels ({@code >= 1})
+     * @param viewportHeight active viewport height in pixels ({@code >= 1})
+     * @param computeUnits   GPU compute unit / SM count ({@code >= 1})
+     * @return clamped heavy-tile chunk threshold in {@code [64, 512]}
+     */
+    public static int solveDynamicHeavyTileChunkQuads(
+            int baseChunkQuads,
+            int viewportWidth,
+            int viewportHeight,
+            int computeUnits
+    ) {
+        int base = Math.clamp(
+                baseChunkQuads > 0 ? baseChunkQuads : 256,
+                MIN_DYNAMIC_HEAVY_TILE_CHUNK_QUADS,
+                MAX_DYNAMIC_HEAVY_TILE_CHUNK_QUADS);
+        int w = Math.max(1, viewportWidth);
+        int h = Math.max(1, viewportHeight);
+        int cus = Math.max(1, computeUnits);
+
+        int tilesX = (w + 31) >>> 5;
+        int tilesY = (h + 31) >>> 5;
+        double totalTiles = (double) tilesX * tilesY;
+        double aspect = Math.max(w, h) / (double) Math.min(w, h);
+        // Ultrawide/tall viewports concentrate horizon geometry into fewer tile rows/columns.
+        double effectiveTiles = aspect >= 2.0 ? totalTiles * 0.85 : totalTiles;
+        double saturationTiles = cus * 64.0;
+
+        int solved;
+        if (effectiveTiles < saturationTiles * 0.5) {
+            solved = base / 4;
+        } else if (effectiveTiles < saturationTiles) {
+            solved = base / 2;
+        } else if (effectiveTiles >= saturationTiles * 3.0) {
+            solved = base * 2;
+        } else {
+            solved = base;
+        }
+        return Math.clamp(solved, MIN_DYNAMIC_HEAVY_TILE_CHUNK_QUADS, MAX_DYNAMIC_HEAVY_TILE_CHUNK_QUADS);
     }
 
     /**

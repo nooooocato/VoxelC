@@ -245,7 +245,8 @@ final class VoxelCGpuBridge implements AutoCloseable {
             RenderpearlCameraExtractor.CapturedCameraFrame camFrame,
             float elapsedSeconds,
             int viewportWidth,
-            int viewportHeight) {
+            int viewportHeight,
+            int heavyTileChunkQuads) {
         if (runtime == null || pipelines == null || resolveBridge == null || camFrame == null || closed) {
             if (!closed && !loggedSkippedFrameWarning) {
                 loggedSkippedFrameWarning = true;
@@ -270,15 +271,16 @@ final class VoxelCGpuBridge implements AutoCloseable {
         }
         resolveBridge.ensureTargets(w, h);
 
-        int maxWorkItems = FrameUniformsLayout.tileCount(w) * FrameUniformsLayout.tileCount(h) + 8192;
+        int maxWorkItems = vr.sizing().maxWorkItemsPerBin();
         boolean diffCompare = dev.voxelc.adapter.VoxelCClientMod.isDiffCompareActive(mode, config);
         int effectiveShaderModeId = diffCompare ? DebugViewMode.SHADED.shaderModeId() : mode.shaderModeId();
+        int frameFlags = (heavyTileChunkQuads & 0xFFFF) << 16;
         FrameUniformsLayout.FrameUniforms frameUniforms = RenderpearlCameraExtractor.buildFrameUniforms(
                 camFrame,
                 config,
                 arena.activeSectionSlotBound(),
                 effectiveShaderModeId,
-                0,
+                frameFlags,
                 elapsedSeconds,
                 maxWorkItems,
                 hiZPyramidPrimed ? 1 : 0);

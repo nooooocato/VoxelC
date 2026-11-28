@@ -89,4 +89,15 @@ class AdaptiveParameterSolverTest {
         assertFalse(solved.useSharedInt64Atomics());
         assertTrue(solved.maxResidentSections() <= FrameUniformsLayout.MAX_RESIDENT_SECTIONS);
     }
+
+    @Test
+    void solvesDynamicHeavyTileChunkQuadsFromViewportResolutionAndAspectRatio() {
+        // 16-CU GTX 1070 baseline = 256 quads/chunk (saturationTiles = 1024).
+        assertEquals(64, AdaptiveParameterSolver.solveDynamicHeavyTileChunkQuads(256, 640, 480, 16));
+        assertEquals(128, AdaptiveParameterSolver.solveDynamicHeavyTileChunkQuads(256, 1280, 720, 16));
+        assertEquals(256, AdaptiveParameterSolver.solveDynamicHeavyTileChunkQuads(256, 1920, 1080, 16));
+        assertEquals(512, AdaptiveParameterSolver.solveDynamicHeavyTileChunkQuads(256, 3840, 2160, 16));
+        // Ultrawide aspect >= 2.0 applies 0.85x effective tile factor (e.g. 2560x480 -> 1200*0.85=1020 < 1024 -> 128).
+        assertEquals(128, AdaptiveParameterSolver.solveDynamicHeavyTileChunkQuads(256, 2560, 480, 16));
+    }
 }

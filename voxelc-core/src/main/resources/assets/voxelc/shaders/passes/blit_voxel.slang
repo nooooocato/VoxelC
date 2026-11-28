@@ -39,6 +39,24 @@ void blitVoxelMain(uint3 tid : SV_DispatchThreadID)
         return;
     }
 
+    // Bit 0 of binAndDebug.z enables 50/50 split-screen compare (left = Vanilla, right = VoxelC).
+    if ((frame.binAndDebug.z & 1u) != 0u)
+    {
+        let splitX = width >> 1u;
+        if (tid.x < splitX)
+        {
+            uOutColor[tid.xy] = float4(0.0, 0.0, 0.0, 0.0);
+            uOutDepth[tid.xy] = 0.0;
+            return;
+        }
+        if (tid.x == splitX)
+        {
+            uOutColor[tid.xy] = float4(0.95, 0.90, 0.25, 1.0);
+            uOutDepth[tid.xy] = 1.0;
+            return;
+        }
+    }
+
     let tileIdx = (tid.y >> kTileHShift) * frame.viewportAndTiles.z + (tid.x >> kTileWShift);
     if (uTileTotalCounts[tileIdx] == 0u)
     {
@@ -169,16 +187,22 @@ void blitVoxelMain(uint3 tid : SV_DispatchThreadID)
         let l10 = smoothBlendCorner(cL, nU1, nV0, n10);
         let l11 = smoothBlendCorner(cL, nU1, nV1, n11);
         let l01 = smoothBlendCorner(cL, nU0, nV1, n01);
-        lightCoords = lerp(lerp(l00, l10, localFrac.x), lerp(l01, l11, localFrac.x), localFrac.y);
+        let diagFlipped = (basis.stSign.x * basis.stSign.y) < 0.0;
+        let triT = diagFlipped ? float2(localFrac.x, 1.0 - localFrac.y) : localFrac;
+        lightCoords = diagFlipped
+            ? evalQuadTriFloat2(l01, l11, l10, l00, triT)
+            : evalQuadTriFloat2(l00, l10, l11, l01, triT);
         lightCoords.x = max(lightCoords.x, selfEmit);
     }
     let lmUv = lightCoordsToLightmapUv(lightCoords);
     let lightColor = uLightmap.SampleLevel(lmUv, 0.0).rgb;
 
     let aoCorners = unpackCornerAo(unpackQuadCornerAoBits(q));
-    let aoBottom = lerp(aoCorners.x, aoCorners.y, localFrac.x);
-    let aoTop = lerp(aoCorners.w, aoCorners.z, localFrac.x);
-    let aoVal = lerp(aoBottom, aoTop, localFrac.y);
+    let aoDiagFlipped = (basis.stSign.x * basis.stSign.y) < 0.0;
+    let aoTriT = aoDiagFlipped ? float2(localFrac.x, 1.0 - localFrac.y) : localFrac;
+    let aoVal = aoDiagFlipped
+        ? evalQuadTriFloat(aoCorners.w, aoCorners.z, aoCorners.y, aoCorners.x, aoTriT)
+        : evalQuadTriFloat(aoCorners.x, aoCorners.y, aoCorners.z, aoCorners.w, aoTriT);
     let aoFloor = isQuadCenterOccluded(q) ? 0.20 : 0.40;
     // Matches vanilla: blocks with getLightEmission() > 0 disable Ambient Occlusion.
     let aoShade = isLightEmitter ? 1.0 : clamp(aoFloor + 0.20 * aoVal, aoFloor, 1.0);

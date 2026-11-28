@@ -246,12 +246,13 @@ final class VoxelCGpuBridge implements AutoCloseable {
         resolveBridge.ensureTargets(w, h);
 
         int maxWorkItems = FrameUniformsLayout.tileCount(w) * FrameUniformsLayout.tileCount(h) + 8192;
+        int frameFlags = (mode.autoSuppressesVanilla() && config.suppressVanillaFullBlocks()) ? 1 : 0;
         FrameUniformsLayout.FrameUniforms frameUniforms = RenderpearlCameraExtractor.buildFrameUniforms(
                 camFrame,
                 config,
                 arena.activeSectionSlotBound(),
                 mode.shaderModeId(),
-                0,
+                frameFlags,
                 elapsedSeconds,
                 maxWorkItems,
                 hiZPyramidPrimed ? 1 : 0);

@@ -35,6 +35,10 @@ void blitGeneralMain(uint3 tid : SV_DispatchThreadID)
     {
         return;
     }
+    if ((frame.binAndDebug.z & 1u) != 0u && tid.x <= (width >> 1u))
+    {
+        return;
+    }
 
     let tileIdx = (tid.y >> kTileHShift) * frame.viewportAndTiles.z + (tid.x >> kTileWShift);
     if (uTileTotalCounts[tileIdx] == 0u)

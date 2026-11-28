@@ -279,7 +279,8 @@ void rasterTranslucentMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
             {
                 continue;
             }
-            if (g_KPrimId[0][i] == EMPTY_PRIM_ID)
+            if (g_KPrimId[0][i] == EMPTY_PRIM_ID
+                || ((frame.binAndDebug.z & 1u) != 0u && px <= (width >> 1u)))
             {
                 continue;
             }

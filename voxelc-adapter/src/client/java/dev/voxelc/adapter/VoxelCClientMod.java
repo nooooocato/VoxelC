@@ -202,10 +202,14 @@ public final class VoxelCClientMod implements ClientModInitializer {
     public static boolean isVanillaTerrainRenderSuppressed() {
         VoxelCControlController ctrl = controller;
         VoxelCLiveRenderer renderer = liveRenderer;
-        return ctrl != null
-                && ctrl.isVanillaSuppressionEffective()
-                && renderer != null
-                && renderer.isTerrainReadyForTakeover();
+        if (ctrl == null || renderer == null || !renderer.isTerrainReadyForTakeover()) {
+            return false;
+        }
+        // In Shaded / White AO (auto-suppress modes), F10 toggles 50/50 split-screen Vanilla compare.
+        if (ctrl.viewMode().autoSuppressesVanilla() && ctrl.config().suppressVanillaFullBlocks()) {
+            return false;
+        }
+        return ctrl.isVanillaSuppressionEffective();
     }
 
     /** Called at {@code LevelRenderer.render} HEAD. */

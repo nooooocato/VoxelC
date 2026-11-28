@@ -125,6 +125,26 @@ public float unpackBakedVertexShade(uint packedVertexShade, uint cornerIdx)
     return float(byteVal) * (1.0 / 255.0);
 }
 
+// Exact vanilla Minecraft quad-to-triangle (v0,v1,v2)+(v0,v2,v3) barycentric interpolation
+// for corners c0=(0,0), c1=(1,0), c2=(1,1), c3=(0,1) split along diagonal c0 <-> c2.
+public float evalQuadTriFloat(float c0, float c1, float c2, float c3, float2 t)
+{
+    if (t.x >= t.y)
+    {
+        return c0 * (1.0 - t.x) + c1 * (t.x - t.y) + c2 * t.y;
+    }
+    return c0 * (1.0 - t.y) + c2 * t.x + c3 * (t.y - t.x);
+}
+
+public float2 evalQuadTriFloat2(float2 c0, float2 c1, float2 c2, float2 c3, float2 t)
+{
+    if (t.x >= t.y)
+    {
+        return c0 * (1.0 - t.x) + c1 * (t.x - t.y) + c2 * t.y;
+    }
+    return c0 * (1.0 - t.y) + c2 * t.x + c3 * (t.y - t.x);
+}
+
 public float2 evalBakedVertexLight(uint packedVertexLight, float2 uv, bool isTriangle)
 {
     let l0 = unpackBakedVertexLight(packedVertexLight, 0u);
@@ -137,9 +157,7 @@ public float2 evalBakedVertexLight(uint packedVertexLight, float2 uv, bool isTri
         return l0 * w0 + l1 * t.x + l2 * t.y;
     }
     let l3 = unpackBakedVertexLight(packedVertexLight, 3u);
-    let bottom = lerp(l0, l1, t.x);
-    let top = lerp(l3, l2, t.x);
-    return lerp(bottom, top, t.y);
+    return evalQuadTriFloat2(l0, l1, l2, l3, t);
 }
 
 public float evalBakedVertexShade(uint packedVertexShade, float2 uv, bool isTriangle)
@@ -154,7 +172,5 @@ public float evalBakedVertexShade(uint packedVertexShade, float2 uv, bool isTria
         return s0 * w0 + s1 * t.x + s2 * t.y;
     }
     let s3 = unpackBakedVertexShade(packedVertexShade, 3u);
-    let bottom = lerp(s0, s1, t.x);
-    let top = lerp(s3, s2, t.x);
-    return lerp(bottom, top, t.y);
+    return evalQuadTriFloat(s0, s1, s2, s3, t);
 }

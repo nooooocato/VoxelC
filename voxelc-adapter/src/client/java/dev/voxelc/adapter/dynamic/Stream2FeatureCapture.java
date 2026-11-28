@@ -12,6 +12,7 @@ import com.mojang.renderpearl.api.textures.GpuSampler;
 import com.mojang.renderpearl.api.textures.GpuTextureView;
 import com.mojang.renderpearl.backend.vulkan.VulkanGpuSampler;
 import com.mojang.renderpearl.backend.vulkan.VulkanGpuTextureView;
+import dev.voxelc.adapter.mixin.RenderSetupAccessor;
 import dev.voxelc.adapter.mixin.RenderTypeAccessor;
 import dev.voxelc.adapter.port.DynamicSubmissionPort;
 import dev.voxelc.adapter.render.VoxelCRegistrySync;
@@ -26,7 +27,9 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.particle.SingleQuadParticle;
 import net.minecraft.client.renderer.feature.FeatureRenderer;
 import net.minecraft.client.renderer.feature.QuadParticleFeatureRenderer;
+import net.minecraft.client.renderer.feature.ShadowFeatureRenderer;
 import net.minecraft.client.renderer.feature.TextFeatureRenderer;
+import net.minecraft.client.renderer.rendertype.LayeringTransform;
 import net.minecraft.client.renderer.rendertype.PreparedRenderType;
 import net.minecraft.client.renderer.rendertype.RenderSetup;
 import net.minecraft.client.renderer.rendertype.RenderType;
@@ -343,10 +346,22 @@ public final class Stream2FeatureCapture {
         boolean emissive = defineFlags.contains("EMISSIVE") || defineValues.containsKey("EMISSIVE");
         boolean disableDirShade = emissive || defineFlags.contains("NO_CARDINAL_LIGHTING");
         DepthStencilState depthState = pipeline.getDepthStencilState();
-        int depthBiasTier = (depthState != null
-                && (depthState.depthBiasConstant() != 0.0f || depthState.depthBiasScaleFactor() != 0.0f))
-                ? 1
-                : 0;
+        RenderSetup setup = ((RenderTypeAccessor) (Object) renderType).voxelc$getState();
+        LayeringTransform layering = setup != null
+                ? ((RenderSetupAccessor) (Object) setup).voxelc$getLayeringTransform()
+                : LayeringTransform.NO_LAYERING;
+        boolean hasLayeringOffset = layering != null && layering != LayeringTransform.NO_LAYERING;
+        boolean hasPolygonOffset = depthState != null
+                && (depthState.depthBiasConstant() != 0.0f || depthState.depthBiasScaleFactor() != 0.0f);
+        boolean isDecalNoDepthWrite = blended && depthState != null && !depthState.writeDepth();
+        int depthBiasTier;
+        if (renderer instanceof ShadowFeatureRenderer || hasLayeringOffset) {
+            depthBiasTier = 2;
+        } else if (hasPolygonOffset || isDecalNoDepthWrite) {
+            depthBiasTier = 1;
+        } else {
+            depthBiasTier = 0;
+        }
 
         return new BatchConfig(
                 renderLayer,

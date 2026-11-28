@@ -6,6 +6,8 @@ import dev.voxelc.adapter.VoxelCClientMod;
 import dev.voxelc.adapter.backend.RenderpearlCameraExtractor;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.LevelRenderer;
+import net.minecraft.client.renderer.chunk.ChunkSectionsToRender;
+import net.minecraft.client.renderer.feature.FeatureRenderDispatcher;
 import net.minecraft.client.renderer.state.level.CameraRenderState;
 import org.joml.Vector4f;
 import org.spongepowered.asm.mixin.Mixin;
@@ -41,6 +43,21 @@ public abstract class LevelRendererMixin {
         VoxelCClientMod.onBeforeLevelRenderFrame();
     }
 
+    @Inject(method = "lambda$addMainPass$0", at = @At("HEAD"))
+    private void voxelc$onBeforeMainPassExecute(
+            GpuBufferSlice fogBuffer,
+            boolean renderBlockOutline,
+            ChunkSectionsToRender sectionsToRender,
+            FeatureRenderDispatcher.PreparedFrame preparedFrame,
+            boolean hasOit,
+            boolean renderClouds,
+            CallbackInfo ci
+    ) {
+        if (!VoxelCClientMod.isDiffCompareActive()) {
+            VoxelCClientMod.onLevelRenderFrame();
+        }
+    }
+
     @Inject(
             method = "render",
             at = @At(
@@ -59,7 +76,9 @@ public abstract class LevelRendererMixin {
             boolean renderClouds,
             CallbackInfo ci
     ) {
-        VoxelCClientMod.onLevelRenderFrame();
+        if (VoxelCClientMod.isDiffCompareActive()) {
+            VoxelCClientMod.onLevelRenderFrame();
+        }
     }
 
     @Inject(method = "close", at = @At("HEAD"))

@@ -207,6 +207,12 @@ public final class VoxelCClientMod implements ClientModInitializer {
         return mode == dev.voxelc.api.DebugViewMode.SHADED && config.suppressVanillaFullBlocks();
     }
 
+    /** Returns whether the real-time Vanilla pixel-diff heatmap is currently active. */
+    public static boolean isDiffCompareActive() {
+        VoxelCControlController ctrl = controller;
+        return ctrl != null && isDiffCompareActive(ctrl.viewMode(), ctrl.config());
+    }
+
     /**
      * Returns whether vanilla {@link net.minecraft.client.renderer.chunk.ChunkSectionsToRender}
      * draws should be skipped because VoxelC suppression is active and live sections have caught up.

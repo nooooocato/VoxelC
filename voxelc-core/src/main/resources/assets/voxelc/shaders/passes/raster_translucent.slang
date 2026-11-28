@@ -46,7 +46,9 @@ groupshared uint g_WgPruned;
 void insertKBufferLayer(uint halfIdx, float fragDepth, uint primId)
 {
     // Sorted descending by Reversed-Z (slot 0 = nearest, slot 3 = farthest of top 4).
-    if (fragDepth <= g_KDepth[3][halfIdx])
+    // Equal-depth coplanar layers (e.g. banner patterns) tie-break by submission order (larger primId in front).
+    let backD = g_KDepth[3][halfIdx];
+    if (fragDepth < backD || (fragDepth == backD && primId <= g_KPrimId[3][halfIdx]))
     {
         return;
     }
@@ -55,9 +57,10 @@ void insertKBufferLayer(uint halfIdx, float fragDepth, uint primId)
     [unroll]
     for (int s = 0; s < 4; ++s)
     {
-        if (insD > g_KDepth[s][halfIdx])
+        let curD = g_KDepth[s][halfIdx];
+        if (insD > curD || (insD == curD && insId > g_KPrimId[s][halfIdx]))
         {
-            let tmpD = g_KDepth[s][halfIdx];
+            let tmpD = curD;
             let tmpId = g_KPrimId[s][halfIdx];
             g_KDepth[s][halfIdx] = insD;
             g_KPrimId[s][halfIdx] = insId;
@@ -207,6 +210,8 @@ void rasterTranslucentMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
             GroupMemoryBarrierWithGroupSync();
 
             // Classify 16 half-tile 8x4 subblocks across warps (lanes 0..15).
+            // g_HalfTileMinDepth is the exact min Reversed-Z of all 512 pixels in this half-tile,
+            // avoiding 64 redundant Hi-Z texture fetches per translucent quad.
             for (uint q = warpId; q < batchCount; q += 4u)
             {
                 let rq = g_TransBatch[q];
@@ -214,9 +219,7 @@ void rasterTranslucentMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
                 var covered = false;
                 if (laneId < 16u)
                 {
-                    if (maxZBits <= g_HalfTileMinDepth
-                        || isScreenRectOccludedByHiZ(
-                            uHiZSampler, frame.hiZParams, halfMinPx, halfMaxPx, rq.maxNdcZ))
+                    if (maxZBits < g_HalfTileMinDepth)
                     {
                         if (laneId == 0u)
                         {
@@ -240,43 +243,41 @@ void rasterTranslucentMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
             }
             GroupMemoryBarrierWithGroupSync();
 
+            // Each warp permanently owns 4 disjoint subblocks (sb % 4 == warpId), guaranteeing
+            // zero cross-warp pixel races in g_KDepth/g_KPrimId and eliminating per-quad barriers.
+            let warpSubblockMask = 0x1111u << warpId;
             for (uint q = 0u; q < batchCount; ++q)
             {
-                var sbMask = g_TransBatchMask[q];
+                var sbMask = g_TransBatchMask[q] & warpSubblockMask;
                 if (sbMask == 0u)
                 {
                     continue;
                 }
                 let rq = g_TransBatch[q];
-                uint sbIdx = 0u;
                 while (sbMask != 0u)
                 {
                     let sb = firstbitlow(sbMask);
                     sbMask &= (sbMask - 1u);
-                    if ((sbIdx & 3u) == warpId)
+                    let lx = (sb & 3u) * 8u + (laneId & 7u);
+                    let ly = (sb >> 2u) * 4u + (laneId >> 3u);
+                    let px = tileOriginX + lx;
+                    let py = halfOriginY + ly;
+                    if (px < width && py < height)
                     {
-                        let lx = (sb & 3u) * 8u + (laneId & 7u);
-                        let ly = (sb >> 2u) * 4u + (laneId >> 3u);
-                        let px = tileOriginX + lx;
-                        let py = halfOriginY + ly;
-                        if (px < width && py < height)
+                        let p = float3(float(px) + 0.5, float(py) + 0.5, 1.0);
+                        if (testFiveEdges(rq, p))
                         {
-                            let p = float3(float(px) + 0.5, float(py) + 0.5, 1.0);
-                            if (testFiveEdges(rq, p))
+                            let fragDepth = clamp(dot(rq.depthPlane, p), 0.0, 1.0);
+                            let halfIdx = ly * 32u + lx;
+                            if (fragDepth >= g_TileDepth[halfIdx])
                             {
-                                let fragDepth = clamp(dot(rq.depthPlane, p), 0.0, 1.0);
-                                let halfIdx = ly * 32u + lx;
-                                if (fragDepth > g_TileDepth[halfIdx])
-                                {
-                                    insertKBufferLayer(halfIdx, fragDepth, rq.primId);
-                                }
+                                insertKBufferLayer(halfIdx, fragDepth, rq.primId);
                             }
                         }
                     }
-                    sbIdx++;
                 }
-                GroupMemoryBarrierWithGroupSync();
             }
+            GroupMemoryBarrierWithGroupSync();
         }
 
         // 3. Deferred Back-to-Front Flush (slot 3 -> 0): O(4) shading cap per pixel (Spec 4.4).

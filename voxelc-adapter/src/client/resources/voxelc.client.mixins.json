@@ -11,6 +11,7 @@
     "GameRendererMixin",
     "LevelRendererMixin",
     "QuadParticleFeatureRendererMixin",
+    "RenderSetupAccessor",
     "RenderTypeAccessor",
     "RenderTypeFeatureRendererMixin",
     "SectionCompilerMixin",

@@ -25,6 +25,7 @@ import net.minecraft.client.resources.model.geometry.BakedQuad;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.SectionPos;
+import net.minecraft.util.LightCoordsUtil;
 import net.minecraft.util.RandomSource;
 import net.minecraft.world.level.LightLayer;
 import net.minecraft.world.level.block.Block;
@@ -279,6 +280,8 @@ public final class MinecraftSubchunkSource implements SubchunkExtractor.Subchunk
             return;
         }
         for (BakedQuad q : quads) {
+            quadInstance.setColor(0xFFFFFFFF);
+            quadInstance.setLightCoords(0);
             if (useAo) {
                 modelLighter.prepareQuadAmbientOcclusion(region, state, mutablePos, q, quadInstance);
             } else {
@@ -297,8 +300,8 @@ public final class MinecraftSubchunkSource implements SubchunkExtractor.Subchunk
                     lightByte = 0xFF;
                 } else {
                     int lc = quadInstance.getLightCoordsWithEmission(c, quadEmission);
-                    int blk = (lc >>> 4) & 0xF;
-                    int sky = (lc >>> 20) & 0xF;
+                    int blk = Math.clamp((LightCoordsUtil.smoothBlock(lc) + 8) >> 4, 0, 15);
+                    int sky = Math.clamp((LightCoordsUtil.smoothSky(lc) + 8) >> 4, 0, 15);
                     lightByte = (sky << 4) | blk;
                 }
                 shadeWord |= (shadeByte & 0xFF) << (c * 8);

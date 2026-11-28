@@ -12,12 +12,14 @@ import net.minecraft.client.color.block.BlockTintSource;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.renderer.block.BlockModelLighter;
 import net.minecraft.client.renderer.block.BlockStateModelSet;
+import net.minecraft.client.renderer.block.ModelBlockRenderer;
 import net.minecraft.client.renderer.block.dispatch.BlockStateModel;
 import net.minecraft.client.renderer.block.dispatch.BlockStateModelPart;
 import net.minecraft.client.resources.model.geometry.BakedQuad;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.network.chat.Component;
+import net.minecraft.util.LightCoordsUtil;
 import net.minecraft.util.RandomSource;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.level.CardinalLighting;
@@ -166,7 +168,45 @@ public final class CrosshairRenderInspector {
                 }
             }
         }
-        sb.append("TotalQuads: ").append(quadIndex);
+        sb.append("TotalQuads: ").append(quadIndex).append('\n');
+
+        // Capture vanilla ModelBlockRenderer.tesselateBlock output directly for 1:1 comparison.
+        if (mc.getBlockColors() != null) {
+            sb.append("VanillaModelBlockRenderer (culled, exact ARGB & smooth light):\n");
+            ModelBlockRenderer vanillaRenderer = new ModelBlockRenderer(aoEnabled, true, mc.getBlockColors());
+            int[] vIdx = {0};
+            vanillaRenderer.tesselateBlock(
+                    (ox, oy, oz, bq, vqi) -> {
+                        int qEmit = bq.materialInfo().lightEmission();
+                        sb.append(String.format(Locale.ROOT,
+                                "  V%d[dir=%s] argb=[#%08X,#%08X,#%08X,#%08X] light=[%s,%s,%s,%s] "
+                                        + "p0=(%.2f,%.2f,%.2f) p2=(%.2f,%.2f,%.2f)\n",
+                                vIdx[0]++, bq.direction(),
+                                vqi.getColor(0), vqi.getColor(1), vqi.getColor(2), vqi.getColor(3),
+                                fmtLight(vqi.getLightCoordsWithEmission(0, qEmit)),
+                                fmtLight(vqi.getLightCoordsWithEmission(1, qEmit)),
+                                fmtLight(vqi.getLightCoordsWithEmission(2, qEmit)),
+                                fmtLight(vqi.getLightCoordsWithEmission(3, qEmit)),
+                                bq.position(0).x(), bq.position(0).y(), bq.position(0).z(),
+                                bq.position(2).x(), bq.position(2).y(), bq.position(2).z()));
+                    },
+                    0f, 0f, 0f, level, pos, state, model, state.getSeed(pos));
+            if (vIdx[0] == 0) {
+                sb.append("  (0 emitted quads)\n");
+            }
+        }
+
+        // Dump immediate 6 cardinal neighbors' AO/light flags.
+        sb.append("Neighbors:");
+        for (Direction d : ALL_DIRS) {
+            BlockPos np = pos.relative(d);
+            BlockState ns = level.getBlockState(np);
+            sb.append(String.format(Locale.ROOT, " %s=%s(sb=%.1f,lp=%s)",
+                    d.getName().substring(0, 1).toUpperCase(Locale.ROOT),
+                    ns.getBlock().getDescriptionId().replace("block.minecraft.", ""),
+                    ns.getShadeBrightness(level, np),
+                    ns.isLightPermeable() ? "T" : "F"));
+        }
         return sb.toString();
     }
 
@@ -232,7 +272,9 @@ public final class CrosshairRenderInspector {
     }
 
     private static String fmtLight(int lc) {
-        return "s" + ((lc >>> 20) & 0xF) + "b" + ((lc >>> 4) & 0xF);
+        int sl = Math.clamp((LightCoordsUtil.smoothSky(lc) + 8) >> 4, 0, 15);
+        int bl = Math.clamp((LightCoordsUtil.smoothBlock(lc) + 8) >> 4, 0, 15);
+        return "s" + sl + "b" + bl;
     }
 
     private static String inspectEntity(ClientLevel level, Entity entity) {

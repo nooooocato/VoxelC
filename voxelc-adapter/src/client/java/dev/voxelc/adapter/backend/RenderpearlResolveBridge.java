@@ -44,6 +44,7 @@ public final class RenderpearlResolveBridge implements AutoCloseable {
     private static final Identifier VERTEX_ID = Identifier.fromNamespaceAndPath("voxelc", "resolve_vertex");
     private static final Identifier FRAG_OVERLAY_ID = Identifier.fromNamespaceAndPath("voxelc", "resolve_frag_overlay");
     private static final Identifier FRAG_DEPTH_ID = Identifier.fromNamespaceAndPath("voxelc", "resolve_frag_depth");
+    private static final Identifier FRAG_DIFF_ID = Identifier.fromNamespaceAndPath("voxelc", "resolve_frag_diff");
 
     private int currentWidth;
     private int currentHeight;
@@ -51,12 +52,16 @@ public final class RenderpearlResolveBridge implements AutoCloseable {
     private GpuTextureView overlayColorView;
     private GpuTexture overlayDepthTex;
     private GpuTextureView overlayDepthView;
+    private GpuTexture vanillaColorTex;
+    private GpuTextureView vanillaColorView;
 
     private CompiledRenderPipeline debugOverlayPipeline;
     private CompiledRenderPipeline shadedWriteDepthPipeline;
+    private CompiledRenderPipeline diffComparePipeline;
     private String compiledVertexGlsl;
     private String compiledOverlayFragGlsl;
     private String compiledDepthFragGlsl;
+    private String compiledDiffFragGlsl;
     private boolean loggedFirstResolve;
 
     /**
@@ -84,6 +89,10 @@ public final class RenderpearlResolveBridge implements AutoCloseable {
         overlayColorView = device.createTextureView(overlayColorTex);
         overlayDepthTex = device.createTexture("voxelc_overlay_depth", usage, GpuFormat.R32_FLOAT, width, height, 1, 1);
         overlayDepthView = device.createTextureView(overlayDepthTex);
+        vanillaColorTex = device.createTexture("voxelc_vanilla_color",
+                GpuTexture.USAGE_TEXTURE_BINDING | GpuTexture.USAGE_COPY_DST,
+                GpuFormat.RGBA8_UNORM, width, height, 1, 1);
+        vanillaColorView = device.createTextureView(vanillaColorTex);
         currentWidth = width;
         currentHeight = height;
     }
@@ -97,21 +106,29 @@ public final class RenderpearlResolveBridge implements AutoCloseable {
      * @param depthFragGlsl   GLSL 460 fragment shader source with {@code VOXELC_WRITE_DEPTH}
      */
     public void ensurePipelines(String vertexGlsl, String overlayFragGlsl, String depthFragGlsl) {
+        ensurePipelines(vertexGlsl, overlayFragGlsl, depthFragGlsl, "");
+    }
+
+    public void ensurePipelines(
+            String vertexGlsl, String overlayFragGlsl, String depthFragGlsl, String diffFragGlsl) {
         Objects.requireNonNull(vertexGlsl, "vertexGlsl");
         Objects.requireNonNull(overlayFragGlsl, "overlayFragGlsl");
         Objects.requireNonNull(depthFragGlsl, "depthFragGlsl");
+        String safeDiff = diffFragGlsl != null ? diffFragGlsl : "";
 
         if (debugOverlayPipeline != null
                 && shadedWriteDepthPipeline != null
+                && (safeDiff.isEmpty() || diffComparePipeline != null)
                 && vertexGlsl.equals(compiledVertexGlsl)
                 && overlayFragGlsl.equals(compiledOverlayFragGlsl)
-                && depthFragGlsl.equals(compiledDepthFragGlsl)) {
+                && depthFragGlsl.equals(compiledDepthFragGlsl)
+                && safeDiff.equals(compiledDiffFragGlsl)) {
             return;
         }
 
         destroyPipelines();
         GpuDevice device = RenderSystem.getDevice();
-        ShaderSource source = new InMemoryShaderSource(vertexGlsl, overlayFragGlsl, depthFragGlsl);
+        ShaderSource source = new InMemoryShaderSource(vertexGlsl, overlayFragGlsl, depthFragGlsl, safeDiff);
 
         RenderPipeline overlaySpec = RenderPipeline.builder()
                 .withLocation("voxelc/resolve_overlay")
@@ -150,9 +167,57 @@ public final class RenderpearlResolveBridge implements AutoCloseable {
 
         this.debugOverlayPipeline = pendingOverlay.finishCompile();
         this.shadedWriteDepthPipeline = pendingDepth.finishCompile();
+        if (!safeDiff.isEmpty()) {
+            RenderPipeline diffSpec = RenderPipeline.builder()
+                    .withLocation("voxelc/resolve_diff")
+                    .withVertexShader(VERTEX_ID)
+                    .withFragmentShader(FRAG_DIFF_ID)
+                    .withBindGroupLayout(BindGroupLayout.builder()
+                            .withUniform("InColorSampler", UniformType.COMBINED_IMAGE_SAMPLER)
+                            .withUniform("VanillaColorSampler", UniformType.COMBINED_IMAGE_SAMPLER)
+                            .build())
+                    .withColorTargetState(new ColorTargetState(
+                            Optional.empty(), GpuFormat.RGBA8_UNORM, ColorTargetState.WRITE_ALL))
+                    .withDepthStencilState(new DepthStencilState(CompareOp.ALWAYS_PASS, false))
+                    .withPrimitiveTopology(PrimitiveTopology.TRIANGLES)
+                    .withCull(false)
+                    .build();
+            this.diffComparePipeline = device.compilePipeline(diffSpec, source, Runnable::run).join().finishCompile();
+        }
         this.compiledVertexGlsl = vertexGlsl;
         this.compiledOverlayFragGlsl = overlayFragGlsl;
         this.compiledDepthFragGlsl = depthFragGlsl;
+        this.compiledDiffFragGlsl = safeDiff;
+    }
+
+    /**
+     * Copies {@code mainTarget}'s Vanilla color buffer into {@code vanillaColorTex} and runs the
+     * zero-Z-fighting pixel-diff heatmap resolve pass ({@code abs(VoxelC Shaded - Vanilla)}).
+     */
+    public void resolveDiffToMainTarget(RenderTarget mainTarget) {
+        Objects.requireNonNull(mainTarget, "mainTarget");
+        if (overlayColorView == null || vanillaColorView == null || vanillaColorTex == null
+                || diffComparePipeline == null || diffComparePipeline.isClosed()
+                || mainTarget.getColorTexture() == null) {
+            return;
+        }
+        var encoder = RenderSystem.getDevice().createCommandEncoder();
+        encoder.copyTextureToTexture(
+                mainTarget.getColorTexture(), vanillaColorTex,
+                0, 0, 0, 0, 0, currentWidth, currentHeight);
+        GpuSampler nearest = RenderSystem.getSamplerCache().getClampToEdge(FilterMode.NEAREST);
+        try (RenderPass pass = encoder.createRenderPass(
+                () -> "VoxelC Diff Compare",
+                mainTarget.getColorTextureView(),
+                Optional.empty(),
+                mainTarget.getDepthTextureView(),
+                OptionalDouble.empty()
+        )) {
+            pass.setPipeline(diffComparePipeline);
+            pass.setUniform("InColorSampler", overlayColorView, nearest);
+            pass.setUniform("VanillaColorSampler", vanillaColorView, nearest);
+            pass.draw(3, 1, 0, 0);
+        }
     }
 
     /**
@@ -239,6 +304,14 @@ public final class RenderpearlResolveBridge implements AutoCloseable {
             overlayDepthTex.close();
             overlayDepthTex = null;
         }
+        if (vanillaColorView != null) {
+            vanillaColorView.close();
+            vanillaColorView = null;
+        }
+        if (vanillaColorTex != null) {
+            vanillaColorTex.close();
+            vanillaColorTex = null;
+        }
         currentWidth = 0;
         currentHeight = 0;
     }
@@ -252,12 +325,17 @@ public final class RenderpearlResolveBridge implements AutoCloseable {
             shadedWriteDepthPipeline.close();
             shadedWriteDepthPipeline = null;
         }
+        if (diffComparePipeline != null) {
+            diffComparePipeline.close();
+            diffComparePipeline = null;
+        }
     }
 
     private record InMemoryShaderSource(
             String vertexGlsl,
             String overlayFragGlsl,
-            String depthFragGlsl
+            String depthFragGlsl,
+            String diffFragGlsl
     ) implements ShaderSource {
 
         @Override
@@ -271,6 +349,9 @@ public final class RenderpearlResolveBridge implements AutoCloseable {
                 }
                 if (FRAG_DEPTH_ID.equals(id)) {
                     return depthFragGlsl;
+                }
+                if (FRAG_DIFF_ID.equals(id)) {
+                    return diffFragGlsl;
                 }
             }
             return null;

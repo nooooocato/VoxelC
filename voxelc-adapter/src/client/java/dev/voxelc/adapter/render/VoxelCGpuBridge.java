@@ -142,7 +142,8 @@ final class VoxelCGpuBridge implements AutoCloseable {
             resolveBridge.ensurePipelines(
                     bundle.resolveVertGlsl(),
                     bundle.resolveFragNoDepthGlsl(),
-                    bundle.resolveFragDepthGlsl());
+                    bundle.resolveFragDepthGlsl(),
+                    bundle.resolveFragDiffGlsl());
             activeBundle = bundle;
             LOGGER.info("VoxelC built VulkanComputePipelineSet (11 passes) & Renderpearl resolve pipelines.");
         }
@@ -246,13 +247,14 @@ final class VoxelCGpuBridge implements AutoCloseable {
         resolveBridge.ensureTargets(w, h);
 
         int maxWorkItems = FrameUniformsLayout.tileCount(w) * FrameUniformsLayout.tileCount(h) + 8192;
-        int frameFlags = (mode.autoSuppressesVanilla() && config.suppressVanillaFullBlocks()) ? 1 : 0;
+        boolean diffCompare = dev.voxelc.adapter.VoxelCClientMod.isDiffCompareActive(mode, config);
+        int effectiveShaderModeId = diffCompare ? DebugViewMode.SHADED.shaderModeId() : mode.shaderModeId();
         FrameUniformsLayout.FrameUniforms frameUniforms = RenderpearlCameraExtractor.buildFrameUniforms(
                 camFrame,
                 config,
                 arena.activeSectionSlotBound(),
-                mode.shaderModeId(),
-                frameFlags,
+                effectiveShaderModeId,
+                0,
                 elapsedSeconds,
                 maxWorkItems,
                 hiZPyramidPrimed ? 1 : 0);
@@ -302,7 +304,7 @@ final class VoxelCGpuBridge implements AutoCloseable {
         );
 
         gpuTelemetry.recordPassTimestamp(cmd, frameIndex, dev.voxelc.core.telemetry.VulkanTimestampProfiler.Pass.RESOLVE, true);
-        copyOverlayToResolveTargets(cmd, vr, w, h, mode.writesDepth());
+        copyOverlayToResolveTargets(cmd, vr, w, h, !diffCompare && mode.writesDepth());
 
         Minecraft mc = Minecraft.getInstance();
         RenderTarget mainTarget = (mc != null && mc.gameRenderer != null)
@@ -310,7 +312,11 @@ final class VoxelCGpuBridge implements AutoCloseable {
                 : null;
         if (mainTarget != null) {
             loggedMissingMainTargetWarning = false;
-            resolveBridge.resolveToMainTarget(mode, mainTarget);
+            if (diffCompare) {
+                resolveBridge.resolveDiffToMainTarget(mainTarget);
+            } else {
+                resolveBridge.resolveToMainTarget(mode, mainTarget);
+            }
         } else if (!loggedMissingMainTargetWarning) {
             loggedMissingMainTargetWarning = true;
             LOGGER.warn("VoxelC computed frame ({}x{}, mode={}) but Minecraft mainRenderTarget was null; resolve skipped.",
@@ -582,10 +588,14 @@ final class VoxelCGpuBridge implements AutoCloseable {
                     invokeCompileModule(compiler, "resolve", "fragmentMain",
                             ShaderCompileOptions.glsl460(Map.of("VOXELC_WRITE_DEPTH", "1")))
                             .asUtf8Text());
+            String resolveFragDiff = GlslPostProcessor.stripResolveSamplerSuffixes(
+                    invokeCompileModule(compiler, "resolve", "fragmentMain",
+                            ShaderCompileOptions.glsl460(Map.of("VOXELC_DIFF_COMPARE", "1")))
+                            .asUtf8Text());
 
             long elapsedMs = Math.max(0L, (nanoTimeSupplier.getAsLong() - startNanos) / 1_000_000L);
             return new VoxelCLiveRenderer.CompiledPipelineBundle(
-                    spirvByPass, resolveVert, resolveFragNoDepth, resolveFragDepth, elapsedMs);
+                    spirvByPass, resolveVert, resolveFragNoDepth, resolveFragDepth, resolveFragDiff, elapsedMs);
         }
     }
 

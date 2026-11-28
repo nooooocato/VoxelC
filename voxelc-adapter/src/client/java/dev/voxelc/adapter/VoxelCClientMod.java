@@ -196,6 +196,23 @@ public final class VoxelCClientMod implements ClientModInitializer {
     }
 
     /**
+     * Returns whether the real-time Vanilla pixel-diff heatmap is active:
+     * <ul>
+     *   <li>In {@link dev.voxelc.api.DebugViewMode#WHITE_AO}: active by default (F10 OFF);
+     *       pressing F10 switches to pure VoxelC White AO with Vanilla suppressed.</li>
+     *   <li>In {@link dev.voxelc.api.DebugViewMode#SHADED}: inactive by default (F10 OFF);
+     *       pressing F10 toggles the diff heatmap overlay.</li>
+     * </ul>
+     */
+    public static boolean isDiffCompareActive(dev.voxelc.api.DebugViewMode mode, TerrainConfig config) {
+        if (mode == null || config == null) {
+            return false;
+        }
+        return (mode == dev.voxelc.api.DebugViewMode.WHITE_AO && !config.suppressVanillaFullBlocks())
+                || (mode == dev.voxelc.api.DebugViewMode.SHADED && config.suppressVanillaFullBlocks());
+    }
+
+    /**
      * Returns whether vanilla {@link net.minecraft.client.renderer.chunk.ChunkSectionsToRender}
      * draws should be skipped because VoxelC suppression is active and live sections have caught up.
      */
@@ -205,8 +222,7 @@ public final class VoxelCClientMod implements ClientModInitializer {
         if (ctrl == null || renderer == null || !renderer.isTerrainReadyForTakeover()) {
             return false;
         }
-        // In Shaded / White AO (auto-suppress modes), F10 toggles 50/50 split-screen Vanilla compare.
-        if (ctrl.viewMode().autoSuppressesVanilla() && ctrl.config().suppressVanillaFullBlocks()) {
+        if (isDiffCompareActive(ctrl.viewMode(), ctrl.config())) {
             return false;
         }
         return ctrl.isVanillaSuppressionEffective();

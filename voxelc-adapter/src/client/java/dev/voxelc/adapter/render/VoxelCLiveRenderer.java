@@ -73,10 +73,21 @@ public final class VoxelCLiveRenderer implements AutoCloseable {
             String resolveVertGlsl,
             String resolveFragNoDepthGlsl,
             String resolveFragDepthGlsl,
+            String resolveFragDiffGlsl,
             long compileElapsedMs
     ) {
+        public CompiledPipelineBundle(
+                EnumMap<ComputePassId, byte[]> computeSpirv,
+                String resolveVertGlsl,
+                String resolveFragNoDepthGlsl,
+                String resolveFragDepthGlsl,
+                long compileElapsedMs
+        ) {
+            this(computeSpirv, resolveVertGlsl, resolveFragNoDepthGlsl, resolveFragDepthGlsl, "", compileElapsedMs);
+        }
+
         public static final CompiledPipelineBundle EMPTY = new CompiledPipelineBundle(
-                new EnumMap<>(ComputePassId.class), "", "", "", 0L);
+                new EnumMap<>(ComputePassId.class), "", "", "", "", 0L);
 
         public boolean isCompiled() {
             return computeSpirv.size() == ComputePassId.PASS_COUNT

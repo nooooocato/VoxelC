@@ -39,24 +39,6 @@ void blitVoxelMain(uint3 tid : SV_DispatchThreadID)
         return;
     }
 
-    // Bit 0 of binAndDebug.z enables 50/50 split-screen compare (left = Vanilla, right = VoxelC).
-    if ((frame.binAndDebug.z & 1u) != 0u)
-    {
-        let splitX = width >> 1u;
-        if (tid.x < splitX)
-        {
-            uOutColor[tid.xy] = float4(0.0, 0.0, 0.0, 0.0);
-            uOutDepth[tid.xy] = 0.0;
-            return;
-        }
-        if (tid.x == splitX)
-        {
-            uOutColor[tid.xy] = float4(0.95, 0.90, 0.25, 1.0);
-            uOutDepth[tid.xy] = 1.0;
-            return;
-        }
-    }
-
     let tileIdx = (tid.y >> kTileHShift) * frame.viewportAndTiles.z + (tid.x >> kTileWShift);
     if (uTileTotalCounts[tileIdx] == 0u)
     {

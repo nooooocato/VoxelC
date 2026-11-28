@@ -592,6 +592,12 @@ public final class VoxelCLiveRenderer implements AutoCloseable {
         }
         if (hotReloadBridge.isUsingFallback()) {
             String reason = hotReloadBridge.lastFallbackReason().orElse("Shader compilation failed");
+            CompiledPipelineBundle previous = hotReloadBridge.activePack().orElse(CompiledPipelineBundle.EMPTY);
+            if (previous.isCompiled()) {
+                lastError = reason;
+                LOGGER.warn("VoxelC shader hot-reload failed; keeping previous working pipelines: {}", reason);
+                return;
+            }
             recordFailure(new IllegalStateException("Async Slang shader compilation failed: " + reason));
             return;
         }

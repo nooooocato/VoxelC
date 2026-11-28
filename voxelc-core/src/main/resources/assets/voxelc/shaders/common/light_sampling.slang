@@ -116,8 +116,9 @@ public float evalBSpline3x3Float(
 }
 
 // Evaluates 3x3 Quadratic B-Spline light coordinates with seamless solid-diagonal fallback:
-// solid diagonal cells inherit from their adjacent non-solid edge neighbor instead of cL,
-// so both sides of a shared wall/ceiling/shoreline border converge to the exact same 0.5*(L_A + L_B).
+// - When max(cL) > 2: solid zero neighbors substitute smoothly, and solid diagonal cells inherit
+//   from their adjacent non-solid edge neighbor instead of cL so shared borders converge to 0.5*(L_A+L_B).
+// - When max(cL) <= 2 (dark caves): evaluates raw 3x3 B-Spline directly (C1-continuous, no seams).
 public float2 evalBSpline3x3SeamlessLight(
     float2 cL,
     float2 nU0, float2 nU1,
@@ -126,12 +127,28 @@ public float2 evalBSpline3x3SeamlessLight(
     float selfEmit,
     float2 t)
 {
+    let emitFloor = float2(selfEmit, 0.0);
+    if (cL.x <= 2.0 && cL.y <= 2.0)
+    {
+        let lC  = max(cL,  emitFloor);
+        let lU0 = max(nU0, emitFloor);
+        let lU1 = max(nU1, emitFloor);
+        let lV0 = max(nV0, emitFloor);
+        let lV1 = max(nV1, emitFloor);
+        let l00 = max(n00, emitFloor);
+        let l10 = max(n10, emitFloor);
+        let l11 = max(n11, emitFloor);
+        let l01 = max(n01, emitFloor);
+        return float2(
+            evalBSpline3x3Float(l00.x, lV0.x, l10.x, lU0.x, lC.x, lU1.x, l01.x, lV1.x, l11.x, t),
+            evalBSpline3x3Float(l00.y, lV0.y, l10.y, lU0.y, lC.y, lU1.y, l01.y, lV1.y, l11.y, t));
+    }
+
     let bU0 = (nU0.x <= 0.0 && nU0.y <= 0.0);
     let bU1 = (nU1.x <= 0.0 && nU1.y <= 0.0);
     let bV0 = (nV0.x <= 0.0 && nV0.y <= 0.0);
     let bV1 = (nV1.x <= 0.0 && nV1.y <= 0.0);
 
-    let emitFloor = float2(selfEmit, 0.0);
     let lC  = max(cL, emitFloor);
     let lU0 = max(fixZeroLightNeighbor(cL, nU0), emitFloor);
     let lU1 = max(fixZeroLightNeighbor(cL, nU1), emitFloor);
@@ -150,6 +167,70 @@ public float2 evalBSpline3x3SeamlessLight(
     return float2(
         evalBSpline3x3Float(l00.x, lV0.x, l10.x, lU0.x, lC.x, lU1.x, l01.x, lV1.x, l11.x, t),
         evalBSpline3x3Float(l00.y, lV0.y, l10.y, lU0.y, lC.y, lU1.y, l01.y, lV1.y, l11.y, t));
+}
+
+// Unified GPU 3x3 Quadratic B-Spline light sampler for Stream 1 surfaces (dirt_path, beds,
+// slabs, stairs, fences). Steps slightly outward along the camera-facing geometric normal so
+// 15/16-tall blocks sample the air plane above them; falls back to the inner cell if solid.
+public float2 sampleSurfaceBSpline3x3Light(
+    StructuredBuffer<uint> lightGridWords,
+    uint lightGridSlot,
+    float3 sectionLocalPos,
+    float3 normal,
+    float minBlockEmit)
+{
+    let absN = abs(normal);
+    var samplePos = sectionLocalPos + normal * 0.08;
+    var baseCoord = int3(floor(samplePos));
+    var cL = sampleLightGrid(lightGridWords, lightGridSlot, baseCoord);
+    if (cL.x <= 0.0 && cL.y <= 0.0)
+    {
+        samplePos = sectionLocalPos - normal * 0.08;
+        baseCoord = int3(floor(samplePos));
+        cL = sampleLightGrid(lightGridWords, lightGridSlot, baseCoord);
+    }
+
+    int3 iU;
+    int3 iV;
+    float2 fracUV;
+    if (absN.y >= absN.x && absN.y >= absN.z)
+    {
+        iU = int3(1, 0, 0);
+        iV = int3(0, 0, 1);
+        fracUV = saturate(samplePos.xz - float2(baseCoord.xz));
+    }
+    else if (absN.x >= absN.z)
+    {
+        iU = int3(0, 0, 1);
+        iV = int3(0, 1, 0);
+        fracUV = saturate(samplePos.zy - float2(baseCoord.zy));
+    }
+    else
+    {
+        iU = int3(1, 0, 0);
+        iV = int3(0, 1, 0);
+        fracUV = saturate(samplePos.xy - float2(baseCoord.xy));
+    }
+
+    let nU0 = sampleLightGrid(lightGridWords, lightGridSlot, baseCoord - iU);
+    let nU1 = sampleLightGrid(lightGridWords, lightGridSlot, baseCoord + iU);
+    let nV0 = sampleLightGrid(lightGridWords, lightGridSlot, baseCoord - iV);
+    let nV1 = sampleLightGrid(lightGridWords, lightGridSlot, baseCoord + iV);
+    let n00 = sampleLightGrid(lightGridWords, lightGridSlot, baseCoord - iU - iV);
+    let n10 = sampleLightGrid(lightGridWords, lightGridSlot, baseCoord + iU - iV);
+    let n11 = sampleLightGrid(lightGridWords, lightGridSlot, baseCoord + iU + iV);
+    let n01 = sampleLightGrid(lightGridWords, lightGridSlot, baseCoord - iU + iV);
+
+    return evalBSpline3x3SeamlessLight(cL, nU0, nU1, nV0, nV1, n00, n10, n11, n01, minBlockEmit, fracUV);
+}
+
+// Unified smooth 4-corner AO interpolator shared by Stream 0 and Stream 1:
+// preserves exact Indigo/Vanilla 0.80 midpoint depth while softening 4-pointed star creases.
+public float evalSmoothAo4(float ao00, float ao10, float ao11, float ao01, float2 t)
+{
+    let h = t * t * (3.0 - 2.0 * t);
+    let a = lerp(t, h, 0.25);
+    return lerp(lerp(ao00, ao10, a.x), lerp(ao01, ao11, a.x), a.y);
 }
 
 float2 sampleFluidColumnLight(
@@ -238,6 +319,21 @@ public float3 evalQuadBilinearFloat3(float3 c0, float3 c1, float3 c2, float3 c3,
     let bottom = lerp(c0, c1, t.x);
     let top = lerp(c3, c2, t.x);
     return lerp(bottom, top, t.y);
+}
+
+public float evalBakedVertexShadeSmooth(uint packedVertexShade, float2 uv, bool isTriangle)
+{
+    let s0 = unpackBakedVertexShade(packedVertexShade, 0u);
+    let s1 = unpackBakedVertexShade(packedVertexShade, 1u);
+    let s2 = unpackBakedVertexShade(packedVertexShade, 2u);
+    let t = clamp(uv, 0.0, 1.0);
+    if (isTriangle)
+    {
+        let w0 = max(0.0, 1.0 - t.x - t.y);
+        return s0 * w0 + s1 * t.x + s2 * t.y;
+    }
+    let s3 = unpackBakedVertexShade(packedVertexShade, 3u);
+    return evalSmoothAo4(s0, s1, s2, s3, t);
 }
 
 // Per-vertex lightmap * AO evaluated at each corner and smoothly bilinearly interpolated across quads

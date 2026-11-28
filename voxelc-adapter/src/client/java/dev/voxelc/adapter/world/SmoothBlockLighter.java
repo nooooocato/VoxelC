@@ -158,7 +158,7 @@ public final class SmoothBlockLighter {
         basePos.set(bx, by, bz);
 
         BlockState cState = level.getBlockState(basePos);
-        float cShade = cState.getShadeBrightness(level, basePos);
+        float cShade = sampleAoShade(cState, basePos);
         // Match vanilla/Indigo center light rule: for inner planes (e.g. dirt_path, farmland),
         // pull center light from pos + face whenever the outer neighbor is not a solid opaque cube.
         int cLight;
@@ -183,35 +183,35 @@ public final class SmoothBlockLighter {
         // 4 edge neighbors on the actual face plane (fixes MC-138211).
         samplePos.set(bx - ux, by - uy, bz - uz);
         BlockState sU0 = level.getBlockState(samplePos);
-        float shU0 = sU0.getShadeBrightness(level, samplePos);
+        float shU0 = sampleAoShade(sU0, samplePos);
         boolean lpU0 = sU0.isLightPermeable();
         int lU0 = sampleLightCoords(sU0, samplePos);
 
         samplePos.set(bx + ux, by + uy, bz + uz);
         BlockState sU1 = level.getBlockState(samplePos);
-        float shU1 = sU1.getShadeBrightness(level, samplePos);
+        float shU1 = sampleAoShade(sU1, samplePos);
         boolean lpU1 = sU1.isLightPermeable();
         int lU1 = sampleLightCoords(sU1, samplePos);
 
         samplePos.set(bx - vx, by - vy, bz - vz);
         BlockState sV0 = level.getBlockState(samplePos);
-        float shV0 = sV0.getShadeBrightness(level, samplePos);
+        float shV0 = sampleAoShade(sV0, samplePos);
         boolean lpV0 = sV0.isLightPermeable();
         int lV0 = sampleLightCoords(sV0, samplePos);
 
         samplePos.set(bx + vx, by + vy, bz + vz);
         BlockState sV1 = level.getBlockState(samplePos);
-        float shV1 = sV1.getShadeBrightness(level, samplePos);
+        float shV1 = sampleAoShade(sV1, samplePos);
         boolean lpV1 = sV1.isLightPermeable();
         int lV1 = sampleLightCoords(sV1, samplePos);
 
-        // Corner (0, 0): -u, -v
-        float dSh00 = shU0;
+        // Corner (0, 0): -u, -v (only occlude diagonal if both edges are actual AO occluders < 0.8).
+        float dSh00 = Math.min(shU0, shV0);
         int dL00 = 0;
-        if (lpU0 || lpV0) {
+        if (lpU0 || lpV0 || shU0 >= 0.8f || shV0 >= 0.8f) {
             samplePos.set(bx - ux - vx, by - uy - vy, bz - uz - vz);
             BlockState ds = level.getBlockState(samplePos);
-            dSh00 = ds.getShadeBrightness(level, samplePos);
+            dSh00 = sampleAoShade(ds, samplePos);
             dL00 = sampleLightCoords(ds, samplePos);
         }
         out.ao00 = (cShade + shU0 + shV0 + dSh00) * 0.25f;
@@ -219,12 +219,12 @@ public final class SmoothBlockLighter {
         out.sky00 = smoothBlendSky(cBlk, cSky, lU0, lV0, dL00);
 
         // Corner (1, 0): +u, -v
-        float dSh10 = shU1;
+        float dSh10 = Math.min(shU1, shV0);
         int dL10 = 0;
-        if (lpU1 || lpV0) {
+        if (lpU1 || lpV0 || shU1 >= 0.8f || shV0 >= 0.8f) {
             samplePos.set(bx + ux - vx, by + uy - vy, bz + uz - vz);
             BlockState ds = level.getBlockState(samplePos);
-            dSh10 = ds.getShadeBrightness(level, samplePos);
+            dSh10 = sampleAoShade(ds, samplePos);
             dL10 = sampleLightCoords(ds, samplePos);
         }
         out.ao10 = (cShade + shU1 + shV0 + dSh10) * 0.25f;
@@ -232,12 +232,12 @@ public final class SmoothBlockLighter {
         out.sky10 = smoothBlendSky(cBlk, cSky, lU1, lV0, dL10);
 
         // Corner (1, 1): +u, +v
-        float dSh11 = shU1;
+        float dSh11 = Math.min(shU1, shV1);
         int dL11 = 0;
-        if (lpU1 || lpV1) {
+        if (lpU1 || lpV1 || shU1 >= 0.8f || shV1 >= 0.8f) {
             samplePos.set(bx + ux + vx, by + uy + vy, bz + uz + vz);
             BlockState ds = level.getBlockState(samplePos);
-            dSh11 = ds.getShadeBrightness(level, samplePos);
+            dSh11 = sampleAoShade(ds, samplePos);
             dL11 = sampleLightCoords(ds, samplePos);
         }
         out.ao11 = (cShade + shU1 + shV1 + dSh11) * 0.25f;
@@ -245,12 +245,12 @@ public final class SmoothBlockLighter {
         out.sky11 = smoothBlendSky(cBlk, cSky, lU1, lV1, dL11);
 
         // Corner (0, 1): -u, +v
-        float dSh01 = shU0;
+        float dSh01 = Math.min(shU0, shV1);
         int dL01 = 0;
-        if (lpU0 || lpV1) {
+        if (lpU0 || lpV1 || shU0 >= 0.8f || shV1 >= 0.8f) {
             samplePos.set(bx - ux + vx, by - uy + vy, bz - uz + vz);
             BlockState ds = level.getBlockState(samplePos);
-            dSh01 = ds.getShadeBrightness(level, samplePos);
+            dSh01 = sampleAoShade(ds, samplePos);
             dL01 = sampleLightCoords(ds, samplePos);
         }
         out.ao01 = (cShade + shU0 + shV1 + dSh01) * 0.25f;
@@ -258,33 +258,46 @@ public final class SmoothBlockLighter {
         out.sky01 = smoothBlendSky(cBlk, cSky, lU0, lV1, dL01);
     }
 
+    /** Luminous blocks (e.g. sea_lantern, glowstone) never cast dark AO shadows (matches Indigo). */
+    private float sampleAoShade(BlockState state, BlockPos pos) {
+        return state.getLightEmission() > 0 ? 1.0f : state.getShadeBrightness(level, pos);
+    }
+
     private int sampleLightCoords(BlockState state, BlockPos pos) {
         return LightCoordsUtil.getLightCoords(
                 LightCoordsUtil.BrightnessGetter.DEFAULT, level, state, pos);
     }
 
-    /** Matches Stream 0 {@code smoothBlendCorner} block-light channel. */
+    /** Matches Stream 0 {@code evalBSpline3x3SeamlessLight} block-light channel with seamless diagonal fallback. */
     static float smoothBlendBlock(float cBlk, float cSky, int l1, int l2, int lDiag) {
         float b1 = LightCoordsUtil.block(l1), s1 = LightCoordsUtil.sky(l1);
         float b2 = LightCoordsUtil.block(l2), s2 = LightCoordsUtil.sky(l2);
         float bd = LightCoordsUtil.block(lDiag), sd = LightCoordsUtil.sky(lDiag);
         if (cSky > 2.0f || cBlk > 2.0f) {
-            if (b1 <= 0.0f && s1 <= 0.0f) b1 = cBlk;
-            if (b2 <= 0.0f && s2 <= 0.0f) b2 = cBlk;
-            if (bd <= 0.0f && sd <= 0.0f) bd = cBlk;
+            boolean z1 = (b1 <= 0.0f && s1 <= 0.0f);
+            boolean z2 = (b2 <= 0.0f && s2 <= 0.0f);
+            if (z1) b1 = cBlk;
+            if (z2) b2 = cBlk;
+            if (bd <= 0.0f && sd <= 0.0f) {
+                bd = (!z1 && z2) ? b1 : ((z1 && !z2) ? b2 : cBlk);
+            }
         }
         return (cBlk + b1 + b2 + bd) * 0.25f;
     }
 
-    /** Matches Stream 0 {@code smoothBlendCorner} sky-light channel. */
+    /** Matches Stream 0 {@code evalBSpline3x3SeamlessLight} sky-light channel with seamless diagonal fallback. */
     static float smoothBlendSky(float cBlk, float cSky, int l1, int l2, int lDiag) {
-        float s1 = LightCoordsUtil.sky(l1);
-        float s2 = LightCoordsUtil.sky(l2);
+        float b1 = LightCoordsUtil.block(l1), s1 = LightCoordsUtil.sky(l1);
+        float b2 = LightCoordsUtil.block(l2), s2 = LightCoordsUtil.sky(l2);
         float sd = LightCoordsUtil.sky(lDiag);
         if (cSky > 2.0f || cBlk > 2.0f) {
+            boolean z1 = (b1 <= 0.0f && s1 <= 0.0f);
+            boolean z2 = (b2 <= 0.0f && s2 <= 0.0f);
             if (s1 <= 0.0f) s1 = cSky;
             if (s2 <= 0.0f) s2 = cSky;
-            if (sd <= 0.0f) sd = cSky;
+            if (sd <= 0.0f) {
+                sd = (!z1 && z2) ? s1 : ((z1 && !z2) ? s2 : cSky);
+            }
         }
         return (cSky + s1 + s2 + sd) * 0.25f;
     }

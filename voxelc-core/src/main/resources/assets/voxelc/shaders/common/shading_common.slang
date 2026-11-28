@@ -213,7 +213,26 @@ public float4 shadeGeneralQuadPixel(
     }
     else if (hasBakedVertexLight(gq))
     {
-        litShadeRgb = evalBakedVertexLitColor(gq.animAndFlags, gq.materialId, uv, isTri, lightmapSampler);
+        // Unified GPU 3x3 Quadratic B-Spline light field for non-emissive Stream 1 models,
+        // paired with SmoothBlockLighter's exact baked AO (emissive quads keep full-bright).
+        let isEmissive = isGeneralDirShadeDisabled(gq) || gq.animAndFlags == 0xFFFFFFFFu;
+        if (isEmissive)
+        {
+            litShadeRgb = evalBakedVertexLitColor(gq.animAndFlags, gq.materialId, uv, isTri, lightmapSampler);
+        }
+        else
+        {
+            let shade = evalBakedVertexShadeSmooth(gq.materialId, uv, isTri);
+            let rawN = cross(gq.edgeU, gq.edgeV);
+            var surfN = dot(rawN, rawN) > 1e-12 ? normalize(rawN) : normal;
+            if (dot(surfN, camRelPos) > 0.0)
+            {
+                surfN = -surfN;
+            }
+            let lightCoord = sampleSurfaceBSpline3x3Light(
+                lightGridWords, lightGridSlot, sectionLocalPos, surfN, 0.0);
+            litShadeRgb = lightmapSampler.SampleLevel(lightCoordsToLightmapUv(lightCoord), 0.0).rgb * shade;
+        }
     }
     else if (useGeneralSmoothLightGrid(gq))
     {

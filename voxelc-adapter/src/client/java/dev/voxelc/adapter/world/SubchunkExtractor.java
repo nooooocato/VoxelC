@@ -219,9 +219,11 @@ public final class SubchunkExtractor {
 
                     boolean isFluid = c.fluidKind() != FluidQuadExtractor.FluidKind.NONE;
                     boolean isSolidOpaque = c.fullSolidCube() && !c.blockEntity() && !isFluid;
-                    boolean isAoSolid = isSolidOpaque
-                            || (c.fullSolidCube() && c.blockEntity())
-                            || c.shadeBrightness() < 0.8f;
+                    // Luminous blocks (e.g. sea_lantern, glowstone) never cast dark AO shadows.
+                    boolean isAoSolid = c.lightEmission() == 0
+                            && (isSolidOpaque
+                                    || (c.fullSolidCube() && c.blockEntity())
+                                    || c.shadeBrightness() < 0.8f);
                     boolean isLightBlocking = isAoSolid || !c.lightPermeable();
 
                     solidOpaque[idx] = isSolidOpaque;

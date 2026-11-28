@@ -223,7 +223,15 @@ public final class VoxelCClientMod implements ClientModInitializer {
         return ctrl.isVanillaSuppressionEffective();
     }
 
-    /** Called at {@code LevelRenderer.render} HEAD. */
+    /** Called at {@code LevelRenderer.render} HEAD right after camera state capture. */
+    public static void onBeforeLevelRenderFrame() {
+        VoxelCLiveRenderer renderer = liveRenderer;
+        if (renderer != null) {
+            renderer.beginDynamicWorld3DCapture(isVanillaTerrainRenderSuppressed());
+        }
+    }
+
+    /** Called at {@code LevelRenderer.render} after {@code FrameGraphBuilder.execute}. */
     public static void onLevelRenderFrame() {
         VoxelCLiveRenderer renderer = liveRenderer;
         if (renderer == null) {

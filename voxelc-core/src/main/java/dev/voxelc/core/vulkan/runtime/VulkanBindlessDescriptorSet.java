@@ -1,0 +1,207 @@
+package dev.voxelc.core.vulkan.runtime;
+
+import dev.voxelc.core.material.BindlessTextureRegistry;
+import org.lwjgl.system.MemoryStack;
+import org.lwjgl.vulkan.VK10;
+import org.lwjgl.vulkan.VK12;
+import org.lwjgl.vulkan.VkDescriptorImageInfo;
+import org.lwjgl.vulkan.VkDescriptorPoolCreateInfo;
+import org.lwjgl.vulkan.VkDescriptorPoolSize;
+import org.lwjgl.vulkan.VkDescriptorSetAllocateInfo;
+import org.lwjgl.vulkan.VkDescriptorSetLayoutBinding;
+import org.lwjgl.vulkan.VkDescriptorSetLayoutBindingFlagsCreateInfo;
+import org.lwjgl.vulkan.VkDescriptorSetLayoutCreateInfo;
+import org.lwjgl.vulkan.VkDevice;
+import org.lwjgl.vulkan.VkWriteDescriptorSet;
+
+import java.nio.IntBuffer;
+import java.nio.LongBuffer;
+import java.util.Objects;
+
+/**
+ * Owns the Vulkan 1.2 bindless descriptor set ({@code set=1, binding=0, COMBINED_IMAGE_SAMPLER[4096]})
+ * with {@code UPDATE_AFTER_BIND} and {@code PARTIALLY_BOUND} flags, implementing
+ * {@link BindlessTextureRegistry.BindlessBackend} (Spec Sections 3.4, 4.3, and 5.3).
+ */
+public final class VulkanBindlessDescriptorSet implements BindlessTextureRegistry.BindlessBackend, AutoCloseable {
+
+    private final VkDevice device;
+    private final int maxSlots;
+    private final long descriptorSetLayout;
+    private final long descriptorPool;
+    private final long descriptorSet;
+    private boolean closed;
+
+    /**
+     * Creates a bindless descriptor set with {@link BindlessTextureRegistry#MAX_SLOTS} (4,096) slots.
+     *
+     * @param device active Vulkan 1.2+ logical device with descriptor indexing enabled
+     */
+    public VulkanBindlessDescriptorSet(VkDevice device) {
+        this(device, BindlessTextureRegistry.MAX_SLOTS);
+    }
+
+    /**
+     * Creates a bindless descriptor set with {@code maxSlots} combined image sampler slots.
+     *
+     * @param device   active Vulkan 1.2+ logical device
+     * @param maxSlots descriptor array capacity in {@code [1, BindlessTextureRegistry.MAX_SLOTS]}
+     */
+    public VulkanBindlessDescriptorSet(VkDevice device, int maxSlots) {
+        this.device = Objects.requireNonNull(device, "device");
+        if (maxSlots < 1 || maxSlots > BindlessTextureRegistry.MAX_SLOTS) {
+            throw new IllegalArgumentException(
+                    "maxSlots must be in [1, " + BindlessTextureRegistry.MAX_SLOTS + "], got " + maxSlots);
+        }
+        this.maxSlots = maxSlots;
+
+        long layoutHandle = 0L;
+        long poolHandle = 0L;
+        long setHandle;
+        try {
+            layoutHandle = createLayout(device, maxSlots);
+            poolHandle = createPool(device, maxSlots);
+            setHandle = allocateSet(device, poolHandle, layoutHandle);
+        } catch (RuntimeException ex) {
+            if (poolHandle != 0L) {
+                VK10.vkDestroyDescriptorPool(device, poolHandle, null);
+            }
+            if (layoutHandle != 0L) {
+                VK10.vkDestroyDescriptorSetLayout(device, layoutHandle, null);
+            }
+            throw ex;
+        }
+        this.descriptorSetLayout = layoutHandle;
+        this.descriptorPool = poolHandle;
+        this.descriptorSet = setHandle;
+    }
+
+    @Override
+    public void updateDescriptorSlot(int slot, long imageViewHandle, long samplerHandle) {
+        ensureOpen();
+        if (slot < 0 || slot >= maxSlots) {
+            throw new IllegalArgumentException("slot must be in [0, " + (maxSlots - 1) + "], got " + slot);
+        }
+        if (imageViewHandle == 0L || samplerHandle == 0L) {
+            return;
+        }
+        try (MemoryStack stack = MemoryStack.stackPush()) {
+            VkDescriptorImageInfo.Buffer imgInfo = VkDescriptorImageInfo.calloc(1, stack)
+                    .imageView(imageViewHandle)
+                    .sampler(samplerHandle)
+                    .imageLayout(VK10.VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+            VkWriteDescriptorSet.Buffer write = VkWriteDescriptorSet.calloc(1, stack)
+                    .sType(VK10.VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET)
+                    .dstSet(descriptorSet)
+                    .dstBinding(0)
+                    .dstArrayElement(slot)
+                    .descriptorCount(1)
+                    .descriptorType(VK10.VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER)
+                    .pImageInfo(imgInfo);
+            VK10.vkUpdateDescriptorSets(device, write, null);
+        }
+    }
+
+    /** @return native {@code VkDescriptorSetLayout} handle for {@code set=1}. */
+    public long descriptorSetLayout() {
+        ensureOpen();
+        return descriptorSetLayout;
+    }
+
+    /** @return native {@code VkDescriptorSet} handle for {@code set=1}. */
+    public long descriptorSet() {
+        ensureOpen();
+        return descriptorSet;
+    }
+
+    /** @return configured bindless slot capacity. */
+    public int maxSlots() {
+        return maxSlots;
+    }
+
+    private static long createLayout(VkDevice device, int maxSlots) {
+        try (MemoryStack stack = MemoryStack.stackPush()) {
+            VkDescriptorSetLayoutBinding.Buffer binding = VkDescriptorSetLayoutBinding.calloc(1, stack)
+                    .binding(0)
+                    .descriptorType(VK10.VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER)
+                    .descriptorCount(maxSlots)
+                    .stageFlags(VK10.VK_SHADER_STAGE_COMPUTE_BIT);
+
+            IntBuffer bindingFlags = stack.ints(
+                    VK12.VK_DESCRIPTOR_BINDING_PARTIALLY_BOUND_BIT
+                            | VK12.VK_DESCRIPTOR_BINDING_UPDATE_AFTER_BIND_BIT);
+            VkDescriptorSetLayoutBindingFlagsCreateInfo flagsInfo =
+                    VkDescriptorSetLayoutBindingFlagsCreateInfo.calloc(stack)
+                            .sType(VK12.VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_BINDING_FLAGS_CREATE_INFO)
+                            .pBindingFlags(bindingFlags);
+
+            VkDescriptorSetLayoutCreateInfo info = VkDescriptorSetLayoutCreateInfo.calloc(stack)
+                    .sType(VK10.VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO)
+                    .pNext(flagsInfo)
+                    .flags(VK12.VK_DESCRIPTOR_SET_LAYOUT_CREATE_UPDATE_AFTER_BIND_POOL_BIT)
+                    .pBindings(binding);
+
+            LongBuffer pLayout = stack.mallocLong(1);
+            int err = VK10.vkCreateDescriptorSetLayout(device, info, null, pLayout);
+            if (err != VK10.VK_SUCCESS) {
+                throw new IllegalStateException("vkCreateDescriptorSetLayout (bindless set=1) failed with VkResult " + err);
+            }
+            return pLayout.get(0);
+        }
+    }
+
+    private static long createPool(VkDevice device, int maxSlots) {
+        try (MemoryStack stack = MemoryStack.stackPush()) {
+            VkDescriptorPoolSize.Buffer poolSize = VkDescriptorPoolSize.calloc(1, stack)
+                    .type(VK10.VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER)
+                    .descriptorCount(maxSlots);
+            VkDescriptorPoolCreateInfo info = VkDescriptorPoolCreateInfo.calloc(stack)
+                    .sType(VK10.VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO)
+                    .flags(VK12.VK_DESCRIPTOR_POOL_CREATE_UPDATE_AFTER_BIND_BIT)
+                    .maxSets(1)
+                    .pPoolSizes(poolSize);
+
+            LongBuffer pPool = stack.mallocLong(1);
+            int err = VK10.vkCreateDescriptorPool(device, info, null, pPool);
+            if (err != VK10.VK_SUCCESS) {
+                throw new IllegalStateException("vkCreateDescriptorPool (bindless set=1) failed with VkResult " + err);
+            }
+            return pPool.get(0);
+        }
+    }
+
+    private static long allocateSet(VkDevice device, long pool, long layout) {
+        try (MemoryStack stack = MemoryStack.stackPush()) {
+            VkDescriptorSetAllocateInfo info = VkDescriptorSetAllocateInfo.calloc(stack)
+                    .sType(VK10.VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO)
+                    .descriptorPool(pool)
+                    .pSetLayouts(stack.longs(layout));
+            LongBuffer pSet = stack.mallocLong(1);
+            int err = VK10.vkAllocateDescriptorSets(device, info, pSet);
+            if (err != VK10.VK_SUCCESS) {
+                throw new IllegalStateException("vkAllocateDescriptorSets (bindless set=1) failed with VkResult " + err);
+            }
+            return pSet.get(0);
+        }
+    }
+
+    private void ensureOpen() {
+        if (closed) {
+            throw new IllegalStateException("VulkanBindlessDescriptorSet is closed");
+        }
+    }
+
+    @Override
+    public void close() {
+        if (closed) {
+            return;
+        }
+        closed = true;
+        if (descriptorPool != 0L) {
+            VK10.vkDestroyDescriptorPool(device, descriptorPool, null);
+        }
+        if (descriptorSetLayout != 0L) {
+            VK10.vkDestroyDescriptorSetLayout(device, descriptorSetLayout, null);
+        }
+    }
+}

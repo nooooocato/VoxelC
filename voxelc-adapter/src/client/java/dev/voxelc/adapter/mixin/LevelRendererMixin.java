@@ -38,6 +38,7 @@ public abstract class LevelRendererMixin {
                 ? mc.gameRenderer.mainRenderTarget().height
                 : 1;
         RenderpearlCameraExtractor.captureFrameState(cameraRenderState, fogColor, width, height);
+        VoxelCClientMod.onBeforeLevelRenderFrame();
     }
 
     @Inject(

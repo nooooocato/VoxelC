@@ -110,6 +110,34 @@ public final class VulkanFrameExecutor {
             long dynamicQuadsBuffer,
             PassTimestampSink timestampSink
     ) {
+        recordFrame(
+                cmd, pipelines, runtime, mode, activeSectionSlots,
+                frameUniformsBytes, shadingUniformsBytes,
+                blockAtlasView, blockAtlasSampler, lightmapView, lightmapSampler,
+                dynamicQuadsBuffer, 0, 0L, timestampSink);
+    }
+
+    /**
+     * Records the full VoxelC compute pipeline for one frame with Stream 2 dynamic quads,
+     * bindless {@code set=1} descriptor set, and optional per-pass GPU timestamps.
+     */
+    public static void recordFrame(
+            VkCommandBuffer cmd,
+            VulkanComputePipelineSet pipelines,
+            VmaVulkanRuntime runtime,
+            DebugViewMode mode,
+            int activeSectionSlots,
+            ByteBuffer frameUniformsBytes,
+            ByteBuffer shadingUniformsBytes,
+            long blockAtlasView,
+            long blockAtlasSampler,
+            long lightmapView,
+            long lightmapSampler,
+            long dynamicQuadsBuffer,
+            int dynamicQuadCount,
+            long bindlessDescriptorSet,
+            PassTimestampSink timestampSink
+    ) {
         Objects.requireNonNull(cmd, "cmd");
         Objects.requireNonNull(pipelines, "pipelines");
         Objects.requireNonNull(runtime, "runtime");
@@ -157,9 +185,18 @@ public final class VulkanFrameExecutor {
 
         // Pass 1a: quad_setup
         markTs(timestampSink, VulkanTimestampProfiler.Pass.QUAD_SETUP, true);
-        recordQuadSetup(cmd, pipelines, runtime, vr, activeSectionSlots, atlasView, atlasSmp);
+        recordQuadSetup(cmd, pipelines, runtime, vr, activeSectionSlots, atlasView, atlasSmp, bindlessDescriptorSet);
         markTs(timestampSink, VulkanTimestampProfiler.Pass.QUAD_SETUP, false);
         emitComputeBarrier(cmd);
+
+        // Pass 1b: quad_setup_dynamic (Stream 2 dynamic entities, block entities, particles)
+        if (dynamicQuadCount > 0 && dynamicQuadsBuffer != 0L) {
+            markTs(timestampSink, VulkanTimestampProfiler.Pass.QUAD_SETUP_DYNAMIC, true);
+            recordQuadSetupDynamic(
+                    cmd, pipelines, runtime, vr, dynBuf, dynamicQuadCount, atlasView, atlasSmp, bindlessDescriptorSet);
+            markTs(timestampSink, VulkanTimestampProfiler.Pass.QUAD_SETUP_DYNAMIC, false);
+            emitComputeBarrier(cmd);
+        }
 
         // Pass 2a: tile_prefix_sum
         markTs(timestampSink, VulkanTimestampProfiler.Pass.TILE_PREFIX_SUM, true);
@@ -185,7 +222,7 @@ public final class VulkanFrameExecutor {
 
         // Pass 3: raster_larrabee (indirect [0] at +0)
         markTs(timestampSink, VulkanTimestampProfiler.Pass.RASTER_LARRABEE, true);
-        recordRasterLarrabee(cmd, pipelines, runtime, vr, dynBuf, atlasView, atlasSmp);
+        recordRasterLarrabee(cmd, pipelines, runtime, vr, dynBuf, atlasView, atlasSmp, bindlessDescriptorSet);
         markTs(timestampSink, VulkanTimestampProfiler.Pass.RASTER_LARRABEE, false);
         emitComputeBarrier(cmd);
 
@@ -197,7 +234,7 @@ public final class VulkanFrameExecutor {
         // Two-Phase Hi-Z Phase 2: re-test Phase-1 occluded sections against freshly built Hi-Z
         // and resurrect any newly visible sections into visBuffer before blit.
         if (hiZMode == 1) {
-            recordPhase2HiZResurrection(cmd, pipelines, runtime, vr, dynBuf, atlasView, atlasSmp);
+            recordPhase2HiZResurrection(cmd, pipelines, runtime, vr, dynBuf, atlasView, atlasSmp, bindlessDescriptorSet);
         }
 
         // Pass 4: Blit (Shaded split vs Debug)
@@ -207,7 +244,8 @@ public final class VulkanFrameExecutor {
             markTs(timestampSink, VulkanTimestampProfiler.Pass.BLIT_VOXEL, false);
             emitComputeBarrier(cmd);
             markTs(timestampSink, VulkanTimestampProfiler.Pass.BLIT_GENERAL, true);
-            recordBlitGeneral(cmd, pipelines.get(ComputePassId.BLIT_GENERAL), runtime, vr, dynBuf, atlasView, atlasSmp, lmView, lmSmp);
+            recordBlitGeneral(cmd, pipelines.get(ComputePassId.BLIT_GENERAL), runtime, vr,
+                    dynBuf, atlasView, atlasSmp, lmView, lmSmp, bindlessDescriptorSet);
             markTs(timestampSink, VulkanTimestampProfiler.Pass.BLIT_GENERAL, false);
         } else if (mode.isOverlay()) {
             markTs(timestampSink, VulkanTimestampProfiler.Pass.DEBUG_BLIT, true);
@@ -220,7 +258,7 @@ public final class VulkanFrameExecutor {
             emitComputeBarrier(cmd);
             markTs(timestampSink, VulkanTimestampProfiler.Pass.TRANSLUCENT, true);
             recordRasterTranslucent(cmd, pipelines.get(ComputePassId.RASTER_TRANSLUCENT), runtime, vr,
-                    dynBuf, atlasView, atlasSmp, lmView, lmSmp);
+                    dynBuf, atlasView, atlasSmp, lmView, lmSmp, bindlessDescriptorSet);
             markTs(timestampSink, VulkanTimestampProfiler.Pass.TRANSLUCENT, false);
         }
 
@@ -236,15 +274,47 @@ public final class VulkanFrameExecutor {
 
     private static void recordQuadSetup(
             VkCommandBuffer cmd, VulkanComputePipelineSet pipelines, VmaVulkanRuntime runtime,
-            VmaVulkanRuntime.ViewportResources vr, int activeSectionSlots, long atlasView, long atlasSmp
+            VmaVulkanRuntime.ViewportResources vr, int activeSectionSlots, long atlasView, long atlasSmp,
+            long bindlessDescriptorSet
     ) {
-        bindQuadSetup(cmd, pipelines, runtime, vr, atlasView, atlasSmp);
+        bindQuadSetup(cmd, pipelines, runtime, vr, atlasView, atlasSmp, bindlessDescriptorSet);
         VK10.vkCmdDispatch(cmd, Math.max(1, activeSectionSlots), 1, 1);
+    }
+
+    private static void recordQuadSetupDynamic(
+            VkCommandBuffer cmd, VulkanComputePipelineSet pipelines, VmaVulkanRuntime runtime,
+            VmaVulkanRuntime.ViewportResources vr, long dynBuf, int dynamicQuadCount,
+            long atlasView, long atlasSmp, long bindlessDescriptorSet
+    ) {
+        VulkanComputePipelineSet.PassPipeline p = pipelines.get(ComputePassId.QUAD_SETUP_DYNAMIC);
+        long fallback = vr.visBuffer().buffer();
+        pushDescriptors(cmd, p,
+                new long[] {
+                        vr.frameUniforms().buffer(),
+                        dynBuf,
+                        vr.rasterQuads().buffer(),
+                        vr.quadTileRects().buffer(),
+                        vr.setupCountBuf().buffer(),
+                        vr.tileCounts().buffer(),
+                        vr.diagCounters().buffer(),
+                        vr.visBuffer().buffer(),
+                        vr.tileTotalCounts().buffer(),
+                        poolOrFallback(runtime, ArenaPoolId.MATERIAL_TABLE, fallback),
+                        poolOrFallback(runtime, ArenaPoolId.CUTOUT_ALPHA_MASK, fallback)
+                },
+                new long[] { atlasView },
+                new long[] { atlasSmp },
+                null, true, bindlessDescriptorSet);
+        try (MemoryStack stack = MemoryStack.stackPush()) {
+            IntBuffer pc = stack.ints(dynamicQuadCount);
+            VK10.vkCmdPushConstants(cmd, p.pipelineLayout(), VK10.VK_SHADER_STAGE_COMPUTE_BIT, 0, pc);
+        }
+        VK10.vkCmdDispatch(cmd, Math.max(1, (dynamicQuadCount + 63) / 64), 1, 1);
     }
 
     private static void bindQuadSetup(
             VkCommandBuffer cmd, VulkanComputePipelineSet pipelines, VmaVulkanRuntime runtime,
-            VmaVulkanRuntime.ViewportResources vr, long atlasView, long atlasSmp
+            VmaVulkanRuntime.ViewportResources vr, long atlasView, long atlasSmp, long bindlessDescriptorSet
     ) {
         VulkanComputePipelineSet.PassPipeline p = pipelines.get(ComputePassId.QUAD_SETUP);
         long fallback = vr.visBuffer().buffer();
@@ -268,12 +338,13 @@ public final class VulkanFrameExecutor {
                 },
                 new long[] { vr.hizPyramid().fullView(), atlasView },
                 new long[] { vr.hizPyramid().sampler(), atlasSmp },
-                null, true);
+                null, true, bindlessDescriptorSet);
     }
 
     private static void recordPhase2HiZResurrection(
             VkCommandBuffer cmd, VulkanComputePipelineSet pipelines, VmaVulkanRuntime runtime,
-            VmaVulkanRuntime.ViewportResources vr, long dynBuf, long atlasView, long atlasSmp
+            VmaVulkanRuntime.ViewportResources vr, long dynBuf, long atlasView, long atlasSmp,
+            long bindlessDescriptorSet
     ) {
         emitComputeToTransferBarrier(cmd);
         long bin0ByteSize = (long) vr.sizing().totalTiles() * Integer.BYTES;
@@ -299,7 +370,7 @@ public final class VulkanFrameExecutor {
         emitPhase2TransferToComputeBarrier(cmd);
 
         // Phase 2a: quad_setup indirect over Phase-1 occluded sections (re-tested against fresh Hi-Z).
-        bindQuadSetup(cmd, pipelines, runtime, vr, atlasView, atlasSmp);
+        bindQuadSetup(cmd, pipelines, runtime, vr, atlasView, atlasSmp, bindlessDescriptorSet);
         VK10.vkCmdDispatchIndirect(cmd, vr.indirectDispatchArgs().buffer(), INDIRECT_HIZ_RESURRECT_OFFSET);
         emitComputeBarrier(cmd);
 
@@ -322,7 +393,7 @@ public final class VulkanFrameExecutor {
         emitComputeBarrier(cmd);
 
         // Phase 2d: raster_larrabee for resurrected opaque/cutout quads.
-        recordRasterLarrabee(cmd, pipelines, runtime, vr, dynBuf, atlasView, atlasSmp);
+        recordRasterLarrabee(cmd, pipelines, runtime, vr, dynBuf, atlasView, atlasSmp, bindlessDescriptorSet);
         emitComputeBarrier(cmd);
 
         // Rebuild Hi-Z pyramid so next frame's Phase-1 test includes resurrected geometry.
@@ -331,7 +402,8 @@ public final class VulkanFrameExecutor {
 
     private static void recordRasterLarrabee(
             VkCommandBuffer cmd, VulkanComputePipelineSet pipelines, VmaVulkanRuntime runtime,
-            VmaVulkanRuntime.ViewportResources vr, long dynBuf, long atlasView, long atlasSmp
+            VmaVulkanRuntime.ViewportResources vr, long dynBuf, long atlasView, long atlasSmp,
+            long bindlessDescriptorSet
     ) {
         VulkanComputePipelineSet.PassPipeline p = pipelines.get(ComputePassId.RASTER_LARRABEE);
         long fallback = vr.visBuffer().buffer();
@@ -347,7 +419,7 @@ public final class VulkanFrameExecutor {
                         poolOrFallback(runtime, ArenaPoolId.MATERIAL_TABLE, fallback),
                         poolOrFallback(runtime, ArenaPoolId.CUTOUT_ALPHA_MASK, fallback)
                 },
-                new long[] { atlasView }, new long[] { atlasSmp }, null, true);
+                new long[] { atlasView }, new long[] { atlasSmp }, null, true, bindlessDescriptorSet);
         VK10.vkCmdDispatchIndirect(cmd, vr.indirectDispatchArgs().buffer(), INDIRECT_RASTER_LARRABEE_OFFSET);
     }
 
@@ -405,7 +477,8 @@ public final class VulkanFrameExecutor {
 
     private static void recordBlitGeneral(
             VkCommandBuffer cmd, VulkanComputePipelineSet.PassPipeline p, VmaVulkanRuntime runtime,
-            VmaVulkanRuntime.ViewportResources vr, long dynBuf, long atlasView, long atlasSmp, long lmView, long lmSmp
+            VmaVulkanRuntime.ViewportResources vr, long dynBuf, long atlasView, long atlasSmp,
+            long lmView, long lmSmp, long bindlessDescriptorSet
     ) {
         long fallback = vr.visBuffer().buffer();
         pushDescriptors(cmd, p,
@@ -420,7 +493,7 @@ public final class VulkanFrameExecutor {
                 },
                 new long[] { atlasView, lmView },
                 new long[] { atlasSmp, lmSmp },
-                new long[] { vr.overlayColor().fullView(), vr.overlayDepth().fullView() }, false);
+                new long[] { vr.overlayColor().fullView(), vr.overlayDepth().fullView() }, false, bindlessDescriptorSet);
         VK10.vkCmdDispatch(cmd, Math.max(1, (vr.sizing().width() + 7) / 8),
                 Math.max(1, (vr.sizing().height() + 7) / 8), 1);
     }
@@ -449,7 +522,8 @@ public final class VulkanFrameExecutor {
 
     private static void recordRasterTranslucent(
             VkCommandBuffer cmd, VulkanComputePipelineSet.PassPipeline p, VmaVulkanRuntime runtime,
-            VmaVulkanRuntime.ViewportResources vr, long dynBuf, long atlasView, long atlasSmp, long lmView, long lmSmp
+            VmaVulkanRuntime.ViewportResources vr, long dynBuf, long atlasView, long atlasSmp,
+            long lmView, long lmSmp, long bindlessDescriptorSet
     ) {
         long fallback = vr.visBuffer().buffer();
         pushDescriptors(cmd, p,
@@ -465,14 +539,14 @@ public final class VulkanFrameExecutor {
                 },
                 new long[] { atlasView, lmView, vr.hizPyramid().fullView() },
                 new long[] { atlasSmp, lmSmp, vr.hizPyramid().sampler() },
-                new long[] { vr.overlayDepth().fullView(), vr.overlayColor().fullView() }, false);
+                new long[] { vr.overlayDepth().fullView(), vr.overlayColor().fullView() }, false, bindlessDescriptorSet);
         VK10.vkCmdDispatchIndirect(cmd, vr.indirectDispatchArgs().buffer(), INDIRECT_RASTER_TRANSLUCENT_OFFSET);
     }
 
     private static void bindAndPushSsbos(
             VkCommandBuffer cmd, VulkanComputePipelineSet.PassPipeline p, long[] ssbos
     ) {
-        pushDescriptors(cmd, p, ssbos, null, null, null, false);
+        pushDescriptors(cmd, p, ssbos, null, null, null, false, 0L);
     }
 
     private static void pushDescriptors(
@@ -483,6 +557,19 @@ public final class VulkanFrameExecutor {
             long[] samplers,
             long[] storageImageViews,
             boolean imageSamplersAreReadOnly
+    ) {
+        pushDescriptors(cmd, p, ssbos, samplerViews, samplers, storageImageViews, imageSamplersAreReadOnly, 0L);
+    }
+
+    private static void pushDescriptors(
+            VkCommandBuffer cmd,
+            VulkanComputePipelineSet.PassPipeline p,
+            long[] ssbos,
+            long[] samplerViews,
+            long[] samplers,
+            long[] storageImageViews,
+            boolean imageSamplersAreReadOnly,
+            long bindlessDescriptorSet
     ) {
         VK10.vkCmdBindPipeline(cmd, VK10.VK_PIPELINE_BIND_POINT_COMPUTE, p.pipeline());
         int total = ssbos.length
@@ -524,6 +611,15 @@ public final class VulkanFrameExecutor {
             }
             KHRPushDescriptor.vkCmdPushDescriptorSetKHR(
                     cmd, VK10.VK_PIPELINE_BIND_POINT_COMPUTE, p.pipelineLayout(), 0, writes);
+            if (bindlessDescriptorSet != 0L && p.passId().descriptorPlan().usesBindlessSet1()) {
+                VK10.vkCmdBindDescriptorSets(
+                        cmd,
+                        VK10.VK_PIPELINE_BIND_POINT_COMPUTE,
+                        p.pipelineLayout(),
+                        1,
+                        stack.longs(bindlessDescriptorSet),
+                        null);
+            }
         }
     }
 

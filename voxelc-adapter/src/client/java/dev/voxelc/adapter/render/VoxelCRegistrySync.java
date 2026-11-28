@@ -1,6 +1,7 @@
 package dev.voxelc.adapter.render;
 
 import dev.voxelc.adapter.dynamic.DynamicCollectionController;
+import dev.voxelc.adapter.dynamic.DynamicTextureResolver;
 import dev.voxelc.adapter.registry.VoxelCRenderWiring;
 import dev.voxelc.core.arena.ArenaPoolBackend;
 import dev.voxelc.core.arena.ArenaPoolId;
@@ -8,6 +9,7 @@ import dev.voxelc.core.arena.DynamicQuadRingBuffer;
 import dev.voxelc.core.layout.CutoutAlphaMaskLayout;
 import dev.voxelc.core.layout.DynamicAnimFrameLayout;
 import dev.voxelc.core.layout.GeneralQuadLayout;
+import dev.voxelc.core.material.BindlessTextureRegistry;
 import dev.voxelc.core.material.CutoutAlphaMaskRegistry;
 import dev.voxelc.core.material.DynamicAnimRegistry;
 import java.nio.ByteBuffer;
@@ -20,20 +22,29 @@ import java.util.Objects;
  * <ul>
  *   <li>{@link CutoutAlphaMaskRegistry} incremental 64B uploads to {@link ArenaPoolId#CUTOUT_ALPHA_MASK}</li>
  *   <li>{@link DynamicAnimRegistry} 32B per-frame animated sprite UV packing</li>
- *   <li>{@link DynamicCollectionController} &amp; {@link DynamicQuadRingBuffer} 3D-only Stream 2 lifecycle</li>
+ *   <li>{@link DynamicCollectionController}, {@link DynamicQuadRingBuffer}, and
+ *       {@link BindlessTextureRegistry} 3D-only Stream 2 lifecycle</li>
  * </ul>
  */
 public final class VoxelCRegistrySync {
 
-    private static final int DEFAULT_DYNAMIC_CAPACITY_QUADS = 16_384;
+    /** Per-slot Stream 2 dynamic quad capacity (65,536 quads = 5 MiB/slot, 15 MiB triple-buffered). */
+    public static final int DEFAULT_DYNAMIC_CAPACITY_QUADS = 65_536;
 
     private final CutoutAlphaMaskRegistry cutoutAlphaMaskRegistry = new CutoutAlphaMaskRegistry();
     private final DynamicAnimRegistry dynamicAnimRegistry = new DynamicAnimRegistry();
+    private volatile DynamicQuadRingBuffer.DynamicQuadRingBackend liveDynamicBackend;
+    private volatile BindlessTextureRegistry.BindlessBackend liveBindlessBackend;
     private final DynamicQuadRingBuffer dynamicQuadRing;
     private final DynamicCollectionController dynamicCollectionController;
+    private final BindlessTextureRegistry bindlessTextureRegistry;
+    private final DynamicTextureResolver dynamicTextureResolver;
 
     private int uploadedCutoutMaskCount;
     private int lastDynamicUploadBytes;
+    private int lastDynamicQuadCount;
+    private long pinnedAtlasView;
+    private long pinnedAtlasSampler;
 
     /** Creates a registry sync helper with an in-memory Stream 2 ring upload sink. */
     public VoxelCRegistrySync() {
@@ -47,9 +58,73 @@ public final class VoxelCRegistrySync {
      */
     public VoxelCRegistrySync(DynamicQuadRingBuffer.DynamicQuadRingBackend dynamicBackend) {
         Objects.requireNonNull(dynamicBackend, "dynamicBackend");
-        this.dynamicQuadRing = new DynamicQuadRingBuffer(dynamicBackend, DEFAULT_DYNAMIC_CAPACITY_QUADS);
+        this.liveDynamicBackend = dynamicBackend;
+        this.dynamicQuadRing = new DynamicQuadRingBuffer(
+                (slot, src, len) -> {
+                    DynamicQuadRingBuffer.DynamicQuadRingBackend active = this.liveDynamicBackend;
+                    if (active != null) {
+                        active.uploadSlot(slot, src, len);
+                    }
+                },
+                DEFAULT_DYNAMIC_CAPACITY_QUADS);
         this.dynamicCollectionController = new DynamicCollectionController(
                 dynamicQuadRing, (_, delegate) -> delegate);
+        this.bindlessTextureRegistry = new BindlessTextureRegistry((slot, view, sampler) -> {
+            BindlessTextureRegistry.BindlessBackend active = this.liveBindlessBackend;
+            if (active != null) {
+                active.updateDescriptorSlot(slot, view, sampler);
+            }
+        });
+        this.dynamicTextureResolver = new DynamicTextureResolver(this.bindlessTextureRegistry);
+    }
+
+    /** Attaches the live Vulkan Stream 2 ring backend once GPU resources are initialized. */
+    public void attachDynamicBackend(DynamicQuadRingBuffer.DynamicQuadRingBackend backend) {
+        this.liveDynamicBackend = Objects.requireNonNull(backend, "backend");
+    }
+
+    /** Attaches (or detaches when {@code null}) the live Vulkan bindless descriptor backend. */
+    public void attachBindlessBackend(BindlessTextureRegistry.BindlessBackend backend) {
+        this.liveBindlessBackend = backend;
+        this.pinnedAtlasView = 0L;
+        this.pinnedAtlasSampler = 0L;
+    }
+
+    /** @return {@code true} if a live Vulkan bindless descriptor backend is attached. */
+    public boolean isBindlessBackendAttached() {
+        return this.liveBindlessBackend != null;
+    }
+
+    /** @return Stream 2 triple-buffered dynamic quad ring. */
+    public DynamicQuadRingBuffer dynamicQuadRing() {
+        return dynamicQuadRing;
+    }
+
+    /** @return bindless texture slot registry. */
+    public BindlessTextureRegistry bindlessTextureRegistry() {
+        return bindlessTextureRegistry;
+    }
+
+    /** @return bindless Sampler0 texture resolver. */
+    public DynamicTextureResolver dynamicTextureResolver() {
+        return dynamicTextureResolver;
+    }
+
+    /** Pins block atlas to bindless slot 0 whenever handles change. */
+    public void syncBlockAtlasPin(long atlasView, long atlasSampler) {
+        if (liveBindlessBackend == null || atlasView == 0L || atlasSampler == 0L) {
+            return;
+        }
+        if (atlasView != pinnedAtlasView || atlasSampler != pinnedAtlasSampler) {
+            bindlessTextureRegistry.pinBlockAtlas(atlasView, atlasSampler);
+            pinnedAtlasView = atlasView;
+            pinnedAtlasSampler = atlasSampler;
+        }
+    }
+
+    /** Reclaims retired bindless slots whose 3-frame fence window has elapsed. */
+    public void reclaimRetiredBindlessSlots(long frameIndex) {
+        bindlessTextureRegistry.reclaimRetiredSlots(frameIndex);
     }
 
     /** @return global 16x16 cutout alpha mask registry. */
@@ -125,9 +200,16 @@ public final class VoxelCRegistrySync {
 
     /** Closes the 3D world Stream 2 collection window and flushes recorded quads to the ring backend. */
     public int endDynamicFrameAndUpload() {
+        int count = dynamicQuadRing.quadCount();
         int bytes = dynamicCollectionController.endWorld3DAndUpload();
+        this.lastDynamicQuadCount = count;
         this.lastDynamicUploadBytes = bytes;
         return bytes;
+    }
+
+    /** @return quad count uploaded during the most recent {@link #endDynamicFrameAndUpload()}. */
+    public int lastDynamicQuadCount() {
+        return lastDynamicQuadCount;
     }
 
     /** @return byte count uploaded during the most recent {@link #endDynamicFrameAndUpload()}. */
@@ -135,11 +217,19 @@ public final class VoxelCRegistrySync {
         return lastDynamicUploadBytes;
     }
 
-    /** Clears mask, animation, and flat block-profile caches on resource-pack reload. */
+    /** Clears mask, animation, bindless, and flat block-profile caches on resource-pack reload. */
     public synchronized void clearOnResourceReload() {
+        clearOnResourceReload(dynamicCollectionController.activeFrameIndex() + 1L);
+    }
+
+    /** Clears mask, animation, bindless (with 3-frame deferred reclaim), and profile caches. */
+    public synchronized void clearOnResourceReload(long currentFrame) {
         cutoutAlphaMaskRegistry.clear();
         dynamicAnimRegistry.clear();
+        bindlessTextureRegistry.beginResourceReload(Math.max(0L, currentFrame));
         VoxelCRenderWiring.shared().blockProfiles().clearCache();
         uploadedCutoutMaskCount = 0;
+        pinnedAtlasView = 0L;
+        pinnedAtlasSampler = 0L;
     }
 }

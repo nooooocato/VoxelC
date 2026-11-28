@@ -1,0 +1,359 @@
+package dev.voxelc.adapter.dynamic;
+
+import com.mojang.blaze3d.systems.RenderSystem;
+import com.mojang.blaze3d.vertex.VertexConsumer;
+import com.mojang.renderpearl.api.pipeline.ColorTargetState;
+import com.mojang.renderpearl.api.pipeline.DepthStencilState;
+import com.mojang.renderpearl.api.pipeline.PrimitiveTopology;
+import com.mojang.renderpearl.api.pipeline.RenderPipeline;
+import com.mojang.renderpearl.api.textures.GpuSampler;
+import com.mojang.renderpearl.api.textures.GpuTextureView;
+import com.mojang.renderpearl.backend.vulkan.VulkanGpuSampler;
+import com.mojang.renderpearl.backend.vulkan.VulkanGpuTextureView;
+import dev.voxelc.adapter.mixin.RenderTypeAccessor;
+import dev.voxelc.adapter.port.DynamicSubmissionPort;
+import dev.voxelc.adapter.render.VoxelCRegistrySync;
+import dev.voxelc.core.layout.GeneralQuadLayout;
+import dev.voxelc.core.material.BindlessTextureRegistry;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Set;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.particle.SingleQuadParticle;
+import net.minecraft.client.renderer.feature.FeatureRenderer;
+import net.minecraft.client.renderer.feature.QuadParticleFeatureRenderer;
+import net.minecraft.client.renderer.feature.TextFeatureRenderer;
+import net.minecraft.client.renderer.rendertype.PreparedRenderType;
+import net.minecraft.client.renderer.rendertype.RenderSetup;
+import net.minecraft.client.renderer.rendertype.RenderType;
+import net.minecraft.client.renderer.state.level.QuadParticleRenderState;
+import net.minecraft.client.renderer.texture.AbstractTexture;
+import net.minecraft.resources.Identifier;
+
+/**
+ * Coordinates Minecraft 26.3 Stream 2 dynamic geometry capture from {@code RenderTypeFeatureRenderer}
+ * (entities, mobs, block entities, dropped/held items, flames, shadows, moving blocks) and
+ * {@code QuadParticleFeatureRenderer} (all quad particles) with zero entity/block ID hardcoding.
+ *
+ * <p>Kept strictly outside Mixin classes so Mixins declare zero non-private static methods.
+ */
+public final class Stream2FeatureCapture {
+
+    /**
+     * Pure classification of a dynamic batch's shading &amp; rasterization parameters derived
+     * directly from {@link RenderPipeline} and {@link PreparedRenderType} texture bindings.
+     */
+    public record BatchConfig(
+            int renderLayer,
+            int alphaCutoffMode,
+            boolean doubleSided,
+            boolean disableDirShade,
+            int textureSlot,
+            int depthBiasTier
+    ) {
+    }
+
+    private static volatile VoxelCRegistrySync activeSync;
+    private static volatile boolean captureActive;
+    private static volatile boolean suppressVanillaDraws;
+    private static MinecraftDynamicVertexConsumer sharedConsumer;
+
+    private Stream2FeatureCapture() {
+    }
+
+    /**
+     * Opens the per-frame Stream 2 3D world capture window (called at {@code LevelRenderer.render} HEAD).
+     *
+     * @param sync            active registry sync owning {@code DynamicQuadRingBuffer} and bindless registry
+     * @param frameIndex      monotonic frame index
+     * @param suppressVanilla {@code true} to skip vanilla draws for captured quads; {@code false} to tee
+     */
+    public static void beginFrame(VoxelCRegistrySync sync, long frameIndex, boolean suppressVanilla) {
+        if (sync == null || !sync.isBindlessBackendAttached()) {
+            captureActive = false;
+            suppressVanillaDraws = false;
+            return;
+        }
+        activeSync = sync;
+        suppressVanillaDraws = suppressVanilla;
+        sync.beginDynamicFrame(frameIndex);
+        if (sharedConsumer == null) {
+            sharedConsumer = new MinecraftDynamicVertexConsumer(sync.dynamicQuadRing());
+        }
+        captureActive = true;
+    }
+
+    /**
+     * Flushes any trailing buffered vertex and closes the per-frame capture window before GPU execution.
+     */
+    public static void finishCaptureForFrame() {
+        captureActive = false;
+        if (sharedConsumer != null) {
+            sharedConsumer.endFrame();
+        }
+    }
+
+    /** Resets cached consumer state on renderer teardown. */
+    public static void reset() {
+        finishCaptureForFrame();
+        activeSync = null;
+        sharedConsumer = null;
+        suppressVanillaDraws = false;
+    }
+
+    /** @return {@code true} if Stream 2 capture is currently active inside 3D world rendering. */
+    public static boolean isCaptureActive() {
+        return captureActive && activeSync != null && sharedConsumer != null;
+    }
+
+    /** @return {@code true} when captured Stream 2 draws should suppress vanilla rendering. */
+    public static boolean shouldSuppressVanillaDraws() {
+        return captureActive && suppressVanillaDraws;
+    }
+
+    /**
+     * Attempts to intercept a {@code RenderTypeFeatureRenderer.getVertexBuilder(RenderType)} call
+     * when vanilla suppression is active (no vanilla delegate allocated).
+     *
+     * @param renderer   calling {@link FeatureRenderer}
+     * @param renderType requested {@link RenderType}
+     * @return VoxelC {@link VertexConsumer} if captured &amp; suppressed, or {@code null} to let vanilla run
+     */
+    public static VertexConsumer tryCaptureSuppressed(FeatureRenderer<?> renderer, RenderType renderType) {
+        if (!isCaptureActive() || !suppressVanillaDraws) {
+            return null;
+        }
+        BatchConfig config = classifyRenderType(renderer, renderType);
+        if (config == null) {
+            return null;
+        }
+        return sharedConsumer.beginBatch(
+                config.renderLayer(),
+                config.alphaCutoffMode(),
+                config.doubleSided(),
+                config.disableDirShade(),
+                config.textureSlot(),
+                config.depthBiasTier(),
+                0,
+                null);
+    }
+
+    /**
+     * Wraps a vanilla {@link VertexConsumer} in tee mode (when {@code suppressVanillaDraws == false},
+     * e.g. {@code F10} Diff Heatmap or overlay modes) so both Vanilla and VoxelC receive vertices.
+     *
+     * @param renderer        calling {@link FeatureRenderer}
+     * @param renderType      requested {@link RenderType}
+     * @param vanillaDelegate vanilla vertex consumer returned by {@code RenderTypeFeatureRenderer}
+     * @return tee consumer if captured, or {@code vanillaDelegate} untouched
+     */
+    public static VertexConsumer wrapTeeIfActive(
+            FeatureRenderer<?> renderer,
+            RenderType renderType,
+            VertexConsumer vanillaDelegate) {
+        if (!isCaptureActive() || suppressVanillaDraws || vanillaDelegate == null) {
+            return vanillaDelegate;
+        }
+        BatchConfig config = classifyRenderType(renderer, renderType);
+        if (config == null) {
+            return vanillaDelegate;
+        }
+        return sharedConsumer.beginBatch(
+                config.renderLayer(),
+                config.alphaCutoffMode(),
+                config.doubleSided(),
+                config.disableDirShade(),
+                config.textureSlot(),
+                config.depthBiasTier(),
+                0,
+                vanillaDelegate);
+    }
+
+    /**
+     * Flushes any trailing buffered vertex at the end of a {@code RenderTypeFeatureRenderer.prepareGroup}.
+     */
+    public static void flushCurrentBatch() {
+        if (sharedConsumer != null) {
+            sharedConsumer.flushPendingVertex();
+        }
+    }
+
+    /**
+     * Captures all particle quad layers from {@code QuadParticleFeatureRenderer.prepareGroup}.
+     *
+     * @param submits submitted particle groups for the current phase
+     * @return {@code true} if captured and vanilla particle drawing should be suppressed
+     */
+    public static boolean captureParticles(List<QuadParticleFeatureRenderer.Submit> submits) {
+        if (!isCaptureActive() || submits == null || submits.isEmpty()) {
+            return false;
+        }
+        VoxelCRegistrySync sync = activeSync;
+        if (!sync.dynamicCollectionController().shouldIntercept(DynamicSubmissionPort.Category.PARTICLE)) {
+            return false;
+        }
+        Minecraft mc = Minecraft.getInstance();
+        if (mc == null || mc.getTextureManager() == null) {
+            return false;
+        }
+        boolean capturedAny = false;
+        for (QuadParticleFeatureRenderer.Submit submit : submits) {
+            QuadParticleRenderState state = submit.particles();
+            if (state == null || state.isEmpty()) {
+                continue;
+            }
+            for (SingleQuadParticle.Layer layer : state.layers()) {
+                int texSlot = resolveTextureIdentifierSlot(mc, sync, layer.textureAtlasLocation());
+                if (texSlot < 0) {
+                    continue;
+                }
+                int renderLayer = layer.translucent()
+                        ? GeneralQuadLayout.LAYER_TRANSLUCENT
+                        : GeneralQuadLayout.LAYER_CUTOUT;
+                int cutoffMode = layer.translucent()
+                        ? GeneralQuadLayout.ALPHA_CUTOFF_NONE
+                        : GeneralQuadLayout.ALPHA_CUTOFF_0_1;
+                sharedConsumer.beginBatch(
+                        renderLayer,
+                        cutoffMode,
+                        true,  // particles are camera-facing billboards
+                        true,  // particles do not apply entity dual-light directional shading
+                        texSlot,
+                        0,
+                        0,
+                        null);
+                state.buildLayer(layer, sharedConsumer);
+                sharedConsumer.flushPendingVertex();
+                capturedAny = true;
+            }
+        }
+        return capturedAny && suppressVanillaDraws;
+    }
+
+    /**
+     * Classifies a Minecraft 26.3 {@link RenderType} purely from its {@link RenderPipeline} state
+     * and {@code Sampler0} texture binding, returning {@code null} for unsupported topologies
+     * (lines, triangles, outlines, depth-only masks, or text).
+     */
+    static BatchConfig classifyRenderType(FeatureRenderer<?> renderer, RenderType renderType) {
+        if (renderType == null || renderer instanceof TextFeatureRenderer) {
+            return null;
+        }
+        VoxelCRegistrySync sync = activeSync;
+        if (sync == null || !sync.dynamicCollectionController().shouldIntercept(DynamicSubmissionPort.Category.ENTITY)) {
+            return null;
+        }
+        if (renderType.isOutline()) {
+            return null;
+        }
+        RenderPipeline pipeline = renderType.pipeline();
+        if (pipeline == null || pipeline.getPrimitiveTopology() != PrimitiveTopology.QUADS) {
+            return null;
+        }
+        List<ColorTargetState> targets = pipeline.getColorTargetStates();
+        if (targets == null || targets.isEmpty() || targets.getFirst().writeMask() == ColorTargetState.WRITE_NONE) {
+            return null;
+        }
+
+        int texSlot = resolveRenderTypeSampler0Slot(sync, renderType);
+        if (texSlot < 0) {
+            return null;
+        }
+
+        boolean blended = renderType.hasBlending() || targets.getFirst().blendFunction().isPresent();
+        Set<String> defineFlags = pipeline.getShaderDefines() != null
+                ? pipeline.getShaderDefines().flags()
+                : Set.of();
+        boolean hasAlphaCutout = defineFlags.contains("ALPHA_CUTOUT");
+
+        int renderLayer;
+        int alphaCutoffMode;
+        if (blended) {
+            renderLayer = GeneralQuadLayout.LAYER_TRANSLUCENT;
+            alphaCutoffMode = hasAlphaCutout
+                    ? GeneralQuadLayout.ALPHA_CUTOFF_0_1
+                    : GeneralQuadLayout.ALPHA_CUTOFF_NONE;
+        } else if (hasAlphaCutout) {
+            renderLayer = GeneralQuadLayout.LAYER_CUTOUT;
+            alphaCutoffMode = GeneralQuadLayout.ALPHA_CUTOFF_0_1;
+        } else {
+            renderLayer = GeneralQuadLayout.LAYER_OPAQUE;
+            alphaCutoffMode = GeneralQuadLayout.ALPHA_CUTOFF_NONE;
+        }
+
+        boolean doubleSided = !pipeline.isCull();
+        boolean disableDirShade = defineFlags.contains("EMISSIVE")
+                || defineFlags.contains("NO_CARDINAL_LIGHTING");
+        DepthStencilState depthState = pipeline.getDepthStencilState();
+        int depthBiasTier = (depthState != null
+                && (depthState.depthBiasConstant() != 0.0f || depthState.depthBiasScaleFactor() != 0.0f))
+                ? 1
+                : 0;
+
+        return new BatchConfig(
+                renderLayer,
+                alphaCutoffMode,
+                doubleSided,
+                disableDirShade,
+                texSlot,
+                depthBiasTier);
+    }
+
+    private static int resolveRenderTypeSampler0Slot(VoxelCRegistrySync sync, RenderType renderType) {
+        Minecraft mc = Minecraft.getInstance();
+        if (mc == null || mc.getTextureManager() == null || mc.gameRenderer == null) {
+            return -1;
+        }
+        RenderSetup setup = ((RenderTypeAccessor) (Object) renderType).voxelc$getState();
+        if (setup == null) {
+            return -1;
+        }
+        List<PreparedRenderType.Texture> prepared = setup.prepareTextures(
+                mc.getTextureManager(),
+                RenderSystem.getSamplerCache(),
+                mc.gameRenderer.levelLightmap(),
+                mc.gameRenderer.overlayTexture().getTextureView());
+        if (prepared == null || prepared.isEmpty()) {
+            return -1;
+        }
+        List<DynamicTextureResolver.SamplerBinding> bindings = new ArrayList<>(prepared.size());
+        boolean foundSampler0 = false;
+        for (PreparedRenderType.Texture tex : prepared) {
+            long viewHandle = tex.textureView() instanceof VulkanGpuTextureView vkView ? vkView.vkImageView() : 0L;
+            long samplerHandle = tex.sampler() instanceof VulkanGpuSampler vkSampler ? vkSampler.vkSampler() : 0L;
+            if (DynamicTextureResolver.SAMPLER_0_NAME.equals(tex.name())) {
+                if (viewHandle == 0L || samplerHandle == 0L) {
+                    return -1;
+                }
+                foundSampler0 = true;
+            }
+            String key = tex.name() + "@" + Long.toHexString(viewHandle) + ":" + Long.toHexString(samplerHandle);
+            bindings.add(new DynamicTextureResolver.SamplerBinding(tex.name(), key, viewHandle, samplerHandle));
+        }
+        if (!foundSampler0) {
+            return -1;
+        }
+        return sync.dynamicTextureResolver().resolveSampler0Slot(bindings);
+    }
+
+    private static int resolveTextureIdentifierSlot(Minecraft mc, VoxelCRegistrySync sync, Identifier location) {
+        if (location == null) {
+            return -1;
+        }
+        AbstractTexture texture = mc.getTextureManager().getTexture(location);
+        if (texture == null) {
+            return -1;
+        }
+        GpuTextureView view = texture.getTextureView();
+        GpuSampler sampler = texture.getSampler();
+        long viewHandle = view instanceof VulkanGpuTextureView vkView ? vkView.vkImageView() : 0L;
+        long samplerHandle = sampler instanceof VulkanGpuSampler vkSampler ? vkSampler.vkSampler() : 0L;
+        if (viewHandle == 0L || samplerHandle == 0L) {
+            return -1;
+        }
+        int slot = sync.bindlessTextureRegistry().registerOrUpdate(location.toString(), viewHandle, samplerHandle);
+        return slot == BindlessTextureRegistry.BLOCK_ATLAS_SLOT && !location.getPath().contains("blocks")
+                ? -1
+                : slot;
+    }
+}

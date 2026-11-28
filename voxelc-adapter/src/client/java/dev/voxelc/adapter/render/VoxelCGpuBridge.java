@@ -37,7 +37,9 @@ import dev.voxelc.core.shader.SlangShaderCompiler;
 import dev.voxelc.core.vulkan.compute.ComputePassId;
 import dev.voxelc.core.vulkan.compute.SectionSortOrder;
 import dev.voxelc.core.vulkan.runtime.VmaVulkanRuntime;
+import dev.voxelc.core.vulkan.runtime.VulkanBindlessDescriptorSet;
 import dev.voxelc.core.vulkan.runtime.VulkanComputePipelineSet;
+import dev.voxelc.core.vulkan.runtime.VulkanDynamicQuadRing;
 import dev.voxelc.core.vulkan.runtime.VulkanFrameExecutor;
 import dev.voxelc.core.vulkan.runtime.VulkanSync2;
 import java.lang.reflect.InvocationTargetException;
@@ -88,6 +90,8 @@ final class VoxelCGpuBridge implements AutoCloseable {
     private final VoxelCRegistrySync registrySync = new VoxelCRegistrySync();
     private VmaVulkanRuntime runtime;
     private VmaRegionArena arena;
+    private VulkanDynamicQuadRing dynamicQuadRing;
+    private VulkanBindlessDescriptorSet bindlessDescriptorSet;
     private VulkanComputePipelineSet pipelines;
     private RenderpearlResolveBridge resolveBridge;
     private VoxelCLiveRenderer.CompiledPipelineBundle activeBundle;
@@ -110,7 +114,8 @@ final class VoxelCGpuBridge implements AutoCloseable {
             VkDevice device,
             VoxelCLiveRenderer.CompiledPipelineBundle bundle,
             TerrainConfig config,
-            boolean subgroupSizeControlEnabled) {
+            boolean subgroupSizeControlEnabled,
+            boolean bindlessTexturesEnabled) {
         Objects.requireNonNull(device, "device");
         Objects.requireNonNull(bundle, "bundle");
         Objects.requireNonNull(config, "config");
@@ -122,20 +127,38 @@ final class VoxelCGpuBridge implements AutoCloseable {
             runtime = new VmaVulkanRuntime(device);
             arena = new VmaRegionArena(
                     runtime, config.quadArenaCapacitySlots(), config.maxResidentSections());
+            dynamicQuadRing = new VulkanDynamicQuadRing(
+                    runtime, VoxelCRegistrySync.DEFAULT_DYNAMIC_CAPACITY_QUADS);
+            registrySync.attachDynamicBackend(dynamicQuadRing);
+            if (bindlessTexturesEnabled) {
+                try {
+                    bindlessDescriptorSet = new VulkanBindlessDescriptorSet(device);
+                    registrySync.attachBindlessBackend(bindlessDescriptorSet);
+                } catch (RuntimeException ex) {
+                    LOGGER.warn("VoxelC bindless set=1 allocation failed; Stream 2 will fall back to slot 0 atlas.", ex);
+                    bindlessDescriptorSet = null;
+                    registrySync.attachBindlessBackend(null);
+                }
+            }
             uploadBaselineMaterialTable(runtime);
             gpuTelemetry.ensureReady(runtime);
             resolveBridge = new RenderpearlResolveBridge();
             LOGGER.info(
-                    "VoxelC initialized VmaVulkanRuntime & 9-pool VmaRegionArena (quadCap={}, maxSections={}).",
+                    "VoxelC initialized VmaVulkanRuntime, 9-pool VmaRegionArena (quadCap={}, maxSections={}), Stream 2 ring ({} quads), bindless={}.",
                     config.quadArenaCapacitySlots(),
-                    config.maxResidentSections()
+                    config.maxResidentSections(),
+                    VoxelCRegistrySync.DEFAULT_DYNAMIC_CAPACITY_QUADS,
+                    bindlessDescriptorSet != null
             );
         }
 
         if (pipelines == null || activeBundle != bundle) {
             VulkanComputePipelineSet oldPipelines = pipelines;
+            long bindlessLayout = bindlessDescriptorSet != null
+                    ? bindlessDescriptorSet.descriptorSetLayout()
+                    : 0L;
             pipelines = new VulkanComputePipelineSet(
-                    device, bundle.computeSpirv(), 0L, subgroupSizeControlEnabled);
+                    device, bundle.computeSpirv(), bindlessLayout, subgroupSizeControlEnabled);
             if (oldPipelines != null) {
                 oldPipelines.close();
             }
@@ -145,7 +168,8 @@ final class VoxelCGpuBridge implements AutoCloseable {
                     bundle.resolveFragDepthGlsl(),
                     bundle.resolveFragDiffGlsl());
             activeBundle = bundle;
-            LOGGER.info("VoxelC built VulkanComputePipelineSet (11 passes) & Renderpearl resolve pipelines.");
+            LOGGER.info("VoxelC built VulkanComputePipelineSet (11 passes, bindlessSet1={}) & Renderpearl resolve pipelines.",
+                    bindlessLayout != 0L);
         }
     }
 
@@ -286,6 +310,18 @@ final class VoxelCGpuBridge implements AutoCloseable {
         gpuTelemetry.pollAndBeginFrame(cmd, frameIndex, mode, residentSections());
 
         renderpearlSyncMaterials();
+        registrySync.syncBlockAtlasPin(atlas.imageViewHandle(), atlas.samplerHandle());
+        registrySync.reclaimRetiredBindlessSlots(frameIndex);
+        registrySync.endDynamicFrameAndUpload();
+        int dynamicQuadCount = registrySync.lastDynamicQuadCount();
+        long dynamicBufHandle = 0L;
+        if (dynamicQuadRing != null) {
+            if (dynamicQuadCount > 0) {
+                dynamicQuadRing.flushPendingCopy(cmd);
+            }
+            dynamicBufHandle = dynamicQuadRing.activeDeviceBufferHandle();
+        }
+        long bindlessSetHandle = bindlessDescriptorSet != null ? bindlessDescriptorSet.descriptorSet() : 0L;
 
         VulkanFrameExecutor.recordFrame(
                 cmd,
@@ -299,7 +335,9 @@ final class VoxelCGpuBridge implements AutoCloseable {
                 atlas.samplerHandle(),
                 lightmap.imageViewHandle(),
                 lightmap.samplerHandle(),
-                0L,
+                dynamicBufHandle,
+                dynamicQuadCount,
+                bindlessSetHandle,
                 (pass, isStart) -> gpuTelemetry.recordPassTimestamp(cmd, frameIndex, pass, isStart)
         );
 
@@ -644,6 +682,15 @@ final class VoxelCGpuBridge implements AutoCloseable {
             if (pipelines != null) {
                 pipelines.close();
                 pipelines = null;
+            }
+            registrySync.attachBindlessBackend(null);
+            if (bindlessDescriptorSet != null) {
+                bindlessDescriptorSet.close();
+                bindlessDescriptorSet = null;
+            }
+            if (dynamicQuadRing != null) {
+                dynamicQuadRing.close();
+                dynamicQuadRing = null;
             }
             if (arena != null) {
                 arena.close();

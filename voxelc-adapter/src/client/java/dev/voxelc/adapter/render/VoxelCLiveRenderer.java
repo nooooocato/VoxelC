@@ -3,6 +3,7 @@ package dev.voxelc.adapter.render;
 import dev.voxelc.adapter.backend.RenderpearlCameraExtractor;
 import dev.voxelc.adapter.backend.RenderpearlVulkanBackendPort;
 import dev.voxelc.adapter.control.VoxelCControlController;
+import dev.voxelc.adapter.dynamic.Stream2FeatureCapture;
 import dev.voxelc.adapter.hud.CompactF3HudFormatter;
 import dev.voxelc.adapter.port.VulkanBackendPort;
 import dev.voxelc.adapter.world.MinecraftSubchunkSource;
@@ -192,6 +193,20 @@ public final class VoxelCLiveRenderer implements AutoCloseable {
     }
 
     /**
+     * Opens the Stream 2 3D world dynamic capture window before Minecraft submits entities,
+     * block entities, and particles for the current frame.
+     *
+     * @param suppressVanilla {@code true} to skip vanilla draws for captured dynamic geometry
+     */
+    public void beginDynamicWorld3DCapture(boolean suppressVanilla) {
+        if (closed || !controller.viewMode().isEnabled() || !isTerrainReadyForTakeover()) {
+            Stream2FeatureCapture.finishCaptureForFrame();
+            return;
+        }
+        Stream2FeatureCapture.beginFrame(gpuBridge.registrySync(), frameIndex + 1L, suppressVanilla);
+    }
+
+    /**
      * Executes per-frame VoxelC lifecycle: samples wall interval (even in {@code OFF} mode),
      * polls completed async shader compilations, runs lazy initialization and active frame step
      * when {@code viewMode.isEnabled()}, and publishes {@link FrameTelemetryRecord} to
@@ -201,6 +216,7 @@ public final class VoxelCLiveRenderer implements AutoCloseable {
      * @param viewportHeight active viewport height in pixels
      */
     public void onLevelRenderFrame(int viewportWidth, int viewportHeight) {
+        Stream2FeatureCapture.finishCaptureForFrame();
         if (closed) {
             return;
         }
@@ -394,6 +410,7 @@ public final class VoxelCLiveRenderer implements AutoCloseable {
      * clears GPU-resident sections in {@link VoxelCGpuBridge#resetWorld()}, and resets counters.
      */
     public void onWorldUnload() {
+        Stream2FeatureCapture.finishCaptureForFrame();
         long nextEpoch = terrainCoordinator.onWorldSwitch();
         gpuBridge.resetWorld();
         gpuBridge.registrySync().clearOnResourceReload();
@@ -524,7 +541,8 @@ public final class VoxelCLiveRenderer implements AutoCloseable {
         loggedUncompiledBundleWarning = false;
 
         boolean subgroupControl = lastCapabilityDecision != null && lastCapabilityDecision.subgroupSizeControl();
-        gpuBridge.ensureReady(vkDevice, bundle, controller.config(), subgroupControl);
+        boolean bindlessTextures = lastCapabilityDecision != null && lastCapabilityDecision.bindlessTextures();
+        gpuBridge.ensureReady(vkDevice, bundle, controller.config(), subgroupControl, bindlessTextures);
 
         if (!requestedInitialSectionRebuild && gpuBridge.residentSections() == 0 && !hasPendingSections()) {
             requestedInitialSectionRebuild = true;
@@ -676,6 +694,7 @@ public final class VoxelCLiveRenderer implements AutoCloseable {
     public void close() {
         if (!closed) {
             closed = true;
+            Stream2FeatureCapture.reset();
             SectionCompileHooks.setCompileListener(null);
             gpuBridge.close();
             hotReloadBridge.close();

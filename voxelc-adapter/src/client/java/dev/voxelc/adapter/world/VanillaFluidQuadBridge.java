@@ -134,9 +134,13 @@ final class VanillaFluidQuadBridge implements FluidRenderer.Output, VertexConsum
         int packedColor = 0xFF000000 | (b << 16) | (g << 8) | r;
 
         int lightWord = pack4CornerLights(vLight[0], vLight[1], vLight[2], vLight[3]);
-        // FluidRenderer already baked CardinalLighting into vColor; shadeWord = 1.0 avoids double shading
-        // while keeping v2_types.hasBakedVertexLight() active.
-        int shadeWord = 0xFFFFFFFF;
+        // Non-emissive fluids (e.g. water) route to the GPU 3x3 Quadratic B-Spline LightGrid
+        // smoother instead of FluidRenderer's flat per-cell light, eliminating water light seams.
+        // Emissive fluids (e.g. lava, block light == 15) keep full-bright baked vertex light.
+        boolean isEmissiveFluid = ((vLight[0] >>> 4) & 0xF) >= 15;
+        boolean useSmoothGrid = !isEmissiveFluid;
+        int shadeWord = isEmissiveFluid ? 0xFFFFFFFF : 0;
+        int quadLightWord = isEmissiveFluid ? lightWord : 0;
 
         float euX = vx[1] - vx[0];
         float euY = vy[1] - vy[0];
@@ -158,7 +162,7 @@ final class VanillaFluidQuadBridge implements FluidRenderer.Output, VertexConsum
 
         if (!nonPlanar && !nonAffineUv) {
             int meta = GeneralQuadLayout.packMeta(
-                    activeLayer, GeneralQuadLayout.ALPHA_CUTOFF_NONE, false, false, false,
+                    activeLayer, GeneralQuadLayout.ALPHA_CUTOFF_NONE, false, false, useSmoothGrid,
                     true, GeneralQuadLayout.NORMAL_DIR_HINT_OCT16, false, 0);
             targetOut.add(new GeneralQuadLayout.GeneralQuad(
                     vx[0], vy[0], vz[0], meta,
@@ -167,12 +171,12 @@ final class VanillaFluidQuadBridge implements FluidRenderer.Output, VertexConsum
                     vu[0], vv[0],
                     vu[1] - vu[0], vv[1] - vv[0],
                     vu[3] - vu[0], vv[3] - vv[0],
-                    shadeWord, lightWord));
+                    shadeWord, quadLightWord));
             return;
         }
 
         int triMeta = GeneralQuadLayout.packMeta(
-                activeLayer, GeneralQuadLayout.ALPHA_CUTOFF_NONE, false, false, false,
+                activeLayer, GeneralQuadLayout.ALPHA_CUTOFF_NONE, false, false, useSmoothGrid,
                 true, GeneralQuadLayout.NORMAL_DIR_HINT_OCT16, true, 0);
         // Triangle 1: (v0, v1, v2)
         targetOut.add(new GeneralQuadLayout.GeneralQuad(
@@ -182,7 +186,7 @@ final class VanillaFluidQuadBridge implements FluidRenderer.Output, VertexConsum
                 vu[0], vv[0],
                 vu[1] - vu[0], vv[1] - vv[0],
                 vu[2] - vu[0], vv[2] - vv[0],
-                shadeWord, packTriLights(vLight[0], vLight[1], vLight[2])));
+                shadeWord, isEmissiveFluid ? packTriLights(vLight[0], vLight[1], vLight[2]) : 0));
         if (targetOut.size() < targetMaxQuads) {
             // Triangle 2: (v0, v2, v3)
             targetOut.add(new GeneralQuadLayout.GeneralQuad(
@@ -192,7 +196,7 @@ final class VanillaFluidQuadBridge implements FluidRenderer.Output, VertexConsum
                     vu[0], vv[0],
                     vu[2] - vu[0], vv[2] - vv[0],
                     vu[3] - vu[0], vv[3] - vv[0],
-                    shadeWord, packTriLights(vLight[0], vLight[2], vLight[3])));
+                    shadeWord, isEmissiveFluid ? packTriLights(vLight[0], vLight[2], vLight[3]) : 0));
         }
     }
 

@@ -92,39 +92,102 @@ public float2 smoothBlendCorner(float2 c00, float2 c10, float2 c01, float2 c11)
     return (c00 + c10 + c01 + diag) * 0.25;
 }
 
-// Matches vanilla MC 26.3 FluidRenderer.getLightCoords:
-// bottom face samples pos.below(); top and side faces take max(light(pos), light(pos.above())).
+// 1D uniform quadratic B-spline weights for cell-centered 3-tap stencil (-1, 0, +1) with t in [0, 1].
+// Guarantees C1 continuity (matching value AND first derivative across every voxel border),
+// exact linearity on multi-block gradients (zero stepping), and radially isotropic corners (zero 4-pointed stars).
+public float3 quadBSplineWeights(float t)
+{
+    let omt = 1.0 - t;
+    return float3(0.5 * omt * omt, 0.5 + t - t * t, 0.5 * t * t);
+}
+
+public float evalBSpline3x3Float(
+    float v00, float v10, float v20,
+    float v01, float v11, float v21,
+    float v02, float v12, float v22,
+    float2 t)
+{
+    let wx = quadBSplineWeights(t.x);
+    let wy = quadBSplineWeights(t.y);
+    let r0 = v00 * wx.x + v10 * wx.y + v20 * wx.z;
+    let r1 = v01 * wx.x + v11 * wx.y + v21 * wx.z;
+    let r2 = v02 * wx.x + v12 * wx.y + v22 * wx.z;
+    return r0 * wy.x + r1 * wy.y + r2 * wy.z;
+}
+
+// Evaluates 3x3 Quadratic B-Spline light coordinates with seamless solid-diagonal fallback:
+// solid diagonal cells inherit from their adjacent non-solid edge neighbor instead of cL,
+// so both sides of a shared wall/ceiling/shoreline border converge to the exact same 0.5*(L_A + L_B).
+public float2 evalBSpline3x3SeamlessLight(
+    float2 cL,
+    float2 nU0, float2 nU1,
+    float2 nV0, float2 nV1,
+    float2 n00, float2 n10, float2 n11, float2 n01,
+    float selfEmit,
+    float2 t)
+{
+    let bU0 = (nU0.x <= 0.0 && nU0.y <= 0.0);
+    let bU1 = (nU1.x <= 0.0 && nU1.y <= 0.0);
+    let bV0 = (nV0.x <= 0.0 && nV0.y <= 0.0);
+    let bV1 = (nV1.x <= 0.0 && nV1.y <= 0.0);
+
+    let emitFloor = float2(selfEmit, 0.0);
+    let lC  = max(cL, emitFloor);
+    let lU0 = max(fixZeroLightNeighbor(cL, nU0), emitFloor);
+    let lU1 = max(fixZeroLightNeighbor(cL, nU1), emitFloor);
+    let lV0 = max(fixZeroLightNeighbor(cL, nV0), emitFloor);
+    let lV1 = max(fixZeroLightNeighbor(cL, nV1), emitFloor);
+
+    let d00Fb = (!bU0 && bV0) ? lU0 : ((bU0 && !bV0) ? lV0 : lC);
+    let d10Fb = (!bU1 && bV0) ? lU1 : ((bU1 && !bV0) ? lV0 : lC);
+    let d11Fb = (!bU1 && bV1) ? lU1 : ((bU1 && !bV1) ? lV1 : lC);
+    let d01Fb = (!bU0 && bV1) ? lU0 : ((bU0 && !bV1) ? lV1 : lC);
+    let l00 = max(fixZeroLightNeighbor(d00Fb, (bU0 && bV0) ? float2(0.0, 0.0) : n00), emitFloor);
+    let l10 = max(fixZeroLightNeighbor(d10Fb, (bU1 && bV0) ? float2(0.0, 0.0) : n10), emitFloor);
+    let l11 = max(fixZeroLightNeighbor(d11Fb, (bU1 && bV1) ? float2(0.0, 0.0) : n11), emitFloor);
+    let l01 = max(fixZeroLightNeighbor(d01Fb, (bU0 && bV1) ? float2(0.0, 0.0) : n01), emitFloor);
+
+    return float2(
+        evalBSpline3x3Float(l00.x, lV0.x, l10.x, lU0.x, lC.x, lU1.x, l01.x, lV1.x, l11.x, t),
+        evalBSpline3x3Float(l00.y, lV0.y, l10.y, lU0.y, lC.y, lU1.y, l01.y, lV1.y, l11.y, t));
+}
+
+float2 sampleFluidColumnLight(
+    StructuredBuffer<uint> lightGridWords,
+    uint lightGridSlot,
+    int3 coord,
+    bool isBottom)
+{
+    let selfL = sampleLightGrid(lightGridWords, lightGridSlot, coord);
+    return isBottom ? selfL : max(selfL, sampleLightGrid(lightGridWords, lightGridSlot, coord + int3(0, 1, 0)));
+}
+
+// 3x3 Uniform Quadratic B-Spline smooth fluid light sampling (C1-continuous in XZ with
+// seamless solid-shoreline fallback, eliminating vanilla FluidRenderer's flat per-cell seams).
 public float2 sampleGeneralQuadSmoothLight(
     StructuredBuffer<uint> lightGridWords,
     uint lightGridSlot,
     float3 localPos,
     float3 normal)
 {
-    let samplePos = normal.y < -0.5
+    let isBottom = normal.y < -0.5;
+    let samplePos = isBottom
         ? (localPos + float3(0.0, -0.5, 0.0))
         : (localPos - normal * 0.05);
     let baseCoord = int3(floor(samplePos));
-    let fracPos = saturate(samplePos - float3(baseCoord));
+    let fracXZ = saturate(samplePos.xz - float2(baseCoord.xz));
 
-    let selfLight = sampleLightGrid(lightGridWords, lightGridSlot, baseCoord);
-    let aboveLight = normal.y < -0.5
-        ? selfLight
-        : sampleLightGrid(lightGridWords, lightGridSlot, baseCoord + int3(0, 1, 0));
-    let c00 = max(selfLight, aboveLight);
+    let cL  = sampleFluidColumnLight(lightGridWords, lightGridSlot, baseCoord, isBottom);
+    let nU0 = sampleFluidColumnLight(lightGridWords, lightGridSlot, baseCoord + int3(-1, 0, 0), isBottom);
+    let nU1 = sampleFluidColumnLight(lightGridWords, lightGridSlot, baseCoord + int3(1, 0, 0), isBottom);
+    let nV0 = sampleFluidColumnLight(lightGridWords, lightGridSlot, baseCoord + int3(0, 0, -1), isBottom);
+    let nV1 = sampleFluidColumnLight(lightGridWords, lightGridSlot, baseCoord + int3(0, 0, 1), isBottom);
+    let n00 = sampleFluidColumnLight(lightGridWords, lightGridSlot, baseCoord + int3(-1, 0, -1), isBottom);
+    let n10 = sampleFluidColumnLight(lightGridWords, lightGridSlot, baseCoord + int3(1, 0, -1), isBottom);
+    let n11 = sampleFluidColumnLight(lightGridWords, lightGridSlot, baseCoord + int3(1, 0, 1), isBottom);
+    let n01 = sampleFluidColumnLight(lightGridWords, lightGridSlot, baseCoord + int3(-1, 0, 1), isBottom);
 
-    let c10 = fixZeroLightNeighbor(c00, max(
-        sampleLightGrid(lightGridWords, lightGridSlot, baseCoord + int3(1, 0, 0)),
-        sampleLightGrid(lightGridWords, lightGridSlot, baseCoord + int3(1, 1, 0))));
-    let c01 = fixZeroLightNeighbor(c00, max(
-        sampleLightGrid(lightGridWords, lightGridSlot, baseCoord + int3(0, 0, 1)),
-        sampleLightGrid(lightGridWords, lightGridSlot, baseCoord + int3(0, 1, 1))));
-    let c11 = fixZeroLightNeighbor(c00, max(
-        sampleLightGrid(lightGridWords, lightGridSlot, baseCoord + int3(1, 0, 1)),
-        sampleLightGrid(lightGridWords, lightGridSlot, baseCoord + int3(1, 1, 1))));
-
-    let x0 = lerp(c00, c10, fracPos.x);
-    let x1 = lerp(c01, c11, fracPos.x);
-    return lerp(x0, x1, fracPos.z);
+    return evalBSpline3x3SeamlessLight(cL, nU0, nU1, nV0, nV1, n00, n10, n11, n01, 0.0, fracXZ);
 }
 
 public float2 unpackBakedVertexLight(uint packedVertexLight, uint cornerIdx)

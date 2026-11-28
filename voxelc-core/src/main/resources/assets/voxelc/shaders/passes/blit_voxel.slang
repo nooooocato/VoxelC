@@ -138,20 +138,17 @@ void blitVoxelMain(uint3 tid : SV_DispatchThreadID)
         }
     }
 
-    // Per-vertex lightmap * AO evaluated at the 4 quad corners and interpolated across
-    // the exact vanilla 2-triangle split (matching MC 26.3 terrain.vsh).
+    // 3x3 Uniform Quadratic B-Spline AO & Light (C1-continuous across every voxel edge:
+    // zero block seams, zero multi-block stepping, zero 4-pointed stars, and exact corner AO).
     let selfEmit = sampleLightGrid(uLightGridWords, meta.lightGridSlot, localVoxel).x;
     let isLightEmitter = isMaterialEmissive(mat) || selfEmit > 0.0;
-    float2 l00;
-    float2 l10;
-    float2 l11;
-    float2 l01;
+    let aoCorners = unpackCornerAo(unpackQuadCornerAoBits(q));
+    let aoFloor = isQuadCenterOccluded(q) ? 0.20 : 0.40;
+    var litAoColor = float3(1.0, 1.0, 1.0);
+
     if (isMaterialEmissive(mat))
     {
-        l00 = float2(15.0, 15.0);
-        l10 = float2(15.0, 15.0);
-        l11 = float2(15.0, 15.0);
-        l01 = float2(15.0, 15.0);
+        litAoColor = uLightmap.SampleLevel(lightCoordsToLightmapUv(float2(15.0, 15.0)), 0.0).rgb;
     }
     else
     {
@@ -172,31 +169,54 @@ void blitVoxelMain(uint3 tid : SV_DispatchThreadID)
         let n11 = sampleLightGrid(uLightGridWords, meta.lightGridSlot, pCenter + iU + iV);
         let n01 = sampleLightGrid(uLightGridWords, meta.lightGridSlot, pCenter - iU + iV);
 
-        l00 = smoothBlendCorner(cL, nU0, nV0, n00);
-        l10 = smoothBlendCorner(cL, nU1, nV0, n10);
-        l11 = smoothBlendCorner(cL, nU1, nV1, n11);
-        l01 = smoothBlendCorner(cL, nU0, nV1, n01);
-        l00.x = max(l00.x, selfEmit);
-        l10.x = max(l10.x, selfEmit);
-        l11.x = max(l11.x, selfEmit);
-        l01.x = max(l01.x, selfEmit);
+        // By MC Manhattan light attenuation (<=1 per air step), when max(cL) > 2,
+        // a (0, 0) cell in the 3x3 face neighborhood is guaranteed to be a solid occluder.
+        if (cL.x > 2.0 || cL.y > 2.0)
+        {
+            let bU0 = (nU0.x <= 0.0 && nU0.y <= 0.0);
+            let bU1 = (nU1.x <= 0.0 && nU1.y <= 0.0);
+            let bV0 = (nV0.x <= 0.0 && nV0.y <= 0.0);
+            let bV1 = (nV1.x <= 0.0 && nV1.y <= 0.0);
+            let b00 = (bU0 && bV0) || (n00.x <= 0.0 && n00.y <= 0.0);
+            let b10 = (bU1 && bV0) || (n10.x <= 0.0 && n10.y <= 0.0);
+            let b11 = (bU1 && bV1) || (n11.x <= 0.0 && n11.y <= 0.0);
+            let b01 = (bU0 && bV1) || (n01.x <= 0.0 && n01.y <= 0.0);
+
+            let smoothLightCoord = evalBSpline3x3SeamlessLight(
+                cL, nU0, nU1, nV0, nV1, n00, n10, n11, n01, selfEmit, localFrac);
+            let smoothLight = uLightmap.SampleLevel(lightCoordsToLightmapUv(smoothLightCoord), 0.0).rgb;
+
+            let vC = isQuadCenterOccluded(q) ? 0.20 : 1.00;
+            let smoothAo = isLightEmitter ? 1.0 : evalBSpline3x3Float(
+                b00 ? 0.20 : 1.00, bV0 ? 0.20 : 1.00, b10 ? 0.20 : 1.00,
+                bU0 ? 0.20 : 1.00, vC,                bU1 ? 0.20 : 1.00,
+                b01 ? 0.20 : 1.00, bV1 ? 0.20 : 1.00, b11 ? 0.20 : 1.00,
+                localFrac);
+            litAoColor = smoothLight * smoothAo;
+        }
+        else
+        {
+            var l00 = smoothBlendCorner(cL, nU0, nV0, n00);
+            var l10 = smoothBlendCorner(cL, nU1, nV0, n10);
+            var l11 = smoothBlendCorner(cL, nU1, nV1, n11);
+            var l01 = smoothBlendCorner(cL, nU0, nV1, n01);
+            l00.x = max(l00.x, selfEmit);
+            l10.x = max(l10.x, selfEmit);
+            l11.x = max(l11.x, selfEmit);
+            l01.x = max(l01.x, selfEmit);
+
+            let aoS00 = isLightEmitter ? 1.0 : clamp(aoFloor + 0.20 * aoCorners.x, aoFloor, 1.0);
+            let aoS10 = isLightEmitter ? 1.0 : clamp(aoFloor + 0.20 * aoCorners.y, aoFloor, 1.0);
+            let aoS11 = isLightEmitter ? 1.0 : clamp(aoFloor + 0.20 * aoCorners.z, aoFloor, 1.0);
+            let aoS01 = isLightEmitter ? 1.0 : clamp(aoFloor + 0.20 * aoCorners.w, aoFloor, 1.0);
+
+            let vLit00 = uLightmap.SampleLevel(lightCoordsToLightmapUv(l00), 0.0).rgb * aoS00;
+            let vLit10 = uLightmap.SampleLevel(lightCoordsToLightmapUv(l10), 0.0).rgb * aoS10;
+            let vLit11 = uLightmap.SampleLevel(lightCoordsToLightmapUv(l11), 0.0).rgb * aoS11;
+            let vLit01 = uLightmap.SampleLevel(lightCoordsToLightmapUv(l01), 0.0).rgb * aoS01;
+            litAoColor = evalQuadBilinearFloat3(vLit00, vLit10, vLit11, vLit01, localFrac);
+        }
     }
-
-    let aoCorners = unpackCornerAo(unpackQuadCornerAoBits(q));
-    let aoFloor = isQuadCenterOccluded(q) ? 0.20 : 0.40;
-    // Matches vanilla: blocks with getLightEmission() > 0 disable Ambient Occlusion.
-    let aoS00 = isLightEmitter ? 1.0 : clamp(aoFloor + 0.20 * aoCorners.x, aoFloor, 1.0);
-    let aoS10 = isLightEmitter ? 1.0 : clamp(aoFloor + 0.20 * aoCorners.y, aoFloor, 1.0);
-    let aoS11 = isLightEmitter ? 1.0 : clamp(aoFloor + 0.20 * aoCorners.z, aoFloor, 1.0);
-    let aoS01 = isLightEmitter ? 1.0 : clamp(aoFloor + 0.20 * aoCorners.w, aoFloor, 1.0);
-
-    let vLit00 = uLightmap.SampleLevel(lightCoordsToLightmapUv(l00), 0.0).rgb * aoS00;
-    let vLit10 = uLightmap.SampleLevel(lightCoordsToLightmapUv(l10), 0.0).rgb * aoS10;
-    let vLit11 = uLightmap.SampleLevel(lightCoordsToLightmapUv(l11), 0.0).rgb * aoS11;
-    let vLit01 = uLightmap.SampleLevel(lightCoordsToLightmapUv(l01), 0.0).rgb * aoS01;
-
-    // Smooth bilinear interpolation eliminates diagonal AO creases while staying C0-seamless at all edges.
-    let litAoColor = evalQuadBilinearFloat3(vLit00, vLit10, vLit11, vLit01, localFrac);
     let dirShade = directionalShade(dir, shading);
     var shaded = albedo * litAoColor * dirShade;
 

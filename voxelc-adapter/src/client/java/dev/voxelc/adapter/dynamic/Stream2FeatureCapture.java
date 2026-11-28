@@ -2,6 +2,7 @@ package dev.voxelc.adapter.dynamic;
 
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.systems.SamplerCache;
+import com.mojang.blaze3d.vertex.DefaultVertexFormat;
 import com.mojang.blaze3d.vertex.VertexConsumer;
 import com.mojang.renderpearl.api.pipeline.BlendFunction;
 import com.mojang.renderpearl.api.pipeline.ColorTargetState;
@@ -10,6 +11,7 @@ import com.mojang.renderpearl.api.pipeline.PrimitiveTopology;
 import com.mojang.renderpearl.api.pipeline.RenderPipeline;
 import com.mojang.renderpearl.api.textures.GpuSampler;
 import com.mojang.renderpearl.api.textures.GpuTextureView;
+import com.mojang.renderpearl.api.vertex.VertexFormat;
 import com.mojang.renderpearl.backend.vulkan.VulkanGpuSampler;
 import com.mojang.renderpearl.backend.vulkan.VulkanGpuTextureView;
 import dev.voxelc.adapter.mixin.RenderSetupAccessor;
@@ -291,6 +293,13 @@ public final class Stream2FeatureCapture {
         }
         RenderPipeline pipeline = renderType.pipeline();
         if (pipeline == null || pipeline.getPrimitiveTopology() != PrimitiveTopology.QUADS) {
+            return null;
+        }
+        List<VertexFormat> vertexFormats = pipeline.getVertexFormatBindings();
+        if (vertexFormats == null || vertexFormats.isEmpty()
+                || vertexFormats.getFirst() == null
+                || !vertexFormats.getFirst().contains(DefaultVertexFormat.UV0_SEMANTIC_NAME)) {
+            // Keep procedural / non-UV shaders (e.g. End Portal, End Gateway, untextured effects) on vanilla.
             return null;
         }
         List<ColorTargetState> targets = pipeline.getColorTargetStates();

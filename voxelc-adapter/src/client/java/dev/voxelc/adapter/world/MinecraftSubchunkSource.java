@@ -235,7 +235,7 @@ public final class MinecraftSubchunkSource implements SubchunkExtractor.Subchunk
                 && state.getLightEmission() == 0
                 && parts.getFirst().useAmbientOcclusion();
         if (useAo) {
-            smoothLighter.prepareBlock(region, wx, wy, wz);
+            smoothLighter.prepareBlock(region, state, wx, wy, wz);
         }
         List<SubchunkExtractor.StaticModelQuad> out = new ArrayList<>();
 

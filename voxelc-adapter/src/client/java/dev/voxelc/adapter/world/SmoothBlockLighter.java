@@ -50,9 +50,11 @@ public final class SmoothBlockLighter {
     private final BlockPos.MutableBlockPos samplePos = new BlockPos.MutableBlockPos();
 
     private BlockAndTintGetter level;
+    private BlockState blockState;
     private int blockX;
     private int blockY;
     private int blockZ;
+    private boolean collisionShapeFull;
 
     public SmoothBlockLighter() {
         for (int i = 0; i < 6; i++) {
@@ -62,17 +64,24 @@ public final class SmoothBlockLighter {
     }
 
     /** Resets per-block cached face planes for a new block position. */
-    public void prepareBlock(BlockAndTintGetter level, int wx, int wy, int wz) {
+    public void prepareBlock(BlockAndTintGetter level, BlockState state, int wx, int wy, int wz) {
         this.level = level;
+        this.blockState = state;
         this.blockX = wx;
         this.blockY = wy;
         this.blockZ = wz;
+        this.basePos.set(wx, wy, wz);
+        this.collisionShapeFull = state.isCollisionShapeFullBlock(level, basePos);
         this.outerValidMask = 0;
         this.innerValidMask = 0;
     }
 
     /**
-     * Evaluates smooth trilinear AO and light for all 4 vertices of {@code quad}.
+     * Evaluates Indigo-{@code HYBRID}-aligned smooth AO and light for all 4 vertices of {@code quad}:
+     * flush outer faces (and full-collision blocks) sample the outer {@code pos + face} plane;
+     * inset sub-block faces (such as {@code dirt_path}, beds, fences, slabs, stairs) sample the
+     * inner {@code pos} plane for crisp contact AO while pulling center light from {@code pos + face}
+     * whenever the outer neighbor is non-solid, with {@code MC-138211} fixed on both planes.
      *
      * @param quad         baked static model quad
      * @param quadEmission per-quad light emission in {@code [0, 15]}
@@ -88,46 +97,27 @@ public final class SmoothBlockLighter {
         Direction shadeOverride = quad.materialInfo().shadeDirectionOverride();
         float dirShade = cardinal.byFace(shadeOverride != null ? shadeOverride : face);
 
+        boolean flushOuter = true;
+        for (int c = 0; c < 4; c++) {
+            Vector3fc p = quad.position(c);
+            if (faceDepth(face, p.x(), p.y(), p.z()) < 1.0f - FLUSH_EPS) {
+                flushOuter = false;
+                break;
+            }
+        }
+        boolean useOuterPlane = flushOuter || collisionShapeFull;
+        FacePlaneData plane = getOrComputePlane(face, useOuterPlane);
+
         int shadeWord = 0;
         int lightWord = 0;
         for (int c = 0; c < 4; c++) {
             Vector3fc p = quad.position(c);
             float u = clamp01(faceU(face, p.x(), p.y(), p.z()));
             float v = clamp01(faceV(face, p.x(), p.y(), p.z()));
-            float depth = clamp01(faceDepth(face, p.x(), p.y(), p.z()));
 
-            float ao;
-            float blk;
-            float sky;
-            if (depth >= 1.0f - FLUSH_EPS) {
-                FacePlaneData outer = getOrComputePlane(face, true);
-                ao = bilerp(outer.ao00, outer.ao10, outer.ao11, outer.ao01, u, v);
-                blk = bilerp(outer.blk00, outer.blk10, outer.blk11, outer.blk01, u, v);
-                sky = bilerp(outer.sky00, outer.sky10, outer.sky11, outer.sky01, u, v);
-            } else if (depth <= FLUSH_EPS) {
-                FacePlaneData inner = getOrComputePlane(face, false);
-                ao = bilerp(inner.ao00, inner.ao10, inner.ao11, inner.ao01, u, v);
-                blk = bilerp(inner.blk00, inner.blk10, inner.blk11, inner.blk01, u, v);
-                sky = bilerp(inner.sky00, inner.sky10, inner.sky11, inner.sky01, u, v);
-            } else {
-                FacePlaneData inner = getOrComputePlane(face, false);
-                FacePlaneData outer = getOrComputePlane(face, true);
-                float aoIn = bilerp(inner.ao00, inner.ao10, inner.ao11, inner.ao01, u, v);
-                float aoOut = bilerp(outer.ao00, outer.ao10, outer.ao11, outer.ao01, u, v);
-                ao = aoIn + (aoOut - aoIn) * depth;
-
-                float blkIn = bilerp(inner.blk00, inner.blk10, inner.blk11, inner.blk01, u, v);
-                float skyIn = bilerp(inner.sky00, inner.sky10, inner.sky11, inner.sky01, u, v);
-                if (outer.hasLight) {
-                    float blkOut = bilerp(outer.blk00, outer.blk10, outer.blk11, outer.blk01, u, v);
-                    float skyOut = bilerp(outer.sky00, outer.sky10, outer.sky11, outer.sky01, u, v);
-                    blk = blkIn + (blkOut - blkIn) * depth;
-                    sky = skyIn + (skyOut - skyIn) * depth;
-                } else {
-                    blk = blkIn;
-                    sky = skyIn;
-                }
-            }
+            float ao = bilerp(plane.ao00, plane.ao10, plane.ao11, plane.ao01, u, v);
+            float blk = bilerp(plane.blk00, plane.blk10, plane.blk11, plane.blk01, u, v);
+            float sky = bilerp(plane.sky00, plane.sky10, plane.sky11, plane.sky01, u, v);
 
             int shadeByte = Math.clamp(Math.round(ao * dirShade * 255.0f), 1, 255);
             int lightByte;
@@ -169,7 +159,18 @@ public final class SmoothBlockLighter {
 
         BlockState cState = level.getBlockState(basePos);
         float cShade = cState.getShadeBrightness(level, basePos);
-        int cLight = sampleLightCoords(cState, basePos);
+        // Match vanilla/Indigo center light rule: for inner planes (e.g. dirt_path, farmland),
+        // pull center light from pos + face whenever the outer neighbor is not a solid opaque cube.
+        int cLight;
+        if (!outer) {
+            samplePos.set(blockX + face.getStepX(), blockY + face.getStepY(), blockZ + face.getStepZ());
+            BlockState outerState = level.getBlockState(samplePos);
+            cLight = !outerState.isSolidRender()
+                    ? sampleLightCoords(outerState, samplePos)
+                    : sampleLightCoords(blockState, basePos);
+        } else {
+            cLight = sampleLightCoords(cState, basePos);
+        }
         float cBlk = LightCoordsUtil.block(cLight);
         float cSky = LightCoordsUtil.sky(cLight);
         out.hasLight = !cState.isSolidRender() || cBlk > 0.0f || cSky > 0.0f;

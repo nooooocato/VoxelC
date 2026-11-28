@@ -204,6 +204,29 @@ final class VoxelCLiveRendererTest {
         }
     }
 
+    @Test
+    void prewarmShadersAsyncCompilesInBackgroundBeforeFirstRenderFrame() throws Exception {
+        TerrainConfig config = new TerrainConfig();
+        assertEquals(DebugViewMode.SHADED, config.viewMode());
+        VoxelCControlController controller = new VoxelCControlController(config, NOOP_HOOKS);
+        AtomicLong clockNanos = new AtomicLong(1_000_000_000L);
+
+        try (VoxelCLiveRenderer renderer = new VoxelCLiveRenderer(
+                controller,
+                fakeBackendPort(true, true, 0x100L, 0x200L),
+                new TerrainCoordinator(),
+                SlangShaderCompiler::new,
+                clockNanos::get)) {
+
+            renderer.prewarmShadersAsync().get(15, TimeUnit.SECONDS);
+            // First rendered frame picks up the pre-compiled bundle immediately without stalling.
+            renderer.onLevelRenderFrame(1280, 720);
+            assertEquals(VoxelCLiveRenderer.PipelineState.READY, renderer.pipelineState(),
+                    "Pre-warmed shaders must already be READY on first render frame; lastError=" + renderer.lastError());
+            assertEquals("", renderer.lastError());
+        }
+    }
+
     private static VulkanBackendPort fakeBackendPort(
             boolean vulkanActive,
             boolean int64Atomics,

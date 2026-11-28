@@ -28,7 +28,7 @@ public final class TerrainConfig {
     public static final int MIN_RESIDENT_SECTIONS = 1;
     public static final int MAX_RESIDENT_SECTIONS = FrameUniformsLayout.MAX_RESIDENT_SECTIONS;
 
-    public static final DebugViewMode DEFAULT_VIEW_MODE = DebugViewMode.OFF;
+    public static final DebugViewMode DEFAULT_VIEW_MODE = DebugViewMode.SHADED;
     public static final boolean DEFAULT_TWO_PHASE_HIZ = true;
     public static final boolean DEFAULT_SUPPRESS_VANILLA = false;
     public static final boolean DEFAULT_DETAILED_F3 = false;

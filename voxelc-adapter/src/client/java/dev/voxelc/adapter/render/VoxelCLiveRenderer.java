@@ -121,6 +121,7 @@ public final class VoxelCLiveRenderer implements AutoCloseable {
     private volatile int allocatedQuadSlots;
     private volatile boolean pendingShaderReload;
     private volatile boolean initialTakeoverReady;
+    private volatile boolean compiledWithSharedInt64Atomics;
 
     private long frameIndex;
     private long lastFrameNanos = -1L;
@@ -259,6 +260,12 @@ public final class VoxelCLiveRenderer implements AutoCloseable {
                     loggedInactiveWarning = false;
                     if (pipelineState == PipelineState.UNINITIALIZED) {
                         triggerAsyncShaderCompile();
+                    } else if (lastCapabilityDecision != null
+                            && lastCapabilityDecision.shaderSharedInt64Atomics() != compiledWithSharedInt64Atomics) {
+                        LOGGER.info(
+                                "VoxelC re-compiling shaders with probed USE_SHARED_INT64_ATOMICS={}.",
+                                lastCapabilityDecision.shaderSharedInt64Atomics() ? 1 : 0);
+                        triggerAsyncShaderCompile();
                     }
                     executeActiveFrameStep(activeMode, viewportWidth, viewportHeight);
                     cpuMs = (nanoTimeSupplier.getAsLong() - frameStartNanos) / 1_000_000.0;
@@ -329,17 +336,37 @@ public final class VoxelCLiveRenderer implements AutoCloseable {
     }
 
     /**
+     * Pre-warms Slang shader compilation asynchronously during client startup so SPIR-V / GLSL
+     * bundles are already ready before the player enters a world or toggles VoxelC modes.
+     *
+     * @return future completing when pre-warm compilation finishes
+     */
+    public CompletableFuture<Void> prewarmShadersAsync() {
+        if (closed || pipelineState != PipelineState.UNINITIALIZED) {
+            return CompletableFuture.completedFuture(null);
+        }
+        boolean useSharedInt64 = backendPort.isVulkanBackendActive()
+                && backendPort.isSharedInt64AtomicsEnabled();
+        return triggerAsyncShaderCompile(useSharedInt64);
+    }
+
+    /**
      * Triggers an asynchronous compilation of all 11 compute passes + {@code resolve.slang}
      * on the {@code VoxelC-Slang-Compiler} daemon thread.
      *
      * @return future completing when compilation finishes
      */
     public CompletableFuture<Void> triggerAsyncShaderCompile() {
+        boolean useSharedInt64 = lastCapabilityDecision != null
+                && lastCapabilityDecision.shaderSharedInt64Atomics();
+        return triggerAsyncShaderCompile(useSharedInt64);
+    }
+
+    private CompletableFuture<Void> triggerAsyncShaderCompile(boolean useSharedInt64) {
         if (closed) {
             return CompletableFuture.completedFuture(null);
         }
-        boolean useSharedInt64 = lastCapabilityDecision != null
-                && lastCapabilityDecision.shaderSharedInt64Atomics();
+        compiledWithSharedInt64Atomics = useSharedInt64;
         pipelineState = PipelineState.COMPILING_SHADERS;
         LOGGER.info(
                 "VoxelC starting async Slang shader compilation ({} compute passes + resolve.slang, USE_SHARED_INT64_ATOMICS={}).",
@@ -362,6 +389,7 @@ public final class VoxelCLiveRenderer implements AutoCloseable {
         pendingShaderReload = false;
         boolean useSharedInt64 = lastCapabilityDecision != null
                 && lastCapabilityDecision.shaderSharedInt64Atomics();
+        compiledWithSharedInt64Atomics = useSharedInt64;
         try {
             pipelineState = PipelineState.COMPILING_SHADERS;
             CompiledPipelineBundle bundle = compileAllShaders(useSharedInt64);

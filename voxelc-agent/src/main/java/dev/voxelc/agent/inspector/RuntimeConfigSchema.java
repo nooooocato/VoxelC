@@ -57,7 +57,7 @@ public final class RuntimeConfigSchema {
     /** @return immutable default values map per Spec Section 3.6. */
     public static Map<String, Object> defaultValues() {
         Map<String, Object> map = new LinkedHashMap<>();
-        map.put("viewMode", DebugViewMode.OFF.name());
+        map.put("viewMode", DebugViewMode.SHADED.name());
         map.put("twoPhaseHiZEnabled", true);
         map.put("suppressVanillaFullBlocks", false);
         map.put("detailedF3Mode", false);

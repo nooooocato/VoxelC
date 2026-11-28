@@ -21,6 +21,7 @@ class VoxelCControlControllerTest {
     void handlesF7F8ShiftF8F9AndF10KeybindSemantics() {
         RecordingHooks hooks = new RecordingHooks();
         TerrainConfig config = new TerrainConfig();
+        config.setViewMode(DebugViewMode.OFF);
         VoxelCControlController controller = new VoxelCControlController(config, hooks);
 
         // F7 toggles detailed F3 mode
@@ -73,18 +74,18 @@ class VoxelCControlControllerTest {
         config.setMaxResidentSections(8_192);
         VoxelCControlController controller = new VoxelCControlController(config, hooks);
 
-        controller.setViewMode(DebugViewMode.SHADED);
+        controller.setViewMode(DebugViewMode.OFF);
         controller.applyConfigPatch(Map.of("maxFrustumDistance", 64, "detailedF3Mode", true));
         assertEquals(1, hooks.rebuilds.get());
 
         assertTrue(controller.resetDefaults());
-        assertEquals(DebugViewMode.OFF, controller.viewMode());
+        assertEquals(DebugViewMode.SHADED, controller.viewMode());
         assertEquals(TerrainConfig.DEFAULT_MAX_FRUSTUM_DISTANCE, config.maxFrustumDistance());
         assertFalse(config.detailedF3Mode());
         // Startup-only fields preserved
         assertEquals(1_048_576, config.quadArenaCapacitySlots());
         assertEquals(8_192, config.maxResidentSections());
-        // Suppression flipped true -> false on reset
+        // Suppression flipped false -> true on reset to SHADED
         assertEquals(2, hooks.rebuilds.get());
     }
 
@@ -92,6 +93,7 @@ class VoxelCControlControllerTest {
     void applyConfigPatchIsAtomicOnValidationFailure() {
         RecordingHooks hooks = new RecordingHooks();
         TerrainConfig config = new TerrainConfig();
+        config.setViewMode(DebugViewMode.OFF);
         VoxelCControlController controller = new VoxelCControlController(config, hooks);
 
         assertThrows(IllegalArgumentException.class, () ->
@@ -108,6 +110,7 @@ class VoxelCControlControllerTest {
     void failSafeOnFrameThrowableMarksInitFailedAndRestoresVanillaRendering() {
         RecordingHooks hooks = new RecordingHooks();
         TerrainConfig config = new TerrainConfig();
+        config.setViewMode(DebugViewMode.OFF);
         VoxelCControlController controller = new VoxelCControlController(config, hooks);
         controller.setViewMode(DebugViewMode.SHADED);
         assertEquals(1, hooks.rebuilds.get());

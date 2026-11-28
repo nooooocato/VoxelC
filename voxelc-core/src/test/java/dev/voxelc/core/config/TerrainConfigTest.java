@@ -19,7 +19,7 @@ class TerrainConfigTest {
     void initializesWithSpecDefaultsAndEnforcesBounds() {
         TerrainConfig config = new TerrainConfig();
 
-        assertEquals(DebugViewMode.OFF, config.viewMode());
+        assertEquals(DebugViewMode.SHADED, config.viewMode());
         assertTrue(config.twoPhaseHiZEnabled());
         assertFalse(config.suppressVanillaFullBlocks());
         assertFalse(config.detailedF3Mode());
@@ -78,7 +78,7 @@ class TerrainConfigTest {
 
         config.resetDefaults();
 
-        assertEquals(DebugViewMode.OFF, config.viewMode());
+        assertEquals(DebugViewMode.SHADED, config.viewMode());
         assertTrue(config.twoPhaseHiZEnabled());
         assertFalse(config.suppressVanillaFullBlocks());
         assertFalse(config.detailedF3Mode());
@@ -95,6 +95,9 @@ class TerrainConfigTest {
     @Test
     void computesEffectiveVanillaSuppressionPerMode() {
         TerrainConfig config = new TerrainConfig();
+        assertTrue(config.isVanillaSuppressionEffective());
+
+        config.setViewMode(DebugViewMode.OFF);
         assertFalse(config.isVanillaSuppressionEffective());
 
         config.setViewMode(DebugViewMode.SHADED);

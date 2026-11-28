@@ -97,7 +97,8 @@ public final class VoxelCClientMod implements ClientModInitializer {
 
         TerrainCoordinator coordinator = new TerrainCoordinator();
         liveRenderer = new VoxelCLiveRenderer(ctrl, backendPort, coordinator);
-        LOGGER.info("VoxelC [3/5] LiveRenderer & TerrainCoordinator ready ({} mesher threads, SectionCompileHooks wired).",
+        liveRenderer.prewarmShadersAsync();
+        LOGGER.info("VoxelC [3/5] LiveRenderer & TerrainCoordinator ready ({} mesher threads, SectionCompileHooks wired, async Slang shader pre-warm started).",
                 TerrainCoordinator.MESHER_THREAD_COUNT);
 
         DiagnosticsSpi.registerControlHost(ctrl);

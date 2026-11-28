@@ -9,3 +9,4 @@ Active and completed development tracks for VoxelC.
 | `m3_fabric_adapter_20261127` | M3: Fabric & Minecraft 26.3 Adapter Layer | [~] In Progress | [m3_fabric_adapter_20261127](./tracks/m3_fabric_adapter_20261127/index.md) |
 | `m3_integration_wiring_20261127` | M3 Integration: End-to-End Wiring & Non-Mock Verification | [x] Completed | [m3_integration_wiring_20261127](./tracks/m3_integration_wiring_20261127/index.md) |
 | `larrabee_raster_opt_20261129` | Larrabee Rasterizer Optimization & Cutout/Macro Wiring | [ ] New | [larrabee_raster_opt_20261129](./tracks/larrabee_raster_opt_20261129/index.md) |
+| `hiz_occlusion_culling_20261129` | Hi-Z Phase 2 Conditional Optimization & Hybrid Occlusion Culling / Arena Retention | [ ] New | [hiz_occlusion_culling_20261129](./tracks/hiz_occlusion_culling_20261129/index.md) |

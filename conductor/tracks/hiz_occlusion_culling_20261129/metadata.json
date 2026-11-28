@@ -1,0 +1,32 @@
+{
+  "trackId": "hiz_occlusion_culling_20261129",
+  "title": "Hi-Z Phase 2 Conditional Optimization & Hybrid Occlusion Culling / Arena Retention",
+  "type": "feature",
+  "status": "new",
+  "executionMode": "single-threaded",
+  "createdAt": "2026-11-29T03:44:00+08:00",
+  "updatedAt": "2026-11-29T03:44:00+08:00",
+  "modules": [
+    "voxelc-core",
+    "voxelc-adapter"
+  ],
+  "phases": [
+    {
+      "id": "phase-1",
+      "name": "GPU Two-Phase Hi-Z Conditional Indirect Rebuild, PHASE2 Timestamps & 4x4 Precision"
+    },
+    {
+      "id": "phase-2",
+      "name": "Pure-Core Frustum Filtering, Compact SectionSortOrder & Dual-Distance Grace Eviction"
+    },
+    {
+      "id": "phase-3",
+      "name": "Hybrid Front-End Visibility Bridge, Auto-Recovery & twoPhaseHiZEnabled Wiring"
+    },
+    {
+      "id": "phase-4",
+      "name": "Quality Gates & Real-GPU Verification",
+      "manualClientCheck": true
+    }
+  ]
+}

@@ -19,6 +19,8 @@ public final class GlslPostProcessor {
             Pattern.compile("\\bInColorSampler_0\\b");
     private static final Pattern DEPTH_SAMPLER_SUFFIX =
             Pattern.compile("\\bInDepthSampler_0\\b");
+    private static final Pattern VANILLA_SAMPLER_SUFFIX =
+            Pattern.compile("\\bVanillaColorSampler_0\\b");
 
     private GlslPostProcessor() {
     }
@@ -32,7 +34,8 @@ public final class GlslPostProcessor {
     public static String stripResolveSamplerSuffixes(String glslSource) {
         Objects.requireNonNull(glslSource, "glslSource");
         String cleaned = COLOR_SAMPLER_SUFFIX.matcher(glslSource).replaceAll("InColorSampler");
-        return DEPTH_SAMPLER_SUFFIX.matcher(cleaned).replaceAll("InDepthSampler");
+        cleaned = DEPTH_SAMPLER_SUFFIX.matcher(cleaned).replaceAll("InDepthSampler");
+        return VANILLA_SAMPLER_SUFFIX.matcher(cleaned).replaceAll("VanillaColorSampler");
     }
 
     /**

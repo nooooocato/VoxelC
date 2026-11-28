@@ -168,8 +168,17 @@ public float3 evalQuadTriFloat3(float3 c0, float3 c1, float3 c2, float3 c3, floa
     return c0 * (1.0 - t.y) + c2 * t.x + c3 * (t.y - t.x);
 }
 
-// Matches vanilla MC 26.3 terrain.vsh: sample lightmap per vertex, multiply by per-vertex
-// shade/AO, then interpolate the resulting RGB linearly across the 2 hardware triangles.
+// Smooth C-infinity bilinear interpolation for corners c0=(0,0), c1=(1,0), c2=(1,1), c3=(0,1).
+// Eliminates hardware 2-triangle diagonal AO creases while remaining C0-continuous on all 4 edges.
+public float3 evalQuadBilinearFloat3(float3 c0, float3 c1, float3 c2, float3 c3, float2 t)
+{
+    let bottom = lerp(c0, c1, t.x);
+    let top = lerp(c3, c2, t.x);
+    return lerp(bottom, top, t.y);
+}
+
+// Per-vertex lightmap * AO evaluated at each corner and smoothly bilinearly interpolated across quads
+// (triangles use exact barycentric weights), eliminating diagonal AO creases while staying seamless.
 public float3 evalBakedVertexLitColor(
     uint packedVertexLight,
     uint packedVertexShade,
@@ -195,7 +204,7 @@ public float3 evalBakedVertexLitColor(
     let c3 = lightmapSampler.SampleLevel(
         lightCoordsToLightmapUv(unpackBakedVertexLight(packedVertexLight, 3u)), 0.0).rgb
         * unpackBakedVertexShade(packedVertexShade, 3u);
-    return evalQuadTriFloat3(c0, c1, c2, c3, t);
+    return evalQuadBilinearFloat3(c0, c1, c2, c3, t);
 }
 
 public float2 evalBakedVertexLight(uint packedVertexLight, float2 uv, bool isTriangle)

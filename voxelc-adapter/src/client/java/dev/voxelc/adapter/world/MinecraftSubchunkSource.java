@@ -47,6 +47,7 @@ public final class MinecraftSubchunkSource implements SubchunkExtractor.Subchunk
     private final BlockProfileRegistry blockProfiles;
     private final BlockPos.MutableBlockPos mutablePos = new BlockPos.MutableBlockPos();
     private final BlockModelLighter modelLighter = new BlockModelLighter();
+    private final SmoothBlockLighter smoothLighter = new SmoothBlockLighter();
     private final QuadInstance quadInstance = new QuadInstance();
     private final VanillaFluidQuadBridge fluidQuadBridge = new VanillaFluidQuadBridge();
     private final int[] biomePalette = new int[256];
@@ -233,6 +234,9 @@ public final class MinecraftSubchunkSource implements SubchunkExtractor.Subchunk
         boolean useAo = aoEnabled
                 && state.getLightEmission() == 0
                 && parts.getFirst().useAmbientOcclusion();
+        if (useAo) {
+            smoothLighter.prepareBlock(region, wx, wy, wz);
+        }
         List<SubchunkExtractor.StaticModelQuad> out = new ArrayList<>();
 
         for (BlockStateModelPart part : parts) {
@@ -280,32 +284,37 @@ public final class MinecraftSubchunkSource implements SubchunkExtractor.Subchunk
             return;
         }
         for (BakedQuad q : quads) {
-            quadInstance.setColor(0xFFFFFFFF);
-            quadInstance.setLightCoords(0);
-            if (useAo) {
-                modelLighter.prepareQuadAmbientOcclusion(region, state, mutablePos, q, quadInstance);
-            } else {
-                modelLighter.prepareQuadFlat(
-                        region, state, mutablePos, BlockModelLighter.CHECK_LIGHT, q, quadInstance);
-            }
             int quadEmission = q.materialInfo().lightEmission();
             boolean fullBright = emissive || quadEmission >= 15;
-            int shadeWord = 0;
-            int lightWord = 0;
-            for (int c = 0; c < 4; c++) {
-                // Clamp shade byte to >= 1 so v2_types.hasBakedVertexLight() remains true.
-                int shadeByte = Math.max(1, quadInstance.getColor(c) & 0xFF);
-                int lightByte;
-                if (fullBright) {
-                    lightByte = 0xFF;
-                } else {
-                    int lc = quadInstance.getLightCoordsWithEmission(c, quadEmission);
-                    int blk = Math.clamp((LightCoordsUtil.smoothBlock(lc) + 8) >> 4, 0, 15);
-                    int sky = Math.clamp((LightCoordsUtil.smoothSky(lc) + 8) >> 4, 0, 15);
-                    lightByte = (sky << 4) | blk;
+            int shadeWord;
+            int lightWord;
+            if (useAo) {
+                SmoothBlockLighter.BakedQuadLight baked =
+                        smoothLighter.lightQuadAo(q, quadEmission, fullBright);
+                shadeWord = baked.shadeWord();
+                lightWord = baked.lightWord();
+            } else {
+                quadInstance.setColor(0xFFFFFFFF);
+                quadInstance.setLightCoords(0);
+                modelLighter.prepareQuadFlat(
+                        region, state, mutablePos, BlockModelLighter.CHECK_LIGHT, q, quadInstance);
+                shadeWord = 0;
+                lightWord = 0;
+                for (int c = 0; c < 4; c++) {
+                    // Clamp shade byte to >= 1 so v2_types.hasBakedVertexLight() remains true.
+                    int shadeByte = Math.max(1, quadInstance.getColor(c) & 0xFF);
+                    int lightByte;
+                    if (fullBright) {
+                        lightByte = 0xFF;
+                    } else {
+                        int lc = quadInstance.getLightCoordsWithEmission(c, quadEmission);
+                        int blk = Math.clamp((LightCoordsUtil.smoothBlock(lc) + 8) >> 4, 0, 15);
+                        int sky = Math.clamp((LightCoordsUtil.smoothSky(lc) + 8) >> 4, 0, 15);
+                        lightByte = (sky << 4) | blk;
+                    }
+                    shadeWord |= (shadeByte & 0xFF) << (c * 8);
+                    lightWord |= (lightByte & 0xFF) << (c * 8);
                 }
-                shadeWord |= (shadeByte & 0xFF) << (c * 8);
-                lightWord |= (lightByte & 0xFF) << (c * 8);
             }
 
             Vector3fc p0 = q.position0();

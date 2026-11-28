@@ -195,11 +195,8 @@ void blitVoxelMain(uint3 tid : SV_DispatchThreadID)
     let vLit11 = uLightmap.SampleLevel(lightCoordsToLightmapUv(l11), 0.0).rgb * aoS11;
     let vLit01 = uLightmap.SampleLevel(lightCoordsToLightmapUv(l01), 0.0).rgb * aoS01;
 
-    let diagFlipped = (basis.stSign.x * basis.stSign.y) < 0.0;
-    let triT = diagFlipped ? float2(localFrac.x, 1.0 - localFrac.y) : localFrac;
-    let litAoColor = diagFlipped
-        ? evalQuadTriFloat3(vLit01, vLit11, vLit10, vLit00, triT)
-        : evalQuadTriFloat3(vLit00, vLit10, vLit11, vLit01, triT);
+    // Smooth bilinear interpolation eliminates diagonal AO creases while staying C0-seamless at all edges.
+    let litAoColor = evalQuadBilinearFloat3(vLit00, vLit10, vLit11, vLit01, localFrac);
     let dirShade = directionalShade(dir, shading);
     var shaded = albedo * litAoColor * dirShade;
 

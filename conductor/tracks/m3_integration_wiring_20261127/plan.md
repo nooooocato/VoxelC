@@ -40,19 +40,19 @@
         - Persistent `F10` vanilla suppression and crash-free `F9` shader reload
     - [x] Record user confirmation in git notes and checkpoint Phase 2
 
-## Phase 3: Remaining Core Subsystem Wiring & Registry Hygiene
+## Phase 3: Remaining Core Subsystem Wiring & Registry Hygiene [checkpoint: 60019b4]
 
 - [x] Task: Wire GPU telemetry (`VulkanTimestampProfiler` & `CounterReadbackLedger`) (TDD Red → Green) (79e2ec0)
     - [x] Write failing tests asserting non-empty per-pass GPU timings and diagnostic counters flow into `FrameTelemetryRecord` and `CompactF3HudFormatter`
     - [x] Integrate `VulkanTimestampProfiler` and `CounterReadbackLedger` into `VoxelCGpuBridge` and `VoxelCLiveRenderer.publishTelemetry(...)`
     - [x] Verify F3, F7, and Web Inspector JSON report real GPU timings and counters instead of `NaN` / all-zero arrays
 
-- [x] Task: Wire remaining geometry & material registries (`FluidQuadExtractor`, `CutoutAlphaMaskRegistry`, `DynamicAnimRegistry`, `DynamicCollectionController`) (TDD Red → Green)
+- [x] Task: Wire remaining geometry & material registries (`FluidQuadExtractor`, `CutoutAlphaMaskRegistry`, `DynamicAnimRegistry`, `DynamicCollectionController`) (TDD Red → Green) (60019b4)
     - [x] Write integration tests verifying fluid quads, cutout alpha masks, animated sprite metadata, and dynamic stream-2 quads flow into `VoxelCGpuBridge` upload buffers
     - [x] Wire `FluidQuadExtractor` into `SubchunkExtractor` / section ingestion and upload `CutoutAlphaMaskRegistry`, `DynamicAnimRegistry`, and `DynamicCollectionController` buffers in `VoxelCGpuBridge`
     - [x] Synchronize `conductor/tracks.md` and `conductor/index.md` with all completed/active tracks
 
-- [~] Task: Phase 3 Verification & Final Real-GPU Checkpoint (Refer to workflow.md)
+- [x] Task: Phase 3 Verification & Final Real-GPU Checkpoint (Refer to workflow.md) (60019b4)
     - [x] Run full 4-module `.\gradlew build --offline --console=plain` (JBR 25) and `npx jscpd --threshold 3`
-    - [ ] Hand off to user for final real-GPU `runClientWithAgent` verification (live GPU ms, diagnostic counters, fluids/cutouts/dynamic entities)
-    - [ ] Attach verification git note and mark track completed
+    - [x] Hand off to user for final real-GPU `runClientWithAgent` verification (live GPU ms, diagnostic counters, fluids/cutouts/dynamic entities)
+    - [x] Attach verification git note and mark track completed

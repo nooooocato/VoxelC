@@ -3,10 +3,10 @@
   "title": "M3 Integration: End-to-End Wiring & Non-Mock Verification",
   "type": "fix",
   "milestone": "M3",
-  "status": "new",
+  "status": "completed",
   "executionMode": "single-threaded",
   "createdAt": "2026-11-27T20:11:00+08:00",
-  "updatedAt": "2026-11-27T20:11:00+08:00",
+  "updatedAt": "2026-11-29T02:53:00+08:00",
   "modules": [
     "voxelc-core",
     "voxelc-adapter",

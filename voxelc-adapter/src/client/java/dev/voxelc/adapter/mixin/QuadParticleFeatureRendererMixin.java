@@ -32,6 +32,9 @@ public abstract class QuadParticleFeatureRendererMixin {
             boolean strictlyOrdered,
             CallbackInfo ci) {
         if (Stream2FeatureCapture.captureParticles(submits)) {
+            if (submits != null && !submits.isEmpty()) {
+                this.groups.add(null);
+            }
             ci.cancel();
         }
     }
@@ -45,7 +48,7 @@ public abstract class QuadParticleFeatureRendererMixin {
             List<QuadParticleFeatureRenderer.Submit> submits,
             boolean strictlyOrdered,
             CallbackInfo ci) {
-        if (groupIndex < 0 || groupIndex >= this.groups.size()) {
+        if (groupIndex < 0 || groupIndex >= this.groups.size() || this.groups.get(groupIndex) == null) {
             ci.cancel();
         }
     }

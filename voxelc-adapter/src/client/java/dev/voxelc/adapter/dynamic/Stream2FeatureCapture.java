@@ -1,6 +1,7 @@
 package dev.voxelc.adapter.dynamic;
 
 import com.mojang.blaze3d.systems.RenderSystem;
+import com.mojang.blaze3d.systems.SamplerCache;
 import com.mojang.blaze3d.vertex.VertexConsumer;
 import com.mojang.renderpearl.api.pipeline.ColorTargetState;
 import com.mojang.renderpearl.api.pipeline.DepthStencilState;
@@ -16,7 +17,9 @@ import dev.voxelc.adapter.render.VoxelCRegistrySync;
 import dev.voxelc.core.layout.GeneralQuadLayout;
 import dev.voxelc.core.material.BindlessTextureRegistry;
 import java.util.ArrayList;
+import java.util.IdentityHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.particle.SingleQuadParticle;
@@ -28,6 +31,7 @@ import net.minecraft.client.renderer.rendertype.RenderSetup;
 import net.minecraft.client.renderer.rendertype.RenderType;
 import net.minecraft.client.renderer.state.level.QuadParticleRenderState;
 import net.minecraft.client.renderer.texture.AbstractTexture;
+import net.minecraft.client.renderer.texture.OverlayTexture;
 import net.minecraft.resources.Identifier;
 
 /**
@@ -56,7 +60,10 @@ public final class Stream2FeatureCapture {
     private static volatile VoxelCRegistrySync activeSync;
     private static volatile boolean captureActive;
     private static volatile boolean suppressVanillaDraws;
-    private static MinecraftDynamicVertexConsumer sharedConsumer;
+    private static final List<MinecraftDynamicVertexConsumer> consumerPool = new ArrayList<>();
+    private static final Map<RenderType, MinecraftDynamicVertexConsumer> activeByRenderType = new IdentityHashMap<>();
+    private static MinecraftDynamicVertexConsumer particleConsumer;
+    private static int usedConsumersThisFrame;
 
     private Stream2FeatureCapture() {
     }
@@ -74,11 +81,17 @@ public final class Stream2FeatureCapture {
             suppressVanillaDraws = false;
             return;
         }
+        if (activeSync != sync) {
+            consumerPool.clear();
+            particleConsumer = null;
+        }
         activeSync = sync;
         suppressVanillaDraws = suppressVanilla;
+        activeByRenderType.clear();
+        usedConsumersThisFrame = 0;
         sync.beginDynamicFrame(frameIndex);
-        if (sharedConsumer == null) {
-            sharedConsumer = new MinecraftDynamicVertexConsumer(sync.dynamicQuadRing());
+        if (particleConsumer == null) {
+            particleConsumer = new MinecraftDynamicVertexConsumer(sync.dynamicQuadRing());
         }
         captureActive = true;
     }
@@ -88,8 +101,13 @@ public final class Stream2FeatureCapture {
      */
     public static void finishCaptureForFrame() {
         captureActive = false;
-        if (sharedConsumer != null) {
-            sharedConsumer.endFrame();
+        for (int i = 0; i < usedConsumersThisFrame && i < consumerPool.size(); i++) {
+            consumerPool.get(i).endFrame();
+        }
+        activeByRenderType.clear();
+        usedConsumersThisFrame = 0;
+        if (particleConsumer != null) {
+            particleConsumer.endFrame();
         }
     }
 
@@ -97,13 +115,14 @@ public final class Stream2FeatureCapture {
     public static void reset() {
         finishCaptureForFrame();
         activeSync = null;
-        sharedConsumer = null;
+        consumerPool.clear();
+        particleConsumer = null;
         suppressVanillaDraws = false;
     }
 
     /** @return {@code true} if Stream 2 capture is currently active inside 3D world rendering. */
     public static boolean isCaptureActive() {
-        return captureActive && activeSync != null && sharedConsumer != null;
+        return captureActive && activeSync != null && particleConsumer != null;
     }
 
     /** @return {@code true} when captured Stream 2 draws should suppress vanilla rendering. */
@@ -127,15 +146,7 @@ public final class Stream2FeatureCapture {
         if (config == null) {
             return null;
         }
-        return sharedConsumer.beginBatch(
-                config.renderLayer(),
-                config.alphaCutoffMode(),
-                config.doubleSided(),
-                config.disableDirShade(),
-                config.textureSlot(),
-                config.depthBiasTier(),
-                0,
-                null);
+        return acquireConsumerForRenderType(renderType, config, null);
     }
 
     /**
@@ -158,7 +169,25 @@ public final class Stream2FeatureCapture {
         if (config == null) {
             return vanillaDelegate;
         }
-        return sharedConsumer.beginBatch(
+        return acquireConsumerForRenderType(renderType, config, vanillaDelegate);
+    }
+
+    private static MinecraftDynamicVertexConsumer acquireConsumerForRenderType(
+            RenderType renderType,
+            BatchConfig config,
+            VertexConsumer vanillaDelegate) {
+        MinecraftDynamicVertexConsumer consumer = activeByRenderType.get(renderType);
+        if (consumer == null) {
+            if (usedConsumersThisFrame < consumerPool.size()) {
+                consumer = consumerPool.get(usedConsumersThisFrame);
+            } else {
+                consumer = new MinecraftDynamicVertexConsumer(activeSync.dynamicQuadRing());
+                consumerPool.add(consumer);
+            }
+            usedConsumersThisFrame++;
+            activeByRenderType.put(renderType, consumer);
+        }
+        return consumer.beginBatch(
                 config.renderLayer(),
                 config.alphaCutoffMode(),
                 config.doubleSided(),
@@ -170,11 +199,12 @@ public final class Stream2FeatureCapture {
     }
 
     /**
-     * Flushes any trailing buffered vertex at the end of a {@code RenderTypeFeatureRenderer.prepareGroup}.
+     * Flushes any trailing buffered vertex across all active consumers at the end of a
+     * {@code RenderTypeFeatureRenderer.prepareGroup}.
      */
     public static void flushCurrentBatch() {
-        if (sharedConsumer != null) {
-            sharedConsumer.flushPendingVertex();
+        for (int i = 0; i < usedConsumersThisFrame && i < consumerPool.size(); i++) {
+            consumerPool.get(i).flushPendingVertex();
         }
     }
 
@@ -182,7 +212,7 @@ public final class Stream2FeatureCapture {
      * Captures all particle quad layers from {@code QuadParticleFeatureRenderer.prepareGroup}.
      *
      * @param submits submitted particle groups for the current phase
-     * @return {@code true} if captured and vanilla particle drawing should be suppressed
+     * @return {@code true} if all non-empty particle layers were captured and vanilla should be suppressed
      */
     public static boolean captureParticles(List<QuadParticleFeatureRenderer.Submit> submits) {
         if (!isCaptureActive() || submits == null || submits.isEmpty()) {
@@ -197,14 +227,22 @@ public final class Stream2FeatureCapture {
             return false;
         }
         boolean capturedAny = false;
+        boolean missedAnyLayer = false;
         for (QuadParticleFeatureRenderer.Submit submit : submits) {
+            if (submit == null) {
+                continue;
+            }
             QuadParticleRenderState state = submit.particles();
             if (state == null || state.isEmpty()) {
                 continue;
             }
             for (SingleQuadParticle.Layer layer : state.layers()) {
+                if (layer == null) {
+                    continue;
+                }
                 int texSlot = resolveTextureIdentifierSlot(mc, sync, layer.textureAtlasLocation());
                 if (texSlot < 0) {
+                    missedAnyLayer = true;
                     continue;
                 }
                 int renderLayer = layer.translucent()
@@ -213,7 +251,7 @@ public final class Stream2FeatureCapture {
                 int cutoffMode = layer.translucent()
                         ? GeneralQuadLayout.ALPHA_CUTOFF_NONE
                         : GeneralQuadLayout.ALPHA_CUTOFF_0_1;
-                sharedConsumer.beginBatch(
+                particleConsumer.beginBatch(
                         renderLayer,
                         cutoffMode,
                         true,  // particles are camera-facing billboards
@@ -222,12 +260,12 @@ public final class Stream2FeatureCapture {
                         0,
                         0,
                         null);
-                state.buildLayer(layer, sharedConsumer);
-                sharedConsumer.flushPendingVertex();
+                state.buildLayer(layer, particleConsumer);
+                particleConsumer.flushPendingVertex();
                 capturedAny = true;
             }
         }
-        return capturedAny && suppressVanillaDraws;
+        return capturedAny && !missedAnyLayer && suppressVanillaDraws;
     }
 
     /**
@@ -251,7 +289,8 @@ public final class Stream2FeatureCapture {
             return null;
         }
         List<ColorTargetState> targets = pipeline.getColorTargetStates();
-        if (targets == null || targets.isEmpty() || targets.getFirst().writeMask() == ColorTargetState.WRITE_NONE) {
+        if (targets == null || targets.isEmpty() || targets.getFirst() == null
+                || targets.getFirst().writeMask() == ColorTargetState.WRITE_NONE) {
             return null;
         }
 
@@ -305,20 +344,27 @@ public final class Stream2FeatureCapture {
             return -1;
         }
         RenderSetup setup = ((RenderTypeAccessor) (Object) renderType).voxelc$getState();
-        if (setup == null) {
+        SamplerCache samplerCache = RenderSystem.getSamplerCache();
+        GpuTextureView lightmapView = mc.gameRenderer.levelLightmap();
+        OverlayTexture overlayTex = mc.gameRenderer.overlayTexture();
+        GpuTextureView overlayView = overlayTex != null ? overlayTex.getTextureView() : null;
+        if (setup == null || samplerCache == null || lightmapView == null || overlayView == null) {
             return -1;
         }
         List<PreparedRenderType.Texture> prepared = setup.prepareTextures(
                 mc.getTextureManager(),
-                RenderSystem.getSamplerCache(),
-                mc.gameRenderer.levelLightmap(),
-                mc.gameRenderer.overlayTexture().getTextureView());
+                samplerCache,
+                lightmapView,
+                overlayView);
         if (prepared == null || prepared.isEmpty()) {
             return -1;
         }
         List<DynamicTextureResolver.SamplerBinding> bindings = new ArrayList<>(prepared.size());
         boolean foundSampler0 = false;
         for (PreparedRenderType.Texture tex : prepared) {
+            if (tex == null || tex.name() == null) {
+                continue;
+            }
             long viewHandle = tex.textureView() instanceof VulkanGpuTextureView vkView ? vkView.vkImageView() : 0L;
             long samplerHandle = tex.sampler() instanceof VulkanGpuSampler vkSampler ? vkSampler.vkSampler() : 0L;
             if (DynamicTextureResolver.SAMPLER_0_NAME.equals(tex.name())) {

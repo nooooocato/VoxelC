@@ -104,7 +104,7 @@ float4 shadeKBufferPrim(
     let camRelPos = originCamRel + gq.edgeU * uv.x + gq.edgeV * uv.y;
     let sectionLocalPos = gq.origin + gq.edgeU * uv.x + gq.edgeV * uv.y;
     let texSlot = getGeneralTextureSlot(gq);
-    return texSlot == 0u
+    var shaded = texSlot == 0u
         ? shadeGeneralQuadPixel(
             gq, uv, duvDx, duvDy, camRelPos, sectionLocalPos, lightGridSlot, isDynamic,
             frame.binAndDebug.y, frame.timingAndClip.x,
@@ -113,6 +113,17 @@ float4 shadeKBufferPrim(
             gq, uv, duvDx, duvDy, camRelPos, sectionLocalPos, lightGridSlot, isDynamic,
             frame.binAndDebug.y, frame.timingAndClip.x,
             shading, uLightGridWords, g_Textures[NonUniformResourceIndex(texSlot)], g_Lightmap);
+
+    let cutoffMode = getGeneralAlphaCutoffMode(gq);
+    if (cutoffMode != ALPHA_CUTOFF_NONE)
+    {
+        let threshold = cutoffMode == ALPHA_CUTOFF_0_1 ? 0.1 : 0.5;
+        if (shaded.a < threshold)
+        {
+            shaded.a = 0.0;
+        }
+    }
+    return shaded;
 }
 
 [shader("compute")]

@@ -48,14 +48,14 @@ public float directionalShadeFromNormal(float3 n, ShadingUniforms uShading)
     return clamp(n2.x * sx + n2.y * sy + n2.z * sz, uShading.shadeZAndDepth.w, 1.0);
 }
 
-// Minecraft-style dual directional light approximation for dynamic entities.
+// Exact Minecraft 26.3 light.glsl minecraft_mix_light formula for dynamic entities.
 public float entityDualLightShade(float3 n)
 {
     let light0 = normalize(float3(0.2, 1.0, -0.7));
     let light1 = normalize(float3(-0.2, 1.0, 0.7));
     let d0 = max(0.0, dot(n, light0));
     let d1 = max(0.0, dot(n, light1));
-    return clamp(0.4 + 0.6 * min(1.0, d0 * 0.6 + d1 * 0.6), 0.4, 1.0);
+    return min(1.0, (d0 + d1) * 0.6 + 0.4);
 }
 
 public float linearFogValue(float dist, float fogStart, float fogEnd)
@@ -202,59 +202,64 @@ public float4 shadeGeneralQuadPixel(
     let isTri = isGeneralTriangle(gq);
     var litShadeRgb = float3(1.0, 1.0, 1.0);
 
+    var shadedRgb = albedo.rgb;
     if (isDynamic)
     {
         let blockSkyLight = float2(
             float(gq.packedLight & 0xFFu),
             float((gq.packedLight >> 8u) & 0xFFu)
         );
-        let shadeFactor = isGeneralDirShadeDisabled(gq) ? 1.0 : entityDualLightShade(normal);
-        litShadeRgb = lightmapSampler.SampleLevel(lightCoordsToLightmapUv(blockSkyLight), 0.0).rgb * shadeFactor;
-    }
-    else if (hasBakedVertexLight(gq))
-    {
-        // Unified GPU 3x3 Quadratic B-Spline light field for non-emissive Stream 1 models,
-        // paired with SmoothBlockLighter's exact baked AO (emissive quads keep full-bright).
-        let isEmissive = isGeneralDirShadeDisabled(gq) || gq.animAndFlags == 0xFFFFFFFFu;
-        if (isEmissive)
+        var dynN = normal;
+        if (isGeneralDoubleSided(gq) && dot(dynN, camRelPos) > 0.0)
         {
-            litShadeRgb = evalBakedVertexLitColor(gq.animAndFlags, gq.materialId, uv, isTri, lightmapSampler);
+            dynN = -dynN;
         }
-        else
-        {
-            let shade = evalBakedVertexShadeSmooth(gq.materialId, uv, isTri);
-            let rawN = cross(gq.edgeU, gq.edgeV);
-            var surfN = dot(rawN, rawN) > 1e-12 ? normalize(rawN) : normal;
-            if (dot(surfN, camRelPos) > 0.0)
-            {
-                surfN = -surfN;
-            }
-            let lightCoord = sampleSurfaceBSpline3x3Light(
-                lightGridWords, lightGridSlot, sectionLocalPos, surfN, 0.0);
-            litShadeRgb = lightmapSampler.SampleLevel(lightCoordsToLightmapUv(lightCoord), 0.0).rgb * shade;
-        }
-    }
-    else if (useGeneralSmoothLightGrid(gq))
-    {
-        let blockSkyLight = sampleGeneralQuadSmoothLight(lightGridWords, lightGridSlot, sectionLocalPos, normal);
-        let shadeFactor = isGeneralDirShadeDisabled(gq) ? 1.0 : directionalShadeFromNormal(normal, uShading);
-        litShadeRgb = lightmapSampler.SampleLevel(lightCoordsToLightmapUv(blockSkyLight), 0.0).rgb * shadeFactor;
+        let shadeFactor = isGeneralDirShadeDisabled(gq) ? 1.0 : entityDualLightShade(dynN);
+        // Match MC 26.3 entity.fsh calculateFinalColor: apply overlay BEFORE lightmap.
+        shadedRgb = applyDynamicOverlay(albedo.rgb * shadeFactor, getGeneralOverlayFlags(gq), elapsedSeconds);
+        shadedRgb *= lightmapSampler.SampleLevel(lightCoordsToLightmapUv(blockSkyLight), 0.0).rgb;
     }
     else
     {
-        let blockSkyLight = float2(
-            float(gq.packedLight & 0xFFu),
-            float((gq.packedLight >> 8u) & 0xFFu)
-        );
-        let shadeFactor = isGeneralDirShadeDisabled(gq) ? 1.0 : directionalShadeFromNormal(normal, uShading);
-        litShadeRgb = lightmapSampler.SampleLevel(lightCoordsToLightmapUv(blockSkyLight), 0.0).rgb * shadeFactor;
-    }
-
-    var shadedRgb = albedo.rgb * litShadeRgb;
-
-    if (isDynamic)
-    {
-        shadedRgb = applyDynamicOverlay(shadedRgb, getGeneralOverlayFlags(gq), elapsedSeconds);
+        if (hasBakedVertexLight(gq))
+        {
+            // Unified GPU 3x3 Quadratic B-Spline light field for non-emissive Stream 1 models,
+            // paired with SmoothBlockLighter's exact baked AO (emissive quads keep full-bright).
+            let isEmissive = isGeneralDirShadeDisabled(gq) || gq.animAndFlags == 0xFFFFFFFFu;
+            if (isEmissive)
+            {
+                litShadeRgb = evalBakedVertexLitColor(gq.animAndFlags, gq.materialId, uv, isTri, lightmapSampler);
+            }
+            else
+            {
+                let shade = evalBakedVertexShadeSmooth(gq.materialId, uv, isTri);
+                let rawN = cross(gq.edgeU, gq.edgeV);
+                var surfN = dot(rawN, rawN) > 1e-12 ? normalize(rawN) : normal;
+                if (dot(surfN, camRelPos) > 0.0)
+                {
+                    surfN = -surfN;
+                }
+                let lightCoord = sampleSurfaceBSpline3x3Light(
+                    lightGridWords, lightGridSlot, sectionLocalPos, surfN, 0.0);
+                litShadeRgb = lightmapSampler.SampleLevel(lightCoordsToLightmapUv(lightCoord), 0.0).rgb * shade;
+            }
+        }
+        else if (useGeneralSmoothLightGrid(gq))
+        {
+            let blockSkyLight = sampleGeneralQuadSmoothLight(lightGridWords, lightGridSlot, sectionLocalPos, normal);
+            let shadeFactor = isGeneralDirShadeDisabled(gq) ? 1.0 : directionalShadeFromNormal(normal, uShading);
+            litShadeRgb = lightmapSampler.SampleLevel(lightCoordsToLightmapUv(blockSkyLight), 0.0).rgb * shadeFactor;
+        }
+        else
+        {
+            let blockSkyLight = float2(
+                float(gq.packedLight & 0xFFu),
+                float((gq.packedLight >> 8u) & 0xFFu)
+            );
+            let shadeFactor = isGeneralDirShadeDisabled(gq) ? 1.0 : directionalShadeFromNormal(normal, uShading);
+            litShadeRgb = lightmapSampler.SampleLevel(lightCoordsToLightmapUv(blockSkyLight), 0.0).rgb * shadeFactor;
+        }
+        shadedRgb = albedo.rgb * litShadeRgb;
     }
 
     shadedRgb = applyVanillaFog(shadedRgb, camRelPos, uShading);

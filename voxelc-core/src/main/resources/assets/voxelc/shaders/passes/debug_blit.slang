@@ -102,7 +102,9 @@ void debugBlitMain(uint3 tid : SV_DispatchThreadID)
     {
         if (streamType == PRIM_STREAM_DYNAMIC_GENERAL)
         {
-            outRgb = lerp(float3(0.20, 0.80, 0.95), hashMaterialColor(dynamicStableHash(unpackPrimDynamicIndex(primId))), 0.45);
+            let gq = uDynamicGeneralQuads[unpackPrimDynamicIndex(primId)];
+            let normal = decodeOct16Normal((gq.packedLight >> 16u) & 0xFFFFu);
+            outRgb = float3(0.20, 0.82, 0.96) * entityDualLightShade(normal);
         }
         else
         {

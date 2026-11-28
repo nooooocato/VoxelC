@@ -3,6 +3,7 @@ package dev.voxelc.adapter.dynamic;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.systems.SamplerCache;
 import com.mojang.blaze3d.vertex.VertexConsumer;
+import com.mojang.renderpearl.api.pipeline.BlendFunction;
 import com.mojang.renderpearl.api.pipeline.ColorTargetState;
 import com.mojang.renderpearl.api.pipeline.DepthStencilState;
 import com.mojang.renderpearl.api.pipeline.PrimitiveTopology;
@@ -52,6 +53,7 @@ public final class Stream2FeatureCapture {
             int alphaCutoffMode,
             boolean doubleSided,
             boolean disableDirShade,
+            boolean forceFullBright,
             int textureSlot,
             int depthBiasTier
     ) {
@@ -195,6 +197,7 @@ public final class Stream2FeatureCapture {
                 config.textureSlot(),
                 config.depthBiasTier(),
                 0,
+                config.forceFullBright(),
                 vanillaDelegate);
     }
 
@@ -248,9 +251,8 @@ public final class Stream2FeatureCapture {
                 int renderLayer = layer.translucent()
                         ? GeneralQuadLayout.LAYER_TRANSLUCENT
                         : GeneralQuadLayout.LAYER_CUTOUT;
-                int cutoffMode = layer.translucent()
-                        ? GeneralQuadLayout.ALPHA_CUTOFF_NONE
-                        : GeneralQuadLayout.ALPHA_CUTOFF_0_1;
+                // MC 26.3 particle.fsh unconditionally discards fragments with alpha < 0.1.
+                int cutoffMode = GeneralQuadLayout.ALPHA_CUTOFF_0_1;
                 particleConsumer.beginBatch(
                         renderLayer,
                         cutoffMode,
@@ -289,8 +291,27 @@ public final class Stream2FeatureCapture {
             return null;
         }
         List<ColorTargetState> targets = pipeline.getColorTargetStates();
-        if (targets == null || targets.isEmpty() || targets.getFirst() == null
-                || targets.getFirst().writeMask() == ColorTargetState.WRITE_NONE) {
+        if (targets == null || targets.isEmpty()) {
+            return null;
+        }
+        ColorTargetState primaryTarget = targets.getFirst();
+        if (primaryTarget == null || primaryTarget.writeMask() == ColorTargetState.WRITE_NONE) {
+            return null;
+        }
+        BlendFunction blendFn = primaryTarget.blendFunction().orElse(null);
+        boolean blended = renderType.hasBlending() || blendFn != null;
+        if (blended && blendFn != null && !BlendFunction.TRANSLUCENT.equals(blendFn)) {
+            // Keep additive / glint / lightning / custom blend pipelines on vanilla.
+            return null;
+        }
+
+        net.minecraft.client.renderer.ShaderDefines defines = pipeline.getShaderDefines();
+        Set<String> defineFlags = defines != null ? defines.flags() : Set.of();
+        Map<String, String> defineValues = defines != null ? defines.values() : Map.of();
+        if (defineFlags.contains("DISSOLVE")
+                || defineFlags.contains("APPLY_TEXTURE_MATRIX")
+                || defineFlags.contains("GLINT")) {
+            // Keep animated UV-matrix glint/swirl and multi-texture dissolve effects on vanilla.
             return null;
         }
 
@@ -299,30 +320,28 @@ public final class Stream2FeatureCapture {
             return null;
         }
 
-        boolean blended = renderType.hasBlending() || targets.getFirst().blendFunction().isPresent();
-        Set<String> defineFlags = pipeline.getShaderDefines() != null
-                ? pipeline.getShaderDefines().flags()
-                : Set.of();
-        boolean hasAlphaCutout = defineFlags.contains("ALPHA_CUTOUT");
+        String cutoutValue = defineValues.get("ALPHA_CUTOUT");
+        boolean hasAlphaCutout = cutoutValue != null || defineFlags.contains("ALPHA_CUTOUT");
+        int cutoutModeForDefines = resolveAlphaCutoffMode(cutoutValue);
 
         int renderLayer;
         int alphaCutoffMode;
         if (blended) {
             renderLayer = GeneralQuadLayout.LAYER_TRANSLUCENT;
             alphaCutoffMode = hasAlphaCutout
-                    ? GeneralQuadLayout.ALPHA_CUTOFF_0_1
+                    ? cutoutModeForDefines
                     : GeneralQuadLayout.ALPHA_CUTOFF_NONE;
         } else if (hasAlphaCutout) {
             renderLayer = GeneralQuadLayout.LAYER_CUTOUT;
-            alphaCutoffMode = GeneralQuadLayout.ALPHA_CUTOFF_0_1;
+            alphaCutoffMode = cutoutModeForDefines;
         } else {
             renderLayer = GeneralQuadLayout.LAYER_OPAQUE;
             alphaCutoffMode = GeneralQuadLayout.ALPHA_CUTOFF_NONE;
         }
 
         boolean doubleSided = !pipeline.isCull();
-        boolean disableDirShade = defineFlags.contains("EMISSIVE")
-                || defineFlags.contains("NO_CARDINAL_LIGHTING");
+        boolean emissive = defineFlags.contains("EMISSIVE") || defineValues.containsKey("EMISSIVE");
+        boolean disableDirShade = emissive || defineFlags.contains("NO_CARDINAL_LIGHTING");
         DepthStencilState depthState = pipeline.getDepthStencilState();
         int depthBiasTier = (depthState != null
                 && (depthState.depthBiasConstant() != 0.0f || depthState.depthBiasScaleFactor() != 0.0f))
@@ -334,8 +353,23 @@ public final class Stream2FeatureCapture {
                 alphaCutoffMode,
                 doubleSided,
                 disableDirShade,
+                emissive,
                 texSlot,
                 depthBiasTier);
+    }
+
+    private static int resolveAlphaCutoffMode(String cutoutValue) {
+        if (cutoutValue != null) {
+            try {
+                float threshold = Float.parseFloat(cutoutValue);
+                if (threshold >= 0.45f) {
+                    return GeneralQuadLayout.ALPHA_CUTOFF_0_5;
+                }
+            } catch (NumberFormatException ignored) {
+                // Fall back to standard entity cutout threshold 0.1.
+            }
+        }
+        return GeneralQuadLayout.ALPHA_CUTOFF_0_1;
     }
 
     private static int resolveRenderTypeSampler0Slot(VoxelCRegistrySync sync, RenderType renderType) {

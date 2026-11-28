@@ -35,6 +35,7 @@ public final class MinecraftDynamicVertexConsumer implements VertexConsumer {
     private int curOverlayV = DynamicVertexConsumer.NO_OVERLAY_V;
     private int curBlockLight;
     private int curSkyLight = 15;
+    private boolean forceFullBright;
 
     /**
      * Creates a Minecraft {@link VertexConsumer} backed by {@code ringBuffer}.
@@ -77,7 +78,27 @@ public final class MinecraftDynamicVertexConsumer implements VertexConsumer {
             int depthBiasTier,
             int extraOverlayFlags,
             VertexConsumer vanillaDelegate) {
+        return beginBatch(
+                renderLayer, alphaCutoffMode, doubleSided, disableDirShade,
+                textureSlot, depthBiasTier, extraOverlayFlags, false, vanillaDelegate);
+    }
+
+    /**
+     * Flushes any pending vertex from the previous batch and reconfigures this consumer for a new
+     * batch of dynamic quads with optional full-bright override (for {@code EMISSIVE} pipelines).
+     */
+    public MinecraftDynamicVertexConsumer beginBatch(
+            int renderLayer,
+            int alphaCutoffMode,
+            boolean doubleSided,
+            boolean disableDirShade,
+            int textureSlot,
+            int depthBiasTier,
+            int extraOverlayFlags,
+            boolean forceFullBright,
+            VertexConsumer vanillaDelegate) {
         flushPendingVertex();
+        this.forceFullBright = forceFullBright;
         this.vanillaDelegate = vanillaDelegate;
         this.target.configureBatch(
                 renderLayer,
@@ -102,7 +123,8 @@ public final class MinecraftDynamicVertexConsumer implements VertexConsumer {
                     curR, curG, curB, curA,
                     curU, curV,
                     curOverlayU, curOverlayV,
-                    curBlockLight, curSkyLight);
+                    forceFullBright ? 15 : curBlockLight,
+                    forceFullBright ? 15 : curSkyLight);
             hasPendingVertex = false;
         }
     }

@@ -28,7 +28,7 @@ public float evalGeneralQuadWireframe(GeneralQuad gq, float2 uvC, float2 dUvDx, 
     let pxScaleU = max(length(float2(dUvDx.x, dUvDy.x)), 1.0e-5);
     let pxScaleV = max(length(float2(dUvDx.y, dUvDy.y)), 1.0e-5);
     let minSpanPx = min(rcp(pxScaleU), rcp(pxScaleV));
-    let fade = saturate((minSpanPx - 2.0) / 3.0);
+    let fade = saturate((minSpanPx - 0.5) / 1.5);
     var edgePx = min(min(uvC.x, 1.0 - uvC.x) / pxScaleU, min(uvC.y, 1.0 - uvC.y) / pxScaleV);
     if (isGeneralTriangle(gq))
     {
@@ -62,11 +62,14 @@ public float4 evalGeneralQuadDebugColor(
             : (isGeneralTriangle(gq) ? float3(1.00, 0.85, 0.20) : float3(0.35, 1.00, 0.65));
         if (translucent)
         {
-            let fillCol = float3(0.15, 0.55, 0.85);
+            let fillCol = isDynamic ? float3(0.28, 0.42, 0.58) : float3(0.15, 0.55, 0.85);
             return float4(lerp(fillCol, wireCol, wire), lerp(0.30, 0.95, wire));
         }
-        let pastel = lerp(float3(0.42, 0.44, 0.48), hashMaterialColor(primId), 0.55)
-            * (0.55 + 0.45 * dirHintShade(dirHint));
+        let shade = isDynamic ? entityDualLightShade(normal) : dirHintShade(dirHint);
+        let baseCol = isDynamic
+            ? float3(0.26, 0.34, 0.44)
+            : lerp(float3(0.42, 0.44, 0.48), hashMaterialColor(primId), 0.55);
+        let pastel = baseCol * (0.55 + 0.45 * shade);
         return float4(lerp(pastel, wireCol, wire), 0.85);
     }
     if (mode == DEBUG_MODE_NORMAL_MATERIAL)
@@ -81,6 +84,11 @@ public float4 evalGeneralQuadDebugColor(
     if (mode == DEBUG_MODE_UV_AO)
     {
         return float4(uvC.x, uvC.y, 1.0, defaultAlpha);
+    }
+    if (isDynamic)
+    {
+        let shade = entityDualLightShade(normal);
+        return float4(float3(0.20, 0.82, 0.96) * shade, translucent ? 0.55 : 0.85);
     }
     let slot = unpackPrimOwnerSlot(primId);
     return float4(hashMaterialColor(slot * 2654435761u), translucent ? 0.55 : 0.85);

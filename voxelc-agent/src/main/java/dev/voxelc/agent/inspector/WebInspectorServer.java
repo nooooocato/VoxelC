@@ -142,8 +142,9 @@ public final class WebInspectorServer implements AutoCloseable {
             String method = ex.getRequestMethod();
             switch (path) {
                 case "/", "/index.html" -> serveAsset(ex, method, "index.html", "text/html; charset=utf-8");
-                case "/styles.css" -> serveAsset(ex, method, "styles.css", "text/css");
-                case "/app.js" -> serveAsset(ex, method, "app.js", "text/javascript");
+                case "/styles.css" -> serveAsset(ex, method, "styles.css", "text/css; charset=utf-8");
+                case "/app.js" -> serveAsset(ex, method, "app.js", "text/javascript; charset=utf-8");
+                case "/charts.js" -> serveAsset(ex, method, "charts.js", "text/javascript; charset=utf-8");
                 case "/api/metrics" -> handleMetrics(ex, method);
                 case "/api/config" -> handleConfig(ex, method);
                 case "/api/actions" -> handleActions(ex, method);

@@ -8,43 +8,168 @@
 </head>
 <body>
   <header class="topbar">
-    <h1>VoxelC Web Inspector</h1>
-    <span id="status-badge" class="badge">Connecting...</span>
+    <div class="brand">
+      <h1>VoxelC Web Inspector</h1>
+      <span id="status-badge" class="badge">Connecting...</span>
+      <span id="bottleneck-badge" class="badge badge-muted">n/a</span>
+    </div>
+    <div class="toolbar">
+      <label class="toolbar-select">
+        Poll
+        <select id="poll-interval">
+          <option value="250">250 ms</option>
+          <option value="500" selected>500 ms</option>
+          <option value="1000">1000 ms</option>
+        </select>
+      </label>
+      <button type="button" id="toggle-poll-btn">Pause</button>
+      <button type="button" id="export-json-btn">Export JSON</button>
+    </div>
   </header>
 
-  <main class="grid">
+  <section class="kpi-strip" id="kpi-strip">
+    <article class="kpi-card">
+      <span class="kpi-label">FPS (Avg / p95)</span>
+      <strong class="kpi-value" id="kpi-fps">n/a</strong>
+      <span class="kpi-sub" id="kpi-interval">Interval: n/a</span>
+    </article>
+    <article class="kpi-card">
+      <span class="kpi-label">GPU Total / Span</span>
+      <strong class="kpi-value" id="kpi-gpu">n/a</strong>
+      <span class="kpi-sub" id="kpi-unattr">Unattributed: n/a</span>
+    </article>
+    <article class="kpi-card">
+      <span class="kpi-label">CPU Frame Time</span>
+      <strong class="kpi-value" id="kpi-cpu">n/a</strong>
+      <span class="kpi-sub" id="kpi-staging">Staging: n/a</span>
+    </article>
+    <article class="kpi-card">
+      <span class="kpi-label">Est. Bandwidth</span>
+      <strong class="kpi-value" id="kpi-bw">n/a</strong>
+      <span class="kpi-sub" id="kpi-viewport">Viewport: n/a</span>
+    </article>
+    <article class="kpi-card">
+      <span class="kpi-label">Resident Sections</span>
+      <strong class="kpi-value" id="kpi-sections">n/a</strong>
+      <span class="kpi-sub" id="kpi-slotbound">Slot Bound: n/a</span>
+    </article>
+    <article class="kpi-card">
+      <span class="kpi-label">Active Tiles / Overflows</span>
+      <strong class="kpi-value" id="kpi-tiles">n/a</strong>
+      <span class="kpi-sub" id="kpi-overflows">Overflows: n/a</span>
+    </article>
+  </section>
+
+  <main class="dashboard">
+    <section class="card card-wide">
+      <div class="card-head">
+        <h2>Rolling Frame Timeline (Last 90 Frames)</h2>
+        <div class="legend">
+          <span class="leg-item"><i class="dot dot-frame"></i>Frame</span>
+          <span class="leg-item"><i class="dot dot-gpu"></i>GPU Total</span>
+          <span class="leg-item"><i class="dot dot-span"></i>GPU Span</span>
+          <span class="leg-item"><i class="dot dot-cpu"></i>CPU</span>
+        </div>
+      </div>
+      <div class="chart-wrap">
+        <canvas id="timeline-canvas" width="900" height="220"></canvas>
+      </div>
+    </section>
+
     <section class="card">
-      <h2>Live Frame Telemetry</h2>
+      <div class="card-head">
+        <h2>Per-Pass GPU Breakdown</h2>
+        <span id="pass-total-label" class="muted">n/a</span>
+      </div>
+      <div id="pass-bars" class="pass-bars"></div>
+    </section>
+
+    <section class="card">
+      <div class="card-head">
+        <h2>Pipeline Counters &amp; Culling</h2>
+        <span id="raster-avail-label" class="muted"></span>
+      </div>
       <dl id="metrics-list" class="kv"></dl>
     </section>
 
     <section class="card">
-      <h2>Runtime Controls</h2>
+      <div class="card-head">
+        <h2>Runtime Controls</h2>
+        <span id="action-status" class="muted"></span>
+      </div>
       <form id="config-form" class="controls">
         <label>
-          View Mode
+          <span>View Mode (F8)</span>
           <select id="viewMode" name="viewMode"></select>
         </label>
-        <label>
-          Max Frustum Distance
-          <input id="maxFrustumDistance" name="maxFrustumDistance" type="number" min="2" max="256">
-        </label>
-        <label>
-          Max Setup Quads
-          <input id="maxSetupQuads" name="maxSetupQuads" type="number" min="1" max="4194304">
-        </label>
-        <label class="checkbox">
-          <input id="twoPhaseHiZEnabled" name="twoPhaseHiZEnabled" type="checkbox">
-          Two-Phase Hi-Z
-        </label>
-        <button type="submit">Apply Config</button>
+        <div class="toggle-grid">
+          <label class="checkbox">
+            <input id="twoPhaseHiZEnabled" name="twoPhaseHiZEnabled" type="checkbox">
+            <span>Two-Phase Hi-Z</span>
+          </label>
+          <label class="checkbox">
+            <input id="suppressVanillaFullBlocks" name="suppressVanillaFullBlocks" type="checkbox">
+            <span>Suppress Vanilla / Diff (F10)</span>
+          </label>
+          <label class="checkbox">
+            <input id="detailedF3Mode" name="detailedF3Mode" type="checkbox">
+            <span>Detailed F3 HUD (F7)</span>
+          </label>
+        </div>
+        <div class="num-grid">
+          <label>
+            <span>Max Frustum Dist</span>
+            <input id="maxFrustumDistance" name="maxFrustumDistance" type="number" min="2" max="256" step="1">
+          </label>
+          <label>
+            <span>Retention Dist</span>
+            <input id="outOfFrustumRetentionDistance" name="outOfFrustumRetentionDistance" type="number" min="0" max="256" step="1">
+          </label>
+          <label>
+            <span>Max Uploads/Frame</span>
+            <input id="maxUploadsPerFrame" name="maxUploadsPerFrame" type="number" min="1" max="256" step="1">
+          </label>
+          <label>
+            <span>Max Setup Quads</span>
+            <input id="maxSetupQuads" name="maxSetupQuads" type="number" min="1" max="4194304" step="1024">
+          </label>
+          <label>
+            <span>Near Epsilon</span>
+            <input id="nearEpsilon" name="nearEpsilon" type="number" min="0.002" max="1" step="0.005">
+          </label>
+          <label>
+            <span>Bob Margin</span>
+            <input id="bobMargin" name="bobMargin" type="number" min="0" max="1" step="0.01">
+          </label>
+        </div>
+        <div class="actions">
+          <button type="submit" class="btn-primary">Apply Config</button>
+          <button type="button" data-action="reloadShaders">Reload Shaders (F9)</button>
+          <button type="button" data-action="rebuildSections">Rebuild Sections</button>
+          <button type="button" data-action="resetDefaults">Reset Defaults</button>
+        </div>
       </form>
-      <div class="actions">
-        <button type="button" data-action="reloadShaders">Reload Shaders</button>
-        <button type="button" data-action="rebuildSections">Rebuild Sections</button>
-        <button type="button" data-action="resetDefaults">Reset Defaults</button>
+      <div class="startup-meta" id="startup-config-meta"></div>
+    </section>
+
+    <section class="card">
+      <div class="card-head">
+        <h2>Crosshair Render Inspector</h2>
+        <div class="mini-actions">
+          <button type="button" id="inspect-crosshair-btn">Inspect Now</button>
+          <button type="button" id="copy-crosshair-btn">Copy</button>
+        </div>
       </div>
-      <p id="action-status" class="muted"></p>
+      <pre id="crosshair-output" class="console-out">Click "Inspect Now" to inspect the crosshair block, fluid, light, or entity.</pre>
+    </section>
+
+    <section class="card">
+      <div class="card-head">
+        <h2>Hardware &amp; Adaptive Solver</h2>
+        <span id="hw-tier-badge" class="badge badge-muted">UNKNOWN</span>
+      </div>
+      <div id="hw-features" class="feature-pills"></div>
+      <dl id="hardware-list" class="kv"></dl>
     </section>
   </main>
 

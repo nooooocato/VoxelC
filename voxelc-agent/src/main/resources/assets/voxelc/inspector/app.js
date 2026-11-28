@@ -1,3 +1,12 @@
+import {drawTimelineChart, renderPassBreakdown} from './charts.js';
+
+let pollTimerId = null;
+let pollIntervalMs = 500;
+let pollingPaused = false;
+let formDirty = false;
+let lastMetricsPayload = null;
+let lastConfigPayload = null;
+
 /**
  * Formats a nullable metric value, rendering null/undefined as 'n/a'.
  * @param {number|string|null|undefined} value
@@ -8,88 +17,389 @@ function formatMetric(value, suffix = '') {
   if (value === null || value === undefined) {
     return 'n/a';
   }
+  if (typeof value === 'number' && !Number.isFinite(value)) {
+    return 'n/a';
+  }
   return `${value}${suffix}`;
 }
 
 /**
- * Renders the latest frame telemetry into the metrics list.
+ * Formats a fixed-precision number or returns 'n/a'.
+ * @param {?number|undefined} value
+ * @param {number} digits
+ * @param {string=} suffix
+ * @return {string}
+ */
+function formatFixed(value, digits, suffix = '') {
+  if (typeof value !== 'number' || !Number.isFinite(value)) {
+    return 'n/a';
+  }
+  return `${value.toFixed(digits)}${suffix}`;
+}
+
+/**
+ * Formats a byte count into human-readable KiB/MiB/GiB.
+ * @param {?number|undefined} bytes
+ * @return {string}
+ */
+function formatBytes(bytes) {
+  if (typeof bytes !== 'number' || !Number.isFinite(bytes) || bytes < 0) {
+    return 'n/a';
+  }
+  if (bytes >= 1073741824) {
+    return `${(bytes / 1073741824).toFixed(2)} GiB`;
+  }
+  if (bytes >= 1048576) {
+    return `${(bytes / 1048576).toFixed(1)} MiB`;
+  }
+  if (bytes >= 1024) {
+    return `${(bytes / 1024).toFixed(1)} KiB`;
+  }
+  return `${bytes} B`;
+}
+
+/**
+ * Computes average and p95 frame interval over rolling history.
+ * @param {!Array<!Object>} history
+ * @return {{avgMs: ?number, p95Ms: ?number}}
+ */
+function computeFrameStats(history) {
+  const vals = [];
+  for (const s of history) {
+    if (typeof s.frameIntervalMs === 'number' && s.frameIntervalMs > 0) {
+      vals.push(s.frameIntervalMs);
+    }
+  }
+  if (!vals.length) {
+    return {avgMs: null, p95Ms: null};
+  }
+  vals.sort((a, b) => a - b);
+  const sum = vals.reduce((acc, v) => acc + v, 0);
+  const p95Idx = Math.min(vals.length - 1, Math.floor(vals.length * 0.95));
+  return {avgMs: sum / vals.length, p95Ms: vals[p95Idx]};
+}
+
+/**
+ * Sets textContent on an element by id if present.
+ * @param {string} id
+ * @param {string} text
+ */
+function setText(id, text) {
+  const el = document.getElementById(id);
+  if (el) {
+    el.textContent = text;
+  }
+}
+
+/**
+ * Renders the KPI cards at the top of the dashboard.
+ * @param {!Object} latest
+ * @param {!Array<!Object>} history
+ */
+function renderKpis(latest, history) {
+  const stats = computeFrameStats(history);
+  const curFps = typeof latest.frameIntervalMs === 'number' &&
+      latest.frameIntervalMs > 0 ? (1000 / latest.frameIntervalMs) : null;
+  const avgFps = stats.avgMs ? (1000 / stats.avgMs) : null;
+  const p95Fps = stats.p95Ms ? (1000 / stats.p95Ms) : null;
+
+  setText('kpi-fps', curFps !== null ?
+      `${curFps.toFixed(0)} fps` : 'n/a');
+  setText('kpi-interval', avgFps !== null ?
+      `Avg ${avgFps.toFixed(0)} | p95 ${p95Fps.toFixed(0)} fps` :
+      `Interval: ${formatFixed(latest.frameIntervalMs, 2, ' ms')}`);
+
+  setText('kpi-gpu', `${formatFixed(latest.gpuTotalMs, 2, ' ms')} / ` +
+      `${formatFixed(latest.gpuSpanMs, 2, ' ms')}`);
+  setText('kpi-unattr',
+      `Unattributed: ${formatFixed(latest.unattributedGpuMs, 2, ' ms')}`);
+
+  setText('kpi-cpu', formatFixed(latest.cpuTotalMs, 2, ' ms'));
+  setText('kpi-staging', `Staging: ${formatBytes(latest.stagingUploadBytes)}`);
+
+  setText('kpi-bw', formatFixed(latest.estimatedBandwidthGbps, 2, ' GB/s'));
+  setText('kpi-viewport',
+      `Viewport: ${latest.viewportWidth}x${latest.viewportHeight}`);
+
+  setText('kpi-sections', formatMetric(latest.residentSections));
+  setText('kpi-slotbound',
+      `Slot Bound: ${formatMetric(latest.activeSectionSlotBound)}`);
+
+  const dc = Array.isArray(latest.diagnosticCounters) ?
+      latest.diagnosticCounters : null;
+  const activeTiles = dc ? dc[6] : null;
+  const setupOv = dc ? dc[0] : null;
+  const tileOv = dc ? dc[10] : null;
+  setText('kpi-tiles', formatMetric(activeTiles));
+  setText('kpi-overflows',
+      `Overflows: ${formatMetric(setupOv)} / ${formatMetric(tileOv)}`);
+}
+
+/**
+ * Renders hardware snapshot capabilities and adaptive thresholds.
+ * @param {?Object} hw
+ */
+function renderHardware(hw) {
+  const list = document.getElementById('hardware-list');
+  const pills = document.getElementById('hw-features');
+  const tier = document.getElementById('hw-tier-badge');
+  if (!hw || !list) {
+    return;
+  }
+  if (tier) {
+    tier.textContent = hw.architectureTier || 'UNKNOWN';
+  }
+  if (pills) {
+    const feats = [
+      ['Int64 Buffer Atomics', hw.shaderBufferInt64Atomics],
+      ['Int64 Shared Atomics', hw.shaderSharedInt64Atomics],
+      ['Bindless Set=1', hw.bindlessTextures],
+      ['Subgroup Size Ctrl', hw.subgroupSizeControl],
+    ];
+    pills.innerHTML = feats.map(([name, on]) =>
+      `<span class="pill ${on ? 'pill-on' : 'pill-off'}">${name}</span>`
+    ).join('');
+  }
+  const rows = [
+    ['GPU', formatMetric(hw.gpuName)],
+    ['Vulkan API', formatMetric(hw.vulkanApiVersion)],
+    ['Compute Units', formatMetric(hw.computeUnits)],
+    ['Subgroup Size', formatMetric(hw.subgroupSize)],
+    ['Dedicated VRAM', formatBytes(hw.dedicatedVramBytes)],
+    ['Max Shared Mem', formatBytes(hw.maxSharedMemoryBytes)],
+    ['Micro Quad Threshold', `${formatMetric(hw.microMaxPixels)} px`],
+    ['Micro Cutout Threshold', `${formatMetric(hw.microCutoutMaxPixels)} px`],
+    ['Heavy Tile Chunk', `${formatMetric(hw.heavyTileChunkQuads)} quads`],
+    ['Raster / Translucent Batch',
+        `${formatMetric(hw.rasterBatchSize)} / ${formatMetric(hw.translucentBatchSize)}`],
+  ];
+  list.innerHTML = rows.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('');
+}
+
+/**
+ * Renders the latest frame telemetry into the metrics list, KPIs, and charts.
  * @param {!Object} payload
  */
 function renderMetrics(payload) {
+  lastMetricsPayload = payload;
   const list = document.getElementById('metrics-list');
   const badge = document.getElementById('status-badge');
+  const bBadge = document.getElementById('bottleneck-badge');
+  const history = Array.isArray(payload.history) ? payload.history : [];
+
+  drawTimelineChart(document.getElementById('timeline-canvas'), history);
+  renderHardware(payload.hardware);
+
   if (!list || !badge) {
     return;
   }
   const latest = payload.latest;
   if (!latest) {
     badge.textContent = 'Idle';
+    badge.className = 'badge badge-muted';
     list.innerHTML = '<dt>Status</dt><dd>n/a</dd>';
+    renderPassBreakdown(document.getElementById('pass-bars'),
+        document.getElementById('pass-total-label'), null);
     return;
   }
+
   badge.textContent = `${latest.viewMode} | #${latest.frameIndex}`;
+  badge.className = latest.viewMode === 'OFF' ?
+      'badge badge-muted' : 'badge';
+
+  if (bBadge) {
+    const bn = latest.bottleneck || 'n/a';
+    bBadge.textContent = `Bottleneck: ${bn}`;
+    bBadge.className = bn === 'BALANCED' ? 'badge' :
+        (bn === 'n/a' ? 'badge badge-muted' : 'badge badge-warn');
+  }
+
+  renderKpis(latest, history);
+  renderPassBreakdown(
+      document.getElementById('pass-bars'),
+      document.getElementById('pass-total-label'),
+      latest);
+
+  const dc = Array.isArray(latest.diagnosticCounters) ?
+      latest.diagnosticCounters : null;
+  const visSec = dc ? dc[1] : null;
+  const culledSec = dc ? dc[2] : null;
+  const rasterQuads = dc ? dc[4] : null;
+  const maxTileQuads = dc ? dc[5] : null;
+  const activeTiles = dc ? dc[6] : null;
+  const totalTileQuads = dc ? dc[7] : null;
+  const hizCulled = dc ? dc[8] : null;
+  const hizResurrect = dc ? dc[9] : null;
+  const microQuads = dc ? dc[11] : null;
+  const splitTiles = dc ? dc[12] : null;
+  const cutoutHits = dc ? dc[13] : null;
+  const earlyZPruned = dc ? dc[14] : null;
+
+  const avgTile = activeTiles && totalTileQuads !== null ?
+      (totalTileQuads / activeTiles).toFixed(1) : null;
+  const acceptRate = latest.subblockSlotsTested > 0 &&
+      latest.subblockSlotsAccepted !== null ?
+      `${((latest.subblockSlotsAccepted * 100) /
+          latest.subblockSlotsTested).toFixed(1)}%` : null;
+
   const rows = [
-    ['Frame Interval', formatMetric(latest.frameIntervalMs, ' ms')],
-    ['CPU Total', formatMetric(latest.cpuTotalMs, ' ms')],
-    ['GPU Total', formatMetric(latest.gpuTotalMs, ' ms')],
-    ['GPU Span', formatMetric(latest.gpuSpanMs, ' ms')],
-    ['Unattributed GPU', formatMetric(latest.unattributedGpuMs, ' ms')],
-    ['Resident Sections', formatMetric(latest.residentSections)],
-    ['Min Active Tile Quads', formatMetric(latest.minActiveTileQuads)],
+    ['Visible / Frustum Culled Sec',
+        `${formatMetric(visSec)} / ${formatMetric(culledSec)}`],
+    ['Hi-Z Culled / Resurrected',
+        `${formatMetric(hizCulled)} / ${formatMetric(hizResurrect)}`],
+    ['Raster Quads', formatMetric(rasterQuads)],
+    ['Micro-Rasterized Quads', formatMetric(microQuads)],
+    ['Split Heavy Tiles', formatMetric(splitTiles)],
+    ['Cutout Alpha-Mask Hits', formatMetric(cutoutHits)],
+    ['Subblock Early-Z Pruned', formatMetric(earlyZPruned)],
+    ['Tile Quads (Avg / Max / Min)',
+        `${formatMetric(avgTile)} / ${formatMetric(maxTileQuads)} / ` +
+        `${formatMetric(latest.minActiveTileQuads)}`],
     ['Heaviest Tile ID', formatMetric(latest.heaviestTileId)],
+    ['Subblock Accept Rate', formatMetric(acceptRate)],
+    ['Shared 64-bit Atomics', formatMetric(latest.rasterSharedAtomics)],
   ];
-  list.innerHTML = rows
-      .map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`)
-      .join('');
+  list.innerHTML = rows.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('');
 }
 
 /**
- * Loads initial configuration and binds form/action handlers.
+ * Populates runtime config inputs from GET /api/config.
+ * Skips overwriting controls while the user has unsaved edits or active focus.
+ * @param {boolean=} force
  * @return {!Promise<void>}
  */
-async function loadConfig() {
+async function loadConfig(force = false) {
+  if (!force && formDirty) {
+    return;
+  }
   const res = await fetch('/api/config');
   if (!res.ok) {
     return;
   }
   const data = await res.json();
+  lastConfigPayload = data;
+  const values = data.values || {};
+  const activeEl = document.activeElement;
+
   const select = document.getElementById('viewMode');
   if (select && Array.isArray(data.viewModes)) {
-    select.innerHTML = data.viewModes
-        .map((m) => `<option value="${m}">${m}</option>`)
-        .join('');
-    select.value = data.values.viewMode || 'OFF';
+    if (select.options.length !== data.viewModes.length) {
+      select.innerHTML = data.viewModes
+          .map((m) => `<option value="${m}">${m}</option>`)
+          .join('');
+    }
+    if (force || activeEl !== select) {
+      select.value = values.viewMode || 'OFF';
+    }
   }
-  const frustum = document.getElementById('maxFrustumDistance');
-  if (frustum) {
-    frustum.value = data.values.maxFrustumDistance ?? 32;
+
+  const boolIds = [
+    'twoPhaseHiZEnabled',
+    'suppressVanillaFullBlocks',
+    'detailedF3Mode',
+  ];
+  for (const id of boolIds) {
+    const el = document.getElementById(id);
+    if (el && (force || activeEl !== el)) {
+      el.checked = Boolean(values[id]);
+    }
   }
-  const maxQuads = document.getElementById('maxSetupQuads');
-  if (maxQuads) {
-    maxQuads.value = data.values.maxSetupQuads ?? 2097152;
+
+  const numIds = [
+    'maxFrustumDistance',
+    'outOfFrustumRetentionDistance',
+    'maxUploadsPerFrame',
+    'maxSetupQuads',
+    'nearEpsilon',
+    'bobMargin',
+  ];
+  for (const id of numIds) {
+    const el = document.getElementById(id);
+    if (el && values[id] !== undefined && (force || activeEl !== el)) {
+      el.value = values[id];
+    }
   }
-  const hiz = document.getElementById('twoPhaseHiZEnabled');
-  if (hiz) {
-    hiz.checked = Boolean(data.values.twoPhaseHiZEnabled);
-  }
+
+  setText('startup-config-meta',
+      `Startup-only: quadArenaCapacitySlots=${formatMetric(
+          values.quadArenaCapacitySlots)} | ` +
+      `maxResidentSections=${formatMetric(values.maxResidentSections)}`);
 }
 
 /**
- * Polls /api/metrics once and updates the DOM.
+ * Polls /api/metrics and /api/config once and updates the DOM.
  * @return {!Promise<void>}
  */
 async function pollMetrics() {
+  if (pollingPaused) {
+    return;
+  }
   try {
     const res = await fetch('/api/metrics');
     if (res.ok) {
       renderMetrics(await res.json());
     }
+    await loadConfig(false);
   } catch (err) {
     const badge = document.getElementById('status-badge');
     if (badge) {
       badge.textContent = 'Disconnected';
+      badge.className = 'badge badge-err';
     }
   }
+}
+
+/**
+ * Restarts the periodic polling interval timer.
+ */
+function restartPollTimer() {
+  if (pollTimerId !== null) {
+    clearInterval(pollTimerId);
+  }
+  pollTimerId = setInterval(pollMetrics, pollIntervalMs);
+}
+
+/**
+ * Triggers GET /api/inspect/crosshair and renders the report.
+ * @return {!Promise<void>}
+ */
+async function runCrosshairInspect() {
+  const out = document.getElementById('crosshair-output');
+  if (out) {
+    out.textContent = 'Inspecting crosshair target...';
+  }
+  try {
+    const res = await fetch('/api/inspect/crosshair');
+    const data = await res.json();
+    if (out) {
+      out.textContent = res.ok ?
+          (data.report || '(empty report)') :
+          `Error ${res.status}: ${data.message || ''}`;
+    }
+  } catch (err) {
+    if (out) {
+      out.textContent = `Inspect failed: ${err}`;
+    }
+  }
+}
+
+/**
+ * Downloads the latest telemetry and config snapshot as a JSON file.
+ */
+function exportSnapshotJson() {
+  const snapshot = {
+    exportedAt: new Date().toISOString(),
+    metrics: lastMetricsPayload,
+    config: lastConfigPayload,
+  };
+  const blob = new Blob([JSON.stringify(snapshot, null, 2)],
+      {type: 'application/json'});
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = `voxelc-inspector-${Date.now()}.json`;
+  link.click();
+  URL.revokeObjectURL(url);
 }
 
 /**
@@ -98,27 +408,54 @@ async function pollMetrics() {
 function initInspector() {
   const form = document.getElementById('config-form');
   const statusEl = document.getElementById('action-status');
+
   if (form) {
+    form.addEventListener('input', () => {
+      formDirty = true;
+    });
+    form.addEventListener('change', () => {
+      formDirty = true;
+    });
     form.addEventListener('submit', async (event) => {
       event.preventDefault();
       const patch = {
         viewMode: document.getElementById('viewMode').value,
-        maxFrustumDistance: Number(
-            document.getElementById('maxFrustumDistance').value),
-        maxSetupQuads: Number(document.getElementById('maxSetupQuads').value),
         twoPhaseHiZEnabled:
             document.getElementById('twoPhaseHiZEnabled').checked,
+        suppressVanillaFullBlocks:
+            document.getElementById('suppressVanillaFullBlocks').checked,
+        detailedF3Mode:
+            document.getElementById('detailedF3Mode').checked,
+        maxFrustumDistance:
+            Math.round(Number(document.getElementById('maxFrustumDistance').value)),
+        outOfFrustumRetentionDistance:
+            Math.round(Number(document.getElementById(
+                'outOfFrustumRetentionDistance').value)),
+        maxUploadsPerFrame:
+            Math.round(Number(document.getElementById('maxUploadsPerFrame').value)),
+        maxSetupQuads:
+            Math.round(Number(document.getElementById('maxSetupQuads').value)),
+        nearEpsilon: Number(document.getElementById('nearEpsilon').value),
+        bobMargin: Number(document.getElementById('bobMargin').value),
       };
       const res = await fetch('/api/config', {
         method: 'POST',
         headers: {'Content-Type': 'application/json'},
         body: JSON.stringify(patch),
       });
-      if (statusEl) {
-        statusEl.textContent = res.ok ? 'Config applied' : `Error ${res.status}`;
+      if (res.ok) {
+        formDirty = false;
+        if (statusEl) {
+          statusEl.textContent = 'Config applied';
+        }
+        await loadConfig(true);
+      } else if (statusEl) {
+        const err = await res.json().catch(() => ({}));
+        statusEl.textContent = `Error ${res.status}: ${err.message || ''}`;
       }
     });
   }
+
   for (const btn of document.querySelectorAll('button[data-action]')) {
     btn.addEventListener('click', async () => {
       const action = btn.getAttribute('data-action');
@@ -128,13 +465,61 @@ function initInspector() {
         body: JSON.stringify({action}),
       });
       if (statusEl) {
-        statusEl.textContent = `${action}: ${res.status}`;
+        statusEl.textContent = res.ok ?
+            `${action}: ok` : `${action}: failed (${res.status})`;
+      }
+      if (action === 'resetDefaults' && res.ok) {
+        formDirty = false;
+        await loadConfig(true);
       }
     });
   }
+
+  const pollSelect = document.getElementById('poll-interval');
+  if (pollSelect) {
+    pollSelect.addEventListener('change', () => {
+      pollIntervalMs = Math.max(100, Number(pollSelect.value) || 500);
+      restartPollTimer();
+    });
+  }
+
+  const toggleBtn = document.getElementById('toggle-poll-btn');
+  if (toggleBtn) {
+    toggleBtn.addEventListener('click', () => {
+      pollingPaused = !pollingPaused;
+      toggleBtn.textContent = pollingPaused ? 'Resume' : 'Pause';
+      if (!pollingPaused) {
+        pollMetrics();
+      }
+    });
+  }
+
+  const exportBtn = document.getElementById('export-json-btn');
+  if (exportBtn) {
+    exportBtn.addEventListener('click', exportSnapshotJson);
+  }
+
+  const inspectBtn = document.getElementById('inspect-crosshair-btn');
+  if (inspectBtn) {
+    inspectBtn.addEventListener('click', runCrosshairInspect);
+  }
+
+  const copyBtn = document.getElementById('copy-crosshair-btn');
+  if (copyBtn) {
+    copyBtn.addEventListener('click', async () => {
+      const out = document.getElementById('crosshair-output');
+      if (out && navigator.clipboard) {
+        await navigator.clipboard.writeText(out.textContent || '');
+        if (statusEl) {
+          statusEl.textContent = 'Crosshair report copied';
+        }
+      }
+    });
+  }
+
   loadConfig();
   pollMetrics();
-  setInterval(pollMetrics, 1000);
+  restartPollTimer();
 }
 
 if (typeof document !== 'undefined') {

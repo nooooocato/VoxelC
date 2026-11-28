@@ -1,5 +1,7 @@
 package dev.voxelc.agent.inspector;
 
+import dev.voxelc.agent.BandwidthEstimator;
+import dev.voxelc.agent.BottleneckClassifier;
 import dev.voxelc.api.FrameTelemetryRecord;
 import dev.voxelc.api.HardwareSnapshot;
 
@@ -95,6 +97,11 @@ public final class MetricsJsonSerializer {
         sb.append(",\"residentSections\":").append(r.residentSections());
         sb.append(",\"activeSectionSlotBound\":").append(r.activeSectionSlotBound());
         sb.append(",\"stagingUploadBytes\":").append(r.stagingUploadBytes());
+        BottleneckClassifier.BottleneckKind bottleneck = BottleneckClassifier.classify(r);
+        BandwidthEstimator.BandwidthEstimate bw = BandwidthEstimator.estimate(r);
+        sb.append(",\"bottleneck\":\"").append(escapeJson(bottleneck.name())).append('"');
+        sb.append(",\"estimatedBandwidthGbps\":").append(formatFloat(bw.gbps()));
+        sb.append(",\"estimatedBandwidthBytes\":").append(bw.estimatedBytes());
 
         if (!active) {
             sb.append(",\"gpuTotalMs\":null,\"gpuSpanMs\":null,\"unattributedGpuMs\":null");

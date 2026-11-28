@@ -68,9 +68,13 @@ public float2 fixZeroLightNeighbor(float2 centerLight, float2 neighborLight)
 
 public float2 smoothBlendCorner(float2 c00, float2 c10, float2 c01, float2 c11)
 {
-    let n10 = fixZeroLightNeighbor(c00, c10);
-    let n01 = fixZeroLightNeighbor(c00, c01);
-    let n11 = fixZeroLightNeighbor(c00, c11);
+    let s10Blocked = (c10.x <= 0.0 && c10.y <= 0.0);
+    let s01Blocked = (c01.x <= 0.0 && c01.y <= 0.0);
+    let n10 = s10Blocked ? c00 : c10;
+    let n01 = s01Blocked ? c00 : c01;
+    // Match vanilla BlockModelLighter: when both side neighbors are solid/blocked,
+    // skip the diagonal corner so outside skylight cannot leak through wall corners.
+    let n11 = (s10Blocked && s01Blocked) ? c00 : fixZeroLightNeighbor(c00, c11);
     return (c00 + n10 + n01 + n11) * 0.25;
 }
 

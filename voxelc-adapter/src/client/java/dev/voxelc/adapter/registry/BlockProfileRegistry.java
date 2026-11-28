@@ -83,7 +83,7 @@ public final class BlockProfileRegistry {
 
     private static BlockRenderProfile defaultClassify(BlockState state, FluidState fluid) {
         boolean emissive = state.getLightEmission() >= 15;
-        boolean lightPermeable = !state.canOcclude();
+        boolean lightPermeable = state.isLightPermeable();
         if (!fluid.isEmpty()) {
             boolean isLava = fluid.is(FluidTags.LAVA);
             return new BlockRenderProfile(

@@ -10,6 +10,7 @@ import org.lwjgl.system.MemoryStack;
 import org.lwjgl.vulkan.KHRPushDescriptor;
 import org.lwjgl.vulkan.VK10;
 import org.lwjgl.vulkan.VK13;
+import org.lwjgl.vulkan.VkBufferCopy;
 import org.lwjgl.vulkan.VkBufferMemoryBarrier2;
 import org.lwjgl.vulkan.VkCommandBuffer;
 import org.lwjgl.vulkan.VkDependencyInfo;
@@ -32,6 +33,7 @@ public final class VulkanFrameExecutor {
     private static final long INDIRECT_RASTER_LARRABEE_OFFSET = 0L;
     private static final long INDIRECT_RASTER_TRANSLUCENT_OFFSET = 16L;
     private static final long INDIRECT_TILE_SCATTER_OFFSET = 32L;
+    private static final long INDIRECT_HIZ_RESURRECT_OFFSET = 48L;
 
     /** Callback for recording per-pass Vulkan GPU timestamp queries around each compute pass. */
     @FunctionalInterface
@@ -125,9 +127,12 @@ public final class VulkanFrameExecutor {
             throw new IllegalArgumentException("Expected 80B ShadingUniforms, got " + shadingUniformsBytes.remaining());
         }
 
+        int hiZMode = frameUniformsBytes.getInt(frameUniformsBytes.position() + FrameUniformsLayout.OFFSET_HIZ_PARAMS);
+
         runtime.flushPendingUploads(cmd);
         VK10.vkCmdUpdateBuffer(cmd, vr.frameUniforms().buffer(), 0L, frameUniformsBytes.slice());
         VK10.vkCmdUpdateBuffer(cmd, vr.shadingUniforms().buffer(), 0L, shadingUniformsBytes.slice());
+        VK10.vkCmdFillBuffer(cmd, vr.occludedSectionList().buffer(), 0L, Integer.BYTES, 0);
         emitTransferToComputeBarrier(cmd, runtime, vr);
 
         long dynBuf = dynamicQuadsBuffer != 0L ? dynamicQuadsBuffer : poolOrFallback(runtime, ArenaPoolId.STATIC_GENERAL_QUAD, vr.visBuffer().buffer());
@@ -189,6 +194,12 @@ public final class VulkanFrameExecutor {
         recordHiZBuild(cmd, pipelines.get(ComputePassId.HIZ_BUILD), vr);
         markTs(timestampSink, VulkanTimestampProfiler.Pass.HIZ_BUILD, false);
 
+        // Two-Phase Hi-Z Phase 2: re-test Phase-1 occluded sections against freshly built Hi-Z
+        // and resurrect any newly visible sections into visBuffer before blit.
+        if (hiZMode == 1) {
+            recordPhase2HiZResurrection(cmd, pipelines, runtime, vr, dynBuf, atlasView, atlasSmp);
+        }
+
         // Pass 4: Blit (Shaded split vs Debug)
         if (mode.isShaded()) {
             markTs(timestampSink, VulkanTimestampProfiler.Pass.BLIT_VOXEL, true);
@@ -227,6 +238,14 @@ public final class VulkanFrameExecutor {
             VkCommandBuffer cmd, VulkanComputePipelineSet pipelines, VmaVulkanRuntime runtime,
             VmaVulkanRuntime.ViewportResources vr, int activeSectionSlots, long atlasView, long atlasSmp
     ) {
+        bindQuadSetup(cmd, pipelines, runtime, vr, atlasView, atlasSmp);
+        VK10.vkCmdDispatch(cmd, Math.max(1, activeSectionSlots), 1, 1);
+    }
+
+    private static void bindQuadSetup(
+            VkCommandBuffer cmd, VulkanComputePipelineSet pipelines, VmaVulkanRuntime runtime,
+            VmaVulkanRuntime.ViewportResources vr, long atlasView, long atlasSmp
+    ) {
         VulkanComputePipelineSet.PassPipeline p = pipelines.get(ComputePassId.QUAD_SETUP);
         long fallback = vr.visBuffer().buffer();
         pushDescriptors(cmd, p,
@@ -250,7 +269,64 @@ public final class VulkanFrameExecutor {
                 new long[] { vr.hizPyramid().fullView(), atlasView },
                 new long[] { vr.hizPyramid().sampler(), atlasSmp },
                 null, true);
-        VK10.vkCmdDispatch(cmd, Math.max(1, activeSectionSlots), 1, 1);
+    }
+
+    private static void recordPhase2HiZResurrection(
+            VkCommandBuffer cmd, VulkanComputePipelineSet pipelines, VmaVulkanRuntime runtime,
+            VmaVulkanRuntime.ViewportResources vr, long dynBuf, long atlasView, long atlasSmp
+    ) {
+        emitComputeToTransferBarrier(cmd);
+        long bin0ByteSize = (long) vr.sizing().totalTiles() * Integer.BYTES;
+        try (MemoryStack stack = MemoryStack.stackPush()) {
+            // Watermark Phase-1 setupCountBuf[0] -> setupCountBuf[1] so Phase-2 tile_scatter skips Phase-1 Bin 0 quads.
+            VkBufferCopy.Buffer copy = VkBufferCopy.calloc(1, stack)
+                    .srcOffset(0L).dstOffset(Integer.BYTES).size(Integer.BYTES);
+            VK10.vkCmdCopyBuffer(cmd, vr.setupCountBuf().buffer(), vr.setupCountBuf().buffer(), copy);
+
+            // Clear Bin 0 tileCounts only (preserving Bin 1 translucent counts from Phase 1).
+            VK10.vkCmdFillBuffer(cmd, vr.tileCounts().buffer(), 0L, bin0ByteSize, 0);
+
+            // Patch hiZParams.x = 2 in FrameUniforms and reset Bin 0 / tile_scatter indirect dispatch counts.
+            ByteBuffer phase2Mode = stack.malloc(Integer.BYTES);
+            phase2Mode.putInt(0, 2);
+            VK10.vkCmdUpdateBuffer(cmd, vr.frameUniforms().buffer(), FrameUniformsLayout.OFFSET_HIZ_PARAMS, phase2Mode);
+
+            ByteBuffer zeroDispatch = stack.malloc(16);
+            zeroDispatch.putInt(0, 0).putInt(4, 1).putInt(8, 1).putInt(12, 0);
+            VK10.vkCmdUpdateBuffer(cmd, vr.indirectDispatchArgs().buffer(), INDIRECT_RASTER_LARRABEE_OFFSET, zeroDispatch);
+            VK10.vkCmdUpdateBuffer(cmd, vr.indirectDispatchArgs().buffer(), INDIRECT_TILE_SCATTER_OFFSET, zeroDispatch);
+        }
+        emitPhase2TransferToComputeBarrier(cmd);
+
+        // Phase 2a: quad_setup indirect over Phase-1 occluded sections (re-tested against fresh Hi-Z).
+        bindQuadSetup(cmd, pipelines, runtime, vr, atlasView, atlasSmp);
+        VK10.vkCmdDispatchIndirect(cmd, vr.indirectDispatchArgs().buffer(), INDIRECT_HIZ_RESURRECT_OFFSET);
+        emitComputeBarrier(cmd);
+
+        // Phase 2b: tile_prefix_sum for Bin 0 only (leaves Phase-1 Bin 1 translucent untouched).
+        bindAndPushSsbos(cmd, pipelines.get(ComputePassId.TILE_PREFIX_SUM), new long[] {
+                vr.frameUniforms().buffer(), vr.tileCounts().buffer(), vr.tileOffsets().buffer(),
+                vr.tileCursors().buffer(), vr.activeTileWorkList().buffer(), vr.indirectDispatchArgs().buffer(),
+                vr.diagCounters().buffer(), vr.setupCountBuf().buffer(), vr.occludedSectionList().buffer(),
+                vr.tileTotalCounts().buffer()
+        });
+        VK10.vkCmdDispatch(cmd, 1, 1, 1);
+        emitComputeBarrier(cmd);
+
+        // Phase 2c: tile_scatter (skips quadIdx < setupCountBuf[1] and Bin 1).
+        bindAndPushSsbos(cmd, pipelines.get(ComputePassId.TILE_SCATTER), new long[] {
+                vr.frameUniforms().buffer(), vr.quadTileRects().buffer(), vr.setupCountBuf().buffer(),
+                vr.tileCursors().buffer(), vr.tileQuadIndices().buffer()
+        });
+        VK10.vkCmdDispatchIndirect(cmd, vr.indirectDispatchArgs().buffer(), INDIRECT_TILE_SCATTER_OFFSET);
+        emitComputeBarrier(cmd);
+
+        // Phase 2d: raster_larrabee for resurrected opaque/cutout quads.
+        recordRasterLarrabee(cmd, pipelines, runtime, vr, dynBuf, atlasView, atlasSmp);
+        emitComputeBarrier(cmd);
+
+        // Rebuild Hi-Z pyramid so next frame's Phase-1 test includes resurrected geometry.
+        recordHiZBuild(cmd, pipelines.get(ComputePassId.HIZ_BUILD), vr);
     }
 
     private static void recordRasterLarrabee(
@@ -457,7 +533,7 @@ public final class VulkanFrameExecutor {
         try (MemoryStack stack = MemoryStack.stackPush()) {
             VkMemoryBarrier2.Buffer mem = VkMemoryBarrier2.calloc(1, stack)
                     .sType(VK13.VK_STRUCTURE_TYPE_MEMORY_BARRIER_2)
-                    .srcStageMask(VK13.VK_PIPELINE_STAGE_2_COPY_BIT)
+                    .srcStageMask(VK13.VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT)
                     .srcAccessMask(VK13.VK_ACCESS_2_TRANSFER_WRITE_BIT)
                     .dstStageMask(VK13.VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT)
                     .dstAccessMask(VK13.VK_ACCESS_2_SHADER_READ_BIT | VK13.VK_ACCESS_2_SHADER_WRITE_BIT);
@@ -494,6 +570,39 @@ public final class VulkanFrameExecutor {
                 .image(image)
                 .subresourceRange(r -> r.aspectMask(VK10.VK_IMAGE_ASPECT_COLOR_BIT)
                         .baseMipLevel(0).levelCount(mips).baseArrayLayer(0).layerCount(1));
+    }
+
+    private static void emitComputeToTransferBarrier(VkCommandBuffer cmd) {
+        try (MemoryStack stack = MemoryStack.stackPush()) {
+            VkMemoryBarrier2.Buffer mem = VkMemoryBarrier2.calloc(1, stack)
+                    .sType(VK13.VK_STRUCTURE_TYPE_MEMORY_BARRIER_2)
+                    .srcStageMask(VK13.VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT)
+                    .srcAccessMask(VK13.VK_ACCESS_2_SHADER_WRITE_BIT)
+                    .dstStageMask(VK13.VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT)
+                    .dstAccessMask(VK13.VK_ACCESS_2_TRANSFER_READ_BIT | VK13.VK_ACCESS_2_TRANSFER_WRITE_BIT);
+            VkDependencyInfo dep = VkDependencyInfo.calloc(stack)
+                    .sType(VK13.VK_STRUCTURE_TYPE_DEPENDENCY_INFO)
+                    .pMemoryBarriers(mem);
+            VulkanSync2.cmdPipelineBarrier2(cmd, dep);
+        }
+    }
+
+    private static void emitPhase2TransferToComputeBarrier(VkCommandBuffer cmd) {
+        try (MemoryStack stack = MemoryStack.stackPush()) {
+            VkMemoryBarrier2.Buffer mem = VkMemoryBarrier2.calloc(1, stack)
+                    .sType(VK13.VK_STRUCTURE_TYPE_MEMORY_BARRIER_2)
+                    .srcStageMask(VK13.VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT)
+                    .srcAccessMask(VK13.VK_ACCESS_2_TRANSFER_WRITE_BIT)
+                    .dstStageMask(VK13.VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT
+                            | VK13.VK_PIPELINE_STAGE_2_DRAW_INDIRECT_BIT)
+                    .dstAccessMask(VK13.VK_ACCESS_2_SHADER_READ_BIT
+                            | VK13.VK_ACCESS_2_SHADER_WRITE_BIT
+                            | VK13.VK_ACCESS_2_INDIRECT_COMMAND_READ_BIT);
+            VkDependencyInfo dep = VkDependencyInfo.calloc(stack)
+                    .sType(VK13.VK_STRUCTURE_TYPE_DEPENDENCY_INFO)
+                    .pMemoryBarriers(mem);
+            VulkanSync2.cmdPipelineBarrier2(cmd, dep);
+        }
     }
 
     private static void emitComputeBarrier(VkCommandBuffer cmd) {

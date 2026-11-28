@@ -230,6 +230,24 @@ public final class RenderpearlCameraExtractor {
             float elapsedSeconds,
             float maxWorkItemsPerBin
     ) {
+        return buildFrameUniforms(
+                frame, config, activeSectionSlots, debugModeId, flags, elapsedSeconds, maxWorkItemsPerBin, 0);
+    }
+
+    /**
+     * Builds a 256-byte {@link FrameUniformsLayout.FrameUniforms} with explicit Two-Phase Hi-Z mode
+     * ({@code 0 = off}, {@code 1 = Two-Phase Hi-Z}).
+     */
+    public static FrameUniformsLayout.FrameUniforms buildFrameUniforms(
+            CapturedCameraFrame frame,
+            TerrainConfig config,
+            int activeSectionSlots,
+            int debugModeId,
+            int flags,
+            float elapsedSeconds,
+            float maxWorkItemsPerBin,
+            int hiZMode
+    ) {
         Objects.requireNonNull(frame, "frame");
         Objects.requireNonNull(config, "config");
 
@@ -267,7 +285,7 @@ public final class RenderpearlCameraExtractor {
                 config.nearEpsilon(),
                 config.bobMargin(),
                 maxWorkItemsPerBin,
-                0,
+                hiZMode,
                 hiZMipCount,
                 w,
                 h

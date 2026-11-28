@@ -113,6 +113,13 @@ void quadSetupMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
                         uint prevHiZ = 0u;
                         InterlockedAdd(uDiagCounters[DIAG_HIZ_CULLED_SECTIONS], 1u, prevHiZ);
                     }
+                    else if (hiZMode == 2u
+                        && isSectionOccludedByHiZ(
+                            uHiZSampler, frame.camRelViewProj, frame.hiZParams,
+                            bmin, bmax, frame.timingAndClip.y))
+                    {
+                        // Still occluded by freshly built Phase-1 Hi-Z: do not resurrect.
+                    }
                     else
                     {
                         g_SectionVisible = 1u;

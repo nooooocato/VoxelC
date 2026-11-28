@@ -94,6 +94,7 @@ final class VoxelCGpuBridge implements AutoCloseable {
     private int allocatedQuadSlots;
     private int uploadedMaterialVersion = -1;
     private boolean sectionSortDirty;
+    private boolean hiZPyramidPrimed;
     private boolean loggedFirstSectionUpload;
     private boolean loggedFirstDispatch;
     private boolean loggedSkippedFrameWarning;
@@ -240,6 +241,7 @@ final class VoxelCGpuBridge implements AutoCloseable {
         if (vr == null || vr.sizing().width() != w || vr.sizing().height() != h) {
             vr = runtime.allocateViewportResources(w, h, config.maxSetupQuads(), MAX_INDICES_PER_BIN);
             sectionSortDirty = true;
+            hiZPyramidPrimed = false;
         }
         resolveBridge.ensureTargets(w, h);
 
@@ -251,7 +253,8 @@ final class VoxelCGpuBridge implements AutoCloseable {
                 mode.shaderModeId(),
                 0,
                 elapsedSeconds,
-                maxWorkItems);
+                maxWorkItems,
+                hiZPyramidPrimed ? 1 : 0);
         ShadingUniformsLayout.ShadingUniforms shadingUniforms =
                 RenderpearlCameraExtractor.buildShadingUniforms(camFrame);
 
@@ -314,6 +317,7 @@ final class VoxelCGpuBridge implements AutoCloseable {
         }
         gpuTelemetry.recordPassTimestamp(cmd, frameIndex, dev.voxelc.core.telemetry.VulkanTimestampProfiler.Pass.RESOLVE, false);
         gpuTelemetry.recordEndAndCounterCopy(cmd, frameIndex, vr.diagCounters().buffer(), mode);
+        hiZPyramidPrimed = true;
 
         if (!loggedFirstDispatch) {
             loggedFirstDispatch = true;
@@ -348,6 +352,7 @@ final class VoxelCGpuBridge implements AutoCloseable {
             sectionSortDirty = true;
         }
         allocatedQuadSlots = 0;
+        hiZPyramidPrimed = false;
         loggedFirstSectionUpload = false;
     }
 

@@ -336,6 +336,26 @@ public final class VoxelCLiveRenderer implements AutoCloseable {
     }
 
     /**
+     * Pre-warms Slang shader compilation on the first client tick once Renderpearl's Vulkan device
+     * is active (e.g. on the title screen), probing hardware capabilities first so shaders compile
+     * exactly once with the GPU's real {@code USE_SHARED_INT64_ATOMICS} capability.
+     */
+    public void prewarmShadersWhenBackendReady() {
+        if (closed || pipelineState != PipelineState.UNINITIALIZED || !backendPort.isVulkanBackendActive()) {
+            return;
+        }
+        if (!capabilityProbed) {
+            CapabilityEvaluator.CapabilityDecision decision = probeBackendCapabilities();
+            if (!decision.isActive()) {
+                return;
+            }
+        }
+        if (controller.backendStatus() == CapabilityEvaluator.BackendStatus.ACTIVE) {
+            triggerAsyncShaderCompile();
+        }
+    }
+
+    /**
      * Pre-warms Slang shader compilation asynchronously during client startup so SPIR-V / GLSL
      * bundles are already ready before the player enters a world or toggles VoxelC modes.
      *

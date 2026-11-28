@@ -79,6 +79,7 @@ class WebInspectorTest {
 
         @Override
         public boolean applyConfigPatch(Map<String, Object> patch) {
+            boolean beforeSuppressed = isVanillaSuppressionEffective();
             if (patch.containsKey("suppressVanillaFullBlocks")) {
                 suppressManual = (Boolean) patch.get("suppressVanillaFullBlocks");
             }
@@ -86,6 +87,9 @@ class WebInspectorTest {
                 setViewMode((DebugViewMode) patch.get("viewMode"));
             }
             patch.forEach((k, v) -> values.put(k, v instanceof DebugViewMode m ? m.name() : v));
+            if (isVanillaSuppressionEffective() != beforeSuppressed) {
+                rebuildSections();
+            }
             return true;
         }
     }

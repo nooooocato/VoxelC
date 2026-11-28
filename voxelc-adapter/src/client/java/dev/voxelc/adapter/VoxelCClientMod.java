@@ -97,8 +97,7 @@ public final class VoxelCClientMod implements ClientModInitializer {
 
         TerrainCoordinator coordinator = new TerrainCoordinator();
         liveRenderer = new VoxelCLiveRenderer(ctrl, backendPort, coordinator);
-        liveRenderer.prewarmShadersAsync();
-        LOGGER.info("VoxelC [3/5] LiveRenderer & TerrainCoordinator ready ({} mesher threads, SectionCompileHooks wired, async Slang shader pre-warm started).",
+        LOGGER.info("VoxelC [3/5] LiveRenderer & TerrainCoordinator ready ({} mesher threads, SectionCompileHooks wired).",
                 TerrainCoordinator.MESHER_THREAD_COUNT);
 
         DiagnosticsSpi.registerControlHost(ctrl);
@@ -112,6 +111,10 @@ public final class VoxelCClientMod implements ClientModInitializer {
         LOGGER.info("VoxelC [5/5] Keybinds registered (F7=Detail, F8=ViewMode, F9=ShaderReload, F10=Suppression).");
 
         ClientTickEvents.END_CLIENT_TICK.register(client -> {
+            VoxelCLiveRenderer renderer = liveRenderer;
+            if (renderer != null) {
+                renderer.prewarmShadersWhenBackendReady();
+            }
             VoxelCControlController active = controller;
             if (active != null) {
                 registeredKeys.poll(active, client.hasShiftDown());
@@ -310,17 +313,13 @@ public final class VoxelCClientMod implements ClientModInitializer {
             @Override
             public boolean forceRebuildSections() {
                 Minecraft mc = Minecraft.getInstance();
-                if (mc == null || mc.level == null || mc.levelRenderer == null) {
+                if (mc == null || mc.level == null || mc.levelExtractor == null) {
                     return false;
                 }
                 mc.execute(() -> {
-                    if (mc.levelRenderer != null && mc.level != null && mc.gameRenderer != null) {
-                        LOGGER.info("VoxelC forcing full section geometry rebuild.");
-                        mc.levelRenderer.invalidateCompiledGeometry(
-                                mc.level,
-                                mc.options,
-                                mc.gameRenderer.mainCamera(),
-                                mc.getBlockColors());
+                    if (mc.levelExtractor != null && mc.level != null) {
+                        LOGGER.info("VoxelC forcing full section rebuild via LevelExtractor.allChanged().");
+                        mc.levelExtractor.allChanged();
                     }
                 });
                 return true;

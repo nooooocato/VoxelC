@@ -240,14 +240,7 @@ public final class WebInspectorServer implements AutoCloseable {
         }
         Map<String, Object> patch = RuntimeConfigSchema.validateConfigPatch(body);
         String responseJson = runOnClientThread(() -> {
-            boolean beforeSuppressed = controlHost.isVanillaSuppressionEffective();
-            if (patch.containsKey("viewMode")) {
-                controlHost.setViewMode((DebugViewMode) patch.get("viewMode"));
-            }
             controlHost.applyConfigPatch(patch);
-            if (controlHost.isVanillaSuppressionEffective() != beforeSuppressed) {
-                controlHost.rebuildSections();
-            }
             return RuntimeConfigSchema.serializeConfigResponse(controlHost);
         });
         sendJson(ex, 200, responseJson);

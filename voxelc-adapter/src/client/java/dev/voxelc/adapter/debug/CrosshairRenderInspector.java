@@ -57,7 +57,22 @@ public final class CrosshairRenderInspector {
      */
     public static String inspectAndPublish() {
         Minecraft mc = Minecraft.getInstance();
-        if (mc == null || mc.level == null) {
+        if (mc == null) {
+            return "[VoxelC Inspect] No active Minecraft client.";
+        }
+        if (!mc.isSameThread()) {
+            try {
+                return mc.submit(() -> inspectAndPublishOnRenderThread(mc))
+                        .get(5, java.util.concurrent.TimeUnit.SECONDS);
+            } catch (Exception ex) {
+                return "[VoxelC Inspect] Failed on render thread: " + ex.getMessage();
+            }
+        }
+        return inspectAndPublishOnRenderThread(mc);
+    }
+
+    private static String inspectAndPublishOnRenderThread(Minecraft mc) {
+        if (mc.level == null) {
             return "[VoxelC Inspect] No active client level.";
         }
         HitResult hit = mc.hitResult;

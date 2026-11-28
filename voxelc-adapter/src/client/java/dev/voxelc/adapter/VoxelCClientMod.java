@@ -303,8 +303,18 @@ public final class VoxelCClientMod implements ClientModInitializer {
                     // without discarding vanilla's compiled section buffers or visible section list.
                     return true;
                 }
+                return forceRebuildSections();
+            }
+
+            @Override
+            public boolean forceRebuildSections() {
+                Minecraft mc = Minecraft.getInstance();
+                if (mc == null || mc.level == null || mc.levelRenderer == null) {
+                    return false;
+                }
                 mc.execute(() -> {
                     if (mc.levelRenderer != null && mc.level != null && mc.gameRenderer != null) {
+                        LOGGER.info("VoxelC forcing full section geometry rebuild.");
                         mc.levelRenderer.invalidateCompiledGeometry(
                                 mc.level,
                                 mc.options,

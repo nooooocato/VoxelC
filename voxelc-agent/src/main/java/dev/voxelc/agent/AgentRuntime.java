@@ -222,5 +222,10 @@ public final class AgentRuntime {
         public boolean applyConfigPatch(Map<String, Object> patch) {
             return DiagnosticsSpi.controlHostBridge().applyConfigPatch(patch);
         }
+
+        @Override
+        public String inspectCrosshair() {
+            return DiagnosticsSpi.controlHostBridge().inspectCrosshair();
+        }
     }
 }

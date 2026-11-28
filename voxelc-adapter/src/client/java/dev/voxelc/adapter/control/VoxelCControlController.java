@@ -28,6 +28,11 @@ public final class VoxelCControlController implements ControlHostBridge {
         /** Triggers {@code LevelRenderer.allChanged()} / full terrain section rebuild. */
         boolean rebuildSections();
 
+        /** Forces an unconditional section geometry rebuild (used by Web Inspector Rebuild Sections action). */
+        default boolean forceRebuildSections() {
+            return rebuildSections();
+        }
+
         /** Executes an immediate shader reload (used when {@link DebugViewMode#OFF}). */
         boolean reloadShadersImmediate();
 
@@ -223,7 +228,7 @@ public final class VoxelCControlController implements ControlHostBridge {
 
     @Override
     public boolean rebuildSections() {
-        return hooks.rebuildSections();
+        return hooks.forceRebuildSections();
     }
 
     @Override

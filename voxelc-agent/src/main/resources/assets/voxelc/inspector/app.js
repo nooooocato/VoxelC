@@ -270,6 +270,91 @@ function renderMetrics(payload) {
   list.innerHTML = rows.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('');
 }
 
+const NUMERIC_FIELDS = [
+  {id: 'maxFrustumDistance', isInt: true},
+  {id: 'outOfFrustumRetentionDistance', isInt: true},
+  {id: 'maxUploadsPerFrame', isInt: true},
+  {id: 'maxSetupQuads', isInt: true},
+  {id: 'nearEpsilon', isInt: false},
+  {id: 'bobMargin', isInt: false},
+];
+
+/**
+ * Formats a schema bound descriptor into a compact range label.
+ * @param {?Object} bound
+ * @return {string}
+ */
+function formatBoundHint(bound) {
+  if (!bound) {
+    return '';
+  }
+  const hasMinEx = typeof bound.minExclusive === 'number';
+  const lo = hasMinEx ? `(${bound.minExclusive}` : `[${bound.min}`;
+  const hi = typeof bound.max === 'number' ? `${bound.max}]` : '∞)';
+  return `${lo}, ${hi}`;
+}
+
+/**
+ * Parses and validates a single numeric input against /api/config bounds.
+ * @param {string} id
+ * @param {string} rawValue
+ * @param {boolean} isInt
+ * @param {?Object} bound
+ * @return {{ok: boolean, value: ?number, error: ?string}}
+ */
+function parseNumericField(id, rawValue, isInt, bound) {
+  const trimmed = String(rawValue ?? '').trim();
+  if (!trimmed) {
+    return {ok: false, value: null, error: `${id} is empty`};
+  }
+  const num = Number(trimmed);
+  if (!Number.isFinite(num)) {
+    return {ok: false, value: null, error: `${id} must be a valid number`};
+  }
+  if (isInt && !Number.isInteger(num)) {
+    return {ok: false, value: null, error: `${id} must be an integer`};
+  }
+  if (bound) {
+    if (typeof bound.minExclusive === 'number' && num <= bound.minExclusive) {
+      return {
+        ok: false,
+        value: null,
+        error: `${id} must be > ${bound.minExclusive} (got ${num})`,
+      };
+    }
+    if (typeof bound.min === 'number' && num < bound.min) {
+      return {
+        ok: false,
+        value: null,
+        error: `${id} must be >= ${bound.min} (got ${num})`,
+      };
+    }
+    if (typeof bound.max === 'number' && num > bound.max) {
+      return {
+        ok: false,
+        value: null,
+        error: `${id} must be <= ${bound.max} (got ${num})`,
+      };
+    }
+  }
+  return {ok: true, value: num, error: null};
+}
+
+/**
+ * Sets action-status message and optional tone class.
+ * @param {string} text
+ * @param {string=} tone 'ok' | 'err' | ''
+ */
+function setActionStatus(text, tone = '') {
+  const el = document.getElementById('action-status');
+  if (!el) {
+    return;
+  }
+  el.textContent = text;
+  el.className = tone === 'ok' ? 'muted status-ok' :
+      (tone === 'err' ? 'muted status-err' : 'muted');
+}
+
 /**
  * Populates runtime config inputs from GET /api/config.
  * Skips overwriting controls while the user has unsaved edits or active focus.
@@ -287,6 +372,8 @@ async function loadConfig(force = false) {
   const data = await res.json();
   lastConfigPayload = data;
   const values = data.values || {};
+  const defaults = data.defaults || {};
+  const bounds = data.bounds || {};
   const activeEl = document.activeElement;
 
   const select = document.getElementById('viewMode');
@@ -313,18 +400,20 @@ async function loadConfig(force = false) {
     }
   }
 
-  const numIds = [
-    'maxFrustumDistance',
-    'outOfFrustumRetentionDistance',
-    'maxUploadsPerFrame',
-    'maxSetupQuads',
-    'nearEpsilon',
-    'bobMargin',
-  ];
-  for (const id of numIds) {
+  for (const {id} of NUMERIC_FIELDS) {
     const el = document.getElementById(id);
-    if (el && values[id] !== undefined && (force || activeEl !== el)) {
-      el.value = values[id];
+    const hint = document.querySelector(`[data-hint-for="${id}"]`);
+    if (hint && bounds[id]) {
+      hint.textContent = formatBoundHint(bounds[id]);
+    }
+    if (el) {
+      if (defaults[id] !== undefined) {
+        el.placeholder = `default: ${defaults[id]}`;
+      }
+      if (values[id] !== undefined && (force || activeEl !== el)) {
+        el.value = String(values[id]);
+        el.classList.remove('input-invalid');
+      }
     }
   }
 
@@ -415,17 +504,20 @@ function exportSnapshotJson() {
  */
 function initInspector() {
   const form = document.getElementById('config-form');
-  const statusEl = document.getElementById('action-status');
 
   if (form) {
-    form.addEventListener('input', () => {
+    form.addEventListener('input', (event) => {
       formDirty = true;
+      if (event.target && event.target.classList) {
+        event.target.classList.remove('input-invalid');
+      }
     });
     form.addEventListener('change', () => {
       formDirty = true;
     });
     form.addEventListener('submit', async (event) => {
       event.preventDefault();
+      const bounds = (lastConfigPayload && lastConfigPayload.bounds) || {};
       const patch = {
         viewMode: document.getElementById('viewMode').value,
         twoPhaseHiZEnabled:
@@ -434,18 +526,28 @@ function initInspector() {
             document.getElementById('suppressVanillaFullBlocks').checked,
         detailedF3Mode:
             document.getElementById('detailedF3Mode').checked,
-        maxFrustumDistance:
-            Math.round(Number(document.getElementById('maxFrustumDistance').value)),
-        outOfFrustumRetentionDistance:
-            Math.round(Number(document.getElementById(
-                'outOfFrustumRetentionDistance').value)),
-        maxUploadsPerFrame:
-            Math.round(Number(document.getElementById('maxUploadsPerFrame').value)),
-        maxSetupQuads:
-            Math.round(Number(document.getElementById('maxSetupQuads').value)),
-        nearEpsilon: Number(document.getElementById('nearEpsilon').value),
-        bobMargin: Number(document.getElementById('bobMargin').value),
       };
+      const errors = [];
+      for (const {id, isInt} of NUMERIC_FIELDS) {
+        const el = document.getElementById(id);
+        const parsed = parseNumericField(
+            id, el ? el.value : '', isInt, bounds[id] || null);
+        if (!parsed.ok) {
+          if (el) {
+            el.classList.add('input-invalid');
+          }
+          errors.push(parsed.error);
+        } else {
+          if (el) {
+            el.classList.remove('input-invalid');
+          }
+          patch[id] = parsed.value;
+        }
+      }
+      if (errors.length > 0) {
+        setActionStatus(errors[0], 'err');
+        return;
+      }
       const res = await fetch('/api/config', {
         method: 'POST',
         headers: {'Content-Type': 'application/json'},
@@ -453,13 +555,25 @@ function initInspector() {
       });
       if (res.ok) {
         formDirty = false;
-        if (statusEl) {
-          statusEl.textContent = 'Config applied';
-        }
+        setActionStatus('Config applied', 'ok');
         await loadConfig(true);
-      } else if (statusEl) {
+      } else {
         const err = await res.json().catch(() => ({}));
-        statusEl.textContent = `Error ${res.status}: ${err.message || ''}`;
+        setActionStatus(`Error ${res.status}: ${err.message || ''}`, 'err');
+      }
+    });
+  }
+
+  for (const btn of document.querySelectorAll('button[data-reset-field]')) {
+    btn.addEventListener('click', () => {
+      const fieldId = btn.getAttribute('data-reset-field');
+      const defaults = (lastConfigPayload && lastConfigPayload.defaults) || {};
+      const el = fieldId ? document.getElementById(fieldId) : null;
+      if (el && fieldId && defaults[fieldId] !== undefined) {
+        el.value = String(defaults[fieldId]);
+        el.classList.remove('input-invalid');
+        formDirty = true;
+        setActionStatus(`Reset ${fieldId} to ${defaults[fieldId]} (click Apply)`, '');
       }
     });
   }
@@ -472,10 +586,9 @@ function initInspector() {
         headers: {'Content-Type': 'application/json'},
         body: JSON.stringify({action}),
       });
-      if (statusEl) {
-        statusEl.textContent = res.ok ?
-            `${action}: ok` : `${action}: failed (${res.status})`;
-      }
+      setActionStatus(
+          res.ok ? `${action}: ok` : `${action}: failed (${res.status})`,
+          res.ok ? 'ok' : 'err');
       if (action === 'resetDefaults' && res.ok) {
         formDirty = false;
         await loadConfig(true);
@@ -518,9 +631,7 @@ function initInspector() {
       const out = document.getElementById('crosshair-output');
       if (out && navigator.clipboard) {
         await navigator.clipboard.writeText(out.textContent || '');
-        if (statusEl) {
-          statusEl.textContent = 'Crosshair report copied';
-        }
+        setActionStatus('Crosshair report copied', 'ok');
       }
     });
   }

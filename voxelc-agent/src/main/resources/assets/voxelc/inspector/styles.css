@@ -321,6 +321,37 @@ body {
   font-size: 11px;
 }
 
+.field-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 6px;
+}
+
+.field-hint {
+  color: #6e7681;
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-size: 10px;
+  font-weight: 400;
+}
+
+.field-reset {
+  padding: 0 5px;
+  font-size: 11px;
+  line-height: 16px;
+  border-radius: 4px;
+  color: var(--muted);
+  background: transparent;
+  border: 1px solid transparent;
+}
+
+.field-reset:hover {
+  color: var(--text);
+  border-color: var(--border);
+  background: var(--panel-alt);
+}
+
+input[type="text"],
 input[type="number"],
 select {
   background: var(--bg);
@@ -332,10 +363,24 @@ select {
   font-size: 12px;
 }
 
+input[type="text"]:focus,
 input[type="number"]:focus,
 select:focus {
   outline: none;
   border-color: var(--blue);
+}
+
+input.input-invalid {
+  border-color: var(--red);
+  background: #241417;
+}
+
+.status-ok {
+  color: var(--accent);
+}
+
+.status-err {
+  color: var(--red);
 }
 
 .actions,

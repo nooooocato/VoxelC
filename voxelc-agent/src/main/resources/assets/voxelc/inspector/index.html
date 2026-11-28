@@ -97,7 +97,7 @@
         <h2>Runtime Controls</h2>
         <span id="action-status" class="muted"></span>
       </div>
-      <form id="config-form" class="controls">
+      <form id="config-form" class="controls" novalidate>
         <label>
           <span>View Mode (F8)</span>
           <select id="viewMode" name="viewMode"></select>
@@ -118,28 +118,46 @@
         </div>
         <div class="num-grid">
           <label>
-            <span>Max Frustum Dist</span>
-            <input id="maxFrustumDistance" name="maxFrustumDistance" type="number" min="2" max="256" step="1">
+            <span class="field-head">
+              <span>Max Frustum Dist <small class="field-hint" data-hint-for="maxFrustumDistance"></small></span>
+              <button type="button" class="field-reset" data-reset-field="maxFrustumDistance" title="Restore default">↺</button>
+            </span>
+            <input id="maxFrustumDistance" name="maxFrustumDistance" type="text" inputmode="numeric" autocomplete="off">
           </label>
           <label>
-            <span>Retention Dist</span>
-            <input id="outOfFrustumRetentionDistance" name="outOfFrustumRetentionDistance" type="number" min="0" max="256" step="1">
+            <span class="field-head">
+              <span>Retention Dist <small class="field-hint" data-hint-for="outOfFrustumRetentionDistance"></small></span>
+              <button type="button" class="field-reset" data-reset-field="outOfFrustumRetentionDistance" title="Restore default">↺</button>
+            </span>
+            <input id="outOfFrustumRetentionDistance" name="outOfFrustumRetentionDistance" type="text" inputmode="numeric" autocomplete="off">
           </label>
           <label>
-            <span>Max Uploads/Frame</span>
-            <input id="maxUploadsPerFrame" name="maxUploadsPerFrame" type="number" min="1" max="256" step="1">
+            <span class="field-head">
+              <span>Max Uploads/Frame <small class="field-hint" data-hint-for="maxUploadsPerFrame"></small></span>
+              <button type="button" class="field-reset" data-reset-field="maxUploadsPerFrame" title="Restore default">↺</button>
+            </span>
+            <input id="maxUploadsPerFrame" name="maxUploadsPerFrame" type="text" inputmode="numeric" autocomplete="off">
           </label>
           <label>
-            <span>Max Setup Quads</span>
-            <input id="maxSetupQuads" name="maxSetupQuads" type="number" min="1" max="4194304" step="1">
+            <span class="field-head">
+              <span>Max Setup Quads <small class="field-hint" data-hint-for="maxSetupQuads"></small></span>
+              <button type="button" class="field-reset" data-reset-field="maxSetupQuads" title="Restore default">↺</button>
+            </span>
+            <input id="maxSetupQuads" name="maxSetupQuads" type="text" inputmode="numeric" autocomplete="off">
           </label>
           <label>
-            <span>Near Epsilon</span>
-            <input id="nearEpsilon" name="nearEpsilon" type="number" min="0.002" max="1" step="any">
+            <span class="field-head">
+              <span>Near Epsilon <small class="field-hint" data-hint-for="nearEpsilon"></small></span>
+              <button type="button" class="field-reset" data-reset-field="nearEpsilon" title="Restore default">↺</button>
+            </span>
+            <input id="nearEpsilon" name="nearEpsilon" type="text" inputmode="decimal" autocomplete="off">
           </label>
           <label>
-            <span>Bob Margin</span>
-            <input id="bobMargin" name="bobMargin" type="number" min="0" max="1" step="any">
+            <span class="field-head">
+              <span>Bob Margin <small class="field-hint" data-hint-for="bobMargin"></small></span>
+              <button type="button" class="field-reset" data-reset-field="bobMargin" title="Restore default">↺</button>
+            </span>
+            <input id="bobMargin" name="bobMargin" type="text" inputmode="decimal" autocomplete="off">
           </label>
         </div>
         <div class="actions">

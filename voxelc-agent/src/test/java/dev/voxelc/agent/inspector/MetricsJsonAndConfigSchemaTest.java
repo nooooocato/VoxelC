@@ -108,4 +108,29 @@ class MetricsJsonAndConfigSchemaTest {
         assertFalse(RuntimeConfigSchema.MUTABLE_KEYS.contains("quadArenaCapacitySlots"));
         assertFalse(RuntimeConfigSchema.MUTABLE_KEYS.contains("maxResidentSections"));
     }
+
+    @Test
+    void allMutableDefaultValuesPassConfigPatchValidation() {
+        Map<String, Object> defaults = RuntimeConfigSchema.defaultValues();
+        StringBuilder json = new StringBuilder("{");
+        boolean first = true;
+        for (String key : RuntimeConfigSchema.MUTABLE_KEYS) {
+            assertTrue(defaults.containsKey(key), "Missing default for mutable key: " + key);
+            if (!first) {
+                json.append(',');
+            }
+            first = false;
+            json.append('"').append(key).append("\":");
+            Object val = defaults.get(key);
+            if (val instanceof String s) {
+                json.append('"').append(s).append('"');
+            } else {
+                json.append(val);
+            }
+        }
+        json.append('}');
+
+        Map<String, Object> validated = RuntimeConfigSchema.validateConfigPatch(json.toString());
+        assertEquals(RuntimeConfigSchema.MUTABLE_KEYS.size(), validated.size());
+    }
 }

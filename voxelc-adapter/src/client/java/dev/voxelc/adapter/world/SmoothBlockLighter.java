@@ -258,9 +258,9 @@ public final class SmoothBlockLighter {
         out.sky01 = smoothBlendSky(cBlk, cSky, lU0, lV1, dL01);
     }
 
-    /** Luminous blocks (e.g. sea_lantern, glowstone) never cast dark AO shadows (matches Indigo). */
+    /** Uses vanilla shade brightness so solid luminous cubes still cast AO onto neighboring blocks. */
     private float sampleAoShade(BlockState state, BlockPos pos) {
-        return state.getLightEmission() > 0 ? 1.0f : state.getShadeBrightness(level, pos);
+        return state.getShadeBrightness(level, pos);
     }
 
     private int sampleLightCoords(BlockState state, BlockPos pos) {

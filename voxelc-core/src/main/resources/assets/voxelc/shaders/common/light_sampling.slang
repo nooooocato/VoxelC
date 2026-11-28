@@ -170,8 +170,9 @@ public float2 evalBSpline3x3SeamlessLight(
 }
 
 // Unified GPU 3x3 Quadratic B-Spline light sampler for Stream 1 surfaces (dirt_path, beds,
-// slabs, stairs, fences). Steps slightly outward along the camera-facing geometric normal so
-// 15/16-tall blocks sample the air plane above them; falls back to the inner cell if solid.
+// slabs, stairs, fences). Steps +0.01 outward so flush outer faces (1.0) cross into pos+face
+// while inset faces (dirt_path 0.9375, beds 0.5625, slabs 0.5) stay in their own lit cell;
+// falls back to +0.08 outward if the inner cell is light-opaque (0, 0).
 public float2 sampleSurfaceBSpline3x3Light(
     StructuredBuffer<uint> lightGridWords,
     uint lightGridSlot,
@@ -180,9 +181,15 @@ public float2 sampleSurfaceBSpline3x3Light(
     float minBlockEmit)
 {
     let absN = abs(normal);
-    var samplePos = sectionLocalPos + normal * 0.08;
+    var samplePos = sectionLocalPos + normal * 0.01;
     var baseCoord = int3(floor(samplePos));
     var cL = sampleLightGrid(lightGridWords, lightGridSlot, baseCoord);
+    if (cL.x <= 0.0 && cL.y <= 0.0)
+    {
+        samplePos = sectionLocalPos + normal * 0.08;
+        baseCoord = int3(floor(samplePos));
+        cL = sampleLightGrid(lightGridWords, lightGridSlot, baseCoord);
+    }
     if (cL.x <= 0.0 && cL.y <= 0.0)
     {
         samplePos = sectionLocalPos - normal * 0.08;
@@ -225,11 +232,11 @@ public float2 sampleSurfaceBSpline3x3Light(
 }
 
 // Unified smooth 4-corner AO interpolator shared by Stream 0 and Stream 1:
-// preserves exact Indigo/Vanilla 0.80 midpoint depth while softening 4-pointed star creases.
+// 45% Hermite blend softens 4-pointed star creases while preserving Indigo's AO spread & depth.
 public float evalSmoothAo4(float ao00, float ao10, float ao11, float ao01, float2 t)
 {
     let h = t * t * (3.0 - 2.0 * t);
-    let a = lerp(t, h, 0.25);
+    let a = lerp(t, h, 0.45);
     return lerp(lerp(ao00, ao10, a.x), lerp(ao01, ao11, a.x), a.y);
 }
 

@@ -1,0 +1,28 @@
+{
+  "trackId": "larrabee_raster_opt_20261129",
+  "title": "Larrabee Rasterizer Optimization & Cutout/Macro Wiring",
+  "type": "refactor",
+  "status": "new",
+  "executionMode": "single-threaded",
+  "createdAt": "2026-11-29T03:27:00+08:00",
+  "updatedAt": "2026-11-29T03:27:00+08:00",
+  "modules": [
+    "voxelc-core",
+    "voxelc-adapter"
+  ],
+  "phases": [
+    {
+      "id": "phase-1",
+      "name": "Core Shader Renovation (raster_larrabee.slang) & SPIR-V Verification"
+    },
+    {
+      "id": "phase-2",
+      "name": "Thread-Safe CutoutAlphaMask Wiring & Adaptive Compile Macro Propagation"
+    },
+    {
+      "id": "phase-3",
+      "name": "Quality Gates & Real-GPU Verification",
+      "manualClientCheck": true
+    }
+  ]
+}

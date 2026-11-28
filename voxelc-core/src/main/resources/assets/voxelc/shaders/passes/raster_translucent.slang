@@ -297,6 +297,7 @@ void rasterTranslucentMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
             }
 
             var accum = unpackRgba16f(g_TileColor[i]);
+            var frontDepth = g_TileDepth[i];
             let pixelCenter = float2(float(px) + 0.5, float(py) + 0.5);
             for (int s = 3; s >= 0; --s)
             {
@@ -305,12 +306,21 @@ void rasterTranslucentMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
                 {
                     continue;
                 }
-                let src = shadeKBufferPrim(frame, shading, pid, g_KDepth[s][i], pixelCenter);
+                let layerDepth = g_KDepth[s][i];
+                let src = shadeKBufferPrim(frame, shading, pid, layerDepth, pixelCenter);
                 let outA = src.a + accum.a * (1.0 - src.a);
                 let outRgb = src.rgb * src.a + accum.rgb * (1.0 - src.a);
                 accum = float4(outRgb, outA);
+                if (src.a >= 0.5 && unpackPrimStreamType(pid) == PRIM_STREAM_DYNAMIC_GENERAL)
+                {
+                    frontDepth = max(frontDepth, layerDepth);
+                }
             }
             g_SceneColor[uint2(px, py)] = accum;
+            if (frontDepth > g_TileDepth[i])
+            {
+                g_SceneDepth[uint2(px, py)] = frontDepth;
+            }
         }
         GroupMemoryBarrierWithGroupSync();
     }

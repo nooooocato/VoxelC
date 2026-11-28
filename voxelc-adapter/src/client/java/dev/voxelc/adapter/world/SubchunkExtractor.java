@@ -321,6 +321,8 @@ public final class SubchunkExtractor {
             }
         }
 
+        FluidQuadGreedyMerger.mergeInPlace(stream1);
+
         SectionSnapshot snapshot = new SectionSnapshot(
                 solidOpaque,
                 aoSolid,

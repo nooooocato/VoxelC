@@ -188,10 +188,21 @@ public float4 shadeGeneralQuadPixel(
         ? faceDirNormal(dirHint)
         : decodeOct16Normal((gq.packedLight >> 16u) & 0xFFFFu);
 
+    var evalUv = uv;
+    var evalDuvDx = duvDx;
+    var evalDuvDy = duvDy;
+    if (!isDynamic && useGeneralSmoothLightGrid(gq) && gq.materialId != 0u)
+    {
+        let tileSpan = float2(float(gq.materialId & 0xFFu), float((gq.materialId >> 8u) & 0xFFu));
+        evalUv = frac(uv * tileSpan);
+        evalDuvDx = duvDx * tileSpan;
+        evalDuvDy = duvDy * tileSpan;
+    }
+
     float2 texUv;
     float2 dtexDx;
     float2 dtexDy;
-    evalAffineUvAndDerivs(gq.uvOrigin, gq.uvAxisU, gq.uvAxisV, uv, duvDx, duvDy, texUv, dtexDx, dtexDy);
+    evalAffineUvAndDerivs(gq.uvOrigin, gq.uvAxisU, gq.uvAxisV, evalUv, evalDuvDx, evalDuvDy, texUv, dtexDx, dtexDy);
 
     let texSample = albedoSampler.SampleGrad(texUv, dtexDx, dtexDy);
     let vertColor = unpackRgba8(gq.packedColor);
@@ -224,8 +235,11 @@ public float4 shadeGeneralQuadPixel(
         if (hasBakedVertexLight(gq))
         {
             // Unified GPU 3x3 Quadratic B-Spline light field for non-emissive Stream 1 models,
-            // paired with SmoothBlockLighter's exact baked AO (emissive quads keep full-bright).
-            let isEmissive = isGeneralDirShadeDisabled(gq) || gq.animAndFlags == 0xFFFFFFFFu;
+            // paired with SmoothBlockLighter's exact baked AO (emissive quads keep full-bright
+            // even indoors/at night when skyLight < 15).
+            let isEmissive = isGeneralDirShadeDisabled(gq)
+                || gq.animAndFlags == 0xFFFFFFFFu
+                || ((gq.animAndFlags & 0x0F0F0F0Fu) == 0x0F0F0F0Fu);
             if (isEmissive)
             {
                 litShadeRgb = evalBakedVertexLitColor(gq.animAndFlags, gq.materialId, uv, isTri, lightmapSampler);

@@ -197,19 +197,14 @@ public final class VoxelCClientMod implements ClientModInitializer {
 
     /**
      * Returns whether the real-time Vanilla pixel-diff heatmap is active:
-     * <ul>
-     *   <li>In {@link dev.voxelc.api.DebugViewMode#WHITE_AO}: active by default (F10 OFF);
-     *       pressing F10 switches to pure VoxelC White AO with Vanilla suppressed.</li>
-     *   <li>In {@link dev.voxelc.api.DebugViewMode#SHADED}: inactive by default (F10 OFF);
-     *       pressing F10 toggles the diff heatmap overlay.</li>
-     * </ul>
+     * active only in {@link dev.voxelc.api.DebugViewMode#SHADED} when F10 is toggled ON.
+     * {@link dev.voxelc.api.DebugViewMode#WHITE_AO} always renders pure VoxelC White AO.
      */
     public static boolean isDiffCompareActive(dev.voxelc.api.DebugViewMode mode, TerrainConfig config) {
         if (mode == null || config == null) {
             return false;
         }
-        return (mode == dev.voxelc.api.DebugViewMode.WHITE_AO && !config.suppressVanillaFullBlocks())
-                || (mode == dev.voxelc.api.DebugViewMode.SHADED && config.suppressVanillaFullBlocks());
+        return mode == dev.voxelc.api.DebugViewMode.SHADED && config.suppressVanillaFullBlocks();
     }
 
     /**

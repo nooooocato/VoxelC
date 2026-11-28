@@ -138,13 +138,20 @@ void blitVoxelMain(uint3 tid : SV_DispatchThreadID)
         }
     }
 
-    // Smooth 3x3 LightGrid bilinear interpolation across the exposed face (matching vanilla smooth lighting).
+    // Per-vertex lightmap * AO evaluated at the 4 quad corners and interpolated across
+    // the exact vanilla 2-triangle split (matching MC 26.3 terrain.vsh).
     let selfEmit = sampleLightGrid(uLightGridWords, meta.lightGridSlot, localVoxel).x;
     let isLightEmitter = isMaterialEmissive(mat) || selfEmit > 0.0;
-    float2 lightCoords;
+    float2 l00;
+    float2 l10;
+    float2 l11;
+    float2 l01;
     if (isMaterialEmissive(mat))
     {
-        lightCoords = float2(15.0, 15.0);
+        l00 = float2(15.0, 15.0);
+        l10 = float2(15.0, 15.0);
+        l11 = float2(15.0, 15.0);
+        l01 = float2(15.0, 15.0);
     }
     else
     {
@@ -165,31 +172,36 @@ void blitVoxelMain(uint3 tid : SV_DispatchThreadID)
         let n11 = sampleLightGrid(uLightGridWords, meta.lightGridSlot, pCenter + iU + iV);
         let n01 = sampleLightGrid(uLightGridWords, meta.lightGridSlot, pCenter - iU + iV);
 
-        let l00 = smoothBlendCorner(cL, nU0, nV0, n00);
-        let l10 = smoothBlendCorner(cL, nU1, nV0, n10);
-        let l11 = smoothBlendCorner(cL, nU1, nV1, n11);
-        let l01 = smoothBlendCorner(cL, nU0, nV1, n01);
-        let diagFlipped = (basis.stSign.x * basis.stSign.y) < 0.0;
-        let triT = diagFlipped ? float2(localFrac.x, 1.0 - localFrac.y) : localFrac;
-        lightCoords = diagFlipped
-            ? evalQuadTriFloat2(l01, l11, l10, l00, triT)
-            : evalQuadTriFloat2(l00, l10, l11, l01, triT);
-        lightCoords.x = max(lightCoords.x, selfEmit);
+        l00 = smoothBlendCorner(cL, nU0, nV0, n00);
+        l10 = smoothBlendCorner(cL, nU1, nV0, n10);
+        l11 = smoothBlendCorner(cL, nU1, nV1, n11);
+        l01 = smoothBlendCorner(cL, nU0, nV1, n01);
+        l00.x = max(l00.x, selfEmit);
+        l10.x = max(l10.x, selfEmit);
+        l11.x = max(l11.x, selfEmit);
+        l01.x = max(l01.x, selfEmit);
     }
-    let lmUv = lightCoordsToLightmapUv(lightCoords);
-    let lightColor = uLightmap.SampleLevel(lmUv, 0.0).rgb;
 
     let aoCorners = unpackCornerAo(unpackQuadCornerAoBits(q));
-    let aoDiagFlipped = (basis.stSign.x * basis.stSign.y) < 0.0;
-    let aoTriT = aoDiagFlipped ? float2(localFrac.x, 1.0 - localFrac.y) : localFrac;
-    let aoVal = aoDiagFlipped
-        ? evalQuadTriFloat(aoCorners.w, aoCorners.z, aoCorners.y, aoCorners.x, aoTriT)
-        : evalQuadTriFloat(aoCorners.x, aoCorners.y, aoCorners.z, aoCorners.w, aoTriT);
     let aoFloor = isQuadCenterOccluded(q) ? 0.20 : 0.40;
     // Matches vanilla: blocks with getLightEmission() > 0 disable Ambient Occlusion.
-    let aoShade = isLightEmitter ? 1.0 : clamp(aoFloor + 0.20 * aoVal, aoFloor, 1.0);
+    let aoS00 = isLightEmitter ? 1.0 : clamp(aoFloor + 0.20 * aoCorners.x, aoFloor, 1.0);
+    let aoS10 = isLightEmitter ? 1.0 : clamp(aoFloor + 0.20 * aoCorners.y, aoFloor, 1.0);
+    let aoS11 = isLightEmitter ? 1.0 : clamp(aoFloor + 0.20 * aoCorners.z, aoFloor, 1.0);
+    let aoS01 = isLightEmitter ? 1.0 : clamp(aoFloor + 0.20 * aoCorners.w, aoFloor, 1.0);
+
+    let vLit00 = uLightmap.SampleLevel(lightCoordsToLightmapUv(l00), 0.0).rgb * aoS00;
+    let vLit10 = uLightmap.SampleLevel(lightCoordsToLightmapUv(l10), 0.0).rgb * aoS10;
+    let vLit11 = uLightmap.SampleLevel(lightCoordsToLightmapUv(l11), 0.0).rgb * aoS11;
+    let vLit01 = uLightmap.SampleLevel(lightCoordsToLightmapUv(l01), 0.0).rgb * aoS01;
+
+    let diagFlipped = (basis.stSign.x * basis.stSign.y) < 0.0;
+    let triT = diagFlipped ? float2(localFrac.x, 1.0 - localFrac.y) : localFrac;
+    let litAoColor = diagFlipped
+        ? evalQuadTriFloat3(vLit01, vLit11, vLit10, vLit00, triT)
+        : evalQuadTriFloat3(vLit00, vLit10, vLit11, vLit01, triT);
     let dirShade = directionalShade(dir, shading);
-    var shaded = albedo * lightColor * aoShade * dirShade;
+    var shaded = albedo * litAoColor * dirShade;
 
     let camRelPos = quadOrigin + edgeU * quadUv.x + edgeV * quadUv.y;
     shaded = applyVanillaFog(shaded, camRelPos, shading);

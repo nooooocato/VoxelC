@@ -63,19 +63,33 @@ public void sampleLightGridRowX(
 
 public float2 fixZeroLightNeighbor(float2 centerLight, float2 neighborLight)
 {
-    return (neighborLight.x <= 0.0 && neighborLight.y <= 0.0) ? centerLight : neighborLight;
+    if (neighborLight.x <= 0.0 && neighborLight.y <= 0.0)
+    {
+        return centerLight;
+    }
+    if (neighborLight.y <= 0.0)
+    {
+        return float2(neighborLight.x, centerLight.y);
+    }
+    return neighborLight;
 }
 
+// Exact match to MC 26.3 LightCoordsUtil.smoothBlend(l0, l1, l2, center):
+// Only substitutes zero/sky-zero neighbors when center sky > 2 or block > 2;
+// in dark indoor corners (sky <= 2 && block <= 2), solid/zero neighbors remain 0.
 public float2 smoothBlendCorner(float2 c00, float2 c10, float2 c01, float2 c11)
 {
     let s10Blocked = (c10.x <= 0.0 && c10.y <= 0.0);
     let s01Blocked = (c01.x <= 0.0 && c01.y <= 0.0);
-    let n10 = s10Blocked ? c00 : c10;
-    let n01 = s01Blocked ? c00 : c01;
-    // Match vanilla BlockModelLighter: when both side neighbors are solid/blocked,
-    // skip the diagonal corner so outside skylight cannot leak through wall corners.
-    let n11 = (s10Blocked && s01Blocked) ? c00 : fixZeroLightNeighbor(c00, c11);
-    return (c00 + n10 + n01 + n11) * 0.25;
+    let diag = (s10Blocked && s01Blocked) ? float2(0.0, 0.0) : c11;
+    if (c00.y > 2.0 || c00.x > 2.0)
+    {
+        let n10 = fixZeroLightNeighbor(c00, c10);
+        let n01 = fixZeroLightNeighbor(c00, c01);
+        let n11 = fixZeroLightNeighbor(c00, diag);
+        return (c00 + n10 + n01 + n11) * 0.25;
+    }
+    return (c00 + c10 + c01 + diag) * 0.25;
 }
 
 // Matches vanilla MC 26.3 FluidRenderer.getLightCoords:
@@ -143,6 +157,45 @@ public float2 evalQuadTriFloat2(float2 c0, float2 c1, float2 c2, float2 c3, floa
         return c0 * (1.0 - t.x) + c1 * (t.x - t.y) + c2 * t.y;
     }
     return c0 * (1.0 - t.y) + c2 * t.x + c3 * (t.y - t.x);
+}
+
+public float3 evalQuadTriFloat3(float3 c0, float3 c1, float3 c2, float3 c3, float2 t)
+{
+    if (t.x >= t.y)
+    {
+        return c0 * (1.0 - t.x) + c1 * (t.x - t.y) + c2 * t.y;
+    }
+    return c0 * (1.0 - t.y) + c2 * t.x + c3 * (t.y - t.x);
+}
+
+// Matches vanilla MC 26.3 terrain.vsh: sample lightmap per vertex, multiply by per-vertex
+// shade/AO, then interpolate the resulting RGB linearly across the 2 hardware triangles.
+public float3 evalBakedVertexLitColor(
+    uint packedVertexLight,
+    uint packedVertexShade,
+    float2 uv,
+    bool isTriangle,
+    Sampler2D<float4> lightmapSampler)
+{
+    let c0 = lightmapSampler.SampleLevel(
+        lightCoordsToLightmapUv(unpackBakedVertexLight(packedVertexLight, 0u)), 0.0).rgb
+        * unpackBakedVertexShade(packedVertexShade, 0u);
+    let c1 = lightmapSampler.SampleLevel(
+        lightCoordsToLightmapUv(unpackBakedVertexLight(packedVertexLight, 1u)), 0.0).rgb
+        * unpackBakedVertexShade(packedVertexShade, 1u);
+    let c2 = lightmapSampler.SampleLevel(
+        lightCoordsToLightmapUv(unpackBakedVertexLight(packedVertexLight, 2u)), 0.0).rgb
+        * unpackBakedVertexShade(packedVertexShade, 2u);
+    let t = clamp(uv, 0.0, 1.0);
+    if (isTriangle)
+    {
+        let w0 = max(0.0, 1.0 - t.x - t.y);
+        return c0 * w0 + c1 * t.x + c2 * t.y;
+    }
+    let c3 = lightmapSampler.SampleLevel(
+        lightCoordsToLightmapUv(unpackBakedVertexLight(packedVertexLight, 3u)), 0.0).rgb
+        * unpackBakedVertexShade(packedVertexShade, 3u);
+    return evalQuadTriFloat3(c0, c1, c2, c3, t);
 }
 
 public float2 evalBakedVertexLight(uint packedVertexLight, float2 uv, bool isTriangle)

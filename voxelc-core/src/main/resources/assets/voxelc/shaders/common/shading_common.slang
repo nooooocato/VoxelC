@@ -200,40 +200,38 @@ public float4 shadeGeneralQuadPixel(
         : (texSample * vertColor);
 
     let isTri = isGeneralTriangle(gq);
-    var blockSkyLight = float2(0.0, 15.0);
-    var shadeFactor = 1.0;
+    var litShadeRgb = float3(1.0, 1.0, 1.0);
 
     if (isDynamic)
     {
-        blockSkyLight = float2(
+        let blockSkyLight = float2(
             float(gq.packedLight & 0xFFu),
             float((gq.packedLight >> 8u) & 0xFFu)
         );
-        shadeFactor = isGeneralDirShadeDisabled(gq) ? 1.0 : entityDualLightShade(normal);
+        let shadeFactor = isGeneralDirShadeDisabled(gq) ? 1.0 : entityDualLightShade(normal);
+        litShadeRgb = lightmapSampler.SampleLevel(lightCoordsToLightmapUv(blockSkyLight), 0.0).rgb * shadeFactor;
     }
     else if (hasBakedVertexLight(gq))
     {
-        blockSkyLight = evalBakedVertexLight(gq.animAndFlags, uv, isTri);
-        shadeFactor = evalBakedVertexShade(gq.materialId, uv, isTri);
+        litShadeRgb = evalBakedVertexLitColor(gq.animAndFlags, gq.materialId, uv, isTri, lightmapSampler);
     }
     else if (useGeneralSmoothLightGrid(gq))
     {
-        blockSkyLight = sampleGeneralQuadSmoothLight(lightGridWords, lightGridSlot, sectionLocalPos, normal);
-        shadeFactor = isGeneralDirShadeDisabled(gq) ? 1.0 : directionalShadeFromNormal(normal, uShading);
+        let blockSkyLight = sampleGeneralQuadSmoothLight(lightGridWords, lightGridSlot, sectionLocalPos, normal);
+        let shadeFactor = isGeneralDirShadeDisabled(gq) ? 1.0 : directionalShadeFromNormal(normal, uShading);
+        litShadeRgb = lightmapSampler.SampleLevel(lightCoordsToLightmapUv(blockSkyLight), 0.0).rgb * shadeFactor;
     }
     else
     {
-        blockSkyLight = float2(
+        let blockSkyLight = float2(
             float(gq.packedLight & 0xFFu),
             float((gq.packedLight >> 8u) & 0xFFu)
         );
-        shadeFactor = isGeneralDirShadeDisabled(gq) ? 1.0 : directionalShadeFromNormal(normal, uShading);
+        let shadeFactor = isGeneralDirShadeDisabled(gq) ? 1.0 : directionalShadeFromNormal(normal, uShading);
+        litShadeRgb = lightmapSampler.SampleLevel(lightCoordsToLightmapUv(blockSkyLight), 0.0).rgb * shadeFactor;
     }
 
-    let lmUv = lightCoordsToLightmapUv(blockSkyLight);
-    let lightColor = lightmapSampler.SampleLevel(lmUv, 0.0).rgb;
-
-    var shadedRgb = albedo.rgb * lightColor * shadeFactor;
+    var shadedRgb = albedo.rgb * litShadeRgb;
 
     if (isDynamic)
     {

@@ -51,3 +51,6 @@ Follows `conductor/workflow.md` (TDD Red → Green → Refactor, `./gradlew test
     - [x] Capture live telemetry from `http://127.0.0.1:26300/api/metrics` in the same savanna village scene (1920×1009) and compare against baseline (`Larrabee 3.25 ms`, `cutoutMaskHits 0`, `subblockSlotsTested 14.77M`, `gpuSpanMs 6.36 ms`).
     - [x] Verify visual parity with `F10` Vanilla Diff View (grass, leaves, torches, fences, stained glass, water).
 - [x] Task: Phase Verification & Checkpoint (Refer to workflow.md) `a673bce`
+
+## Phase: Review Fixes
+- [x] Task: Apply review suggestions `c92bb0f`

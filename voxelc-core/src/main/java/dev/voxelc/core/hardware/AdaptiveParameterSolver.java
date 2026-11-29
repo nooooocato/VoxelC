@@ -171,7 +171,7 @@ public final class AdaptiveParameterSolver {
         GpuArchitectureTier tier;
         try {
             tier = tierName != null ? GpuArchitectureTier.valueOf(tierName) : GpuArchitectureTier.IMR_DISCRETE;
-        } catch (IllegalArgumentException ignored) {
+        } catch (IllegalArgumentException _) {
             tier = GpuArchitectureTier.IMR_DISCRETE;
         }
         GpuProfileRegistry.GpuProfile profile = GpuProfileRegistry.loadDefault()

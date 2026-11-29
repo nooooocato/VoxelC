@@ -19,6 +19,7 @@ public final class GpuProfileRegistry {
     private static final String RESOURCE_PREFIX = "/gpu_profiles/";
     private static final Pattern ENTRY_PATTERN =
             Pattern.compile("\"([a-zA-Z0-9_]+)\"\\s*:\\s*(true|false|-?[0-9]+)");
+    private static final GpuProfileRegistry DEFAULT_REGISTRY = loadFromClasspath();
 
     /**
      * Resolved hardware-specific micro-scatter and heavy-tile profile.
@@ -71,8 +72,12 @@ public final class GpuProfileRegistry {
         this.layers = layers;
     }
 
-    /** Loads the built-in classpath GPU profiles from {@code /gpu_profiles/*.json}. */
+    /** Returns the cached built-in classpath GPU profiles from {@code /gpu_profiles/*.json}. */
     public static GpuProfileRegistry loadDefault() {
+        return DEFAULT_REGISTRY;
+    }
+
+    private static GpuProfileRegistry loadFromClasspath() {
         String[] names = {
                 "default.json",
                 "tier_imr.json",

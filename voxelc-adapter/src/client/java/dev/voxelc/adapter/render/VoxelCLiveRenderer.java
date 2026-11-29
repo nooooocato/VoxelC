@@ -128,6 +128,11 @@ public final class VoxelCLiveRenderer implements AutoCloseable {
     private volatile int compiledMicroCutoutMaxPixels;
     private volatile int lastViewportWidth;
     private volatile int lastViewportHeight;
+    private int cachedSolvedViewportWidth = -1;
+    private int cachedSolvedViewportHeight = -1;
+    private HardwareSnapshot cachedSolvedHardware;
+    private int cachedSolvedMicroMaxPixels = 16;
+    private int cachedSolvedMicroCutoutMaxPixels = 8;
 
     private long frameIndex;
     private long lastFrameNanos = -1L;
@@ -267,7 +272,7 @@ public final class VoxelCLiveRenderer implements AutoCloseable {
                     loggedInactiveWarning = false;
                     lastViewportWidth = viewportWidth;
                     lastViewportHeight = viewportHeight;
-                    int[] solvedMicro = solveActiveMicroThresholds(viewportWidth, viewportHeight);
+                    ensureSolvedMicroThresholdsCached(viewportWidth, viewportHeight);
                     if (pipelineState == PipelineState.UNINITIALIZED) {
                         triggerAsyncShaderCompile();
                     } else if (lastCapabilityDecision != null
@@ -278,11 +283,11 @@ public final class VoxelCLiveRenderer implements AutoCloseable {
                         triggerAsyncShaderCompile();
                     } else if (viewportWidth > 0 && viewportHeight > 0
                             && pipelineState == PipelineState.READY
-                            && (solvedMicro[0] != compiledMicroMaxPixels
-                                    || solvedMicro[1] != compiledMicroCutoutMaxPixels)) {
+                            && (cachedSolvedMicroMaxPixels != compiledMicroMaxPixels
+                                    || cachedSolvedMicroCutoutMaxPixels != compiledMicroCutoutMaxPixels)) {
                         LOGGER.info(
                                 "VoxelC re-compiling shaders for {}x{} (MICRO_MAX_PIXELS={}, MICRO_CUTOUT_MAX_PIXELS={}).",
-                                viewportWidth, viewportHeight, solvedMicro[0], solvedMicro[1]);
+                                viewportWidth, viewportHeight, cachedSolvedMicroMaxPixels, cachedSolvedMicroCutoutMaxPixels);
                         triggerAsyncShaderCompile();
                     }
                     executeActiveFrameStep(activeMode, viewportWidth, viewportHeight);
@@ -726,6 +731,21 @@ public final class VoxelCLiveRenderer implements AutoCloseable {
         compiledMicroCutoutMaxPixels = compileSnapshot.microCutoutMaxPixels();
         return VoxelCGpuBridge.compileAllShaders(
                 compilerFactory, nanoTimeSupplier, compileSnapshot, useSharedInt64Atomics, true);
+    }
+
+    private void ensureSolvedMicroThresholdsCached(int viewportWidth, int viewportHeight) {
+        HardwareSnapshot hw = lastHardwareSnapshot;
+        if (viewportWidth == cachedSolvedViewportWidth
+                && viewportHeight == cachedSolvedViewportHeight
+                && hw == cachedSolvedHardware) {
+            return;
+        }
+        int[] solved = solveActiveMicroThresholds(viewportWidth, viewportHeight);
+        cachedSolvedViewportWidth = viewportWidth;
+        cachedSolvedViewportHeight = viewportHeight;
+        cachedSolvedHardware = hw;
+        cachedSolvedMicroMaxPixels = solved[0];
+        cachedSolvedMicroCutoutMaxPixels = solved[1];
     }
 
     private int[] solveActiveMicroThresholds(int viewportWidth, int viewportHeight) {

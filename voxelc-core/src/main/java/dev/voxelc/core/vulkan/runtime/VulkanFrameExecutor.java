@@ -423,7 +423,7 @@ public final class VulkanFrameExecutor {
         VK10.vkCmdDispatch(cmd, 2, 1, 1);
         emitComputeBarrier(cmd);
 
-        // Phase 2c: tile_scatter (skips quadIdx < setupCountBuf[1] and Bin 1).
+        // Phase 2c: tile_scatter (skips Phase-1 Bin 0 quads < setupCountBuf[1]; re-scatters all Bin 1 quads).
         bindAndPushSsbos(cmd, pipelines.get(ComputePassId.TILE_SCATTER), new long[] {
                 vr.frameUniforms().buffer(), vr.quadTileRects().buffer(), vr.setupCountBuf().buffer(),
                 vr.tileCursors().buffer(), vr.tileQuadIndices().buffer()

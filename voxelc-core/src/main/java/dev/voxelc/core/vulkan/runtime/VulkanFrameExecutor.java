@@ -138,6 +138,36 @@ public final class VulkanFrameExecutor {
             long bindlessDescriptorSet,
             PassTimestampSink timestampSink
     ) {
+        recordFrame(
+                cmd, pipelines, runtime, mode, activeSectionSlots,
+                frameUniformsBytes, shadingUniformsBytes,
+                blockAtlasView, blockAtlasSampler, lightmapView, lightmapSampler,
+                dynamicQuadsBuffer, dynamicQuadCount, bindlessDescriptorSet,
+                null, timestampSink);
+    }
+
+    /**
+     * Records the full VoxelC compute pipeline for one frame with an explicit {@link ComputeOutputTarget}
+     * (supporting zero-copy direct writes to host storage targets or internal VMA fallback).
+     */
+    public static void recordFrame(
+            VkCommandBuffer cmd,
+            VulkanComputePipelineSet pipelines,
+            VmaVulkanRuntime runtime,
+            DebugViewMode mode,
+            int activeSectionSlots,
+            ByteBuffer frameUniformsBytes,
+            ByteBuffer shadingUniformsBytes,
+            long blockAtlasView,
+            long blockAtlasSampler,
+            long lightmapView,
+            long lightmapSampler,
+            long dynamicQuadsBuffer,
+            int dynamicQuadCount,
+            long bindlessDescriptorSet,
+            ComputeOutputTarget outputTarget,
+            PassTimestampSink timestampSink
+    ) {
         Objects.requireNonNull(cmd, "cmd");
         Objects.requireNonNull(pipelines, "pipelines");
         Objects.requireNonNull(runtime, "runtime");
@@ -148,6 +178,10 @@ public final class VulkanFrameExecutor {
         if (vr == null) {
             throw new IllegalStateException("ViewportResources must be allocated before recordFrame");
         }
+        ComputeOutputTarget target = outputTarget != null
+                ? outputTarget
+                : ComputeOutputTarget.fromViewportResources(
+                        vr, runtime.viewportImagesInitialized(), ComputeOutputTarget.ColorPrecision.LDR_RGBA8);
         if (frameUniformsBytes.remaining() != FrameUniformsLayout.BYTE_SIZE) {
             throw new IllegalArgumentException("Expected 256B FrameUniforms, got " + frameUniformsBytes.remaining());
         }
@@ -161,7 +195,7 @@ public final class VulkanFrameExecutor {
         VK10.vkCmdUpdateBuffer(cmd, vr.frameUniforms().buffer(), 0L, frameUniformsBytes.slice());
         VK10.vkCmdUpdateBuffer(cmd, vr.shadingUniforms().buffer(), 0L, shadingUniformsBytes.slice());
         VK10.vkCmdFillBuffer(cmd, vr.occludedSectionList().buffer(), 0L, Integer.BYTES, 0);
-        emitTransferToComputeBarrier(cmd, runtime, vr);
+        emitTransferToComputeBarrier(cmd, runtime, vr, target);
 
         long dynBuf = dynamicQuadsBuffer != 0L ? dynamicQuadsBuffer : poolOrFallback(runtime, ArenaPoolId.STATIC_GENERAL_QUAD, vr.visBuffer().buffer());
         long atlasView = blockAtlasView != 0L ? blockAtlasView : vr.overlayColor().fullView();
@@ -244,15 +278,16 @@ public final class VulkanFrameExecutor {
         // reads uOutColor/uOutDepth, so no compute barrier is needed between them in Path A.
         if (mode.isShaded()) {
             markTs(timestampSink, VulkanTimestampProfiler.Pass.BLIT_VOXEL, true);
-            recordBlitVoxel(cmd, pipelines.get(ComputePassId.BLIT_VOXEL), runtime, vr, atlasView, atlasSmp, lmView, lmSmp);
+            recordBlitVoxel(cmd, pipelines.get(ComputePassId.BLIT_VOXEL), runtime, vr, target,
+                    atlasView, atlasSmp, lmView, lmSmp);
             markTs(timestampSink, VulkanTimestampProfiler.Pass.BLIT_VOXEL, false);
             markTs(timestampSink, VulkanTimestampProfiler.Pass.BLIT_GENERAL, true);
-            recordBlitGeneral(cmd, pipelines.get(ComputePassId.BLIT_GENERAL), runtime, vr,
+            recordBlitGeneral(cmd, pipelines.get(ComputePassId.BLIT_GENERAL), runtime, vr, target,
                     dynBuf, atlasView, atlasSmp, lmView, lmSmp, bindlessDescriptorSet);
             markTs(timestampSink, VulkanTimestampProfiler.Pass.BLIT_GENERAL, false);
         } else if (mode.isOverlay()) {
             markTs(timestampSink, VulkanTimestampProfiler.Pass.DEBUG_BLIT, true);
-            recordDebugBlit(cmd, pipelines.get(ComputePassId.DEBUG_BLIT), runtime, vr, dynBuf);
+            recordDebugBlit(cmd, pipelines.get(ComputePassId.DEBUG_BLIT), runtime, vr, target, dynBuf);
             markTs(timestampSink, VulkanTimestampProfiler.Pass.DEBUG_BLIT, false);
         }
 
@@ -260,13 +295,13 @@ public final class VulkanFrameExecutor {
         if (mode.dispatchesTranslucent()) {
             emitComputeBarrier(cmd);
             markTs(timestampSink, VulkanTimestampProfiler.Pass.TRANSLUCENT, true);
-            recordRasterTranslucent(cmd, pipelines.get(ComputePassId.RASTER_TRANSLUCENT), runtime, vr,
+            recordRasterTranslucent(cmd, pipelines.get(ComputePassId.RASTER_TRANSLUCENT), runtime, vr, target,
                     dynBuf, atlasView, atlasSmp, lmView, lmSmp, bindlessDescriptorSet);
             markTs(timestampSink, VulkanTimestampProfiler.Pass.TRANSLUCENT, false);
         }
 
-        // Final transition of overlayColor & overlayDepth to SHADER_READ_ONLY_OPTIMAL for resolve
-        emitOverlayToShaderReadBarrier(cmd, vr);
+        // Final transition of output color & depth to declared final layout (e.g. SHADER_READ_ONLY_OPTIMAL)
+        emitOverlayToShaderReadBarrier(cmd, target);
     }
 
     private static void markTs(PassTimestampSink sink, VulkanTimestampProfiler.Pass pass, boolean isStart) {
@@ -498,7 +533,8 @@ public final class VulkanFrameExecutor {
 
     private static void recordBlitVoxel(
             VkCommandBuffer cmd, VulkanComputePipelineSet.PassPipeline p, VmaVulkanRuntime runtime,
-            VmaVulkanRuntime.ViewportResources vr, long atlasView, long atlasSmp, long lmView, long lmSmp
+            VmaVulkanRuntime.ViewportResources vr, ComputeOutputTarget target,
+            long atlasView, long atlasSmp, long lmView, long lmSmp
     ) {
         long fallback = vr.visBuffer().buffer();
         pushDescriptors(cmd, p,
@@ -515,14 +551,15 @@ public final class VulkanFrameExecutor {
                 },
                 new long[] { atlasView, lmView },
                 new long[] { atlasSmp, lmSmp },
-                new long[] { vr.overlayColor().fullView(), vr.overlayDepth().fullView() }, false);
+                new long[] { target.colorView(), target.depthView() }, false);
         VK10.vkCmdDispatch(cmd, Math.max(1, (vr.sizing().width() + 7) / 8),
                 Math.max(1, (vr.sizing().height() + 7) / 8), 1);
     }
 
     private static void recordBlitGeneral(
             VkCommandBuffer cmd, VulkanComputePipelineSet.PassPipeline p, VmaVulkanRuntime runtime,
-            VmaVulkanRuntime.ViewportResources vr, long dynBuf, long atlasView, long atlasSmp,
+            VmaVulkanRuntime.ViewportResources vr, ComputeOutputTarget target,
+            long dynBuf, long atlasView, long atlasSmp,
             long lmView, long lmSmp, long bindlessDescriptorSet
     ) {
         long fallback = vr.visBuffer().buffer();
@@ -538,14 +575,14 @@ public final class VulkanFrameExecutor {
                 },
                 new long[] { atlasView, lmView },
                 new long[] { atlasSmp, lmSmp },
-                new long[] { vr.overlayColor().fullView(), vr.overlayDepth().fullView() }, false, bindlessDescriptorSet);
+                new long[] { target.colorView(), target.depthView() }, false, bindlessDescriptorSet);
         VK10.vkCmdDispatch(cmd, Math.max(1, (vr.sizing().width() + 7) / 8),
                 Math.max(1, (vr.sizing().height() + 7) / 8), 1);
     }
 
     private static void recordDebugBlit(
             VkCommandBuffer cmd, VulkanComputePipelineSet.PassPipeline p, VmaVulkanRuntime runtime,
-            VmaVulkanRuntime.ViewportResources vr, long dynBuf
+            VmaVulkanRuntime.ViewportResources vr, ComputeOutputTarget target, long dynBuf
     ) {
         long fallback = vr.visBuffer().buffer();
         pushDescriptors(cmd, p,
@@ -560,14 +597,15 @@ public final class VulkanFrameExecutor {
                 },
                 new long[] { vr.hizPyramid().fullView() },
                 new long[] { vr.hizPyramid().sampler() },
-                new long[] { vr.overlayColor().fullView(), vr.overlayDepth().fullView() }, false);
+                new long[] { target.colorView(), target.depthView() }, false);
         VK10.vkCmdDispatch(cmd, Math.max(1, (vr.sizing().width() + 7) / 8),
                 Math.max(1, (vr.sizing().height() + 7) / 8), 1);
     }
 
     private static void recordRasterTranslucent(
             VkCommandBuffer cmd, VulkanComputePipelineSet.PassPipeline p, VmaVulkanRuntime runtime,
-            VmaVulkanRuntime.ViewportResources vr, long dynBuf, long atlasView, long atlasSmp,
+            VmaVulkanRuntime.ViewportResources vr, ComputeOutputTarget target,
+            long dynBuf, long atlasView, long atlasSmp,
             long lmView, long lmSmp, long bindlessDescriptorSet
     ) {
         long fallback = vr.visBuffer().buffer();
@@ -584,7 +622,7 @@ public final class VulkanFrameExecutor {
                 },
                 new long[] { atlasView, lmView, vr.hizPyramid().fullView() },
                 new long[] { atlasSmp, lmSmp, vr.hizPyramid().sampler() },
-                new long[] { vr.overlayDepth().fullView(), vr.overlayColor().fullView() }, false, bindlessDescriptorSet);
+                new long[] { target.depthView(), target.colorView() }, false, bindlessDescriptorSet);
         VK10.vkCmdDispatchIndirect(cmd, vr.indirectDispatchArgs().buffer(), INDIRECT_RASTER_TRANSLUCENT_OFFSET);
     }
 
@@ -669,7 +707,8 @@ public final class VulkanFrameExecutor {
     }
 
     private static void emitTransferToComputeBarrier(
-            VkCommandBuffer cmd, VmaVulkanRuntime runtime, VmaVulkanRuntime.ViewportResources vr
+            VkCommandBuffer cmd, VmaVulkanRuntime runtime,
+            VmaVulkanRuntime.ViewportResources vr, ComputeOutputTarget target
     ) {
         try (MemoryStack stack = MemoryStack.stackPush()) {
             VkMemoryBarrier2.Buffer mem = VkMemoryBarrier2.calloc(1, stack)
@@ -683,11 +722,9 @@ public final class VulkanFrameExecutor {
             boolean initialized = runtime.viewportImagesInitialized();
             int hizOldLayout = initialized
                     ? VK10.VK_IMAGE_LAYOUT_GENERAL : VK10.VK_IMAGE_LAYOUT_UNDEFINED;
-            int overlayOldLayout = initialized
-                    ? VK10.VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL : VK10.VK_IMAGE_LAYOUT_UNDEFINED;
             initImageBarrier(imgBarriers.get(0), vr.hizPyramid().image(), vr.sizing().hiZMipCount(), hizOldLayout);
-            initImageBarrier(imgBarriers.get(1), vr.overlayColor().image(), 1, overlayOldLayout);
-            initImageBarrier(imgBarriers.get(2), vr.overlayDepth().image(), 1, overlayOldLayout);
+            initImageBarrier(imgBarriers.get(1), target.colorImage(), 1, target.initialColorLayout());
+            initImageBarrier(imgBarriers.get(2), target.depthImage(), 1, target.initialDepthLayout());
 
             VkDependencyInfo dep = VkDependencyInfo.calloc(stack)
                     .sType(VK13.VK_STRUCTURE_TYPE_DEPENDENCY_INFO)
@@ -765,12 +802,12 @@ public final class VulkanFrameExecutor {
     }
 
     private static void emitOverlayToShaderReadBarrier(
-            VkCommandBuffer cmd, VmaVulkanRuntime.ViewportResources vr
+            VkCommandBuffer cmd, ComputeOutputTarget target
     ) {
         try (MemoryStack stack = MemoryStack.stackPush()) {
             VkImageMemoryBarrier2.Buffer imgs = VkImageMemoryBarrier2.calloc(2, stack);
-            transitionToReadOnly(imgs.get(0), vr.overlayColor().image());
-            transitionToReadOnly(imgs.get(1), vr.overlayDepth().image());
+            transitionToFinalLayout(imgs.get(0), target.colorImage(), target.finalColorLayout());
+            transitionToFinalLayout(imgs.get(1), target.depthImage(), target.finalDepthLayout());
             VkDependencyInfo dep = VkDependencyInfo.calloc(stack)
                     .sType(VK13.VK_STRUCTURE_TYPE_DEPENDENCY_INFO)
                     .pImageMemoryBarriers(imgs);
@@ -778,14 +815,14 @@ public final class VulkanFrameExecutor {
         }
     }
 
-    private static void transitionToReadOnly(VkImageMemoryBarrier2 b, long image) {
+    private static void transitionToFinalLayout(VkImageMemoryBarrier2 b, long image, int newLayout) {
         b.sType(VK13.VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2)
                 .srcStageMask(VK13.VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT)
                 .srcAccessMask(VK13.VK_ACCESS_2_SHADER_WRITE_BIT)
                 .dstStageMask(VK13.VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT)
                 .dstAccessMask(VK13.VK_ACCESS_2_SHADER_SAMPLED_READ_BIT)
                 .oldLayout(VK10.VK_IMAGE_LAYOUT_GENERAL)
-                .newLayout(VK10.VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL)
+                .newLayout(newLayout)
                 .srcQueueFamilyIndex(VK10.VK_QUEUE_FAMILY_IGNORED)
                 .dstQueueFamilyIndex(VK10.VK_QUEUE_FAMILY_IGNORED)
                 .image(image)

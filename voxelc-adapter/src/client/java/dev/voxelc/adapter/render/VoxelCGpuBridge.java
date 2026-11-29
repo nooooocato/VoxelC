@@ -8,6 +8,7 @@ import com.mojang.renderpearl.backend.vulkan.VulkanCommandEncoder;
 import com.mojang.renderpearl.backend.vulkan.VulkanDevice;
 import dev.voxelc.adapter.backend.RenderpearlCameraExtractor;
 import dev.voxelc.adapter.backend.RenderpearlResolveBridge;
+import dev.voxelc.adapter.port.ResolveTargetPort;
 import dev.voxelc.adapter.mixin.FrontendGpuDeviceAccessor;
 import dev.voxelc.adapter.mixin.VulkanCommandEncoderAccessor;
 import dev.voxelc.adapter.mixin.VulkanDeviceAccessor;
@@ -103,7 +104,7 @@ final class VoxelCGpuBridge implements AutoCloseable {
     private VulkanDynamicQuadRing dynamicQuadRing;
     private VulkanBindlessDescriptorSet bindlessDescriptorSet;
     private VulkanComputePipelineSet pipelines;
-    private RenderpearlResolveBridge resolveBridge;
+    private ResolveTargetPort resolveBridge;
     private VoxelCLiveRenderer.CompiledPipelineBundle activeBundle;
     private int allocatedQuadSlots;
     private int uploadedMaterialVersion = -1;
@@ -113,7 +114,6 @@ final class VoxelCGpuBridge implements AutoCloseable {
     private boolean loggedFirstDispatch;
     private boolean loggedSkippedFrameWarning;
     private boolean loggedMissingMainTargetWarning;
-    private boolean loggedMissingResolveTargetWarning;
     private boolean closed;
 
     /**
@@ -408,6 +408,8 @@ final class VoxelCGpuBridge implements AutoCloseable {
         }
         long bindlessSetHandle = bindlessDescriptorSet != null ? bindlessDescriptorSet.descriptorSet() : 0L;
 
+        var outputTarget = resolveBridge.acquireComputeOutputTarget(
+                false, vr, runtime.viewportImagesInitialized());
         VulkanFrameExecutor.recordFrame(
                 cmd,
                 pipelines,
@@ -423,11 +425,13 @@ final class VoxelCGpuBridge implements AutoCloseable {
                 dynamicBufHandle,
                 dynamicQuadCount,
                 bindlessSetHandle,
+                outputTarget,
                 (pass, isStart) -> gpuTelemetry.recordPassTimestamp(cmd, frameIndex, pass, isStart)
         );
 
         gpuTelemetry.recordPassTimestamp(cmd, frameIndex, dev.voxelc.core.telemetry.VulkanTimestampProfiler.Pass.RESOLVE, true);
-        copyOverlayToResolveTargets(cmd, vr, w, h, !diffCompare && mode.writesDepth());
+        resolveBridge.copyFromInternalOverlayIfNeeded(
+                cmd, vr.overlayColor().image(), vr.overlayDepth().image(), w, h, !diffCompare && mode.writesDepth());
 
         RenderTarget mainTarget = (mc != null && mc.gameRenderer != null)
                 ? mc.gameRenderer.mainRenderTarget()
@@ -531,99 +535,6 @@ final class VoxelCGpuBridge implements AutoCloseable {
         }
         GpuDeviceBackend backend = ((FrontendGpuDeviceAccessor) (Object) gpu).voxelc$getBackend();
         return backend instanceof VulkanDevice vd ? vd : null;
-    }
-
-    private void copyOverlayToResolveTargets(
-            VkCommandBuffer cmd,
-            VmaVulkanRuntime.ViewportResources vr,
-            int width,
-            int height,
-            boolean copyDepth) {
-        long dstColor = resolveBridge.overlayColorImageHandle();
-        long dstDepth = resolveBridge.overlayDepthImageHandle();
-        if (dstColor == 0L || (copyDepth && dstDepth == 0L)) {
-            if (!loggedMissingResolveTargetWarning) {
-                loggedMissingResolveTargetWarning = true;
-                LOGGER.warn(
-                        "VoxelC skipping overlay copy: resolve target handles unavailable (dstColor=0x{}, dstDepth=0x{}, copyDepth={}).",
-                        Long.toHexString(dstColor),
-                        Long.toHexString(dstDepth),
-                        copyDepth);
-            }
-            return;
-        }
-        loggedMissingResolveTargetWarning = false;
-        try (MemoryStack stack = MemoryStack.stackPush()) {
-            int count = copyDepth ? 2 : 1;
-            VkImageMemoryBarrier2.Buffer preBarriers = VkImageMemoryBarrier2.calloc(count * 2, stack);
-            fillBarrier(preBarriers.get(0), vr.overlayColor().image(),
-                    VK13.VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK13.VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
-                    VK13.VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK13.VK_ACCESS_2_TRANSFER_READ_BIT,
-                    VK10.VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK10.VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
-            fillBarrier(preBarriers.get(1), dstColor,
-                    VK13.VK_PIPELINE_STAGE_2_NONE, 0L,
-                    VK13.VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK13.VK_ACCESS_2_TRANSFER_WRITE_BIT,
-                    VK10.VK_IMAGE_LAYOUT_UNDEFINED, VK10.VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
-            if (copyDepth) {
-                fillBarrier(preBarriers.get(2), vr.overlayDepth().image(),
-                        VK13.VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK13.VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
-                        VK13.VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK13.VK_ACCESS_2_TRANSFER_READ_BIT,
-                        VK10.VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK10.VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
-                fillBarrier(preBarriers.get(3), dstDepth,
-                        VK13.VK_PIPELINE_STAGE_2_NONE, 0L,
-                        VK13.VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK13.VK_ACCESS_2_TRANSFER_WRITE_BIT,
-                        VK10.VK_IMAGE_LAYOUT_UNDEFINED, VK10.VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
-            }
-            VulkanSync2.cmdPipelineBarrier2(cmd, VkDependencyInfo.calloc(stack).sType$Default().pImageMemoryBarriers(preBarriers));
-
-            VkImageCopy.Buffer region = VkImageCopy.calloc(1, stack);
-            region.srcSubresource(s -> s.aspectMask(VK10.VK_IMAGE_ASPECT_COLOR_BIT).layerCount(1));
-            region.dstSubresource(s -> s.aspectMask(VK10.VK_IMAGE_ASPECT_COLOR_BIT).layerCount(1));
-            region.extent(e -> e.width(width).height(height).depth(1));
-            VK10.vkCmdCopyImage(cmd, vr.overlayColor().image(), VK10.VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
-                    dstColor, VK10.VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, region);
-            if (copyDepth) {
-                VK10.vkCmdCopyImage(cmd, vr.overlayDepth().image(), VK10.VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
-                        dstDepth, VK10.VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, region);
-            }
-
-            VkImageMemoryBarrier2.Buffer postBarriers = VkImageMemoryBarrier2.calloc(count * 2, stack);
-            fillBarrier(postBarriers.get(0), dstColor,
-                    VK13.VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK13.VK_ACCESS_2_TRANSFER_WRITE_BIT,
-                    VK13.VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK13.VK_ACCESS_2_SHADER_SAMPLED_READ_BIT,
-                    VK10.VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK10.VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
-            fillBarrier(postBarriers.get(1), vr.overlayColor().image(),
-                    VK13.VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK13.VK_ACCESS_2_TRANSFER_READ_BIT,
-                    VK13.VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
-                    VK13.VK_ACCESS_2_SHADER_READ_BIT | VK13.VK_ACCESS_2_SHADER_WRITE_BIT,
-                    VK10.VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK10.VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
-            if (copyDepth) {
-                fillBarrier(postBarriers.get(2), dstDepth,
-                        VK13.VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK13.VK_ACCESS_2_TRANSFER_WRITE_BIT,
-                        VK13.VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK13.VK_ACCESS_2_SHADER_SAMPLED_READ_BIT,
-                        VK10.VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK10.VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
-                fillBarrier(postBarriers.get(3), vr.overlayDepth().image(),
-                        VK13.VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK13.VK_ACCESS_2_TRANSFER_READ_BIT,
-                        VK13.VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
-                        VK13.VK_ACCESS_2_SHADER_READ_BIT | VK13.VK_ACCESS_2_SHADER_WRITE_BIT,
-                        VK10.VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK10.VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
-            }
-            VulkanSync2.cmdPipelineBarrier2(cmd, VkDependencyInfo.calloc(stack).sType$Default().pImageMemoryBarriers(postBarriers));
-        }
-    }
-
-    private static void fillBarrier(
-            VkImageMemoryBarrier2 b, long image,
-            long srcStage, long srcAccess, long dstStage, long dstAccess,
-            int oldLayout, int newLayout) {
-        b.sType$Default()
-                .srcStageMask(srcStage).srcAccessMask(srcAccess)
-                .dstStageMask(dstStage).dstAccessMask(dstAccess)
-                .oldLayout(oldLayout).newLayout(newLayout)
-                .srcQueueFamilyIndex(VK10.VK_QUEUE_FAMILY_IGNORED)
-                .dstQueueFamilyIndex(VK10.VK_QUEUE_FAMILY_IGNORED)
-                .image(image)
-                .subresourceRange(r -> r.aspectMask(VK10.VK_IMAGE_ASPECT_COLOR_BIT).levelCount(1).layerCount(1));
     }
 
     private static ByteBuffer packVoxelQuads(List<QuadData> quads) {

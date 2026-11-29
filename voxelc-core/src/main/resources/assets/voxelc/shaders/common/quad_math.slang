@@ -184,12 +184,14 @@ public bool isAxialFrontFacing(uint dir, float3 planeOriginCamRel, float bobMarg
 
 // Conservative Reversed-Z Hi-Z test for a screen-space pixel rectangle [minPx, maxPx].
 // Returns true iff every covered Hi-Z texel has stored min-depth strictly closer than maxRevZ.
-public bool isScreenRectOccludedByHiZ(
+bool isScreenRectOccludedByHiZWithSpan(
     Sampler2D<float> hiZSampler,
     uint4 hiZParams,
     float2 minPx,
     float2 maxPx,
-    float maxRevZ)
+    float maxRevZ,
+    int mipBias,
+    uint maxSpan)
 {
     let mipCount = hiZParams.y;
     let widthU = max(hiZParams.z, 1u);
@@ -208,7 +210,7 @@ public bool isScreenRectOccludedByHiZ(
     let extent = max(float2(maxI - minI + uint2(1u, 1u)), float2(1.0, 1.0));
     let maxDim = max(extent.x, extent.y);
 
-    var mip = uint(clamp(int(ceil(log2(maxDim))) - 2, 0, int(mipCount - 1u)));
+    var mip = uint(clamp(int(ceil(log2(maxDim))) - mipBias, 0, int(mipCount - 1u)));
     var mipW = max(1u, widthU >> mip);
     var mipH = max(1u, heightU >> mip);
     var tx0 = min(minI.x >> mip, mipW - 1u);
@@ -216,7 +218,7 @@ public bool isScreenRectOccludedByHiZ(
     var ty0 = min(minI.y >> mip, mipH - 1u);
     var ty1 = min(maxI.y >> mip, mipH - 1u);
 
-    if ((tx1 - tx0) > 3u || (ty1 - ty0) > 3u)
+    if ((tx1 - tx0) > maxSpan || (ty1 - ty0) > maxSpan)
     {
         mip = min(mip + 1u, mipCount - 1u);
         mipW = max(1u, widthU >> mip);
@@ -242,6 +244,27 @@ public bool isScreenRectOccludedByHiZ(
 
     // Reversed-Z: larger depth is closer to camera. Occluded if nearest candidate < farthest occluder.
     return maxRevZ < minHiZ;
+}
+
+public bool isScreenRectOccludedByHiZ(
+    Sampler2D<float> hiZSampler,
+    uint4 hiZParams,
+    float2 minPx,
+    float2 maxPx,
+    float maxRevZ)
+{
+    return isScreenRectOccludedByHiZWithSpan(hiZSampler, hiZParams, minPx, maxPx, maxRevZ, 2, 3u);
+}
+
+// Fast <=4-tap (2x2) Hi-Z test for per-quad culling.
+public bool isScreenRectOccludedByHiZ2x2(
+    Sampler2D<float> hiZSampler,
+    uint4 hiZParams,
+    float2 minPx,
+    float2 maxPx,
+    float maxRevZ)
+{
+    return isScreenRectOccludedByHiZWithSpan(hiZSampler, hiZParams, minPx, maxPx, maxRevZ, 1, 1u);
 }
 
 public bool isSectionOccludedByHiZ(

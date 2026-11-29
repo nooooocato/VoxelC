@@ -1,0 +1,140 @@
+package dev.voxelc.core.shader;
+
+import dev.voxelc.core.vulkan.runtime.ViewportSizing;
+import dev.voxelc.testutil.SpirvTestAssertions;
+import io.github.refux.slang.Stage;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Test;
+
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/**
+ * Contract tests for Phase 1 of {@code quad_phase2_translucent_opt_20261130}:
+ * <ul>
+ *   <li>{@code quad_math.slang} exports {@code isScreenRectOccludedByHiZ2x2} (<=4-tap 2x2 Hi-Z)</li>
+ *   <li>{@code quad_setup.slang} runs pre-homography Hi-Z culling before {@code finalizeClipQuad}
+ *       and aggregates counters via Wave intrinsics</li>
+ *   <li>{@code tile_prefix_sum.slang} and {@code tile_scatter.slang} skip Phase-2 Bin-1 re-scatter
+ *       when {@code uSetupCountBuf[2] == 0u}</li>
+ * </ul>
+ */
+final class QuadSetupAndPhase2OptContractTest {
+
+    private static SlangShaderCompiler compiler;
+
+    @BeforeAll
+    static void setUp() {
+        compiler = new SlangShaderCompiler();
+    }
+
+    @AfterAll
+    static void tearDown() {
+        if (compiler != null) {
+            compiler.close();
+        }
+    }
+
+    @Test
+    void quadMathExports2x2HiZTestAndMipBoundsHold() throws IOException {
+        String quadMathSrc = Files.readString(
+                Path.of("src/main/resources/assets/voxelc/shaders/common/quad_math.slang"),
+                StandardCharsets.UTF_8);
+        assertTrue(quadMathSrc.contains("public bool isScreenRectOccludedByHiZ2x2("),
+                "quad_math.slang must export isScreenRectOccludedByHiZ2x2");
+
+        int width = 1920;
+        int height = 1009;
+        ViewportSizing sizing = ViewportSizing.compute(width, height, 2_097_152, 2_097_152);
+        int mipCount = sizing.hiZMipCount();
+        int[][] rects = {
+                {0, 0, 0, 0},
+                {10, 10, 11, 11},
+                {10, 10, 12, 12},
+                {100, 200, 355, 411},
+                {1917, 1005, 1919, 1008}
+        };
+        for (int[] r : rects) {
+            int extentX = Math.max(r[2] - r[0] + 1, 1);
+            int extentY = Math.max(r[3] - r[1] + 1, 1);
+            int maxDim = Math.max(extentX, extentY);
+            int m = Math.clamp((int) Math.ceil(Math.log(maxDim) / Math.log(2.0)) - 1, 0, mipCount - 1);
+            int mipW = Math.max(1, width >> m);
+            int mipH = Math.max(1, height >> m);
+            int tx0 = Math.min(r[0] >> m, mipW - 1);
+            int tx1 = Math.min(r[2] >> m, mipW - 1);
+            int ty0 = Math.min(r[1] >> m, mipH - 1);
+            int ty1 = Math.min(r[3] >> m, mipH - 1);
+            if ((tx1 - tx0) > 1 || (ty1 - ty0) > 1) {
+                m = Math.min(m + 1, mipCount - 1);
+                mipW = Math.max(1, width >> m);
+                mipH = Math.max(1, height >> m);
+                tx0 = Math.min(r[0] >> m, mipW - 1);
+                tx1 = Math.min(r[2] >> m, mipW - 1);
+                ty0 = Math.min(r[1] >> m, mipH - 1);
+                ty1 = Math.min(r[3] >> m, mipH - 1);
+            }
+            assertTrue((tx1 - tx0) <= 1, "2x2 Hi-Z tx span exceeded 2 texels at mip " + m);
+            assertTrue((ty1 - ty0) <= 1, "2x2 Hi-Z ty span exceeded 2 texels at mip " + m);
+        }
+    }
+
+    @Test
+    void quadSetupRunsPreHomography2x2HiZAndWaveAggregation() throws IOException {
+        String commonSrc = Files.readString(
+                Path.of("src/main/resources/assets/voxelc/shaders/common/quad_setup_common.slang"),
+                StandardCharsets.UTF_8);
+        assertTrue(commonSrc.contains("public PreClipQuad preSetupClipQuad("),
+                "quad_setup_common.slang must export preSetupClipQuad");
+        assertTrue(commonSrc.contains("public ClipSetupResult finalizeClipQuad("),
+                "quad_setup_common.slang must export finalizeClipQuad");
+        assertTrue(commonSrc.contains("WaveActiveCountBits") && commonSrc.contains("WaveActiveSum"),
+                "quad_setup_common.slang must aggregate setup and diag counters via Wave intrinsics");
+
+        String quadSetupSrc = Files.readString(
+                Path.of("src/main/resources/assets/voxelc/shaders/passes/quad_setup.slang"),
+                StandardCharsets.UTF_8);
+        assertTrue(quadSetupSrc.contains("isScreenRectOccludedByHiZ2x2"),
+                "quad_setup.slang must use isScreenRectOccludedByHiZ2x2 for per-quad Hi-Z culling");
+        int hizIdx = quadSetupSrc.indexOf("tryCullQuadByHiZ(");
+        int finalizeIdx = quadSetupSrc.indexOf("finalizeClipQuad(");
+        assertTrue(hizIdx >= 0 && finalizeIdx > hizIdx,
+                "quad_setup.slang must run tryCullQuadByHiZ before finalizeClipQuad");
+
+        CompiledShader compiled = compiler.compileModule(
+                "passes/quad_setup", "quadSetupMain", Stage.COMPUTE, ShaderCompileOptions.spirv15());
+        SpirvTestAssertions.assertValidSpirv(compiled.bytecode());
+    }
+
+    @Test
+    void selectivePhase2SkipsBin1RescatterWhenZeroBin1QuadsResurrect() throws IOException {
+        ViewportSizing sizing = ViewportSizing.compute(1920, 1009, 2_097_152, 2_097_152);
+        assertEquals(16L, sizing.setupCountBufBytes(),
+                "setupCountBufBytes must reserve 4 uints (16B) including Phase-2 Bin-1 flag");
+
+        String prefixSumSrc = Files.readString(
+                Path.of("src/main/resources/assets/voxelc/shaders/passes/tile_prefix_sum.slang"),
+                StandardCharsets.UTF_8);
+        assertTrue(prefixSumSrc.contains("uSetupCountBuf[2]"),
+                "tile_prefix_sum.slang must check uSetupCountBuf[2] for Phase-2 Bin-1 resurrections");
+
+        String scatterSrc = Files.readString(
+                Path.of("src/main/resources/assets/voxelc/shaders/passes/tile_scatter.slang"),
+                StandardCharsets.UTF_8);
+        assertTrue(scatterSrc.contains("uSetupCountBuf[2]"),
+                "tile_scatter.slang must check uSetupCountBuf[2] to skip Phase-1 Bin-1 re-scatter");
+
+        CompiledShader prefixSum = compiler.compileModule(
+                "passes/tile_prefix_sum", "tilePrefixSumMain", Stage.COMPUTE, ShaderCompileOptions.spirv15());
+        SpirvTestAssertions.assertValidSpirv(prefixSum.bytecode());
+        CompiledShader scatter = compiler.compileModule(
+                "passes/tile_scatter", "tileScatterMain", Stage.COMPUTE, ShaderCompileOptions.spirv15());
+        SpirvTestAssertions.assertValidSpirv(scatter.bytecode());
+    }
+}

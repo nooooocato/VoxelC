@@ -120,7 +120,7 @@ public record ViewportSizing(
                 2L * maxWorkItemsPerBin * TileWorkItemLayout.BYTE_SIZE,
                 (long) maxSetupQuads * RasterQuadLayout.BYTE_SIZE,
                 (long) maxSetupQuads * 16L,
-                2L * 4L,
+                4L * 4L,
                 (1L + PrimId.MAX_RESIDENT_SECTIONS) * 4L,
                 (long) OCCLUDED_QUADS_WORDS * 4L,
                 (long) PrimId.MAX_RESIDENT_SECTIONS * 4L,

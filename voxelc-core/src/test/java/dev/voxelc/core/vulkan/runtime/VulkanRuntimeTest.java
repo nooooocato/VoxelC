@@ -38,7 +38,7 @@ class VulkanRuntimeTest {
                 sizing.activeTileWorkListBytes());
         assertEquals(2_097_152L * RasterQuadLayout.BYTE_SIZE, sizing.rasterQuadsBytes());
         assertEquals(2_097_152L * 16L, sizing.quadTileRectsBytes());
-        assertEquals(8L, sizing.setupCountBufBytes());
+        assertEquals(16L, sizing.setupCountBufBytes());
         assertEquals((1L + PrimId.MAX_RESIDENT_SECTIONS) * 4L, sizing.occludedSectionListBytes());
         assertEquals((long) PrimId.MAX_RESIDENT_SECTIONS * 4L, sizing.sectionOrderBytes());
         assertEquals((4L + 11L) * 16L, sizing.indirectDispatchArgsBytes());

@@ -37,6 +37,10 @@ void tilePrefixSumMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
     }
 
     let frame = uFrame[0];
+    if (frame.hiZParams.x == 2u && binLayer == 1u && uSetupCountBuf[2] == 0u)
+    {
+        return;
+    }
     let totalTiles = frame.viewportAndTiles.z * frame.viewportAndTiles.w;
     let maxIndicesPerBin = frame.binAndDebug.x;
     let maxWorkItemsPerBin = uint(max(frame.timingAndClip.w, 1.0));
@@ -200,7 +204,11 @@ void tilePrefixSumMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
             }
 
             let setupCount = min(uSetupCountBuf[0], min(frame.binAndDebug.w, kMaxRasterQuads));
-            uIndirectArgs[2] = uint4((setupCount + 63u) >> 6u, 1u, 1u, 0u);
+            let watermark = min(uSetupCountBuf[1], setupCount);
+            let scatterCount = (frame.hiZParams.x == 2u && uSetupCountBuf[2] == 0u)
+                ? (setupCount - watermark)
+                : setupCount;
+            uIndirectArgs[2] = uint4((scatterCount + 63u) >> 6u, 1u, 1u, 0u);
 
             let occCount = min(uOccludedList[0], kMaxResidentSections);
             let occQuads = min(uOccludedQuads[0], kMaxOccludedQuads);

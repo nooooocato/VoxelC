@@ -55,22 +55,28 @@ float alphaCutoffFromMode(uint mode)
     return 0.0;
 }
 
-bool tryCullQuadByHiZ(FrameUniforms frame, ClipSetupResult setup, uint primId, bool testHiZ, bool recordOccluded)
+bool tryCullQuadByHiZ(
+    FrameUniforms frame, int4 pixelRect, float maxNdcZ, uint primId, bool testHiZ, bool recordOccluded)
 {
     if (!testHiZ)
     {
         return false;
     }
-    if (!isScreenRectOccludedByHiZ(
+    if (!isScreenRectOccludedByHiZ2x2(
             uHiZSampler, frame.hiZParams,
-            float2(setup.pixelRect.xy), float2(setup.pixelRect.zw), setup.rq.maxNdcZ))
+            float2(pixelRect.xy), float2(pixelRect.zw), maxNdcZ))
     {
         return false;
     }
     if (recordOccluded)
     {
-        uint occIdx = 0u;
-        InterlockedAdd(uOccludedQuads[0], 1u, occIdx);
+        let occCount = WaveActiveCountBits(true);
+        uint occBase = 0u;
+        if (WaveIsFirstLane())
+        {
+            InterlockedAdd(uOccludedQuads[0], occCount, occBase);
+        }
+        let occIdx = WaveReadLaneFirst(occBase) + WavePrefixCountBits(true);
         if (occIdx < kMaxOccludedQuads)
         {
             uOccludedQuads[1u + occIdx] = primId;
@@ -80,6 +86,16 @@ bool tryCullQuadByHiZ(FrameUniforms frame, ClipSetupResult setup, uint primId, b
         return false;
     }
     return true;
+}
+
+void addMicroQuadDiagWave()
+{
+    let microCount = WaveActiveCountBits(true);
+    if (microCount > 0u && WaveIsFirstLane())
+    {
+        uint prevMicro = 0u;
+        InterlockedAdd(uDiagCounters[DIAG_MICRO_RASTERIZED_QUADS], microCount, prevMicro);
+    }
 }
 
 void processStream0Quad(
@@ -98,20 +114,30 @@ void processStream0Quad(
     }
 
     let primId = packStaticPrimId(PRIM_STREAM_STATIC_VOXEL, slot, localIdx);
-    let setup = setupClipQuad(
+    let pre = preSetupClipQuad(
         quadOrigin,
         basis.tU * size.x,
         basis.tV * size.y,
         frame.camRelViewProj,
         frame.viewportAndTiles.xy,
         frame.timingAndClip.y,
+        false);
+
+    if (!pre.valid || tryCullQuadByHiZ(frame, pre.pixelRect, pre.maxNdcZ, primId, testHiZ, recordOccluded))
+    {
+        return;
+    }
+
+    let setup = finalizeClipQuad(
+        pre,
+        frame.viewportAndTiles.xy,
         true,
         false,
         primId,
         RENDER_LAYER_OPAQUE,
         unpackQuadMaterialId(q));
 
-    if (!setup.valid || tryCullQuadByHiZ(frame, setup, primId, testHiZ, recordOccluded))
+    if (!setup.valid)
     {
         return;
     }
@@ -120,8 +146,7 @@ void processStream0Quad(
     {
         rasterizeMicroQuadOpaque(
             setup.rq, setup.pixelRect, frame.viewportAndTiles, uVisBuffer, uTileTotalCounts);
-        uint prevMicro = 0u;
-        InterlockedAdd(uDiagCounters[DIAG_MICRO_RASTERIZED_QUADS], 1u, prevMicro);
+        addMicroQuadDiagWave();
     }
     else
     {
@@ -135,20 +160,31 @@ void processStream1Quad(
     let gq = uStaticGeneralQuads[uSectionMetas[slot].generalQuadOffset + localIdx];
     let renderLayer = getGeneralRenderLayer(gq);
     let primId = packStaticPrimId(PRIM_STREAM_STATIC_GENERAL, slot, localIdx);
-    let setup = setupClipQuad(
+    let isTriangle = isGeneralTriangle(gq);
+    let pre = preSetupClipQuad(
         secOrigin + gq.origin,
         gq.edgeU,
         gq.edgeV,
         frame.camRelViewProj,
         frame.viewportAndTiles.xy,
         frame.timingAndClip.y,
+        isTriangle);
+
+    if (!pre.valid || tryCullQuadByHiZ(frame, pre.pixelRect, pre.maxNdcZ, primId, testHiZ, recordOccluded))
+    {
+        return;
+    }
+
+    let setup = finalizeClipQuad(
+        pre,
+        frame.viewportAndTiles.xy,
         isGeneralDoubleSided(gq),
-        isGeneralTriangle(gq),
+        isTriangle,
         primId,
         renderLayer,
         gq.materialId);
 
-    if (!setup.valid || tryCullQuadByHiZ(frame, setup, primId, testHiZ, recordOccluded))
+    if (!setup.valid)
     {
         return;
     }
@@ -157,8 +193,7 @@ void processStream1Quad(
     {
         rasterizeMicroQuadOpaque(
             setup.rq, setup.pixelRect, frame.viewportAndTiles, uVisBuffer, uTileTotalCounts);
-        uint prevMicro = 0u;
-        InterlockedAdd(uDiagCounters[DIAG_MICRO_RASTERIZED_QUADS], 1u, prevMicro);
+        addMicroQuadDiagWave();
     }
     else if (renderLayer == RENDER_LAYER_CUTOUT && shouldMicroRasterize(setup, kMicroCutoutMaxPixels))
     {
@@ -180,8 +215,7 @@ void processStream1Quad(
                 uCutoutAlphaMasks, g_Textures[NonUniformResourceIndex(texSlot)],
                 uVisBuffer, uTileTotalCounts, uDiagCounters);
         }
-        uint prevMicro = 0u;
-        InterlockedAdd(uDiagCounters[DIAG_MICRO_RASTERIZED_QUADS], 1u, prevMicro);
+        addMicroQuadDiagWave();
     }
     else
     {

@@ -51,7 +51,7 @@ void clearMain(uint3 tid : SV_DispatchThreadID)
             : 0u;
     }
 
-    if (idx < 2u)
+    if (idx < 4u)
     {
         uSetupCountBuf[idx] = 0u;
     }

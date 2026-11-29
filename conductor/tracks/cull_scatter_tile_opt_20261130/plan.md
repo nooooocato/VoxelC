@@ -14,7 +14,7 @@ Follows `conductor/workflow.md` (TDD Red → Green → Refactor, `./gradlew test
   - [x] Run `./gradlew :voxelc-core:test` to confirm all tests pass (Green phase).
 - [x] Task: Phase Verification & Checkpoint (Refer to workflow.md)
 
-## Phase 2: Data-Driven GPU Profile System & Micro-Scatter Routing Upgrade (`voxelc-core` & `voxelc-adapter`)
+## Phase 2: Data-Driven GPU Profile System & Micro-Scatter Routing Upgrade (`voxelc-core` & `voxelc-adapter`) [checkpoint: f2de8e9]
 
 - [x] Task: Write failing GPU Profile & routing tests (Red phase)
   - [x] Add unit tests for classpath JSON GPU Profile cascade (`default → tier → vendor → arch/device`), verifying TBDR keeps `resolutionScaleEnabled=false` (`4–8 px`) while IMR applies capped resolution scaling (`<= 64 px`).
@@ -25,11 +25,11 @@ Follows `conductor/workflow.md` (TDD Red → Green → Refactor, `./gradlew test
   - [x] Forward resolution-aware capped `MICRO_MAX_PIXELS` / `MICRO_CUTOUT_MAX_PIXELS` macros in `VoxelCGpuBridge` / `VoxelCLiveRenderer` on viewport resize and shader compilation.
   - [x] Upgrade `quad_setup_common.slang` (`ClipSetupResult` real screen coverage + thin-strip `min(w, h) <= 2` fast path with bounded pixel loop) and tighten `raster_larrabee.slang` Early-Z refresh interval for small chunks.
   - [x] Run `./gradlew test` to confirm all tests pass (Green phase).
-- [~] Task: Phase Verification & Checkpoint (Refer to workflow.md)
+- [x] Task: Phase Verification & Checkpoint (Refer to workflow.md)
 
 ## Phase 3: `TRANSLUCENT` Subblock Early-Z & `TILE_HEATMAP` Bitmask Cleanup (`voxelc-core`)
 
-- [ ] Task: Write failing SPIR-V & bitmask contract tests (Red phase)
+- [~] Task: Write failing SPIR-V & bitmask contract tests (Red phase)
   - [ ] Add unit tests verifying `config.slang` exports `kTileFlagHasMicro = 0x40000000u` and `kTileCountMask = 0x3FFFFFFFu`, `raster_translucent.slang` compiles cleanly with `g_HalfSubblockMinDepth[16]`, and `debug_blit.slang` / `blit_voxel.slang` / `quad_setup_common.slang` compile cleanly to SPIR-V 1.5.
   - [ ] Run `./gradlew :voxelc-core:test` to confirm new tests fail (Red phase).
 - [ ] Task: Implement 8×4 Subblock Early-Z & `uTileTotalCounts` bit-30 compression

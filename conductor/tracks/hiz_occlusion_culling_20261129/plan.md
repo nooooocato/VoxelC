@@ -37,22 +37,22 @@ Follows `conductor/workflow.md` (TDD Red → Green → Refactor, `./gradlew test
     - [x] Run `./gradlew :voxelc-core:test` to confirm all tests pass (Green phase).
 - [x] Task: Phase Verification & Checkpoint (Refer to workflow.md) [a5fcc78]
 
-## Phase 3: Hybrid Front-End Visibility Bridge, Auto-Recovery & `twoPhaseHiZEnabled` Wiring (`voxelc-adapter`)
+## Phase 3: Hybrid Front-End Visibility Bridge, Auto-Recovery & `twoPhaseHiZEnabled` Wiring (`voxelc-adapter`) [checkpoint: 12e8a2b]
 
-- [ ] Task: Write failing unit tests for hybrid visibility selection, fallback toggle, missing-section recovery, and `twoPhaseHiZEnabled` gating (Red phase)
-    - [ ] Add unit tests in `voxelc-adapter` for hybrid slot selection (vanilla visible keys within `effectiveRenderDistance` + in-frustum resident keys in `(effectiveRenderDistance, maxFrustumDistance]`, plus pure-GPU fallback when `hybridCpuOcclusionEnabled == false` or `visibleSections` is unavailable).
-    - [ ] Add unit tests for budgeted missing-section recovery (`maxUploadsPerFrame` cap + in-flight cooldown dedup).
-    - [ ] Add unit tests for effective `hiZMode` resolution respecting `config.twoPhaseHiZEnabled()` and `hiZPyramidPrimed` reset on toggle off → on.
-    - [ ] Run `./gradlew test` to confirm new tests fail (Red phase).
-- [ ] Task: Implement primary-camera-only `VanillaVisibilityBridge` & hybrid visibility / retention coordinator in `voxelc-adapter`
-    - [ ] Extract `LevelRenderer.visibleSections()` coordinates and `effectiveRenderDistance` behind a focused primary-camera adapter helper with a clean runtime `hybridCpuOcclusionEnabled` toggle (keeping `VoxelCGpuBridge.java` clean and cohesive).
-    - [ ] Map visible sections to resident `VmaRegionArena` slots, append out-of-vanilla-range in-frustum resident slots, and mark missing non-empty visible sections dirty (`setDirty(false)`) up to `config.maxUploadsPerFrame()` with cooldown dedup.
-- [ ] Task: Wire `twoPhaseHiZEnabled`, real frustum predicate, compact dispatch count, and periodic grace eviction into `VoxelCGpuBridge`
-    - [ ] Pass `hiZMode = (config.twoPhaseHiZEnabled() && hiZPyramidPrimed) ? 1 : 0` and reset `hiZPyramidPrimed = false` when toggling `twoPhaseHiZEnabled` off → on.
-    - [ ] Replace `_ -> true` in `arena.uploadSection(...)` with `SectionFrustumCuller`, invoke `touchSectionSlots`, and run periodic `evictOutOfRetentionWithGrace` sweeps (passing `minRetentionFloorDist = 0` by default, ready for future Shadow/RTGI hooks).
-    - [ ] Dispatch `quad_setup` with compact `dispatchedSectionCount` (and write it into `FrameUniforms.activeSectionSlots`) while preserving exact `residentSections` telemetry.
-    - [ ] Run `./gradlew test` to confirm all tests across all 4 modules pass (Green phase).
-- [ ] Task: Phase Verification & Checkpoint (Refer to workflow.md)
+- [x] Task: Write failing unit tests for hybrid visibility selection, fallback toggle, missing-section recovery, and `twoPhaseHiZEnabled` gating (Red phase) [12e8a2b]
+    - [x] Add unit tests in `voxelc-adapter` for hybrid slot selection (vanilla visible keys within `effectiveRenderDistance` + in-frustum resident keys in `(effectiveRenderDistance, maxFrustumDistance]`, plus pure-GPU fallback when `hybridCpuOcclusionEnabled == false` or `visibleSections` is unavailable).
+    - [x] Add unit tests for budgeted missing-section recovery (`maxUploadsPerFrame` cap + in-flight cooldown dedup).
+    - [x] Add unit tests for effective `hiZMode` resolution respecting `config.twoPhaseHiZEnabled()` and `hiZPyramidPrimed` reset on toggle off → on.
+    - [x] Run `./gradlew test` to confirm new tests fail (Red phase).
+- [x] Task: Implement primary-camera-only `VanillaVisibilityBridge` & hybrid visibility / retention coordinator in `voxelc-adapter` [12e8a2b]
+    - [x] Extract `LevelRenderer.visibleSections()` coordinates and `effectiveRenderDistance` behind a focused primary-camera adapter helper with a clean runtime `hybridCpuOcclusionEnabled` toggle (keeping `VoxelCGpuBridge.java` clean and cohesive).
+    - [x] Map visible sections to resident `VmaRegionArena` slots, append out-of-vanilla-range in-frustum resident slots, and mark missing non-empty visible sections dirty (`setDirty(false)`) up to `config.maxUploadsPerFrame()` with cooldown dedup.
+- [x] Task: Wire `twoPhaseHiZEnabled`, real frustum predicate, compact dispatch count, and periodic grace eviction into `VoxelCGpuBridge` [12e8a2b]
+    - [x] Pass `hiZMode = (config.twoPhaseHiZEnabled() && hiZPyramidPrimed) ? 1 : 0` and reset `hiZPyramidPrimed = false` when toggling `twoPhaseHiZEnabled` off → on.
+    - [x] Replace `_ -> true` in `arena.uploadSection(...)` with `SectionFrustumCuller`, invoke `touchSectionSlots`, and run periodic `evictOutOfRetentionWithGrace` sweeps (passing `minRetentionFloorDist = 0` by default, ready for future Shadow/RTGI hooks).
+    - [x] Dispatch `quad_setup` with compact `dispatchedSectionCount` (and write it into `FrameUniforms.activeSectionSlots`) while preserving exact `residentSections` telemetry.
+    - [x] Run `./gradlew test` to confirm all tests across all 4 modules pass (Green phase).
+- [x] Task: Phase Verification & Checkpoint (Refer to workflow.md) [12e8a2b]
 
 ## Phase 4: Quality Gates & Real-GPU Verification
 

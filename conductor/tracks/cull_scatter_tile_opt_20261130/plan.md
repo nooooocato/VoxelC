@@ -29,14 +29,14 @@ Follows `conductor/workflow.md` (TDD Red → Green → Refactor, `./gradlew test
 
 ## Phase 3: `TRANSLUCENT` Subblock Early-Z & `TILE_HEATMAP` Bitmask Cleanup (`voxelc-core`)
 
-- [~] Task: Write failing SPIR-V & bitmask contract tests (Red phase)
-  - [ ] Add unit tests verifying `config.slang` exports `kTileFlagHasMicro = 0x40000000u` and `kTileCountMask = 0x3FFFFFFFu`, `raster_translucent.slang` compiles cleanly with `g_HalfSubblockMinDepth[16]`, and `debug_blit.slang` / `blit_voxel.slang` / `quad_setup_common.slang` compile cleanly to SPIR-V 1.5.
-  - [ ] Run `./gradlew :voxelc-core:test` to confirm new tests fail (Red phase).
-- [ ] Task: Implement 8×4 Subblock Early-Z & `uTileTotalCounts` bit-30 compression
-  - [ ] Upgrade `raster_translucent.slang` to compute `g_HalfSubblockMinDepth[16]` (64B shared memory) and prune per-8×4-subblock in `classifyBatch`.
-  - [ ] Update `config.slang`, `quad_setup_common.slang` (`recordMicroQuadTiles` read-before-`InterlockedOr` with `kTileFlagHasMicro`), `blit_voxel.slang`, and `debug_blit.slang` (`TILE_HEATMAP` 512 log scale + cold-tint micro-only tiles).
-  - [ ] Run `./gradlew :voxelc-core:test` to confirm all tests pass (Green phase).
-- [ ] Task: Phase Verification & Checkpoint (Refer to workflow.md)
+- [x] Task: Write failing SPIR-V & bitmask contract tests (Red phase)
+  - [x] Add unit tests verifying `config.slang` exports `kTileFlagHasMicro = 0x40000000u` and `kTileCountMask = 0x3FFFFFFFu`, `raster_translucent.slang` compiles cleanly with `g_HalfSubblockMinDepth[16]`, and `debug_blit.slang` / `blit_voxel.slang` / `quad_setup_common.slang` compile cleanly to SPIR-V 1.5.
+  - [x] Run `./gradlew :voxelc-core:test` to confirm new tests fail (Red phase).
+- [x] Task: Implement 8×4 Subblock Early-Z & `uTileTotalCounts` bit-30 compression (`b0c1bef`)
+  - [x] Upgrade `raster_translucent.slang` to compute `g_HalfSubblockMinDepth[16]` (64B shared memory) and prune per-8×4-subblock in `classifyBatch`.
+  - [x] Update `config.slang`, `quad_setup_common.slang` (`recordMicroQuadTiles` read-before-`InterlockedOr` with `kTileFlagHasMicro`), `blit_voxel.slang`, and `debug_blit.slang` (`TILE_HEATMAP` 512 log scale + cold-tint micro-only tiles).
+  - [x] Run `./gradlew :voxelc-core:test` to confirm all tests pass (Green phase).
+- [~] Task: Phase Verification & Checkpoint (Refer to workflow.md)
 
 ## Phase 4: Quality Gates & Real-GPU Verification
 

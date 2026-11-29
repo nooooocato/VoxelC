@@ -27,6 +27,37 @@ import common.shading_common;
 [[vk::binding(12, 0)]] RWTexture2D<float4> uOutColor;
 [[vk::binding(13, 0)]] RWTexture2D<float> uOutDepth;
 
+void loadVoxelQuadAndInvH(
+    uint primId,
+    uint slot,
+    FrameUniforms frame,
+    float2 viewportSize,
+    out int3 sectionCoord,
+    out uint lightGridSlot,
+    out QuadData q,
+    out float3 quadOrigin,
+    out float3 edgeU,
+    out float3 edgeV,
+    out float3 invH0,
+    out float3 invH1,
+    out float3 invH2)
+{
+    let localIdx = unpackPrimLocalIndex(primId);
+    let meta = uSectionMetas[slot];
+    sectionCoord = meta.sectionCoord;
+    lightGridSlot = meta.lightGridSlot;
+    q = uQuads[meta.voxelQuadOffset + localIdx];
+    let basis = buildPlaneBasis(unpackQuadDir(q));
+    let secOrigin = float3(sectionCoord - frame.camSectionAndSlots.xyz) * 16.0 - frame.camFracAndMaxDist.xyz;
+    quadOrigin = secOrigin + float3(unpackQuadPos(q)) + basis.originOffset;
+    let size = float2(unpackQuadSize(q));
+    edgeU = basis.tU * size.x;
+    edgeV = basis.tV * size.y;
+    computeInvScreenHomography(
+        quadOrigin, edgeU, edgeV, frame.camRelViewProj, viewportSize,
+        invH0, invH1, invH2);
+}
+
 [shader("compute")]
 [numthreads(kRasterLocalX, kRasterLocalY, 1)]
 void blitVoxelMain(uint3 tid : SV_DispatchThreadID)
@@ -74,25 +105,15 @@ void blitVoxelMain(uint3 tid : SV_DispatchThreadID)
     float3 invH0;
     float3 invH1;
     float3 invH2;
+    let viewportSize = float2(float(width), float(height));
 
     if (WaveActiveAllEqual(primId))
     {
         if (WaveIsFirstLane())
         {
-            let localIdx0 = unpackPrimLocalIndex(primId);
-            let meta0 = uSectionMetas[slot];
-            sectionCoord = meta0.sectionCoord;
-            lightGridSlot = meta0.lightGridSlot;
-            q = uQuads[meta0.voxelQuadOffset + localIdx0];
-            let basis0 = buildPlaneBasis(unpackQuadDir(q));
-            let secOrigin0 = float3(sectionCoord - frame.camSectionAndSlots.xyz) * 16.0 - frame.camFracAndMaxDist.xyz;
-            quadOrigin = secOrigin0 + float3(unpackQuadPos(q)) + basis0.originOffset;
-            let size0 = float2(unpackQuadSize(q));
-            edgeU = basis0.tU * size0.x;
-            edgeV = basis0.tV * size0.y;
-            computeInvScreenHomography(
-                quadOrigin, edgeU, edgeV, frame.camRelViewProj, float2(float(width), float(height)),
-                invH0, invH1, invH2);
+            loadVoxelQuadAndInvH(
+                primId, slot, frame, viewportSize,
+                sectionCoord, lightGridSlot, q, quadOrigin, edgeU, edgeV, invH0, invH1, invH2);
         }
         sectionCoord = WaveReadLaneFirst(sectionCoord);
         lightGridSlot = WaveReadLaneFirst(lightGridSlot);
@@ -107,20 +128,9 @@ void blitVoxelMain(uint3 tid : SV_DispatchThreadID)
     }
     else
     {
-        let localIdx = unpackPrimLocalIndex(primId);
-        let meta = uSectionMetas[slot];
-        sectionCoord = meta.sectionCoord;
-        lightGridSlot = meta.lightGridSlot;
-        q = uQuads[meta.voxelQuadOffset + localIdx];
-        let basis0 = buildPlaneBasis(unpackQuadDir(q));
-        let secOrigin0 = float3(sectionCoord - frame.camSectionAndSlots.xyz) * 16.0 - frame.camFracAndMaxDist.xyz;
-        quadOrigin = secOrigin0 + float3(unpackQuadPos(q)) + basis0.originOffset;
-        let size0 = float2(unpackQuadSize(q));
-        edgeU = basis0.tU * size0.x;
-        edgeV = basis0.tV * size0.y;
-        computeInvScreenHomography(
-            quadOrigin, edgeU, edgeV, frame.camRelViewProj, float2(float(width), float(height)),
-            invH0, invH1, invH2);
+        loadVoxelQuadAndInvH(
+            primId, slot, frame, viewportSize,
+            sectionCoord, lightGridSlot, q, quadOrigin, edgeU, edgeV, invH0, invH1, invH2);
     }
 
     let dir = unpackQuadDir(q);

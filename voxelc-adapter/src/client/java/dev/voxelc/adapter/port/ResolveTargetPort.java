@@ -12,8 +12,22 @@ import org.lwjgl.vulkan.VkCommandBuffer;
  */
 public interface ResolveTargetPort extends AutoCloseable {
 
+    /**
+     * Ensures host resolve targets are allocated and sized for the given viewport dimensions.
+     *
+     * @param width  viewport width in pixels
+     * @param height viewport height in pixels
+     */
     void ensureTargets(int width, int height);
 
+    /**
+     * Ensures fullscreen resolve graphics pipelines are compiled from the given GLSL sources.
+     *
+     * @param vertexGlsl      fullscreen triangle vertex shader GLSL
+     * @param overlayFragGlsl color+depth overlay resolve fragment shader GLSL
+     * @param depthFragGlsl   depth-only resolve fragment shader GLSL
+     * @param diffFragGlsl    vanilla diff-compare fragment shader GLSL
+     */
     void ensurePipelines(String vertexGlsl, String overlayFragGlsl, String depthFragGlsl, String diffFragGlsl);
 
     /**
@@ -21,6 +35,11 @@ public interface ResolveTargetPort extends AutoCloseable {
      * Implementations should cache the direct-write target on resize (zero per-frame allocation)
      * and fall back to {@code fallbackResources} when {@code requiresHdrSceneColor} is true
      * and the host backend only provides an LDR {@code RGBA8_UNORM} storage target.
+     *
+     * @param requiresHdrSceneColor     {@code true} when the active pipeline requires {@code HDR_RGBA16F}
+     * @param fallbackResources         internal VMA viewport resources for copy-fallback mode
+     * @param internalImagesInitialized whether internal viewport images are already initialized
+     * @return the {@link ComputeOutputTarget} to bind for compute passes
      */
     ComputeOutputTarget acquireComputeOutputTarget(
             boolean requiresHdrSceneColor,
@@ -30,6 +49,13 @@ public interface ResolveTargetPort extends AutoCloseable {
     /**
      * Copies {@code internalColorImage}/{@code internalDepthImage} into the host resolve targets
      * if the active frame did not write directly to them; no-op on the zero-copy direct-write path.
+     *
+     * @param cmd                active Vulkan command buffer
+     * @param internalColorImage internal VMA color image handle
+     * @param internalDepthImage internal VMA depth image handle
+     * @param width              viewport width in pixels
+     * @param height             viewport height in pixels
+     * @param copyDepth          whether depth should also be copied
      */
     void copyFromInternalOverlayIfNeeded(
             VkCommandBuffer cmd,
@@ -39,8 +65,19 @@ public interface ResolveTargetPort extends AutoCloseable {
             int height,
             boolean copyDepth);
 
+    /**
+     * Resolves VoxelC's overlay output onto Minecraft's main {@link RenderTarget}.
+     *
+     * @param mode       active debug/shaded view mode
+     * @param mainTarget Minecraft's main render target
+     */
     void resolveToMainTarget(DebugViewMode mode, RenderTarget mainTarget);
 
+    /**
+     * Resolves the F10 vanilla diff-compare view onto Minecraft's main {@link RenderTarget}.
+     *
+     * @param mainTarget Minecraft's main render target
+     */
     void resolveDiffToMainTarget(RenderTarget mainTarget);
 
     @Override

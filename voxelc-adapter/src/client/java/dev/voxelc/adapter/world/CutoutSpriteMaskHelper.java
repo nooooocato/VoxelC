@@ -41,6 +41,13 @@ public final class CutoutSpriteMaskHelper {
         SPRITE_ALPHA_CACHE.clear();
     }
 
+    /** Orientation of a full-sprite static UV mapping relative to {@code quadUv}. */
+    public enum UvOrientation {
+        NONE,
+        IDENTITY,
+        TRANSPOSED
+    }
+
     /**
      * Returns {@code true} only when {@code animated} is {@code false} and the quad's affine UV
      * basis {@code (u0, v0) + s*(duU, dvU) + t*(duV, dvV)} maps {@code [0,1]^2} strictly onto the
@@ -59,20 +66,53 @@ public final class CutoutSpriteMaskHelper {
             float spriteV1,
             boolean animated
     ) {
+        return classifyFullStaticSpriteUv(
+                u0, v0, duU, dvU, duV, dvV, spriteU0, spriteV0, spriteU1, spriteV1, animated)
+                == UvOrientation.IDENTITY;
+    }
+
+    /**
+     * Classifies whether a quad's affine UV basis maps {@code [0,1]^2} strictly onto the full
+     * static sprite rectangle in either {@link UvOrientation#IDENTITY} or
+     * {@link UvOrientation#TRANSPOSED} (Minecraft {@code BakedQuad} corner order) orientation.
+     */
+    public static UvOrientation classifyFullStaticSpriteUv(
+            float u0,
+            float v0,
+            float duU,
+            float dvU,
+            float duV,
+            float dvV,
+            float spriteU0,
+            float spriteV0,
+            float spriteU1,
+            float spriteV1,
+            boolean animated
+    ) {
         if (animated) {
-            return false;
+            return UvOrientation.NONE;
         }
         float spanU = spriteU1 - spriteU0;
         float spanV = spriteV1 - spriteV0;
         if (spanU <= UV_EPSILON || spanV <= UV_EPSILON) {
-            return false;
+            return UvOrientation.NONE;
         }
-        return Math.abs(u0 - spriteU0) <= UV_EPSILON
-                && Math.abs(v0 - spriteV0) <= UV_EPSILON
-                && Math.abs(duU - spanU) <= UV_EPSILON
+        if (Math.abs(u0 - spriteU0) > UV_EPSILON || Math.abs(v0 - spriteV0) > UV_EPSILON) {
+            return UvOrientation.NONE;
+        }
+        if (Math.abs(duU - spanU) <= UV_EPSILON
                 && Math.abs(dvU) <= UV_EPSILON
                 && Math.abs(duV) <= UV_EPSILON
-                && Math.abs(dvV - spanV) <= UV_EPSILON;
+                && Math.abs(dvV - spanV) <= UV_EPSILON) {
+            return UvOrientation.IDENTITY;
+        }
+        if (Math.abs(duU) <= UV_EPSILON
+                && Math.abs(dvU - spanV) <= UV_EPSILON
+                && Math.abs(duV - spanU) <= UV_EPSILON
+                && Math.abs(dvV) <= UV_EPSILON) {
+            return UvOrientation.TRANSPOSED;
+        }
+        return UvOrientation.NONE;
     }
 
     /**
@@ -103,10 +143,11 @@ public final class CutoutSpriteMaskHelper {
         if (contents == null || contents.isAnimated()) {
             return 0;
         }
-        if (!isFullUnrotatedStaticSpriteUv(
+        UvOrientation orientation = classifyFullStaticSpriteUv(
                 u0, v0, duU, dvU, duV, dvV,
                 sprite.getU0(), sprite.getV0(), sprite.getU1(), sprite.getV1(),
-                false)) {
+                false);
+        if (orientation == UvOrientation.NONE) {
             return 0;
         }
         int width = contents.width();
@@ -114,31 +155,40 @@ public final class CutoutSpriteMaskHelper {
         if (width < CutoutAlphaMaskLayout.GRID_SIZE || height < CutoutAlphaMaskLayout.GRID_SIZE) {
             return 0;
         }
-        String spriteKey = contents.name().toString();
-        byte[] alphaBytes = getOrExtractAlphaBytes(spriteKey, contents, width, height);
-        if (alphaBytes.length < width * height) {
+        boolean transposed = orientation == UvOrientation.TRANSPOSED;
+        String spriteKey = transposed ? contents.name().toString() + "#T" : contents.name().toString();
+        byte[] alphaBytes = getOrExtractAlphaBytes(spriteKey, contents, width, height, transposed);
+        int maskW = transposed ? height : width;
+        int maskH = transposed ? width : height;
+        if (alphaBytes.length < maskW * maskH) {
             return 0;
         }
         int cutoffMode = fullBright ? GeneralQuadLayout.ALPHA_CUTOFF_0_1 : GeneralQuadLayout.ALPHA_CUTOFF_0_5;
-        return registry.registerOrGet(spriteKey, cutoffMode, width, height, alphaBytes, false);
+        return registry.registerOrGet(spriteKey, cutoffMode, maskW, maskH, alphaBytes, false);
     }
 
     private static byte[] getOrExtractAlphaBytes(
             String spriteKey,
             SpriteContents contents,
             int width,
-            int height
+            int height,
+            boolean transposed
     ) {
         byte[] cached = SPRITE_ALPHA_CACHE.get(spriteKey);
         if (cached != null) {
             return cached;
         }
-        byte[] extracted = extractAlphaBytes(contents, width, height);
+        byte[] extracted = extractAlphaBytes(contents, width, height, transposed);
         byte[] existing = SPRITE_ALPHA_CACHE.putIfAbsent(spriteKey, extracted);
         return existing != null ? existing : extracted;
     }
 
-    private static byte[] extractAlphaBytes(SpriteContents contents, int width, int height) {
+    private static byte[] extractAlphaBytes(
+            SpriteContents contents,
+            int width,
+            int height,
+            boolean transposed
+    ) {
         if (ORIGINAL_IMAGE_FIELD == null) {
             return NO_ALPHA;
         }
@@ -150,10 +200,19 @@ public final class CutoutSpriteMaskHelper {
                 return NO_ALPHA;
             }
             byte[] alpha = new byte[width * height];
-            for (int y = 0; y < height; y++) {
-                int row = y * width;
+            if (!transposed) {
+                for (int y = 0; y < height; y++) {
+                    int row = y * width;
+                    for (int x = 0; x < width; x++) {
+                        alpha[row + x] = (byte) ((img.getPixel(x, y) >>> 24) & 0xFF);
+                    }
+                }
+            } else {
                 for (int x = 0; x < width; x++) {
-                    alpha[row + x] = (byte) ((img.getPixel(x, y) >>> 24) & 0xFF);
+                    int row = x * height;
+                    for (int y = 0; y < height; y++) {
+                        alpha[row + y] = (byte) ((img.getPixel(x, y) >>> 24) & 0xFF);
+                    }
                 }
             }
             return alpha;

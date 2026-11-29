@@ -46,4 +46,20 @@ final class CutoutSpriteMaskHelperTest {
         assertFalse(CutoutSpriteMaskHelper.isFullUnrotatedStaticSpriteUv(
                 U0, V0, DU, 0.0f, 0.0f, DV, U0, V0, U1, V1, true));
     }
+
+    @Test
+    void classifiesMinecraftTransposedBakedQuadUvOrientation() {
+        org.junit.jupiter.api.Assertions.assertEquals(
+                CutoutSpriteMaskHelper.UvOrientation.TRANSPOSED,
+                CutoutSpriteMaskHelper.classifyFullStaticSpriteUv(
+                        U0, V0, 0.0f, DV, DU, 0.0f, U0, V0, U1, V1, false));
+        org.junit.jupiter.api.Assertions.assertEquals(
+                CutoutSpriteMaskHelper.UvOrientation.IDENTITY,
+                CutoutSpriteMaskHelper.classifyFullStaticSpriteUv(
+                        U0, V0, DU, 0.0f, 0.0f, DV, U0, V0, U1, V1, false));
+        org.junit.jupiter.api.Assertions.assertEquals(
+                CutoutSpriteMaskHelper.UvOrientation.NONE,
+                CutoutSpriteMaskHelper.classifyFullStaticSpriteUv(
+                        U0, V0, 0.0f, DV, DU, 0.0f, U0, V0, U1, V1, true));
+    }
 }

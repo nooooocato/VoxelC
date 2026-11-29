@@ -26,25 +26,25 @@ Follows `conductor/workflow.md` (TDD Red → Green → Refactor, `./gradlew test
   - [x] Run `./gradlew :voxelc-core:test` to confirm all tests pass (Green phase).
 - [x] Task: Phase Verification & Checkpoint (Refer to workflow.md)
 
-## Phase 3: `raster_translucent` Zero-Atomic Early-Z, 8×4 Flush, `invH` Reuse & Half-Tile Split (`voxelc-core`)
+## Phase 3: `raster_translucent` Zero-Atomic Early-Z, 8×4 Flush, `invH` Reuse & Half-Tile Split (`voxelc-core`) [checkpoint: 488ad89]
 
-- [ ] Task: Write failing SPIR-V & contract tests (Red phase)
-  - [ ] Add tests verifying `raster_translucent.slang` compiles cleanly to SPIR-V 1.5 with subgroup-safe `g_HalfSubblockMinDepth[16]` (`WaveActiveMin` + fallback), 8×4 2D Flush, `quadIdx` K-buffer `invH` reuse, and half-tile `TileWorkItem.flags` handling, and `tile_prefix_sum.slang` splits Bin-1 active tiles into `32×16` half-tile `TileWorkItem`s.
-  - [ ] Run `./gradlew :voxelc-core:test` to confirm new tests fail (Red phase).
-- [ ] Task: Implement `raster_translucent` 4-part optimization & Bin-1 half-tile split
-  - [ ] Replace `512 × 2` shared `InterlockedMin` in `raster_translucent.slang` with zero-atomic Wave32 `WaveActiveMin` + non-Wave32 conservative fallback.
-  - [ ] Store `quadIdx` in `g_KPrimId` and resolve `primId` + `invH_row0..2` from `uRasterQuads[quadIdx]` during Flush, eliminating per-pixel/per-layer `computeInvScreenHomography`.
-  - [ ] Remap Flush loop (`i = 0..511`) to `8×4` 2D subblocks per warp to restore `WaveActiveAllEqual(primId)` and 2D texture/LightGrid locality.
-  - [ ] Split Bin-1 active tiles into `32×16` half-tile `TileWorkItem`s in `tile_prefix_sum.slang` (encoding half-tile index in `TileWorkItem.flags`) and update `raster_translucent.slang` to process the assigned half-tile per workgroup.
-  - [ ] Run `./gradlew :voxelc-core:test` to confirm all tests pass (Green phase).
-- [ ] Task: Phase Verification & Checkpoint (Refer to workflow.md)
+- [x] Task: Write failing SPIR-V & contract tests (Red phase)
+  - [x] Add tests verifying `raster_translucent.slang` compiles cleanly to SPIR-V 1.5 with subgroup-safe `g_HalfSubblockMinDepth[16]` (`WaveActiveMin` + fallback), 8×4 2D Flush, `quadIdx` K-buffer `invH` reuse, and half-tile `TileWorkItem.flags` handling, and `tile_prefix_sum.slang` splits Bin-1 active tiles into `32×16` half-tile `TileWorkItem`s.
+  - [x] Run `./gradlew :voxelc-core:test` to confirm new tests fail (Red phase).
+- [x] Task: Implement `raster_translucent` 4-part optimization & Bin-1 half-tile split (488ad89)
+  - [x] Replace `512 × 2` shared `InterlockedMin` in `raster_translucent.slang` with zero-atomic Wave32 `WaveActiveMin` + non-Wave32 conservative fallback.
+  - [x] Store `quadIdx` in `g_KPrimId` and resolve `primId` + `invH_row0..2` from `uRasterQuads[quadIdx]` during Flush, eliminating per-pixel/per-layer `computeInvScreenHomography`.
+  - [x] Remap Flush loop (`i = 0..511`) to `8×4` 2D subblocks per warp to restore `WaveActiveAllEqual(primId)` and 2D texture/LightGrid locality.
+  - [x] Split Bin-1 active tiles into `32×16` half-tile `TileWorkItem`s in `tile_prefix_sum.slang` (encoding half-tile index in `TileWorkItem.flags`) and update `raster_translucent.slang` to process the assigned half-tile per workgroup.
+  - [x] Run `./gradlew :voxelc-core:test` to confirm all tests pass (Green phase).
+- [x] Task: Phase Verification & Checkpoint (Refer to workflow.md)
 
 ## Phase 4: Quality Gates & Real-GPU Verification
 
-- [ ] Task: Run full automated build and duplication gates
-  - [ ] Run `./gradlew build` across all 4 modules.
-  - [ ] Run `npx jscpd` gate and verify duplication `< 3%`.
-- [ ] Task: Real-GPU performance & visual parity verification on GTX 1070
+- [x] Task: Run full automated build and duplication gates
+  - [x] Run `./gradlew build` across all 4 modules.
+  - [x] Run `npx jscpd` gate and verify duplication `< 3%`.
+- [~] Task: Real-GPU performance & visual parity verification on GTX 1070
   - [ ] Capture live telemetry via `http://127.0.0.1:26300/api/metrics` (`1920×1009`, `SHADED`) and verify `QUAD_SETUP`, `PHASE2`, `TRANSLUCENT`, and overall `gpuSpanMs` reductions.
   - [ ] Verify `F10` Vanilla Diff View visual parity and `F8` `TILE_HEATMAP` accuracy.
 - [ ] Task: Phase Verification & Checkpoint (Refer to workflow.md)

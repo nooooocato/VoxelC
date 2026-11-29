@@ -4,16 +4,16 @@ Follows `conductor/workflow.md` (TDD Red → Green → Refactor, `./gradlew test
 
 ## Phase 1: Fast Pre-Homography 2×2 Hi-Z, Wave Aggregation & Selective Phase-2 (`voxelc-core`)
 
-- [ ] Task: Write failing SPIR-V & shader contract tests (Red phase)
-  - [ ] Add unit tests verifying `quad_math.slang` exports `isScreenRectOccludedByHiZ2x2`, `quad_setup.slang` performs Per-Quad Hi-Z before `invH` / `depthPlane` setup and uses Wave aggregation, and `tile_prefix_sum.slang` / `tile_scatter.slang` conditionally skip Bin-1 re-scatter when zero Bin-1 quads resurrect.
-  - [ ] Run `./gradlew :voxelc-core:test` to confirm new tests fail (Red phase).
-- [ ] Task: Implement Pre-Homography 2×2 Hi-Z, Wave aggregation & selective Phase-2
-  - [ ] Implement `isScreenRectOccludedByHiZ2x2` (≤4-tap) in `quad_math.slang` while keeping `isScreenRectOccludedByHiZ` (≤4×4) for Section-level Hi-Z.
-  - [ ] Split `setupClipQuad` / add pre-homography AABB + `maxNdcZ` projection in `quad_setup_common.slang` and run `isScreenRectOccludedByHiZ2x2` before computing `invH`, `depthPlane`, 5 edges, and shoelace area in `quad_setup.slang`.
-  - [ ] Add `WaveActiveCountBits` / `WavePrefixCountBits` / `WaveActiveSum` aggregation for `uSetupCountBuf[0]`, `uOccludedQuads[0]`, and `uDiagCounters`.
-  - [ ] Track Bin-1 Phase-2 resurrections and skip redundant Phase-2 `tile_scatter` Bin-1 re-scatter (and unnecessary 11-mip `HiZBuild` rebuilds) when 0 Bin-1 quads resurrect.
-  - [ ] Run `./gradlew :voxelc-core:test` to confirm all tests pass (Green phase).
-- [ ] Task: Phase Verification & Checkpoint (Refer to workflow.md)
+- [x] Task: Write failing SPIR-V & shader contract tests (Red phase)
+  - [x] Add unit tests verifying `quad_math.slang` exports `isScreenRectOccludedByHiZ2x2`, `quad_setup.slang` performs Per-Quad Hi-Z before `invH` / `depthPlane` setup and uses Wave aggregation, and `tile_prefix_sum.slang` / `tile_scatter.slang` conditionally skip Bin-1 re-scatter when zero Bin-1 quads resurrect.
+  - [x] Run `./gradlew :voxelc-core:test` to confirm new tests fail (Red phase).
+- [x] Task: Implement Pre-Homography 2×2 Hi-Z, Wave aggregation & selective Phase-2 (2963cae)
+  - [x] Implement `isScreenRectOccludedByHiZ2x2` (≤4-tap) in `quad_math.slang` while keeping `isScreenRectOccludedByHiZ` (≤4×4) for Section-level Hi-Z.
+  - [x] Split `setupClipQuad` / add pre-homography AABB + `maxNdcZ` projection in `quad_setup_common.slang` and run `isScreenRectOccludedByHiZ2x2` before computing `invH`, `depthPlane`, 5 edges, and shoelace area in `quad_setup.slang`.
+  - [x] Add `WaveActiveCountBits` / `WavePrefixCountBits` / `WaveActiveSum` aggregation for `uSetupCountBuf[0]`, `uOccludedQuads[0]`, and `uDiagCounters`.
+  - [x] Track Bin-1 Phase-2 resurrections and skip redundant Phase-2 `tile_scatter` Bin-1 re-scatter (and unnecessary 11-mip `HiZBuild` rebuilds) when 0 Bin-1 quads resurrect.
+  - [x] Run `./gradlew :voxelc-core:test` to confirm all tests pass (Green phase).
+- [~] Task: Phase Verification & Checkpoint (Refer to workflow.md)
 
 ## Phase 2: IMR Micro-Scatter Threshold & Thin-Strip Tuning (`voxelc-core`)
 

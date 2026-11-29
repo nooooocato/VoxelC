@@ -7,6 +7,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.Supplier;
 import net.minecraft.tags.FluidTags;
+import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.RenderShape;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.material.FluidState;
@@ -82,7 +83,7 @@ public final class BlockProfileRegistry {
     }
 
     private static BlockRenderProfile defaultClassify(BlockState state, FluidState fluid) {
-        boolean emissive = state.getLightEmission() >= 15;
+        boolean emissive = state.getLightEmission() >= 15 || state.is(Blocks.MAGMA_BLOCK);
         boolean lightPermeable = state.isLightPermeable();
         if (!fluid.isEmpty()) {
             boolean isLava = fluid.is(FluidTags.LAVA);

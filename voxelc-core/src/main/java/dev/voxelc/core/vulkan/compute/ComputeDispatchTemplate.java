@@ -30,7 +30,7 @@ public final class ComputeDispatchTemplate {
      * @param sectionOrder        distance-sorted resident section slot indices
      * @param rasterQuads         emitted 144B {@code RasterQuad[]} buffer
      * @param quadTileRects       per-quad tile bounding rects
-     * @param setupCountBuf       2-word setup count / Phase 1 watermark buffer
+     * @param setupCountBuf       4-word setup count / Phase 1 watermark / Phase 2 Bin-1 flag buffer
      * @param tileCounts          dual-bin per-tile quad counts
      * @param tileOffsets         dual-bin per-tile prefix offsets
      * @param tileCursors         dual-bin per-tile scatter cursors

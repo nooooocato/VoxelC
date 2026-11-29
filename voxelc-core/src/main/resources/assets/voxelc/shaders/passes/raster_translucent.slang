@@ -44,12 +44,25 @@ groupshared uint g_TransBatchQuadIdx[kTranslucentBatchSize];
 groupshared uint g_TransBatchMask[kTranslucentBatchSize];
 groupshared uint g_WgPruned;
 
+bool isQuadInFrontOnTie(uint aQuadIdx, uint bQuadIdx)
+{
+    if (bQuadIdx == EMPTY_PRIM_ID)
+    {
+        return true;
+    }
+    if (aQuadIdx == EMPTY_PRIM_ID)
+    {
+        return false;
+    }
+    return uRasterQuads[aQuadIdx].primId > uRasterQuads[bQuadIdx].primId;
+}
+
 void insertKBufferLayer(uint halfIdx, float fragDepth, uint quadIdx)
 {
     // Sorted descending by Reversed-Z (slot 0 = nearest, slot 3 = farthest of top 4).
-    // Equal-depth coplanar layers tie-break by submission order (larger quadIdx in front).
+    // Equal-depth coplanar layers (e.g. banner patterns) tie-break deterministically by primId.
     let backD = g_KDepth[3][halfIdx];
-    if (fragDepth < backD || (fragDepth == backD && quadIdx <= g_KPrimId[3][halfIdx]))
+    if (fragDepth < backD || (fragDepth == backD && !isQuadInFrontOnTie(quadIdx, g_KPrimId[3][halfIdx])))
     {
         return;
     }
@@ -59,7 +72,7 @@ void insertKBufferLayer(uint halfIdx, float fragDepth, uint quadIdx)
     for (int s = 0; s < 4; ++s)
     {
         let curD = g_KDepth[s][halfIdx];
-        if (insD > curD || (insD == curD && insId > g_KPrimId[s][halfIdx]))
+        if (insD > curD || (insD == curD && isQuadInFrontOnTie(insId, g_KPrimId[s][halfIdx])))
         {
             let tmpD = curD;
             let tmpId = g_KPrimId[s][halfIdx];

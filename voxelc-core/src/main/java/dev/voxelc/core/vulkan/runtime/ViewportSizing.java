@@ -29,7 +29,7 @@ import dev.voxelc.core.layout.VisBuffer64;
  * @param activeTileWorkListBytes  dual-bin {@code TileWorkItem} work list size
  * @param rasterQuadsBytes         144B {@code RasterQuad} buffer size
  * @param quadTileRectsBytes       16B {@code quadTileRects} buffer size
- * @param setupCountBufBytes       8B setup counters size
+ * @param setupCountBufBytes       16B (4-word) setup counters / Phase 1 watermark / Phase 2 Bin-1 flag size
  * @param occludedSectionListBytes occluded section list size
  * @param occludedQuadsBytes       Phase 1 Hi-Z occluded quad {@code primId} list size ({@code 262,144 × 4B})
  * @param sectionOrderBytes        sorted section slot order size

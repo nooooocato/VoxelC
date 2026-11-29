@@ -325,6 +325,27 @@ final class VoxelCGpuBridge implements AutoCloseable {
         lastCamZ = camFrame.camPosZ();
         hasLastCamera = true;
 
+        if ((frameIndex % 30L) == 0L) {
+            int camSecX = Math.floorDiv((int) Math.floor(lastCamX), 16);
+            int camSecY = Math.floorDiv((int) Math.floor(lastCamY), 16);
+            int camSecZ = Math.floorDiv((int) Math.floor(lastCamZ), 16);
+            int evicted = arena.evictOutOfRetentionWithGrace(
+                    config.maxFrustumDistance(),
+                    config.outOfFrustumRetentionDistance(),
+                    0,
+                    frameIndex,
+                    60L,
+                    key -> SectionFrustumCuller.intersectsSection(
+                            lastFrustumPlanes, key.sx(), key.sy(), key.sz(), lastCamX, lastCamY, lastCamZ),
+                    key -> Math.max(
+                            Math.abs(key.sx() - camSecX),
+                            Math.max(Math.abs(key.sy() - camSecY), Math.abs(key.sz() - camSecZ)))
+            );
+            if (evicted > 0) {
+                sectionSortDirty = true;
+            }
+        }
+
         Minecraft mc = Minecraft.getInstance();
         int dispatchedSections = vanillaVisibilityBridge.preparePrimaryCameraDispatch(
                 mc,
@@ -354,27 +375,6 @@ final class VoxelCGpuBridge implements AutoCloseable {
                     sectionSortDirty);
             sectionSortDirty = false;
             dispatchedSections = arena.activeSectionSlotBound();
-        }
-
-        if ((frameIndex % 30L) == 0L) {
-            int camSecX = Math.floorDiv((int) Math.floor(lastCamX), 16);
-            int camSecY = Math.floorDiv((int) Math.floor(lastCamY), 16);
-            int camSecZ = Math.floorDiv((int) Math.floor(lastCamZ), 16);
-            int evicted = arena.evictOutOfRetentionWithGrace(
-                    config.maxFrustumDistance(),
-                    config.outOfFrustumRetentionDistance(),
-                    0,
-                    frameIndex,
-                    60L,
-                    key -> SectionFrustumCuller.intersectsSection(
-                            lastFrustumPlanes, key.sx(), key.sy(), key.sz(), lastCamX, lastCamY, lastCamZ),
-                    key -> Math.max(
-                            Math.abs(key.sx() - camSecX),
-                            Math.max(Math.abs(key.sy() - camSecY), Math.abs(key.sz() - camSecZ)))
-            );
-            if (evicted > 0) {
-                sectionSortDirty = true;
-            }
         }
 
         ShadingUniformsLayout.ShadingUniforms shadingUniforms =

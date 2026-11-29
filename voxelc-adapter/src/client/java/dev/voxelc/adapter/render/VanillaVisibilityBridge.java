@@ -241,7 +241,8 @@ final class VanillaVisibilityBridge {
         double dx = (sx * 16.0 + 8.0) - camX;
         double dy = (sy * 16.0 + 8.0) - camY;
         double dz = (sz * 16.0 + 8.0) - camZ;
-        long distSq = Math.min((1L << 48) - 1L, Math.round(dx * dx + dy * dy + dz * dz));
+        long maxDistSq = (1L << (63 - PrimId.OWNER_SLOT_BITS)) - 1L;
+        long distSq = Math.min(maxDistSq, Math.round(dx * dx + dy * dy + dz * dz));
         return (distSq << PrimId.OWNER_SLOT_BITS) | (long) slot;
     }
 }

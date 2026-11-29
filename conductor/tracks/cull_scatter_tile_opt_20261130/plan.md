@@ -16,16 +16,16 @@ Follows `conductor/workflow.md` (TDD Red → Green → Refactor, `./gradlew test
 
 ## Phase 2: Data-Driven GPU Profile System & Micro-Scatter Routing Upgrade (`voxelc-core` & `voxelc-adapter`)
 
-- [~] Task: Write failing GPU Profile & routing tests (Red phase)
-  - [ ] Add unit tests for classpath JSON GPU Profile cascade (`default → tier → vendor → arch/device`), verifying TBDR keeps `resolutionScaleEnabled=false` (`4–8 px`) while IMR applies capped resolution scaling (`<= 64 px`).
-  - [ ] Add SPIR-V 1.5 compilation & contract tests for `quad_setup_common.slang`, `quad_setup.slang`, `quad_setup_dynamic.slang`, and `raster_larrabee.slang` (real-area / thin-strip micro-quad routing + tightened Early-Z refresh interval).
-  - [ ] Run `./gradlew test` to confirm new tests fail (Red phase).
-- [ ] Task: Implement JSON GPU Profile loader & upgrade Micro-Scatter routing
-  - [ ] Add `GpuProfileRegistry` + classpath JSON profiles (`default.json`, `tier_imr.json`, `tier_tbdr.json`, vendor/arch overrides) in `voxelc-core` and wire into `AdaptiveParameterSolver`.
-  - [ ] Forward resolution-aware capped `MICRO_MAX_PIXELS` / `MICRO_CUTOUT_MAX_PIXELS` macros in `VoxelCGpuBridge` / `VoxelCLiveRenderer` on viewport resize and shader compilation.
-  - [ ] Upgrade `quad_setup_common.slang` (`ClipSetupResult` real screen coverage + thin-strip `min(w, h) <= 2` fast path with bounded pixel loop) and tighten `raster_larrabee.slang` Early-Z refresh interval for small chunks.
-  - [ ] Run `./gradlew test` to confirm all tests pass (Green phase).
-- [ ] Task: Phase Verification & Checkpoint (Refer to workflow.md)
+- [x] Task: Write failing GPU Profile & routing tests (Red phase)
+  - [x] Add unit tests for classpath JSON GPU Profile cascade (`default → tier → vendor → arch/device`), verifying TBDR keeps `resolutionScaleEnabled=false` (`4–8 px`) while IMR applies capped resolution scaling (`<= 64 px`).
+  - [x] Add SPIR-V 1.5 compilation & contract tests for `quad_setup_common.slang`, `quad_setup.slang`, `quad_setup_dynamic.slang`, and `raster_larrabee.slang` (real-area / thin-strip micro-quad routing + tightened Early-Z refresh interval).
+  - [x] Run `./gradlew test` to confirm new tests fail (Red phase).
+- [x] Task: Implement JSON GPU Profile loader & upgrade Micro-Scatter routing (`f2de8e9`)
+  - [x] Add `GpuProfileRegistry` + classpath JSON profiles (`default.json`, `tier_imr.json`, `tier_tbdr.json`, vendor/arch overrides) in `voxelc-core` and wire into `AdaptiveParameterSolver`.
+  - [x] Forward resolution-aware capped `MICRO_MAX_PIXELS` / `MICRO_CUTOUT_MAX_PIXELS` macros in `VoxelCGpuBridge` / `VoxelCLiveRenderer` on viewport resize and shader compilation.
+  - [x] Upgrade `quad_setup_common.slang` (`ClipSetupResult` real screen coverage + thin-strip `min(w, h) <= 2` fast path with bounded pixel loop) and tighten `raster_larrabee.slang` Early-Z refresh interval for small chunks.
+  - [x] Run `./gradlew test` to confirm all tests pass (Green phase).
+- [~] Task: Phase Verification & Checkpoint (Refer to workflow.md)
 
 ## Phase 3: `TRANSLUCENT` Subblock Early-Z & `TILE_HEATMAP` Bitmask Cleanup (`voxelc-core`)
 

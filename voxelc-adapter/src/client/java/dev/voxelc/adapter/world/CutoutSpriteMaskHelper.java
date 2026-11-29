@@ -32,6 +32,8 @@ public final class CutoutSpriteMaskHelper {
             f.setAccessible(true);
             return f;
         } catch (ReflectiveOperationException ignored) {
+            org.slf4j.LoggerFactory.getLogger(CutoutSpriteMaskHelper.class)
+                    .warn("SpriteContents.originalImage unavailable; cutout alpha mask fast path disabled.");
             return null;
         }
     }

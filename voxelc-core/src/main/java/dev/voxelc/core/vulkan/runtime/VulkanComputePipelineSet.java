@@ -60,6 +60,28 @@ public final class VulkanComputePipelineSet implements AutoCloseable {
             long bindlessSet1Layout,
             boolean subgroupSizeControlEnabled
     ) {
+        this(device, spirvByPass, bindlessSet1Layout, subgroupSizeControlEnabled, 32, 32);
+    }
+
+    /**
+     * Compiles native Vulkan compute pipelines for every pass in {@code spirvByPass}, gating
+     * {@code requiredSubgroupSize(32)} by the physical device's {@code [minSubgroupSize, maxSubgroupSize]}.
+     *
+     * @param device                     active Vulkan 1.2+ logical device
+     * @param spirvByPass                map containing SPIR-V 1.5 bytecode for all 11 {@link ComputePassId}s
+     * @param bindlessSet1Layout         optional {@code set=1} bindless {@code VkDescriptorSetLayout} ({@code 0L} if unused)
+     * @param subgroupSizeControlEnabled whether subgroup size control is enabled on the device
+     * @param minSubgroupSize            minimum supported subgroup size from device properties
+     * @param maxSubgroupSize            maximum supported subgroup size from device properties
+     */
+    public VulkanComputePipelineSet(
+            VkDevice device,
+            Map<ComputePassId, byte[]> spirvByPass,
+            long bindlessSet1Layout,
+            boolean subgroupSizeControlEnabled,
+            int minSubgroupSize,
+            int maxSubgroupSize
+    ) {
         this.device = Objects.requireNonNull(device, "device");
         Objects.requireNonNull(spirvByPass, "spirvByPass");
 
@@ -69,7 +91,15 @@ public final class VulkanComputePipelineSet implements AutoCloseable {
                 if (spirv == null || spirv.length == 0) {
                     throw new IllegalArgumentException("Missing SPIR-V bytecode for pass " + passId);
                 }
-                pipelines.put(passId, createPassPipeline(passId, spirv, bindlessSet1Layout, subgroupSizeControlEnabled));
+                pipelines.put(
+                        passId,
+                        createPassPipeline(
+                                passId,
+                                spirv,
+                                bindlessSet1Layout,
+                                subgroupSizeControlEnabled,
+                                minSubgroupSize,
+                                maxSubgroupSize));
             }
         } catch (RuntimeException ex) {
             close();
@@ -98,13 +128,22 @@ public final class VulkanComputePipelineSet implements AutoCloseable {
             ComputePassId passId,
             byte[] spirv,
             long bindlessSet1Layout,
-            boolean subgroupSizeControlEnabled
+            boolean subgroupSizeControlEnabled,
+            int minSubgroupSize,
+            int maxSubgroupSize
     ) {
         String spirvEntryPoint = extractSpirvEntryPointName(spirv, passId.entryPoint());
         long shaderModule = createShaderModule(spirv);
         long set0Layout = createPushDescriptorSetLayout(passId.descriptorPlan());
         long pipelineLayout = createPipelineLayout(passId.descriptorPlan(), set0Layout, bindlessSet1Layout);
-        long pipeline = createComputePipeline(passId, spirvEntryPoint, shaderModule, pipelineLayout, subgroupSizeControlEnabled);
+        long pipeline = createComputePipeline(
+                passId,
+                spirvEntryPoint,
+                shaderModule,
+                pipelineLayout,
+                subgroupSizeControlEnabled,
+                minSubgroupSize,
+                maxSubgroupSize);
         return new PassPipeline(passId, shaderModule, set0Layout, pipelineLayout, pipeline);
     }
 
@@ -185,7 +224,9 @@ public final class VulkanComputePipelineSet implements AutoCloseable {
             String entryPointName,
             long shaderModule,
             long pipelineLayout,
-            boolean subgroupSizeControlEnabled
+            boolean subgroupSizeControlEnabled,
+            int minSubgroupSize,
+            int maxSubgroupSize
     ) {
         try (MemoryStack stack = MemoryStack.stackPush()) {
             VkPipelineShaderStageCreateInfo stage = VkPipelineShaderStageCreateInfo.calloc(stack)
@@ -194,7 +235,7 @@ public final class VulkanComputePipelineSet implements AutoCloseable {
                     .module(shaderModule)
                     .pName(stack.UTF8(entryPointName));
 
-            if (shouldRequireSubgroupSize32(passId, subgroupSizeControlEnabled, 32, 32)) {
+            if (shouldRequireSubgroupSize32(passId, subgroupSizeControlEnabled, minSubgroupSize, maxSubgroupSize)) {
                 VkPipelineShaderStageRequiredSubgroupSizeCreateInfo subgroupInfo =
                         VkPipelineShaderStageRequiredSubgroupSizeCreateInfo.calloc(stack)
                                 .sType(VK13.VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_REQUIRED_SUBGROUP_SIZE_CREATE_INFO)

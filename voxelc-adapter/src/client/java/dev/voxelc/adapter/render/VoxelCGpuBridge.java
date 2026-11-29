@@ -116,6 +116,17 @@ final class VoxelCGpuBridge implements AutoCloseable {
             TerrainConfig config,
             boolean subgroupSizeControlEnabled,
             boolean bindlessTexturesEnabled) {
+        ensureReady(device, bundle, config, subgroupSizeControlEnabled, 32, 32, bindlessTexturesEnabled);
+    }
+
+    void ensureReady(
+            VkDevice device,
+            VoxelCLiveRenderer.CompiledPipelineBundle bundle,
+            TerrainConfig config,
+            boolean subgroupSizeControlEnabled,
+            int minSubgroupSize,
+            int maxSubgroupSize,
+            boolean bindlessTexturesEnabled) {
         Objects.requireNonNull(device, "device");
         Objects.requireNonNull(bundle, "bundle");
         Objects.requireNonNull(config, "config");
@@ -158,7 +169,12 @@ final class VoxelCGpuBridge implements AutoCloseable {
                     ? bindlessDescriptorSet.descriptorSetLayout()
                     : 0L;
             pipelines = new VulkanComputePipelineSet(
-                    device, bundle.computeSpirv(), bindlessLayout, subgroupSizeControlEnabled);
+                    device,
+                    bundle.computeSpirv(),
+                    bindlessLayout,
+                    subgroupSizeControlEnabled,
+                    minSubgroupSize,
+                    maxSubgroupSize);
             if (oldPipelines != null) {
                 oldPipelines.close();
             }

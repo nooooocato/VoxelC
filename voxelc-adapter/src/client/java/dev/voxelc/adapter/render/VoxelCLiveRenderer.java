@@ -115,6 +115,8 @@ public final class VoxelCLiveRenderer implements AutoCloseable {
     private volatile String lastError = "";
     private volatile CapabilityEvaluator.CapabilityDecision lastCapabilityDecision;
     private volatile HardwareSnapshot lastHardwareSnapshot = HardwareSnapshot.UNKNOWN;
+    private volatile int lastMinSubgroupSize = 32;
+    private volatile int lastMaxSubgroupSize = 32;
     private volatile double lastFrameIntervalMs;
     private volatile double lastCpuTotalMs = Double.NaN;
     private volatile int residentSections;
@@ -296,6 +298,8 @@ public final class VoxelCLiveRenderer implements AutoCloseable {
             RenderpearlVulkanBackendPort.ProbeResult probe = renderpearlPort.probeIfNeeded(true);
             decision = probe.decision();
             lastHardwareSnapshot = probe.hardwareSnapshot();
+            lastMinSubgroupSize = probe.minSubgroupSize();
+            lastMaxSubgroupSize = probe.maxSubgroupSize();
         } else {
             boolean vulkanActive = backendPort.isVulkanBackendActive();
             boolean int64Atomics = backendPort.isBufferInt64AtomicsEnabled();
@@ -312,6 +316,8 @@ public final class VoxelCLiveRenderer implements AutoCloseable {
             );
             decision = CapabilityEvaluator.evaluate(input);
             lastHardwareSnapshot = HardwareSnapshot.UNKNOWN;
+            lastMinSubgroupSize = 32;
+            lastMaxSubgroupSize = 32;
         }
         lastCapabilityDecision = decision;
         controller.setBackendStatus(decision.status(), decision.reason());
@@ -592,7 +598,14 @@ public final class VoxelCLiveRenderer implements AutoCloseable {
 
         boolean subgroupControl = lastCapabilityDecision != null && lastCapabilityDecision.subgroupSizeControl();
         boolean bindlessTextures = lastCapabilityDecision != null && lastCapabilityDecision.bindlessTextures();
-        gpuBridge.ensureReady(vkDevice, bundle, controller.config(), subgroupControl, bindlessTextures);
+        gpuBridge.ensureReady(
+                vkDevice,
+                bundle,
+                controller.config(),
+                subgroupControl,
+                lastMinSubgroupSize,
+                lastMaxSubgroupSize,
+                bindlessTextures);
 
         if (!requestedInitialSectionRebuild && gpuBridge.residentSections() == 0 && !hasPendingSections()) {
             requestedInitialSectionRebuild = true;

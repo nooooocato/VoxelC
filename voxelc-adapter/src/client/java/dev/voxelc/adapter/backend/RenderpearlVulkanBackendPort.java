@@ -50,12 +50,22 @@ public final class RenderpearlVulkanBackendPort implements VulkanBackendPort {
     public record ProbeResult(
             CapabilityEvaluator.CapabilityDecision decision,
             HardwareSnapshot hardwareSnapshot,
-            Optional<AdaptiveParameterSolver.SolvedParameters> solvedParameters
+            Optional<AdaptiveParameterSolver.SolvedParameters> solvedParameters,
+            int minSubgroupSize,
+            int maxSubgroupSize
     ) {
         public ProbeResult {
             Objects.requireNonNull(decision, "decision");
             Objects.requireNonNull(hardwareSnapshot, "hardwareSnapshot");
             Objects.requireNonNull(solvedParameters, "solvedParameters");
+        }
+
+        public ProbeResult(
+                CapabilityEvaluator.CapabilityDecision decision,
+                HardwareSnapshot hardwareSnapshot,
+                Optional<AdaptiveParameterSolver.SolvedParameters> solvedParameters
+        ) {
+            this(decision, hardwareSnapshot, solvedParameters, 32, 32);
         }
     }
 
@@ -258,6 +268,8 @@ public final class RenderpearlVulkanBackendPort implements VulkanBackendPort {
 
             HardwareSnapshot hwSnapshot = HardwareSnapshot.UNKNOWN;
             Optional<AdaptiveParameterSolver.SolvedParameters> solvedOpt = Optional.empty();
+            int minSubgroupSize = 32;
+            int maxSubgroupSize = 32;
 
             if (vulkanActive) {
                 Optional<VulkanPhysicalDeviceInfo> vkInfoOpt = source.probeVulkanPhysicalDevice(
@@ -265,6 +277,8 @@ public final class RenderpearlVulkanBackendPort implements VulkanBackendPort {
                 );
                 if (vkInfoOpt.isPresent()) {
                     VulkanPhysicalDeviceInfo vkInfo = vkInfoOpt.get();
+                    minSubgroupSize = vkInfo.minSubgroupSize();
+                    maxSubgroupSize = vkInfo.maxSubgroupSize();
                     List<OpenClDeviceInfo> clDevices = source.probeOpenClDevices();
                     VulkanOpenClDeviceMatcher.MatchResult match =
                             VulkanOpenClDeviceMatcher.match(vkInfo, clDevices);
@@ -276,7 +290,7 @@ public final class RenderpearlVulkanBackendPort implements VulkanBackendPort {
             }
 
             logProbeSummary(decision, hwSnapshot);
-            return new ProbeResult(decision, hwSnapshot, solvedOpt);
+            return new ProbeResult(decision, hwSnapshot, solvedOpt, minSubgroupSize, maxSubgroupSize);
         } catch (Throwable t) {
             String reason = t.getMessage() != null ? t.getMessage() : t.getClass().getSimpleName();
             LOGGER.error("[VoxelC] Vulkan backend probe failed (falling back to vanilla): {}", reason, t);

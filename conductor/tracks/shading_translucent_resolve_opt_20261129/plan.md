@@ -21,24 +21,24 @@ Follows `conductor/workflow.md` (TDD Red → Green → Refactor, `./gradlew test
     - [x] Run `./gradlew :voxelc-core:test` to confirm all tests pass (Green phase).
 - [x] Task: Phase Verification & Checkpoint (Refer to workflow.md)
 
-## Phase 2: Translucent Shader Slimming & Macro Coordination (`voxelc-core` & `voxelc-adapter`)
+## Phase 2: Translucent Shader Slimming & Macro Coordination (`voxelc-core` & `voxelc-adapter`) [checkpoint: f62a19f]
 
-- [~] Task: Write failing SPIR-V & macro coordination tests (Red phase)
-    - [ ] Add SPIR-V compilation test in `voxelc-core` for `raster_translucent.slang` across `TRANSLUCENT_BATCH_SIZE` (`4`, `8`) verifying reduced shared-memory footprint (no `g_TileColor`) and valid compilation.
-    - [ ] Check whether `larrabee_raster_opt_20261129` FR-5 adaptive macro forwarding is already present in `VoxelCGpuBridge`; if absent, add a failing unit test in `voxelc-adapter` asserting `TRANSLUCENT_BATCH_SIZE` and sibling solved macros are forwarded to Slang.
-    - [ ] Run `./gradlew test` to confirm new tests fail (Red phase).
-- [ ] Task: Optimize `raster_translucent.slang` shared memory & flush shading
-    - [ ] Remove `groupshared uint2 g_TileColor[512]` and preload-time `g_SceneColor` reads (saving 4 KiB groupshared memory and removing FP16 quantization).
-    - [ ] Lazily read `g_SceneColor[uint2(px, py)]` in Step 3 flush only when `g_KPrimId[0][i] != EMPTY_PRIM_ID`.
-    - [ ] Add `WaveActiveAllEqual(pid)` uniform-warp homography fast path inside K-buffer flush (`shadeKBufferPrim`).
-- [ ] Task: Coordinate adaptive shader macro forwarding idempotently
-    - [ ] If not already landed by `larrabee_raster_opt_20261129`, forward `TRANSLUCENT_BATCH_SIZE` (and solved adaptive macros from `HardwareSnapshot` / `AdaptiveParameterSolver`) in `VoxelCGpuBridge.compileAllShaders` and `VoxelCLiveRenderer`; otherwise reuse existing wiring cleanly.
-    - [ ] Run `./gradlew test` to confirm all tests pass (Green phase).
-- [ ] Task: Phase Verification & Checkpoint (Refer to workflow.md)
+- [x] Task: Write failing SPIR-V & macro coordination tests (Red phase)
+    - [x] Add SPIR-V compilation test in `voxelc-core` for `raster_translucent.slang` across `TRANSLUCENT_BATCH_SIZE` (`4`, `8`) verifying reduced shared-memory footprint (no `g_TileColor`) and valid compilation.
+    - [x] Check whether `larrabee_raster_opt_20261129` FR-5 adaptive macro forwarding is already present in `VoxelCGpuBridge`; if absent, add a failing unit test in `voxelc-adapter` asserting `TRANSLUCENT_BATCH_SIZE` and sibling solved macros are forwarded to Slang.
+    - [x] Run `./gradlew test` to confirm new tests fail (Red phase).
+- [x] Task: Optimize `raster_translucent.slang` shared memory & flush shading
+    - [x] Remove `groupshared uint2 g_TileColor[512]` and preload-time `g_SceneColor` reads (saving 4 KiB groupshared memory and removing FP16 quantization).
+    - [x] Lazily read `g_SceneColor[uint2(px, py)]` in Step 3 flush only when `g_KPrimId[0][i] != EMPTY_PRIM_ID`.
+    - [x] Add `WaveActiveAllEqual(pid)` uniform-warp homography fast path inside K-buffer flush (`shadeKBufferPrim`).
+- [x] Task: Coordinate adaptive shader macro forwarding idempotently
+    - [x] If not already landed by `larrabee_raster_opt_20261129`, forward `TRANSLUCENT_BATCH_SIZE` (and solved adaptive macros from `HardwareSnapshot` / `AdaptiveParameterSolver`) in `VoxelCGpuBridge.compileAllShaders` and `VoxelCLiveRenderer`; otherwise reuse existing wiring cleanly.
+    - [x] Run `./gradlew test` to confirm all tests pass (Green phase).
+- [x] Task: Phase Verification & Checkpoint (Refer to workflow.md)
 
 ## Phase 3: Decoupled Zero-Copy & HDR-Safe Resolve Adapter Layer (`ComputeOutputTarget` + `ResolveTargetPort`)
 
-- [ ] Task: Write failing unit tests for `ComputeOutputTarget` and `ResolveTargetPort` (Red phase)
+- [~] Task: Write failing unit tests for `ComputeOutputTarget` and `ResolveTargetPort` (Red phase)
     - [ ] Add unit tests in `voxelc-core` verifying `ComputeOutputTarget` factories (`fromViewportResources` vs `externalDirect`), layout validation, `directWrite` flags, and `ColorPrecision` (`LDR_RGBA8` vs `HDR_RGBA16F`).
     - [ ] Add unit tests in `voxelc-adapter` using pure test doubles verifying `ResolveTargetPort` direct-write LDR path skips `copyFromInternalOverlayIfNeeded` while `requiresHdrSceneColor == true` or `directWrite == false` safely falls back to the FP16/copy path, with zero per-frame object re-allocation.
     - [ ] Run `./gradlew test` to confirm new tests fail (Red phase).

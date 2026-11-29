@@ -2,7 +2,7 @@
 
 Follows `conductor/workflow.md` (TDD Red → Green → Refactor, `./gradlew test`, `npx jscpd < 3%`, and Phase Verification Checkpoints).
 
-## Phase 1: Zero-Artifact Per-Quad Hi-Z Culling & Phase-2 Resurrection (`voxelc-core`)
+## Phase 1: Zero-Artifact Per-Quad Hi-Z Culling & Phase-2 Resurrection (`voxelc-core`) [checkpoint: 703c747]
 
 - [x] Task: Write failing SPIR-V & buffer contract tests (Red phase)
   - [x] Add unit tests verifying `VmaVulkanRuntime` / `ViewportResources` exposes `occludedQuads` buffer (`262,144 × 4B`), `VulkanFrameExecutor` binds `uOccludedQuads` and executes Phase-2 Bin-1 scatter before `TRANSLUCENT`, and `quad_setup.slang` compiles cleanly to SPIR-V 1.5 with per-quad Hi-Z culling + `uOccludedQuads` bindings.
@@ -12,11 +12,11 @@ Follows `conductor/workflow.md` (TDD Red → Green → Refactor, `./gradlew test
   - [x] In `quad_setup.slang` Phase 1 (`hiZMode == 1u`), run `isScreenRectOccludedByHiZ` per surviving Stream 0 / Stream 1 quad (Bin 0 & Bin 1); occluded quads skip scatter/binning and append `primId` to `uOccludedQuads` (falling back to normal Phase-1 emission if `uOccludedQuads` overflows).
   - [x] In Phase 2 (`hiZMode == 2u`), dispatch both `uOccludedList` (sections) and `uOccludedQuads` (individual quads) against current-frame exact Hi-Z with zero duplicate rasterization of Phase-1 visible quads, and ensure resurrected Bin 1 quads are scattered before `raster_translucent`.
   - [x] Run `./gradlew :voxelc-core:test` to confirm all tests pass (Green phase).
-- [~] Task: Phase Verification & Checkpoint (Refer to workflow.md)
+- [x] Task: Phase Verification & Checkpoint (Refer to workflow.md)
 
 ## Phase 2: Data-Driven GPU Profile System & Micro-Scatter Routing Upgrade (`voxelc-core` & `voxelc-adapter`)
 
-- [ ] Task: Write failing GPU Profile & routing tests (Red phase)
+- [~] Task: Write failing GPU Profile & routing tests (Red phase)
   - [ ] Add unit tests for classpath JSON GPU Profile cascade (`default → tier → vendor → arch/device`), verifying TBDR keeps `resolutionScaleEnabled=false` (`4–8 px`) while IMR applies capped resolution scaling (`<= 64 px`).
   - [ ] Add SPIR-V 1.5 compilation & contract tests for `quad_setup_common.slang`, `quad_setup.slang`, `quad_setup_dynamic.slang`, and `raster_larrabee.slang` (real-area / thin-strip micro-quad routing + tightened Early-Z refresh interval).
   - [ ] Run `./gradlew test` to confirm new tests fail (Red phase).

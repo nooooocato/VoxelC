@@ -27,7 +27,7 @@ Follows `conductor/workflow.md` (TDD Red → Green → Refactor, `./gradlew test
   - [x] Run `./gradlew test` to confirm all tests pass (Green phase).
 - [x] Task: Phase Verification & Checkpoint (Refer to workflow.md)
 
-## Phase 3: `TRANSLUCENT` Subblock Early-Z & `TILE_HEATMAP` Bitmask Cleanup (`voxelc-core`)
+## Phase 3: `TRANSLUCENT` Subblock Early-Z & `TILE_HEATMAP` Bitmask Cleanup (`voxelc-core`) [checkpoint: b0c1bef]
 
 - [x] Task: Write failing SPIR-V & bitmask contract tests (Red phase)
   - [x] Add unit tests verifying `config.slang` exports `kTileFlagHasMicro = 0x40000000u` and `kTileCountMask = 0x3FFFFFFFu`, `raster_translucent.slang` compiles cleanly with `g_HalfSubblockMinDepth[16]`, and `debug_blit.slang` / `blit_voxel.slang` / `quad_setup_common.slang` compile cleanly to SPIR-V 1.5.
@@ -36,11 +36,11 @@ Follows `conductor/workflow.md` (TDD Red → Green → Refactor, `./gradlew test
   - [x] Upgrade `raster_translucent.slang` to compute `g_HalfSubblockMinDepth[16]` (64B shared memory) and prune per-8×4-subblock in `classifyBatch`.
   - [x] Update `config.slang`, `quad_setup_common.slang` (`recordMicroQuadTiles` read-before-`InterlockedOr` with `kTileFlagHasMicro`), `blit_voxel.slang`, and `debug_blit.slang` (`TILE_HEATMAP` 512 log scale + cold-tint micro-only tiles).
   - [x] Run `./gradlew :voxelc-core:test` to confirm all tests pass (Green phase).
-- [~] Task: Phase Verification & Checkpoint (Refer to workflow.md)
+- [x] Task: Phase Verification & Checkpoint (Refer to workflow.md)
 
 ## Phase 4: Quality Gates & Real-GPU Verification
 
-- [ ] Task: Run full automated build and duplication gates
+- [~] Task: Run full automated build and duplication gates
   - [ ] Run `./gradlew build` across all 4 modules.
   - [ ] Run `npx jscpd` gate and verify duplication `< 3%`.
 - [ ] Task: Real-GPU performance & visual parity verification on GTX 1070

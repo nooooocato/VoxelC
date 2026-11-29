@@ -42,12 +42,12 @@ Follows `conductor/workflow.md` (TDD Red → Green → Refactor, `./gradlew test
     - [x] Run `./gradlew test` to confirm all tests pass (Green phase).
 - [x] Task: Phase Verification & Checkpoint (Refer to workflow.md) `b87d2c8`
 
-## Phase 3: Quality Gates & Real-GPU Verification
+## Phase 3: Quality Gates & Real-GPU Verification [checkpoint: a673bce]
 
-- [~] Task: Run full automated build and duplication gates
-    - [ ] Run `./gradlew build` and verify zero failures across all 4 modules.
-    - [ ] Run `npx jscpd voxelc-api voxelc-core voxelc-adapter voxelc-agent --format java,hlsl --formats-exts "java:java;hlsl:slang,hlsl" --min-lines 10 --min-tokens 50 --threshold 3` and verify duplication `< 3%`.
-- [ ] Task: Real-GPU performance & visual parity verification on GTX 1070
-    - [ ] Capture live telemetry from `http://127.0.0.1:26300/api/metrics` in the same savanna village scene (1920×1009) and compare against baseline (`Larrabee 3.25 ms`, `cutoutMaskHits 0`, `subblockSlotsTested 14.77M`, `gpuSpanMs 6.36 ms`).
-    - [ ] Verify visual parity with `F10` Vanilla Diff View (grass, leaves, torches, fences, stained glass, water).
-- [ ] Task: Phase Verification & Checkpoint (Refer to workflow.md)
+- [x] Task: Run full automated build and duplication gates `b87d2c8`
+    - [x] Run `./gradlew build` and verify zero failures across all 4 modules.
+    - [x] Run `npx jscpd voxelc-api voxelc-core voxelc-adapter voxelc-agent --format java,hlsl --formats-exts "java:java;hlsl:slang,hlsl" --min-lines 10 --min-tokens 50 --threshold 3` and verify duplication `< 3%`.
+- [x] Task: Real-GPU performance & visual parity verification on GTX 1070 `a673bce`
+    - [x] Capture live telemetry from `http://127.0.0.1:26300/api/metrics` in the same savanna village scene (1920×1009) and compare against baseline (`Larrabee 3.25 ms`, `cutoutMaskHits 0`, `subblockSlotsTested 14.77M`, `gpuSpanMs 6.36 ms`).
+    - [x] Verify visual parity with `F10` Vanilla Diff View (grass, leaves, torches, fences, stained glass, water).
+- [x] Task: Phase Verification & Checkpoint (Refer to workflow.md) `a673bce`

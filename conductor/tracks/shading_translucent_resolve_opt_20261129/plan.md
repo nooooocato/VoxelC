@@ -36,25 +36,25 @@ Follows `conductor/workflow.md` (TDD Red → Green → Refactor, `./gradlew test
     - [x] Run `./gradlew test` to confirm all tests pass (Green phase).
 - [x] Task: Phase Verification & Checkpoint (Refer to workflow.md)
 
-## Phase 3: Decoupled Zero-Copy & HDR-Safe Resolve Adapter Layer (`ComputeOutputTarget` + `ResolveTargetPort`)
+## Phase 3: Decoupled Zero-Copy & HDR-Safe Resolve Adapter Layer (`ComputeOutputTarget` + `ResolveTargetPort`) [checkpoint: dd580e0]
 
-- [~] Task: Write failing unit tests for `ComputeOutputTarget` and `ResolveTargetPort` (Red phase)
-    - [ ] Add unit tests in `voxelc-core` verifying `ComputeOutputTarget` factories (`fromViewportResources` vs `externalDirect`), layout validation, `directWrite` flags, and `ColorPrecision` (`LDR_RGBA8` vs `HDR_RGBA16F`).
-    - [ ] Add unit tests in `voxelc-adapter` using pure test doubles verifying `ResolveTargetPort` direct-write LDR path skips `copyFromInternalOverlayIfNeeded` while `requiresHdrSceneColor == true` or `directWrite == false` safely falls back to the FP16/copy path, with zero per-frame object re-allocation.
-    - [ ] Run `./gradlew test` to confirm new tests fail (Red phase).
-- [ ] Task: Implement `ComputeOutputTarget` & update `VulkanFrameExecutor` (`voxelc-core`)
-    - [ ] Create immutable record `dev.voxelc.core.vulkan.runtime.ComputeOutputTarget` (with `ColorPrecision`: `LDR_RGBA8`, `HDR_RGBA16F`) and `fromViewportResources` / `externalDirect` factories (zero Minecraft/Renderpearl imports).
-    - [ ] Update `VulkanFrameExecutor.recordFrame(...)` to accept `ComputeOutputTarget` (preserving existing overloads defaulting to internal VMA targets) and bind/transition its color & depth image/view handles using its declared initial and final layouts.
-- [ ] Task: Introduce `ResolveTargetPort` & wire zero-copy direct write (`voxelc-adapter`)
-    - [ ] Create `dev.voxelc.adapter.port.ResolveTargetPort` consolidating target lifecycle, cached `acquireComputeOutputTarget(boolean requiresHdrSceneColor)`, fallback copy hook, and main/diff resolve execution.
-    - [ ] Implement `ResolveTargetPort` in `RenderpearlResolveBridge`: cache a `directWrite = true` `LDR_RGBA8` `ComputeOutputTarget` on `ensureTargets` pointing at Renderpearl's storage-enabled `overlayColorTex`/`overlayDepthTex` (`UNDEFINED -> GENERAL -> SHADER_READ_ONLY_OPTIMAL`) when `requiresHdrSceneColor == false`, route `requiresHdrSceneColor == true` safely to FP16/fallback without clamping HDR values to `RGBA8_UNORM`, move fallback `vkCmdCopyImage` logic into `copyFromInternalOverlayIfNeeded`, and preserve F10 `diffCompare`.
-    - [ ] Refactor `VoxelCGpuBridge` to depend on `ResolveTargetPort`, eliminating `copyOverlayToResolveTargets` on the live direct-write path while keeping automatic copy fallback intact.
-    - [ ] Run `./gradlew test` to confirm all tests pass (Green phase).
-- [ ] Task: Phase Verification & Checkpoint (Refer to workflow.md)
+- [x] Task: Write failing unit tests for `ComputeOutputTarget` and `ResolveTargetPort` (Red phase)
+    - [x] Add unit tests in `voxelc-core` verifying `ComputeOutputTarget` factories (`fromViewportResources` vs `externalDirect`), layout validation, `directWrite` flags, and `ColorPrecision` (`LDR_RGBA8` vs `HDR_RGBA16F`).
+    - [x] Add unit tests in `voxelc-adapter` using pure test doubles verifying `ResolveTargetPort` direct-write LDR path skips `copyFromInternalOverlayIfNeeded` while `requiresHdrSceneColor == true` or `directWrite == false` safely falls back to the FP16/copy path, with zero per-frame object re-allocation.
+    - [x] Run `./gradlew test` to confirm new tests fail (Red phase).
+- [x] Task: Implement `ComputeOutputTarget` & update `VulkanFrameExecutor` (`voxelc-core`)
+    - [x] Create immutable record `dev.voxelc.core.vulkan.runtime.ComputeOutputTarget` (with `ColorPrecision`: `LDR_RGBA8`, `HDR_RGBA16F`) and `fromViewportResources` / `externalDirect` factories (zero Minecraft/Renderpearl imports).
+    - [x] Update `VulkanFrameExecutor.recordFrame(...)` to accept `ComputeOutputTarget` (preserving existing overloads defaulting to internal VMA targets) and bind/transition its color & depth image/view handles using its declared initial and final layouts.
+- [x] Task: Introduce `ResolveTargetPort` & wire zero-copy direct write (`voxelc-adapter`)
+    - [x] Create `dev.voxelc.adapter.port.ResolveTargetPort` consolidating target lifecycle, cached `acquireComputeOutputTarget(boolean requiresHdrSceneColor)`, fallback copy hook, and main/diff resolve execution.
+    - [x] Implement `ResolveTargetPort` in `RenderpearlResolveBridge`: cache a `directWrite = true` `LDR_RGBA8` `ComputeOutputTarget` on `ensureTargets` pointing at Renderpearl's storage-enabled `overlayColorTex`/`overlayDepthTex` (`UNDEFINED -> GENERAL -> SHADER_READ_ONLY_OPTIMAL`) when `requiresHdrSceneColor == false`, route `requiresHdrSceneColor == true` safely to FP16/fallback without clamping HDR values to `RGBA8_UNORM`, move fallback `vkCmdCopyImage` logic into `copyFromInternalOverlayIfNeeded`, and preserve F10 `diffCompare`.
+    - [x] Refactor `VoxelCGpuBridge` to depend on `ResolveTargetPort`, eliminating `copyOverlayToResolveTargets` on the live direct-write path while keeping automatic copy fallback intact.
+    - [x] Run `./gradlew test` to confirm all tests pass (Green phase).
+- [x] Task: Phase Verification & Checkpoint (Refer to workflow.md)
 
 ## Phase 4: Quality Gates & Real-GPU Verification
 
-- [ ] Task: Run full automated build and duplication gates
+- [~] Task: Run full automated build and duplication gates
     - [ ] Run `./gradlew build` and verify all 4 modules compile and pass all GPU-free tests.
     - [ ] Run `npx jscpd voxelc-api voxelc-core voxelc-adapter voxelc-agent --format java,hlsl --formats-exts "java:java;hlsl:slang,hlsl" --min-lines 10 --min-tokens 50 --threshold 3` and verify duplication `< 3%`.
 - [ ] Task: Real-GPU performance & visual parity verification on GTX 1070

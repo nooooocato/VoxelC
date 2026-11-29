@@ -121,12 +121,19 @@ public static const uint kNoTileSentinel = 0xFFFFFFFFu;
 
 // Bit 31 of uTileTotalCounts[tileIdx] marks tiles containing at least one opaque/cutout
 // Stream 1 or Stream 2 general quad, allowing blit_general to skip pure-voxel tiles.
+// Bit 30 marks tiles containing micro-scattered quads (eliminating Micro-Scatter InterlockedAdd contention).
 public static const uint kTileFlagHasGeneral = 0x80000000u;
-public static const uint kTileCountMask = 0x7FFFFFFFu;
+public static const uint kTileFlagHasMicro = 0x40000000u;
+public static const uint kTileCountMask = 0x3FFFFFFFu;
 
 public bool hasTileGeneralFlag(uint rawTileTotal)
 {
     return (rawTileTotal & kTileFlagHasGeneral) != 0u;
+}
+
+public bool hasTileMicroFlag(uint rawTileTotal)
+{
+    return (rawTileTotal & kTileFlagHasMicro) != 0u;
 }
 
 public uint unpackTileQuadCount(uint rawTileTotal)

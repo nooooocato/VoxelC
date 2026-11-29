@@ -387,17 +387,16 @@ void recordMicroQuadTiles(
     let ty0 = uint(pixelRect.y) >> kTileHShift;
     let tx1 = uint(pixelRect.z) >> kTileWShift;
     let ty1 = uint(pixelRect.w) >> kTileHShift;
+    let flags = kTileFlagHasMicro | (markGeneral ? kTileFlagHasGeneral : 0u);
     for (uint ty = ty0; ty <= ty1; ++ty)
     {
         for (uint tx = tx0; tx <= tx1; ++tx)
         {
             let tileIdx = ty * numTilesX + tx;
-            uint prev = 0u;
-            InterlockedAdd(tileTotalCounts[tileIdx], 1u, prev);
-            if (markGeneral)
+            if ((tileTotalCounts[tileIdx] & flags) != flags)
             {
                 uint prevFlag = 0u;
-                InterlockedOr(tileTotalCounts[tileIdx], kTileFlagHasGeneral, prevFlag);
+                InterlockedOr(tileTotalCounts[tileIdx], flags, prevFlag);
             }
         }
     }

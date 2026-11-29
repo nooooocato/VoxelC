@@ -71,7 +71,7 @@ void blitVoxelMain(uint3 tid : SV_DispatchThreadID)
     }
 
     let tileIdx = (tid.y >> kTileHShift) * frame.viewportAndTiles.z + (tid.x >> kTileWShift);
-    if (unpackTileQuadCount(uTileTotalCounts[tileIdx]) == 0u)
+    if ((uTileTotalCounts[tileIdx] & 0x7FFFFFFFu) == 0u)
     {
         uOutColor[tid.xy] = float4(0.0, 0.0, 0.0, 0.0);
         uOutDepth[tid.xy] = 0.0;

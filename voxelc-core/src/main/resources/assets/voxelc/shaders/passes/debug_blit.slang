@@ -60,15 +60,29 @@ void debugBlitMain(uint3 tid : SV_DispatchThreadID)
     let tileIdx = (tid.y >> kTileHShift) * frame.viewportAndTiles.z + (tid.x >> kTileWShift);
     if (mode == DEBUG_MODE_TILE_HEATMAP)
     {
-        let tileCount = unpackTileQuadCount(uTileTotalCounts[tileIdx]);
+        let rawTileTotal = uTileTotalCounts[tileIdx];
+        let tileCount = unpackTileQuadCount(rawTileTotal);
+        let hasMicro = hasTileMicroFlag(rawTileTotal);
         let border = ((tid.x & (kTileW - 1u)) == 0u) || ((tid.y & (kTileH - 1u)) == 0u);
         if (tileCount == 0u)
         {
+            if (hasMicro)
+            {
+                var microCol = float3(0.08, 0.24, 0.36);
+                if (border)
+                {
+                    microCol = lerp(microCol, float3(1.0, 1.0, 1.0), 0.25);
+                }
+                let hit = !isSkyVis(uVisBuffer[tid.y * width + tid.x]);
+                uOutColor[tid.xy] = float4(microCol, hit ? 0.45 : 0.25);
+                uOutDepth[tid.xy] = 0.0;
+                return;
+            }
             uOutColor[tid.xy] = border ? float4(0.18, 0.22, 0.28, 0.25) : float4(0.0, 0.0, 0.0, 0.0);
             uOutDepth[tid.xy] = 0.0;
             return;
         }
-        let norm = saturate(log2(1.0 + float(tileCount)) / log2(1.0 + 256.0));
+        let norm = saturate(log2(1.0 + float(tileCount)) / log2(1.0 + 512.0));
         var col = heatRamp(norm);
         if (border)
         {

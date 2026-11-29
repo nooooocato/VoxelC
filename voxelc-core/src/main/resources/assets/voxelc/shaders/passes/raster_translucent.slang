@@ -38,7 +38,7 @@ import common.debug_shading;
 groupshared float g_TileDepth[512];
 groupshared float g_KDepth[4][512];
 groupshared uint g_KPrimId[4][512];
-groupshared uint g_HalfTileMinDepth;
+groupshared uint g_HalfSubblockMinDepth[16];
 groupshared RasterQuad g_TransBatch[kTranslucentBatchSize];
 groupshared uint g_TransBatchMask[kTranslucentBatchSize];
 groupshared uint g_WgPruned;
@@ -155,14 +155,13 @@ void rasterTranslucentMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
     for (uint halfPass = 0u; halfPass < 2u; ++halfPass)
     {
         let halfOriginY = tileOriginY + halfPass * 16u;
-        if (gtid == 0u)
+        if (gtid < 16u)
         {
-            g_HalfTileMinDepth = 0xFFFFFFFFu;
+            g_HalfSubblockMinDepth[gtid] = 0xFFFFFFFFu;
         }
         GroupMemoryBarrierWithGroupSync();
 
         // 1. Preload SceneDepth and clear 4-layer K-buffer (g_SceneColor is read lazily on flush).
-        var laneMinD = 0xFFFFFFFFu;
         for (uint i = gtid; i < 512u; i += 128u)
         {
             let lx = i & 31u;
@@ -178,13 +177,9 @@ void rasterTranslucentMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
                 g_KDepth[s][i] = 0.0;
                 g_KPrimId[s][i] = EMPTY_PRIM_ID;
             }
-            laneMinD = min(laneMinD, asuint(bgD));
-        }
-        let waveMinD = WaveActiveMin(laneMinD);
-        if (WaveIsFirstLane())
-        {
+            let sb = ((ly >> 2u) << 2u) | (lx >> 3u);
             uint dummy = 0u;
-            InterlockedMin(g_HalfTileMinDepth, waveMinD, dummy);
+            InterlockedMin(g_HalfSubblockMinDepth[sb], asuint(bgD), dummy);
         }
         GroupMemoryBarrierWithGroupSync();
 
@@ -203,9 +198,7 @@ void rasterTranslucentMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
             }
             GroupMemoryBarrierWithGroupSync();
 
-            // Classify 16 half-tile 8x4 subblocks across warps (lanes 0..15).
-            // g_HalfTileMinDepth is the exact min Reversed-Z of all 512 pixels in this half-tile,
-            // avoiding 64 redundant Hi-Z texture fetches per translucent quad.
+            // Classify 16 half-tile 8x4 subblocks across warps (lanes 0..15) using per-8x4-subblock Early-Z.
             for (uint q = warpId; q < batchCount; q += 4u)
             {
                 let rq = g_TransBatch[q];
@@ -213,12 +206,9 @@ void rasterTranslucentMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
                 var covered = false;
                 if (laneId < 16u)
                 {
-                    if (maxZBits < g_HalfTileMinDepth)
+                    if (maxZBits < g_HalfSubblockMinDepth[laneId])
                     {
-                        if (laneId == 0u)
-                        {
-                            localPruned++;
-                        }
+                        localPruned++;
                     }
                     else
                     {

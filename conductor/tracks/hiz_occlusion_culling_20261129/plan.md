@@ -2,24 +2,24 @@
 
 Follows `conductor/workflow.md` (TDD Red → Green → Refactor, `./gradlew test`, `npx jscpd < 3%`, and Phase Verification Checkpoints).
 
-## Phase 1: GPU Two-Phase Hi-Z Conditional Indirect Rebuild, `PHASE2` Timestamps & 4×4 Precision (`voxelc-core` + Slang)
+## Phase 1: GPU Two-Phase Hi-Z Conditional Indirect Rebuild, `PHASE2` Timestamps & 4×4 Precision (`voxelc-core` + Slang) [checkpoint: 918bf90]
 
-- [ ] Task: Write failing SPIR-V & Java unit tests for Phase 2 indirect Hi-Z, `PHASE2` timestamps, and 4×4 mip bounds (Red phase)
-    - [ ] Add/extend tests in `voxelc-core` verifying `tile_prefix_sum.slang` and `quad_setup.slang` compile cleanly to SPIR-V 1.5 with unchanged descriptor bindings and emit Phase 2 indirect Hi-Z dispatch arguments into `uIndirectArgs[4 .. 4 + hiZMipCount - 1]`.
-    - [ ] Add unit tests in `voxelc-core` verifying `VulkanFrameExecutor` indirect Hi-Z offset calculation (`(4 + m) * 16`) and `Pass.PHASE2` timestamp recording semantics.
-    - [ ] Add pure-Java contract tests validating conservative ≤4×4 mip selection & texel span `(tx1 - tx0) <= 3 && (ty1 - ty0) <= 3` across odd viewport dimensions (`1920×1009`).
-    - [ ] Run `./gradlew :voxelc-core:test` to confirm new tests fail (Red phase).
-- [ ] Task: Upgrade `isScreenRectOccludedByHiZ` to conservative ≤4×4 texel multi-tap (`shaders/common/quad_math.slang`)
-    - [ ] Compute finest mip level `m` starting from `max(0, ceil(log2(maxDim)) - 2)` with straddle guard (`(tx1 - tx0) > 3 || (ty1 - ty0) > 3` increments `m`) and sample all covered texel centers in `[tx0..tx1] × [ty0..ty1]` (≤16 taps).
-    - [ ] Keep `Mip 0..N-1` pyramid layout and `DEBUG_MODE_HIZ_PYRAMID` completely unchanged.
-- [ ] Task: Emit conditional Phase 2 Hi-Z indirect dispatch args in `shaders/passes/tile_prefix_sum.slang`
-    - [ ] In `binLayer == 0u && frame.hiZParams.x == 2u`, check `uDiagCounters[DIAG_HIZ_RESURRECTED_SECTIONS] > 0u || g_WorkItemCount > 0u`.
-    - [ ] Write `(max(1, ceil(dstW/8)), max(1, ceil(dstH/8)), 1, 0)` into `uIndirectArgs[4u + m]` (`0 <= m < hiZMipCount`) when resurrected, or `(0, 1, 1, 0)` when zero sections resurrected.
-- [ ] Task: Record `Pass.PHASE2` timestamps and use indirect Hi-Z rebuild in `VulkanFrameExecutor.java`
-    - [ ] Wrap `recordPhase2HiZResurrection(...)` with `markTs(timestampSink, Pass.PHASE2, true/false)`.
-    - [ ] Replace the unconditional direct `recordHiZBuild` at the end of Phase 2 with `recordHiZBuildIndirect` dispatching via `vkCmdDispatchIndirect` at `(4L + m) * 16L`.
-    - [ ] Run `./gradlew :voxelc-core:test` to confirm all tests pass (Green phase).
-- [ ] Task: Phase Verification & Checkpoint (Refer to workflow.md)
+- [x] Task: Write failing SPIR-V & Java unit tests for Phase 2 indirect Hi-Z, `PHASE2` timestamps, and 4×4 mip bounds (Red phase) [918bf90]
+    - [x] Add/extend tests in `voxelc-core` verifying `tile_prefix_sum.slang` and `quad_setup.slang` compile cleanly to SPIR-V 1.5 with unchanged descriptor bindings and emit Phase 2 indirect Hi-Z dispatch arguments into `uIndirectArgs[4 .. 4 + hiZMipCount - 1]`.
+    - [x] Add unit tests in `voxelc-core` verifying `VulkanFrameExecutor` indirect Hi-Z offset calculation (`(4 + m) * 16`) and `Pass.PHASE2` timestamp recording semantics.
+    - [x] Add pure-Java contract tests validating conservative ≤4×4 mip selection & texel span `(tx1 - tx0) <= 3 && (ty1 - ty0) <= 3` across odd viewport dimensions (`1920×1009`).
+    - [x] Run `./gradlew :voxelc-core:test` to confirm new tests fail (Red phase).
+- [x] Task: Upgrade `isScreenRectOccludedByHiZ` to conservative ≤4×4 texel multi-tap (`shaders/common/quad_math.slang`) [918bf90]
+    - [x] Compute finest mip level `m` starting from `max(0, ceil(log2(maxDim)) - 2)` with straddle guard (`(tx1 - tx0) > 3 || (ty1 - ty0) > 3` increments `m`) and sample all covered texel centers in `[tx0..tx1] × [ty0..ty1]` (≤16 taps).
+    - [x] Keep `Mip 0..N-1` pyramid layout and `DEBUG_MODE_HIZ_PYRAMID` completely unchanged.
+- [x] Task: Emit conditional Phase 2 Hi-Z indirect dispatch args in `shaders/passes/tile_prefix_sum.slang` [918bf90]
+    - [x] In `binLayer == 0u && frame.hiZParams.x == 2u`, check `uDiagCounters[DIAG_HIZ_RESURRECTED_SECTIONS] > 0u || g_WorkItemCount > 0u`.
+    - [x] Write `(max(1, ceil(dstW/8)), max(1, ceil(dstH/8)), 1, 0)` into `uIndirectArgs[4u + m]` (`0 <= m < hiZMipCount`) when resurrected, or `(0, 1, 1, 0)` when zero sections resurrected.
+- [x] Task: Record `Pass.PHASE2` timestamps and use indirect Hi-Z rebuild in `VulkanFrameExecutor.java` [918bf90]
+    - [x] Wrap `recordPhase2HiZResurrection(...)` with `markTs(timestampSink, Pass.PHASE2, true/false)`.
+    - [x] Replace the unconditional direct `recordHiZBuild` at the end of Phase 2 with `recordHiZBuildIndirect` dispatching via `vkCmdDispatchIndirect` at `(4L + m) * 16L`.
+    - [x] Run `./gradlew :voxelc-core:test` to confirm all tests pass (Green phase).
+- [x] Task: Phase Verification & Checkpoint (Refer to workflow.md) [918bf90]
 
 ## Phase 2: Pure-Core Frustum Filtering, Compact `SectionSortOrder` & Dual-Distance Grace Eviction (`voxelc-core`)
 

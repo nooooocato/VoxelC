@@ -2,28 +2,28 @@
 
 Follows `conductor/workflow.md` (TDD Red → Green → Refactor, `./gradlew test`, `npx jscpd < 3%`, and Phase Verification Checkpoints).
 
-## Phase 1: Shading & `LightGrid` Optimization (`voxelc-core`)
+## Phase 1: Shading & `LightGrid` Optimization (`voxelc-core`) [checkpoint: b550d62]
 
-- [ ] Task: Write failing SPIR-V & shading contract tests (Red phase)
-    - [ ] Add unit tests in `voxelc-core` verifying `light_sampling.slang` exports `sampleLightGridRow3X`, `blit_general.slang` checks `TILE_FLAG_HAS_GENERAL` before reading `uVisBuffer`, `debug_blit.slang` masks tile counts with `0x7FFFFFFFu`, and `blit_voxel.slang` / `blit_general.slang` / `quad_setup.slang` / `quad_setup_dynamic.slang` compile cleanly to SPIR-V 1.5.
-    - [ ] Add unit test verifying `VulkanFrameExecutor` records `BlitVoxel` and `BlitGeneral` without a redundant compute barrier between them.
-    - [ ] Run `./gradlew :voxelc-core:test` to confirm new tests fail (Red phase).
-- [ ] Task: Implement X-row word-coalesced `LightGrid` sampling (`light_sampling.slang`)
-    - [ ] Add bit-exact `sampleLightGridRow3X` helper reading `(x - 1, x, x + 1)` in 1–2 `uint32` SSBO word loads.
-    - [ ] Apply `sampleLightGridRow3X` in `blit_voxel.slang` (X-aligned faces `+Y`, `-Y`, `+Z`, `-Z`), `sampleSurfaceBSpline3x3Light`, and `sampleFluidColumnLight` / `sampleGeneralQuadSmoothLight`.
-- [ ] Task: Wire `TILE_FLAG_HAS_GENERAL` (`0x80000000u`) & remove redundant Path A Blit barrier
-    - [ ] Define `kTileFlagHasGeneral = 0x80000000u`, `kTileCountMask = 0x7FFFFFFFu`, `hasTileGeneralFlag(uint)`, and `unpackTileQuadCount(uint)` in `common/v2_types.slang` or `common/config.slang` (zero `std430` struct layout change).
-    - [ ] Set `kTileFlagHasGeneral` via `InterlockedOr` on `uTileTotalCounts[tileIdx]` when emitting or micro-rasterizing non-translucent Stream 1 / Stream 2 quads in `quad_setup_common.slang`, `quad_setup.slang`, and `quad_setup_dynamic.slang`.
-    - [ ] Guard `blit_general.slang` with `!hasTileGeneralFlag(uTileTotalCounts[tileIdx])` early exit; read counts via `unpackTileQuadCount(...)` in `blit_voxel.slang` and `debug_blit.slang`.
-    - [ ] Remove the redundant `emitComputeBarrier(cmd)` between `recordBlitVoxel` and `recordBlitGeneral` in the default Path A `VulkanFrameExecutor.java` path (leaving RenderGraph `BarrierPlanner` untouched for Shader Pack hooks).
-- [ ] Task: Implement tightly scoped `WaveActiveAllEqual(primId)` uniform-warp homography coalescing
-    - [ ] Add uniform fast path in `blit_voxel.slang` and `blit_general.slang` wrapping **only** `SectionMeta`, quad lookup, and `computeInvScreenHomography` (broadcasting via `WaveReadLaneFirst` before converging into the single shared shading body to avoid VGPR bloat on mobile TBDR and older GPUs).
-    - [ ] Run `./gradlew :voxelc-core:test` to confirm all tests pass (Green phase).
-- [ ] Task: Phase Verification & Checkpoint (Refer to workflow.md)
+- [x] Task: Write failing SPIR-V & shading contract tests (Red phase)
+    - [x] Add unit tests in `voxelc-core` verifying `light_sampling.slang` exports `sampleLightGridRow3X`, `blit_general.slang` checks `TILE_FLAG_HAS_GENERAL` before reading `uVisBuffer`, `debug_blit.slang` masks tile counts with `0x7FFFFFFFu`, and `blit_voxel.slang` / `blit_general.slang` / `quad_setup.slang` / `quad_setup_dynamic.slang` compile cleanly to SPIR-V 1.5.
+    - [x] Add unit test verifying `VulkanFrameExecutor` records `BlitVoxel` and `BlitGeneral` without a redundant compute barrier between them.
+    - [x] Run `./gradlew :voxelc-core:test` to confirm new tests fail (Red phase).
+- [x] Task: Implement X-row word-coalesced `LightGrid` sampling (`light_sampling.slang`)
+    - [x] Add bit-exact `sampleLightGridRow3X` helper reading `(x - 1, x, x + 1)` in 1–2 `uint32` SSBO word loads.
+    - [x] Apply `sampleLightGridRow3X` in `blit_voxel.slang` (X-aligned faces `+Y`, `-Y`, `+Z`, `-Z`), `sampleSurfaceBSpline3x3Light`, and `sampleFluidColumnLight` / `sampleGeneralQuadSmoothLight`.
+- [x] Task: Wire `TILE_FLAG_HAS_GENERAL` (`0x80000000u`) & remove redundant Path A Blit barrier
+    - [x] Define `kTileFlagHasGeneral = 0x80000000u`, `kTileCountMask = 0x7FFFFFFFu`, `hasTileGeneralFlag(uint)`, and `unpackTileQuadCount(uint)` in `common/v2_types.slang` or `common/config.slang` (zero `std430` struct layout change).
+    - [x] Set `kTileFlagHasGeneral` via `InterlockedOr` on `uTileTotalCounts[tileIdx]` when emitting or micro-rasterizing non-translucent Stream 1 / Stream 2 quads in `quad_setup_common.slang`, `quad_setup.slang`, and `quad_setup_dynamic.slang`.
+    - [x] Guard `blit_general.slang` with `!hasTileGeneralFlag(uTileTotalCounts[tileIdx])` early exit; read counts via `unpackTileQuadCount(...)` in `blit_voxel.slang` and `debug_blit.slang`.
+    - [x] Remove the redundant `emitComputeBarrier(cmd)` between `recordBlitVoxel` and `recordBlitGeneral` in the default Path A `VulkanFrameExecutor.java` path (leaving RenderGraph `BarrierPlanner` untouched for Shader Pack hooks).
+- [x] Task: Implement tightly scoped `WaveActiveAllEqual(primId)` uniform-warp homography coalescing
+    - [x] Add uniform fast path in `blit_voxel.slang` and `blit_general.slang` wrapping **only** `SectionMeta`, quad lookup, and `computeInvScreenHomography` (broadcasting via `WaveReadLaneFirst` before converging into the single shared shading body to avoid VGPR bloat on mobile TBDR and older GPUs).
+    - [x] Run `./gradlew :voxelc-core:test` to confirm all tests pass (Green phase).
+- [x] Task: Phase Verification & Checkpoint (Refer to workflow.md)
 
 ## Phase 2: Translucent Shader Slimming & Macro Coordination (`voxelc-core` & `voxelc-adapter`)
 
-- [ ] Task: Write failing SPIR-V & macro coordination tests (Red phase)
+- [~] Task: Write failing SPIR-V & macro coordination tests (Red phase)
     - [ ] Add SPIR-V compilation test in `voxelc-core` for `raster_translucent.slang` across `TRANSLUCENT_BATCH_SIZE` (`4`, `8`) verifying reduced shared-memory footprint (no `g_TileColor`) and valid compilation.
     - [ ] Check whether `larrabee_raster_opt_20261129` FR-5 adaptive macro forwarding is already present in `VoxelCGpuBridge`; if absent, add a failing unit test in `voxelc-adapter` asserting `TRANSLUCENT_BATCH_SIZE` and sibling solved macros are forwarded to Slang.
     - [ ] Run `./gradlew test` to confirm new tests fail (Red phase).

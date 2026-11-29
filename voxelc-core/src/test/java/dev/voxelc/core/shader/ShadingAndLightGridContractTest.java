@@ -1,0 +1,128 @@
+package dev.voxelc.core.shader;
+
+import dev.voxelc.testutil.SpirvTestAssertions;
+import io.github.refux.slang.Stage;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Test;
+
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/**
+ * Contract tests for Phase 1 shading &amp; LightGrid optimizations:
+ * {@code sampleLightGridRow3X}, {@code kTileFlagHasGeneral} / {@code unpackTileQuadCount},
+ * {@code blit_general} early-out, {@code debug_blit} count masking, and removal of the
+ * redundant compute barrier between {@code BlitVoxel} and {@code BlitGeneral}.
+ */
+final class ShadingAndLightGridContractTest {
+
+    private static SlangShaderCompiler compiler;
+
+    @BeforeAll
+    static void setUp() {
+        compiler = new SlangShaderCompiler();
+    }
+
+    @AfterAll
+    static void tearDown() {
+        if (compiler != null) {
+            compiler.close();
+        }
+    }
+
+    @Test
+    void lightSamplingExportsSampleLightGridRow3X() {
+        String probeSource = """
+                module test_light_row3x_probe;
+                import common.light_sampling;
+
+                [[vk::binding(0, 0)]] StructuredBuffer<uint> uLightGrid;
+                [[vk::binding(1, 0)]] RWStructuredBuffer<float2> uOut;
+
+                [shader("compute")]
+                [numthreads(1, 1, 1)]
+                void probeMain(uint3 tid : SV_DispatchThreadID)
+                {
+                    float2 row[3];
+                    sampleLightGridRow3X(uLightGrid, 0u, int(tid.x), 4, 5, row);
+                    uOut[0] = row[0] + row[1] + row[2];
+                }
+                """;
+
+        CompiledShader compiled = compiler.compileSource(
+                "test_light_row3x_probe",
+                probeSource,
+                "probeMain",
+                Stage.COMPUTE,
+                ShaderCompileOptions.spirv15()
+        );
+        SpirvTestAssertions.assertValidSpirv(compiled.bytecode());
+        SpirvTestAssertions.assertSpirvVersionAtLeast(compiled.bytecode(), 1, 5);
+    }
+
+    @Test
+    void configExportsTileGeneralFlagAndCountUnpackHelpers() {
+        String probeSource = """
+                module test_tile_flag_probe;
+                import common.config;
+
+                [[vk::binding(0, 0)]] StructuredBuffer<uint> uCounts;
+                [[vk::binding(1, 0)]] RWStructuredBuffer<uint> uOut;
+
+                [shader("compute")]
+                [numthreads(1, 1, 1)]
+                void probeMain(uint3 tid : SV_DispatchThreadID)
+                {
+                    let raw = uCounts[tid.x] | kTileFlagHasGeneral;
+                    uOut[0] = hasTileGeneralFlag(raw) ? unpackTileQuadCount(raw) : (raw & kTileCountMask);
+                }
+                """;
+
+        CompiledShader compiled = compiler.compileSource(
+                "test_tile_flag_probe",
+                probeSource,
+                "probeMain",
+                Stage.COMPUTE,
+                ShaderCompileOptions.spirv15()
+        );
+        SpirvTestAssertions.assertValidSpirv(compiled.bytecode());
+        SpirvTestAssertions.assertSpirvVersionAtLeast(compiled.bytecode(), 1, 5);
+    }
+
+    @Test
+    void blitGeneralChecksTileGeneralFlagBeforeReadingVisBuffer() throws IOException {
+        Path path = Path.of("src/main/resources/assets/voxelc/shaders/passes/blit_general.slang");
+        String src = Files.readString(path, StandardCharsets.UTF_8);
+        int flagCheckIdx = src.indexOf("hasTileGeneralFlag(");
+        int visReadIdx = src.indexOf("uVisBuffer[");
+        assertTrue(flagCheckIdx >= 0, "blit_general.slang must check hasTileGeneralFlag(...)");
+        assertTrue(visReadIdx > flagCheckIdx,
+                "blit_general.slang must check hasTileGeneralFlag(...) before reading uVisBuffer");
+    }
+
+    @Test
+    void debugBlitMasksTileCountsWithUnpackTileQuadCount() throws IOException {
+        Path path = Path.of("src/main/resources/assets/voxelc/shaders/passes/debug_blit.slang");
+        String src = Files.readString(path, StandardCharsets.UTF_8);
+        assertTrue(src.contains("unpackTileQuadCount(") || src.contains("0x7FFFFFFFu"),
+                "debug_blit.slang must mask bit 31 when reading uTileTotalCounts for TILE_HEATMAP");
+    }
+
+    @Test
+    void vulkanFrameExecutorOmitsRedundantBarrierBetweenBlitVoxelAndBlitGeneral() throws IOException {
+        Path path = Path.of("src/main/java/dev/voxelc/core/vulkan/runtime/VulkanFrameExecutor.java");
+        String src = Files.readString(path, StandardCharsets.UTF_8);
+        int blitVoxelIdx = src.indexOf("recordBlitVoxel(");
+        int blitGeneralIdx = src.indexOf("recordBlitGeneral(");
+        assertTrue(blitVoxelIdx >= 0 && blitGeneralIdx > blitVoxelIdx);
+        String between = src.substring(blitVoxelIdx, blitGeneralIdx);
+        assertFalse(between.contains("emitComputeBarrier("),
+                "VulkanFrameExecutor must not emit a redundant compute barrier between BlitVoxel and BlitGeneral");
+    }
+}

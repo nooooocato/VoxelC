@@ -40,7 +40,7 @@ void blitVoxelMain(uint3 tid : SV_DispatchThreadID)
     }
 
     let tileIdx = (tid.y >> kTileHShift) * frame.viewportAndTiles.z + (tid.x >> kTileWShift);
-    if (uTileTotalCounts[tileIdx] == 0u)
+    if (unpackTileQuadCount(uTileTotalCounts[tileIdx]) == 0u)
     {
         uOutColor[tid.xy] = float4(0.0, 0.0, 0.0, 0.0);
         uOutDepth[tid.xy] = 0.0;
@@ -63,28 +63,70 @@ void blitVoxelMain(uint3 tid : SV_DispatchThreadID)
 
     let revZ = unpackVisRevZ(packed);
     let slot = unpackPrimOwnerSlot(primId);
-    let localIdx = unpackPrimLocalIndex(primId);
-    let meta = uSectionMetas[slot];
-    let q = uQuads[meta.voxelQuadOffset + localIdx];
     let shading = uShading[0];
+
+    int3 sectionCoord;
+    uint lightGridSlot;
+    QuadData q;
+    float3 quadOrigin;
+    float3 edgeU;
+    float3 edgeV;
+    float3 invH0;
+    float3 invH1;
+    float3 invH2;
+
+    if (WaveActiveAllEqual(primId))
+    {
+        if (WaveIsFirstLane())
+        {
+            let localIdx0 = unpackPrimLocalIndex(primId);
+            let meta0 = uSectionMetas[slot];
+            sectionCoord = meta0.sectionCoord;
+            lightGridSlot = meta0.lightGridSlot;
+            q = uQuads[meta0.voxelQuadOffset + localIdx0];
+            let basis0 = buildPlaneBasis(unpackQuadDir(q));
+            let secOrigin0 = float3(sectionCoord - frame.camSectionAndSlots.xyz) * 16.0 - frame.camFracAndMaxDist.xyz;
+            quadOrigin = secOrigin0 + float3(unpackQuadPos(q)) + basis0.originOffset;
+            let size0 = float2(unpackQuadSize(q));
+            edgeU = basis0.tU * size0.x;
+            edgeV = basis0.tV * size0.y;
+            computeInvScreenHomography(
+                quadOrigin, edgeU, edgeV, frame.camRelViewProj, float2(float(width), float(height)),
+                invH0, invH1, invH2);
+        }
+        sectionCoord = WaveReadLaneFirst(sectionCoord);
+        lightGridSlot = WaveReadLaneFirst(lightGridSlot);
+        q.word0 = WaveReadLaneFirst(q.word0);
+        q.word1 = WaveReadLaneFirst(q.word1);
+        quadOrigin = WaveReadLaneFirst(quadOrigin);
+        edgeU = WaveReadLaneFirst(edgeU);
+        edgeV = WaveReadLaneFirst(edgeV);
+        invH0 = WaveReadLaneFirst(invH0);
+        invH1 = WaveReadLaneFirst(invH1);
+        invH2 = WaveReadLaneFirst(invH2);
+    }
+    else
+    {
+        let localIdx = unpackPrimLocalIndex(primId);
+        let meta = uSectionMetas[slot];
+        sectionCoord = meta.sectionCoord;
+        lightGridSlot = meta.lightGridSlot;
+        q = uQuads[meta.voxelQuadOffset + localIdx];
+        let basis0 = buildPlaneBasis(unpackQuadDir(q));
+        let secOrigin0 = float3(sectionCoord - frame.camSectionAndSlots.xyz) * 16.0 - frame.camFracAndMaxDist.xyz;
+        quadOrigin = secOrigin0 + float3(unpackQuadPos(q)) + basis0.originOffset;
+        let size0 = float2(unpackQuadSize(q));
+        edgeU = basis0.tU * size0.x;
+        edgeV = basis0.tV * size0.y;
+        computeInvScreenHomography(
+            quadOrigin, edgeU, edgeV, frame.camRelViewProj, float2(float(width), float(height)),
+            invH0, invH1, invH2);
+    }
 
     let dir = unpackQuadDir(q);
     let pos = float3(unpackQuadPos(q));
     let size = float2(unpackQuadSize(q));
     let basis = buildPlaneBasis(dir);
-    let secDelta = meta.sectionCoord - frame.camSectionAndSlots.xyz;
-    let secOrigin = float3(secDelta) * 16.0 - frame.camFracAndMaxDist.xyz;
-    let quadOrigin = secOrigin + pos + basis.originOffset;
-
-    let edgeU = basis.tU * size.x;
-    let edgeV = basis.tV * size.y;
-
-    float3 invH0;
-    float3 invH1;
-    float3 invH2;
-    computeInvScreenHomography(
-        quadOrigin, edgeU, edgeV, frame.camRelViewProj, float2(float(width), float(height)),
-        invH0, invH1, invH2);
 
     float2 duvDx;
     float2 duvDy;
@@ -99,7 +141,7 @@ void blitVoxelMain(uint3 tid : SV_DispatchThreadID)
     let dstDy = basis.stSign * (duvDy * size);
 
     let localVoxel = int3(pos + basis.tU * voxelCell.x + basis.tV * voxelCell.y);
-    let worldVoxel = meta.sectionCoord * 16 + localVoxel;
+    let worldVoxel = sectionCoord * 16 + localVoxel;
 
     let mat = uMaterials[unpackQuadMaterialId(q)];
     let varIdx = selectVariantIndex(mat.variantOffset, mat.variantCount, worldVoxel);
@@ -140,7 +182,7 @@ void blitVoxelMain(uint3 tid : SV_DispatchThreadID)
 
     // 3x3 Uniform Quadratic B-Spline AO & Light (C1-continuous across every voxel edge:
     // zero block seams, zero multi-block stepping, zero 4-pointed stars, and exact corner AO).
-    let selfEmit = sampleLightGrid(uLightGridWords, meta.lightGridSlot, localVoxel).x;
+    let selfEmit = sampleLightGrid(uLightGridWords, lightGridSlot, localVoxel).x;
     let isLightEmitter = isMaterialEmissive(mat) || selfEmit > 0.0;
     let aoCorners = unpackCornerAo(unpackQuadCornerAoBits(q));
     let aoFloor = isQuadCenterOccluded(q) ? 0.20 : 0.40;
@@ -155,19 +197,36 @@ void blitVoxelMain(uint3 tid : SV_DispatchThreadID)
         let iU = int3(basis.tU);
         let iV = int3(basis.tV);
         let pCenter = localVoxel + faceNormalIvec(dir);
-        var cL = sampleLightGrid(uLightGridWords, meta.lightGridSlot, pCenter);
+        var cL = float2(0.0, 0.0);
+        float2 nU0, nU1, nV0, nV1, n00, n10, n11, n01;
+        if (iU.x == 1)
+        {
+            float2 rowV0[3];
+            float2 rowC[3];
+            float2 rowV1[3];
+            sampleLightGridRow3X(uLightGridWords, lightGridSlot, pCenter.x, pCenter.y - iV.y, pCenter.z - iV.z, rowV0);
+            sampleLightGridRow3X(uLightGridWords, lightGridSlot, pCenter.x, pCenter.y, pCenter.z, rowC);
+            sampleLightGridRow3X(uLightGridWords, lightGridSlot, pCenter.x, pCenter.y + iV.y, pCenter.z + iV.z, rowV1);
+            n00 = rowV0[0]; nV0 = rowV0[1]; n10 = rowV0[2];
+            nU0 = rowC[0];  cL  = rowC[1];  nU1 = rowC[2];
+            n01 = rowV1[0]; nV1 = rowV1[1]; n11 = rowV1[2];
+        }
+        else
+        {
+            cL  = sampleLightGrid(uLightGridWords, lightGridSlot, pCenter);
+            nU0 = sampleLightGrid(uLightGridWords, lightGridSlot, pCenter - iU);
+            nU1 = sampleLightGrid(uLightGridWords, lightGridSlot, pCenter + iU);
+            nV0 = sampleLightGrid(uLightGridWords, lightGridSlot, pCenter - iV);
+            nV1 = sampleLightGrid(uLightGridWords, lightGridSlot, pCenter + iV);
+            n00 = sampleLightGrid(uLightGridWords, lightGridSlot, pCenter - iU - iV);
+            n10 = sampleLightGrid(uLightGridWords, lightGridSlot, pCenter + iU - iV);
+            n11 = sampleLightGrid(uLightGridWords, lightGridSlot, pCenter + iU + iV);
+            n01 = sampleLightGrid(uLightGridWords, lightGridSlot, pCenter - iU + iV);
+        }
         if (isQuadCenterOccluded(q) && cL.x <= 0.0 && cL.y <= 0.0 && dir != 2u && dir != 3u)
         {
-            cL = sampleLightGrid(uLightGridWords, meta.lightGridSlot, pCenter + int3(0, 1, 0));
+            cL = sampleLightGrid(uLightGridWords, lightGridSlot, pCenter + int3(0, 1, 0));
         }
-        let nU0 = sampleLightGrid(uLightGridWords, meta.lightGridSlot, pCenter - iU);
-        let nU1 = sampleLightGrid(uLightGridWords, meta.lightGridSlot, pCenter + iU);
-        let nV0 = sampleLightGrid(uLightGridWords, meta.lightGridSlot, pCenter - iV);
-        let nV1 = sampleLightGrid(uLightGridWords, meta.lightGridSlot, pCenter + iV);
-        let n00 = sampleLightGrid(uLightGridWords, meta.lightGridSlot, pCenter - iU - iV);
-        let n10 = sampleLightGrid(uLightGridWords, meta.lightGridSlot, pCenter + iU - iV);
-        let n11 = sampleLightGrid(uLightGridWords, meta.lightGridSlot, pCenter + iU + iV);
-        let n01 = sampleLightGrid(uLightGridWords, meta.lightGridSlot, pCenter - iU + iV);
 
         // Unified C1 3x3 Quadratic B-Spline light field + exact GreedyMesher aoCorners.
         let smoothLightCoord = evalBSpline3x3SeamlessLight(

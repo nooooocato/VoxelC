@@ -37,7 +37,7 @@ void blitGeneralMain(uint3 tid : SV_DispatchThreadID)
     }
 
     let tileIdx = (tid.y >> kTileHShift) * frame.viewportAndTiles.z + (tid.x >> kTileWShift);
-    if (uTileTotalCounts[tileIdx] == 0u)
+    if (!hasTileGeneralFlag(uTileTotalCounts[tileIdx]))
     {
         return;
     }
@@ -58,16 +58,13 @@ void blitGeneralMain(uint3 tid : SV_DispatchThreadID)
     bool isDynamic;
     float3 originCamRel;
     uint lightGridSlot;
-    let gq = resolveGeneralQuadForPrim(
-        primId, frame, uSectionMetas, uStaticGeneralQuads, uDynamicGeneralQuads,
-        isDynamic, originCamRel, lightGridSlot);
-
     float3 invH0;
     float3 invH1;
     float3 invH2;
-    computeInvScreenHomography(
-        originCamRel, gq.edgeU, gq.edgeV, frame.camRelViewProj, float2(float(width), float(height)),
-        invH0, invH1, invH2);
+    let gq = resolveGeneralQuadAndInvH(
+        primId, frame, uSectionMetas, uStaticGeneralQuads, uDynamicGeneralQuads,
+        float2(float(width), float(height)),
+        isDynamic, originCamRel, lightGridSlot, invH0, invH1, invH2);
 
     float2 duvDx;
     float2 duvDy;

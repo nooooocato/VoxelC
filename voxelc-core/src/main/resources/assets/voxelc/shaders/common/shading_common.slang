@@ -4,6 +4,7 @@ import common.v2_types;
 import common.packing;
 import common.light_sampling;
 import common.material_eval;
+import common.quad_math;
 
 // Unified directional shading, fog, dynamic overlays, debug colors, tone mapping,
 // and shared shadeGeneralQuadPixel helper for blit_general & raster_translucent (Spec 6.1).
@@ -162,6 +163,66 @@ public GeneralQuad resolveGeneralQuadForPrim(
     let secDelta = meta.sectionCoord - frame.camSectionAndSlots.xyz;
     originCamRel = float3(secDelta) * 16.0 - frame.camFracAndMaxDist.xyz + gq.origin;
     lightGridSlot = meta.lightGridSlot;
+    return gq;
+}
+
+// Uniform-warp fast path for GeneralQuad metadata + inverse screen homography.
+// When all active lanes share primId, evaluates setup once on lane 0 and broadcasts via WaveReadLaneFirst.
+public GeneralQuad resolveGeneralQuadAndInvH(
+    uint primId,
+    FrameUniforms frame,
+    StructuredBuffer<SectionMeta> sectionMetas,
+    StructuredBuffer<GeneralQuad> staticGeneralQuads,
+    StructuredBuffer<GeneralQuad> dynamicGeneralQuads,
+    float2 viewportSize,
+    out bool isDynamic,
+    out float3 originCamRel,
+    out uint lightGridSlot,
+    out float3 invH0,
+    out float3 invH1,
+    out float3 invH2)
+{
+    GeneralQuad gq;
+    uint isDynU = 0u;
+    if (WaveActiveAllEqual(primId))
+    {
+        if (WaveIsFirstLane())
+        {
+            gq = resolveGeneralQuadForPrim(
+                primId, frame, sectionMetas, staticGeneralQuads, dynamicGeneralQuads,
+                isDynamic, originCamRel, lightGridSlot);
+            isDynU = isDynamic ? 1u : 0u;
+            computeInvScreenHomography(
+                originCamRel, gq.edgeU, gq.edgeV, frame.camRelViewProj, viewportSize,
+                invH0, invH1, invH2);
+        }
+        gq.origin = WaveReadLaneFirst(gq.origin);
+        gq.packedMeta = WaveReadLaneFirst(gq.packedMeta);
+        gq.edgeU = WaveReadLaneFirst(gq.edgeU);
+        gq.packedColor = WaveReadLaneFirst(gq.packedColor);
+        gq.edgeV = WaveReadLaneFirst(gq.edgeV);
+        gq.packedLight = WaveReadLaneFirst(gq.packedLight);
+        gq.uvOrigin = WaveReadLaneFirst(gq.uvOrigin);
+        gq.uvAxisU = WaveReadLaneFirst(gq.uvAxisU);
+        gq.uvAxisV = WaveReadLaneFirst(gq.uvAxisV);
+        gq.materialId = WaveReadLaneFirst(gq.materialId);
+        gq.animAndFlags = WaveReadLaneFirst(gq.animAndFlags);
+        isDynamic = WaveReadLaneFirst(isDynU) != 0u;
+        originCamRel = WaveReadLaneFirst(originCamRel);
+        lightGridSlot = WaveReadLaneFirst(lightGridSlot);
+        invH0 = WaveReadLaneFirst(invH0);
+        invH1 = WaveReadLaneFirst(invH1);
+        invH2 = WaveReadLaneFirst(invH2);
+    }
+    else
+    {
+        gq = resolveGeneralQuadForPrim(
+            primId, frame, sectionMetas, staticGeneralQuads, dynamicGeneralQuads,
+            isDynamic, originCamRel, lightGridSlot);
+        computeInvScreenHomography(
+            originCamRel, gq.edgeU, gq.edgeV, frame.camRelViewProj, viewportSize,
+            invH0, invH1, invH2);
+    }
     return gq;
 }
 

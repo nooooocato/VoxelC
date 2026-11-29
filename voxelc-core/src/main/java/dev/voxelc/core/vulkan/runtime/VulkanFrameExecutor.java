@@ -240,11 +240,12 @@ public final class VulkanFrameExecutor {
         }
 
         // Pass 4: Blit (Shaded split vs Debug)
+        // BlitVoxel and BlitGeneral write strictly disjoint pixels (Stream 0 vs Stream 1/2) and neither
+        // reads uOutColor/uOutDepth, so no compute barrier is needed between them in Path A.
         if (mode.isShaded()) {
             markTs(timestampSink, VulkanTimestampProfiler.Pass.BLIT_VOXEL, true);
             recordBlitVoxel(cmd, pipelines.get(ComputePassId.BLIT_VOXEL), runtime, vr, atlasView, atlasSmp, lmView, lmSmp);
             markTs(timestampSink, VulkanTimestampProfiler.Pass.BLIT_VOXEL, false);
-            emitComputeBarrier(cmd);
             markTs(timestampSink, VulkanTimestampProfiler.Pass.BLIT_GENERAL, true);
             recordBlitGeneral(cmd, pipelines.get(ComputePassId.BLIT_GENERAL), runtime, vr,
                     dynBuf, atlasView, atlasSmp, lmView, lmSmp, bindlessDescriptorSet);

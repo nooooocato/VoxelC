@@ -36,6 +36,41 @@ public float2 sampleLightGrid(
     return unpackLightByte(packedByte);
 }
 
+// Coalesced 3-voxel X-row read returning (xCenter-1, xCenter, xCenter+1) using at most 1-2 uint32 SSBO loads.
+public void sampleLightGridRow3X(
+    StructuredBuffer<uint> lightGridWords,
+    uint lightGridSlot,
+    int xCenter,
+    int y,
+    int z,
+    out float2 rowOut[3])
+{
+    let baseSectionWord = lightGridSlot * LIGHT_GRID_WORDS_PER_SECTION;
+    let py = clamp(y + 1, 0, 17);
+    let pz = clamp(z + 1, 0, 17);
+    let rowBase = uint((py * 18 + pz) * 18);
+
+    let px0 = uint(clamp(xCenter, 0, 17));
+    let px1 = uint(clamp(xCenter + 1, 0, 17));
+    let px2 = uint(clamp(xCenter + 2, 0, 17));
+
+    let b0 = rowBase + px0;
+    let b1 = rowBase + px1;
+    let b2 = rowBase + px2;
+
+    let wIdx0 = b0 >> 2u;
+    let wIdx1 = b1 >> 2u;
+    let wIdx2 = b2 >> 2u;
+
+    let word0 = lightGridWords[baseSectionWord + wIdx0];
+    let word2 = (wIdx2 == wIdx0) ? word0 : lightGridWords[baseSectionWord + wIdx2];
+    let word1 = (wIdx1 == wIdx0) ? word0 : word2;
+
+    rowOut[0] = unpackLightByte((word0 >> ((b0 & 0x3u) * 8u)) & 0xFFu);
+    rowOut[1] = unpackLightByte((word1 >> ((b1 & 0x3u) * 8u)) & 0xFFu);
+    rowOut[2] = unpackLightByte((word2 >> ((b2 & 0x3u) * 8u)) & 0xFFu);
+}
+
 // Coalesced 4-voxel X-row read returning (x0, x0+1, x0+2, x0+3) as float2[4].
 public void sampleLightGridRowX(
     StructuredBuffer<uint> lightGridWords,
@@ -219,14 +254,30 @@ public float2 sampleSurfaceBSpline3x3Light(
         fracUV = saturate(samplePos.xy - float2(baseCoord.xy));
     }
 
-    let nU0 = sampleLightGrid(lightGridWords, lightGridSlot, baseCoord - iU);
-    let nU1 = sampleLightGrid(lightGridWords, lightGridSlot, baseCoord + iU);
-    let nV0 = sampleLightGrid(lightGridWords, lightGridSlot, baseCoord - iV);
-    let nV1 = sampleLightGrid(lightGridWords, lightGridSlot, baseCoord + iV);
-    let n00 = sampleLightGrid(lightGridWords, lightGridSlot, baseCoord - iU - iV);
-    let n10 = sampleLightGrid(lightGridWords, lightGridSlot, baseCoord + iU - iV);
-    let n11 = sampleLightGrid(lightGridWords, lightGridSlot, baseCoord + iU + iV);
-    let n01 = sampleLightGrid(lightGridWords, lightGridSlot, baseCoord - iU + iV);
+    float2 nU0, nU1, nV0, nV1, n00, n10, n11, n01;
+    if (iU.x == 1)
+    {
+        float2 rowV0[3];
+        float2 rowC[3];
+        float2 rowV1[3];
+        sampleLightGridRow3X(lightGridWords, lightGridSlot, baseCoord.x, baseCoord.y - iV.y, baseCoord.z - iV.z, rowV0);
+        sampleLightGridRow3X(lightGridWords, lightGridSlot, baseCoord.x, baseCoord.y, baseCoord.z, rowC);
+        sampleLightGridRow3X(lightGridWords, lightGridSlot, baseCoord.x, baseCoord.y + iV.y, baseCoord.z + iV.z, rowV1);
+        n00 = rowV0[0]; nV0 = rowV0[1]; n10 = rowV0[2];
+        nU0 = rowC[0];                  nU1 = rowC[2];
+        n01 = rowV1[0]; nV1 = rowV1[1]; n11 = rowV1[2];
+    }
+    else
+    {
+        nU0 = sampleLightGrid(lightGridWords, lightGridSlot, baseCoord - iU);
+        nU1 = sampleLightGrid(lightGridWords, lightGridSlot, baseCoord + iU);
+        nV0 = sampleLightGrid(lightGridWords, lightGridSlot, baseCoord - iV);
+        nV1 = sampleLightGrid(lightGridWords, lightGridSlot, baseCoord + iV);
+        n00 = sampleLightGrid(lightGridWords, lightGridSlot, baseCoord - iU - iV);
+        n10 = sampleLightGrid(lightGridWords, lightGridSlot, baseCoord + iU - iV);
+        n11 = sampleLightGrid(lightGridWords, lightGridSlot, baseCoord + iU + iV);
+        n01 = sampleLightGrid(lightGridWords, lightGridSlot, baseCoord - iU + iV);
+    }
 
     return evalBSpline3x3SeamlessLight(cL, nU0, nU1, nV0, nV1, n00, n10, n11, n01, minBlockEmit, fracUV);
 }
@@ -240,14 +291,29 @@ public float evalSmoothAo4(float ao00, float ao10, float ao11, float ao01, float
     return lerp(lerp(ao00, ao10, a.x), lerp(ao01, ao11, a.x), a.y);
 }
 
-float2 sampleFluidColumnLight(
+void sampleFluidColumnRow3X(
     StructuredBuffer<uint> lightGridWords,
     uint lightGridSlot,
-    int3 coord,
-    bool isBottom)
+    int xCenter,
+    int y,
+    int z,
+    bool isBottom,
+    out float2 rowOut[3])
 {
-    let selfL = sampleLightGrid(lightGridWords, lightGridSlot, coord);
-    return isBottom ? selfL : max(selfL, sampleLightGrid(lightGridWords, lightGridSlot, coord + int3(0, 1, 0)));
+    float2 selfRow[3];
+    sampleLightGridRow3X(lightGridWords, lightGridSlot, xCenter, y, z, selfRow);
+    if (isBottom)
+    {
+        rowOut[0] = selfRow[0];
+        rowOut[1] = selfRow[1];
+        rowOut[2] = selfRow[2];
+        return;
+    }
+    float2 aboveRow[3];
+    sampleLightGridRow3X(lightGridWords, lightGridSlot, xCenter, y + 1, z, aboveRow);
+    rowOut[0] = max(selfRow[0], aboveRow[0]);
+    rowOut[1] = max(selfRow[1], aboveRow[1]);
+    rowOut[2] = max(selfRow[2], aboveRow[2]);
 }
 
 // 3x3 Uniform Quadratic B-Spline smooth fluid light sampling (C1-continuous in XZ with
@@ -265,15 +331,16 @@ public float2 sampleGeneralQuadSmoothLight(
     let baseCoord = int3(floor(samplePos));
     let fracXZ = saturate(samplePos.xz - float2(baseCoord.xz));
 
-    let cL  = sampleFluidColumnLight(lightGridWords, lightGridSlot, baseCoord, isBottom);
-    let nU0 = sampleFluidColumnLight(lightGridWords, lightGridSlot, baseCoord + int3(-1, 0, 0), isBottom);
-    let nU1 = sampleFluidColumnLight(lightGridWords, lightGridSlot, baseCoord + int3(1, 0, 0), isBottom);
-    let nV0 = sampleFluidColumnLight(lightGridWords, lightGridSlot, baseCoord + int3(0, 0, -1), isBottom);
-    let nV1 = sampleFluidColumnLight(lightGridWords, lightGridSlot, baseCoord + int3(0, 0, 1), isBottom);
-    let n00 = sampleFluidColumnLight(lightGridWords, lightGridSlot, baseCoord + int3(-1, 0, -1), isBottom);
-    let n10 = sampleFluidColumnLight(lightGridWords, lightGridSlot, baseCoord + int3(1, 0, -1), isBottom);
-    let n11 = sampleFluidColumnLight(lightGridWords, lightGridSlot, baseCoord + int3(1, 0, 1), isBottom);
-    let n01 = sampleFluidColumnLight(lightGridWords, lightGridSlot, baseCoord + int3(-1, 0, 1), isBottom);
+    float2 rowZ0[3];
+    float2 rowZC[3];
+    float2 rowZ1[3];
+    sampleFluidColumnRow3X(lightGridWords, lightGridSlot, baseCoord.x, baseCoord.y, baseCoord.z - 1, isBottom, rowZ0);
+    sampleFluidColumnRow3X(lightGridWords, lightGridSlot, baseCoord.x, baseCoord.y, baseCoord.z, isBottom, rowZC);
+    sampleFluidColumnRow3X(lightGridWords, lightGridSlot, baseCoord.x, baseCoord.y, baseCoord.z + 1, isBottom, rowZ1);
+
+    let n00 = rowZ0[0]; let nV0 = rowZ0[1]; let n10 = rowZ0[2];
+    let nU0 = rowZC[0]; let cL  = rowZC[1]; let nU1 = rowZC[2];
+    let n01 = rowZ1[0]; let nV1 = rowZ1[1]; let n11 = rowZ1[2];
 
     return evalBSpline3x3SeamlessLight(cL, nU0, nU1, nV0, nV1, n00, n10, n11, n01, 0.0, fracXZ);
 }

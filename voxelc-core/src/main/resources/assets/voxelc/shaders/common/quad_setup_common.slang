@@ -297,6 +297,7 @@ public void emitQuadToBin(
 
     let binBase = binLayer * totalTiles;
     let tileRefs = (tx1 - tx0 + 1u) * (ty1 - ty0 + 1u);
+    let isGeneralOpaque = (binLayer == 0u) && (unpackPrimStreamType(rq.primId) != PRIM_STREAM_STATIC_VOXEL);
     for (uint ty = ty0; ty <= ty1; ++ty)
     {
         for (uint tx = tx0; tx <= tx1; ++tx)
@@ -304,6 +305,11 @@ public void emitQuadToBin(
             let tileIdx = ty * numTilesX + tx;
             uint prevTile = 0u;
             InterlockedAdd(tileCounts[binBase + tileIdx], 1u, prevTile);
+            if (isGeneralOpaque)
+            {
+                uint prevFlag = 0u;
+                InterlockedOr(tileTotalCounts[tileIdx], kTileFlagHasGeneral, prevFlag);
+            }
         }
     }
 
@@ -350,6 +356,7 @@ bool commitMicroQuadPixel(
 void recordMicroQuadTiles(
     int4 pixelRect,
     uint numTilesX,
+    bool markGeneral,
     RWStructuredBuffer<uint> tileTotalCounts)
 {
     let tx0 = uint(pixelRect.x) >> kTileWShift;
@@ -360,8 +367,14 @@ void recordMicroQuadTiles(
     {
         for (uint tx = tx0; tx <= tx1; ++tx)
         {
+            let tileIdx = ty * numTilesX + tx;
             uint prev = 0u;
-            InterlockedAdd(tileTotalCounts[ty * numTilesX + tx], 1u, prev);
+            InterlockedAdd(tileTotalCounts[tileIdx], 1u, prev);
+            if (markGeneral)
+            {
+                uint prevFlag = 0u;
+                InterlockedOr(tileTotalCounts[tileIdx], kTileFlagHasGeneral, prevFlag);
+            }
         }
     }
 }
@@ -398,7 +411,10 @@ public bool rasterizeMicroQuadOpaque(
     }
     if (wroteAny)
     {
-        recordMicroQuadTiles(pixelRect, numTilesX, tileTotalCounts);
+        recordMicroQuadTiles(
+            pixelRect, numTilesX,
+            unpackPrimStreamType(rq.primId) != PRIM_STREAM_STATIC_VOXEL,
+            tileTotalCounts);
     }
     return wroteAny;
 }
@@ -482,7 +498,10 @@ public bool rasterizeMicroQuadCutout(
 
     if (wroteAny)
     {
-        recordMicroQuadTiles(pixelRect, numTilesX, tileTotalCounts);
+        recordMicroQuadTiles(
+            pixelRect, numTilesX,
+            unpackPrimStreamType(rq.primId) != PRIM_STREAM_STATIC_VOXEL,
+            tileTotalCounts);
     }
     if (maskHits > 0u)
     {

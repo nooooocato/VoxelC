@@ -60,7 +60,7 @@ void debugBlitMain(uint3 tid : SV_DispatchThreadID)
     let tileIdx = (tid.y >> kTileHShift) * frame.viewportAndTiles.z + (tid.x >> kTileWShift);
     if (mode == DEBUG_MODE_TILE_HEATMAP)
     {
-        let tileCount = uTileTotalCounts[tileIdx];
+        let tileCount = unpackTileQuadCount(uTileTotalCounts[tileIdx]);
         let border = ((tid.x & (kTileW - 1u)) == 0u) || ((tid.y & (kTileH - 1u)) == 0u);
         if (tileCount == 0u)
         {

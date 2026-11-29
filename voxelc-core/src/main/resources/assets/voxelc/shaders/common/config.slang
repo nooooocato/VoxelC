@@ -117,3 +117,18 @@ public static const uint kEnableCutoutAlphaMask = ENABLE_CUTOUT_ALPHA_MASK;
 public static const uint kMaxResidentSections = 16384u;
 public static const uint kMaxRasterQuads = 4194304u;
 public static const uint kNoTileSentinel = 0xFFFFFFFFu;
+
+// Bit 31 of uTileTotalCounts[tileIdx] marks tiles containing at least one opaque/cutout
+// Stream 1 or Stream 2 general quad, allowing blit_general to skip pure-voxel tiles.
+public static const uint kTileFlagHasGeneral = 0x80000000u;
+public static const uint kTileCountMask = 0x7FFFFFFFu;
+
+public bool hasTileGeneralFlag(uint rawTileTotal)
+{
+    return (rawTileTotal & kTileFlagHasGeneral) != 0u;
+}
+
+public uint unpackTileQuadCount(uint rawTileTotal)
+{
+    return rawTileTotal & kTileCountMask;
+}

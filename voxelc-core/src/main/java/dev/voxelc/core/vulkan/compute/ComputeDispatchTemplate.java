@@ -38,6 +38,7 @@ public final class ComputeDispatchTemplate {
      * @param activeTileWorkList  emitted {@code TileWorkItem[]} work list
      * @param indirectArgs        {@code IndirectDispatchArgs} buffer
      * @param occludedList        Phase 1 Hi-Z occluded section list
+     * @param occludedQuads       Phase 1 Hi-Z occluded quad primId list
      * @param diagCounters        80B {@code GpuDiagnosticCounters} buffer
      * @param staticGeneralQuads  Stream 1 {@code GeneralQuad[]} buffer
      * @param dynamicGeneralQuads Stream 2 {@code GeneralQuad[]} buffer
@@ -66,6 +67,7 @@ public final class ComputeDispatchTemplate {
             long activeTileWorkList,
             long indirectArgs,
             long occludedList,
+            long occludedQuads,
             long diagCounters,
             long staticGeneralQuads,
             long dynamicGeneralQuads,
@@ -149,7 +151,7 @@ public final class ComputeDispatchTemplate {
         Objects.requireNonNull(bindings, "bindings");
         Objects.requireNonNull(timestamps, "timestamps");
 
-        // 1. quad_setup (15 SSBO + 2 Samplers + bindless Set 1)
+        // 1. quad_setup (16 SSBO + 2 Samplers + bindless Set 1)
         ComputePassRecorder setup = pass(ComputePassId.QUAD_SETUP)
                 .ssbo(bindings.uFrame())
                 .ssbo(bindings.sectionMetas())
@@ -166,6 +168,7 @@ public final class ComputeDispatchTemplate {
                 .ssbo(bindings.tileTotalCounts())
                 .ssbo(bindings.materials())
                 .ssbo(bindings.cutoutAlphaMasks())
+                .ssbo(bindings.occludedQuads())
                 .sampler(bindings.hiZImageView(), bindings.hiZSampler())
                 .sampler(bindings.blockAtlasView(), bindings.blockAtlasSampler())
                 .bindlessSet1(bindings.bindlessSet1())
@@ -177,7 +180,7 @@ public final class ComputeDispatchTemplate {
             setup.dispatch(Math.max(1, activeSectionSlotCount), 1, 1);
         }
 
-        // 2. tile_prefix_sum (10 SSBO, 2 workgroups: Bin 0 + Bin 1)
+        // 2. tile_prefix_sum (11 SSBO, 2 workgroups: Bin 0 + Bin 1)
         pass(ComputePassId.TILE_PREFIX_SUM)
                 .ssbo(bindings.uFrame())
                 .ssbo(bindings.tileCounts())
@@ -189,6 +192,7 @@ public final class ComputeDispatchTemplate {
                 .ssbo(bindings.setupCountBuf())
                 .ssbo(bindings.occludedList())
                 .ssbo(bindings.tileTotalCounts())
+                .ssbo(bindings.occludedQuads())
                 .timestamps(timestamps.prefixStart(), timestamps.prefixEnd())
                 .barrierAfter(true)
                 .dispatch(2, 1, 1);

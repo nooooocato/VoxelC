@@ -31,13 +31,11 @@ void tileScatterMain(uint3 tid : SV_DispatchThreadID)
     let ty1 = rect.w & 0xFFFFu;
     let binLayer = (rect.w >> 16u) & 0xFFFFu;
 
-    // Phase 2 skips Phase 1 Bin 0 quads (below watermark setupCountBuf[1]) and Bin 1 quads.
-    if (frame.hiZParams.x == 2u)
+    // Phase 2 skips Phase 1 Bin 0 quads (below watermark setupCountBuf[1]),
+    // while re-scattering all Bin 1 translucent quads (Phase 1 + Phase 2) before raster_translucent.
+    if (frame.hiZParams.x == 2u && binLayer == 0u && quadIdx < uSetupCountBuf[1])
     {
-        if (binLayer != 0u || quadIdx < uSetupCountBuf[1])
-        {
-            return;
-        }
+        return;
     }
 
     let numTilesX = frame.viewportAndTiles.z;

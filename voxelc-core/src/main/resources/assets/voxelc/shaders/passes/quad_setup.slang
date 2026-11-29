@@ -24,8 +24,9 @@ import common.quad_setup_common;
 [[vk::binding(12, 0)]] RWStructuredBuffer<uint> uTileTotalCounts;
 [[vk::binding(13, 0)]] StructuredBuffer<MaterialEntry> uMaterials;
 [[vk::binding(14, 0)]] StructuredBuffer<CutoutAlphaMask> uCutoutAlphaMasks;
-[[vk::binding(15, 0)]] Sampler2D<float> uHiZSampler;
-[[vk::binding(16, 0)]] Sampler2D<float4> uBlockAtlas;
+[[vk::binding(15, 0)]] RWStructuredBuffer<uint> uOccludedQuads;
+[[vk::binding(16, 0)]] Sampler2D<float> uHiZSampler;
+[[vk::binding(17, 0)]] Sampler2D<float4> uBlockAtlas;
 
 [[vk::binding(0, 1)]] Sampler2D<float4> g_Textures[];
 
@@ -54,12 +55,176 @@ float alphaCutoffFromMode(uint mode)
     return 0.0;
 }
 
+bool tryCullQuadByHiZ(FrameUniforms frame, ClipSetupResult setup, uint primId, bool testHiZ, bool recordOccluded)
+{
+    if (!testHiZ)
+    {
+        return false;
+    }
+    if (!isScreenRectOccludedByHiZ(
+            uHiZSampler, frame.hiZParams,
+            float2(setup.pixelRect.xy), float2(setup.pixelRect.zw), setup.rq.maxNdcZ))
+    {
+        return false;
+    }
+    if (recordOccluded)
+    {
+        uint occIdx = 0u;
+        InterlockedAdd(uOccludedQuads[0], 1u, occIdx);
+        if (occIdx < kMaxOccludedQuads)
+        {
+            uOccludedQuads[1u + occIdx] = primId;
+            return true;
+        }
+        // Overflow: fall back to normal Phase-1 emission for zero-hole safety.
+        return false;
+    }
+    return true;
+}
+
+void processStream0Quad(
+    FrameUniforms frame, uint slot, uint localIdx, float3 secOrigin, bool testHiZ, bool recordOccluded)
+{
+    let q = uQuads[uSectionMetas[slot].voxelQuadOffset + localIdx];
+    let dir = unpackQuadDir(q);
+    let pos = float3(unpackQuadPos(q));
+    let size = float2(unpackQuadSize(q));
+    let basis = buildPlaneBasis(dir);
+    let quadOrigin = secOrigin + pos + basis.originOffset;
+
+    if (!isAxialFrontFacing(dir, quadOrigin, frame.timingAndClip.z))
+    {
+        return;
+    }
+
+    let primId = packStaticPrimId(PRIM_STREAM_STATIC_VOXEL, slot, localIdx);
+    let setup = setupClipQuad(
+        quadOrigin,
+        basis.tU * size.x,
+        basis.tV * size.y,
+        frame.camRelViewProj,
+        frame.viewportAndTiles.xy,
+        frame.timingAndClip.y,
+        true,
+        false,
+        primId,
+        RENDER_LAYER_OPAQUE,
+        unpackQuadMaterialId(q));
+
+    if (!setup.valid || tryCullQuadByHiZ(frame, setup, primId, testHiZ, recordOccluded))
+    {
+        return;
+    }
+
+    if (setup.pixelArea <= kMicroMaxPixels)
+    {
+        rasterizeMicroQuadOpaque(
+            setup.rq, setup.pixelRect, frame.viewportAndTiles, uVisBuffer, uTileTotalCounts);
+        uint prevMicro = 0u;
+        InterlockedAdd(uDiagCounters[DIAG_MICRO_RASTERIZED_QUADS], 1u, prevMicro);
+    }
+    else
+    {
+        emitToBin(frame, setup.rq, setup.pixelRect, 0u);
+    }
+}
+
+void processStream1Quad(
+    FrameUniforms frame, uint slot, uint localIdx, float3 secOrigin, bool testHiZ, bool recordOccluded)
+{
+    let gq = uStaticGeneralQuads[uSectionMetas[slot].generalQuadOffset + localIdx];
+    let renderLayer = getGeneralRenderLayer(gq);
+    let primId = packStaticPrimId(PRIM_STREAM_STATIC_GENERAL, slot, localIdx);
+    let setup = setupClipQuad(
+        secOrigin + gq.origin,
+        gq.edgeU,
+        gq.edgeV,
+        frame.camRelViewProj,
+        frame.viewportAndTiles.xy,
+        frame.timingAndClip.y,
+        isGeneralDoubleSided(gq),
+        isGeneralTriangle(gq),
+        primId,
+        renderLayer,
+        gq.materialId);
+
+    if (!setup.valid || tryCullQuadByHiZ(frame, setup, primId, testHiZ, recordOccluded))
+    {
+        return;
+    }
+
+    if (renderLayer == RENDER_LAYER_OPAQUE && setup.pixelArea <= kMicroMaxPixels)
+    {
+        rasterizeMicroQuadOpaque(
+            setup.rq, setup.pixelRect, frame.viewportAndTiles, uVisBuffer, uTileTotalCounts);
+        uint prevMicro = 0u;
+        InterlockedAdd(uDiagCounters[DIAG_MICRO_RASTERIZED_QUADS], 1u, prevMicro);
+    }
+    else if (renderLayer == RENDER_LAYER_CUTOUT && setup.pixelArea <= kMicroCutoutMaxPixels)
+    {
+        let maskId = getCutoutMaskId(gq, uMaterials);
+        let cutoff = alphaCutoffFromMode(getGeneralAlphaCutoffMode(gq));
+        let texSlot = getGeneralTextureSlot(gq);
+        if (texSlot == 0u)
+        {
+            rasterizeMicroQuadCutout(
+                setup.rq, setup.pixelRect, frame.viewportAndTiles,
+                gq.uvOrigin, gq.uvAxisU, gq.uvAxisV, maskId, cutoff,
+                uCutoutAlphaMasks, uBlockAtlas, uVisBuffer, uTileTotalCounts, uDiagCounters);
+        }
+        else
+        {
+            rasterizeMicroQuadCutout(
+                setup.rq, setup.pixelRect, frame.viewportAndTiles,
+                gq.uvOrigin, gq.uvAxisU, gq.uvAxisV, maskId, cutoff,
+                uCutoutAlphaMasks, g_Textures[NonUniformResourceIndex(texSlot)],
+                uVisBuffer, uTileTotalCounts, uDiagCounters);
+        }
+        uint prevMicro = 0u;
+        InterlockedAdd(uDiagCounters[DIAG_MICRO_RASTERIZED_QUADS], 1u, prevMicro);
+    }
+    else
+    {
+        let binLayer = renderLayer == RENDER_LAYER_TRANSLUCENT ? 1u : 0u;
+        emitToBin(frame, setup.rq, setup.pixelRect, binLayer);
+    }
+}
+
 [shader("compute")]
 [numthreads(kCullLocalX, 1, 1)]
 void quadSetupMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
 {
     let frame = uFrame[0];
     let hiZMode = frame.hiZParams.x;
+    let occSectionCount = (hiZMode == 2u) ? min(uOccludedList[0], kMaxResidentSections) : 0u;
+
+    if (hiZMode == 2u && wgid.x >= occSectionCount)
+    {
+        let occQuads = min(uOccludedQuads[0], kMaxOccludedQuads);
+        let quadIdx = (wgid.x - occSectionCount) * kCullLocalX + gtid;
+        if (quadIdx < occQuads)
+        {
+            let primId = uOccludedQuads[1u + quadIdx];
+            let streamType = unpackPrimStreamType(primId);
+            let slot = unpackPrimOwnerSlot(primId);
+            let localIdx = unpackPrimLocalIndex(primId);
+            if (slot < kMaxResidentSections)
+            {
+                let meta = uSectionMetas[slot];
+                let secDelta = meta.sectionCoord - frame.camSectionAndSlots.xyz;
+                let secOrigin = float3(secDelta) * 16.0 - frame.camFracAndMaxDist.xyz;
+                if (streamType == PRIM_STREAM_STATIC_VOXEL)
+                {
+                    processStream0Quad(frame, slot, localIdx, secOrigin, true, false);
+                }
+                else if (streamType == PRIM_STREAM_STATIC_GENERAL)
+                {
+                    processStream1Quad(frame, slot, localIdx, secOrigin, true, false);
+                }
+            }
+        }
+        return;
+    }
 
     if (gtid == 0u)
     {
@@ -149,121 +314,18 @@ void quadSetupMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
     let meta = g_Meta;
     let secOrigin = g_SectionOriginCamRel;
     let slot = g_SectionSlot;
-    let viewport = frame.viewportAndTiles.xy;
-    let nearEps = frame.timingAndClip.y;
-    let bobMargin = frame.timingAndClip.z;
+    let testPerQuadHiZ = (hiZMode == 1u) || (hiZMode == 2u);
+    let recordPerQuadHiZ = (hiZMode == 1u);
 
     // 1. Stream 0 (Opaque 8B greedy voxel quads) runs BEFORE Stream 1 (Spec 4.4).
     for (uint i = gtid; i < meta.voxelQuadCount; i += kCullLocalX)
     {
-        let q = uQuads[meta.voxelQuadOffset + i];
-        let dir = unpackQuadDir(q);
-        let pos = float3(unpackQuadPos(q));
-        let size = float2(unpackQuadSize(q));
-        let basis = buildPlaneBasis(dir);
-        let quadOrigin = secOrigin + pos + basis.originOffset;
-
-        if (!isAxialFrontFacing(dir, quadOrigin, bobMargin))
-        {
-            continue;
-        }
-
-        let primId = packStaticPrimId(PRIM_STREAM_STATIC_VOXEL, slot, i);
-        let setup = setupClipQuad(
-            quadOrigin,
-            basis.tU * size.x,
-            basis.tV * size.y,
-            frame.camRelViewProj,
-            viewport,
-            nearEps,
-            true,
-            false,
-            primId,
-            RENDER_LAYER_OPAQUE,
-            unpackQuadMaterialId(q));
-
-        if (!setup.valid)
-        {
-            continue;
-        }
-
-        if (setup.pixelArea <= kMicroMaxPixels)
-        {
-            rasterizeMicroQuadOpaque(
-                setup.rq, setup.pixelRect, frame.viewportAndTiles, uVisBuffer, uTileTotalCounts);
-            uint prevMicro = 0u;
-            InterlockedAdd(uDiagCounters[DIAG_MICRO_RASTERIZED_QUADS], 1u, prevMicro);
-        }
-        else
-        {
-            emitToBin(frame, setup.rq, setup.pixelRect, 0u);
-        }
+        processStream0Quad(frame, slot, i, secOrigin, testPerQuadHiZ, recordPerQuadHiZ);
     }
 
     // 2. Stream 1 (Static 80B GeneralQuads: opaque, cutout, translucent).
     for (uint i = gtid; i < meta.generalQuadCount; i += kCullLocalX)
     {
-        let gq = uStaticGeneralQuads[meta.generalQuadOffset + i];
-        let renderLayer = getGeneralRenderLayer(gq);
-        if (hiZMode == 2u && renderLayer == RENDER_LAYER_TRANSLUCENT)
-        {
-            // Phase 2 only re-tests Bin 0 opaque/cutout; translucent is binned in Phase 1.
-            continue;
-        }
-
-        let primId = packStaticPrimId(PRIM_STREAM_STATIC_GENERAL, slot, i);
-        let setup = setupClipQuad(
-            secOrigin + gq.origin,
-            gq.edgeU,
-            gq.edgeV,
-            frame.camRelViewProj,
-            viewport,
-            nearEps,
-            isGeneralDoubleSided(gq),
-            isGeneralTriangle(gq),
-            primId,
-            renderLayer,
-            gq.materialId);
-
-        if (!setup.valid)
-        {
-            continue;
-        }
-
-        if (renderLayer == RENDER_LAYER_OPAQUE && setup.pixelArea <= kMicroMaxPixels)
-        {
-            rasterizeMicroQuadOpaque(
-                setup.rq, setup.pixelRect, frame.viewportAndTiles, uVisBuffer, uTileTotalCounts);
-            uint prevMicro = 0u;
-            InterlockedAdd(uDiagCounters[DIAG_MICRO_RASTERIZED_QUADS], 1u, prevMicro);
-        }
-        else if (renderLayer == RENDER_LAYER_CUTOUT && setup.pixelArea <= kMicroCutoutMaxPixels)
-        {
-            let maskId = getCutoutMaskId(gq, uMaterials);
-            let cutoff = alphaCutoffFromMode(getGeneralAlphaCutoffMode(gq));
-            let texSlot = getGeneralTextureSlot(gq);
-            if (texSlot == 0u)
-            {
-                rasterizeMicroQuadCutout(
-                    setup.rq, setup.pixelRect, frame.viewportAndTiles,
-                    gq.uvOrigin, gq.uvAxisU, gq.uvAxisV, maskId, cutoff,
-                    uCutoutAlphaMasks, uBlockAtlas, uVisBuffer, uTileTotalCounts, uDiagCounters);
-            }
-            else
-            {
-                rasterizeMicroQuadCutout(
-                    setup.rq, setup.pixelRect, frame.viewportAndTiles,
-                    gq.uvOrigin, gq.uvAxisU, gq.uvAxisV, maskId, cutoff,
-                    uCutoutAlphaMasks, g_Textures[NonUniformResourceIndex(texSlot)],
-                    uVisBuffer, uTileTotalCounts, uDiagCounters);
-            }
-            uint prevMicro = 0u;
-            InterlockedAdd(uDiagCounters[DIAG_MICRO_RASTERIZED_QUADS], 1u, prevMicro);
-        }
-        else
-        {
-            let binLayer = renderLayer == RENDER_LAYER_TRANSLUCENT ? 1u : 0u;
-            emitToBin(frame, setup.rq, setup.pixelRect, binLayer);
-        }
+        processStream1Quad(frame, slot, i, secOrigin, testPerQuadHiZ, recordPerQuadHiZ);
     }
 }

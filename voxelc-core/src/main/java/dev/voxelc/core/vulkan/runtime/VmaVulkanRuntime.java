@@ -69,6 +69,7 @@ public final class VmaVulkanRuntime implements ArenaPoolBackend, AutoCloseable {
             GpuBuffer quadTileRects,
             GpuBuffer setupCountBuf,
             GpuBuffer occludedSectionList,
+            GpuBuffer occludedQuads,
             GpuBuffer sectionOrder,
             GpuBuffer indirectDispatchArgs,
             GpuBuffer frameUniforms,
@@ -234,6 +235,7 @@ public final class VmaVulkanRuntime implements ArenaPoolBackend, AutoCloseable {
                 createDeviceBuffer(s.quadTileRectsBytes(), STORAGE_SSBO_FLAGS),
                 createDeviceBuffer(s.setupCountBufBytes(), STORAGE_SSBO_FLAGS),
                 createDeviceBuffer(s.occludedSectionListBytes(), STORAGE_SSBO_FLAGS),
+                createDeviceBuffer(s.occludedQuadsBytes(), STORAGE_SSBO_FLAGS),
                 createDeviceBuffer(s.sectionOrderBytes(), STORAGE_SSBO_FLAGS),
                 createDeviceBuffer(s.indirectDispatchArgsBytes(), indirectAndSsbo),
                 createDeviceBuffer(s.frameUniformsBytes(), uniformAndSsbo),
@@ -269,6 +271,7 @@ public final class VmaVulkanRuntime implements ArenaPoolBackend, AutoCloseable {
         destroyBuffer(vr.quadTileRects());
         destroyBuffer(vr.setupCountBuf());
         destroyBuffer(vr.occludedSectionList());
+        destroyBuffer(vr.occludedQuads());
         destroyBuffer(vr.sectionOrder());
         destroyBuffer(vr.indirectDispatchArgs());
         destroyBuffer(vr.frameUniforms());

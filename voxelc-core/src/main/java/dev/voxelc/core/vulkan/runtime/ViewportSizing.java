@@ -31,6 +31,7 @@ import dev.voxelc.core.layout.VisBuffer64;
  * @param quadTileRectsBytes       16B {@code quadTileRects} buffer size
  * @param setupCountBufBytes       8B setup counters size
  * @param occludedSectionListBytes occluded section list size
+ * @param occludedQuadsBytes       Phase 1 Hi-Z occluded quad {@code primId} list size ({@code 262,144 × 4B})
  * @param sectionOrderBytes        sorted section slot order size
  * @param indirectDispatchArgsBytes indirect dispatch arguments size
  * @param frameUniformsBytes       256B {@code FrameUniforms} size
@@ -58,6 +59,7 @@ public record ViewportSizing(
         long quadTileRectsBytes,
         long setupCountBufBytes,
         long occludedSectionListBytes,
+        long occludedQuadsBytes,
         long sectionOrderBytes,
         long indirectDispatchArgsBytes,
         long frameUniformsBytes,
@@ -67,6 +69,8 @@ public record ViewportSizing(
 
     /** Default heavy-tile chunk threshold used for work-item capacity estimation. */
     public static final int DEFAULT_HEAVY_TILE_CHUNK_QUADS = 256;
+    /** Total 32-bit words in {@code occludedQuads} ({@code [0]} = counter, {@code [1..262143]} = primIds). */
+    public static final int OCCLUDED_QUADS_WORDS = 262_144;
 
     /**
      * Computes exact Spec Section 2.8 buffer byte sizes for the given viewport and capacities.
@@ -118,6 +122,7 @@ public record ViewportSizing(
                 (long) maxSetupQuads * 16L,
                 2L * 4L,
                 (1L + PrimId.MAX_RESIDENT_SECTIONS) * 4L,
+                (long) OCCLUDED_QUADS_WORDS * 4L,
                 (long) PrimId.MAX_RESIDENT_SECTIONS * 4L,
                 (4L + hiZMipCount) * 16L,
                 FrameUniformsLayout.BYTE_SIZE,

@@ -211,7 +211,7 @@ public final class VulkanFrameExecutor {
         bindAndPushSsbos(cmd, pipelines.get(ComputePassId.CLEAR), new long[] {
                 vr.frameUniforms().buffer(), vr.visBuffer().buffer(), vr.tileCounts().buffer(),
                 vr.diagCounters().buffer(), vr.setupCountBuf().buffer(), vr.indirectDispatchArgs().buffer(),
-                vr.tileTotalCounts().buffer()
+                vr.tileTotalCounts().buffer(), vr.occludedQuads().buffer()
         });
         VK10.vkCmdDispatch(cmd, Math.max(1, (w * h + 63) / 64), 1, 1);
         markTs(timestampSink, VulkanTimestampProfiler.Pass.CLEAR, false);
@@ -238,7 +238,7 @@ public final class VulkanFrameExecutor {
                 vr.frameUniforms().buffer(), vr.tileCounts().buffer(), vr.tileOffsets().buffer(),
                 vr.tileCursors().buffer(), vr.activeTileWorkList().buffer(), vr.indirectDispatchArgs().buffer(),
                 vr.diagCounters().buffer(), vr.setupCountBuf().buffer(), vr.occludedSectionList().buffer(),
-                vr.tileTotalCounts().buffer()
+                vr.tileTotalCounts().buffer(), vr.occludedQuads().buffer()
         });
         VK10.vkCmdDispatch(cmd, 2, 1, 1);
         markTs(timestampSink, VulkanTimestampProfiler.Pass.TILE_PREFIX_SUM, false);
@@ -372,7 +372,8 @@ public final class VulkanFrameExecutor {
                         vr.visBuffer().buffer(),
                         vr.tileTotalCounts().buffer(),
                         poolOrFallback(runtime, ArenaPoolId.MATERIAL_TABLE, fallback),
-                        poolOrFallback(runtime, ArenaPoolId.CUTOUT_ALPHA_MASK, fallback)
+                        poolOrFallback(runtime, ArenaPoolId.CUTOUT_ALPHA_MASK, fallback),
+                        vr.occludedQuads().buffer()
                 },
                 new long[] { vr.hizPyramid().fullView(), atlasView },
                 new long[] { vr.hizPyramid().sampler(), atlasSmp },
@@ -412,14 +413,14 @@ public final class VulkanFrameExecutor {
         VK10.vkCmdDispatchIndirect(cmd, vr.indirectDispatchArgs().buffer(), INDIRECT_HIZ_RESURRECT_OFFSET);
         emitComputeBarrier(cmd);
 
-        // Phase 2b: tile_prefix_sum for Bin 0 only (leaves Phase-1 Bin 1 translucent untouched).
+        // Phase 2b: tile_prefix_sum for Bin 0 + Bin 1 (recomputes Bin 1 offsets/worklist if Bin 1 quads resurrected).
         bindAndPushSsbos(cmd, pipelines.get(ComputePassId.TILE_PREFIX_SUM), new long[] {
                 vr.frameUniforms().buffer(), vr.tileCounts().buffer(), vr.tileOffsets().buffer(),
                 vr.tileCursors().buffer(), vr.activeTileWorkList().buffer(), vr.indirectDispatchArgs().buffer(),
                 vr.diagCounters().buffer(), vr.setupCountBuf().buffer(), vr.occludedSectionList().buffer(),
-                vr.tileTotalCounts().buffer()
+                vr.tileTotalCounts().buffer(), vr.occludedQuads().buffer()
         });
-        VK10.vkCmdDispatch(cmd, 1, 1, 1);
+        VK10.vkCmdDispatch(cmd, 2, 1, 1);
         emitComputeBarrier(cmd);
 
         // Phase 2c: tile_scatter (skips quadIdx < setupCountBuf[1] and Bin 1).

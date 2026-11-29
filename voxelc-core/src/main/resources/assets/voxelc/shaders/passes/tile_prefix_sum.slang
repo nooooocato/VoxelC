@@ -16,6 +16,7 @@ import common.v2_types;
 [[vk::binding(7, 0)]] RWStructuredBuffer<uint> uSetupCountBuf;
 [[vk::binding(8, 0)]] StructuredBuffer<uint> uOccludedList;
 [[vk::binding(9, 0)]] RWStructuredBuffer<uint> uTileTotalCounts;
+[[vk::binding(10, 0)]] StructuredBuffer<uint> uOccludedQuads;
 
 groupshared uint g_BlockCounts[256];
 groupshared uint g_CarryOffset;
@@ -202,7 +203,9 @@ void tilePrefixSumMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
             uIndirectArgs[2] = uint4((setupCount + 63u) >> 6u, 1u, 1u, 0u);
 
             let occCount = min(uOccludedList[0], kMaxResidentSections);
-            uIndirectArgs[3] = uint4(occCount, 1u, 1u, 0u);
+            let occQuads = min(uOccludedQuads[0], kMaxOccludedQuads);
+            let occQuadWgs = (occQuads + kCullLocalX - 1u) / kCullLocalX;
+            uIndirectArgs[3] = uint4(occCount + occQuadWgs, 1u, 1u, 0u);
 
             if (frame.hiZParams.x == 2u)
             {

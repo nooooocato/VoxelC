@@ -48,10 +48,10 @@ class ComputeDispatchAndDescriptorPlanTest {
     @Test
     void definesAll11ComputePassesMatchingSpecSection34() {
         assertEquals(11, ComputePassId.values().length);
-        assertPassSchema(ComputePassId.CLEAR, 7, 0, 0, 0, false);
-        assertPassSchema(ComputePassId.QUAD_SETUP, 15, 2, 0, 0, true);
+        assertPassSchema(ComputePassId.CLEAR, 8, 0, 0, 0, false);
+        assertPassSchema(ComputePassId.QUAD_SETUP, 16, 2, 0, 0, true);
         assertPassSchema(ComputePassId.QUAD_SETUP_DYNAMIC, 11, 1, 0, 4, true);
-        assertPassSchema(ComputePassId.TILE_PREFIX_SUM, 10, 0, 0, 0, false);
+        assertPassSchema(ComputePassId.TILE_PREFIX_SUM, 11, 0, 0, 0, false);
         assertPassSchema(ComputePassId.TILE_SCATTER, 5, 0, 0, 0, false);
         assertPassSchema(ComputePassId.RASTER_LARRABEE, 13, 1, 0, 0, true);
         assertPassSchema(ComputePassId.HIZ_BUILD, 1, 0, 2, 20, false);
@@ -103,7 +103,7 @@ class ComputeDispatchAndDescriptorPlanTest {
         ComputeDispatchTemplate template = new ComputeDispatchTemplate(registry, sink);
 
         ComputeDispatchTemplate.BinAndRasterBindings bindings = new ComputeDispatchTemplate.BinAndRasterBindings(
-                1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21,
+                1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22,
                 101, 201, 102, 202, 5000L
         );
         ComputeDispatchTemplate.SubgraphTimestamps ts =
@@ -113,8 +113,8 @@ class ComputeDispatchAndDescriptorPlanTest {
         template.recordBinAndRasterSubgraph(bindings, false, 64, ts);
         assertEquals(
                 List.of(
-                        "ts:2", "bind:QUAD_SETUP", "push0:15/2/0", "bindless:5000", "dispatch:64,1,1", "ts:3", "barrier",
-                        "ts:4", "bind:TILE_PREFIX_SUM", "push0:10/0/0", "dispatch:2,1,1", "ts:5", "barrier",
+                        "ts:2", "bind:QUAD_SETUP", "push0:16/2/0", "bindless:5000", "dispatch:64,1,1", "ts:3", "barrier",
+                        "ts:4", "bind:TILE_PREFIX_SUM", "push0:11/0/0", "dispatch:2,1,1", "ts:5", "barrier",
                         "ts:6", "bind:TILE_SCATTER", "push0:5/0/0", "indirect:13@32", "ts:7", "barrier",
                         "ts:8", "bind:RASTER_LARRABEE", "push0:13/1/0", "bindless:5000", "indirect:13@0", "ts:9", "barrier"
                 ),

@@ -115,6 +115,7 @@ public static const uint kEnableCutoutAlphaMask = ENABLE_CUTOUT_ALPHA_MASK;
 
 // Hard architectural ceilings (Spec 2.1, 3.6, 5.2).
 public static const uint kMaxResidentSections = 16384u;
+public static const uint kMaxOccludedQuads = 262143u;
 public static const uint kMaxRasterQuads = 4194304u;
 public static const uint kNoTileSentinel = 0xFFFFFFFFu;
 

@@ -62,6 +62,78 @@ class MaterialRegistriesTest {
     }
 
     @Test
+    void cutoutAlphaMaskRegistryIsThreadSafeUnderConcurrentRegistrationAndDirtyUpload() throws Exception {
+        CutoutAlphaMaskRegistry registry = new CutoutAlphaMaskRegistry();
+        int threads = 8;
+        int spritesPerThread = 150;
+        byte[] alpha = new byte[16 * 16];
+        for (int i = 0; i < alpha.length; i++) {
+            alpha[i] = (i & 1) == 0 ? (byte) 255 : (byte) 0;
+        }
+
+        java.util.concurrent.CountDownLatch start = new java.util.concurrent.CountDownLatch(1);
+        java.util.List<Throwable> errors = java.util.Collections.synchronizedList(new java.util.ArrayList<>());
+        java.util.concurrent.ExecutorService pool = java.util.concurrent.Executors.newFixedThreadPool(threads + 1);
+        java.util.concurrent.atomic.AtomicInteger totalUploaded = new java.util.concurrent.atomic.AtomicInteger();
+        java.util.concurrent.atomic.AtomicBoolean writersDone = new java.util.concurrent.atomic.AtomicBoolean(false);
+
+        for (int t = 0; t < threads; t++) {
+            final int tid = t;
+            pool.submit(() -> {
+                try {
+                    start.await();
+                    for (int i = 0; i < spritesPerThread; i++) {
+                        // Mix shared keys and thread-unique keys to stress deduplication + growth.
+                        String key = (i % 3 == 0) ? ("shared_" + (i % 25)) : ("t" + tid + "_" + i);
+                        int id = registry.registerOrGet(
+                                key, GeneralQuadLayout.ALPHA_CUTOFF_0_5, 16, 16, alpha, false);
+                        assertTrue(id > 0, "Expected positive mask ID");
+                        CutoutAlphaMaskLayout.CutoutAlphaMask mask = registry.getMask(id);
+                        assertTrue(mask.isFullHitRate());
+                    }
+                } catch (Throwable ex) {
+                    errors.add(ex);
+                }
+            });
+        }
+
+        java.util.concurrent.Future<?> uploader = pool.submit(() -> {
+            try {
+                start.await();
+                ByteBuffer buf = ByteBuffer.allocate(CutoutAlphaMaskLayout.MAX_MASKS * CutoutAlphaMaskLayout.BYTE_SIZE)
+                        .order(ByteOrder.LITTLE_ENDIAN);
+                while (!writersDone.get()) {
+                    int uploaded = registry.writeDirtyTo(buf, 0);
+                    if (uploaded > 0) {
+                        registry.markClean();
+                        totalUploaded.addAndGet(uploaded);
+                    }
+                    Thread.yield();
+                }
+                int finalUploaded = registry.writeDirtyTo(buf, 0);
+                if (finalUploaded > 0) {
+                    registry.markClean();
+                    totalUploaded.addAndGet(finalUploaded);
+                }
+            } catch (Throwable ex) {
+                errors.add(ex);
+            }
+        });
+
+        start.countDown();
+        pool.shutdown();
+        // Wait for worker threads via a short loop before signalling uploader completion.
+        Thread.sleep(50);
+        writersDone.set(true);
+        uploader.get(5, java.util.concurrent.TimeUnit.SECONDS);
+        assertTrue(pool.awaitTermination(5, java.util.concurrent.TimeUnit.SECONDS));
+
+        assertTrue(errors.isEmpty(), "Concurrent registry access threw errors: " + errors);
+        assertEquals(registry.size(), totalUploaded.get(),
+                "Uploaded dirty mask count must match total registered masks");
+    }
+
+    @Test
     void materialTableGcdExpansionD4JacobianAndReloadReset() {
         MaterialTable table = new MaterialTable();
         // GCD(6, 4) = 2 -> expands to 3 + 2 = 5 variants

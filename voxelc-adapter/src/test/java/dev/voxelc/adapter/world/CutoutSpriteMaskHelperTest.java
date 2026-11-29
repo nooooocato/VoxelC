@@ -1,0 +1,49 @@
+package dev.voxelc.adapter.world;
+
+import org.junit.jupiter.api.Test;
+
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/**
+ * Unit tests for {@link CutoutSpriteMaskHelper} full-sprite UV alignment and animation guards.
+ */
+final class CutoutSpriteMaskHelperTest {
+
+    private static final float U0 = 0.25f;
+    private static final float V0 = 0.50f;
+    private static final float U1 = 0.375f;
+    private static final float V1 = 0.625f;
+    private static final float DU = U1 - U0;
+    private static final float DV = V1 - V0;
+
+    @Test
+    void acceptsIdentityFullSpriteStaticUvsWithinEpsilon() {
+        assertTrue(CutoutSpriteMaskHelper.isFullUnrotatedStaticSpriteUv(
+                U0, V0, DU, 0.0f, 0.0f, DV, U0, V0, U1, V1, false));
+        assertTrue(CutoutSpriteMaskHelper.isFullUnrotatedStaticSpriteUv(
+                U0 + 1e-5f, V0 - 1e-5f, DU, 1e-5f, -1e-5f, DV, U0, V0, U1, V1, false));
+    }
+
+    @Test
+    void rejectsSubRectRotatedFlippedOutOfBoundsAndAnimatedSprites() {
+        // Sub-rect (e.g., torch, fence, flower pot)
+        assertFalse(CutoutSpriteMaskHelper.isFullUnrotatedStaticSpriteUv(
+                U0 + 0.02f, V0, DU * 0.5f, 0.0f, 0.0f, DV, U0, V0, U1, V1, false));
+        // 90-degree rotated
+        assertFalse(CutoutSpriteMaskHelper.isFullUnrotatedStaticSpriteUv(
+                U0, V1, 0.0f, -DV, DU, 0.0f, U0, V0, U1, V1, false));
+        // 180-degree rotated / flipped U+V
+        assertFalse(CutoutSpriteMaskHelper.isFullUnrotatedStaticSpriteUv(
+                U1, V1, -DU, 0.0f, 0.0f, -DV, U0, V0, U1, V1, false));
+        // Horizontally flipped U
+        assertFalse(CutoutSpriteMaskHelper.isFullUnrotatedStaticSpriteUv(
+                U1, V0, -DU, 0.0f, 0.0f, DV, U0, V0, U1, V1, false));
+        // Out-of-bounds UV
+        assertFalse(CutoutSpriteMaskHelper.isFullUnrotatedStaticSpriteUv(
+                U0 - 0.01f, V0, DU, 0.0f, 0.0f, DV, U0, V0, U1, V1, false));
+        // Animated sprite
+        assertFalse(CutoutSpriteMaskHelper.isFullUnrotatedStaticSpriteUv(
+                U0, V0, DU, 0.0f, 0.0f, DV, U0, V0, U1, V1, true));
+    }
+}

@@ -592,6 +592,14 @@ final class VoxelCGpuBridge implements AutoCloseable {
 
     private static volatile Method cachedCompileModuleMethod;
 
+    static Map<String, String> buildComputeCompileMacros(
+            dev.voxelc.api.HardwareSnapshot hw,
+            boolean useSharedInt64Atomics,
+            boolean enableCutoutAlphaMask
+    ) {
+        return Map.of("USE_SHARED_INT64_ATOMICS", useSharedInt64Atomics ? "1" : "0");
+    }
+
     static VoxelCLiveRenderer.CompiledPipelineBundle compileAllShaders(
             Supplier<SlangShaderCompiler> compilerFactory,
             LongSupplier nanoTimeSupplier,

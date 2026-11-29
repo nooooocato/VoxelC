@@ -57,6 +57,32 @@ final class VoxelCLiveRendererTest {
     }
 
     @Test
+    void buildComputeCompileMacrosForwardsAllAdaptiveParameters() {
+        dev.voxelc.api.HardwareSnapshot hw = new dev.voxelc.api.HardwareSnapshot(
+                "NVIDIA GeForce GTX 1070", 0x10DE, "IMR_DESKTOP", "1.3.0",
+                15, 32, 49152, 8L << 30, true, false, true, true,
+                24, 12, 512, 12, 8);
+        java.util.Map<String, String> macros = VoxelCGpuBridge.buildComputeCompileMacros(hw, false, true);
+        assertEquals("12", macros.get("RASTER_BATCH_SIZE"));
+        assertEquals("8", macros.get("TRANSLUCENT_BATCH_SIZE"));
+        assertEquals("24", macros.get("MICRO_MAX_PIXELS"));
+        assertEquals("12", macros.get("MICRO_CUTOUT_MAX_PIXELS"));
+        assertEquals("512", macros.get("HEAVY_TILE_CHUNK_QUADS"));
+        assertEquals("512", macros.get("CUTOUT_COMPACT_CAP"));
+        assertEquals("1", macros.get("ENABLE_CUTOUT_ALPHA_MASK"));
+        assertEquals("0", macros.get("USE_SHARED_INT64_ATOMICS"));
+
+        dev.voxelc.api.HardwareSnapshot mobile = new dev.voxelc.api.HardwareSnapshot(
+                "Mali-G78", 0x13B5, "TBDR_MOBILE", "1.2.0",
+                14, 16, 32768, 4L << 30, true, false, true, false,
+                16, 8, 256, 8, 4);
+        java.util.Map<String, String> mobileMacros = VoxelCGpuBridge.buildComputeCompileMacros(mobile, true, false);
+        assertEquals("256", mobileMacros.get("CUTOUT_COMPACT_CAP"));
+        assertEquals("0", mobileMacros.get("ENABLE_CUTOUT_ALPHA_MASK"));
+        assertEquals("1", mobileMacros.get("USE_SHARED_INT64_ATOMICS"));
+    }
+
+    @Test
     void recordsFrameIntervalAndPublishesTelemetryEvenInOffModeWithPauseClamp() {
         List<FrameTelemetryRecord> recorded = new ArrayList<>();
         DiagnosticsSpi.registerProvider(recordingProvider(recorded));

@@ -26,9 +26,9 @@ final class GpuProfileRegistryTest {
                 HardwareProbeFixtures.pascal1070().deviceName()
         );
         assertTrue(imrNvidia.resolutionScaleEnabled());
-        assertTrue(imrNvidia.microMaxPixelsBase() >= 32 && imrNvidia.microMaxPixelsBase() <= 48);
-        assertEquals(16, imrNvidia.microCutoutMaxPixelsBase());
-        assertTrue(imrNvidia.microMaxPixelsCap() <= 64);
+        assertTrue(imrNvidia.microMaxPixelsBase() >= 16 && imrNvidia.microMaxPixelsBase() <= 20);
+        assertTrue(imrNvidia.microCutoutMaxPixelsBase() >= 8 && imrNvidia.microCutoutMaxPixelsBase() <= 12);
+        assertTrue(imrNvidia.microMaxPixelsCap() <= 32);
 
         GpuProfileRegistry.GpuProfile tbdrArm = registry.resolve(
                 GpuArchitectureTier.TBDR,
@@ -53,12 +53,13 @@ final class GpuProfileRegistryTest {
         AdaptiveParameterSolver.SolvedParameters imr720p =
                 AdaptiveParameterSolver.solve(gtx1070, Optional.of(gtx1070Cl), 1280, 720);
 
-        assertTrue(imr1080p.microMaxPixels() >= 32 && imr1080p.microMaxPixels() <= 48,
-                "1080p IMR microMaxPixels should be in [32, 48], got " + imr1080p.microMaxPixels());
-        assertEquals(16, imr1080p.microCutoutMaxPixels());
+        assertTrue(imr1080p.microMaxPixels() >= 16 && imr1080p.microMaxPixels() <= 20,
+                "1080p IMR microMaxPixels should be in [16, 20], got " + imr1080p.microMaxPixels());
+        assertTrue(imr1080p.microCutoutMaxPixels() >= 8 && imr1080p.microCutoutMaxPixels() <= 12,
+                "1080p IMR microCutoutMaxPixels should be in [8, 12], got " + imr1080p.microCutoutMaxPixels());
         assertTrue(imr4k.microMaxPixels() >= imr1080p.microMaxPixels());
-        assertTrue(imr4k.microMaxPixels() <= 64,
-                "4K IMR microMaxPixels must be capped <= 64 to avoid Wave32 divergence, got " + imr4k.microMaxPixels());
+        assertTrue(imr4k.microMaxPixels() <= 32,
+                "4K IMR microMaxPixels must be capped <= 32 to avoid Wave32 divergence, got " + imr4k.microMaxPixels());
         assertTrue(imr720p.microMaxPixels() <= imr1080p.microMaxPixels());
 
         VulkanPhysicalDeviceInfo mali = HardwareProbeFixtures.armMaliTbdr();

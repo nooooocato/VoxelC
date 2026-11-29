@@ -62,6 +62,8 @@ final class MicroScatterAndLarrabeeContractTest {
                 "quad_setup_common.slang must expose shouldMicroRasterize for real-area + thin-strip routing");
         assertTrue(commonSrc.contains("min(rectW, rectH) <= 2u"),
                 "shouldMicroRasterize must detect thin strips with min(rectW, rectH) <= 2u");
+        assertTrue(commonSrc.contains("min(maxPixels * 2u, 48u)"),
+                "shouldMicroRasterize must enforce tightened thin-strip AABB cap min(maxPixels * 2u, 48u)");
 
         String setupSrc = Files.readString(
                 Path.of("src/main/resources/assets/voxelc/shaders/passes/quad_setup.slang"),

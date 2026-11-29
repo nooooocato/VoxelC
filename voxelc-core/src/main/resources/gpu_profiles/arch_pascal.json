@@ -1,6 +1,6 @@
 {
-  "microMaxPixelsBase": 40,
-  "microCutoutMaxPixelsBase": 16,
-  "microMaxPixelsCap": 64,
-  "microCutoutMaxPixelsCap": 24
+  "microMaxPixelsBase": 18,
+  "microCutoutMaxPixelsBase": 10,
+  "microMaxPixelsCap": 32,
+  "microCutoutMaxPixelsCap": 16
 }

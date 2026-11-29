@@ -326,7 +326,7 @@ public bool shouldMicroRasterize(ClipSetupResult setup, uint maxPixels)
     let rectH = uint(setup.pixelRect.w - setup.pixelRect.y + 1);
     let aabbArea = rectW * rectH;
     let isThinStrip = min(rectW, rectH) <= 2u;
-    if (isThinStrip && aabbArea <= maxPixels * 4u)
+    if (isThinStrip && aabbArea <= min(maxPixels * 2u, 48u))
     {
         return setup.pixelArea <= maxPixels;
     }

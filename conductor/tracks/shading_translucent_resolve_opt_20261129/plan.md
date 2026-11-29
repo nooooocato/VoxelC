@@ -61,3 +61,7 @@ Follows `conductor/workflow.md` (TDD Red → Green → Refactor, `./gradlew test
     - [x] Capture live telemetry from `http://127.0.0.1:26300/api/metrics` in the same savanna village scene (1920×1009) and compare against baseline (`BlitVoxel 0.353 ms`, `BlitGeneral 0.441 ms`, `Translucent 0.492 ms`, `Resolve 0.268 ms`, combined `1.554 ms`, `gpuSpanMs 6.356 ms`).
     - [x] Verify visual parity with `F10` Vanilla Diff View (terrain lighting, foliage, water, stained glass, depth occlusion with block outline/clouds/hand) and `F8` `TILE_HEATMAP`.
 - [x] Task: Phase Verification & Checkpoint (Refer to workflow.md)
+
+
+## Phase: Review Fixes
+- [x] Task: Apply review suggestions 458441a

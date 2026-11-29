@@ -1,0 +1,31 @@
+{
+  "trackId": "quad_phase2_translucent_opt_20261130",
+  "title": "QuadSetup, Phase-2 Hi-Z & Translucent Compute Optimization",
+  "type": "feature",
+  "status": "new",
+  "executionMode": "single-threaded",
+  "createdAt": "2026-11-30T02:35:30+08:00",
+  "updatedAt": "2026-11-30T02:35:30+08:00",
+  "modules": [
+    "voxelc-core"
+  ],
+  "phases": [
+    {
+      "id": "phase-1",
+      "name": "Fast Pre-Homography 2x2 Hi-Z, Wave Aggregation & Selective Phase-2 (voxelc-core)"
+    },
+    {
+      "id": "phase-2",
+      "name": "IMR Micro-Scatter Threshold & Thin-Strip Tuning (voxelc-core)"
+    },
+    {
+      "id": "phase-3",
+      "name": "raster_translucent Zero-Atomic Early-Z, 8x4 Flush, invH Reuse & Half-Tile Split (voxelc-core)"
+    },
+    {
+      "id": "phase-4",
+      "name": "Quality Gates & Real-GPU Verification",
+      "manualClientCheck": true
+    }
+  ]
+}

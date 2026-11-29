@@ -25,6 +25,7 @@ import dev.voxelc.core.layout.GeneralQuadLayout;
 import dev.voxelc.core.layout.MaterialEntryLayout;
 import dev.voxelc.core.layout.MaterialVariantLayout;
 import dev.voxelc.core.layout.QuadData;
+import dev.voxelc.core.layout.PrimId;
 import dev.voxelc.core.layout.ShadingUniformsLayout;
 import dev.voxelc.core.material.MaterialTable;
 import dev.voxelc.core.meshing.GreedyMesher;
@@ -35,6 +36,7 @@ import dev.voxelc.core.shader.GlslPostProcessor;
 import dev.voxelc.core.shader.ShaderCompileOptions;
 import dev.voxelc.core.shader.SlangShaderCompiler;
 import dev.voxelc.core.vulkan.compute.ComputePassId;
+import dev.voxelc.core.vulkan.compute.SectionFrustumCuller;
 import dev.voxelc.core.vulkan.compute.SectionSortOrder;
 import dev.voxelc.core.vulkan.runtime.VmaVulkanRuntime;
 import dev.voxelc.core.vulkan.runtime.VulkanBindlessDescriptorSet;
@@ -86,6 +88,14 @@ final class VoxelCGpuBridge implements AutoCloseable {
             ByteBuffer.allocate(256 * Integer.BYTES).order(ByteOrder.LITTLE_ENDIAN);
 
     private final SectionSortOrder sectionSortOrder = new SectionSortOrder();
+    private final VanillaVisibilityBridge vanillaVisibilityBridge = new VanillaVisibilityBridge();
+    private final int[] compactDispatchSlots = new int[PrimId.MAX_RESIDENT_SECTIONS];
+    private final float[] lastFrustumPlanes = new float[SectionFrustumCuller.FRUSTUM_PLANE_FLOATS];
+    private double lastCamX;
+    private double lastCamY;
+    private double lastCamZ;
+    private boolean hasLastCamera;
+    private boolean lastTwoPhaseHiZEnabled = TerrainConfig.DEFAULT_TWO_PHASE_HIZ;
     private final VoxelCGpuTelemetry gpuTelemetry = new VoxelCGpuTelemetry();
     private final VoxelCRegistrySync registrySync = new VoxelCRegistrySync();
     private VmaVulkanRuntime runtime;
@@ -234,7 +244,8 @@ final class VoxelCGpuBridge implements AutoCloseable {
                     biomePaletteScratch,
                     hasTranslucent,
                     frameIndex,
-                    _ -> true,
+                    key -> !hasLastCamera || SectionFrustumCuller.intersectsSection(
+                            lastFrustumPlanes, key.sx(), key.sy(), key.sz(), lastCamX, lastCamY, lastCamZ),
                     key -> Math.max(
                             Math.abs(key.sx() - camSecX),
                             Math.max(Math.abs(key.sy() - camSecY), Math.abs(key.sz() - camSecZ)))
@@ -291,6 +302,14 @@ final class VoxelCGpuBridge implements AutoCloseable {
         boolean diffCompare = dev.voxelc.adapter.VoxelCClientMod.isDiffCompareActive(mode, config);
         int effectiveShaderModeId = diffCompare ? DebugViewMode.SHADED.shaderModeId() : mode.shaderModeId();
         int frameFlags = (heavyTileChunkQuads & 0xFFFF) << 16;
+
+        boolean twoPhaseEnabled = config.twoPhaseHiZEnabled();
+        if (VanillaVisibilityBridge.shouldResetHiZPrimeOnToggle(lastTwoPhaseHiZEnabled, twoPhaseEnabled)) {
+            hiZPyramidPrimed = false;
+        }
+        lastTwoPhaseHiZEnabled = twoPhaseEnabled;
+        int effectiveHiZMode = VanillaVisibilityBridge.resolveEffectiveHiZMode(twoPhaseEnabled, hiZPyramidPrimed);
+
         FrameUniformsLayout.FrameUniforms frameUniforms = RenderpearlCameraExtractor.buildFrameUniforms(
                 camFrame,
                 config,
@@ -299,12 +318,71 @@ final class VoxelCGpuBridge implements AutoCloseable {
                 frameFlags,
                 elapsedSeconds,
                 maxWorkItems,
-                hiZPyramidPrimed ? 1 : 0);
+                effectiveHiZMode);
+        System.arraycopy(frameUniforms.frustumPlanes(), 0, lastFrustumPlanes, 0, SectionFrustumCuller.FRUSTUM_PLANE_FLOATS);
+        lastCamX = camFrame.camPosX();
+        lastCamY = camFrame.camPosY();
+        lastCamZ = camFrame.camPosZ();
+        hasLastCamera = true;
+
+        Minecraft mc = Minecraft.getInstance();
+        int dispatchedSections = vanillaVisibilityBridge.preparePrimaryCameraDispatch(
+                mc,
+                arena,
+                config.maxFrustumDistance(),
+                config.maxUploadsPerFrame(),
+                frameIndex,
+                lastFrustumPlanes,
+                lastCamX,
+                lastCamY,
+                lastCamZ,
+                compactDispatchSlots
+        );
+        if (dispatchedSections >= 0) {
+            sectionSortOrder.uploadFilteredSlots(cmd, vr.sectionOrder().buffer(), compactDispatchSlots, dispatchedSections);
+            arena.touchSectionSlots(compactDispatchSlots, dispatchedSections, frameIndex);
+            sectionSortDirty = false;
+        } else {
+            sectionSortOrder.updateAndUpload(
+                    cmd,
+                    vr.sectionOrder().buffer(),
+                    lastCamX,
+                    lastCamY,
+                    lastCamZ,
+                    arena.activeSectionSlotBound(),
+                    arena,
+                    sectionSortDirty);
+            sectionSortDirty = false;
+            dispatchedSections = arena.activeSectionSlotBound();
+        }
+
+        if ((frameIndex % 30L) == 0L) {
+            int camSecX = Math.floorDiv((int) Math.floor(lastCamX), 16);
+            int camSecY = Math.floorDiv((int) Math.floor(lastCamY), 16);
+            int camSecZ = Math.floorDiv((int) Math.floor(lastCamZ), 16);
+            int evicted = arena.evictOutOfRetentionWithGrace(
+                    config.maxFrustumDistance(),
+                    config.outOfFrustumRetentionDistance(),
+                    0,
+                    frameIndex,
+                    60L,
+                    key -> SectionFrustumCuller.intersectsSection(
+                            lastFrustumPlanes, key.sx(), key.sy(), key.sz(), lastCamX, lastCamY, lastCamZ),
+                    key -> Math.max(
+                            Math.abs(key.sx() - camSecX),
+                            Math.max(Math.abs(key.sy() - camSecY), Math.abs(key.sz() - camSecZ)))
+            );
+            if (evicted > 0) {
+                sectionSortDirty = true;
+            }
+        }
+
         ShadingUniformsLayout.ShadingUniforms shadingUniforms =
                 RenderpearlCameraExtractor.buildShadingUniforms(camFrame);
 
         frameUniformsBuf.clear();
         FrameUniformsLayout.writeTo(frameUniforms, frameUniformsBuf, 0);
+        frameUniformsBuf.putInt(FrameUniformsLayout.OFFSET_CAM_SECTION_AND_SLOTS + 12, dispatchedSections);
         frameUniformsBuf.position(0).limit(FrameUniformsLayout.BYTE_SIZE);
 
         shadingUniformsBuf.clear();
@@ -313,17 +391,6 @@ final class VoxelCGpuBridge implements AutoCloseable {
 
         RenderpearlCameraExtractor.SamplerHandles atlas = RenderpearlCameraExtractor.unwrapBlockAtlas();
         RenderpearlCameraExtractor.SamplerHandles lightmap = RenderpearlCameraExtractor.unwrapLightmap();
-
-        sectionSortOrder.updateAndUpload(
-                cmd,
-                vr.sectionOrder().buffer(),
-                camFrame.camPosX(),
-                camFrame.camPosY(),
-                camFrame.camPosZ(),
-                arena.activeSectionSlotBound(),
-                arena,
-                sectionSortDirty);
-        sectionSortDirty = false;
 
         gpuTelemetry.pollAndBeginFrame(cmd, frameIndex, mode, residentSections());
 
@@ -346,7 +413,7 @@ final class VoxelCGpuBridge implements AutoCloseable {
                 pipelines,
                 runtime,
                 mode,
-                arena.activeSectionSlotBound(),
+                dispatchedSections,
                 frameUniformsBuf,
                 shadingUniformsBuf,
                 atlas.imageViewHandle(),
@@ -362,7 +429,6 @@ final class VoxelCGpuBridge implements AutoCloseable {
         gpuTelemetry.recordPassTimestamp(cmd, frameIndex, dev.voxelc.core.telemetry.VulkanTimestampProfiler.Pass.RESOLVE, true);
         copyOverlayToResolveTargets(cmd, vr, w, h, !diffCompare && mode.writesDepth());
 
-        Minecraft mc = Minecraft.getInstance();
         RenderTarget mainTarget = (mc != null && mc.gameRenderer != null)
                 ? mc.gameRenderer.mainRenderTarget()
                 : null;

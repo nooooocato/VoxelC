@@ -1,0 +1,247 @@
+package dev.voxelc.adapter.render;
+
+import dev.voxelc.core.arena.VmaRegionArena;
+import dev.voxelc.core.arena.VmaRegionArena.ResidentSection;
+import dev.voxelc.core.arena.VmaRegionArena.SectionKey;
+import dev.voxelc.core.layout.PrimId;
+import dev.voxelc.core.vulkan.compute.SectionFrustumCuller;
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collection;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.function.Consumer;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.renderer.LevelRenderer;
+import net.minecraft.client.renderer.chunk.SectionMesh;
+import net.minecraft.client.renderer.chunk.SectionRenderDispatcher;
+import net.minecraft.core.SectionPos;
+
+/**
+ * Primary-camera-only hybrid visibility bridge combining Minecraft's {@code LevelRenderer.visibleSections()}
+ * (within {@code effectiveRenderDistance}) with GPU frustum filtering for resident sections beyond
+ * vanilla render distance, plus budgeted missing-section recovery after 180° turns.
+ */
+final class VanillaVisibilityBridge {
+
+    static final long DEFAULT_RECOVERY_COOLDOWN_FRAMES = 30L;
+
+    private final boolean[] seenSlots = new boolean[PrimId.MAX_RESIDENT_SECTIONS];
+    private final long[] sortKeys = new long[PrimId.MAX_RESIDENT_SECTIONS];
+    private final List<SectionKey> frameVisibleKeys = new ArrayList<>(1024);
+    private final List<SectionKey> frameNonEmptyVisibleKeys = new ArrayList<>(1024);
+    private final Map<SectionKey, Long> recoveryCooldownUntilFrame = new HashMap<>();
+    private boolean hybridCpuOcclusionEnabled = true;
+
+    boolean isHybridCpuOcclusionEnabled() {
+        return hybridCpuOcclusionEnabled;
+    }
+
+    void setHybridCpuOcclusionEnabled(boolean enabled) {
+        this.hybridCpuOcclusionEnabled = enabled;
+    }
+
+    /**
+     * Resolves effective {@code hiZParams.x} mode respecting {@code config.twoPhaseHiZEnabled()}.
+     */
+    static int resolveEffectiveHiZMode(boolean twoPhaseHiZEnabled, boolean hiZPyramidPrimed) {
+        return (twoPhaseHiZEnabled && hiZPyramidPrimed) ? 1 : 0;
+    }
+
+    /**
+     * Returns {@code true} when {@code twoPhaseHiZEnabled} transitions from {@code false} to {@code true},
+     * requiring one clean Phase-1 priming frame before Phase 2 activates.
+     */
+    static boolean shouldResetHiZPrimeOnToggle(boolean previousEnabled, boolean currentEnabled) {
+        return !previousEnabled && currentEnabled;
+    }
+
+    /**
+     * Captures primary-camera {@code LevelRenderer.visibleSections()}, selects compact front-to-back
+     * resident slots, and requests budgeted re-extraction for missing non-empty visible sections.
+     *
+     * @return dispatched slot count in {@code [0, PrimId.MAX_RESIDENT_SECTIONS]}, or {@code -1} to
+     * fall back to full-arena {@code SectionSortOrder}
+     */
+    int preparePrimaryCameraDispatch(
+            Minecraft mc,
+            VmaRegionArena arena,
+            int maxFrustumDistance,
+            int maxUploadsPerFrame,
+            long frameIndex,
+            float[] frustumPlanes,
+            double camX,
+            double camY,
+            double camZ,
+            int[] outSlots
+    ) {
+        if (!hybridCpuOcclusionEnabled || mc == null || mc.levelRenderer == null || mc.options == null) {
+            return -1;
+        }
+        LevelRenderer levelRenderer = mc.levelRenderer;
+        ObjectArrayList<SectionRenderDispatcher.RenderSection> visible = levelRenderer.visibleSections();
+        if (visible == null || visible.isEmpty()) {
+            return -1;
+        }
+
+        frameVisibleKeys.clear();
+        frameNonEmptyVisibleKeys.clear();
+        for (int i = 0, n = visible.size(); i < n; i++) {
+            SectionRenderDispatcher.RenderSection rs = visible.get(i);
+            if (rs == null) {
+                continue;
+            }
+            long node = rs.getSectionNode();
+            SectionKey key = new SectionKey(SectionPos.x(node), SectionPos.y(node), SectionPos.z(node));
+            frameVisibleKeys.add(key);
+            SectionMesh mesh = rs.getSectionMesh();
+            if (mesh != null && mesh.hasRenderableLayers()) {
+                frameNonEmptyVisibleKeys.add(key);
+            }
+        }
+
+        if (maxUploadsPerFrame > 0 && !frameNonEmptyVisibleKeys.isEmpty() && mc.level != null) {
+            collectMissingRecoveryKeys(
+                    frameNonEmptyVisibleKeys,
+                    arena,
+                    frameIndex,
+                    maxUploadsPerFrame,
+                    DEFAULT_RECOVERY_COOLDOWN_FRAMES,
+                    recoveryCooldownUntilFrame,
+                    key -> mc.level.setSectionRangeDirty(key.sx(), key.sy(), key.sz(), key.sx(), key.sy(), key.sz())
+            );
+        }
+
+        int effectiveRenderDistance = Math.max(1, mc.options.getEffectiveRenderDistance());
+        return selectDispatchSlots(
+                arena,
+                frameVisibleKeys,
+                effectiveRenderDistance,
+                maxFrustumDistance,
+                frustumPlanes,
+                camX,
+                camY,
+                camZ,
+                outSlots
+        );
+    }
+
+    /**
+     * Pure selection helper: maps {@code vanillaVisibleKeys} to resident arena slots, appends any
+     * resident slots beyond {@code effectiveRenderDistance} (and within {@code maxFrustumDistance})
+     * intersecting {@code frustumPlanes}, and sorts front-to-back into {@code outSlots}.
+     *
+     * @return compact slot count, or {@code -1} when hybrid CPU occlusion is disabled or unavailable
+     */
+    int selectDispatchSlots(
+            VmaRegionArena arena,
+            Collection<SectionKey> vanillaVisibleKeys,
+            int effectiveRenderDistance,
+            int maxFrustumDistance,
+            float[] frustumPlanes,
+            double camX,
+            double camY,
+            double camZ,
+            int[] outSlots
+    ) {
+        Objects.requireNonNull(arena, "arena");
+        Objects.requireNonNull(frustumPlanes, "frustumPlanes");
+        Objects.requireNonNull(outSlots, "outSlots");
+        if (!hybridCpuOcclusionEnabled || vanillaVisibleKeys == null) {
+            return -1;
+        }
+
+        int bound = arena.activeSectionSlotBound();
+        Arrays.fill(seenSlots, 0, bound, false);
+        int count = 0;
+
+        for (SectionKey key : vanillaVisibleKeys) {
+            ResidentSection sec = arena.findSection(key).orElse(null);
+            if (sec == null) {
+                continue;
+            }
+            int slot = sec.sectionSlot();
+            if (slot >= 0 && slot < bound && !seenSlots[slot] && count < outSlots.length) {
+                seenSlots[slot] = true;
+                sortKeys[count++] = packSortKey(slot, sec.key(), camX, camY, camZ);
+            }
+        }
+
+        int camSecX = Math.floorDiv((int) Math.floor(camX), 16);
+        int camSecZ = Math.floorDiv((int) Math.floor(camZ), 16);
+        for (int slot = 0; slot < bound; slot++) {
+            if (seenSlots[slot] || !arena.isActive(slot)) {
+                continue;
+            }
+            int sx = arena.sectionX(slot);
+            int sz = arena.sectionZ(slot);
+            int chebXz = Math.max(Math.abs(sx - camSecX), Math.abs(sz - camSecZ));
+            if (chebXz <= effectiveRenderDistance || chebXz > maxFrustumDistance) {
+                continue;
+            }
+            int sy = arena.sectionY(slot);
+            if (SectionFrustumCuller.intersectsSection(frustumPlanes, sx, sy, sz, camX, camY, camZ)) {
+                if (count < outSlots.length) {
+                    sortKeys[count++] = packSortKey(slot, sx, sy, sz, camX, camY, camZ);
+                }
+            }
+        }
+
+        Arrays.sort(sortKeys, 0, count);
+        for (int i = 0; i < count; i++) {
+            outSlots[i] = (int) (sortKeys[i] & PrimId.MAX_OWNER_SLOT);
+        }
+        return count;
+    }
+
+    /**
+     * Collects up to {@code maxUploadsPerFrame} non-empty visible sections missing from {@code arena},
+     * applying per-section cooldown deduplication.
+     */
+    static void collectMissingRecoveryKeys(
+            List<SectionKey> visibleNonEmptyKeys,
+            VmaRegionArena arena,
+            long currentFrame,
+            int maxUploadsPerFrame,
+            long cooldownFrames,
+            Map<SectionKey, Long> cooldownUntilFrame,
+            Consumer<SectionKey> onRecover
+    ) {
+        if (maxUploadsPerFrame <= 0 || visibleNonEmptyKeys.isEmpty()) {
+            return;
+        }
+        if (cooldownUntilFrame.size() > 2048 && (currentFrame % 60L) == 0L) {
+            cooldownUntilFrame.entrySet().removeIf(e -> e.getValue() <= currentFrame);
+        }
+
+        int emitted = 0;
+        for (int i = 0, n = visibleNonEmptyKeys.size(); i < n && emitted < maxUploadsPerFrame; i++) {
+            SectionKey key = visibleNonEmptyKeys.get(i);
+            if (arena.findSection(key).isPresent()) {
+                continue;
+            }
+            Long until = cooldownUntilFrame.get(key);
+            if (until != null && currentFrame < until) {
+                continue;
+            }
+            cooldownUntilFrame.put(key, currentFrame + cooldownFrames);
+            onRecover.accept(key);
+            emitted++;
+        }
+    }
+
+    private static long packSortKey(int slot, SectionKey key, double camX, double camY, double camZ) {
+        return packSortKey(slot, key.sx(), key.sy(), key.sz(), camX, camY, camZ);
+    }
+
+    private static long packSortKey(int slot, int sx, int sy, int sz, double camX, double camY, double camZ) {
+        double dx = (sx * 16.0 + 8.0) - camX;
+        double dy = (sy * 16.0 + 8.0) - camY;
+        double dz = (sz * 16.0 + 8.0) - camZ;
+        long distSq = Math.min((1L << 48) - 1L, Math.round(dx * dx + dy * dy + dz * dz));
+        return (distSq << PrimId.OWNER_SLOT_BITS) | (long) slot;
+    }
+}

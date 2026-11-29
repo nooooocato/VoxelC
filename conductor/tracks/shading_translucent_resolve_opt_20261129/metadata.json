@@ -1,0 +1,32 @@
+{
+  "trackId": "shading_translucent_resolve_opt_20261129",
+  "title": "Shading, Translucent & Zero-Copy Resolve Optimization",
+  "type": "refactor",
+  "status": "new",
+  "executionMode": "single-threaded",
+  "createdAt": "2026-11-29T14:50:00+08:00",
+  "updatedAt": "2026-11-29T14:50:00+08:00",
+  "modules": [
+    "voxelc-core",
+    "voxelc-adapter"
+  ],
+  "phases": [
+    {
+      "id": "phase-1",
+      "name": "Shading & LightGrid Optimization (voxelc-core)"
+    },
+    {
+      "id": "phase-2",
+      "name": "Translucent Shader Slimming & Macro Coordination (voxelc-core & voxelc-adapter)"
+    },
+    {
+      "id": "phase-3",
+      "name": "Decoupled Zero-Copy Resolve Adapter Layer (ComputeOutputTarget + ResolveTargetPort)"
+    },
+    {
+      "id": "phase-4",
+      "name": "Quality Gates & Real-GPU Verification",
+      "manualClientCheck": true
+    }
+  ]
+}

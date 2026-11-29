@@ -77,9 +77,10 @@ class MaterialRegistriesTest {
         java.util.concurrent.atomic.AtomicInteger totalUploaded = new java.util.concurrent.atomic.AtomicInteger();
         java.util.concurrent.atomic.AtomicBoolean writersDone = new java.util.concurrent.atomic.AtomicBoolean(false);
 
+        java.util.List<java.util.concurrent.Future<?>> writerFutures = new java.util.ArrayList<>();
         for (int t = 0; t < threads; t++) {
             final int tid = t;
-            pool.submit(() -> {
+            writerFutures.add(pool.submit(() -> {
                 try {
                     start.await();
                     for (int i = 0; i < spritesPerThread; i++) {
@@ -94,7 +95,7 @@ class MaterialRegistriesTest {
                 } catch (Throwable ex) {
                     errors.add(ex);
                 }
-            });
+            }));
         }
 
         java.util.concurrent.Future<?> uploader = pool.submit(() -> {
@@ -121,11 +122,12 @@ class MaterialRegistriesTest {
         });
 
         start.countDown();
-        pool.shutdown();
-        // Wait for worker threads via a short loop before signalling uploader completion.
-        Thread.sleep(50);
+        for (java.util.concurrent.Future<?> f : writerFutures) {
+            f.get(5, java.util.concurrent.TimeUnit.SECONDS);
+        }
         writersDone.set(true);
         uploader.get(5, java.util.concurrent.TimeUnit.SECONDS);
+        pool.shutdown();
         assertTrue(pool.awaitTermination(5, java.util.concurrent.TimeUnit.SECONDS));
 
         assertTrue(errors.isEmpty(), "Concurrent registry access threw errors: " + errors);

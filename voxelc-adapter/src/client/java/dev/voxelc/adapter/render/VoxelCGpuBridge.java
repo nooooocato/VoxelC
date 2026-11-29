@@ -597,17 +597,42 @@ final class VoxelCGpuBridge implements AutoCloseable {
             boolean useSharedInt64Atomics,
             boolean enableCutoutAlphaMask
     ) {
-        return Map.of("USE_SHARED_INT64_ATOMICS", useSharedInt64Atomics ? "1" : "0");
+        dev.voxelc.api.HardwareSnapshot resolved = hw != null ? hw : dev.voxelc.api.HardwareSnapshot.UNKNOWN;
+        int heavyTileChunkQuads = resolved.heavyTileChunkQuads() > 0 ? resolved.heavyTileChunkQuads() : 256;
+        int cutoutCompactCap = heavyTileChunkQuads > 256 ? 512 : 256;
+        return Map.of(
+                "RASTER_BATCH_SIZE", Integer.toString(resolved.rasterBatchSize() > 0 ? resolved.rasterBatchSize() : 8),
+                "TRANSLUCENT_BATCH_SIZE", Integer.toString(resolved.translucentBatchSize() > 0 ? resolved.translucentBatchSize() : 4),
+                "MICRO_MAX_PIXELS", Integer.toString(resolved.microMaxPixels() > 0 ? resolved.microMaxPixels() : 16),
+                "MICRO_CUTOUT_MAX_PIXELS", Integer.toString(resolved.microCutoutMaxPixels() > 0 ? resolved.microCutoutMaxPixels() : 8),
+                "HEAVY_TILE_CHUNK_QUADS", Integer.toString(heavyTileChunkQuads),
+                "CUTOUT_COMPACT_CAP", Integer.toString(cutoutCompactCap),
+                "ENABLE_CUTOUT_ALPHA_MASK", enableCutoutAlphaMask ? "1" : "0",
+                "USE_SHARED_INT64_ATOMICS", useSharedInt64Atomics ? "1" : "0"
+        );
     }
 
     static VoxelCLiveRenderer.CompiledPipelineBundle compileAllShaders(
             Supplier<SlangShaderCompiler> compilerFactory,
             LongSupplier nanoTimeSupplier,
             boolean useSharedInt64Atomics) {
+        return compileAllShaders(
+                compilerFactory,
+                nanoTimeSupplier,
+                dev.voxelc.api.HardwareSnapshot.UNKNOWN,
+                useSharedInt64Atomics,
+                true);
+    }
+
+    static VoxelCLiveRenderer.CompiledPipelineBundle compileAllShaders(
+            Supplier<SlangShaderCompiler> compilerFactory,
+            LongSupplier nanoTimeSupplier,
+            dev.voxelc.api.HardwareSnapshot hardwareSnapshot,
+            boolean useSharedInt64Atomics,
+            boolean enableCutoutAlphaMask) {
         long startNanos = nanoTimeSupplier.getAsLong();
-        ShaderCompileOptions computeOptions = ShaderCompileOptions.spirv15(Map.of(
-                "USE_SHARED_INT64_ATOMICS", useSharedInt64Atomics ? "1" : "0"
-        ));
+        ShaderCompileOptions computeOptions = ShaderCompileOptions.spirv15(
+                buildComputeCompileMacros(hardwareSnapshot, useSharedInt64Atomics, enableCutoutAlphaMask));
 
         EnumMap<ComputePassId, byte[]> spirvByPass = new EnumMap<>(ComputePassId.class);
         try (SlangShaderCompiler compiler = Objects.requireNonNull(

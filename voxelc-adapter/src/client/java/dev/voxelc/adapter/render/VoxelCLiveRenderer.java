@@ -185,7 +185,8 @@ public final class VoxelCLiveRenderer implements AutoCloseable {
                     () -> {
                         net.minecraft.client.renderer.block.BlockModelLighter.enableCaching();
                         try {
-                            MinecraftSubchunkSource source = new MinecraftSubchunkSource(sectionPos, region);
+                            MinecraftSubchunkSource source = new MinecraftSubchunkSource(
+                                    sectionPos, region, gpuBridge.registrySync().cutoutAlphaMaskRegistry());
                             return SubchunkExtractor.extract(source, source.biomePalette());
                         } finally {
                             net.minecraft.client.renderer.block.BlockModelLighter.clearCache();
@@ -691,7 +692,8 @@ public final class VoxelCLiveRenderer implements AutoCloseable {
     }
 
     private CompiledPipelineBundle compileAllShaders(boolean useSharedInt64Atomics) {
-        return VoxelCGpuBridge.compileAllShaders(compilerFactory, nanoTimeSupplier, useSharedInt64Atomics);
+        return VoxelCGpuBridge.compileAllShaders(
+                compilerFactory, nanoTimeSupplier, lastHardwareSnapshot, useSharedInt64Atomics, true);
     }
 
     private void recordFailure(Throwable error) {

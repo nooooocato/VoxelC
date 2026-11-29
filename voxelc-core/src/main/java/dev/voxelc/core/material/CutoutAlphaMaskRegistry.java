@@ -22,6 +22,7 @@ public final class CutoutAlphaMaskRegistry {
     private final Map<SpriteMaskKey, Integer> keyToId = new HashMap<>();
     private final List<CutoutAlphaMaskLayout.CutoutAlphaMask> masks = new ArrayList<>();
     private int dirtyStartIndex;
+    private int lastWrittenEndIndex;
 
     /**
      * Registers or returns an existing 1-based {@code cutoutMaskId} for a cutout sprite.
@@ -37,7 +38,7 @@ public final class CutoutAlphaMaskRegistry {
      * @param animated        whether the sprite is animated (animated sprites return {@code 0})
      * @return 1-based {@code cutoutMaskId}, or {@code 0} when unavailable
      */
-    public int registerOrGet(
+    public synchronized int registerOrGet(
             String spriteKey,
             int alphaCutoffMode,
             int width,
@@ -121,7 +122,7 @@ public final class CutoutAlphaMaskRegistry {
      * @param cutoutMaskId 1-based mask ID
      * @return baked {@link CutoutAlphaMaskLayout.CutoutAlphaMask}
      */
-    public CutoutAlphaMaskLayout.CutoutAlphaMask getMask(int cutoutMaskId) {
+    public synchronized CutoutAlphaMaskLayout.CutoutAlphaMask getMask(int cutoutMaskId) {
         if (cutoutMaskId < 1 || cutoutMaskId > masks.size()) {
             throw new IllegalArgumentException("Invalid cutoutMaskId: " + cutoutMaskId);
         }
@@ -135,7 +136,7 @@ public final class CutoutAlphaMaskRegistry {
      * @param byteOffset starting byte offset
      * @return number of newly written masks
      */
-    public int writeDirtyTo(ByteBuffer buf, int byteOffset) {
+    public synchronized int writeDirtyTo(ByteBuffer buf, int byteOffset) {
         int count = masks.size() - dirtyStartIndex;
         for (int i = 0; i < count; i++) {
             CutoutAlphaMaskLayout.writeTo(
@@ -143,23 +144,25 @@ public final class CutoutAlphaMaskRegistry {
                     buf,
                     byteOffset + i * CutoutAlphaMaskLayout.BYTE_SIZE);
         }
+        lastWrittenEndIndex = dirtyStartIndex + count;
         return count;
     }
 
-    /** Marks all currently registered masks as uploaded. */
-    public void markClean() {
-        dirtyStartIndex = masks.size();
+    /** Marks all currently uploaded masks as clean without dropping masks registered concurrently. */
+    public synchronized void markClean() {
+        dirtyStartIndex = lastWrittenEndIndex > dirtyStartIndex ? lastWrittenEndIndex : masks.size();
     }
 
     /** @return number of registered masks. */
-    public int size() {
+    public synchronized int size() {
         return masks.size();
     }
 
     /** Clears all masks on resource-pack reload. */
-    public void clear() {
+    public synchronized void clear() {
         keyToId.clear();
         masks.clear();
         dirtyStartIndex = 0;
+        lastWrittenEndIndex = 0;
     }
 }

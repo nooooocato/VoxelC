@@ -6,6 +6,7 @@ import dev.voxelc.adapter.registry.BlockRenderProfile;
 import dev.voxelc.adapter.registry.VoxelCRenderWiring;
 import dev.voxelc.core.layout.GeneralQuadLayout;
 import dev.voxelc.core.layout.QuadDirection;
+import dev.voxelc.core.material.CutoutAlphaMaskRegistry;
 import dev.voxelc.core.meshing.SectionSnapshot;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -45,6 +46,7 @@ public final class MinecraftSubchunkSource implements SubchunkExtractor.Subchunk
     private final SectionPos sectionPos;
     private final RenderSectionRegion region;
     private final BlockProfileRegistry blockProfiles;
+    private final CutoutAlphaMaskRegistry cutoutAlphaMaskRegistry;
     private final BlockPos.MutableBlockPos mutablePos = new BlockPos.MutableBlockPos();
     private final BlockModelLighter modelLighter = new BlockModelLighter();
     private final SmoothBlockLighter smoothLighter = new SmoothBlockLighter();
@@ -60,7 +62,18 @@ public final class MinecraftSubchunkSource implements SubchunkExtractor.Subchunk
      * @param region     immutable 3x3x3 section region snapshot
      */
     public MinecraftSubchunkSource(SectionPos sectionPos, RenderSectionRegion region) {
-        this(sectionPos, region, VoxelCRenderWiring.shared().blockProfiles());
+        this(sectionPos, region, VoxelCRenderWiring.shared().blockProfiles(), null);
+    }
+
+    /**
+     * Creates a section source backed by {@code region} with an explicit {@link CutoutAlphaMaskRegistry}.
+     */
+    public MinecraftSubchunkSource(
+            SectionPos sectionPos,
+            RenderSectionRegion region,
+            CutoutAlphaMaskRegistry cutoutAlphaMaskRegistry
+    ) {
+        this(sectionPos, region, VoxelCRenderWiring.shared().blockProfiles(), cutoutAlphaMaskRegistry);
     }
 
     /**
@@ -71,9 +84,22 @@ public final class MinecraftSubchunkSource implements SubchunkExtractor.Subchunk
             RenderSectionRegion region,
             BlockProfileRegistry blockProfiles
     ) {
+        this(sectionPos, region, blockProfiles, null);
+    }
+
+    /**
+     * Creates a section source with explicit registries (Pure DI).
+     */
+    public MinecraftSubchunkSource(
+            SectionPos sectionPos,
+            RenderSectionRegion region,
+            BlockProfileRegistry blockProfiles,
+            CutoutAlphaMaskRegistry cutoutAlphaMaskRegistry
+    ) {
         this.sectionPos = Objects.requireNonNull(sectionPos, "sectionPos");
         this.region = Objects.requireNonNull(region, "region");
         this.blockProfiles = Objects.requireNonNull(blockProfiles, "blockProfiles");
+        this.cutoutAlphaMaskRegistry = cutoutAlphaMaskRegistry;
         Arrays.fill(this.biomePalette, 0xFFFFFFFF);
     }
 
@@ -339,11 +365,13 @@ public final class MinecraftSubchunkSource implements SubchunkExtractor.Subchunk
                 packedColor = 0xFF000000 | (b << 16) | (g << 8) | r;
             }
             int quadLayer = resolveQuadRenderLayer(q, layer);
+            int cutoutMaskId = CutoutSpriteMaskHelper.resolveCutoutMaskId(
+                    q, quadLayer, fullBright, u0, v0, duU, dvU, duV, dvV, cutoutAlphaMaskRegistry);
             out.add(new SubchunkExtractor.StaticModelQuad(
                     baseX + p0.x(), baseY + p0.y(), baseZ + p0.z(),
                     baseX + p1.x(), baseY + p1.y(), baseZ + p1.z(),
                     baseX + p3.x(), baseY + p3.y(), baseZ + p3.z(),
-                    quadLayer, fullBright, dirHint, packedColor, 0,
+                    quadLayer, fullBright, dirHint, packedColor, cutoutMaskId,
                     u0, v0, duU, dvU, duV, dvV,
                     shadeWord, lightWord));
         }

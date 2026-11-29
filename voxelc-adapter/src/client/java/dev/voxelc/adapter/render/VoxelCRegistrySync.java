@@ -225,6 +225,7 @@ public final class VoxelCRegistrySync {
     /** Clears mask, animation, bindless (with 3-frame deferred reclaim), and profile caches. */
     public synchronized void clearOnResourceReload(long currentFrame) {
         cutoutAlphaMaskRegistry.clear();
+        dev.voxelc.adapter.world.CutoutSpriteMaskHelper.clearCache();
         dynamicAnimRegistry.clear();
         bindlessTextureRegistry.beginResourceReload(Math.max(0L, currentFrame));
         VoxelCRenderWiring.shared().blockProfiles().clearCache();

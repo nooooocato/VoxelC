@@ -52,12 +52,12 @@ Follows `conductor/workflow.md` (TDD Red → Green → Refactor, `./gradlew test
     - [x] Run `./gradlew test` to confirm all tests pass (Green phase).
 - [x] Task: Phase Verification & Checkpoint (Refer to workflow.md)
 
-## Phase 4: Quality Gates & Real-GPU Verification
+## Phase 4: Quality Gates & Real-GPU Verification [checkpoint: dd580e0]
 
-- [~] Task: Run full automated build and duplication gates
-    - [ ] Run `./gradlew build` and verify all 4 modules compile and pass all GPU-free tests.
-    - [ ] Run `npx jscpd voxelc-api voxelc-core voxelc-adapter voxelc-agent --format java,hlsl --formats-exts "java:java;hlsl:slang,hlsl" --min-lines 10 --min-tokens 50 --threshold 3` and verify duplication `< 3%`.
-- [ ] Task: Real-GPU performance & visual parity verification on GTX 1070
-    - [ ] Capture live telemetry from `http://127.0.0.1:26300/api/metrics` in the same savanna village scene (1920×1009) and compare against baseline (`BlitVoxel 0.353 ms`, `BlitGeneral 0.441 ms`, `Translucent 0.492 ms`, `Resolve 0.268 ms`, combined `1.554 ms`, `gpuSpanMs 6.356 ms`).
-    - [ ] Verify visual parity with `F10` Vanilla Diff View (terrain lighting, foliage, water, stained glass, depth occlusion with block outline/clouds/hand) and `F8` `TILE_HEATMAP`.
-- [ ] Task: Phase Verification & Checkpoint (Refer to workflow.md)
+- [x] Task: Run full automated build and duplication gates
+    - [x] Run `./gradlew build` and verify all 4 modules compile and pass all GPU-free tests.
+    - [x] Run `npx jscpd voxelc-api voxelc-core voxelc-adapter voxelc-agent --format java,hlsl --formats-exts "java:java;hlsl:slang,hlsl" --min-lines 10 --min-tokens 50 --threshold 3` and verify duplication `< 3%`.
+- [x] Task: Real-GPU performance & visual parity verification on GTX 1070
+    - [x] Capture live telemetry from `http://127.0.0.1:26300/api/metrics` in the same savanna village scene (1920×1009) and compare against baseline (`BlitVoxel 0.353 ms`, `BlitGeneral 0.441 ms`, `Translucent 0.492 ms`, `Resolve 0.268 ms`, combined `1.554 ms`, `gpuSpanMs 6.356 ms`).
+    - [x] Verify visual parity with `F10` Vanilla Diff View (terrain lighting, foliage, water, stained glass, depth occlusion with block outline/clouds/hand) and `F8` `TILE_HEATMAP`.
+- [x] Task: Phase Verification & Checkpoint (Refer to workflow.md)

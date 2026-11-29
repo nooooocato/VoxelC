@@ -98,4 +98,18 @@ class VulkanRuntimeTest {
         assertTrue(VulkanComputePipelineSet.shouldRequireSubgroupSize32(
                 ComputePassId.RASTER_TRANSLUCENT, true, 32, 32));
     }
+
+    @Test
+    void phase2HiZIndirectOffsetsAndTimestampPassMatchSpec() {
+        for (int mip = 0; mip < 11; mip++) {
+            assertEquals((4L + mip) * 16L, VulkanFrameExecutor.hiZBuildIndirectOffset(mip));
+        }
+        assertThrows(IllegalArgumentException.class, () -> VulkanFrameExecutor.hiZBuildIndirectOffset(-1));
+
+        java.util.List<String> recorded = new java.util.ArrayList<>();
+        VulkanFrameExecutor.PassTimestampSink sink = (pass, isStart) -> recorded.add(pass.name() + ":" + isStart);
+        VulkanFrameExecutor.markPhase2Timestamp(sink, true);
+        VulkanFrameExecutor.markPhase2Timestamp(sink, false);
+        assertEquals(java.util.List.of("PHASE2:true", "PHASE2:false"), recorded);
+    }
 }

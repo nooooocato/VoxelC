@@ -1,0 +1,146 @@
+package dev.voxelc.core.shader;
+
+import dev.voxelc.core.vulkan.runtime.ViewportSizing;
+import dev.voxelc.testutil.SpirvTestAssertions;
+import io.github.refux.slang.Stage;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Test;
+
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.Set;
+import java.util.stream.IntStream;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/**
+ * Contract tests for Phase 1 of {@code hiz_occlusion_culling_20261129}:
+ * <ul>
+ *   <li>{@code tile_prefix_sum.slang} emits conditional Phase 2 Hi-Z indirect dispatch args into {@code uIndirectArgs[4u + m]}</li>
+ *   <li>{@code quad_setup.slang} compiles with conservative <=4x4 Hi-Z sampling and unchanged descriptor bindings</li>
+ *   <li>Pure-Java verification of conservative <=4x4 mip selection across odd viewport {@code 1920x1009}</li>
+ * </ul>
+ */
+final class HiZPhase2AndPrecisionContractTest {
+
+    private static SlangShaderCompiler compiler;
+
+    @BeforeAll
+    static void setUp() {
+        compiler = new SlangShaderCompiler();
+    }
+
+    @AfterAll
+    static void tearDown() {
+        if (compiler != null) {
+            compiler.close();
+        }
+    }
+
+    @Test
+    void tilePrefixSumCompilesAndEmitsPhase2HiZIndirectArgs() throws IOException {
+        CompiledShader compiled = compiler.compileModule(
+                "passes/tile_prefix_sum",
+                "tilePrefixSumMain",
+                Stage.COMPUTE,
+                ShaderCompileOptions.spirv15()
+        );
+        byte[] spirv = compiled.bytecode();
+        SpirvTestAssertions.assertValidSpirv(spirv);
+        SpirvTestAssertions.assertSpirvVersionAtLeast(spirv, 1, 5);
+        Set<String> expectedBindings = IntStream.rangeClosed(0, 9)
+                .mapToObj(b -> "0:" + b)
+                .collect(java.util.stream.Collectors.toUnmodifiableSet());
+        assertEquals(expectedBindings, SpirvTestAssertions.extractDescriptorBindings(spirv));
+
+        String src = Files.readString(
+                Path.of("src/main/resources/assets/voxelc/shaders/passes/tile_prefix_sum.slang"),
+                StandardCharsets.UTF_8
+        );
+        assertTrue(src.contains("DIAG_HIZ_RESURRECTED_SECTIONS"),
+                "tile_prefix_sum.slang must check DIAG_HIZ_RESURRECTED_SECTIONS for conditional Phase 2 Hi-Z rebuild");
+        assertTrue(src.contains("uIndirectArgs[4u +"),
+                "tile_prefix_sum.slang must populate uIndirectArgs[4u + m] for indirect Phase 2 Hi-Z dispatch");
+    }
+
+    @Test
+    void quadSetupCompilesWithConservative4x4HiZSampling() throws IOException {
+        CompiledShader compiled = compiler.compileModule(
+                "passes/quad_setup",
+                "quadSetupMain",
+                Stage.COMPUTE,
+                ShaderCompileOptions.spirv15()
+        );
+        byte[] spirv = compiled.bytecode();
+        SpirvTestAssertions.assertValidSpirv(spirv);
+        SpirvTestAssertions.assertSpirvVersionAtLeast(spirv, 1, 5);
+        Set<String> expectedBindings = java.util.stream.Stream.concat(
+                IntStream.rangeClosed(0, 16).mapToObj(b -> "0:" + b),
+                java.util.stream.Stream.of("1:0")
+        ).collect(java.util.stream.Collectors.toUnmodifiableSet());
+        assertEquals(expectedBindings, SpirvTestAssertions.extractDescriptorBindings(spirv));
+
+        String quadMathSrc = Files.readString(
+                Path.of("src/main/resources/assets/voxelc/shaders/common/quad_math.slang"),
+                StandardCharsets.UTF_8
+        );
+        assertTrue(quadMathSrc.contains("tx1 - tx0") && quadMathSrc.contains("ty1 - ty0"),
+                "quad_math.slang must implement conservative <=4x4 texel span selection");
+    }
+
+    @Test
+    void conservative4x4MipSelectionBoundsHoldForOddViewport() {
+        int width = 1920;
+        int height = 1009;
+        ViewportSizing sizing = ViewportSizing.compute(width, height, 2_097_152, 2_097_152);
+        int mipCount = sizing.hiZMipCount();
+
+        int[][] rects = {
+                {0, 0, 0, 0},
+                {10, 10, 13, 13},
+                {10, 10, 14, 14},
+                {15, 15, 22, 22},
+                {100, 200, 355, 411},
+                {0, 0, width - 1, height - 1},
+                {1917, 1005, 1919, 1008}
+        };
+
+        for (int[] r : rects) {
+            int minX = r[0];
+            int minY = r[1];
+            int maxX = r[2];
+            int maxY = r[3];
+
+            int extentX = Math.max(maxX - minX + 1, 1);
+            int extentY = Math.max(maxY - minY + 1, 1);
+            int maxDim = Math.max(extentX, extentY);
+            int m = Math.clamp((int) Math.ceil(Math.log(maxDim) / Math.log(2.0)) - 2, 0, mipCount - 1);
+
+            int mipW = Math.max(1, width >> m);
+            int mipH = Math.max(1, height >> m);
+            int tx0 = Math.min(minX >> m, mipW - 1);
+            int tx1 = Math.min(maxX >> m, mipW - 1);
+            int ty0 = Math.min(minY >> m, mipH - 1);
+            int ty1 = Math.min(maxY >> m, mipH - 1);
+
+            if ((tx1 - tx0) > 3 || (ty1 - ty0) > 3) {
+                m = Math.min(m + 1, mipCount - 1);
+                mipW = Math.max(1, width >> m);
+                mipH = Math.max(1, height >> m);
+                tx0 = Math.min(minX >> m, mipW - 1);
+                tx1 = Math.min(maxX >> m, mipW - 1);
+                ty0 = Math.min(minY >> m, mipH - 1);
+                ty1 = Math.min(maxY >> m, mipH - 1);
+            }
+
+            assertTrue(m >= 0 && m < mipCount);
+            assertTrue((tx1 - tx0) <= 3, "tx span exceeded 4 texels at mip " + m);
+            assertTrue((ty1 - ty0) <= 3, "ty span exceeded 4 texels at mip " + m);
+            assertTrue(tx0 >= 0 && tx1 < mipW && ty0 >= 0 && ty1 < mipH);
+        }
+    }
+}

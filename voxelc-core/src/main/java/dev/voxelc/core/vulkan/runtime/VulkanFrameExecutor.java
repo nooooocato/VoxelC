@@ -234,7 +234,9 @@ public final class VulkanFrameExecutor {
         // Two-Phase Hi-Z Phase 2: re-test Phase-1 occluded sections against freshly built Hi-Z
         // and resurrect any newly visible sections into visBuffer before blit.
         if (hiZMode == 1) {
+            markPhase2Timestamp(timestampSink, true);
             recordPhase2HiZResurrection(cmd, pipelines, runtime, vr, dynBuf, atlasView, atlasSmp, bindlessDescriptorSet);
+            markPhase2Timestamp(timestampSink, false);
         }
 
         // Pass 4: Blit (Shaded split vs Debug)
@@ -396,8 +398,31 @@ public final class VulkanFrameExecutor {
         recordRasterLarrabee(cmd, pipelines, runtime, vr, dynBuf, atlasView, atlasSmp, bindlessDescriptorSet);
         emitComputeBarrier(cmd);
 
-        // Rebuild Hi-Z pyramid so next frame's Phase-1 test includes resurrected geometry.
-        recordHiZBuild(cmd, pipelines.get(ComputePassId.HIZ_BUILD), vr);
+        // Rebuild Hi-Z pyramid conditionally via indirect dispatch so 0-resurrection frames skip mip work.
+        recordHiZBuildIndirect(cmd, pipelines.get(ComputePassId.HIZ_BUILD), vr);
+    }
+
+    /**
+     * Returns the byte offset into {@code indirectDispatchArgs} for Phase 2 conditional Hi-Z mip {@code mip}.
+     *
+     * @param mip Hi-Z mip level ({@code >= 0})
+     * @return byte offset {@code (4L + mip) * 16L}
+     */
+    public static long hiZBuildIndirectOffset(int mip) {
+        if (mip < 0) {
+            throw new IllegalArgumentException("mip must be >= 0: " + mip);
+        }
+        return (4L + mip) * 16L;
+    }
+
+    /**
+     * Records a {@link VulkanTimestampProfiler.Pass#PHASE2} GPU timestamp boundary when a sink is present.
+     *
+     * @param sink    optional timestamp sink
+     * @param isStart {@code true} for start, {@code false} for end
+     */
+    public static void markPhase2Timestamp(PassTimestampSink sink, boolean isStart) {
+        markTs(sink, VulkanTimestampProfiler.Pass.PHASE2, isStart);
     }
 
     private static void recordRasterLarrabee(
@@ -426,6 +451,21 @@ public final class VulkanFrameExecutor {
     private static void recordHiZBuild(
             VkCommandBuffer cmd, VulkanComputePipelineSet.PassPipeline p, VmaVulkanRuntime.ViewportResources vr
     ) {
+        recordHiZBuildInternal(cmd, p, vr, false);
+    }
+
+    private static void recordHiZBuildIndirect(
+            VkCommandBuffer cmd, VulkanComputePipelineSet.PassPipeline p, VmaVulkanRuntime.ViewportResources vr
+    ) {
+        recordHiZBuildInternal(cmd, p, vr, true);
+    }
+
+    private static void recordHiZBuildInternal(
+            VkCommandBuffer cmd,
+            VulkanComputePipelineSet.PassPipeline p,
+            VmaVulkanRuntime.ViewportResources vr,
+            boolean indirect
+    ) {
         int w = vr.sizing().width();
         int h = vr.sizing().height();
         int mips = vr.sizing().hiZMipCount();
@@ -445,7 +485,11 @@ public final class VulkanFrameExecutor {
                         new long[] { mipViews[srcMip], mipViews[m] }, false);
                 pc.put(0, m == 0 ? 0 : 1).put(1, srcW).put(2, srcH).put(3, dstW).put(4, dstH);
                 VK10.vkCmdPushConstants(cmd, p.pipelineLayout(), VK10.VK_SHADER_STAGE_COMPUTE_BIT, 0, pc);
-                VK10.vkCmdDispatch(cmd, Math.max(1, (dstW + 7) / 8), Math.max(1, (dstH + 7) / 8), 1);
+                if (indirect) {
+                    VK10.vkCmdDispatchIndirect(cmd, vr.indirectDispatchArgs().buffer(), hiZBuildIndirectOffset(m));
+                } else {
+                    VK10.vkCmdDispatch(cmd, Math.max(1, (dstW + 7) / 8), Math.max(1, (dstH + 7) / 8), 1);
+                }
                 emitComputeBarrier(cmd);
             }
         }

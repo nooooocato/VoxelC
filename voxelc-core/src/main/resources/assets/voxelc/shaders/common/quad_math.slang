@@ -192,8 +192,10 @@ public bool isScreenRectOccludedByHiZ(
     float maxRevZ)
 {
     let mipCount = hiZParams.y;
-    let width = float(max(hiZParams.z, 1u));
-    let height = float(max(hiZParams.w, 1u));
+    let widthU = max(hiZParams.z, 1u);
+    let heightU = max(hiZParams.w, 1u);
+    let width = float(widthU);
+    let height = float(heightU);
     if (mipCount == 0u || maxRevZ >= 1.0)
     {
         return false;
@@ -201,23 +203,44 @@ public bool isScreenRectOccludedByHiZ(
 
     let clampedMin = clamp(minPx, float2(0.0, 0.0), float2(width - 1.0, height - 1.0));
     let clampedMax = clamp(maxPx, float2(0.0, 0.0), float2(width - 1.0, height - 1.0));
-    let extent = max(clampedMax - clampedMin + float2(1.0, 1.0), float2(1.0, 1.0));
+    let minI = uint2(floor(clampedMin));
+    let maxI = uint2(floor(clampedMax));
+    let extent = max(float2(maxI - minI + uint2(1u, 1u)), float2(1.0, 1.0));
     let maxDim = max(extent.x, extent.y);
-    let mip = clamp(ceil(log2(maxDim)), 0.0, float(mipCount - 1u));
 
-    let invSize = float2(1.0 / width, 1.0 / height);
-    let uv00 = (clampedMin + float2(0.5, 0.5)) * invSize;
-    let uv11 = (clampedMax + float2(0.5, 0.5)) * invSize;
-    let uv10 = float2(uv11.x, uv00.y);
-    let uv01 = float2(uv00.x, uv11.y);
+    var mip = uint(clamp(int(ceil(log2(maxDim))) - 2, 0, int(mipCount - 1u)));
+    var mipW = max(1u, widthU >> mip);
+    var mipH = max(1u, heightU >> mip);
+    var tx0 = min(minI.x >> mip, mipW - 1u);
+    var tx1 = min(maxI.x >> mip, mipW - 1u);
+    var ty0 = min(minI.y >> mip, mipH - 1u);
+    var ty1 = min(maxI.y >> mip, mipH - 1u);
 
-    let d00 = hiZSampler.SampleLevel(uv00, mip);
-    let d10 = hiZSampler.SampleLevel(uv10, mip);
-    let d01 = hiZSampler.SampleLevel(uv01, mip);
-    let d11 = hiZSampler.SampleLevel(uv11, mip);
-    let minHiZ = min(min(d00, d10), min(d01, d11));
+    if ((tx1 - tx0) > 3u || (ty1 - ty0) > 3u)
+    {
+        mip = min(mip + 1u, mipCount - 1u);
+        mipW = max(1u, widthU >> mip);
+        mipH = max(1u, heightU >> mip);
+        tx0 = min(minI.x >> mip, mipW - 1u);
+        tx1 = min(maxI.x >> mip, mipW - 1u);
+        ty0 = min(minI.y >> mip, mipH - 1u);
+        ty1 = min(maxI.y >> mip, mipH - 1u);
+    }
 
-    // Reversed-Z: larger depth is closer to camera. Occluded if nearest candidate <= farthest occluder.
+    let invMipSize = float2(1.0 / float(mipW), 1.0 / float(mipH));
+    let mipF = float(mip);
+    var minHiZ = 1.0;
+
+    for (uint ty = ty0; ty <= ty1; ++ty)
+    {
+        for (uint tx = tx0; tx <= tx1; ++tx)
+        {
+            let uv = (float2(float(tx), float(ty)) + float2(0.5, 0.5)) * invMipSize;
+            minHiZ = min(minHiZ, hiZSampler.SampleLevel(uv, mipF));
+        }
+    }
+
+    // Reversed-Z: larger depth is closer to camera. Occluded if nearest candidate < farthest occluder.
     return maxRevZ < minHiZ;
 }
 

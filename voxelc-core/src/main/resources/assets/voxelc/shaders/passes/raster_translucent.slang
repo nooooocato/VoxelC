@@ -9,10 +9,11 @@ import common.shading_common;
 import common.debug_shading;
 
 // Pass 5: Deferred-Shading Batched 4-Layer K-Buffer for Bin 1 Translucent (Spec 3.4 & 4.4).
-// Splits each 32x32 tile into two 32x16 half-tile passes (512 px) within <= 23 KiB shared mem:
-//   g_TileDepth[512] (2K) + g_TileColor[512] (4K) + g_KDepth[4][512] (8K) + g_KPrimId[4][512] (8K).
+// Splits each 32x32 tile into two 32x16 half-tile passes (512 px) within <= 19 KiB shared mem:
+//   g_TileDepth[512] (2K) + g_KDepth[4][512] (8K) + g_KPrimId[4][512] (8K).
 // Rasterization performs ZERO texture fetches and ZERO LightGrid sampling;
-// back-to-front flush shades at most 4 surviving primIds via shadeGeneralQuadPixel.
+// back-to-front flush shades at most 4 surviving primIds via shadeGeneralQuadPixel
+// and reads g_SceneColor lazily only for pixels with translucent hits.
 
 [[vk::binding(0, 0)]] StructuredBuffer<FrameUniforms> uFrame;
 [[vk::binding(1, 0)]] StructuredBuffer<ShadingUniforms> uShading;
@@ -35,7 +36,6 @@ import common.debug_shading;
 [[vk::binding(0, 1)]] Sampler2D<float4> g_Textures[];
 
 groupshared float g_TileDepth[512];
-groupshared uint2 g_TileColor[512];
 groupshared float g_KDepth[4][512];
 groupshared uint g_KPrimId[4][512];
 groupshared uint g_HalfTileMinDepth;
@@ -80,17 +80,13 @@ float4 shadeKBufferPrim(
     bool isDynamic;
     float3 originCamRel;
     uint lightGridSlot;
-    let gq = resolveGeneralQuadForPrim(
-        primId, frame, uSectionMetas, uStaticGeneralQuads, uDynamicGeneralQuads,
-        isDynamic, originCamRel, lightGridSlot);
-
     float3 invH0;
     float3 invH1;
     float3 invH2;
-    computeInvScreenHomography(
-        originCamRel, gq.edgeU, gq.edgeV, frame.camRelViewProj,
+    let gq = resolveGeneralQuadAndInvH(
+        primId, frame, uSectionMetas, uStaticGeneralQuads, uDynamicGeneralQuads,
         float2(float(frame.viewportAndTiles.x), float(frame.viewportAndTiles.y)),
-        invH0, invH1, invH2);
+        isDynamic, originCamRel, lightGridSlot, invH0, invH1, invH2);
 
     float2 duvDx;
     float2 duvDy;
@@ -165,7 +161,7 @@ void rasterTranslucentMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
         }
         GroupMemoryBarrierWithGroupSync();
 
-        // 1. Preload SceneDepth/SceneColor and clear 4-layer K-buffer.
+        // 1. Preload SceneDepth and clear 4-layer K-buffer (g_SceneColor is read lazily on flush).
         var laneMinD = 0xFFFFFFFFu;
         for (uint i = gtid; i < 512u; i += 128u)
         {
@@ -175,9 +171,7 @@ void rasterTranslucentMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
             let py = halfOriginY + ly;
             let inBounds = px < width && py < height;
             let bgD = inBounds ? g_SceneDepth[uint2(px, py)] : 0.0;
-            let bgCol = inBounds ? g_SceneColor[uint2(px, py)] : float4(0.0, 0.0, 0.0, 0.0);
             g_TileDepth[i] = bgD;
-            g_TileColor[i] = packRgba16f(bgCol);
             [unroll]
             for (int s = 0; s < 4; ++s)
             {
@@ -296,7 +290,7 @@ void rasterTranslucentMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
                 continue;
             }
 
-            var accum = unpackRgba16f(g_TileColor[i]);
+            var accum = g_SceneColor[uint2(px, py)];
             var frontDepth = g_TileDepth[i];
             let pixelCenter = float2(float(px) + 0.5, float(py) + 0.5);
             for (int s = 3; s >= 0; --s)

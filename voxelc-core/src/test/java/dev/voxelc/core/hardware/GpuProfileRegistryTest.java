@@ -1,0 +1,75 @@
+package dev.voxelc.core.hardware;
+
+import dev.voxelc.testutil.HardwareProbeFixtures;
+import org.junit.jupiter.api.Test;
+
+import java.util.Optional;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/**
+ * Contract tests for the composable classpath JSON GPU Profile cascade
+ * ({@code default -> tier -> vendor -> arch/device}) and resolution-aware
+ * micro-scatter threshold solving.
+ */
+final class GpuProfileRegistryTest {
+
+    @Test
+    void cascadeAppliesDefaultTierVendorAndArchOverrides() {
+        GpuProfileRegistry registry = GpuProfileRegistry.loadDefault();
+
+        GpuProfileRegistry.GpuProfile imrNvidia = registry.resolve(
+                GpuArchitectureTier.IMR_DISCRETE,
+                HardwareProbeFixtures.pascal1070().vendorId(),
+                HardwareProbeFixtures.pascal1070().deviceName()
+        );
+        assertTrue(imrNvidia.resolutionScaleEnabled());
+        assertTrue(imrNvidia.microMaxPixelsBase() >= 32 && imrNvidia.microMaxPixelsBase() <= 48);
+        assertEquals(16, imrNvidia.microCutoutMaxPixelsBase());
+        assertTrue(imrNvidia.microMaxPixelsCap() <= 64);
+
+        GpuProfileRegistry.GpuProfile tbdrArm = registry.resolve(
+                GpuArchitectureTier.TBDR,
+                HardwareProbeFixtures.armMaliTbdr().vendorId(),
+                HardwareProbeFixtures.armMaliTbdr().deviceName()
+        );
+        assertFalse(tbdrArm.resolutionScaleEnabled());
+        assertTrue(tbdrArm.microMaxPixelsBase() >= 4 && tbdrArm.microMaxPixelsBase() <= 8);
+        assertEquals(4, tbdrArm.microCutoutMaxPixelsBase());
+        assertEquals(8, tbdrArm.microMaxPixelsCap());
+    }
+
+    @Test
+    void imrScalesWithResolutionUpToHardCapWhileTbdrStaysConservative() {
+        VulkanPhysicalDeviceInfo gtx1070 = HardwareProbeFixtures.pascal1070();
+        OpenClDeviceInfo gtx1070Cl = HardwareProbeFixtures.pascal1070OpenCl();
+
+        AdaptiveParameterSolver.SolvedParameters imr1080p =
+                AdaptiveParameterSolver.solve(gtx1070, Optional.of(gtx1070Cl), 1920, 1080);
+        AdaptiveParameterSolver.SolvedParameters imr4k =
+                AdaptiveParameterSolver.solve(gtx1070, Optional.of(gtx1070Cl), 3840, 2160);
+        AdaptiveParameterSolver.SolvedParameters imr720p =
+                AdaptiveParameterSolver.solve(gtx1070, Optional.of(gtx1070Cl), 1280, 720);
+
+        assertTrue(imr1080p.microMaxPixels() >= 32 && imr1080p.microMaxPixels() <= 48,
+                "1080p IMR microMaxPixels should be in [32, 48], got " + imr1080p.microMaxPixels());
+        assertEquals(16, imr1080p.microCutoutMaxPixels());
+        assertTrue(imr4k.microMaxPixels() >= imr1080p.microMaxPixels());
+        assertTrue(imr4k.microMaxPixels() <= 64,
+                "4K IMR microMaxPixels must be capped <= 64 to avoid Wave32 divergence, got " + imr4k.microMaxPixels());
+        assertTrue(imr720p.microMaxPixels() <= imr1080p.microMaxPixels());
+
+        VulkanPhysicalDeviceInfo mali = HardwareProbeFixtures.armMaliTbdr();
+        AdaptiveParameterSolver.SolvedParameters tbdr1080p =
+                AdaptiveParameterSolver.solve(mali, Optional.empty(), 1920, 1080);
+        AdaptiveParameterSolver.SolvedParameters tbdr4k =
+                AdaptiveParameterSolver.solve(mali, Optional.empty(), 3840, 2160);
+
+        assertTrue(tbdr1080p.microMaxPixels() >= 4 && tbdr1080p.microMaxPixels() <= 8);
+        assertEquals(tbdr1080p.microMaxPixels(), tbdr4k.microMaxPixels(),
+                "TBDR must disable resolution scaling to avoid mobile high-DPI atomic contention");
+        assertEquals(4, tbdr4k.microCutoutMaxPixels());
+    }
+}

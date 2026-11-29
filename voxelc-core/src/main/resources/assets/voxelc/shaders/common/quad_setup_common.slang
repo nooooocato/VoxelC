@@ -139,16 +139,26 @@ public ClipSetupResult setupClipQuad(
     var minPx = float2(fw, fh);
     var maxPx = float2(-1.0, -1.0);
     var maxNdcZ = 0.0;
+    float2 screenPoly[5];
 
     for (int i = 0; i < clipCount; ++i)
     {
         let invW = rcp(max(clipped[i].w, nearEps));
         let ndc = clipped[i].xyz * invW;
         let px = float2((ndc.x * 0.5 + 0.5) * fw, (ndc.y * 0.5 + 0.5) * fh);
+        screenPoly[i] = px;
         minPx = min(minPx, px);
         maxPx = max(maxPx, px);
         maxNdcZ = max(maxNdcZ, clamp(ndc.z, 0.0, 1.0));
     }
+
+    var twiceArea = 0.0;
+    for (int i = 0; i < clipCount; ++i)
+    {
+        let j = (i + 1) < clipCount ? (i + 1) : 0;
+        twiceArea += screenPoly[i].x * screenPoly[j].y - screenPoly[j].x * screenPoly[i].y;
+    }
+    let realPixelArea = max(1u, uint(ceil(abs(twiceArea) * 0.5)));
 
     let iMinX = max(0, int(floor(minPx.x)));
     let iMinY = max(0, int(floor(minPx.y)));
@@ -234,8 +244,22 @@ public ClipSetupResult setupClipQuad(
     res.valid = true;
     res.rq = rq;
     res.pixelRect = int4(iMinX, iMinY, iMaxX, iMaxY);
-    res.pixelArea = uint((iMaxX - iMinX + 1) * (iMaxY - iMinY + 1));
+    let aabbArea = uint((iMaxX - iMinX + 1) * (iMaxY - iMinY + 1));
+    res.pixelArea = min(realPixelArea, aabbArea);
     return res;
+}
+
+public bool shouldMicroRasterize(ClipSetupResult setup, uint maxPixels)
+{
+    let rectW = uint(setup.pixelRect.z - setup.pixelRect.x + 1);
+    let rectH = uint(setup.pixelRect.w - setup.pixelRect.y + 1);
+    let aabbArea = rectW * rectH;
+    let isThinStrip = min(rectW, rectH) <= 2u;
+    if (isThinStrip && aabbArea <= maxPixels * 4u)
+    {
+        return setup.pixelArea <= maxPixels;
+    }
+    return setup.pixelArea <= maxPixels && aabbArea <= maxPixels * 2u;
 }
 
 public bool testFiveEdges(RasterQuad rq, float3 p)

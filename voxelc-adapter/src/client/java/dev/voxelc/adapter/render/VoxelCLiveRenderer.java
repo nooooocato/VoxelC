@@ -124,6 +124,10 @@ public final class VoxelCLiveRenderer implements AutoCloseable {
     private volatile boolean pendingShaderReload;
     private volatile boolean initialTakeoverReady;
     private volatile boolean compiledWithSharedInt64Atomics;
+    private volatile int compiledMicroMaxPixels;
+    private volatile int compiledMicroCutoutMaxPixels;
+    private volatile int lastViewportWidth;
+    private volatile int lastViewportHeight;
 
     private long frameIndex;
     private long lastFrameNanos = -1L;
@@ -261,6 +265,9 @@ public final class VoxelCLiveRenderer implements AutoCloseable {
                     }
                 } else {
                     loggedInactiveWarning = false;
+                    lastViewportWidth = viewportWidth;
+                    lastViewportHeight = viewportHeight;
+                    int[] solvedMicro = solveActiveMicroThresholds(viewportWidth, viewportHeight);
                     if (pipelineState == PipelineState.UNINITIALIZED) {
                         triggerAsyncShaderCompile();
                     } else if (lastCapabilityDecision != null
@@ -268,6 +275,14 @@ public final class VoxelCLiveRenderer implements AutoCloseable {
                         LOGGER.info(
                                 "VoxelC re-compiling shaders with probed USE_SHARED_INT64_ATOMICS={}.",
                                 lastCapabilityDecision.shaderSharedInt64Atomics() ? 1 : 0);
+                        triggerAsyncShaderCompile();
+                    } else if (viewportWidth > 0 && viewportHeight > 0
+                            && pipelineState == PipelineState.READY
+                            && (solvedMicro[0] != compiledMicroMaxPixels
+                                    || solvedMicro[1] != compiledMicroCutoutMaxPixels)) {
+                        LOGGER.info(
+                                "VoxelC re-compiling shaders for {}x{} (MICRO_MAX_PIXELS={}, MICRO_CUTOUT_MAX_PIXELS={}).",
+                                viewportWidth, viewportHeight, solvedMicro[0], solvedMicro[1]);
                         triggerAsyncShaderCompile();
                     }
                     executeActiveFrameStep(activeMode, viewportWidth, viewportHeight);
@@ -705,8 +720,58 @@ public final class VoxelCLiveRenderer implements AutoCloseable {
     }
 
     private CompiledPipelineBundle compileAllShaders(boolean useSharedInt64Atomics) {
+        HardwareSnapshot compileSnapshot = resolveSnapshotForViewport(
+                lastHardwareSnapshot, lastViewportWidth, lastViewportHeight);
+        compiledMicroMaxPixels = compileSnapshot.microMaxPixels();
+        compiledMicroCutoutMaxPixels = compileSnapshot.microCutoutMaxPixels();
         return VoxelCGpuBridge.compileAllShaders(
-                compilerFactory, nanoTimeSupplier, lastHardwareSnapshot, useSharedInt64Atomics, true);
+                compilerFactory, nanoTimeSupplier, compileSnapshot, useSharedInt64Atomics, true);
+    }
+
+    private int[] solveActiveMicroThresholds(int viewportWidth, int viewportHeight) {
+        HardwareSnapshot hw = lastHardwareSnapshot;
+        if (hw == null || hw == HardwareSnapshot.UNKNOWN) {
+            return new int[] { 16, 8 };
+        }
+        return AdaptiveParameterSolver.solveMicroThresholds(
+                hw.architectureTier(),
+                hw.vendorId(),
+                hw.gpuName(),
+                hw.computeUnits(),
+                viewportWidth,
+                viewportHeight);
+    }
+
+    private HardwareSnapshot resolveSnapshotForViewport(
+            HardwareSnapshot baseHw, int viewportWidth, int viewportHeight) {
+        if (baseHw == null || baseHw == HardwareSnapshot.UNKNOWN || viewportWidth <= 0 || viewportHeight <= 0) {
+            return baseHw != null ? baseHw : HardwareSnapshot.UNKNOWN;
+        }
+        int[] micro = solveActiveMicroThresholds(viewportWidth, viewportHeight);
+        int activeChunk = solveActiveHeavyTileChunkQuads(viewportWidth, viewportHeight);
+        if (baseHw.microMaxPixels() == micro[0]
+                && baseHw.microCutoutMaxPixels() == micro[1]
+                && baseHw.heavyTileChunkQuads() == activeChunk) {
+            return baseHw;
+        }
+        return new HardwareSnapshot(
+                baseHw.gpuName(),
+                baseHw.vendorId(),
+                baseHw.architectureTier(),
+                baseHw.vulkanApiVersion(),
+                baseHw.computeUnits(),
+                baseHw.subgroupSize(),
+                baseHw.maxSharedMemoryBytes(),
+                baseHw.dedicatedVramBytes(),
+                baseHw.shaderBufferInt64Atomics(),
+                baseHw.shaderSharedInt64Atomics(),
+                baseHw.bindlessTextures(),
+                baseHw.subgroupSizeControl(),
+                micro[0],
+                micro[1],
+                activeChunk,
+                baseHw.rasterBatchSize(),
+                baseHw.translucentBatchSize());
     }
 
     private void recordFailure(Throwable error) {
@@ -740,27 +805,7 @@ public final class VoxelCLiveRenderer implements AutoCloseable {
         }
         VoxelCGpuTelemetry tel = gpuBridge.telemetry();
         HardwareSnapshot baseHw = lastHardwareSnapshot;
-        int activeChunk = solveActiveHeavyTileChunkQuads(viewportWidth, viewportHeight);
-        HardwareSnapshot liveHw = baseHw != null && baseHw.heavyTileChunkQuads() != activeChunk
-                ? new HardwareSnapshot(
-                        baseHw.gpuName(),
-                        baseHw.vendorId(),
-                        baseHw.architectureTier(),
-                        baseHw.vulkanApiVersion(),
-                        baseHw.computeUnits(),
-                        baseHw.subgroupSize(),
-                        baseHw.maxSharedMemoryBytes(),
-                        baseHw.dedicatedVramBytes(),
-                        baseHw.shaderBufferInt64Atomics(),
-                        baseHw.shaderSharedInt64Atomics(),
-                        baseHw.bindlessTextures(),
-                        baseHw.subgroupSizeControl(),
-                        baseHw.microMaxPixels(),
-                        baseHw.microCutoutMaxPixels(),
-                        activeChunk,
-                        baseHw.rasterBatchSize(),
-                        baseHw.translucentBatchSize())
-                : baseHw;
+        HardwareSnapshot liveHw = resolveSnapshotForViewport(baseHw, viewportWidth, viewportHeight);
         FrameTelemetryRecord record = new FrameTelemetryRecord(
                 frameIndex,
                 mode,

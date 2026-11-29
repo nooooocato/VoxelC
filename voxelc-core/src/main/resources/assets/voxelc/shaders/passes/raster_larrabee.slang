@@ -395,7 +395,8 @@ void rasterLarrabeeMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
         }
         GroupMemoryBarrierWithGroupSync();
 
-        if ((batchIdx & 3u) == 3u && (batchStart + batchCount) < work.quadCount && g_WgWroteInInterval != 0u)
+        // Refresh g_SubblockMinDepth every 2 batches so small heavy-tile chunks don't run on stale depth.
+        if ((batchIdx & 1u) == 1u && (batchStart + batchCount) < work.quadCount && g_WgWroteInInterval != 0u)
         {
             updateSubblockAndTileMinDepth(gtid, laneId, warpSubblockMask);
             if (gtid == 0u)

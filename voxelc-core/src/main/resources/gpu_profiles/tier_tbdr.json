@@ -1,0 +1,8 @@
+{
+  "resolutionScaleEnabled": false,
+  "microMaxPixelsBase": 4,
+  "microCutoutMaxPixelsBase": 4,
+  "microMaxPixelsCap": 8,
+  "microCutoutMaxPixelsCap": 4,
+  "heavyTileChunkQuads": 128
+}

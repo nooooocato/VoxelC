@@ -1,0 +1,7 @@
+{
+  "resolutionScaleEnabled": true,
+  "microMaxPixelsBase": 32,
+  "microCutoutMaxPixelsBase": 16,
+  "microMaxPixelsCap": 48,
+  "microCutoutMaxPixelsCap": 20
+}

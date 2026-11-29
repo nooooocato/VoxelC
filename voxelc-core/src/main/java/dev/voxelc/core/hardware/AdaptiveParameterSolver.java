@@ -149,15 +149,75 @@ public final class AdaptiveParameterSolver {
     }
 
     /**
-     * Solves adaptive runtime and shader parameters for the given Vulkan device and optional OpenCL match.
+     * Solves resolution-aware opaque and cutout micro-quad pixel thresholds from the cascaded
+     * {@link GpuProfileRegistry} for an already-probed hardware snapshot.
      *
-     * @param vkDevice        probed Vulkan physical device
-     * @param matchedOpenCl   optional matched OpenCL GPU device
+     * @param tierName       architecture tier name (e.g. {@code "IMR_DISCRETE"}, {@code "TBDR"})
+     * @param vendorId       PCI vendor ID
+     * @param deviceName     GPU device name
+     * @param computeUnits   GPU compute unit count
+     * @param viewportWidth  active viewport width in pixels
+     * @param viewportHeight active viewport height in pixels
+     * @return two-element array {@code [microMaxPixels, microCutoutMaxPixels]}
+     */
+    public static int[] solveMicroThresholds(
+            String tierName,
+            int vendorId,
+            String deviceName,
+            int computeUnits,
+            int viewportWidth,
+            int viewportHeight
+    ) {
+        GpuArchitectureTier tier;
+        try {
+            tier = tierName != null ? GpuArchitectureTier.valueOf(tierName) : GpuArchitectureTier.IMR_DISCRETE;
+        } catch (IllegalArgumentException ignored) {
+            tier = GpuArchitectureTier.IMR_DISCRETE;
+        }
+        GpuProfileRegistry.GpuProfile profile = GpuProfileRegistry.loadDefault()
+                .resolve(tier, vendorId, deviceName);
+        if (viewportWidth <= 0 || viewportHeight <= 0) {
+            return new int[] {
+                    tier == GpuArchitectureTier.TBDR ? (computeUnits >= 12 ? 8 : 4) : 16,
+                    tier == GpuArchitectureTier.TBDR ? 4 : 8
+            };
+        }
+        return new int[] {
+                profile.solveMicroMaxPixels(viewportWidth, viewportHeight, computeUnits, tier),
+                profile.solveMicroCutoutMaxPixels(viewportWidth, viewportHeight)
+        };
+    }
+
+    /**
+     * Solves adaptive runtime and shader parameters for the given Vulkan device and optional OpenCL match,
+     * using legacy pre-viewport micro-quad thresholds.
+     *
+     * @param vkDevice      probed Vulkan physical device
+     * @param matchedOpenCl optional matched OpenCL GPU device
      * @return solved parameters
      */
     public static SolvedParameters solve(
             VulkanPhysicalDeviceInfo vkDevice,
             Optional<OpenClDeviceInfo> matchedOpenCl
+    ) {
+        return solve(vkDevice, matchedOpenCl, 0, 0);
+    }
+
+    /**
+     * Solves adaptive runtime and shader parameters for the given Vulkan device, optional OpenCL match,
+     * and active viewport dimensions using the cascaded {@link GpuProfileRegistry}.
+     *
+     * @param vkDevice       probed Vulkan physical device
+     * @param matchedOpenCl  optional matched OpenCL GPU device
+     * @param viewportWidth  active viewport width in pixels ({@code <= 0} for legacy unscaled thresholds)
+     * @param viewportHeight active viewport height in pixels ({@code <= 0} for legacy unscaled thresholds)
+     * @return solved parameters
+     */
+    public static SolvedParameters solve(
+            VulkanPhysicalDeviceInfo vkDevice,
+            Optional<OpenClDeviceInfo> matchedOpenCl,
+            int viewportWidth,
+            int viewportHeight
     ) {
         Objects.requireNonNull(vkDevice, "vkDevice");
         Objects.requireNonNull(matchedOpenCl, "matchedOpenCl");
@@ -173,18 +233,21 @@ public final class AdaptiveParameterSolver {
                 .orElse(Math.max(0, vkDevice.amdComputeUnits()));
 
         int sharedMem = vkDevice.maxComputeSharedMemorySize();
+        GpuProfileRegistry.GpuProfile profile = GpuProfileRegistry.loadDefault()
+                .resolve(tier, vkDevice.vendorId(), vkDevice.deviceName());
 
         int microMaxPixels;
         int microCutoutMaxPixels;
-        int heavyTileChunkQuads;
-        if (tier == GpuArchitectureTier.TBDR) {
+        int heavyTileChunkQuads = profile.heavyTileChunkQuads();
+        if (viewportWidth > 0 && viewportHeight > 0) {
+            microMaxPixels = profile.solveMicroMaxPixels(viewportWidth, viewportHeight, computeUnits, tier);
+            microCutoutMaxPixels = profile.solveMicroCutoutMaxPixels(viewportWidth, viewportHeight);
+        } else if (tier == GpuArchitectureTier.TBDR) {
             microMaxPixels = computeUnits >= 12 ? 8 : 4;
             microCutoutMaxPixels = 4;
-            heavyTileChunkQuads = 128;
         } else {
             microMaxPixels = 16;
             microCutoutMaxPixels = 8;
-            heavyTileChunkQuads = 256;
         }
 
         int rasterBatchSize;

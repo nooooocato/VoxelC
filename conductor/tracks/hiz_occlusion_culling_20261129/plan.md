@@ -64,3 +64,6 @@ Follows `conductor/workflow.md` (TDD Red → Green → Refactor, `./gradlew test
     - [x] Verify `Pass[6] PHASE2` reports real timing (~0 ms on 0-resurrection frames), `twoPhaseHiZEnabled` toggles live, `HIZ_PYRAMID` view works, and `F10` Vanilla Diff shows zero regressions.
     - [x] Lower `outOfFrustumRetentionDistance` in Web Inspector, confirm behind-camera far sections evict cleanly after ~1 s, and turn 180° back to confirm smooth auto-recovery with zero persistent blank holes.
 - [x] Task: Phase Verification & Checkpoint (Refer to workflow.md) [12e8a2b]
+
+## Phase: Review Fixes
+- [x] Task: Apply review suggestions aec6b51

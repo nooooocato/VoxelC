@@ -251,6 +251,88 @@ public final class VmaRegionArena implements SectionSortOrder.ResidentSectionSou
         return toEvict.size();
     }
 
+    /**
+     * Refreshes {@code lastUsedFrame} for the given active section slots without mutating GPU buffers.
+     *
+     * @param slots      array of resident section slots
+     * @param count      number of valid entries in {@code slots}
+     * @param frameIndex current frame index
+     */
+    public void touchSectionSlots(int[] slots, int count, long frameIndex) {
+        Objects.requireNonNull(slots, "slots");
+        int limit = Math.min(count, slots.length);
+        for (int i = 0; i < limit; i++) {
+            int slot = slots[i];
+            if (slot < 0 || slot >= slotToResident.length) {
+                continue;
+            }
+            ResidentSection s = slotToResident[slot];
+            if (s != null && s.lastUsedFrame() < frameIndex) {
+                ResidentSection updated = new ResidentSection(
+                        s.key(), s.sectionSlot(),
+                        s.voxelQuadOffset(), s.voxelQuadCount(),
+                        s.generalQuadOffset(), s.generalQuadCount(),
+                        frameIndex
+                );
+                slotToResident[slot] = updated;
+                residents.put(s.key(), updated);
+            }
+        }
+    }
+
+    /**
+     * Two-tier distance eviction with out-of-frustum grace window and shader-pack retention floor:
+     * <ul>
+     *   <li>{@code dist > maxFrustumDist}: evicted immediately;</li>
+     *   <li>{@code effectiveRetentionDist < dist <= maxFrustumDist}: evicted when {@code !inFrustum}
+     *       and {@code (currentFrame - lastUsedFrame) >= outOfFrustumGraceFrames};</li>
+     *   <li>{@code dist <= effectiveRetentionDist}: retained (where
+     *       {@code effectiveRetentionDist = min(maxFrustumDist, max(outOfFrustumRetentionDist, minRetentionFloorDist))}).</li>
+     * </ul>
+     *
+     * @param maxFrustumDist            maximum frustum distance in sections
+     * @param outOfFrustumRetentionDist user out-of-frustum retention distance in sections
+     * @param minRetentionFloorDist     minimum retention floor (e.g., for future shadow/RTGI passes)
+     * @param currentFrame              current frame index
+     * @param outOfFrustumGraceFrames   grace window in frames before evicting out-of-frustum mid-range sections
+     * @param inFrustumFn               frustum membership predicate
+     * @param chebyshevDistFn           Chebyshev distance function
+     * @return number of sections evicted
+     */
+    public int evictOutOfRetentionWithGrace(
+            int maxFrustumDist,
+            int outOfFrustumRetentionDist,
+            int minRetentionFloorDist,
+            long currentFrame,
+            long outOfFrustumGraceFrames,
+            Predicate<SectionKey> inFrustumFn,
+            ToIntFunction<SectionKey> chebyshevDistFn
+    ) {
+        int effectiveRetentionDist = Math.min(
+                maxFrustumDist,
+                Math.max(outOfFrustumRetentionDist, Math.max(0, minRetentionFloorDist))
+        );
+        List<SectionKey> toEvict = new ArrayList<>();
+        for (Map.Entry<SectionKey, ResidentSection> entry : residents.entrySet()) {
+            SectionKey key = entry.getKey();
+            int dist = chebyshevDistFn.applyAsInt(key);
+            if (dist > maxFrustumDist) {
+                toEvict.add(key);
+                continue;
+            }
+            if (dist <= effectiveRetentionDist) {
+                continue;
+            }
+            if (!inFrustumFn.test(key) && (currentFrame - entry.getValue().lastUsedFrame()) >= outOfFrustumGraceFrames) {
+                toEvict.add(key);
+            }
+        }
+        for (SectionKey key : toEvict) {
+            evictSection(key);
+        }
+        return toEvict.size();
+    }
+
     /** @return exclusive upper bound of active section slots (shrinks on tail eviction). */
     public int activeSectionSlotBound() {
         return sectionSlotAllocator.activeBound();

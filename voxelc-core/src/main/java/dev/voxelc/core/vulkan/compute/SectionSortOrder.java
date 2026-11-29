@@ -189,6 +189,65 @@ public final class SectionSortOrder {
     }
 
     /**
+     * Uploads a pre-filtered compact array of resident section slots via {@link VK10#vkCmdUpdateBuffer}
+     * in isolated 16 KiB {@link MemoryStack} frames.
+     *
+     * @param commandBuffer      active Vulkan command buffer
+     * @param sectionOrderBuffer destination {@code sectionOrder} {@code VkBuffer} handle
+     * @param slots              pre-filtered slot array (front-to-back ordered)
+     * @param count              number of valid entries in {@code slots} ({@code [0, MAX_RESIDENT_SECTIONS]})
+     * @return {@code count}
+     */
+    public int uploadFilteredSlots(
+            VkCommandBuffer commandBuffer,
+            long sectionOrderBuffer,
+            int[] slots,
+            int count
+    ) {
+        return uploadFilteredSlots(
+                sectionOrderBuffer,
+                slots,
+                count,
+                (dstBuf, dstOff, data) -> VK10.vkCmdUpdateBuffer(commandBuffer, dstBuf, dstOff, data)
+        );
+    }
+
+    /**
+     * Uploads a pre-filtered compact array of resident section slots via {@code uploadSink}
+     * in isolated 16 KiB {@link MemoryStack} frames.
+     *
+     * @param sectionOrderBuffer destination {@code VkBuffer} handle
+     * @param slots              pre-filtered slot array (front-to-back ordered)
+     * @param count              number of valid entries in {@code slots} ({@code [0, MAX_RESIDENT_SECTIONS]})
+     * @param uploadSink         chunk upload sink
+     * @return {@code count}
+     */
+    public int uploadFilteredSlots(
+            long sectionOrderBuffer,
+            int[] slots,
+            int count,
+            ChunkUploadSink uploadSink
+    ) {
+        Objects.requireNonNull(slots, "slots");
+        Objects.requireNonNull(uploadSink, "uploadSink");
+        validateSlotBound(count);
+        if (count > slots.length) {
+            throw new IllegalArgumentException("count (" + count + ") exceeds slots.length (" + slots.length + ")");
+        }
+        if (sortedSlots.length < count) {
+            sortedSlots = new int[count];
+        }
+        if (count > 0) {
+            System.arraycopy(slots, 0, sortedSlots, 0, count);
+            uploadInIsolatedChunks(sectionOrderBuffer, count, uploadSink);
+        }
+        this.sortedSlotCount = count;
+        this.hasSorted = false;
+        this.lastSortedSlotBound = count;
+        return count;
+    }
+
+    /**
      * Returns a defensive copy of the most recently sorted section slot order.
      *
      * @return sorted slot array of length {@link #sortedSlotCount()}

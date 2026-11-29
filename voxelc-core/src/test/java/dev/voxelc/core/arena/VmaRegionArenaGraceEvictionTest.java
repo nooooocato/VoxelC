@@ -1,0 +1,105 @@
+package dev.voxelc.core.arena;
+
+import dev.voxelc.core.arena.VmaRegionArena.SectionKey;
+import dev.voxelc.testutil.RecordingArenaPoolBackend;
+import org.junit.jupiter.api.Test;
+
+import java.nio.ByteBuffer;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+class VmaRegionArenaGraceEvictionTest {
+
+    private static VmaRegionArena createArena(RecordingArenaPoolBackend backend) {
+        return new VmaRegionArena(backend, 1024, 64);
+    }
+
+    private static void uploadDummySection(VmaRegionArena arena, SectionKey key, long frameIndex) {
+        arena.uploadSection(
+                key,
+                ByteBuffer.allocate(0), 0,
+                ByteBuffer.allocate(0), 0,
+                null, null, null,
+                false,
+                frameIndex,
+                _ -> true,
+                k -> Math.max(Math.abs(k.sx()), Math.abs(k.sz()))
+        );
+    }
+
+    @Test
+    void touchSectionSlotsRefreshesLastUsedFrameWithoutMutatingGpuPools() {
+        RecordingArenaPoolBackend backend = new RecordingArenaPoolBackend();
+        try (VmaRegionArena arena = createArena(backend)) {
+            SectionKey k0 = new SectionKey(0, 0, 0);
+            SectionKey k1 = new SectionKey(1, 0, 0);
+            uploadDummySection(arena, k0, 10L);
+            uploadDummySection(arena, k1, 10L);
+
+            int slot0 = arena.findSection(k0).orElseThrow().sectionSlot();
+            long writesBefore = backend.writes().size();
+
+            arena.touchSectionSlots(new int[]{slot0, 9999, -1}, 3, 50L);
+
+            assertEquals(writesBefore, backend.writes().size(), "touchSectionSlots must not write GPU buffers");
+            assertEquals(50L, arena.findSection(k0).orElseThrow().lastUsedFrame());
+            assertEquals(10L, arena.findSection(k1).orElseThrow().lastUsedFrame());
+        }
+    }
+
+    @Test
+    void evictOutOfRetentionWithGraceEnforcesTwoTierDistanceAndFloor() {
+        RecordingArenaPoolBackend backend = new RecordingArenaPoolBackend();
+        try (VmaRegionArena arena = createArena(backend)) {
+            SectionKey nearBehind = new SectionKey(2, 0, 0);    // dist 2
+            SectionKey floorBehind = new SectionKey(5, 0, 0);   // dist 5
+            SectionKey midBehind = new SectionKey(8, 0, 0);     // dist 8
+            SectionKey midInFrustum = new SectionKey(0, 0, -8); // dist 8, in frustum
+            SectionKey farInFrustum = new SectionKey(0, 0, -12);// dist 12 (> maxFrustum 10)
+
+            uploadDummySection(arena, nearBehind, 0L);
+            uploadDummySection(arena, floorBehind, 0L);
+            uploadDummySection(arena, midBehind, 0L);
+            uploadDummySection(arena, midInFrustum, 0L);
+            uploadDummySection(arena, farInFrustum, 100L);
+
+            // maxFrustum=10, outOfFrustumRetention=3, minRetentionFloor=6 => effectiveRetention=6, grace=60 frames
+            // At frame 30 (< 60 grace): farInFrustum (>10) evicted immediately; midBehind (8) still within grace.
+            int evictedAt30 = arena.evictOutOfRetentionWithGrace(
+                    10, 3, 6, 30L, 60L,
+                    k -> k.sz() < 0,
+                    k -> Math.max(Math.abs(k.sx()), Math.abs(k.sz()))
+            );
+            assertEquals(1, evictedAt30);
+            assertFalse(arena.findSection(farInFrustum).isPresent());
+            assertTrue(arena.findSection(midBehind).isPresent());
+
+            // Refresh midBehind at frame 40; at frame 70 (70 - 40 = 30 < 60) it must still be kept.
+            int midSlot = arena.findSection(midBehind).orElseThrow().sectionSlot();
+            arena.touchSectionSlots(new int[]{midSlot}, 1, 40L);
+
+            int evictedAt70 = arena.evictOutOfRetentionWithGrace(
+                    10, 3, 6, 70L, 60L,
+                    k -> k.sz() < 0,
+                    k -> Math.max(Math.abs(k.sx()), Math.abs(k.sz()))
+            );
+            assertEquals(0, evictedAt70);
+            assertTrue(arena.findSection(midBehind).isPresent());
+
+            // At frame 100 (100 - 40 = 60 >= 60): midBehind evicted, while nearBehind, floorBehind (<= floor 6),
+            // and midInFrustum (in frustum) are all retained.
+            int evictedAt100 = arena.evictOutOfRetentionWithGrace(
+                    10, 3, 6, 100L, 60L,
+                    k -> k.sz() < 0,
+                    k -> Math.max(Math.abs(k.sx()), Math.abs(k.sz()))
+            );
+            assertEquals(1, evictedAt100);
+            assertFalse(arena.findSection(midBehind).isPresent());
+            assertTrue(arena.findSection(nearBehind).isPresent());
+            assertTrue(arena.findSection(floorBehind).isPresent());
+            assertTrue(arena.findSection(midInFrustum).isPresent());
+        }
+    }
+}

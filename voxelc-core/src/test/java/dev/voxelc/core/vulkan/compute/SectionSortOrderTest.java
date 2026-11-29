@@ -133,6 +133,44 @@ class SectionSortOrderTest {
         );
     }
 
+    @Test
+    void uploadsCompactFilteredSlotsIn16KiBChunksAndHandlesZeroCount() {
+        SectionSortOrder sortOrder = new SectionSortOrder();
+        int count = 5000;
+        int[] filtered = new int[count];
+        for (int i = 0; i < count; i++) {
+            filtered[i] = count - 1 - i;
+        }
+
+        List<Long> offsets = new ArrayList<>();
+        List<Integer> sizes = new ArrayList<>();
+        List<Integer> uploaded = new ArrayList<>();
+
+        int uploadedCount = sortOrder.uploadFilteredSlots(99L, filtered, count, (dstBuf, dstOff, chunk) -> {
+            assertEquals(99L, dstBuf);
+            offsets.add(dstOff);
+            sizes.add(chunk.remaining());
+            for (int i = 0; i < chunk.remaining() / Integer.BYTES; i++) {
+                uploaded.add(chunk.getInt(i * Integer.BYTES));
+            }
+        });
+
+        assertEquals(count, uploadedCount);
+        assertEquals(count, sortOrder.sortedSlotCount());
+        assertEquals(List.of(0L, 16_384L), offsets);
+        assertEquals(List.of(4096 * 4, 904 * 4), sizes);
+        assertEquals(count, uploaded.size());
+        assertEquals(4999, uploaded.get(0));
+        assertEquals(0, uploaded.get(count - 1));
+
+        // Zero count should emit zero chunks and reset sortedSlotCount to 0.
+        List<Long> zeroOffsets = new ArrayList<>();
+        int zeroCount = sortOrder.uploadFilteredSlots(99L, filtered, 0, (dstBuf, dstOff, chunk) -> zeroOffsets.add(dstOff));
+        assertEquals(0, zeroCount);
+        assertEquals(0, sortOrder.sortedSlotCount());
+        assertTrue(zeroOffsets.isEmpty());
+    }
+
     private static SectionSortOrder.ResidentSectionSource arraySource(
             boolean[] active, int[] sx, int[] sy, int[] sz
     ) {

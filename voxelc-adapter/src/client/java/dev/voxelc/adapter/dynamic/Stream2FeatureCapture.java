@@ -28,6 +28,7 @@ import java.util.Set;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.particle.SingleQuadParticle;
 import net.minecraft.client.renderer.feature.FeatureRenderer;
+import net.minecraft.client.renderer.feature.FlameFeatureRenderer;
 import net.minecraft.client.renderer.feature.QuadParticleFeatureRenderer;
 import net.minecraft.client.renderer.feature.ShadowFeatureRenderer;
 import net.minecraft.client.renderer.feature.TextFeatureRenderer;
@@ -352,7 +353,9 @@ public final class Stream2FeatureCapture {
         }
 
         boolean doubleSided = !pipeline.isCull();
-        boolean emissive = defineFlags.contains("EMISSIVE") || defineValues.containsKey("EMISSIVE");
+        boolean emissive = (renderer instanceof FlameFeatureRenderer)
+                || defineFlags.contains("EMISSIVE")
+                || defineValues.containsKey("EMISSIVE");
         boolean disableDirShade = emissive || defineFlags.contains("NO_CARDINAL_LIGHTING");
         DepthStencilState depthState = pipeline.getDepthStencilState();
         RenderSetup setup = ((RenderTypeAccessor) (Object) renderType).voxelc$getState();

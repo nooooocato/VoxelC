@@ -48,3 +48,6 @@ Follows `conductor/workflow.md` (TDD Red → Green → Refactor, `./gradlew test
   - [x] Capture live telemetry via `http://127.0.0.1:26300/api/metrics` (`1920×1009`, `SHADED`) and verify `QUAD_SETUP`, `PHASE2`, `TRANSLUCENT`, and overall `gpuSpanMs` reductions.
   - [x] Verify `F10` Vanilla Diff View visual parity and `F8` `TILE_HEATMAP` accuracy.
 - [x] Task: Phase Verification & Checkpoint (Refer to workflow.md)
+
+## Phase: Review Fixes
+- [x] Task: Apply review suggestions d4b83aa

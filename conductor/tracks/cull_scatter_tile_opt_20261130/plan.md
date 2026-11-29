@@ -38,12 +38,12 @@ Follows `conductor/workflow.md` (TDD Red → Green → Refactor, `./gradlew test
   - [x] Run `./gradlew :voxelc-core:test` to confirm all tests pass (Green phase).
 - [x] Task: Phase Verification & Checkpoint (Refer to workflow.md)
 
-## Phase 4: Quality Gates & Real-GPU Verification
+## Phase 4: Quality Gates & Real-GPU Verification [checkpoint: 8faeab1]
 
-- [~] Task: Run full automated build and duplication gates
-  - [ ] Run `./gradlew build` across all 4 modules.
-  - [ ] Run `npx jscpd` gate and verify duplication `< 3%`.
-- [ ] Task: Real-GPU performance & visual parity verification on GTX 1070
-  - [ ] Capture live telemetry via `http://127.0.0.1:26300/api/metrics` (`1920×1009` underground & horizon views) and compare against baseline (`RASTER_LARRABEE 1.756 ms`, `TRANSLUCENT 1.589 ms`, `gpuSpanMs 5.713 ms`).
-  - [ ] Verify fast-turn zero-flicker, `F10` Vanilla Diff View visual parity, and `F8` `TILE_HEATMAP` accuracy.
-- [ ] Task: Phase Verification & Checkpoint (Refer to workflow.md)
+- [x] Task: Run full automated build and duplication gates
+  - [x] Run `./gradlew build` across all 4 modules.
+  - [x] Run `npx jscpd` gate and verify duplication `< 3%` (`1.26%` total).
+- [x] Task: Real-GPU performance & visual parity verification on GTX 1070
+  - [x] Capture live telemetry via `http://127.0.0.1:26300/api/metrics` (`1920×1009` underground & horizon views) and compare against baseline (`RASTER_LARRABEE 1.756 ms`, `TRANSLUCENT 1.589 ms`, `gpuSpanMs 5.713 ms`).
+  - [x] Verify fast-turn zero-flicker, `F10` Vanilla Diff View visual parity, and `F8` `TILE_HEATMAP` accuracy.
+- [x] Task: Phase Verification & Checkpoint (Refer to workflow.md)

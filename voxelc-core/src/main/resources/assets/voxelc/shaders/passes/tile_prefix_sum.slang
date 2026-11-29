@@ -146,6 +146,24 @@ void tilePrefixSumMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
                         }
                     }
                 }
+                else if (binLayer == 1u)
+                {
+                    // Split each active Bin-1 tile into two 32x16 half-tile workgroups (bit 1 = halfPass).
+                    uint outIdx = 0u;
+                    InterlockedAdd(g_WorkItemCount, 2u, outIdx);
+                    for (uint hp = 0u; hp < 2u; ++hp)
+                    {
+                        if (outIdx + hp < maxWorkItemsPerBin)
+                        {
+                            TileWorkItem item;
+                            item.tileId = tileId;
+                            item.quadOffset = clampedOffset;
+                            item.quadCount = clampedCount;
+                            item.flags = hp == 0u ? 0u : 2u;
+                            uActiveTileWorkList[workBase + outIdx + hp] = item;
+                        }
+                    }
+                }
                 else
                 {
                     uint outIdx = 0u;

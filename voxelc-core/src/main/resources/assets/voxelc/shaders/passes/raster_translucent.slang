@@ -40,20 +40,21 @@ groupshared float g_KDepth[4][512];
 groupshared uint g_KPrimId[4][512];
 groupshared uint g_HalfSubblockMinDepth[16];
 groupshared RasterQuad g_TransBatch[kTranslucentBatchSize];
+groupshared uint g_TransBatchQuadIdx[kTranslucentBatchSize];
 groupshared uint g_TransBatchMask[kTranslucentBatchSize];
 groupshared uint g_WgPruned;
 
-void insertKBufferLayer(uint halfIdx, float fragDepth, uint primId)
+void insertKBufferLayer(uint halfIdx, float fragDepth, uint quadIdx)
 {
     // Sorted descending by Reversed-Z (slot 0 = nearest, slot 3 = farthest of top 4).
-    // Equal-depth coplanar layers (e.g. banner patterns) tie-break by submission order (larger primId in front).
+    // Equal-depth coplanar layers tie-break by submission order (larger quadIdx in front).
     let backD = g_KDepth[3][halfIdx];
-    if (fragDepth < backD || (fragDepth == backD && primId <= g_KPrimId[3][halfIdx]))
+    if (fragDepth < backD || (fragDepth == backD && quadIdx <= g_KPrimId[3][halfIdx]))
     {
         return;
     }
     var insD = fragDepth;
-    var insId = primId;
+    var insId = quadIdx;
     [unroll]
     for (int s = 0; s < 4; ++s)
     {
@@ -70,23 +71,47 @@ void insertKBufferLayer(uint halfIdx, float fragDepth, uint primId)
     }
 }
 
-float4 shadeKBufferPrim(
+float4 shadeKBufferQuad(
     FrameUniforms frame,
     ShadingUniforms shading,
-    uint primId,
+    uint quadIdx,
     float fragDepth,
-    float2 pixelCenter)
+    float2 pixelCenter,
+    out uint primId)
 {
-    bool isDynamic;
-    float3 originCamRel;
-    uint lightGridSlot;
     float3 invH0;
     float3 invH1;
     float3 invH2;
-    let gq = resolveGeneralQuadAndInvH(
+    if (WaveActiveAllEqual(quadIdx))
+    {
+        if (WaveIsFirstLane())
+        {
+            let rq = uRasterQuads[quadIdx];
+            primId = rq.primId;
+            invH0 = rq.invH_row0;
+            invH1 = rq.invH_row1;
+            invH2 = rq.invH_row2;
+        }
+        primId = WaveReadLaneFirst(primId);
+        invH0 = WaveReadLaneFirst(invH0);
+        invH1 = WaveReadLaneFirst(invH1);
+        invH2 = WaveReadLaneFirst(invH2);
+    }
+    else
+    {
+        let rq = uRasterQuads[quadIdx];
+        primId = rq.primId;
+        invH0 = rq.invH_row0;
+        invH1 = rq.invH_row1;
+        invH2 = rq.invH_row2;
+    }
+
+    bool isDynamic;
+    float3 originCamRel;
+    uint lightGridSlot;
+    let gq = resolveGeneralQuadCoalesced(
         primId, frame, uSectionMetas, uStaticGeneralQuads, uDynamicGeneralQuads,
-        float2(float(frame.viewportAndTiles.x), float(frame.viewportAndTiles.y)),
-        isDynamic, originCamRel, lightGridSlot, invH0, invH1, invH2);
+        isDynamic, originCamRel, lightGridSlot);
 
     float2 duvDx;
     float2 duvDy;
@@ -150,163 +175,177 @@ void rasterTranslucentMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
     }
 
     var localPruned = 0u;
+    let halfPass = (work.flags >> 1u) & 1u;
+    let halfOriginY = tileOriginY + halfPass * 16u;
+    let isWave32 = WaveGetLaneCount() == 32u;
 
-    // Two 32x16 half-tile passes (512 px each).
-    for (uint halfPass = 0u; halfPass < 2u; ++halfPass)
+    if (!isWave32 && gtid < 16u)
     {
-        let halfOriginY = tileOriginY + halfPass * 16u;
-        if (gtid < 16u)
-        {
-            g_HalfSubblockMinDepth[gtid] = 0xFFFFFFFFu;
-        }
+        g_HalfSubblockMinDepth[gtid] = 0xFFFFFFFFu;
+    }
+    if (!isWave32)
+    {
         GroupMemoryBarrierWithGroupSync();
+    }
 
-        // 1. Preload SceneDepth and clear 4-layer K-buffer (g_SceneColor is read lazily on flush).
-        for (uint i = gtid; i < 512u; i += 128u)
+    // 1. Preload SceneDepth in 8x4 subblocks and clear 4-layer K-buffer (zero shared atomics on Wave32).
+    for (uint sbLocal = 0u; sbLocal < 4u; ++sbLocal)
+    {
+        let sb = sbLocal * 4u + warpId;
+        let lx = (sb & 3u) * 8u + (laneId & 7u);
+        let ly = (sb >> 2u) * 4u + (laneId >> 3u);
+        let halfIdx = ly * 32u + lx;
+        let px = tileOriginX + lx;
+        let py = halfOriginY + ly;
+        let inBounds = px < width && py < height;
+        let bgD = inBounds ? g_SceneDepth[uint2(px, py)] : 0.0;
+        g_TileDepth[halfIdx] = bgD;
+        [unroll]
+        for (int s = 0; s < 4; ++s)
         {
-            let lx = i & 31u;
-            let ly = i >> 5u;
-            let px = tileOriginX + lx;
-            let py = halfOriginY + ly;
-            let inBounds = px < width && py < height;
-            let bgD = inBounds ? g_SceneDepth[uint2(px, py)] : 0.0;
-            g_TileDepth[i] = bgD;
-            [unroll]
-            for (int s = 0; s < 4; ++s)
+            g_KDepth[s][halfIdx] = 0.0;
+            g_KPrimId[s][halfIdx] = EMPTY_PRIM_ID;
+        }
+        if (isWave32)
+        {
+            let minD = WaveActiveMin(asuint(bgD));
+            if (WaveIsFirstLane())
             {
-                g_KDepth[s][i] = 0.0;
-                g_KPrimId[s][i] = EMPTY_PRIM_ID;
+                g_HalfSubblockMinDepth[sb] = minD;
             }
-            let sb = ((ly >> 2u) << 2u) | (lx >> 3u);
+        }
+        else
+        {
             uint dummy = 0u;
             InterlockedMin(g_HalfSubblockMinDepth[sb], asuint(bgD), dummy);
         }
+    }
+    GroupMemoryBarrierWithGroupSync();
+
+    // 2. Zero-shading batched rasterization into (g_KDepth, g_KPrimId).
+    for (uint batchStart = 0u; batchStart < work.quadCount; batchStart += kTranslucentBatchSize)
+    {
+        let batchCount = min(kTranslucentBatchSize, work.quadCount - batchStart);
+        if (gtid < batchCount)
+        {
+            let quadIdx = uTileQuadIndices[maxIndicesPerBin + work.quadOffset + batchStart + gtid];
+            g_TransBatch[gtid] = uRasterQuads[quadIdx];
+            g_TransBatchQuadIdx[gtid] = quadIdx;
+            g_TransBatchMask[gtid] = 0u;
+        }
         GroupMemoryBarrierWithGroupSync();
 
-        let halfMinPx = float2(float(tileOriginX), float(halfOriginY));
-        let halfMaxPx = float2(float(tileOriginX + 31u), float(halfOriginY + 15u));
-
-        // 2. Zero-shading batched rasterization into (g_KDepth, g_KPrimId).
-        for (uint batchStart = 0u; batchStart < work.quadCount; batchStart += kTranslucentBatchSize)
+        // Classify 16 half-tile 8x4 subblocks across warps (lanes 0..15) using per-8x4-subblock Early-Z.
+        for (uint q = warpId; q < batchCount; q += 4u)
         {
-            let batchCount = min(kTranslucentBatchSize, work.quadCount - batchStart);
-            if (gtid < batchCount)
+            let rq = g_TransBatch[q];
+            let maxZBits = asuint(clamp(rq.maxNdcZ, 0.0, 1.0));
+            var covered = false;
+            if (laneId < 16u)
             {
-                let quadIdx = uTileQuadIndices[maxIndicesPerBin + work.quadOffset + batchStart + gtid];
-                g_TransBatch[gtid] = uRasterQuads[quadIdx];
-                g_TransBatchMask[gtid] = 0u;
-            }
-            GroupMemoryBarrierWithGroupSync();
-
-            // Classify 16 half-tile 8x4 subblocks across warps (lanes 0..15) using per-8x4-subblock Early-Z.
-            for (uint q = warpId; q < batchCount; q += 4u)
-            {
-                let rq = g_TransBatch[q];
-                let maxZBits = asuint(clamp(rq.maxNdcZ, 0.0, 1.0));
-                var covered = false;
-                if (laneId < 16u)
+                if (maxZBits < g_HalfSubblockMinDepth[laneId])
                 {
-                    if (maxZBits < g_HalfSubblockMinDepth[laneId])
-                    {
-                        localPruned++;
-                    }
-                    else
-                    {
-                        let sbOrigin = float2(
-                            float(tileOriginX + (laneId & 3u) * 8u),
-                            float(halfOriginY + (laneId >> 2u) * 4u)
-                        );
-                        covered = testSubblockEdges8x4(rq, sbOrigin);
-                    }
+                    localPruned++;
                 }
-                let mask = WaveActiveBallot(covered).x & 0xFFFFu;
-                if (laneId == 0u)
+                else
                 {
-                    g_TransBatchMask[q] = mask;
+                    let sbOrigin = float2(
+                        float(tileOriginX + (laneId & 3u) * 8u),
+                        float(halfOriginY + (laneId >> 2u) * 4u)
+                    );
+                    covered = testSubblockEdges8x4(rq, sbOrigin);
                 }
             }
-            GroupMemoryBarrierWithGroupSync();
-
-            // Each warp permanently owns 4 disjoint subblocks (sb % 4 == warpId), guaranteeing
-            // zero cross-warp pixel races in g_KDepth/g_KPrimId and eliminating per-quad barriers.
-            let warpSubblockMask = 0x1111u << warpId;
-            for (uint q = 0u; q < batchCount; ++q)
+            let mask = WaveActiveBallot(covered).x & 0xFFFFu;
+            if (laneId == 0u)
             {
-                var sbMask = g_TransBatchMask[q] & warpSubblockMask;
-                if (sbMask == 0u)
+                g_TransBatchMask[q] = mask;
+            }
+        }
+        GroupMemoryBarrierWithGroupSync();
+
+        // Each warp permanently owns 4 disjoint subblocks (sb % 4 == warpId), guaranteeing
+        // zero cross-warp pixel races in g_KDepth/g_KPrimId and eliminating per-quad barriers.
+        let warpSubblockMask = 0x1111u << warpId;
+        for (uint q = 0u; q < batchCount; ++q)
+        {
+            var sbMask = g_TransBatchMask[q] & warpSubblockMask;
+            if (sbMask == 0u)
+            {
+                continue;
+            }
+            let rq = g_TransBatch[q];
+            let batchQuadIdx = g_TransBatchQuadIdx[q];
+            while (sbMask != 0u)
+            {
+                let sb = firstbitlow(sbMask);
+                sbMask &= (sbMask - 1u);
+                let lx = (sb & 3u) * 8u + (laneId & 7u);
+                let ly = (sb >> 2u) * 4u + (laneId >> 3u);
+                let px = tileOriginX + lx;
+                let py = halfOriginY + ly;
+                if (px < width && py < height)
                 {
-                    continue;
-                }
-                let rq = g_TransBatch[q];
-                while (sbMask != 0u)
-                {
-                    let sb = firstbitlow(sbMask);
-                    sbMask &= (sbMask - 1u);
-                    let lx = (sb & 3u) * 8u + (laneId & 7u);
-                    let ly = (sb >> 2u) * 4u + (laneId >> 3u);
-                    let px = tileOriginX + lx;
-                    let py = halfOriginY + ly;
-                    if (px < width && py < height)
+                    let p = float3(float(px) + 0.5, float(py) + 0.5, 1.0);
+                    if (testFiveEdges(rq, p))
                     {
-                        let p = float3(float(px) + 0.5, float(py) + 0.5, 1.0);
-                        if (testFiveEdges(rq, p))
+                        let fragDepth = clamp(dot(rq.depthPlane, p), 0.0, 1.0);
+                        let halfIdx = ly * 32u + lx;
+                        if (fragDepth >= g_TileDepth[halfIdx])
                         {
-                            let fragDepth = clamp(dot(rq.depthPlane, p), 0.0, 1.0);
-                            let halfIdx = ly * 32u + lx;
-                            if (fragDepth >= g_TileDepth[halfIdx])
-                            {
-                                insertKBufferLayer(halfIdx, fragDepth, rq.primId);
-                            }
+                            insertKBufferLayer(halfIdx, fragDepth, batchQuadIdx);
                         }
                     }
                 }
             }
-            GroupMemoryBarrierWithGroupSync();
-        }
-
-        // 3. Deferred Back-to-Front Flush (slot 3 -> 0): O(4) shading cap per pixel (Spec 4.4).
-        for (uint i = gtid; i < 512u; i += 128u)
-        {
-            let lx = i & 31u;
-            let ly = i >> 5u;
-            let px = tileOriginX + lx;
-            let py = halfOriginY + ly;
-            if (px >= width || py >= height)
-            {
-                continue;
-            }
-            if (g_KPrimId[0][i] == EMPTY_PRIM_ID)
-            {
-                continue;
-            }
-
-            var accum = g_SceneColor[uint2(px, py)];
-            var frontDepth = g_TileDepth[i];
-            let pixelCenter = float2(float(px) + 0.5, float(py) + 0.5);
-            for (int s = 3; s >= 0; --s)
-            {
-                let pid = g_KPrimId[s][i];
-                if (pid == EMPTY_PRIM_ID)
-                {
-                    continue;
-                }
-                let layerDepth = g_KDepth[s][i];
-                let src = shadeKBufferPrim(frame, shading, pid, layerDepth, pixelCenter);
-                let outA = src.a + accum.a * (1.0 - src.a);
-                let outRgb = src.rgb * src.a + accum.rgb * (1.0 - src.a);
-                accum = float4(outRgb, outA);
-                if (src.a >= 0.5 && unpackPrimStreamType(pid) == PRIM_STREAM_DYNAMIC_GENERAL)
-                {
-                    frontDepth = max(frontDepth, layerDepth);
-                }
-            }
-            g_SceneColor[uint2(px, py)] = accum;
-            if (frontDepth > g_TileDepth[i])
-            {
-                g_SceneDepth[uint2(px, py)] = frontDepth;
-            }
         }
         GroupMemoryBarrierWithGroupSync();
+    }
+
+    // 3. Deferred Back-to-Front Flush in 8x4 2D subblocks (slot 3 -> 0): O(4) shading cap per pixel (Spec 4.4).
+    for (uint sbLocal = 0u; sbLocal < 4u; ++sbLocal)
+    {
+        let sb = sbLocal * 4u + warpId;
+        let lx = (sb & 3u) * 8u + (laneId & 7u);
+        let ly = (sb >> 2u) * 4u + (laneId >> 3u);
+        let halfIdx = ly * 32u + lx;
+        let px = tileOriginX + lx;
+        let py = halfOriginY + ly;
+        if (px >= width || py >= height)
+        {
+            continue;
+        }
+        if (g_KPrimId[0][halfIdx] == EMPTY_PRIM_ID)
+        {
+            continue;
+        }
+
+        var accum = g_SceneColor[uint2(px, py)];
+        var frontDepth = g_TileDepth[halfIdx];
+        let pixelCenter = float2(float(px) + 0.5, float(py) + 0.5);
+        for (int s = 3; s >= 0; --s)
+        {
+            let quadIdx = g_KPrimId[s][halfIdx];
+            if (quadIdx == EMPTY_PRIM_ID)
+            {
+                continue;
+            }
+            let layerDepth = g_KDepth[s][halfIdx];
+            uint pid = 0u;
+            let src = shadeKBufferQuad(frame, shading, quadIdx, layerDepth, pixelCenter, pid);
+            let outA = src.a + accum.a * (1.0 - src.a);
+            let outRgb = src.rgb * src.a + accum.rgb * (1.0 - src.a);
+            accum = float4(outRgb, outA);
+            if (src.a >= 0.5 && unpackPrimStreamType(pid) == PRIM_STREAM_DYNAMIC_GENERAL)
+            {
+                frontDepth = max(frontDepth, layerDepth);
+            }
+        }
+        g_SceneColor[uint2(px, py)] = accum;
+        if (frontDepth > g_TileDepth[halfIdx])
+        {
+            g_SceneDepth[uint2(px, py)] = frontDepth;
+        }
     }
 
     let wPruned = WaveActiveSum(localPruned);

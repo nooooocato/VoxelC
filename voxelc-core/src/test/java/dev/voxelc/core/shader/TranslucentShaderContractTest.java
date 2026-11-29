@@ -44,8 +44,8 @@ final class TranslucentShaderContractTest {
         String src = Files.readString(path, StandardCharsets.UTF_8);
         assertFalse(src.contains("g_TileColor"),
                 "raster_translucent.slang must not allocate groupshared g_TileColor[512]");
-        assertTrue(src.contains("resolveGeneralQuadAndInvH("),
-                "raster_translucent.slang must use WaveActiveAllEqual uniform-warp homography coalescing");
+        assertTrue(src.contains("resolveGeneralQuadCoalesced("),
+                "raster_translucent.slang must use WaveActiveAllEqual uniform-warp GeneralQuad coalescing");
     }
 
     @ParameterizedTest

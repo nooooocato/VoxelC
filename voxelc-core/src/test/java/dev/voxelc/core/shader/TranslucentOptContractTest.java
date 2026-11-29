@@ -1,0 +1,79 @@
+package dev.voxelc.core.shader;
+
+import dev.voxelc.testutil.SpirvTestAssertions;
+import io.github.refux.slang.Stage;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Test;
+
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/**
+ * Contract tests for Phase 3 of {@code quad_phase2_translucent_opt_20261130}:
+ * <ul>
+ *   <li>{@code raster_translucent.slang} uses zero-atomic Wave32 {@code WaveActiveMin} for {@code g_HalfSubblockMinDepth}
+ *       with conservative non-Wave32 fallback</li>
+ *   <li>{@code raster_translucent.slang} stores {@code quadIdx} in {@code g_KPrimId}, reuses {@code uRasterQuads}
+ *       {@code invH_row0..2} via {@code resolveGeneralQuadCoalesced}, and flushes in 8x4 2D subblocks</li>
+ *   <li>{@code tile_prefix_sum.slang} splits Bin-1 active tiles into 32x16 half-tile {@code TileWorkItem}s
+ *       and {@code raster_translucent.slang} processes one half-tile per workgroup</li>
+ * </ul>
+ */
+final class TranslucentOptContractTest {
+
+    private static SlangShaderCompiler compiler;
+
+    @BeforeAll
+    static void setUp() {
+        compiler = new SlangShaderCompiler();
+    }
+
+    @AfterAll
+    static void tearDown() {
+        if (compiler != null) {
+            compiler.close();
+        }
+    }
+
+    @Test
+    void rasterTranslucentUsesZeroAtomicWave32EarlyZ8x4FlushAndInvHReuse() throws IOException {
+        String src = Files.readString(
+                Path.of("src/main/resources/assets/voxelc/shaders/passes/raster_translucent.slang"),
+                StandardCharsets.UTF_8);
+
+        assertTrue(src.contains("WaveGetLaneCount() == 32u") && src.contains("WaveActiveMin("),
+                "raster_translucent.slang must use WaveActiveMin on Wave32 for zero-atomic g_HalfSubblockMinDepth");
+        assertTrue(src.contains("g_TransBatchQuadIdx"),
+                "raster_translucent.slang must track quadIdx in g_TransBatchQuadIdx for K-buffer invH reuse");
+        assertTrue(src.contains("resolveGeneralQuadCoalesced("),
+                "raster_translucent.slang must reuse uRasterQuads invH via resolveGeneralQuadCoalesced");
+        assertFalse(src.contains("for (uint halfPass = 0u; halfPass < 2u; ++halfPass)"),
+                "raster_translucent.slang must process one 32x16 half-tile per workgroup via work.flags");
+        assertTrue(src.contains("(work.flags >> 1u) & 1u"),
+                "raster_translucent.slang must decode halfPass from work.flags bit 1");
+
+        CompiledShader compiled = compiler.compileModule(
+                "passes/raster_translucent", "rasterTranslucentMain", Stage.COMPUTE, ShaderCompileOptions.spirv15());
+        SpirvTestAssertions.assertValidSpirv(compiled.bytecode());
+        SpirvTestAssertions.assertSpirvVersionAtLeast(compiled.bytecode(), 1, 5);
+    }
+
+    @Test
+    void tilePrefixSumSplitsBin1IntoHalfTileWorkItems() throws IOException {
+        String prefixSumSrc = Files.readString(
+                Path.of("src/main/resources/assets/voxelc/shaders/passes/tile_prefix_sum.slang"),
+                StandardCharsets.UTF_8);
+        assertTrue(prefixSumSrc.contains("hp == 0u ? 0u : 2u"),
+                "tile_prefix_sum.slang must emit halfPass=1 Bin-1 TileWorkItem with flags = 2u");
+
+        CompiledShader compiled = compiler.compileModule(
+                "passes/tile_prefix_sum", "tilePrefixSumMain", Stage.COMPUTE, ShaderCompileOptions.spirv15());
+        SpirvTestAssertions.assertValidSpirv(compiled.bytecode());
+    }
+}

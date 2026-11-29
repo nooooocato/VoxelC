@@ -166,6 +166,53 @@ public GeneralQuad resolveGeneralQuadForPrim(
     return gq;
 }
 
+// Uniform-warp fast path for GeneralQuad metadata without recomputing inverse screen homography.
+// When all active lanes share primId, evaluates lookup once on lane 0 and broadcasts via WaveReadLaneFirst.
+public GeneralQuad resolveGeneralQuadCoalesced(
+    uint primId,
+    FrameUniforms frame,
+    StructuredBuffer<SectionMeta> sectionMetas,
+    StructuredBuffer<GeneralQuad> staticGeneralQuads,
+    StructuredBuffer<GeneralQuad> dynamicGeneralQuads,
+    out bool isDynamic,
+    out float3 originCamRel,
+    out uint lightGridSlot)
+{
+    GeneralQuad gq;
+    uint isDynU = 0u;
+    if (WaveActiveAllEqual(primId))
+    {
+        if (WaveIsFirstLane())
+        {
+            gq = resolveGeneralQuadForPrim(
+                primId, frame, sectionMetas, staticGeneralQuads, dynamicGeneralQuads,
+                isDynamic, originCamRel, lightGridSlot);
+            isDynU = isDynamic ? 1u : 0u;
+        }
+        gq.origin = WaveReadLaneFirst(gq.origin);
+        gq.packedMeta = WaveReadLaneFirst(gq.packedMeta);
+        gq.edgeU = WaveReadLaneFirst(gq.edgeU);
+        gq.packedColor = WaveReadLaneFirst(gq.packedColor);
+        gq.edgeV = WaveReadLaneFirst(gq.edgeV);
+        gq.packedLight = WaveReadLaneFirst(gq.packedLight);
+        gq.uvOrigin = WaveReadLaneFirst(gq.uvOrigin);
+        gq.uvAxisU = WaveReadLaneFirst(gq.uvAxisU);
+        gq.uvAxisV = WaveReadLaneFirst(gq.uvAxisV);
+        gq.materialId = WaveReadLaneFirst(gq.materialId);
+        gq.animAndFlags = WaveReadLaneFirst(gq.animAndFlags);
+        isDynamic = WaveReadLaneFirst(isDynU) != 0u;
+        originCamRel = WaveReadLaneFirst(originCamRel);
+        lightGridSlot = WaveReadLaneFirst(lightGridSlot);
+    }
+    else
+    {
+        gq = resolveGeneralQuadForPrim(
+            primId, frame, sectionMetas, staticGeneralQuads, dynamicGeneralQuads,
+            isDynamic, originCamRel, lightGridSlot);
+    }
+    return gq;
+}
+
 // Uniform-warp fast path for GeneralQuad metadata + inverse screen homography.
 // When all active lanes share primId, evaluates setup once on lane 0 and broadcasts via WaveReadLaneFirst.
 public GeneralQuad resolveGeneralQuadAndInvH(
@@ -182,43 +229,23 @@ public GeneralQuad resolveGeneralQuadAndInvH(
     out float3 invH1,
     out float3 invH2)
 {
-    GeneralQuad gq;
-    uint isDynU = 0u;
+    let gq = resolveGeneralQuadCoalesced(
+        primId, frame, sectionMetas, staticGeneralQuads, dynamicGeneralQuads,
+        isDynamic, originCamRel, lightGridSlot);
     if (WaveActiveAllEqual(primId))
     {
         if (WaveIsFirstLane())
         {
-            gq = resolveGeneralQuadForPrim(
-                primId, frame, sectionMetas, staticGeneralQuads, dynamicGeneralQuads,
-                isDynamic, originCamRel, lightGridSlot);
-            isDynU = isDynamic ? 1u : 0u;
             computeInvScreenHomography(
                 originCamRel, gq.edgeU, gq.edgeV, frame.camRelViewProj, viewportSize,
                 invH0, invH1, invH2);
         }
-        gq.origin = WaveReadLaneFirst(gq.origin);
-        gq.packedMeta = WaveReadLaneFirst(gq.packedMeta);
-        gq.edgeU = WaveReadLaneFirst(gq.edgeU);
-        gq.packedColor = WaveReadLaneFirst(gq.packedColor);
-        gq.edgeV = WaveReadLaneFirst(gq.edgeV);
-        gq.packedLight = WaveReadLaneFirst(gq.packedLight);
-        gq.uvOrigin = WaveReadLaneFirst(gq.uvOrigin);
-        gq.uvAxisU = WaveReadLaneFirst(gq.uvAxisU);
-        gq.uvAxisV = WaveReadLaneFirst(gq.uvAxisV);
-        gq.materialId = WaveReadLaneFirst(gq.materialId);
-        gq.animAndFlags = WaveReadLaneFirst(gq.animAndFlags);
-        isDynamic = WaveReadLaneFirst(isDynU) != 0u;
-        originCamRel = WaveReadLaneFirst(originCamRel);
-        lightGridSlot = WaveReadLaneFirst(lightGridSlot);
         invH0 = WaveReadLaneFirst(invH0);
         invH1 = WaveReadLaneFirst(invH1);
         invH2 = WaveReadLaneFirst(invH2);
     }
     else
     {
-        gq = resolveGeneralQuadForPrim(
-            primId, frame, sectionMetas, staticGeneralQuads, dynamicGeneralQuads,
-            isDynamic, originCamRel, lightGridSlot);
         computeInvScreenHomography(
             originCamRel, gq.edgeU, gq.edgeV, frame.camRelViewProj, viewportSize,
             invH0, invH1, invH2);

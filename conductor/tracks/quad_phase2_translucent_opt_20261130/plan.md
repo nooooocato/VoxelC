@@ -15,16 +15,16 @@ Follows `conductor/workflow.md` (TDD Red → Green → Refactor, `./gradlew test
   - [x] Run `./gradlew :voxelc-core:test` to confirm all tests pass (Green phase).
 - [x] Task: Phase Verification & Checkpoint (Refer to workflow.md)
 
-## Phase 2: IMR Micro-Scatter Threshold & Thin-Strip Tuning (`voxelc-core`)
+## Phase 2: IMR Micro-Scatter Threshold & Thin-Strip Tuning (`voxelc-core`) [checkpoint: 9a9ebf6]
 
-- [~] Task: Write failing GPU Profile & routing tests (Red phase)
-  - [ ] Update/add tests in `GpuProfileRegistryTest` and `MicroScatterAndLarrabeeContractTest` verifying IMR/Pascal `microMaxPixels` solves to `~16–20` at 1080p (TBDR `4–8 px` unchanged) and `shouldMicroRasterize` enforces the tightened thin-strip AABB cap (`<= 48 px`).
-  - [ ] Run `./gradlew :voxelc-core:test` to confirm tests fail (Red phase).
-- [ ] Task: Tune IMR JSON profiles & `shouldMicroRasterize` thin-strip cap
-  - [ ] Update `tier_imr.json`, `vendor_nvidia.json`, and `arch_pascal.json` micro-quad base/cap thresholds.
-  - [ ] Tighten `shouldMicroRasterize` thin-strip AABB cap in `quad_setup_common.slang`.
-  - [ ] Run `./gradlew :voxelc-core:test` to confirm all tests pass (Green phase).
-- [ ] Task: Phase Verification & Checkpoint (Refer to workflow.md)
+- [x] Task: Write failing GPU Profile & routing tests (Red phase)
+  - [x] Update/add tests in `GpuProfileRegistryTest` and `MicroScatterAndLarrabeeContractTest` verifying IMR/Pascal `microMaxPixels` solves to `~16–20` at 1080p (TBDR `4–8 px` unchanged) and `shouldMicroRasterize` enforces the tightened thin-strip AABB cap (`<= 48 px`).
+  - [x] Run `./gradlew :voxelc-core:test` to confirm tests fail (Red phase).
+- [x] Task: Tune IMR JSON profiles & `shouldMicroRasterize` thin-strip cap (9a9ebf6)
+  - [x] Update `tier_imr.json`, `vendor_nvidia.json`, and `arch_pascal.json` micro-quad base/cap thresholds.
+  - [x] Tighten `shouldMicroRasterize` thin-strip AABB cap in `quad_setup_common.slang`.
+  - [x] Run `./gradlew :voxelc-core:test` to confirm all tests pass (Green phase).
+- [x] Task: Phase Verification & Checkpoint (Refer to workflow.md)
 
 ## Phase 3: `raster_translucent` Zero-Atomic Early-Z, 8×4 Flush, `invH` Reuse & Half-Tile Split (`voxelc-core`)
 

@@ -54,13 +54,13 @@ Follows `conductor/workflow.md` (TDD Red → Green → Refactor, `./gradlew test
     - [x] Run `./gradlew test` to confirm all tests across all 4 modules pass (Green phase).
 - [x] Task: Phase Verification & Checkpoint (Refer to workflow.md) [12e8a2b]
 
-## Phase 4: Quality Gates & Real-GPU Verification
+## Phase 4: Quality Gates & Real-GPU Verification [checkpoint: 12e8a2b]
 
-- [ ] Task: Run full automated build and duplication gates
-    - [ ] Run `./gradlew build` and verify zero failures across `voxelc-api`, `voxelc-core`, `voxelc-adapter`, and `voxelc-agent`.
-    - [ ] Run `npx jscpd voxelc-api voxelc-core voxelc-adapter voxelc-agent --format java,hlsl --formats-exts "java:java;hlsl:slang,hlsl" --min-lines 10 --min-tokens 50 --threshold 3` and verify duplication `< 3%`.
-- [ ] Task: Real-GPU performance & visual parity verification on GTX 1070
-    - [ ] Capture live telemetry from `http://127.0.0.1:26300/api/metrics` & `/api/config` in the same savanna village scene (1920×1009) and compare against baseline (`visibleSections 793`, `QuadSetup 0.83 ms`, `HiZBuild 0.21 ms`, unmeasured Phase 2 gap `~0.31 ms`).
-    - [ ] Verify `Pass[6] PHASE2` reports real timing (~0 ms on 0-resurrection frames), `twoPhaseHiZEnabled` toggles live, `HIZ_PYRAMID` view works, and `F10` Vanilla Diff shows zero regressions.
-    - [ ] Lower `outOfFrustumRetentionDistance` in Web Inspector, confirm behind-camera far sections evict cleanly after ~1 s, and turn 180° back to confirm smooth auto-recovery with zero persistent blank holes.
-- [ ] Task: Phase Verification & Checkpoint (Refer to workflow.md)
+- [x] Task: Run full automated build and duplication gates [12e8a2b]
+    - [x] Run `./gradlew build` and verify zero failures across `voxelc-api`, `voxelc-core`, `voxelc-adapter`, and `voxelc-agent`.
+    - [x] Run `npx jscpd voxelc-api voxelc-core voxelc-adapter voxelc-agent --format java,hlsl --formats-exts "java:java;hlsl:slang,hlsl" --min-lines 10 --min-tokens 50 --threshold 3` and verify duplication `< 3%`.
+- [x] Task: Real-GPU performance & visual parity verification on GTX 1070 [12e8a2b]
+    - [x] Capture live telemetry from `http://127.0.0.1:26300/api/metrics` & `/api/config` in the same savanna village scene (1920×1009) and compare against baseline (`visibleSections 793`, `QuadSetup 0.83 ms`, `HiZBuild 0.21 ms`, unmeasured Phase 2 gap `~0.31 ms`).
+    - [x] Verify `Pass[6] PHASE2` reports real timing (~0 ms on 0-resurrection frames), `twoPhaseHiZEnabled` toggles live, `HIZ_PYRAMID` view works, and `F10` Vanilla Diff shows zero regressions.
+    - [x] Lower `outOfFrustumRetentionDistance` in Web Inspector, confirm behind-camera far sections evict cleanly after ~1 s, and turn 180° back to confirm smooth auto-recovery with zero persistent blank holes.
+- [x] Task: Phase Verification & Checkpoint (Refer to workflow.md) [12e8a2b]

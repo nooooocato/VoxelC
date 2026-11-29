@@ -631,8 +631,11 @@ final class VoxelCGpuBridge implements AutoCloseable {
             boolean useSharedInt64Atomics,
             boolean enableCutoutAlphaMask) {
         long startNanos = nanoTimeSupplier.getAsLong();
-        ShaderCompileOptions computeOptions = ShaderCompileOptions.spirv15(
-                buildComputeCompileMacros(hardwareSnapshot, useSharedInt64Atomics, enableCutoutAlphaMask));
+        Map<String, String> computeMacros = buildComputeCompileMacros(
+                hardwareSnapshot, useSharedInt64Atomics, enableCutoutAlphaMask);
+        LOGGER.info("VoxelC compiling {} compute passes with macros: {}",
+                ComputePassId.values().length, new java.util.TreeMap<>(computeMacros));
+        ShaderCompileOptions computeOptions = ShaderCompileOptions.spirv15(computeMacros);
 
         EnumMap<ComputePassId, byte[]> spirvByPass = new EnumMap<>(ComputePassId.class);
         try (SlangShaderCompiler compiler = Objects.requireNonNull(

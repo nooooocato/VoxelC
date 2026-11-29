@@ -2,7 +2,7 @@
 
 Follows `conductor/workflow.md` (TDD Red → Green → Refactor, `./gradlew test`, `npx jscpd < 3%`, and Phase Verification Checkpoints).
 
-## Phase 1: Fast Pre-Homography 2×2 Hi-Z, Wave Aggregation & Selective Phase-2 (`voxelc-core`)
+## Phase 1: Fast Pre-Homography 2×2 Hi-Z, Wave Aggregation & Selective Phase-2 (`voxelc-core`) [checkpoint: 2963cae]
 
 - [x] Task: Write failing SPIR-V & shader contract tests (Red phase)
   - [x] Add unit tests verifying `quad_math.slang` exports `isScreenRectOccludedByHiZ2x2`, `quad_setup.slang` performs Per-Quad Hi-Z before `invH` / `depthPlane` setup and uses Wave aggregation, and `tile_prefix_sum.slang` / `tile_scatter.slang` conditionally skip Bin-1 re-scatter when zero Bin-1 quads resurrect.
@@ -13,11 +13,11 @@ Follows `conductor/workflow.md` (TDD Red → Green → Refactor, `./gradlew test
   - [x] Add `WaveActiveCountBits` / `WavePrefixCountBits` / `WaveActiveSum` aggregation for `uSetupCountBuf[0]`, `uOccludedQuads[0]`, and `uDiagCounters`.
   - [x] Track Bin-1 Phase-2 resurrections and skip redundant Phase-2 `tile_scatter` Bin-1 re-scatter (and unnecessary 11-mip `HiZBuild` rebuilds) when 0 Bin-1 quads resurrect.
   - [x] Run `./gradlew :voxelc-core:test` to confirm all tests pass (Green phase).
-- [~] Task: Phase Verification & Checkpoint (Refer to workflow.md)
+- [x] Task: Phase Verification & Checkpoint (Refer to workflow.md)
 
 ## Phase 2: IMR Micro-Scatter Threshold & Thin-Strip Tuning (`voxelc-core`)
 
-- [ ] Task: Write failing GPU Profile & routing tests (Red phase)
+- [~] Task: Write failing GPU Profile & routing tests (Red phase)
   - [ ] Update/add tests in `GpuProfileRegistryTest` and `MicroScatterAndLarrabeeContractTest` verifying IMR/Pascal `microMaxPixels` solves to `~16–20` at 1080p (TBDR `4–8 px` unchanged) and `shouldMicroRasterize` enforces the tightened thin-strip AABB cap (`<= 48 px`).
   - [ ] Run `./gradlew :voxelc-core:test` to confirm tests fail (Red phase).
 - [ ] Task: Tune IMR JSON profiles & `shouldMicroRasterize` thin-strip cap

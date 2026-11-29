@@ -135,12 +135,19 @@ final class AllPassesSpirvContractTest {
         SpirvTestAssertions.assertSpirvVersionAtLeast(variantSpirv, 1, 5);
         SpirvTestAssertions.assertStructArrayStride(variantSpirv, "RasterQuad", 144);
         SpirvTestAssertions.assertStructArrayStride(variantSpirv, "TileWorkItem", 16);
-        SpirvTestAssertions.assertStructArrayStride(variantSpirv, "CutoutAlphaMask", 64);
+        if ("1".equals(enableCutoutAlphaMask)) {
+            SpirvTestAssertions.assertStructArrayStride(variantSpirv, "CutoutAlphaMask", 64);
+            org.junit.jupiter.api.Assertions.assertEquals(
+                    SpirvTestAssertions.extractDescriptorBindings(baselineSpirv),
+                    SpirvTestAssertions.extractDescriptorBindings(variantSpirv),
+                    "Descriptor bindings must remain identical across macro variants");
+        } else {
+            assertTrue(
+                    SpirvTestAssertions.extractDescriptorBindings(baselineSpirv)
+                            .containsAll(SpirvTestAssertions.extractDescriptorBindings(variantSpirv)),
+                    "Disabled cutout mask variant must only use a subset of baseline bindings");
+        }
         SpirvTestAssertions.assertNoWorkgroupAtomicUMax(variantSpirv);
-        org.junit.jupiter.api.Assertions.assertEquals(
-                SpirvTestAssertions.extractDescriptorBindings(baselineSpirv),
-                SpirvTestAssertions.extractDescriptorBindings(variantSpirv),
-                "Descriptor bindings must remain identical across macro variants");
     }
 
     @Test

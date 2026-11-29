@@ -227,7 +227,9 @@ public final class VulkanComputePipelineSet implements AutoCloseable {
             int minSubgroupSize,
             int maxSubgroupSize
     ) {
-        return passId.requireSubgroupSize32() && subgroupSizeControlEnabled;
+        return passId.requireSubgroupSize32()
+                && dev.voxelc.core.hardware.VulkanPhysicalDeviceProber.supportsSubgroupSize32(
+                        minSubgroupSize, maxSubgroupSize, subgroupSizeControlEnabled);
     }
 
     /**

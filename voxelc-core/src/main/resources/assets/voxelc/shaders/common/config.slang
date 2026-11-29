@@ -75,6 +75,18 @@ module config;
 #define ENABLE_TILE_LIGHTS 0
 #endif
 
+#ifndef CUTOUT_COMPACT_CAP
+#if HEAVY_TILE_CHUNK_QUADS > 256
+#define CUTOUT_COMPACT_CAP 512
+#else
+#define CUTOUT_COMPACT_CAP 256
+#endif
+#endif
+
+#ifndef ENABLE_CUTOUT_ALPHA_MASK
+#define ENABLE_CUTOUT_ALPHA_MASK 1
+#endif
+
 public static const uint kTileW = TILE_W;
 public static const uint kTileH = TILE_H;
 public static const uint kTileWShift = TILE_W_SHIFT;
@@ -98,6 +110,8 @@ public static const uint kMicroMaxPixels = MICRO_MAX_PIXELS;
 public static const uint kMicroCutoutMaxPixels = MICRO_CUTOUT_MAX_PIXELS;
 public static const uint kUseSharedInt64Atomics = USE_SHARED_INT64_ATOMICS;
 public static const uint kEnableTileLights = ENABLE_TILE_LIGHTS;
+public static const uint kCutoutCompactCap = CUTOUT_COMPACT_CAP;
+public static const uint kEnableCutoutAlphaMask = ENABLE_CUTOUT_ALPHA_MASK;
 
 // Hard architectural ceilings (Spec 2.1, 3.6, 5.2).
 public static const uint kMaxResidentSections = 16384u;

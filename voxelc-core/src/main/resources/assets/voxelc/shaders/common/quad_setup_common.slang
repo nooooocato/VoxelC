@@ -446,7 +446,11 @@ public bool rasterizeMicroQuadCutout(
             let quadUv = solveScreenToPlaneUv(
                 rq.invH_row0, rq.invH_row1, rq.invH_row2, p.xy, duvDx, duvDy);
 
-            let maskResult = testCutoutAlphaMask(cutoutAlphaMasks, cutoutMaskId, quadUv);
+            var maskResult = CUTOUT_MASK_INDETERMINATE;
+            if (kEnableCutoutAlphaMask != 0u)
+            {
+                maskResult = testCutoutAlphaMask(cutoutAlphaMasks, cutoutMaskId, quadUv);
+            }
             if (maskResult == CUTOUT_MASK_EMPTY)
             {
                 maskHits++;

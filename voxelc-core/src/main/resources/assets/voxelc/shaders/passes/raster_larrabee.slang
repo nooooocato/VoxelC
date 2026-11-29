@@ -9,8 +9,9 @@ import common.material_eval;
 
 // Pass 3: Larrabee 32x32 compute rasterizer (128 threads = 4 x Wave32) with:
 //   - Preloaded global visBuffer (captures Nanite micro-quads & Phase 1 depth for Early-Z)
-//   - Dual shared-memory mode: USE_SHARED_INT64_ATOMICS=1 (g_TileVis[1024]) vs 0 (split depth+primId)
-//   - Two-pass Opaque-before-Cutout with 16x16 CutoutAlphaMask fast path
+//   - 2x2 checkerboard static warp-to-subblock ownership (zero shared atomics, zero per-quad barriers)
+//   - Groupshared Cutout index compaction (g_CutoutIndices[kCutoutCompactCap]) with overflow fallback
+//   - Subgroup-safe 4-warp parallel Early-Z refresh (every 4 Opaque batches + pre-Cutout)
 //   - Dual-mode writeout: plain store for normal tiles (isSplit==0),
 //     Read-Before-Atomic 64-bit InterlockedMax for split heavy-tile chunks (isSplit==1)
 // (Spec 3.4, 4.4, 5.3).
@@ -32,17 +33,15 @@ import common.material_eval;
 
 [[vk::binding(0, 1)]] Sampler2D<float4> g_Textures[];
 
-#if USE_SHARED_INT64_ATOMICS
 groupshared uint64_t g_TileVis[1024];
-#else
-groupshared uint g_TileDepth[1024];
-groupshared uint g_TilePrimId[1024];
-#endif
-
 groupshared uint g_SubblockMinDepth[32];
 groupshared uint g_TileMinDepth;
 groupshared RasterQuad g_Batch[kRasterBatchSize];
 groupshared uint g_BatchMasks[kRasterBatchSize];
+groupshared uint g_CutoutIndices[kCutoutCompactCap];
+groupshared uint g_CutoutCount;
+groupshared uint g_CutoutOverflow;
+groupshared uint g_WgWroteInInterval;
 groupshared uint g_WgSharedAtomics;
 groupshared uint g_WgCutoutMaskHits;
 groupshared uint g_WgEarlyZPruned;
@@ -62,40 +61,236 @@ GeneralQuad loadGeneralQuadForPrim(uint primId)
     return uStaticGeneralQuads[meta.generalQuadOffset + localIdx];
 }
 
-void updateSubblockAndTileMinDepth(uint gtid)
+void updateSubblockAndTileMinDepth(
+    uint gtid,
+    uint laneId,
+    uint warpSubblockMask
+)
 {
-    if (gtid < 32u)
+    if (WaveGetLaneCount() == 32u)
     {
-        let sbX = (gtid & 3u) * 8u;
-        let sbY = (gtid >> 2u) * 4u;
-        var minD = 0xFFFFFFFFu;
-        for (uint dy = 0u; dy < 4u; ++dy)
+        var mask = warpSubblockMask;
+        while (mask != 0u)
         {
-            for (uint dx = 0u; dx < 8u; ++dx)
+            let sb = firstbitlow(mask);
+            mask &= (mask - 1u);
+            let lx = (sb & 3u) * 8u + (laneId & 7u);
+            let ly = (sb >> 2u) * 4u + (laneId >> 3u);
+            let dBits = uint(g_TileVis[ly * 32u + lx] >> 32ULL);
+            let sbMin = WaveActiveMin(dBits);
+            if (laneId == 0u)
             {
-                let localIdx = (sbY + dy) * 32u + (sbX + dx);
-#if USE_SHARED_INT64_ATOMICS
-                let dBits = uint(g_TileVis[localIdx] >> 32ULL);
-#else
-                let dBits = g_TileDepth[localIdx];
-#endif
-                minD = min(minD, dBits);
+                g_SubblockMinDepth[sb] = sbMin;
             }
         }
-        g_SubblockMinDepth[gtid] = minD;
-    }
-    GroupMemoryBarrierWithGroupSync();
-    if (gtid == 0u)
-    {
-        var tileMin = 0xFFFFFFFFu;
-        [unroll]
-        for (uint sb = 0u; sb < 32u; ++sb)
+        GroupMemoryBarrierWithGroupSync();
+        if (gtid < 32u)
         {
-            tileMin = min(tileMin, g_SubblockMinDepth[sb]);
+            let tileMin = WaveActiveMin(g_SubblockMinDepth[gtid]);
+            if (gtid == 0u)
+            {
+                g_TileMinDepth = tileMin;
+            }
         }
-        g_TileMinDepth = tileMin;
+        GroupMemoryBarrierWithGroupSync();
     }
-    GroupMemoryBarrierWithGroupSync();
+    else
+    {
+        // Conservative fallback for non-Wave32 GPUs (e.g., ARM Mali Wave16, Adreno Wave64).
+        if (gtid < 32u)
+        {
+            let sbX = (gtid & 3u) * 8u;
+            let sbY = (gtid >> 2u) * 4u;
+            var minD = 0xFFFFFFFFu;
+            for (uint dy = 0u; dy < 4u; ++dy)
+            {
+                for (uint dx = 0u; dx < 8u; ++dx)
+                {
+                    let localIdx = (sbY + dy) * 32u + (sbX + dx);
+                    let dBits = uint(g_TileVis[localIdx] >> 32ULL);
+                    minD = min(minD, dBits);
+                }
+            }
+            g_SubblockMinDepth[gtid] = minD;
+        }
+        GroupMemoryBarrierWithGroupSync();
+        if (gtid == 0u)
+        {
+            var tileMin = 0xFFFFFFFFu;
+            [unroll]
+            for (uint sb = 0u; sb < 32u; ++sb)
+            {
+                tileMin = min(tileMin, g_SubblockMinDepth[sb]);
+            }
+            g_TileMinDepth = tileMin;
+        }
+        GroupMemoryBarrierWithGroupSync();
+    }
+}
+
+void classifyBatch(
+    uint warpId,
+    uint laneId,
+    uint subblockId,
+    float2 sbOrigin,
+    uint batchCount,
+    uint targetLayer,
+    inout uint localEarlyZPruned,
+    inout uint localSlotsTested,
+    inout uint localSlotsAccepted
+)
+{
+    for (uint q = warpId; q < batchCount; q += 4u)
+    {
+        let rq = g_Batch[q];
+        if (getRasterRenderLayer(rq) != targetLayer)
+        {
+            continue;
+        }
+
+        let maxZBits = asuint(clamp(rq.maxNdcZ, 0.0, 1.0));
+        var covered = false;
+        if (maxZBits > g_TileMinDepth)
+        {
+            if (maxZBits <= g_SubblockMinDepth[subblockId])
+            {
+                localEarlyZPruned++;
+            }
+            else
+            {
+                covered = testSubblockEdges8x4(rq, sbOrigin);
+            }
+        }
+        else
+        {
+            localEarlyZPruned++;
+        }
+
+        if (WaveGetLaneCount() == 32u)
+        {
+            let mask = WaveActiveBallot(covered).x;
+            if (laneId == 0u)
+            {
+                g_BatchMasks[q] = mask;
+                localSlotsTested += 32u;
+                localSlotsAccepted += countbits(mask);
+            }
+        }
+        else
+        {
+            if (covered)
+            {
+                uint dummy = 0u;
+                InterlockedOr(g_BatchMasks[q], 1u << subblockId, dummy);
+                localSlotsAccepted++;
+            }
+            if (laneId == 0u)
+            {
+                localSlotsTested += 32u;
+            }
+        }
+    }
+}
+
+void rasterizeBatch(
+    uint laneId,
+    uint tileOriginX,
+    uint tileOriginY,
+    uint width,
+    uint height,
+    uint batchCount,
+    uint warpSubblockMask,
+    bool isCutoutPass,
+    inout uint localSharedAtomics,
+    inout uint localMaskHits,
+    inout bool wroteAnyPixel
+)
+{
+    for (uint q = 0u; q < batchCount; ++q)
+    {
+        var sbMask = g_BatchMasks[q] & warpSubblockMask;
+        if (sbMask == 0u)
+        {
+            continue;
+        }
+        let rq = g_Batch[q];
+
+        // Static 2x2 checkerboard ownership: each warp owns 8 permanently disjoint subblocks.
+        while (sbMask != 0u)
+        {
+            let sb = firstbitlow(sbMask);
+            sbMask &= (sbMask - 1u);
+
+            let lx = (sb & 3u) * 8u + (laneId & 7u);
+            let ly = (sb >> 2u) * 4u + (laneId >> 3u);
+            let px = tileOriginX + lx;
+            let py = tileOriginY + ly;
+            if (px < width && py < height)
+            {
+                let p = float3(float(px) + 0.5, float(py) + 0.5, 1.0);
+                if (testFiveEdges(rq, p))
+                {
+                    let revZ = clamp(dot(rq.depthPlane, p), 0.0, 1.0);
+                    let localIdx = ly * 32u + lx;
+                    let packed = packVis64(revZ, rq.primId);
+
+                    if (revZ > 0.0 && packed > g_TileVis[localIdx])
+                    {
+                        var passesAlpha = true;
+                        if (isCutoutPass)
+                        {
+                            let gq = loadGeneralQuadForPrim(rq.primId);
+                            float2 duvDx;
+                            float2 duvDy;
+                            let quadUv = solveScreenToPlaneUv(
+                                rq.invH_row0, rq.invH_row1, rq.invH_row2, p.xy, duvDx, duvDy);
+
+                            var maskRes = CUTOUT_MASK_INDETERMINATE;
+                            if (kEnableCutoutAlphaMask != 0u)
+                            {
+                                let maskId = getCutoutMaskId(gq, uMaterials);
+                                maskRes = testCutoutAlphaMask(uCutoutAlphaMasks, maskId, quadUv);
+                            }
+
+                            if (maskRes == CUTOUT_MASK_EMPTY)
+                            {
+                                localMaskHits++;
+                                passesAlpha = false;
+                            }
+                            else if (maskRes == CUTOUT_MASK_OPAQUE)
+                            {
+                                localMaskHits++;
+                            }
+                            else
+                            {
+                                float2 texUv;
+                                float2 dtexDx;
+                                float2 dtexDy;
+                                evalAffineUvAndDerivs(
+                                    gq.uvOrigin, gq.uvAxisU, gq.uvAxisV,
+                                    quadUv, duvDx, duvDy, texUv, dtexDx, dtexDy);
+                                let texSlot = getGeneralTextureSlot(gq);
+                                let cutoffMode = getGeneralAlphaCutoffMode(gq);
+                                let threshold = cutoffMode == ALPHA_CUTOFF_0_1 ? 0.1 : 0.5;
+                                let alpha = texSlot == 0u
+                                    ? uBlockAtlas.SampleGrad(texUv, dtexDx, dtexDy).a
+                                    : g_Textures[NonUniformResourceIndex(texSlot)].SampleGrad(texUv, dtexDx, dtexDy).a;
+                                passesAlpha = alpha >= threshold;
+                            }
+                        }
+
+                        if (passesAlpha)
+                        {
+                            // Disjoint 2x2 checkerboard subblock ownership guarantees no pixel race.
+                            g_TileVis[localIdx] = packed;
+                            localSharedAtomics++;
+                            wroteAnyPixel = true;
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 
 [shader("compute")]
@@ -115,6 +310,9 @@ void rasterLarrabeeMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
 
     if (gtid == 0u)
     {
+        g_CutoutCount = 0u;
+        g_CutoutOverflow = 0u;
+        g_WgWroteInInterval = 0u;
         g_WgSharedAtomics = 0u;
         g_WgCutoutMaskHits = 0u;
         g_WgEarlyZPruned = 0u;
@@ -129,26 +327,22 @@ void rasterLarrabeeMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
         let ly = i >> 5u;
         let px = tileOriginX + lx;
         let py = tileOriginY + ly;
-        let entry = (px < width && py < height)
+        g_TileVis[i] = (px < width && py < height)
             ? uVisBuffer[py * width + px]
             : EMPTY_VIS_ENTRY;
-#if USE_SHARED_INT64_ATOMICS
-        g_TileVis[i] = entry;
-#else
-        g_TileDepth[i] = uint(entry >> 32ULL);
-        g_TilePrimId[i] = uint(entry & 0xFFFFFFFFULL);
-#endif
     }
     GroupMemoryBarrierWithGroupSync();
-    updateSubblockAndTileMinDepth(gtid);
 
     let warpId = gtid >> 5u;
     let laneId = gtid & 31u;
     let subblockId = laneId; // 32 subblocks (4x8 grid of 8x4 pixels)
+    let warpSubblockMask = (0x05050505u << (warpId & 1u)) << ((warpId >> 1u) * 4u);
     let sbOrigin = float2(
         float(tileOriginX + (subblockId & 3u) * 8u),
         float(tileOriginY + (subblockId >> 2u) * 4u)
     );
+
+    updateSubblockAndTileMinDepth(gtid, laneId, warpSubblockMask);
 
     var localSharedAtomics = 0u;
     var localMaskHits = 0u;
@@ -156,167 +350,99 @@ void rasterLarrabeeMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
     var localSlotsTested = 0u;
     var localSlotsAccepted = 0u;
 
-    // 2. Two-Pass Opaque-before-Cutout (subpass 0 = Opaque, subpass 1 = Cutout).
-    for (uint subpass = 0u; subpass < 2u; ++subpass)
+    // 2. Subpass 0: Opaque quads (with Cutout index compaction & periodic Early-Z refresh).
+    uint batchIdx = 0u;
+    for (uint batchStart = 0u; batchStart < work.quadCount; batchStart += kRasterBatchSize)
     {
-        if (subpass == 1u)
+        let batchCount = min(kRasterBatchSize, work.quadCount - batchStart);
+
+        if (gtid < batchCount)
         {
-            updateSubblockAndTileMinDepth(gtid);
+            let quadIdx = uTileQuadIndices[work.quadOffset + batchStart + gtid];
+            let rq = uRasterQuads[quadIdx];
+            g_Batch[gtid] = rq;
+            g_BatchMasks[gtid] = 0u;
+
+            if (getRasterRenderLayer(rq) == RENDER_LAYER_CUTOUT)
+            {
+                uint dst = 0u;
+                InterlockedAdd(g_CutoutCount, 1u, dst);
+                if (dst < kCutoutCompactCap)
+                {
+                    g_CutoutIndices[dst] = quadIdx;
+                }
+                else
+                {
+                    g_CutoutOverflow = 1u;
+                }
+            }
         }
+        GroupMemoryBarrierWithGroupSync();
 
-        for (uint batchStart = 0u; batchStart < work.quadCount; batchStart += kRasterBatchSize)
+        classifyBatch(
+            warpId, laneId, subblockId, sbOrigin, batchCount, RENDER_LAYER_OPAQUE,
+            localEarlyZPruned, localSlotsTested, localSlotsAccepted);
+        GroupMemoryBarrierWithGroupSync();
+
+        var wroteAnyPixel = false;
+        rasterizeBatch(
+            laneId, tileOriginX, tileOriginY, width, height, batchCount, warpSubblockMask,
+            false, localSharedAtomics, localMaskHits, wroteAnyPixel);
+
+        if (WaveActiveAnyTrue(wroteAnyPixel) && WaveIsFirstLane())
         {
-            let batchCount = min(kRasterBatchSize, work.quadCount - batchStart);
+            g_WgWroteInInterval = 1u;
+        }
+        GroupMemoryBarrierWithGroupSync();
 
-            // Cooperatively load batch into groupshared memory.
+        if ((batchIdx & 3u) == 3u && (batchStart + batchCount) < work.quadCount && g_WgWroteInInterval != 0u)
+        {
+            updateSubblockAndTileMinDepth(gtid, laneId, warpSubblockMask);
+            if (gtid == 0u)
+            {
+                g_WgWroteInInterval = 0u;
+            }
+            GroupMemoryBarrierWithGroupSync();
+        }
+        batchIdx++;
+    }
+
+    // 3. Subpass 1: Cutout quads (skipped completely when g_CutoutCount == 0).
+    if (g_CutoutCount > 0u)
+    {
+        updateSubblockAndTileMinDepth(gtid, laneId, warpSubblockMask);
+
+        let useCompacted = (g_CutoutOverflow == 0u);
+        let subpassCount = useCompacted ? min(g_CutoutCount, kCutoutCompactCap) : work.quadCount;
+
+        for (uint batchStart = 0u; batchStart < subpassCount; batchStart += kRasterBatchSize)
+        {
+            let batchCount = min(kRasterBatchSize, subpassCount - batchStart);
+
             if (gtid < batchCount)
             {
-                let quadIdx = uTileQuadIndices[work.quadOffset + batchStart + gtid];
+                let quadIdx = useCompacted
+                    ? g_CutoutIndices[batchStart + gtid]
+                    : uTileQuadIndices[work.quadOffset + batchStart + gtid];
                 g_Batch[gtid] = uRasterQuads[quadIdx];
                 g_BatchMasks[gtid] = 0u;
             }
             GroupMemoryBarrierWithGroupSync();
 
-            // Classify 32 subblocks per quad across the 4 warps.
-            for (uint q = warpId; q < batchCount; q += 4u)
-            {
-                let rq = g_Batch[q];
-                let layer = getRasterRenderLayer(rq);
-                let matchPass = (subpass == 0u)
-                    ? (layer == RENDER_LAYER_OPAQUE)
-                    : (layer == RENDER_LAYER_CUTOUT);
-                let maxZBits = asuint(clamp(rq.maxNdcZ, 0.0, 1.0));
-                var covered = false;
-                if (matchPass && maxZBits > g_TileMinDepth)
-                {
-                    if (maxZBits <= g_SubblockMinDepth[subblockId])
-                    {
-                        localEarlyZPruned++;
-                    }
-                    else
-                    {
-                        covered = testSubblockEdges8x4(rq, sbOrigin);
-                    }
-                }
-                else if (matchPass)
-                {
-                    localEarlyZPruned++;
-                }
-
-                let mask = WaveActiveBallot(covered).x;
-                if (laneId == 0u)
-                {
-                    g_BatchMasks[q] = mask;
-                    localSlotsTested += 32u;
-                    localSlotsAccepted += countbits(mask);
-                }
-            }
+            classifyBatch(
+                warpId, laneId, subblockId, sbOrigin, batchCount, RENDER_LAYER_CUTOUT,
+                localEarlyZPruned, localSlotsTested, localSlotsAccepted);
             GroupMemoryBarrierWithGroupSync();
 
-            // Rasterize surviving subblocks.
-            for (uint q = 0u; q < batchCount; ++q)
-            {
-                var sbMask = g_BatchMasks[q];
-                if (sbMask == 0u)
-                {
-                    continue;
-                }
-                let rq = g_Batch[q];
-
-                // Warp-striped subblock distribution (1 warp per 8x4 = 32-pixel subblock).
-                uint sbIdx = 0u;
-                while (sbMask != 0u)
-                {
-                    let sb = firstbitlow(sbMask);
-                    sbMask &= (sbMask - 1u);
-                    if ((sbIdx & 3u) == warpId)
-                    {
-                        let lx = (sb & 3u) * 8u + (laneId & 7u);
-                        let ly = (sb >> 2u) * 4u + (laneId >> 3u);
-                        let px = tileOriginX + lx;
-                        let py = tileOriginY + ly;
-                        if (px < width && py < height)
-                        {
-                            let p = float3(float(px) + 0.5, float(py) + 0.5, 1.0);
-                            if (testFiveEdges(rq, p))
-                            {
-                                let revZ = clamp(dot(rq.depthPlane, p), 0.0, 1.0);
-                                let localIdx = ly * 32u + lx;
-                                let packed = packVis64(revZ, rq.primId);
-
-#if USE_SHARED_INT64_ATOMICS
-                                let passesEarlyZ = revZ > 0.0 && packed > g_TileVis[localIdx];
-#else
-                                let zBits = asuint(revZ);
-                                let passesEarlyZ = revZ > 0.0 && zBits > g_TileDepth[localIdx];
-#endif
-                                if (passesEarlyZ)
-                                {
-                                    var passesAlpha = true;
-                                    if (subpass == 1u)
-                                    {
-                                        let gq = loadGeneralQuadForPrim(rq.primId);
-                                        float2 duvDx;
-                                        float2 duvDy;
-                                        let quadUv = solveScreenToPlaneUv(
-                                            rq.invH_row0, rq.invH_row1, rq.invH_row2, p.xy, duvDx, duvDy);
-                                        let maskId = getCutoutMaskId(gq, uMaterials);
-                                        let maskRes = testCutoutAlphaMask(uCutoutAlphaMasks, maskId, quadUv);
-                                        if (maskRes == CUTOUT_MASK_EMPTY)
-                                        {
-                                            localMaskHits++;
-                                            passesAlpha = false;
-                                        }
-                                        else if (maskRes == CUTOUT_MASK_OPAQUE)
-                                        {
-                                            localMaskHits++;
-                                        }
-                                        else
-                                        {
-                                            float2 texUv;
-                                            float2 dtexDx;
-                                            float2 dtexDy;
-                                            evalAffineUvAndDerivs(
-                                                gq.uvOrigin, gq.uvAxisU, gq.uvAxisV,
-                                                quadUv, duvDx, duvDy, texUv, dtexDx, dtexDy);
-                                            let texSlot = getGeneralTextureSlot(gq);
-                                            let cutoffMode = getGeneralAlphaCutoffMode(gq);
-                                            let threshold = cutoffMode == ALPHA_CUTOFF_0_1 ? 0.1 : 0.5;
-                                            let alpha = texSlot == 0u
-                                                ? uBlockAtlas.SampleGrad(texUv, dtexDx, dtexDy).a
-                                                : g_Textures[NonUniformResourceIndex(texSlot)].SampleGrad(texUv, dtexDx, dtexDy).a;
-                                            passesAlpha = alpha >= threshold;
-                                        }
-                                    }
-
-                                    if (passesAlpha)
-                                    {
-#if USE_SHARED_INT64_ATOMICS
-                                        uint64_t prev = 0ULL;
-                                        InterlockedMax(g_TileVis[localIdx], packed, prev);
-                                        localSharedAtomics++;
-#else
-                                        // Disjoint subblock ownership per warp guarantees no pixel race.
-                                        g_TileDepth[localIdx] = asuint(revZ);
-                                        g_TilePrimId[localIdx] = rq.primId;
-                                        localSharedAtomics++;
-#endif
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    sbIdx++;
-                }
-#if !USE_SHARED_INT64_ATOMICS
-                GroupMemoryBarrierWithGroupSync();
-#endif
-            }
+            var unusedWrote = false;
+            rasterizeBatch(
+                laneId, tileOriginX, tileOriginY, width, height, batchCount, warpSubblockMask,
+                true, localSharedAtomics, localMaskHits, unusedWrote);
             GroupMemoryBarrierWithGroupSync();
         }
     }
 
-    // 3. Dual-mode writeout (Spec 4.4 & 5.3).
+    // 4. Dual-mode writeout (Spec 4.4 & 5.3).
     for (uint i = gtid; i < 1024u; i += 128u)
     {
         let lx = i & 31u;
@@ -326,11 +452,7 @@ void rasterLarrabeeMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
         if (px < width && py < height)
         {
             let pixelIdx = py * width + px;
-#if USE_SHARED_INT64_ATOMICS
             let entry = g_TileVis[i];
-#else
-            let entry = (uint64_t(g_TileDepth[i]) << 32ULL) | uint64_t(g_TilePrimId[i]);
-#endif
             if (isSplit)
             {
                 writeVisMaxPrechecked(uVisBuffer, pixelIdx, entry);
@@ -342,7 +464,7 @@ void rasterLarrabeeMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
         }
     }
 
-    // 4. Wave-summed diagnostic flush (1 global atomic per WG).
+    // 5. Wave-summed diagnostic flush (1 global atomic per WG).
     let wAtomics = WaveActiveSum(localSharedAtomics);
     let wMaskHits = WaveActiveSum(localMaskHits);
     let wEarlyZ = WaveActiveSum(localEarlyZPruned);

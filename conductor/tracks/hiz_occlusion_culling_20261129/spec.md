@@ -21,25 +21,27 @@ This track resolves four coupled visibility, Hi-Z, and residency bottlenecks whi
 ### FR-1: Hybrid Front-End Primary-Camera Section Filtering (`voxelc-core` & `voxelc-adapter`)
 - **`voxelc-core` (pure Java, zero MC imports)**:
   - Add a pure frustum-AABB test helper (`SectionFrustumCuller` or method on `SectionSortOrder`) evaluating 6-plane Reversed-Z frustum intersection for any `SectionKey(sx, sy, sz)` against `FrameUniforms.frustumPlanes`.
-  - Extend `SectionSortOrder` to support uploading a pre-filtered compact slot list (ordered front-to-back) and returning the exact dispatched section count (`dispatchedSectionCount <= activeSectionSlotBound`), while keeping the existing full-arena sort API intact for fallback/headless paths.
+  - Extend `SectionSortOrder` to support uploading a pre-filtered compact slot list (ordered front-to-back) and returning the exact dispatched section count (`dispatchedSectionCount <= activeSectionSlotBound`), while keeping the existing full-arena sort API intact for fallback/headless paths and future non-primary views (shadow maps, reflections, RTGI).
 - **`voxelc-adapter`**:
+  - Scope `VanillaVisibilityBridge` **strictly to the primary camera view** (never shared with secondary shadow/reflection views) and gate it behind a runtime fallback toggle (`hybridCpuOcclusionEnabled`, default `true`) so pure-GPU frustum + Hi-Z culling remains immediately selectable for modded camera/LOD compatibility or debugging.
   - Extract pure `SectionKey` coordinates from Minecraft's `LevelRenderer.visibleSections()` and read `effectiveRenderDistance` (in chunks).
   - Build the frame's primary-camera dispatch slot list as:
     1. All resident Arena slots matching `LevelRenderer.visibleSections()` (preserving front-to-back ordering); plus
     2. Any additional resident Arena slots with Chebyshev XZ distance `> effectiveRenderDistance` and `<= config.maxFrustumDistance()` that intersect the current camera frustum.
   - Dispatch `quad_setup` with `dispatchedSectionCount` workgroups (and write `dispatchedSectionCount` to `FrameUniforms.activeSectionSlots`) while continuing to report true `arena.residentCount()` and `arena.activeSectionSlotBound()` in telemetry.
-  - Gracefully fall back to full distance-sorted `SectionSortOrder` if `LevelRenderer.visibleSections()` is unavailable (e.g., headless tests or world init frames).
+  - Gracefully fall back to full distance-sorted `SectionSortOrder` when `hybridCpuOcclusionEnabled == false` or `LevelRenderer.visibleSections()` is unavailable (e.g., headless tests or world init frames).
 
 ### FR-2: Dual-Distance Arena Residency, Anti-Thrash Grace & Missing-Section Recovery (`voxelc-core` & `voxelc-adapter`)
 - **`voxelc-core` (`VmaRegionArena`)**:
   - Add `touchSectionSlots(int[] slots, int count, long frameIndex)` (or `touchSection(SectionKey, long)`) to refresh `lastUsedFrame` for visible/in-frustum sections without mutating GPU buffers.
-  - Add `evictOutOfRetentionWithGrace(int maxFrustumDist, int outOfFrustumRetentionDist, long currentFrame, long outOfFrustumGraceFrames, Predicate<SectionKey> inFrustumFn, ToIntFunction<SectionKey> chebyshevDistFn)`:
+  - Add `evictOutOfRetentionWithGrace(int maxFrustumDist, int outOfFrustumRetentionDist, int minRetentionFloorDist, long currentFrame, long outOfFrustumGraceFrames, Predicate<SectionKey> inFrustumFn, ToIntFunction<SectionKey> chebyshevDistFn)`:
+    - Compute `effectiveRetentionDist = min(maxFrustumDist, max(outOfFrustumRetentionDist, minRetentionFloorDist))` so future Shadow Map, reflection, or RTGI Shader Packs can declaratively raise behind-camera retention without losing shadow casters or GI bounce geometry.
     - Immediately evict any resident section with `chebyshevDist > maxFrustumDist` (zero delay for fast flight, knockback, or teleportation).
-    - Evict any resident section with `outOfFrustumRetentionDist < chebyshevDist <= maxFrustumDist` when `!inFrustum` AND `(currentFrame - lastUsedFrame) >= outOfFrustumGraceFrames` (default grace ~`1.0 s`, e.g., wall-clock or frame-equivalent window).
-    - Retain all resident sections within `chebyshevDist <= outOfFrustumRetentionDist` (preserving behind-camera geometry/occupancy/light data for future ray tracing/GI), subject only to hard capacity eviction via `ArenaEvictionHelper.allocateWithEviction`.
+    - Evict any resident section with `effectiveRetentionDist < chebyshevDist <= maxFrustumDist` when `!inFrustum` AND `(currentFrame - lastUsedFrame) >= outOfFrustumGraceFrames` (default grace ~`1.0 s`, e.g., wall-clock or frame-equivalent window).
+    - Retain all resident sections within `chebyshevDist <= effectiveRetentionDist` (preserving behind-camera geometry/occupancy/light data for future shadows/ray tracing/GI), subject only to hard capacity eviction via `ArenaEvictionHelper.allocateWithEviction`.
 - **`voxelc-adapter` (`VoxelCGpuBridge`)**:
   - Replace hardcoded `_ -> true` in `arena.uploadSection(...)` with a real frustum predicate derived from the active camera frustum planes.
-  - Run periodic `evictOutOfRetentionWithGrace(...)` sweeps (e.g., every ~0.5 s) using `config.maxFrustumDistance()` and `config.outOfFrustumRetentionDistance()`.
+  - Run periodic `evictOutOfRetentionWithGrace(...)` sweeps (e.g., every ~0.5 s) using `config.maxFrustumDistance()`, `config.outOfFrustumRetentionDistance()`, and `minRetentionFloorDist` (currently `0`, extensible by active Shader Pack / shadow hooks).
   - During the per-frame `LevelRenderer.visibleSections()` scan, detect non-empty vanilla `RenderSection`s absent from `VmaRegionArena` (e.g., after a 180° turn back toward previously evicted chunks) and request re-extraction via `renderSection.setDirty(false)` capped at `config.maxUploadsPerFrame()` per frame with a short in-flight cooldown to avoid redundant dirtying.
 
 ### FR-3: Two-Phase Hi-Z Toggle Fix, `PHASE2` Timestamps & Conditional Indirect Rebuild (`voxelc-core`, `voxelc-adapter`, Slang)
@@ -66,8 +68,8 @@ This track resolves four coupled visibility, Hi-Z, and residency bottlenecks whi
 
 ## 5. Acceptance Criteria
 1. All GPU-free unit and SPIR-V contract tests pass (`./gradlew test`), including new TDD unit tests for:
-   - `SectionFrustumCuller` / `SectionSortOrder` hybrid filtered slot upload and count;
-   - `VmaRegionArena.evictOutOfRetentionWithGrace` (immediate eviction past `maxFrustumDistance`, grace-window eviction in `(outOfFrustumRetentionDistance, maxFrustumDistance]`, retention within `outOfFrustumRetentionDistance`, and `touchSectionSlots` grace refresh);
+   - `SectionFrustumCuller` / `SectionSortOrder` hybrid filtered slot upload, count, and pure-GPU fallback when `hybridCpuOcclusionEnabled == false`;
+   - `VmaRegionArena.evictOutOfRetentionWithGrace` (immediate eviction past `maxFrustumDistance`, grace-window eviction in `(effectiveRetentionDist, maxFrustumDistance]`, retention within `effectiveRetentionDist`, `minRetentionFloorDist` override for future Shadow/RTGI hooks, and `touchSectionSlots` grace refresh);
    - `VoxelCGpuBridge` respecting `config.twoPhaseHiZEnabled()` toggle;
    - `VulkanFrameExecutor` recording `Pass.PHASE2` timestamps and indirect Phase 2 Hi-Z dispatch offsets `(4 + m) * 16`;
    - `tile_prefix_sum.slang` & `quad_setup.slang` SPIR-V 1.5 compilation contract tests.

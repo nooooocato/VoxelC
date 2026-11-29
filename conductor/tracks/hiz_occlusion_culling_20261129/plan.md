@@ -26,30 +26,30 @@ Follows `conductor/workflow.md` (TDD Red → Green → Refactor, `./gradlew test
 - [ ] Task: Write failing unit tests for `SectionFrustumCuller`, compact `SectionSortOrder`, and `VmaRegionArena` grace eviction (Red phase)
     - [ ] Add unit tests for `SectionFrustumCuller` (6-plane Reversed-Z AABB intersection matching `quad_math.slang:intersectsFrustumAabb`).
     - [ ] Add unit tests for `SectionSortOrder` pre-filtered compact slot upload (verifying uploaded slot count, ordering, 16 KiB chunking, and fallback compatibility).
-    - [ ] Add unit tests for `VmaRegionArena.touchSectionSlots` and `evictOutOfRetentionWithGrace` (immediate eviction past `maxFrustumDistance`, ~1 s grace eviction in `(outOfFrustumRetentionDistance, maxFrustumDistance]`, retention within `outOfFrustumRetentionDistance`, and grace refresh on touch).
+    - [ ] Add unit tests for `VmaRegionArena.touchSectionSlots` and `evictOutOfRetentionWithGrace` (immediate eviction past `maxFrustumDistance`, ~1 s grace eviction in `(effectiveRetentionDist, maxFrustumDistance]`, retention within `effectiveRetentionDist`, `minRetentionFloorDist` override for future shadow/RTGI pipelines, and grace refresh on touch).
     - [ ] Run `./gradlew :voxelc-core:test` to confirm new tests fail (Red phase).
 - [ ] Task: Implement `SectionFrustumCuller` and compact filtered upload on `SectionSortOrder`
     - [ ] Create `SectionFrustumCuller` in `voxelc-core` (pure Java, zero MC dependencies) with helper for `SectionKey(sx, sy, sz)` AABB vs `FrameUniforms.frustumPlanes`.
     - [ ] Add compact pre-filtered slot upload method to `SectionSortOrder` reusing its isolated 16 KiB `MemoryStack` chunk uploader.
 - [ ] Task: Implement `touchSectionSlots` and `evictOutOfRetentionWithGrace` in `VmaRegionArena`
     - [ ] Refresh `lastUsedFrame` for active/in-frustum sections without mutating GPU buffers.
-    - [ ] Implement two-tier eviction: immediate eviction when `dist > maxFrustumDist`; grace-checked eviction when `outOfFrustumRetentionDist < dist <= maxFrustumDist && !inFrustum && (currentFrame - lastUsedFrame) >= graceFrames`; retain `dist <= outOfFrustumRetentionDist`.
+    - [ ] Implement two-tier eviction with `minRetentionFloorDist` (`effectiveRetentionDist = min(maxFrustumDist, max(outOfFrustumRetentionDist, minRetentionFloorDist))`): immediate eviction when `dist > maxFrustumDist`; grace-checked eviction when `effectiveRetentionDist < dist <= maxFrustumDist && !inFrustum && (currentFrame - lastUsedFrame) >= graceFrames`; retain `dist <= effectiveRetentionDist`.
     - [ ] Run `./gradlew :voxelc-core:test` to confirm all tests pass (Green phase).
 - [ ] Task: Phase Verification & Checkpoint (Refer to workflow.md)
 
 ## Phase 3: Hybrid Front-End Visibility Bridge, Auto-Recovery & `twoPhaseHiZEnabled` Wiring (`voxelc-adapter`)
 
-- [ ] Task: Write failing unit tests for hybrid visibility selection, missing-section recovery, and `twoPhaseHiZEnabled` gating (Red phase)
-    - [ ] Add unit tests in `voxelc-adapter` for hybrid slot selection (vanilla visible keys within `effectiveRenderDistance` + in-frustum resident keys in `(effectiveRenderDistance, maxFrustumDistance]`).
+- [ ] Task: Write failing unit tests for hybrid visibility selection, fallback toggle, missing-section recovery, and `twoPhaseHiZEnabled` gating (Red phase)
+    - [ ] Add unit tests in `voxelc-adapter` for hybrid slot selection (vanilla visible keys within `effectiveRenderDistance` + in-frustum resident keys in `(effectiveRenderDistance, maxFrustumDistance]`, plus pure-GPU fallback when `hybridCpuOcclusionEnabled == false` or `visibleSections` is unavailable).
     - [ ] Add unit tests for budgeted missing-section recovery (`maxUploadsPerFrame` cap + in-flight cooldown dedup).
     - [ ] Add unit tests for effective `hiZMode` resolution respecting `config.twoPhaseHiZEnabled()` and `hiZPyramidPrimed` reset on toggle off → on.
     - [ ] Run `./gradlew test` to confirm new tests fail (Red phase).
-- [ ] Task: Implement `VanillaVisibilityBridge` & hybrid visibility / retention coordinator in `voxelc-adapter`
-    - [ ] Extract `LevelRenderer.visibleSections()` coordinates and `effectiveRenderDistance` behind a focused adapter helper (keeping `VoxelCGpuBridge.java` clean and cohesive).
+- [ ] Task: Implement primary-camera-only `VanillaVisibilityBridge` & hybrid visibility / retention coordinator in `voxelc-adapter`
+    - [ ] Extract `LevelRenderer.visibleSections()` coordinates and `effectiveRenderDistance` behind a focused primary-camera adapter helper with a clean runtime `hybridCpuOcclusionEnabled` toggle (keeping `VoxelCGpuBridge.java` clean and cohesive).
     - [ ] Map visible sections to resident `VmaRegionArena` slots, append out-of-vanilla-range in-frustum resident slots, and mark missing non-empty visible sections dirty (`setDirty(false)`) up to `config.maxUploadsPerFrame()` with cooldown dedup.
 - [ ] Task: Wire `twoPhaseHiZEnabled`, real frustum predicate, compact dispatch count, and periodic grace eviction into `VoxelCGpuBridge`
     - [ ] Pass `hiZMode = (config.twoPhaseHiZEnabled() && hiZPyramidPrimed) ? 1 : 0` and reset `hiZPyramidPrimed = false` when toggling `twoPhaseHiZEnabled` off → on.
-    - [ ] Replace `_ -> true` in `arena.uploadSection(...)` with `SectionFrustumCuller`, invoke `touchSectionSlots`, and run periodic `evictOutOfRetentionWithGrace` sweeps.
+    - [ ] Replace `_ -> true` in `arena.uploadSection(...)` with `SectionFrustumCuller`, invoke `touchSectionSlots`, and run periodic `evictOutOfRetentionWithGrace` sweeps (passing `minRetentionFloorDist = 0` by default, ready for future Shadow/RTGI hooks).
     - [ ] Dispatch `quad_setup` with compact `dispatchedSectionCount` (and write it into `FrameUniforms.activeSectionSlots`) while preserving exact `residentSections` telemetry.
     - [ ] Run `./gradlew test` to confirm all tests across all 4 modules pass (Green phase).
 - [ ] Task: Phase Verification & Checkpoint (Refer to workflow.md)

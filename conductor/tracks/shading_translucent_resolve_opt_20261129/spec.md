@@ -19,17 +19,17 @@ This track optimizes Shading, Translucent, and Resolve while **strictly preservi
 ## 3. Functional Requirements
 
 ### FR-1: Dual-Pass Shading Barrier Removal & `hasGeneral` Tile Bitmask
-- Remove the redundant `emitComputeBarrier(cmd)` between `recordBlitVoxel` and `recordBlitGeneral` in `VulkanFrameExecutor` (both passes write strictly disjoint pixels and neither reads `uOutColor`/`uOutDepth`).
-- Reserve bit 31 (`0x80000000u`, `TILE_FLAG_HAS_GENERAL`) of `uTileTotalCounts[tileIdx]`:
+- Remove the redundant `emitComputeBarrier(cmd)` between `recordBlitVoxel` and `recordBlitGeneral` in the built-in Path A default `VulkanFrameExecutor` sequence (both passes write strictly disjoint pixels and neither reads `uOutColor`/`uOutDepth`). Future Shader Pack `RenderGraph` hooks (`BEFORE`/`REPLACE`/`AFTER`) remain strictly governed by `BarrierPlanner` automatic synchronization and must never assume omitted barriers.
+- Reserve bit 31 (`0x80000000u`, `TILE_FLAG_HAS_GENERAL`) of `uTileTotalCounts[tileIdx]` behind shared Slang helpers (`hasTileGeneralFlag(raw)`, `unpackTileQuadCount(raw)`):
   - Set bit 31 via `InterlockedOr` in `quad_setup.slang` (Stream 1 opaque/cutout binned and micro-quads) and `quad_setup_dynamic.slang` (Stream 2 opaque/cutout binned and micro-quads).
   - Preserve bit 31 safely during `tile_prefix_sum.slang` and `recordMicroQuadTiles` (tile quad counts stay far below `2^31`).
-  - In `blit_general.slang`, exit immediately before reading `uVisBuffer` whenever `(uTileTotalCounts[tileIdx] & 0x80000000u) == 0u`.
-  - In `blit_voxel.slang` and `debug_blit.slang`, mask `& 0x7FFFFFFFu` whenever reading tile counts so `TILE_HEATMAP` and empty-tile detection remain exact.
+  - In `blit_general.slang`, exit immediately before reading `uVisBuffer` whenever `!hasTileGeneralFlag(uTileTotalCounts[tileIdx])`.
+  - In `blit_voxel.slang` and `debug_blit.slang`, read counts via `unpackTileQuadCount(...)` (`& 0x7FFFFFFFu`) so `TILE_HEATMAP` and empty-tile detection remain exact.
 
 ### FR-2: Zero-Degradation Uniform-Warp Homography Coalescing (`WaveActiveAllEqual`)
 - In `blit_voxel.slang`, `blit_general.slang`, and `raster_translucent.slang` (K-buffer flush):
-  - Add a uniform fast path guarded by `WaveActiveAllEqual(primId)` (for active lanes participating in the pass) that evaluates `SectionMeta`, quad lookup, and `computeInvScreenHomography(...)` once on the first active lane and broadcasts `invH0`/`invH1`/`invH2` via `WaveReadLaneFirst`.
-  - Non-uniform warps execute the existing parallel per-lane path with zero waterfall serialization penalty.
+  - Add a tightly scoped uniform fast path guarded by `WaveActiveAllEqual(primId)` (for active lanes participating in the pass) that evaluates **only** `SectionMeta`, quad lookup, and `computeInvScreenHomography(...)` once on the first active lane and broadcasts `invH0`/`invH1`/`invH2` (and quad metadata) via `WaveReadLaneFirst`, immediately converging back into the single shared shading body to prevent VGPR/SGPR bloat and occupancy drops on mobile TBDR and older desktop GPUs.
+  - Non-uniform warps execute the existing parallel per-lane setup path with zero waterfall serialization penalty.
 
 ### FR-3: Bit-Exact X-Row Word-Coalesced `LightGrid` Sampling (`light_sampling.slang`)
 - Add a shared `sampleLightGridRow3X(...)` helper in `light_sampling.slang` that fetches `(x - 1, x, x + 1)` at a given `(y, z)` using at most 1–2 `uint32` SSBO reads instead of 3 individual reads, decoding byte lanes identically to `sampleLightGrid`.
@@ -44,18 +44,21 @@ This track optimizes Shading, Translucent, and Resolve while **strictly preservi
 - In Step 3 (Deferred Back-to-Front Flush), read `g_SceneColor[uint2(px, py)]` lazily only for pixels where `g_KPrimId[0][i] != EMPTY_PRIM_ID`.
 - Coordinate idempotently with `larrabee_raster_opt_20261129` FR-5: if `VoxelCGpuBridge.compileAllShaders` does not yet forward `TRANSLUCENT_BATCH_SIZE` (and sibling adaptive macros from `AdaptiveParameterSolver`), wire that forwarding; if already landed, reuse it directly without duplicating logic.
 
-### FR-5: Decoupled Zero-Copy Resolve Adapter Layer (`ComputeOutputTarget` + `ResolveTargetPort`)
+### FR-5: Decoupled Zero-Copy & HDR-Safe Resolve Adapter Layer (`ComputeOutputTarget` + `ResolveTargetPort`)
 - **`voxelc-core` (`dev.voxelc.core.vulkan.runtime.ComputeOutputTarget`)**:
-  - Immutable record encapsulating `(colorImage, colorView, depthImage, depthView, initialColorLayout, initialDepthLayout, finalColorLayout, finalDepthLayout, directWrite)` with zero Minecraft/Renderpearl dependencies.
-  - Provide factories `fromViewportResources(vr, imagesInitialized)` (internal VMA fallback) and `externalDirect(colorImg, colorView, depthImg, depthView, initialColorLayout, initialDepthLayout, finalColorLayout, finalDepthLayout)`.
+  - Immutable record encapsulating `(colorImage, colorView, depthImage, depthView, initialColorLayout, initialDepthLayout, finalColorLayout, finalDepthLayout, directWrite, colorPrecision)` (where `ColorPrecision` distinguishes `LDR_RGBA8` vs `HDR_RGBA16F`) with zero Minecraft/Renderpearl dependencies.
+  - Provide factories `fromViewportResources(vr, imagesInitialized)` (internal VMA fallback) and `externalDirect(colorImg, colorView, depthImg, depthView, initialColorLayout, initialDepthLayout, finalColorLayout, finalDepthLayout, colorPrecision)`.
   - Update `VulkanFrameExecutor.recordFrame(...)` to accept a `ComputeOutputTarget` (preserving existing overloads defaulting to internal VMA targets for headless tests), binding its views for `blit_voxel`, `blit_general`, `debug_blit`, and `raster_translucent`, and transitioning its exact image handles between `initial*Layout -> GENERAL -> final*Layout`.
 - **`voxelc-adapter` (`dev.voxelc.adapter.port.ResolveTargetPort`)**:
-  - Backend-agnostic port exposing `ensureTargets(w, h)`, `ensurePipelines(...)`, `acquireComputeOutputTarget()` (cached per resize, zero per-frame heap allocation), `copyFromInternalOverlayIfNeeded(cmd, srcColor, srcDepth, w, h, copyDepth)`, `resolveToMainTarget(mode, mainTarget)`, and `resolveDiffToMainTarget(mainTarget)`.
-  - Implement `ResolveTargetPort` in `RenderpearlResolveBridge`: return a cached `directWrite = true` `ComputeOutputTarget` referencing Renderpearl's `VK_IMAGE_USAGE_STORAGE_BIT` `overlayColorTex`/`overlayDepthTex` (`UNDEFINED -> GENERAL -> SHADER_READ_ONLY_OPTIMAL`) so `copyFromInternalOverlayIfNeeded` is a no-op; preserve full copy fallback when `directWrite == false` (enabling trivial future backend migration or driver fallback) and keep F10 `diffCompare` intact.
+  - Backend-agnostic port exposing `ensureTargets(w, h)`, `ensurePipelines(...)`, `acquireComputeOutputTarget(boolean requiresHdrSceneColor)` (cached per resize, zero per-frame heap allocation), `copyFromInternalOverlayIfNeeded(cmd, srcColor, srcDepth, w, h, copyDepth)`, `resolveToMainTarget(mode, mainTarget)`, and `resolveDiffToMainTarget(mainTarget)`.
+  - Implement `ResolveTargetPort` in `RenderpearlResolveBridge`:
+    - For default Path A (`requiresHdrSceneColor == false`): return a cached `directWrite = true`, `LDR_RGBA8` `ComputeOutputTarget` referencing Renderpearl's `VK_IMAGE_USAGE_STORAGE_BIT` `overlayColorTex`/`overlayDepthTex` (`UNDEFINED -> GENERAL -> SHADER_READ_ONLY_OPTIMAL`) so `copyFromInternalOverlayIfNeeded` is a no-op;
+    - For future HDR Shader Packs (`requiresHdrSceneColor == true`, matching `CanonicalResource.SCENE_COLOR = R16G16B16A16_SFLOAT`): never silently clamp HDR color into Renderpearl's `RGBA8_UNORM` target — automatically route via `directWrite = false` (internal FP16 `SCENE_COLOR` target) unless the host backend provides a native `RGBA16_FLOAT` storage target;
+    - Preserve full copy fallback whenever `directWrite == false` (also enabling TBDR AFBC/UBWC A/B testing or future host backend migration) and keep F10 `diffCompare` intact.
   - Refactor `VoxelCGpuBridge` to depend on `ResolveTargetPort` rather than hardcoding Renderpearl copy logic.
 
 ## 4. Non-Functional Requirements
-- **Visual Equivalence**: Zero visual regression across Stream 0, Stream 1, Stream 2, translucent water/stained glass, `TILE_HEATMAP`, and `F10` Vanilla Diff View.
+- **Visual Equivalence & Shader Pack HDR Freedom**: Zero visual regression across Stream 0, Stream 1, Stream 2, translucent water/stained glass, `TILE_HEATMAP`, and `F10` Vanilla Diff View; zero HDR clamping impediment for future `R16G16B16A16_SFLOAT` Shader Pack pipelines.
 - **Binary Contract Stability**: Zero modifications to `std430` struct layouts or sizes in `shaders/common/v2_types.slang`.
 - **Strict Module Isolation**: `voxelc-core` never imports `net.minecraft.*`, `com.mojang.*`, Fabric API, or `voxelc-agent`; `voxelc-adapter` never depends on `voxelc-agent`.
 - **Zero-Allocation Hot Paths**: `ComputeOutputTarget` is cached on viewport resize; zero per-frame heap allocations in `VoxelCGpuBridge`, `RenderpearlResolveBridge`, or `VulkanFrameExecutor`.
@@ -64,8 +67,8 @@ This track optimizes Shading, Translucent, and Resolve while **strictly preservi
 ## 5. Acceptance Criteria
 1. All GPU-free Gradle tests pass (`./gradlew test`), including new tests covering:
    - SPIR-V 1.5 compilation of modified `blit_voxel`, `blit_general`, `debug_blit`, `quad_setup`, `quad_setup_dynamic`, and `raster_translucent` (across `TRANSLUCENT_BATCH_SIZE` `4` and `8`);
-   - `ComputeOutputTarget` factory/validation contracts (internal VMA vs external direct-write layouts);
-   - `ResolveTargetPort` direct-write no-op vs copy-fallback delegation tests (using pure test doubles without live GPU).
+   - `ComputeOutputTarget` factory/validation contracts (internal VMA vs external direct-write layouts and `LDR_RGBA8` vs `HDR_RGBA16F` precision);
+   - `ResolveTargetPort` direct-write LDR no-op vs `requiresHdrSceneColor == true` / `directWrite == false` copy-fallback delegation tests (using pure test doubles without live GPU).
 2. `npx jscpd` duplication gate passes (`< 3%`).
 3. Real-GPU verification on GTX 1070 (same savanna village scene, 1920×1009, via `http://127.0.0.1:26300/api/metrics`):
    - Combined `BlitVoxel + BlitGeneral + Translucent + Resolve` drops from `1.55 ms` baseline toward `<= 1.05 ms` (and overall `gpuSpanMs` decreases measurably);

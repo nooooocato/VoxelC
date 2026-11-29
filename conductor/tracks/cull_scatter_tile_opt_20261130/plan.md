@@ -4,15 +4,15 @@ Follows `conductor/workflow.md` (TDD Red → Green → Refactor, `./gradlew test
 
 ## Phase 1: Zero-Artifact Per-Quad Hi-Z Culling & Phase-2 Resurrection (`voxelc-core`)
 
-- [ ] Task: Write failing SPIR-V & buffer contract tests (Red phase)
-  - [ ] Add unit tests verifying `VmaVulkanRuntime` / `ViewportResources` exposes `occludedQuads` buffer (`262,144 × 4B`), `VulkanFrameExecutor` binds `uOccludedQuads` and executes Phase-2 Bin-1 scatter before `TRANSLUCENT`, and `quad_setup.slang` compiles cleanly to SPIR-V 1.5 with per-quad Hi-Z culling + `uOccludedQuads` bindings.
-  - [ ] Run `./gradlew :voxelc-core:test` to confirm new tests fail (Red phase).
-- [ ] Task: Wire `uOccludedQuads` & implement two-phase per-quad Hi-Z culling
-  - [ ] Allocate `occludedQuads` SSBO (`262,144 × 4B = 1 MiB`) in `VmaVulkanRuntime.ViewportResources` and clear its atomic counter `[0]` in `clear.slang` / `VulkanFrameExecutor`.
-  - [ ] In `quad_setup.slang` Phase 1 (`hiZMode == 1u`), run `isScreenRectOccludedByHiZ` per surviving Stream 0 / Stream 1 quad (Bin 0 & Bin 1); occluded quads skip scatter/binning and append `primId` to `uOccludedQuads` (falling back to normal Phase-1 emission if `uOccludedQuads` overflows).
-  - [ ] In Phase 2 (`hiZMode == 2u`), dispatch both `uOccludedList` (sections) and `uOccludedQuads` (individual quads) against current-frame exact Hi-Z with zero duplicate rasterization of Phase-1 visible quads, and ensure resurrected Bin 1 quads are scattered before `raster_translucent`.
-  - [ ] Run `./gradlew :voxelc-core:test` to confirm all tests pass (Green phase).
-- [ ] Task: Phase Verification & Checkpoint (Refer to workflow.md)
+- [x] Task: Write failing SPIR-V & buffer contract tests (Red phase)
+  - [x] Add unit tests verifying `VmaVulkanRuntime` / `ViewportResources` exposes `occludedQuads` buffer (`262,144 × 4B`), `VulkanFrameExecutor` binds `uOccludedQuads` and executes Phase-2 Bin-1 scatter before `TRANSLUCENT`, and `quad_setup.slang` compiles cleanly to SPIR-V 1.5 with per-quad Hi-Z culling + `uOccludedQuads` bindings.
+  - [x] Run `./gradlew :voxelc-core:test` to confirm new tests fail (Red phase).
+- [x] Task: Wire `uOccludedQuads` & implement two-phase per-quad Hi-Z culling (`703c747`)
+  - [x] Allocate `occludedQuads` SSBO (`262,144 × 4B = 1 MiB`) in `VmaVulkanRuntime.ViewportResources` and clear its atomic counter `[0]` in `clear.slang` / `VulkanFrameExecutor`.
+  - [x] In `quad_setup.slang` Phase 1 (`hiZMode == 1u`), run `isScreenRectOccludedByHiZ` per surviving Stream 0 / Stream 1 quad (Bin 0 & Bin 1); occluded quads skip scatter/binning and append `primId` to `uOccludedQuads` (falling back to normal Phase-1 emission if `uOccludedQuads` overflows).
+  - [x] In Phase 2 (`hiZMode == 2u`), dispatch both `uOccludedList` (sections) and `uOccludedQuads` (individual quads) against current-frame exact Hi-Z with zero duplicate rasterization of Phase-1 visible quads, and ensure resurrected Bin 1 quads are scattered before `raster_translucent`.
+  - [x] Run `./gradlew :voxelc-core:test` to confirm all tests pass (Green phase).
+- [~] Task: Phase Verification & Checkpoint (Refer to workflow.md)
 
 ## Phase 2: Data-Driven GPU Profile System & Micro-Scatter Routing Upgrade (`voxelc-core` & `voxelc-adapter`)
 

@@ -43,11 +43,38 @@ public final class SpirvTestAssertions {
     /** SPIR-V opcode {@code OpTypeRuntimeArray}. */
     private static final int OP_TYPE_RUNTIME_ARRAY = 29;
 
+    /** SPIR-V opcode {@code OpTypePointer}. */
+    private static final int OP_TYPE_POINTER = 32;
+
+    /** SPIR-V opcode {@code OpVariable}. */
+    private static final int OP_VARIABLE = 59;
+
+    /** SPIR-V opcode {@code OpAccessChain}. */
+    private static final int OP_ACCESS_CHAIN = 65;
+
+    /** SPIR-V opcode {@code OpInBoundsAccessChain}. */
+    private static final int OP_IN_BOUNDS_ACCESS_CHAIN = 66;
+
+    /** SPIR-V opcode {@code OpPtrAccessChain}. */
+    private static final int OP_PTR_ACCESS_CHAIN = 67;
+
     /** SPIR-V opcode {@code OpDecorate}. */
     private static final int OP_DECORATE = 71;
 
+    /** SPIR-V opcode {@code OpAtomicUMax}. */
+    private static final int OP_ATOMIC_U_MAX = 239;
+
     /** SPIR-V decoration {@code ArrayStride}. */
     private static final int DECORATION_ARRAY_STRIDE = 6;
+
+    /** SPIR-V decoration {@code Binding}. */
+    private static final int DECORATION_BINDING = 33;
+
+    /** SPIR-V decoration {@code DescriptorSet}. */
+    private static final int DECORATION_DESCRIPTOR_SET = 34;
+
+    /** SPIR-V storage class {@code Workgroup}. */
+    private static final int STORAGE_CLASS_WORKGROUP = 4;
 
     private SpirvTestAssertions() {
     }
@@ -271,6 +298,94 @@ public final class SpirvTestAssertions {
                 "Struct '" + structName + "' not found in SPIR-V ArrayStride table: " + named);
         assertEquals(expectedStride, actual.intValue(),
                 "ArrayStride mismatch for struct '" + structName + "'");
+    }
+
+    /**
+     * Extracts all {@code (descriptorSet, binding)} pairs decorated on variables in {@code spirv}.
+     *
+     * @param spirv compiled SPIR-V bytes
+     * @return immutable set of {@code "set:binding"} strings
+     */
+    public static Set<String> extractDescriptorBindings(byte[] spirv) {
+        assertValidSpirv(spirv);
+        int[] words = toWords(spirv);
+        Map<Integer, Integer> setById = new HashMap<>();
+        Map<Integer, Integer> bindingById = new HashMap<>();
+
+        int index = HEADER_WORDS;
+        while (index < words.length) {
+            int first = words[index];
+            int wordCount = first >>> 16;
+            int opcode = first & 0xFFFF;
+            if (opcode == OP_DECORATE && wordCount >= 4) {
+                int targetId = words[index + 1];
+                int decoration = words[index + 2];
+                if (decoration == DECORATION_DESCRIPTOR_SET) {
+                    setById.put(targetId, words[index + 3]);
+                } else if (decoration == DECORATION_BINDING) {
+                    bindingById.put(targetId, words[index + 3]);
+                }
+            }
+            index += wordCount;
+        }
+
+        Set<String> bindings = new HashSet<>();
+        for (Map.Entry<Integer, Integer> entry : bindingById.entrySet()) {
+            Integer set = setById.get(entry.getKey());
+            if (set != null) {
+                bindings.add(set + ":" + entry.getValue());
+            }
+        }
+        return Set.copyOf(bindings);
+    }
+
+    /**
+     * Asserts that {@code spirv} contains zero {@code OpAtomicUMax} instructions targeting
+     * {@code Workgroup} (shared-memory) pointers.
+     *
+     * @param spirv compiled SPIR-V bytes
+     */
+    public static void assertNoWorkgroupAtomicUMax(byte[] spirv) {
+        assertValidSpirv(spirv);
+        int[] words = toWords(spirv);
+        Map<Integer, Integer> pointerStorageClassByTypeId = new HashMap<>();
+        Map<Integer, Integer> typeIdByValueId = new HashMap<>();
+        int workgroupAtomicUMaxCount = 0;
+
+        int index = HEADER_WORDS;
+        while (index < words.length) {
+            int first = words[index];
+            int wordCount = first >>> 16;
+            int opcode = first & 0xFFFF;
+            switch (opcode) {
+                case OP_TYPE_POINTER -> {
+                    if (wordCount >= 4) {
+                        pointerStorageClassByTypeId.put(words[index + 1], words[index + 2]);
+                    }
+                }
+                case OP_VARIABLE, OP_ACCESS_CHAIN, OP_IN_BOUNDS_ACCESS_CHAIN, OP_PTR_ACCESS_CHAIN -> {
+                    if (wordCount >= 3) {
+                        typeIdByValueId.put(words[index + 2], words[index + 1]);
+                    }
+                }
+                case OP_ATOMIC_U_MAX -> {
+                    if (wordCount >= 4) {
+                        int pointerId = words[index + 3];
+                        Integer typeId = typeIdByValueId.get(pointerId);
+                        Integer storageClass = typeId != null ? pointerStorageClassByTypeId.get(typeId) : null;
+                        if (storageClass != null && storageClass == STORAGE_CLASS_WORKGROUP) {
+                            workgroupAtomicUMaxCount++;
+                        }
+                    }
+                }
+                default -> {
+                    // Other instructions not needed.
+                }
+            }
+            index += wordCount;
+        }
+        assertEquals(0, workgroupAtomicUMaxCount,
+                "Expected zero Workgroup OpAtomicUMax instructions, found " + workgroupAtomicUMaxCount);
     }
 
     private static int[] toWords(byte[] bytes) {

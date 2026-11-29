@@ -194,7 +194,7 @@ public final class VulkanComputePipelineSet implements AutoCloseable {
                     .module(shaderModule)
                     .pName(stack.UTF8(entryPointName));
 
-            if (passId.requireSubgroupSize32() && subgroupSizeControlEnabled) {
+            if (shouldRequireSubgroupSize32(passId, subgroupSizeControlEnabled, 32, 32)) {
                 VkPipelineShaderStageRequiredSubgroupSizeCreateInfo subgroupInfo =
                         VkPipelineShaderStageRequiredSubgroupSizeCreateInfo.calloc(stack)
                                 .sType(VK13.VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_REQUIRED_SUBGROUP_SIZE_CREATE_INFO)
@@ -215,6 +215,19 @@ public final class VulkanComputePipelineSet implements AutoCloseable {
             }
             return pPipeline.get(0);
         }
+    }
+
+    /**
+     * Returns whether {@code VkPipelineShaderStageRequiredSubgroupSizeCreateInfo(32)} should be
+     * attached for {@code passId} on a device with the given subgroup-size range.
+     */
+    public static boolean shouldRequireSubgroupSize32(
+            ComputePassId passId,
+            boolean subgroupSizeControlEnabled,
+            int minSubgroupSize,
+            int maxSubgroupSize
+    ) {
+        return passId.requireSubgroupSize32() && subgroupSizeControlEnabled;
     }
 
     /**

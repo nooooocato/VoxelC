@@ -95,6 +95,52 @@ final class AllPassesSpirvContractTest {
         SpirvTestAssertions.assertStructArrayStride(spirv, "RasterQuad", 144);
         SpirvTestAssertions.assertStructArrayStride(spirv, "TileWorkItem", 16);
         SpirvTestAssertions.assertStructArrayStride(spirv, "CutoutAlphaMask", 64);
+        SpirvTestAssertions.assertNoWorkgroupAtomicUMax(spirv);
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+            "8, 256, 0, 0",
+            "8, 256, 1, 1",
+            "12, 256, 1, 0",
+            "12, 512, 1, 1",
+            "16, 512, 0, 1",
+            "16, 512, 1, 0"
+    })
+    void compilesRasterLarrabeeMacroMatrixWithIdenticalBindingsAndNoWorkgroupAtomics(
+            String rasterBatchSize,
+            String cutoutCompactCap,
+            String enableCutoutAlphaMask,
+            String useSharedInt64Atomics
+    ) {
+        ShaderCompileOptions baselineOptions = ShaderCompileOptions.spirv15(Map.of(
+                "USE_SHARED_INT64_ATOMICS", "0",
+                "RASTER_BATCH_SIZE", "8",
+                "HEAVY_TILE_CHUNK_QUADS", "256"
+        ));
+        byte[] baselineSpirv = compiler.compileModule(
+                "passes/raster_larrabee", "rasterLarrabeeMain", Stage.COMPUTE, baselineOptions).bytecode();
+
+        ShaderCompileOptions variantOptions = ShaderCompileOptions.spirv15(Map.of(
+                "RASTER_BATCH_SIZE", rasterBatchSize,
+                "CUTOUT_COMPACT_CAP", cutoutCompactCap,
+                "ENABLE_CUTOUT_ALPHA_MASK", enableCutoutAlphaMask,
+                "USE_SHARED_INT64_ATOMICS", useSharedInt64Atomics,
+                "HEAVY_TILE_CHUNK_QUADS", cutoutCompactCap
+        ));
+        byte[] variantSpirv = compiler.compileModule(
+                "passes/raster_larrabee", "rasterLarrabeeMain", Stage.COMPUTE, variantOptions).bytecode();
+
+        SpirvTestAssertions.assertValidSpirv(variantSpirv);
+        SpirvTestAssertions.assertSpirvVersionAtLeast(variantSpirv, 1, 5);
+        SpirvTestAssertions.assertStructArrayStride(variantSpirv, "RasterQuad", 144);
+        SpirvTestAssertions.assertStructArrayStride(variantSpirv, "TileWorkItem", 16);
+        SpirvTestAssertions.assertStructArrayStride(variantSpirv, "CutoutAlphaMask", 64);
+        SpirvTestAssertions.assertNoWorkgroupAtomicUMax(variantSpirv);
+        org.junit.jupiter.api.Assertions.assertEquals(
+                SpirvTestAssertions.extractDescriptorBindings(baselineSpirv),
+                SpirvTestAssertions.extractDescriptorBindings(variantSpirv),
+                "Descriptor bindings must remain identical across macro variants");
     }
 
     @Test

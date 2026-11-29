@@ -78,4 +78,24 @@ class VulkanRuntimeTest {
         assertFalse(DebugViewMode.TILE_HEATMAP.dispatchesTranslucent());
         assertTrue(DebugViewMode.SHADED.dispatchesTranslucent());
     }
+
+    @Test
+    void requireSubgroupSize32RespectsDeviceSupportedRange() {
+        assertFalse(VulkanComputePipelineSet.shouldRequireSubgroupSize32(
+                ComputePassId.RASTER_LARRABEE, true, 16, 16));
+        assertFalse(VulkanComputePipelineSet.shouldRequireSubgroupSize32(
+                ComputePassId.RASTER_LARRABEE, true, 64, 64));
+        assertFalse(VulkanComputePipelineSet.shouldRequireSubgroupSize32(
+                ComputePassId.RASTER_LARRABEE, true, 0, 0));
+        assertFalse(VulkanComputePipelineSet.shouldRequireSubgroupSize32(
+                ComputePassId.RASTER_LARRABEE, false, 32, 32));
+        assertFalse(VulkanComputePipelineSet.shouldRequireSubgroupSize32(
+                ComputePassId.CLEAR, true, 32, 32));
+        assertTrue(VulkanComputePipelineSet.shouldRequireSubgroupSize32(
+                ComputePassId.RASTER_LARRABEE, true, 16, 32));
+        assertTrue(VulkanComputePipelineSet.shouldRequireSubgroupSize32(
+                ComputePassId.RASTER_LARRABEE, true, 32, 64));
+        assertTrue(VulkanComputePipelineSet.shouldRequireSubgroupSize32(
+                ComputePassId.RASTER_TRANSLUCENT, true, 32, 32));
+    }
 }

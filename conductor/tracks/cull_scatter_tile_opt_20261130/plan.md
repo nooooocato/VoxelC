@@ -14,6 +14,7 @@ Follows `conductor/workflow.md` (TDD Red → Green → Refactor, `./gradlew test
   - [x] Run `./gradlew :voxelc-core:test` to confirm all tests pass (Green phase).
 - [x] Task: Phase Verification & Checkpoint (Refer to workflow.md)
 
+
 ## Phase 2: Data-Driven GPU Profile System & Micro-Scatter Routing Upgrade (`voxelc-core` & `voxelc-adapter`) [checkpoint: f2de8e9]
 
 - [x] Task: Write failing GPU Profile & routing tests (Red phase)
@@ -27,6 +28,7 @@ Follows `conductor/workflow.md` (TDD Red → Green → Refactor, `./gradlew test
   - [x] Run `./gradlew test` to confirm all tests pass (Green phase).
 - [x] Task: Phase Verification & Checkpoint (Refer to workflow.md)
 
+
 ## Phase 3: `TRANSLUCENT` Subblock Early-Z & `TILE_HEATMAP` Bitmask Cleanup (`voxelc-core`) [checkpoint: b0c1bef]
 
 - [x] Task: Write failing SPIR-V & bitmask contract tests (Red phase)
@@ -38,6 +40,7 @@ Follows `conductor/workflow.md` (TDD Red → Green → Refactor, `./gradlew test
   - [x] Run `./gradlew :voxelc-core:test` to confirm all tests pass (Green phase).
 - [x] Task: Phase Verification & Checkpoint (Refer to workflow.md)
 
+
 ## Phase 4: Quality Gates & Real-GPU Verification [checkpoint: 8faeab1]
 
 - [x] Task: Run full automated build and duplication gates
@@ -47,3 +50,7 @@ Follows `conductor/workflow.md` (TDD Red → Green → Refactor, `./gradlew test
   - [x] Capture live telemetry via `http://127.0.0.1:26300/api/metrics` (`1920×1009` underground & horizon views) and compare against baseline (`RASTER_LARRABEE 1.756 ms`, `TRANSLUCENT 1.589 ms`, `gpuSpanMs 5.713 ms`).
   - [x] Verify fast-turn zero-flicker, `F10` Vanilla Diff View visual parity, and `F8` `TILE_HEATMAP` accuracy.
 - [x] Task: Phase Verification & Checkpoint (Refer to workflow.md)
+
+## Phase: Review Fixes
+- [x] Task: Apply review suggestions e58b463
+

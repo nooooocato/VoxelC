@@ -58,3 +58,6 @@
   - [x] 运行 `./gradlew build` 与 `npx jscpd ... --threshold 3` 确保全量测试与重复率门禁通过
   - [x] 执行 `./gradlew :voxelc-adapter:runClient`，通过 `VulkanTimestampProfiler` / Web Inspector (`127.0.0.1:26300`) 记录优化前后单帧与分 Pass 耗时对比
 - [x] Task: Phase Verification & Checkpoint (Refer to workflow.md)
+
+## Phase: Review Fixes
+- [x] Task: Apply review suggestions a776726

@@ -48,13 +48,13 @@
   - [x] 检查 `voxelc-adapter` `VulkanBackendPort` 与 Renderpearl 队列族/内存堆暴露能力；若可用，接线静态区块异步 DMA 上传（含 Queue Family Ownership Transfer，UMA 自动退化）或 BAR 直写堆
 - [x] Task: Phase Verification & Checkpoint (Refer to workflow.md)
 
-## Phase 5: Tier 3 `fast_half` Hardware Profile 与 GTX 1070 真机基线对比
-- [~] Task: 编写 `fast_half` Profile 解析与 Slang 宏注入测试（Red Phase）
-  - [ ] 在 `AdaptiveParameterSolverTest` 与 Slang 编译测试中覆盖 Pascal(SM 6.x)→`float`、Turing+/RDNA/TBDR(FP16)→`half` 的映射规则
-- [ ] Task: 落地 `fast_half` 类型别名并应用于安全着色路径
-  - [ ] 在 `AdaptiveParameterSolver`、`VulkanComputePipelineSet` 与 `config.slang` 定义并注入 `fast_half`
-  - [ ] 在 `blit_voxel.slang`、`shading_common.slang` 等颜色混合、AO、雾效路径启用 `fast_half`（严禁触碰深度平面、边缘方程与 `visBuffer`）
-- [ ] Task: 全量门禁与 GTX 1070 真实 GPU 性能回归验证
-  - [ ] 运行 `./gradlew build` 与 `npx jscpd ... --threshold 3` 确保全量测试与重复率门禁通过
-  - [ ] 执行 `./gradlew :voxelc-adapter:runClient`，通过 `VulkanTimestampProfiler` / Web Inspector (`127.0.0.1:26300`) 记录优化前后单帧与分 Pass 耗时对比
-- [ ] Task: Phase Verification & Checkpoint (Refer to workflow.md)
+## Phase 5: Tier 3 `fast_half` Hardware Profile 与 GTX 1070 真机基线对比 [checkpoint: c6e4468]
+- [x] Task: 编写 `fast_half` Profile 解析与 Slang 宏注入测试（Red Phase）
+  - [x] 在 `AdaptiveParameterSolverTest` 与 Slang 编译测试中覆盖 Pascal(SM 6.x)→`float`、Turing+/RDNA/TBDR(FP16)→`half` 的映射规则
+- [x] Task: 落地 `fast_half` 类型别名并应用于安全着色路径
+  - [x] 在 `AdaptiveParameterSolver`、`VulkanComputePipelineSet` 与 `config.slang` 定义并注入 `fast_half`
+  - [x] 在 `blit_voxel.slang`、`shading_common.slang` 等颜色混合、AO、雾效路径启用 `fast_half`（严禁触碰深度平面、边缘方程与 `visBuffer`）
+- [x] Task: 全量门禁与 GTX 1070 真实 GPU 性能回归验证
+  - [x] 运行 `./gradlew build` 与 `npx jscpd ... --threshold 3` 确保全量测试与重复率门禁通过
+  - [x] 执行 `./gradlew :voxelc-adapter:runClient`，通过 `VulkanTimestampProfiler` / Web Inspector (`127.0.0.1:26300`) 记录优化前后单帧与分 Pass 耗时对比
+- [x] Task: Phase Verification & Checkpoint (Refer to workflow.md)

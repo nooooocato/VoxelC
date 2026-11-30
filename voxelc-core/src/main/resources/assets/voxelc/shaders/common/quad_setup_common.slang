@@ -342,20 +342,43 @@ public bool testFiveEdges(RasterQuad rq, float3 p)
         && dot(rq.edges[4].abc, p) >= 0.0;
 }
 
-public bool testSubblockEdges8x4(RasterQuad rq, float2 sbOrigin)
+public bool testSubblockEdges8x4WithTrivial(
+    RasterQuad rq,
+    float2 sbOrigin,
+    out bool trivialAccept)
 {
+    trivialAccept = true;
     [unroll]
     for (int e = 0; e < 5; ++e)
     {
         let eq = rq.edges[e];
-        let cx = (eq.cornerBits & 1u) != 0u ? (sbOrigin.x + 8.0) : sbOrigin.x;
-        let cy = (eq.cornerBits & 2u) != 0u ? (sbOrigin.y + 4.0) : sbOrigin.y;
-        if (dot(eq.abc, float3(cx, cy, 1.0)) < 0.0)
+        let x0 = sbOrigin.x;
+        let x1 = sbOrigin.x + 8.0;
+        let y0 = sbOrigin.y;
+        let y1 = sbOrigin.y + 4.0;
+        let posX = (eq.cornerBits & 1u) != 0u;
+        let posY = (eq.cornerBits & 2u) != 0u;
+        let rx = posX ? x1 : x0;
+        let ry = posY ? y1 : y0;
+        if (dot(eq.abc, float3(rx, ry, 1.0)) < 0.0)
         {
+            trivialAccept = false;
             return false;
+        }
+        let ax = posX ? x0 : x1;
+        let ay = posY ? y0 : y1;
+        if (dot(eq.abc, float3(ax, ay, 1.0)) < 0.0)
+        {
+            trivialAccept = false;
         }
     }
     return true;
+}
+
+public bool testSubblockEdges8x4(RasterQuad rq, float2 sbOrigin)
+{
+    bool unusedTrivial = false;
+    return testSubblockEdges8x4WithTrivial(rq, sbOrigin, unusedTrivial);
 }
 
 public void emitQuadToBin(

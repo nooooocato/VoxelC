@@ -18,7 +18,8 @@ import common.v2_types;
 [[vk::binding(9, 0)]] RWStructuredBuffer<uint> uTileTotalCounts;
 [[vk::binding(10, 0)]] StructuredBuffer<uint> uOccludedQuads;
 
-groupshared uint g_BlockCounts[256];
+groupshared uint g_WarpSums[32];
+groupshared uint g_BlockTotal;
 groupshared uint g_CarryOffset;
 groupshared uint g_WorkItemCount;
 groupshared uint g_MaxTileCount;
@@ -87,21 +88,73 @@ void tilePrefixSumMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
             }
         }
 
-        // Workgroup-wide exclusive prefix sum across 256 lanes.
-        g_BlockCounts[gtid] = count;
+        // Workgroup-wide exclusive prefix sum across 256 lanes via WavePrefixSum (2 barriers).
+        let laneCount = WaveGetLaneCount();
+        let laneIdx = WaveGetLaneIndex();
+        let warpId = gtid / laneCount;
+        let numWarps = 256u / laneCount;
+        let warpPrefix = WavePrefixSum(count);
+        if (laneIdx == laneCount - 1u)
+        {
+            g_WarpSums[warpId] = warpPrefix + count;
+        }
         GroupMemoryBarrierWithGroupSync();
 
-        for (uint stride = 1u; stride < 256u; stride <<= 1u)
+        if (gtid < laneCount)
         {
-            let addVal = gtid >= stride ? g_BlockCounts[gtid - stride] : 0u;
-            GroupMemoryBarrierWithGroupSync();
-            g_BlockCounts[gtid] += addVal;
-            GroupMemoryBarrierWithGroupSync();
+            if (numWarps <= laneCount)
+            {
+                let wVal = gtid < numWarps ? g_WarpSums[gtid] : 0u;
+                let wScan = WavePrefixSum(wVal);
+                let wTotal = WaveActiveSum(wVal);
+                if (gtid < numWarps)
+                {
+                    g_WarpSums[gtid] = wScan;
+                }
+                if (gtid == 0u)
+                {
+                    g_BlockTotal = wTotal;
+                }
+            }
+            else if (gtid == 0u)
+            {
+                var acc = 0u;
+                for (uint w = 0u; w < numWarps; ++w)
+                {
+                    let v = g_WarpSums[w];
+                    g_WarpSums[w] = acc;
+                    acc += v;
+                }
+                g_BlockTotal = acc;
+            }
         }
+        GroupMemoryBarrierWithGroupSync();
 
-        let inclusive = g_BlockCounts[gtid];
-        let exclusive = inclusive - count;
+        let exclusive = g_WarpSums[warpId] + warpPrefix;
         let globalOffset = g_CarryOffset + exclusive;
+        let clampedOffset = min(globalOffset, maxIndicesPerBin);
+        let hasWork = inRange && count > 0u && clampedOffset < maxIndicesPerBin;
+        let dynChunk = (frame.binAndDebug.z >> 16u) & 0xFFFFu;
+        let heavyChunk = dynChunk > 0u ? dynChunk : kHeavyTileChunkQuads;
+        let clampedCount = hasWork ? min(count, maxIndicesPerBin - clampedOffset) : 0u;
+        let isHeavy = hasWork && binLayer == 0u && clampedCount > heavyChunk;
+        let chunks = isHeavy ? ((clampedCount + heavyChunk - 1u) / heavyChunk) : 0u;
+        let itemNeed = hasWork ? (isHeavy ? chunks : (binLayer == 1u ? 2u : 1u)) : 0u;
+
+        // Wave-aggregated work item allocation (1 shared atomic per wave).
+        let waveNeed = WaveActiveSum(itemNeed);
+        uint waveBase = 0u;
+        if (waveNeed > 0u && WaveIsFirstLane())
+        {
+            InterlockedAdd(g_WorkItemCount, waveNeed, waveBase);
+        }
+        let baseSlot = WaveReadLaneFirst(waveBase) + WavePrefixSum(itemNeed);
+
+        let heavyWaveCount = WaveActiveCountBits(isHeavy);
+        if (heavyWaveCount > 0u && WaveIsFirstLane())
+        {
+            InterlockedAdd(g_SplitHeavyTiles, heavyWaveCount);
+        }
 
         if (inRange)
         {
@@ -112,24 +165,14 @@ void tilePrefixSumMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
                     : (count + uTileCounts[totalTiles + tileId]);
                 uTileTotalCounts[tileId] += combinedTileQuads;
             }
-            let clampedOffset = min(globalOffset, maxIndicesPerBin);
             uTileOffsets[binBase + tileId] = clampedOffset;
             uTileCursors[binBase + tileId] = clampedOffset;
 
-            if (count > 0u && clampedOffset < maxIndicesPerBin)
+            if (hasWork)
             {
-                let dynChunk = (frame.binAndDebug.z >> 16u) & 0xFFFFu;
-                let heavyChunk = dynChunk > 0u ? dynChunk : kHeavyTileChunkQuads;
-                let clampedCount = min(count, maxIndicesPerBin - clampedOffset);
-                if (binLayer == 0u && clampedCount > heavyChunk)
+                if (isHeavy)
                 {
                     // Heavy-tile splitting across multiple SMs (Spec 4.4 & 5.3).
-                    let chunks = (clampedCount + heavyChunk - 1u) / heavyChunk;
-                    uint baseSlot = 0u;
-                    InterlockedAdd(g_WorkItemCount, chunks, baseSlot);
-                    uint prevSplit = 0u;
-                    InterlockedAdd(g_SplitHeavyTiles, 1u, prevSplit);
-
                     for (uint c = 0u; c < chunks; ++c)
                     {
                         let outIdx = baseSlot + c;
@@ -149,42 +192,38 @@ void tilePrefixSumMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
                 else if (binLayer == 1u)
                 {
                     // Split each active Bin-1 tile into two 32x16 half-tile workgroups (bit 1 = halfPass).
-                    uint outIdx = 0u;
-                    InterlockedAdd(g_WorkItemCount, 2u, outIdx);
                     for (uint hp = 0u; hp < 2u; ++hp)
                     {
-                        if (outIdx + hp < maxWorkItemsPerBin)
+                        let outIdx = baseSlot + hp;
+                        if (outIdx < maxWorkItemsPerBin)
                         {
                             TileWorkItem item;
                             item.tileId = tileId;
                             item.quadOffset = clampedOffset;
                             item.quadCount = clampedCount;
                             item.flags = hp == 0u ? 0u : 2u;
-                            uActiveTileWorkList[workBase + outIdx + hp] = item;
+                            uActiveTileWorkList[workBase + outIdx] = item;
                         }
                     }
                 }
                 else
                 {
-                    uint outIdx = 0u;
-                    InterlockedAdd(g_WorkItemCount, 1u, outIdx);
-                    if (outIdx < maxWorkItemsPerBin)
+                    if (baseSlot < maxWorkItemsPerBin)
                     {
                         TileWorkItem item;
                         item.tileId = tileId;
                         item.quadOffset = clampedOffset;
                         item.quadCount = clampedCount;
                         item.flags = 0u; // isSplit = 0
-                        uActiveTileWorkList[workBase + outIdx] = item;
+                        uActiveTileWorkList[workBase + baseSlot] = item;
                     }
                 }
             }
         }
 
-        GroupMemoryBarrierWithGroupSync();
         if (gtid == 0u)
         {
-            g_CarryOffset += g_BlockCounts[255];
+            g_CarryOffset += g_BlockTotal;
         }
         GroupMemoryBarrierWithGroupSync();
     }

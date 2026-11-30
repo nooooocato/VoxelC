@@ -38,6 +38,7 @@ groupshared uint g_SubblockMinDepth[32];
 groupshared uint g_TileMinDepth;
 groupshared RasterQuad g_Batch[kRasterBatchSize];
 groupshared uint g_BatchMasks[kRasterBatchSize];
+groupshared uint g_BatchTrivialMasks[kRasterBatchSize];
 groupshared uint g_CutoutIndices[kCutoutCompactCap];
 groupshared uint g_CutoutCount;
 groupshared uint g_CutoutOverflow;
@@ -144,6 +145,7 @@ void classifyBatch(
 
         let maxZBits = asuint(clamp(rq.maxNdcZ, 0.0, 1.0));
         var covered = false;
+        var trivial = false;
         if (maxZBits > g_TileMinDepth)
         {
             if (maxZBits <= g_SubblockMinDepth[subblockId])
@@ -152,7 +154,7 @@ void classifyBatch(
             }
             else
             {
-                covered = testSubblockEdges8x4(rq, sbOrigin);
+                covered = testSubblockEdges8x4WithTrivial(rq, sbOrigin, trivial);
             }
         }
         else
@@ -163,9 +165,11 @@ void classifyBatch(
         if (WaveGetLaneCount() == 32u)
         {
             let mask = WaveActiveBallot(covered).x;
+            let trivialMask = WaveActiveBallot(trivial).x;
             if (laneId == 0u)
             {
                 g_BatchMasks[q] = mask;
+                g_BatchTrivialMasks[q] = trivialMask;
                 localSlotsTested += 32u;
                 localSlotsAccepted += countbits(mask);
             }
@@ -176,6 +180,10 @@ void classifyBatch(
             {
                 InterlockedOr(g_BatchMasks[q], 1u << subblockId);
                 localSlotsAccepted++;
+            }
+            if (trivial)
+            {
+                InterlockedOr(g_BatchTrivialMasks[q], 1u << subblockId);
             }
             if (laneId == 0u)
             {
@@ -209,6 +217,7 @@ void rasterizeBatch(
             continue;
         }
         let rq = g_Batch[q];
+        let trivialMask = g_BatchTrivialMasks[q];
 
         // Static 2x2 checkerboard ownership: each warp owns 8 permanently disjoint subblocks.
         while (sbMask != 0u)
@@ -216,6 +225,7 @@ void rasterizeBatch(
             let sb = firstbitlow(sbMask);
             sbMask &= (sbMask - 1u);
             var sbWrote = false;
+            let isTrivial = ((trivialMask >> sb) & 1u) != 0u;
 
             let lx = (sb & 3u) * 8u + (laneId & 7u);
             let ly = (sb >> 2u) * 4u + (laneId >> 3u);
@@ -224,7 +234,7 @@ void rasterizeBatch(
             if (px < width && py < height)
             {
                 let p = float3(float(px) + 0.5, float(py) + 0.5, 1.0);
-                if (testFiveEdges(rq, p))
+                if (isTrivial || testFiveEdges(rq, p))
                 {
                     let revZ = clamp(dot(rq.depthPlane, p), 0.0, 1.0);
                     let localIdx = sb * 32u + laneId;
@@ -374,6 +384,7 @@ void rasterLarrabeeMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
             let rq = uRasterQuads[quadIdx];
             g_Batch[gtid] = rq;
             g_BatchMasks[gtid] = 0u;
+            g_BatchTrivialMasks[gtid] = 0u;
 
             if (getRasterRenderLayer(rq) == RENDER_LAYER_CUTOUT)
             {
@@ -439,6 +450,7 @@ void rasterLarrabeeMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
                     : uTileQuadIndices[work.quadOffset + batchStart + gtid];
                 g_Batch[gtid] = uRasterQuads[quadIdx];
                 g_BatchMasks[gtid] = 0u;
+                g_BatchTrivialMasks[gtid] = 0u;
             }
             GroupMemoryBarrierWithGroupSync();
 

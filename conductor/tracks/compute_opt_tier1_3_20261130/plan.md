@@ -1,23 +1,23 @@
 # Implementation Plan: Tier 1–3 Compute Rasterization & Hardware Capability Optimization
 
-## Phase 1: Tier 1 微架构与无竞争快路径（Bank Conflict / RED.E.MAX.64 / 冗余屏障与带宽清理）
-- [ ] Task: 为 Tier 1 微架构改动补充 Slang SPIR-V 编译与契约回归测试（Red Phase）
-  - [ ] 扩展 `voxelc-core` Slang 编译与契约测试，覆盖 `raster_larrabee`、`raster_translucent`、`quad_setup`、`quad_setup_dynamic` 的新入口与绑定不变性
-  - [ ] 运行 `./gradlew :voxelc-core:test` 验证基准与新契约用例状态
-- [ ] Task: 重构共享内存为 Subblock-Major 布局（消除 Bank Conflict）
-  - [ ] 将 `raster_larrabee.slang` 中 `g_TileVis[1024]` 及 `updateSubblockAndTileMinDepth` / `rasterizeBatch` / 写回路径改写为 `sb * 32u + laneId`（保留非 Wave32 回退分支）
-  - [ ] 将 `raster_translucent.slang` 中 `g_TileDepth[512]`、`g_KDepth[4][512]`、`g_KPrimId[4][512]` 同步改写为 Subblock-Major 寻址
-- [ ] Task: 落地无返回值 `InterlockedMax`（`RED.E.MAX.64`）与动态流 Wave 聚合
-  - [ ] 在 `common/visibility.slang` 新增 `writeVisMaxPrecheckedNoReturn(...)`（两参数 `InterlockedMax`），接入 `raster_larrabee.slang` Split 写回与 `quad_setup_common.slang` 微面元快路径
-  - [ ] 在 `quad_setup_dynamic.slang` 补齐 `DIAG_MICRO_RASTERIZED_QUADS` 的 Wave 聚合统计，并清理热路径中多余的 `dummy` 返回值参数
-- [ ] Task: 移除 `QUAD_SETUP` ↔ `QUAD_SETUP_DYNAMIC` 冗余屏障与热循环带宽优化
-  - [ ] 在 `VulkanFrameExecutor.java` 移除 Pass 1a 与 Pass 1b 间的 `emitComputeBarrier(cmd)`，并补充执行序列单元测试验证
-  - [ ] 在 `raster_larrabee.slang` 实现每 Warp `dirtySbMask` 脏 Subblock 写回跳过
-  - [ ] 在 `quad_setup.slang` 复用 `g_Meta` offset，并在 `quad_setup_common.slang` 微面元循环用行基址外提 + 增量加法消除 32-bit 整型乘法
-- [ ] Task: Phase Verification & Checkpoint (Refer to workflow.md)
+## Phase 1: Tier 1 微架构与无竞争快路径（Bank Conflict / RED.E.MAX.64 / 冗余屏障与带宽清理） [checkpoint: a068fda]
+- [x] Task: 为 Tier 1 微架构改动补充 Slang SPIR-V 编译与契约回归测试（Red Phase）
+  - [x] 扩展 `voxelc-core` Slang 编译与契约测试，覆盖 `raster_larrabee`、`raster_translucent`、`quad_setup`、`quad_setup_dynamic` 的新入口与绑定不变性
+  - [x] 运行 `./gradlew :voxelc-core:test` 验证基准与新契约用例状态
+- [x] Task: 重构共享内存为 Subblock-Major 布局（消除 Bank Conflict）
+  - [x] 将 `raster_larrabee.slang` 中 `g_TileVis[1024]` 及 `updateSubblockAndTileMinDepth` / `rasterizeBatch` / 写回路径改写为 `sb * 32u + laneId`（保留非 Wave32 回退分支）
+  - [x] 将 `raster_translucent.slang` 中 `g_TileDepth[512]`、`g_KDepth[4][512]`、`g_KPrimId[4][512]` 同步改写为 Subblock-Major 寻址
+- [x] Task: 落地无返回值 `InterlockedMax`（`RED.E.MAX.64`）与动态流 Wave 聚合
+  - [x] 在 `common/visibility.slang` 新增 `writeVisMaxPrecheckedNoReturn(...)`（两参数 `InterlockedMax`），接入 `raster_larrabee.slang` Split 写回与 `quad_setup_common.slang` 微面元快路径
+  - [x] 在 `quad_setup_dynamic.slang` 补齐 `DIAG_MICRO_RASTERIZED_QUADS` 的 Wave 聚合统计，并清理热路径中多余的 `dummy` 返回值参数
+- [x] Task: 移除 `QUAD_SETUP` ↔ `QUAD_SETUP_DYNAMIC` 冗余屏障与热循环带宽优化
+  - [x] 在 `VulkanFrameExecutor.java` 移除 Pass 1a 与 Pass 1b 间的 `emitComputeBarrier(cmd)`，并补充执行序列单元测试验证
+  - [x] 在 `raster_larrabee.slang` 实现每 Warp `dirtySbMask` 脏 Subblock 写回跳过
+  - [x] 在 `quad_setup.slang` 复用 `g_Meta` offset，并在 `quad_setup_common.slang` 微面元循环用行基址外提 + 增量加法消除 32-bit 整型乘法
+- [x] Task: Phase Verification & Checkpoint (Refer to workflow.md)
 
 ## Phase 2: Tier 1 算法与 Subgroup 加速（Trivial-Accept & Subgroup Scan）
-- [ ] Task: 编写 `testSubblockEdges8x4` Trivial-Accept 与 `tile_prefix_sum` Subgroup Scan 测试用例（Red Phase）
+- [~] Task: 编写 `testSubblockEdges8x4` Trivial-Accept 与 `tile_prefix_sum` Subgroup Scan 测试用例（Red Phase）
   - [ ] 在 `voxelc-core` 添加边缘方程 Trivial-Accept 判定与前缀和工作组逻辑的 Slang/Java 验证测试
 - [ ] Task: 实现 8×4 Subblock 级 Trivial-Accept 全覆盖快路径
   - [ ] 在 `quad_setup_common.slang` 扩展 `testSubblockEdges8x4` 支持对角 Accept 检测

@@ -100,7 +100,10 @@ final class ShadingAndLightGridContractTest {
         Path path = Path.of("src/main/resources/assets/voxelc/shaders/passes/blit_general.slang");
         String src = Files.readString(path, StandardCharsets.UTF_8);
         int flagCheckIdx = src.indexOf("hasTileGeneralFlag(");
-        int visReadIdx = src.indexOf("uVisBuffer[");
+        int visReadIdx = src.indexOf("readVisPixel(uVisBuffer");
+        if (visReadIdx < 0) {
+            visReadIdx = src.indexOf("uVisBuffer[");
+        }
         assertTrue(flagCheckIdx >= 0, "blit_general.slang must check hasTileGeneralFlag(...)");
         assertTrue(visReadIdx > flagCheckIdx,
                 "blit_general.slang must check hasTileGeneralFlag(...) before reading uVisBuffer");

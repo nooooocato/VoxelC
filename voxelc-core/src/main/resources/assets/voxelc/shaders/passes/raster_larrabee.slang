@@ -173,8 +173,7 @@ void classifyBatch(
         {
             if (covered)
             {
-                uint dummy = 0u;
-                InterlockedOr(g_BatchMasks[q], 1u << subblockId, dummy);
+                InterlockedOr(g_BatchMasks[q], 1u << subblockId);
                 localSlotsAccepted++;
             }
             if (laneId == 0u)
@@ -453,7 +452,7 @@ void rasterLarrabeeMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
             let entry = g_TileVis[sb * 32u + lane];
             if (isSplit)
             {
-                writeVisMaxPrechecked(uVisBuffer, pixelIdx, entry);
+                writeVisMaxPrecheckedNoReturn(uVisBuffer, pixelIdx, entry);
             }
             else
             {
@@ -470,36 +469,34 @@ void rasterLarrabeeMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
     let wAccepted = WaveActiveSum(localSlotsAccepted);
     if (WaveIsFirstLane())
     {
-        uint dummy = 0u;
-        InterlockedAdd(g_WgSharedAtomics, wAtomics, dummy);
-        InterlockedAdd(g_WgCutoutMaskHits, wMaskHits, dummy);
-        InterlockedAdd(g_WgEarlyZPruned, wEarlyZ, dummy);
-        InterlockedAdd(g_WgSlotsTested, wTested, dummy);
-        InterlockedAdd(g_WgSlotsAccepted, wAccepted, dummy);
+        InterlockedAdd(g_WgSharedAtomics, wAtomics);
+        InterlockedAdd(g_WgCutoutMaskHits, wMaskHits);
+        InterlockedAdd(g_WgEarlyZPruned, wEarlyZ);
+        InterlockedAdd(g_WgSlotsTested, wTested);
+        InterlockedAdd(g_WgSlotsAccepted, wAccepted);
     }
     GroupMemoryBarrierWithGroupSync();
     if (gtid == 0u)
     {
-        uint dummy = 0u;
         if (g_WgSharedAtomics > 0u)
         {
-            InterlockedAdd(uDiagCounters[DIAG_RASTER_SHARED_ATOMICS], g_WgSharedAtomics, dummy);
+            InterlockedAdd(uDiagCounters[DIAG_RASTER_SHARED_ATOMICS], g_WgSharedAtomics);
         }
         if (g_WgCutoutMaskHits > 0u)
         {
-            InterlockedAdd(uDiagCounters[DIAG_CUTOUT_MASK_HITS], g_WgCutoutMaskHits, dummy);
+            InterlockedAdd(uDiagCounters[DIAG_CUTOUT_MASK_HITS], g_WgCutoutMaskHits);
         }
         if (g_WgEarlyZPruned > 0u)
         {
-            InterlockedAdd(uDiagCounters[DIAG_SUBBLOCK_EARLYZ_PRUNED], g_WgEarlyZPruned, dummy);
+            InterlockedAdd(uDiagCounters[DIAG_SUBBLOCK_EARLYZ_PRUNED], g_WgEarlyZPruned);
         }
         if (g_WgSlotsTested > 0u)
         {
-            InterlockedAdd(uDiagCounters[DIAG_SUBBLOCK_SLOTS_TESTED], g_WgSlotsTested, dummy);
+            InterlockedAdd(uDiagCounters[DIAG_SUBBLOCK_SLOTS_TESTED], g_WgSlotsTested);
         }
         if (g_WgSlotsAccepted > 0u)
         {
-            InterlockedAdd(uDiagCounters[DIAG_SUBBLOCK_SLOTS_ACCEPTED], g_WgSlotsAccepted, dummy);
+            InterlockedAdd(uDiagCounters[DIAG_SUBBLOCK_SLOTS_ACCEPTED], g_WgSlotsAccepted);
         }
     }
 }

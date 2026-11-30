@@ -403,12 +403,10 @@ public void emitQuadToBin(
             for (uint tx = tx0; tx <= tx1; ++tx)
             {
                 let tileIdx = ty * numTilesX + tx;
-                uint prevTile = 0u;
-                InterlockedAdd(tileCounts[binBase + tileIdx], 1u, prevTile);
+                InterlockedAdd(tileCounts[binBase + tileIdx], 1u);
                 if (isGeneralOpaque)
                 {
-                    uint prevFlag = 0u;
-                    InterlockedOr(tileTotalCounts[tileIdx], kTileFlagHasGeneral, prevFlag);
+                    InterlockedOr(tileTotalCounts[tileIdx], kTileFlagHasGeneral);
                 }
             }
         }
@@ -418,24 +416,33 @@ public void emitQuadToBin(
     let hasPhase2Bin1 = WaveActiveAnyTrue(validLane && frame.hiZParams.x == 2u && binLayer == 1u);
     if (WaveIsFirstLane())
     {
-        uint prevR = 0u;
         if (validCount > 0u)
         {
-            InterlockedAdd(diagCounters[DIAG_RASTERIZED_QUADS], validCount, prevR);
+            InterlockedAdd(diagCounters[DIAG_RASTERIZED_QUADS], validCount);
         }
         if (tileRefsSum > 0u)
         {
-            InterlockedAdd(diagCounters[DIAG_BINNED_QUADS], tileRefsSum, prevR);
-            InterlockedAdd(diagCounters[DIAG_TOTAL_TILE_QUADS_SUM], tileRefsSum, prevR);
+            InterlockedAdd(diagCounters[DIAG_BINNED_QUADS], tileRefsSum);
+            InterlockedAdd(diagCounters[DIAG_TOTAL_TILE_QUADS_SUM], tileRefsSum);
         }
         if (ovCount > 0u)
         {
-            InterlockedAdd(diagCounters[DIAG_SETUP_OVERFLOWS], ovCount, prevR);
+            InterlockedAdd(diagCounters[DIAG_SETUP_OVERFLOWS], ovCount);
         }
         if (hasPhase2Bin1)
         {
             setupCountBuf[2] = 1u;
         }
+    }
+}
+
+// Wave-aggregated micro-quad diagnostic counter update shared by static and dynamic setup.
+public void addMicroQuadDiagWave(RWStructuredBuffer<uint> diagCounters)
+{
+    let microCount = WaveActiveCountBits(true);
+    if (microCount > 0u && WaveIsFirstLane())
+    {
+        InterlockedAdd(diagCounters[DIAG_MICRO_RASTERIZED_QUADS], microCount);
     }
 }
 
@@ -470,7 +477,12 @@ bool commitMicroQuadPixel(
     uint64_t packed,
     RWStructuredBuffer<uint64_t> visBuffer)
 {
-    return writeVisMaxPrechecked(visBuffer, pixelIdx, packed);
+    if (packed <= visBuffer[pixelIdx])
+    {
+        return false;
+    }
+    writeVisMaxPrecheckedNoReturn(visBuffer, pixelIdx, packed);
+    return true;
 }
 
 void recordMicroQuadTiles(
@@ -491,8 +503,7 @@ void recordMicroQuadTiles(
             let tileIdx = ty * numTilesX + tx;
             if ((tileTotalCounts[tileIdx] & flags) != flags)
             {
-                uint prevFlag = 0u;
-                InterlockedOr(tileTotalCounts[tileIdx], flags, prevFlag);
+                InterlockedOr(tileTotalCounts[tileIdx], flags);
             }
         }
     }
@@ -624,8 +635,7 @@ public bool rasterizeMicroQuadCutout(
     }
     if (maskHits > 0u)
     {
-        uint prevHits = 0u;
-        InterlockedAdd(diagCounters[DIAG_CUTOUT_MASK_HITS], maskHits, prevHits);
+        InterlockedAdd(diagCounters[DIAG_CUTOUT_MASK_HITS], maskHits);
     }
     return wroteAny;
 }

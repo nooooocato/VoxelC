@@ -42,3 +42,17 @@ public bool writeVisMaxPrechecked(
     InterlockedMax(visBuffer[pixelIdx], packed, prev);
     return packed > prev;
 }
+
+// Fire-and-forget Read-Before-Atomic Early-Z 64-bit InterlockedMax (RED.E.MAX.64).
+// Omits the previous-value return register when the caller only updates visBuffer.
+public void writeVisMaxPrecheckedNoReturn(
+    RWStructuredBuffer<uint64_t> visBuffer,
+    uint pixelIdx,
+    uint64_t packed)
+{
+    if (packed <= visBuffer[pixelIdx])
+    {
+        return;
+    }
+    InterlockedMax(visBuffer[pixelIdx], packed);
+}

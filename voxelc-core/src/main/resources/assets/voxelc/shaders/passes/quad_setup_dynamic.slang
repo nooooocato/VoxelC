@@ -68,8 +68,7 @@ void quadSetupDynamicMain(uint3 tid : SV_DispatchThreadID)
     {
         rasterizeMicroQuadOpaque(
             setup.rq, setup.pixelRect, frame.viewportAndTiles, uVisBuffer, uTileTotalCounts);
-        uint prevMicro = 0u;
-        InterlockedAdd(uDiagCounters[DIAG_MICRO_RASTERIZED_QUADS], 1u, prevMicro);
+        addMicroQuadDiagWave(uDiagCounters);
         return;
     }
 
@@ -94,8 +93,7 @@ void quadSetupDynamicMain(uint3 tid : SV_DispatchThreadID)
                 uCutoutAlphaMasks, g_Textures[NonUniformResourceIndex(texSlot)],
                 uVisBuffer, uTileTotalCounts, uDiagCounters);
         }
-        uint prevMicro = 0u;
-        InterlockedAdd(uDiagCounters[DIAG_MICRO_RASTERIZED_QUADS], 1u, prevMicro);
+        addMicroQuadDiagWave(uDiagCounters);
         return;
     }
 

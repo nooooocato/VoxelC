@@ -22,9 +22,9 @@
 - [x] Task: Phase Verification & Checkpoint (Refer to workflow.md)
 
 ## Phase 3: `PHASE2` 零复活 / 静止视角空转消除
-- [~] Task: 编写 `PHASE2` 静止视角跳过与运动保守回退单元测试（Red Phase）
-  - [ ] 在 `voxelc-core` 为 `VulkanFrameExecutor` 的 Phase-2 触发判定（静止视角跳过 vs 相机移动/旋转/区块更新保守执行）编写单元测试
-- [ ] Task: 实现 `PHASE2` 零复活 / 静止视角安全跳过
+- [x] Task: 编写 `PHASE2` 静止视角跳过与运动保守回退单元测试（Red Phase） `915a00f`
+  - [x] 在 `voxelc-core` 为 `VulkanFrameExecutor` 的 Phase-2 触发判定（静止视角跳过 vs 相机移动/旋转/区块更新保守执行）编写单元测试
+- [~] Task: 实现 `PHASE2` 零复活 / 静止视角安全跳过
   - [ ] 在 `VulkanFrameExecutor` 识别连续静止帧且无新区块上传/无动态图元遮挡变化的安全条件，跳过无效 `PHASE2` 重测，保留相机移动与旋转时 100% Zero-Hole 保守性
 - [ ] Task: Phase Verification & Checkpoint (Refer to workflow.md)
 

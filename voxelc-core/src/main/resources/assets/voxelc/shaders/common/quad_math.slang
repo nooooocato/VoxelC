@@ -231,6 +231,19 @@ bool isScreenRectOccludedByHiZWithSpan(
 
     let invMipSize = float2(1.0 / float(mipW), 1.0 / float(mipH));
     let mipF = float(mip);
+
+#ifndef USE_SAMPLER_FILTER_MINMAX
+#define USE_SAMPLER_FILTER_MINMAX 0
+#endif
+#if USE_SAMPLER_FILTER_MINMAX
+    if ((tx1 - tx0) <= 1u && (ty1 - ty0) <= 1u)
+    {
+        let uv = (float2(float(tx0 + tx1), float(ty0 + ty1)) * 0.5 + float2(0.5, 0.5)) * invMipSize;
+        let minHiZ = hiZSampler.SampleLevel(uv, mipF);
+        return maxRevZ < minHiZ;
+    }
+#endif
+
     var minHiZ = 1.0;
 
     for (uint ty = ty0; ty <= ty1; ++ty)

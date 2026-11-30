@@ -278,19 +278,12 @@ void tilePrefixSumMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
                 let mipCount = frame.hiZParams.y;
                 let baseW = max(frame.hiZParams.z, 1u);
                 let baseH = max(frame.hiZParams.w, 1u);
-                for (uint m = 0u; m < mipCount; ++m)
-                {
-                    if (hasResurrected)
-                    {
-                        let dstW = max(1u, baseW >> m);
-                        let dstH = max(1u, baseH >> m);
-                        uIndirectArgs[4u + m] = uint4((dstW + 7u) >> 3u, (dstH + 7u) >> 3u, 1u, 0u);
-                    }
-                    else
-                    {
-                        uIndirectArgs[4u + m] = uint4(0u, 1u, 1u, 0u);
-                    }
-                }
+                uIndirectArgs[4u] = hasResurrected
+                    ? uint4((baseW + 15u) >> 4u, (baseH + 15u) >> 4u, 1u, 0u)
+                    : uint4(0u, 1u, 1u, 0u);
+                uIndirectArgs[5u] = (hasResurrected && mipCount > 5u)
+                    ? uint4(1u, 1u, 1u, 0u)
+                    : uint4(0u, 1u, 1u, 0u);
             }
         }
     }

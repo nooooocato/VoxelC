@@ -4,11 +4,13 @@ import org.lwjgl.system.MemoryStack;
 import org.lwjgl.vulkan.AMDShaderCoreProperties;
 import org.lwjgl.vulkan.EXTMemoryBudget;
 import org.lwjgl.vulkan.EXTPciBusInfo;
+import org.lwjgl.vulkan.EXTSamplerFilterMinmax;
 import org.lwjgl.vulkan.EXTSubgroupSizeControl;
 import org.lwjgl.vulkan.VK10;
 import org.lwjgl.vulkan.VK11;
 import org.lwjgl.vulkan.VkExtensionProperties;
 import org.lwjgl.vulkan.VkPhysicalDevice;
+import org.lwjgl.vulkan.VkPhysicalDeviceFeatures2;
 import org.lwjgl.vulkan.VkPhysicalDeviceIDProperties;
 import org.lwjgl.vulkan.VkPhysicalDeviceMemoryBudgetPropertiesEXT;
 import org.lwjgl.vulkan.VkPhysicalDeviceMemoryProperties;
@@ -19,6 +21,7 @@ import org.lwjgl.vulkan.VkPhysicalDeviceProperties2;
 import org.lwjgl.vulkan.VkPhysicalDeviceShaderCorePropertiesAMD;
 import org.lwjgl.vulkan.VkPhysicalDeviceSubgroupProperties;
 import org.lwjgl.vulkan.VkPhysicalDeviceSubgroupSizeControlProperties;
+import org.lwjgl.vulkan.VkPhysicalDeviceVulkan12Features;
 
 import java.nio.ByteBuffer;
 import java.nio.IntBuffer;
@@ -68,6 +71,47 @@ public final class VulkanPhysicalDeviceProber {
             boolean subgroupSizeControl
     ) {
         return subgroupSizeControl && minSubgroupSize > 0 && minSubgroupSize <= 32 && maxSubgroupSize >= 32;
+    }
+
+    /**
+     * Returns whether {@code samplerFilterMinmax} hardware MIN/MAX sampler reduction is supported
+     * via Vulkan 1.2 core features or {@code VK_EXT_sampler_filter_minmax}.
+     *
+     * @param apiVersion              packed Vulkan API version
+     * @param extensions              supported device extension names
+     * @param vk12SamplerFilterMinmax {@code VkPhysicalDeviceVulkan12Features.samplerFilterMinmax}
+     * @return {@code true} when hardware MIN/MAX reduction sampling is available
+     */
+    public static boolean supportsSamplerFilterMinmax(
+            int apiVersion,
+            Set<String> extensions,
+            boolean vk12SamplerFilterMinmax
+    ) {
+        int major = VK10.VK_API_VERSION_MAJOR(apiVersion);
+        int minor = VK10.VK_API_VERSION_MINOR(apiVersion);
+        boolean hasVk12 = major > 1 || (major == 1 && minor >= 2);
+        if (hasVk12 && vk12SamplerFilterMinmax) {
+            return true;
+        }
+        return extensions != null
+                && extensions.contains(EXTSamplerFilterMinmax.VK_EXT_SAMPLER_FILTER_MINMAX_EXTENSION_NAME);
+    }
+
+    /**
+     * Probes whether {@code samplerFilterMinmax} is supported on a live {@link VkPhysicalDevice}.
+     *
+     * @param physicalDevice live Vulkan physical device
+     * @return {@code true} if {@code samplerFilterMinmax} is supported
+     */
+    public static boolean probeSamplerFilterMinmax(VkPhysicalDevice physicalDevice) {
+        Objects.requireNonNull(physicalDevice, "physicalDevice");
+        try (MemoryStack stack = MemoryStack.stackPush()) {
+            VkPhysicalDeviceProperties baseProps = VkPhysicalDeviceProperties.calloc(stack);
+            VK10.vkGetPhysicalDeviceProperties(physicalDevice, baseProps);
+            int apiVersion = baseProps.apiVersion();
+            Set<String> extensions = queryExtensions(physicalDevice, stack);
+            return querySamplerFilterMinmax(physicalDevice, apiVersion, extensions, stack);
+        }
     }
 
     /**
@@ -198,6 +242,7 @@ public final class VulkanPhysicalDeviceProber {
             }
 
             long dedicatedVram = queryDedicatedVramBytes(physicalDevice, hasVk11, extensions, stack);
+            boolean samplerFilterMinmax = querySamplerFilterMinmax(physicalDevice, apiVersion, extensions, stack);
             return new VulkanPhysicalDeviceInfo(
                     deviceName,
                     vendorId,
@@ -219,9 +264,32 @@ public final class VulkanPhysicalDeviceProber {
                     shaderBufferInt64Atomics,
                     shaderSharedInt64Atomics,
                     bindlessTextures,
-                    subgroupSizeControl
+                    subgroupSizeControl,
+                    samplerFilterMinmax
             );
         }
+    }
+
+    private static boolean querySamplerFilterMinmax(
+            VkPhysicalDevice physicalDevice,
+            int apiVersion,
+            Set<String> extensions,
+            MemoryStack stack
+    ) {
+        int major = VK10.VK_API_VERSION_MAJOR(apiVersion);
+        int minor = VK10.VK_API_VERSION_MINOR(apiVersion);
+        boolean hasVk12 = major > 1 || (major == 1 && minor >= 2);
+        boolean vk12Flag = false;
+        if (hasVk12) {
+            VkPhysicalDeviceVulkan12Features vk12Features = VkPhysicalDeviceVulkan12Features.calloc(stack)
+                    .sType$Default();
+            VkPhysicalDeviceFeatures2 features2 = VkPhysicalDeviceFeatures2.calloc(stack)
+                    .sType$Default()
+                    .pNext(vk12Features.address());
+            VK11.vkGetPhysicalDeviceFeatures2(physicalDevice, features2);
+            vk12Flag = vk12Features.samplerFilterMinmax();
+        }
+        return supportsSamplerFilterMinmax(apiVersion, extensions, vk12Flag);
     }
 
     private static Set<String> queryExtensions(VkPhysicalDevice physicalDevice, MemoryStack stack) {

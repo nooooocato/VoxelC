@@ -27,6 +27,7 @@ import java.util.Set;
  * @param shaderSharedInt64Atomics      whether {@code shaderSharedInt64Atomics} is available
  * @param bindlessTextures              whether bindless descriptor indexing is available
  * @param subgroupSizeControl           whether subgroup size control is available
+ * @param samplerFilterMinmax           whether {@code samplerFilterMinmax} MIN/MAX sampler reduction is available
  */
 public record VulkanPhysicalDeviceInfo(
         String deviceName,
@@ -49,8 +50,42 @@ public record VulkanPhysicalDeviceInfo(
         boolean shaderBufferInt64Atomics,
         boolean shaderSharedInt64Atomics,
         boolean bindlessTextures,
-        boolean subgroupSizeControl
+        boolean subgroupSizeControl,
+        boolean samplerFilterMinmax
 ) {
+
+    public VulkanPhysicalDeviceInfo(
+            String deviceName,
+            int vendorId,
+            int deviceId,
+            int deviceType,
+            int apiVersion,
+            int maxComputeSharedMemorySize,
+            int maxComputeWorkGroupInvocations,
+            int subgroupSize,
+            int minSubgroupSize,
+            int maxSubgroupSize,
+            int amdComputeUnits,
+            long dedicatedVramBytes,
+            byte[] deviceUuid,
+            byte[] deviceLuid,
+            PciBusInfo pciBusInfo,
+            Set<String> extensions,
+            boolean shaderInt64,
+            boolean shaderBufferInt64Atomics,
+            boolean shaderSharedInt64Atomics,
+            boolean bindlessTextures,
+            boolean subgroupSizeControl
+    ) {
+        this(
+                deviceName, vendorId, deviceId, deviceType, apiVersion,
+                maxComputeSharedMemorySize, maxComputeWorkGroupInvocations,
+                subgroupSize, minSubgroupSize, maxSubgroupSize, amdComputeUnits,
+                dedicatedVramBytes, deviceUuid, deviceLuid, pciBusInfo, extensions,
+                shaderInt64, shaderBufferInt64Atomics, shaderSharedInt64Atomics,
+                bindlessTextures, subgroupSizeControl, false
+        );
+    }
 
     public VulkanPhysicalDeviceInfo {
         Objects.requireNonNull(deviceName, "deviceName");

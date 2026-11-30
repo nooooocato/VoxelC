@@ -2,6 +2,7 @@ package dev.voxelc.core.vulkan.runtime;
 
 import dev.voxelc.core.arena.ArenaPoolBackend;
 import dev.voxelc.core.arena.ArenaPoolId;
+import dev.voxelc.core.hardware.VulkanPhysicalDeviceProber;
 import org.lwjgl.PointerBuffer;
 import org.lwjgl.system.MemoryStack;
 import org.lwjgl.system.MemoryUtil;
@@ -19,6 +20,7 @@ import org.lwjgl.vulkan.VkDevice;
 import org.lwjgl.vulkan.VkImageCreateInfo;
 import org.lwjgl.vulkan.VkImageViewCreateInfo;
 import org.lwjgl.vulkan.VkSamplerCreateInfo;
+import org.lwjgl.vulkan.VkSamplerReductionModeCreateInfo;
 
 import java.nio.ByteBuffer;
 import java.nio.LongBuffer;
@@ -86,6 +88,7 @@ public final class VmaVulkanRuntime implements ArenaPoolBackend, AutoCloseable {
 
     private final VkDevice device;
     private final long allocator;
+    private final boolean samplerFilterMinmax;
     private final Map<ArenaPoolId, GpuBuffer> arenaPools = new EnumMap<>(ArenaPoolId.class);
     private final List<PendingStagingCopy> pendingCopies = new ArrayList<>();
     private final List<GpuBuffer> retiredStaging = new ArrayList<>();
@@ -116,6 +119,7 @@ public final class VmaVulkanRuntime implements ArenaPoolBackend, AutoCloseable {
             }
             this.allocator = pAlloc.get(0);
         }
+        this.samplerFilterMinmax = VulkanPhysicalDeviceProber.probeSamplerFilterMinmax(device.getPhysicalDevice());
     }
 
     /** @return underlying LWJGL {@link VkDevice}. */
@@ -241,9 +245,9 @@ public final class VmaVulkanRuntime implements ArenaPoolBackend, AutoCloseable {
                 createDeviceBuffer(s.frameUniformsBytes(), uniformAndSsbo),
                 createDeviceBuffer(s.shadingUniformsBytes(), uniformAndSsbo),
                 createDeviceBuffer(s.diagCountersBytes(), diagFlags),
-                createImageWithViews(VK10.VK_FORMAT_R32_SFLOAT, width, height, s.hiZMipCount()),
-                createImageWithViews(VK10.VK_FORMAT_R8G8B8A8_UNORM, width, height, 1),
-                createImageWithViews(VK10.VK_FORMAT_R32_SFLOAT, width, height, 1)
+                createImageWithViews(VK10.VK_FORMAT_R32_SFLOAT, width, height, s.hiZMipCount(), samplerFilterMinmax),
+                createImageWithViews(VK10.VK_FORMAT_R8G8B8A8_UNORM, width, height, 1, false),
+                createImageWithViews(VK10.VK_FORMAT_R32_SFLOAT, width, height, 1, false)
         );
         viewportImagesInitialized = false;
         return viewportResources;
@@ -321,7 +325,7 @@ public final class VmaVulkanRuntime implements ArenaPoolBackend, AutoCloseable {
         }
     }
 
-    private GpuImage createImageWithViews(int format, int width, int height, int mipLevels) {
+    private GpuImage createImageWithViews(int format, int width, int height, int mipLevels, boolean minReduction) {
         try (MemoryStack stack = MemoryStack.stackPush()) {
             VkImageCreateInfo imgInfo = VkImageCreateInfo.calloc(stack)
                     .sType(VK10.VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO)
@@ -352,7 +356,7 @@ public final class VmaVulkanRuntime implements ArenaPoolBackend, AutoCloseable {
             for (int m = 0; m < mipLevels; m++) {
                 mipViews[m] = mipLevels == 1 ? fullView : createImageView(stack, image, format, m, 1);
             }
-            long sampler = createNearestClampSampler(stack);
+            long sampler = createHiZOrNearestClampSampler(stack, minReduction);
             return new GpuImage(image, pAlloc.get(0), fullView, mipViews, sampler, format, width, height, mipLevels);
         }
     }
@@ -377,17 +381,24 @@ public final class VmaVulkanRuntime implements ArenaPoolBackend, AutoCloseable {
         return pView.get(0);
     }
 
-    private long createNearestClampSampler(MemoryStack stack) {
+    private long createHiZOrNearestClampSampler(MemoryStack stack, boolean minReduction) {
+        int filter = minReduction ? VK10.VK_FILTER_LINEAR : VK10.VK_FILTER_NEAREST;
         VkSamplerCreateInfo samplerInfo = VkSamplerCreateInfo.calloc(stack)
                 .sType(VK10.VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO)
-                .magFilter(VK10.VK_FILTER_NEAREST)
-                .minFilter(VK10.VK_FILTER_NEAREST)
+                .magFilter(filter)
+                .minFilter(filter)
                 .mipmapMode(VK10.VK_SAMPLER_MIPMAP_MODE_NEAREST)
                 .addressModeU(VK10.VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE)
                 .addressModeV(VK10.VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE)
                 .addressModeW(VK10.VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE)
                 .minLod(0.0f)
                 .maxLod(16.0f);
+        if (minReduction) {
+            VkSamplerReductionModeCreateInfo reduction = VkSamplerReductionModeCreateInfo.calloc(stack)
+                    .sType(VK12.VK_STRUCTURE_TYPE_SAMPLER_REDUCTION_MODE_CREATE_INFO)
+                    .reductionMode(VK12.VK_SAMPLER_REDUCTION_MODE_MIN);
+            samplerInfo.pNext(reduction.address());
+        }
         LongBuffer pSampler = stack.mallocLong(1);
         int err = VK10.vkCreateSampler(device, samplerInfo, null, pSampler);
         if (err != VK10.VK_SUCCESS) {

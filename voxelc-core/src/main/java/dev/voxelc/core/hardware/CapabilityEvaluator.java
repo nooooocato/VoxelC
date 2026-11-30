@@ -33,6 +33,7 @@ public final class CapabilityEvaluator {
      * @param shaderSharedInt64Atomics whether optional {@code shaderSharedInt64Atomics} is enabled
      * @param bindlessTextures         whether optional Vulkan 1.2 bindless descriptor indexing is enabled
      * @param subgroupSizeControl      whether optional subgroup size control is enabled
+     * @param samplerFilterMinmax      whether optional Vulkan 1.2 {@code samplerFilterMinmax} is enabled
      */
     public record CapabilityInput(
             boolean enabledByUser,
@@ -43,10 +44,29 @@ public final class CapabilityEvaluator {
             String initFailureReason,
             boolean shaderSharedInt64Atomics,
             boolean bindlessTextures,
-            boolean subgroupSizeControl
+            boolean subgroupSizeControl,
+            boolean samplerFilterMinmax
     ) {
         public CapabilityInput {
             initFailureReason = initFailureReason == null ? "" : initFailureReason;
+        }
+
+        public CapabilityInput(
+                boolean enabledByUser,
+                boolean vulkanBackendAvailable,
+                boolean shaderInt64,
+                boolean shaderBufferInt64Atomics,
+                boolean initFailed,
+                String initFailureReason,
+                boolean shaderSharedInt64Atomics,
+                boolean bindlessTextures,
+                boolean subgroupSizeControl
+        ) {
+            this(
+                    enabledByUser, vulkanBackendAvailable, shaderInt64, shaderBufferInt64Atomics,
+                    initFailed, initFailureReason, shaderSharedInt64Atomics, bindlessTextures,
+                    subgroupSizeControl, false
+            );
         }
     }
 
@@ -58,17 +78,29 @@ public final class CapabilityEvaluator {
      * @param shaderSharedInt64Atomics whether optional 64-bit shared-memory atomics are usable
      * @param bindlessTextures         whether optional bindless textures are usable
      * @param subgroupSizeControl      whether optional subgroup size control is usable
+     * @param samplerFilterMinmax      whether optional {@code samplerFilterMinmax} MIN/MAX reduction is usable
      */
     public record CapabilityDecision(
             BackendStatus status,
             String reason,
             boolean shaderSharedInt64Atomics,
             boolean bindlessTextures,
-            boolean subgroupSizeControl
+            boolean subgroupSizeControl,
+            boolean samplerFilterMinmax
     ) {
         public CapabilityDecision {
             Objects.requireNonNull(status, "status");
             Objects.requireNonNull(reason, "reason");
+        }
+
+        public CapabilityDecision(
+                BackendStatus status,
+                String reason,
+                boolean shaderSharedInt64Atomics,
+                boolean bindlessTextures,
+                boolean subgroupSizeControl
+        ) {
+            this(status, reason, shaderSharedInt64Atomics, bindlessTextures, subgroupSizeControl, false);
         }
 
         /**
@@ -122,7 +154,8 @@ public final class CapabilityEvaluator {
                 reason,
                 input.shaderSharedInt64Atomics(),
                 input.bindlessTextures(),
-                input.subgroupSizeControl()
+                input.subgroupSizeControl(),
+                input.samplerFilterMinmax()
         );
     }
 }

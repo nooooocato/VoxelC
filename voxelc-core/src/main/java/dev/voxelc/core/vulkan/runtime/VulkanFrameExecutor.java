@@ -509,23 +509,53 @@ public final class VulkanFrameExecutor {
         long[] mipViews = vr.hizPyramid().mipViews();
 
         try (MemoryStack stack = MemoryStack.stackPush()) {
-            IntBuffer pc = stack.mallocInt(5);
-            for (int m = 0; m < mips; m++) {
-                int srcMip = m == 0 ? 0 : m - 1;
-                int srcW = ViewportSizing.mipDim(w, srcMip);
-                int srcH = ViewportSizing.mipDim(h, srcMip);
-                int dstW = ViewportSizing.mipDim(w, m);
-                int dstH = ViewportSizing.mipDim(h, m);
-                pushDescriptors(cmd, p,
-                        new long[] { vr.visBuffer().buffer() },
-                        null, null,
-                        new long[] { mipViews[srcMip], mipViews[m] }, false);
-                pc.put(0, m == 0 ? 0 : 1).put(1, srcW).put(2, srcH).put(3, dstW).put(4, dstH);
+            IntBuffer pc = stack.mallocInt(6);
+            int lastMip = Math.max(0, mips - 1);
+
+            // Pass A: visBuffer -> Mip 0..4 in 16x16 workgroups (1 dispatch + 1 barrier).
+            int passAMips = Math.min(mips, 5);
+            long[] passAViews = new long[] {
+                    mipViews[0],
+                    mipViews[0],
+                    mipViews[Math.min(1, lastMip)],
+                    mipViews[Math.min(2, lastMip)],
+                    mipViews[Math.min(3, lastMip)],
+                    mipViews[Math.min(4, lastMip)],
+                    mipViews[Math.min(4, lastMip)],
+                    mipViews[Math.min(4, lastMip)]
+            };
+            pushDescriptors(cmd, p, new long[] { vr.visBuffer().buffer() }, null, null, passAViews, false);
+            pc.put(0, 0).put(1, w).put(2, h).put(3, passAMips).put(4, w).put(5, h);
+            VK10.vkCmdPushConstants(cmd, p.pipelineLayout(), VK10.VK_SHADER_STAGE_COMPUTE_BIT, 0, pc);
+            if (indirect) {
+                VK10.vkCmdDispatchIndirect(cmd, vr.indirectDispatchArgs().buffer(), hiZBuildIndirectOffset(0));
+            } else {
+                VK10.vkCmdDispatch(cmd, Math.max(1, (w + 15) / 16), Math.max(1, (h + 15) / 16), 1);
+            }
+            emitComputeBarrier(cmd);
+
+            // Pass B: Mip 4 -> Mip 5..N-1 in a single 16x16 workgroup (1 dispatch + 1 barrier).
+            if (mips > 5) {
+                int passBMips = Math.min(mips - 5, 7);
+                int mip4W = ViewportSizing.mipDim(w, 4);
+                int mip4H = ViewportSizing.mipDim(h, 4);
+                long[] passBViews = new long[] {
+                        mipViews[4],
+                        mipViews[5],
+                        mipViews[Math.min(6, lastMip)],
+                        mipViews[Math.min(7, lastMip)],
+                        mipViews[Math.min(8, lastMip)],
+                        mipViews[Math.min(9, lastMip)],
+                        mipViews[Math.min(10, lastMip)],
+                        mipViews[Math.min(11, lastMip)]
+                };
+                pushDescriptors(cmd, p, new long[] { vr.visBuffer().buffer() }, null, null, passBViews, false);
+                pc.put(0, 1).put(1, mip4W).put(2, mip4H).put(3, passBMips).put(4, w).put(5, h);
                 VK10.vkCmdPushConstants(cmd, p.pipelineLayout(), VK10.VK_SHADER_STAGE_COMPUTE_BIT, 0, pc);
                 if (indirect) {
-                    VK10.vkCmdDispatchIndirect(cmd, vr.indirectDispatchArgs().buffer(), hiZBuildIndirectOffset(m));
+                    VK10.vkCmdDispatchIndirect(cmd, vr.indirectDispatchArgs().buffer(), hiZBuildIndirectOffset(1));
                 } else {
-                    VK10.vkCmdDispatch(cmd, Math.max(1, (dstW + 7) / 8), Math.max(1, (dstH + 7) / 8), 1);
+                    VK10.vkCmdDispatch(cmd, 1, 1, 1);
                 }
                 emitComputeBarrier(cmd);
             }

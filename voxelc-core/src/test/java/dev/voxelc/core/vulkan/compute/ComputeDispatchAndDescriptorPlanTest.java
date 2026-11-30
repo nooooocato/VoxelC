@@ -54,7 +54,7 @@ class ComputeDispatchAndDescriptorPlanTest {
         assertPassSchema(ComputePassId.TILE_PREFIX_SUM, 11, 0, 0, 0, false);
         assertPassSchema(ComputePassId.TILE_SCATTER, 5, 0, 0, 0, false);
         assertPassSchema(ComputePassId.RASTER_LARRABEE, 13, 1, 0, 0, true);
-        assertPassSchema(ComputePassId.HIZ_BUILD, 1, 0, 2, 20, false);
+        assertPassSchema(ComputePassId.HIZ_BUILD, 1, 0, 8, 24, false);
         assertPassSchema(ComputePassId.BLIT_VOXEL, 10, 2, 2, 0, false);
         assertPassSchema(ComputePassId.BLIT_GENERAL, 8, 2, 2, 0, true);
         assertPassSchema(ComputePassId.DEBUG_BLIT, 7, 1, 2, 0, false);
@@ -136,12 +136,18 @@ class ComputeDispatchAndDescriptorPlanTest {
 
         ComputeDispatchTemplate template = new ComputeDispatchTemplate(registry, new RecordingComputeSink());
 
-        // Missing push constants (HIZ_BUILD requires 20B)
+        // Missing push constants (HIZ_BUILD requires 24B)
         assertThrows(IllegalStateException.class, () ->
                 template.pass(ComputePassId.HIZ_BUILD)
                         .ssbo(1L)
                         .storageImage(2L)
                         .storageImage(3L)
+                        .storageImage(4L)
+                        .storageImage(5L)
+                        .storageImage(6L)
+                        .storageImage(7L)
+                        .storageImage(8L)
+                        .storageImage(9L)
                         .dispatch(8, 8, 1)
         );
 
@@ -150,7 +156,7 @@ class ComputeDispatchAndDescriptorPlanTest {
                 template.pass(ComputePassId.HIZ_BUILD)
                         .ssbo(1L)
                         .storageImage(2L)
-                        .pushConstants(ByteBuffer.allocate(20))
+                        .pushConstants(ByteBuffer.allocate(24))
                         .dispatch(8, 8, 1)
         );
     }

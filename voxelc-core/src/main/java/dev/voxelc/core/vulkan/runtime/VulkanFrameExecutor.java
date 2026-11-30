@@ -221,16 +221,16 @@ public final class VulkanFrameExecutor {
         markTs(timestampSink, VulkanTimestampProfiler.Pass.QUAD_SETUP, true);
         recordQuadSetup(cmd, pipelines, runtime, vr, activeSectionSlots, atlasView, atlasSmp, bindlessDescriptorSet);
         markTs(timestampSink, VulkanTimestampProfiler.Pass.QUAD_SETUP, false);
-        emitComputeBarrier(cmd);
 
-        // Pass 1b: quad_setup_dynamic (Stream 2 dynamic entities, block entities, particles)
+        // Pass 1b: quad_setup_dynamic (Stream 2 dynamic entities, block entities, particles).
+        // No barrier needed between 1a and 1b: both share buffers only via atomics and disjoint setupIdx.
         if (dynamicQuadCount > 0 && dynamicQuadsBuffer != 0L) {
             markTs(timestampSink, VulkanTimestampProfiler.Pass.QUAD_SETUP_DYNAMIC, true);
             recordQuadSetupDynamic(
                     cmd, pipelines, runtime, vr, dynBuf, dynamicQuadCount, atlasView, atlasSmp, bindlessDescriptorSet);
             markTs(timestampSink, VulkanTimestampProfiler.Pass.QUAD_SETUP_DYNAMIC, false);
-            emitComputeBarrier(cmd);
         }
+        emitComputeBarrier(cmd);
 
         // Pass 2a: tile_prefix_sum
         markTs(timestampSink, VulkanTimestampProfiler.Pass.TILE_PREFIX_SUM, true);

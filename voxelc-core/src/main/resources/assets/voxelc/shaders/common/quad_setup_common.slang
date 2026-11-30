@@ -450,13 +450,10 @@ bool evalMicroQuadPixel(
     RasterQuad rq,
     int px,
     int py,
-    uint width,
     out float3 p,
-    out uint pixelIdx,
     out uint64_t packed)
 {
     p = float3(float(px) + 0.5, float(py) + 0.5, 1.0);
-    pixelIdx = 0u;
     packed = EMPTY_VIS_ENTRY;
     if (!testFiveEdges(rq, p))
     {
@@ -467,7 +464,6 @@ bool evalMicroQuadPixel(
     {
         return false;
     }
-    pixelIdx = uint(py) * width + uint(px);
     packed = packVis64(revZ, rq.primId);
     return true;
 }
@@ -522,17 +518,18 @@ public bool rasterizeMicroQuadOpaque(
     let numTilesX = viewportAndTiles.z;
     var wroteAny = false;
 
-    for (int py = pixelRect.y; py <= pixelRect.w; ++py)
+    uint rowIdx = uint(pixelRect.y) * width;
+    for (int py = pixelRect.y; py <= pixelRect.w; ++py, rowIdx += width)
     {
         for (int px = pixelRect.x; px <= pixelRect.z; ++px)
         {
             float3 p;
-            uint pixelIdx;
             uint64_t packed;
-            if (!evalMicroQuadPixel(rq, px, py, width, p, pixelIdx, packed))
+            if (!evalMicroQuadPixel(rq, px, py, p, packed))
             {
                 continue;
             }
+            let pixelIdx = rowIdx + uint(px);
             if (commitMicroQuadPixel(pixelIdx, packed, visBuffer))
             {
                 wroteAny = true;
@@ -570,17 +567,18 @@ public bool rasterizeMicroQuadCutout(
     var wroteAny = false;
     var maskHits = 0u;
 
-    for (int py = pixelRect.y; py <= pixelRect.w; ++py)
+    uint rowIdx = uint(pixelRect.y) * width;
+    for (int py = pixelRect.y; py <= pixelRect.w; ++py, rowIdx += width)
     {
         for (int px = pixelRect.x; px <= pixelRect.z; ++px)
         {
             float3 p;
-            uint pixelIdx;
             uint64_t packed;
-            if (!evalMicroQuadPixel(rq, px, py, width, p, pixelIdx, packed))
+            if (!evalMicroQuadPixel(rq, px, py, p, packed))
             {
                 continue;
             }
+            let pixelIdx = rowIdx + uint(px);
             // Read-Before-Atomic Early-Z BEFORE alpha test (Spec 4.4).
             if (packed <= visBuffer[pixelIdx])
             {

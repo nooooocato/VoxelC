@@ -116,12 +116,14 @@ final class Tier1MicroArchContractTest {
         String dynSrc = Files.readString(
                 Path.of("src/main/resources/assets/voxelc/shaders/passes/quad_setup_dynamic.slang"),
                 StandardCharsets.UTF_8);
-        assertTrue(dynSrc.contains("WaveActiveCountBits(true)"),
-                "quad_setup_dynamic.slang must wave-aggregate DIAG_MICRO_RASTERIZED_QUADS");
+        assertTrue(dynSrc.contains("addMicroQuadDiagWave(uDiagCounters)"),
+                "quad_setup_dynamic.slang must wave-aggregate DIAG_MICRO_RASTERIZED_QUADS via addMicroQuadDiagWave");
 
         String commonSrc = Files.readString(
                 Path.of("src/main/resources/assets/voxelc/shaders/common/quad_setup_common.slang"),
                 StandardCharsets.UTF_8);
+        assertTrue(commonSrc.contains("WaveActiveCountBits(true)"),
+                "quad_setup_common.slang addMicroQuadDiagWave must use WaveActiveCountBits(true)");
         assertTrue(commonSrc.contains("rowIdx += width"),
                 "quad_setup_common.slang micro-quad loop must hoist row base and increment by width");
     }

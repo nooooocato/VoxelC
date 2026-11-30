@@ -47,6 +47,7 @@ groupshared uint g_WgCutoutMaskHits;
 groupshared uint g_WgEarlyZPruned;
 groupshared uint g_WgSlotsTested;
 groupshared uint g_WgSlotsAccepted;
+groupshared uint g_DirtySbMask;
 
 GeneralQuad loadGeneralQuadForPrim(uint primId)
 {
@@ -195,9 +196,11 @@ void rasterizeBatch(
     bool isCutoutPass,
     inout uint localSharedAtomics,
     inout uint localMaskHits,
-    inout bool wroteAnyPixel
+    inout bool wroteAnyPixel,
+    inout uint dirtySbMask
 )
 {
+    let isWave32 = WaveGetLaneCount() == 32u;
     for (uint q = 0u; q < batchCount; ++q)
     {
         var sbMask = g_BatchMasks[q] & warpSubblockMask;
@@ -212,6 +215,7 @@ void rasterizeBatch(
         {
             let sb = firstbitlow(sbMask);
             sbMask &= (sbMask - 1u);
+            var sbWrote = false;
 
             let lx = (sb & 3u) * 8u + (laneId & 7u);
             let ly = (sb >> 2u) * 4u + (laneId >> 3u);
@@ -277,9 +281,21 @@ void rasterizeBatch(
                             g_TileVis[localIdx] = packed;
                             localSharedAtomics++;
                             wroteAnyPixel = true;
+                            sbWrote = true;
                         }
                     }
                 }
+            }
+            if (isWave32)
+            {
+                if (WaveActiveAnyTrue(sbWrote))
+                {
+                    dirtySbMask |= (1u << sb);
+                }
+            }
+            else if (sbWrote)
+            {
+                dirtySbMask |= (1u << sb);
             }
         }
     }
@@ -310,6 +326,7 @@ void rasterLarrabeeMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
         g_WgEarlyZPruned = 0u;
         g_WgSlotsTested = 0u;
         g_WgSlotsAccepted = 0u;
+        g_DirtySbMask = 0u;
     }
 
     // 1. Preload global visBuffer into 8 KiB Subblock-Major shared memory (Spec 4.4).
@@ -343,6 +360,7 @@ void rasterLarrabeeMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
     var localEarlyZPruned = 0u;
     var localSlotsTested = 0u;
     var localSlotsAccepted = 0u;
+    var dirtySbMask = 0u;
 
     // 2. Subpass 0: Opaque quads (with Cutout index compaction & periodic Early-Z refresh).
     uint batchIdx = 0u;
@@ -381,7 +399,7 @@ void rasterLarrabeeMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
         var wroteAnyPixel = false;
         rasterizeBatch(
             laneId, tileOriginX, tileOriginY, width, height, batchCount, warpSubblockMask,
-            false, localSharedAtomics, localMaskHits, wroteAnyPixel);
+            false, localSharedAtomics, localMaskHits, wroteAnyPixel, dirtySbMask);
 
         if (WaveActiveAnyTrue(wroteAnyPixel) && WaveIsFirstLane())
         {
@@ -432,31 +450,52 @@ void rasterLarrabeeMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
             var unusedWrote = false;
             rasterizeBatch(
                 laneId, tileOriginX, tileOriginY, width, height, batchCount, warpSubblockMask,
-                true, localSharedAtomics, localMaskHits, unusedWrote);
+                true, localSharedAtomics, localMaskHits, unusedWrote, dirtySbMask);
             GroupMemoryBarrierWithGroupSync();
         }
     }
 
-    // 4. Dual-mode writeout (Spec 4.4 & 5.3).
-    for (uint i = gtid; i < 1024u; i += 128u)
+    // 4. Dual-mode writeout (Spec 4.4 & 5.3) — skip clean subblocks via dirtySbMask.
+    if (WaveGetLaneCount() == 32u)
     {
-        let sb = i >> 5u;
-        let lane = i & 31u;
-        let lx = (sb & 3u) * 8u + (lane & 7u);
-        let ly = (sb >> 2u) * 4u + (lane >> 3u);
-        let px = tileOriginX + lx;
-        let py = tileOriginY + ly;
-        if (px < width && py < height)
+        if (laneId == 0u && dirtySbMask != 0u)
         {
-            let pixelIdx = py * width + px;
-            let entry = g_TileVis[sb * 32u + lane];
-            if (isSplit)
+            InterlockedOr(g_DirtySbMask, dirtySbMask);
+        }
+    }
+    else if (dirtySbMask != 0u)
+    {
+        InterlockedOr(g_DirtySbMask, dirtySbMask);
+    }
+    GroupMemoryBarrierWithGroupSync();
+
+    let dirtyMask = g_DirtySbMask;
+    if (dirtyMask != 0u)
+    {
+        for (uint i = gtid; i < 1024u; i += 128u)
+        {
+            let sb = i >> 5u;
+            if ((dirtyMask & (1u << sb)) == 0u)
             {
-                writeVisMaxPrecheckedNoReturn(uVisBuffer, pixelIdx, entry);
+                continue;
             }
-            else
+            let lane = i & 31u;
+            let lx = (sb & 3u) * 8u + (lane & 7u);
+            let ly = (sb >> 2u) * 4u + (lane >> 3u);
+            let px = tileOriginX + lx;
+            let py = tileOriginY + ly;
+            if (px < width && py < height)
             {
-                uVisBuffer[pixelIdx] = entry;
+                let pixelIdx = py * width + px;
+                let entry = g_TileVis[sb * 32u + lane];
+                if (isSplit)
+                {
+                    writeVisMaxPrecheckedNoReturn(uVisBuffer, pixelIdx, entry);
+                }
+                else
+                {
+                    uVisBuffer[pixelIdx] = entry;
+                }
             }
         }
     }

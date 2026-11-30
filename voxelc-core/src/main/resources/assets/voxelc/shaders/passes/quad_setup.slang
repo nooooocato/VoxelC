@@ -90,9 +90,10 @@ bool tryCullQuadByHiZ(
 
 
 void processStream0Quad(
-    FrameUniforms frame, uint slot, uint localIdx, float3 secOrigin, bool testHiZ, bool recordOccluded)
+    FrameUniforms frame, uint slot, uint voxelQuadOffset, uint localIdx, float3 secOrigin,
+    bool testHiZ, bool recordOccluded)
 {
-    let q = uQuads[uSectionMetas[slot].voxelQuadOffset + localIdx];
+    let q = uQuads[voxelQuadOffset + localIdx];
     let dir = unpackQuadDir(q);
     let pos = float3(unpackQuadPos(q));
     let size = float2(unpackQuadSize(q));
@@ -146,9 +147,10 @@ void processStream0Quad(
 }
 
 void processStream1Quad(
-    FrameUniforms frame, uint slot, uint localIdx, float3 secOrigin, bool testHiZ, bool recordOccluded)
+    FrameUniforms frame, uint slot, uint generalQuadOffset, uint localIdx, float3 secOrigin,
+    bool testHiZ, bool recordOccluded)
 {
-    let gq = uStaticGeneralQuads[uSectionMetas[slot].generalQuadOffset + localIdx];
+    let gq = uStaticGeneralQuads[generalQuadOffset + localIdx];
     let renderLayer = getGeneralRenderLayer(gq);
     let primId = packStaticPrimId(PRIM_STREAM_STATIC_GENERAL, slot, localIdx);
     let isTriangle = isGeneralTriangle(gq);
@@ -240,11 +242,11 @@ void quadSetupMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
                 let secOrigin = float3(secDelta) * 16.0 - frame.camFracAndMaxDist.xyz;
                 if (streamType == PRIM_STREAM_STATIC_VOXEL)
                 {
-                    processStream0Quad(frame, slot, localIdx, secOrigin, true, false);
+                    processStream0Quad(frame, slot, meta.voxelQuadOffset, localIdx, secOrigin, true, false);
                 }
                 else if (streamType == PRIM_STREAM_STATIC_GENERAL)
                 {
-                    processStream1Quad(frame, slot, localIdx, secOrigin, true, false);
+                    processStream1Quad(frame, slot, meta.generalQuadOffset, localIdx, secOrigin, true, false);
                 }
             }
         }
@@ -345,12 +347,12 @@ void quadSetupMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
     // 1. Stream 0 (Opaque 8B greedy voxel quads) runs BEFORE Stream 1 (Spec 4.4).
     for (uint i = gtid; i < meta.voxelQuadCount; i += kCullLocalX)
     {
-        processStream0Quad(frame, slot, i, secOrigin, testPerQuadHiZ, recordPerQuadHiZ);
+        processStream0Quad(frame, slot, meta.voxelQuadOffset, i, secOrigin, testPerQuadHiZ, recordPerQuadHiZ);
     }
 
     // 2. Stream 1 (Static 80B GeneralQuads: opaque, cutout, translucent).
     for (uint i = gtid; i < meta.generalQuadCount; i += kCullLocalX)
     {
-        processStream1Quad(frame, slot, i, secOrigin, testPerQuadHiZ, recordPerQuadHiZ);
+        processStream1Quad(frame, slot, meta.generalQuadOffset, i, secOrigin, testPerQuadHiZ, recordPerQuadHiZ);
     }
 }

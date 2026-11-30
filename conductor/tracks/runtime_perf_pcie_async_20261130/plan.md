@@ -1,13 +1,14 @@
 # Implementation Plan: Runtime Fluency, Zero-Alloc Java, Ring Staging/PCIe Telemetry & Zero-Contract GPU Perf (`runtime_perf_pcie_async_20261130`)
 
 ## Phase 1: 完整 PCIe 可观测性与缺失 Timestamp 补齐（FR-5）
-- [~] Task: 编写 PCIe 遥测扩展与缺失 Timestamp 单元测试（Red Phase）
-  - [ ] 在 `voxelc-api` 与 `voxelc-agent` 为 `FrameTelemetryRecord` 的 `pcieCopyCount`、`pcieReadbackBytes`、`BandwidthEstimator`、`MetricsJsonSerializer` 与 `DetailedF7HudFormatter` 编写单元测试
-  - [ ] 在 `voxelc-core` 为 `VulkanTimestampProfiler` 新增的 `TRANSFER` 与 `QUAD_SETUP_DYNAMIC` 硬件 Query 槽位与非阻塞回读编写单元测试
-- [ ] Task: 实现全链路 PCIe 统计、Timestamp 补齐与前端/HUD 接入
-  - [ ] 扩展 `FrameTelemetryRecord` 并修复 `VoxelCLiveRenderer.publishTelemetry` 硬编码 `stagingUploadBytes = 0L` 与 `activeSections` 错传问题
-  - [ ] 在 `VmaVulkanRuntime`、`VulkanDynamicQuadRing`、`SectionSortOrder` 与 `VoxelCGpuTelemetry` 统计每帧上传字节、拷贝提交次数与回读字节，并记录 `TRANSFER` 与 `QUAD_SETUP_DYNAMIC` 硬件时间戳
-  - [ ] 在 `MetricsJsonSerializer`、Web Inspector 前端资产与 `DetailedF7HudFormatter` 展示 PCIe 上传带宽（MB/s）、拷贝次数、`TRANSFER` 与 `QUAD_SETUP_DYNAMIC` 耗时
+- [x] Task: 编写 PCIe 遥测扩展与缺失 Timestamp 单元测试（Red Phase） 909b5c0
+  - [x] 在 `voxelc-api` 与 `voxelc-agent` 为 `FrameTelemetryRecord` 的 `pcieCopyCount`、`pcieReadbackBytes`、`BandwidthEstimator`、`MetricsJsonSerializer` 与 `DetailedF7HudFormatter` 编写单元测试
+  - [x] 在 `voxelc-core` 为 `VulkanTimestampProfiler` 新增的 `TRANSFER` 与 `QUAD_SETUP_DYNAMIC` 硬件 Query 槽位与非阻塞回读编写单元测试
+- [x] Task: 实现全链路 PCIe 统计、Timestamp 补齐与前端/HUD 接入 909b5c0
+  - [x] 扩展 `FrameTelemetryRecord` 并修复 `VoxelCLiveRenderer.publishTelemetry` 硬编码 `stagingUploadBytes = 0L` 与 `activeSections` 错传问题
+  - [x] 在 `VmaVulkanRuntime`、`VulkanDynamicQuadRing`、`SectionSortOrder` 与 `VoxelCGpuTelemetry` 统计每帧上传字节、拷贝提交次数与回读字节，并记录 `TRANSFER` 与 `QUAD_SETUP_DYNAMIC` 硬件时间戳
+  - [x] 在 `MetricsJsonSerializer`、Web Inspector 前端资产与 `DetailedF7HudFormatter` 展示 PCIe 上传带宽（MB/s）、拷贝次数、`TRANSFER` 与 `QUAD_SETUP_DYNAMIC` 耗时
+  - [x] 附带修复：`gpuTotalMs` 优先返回 span 导致 `unattributedGpuMs` 恒为 0；上传/回读拷贝计数拆分
 - [ ] Task: Phase Verification & Checkpoint (Refer to workflow.md)
 
 ## Phase 2: 零重编缩放、真异步热重载与磁盘双缓存（FR-1）

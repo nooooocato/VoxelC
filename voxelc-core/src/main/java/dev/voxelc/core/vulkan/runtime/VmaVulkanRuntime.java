@@ -3,6 +3,7 @@ package dev.voxelc.core.vulkan.runtime;
 import dev.voxelc.core.arena.ArenaPoolBackend;
 import dev.voxelc.core.arena.ArenaPoolId;
 import dev.voxelc.core.hardware.VulkanPhysicalDeviceProber;
+import dev.voxelc.core.telemetry.TransferStatsLedger;
 import org.lwjgl.PointerBuffer;
 import org.lwjgl.system.MemoryStack;
 import org.lwjgl.system.MemoryUtil;
@@ -93,6 +94,7 @@ public final class VmaVulkanRuntime implements ArenaPoolBackend, AutoCloseable {
     private final Map<ArenaPoolId, GpuBuffer> arenaPools = new EnumMap<>(ArenaPoolId.class);
     private final List<PendingStagingCopy> pendingCopies = new ArrayList<>();
     private final List<GpuBuffer> retiredStaging = new ArrayList<>();
+    private final TransferStatsLedger transferStats = new TransferStatsLedger();
     private ViewportResources viewportResources;
     private boolean viewportImagesInitialized;
     private boolean closed;
@@ -241,10 +243,23 @@ public final class VmaVulkanRuntime implements ArenaPoolBackend, AutoCloseable {
                 region.get(0).set(0L, copy.dstOffset(), copy.byteLength());
                 VK10.vkCmdCopyBuffer(cmd, copy.staging().buffer(), copy.dstBuffer(), region);
                 retiredStaging.add(copy.staging());
+                transferStats.recordUpload(copy.byteLength(), 1);
             }
         }
         pendingCopies.clear();
         return true;
+    }
+
+    /**
+     * Returns the per-frame PCIe transfer ledger owned by this runtime.
+     *
+     * <p>Upload bytes and copy counts are accumulated by {@link #writePool}/
+     * {@link #flushPendingUploads}; readback bytes are reported by the telemetry owner.
+     *
+     * @return transfer statistics ledger
+     */
+    public TransferStatsLedger transferStats() {
+        return transferStats;
     }
 
     /**

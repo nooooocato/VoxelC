@@ -1,6 +1,7 @@
 package dev.voxelc.core.vulkan.compute;
 
 import dev.voxelc.core.layout.PrimId;
+import dev.voxelc.core.telemetry.TransferStatsLedger;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.Arrays;
@@ -66,6 +67,22 @@ public final class SectionSortOrder {
          * @param chunkData      stack-allocated little-endian {@link ByteBuffer} (size &lt;= 16 KiB)
          */
         void updateBuffer(long dstBuffer, long dstOffsetBytes, ByteBuffer chunkData);
+
+        /**
+         * Wraps this sink so every uploaded chunk is also reported to {@code ledger} as one PCIe
+         * transfer, keeping {@code vkCmdUpdateBuffer} bandwidth visible without touching call sites.
+         *
+         * @param ledger transfer statistics ledger owned by the Vulkan runtime
+         * @return recording sink
+         */
+        default ChunkUploadSink recordingTo(TransferStatsLedger ledger) {
+            Objects.requireNonNull(ledger, "ledger");
+            return (dstBuffer, dstOffsetBytes, chunkData) -> {
+                int byteLength = chunkData.remaining();
+                updateBuffer(dstBuffer, dstOffsetBytes, chunkData);
+                ledger.recordUpload(byteLength, 1);
+            };
+        }
     }
 
     private int[] sortedSlots = new int[0];

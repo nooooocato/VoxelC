@@ -2,6 +2,7 @@ package dev.voxelc.core.vulkan.runtime;
 
 import dev.voxelc.core.arena.DynamicQuadRingBuffer;
 import dev.voxelc.core.layout.GeneralQuadLayout;
+import dev.voxelc.core.telemetry.TransferStatsLedger;
 import org.lwjgl.PointerBuffer;
 import org.lwjgl.system.MemoryStack;
 import org.lwjgl.system.MemoryUtil;
@@ -41,6 +42,7 @@ public final class VulkanDynamicQuadRing implements DynamicQuadRingBuffer.Dynami
     private final long allocator;
     private final int capacityQuads;
     private final long slotByteSize;
+    private final TransferStatsLedger transferStats;
     private final RingSlot[] slots = new RingSlot[FRAMES_IN_FLIGHT];
 
     private int activeSlot;
@@ -61,6 +63,7 @@ public final class VulkanDynamicQuadRing implements DynamicQuadRingBuffer.Dynami
                     "capacityQuads must be in [1, " + DynamicQuadRingBuffer.MAX_CAPACITY_QUADS + "], got " + capacityQuads);
         }
         this.allocator = runtime.allocatorHandle();
+        this.transferStats = runtime.transferStats();
         this.capacityQuads = capacityQuads;
         this.slotByteSize = (long) capacityQuads * GeneralQuadLayout.BYTE_SIZE;
         try {
@@ -115,6 +118,7 @@ public final class VulkanDynamicQuadRing implements DynamicQuadRingBuffer.Dynami
             region.get(0).set(0L, 0L, pendingCopyBytes);
             VK10.vkCmdCopyBuffer(cmd, slot.stagingBuffer(), slot.deviceBuffer(), region);
         }
+        transferStats.recordUpload(pendingCopyBytes, 1);
         pendingCopySlot = -1;
         pendingCopyBytes = 0;
         return true;

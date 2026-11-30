@@ -6,18 +6,18 @@ import java.util.Objects;
 import org.lwjgl.vulkan.VK10;
 
 /**
- * Triple-buffered Vulkan GPU timestamp profiler ({@code 3 frames x 26 queries = 78 queries})
+ * Triple-buffered Vulkan GPU timestamp profiler ({@code 3 frames x 30 queries = 90 queries})
  * with 16-ordinal {@link Pass} tracking, {@code measuredPassesMask}, and strict exclusion of nested
  * {@link Pass#HIZ_BUILD} and enclosing {@link Pass#FRAME_SPAN} from {@code gpuTotalMs}
- * (Spec Sections 3.3 &amp; 5.3).
+ * (Spec Sections 3.3 &amp; 5.3, plus FR-5 {@link Pass#TRANSFER}/{@link Pass#QUAD_SETUP_DYNAMIC}).
  */
 public final class VulkanTimestampProfiler {
 
     /** Number of buffered frame slots in the query ring. */
     public static final int FRAMES_IN_FLIGHT = 3;
-    /** Number of timestamp queries per frame slot (13 start/end pairs). */
-    public static final int QUERIES_PER_FRAME = 26;
-    /** Total queries allocated in the Vulkan {@code VkQueryPool} ({@code 3 * 26 = 78}). */
+    /** Number of timestamp queries per frame slot (15 start/end pairs). */
+    public static final int QUERIES_PER_FRAME = 30;
+    /** Total queries allocated in the Vulkan {@code VkQueryPool} ({@code 3 * 30 = 90}). */
     public static final int TOTAL_QUERIES = FRAMES_IN_FLIGHT * QUERIES_PER_FRAME;
     /** Non-blocking 64-bit readback flags required by Spec Section 3.3. */
     public static final int READBACK_FLAGS =
@@ -27,6 +27,10 @@ public final class VulkanTimestampProfiler {
      * 16-ordinal GPU pass enum matching {@link FrameTelemetryRecord#PASS_COUNT}.
      * Exactly 14 passes are disjoint (summed into {@code gpuTotalMs}); {@link #HIZ_BUILD} (nested)
      * and {@link #FRAME_SPAN} (enclosing) are excluded from {@code gpuTotalMs}.
+     *
+     * <p>{@link #QUAD_SETUP_DYNAMIC} and {@link #TRANSFER} gained dedicated query pairs under FR-5;
+     * {@link #GBUFFER_RESOLVE} and {@link #POST_PROCESS} remain ordinal placeholders without
+     * hardware queries because no such pass exists in the current pipeline.
      */
     public enum Pass {
         CLEAR(0, 1, true),
@@ -42,7 +46,8 @@ public final class VulkanTimestampProfiler {
         RESOLVE(20, 21, true),
         DEBUG_BLIT(22, 23, true),
         FRAME_SPAN(24, 25, false),
-        QUAD_SETUP_DYNAMIC(-1, -1, true),
+        QUAD_SETUP_DYNAMIC(26, 27, true),
+        TRANSFER(28, 29, true),
         GBUFFER_RESOLVE(-1, -1, true),
         POST_PROCESS(-1, -1, true);
 
@@ -84,9 +89,9 @@ public final class VulkanTimestampProfiler {
         }
 
         /**
-         * Returns whether this pass is one of the 14 disjoint passes summed into {@code gpuTotalMs}.
+         * Returns whether this pass is one of the disjoint passes summed into {@code gpuTotalMs}.
          *
-         * @return {@code true} for disjoint passes; {@code false} for {@link #HIZ_BUILD} and {@link #FRAME_SPAN}
+         * @return {@code true} for disjoint passes; {@code false} for nested/enclosing passes
          */
         public boolean includedInGpuTotal() {
             return includedInGpuTotal;
@@ -125,8 +130,9 @@ public final class VulkanTimestampProfiler {
      * Immutable readback snapshot for one completed frame slot.
      *
      * @param readbackFrameIndex frame index whose GPU timestamps were read back ({@code -1} if none)
-     * @param measuredPassesMask 16-bit bitmask of passes with valid measurements
-     * @param passTimingsMs      16-element per-pass timings in ms ({@code Double.NaN} for unmeasured passes)
+     * @param measuredPassesMask bitmask of passes with valid measurements
+     * @param passTimingsMs      {@link FrameTelemetryRecord#PASS_COUNT}-element per-pass timings in ms
+     *                           ({@code Double.NaN} for unmeasured passes)
      * @param gpuTotalMs         sum of measured disjoint passes ({@code Double.NaN} if none measured)
      * @param gpuSpanMs          enclosing {@link Pass#FRAME_SPAN} duration ({@code Double.NaN} if unmeasured)
      * @param hiZBuildMs         nested {@link Pass#HIZ_BUILD} duration ({@code Double.NaN} if unmeasured)

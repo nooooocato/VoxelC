@@ -15,6 +15,10 @@ import java.util.Objects;
 public final class DetailedF7HudFormatter implements DetailedHudProvider {
 
     private static final String NA = "n/a";
+    /** Ordinal of {@code VulkanTimestampProfiler.Pass.TRANSFER} in {@link FrameTelemetryRecord}. */
+    private static final int TRANSFER_PASS_ORDINAL = 14;
+    /** Ordinal of {@code VulkanTimestampProfiler.Pass.QUAD_SETUP_DYNAMIC}. */
+    private static final int QUAD_SETUP_DYNAMIC_PASS_ORDINAL = 13;
 
     private final FrameTelemetryRing ring;
 
@@ -84,9 +88,11 @@ public final class DetailedF7HudFormatter implements DetailedHudProvider {
                 "[VoxelC|Status] Mode=" + r.viewMode().displayLabel() + " Bottleneck=" + bottleneck,
                 "[VoxelC|Frame] Index=" + r.frameIndex() + " Interval=" + intervalStr
                         + " Viewport=" + r.viewportWidth() + "x" + r.viewportHeight(),
-                "[VoxelC|CPU] Total=" + fmtMs(r.cpuTotalMs()) + " Staging=" + r.stagingUploadBytes() + "B",
+                "[VoxelC|CPU] Total=" + fmtMs(r.cpuTotalMs()) + " Staging=" + r.stagingUploadBytes() + "B"
+                        + " UpCopies=" + r.pcieCopyCount(),
                 "[VoxelC|GPU] Total=" + gpuTotalStr + " Span=" + gpuSpanStr + " Unattributed=" + unattributedStr,
-                "[VoxelC|Pass0] Clear=" + passStr(r, 0, active) + " QuadSetup=" + passStr(r, 1, active),
+                "[VoxelC|Pass0] Clear=" + passStr(r, 0, active) + " QuadSetup=" + passStr(r, 1, active)
+                        + " QsDyn=" + passStr(r, QUAD_SETUP_DYNAMIC_PASS_ORDINAL, active),
                 "[VoxelC|Pass2] PrefixSum=" + passStr(r, 2, active) + " Scatter=" + passStr(r, 3, active),
                 "[VoxelC|Pass3] Larrabee=" + passStr(r, 4, active) + " HiZ=" + passStr(r, 5, active)
                         + " Phase2=" + passStr(r, 6, active),
@@ -110,6 +116,12 @@ public final class DetailedF7HudFormatter implements DetailedHudProvider {
                 "[VoxelC|Subblock] Accept=" + subblockAcceptStr
                         + " SharedAtomics=" + (occAvail ? Integer.toString(r.diagnosticCounter(17)) : NA),
                 "[VoxelC|Arena] Resident=" + r.residentSections() + " SlotBound=" + r.activeSectionSlotBound(),
+                "[VoxelC|PCIe] Upload=" + (active ? r.stagingUploadBytes() + "B" : NA)
+                        + " Readback=" + (active ? r.pcieReadbackBytes() + "B" : NA)
+                        + " UpCopies=" + (active ? Integer.toString(r.pcieCopyCount()) : NA)
+                        + " RbCopies=" + (active ? Integer.toString(r.pcieReadbackCopyCount()) : NA)
+                        + " UpBW=" + (active && bw.pcieUploadBytes() > 0L ? fmtGbps(bw.pcieUploadGbps()) : NA)
+                        + " Transfer=" + passStr(r, TRANSFER_PASS_ORDINAL, active),
                 "[VoxelC|Bandwidth] Est=" + String.format(Locale.ROOT, "%.2f GB/s", bw.gbps())
                         + " (" + bw.estimatedBytes() + "B)",
                 "[VoxelC|Hardware] " + hw.gpuName() + " [" + hw.architectureTier() + " CU=" + hw.computeUnits() + "]"
@@ -120,9 +132,9 @@ public final class DetailedF7HudFormatter implements DetailedHudProvider {
         return List.of(
                 "[VoxelC|Status] Mode=n/a Bottleneck=INACTIVE",
                 "[VoxelC|Frame] Index=n/a Interval=n/a Viewport=n/a",
-                "[VoxelC|CPU] Total=n/a Staging=n/a",
+                "[VoxelC|CPU] Total=n/a Staging=n/a UpCopies=n/a",
                 "[VoxelC|GPU] Total=n/a Span=n/a Unattributed=n/a",
-                "[VoxelC|Pass0] Clear=n/a QuadSetup=n/a",
+                "[VoxelC|Pass0] Clear=n/a QuadSetup=n/a QsDyn=n/a",
                 "[VoxelC|Pass2] PrefixSum=n/a Scatter=n/a",
                 "[VoxelC|Pass3] Larrabee=n/a HiZ=n/a Phase2=n/a",
                 "[VoxelC|Pass4] BlitVoxel=n/a BlitGeneral=n/a DebugBlit=n/a",
@@ -135,6 +147,7 @@ public final class DetailedF7HudFormatter implements DetailedHudProvider {
                 "[VoxelC|Hotspot] HeaviestTile=n/a Imbalance=n/a Overflows=n/a",
                 "[VoxelC|Subblock] Accept=n/a SharedAtomics=n/a",
                 "[VoxelC|Arena] Resident=n/a SlotBound=n/a",
+                "[VoxelC|PCIe] Upload=n/a Readback=n/a UpCopies=n/a RbCopies=n/a UpBW=n/a Transfer=n/a",
                 "[VoxelC|Bandwidth] Est=n/a",
                 "[VoxelC|Hardware] unknown [OTHER]"
         );
@@ -154,5 +167,9 @@ public final class DetailedF7HudFormatter implements DetailedHudProvider {
 
     private static String fmtMs(double ms) {
         return String.format(Locale.ROOT, "%.2fms", ms);
+    }
+
+    private static String fmtGbps(double gbps) {
+        return String.format(Locale.ROOT, "%.2fGB/s", gbps);
     }
 }

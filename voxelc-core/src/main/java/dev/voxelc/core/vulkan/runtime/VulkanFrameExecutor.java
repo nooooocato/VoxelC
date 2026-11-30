@@ -192,13 +192,20 @@ public final class VulkanFrameExecutor {
 
         int hiZMode = frameUniformsBytes.getInt(frameUniformsBytes.position() + FrameUniformsLayout.OFFSET_HIZ_PARAMS);
 
+        // FR-5: the TRANSFER window covers every PCIe staging/update copy plus the transfer->compute
+        // barrier that publishes them. It is opened before the first byte is staged and closed right
+        // after the barrier, so all host-to-device traffic is attributed to exactly one GPU window.
+        markTs(timestampSink, VulkanTimestampProfiler.Pass.TRANSFER, true);
         boolean hadPendingUploads = runtime.flushPendingUploads(cmd);
+        markStagingUpdate(cmd, runtime, vr.frameUniforms().buffer(), frameUniformsBytes);
+        markStagingUpdate(cmd, runtime, vr.shadingUniforms().buffer(), shadingUniformsBytes);
+        // vkCmdFillBuffer writes a GPU-side constant and moves no host data, so it is deliberately
+        // not attributed to the PCIe ledger (FR-5 counts only vkCmdCopyBuffer/vkCmdUpdateBuffer).
+        VK10.vkCmdFillBuffer(cmd, vr.occludedSectionList().buffer(), 0L, Integer.BYTES, 0);
         boolean runPhase2 = PHASE2_SKIP_POLICY.shouldExecutePhase2(
                 hiZMode, frameUniformsBytes, hadPendingUploads, dynamicQuadCount);
-        VK10.vkCmdUpdateBuffer(cmd, vr.frameUniforms().buffer(), 0L, frameUniformsBytes.slice());
-        VK10.vkCmdUpdateBuffer(cmd, vr.shadingUniforms().buffer(), 0L, shadingUniformsBytes.slice());
-        VK10.vkCmdFillBuffer(cmd, vr.occludedSectionList().buffer(), 0L, Integer.BYTES, 0);
         emitTransferToComputeBarrier(cmd, runtime, vr, target);
+        markTs(timestampSink, VulkanTimestampProfiler.Pass.TRANSFER, false);
 
         long dynBuf = dynamicQuadsBuffer != 0L ? dynamicQuadsBuffer : poolOrFallback(runtime, ArenaPoolId.STATIC_GENERAL_QUAD, vr.visBuffer().buffer());
         long atlasView = blockAtlasView != 0L ? blockAtlasView : vr.overlayColor().fullView();
@@ -312,6 +319,13 @@ public final class VulkanFrameExecutor {
         if (sink != null) {
             sink.record(pass, isStart);
         }
+    }
+
+    /** Records a {@code vkCmdUpdateBuffer} transfer and attributes its bytes to the PCIe ledger. */
+    private static void markStagingUpdate(
+            VkCommandBuffer cmd, VmaVulkanRuntime runtime, long dstBuffer, ByteBuffer src) {
+        VK10.vkCmdUpdateBuffer(cmd, dstBuffer, 0L, src.slice());
+        runtime.transferStats().recordUpload(src.remaining(), 1);
     }
 
     private static void recordQuadSetup(

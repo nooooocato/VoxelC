@@ -9,16 +9,19 @@ import java.util.Objects;
  * @param viewMode                active {@link DebugViewMode} for this frame
  * @param frameIntervalMs         wall-clock interval between frames in milliseconds ({@code 0.0} if unavailable)
  * @param cpuTotalMs              CPU frame preparation and command recording time in milliseconds
- * @param measuredPassesMask      16-bit bitmask of GPU passes with available timestamp measurements
- * @param passTimingsMs           16-element array of per-pass GPU timings in milliseconds
+ * @param measuredPassesMask      bitmask of GPU passes with available timestamp measurements
+ * @param passTimingsMs           {@link #PASS_COUNT}-element array of per-pass GPU timings in milliseconds
  * @param diagnosticCounters      20-element array of {@code GpuDiagnosticCounters} readback values
  * @param gpuTotalMs              sum of disjoint measured GPU passes in milliseconds ({@code NaN} if unavailable)
  * @param gpuSpanMs               enclosing GPU frame span in milliseconds ({@code NaN} if unavailable)
  * @param viewportWidth           active viewport width in pixels
  * @param viewportHeight          active viewport height in pixels
  * @param residentSections        number of currently resident terrain sections in the arena
- * @param activeSectionSlotBound  upper bound on active section slots
+ * @param activeSectionSlotBound  upper bound of section slots actually dispatched to {@code quad_setup} on this frame
  * @param stagingUploadBytes      bytes staged to GPU buffers on this frame
+ * @param pcieCopyCount           host-to-device {@code vkCmdCopyBuffer}/{@code vkCmdUpdateBuffer} submissions this frame
+ * @param pcieReadbackCopyCount   device-to-host readback copy submissions this frame
+ * @param pcieReadbackBytes       bytes read back from GPU to host this frame
  * @param rasterCountersAvailable whether occupancy diagnostic counters {@code [15..19]} are valid
  * @param hardwareSnapshot        probed hardware and adaptive solver snapshot (defaults to {@link HardwareSnapshot#UNKNOWN})
  */
@@ -37,14 +40,20 @@ public record FrameTelemetryRecord(
         int residentSections,
         int activeSectionSlotBound,
         long stagingUploadBytes,
+        int pcieCopyCount,
+        int pcieReadbackCopyCount,
+        long pcieReadbackBytes,
         boolean rasterCountersAvailable,
         HardwareSnapshot hardwareSnapshot
 ) {
 
     /**
      * Number of tracked GPU profiler pass slots.
+     *
+     * <p>Grew from 16 to 17 under FR-5 to carry the {@code TRANSFER} PCIe window; this is a
+     * purely CPU-side telemetry ordinal list and does not touch any GPU {@code std430} contract.
      */
-    public static final int PASS_COUNT = 16;
+    public static final int PASS_COUNT = 17;
 
     /**
      * Number of 32-bit GPU diagnostic counters (80 bytes total).
@@ -71,12 +80,89 @@ public record FrameTelemetryRecord(
         if (hardwareSnapshot == null) {
             hardwareSnapshot = HardwareSnapshot.UNKNOWN;
         }
+        if (pcieCopyCount < 0) {
+            throw new IllegalArgumentException("pcieCopyCount must be >= 0, got " + pcieCopyCount);
+        }
+        if (pcieReadbackCopyCount < 0) {
+            throw new IllegalArgumentException("pcieReadbackCopyCount must be >= 0, got " + pcieReadbackCopyCount);
+        }
+        if (pcieReadbackBytes < 0L) {
+            throw new IllegalArgumentException("pcieReadbackBytes must be >= 0, got " + pcieReadbackBytes);
+        }
+        if (stagingUploadBytes < 0L) {
+            throw new IllegalArgumentException("stagingUploadBytes must be >= 0, got " + stagingUploadBytes);
+        }
+    }
+
+    /**
+     * Backward-compatible constructor for callers that predate FR-5 PCIe counters.
+     *
+     * <p>Equivalent to passing {@code pcieCopyCount = 0}, {@code pcieReadbackCopyCount = 0} and
+     * {@code pcieReadbackBytes = 0}.
+     *
+     * @param frameIndex              monotonic rendered frame index
+     * @param viewMode                active {@link DebugViewMode} for this frame
+     * @param frameIntervalMs         wall-clock interval between frames in milliseconds
+     * @param cpuTotalMs              CPU frame preparation and command recording time in milliseconds
+     * @param measuredPassesMask      bitmask of GPU passes with available timestamp measurements
+     * @param passTimingsMs           per-pass GPU timings in milliseconds
+     * @param diagnosticCounters      {@code GpuDiagnosticCounters} readback values
+     * @param gpuTotalMs              sum of disjoint measured GPU passes in milliseconds
+     * @param gpuSpanMs               enclosing GPU frame span in milliseconds
+     * @param viewportWidth           active viewport width in pixels
+     * @param viewportHeight          active viewport height in pixels
+     * @param residentSections        number of currently resident terrain sections in the arena
+     * @param activeSectionSlotBound  upper bound of section slots actually dispatched on this frame
+     * @param stagingUploadBytes      bytes staged to GPU buffers on this frame
+     * @param rasterCountersAvailable whether occupancy diagnostic counters {@code [15..19]} are valid
+     * @param hardwareSnapshot        probed hardware and adaptive solver snapshot
+     */
+    public FrameTelemetryRecord(
+            long frameIndex,
+            DebugViewMode viewMode,
+            double frameIntervalMs,
+            double cpuTotalMs,
+            int measuredPassesMask,
+            double[] passTimingsMs,
+            int[] diagnosticCounters,
+            double gpuTotalMs,
+            double gpuSpanMs,
+            int viewportWidth,
+            int viewportHeight,
+            int residentSections,
+            int activeSectionSlotBound,
+            long stagingUploadBytes,
+            boolean rasterCountersAvailable,
+            HardwareSnapshot hardwareSnapshot
+    ) {
+        this(frameIndex, viewMode, frameIntervalMs, cpuTotalMs, measuredPassesMask, passTimingsMs,
+                diagnosticCounters, gpuTotalMs, gpuSpanMs, viewportWidth, viewportHeight,
+                residentSections, activeSectionSlotBound, stagingUploadBytes, 0, 0, 0L,
+                rasterCountersAvailable, hardwareSnapshot);
+    }
+
+    /**
+     * Returns the total PCIe bytes moved this frame: uploads plus host readback.
+     *
+     * @return {@code stagingUploadBytes + pcieReadbackBytes}
+     */
+    public long totalPcieBytes() {
+        return stagingUploadBytes + pcieReadbackBytes;
+    }
+
+    /**
+     * Returns all copy/update submissions this frame, host-to-device uploads plus device-to-host readbacks.
+     *
+     * @return total copy submissions
+     */
+    public int totalPcieCopyCount() {
+        return pcieCopyCount + pcieReadbackCopyCount;
     }
 
     /**
      * Returns a defensive copy of the per-pass GPU timings array.
      *
-     * @return cloned 16-element timings array
+     * @return cloned {@link #PASS_COUNT}-element timings array
      */
     @Override
     public double[] passTimingsMs() {

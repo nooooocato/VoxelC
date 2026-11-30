@@ -13,22 +13,23 @@ class VulkanTimestampProfilerTest {
     @Test
     void ringConstantsAndPassEnumMatchSpecSection33() {
         assertEquals(3, VulkanTimestampProfiler.FRAMES_IN_FLIGHT);
-        assertEquals(26, VulkanTimestampProfiler.QUERIES_PER_FRAME);
-        assertEquals(78, VulkanTimestampProfiler.TOTAL_QUERIES);
+        assertEquals(30, VulkanTimestampProfiler.QUERIES_PER_FRAME);
+        assertEquals(90, VulkanTimestampProfiler.TOTAL_QUERIES);
         assertEquals(FrameTelemetryRecord.PASS_COUNT, VulkanTimestampProfiler.Pass.values().length);
 
         long disjointCount = java.util.Arrays.stream(VulkanTimestampProfiler.Pass.values())
                 .filter(VulkanTimestampProfiler.Pass::includedInGpuTotal)
                 .count();
-        assertEquals(14L, disjointCount);
+        assertEquals(15L, disjointCount);
         assertFalse(VulkanTimestampProfiler.Pass.HIZ_BUILD.includedInGpuTotal());
         assertFalse(VulkanTimestampProfiler.Pass.FRAME_SPAN.includedInGpuTotal());
 
         assertEquals(0, VulkanTimestampProfiler.baseQueryIndex(0));
-        assertEquals(26, VulkanTimestampProfiler.baseQueryIndex(1));
-        assertEquals(52, VulkanTimestampProfiler.baseQueryIndex(2));
+        assertEquals(30, VulkanTimestampProfiler.baseQueryIndex(1));
+        assertEquals(60, VulkanTimestampProfiler.baseQueryIndex(2));
         assertEquals(0, VulkanTimestampProfiler.baseQueryIndex(3));
-        assertEquals(77, VulkanTimestampProfiler.endQueryIndex(2, VulkanTimestampProfiler.Pass.FRAME_SPAN));
+        assertEquals(25, VulkanTimestampProfiler.endQueryIndex(0, VulkanTimestampProfiler.Pass.FRAME_SPAN));
+        assertEquals(89, VulkanTimestampProfiler.endQueryIndex(2, VulkanTimestampProfiler.Pass.TRANSFER));
     }
 
     @Test
@@ -48,7 +49,7 @@ class VulkanTimestampProfilerTest {
         // On frame 3, reads back frame 0 (firstQuery = 0)
         VulkanTimestampProfiler.Snapshot snap = profiler.readback(3L, (firstQuery, count, flags, out) -> {
             assertEquals(0, firstQuery);
-            assertEquals(26, count);
+            assertEquals(VulkanTimestampProfiler.QUERIES_PER_FRAME, count);
             assertEquals(
                     VK10.VK_QUERY_RESULT_64_BIT | VK10.VK_QUERY_RESULT_WITH_AVAILABILITY_BIT,
                     flags

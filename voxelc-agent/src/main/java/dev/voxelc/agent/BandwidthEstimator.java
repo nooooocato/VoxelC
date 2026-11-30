@@ -19,10 +19,12 @@ public final class BandwidthEstimator {
     /**
      * Immutable bandwidth estimate result.
      *
-     * @param estimatedBytes estimated total bytes transferred on the frame
-     * @param gbps           effective throughput in gigabytes per second (SI {@code 1e9} bytes/sec)
+     * @param estimatedBytes estimated total GPU memory traffic on the frame
+     * @param gbps           effective GPU throughput in gigabytes per second (SI {@code 1e9} bytes/sec)
+     * @param pcieUploadBytes PCIe host-to-device bytes staged this frame
+     * @param pcieUploadGbps  PCIe upload throughput in GB/s over the same GPU window
      */
-    public record BandwidthEstimate(long estimatedBytes, double gbps) {
+    public record BandwidthEstimate(long estimatedBytes, double gbps, long pcieUploadBytes, double pcieUploadGbps) {
     }
 
     /**
@@ -50,11 +52,10 @@ public final class BandwidthEstimator {
             bytes = stagingBytes;
         }
 
-        double gpuWindowMs = selectGpuWindowMs(record.gpuSpanMs(), record.gpuTotalMs());
-        double gbps = bytes <= 0L
-                ? 0.0
-                : (bytes / 1e9) / (Math.max(gpuWindowMs, MIN_GPU_WINDOW_MS) / 1000.0);
-        return new BandwidthEstimate(bytes, gbps);
+        double gpuWindowMs = Math.max(selectGpuWindowMs(record.gpuSpanMs(), record.gpuTotalMs()), MIN_GPU_WINDOW_MS);
+        double gbps = bytes <= 0L ? 0.0 : (bytes / 1e9) / (gpuWindowMs / 1000.0);
+        double pcieUploadGbps = stagingBytes <= 0L ? 0.0 : (stagingBytes / 1e9) / (gpuWindowMs / 1000.0);
+        return new BandwidthEstimate(bytes, gbps, stagingBytes, pcieUploadGbps);
     }
 
     private static double selectGpuWindowMs(double gpuSpanMs, double gpuTotalMs) {

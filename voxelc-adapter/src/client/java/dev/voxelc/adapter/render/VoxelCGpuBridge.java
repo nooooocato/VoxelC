@@ -114,6 +114,7 @@ final class VoxelCGpuBridge implements AutoCloseable {
     private boolean loggedFirstDispatch;
     private boolean loggedSkippedFrameWarning;
     private boolean loggedMissingMainTargetWarning;
+    private int lastDispatchedSectionSlots;
     private boolean closed;
 
     /**
@@ -289,6 +290,8 @@ final class VoxelCGpuBridge implements AutoCloseable {
         loggedSkippedFrameWarning = false;
         int w = Math.max(1, viewportWidth);
         int h = Math.max(1, viewportHeight);
+        // Reset PCIe transfer accounting before any copy is recorded for this frame (FR-5).
+        gpuTelemetry.beginTransferFrame();
 
         VmaVulkanRuntime.ViewportResources vr = runtime.viewportResources();
         if (vr == null || vr.sizing().width() != w || vr.sizing().height() != h) {
@@ -360,25 +363,29 @@ final class VoxelCGpuBridge implements AutoCloseable {
                 compactDispatchSlots
         );
         if (dispatchedSections >= 0) {
-            sectionSortOrder.uploadFilteredSlots(cmd, vr.sectionOrder().buffer(), compactDispatchSlots, dispatchedSections);
+            sectionSortOrder.uploadFilteredSlots(
+                    vr.sectionOrder().buffer(), compactDispatchSlots, dispatchedSections,
+                    pciRecordingSink(cmd));
             arena.touchSectionSlots(compactDispatchSlots, dispatchedSections, frameIndex);
             sectionSortDirty = false;
         } else {
             sectionSortOrder.updateAndUpload(
-                    cmd,
                     vr.sectionOrder().buffer(),
                     lastCamX,
                     lastCamY,
                     lastCamZ,
                     arena.activeSectionSlotBound(),
                     arena,
-                    sectionSortDirty);
+                    sectionSortDirty,
+                    pciRecordingSink(cmd));
             sectionSortDirty = false;
             dispatchedSections = arena.activeSectionSlotBound();
         }
 
         ShadingUniformsLayout.ShadingUniforms shadingUniforms =
                 RenderpearlCameraExtractor.buildShadingUniforms(camFrame);
+
+        lastDispatchedSectionSlots = dispatchedSections;
 
         frameUniformsBuf.clear();
         FrameUniformsLayout.writeTo(frameUniforms, frameUniformsBuf, 0);
@@ -464,6 +471,30 @@ final class VoxelCGpuBridge implements AutoCloseable {
         return arena != null ? arena.residentCount() : 0;
     }
 
+    /**
+     * Builds a {@code sectionOrder} chunk sink that records {@code vkCmdUpdateBuffer} transfers into
+     * this frame's PCIe ledger, so zoom/pan re-sorts show up as upload bandwidth (FR-5).
+     *
+     * @param cmd active command buffer
+     * @return recording chunk upload sink
+     */
+    private SectionSortOrder.ChunkUploadSink pciRecordingSink(VkCommandBuffer cmd) {
+        return (dstBuf, dstOff, data) -> {
+            VK10.vkCmdUpdateBuffer(cmd, dstBuf, dstOff, data);
+            runtime.transferStats().recordUpload(data.remaining(), 1);
+        };
+    }
+
+    /**
+     * Returns the section slot bound actually dispatched to {@code quad_setup} on the most recent
+     * frame, or {@code 0} before the first dispatch.
+     *
+     * @return dispatched section slot bound
+     */
+    int lastDispatchedSectionSlots() {
+        return lastDispatchedSectionSlots;
+    }
+
     int allocatedQuadSlots() {
         return allocatedQuadSlots;
     }
@@ -485,6 +516,7 @@ final class VoxelCGpuBridge implements AutoCloseable {
             sectionSortDirty = true;
         }
         allocatedQuadSlots = 0;
+        lastDispatchedSectionSlots = 0;
         hiZPyramidPrimed = false;
         loggedFirstSectionUpload = false;
     }

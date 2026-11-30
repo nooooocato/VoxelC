@@ -97,11 +97,16 @@ public final class MetricsJsonSerializer {
         sb.append(",\"residentSections\":").append(r.residentSections());
         sb.append(",\"activeSectionSlotBound\":").append(r.activeSectionSlotBound());
         sb.append(",\"stagingUploadBytes\":").append(r.stagingUploadBytes());
+        sb.append(",\"pcieCopyCount\":").append(r.pcieCopyCount());
+        sb.append(",\"pcieReadbackCopyCount\":").append(r.pcieReadbackCopyCount());
+        sb.append(",\"pcieTotalCopyCount\":").append(r.totalPcieCopyCount());
+        sb.append(",\"pcieReadbackBytes\":").append(r.pcieReadbackBytes());
         BottleneckClassifier.BottleneckKind bottleneck = BottleneckClassifier.classify(r);
         BandwidthEstimator.BandwidthEstimate bw = BandwidthEstimator.estimate(r);
         sb.append(",\"bottleneck\":\"").append(escapeJson(bottleneck.name())).append('"');
         sb.append(",\"estimatedBandwidthGbps\":").append(formatFloat(bw.gbps()));
         sb.append(",\"estimatedBandwidthBytes\":").append(bw.estimatedBytes());
+        sb.append(",\"pcieUploadGbps\":").append(formatFloat(bw.pcieUploadGbps()));
 
         if (!active) {
             sb.append(",\"gpuTotalMs\":null,\"gpuSpanMs\":null,\"unattributedGpuMs\":null");

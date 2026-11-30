@@ -832,9 +832,59 @@ public final class VoxelCLiveRenderer implements AutoCloseable {
             return;
         }
         VoxelCGpuTelemetry tel = gpuBridge.telemetry();
-        HardwareSnapshot baseHw = lastHardwareSnapshot;
-        HardwareSnapshot liveHw = resolveSnapshotForViewport(baseHw, viewportWidth, viewportHeight);
-        FrameTelemetryRecord record = new FrameTelemetryRecord(
+        FrameTelemetryRecord record = buildTelemetryRecord(
+                mode,
+                frameIntervalMs,
+                cpuMs,
+                viewportWidth,
+                viewportHeight,
+                residentSections,
+                tel.stagingUploadBytes(),
+                tel.pcieCopyCount(),
+                tel.pcieReadbackCopyCount(),
+                tel.pcieReadbackBytes());
+        DiagnosticsSpi.telemetrySink().recordFrame(record);
+    }
+
+    /**
+     * Assembles the {@link FrameTelemetryRecord} published for one frame.
+     *
+     * <p>Kept separate from {@link #publishTelemetry} so the mapping — in particular that
+     * {@code activeSectionSlotBound} reflects the slots actually dispatched rather than duplicating
+     * {@code residentSections}, and that PCIe counters are forwarded verbatim — is verifiable
+     * without a live Vulkan device.
+     *
+     * @param mode                   active view mode
+     * @param frameIntervalMs        wall-clock frame interval in milliseconds
+     * @param cpuMs                  CPU frame time in milliseconds
+     * @param viewportWidth          viewport width in pixels
+     * @param viewportHeight         viewport height in pixels
+     * @param residentSectionsValue  arena resident section count
+     * @param stagingUploadBytes     PCIe upload bytes staged this frame
+     * @param pcieCopyCount          host-to-device copy/update submissions this frame
+     * @param pcieReadbackCopyCount  device-to-host readback copy submissions this frame
+     * @param pcieReadbackBytes      bytes read back host-side this frame
+     * @return immutable telemetry record
+     */
+    FrameTelemetryRecord buildTelemetryRecord(
+            DebugViewMode mode,
+            double frameIntervalMs,
+            double cpuMs,
+            int viewportWidth,
+            int viewportHeight,
+            int residentSectionsValue,
+            long stagingUploadBytes,
+            int pcieCopyCount,
+            int pcieReadbackCopyCount,
+            long pcieReadbackBytes) {
+        VoxelCGpuTelemetry tel = gpuBridge.telemetry();
+        HardwareSnapshot liveHw = resolveSnapshotForViewport(lastHardwareSnapshot, viewportWidth, viewportHeight);
+        // activeSectionSlotBound must reflect the slots actually dispatched to quad_setup this frame,
+        // never a duplicate of the arena's resident count (FR-5).
+        int dispatchedSlotBound = mode.isEnabled()
+                ? gpuBridge.lastDispatchedSectionSlots()
+                : residentSectionsValue;
+        return new FrameTelemetryRecord(
                 frameIndex,
                 mode,
                 frameIntervalMs,
@@ -846,13 +896,15 @@ public final class VoxelCLiveRenderer implements AutoCloseable {
                 tel.gpuSpanMs(),
                 Math.max(0, viewportWidth),
                 Math.max(0, viewportHeight),
-                residentSections,
-                residentSections,
-                0L,
+                residentSectionsValue,
+                dispatchedSlotBound,
+                stagingUploadBytes,
+                pcieCopyCount,
+                pcieReadbackCopyCount,
+                pcieReadbackBytes,
                 tel.rasterCountersAvailable(),
                 liveHw
         );
-        DiagnosticsSpi.telemetrySink().recordFrame(record);
     }
 
     private static String stripSlangExtension(String path) {

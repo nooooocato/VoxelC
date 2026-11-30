@@ -6,6 +6,7 @@ import dev.voxelc.api.FrameTelemetryRecord;
 import dev.voxelc.core.VoxelCCore;
 import dev.voxelc.core.layout.GpuDiagnosticCountersLayout;
 import dev.voxelc.core.telemetry.CounterReadbackLedger;
+import dev.voxelc.core.telemetry.TransferStatsLedger;
 import dev.voxelc.core.telemetry.VulkanTimestampProfiler;
 import dev.voxelc.core.vulkan.runtime.VmaVulkanRuntime;
 import java.nio.ByteBuffer;
@@ -52,6 +53,7 @@ final class VoxelCGpuTelemetry implements AutoCloseable {
     private long vmaAllocator;
     private long queryPool;
     private VulkanTimestampProfiler timestampProfiler;
+    private TransferStatsLedger transferStats = new TransferStatsLedger();
 
     private CounterReadbackLedger.ReadbackResult lastCounters = CounterReadbackLedger.ReadbackResult.UNAVAILABLE;
     private VulkanTimestampProfiler.Snapshot lastTimings = VulkanTimestampProfiler.Snapshot.EMPTY;
@@ -66,6 +68,7 @@ final class VoxelCGpuTelemetry implements AutoCloseable {
         }
         this.device = runtime.device();
         this.vmaAllocator = runtime.allocatorHandle();
+        this.transferStats = runtime.transferStats();
 
         float periodNs = 1.0f;
         try (MemoryStack stack = MemoryStack.stackPush()) {
@@ -238,6 +241,7 @@ final class VoxelCGpuTelemetry implements AutoCloseable {
                 VkBufferCopy.Buffer copy = VkBufferCopy.calloc(1, stack)
                         .srcOffset(0L).dstOffset(0L).size(GpuDiagnosticCountersLayout.BYTE_SIZE);
                 VK10.vkCmdCopyBuffer(cmd, srcDiagCountersBuffer, dstBuf, copy);
+                transferStats.recordReadback(GpuDiagnosticCountersLayout.BYTE_SIZE, 1);
             }
         }
     }
@@ -248,11 +252,58 @@ final class VoxelCGpuTelemetry implements AutoCloseable {
         if (timestampProfiler != null && frameIndex >= 0L) {
             timestampProfiler.beginFrame(frameIndex, false);
         }
+        transferStats.beginFrame();
     }
 
+    /** @return bytes uploaded host-to-device during the current frame. */
+    long stagingUploadBytes() {
+        return transferStats.uploadBytes();
+    }
+
+    /**
+     * Starts PCIe transfer accounting for {@code frameIndex}.
+     *
+     * <p>Must be called at the very top of the frame step, <em>before</em> any
+     * {@code vkCmdUpdateBuffer}/{@code vkCmdCopyBuffer} is recorded — {@code sectionOrder} uploads,
+     * the Stream 2 ring copy, uniform updates and the diagnostic readback all land in this frame.
+     */
+    void beginTransferFrame() {
+        transferStats.beginFrame();
+    }
+
+    /** @return bytes read back device-to-host during the current frame. */
+    long pcieReadbackBytes() {
+        return transferStats.readbackBytes();
+    }
+
+    /** @return {@code vkCmdCopyBuffer}/{@code vkCmdUpdateBuffer} upload submissions recorded this frame. */
+    int pcieCopyCount() {
+        return transferStats.uploadCopyCount();
+    }
+
+    /** @return device-to-host readback copy submissions recorded this frame. */
+    int pcieReadbackCopyCount() {
+        return transferStats.readbackCopyCount();
+    }
+
+    /**
+     * Returns the disjoint GPU pass sum published as {@code gpuTotalMs}.
+     *
+     * <p>Prefers the profiler's disjoint sum ({@code Snapshot#gpuTotalMs}) so the value is
+     * consistent with {@link #passTimingsMs()} and leaves a non-zero {@code unattributedGpuMs}
+     * whenever the enclosing {@code FRAME_SPAN} exceeds it. Falling back to the enclosing span
+     * here would silently collapse {@code gpuTotalMs} into {@code gpuSpanMs} and pin
+     * {@code unattributedGpuMs} to {@code 0}, which the Honest Metrics guideline forbids.
+     *
+     * @return disjoint GPU pass sum in milliseconds, or {@code NaN} when no pass was measured
+     */
     double gpuTotalMs() {
+        double disjoint = lastTimings.gpuTotalMs();
+        if (Double.isFinite(disjoint)) {
+            return disjoint;
+        }
         double span = lastTimings.gpuSpanMs();
-        return Double.isFinite(span) ? span : lastTimings.gpuTotalMs();
+        return Double.isFinite(span) ? span : Double.NaN;
     }
 
     double gpuSpanMs() {

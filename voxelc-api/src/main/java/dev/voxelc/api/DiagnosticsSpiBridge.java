@@ -1,6 +1,7 @@
 package dev.voxelc.api;
 
 import java.lang.foreign.MemorySegment;
+import java.lang.reflect.Constructor;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.lang.reflect.Proxy;
@@ -225,12 +226,34 @@ final class DiagnosticsSpiBridge {
                 hw.subgroupSizeControl(), hw.microMaxPixels(), hw.microCutoutMaxPixels(),
                 hw.heavyTileChunkQuads(), hw.rasterBatchSize(), hw.translucentBatchSize());
 
-        return targetRecordClass.getConstructors()[0].newInstance(
+        return findRecordConstructor(targetRecordClass, 19).newInstance(
                 rec.frameIndex(), foreignMode, rec.frameIntervalMs(), rec.cpuTotalMs(),
                 rec.measuredPassesMask(), rec.passTimingsMs(), rec.diagnosticCounters(),
                 rec.gpuTotalMs(), rec.gpuSpanMs(), rec.viewportWidth(), rec.viewportHeight(),
                 rec.residentSections(), rec.activeSectionSlotBound(), rec.stagingUploadBytes(),
+                rec.pcieCopyCount(), rec.pcieReadbackCopyCount(), rec.pcieReadbackBytes(),
                 rec.rasterCountersAvailable(), foreignHw);
+    }
+
+    /**
+     * Selects the canonical (non-shrinking) record constructor by component count.
+     *
+     * <p>A record may expose several public constructors once a backward-compatible overload is
+     * added, so {@code getConstructors()[0]} is not a stable choice.
+     *
+     * @param recordClass target record class loaded by the foreign class loader
+     * @param componentCount expected number of record components
+     * @return matching constructor
+     * @throws NoSuchMethodException if no public constructor has that arity
+     */
+    private static Constructor<?> findRecordConstructor(Class<?> recordClass, int componentCount)
+            throws NoSuchMethodException {
+        for (Constructor<?> constructor : recordClass.getConstructors()) {
+            if (constructor.getParameterCount() == componentCount) {
+                return constructor;
+            }
+        }
+        throw new NoSuchMethodException(recordClass.getName() + " with " + componentCount + " components");
     }
 
     private static final class ForeignTelemetrySink implements TelemetrySink {

@@ -320,6 +320,23 @@ public ClipSetupResult setupClipQuad(
     return finalizeClipQuad(pre, viewport, doubleSided, isTriangle, primId, renderLayer, materialId);
 }
 
+// FR-1: micro-quad routing thresholds are runtime device-adaptive values carried in
+// FrameUniforms.tuningParams (appended at offset 256 under an approved one-off layout change).
+// They used to be MICRO_MAX_PIXELS / MICRO_CUTOUT_MAX_PIXELS compile-time macros, which froze the
+// viewport-dependent solution into the SPIR-V and forced a 12-pass recompile on every resize.
+//   tuningParams.x = microMaxPixels
+//   tuningParams.y = microCutoutMaxPixels
+//   tuningParams.zw reserved
+public uint decodeMicroMaxPixels(FrameUniforms frame)
+{
+    return frame.tuningParams.x;
+}
+
+public uint decodeMicroCutoutMaxPixels(FrameUniforms frame)
+{
+    return frame.tuningParams.y;
+}
+
 public bool shouldMicroRasterize(ClipSetupResult setup, uint maxPixels)
 {
     let rectW = uint(setup.pixelRect.z - setup.pixelRect.x + 1);

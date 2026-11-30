@@ -13,8 +13,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class UniformsAndDiagnosticsLayoutTest {
 
     @Test
-    void frameUniformsLayout256BytesOffsetsValidationAndHiZPatch() {
-        assertEquals(256, FrameUniformsLayout.BYTE_SIZE);
+    void frameUniformsLayoutOffsetsValidationAndHiZPatch() {
+        assertEquals(272, FrameUniformsLayout.BYTE_SIZE);
         assertEquals(16, FrameUniformsLayout.ALIGNMENT);
         assertEquals(4_194_304, FrameUniformsLayout.MAX_RASTER_QUADS);
         assertEquals(16_384, FrameUniformsLayout.MAX_RESIDENT_SECTIONS);
@@ -46,7 +46,8 @@ class UniformsAndDiagnosticsLayoutTest {
                 1920, 1080, 60, 34,
                 2_097_152, 5, 1, FrameUniformsLayout.MAX_RASTER_QUADS,
                 12.5f, 0.05f, 0.15f, 10_240.0f,
-                1, 8, 1920, 1080
+                1, 8, 1920, 1080,
+                24, 12
         );
 
         ByteBuffer buf = ByteBuffer.allocate(FrameUniformsLayout.BYTE_SIZE).order(ByteOrder.LITTLE_ENDIAN);
@@ -56,6 +57,8 @@ class UniformsAndDiagnosticsLayoutTest {
         assertEquals(16_384, buf.getInt(172));
         assertEquals(FrameUniformsLayout.MAX_RASTER_QUADS, buf.getInt(220));
         assertEquals(1, buf.getInt(240));
+        assertEquals(24, buf.getInt(FrameUniformsLayout.OFFSET_TUNING_PARAMS));
+        assertEquals(12, buf.getInt(FrameUniformsLayout.OFFSET_TUNING_PARAMS + 4));
         assertEquals(uniforms, FrameUniformsLayout.readFrom(buf, 0));
 
         FrameUniformsLayout.patchHiZPhaseMode(buf, 0, 2);
@@ -69,7 +72,8 @@ class UniformsAndDiagnosticsLayoutTest {
                 1920, 1080, 60, 34,
                 2_097_152, 5, 0, 2_097_152,
                 0f, 0.05f, 0.15f, 4096f,
-                0, 1, 1920, 1080
+                0, 1, 1920, 1080,
+                16, 8
         ));
         assertThrows(IllegalArgumentException.class, () -> new FrameUniformsLayout.FrameUniforms(
                 mat, planes,
@@ -78,7 +82,8 @@ class UniformsAndDiagnosticsLayoutTest {
                 1920, 1080, 60, 34,
                 2_097_152, 5, 0, FrameUniformsLayout.MAX_RASTER_QUADS + 1,
                 0f, 0.05f, 0.15f, 4096f,
-                0, 1, 1920, 1080
+                0, 1, 1920, 1080,
+                16, 8
         ));
     }
 

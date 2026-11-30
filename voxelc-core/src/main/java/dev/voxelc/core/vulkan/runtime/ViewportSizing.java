@@ -34,7 +34,7 @@ import dev.voxelc.core.layout.VisBuffer64;
  * @param occludedQuadsBytes       Phase 1 Hi-Z occluded quad {@code primId} list size ({@code 262,144 × 4B})
  * @param sectionOrderBytes        sorted section slot order size
  * @param indirectDispatchArgsBytes indirect dispatch arguments size
- * @param frameUniformsBytes       256B {@code FrameUniforms} size
+ * @param frameUniformsBytes       272B {@code FrameUniforms} size
  * @param shadingUniformsBytes     80B {@code ShadingUniforms} size
  * @param diagCountersBytes        80B {@code GpuDiagnosticCounters} size
  */

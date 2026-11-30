@@ -64,7 +64,7 @@ public final class VulkanFrameExecutor {
      * @param runtime            {@link VmaVulkanRuntime} owning arena pools and viewport resources
      * @param mode               active {@link DebugViewMode}
      * @param activeSectionSlots active section slot count ({@code >= 0})
-     * @param frameUniformsBytes 256-byte {@code FrameUniforms} payload
+     * @param frameUniformsBytes 272-byte {@code FrameUniforms} payload
      * @param shadingUniformsBytes 80-byte {@code ShadingUniforms} payload
      * @param blockAtlasView     Minecraft block atlas {@code VkImageView}
      * @param blockAtlasSampler  Minecraft block atlas {@code VkSampler}
@@ -184,7 +184,8 @@ public final class VulkanFrameExecutor {
                 : ComputeOutputTarget.fromViewportResources(
                         vr, runtime.viewportImagesInitialized(), ComputeOutputTarget.ColorPrecision.LDR_RGBA8);
         if (frameUniformsBytes.remaining() != FrameUniformsLayout.BYTE_SIZE) {
-            throw new IllegalArgumentException("Expected 256B FrameUniforms, got " + frameUniformsBytes.remaining());
+            throw new IllegalArgumentException("Expected " + FrameUniformsLayout.BYTE_SIZE
+                    + "B FrameUniforms, got " + frameUniformsBytes.remaining());
         }
         if (shadingUniformsBytes.remaining() != ShadingUniformsLayout.BYTE_SIZE) {
             throw new IllegalArgumentException("Expected 80B ShadingUniforms, got " + shadingUniformsBytes.remaining());

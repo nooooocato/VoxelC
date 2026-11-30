@@ -134,7 +134,7 @@ void processStream0Quad(
         return;
     }
 
-    if (shouldMicroRasterize(setup, kMicroMaxPixels))
+    if (shouldMicroRasterize(setup, decodeMicroMaxPixels(frame)))
     {
         rasterizeMicroQuadOpaque(
             setup.rq, setup.pixelRect, frame.viewportAndTiles, uVisBuffer, uTileTotalCounts);
@@ -182,13 +182,13 @@ void processStream1Quad(
         return;
     }
 
-    if (renderLayer == RENDER_LAYER_OPAQUE && shouldMicroRasterize(setup, kMicroMaxPixels))
+    if (renderLayer == RENDER_LAYER_OPAQUE && shouldMicroRasterize(setup, decodeMicroMaxPixels(frame)))
     {
         rasterizeMicroQuadOpaque(
             setup.rq, setup.pixelRect, frame.viewportAndTiles, uVisBuffer, uTileTotalCounts);
         addMicroQuadDiagWave(uDiagCounters);
     }
-    else if (renderLayer == RENDER_LAYER_CUTOUT && shouldMicroRasterize(setup, kMicroCutoutMaxPixels))
+    else if (renderLayer == RENDER_LAYER_CUTOUT && shouldMicroRasterize(setup, decodeMicroCutoutMaxPixels(frame)))
     {
         let maskId = getCutoutMaskId(gq, uMaterials);
         let cutoff = alphaCutoffFromMode(getGeneralAlphaCutoffMode(gq));

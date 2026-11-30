@@ -274,7 +274,9 @@ final class VoxelCGpuBridge implements AutoCloseable {
             float elapsedSeconds,
             int viewportWidth,
             int viewportHeight,
-            int heavyTileChunkQuads) {
+            int heavyTileChunkQuads,
+            int microMaxPixels,
+            int microCutoutMaxPixels) {
         if (runtime == null || pipelines == null || resolveBridge == null || camFrame == null || closed) {
             if (!closed && !loggedSkippedFrameWarning) {
                 loggedSkippedFrameWarning = true;
@@ -304,7 +306,7 @@ final class VoxelCGpuBridge implements AutoCloseable {
         int maxWorkItems = vr.sizing().maxWorkItemsPerBin();
         boolean diffCompare = dev.voxelc.adapter.VoxelCClientMod.isDiffCompareActive(mode, config);
         int effectiveShaderModeId = diffCompare ? DebugViewMode.SHADED.shaderModeId() : mode.shaderModeId();
-        int frameFlags = (heavyTileChunkQuads & 0xFFFF) << 16;
+        int frameFlags = FrameUniformsLayout.packFrameFlags(heavyTileChunkQuads);
 
         boolean twoPhaseEnabled = config.twoPhaseHiZEnabled();
         if (VanillaVisibilityBridge.shouldResetHiZPrimeOnToggle(lastTwoPhaseHiZEnabled, twoPhaseEnabled)) {
@@ -321,7 +323,9 @@ final class VoxelCGpuBridge implements AutoCloseable {
                 frameFlags,
                 elapsedSeconds,
                 maxWorkItems,
-                effectiveHiZMode);
+                effectiveHiZMode,
+                microMaxPixels,
+                microCutoutMaxPixels);
         System.arraycopy(frameUniforms.frustumPlanes(), 0, lastFrustumPlanes, 0, SectionFrustumCuller.FRUSTUM_PLANE_FLOATS);
         lastCamX = camFrame.camPosX();
         lastCamY = camFrame.camPosY();
@@ -635,11 +639,12 @@ final class VoxelCGpuBridge implements AutoCloseable {
         dev.voxelc.api.HardwareSnapshot resolved = hw != null ? hw : dev.voxelc.api.HardwareSnapshot.UNKNOWN;
         int heavyTileChunkQuads = resolved.heavyTileChunkQuads() > 0 ? resolved.heavyTileChunkQuads() : 256;
         int cutoutCompactCap = heavyTileChunkQuads > 256 ? 512 : 256;
+        // FR-1: MICRO_MAX_PIXELS / MICRO_CUTOUT_MAX_PIXELS are deliberately NOT compile macros.
+        // They depend on viewport size and now travel in FrameUniforms.tuningParams, so the same
+        // SPIR-V serves every resolution and a resize can never invalidate the compile cache.
         return Map.of(
                 "RASTER_BATCH_SIZE", Integer.toString(resolved.rasterBatchSize() > 0 ? resolved.rasterBatchSize() : 8),
                 "TRANSLUCENT_BATCH_SIZE", Integer.toString(resolved.translucentBatchSize() > 0 ? resolved.translucentBatchSize() : 4),
-                "MICRO_MAX_PIXELS", Integer.toString(resolved.microMaxPixels() > 0 ? resolved.microMaxPixels() : 16),
-                "MICRO_CUTOUT_MAX_PIXELS", Integer.toString(resolved.microCutoutMaxPixels() > 0 ? resolved.microCutoutMaxPixels() : 8),
                 "HEAVY_TILE_CHUNK_QUADS", Integer.toString(heavyTileChunkQuads),
                 "CUTOUT_COMPACT_CAP", Integer.toString(cutoutCompactCap),
                 "ENABLE_CUTOUT_ALPHA_MASK", enableCutoutAlphaMask ? "1" : "0",

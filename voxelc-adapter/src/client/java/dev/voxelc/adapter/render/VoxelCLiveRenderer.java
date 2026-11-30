@@ -124,8 +124,7 @@ public final class VoxelCLiveRenderer implements AutoCloseable {
     private volatile boolean pendingShaderReload;
     private volatile boolean initialTakeoverReady;
     private volatile boolean compiledWithSharedInt64Atomics;
-    private volatile int compiledMicroMaxPixels;
-    private volatile int compiledMicroCutoutMaxPixels;
+    private volatile int shaderRecompileCount;
     private volatile int lastViewportWidth;
     private volatile int lastViewportHeight;
     private int cachedSolvedViewportWidth = -1;
@@ -281,15 +280,9 @@ public final class VoxelCLiveRenderer implements AutoCloseable {
                                 "VoxelC re-compiling shaders with probed USE_SHARED_INT64_ATOMICS={}.",
                                 lastCapabilityDecision.shaderSharedInt64Atomics() ? 1 : 0);
                         triggerAsyncShaderCompile();
-                    } else if (viewportWidth > 0 && viewportHeight > 0
-                            && pipelineState == PipelineState.READY
-                            && (cachedSolvedMicroMaxPixels != compiledMicroMaxPixels
-                                    || cachedSolvedMicroCutoutMaxPixels != compiledMicroCutoutMaxPixels)) {
-                        LOGGER.info(
-                                "VoxelC re-compiling shaders for {}x{} (MICRO_MAX_PIXELS={}, MICRO_CUTOUT_MAX_PIXELS={}).",
-                                viewportWidth, viewportHeight, cachedSolvedMicroMaxPixels, cachedSolvedMicroCutoutMaxPixels);
-                        triggerAsyncShaderCompile();
                     }
+                    // FR-1: viewport-driven micro thresholds are runtime values in
+                    // FrameUniforms.tuningParams, so resizing never recompiles shaders.
                     executeActiveFrameStep(activeMode, viewportWidth, viewportHeight);
                     cpuMs = (nanoTimeSupplier.getAsLong() - frameStartNanos) / 1_000_000.0;
                 }
@@ -411,6 +404,11 @@ public final class VoxelCLiveRenderer implements AutoCloseable {
         if (closed) {
             return CompletableFuture.completedFuture(null);
         }
+        if (pipelineState == PipelineState.READY) {
+            // Only a recompile while a working pipeline already exists counts; the initial
+            // build and the title-screen pre-warm do not.
+            shaderRecompileCount++;
+        }
         compiledWithSharedInt64Atomics = useSharedInt64;
         pipelineState = PipelineState.COMPILING_SHADERS;
         LOGGER.info(
@@ -420,6 +418,18 @@ public final class VoxelCLiveRenderer implements AutoCloseable {
         );
 
         return hotReloadBridge.requestReload(() -> compileAllShaders(useSharedInt64));
+    }
+
+    /**
+     * Returns how many times a working shader pipeline was rebuilt after reaching {@code READY}.
+     *
+     * <p>The initial build and the title-screen pre-warm are not counted. FR-1 requires this to
+     * stay {@code 0} across viewport changes, since micro-quad thresholds are runtime uniforms.
+     *
+     * @return recompile count
+     */
+    public int shaderRecompileCount() {
+        return shaderRecompileCount;
     }
 
     /**
@@ -670,7 +680,9 @@ public final class VoxelCLiveRenderer implements AutoCloseable {
                 elapsedSeconds,
                 viewportWidth,
                 viewportHeight,
-                dynamicChunkQuads);
+                dynamicChunkQuads,
+                cachedSolvedMicroMaxPixels,
+                cachedSolvedMicroCutoutMaxPixels);
     }
 
     private int solveActiveHeavyTileChunkQuads(int viewportWidth, int viewportHeight) {
@@ -725,8 +737,6 @@ public final class VoxelCLiveRenderer implements AutoCloseable {
     private CompiledPipelineBundle compileAllShaders(boolean useSharedInt64Atomics) {
         HardwareSnapshot compileSnapshot = resolveSnapshotForViewport(
                 lastHardwareSnapshot, lastViewportWidth, lastViewportHeight);
-        compiledMicroMaxPixels = compileSnapshot.microMaxPixels();
-        compiledMicroCutoutMaxPixels = compileSnapshot.microCutoutMaxPixels();
         boolean useSamplerFilterMinmax = lastCapabilityDecision != null
                 && lastCapabilityDecision.samplerFilterMinmax();
         boolean useFastHalf = lastCapabilityDecision != null

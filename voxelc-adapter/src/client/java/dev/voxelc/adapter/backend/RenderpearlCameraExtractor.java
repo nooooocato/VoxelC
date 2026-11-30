@@ -22,10 +22,15 @@ import org.joml.Vector4f;
 
 /**
  * Extracts per-frame Minecraft 26.3 camera, projection, frustum, fog, and Renderpearl sampler
- * handles into {@link FrameUniformsLayout.FrameUniforms} (256B) and
+ * handles into {@link FrameUniformsLayout.FrameUniforms} (272B) and
  * {@link ShadingUniformsLayout.ShadingUniforms} (80B) (Spec Sections 2.7 &amp; 3.7).
  */
 public final class RenderpearlCameraExtractor {
+
+    /** Fallback opaque micro-quad threshold when no adaptive solution is supplied. */
+    public static final int DEFAULT_MICRO_MAX_PIXELS = 16;
+    /** Fallback cutout micro-quad threshold when no adaptive solution is supplied. */
+    public static final int DEFAULT_MICRO_CUTOUT_MAX_PIXELS = 8;
 
     /** Maximum valid fractional section coordinate strictly below 16.0. */
     private static final float MAX_FRAC_COORD = Math.nextDown(16.0f);
@@ -210,7 +215,7 @@ public final class RenderpearlCameraExtractor {
     }
 
     /**
-     * Builds a 256-byte {@link FrameUniformsLayout.FrameUniforms} from a captured camera frame and config.
+     * Builds a 272-byte {@link FrameUniformsLayout.FrameUniforms} from a captured camera frame and config.
      *
      * @param frame              captured camera frame
      * @param config             active {@link TerrainConfig}
@@ -235,7 +240,7 @@ public final class RenderpearlCameraExtractor {
     }
 
     /**
-     * Builds a 256-byte {@link FrameUniformsLayout.FrameUniforms} with explicit Two-Phase Hi-Z mode
+     * Builds a 272-byte {@link FrameUniformsLayout.FrameUniforms} with explicit Two-Phase Hi-Z mode
      * ({@code 0 = off}, {@code 1 = Two-Phase Hi-Z}).
      */
     public static FrameUniformsLayout.FrameUniforms buildFrameUniforms(
@@ -247,6 +252,39 @@ public final class RenderpearlCameraExtractor {
             float elapsedSeconds,
             float maxWorkItemsPerBin,
             int hiZMode
+    ) {
+        return buildFrameUniforms(
+                frame, config, activeSectionSlots, debugModeId, flags, elapsedSeconds,
+                maxWorkItemsPerBin, hiZMode, DEFAULT_MICRO_MAX_PIXELS, DEFAULT_MICRO_CUTOUT_MAX_PIXELS);
+    }
+
+    /**
+     * Builds a {@link FrameUniformsLayout.FrameUniforms} with explicit Two-Phase Hi-Z mode and
+     * runtime device-adaptive micro-quad thresholds (FR-1).
+     *
+     * @param frame                  captured camera frame
+     * @param config                 active terrain configuration
+     * @param activeSectionSlots     dispatched section slot bound
+     * @param debugModeId            shader debug mode id
+     * @param flags                  packed frame flags
+     * @param elapsedSeconds         elapsed render time in seconds
+     * @param maxWorkItemsPerBin     per-bin work-list capacity
+     * @param hiZMode                Hi-Z phase mode
+     * @param microMaxPixels         runtime opaque micro-quad pixel threshold
+     * @param microCutoutMaxPixels   runtime cutout micro-quad pixel threshold
+     * @return immutable {@link FrameUniformsLayout.FrameUniforms}
+     */
+    public static FrameUniformsLayout.FrameUniforms buildFrameUniforms(
+            CapturedCameraFrame frame,
+            TerrainConfig config,
+            int activeSectionSlots,
+            int debugModeId,
+            int flags,
+            float elapsedSeconds,
+            float maxWorkItemsPerBin,
+            int hiZMode,
+            int microMaxPixels,
+            int microCutoutMaxPixels
     ) {
         Objects.requireNonNull(frame, "frame");
         Objects.requireNonNull(config, "config");
@@ -288,7 +326,9 @@ public final class RenderpearlCameraExtractor {
                 hiZMode,
                 hiZMipCount,
                 w,
-                h
+                h,
+                microMaxPixels,
+                microCutoutMaxPixels
         );
     }
 

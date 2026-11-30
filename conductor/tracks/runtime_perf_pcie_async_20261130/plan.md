@@ -12,12 +12,12 @@
 - [x] Task: Phase Verification & Checkpoint (Refer to workflow.md) a280509
 
 ## Phase 2: 零重编缩放、真异步热重载与磁盘双缓存（FR-1）
-- [ ] Task: 编写运行时微图元阈值、共享 Session 磁盘缓存与无缝热重载单元测试（Red Phase）
-  - [ ] 在 `voxelc-core` 编写 `FrameUniforms.flags[15:0]` 微图元阈值编解码测试及 `quad_setup` / `quad_setup_dynamic` SPIR-V 编译契约测试
+- [~] Task: 编写运行时微图元阈值、共享 Session 磁盘缓存与无缝热重载单元测试（Red Phase）
+  - [x] 在 `voxelc-core` 编写 `FrameUniforms.tuningParams` 微图元阈值往返测试及 `quad_setup` / `quad_setup_dynamic` SPIR-V 编译契约测试
   - [ ] 为 `SlangShaderCompiler` 同宏共享 `Session`、多线程并行编译及磁盘双缓存（命中、源码 SHA-256 变更失效、驱动 UUID 变更失效）编写单元测试
   - [ ] 为 `VoxelCLiveRenderer` 已有管线重载期间保持 `PipelineState.READY` 及旧 PSO 3 帧延迟销毁编写单元测试
 - [ ] Task: 实现零重编缩放、后台 PSO 创建与磁盘双缓存
-  - [ ] 将 `MICRO_MAX_PIXELS` 与 `MICRO_CUTOUT_MAX_PIXELS` 移入 `FrameUniforms.flags[15:0]`，移除 `VoxelCLiveRenderer` 分辨率变更触发的 Shader 重编逻辑
+  - [x] 将 `MICRO_MAX_PIXELS` 与 `MICRO_CUTOUT_MAX_PIXELS` 从编译宏改为 `FrameUniforms.tuningParams` 运行时 uniform（一次性扩容 272B），移除 `VoxelCLiveRenderer` 分辨率变更触发的 Shader 重编逻辑
   - [ ] 升级 `SlangShaderCompiler` 支持同宏共享 `Session` 与多线程并行编译，在 `<gameDir>/.voxelc-cache/` 落地 SPIR-V/GLSL 与 `VkPipelineCache` 磁盘持久化缓存
   - [ ] 将 `VulkanComputePipelineSet` 创建移至后台工作线程，主线程原子切换且重载期间维持旧管线 `READY` 渲染，旧 PSO 走 3 帧延迟销毁
 - [ ] Task: Phase Verification & Checkpoint (Refer to workflow.md)

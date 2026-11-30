@@ -65,7 +65,7 @@ void quadSetupDynamicMain(uint3 tid : SV_DispatchThreadID)
 
     applyDepthBiasTier(setup.rq, getGeneralDepthBiasTier(gq));
 
-    if (renderLayer == RENDER_LAYER_OPAQUE && shouldMicroRasterize(setup, kMicroMaxPixels))
+    if (renderLayer == RENDER_LAYER_OPAQUE && shouldMicroRasterize(setup, decodeMicroMaxPixels(frame)))
     {
         rasterizeMicroQuadOpaque(
             setup.rq, setup.pixelRect, frame.viewportAndTiles, uVisBuffer, uTileTotalCounts);
@@ -73,7 +73,7 @@ void quadSetupDynamicMain(uint3 tid : SV_DispatchThreadID)
         return;
     }
 
-    if (renderLayer == RENDER_LAYER_CUTOUT && shouldMicroRasterize(setup, kMicroCutoutMaxPixels))
+    if (renderLayer == RENDER_LAYER_CUTOUT && shouldMicroRasterize(setup, decodeMicroCutoutMaxPixels(frame)))
     {
         let maskId = getCutoutMaskId(gq, uMaterials);
         let cutoffMode = getGeneralAlphaCutoffMode(gq);

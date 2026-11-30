@@ -65,12 +65,17 @@ final class VoxelCLiveRendererTest {
         java.util.Map<String, String> macros = VoxelCGpuBridge.buildComputeCompileMacros(hw, false, true);
         assertEquals("12", macros.get("RASTER_BATCH_SIZE"));
         assertEquals("8", macros.get("TRANSLUCENT_BATCH_SIZE"));
-        assertEquals("24", macros.get("MICRO_MAX_PIXELS"));
-        assertEquals("12", macros.get("MICRO_CUTOUT_MAX_PIXELS"));
         assertEquals("512", macros.get("HEAVY_TILE_CHUNK_QUADS"));
         assertEquals("512", macros.get("CUTOUT_COMPACT_CAP"));
         assertEquals("1", macros.get("ENABLE_CUTOUT_ALPHA_MASK"));
         assertEquals("0", macros.get("USE_SHARED_INT64_ATOMICS"));
+
+        // FR-1: micro thresholds must NOT be compile macros any more, otherwise a resolution change
+        // would alter the compile key and force a full 12-pass recompile.
+        assertFalse(macros.containsKey("MICRO_MAX_PIXELS"),
+                "MICRO_MAX_PIXELS must not be a compile macro");
+        assertFalse(macros.containsKey("MICRO_CUTOUT_MAX_PIXELS"),
+                "MICRO_CUTOUT_MAX_PIXELS must not be a compile macro");
 
         dev.voxelc.api.HardwareSnapshot mobile = new dev.voxelc.api.HardwareSnapshot(
                 "Mali-G78", 0x13B5, "TBDR_MOBILE", "1.2.0",

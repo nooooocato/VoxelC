@@ -377,7 +377,11 @@ public uint getRasterMaterialId(RasterQuad rq)
     return (rq.rasterFlags >> 2u) & 0x3FFFFFFFu;
 }
 
-// --- 2.7 FrameUniforms (256 Bytes = 16 x vec4, std430 ArrayStride = 256) ---
+// --- 2.7 FrameUniforms (272 Bytes = 17 x vec4, std430 ArrayStride = 272) ---
+// NOTE: tuningParams was appended under an explicit, user-approved one-off deviation from the
+// frozen-layout rule so device-adaptive parameters can be adjusted at runtime without a recompile.
+// Canonical declaration is StructuredBuffer<FrameUniforms> (std430); only this struct's own
+// ArrayStride changes. Every other struct in this file keeps its size and stride.
 public struct FrameUniforms
 {
     public float4x4 camRelViewProj;
@@ -388,4 +392,5 @@ public struct FrameUniforms
     public uint4 binAndDebug;
     public float4 timingAndClip;
     public uint4 hiZParams;
+    public uint4 tuningParams;   // x = microMaxPixels, y = microCutoutMaxPixels, zw reserved
 };

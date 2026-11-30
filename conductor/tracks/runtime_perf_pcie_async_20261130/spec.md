@@ -6,8 +6,9 @@
 ## 2. Functional Requirements
 
 ### FR-1: 零重编缩放、真异步无缝热重载与磁盘双缓存
-- **微图元阈值运行时化（零契约破坏）**：
-  - 将 `MICRO_MAX_PIXELS`（`[7:0]`）与 `MICRO_CUTOUT_MAX_PIXELS`（`[15:8]`）打包进 `FrameUniforms.binAndDebug.z`（`flags`）的低 16 位（高 16 位保留 `heavyTileChunkQuads`），`quad_setup.slang` 与 `quad_setup_dynamic.slang` 运行时读取，彻底移除分辨率变化导致的 Shader 全量重编，保证主界面预编译 100% 命中。
+- **微图元阈值运行时化**：
+  - 移除 `MICRO_MAX_PIXELS` 与 `MICRO_CUTOUT_MAX_PIXELS` 编译期宏，改为 `FrameUniforms` 新增的 `uint4 tuningParams` 运行时 uniform（`.x = microMaxPixels`、`.y = microCutoutMaxPixels`、`.zw` 预留），`quad_setup.slang` 与 `quad_setup_dynamic.slang` 经 `quad_setup_common.slang` 的 `decodeMicroMaxPixels()` / `decodeMicroCutoutMaxPixels()` 读取，彻底移除分辨率变化导致的 Shader 全量重编，保证主界面预编译 100% 命中。
+  - `flags`（`binAndDebug.z`）只承载既有 `heavyTileChunkQuads`（`[31:16]`），低 16 位留作应急预留，不再打包微图元阈值。此改动需要一次性扩容 `FrameUniforms` 至 272B（见 §3 契约冻结的 DEVIATION 条目），以保留未来的设备自适应参数空间。
 - **真异步编译与无闪屏热切换**：
   - 当已有可用编译产物时，F9 热重载或异步重编期间保持 `PipelineState.READY` 继续渲染旧管线，禁止回退原版或清空渲染状态。
   - `SlangShaderCompiler` 对同宏集合的 Compute Pass 共享同一个 Slang `Session`，并在多线程池下并行编译不同宏集合/变体。
@@ -56,6 +57,7 @@
 ## 3. Non-Functional Requirements
 - **模块边界**：严守 `voxelc-api`（纯 JDK 25 stdlib）、`voxelc-core`（无 Minecraft/Fabric/agent）、`voxelc-adapter`（无 agent）、`voxelc-agent`（独立 `-javaagent`）。
 - **契约冻结**：`shaders/common/v2_types.slang` 中所有 `std430` 结构体字节大小与 `ArrayStride` 保持 100% 不变。
+  - **DEVIATION (2026-11-30, user-approved)**：`FrameUniforms` 由 256B 扩容至 **272B**，新增末尾 `uint4 tuningParams`（offset 256..271，其 `std430 ArrayStride` 256 → 272）。原因：`binAndDebug.z`（`flags`）的 32 位在塞入 `microMaxPixels`/`microCutoutMaxPixels` 后全部耗尽，后续任何设备自适应参数都将无处安放。影响面仅限 `FrameUniforms` 自身：其 `ArrayStride` 与 Java `BYTE_SIZE` 同步改为 272，**其余结构体**（`QuadData` 8 / `EdgeEq` 16 / `MaterialVariant` 24 / `MaterialEntry` 32 / `SectionMeta` 48 / `CutoutAlphaMask` 64 / `GeneralQuad` 80 / `ShadingUniforms` 80 / `RasterQuad` 144）的字节大小与 `ArrayStride` **保持 100% 不变**，并由 SPIR-V 契约测试逐一断言。此扩容为一次性例外，用户明确要求「下不为例」；后续新增调优参数必须复用 `tuningParams` 的预留槽位（`.zw` 及未来新增 vec4），不得再次扩容。
 - **跨平台通用**：所有优化在 Wave16/32/64、ReBAR 与非 ReBAR 显卡、桌面 GPU 与移动 TBDR GPU 上均安全兼容且正向收益。
 - **质量门禁**：`./gradlew build` 100% 通过，`npx jscpd` 重复率 `< 3%`。
 

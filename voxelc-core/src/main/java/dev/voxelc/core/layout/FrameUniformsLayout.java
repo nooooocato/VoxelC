@@ -5,13 +5,18 @@ import java.util.Arrays;
 import java.util.Objects;
 
 /**
- * {@code FrameUniforms} uniform buffer layout (256 bytes = 16x {@code vec4}, 16-byte aligned,
+ * {@code FrameUniforms} uniform buffer layout (272 bytes = 17x {@code vec4}, 16-byte aligned,
  * column-major matrix) matching Spec Sections 2.7 and 5.2.
+ *
+ * <p>{@code tuningParams} (offset 256) was appended under an explicit, user-approved one-off
+ * deviation from the frozen-layout rule so device-adaptive parameters are runtime-adjustable
+ * without recompiling shaders. Canonical GPU declaration is {@code StructuredBuffer<FrameUniforms>}
+ * (std430), so only this struct's own {@code ArrayStride} changes from 256 to 272.
  */
 public final class FrameUniformsLayout {
 
     /** Size in bytes of {@code FrameUniforms}. */
-    public static final int BYTE_SIZE = 256;
+    public static final int BYTE_SIZE = 272;
     /** Alignment in bytes of {@code FrameUniforms}. */
     public static final int ALIGNMENT = 16;
 
@@ -40,6 +45,13 @@ public final class FrameUniformsLayout {
     public static final int OFFSET_TIMING_AND_CLIP = 224;
     /** Offset of {@code uint4 hiZParams} (16B; Phase 2 patches offset 240 in-place). */
     public static final int OFFSET_HIZ_PARAMS = 240;
+    /** Offset of {@code uint4 tuningParams} (16B): runtime device-adaptive thresholds. */
+    public static final int OFFSET_TUNING_PARAMS = 256;
+
+    /** Upper bound for a micro-quad pixel threshold; the largest GPU profile caps at 64. */
+    public static final int MICRO_THRESHOLD_MAX = 0xFF;
+    /** Maximum representable {@code heavyTileChunkQuads} value ({@code 2^16 - 1}). */
+    public static final int HEAVY_TILE_CHUNK_MAX = 0xFFFF;
 
     private static final int MATRIX_FLOATS = 16;
     private static final int FRUSTUM_FLOATS = 24;
@@ -48,7 +60,7 @@ public final class FrameUniformsLayout {
     }
 
     /**
-     * Immutable CPU mirror of the 256-byte {@code FrameUniforms} GPU uniform block.
+     * Immutable CPU mirror of the 272-byte {@code FrameUniforms} GPU uniform block.
      *
      * @param camRelViewProj          16-float column-major camera-relative {@code proj * viewRot}
      * @param frustumPlanes           24-float array of 6 normalized planes {@code (nx, ny, nz, d)}
@@ -76,6 +88,8 @@ public final class FrameUniformsLayout {
      * @param hiZMipCount             Hi-Z mipmap level count ({@code >= 1})
      * @param hiZWidth                Hi-Z base width
      * @param hiZHeight               Hi-Z base height
+     * @param microMaxPixels          runtime opaque micro-quad pixel threshold in {@code [0, 255]}
+     * @param microCutoutMaxPixels    runtime cutout micro-quad pixel threshold in {@code [0, 255]}
      */
     public record FrameUniforms(
             float[] camRelViewProj,
@@ -85,7 +99,8 @@ public final class FrameUniformsLayout {
             int viewportWidth, int viewportHeight, int numTilesX, int numTilesY,
             int maxTileQuadIndicesPerBin, int debugModeId, int flags, int maxSetupQuads,
             float elapsedSeconds, float nearEpsilon, float bobMargin, float maxWorkItemsPerBin,
-            int hiZPhaseMode, int hiZMipCount, int hiZWidth, int hiZHeight
+            int hiZPhaseMode, int hiZMipCount, int hiZWidth, int hiZHeight,
+            int microMaxPixels, int microCutoutMaxPixels
     ) {
         /** Validates array lengths and spec invariants on construction. */
         public FrameUniforms {
@@ -100,6 +115,8 @@ public final class FrameUniformsLayout {
             LayoutBuffers.requireRange("activeSectionSlots", activeSectionSlots, 0, MAX_RESIDENT_SECTIONS);
             LayoutBuffers.requireRange("maxSetupQuads", maxSetupQuads, 1, MAX_RASTER_QUADS);
             LayoutBuffers.requireRange("hiZPhaseMode", hiZPhaseMode, 0, 2);
+            requireField("microMaxPixels", microMaxPixels, MICRO_THRESHOLD_MAX);
+            requireField("microCutoutMaxPixels", microCutoutMaxPixels, MICRO_THRESHOLD_MAX);
             if (hiZMipCount < 1) {
                 throw new IllegalArgumentException("hiZMipCount must be >= 1, got " + hiZMipCount);
             }
@@ -164,7 +181,9 @@ public final class FrameUniformsLayout {
                     && hiZPhaseMode == other.hiZPhaseMode
                     && hiZMipCount == other.hiZMipCount
                     && hiZWidth == other.hiZWidth
-                    && hiZHeight == other.hiZHeight;
+                    && hiZHeight == other.hiZHeight
+                    && microMaxPixels == other.microMaxPixels
+                    && microCutoutMaxPixels == other.microCutoutMaxPixels;
         }
 
         @Override
@@ -177,8 +196,40 @@ public final class FrameUniformsLayout {
                     viewportWidth, viewportHeight, numTilesX, numTilesY,
                     maxTileQuadIndicesPerBin, debugModeId, flags, maxSetupQuads,
                     elapsedSeconds, nearEpsilon, bobMargin, maxWorkItemsPerBin,
-                    hiZPhaseMode, hiZMipCount, hiZWidth, hiZHeight);
+                    hiZPhaseMode, hiZMipCount, hiZWidth, hiZHeight,
+                    microMaxPixels, microCutoutMaxPixels);
             return result;
+        }
+    }
+
+    /**
+     * Packs the heavy-tile chunk size into the {@code flags} word ({@code binAndDebug.z}).
+     *
+     * <p>Only {@code flags[31:16]} is used. The low 16 bits stay reserved at zero so a future
+     * emergency flag needs no layout change — device-adaptive tunables belong in
+     * {@link #OFFSET_TUNING_PARAMS}, not here.
+     *
+     * @param heavyTileChunkQuads heavy-tile chunk size in {@code [0, 65535]}
+     * @return packed flags word with a zeroed low half
+     */
+    public static int packFrameFlags(int heavyTileChunkQuads) {
+        requireField("heavyTileChunkQuads", heavyTileChunkQuads, HEAVY_TILE_CHUNK_MAX);
+        return heavyTileChunkQuads << 16;
+    }
+
+    /**
+     * Decodes the heavy-tile chunk size from a packed flags word.
+     *
+     * @param flags packed flags word
+     * @return {@code flags[31:16]}
+     */
+    public static int decodeHeavyTileChunkQuads(int flags) {
+        return (flags >>> 16) & HEAVY_TILE_CHUNK_MAX;
+    }
+
+    private static void requireField(String name, int value, int max) {
+        if (value < 0 || value > max) {
+            throw new IllegalArgumentException(name + " must be in [0, " + max + "], got " + value);
         }
     }
 
@@ -253,6 +304,11 @@ public final class FrameUniformsLayout {
         buf.putInt(byteOffset + OFFSET_HIZ_PARAMS + 4, u.hiZMipCount());
         buf.putInt(byteOffset + OFFSET_HIZ_PARAMS + 8, u.hiZWidth());
         buf.putInt(byteOffset + OFFSET_HIZ_PARAMS + 12, u.hiZHeight());
+
+        buf.putInt(byteOffset + OFFSET_TUNING_PARAMS, u.microMaxPixels());
+        buf.putInt(byteOffset + OFFSET_TUNING_PARAMS + 4, u.microCutoutMaxPixels());
+        buf.putInt(byteOffset + OFFSET_TUNING_PARAMS + 8, 0);
+        buf.putInt(byteOffset + OFFSET_TUNING_PARAMS + 12, 0);
     }
 
     /**
@@ -298,7 +354,9 @@ public final class FrameUniformsLayout {
                 buf.getInt(byteOffset + OFFSET_HIZ_PARAMS),
                 buf.getInt(byteOffset + OFFSET_HIZ_PARAMS + 4),
                 buf.getInt(byteOffset + OFFSET_HIZ_PARAMS + 8),
-                buf.getInt(byteOffset + OFFSET_HIZ_PARAMS + 12)
+                buf.getInt(byteOffset + OFFSET_HIZ_PARAMS + 12),
+                buf.getInt(byteOffset + OFFSET_TUNING_PARAMS),
+                buf.getInt(byteOffset + OFFSET_TUNING_PARAMS + 4)
         );
     }
 }

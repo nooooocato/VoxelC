@@ -115,11 +115,11 @@ final class SlangCommonLibraryContractTest {
                 {
                     var localRq = setup.rq;
                     applyDepthBiasTier(localRq, getGeneralDepthBiasTier(gq));
-                    if (setup.pixelArea <= kMicroMaxPixels)
+                    if (setup.pixelArea <= decodeMicroMaxPixels(frame))
                     {
                         rasterizeMicroQuadOpaque(localRq, setup.pixelRect, frame.viewportAndTiles, uVisBuffer, uTileTotals);
                     }
-                    else if (setup.pixelArea <= kMicroCutoutMaxPixels)
+                    else if (setup.pixelArea <= decodeMicroCutoutMaxPixels(frame))
                     {
                         let maskId = getCutoutMaskId(gq, uMaterials);
                         rasterizeMicroQuadCutout(
@@ -205,9 +205,7 @@ final class SlangCommonLibraryContractTest {
                 "USE_SHARED_INT64_ATOMICS", useSharedInt64Atomics,
                 "RASTER_BATCH_SIZE", "8",
                 "TRANSLUCENT_BATCH_SIZE", "4",
-                "HEAVY_TILE_CHUNK_QUADS", "256",
-                "MICRO_MAX_PIXELS", "16",
-                "MICRO_CUTOUT_MAX_PIXELS", "8"
+                "HEAVY_TILE_CHUNK_QUADS", "256"
         ));
 
         CompiledShader compiled = compiler.compileSource(
@@ -226,9 +224,9 @@ final class SlangCommonLibraryContractTest {
         // 8 (QuadData), 16 (EdgeEq, TileWorkItem), 24 (MaterialVariant),
         // 32 (MaterialEntry, DynamicAnimFrame), 48 (SectionMeta),
         // 64 (CutoutAlphaMask), 80 (GeneralQuad, ShadingUniforms),
-        // 144 (RasterQuad), 256 (FrameUniforms).
+        // 144 (RasterQuad), 272 (FrameUniforms; 256 + tuningParams).
         SpirvTestAssertions.assertContainsArrayStrides(
-                spirv, 8, 16, 24, 32, 48, 64, 80, 144, 256);
+                spirv, 8, 16, 24, 32, 48, 64, 80, 144, 272);
 
         SpirvTestAssertions.assertStructArrayStride(spirv, "QuadData", 8);
         SpirvTestAssertions.assertStructArrayStride(spirv, "EdgeEq", 16);
@@ -241,7 +239,7 @@ final class SlangCommonLibraryContractTest {
         SpirvTestAssertions.assertStructArrayStride(spirv, "GeneralQuad", 80);
         SpirvTestAssertions.assertStructArrayStride(spirv, "ShadingUniforms", 80);
         SpirvTestAssertions.assertStructArrayStride(spirv, "RasterQuad", 144);
-        SpirvTestAssertions.assertStructArrayStride(spirv, "FrameUniforms", 256);
+        SpirvTestAssertions.assertStructArrayStride(spirv, "FrameUniforms", 272);
     }
 
     @Test
@@ -257,7 +255,7 @@ final class SlangCommonLibraryContractTest {
         byte[] spirv = compiled.bytecode();
         SpirvTestAssertions.assertValidSpirv(spirv);
         SpirvTestAssertions.assertSpirvVersionAtLeast(spirv, 1, 5);
-        SpirvTestAssertions.assertStructArrayStride(spirv, "FrameUniforms", 256);
+        SpirvTestAssertions.assertStructArrayStride(spirv, "FrameUniforms", 272);
     }
 
     @Test

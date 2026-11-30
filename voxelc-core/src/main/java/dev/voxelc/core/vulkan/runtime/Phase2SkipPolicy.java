@@ -30,7 +30,7 @@ public final class Phase2SkipPolicy {
      * Evaluates whether Phase 2 Hi-Z resurrection must execute for the current frame.
      *
      * @param hiZMode           active Hi-Z mode from {@code FrameUniforms.hiZParams.x}
-     * @param frameUniforms     256-byte {@code FrameUniforms} buffer (position preserved)
+     * @param frameUniforms     272-byte {@code FrameUniforms} buffer (position preserved)
      * @param hadPendingUploads {@code true} if any staging buffer uploads were flushed this frame
      * @param dynamicQuadCount  active Stream 2 dynamic quad count
      * @return {@code true} if Phase 2 must execute; {@code false} if it can be safely skipped

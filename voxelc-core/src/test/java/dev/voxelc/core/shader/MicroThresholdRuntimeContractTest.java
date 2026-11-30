@@ -1,0 +1,126 @@
+package dev.voxelc.core.shader;
+
+import dev.voxelc.testutil.SpirvTestAssertions;
+import java.util.Map;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Test;
+
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/**
+ * FR-1 compile-contract test: {@code quad_setup} and {@code quad_setup_dynamic} must read the
+ * micro-quad thresholds from {@code FrameUniforms.binAndDebug.z} at runtime instead of baking
+ * {@code MICRO_MAX_PIXELS}/{@code MICRO_CUTOUT_MAX_PIXELS} into the SPIR-V.
+ *
+ * <p>Why this matters: the thresholds depend on viewport size, so a compile-time constant forced a
+ * full 12-pass recompile on every window resize. Once they are runtime reads, the same SPIR-V is
+ * valid for every resolution and the startup pre-warm is a 100% cache hit.
+ */
+final class MicroThresholdRuntimeContractTest {
+
+    private static SlangShaderCompiler compiler;
+
+    @BeforeAll
+    static void setUp() {
+        compiler = new SlangShaderCompiler();
+    }
+
+    @AfterAll
+    static void tearDown() {
+        if (compiler != null) {
+            compiler.close();
+        }
+    }
+
+    @Test
+    void quadSetupCompilesWithoutMicroThresholdMacros() {
+        CompiledShader compiled = compileWithoutThresholdMacros("passes/quad_setup", "quadSetupMain");
+        SpirvTestAssertions.assertValidSpirv(compiled.bytecode());
+        assertNonEmpty(compiled);
+    }
+
+    @Test
+    void quadSetupDynamicCompilesWithoutMicroThresholdMacros() {
+        CompiledShader compiled = compileWithoutThresholdMacros("passes/quad_setup_dynamic", "quadSetupDynamicMain");
+        SpirvTestAssertions.assertValidSpirv(compiled.bytecode());
+        assertNonEmpty(compiled);
+    }
+
+    @Test
+    void shaderSourcesNoLongerReferenceCompileTimeMicroThresholdConstants() {
+        String config = readResource("assets/voxelc/shaders/common/config.slang");
+        assertFalse(config.contains("kMicroMaxPixels"),
+                "kMicroMaxPixels must not exist as a compile-time constant (FR-1)");
+        assertFalse(config.contains("kMicroCutoutMaxPixels"),
+                "kMicroCutoutMaxPixels must not exist as a compile-time constant (FR-1)");
+        assertFalse(config.contains("#define MICRO_MAX_PIXELS"),
+                "MICRO_MAX_PIXELS must not survive as a default macro (FR-1)");
+        assertFalse(config.contains("#define MICRO_CUTOUT_MAX_PIXELS"),
+                "MICRO_CUTOUT_MAX_PIXELS must not survive as a default macro (FR-1)");
+
+        String quadSetup = readResource("assets/voxelc/shaders/passes/quad_setup.slang");
+        assertFalse(quadSetup.contains("kMicroMaxPixels"),
+                "quad_setup must read the threshold from FrameUniforms at runtime");
+        assertFalse(quadSetup.contains("kMicroCutoutMaxPixels"),
+                "quad_setup must read the cutout threshold from FrameUniforms at runtime");
+        assertTrue(quadSetup.contains("decodeMicroMaxPixels(frame)"),
+                "quad_setup must decode the runtime threshold from the frame uniform");
+
+        String quadSetupDynamic = readResource("assets/voxelc/shaders/passes/quad_setup_dynamic.slang");
+        assertFalse(quadSetupDynamic.contains("kMicroMaxPixels"),
+                "quad_setup_dynamic must read the threshold from FrameUniforms at runtime");
+        assertFalse(quadSetupDynamic.contains("kMicroCutoutMaxPixels"),
+                "quad_setup_dynamic must read the cutout threshold from FrameUniforms at runtime");
+        assertTrue(quadSetupDynamic.contains("decodeMicroMaxPixels(frame)"),
+                "quad_setup_dynamic must decode the runtime threshold from the frame uniform");
+    }
+
+    @Test
+    void runtimeFlagAccessorsExistInQuadSetupCommonForBothPasses() {
+        String common = readResource("assets/voxelc/shaders/common/quad_setup_common.slang");
+        assertTrue(common.contains("decodeMicroMaxPixels"),
+                "quad_setup_common.slang must expose a runtime microMaxPixels accessor");
+        assertTrue(common.contains("decodeMicroCutoutMaxPixels"),
+                "quad_setup_common.slang must expose a runtime microCutoutMaxPixels accessor");
+        assertTrue(common.contains("tuningParams"),
+                "the accessors must read FrameUniforms.tuningParams");
+
+        String v2Types = readResource("assets/voxelc/shaders/common/v2_types.slang");
+        assertTrue(v2Types.contains("tuningParams"),
+                "FrameUniforms must declare the tuningParams vec4");
+        assertTrue(v2Types.contains("272 Bytes"),
+                "the FrameUniforms size comment must match the 272-byte layout");
+    }
+
+    private static CompiledShader compileWithoutThresholdMacros(String module, String entryPoint) {
+        // Deliberately omit MICRO_MAX_PIXELS / MICRO_CUTOUT_MAX_PIXELS: after FR-1 they must not be
+        // required to produce a valid pipeline.
+        Map<String, String> macros = Map.of(
+                "RASTER_BATCH_SIZE", "8",
+                "TRANSLUCENT_BATCH_SIZE", "4",
+                "HEAVY_TILE_CHUNK_QUADS", "256",
+                "CUTOUT_COMPACT_CAP", "256",
+                "ENABLE_CUTOUT_ALPHA_MASK", "1",
+                "USE_SHARED_INT64_ATOMICS", "0",
+                "USE_SAMPLER_FILTER_MINMAX", "0",
+                "USE_FAST_HALF", "0");
+        return compiler.compileModule(module, entryPoint, null, ShaderCompileOptions.spirv15(macros));
+    }
+
+    private static void assertNonEmpty(CompiledShader compiled) {
+        assertTrue(compiled.bytecode().length > 0, "compiled SPIR-V must not be empty");
+    }
+
+    private static String readResource(String path) {
+        try (var stream = MicroThresholdRuntimeContractTest.class.getClassLoader().getResourceAsStream(path)) {
+            if (stream == null) {
+                throw new IllegalStateException("Missing classpath resource: " + path);
+            }
+            return new String(stream.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
+        } catch (java.io.IOException e) {
+            throw new IllegalStateException("Unable to read " + path, e);
+        }
+    }
+}

@@ -59,14 +59,6 @@ module config;
 #define HEAVY_TILE_CHUNK_QUADS 256
 #endif
 
-#ifndef MICRO_MAX_PIXELS
-#define MICRO_MAX_PIXELS 16
-#endif
-
-#ifndef MICRO_CUTOUT_MAX_PIXELS
-#define MICRO_CUTOUT_MAX_PIXELS 8
-#endif
-
 #ifndef USE_SHARED_INT64_ATOMICS
 #define USE_SHARED_INT64_ATOMICS 0
 #endif
@@ -122,8 +114,11 @@ public static const uint kHizLocalY = HIZ_LOCAL_Y;
 public static const uint kRasterBatchSize = RASTER_BATCH_SIZE;
 public static const uint kTranslucentBatchSize = TRANSLUCENT_BATCH_SIZE;
 public static const uint kHeavyTileChunkQuads = HEAVY_TILE_CHUNK_QUADS;
-public static const uint kMicroMaxPixels = MICRO_MAX_PIXELS;
-public static const uint kMicroCutoutMaxPixels = MICRO_CUTOUT_MAX_PIXELS;
+
+// FR-1: micro-quad routing thresholds are no longer compile-time macros. They depend on viewport
+// size, so baking them in forced a full 12-pass recompile on every resize. They now travel in
+// FrameUniforms.tuningParams; see decodeMicroMaxPixels / decodeMicroCutoutMaxPixels in
+// common.quad_setup_common. This module stays free of a dependency on common.v2_types.
 public static const uint kUseSharedInt64Atomics = USE_SHARED_INT64_ATOMICS;
 public static const uint kEnableTileLights = ENABLE_TILE_LIGHTS;
 public static const uint kCutoutCompactCap = CUTOUT_COMPACT_CAP;

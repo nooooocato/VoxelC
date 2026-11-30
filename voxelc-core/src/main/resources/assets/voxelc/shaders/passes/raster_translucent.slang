@@ -207,7 +207,7 @@ void rasterTranslucentMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
         let sb = sbLocal * 4u + warpId;
         let lx = (sb & 3u) * 8u + (laneId & 7u);
         let ly = (sb >> 2u) * 4u + (laneId >> 3u);
-        let halfIdx = ly * 32u + lx;
+        let halfIdx = sb * 32u + laneId;
         let px = tileOriginX + lx;
         let py = halfOriginY + ly;
         let inBounds = px < width && py < height;
@@ -303,7 +303,7 @@ void rasterTranslucentMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
                     if (testFiveEdges(rq, p))
                     {
                         let fragDepth = clamp(dot(rq.depthPlane, p), 0.0, 1.0);
-                        let halfIdx = ly * 32u + lx;
+                        let halfIdx = sb * 32u + laneId;
                         if (fragDepth >= g_TileDepth[halfIdx])
                         {
                             insertKBufferLayer(halfIdx, fragDepth, batchQuadIdx);
@@ -321,7 +321,7 @@ void rasterTranslucentMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
         let sb = sbLocal * 4u + warpId;
         let lx = (sb & 3u) * 8u + (laneId & 7u);
         let ly = (sb >> 2u) * 4u + (laneId >> 3u);
-        let halfIdx = ly * 32u + lx;
+        let halfIdx = sb * 32u + laneId;
         let px = tileOriginX + lx;
         let py = halfOriginY + ly;
         if (px >= width || py >= height)

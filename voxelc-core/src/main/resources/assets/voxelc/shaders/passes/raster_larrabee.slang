@@ -74,9 +74,7 @@ void updateSubblockAndTileMinDepth(
         {
             let sb = firstbitlow(mask);
             mask &= (mask - 1u);
-            let lx = (sb & 3u) * 8u + (laneId & 7u);
-            let ly = (sb >> 2u) * 4u + (laneId >> 3u);
-            let dBits = uint(g_TileVis[ly * 32u + lx] >> 32ULL);
+            let dBits = uint(g_TileVis[sb * 32u + laneId] >> 32ULL);
             let sbMin = WaveActiveMin(dBits);
             if (laneId == 0u)
             {
@@ -99,19 +97,14 @@ void updateSubblockAndTileMinDepth(
         // Conservative fallback for non-Wave32 GPUs (e.g., ARM Mali Wave16, Adreno Wave64).
         if (gtid < 32u)
         {
-            let sbX = (gtid & 3u) * 8u;
-            let sbY = (gtid >> 2u) * 4u;
+            let sb = gtid;
             var minD = 0xFFFFFFFFu;
-            for (uint dy = 0u; dy < 4u; ++dy)
+            for (uint lane = 0u; lane < 32u; ++lane)
             {
-                for (uint dx = 0u; dx < 8u; ++dx)
-                {
-                    let localIdx = (sbY + dy) * 32u + (sbX + dx);
-                    let dBits = uint(g_TileVis[localIdx] >> 32ULL);
-                    minD = min(minD, dBits);
-                }
+                let dBits = uint(g_TileVis[sb * 32u + lane] >> 32ULL);
+                minD = min(minD, dBits);
             }
-            g_SubblockMinDepth[gtid] = minD;
+            g_SubblockMinDepth[sb] = minD;
         }
         GroupMemoryBarrierWithGroupSync();
         if (gtid == 0u)
@@ -231,7 +224,7 @@ void rasterizeBatch(
                 if (testFiveEdges(rq, p))
                 {
                     let revZ = clamp(dot(rq.depthPlane, p), 0.0, 1.0);
-                    let localIdx = ly * 32u + lx;
+                    let localIdx = sb * 32u + laneId;
                     let packed = packVis64(revZ, rq.primId);
 
                     if (revZ > 0.0 && packed > g_TileVis[localIdx])
@@ -320,14 +313,16 @@ void rasterLarrabeeMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
         g_WgSlotsAccepted = 0u;
     }
 
-    // 1. Preload global visBuffer into 8 KiB shared memory (Spec 4.4).
+    // 1. Preload global visBuffer into 8 KiB Subblock-Major shared memory (Spec 4.4).
     for (uint i = gtid; i < 1024u; i += 128u)
     {
-        let lx = i & 31u;
-        let ly = i >> 5u;
+        let sb = i >> 5u;
+        let lane = i & 31u;
+        let lx = (sb & 3u) * 8u + (lane & 7u);
+        let ly = (sb >> 2u) * 4u + (lane >> 3u);
         let px = tileOriginX + lx;
         let py = tileOriginY + ly;
-        g_TileVis[i] = (px < width && py < height)
+        g_TileVis[sb * 32u + lane] = (px < width && py < height)
             ? uVisBuffer[py * width + px]
             : EMPTY_VIS_ENTRY;
     }
@@ -446,14 +441,16 @@ void rasterLarrabeeMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
     // 4. Dual-mode writeout (Spec 4.4 & 5.3).
     for (uint i = gtid; i < 1024u; i += 128u)
     {
-        let lx = i & 31u;
-        let ly = i >> 5u;
+        let sb = i >> 5u;
+        let lane = i & 31u;
+        let lx = (sb & 3u) * 8u + (lane & 7u);
+        let ly = (sb >> 2u) * 4u + (lane >> 3u);
         let px = tileOriginX + lx;
         let py = tileOriginY + ly;
         if (px < width && py < height)
         {
             let pixelIdx = py * width + px;
-            let entry = g_TileVis[i];
+            let entry = g_TileVis[sb * 32u + lane];
             if (isSplit)
             {
                 writeVisMaxPrechecked(uVisBuffer, pixelIdx, entry);

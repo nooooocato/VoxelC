@@ -1,0 +1,96 @@
+package dev.voxelc.core.shader;
+
+import dev.voxelc.testutil.SpirvTestAssertions;
+import io.github.refux.slang.Stage;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.Map;
+
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/**
+ * Contract tests for Route A Phase 1 ({@code blit_general.slang} and {@code blit_voxel.slang}):
+ * <ul>
+ *   <li>SPIR-V 1.5 compilation across all {@code USE_VIS_R64_IMAGE} and {@code USE_FAST_HALF} macro combinations</li>
+ *   <li>{@code blit_general.slang} {@code WaveActiveAnyTrue} empty-wave early exit</li>
+ *   <li>{@code blit_general.slang} {@code WaveActiveAllEqual(primId)} + {@code WaveReadLaneFirst} aggregation</li>
+ * </ul>
+ */
+final class BlitWaveOptContractTest {
+
+    private static SlangShaderCompiler compiler;
+
+    @BeforeAll
+    static void setUp() {
+        compiler = new SlangShaderCompiler();
+    }
+
+    @AfterAll
+    static void tearDown() {
+        if (compiler != null) {
+            compiler.close();
+        }
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+            "passes/blit_general, blitGeneralMain, 0, 0",
+            "passes/blit_general, blitGeneralMain, 0, 1",
+            "passes/blit_general, blitGeneralMain, 1, 0",
+            "passes/blit_general, blitGeneralMain, 1, 1",
+            "passes/blit_voxel, blitVoxelMain, 0, 0",
+            "passes/blit_voxel, blitVoxelMain, 0, 1",
+            "passes/blit_voxel, blitVoxelMain, 1, 0",
+            "passes/blit_voxel, blitVoxelMain, 1, 1"
+    })
+    void blitPassesCompileUnderVisImageAndFastHalfVariants(
+            String moduleName, String entryPoint, String useVisR64Image, String useFastHalf) {
+        CompiledShader compiled = compiler.compileModule(
+                moduleName,
+                entryPoint,
+                Stage.COMPUTE,
+                ShaderCompileOptions.spirv15(Map.of(
+                        "USE_VIS_R64_IMAGE", useVisR64Image,
+                        "USE_FAST_HALF", useFastHalf
+                ))
+        );
+        SpirvTestAssertions.assertValidSpirv(compiled.bytecode());
+        SpirvTestAssertions.assertSpirvVersionAtLeast(compiled.bytecode(), 1, 5);
+    }
+
+    @Test
+    void blitGeneralUsesWaveActiveAnyTrueEarlyOutBeforeResolve() throws IOException {
+        String src = Files.readString(
+                Path.of("src/main/resources/assets/voxelc/shaders/passes/blit_general.slang"),
+                StandardCharsets.UTF_8);
+        int waveAnyIdx = src.indexOf("WaveActiveAnyTrue(");
+        int resolveIdx = src.indexOf("resolveGeneralQuadAndInvH(");
+        assertTrue(waveAnyIdx >= 0, "blit_general.slang must use WaveActiveAnyTrue(...) to skip empty waves");
+        assertTrue(resolveIdx > waveAnyIdx,
+                "blit_general.slang must perform WaveActiveAnyTrue(...) early-out before resolveGeneralQuadAndInvH(...)");
+    }
+
+    @Test
+    void blitGeneralUsesWaveActiveAllEqualAndWaveReadLaneFirstForResolve() throws IOException {
+        String src = Files.readString(
+                Path.of("src/main/resources/assets/voxelc/shaders/passes/blit_general.slang"),
+                StandardCharsets.UTF_8);
+        int waveAllEqIdx = src.indexOf("WaveActiveAllEqual(primId)");
+        int waveReadIdx = src.indexOf("WaveReadLaneFirst(");
+        int resolveIdx = src.indexOf("resolveGeneralQuadAndInvH(");
+        assertTrue(waveAllEqIdx >= 0,
+                "blit_general.slang must aggregate uniform-primId waves via WaveActiveAllEqual(primId)");
+        assertTrue(waveReadIdx > waveAllEqIdx,
+                "blit_general.slang must broadcast resolved GeneralQuad/invH via WaveReadLaneFirst(...)");
+        assertTrue(resolveIdx > waveAllEqIdx,
+                "resolveGeneralQuadAndInvH(...) must be guarded by WaveActiveAllEqual(primId)");
+    }
+}

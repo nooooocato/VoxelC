@@ -12,6 +12,7 @@ import dev.voxelc.adapter.world.TerrainCoordinator;
 import dev.voxelc.api.DiagnosticsSpi;
 import dev.voxelc.core.VoxelCCore;
 import dev.voxelc.core.config.TerrainConfig;
+import java.nio.file.Path;
 import java.util.List;
 import java.util.Objects;
 import java.util.Set;
@@ -96,7 +97,7 @@ public final class VoxelCClientMod implements ClientModInitializer {
         LOGGER.info("VoxelC [2/5] BackendPort discovered: {}.", backendPort.getClass().getSimpleName());
 
         TerrainCoordinator coordinator = new TerrainCoordinator();
-        liveRenderer = new VoxelCLiveRenderer(ctrl, backendPort, coordinator);
+        liveRenderer = new VoxelCLiveRenderer(ctrl, backendPort, coordinator, resolveCacheRoot());
         LOGGER.info("VoxelC [3/5] LiveRenderer & TerrainCoordinator ready ({} mesher threads, SectionCompileHooks wired).",
                 TerrainCoordinator.MESHER_THREAD_COUNT);
 
@@ -127,6 +128,23 @@ public final class VoxelCClientMod implements ClientModInitializer {
                 DiagnosticsSpi.isAgentAttached(),
                 backendPort.getClass().getSimpleName()
         );
+    }
+
+    /**
+     * Resolves the game directory used as the on-disk shader cache root.
+     *
+     * <p>Returns {@code null} rather than throwing when the client singleton is unavailable, in
+     * which case the renderer compiles without a disk cache instead of failing to start.
+     *
+     * @return game directory, or {@code null} if it cannot be resolved yet
+     */
+    private static Path resolveCacheRoot() {
+        try {
+            Minecraft mc = Minecraft.getInstance();
+            return mc != null && mc.gameDirectory != null ? mc.gameDirectory.toPath() : null;
+        } catch (Throwable _) {
+            return null;
+        }
     }
 
     /**

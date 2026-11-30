@@ -11,7 +11,11 @@
   - `flags`（`binAndDebug.z`）只承载既有 `heavyTileChunkQuads`（`[31:16]`），低 16 位留作应急预留，不再打包微图元阈值。此改动需要一次性扩容 `FrameUniforms` 至 272B（见 §3 契约冻结的 DEVIATION 条目），以保留未来的设备自适应参数空间。
 - **真异步编译与无闪屏热切换**：
   - 当已有可用编译产物时，F9 热重载或异步重编期间保持 `PipelineState.READY` 继续渲染旧管线，禁止回退原版或清空渲染状态。
-  - `SlangShaderCompiler` 对同宏集合的 Compute Pass 共享同一个 Slang `Session`，并在多线程池下并行编译不同宏集合/变体。
+  - ~~`SlangShaderCompiler` 对同宏集合的 Compute Pass 共享同一个 Slang `Session`，并在多线程池下并行编译不同宏集合/变体。~~
+  - `SlangShaderCompiler` 对同宏集合的 Compute Pass **共享同一个 Slang `Session`**（模块解析结果复用）。
+    - **UPSTREAM BLOCKER (2026-11-30, user-approved deferral)**：**跨配置并行编译暂不实现**。实测 `io.github.refux:slang-java 0.0.12` 经 `slang-compiler.dll` 时，多个线程对共享同一 `GlobalSession` 的多个 `Session` 并发调用 `ISession.loadModule` 会触发 `EXCEPTION_ACCESS_VIOLATION`，**整个 JVM 崩溃**（崩溃现场：4 个 `VoxelC-Slang-Parallel` 线程同时位于 `slang-compiler.dll` 内）。这是上游绑定/编译器的线程安全限制，非本项目可绕过。
+    - 当前实现：编译在**单线程执行器**上串行执行（`SlangShaderCompiler.COMPILER_THREAD_NAME`），`SlangSessionPool.MAX_SESSIONS_PER_CONFIG = 1`，仍保留 session 复用带来的模块解析收益。
+    - 解锁条件：出现**明确声明线程安全并发 session** 的 Slang 绑定或编译器版本。届时只需把 `SlangShaderCompiler.compileExecutor` 的单线程工厂换成固定线程池、并把 `MAX_SESSIONS_PER_CONFIG` 提高到 >1，`compileBatch` 的签名与顺序保证已为异步实现预留，调用点无需改动。
   - 将 `vkCreateComputePipelines` 移至后台工作线程执行，主渲染线程仅做原子引用切换，旧 `VulkanComputePipelineSet` 放入 3 帧延迟销毁队列。
 - **磁盘双缓存（SPIR-V + `VkPipelineCache`）**：
   - 在 `<gameDir>/.voxelc-cache/` 持久化缓存编译后的 SPIR-V/GLSL 字节码以及 Vulkan `VkPipelineCache` 二进制数据。

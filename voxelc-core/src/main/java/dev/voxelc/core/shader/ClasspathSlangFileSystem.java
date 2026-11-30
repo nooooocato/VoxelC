@@ -5,11 +5,18 @@ import io.github.refux.slang.SlangFileSystem;
 import java.io.FileNotFoundException;
 import java.io.IOException;
 import java.io.InputStream;
+import java.net.URI;
+import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Enumeration;
 import java.util.Map;
 import java.util.Objects;
+import java.util.TreeMap;
+import java.util.jar.JarEntry;
+import java.util.jar.JarFile;
+import java.util.stream.Stream;
 
 /**
  * {@link SlangFileSystem} implementation that resolves shader modules from:
@@ -37,6 +44,16 @@ final class ClasspathSlangFileSystem implements SlangFileSystem {
             String resourceRoot,
             Map<String, String> overlaySources) {
         this(classLoader, resourceRoot, overlaySources, discoverDevShaderDir(normalizeRoot(resourceRoot)));
+    }
+
+    /**
+     * Creates a file system with no in-memory overlay; the common case outside unit tests.
+     *
+     * @param classLoader  class loader resolving packaged shader resources
+     * @param resourceRoot classpath prefix such as {@code "assets/voxelc/shaders/"}
+     */
+    ClasspathSlangFileSystem(ClassLoader classLoader, String resourceRoot) {
+        this(classLoader, resourceRoot, Map.of());
     }
 
     ClasspathSlangFileSystem(
@@ -111,6 +128,77 @@ final class ClasspathSlangFileSystem implements SlangFileSystem {
             }
         }
         return null;
+    }
+
+    /**
+     * Returns every {@code .slang} source reachable from this file system, keyed by
+     * classpath-relative path.
+     *
+     * <p>Used to compute the cache-key source digest: a change to <em>any</em> shared module
+     * invalidates the entry, not just a change to the entry-point file. Overlay sources win over
+     * disk and classpath, matching {@link #loadFile}.
+     *
+     * @return sorted map of relative path to source bytes
+     * @throws IOException if the shader resource tree cannot be enumerated
+     */
+    Map<String, byte[]> listAllShaderSources() throws IOException {
+        Map<String, byte[]> sources = new TreeMap<>(overlaySources.entrySet().stream()
+                .collect(java.util.stream.Collectors.toMap(
+                        Map.Entry::getKey,
+                        e -> e.getValue().getBytes(StandardCharsets.UTF_8))));
+
+        if (devShaderDir != null && Files.isDirectory(devShaderDir)) {
+            try (Stream<Path> walk = Files.walk(devShaderDir)) {
+                for (Path file : walk.filter(Files::isRegularFile)
+                        .filter(p -> p.getFileName().toString().endsWith(".slang"))
+                        .toList()) {
+                    String relative = devShaderDir.relativize(file).toString().replace('\\', '/');
+                    sources.put(relative, Files.readAllBytes(file));
+                }
+            }
+        } else {
+            collectClasspathSources(sources);
+        }
+        return new TreeMap<>(sources);
+    }
+
+    private void collectClasspathSources(Map<String, byte[]> into) throws IOException {
+        URL root = classLoader.getResource(resourceRoot);
+        if (root == null) {
+            return;
+        }
+        if ("file".equals(root.getProtocol())) {
+            Path dir = Path.of(URI.create(root.toString()));
+            try (Stream<Path> walk = Files.walk(dir)) {
+                for (Path file : walk.filter(Files::isRegularFile)
+                        .filter(p -> p.getFileName().toString().endsWith(".slang"))
+                        .toList()) {
+                    into.put(dir.relativize(file).toString().replace('\\', '/'), Files.readAllBytes(file));
+                }
+            }
+            return;
+        }
+        if ("jar".equals(root.getProtocol())) {
+            String spec = root.toString();
+            int separator = spec.indexOf("!/");
+            if (separator < 0) {
+                return;
+            }
+            String jarPath = spec.substring("jar:".length(), separator);
+            try (JarFile jar = new JarFile(Path.of(URI.create(jarPath)).toFile())) {
+                Enumeration<JarEntry> entries = jar.entries();
+                while (entries.hasMoreElements()) {
+                    JarEntry entry = entries.nextElement();
+                    String name = entry.getName();
+                    if (entry.isDirectory() || !name.startsWith(resourceRoot) || !name.endsWith(".slang")) {
+                        continue;
+                    }
+                    try (InputStream stream = jar.getInputStream(entry)) {
+                        into.put(name.substring(resourceRoot.length()), stream.readAllBytes());
+                    }
+                }
+            }
+        }
     }
 
     private static String normalizeRoot(String root) {

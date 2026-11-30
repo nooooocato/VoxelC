@@ -45,11 +45,11 @@ import dev.voxelc.core.vulkan.runtime.VulkanComputePipelineSet;
 import dev.voxelc.core.vulkan.runtime.VulkanDynamicQuadRing;
 import dev.voxelc.core.vulkan.runtime.VulkanFrameExecutor;
 import dev.voxelc.core.vulkan.runtime.VulkanSync2;
-import java.lang.reflect.InvocationTargetException;
-import java.lang.reflect.Method;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
+import java.util.ArrayList;
 import java.util.EnumMap;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -619,8 +619,6 @@ final class VoxelCGpuBridge implements AutoCloseable {
         biomePaletteScratch.position(0).limit(256 * Integer.BYTES);
     }
 
-    private static volatile Method cachedCompileModuleMethod;
-
     static Map<String, String> buildComputeCompileMacros(
             dev.voxelc.api.HardwareSnapshot hw,
             boolean useSharedInt64Atomics,
@@ -704,6 +702,11 @@ final class VoxelCGpuBridge implements AutoCloseable {
         EnumMap<ComputePassId, byte[]> spirvByPass = new EnumMap<>(ComputePassId.class);
         try (SlangShaderCompiler compiler = Objects.requireNonNull(
                 compilerFactory.get(), "compilerFactory returned null")) {
+            // FR-1: submit every compute pass as one batch. Passes sharing a macro set reuse a
+            // single pooled Slang session (shared module parse cache), and passes with their own
+            // macros (e.g. LARRABEE_OPAQUE_ONLY) compile concurrently in a separate bucket.
+            List<SlangShaderCompiler.CompileRequest> requests = new ArrayList<>();
+            List<ComputePassId> order = new ArrayList<>();
             for (ComputePassId pass : ComputePassId.values()) {
                 String path = pass.shaderPath();
                 String moduleName = path.endsWith(".slang")
@@ -711,31 +714,31 @@ final class VoxelCGpuBridge implements AutoCloseable {
                         : path;
                 ShaderCompileOptions passOptions = computeOptions;
                 if (!pass.compileMacros().isEmpty()) {
-                    Map<String, String> merged = new java.util.HashMap<>(computeMacros);
+                    Map<String, String> merged = new HashMap<>(computeMacros);
                     merged.putAll(pass.compileMacros());
                     passOptions = ShaderCompileOptions.spirv15(merged);
                 }
-                CompiledShader compiled = invokeCompileModule(
-                        compiler,
-                        moduleName,
-                        pass.entryPoint(),
-                        passOptions
-                );
-                spirvByPass.put(pass, compiled.bytecode());
+                requests.add(new SlangShaderCompiler.CompileRequest(
+                        moduleName, pass.entryPoint(), passOptions));
+                order.add(pass);
+            }
+            List<CompiledShader> compiledBatch = compiler.compileBatch(requests);
+            for (int i = 0; i < order.size(); i++) {
+                spirvByPass.put(order.get(i), compiledBatch.get(i).bytecode());
             }
 
             String resolveVert = GlslPostProcessor.stripResolveSamplerSuffixes(
-                    invokeCompileModule(compiler, "resolve", "vertexMain", ShaderCompileOptions.glsl460(Map.of()))
+                    compiler.compileModule("resolve", "vertexMain", ShaderCompileOptions.glsl460(Map.of()))
                             .asUtf8Text());
             String resolveFragNoDepth = GlslPostProcessor.stripResolveSamplerSuffixes(
-                    invokeCompileModule(compiler, "resolve", "fragmentMain", ShaderCompileOptions.glsl460(Map.of()))
+                    compiler.compileModule("resolve", "fragmentMain", ShaderCompileOptions.glsl460(Map.of()))
                             .asUtf8Text());
             String resolveFragDepth = GlslPostProcessor.stripResolveSamplerSuffixes(
-                    invokeCompileModule(compiler, "resolve", "fragmentMain",
+                    compiler.compileModule("resolve", "fragmentMain",
                             ShaderCompileOptions.glsl460(Map.of("VOXELC_WRITE_DEPTH", "1")))
                             .asUtf8Text());
             String resolveFragDiff = GlslPostProcessor.stripResolveSamplerSuffixes(
-                    invokeCompileModule(compiler, "resolve", "fragmentMain",
+                    compiler.compileModule("resolve", "fragmentMain",
                             ShaderCompileOptions.glsl460(Map.of("VOXELC_DIFF_COMPARE", "1")))
                             .asUtf8Text());
 
@@ -743,39 +746,6 @@ final class VoxelCGpuBridge implements AutoCloseable {
             return new VoxelCLiveRenderer.CompiledPipelineBundle(
                     spirvByPass, resolveVert, resolveFragNoDepth, resolveFragDepth, resolveFragDiff, elapsedMs);
         }
-    }
-
-    private static CompiledShader invokeCompileModule(
-            SlangShaderCompiler compiler,
-            String moduleName,
-            String entryPoint,
-            ShaderCompileOptions options) {
-        try {
-            Method compileMethod = findCompileModuleMethod();
-            return (CompiledShader) compileMethod.invoke(compiler, moduleName, entryPoint, null, options);
-        } catch (InvocationTargetException e) {
-            Throwable cause = e.getCause();
-            if (cause instanceof RuntimeException re) {
-                throw re;
-            }
-            throw new IllegalStateException("Slang shader compilation failed for " + moduleName, cause);
-        } catch (ReflectiveOperationException e) {
-            throw new IllegalStateException("Unable to invoke SlangShaderCompiler.compileModule", e);
-        }
-    }
-
-    private static Method findCompileModuleMethod() throws ReflectiveOperationException {
-        Method m = cachedCompileModuleMethod;
-        if (m != null) {
-            return m;
-        }
-        for (Method candidate : SlangShaderCompiler.class.getMethods()) {
-            if ("compileModule".equals(candidate.getName()) && candidate.getParameterCount() == 4) {
-                cachedCompileModuleMethod = candidate;
-                return candidate;
-            }
-        }
-        throw new NoSuchMethodException("SlangShaderCompiler.compileModule(4)");
     }
 
     @Override

@@ -18,7 +18,8 @@
   - [ ] 为 `VoxelCLiveRenderer` 已有管线重载期间保持 `PipelineState.READY` 及旧 PSO 3 帧延迟销毁编写单元测试
 - [ ] Task: 实现零重编缩放、后台 PSO 创建与磁盘双缓存
   - [x] 将 `MICRO_MAX_PIXELS` 与 `MICRO_CUTOUT_MAX_PIXELS` 从编译宏改为 `FrameUniforms.tuningParams` 运行时 uniform（一次性扩容 272B），移除 `VoxelCLiveRenderer` 分辨率变更触发的 Shader 重编逻辑
-  - [ ] 升级 `SlangShaderCompiler` 支持同宏共享 `Session` 与多线程并行编译，在 `<gameDir>/.voxelc-cache/` 落地 SPIR-V/GLSL 与 `VkPipelineCache` 磁盘持久化缓存
+  - [x] 升级 `SlangShaderCompiler` 支持同宏共享 `Session`，在 `<gameDir>/.voxelc-cache/` 落地 SPIR-V/GLSL 与 `VkPipelineCache` 磁盘持久化缓存
+    - **上游阻塞**：跨配置并行编译因 `slang-compiler.dll` 线程不安全（并发 `loadModule` 导致 JVM `EXCEPTION_ACCESS_VIOLATION`）而**延期**，改为单线程串行 + session 复用。详见 `spec.md` FR-1 的 UPSTREAM BLOCKER 条目与 `SlangShaderCompiler` 类注释。
   - [ ] 将 `VulkanComputePipelineSet` 创建移至后台工作线程，主线程原子切换且重载期间维持旧管线 `READY` 渲染，旧 PSO 走 3 帧延迟销毁
 - [ ] Task: Phase Verification & Checkpoint (Refer to workflow.md)
 

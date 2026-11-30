@@ -17,9 +17,12 @@ import dev.voxelc.api.HardwareSnapshot;
 import dev.voxelc.core.VoxelCCore;
 import dev.voxelc.core.hardware.AdaptiveParameterSolver;
 import dev.voxelc.core.hardware.CapabilityEvaluator;
+import dev.voxelc.core.shader.ShaderArtifactCache;
 import dev.voxelc.core.shader.ShaderPackHotReloadBridge;
 import dev.voxelc.core.shader.SlangShaderCompiler;
 import dev.voxelc.core.vulkan.compute.ComputePassId;
+import java.io.IOException;
+import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.EnumMap;
 import java.util.Objects;
@@ -146,17 +149,49 @@ public final class VoxelCLiveRenderer implements AutoCloseable {
     private boolean closed;
 
     /**
+     * Builds a compiler factory backed by {@code <gameDirectory>/.voxelc-cache/}.
+     *
+     * <p>A cache directory that cannot be created degrades to an uncached compiler instead of
+     * failing renderer construction: shader compilation working without a cache is strictly better
+     * than not starting at all.
+     *
+     * @param gameDirectory Minecraft game directory
+     * @return compiler factory, never {@code null}
+     */
+    static Supplier<SlangShaderCompiler> diskCachingCompilerFactory(Path gameDirectory) {
+        return () -> {
+            ShaderArtifactCache cache = null;
+            if (gameDirectory != null) {
+                try {
+                    cache = ShaderArtifactCache.underGameDirectory(gameDirectory);
+                } catch (IOException ex) {
+                    LOGGER.warn("VoxelC cannot create the shader cache under {}; compiling without it.",
+                            gameDirectory, ex);
+                }
+            }
+            return new SlangShaderCompiler(
+                    VoxelCLiveRenderer.class.getClassLoader(),
+                    "assets/voxelc/shaders/",
+                    cache,
+                    "");
+        };
+    }
+
+    /**
      * Creates a live renderer using the default {@link SlangShaderCompiler} and {@link System#nanoTime()}.
      *
      * @param controller         runtime control controller
      * @param backendPort        Vulkan backend port
      * @param terrainCoordinator background terrain coordinator
+     * @param gameDirectory      Minecraft game directory, used as the on-disk shader cache root
      */
     public VoxelCLiveRenderer(
             VoxelCControlController controller,
             VulkanBackendPort backendPort,
-            TerrainCoordinator terrainCoordinator) {
-        this(controller, backendPort, terrainCoordinator, SlangShaderCompiler::new, System::nanoTime);
+            TerrainCoordinator terrainCoordinator,
+            Path gameDirectory) {
+        this(controller, backendPort, terrainCoordinator,
+                diskCachingCompilerFactory(gameDirectory), System::nanoTime);
     }
 
     /**
@@ -734,8 +769,7 @@ public final class VoxelCLiveRenderer implements AutoCloseable {
         }
     }
 
-    private CompiledPipelineBundle compileAllShaders(boolean useSharedInt64Atomics) {
-        HardwareSnapshot compileSnapshot = resolveSnapshotForViewport(
+    private CompiledPipelineBundle compileAllShaders(boolean useSharedInt64Atomics) {        HardwareSnapshot compileSnapshot = resolveSnapshotForViewport(
                 lastHardwareSnapshot, lastViewportWidth, lastViewportHeight);
         boolean useSamplerFilterMinmax = lastCapabilityDecision != null
                 && lastCapabilityDecision.samplerFilterMinmax();

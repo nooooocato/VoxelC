@@ -31,3 +31,10 @@ Read [conductor/index.md](conductor/index.md) before making architectural or wor
   ```
 - Never commit machine-local paths (such as local `JAVA_HOME`), secrets, or Minecraft proprietary assets.
 - Use `DebugViewMode` / real-GPU `./gradlew :voxelc-adapter:runClient` (and Nsight Graphics where available) for local rendering validation.
+
+## 优化辩证协议
+- 会不会影响未来的可移植性、可扩展性、兼容性、shader pack的开发自由度？
+- 我们的优化trade off是什么？会不会在某些情况负优化？
+- 这是一个提高下限，拓宽上限，提升均值的优化吗？
+- 是否平衡算力、带宽、显存、cache、VGPR占用？
+- 优化是否通用？是否过于硬件或者平台特化？可以在移动设备或更新的GPU上一样受益吗？

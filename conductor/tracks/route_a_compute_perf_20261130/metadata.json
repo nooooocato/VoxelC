@@ -1,0 +1,29 @@
+{
+  "trackId": "route_a_compute_perf_20261130",
+  "title": "Route A Pure-Compute Performance Optimization (BLIT + Dual-PSO/SoA + PHASE2)",
+  "type": "feature",
+  "status": "new",
+  "createdAt": "2026-11-30",
+  "modules": [
+    "voxelc-core",
+    "voxelc-adapter"
+  ],
+  "phases": [
+    {
+      "id": "phase-1",
+      "name": "BLIT_GENERAL & BLIT_VOXEL Wave 聚合与空 Warp 跳过"
+    },
+    {
+      "id": "phase-2",
+      "name": "RASTER_LARRABEE LDS uint32 SoA 化与双 PSO 拆分"
+    },
+    {
+      "id": "phase-3",
+      "name": "PHASE2 零复活 / 静止视角空转消除"
+    },
+    {
+      "id": "phase-4",
+      "name": "全量门禁与 GTX 1070 真机性能对比验证"
+    }
+  ]
+}

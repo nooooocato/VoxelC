@@ -38,18 +38,18 @@
   - [x] 更新 `VulkanFrameExecutor.recordHiZBuildInternal` 与 Phase 2 间接调度参数，将 11 次串行屏障压缩至 2 次
 - [x] Task: Phase Verification & Checkpoint (Refer to workflow.md)
 
-## Phase 4: Tier 2 `visBuffer` 抽象收敛、`R64_UINT` Image 后端与异步传输评估
-- [~] Task: 编写 `R64_UINT` Storage Image 能力探测与 `voxelc_api.slang` 宏切换编译测试（Red Phase）
-  - [ ] 为 `CapabilityEvaluator` 新增 `shaderImageInt64Atomics`（排除 TBDR 移动端）测试，并验证 Slang SSBO / Image 双后端编译通过
-- [ ] Task: 收敛 `voxelc_api.slang` 访问契约并实现可选 `R64_UINT` Image 后端
-  - [ ] 规范 `voxelc_api.slang` 统一通过 `voxelcReadVisBuffer` / `voxelcReadVisDepth` / `voxelcReadVisPrimId` 访问 `visBuffer`
-  - [ ] 在 `VmaVulkanRuntime`、`VulkanFrameExecutor` 与核心 Slang Pass 中通过编译期宏支持 `R64_UINT` Storage Image 后端（默认保持 SSBO 回退）
-- [ ] Task: 评估并接线 Renderpearl 异步 Transfer Queue / BAR 堆
-  - [ ] 检查 `voxelc-adapter` `VulkanBackendPort` 与 Renderpearl 队列族/内存堆暴露能力；若可用，接线静态区块异步 DMA 上传（含 Queue Family Ownership Transfer，UMA 自动退化）或 BAR 直写堆
-- [ ] Task: Phase Verification & Checkpoint (Refer to workflow.md)
+## Phase 4: Tier 2 `visBuffer` 抽象收敛、`R64_UINT` Image 后端与异步传输评估 [checkpoint: 24cf771]
+- [x] Task: 编写 `R64_UINT` Storage Image 能力探测与 `voxelc_api.slang` 宏切换编译测试（Red Phase）
+  - [x] 为 `CapabilityEvaluator` 新增 `shaderImageInt64Atomics`（排除 TBDR 移动端）测试，并验证 Slang SSBO / Image 双后端编译通过
+- [x] Task: 收敛 `voxelc_api.slang` 访问契约并实现可选 `R64_UINT` Image 后端
+  - [x] 规范 `voxelc_api.slang` 统一通过 `voxelcReadVisBuffer` / `voxelcReadVisDepth` / `voxelcReadVisPrimId` 访问 `visBuffer`
+  - [x] 在 `VmaVulkanRuntime`、`VulkanFrameExecutor` 与核心 Slang Pass 中通过编译期宏支持 `R64_UINT` Storage Image 后端（默认保持 SSBO 回退）
+- [x] Task: 评估并接线 Renderpearl 异步 Transfer Queue / BAR 堆
+  - [x] 检查 `voxelc-adapter` `VulkanBackendPort` 与 Renderpearl 队列族/内存堆暴露能力；若可用，接线静态区块异步 DMA 上传（含 Queue Family Ownership Transfer，UMA 自动退化）或 BAR 直写堆
+- [x] Task: Phase Verification & Checkpoint (Refer to workflow.md)
 
 ## Phase 5: Tier 3 `fast_half` Hardware Profile 与 GTX 1070 真机基线对比
-- [ ] Task: 编写 `fast_half` Profile 解析与 Slang 宏注入测试（Red Phase）
+- [~] Task: 编写 `fast_half` Profile 解析与 Slang 宏注入测试（Red Phase）
   - [ ] 在 `AdaptiveParameterSolverTest` 与 Slang 编译测试中覆盖 Pascal(SM 6.x)→`float`、Turing+/RDNA/TBDR(FP16)→`half` 的映射规则
 - [ ] Task: 落地 `fast_half` 类型别名并应用于安全着色路径
   - [ ] 在 `AdaptiveParameterSolver`、`VulkanComputePipelineSet` 与 `config.slang` 定义并注入 `fast_half`

@@ -590,6 +590,16 @@ final class VoxelCGpuBridge implements AutoCloseable {
             boolean useSharedInt64Atomics,
             boolean enableCutoutAlphaMask
     ) {
+        return buildComputeCompileMacros(hw, useSharedInt64Atomics, enableCutoutAlphaMask, false, false);
+    }
+
+    static Map<String, String> buildComputeCompileMacros(
+            dev.voxelc.api.HardwareSnapshot hw,
+            boolean useSharedInt64Atomics,
+            boolean enableCutoutAlphaMask,
+            boolean useSamplerFilterMinmax,
+            boolean useFastHalf
+    ) {
         dev.voxelc.api.HardwareSnapshot resolved = hw != null ? hw : dev.voxelc.api.HardwareSnapshot.UNKNOWN;
         int heavyTileChunkQuads = resolved.heavyTileChunkQuads() > 0 ? resolved.heavyTileChunkQuads() : 256;
         int cutoutCompactCap = heavyTileChunkQuads > 256 ? 512 : 256;
@@ -601,7 +611,9 @@ final class VoxelCGpuBridge implements AutoCloseable {
                 "HEAVY_TILE_CHUNK_QUADS", Integer.toString(heavyTileChunkQuads),
                 "CUTOUT_COMPACT_CAP", Integer.toString(cutoutCompactCap),
                 "ENABLE_CUTOUT_ALPHA_MASK", enableCutoutAlphaMask ? "1" : "0",
-                "USE_SHARED_INT64_ATOMICS", useSharedInt64Atomics ? "1" : "0"
+                "USE_SHARED_INT64_ATOMICS", useSharedInt64Atomics ? "1" : "0",
+                "USE_SAMPLER_FILTER_MINMAX", useSamplerFilterMinmax ? "1" : "0",
+                "USE_FAST_HALF", useFastHalf ? "1" : "0"
         );
     }
 
@@ -623,9 +635,31 @@ final class VoxelCGpuBridge implements AutoCloseable {
             dev.voxelc.api.HardwareSnapshot hardwareSnapshot,
             boolean useSharedInt64Atomics,
             boolean enableCutoutAlphaMask) {
+        return compileAllShaders(
+                compilerFactory,
+                nanoTimeSupplier,
+                hardwareSnapshot,
+                useSharedInt64Atomics,
+                enableCutoutAlphaMask,
+                false,
+                false);
+    }
+
+    static VoxelCLiveRenderer.CompiledPipelineBundle compileAllShaders(
+            Supplier<SlangShaderCompiler> compilerFactory,
+            LongSupplier nanoTimeSupplier,
+            dev.voxelc.api.HardwareSnapshot hardwareSnapshot,
+            boolean useSharedInt64Atomics,
+            boolean enableCutoutAlphaMask,
+            boolean useSamplerFilterMinmax,
+            boolean useFastHalf) {
         long startNanos = nanoTimeSupplier.getAsLong();
         Map<String, String> computeMacros = buildComputeCompileMacros(
-                hardwareSnapshot, useSharedInt64Atomics, enableCutoutAlphaMask);
+                hardwareSnapshot,
+                useSharedInt64Atomics,
+                enableCutoutAlphaMask,
+                useSamplerFilterMinmax,
+                useFastHalf);
         LOGGER.info("VoxelC compiling {} compute passes with macros: {}",
                 ComputePassId.values().length, new java.util.TreeMap<>(computeMacros));
         ShaderCompileOptions computeOptions = ShaderCompileOptions.spirv15(computeMacros);

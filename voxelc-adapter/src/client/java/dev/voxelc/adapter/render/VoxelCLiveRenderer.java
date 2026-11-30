@@ -729,8 +729,16 @@ public final class VoxelCLiveRenderer implements AutoCloseable {
                 lastHardwareSnapshot, lastViewportWidth, lastViewportHeight);
         compiledMicroMaxPixels = compileSnapshot.microMaxPixels();
         compiledMicroCutoutMaxPixels = compileSnapshot.microCutoutMaxPixels();
+        boolean useSamplerFilterMinmax = lastCapabilityDecision != null
+                && lastCapabilityDecision.samplerFilterMinmax();
         return VoxelCGpuBridge.compileAllShaders(
-                compilerFactory, nanoTimeSupplier, compileSnapshot, useSharedInt64Atomics, true);
+                compilerFactory,
+                nanoTimeSupplier,
+                compileSnapshot,
+                useSharedInt64Atomics,
+                true,
+                useSamplerFilterMinmax,
+                false);
     }
 
     private void ensureSolvedMicroThresholdsCached(int viewportWidth, int viewportHeight) {

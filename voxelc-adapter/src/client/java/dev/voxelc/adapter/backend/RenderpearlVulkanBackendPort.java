@@ -252,20 +252,7 @@ public final class RenderpearlVulkanBackendPort implements VulkanBackendPort {
                     || hasFeature(features, "subgroupSizeControl")
                     || hasFeature(features, "VK_EXT_subgroup_size_control");
 
-            CapabilityEvaluator.CapabilityDecision decision = CapabilityEvaluator.evaluate(
-                    new CapabilityEvaluator.CapabilityInput(
-                            enabledByUser,
-                            vulkanActive,
-                            shaderInt64,
-                            bufferInt64Atomics,
-                            false,
-                            "",
-                            sharedInt64Atomics,
-                            bindless,
-                            subgroupControl
-                    )
-            );
-
+            boolean samplerFilterMinmax = false;
             HardwareSnapshot hwSnapshot = HardwareSnapshot.UNKNOWN;
             Optional<AdaptiveParameterSolver.SolvedParameters> solvedOpt = Optional.empty();
             int minSubgroupSize = 32;
@@ -277,6 +264,7 @@ public final class RenderpearlVulkanBackendPort implements VulkanBackendPort {
                 );
                 if (vkInfoOpt.isPresent()) {
                     VulkanPhysicalDeviceInfo vkInfo = vkInfoOpt.get();
+                    samplerFilterMinmax = vkInfo.samplerFilterMinmax();
                     minSubgroupSize = vkInfo.minSubgroupSize();
                     maxSubgroupSize = vkInfo.maxSubgroupSize();
                     List<OpenClDeviceInfo> clDevices = source.probeOpenClDevices();
@@ -288,6 +276,21 @@ public final class RenderpearlVulkanBackendPort implements VulkanBackendPort {
                     solvedOpt = Optional.of(solved);
                 }
             }
+
+            CapabilityEvaluator.CapabilityDecision decision = CapabilityEvaluator.evaluate(
+                    new CapabilityEvaluator.CapabilityInput(
+                            enabledByUser,
+                            vulkanActive,
+                            shaderInt64,
+                            bufferInt64Atomics,
+                            false,
+                            "",
+                            sharedInt64Atomics,
+                            bindless,
+                            subgroupControl,
+                            samplerFilterMinmax
+                    )
+            );
 
             logProbeSummary(decision, hwSnapshot);
             return new ProbeResult(decision, hwSnapshot, solvedOpt, minSubgroupSize, maxSubgroupSize);

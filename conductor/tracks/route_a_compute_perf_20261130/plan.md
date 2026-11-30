@@ -10,10 +10,10 @@
 - [x] Task: Phase Verification & Checkpoint (Refer to workflow.md)
 
 ## Phase 2: `RASTER_LARRABEE` LDS `uint32` SoA 化与双 PSO 拆分
-- [~] Task: 编写 `RASTER_LARRABEE` 双 PSO 变体与双队列路由单元测试（Red Phase）
-  - [ ] 在 `voxelc-core` 补充 `raster_larrabee.slang` `OPAQUE_ONLY` vs `WITH_CUTOUT` 宏编译与 SPIR-V 绑定契约测试
-  - [ ] 为 `ComputePassId` / `VulkanComputePipelineSet` / `VulkanFrameExecutor` 补充双 PSO 管线创建与 Indirect Dispatch 序列单元测试
-- [ ] Task: 将 `raster_larrabee.slang` 共享内存重构为 `uint32` SoA
+- [x] Task: 编写 `RASTER_LARRABEE` 双 PSO 变体与双队列路由单元测试（Red Phase） `aeefec6`
+  - [x] 在 `voxelc-core` 补充 `raster_larrabee.slang` `OPAQUE_ONLY` vs `WITH_CUTOUT` 宏编译与 SPIR-V 绑定契约测试
+  - [x] 为 `ComputePassId` / `VulkanComputePipelineSet` / `VulkanFrameExecutor` 补充双 PSO 管线创建与 Indirect Dispatch 序列单元测试
+- [~] Task: 将 `raster_larrabee.slang` 共享内存重构为 `uint32` SoA
   - [ ] 将 `g_TileVis[1024]` 拆分为 `groupshared uint g_TileDepth[1024]` 与 `groupshared uint g_TilePrim[1024]`
   - [ ] 更新 `updateSubblockAndTileMinDepth`、`rasterizeBatch` 及写回路径，仅在深度胜出时写入 `g_TilePrim`，保留 Wave16/32/64 兼容回退
 - [ ] Task: 实现 `RASTER_LARRABEE` `OpaqueOnly` / `WithCutout` 双 PSO 拆分与分流调度

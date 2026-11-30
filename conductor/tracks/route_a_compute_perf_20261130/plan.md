@@ -1,9 +1,9 @@
 # Implementation Plan: Route A Pure-Compute Performance Optimization (`route_a_compute_perf_20261130`)
 
 ## Phase 1: `BLIT_GENERAL` & `BLIT_VOXEL` Wave 聚合与空 Warp 跳过
-- [ ] Task: 编写 `blit_general.slang` / `blit_voxel.slang` SPIR-V 编译与绑定契约回归测试（Red Phase）
-  - [ ] 在 `voxelc-core` 补充 `blit_general` 与 `blit_voxel` 编译期宏变体（含 `USE_VIS_R64_IMAGE` 与 `USE_FAST_HALF`）SPIR-V 校验测试
-- [ ] Task: 实现 `BLIT_GENERAL` `WaveActiveAllEqual(primId)` 聚合与空 Wave 提前退出
+- [x] Task: 编写 `blit_general.slang` / `blit_voxel.slang` SPIR-V 编译与绑定契约回归测试（Red Phase） `0f43d1f`
+  - [x] 在 `voxelc-core` 补充 `blit_general` 与 `blit_voxel` 编译期宏变体（含 `USE_VIS_R64_IMAGE` 与 `USE_FAST_HALF`）SPIR-V 校验测试
+- [~] Task: 实现 `BLIT_GENERAL` `WaveActiveAllEqual(primId)` 聚合与空 Wave 提前退出
   - [ ] 在 `blit_general.slang` 对 `resolveGeneralQuadAndInvH` 接入 `WaveActiveAllEqual(primId)` + `WaveReadLaneFirst(...)` 快路径，消除同图元像素重复矩阵与逆单应性计算
   - [ ] 在 `blit_general.slang` 入口加入 `WaveActiveAnyTrue(isGeneralPixel)` 早期退出，跳过纯体素/天空覆盖的 Wave
   - [ ] 审查并清理 `blit_voxel.slang` 热路径中的冗余计算与分支，确保 `uOutColor` / `uOutDepth` 与 `F10` Diff View 零偏差

@@ -31,40 +31,78 @@ void blitGeneralMain(uint3 tid : SV_DispatchThreadID)
     let frame = uFrame[0];
     let width = frame.viewportAndTiles.x;
     let height = frame.viewportAndTiles.y;
-    if (tid.x >= width || tid.y >= height)
+    let inBounds = (tid.x < width && tid.y < height);
+
+    var isGeneralPixel = false;
+    uint64_t packed = 0ULL;
+    uint primId = 0u;
+    if (inBounds)
+    {
+        let tileIdx = (tid.y >> kTileHShift) * frame.viewportAndTiles.z + (tid.x >> kTileWShift);
+        if (hasTileGeneralFlag(uTileTotalCounts[tileIdx]))
+        {
+            packed = readVisPixel(uVisBuffer, tid.xy, width);
+            if (!isSkyVis(packed))
+            {
+                primId = unpackVisPrimId(packed);
+                let streamType = unpackPrimStreamType(primId);
+                isGeneralPixel = (streamType == PRIM_STREAM_STATIC_GENERAL || streamType == PRIM_STREAM_DYNAMIC_GENERAL);
+            }
+        }
+    }
+
+    if (!WaveActiveAnyTrue(isGeneralPixel))
+    {
+        return;
+    }
+    if (!isGeneralPixel)
     {
         return;
     }
 
-    let tileIdx = (tid.y >> kTileHShift) * frame.viewportAndTiles.z + (tid.x >> kTileWShift);
-    if (!hasTileGeneralFlag(uTileTotalCounts[tileIdx]))
-    {
-        return;
-    }
-
-    let packed = readVisPixel(uVisBuffer, tid.xy, width);
-    if (isSkyVis(packed))
-    {
-        return;
-    }
-
-    let primId = unpackVisPrimId(packed);
-    let streamType = unpackPrimStreamType(primId);
-    if (streamType != PRIM_STREAM_STATIC_GENERAL && streamType != PRIM_STREAM_DYNAMIC_GENERAL)
-    {
-        return;
-    }
-
+    let viewportSize = float2(float(width), float(height));
+    GeneralQuad gq;
     bool isDynamic;
     float3 originCamRel;
     uint lightGridSlot;
     float3 invH0;
     float3 invH1;
     float3 invH2;
-    let gq = resolveGeneralQuadAndInvH(
-        primId, frame, uSectionMetas, uStaticGeneralQuads, uDynamicGeneralQuads,
-        float2(float(width), float(height)),
-        isDynamic, originCamRel, lightGridSlot, invH0, invH1, invH2);
+
+    if (WaveActiveAllEqual(primId))
+    {
+        if (WaveIsFirstLane())
+        {
+            gq = resolveGeneralQuadAndInvH(
+                primId, frame, uSectionMetas, uStaticGeneralQuads, uDynamicGeneralQuads,
+                viewportSize,
+                isDynamic, originCamRel, lightGridSlot, invH0, invH1, invH2);
+        }
+        gq.origin = WaveReadLaneFirst(gq.origin);
+        gq.packedMeta = WaveReadLaneFirst(gq.packedMeta);
+        gq.edgeU = WaveReadLaneFirst(gq.edgeU);
+        gq.packedColor = WaveReadLaneFirst(gq.packedColor);
+        gq.edgeV = WaveReadLaneFirst(gq.edgeV);
+        gq.packedLight = WaveReadLaneFirst(gq.packedLight);
+        gq.uvOrigin = WaveReadLaneFirst(gq.uvOrigin);
+        gq.uvAxisU = WaveReadLaneFirst(gq.uvAxisU);
+        gq.uvAxisV = WaveReadLaneFirst(gq.uvAxisV);
+        gq.materialId = WaveReadLaneFirst(gq.materialId);
+        gq.animAndFlags = WaveReadLaneFirst(gq.animAndFlags);
+        isDynamic = WaveReadLaneFirst(isDynamic ? 1u : 0u) != 0u;
+        originCamRel = WaveReadLaneFirst(originCamRel);
+        lightGridSlot = WaveReadLaneFirst(lightGridSlot);
+        invH0 = WaveReadLaneFirst(invH0);
+        invH1 = WaveReadLaneFirst(invH1);
+        invH2 = WaveReadLaneFirst(invH2);
+    }
+    else
+    {
+        gq = resolveGeneralQuadAndInvH(
+            primId, frame, uSectionMetas, uStaticGeneralQuads, uDynamicGeneralQuads,
+            viewportSize,
+            isDynamic, originCamRel, lightGridSlot, invH0, invH1, invH2);
+    }
 
     float2 duvDx;
     float2 duvDy;

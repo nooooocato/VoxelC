@@ -68,51 +68,45 @@ void writeDstMip(uint idx, uint2 coord, float val)
     }
 }
 
-float reduce3x3FromSharedA(uint tx, uint ty, uint prevW, uint prevH)
+float readDstMip(uint idx, uint2 coord)
 {
-    let sx = tx * 2u;
-    let sy = ty * 2u;
-    let maxX = prevW - 1u;
-    let maxY = prevH - 1u;
-
-    let d00 = s_MipA[min(sy, maxY) * prevW + min(sx, maxX)];
-    let d10 = s_MipA[min(sy, maxY) * prevW + min(sx + 1u, maxX)];
-    let d01 = s_MipA[min(sy + 1u, maxY) * prevW + min(sx, maxX)];
-    let d11 = s_MipA[min(sy + 1u, maxY) * prevW + min(sx + 1u, maxX)];
-    var md = min(min(d00, d10), min(d01, d11));
-
-    let oddX = (prevW & 1u) != 0u;
-    let oddY = (prevH & 1u) != 0u;
-    if (oddX)
+    switch (idx)
     {
-        let ex = min(sx + 2u, maxX);
-        md = min(md, s_MipA[min(sy, maxY) * prevW + ex]);
-        md = min(md, s_MipA[min(sy + 1u, maxY) * prevW + ex]);
+        case 0u: return uDstMip0[coord];
+        case 1u: return uDstMip1[coord];
+        case 2u: return uDstMip2[coord];
+        case 3u: return uDstMip3[coord];
+        case 4u: return uDstMip4[coord];
+        case 5u: return uDstMip5[coord];
+        default: return uDstMip6[coord];
     }
-    if (oddY)
-    {
-        let ey = min(sy + 2u, maxY);
-        md = min(md, s_MipA[ey * prevW + min(sx, maxX)]);
-        md = min(md, s_MipA[ey * prevW + min(sx + 1u, maxX)]);
-        if (oddX)
-        {
-            md = min(md, s_MipA[ey * prevW + min(sx + 2u, maxX)]);
-        }
-    }
-    return md;
 }
 
-float reduce3x3FromSharedB(uint tx, uint ty, uint prevW, uint prevH)
+float readPassBMip(uint srcMipIdx, bool fromB, uint x, uint y, uint prevW, bool useShared)
+{
+    if (useShared)
+    {
+        let flat = y * prevW + x;
+        return fromB ? s_MipB[flat] : s_MipA[flat];
+    }
+    return readDstMip(srcMipIdx, uint2(x, y));
+}
+
+float reduce3x3PassB(uint srcMipIdx, bool fromB, uint tx, uint ty, uint prevW, uint prevH, bool useShared)
 {
     let sx = tx * 2u;
     let sy = ty * 2u;
     let maxX = prevW - 1u;
     let maxY = prevH - 1u;
+    let cx0 = min(sx, maxX);
+    let cx1 = min(sx + 1u, maxX);
+    let cy0 = min(sy, maxY);
+    let cy1 = min(sy + 1u, maxY);
 
-    let d00 = s_MipB[min(sy, maxY) * prevW + min(sx, maxX)];
-    let d10 = s_MipB[min(sy, maxY) * prevW + min(sx + 1u, maxX)];
-    let d01 = s_MipB[min(sy + 1u, maxY) * prevW + min(sx, maxX)];
-    let d11 = s_MipB[min(sy + 1u, maxY) * prevW + min(sx + 1u, maxX)];
+    let d00 = readPassBMip(srcMipIdx, fromB, cx0, cy0, prevW, useShared);
+    let d10 = readPassBMip(srcMipIdx, fromB, cx1, cy0, prevW, useShared);
+    let d01 = readPassBMip(srcMipIdx, fromB, cx0, cy1, prevW, useShared);
+    let d11 = readPassBMip(srcMipIdx, fromB, cx1, cy1, prevW, useShared);
     var md = min(min(d00, d10), min(d01, d11));
 
     let oddX = (prevW & 1u) != 0u;
@@ -120,17 +114,17 @@ float reduce3x3FromSharedB(uint tx, uint ty, uint prevW, uint prevH)
     if (oddX)
     {
         let ex = min(sx + 2u, maxX);
-        md = min(md, s_MipB[min(sy, maxY) * prevW + ex]);
-        md = min(md, s_MipB[min(sy + 1u, maxY) * prevW + ex]);
+        md = min(md, readPassBMip(srcMipIdx, fromB, ex, cy0, prevW, useShared));
+        md = min(md, readPassBMip(srcMipIdx, fromB, ex, cy1, prevW, useShared));
     }
     if (oddY)
     {
         let ey = min(sy + 2u, maxY);
-        md = min(md, s_MipB[ey * prevW + min(sx, maxX)]);
-        md = min(md, s_MipB[ey * prevW + min(sx + 1u, maxX)]);
+        md = min(md, readPassBMip(srcMipIdx, fromB, cx0, ey, prevW, useShared));
+        md = min(md, readPassBMip(srcMipIdx, fromB, cx1, ey, prevW, useShared));
         if (oddX)
         {
-            md = min(md, s_MipB[ey * prevW + min(sx + 2u, maxX)]);
+            md = min(md, readPassBMip(srcMipIdx, fromB, min(sx + 2u, maxX), ey, prevW, useShared));
         }
     }
     return md;
@@ -257,13 +251,13 @@ void hiZBuildMain(uint3 wgid : SV_GroupID, uint3 lid : SV_GroupThreadID)
                 }
             }
             uDstMip0[uint2(tx, ty)] = md;
-            if (ty * dstW + tx < 4096u)
+            if (dstW * dstH <= 4096u)
             {
                 s_MipA[ty * dstW + tx] = md;
             }
         }
     }
-    GroupMemoryBarrierWithGroupSync();
+    AllMemoryBarrierWithGroupSync();
 
     for (uint k = 1u; k < pc.dstMipCount; ++k)
     {
@@ -271,32 +265,31 @@ void hiZBuildMain(uint3 wgid : SV_GroupID, uint3 lid : SV_GroupThreadID)
         prevH = dstH;
         dstW = max(1u, pc.baseW >> (5u + k));
         dstH = max(1u, pc.baseH >> (5u + k));
+        let fromB = (k & 1u) == 0u;
+        let useShared = (prevW * prevH) <= (fromB ? 1024u : 4096u);
+        let writeToB = (k & 1u) == 1u;
+        let cacheDst = (dstW * dstH) <= (writeToB ? 1024u : 4096u);
 
         for (uint ty = lid.y; ty < dstH; ty += 16u)
         {
             for (uint tx = lid.x; tx < dstW; tx += 16u)
             {
-                let md = ((k & 1u) == 1u)
-                    ? reduce3x3FromSharedA(tx, ty, prevW, prevH)
-                    : reduce3x3FromSharedB(tx, ty, prevW, prevH);
+                let md = reduce3x3PassB(k - 1u, fromB, tx, ty, prevW, prevH, useShared);
                 writeDstMip(k, uint2(tx, ty), md);
-                let flat = ty * dstW + tx;
-                if ((k & 1u) == 1u)
+                if (cacheDst)
                 {
-                    if (flat < 1024u)
+                    let flat = ty * dstW + tx;
+                    if (writeToB)
                     {
                         s_MipB[flat] = md;
                     }
-                }
-                else
-                {
-                    if (flat < 4096u)
+                    else
                     {
                         s_MipA[flat] = md;
                     }
                 }
             }
         }
-        GroupMemoryBarrierWithGroupSync();
+        AllMemoryBarrierWithGroupSync();
     }
 }

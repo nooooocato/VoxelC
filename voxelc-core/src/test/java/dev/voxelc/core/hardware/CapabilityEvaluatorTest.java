@@ -11,38 +11,56 @@ class CapabilityEvaluatorTest {
     @Test
     void enforcesStrictPrecedenceOrder() {
         CapabilityEvaluator.CapabilityDecision disabled = CapabilityEvaluator.evaluate(
-                new CapabilityEvaluator.CapabilityInput(
-                        false, false, false, false, true, "init boom", true, true, true
-                )
+                CapabilityEvaluator.CapabilityInput.builder()
+                        .enabledByUser(false)
+                        .initFailed(true)
+                        .initFailureReason("init boom")
+                        .shaderSharedInt64Atomics(true)
+                        .bindlessTextures(true)
+                        .subgroupSizeControl(true)
+                        .build()
         );
         assertEquals(CapabilityEvaluator.BackendStatus.DISABLED_BY_USER, disabled.status());
         assertFalse(disabled.isActive());
 
         CapabilityEvaluator.CapabilityDecision unsupported = CapabilityEvaluator.evaluate(
-                new CapabilityEvaluator.CapabilityInput(
-                        true, false, false, false, true, "init boom", false, false, false
-                )
+                CapabilityEvaluator.CapabilityInput.builder()
+                        .initFailed(true)
+                        .initFailureReason("init boom")
+                        .build()
         );
         assertEquals(CapabilityEvaluator.BackendStatus.UNSUPPORTED_BACKEND, unsupported.status());
 
         CapabilityEvaluator.CapabilityDecision missingShaderInt64 = CapabilityEvaluator.evaluate(
-                new CapabilityEvaluator.CapabilityInput(
-                        true, true, false, true, true, "init boom", false, false, false
-                )
+                CapabilityEvaluator.CapabilityInput.builder()
+                        .vulkanBackendAvailable(true)
+                        .shaderBufferInt64Atomics(true)
+                        .initFailed(true)
+                        .initFailureReason("init boom")
+                        .build()
         );
         assertEquals(CapabilityEvaluator.BackendStatus.MISSING_INT64_ATOMICS, missingShaderInt64.status());
 
         CapabilityEvaluator.CapabilityDecision missingBufferAtomics = CapabilityEvaluator.evaluate(
-                new CapabilityEvaluator.CapabilityInput(
-                        true, true, true, false, true, "init boom", false, false, false
-                )
+                CapabilityEvaluator.CapabilityInput.builder()
+                        .vulkanBackendAvailable(true)
+                        .shaderInt64(true)
+                        .initFailed(true)
+                        .initFailureReason("init boom")
+                        .build()
         );
         assertEquals(CapabilityEvaluator.BackendStatus.MISSING_INT64_ATOMICS, missingBufferAtomics.status());
 
         CapabilityEvaluator.CapabilityDecision initFailed = CapabilityEvaluator.evaluate(
-                new CapabilityEvaluator.CapabilityInput(
-                        true, true, true, true, true, "pipeline compile failed", true, true, false
-                )
+                CapabilityEvaluator.CapabilityInput.builder()
+                        .vulkanBackendAvailable(true)
+                        .shaderInt64(true)
+                        .shaderBufferInt64Atomics(true)
+                        .initFailed(true)
+                        .initFailureReason("pipeline compile failed")
+                        .shaderSharedInt64Atomics(true)
+                        .bindlessTextures(true)
+                        .build()
         );
         assertEquals(CapabilityEvaluator.BackendStatus.INIT_FAILED, initFailed.status());
         assertEquals("pipeline compile failed", initFailed.reason());
@@ -51,9 +69,13 @@ class CapabilityEvaluatorTest {
     @Test
     void returnsActiveAndPreservesOptionalCapabilities() {
         CapabilityEvaluator.CapabilityDecision active = CapabilityEvaluator.evaluate(
-                new CapabilityEvaluator.CapabilityInput(
-                        true, true, true, true, false, "", true, false, true
-                )
+                CapabilityEvaluator.CapabilityInput.builder()
+                        .vulkanBackendAvailable(true)
+                        .shaderInt64(true)
+                        .shaderBufferInt64Atomics(true)
+                        .shaderSharedInt64Atomics(true)
+                        .subgroupSizeControl(true)
+                        .build()
         );
         assertEquals(CapabilityEvaluator.BackendStatus.ACTIVE, active.status());
         assertTrue(active.isActive());

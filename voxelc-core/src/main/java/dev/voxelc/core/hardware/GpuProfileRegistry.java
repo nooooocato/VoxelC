@@ -41,19 +41,6 @@ public final class GpuProfileRegistry {
             int heavyTileChunkQuads,
             boolean fastHalfEnabled
     ) {
-        public GpuProfile(
-                boolean resolutionScaleEnabled,
-                int microMaxPixelsBase,
-                int microCutoutMaxPixelsBase,
-                int microMaxPixelsCap,
-                int microCutoutMaxPixelsCap,
-                int heavyTileChunkQuads
-        ) {
-            this(
-                    resolutionScaleEnabled, microMaxPixelsBase, microCutoutMaxPixelsBase,
-                    microMaxPixelsCap, microCutoutMaxPixelsCap, heavyTileChunkQuads, true
-            );
-        }
         /** Computes the resolution-aware opaque and cutout micro-quad thresholds. */
         public int solveMicroMaxPixels(int viewportWidth, int viewportHeight, int computeUnits, GpuArchitectureTier tier) {
             if (!resolutionScaleEnabled) {

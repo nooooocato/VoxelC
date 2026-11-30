@@ -284,7 +284,9 @@ public final class VulkanPhysicalDeviceProber {
             }
 
             long dedicatedVram = queryDedicatedVramBytes(physicalDevice, hasVk11, extensions, stack);
-            boolean samplerFilterMinmax = querySamplerFilterMinmax(physicalDevice, apiVersion, extensions, stack);
+            boolean[] vk12Flags = queryVk12Flags(physicalDevice, apiVersion, extensions, stack);
+            boolean samplerFilterMinmax = vk12Flags[0];
+            boolean shaderFloat16 = vk12Flags[1];
             return new VulkanPhysicalDeviceInfo(
                     deviceName,
                     vendorId,
@@ -307,7 +309,8 @@ public final class VulkanPhysicalDeviceProber {
                     shaderSharedInt64Atomics,
                     bindlessTextures,
                     subgroupSizeControl,
-                    samplerFilterMinmax
+                    samplerFilterMinmax,
+                    shaderFloat16
             );
         }
     }
@@ -318,10 +321,20 @@ public final class VulkanPhysicalDeviceProber {
             Set<String> extensions,
             MemoryStack stack
     ) {
+        return queryVk12Flags(physicalDevice, apiVersion, extensions, stack)[0];
+    }
+
+    private static boolean[] queryVk12Flags(
+            VkPhysicalDevice physicalDevice,
+            int apiVersion,
+            Set<String> extensions,
+            MemoryStack stack
+    ) {
         int major = VK10.VK_API_VERSION_MAJOR(apiVersion);
         int minor = VK10.VK_API_VERSION_MINOR(apiVersion);
         boolean hasVk12 = major > 1 || (major == 1 && minor >= 2);
-        boolean vk12Flag = false;
+        boolean vk12Minmax = false;
+        boolean shaderFloat16 = false;
         if (hasVk12) {
             VkPhysicalDeviceVulkan12Features vk12Features = VkPhysicalDeviceVulkan12Features.calloc(stack)
                     .sType$Default();
@@ -329,9 +342,13 @@ public final class VulkanPhysicalDeviceProber {
                     .sType$Default()
                     .pNext(vk12Features.address());
             VK11.vkGetPhysicalDeviceFeatures2(physicalDevice, features2);
-            vk12Flag = vk12Features.samplerFilterMinmax();
+            vk12Minmax = vk12Features.samplerFilterMinmax();
+            shaderFloat16 = vk12Features.shaderFloat16();
         }
-        return supportsSamplerFilterMinmax(apiVersion, extensions, vk12Flag);
+        return new boolean[] {
+                supportsSamplerFilterMinmax(apiVersion, extensions, vk12Minmax),
+                shaderFloat16
+        };
     }
 
     private static Set<String> queryExtensions(VkPhysicalDevice physicalDevice, MemoryStack stack) {

@@ -323,17 +323,15 @@ public final class VoxelCLiveRenderer implements AutoCloseable {
         } else {
             boolean vulkanActive = backendPort.isVulkanBackendActive();
             boolean int64Atomics = backendPort.isBufferInt64AtomicsEnabled();
-            CapabilityEvaluator.CapabilityInput input = new CapabilityEvaluator.CapabilityInput(
-                    true,
-                    vulkanActive,
-                    int64Atomics,
-                    int64Atomics,
-                    false,
-                    "",
-                    backendPort.isSharedInt64AtomicsEnabled(),
-                    backendPort.isBindlessTexturesEnabled(),
-                    backendPort.isSubgroupSizeControlEnabled()
-            );
+            CapabilityEvaluator.CapabilityInput input = CapabilityEvaluator.CapabilityInput.builder()
+                    .enabledByUser(true)
+                    .vulkanBackendAvailable(vulkanActive)
+                    .shaderInt64(int64Atomics)
+                    .shaderBufferInt64Atomics(int64Atomics)
+                    .shaderSharedInt64Atomics(backendPort.isSharedInt64AtomicsEnabled())
+                    .bindlessTextures(backendPort.isBindlessTexturesEnabled())
+                    .subgroupSizeControl(backendPort.isSubgroupSizeControlEnabled())
+                    .build();
             decision = CapabilityEvaluator.evaluate(input);
             lastHardwareSnapshot = HardwareSnapshot.UNKNOWN;
             lastMinSubgroupSize = 32;
@@ -731,6 +729,8 @@ public final class VoxelCLiveRenderer implements AutoCloseable {
         compiledMicroCutoutMaxPixels = compileSnapshot.microCutoutMaxPixels();
         boolean useSamplerFilterMinmax = lastCapabilityDecision != null
                 && lastCapabilityDecision.samplerFilterMinmax();
+        boolean useFastHalf = lastCapabilityDecision != null
+                && lastCapabilityDecision.fastHalf();
         return VoxelCGpuBridge.compileAllShaders(
                 compilerFactory,
                 nanoTimeSupplier,
@@ -738,7 +738,7 @@ public final class VoxelCLiveRenderer implements AutoCloseable {
                 useSharedInt64Atomics,
                 true,
                 useSamplerFilterMinmax,
-                false);
+                useFastHalf);
     }
 
     private void ensureSolvedMicroThresholdsCached(int viewportWidth, int viewportHeight) {

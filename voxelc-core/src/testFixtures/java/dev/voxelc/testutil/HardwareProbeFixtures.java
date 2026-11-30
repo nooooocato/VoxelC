@@ -33,29 +33,28 @@ public final class HardwareProbeFixtures {
      * @return Vulkan device info fixture
      */
     public static VulkanPhysicalDeviceInfo rtx4090() {
-        return new VulkanPhysicalDeviceInfo(
-                "NVIDIA GeForce RTX 4090",
-                VENDOR_NVIDIA,
-                0x2684,
-                VK_DEVICE_TYPE_DISCRETE_GPU,
-                vkApiVersion(1, 3, 280),
-                65_536,
-                1024,
-                32,
-                32,
-                32,
-                0,
-                24L << 30,
-                new byte[]{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16},
-                new byte[]{0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x08},
-                new PciBusInfo(0, 1, 0, 0),
-                Set.of(EXT_PCI_BUS_INFO, EXT_SUBGROUP_SIZE_CONTROL, EXT_MEMORY_BUDGET),
-                true,
-                true,
-                true,
-                true,
-                true
-        );
+        return VulkanPhysicalDeviceInfo.builder()
+                .deviceName("NVIDIA GeForce RTX 4090")
+                .vendorId(VENDOR_NVIDIA)
+                .deviceId(0x2684)
+                .deviceType(VK_DEVICE_TYPE_DISCRETE_GPU)
+                .apiVersion(vkApiVersion(1, 3, 280))
+                .maxComputeSharedMemorySize(65_536)
+                .maxComputeWorkGroupInvocations(1024)
+                .subgroupSize(32)
+                .minSubgroupSize(32)
+                .maxSubgroupSize(32)
+                .dedicatedVramBytes(24L << 30)
+                .deviceUuid(new byte[]{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16})
+                .deviceLuid(new byte[]{0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x08})
+                .pciBusInfo(new PciBusInfo(0, 1, 0, 0))
+                .extensions(Set.of(EXT_PCI_BUS_INFO, EXT_SUBGROUP_SIZE_CONTROL, EXT_MEMORY_BUDGET))
+                .shaderInt64(true)
+                .shaderBufferInt64Atomics(true)
+                .shaderSharedInt64Atomics(true)
+                .bindlessTextures(true)
+                .subgroupSizeControl(true)
+                .build();
     }
 
     /**
@@ -83,29 +82,23 @@ public final class HardwareProbeFixtures {
      * @return Vulkan device info fixture
      */
     public static VulkanPhysicalDeviceInfo pascal1070() {
-        return new VulkanPhysicalDeviceInfo(
-                "NVIDIA GeForce GTX 1070",
-                VENDOR_NVIDIA,
-                0x1B81,
-                VK_DEVICE_TYPE_DISCRETE_GPU,
-                vkApiVersion(1, 2, 242),
-                49_152,
-                1024,
-                32,
-                0,
-                0,
-                0,
-                8L << 30,
-                new byte[]{2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2},
-                null,
-                new PciBusInfo(0, 2, 0, 0),
-                Set.of(EXT_MEMORY_BUDGET),
-                true,
-                true,
-                false,
-                true,
-                false
-        );
+        return VulkanPhysicalDeviceInfo.builder()
+                .deviceName("NVIDIA GeForce GTX 1070")
+                .vendorId(VENDOR_NVIDIA)
+                .deviceId(0x1B81)
+                .deviceType(VK_DEVICE_TYPE_DISCRETE_GPU)
+                .apiVersion(vkApiVersion(1, 2, 242))
+                .maxComputeSharedMemorySize(49_152)
+                .maxComputeWorkGroupInvocations(1024)
+                .subgroupSize(32)
+                .dedicatedVramBytes(8L << 30)
+                .deviceUuid(new byte[]{2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2})
+                .pciBusInfo(new PciBusInfo(0, 2, 0, 0))
+                .extensions(Set.of(EXT_MEMORY_BUDGET))
+                .shaderInt64(true)
+                .shaderBufferInt64Atomics(true)
+                .bindlessTextures(true)
+                .build();
     }
 
     /**
@@ -133,29 +126,25 @@ public final class HardwareProbeFixtures {
      * @return Vulkan device info fixture
      */
     public static VulkanPhysicalDeviceInfo intelIrisXe32k() {
-        return new VulkanPhysicalDeviceInfo(
-                "Intel(R) Iris(R) Xe Graphics",
-                VENDOR_INTEL,
-                0x9A49,
-                VK_DEVICE_TYPE_INTEGRATED_GPU,
-                vkApiVersion(1, 3, 250),
-                32_768,
-                1024,
-                16,
-                8,
-                32,
-                0,
-                4L << 30,
-                null,
-                null,
-                new PciBusInfo(0, 0, 2, 0),
-                Set.of(EXT_SUBGROUP_SIZE_CONTROL),
-                true,
-                true,
-                false,
-                true,
-                true
-        );
+        return VulkanPhysicalDeviceInfo.builder()
+                .deviceName("Intel(R) Iris(R) Xe Graphics")
+                .vendorId(VENDOR_INTEL)
+                .deviceId(0x9A49)
+                .deviceType(VK_DEVICE_TYPE_INTEGRATED_GPU)
+                .apiVersion(vkApiVersion(1, 3, 250))
+                .maxComputeSharedMemorySize(32_768)
+                .maxComputeWorkGroupInvocations(1024)
+                .subgroupSize(16)
+                .minSubgroupSize(8)
+                .maxSubgroupSize(32)
+                .dedicatedVramBytes(4L << 30)
+                .pciBusInfo(new PciBusInfo(0, 0, 2, 0))
+                .extensions(Set.of(EXT_SUBGROUP_SIZE_CONTROL))
+                .shaderInt64(true)
+                .shaderBufferInt64Atomics(true)
+                .bindlessTextures(true)
+                .subgroupSizeControl(true)
+                .build();
     }
 
     /**
@@ -164,28 +153,20 @@ public final class HardwareProbeFixtures {
      * @return Vulkan device info fixture
      */
     public static VulkanPhysicalDeviceInfo armMaliTbdr() {
-        return new VulkanPhysicalDeviceInfo(
-                "Mali-G710",
-                GpuArchitectureTier.VENDOR_ARM,
-                0xA867,
-                VK_DEVICE_TYPE_INTEGRATED_GPU,
-                vkApiVersion(1, 2, 231),
-                32_768,
-                512,
-                16,
-                16,
-                16,
-                0,
-                2L << 30,
-                null,
-                null,
-                null,
-                Set.of(),
-                true,
-                true,
-                false,
-                false,
-                false
-        );
+        return VulkanPhysicalDeviceInfo.builder()
+                .deviceName("Mali-G710")
+                .vendorId(GpuArchitectureTier.VENDOR_ARM)
+                .deviceId(0xA867)
+                .deviceType(VK_DEVICE_TYPE_INTEGRATED_GPU)
+                .apiVersion(vkApiVersion(1, 2, 231))
+                .maxComputeSharedMemorySize(32_768)
+                .maxComputeWorkGroupInvocations(512)
+                .subgroupSize(16)
+                .minSubgroupSize(16)
+                .maxSubgroupSize(16)
+                .dedicatedVramBytes(2L << 30)
+                .shaderInt64(true)
+                .shaderBufferInt64Atomics(true)
+                .build();
     }
 }

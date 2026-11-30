@@ -253,6 +253,7 @@ public final class RenderpearlVulkanBackendPort implements VulkanBackendPort {
                     || hasFeature(features, "VK_EXT_subgroup_size_control");
 
             boolean samplerFilterMinmax = false;
+            boolean fastHalf = false;
             HardwareSnapshot hwSnapshot = HardwareSnapshot.UNKNOWN;
             Optional<AdaptiveParameterSolver.SolvedParameters> solvedOpt = Optional.empty();
             int minSubgroupSize = 32;
@@ -265,6 +266,7 @@ public final class RenderpearlVulkanBackendPort implements VulkanBackendPort {
                 if (vkInfoOpt.isPresent()) {
                     VulkanPhysicalDeviceInfo vkInfo = vkInfoOpt.get();
                     samplerFilterMinmax = vkInfo.samplerFilterMinmax();
+                    fastHalf = AdaptiveParameterSolver.supportsFastHalf(vkInfo, vkInfo.shaderFloat16());
                     minSubgroupSize = vkInfo.minSubgroupSize();
                     maxSubgroupSize = vkInfo.maxSubgroupSize();
                     List<OpenClDeviceInfo> clDevices = source.probeOpenClDevices();
@@ -288,7 +290,8 @@ public final class RenderpearlVulkanBackendPort implements VulkanBackendPort {
                             sharedInt64Atomics,
                             bindless,
                             subgroupControl,
-                            samplerFilterMinmax
+                            samplerFilterMinmax,
+                            fastHalf
                     )
             );
 
@@ -298,9 +301,14 @@ public final class RenderpearlVulkanBackendPort implements VulkanBackendPort {
             String reason = t.getMessage() != null ? t.getMessage() : t.getClass().getSimpleName();
             LOGGER.error("[VoxelC] Vulkan backend probe failed (falling back to vanilla): {}", reason, t);
             CapabilityEvaluator.CapabilityDecision failed = CapabilityEvaluator.evaluate(
-                    new CapabilityEvaluator.CapabilityInput(
-                            enabledByUser, true, true, true, true, reason, false, false, false
-                    )
+                    CapabilityEvaluator.CapabilityInput.builder()
+                            .enabledByUser(enabledByUser)
+                            .vulkanBackendAvailable(true)
+                            .shaderInt64(true)
+                            .shaderBufferInt64Atomics(true)
+                            .initFailed(true)
+                            .initFailureReason(reason)
+                            .build()
             );
             return new ProbeResult(failed, HardwareSnapshot.UNKNOWN, Optional.empty());
         }

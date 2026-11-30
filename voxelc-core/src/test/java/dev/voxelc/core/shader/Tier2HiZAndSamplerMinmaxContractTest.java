@@ -56,14 +56,22 @@ final class Tier2HiZAndSamplerMinmaxContractTest {
         assertFalse(VulkanPhysicalDeviceProber.supportsSamplerFilterMinmax(vk11, Set.of(), false));
 
         CapabilityEvaluator.CapabilityDecision enabled = CapabilityEvaluator.evaluate(
-                new CapabilityEvaluator.CapabilityInput(
-                        true, true, true, true, false, "", true, true, true, true));
+                CapabilityEvaluator.CapabilityInput.builder()
+                        .vulkanBackendAvailable(true)
+                        .shaderInt64(true)
+                        .shaderBufferInt64Atomics(true)
+                        .samplerFilterMinmax(true)
+                        .build());
         assertTrue(enabled.isActive());
         assertTrue(enabled.samplerFilterMinmax());
 
         CapabilityEvaluator.CapabilityDecision disabled = CapabilityEvaluator.evaluate(
-                new CapabilityEvaluator.CapabilityInput(
-                        true, true, true, true, false, "", true, true, true, false));
+                CapabilityEvaluator.CapabilityInput.builder()
+                        .vulkanBackendAvailable(true)
+                        .shaderInt64(true)
+                        .shaderBufferInt64Atomics(true)
+                        .samplerFilterMinmax(false)
+                        .build());
         assertTrue(disabled.isActive());
         assertFalse(disabled.samplerFilterMinmax());
     }

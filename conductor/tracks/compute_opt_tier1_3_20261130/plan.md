@@ -16,19 +16,19 @@
   - [x] 在 `quad_setup.slang` 复用 `g_Meta` offset，并在 `quad_setup_common.slang` 微面元循环用行基址外提 + 增量加法消除 32-bit 整型乘法
 - [x] Task: Phase Verification & Checkpoint (Refer to workflow.md)
 
-## Phase 2: Tier 1 算法与 Subgroup 加速（Trivial-Accept & Subgroup Scan）
-- [~] Task: 编写 `testSubblockEdges8x4` Trivial-Accept 与 `tile_prefix_sum` Subgroup Scan 测试用例（Red Phase）
-  - [ ] 在 `voxelc-core` 添加边缘方程 Trivial-Accept 判定与前缀和工作组逻辑的 Slang/Java 验证测试
-- [ ] Task: 实现 8×4 Subblock 级 Trivial-Accept 全覆盖快路径
-  - [ ] 在 `quad_setup_common.slang` 扩展 `testSubblockEdges8x4` 支持对角 Accept 检测
-  - [ ] 在 `raster_larrabee.slang` 新增 `g_BatchTrivialMasks[kRasterBatchSize]`，`classifyBatch` 写入全覆盖掩码，`rasterizeBatch` 命中时跳过 `testFiveEdges`
-- [ ] Task: 升级 `tile_prefix_sum.slang` 为 Subgroup-Accelerated Scan
-  - [ ] 用 `WavePrefixSum` + 跨 Warp 共享内存汇总替换 8 轮 Hillis-Steele 扫描（16 屏障 → 2 屏障），兼容任意 `WaveGetLaneCount()`
-  - [ ] 对 `g_WorkItemCount` 实施 Wave 聚合原子分配
-- [ ] Task: Phase Verification & Checkpoint (Refer to workflow.md)
+## Phase 2: Tier 1 算法与 Subgroup 加速（Trivial-Accept & Subgroup Scan） [checkpoint: bdd695e]
+- [x] Task: 编写 `testSubblockEdges8x4` Trivial-Accept 与 `tile_prefix_sum` Subgroup Scan 测试用例（Red Phase）
+  - [x] 在 `voxelc-core` 添加边缘方程 Trivial-Accept 判定与前缀和工作组逻辑的 Slang/Java 验证测试
+- [x] Task: 实现 8×4 Subblock 级 Trivial-Accept 全覆盖快路径
+  - [x] 在 `quad_setup_common.slang` 扩展 `testSubblockEdges8x4` 支持对角 Accept 检测
+  - [x] 在 `raster_larrabee.slang` 新增 `g_BatchTrivialMasks[kRasterBatchSize]`，`classifyBatch` 写入全覆盖掩码，`rasterizeBatch` 命中时跳过 `testFiveEdges`
+- [x] Task: 升级 `tile_prefix_sum.slang` 为 Subgroup-Accelerated Scan
+  - [x] 用 `WavePrefixSum` + 跨 Warp 共享内存汇总替换 8 轮 Hillis-Steele 扫描（16 屏障 → 2 屏障），兼容任意 `WaveGetLaneCount()`
+  - [x] 对 `g_WorkItemCount` 实施 Wave 聚合原子分配
+- [x] Task: Phase Verification & Checkpoint (Refer to workflow.md)
 
 ## Phase 3: Tier 2 Hi-Z 多级合并与 `samplerFilterMinmax` 硬件规约
-- [ ] Task: 编写 `samplerFilterMinmax` 能力探测与两阶段 Hi-Z 尺寸/布局测试（Red Phase）
+- [~] Task: 编写 `samplerFilterMinmax` 能力探测与两阶段 Hi-Z 尺寸/布局测试（Red Phase）
   - [ ] 为 `VulkanPhysicalDeviceProber`、`CapabilityEvaluator`、`ViewportSizing` 及 `VulkanFrameExecutor` Hi-Z 调度编写单元测试
 - [ ] Task: 探测并接入 `samplerFilterMinmax` 硬件 MIN 采样
   - [ ] 在 `VulkanPhysicalDeviceProber` / `CapabilityEvaluator` 探测 Vulkan 1.2 `samplerFilterMinmax`

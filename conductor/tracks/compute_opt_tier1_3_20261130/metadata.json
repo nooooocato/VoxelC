@@ -1,0 +1,33 @@
+{
+  "trackId": "compute_opt_tier1_3_20261130",
+  "title": "Tier 1–3 Compute Rasterization & Hardware Capability Optimization",
+  "type": "chore",
+  "status": "new",
+  "createdAt": "2026-11-30",
+  "modules": [
+    "voxelc-core",
+    "voxelc-adapter"
+  ],
+  "phases": [
+    {
+      "id": "phase-1",
+      "name": "Tier 1 微架构与无竞争快路径（Bank Conflict / RED.E.MAX.64 / 冗余屏障与带宽清理）"
+    },
+    {
+      "id": "phase-2",
+      "name": "Tier 1 算法与 Subgroup 加速（Trivial-Accept & Subgroup Scan）"
+    },
+    {
+      "id": "phase-3",
+      "name": "Tier 2 Hi-Z 多级合并与 samplerFilterMinmax 硬件规约"
+    },
+    {
+      "id": "phase-4",
+      "name": "Tier 2 visBuffer 抽象收敛、R64_UINT Image 后端与异步传输评估"
+    },
+    {
+      "id": "phase-5",
+      "name": "Tier 3 fast_half Hardware Profile 与 GTX 1070 真机基线对比"
+    }
+  ]
+}

@@ -672,11 +672,17 @@ final class VoxelCGpuBridge implements AutoCloseable {
                 String moduleName = path.endsWith(".slang")
                         ? path.substring(0, path.length() - ".slang".length())
                         : path;
+                ShaderCompileOptions passOptions = computeOptions;
+                if (!pass.compileMacros().isEmpty()) {
+                    Map<String, String> merged = new java.util.HashMap<>(computeMacros);
+                    merged.putAll(pass.compileMacros());
+                    passOptions = ShaderCompileOptions.spirv15(merged);
+                }
                 CompiledShader compiled = invokeCompileModule(
                         compiler,
                         moduleName,
                         pass.entryPoint(),
-                        computeOptions
+                        passOptions
                 );
                 spirvByPass.put(pass, compiled.bytecode());
             }

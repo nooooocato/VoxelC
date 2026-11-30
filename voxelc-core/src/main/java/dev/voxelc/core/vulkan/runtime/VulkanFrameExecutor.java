@@ -404,6 +404,8 @@ public final class VulkanFrameExecutor {
             ByteBuffer zeroDispatch = stack.malloc(16);
             zeroDispatch.putInt(0, 0).putInt(4, 1).putInt(8, 1).putInt(12, 0);
             VK10.vkCmdUpdateBuffer(cmd, vr.indirectDispatchArgs().buffer(), INDIRECT_RASTER_LARRABEE_OFFSET, zeroDispatch);
+            VK10.vkCmdUpdateBuffer(cmd, vr.indirectDispatchArgs().buffer(),
+                    indirectRasterLarrabeeCutoutOffset(vr.sizing().hiZMipCount()), zeroDispatch);
             VK10.vkCmdUpdateBuffer(cmd, vr.indirectDispatchArgs().buffer(), INDIRECT_TILE_SCATTER_OFFSET, zeroDispatch);
         }
         emitPhase2TransferToComputeBarrier(cmd);
@@ -453,6 +455,19 @@ public final class VulkanFrameExecutor {
     }
 
     /**
+     * Returns the byte offset into {@code indirectDispatchArgs} for {@link ComputePassId#RASTER_LARRABEE_CUTOUT}.
+     *
+     * @param hiZMipCount Hi-Z mip level count ({@code >= 0})
+     * @return byte offset {@code (4L + hiZMipCount) * 16L}
+     */
+    public static long indirectRasterLarrabeeCutoutOffset(int hiZMipCount) {
+        if (hiZMipCount < 0) {
+            throw new IllegalArgumentException("hiZMipCount must be >= 0: " + hiZMipCount);
+        }
+        return (4L + hiZMipCount) * 16L;
+    }
+
+    /**
      * Records a {@link VulkanTimestampProfiler.Pass#PHASE2} GPU timestamp boundary when a sink is present.
      *
      * @param sink    optional timestamp sink
@@ -467,9 +482,21 @@ public final class VulkanFrameExecutor {
             VmaVulkanRuntime.ViewportResources vr, long dynBuf, long atlasView, long atlasSmp,
             long bindlessDescriptorSet
     ) {
-        VulkanComputePipelineSet.PassPipeline p = pipelines.get(ComputePassId.RASTER_LARRABEE);
+        long indirectBuf = vr.indirectDispatchArgs().buffer();
+
+        // 1. Opaque-only tiles (stripped bindings & zero Cutout branches for lower VGPR pressure).
+        VulkanComputePipelineSet.PassPipeline opaquePipe = pipelines.get(ComputePassId.RASTER_LARRABEE);
+        bindAndPushSsbos(cmd, opaquePipe, new long[] {
+                vr.frameUniforms().buffer(), vr.rasterQuads().buffer(), vr.tileOffsets().buffer(),
+                vr.tileCounts().buffer(), vr.tileQuadIndices().buffer(), vr.activeTileWorkList().buffer(),
+                vr.visBuffer().buffer(), vr.diagCounters().buffer()
+        });
+        VK10.vkCmdDispatchIndirect(cmd, indirectBuf, INDIRECT_RASTER_LARRABEE_OFFSET);
+
+        // 2. Cutout-containing tiles (disjoint tile set from Opaque-only, so no barrier needed between them).
+        VulkanComputePipelineSet.PassPipeline cutoutPipe = pipelines.get(ComputePassId.RASTER_LARRABEE_CUTOUT);
         long fallback = vr.visBuffer().buffer();
-        pushDescriptors(cmd, p,
+        pushDescriptors(cmd, cutoutPipe,
                 new long[] {
                         vr.frameUniforms().buffer(), vr.rasterQuads().buffer(), vr.tileOffsets().buffer(),
                         vr.tileCounts().buffer(), vr.tileQuadIndices().buffer(), vr.activeTileWorkList().buffer(),
@@ -482,7 +509,7 @@ public final class VulkanFrameExecutor {
                         poolOrFallback(runtime, ArenaPoolId.CUTOUT_ALPHA_MASK, fallback)
                 },
                 new long[] { atlasView }, new long[] { atlasSmp }, null, true, bindlessDescriptorSet);
-        VK10.vkCmdDispatchIndirect(cmd, vr.indirectDispatchArgs().buffer(), INDIRECT_RASTER_LARRABEE_OFFSET);
+        VK10.vkCmdDispatchIndirect(cmd, indirectBuf, indirectRasterLarrabeeCutoutOffset(vr.sizing().hiZMipCount()));
     }
 
     private static void recordHiZBuild(

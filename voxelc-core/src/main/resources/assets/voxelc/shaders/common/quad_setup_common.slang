@@ -421,15 +421,17 @@ public void emitQuadToBin(
         let binBase = binLayer * totalTiles;
         tileRefs = (tx1 - tx0 + 1u) * (ty1 - ty0 + 1u);
         let isGeneralOpaque = (binLayer == 0u) && (unpackPrimStreamType(rq.primId) != PRIM_STREAM_STATIC_VOXEL);
+        let isCutoutBin0 = (binLayer == 0u) && (getRasterRenderLayer(rq) == RENDER_LAYER_CUTOUT);
+        let tileFlags = (isGeneralOpaque ? kTileFlagHasGeneral : 0u) | (isCutoutBin0 ? kTileFlagHasCutout : 0u);
         for (uint ty = ty0; ty <= ty1; ++ty)
         {
             for (uint tx = tx0; tx <= tx1; ++tx)
             {
                 let tileIdx = ty * numTilesX + tx;
                 InterlockedAdd(tileCounts[binBase + tileIdx], 1u);
-                if (isGeneralOpaque)
+                if (tileFlags != 0u)
                 {
-                    InterlockedOr(tileTotalCounts[tileIdx], kTileFlagHasGeneral);
+                    InterlockedOr(tileTotalCounts[tileIdx], tileFlags);
                 }
             }
         }

@@ -208,7 +208,7 @@ public final class ComputeDispatchTemplate {
                 .barrierAfter(true)
                 .dispatchIndirect(bindings.indirectArgs(), INDIRECT_OFFSET_TILE_SCATTER);
 
-        // 4. raster_larrabee (13 SSBO + 1 Sampler + bindless Set 1, indirect slot [0])
+        // 4. raster_larrabee (8 SSBO, Opaque-only, indirect slot [0])
         pass(ComputePassId.RASTER_LARRABEE)
                 .ssbo(bindings.uFrame())
                 .ssbo(bindings.rasterQuads())
@@ -217,14 +217,7 @@ public final class ComputeDispatchTemplate {
                 .ssbo(bindings.tileQuadIndices())
                 .ssbo(bindings.activeTileWorkList())
                 .ssbo(bindings.visBuffer())
-                .ssbo(bindings.sectionMetas())
-                .ssbo(bindings.staticGeneralQuads())
-                .ssbo(bindings.dynamicGeneralQuads())
                 .ssbo(bindings.diagCounters())
-                .ssbo(bindings.materials())
-                .ssbo(bindings.cutoutAlphaMasks())
-                .sampler(bindings.blockAtlasView(), bindings.blockAtlasSampler())
-                .bindlessSet1(bindings.bindlessSet1())
                 .timestamps(timestamps.rasterStart(), timestamps.rasterEnd())
                 .barrierAfter(true)
                 .dispatchIndirect(bindings.indirectArgs(), INDIRECT_OFFSET_RASTER_LARRABEE);

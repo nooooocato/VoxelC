@@ -45,8 +45,10 @@ final class TranslucentSubblockEarlyZAndHeatmapContractTest {
                 StandardCharsets.UTF_8);
         assertTrue(configSrc.contains("kTileFlagHasMicro = 0x40000000u"),
                 "config.slang must define kTileFlagHasMicro = 0x40000000u");
-        assertTrue(configSrc.contains("kTileCountMask = 0x3FFFFFFFu"),
-                "config.slang must define kTileCountMask = 0x3FFFFFFFu");
+        assertTrue(configSrc.contains("kTileFlagHasCutout = 0x20000000u"),
+                "config.slang must define kTileFlagHasCutout = 0x20000000u");
+        assertTrue(configSrc.contains("kTileCountMask = 0x1FFFFFFFu"),
+                "config.slang must define kTileCountMask = 0x1FFFFFFFu");
     }
 
     @Test

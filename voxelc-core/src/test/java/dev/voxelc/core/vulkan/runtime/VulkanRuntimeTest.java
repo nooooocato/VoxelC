@@ -41,7 +41,7 @@ class VulkanRuntimeTest {
         assertEquals(16L, sizing.setupCountBufBytes());
         assertEquals((1L + PrimId.MAX_RESIDENT_SECTIONS) * 4L, sizing.occludedSectionListBytes());
         assertEquals((long) PrimId.MAX_RESIDENT_SECTIONS * 4L, sizing.sectionOrderBytes());
-        assertEquals((4L + 11L) * 16L, sizing.indirectDispatchArgsBytes());
+        assertEquals((5L + 11L) * 16L, sizing.indirectDispatchArgsBytes());
         assertEquals(FrameUniformsLayout.BYTE_SIZE, sizing.frameUniformsBytes());
         assertEquals(ShadingUniformsLayout.BYTE_SIZE, sizing.shadingUniformsBytes());
         assertEquals(GpuDiagnosticCountersLayout.BYTE_SIZE, sizing.diagCountersBytes());
@@ -58,7 +58,8 @@ class VulkanRuntimeTest {
         assertEquals(12, ComputePassId.QUAD_SETUP_DYNAMIC.descriptorPlan().totalBindings());
         assertEquals(11, ComputePassId.TILE_PREFIX_SUM.descriptorPlan().totalBindings());
         assertEquals(5, ComputePassId.TILE_SCATTER.descriptorPlan().totalBindings());
-        assertEquals(14, ComputePassId.RASTER_LARRABEE.descriptorPlan().totalBindings());
+        assertEquals(8, ComputePassId.RASTER_LARRABEE.descriptorPlan().totalBindings());
+        assertEquals(14, ComputePassId.RASTER_LARRABEE_CUTOUT.descriptorPlan().totalBindings());
         assertEquals(9, ComputePassId.HIZ_BUILD.descriptorPlan().totalBindings());
         assertEquals(14, ComputePassId.BLIT_VOXEL.descriptorPlan().totalBindings());
         assertEquals(12, ComputePassId.BLIT_GENERAL.descriptorPlan().totalBindings());

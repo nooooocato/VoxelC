@@ -1,7 +1,9 @@
 package dev.voxelc.core.vulkan.compute;
 
+import java.util.Map;
+
 /**
- * Declarative table of all 11 VoxelC compute passes and their authoritative Set 0 / Set 1
+ * Declarative table of all VoxelC compute passes and their authoritative Set 0 / Set 1
  * descriptor contracts matching Spec Section 3.4.
  */
 public enum ComputePassId {
@@ -122,6 +124,25 @@ public enum ComputePassId {
                     .ssbo("tileQuadIndices")
                     .ssbo("activeTileWorkList")
                     .ssbo("visBuffer")
+                    .ssbo("diagCounters")
+                    .pushConstants(0)
+                    .bindlessSet1(false)
+                    .build(),
+            Map.of("LARRABEE_OPAQUE_ONLY", "1")
+    ),
+
+    RASTER_LARRABEE_CUTOUT(
+            "passes/raster_larrabee.slang",
+            "rasterLarrabeeMain",
+            true,
+            DescriptorPlan.builder()
+                    .ssbo("uFrame")
+                    .ssbo("rasterQuads")
+                    .ssbo("tileOffsets")
+                    .ssbo("tileCounts")
+                    .ssbo("tileQuadIndices")
+                    .ssbo("activeTileWorkList")
+                    .ssbo("visBuffer")
                     .ssbo("sectionMetas")
                     .ssbo("staticGeneralQuads")
                     .ssbo("dynamicGeneralQuads")
@@ -131,7 +152,8 @@ public enum ComputePassId {
                     .sampler("uBlockAtlas")
                     .pushConstants(0)
                     .bindlessSet1(true)
-                    .build()
+                    .build(),
+            Map.of("LARRABEE_OPAQUE_ONLY", "0")
     ),
 
     HIZ_BUILD(
@@ -247,12 +269,13 @@ public enum ComputePassId {
     );
 
     /** Total number of core compute passes defined in Spec Section 3.4. */
-    public static final int PASS_COUNT = 11;
+    public static final int PASS_COUNT = 12;
 
     private final String shaderPath;
     private final String entryPoint;
     private final boolean requireSubgroupSize32;
     private final DescriptorPlan descriptorPlan;
+    private final Map<String, String> compileMacros;
 
     ComputePassId(
             String shaderPath,
@@ -260,10 +283,21 @@ public enum ComputePassId {
             boolean requireSubgroupSize32,
             DescriptorPlan descriptorPlan
     ) {
+        this(shaderPath, entryPoint, requireSubgroupSize32, descriptorPlan, Map.of());
+    }
+
+    ComputePassId(
+            String shaderPath,
+            String entryPoint,
+            boolean requireSubgroupSize32,
+            DescriptorPlan descriptorPlan,
+            Map<String, String> compileMacros
+    ) {
         this.shaderPath = shaderPath;
         this.entryPoint = entryPoint;
         this.requireSubgroupSize32 = requireSubgroupSize32;
         this.descriptorPlan = descriptorPlan;
+        this.compileMacros = Map.copyOf(compileMacros);
     }
 
     /**
@@ -300,5 +334,14 @@ public enum ComputePassId {
      */
     public DescriptorPlan descriptorPlan() {
         return descriptorPlan;
+    }
+
+    /**
+     * Returns per-pass Slang compile-time preprocessor macros (e.g. {@code LARRABEE_OPAQUE_ONLY}).
+     *
+     * @return immutable macro map
+     */
+    public Map<String, String> compileMacros() {
+        return compileMacros;
     }
 }

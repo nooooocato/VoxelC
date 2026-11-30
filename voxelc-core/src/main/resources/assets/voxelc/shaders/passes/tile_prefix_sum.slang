@@ -22,6 +22,8 @@ groupshared uint g_WarpSums[32];
 groupshared uint g_BlockTotal;
 groupshared uint g_CarryOffset;
 groupshared uint g_WorkItemCount;
+groupshared uint g_OpaqueWorkCount;
+groupshared uint g_CutoutWorkCount;
 groupshared uint g_MaxTileCount;
 groupshared uint g_MinActiveTileCount;
 groupshared uint g_ActiveTiles;
@@ -52,6 +54,8 @@ void tilePrefixSumMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
     {
         g_CarryOffset = 0u;
         g_WorkItemCount = 0u;
+        g_OpaqueWorkCount = 0u;
+        g_CutoutWorkCount = 0u;
         g_MaxTileCount = 0u;
         g_MinActiveTileCount = kNoTileSentinel;
         g_ActiveTiles = 0u;
@@ -140,8 +144,11 @@ void tilePrefixSumMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
         let isHeavy = hasWork && binLayer == 0u && clampedCount > heavyChunk;
         let chunks = isHeavy ? ((clampedCount + heavyChunk - 1u) / heavyChunk) : 0u;
         let itemNeed = hasWork ? (isHeavy ? chunks : (binLayer == 1u ? 2u : 1u)) : 0u;
+        let isCutoutTile = hasWork && binLayer == 0u && hasTileCutoutFlag(uTileTotalCounts[tileId]);
+        let opaqueNeed = (binLayer == 0u && !isCutoutTile) ? itemNeed : 0u;
+        let cutoutNeed = (binLayer == 0u && isCutoutTile) ? itemNeed : 0u;
 
-        // Wave-aggregated work item allocation (1 shared atomic per wave).
+        // Wave-aggregated work item allocation (1 shared atomic per wave per queue).
         let waveNeed = WaveActiveSum(itemNeed);
         uint waveBase = 0u;
         if (waveNeed > 0u && WaveIsFirstLane())
@@ -149,6 +156,22 @@ void tilePrefixSumMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
             InterlockedAdd(g_WorkItemCount, waveNeed, waveBase);
         }
         let baseSlot = WaveReadLaneFirst(waveBase) + WavePrefixSum(itemNeed);
+
+        let waveOpaqueNeed = WaveActiveSum(opaqueNeed);
+        uint waveOpaqueBase = 0u;
+        if (waveOpaqueNeed > 0u && WaveIsFirstLane())
+        {
+            InterlockedAdd(g_OpaqueWorkCount, waveOpaqueNeed, waveOpaqueBase);
+        }
+        let opaqueBaseSlot = WaveReadLaneFirst(waveOpaqueBase) + WavePrefixSum(opaqueNeed);
+
+        let waveCutoutNeed = WaveActiveSum(cutoutNeed);
+        uint waveCutoutBase = 0u;
+        if (waveCutoutNeed > 0u && WaveIsFirstLane())
+        {
+            InterlockedAdd(g_CutoutWorkCount, waveCutoutNeed, waveCutoutBase);
+        }
+        let cutoutBaseSlot = WaveReadLaneFirst(waveCutoutBase) + WavePrefixSum(cutoutNeed);
 
         let heavyWaveCount = WaveActiveCountBits(isHeavy);
         if (heavyWaveCount > 0u && WaveIsFirstLane())
@@ -175,8 +198,8 @@ void tilePrefixSumMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
                     // Heavy-tile splitting across multiple SMs (Spec 4.4 & 5.3).
                     for (uint c = 0u; c < chunks; ++c)
                     {
-                        let outIdx = baseSlot + c;
-                        if (outIdx < maxWorkItemsPerBin)
+                        let totalSlot = baseSlot + c;
+                        if (totalSlot < maxWorkItemsPerBin)
                         {
                             let chunkOff = clampedOffset + c * heavyChunk;
                             let chunkCnt = min(heavyChunk, clampedCount - c * heavyChunk);
@@ -185,6 +208,9 @@ void tilePrefixSumMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
                             item.quadOffset = chunkOff;
                             item.quadCount = chunkCnt;
                             item.flags = 1u; // isSplit = 1
+                            let outIdx = isCutoutTile
+                                ? (maxWorkItemsPerBin - 1u - (cutoutBaseSlot + c))
+                                : (opaqueBaseSlot + c);
                             uActiveTileWorkList[workBase + outIdx] = item;
                         }
                     }
@@ -215,7 +241,10 @@ void tilePrefixSumMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
                         item.quadOffset = clampedOffset;
                         item.quadCount = clampedCount;
                         item.flags = 0u; // isSplit = 0
-                        uActiveTileWorkList[workBase + baseSlot] = item;
+                        let outIdx = isCutoutTile
+                            ? (maxWorkItemsPerBin - 1u - cutoutBaseSlot)
+                            : opaqueBaseSlot;
+                        uActiveTileWorkList[workBase + outIdx] = item;
                     }
                 }
             }
@@ -231,7 +260,17 @@ void tilePrefixSumMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
     if (gtid == 0u)
     {
         let totalWork = min(g_WorkItemCount, maxWorkItemsPerBin);
-        uIndirectArgs[binLayer] = uint4(totalWork, 1u, 1u, 0u);
+        if (binLayer == 0u)
+        {
+            let opaqueWork = min(g_OpaqueWorkCount, totalWork);
+            let cutoutWork = min(g_CutoutWorkCount, totalWork - opaqueWork);
+            uIndirectArgs[0] = uint4(opaqueWork, 1u, 1u, 0u);
+            uIndirectArgs[4u + frame.hiZParams.y] = uint4(cutoutWork, 1u, 1u, 0u);
+        }
+        else
+        {
+            uIndirectArgs[binLayer] = uint4(totalWork, 1u, 1u, 0u);
+        }
 
         if (g_CarryOffset > maxIndicesPerBin)
         {

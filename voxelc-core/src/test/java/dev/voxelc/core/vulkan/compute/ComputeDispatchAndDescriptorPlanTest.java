@@ -47,13 +47,14 @@ class ComputeDispatchAndDescriptorPlanTest {
 
     @Test
     void definesAll11ComputePassesMatchingSpecSection34() {
-        assertEquals(11, ComputePassId.values().length);
+        assertEquals(12, ComputePassId.values().length);
         assertPassSchema(ComputePassId.CLEAR, 8, 0, 0, 0, false);
         assertPassSchema(ComputePassId.QUAD_SETUP, 16, 2, 0, 0, true);
         assertPassSchema(ComputePassId.QUAD_SETUP_DYNAMIC, 11, 1, 0, 4, true);
         assertPassSchema(ComputePassId.TILE_PREFIX_SUM, 11, 0, 0, 0, false);
         assertPassSchema(ComputePassId.TILE_SCATTER, 5, 0, 0, 0, false);
-        assertPassSchema(ComputePassId.RASTER_LARRABEE, 13, 1, 0, 0, true);
+        assertPassSchema(ComputePassId.RASTER_LARRABEE, 8, 0, 0, 0, false);
+        assertPassSchema(ComputePassId.RASTER_LARRABEE_CUTOUT, 13, 1, 0, 0, true);
         assertPassSchema(ComputePassId.HIZ_BUILD, 1, 0, 8, 24, false);
         assertPassSchema(ComputePassId.BLIT_VOXEL, 10, 2, 2, 0, false);
         assertPassSchema(ComputePassId.BLIT_GENERAL, 8, 2, 2, 0, true);
@@ -61,6 +62,7 @@ class ComputeDispatchAndDescriptorPlanTest {
         assertPassSchema(ComputePassId.RASTER_TRANSLUCENT, 12, 3, 2, 0, true);
 
         assertTrue(ComputePassId.RASTER_LARRABEE.requireSubgroupSize32());
+        assertTrue(ComputePassId.RASTER_LARRABEE_CUTOUT.requireSubgroupSize32());
         assertTrue(ComputePassId.RASTER_TRANSLUCENT.requireSubgroupSize32());
         assertFalse(ComputePassId.CLEAR.requireSubgroupSize32());
     }
@@ -88,7 +90,7 @@ class ComputeDispatchAndDescriptorPlanTest {
         assertEquals(List.of(oldClear), destroyed);
 
         registry.destroyAll();
-        assertEquals(12, destroyed.size());
+        assertEquals(13, destroyed.size());
     }
 
     @Test
@@ -116,7 +118,7 @@ class ComputeDispatchAndDescriptorPlanTest {
                         "ts:2", "bind:QUAD_SETUP", "push0:16/2/0", "bindless:5000", "dispatch:64,1,1", "ts:3", "barrier",
                         "ts:4", "bind:TILE_PREFIX_SUM", "push0:11/0/0", "dispatch:2,1,1", "ts:5", "barrier",
                         "ts:6", "bind:TILE_SCATTER", "push0:5/0/0", "indirect:13@32", "ts:7", "barrier",
-                        "ts:8", "bind:RASTER_LARRABEE", "push0:13/1/0", "bindless:5000", "indirect:13@0", "ts:9", "barrier"
+                        "ts:8", "bind:RASTER_LARRABEE", "push0:8/0/0", "indirect:13@0", "ts:9", "barrier"
                 ),
                 sink.events
         );

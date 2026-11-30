@@ -27,19 +27,19 @@
   - [x] 对 `g_WorkItemCount` 实施 Wave 聚合原子分配
 - [x] Task: Phase Verification & Checkpoint (Refer to workflow.md)
 
-## Phase 3: Tier 2 Hi-Z 多级合并与 `samplerFilterMinmax` 硬件规约
-- [~] Task: 编写 `samplerFilterMinmax` 能力探测与两阶段 Hi-Z 尺寸/布局测试（Red Phase）
-  - [ ] 为 `VulkanPhysicalDeviceProber`、`CapabilityEvaluator`、`ViewportSizing` 及 `VulkanFrameExecutor` Hi-Z 调度编写单元测试
-- [ ] Task: 探测并接入 `samplerFilterMinmax` 硬件 MIN 采样
-  - [ ] 在 `VulkanPhysicalDeviceProber` / `CapabilityEvaluator` 探测 Vulkan 1.2 `samplerFilterMinmax`
-  - [ ] 在 `VmaVulkanRuntime` 为 Hi-Z 纹理支持 `VK_SAMPLER_REDUCTION_MODE_MIN` 采样器，并在 `quad_math.slang` 通过编译期宏启用单条硬件 MIN 查询（不支持时回退通用 4-tap）
-- [ ] Task: 重构 `hiz_build.slang` 与 `VulkanFrameExecutor` 为两阶段多级合并
-  - [ ] 实现 Pass A（`visBuffer` → Mip 0..4）与 Pass B（Mip 4 → Mip 5..N-1）的共享内存 + Subgroup 下采样，保留奇数维度 3×3 保守规约
-  - [ ] 更新 `VulkanFrameExecutor.recordHiZBuildInternal` 与 Phase 2 间接调度参数，将 11 次串行屏障压缩至 2 次
-- [ ] Task: Phase Verification & Checkpoint (Refer to workflow.md)
+## Phase 3: Tier 2 Hi-Z 多级合并与 `samplerFilterMinmax` 硬件规约 [checkpoint: 9798eec]
+- [x] Task: 编写 `samplerFilterMinmax` 能力探测与两阶段 Hi-Z 尺寸/布局测试（Red Phase）
+  - [x] 为 `VulkanPhysicalDeviceProber`、`CapabilityEvaluator`、`ViewportSizing` 及 `VulkanFrameExecutor` Hi-Z 调度编写单元测试
+- [x] Task: 探测并接入 `samplerFilterMinmax` 硬件 MIN 采样
+  - [x] 在 `VulkanPhysicalDeviceProber` / `CapabilityEvaluator` 探测 Vulkan 1.2 `samplerFilterMinmax`
+  - [x] 在 `VmaVulkanRuntime` 为 Hi-Z 纹理支持 `VK_SAMPLER_REDUCTION_MODE_MIN` 采样器，并在 `quad_math.slang` 通过编译期宏启用单条硬件 MIN 查询（不支持时回退通用 4-tap）
+- [x] Task: 重构 `hiz_build.slang` 与 `VulkanFrameExecutor` 为两阶段多级合并
+  - [x] 实现 Pass A（`visBuffer` → Mip 0..4）与 Pass B（Mip 4 → Mip 5..N-1）的共享内存 + Subgroup 下采样，保留奇数维度 3×3 保守规约
+  - [x] 更新 `VulkanFrameExecutor.recordHiZBuildInternal` 与 Phase 2 间接调度参数，将 11 次串行屏障压缩至 2 次
+- [x] Task: Phase Verification & Checkpoint (Refer to workflow.md)
 
 ## Phase 4: Tier 2 `visBuffer` 抽象收敛、`R64_UINT` Image 后端与异步传输评估
-- [ ] Task: 编写 `R64_UINT` Storage Image 能力探测与 `voxelc_api.slang` 宏切换编译测试（Red Phase）
+- [~] Task: 编写 `R64_UINT` Storage Image 能力探测与 `voxelc_api.slang` 宏切换编译测试（Red Phase）
   - [ ] 为 `CapabilityEvaluator` 新增 `shaderImageInt64Atomics`（排除 TBDR 移动端）测试，并验证 Slang SSBO / Image 双后端编译通过
 - [ ] Task: 收敛 `voxelc_api.slang` 访问契约并实现可选 `R64_UINT` Image 后端
   - [ ] 规范 `voxelc_api.slang` 统一通过 `voxelcReadVisBuffer` / `voxelcReadVisDepth` / `voxelcReadVisPrimId` 访问 `visBuffer`

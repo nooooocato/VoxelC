@@ -492,15 +492,16 @@ bool evalMicroQuadPixel(
 }
 
 bool commitMicroQuadPixel(
-    uint pixelIdx,
+    uint2 coord,
+    uint width,
     uint64_t packed,
-    RWStructuredBuffer<uint64_t> visBuffer)
+    VisBufferRW visBuffer)
 {
-    if (packed <= visBuffer[pixelIdx])
+    if (packed <= readVisPixel(visBuffer, coord, width))
     {
         return false;
     }
-    writeVisMaxPrecheckedNoReturn(visBuffer, pixelIdx, packed);
+    writeVisMaxPrecheckedNoReturn(visBuffer, coord, width, packed);
     return true;
 }
 
@@ -534,7 +535,7 @@ public bool rasterizeMicroQuadOpaque(
     RasterQuad rq,
     int4 pixelRect,
     uint4 viewportAndTiles,
-    RWStructuredBuffer<uint64_t> visBuffer,
+    VisBufferRW visBuffer,
     RWStructuredBuffer<uint> tileTotalCounts)
 {
     let width = viewportAndTiles.x;
@@ -552,8 +553,8 @@ public bool rasterizeMicroQuadOpaque(
             {
                 continue;
             }
-            let pixelIdx = rowIdx + uint(px);
-            if (commitMicroQuadPixel(pixelIdx, packed, visBuffer))
+            let _unusedRowIdx = rowIdx;
+            if (commitMicroQuadPixel(uint2(uint(px), uint(py)), width, packed, visBuffer))
             {
                 wroteAny = true;
             }
@@ -581,7 +582,7 @@ public bool rasterizeMicroQuadCutout(
     float alphaThreshold,
     StructuredBuffer<CutoutAlphaMask> cutoutAlphaMasks,
     Sampler2D<float4> albedoSampler,
-    RWStructuredBuffer<uint64_t> visBuffer,
+    VisBufferRW visBuffer,
     RWStructuredBuffer<uint> tileTotalCounts,
     RWStructuredBuffer<uint> diagCounters)
 {
@@ -601,9 +602,9 @@ public bool rasterizeMicroQuadCutout(
             {
                 continue;
             }
-            let pixelIdx = rowIdx + uint(px);
+            let coord = uint2(uint(px), uint(py));
             // Read-Before-Atomic Early-Z BEFORE alpha test (Spec 4.4).
-            if (packed <= visBuffer[pixelIdx])
+            if (packed <= readVisPixel(visBuffer, coord, width))
             {
                 continue;
             }
@@ -640,7 +641,7 @@ public bool rasterizeMicroQuadCutout(
                 }
             }
 
-            if (commitMicroQuadPixel(pixelIdx, packed, visBuffer))
+            if (commitMicroQuadPixel(coord, width, packed, visBuffer))
             {
                 wroteAny = true;
             }

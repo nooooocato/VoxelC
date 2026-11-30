@@ -20,7 +20,7 @@ import common.quad_setup_common;
 [[vk::binding(8, 0)]] RWStructuredBuffer<uint> uOccludedList;
 [[vk::binding(9, 0)]] RWStructuredBuffer<uint> uDiagCounters;
 [[vk::binding(10, 0)]] StructuredBuffer<GeneralQuad> uStaticGeneralQuads;
-[[vk::binding(11, 0)]] RWStructuredBuffer<uint64_t> uVisBuffer;
+[[vk::binding(11, 0)]] VisBufferRW uVisBuffer;
 [[vk::binding(12, 0)]] RWStructuredBuffer<uint> uTileTotalCounts;
 [[vk::binding(13, 0)]] StructuredBuffer<MaterialEntry> uMaterials;
 [[vk::binding(14, 0)]] StructuredBuffer<CutoutAlphaMask> uCutoutAlphaMasks;

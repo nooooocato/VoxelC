@@ -89,6 +89,7 @@ public final class VmaVulkanRuntime implements ArenaPoolBackend, AutoCloseable {
     private final VkDevice device;
     private final long allocator;
     private final boolean samplerFilterMinmax;
+    private final boolean hostVisibleDeviceLocalBar;
     private final Map<ArenaPoolId, GpuBuffer> arenaPools = new EnumMap<>(ArenaPoolId.class);
     private final List<PendingStagingCopy> pendingCopies = new ArrayList<>();
     private final List<GpuBuffer> retiredStaging = new ArrayList<>();
@@ -120,6 +121,45 @@ public final class VmaVulkanRuntime implements ArenaPoolBackend, AutoCloseable {
             this.allocator = pAlloc.get(0);
         }
         this.samplerFilterMinmax = VulkanPhysicalDeviceProber.probeSamplerFilterMinmax(device.getPhysicalDevice());
+        this.hostVisibleDeviceLocalBar =
+                VulkanPhysicalDeviceProber.hasHostVisibleDeviceLocalBar(device.getPhysicalDevice());
+    }
+
+    /** @return whether a {@code DEVICE_LOCAL | HOST_VISIBLE} (BAR) memory type is available. */
+    public boolean hasHostVisibleDeviceLocalBar() {
+        return hostVisibleDeviceLocalBar;
+    }
+
+    /**
+     * Allocates a buffer preferring {@code DEVICE_LOCAL | HOST_VISIBLE} BAR memory when available,
+     * falling back to {@code VMA_MEMORY_USAGE_GPU_ONLY} on non-BAR / UMA devices.
+     *
+     * @param byteSize   requested size in bytes
+     * @param usageFlags Vulkan buffer usage flags
+     * @return allocated {@link GpuBuffer}
+     */
+    public GpuBuffer createBarPreferredBuffer(long byteSize, int usageFlags) {
+        if (!hostVisibleDeviceLocalBar) {
+            return createDeviceBuffer(byteSize, usageFlags);
+        }
+        try (MemoryStack stack = MemoryStack.stackPush()) {
+            VkBufferCreateInfo bufInfo = VkBufferCreateInfo.calloc(stack)
+                    .sType(VK10.VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO)
+                    .size(Math.max(4L, byteSize))
+                    .usage(usageFlags)
+                    .sharingMode(VK10.VK_SHARING_MODE_EXCLUSIVE);
+            VmaAllocationCreateInfo allocInfo = VmaAllocationCreateInfo.calloc(stack)
+                    .usage(Vma.VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE)
+                    .flags(Vma.VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT
+                            | Vma.VMA_ALLOCATION_CREATE_MAPPED_BIT);
+            LongBuffer pBuf = stack.mallocLong(1);
+            PointerBuffer pAlloc = stack.mallocPointer(1);
+            int err = Vma.vmaCreateBuffer(allocator, bufInfo, allocInfo, pBuf, pAlloc, null);
+            if (err != VK10.VK_SUCCESS) {
+                return createDeviceBuffer(byteSize, usageFlags);
+            }
+            return new GpuBuffer(pBuf.get(0), pAlloc.get(0), byteSize);
+        }
     }
 
     /** @return underlying LWJGL {@link VkDevice}. */

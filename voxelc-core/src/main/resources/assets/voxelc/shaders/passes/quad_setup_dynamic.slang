@@ -2,6 +2,7 @@ module quad_setup_dynamic;
 
 import common.config;
 import common.v2_types;
+import common.visibility;
 import common.quad_setup_common;
 
 // Pass 1b: Stream 2 dynamic entities, block entities, hand, particles setup
@@ -21,7 +22,7 @@ struct DynamicSetupPushConstants
 [[vk::binding(4, 0)]] RWStructuredBuffer<uint> uSetupCountBuf;
 [[vk::binding(5, 0)]] RWStructuredBuffer<uint> uTileCounts;
 [[vk::binding(6, 0)]] RWStructuredBuffer<uint> uDiagCounters;
-[[vk::binding(7, 0)]] RWStructuredBuffer<uint64_t> uVisBuffer;
+[[vk::binding(7, 0)]] VisBufferRW uVisBuffer;
 [[vk::binding(8, 0)]] RWStructuredBuffer<uint> uTileTotalCounts;
 [[vk::binding(9, 0)]] StructuredBuffer<MaterialEntry> uMaterials;
 [[vk::binding(10, 0)]] StructuredBuffer<CutoutAlphaMask> uCutoutAlphaMasks;

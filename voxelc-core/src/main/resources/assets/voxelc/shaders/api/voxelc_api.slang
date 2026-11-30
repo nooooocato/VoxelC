@@ -13,7 +13,7 @@ __exported import common.shading_common;
 
 [[vk::binding(0, 0)]] public StructuredBuffer<FrameUniforms> g_Frame;
 [[vk::binding(1, 0)]] public StructuredBuffer<ShadingUniforms> g_Shading;
-[[vk::binding(2, 0)]] public RWStructuredBuffer<uint64_t> g_VisBuffer;
+[[vk::binding(2, 0)]] public VisBufferRW g_VisBuffer;
 
 [[vk::binding(3, 0)]] public RWTexture2D<float4> g_GBufferAlbedo;
 [[vk::binding(4, 0)]] public RWTexture2D<float4> g_GBufferNormal;
@@ -30,7 +30,7 @@ __exported import common.shading_common;
 public uint64_t voxelcReadVisBuffer(uint2 pixelCoord)
 {
     let width = g_Frame[0].viewportAndTiles.x;
-    return g_VisBuffer[pixelCoord.y * width + pixelCoord.x];
+    return readVisPixel(g_VisBuffer, pixelCoord, width);
 }
 
 public bool voxelcIsSky(uint2 pixelCoord)

@@ -15,7 +15,7 @@ import common.debug_shading;
 [[vk::binding(0, 0)]] StructuredBuffer<FrameUniforms> uFrame;
 [[vk::binding(1, 0)]] StructuredBuffer<SectionMeta> uSectionMetas;
 [[vk::binding(2, 0)]] StructuredBuffer<QuadData> uQuads;
-[[vk::binding(3, 0)]] StructuredBuffer<uint64_t> uVisBuffer;
+[[vk::binding(3, 0)]] VisBufferRO uVisBuffer;
 [[vk::binding(4, 0)]] StructuredBuffer<uint> uTileTotalCounts;
 [[vk::binding(5, 0)]] StructuredBuffer<GeneralQuad> uStaticGeneralQuads;
 [[vk::binding(6, 0)]] StructuredBuffer<GeneralQuad> uDynamicGeneralQuads;
@@ -73,7 +73,7 @@ void debugBlitMain(uint3 tid : SV_DispatchThreadID)
                 {
                     microCol = lerp(microCol, float3(1.0, 1.0, 1.0), 0.25);
                 }
-                let hit = !isSkyVis(uVisBuffer[tid.y * width + tid.x]);
+                let hit = !isSkyVis(readVisPixel(uVisBuffer, tid.xy, width));
                 uOutColor[tid.xy] = float4(microCol, hit ? 0.45 : 0.25);
                 uOutDepth[tid.xy] = 0.0;
                 return;
@@ -88,13 +88,13 @@ void debugBlitMain(uint3 tid : SV_DispatchThreadID)
         {
             col = lerp(col, float3(1.0, 1.0, 1.0), 0.35);
         }
-        let hit = !isSkyVis(uVisBuffer[tid.y * width + tid.x]);
+        let hit = !isSkyVis(readVisPixel(uVisBuffer, tid.xy, width));
         uOutColor[tid.xy] = float4(col, hit ? 0.72 : 0.45);
         uOutDepth[tid.xy] = 0.0;
         return;
     }
 
-    let packed = uVisBuffer[tid.y * width + tid.x];
+    let packed = readVisPixel(uVisBuffer, tid.xy, width);
     if (isSkyVis(packed))
     {
         uOutColor[tid.xy] = float4(0.0, 0.0, 0.0, 0.0);

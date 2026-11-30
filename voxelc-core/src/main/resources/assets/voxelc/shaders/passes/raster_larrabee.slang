@@ -22,7 +22,7 @@ import common.material_eval;
 [[vk::binding(3, 0)]] StructuredBuffer<uint> uTileCounts;
 [[vk::binding(4, 0)]] StructuredBuffer<uint> uTileQuadIndices;
 [[vk::binding(5, 0)]] StructuredBuffer<TileWorkItem> uActiveTileWorkList;
-[[vk::binding(6, 0)]] RWStructuredBuffer<uint64_t> uVisBuffer;
+[[vk::binding(6, 0)]] VisBufferRW uVisBuffer;
 [[vk::binding(7, 0)]] StructuredBuffer<SectionMeta> uSectionMetas;
 [[vk::binding(8, 0)]] StructuredBuffer<GeneralQuad> uStaticGeneralQuads;
 [[vk::binding(9, 0)]] StructuredBuffer<GeneralQuad> uDynamicGeneralQuads;
@@ -349,7 +349,7 @@ void rasterLarrabeeMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
         let px = tileOriginX + lx;
         let py = tileOriginY + ly;
         g_TileVis[sb * 32u + lane] = (px < width && py < height)
-            ? uVisBuffer[py * width + px]
+            ? readVisPixel(uVisBuffer, uint2(px, py), width)
             : EMPTY_VIS_ENTRY;
     }
     GroupMemoryBarrierWithGroupSync();
@@ -498,15 +498,15 @@ void rasterLarrabeeMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
             let py = tileOriginY + ly;
             if (px < width && py < height)
             {
-                let pixelIdx = py * width + px;
+                let coord = uint2(px, py);
                 let entry = g_TileVis[sb * 32u + lane];
                 if (isSplit)
                 {
-                    writeVisMaxPrecheckedNoReturn(uVisBuffer, pixelIdx, entry);
+                    writeVisMaxPrecheckedNoReturn(uVisBuffer, coord, width, entry);
                 }
                 else
                 {
-                    uVisBuffer[pixelIdx] = entry;
+                    writeVisPixel(uVisBuffer, coord, width, entry);
                 }
             }
         }

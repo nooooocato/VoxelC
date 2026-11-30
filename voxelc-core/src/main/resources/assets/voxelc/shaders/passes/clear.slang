@@ -9,7 +9,7 @@ import common.visibility;
 // (Spec 3.3, 3.4, 4.4, 5.3).
 
 [[vk::binding(0, 0)]] StructuredBuffer<FrameUniforms> uFrame;
-[[vk::binding(1, 0)]] RWStructuredBuffer<uint64_t> uVisBuffer;
+[[vk::binding(1, 0)]] VisBufferRW uVisBuffer;
 [[vk::binding(2, 0)]] RWStructuredBuffer<uint> uTileCounts;
 [[vk::binding(3, 0)]] RWStructuredBuffer<uint> uDiagCounters;
 [[vk::binding(4, 0)]] RWStructuredBuffer<uint> uSetupCountBuf;
@@ -30,7 +30,9 @@ void clearMain(uint3 tid : SV_DispatchThreadID)
 
     if (idx < totalPixels)
     {
-        uVisBuffer[idx] = EMPTY_VIS_ENTRY;
+        let px = idx % width;
+        let py = idx / width;
+        writeVisPixel(uVisBuffer, uint2(px, py), width, EMPTY_VIS_ENTRY);
     }
 
     if (idx < totalTiles * 2u)

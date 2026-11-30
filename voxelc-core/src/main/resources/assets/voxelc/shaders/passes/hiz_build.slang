@@ -20,7 +20,7 @@ struct HiZBuildPushConstants
 
 [[vk::push_constant]] ConstantBuffer<HiZBuildPushConstants> pc;
 
-[[vk::binding(0, 0)]] StructuredBuffer<uint64_t> uVisBuffer;
+[[vk::binding(0, 0)]] VisBufferRO uVisBuffer;
 [[vk::binding(1, 0)]] RWTexture2D<float> uSrcMip;
 [[vk::binding(2, 0)]] RWTexture2D<float> uDstMip0;
 [[vk::binding(3, 0)]] RWTexture2D<float> uDstMip1;
@@ -35,7 +35,7 @@ groupshared float s_MipB[1024];
 
 float loadVisDepth(uint px, uint py)
 {
-    let packed = uVisBuffer[py * pc.srcW + px];
+    let packed = readVisPixel(uVisBuffer, uint2(px, py), pc.srcW);
     return isSkyVis(packed) ? 0.0 : unpackVisRevZ(packed);
 }
 

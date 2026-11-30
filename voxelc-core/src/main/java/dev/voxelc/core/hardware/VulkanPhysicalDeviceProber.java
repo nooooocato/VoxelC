@@ -5,6 +5,7 @@ import org.lwjgl.vulkan.AMDShaderCoreProperties;
 import org.lwjgl.vulkan.EXTMemoryBudget;
 import org.lwjgl.vulkan.EXTPciBusInfo;
 import org.lwjgl.vulkan.EXTSamplerFilterMinmax;
+import org.lwjgl.vulkan.EXTShaderImageAtomicInt64;
 import org.lwjgl.vulkan.EXTSubgroupSizeControl;
 import org.lwjgl.vulkan.VK10;
 import org.lwjgl.vulkan.VK11;
@@ -95,6 +96,47 @@ public final class VulkanPhysicalDeviceProber {
         }
         return extensions != null
                 && extensions.contains(EXTSamplerFilterMinmax.VK_EXT_SAMPLER_FILTER_MINMAX_EXTENSION_NAME);
+    }
+
+    /**
+     * Returns whether {@code VK_EXT_shader_image_atomic_int64} is usable for an {@code R64_UINT}
+     * storage-image visibility buffer. Mobile TBDR GPUs are excluded (Spec Section 2.8).
+     *
+     * @param extensions              supported device extension names
+     * @param imageInt64AtomicsFeature whether {@code shaderImageInt64Atomics} is enabled
+     * @param archTier                classified GPU architecture tier
+     * @return {@code true} when {@code R64_UINT} image atomics are supported and beneficial
+     */
+    public static boolean supportsShaderImageInt64Atomics(
+            Set<String> extensions,
+            boolean imageInt64AtomicsFeature,
+            GpuArchitectureTier archTier
+    ) {
+        if (archTier == GpuArchitectureTier.TBDR || !imageInt64AtomicsFeature || extensions == null) {
+            return false;
+        }
+        return extensions.contains(EXTShaderImageAtomicInt64.VK_EXT_SHADER_IMAGE_ATOMIC_INT64_EXTENSION_NAME);
+    }
+
+    /**
+     * Returns whether the physical device exposes a {@code DEVICE_LOCAL | HOST_VISIBLE} (BAR) memory type.
+     *
+     * @param physicalDevice live Vulkan physical device
+     * @return {@code true} if a BAR memory type is present
+     */
+    public static boolean hasHostVisibleDeviceLocalBar(VkPhysicalDevice physicalDevice) {
+        Objects.requireNonNull(physicalDevice, "physicalDevice");
+        try (MemoryStack stack = MemoryStack.stackPush()) {
+            VkPhysicalDeviceMemoryProperties mem = VkPhysicalDeviceMemoryProperties.calloc(stack);
+            VK10.vkGetPhysicalDeviceMemoryProperties(physicalDevice, mem);
+            int required = VK10.VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT | VK10.VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT;
+            for (int i = 0; i < mem.memoryTypeCount(); i++) {
+                if ((mem.memoryTypes(i).propertyFlags() & required) == required) {
+                    return true;
+                }
+            }
+            return false;
+        }
     }
 
     /**

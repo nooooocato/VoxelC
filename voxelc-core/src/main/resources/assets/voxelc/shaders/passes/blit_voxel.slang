@@ -18,7 +18,7 @@ import common.shading_common;
 [[vk::binding(3, 0)]] StructuredBuffer<QuadData> uQuads;
 [[vk::binding(4, 0)]] StructuredBuffer<MaterialEntry> uMaterials;
 [[vk::binding(5, 0)]] StructuredBuffer<uint> uBiomePalettes;
-[[vk::binding(6, 0)]] StructuredBuffer<uint64_t> uVisBuffer;
+[[vk::binding(6, 0)]] VisBufferRO uVisBuffer;
 [[vk::binding(7, 0)]] StructuredBuffer<uint> uLightGridWords;
 [[vk::binding(8, 0)]] StructuredBuffer<uint> uTileTotalCounts;
 [[vk::binding(9, 0)]] StructuredBuffer<MaterialVariant> uMaterialVariants;
@@ -78,7 +78,7 @@ void blitVoxelMain(uint3 tid : SV_DispatchThreadID)
         return;
     }
 
-    let packed = uVisBuffer[tid.y * width + tid.x];
+    let packed = readVisPixel(uVisBuffer, tid.xy, width);
     if (isSkyVis(packed))
     {
         uOutColor[tid.xy] = float4(0.0, 0.0, 0.0, 0.0);

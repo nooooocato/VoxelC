@@ -9,20 +9,20 @@
   - [x] 审查并清理 `blit_voxel.slang` 热路径中的冗余计算与分支，确保 `uOutColor` / `uOutDepth` 与 `F10` Diff View 零偏差
 - [x] Task: Phase Verification & Checkpoint (Refer to workflow.md)
 
-## Phase 2: `RASTER_LARRABEE` LDS `uint32` SoA 化与双 PSO 拆分
+## Phase 2: `RASTER_LARRABEE` LDS `uint32` SoA 化与双 PSO 拆分 [checkpoint: 43d6195]
 - [x] Task: 编写 `RASTER_LARRABEE` 双 PSO 变体与双队列路由单元测试（Red Phase） `aeefec6`
   - [x] 在 `voxelc-core` 补充 `raster_larrabee.slang` `OPAQUE_ONLY` vs `WITH_CUTOUT` 宏编译与 SPIR-V 绑定契约测试
   - [x] 为 `ComputePassId` / `VulkanComputePipelineSet` / `VulkanFrameExecutor` 补充双 PSO 管线创建与 Indirect Dispatch 序列单元测试
-- [~] Task: 将 `raster_larrabee.slang` 共享内存重构为 `uint32` SoA
-  - [ ] 将 `g_TileVis[1024]` 拆分为 `groupshared uint g_TileDepth[1024]` 与 `groupshared uint g_TilePrim[1024]`
-  - [ ] 更新 `updateSubblockAndTileMinDepth`、`rasterizeBatch` 及写回路径，仅在深度胜出时写入 `g_TilePrim`，保留 Wave16/32/64 兼容回退
-- [ ] Task: 实现 `RASTER_LARRABEE` `OpaqueOnly` / `WithCutout` 双 PSO 拆分与分流调度
-  - [ ] 通过编译期宏将 `raster_larrabee.slang` 拆分为纯 Opaque（剥离 `uMaterials`、`uCutoutAlphaMasks`、`uBlockAtlas`、`g_Textures[]` 与 `SampleGrad` 分支）与含 Cutout 两个独立 PSO
-  - [ ] 在 `quad_setup_common.slang`（标记 Tile 含 Cutout 标志位）、`tile_prefix_sum.slang`（按标志位拆分 `ActiveTileWorkList` 到两段连续区间，不改 `TileWorkItem` 16B `std430` 布局）与 `VulkanFrameExecutor` 接入双 Indirect Dispatch
-- [ ] Task: Phase Verification & Checkpoint (Refer to workflow.md)
+- [x] Task: 将 `raster_larrabee.slang` 共享内存重构为 `uint32` SoA `43d6195`
+  - [x] 将 `g_TileVis[1024]` 拆分为 `groupshared uint g_TileDepth[1024]` 与 `groupshared uint g_TilePrim[1024]`
+  - [x] 更新 `updateSubblockAndTileMinDepth`、`rasterizeBatch` 及写回路径，仅在深度胜出时写入 `g_TilePrim`，保留 Wave16/32/64 兼容回退
+- [x] Task: 实现 `RASTER_LARRABEE` `OpaqueOnly` / `WithCutout` 双 PSO 拆分与分流调度 `43d6195`
+  - [x] 通过编译期宏将 `raster_larrabee.slang` 拆分为纯 Opaque（剥离 `uMaterials`、`uCutoutAlphaMasks`、`uBlockAtlas`、`g_Textures[]` 与 `SampleGrad` 分支）与含 Cutout 两个独立 PSO
+  - [x] 在 `quad_setup_common.slang`（标记 Tile 含 Cutout 标志位）、`tile_prefix_sum.slang`（按标志位拆分 `ActiveTileWorkList` 到两段连续区间，不改 `TileWorkItem` 16B `std430` 布局）与 `VulkanFrameExecutor` 接入双 Indirect Dispatch
+- [x] Task: Phase Verification & Checkpoint (Refer to workflow.md)
 
 ## Phase 3: `PHASE2` 零复活 / 静止视角空转消除
-- [ ] Task: 编写 `PHASE2` 静止视角跳过与运动保守回退单元测试（Red Phase）
+- [~] Task: 编写 `PHASE2` 静止视角跳过与运动保守回退单元测试（Red Phase）
   - [ ] 在 `voxelc-core` 为 `VulkanFrameExecutor` 的 Phase-2 触发判定（静止视角跳过 vs 相机移动/旋转/区块更新保守执行）编写单元测试
 - [ ] Task: 实现 `PHASE2` 零复活 / 静止视角安全跳过
   - [ ] 在 `VulkanFrameExecutor` 识别连续静止帧且无新区块上传/无动态图元遮挡变化的安全条件，跳过无效 `PHASE2` 重测，保留相机移动与旋转时 100% Zero-Hole 保守性

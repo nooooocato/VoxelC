@@ -34,6 +34,7 @@ public final class VulkanFrameExecutor {
     private static final long INDIRECT_RASTER_TRANSLUCENT_OFFSET = 16L;
     private static final long INDIRECT_TILE_SCATTER_OFFSET = 32L;
     private static final long INDIRECT_HIZ_RESURRECT_OFFSET = 48L;
+    private static final Phase2SkipPolicy PHASE2_SKIP_POLICY = new Phase2SkipPolicy();
 
     /** Callback for recording per-pass Vulkan GPU timestamp queries around each compute pass. */
     @FunctionalInterface
@@ -191,7 +192,9 @@ public final class VulkanFrameExecutor {
 
         int hiZMode = frameUniformsBytes.getInt(frameUniformsBytes.position() + FrameUniformsLayout.OFFSET_HIZ_PARAMS);
 
-        runtime.flushPendingUploads(cmd);
+        boolean hadPendingUploads = runtime.flushPendingUploads(cmd);
+        boolean runPhase2 = PHASE2_SKIP_POLICY.shouldExecutePhase2(
+                hiZMode, frameUniformsBytes, hadPendingUploads, dynamicQuadCount);
         VK10.vkCmdUpdateBuffer(cmd, vr.frameUniforms().buffer(), 0L, frameUniformsBytes.slice());
         VK10.vkCmdUpdateBuffer(cmd, vr.shadingUniforms().buffer(), 0L, shadingUniformsBytes.slice());
         VK10.vkCmdFillBuffer(cmd, vr.occludedSectionList().buffer(), 0L, Integer.BYTES, 0);
@@ -267,7 +270,8 @@ public final class VulkanFrameExecutor {
 
         // Two-Phase Hi-Z Phase 2: re-test Phase-1 occluded sections against freshly built Hi-Z
         // and resurrect any newly visible sections into visBuffer before blit.
-        if (hiZMode == 1) {
+        // Safely skipped when stationary for >= 2 frames with zero uploads and zero dynamic quads.
+        if (runPhase2) {
             markPhase2Timestamp(timestampSink, true);
             recordPhase2HiZResurrection(cmd, pipelines, runtime, vr, dynBuf, atlasView, atlasSmp, bindlessDescriptorSet);
             markPhase2Timestamp(timestampSink, false);

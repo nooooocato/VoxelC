@@ -1,0 +1,95 @@
+package dev.voxelc.core.shader;
+
+import dev.voxelc.core.hardware.AdaptiveParameterSolver;
+import dev.voxelc.testutil.HardwareProbeFixtures;
+import dev.voxelc.testutil.SpirvTestAssertions;
+import io.github.refux.slang.Stage;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.Map;
+
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/**
+ * Contract tests for Phase 5 of {@code compute_opt_tier1_3_20261130}:
+ * <ul>
+ *   <li>{@code fast_half} hardware profile selection in {@link AdaptiveParameterSolver}</li>
+ *   <li>{@code config.slang} {@code USE_FAST_HALF} macro switching between {@code float} and {@code half}</li>
+ *   <li>Shading passes compiling cleanly under both {@code USE_FAST_HALF=0} and {@code 1}</li>
+ * </ul>
+ */
+final class Tier3FastHalfProfileContractTest {
+
+    private static SlangShaderCompiler compiler;
+
+    @BeforeAll
+    static void setUp() {
+        compiler = new SlangShaderCompiler();
+    }
+
+    @AfterAll
+    static void tearDown() {
+        if (compiler != null) {
+            compiler.close();
+        }
+    }
+
+    @Test
+    void adaptiveParameterSolverDisablesFastHalfOnPascalAndEnablesOnFp16ModernGpus() {
+        assertFalse(AdaptiveParameterSolver.supportsFastHalf(HardwareProbeFixtures.pascal1070(), true),
+                "Pascal SM 6.x must map fast_half to float even if driver reports shaderFloat16");
+        assertFalse(AdaptiveParameterSolver.supportsFastHalf(HardwareProbeFixtures.pascal1070(), false));
+        assertTrue(AdaptiveParameterSolver.supportsFastHalf(HardwareProbeFixtures.rtx4090(), true),
+                "Turing+ / Ada with shaderFloat16 must enable fast_half");
+        assertFalse(AdaptiveParameterSolver.supportsFastHalf(HardwareProbeFixtures.rtx4090(), false));
+        assertTrue(AdaptiveParameterSolver.supportsFastHalf(HardwareProbeFixtures.armMaliTbdr(), true),
+                "Mobile TBDR with shaderFloat16 must enable fast_half");
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+            "passes/blit_voxel, blitVoxelMain, 0",
+            "passes/blit_voxel, blitVoxelMain, 1",
+            "passes/blit_general, blitGeneralMain, 0",
+            "passes/blit_general, blitGeneralMain, 1",
+            "passes/raster_translucent, rasterTranslucentMain, 0",
+            "passes/raster_translucent, rasterTranslucentMain, 1"
+    })
+    void shadingPassesCompileUnderBothFastHalfModes(
+            String moduleName, String entryPoint, String useFastHalf) {
+        CompiledShader compiled = compiler.compileModule(
+                moduleName,
+                entryPoint,
+                Stage.COMPUTE,
+                ShaderCompileOptions.spirv15(Map.of("USE_FAST_HALF", useFastHalf))
+        );
+        SpirvTestAssertions.assertValidSpirv(compiled.bytecode());
+        SpirvTestAssertions.assertSpirvVersionAtLeast(compiled.bytecode(), 1, 5);
+    }
+
+    @Test
+    void configAndShadingCommonUseFastHalfTypeAliases() throws IOException {
+        String configSrc = Files.readString(
+                Path.of("src/main/resources/assets/voxelc/shaders/common/config.slang"),
+                StandardCharsets.UTF_8);
+        assertTrue(configSrc.contains("typealias fast_half"),
+                "config.slang must define fast_half typealias");
+        assertTrue(configSrc.contains("USE_FAST_HALF"),
+                "config.slang must gate fast_half on USE_FAST_HALF");
+
+        String shadingSrc = Files.readString(
+                Path.of("src/main/resources/assets/voxelc/shaders/common/shading_common.slang"),
+                StandardCharsets.UTF_8);
+        assertTrue(shadingSrc.contains("fast_half"),
+                "shading_common.slang must use fast_half for safe color/AO/fog paths");
+    }
+}

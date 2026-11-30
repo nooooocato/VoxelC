@@ -77,6 +77,35 @@ public final class AdaptiveParameterSolver {
     }
 
     /**
+     * Returns whether {@code fast_half} ({@code USE_FAST_HALF=1}) should map to {@code half}
+     * rather than {@code float}. Pascal (SM 6.x) GPUs suffer a 1:64 FP16 throughput penalty and
+     * must stay on {@code float}, whereas Turing+/RDNA/Arc/TBDR GPUs with {@code shaderFloat16}
+     * benefit from {@code half} in color/AO/fog blending paths.
+     *
+     * @param vkDevice      probed Vulkan physical device descriptor
+     * @param shaderFloat16 whether Vulkan 1.2 {@code shaderFloat16} is supported
+     * @return {@code true} when {@code fast_half} should resolve to {@code half}
+     */
+    public static boolean supportsFastHalf(VulkanPhysicalDeviceInfo vkDevice, boolean shaderFloat16) {
+        if (vkDevice == null || !shaderFloat16) {
+            return false;
+        }
+        if (vkDevice.vendorId() == 0x10DE) {
+            String upper = vkDevice.deviceName().toUpperCase(java.util.Locale.ROOT);
+            if (upper.contains("GTX 10")
+                    || upper.contains("GT 10")
+                    || upper.contains("TITAN X (PASCAL)")
+                    || upper.contains("TITAN XP")
+                    || upper.contains("QUADRO P")
+                    || upper.contains("TESLA P")
+                    || upper.contains("GP10")) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /**
      * Immutable solved parameter profile consumed by shader macro generation and {@code TerrainConfig}.
      *
      * @param architectureTier              classified GPU tier

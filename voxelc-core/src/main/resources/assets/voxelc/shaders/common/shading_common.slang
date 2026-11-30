@@ -1,5 +1,6 @@
 module shading_common;
 
+import common.config;
 import common.v2_types;
 import common.packing;
 import common.light_sampling;
@@ -79,10 +80,12 @@ public float3 applyVanillaFog(float3 rgb, float3 camRelPos, ShadingUniforms uSha
 {
     let sphericalDist = length(camRelPos);
     let cylindricalDist = max(length(camRelPos.xz), abs(camRelPos.y));
-    let envFog = linearFogValue(sphericalDist, uShading.fogDistances.x, uShading.fogDistances.y);
-    let renderFog = linearFogValue(cylindricalDist, uShading.fogDistances.z, uShading.fogDistances.w);
+    let envFog = fast_half(linearFogValue(sphericalDist, uShading.fogDistances.x, uShading.fogDistances.y));
+    let renderFog = fast_half(linearFogValue(cylindricalDist, uShading.fogDistances.z, uShading.fogDistances.w));
     let fogFactor = max(envFog, renderFog);
-    return lerp(rgb, uShading.fogColor.rgb, fogFactor * uShading.fogColor.a);
+    let fogRgb = fast_half3(uShading.fogColor.rgb);
+    let fogAlpha = fast_half(uShading.fogColor.a);
+    return float3(lerp(fast_half3(rgb), fogRgb, fogFactor * fogAlpha));
 }
 
 // Stream 2 overlayFlags: bit 0 HURT_FLASH, bit 1 WHITE_FLASH, bit 2 ENCHANT_GLINT,

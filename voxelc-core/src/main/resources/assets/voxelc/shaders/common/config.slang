@@ -87,6 +87,22 @@ module config;
 #define ENABLE_CUTOUT_ALPHA_MASK 1
 #endif
 
+#ifndef USE_FAST_HALF
+#define USE_FAST_HALF 0
+#endif
+
+#if USE_FAST_HALF
+public typealias fast_half = half;
+public typealias fast_half2 = half2;
+public typealias fast_half3 = half3;
+public typealias fast_half4 = half4;
+#else
+public typealias fast_half = float;
+public typealias fast_half2 = float2;
+public typealias fast_half3 = float3;
+public typealias fast_half4 = float4;
+#endif
+
 public static const uint kTileW = TILE_W;
 public static const uint kTileH = TILE_H;
 public static const uint kTileWShift = TILE_W_SHIFT;

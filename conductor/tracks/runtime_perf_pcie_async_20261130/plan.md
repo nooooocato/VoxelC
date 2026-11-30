@@ -1,0 +1,60 @@
+# Implementation Plan: Runtime Fluency, Zero-Alloc Java, Ring Staging/PCIe Telemetry & Zero-Contract GPU Perf (`runtime_perf_pcie_async_20261130`)
+
+## Phase 1: 完整 PCIe 可观测性与缺失 Timestamp 补齐（FR-5）
+- [ ] Task: 编写 PCIe 遥测扩展与缺失 Timestamp 单元测试（Red Phase）
+  - [ ] 在 `voxelc-api` 与 `voxelc-agent` 为 `FrameTelemetryRecord` 的 `pcieCopyCount`、`pcieReadbackBytes`、`BandwidthEstimator`、`MetricsJsonSerializer` 与 `DetailedF7HudFormatter` 编写单元测试
+  - [ ] 在 `voxelc-core` 为 `VulkanTimestampProfiler` 新增的 `TRANSFER` 与 `QUAD_SETUP_DYNAMIC` 硬件 Query 槽位与非阻塞回读编写单元测试
+- [ ] Task: 实现全链路 PCIe 统计、Timestamp 补齐与前端/HUD 接入
+  - [ ] 扩展 `FrameTelemetryRecord` 并修复 `VoxelCLiveRenderer.publishTelemetry` 硬编码 `stagingUploadBytes = 0L` 与 `activeSections` 错传问题
+  - [ ] 在 `VmaVulkanRuntime`、`VulkanDynamicQuadRing`、`SectionSortOrder` 与 `VoxelCGpuTelemetry` 统计每帧上传字节、拷贝提交次数与回读字节，并记录 `TRANSFER` 与 `QUAD_SETUP_DYNAMIC` 硬件时间戳
+  - [ ] 在 `MetricsJsonSerializer`、Web Inspector 前端资产与 `DetailedF7HudFormatter` 展示 PCIe 上传带宽（MB/s）、拷贝次数、`TRANSFER` 与 `QUAD_SETUP_DYNAMIC` 耗时
+- [ ] Task: Phase Verification & Checkpoint (Refer to workflow.md)
+
+## Phase 2: 零重编缩放、真异步热重载与磁盘双缓存（FR-1）
+- [ ] Task: 编写运行时微图元阈值、共享 Session 磁盘缓存与无缝热重载单元测试（Red Phase）
+  - [ ] 在 `voxelc-core` 编写 `FrameUniforms.flags[15:0]` 微图元阈值编解码测试及 `quad_setup` / `quad_setup_dynamic` SPIR-V 编译契约测试
+  - [ ] 为 `SlangShaderCompiler` 同宏共享 `Session`、多线程并行编译及磁盘双缓存（命中、源码 SHA-256 变更失效、驱动 UUID 变更失效）编写单元测试
+  - [ ] 为 `VoxelCLiveRenderer` 已有管线重载期间保持 `PipelineState.READY` 及旧 PSO 3 帧延迟销毁编写单元测试
+- [ ] Task: 实现零重编缩放、后台 PSO 创建与磁盘双缓存
+  - [ ] 将 `MICRO_MAX_PIXELS` 与 `MICRO_CUTOUT_MAX_PIXELS` 移入 `FrameUniforms.flags[15:0]`，移除 `VoxelCLiveRenderer` 分辨率变更触发的 Shader 重编逻辑
+  - [ ] 升级 `SlangShaderCompiler` 支持同宏共享 `Session` 与多线程并行编译，在 `<gameDir>/.voxelc-cache/` 落地 SPIR-V/GLSL 与 `VkPipelineCache` 磁盘持久化缓存
+  - [ ] 将 `VulkanComputePipelineSet` 创建移至后台工作线程，主线程原子切换且重载期间维持旧管线 `READY` 渲染，旧 PSO 走 3 帧延迟销毁
+- [ ] Task: Phase Verification & Checkpoint (Refer to workflow.md)
+
+## Phase 3: 窗口缩放零卡顿与闲置全屏显存懒加载（FR-2）
+- [ ] Task: 编写 Viewport 高水位防抖、延迟销毁与懒加载镜像单元测试（Red Phase）
+  - [ ] 为 Viewport SSBO 64px 对齐高水位扩容/防抖缩容策略及 3 帧延迟销毁队列编写单元测试
+  - [ ] 为 `VmaVulkanRuntime` 内部 `overlayColor/Depth` 与 `RenderpearlResolveBridge.vanillaColorTex` 按需懒加载编写单元测试
+- [ ] Task: 实现缩放零卡顿与闲置显存回收
+  - [ ] 在 `VmaVulkanRuntime` 落地 Viewport SSBO 高水位防抖与 3 帧延迟销毁队列，替代同步硬拆
+  - [ ] 在 `VmaVulkanRuntime` 与 `RenderpearlResolveBridge` 将内部 `overlayColor/Depth` 与 `vanillaColorTex` 改为按需懒加载（仅 HDR 回退或 F10 Diff 模式分配）
+- [ ] Task: Phase Verification & Checkpoint (Refer to workflow.md)
+
+## Phase 4: PCIe 3 帧 Ring Staging Belt、ReBAR 直写与冗余池裁切（FR-3）
+- [ ] Task: 编写 Ring Staging Belt、ReBAR 直写与冗余池裁切单元测试（Red Phase）
+  - [ ] 为 3 帧持久化 Ring Staging Belt 的线性分配、按目标 Pool 合并 `VkBufferCopy`、溢出弹性回退及 3 帧安全回收编写单元测试
+  - [ ] 为 `DynamicQuadRingBuffer` 直接映射写入、`BIOME_PALETTE` 按 `biomePaletteCount` 裁切上传与 `OCCUPANCY_BITMAP` 按需门控编写单元测试
+- [ ] Task: 实现 Ring Staging Belt、ReBAR 直写与冗余池裁切
+  - [ ] 在 `VmaVulkanRuntime` 用 3 帧持久 Mapped Ring Staging Belt 替换 `writePool` 的逐次 `vmaCreateBuffer`/`vmaDestroyBuffer`
+  - [ ] 消除 `DynamicQuadRingBuffer` 的 30 MiB Java 堆中转并接入 `createBarPreferredBuffer`（ReBAR 硬件直写 `FrameUniforms`、`ShadingUniforms`、`SectionOrder` 与 Stream 2 Ring）
+  - [ ] 落地 `BIOME_PALETTE` 实际长度裁切上传与 `OCCUPANCY_BITMAP` 按需门控
+- [ ] Task: Phase Verification & Checkpoint (Refer to workflow.md)
+
+## Phase 5: Java 主线程零分配与后台 Mesher 彻底解耦（FR-4）
+- [ ] Task: 编写后台 Mesher 解耦与主线程零分配热路径单元测试（Red Phase）
+  - [ ] 为后台 `TerrainCoordinator` 直接产出打包后的 Stream 0/1 字节块与 `ThreadLocal` 复用缓冲编写单元测试
+  - [ ] 为 `VmaRegionArena` `long[] slotLastUsedFrame`、`VanillaVisibilityBridge` 原生 `long` 键与脏检测跳过、及 `Stream2FeatureCapture` `RenderType` 缓存编写单元测试
+- [ ] Task: 实现后台 Mesher 解耦与主线程零分配改造
+  - [ ] 将 `GreedyMesher.mesh` 与二进制打包移入后台 `voxelc-mesher` 线程（`ThreadLocal` 复用数组），移除进世界多余 `allChanged()` 全量二次重刷
+  - [ ] 在 `VmaRegionArena`、`VanillaVisibilityBridge`、`Stream2FeatureCapture`、`DynamicVertexConsumer` 与 `VulkanFrameExecutor` 落地零分配热路径与连续栈上描述符批处理
+- [ ] Task: Phase Verification & Checkpoint (Refer to workflow.md)
+
+## Phase 6: GPU 零契约低垂果实与全量真机回归验证（FR-6）
+- [ ] Task: 编写 Phase2 门控修复与天空 `discard` 回归测试（Red Phase）
+  - [ ] 为 `Phase2SkipPolicy` 在 `dynamicQuadCount > 0` 时保持静态相机收敛编写单元测试
+  - [ ] 为 `tile_prefix_sum.slang` 0 遮挡清零 Phase-2 Indirect 与 `resolve.slang` 天空 `discard` 编写 SPIR-V/GLSL 编译契约测试
+- [ ] Task: 实现 GPU 低垂果实优化并完成全量门禁与 GTX 1070 真机对比
+  - [ ] 修复 `Phase2SkipPolicy` 与 `tile_prefix_sum.slang` 0 遮挡短路，落地 `resolve.slang` 天空 `discard` 与 `BLIT_VOXEL` 空 Tile 减负
+  - [ ] 运行 `.\gradlew build` 与 `npx jscpd ... --threshold 3` 确保全量测试与重复率门禁通过
+  - [ ] 运行 `.\gradlew :voxelc-adapter:runClient` 在 GTX 1070 验证二次启动 `< 100 ms`、缩放 0 重编、F9 无缝热重载、PCIe 实时监控指标、`PHASE2 ≈ 0 ms` 及 `F10` Diff View 零视觉回归
+- [ ] Task: Phase Verification & Checkpoint (Refer to workflow.md)

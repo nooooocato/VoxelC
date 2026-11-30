@@ -1,0 +1,39 @@
+{
+  "trackId": "runtime_perf_pcie_async_20261130",
+  "title": "Runtime Fluency, Zero-Alloc Java, Ring Staging/PCIe Telemetry & Zero-Contract GPU Perf",
+  "type": "feature",
+  "status": "new",
+  "createdAt": "2026-11-30",
+  "modules": [
+    "voxelc-api",
+    "voxelc-core",
+    "voxelc-adapter",
+    "voxelc-agent"
+  ],
+  "phases": [
+    {
+      "id": "phase-1",
+      "name": "完整 PCIe 可观测性与缺失 Timestamp 补齐"
+    },
+    {
+      "id": "phase-2",
+      "name": "零重编缩放、真异步热重载与磁盘双缓存"
+    },
+    {
+      "id": "phase-3",
+      "name": "窗口缩放零卡顿与闲置全屏显存懒加载"
+    },
+    {
+      "id": "phase-4",
+      "name": "PCIe 3 帧 Ring Staging Belt、ReBAR 直写与冗余池裁切"
+    },
+    {
+      "id": "phase-5",
+      "name": "Java 主线程零分配与后台 Mesher 彻底解耦"
+    },
+    {
+      "id": "phase-6",
+      "name": "GPU 零契约低垂果实与全量真机回归验证"
+    }
+  ]
+}

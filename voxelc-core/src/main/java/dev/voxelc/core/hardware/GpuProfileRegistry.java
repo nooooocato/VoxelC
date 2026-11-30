@@ -30,6 +30,7 @@ public final class GpuProfileRegistry {
      * @param microMaxPixelsCap        hard cap on opaque micro-quad threshold
      * @param microCutoutMaxPixelsCap  hard cap on cutout micro-quad threshold
      * @param heavyTileChunkQuads      baseline heavy-tile split chunk threshold
+     * @param fastHalfEnabled          whether {@code fast_half} may map to {@code half} when {@code shaderFloat16} is supported
      */
     public record GpuProfile(
             boolean resolutionScaleEnabled,
@@ -37,8 +38,22 @@ public final class GpuProfileRegistry {
             int microCutoutMaxPixelsBase,
             int microMaxPixelsCap,
             int microCutoutMaxPixelsCap,
-            int heavyTileChunkQuads
+            int heavyTileChunkQuads,
+            boolean fastHalfEnabled
     ) {
+        public GpuProfile(
+                boolean resolutionScaleEnabled,
+                int microMaxPixelsBase,
+                int microCutoutMaxPixelsBase,
+                int microMaxPixelsCap,
+                int microCutoutMaxPixelsCap,
+                int heavyTileChunkQuads
+        ) {
+            this(
+                    resolutionScaleEnabled, microMaxPixelsBase, microCutoutMaxPixelsBase,
+                    microMaxPixelsCap, microCutoutMaxPixelsCap, heavyTileChunkQuads, true
+            );
+        }
         /** Computes the resolution-aware opaque and cutout micro-quad thresholds. */
         public int solveMicroMaxPixels(int viewportWidth, int viewportHeight, int computeUnits, GpuArchitectureTier tier) {
             if (!resolutionScaleEnabled) {
@@ -132,7 +147,8 @@ public final class GpuProfileRegistry {
                 ((Number) merged.getOrDefault("microCutoutMaxPixelsBase", 8)).intValue(),
                 ((Number) merged.getOrDefault("microMaxPixelsCap", 16)).intValue(),
                 ((Number) merged.getOrDefault("microCutoutMaxPixelsCap", 8)).intValue(),
-                ((Number) merged.getOrDefault("heavyTileChunkQuads", 256)).intValue()
+                ((Number) merged.getOrDefault("heavyTileChunkQuads", 256)).intValue(),
+                !Boolean.FALSE.equals(merged.get("fastHalfEnabled"))
         );
     }
 

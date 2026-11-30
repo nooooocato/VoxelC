@@ -4,5 +4,6 @@
   "microCutoutMaxPixelsBase": 8,
   "microMaxPixelsCap": 16,
   "microCutoutMaxPixelsCap": 8,
-  "heavyTileChunkQuads": 256
+  "heavyTileChunkQuads": 256,
+  "fastHalfEnabled": true
 }

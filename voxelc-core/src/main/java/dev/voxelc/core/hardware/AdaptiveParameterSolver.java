@@ -90,19 +90,11 @@ public final class AdaptiveParameterSolver {
         if (vkDevice == null || !shaderFloat16) {
             return false;
         }
-        if (vkDevice.vendorId() == 0x10DE) {
-            String upper = vkDevice.deviceName().toUpperCase(java.util.Locale.ROOT);
-            if (upper.contains("GTX 10")
-                    || upper.contains("GT 10")
-                    || upper.contains("TITAN X (PASCAL)")
-                    || upper.contains("TITAN XP")
-                    || upper.contains("QUADRO P")
-                    || upper.contains("TESLA P")
-                    || upper.contains("GP10")) {
-                return false;
-            }
-        }
-        return true;
+        GpuArchitectureTier tier = GpuArchitectureTier.classify(
+                vkDevice.vendorId(), vkDevice.deviceType(), vkDevice.deviceName());
+        return GpuProfileRegistry.loadDefault()
+                .resolve(tier, vkDevice.vendorId(), vkDevice.deviceName())
+                .fastHalfEnabled();
     }
 
     /**

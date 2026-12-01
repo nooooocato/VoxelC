@@ -1,5 +1,8 @@
 package dev.voxelc.adapter.world;
 
+import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
+import it.unimi.dsi.fastutil.longs.LongSet;
+import it.unimi.dsi.fastutil.longs.LongSets;
 import net.minecraft.client.renderer.chunk.RenderSectionRegion;
 import net.minecraft.client.renderer.chunk.SectionCompiler;
 import net.minecraft.client.renderer.chunk.VisGraph;
@@ -32,6 +35,7 @@ public final class SectionCompileHooks {
 
     private static volatile SectionCompileListener compileListener;
     private static volatile boolean vanillaCompileShortCircuited;
+    private static final LongSet KNOWN_NON_EMPTY_SECTIONS = LongSets.synchronize(new LongOpenHashSet());
 
     private SectionCompileHooks() {
     }
@@ -102,6 +106,27 @@ public final class SectionCompileHooks {
         return vanillaCompileShortCircuited;
     }
 
+    public static void markSectionNonEmpty(long sectionNode, boolean nonEmpty) {
+        if (nonEmpty) {
+            KNOWN_NON_EMPTY_SECTIONS.add(sectionNode);
+        } else {
+            KNOWN_NON_EMPTY_SECTIONS.remove(sectionNode);
+        }
+    }
+
+    /**
+     * Returns whether a short-circuited section was observed to contain at least one non-air block,
+     * allowing {@code VanillaVisibilityBridge} to recover it if evicted or missed.
+     */
+    public static boolean isSectionKnownNonEmpty(long sectionNode) {
+        return KNOWN_NON_EMPTY_SECTIONS.contains(sectionNode);
+    }
+
+    /** Clears recorded non-empty section flags on world unload or renderer close. */
+    public static void clearKnownNonEmptySections() {
+        KNOWN_NON_EMPTY_SECTIONS.clear();
+    }
+
     /**
      * Produces a lightweight {@link SectionCompiler.Results} when vanilla block/fluid meshing is
      * short-circuited during VoxelC takeover, preserving {@code VisibilitySet} and
@@ -118,6 +143,7 @@ public final class SectionCompileHooks {
         SectionCompiler.Results results = new SectionCompiler.Results();
         VisGraph visGraph = new VisGraph();
         if (sectionPos != null && region != null) {
+            boolean hasNonAir = false;
             BlockPos minPos = sectionPos.origin();
             BlockPos maxPos = minPos.offset(15, 15, 15);
             for (BlockPos pos : BlockPos.betweenClosed(minPos, maxPos)) {
@@ -125,6 +151,7 @@ public final class SectionCompileHooks {
                 if (state.isAir()) {
                     continue;
                 }
+                hasNonAir = true;
                 if (state.isSolidRender()) {
                     visGraph.setOpaque(pos);
                 }
@@ -135,6 +162,7 @@ public final class SectionCompileHooks {
                     }
                 }
             }
+            markSectionNonEmpty(sectionPos.asLong(), hasNonAir);
         }
         results.visibilitySet = visGraph.resolve();
         return results;

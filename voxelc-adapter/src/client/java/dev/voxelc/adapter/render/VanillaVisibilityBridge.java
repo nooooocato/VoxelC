@@ -123,11 +123,13 @@ final class VanillaVisibilityBridge {
                 continue;
             }
             SectionMesh mesh = rs.getSectionMesh();
-            if (mesh == null || !mesh.hasRenderableLayers()) {
+            long node = rs.getSectionNode();
+            boolean nonEmptySection = (mesh != null && mesh.hasRenderableLayers())
+                    || dev.voxelc.adapter.world.SectionCompileHooks.isSectionKnownNonEmpty(node);
+            if (!nonEmptySection) {
                 continue;
             }
             nonEmpty++;
-            long node = rs.getSectionNode();
             int sx = SectionPos.x(node);
             int sy = SectionPos.y(node);
             int sz = SectionPos.z(node);
@@ -207,7 +209,8 @@ final class VanillaVisibilityBridge {
             }
             frameVisibleNodes[visibleCount++] = node;
             SectionMesh mesh = rs.getSectionMesh();
-            if (mesh != null && mesh.hasRenderableLayers()) {
+            if ((mesh != null && mesh.hasRenderableLayers())
+                    || dev.voxelc.adapter.world.SectionCompileHooks.isSectionKnownNonEmpty(node)) {
                 if (nonEmptyCount >= frameNonEmptyVisibleNodes.length) {
                     frameNonEmptyVisibleNodes = Arrays.copyOf(
                             frameNonEmptyVisibleNodes, frameNonEmptyVisibleNodes.length * 2);

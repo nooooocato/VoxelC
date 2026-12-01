@@ -345,8 +345,7 @@ public final class VoxelCLiveRenderer implements AutoCloseable {
             } catch (Throwable ignored) {
             }
             boolean highPriority = onRenderThread
-                    || gpuBridge.isSectionResident(sx, sy, sz)
-                    || this.terrainCoordinator.isWithinCameraRadius(sx, sy, sz, 3);
+                    || this.terrainCoordinator.isWithinCameraRadius(sx, sy, sz, 2);
             this.terrainCoordinator.enqueueSection(
                     sx,
                     sy,
@@ -705,6 +704,7 @@ public final class VoxelCLiveRenderer implements AutoCloseable {
         initialTakeoverReady = false;
         wasVanillaCompileShortCircuited = false;
         SectionCompileHooks.setVanillaCompileShortCircuited(false);
+        SectionCompileHooks.clearKnownNonEmptySections();
         initialCatchUpFrames = 0;
         consecutiveDrainedFrames = 0;
         lastObservedLevel = null;
@@ -1218,6 +1218,7 @@ public final class VoxelCLiveRenderer implements AutoCloseable {
             closed = true;
             wasVanillaCompileShortCircuited = false;
             SectionCompileHooks.setVanillaCompileShortCircuited(false);
+            SectionCompileHooks.clearKnownNonEmptySections();
             Stream2FeatureCapture.reset();
             SectionCompileHooks.setCompileListener(null);
             gpuBridge.close();

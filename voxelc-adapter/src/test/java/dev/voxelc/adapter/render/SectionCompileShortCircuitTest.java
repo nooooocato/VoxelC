@@ -7,7 +7,7 @@ import dev.voxelc.adapter.world.TerrainCoordinator;
 import dev.voxelc.api.DebugViewMode;
 import dev.voxelc.core.config.TerrainConfig;
 import dev.voxelc.core.hardware.CapabilityEvaluator;
-import dev.voxelc.core.shader.SlangShaderCompiler;
+import dev.voxelc.compiler.backend.refux.RefuxSlangBackend;
 import java.lang.reflect.Field;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -75,7 +75,7 @@ final class SectionCompileShortCircuitTest {
                 controller,
                 fakeActiveBackendPort(),
                 new TerrainCoordinator(),
-                SlangShaderCompiler::new,
+                RefuxSlangBackend::new,
                 clock::get)) {
 
             forceTakeoverReady(renderer);

@@ -1,0 +1,29 @@
+{
+  "trackId": "flight_streaming_perf_20261201",
+  "title": "Flight-Streaming Terrain Throughput & Vanilla Compiler Short-Circuit",
+  "type": "feature",
+  "status": "new",
+  "createdAt": "2026-12-01",
+  "modules": [
+    "voxelc-core",
+    "voxelc-adapter"
+  ],
+  "phases": [
+    {
+      "id": "phase-1",
+      "name": "原版 SectionCompiler 按需短路与切换重建"
+    },
+    {
+      "id": "phase-2",
+      "name": "后台 Mesher 弹性固定池与字节水位背压"
+    },
+    {
+      "id": "phase-3",
+      "name": "主线程“时间 + Staging Slab 水位”双预算上传"
+    },
+    {
+      "id": "phase-4",
+      "name": "飞行感知调度、Stale Culling 与全量真机回归"
+    }
+  ]
+}

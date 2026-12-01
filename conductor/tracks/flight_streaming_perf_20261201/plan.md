@@ -1,13 +1,13 @@
 # Implementation Plan: Flight-Streaming Terrain Throughput & Vanilla Compiler Short-Circuit (`flight_streaming_perf_20261201`)
 
-## Phase 1: 原版 `SectionCompiler` 按需短路与切换重建（FR-1）
-- [ ] Task: 编写原版编译短路与按需重建单元测试（Red Phase）
-  - [ ] 在 `voxelc-adapter` 为 `SectionCompileHooks` 短路判定（`shouldShortCircuitVanillaCompile`：仅在启用、已完成初始接管且非 `F10` Diff 时短路）编写单元测试
-  - [ ] 为 `VoxelCLiveRenderer` 从短路态切回 `OFF` / 开启 `F10` / 异常回退时触发一次防抖 `allChanged()` 重建编写单元测试
-- [ ] Task: 实现 `SectionCompilerMixin` 短路与按需 `allChanged()` 重建（Green Phase）
-  - [ ] 在 `SectionCompileHooks` 与 `SectionCompilerMixin` 落地接管期短路，跳过原版方块/流体网格生成与 VBO 构建，仅保留 `VisibilitySet` 与 `BlockEntity` 收集
-  - [ ] 在 `VoxelCLiveRenderer` 跟踪短路状态并在退出短路（`F8=OFF`、`F10` Diff、回退）时按需触发一次 `allChanged()` 重建
-- [ ] Task: Phase Verification & Checkpoint (Refer to workflow.md)
+## Phase 1: 原版 `SectionCompiler` 按需短路与切换重建（FR-1） [checkpoint: 64ed797]
+- [x] Task: 编写原版编译短路与按需重建单元测试（Red Phase） (64ed797)
+  - [x] 在 `voxelc-adapter` 为 `SectionCompileHooks` 短路判定（`shouldShortCircuitVanillaCompile`：仅在启用、已完成初始接管且非 `F10` Diff 时短路）编写单元测试
+  - [x] 为 `VoxelCLiveRenderer` 从短路态切回 `OFF` / 开启 `F10` / 异常回退时触发一次防抖 `allChanged()` 重建编写单元测试
+- [x] Task: 实现 `SectionCompilerMixin` 短路与按需 `allChanged()` 重建（Green Phase） (64ed797)
+  - [x] 在 `SectionCompileHooks` 与 `SectionCompilerMixin` 落地接管期短路，跳过原版方块/流体网格生成与 VBO 构建，仅保留 `VisibilitySet` 与 `BlockEntity` 收集
+  - [x] 在 `VoxelCLiveRenderer` 跟踪短路状态并在退出短路（`F8=OFF`、`F10` Diff、回退）时按需触发一次 `allChanged()` 重建
+- [x] Task: Phase Verification & Checkpoint (Refer to workflow.md) (64ed797)
 
 ## Phase 2: 后台 Mesher 弹性固定池与字节水位背压（FR-2）
 - [ ] Task: 编写弹性线程池与字节水位背压单元测试（Red Phase）

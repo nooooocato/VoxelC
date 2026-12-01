@@ -43,6 +43,9 @@ public final class DiagnosticsSpi {
                     Objects.requireNonNullElse(provider.detailedHudProvider(), DetailedHudProvider.NO_OP));
             state.put(DiagnosticsSpiBridge.KEY_GPU_READER,
                     Objects.requireNonNullElse(provider.gpuDiagnosticsReader(), GpuDiagnosticsReader.NO_OP));
+            state.put(DiagnosticsSpiBridge.KEY_SHADER_ISA_ENABLED, provider.shaderIsaInspectionEnabled());
+            state.put(DiagnosticsSpiBridge.KEY_SHADER_INSPECTION_SINK,
+                    Objects.requireNonNullElse(provider.shaderInspectionSink(), ShaderInspectionSink.NO_OP));
             Object currentHost = state.get(DiagnosticsSpiBridge.KEY_CONTROL_HOST);
             if (currentHost != null && currentHost != ControlHostBridge.NO_OP) {
                 DiagnosticsSpiBridge.invokeLifecycleAttach(provider, currentHost);
@@ -166,6 +169,26 @@ public final class DiagnosticsSpi {
     }
 
     /**
+     * Returns whether runtime shader ISA/statistics inspection is enabled by an attached agent.
+     *
+     * @return {@code true} when an attached provider requested shader ISA inspection
+     */
+    public static boolean isShaderIsaInspectionEnabled() {
+        Object val = DiagnosticsSpiBridge.sharedState().get(DiagnosticsSpiBridge.KEY_SHADER_ISA_ENABLED);
+        return Boolean.TRUE.equals(val);
+    }
+
+    /**
+     * Returns the active {@link ShaderInspectionSink}, defaulting to {@link ShaderInspectionSink#NO_OP}.
+     *
+     * @return shader inspection sink
+     */
+    public static ShaderInspectionSink shaderInspectionSink() {
+        Object raw = DiagnosticsSpiBridge.sharedState().get(DiagnosticsSpiBridge.KEY_SHADER_INSPECTION_SINK);
+        return raw instanceof ShaderInspectionSink sink ? sink : ShaderInspectionSink.NO_OP;
+    }
+
+    /**
      * Detaches any active provider and resets all SPI endpoints to zero-allocation {@code NO_OP} defaults.
      */
     public static void reset() {
@@ -176,6 +199,8 @@ public final class DiagnosticsSpi {
             state.remove(DiagnosticsSpiBridge.KEY_TELEMETRY_SINK);
             state.remove(DiagnosticsSpiBridge.KEY_DETAILED_HUD);
             state.remove(DiagnosticsSpiBridge.KEY_GPU_READER);
+            state.remove(DiagnosticsSpiBridge.KEY_SHADER_ISA_ENABLED);
+            state.remove(DiagnosticsSpiBridge.KEY_SHADER_INSPECTION_SINK);
             state.remove(DiagnosticsSpiBridge.KEY_CONTROL_HOST);
             if (previous != null) {
                 DiagnosticsSpiBridge.invokeLifecycleDetach(previous);

@@ -25,6 +25,8 @@ final class DiagnosticsSpiBridge {
     static final String KEY_TELEMETRY_SINK = "telemetrySink";
     static final String KEY_DETAILED_HUD = "detailedHudProvider";
     static final String KEY_GPU_READER = "gpuDiagnosticsReader";
+    static final String KEY_SHADER_ISA_ENABLED = "shaderIsaInspectionEnabled";
+    static final String KEY_SHADER_INSPECTION_SINK = "shaderInspectionSink";
     static final String KEY_CONTROL_HOST = "controlHostBridge";
 
     private static volatile Object cachedSinkSource;

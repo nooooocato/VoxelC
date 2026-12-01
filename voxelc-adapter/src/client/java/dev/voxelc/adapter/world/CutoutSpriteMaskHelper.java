@@ -6,6 +6,7 @@ import dev.voxelc.core.layout.GeneralQuadLayout;
 import dev.voxelc.core.material.CutoutAlphaMaskRegistry;
 import java.lang.reflect.Field;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicIntegerArray;
 import net.minecraft.client.renderer.texture.SpriteContents;
 import net.minecraft.client.renderer.texture.TextureAtlasSprite;
 import net.minecraft.client.resources.model.geometry.BakedQuad;
@@ -20,7 +21,8 @@ public final class CutoutSpriteMaskHelper {
     public static final float UV_EPSILON = 1e-4f;
 
     private static final ConcurrentHashMap<String, byte[]> SPRITE_ALPHA_CACHE = new ConcurrentHashMap<>();
-    private static final ConcurrentHashMap<SpriteContents, int[]> RESOLVED_MASK_CACHE = new ConcurrentHashMap<>();
+    private static final ConcurrentHashMap<SpriteContents, AtomicIntegerArray> RESOLVED_MASK_CACHE =
+            new ConcurrentHashMap<>();
     private static volatile CutoutAlphaMaskRegistry cachedRegistryRef;
     private static final byte[] NO_ALPHA = new byte[0];
     private static final Field ORIGINAL_IMAGE_FIELD = findOriginalImageField();
@@ -162,9 +164,9 @@ public final class CutoutSpriteMaskHelper {
         boolean transposed = orientation == UvOrientation.TRANSPOSED;
         int slot = (transposed ? 2 : 0) | (fullBright ? 1 : 0);
         if (cachedRegistryRef == registry && registry.size() > 0) {
-            int[] cachedIds = RESOLVED_MASK_CACHE.get(contents);
+            AtomicIntegerArray cachedIds = RESOLVED_MASK_CACHE.get(contents);
             if (cachedIds != null) {
-                int cachedId = cachedIds[slot];
+                int cachedId = cachedIds.get(slot);
                 if (cachedId >= 0) {
                     return cachedId;
                 }
@@ -182,8 +184,9 @@ public final class CutoutSpriteMaskHelper {
         }
         int cutoffMode = fullBright ? GeneralQuadLayout.ALPHA_CUTOFF_0_1 : GeneralQuadLayout.ALPHA_CUTOFF_0_5;
         int maskId = registry.registerOrGet(spriteKey, cutoffMode, maskW, maskH, alphaBytes, false);
-        int[] ids = RESOLVED_MASK_CACHE.computeIfAbsent(contents, _ -> new int[]{-1, -1, -1, -1});
-        ids[slot] = maskId;
+        AtomicIntegerArray ids = RESOLVED_MASK_CACHE.computeIfAbsent(
+                contents, _ -> new AtomicIntegerArray(new int[]{-1, -1, -1, -1}));
+        ids.set(slot, maskId);
         return maskId;
     }
 

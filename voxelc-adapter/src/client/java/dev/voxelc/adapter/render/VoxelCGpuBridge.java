@@ -236,7 +236,7 @@ final class VoxelCGpuBridge implements AutoCloseable {
 
     /**
      * Drains up to {@code maxUploads} completed section extractions from {@code coordinator} using
-     * a dual budget ({@code 0.8 ms} frame time + {@code 75%} staging slab watermark, with at least
+     * a dual budget ({@code 2.0 ms} frame time + {@code 75%} staging slab watermark, with at least
      * 1 section guaranteed) and uploads them into {@link VmaRegionArena}.
      */
     void drainAndUploadSections(
@@ -313,61 +313,61 @@ final class VoxelCGpuBridge implements AutoCloseable {
             int camSecY,
             int camSecZ,
             long frameIndex) {
-            dev.voxelc.adapter.world.BackgroundSectionPacker.PackedSectionPayload packed = sec.packed();
-            ByteBuffer voxelBuf;
-            int voxelQuadCount;
-            ByteBuffer generalBuf;
-            int generalQuadCount;
-            ByteBuffer occBuf;
-            ByteBuffer lightBuf;
-            ByteBuffer biomeBuf;
-            boolean hasTranslucent;
+        dev.voxelc.adapter.world.BackgroundSectionPacker.PackedSectionPayload packed = sec.packed();
+        ByteBuffer voxelBuf;
+        int voxelQuadCount;
+        ByteBuffer generalBuf;
+        int generalQuadCount;
+        ByteBuffer occBuf;
+        ByteBuffer lightBuf;
+        ByteBuffer biomeBuf;
+        boolean hasTranslucent;
 
-            if (packed != null) {
-                voxelQuadCount = packed.voxelQuadCount();
-                voxelBuf = ByteBuffer.wrap(packed.voxelQuads()).order(ByteOrder.LITTLE_ENDIAN);
-                generalQuadCount = packed.generalQuadCount();
-                generalBuf = ByteBuffer.wrap(packed.generalQuads()).order(ByteOrder.LITTLE_ENDIAN);
-                occBuf = ByteBuffer.wrap(packed.occupancy()).order(ByteOrder.LITTLE_ENDIAN);
-                lightBuf = ByteBuffer.wrap(packed.lightGrid()).order(ByteOrder.LITTLE_ENDIAN);
-                biomeBuf = ByteBuffer.wrap(packed.biomePalette(), 0, packed.biomePaletteBytes())
-                        .order(ByteOrder.LITTLE_ENDIAN);
-                hasTranslucent = packed.hasTranslucent();
-            } else {
-                SubchunkExtractor.ExtractedSection ext = sec.extracted();
-                SectionSnapshot snap = ext.snapshot();
-                GreedyMesher.MeshResult mesh = GreedyMesher.mesh(snap);
-                List<QuadData> voxelQuads = mesh.quads();
-                List<GeneralQuadLayout.GeneralQuad> generalQuads = ext.stream1Quads();
-                voxelQuadCount = voxelQuads.size();
-                voxelBuf = packVoxelQuads(voxelQuads);
-                generalQuadCount = generalQuads.size();
-                generalBuf = packGeneralQuads(generalQuads);
-                packOccupancy(mesh.occupancyBitmap());
-                packLightGrid(snap.lightGrid());
-                packBiomePalette(snap.biomePalette());
-                occBuf = occupancyScratch;
-                lightBuf = lightGridScratch;
-                biomeBuf = biomePaletteScratch;
-                hasTranslucent = generalQuads.stream()
-                        .anyMatch(q -> GeneralQuadLayout.renderLayer(q.packedMeta()) == GeneralQuadLayout.LAYER_TRANSLUCENT);
-            }
+        if (packed != null) {
+            voxelQuadCount = packed.voxelQuadCount();
+            voxelBuf = ByteBuffer.wrap(packed.voxelQuads()).order(ByteOrder.LITTLE_ENDIAN);
+            generalQuadCount = packed.generalQuadCount();
+            generalBuf = ByteBuffer.wrap(packed.generalQuads()).order(ByteOrder.LITTLE_ENDIAN);
+            occBuf = ByteBuffer.wrap(packed.occupancy()).order(ByteOrder.LITTLE_ENDIAN);
+            lightBuf = ByteBuffer.wrap(packed.lightGrid()).order(ByteOrder.LITTLE_ENDIAN);
+            biomeBuf = ByteBuffer.wrap(packed.biomePalette(), 0, packed.biomePaletteBytes())
+                    .order(ByteOrder.LITTLE_ENDIAN);
+            hasTranslucent = packed.hasTranslucent();
+        } else {
+            SubchunkExtractor.ExtractedSection ext = sec.extracted();
+            SectionSnapshot snap = ext.snapshot();
+            GreedyMesher.MeshResult mesh = GreedyMesher.mesh(snap);
+            List<QuadData> voxelQuads = mesh.quads();
+            List<GeneralQuadLayout.GeneralQuad> generalQuads = ext.stream1Quads();
+            voxelQuadCount = voxelQuads.size();
+            voxelBuf = packVoxelQuads(voxelQuads);
+            generalQuadCount = generalQuads.size();
+            generalBuf = packGeneralQuads(generalQuads);
+            packOccupancy(mesh.occupancyBitmap());
+            packLightGrid(snap.lightGrid());
+            packBiomePalette(snap.biomePalette());
+            occBuf = occupancyScratch;
+            lightBuf = lightGridScratch;
+            biomeBuf = biomePaletteScratch;
+            hasTranslucent = generalQuads.stream()
+                    .anyMatch(q -> GeneralQuadLayout.renderLayer(q.packedMeta()) == GeneralQuadLayout.LAYER_TRANSLUCENT);
+        }
 
-            VmaRegionArena.ResidentSection uploaded = arena.uploadSection(
-                    new VmaRegionArena.SectionKey(sec.sectionX(), sec.sectionY(), sec.sectionZ()),
-                    voxelBuf, voxelQuadCount,
-                    generalBuf, generalQuadCount,
-                    occBuf,
-                    lightBuf,
-                    biomeBuf,
-                    hasTranslucent,
-                    frameIndex,
-                    key -> !hasLastCamera || SectionFrustumCuller.intersectsSection(
-                            lastFrustumPlanes, key.sx(), key.sy(), key.sz(), lastCamX, lastCamY, lastCamZ),
-                    key -> chebyshevDistXz(key, camSecX, camSecZ)
-            );
-            allocatedQuadSlots += uploaded.voxelQuadCount();
-            sectionSortDirty = true;
+        VmaRegionArena.ResidentSection uploaded = arena.uploadSection(
+                new VmaRegionArena.SectionKey(sec.sectionX(), sec.sectionY(), sec.sectionZ()),
+                voxelBuf, voxelQuadCount,
+                generalBuf, generalQuadCount,
+                occBuf,
+                lightBuf,
+                biomeBuf,
+                hasTranslucent,
+                frameIndex,
+                key -> !hasLastCamera || SectionFrustumCuller.intersectsSection(
+                        lastFrustumPlanes, key.sx(), key.sy(), key.sz(), lastCamX, lastCamY, lastCamZ),
+                key -> chebyshevDistXz(key, camSecX, camSecZ)
+        );
+        allocatedQuadSlots += uploaded.voxelQuadCount();
+        sectionSortDirty = true;
     }
 
     private static int chebyshevDistXz(VmaRegionArena.SectionKey key, int camSecX, int camSecZ) {

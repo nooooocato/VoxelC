@@ -13,7 +13,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * Unit tests for FR-3: dual-gated main-thread upload budget ({@code 0.8 ms} time budget +
+ * Unit tests for FR-3: dual-gated main-thread upload budget ({@code 2.0 ms} default time budget +
  * {@code 75%} staging slab watermark) with guaranteed minimum 1-section progress.
  */
 final class DualBudgetUploadTest {

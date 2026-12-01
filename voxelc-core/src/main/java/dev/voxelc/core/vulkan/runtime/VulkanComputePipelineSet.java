@@ -344,8 +344,9 @@ public final class VulkanComputePipelineSet implements AutoCloseable {
                     .stage(stage)
                     .layout(pipelineLayout);
 
+            long effectiveCache = createFlags != 0 ? VK10.VK_NULL_HANDLE : pipelineCache;
             LongBuffer pPipeline = stack.mallocLong(1);
-            int err = VK10.vkCreateComputePipelines(device, pipelineCache, info, null, pPipeline);
+            int err = VK10.vkCreateComputePipelines(device, effectiveCache, info, null, pPipeline);
             if (err != VK10.VK_SUCCESS) {
                 throw new IllegalStateException(
                         "vkCreateComputePipelines failed for " + passId + " with VkResult " + err);

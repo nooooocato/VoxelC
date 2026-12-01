@@ -82,6 +82,8 @@ public final class PipelineExecutableInspector {
                     device, pipelineInfo, countBuf, null);
             int execCount = countBuf.get(0);
             if (err != VK10.VK_SUCCESS || execCount <= 0) {
+                LOGGER.warn("vkGetPipelineExecutablePropertiesKHR returned err={}, count={} for {}",
+                        err, execCount, passId);
                 return;
             }
 

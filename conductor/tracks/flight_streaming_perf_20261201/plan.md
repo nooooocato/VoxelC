@@ -1,6 +1,6 @@
 # Implementation Plan: Flight-Streaming Terrain Throughput & Vanilla Compiler Short-Circuit (`flight_streaming_perf_20261201`)
 
-## Phase 1: 原版 `SectionCompiler` 按需短路与切换重建（FR-1） [checkpoint: 64ed797]
+## Phase 1: 原版 `SectionCompiler` 按需短路与切换重建（FR-1） [checkpoint: faf3ced]
 - [x] Task: 编写原版编译短路与按需重建单元测试（Red Phase） (64ed797)
   - [x] 在 `voxelc-adapter` 为 `SectionCompileHooks` 短路判定（`shouldShortCircuitVanillaCompile`：仅在启用、已完成初始接管且非 `F10` Diff 时短路）编写单元测试
   - [x] 为 `VoxelCLiveRenderer` 从短路态切回 `OFF` / 开启 `F10` / 异常回退时触发一次防抖 `allChanged()` 重建编写单元测试

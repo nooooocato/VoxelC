@@ -450,6 +450,9 @@ final class VoxelCGpuBridge implements AutoCloseable {
         }
         long bindlessSetHandle = bindlessDescriptorSet != null ? bindlessDescriptorSet.descriptorSet() : 0L;
 
+        if (!vr.hasInternalOverlayImages() && !resolveBridge.hasDirectLdrTarget()) {
+            vr = runtime.ensureInternalOverlayTargets();
+        }
         var outputTarget = resolveBridge.acquireComputeOutputTarget(
                 false, vr, runtime.viewportImagesInitialized());
         VulkanFrameExecutor.recordFrame(
@@ -472,8 +475,10 @@ final class VoxelCGpuBridge implements AutoCloseable {
         );
 
         gpuTelemetry.recordPassTimestamp(cmd, frameIndex, dev.voxelc.core.telemetry.VulkanTimestampProfiler.Pass.RESOLVE, true);
+        long internalColorImg = vr.overlayColor() != null ? vr.overlayColor().image() : 0L;
+        long internalDepthImg = vr.overlayDepth() != null ? vr.overlayDepth().image() : 0L;
         resolveBridge.copyFromInternalOverlayIfNeeded(
-                cmd, vr.overlayColor().image(), vr.overlayDepth().image(), w, h, !diffCompare && mode.writesDepth());
+                cmd, internalColorImg, internalDepthImg, w, h, !diffCompare && mode.writesDepth());
 
         RenderTarget mainTarget = (mc != null && mc.gameRenderer != null)
                 ? mc.gameRenderer.mainRenderTarget()

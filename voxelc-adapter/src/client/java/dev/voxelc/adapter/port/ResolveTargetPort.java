@@ -29,6 +29,11 @@ public interface ResolveTargetPort extends AutoCloseable {
         ensureTargets(width, height);
     }
 
+    /** Returns whether a direct-write LDR target is currently cached and ready. */
+    default boolean hasDirectLdrTarget() {
+        return true;
+    }
+
     /**
      * Ensures fullscreen resolve graphics pipelines are compiled from the given GLSL sources.
      *

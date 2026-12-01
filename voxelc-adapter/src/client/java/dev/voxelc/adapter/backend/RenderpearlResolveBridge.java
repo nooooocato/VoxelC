@@ -409,6 +409,11 @@ public final class RenderpearlResolveBridge implements ResolveTargetPort {
     }
 
     @Override
+    public boolean hasDirectLdrTarget() {
+        return cachedDirectLdrTarget != null;
+    }
+
+    @Override
     public ComputeOutputTarget acquireComputeOutputTarget(
             boolean requiresHdrSceneColor,
             VmaVulkanRuntime.ViewportResources fallbackResources,

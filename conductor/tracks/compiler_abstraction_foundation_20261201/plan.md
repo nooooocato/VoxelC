@@ -38,10 +38,10 @@
 - [x] Task: Enforce cross-module `BackendProfile` <-> `VoxelCFeatureSets` parity (TDD) (3cee48b)
   - [x] Write failing contract test asserting every Vulkan extension/feature required by any `BackendProfile` in `voxelc-core` (including `VK_EXT_shader_image_atomic_int64` for `IMR_IMAGE64_MINMAX`) is declared in `VoxelCFeatureSets`
   - [x] Align `VoxelCFeatureSets` and `RenderpearlVulkanBackendPort` with the shared capability requirement contract
-- [~] Task: Refactor `shaders/api/voxelc_api.slang` into layered Shader Pack SDK contract (TDD)
-  - [ ] Write failing SPIR-V contract test compiling a sample external Shader Pack module against `voxelc_api.slang` across both `BASELINE_SSBO` and `IMR_IMAGE64_MINMAX` profiles without modifying the pack shader
-  - [ ] Update `voxelc_api.slang` to expose stable capability accessors (`voxelcGetFrame`, `voxelcReadVisBuffer`, `voxelcSampleLightGrid`, `voxelcQueryHiZ`) alongside explicitly documented minimal storage-stable low-level handles
-- [ ] Task: Phase Verification & Checkpoint (Refer to workflow.md)
+- [x] Task: Refactor `shaders/api/voxelc_api.slang` into layered Shader Pack SDK contract (TDD) (5e4089f)
+  - [x] Write failing SPIR-V contract test compiling a sample external Shader Pack module against `voxelc_api.slang` across both `BASELINE_SSBO` and `IMR_IMAGE64_MINMAX` profiles without modifying the pack shader
+  - [x] Update `voxelc_api.slang` to expose stable capability accessors (`voxelcGetFrame`, `voxelcReadVisBuffer`, `voxelcSampleLightGrid`, `voxelcQueryHiZ`) alongside explicitly documented minimal storage-stable low-level handles
+- [~] Task: Phase Verification & Checkpoint (Refer to workflow.md)
 
 ## Phase 4: Dual-Layer Cross-Vendor Shader Diagnostics & Agent-Gated ISA Dump
 - [ ] Task: Implement GPU-free offline SPIR-V reflection & disassembly dump in `voxelc-shader-compiler` (TDD)

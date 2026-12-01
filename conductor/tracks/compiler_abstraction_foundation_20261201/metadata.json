@@ -1,0 +1,32 @@
+{
+  "trackId": "compiler_abstraction_foundation_20261201",
+  "title": "Universal Compiler Module, Slang Interface Abstraction & Compile-Time Specialization Foundation",
+  "type": "refactor",
+  "status": "new",
+  "createdAt": "2026-12-01",
+  "modules": [
+    "voxelc-api",
+    "voxelc-shader-compiler",
+    "voxelc-core",
+    "voxelc-adapter",
+    "voxelc-agent"
+  ],
+  "phases": [
+    {
+      "id": "phase-1",
+      "name": "Standalone voxelc-shader-compiler Submodule & Backend SPI Isolation"
+    },
+    {
+      "id": "phase-2",
+      "name": "Two-Tier Compile-Time Optimization & Slang interface Abstractions"
+    },
+    {
+      "id": "phase-3",
+      "name": "Initialization-Time Strategy Assembly, FeatureSet Parity & Layered voxelc_api.slang"
+    },
+    {
+      "id": "phase-4",
+      "name": "Dual-Layer Cross-Vendor Shader Diagnostics & Agent-Gated ISA Dump"
+    }
+  ]
+}

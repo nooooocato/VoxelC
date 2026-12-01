@@ -168,9 +168,41 @@ public final class VulkanFrameExecutor {
             ComputeOutputTarget outputTarget,
             PassTimestampSink timestampSink
     ) {
+        recordFrame(
+                cmd, pipelines, runtime, mode, activeSectionSlots,
+                frameUniformsBytes, shadingUniformsBytes,
+                blockAtlasView, blockAtlasSampler, lightmapView, lightmapSampler,
+                dynamicQuadsBuffer, dynamicQuadCount, bindlessDescriptorSet,
+                outputTarget, BackendStrategyBundle.BASELINE, timestampSink);
+    }
+
+    /**
+     * Records the full VoxelC compute pipeline for one frame using an initialization-time
+     * assembled {@link BackendStrategyBundle} (zero capability branching in the hot loop).
+     */
+    public static void recordFrame(
+            VkCommandBuffer cmd,
+            VulkanComputePipelineSet pipelines,
+            VmaVulkanRuntime runtime,
+            DebugViewMode mode,
+            int activeSectionSlots,
+            ByteBuffer frameUniformsBytes,
+            ByteBuffer shadingUniformsBytes,
+            long blockAtlasView,
+            long blockAtlasSampler,
+            long lightmapView,
+            long lightmapSampler,
+            long dynamicQuadsBuffer,
+            int dynamicQuadCount,
+            long bindlessDescriptorSet,
+            ComputeOutputTarget outputTarget,
+            BackendStrategyBundle strategies,
+            PassTimestampSink timestampSink
+    ) {
         Objects.requireNonNull(cmd, "cmd");
         Objects.requireNonNull(pipelines, "pipelines");
         Objects.requireNonNull(runtime, "runtime");
+        Objects.requireNonNull(strategies, "strategies");
         if (!shouldRecordMode(mode)) {
             return;
         }

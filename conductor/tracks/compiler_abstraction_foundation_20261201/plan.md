@@ -44,10 +44,10 @@
 - [x] Task: Phase Verification & Checkpoint (Refer to workflow.md) (5e4089f)
 
 ## Phase 4: Dual-Layer Cross-Vendor Shader Diagnostics & Agent-Gated ISA Dump
-- [~] Task: Implement GPU-free offline SPIR-V reflection & disassembly dump in `voxelc-shader-compiler` (TDD)
-  - [ ] Write failing unit tests for `SpirvInspector` verifying descriptor bindings, specialization constant IDs, workgroup size, shared memory estimate, and readable SPIR-V disassembly text output
-  - [ ] Implement `SpirvInspector` in `dev.voxelc.compiler.inspect`
-- [ ] Task: Add `voxelc-api` agent-gated shader inspection SPI & DTOs (TDD)
+- [x] Task: Implement GPU-free offline SPIR-V reflection & disassembly dump in `voxelc-shader-compiler` (TDD) (9dee6b3)
+  - [x] Write failing unit tests for `SpirvInspector` verifying descriptor bindings, specialization constant IDs, workgroup size, shared memory estimate, and readable SPIR-V disassembly text output
+  - [x] Implement `SpirvInspector` in `dev.voxelc.compiler.inspect`
+- [~] Task: Add `voxelc-api` agent-gated shader inspection SPI & DTOs (TDD)
   - [ ] Write failing unit tests verifying default no-op `DiagnosticsSpi.isShaderIsaInspectionEnabled() == false` and immutable DTO behavior (`PipelineExecutableReport`, `ExecutableStatistic`, `InternalRepresentation`)
   - [ ] Implement SPI methods and zero-alloc no-op defaults in `voxelc-api`
 - [ ] Task: Implement `VK_KHR_pipeline_executable_properties` runtime capture in `voxelc-core` & `voxelc-adapter` (TDD)

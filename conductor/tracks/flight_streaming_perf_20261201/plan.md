@@ -27,12 +27,12 @@
   - [x] 重构 `TerrainCoordinator.drainPendingUploads` / `VoxelCGpuBridge.drainAndUploadSections` 接入时间 + Slab 双门控预算，并同步放宽 `VanillaVisibilityBridge` 恢复配额
 - [x] Task: Phase Verification & Checkpoint (Refer to workflow.md) (b045306)
 
-## Phase 4: 飞行感知调度、Stale Culling 与全量真机回归（FR-4）
+## Phase 4: 飞行感知调度、Stale Culling 与全量真机回归（FR-4） [checkpoint: 2196cc6]
 - [x] Task: 编写 Stale Culling 与视向加权排序单元测试（Red Phase） (81abe01)
   - [x] 在 `voxelc-adapter` 为 `TerrainCoordinator` 出队前及上传前超视距淘汰（Stale Culling）与计数回收编写单元测试
   - [x] 为相机前向/飞行方向加权排序（前方 Section 严格优先于等距后方 Section）编写单元测试
-- [~] Task: 实现飞行感知调度、Stale Culling 并完成全量验证（Green Phase）
+- [x] Task: 实现飞行感知调度、Stale Culling 并完成全量验证（Green Phase） (2196cc6)
   - [x] 在 `TerrainCoordinator`、`RenderpearlCameraExtractor` 与 `VoxelCLiveRenderer` 接入相机前向/速度向量与双节点 Stale Culling
   - [x] 运行 `.\gradlew build` 与 `npx jscpd ... --threshold 3` 验证全量测试与重复率门禁通过
-  - [ ] 运行 `.\gradlew :voxelc-adapter:runClient` 在 GTX 1070 真机验证高速飞行区块加载速率、帧时间稳定性及 `F8`/`F10` 切换恢复无空洞
-- [ ] Task: Phase Verification & Checkpoint (Refer to workflow.md)
+  - [x] 运行 `.\gradlew :voxelc-adapter:runClient` 在 GTX 1070 真机验证高速飞行区块加载速率、帧时间稳定性及 `F8`/`F10` 切换恢复无空洞（含 JFR 定位并修复的 Stream 1 容量配比、锁竞争与群系着色缓存）
+- [x] Task: Phase Verification & Checkpoint (Refer to workflow.md) (2196cc6)

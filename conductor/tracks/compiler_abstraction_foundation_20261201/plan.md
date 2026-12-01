@@ -18,7 +18,7 @@
   - [x] Update `voxelc-core` call sites (`ShaderPackHotReloadBridge`, `VulkanPipelineCache`, and SPIR-V contract tests) to consume `voxelc-shader-compiler` SPI and pass all existing tests
 - [x] Task: Phase Verification & Checkpoint (Refer to workflow.md) (8baf496)
 
-## Phase 2: Two-Tier Compile-Time Optimization & Slang `interface` Abstractions
+## Phase 2: Two-Tier Compile-Time Optimization & Slang `interface` Abstractions [checkpoint: 23b54b6]
 - [x] Task: Implement virtual configuration module generator & `BackendProfile` enum (TDD) (7b9a4cc)
   - [x] Write failing unit tests mapping `CapabilityEvaluator` + `HardwareProbeFixtures` (`pascal1070`, `rtx4090`, `intelIrisXe32k`, `armMaliTbdr`) to discrete `BackendProfile` values (`BASELINE_SSBO`, `IMR_IMAGE64_MINMAX`, `IMR_MODERN_FP16`, `TBDR_LOW_BANDWIDTH`) and deterministic `common/backend_config.slang` virtual source output
   - [x] Implement `BackendProfile`, `BackendConfigGenerator`, and `CapabilityEvaluator` profile resolution (retaining `BASELINE_SSBO` as overridable golden reference)
@@ -29,10 +29,10 @@
 - [x] Task: Implement Vulkan Specialization Constants tier for scalar tuning knobs (TDD) (3c0f798)
   - [x] Write failing unit & SPIR-V reflection tests verifying `[[vk::constant_id(N)]]` bindings and `VkSpecializationInfo` serialization for scalar tuning constants
   - [x] Add `SpecializationConstants` descriptor in `voxelc-core`, wire `VkSpecializationInfo` into compute pipeline creation, and bind scalar tuning constants in Slang compute passes
-- [~] Task: Phase Verification & Checkpoint (Refer to workflow.md)
+- [x] Task: Phase Verification & Checkpoint (Refer to workflow.md) (23b54b6)
 
 ## Phase 3: Initialization-Time Strategy Assembly, FeatureSet Parity & Layered `voxelc_api.slang`
-- [ ] Task: Extract initialization-time backend strategies out of `VulkanFrameExecutor` hot loop (TDD)
+- [~] Task: Extract initialization-time backend strategies out of `VulkanFrameExecutor` hot loop (TDD)
   - [ ] Write failing unit tests for strategy assembly (`VisBufferStorageStrategy`, `HiZSamplingStrategy`) verifying `BackendProfile`-driven descriptor binding and barrier selection
   - [ ] Implement strategy interfaces and factory assembly in `voxelc-core`, removing hardware capability branching from `VulkanFrameExecutor.recordFrame(...)`
 - [ ] Task: Enforce cross-module `BackendProfile` <-> `VoxelCFeatureSets` parity (TDD)

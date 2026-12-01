@@ -6,6 +6,8 @@ import dev.voxelc.compiler.api.ShaderCompileOptions;
 import dev.voxelc.compiler.api.ShaderCompilerBackend;
 import dev.voxelc.compiler.backend.refux.RefuxSlangBackend;
 
+import dev.voxelc.core.hardware.BackendConfigGenerator;
+import dev.voxelc.core.hardware.BackendProfile;
 import dev.voxelc.core.hardware.GpuArchitectureTier;
 import dev.voxelc.core.hardware.VulkanPhysicalDeviceProber;
 import dev.voxelc.testutil.SpirvTestAssertions;
@@ -84,8 +86,12 @@ final class Tier2VisImageAndBarContractTest {
     })
     void visBufferPassesCompileUnderBothSsboAndR64ImageBackends(
             String moduleName, String entryPoint, String useVisR64Image) {
+        BackendProfile profile = "1".equals(useVisR64Image)
+                ? BackendProfile.IMR_IMAGE64_MINMAX
+                : BackendProfile.BASELINE_SSBO;
         CompiledArtifact compiled = compiler.compile(CompileRequest.classpath(
-                moduleName, entryPoint, ShaderStage.COMPUTE, ShaderCompileOptions.spirv15(Map.of("USE_VIS_R64_IMAGE", useVisR64Image)))
+                moduleName, entryPoint, ShaderStage.COMPUTE,
+                ShaderCompileOptions.spirv15(Map.of(), BackendConfigGenerator.generateOverlay(profile)))
         );
         SpirvTestAssertions.assertValidSpirv(compiled.bytecode());
         SpirvTestAssertions.assertSpirvVersionAtLeast(compiled.bytecode(), 1, 5);

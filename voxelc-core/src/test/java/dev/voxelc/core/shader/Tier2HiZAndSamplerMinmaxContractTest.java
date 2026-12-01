@@ -6,6 +6,8 @@ import dev.voxelc.compiler.api.ShaderCompileOptions;
 import dev.voxelc.compiler.api.ShaderCompilerBackend;
 import dev.voxelc.compiler.backend.refux.RefuxSlangBackend;
 
+import dev.voxelc.core.hardware.BackendConfigGenerator;
+import dev.voxelc.core.hardware.BackendProfile;
 import dev.voxelc.core.hardware.CapabilityEvaluator;
 import dev.voxelc.core.hardware.VulkanPhysicalDeviceProber;
 import dev.voxelc.testutil.SpirvTestAssertions;
@@ -83,24 +85,29 @@ final class Tier2HiZAndSamplerMinmaxContractTest {
     }
 
     @Test
-    void quadMathCompilesWithSamplerFilterMinmaxMacro() throws IOException {
+    void quadMathCompilesWithSamplerFilterMinmaxProfile() throws IOException {
         CompiledArtifact minMaxOn = compiler.compile(CompileRequest.classpath(
-                "passes/quad_setup", "quadSetupMain", ShaderStage.COMPUTE, ShaderCompileOptions.spirv15(Map.of("USE_SAMPLER_FILTER_MINMAX", "1")))
+                "passes/quad_setup", "quadSetupMain", ShaderStage.COMPUTE,
+                ShaderCompileOptions.spirv15(Map.of(), BackendConfigGenerator.generateOverlay(BackendProfile.IMR_IMAGE64_MINMAX)))
         );
         SpirvTestAssertions.assertValidSpirv(minMaxOn.bytecode());
 
         CompiledArtifact minMaxOff = compiler.compile(CompileRequest.classpath(
-                "passes/quad_setup", "quadSetupMain", ShaderStage.COMPUTE, ShaderCompileOptions.spirv15(Map.of("USE_SAMPLER_FILTER_MINMAX", "0")))
+                "passes/quad_setup", "quadSetupMain", ShaderStage.COMPUTE,
+                ShaderCompileOptions.spirv15(Map.of(), BackendConfigGenerator.generateOverlay(BackendProfile.BASELINE_SSBO)))
         );
         SpirvTestAssertions.assertValidSpirv(minMaxOff.bytecode());
 
         String mathSrc = Files.readString(
                 Path.of("src/main/resources/assets/voxelc/shaders/common/quad_math.slang"),
                 StandardCharsets.UTF_8);
-        assertTrue(mathSrc.contains("USE_SAMPLER_FILTER_MINMAX"),
-                "quad_math.slang must gate hardware MIN reduction sampling on USE_SAMPLER_FILTER_MINMAX");
-        assertTrue(mathSrc.contains("SampleLevel("),
-                "quad_math.slang must use SampleLevel for hardware MIN reduction");
+        assertTrue(mathSrc.contains("ActiveHiZQuery.isOccluded"),
+                "quad_math.slang must dispatch Hi-Z queries through ActiveHiZQuery interface");
+        String ifacesSrc = Files.readString(
+                Path.of("src/main/resources/assets/voxelc/shaders/common/backend_interfaces.slang"),
+                StandardCharsets.UTF_8);
+        assertTrue(ifacesSrc.contains("HiZMinmaxSampler") && ifacesSrc.contains("SampleLevel("),
+                "backend_interfaces.slang must implement HiZMinmaxSampler using SampleLevel");
     }
 
     @Test

@@ -86,12 +86,12 @@ final class HiZPhase2AndPrecisionContractTest {
         ).collect(java.util.stream.Collectors.toUnmodifiableSet());
         assertEquals(expectedBindings, SpirvTestAssertions.extractDescriptorBindings(spirv));
 
-        String quadMathSrc = Files.readString(
-                Path.of("src/main/resources/assets/voxelc/shaders/common/quad_math.slang"),
+        String backendIfacesSrc = Files.readString(
+                Path.of("src/main/resources/assets/voxelc/shaders/common/backend_interfaces.slang"),
                 StandardCharsets.UTF_8
         );
-        assertTrue(quadMathSrc.contains("tx1 - tx0") && quadMathSrc.contains("ty1 - ty0"),
-                "quad_math.slang must implement conservative <=4x4 texel span selection");
+        assertTrue(backendIfacesSrc.contains("tx1 - tx0") && backendIfacesSrc.contains("ty1 - ty0"),
+                "backend_interfaces.slang must implement conservative <=4x4 texel span selection");
     }
 
     @Test

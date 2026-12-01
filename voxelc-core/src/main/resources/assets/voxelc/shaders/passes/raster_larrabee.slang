@@ -374,7 +374,7 @@ void rasterLarrabeeMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
         let px = tileOriginX + lx;
         let py = tileOriginY + ly;
         let packedVis = (px < width && py < height)
-            ? readVisPixel(uVisBuffer, uint2(px, py), width)
+            ? readVisPixelRW(uVisBuffer, uint2(px, py), width)
             : EMPTY_VIS_ENTRY;
         let slotIdx = sb * 32u + lane;
         g_TileDepth[slotIdx] = uint(packedVis >> 32ULL);

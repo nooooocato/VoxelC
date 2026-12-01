@@ -30,7 +30,7 @@ __exported import common.shading_common;
 public uint64_t voxelcReadVisBuffer(uint2 pixelCoord)
 {
     let width = g_Frame[0].viewportAndTiles.x;
-    return readVisPixel(g_VisBuffer, pixelCoord, width);
+    return readVisPixelRW(g_VisBuffer, pixelCoord, width);
 }
 
 public bool voxelcIsSky(uint2 pixelCoord)

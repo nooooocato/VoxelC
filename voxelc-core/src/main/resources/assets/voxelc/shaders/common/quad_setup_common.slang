@@ -516,7 +516,7 @@ bool commitMicroQuadPixel(
     uint64_t packed,
     VisBufferRW visBuffer)
 {
-    if (packed <= readVisPixel(visBuffer, coord, width))
+    if (packed <= readVisPixelRW(visBuffer, coord, width))
     {
         return false;
     }
@@ -623,7 +623,7 @@ public bool rasterizeMicroQuadCutout(
             }
             let coord = uint2(uint(px), uint(py));
             // Read-Before-Atomic Early-Z BEFORE alpha test (Spec 4.4).
-            if (packed <= readVisPixel(visBuffer, coord, width))
+            if (packed <= readVisPixelRW(visBuffer, coord, width))
             {
                 continue;
             }

@@ -27,6 +27,7 @@ import dev.voxelc.adapter.port.VulkanBackendPort;
 import dev.voxelc.api.DebugViewMode;
 import dev.voxelc.core.VoxelCCore;
 import dev.voxelc.core.vulkan.runtime.ComputeOutputTarget;
+import dev.voxelc.core.vulkan.runtime.DeferredCloseQueue;
 import dev.voxelc.core.vulkan.runtime.VmaVulkanRuntime;
 import dev.voxelc.core.vulkan.runtime.VulkanSync2;
 import java.util.Objects;
@@ -78,6 +79,145 @@ public final class RenderpearlResolveBridge implements ResolveTargetPort {
     private boolean lastAcquiredDirectWrite;
     private boolean loggedMissingTargetWarning;
 
+    interface TargetAllocationOps {
+        void createOverlayTargets(int width, int height);
+
+        void createVanillaDiffTarget(int width, int height);
+
+        void retireOverlayTargets(long frameIndex);
+
+        void retireVanillaDiffTarget(long frameIndex);
+
+        void drainExpired(long frameIndex);
+    }
+
+    static final class TargetState {
+        private int width;
+        private int height;
+        private boolean hasOverlay;
+        private boolean hasVanillaDiff;
+
+        void ensureTargets(
+                int reqWidth,
+                int reqHeight,
+                boolean diffCompareActive,
+                long frameIndex,
+                TargetAllocationOps ops) {
+            if (reqWidth <= 0 || reqHeight <= 0) {
+                throw new IllegalArgumentException("Viewport must be positive, got " + reqWidth + "x" + reqHeight);
+            }
+            ops.drainExpired(frameIndex);
+            boolean sizeChanged = !hasOverlay || width != reqWidth || height != reqHeight;
+            if (sizeChanged) {
+                if (hasOverlay) {
+                    ops.retireOverlayTargets(frameIndex);
+                    hasOverlay = false;
+                }
+                if (hasVanillaDiff) {
+                    ops.retireVanillaDiffTarget(frameIndex);
+                    hasVanillaDiff = false;
+                }
+                ops.createOverlayTargets(reqWidth, reqHeight);
+                hasOverlay = true;
+                width = reqWidth;
+                height = reqHeight;
+            }
+            if (diffCompareActive && !hasVanillaDiff) {
+                ops.createVanillaDiffTarget(reqWidth, reqHeight);
+                hasVanillaDiff = true;
+            }
+        }
+
+        boolean hasVanillaDiffTarget() {
+            return hasVanillaDiff;
+        }
+
+        void reset() {
+            width = 0;
+            height = 0;
+            hasOverlay = false;
+            hasVanillaDiff = false;
+        }
+    }
+
+    private final DeferredCloseQueue<AutoCloseable> retiredTargets = new DeferredCloseQueue<>(3);
+    private final TargetState targetState = new TargetState();
+    private final TargetAllocationOps liveTargetOps = new TargetAllocationOps() {
+        @Override
+        public void createOverlayTargets(int width, int height) {
+            GpuDevice device = RenderSystem.getDevice();
+            int usage = GpuTexture.USAGE_TEXTURE_BINDING
+                    | GpuTexture.USAGE_COPY_DST
+                    | VulkanBackendPort.CUSTOM_STORAGE_IMAGE_USAGE_BIT;
+            overlayColorTex = device.createTexture("voxelc_overlay_color", usage, GpuFormat.RGBA8_UNORM, width, height, 1, 1);
+            overlayColorView = device.createTextureView(overlayColorTex);
+            overlayDepthTex = device.createTexture("voxelc_overlay_depth", usage, GpuFormat.R32_FLOAT, width, height, 1, 1);
+            overlayDepthView = device.createTextureView(overlayDepthTex);
+            currentWidth = width;
+            currentHeight = height;
+            long colorImg = overlayColorImageHandle();
+            long colorView = overlayColorViewHandle();
+            long depthImg = overlayDepthImageHandle();
+            long depthView = overlayDepthViewHandle();
+            cachedDirectLdrTarget = (colorImg != 0L && colorView != 0L && depthImg != 0L && depthView != 0L)
+                    ? ComputeOutputTarget.externalDirect(
+                            colorImg, colorView, depthImg, depthView,
+                            VK10.VK_IMAGE_LAYOUT_UNDEFINED,
+                            VK10.VK_IMAGE_LAYOUT_UNDEFINED,
+                            VK10.VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                            VK10.VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                            ComputeOutputTarget.ColorPrecision.LDR_RGBA8)
+                    : null;
+            lastAcquiredDirectWrite = false;
+        }
+
+        @Override
+        public void createVanillaDiffTarget(int width, int height) {
+            GpuDevice device = RenderSystem.getDevice();
+            vanillaColorTex = device.createTexture("voxelc_vanilla_color",
+                    GpuTexture.USAGE_TEXTURE_BINDING | GpuTexture.USAGE_COPY_DST,
+                    GpuFormat.RGBA8_UNORM, width, height, 1, 1);
+            vanillaColorView = device.createTextureView(vanillaColorTex);
+        }
+
+        @Override
+        public void retireOverlayTargets(long frameIndex) {
+            GpuTextureView oldCv = overlayColorView;
+            GpuTexture oldCt = overlayColorTex;
+            GpuTextureView oldDv = overlayDepthView;
+            GpuTexture oldDt = overlayDepthTex;
+            overlayColorView = null;
+            overlayColorTex = null;
+            overlayDepthView = null;
+            overlayDepthTex = null;
+            cachedDirectLdrTarget = null;
+            lastAcquiredDirectWrite = false;
+            retiredTargets.retire(() -> {
+                closeQuietly(oldCv);
+                closeQuietly(oldCt);
+                closeQuietly(oldDv);
+                closeQuietly(oldDt);
+            }, frameIndex);
+        }
+
+        @Override
+        public void retireVanillaDiffTarget(long frameIndex) {
+            GpuTextureView oldVv = vanillaColorView;
+            GpuTexture oldVt = vanillaColorTex;
+            vanillaColorView = null;
+            vanillaColorTex = null;
+            retiredTargets.retire(() -> {
+                closeQuietly(oldVv);
+                closeQuietly(oldVt);
+            }, frameIndex);
+        }
+
+        @Override
+        public void drainExpired(long frameIndex) {
+            retiredTargets.drainExpired(frameIndex);
+        }
+    };
+
     /**
      * Ensures Renderpearl-owned storage-enabled {@code overlayColor} and {@code overlayDepth}
      * textures exist for {@code width x height}. Recreates them on viewport resize.
@@ -85,44 +225,23 @@ public final class RenderpearlResolveBridge implements ResolveTargetPort {
      * @param width  viewport width in pixels ({@code > 0})
      * @param height viewport height in pixels ({@code > 0})
      */
+    @Override
     public void ensureTargets(int width, int height) {
-        if (width <= 0 || height <= 0) {
-            throw new IllegalArgumentException("Viewport must be positive, got " + width + "x" + height);
+        ensureTargets(width, height, false, 0L);
+    }
+
+    @Override
+    public void ensureTargets(int width, int height, boolean diffCompareActive, long frameIndex) {
+        targetState.ensureTargets(width, height, diffCompareActive, frameIndex, liveTargetOps);
+    }
+
+    private static void closeQuietly(AutoCloseable res) {
+        if (res != null) {
+            try {
+                res.close();
+            } catch (Exception ignored) {
+            }
         }
-        if (overlayColorTex != null && currentWidth == width && currentHeight == height) {
-            return;
-        }
-        destroyTargets();
-
-        GpuDevice device = RenderSystem.getDevice();
-        int usage = GpuTexture.USAGE_TEXTURE_BINDING
-                | GpuTexture.USAGE_COPY_DST
-                | VulkanBackendPort.CUSTOM_STORAGE_IMAGE_USAGE_BIT;
-
-        overlayColorTex = device.createTexture("voxelc_overlay_color", usage, GpuFormat.RGBA8_UNORM, width, height, 1, 1);
-        overlayColorView = device.createTextureView(overlayColorTex);
-        overlayDepthTex = device.createTexture("voxelc_overlay_depth", usage, GpuFormat.R32_FLOAT, width, height, 1, 1);
-        overlayDepthView = device.createTextureView(overlayDepthTex);
-        vanillaColorTex = device.createTexture("voxelc_vanilla_color",
-                GpuTexture.USAGE_TEXTURE_BINDING | GpuTexture.USAGE_COPY_DST,
-                GpuFormat.RGBA8_UNORM, width, height, 1, 1);
-        vanillaColorView = device.createTextureView(vanillaColorTex);
-        currentWidth = width;
-        currentHeight = height;
-
-        long colorImg = overlayColorImageHandle();
-        long colorView = overlayColorViewHandle();
-        long depthImg = overlayDepthImageHandle();
-        long depthView = overlayDepthViewHandle();
-        cachedDirectLdrTarget = (colorImg != 0L && colorView != 0L && depthImg != 0L && depthView != 0L)
-                ? ComputeOutputTarget.externalDirect(
-                        colorImg, colorView, depthImg, depthView,
-                        VK10.VK_IMAGE_LAYOUT_UNDEFINED,
-                        VK10.VK_IMAGE_LAYOUT_UNDEFINED,
-                        VK10.VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
-                        VK10.VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
-                        ComputeOutputTarget.ColorPrecision.LDR_RGBA8)
-                : null;
     }
 
     /**
@@ -461,6 +580,8 @@ public final class RenderpearlResolveBridge implements ResolveTargetPort {
         currentHeight = 0;
         cachedDirectLdrTarget = null;
         lastAcquiredDirectWrite = false;
+        targetState.reset();
+        retiredTargets.close();
     }
 
     private void destroyPipelines() {

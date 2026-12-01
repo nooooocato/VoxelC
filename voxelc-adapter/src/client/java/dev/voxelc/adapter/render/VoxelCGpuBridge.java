@@ -328,14 +328,14 @@ final class VoxelCGpuBridge implements AutoCloseable {
 
         VmaVulkanRuntime.ViewportResources vr = runtime.viewportResources();
         if (vr == null || vr.sizing().width() != w || vr.sizing().height() != h) {
-            vr = runtime.allocateViewportResources(w, h, config.maxSetupQuads(), MAX_INDICES_PER_BIN);
+            vr = runtime.allocateViewportResources(w, h, config.maxSetupQuads(), MAX_INDICES_PER_BIN, frameIndex);
             sectionSortDirty = true;
             hiZPyramidPrimed = false;
         }
-        resolveBridge.ensureTargets(w, h);
+        boolean diffCompare = dev.voxelc.adapter.VoxelCClientMod.isDiffCompareActive(mode, config);
+        resolveBridge.ensureTargets(w, h, diffCompare, frameIndex);
 
         int maxWorkItems = vr.sizing().maxWorkItemsPerBin();
-        boolean diffCompare = dev.voxelc.adapter.VoxelCClientMod.isDiffCompareActive(mode, config);
         int effectiveShaderModeId = diffCompare ? DebugViewMode.SHADED.shaderModeId() : mode.shaderModeId();
         int frameFlags = FrameUniformsLayout.packFrameFlags(heavyTileChunkQuads);
 

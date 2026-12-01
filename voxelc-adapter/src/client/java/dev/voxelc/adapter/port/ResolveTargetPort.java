@@ -21,6 +21,15 @@ public interface ResolveTargetPort extends AutoCloseable {
     void ensureTargets(int width, int height);
 
     /**
+     * Ensures host resolve targets are allocated for {@code width x height}, lazily allocating the
+     * vanilla diff-compare texture only when {@code diffCompareActive} is {@code true} and retiring
+     * superseded targets after 3 frames.
+     */
+    default void ensureTargets(int width, int height, boolean diffCompareActive, long frameIndex) {
+        ensureTargets(width, height);
+    }
+
+    /**
      * Ensures fullscreen resolve graphics pipelines are compiled from the given GLSL sources.
      *
      * @param vertexGlsl      fullscreen triangle vertex shader GLSL

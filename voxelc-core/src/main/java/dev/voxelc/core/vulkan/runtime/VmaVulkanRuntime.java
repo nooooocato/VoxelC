@@ -82,6 +82,29 @@ public final class VmaVulkanRuntime implements ArenaPoolBackend, AutoCloseable {
             GpuImage overlayColor,
             GpuImage overlayDepth
     ) {
+        /** Returns whether both lazy internal overlay images have been allocated. */
+        public boolean hasInternalOverlayImages() {
+            return overlayColor != null && overlayDepth != null;
+        }
+
+        /** Returns a copy with updated internal overlay images. */
+        public ViewportResources withOverlayImages(GpuImage newOverlayColor, GpuImage newOverlayDepth) {
+            return new ViewportResources(
+                    sizing, visBuffer, tileCounts, tileOffsets, tileCursors, tileTotalCounts,
+                    tileQuadIndices, activeTileWorkList, rasterQuads, quadTileRects, setupCountBuf,
+                    occludedSectionList, occludedQuads, sectionOrder, indirectDispatchArgs,
+                    frameUniforms, shadingUniforms, diagCounters, hizPyramid,
+                    newOverlayColor, newOverlayDepth);
+        }
+
+        private ViewportResources withResizedView(ViewportSizing newSizing, GpuImage newHizPyramid) {
+            return new ViewportResources(
+                    newSizing, visBuffer, tileCounts, tileOffsets, tileCursors, tileTotalCounts,
+                    tileQuadIndices, activeTileWorkList, rasterQuads, quadTileRects, setupCountBuf,
+                    occludedSectionList, occludedQuads, sectionOrder, indirectDispatchArgs,
+                    frameUniforms, shadingUniforms, diagCounters, newHizPyramid,
+                    null, null);
+        }
     }
 
     private record PendingStagingCopy(GpuBuffer staging, long dstBuffer, long dstOffset, long byteLength) {
@@ -95,6 +118,8 @@ public final class VmaVulkanRuntime implements ArenaPoolBackend, AutoCloseable {
     private final List<PendingStagingCopy> pendingCopies = new ArrayList<>();
     private final List<GpuBuffer> retiredStaging = new ArrayList<>();
     private final TransferStatsLedger transferStats = new TransferStatsLedger();
+    private final ViewportResizePolicy resizePolicy = new ViewportResizePolicy();
+    private final DeferredCloseQueue<AutoCloseable> retiredViewportResources = new DeferredCloseQueue<>(3);
     private ViewportResources viewportResources;
     private boolean viewportImagesInitialized;
     private boolean closed;
@@ -274,36 +299,99 @@ public final class VmaVulkanRuntime implements ArenaPoolBackend, AutoCloseable {
     public ViewportResources allocateViewportResources(
             int width, int height, int maxSetupQuads, int maxIndicesPerBin
     ) {
+        return allocateViewportResources(width, height, maxSetupQuads, maxIndicesPerBin, 0L);
+    }
+
+    /**
+     * Ensures per-viewport SSBOs and Hi-Z pyramid match {@code width x height}, reusing the 17
+     * viewport SSBOs within the 64px-aligned high-water mark and retiring superseded native
+     * resources into a 3-frame {@link DeferredCloseQueue} (FR-2).
+     */
+    public ViewportResources allocateViewportResources(
+            int width, int height, int maxSetupQuads, int maxIndicesPerBin, long frameIndex
+    ) {
         ensureOpen();
-        destroyViewportResources();
-        ViewportSizing s = ViewportSizing.compute(width, height, maxSetupQuads, maxIndicesPerBin);
+        retiredViewportResources.drainExpired(frameIndex);
+
+        ViewportResources current = viewportResources;
+        ViewportResizePolicy.Decision decision = resizePolicy.evaluate(
+                width, height, maxSetupQuads, maxIndicesPerBin);
+        ViewportSizing viewSizing = ViewportSizing.compute(width, height, maxSetupQuads, maxIndicesPerBin);
+
+        if (current != null && decision.action() == ViewportResizePolicy.Action.REUSE_SSBOS) {
+            if (current.sizing().width() == width && current.sizing().height() == height) {
+                return current;
+            }
+            GpuImage oldHiz = current.hizPyramid();
+            GpuImage oldColor = current.overlayColor();
+            GpuImage oldDepth = current.overlayDepth();
+            retiredViewportResources.retire(() -> {
+                destroyImage(oldHiz);
+                destroyImage(oldColor);
+                destroyImage(oldDepth);
+            }, frameIndex);
+            GpuImage newHiz = createImageWithViews(
+                    VK10.VK_FORMAT_R32_SFLOAT, width, height, viewSizing.hiZMipCount(), samplerFilterMinmax);
+            viewportResources = current.withResizedView(viewSizing, newHiz);
+            viewportImagesInitialized = false;
+            return viewportResources;
+        }
+
+        if (current != null) {
+            retiredViewportResources.retire(() -> destroyViewportResourcesSet(current), frameIndex);
+        }
+
+        ViewportSizing ssboSizing = ViewportSizing.compute(
+                decision.ssboWidth(), decision.ssboHeight(), maxSetupQuads, maxIndicesPerBin);
         int uniformAndSsbo = STORAGE_SSBO_FLAGS | VK10.VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT;
         int indirectAndSsbo = STORAGE_SSBO_FLAGS | VK10.VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT;
         int diagFlags = STORAGE_SSBO_FLAGS | VK10.VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
 
         viewportResources = new ViewportResources(
-                s,
-                createDeviceBuffer(s.visBufferBytes(), STORAGE_SSBO_FLAGS),
-                createDeviceBuffer(s.tileCountsBytes(), STORAGE_SSBO_FLAGS),
-                createDeviceBuffer(s.tileOffsetsBytes(), STORAGE_SSBO_FLAGS),
-                createDeviceBuffer(s.tileCursorsBytes(), STORAGE_SSBO_FLAGS),
-                createDeviceBuffer(s.tileTotalCountsBytes(), STORAGE_SSBO_FLAGS),
-                createDeviceBuffer(s.tileQuadIndicesBytes(), STORAGE_SSBO_FLAGS),
-                createDeviceBuffer(s.activeTileWorkListBytes(), STORAGE_SSBO_FLAGS),
-                createDeviceBuffer(s.rasterQuadsBytes(), STORAGE_SSBO_FLAGS),
-                createDeviceBuffer(s.quadTileRectsBytes(), STORAGE_SSBO_FLAGS),
-                createDeviceBuffer(s.setupCountBufBytes(), STORAGE_SSBO_FLAGS),
-                createDeviceBuffer(s.occludedSectionListBytes(), STORAGE_SSBO_FLAGS),
-                createDeviceBuffer(s.occludedQuadsBytes(), STORAGE_SSBO_FLAGS),
-                createDeviceBuffer(s.sectionOrderBytes(), STORAGE_SSBO_FLAGS),
-                createDeviceBuffer(s.indirectDispatchArgsBytes(), indirectAndSsbo),
-                createDeviceBuffer(s.frameUniformsBytes(), uniformAndSsbo),
-                createDeviceBuffer(s.shadingUniformsBytes(), uniformAndSsbo),
-                createDeviceBuffer(s.diagCountersBytes(), diagFlags),
-                createImageWithViews(VK10.VK_FORMAT_R32_SFLOAT, width, height, s.hiZMipCount(), samplerFilterMinmax),
-                createImageWithViews(VK10.VK_FORMAT_R8G8B8A8_UNORM, width, height, 1, false),
-                createImageWithViews(VK10.VK_FORMAT_R32_SFLOAT, width, height, 1, false)
+                viewSizing,
+                createDeviceBuffer(ssboSizing.visBufferBytes(), STORAGE_SSBO_FLAGS),
+                createDeviceBuffer(ssboSizing.tileCountsBytes(), STORAGE_SSBO_FLAGS),
+                createDeviceBuffer(ssboSizing.tileOffsetsBytes(), STORAGE_SSBO_FLAGS),
+                createDeviceBuffer(ssboSizing.tileCursorsBytes(), STORAGE_SSBO_FLAGS),
+                createDeviceBuffer(ssboSizing.tileTotalCountsBytes(), STORAGE_SSBO_FLAGS),
+                createDeviceBuffer(ssboSizing.tileQuadIndicesBytes(), STORAGE_SSBO_FLAGS),
+                createDeviceBuffer(ssboSizing.activeTileWorkListBytes(), STORAGE_SSBO_FLAGS),
+                createDeviceBuffer(ssboSizing.rasterQuadsBytes(), STORAGE_SSBO_FLAGS),
+                createDeviceBuffer(ssboSizing.quadTileRectsBytes(), STORAGE_SSBO_FLAGS),
+                createDeviceBuffer(ssboSizing.setupCountBufBytes(), STORAGE_SSBO_FLAGS),
+                createDeviceBuffer(ssboSizing.occludedSectionListBytes(), STORAGE_SSBO_FLAGS),
+                createDeviceBuffer(ssboSizing.occludedQuadsBytes(), STORAGE_SSBO_FLAGS),
+                createDeviceBuffer(ssboSizing.sectionOrderBytes(), STORAGE_SSBO_FLAGS),
+                createDeviceBuffer(ssboSizing.indirectDispatchArgsBytes(), indirectAndSsbo),
+                createDeviceBuffer(ssboSizing.frameUniformsBytes(), uniformAndSsbo),
+                createDeviceBuffer(ssboSizing.shadingUniformsBytes(), uniformAndSsbo),
+                createDeviceBuffer(ssboSizing.diagCountersBytes(), diagFlags),
+                createImageWithViews(VK10.VK_FORMAT_R32_SFLOAT, width, height, viewSizing.hiZMipCount(), samplerFilterMinmax),
+                null,
+                null
         );
+        viewportImagesInitialized = false;
+        return viewportResources;
+    }
+
+    /**
+     * Lazily allocates internal {@code overlayColor} and {@code overlayDepth} images when
+     * non-direct fallback mode (e.g. HDR) requires them (FR-2).
+     */
+    public ViewportResources ensureInternalOverlayTargets() {
+        ensureOpen();
+        ViewportResources vr = viewportResources;
+        if (vr == null) {
+            throw new IllegalStateException("ViewportResources not allocated");
+        }
+        if (vr.hasInternalOverlayImages()) {
+            return vr;
+        }
+        int w = vr.sizing().width();
+        int h = vr.sizing().height();
+        GpuImage color = createImageWithViews(VK10.VK_FORMAT_R8G8B8A8_UNORM, w, h, 1, false);
+        GpuImage depth = createImageWithViews(VK10.VK_FORMAT_R32_SFLOAT, w, h, 1, false);
+        viewportResources = vr.withOverlayImages(color, depth);
         viewportImagesInitialized = false;
         return viewportResources;
     }
@@ -311,11 +399,16 @@ public final class VmaVulkanRuntime implements ArenaPoolBackend, AutoCloseable {
     /** Destroys active viewport resources if allocated. */
     public void destroyViewportResources() {
         ViewportResources vr = viewportResources;
+        resizePolicy.reset();
         if (vr == null) {
             return;
         }
         viewportResources = null;
         viewportImagesInitialized = false;
+        destroyViewportResourcesSet(vr);
+    }
+
+    private void destroyViewportResourcesSet(ViewportResources vr) {
         destroyImage(vr.hizPyramid());
         destroyImage(vr.overlayColor());
         destroyImage(vr.overlayDepth());
@@ -498,6 +591,7 @@ public final class VmaVulkanRuntime implements ArenaPoolBackend, AutoCloseable {
     @Override
     public void destroyAll() {
         destroyViewportResources();
+        retiredViewportResources.close();
         for (GpuBuffer buf : arenaPools.values()) {
             destroyBuffer(buf);
         }

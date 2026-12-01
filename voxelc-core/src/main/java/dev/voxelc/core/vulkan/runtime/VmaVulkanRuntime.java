@@ -491,16 +491,22 @@ public final class VmaVulkanRuntime implements ArenaPoolBackend, AutoCloseable {
             Vma.vmaFlushAllocation(allocator, slab.allocation(), offset, size);
         }
 
+        private static final int MAX_COPY_REGIONS_PER_BATCH = 512;
+
         @Override
         public void cmdCopyRegions(long srcBuffer, long dstBuffer, List<RingStagingBelt.CopyRegion> regions) {
             VkCommandBuffer cmd = Objects.requireNonNull(activeFlushCmd, "activeFlushCmd");
-            try (MemoryStack stack = MemoryStack.stackPush()) {
-                VkBufferCopy.Buffer vkRegions = VkBufferCopy.calloc(regions.size(), stack);
-                for (int i = 0; i < regions.size(); i++) {
-                    RingStagingBelt.CopyRegion r = regions.get(i);
-                    vkRegions.get(i).set(r.srcOffset(), r.dstOffset(), r.size());
+            int total = regions.size();
+            for (int start = 0; start < total; start += MAX_COPY_REGIONS_PER_BATCH) {
+                int count = Math.min(MAX_COPY_REGIONS_PER_BATCH, total - start);
+                try (MemoryStack stack = MemoryStack.stackPush()) {
+                    VkBufferCopy.Buffer vkRegions = VkBufferCopy.calloc(count, stack);
+                    for (int i = 0; i < count; i++) {
+                        RingStagingBelt.CopyRegion r = regions.get(start + i);
+                        vkRegions.get(i).set(r.srcOffset(), r.dstOffset(), r.size());
+                    }
+                    VK10.vkCmdCopyBuffer(cmd, srcBuffer, dstBuffer, vkRegions);
                 }
-                VK10.vkCmdCopyBuffer(cmd, srcBuffer, dstBuffer, vkRegions);
             }
         }
 

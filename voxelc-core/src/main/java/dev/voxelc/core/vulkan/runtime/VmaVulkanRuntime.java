@@ -115,11 +115,12 @@ public final class VmaVulkanRuntime implements ArenaPoolBackend, AutoCloseable {
     private final boolean samplerFilterMinmax;
     private final boolean hostVisibleDeviceLocalBar;
     private final Map<ArenaPoolId, GpuBuffer> arenaPools = new EnumMap<>(ArenaPoolId.class);
-    private final List<PendingStagingCopy> pendingCopies = new ArrayList<>();
-    private final List<GpuBuffer> retiredStaging = new ArrayList<>();
     private final TransferStatsLedger transferStats = new TransferStatsLedger();
     private final ViewportResizePolicy resizePolicy = new ViewportResizePolicy();
     private final DeferredCloseQueue<AutoCloseable> retiredViewportResources = new DeferredCloseQueue<>(3);
+    private RingStagingBelt stagingBelt;
+    private VkCommandBuffer activeFlushCmd;
+    private long stagingFlushFrameCounter;
     private ViewportResources viewportResources;
     private boolean viewportImagesInitialized;
     private boolean closed;
@@ -242,37 +243,54 @@ public final class VmaVulkanRuntime implements ArenaPoolBackend, AutoCloseable {
         if (target == null) {
             throw new IllegalStateException("Arena pool not allocated: " + pool);
         }
-        int len = src.remaining();
-        if (len == 0) {
+        if (src.remaining() == 0) {
             return;
         }
-        GpuBuffer staging = createMappedStagingBuffer(len, src);
-        pendingCopies.add(new PendingStagingCopy(staging, target.buffer(), dstByteOffset, len));
+        ensureStagingBelt().stage(target.buffer(), dstByteOffset, src);
     }
 
     /**
-     * Records any queued {@link #writePool} staging copies onto {@code cmd} and retires previous
-     * frame staging buffers.
+     * Records any queued {@link #writePool} staging copies onto {@code cmd} via the 3-frame
+     * {@link RingStagingBelt}.
      *
      * @param cmd active Vulkan command buffer
      * @return {@code true} if one or more copy commands were recorded
      */
     public boolean flushPendingUploads(VkCommandBuffer cmd) {
-        destroyRetiredStaging();
-        if (pendingCopies.isEmpty()) {
+        return flushPendingUploads(cmd, stagingFlushFrameCounter++);
+    }
+
+    /**
+     * Records any queued {@link #writePool} staging copies onto {@code cmd} for {@code frameIndex}
+     * via the 3-frame {@link RingStagingBelt}, batching regions per destination buffer.
+     *
+     * @param cmd        active Vulkan command buffer
+     * @param frameIndex monotonic render frame index
+     * @return {@code true} if one or more copy commands were recorded
+     */
+    public boolean flushPendingUploads(VkCommandBuffer cmd, long frameIndex) {
+        ensureOpen();
+        if (stagingBelt == null) {
             return false;
         }
-        try (MemoryStack stack = MemoryStack.stackPush()) {
-            VkBufferCopy.Buffer region = VkBufferCopy.calloc(1, stack);
-            for (PendingStagingCopy copy : pendingCopies) {
-                region.get(0).set(0L, copy.dstOffset(), copy.byteLength());
-                VK10.vkCmdCopyBuffer(cmd, copy.staging().buffer(), copy.dstBuffer(), region);
-                retiredStaging.add(copy.staging());
-                transferStats.recordUpload(copy.byteLength(), 1);
+        activeFlushCmd = Objects.requireNonNull(cmd, "cmd");
+        try {
+            int copyCommands = stagingBelt.flush(frameIndex);
+            long flushedBytes = stagingBelt.lastFlushedBytes();
+            if (flushedBytes > 0L || copyCommands > 0) {
+                transferStats.recordUpload(flushedBytes, copyCommands);
             }
+            return copyCommands > 0;
+        } finally {
+            activeFlushCmd = null;
         }
-        pendingCopies.clear();
-        return true;
+    }
+
+    private RingStagingBelt ensureStagingBelt() {
+        if (stagingBelt == null) {
+            stagingBelt = new RingStagingBelt(RingStagingBelt.DEFAULT_SLAB_BYTES, new VmaSlabOps());
+        }
+        return stagingBelt;
     }
 
     /**
@@ -361,10 +379,10 @@ public final class VmaVulkanRuntime implements ArenaPoolBackend, AutoCloseable {
                 createDeviceBuffer(ssboSizing.setupCountBufBytes(), STORAGE_SSBO_FLAGS),
                 createDeviceBuffer(ssboSizing.occludedSectionListBytes(), STORAGE_SSBO_FLAGS),
                 createDeviceBuffer(ssboSizing.occludedQuadsBytes(), STORAGE_SSBO_FLAGS),
-                createDeviceBuffer(ssboSizing.sectionOrderBytes(), STORAGE_SSBO_FLAGS),
+                createBarPreferredBuffer(ssboSizing.sectionOrderBytes(), STORAGE_SSBO_FLAGS),
                 createDeviceBuffer(ssboSizing.indirectDispatchArgsBytes(), indirectAndSsbo),
-                createDeviceBuffer(ssboSizing.frameUniformsBytes(), uniformAndSsbo),
-                createDeviceBuffer(ssboSizing.shadingUniformsBytes(), uniformAndSsbo),
+                createBarPreferredBuffer(ssboSizing.frameUniformsBytes(), uniformAndSsbo),
+                createBarPreferredBuffer(ssboSizing.shadingUniformsBytes(), uniformAndSsbo),
                 createDeviceBuffer(ssboSizing.diagCountersBytes(), diagFlags),
                 createImageWithViews(VK10.VK_FORMAT_R32_SFLOAT, width, height, viewSizing.hiZMipCount(), samplerFilterMinmax),
                 null,
@@ -450,26 +468,68 @@ public final class VmaVulkanRuntime implements ArenaPoolBackend, AutoCloseable {
         }
     }
 
-    private GpuBuffer createMappedStagingBuffer(int byteSize, ByteBuffer src) {
-        try (MemoryStack stack = MemoryStack.stackPush()) {
-            VkBufferCreateInfo bufInfo = VkBufferCreateInfo.calloc(stack)
-                    .sType(VK10.VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO)
-                    .size(byteSize)
-                    .usage(VK10.VK_BUFFER_USAGE_TRANSFER_SRC_BIT)
-                    .sharingMode(VK10.VK_SHARING_MODE_EXCLUSIVE);
-            VmaAllocationCreateInfo allocInfo = VmaAllocationCreateInfo.calloc(stack)
-                    .usage(Vma.VMA_MEMORY_USAGE_CPU_ONLY)
-                    .flags(Vma.VMA_ALLOCATION_CREATE_MAPPED_BIT);
-            LongBuffer pBuf = stack.mallocLong(1);
-            PointerBuffer pAlloc = stack.mallocPointer(1);
-            VmaAllocationInfo outInfo = VmaAllocationInfo.calloc(stack);
-            int err = Vma.vmaCreateBuffer(allocator, bufInfo, allocInfo, pBuf, pAlloc, outInfo);
-            if (err != VK10.VK_SUCCESS) {
-                throw new IllegalStateException("vmaCreateBuffer (staging) failed with VkResult " + err);
+    private final class VmaSlabOps implements RingStagingBelt.SlabOps {
+        @Override
+        public RingStagingBelt.SlabBuffer createSlab(long byteSize) {
+            return createMappedHostBuffer(byteSize, null);
+        }
+
+        @Override
+        public RingStagingBelt.SlabBuffer createOverflowBuffer(ByteBuffer src) {
+            return createMappedHostBuffer(src.remaining(), src);
+        }
+
+        @Override
+        public void destroyBuffer(RingStagingBelt.SlabBuffer buffer) {
+            if (buffer != null) {
+                Vma.vmaDestroyBuffer(allocator, buffer.buffer(), buffer.allocation());
             }
-            ByteBuffer dst = MemoryUtil.memByteBuffer(outInfo.pMappedData(), byteSize);
-            dst.put(src.slice());
-            return new GpuBuffer(pBuf.get(0), pAlloc.get(0), byteSize);
+        }
+
+        @Override
+        public void flushSlabRange(RingStagingBelt.SlabBuffer slab, long offset, long size) {
+            Vma.vmaFlushAllocation(allocator, slab.allocation(), offset, size);
+        }
+
+        @Override
+        public void cmdCopyRegions(long srcBuffer, long dstBuffer, List<RingStagingBelt.CopyRegion> regions) {
+            VkCommandBuffer cmd = Objects.requireNonNull(activeFlushCmd, "activeFlushCmd");
+            try (MemoryStack stack = MemoryStack.stackPush()) {
+                VkBufferCopy.Buffer vkRegions = VkBufferCopy.calloc(regions.size(), stack);
+                for (int i = 0; i < regions.size(); i++) {
+                    RingStagingBelt.CopyRegion r = regions.get(i);
+                    vkRegions.get(i).set(r.srcOffset(), r.dstOffset(), r.size());
+                }
+                VK10.vkCmdCopyBuffer(cmd, srcBuffer, dstBuffer, vkRegions);
+            }
+        }
+
+        private RingStagingBelt.SlabBuffer createMappedHostBuffer(long byteSize, ByteBuffer initialSrc) {
+            try (MemoryStack stack = MemoryStack.stackPush()) {
+                VkBufferCreateInfo bufInfo = VkBufferCreateInfo.calloc(stack)
+                        .sType(VK10.VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO)
+                        .size(Math.max(4L, byteSize))
+                        .usage(VK10.VK_BUFFER_USAGE_TRANSFER_SRC_BIT)
+                        .sharingMode(VK10.VK_SHARING_MODE_EXCLUSIVE);
+                VmaAllocationCreateInfo allocInfo = VmaAllocationCreateInfo.calloc(stack)
+                        .usage(Vma.VMA_MEMORY_USAGE_CPU_ONLY)
+                        .flags(Vma.VMA_ALLOCATION_CREATE_MAPPED_BIT);
+                LongBuffer pBuf = stack.mallocLong(1);
+                PointerBuffer pAlloc = stack.mallocPointer(1);
+                VmaAllocationInfo outInfo = VmaAllocationInfo.calloc(stack);
+                int err = Vma.vmaCreateBuffer(allocator, bufInfo, allocInfo, pBuf, pAlloc, outInfo);
+                if (err != VK10.VK_SUCCESS) {
+                    throw new IllegalStateException("vmaCreateBuffer (ring staging) failed with VkResult " + err);
+                }
+                int intSize = Math.toIntExact(byteSize);
+                ByteBuffer mapped = MemoryUtil.memByteBuffer(outInfo.pMappedData(), intSize)
+                        .order(java.nio.ByteOrder.LITTLE_ENDIAN);
+                if (initialSrc != null) {
+                    mapped.duplicate().put(initialSrc.slice());
+                    Vma.vmaFlushAllocation(allocator, pAlloc.get(0), 0L, byteSize);
+                }
+                return new RingStagingBelt.SlabBuffer(pBuf.get(0), pAlloc.get(0), mapped, byteSize);
+            }
         }
     }
 
@@ -575,13 +635,6 @@ public final class VmaVulkanRuntime implements ArenaPoolBackend, AutoCloseable {
         Vma.vmaDestroyImage(allocator, img.image(), img.allocation());
     }
 
-    private void destroyRetiredStaging() {
-        for (GpuBuffer buf : retiredStaging) {
-            destroyBuffer(buf);
-        }
-        retiredStaging.clear();
-    }
-
     private void ensureOpen() {
         if (closed) {
             throw new IllegalStateException("VmaVulkanRuntime is closed");
@@ -596,11 +649,10 @@ public final class VmaVulkanRuntime implements ArenaPoolBackend, AutoCloseable {
             destroyBuffer(buf);
         }
         arenaPools.clear();
-        for (PendingStagingCopy copy : pendingCopies) {
-            destroyBuffer(copy.staging());
+        if (stagingBelt != null) {
+            stagingBelt.close();
+            stagingBelt = null;
         }
-        pendingCopies.clear();
-        destroyRetiredStaging();
     }
 
     @Override

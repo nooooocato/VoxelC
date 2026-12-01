@@ -15,6 +15,7 @@ import org.lwjgl.vulkan.VkBufferCreateInfo;
 import org.lwjgl.vulkan.VkCommandBuffer;
 
 import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.nio.LongBuffer;
 import java.util.Objects;
 
@@ -35,13 +36,15 @@ public final class VulkanDynamicQuadRing implements DynamicQuadRingBuffer.Dynami
             long stagingAllocation,
             long mappedPtr,
             long deviceBuffer,
-            long deviceAllocation
+            long deviceAllocation,
+            boolean directBar
     ) {
     }
 
     private final long allocator;
     private final int capacityQuads;
     private final long slotByteSize;
+    private final boolean directBarMode;
     private final TransferStatsLedger transferStats;
     private final RingSlot[] slots = new RingSlot[FRAMES_IN_FLIGHT];
 
@@ -66,14 +69,27 @@ public final class VulkanDynamicQuadRing implements DynamicQuadRingBuffer.Dynami
         this.transferStats = runtime.transferStats();
         this.capacityQuads = capacityQuads;
         this.slotByteSize = (long) capacityQuads * GeneralQuadLayout.BYTE_SIZE;
+        this.directBarMode = runtime.hasHostVisibleDeviceLocalBar();
         try {
             for (int i = 0; i < FRAMES_IN_FLIGHT; i++) {
-                slots[i] = allocateSlot(allocator, slotByteSize);
+                slots[i] = allocateSlot(allocator, slotByteSize, directBarMode);
             }
         } catch (RuntimeException ex) {
             close();
             throw ex;
         }
+    }
+
+    @Override
+    public ByteBuffer mapSlot(int ringSlot, int capacityBytes) {
+        ensureOpen();
+        validateSlot(ringSlot);
+        long ptr = slots[ringSlot].mappedPtr();
+        if (ptr == 0L) {
+            return null;
+        }
+        return MemoryUtil.memByteBuffer(ptr, Math.min(capacityBytes, Math.toIntExact(slotByteSize)))
+                .order(ByteOrder.LITTLE_ENDIAN);
     }
 
     @Override
@@ -89,14 +105,24 @@ public final class VulkanDynamicQuadRing implements DynamicQuadRingBuffer.Dynami
                     "byteLength " + byteLength + " exceeds ring slot byte size " + slotByteSize);
         }
         RingSlot slot = slots[ringSlot];
-        ByteBuffer dst = MemoryUtil.memByteBuffer(slot.mappedPtr(), byteLength);
-        ByteBuffer view = src.slice();
-        view.limit(Math.min(view.limit(), byteLength));
-        dst.put(view);
-        Vma.vmaFlushAllocation(allocator, slot.stagingAllocation(), 0L, byteLength);
+        if (!src.isDirect()) {
+            ByteBuffer dst = MemoryUtil.memByteBuffer(slot.mappedPtr(), byteLength);
+            ByteBuffer view = src.slice();
+            view.limit(Math.min(view.limit(), byteLength));
+            dst.put(view);
+        }
+        long flushAlloc = slot.directBar() ? slot.deviceAllocation() : slot.stagingAllocation();
+        Vma.vmaFlushAllocation(allocator, flushAlloc, 0L, byteLength);
         this.activeSlot = ringSlot;
-        this.pendingCopySlot = ringSlot;
-        this.pendingCopyBytes = byteLength;
+        if (slot.directBar()) {
+            // ReBAR/SAM direct-write: zero staging buffer, zero vkCmdCopyBuffer.
+            transferStats.recordUpload(byteLength, 0);
+            this.pendingCopySlot = -1;
+            this.pendingCopyBytes = 0;
+        } else {
+            this.pendingCopySlot = ringSlot;
+            this.pendingCopyBytes = byteLength;
+        }
     }
 
     /**
@@ -152,8 +178,32 @@ public final class VulkanDynamicQuadRing implements DynamicQuadRingBuffer.Dynami
         return slotByteSize;
     }
 
-    private static RingSlot allocateSlot(long allocator, long byteSize) {
+    private static RingSlot allocateSlot(long allocator, long byteSize, boolean preferDirectBar) {
         try (MemoryStack stack = MemoryStack.stackPush()) {
+            if (preferDirectBar) {
+                VkBufferCreateInfo barInfo = VkBufferCreateInfo.calloc(stack)
+                        .sType(VK10.VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO)
+                        .size(byteSize)
+                        .usage(VK10.VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK10.VK_BUFFER_USAGE_TRANSFER_DST_BIT)
+                        .sharingMode(VK10.VK_SHARING_MODE_EXCLUSIVE);
+                VmaAllocationCreateInfo barAllocInfo = VmaAllocationCreateInfo.calloc(stack)
+                        .usage(Vma.VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE)
+                        .flags(Vma.VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT
+                                | Vma.VMA_ALLOCATION_CREATE_MAPPED_BIT);
+                LongBuffer pBarBuf = stack.mallocLong(1);
+                PointerBuffer pBarAlloc = stack.mallocPointer(1);
+                VmaAllocationInfo barOut = VmaAllocationInfo.calloc(stack);
+                int barErr = Vma.vmaCreateBuffer(allocator, barInfo, barAllocInfo, pBarBuf, pBarAlloc, barOut);
+                if (barErr == VK10.VK_SUCCESS && barOut.pMappedData() != 0L) {
+                    return new RingSlot(
+                            0L, 0L, barOut.pMappedData(),
+                            pBarBuf.get(0), pBarAlloc.get(0), true);
+                }
+                if (barErr == VK10.VK_SUCCESS) {
+                    Vma.vmaDestroyBuffer(allocator, pBarBuf.get(0), pBarAlloc.get(0));
+                }
+            }
+
             VkBufferCreateInfo stagingInfo = VkBufferCreateInfo.calloc(stack)
                     .sType(VK10.VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO)
                     .size(byteSize)
@@ -190,7 +240,8 @@ public final class VulkanDynamicQuadRing implements DynamicQuadRingBuffer.Dynami
                     pStagingAlloc.get(0),
                     outInfo.pMappedData(),
                     pDeviceBuf.get(0),
-                    pDeviceAlloc.get(0));
+                    pDeviceAlloc.get(0),
+                    false);
         }
     }
 
@@ -216,7 +267,9 @@ public final class VulkanDynamicQuadRing implements DynamicQuadRingBuffer.Dynami
             RingSlot slot = slots[i];
             if (slot != null) {
                 Vma.vmaDestroyBuffer(allocator, slot.deviceBuffer(), slot.deviceAllocation());
-                Vma.vmaDestroyBuffer(allocator, slot.stagingBuffer(), slot.stagingAllocation());
+                if (slot.stagingBuffer() != 0L) {
+                    Vma.vmaDestroyBuffer(allocator, slot.stagingBuffer(), slot.stagingAllocation());
+                }
                 slots[i] = null;
             }
         }

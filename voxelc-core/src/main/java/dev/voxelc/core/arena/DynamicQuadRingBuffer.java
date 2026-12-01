@@ -25,6 +25,18 @@ public final class DynamicQuadRingBuffer {
     /** Backend upload port for Stream 2 staging -> device-local SSBO copy. */
     public interface DynamicQuadRingBackend {
         /**
+         * Optionally returns a persistent natively-mapped {@link ByteBuffer} for {@code ringSlot}
+         * so quads are written directly without a Java heap staging copy (FR-3).
+         *
+         * @param ringSlot      ring slot index {@code 0..2}
+         * @param capacityBytes slot byte capacity ({@code capacityQuads * 80})
+         * @return little-endian mapped buffer, or {@code null} to use lazy heap staging
+         */
+        default ByteBuffer mapSlot(int ringSlot, int capacityBytes) {
+            return null;
+        }
+
+        /**
          * Copies {@code byteLength} bytes from {@code src} into the device-local SSBO for {@code ringSlot}.
          *
          * @param ringSlot   ring slot index {@code 0..2}
@@ -36,6 +48,7 @@ public final class DynamicQuadRingBuffer {
 
     private final DynamicQuadRingBackend backend;
     private final int capacityQuads;
+    private final int slotBytes;
     private final ByteBuffer[] stagingSlots = new ByteBuffer[FRAMES_IN_FLIGHT];
     private int currentSlot;
     private int quadCount;
@@ -53,10 +66,22 @@ public final class DynamicQuadRingBuffer {
                     "capacityQuads must be in [1, " + MAX_CAPACITY_QUADS + "], got " + capacityQuads);
         }
         this.capacityQuads = capacityQuads;
-        int slotBytes = capacityQuads * GeneralQuadLayout.BYTE_SIZE;
+        this.slotBytes = capacityQuads * GeneralQuadLayout.BYTE_SIZE;
         for (int i = 0; i < FRAMES_IN_FLIGHT; i++) {
-            stagingSlots[i] = ByteBuffer.allocate(slotBytes).order(ByteOrder.LITTLE_ENDIAN);
+            ByteBuffer mapped = backend.mapSlot(i, slotBytes);
+            if (mapped != null) {
+                stagingSlots[i] = mapped.order(ByteOrder.LITTLE_ENDIAN);
+            }
         }
+    }
+
+    private ByteBuffer ensureSlotBuffer(int slot) {
+        ByteBuffer buf = stagingSlots[slot];
+        if (buf == null) {
+            buf = ByteBuffer.allocate(slotBytes).order(ByteOrder.LITTLE_ENDIAN);
+            stagingSlots[slot] = buf;
+        }
+        return buf;
     }
 
     /**
@@ -81,7 +106,7 @@ public final class DynamicQuadRingBuffer {
             return -1;
         }
         int idx = quadCount;
-        GeneralQuadLayout.writeTo(quad, stagingSlots[currentSlot], idx * GeneralQuadLayout.BYTE_SIZE);
+        GeneralQuadLayout.writeTo(quad, ensureSlotBuffer(currentSlot), idx * GeneralQuadLayout.BYTE_SIZE);
         quadCount++;
         return idx;
     }
@@ -105,7 +130,7 @@ public final class DynamicQuadRingBuffer {
             return 0;
         }
         int bytes = quadCount * GeneralQuadLayout.BYTE_SIZE;
-        backend.uploadSlot(currentSlot, stagingSlots[currentSlot].slice(0, bytes).order(ByteOrder.LITTLE_ENDIAN), bytes);
+        backend.uploadSlot(currentSlot, ensureSlotBuffer(currentSlot).slice(0, bytes).order(ByteOrder.LITTLE_ENDIAN), bytes);
         return bytes;
     }
 

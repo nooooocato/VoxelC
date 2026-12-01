@@ -48,6 +48,7 @@ public final class VmaRegionArena implements SectionSortOrder.ResidentSectionSou
     private final ResidentSection[] slotToResident = new ResidentSection[PrimId.MAX_RESIDENT_SECTIONS];
     private final ByteBuffer metaScratch =
             ByteBuffer.allocate(SectionMetaLayout.BYTE_SIZE).order(ByteOrder.LITTLE_ENDIAN);
+    private boolean occupancyBitmapEnabled;
 
     /**
      * Initializes all 9 VMA Arena pools via {@code backend}.
@@ -145,7 +146,9 @@ public final class VmaRegionArena implements SectionSortOrder.ResidentSectionSou
             backend.writePool(ArenaPoolId.STATIC_GENERAL_QUAD,
                     (long) generalOffset * GeneralQuadLayout.BYTE_SIZE, generalQuads);
         }
-        writeSectionAux(ArenaPoolId.OCCUPANCY_BITMAP, sectionSlot, occupancy);
+        if (occupancyBitmapEnabled) {
+            writeSectionAux(ArenaPoolId.OCCUPANCY_BITMAP, sectionSlot, occupancy);
+        }
         writeSectionAux(ArenaPoolId.LIGHT_GRID, sectionSlot, lightGrid);
         writeSectionAux(ArenaPoolId.BIOME_PALETTE, sectionSlot, biomePalette);
 
@@ -167,6 +170,16 @@ public final class VmaRegionArena implements SectionSortOrder.ResidentSectionSou
         residents.put(key, updated);
         slotToResident[sectionSlot] = updated;
         return updated;
+    }
+
+    /** Returns whether {@code OCCUPANCY_BITMAP} uploads are currently enabled (FR-3). */
+    public boolean isOccupancyBitmapEnabled() {
+        return occupancyBitmapEnabled;
+    }
+
+    /** Enables or disables {@code OCCUPANCY_BITMAP} uploads (only needed for voxel-tracing packs). */
+    public void setOccupancyBitmapEnabled(boolean enabled) {
+        this.occupancyBitmapEnabled = enabled;
     }
 
     private void writeSectionAux(ArenaPoolId pool, int sectionSlot, ByteBuffer data) {

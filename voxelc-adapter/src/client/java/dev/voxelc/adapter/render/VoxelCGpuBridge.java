@@ -647,12 +647,27 @@ final class VoxelCGpuBridge implements AutoCloseable {
         lightGridScratch.position(0).limit(VoxelCoords.PADDED_VOLUME);
     }
 
+    static int effectiveBiomePaletteCount(int[] palette) {
+        if (palette == null || palette.length == 0) {
+            return 0;
+        }
+        int lastUsed = 0;
+        for (int i = palette.length - 1; i >= 1; i--) {
+            if (palette[i] != 0xFFFFFFFF) {
+                lastUsed = i;
+                break;
+            }
+        }
+        return lastUsed + 1;
+    }
+
     private void packBiomePalette(int[] palette) {
         biomePaletteScratch.clear();
-        for (int i = 0; i < 256; i++) {
+        int count = effectiveBiomePaletteCount(palette);
+        for (int i = 0; i < count; i++) {
             biomePaletteScratch.putInt(i * Integer.BYTES, palette[i]);
         }
-        biomePaletteScratch.position(0).limit(256 * Integer.BYTES);
+        biomePaletteScratch.position(0).limit(count * Integer.BYTES);
     }
 
     static Map<String, String> buildComputeCompileMacros(

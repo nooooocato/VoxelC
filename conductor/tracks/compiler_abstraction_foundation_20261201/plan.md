@@ -35,10 +35,10 @@
 - [x] Task: Extract initialization-time backend strategies out of `VulkanFrameExecutor` hot loop (TDD) (f9c2f30)
   - [x] Write failing unit tests for strategy assembly (`VisBufferStorageStrategy`, `HiZSamplingStrategy`) verifying `BackendProfile`-driven descriptor binding and barrier selection
   - [x] Implement strategy interfaces and factory assembly in `voxelc-core`, removing hardware capability branching from `VulkanFrameExecutor.recordFrame(...)`
-- [~] Task: Enforce cross-module `BackendProfile` <-> `VoxelCFeatureSets` parity (TDD)
-  - [ ] Write failing contract test asserting every Vulkan extension/feature required by any `BackendProfile` in `voxelc-core` (including `VK_EXT_shader_image_atomic_int64` for `IMR_IMAGE64_MINMAX`) is declared in `VoxelCFeatureSets`
-  - [ ] Align `VoxelCFeatureSets` and `RenderpearlVulkanBackendPort` with the shared capability requirement contract
-- [ ] Task: Refactor `shaders/api/voxelc_api.slang` into layered Shader Pack SDK contract (TDD)
+- [x] Task: Enforce cross-module `BackendProfile` <-> `VoxelCFeatureSets` parity (TDD) (3cee48b)
+  - [x] Write failing contract test asserting every Vulkan extension/feature required by any `BackendProfile` in `voxelc-core` (including `VK_EXT_shader_image_atomic_int64` for `IMR_IMAGE64_MINMAX`) is declared in `VoxelCFeatureSets`
+  - [x] Align `VoxelCFeatureSets` and `RenderpearlVulkanBackendPort` with the shared capability requirement contract
+- [~] Task: Refactor `shaders/api/voxelc_api.slang` into layered Shader Pack SDK contract (TDD)
   - [ ] Write failing SPIR-V contract test compiling a sample external Shader Pack module against `voxelc_api.slang` across both `BASELINE_SSBO` and `IMR_IMAGE64_MINMAX` profiles without modifying the pack shader
   - [ ] Update `voxelc_api.slang` to expose stable capability accessors (`voxelcGetFrame`, `voxelcReadVisBuffer`, `voxelcSampleLightGrid`, `voxelcQueryHiZ`) alongside explicitly documented minimal storage-stable low-level handles
 - [ ] Task: Phase Verification & Checkpoint (Refer to workflow.md)

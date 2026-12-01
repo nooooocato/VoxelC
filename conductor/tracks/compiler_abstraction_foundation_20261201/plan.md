@@ -13,10 +13,10 @@
 - [x] Task: Migrate `refux.slang` implementation, session pool, and disk cache into `voxelc-shader-compiler` (TDD) (6eed257)
   - [x] Write failing tests for `RefuxSlangBackend`, `SlangSessionPool`, `ClasspathSlangFileSystem` with virtual overlay injection, `ShaderCacheKey` (hashing virtual module content), `ShaderArtifactCache`, and `GlslPostProcessor`
   - [x] Migrate and refactor classes from `dev.voxelc.core.shader` into `dev.voxelc.compiler.{api,cache,backend.refux}` (ensuring no class exceeds ~600 lines)
-- [~] Task: Rewire `voxelc-core` and add boundary guard test (TDD)
-  - [ ] Write a failing architecture guard test asserting zero `io.github.refux.slang` imports exist in `voxelc-core`, `voxelc-api`, `voxelc-adapter`, or `voxelc-agent`
-  - [ ] Update `voxelc-core` call sites (`ShaderPackHotReloadBridge`, `VulkanPipelineCache`, and SPIR-V contract tests) to consume `voxelc-shader-compiler` SPI and pass all existing tests
-- [ ] Task: Phase Verification & Checkpoint (Refer to workflow.md)
+- [x] Task: Rewire `voxelc-core` and add boundary guard test (TDD) (8baf496)
+  - [x] Write a failing architecture guard test asserting zero `io.github.refux.slang` imports exist in `voxelc-core`, `voxelc-api`, `voxelc-adapter`, or `voxelc-agent`
+  - [x] Update `voxelc-core` call sites (`ShaderPackHotReloadBridge`, `VulkanPipelineCache`, and SPIR-V contract tests) to consume `voxelc-shader-compiler` SPI and pass all existing tests
+- [~] Task: Phase Verification & Checkpoint (Refer to workflow.md)
 
 ## Phase 2: Two-Tier Compile-Time Optimization & Slang `interface` Abstractions
 - [ ] Task: Implement virtual configuration module generator & `BackendProfile` enum (TDD)

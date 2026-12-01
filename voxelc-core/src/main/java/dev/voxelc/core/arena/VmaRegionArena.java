@@ -46,9 +46,11 @@ public final class VmaRegionArena implements SectionSortOrder.ResidentSectionSou
     private final RegionArenaAllocator generalQuadAllocator;
     private final Map<SectionKey, ResidentSection> residents = new HashMap<>();
     private final ResidentSection[] slotToResident = new ResidentSection[PrimId.MAX_RESIDENT_SECTIONS];
+    private final long[] slotLastUsedFrame = new long[PrimId.MAX_RESIDENT_SECTIONS];
     private final ByteBuffer metaScratch =
             ByteBuffer.allocate(SectionMetaLayout.BYTE_SIZE).order(ByteOrder.LITTLE_ENDIAN);
     private boolean occupancyBitmapEnabled;
+    private long mutationVersion;
 
     /**
      * Initializes all 9 VMA Arena pools via {@code backend}.
@@ -169,6 +171,8 @@ public final class VmaRegionArena implements SectionSortOrder.ResidentSectionSou
                 key, sectionSlot, voxelOffset, voxelQuadCount, generalOffset, generalQuadCount, frameIndex);
         residents.put(key, updated);
         slotToResident[sectionSlot] = updated;
+        slotLastUsedFrame[sectionSlot] = frameIndex;
+        mutationVersion++;
         return updated;
     }
 
@@ -199,7 +203,7 @@ public final class VmaRegionArena implements SectionSortOrder.ResidentSectionSou
                 list.add(new ArenaEvictionHelper.ResidentCandidate<>(
                         sec.key(),
                         inFrustumFn.test(sec.key()),
-                        sec.lastUsedFrame(),
+                        slotLastUsedFrame[sec.sectionSlot()],
                         chebyshevDistFn.applyAsInt(sec.key())
                 ));
             }
@@ -222,6 +226,8 @@ public final class VmaRegionArena implements SectionSortOrder.ResidentSectionSou
         generalQuadAllocator.free(removed.generalQuadOffset(), removed.generalQuadCount());
         sectionSlotAllocator.free(removed.sectionSlot(), 1);
         slotToResident[removed.sectionSlot()] = null;
+        slotLastUsedFrame[removed.sectionSlot()] = 0L;
+        mutationVersion++;
 
         metaScratch.clear();
         SectionMetaLayout.writeZeroed(metaScratch, 0);
@@ -279,18 +285,23 @@ public final class VmaRegionArena implements SectionSortOrder.ResidentSectionSou
             if (slot < 0 || slot >= slotToResident.length) {
                 continue;
             }
-            ResidentSection s = slotToResident[slot];
-            if (s != null && s.lastUsedFrame() < frameIndex) {
-                ResidentSection updated = new ResidentSection(
-                        s.key(), s.sectionSlot(),
-                        s.voxelQuadOffset(), s.voxelQuadCount(),
-                        s.generalQuadOffset(), s.generalQuadCount(),
-                        frameIndex
-                );
-                slotToResident[slot] = updated;
-                residents.put(s.key(), updated);
+            if (slotToResident[slot] != null && slotLastUsedFrame[slot] < frameIndex) {
+                slotLastUsedFrame[slot] = frameIndex;
             }
         }
+    }
+
+    /** Returns the last frame index at which {@code slot} was touched or uploaded. */
+    public long slotLastUsedFrame(int slot) {
+        if (slot < 0 || slot >= slotLastUsedFrame.length) {
+            return 0L;
+        }
+        return slotLastUsedFrame[slot];
+    }
+
+    /** Returns a monotonic counter incremented on section upload, eviction, or reset. */
+    public long mutationVersion() {
+        return mutationVersion;
     }
 
     /**
@@ -336,7 +347,7 @@ public final class VmaRegionArena implements SectionSortOrder.ResidentSectionSou
             if (dist <= effectiveRetentionDist) {
                 continue;
             }
-            if (!inFrustumFn.test(key) && (currentFrame - entry.getValue().lastUsedFrame()) >= outOfFrustumGraceFrames) {
+            if (!inFrustumFn.test(key) && (currentFrame - slotLastUsedFrame[entry.getValue().sectionSlot()]) >= outOfFrustumGraceFrames) {
                 toEvict.add(key);
             }
         }
@@ -363,7 +374,19 @@ public final class VmaRegionArena implements SectionSortOrder.ResidentSectionSou
      * @return optional resident section
      */
     public Optional<ResidentSection> findSection(SectionKey key) {
-        return Optional.ofNullable(residents.get(key));
+        ResidentSection sec = residents.get(key);
+        if (sec == null) {
+            return Optional.empty();
+        }
+        long touched = slotLastUsedFrame[sec.sectionSlot()];
+        if (sec.lastUsedFrame() == touched) {
+            return Optional.of(sec);
+        }
+        return Optional.of(new ResidentSection(
+                sec.key(), sec.sectionSlot(),
+                sec.voxelQuadOffset(), sec.voxelQuadCount(),
+                sec.generalQuadOffset(), sec.generalQuadCount(),
+                touched));
     }
 
     @Override
@@ -420,6 +443,8 @@ public final class VmaRegionArena implements SectionSortOrder.ResidentSectionSou
         }
         residents.clear();
         Arrays.fill(slotToResident, null);
+        Arrays.fill(slotLastUsedFrame, 0L);
+        mutationVersion++;
         sectionSlotAllocator.reset();
         voxelQuadAllocator.reset();
         generalQuadAllocator.reset();

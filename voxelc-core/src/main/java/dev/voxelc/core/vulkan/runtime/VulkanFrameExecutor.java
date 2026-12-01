@@ -732,40 +732,51 @@ public final class VulkanFrameExecutor {
             long bindlessDescriptorSet
     ) {
         VK10.vkCmdBindPipeline(cmd, VK10.VK_PIPELINE_BIND_POINT_COMPUTE, p.pipeline());
-        int total = ssbos.length
-                + (samplerViews == null ? 0 : samplerViews.length)
-                + (storageImageViews == null ? 0 : storageImageViews.length);
+        int samplerCount = (samplerViews != null && samplers != null) ? samplerViews.length : 0;
+        int storageImgCount = storageImageViews != null ? storageImageViews.length : 0;
+        int total = ssbos.length + samplerCount + storageImgCount;
         try (MemoryStack stack = MemoryStack.stackPush()) {
             VkWriteDescriptorSet.Buffer writes = VkWriteDescriptorSet.calloc(total, stack);
+            VkDescriptorBufferInfo.Buffer bufInfos = ssbos.length > 0
+                    ? VkDescriptorBufferInfo.calloc(ssbos.length, stack)
+                    : null;
+            int totalImgInfos = samplerCount + storageImgCount;
+            VkDescriptorImageInfo.Buffer imgInfos = totalImgInfos > 0
+                    ? VkDescriptorImageInfo.calloc(totalImgInfos, stack)
+                    : null;
+
             int idx = 0;
-            for (long buf : ssbos) {
-                VkDescriptorBufferInfo.Buffer bi = VkDescriptorBufferInfo.calloc(1, stack)
-                        .buffer(buf).offset(0L).range(VK10.VK_WHOLE_SIZE);
+            for (int i = 0; i < ssbos.length; i++) {
+                bufInfos.get(i).set(ssbos[i], 0L, VK10.VK_WHOLE_SIZE);
                 writes.get(idx).sType(VK10.VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET)
                         .dstBinding(idx).descriptorCount(1)
-                        .descriptorType(VK10.VK_DESCRIPTOR_TYPE_STORAGE_BUFFER).pBufferInfo(bi);
+                        .descriptorType(VK10.VK_DESCRIPTOR_TYPE_STORAGE_BUFFER)
+                        .pBufferInfo(bufInfos.slice(i, 1));
                 idx++;
             }
-            if (samplerViews != null && samplers != null) {
+            int imgCursor = 0;
+            if (samplerCount > 0) {
                 int layout = imageSamplersAreReadOnly
                         ? VK10.VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL
                         : VK10.VK_IMAGE_LAYOUT_GENERAL;
-                for (int i = 0; i < samplerViews.length; i++) {
-                    VkDescriptorImageInfo.Buffer ii = VkDescriptorImageInfo.calloc(1, stack)
-                            .imageView(samplerViews[i]).sampler(samplers[i]).imageLayout(layout);
+                for (int i = 0; i < samplerCount; i++) {
+                    imgInfos.get(imgCursor).set(samplers[i], samplerViews[i], layout);
                     writes.get(idx).sType(VK10.VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET)
                             .dstBinding(idx).descriptorCount(1)
-                            .descriptorType(VK10.VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER).pImageInfo(ii);
+                            .descriptorType(VK10.VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER)
+                            .pImageInfo(imgInfos.slice(imgCursor, 1));
+                    imgCursor++;
                     idx++;
                 }
             }
-            if (storageImageViews != null) {
-                for (long view : storageImageViews) {
-                    VkDescriptorImageInfo.Buffer ii = VkDescriptorImageInfo.calloc(1, stack)
-                            .imageView(view).sampler(VK10.VK_NULL_HANDLE).imageLayout(VK10.VK_IMAGE_LAYOUT_GENERAL);
+            if (storageImgCount > 0) {
+                for (int i = 0; i < storageImgCount; i++) {
+                    imgInfos.get(imgCursor).set(VK10.VK_NULL_HANDLE, storageImageViews[i], VK10.VK_IMAGE_LAYOUT_GENERAL);
                     writes.get(idx).sType(VK10.VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET)
                             .dstBinding(idx).descriptorCount(1)
-                            .descriptorType(VK10.VK_DESCRIPTOR_TYPE_STORAGE_IMAGE).pImageInfo(ii);
+                            .descriptorType(VK10.VK_DESCRIPTOR_TYPE_STORAGE_IMAGE)
+                            .pImageInfo(imgInfos.slice(imgCursor, 1));
+                    imgCursor++;
                     idx++;
                 }
             }

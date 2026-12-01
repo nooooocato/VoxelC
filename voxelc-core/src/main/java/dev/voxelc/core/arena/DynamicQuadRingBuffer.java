@@ -112,6 +112,46 @@ public final class DynamicQuadRingBuffer {
     }
 
     /**
+     * Zero-allocation fast path writing 80B quad fields directly into the mapped slot cursor
+     * (FR-4), avoiding per-quad {@link GeneralQuadLayout.GeneralQuad} record allocations.
+     */
+    public int appendQuadRaw(
+            float ox, float oy, float oz, int packedMeta,
+            float ux, float uy, float uz, int packedColor,
+            float vx, float vy, float vz, int packedLight,
+            float u0, float v0, float duU, float dvU,
+            float duV, float dvV, int materialId, int animAndFlags) {
+        if (quadCount >= capacityQuads) {
+            return -1;
+        }
+        int idx = quadCount;
+        int off = idx * GeneralQuadLayout.BYTE_SIZE;
+        ByteBuffer dst = ensureSlotBuffer(currentSlot);
+        dst.putFloat(off, ox);
+        dst.putFloat(off + 4, oy);
+        dst.putFloat(off + 8, oz);
+        dst.putInt(off + 12, packedMeta);
+        dst.putFloat(off + 16, ux);
+        dst.putFloat(off + 20, uy);
+        dst.putFloat(off + 24, uz);
+        dst.putInt(off + 28, packedColor);
+        dst.putFloat(off + 32, vx);
+        dst.putFloat(off + 36, vy);
+        dst.putFloat(off + 40, vz);
+        dst.putInt(off + 44, packedLight);
+        dst.putFloat(off + 48, u0);
+        dst.putFloat(off + 52, v0);
+        dst.putFloat(off + 56, duU);
+        dst.putFloat(off + 60, dvU);
+        dst.putFloat(off + 64, duV);
+        dst.putFloat(off + 68, dvV);
+        dst.putInt(off + 72, materialId);
+        dst.putInt(off + 76, animAndFlags);
+        quadCount++;
+        return idx;
+    }
+
+    /**
      * Rolls back the most recently appended quad (called when geometric normal is degenerate).
      */
     public void rollbackLastQuad() {

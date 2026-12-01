@@ -36,21 +36,33 @@ public final class TerrainCoordinator implements AutoCloseable {
     /**
      * Section extraction result queued for GPU upload.
      *
-     * @param sectionX world section X
-     * @param sectionY world section Y
-     * @param sectionZ world section Z
-     * @param epoch    {@code worldEpoch} at submission time
+     * @param sectionX  world section X
+     * @param sectionY  world section Y
+     * @param sectionZ  world section Z
+     * @param epoch     {@code worldEpoch} at submission time
      * @param extracted extracted section payload
+     * @param packed    pre-meshed and pre-packed binary payload (built on background mesher thread)
      */
     public record CompletedSection(
             int sectionX,
             int sectionY,
             int sectionZ,
             long epoch,
-            SubchunkExtractor.ExtractedSection extracted
+            SubchunkExtractor.ExtractedSection extracted,
+            BackgroundSectionPacker.PackedSectionPayload packed
     ) {
         public CompletedSection {
             Objects.requireNonNull(extracted, "extracted");
+        }
+
+        public CompletedSection(
+                int sectionX,
+                int sectionY,
+                int sectionZ,
+                long epoch,
+                SubchunkExtractor.ExtractedSection extracted
+        ) {
+            this(sectionX, sectionY, sectionZ, epoch, extracted, null);
         }
     }
 
@@ -238,12 +250,10 @@ public final class TerrainCoordinator implements AutoCloseable {
                 if (extracted == null || capturedEpoch != worldEpoch.get() || closed) {
                     return;
                 }
-                if (pendingUploadCount.incrementAndGet() <= MAX_PENDING_UPLOADS) {
-                    pendingUploads.add(new CompletedSection(
-                            sectionX, sectionY, sectionZ, capturedEpoch, extracted));
-                } else {
-                    pendingUploadCount.decrementAndGet();
-                }
+                BackgroundSectionPacker.PackedSectionPayload packed = BackgroundSectionPacker.pack(extracted);
+                pendingUploadCount.incrementAndGet();
+                pendingUploads.add(new CompletedSection(
+                        sectionX, sectionY, sectionZ, capturedEpoch, extracted, packed));
             } finally {
                 inFlightCount.decrementAndGet();
                 pumpQueuedSections();

@@ -226,19 +226,17 @@ public final class DynamicVertexConsumer {
         int animAndFlags = (overlayFlags & 0xFFFF) << 16;
 
         if (lenSq <= DEGENERATE_CROSS_LEN_SQ) {
-            // Reserve & immediately roll back so ringBuffer.rollbackLastQuad() is always honored
-            // without corrupting any previously emitted quad (Spec 4.3 & 5.3).
-            GeneralQuadLayout.GeneralQuad placeholder = new GeneralQuadLayout.GeneralQuad(
-                    px[0], py[0], pz[0], packedMeta,
-                    euX, euY, euZ, rgba[0],
-                    evX, evY, evZ, 0,
-                    u[0], v[0], u[1] - u[0], v[1] - v[0], u[3] - u[0], v[3] - v[0],
-                    0, animAndFlags);
-            int slot = ringBuffer.appendQuad(placeholder);
-            if (slot >= 0) {
-                ringBuffer.rollbackLastQuad();
-            }
+            // Degenerate cross product: no need to allocate or emit a placeholder quad.
             if (onRollbackListener != null) {
+                int slot = ringBuffer.appendQuadRaw(
+                        px[0], py[0], pz[0], packedMeta,
+                        euX, euY, euZ, rgba[0],
+                        evX, evY, evZ, 0,
+                        u[0], v[0], u[1] - u[0], v[1] - v[0], u[3] - u[0], v[3] - v[0],
+                        0, animAndFlags);
+                if (slot >= 0) {
+                    ringBuffer.rollbackLastQuad();
+                }
                 onRollbackListener.run();
             }
             return;
@@ -251,19 +249,23 @@ public final class DynamicVertexConsumer {
         int packedLight = GeneralQuadLayout.packBlockSkyLightAndOct16(
                 blockLight[0], skyLight[0], octX, octY);
 
-        GeneralQuadLayout.GeneralQuad quad = new GeneralQuadLayout.GeneralQuad(
+        float duU = u[1] - u[0];
+        float dvU = v[1] - v[0];
+        float duV = u[3] - u[0];
+        float dvV = v[3] - v[0];
+        int idx = ringBuffer.appendQuadRaw(
                 px[0], py[0], pz[0], packedMeta,
                 euX, euY, euZ, rgba[0],
                 evX, evY, evZ, packedLight,
-                u[0], v[0],
-                u[1] - u[0], v[1] - v[0],
-                u[3] - u[0], v[3] - v[0],
-                0,
-                animAndFlags);
-
-        int idx = ringBuffer.appendQuad(quad);
+                u[0], v[0], duU, dvU, duV, dvV,
+                0, animAndFlags);
         if (idx >= 0 && onEmitListener != null) {
-            onEmitListener.accept(quad);
+            onEmitListener.accept(new GeneralQuadLayout.GeneralQuad(
+                    px[0], py[0], pz[0], packedMeta,
+                    euX, euY, euZ, rgba[0],
+                    evX, evY, evZ, packedLight,
+                    u[0], v[0], duU, dvU, duV, dvV,
+                    0, animAndFlags));
         }
     }
 

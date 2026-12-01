@@ -798,11 +798,6 @@ public final class VoxelCLiveRenderer implements AutoCloseable {
                 artifactCache,
                 resolvePipelineCacheKey(vkDevice));
 
-        if (!requestedInitialSectionRebuild && gpuBridge.residentSections() == 0 && !hasPendingSections()) {
-            requestedInitialSectionRebuild = true;
-            controller.rebuildSections();
-        }
-
         RenderpearlCameraExtractor.CapturedCameraFrame camFrame = RenderpearlCameraExtractor.latestFrame();
         int uploadBudget = initialTakeoverReady
                 ? controller.config().maxUploadsPerFrame()

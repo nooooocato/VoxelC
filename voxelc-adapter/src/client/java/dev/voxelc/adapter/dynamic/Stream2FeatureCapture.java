@@ -70,6 +70,8 @@ public final class Stream2FeatureCapture {
     private static volatile boolean suppressVanillaDraws;
     private static final List<MinecraftDynamicVertexConsumer> consumerPool = new ArrayList<>();
     private static final Map<RenderType, MinecraftDynamicVertexConsumer> activeByRenderType = new IdentityHashMap<>();
+    private static final Map<RenderType, BatchConfig> renderTypeConfigCache = new IdentityHashMap<>();
+    private static final BatchConfig UNSUPPORTED_RENDER_TYPE = new BatchConfig(-1, 0, false, false, false, -1, 0);
     private static MinecraftDynamicVertexConsumer particleConsumer;
     private static int usedConsumersThisFrame;
 
@@ -91,6 +93,7 @@ public final class Stream2FeatureCapture {
         }
         if (activeSync != sync) {
             consumerPool.clear();
+            renderTypeConfigCache.clear();
             particleConsumer = null;
         }
         activeSync = sync;
@@ -124,6 +127,7 @@ public final class Stream2FeatureCapture {
         finishCaptureForFrame();
         activeSync = null;
         consumerPool.clear();
+        renderTypeConfigCache.clear();
         particleConsumer = null;
         suppressVanillaDraws = false;
     }
@@ -289,6 +293,27 @@ public final class Stream2FeatureCapture {
         if (sync == null || !sync.dynamicCollectionController().shouldIntercept(DynamicSubmissionPort.Category.ENTITY)) {
             return null;
         }
+        BatchConfig cached = renderTypeConfigCache.get(renderType);
+        if (cached != null) {
+            if (cached == UNSUPPORTED_RENDER_TYPE) {
+                return null;
+            }
+            if (renderer instanceof FlameFeatureRenderer && !cached.forceFullBright()) {
+                return new BatchConfig(
+                        cached.renderLayer(), cached.alphaCutoffMode(), cached.doubleSided(),
+                        true, true, cached.textureSlot(), cached.depthBiasTier());
+            }
+            return cached;
+        }
+        BatchConfig computed = computeRenderTypeConfig(sync, renderer, renderType);
+        if (!(renderer instanceof FlameFeatureRenderer)) {
+            renderTypeConfigCache.put(renderType, computed != null ? computed : UNSUPPORTED_RENDER_TYPE);
+        }
+        return computed;
+    }
+
+    private static BatchConfig computeRenderTypeConfig(
+            VoxelCRegistrySync sync, FeatureRenderer<?> renderer, RenderType renderType) {
         if (renderType.isOutline()) {
             return null;
         }

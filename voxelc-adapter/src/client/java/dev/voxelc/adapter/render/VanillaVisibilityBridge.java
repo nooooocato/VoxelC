@@ -5,11 +5,11 @@ import dev.voxelc.core.arena.VmaRegionArena.ResidentSection;
 import dev.voxelc.core.arena.VmaRegionArena.SectionKey;
 import dev.voxelc.core.layout.PrimId;
 import dev.voxelc.core.vulkan.compute.SectionFrustumCuller;
+import it.unimi.dsi.fastutil.longs.Long2LongOpenHashMap;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -31,9 +31,18 @@ final class VanillaVisibilityBridge {
 
     private final boolean[] seenSlots = new boolean[PrimId.MAX_RESIDENT_SECTIONS];
     private final long[] sortKeys = new long[PrimId.MAX_RESIDENT_SECTIONS];
+    private long[] frameVisibleNodes = new long[2048];
+    private long[] frameNonEmptyVisibleNodes = new long[2048];
+    private final Long2LongOpenHashMap recoveryCooldownByNode = new Long2LongOpenHashMap();
     private final List<SectionKey> frameVisibleKeys = new ArrayList<>(1024);
-    private final List<SectionKey> frameNonEmptyVisibleKeys = new ArrayList<>(1024);
-    private final Map<SectionKey, Long> recoveryCooldownUntilFrame = new HashMap<>();
+    private long[] lastCleanNodes = new long[0];
+    private int lastCleanNodeCount = -1;
+    private double lastCleanCamX = Double.NaN;
+    private double lastCleanCamY = Double.NaN;
+    private double lastCleanCamZ = Double.NaN;
+    private long lastCleanArenaVersion = -1L;
+    private int lastDispatchedCount = -1;
+    private boolean lastDispatchWasClean;
     private boolean hybridCpuOcclusionEnabled = true;
 
     boolean isHybridCpuOcclusionEnabled() {
@@ -87,36 +96,59 @@ final class VanillaVisibilityBridge {
             return -1;
         }
 
-        frameVisibleKeys.clear();
-        frameNonEmptyVisibleKeys.clear();
+        int visibleCount = 0;
+        int nonEmptyCount = 0;
         for (int i = 0, n = visible.size(); i < n; i++) {
             SectionRenderDispatcher.RenderSection rs = visible.get(i);
             if (rs == null) {
                 continue;
             }
             long node = rs.getSectionNode();
-            SectionKey key = new SectionKey(SectionPos.x(node), SectionPos.y(node), SectionPos.z(node));
-            frameVisibleKeys.add(key);
+            if (visibleCount >= frameVisibleNodes.length) {
+                frameVisibleNodes = Arrays.copyOf(frameVisibleNodes, frameVisibleNodes.length * 2);
+            }
+            frameVisibleNodes[visibleCount++] = node;
             SectionMesh mesh = rs.getSectionMesh();
             if (mesh != null && mesh.hasRenderableLayers()) {
-                frameNonEmptyVisibleKeys.add(key);
+                if (nonEmptyCount >= frameNonEmptyVisibleNodes.length) {
+                    frameNonEmptyVisibleNodes = Arrays.copyOf(
+                            frameNonEmptyVisibleNodes, frameNonEmptyVisibleNodes.length * 2);
+                }
+                frameNonEmptyVisibleNodes[nonEmptyCount++] = node;
             }
         }
 
-        if (maxUploadsPerFrame > 0 && !frameNonEmptyVisibleKeys.isEmpty() && mc.level != null) {
-            collectMissingRecoveryKeys(
-                    frameNonEmptyVisibleKeys,
+        if (maxUploadsPerFrame > 0 && nonEmptyCount > 0 && mc.level != null) {
+            collectMissingRecoveryNodes(
+                    frameNonEmptyVisibleNodes,
+                    nonEmptyCount,
                     arena,
                     frameIndex,
                     maxUploadsPerFrame,
                     DEFAULT_RECOVERY_COOLDOWN_FRAMES,
-                    recoveryCooldownUntilFrame,
-                    key -> mc.level.setSectionRangeDirty(key.sx(), key.sy(), key.sz(), key.sx(), key.sy(), key.sz())
+                    recoveryCooldownByNode,
+                    node -> mc.level.setSectionRangeDirty(
+                            SectionPos.x(node), SectionPos.y(node), SectionPos.z(node),
+                            SectionPos.x(node), SectionPos.y(node), SectionPos.z(node))
             );
         }
 
+        long arenaVer = arena.mutationVersion();
+        if (!isDispatchDirty(frameVisibleNodes, visibleCount, camX, camY, camZ, arenaVer)
+                && lastDispatchedCount >= 0) {
+            lastDispatchWasClean = true;
+            return lastDispatchedCount;
+        }
+        lastDispatchWasClean = false;
+
+        frameVisibleKeys.clear();
+        for (int i = 0; i < visibleCount; i++) {
+            long node = frameVisibleNodes[i];
+            frameVisibleKeys.add(new SectionKey(SectionPos.x(node), SectionPos.y(node), SectionPos.z(node)));
+        }
+
         int effectiveRenderDistance = Math.max(1, mc.options.getEffectiveRenderDistance());
-        return selectDispatchSlots(
+        int count = selectDispatchSlots(
                 arena,
                 frameVisibleKeys,
                 effectiveRenderDistance,
@@ -127,6 +159,73 @@ final class VanillaVisibilityBridge {
                 camZ,
                 outSlots
         );
+        if (count >= 0) {
+            markDispatchClean(frameVisibleNodes, visibleCount, camX, camY, camZ, arenaVer);
+            lastDispatchedCount = count;
+        }
+        return count;
+    }
+
+    boolean wasLastDispatchClean() {
+        return lastDispatchWasClean;
+    }
+
+    boolean isDispatchDirty(
+            long[] visibleNodes, int count, double camX, double camY, double camZ, long arenaMutationVersion) {
+        if (lastCleanNodeCount != count
+                || lastCleanArenaVersion != arenaMutationVersion
+                || Double.compare(lastCleanCamX, camX) != 0
+                || Double.compare(lastCleanCamY, camY) != 0
+                || Double.compare(lastCleanCamZ, camZ) != 0) {
+            return true;
+        }
+        return Arrays.mismatch(lastCleanNodes, 0, count, visibleNodes, 0, count) >= 0;
+    }
+
+    void markDispatchClean(
+            long[] visibleNodes, int count, double camX, double camY, double camZ, long arenaMutationVersion) {
+        if (lastCleanNodes.length < count) {
+            lastCleanNodes = new long[count];
+        }
+        System.arraycopy(visibleNodes, 0, lastCleanNodes, 0, count);
+        lastCleanNodeCount = count;
+        lastCleanCamX = camX;
+        lastCleanCamY = camY;
+        lastCleanCamZ = camZ;
+        lastCleanArenaVersion = arenaMutationVersion;
+    }
+
+    private static void collectMissingRecoveryNodes(
+            long[] visibleNonEmptyNodes,
+            int count,
+            VmaRegionArena arena,
+            long currentFrame,
+            int maxUploadsPerFrame,
+            long cooldownFrames,
+            Long2LongOpenHashMap cooldownUntilFrame,
+            java.util.function.LongConsumer onRecover
+    ) {
+        if (maxUploadsPerFrame <= 0 || count <= 0) {
+            return;
+        }
+        if (cooldownUntilFrame.size() > 2048 && (currentFrame % 60L) == 0L) {
+            cooldownUntilFrame.long2LongEntrySet().removeIf(e -> e.getLongValue() <= currentFrame);
+        }
+        int emitted = 0;
+        for (int i = 0; i < count && emitted < maxUploadsPerFrame; i++) {
+            long node = visibleNonEmptyNodes[i];
+            SectionKey key = new SectionKey(SectionPos.x(node), SectionPos.y(node), SectionPos.z(node));
+            if (arena.findSection(key).isPresent()) {
+                continue;
+            }
+            long until = cooldownUntilFrame.getOrDefault(node, -1L);
+            if (until >= 0L && currentFrame < until) {
+                continue;
+            }
+            cooldownUntilFrame.put(node, currentFrame + cooldownFrames);
+            onRecover.accept(node);
+            emitted++;
+        }
     }
 
     /**

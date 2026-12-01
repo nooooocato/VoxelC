@@ -252,28 +252,53 @@ final class VoxelCGpuBridge implements AutoCloseable {
         int camSecZ = camFrame != null ? Math.floorDiv((int) Math.floor(camFrame.camPosZ()), 16) : 0;
 
         for (TerrainCoordinator.CompletedSection sec : completed) {
-            SubchunkExtractor.ExtractedSection ext = sec.extracted();
-            SectionSnapshot snap = ext.snapshot();
-            GreedyMesher.MeshResult mesh = GreedyMesher.mesh(snap);
-            List<QuadData> voxelQuads = mesh.quads();
-            List<GeneralQuadLayout.GeneralQuad> generalQuads = ext.stream1Quads();
+            dev.voxelc.adapter.world.BackgroundSectionPacker.PackedSectionPayload packed = sec.packed();
+            ByteBuffer voxelBuf;
+            int voxelQuadCount;
+            ByteBuffer generalBuf;
+            int generalQuadCount;
+            ByteBuffer occBuf;
+            ByteBuffer lightBuf;
+            ByteBuffer biomeBuf;
+            boolean hasTranslucent;
 
-            ByteBuffer voxelBuf = packVoxelQuads(voxelQuads);
-            ByteBuffer generalBuf = packGeneralQuads(generalQuads);
-            packOccupancy(mesh.occupancyBitmap());
-            packLightGrid(snap.lightGrid());
-            packBiomePalette(snap.biomePalette());
-
-            boolean hasTranslucent = generalQuads.stream()
-                    .anyMatch(q -> GeneralQuadLayout.renderLayer(q.packedMeta()) == GeneralQuadLayout.LAYER_TRANSLUCENT);
+            if (packed != null) {
+                voxelQuadCount = packed.voxelQuadCount();
+                voxelBuf = ByteBuffer.wrap(packed.voxelQuads()).order(ByteOrder.LITTLE_ENDIAN);
+                generalQuadCount = packed.generalQuadCount();
+                generalBuf = ByteBuffer.wrap(packed.generalQuads()).order(ByteOrder.LITTLE_ENDIAN);
+                occBuf = ByteBuffer.wrap(packed.occupancy()).order(ByteOrder.LITTLE_ENDIAN);
+                lightBuf = ByteBuffer.wrap(packed.lightGrid()).order(ByteOrder.LITTLE_ENDIAN);
+                biomeBuf = ByteBuffer.wrap(packed.biomePalette(), 0, packed.biomePaletteBytes())
+                        .order(ByteOrder.LITTLE_ENDIAN);
+                hasTranslucent = packed.hasTranslucent();
+            } else {
+                SubchunkExtractor.ExtractedSection ext = sec.extracted();
+                SectionSnapshot snap = ext.snapshot();
+                GreedyMesher.MeshResult mesh = GreedyMesher.mesh(snap);
+                List<QuadData> voxelQuads = mesh.quads();
+                List<GeneralQuadLayout.GeneralQuad> generalQuads = ext.stream1Quads();
+                voxelQuadCount = voxelQuads.size();
+                voxelBuf = packVoxelQuads(voxelQuads);
+                generalQuadCount = generalQuads.size();
+                generalBuf = packGeneralQuads(generalQuads);
+                packOccupancy(mesh.occupancyBitmap());
+                packLightGrid(snap.lightGrid());
+                packBiomePalette(snap.biomePalette());
+                occBuf = occupancyScratch;
+                lightBuf = lightGridScratch;
+                biomeBuf = biomePaletteScratch;
+                hasTranslucent = generalQuads.stream()
+                        .anyMatch(q -> GeneralQuadLayout.renderLayer(q.packedMeta()) == GeneralQuadLayout.LAYER_TRANSLUCENT);
+            }
 
             VmaRegionArena.ResidentSection uploaded = arena.uploadSection(
                     new VmaRegionArena.SectionKey(sec.sectionX(), sec.sectionY(), sec.sectionZ()),
-                    voxelBuf, voxelQuads.size(),
-                    generalBuf, generalQuads.size(),
-                    occupancyScratch,
-                    lightGridScratch,
-                    biomePaletteScratch,
+                    voxelBuf, voxelQuadCount,
+                    generalBuf, generalQuadCount,
+                    occBuf,
+                    lightBuf,
+                    biomeBuf,
                     hasTranslucent,
                     frameIndex,
                     key -> !hasLastCamera || SectionFrustumCuller.intersectsSection(
@@ -398,9 +423,11 @@ final class VoxelCGpuBridge implements AutoCloseable {
                 compactDispatchSlots
         );
         if (dispatchedSections >= 0) {
-            sectionSortOrder.uploadFilteredSlots(
-                    vr.sectionOrder().buffer(), compactDispatchSlots, dispatchedSections,
-                    pciRecordingSink(cmd));
+            if (sectionSortDirty || !vanillaVisibilityBridge.wasLastDispatchClean()) {
+                sectionSortOrder.uploadFilteredSlots(
+                        vr.sectionOrder().buffer(), compactDispatchSlots, dispatchedSections,
+                        pciRecordingSink(cmd));
+            }
             arena.touchSectionSlots(compactDispatchSlots, dispatchedSections, frameIndex);
             sectionSortDirty = false;
         } else {

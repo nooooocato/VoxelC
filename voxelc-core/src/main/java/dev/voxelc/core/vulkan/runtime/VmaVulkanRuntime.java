@@ -117,6 +117,7 @@ public final class VmaVulkanRuntime implements ArenaPoolBackend, AutoCloseable {
     private final Map<ArenaPoolId, GpuBuffer> arenaPools = new EnumMap<>(ArenaPoolId.class);
     private final TransferStatsLedger transferStats = new TransferStatsLedger();
     private final ViewportResizePolicy resizePolicy = new ViewportResizePolicy();
+    private final Phase2SkipPolicy phase2SkipPolicy = new Phase2SkipPolicy();
     private final DeferredCloseQueue<AutoCloseable> retiredViewportResources = new DeferredCloseQueue<>(3);
     private RingStagingBelt stagingBelt;
     private VkCommandBuffer activeFlushCmd;
@@ -414,10 +415,16 @@ public final class VmaVulkanRuntime implements ArenaPoolBackend, AutoCloseable {
         return viewportResources;
     }
 
+    /** Returns the per-runtime {@link Phase2SkipPolicy} instance. */
+    public Phase2SkipPolicy phase2SkipPolicy() {
+        return phase2SkipPolicy;
+    }
+
     /** Destroys active viewport resources if allocated. */
     public void destroyViewportResources() {
         ViewportResources vr = viewportResources;
         resizePolicy.reset();
+        phase2SkipPolicy.reset();
         if (vr == null) {
             return;
         }

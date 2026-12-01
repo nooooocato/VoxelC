@@ -148,6 +148,30 @@ public final class ComputeDispatchTemplate {
             int activeSectionSlotCount,
             SubgraphTimestamps timestamps
     ) {
+        recordBinAndRasterSubgraph(bindings, indirectQuadSetup, activeSectionSlotCount, 0, timestamps);
+    }
+
+    /**
+     * Records the complete binning + Dual-PSO Larrabee rasterization subgraph for either Phase 1
+     * ({@code indirectQuadSetup == false}, direct dispatch of {@code activeSectionSlotCount} workgroups)
+     * or Phase 2 ({@code indirectQuadSetup == true}, indirect dispatch at {@link #INDIRECT_OFFSET_PHASE2_QUAD_SETUP}).
+     *
+     * @param bindings               GPU buffer/image/sampler bindings
+     * @param indirectQuadSetup      {@code false} for Phase 1 direct section dispatch, {@code true} for Phase 2 indirect
+     * @param activeSectionSlotCount direct {@code quad_setup} workgroup count (used when {@code !indirectQuadSetup})
+     * @param hiZMipCount            Hi-Z mip level count used to locate {@code RASTER_LARRABEE_CUTOUT} indirect args
+     * @param timestamps             timestamp query indices bracketing each pass
+     */
+    public void recordBinAndRasterSubgraph(
+            BinAndRasterBindings bindings,
+            boolean indirectQuadSetup,
+            int activeSectionSlotCount,
+            int hiZMipCount,
+            SubgraphTimestamps timestamps
+    ) {
+        if (hiZMipCount < 0) {
+            throw new IllegalArgumentException("hiZMipCount must be >= 0: " + hiZMipCount);
+        }
         Objects.requireNonNull(bindings, "bindings");
         Objects.requireNonNull(timestamps, "timestamps");
 
@@ -208,7 +232,7 @@ public final class ComputeDispatchTemplate {
                 .barrierAfter(true)
                 .dispatchIndirect(bindings.indirectArgs(), INDIRECT_OFFSET_TILE_SCATTER);
 
-        // 4. raster_larrabee (8 SSBO, Opaque-only, indirect slot [0])
+        // 4a. raster_larrabee (8 SSBO, Opaque-only, indirect slot [0])
         pass(ComputePassId.RASTER_LARRABEE)
                 .ssbo(bindings.uFrame())
                 .ssbo(bindings.rasterQuads())
@@ -218,8 +242,30 @@ public final class ComputeDispatchTemplate {
                 .ssbo(bindings.activeTileWorkList())
                 .ssbo(bindings.visBuffer())
                 .ssbo(bindings.diagCounters())
-                .timestamps(timestamps.rasterStart(), timestamps.rasterEnd())
-                .barrierAfter(true)
+                .timestamps(timestamps.rasterStart(), -1)
+                .barrierAfter(false)
                 .dispatchIndirect(bindings.indirectArgs(), INDIRECT_OFFSET_RASTER_LARRABEE);
+
+        // 4b. raster_larrabee_cutout (13 SSBO + 1 Sampler + bindless Set 1, indirect slot [4 + hiZMipCount])
+        long cutoutIndirectOffset = (4L + hiZMipCount) * INDIRECT_SLOT_STRIDE_BYTES;
+        pass(ComputePassId.RASTER_LARRABEE_CUTOUT)
+                .ssbo(bindings.uFrame())
+                .ssbo(bindings.rasterQuads())
+                .ssbo(bindings.tileOffsets())
+                .ssbo(bindings.tileCounts())
+                .ssbo(bindings.tileQuadIndices())
+                .ssbo(bindings.activeTileWorkList())
+                .ssbo(bindings.visBuffer())
+                .ssbo(bindings.sectionMetas())
+                .ssbo(bindings.staticGeneralQuads())
+                .ssbo(bindings.dynamicGeneralQuads())
+                .ssbo(bindings.diagCounters())
+                .ssbo(bindings.materials())
+                .ssbo(bindings.cutoutAlphaMasks())
+                .sampler(bindings.blockAtlasView(), bindings.blockAtlasSampler())
+                .bindlessSet1(bindings.bindlessSet1())
+                .timestamps(-1, timestamps.rasterEnd())
+                .barrierAfter(true)
+                .dispatchIndirect(bindings.indirectArgs(), cutoutIndirectOffset);
     }
 }

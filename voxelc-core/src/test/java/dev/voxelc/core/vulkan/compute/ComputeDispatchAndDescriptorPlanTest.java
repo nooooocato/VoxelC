@@ -111,24 +111,26 @@ class ComputeDispatchAndDescriptorPlanTest {
         ComputeDispatchTemplate.SubgraphTimestamps ts =
                 new ComputeDispatchTemplate.SubgraphTimestamps(2, 3, 4, 5, 6, 7, 8, 9);
 
-        // Phase 1: direct quad_setup (64 sections)
-        template.recordBinAndRasterSubgraph(bindings, false, 64, ts);
+        // Phase 1: direct quad_setup (64 sections), hiZMipCount = 5 -> cutout indirect at (4 + 5) * 16 = 144
+        template.recordBinAndRasterSubgraph(bindings, false, 64, 5, ts);
         assertEquals(
                 List.of(
                         "ts:2", "bind:QUAD_SETUP", "push0:16/2/0", "bindless:5000", "dispatch:64,1,1", "ts:3", "barrier",
                         "ts:4", "bind:TILE_PREFIX_SUM", "push0:11/0/0", "dispatch:2,1,1", "ts:5", "barrier",
                         "ts:6", "bind:TILE_SCATTER", "push0:5/0/0", "indirect:13@32", "ts:7", "barrier",
-                        "ts:8", "bind:RASTER_LARRABEE", "push0:8/0/0", "indirect:13@0", "ts:9", "barrier"
+                        "ts:8", "bind:RASTER_LARRABEE", "push0:8/0/0", "indirect:13@0",
+                        "bind:RASTER_LARRABEE_CUTOUT", "push0:13/1/0", "bindless:5000", "indirect:13@144", "ts:9", "barrier"
                 ),
                 sink.events
         );
 
         // Phase 2: indirect quad_setup at slot [3] (+48)
         sink.events.clear();
-        template.recordBinAndRasterSubgraph(bindings, true, 0, ComputeDispatchTemplate.SubgraphTimestamps.NONE);
+        template.recordBinAndRasterSubgraph(bindings, true, 0, 5, ComputeDispatchTemplate.SubgraphTimestamps.NONE);
         assertTrue(sink.events.contains("indirect:13@48"));
         assertTrue(sink.events.contains("indirect:13@32"));
         assertTrue(sink.events.contains("indirect:13@0"));
+        assertTrue(sink.events.contains("indirect:13@144"));
     }
 
     @Test

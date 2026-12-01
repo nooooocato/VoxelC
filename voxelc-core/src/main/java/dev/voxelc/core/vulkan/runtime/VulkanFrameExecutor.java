@@ -34,7 +34,6 @@ public final class VulkanFrameExecutor {
     private static final long INDIRECT_RASTER_TRANSLUCENT_OFFSET = 16L;
     private static final long INDIRECT_TILE_SCATTER_OFFSET = 32L;
     private static final long INDIRECT_HIZ_RESURRECT_OFFSET = 48L;
-    private static final Phase2SkipPolicy PHASE2_SKIP_POLICY = new Phase2SkipPolicy();
 
     /** Callback for recording per-pass Vulkan GPU timestamp queries around each compute pass. */
     @FunctionalInterface
@@ -203,7 +202,7 @@ public final class VulkanFrameExecutor {
         // vkCmdFillBuffer writes a GPU-side constant and moves no host data, so it is deliberately
         // not attributed to the PCIe ledger (FR-5 counts only vkCmdCopyBuffer/vkCmdUpdateBuffer).
         VK10.vkCmdFillBuffer(cmd, vr.occludedSectionList().buffer(), 0L, Integer.BYTES, 0);
-        boolean runPhase2 = PHASE2_SKIP_POLICY.shouldExecutePhase2(
+        boolean runPhase2 = runtime.phase2SkipPolicy().shouldExecutePhase2(
                 hiZMode, frameUniformsBytes, hadPendingUploads, dynamicQuadCount);
         emitTransferToComputeBarrier(cmd, runtime, vr, target);
         markTs(timestampSink, VulkanTimestampProfiler.Pass.TRANSFER, false);

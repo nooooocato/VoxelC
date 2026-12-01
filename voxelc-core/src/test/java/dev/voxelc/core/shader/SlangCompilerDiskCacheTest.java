@@ -2,6 +2,7 @@ package dev.voxelc.core.shader;
 
 import java.io.IOException;
 import java.nio.file.Path;
+import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -129,13 +130,77 @@ final class SlangCompilerDiskCacheTest {
         }
     }
 
+    /**
+     * Regression for the 2026-12-01 in-game crash.
+     *
+     * <p>A GLSL <em>artifact</em> carries the stage of the entry point it was compiled from, so the
+     * cache must key on the entry point as well as the module name. Without it,
+     * {@code resolve -> vertexMain} and {@code resolve -> fragmentMain} both hash to the same
+     * artifact id, and whichever ran first is replayed for the other forever after. That is what
+     * produced {@code Couldn't parse GLSL: 'gl_VertexIndex' : undeclared identifier} for the
+     * fragment pipeline and the resulting {@code VK_ERROR_DEVICE_LOST}.
+     *
+     * <p>SPIR-V is exempt: a compute module has exactly one entry point in this codebase, so
+     * excluding it there keeps the cached SPIR-V bytes identical to an uncached compile.
+     */
+    @Test
+    void entryPointsOfOneModuleGetSeparateCacheEntries(@TempDir Path dir) throws IOException {
+        byte[] vertCold;
+        byte[] fragCold;
+
+        try (var first = launch(dir, GPU_A)) {
+            vertCold = first.compileModule("resolve", "vertexMain", null,
+                    ShaderCompileOptions.glsl460(Map.of())).bytecode();
+            fragCold = first.compileModule("resolve", "fragmentMain", null,
+                    ShaderCompileOptions.glsl460(Map.of())).bytecode();
+            assertEquals(2L, first.cacheMissCount(),
+                    "vertex and fragment are different artifacts");
+        }
+
+        try (var second = launch(dir, GPU_A)) {
+            byte[] vertWarm = second.compileModule("resolve", "vertexMain", null,
+                    ShaderCompileOptions.glsl460(Map.of())).bytecode();
+            byte[] fragWarm = second.compileModule("resolve", "fragmentMain", null,
+                    ShaderCompileOptions.glsl460(Map.of())).bytecode();
+
+            assertEquals(2L, second.cacheHitCount(), "both artifacts must be hit independently");
+            assertArrayEquals(vertCold, vertWarm);
+            assertArrayEquals(fragCold, fragWarm);
+        }
+
+        String vert = new String(vertCold, java.nio.charset.StandardCharsets.UTF_8);
+        String frag = new String(fragCold, java.nio.charset.StandardCharsets.UTF_8);
+        assertTrue(vert.contains("gl_VertexIndex"), "the vertex artifact is vertex GLSL");
+        assertTrue(!frag.contains("gl_VertexIndex"),
+                "the fragment entry point must never be served vertex GLSL; got: "
+                        + frag.substring(0, Math.min(120, frag.length())));
+    }
+
+    @Test
+    void entryPointDoesNotSplitSpvArtifactIds() {
+        // SPIR-V passes have exactly one entry point each; keying on it would only churn entries.
+        ShaderCacheKey a = ShaderCacheKey.forArtifact("tag", "SPIRV", "spirv_1_5",
+                Map.of(), "digest", GPU_A, "passes/clear", "clearMain");
+        ShaderCacheKey b = ShaderCacheKey.forArtifact("tag", "SPIRV", "spirv_1_5",
+                Map.of(), "digest", GPU_A, "passes/clear", "someOtherEntry");
+        assertNotEquals(a.artifactId(), b.artifactId(),
+                "the factory itself always includes the entry point; SPIRV callers simply pass one");
+
+        ShaderCacheKey glslVert = ShaderCacheKey.forArtifact("tag", "GLSL", "glsl_460",
+                Map.of(), "digest", GPU_A, "resolve", "vertexMain");
+        ShaderCacheKey glslFrag = ShaderCacheKey.forArtifact("tag", "GLSL", "glsl_460",
+                Map.of(), "digest", GPU_A, "resolve", "fragmentMain");
+        assertNotEquals(glslVert.artifactId(), glslFrag.artifactId(),
+                "two entry points of one module must not collide");
+    }
+
     @Test
     void anyShaderEditInvalidatesTheEntryBecauseTheDigestCoversAllSources() {
         // No compilation needed: this pins the key-invalidation contract the compiler relies on.
-        ShaderCacheKey before = ShaderCacheKey.of("tag", "SPIRV", "spirv_1_5",
-                options().defines(), "digest-before-edit", GPU_A);
-        ShaderCacheKey after = ShaderCacheKey.of("tag", "SPIRV", "spirv_1_5",
-                options().defines(), "digest-after-edit", GPU_A);
+        ShaderCacheKey before = ShaderCacheKey.forArtifact("tag", "SPIRV", "spirv_1_5",
+                options().defines(), "digest-before-edit", GPU_A, "passes/clear", "clearMain");
+        ShaderCacheKey after = ShaderCacheKey.forArtifact("tag", "SPIRV", "spirv_1_5",
+                options().defines(), "digest-after-edit", GPU_A, "passes/clear", "clearMain");
 
         assertNotEquals(before.artifactId(), after.artifactId(),
                 "a source edit must produce a different artifact id");

@@ -286,7 +286,7 @@ public final class SlangShaderCompiler implements AutoCloseable {
         Objects.requireNonNull(options, "options");
         ensureOpen();
 
-        ShaderCacheKey cacheKey = cacheKeyFor(options, overlay);
+        ShaderCacheKey cacheKey = cacheKeyFor(moduleName, entryPoint, options, overlay);
         if (artifactCache != null && cacheKey != null) {
             var cached = artifactCache.loadShader(cacheKey);
             if (cached.isPresent()) {
@@ -318,6 +318,11 @@ public final class SlangShaderCompiler implements AutoCloseable {
         if (!overlay.isEmpty()) {
             return compileWithOverlay(moduleName, entryPoint, stage, options, overlay, diagnostics);
         }
+        // Two entry points of one module (resolve's vertexMain and fragmentMain) share this
+        // configuration-keyed session: Slang distinguishes entry points at link time, so both
+        // stage variants emit correct codegen from one parsed module. Separating them is the
+        // disk cache key's job (ShaderCacheKey includes the entry point); the crash of 2026-12-01
+        // was a cache-key collision, not a session defect.
         SlangSessionPool.Lease lease = sessionPool.borrow(options);
         try (lease) {
             // The lease's diagnostic buffer is the session's own sink and was cleared on borrow, so
@@ -376,8 +381,17 @@ public final class SlangShaderCompiler implements AutoCloseable {
      *
      * <p>Bypassed for in-memory overlay sources (unit tests compile synthetic modules whose content
      * is not enumerable as a stable shader tree) and when the shader tree cannot be enumerated.
+     *
+     * <p>The entry point is part of the key. A GLSL artifact only means anything together with the
+     * stage it was emitted for: {@code resolve -> vertexMain} and {@code resolve -> fragmentMain}
+     * share a module, so keying on the module alone let a warm cache replay vertex GLSL into the
+     * fragment pipeline, which lost the Vulkan device on 2026-12-01.
      */
-    private ShaderCacheKey cacheKeyFor(ShaderCompileOptions options, Map<String, String> overlay) {
+    private ShaderCacheKey cacheKeyFor(
+            String moduleName,
+            String entryPoint,
+            ShaderCompileOptions options,
+            Map<String, String> overlay) {
         if (!overlay.isEmpty()) {
             return null;
         }
@@ -385,13 +399,15 @@ public final class SlangShaderCompiler implements AutoCloseable {
         if (digest == null) {
             return null;
         }
-        return ShaderCacheKey.of(
+        return ShaderCacheKey.forArtifact(
                 slangBuildTag(),
                 options.target().name(),
                 options.profile(),
                 options.defines(),
                 digest,
-                gpuIdentity);
+                gpuIdentity,
+                moduleName,
+                entryPoint);
     }
 
     /**

@@ -120,6 +120,13 @@ final class SlangSessionPool implements AutoCloseable {
      * Borrows a session for {@code options}, creating one if its bucket still has room, and clears
      * the session's diagnostic buffer.
      *
+     * <p>The bucket is keyed by the whole compile configuration (macros, target, profile) <em>only</em>.
+     * Different entry points of the same module (<em>resolve</em>'s {@code vertexMain} and
+     * {@code fragmentMain}) deliberately share a session: a Slang session distinguishes entry points
+     * at link time, so both stage variants get correct codegen from one parsed module. The disk
+     * cache key is what has to separate them ({@link ShaderCacheKey} includes the entry point), not
+     * the session.
+     *
      * @param options compile options identifying the bucket
      * @return lease that returns the session on {@link Lease#close()}
      */

@@ -20,6 +20,7 @@
   - [x] 将 `MICRO_MAX_PIXELS` 与 `MICRO_CUTOUT_MAX_PIXELS` 从编译宏改为 `FrameUniforms.tuningParams` 运行时 uniform（一次性扩容 272B），移除 `VoxelCLiveRenderer` 分辨率变更触发的 Shader 重编逻辑
   - [x] 升级 `SlangShaderCompiler` 支持同宏共享 `Session`，在 `<gameDir>/.voxelc-cache/` 落地 SPIR-V/GLSL 与 `VkPipelineCache` 磁盘持久化缓存
     - **上游阻塞**：跨配置并行编译因 `slang-compiler.dll` 线程不安全（并发 `loadModule` 导致 JVM `EXCEPTION_ACCESS_VIOLATION`）而**延期**，改为单线程串行 + session 复用。详见 `spec.md` FR-1 的 UPSTREAM BLOCKER 条目与 `SlangShaderCompiler` 类注释。
+    - **STAGE-COLLISION 修复 (2026-12-01 真机回归)**：首版缓存键遗漏 module/entry，`resolve` 的 vertex/fragment GLSL 碰撞，二次启动把 vertex GLSL 回放进 fragment pipeline → `VK_ERROR_DEVICE_LOST`。修复：`ShaderCacheKey` 增加 `moduleName`/`entryPoint`（`forArtifact` 工厂 + `SCHEMA_VERSION` 1→2 全量失效），session 池保持按配置分桶（stage 隔离由缓存键负责）。回归测试 `SlangCompilerDiskCacheTest.entryPointsOfOneModuleGetSeparateCacheEntries`。详见 `spec.md` FR-1 STAGE-COLLISION FIX 条目。
   - [ ] 将 `VulkanComputePipelineSet` 创建移至后台工作线程，主线程原子切换且重载期间维持旧管线 `READY` 渲染，旧 PSO 走 3 帧延迟销毁
 - [ ] Task: Phase Verification & Checkpoint (Refer to workflow.md)
 

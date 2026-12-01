@@ -19,7 +19,8 @@
   - 将 `vkCreateComputePipelines` 移至后台工作线程执行，主渲染线程仅做原子引用切换，旧 `VulkanComputePipelineSet` 放入 3 帧延迟销毁队列。
 - **磁盘双缓存（SPIR-V + `VkPipelineCache`）**：
   - 在 `<gameDir>/.voxelc-cache/` 持久化缓存编译后的 SPIR-V/GLSL 字节码以及 Vulkan `VkPipelineCache` 二进制数据。
-  - 缓存键包含 `SlangBuildTag + 全部着色器源码 SHA-256 + 排序后编译宏 + GPU Vendor/Device/Driver/PipelineCacheUUID`，源码变更或驱动升级自动失效；F9 热重载自动刷新缓存。
+  - 缓存键包含 `SlangBuildTag + 全部着色器源码 SHA-256 + 排序后编译宏 + GPU Vendor/Device/Driver/PipelineCacheUUID + ModuleName + EntryPoint`，源码变更或驱动升级自动失效；F9 热重载自动刷新缓存。
+  - **STAGE-COLLISION FIX (2026-12-01, 真机回归)**：首版磁盘缓存键遗漏 `ModuleName + EntryPoint`，导致 `resolve` 模块的 `vertexMain`（vertex GLSL）与 `fragmentMain`（fragment GLSL）哈希到同一 artifact id；二次启动命中热缓存时把 vertex GLSL 回放进 fragment pipeline，驱动报 `Couldn't parse GLSL: 'gl_VertexIndex'` 并 `VK_ERROR_DEVICE_LOST`。修复：`ShaderCacheKey` 增加 `moduleName`/`entryPoint` 字段（经 `forArtifact` 工厂强制，无入口点参数的构造方式不存在），`SCHEMA_VERSION` 1 → 2 使旧条目全部失效。Session 池**保持按编译配置分桶**（module/entry 不入 key）：Slang 在链接期区分入口点，同一解析模块的两个 stage 变体共享 session 是正确的，且保住模块解析复用收益；stage 隔离由磁盘缓存键负责。回归测试：`SlangCompilerDiskCacheTest.entryPointsOfOneModuleGetSeparateCacheEntries`（两次「启动」，vertex/fragment 各自冷 miss → 热 hit，且 fragment 产物断言不含 `gl_VertexIndex`）。
 
 ### FR-2: 窗口缩放零卡顿与闲置全屏显存懒加载
 - **SSBO 高水位防抖与 3 帧延迟回收**：

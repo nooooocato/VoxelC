@@ -24,8 +24,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 final class ShaderArtifactCacheTest {
 
     private static ShaderCacheKey key(String digest) {
-        return ShaderCacheKey.of("slang-1.0", "SPIRV", "spirv_1_5",
-                Map.of("RASTER_BATCH_SIZE", "12"), digest, "vendor=0x10de;device=0x1b81");
+        return ShaderCacheKey.forArtifact("slang-1.0", "SPIRV", "spirv_1_5",
+                Map.of("RASTER_BATCH_SIZE", "12"), digest, "vendor=0x10de;device=0x1b81",
+                "passes/clear", "clearMain");
     }
 
     @Test
@@ -58,8 +59,9 @@ final class ShaderArtifactCacheTest {
         ShaderArtifactCache cache = new ShaderArtifactCache(dir.resolve("cache"));
         cache.storeShader(key("src-a"), new byte[] {9}, List.of());
 
-        ShaderCacheKey otherGpu = ShaderCacheKey.of("slang-1.0", "SPIRV", "spirv_1_5",
-                Map.of("RASTER_BATCH_SIZE", "12"), "src-a", "vendor=0x1002;device=0x73bf");
+        ShaderCacheKey otherGpu = ShaderCacheKey.forArtifact("slang-1.0", "SPIRV", "spirv_1_5",
+                Map.of("RASTER_BATCH_SIZE", "12"), "src-a", "vendor=0x1002;device=0x73bf",
+                "passes/clear", "clearMain");
         assertTrue(cache.loadShader(otherGpu).isEmpty(),
                 "a driver or GPU change must invalidate cached binaries");
     }
@@ -69,8 +71,9 @@ final class ShaderArtifactCacheTest {
         ShaderArtifactCache cache = new ShaderArtifactCache(dir.resolve("cache"));
         cache.storeShader(key("src-a"), new byte[] {7}, List.of());
 
-        ShaderCacheKey otherMacros = ShaderCacheKey.of("slang-1.0", "SPIRV", "spirv_1_5",
-                Map.of("RASTER_BATCH_SIZE", "8"), "src-a", "vendor=0x10de;device=0x1b81");
+        ShaderCacheKey otherMacros = ShaderCacheKey.forArtifact("slang-1.0", "SPIRV", "spirv_1_5",
+                Map.of("RASTER_BATCH_SIZE", "8"), "src-a", "vendor=0x10de;device=0x1b81",
+                "passes/clear", "clearMain");
         assertTrue(cache.loadShader(otherMacros).isEmpty());
     }
 

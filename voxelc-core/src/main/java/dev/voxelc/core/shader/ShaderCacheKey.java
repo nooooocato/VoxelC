@@ -20,11 +20,16 @@ import java.util.TreeMap;
  *   <li>{@code target} and {@code profile} — SPIR-V 1.5 vs GLSL 460 produce different output,</li>
  *   <li>{@code defines} — per-pass macros such as {@code LARRABEE_OPAQUE_ONLY},</li>
  *   <li>{@code sourceDigest} — SHA-256 over every shader source that can be reached,</li>
- *   <li>{@code gpuIdentity} — vendor/device/driver/{@code pipelineCacheUUID}, since drivers
- *       legitimately produce different binaries for identical input.</li>
+ *   <li>{@code gpuIdentity} — vendor/driver/{@code pipelineCacheUUID}, since drivers legitimately
+ *       produce different binaries for identical input,</li>
+ *   <li>{@code moduleName} and {@code entryPoint} — <b>a GLSL artifact is only meaningful together
+ *       with the stage it was emitted for.</b> Omitting the entry point made
+ *       {@code resolve -> vertexMain} and {@code resolve -> fragmentMain} collide, so one launch
+ *       could serve vertex GLSL to the fragment pipeline and lose the device (see the class note in
+ *       {@link SlangShaderCompiler} and the 2026-12-01 crash).</li>
  * </ul>
  *
- * <p>{@code defines} is held in a {@link TreeMap} so insertion order can never split a cache entry.
+ * <p>{@code defines} is held in a sorted map so insertion order can never split a cache entry.
  *
  * @param slangBuildTag Slang compiler build tag
  * @param target        compilation target name (e.g. {@code SPIRV})
@@ -32,6 +37,8 @@ import java.util.TreeMap;
  * @param defines       preprocessor defines, normalised to sorted-key order
  * @param sourceDigest  lowercase hex SHA-256 over the shader sources
  * @param gpuIdentity   stable GPU/driver identity string
+ * @param moduleName    classpath-relative module name (e.g. {@code "resolve"})
+ * @param entryPoint    entry point function the artifact was built from
  */
 public record ShaderCacheKey(
         String slangBuildTag,
@@ -39,10 +46,17 @@ public record ShaderCacheKey(
         String profile,
         Map<String, String> defines,
         String sourceDigest,
-        String gpuIdentity) {
+        String gpuIdentity,
+        String moduleName,
+        String entryPoint) {
 
-    /** Version of the on-disk artifact format; bump to invalidate every existing entry. */
-    public static final int SCHEMA_VERSION = 1;
+    /**
+     * Version of the on-disk artifact format; bump to invalidate every existing entry.
+     *
+     * <p>Bumped to 2 when {@code moduleName}/{@code entryPoint} joined the key: entries written by
+     * schema 1 cannot be trusted, because an unknown subset of them holds the wrong stage's GLSL.
+     */
+    public static final int SCHEMA_VERSION = 2;
 
     public ShaderCacheKey {
         slangBuildTag = requireText("slangBuildTag", slangBuildTag);
@@ -50,6 +64,8 @@ public record ShaderCacheKey(
         profile = requireText("profile", profile);
         sourceDigest = requireText("sourceDigest", sourceDigest);
         gpuIdentity = requireText("gpuIdentity", gpuIdentity);
+        moduleName = requireText("moduleName", moduleName);
+        entryPoint = requireText("entryPoint", entryPoint);
         Objects.requireNonNull(defines, "defines");
         // Map.copyOf does NOT sort: it returns an immutable map with a per-JVM salted iteration
         // order. Using it here would make canonicalForm() stable within one run but random across
@@ -58,7 +74,11 @@ public record ShaderCacheKey(
     }
 
     /**
-     * Builds a key from compilation inputs.
+     * Builds a key for one compiled artifact.
+     *
+     * <p>This is the only supported way to build a key: the entry point is part of the identity, and
+     * a factory that could omit it would reintroduce the vertex/fragment collision that lost the
+     * device on 2026-12-01.
      *
      * @param slangBuildTag Slang compiler build tag
      * @param target        compilation target name
@@ -66,16 +86,21 @@ public record ShaderCacheKey(
      * @param defines       preprocessor defines
      * @param sourceDigest  lowercase hex SHA-256 over the shader sources
      * @param gpuIdentity   stable GPU/driver identity string
+     * @param moduleName    classpath-relative module name
+     * @param entryPoint    entry point the artifact was compiled from
      * @return immutable cache key
      */
-    public static ShaderCacheKey of(
+    public static ShaderCacheKey forArtifact(
             String slangBuildTag,
             String target,
             String profile,
             Map<String, String> defines,
             String sourceDigest,
-            String gpuIdentity) {
-        return new ShaderCacheKey(slangBuildTag, target, profile, defines, sourceDigest, gpuIdentity);
+            String gpuIdentity,
+            String moduleName,
+            String entryPoint) {
+        return new ShaderCacheKey(slangBuildTag, target, profile, defines, sourceDigest, gpuIdentity,
+                moduleName, entryPoint);
     }
 
     /**
@@ -94,6 +119,8 @@ public record ShaderCacheKey(
         sb.append("|profile=").append(profile);
         sb.append("|gpu=").append(gpuIdentity);
         sb.append("|src=").append(sourceDigest);
+        sb.append("|module=").append(moduleName);
+        sb.append("|entry=").append(entryPoint);
         sb.append("|defines=");
         boolean first = true;
         for (Map.Entry<String, String> entry : defines.entrySet()) {

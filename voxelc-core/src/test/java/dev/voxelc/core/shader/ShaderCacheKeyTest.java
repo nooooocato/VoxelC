@@ -13,14 +13,14 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 /**
  * Unit tests for {@link ShaderCacheKey} (Spec FR-1 disk double cache).
  *
- * <p>The key is the only thing standing between "reuse yesterday's SPIR-V" and "load a binary the
- * driver did not produce for this source", so every input that can change the output is checked
- * individually here.
+ * <p>The key is the only thing standing between "reuse yesterday's SPIR-V" and "load a stage the
+ * driver never produced", so every input that can change the output is checked individually here.
  */
 final class ShaderCacheKeyTest {
 
     private static ShaderCacheKey key(Map<String, String> defines) {
-        return ShaderCacheKey.of("1.0.0-build", "SPIRV", "spirv_1_5", defines, "abc123", "vendor=0x10de");
+        return ShaderCacheKey.forArtifact("1.0.0-build", "SPIRV", "spirv_1_5", defines,
+                "abc123", "vendor=0x10de", "passes/clear", "clearMain");
     }
 
     @Test
@@ -53,20 +53,41 @@ final class ShaderCacheKeyTest {
     void everyInputThatCanChangeOutputChangesTheArtifactId() {
         String baseline = key(Map.of("A", "1")).artifactId();
 
-        assertNotEquals(baseline, ShaderCacheKey.of("2.0.0-build", "SPIRV", "spirv_1_5",
-                Map.of("A", "1"), "abc123", "vendor=0x10de").artifactId(), "Slang build tag");
-        assertNotEquals(baseline, ShaderCacheKey.of("1.0.0-build", "GLSL", "spirv_1_5",
-                Map.of("A", "1"), "abc123", "vendor=0x10de").artifactId(), "target");
-        assertNotEquals(baseline, ShaderCacheKey.of("1.0.0-build", "SPIRV", "glsl_460",
-                Map.of("A", "1"), "abc123", "vendor=0x10de").artifactId(), "profile");
-        assertNotEquals(baseline, ShaderCacheKey.of("1.0.0-build", "SPIRV", "spirv_1_5",
-                Map.of("A", "2"), "abc123", "vendor=0x10de").artifactId(), "define value");
-        assertNotEquals(baseline, ShaderCacheKey.of("1.0.0-build", "SPIRV", "spirv_1_5",
-                Map.of("A", "1", "B", "1"), "abc123", "vendor=0x10de").artifactId(), "added define");
-        assertNotEquals(baseline, ShaderCacheKey.of("1.0.0-build", "SPIRV", "spirv_1_5",
-                Map.of("A", "1"), "def456", "vendor=0x10de").artifactId(), "source digest");
-        assertNotEquals(baseline, ShaderCacheKey.of("1.0.0-build", "SPIRV", "spirv_1_5",
-                Map.of("A", "1"), "abc123", "vendor=0x1002").artifactId(), "gpu identity");
+        assertNotEquals(baseline, variant("2.0.0-build", "SPIRV", "spirv_1_5", Map.of("A", "1"),
+                "abc123", "vendor=0x10de", "passes/clear", "clearMain"), "Slang build tag");
+        assertNotEquals(baseline, variant("1.0.0-build", "GLSL", "spirv_1_5", Map.of("A", "1"),
+                "abc123", "vendor=0x10de", "passes/clear", "clearMain"), "target");
+        assertNotEquals(baseline, variant("1.0.0-build", "SPIRV", "glsl_460", Map.of("A", "1"),
+                "abc123", "vendor=0x10de", "passes/clear", "clearMain"), "profile");
+        assertNotEquals(baseline, variant("1.0.0-build", "SPIRV", "spirv_1_5", Map.of("A", "2"),
+                "abc123", "vendor=0x10de", "passes/clear", "clearMain"), "define value");
+        assertNotEquals(baseline, variant("1.0.0-build", "SPIRV", "spirv_1_5", Map.of("A", "1", "B", "1"),
+                "abc123", "vendor=0x10de", "passes/clear", "clearMain"), "added define");
+        assertNotEquals(baseline, variant("1.0.0-build", "SPIRV", "spirv_1_5", Map.of("A", "1"),
+                "def456", "vendor=0x10de", "passes/clear", "clearMain"), "source digest");
+        assertNotEquals(baseline, variant("1.0.0-build", "SPIRV", "spirv_1_5", Map.of("A", "1"),
+                "abc123", "vendor=0x1002", "passes/clear", "clearMain"), "gpu identity");
+        assertNotEquals(baseline, variant("1.0.0-build", "SPIRV", "spirv_1_5", Map.of("A", "1"),
+                "abc123", "vendor=0x10de", "passes/clear", "otherMain"), "entry point");
+        assertNotEquals(baseline, variant("1.0.0-build", "SPIRV", "spirv_1_5", Map.of("A", "1"),
+                "abc123", "vendor=0x10de", "passes/other", "clearMain"), "module name");
+    }
+
+    /**
+     * The 2026-12-01 crash: two entry points of one module produced the same artifact id, so a warm
+     * cache replayed vertex GLSL into the fragment pipeline and the driver lost the device.
+     */
+    @Test
+    void stagesOfOneModuleNeverShareAnArtifactId() {
+        ShaderCacheKey vertex = ShaderCacheKey.forArtifact("tag", "GLSL", "glsl_460", Map.of(),
+                "digest", "gpu", "resolve", "vertexMain");
+        ShaderCacheKey fragment = ShaderCacheKey.forArtifact("tag", "GLSL", "glsl_460", Map.of(),
+                "digest", "gpu", "resolve", "fragmentMain");
+
+        assertNotEquals(vertex.artifactId(), fragment.artifactId());
+        assertTrue(vertex.canonicalForm().contains("|module=resolve|entry=vertexMain"),
+                "the module and entry point must be visible in the canonical text: "
+                        + vertex.canonicalForm());
     }
 
     @Test
@@ -76,6 +97,12 @@ final class ShaderCacheKeyTest {
         assertTrue(id.matches("[0-9a-f]{64}"), id);
         assertTrue(key(Map.of("A", "1")).canonicalForm().startsWith("schema="),
                 "schema version must lead the canonical text so a bump invalidates everything");
+    }
+
+    @Test
+    void schemaVersionIsTwoSoEntriesWrittenBeforeTheStageFixAreDiscarded() {
+        // Schema 1 entries cannot be trusted: an unknown subset holds the wrong stage's GLSL.
+        assertEquals(2, ShaderCacheKey.SCHEMA_VERSION);
     }
 
     @Test
@@ -104,12 +131,29 @@ final class ShaderCacheKeyTest {
     @Test
     void blankInputsAreRejected() {
         assertThrows(IllegalArgumentException.class,
-                () -> ShaderCacheKey.of(" ", "SPIRV", "spirv_1_5", Map.of(), "abc", "gpu"));
+                () -> ShaderCacheKey.forArtifact(" ", "SPIRV", "spirv_1_5", Map.of(), "abc", "gpu", "m", "e"));
         assertThrows(IllegalArgumentException.class,
-                () -> ShaderCacheKey.of("v", "", "spirv_1_5", Map.of(), "abc", "gpu"));
+                () -> ShaderCacheKey.forArtifact("v", "", "spirv_1_5", Map.of(), "abc", "gpu", "m", "e"));
         assertThrows(IllegalArgumentException.class,
-                () -> ShaderCacheKey.of("v", "SPIRV", "spirv_1_5", Map.of(), "", "gpu"));
+                () -> ShaderCacheKey.forArtifact("v", "SPIRV", "spirv_1_5", Map.of(), "", "gpu", "m", "e"));
+        assertThrows(IllegalArgumentException.class,
+                () -> ShaderCacheKey.forArtifact("v", "SPIRV", "spirv_1_5", Map.of(), "abc", "gpu", "", "e"));
+        assertThrows(IllegalArgumentException.class,
+                () -> ShaderCacheKey.forArtifact("v", "SPIRV", "spirv_1_5", Map.of(), "abc", "gpu", "m", ""));
         assertThrows(NullPointerException.class,
-                () -> ShaderCacheKey.of("v", "SPIRV", "spirv_1_5", null, "abc", "gpu"));
+                () -> ShaderCacheKey.forArtifact("v", "SPIRV", "spirv_1_5", null, "abc", "gpu", "m", "e"));
+    }
+
+    private static String variant(
+            String slang,
+            String target,
+            String profile,
+            Map<String, String> defines,
+            String digest,
+            String gpu,
+            String module,
+            String entry) {
+        return ShaderCacheKey.forArtifact(slang, target, profile, defines, digest, gpu, module, entry)
+                .artifactId();
     }
 }

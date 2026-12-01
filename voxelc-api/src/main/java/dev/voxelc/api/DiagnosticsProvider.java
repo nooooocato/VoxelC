@@ -41,6 +41,24 @@ public interface DiagnosticsProvider {
     }
 
     /**
+     * Returns whether runtime Vulkan pipeline executable ISA/statistics capture should be enabled.
+     *
+     * @return {@code true} to enable {@code VK_KHR_pipeline_executable_properties} capture
+     */
+    default boolean shaderIsaInspectionEnabled() {
+        return false;
+    }
+
+    /**
+     * Returns the {@link ShaderInspectionSink} supplied by this provider.
+     *
+     * @return shader inspection sink, defaulting to {@link ShaderInspectionSink#NO_OP}
+     */
+    default ShaderInspectionSink shaderInspectionSink() {
+        return ShaderInspectionSink.NO_OP;
+    }
+
+    /**
      * Callback invoked when a client {@link ControlHostBridge} is available for this provider.
      *
      * @param hostBridge active control host bridge

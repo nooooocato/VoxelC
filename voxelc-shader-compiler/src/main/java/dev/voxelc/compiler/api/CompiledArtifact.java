@@ -1,34 +1,53 @@
-package dev.voxelc.core.shader;
-
-import io.github.refux.slang.CompileTarget;
+package dev.voxelc.compiler.api;
 
 import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Objects;
 
 /**
- * Result of compiling a single Slang entry point.
+ * Result of compiling a single shader entry point.
  *
  * @param moduleName  logical module name
  * @param entryPoint  compiled entry point name
  * @param target      compilation target format
  * @param bytecode    compiled output bytes (SPIR-V words or UTF-8 source text)
  * @param diagnostics non-fatal compiler diagnostics emitted during compilation
+ * @param reflection  static reflection metadata (empty if not inspected)
  */
-public record CompiledShader(
+public record CompiledArtifact(
         String moduleName,
         String entryPoint,
-        CompileTarget target,
+        ShaderTarget target,
         byte[] bytecode,
-        List<String> diagnostics) {
+        List<String> diagnostics,
+        ShaderReflection reflection) {
 
-    public CompiledShader {
+    public CompiledArtifact {
         Objects.requireNonNull(moduleName, "moduleName");
         Objects.requireNonNull(entryPoint, "entryPoint");
         Objects.requireNonNull(target, "target");
         Objects.requireNonNull(bytecode, "bytecode");
         bytecode = bytecode.clone();
         diagnostics = List.copyOf(Objects.requireNonNull(diagnostics, "diagnostics"));
+        reflection = reflection == null ? ShaderReflection.empty() : reflection;
+    }
+
+    /**
+     * Convenience constructor without reflection metadata.
+     *
+     * @param moduleName  logical module name
+     * @param entryPoint  compiled entry point name
+     * @param target      compilation target format
+     * @param bytecode    compiled output bytes
+     * @param diagnostics non-fatal compiler diagnostics
+     */
+    public CompiledArtifact(
+            String moduleName,
+            String entryPoint,
+            ShaderTarget target,
+            byte[] bytecode,
+            List<String> diagnostics) {
+        this(moduleName, entryPoint, target, bytecode, diagnostics, ShaderReflection.empty());
     }
 
     /**

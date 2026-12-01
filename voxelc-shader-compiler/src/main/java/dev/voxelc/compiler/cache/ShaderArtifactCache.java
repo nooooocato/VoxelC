@@ -1,4 +1,4 @@
-package dev.voxelc.core.shader;
+package dev.voxelc.compiler.cache;
 
 import java.io.IOException;
 import java.io.InputStream;
@@ -13,20 +13,7 @@ import java.util.Properties;
 import java.util.concurrent.atomic.AtomicLong;
 
 /**
- * On-disk double cache for compiled shader artifacts and Vulkan pipeline-cache blobs
- * (Spec FR-1).
- *
- * <p>Layout under the cache root ({@code <gameDir>/.voxelc-cache/}):
- * <pre>
- *   shaders/&lt;artifactId&gt;.bin      compiled SPIR-V or GLSL bytes
- *   shaders/&lt;artifactId&gt;.meta     key text + diagnostics summary
- *   pipelines/&lt;pipelineKey&gt;.bin   VkPipelineCache binary
- * </pre>
- *
- * <p>Writes go to a sibling {@code .tmp} file and are then moved into place, so a crash mid-write
- * can never leave a truncated artifact that a later run would happily load. Reads treat any I/O
- * error, digest mismatch or schema mismatch as a miss rather than an exception: a broken cache must
- * degrade to "recompile", never to "fail to start".
+ * On-disk double cache for compiled shader artifacts and Vulkan pipeline-cache blobs.
  */
 public final class ShaderArtifactCache {
 
@@ -95,14 +82,12 @@ public final class ShaderArtifactCache {
             }
             String canonical = key.canonicalForm();
             if (!canonical.equals(recorded.getProperty("canonical"))) {
-                // Key text differs although the artifact id matched: treat as corrupted.
                 missCount.incrementAndGet();
                 return Optional.empty();
             }
             byte[] bytes = Files.readAllBytes(data);
             String expectedDigest = recorded.getProperty("payloadSha256");
             if (expectedDigest != null && !expectedDigest.equals(Hex.ofBytes(bytes))) {
-                // Truncated or partially written payload: never hand it to the driver.
                 missCount.incrementAndGet();
                 return Optional.empty();
             }
@@ -117,8 +102,8 @@ public final class ShaderArtifactCache {
     /**
      * Stores a compiled shader artifact.
      *
-     * @param key       cache key
-     * @param bytecode  compiled bytes
+     * @param key         cache key
+     * @param bytecode    compiled bytes
      * @param diagnostics non-fatal diagnostics kept for post-mortem inspection
      * @throws IOException if the write fails
      */
@@ -211,12 +196,8 @@ public final class ShaderArtifactCache {
         return sb.toString();
     }
 
-    /** Hex helpers kept local so this class has no external dependency. */
     private static final class Hex {
         private static final char[] DIGITS = "0123456789abcdef".toCharArray();
-
-        private Hex() {
-        }
 
         static String ofBytes(byte[] bytes) {
             char[] out = new char[bytes.length * 2];

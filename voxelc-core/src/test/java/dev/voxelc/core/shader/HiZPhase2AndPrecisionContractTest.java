@@ -1,8 +1,14 @@
 package dev.voxelc.core.shader;
 
+import dev.voxelc.compiler.api.CompileRequest;
+import dev.voxelc.compiler.api.CompiledArtifact;
+import dev.voxelc.compiler.api.ShaderCompileOptions;
+import dev.voxelc.compiler.api.ShaderCompilerBackend;
+import dev.voxelc.compiler.backend.refux.RefuxSlangBackend;
+
 import dev.voxelc.core.vulkan.runtime.ViewportSizing;
 import dev.voxelc.testutil.SpirvTestAssertions;
-import io.github.refux.slang.Stage;
+import dev.voxelc.compiler.api.ShaderStage;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -27,11 +33,11 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  */
 final class HiZPhase2AndPrecisionContractTest {
 
-    private static SlangShaderCompiler compiler;
+    private static ShaderCompilerBackend compiler;
 
     @BeforeAll
     static void setUp() {
-        compiler = new SlangShaderCompiler();
+        compiler = new RefuxSlangBackend();
     }
 
     @AfterAll
@@ -43,11 +49,8 @@ final class HiZPhase2AndPrecisionContractTest {
 
     @Test
     void tilePrefixSumCompilesAndEmitsPhase2HiZIndirectArgs() throws IOException {
-        CompiledShader compiled = compiler.compileModule(
-                "passes/tile_prefix_sum",
-                "tilePrefixSumMain",
-                Stage.COMPUTE,
-                ShaderCompileOptions.spirv15()
+        CompiledArtifact compiled = compiler.compile(CompileRequest.classpath(
+                "passes/tile_prefix_sum", "tilePrefixSumMain", ShaderStage.COMPUTE, ShaderCompileOptions.spirv15())
         );
         byte[] spirv = compiled.bytecode();
         SpirvTestAssertions.assertValidSpirv(spirv);
@@ -71,11 +74,8 @@ final class HiZPhase2AndPrecisionContractTest {
 
     @Test
     void quadSetupCompilesWithConservative4x4HiZSampling() throws IOException {
-        CompiledShader compiled = compiler.compileModule(
-                "passes/quad_setup",
-                "quadSetupMain",
-                Stage.COMPUTE,
-                ShaderCompileOptions.spirv15()
+        CompiledArtifact compiled = compiler.compile(CompileRequest.classpath(
+                "passes/quad_setup", "quadSetupMain", ShaderStage.COMPUTE, ShaderCompileOptions.spirv15())
         );
         byte[] spirv = compiled.bytecode();
         SpirvTestAssertions.assertValidSpirv(spirv);
@@ -86,12 +86,12 @@ final class HiZPhase2AndPrecisionContractTest {
         ).collect(java.util.stream.Collectors.toUnmodifiableSet());
         assertEquals(expectedBindings, SpirvTestAssertions.extractDescriptorBindings(spirv));
 
-        String quadMathSrc = Files.readString(
-                Path.of("src/main/resources/assets/voxelc/shaders/common/quad_math.slang"),
+        String backendIfacesSrc = Files.readString(
+                Path.of("src/main/resources/assets/voxelc/shaders/common/backend_interfaces.slang"),
                 StandardCharsets.UTF_8
         );
-        assertTrue(quadMathSrc.contains("tx1 - tx0") && quadMathSrc.contains("ty1 - ty0"),
-                "quad_math.slang must implement conservative <=4x4 texel span selection");
+        assertTrue(backendIfacesSrc.contains("tx1 - tx0") && backendIfacesSrc.contains("ty1 - ty0"),
+                "backend_interfaces.slang must implement conservative <=4x4 texel span selection");
     }
 
     @Test

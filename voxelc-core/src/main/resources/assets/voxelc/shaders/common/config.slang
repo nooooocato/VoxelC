@@ -1,5 +1,7 @@
 module config;
 
+__exported import common.backend_config;
+
 // VoxelC compile-time specialization macros (Spec 3.4 & 6.1).
 // Session-level preprocessor defines override these defaults before module compilation.
 
@@ -79,21 +81,10 @@ module config;
 #define ENABLE_CUTOUT_ALPHA_MASK 1
 #endif
 
-#ifndef USE_FAST_HALF
-#define USE_FAST_HALF 0
-#endif
-
-#if USE_FAST_HALF
-public typealias fast_half = half;
-public typealias fast_half2 = half2;
-public typealias fast_half3 = half3;
-public typealias fast_half4 = half4;
-#else
-public typealias fast_half = float;
-public typealias fast_half2 = float2;
-public typealias fast_half3 = float3;
-public typealias fast_half4 = float4;
-#endif
+public typealias fast_half = ActivePrecision.Scalar;
+public typealias fast_half2 = ActivePrecision.Vec2;
+public typealias fast_half3 = ActivePrecision.Vec3;
+public typealias fast_half4 = ActivePrecision.Vec4;
 
 public static const uint kTileW = TILE_W;
 public static const uint kTileH = TILE_H;
@@ -113,16 +104,19 @@ public static const uint kHizLocalY = HIZ_LOCAL_Y;
 
 public static const uint kRasterBatchSize = RASTER_BATCH_SIZE;
 public static const uint kTranslucentBatchSize = TRANSLUCENT_BATCH_SIZE;
-public static const uint kHeavyTileChunkQuads = HEAVY_TILE_CHUNK_QUADS;
+[[vk::constant_id(0)]]
+public const uint kHeavyTileChunkQuads = HEAVY_TILE_CHUNK_QUADS;
 
 // FR-1: micro-quad routing thresholds are no longer compile-time macros. They depend on viewport
 // size, so baking them in forced a full 12-pass recompile on every resize. They now travel in
 // FrameUniforms.tuningParams; see decodeMicroMaxPixels / decodeMicroCutoutMaxPixels in
 // common.quad_setup_common. This module stays free of a dependency on common.v2_types.
 public static const uint kUseSharedInt64Atomics = USE_SHARED_INT64_ATOMICS;
-public static const uint kEnableTileLights = ENABLE_TILE_LIGHTS;
+[[vk::constant_id(2)]]
+public const uint kEnableTileLights = ENABLE_TILE_LIGHTS;
 public static const uint kCutoutCompactCap = CUTOUT_COMPACT_CAP;
-public static const uint kEnableCutoutAlphaMask = ENABLE_CUTOUT_ALPHA_MASK;
+[[vk::constant_id(1)]]
+public const uint kEnableCutoutAlphaMask = ENABLE_CUTOUT_ALPHA_MASK;
 
 // Hard architectural ceilings (Spec 2.1, 3.6, 5.2).
 public static const uint kMaxResidentSections = 16384u;

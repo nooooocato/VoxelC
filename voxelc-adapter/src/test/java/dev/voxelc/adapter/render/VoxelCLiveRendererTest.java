@@ -13,7 +13,8 @@ import dev.voxelc.api.GpuDiagnosticsReader;
 import dev.voxelc.api.TelemetrySink;
 import dev.voxelc.core.config.TerrainConfig;
 import dev.voxelc.core.hardware.CapabilityEvaluator;
-import dev.voxelc.core.shader.SlangShaderCompiler;
+import dev.voxelc.compiler.api.ShaderCompilerBackend;
+import dev.voxelc.compiler.backend.refux.RefuxSlangBackend;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
@@ -101,7 +102,7 @@ final class VoxelCLiveRendererTest {
                 controller,
                 fakeBackendPort(true, true, 0x100L, 0x200L),
                 new TerrainCoordinator(),
-                SlangShaderCompiler::new,
+                RefuxSlangBackend::new,
                 clockNanos::get)) {
 
             // Frame 1: first sample initializes baseline (interval = 0.0).
@@ -136,7 +137,7 @@ final class VoxelCLiveRendererTest {
                 controller,
                 fakeBackendPort(true, true, 0x100L, 0x200L),
                 new TerrainCoordinator(),
-                SlangShaderCompiler::new,
+                RefuxSlangBackend::new,
                 clockNanos::get)) {
 
             // First active frame probes backend and triggers async compilation.
@@ -199,7 +200,7 @@ final class VoxelCLiveRendererTest {
                 controller,
                 fakeBackendPort(false, false, 0L, 0L),
                 new TerrainCoordinator(),
-                SlangShaderCompiler::new,
+                RefuxSlangBackend::new,
                 System::nanoTime)) {
 
             renderer.onLevelRenderFrame(1280, 720);
@@ -221,7 +222,7 @@ final class VoxelCLiveRendererTest {
                 controller,
                 fakeBackendPort(true, true, 0x100L, 0x200L),
                 coordinator,
-                SlangShaderCompiler::new,
+                RefuxSlangBackend::new,
                 System::nanoTime)) {
 
             assertFalse(renderer.hasPendingSections());
@@ -246,7 +247,7 @@ final class VoxelCLiveRendererTest {
                 controller,
                 fakeBackendPort(true, true, 0x100L, 0x200L),
                 new TerrainCoordinator(),
-                SlangShaderCompiler::new,
+                RefuxSlangBackend::new,
                 clockNanos::get)) {
 
             renderer.prewarmShadersAsync().get(15, TimeUnit.SECONDS);
@@ -351,5 +352,58 @@ final class VoxelCLiveRendererTest {
                 return GpuDiagnosticsReader.NO_OP;
             }
         };
+    }
+
+    @Test
+    void compileAllShadersAttachesBackendProfileOverlayAndSpecializationConstants() {
+        dev.voxelc.api.HardwareSnapshot snapshot = new dev.voxelc.api.HardwareSnapshot(
+                "Mali-G715", 0x13B5, "TBDR", "1.3.0",
+                16, 16, 32768, 0L,
+                true, false, true, false,
+                32, 32, 384, 128, 128);
+        List<dev.voxelc.compiler.api.CompileRequest> capturedRequests = new ArrayList<>();
+        dev.voxelc.compiler.api.ShaderCompilerBackend recordingBackend =
+                new dev.voxelc.compiler.api.ShaderCompilerBackend() {
+                    private final RefuxSlangBackend delegate = new RefuxSlangBackend();
+
+                    @Override
+                    public String backendId() {
+                        return delegate.backendId();
+                    }
+
+                    @Override
+                    public String compilerVersionTag() {
+                        return delegate.compilerVersionTag();
+                    }
+
+                    @Override
+                    public dev.voxelc.compiler.api.CompiledArtifact compile(
+                            dev.voxelc.compiler.api.CompileRequest request) {
+                        capturedRequests.add(request);
+                        return delegate.compile(request);
+                    }
+
+                    @Override
+                    public void close() {
+                        delegate.close();
+                    }
+                };
+
+        VoxelCLiveRenderer.CompiledPipelineBundle bundle = VoxelCGpuBridge.compileAllShaders(
+                () -> recordingBackend,
+                System::nanoTime,
+                snapshot,
+                false,
+                true,
+                false,
+                true);
+
+        assertEquals(dev.voxelc.core.hardware.BackendProfile.TBDR_LOW_BANDWIDTH, bundle.backendProfile());
+        assertEquals(384, bundle.specializationConstants().heavyTileChunkQuads());
+        assertTrue(bundle.specializationConstants().enableCutoutAlphaMask());
+        assertTrue(capturedRequests.stream()
+                .filter(r -> r.options().target() == dev.voxelc.compiler.api.ShaderTarget.SPIRV)
+                .allMatch(r -> r.options().overlay().files().containsKey(
+                        dev.voxelc.core.hardware.BackendConfigGenerator.BACKEND_CONFIG_PATH)));
     }
 }

@@ -1,7 +1,14 @@
 package dev.voxelc.core.shader;
 
+import dev.voxelc.compiler.api.CompileRequest;
+import dev.voxelc.compiler.api.CompiledArtifact;
+import dev.voxelc.compiler.api.ShaderCompileOptions;
+import dev.voxelc.compiler.api.ShaderCompilationException;
+import dev.voxelc.compiler.api.ShaderCompilerBackend;
+import dev.voxelc.compiler.backend.refux.RefuxSlangBackend;
+
 import dev.voxelc.testutil.SpirvTestAssertions;
-import io.github.refux.slang.Stage;
+import dev.voxelc.compiler.api.ShaderStage;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -184,11 +191,11 @@ final class SlangCommonLibraryContractTest {
             }
             """;
 
-    private static SlangShaderCompiler compiler;
+    private static ShaderCompilerBackend compiler;
 
     @BeforeAll
     static void setUpCompiler() {
-        compiler = new SlangShaderCompiler();
+        compiler = new RefuxSlangBackend();
     }
 
     @AfterAll
@@ -208,13 +215,9 @@ final class SlangCommonLibraryContractTest {
                 "HEAVY_TILE_CHUNK_QUADS", "256"
         ));
 
-        CompiledShader compiled = compiler.compileSource(
-                "test_common_probe",
-                COMMON_PROBE_SOURCE,
-                "probeMain",
-                Stage.COMPUTE,
-                options
-        );
+        CompiledArtifact compiled = compiler.compile(CompileRequest.inline(
+                "test_common_probe", COMMON_PROBE_SOURCE, "probeMain", ShaderStage.COMPUTE, options
+        ));
 
         byte[] spirv = compiled.bytecode();
         SpirvTestAssertions.assertValidSpirv(spirv);
@@ -244,12 +247,8 @@ final class SlangCommonLibraryContractTest {
 
     @Test
     void compilesPublicVoxelcApiSdkModuleToSpirv15() {
-        CompiledShader compiled = compiler.compileSource(
-                "test_api_probe",
-                API_PROBE_SOURCE,
-                "apiProbeMain",
-                Stage.COMPUTE,
-                ShaderCompileOptions.spirv15()
+        CompiledArtifact compiled = compiler.compile(CompileRequest.inline(
+                "test_api_probe", API_PROBE_SOURCE, "apiProbeMain", ShaderStage.COMPUTE, ShaderCompileOptions.spirv15())
         );
 
         byte[] spirv = compiled.bytecode();
@@ -260,16 +259,12 @@ final class SlangCommonLibraryContractTest {
 
     @Test
     void reportsBuildTagAndThrowsOnInvalidSlangSource() {
-        assertFalse(compiler.slangBuildTag().isBlank());
+        assertFalse(compiler.compilerVersionTag().isBlank());
 
         ShaderCompilationException ex = assertThrows(
                 ShaderCompilationException.class,
-                () -> compiler.compileSource(
-                        "broken_probe",
-                        "module broken_probe; [shader(\"compute\")] void main() { syntax error here; }",
-                        "main",
-                        Stage.COMPUTE,
-                        ShaderCompileOptions.spirv15()
+                () -> compiler.compile(CompileRequest.inline(
+                        "broken_probe", "module broken_probe; [shader(\"compute\")] void main() { syntax error here; }", "main", ShaderStage.COMPUTE, ShaderCompileOptions.spirv15())
                 )
         );
         assertTrue(ex.getMessage().contains("broken_probe"));

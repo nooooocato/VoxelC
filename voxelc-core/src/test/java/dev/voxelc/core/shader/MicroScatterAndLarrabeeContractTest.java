@@ -1,7 +1,13 @@
 package dev.voxelc.core.shader;
 
+import dev.voxelc.compiler.api.CompileRequest;
+import dev.voxelc.compiler.api.CompiledArtifact;
+import dev.voxelc.compiler.api.ShaderCompileOptions;
+import dev.voxelc.compiler.api.ShaderCompilerBackend;
+import dev.voxelc.compiler.backend.refux.RefuxSlangBackend;
+
 import dev.voxelc.testutil.SpirvTestAssertions;
-import io.github.refux.slang.Stage;
+import dev.voxelc.compiler.api.ShaderStage;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -24,11 +30,11 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  */
 final class MicroScatterAndLarrabeeContractTest {
 
-    private static SlangShaderCompiler compiler;
+    private static ShaderCompilerBackend compiler;
 
     @BeforeAll
     static void setUp() {
-        compiler = new SlangShaderCompiler();
+        compiler = new RefuxSlangBackend();
     }
 
     @AfterAll
@@ -45,13 +51,13 @@ final class MicroScatterAndLarrabeeContractTest {
                 "MICRO_CUTOUT_MAX_PIXELS", "16"
         ));
 
-        CompiledShader quadSetup = compiler.compileModule(
-                "passes/quad_setup", "quadSetupMain", Stage.COMPUTE, opts);
+        CompiledArtifact quadSetup = compiler.compile(CompileRequest.classpath(
+                "passes/quad_setup", "quadSetupMain", ShaderStage.COMPUTE, opts));
         SpirvTestAssertions.assertValidSpirv(quadSetup.bytecode());
         SpirvTestAssertions.assertSpirvVersionAtLeast(quadSetup.bytecode(), 1, 5);
 
-        CompiledShader quadSetupDyn = compiler.compileModule(
-                "passes/quad_setup_dynamic", "quadSetupDynamicMain", Stage.COMPUTE, opts);
+        CompiledArtifact quadSetupDyn = compiler.compile(CompileRequest.classpath(
+                "passes/quad_setup_dynamic", "quadSetupDynamicMain", ShaderStage.COMPUTE, opts));
         SpirvTestAssertions.assertValidSpirv(quadSetupDyn.bytecode());
         SpirvTestAssertions.assertSpirvVersionAtLeast(quadSetupDyn.bytecode(), 1, 5);
 
@@ -80,8 +86,8 @@ final class MicroScatterAndLarrabeeContractTest {
 
     @Test
     void rasterLarrabeeCompilesWithTightenedEarlyZRefreshInterval() throws IOException {
-        CompiledShader larrabee = compiler.compileModule(
-                "passes/raster_larrabee", "rasterLarrabeeMain", Stage.COMPUTE, ShaderCompileOptions.spirv15());
+        CompiledArtifact larrabee = compiler.compile(CompileRequest.classpath(
+                "passes/raster_larrabee", "rasterLarrabeeMain", ShaderStage.COMPUTE, ShaderCompileOptions.spirv15()));
         SpirvTestAssertions.assertValidSpirv(larrabee.bytecode());
         SpirvTestAssertions.assertSpirvVersionAtLeast(larrabee.bytecode(), 1, 5);
 

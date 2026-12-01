@@ -1,5 +1,6 @@
-package dev.voxelc.core.shader;
+package dev.voxelc.compiler.backend.refux;
 
+import dev.voxelc.compiler.api.ShaderCompileOptions;
 import io.github.refux.slang.GlobalSession;
 import io.github.refux.slang.Slang;
 import java.util.Map;
@@ -69,9 +70,10 @@ final class SlangSessionPoolTest {
             SlangSessionPool pool = new SlangSessionPool(
                     (options, fileSystem, diagnostics) -> SlangSessionPool.defaultSessionFactory(
                             global, options, fileSystem, diagnostics),
-                    new ClasspathSlangFileSystem(
+                    overlay -> new ClasspathSlangFileSystem(
                             SlangSessionPoolTest.class.getClassLoader(),
-                            ClasspathSlangFileSystem.DEFAULT_SHADER_ROOT));
+                            ClasspathSlangFileSystem.DEFAULT_SHADER_ROOT,
+                            overlay));
             try (pool) {
                 var options = ShaderCompileOptions.spirv15(Map.of("PROBE", "1"));
 
@@ -94,9 +96,10 @@ final class SlangSessionPoolTest {
             SlangSessionPool pool = new SlangSessionPool(
                     (options, fileSystem, diagnostics) -> SlangSessionPool.defaultSessionFactory(
                             global, options, fileSystem, diagnostics),
-                    new ClasspathSlangFileSystem(
+                    overlay -> new ClasspathSlangFileSystem(
                             SlangSessionPoolTest.class.getClassLoader(),
-                            ClasspathSlangFileSystem.DEFAULT_SHADER_ROOT));
+                            ClasspathSlangFileSystem.DEFAULT_SHADER_ROOT,
+                            overlay));
             try (pool) {
                 try (var a = pool.borrow(ShaderCompileOptions.spirv15(Map.of("PROBE", "1")))) {
                     assertNotNull(a.session());
@@ -116,9 +119,10 @@ final class SlangSessionPoolTest {
             SlangSessionPool pool = new SlangSessionPool(
                     (options, fileSystem, diagnostics) -> SlangSessionPool.defaultSessionFactory(
                             global, options, fileSystem, diagnostics),
-                    new ClasspathSlangFileSystem(
+                    overlay -> new ClasspathSlangFileSystem(
                             SlangSessionPoolTest.class.getClassLoader(),
-                            ClasspathSlangFileSystem.DEFAULT_SHADER_ROOT));
+                            ClasspathSlangFileSystem.DEFAULT_SHADER_ROOT,
+                            overlay));
             pool.close();
 
             assertThrows(IllegalStateException.class,
@@ -132,9 +136,10 @@ final class SlangSessionPoolTest {
             SlangSessionPool pool = new SlangSessionPool(
                     (options, fileSystem, diagnostics) -> SlangSessionPool.defaultSessionFactory(
                             global, options, fileSystem, diagnostics),
-                    new ClasspathSlangFileSystem(
+                    overlay -> new ClasspathSlangFileSystem(
                             SlangSessionPoolTest.class.getClassLoader(),
-                            ClasspathSlangFileSystem.DEFAULT_SHADER_ROOT));
+                            ClasspathSlangFileSystem.DEFAULT_SHADER_ROOT,
+                            overlay));
             try (pool) {
                 var lease = pool.borrow(ShaderCompileOptions.spirv15(Map.of("PROBE", "1")));
                 lease.close();

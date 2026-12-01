@@ -48,8 +48,10 @@ dependencies {
     implementation libs.fabric.api
 
     implementation project(':voxelc-api')
+    implementation project(':voxelc-shader-compiler')
     implementation project(':voxelc-core')
     include project(':voxelc-api')
+    include project(':voxelc-shader-compiler')
     include project(':voxelc-core')
 
     testImplementation testFixtures(project(':voxelc-core'))

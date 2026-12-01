@@ -4,7 +4,8 @@
 - **Build Tool**: Gradle `9.8.2` (Wrapper, `org.gradle.parallel=true`, `org.gradle.configuration-cache=true`, `org.gradle.jvmargs=-Xmx2G`)
 - **Multi-Module Layout**:
   - `voxelc-api`: Public SPI & zero-alloc no-op defaults
-  - `voxelc-core`: Pure Vulkan + Slang compute rendering engine (+ `java-test-fixtures`)
+  - `voxelc-shader-compiler`: Pure Vulkan-free Slang compilation, virtual overlay, disk cache & offline SPIR-V inspection
+  - `voxelc-core`: Pure Vulkan compute rendering engine (+ `java-test-fixtures`)
   - `voxelc-adapter`: Fabric mod entrypoint, Mixins, Minecraft/Renderpearl integration
   - `voxelc-agent`: Standalone `-javaagent` diagnostics & Web Inspector JAR
 - **Dependency Management**: Centralized Gradle Version Catalog (`gradle/libs.versions.toml`)

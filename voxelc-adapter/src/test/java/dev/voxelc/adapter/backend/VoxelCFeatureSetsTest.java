@@ -3,6 +3,7 @@ package dev.voxelc.adapter.backend;
 import com.mojang.renderpearl.backend.vulkan.VulkanFeatureSets;
 import com.mojang.renderpearl.backend.vulkan.init.FeatureSet;
 import com.mojang.renderpearl.backend.vulkan.init.VulkanFeature;
+import dev.voxelc.core.hardware.BackendProfile;
 import dev.voxelc.core.hardware.CapabilityEvaluator;
 import dev.voxelc.core.hardware.OpenClDeviceInfo;
 import dev.voxelc.core.hardware.VulkanPhysicalDeviceInfo;
@@ -20,13 +21,14 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class VoxelCFeatureSetsTest {
 
     @Test
-    void definesAllFourFeatureSetsWithExpectedFeaturesAndExtensions() {
+    void definesAllFiveFeatureSetsWithExpectedFeaturesAndExtensions() {
         Set<FeatureSet> all = VoxelCFeatureSets.allOptionalFeatureSets();
-        assertEquals(4, all.size());
+        assertEquals(5, all.size());
         assertTrue(all.contains(VoxelCFeatureSets.INT64_ATOMICS));
         assertTrue(all.contains(VoxelCFeatureSets.SHARED_INT64_ATOMICS));
         assertTrue(all.contains(VoxelCFeatureSets.BINDLESS_TEXTURES));
         assertTrue(all.contains(VoxelCFeatureSets.SUBGROUP_SIZE_CONTROL));
+        assertTrue(all.contains(VoxelCFeatureSets.IMAGE_INT64_ATOMICS));
 
         List<String> int64Names = VoxelCFeatureSets.INT64_ATOMICS.features().stream()
                 .map(VulkanFeature::name)
@@ -125,5 +127,23 @@ class VoxelCFeatureSetsTest {
         assertEquals(CapabilityEvaluator.BackendStatus.ACTIVE, result.decision().status());
         assertTrue(result.decision().bindlessTextures());
         assertFalse(result.decision().shaderSharedInt64Atomics());
+    }
+
+    @Test
+    void allBackendProfileRequiredExtensionsAreDeclaredInVoxelCFeatureSets() {
+        Set<String> declaredExtensions = VoxelCFeatureSets.allOptionalFeatureSets().stream()
+                .flatMap(fs -> fs.extensions().stream())
+                .collect(java.util.stream.Collectors.toUnmodifiableSet());
+        for (BackendProfile profile : BackendProfile.values()) {
+            for (String requiredExt : profile.requiredDeviceExtensions()) {
+                assertTrue(declaredExtensions.contains(requiredExt),
+                        "BackendProfile." + profile.name() + " requires extension " + requiredExt
+                                + " which is missing from VoxelCFeatureSets");
+            }
+        }
+        assertFalse(VoxelCFeatureSets.allOptionalFeatureSets(false)
+                .contains(VoxelCFeatureSets.PIPELINE_EXECUTABLE_PROPERTIES));
+        assertTrue(VoxelCFeatureSets.allOptionalFeatureSets(true)
+                .contains(VoxelCFeatureSets.PIPELINE_EXECUTABLE_PROPERTIES));
     }
 }

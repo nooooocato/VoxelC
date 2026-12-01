@@ -1,5 +1,6 @@
-package dev.voxelc.core.shader;
+package dev.voxelc.compiler.backend.refux;
 
+import dev.voxelc.compiler.api.VirtualShaderOverlay;
 import io.github.refux.slang.SlangFileSystem;
 
 import java.io.FileNotFoundException;
@@ -21,49 +22,63 @@ import java.util.stream.Stream;
 /**
  * {@link SlangFileSystem} implementation that resolves shader modules from:
  * <ol>
- *   <li>an optional in-memory source overlay (tests),</li>
+ *   <li>an optional {@link VirtualShaderOverlay} (generated config modules or inline tests),</li>
  *   <li>an optional live workspace source directory ({@code -Dvoxelc.shaderDir} or auto-discovered
- *       {@code voxelc-core/src/main/resources/<resourceRoot>}) so dev shader hot-reload reads
- *       edited {@code .slang} files directly from disk instead of stale JAR resources, and</li>
+ *       {@code voxelc-core/src/main/resources/<resourceRoot>}), and</li>
  *   <li>the classpath root (defaulting to {@code assets/voxelc/shaders/}) for production JARs.</li>
  * </ol>
  */
-final class ClasspathSlangFileSystem implements SlangFileSystem {
+public final class ClasspathSlangFileSystem implements SlangFileSystem {
 
     /** Default classpath root for VoxelC Slang shader assets. */
-    static final String DEFAULT_SHADER_ROOT = "assets/voxelc/shaders/";
+    public static final String DEFAULT_SHADER_ROOT = "assets/voxelc/shaders/";
     private static final String SHADER_DIR_PROPERTY = "voxelc.shaderDir";
 
     private final ClassLoader classLoader;
     private final String resourceRoot;
-    private final Map<String, String> overlaySources;
+    private final VirtualShaderOverlay overlay;
     private final Path devShaderDir;
 
-    ClasspathSlangFileSystem(
+    /**
+     * Creates a filesystem with an optional virtual overlay and auto-discovered dev shader directory.
+     *
+     * @param classLoader  class loader resolving packaged shader resources
+     * @param resourceRoot classpath prefix such as {@code "assets/voxelc/shaders/"}
+     * @param overlay      virtual shader file overlay
+     */
+    public ClasspathSlangFileSystem(
             ClassLoader classLoader,
             String resourceRoot,
-            Map<String, String> overlaySources) {
-        this(classLoader, resourceRoot, overlaySources, discoverDevShaderDir(normalizeRoot(resourceRoot)));
+            VirtualShaderOverlay overlay) {
+        this(classLoader, resourceRoot, overlay, discoverDevShaderDir(normalizeRoot(resourceRoot)));
     }
 
     /**
-     * Creates a file system with no in-memory overlay; the common case outside unit tests.
+     * Creates a filesystem with no virtual overlay.
      *
      * @param classLoader  class loader resolving packaged shader resources
      * @param resourceRoot classpath prefix such as {@code "assets/voxelc/shaders/"}
      */
-    ClasspathSlangFileSystem(ClassLoader classLoader, String resourceRoot) {
-        this(classLoader, resourceRoot, Map.of());
+    public ClasspathSlangFileSystem(ClassLoader classLoader, String resourceRoot) {
+        this(classLoader, resourceRoot, VirtualShaderOverlay.empty());
     }
 
-    ClasspathSlangFileSystem(
+    /**
+     * Creates a filesystem with explicit overlay and dev shader directory.
+     *
+     * @param classLoader  class loader resolving packaged shader resources
+     * @param resourceRoot classpath prefix
+     * @param overlay      virtual shader file overlay
+     * @param devShaderDir optional live workspace shader directory (nullable)
+     */
+    public ClasspathSlangFileSystem(
             ClassLoader classLoader,
             String resourceRoot,
-            Map<String, String> overlaySources,
+            VirtualShaderOverlay overlay,
             Path devShaderDir) {
         this.classLoader = Objects.requireNonNull(classLoader, "classLoader");
         this.resourceRoot = normalizeRoot(Objects.requireNonNull(resourceRoot, "resourceRoot"));
-        this.overlaySources = Map.copyOf(Objects.requireNonNull(overlaySources, "overlaySources"));
+        this.overlay = overlay == null ? VirtualShaderOverlay.empty() : overlay;
         this.devShaderDir = devShaderDir != null ? devShaderDir.toAbsolutePath().normalize() : null;
     }
 
@@ -87,9 +102,9 @@ final class ClasspathSlangFileSystem implements SlangFileSystem {
     }
 
     private byte[] tryLoadCandidate(String relativePath) throws IOException {
-        String overlay = overlaySources.get(relativePath);
-        if (overlay != null) {
-            return overlay.getBytes(StandardCharsets.UTF_8);
+        String overlayContent = overlay.files().get(relativePath);
+        if (overlayContent != null) {
+            return overlayContent.getBytes(StandardCharsets.UTF_8);
         }
 
         if (devShaderDir != null) {
@@ -131,22 +146,15 @@ final class ClasspathSlangFileSystem implements SlangFileSystem {
     }
 
     /**
-     * Returns every {@code .slang} source reachable from this file system, keyed by
-     * classpath-relative path.
-     *
-     * <p>Used to compute the cache-key source digest: a change to <em>any</em> shared module
-     * invalidates the entry, not just a change to the entry-point file. Overlay sources win over
-     * disk and classpath, matching {@link #loadFile}.
+     * Returns every base {@code .slang} source reachable from disk or classpath, keyed by
+     * classpath-relative path. Virtual overlay entries are NOT included here because they are
+     * hashed separately via {@link VirtualShaderOverlay#contentDigest()}.
      *
      * @return sorted map of relative path to source bytes
      * @throws IOException if the shader resource tree cannot be enumerated
      */
-    Map<String, byte[]> listAllShaderSources() throws IOException {
-        Map<String, byte[]> sources = new TreeMap<>(overlaySources.entrySet().stream()
-                .collect(java.util.stream.Collectors.toMap(
-                        Map.Entry::getKey,
-                        e -> e.getValue().getBytes(StandardCharsets.UTF_8))));
-
+    public Map<String, byte[]> listBaseShaderSources() throws IOException {
+        Map<String, byte[]> sources = new TreeMap<>();
         if (devShaderDir != null && Files.isDirectory(devShaderDir)) {
             try (Stream<Path> walk = Files.walk(devShaderDir)) {
                 for (Path file : walk.filter(Files::isRegularFile)

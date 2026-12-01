@@ -65,6 +65,7 @@ public final class WebInspectorServer implements AutoCloseable {
     private final Supplier<MetricsSnapshot> metricsSupplier;
     private final Executor clientThreadExecutor;
     private final Duration clientTimeout;
+    private final ShaderIsaStore shaderIsaStore;
     private HttpServer server;
     private int boundPort = -1;
 
@@ -99,11 +100,33 @@ public final class WebInspectorServer implements AutoCloseable {
             Executor clientThreadExecutor,
             Duration clientTimeout
     ) {
+        this(requestedPort, controlHost, metricsSupplier, clientThreadExecutor, clientTimeout, new ShaderIsaStore());
+    }
+
+    /**
+     * Creates a Web Inspector server with explicit port, client-thread timeout, and shader ISA store.
+     *
+     * @param requestedPort        port to bind ({@code 0} for ephemeral)
+     * @param controlHost          runtime control bridge
+     * @param metricsSupplier      metrics snapshot supplier
+     * @param clientThreadExecutor executor marshalling mutations to the client thread
+     * @param clientTimeout        timeout for client-thread tasks
+     * @param shaderIsaStore       store for captured pipeline executable ISA/statistics reports
+     */
+    public WebInspectorServer(
+            int requestedPort,
+            ControlHostBridge controlHost,
+            Supplier<MetricsSnapshot> metricsSupplier,
+            Executor clientThreadExecutor,
+            Duration clientTimeout,
+            ShaderIsaStore shaderIsaStore
+    ) {
         this.requestedPort = requestedPort;
         this.controlHost = Objects.requireNonNull(controlHost, "controlHost");
         this.metricsSupplier = Objects.requireNonNull(metricsSupplier, "metricsSupplier");
         this.clientThreadExecutor = clientThreadExecutor != null ? clientThreadExecutor : Runnable::run;
         this.clientTimeout = Objects.requireNonNull(clientTimeout, "clientTimeout");
+        this.shaderIsaStore = shaderIsaStore != null ? shaderIsaStore : new ShaderIsaStore();
     }
 
     /**
@@ -149,6 +172,7 @@ public final class WebInspectorServer implements AutoCloseable {
                 case "/api/config" -> handleConfig(ex, method);
                 case "/api/actions" -> handleActions(ex, method);
                 case "/api/inspect/crosshair" -> handleCrosshairInspect(ex, method);
+                case "/api/shader-isa" -> handleShaderIsa(ex, method);
                 default -> sendJson(ex, 404, "{\"error\":\"not_found\",\"message\":\"Unknown route\"}");
             }
         } catch (RuntimeConfigSchema.ValidationException ve) {
@@ -306,6 +330,26 @@ public final class WebInspectorServer implements AutoCloseable {
             }
         });
         return future.get(clientTimeout.toMillis(), TimeUnit.MILLISECONDS);
+    }
+
+    private void handleShaderIsa(HttpExchange ex, String method) throws IOException {
+        if (!"GET".equals(method)) {
+            sendJson(ex, 405, errorJson("method_not_allowed", "Expected GET"));
+            return;
+        }
+        String query = ex.getRequestURI().getRawQuery();
+        if (query != null && query.contains("format=text")) {
+            byte[] bytes = shaderIsaStore.toTextDump().getBytes(StandardCharsets.UTF_8);
+            ex.getResponseHeaders().set("Content-Type", "text/plain; charset=utf-8");
+            ex.getResponseHeaders().set("Content-Disposition", "attachment; filename=\"voxelc-shader-isa.txt\"");
+            ex.getResponseHeaders().set("Cache-Control", "no-store");
+            ex.sendResponseHeaders(200, bytes.length);
+            try (OutputStream out = ex.getResponseBody()) {
+                out.write(bytes);
+            }
+            return;
+        }
+        sendJson(ex, 200, shaderIsaStore.toJson());
     }
 
     private static void sendJson(HttpExchange ex, int status, String json) throws IOException {

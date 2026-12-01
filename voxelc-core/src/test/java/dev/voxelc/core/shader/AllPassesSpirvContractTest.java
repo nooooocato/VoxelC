@@ -1,7 +1,14 @@
 package dev.voxelc.core.shader;
 
+import dev.voxelc.compiler.api.CompileRequest;
+import dev.voxelc.compiler.api.CompiledArtifact;
+import dev.voxelc.compiler.api.ShaderCompileOptions;
+import dev.voxelc.compiler.api.ShaderCompilerBackend;
+import dev.voxelc.compiler.backend.refux.RefuxSlangBackend;
+import dev.voxelc.compiler.cache.GlslPostProcessor;
+
 import dev.voxelc.testutil.SpirvTestAssertions;
-import io.github.refux.slang.Stage;
+import dev.voxelc.compiler.api.ShaderStage;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -27,11 +34,11 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  */
 final class AllPassesSpirvContractTest {
 
-    private static SlangShaderCompiler compiler;
+    private static ShaderCompilerBackend compiler;
 
     @BeforeAll
     static void setUp() {
-        compiler = new SlangShaderCompiler();
+        compiler = new RefuxSlangBackend();
     }
 
     @AfterAll
@@ -55,11 +62,8 @@ final class AllPassesSpirvContractTest {
             "passes/raster_translucent, rasterTranslucentMain"
     })
     void compilesComputePassToSpirv15(String moduleName, String entryPoint) {
-        CompiledShader compiled = compiler.compileModule(
-                moduleName,
-                entryPoint,
-                Stage.COMPUTE,
-                ShaderCompileOptions.spirv15()
+        CompiledArtifact compiled = compiler.compile(CompileRequest.classpath(
+                moduleName, entryPoint, ShaderStage.COMPUTE, ShaderCompileOptions.spirv15())
         );
 
         byte[] spirv = compiled.bytecode();
@@ -79,12 +83,9 @@ final class AllPassesSpirvContractTest {
                 "HEAVY_TILE_CHUNK_QUADS", "256"
         ));
 
-        CompiledShader compiled = compiler.compileModule(
-                "passes/raster_larrabee",
-                "rasterLarrabeeMain",
-                Stage.COMPUTE,
-                options
-        );
+        CompiledArtifact compiled = compiler.compile(CompileRequest.classpath(
+                "passes/raster_larrabee", "rasterLarrabeeMain", ShaderStage.COMPUTE, options
+        ));
 
         byte[] spirv = compiled.bytecode();
         SpirvTestAssertions.assertValidSpirv(spirv);
@@ -118,8 +119,8 @@ final class AllPassesSpirvContractTest {
                 "RASTER_BATCH_SIZE", "8",
                 "HEAVY_TILE_CHUNK_QUADS", "256"
         ));
-        byte[] baselineSpirv = compiler.compileModule(
-                "passes/raster_larrabee", "rasterLarrabeeMain", Stage.COMPUTE, baselineOptions).bytecode();
+        byte[] baselineSpirv = compiler.compile(CompileRequest.classpath(
+                "passes/raster_larrabee", "rasterLarrabeeMain", ShaderStage.COMPUTE, baselineOptions)).bytecode();
 
         ShaderCompileOptions variantOptions = ShaderCompileOptions.spirv15(Map.of(
                 "RASTER_BATCH_SIZE", rasterBatchSize,
@@ -128,8 +129,8 @@ final class AllPassesSpirvContractTest {
                 "USE_SHARED_INT64_ATOMICS", useSharedInt64Atomics,
                 "HEAVY_TILE_CHUNK_QUADS", cutoutCompactCap
         ));
-        byte[] variantSpirv = compiler.compileModule(
-                "passes/raster_larrabee", "rasterLarrabeeMain", Stage.COMPUTE, variantOptions).bytecode();
+        byte[] variantSpirv = compiler.compile(CompileRequest.classpath(
+                "passes/raster_larrabee", "rasterLarrabeeMain", ShaderStage.COMPUTE, variantOptions)).bytecode();
 
         SpirvTestAssertions.assertValidSpirv(variantSpirv);
         SpirvTestAssertions.assertSpirvVersionAtLeast(variantSpirv, 1, 5);
@@ -153,11 +154,11 @@ final class AllPassesSpirvContractTest {
     @Test
     void compilesResolveShaderToGlsl460WithAndWithoutDepthAndStripsSuffixes() {
         String vertNoDepth = GlslPostProcessor.compileResolveGlsl460(
-                compiler, "vertexMain", Stage.VERTEX, false);
+                compiler, "vertexMain", ShaderStage.VERTEX, false);
         String fragNoDepth = GlslPostProcessor.compileResolveGlsl460(
-                compiler, "fragmentMain", Stage.FRAGMENT, false);
+                compiler, "fragmentMain", ShaderStage.FRAGMENT, false);
         String fragWithDepth = GlslPostProcessor.compileResolveGlsl460(
-                compiler, "fragmentMain", Stage.FRAGMENT, true);
+                compiler, "fragmentMain", ShaderStage.FRAGMENT, true);
 
         assertTrue(vertNoDepth.contains("#version 460"), "Expected GLSL 460 header in vertex shader");
         assertTrue(fragNoDepth.contains("#version 460"), "Expected GLSL 460 header in fragment shader");

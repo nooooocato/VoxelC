@@ -1,9 +1,18 @@
 package dev.voxelc.core.shader;
 
+import dev.voxelc.core.hardware.BackendConfigGenerator;
+import dev.voxelc.core.hardware.BackendProfile;
+
+import dev.voxelc.compiler.api.CompileRequest;
+import dev.voxelc.compiler.api.CompiledArtifact;
+import dev.voxelc.compiler.api.ShaderCompileOptions;
+import dev.voxelc.compiler.api.ShaderCompilerBackend;
+import dev.voxelc.compiler.backend.refux.RefuxSlangBackend;
+
 import dev.voxelc.core.hardware.AdaptiveParameterSolver;
 import dev.voxelc.testutil.HardwareProbeFixtures;
 import dev.voxelc.testutil.SpirvTestAssertions;
-import io.github.refux.slang.Stage;
+import dev.voxelc.compiler.api.ShaderStage;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -29,11 +38,11 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  */
 final class Tier3FastHalfProfileContractTest {
 
-    private static SlangShaderCompiler compiler;
+    private static ShaderCompilerBackend compiler;
 
     @BeforeAll
     static void setUp() {
-        compiler = new SlangShaderCompiler();
+        compiler = new RefuxSlangBackend();
     }
 
     @AfterAll
@@ -66,11 +75,12 @@ final class Tier3FastHalfProfileContractTest {
     })
     void shadingPassesCompileUnderBothFastHalfModes(
             String moduleName, String entryPoint, String useFastHalf) {
-        CompiledShader compiled = compiler.compileModule(
-                moduleName,
-                entryPoint,
-                Stage.COMPUTE,
-                ShaderCompileOptions.spirv15(Map.of("USE_FAST_HALF", useFastHalf))
+        BackendProfile profile = "1".equals(useFastHalf)
+                ? BackendProfile.TBDR_LOW_BANDWIDTH
+                : BackendProfile.BASELINE_SSBO;
+        CompiledArtifact compiled = compiler.compile(CompileRequest.classpath(
+                moduleName, entryPoint, ShaderStage.COMPUTE,
+                ShaderCompileOptions.spirv15(Map.of(), BackendConfigGenerator.generateOverlay(profile)))
         );
         SpirvTestAssertions.assertValidSpirv(compiled.bytecode());
         SpirvTestAssertions.assertSpirvVersionAtLeast(compiled.bytecode(), 1, 5);
@@ -83,8 +93,8 @@ final class Tier3FastHalfProfileContractTest {
                 StandardCharsets.UTF_8);
         assertTrue(configSrc.contains("typealias fast_half"),
                 "config.slang must define fast_half typealias");
-        assertTrue(configSrc.contains("USE_FAST_HALF"),
-                "config.slang must gate fast_half on USE_FAST_HALF");
+        assertTrue(configSrc.contains("ActivePrecision.Scalar"),
+                "config.slang must bind fast_half through ActivePrecision.Scalar");
 
         String shadingSrc = Files.readString(
                 Path.of("src/main/resources/assets/voxelc/shaders/common/shading_common.slang"),

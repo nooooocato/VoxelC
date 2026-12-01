@@ -1,6 +1,15 @@
-package dev.voxelc.core.shader;
+package dev.voxelc.compiler.backend.refux;
 
+import dev.voxelc.compiler.api.ShaderCompileOptions;
+import dev.voxelc.compiler.api.ShaderMatrixLayout;
+import dev.voxelc.compiler.api.ShaderOptLevel;
+import dev.voxelc.compiler.api.ShaderTarget;
+import dev.voxelc.compiler.api.VirtualShaderOverlay;
+import dev.voxelc.compiler.cache.ShaderCacheKey;
+import io.github.refux.slang.CompileTarget;
 import io.github.refux.slang.GlobalSession;
+import io.github.refux.slang.MatrixLayout;
+import io.github.refux.slang.OptimizationLevel;
 import io.github.refux.slang.Session;
 import io.github.refux.slang.SlangFileSystem;
 
@@ -14,38 +23,15 @@ import java.util.TreeMap;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Function;
 
 /**
- * Bounded pool of Slang sessions keyed by compile configuration (Spec FR-1).
- *
- * <p>What this buys today is <b>module-cache reuse</b>: a Slang session retains parsed modules, so
- * the passes sharing one macro set stop re-parsing {@code common.config}, {@code common.v2_types}
- * and the rest once per pass. Buckets are keyed by the whole compile configuration, so a pass with
- * its own macros (e.g. {@code LARRABEE_OPAQUE_ONLY}) gets its own session and its own cache instead
- * of poisoning the shared one.
- *
- * <p><b>Not</b> cross-config parallelism. See
- * {@link SlangShaderCompiler}'s UPSTREAM LIMITATION note: driving several sessions of one
- * {@link io.github.refux.slang.GlobalSession} from multiple threads faults in
- * {@code slang-compiler.dll}. {@link #MAX_SESSIONS_PER_CONFIG} is therefore {@code 1}; raising it is
- * part of enabling real parallelism once a thread-safe binding exists.
- *
- * <p>A session is never used by two threads at once: {@link #borrow} blocks once every session in a
- * bucket is checked out. Diagnostics are collected per session and reset on borrow, which is sound
- * precisely because of that exclusivity.
+ * Bounded pool of Slang sessions keyed by compile configuration (including virtual overlay digest).
  */
 final class SlangSessionPool implements AutoCloseable {
 
-    /**
-     * Maximum simultaneous sessions per distinct configuration.
-     *
-     * <p>{@code 1} because compilation is serial (upstream native thread-safety limit). Raise this
-     * together with widening {@link SlangShaderCompiler} onto a multi-threaded executor, never on
-     * its own.
-     */
     static final int MAX_SESSIONS_PER_CONFIG = 1;
 
-    /** A session plus the diagnostics sink bound to it at creation time. */
     static final class PooledSession {
         private final Session session;
         private final List<String> diagnostics;
@@ -64,7 +50,6 @@ final class SlangSessionPool implements AutoCloseable {
         }
     }
 
-    /** Bracket returned by {@link #borrow}; closing it returns the session to its bucket. */
     final class Lease implements AutoCloseable {
         private final String configKey;
         private final PooledSession pooled;
@@ -93,48 +78,27 @@ final class SlangSessionPool implements AutoCloseable {
         }
     }
 
-    /** Creates a session bound to {@code options} and a diagnostics sink. */
     @FunctionalInterface
     interface SessionFactory {
         Session create(ShaderCompileOptions options, SlangFileSystem fileSystem, List<String> diagnostics);
     }
 
     private final SessionFactory sessionFactory;
-    private final SlangFileSystem fileSystem;
+    private final Function<VirtualShaderOverlay, SlangFileSystem> fileSystemFactory;
     private final Map<String, ArrayBlockingQueue<PooledSession>> idle = new ConcurrentHashMap<>();
     private final Map<String, AtomicInteger> created = new ConcurrentHashMap<>();
-    private final Map<String, String> canonicalByKey = new ConcurrentHashMap<>();
     private volatile boolean closed;
 
-    /**
-     * Creates a pool.
-     *
-     * @param sessionFactory factory creating a session for a compile configuration
-     * @param fileSystem     file system resolving shader modules for every session
-     */
-    SlangSessionPool(SessionFactory sessionFactory, SlangFileSystem fileSystem) {
+    SlangSessionPool(
+            SessionFactory sessionFactory,
+            Function<VirtualShaderOverlay, SlangFileSystem> fileSystemFactory) {
         this.sessionFactory = Objects.requireNonNull(sessionFactory, "sessionFactory");
-        this.fileSystem = Objects.requireNonNull(fileSystem, "fileSystem");
+        this.fileSystemFactory = Objects.requireNonNull(fileSystemFactory, "fileSystemFactory");
     }
 
-    /**
-     * Borrows a session for {@code options}, creating one if its bucket still has room, and clears
-     * the session's diagnostic buffer.
-     *
-     * <p>The bucket is keyed by the whole compile configuration (macros, target, profile) <em>only</em>.
-     * Different entry points of the same module (<em>resolve</em>'s {@code vertexMain} and
-     * {@code fragmentMain}) deliberately share a session: a Slang session distinguishes entry points
-     * at link time, so both stage variants get correct codegen from one parsed module. The disk
-     * cache key is what has to separate them ({@link ShaderCacheKey} includes the entry point), not
-     * the session.
-     *
-     * @param options compile options identifying the bucket
-     * @return lease that returns the session on {@link Lease#close()}
-     */
     Lease borrow(ShaderCompileOptions options) {
         Objects.requireNonNull(options, "options");
         String key = configKey(options);
-        canonicalByKey.put(key, canonical(options));
         ArrayBlockingQueue<PooledSession> bucket =
                 idle.computeIfAbsent(key, _ -> new ArrayBlockingQueue<>(MAX_SESSIONS_PER_CONFIG));
 
@@ -152,14 +116,14 @@ final class SlangSessionPool implements AutoCloseable {
             if (counter.get() < MAX_SESSIONS_PER_CONFIG) {
                 counter.incrementAndGet();
                 List<String> diagnostics = Collections.synchronizedList(new ArrayList<>());
+                SlangFileSystem fs = fileSystemFactory.apply(options.overlay());
                 PooledSession fresh = new PooledSession(
-                        sessionFactory.create(options, fileSystem, diagnostics), diagnostics);
+                        sessionFactory.create(options, fs, diagnostics), diagnostics);
                 return new Lease(key, fresh);
             }
         }
 
         try {
-            // Every session in this bucket is checked out: wait for one to come back.
             PooledSession returned = bucket.take();
             returned.diagnostics().clear();
             return new Lease(key, returned);
@@ -176,24 +140,15 @@ final class SlangSessionPool implements AutoCloseable {
         }
     }
 
-    /**
-     * Creates a session using the standard VoxelC configuration.
-     *
-     * @param globalSession global Slang session
-     * @param options       compile options
-     * @param fileSystem    module file system
-     * @param diagnostics   diagnostics sink bound to the session
-     * @return created session
-     */
     static Session defaultSessionFactory(
             GlobalSession globalSession,
             ShaderCompileOptions options,
             SlangFileSystem fileSystem,
             List<String> diagnostics) {
         var builder = globalSession.newSession()
-                .target(options.target(), targetOpts -> targetOpts.profile(options.profile()))
-                .matrixLayout(options.matrixLayout())
-                .optimization(options.optimizationLevel())
+                .target(toRefuxTarget(options.target()), targetOpts -> targetOpts.profile(options.profile()))
+                .matrixLayout(toRefuxMatrixLayout(options.matrixLayout()))
+                .optimization(toRefuxOptLevel(options.optimizationLevel()))
                 .searchPath(Path.of("."))
                 .fileSystem(fileSystem)
                 .onDiagnostics(diagnostics::add);
@@ -206,24 +161,51 @@ final class SlangSessionPool implements AutoCloseable {
         return builder.create();
     }
 
-    /** @return number of distinct session configurations currently known. */
+    static CompileTarget toRefuxTarget(ShaderTarget target) {
+        return switch (target) {
+            case SPIRV -> CompileTarget.SPIRV;
+            case SPIRV_ASM -> CompileTarget.SPIRV_ASM;
+            case GLSL -> CompileTarget.GLSL;
+            case HLSL -> CompileTarget.HLSL;
+            case WGSL -> CompileTarget.WGSL;
+            case METAL -> CompileTarget.METAL;
+            case DXIL -> CompileTarget.DXIL;
+            case PTX -> CompileTarget.PTX;
+        };
+    }
+
+    private static MatrixLayout toRefuxMatrixLayout(ShaderMatrixLayout layout) {
+        return switch (layout) {
+            case COLUMN_MAJOR -> MatrixLayout.COLUMN_MAJOR;
+            case ROW_MAJOR -> MatrixLayout.ROW_MAJOR;
+        };
+    }
+
+    private static OptimizationLevel toRefuxOptLevel(ShaderOptLevel level) {
+        return switch (level) {
+            case NONE -> OptimizationLevel.NONE;
+            case DEFAULT -> OptimizationLevel.DEFAULT;
+            case HIGH -> OptimizationLevel.HIGH;
+            case MAXIMAL -> OptimizationLevel.MAXIMAL;
+        };
+    }
+
     int bucketCount() {
         return idle.size();
     }
 
-    /** @return total number of sessions created so far. */
     int sessionsCreated() {
         return created.values().stream().mapToInt(AtomicInteger::get).sum();
     }
 
-    /** @return canonical config text for {@code options}, for logging and tests. */
     static String canonical(ShaderCompileOptions options) {
-        StringBuilder sb = new StringBuilder(192);
+        StringBuilder sb = new StringBuilder(224);
         sb.append("target=").append(options.target());
         sb.append("|profile=").append(options.profile());
         sb.append("|matrix=").append(options.matrixLayout());
         sb.append("|opt=").append(options.optimizationLevel());
         sb.append("|caps=").append(String.join(",", options.capabilities()));
+        sb.append("|overlay=").append(options.overlay().contentDigest());
         sb.append("|defines=");
         boolean first = true;
         for (Map.Entry<String, String> entry : new TreeMap<>(options.defines()).entrySet()) {
@@ -252,7 +234,6 @@ final class SlangSessionPool implements AutoCloseable {
         }
         idle.clear();
         created.clear();
-        canonicalByKey.clear();
         for (PooledSession pooled : toClose) {
             pooled.session().close();
         }

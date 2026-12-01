@@ -1,6 +1,6 @@
 package dev.voxelc.core.vulkan.runtime;
 
-import dev.voxelc.core.shader.ShaderArtifactCache;
+import dev.voxelc.compiler.cache.ShaderArtifactCache;
 import dev.voxelc.core.vulkan.compute.ComputePassId;
 import dev.voxelc.core.vulkan.compute.DescriptorPlan;
 import org.lwjgl.PointerBuffer;
@@ -19,6 +19,7 @@ import org.lwjgl.vulkan.VkPipelineShaderStageCreateInfo;
 import org.lwjgl.vulkan.VkPipelineShaderStageRequiredSubgroupSizeCreateInfo;
 import org.lwjgl.vulkan.VkPushConstantRange;
 import org.lwjgl.vulkan.VkShaderModuleCreateInfo;
+import org.lwjgl.vulkan.VkSpecializationInfo;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -126,8 +127,42 @@ public final class VulkanComputePipelineSet implements AutoCloseable {
             ShaderArtifactCache artifactCache,
             String pipelineCacheKey
     ) {
+        this(device, spirvByPass, bindlessSet1Layout, subgroupSizeControlEnabled,
+                minSubgroupSize, maxSubgroupSize, artifactCache, pipelineCacheKey,
+                SpecializationConstants.DEFAULT);
+    }
+
+    /**
+     * Compiles native Vulkan compute pipelines for every pass in {@code spirvByPass}, optionally
+     * warming and persisting a Vulkan {@code VkPipelineCache} via {@code artifactCache} and
+     * binding Tier B {@link SpecializationConstants}.
+     *
+     * @param device                     active Vulkan 1.2+ logical device
+     * @param spirvByPass                map containing SPIR-V 1.5 bytecode for all 11 {@link ComputePassId}s
+     * @param bindlessSet1Layout         optional {@code set=1} bindless {@code VkDescriptorSetLayout} ({@code 0L} if unused)
+     * @param subgroupSizeControlEnabled whether subgroup size control is enabled on the device
+     * @param minSubgroupSize            minimum supported subgroup size from device properties
+     * @param maxSubgroupSize            maximum supported subgroup size from device properties
+     * @param artifactCache              optional disk cache for {@code VkPipelineCache} persistence
+     * @param pipelineCacheKey           hardware/driver identity key for {@code artifactCache}
+     * @param specializationConstants    Tier B scalar specialization constants
+     */
+    public VulkanComputePipelineSet(
+            VkDevice device,
+            Map<ComputePassId, byte[]> spirvByPass,
+            long bindlessSet1Layout,
+            boolean subgroupSizeControlEnabled,
+            int minSubgroupSize,
+            int maxSubgroupSize,
+            ShaderArtifactCache artifactCache,
+            String pipelineCacheKey,
+            SpecializationConstants specializationConstants
+    ) {
         this.device = Objects.requireNonNull(device, "device");
         Objects.requireNonNull(spirvByPass, "spirvByPass");
+        SpecializationConstants resolvedSpec = specializationConstants != null
+                ? specializationConstants
+                : SpecializationConstants.DEFAULT;
 
         try {
             withPipelineCache(artifactCache, pipelineCacheKey, new LwjglPipelineCacheOps(device), pipelineCache -> {
@@ -145,7 +180,8 @@ public final class VulkanComputePipelineSet implements AutoCloseable {
                                     subgroupSizeControlEnabled,
                                     minSubgroupSize,
                                     maxSubgroupSize,
-                                    pipelineCache));
+                                    pipelineCache,
+                                    resolvedSpec));
                 }
             });
         } catch (RuntimeException ex) {
@@ -178,7 +214,8 @@ public final class VulkanComputePipelineSet implements AutoCloseable {
             boolean subgroupSizeControlEnabled,
             int minSubgroupSize,
             int maxSubgroupSize,
-            long pipelineCache
+            long pipelineCache,
+            SpecializationConstants specializationConstants
     ) {
         String spirvEntryPoint = extractSpirvEntryPointName(spirv, passId.entryPoint());
         long shaderModule = createShaderModule(spirv);
@@ -189,10 +226,12 @@ public final class VulkanComputePipelineSet implements AutoCloseable {
                 spirvEntryPoint,
                 shaderModule,
                 pipelineLayout,
+                spirv,
                 subgroupSizeControlEnabled,
                 minSubgroupSize,
                 maxSubgroupSize,
-                pipelineCache);
+                pipelineCache,
+                specializationConstants);
         return new PassPipeline(passId, shaderModule, set0Layout, pipelineLayout, pipeline);
     }
 
@@ -273,17 +312,21 @@ public final class VulkanComputePipelineSet implements AutoCloseable {
             String entryPointName,
             long shaderModule,
             long pipelineLayout,
+            byte[] spirv,
             boolean subgroupSizeControlEnabled,
             int minSubgroupSize,
             int maxSubgroupSize,
-            long pipelineCache
+            long pipelineCache,
+            SpecializationConstants specializationConstants
     ) {
         try (MemoryStack stack = MemoryStack.stackPush()) {
+            VkSpecializationInfo specInfo = specializationConstants.toVkSpecializationInfo(stack);
             VkPipelineShaderStageCreateInfo stage = VkPipelineShaderStageCreateInfo.calloc(stack)
                     .sType(VK10.VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO)
                     .stage(VK10.VK_SHADER_STAGE_COMPUTE_BIT)
                     .module(shaderModule)
-                    .pName(stack.UTF8(entryPointName));
+                    .pName(stack.UTF8(entryPointName))
+                    .pSpecializationInfo(specInfo);
 
             if (shouldRequireSubgroupSize32(passId, subgroupSizeControlEnabled, minSubgroupSize, maxSubgroupSize)) {
                 VkPipelineShaderStageRequiredSubgroupSizeCreateInfo subgroupInfo =
@@ -293,18 +336,27 @@ public final class VulkanComputePipelineSet implements AutoCloseable {
                 stage.pNext(subgroupInfo);
             }
 
+            boolean isaEnabled = dev.voxelc.api.DiagnosticsSpi.isShaderIsaInspectionEnabled();
+            boolean isaExtSupported = device.getCapabilities().VK_KHR_pipeline_executable_properties;
+            int createFlags = PipelineExecutableInspector.resolvePipelineCreateFlags(isaEnabled, isaExtSupported);
+
             VkComputePipelineCreateInfo.Buffer info = VkComputePipelineCreateInfo.calloc(1, stack)
                     .sType(VK10.VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO)
+                    .flags(createFlags)
                     .stage(stage)
                     .layout(pipelineLayout);
 
+            long effectiveCache = createFlags != 0 ? VK10.VK_NULL_HANDLE : pipelineCache;
             LongBuffer pPipeline = stack.mallocLong(1);
-            int err = VK10.vkCreateComputePipelines(device, pipelineCache, info, null, pPipeline);
+            int err = VK10.vkCreateComputePipelines(device, effectiveCache, info, null, pPipeline);
             if (err != VK10.VK_SUCCESS) {
                 throw new IllegalStateException(
                         "vkCreateComputePipelines failed for " + passId + " with VkResult " + err);
             }
-            return pPipeline.get(0);
+            long pipeline = pPipeline.get(0);
+            PipelineExecutableInspector.captureAndPublishIfEnabled(
+                    device, passId, pipeline, spirv, isaExtSupported);
+            return pipeline;
         }
     }
 

@@ -1,7 +1,13 @@
 package dev.voxelc.core.shader;
 
+import dev.voxelc.compiler.api.CompileRequest;
+import dev.voxelc.compiler.api.CompiledArtifact;
+import dev.voxelc.compiler.api.ShaderCompileOptions;
+import dev.voxelc.compiler.api.ShaderCompilerBackend;
+import dev.voxelc.compiler.backend.refux.RefuxSlangBackend;
+
 import dev.voxelc.testutil.SpirvTestAssertions;
-import io.github.refux.slang.Stage;
+import dev.voxelc.compiler.api.ShaderStage;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -27,11 +33,11 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  */
 final class Tier1MicroArchContractTest {
 
-    private static SlangShaderCompiler compiler;
+    private static ShaderCompilerBackend compiler;
 
     @BeforeAll
     static void setUp() {
-        compiler = new SlangShaderCompiler();
+        compiler = new RefuxSlangBackend();
     }
 
     @AfterAll
@@ -52,15 +58,12 @@ final class Tier1MicroArchContractTest {
 
     @Test
     void rasterLarrabeeUsesSubblockMajorLayoutDirtyMaskAndCompiles() throws IOException {
-        CompiledShader compiled = compiler.compileModule(
-                "passes/raster_larrabee",
-                "rasterLarrabeeMain",
-                Stage.COMPUTE,
-                ShaderCompileOptions.spirv15(Map.of(
+        CompiledArtifact compiled = compiler.compile(CompileRequest.classpath(
+                "passes/raster_larrabee", "rasterLarrabeeMain", ShaderStage.COMPUTE, ShaderCompileOptions.spirv15(Map.of(
                         "USE_SHARED_INT64_ATOMICS", "0",
                         "RASTER_BATCH_SIZE", "8",
                         "HEAVY_TILE_CHUNK_QUADS", "256"
-                ))
+                )))
         );
         SpirvTestAssertions.assertValidSpirv(compiled.bytecode());
         SpirvTestAssertions.assertSpirvVersionAtLeast(compiled.bytecode(), 1, 5);
@@ -79,11 +82,8 @@ final class Tier1MicroArchContractTest {
 
     @Test
     void rasterTranslucentUsesSubblockMajorLayoutAndCompiles() throws IOException {
-        CompiledShader compiled = compiler.compileModule(
-                "passes/raster_translucent",
-                "rasterTranslucentMain",
-                Stage.COMPUTE,
-                ShaderCompileOptions.spirv15()
+        CompiledArtifact compiled = compiler.compile(CompileRequest.classpath(
+                "passes/raster_translucent", "rasterTranslucentMain", ShaderStage.COMPUTE, ShaderCompileOptions.spirv15())
         );
         SpirvTestAssertions.assertValidSpirv(compiled.bytecode());
         SpirvTestAssertions.assertSpirvVersionAtLeast(compiled.bytecode(), 1, 5);
@@ -97,12 +97,12 @@ final class Tier1MicroArchContractTest {
 
     @Test
     void quadSetupAndDynamicOptimizeMetaOffsetWaveAggAndRowIncrement() throws IOException {
-        CompiledShader setup = compiler.compileModule(
-                "passes/quad_setup", "quadSetupMain", Stage.COMPUTE, ShaderCompileOptions.spirv15());
+        CompiledArtifact setup = compiler.compile(CompileRequest.classpath(
+                "passes/quad_setup", "quadSetupMain", ShaderStage.COMPUTE, ShaderCompileOptions.spirv15()));
         SpirvTestAssertions.assertValidSpirv(setup.bytecode());
 
-        CompiledShader setupDyn = compiler.compileModule(
-                "passes/quad_setup_dynamic", "quadSetupDynamicMain", Stage.COMPUTE, ShaderCompileOptions.spirv15());
+        CompiledArtifact setupDyn = compiler.compile(CompileRequest.classpath(
+                "passes/quad_setup_dynamic", "quadSetupDynamicMain", ShaderStage.COMPUTE, ShaderCompileOptions.spirv15()));
         SpirvTestAssertions.assertValidSpirv(setupDyn.bytecode());
 
         String setupSrc = Files.readString(

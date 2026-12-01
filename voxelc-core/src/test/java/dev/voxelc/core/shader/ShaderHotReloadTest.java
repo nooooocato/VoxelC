@@ -1,5 +1,7 @@
 package dev.voxelc.core.shader;
 
+import dev.voxelc.compiler.api.ShaderCompilationException;
+
 import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;

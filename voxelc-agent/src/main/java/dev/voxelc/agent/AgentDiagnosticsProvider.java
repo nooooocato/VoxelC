@@ -1,10 +1,12 @@
 package dev.voxelc.agent;
 
+import dev.voxelc.agent.inspector.ShaderIsaStore;
 import dev.voxelc.api.ControlHostBridge;
 import dev.voxelc.api.DetailedHudProvider;
 import dev.voxelc.api.DiagnosticsProvider;
 import dev.voxelc.api.FrameTelemetryRecord;
 import dev.voxelc.api.GpuDiagnosticsReader;
+import dev.voxelc.api.ShaderInspectionSink;
 import dev.voxelc.api.TelemetrySink;
 
 import java.util.Objects;
@@ -22,6 +24,7 @@ public final class AgentDiagnosticsProvider implements DiagnosticsProvider {
     private final FfmGpuDiagnosticsReader gpuDiagnosticsReader;
     private final DetailedF7HudFormatter detailedHudFormatter;
     private final AgentTelemetrySink telemetrySink;
+    private final ShaderIsaStore shaderIsaStore;
     private volatile ControlHostBridge attachedHost = ControlHostBridge.NO_OP;
 
     /**
@@ -30,7 +33,18 @@ public final class AgentDiagnosticsProvider implements DiagnosticsProvider {
      * @param telemetryRing 120-frame rolling ring buffer
      */
     public AgentDiagnosticsProvider(FrameTelemetryRing telemetryRing) {
+        this(telemetryRing, new ShaderIsaStore());
+    }
+
+    /**
+     * Creates a new agent diagnostics provider backed by the given telemetry ring and shader ISA store.
+     *
+     * @param telemetryRing  120-frame rolling ring buffer
+     * @param shaderIsaStore store receiving captured pipeline executable reports
+     */
+    public AgentDiagnosticsProvider(FrameTelemetryRing telemetryRing, ShaderIsaStore shaderIsaStore) {
         this.telemetryRing = Objects.requireNonNull(telemetryRing, "telemetryRing");
+        this.shaderIsaStore = Objects.requireNonNull(shaderIsaStore, "shaderIsaStore");
         this.gpuDiagnosticsReader = new FfmGpuDiagnosticsReader();
         this.detailedHudFormatter = new DetailedF7HudFormatter(telemetryRing);
         this.telemetrySink = new AgentTelemetrySink(telemetryRing);
@@ -54,6 +68,25 @@ public final class AgentDiagnosticsProvider implements DiagnosticsProvider {
     @Override
     public GpuDiagnosticsReader gpuDiagnosticsReader() {
         return gpuDiagnosticsReader;
+    }
+
+    @Override
+    public boolean shaderIsaInspectionEnabled() {
+        return true;
+    }
+
+    @Override
+    public ShaderInspectionSink shaderInspectionSink() {
+        return shaderIsaStore;
+    }
+
+    /**
+     * Returns the backing {@link ShaderIsaStore}.
+     *
+     * @return shader ISA store
+     */
+    public ShaderIsaStore shaderIsaStore() {
+        return shaderIsaStore;
     }
 
     @Override

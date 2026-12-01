@@ -1,9 +1,17 @@
 package dev.voxelc.core.shader;
 
+import dev.voxelc.compiler.api.CompileRequest;
+import dev.voxelc.compiler.api.CompiledArtifact;
+import dev.voxelc.compiler.api.ShaderCompileOptions;
+import dev.voxelc.compiler.api.ShaderCompilerBackend;
+import dev.voxelc.compiler.backend.refux.RefuxSlangBackend;
+
+import dev.voxelc.core.hardware.BackendConfigGenerator;
+import dev.voxelc.core.hardware.BackendProfile;
 import dev.voxelc.core.hardware.CapabilityEvaluator;
 import dev.voxelc.core.hardware.VulkanPhysicalDeviceProber;
 import dev.voxelc.testutil.SpirvTestAssertions;
-import io.github.refux.slang.Stage;
+import dev.voxelc.compiler.api.ShaderStage;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -30,11 +38,11 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  */
 final class Tier2HiZAndSamplerMinmaxContractTest {
 
-    private static SlangShaderCompiler compiler;
+    private static ShaderCompilerBackend compiler;
 
     @BeforeAll
     static void setUp() {
-        compiler = new SlangShaderCompiler();
+        compiler = new RefuxSlangBackend();
     }
 
     @AfterAll
@@ -77,36 +85,35 @@ final class Tier2HiZAndSamplerMinmaxContractTest {
     }
 
     @Test
-    void quadMathCompilesWithSamplerFilterMinmaxMacro() throws IOException {
-        CompiledShader minMaxOn = compiler.compileModule(
-                "passes/quad_setup",
-                "quadSetupMain",
-                Stage.COMPUTE,
-                ShaderCompileOptions.spirv15(Map.of("USE_SAMPLER_FILTER_MINMAX", "1"))
+    void quadMathCompilesWithSamplerFilterMinmaxProfile() throws IOException {
+        CompiledArtifact minMaxOn = compiler.compile(CompileRequest.classpath(
+                "passes/quad_setup", "quadSetupMain", ShaderStage.COMPUTE,
+                ShaderCompileOptions.spirv15(Map.of(), BackendConfigGenerator.generateOverlay(BackendProfile.IMR_IMAGE64_MINMAX)))
         );
         SpirvTestAssertions.assertValidSpirv(minMaxOn.bytecode());
 
-        CompiledShader minMaxOff = compiler.compileModule(
-                "passes/quad_setup",
-                "quadSetupMain",
-                Stage.COMPUTE,
-                ShaderCompileOptions.spirv15(Map.of("USE_SAMPLER_FILTER_MINMAX", "0"))
+        CompiledArtifact minMaxOff = compiler.compile(CompileRequest.classpath(
+                "passes/quad_setup", "quadSetupMain", ShaderStage.COMPUTE,
+                ShaderCompileOptions.spirv15(Map.of(), BackendConfigGenerator.generateOverlay(BackendProfile.BASELINE_SSBO)))
         );
         SpirvTestAssertions.assertValidSpirv(minMaxOff.bytecode());
 
         String mathSrc = Files.readString(
                 Path.of("src/main/resources/assets/voxelc/shaders/common/quad_math.slang"),
                 StandardCharsets.UTF_8);
-        assertTrue(mathSrc.contains("USE_SAMPLER_FILTER_MINMAX"),
-                "quad_math.slang must gate hardware MIN reduction sampling on USE_SAMPLER_FILTER_MINMAX");
-        assertTrue(mathSrc.contains("SampleLevel("),
-                "quad_math.slang must use SampleLevel for hardware MIN reduction");
+        assertTrue(mathSrc.contains("ActiveHiZQuery.isOccluded"),
+                "quad_math.slang must dispatch Hi-Z queries through ActiveHiZQuery interface");
+        String ifacesSrc = Files.readString(
+                Path.of("src/main/resources/assets/voxelc/shaders/common/backend_interfaces.slang"),
+                StandardCharsets.UTF_8);
+        assertTrue(ifacesSrc.contains("HiZMinmaxSampler") && ifacesSrc.contains("SampleLevel("),
+                "backend_interfaces.slang must implement HiZMinmaxSampler using SampleLevel");
     }
 
     @Test
     void hizBuildAndExecutorUseTwoStageMergedDispatch() throws IOException {
-        CompiledShader hiz = compiler.compileModule(
-                "passes/hiz_build", "hiZBuildMain", Stage.COMPUTE, ShaderCompileOptions.spirv15());
+        CompiledArtifact hiz = compiler.compile(CompileRequest.classpath(
+                "passes/hiz_build", "hiZBuildMain", ShaderStage.COMPUTE, ShaderCompileOptions.spirv15()));
         SpirvTestAssertions.assertValidSpirv(hiz.bytecode());
         SpirvTestAssertions.assertSpirvVersionAtLeast(hiz.bytecode(), 1, 5);
 

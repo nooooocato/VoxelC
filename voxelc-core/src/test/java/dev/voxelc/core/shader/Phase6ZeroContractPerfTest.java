@@ -1,7 +1,13 @@
 package dev.voxelc.core.shader;
 
+import dev.voxelc.compiler.api.CompileRequest;
+import dev.voxelc.compiler.api.CompiledArtifact;
+import dev.voxelc.compiler.api.ShaderCompileOptions;
+import dev.voxelc.compiler.api.ShaderCompilerBackend;
+import dev.voxelc.compiler.backend.refux.RefuxSlangBackend;
+
 import dev.voxelc.testutil.SpirvTestAssertions;
-import io.github.refux.slang.Stage;
+import dev.voxelc.compiler.api.ShaderStage;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -24,11 +30,11 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  */
 final class Phase6ZeroContractPerfTest {
 
-    private static SlangShaderCompiler compiler;
+    private static ShaderCompilerBackend compiler;
 
     @BeforeAll
     static void setUp() {
-        compiler = new SlangShaderCompiler();
+        compiler = new RefuxSlangBackend();
     }
 
     @AfterAll
@@ -46,11 +52,8 @@ final class Phase6ZeroContractPerfTest {
         assertTrue(src.contains("occCount == 0u && occQuads == 0u"),
                 "tile_prefix_sum.slang must explicitly zero Phase-2 indirect on 0 occlusion");
 
-        CompiledShader compiled = compiler.compileModule(
-                "passes/tile_prefix_sum",
-                "tilePrefixSumMain",
-                Stage.COMPUTE,
-                ShaderCompileOptions.spirv15(Map.of()));
+        CompiledArtifact compiled = compiler.compile(CompileRequest.classpath(
+                "passes/tile_prefix_sum", "tilePrefixSumMain", ShaderStage.COMPUTE, ShaderCompileOptions.spirv15(Map.of())));
         SpirvTestAssertions.assertValidSpirv(compiled.bytecode());
         SpirvTestAssertions.assertSpirvVersionAtLeast(compiled.bytecode(), 1, 5);
     }
@@ -62,21 +65,16 @@ final class Phase6ZeroContractPerfTest {
                 StandardCharsets.UTF_8);
         assertTrue(src.contains("discard;"), "resolve.slang must discard sky pixels");
 
-        String glsl = compiler.compileModule(
-                "resolve",
-                "fragmentMain",
-                ShaderCompileOptions.glsl460(Map.of("VOXELC_WRITE_DEPTH", "1")))
+        String glsl = compiler.compile(CompileRequest.classpath(
+                "resolve", "fragmentMain", ShaderCompileOptions.glsl460(Map.of("VOXELC_WRITE_DEPTH", "1"))))
                 .asUtf8Text();
         assertTrue(glsl.contains("discard;"), "compiled resolve GLSL must retain sky discard");
     }
 
     @Test
     void blitVoxelCompilesCleanlyWithEmptyTileFastPath() {
-        CompiledShader compiled = compiler.compileModule(
-                "passes/blit_voxel",
-                "blitVoxelMain",
-                Stage.COMPUTE,
-                ShaderCompileOptions.spirv15(Map.of()));
+        CompiledArtifact compiled = compiler.compile(CompileRequest.classpath(
+                "passes/blit_voxel", "blitVoxelMain", ShaderStage.COMPUTE, ShaderCompileOptions.spirv15(Map.of())));
         SpirvTestAssertions.assertValidSpirv(compiled.bytecode());
         SpirvTestAssertions.assertSpirvVersionAtLeast(compiled.bytecode(), 1, 5);
     }

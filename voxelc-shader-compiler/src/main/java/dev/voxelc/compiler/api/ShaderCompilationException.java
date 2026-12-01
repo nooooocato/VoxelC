@@ -1,7 +1,7 @@
-package dev.voxelc.core.shader;
+package dev.voxelc.compiler.api;
 
 /**
- * Unchecked exception thrown when Slang shader compilation or linking fails.
+ * Unchecked exception thrown when shader compilation or linking fails.
  */
 public final class ShaderCompilationException extends RuntimeException {
 
@@ -11,7 +11,7 @@ public final class ShaderCompilationException extends RuntimeException {
     /**
      * Creates a new shader compilation exception.
      *
-     * @param moduleName  logical Slang module name
+     * @param moduleName  logical shader module name
      * @param message     concise summary of the failure
      * @param diagnostics raw compiler diagnostic output, or empty if unavailable
      */
@@ -24,10 +24,10 @@ public final class ShaderCompilationException extends RuntimeException {
     /**
      * Creates a new shader compilation exception with an underlying cause.
      *
-     * @param moduleName  logical Slang module name
+     * @param moduleName  logical shader module name
      * @param message     concise summary of the failure
      * @param diagnostics raw compiler diagnostic output, or empty if unavailable
-     * @param cause       underlying exception thrown by {@code slang-java}
+     * @param cause       underlying exception thrown by the compiler backend
      */
     public ShaderCompilationException(
             String moduleName,
@@ -49,7 +49,7 @@ public final class ShaderCompilationException extends RuntimeException {
     }
 
     /**
-     * Returns the raw Slang compiler diagnostics, if any.
+     * Returns the raw compiler diagnostics, if any.
      *
      * @return diagnostic text (never {@code null})
      */
@@ -59,8 +59,8 @@ public final class ShaderCompilationException extends RuntimeException {
 
     private static String formatMessage(String moduleName, String message, String diagnostics) {
         if (diagnostics == null || diagnostics.isBlank()) {
-            return "Slang compilation failed for '" + moduleName + "': " + message;
+            return "Shader compilation failed for '" + moduleName + "': " + message;
         }
-        return "Slang compilation failed for '" + moduleName + "': " + message + "\n" + diagnostics;
+        return "Shader compilation failed for '" + moduleName + "': " + message + "\n" + diagnostics;
     }
 }

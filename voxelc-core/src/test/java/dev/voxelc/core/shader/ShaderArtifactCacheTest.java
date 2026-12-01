@@ -1,5 +1,8 @@
 package dev.voxelc.core.shader;
 
+import dev.voxelc.compiler.cache.ShaderArtifactCache;
+import dev.voxelc.compiler.cache.ShaderCacheKey;
+
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;

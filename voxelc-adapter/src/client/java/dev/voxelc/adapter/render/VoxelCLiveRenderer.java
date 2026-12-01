@@ -16,12 +16,15 @@ import dev.voxelc.api.FrameTelemetryRecord;
 import dev.voxelc.api.HardwareSnapshot;
 import dev.voxelc.core.VoxelCCore;
 import dev.voxelc.core.hardware.AdaptiveParameterSolver;
+import dev.voxelc.core.hardware.BackendProfile;
 import dev.voxelc.core.hardware.CapabilityEvaluator;
 import dev.voxelc.core.hardware.VulkanPhysicalDeviceProber;
-import dev.voxelc.core.shader.ShaderArtifactCache;
+import dev.voxelc.compiler.api.ShaderCompilerBackend;
+import dev.voxelc.compiler.backend.refux.RefuxSlangBackend;
+import dev.voxelc.compiler.cache.ShaderArtifactCache;
 import dev.voxelc.core.shader.ShaderPackHotReloadBridge;
-import dev.voxelc.core.shader.SlangShaderCompiler;
 import dev.voxelc.core.vulkan.compute.ComputePassId;
+import dev.voxelc.core.vulkan.runtime.SpecializationConstants;
 import dev.voxelc.core.vulkan.runtime.VulkanComputePipelineSet;
 import java.io.IOException;
 import java.nio.file.Path;
@@ -132,8 +135,31 @@ public final class VoxelCLiveRenderer implements AutoCloseable {
             String resolveFragDepthGlsl,
             String resolveFragDiffGlsl,
             long compileElapsedMs,
+            BackendProfile backendProfile,
+            SpecializationConstants specializationConstants,
             PrebuiltComputeHolder prebuiltCompute
     ) {
+        public CompiledPipelineBundle {
+            backendProfile = backendProfile != null ? backendProfile : BackendProfile.BASELINE_SSBO;
+            specializationConstants = specializationConstants != null
+                    ? specializationConstants
+                    : SpecializationConstants.DEFAULT;
+        }
+
+        public CompiledPipelineBundle(
+                EnumMap<ComputePassId, byte[]> computeSpirv,
+                String resolveVertGlsl,
+                String resolveFragNoDepthGlsl,
+                String resolveFragDepthGlsl,
+                String resolveFragDiffGlsl,
+                long compileElapsedMs,
+                PrebuiltComputeHolder prebuiltCompute
+        ) {
+            this(computeSpirv, resolveVertGlsl, resolveFragNoDepthGlsl,
+                    resolveFragDepthGlsl, resolveFragDiffGlsl, compileElapsedMs,
+                    BackendProfile.BASELINE_SSBO, SpecializationConstants.DEFAULT, prebuiltCompute);
+        }
+
         public CompiledPipelineBundle(
                 EnumMap<ComputePassId, byte[]> computeSpirv,
                 String resolveVertGlsl,
@@ -143,7 +169,8 @@ public final class VoxelCLiveRenderer implements AutoCloseable {
                 long compileElapsedMs
         ) {
             this(computeSpirv, resolveVertGlsl, resolveFragNoDepthGlsl,
-                    resolveFragDepthGlsl, resolveFragDiffGlsl, compileElapsedMs, null);
+                    resolveFragDepthGlsl, resolveFragDiffGlsl, compileElapsedMs,
+                    BackendProfile.BASELINE_SSBO, SpecializationConstants.DEFAULT, null);
         }
 
         public CompiledPipelineBundle(
@@ -153,11 +180,13 @@ public final class VoxelCLiveRenderer implements AutoCloseable {
                 String resolveFragDepthGlsl,
                 long compileElapsedMs
         ) {
-            this(computeSpirv, resolveVertGlsl, resolveFragNoDepthGlsl, resolveFragDepthGlsl, "", compileElapsedMs, null);
+            this(computeSpirv, resolveVertGlsl, resolveFragNoDepthGlsl, resolveFragDepthGlsl, "",
+                    compileElapsedMs, BackendProfile.BASELINE_SSBO, SpecializationConstants.DEFAULT, null);
         }
 
         public static final CompiledPipelineBundle EMPTY = new CompiledPipelineBundle(
-                new EnumMap<>(ComputePassId.class), "", "", "", "", 0L, null);
+                new EnumMap<>(ComputePassId.class), "", "", "", "", 0L,
+                BackendProfile.BASELINE_SSBO, SpecializationConstants.DEFAULT, null);
 
         public boolean isCompiled() {
             return computeSpirv.size() == ComputePassId.PASS_COUNT
@@ -169,7 +198,8 @@ public final class VoxelCLiveRenderer implements AutoCloseable {
         CompiledPipelineBundle withPrebuiltCompute(PrebuiltComputeHolder holder) {
             return new CompiledPipelineBundle(
                     computeSpirv, resolveVertGlsl, resolveFragNoDepthGlsl,
-                    resolveFragDepthGlsl, resolveFragDiffGlsl, compileElapsedMs, holder);
+                    resolveFragDepthGlsl, resolveFragDiffGlsl, compileElapsedMs,
+                    backendProfile, specializationConstants, holder);
         }
 
         VulkanComputePipelineSet takePrebuiltCompute(
@@ -189,7 +219,7 @@ public final class VoxelCLiveRenderer implements AutoCloseable {
     private final VoxelCControlController controller;
     private final VulkanBackendPort backendPort;
     private final TerrainCoordinator terrainCoordinator;
-    private final Supplier<SlangShaderCompiler> compilerFactory;
+    private final Supplier<ShaderCompilerBackend> compilerFactory;
     private final LongSupplier nanoTimeSupplier;
     private final ShaderPackHotReloadBridge<CompiledPipelineBundle> hotReloadBridge;
     private final VoxelCGpuBridge gpuBridge = new VoxelCGpuBridge();
@@ -260,8 +290,8 @@ public final class VoxelCLiveRenderer implements AutoCloseable {
         }
     }
 
-    static Supplier<SlangShaderCompiler> diskCachingCompilerFactory(ShaderArtifactCache cache) {
-        return () -> new SlangShaderCompiler(
+    static Supplier<ShaderCompilerBackend> diskCachingCompilerFactory(ShaderArtifactCache cache) {
+        return () -> new RefuxSlangBackend(
                 VoxelCLiveRenderer.class.getClassLoader(),
                 "assets/voxelc/shaders/",
                 cache,
@@ -269,7 +299,7 @@ public final class VoxelCLiveRenderer implements AutoCloseable {
     }
 
     /**
-     * Creates a live renderer using the default {@link SlangShaderCompiler} and {@link System#nanoTime()}.
+     * Creates a live renderer using the default {@link RefuxSlangBackend} and {@link System#nanoTime()}.
      *
      * @param controller         runtime control controller
      * @param backendPort        Vulkan backend port
@@ -301,14 +331,14 @@ public final class VoxelCLiveRenderer implements AutoCloseable {
      * @param controller         runtime control controller
      * @param backendPort        Vulkan backend port
      * @param terrainCoordinator background terrain coordinator
-     * @param compilerFactory    factory creating {@link SlangShaderCompiler} instances
+     * @param compilerFactory    factory creating {@link ShaderCompilerBackend} instances
      * @param nanoTimeSupplier   monotonic nanosecond clock
      */
     public VoxelCLiveRenderer(
             VoxelCControlController controller,
             VulkanBackendPort backendPort,
             TerrainCoordinator terrainCoordinator,
-            Supplier<SlangShaderCompiler> compilerFactory,
+            Supplier<ShaderCompilerBackend> compilerFactory,
             LongSupplier nanoTimeSupplier) {
         this(controller, backendPort, terrainCoordinator, compilerFactory, nanoTimeSupplier, null);
     }
@@ -317,7 +347,7 @@ public final class VoxelCLiveRenderer implements AutoCloseable {
             VoxelCControlController controller,
             VulkanBackendPort backendPort,
             TerrainCoordinator terrainCoordinator,
-            Supplier<SlangShaderCompiler> compilerFactory,
+            Supplier<ShaderCompilerBackend> compilerFactory,
             LongSupplier nanoTimeSupplier,
             ShaderArtifactCache artifactCache) {
         this.controller = Objects.requireNonNull(controller, "controller");
@@ -1030,7 +1060,8 @@ public final class VoxelCLiveRenderer implements AutoCloseable {
                 lastMinSubgroupSize,
                 lastMaxSubgroupSize,
                 artifactCache,
-                cacheKey);
+                cacheKey,
+                bundle.specializationConstants());
         return bundle.withPrebuiltCompute(new PrebuiltComputeHolder(
                 computeSet, bindlessLayout, subgroupControl, lastMinSubgroupSize, lastMaxSubgroupSize));
     }

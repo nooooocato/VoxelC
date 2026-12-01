@@ -1,5 +1,6 @@
 package dev.voxelc.agent;
 
+import dev.voxelc.agent.inspector.ShaderIsaStore;
 import dev.voxelc.agent.inspector.WebInspectorServer;
 import dev.voxelc.api.ControlHostBridge;
 import dev.voxelc.api.DebugViewMode;
@@ -35,7 +36,8 @@ public final class AgentRuntime {
             closeActiveInspector();
 
             FrameTelemetryRing ring = new FrameTelemetryRing();
-            AgentDiagnosticsProvider provider = new AgentDiagnosticsProvider(ring);
+            ShaderIsaStore isaStore = new ShaderIsaStore();
+            AgentDiagnosticsProvider provider = new AgentDiagnosticsProvider(ring, isaStore);
             DiagnosticsSpi.registerProvider(provider);
 
             VoxelCBytecodeProbeTransformer transformer = VoxelCBytecodeProbeTransformer.defaultTransformer();
@@ -44,7 +46,7 @@ public final class AgentRuntime {
             }
 
             int requestedPort = parseRequestedPort(agentArgs);
-            WebInspectorServer inspector = startInspector(requestedPort, ring);
+            WebInspectorServer inspector = startInspector(requestedPort, ring, isaStore);
             ensureShutdownHook();
 
             activeProvider = provider;
@@ -113,7 +115,8 @@ public final class AgentRuntime {
         return WebInspectorServer.DEFAULT_PORT;
     }
 
-    private static WebInspectorServer startInspector(int requestedPort, FrameTelemetryRing ring) {
+    private static WebInspectorServer startInspector(
+            int requestedPort, FrameTelemetryRing ring, ShaderIsaStore isaStore) {
         if (requestedPort < 0) {
             return null;
         }
@@ -123,7 +126,8 @@ public final class AgentRuntime {
                 dynamicHost,
                 () -> buildMetricsSnapshot(ring),
                 Runnable::run,
-                WebInspectorServer.DEFAULT_CLIENT_TIMEOUT
+                WebInspectorServer.DEFAULT_CLIENT_TIMEOUT,
+                isaStore
         );
         // Start from a daemon thread so HttpServer's internal HTTP-Dispatcher inherits daemon=true
         // and never blocks JVM exit (e.g. standalone -javaagent runs).

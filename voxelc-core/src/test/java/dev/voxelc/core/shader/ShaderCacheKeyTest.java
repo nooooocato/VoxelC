@@ -1,5 +1,7 @@
 package dev.voxelc.core.shader;
 
+import dev.voxelc.compiler.cache.ShaderCacheKey;
+
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -100,9 +102,8 @@ final class ShaderCacheKeyTest {
     }
 
     @Test
-    void schemaVersionIsTwoSoEntriesWrittenBeforeTheStageFixAreDiscarded() {
-        // Schema 1 entries cannot be trusted: an unknown subset holds the wrong stage's GLSL.
-        assertEquals(2, ShaderCacheKey.SCHEMA_VERSION);
+    void schemaVersionIsAtLeastThreeForOverlayAndCapabilities() {
+        assertEquals(3, ShaderCacheKey.SCHEMA_VERSION);
     }
 
     @Test

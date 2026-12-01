@@ -1,5 +1,7 @@
 module quad_math;
 
+import common.backend_config;
+
 // Geometry, homography, frustum, axial backface, and Hi-Z occlusion math (Spec 2.2 & 6.1).
 
 public struct PlaneBasis
@@ -194,69 +196,13 @@ bool isScreenRectOccludedByHiZWithSpan(
     uint maxSpan)
 {
     let mipCount = hiZParams.y;
-    let widthU = max(hiZParams.z, 1u);
-    let heightU = max(hiZParams.w, 1u);
-    let width = float(widthU);
-    let height = float(heightU);
     if (mipCount == 0u || maxRevZ >= 1.0)
     {
         return false;
     }
 
-    let clampedMin = clamp(minPx, float2(0.0, 0.0), float2(width - 1.0, height - 1.0));
-    let clampedMax = clamp(maxPx, float2(0.0, 0.0), float2(width - 1.0, height - 1.0));
-    let minI = uint2(floor(clampedMin));
-    let maxI = uint2(floor(clampedMax));
-    let extent = max(float2(maxI - minI + uint2(1u, 1u)), float2(1.0, 1.0));
-    let maxDim = max(extent.x, extent.y);
-
-    var mip = uint(clamp(int(ceil(log2(maxDim))) - mipBias, 0, int(mipCount - 1u)));
-    var mipW = max(1u, widthU >> mip);
-    var mipH = max(1u, heightU >> mip);
-    var tx0 = min(minI.x >> mip, mipW - 1u);
-    var tx1 = min(maxI.x >> mip, mipW - 1u);
-    var ty0 = min(minI.y >> mip, mipH - 1u);
-    var ty1 = min(maxI.y >> mip, mipH - 1u);
-
-    if ((tx1 - tx0) > maxSpan || (ty1 - ty0) > maxSpan)
-    {
-        mip = min(mip + 1u, mipCount - 1u);
-        mipW = max(1u, widthU >> mip);
-        mipH = max(1u, heightU >> mip);
-        tx0 = min(minI.x >> mip, mipW - 1u);
-        tx1 = min(maxI.x >> mip, mipW - 1u);
-        ty0 = min(minI.y >> mip, mipH - 1u);
-        ty1 = min(maxI.y >> mip, mipH - 1u);
-    }
-
-    let invMipSize = float2(1.0 / float(mipW), 1.0 / float(mipH));
-    let mipF = float(mip);
-
-#ifndef USE_SAMPLER_FILTER_MINMAX
-#define USE_SAMPLER_FILTER_MINMAX 0
-#endif
-#if USE_SAMPLER_FILTER_MINMAX
-    if ((tx1 - tx0) <= 1u && (ty1 - ty0) <= 1u)
-    {
-        let uv = (float2(float(tx0 + tx1), float(ty0 + ty1)) * 0.5 + float2(0.5, 0.5)) * invMipSize;
-        let minHiZ = hiZSampler.SampleLevel(uv, mipF);
-        return maxRevZ < minHiZ;
-    }
-#endif
-
-    var minHiZ = 1.0;
-
-    for (uint ty = ty0; ty <= ty1; ++ty)
-    {
-        for (uint tx = tx0; tx <= tx1; ++tx)
-        {
-            let uv = (float2(float(tx), float(ty)) + float2(0.5, 0.5)) * invMipSize;
-            minHiZ = min(minHiZ, hiZSampler.SampleLevel(uv, mipF));
-        }
-    }
-
-    // Reversed-Z: larger depth is closer to camera. Occluded if nearest candidate < farthest occluder.
-    return maxRevZ < minHiZ;
+    return ActiveHiZQuery.isOccluded(
+        hiZSampler, hiZParams, minPx, maxPx, maxRevZ, mipBias, maxSpan);
 }
 
 public bool isScreenRectOccludedByHiZ(

@@ -9,24 +9,20 @@ def currentOs = OperatingSystem.current()
 def lwjglNatives = currentOs.isWindows() ? 'natives-windows'
         : currentOs.isLinux() ? 'natives-linux'
         : 'natives-macos'
-def slangNatives = currentOs.isWindows() ? 'windows-x86_64'
-        : currentOs.isLinux() ? 'linux-x86_64'
-        : 'macos-aarch64'
 
 dependencies {
     api project(':voxelc-api')
+    api project(':voxelc-shader-compiler')
 
     implementation libs.lwjgl.core
     implementation libs.lwjgl.vulkan
     implementation libs.lwjgl.vma
     implementation libs.lwjgl.opencl
     implementation libs.joml
-    implementation libs.slang.java
     implementation libs.slf4j.api
 
     runtimeOnly "org.lwjgl:lwjgl:${libs.versions.lwjgl.get()}:${lwjglNatives}"
     runtimeOnly "org.lwjgl:lwjgl-vma:${libs.versions.lwjgl.get()}:${lwjglNatives}"
-    runtimeOnly "io.github.refux:slang-java-natives:${libs.versions.slang.java.get()}:${slangNatives}"
 
     testFixturesApi libs.junit.jupiter
     testImplementation libs.junit.jupiter

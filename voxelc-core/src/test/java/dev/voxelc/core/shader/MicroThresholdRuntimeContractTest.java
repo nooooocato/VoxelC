@@ -1,5 +1,11 @@
 package dev.voxelc.core.shader;
 
+import dev.voxelc.compiler.api.CompileRequest;
+import dev.voxelc.compiler.api.CompiledArtifact;
+import dev.voxelc.compiler.api.ShaderCompileOptions;
+import dev.voxelc.compiler.api.ShaderCompilerBackend;
+import dev.voxelc.compiler.backend.refux.RefuxSlangBackend;
+
 import dev.voxelc.testutil.SpirvTestAssertions;
 import java.util.Map;
 import org.junit.jupiter.api.AfterAll;
@@ -20,11 +26,11 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  */
 final class MicroThresholdRuntimeContractTest {
 
-    private static SlangShaderCompiler compiler;
+    private static ShaderCompilerBackend compiler;
 
     @BeforeAll
     static void setUp() {
-        compiler = new SlangShaderCompiler();
+        compiler = new RefuxSlangBackend();
     }
 
     @AfterAll
@@ -36,14 +42,14 @@ final class MicroThresholdRuntimeContractTest {
 
     @Test
     void quadSetupCompilesWithoutMicroThresholdMacros() {
-        CompiledShader compiled = compileWithoutThresholdMacros("passes/quad_setup", "quadSetupMain");
+        CompiledArtifact compiled = compileWithoutThresholdMacros("passes/quad_setup", "quadSetupMain");
         SpirvTestAssertions.assertValidSpirv(compiled.bytecode());
         assertNonEmpty(compiled);
     }
 
     @Test
     void quadSetupDynamicCompilesWithoutMicroThresholdMacros() {
-        CompiledShader compiled = compileWithoutThresholdMacros("passes/quad_setup_dynamic", "quadSetupDynamicMain");
+        CompiledArtifact compiled = compileWithoutThresholdMacros("passes/quad_setup_dynamic", "quadSetupDynamicMain");
         SpirvTestAssertions.assertValidSpirv(compiled.bytecode());
         assertNonEmpty(compiled);
     }
@@ -94,7 +100,7 @@ final class MicroThresholdRuntimeContractTest {
                 "the FrameUniforms size comment must match the 272-byte layout");
     }
 
-    private static CompiledShader compileWithoutThresholdMacros(String module, String entryPoint) {
+    private static CompiledArtifact compileWithoutThresholdMacros(String module, String entryPoint) {
         // Deliberately omit MICRO_MAX_PIXELS / MICRO_CUTOUT_MAX_PIXELS: after FR-1 they must not be
         // required to produce a valid pipeline.
         Map<String, String> macros = Map.of(
@@ -106,10 +112,10 @@ final class MicroThresholdRuntimeContractTest {
                 "USE_SHARED_INT64_ATOMICS", "0",
                 "USE_SAMPLER_FILTER_MINMAX", "0",
                 "USE_FAST_HALF", "0");
-        return compiler.compileModule(module, entryPoint, null, ShaderCompileOptions.spirv15(macros));
+        return compiler.compile(CompileRequest.classpath(module, entryPoint, null, ShaderCompileOptions.spirv15(macros)));
     }
 
-    private static void assertNonEmpty(CompiledShader compiled) {
+    private static void assertNonEmpty(CompiledArtifact compiled) {
         assertTrue(compiled.bytecode().length > 0, "compiled SPIR-V must not be empty");
     }
 

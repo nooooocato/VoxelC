@@ -1,6 +1,10 @@
-package dev.voxelc.core.shader;
+package dev.voxelc.compiler.cache;
 
-import io.github.refux.slang.Stage;
+import dev.voxelc.compiler.api.CompileRequest;
+import dev.voxelc.compiler.api.CompiledArtifact;
+import dev.voxelc.compiler.api.ShaderCompileOptions;
+import dev.voxelc.compiler.api.ShaderCompilerBackend;
+import dev.voxelc.compiler.api.ShaderStage;
 
 import java.util.Map;
 import java.util.Objects;
@@ -8,10 +12,6 @@ import java.util.regex.Pattern;
 
 /**
  * Post-processes Slang-generated GLSL 460 source for Renderpearl graphics pipelines.
- *
- * <p>Slang appends a {@code _0} suffix to GLSL uniform sampler names (e.g.
- * {@code InColorSampler_0}, {@code InDepthSampler_0}); this utility strips those suffixes
- * cleanly before handing GLSL source to Renderpearl (Spec 5.3).
  */
 public final class GlslPostProcessor {
 
@@ -41,16 +41,16 @@ public final class GlslPostProcessor {
     /**
      * Compiles {@code resolve.slang} to GLSL 460 and strips Slang's {@code _0} sampler suffixes.
      *
-     * @param compiler   active Slang shader compiler
+     * @param compiler   active shader compiler backend
      * @param entryPoint entry point name ({@code "vertexMain"} or {@code "fragmentMain"})
-     * @param stage      shader stage ({@link Stage#VERTEX} or {@link Stage#FRAGMENT})
+     * @param stage      shader stage ({@link ShaderStage#VERTEX} or {@link ShaderStage#FRAGMENT})
      * @param writeDepth {@code true} to define {@code VOXELC_WRITE_DEPTH=1} for shaded resolve
      * @return sanitized GLSL 460 source
      */
     public static String compileResolveGlsl460(
-            SlangShaderCompiler compiler,
+            ShaderCompilerBackend compiler,
             String entryPoint,
-            Stage stage,
+            ShaderStage stage,
             boolean writeDepth) {
         Objects.requireNonNull(compiler, "compiler");
         Objects.requireNonNull(entryPoint, "entryPoint");
@@ -59,12 +59,12 @@ public final class GlslPostProcessor {
         Map<String, String> defines = writeDepth
                 ? Map.of("VOXELC_WRITE_DEPTH", "1")
                 : Map.of();
-        CompiledShader compiled = compiler.compileModule(
+        CompiledArtifact compiled = compiler.compile(CompileRequest.classpath(
                 "resolve",
                 entryPoint,
                 stage,
                 ShaderCompileOptions.glsl460(defines)
-        );
+        ));
         return stripResolveSamplerSuffixes(compiled.asUtf8Text());
     }
 }

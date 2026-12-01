@@ -13,7 +13,8 @@ import dev.voxelc.api.GpuDiagnosticsReader;
 import dev.voxelc.api.TelemetrySink;
 import dev.voxelc.core.config.TerrainConfig;
 import dev.voxelc.core.layout.GpuDiagnosticCountersLayout;
-import dev.voxelc.core.shader.SlangShaderCompiler;
+import dev.voxelc.compiler.api.ShaderCompilerBackend;
+import dev.voxelc.compiler.backend.refux.RefuxSlangBackend;
 import dev.voxelc.core.telemetry.CounterReadbackLedger;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
@@ -134,7 +135,7 @@ final class Phase3TelemetryAndCountersTest {
                 controller,
                 fakeActivePort(),
                 new TerrainCoordinator(),
-                SlangShaderCompiler::new,
+                RefuxSlangBackend::new,
                 System::nanoTime)) {
             renderer.onLevelRenderFrame(1280, 720);
             assertEquals(1, records.size());

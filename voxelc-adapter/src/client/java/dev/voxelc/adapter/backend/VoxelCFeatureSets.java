@@ -4,10 +4,15 @@ import com.mojang.renderpearl.backend.vulkan.VulkanFeatureSets;
 import com.mojang.renderpearl.backend.vulkan.init.FeatureSet;
 import com.mojang.renderpearl.backend.vulkan.init.VulkanFeature;
 import com.mojang.renderpearl.backend.vulkan.init.VulkanPNextStruct;
+import dev.voxelc.api.DiagnosticsSpi;
 import java.util.Collections;
 import java.util.LinkedHashSet;
 import java.util.Set;
+import org.lwjgl.vulkan.EXTShaderImageAtomicInt64;
 import org.lwjgl.vulkan.EXTSubgroupSizeControl;
+import org.lwjgl.vulkan.KHRPipelineExecutableProperties;
+import org.lwjgl.vulkan.VkPhysicalDevicePipelineExecutablePropertiesFeaturesKHR;
+import org.lwjgl.vulkan.VkPhysicalDeviceShaderImageAtomicInt64FeaturesEXT;
 import org.lwjgl.vulkan.VkPhysicalDeviceSubgroupSizeControlFeatures;
 
 /**
@@ -20,6 +25,14 @@ public final class VoxelCFeatureSets {
     /** {@code VkPhysicalDeviceSubgroupSizeControlFeatures} pNext descriptor. */
     public static final VulkanPNextStruct SUBGROUP_SIZE_CONTROL_FEATURES_STRUCT =
             new VulkanPNextStruct(VkPhysicalDeviceSubgroupSizeControlFeatures.class);
+
+    /** {@code VkPhysicalDeviceShaderImageAtomicInt64FeaturesEXT} pNext descriptor. */
+    public static final VulkanPNextStruct IMAGE_INT64_ATOMICS_FEATURES_STRUCT =
+            new VulkanPNextStruct(VkPhysicalDeviceShaderImageAtomicInt64FeaturesEXT.class);
+
+    /** {@code VkPhysicalDevicePipelineExecutablePropertiesFeaturesKHR} pNext descriptor. */
+    public static final VulkanPNextStruct PIPELINE_EXECUTABLE_FEATURES_STRUCT =
+            new VulkanPNextStruct(VkPhysicalDevicePipelineExecutablePropertiesFeaturesKHR.class);
 
     /** Mandatory 64-bit buffer atomics required for unified 64-bit {@code visBuffer}. */
     public static final FeatureSet INT64_ATOMICS = new FeatureSet(
@@ -57,26 +70,58 @@ public final class VoxelCFeatureSets {
             Set.of(new VulkanFeature(SUBGROUP_SIZE_CONTROL_FEATURES_STRUCT, "subgroupSizeControl"))
     );
 
+    /** Optional 64-bit storage image atomics extension for {@code R64_UINT} visibility buffer. */
+    public static final FeatureSet IMAGE_INT64_ATOMICS = new FeatureSet(
+            "VoxelC Image Int64 Atomics",
+            Set.of(EXTShaderImageAtomicInt64.VK_EXT_SHADER_IMAGE_ATOMIC_INT64_EXTENSION_NAME),
+            Set.of(new VulkanFeature(IMAGE_INT64_ATOMICS_FEATURES_STRUCT, "shaderImageInt64Atomics"))
+    );
+
+    /** Agent-gated {@code VK_KHR_pipeline_executable_properties} for runtime ISA/statistics capture. */
+    public static final FeatureSet PIPELINE_EXECUTABLE_PROPERTIES = new FeatureSet(
+            "VoxelC Pipeline Executable Properties",
+            Set.of(KHRPipelineExecutableProperties.VK_KHR_PIPELINE_EXECUTABLE_PROPERTIES_EXTENSION_NAME),
+            Set.of(new VulkanFeature(PIPELINE_EXECUTABLE_FEATURES_STRUCT, "pipelineExecutableInfo"))
+    );
+
     private static final Set<FeatureSet> ALL_OPTIONAL;
+    private static final Set<FeatureSet> ALL_OPTIONAL_WITH_ISA;
 
     static {
-        Set<FeatureSet> sets = new LinkedHashSet<>(4);
+        Set<FeatureSet> sets = new LinkedHashSet<>(5);
         sets.add(INT64_ATOMICS);
         sets.add(SHARED_INT64_ATOMICS);
         sets.add(BINDLESS_TEXTURES);
         sets.add(SUBGROUP_SIZE_CONTROL);
+        sets.add(IMAGE_INT64_ATOMICS);
         ALL_OPTIONAL = Collections.unmodifiableSet(sets);
+
+        Set<FeatureSet> withIsa = new LinkedHashSet<>(sets);
+        withIsa.add(PIPELINE_EXECUTABLE_PROPERTIES);
+        ALL_OPTIONAL_WITH_ISA = Collections.unmodifiableSet(withIsa);
     }
 
     private VoxelCFeatureSets() {
     }
 
     /**
-     * Returns all VoxelC optional {@link FeatureSet}s in deterministic registration order.
+     * Returns all VoxelC optional {@link FeatureSet}s in deterministic registration order,
+     * including {@link #PIPELINE_EXECUTABLE_PROPERTIES} only when {@code voxelc-agent}
+     * shader ISA inspection is active.
      *
      * @return immutable set of VoxelC feature sets
      */
     public static Set<FeatureSet> allOptionalFeatureSets() {
-        return ALL_OPTIONAL;
+        return allOptionalFeatureSets(DiagnosticsSpi.isShaderIsaInspectionEnabled());
+    }
+
+    /**
+     * Returns VoxelC optional {@link FeatureSet}s with explicit ISA inspection gating.
+     *
+     * @param includePipelineExecutableProperties whether to include {@link #PIPELINE_EXECUTABLE_PROPERTIES}
+     * @return immutable set of VoxelC feature sets
+     */
+    public static Set<FeatureSet> allOptionalFeatureSets(boolean includePipelineExecutableProperties) {
+        return includePipelineExecutableProperties ? ALL_OPTIONAL_WITH_ISA : ALL_OPTIONAL;
     }
 }

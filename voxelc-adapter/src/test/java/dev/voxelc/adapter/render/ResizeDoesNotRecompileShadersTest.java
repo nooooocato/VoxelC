@@ -6,7 +6,8 @@ import dev.voxelc.adapter.port.VulkanBackendPort;
 import dev.voxelc.adapter.world.TerrainCoordinator;
 import dev.voxelc.api.DebugViewMode;
 import dev.voxelc.core.config.TerrainConfig;
-import dev.voxelc.core.shader.SlangShaderCompiler;
+import dev.voxelc.compiler.api.ShaderCompilerBackend;
+import dev.voxelc.compiler.backend.refux.RefuxSlangBackend;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -55,7 +56,7 @@ final class ResizeDoesNotRecompileShadersTest {
                 new TerrainCoordinator(),
                 () -> {
                     compilerCreations.incrementAndGet();
-                    return new SlangShaderCompiler();
+                    return new RefuxSlangBackend();
                 },
                 System::nanoTime)) {
 
@@ -81,7 +82,7 @@ final class ResizeDoesNotRecompileShadersTest {
                     "viewport changes must not trigger any shader recompile (FR-1), got "
                             + renderer.shaderRecompileCount());
             assertEquals(1, compilerCreations.get(),
-                    "exactly one SlangShaderCompiler instance should ever be created");
+                    "exactly one ShaderCompilerBackend instance should ever be created");
             assertEquals(VoxelCLiveRenderer.PipelineState.READY, renderer.pipelineState());
         }
     }

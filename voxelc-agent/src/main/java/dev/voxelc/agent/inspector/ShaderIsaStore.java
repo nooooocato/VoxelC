@@ -1,0 +1,134 @@
+package dev.voxelc.agent.inspector;
+
+import dev.voxelc.api.ExecutableStatistic;
+import dev.voxelc.api.InternalRepresentation;
+import dev.voxelc.api.PipelineExecutableReport;
+import dev.voxelc.api.ShaderInspectionSink;
+
+import java.util.List;
+import java.util.concurrent.CopyOnWriteArrayList;
+
+/**
+ * Thread-safe store for captured {@link PipelineExecutableReport} instances exposed via
+ * {@code GET /api/shader-isa} in {@link WebInspectorServer}.
+ */
+public final class ShaderIsaStore implements ShaderInspectionSink {
+
+    private final CopyOnWriteArrayList<PipelineExecutableReport> reports = new CopyOnWriteArrayList<>();
+
+    @Override
+    public void publishReport(PipelineExecutableReport report) {
+        if (report == null) {
+            return;
+        }
+        reports.removeIf(existing ->
+                existing.passName().equals(report.passName())
+                        && existing.executableName().equals(report.executableName()));
+        reports.add(report);
+    }
+
+    @Override
+    public void clearReports() {
+        reports.clear();
+    }
+
+    /**
+     * Returns an immutable snapshot of all captured reports.
+     *
+     * @return captured reports
+     */
+    public List<PipelineExecutableReport> snapshot() {
+        return List.copyOf(reports);
+    }
+
+    /**
+     * Serializes all captured reports as JSON for {@code GET /api/shader-isa}.
+     *
+     * @return JSON string
+     */
+    public String toJson() {
+        StringBuilder sb = new StringBuilder(512);
+        sb.append("{\"reports\":[");
+        List<PipelineExecutableReport> snap = snapshot();
+        for (int i = 0; i < snap.size(); i++) {
+            if (i > 0) {
+                sb.append(',');
+            }
+            appendReportJson(sb, snap.get(i));
+        }
+        sb.append("]}");
+        return sb.toString();
+    }
+
+    /**
+     * Formats all captured reports as a human-readable ISA/statistics text dump.
+     *
+     * @return plain-text dump
+     */
+    public String toTextDump() {
+        List<PipelineExecutableReport> snap = snapshot();
+        if (snap.isEmpty()) {
+            return "; No pipeline executable reports captured yet.\n";
+        }
+        StringBuilder sb = new StringBuilder(1024);
+        for (PipelineExecutableReport r : snap) {
+            sb.append("=== ").append(r.passName())
+                    .append(" (").append(r.executableName())
+                    .append(", stages=").append(r.stages())
+                    .append(", subgroupSize=").append(r.subgroupSize())
+                    .append(") ===\n");
+            for (ExecutableStatistic s : r.statistics()) {
+                sb.append("  stat: ").append(s.name())
+                        .append(" = ").append(s.value())
+                        .append(" (").append(s.description()).append(")\n");
+            }
+            for (InternalRepresentation ir : r.internalRepresentations()) {
+                sb.append("  --- IR: ").append(ir.name())
+                        .append(" (").append(ir.description()).append(") ---\n");
+                if (ir.isText()) {
+                    sb.append(ir.text()).append('\n');
+                } else {
+                    sb.append("  <binary ").append(ir.data().length).append(" bytes>\n");
+                }
+            }
+            sb.append('\n');
+        }
+        return sb.toString();
+    }
+
+    private static void appendReportJson(StringBuilder sb, PipelineExecutableReport r) {
+        sb.append("{\"passName\":\"").append(MetricsJsonSerializer.escapeJson(r.passName())).append('"');
+        sb.append(",\"executableName\":\"").append(MetricsJsonSerializer.escapeJson(r.executableName())).append('"');
+        sb.append(",\"stages\":\"").append(MetricsJsonSerializer.escapeJson(r.stages())).append('"');
+        sb.append(",\"subgroupSize\":").append(r.subgroupSize());
+
+        sb.append(",\"statistics\":[");
+        List<ExecutableStatistic> stats = r.statistics();
+        for (int i = 0; i < stats.size(); i++) {
+            if (i > 0) {
+                sb.append(',');
+            }
+            ExecutableStatistic s = stats.get(i);
+            sb.append("{\"name\":\"").append(MetricsJsonSerializer.escapeJson(s.name())).append('"')
+                    .append(",\"description\":\"").append(MetricsJsonSerializer.escapeJson(s.description())).append('"')
+                    .append(",\"format\":\"").append(MetricsJsonSerializer.escapeJson(s.format())).append('"')
+                    .append(",\"value\":\"").append(MetricsJsonSerializer.escapeJson(s.value())).append("\"}");
+        }
+        sb.append(']');
+
+        sb.append(",\"internalRepresentations\":[");
+        List<InternalRepresentation> irs = r.internalRepresentations();
+        for (int i = 0; i < irs.size(); i++) {
+            if (i > 0) {
+                sb.append(',');
+            }
+            InternalRepresentation ir = irs.get(i);
+            sb.append("{\"name\":\"").append(MetricsJsonSerializer.escapeJson(ir.name())).append('"')
+                    .append(",\"description\":\"").append(MetricsJsonSerializer.escapeJson(ir.description())).append('"')
+                    .append(",\"isText\":").append(ir.isText())
+                    .append(",\"text\":\"").append(MetricsJsonSerializer.escapeJson(ir.text())).append('"')
+                    .append(",\"byteLength\":").append(ir.data().length).append('}');
+        }
+        sb.append("]}");
+    }
+}

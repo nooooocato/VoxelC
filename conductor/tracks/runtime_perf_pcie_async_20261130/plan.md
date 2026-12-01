@@ -54,11 +54,11 @@
 - [x] Task: Phase Verification & Checkpoint (Refer to workflow.md) 1b84413
 
 ## Phase 6: GPU 零契约低垂果实与全量真机回归验证（FR-6）
-- [~] Task: 编写 Phase2 门控修复与天空 `discard` 回归测试（Red Phase）
-  - [ ] 为 `Phase2SkipPolicy` 在 `dynamicQuadCount > 0` 时保持静态相机收敛编写单元测试
-  - [ ] 为 `tile_prefix_sum.slang` 0 遮挡清零 Phase-2 Indirect 与 `resolve.slang` 天空 `discard` 编写 SPIR-V/GLSL 编译契约测试
-- [ ] Task: 实现 GPU 低垂果实优化并完成全量门禁与 GTX 1070 真机对比
-  - [ ] 修复 `Phase2SkipPolicy` 与 `tile_prefix_sum.slang` 0 遮挡短路，落地 `resolve.slang` 天空 `discard` 与 `BLIT_VOXEL` 空 Tile 减负
-  - [ ] 运行 `.\gradlew build` 与 `npx jscpd ... --threshold 3` 确保全量测试与重复率门禁通过
+- [x] Task: 编写 Phase2 门控修复与天空 `discard` 回归测试（Red Phase） ea65670
+  - [x] 为 `Phase2SkipPolicy` 在 `dynamicQuadCount > 0` 时保持静态相机收敛编写单元测试
+  - [x] 为 `tile_prefix_sum.slang` 0 遮挡清零 Phase-2 Indirect 与 `resolve.slang` 天空 `discard` 编写 SPIR-V/GLSL 编译契约测试
+- [~] Task: 实现 GPU 低垂果实优化并完成全量门禁与 GTX 1070 真机对比
+  - [x] 修复 `Phase2SkipPolicy` 与 `tile_prefix_sum.slang` 0 遮挡短路，落地 `resolve.slang` 天空 `discard` 与 `BLIT_VOXEL` 空 Tile 减负
+  - [x] 运行 `.\gradlew build` 与 `npx jscpd ... --threshold 3` 确保全量测试与重复率门禁通过
   - [ ] 运行 `.\gradlew :voxelc-adapter:runClient` 在 GTX 1070 验证二次启动 `< 100 ms`、缩放 0 重编、F9 无缝热重载、PCIe 实时监控指标、`PHASE2 ≈ 0 ms` 及 `F10` Diff View 零视觉回归
 - [ ] Task: Phase Verification & Checkpoint (Refer to workflow.md)

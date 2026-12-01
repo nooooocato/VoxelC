@@ -12,16 +12,17 @@
 - [x] Task: Phase Verification & Checkpoint (Refer to workflow.md) a280509
 
 ## Phase 2: 零重编缩放、真异步热重载与磁盘双缓存（FR-1）
-- [~] Task: 编写运行时微图元阈值、共享 Session 磁盘缓存与无缝热重载单元测试（Red Phase）
+- [x] Task: 编写运行时微图元阈值、共享 Session 磁盘缓存与无缝热重载单元测试（Red Phase） 7d52421
   - [x] 在 `voxelc-core` 编写 `FrameUniforms.tuningParams` 微图元阈值往返测试及 `quad_setup` / `quad_setup_dynamic` SPIR-V 编译契约测试
-  - [ ] 为 `SlangShaderCompiler` 同宏共享 `Session`、多线程并行编译及磁盘双缓存（命中、源码 SHA-256 变更失效、驱动 UUID 变更失效）编写单元测试
-  - [ ] 为 `VoxelCLiveRenderer` 已有管线重载期间保持 `PipelineState.READY` 及旧 PSO 3 帧延迟销毁编写单元测试
-- [ ] Task: 实现零重编缩放、后台 PSO 创建与磁盘双缓存
+  - [x] 为 `SlangShaderCompiler` 同宏共享 `Session`、~~多线程并行编译~~（因 `slang-compiler.dll` 上游线程安全阻塞延期）及磁盘双缓存（命中、源码 SHA-256 变更失效、驱动 UUID 变更失效、`VkPipelineCache` 持久化与损坏回退）编写单元测试
+  - [x] 为 `VoxelCLiveRenderer` 已有管线重载期间保持 `PipelineState.READY` 及旧 PSO 3 帧延迟销毁编写单元测试
+- [x] Task: 实现零重编缩放、后台 PSO 创建与磁盘双缓存 7d52421
   - [x] 将 `MICRO_MAX_PIXELS` 与 `MICRO_CUTOUT_MAX_PIXELS` 从编译宏改为 `FrameUniforms.tuningParams` 运行时 uniform（一次性扩容 272B），移除 `VoxelCLiveRenderer` 分辨率变更触发的 Shader 重编逻辑
   - [x] 升级 `SlangShaderCompiler` 支持同宏共享 `Session`，在 `<gameDir>/.voxelc-cache/` 落地 SPIR-V/GLSL 与 `VkPipelineCache` 磁盘持久化缓存
     - **上游阻塞**：跨配置并行编译因 `slang-compiler.dll` 线程不安全（并发 `loadModule` 导致 JVM `EXCEPTION_ACCESS_VIOLATION`）而**延期**，改为单线程串行 + session 复用。详见 `spec.md` FR-1 的 UPSTREAM BLOCKER 条目与 `SlangShaderCompiler` 类注释。
     - **STAGE-COLLISION 修复 (2026-12-01 真机回归)**：首版缓存键遗漏 module/entry，`resolve` 的 vertex/fragment GLSL 碰撞，二次启动把 vertex GLSL 回放进 fragment pipeline → `VK_ERROR_DEVICE_LOST`。修复：`ShaderCacheKey` 增加 `moduleName`/`entryPoint`（`forArtifact` 工厂 + `SCHEMA_VERSION` 1→2 全量失效），session 池保持按配置分桶（stage 隔离由缓存键负责）。回归测试 `SlangCompilerDiskCacheTest.entryPointsOfOneModuleGetSeparateCacheEntries`。详见 `spec.md` FR-1 STAGE-COLLISION FIX 条目。
-  - [ ] 将 `VulkanComputePipelineSet` 创建移至后台工作线程，主线程原子切换且重载期间维持旧管线 `READY` 渲染，旧 PSO 走 3 帧延迟销毁
+    - **接手补坑 (2026-12-01)**：补齐 `VulkanComputePipelineSet` 的 `VkPipelineCache` 真实加载/回写/损坏回退与 `VulkanPhysicalDeviceProber.probePipelineCacheIdentity` 硬件标识，修复 `VoxelCLiveRenderer` 重载期间状态掉回 `COMPILING_SHADERS` 及失败后卡死的问题，并将 PSO 创建移至后台线程、旧 PSO 接入 `DeferredCloseQueue(3)`。
+  - [x] 将 `VulkanComputePipelineSet` 创建移至后台工作线程，主线程原子切换且重载期间维持旧管线 `READY` 渲染，旧 PSO 走 3 帧延迟销毁
 - [ ] Task: Phase Verification & Checkpoint (Refer to workflow.md)
 
 ## Phase 3: 窗口缩放零卡顿与闲置全屏显存懒加载（FR-2）

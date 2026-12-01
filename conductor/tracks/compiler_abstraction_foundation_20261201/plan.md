@@ -26,10 +26,10 @@
   - [x] Write failing multi-profile SPIR-V contract tests compiling all compute passes across every `BackendProfile` and asserting zero `#if USE_VIS_R64_IMAGE` / `#if USE_SAMPLER_MINMAX` / `#if USE_FAST_HALF` macros in `passes/*.slang`
   - [x] Implement `IVisBuffer` (`VisBufferSsbo`, `VisBufferImageR64`), `IHiZQuery` (`HiZManual4Tap`, `HiZMinmaxSampler`), `ISubgroupMath` / `IPrecisionPolicy`, plus single-impl reserved seams `ILightGrid` (`LightGridSsbo`) and `IPackedMath` (`PackedMathScalar`)
   - [x] Refactor `passes/*.slang` to call interfaces exclusively via `common/backend_config.slang` `typealias` bindings while keeping all frozen `std430` `ArrayStride` contracts intact
-- [~] Task: Implement Vulkan Specialization Constants tier for scalar tuning knobs (TDD)
-  - [ ] Write failing unit & SPIR-V reflection tests verifying `[[vk::constant_id(N)]]` bindings and `VkSpecializationInfo` serialization for scalar tuning constants
-  - [ ] Add `SpecializationConstants` descriptor in `voxelc-core`, wire `VkSpecializationInfo` into compute pipeline creation, and bind scalar tuning constants in Slang compute passes
-- [ ] Task: Phase Verification & Checkpoint (Refer to workflow.md)
+- [x] Task: Implement Vulkan Specialization Constants tier for scalar tuning knobs (TDD) (3c0f798)
+  - [x] Write failing unit & SPIR-V reflection tests verifying `[[vk::constant_id(N)]]` bindings and `VkSpecializationInfo` serialization for scalar tuning constants
+  - [x] Add `SpecializationConstants` descriptor in `voxelc-core`, wire `VkSpecializationInfo` into compute pipeline creation, and bind scalar tuning constants in Slang compute passes
+- [~] Task: Phase Verification & Checkpoint (Refer to workflow.md)
 
 ## Phase 3: Initialization-Time Strategy Assembly, FeatureSet Parity & Layered `voxelc_api.slang`
 - [ ] Task: Extract initialization-time backend strategies out of `VulkanFrameExecutor` hot loop (TDD)

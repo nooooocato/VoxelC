@@ -7,10 +7,10 @@
 - [x] Task: Document 5-module architecture in `conductor/tech-stack.md` and `AGENTS.md` (1786ae1)
   - [x] Add `voxelc-shader-compiler` module boundary rules (zero Vulkan/LWJGL/MC/Fabric/agent deps; `io.github.refux.slang` confined to `backend.refux`)
   - [x] Update `settings.gradle`, `voxelc-shader-compiler/build.gradle`, `voxelc-core/build.gradle`, and `voxelc-adapter/build.gradle` (including Jar-in-Jar packaging)
-- [~] Task: Define pure compiler SPI & domain types in `dev.voxelc.compiler.api` (TDD)
-  - [ ] Write failing unit tests for `ShaderStage`, `ShaderTarget`, `ShaderMatrixLayout`, `ShaderOptLevel`, `CompileRequest`, `CompiledArtifact`, `VirtualShaderOverlay`, and `ShaderCompilerBackend`
-  - [ ] Implement pure domain types and `ShaderCompilerBackend` SPI with zero third-party compiler imports
-- [ ] Task: Migrate `refux.slang` implementation, session pool, and disk cache into `voxelc-shader-compiler` (TDD)
+- [x] Task: Define pure compiler SPI & domain types in `dev.voxelc.compiler.api` (TDD) (5953684)
+  - [x] Write failing unit tests for `ShaderStage`, `ShaderTarget`, `ShaderMatrixLayout`, `ShaderOptLevel`, `CompileRequest`, `CompiledArtifact`, `VirtualShaderOverlay`, and `ShaderCompilerBackend`
+  - [x] Implement pure domain types and `ShaderCompilerBackend` SPI with zero third-party compiler imports
+- [~] Task: Migrate `refux.slang` implementation, session pool, and disk cache into `voxelc-shader-compiler` (TDD)
   - [ ] Write failing tests for `RefuxSlangBackend`, `SlangSessionPool`, `ClasspathSlangFileSystem` with virtual overlay injection, `ShaderCacheKey` (hashing virtual module content), `ShaderArtifactCache`, and `GlslPostProcessor`
   - [ ] Migrate and refactor classes from `dev.voxelc.core.shader` into `dev.voxelc.compiler.{api,cache,backend.refux}` (ensuring no class exceeds ~600 lines)
 - [ ] Task: Rewire `voxelc-core` and add boundary guard test (TDD)

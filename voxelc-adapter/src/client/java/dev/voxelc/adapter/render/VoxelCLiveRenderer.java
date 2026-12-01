@@ -469,8 +469,11 @@ public final class VoxelCLiveRenderer implements AutoCloseable {
         boolean backendActive = controller.backendStatus() == CapabilityEvaluator.BackendStatus.ACTIVE;
         boolean diffCompareActive = dev.voxelc.adapter.VoxelCClientMod.isDiffCompareActive(
                 currentMode, controller.config());
+        boolean vanillaSuppressed = currentMode.isEnabled()
+                && backendActive
+                && controller.isVanillaSuppressionEffective();
         boolean nowShortCircuited = SectionCompileHooks.shouldShortCircuitVanillaCompile(
-                currentMode.isEnabled() && backendActive,
+                vanillaSuppressed,
                 isTerrainReadyForTakeover(),
                 diffCompareActive);
         SectionCompileHooks.setVanillaCompileShortCircuited(nowShortCircuited);

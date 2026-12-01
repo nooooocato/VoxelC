@@ -117,6 +117,20 @@ final class SectionCompileShortCircuitTest {
             clock.addAndGet(16_000_000L);
             renderer.onLevelRenderFrame(1280, 720);
             assertEquals(2, forceRebuildCalls.get());
+
+            // Return to SHADED -> re-enters short-circuit.
+            config.setViewMode(DebugViewMode.SHADED);
+            clock.addAndGet(16_000_000L);
+            renderer.onLevelRenderFrame(1280, 720);
+            assertTrue(SectionCompileHooks.isVanillaCompileShortCircuited());
+            assertEquals(2, forceRebuildCalls.get());
+
+            // Switch to overlay debug view WITHOUT vanilla suppression -> must exit short-circuit and rebuild.
+            config.setViewMode(DebugViewMode.NORMAL_MATERIAL);
+            clock.addAndGet(16_000_000L);
+            renderer.onLevelRenderFrame(1280, 720);
+            assertFalse(SectionCompileHooks.isVanillaCompileShortCircuited());
+            assertEquals(3, forceRebuildCalls.get());
         }
         assertFalse(SectionCompileHooks.isVanillaCompileShortCircuited());
     }

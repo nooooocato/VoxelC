@@ -1,0 +1,25 @@
+{
+  "trackId": "large_java_modularization_20261202",
+  "title": "Large Java File Modularization & Responsibility Decoupling",
+  "type": "refactor",
+  "status": "new",
+  "createdAt": "2026-12-02",
+  "modules": [
+    "voxelc-core",
+    "voxelc-adapter"
+  ],
+  "phases": [
+    {
+      "id": "phase-1",
+      "name": "Render Package Decoupling (VoxelCLiveRenderer & VoxelCGpuBridge)"
+    },
+    {
+      "id": "phase-2",
+      "name": "Terrain Coordinator Concurrency Isolation (TerrainCoordinator)"
+    },
+    {
+      "id": "phase-3",
+      "name": "Lightweight Vulkan Boilerplate Extraction & Final Verification"
+    }
+  ]
+}

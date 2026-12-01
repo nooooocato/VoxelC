@@ -47,10 +47,10 @@
 - [x] Task: Implement GPU-free offline SPIR-V reflection & disassembly dump in `voxelc-shader-compiler` (TDD) (9dee6b3)
   - [x] Write failing unit tests for `SpirvInspector` verifying descriptor bindings, specialization constant IDs, workgroup size, shared memory estimate, and readable SPIR-V disassembly text output
   - [x] Implement `SpirvInspector` in `dev.voxelc.compiler.inspect`
-- [~] Task: Add `voxelc-api` agent-gated shader inspection SPI & DTOs (TDD)
-  - [ ] Write failing unit tests verifying default no-op `DiagnosticsSpi.isShaderIsaInspectionEnabled() == false` and immutable DTO behavior (`PipelineExecutableReport`, `ExecutableStatistic`, `InternalRepresentation`)
-  - [ ] Implement SPI methods and zero-alloc no-op defaults in `voxelc-api`
-- [ ] Task: Implement `VK_KHR_pipeline_executable_properties` runtime capture in `voxelc-core` & `voxelc-adapter` (TDD)
+- [x] Task: Add `voxelc-api` agent-gated shader inspection SPI & DTOs (TDD) (eaf8664)
+  - [x] Write failing unit tests verifying default no-op `DiagnosticsSpi.isShaderIsaInspectionEnabled() == false` and immutable DTO behavior (`PipelineExecutableReport`, `ExecutableStatistic`, `InternalRepresentation`)
+  - [x] Implement SPI methods and zero-alloc no-op defaults in `voxelc-api`
+- [~] Task: Implement `VK_KHR_pipeline_executable_properties` runtime capture in `voxelc-core` & `voxelc-adapter` (TDD)
   - [ ] Write failing unit tests verifying zero capture flags and zero extension requests when `isShaderIsaInspectionEnabled()` is `false`, and structured report extraction when enabled
   - [ ] Conditionally register `VK_KHR_pipeline_executable_properties` in `VoxelCFeatureSets` when agent inspection is active, add `CAPTURE_STATISTICS_BIT_KHR | CAPTURE_INTERNAL_REPRESENTATIONS_BIT_KHR` on compute pipeline creation, and publish reports via `voxelc-api`
 - [ ] Task: Expose Shader ISA/Statistics viewer & dump endpoint in `voxelc-agent` Web Inspector (TDD)

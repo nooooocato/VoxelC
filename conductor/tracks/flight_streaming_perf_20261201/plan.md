@@ -36,3 +36,6 @@
   - [x] 运行 `.\gradlew build` 与 `npx jscpd ... --threshold 3` 验证全量测试与重复率门禁通过
   - [x] 运行 `.\gradlew :voxelc-adapter:runClient` 在 GTX 1070 真机验证高速飞行区块加载速率、帧时间稳定性及 `F8`/`F10` 切换恢复无空洞（含 JFR 定位并修复的 Stream 1 容量配比、锁竞争与群系着色缓存）
 - [x] Task: Phase Verification & Checkpoint (Refer to workflow.md) (2196cc6)
+
+## Phase: Review Fixes
+- [x] Task: Apply review suggestions 01e1ce2

@@ -33,3 +33,6 @@
   - [x] 运行 `.\gradlew build` 与 `npx jscpd ... --threshold 3` 确保全量测试与代码重复率门禁通过
   - [x] 执行 `.\gradlew :voxelc-adapter:runClient` 在 GTX 1070（`1920×1009`，`SHADED`）拉取 `http://127.0.0.1:26300/api/metrics` 对比 `4.179 ms` p50 基线，并确认 `F10` Vanilla Diff View 零视觉回归
 - [x] Task: Phase Verification & Checkpoint (Refer to workflow.md)
+
+## Phase: Review Fixes
+- [x] Task: Apply review suggestions `d416ad1`

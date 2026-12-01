@@ -62,3 +62,6 @@
   - [x] 运行 `.\gradlew build` 与 `npx jscpd ... --threshold 3` 确保全量测试与重复率门禁通过
   - [x] 运行 `.\gradlew :voxelc-adapter:runClient` 在 GTX 1070 验证二次启动 `< 100 ms`、缩放 0 重编、F9 无缝热重载、PCIe 实时监控指标、`PHASE2 ≈ 0 ms` 及 `F10` Diff View 零视觉回归
 - [x] Task: Phase Verification & Checkpoint (Refer to workflow.md) c352ae0
+
+## Phase: Review Fixes
+- [x] Task: Apply review suggestions 5cb023a

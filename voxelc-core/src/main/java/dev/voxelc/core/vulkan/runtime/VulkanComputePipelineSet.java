@@ -334,8 +334,13 @@ public final class VulkanComputePipelineSet implements AutoCloseable {
                 stage.pNext(subgroupInfo);
             }
 
+            boolean isaEnabled = dev.voxelc.api.DiagnosticsSpi.isShaderIsaInspectionEnabled();
+            boolean isaExtSupported = device.getCapabilities().VK_KHR_pipeline_executable_properties;
+            int createFlags = PipelineExecutableInspector.resolvePipelineCreateFlags(isaEnabled, isaExtSupported);
+
             VkComputePipelineCreateInfo.Buffer info = VkComputePipelineCreateInfo.calloc(1, stack)
                     .sType(VK10.VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO)
+                    .flags(createFlags)
                     .stage(stage)
                     .layout(pipelineLayout);
 
@@ -345,7 +350,9 @@ public final class VulkanComputePipelineSet implements AutoCloseable {
                 throw new IllegalStateException(
                         "vkCreateComputePipelines failed for " + passId + " with VkResult " + err);
             }
-            return pPipeline.get(0);
+            long pipeline = pPipeline.get(0);
+            PipelineExecutableInspector.captureAndPublishIfEnabled(device, passId, pipeline, isaExtSupported);
+            return pipeline;
         }
     }
 

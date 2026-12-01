@@ -141,5 +141,9 @@ class VoxelCFeatureSetsTest {
                                 + " which is missing from VoxelCFeatureSets");
             }
         }
+        assertFalse(VoxelCFeatureSets.allOptionalFeatureSets(false)
+                .contains(VoxelCFeatureSets.PIPELINE_EXECUTABLE_PROPERTIES));
+        assertTrue(VoxelCFeatureSets.allOptionalFeatureSets(true)
+                .contains(VoxelCFeatureSets.PIPELINE_EXECUTABLE_PROPERTIES));
     }
 }

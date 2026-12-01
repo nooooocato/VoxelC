@@ -43,7 +43,7 @@
   - [x] Update `voxelc_api.slang` to expose stable capability accessors (`voxelcGetFrame`, `voxelcReadVisBuffer`, `voxelcSampleLightGrid`, `voxelcQueryHiZ`) alongside explicitly documented minimal storage-stable low-level handles
 - [x] Task: Phase Verification & Checkpoint (Refer to workflow.md) (5e4089f)
 
-## Phase 4: Dual-Layer Cross-Vendor Shader Diagnostics & Agent-Gated ISA Dump
+## Phase 4: Dual-Layer Cross-Vendor Shader Diagnostics & Agent-Gated ISA Dump [checkpoint: a0d21e1]
 - [x] Task: Implement GPU-free offline SPIR-V reflection & disassembly dump in `voxelc-shader-compiler` (TDD) (9dee6b3)
   - [x] Write failing unit tests for `SpirvInspector` verifying descriptor bindings, specialization constant IDs, workgroup size, shared memory estimate, and readable SPIR-V disassembly text output
   - [x] Implement `SpirvInspector` in `dev.voxelc.compiler.inspect`
@@ -56,4 +56,4 @@
 - [x] Task: Expose Shader ISA/Statistics viewer & dump endpoint in `voxelc-agent` Web Inspector (TDD) (ce52d02)
   - [x] Write failing HTTP handler tests for `/api/shader-isa` (JSON summary + raw ISA/ASM text download)
   - [x] Register the `voxelc-api` shader-inspection SPI in `voxelc-agent` and wire `/api/shader-isa` into the embedded Web Inspector
-- [~] Task: Final Full-Suite Verification, `jscpd` (< 3%) Gate & Phase Checkpoint (Refer to workflow.md)
+- [x] Task: Final Full-Suite Verification, `jscpd` (< 3%) Gate & Phase Checkpoint (Refer to workflow.md) (a0d21e1)

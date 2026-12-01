@@ -31,7 +31,7 @@
   - [x] Add `SpecializationConstants` descriptor in `voxelc-core`, wire `VkSpecializationInfo` into compute pipeline creation, and bind scalar tuning constants in Slang compute passes
 - [x] Task: Phase Verification & Checkpoint (Refer to workflow.md) (23b54b6)
 
-## Phase 3: Initialization-Time Strategy Assembly, FeatureSet Parity & Layered `voxelc_api.slang`
+## Phase 3: Initialization-Time Strategy Assembly, FeatureSet Parity & Layered `voxelc_api.slang` [checkpoint: 5e4089f]
 - [x] Task: Extract initialization-time backend strategies out of `VulkanFrameExecutor` hot loop (TDD) (f9c2f30)
   - [x] Write failing unit tests for strategy assembly (`VisBufferStorageStrategy`, `HiZSamplingStrategy`) verifying `BackendProfile`-driven descriptor binding and barrier selection
   - [x] Implement strategy interfaces and factory assembly in `voxelc-core`, removing hardware capability branching from `VulkanFrameExecutor.recordFrame(...)`
@@ -41,10 +41,10 @@
 - [x] Task: Refactor `shaders/api/voxelc_api.slang` into layered Shader Pack SDK contract (TDD) (5e4089f)
   - [x] Write failing SPIR-V contract test compiling a sample external Shader Pack module against `voxelc_api.slang` across both `BASELINE_SSBO` and `IMR_IMAGE64_MINMAX` profiles without modifying the pack shader
   - [x] Update `voxelc_api.slang` to expose stable capability accessors (`voxelcGetFrame`, `voxelcReadVisBuffer`, `voxelcSampleLightGrid`, `voxelcQueryHiZ`) alongside explicitly documented minimal storage-stable low-level handles
-- [~] Task: Phase Verification & Checkpoint (Refer to workflow.md)
+- [x] Task: Phase Verification & Checkpoint (Refer to workflow.md) (5e4089f)
 
 ## Phase 4: Dual-Layer Cross-Vendor Shader Diagnostics & Agent-Gated ISA Dump
-- [ ] Task: Implement GPU-free offline SPIR-V reflection & disassembly dump in `voxelc-shader-compiler` (TDD)
+- [~] Task: Implement GPU-free offline SPIR-V reflection & disassembly dump in `voxelc-shader-compiler` (TDD)
   - [ ] Write failing unit tests for `SpirvInspector` verifying descriptor bindings, specialization constant IDs, workgroup size, shared memory estimate, and readable SPIR-V disassembly text output
   - [ ] Implement `SpirvInspector` in `dev.voxelc.compiler.inspect`
 - [ ] Task: Add `voxelc-api` agent-gated shader inspection SPI & DTOs (TDD)

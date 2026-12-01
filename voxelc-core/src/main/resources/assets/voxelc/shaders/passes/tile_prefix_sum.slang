@@ -309,7 +309,9 @@ void tilePrefixSumMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
             let occCount = min(uOccludedList[0], kMaxResidentSections);
             let occQuads = min(uOccludedQuads[0], kMaxOccludedQuads);
             let occQuadWgs = (occQuads + kCullLocalX - 1u) / kCullLocalX;
-            uIndirectArgs[3] = uint4(occCount + occQuadWgs, 1u, 1u, 0u);
+            uIndirectArgs[3] = (occCount == 0u && occQuads == 0u)
+                ? uint4(0u, 1u, 1u, 0u)
+                : uint4(occCount + occQuadWgs, 1u, 1u, 0u);
 
             if (frame.hiZParams.x == 2u)
             {

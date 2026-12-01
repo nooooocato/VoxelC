@@ -65,11 +65,11 @@ final class Phase2SkipPolicyTest {
         assertTrue(policy.shouldExecutePhase2(1, base, false, 0));
         assertFalse(policy.shouldExecutePhase2(1, base, false, 0));
 
-        // Dynamic quads present
-        assertTrue(policy.shouldExecutePhase2(1, base, false, 4),
-                "Dynamic quads must conservatively execute Phase 2");
-        assertTrue(policy.shouldExecutePhase2(1, base, false, 0));
-        assertFalse(policy.shouldExecutePhase2(1, base, false, 0));
+        // Dynamic quads present on a stationary camera must still allow Phase 2 convergence (FR-6),
+        // because Stream 2 dynamic quads are never Hi-Z occluded/resurrected in Phase 2.
+        assertFalse(policy.shouldExecutePhase2(1, base, false, 12),
+                "Stationary camera with dynamic quads must remain skipped once converged");
+        assertFalse(policy.shouldExecutePhase2(1, base, false, 24));
 
         // Active section slots changed
         ByteBuffer slotsChanged = makeUniforms(1, 1.0f, 4.5f, 1920, 1009, 101);

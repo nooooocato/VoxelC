@@ -55,7 +55,7 @@ public final class Phase2SkipPolicy {
         frameUniforms.get(pos, currCameraState, 0, CAMERA_STATE_BYTES);
 
         boolean cameraUnchanged = hasPrevState && Arrays.equals(prevCameraState, currCameraState);
-        if (!cameraUnchanged || hadPendingUploads || dynamicQuadCount > 0) {
+        if (!cameraUnchanged || hadPendingUploads) {
             System.arraycopy(currCameraState, 0, prevCameraState, 0, CAMERA_STATE_BYTES);
             hasPrevState = true;
             steadyFrames = 0;

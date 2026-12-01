@@ -58,20 +58,29 @@ void loadVoxelQuadAndInvH(
         invH0, invH1, invH2);
 }
 
+groupshared uint g_TileTotal;
+
 [shader("compute")]
 [numthreads(kRasterLocalX, kRasterLocalY, 1)]
-void blitVoxelMain(uint3 tid : SV_DispatchThreadID)
+void blitVoxelMain(uint3 tid : SV_DispatchThreadID, uint gtid : SV_GroupIndex)
 {
     let frame = uFrame[0];
     let width = frame.viewportAndTiles.x;
     let height = frame.viewportAndTiles.y;
+    let tileIdx = (min(tid.y, max(height, 1u) - 1u) >> kTileHShift) * frame.viewportAndTiles.z
+        + (min(tid.x, max(width, 1u) - 1u) >> kTileWShift);
+    if (gtid == 0u)
+    {
+        g_TileTotal = uTileTotalCounts[tileIdx];
+    }
+    GroupMemoryBarrierWithGroupSync();
+
     if (tid.x >= width || tid.y >= height)
     {
         return;
     }
 
-    let tileIdx = (tid.y >> kTileHShift) * frame.viewportAndTiles.z + (tid.x >> kTileWShift);
-    if ((uTileTotalCounts[tileIdx] & 0x7FFFFFFFu) == 0u)
+    if ((g_TileTotal & 0x7FFFFFFFu) == 0u)
     {
         uOutColor[tid.xy] = float4(0.0, 0.0, 0.0, 0.0);
         uOutDepth[tid.xy] = 0.0;

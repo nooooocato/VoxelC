@@ -9,14 +9,14 @@
   - [x] 在 `VoxelCLiveRenderer` 跟踪短路状态并在退出短路（`F8=OFF`、`F10` Diff、回退）时按需触发一次 `allChanged()` 重建
 - [x] Task: Phase Verification & Checkpoint (Refer to workflow.md) (64ed797)
 
-## Phase 2: 后台 Mesher 弹性固定池与字节水位背压（FR-2）
-- [ ] Task: 编写弹性线程池与字节水位背压单元测试（Red Phase）
-  - [ ] 在 `voxelc-adapter` 为 `TerrainCoordinator` 弹性线程数计算（`clamp(cores - 2, 2, 8)`）、`maxInFlight = threads * 2` 及 `48 MiB` 字节水位 + `128` 数量上限双约束编写单元测试
-  - [ ] 验证低优先级线程工厂配置及 `voxelc-priority-mesher` 无背压直通不受影响
-- [ ] Task: 实现弹性固定池与字节水位背压（Green Phase）
-  - [ ] 升级 `TerrainCoordinator` 后台线程池初始化、线程优先级与 `pendingUploadBytes` 原子追踪
-  - [ ] 调整 `pumpQueuedSections` 准入条件为字节水位 + 数量双约束，并同步更新 `VoxelCLiveRenderer` 默认/回退预算逻辑
-- [ ] Task: Phase Verification & Checkpoint (Refer to workflow.md)
+## Phase 2: 后台 Mesher 弹性固定池与字节水位背压（FR-2） [checkpoint: 39722a6]
+- [x] Task: 编写弹性线程池与字节水位背压单元测试（Red Phase） (39722a6)
+  - [x] 在 `voxelc-adapter` 为 `TerrainCoordinator` 弹性线程数计算（`clamp(cores - 2, 2, 8)`）、`maxInFlight = threads * 2` 及 `48 MiB` 字节水位 + `128` 数量上限双约束编写单元测试
+  - [x] 验证低优先级线程工厂配置及 `voxelc-priority-mesher` 无背压直通不受影响
+- [x] Task: 实现弹性固定池与字节水位背压（Green Phase） (39722a6)
+  - [x] 升级 `TerrainCoordinator` 后台线程池初始化、线程优先级与 `pendingUploadBytes` 原子追踪
+  - [x] 调整 `pumpQueuedSections` 准入条件为字节水位 + 数量双约束，并同步更新 `VoxelCLiveRenderer` 默认/回退预算逻辑
+- [x] Task: Phase Verification & Checkpoint (Refer to workflow.md) (39722a6)
 
 ## Phase 3: 主线程“时间 + Staging Slab 水位”双预算上传（FR-3）
 - [ ] Task: 编写双门控上传预算与 Slab 水位单元测试（Red Phase）

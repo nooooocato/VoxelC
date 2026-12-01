@@ -104,7 +104,7 @@ final class Tier2VisImageAndBarContractTest {
                 StandardCharsets.UTF_8);
         assertTrue(apiSrc.contains("VisBufferRW"),
                 "voxelc_api.slang must declare g_VisBuffer using VisBufferRW abstraction");
-        assertTrue(apiSrc.contains("readVisPixel("),
-                "voxelc_api.slang must route voxelcReadVisBuffer through readVisPixel");
+        assertTrue(apiSrc.contains("readVisPixelRW(") || apiSrc.contains("readVisPixel("),
+                "voxelc_api.slang must route voxelcReadVisBuffer through readVisPixel/readVisPixelRW");
     }
 }

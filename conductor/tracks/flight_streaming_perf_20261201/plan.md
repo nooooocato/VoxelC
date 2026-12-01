@@ -18,14 +18,14 @@
   - [x] 调整 `pumpQueuedSections` 准入条件为字节水位 + 数量双约束，并同步更新 `VoxelCLiveRenderer` 默认/回退预算逻辑
 - [x] Task: Phase Verification & Checkpoint (Refer to workflow.md) (39722a6)
 
-## Phase 3: 主线程“时间 + Staging Slab 水位”双预算上传（FR-3）
-- [ ] Task: 编写双门控上传预算与 Slab 水位单元测试（Red Phase）
-  - [ ] 在 `voxelc-core` 为 `RingStagingBelt` 暴露当前帧已用/剩余 Slab 字节查询接口并编写单元测试
-  - [ ] 在 `voxelc-adapter` 为 `VoxelCGpuBridge.drainAndUploadSections` 的时间预算（`0.8 ms`）、Slab `75%` 水位门控及“每帧至少保底 1 个 Section”编写单元测试
-- [ ] Task: 实现双门控上传预算与恢复队列联动（Green Phase）
-  - [ ] 在 `RingStagingBelt` 与 `VmaVulkanRuntime` 暴露当前槽位已用/容量字节指标
-  - [ ] 重构 `TerrainCoordinator.drainPendingUploads` / `VoxelCGpuBridge.drainAndUploadSections` 接入时间 + Slab 双门控预算，并同步放宽 `VanillaVisibilityBridge` 恢复配额
-- [ ] Task: Phase Verification & Checkpoint (Refer to workflow.md)
+## Phase 3: 主线程“时间 + Staging Slab 水位”双预算上传（FR-3） [checkpoint: b045306]
+- [x] Task: 编写双门控上传预算与 Slab 水位单元测试（Red Phase） (b045306)
+  - [x] 在 `voxelc-core` 为 `RingStagingBelt` 暴露当前帧已用/剩余 Slab 字节查询接口并编写单元测试
+  - [x] 在 `voxelc-adapter` 为 `VoxelCGpuBridge.drainAndUploadSections` 的时间预算（`0.8 ms`）、Slab `75%` 水位门控及“每帧至少保底 1 个 Section”编写单元测试
+- [x] Task: 实现双门控上传预算与恢复队列联动（Green Phase） (b045306)
+  - [x] 在 `RingStagingBelt` 与 `VmaVulkanRuntime` 暴露当前槽位已用/容量字节指标
+  - [x] 重构 `TerrainCoordinator.drainPendingUploads` / `VoxelCGpuBridge.drainAndUploadSections` 接入时间 + Slab 双门控预算，并同步放宽 `VanillaVisibilityBridge` 恢复配额
+- [x] Task: Phase Verification & Checkpoint (Refer to workflow.md) (b045306)
 
 ## Phase 4: 飞行感知调度、Stale Culling 与全量真机回归（FR-4）
 - [ ] Task: 编写 Stale Culling 与视向加权排序单元测试（Red Phase）

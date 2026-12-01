@@ -117,16 +117,29 @@ public final class VoxelCRegistrySync {
         return dynamicTextureResolver;
     }
 
-    /** Pins block atlas to bindless slot 0 whenever handles change. */
-    public void syncBlockAtlasPin(long atlasView, long atlasSampler) {
+    /**
+     * Pins block atlas to bindless slot 0 whenever handles change.
+     *
+     * <p>When a previously pinned atlas {@code VkImageView} changes (e.g. after {@code F3+T}
+     * resource-pack reload), automatically invokes {@link #clearOnResourceReload()} so all
+     * pre-reload dynamic texture slots and {@code Stream2FeatureCapture} caches are invalidated
+     * before any destroyed {@code VkImageView} can be sampled by the GPU.
+     */
+    public boolean syncBlockAtlasPin(long atlasView, long atlasSampler) {
         if (liveBindlessBackend == null || atlasView == 0L || atlasSampler == 0L) {
-            return;
+            return false;
         }
         if (atlasView != pinnedAtlasView || atlasSampler != pinnedAtlasSampler) {
+            boolean reloaded = pinnedAtlasView != 0L && atlasView != pinnedAtlasView;
+            if (reloaded) {
+                clearOnResourceReload();
+            }
             bindlessTextureRegistry.pinBlockAtlas(atlasView, atlasSampler);
             pinnedAtlasView = atlasView;
             pinnedAtlasSampler = atlasSampler;
+            return reloaded;
         }
+        return false;
     }
 
     /** Reclaims retired bindless slots whose 3-frame fence window has elapsed. */

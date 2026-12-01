@@ -362,6 +362,10 @@ public final class VoxelCLiveRenderer implements AutoCloseable {
             Stream2FeatureCapture.finishCaptureForFrame();
             return;
         }
+        RenderpearlCameraExtractor.SamplerHandles atlas = RenderpearlCameraExtractor.unwrapBlockAtlas();
+        if (atlas != null && atlas.imageViewHandle() != 0L && atlas.samplerHandle() != 0L) {
+            gpuBridge.registrySync().syncBlockAtlasPin(atlas.imageViewHandle(), atlas.samplerHandle());
+        }
         Stream2FeatureCapture.beginFrame(gpuBridge.registrySync(), frameIndex + 1L, suppressVanilla);
     }
 

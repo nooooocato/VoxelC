@@ -184,8 +184,8 @@ public final class DiagnosticsSpi {
      * @return shader inspection sink
      */
     public static ShaderInspectionSink shaderInspectionSink() {
-        Object raw = DiagnosticsSpiBridge.sharedState().get(DiagnosticsSpiBridge.KEY_SHADER_INSPECTION_SINK);
-        return raw instanceof ShaderInspectionSink sink ? sink : ShaderInspectionSink.NO_OP;
+        return DiagnosticsSpiBridge.adaptShaderInspectionSink(
+                DiagnosticsSpiBridge.sharedState().get(DiagnosticsSpiBridge.KEY_SHADER_INSPECTION_SINK));
     }
 
     /**

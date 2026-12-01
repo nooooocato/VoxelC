@@ -157,6 +157,32 @@ public final class VulkanPhysicalDeviceProber {
     }
 
     /**
+     * Probes the hardware/driver identity token used to key on-disk {@code VkPipelineCache} blobs.
+     *
+     * @param physicalDevice live Vulkan physical device
+     * @return identity string encoding vendor, device, driver version, and {@code pipelineCacheUUID}
+     */
+    public static String probePipelineCacheIdentity(VkPhysicalDevice physicalDevice) {
+        Objects.requireNonNull(physicalDevice, "physicalDevice");
+        try (MemoryStack stack = MemoryStack.stackPush()) {
+            VkPhysicalDeviceProperties baseProps = VkPhysicalDeviceProperties.calloc(stack);
+            VK10.vkGetPhysicalDeviceProperties(physicalDevice, baseProps);
+            ByteBuffer uuidBuf = baseProps.pipelineCacheUUID();
+            StringBuilder hex = new StringBuilder(uuidBuf.remaining() * 2);
+            for (int i = uuidBuf.position(); i < uuidBuf.limit(); i++) {
+                int v = uuidBuf.get(i) & 0xFF;
+                hex.append(Character.forDigit(v >>> 4, 16));
+                hex.append(Character.forDigit(v & 0x0F, 16));
+            }
+            return dev.voxelc.core.shader.ShaderCacheKey.gpuIdentity(
+                    baseProps.vendorID(),
+                    baseProps.deviceID(),
+                    baseProps.driverVersion(),
+                    hex.toString());
+        }
+    }
+
+    /**
      * Formats a packed Vulkan API version as {@code major.minor.patch}.
      *
      * @param apiVersion packed Vulkan API version

@@ -81,6 +81,19 @@ public final class ShaderPackHotReloadBridge<T> implements AutoCloseable {
      * @return future completing when staging finishes
      */
     public CompletableFuture<Void> requestReload(Supplier<T> packCompiler) {
+        return requestReload(packCompiler, false);
+    }
+
+    /**
+     * Stages a pack reload asynchronously on {@code VoxelC-Slang-Compiler}.
+     *
+     * @param packCompiler        background compilation & RenderGraph validation task
+     * @param keepPreviousOnError when {@code true}, compile/build errors leave the active bundle
+     *                            intact in {@link ShaderReloadState} instead of replacing it with
+     *                            {@code vanillaDirectPackFallback}
+     * @return future completing when staging finishes
+     */
+    public CompletableFuture<Void> requestReload(Supplier<T> packCompiler, boolean keepPreviousOnError) {
         Objects.requireNonNull(packCompiler, "packCompiler");
         ensureOpen();
         return reloadState.submitAsyncReload(compilerExecutor, () -> {
@@ -93,6 +106,15 @@ public final class ShaderPackHotReloadBridge<T> implements AutoCloseable {
                 String reason = t.getMessage() != null ? t.getMessage() : t.getClass().getSimpleName();
                 usingFallback = true;
                 lastFallbackReason = reason;
+                if (keepPreviousOnError) {
+                    if (t instanceof RuntimeException re) {
+                        throw re;
+                    }
+                    if (t instanceof Error err) {
+                        throw err;
+                    }
+                    throw new IllegalStateException(reason, t);
+                }
                 return Objects.requireNonNull(
                         vanillaDirectPackFallback.get(),
                         "vanillaDirectPackFallback returned null");

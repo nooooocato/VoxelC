@@ -17,10 +17,12 @@ import dev.voxelc.api.HardwareSnapshot;
 import dev.voxelc.core.VoxelCCore;
 import dev.voxelc.core.hardware.AdaptiveParameterSolver;
 import dev.voxelc.core.hardware.CapabilityEvaluator;
+import dev.voxelc.core.hardware.VulkanPhysicalDeviceProber;
 import dev.voxelc.core.shader.ShaderArtifactCache;
 import dev.voxelc.core.shader.ShaderPackHotReloadBridge;
 import dev.voxelc.core.shader.SlangShaderCompiler;
 import dev.voxelc.core.vulkan.compute.ComputePassId;
+import dev.voxelc.core.vulkan.runtime.VulkanComputePipelineSet;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.util.Arrays;
@@ -64,6 +66,54 @@ public final class VoxelCLiveRenderer implements AutoCloseable {
         FALLBACK_ERROR
     }
 
+    /** Holds an optional background-built {@link VulkanComputePipelineSet} until claimed by the render thread. */
+    public static final class PrebuiltComputeHolder {
+        private VulkanComputePipelineSet pipelines;
+        private final long bindlessLayout;
+        private final boolean subgroupSizeControlEnabled;
+        private final int minSubgroupSize;
+        private final int maxSubgroupSize;
+
+        PrebuiltComputeHolder(
+                VulkanComputePipelineSet pipelines,
+                long bindlessLayout,
+                boolean subgroupSizeControlEnabled,
+                int minSubgroupSize,
+                int maxSubgroupSize) {
+            this.pipelines = pipelines;
+            this.bindlessLayout = bindlessLayout;
+            this.subgroupSizeControlEnabled = subgroupSizeControlEnabled;
+            this.minSubgroupSize = minSubgroupSize;
+            this.maxSubgroupSize = maxSubgroupSize;
+        }
+
+        synchronized VulkanComputePipelineSet takeIfMatches(
+                long expectedBindlessLayout,
+                boolean expectedSubgroupControl,
+                int expectedMinSubgroup,
+                int expectedMaxSubgroup) {
+            if (pipelines == null) {
+                return null;
+            }
+            if (bindlessLayout != expectedBindlessLayout
+                    || subgroupSizeControlEnabled != expectedSubgroupControl
+                    || minSubgroupSize != expectedMinSubgroup
+                    || maxSubgroupSize != expectedMaxSubgroup) {
+                return null;
+            }
+            VulkanComputePipelineSet claimed = pipelines;
+            pipelines = null;
+            return claimed;
+        }
+
+        synchronized void closeIfUnused() {
+            if (pipelines != null) {
+                pipelines.close();
+                pipelines = null;
+            }
+        }
+    }
+
     /**
      * Immutable bundle of all compiled VoxelC shaders produced by {@link SlangShaderCompiler}.
      *
@@ -71,7 +121,9 @@ public final class VoxelCLiveRenderer implements AutoCloseable {
      * @param resolveVertGlsl        GLSL 460 fullscreen resolve vertex shader
      * @param resolveFragNoDepthGlsl GLSL 460 debug resolve fragment shader (no depth write)
      * @param resolveFragDepthGlsl   GLSL 460 shaded resolve fragment shader ({@code VOXELC_WRITE_DEPTH})
+     * @param resolveFragDiffGlsl    GLSL 460 vanilla-diff resolve fragment shader
      * @param compileElapsedMs       total compilation wall time in milliseconds
+     * @param prebuiltCompute        optional background-built Vulkan compute pipelines
      */
     public record CompiledPipelineBundle(
             EnumMap<ComputePassId, byte[]> computeSpirv,
@@ -79,8 +131,21 @@ public final class VoxelCLiveRenderer implements AutoCloseable {
             String resolveFragNoDepthGlsl,
             String resolveFragDepthGlsl,
             String resolveFragDiffGlsl,
-            long compileElapsedMs
+            long compileElapsedMs,
+            PrebuiltComputeHolder prebuiltCompute
     ) {
+        public CompiledPipelineBundle(
+                EnumMap<ComputePassId, byte[]> computeSpirv,
+                String resolveVertGlsl,
+                String resolveFragNoDepthGlsl,
+                String resolveFragDepthGlsl,
+                String resolveFragDiffGlsl,
+                long compileElapsedMs
+        ) {
+            this(computeSpirv, resolveVertGlsl, resolveFragNoDepthGlsl,
+                    resolveFragDepthGlsl, resolveFragDiffGlsl, compileElapsedMs, null);
+        }
+
         public CompiledPipelineBundle(
                 EnumMap<ComputePassId, byte[]> computeSpirv,
                 String resolveVertGlsl,
@@ -88,17 +153,36 @@ public final class VoxelCLiveRenderer implements AutoCloseable {
                 String resolveFragDepthGlsl,
                 long compileElapsedMs
         ) {
-            this(computeSpirv, resolveVertGlsl, resolveFragNoDepthGlsl, resolveFragDepthGlsl, "", compileElapsedMs);
+            this(computeSpirv, resolveVertGlsl, resolveFragNoDepthGlsl, resolveFragDepthGlsl, "", compileElapsedMs, null);
         }
 
         public static final CompiledPipelineBundle EMPTY = new CompiledPipelineBundle(
-                new EnumMap<>(ComputePassId.class), "", "", "", "", 0L);
+                new EnumMap<>(ComputePassId.class), "", "", "", "", 0L, null);
 
         public boolean isCompiled() {
             return computeSpirv.size() == ComputePassId.PASS_COUNT
                     && !resolveVertGlsl.isEmpty()
                     && !resolveFragNoDepthGlsl.isEmpty()
                     && !resolveFragDepthGlsl.isEmpty();
+        }
+
+        CompiledPipelineBundle withPrebuiltCompute(PrebuiltComputeHolder holder) {
+            return new CompiledPipelineBundle(
+                    computeSpirv, resolveVertGlsl, resolveFragNoDepthGlsl,
+                    resolveFragDepthGlsl, resolveFragDiffGlsl, compileElapsedMs, holder);
+        }
+
+        VulkanComputePipelineSet takePrebuiltCompute(
+                long bindlessLayout, boolean subgroupControl, int minSubgroup, int maxSubgroup) {
+            return prebuiltCompute != null
+                    ? prebuiltCompute.takeIfMatches(bindlessLayout, subgroupControl, minSubgroup, maxSubgroup)
+                    : null;
+        }
+
+        void closeUnusedPrebuilt() {
+            if (prebuiltCompute != null) {
+                prebuiltCompute.closeIfUnused();
+            }
         }
     }
 
@@ -109,6 +193,7 @@ public final class VoxelCLiveRenderer implements AutoCloseable {
     private final LongSupplier nanoTimeSupplier;
     private final ShaderPackHotReloadBridge<CompiledPipelineBundle> hotReloadBridge;
     private final VoxelCGpuBridge gpuBridge = new VoxelCGpuBridge();
+    private final ShaderArtifactCache artifactCache;
     private final long startNanos;
 
     private final double[] emptyPassTimings = new double[FrameTelemetryRecord.PASS_COUNT];
@@ -125,6 +210,8 @@ public final class VoxelCLiveRenderer implements AutoCloseable {
     private volatile int residentSections;
     private volatile int allocatedQuadSlots;
     private volatile boolean pendingShaderReload;
+    private volatile boolean reloadInFlight;
+    private volatile String pipelineCacheKey;
     private volatile boolean initialTakeoverReady;
     private volatile boolean compiledWithSharedInt64Atomics;
     private volatile int shaderRecompileCount;
@@ -158,23 +245,25 @@ public final class VoxelCLiveRenderer implements AutoCloseable {
      * @param gameDirectory Minecraft game directory
      * @return compiler factory, never {@code null}
      */
-    static Supplier<SlangShaderCompiler> diskCachingCompilerFactory(Path gameDirectory) {
-        return () -> {
-            ShaderArtifactCache cache = null;
-            if (gameDirectory != null) {
-                try {
-                    cache = ShaderArtifactCache.underGameDirectory(gameDirectory);
-                } catch (IOException ex) {
-                    LOGGER.warn("VoxelC cannot create the shader cache under {}; compiling without it.",
-                            gameDirectory, ex);
-                }
-            }
-            return new SlangShaderCompiler(
-                    VoxelCLiveRenderer.class.getClassLoader(),
-                    "assets/voxelc/shaders/",
-                    cache,
-                    "");
-        };
+    static ShaderArtifactCache openArtifactCache(Path gameDirectory) {
+        if (gameDirectory == null) {
+            return null;
+        }
+        try {
+            return ShaderArtifactCache.underGameDirectory(gameDirectory);
+        } catch (IOException ex) {
+            LOGGER.warn("VoxelC cannot create the shader cache under {}; compiling without it.",
+                    gameDirectory, ex);
+            return null;
+        }
+    }
+
+    static Supplier<SlangShaderCompiler> diskCachingCompilerFactory(ShaderArtifactCache cache) {
+        return () -> new SlangShaderCompiler(
+                VoxelCLiveRenderer.class.getClassLoader(),
+                "assets/voxelc/shaders/",
+                cache,
+                "");
     }
 
     /**
@@ -191,7 +280,17 @@ public final class VoxelCLiveRenderer implements AutoCloseable {
             TerrainCoordinator terrainCoordinator,
             Path gameDirectory) {
         this(controller, backendPort, terrainCoordinator,
-                diskCachingCompilerFactory(gameDirectory), System::nanoTime);
+                openArtifactCache(gameDirectory), System::nanoTime);
+    }
+
+    private VoxelCLiveRenderer(
+            VoxelCControlController controller,
+            VulkanBackendPort backendPort,
+            TerrainCoordinator terrainCoordinator,
+            ShaderArtifactCache artifactCache,
+            LongSupplier nanoTimeSupplier) {
+        this(controller, backendPort, terrainCoordinator,
+                diskCachingCompilerFactory(artifactCache), nanoTimeSupplier, artifactCache);
     }
 
     /**
@@ -209,11 +308,22 @@ public final class VoxelCLiveRenderer implements AutoCloseable {
             TerrainCoordinator terrainCoordinator,
             Supplier<SlangShaderCompiler> compilerFactory,
             LongSupplier nanoTimeSupplier) {
+        this(controller, backendPort, terrainCoordinator, compilerFactory, nanoTimeSupplier, null);
+    }
+
+    private VoxelCLiveRenderer(
+            VoxelCControlController controller,
+            VulkanBackendPort backendPort,
+            TerrainCoordinator terrainCoordinator,
+            Supplier<SlangShaderCompiler> compilerFactory,
+            LongSupplier nanoTimeSupplier,
+            ShaderArtifactCache artifactCache) {
         this.controller = Objects.requireNonNull(controller, "controller");
         this.backendPort = Objects.requireNonNull(backendPort, "backendPort");
         this.terrainCoordinator = Objects.requireNonNull(terrainCoordinator, "terrainCoordinator");
         this.compilerFactory = Objects.requireNonNull(compilerFactory, "compilerFactory");
         this.nanoTimeSupplier = Objects.requireNonNull(nanoTimeSupplier, "nanoTimeSupplier");
+        this.artifactCache = artifactCache;
         this.startNanos = nanoTimeSupplier.getAsLong();
         this.hotReloadBridge = new ShaderPackHotReloadBridge<>(
                 CompiledPipelineBundle.EMPTY, () -> CompiledPipelineBundle.EMPTY);
@@ -439,20 +549,25 @@ public final class VoxelCLiveRenderer implements AutoCloseable {
         if (closed) {
             return CompletableFuture.completedFuture(null);
         }
-        if (pipelineState == PipelineState.READY) {
+        boolean keepReadyDuringReload = pipelineState == PipelineState.READY
+                && hotReloadBridge.activePack().orElse(CompiledPipelineBundle.EMPTY).isCompiled();
+        if (keepReadyDuringReload) {
             // Only a recompile while a working pipeline already exists counts; the initial
             // build and the title-screen pre-warm do not.
             shaderRecompileCount++;
+        } else {
+            pipelineState = PipelineState.COMPILING_SHADERS;
         }
         compiledWithSharedInt64Atomics = useSharedInt64;
-        pipelineState = PipelineState.COMPILING_SHADERS;
+        reloadInFlight = true;
         LOGGER.info(
-                "VoxelC starting async Slang shader compilation ({} compute passes + resolve.slang, USE_SHARED_INT64_ATOMICS={}).",
+                "VoxelC starting async Slang shader compilation ({} compute passes + resolve.slang, USE_SHARED_INT64_ATOMICS={}, seamless={}).",
                 ComputePassId.PASS_COUNT,
-                useSharedInt64 ? 1 : 0
+                useSharedInt64 ? 1 : 0,
+                keepReadyDuringReload
         );
 
-        return hotReloadBridge.requestReload(() -> compileAllShaders(useSharedInt64));
+        return hotReloadBridge.requestReload(() -> compileAllShaders(useSharedInt64), keepReadyDuringReload);
     }
 
     /**
@@ -480,10 +595,14 @@ public final class VoxelCLiveRenderer implements AutoCloseable {
         boolean useSharedInt64 = lastCapabilityDecision != null
                 && lastCapabilityDecision.shaderSharedInt64Atomics();
         compiledWithSharedInt64Atomics = useSharedInt64;
+        boolean keepReady = pipelineState == PipelineState.READY
+                && hotReloadBridge.activePack().orElse(CompiledPipelineBundle.EMPTY).isCompiled();
         try {
-            pipelineState = PipelineState.COMPILING_SHADERS;
+            if (!keepReady) {
+                pipelineState = PipelineState.COMPILING_SHADERS;
+            }
             CompiledPipelineBundle bundle = compileAllShaders(useSharedInt64);
-            hotReloadBridge.installSync(bundle, frameIndex, _ -> { });
+            hotReloadBridge.installSync(bundle, frameIndex, CompiledPipelineBundle::closeUnusedPrebuilt);
             LOGGER.info(
                     "VoxelC immediate shader reload succeeded ({} compute passes + 3 resolve variants in {} ms).",
                     bundle.computeSpirv().size(),
@@ -493,7 +612,12 @@ public final class VoxelCLiveRenderer implements AutoCloseable {
             lastError = "";
             return true;
         } catch (Throwable t) {
-            recordFailure(t);
+            if (keepReady) {
+                lastError = t.getMessage() != null ? t.getMessage() : t.getClass().getSimpleName();
+                LOGGER.warn("VoxelC immediate shader reload failed; keeping previous working pipelines: {}", lastError);
+            } else {
+                recordFailure(t);
+            }
             return false;
         }
     }
@@ -668,7 +792,10 @@ public final class VoxelCLiveRenderer implements AutoCloseable {
                 subgroupControl,
                 lastMinSubgroupSize,
                 lastMaxSubgroupSize,
-                bindlessTextures);
+                bindlessTextures,
+                frameIndex,
+                artifactCache,
+                resolvePipelineCacheKey(vkDevice));
 
         if (!requestedInitialSectionRebuild && gpuBridge.residentSections() == 0 && !hasPendingSections()) {
             requestedInitialSectionRebuild = true;
@@ -742,15 +869,32 @@ public final class VoxelCLiveRenderer implements AutoCloseable {
     }
 
     private void pollCompletedShaderSwap() {
-        boolean swapped = hotReloadBridge.pollRenderThread(frameIndex, _ -> { });
+        boolean swapped = hotReloadBridge.pollRenderThread(
+                frameIndex, CompiledPipelineBundle::closeUnusedPrebuilt);
         if (!swapped) {
+            if (reloadInFlight && !hotReloadBridge.reloadState().isReloading()) {
+                reloadInFlight = false;
+                String reason = hotReloadBridge.reloadState().lastError().orElse(null);
+                if (reason != null) {
+                    CompiledPipelineBundle active = hotReloadBridge.activePack().orElse(CompiledPipelineBundle.EMPTY);
+                    if (active.isCompiled()) {
+                        lastError = reason;
+                        pipelineState = PipelineState.READY;
+                        LOGGER.warn("VoxelC shader hot-reload failed; keeping previous working pipelines: {}", reason);
+                    } else {
+                        recordFailure(new IllegalStateException("Async Slang shader compilation failed: " + reason));
+                    }
+                }
+            }
             return;
         }
+        reloadInFlight = false;
         if (hotReloadBridge.isUsingFallback()) {
             String reason = hotReloadBridge.lastFallbackReason().orElse("Shader compilation failed");
             CompiledPipelineBundle previous = hotReloadBridge.activePack().orElse(CompiledPipelineBundle.EMPTY);
             if (previous.isCompiled()) {
                 lastError = reason;
+                pipelineState = PipelineState.READY;
                 LOGGER.warn("VoxelC shader hot-reload failed; keeping previous working pipelines: {}", reason);
                 return;
             }
@@ -769,13 +913,14 @@ public final class VoxelCLiveRenderer implements AutoCloseable {
         }
     }
 
-    private CompiledPipelineBundle compileAllShaders(boolean useSharedInt64Atomics) {        HardwareSnapshot compileSnapshot = resolveSnapshotForViewport(
+    private CompiledPipelineBundle compileAllShaders(boolean useSharedInt64Atomics) {
+        HardwareSnapshot compileSnapshot = resolveSnapshotForViewport(
                 lastHardwareSnapshot, lastViewportWidth, lastViewportHeight);
         boolean useSamplerFilterMinmax = lastCapabilityDecision != null
                 && lastCapabilityDecision.samplerFilterMinmax();
         boolean useFastHalf = lastCapabilityDecision != null
                 && lastCapabilityDecision.fastHalf();
-        return VoxelCGpuBridge.compileAllShaders(
+        CompiledPipelineBundle bundle = VoxelCGpuBridge.compileAllShaders(
                 compilerFactory,
                 nanoTimeSupplier,
                 compileSnapshot,
@@ -783,6 +928,49 @@ public final class VoxelCLiveRenderer implements AutoCloseable {
                 true,
                 useSamplerFilterMinmax,
                 useFastHalf);
+        return prebuildComputePipelinesIfDeviceReady(bundle);
+    }
+
+    private CompiledPipelineBundle prebuildComputePipelinesIfDeviceReady(CompiledPipelineBundle bundle) {
+        if (backendPort.deviceHandle() == 0L) {
+            return bundle;
+        }
+        VkDevice vkDevice = VoxelCGpuBridge.tryUnwrapVkDevice();
+        if (vkDevice == null) {
+            return bundle;
+        }
+        boolean subgroupControl = lastCapabilityDecision != null && lastCapabilityDecision.subgroupSizeControl();
+        boolean bindlessTextures = lastCapabilityDecision != null && lastCapabilityDecision.bindlessTextures();
+        long bindlessLayout = gpuBridge.bindlessLayoutHandle();
+        if (bindlessTextures && bindlessLayout == 0L) {
+            // Initial boot before gpuBridge.ensureReady creates set=1 layout; build lazily on first frame.
+            return bundle;
+        }
+        String cacheKey = resolvePipelineCacheKey(vkDevice);
+        VulkanComputePipelineSet computeSet = new VulkanComputePipelineSet(
+                vkDevice,
+                bundle.computeSpirv(),
+                bindlessLayout,
+                subgroupControl,
+                lastMinSubgroupSize,
+                lastMaxSubgroupSize,
+                artifactCache,
+                cacheKey);
+        return bundle.withPrebuiltCompute(new PrebuiltComputeHolder(
+                computeSet, bindlessLayout, subgroupControl, lastMinSubgroupSize, lastMaxSubgroupSize));
+    }
+
+    private String resolvePipelineCacheKey(VkDevice vkDevice) {
+        String existing = pipelineCacheKey;
+        if (existing != null) {
+            return existing;
+        }
+        if (vkDevice == null || vkDevice.getPhysicalDevice() == null) {
+            return null;
+        }
+        String probed = VulkanPhysicalDeviceProber.probePipelineCacheIdentity(vkDevice.getPhysicalDevice());
+        pipelineCacheKey = probed;
+        return probed;
     }
 
     private void ensureSolvedMicroThresholdsCached(int viewportWidth, int viewportHeight) {
@@ -962,7 +1150,7 @@ public final class VoxelCLiveRenderer implements AutoCloseable {
             Stream2FeatureCapture.reset();
             SectionCompileHooks.setCompileListener(null);
             gpuBridge.close();
-            hotReloadBridge.close();
+            hotReloadBridge.close(CompiledPipelineBundle::closeUnusedPrebuilt);
             terrainCoordinator.close();
             LOGGER.info("VoxelC live renderer closed cleanly.");
         }

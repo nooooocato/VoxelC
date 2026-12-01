@@ -1,5 +1,6 @@
 package dev.voxelc.core.vulkan.runtime;
 
+import dev.voxelc.core.shader.ShaderArtifactCache;
 import dev.voxelc.core.vulkan.compute.ComputePassId;
 import dev.voxelc.core.vulkan.compute.DescriptorPlan;
 import org.lwjgl.PointerBuffer;
@@ -12,18 +13,23 @@ import org.lwjgl.vulkan.VkComputePipelineCreateInfo;
 import org.lwjgl.vulkan.VkDescriptorSetLayoutBinding;
 import org.lwjgl.vulkan.VkDescriptorSetLayoutCreateInfo;
 import org.lwjgl.vulkan.VkDevice;
+import org.lwjgl.vulkan.VkPipelineCacheCreateInfo;
 import org.lwjgl.vulkan.VkPipelineLayoutCreateInfo;
 import org.lwjgl.vulkan.VkPipelineShaderStageCreateInfo;
 import org.lwjgl.vulkan.VkPipelineShaderStageRequiredSubgroupSizeCreateInfo;
 import org.lwjgl.vulkan.VkPushConstantRange;
 import org.lwjgl.vulkan.VkShaderModuleCreateInfo;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
+import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.LongBuffer;
 import java.util.EnumMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.function.LongConsumer;
 
 /**
  * Builds and owns native Vulkan compute pipelines ({@code VkShaderModule}, push-descriptor
@@ -32,7 +38,18 @@ import java.util.Objects;
  */
 public final class VulkanComputePipelineSet implements AutoCloseable {
 
-    /** Native Vulkan handles for one compiled compute pass. */
+    private static final Logger LOGGER = LoggerFactory.getLogger("voxelc");
+
+    /** Abstraction over {@code VkPipelineCache} native calls for headless unit testing. */
+    interface PipelineCacheOps {
+        long createPipelineCache(byte[] initialData);
+
+        byte[] getPipelineCacheData(long cacheHandle);
+
+        void destroyPipelineCache(long cacheHandle);
+    }
+
+    /** Native Vulkan {@link PassPipeline} handles for one compiled compute pass. */
     public record PassPipeline(
             ComputePassId passId,
             long shaderModule,
@@ -82,25 +99,55 @@ public final class VulkanComputePipelineSet implements AutoCloseable {
             int minSubgroupSize,
             int maxSubgroupSize
     ) {
+        this(device, spirvByPass, bindlessSet1Layout, subgroupSizeControlEnabled,
+                minSubgroupSize, maxSubgroupSize, null, null);
+    }
+
+    /**
+     * Compiles native Vulkan compute pipelines for every pass in {@code spirvByPass}, optionally
+     * warming and persisting a Vulkan {@code VkPipelineCache} via {@code artifactCache}.
+     *
+     * @param device                     active Vulkan 1.2+ logical device
+     * @param spirvByPass                map containing SPIR-V 1.5 bytecode for all 11 {@link ComputePassId}s
+     * @param bindlessSet1Layout         optional {@code set=1} bindless {@code VkDescriptorSetLayout} ({@code 0L} if unused)
+     * @param subgroupSizeControlEnabled whether subgroup size control is enabled on the device
+     * @param minSubgroupSize            minimum supported subgroup size from device properties
+     * @param maxSubgroupSize            maximum supported subgroup size from device properties
+     * @param artifactCache              optional disk cache for {@code VkPipelineCache} persistence
+     * @param pipelineCacheKey           hardware/driver identity key for {@code artifactCache}
+     */
+    public VulkanComputePipelineSet(
+            VkDevice device,
+            Map<ComputePassId, byte[]> spirvByPass,
+            long bindlessSet1Layout,
+            boolean subgroupSizeControlEnabled,
+            int minSubgroupSize,
+            int maxSubgroupSize,
+            ShaderArtifactCache artifactCache,
+            String pipelineCacheKey
+    ) {
         this.device = Objects.requireNonNull(device, "device");
         Objects.requireNonNull(spirvByPass, "spirvByPass");
 
         try {
-            for (ComputePassId passId : ComputePassId.values()) {
-                byte[] spirv = spirvByPass.get(passId);
-                if (spirv == null || spirv.length == 0) {
-                    throw new IllegalArgumentException("Missing SPIR-V bytecode for pass " + passId);
+            withPipelineCache(artifactCache, pipelineCacheKey, new LwjglPipelineCacheOps(device), pipelineCache -> {
+                for (ComputePassId passId : ComputePassId.values()) {
+                    byte[] spirv = spirvByPass.get(passId);
+                    if (spirv == null || spirv.length == 0) {
+                        throw new IllegalArgumentException("Missing SPIR-V bytecode for pass " + passId);
+                    }
+                    pipelines.put(
+                            passId,
+                            createPassPipeline(
+                                    passId,
+                                    spirv,
+                                    bindlessSet1Layout,
+                                    subgroupSizeControlEnabled,
+                                    minSubgroupSize,
+                                    maxSubgroupSize,
+                                    pipelineCache));
                 }
-                pipelines.put(
-                        passId,
-                        createPassPipeline(
-                                passId,
-                                spirv,
-                                bindlessSet1Layout,
-                                subgroupSizeControlEnabled,
-                                minSubgroupSize,
-                                maxSubgroupSize));
-            }
+            });
         } catch (RuntimeException ex) {
             close();
             throw ex;
@@ -130,7 +177,8 @@ public final class VulkanComputePipelineSet implements AutoCloseable {
             long bindlessSet1Layout,
             boolean subgroupSizeControlEnabled,
             int minSubgroupSize,
-            int maxSubgroupSize
+            int maxSubgroupSize,
+            long pipelineCache
     ) {
         String spirvEntryPoint = extractSpirvEntryPointName(spirv, passId.entryPoint());
         long shaderModule = createShaderModule(spirv);
@@ -143,7 +191,8 @@ public final class VulkanComputePipelineSet implements AutoCloseable {
                 pipelineLayout,
                 subgroupSizeControlEnabled,
                 minSubgroupSize,
-                maxSubgroupSize);
+                maxSubgroupSize,
+                pipelineCache);
         return new PassPipeline(passId, shaderModule, set0Layout, pipelineLayout, pipeline);
     }
 
@@ -226,7 +275,8 @@ public final class VulkanComputePipelineSet implements AutoCloseable {
             long pipelineLayout,
             boolean subgroupSizeControlEnabled,
             int minSubgroupSize,
-            int maxSubgroupSize
+            int maxSubgroupSize,
+            long pipelineCache
     ) {
         try (MemoryStack stack = MemoryStack.stackPush()) {
             VkPipelineShaderStageCreateInfo stage = VkPipelineShaderStageCreateInfo.calloc(stack)
@@ -249,12 +299,126 @@ public final class VulkanComputePipelineSet implements AutoCloseable {
                     .layout(pipelineLayout);
 
             LongBuffer pPipeline = stack.mallocLong(1);
-            int err = VK10.vkCreateComputePipelines(device, VK10.VK_NULL_HANDLE, info, null, pPipeline);
+            int err = VK10.vkCreateComputePipelines(device, pipelineCache, info, null, pPipeline);
             if (err != VK10.VK_SUCCESS) {
                 throw new IllegalStateException(
                         "vkCreateComputePipelines failed for " + passId + " with VkResult " + err);
             }
             return pPipeline.get(0);
+        }
+    }
+
+    static long withPipelineCache(
+            ShaderArtifactCache artifactCache,
+            String pipelineCacheKey,
+            PipelineCacheOps ops,
+            LongConsumer pipelineBuilder
+    ) {
+        Objects.requireNonNull(ops, "ops");
+        Objects.requireNonNull(pipelineBuilder, "pipelineBuilder");
+        if (artifactCache == null || pipelineCacheKey == null || pipelineCacheKey.isBlank()) {
+            pipelineBuilder.accept(VK10.VK_NULL_HANDLE);
+            return VK10.VK_NULL_HANDLE;
+        }
+        byte[] initialData = artifactCache.loadPipelineCache(pipelineCacheKey).orElse(null);
+        long cacheHandle = VK10.VK_NULL_HANDLE;
+        try {
+            cacheHandle = createPipelineCacheWithFallback(ops, initialData);
+            pipelineBuilder.accept(cacheHandle);
+            if (cacheHandle != VK10.VK_NULL_HANDLE) {
+                byte[] updated = ops.getPipelineCacheData(cacheHandle);
+                if (updated != null && updated.length > 0) {
+                    try {
+                        artifactCache.storePipelineCache(pipelineCacheKey, updated);
+                    } catch (IOException ex) {
+                        LOGGER.warn("VoxelC failed to persist VkPipelineCache blob for {}: {}",
+                                pipelineCacheKey, ex.getMessage());
+                    }
+                }
+            }
+            return cacheHandle;
+        } finally {
+            if (cacheHandle != VK10.VK_NULL_HANDLE) {
+                ops.destroyPipelineCache(cacheHandle);
+            }
+        }
+    }
+
+    private static long createPipelineCacheWithFallback(PipelineCacheOps ops, byte[] initialData) {
+        if (initialData != null && initialData.length > 0) {
+            try {
+                return ops.createPipelineCache(initialData);
+            } catch (RuntimeException ex) {
+                LOGGER.warn("VoxelC stale/corrupt VkPipelineCache rejected; rebuilding fresh cache: {}",
+                        ex.getMessage());
+            }
+        }
+        return ops.createPipelineCache(null);
+    }
+
+    private static final class LwjglPipelineCacheOps implements PipelineCacheOps {
+        private final VkDevice device;
+
+        private LwjglPipelineCacheOps(VkDevice device) {
+            this.device = device;
+        }
+
+        @Override
+        public long createPipelineCache(byte[] initialData) {
+            ByteBuffer nativeInitial = null;
+            try (MemoryStack stack = MemoryStack.stackPush()) {
+                VkPipelineCacheCreateInfo info = VkPipelineCacheCreateInfo.calloc(stack)
+                        .sType(VK10.VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO);
+                if (initialData != null && initialData.length > 0) {
+                    nativeInitial = MemoryUtil.memAlloc(initialData.length);
+                    nativeInitial.put(initialData).flip();
+                    info.pInitialData(nativeInitial);
+                }
+                LongBuffer pCache = stack.mallocLong(1);
+                int err = VK10.vkCreatePipelineCache(device, info, null, pCache);
+                if (err != VK10.VK_SUCCESS) {
+                    throw new IllegalStateException("vkCreatePipelineCache failed with VkResult " + err);
+                }
+                return pCache.get(0);
+            } finally {
+                if (nativeInitial != null) {
+                    MemoryUtil.memFree(nativeInitial);
+                }
+            }
+        }
+
+        @Override
+        public byte[] getPipelineCacheData(long cacheHandle) {
+            try (MemoryStack stack = MemoryStack.stackPush()) {
+                PointerBuffer pSize = stack.mallocPointer(1);
+                int err = VK10.vkGetPipelineCacheData(device, cacheHandle, pSize, null);
+                if (err != VK10.VK_SUCCESS) {
+                    return null;
+                }
+                int size = Math.toIntExact(pSize.get(0));
+                if (size <= 0) {
+                    return null;
+                }
+                ByteBuffer data = MemoryUtil.memAlloc(size);
+                try {
+                    err = VK10.vkGetPipelineCacheData(device, cacheHandle, pSize, data);
+                    if (err != VK10.VK_SUCCESS) {
+                        return null;
+                    }
+                    int actual = Math.toIntExact(pSize.get(0));
+                    byte[] out = new byte[actual];
+                    data.limit(actual);
+                    data.get(out);
+                    return out;
+                } finally {
+                    MemoryUtil.memFree(data);
+                }
+            }
+        }
+
+        @Override
+        public void destroyPipelineCache(long cacheHandle) {
+            VK10.vkDestroyPipelineCache(device, cacheHandle, null);
         }
     }
 

@@ -34,11 +34,13 @@ import dev.voxelc.core.meshing.SectionSnapshot;
 import dev.voxelc.core.meshing.VoxelCoords;
 import dev.voxelc.core.shader.CompiledShader;
 import dev.voxelc.core.shader.GlslPostProcessor;
+import dev.voxelc.core.shader.ShaderArtifactCache;
 import dev.voxelc.core.shader.ShaderCompileOptions;
 import dev.voxelc.core.shader.SlangShaderCompiler;
 import dev.voxelc.core.vulkan.compute.ComputePassId;
 import dev.voxelc.core.vulkan.compute.SectionFrustumCuller;
 import dev.voxelc.core.vulkan.compute.SectionSortOrder;
+import dev.voxelc.core.vulkan.runtime.DeferredCloseQueue;
 import dev.voxelc.core.vulkan.runtime.VmaVulkanRuntime;
 import dev.voxelc.core.vulkan.runtime.VulkanBindlessDescriptorSet;
 import dev.voxelc.core.vulkan.runtime.VulkanComputePipelineSet;
@@ -104,6 +106,8 @@ final class VoxelCGpuBridge implements AutoCloseable {
     private VulkanDynamicQuadRing dynamicQuadRing;
     private VulkanBindlessDescriptorSet bindlessDescriptorSet;
     private VulkanComputePipelineSet pipelines;
+    private final DeferredCloseQueue<VulkanComputePipelineSet> retiredPipelines =
+            new DeferredCloseQueue<>(3);
     private ResolveTargetPort resolveBridge;
     private VoxelCLiveRenderer.CompiledPipelineBundle activeBundle;
     private int allocatedQuadSlots;
@@ -117,6 +121,11 @@ final class VoxelCGpuBridge implements AutoCloseable {
     private int lastDispatchedSectionSlots;
     private boolean closed;
 
+    /** Returns the active bindless {@code set=1} descriptor set layout handle, or {@code 0L}. */
+    long bindlessLayoutHandle() {
+        return bindlessDescriptorSet != null ? bindlessDescriptorSet.descriptorSetLayout() : 0L;
+    }
+
     /**
      * Ensures VMA runtime, persistent arena, compute pipelines, and Renderpearl resolve pipelines
      * are initialized and up-to-date for {@code bundle}.
@@ -127,7 +136,8 @@ final class VoxelCGpuBridge implements AutoCloseable {
             TerrainConfig config,
             boolean subgroupSizeControlEnabled,
             boolean bindlessTexturesEnabled) {
-        ensureReady(device, bundle, config, subgroupSizeControlEnabled, 32, 32, bindlessTexturesEnabled);
+        ensureReady(device, bundle, config, subgroupSizeControlEnabled, 32, 32, bindlessTexturesEnabled,
+                0L, null, null);
     }
 
     void ensureReady(
@@ -138,6 +148,21 @@ final class VoxelCGpuBridge implements AutoCloseable {
             int minSubgroupSize,
             int maxSubgroupSize,
             boolean bindlessTexturesEnabled) {
+        ensureReady(device, bundle, config, subgroupSizeControlEnabled, minSubgroupSize, maxSubgroupSize,
+                bindlessTexturesEnabled, 0L, null, null);
+    }
+
+    void ensureReady(
+            VkDevice device,
+            VoxelCLiveRenderer.CompiledPipelineBundle bundle,
+            TerrainConfig config,
+            boolean subgroupSizeControlEnabled,
+            int minSubgroupSize,
+            int maxSubgroupSize,
+            boolean bindlessTexturesEnabled,
+            long frameIndex,
+            ShaderArtifactCache artifactCache,
+            String pipelineCacheKey) {
         Objects.requireNonNull(device, "device");
         Objects.requireNonNull(bundle, "bundle");
         Objects.requireNonNull(config, "config");
@@ -176,18 +201,22 @@ final class VoxelCGpuBridge implements AutoCloseable {
 
         if (pipelines == null || activeBundle != bundle) {
             VulkanComputePipelineSet oldPipelines = pipelines;
-            long bindlessLayout = bindlessDescriptorSet != null
-                    ? bindlessDescriptorSet.descriptorSetLayout()
-                    : 0L;
-            pipelines = new VulkanComputePipelineSet(
-                    device,
-                    bundle.computeSpirv(),
-                    bindlessLayout,
-                    subgroupSizeControlEnabled,
-                    minSubgroupSize,
-                    maxSubgroupSize);
+            long bindlessLayout = bindlessLayoutHandle();
+            VulkanComputePipelineSet prebuilt = bundle.takePrebuiltCompute(
+                    bindlessLayout, subgroupSizeControlEnabled, minSubgroupSize, maxSubgroupSize);
+            pipelines = prebuilt != null
+                    ? prebuilt
+                    : new VulkanComputePipelineSet(
+                            device,
+                            bundle.computeSpirv(),
+                            bindlessLayout,
+                            subgroupSizeControlEnabled,
+                            minSubgroupSize,
+                            maxSubgroupSize,
+                            artifactCache,
+                            pipelineCacheKey);
             if (oldPipelines != null) {
-                oldPipelines.close();
+                retiredPipelines.retire(oldPipelines, frameIndex);
             }
             resolveBridge.ensurePipelines(
                     bundle.resolveVertGlsl(),
@@ -195,9 +224,11 @@ final class VoxelCGpuBridge implements AutoCloseable {
                     bundle.resolveFragDepthGlsl(),
                     bundle.resolveFragDiffGlsl());
             activeBundle = bundle;
-            LOGGER.info("VoxelC built VulkanComputePipelineSet (11 passes, bindlessSet1={}) & Renderpearl resolve pipelines.",
+            LOGGER.info("VoxelC {} VulkanComputePipelineSet (11 passes, bindlessSet1={}) & Renderpearl resolve pipelines.",
+                    prebuilt != null ? "swapped pre-built" : "built",
                     bindlessLayout != 0L);
         }
+        retiredPipelines.drainExpired(frameIndex);
     }
 
     /**
@@ -761,6 +792,7 @@ final class VoxelCGpuBridge implements AutoCloseable {
                 pipelines.close();
                 pipelines = null;
             }
+            retiredPipelines.close();
             registrySync.attachBindlessBackend(null);
             if (bindlessDescriptorSet != null) {
                 bindlessDescriptorSet.close();

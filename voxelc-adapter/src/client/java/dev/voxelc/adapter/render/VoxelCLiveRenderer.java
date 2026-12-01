@@ -233,6 +233,7 @@ public final class VoxelCLiveRenderer implements AutoCloseable {
     private boolean loggedFirstSectionCompile;
     private boolean requestedInitialSectionRebuild;
     private int initialCatchUpFrames;
+    private int consecutiveDrainedFrames;
     private boolean closed;
 
     /**
@@ -663,6 +664,7 @@ public final class VoxelCLiveRenderer implements AutoCloseable {
         requestedInitialSectionRebuild = false;
         initialTakeoverReady = false;
         initialCatchUpFrames = 0;
+        consecutiveDrainedFrames = 0;
         lastObservedLevel = null;
         LOGGER.info("VoxelC world unloaded; cleared GPU arena & advanced terrain worldEpoch to {}.", nextEpoch);
     }
@@ -812,9 +814,14 @@ public final class VoxelCLiveRenderer implements AutoCloseable {
 
         if (!initialTakeoverReady && residentSections > 0) {
             initialCatchUpFrames++;
-            boolean backlogDrained = !hasPendingSections();
+            if (!hasPendingSections()) {
+                consecutiveDrainedFrames++;
+            } else {
+                consecutiveDrainedFrames = 0;
+            }
+            boolean backlogSettled = initialCatchUpFrames >= 30 && consecutiveDrainedFrames >= 15;
             boolean safetyTimeoutReached = residentSections >= 256 && initialCatchUpFrames >= 120;
-            if (backlogDrained || safetyTimeoutReached) {
+            if (backlogSettled || safetyTimeoutReached) {
                 initialTakeoverReady = true;
                 LOGGER.info(
                         "VoxelC initial terrain catch-up complete ({} resident sections in {} frames); enabling seamless takeover.",

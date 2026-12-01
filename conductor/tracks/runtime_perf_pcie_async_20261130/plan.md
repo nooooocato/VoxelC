@@ -44,17 +44,17 @@
   - [x] 落地 `BIOME_PALETTE` 实际长度裁切上传与 `OCCUPANCY_BITMAP` 按需门控
 - [x] Task: Phase Verification & Checkpoint (Refer to workflow.md) ecdf03e
 
-## Phase 5: Java 主线程零分配与后台 Mesher 彻底解耦（FR-4）
+## Phase 5: Java 主线程零分配与后台 Mesher 彻底解耦（FR-4）[checkpoint: 1b84413]
 - [x] Task: 编写后台 Mesher 解耦与主线程零分配热路径单元测试（Red Phase） 1b84413
   - [x] 为后台 `TerrainCoordinator` 直接产出打包后的 Stream 0/1 字节块与 `ThreadLocal` 复用缓冲编写单元测试
   - [x] 为 `VmaRegionArena` `long[] slotLastUsedFrame`、`VanillaVisibilityBridge` 原生 `long` 键与脏检测跳过、及 `Stream2FeatureCapture` `RenderType` 缓存编写单元测试
 - [x] Task: 实现后台 Mesher 解耦与主线程零分配改造 1b84413
   - [x] 将 `GreedyMesher.mesh` 与二进制打包移入后台 `voxelc-mesher` 线程（`ThreadLocal` 复用数组），移除进世界多余 `allChanged()` 全量二次重刷
   - [x] 在 `VmaRegionArena`、`VanillaVisibilityBridge`、`Stream2FeatureCapture`、`DynamicVertexConsumer` 与 `VulkanFrameExecutor` 落地零分配热路径与连续栈上描述符批处理
-- [ ] Task: Phase Verification & Checkpoint (Refer to workflow.md)
+- [x] Task: Phase Verification & Checkpoint (Refer to workflow.md) 1b84413
 
 ## Phase 6: GPU 零契约低垂果实与全量真机回归验证（FR-6）
-- [ ] Task: 编写 Phase2 门控修复与天空 `discard` 回归测试（Red Phase）
+- [~] Task: 编写 Phase2 门控修复与天空 `discard` 回归测试（Red Phase）
   - [ ] 为 `Phase2SkipPolicy` 在 `dynamicQuadCount > 0` 时保持静态相机收敛编写单元测试
   - [ ] 为 `tile_prefix_sum.slang` 0 遮挡清零 Phase-2 Indirect 与 `resolve.slang` 天空 `discard` 编写 SPIR-V/GLSL 编译契约测试
 - [ ] Task: 实现 GPU 低垂果实优化并完成全量门禁与 GTX 1070 真机对比

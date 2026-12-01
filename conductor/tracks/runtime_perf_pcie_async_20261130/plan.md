@@ -25,17 +25,17 @@
   - [x] 将 `VulkanComputePipelineSet` 创建移至后台工作线程，主线程原子切换且重载期间维持旧管线 `READY` 渲染，旧 PSO 走 3 帧延迟销毁
 - [x] Task: Phase Verification & Checkpoint (Refer to workflow.md) 7d52421
 
-## Phase 3: 窗口缩放零卡顿与闲置全屏显存懒加载（FR-2）
+## Phase 3: 窗口缩放零卡顿与闲置全屏显存懒加载（FR-2）[checkpoint: c30e9b1]
 - [x] Task: 编写 Viewport 高水位防抖、延迟销毁与懒加载镜像单元测试（Red Phase） 01ff0dd
   - [x] 为 Viewport SSBO 64px 对齐高水位扩容/防抖缩容策略及 3 帧延迟销毁队列编写单元测试
   - [x] 为 `VmaVulkanRuntime` 内部 `overlayColor/Depth` 与 `RenderpearlResolveBridge.vanillaColorTex` 按需懒加载编写单元测试
 - [x] Task: 实现缩放零卡顿与闲置显存回收 01ff0dd
   - [x] 在 `VmaVulkanRuntime` 落地 Viewport SSBO 高水位防抖与 3 帧延迟销毁队列，替代同步硬拆
   - [x] 在 `VmaVulkanRuntime` 与 `RenderpearlResolveBridge` 将内部 `overlayColor/Depth` 与 `vanillaColorTex` 改为按需懒加载（仅 HDR 回退或 F10 Diff 模式分配）
-- [ ] Task: Phase Verification & Checkpoint (Refer to workflow.md)
+- [x] Task: Phase Verification & Checkpoint (Refer to workflow.md) c30e9b1
 
 ## Phase 4: PCIe 3 帧 Ring Staging Belt、ReBAR 直写与冗余池裁切（FR-3）
-- [ ] Task: 编写 Ring Staging Belt、ReBAR 直写与冗余池裁切单元测试（Red Phase）
+- [~] Task: 编写 Ring Staging Belt、ReBAR 直写与冗余池裁切单元测试（Red Phase）
   - [ ] 为 3 帧持久化 Ring Staging Belt 的线性分配、按目标 Pool 合并 `VkBufferCopy`、溢出弹性回退及 3 帧安全回收编写单元测试
   - [ ] 为 `DynamicQuadRingBuffer` 直接映射写入、`BIOME_PALETTE` 按 `biomePaletteCount` 裁切上传与 `OCCUPANCY_BITMAP` 按需门控编写单元测试
 - [ ] Task: 实现 Ring Staging Belt、ReBAR 直写与冗余池裁切

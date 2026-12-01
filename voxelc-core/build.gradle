@@ -15,6 +15,7 @@ def slangNatives = currentOs.isWindows() ? 'windows-x86_64'
 
 dependencies {
     api project(':voxelc-api')
+    api project(':voxelc-shader-compiler')
 
     implementation libs.lwjgl.core
     implementation libs.lwjgl.vulkan

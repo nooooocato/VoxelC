@@ -1,0 +1,21 @@
+import org.gradle.internal.os.OperatingSystem
+
+plugins {
+    id 'java-library'
+}
+
+def currentOs = OperatingSystem.current()
+def slangNatives = currentOs.isWindows() ? 'windows-x86_64'
+        : currentOs.isLinux() ? 'linux-x86_64'
+        : 'macos-aarch64'
+
+dependencies {
+    implementation libs.slang.java
+    implementation libs.slf4j.api
+
+    runtimeOnly "io.github.refux:slang-java-natives:${libs.versions.slang.java.get()}:${slangNatives}"
+
+    testImplementation libs.junit.jupiter
+    testRuntimeOnly libs.junit.platform.launcher
+    testRuntimeOnly libs.slf4j.simple
+}

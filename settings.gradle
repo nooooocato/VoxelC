@@ -16,6 +16,7 @@ plugins {
 rootProject.name = 'voxelc'
 
 include 'voxelc-api'
+include 'voxelc-shader-compiler'
 include 'voxelc-core'
 include 'voxelc-adapter'
 include 'voxelc-agent'

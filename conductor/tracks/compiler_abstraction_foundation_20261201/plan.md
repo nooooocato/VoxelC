@@ -4,10 +4,10 @@
 **Spec:** [spec.md](./spec.md)
 
 ## Phase 1: Standalone `voxelc-shader-compiler` Submodule & Backend SPI Isolation
-- [ ] Task: Document 5-module architecture in `conductor/tech-stack.md` and `AGENTS.md`
-  - [ ] Add `voxelc-shader-compiler` module boundary rules (zero Vulkan/LWJGL/MC/Fabric/agent deps; `io.github.refux.slang` confined to `backend.refux`)
-  - [ ] Update `settings.gradle.kts`, `voxelc-shader-compiler/build.gradle.kts`, `voxelc-core/build.gradle.kts`, and `voxelc-adapter/build.gradle.kts` (including Jar-in-Jar packaging)
-- [ ] Task: Define pure compiler SPI & domain types in `dev.voxelc.compiler.api` (TDD)
+- [x] Task: Document 5-module architecture in `conductor/tech-stack.md` and `AGENTS.md` (1786ae1)
+  - [x] Add `voxelc-shader-compiler` module boundary rules (zero Vulkan/LWJGL/MC/Fabric/agent deps; `io.github.refux.slang` confined to `backend.refux`)
+  - [x] Update `settings.gradle`, `voxelc-shader-compiler/build.gradle`, `voxelc-core/build.gradle`, and `voxelc-adapter/build.gradle` (including Jar-in-Jar packaging)
+- [~] Task: Define pure compiler SPI & domain types in `dev.voxelc.compiler.api` (TDD)
   - [ ] Write failing unit tests for `ShaderStage`, `ShaderTarget`, `ShaderMatrixLayout`, `ShaderOptLevel`, `CompileRequest`, `CompiledArtifact`, `VirtualShaderOverlay`, and `ShaderCompilerBackend`
   - [ ] Implement pure domain types and `ShaderCompilerBackend` SPI with zero third-party compiler imports
 - [ ] Task: Migrate `refux.slang` implementation, session pool, and disk cache into `voxelc-shader-compiler` (TDD)

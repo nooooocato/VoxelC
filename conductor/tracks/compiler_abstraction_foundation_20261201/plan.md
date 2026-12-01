@@ -19,10 +19,10 @@
 - [x] Task: Phase Verification & Checkpoint (Refer to workflow.md) (8baf496)
 
 ## Phase 2: Two-Tier Compile-Time Optimization & Slang `interface` Abstractions
-- [~] Task: Implement virtual configuration module generator & `BackendProfile` enum (TDD)
-  - [ ] Write failing unit tests mapping `CapabilityEvaluator` + `HardwareProbeFixtures` (`pascal1070`, `rtx4090`, `intelIrisXe32k`, `armMaliTbdr`) to discrete `BackendProfile` values (`BASELINE_SSBO`, `IMR_IMAGE64_MINMAX`, `IMR_MODERN_FP16`, `TBDR_LOW_BANDWIDTH`) and deterministic `common/backend_config.slang` virtual source output
-  - [ ] Implement `BackendProfile`, `BackendConfigGenerator`, and `CapabilityEvaluator` profile resolution (retaining `BASELINE_SSBO` as overridable golden reference)
-- [ ] Task: Introduce Slang `interface` abstractions in `shaders/common/` (TDD)
+- [x] Task: Implement virtual configuration module generator & `BackendProfile` enum (TDD) (7b9a4cc)
+  - [x] Write failing unit tests mapping `CapabilityEvaluator` + `HardwareProbeFixtures` (`pascal1070`, `rtx4090`, `intelIrisXe32k`, `armMaliTbdr`) to discrete `BackendProfile` values (`BASELINE_SSBO`, `IMR_IMAGE64_MINMAX`, `IMR_MODERN_FP16`, `TBDR_LOW_BANDWIDTH`) and deterministic `common/backend_config.slang` virtual source output
+  - [x] Implement `BackendProfile`, `BackendConfigGenerator`, and `CapabilityEvaluator` profile resolution (retaining `BASELINE_SSBO` as overridable golden reference)
+- [~] Task: Introduce Slang `interface` abstractions in `shaders/common/` (TDD)
   - [ ] Write failing multi-profile SPIR-V contract tests compiling all compute passes across every `BackendProfile` and asserting zero `#if USE_VIS_R64_IMAGE` / `#if USE_SAMPLER_MINMAX` / `#if USE_FAST_HALF` macros in `passes/*.slang`
   - [ ] Implement `IVisBuffer` (`VisBufferSsbo`, `VisBufferImageR64`), `IHiZQuery` (`HiZManual4Tap`, `HiZMinmaxSampler`), `ISubgroupMath` / `IPrecisionPolicy`, plus single-impl reserved seams `ILightGrid` (`LightGridSsbo`) and `IPackedMath` (`PackedMathScalar`)
   - [ ] Refactor `passes/*.slang` to call interfaces exclusively via `common/backend_config.slang` `typealias` bindings while keeping all frozen `std430` `ArrayStride` contracts intact

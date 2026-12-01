@@ -18,9 +18,10 @@ import dev.voxelc.core.VoxelCCore;
 import dev.voxelc.core.hardware.AdaptiveParameterSolver;
 import dev.voxelc.core.hardware.CapabilityEvaluator;
 import dev.voxelc.core.hardware.VulkanPhysicalDeviceProber;
-import dev.voxelc.core.shader.ShaderArtifactCache;
+import dev.voxelc.compiler.api.ShaderCompilerBackend;
+import dev.voxelc.compiler.backend.refux.RefuxSlangBackend;
+import dev.voxelc.compiler.cache.ShaderArtifactCache;
 import dev.voxelc.core.shader.ShaderPackHotReloadBridge;
-import dev.voxelc.core.shader.SlangShaderCompiler;
 import dev.voxelc.core.vulkan.compute.ComputePassId;
 import dev.voxelc.core.vulkan.runtime.VulkanComputePipelineSet;
 import java.io.IOException;
@@ -189,7 +190,7 @@ public final class VoxelCLiveRenderer implements AutoCloseable {
     private final VoxelCControlController controller;
     private final VulkanBackendPort backendPort;
     private final TerrainCoordinator terrainCoordinator;
-    private final Supplier<SlangShaderCompiler> compilerFactory;
+    private final Supplier<ShaderCompilerBackend> compilerFactory;
     private final LongSupplier nanoTimeSupplier;
     private final ShaderPackHotReloadBridge<CompiledPipelineBundle> hotReloadBridge;
     private final VoxelCGpuBridge gpuBridge = new VoxelCGpuBridge();
@@ -259,8 +260,8 @@ public final class VoxelCLiveRenderer implements AutoCloseable {
         }
     }
 
-    static Supplier<SlangShaderCompiler> diskCachingCompilerFactory(ShaderArtifactCache cache) {
-        return () -> new SlangShaderCompiler(
+    static Supplier<ShaderCompilerBackend> diskCachingCompilerFactory(ShaderArtifactCache cache) {
+        return () -> new RefuxSlangBackend(
                 VoxelCLiveRenderer.class.getClassLoader(),
                 "assets/voxelc/shaders/",
                 cache,
@@ -268,7 +269,7 @@ public final class VoxelCLiveRenderer implements AutoCloseable {
     }
 
     /**
-     * Creates a live renderer using the default {@link SlangShaderCompiler} and {@link System#nanoTime()}.
+     * Creates a live renderer using the default {@link RefuxSlangBackend} and {@link System#nanoTime()}.
      *
      * @param controller         runtime control controller
      * @param backendPort        Vulkan backend port
@@ -300,14 +301,14 @@ public final class VoxelCLiveRenderer implements AutoCloseable {
      * @param controller         runtime control controller
      * @param backendPort        Vulkan backend port
      * @param terrainCoordinator background terrain coordinator
-     * @param compilerFactory    factory creating {@link SlangShaderCompiler} instances
+     * @param compilerFactory    factory creating {@link ShaderCompilerBackend} instances
      * @param nanoTimeSupplier   monotonic nanosecond clock
      */
     public VoxelCLiveRenderer(
             VoxelCControlController controller,
             VulkanBackendPort backendPort,
             TerrainCoordinator terrainCoordinator,
-            Supplier<SlangShaderCompiler> compilerFactory,
+            Supplier<ShaderCompilerBackend> compilerFactory,
             LongSupplier nanoTimeSupplier) {
         this(controller, backendPort, terrainCoordinator, compilerFactory, nanoTimeSupplier, null);
     }
@@ -316,7 +317,7 @@ public final class VoxelCLiveRenderer implements AutoCloseable {
             VoxelCControlController controller,
             VulkanBackendPort backendPort,
             TerrainCoordinator terrainCoordinator,
-            Supplier<SlangShaderCompiler> compilerFactory,
+            Supplier<ShaderCompilerBackend> compilerFactory,
             LongSupplier nanoTimeSupplier,
             ShaderArtifactCache artifactCache) {
         this.controller = Objects.requireNonNull(controller, "controller");

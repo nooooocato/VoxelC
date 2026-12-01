@@ -1,8 +1,14 @@
 package dev.voxelc.core.shader;
 
+import dev.voxelc.compiler.api.CompileRequest;
+import dev.voxelc.compiler.api.CompiledArtifact;
+import dev.voxelc.compiler.api.ShaderCompileOptions;
+import dev.voxelc.compiler.api.ShaderCompilerBackend;
+import dev.voxelc.compiler.backend.refux.RefuxSlangBackend;
+
 import dev.voxelc.core.vulkan.runtime.ViewportSizing;
 import dev.voxelc.testutil.SpirvTestAssertions;
-import io.github.refux.slang.Stage;
+import dev.voxelc.compiler.api.ShaderStage;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -27,11 +33,11 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  */
 final class QuadSetupAndPhase2OptContractTest {
 
-    private static SlangShaderCompiler compiler;
+    private static ShaderCompilerBackend compiler;
 
     @BeforeAll
     static void setUp() {
-        compiler = new SlangShaderCompiler();
+        compiler = new RefuxSlangBackend();
     }
 
     @AfterAll
@@ -107,8 +113,8 @@ final class QuadSetupAndPhase2OptContractTest {
         assertTrue(hizIdx >= 0 && finalizeIdx > hizIdx,
                 "quad_setup.slang must run tryCullQuadByHiZ before finalizeClipQuad");
 
-        CompiledShader compiled = compiler.compileModule(
-                "passes/quad_setup", "quadSetupMain", Stage.COMPUTE, ShaderCompileOptions.spirv15());
+        CompiledArtifact compiled = compiler.compile(CompileRequest.classpath(
+                "passes/quad_setup", "quadSetupMain", ShaderStage.COMPUTE, ShaderCompileOptions.spirv15()));
         SpirvTestAssertions.assertValidSpirv(compiled.bytecode());
     }
 
@@ -130,11 +136,11 @@ final class QuadSetupAndPhase2OptContractTest {
         assertTrue(scatterSrc.contains("uSetupCountBuf[2]"),
                 "tile_scatter.slang must check uSetupCountBuf[2] to skip Phase-1 Bin-1 re-scatter");
 
-        CompiledShader prefixSum = compiler.compileModule(
-                "passes/tile_prefix_sum", "tilePrefixSumMain", Stage.COMPUTE, ShaderCompileOptions.spirv15());
+        CompiledArtifact prefixSum = compiler.compile(CompileRequest.classpath(
+                "passes/tile_prefix_sum", "tilePrefixSumMain", ShaderStage.COMPUTE, ShaderCompileOptions.spirv15()));
         SpirvTestAssertions.assertValidSpirv(prefixSum.bytecode());
-        CompiledShader scatter = compiler.compileModule(
-                "passes/tile_scatter", "tileScatterMain", Stage.COMPUTE, ShaderCompileOptions.spirv15());
+        CompiledArtifact scatter = compiler.compile(CompileRequest.classpath(
+                "passes/tile_scatter", "tileScatterMain", ShaderStage.COMPUTE, ShaderCompileOptions.spirv15()));
         SpirvTestAssertions.assertValidSpirv(scatter.bytecode());
     }
 }

@@ -98,6 +98,41 @@ public record ShaderCacheKey(
     }
 
     /**
+     * Convenience overload with empty capabilities and empty virtual overlay digest.
+     *
+     * @param compilerBuildTag compiler build tag
+     * @param target           compilation target name
+     * @param profile          target profile
+     * @param defines          preprocessor defines
+     * @param sourceDigest     lowercase hex SHA-256 over base shader sources
+     * @param gpuIdentity      stable GPU/driver identity string
+     * @param moduleName       classpath-relative module name
+     * @param entryPoint       entry point function name
+     * @return immutable cache key
+     */
+    public static ShaderCacheKey forArtifact(
+            String compilerBuildTag,
+            String target,
+            String profile,
+            Map<String, String> defines,
+            String sourceDigest,
+            String gpuIdentity,
+            String moduleName,
+            String entryPoint) {
+        return forArtifact(
+                compilerBuildTag,
+                target,
+                profile,
+                List.of(),
+                defines,
+                sourceDigest,
+                dev.voxelc.compiler.api.VirtualShaderOverlay.empty().contentDigest(),
+                gpuIdentity,
+                moduleName,
+                entryPoint);
+    }
+
+    /**
      * Renders this key as a canonical, order-stable string.
      *
      * @return canonical key text

@@ -1,5 +1,12 @@
 package dev.voxelc.core.shader;
 
+import dev.voxelc.compiler.api.CompileRequest;
+import dev.voxelc.compiler.api.ShaderCompileOptions;
+import dev.voxelc.compiler.api.ShaderCompilerBackend;
+import dev.voxelc.compiler.backend.refux.RefuxSlangBackend;
+import dev.voxelc.compiler.cache.ShaderArtifactCache;
+import dev.voxelc.compiler.cache.ShaderCacheKey;
+
 import java.io.IOException;
 import java.nio.file.Path;
 import java.util.List;
@@ -13,7 +20,7 @@ import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * End-to-end tests for the FR-1 disk cache as wired into {@link SlangShaderCompiler}.
+ * End-to-end tests for the FR-1 disk cache as wired into {@link ShaderCompilerBackend}.
  *
  * <p>These compile real shaders twice, so they prove the property that actually matters: a second
  * process launch returns the same bytes without invoking Slang, and a changed driver identity
@@ -37,14 +44,14 @@ final class SlangCompilerDiskCacheTest {
      * Builds a compiler as a fresh "process launch" would: a new {@link ShaderArtifactCache}
      * instance over the same directory, so hit/miss counters start at zero each time.
      */
-    private static SlangShaderCompiler launch(Path cacheRoot, String gpu) {
+    private static RefuxSlangBackend launch(Path cacheRoot, String gpu) {
         ShaderArtifactCache cache;
         try {
             cache = new ShaderArtifactCache(cacheRoot);
         } catch (IOException e) {
             throw new AssertionError("Unable to open the cache at " + cacheRoot, e);
         }
-        return new SlangShaderCompiler(
+        return new RefuxSlangBackend(
                 SlangCompilerDiskCacheTest.class.getClassLoader(),
                 "assets/voxelc/shaders/",
                 cache,
@@ -56,13 +63,13 @@ final class SlangCompilerDiskCacheTest {
         byte[] cold;
 
         try (var first = launch(dir, GPU_A)) {
-            cold = first.compileModule("passes/clear", "clearMain", null, options()).bytecode();
+            cold = first.compile(CompileRequest.classpath("passes/clear", "clearMain", null, options())).bytecode();
             assertEquals(0L, first.cacheHitCount(), "the first compile must be a miss");
             assertEquals(1L, first.cacheMissCount());
         }
 
         try (var second = launch(dir, GPU_A)) {
-            byte[] warm = second.compileModule("passes/clear", "clearMain", null, options()).bytecode();
+            byte[] warm = second.compile(CompileRequest.classpath("passes/clear", "clearMain", null, options())).bytecode();
 
             assertArrayEquals(cold, warm, "a cache hit must return the exact compiled bytes");
             assertEquals(1L, second.cacheHitCount());
@@ -73,11 +80,11 @@ final class SlangCompilerDiskCacheTest {
     @Test
     void differentGpuIdentityDoesNotReuseTheCachedBinary(@TempDir Path dir) throws IOException {
         try (var first = launch(dir, GPU_A)) {
-            first.compileModule("passes/clear", "clearMain", null, options());
+            first.compile(CompileRequest.classpath("passes/clear", "clearMain", null, options()));
         }
 
         try (var second = launch(dir, GPU_B)) {
-            byte[] other = second.compileModule("passes/clear", "clearMain", null, options()).bytecode();
+            byte[] other = second.compile(CompileRequest.classpath("passes/clear", "clearMain", null, options())).bytecode();
 
             assertEquals(0L, second.cacheHitCount(), "a driver/UUID change must miss");
             assertEquals(1L, second.cacheMissCount());
@@ -93,8 +100,8 @@ final class SlangCompilerDiskCacheTest {
                 "RASTER_BATCH_SIZE", "8", "LARRABEE_OPAQUE_ONLY", "0"));
 
         try (var compiler = launch(dir, GPU_A)) {
-            compiler.compileModule("passes/raster_larrabee", "rasterLarrabeeMain", null, opaque);
-            compiler.compileModule("passes/raster_larrabee", "rasterLarrabeeMain", null, cutout);
+            compiler.compile(CompileRequest.classpath("passes/raster_larrabee", "rasterLarrabeeMain", null, opaque));
+            compiler.compile(CompileRequest.classpath("passes/raster_larrabee", "rasterLarrabeeMain", null, cutout));
 
             assertEquals(0L, compiler.cacheHitCount(),
                     "the two raster variants must not share an entry");
@@ -105,8 +112,8 @@ final class SlangCompilerDiskCacheTest {
     @Test
     void passesSharingMacrosShareOneSessionBucket(@TempDir Path dir) {
         try (var compiler = launch(dir, GPU_A)) {
-            compiler.compileModule("passes/clear", "clearMain", null, options());
-            compiler.compileModule("passes/tile_scatter", "tileScatterMain", null, options());
+            compiler.compile(CompileRequest.classpath("passes/clear", "clearMain", null, options()));
+            compiler.compile(CompileRequest.classpath("passes/tile_scatter", "tileScatterMain", null, options()));
 
             assertEquals(1, compiler.sessionBucketCount(),
                     "identical macros must land in a single bucket");
@@ -122,8 +129,8 @@ final class SlangCompilerDiskCacheTest {
                 "LARRABEE_OPAQUE_ONLY", "1"));
 
         try (var compiler = launch(dir, GPU_A)) {
-            compiler.compileModule("passes/clear", "clearMain", null, shared);
-            compiler.compileModule("passes/raster_larrabee", "rasterLarrabeeMain", null, perPass);
+            compiler.compile(CompileRequest.classpath("passes/clear", "clearMain", null, shared));
+            compiler.compile(CompileRequest.classpath("passes/raster_larrabee", "rasterLarrabeeMain", null, perPass));
 
             assertEquals(2, compiler.sessionBucketCount(),
                     "a pass with extra macros must not share the default bucket");
@@ -149,19 +156,15 @@ final class SlangCompilerDiskCacheTest {
         byte[] fragCold;
 
         try (var first = launch(dir, GPU_A)) {
-            vertCold = first.compileModule("resolve", "vertexMain", null,
-                    ShaderCompileOptions.glsl460(Map.of())).bytecode();
-            fragCold = first.compileModule("resolve", "fragmentMain", null,
-                    ShaderCompileOptions.glsl460(Map.of())).bytecode();
+            vertCold = first.compile(CompileRequest.classpath("resolve", "vertexMain", null, ShaderCompileOptions.glsl460(Map.of()))).bytecode();
+            fragCold = first.compile(CompileRequest.classpath("resolve", "fragmentMain", null, ShaderCompileOptions.glsl460(Map.of()))).bytecode();
             assertEquals(2L, first.cacheMissCount(),
                     "vertex and fragment are different artifacts");
         }
 
         try (var second = launch(dir, GPU_A)) {
-            byte[] vertWarm = second.compileModule("resolve", "vertexMain", null,
-                    ShaderCompileOptions.glsl460(Map.of())).bytecode();
-            byte[] fragWarm = second.compileModule("resolve", "fragmentMain", null,
-                    ShaderCompileOptions.glsl460(Map.of())).bytecode();
+            byte[] vertWarm = second.compile(CompileRequest.classpath("resolve", "vertexMain", null, ShaderCompileOptions.glsl460(Map.of()))).bytecode();
+            byte[] fragWarm = second.compile(CompileRequest.classpath("resolve", "fragmentMain", null, ShaderCompileOptions.glsl460(Map.of()))).bytecode();
 
             assertEquals(2L, second.cacheHitCount(), "both artifacts must be hit independently");
             assertArrayEquals(vertCold, vertWarm);

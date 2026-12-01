@@ -32,11 +32,12 @@ import dev.voxelc.core.material.MaterialTable;
 import dev.voxelc.core.meshing.GreedyMesher;
 import dev.voxelc.core.meshing.SectionSnapshot;
 import dev.voxelc.core.meshing.VoxelCoords;
-import dev.voxelc.core.shader.CompiledShader;
-import dev.voxelc.core.shader.GlslPostProcessor;
-import dev.voxelc.core.shader.ShaderArtifactCache;
-import dev.voxelc.core.shader.ShaderCompileOptions;
-import dev.voxelc.core.shader.SlangShaderCompiler;
+import dev.voxelc.compiler.api.CompileRequest;
+import dev.voxelc.compiler.api.CompiledArtifact;
+import dev.voxelc.compiler.api.ShaderCompileOptions;
+import dev.voxelc.compiler.api.ShaderCompilerBackend;
+import dev.voxelc.compiler.cache.GlslPostProcessor;
+import dev.voxelc.compiler.cache.ShaderArtifactCache;
 import dev.voxelc.core.vulkan.compute.ComputePassId;
 import dev.voxelc.core.vulkan.compute.SectionFrustumCuller;
 import dev.voxelc.core.vulkan.compute.SectionSortOrder;
@@ -756,7 +757,7 @@ final class VoxelCGpuBridge implements AutoCloseable {
     }
 
     static VoxelCLiveRenderer.CompiledPipelineBundle compileAllShaders(
-            Supplier<SlangShaderCompiler> compilerFactory,
+            Supplier<ShaderCompilerBackend> compilerFactory,
             LongSupplier nanoTimeSupplier,
             boolean useSharedInt64Atomics) {
         return compileAllShaders(
@@ -768,7 +769,7 @@ final class VoxelCGpuBridge implements AutoCloseable {
     }
 
     static VoxelCLiveRenderer.CompiledPipelineBundle compileAllShaders(
-            Supplier<SlangShaderCompiler> compilerFactory,
+            Supplier<ShaderCompilerBackend> compilerFactory,
             LongSupplier nanoTimeSupplier,
             dev.voxelc.api.HardwareSnapshot hardwareSnapshot,
             boolean useSharedInt64Atomics,
@@ -784,7 +785,7 @@ final class VoxelCGpuBridge implements AutoCloseable {
     }
 
     static VoxelCLiveRenderer.CompiledPipelineBundle compileAllShaders(
-            Supplier<SlangShaderCompiler> compilerFactory,
+            Supplier<ShaderCompilerBackend> compilerFactory,
             LongSupplier nanoTimeSupplier,
             dev.voxelc.api.HardwareSnapshot hardwareSnapshot,
             boolean useSharedInt64Atomics,
@@ -803,12 +804,9 @@ final class VoxelCGpuBridge implements AutoCloseable {
         ShaderCompileOptions computeOptions = ShaderCompileOptions.spirv15(computeMacros);
 
         EnumMap<ComputePassId, byte[]> spirvByPass = new EnumMap<>(ComputePassId.class);
-        try (SlangShaderCompiler compiler = Objects.requireNonNull(
+        try (ShaderCompilerBackend compiler = Objects.requireNonNull(
                 compilerFactory.get(), "compilerFactory returned null")) {
-            // FR-1: submit every compute pass as one batch. Passes sharing a macro set reuse a
-            // single pooled Slang session (shared module parse cache), and passes with their own
-            // macros (e.g. LARRABEE_OPAQUE_ONLY) compile concurrently in a separate bucket.
-            List<SlangShaderCompiler.CompileRequest> requests = new ArrayList<>();
+            List<CompileRequest> requests = new ArrayList<>();
             List<ComputePassId> order = new ArrayList<>();
             for (ComputePassId pass : ComputePassId.values()) {
                 String path = pass.shaderPath();
@@ -821,28 +819,31 @@ final class VoxelCGpuBridge implements AutoCloseable {
                     merged.putAll(pass.compileMacros());
                     passOptions = ShaderCompileOptions.spirv15(merged);
                 }
-                requests.add(new SlangShaderCompiler.CompileRequest(
-                        moduleName, pass.entryPoint(), passOptions));
+                requests.add(CompileRequest.classpath(moduleName, pass.entryPoint(), passOptions));
                 order.add(pass);
             }
-            List<CompiledShader> compiledBatch = compiler.compileBatch(requests);
+            List<CompiledArtifact> compiledBatch = compiler.compileBatch(requests);
             for (int i = 0; i < order.size(); i++) {
                 spirvByPass.put(order.get(i), compiledBatch.get(i).bytecode());
             }
 
             String resolveVert = GlslPostProcessor.stripResolveSamplerSuffixes(
-                    compiler.compileModule("resolve", "vertexMain", ShaderCompileOptions.glsl460(Map.of()))
+                    compiler.compile(CompileRequest.classpath(
+                            "resolve", "vertexMain", ShaderCompileOptions.glsl460(Map.of())))
                             .asUtf8Text());
             String resolveFragNoDepth = GlslPostProcessor.stripResolveSamplerSuffixes(
-                    compiler.compileModule("resolve", "fragmentMain", ShaderCompileOptions.glsl460(Map.of()))
+                    compiler.compile(CompileRequest.classpath(
+                            "resolve", "fragmentMain", ShaderCompileOptions.glsl460(Map.of())))
                             .asUtf8Text());
             String resolveFragDepth = GlslPostProcessor.stripResolveSamplerSuffixes(
-                    compiler.compileModule("resolve", "fragmentMain",
-                            ShaderCompileOptions.glsl460(Map.of("VOXELC_WRITE_DEPTH", "1")))
+                    compiler.compile(CompileRequest.classpath(
+                            "resolve", "fragmentMain",
+                            ShaderCompileOptions.glsl460(Map.of("VOXELC_WRITE_DEPTH", "1"))))
                             .asUtf8Text());
             String resolveFragDiff = GlslPostProcessor.stripResolveSamplerSuffixes(
-                    compiler.compileModule("resolve", "fragmentMain",
-                            ShaderCompileOptions.glsl460(Map.of("VOXELC_DIFF_COMPARE", "1")))
+                    compiler.compile(CompileRequest.classpath(
+                            "resolve", "fragmentMain",
+                            ShaderCompileOptions.glsl460(Map.of("VOXELC_DIFF_COMPARE", "1"))))
                             .asUtf8Text());
 
             long elapsedMs = Math.max(0L, (nanoTimeSupplier.getAsLong() - startNanos) / 1_000_000L);

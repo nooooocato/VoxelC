@@ -13,7 +13,8 @@ import dev.voxelc.api.GpuDiagnosticsReader;
 import dev.voxelc.api.TelemetrySink;
 import dev.voxelc.core.config.TerrainConfig;
 import dev.voxelc.core.hardware.CapabilityEvaluator;
-import dev.voxelc.core.shader.SlangShaderCompiler;
+import dev.voxelc.compiler.api.ShaderCompilerBackend;
+import dev.voxelc.compiler.backend.refux.RefuxSlangBackend;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
@@ -101,7 +102,7 @@ final class VoxelCLiveRendererTest {
                 controller,
                 fakeBackendPort(true, true, 0x100L, 0x200L),
                 new TerrainCoordinator(),
-                SlangShaderCompiler::new,
+                RefuxSlangBackend::new,
                 clockNanos::get)) {
 
             // Frame 1: first sample initializes baseline (interval = 0.0).
@@ -136,7 +137,7 @@ final class VoxelCLiveRendererTest {
                 controller,
                 fakeBackendPort(true, true, 0x100L, 0x200L),
                 new TerrainCoordinator(),
-                SlangShaderCompiler::new,
+                RefuxSlangBackend::new,
                 clockNanos::get)) {
 
             // First active frame probes backend and triggers async compilation.
@@ -199,7 +200,7 @@ final class VoxelCLiveRendererTest {
                 controller,
                 fakeBackendPort(false, false, 0L, 0L),
                 new TerrainCoordinator(),
-                SlangShaderCompiler::new,
+                RefuxSlangBackend::new,
                 System::nanoTime)) {
 
             renderer.onLevelRenderFrame(1280, 720);
@@ -221,7 +222,7 @@ final class VoxelCLiveRendererTest {
                 controller,
                 fakeBackendPort(true, true, 0x100L, 0x200L),
                 coordinator,
-                SlangShaderCompiler::new,
+                RefuxSlangBackend::new,
                 System::nanoTime)) {
 
             assertFalse(renderer.hasPendingSections());
@@ -246,7 +247,7 @@ final class VoxelCLiveRendererTest {
                 controller,
                 fakeBackendPort(true, true, 0x100L, 0x200L),
                 new TerrainCoordinator(),
-                SlangShaderCompiler::new,
+                RefuxSlangBackend::new,
                 clockNanos::get)) {
 
             renderer.prewarmShadersAsync().get(15, TimeUnit.SECONDS);

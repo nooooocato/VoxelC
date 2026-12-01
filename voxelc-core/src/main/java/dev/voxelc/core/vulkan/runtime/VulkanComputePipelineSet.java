@@ -1,6 +1,6 @@
 package dev.voxelc.core.vulkan.runtime;
 
-import dev.voxelc.core.shader.ShaderArtifactCache;
+import dev.voxelc.compiler.cache.ShaderArtifactCache;
 import dev.voxelc.core.vulkan.compute.ComputePassId;
 import dev.voxelc.core.vulkan.compute.DescriptorPlan;
 import org.lwjgl.PointerBuffer;

@@ -1,9 +1,15 @@
 package dev.voxelc.core.shader;
 
+import dev.voxelc.compiler.api.CompileRequest;
+import dev.voxelc.compiler.api.CompiledArtifact;
+import dev.voxelc.compiler.api.ShaderCompileOptions;
+import dev.voxelc.compiler.api.ShaderCompilerBackend;
+import dev.voxelc.compiler.backend.refux.RefuxSlangBackend;
+
 import dev.voxelc.core.hardware.CapabilityEvaluator;
 import dev.voxelc.core.hardware.VulkanPhysicalDeviceProber;
 import dev.voxelc.testutil.SpirvTestAssertions;
-import io.github.refux.slang.Stage;
+import dev.voxelc.compiler.api.ShaderStage;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -30,11 +36,11 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  */
 final class Tier2HiZAndSamplerMinmaxContractTest {
 
-    private static SlangShaderCompiler compiler;
+    private static ShaderCompilerBackend compiler;
 
     @BeforeAll
     static void setUp() {
-        compiler = new SlangShaderCompiler();
+        compiler = new RefuxSlangBackend();
     }
 
     @AfterAll
@@ -78,19 +84,13 @@ final class Tier2HiZAndSamplerMinmaxContractTest {
 
     @Test
     void quadMathCompilesWithSamplerFilterMinmaxMacro() throws IOException {
-        CompiledShader minMaxOn = compiler.compileModule(
-                "passes/quad_setup",
-                "quadSetupMain",
-                Stage.COMPUTE,
-                ShaderCompileOptions.spirv15(Map.of("USE_SAMPLER_FILTER_MINMAX", "1"))
+        CompiledArtifact minMaxOn = compiler.compile(CompileRequest.classpath(
+                "passes/quad_setup", "quadSetupMain", ShaderStage.COMPUTE, ShaderCompileOptions.spirv15(Map.of("USE_SAMPLER_FILTER_MINMAX", "1")))
         );
         SpirvTestAssertions.assertValidSpirv(minMaxOn.bytecode());
 
-        CompiledShader minMaxOff = compiler.compileModule(
-                "passes/quad_setup",
-                "quadSetupMain",
-                Stage.COMPUTE,
-                ShaderCompileOptions.spirv15(Map.of("USE_SAMPLER_FILTER_MINMAX", "0"))
+        CompiledArtifact minMaxOff = compiler.compile(CompileRequest.classpath(
+                "passes/quad_setup", "quadSetupMain", ShaderStage.COMPUTE, ShaderCompileOptions.spirv15(Map.of("USE_SAMPLER_FILTER_MINMAX", "0")))
         );
         SpirvTestAssertions.assertValidSpirv(minMaxOff.bytecode());
 
@@ -105,8 +105,8 @@ final class Tier2HiZAndSamplerMinmaxContractTest {
 
     @Test
     void hizBuildAndExecutorUseTwoStageMergedDispatch() throws IOException {
-        CompiledShader hiz = compiler.compileModule(
-                "passes/hiz_build", "hiZBuildMain", Stage.COMPUTE, ShaderCompileOptions.spirv15());
+        CompiledArtifact hiz = compiler.compile(CompileRequest.classpath(
+                "passes/hiz_build", "hiZBuildMain", ShaderStage.COMPUTE, ShaderCompileOptions.spirv15()));
         SpirvTestAssertions.assertValidSpirv(hiz.bytecode());
         SpirvTestAssertions.assertSpirvVersionAtLeast(hiz.bytecode(), 1, 5);
 

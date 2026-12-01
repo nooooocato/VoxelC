@@ -1,7 +1,13 @@
 package dev.voxelc.core.shader;
 
+import dev.voxelc.compiler.api.CompileRequest;
+import dev.voxelc.compiler.api.CompiledArtifact;
+import dev.voxelc.compiler.api.ShaderCompileOptions;
+import dev.voxelc.compiler.api.ShaderCompilerBackend;
+import dev.voxelc.compiler.backend.refux.RefuxSlangBackend;
+
 import dev.voxelc.testutil.SpirvTestAssertions;
-import io.github.refux.slang.Stage;
+import dev.voxelc.compiler.api.ShaderStage;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -24,11 +30,11 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  */
 final class TranslucentSubblockEarlyZAndHeatmapContractTest {
 
-    private static SlangShaderCompiler compiler;
+    private static ShaderCompilerBackend compiler;
 
     @BeforeAll
     static void setUp() {
-        compiler = new SlangShaderCompiler();
+        compiler = new RefuxSlangBackend();
     }
 
     @AfterAll
@@ -53,8 +59,8 @@ final class TranslucentSubblockEarlyZAndHeatmapContractTest {
 
     @Test
     void rasterTranslucentCompilesWith16SubblockMinDepth() throws IOException {
-        CompiledShader compiled = compiler.compileModule(
-                "passes/raster_translucent", "rasterTranslucentMain", Stage.COMPUTE, ShaderCompileOptions.spirv15());
+        CompiledArtifact compiled = compiler.compile(CompileRequest.classpath(
+                "passes/raster_translucent", "rasterTranslucentMain", ShaderStage.COMPUTE, ShaderCompileOptions.spirv15()));
         SpirvTestAssertions.assertValidSpirv(compiled.bytecode());
         SpirvTestAssertions.assertSpirvVersionAtLeast(compiled.bytecode(), 1, 5);
 
@@ -69,12 +75,12 @@ final class TranslucentSubblockEarlyZAndHeatmapContractTest {
 
     @Test
     void blitVoxelAndDebugBlitAndQuadSetupCommonUseBit30MicroContract() throws IOException {
-        CompiledShader blitVoxel = compiler.compileModule(
-                "passes/blit_voxel", "blitVoxelMain", Stage.COMPUTE, ShaderCompileOptions.spirv15());
+        CompiledArtifact blitVoxel = compiler.compile(CompileRequest.classpath(
+                "passes/blit_voxel", "blitVoxelMain", ShaderStage.COMPUTE, ShaderCompileOptions.spirv15()));
         SpirvTestAssertions.assertValidSpirv(blitVoxel.bytecode());
 
-        CompiledShader debugBlit = compiler.compileModule(
-                "passes/debug_blit", "debugBlitMain", Stage.COMPUTE, ShaderCompileOptions.spirv15());
+        CompiledArtifact debugBlit = compiler.compile(CompileRequest.classpath(
+                "passes/debug_blit", "debugBlitMain", ShaderStage.COMPUTE, ShaderCompileOptions.spirv15()));
         SpirvTestAssertions.assertValidSpirv(debugBlit.bytecode());
 
         String blitVoxelSrc = Files.readString(

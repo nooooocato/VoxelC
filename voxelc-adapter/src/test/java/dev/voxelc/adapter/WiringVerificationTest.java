@@ -23,7 +23,8 @@ import dev.voxelc.core.layout.QuadDirection;
 import dev.voxelc.core.meshing.GreedyMesher;
 import dev.voxelc.core.meshing.SectionSnapshot;
 import dev.voxelc.core.shader.ShaderPackHotReloadBridge;
-import dev.voxelc.core.shader.SlangShaderCompiler;
+import dev.voxelc.compiler.api.ShaderCompilerBackend;
+import dev.voxelc.compiler.backend.refux.RefuxSlangBackend;
 import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.lang.reflect.Field;
@@ -218,7 +219,7 @@ final class WiringVerificationTest {
                 controller,
                 fakeBackendPort(),
                 new TerrainCoordinator(),
-                SlangShaderCompiler::new,
+                RefuxSlangBackend::new,
                 System::nanoTime)) {
             assertNotNull(getter.invoke(null),
                     "VoxelCLiveRenderer must register a SectionCompileListener on construction");
@@ -288,7 +289,7 @@ final class WiringVerificationTest {
                 controller,
                 fakeBackendPort(),
                 new TerrainCoordinator(),
-                SlangShaderCompiler::new,
+                RefuxSlangBackend::new,
                 System::nanoTime)) {
             assertTrue(renderer.reloadShadersImmediate(), "reloadShadersImmediate() should succeed");
             assertEquals(VoxelCLiveRenderer.PipelineState.READY, renderer.pipelineState());

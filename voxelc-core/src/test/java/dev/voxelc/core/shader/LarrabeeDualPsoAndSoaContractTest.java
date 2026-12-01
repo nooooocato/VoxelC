@@ -1,10 +1,16 @@
 package dev.voxelc.core.shader;
 
+import dev.voxelc.compiler.api.CompileRequest;
+import dev.voxelc.compiler.api.CompiledArtifact;
+import dev.voxelc.compiler.api.ShaderCompileOptions;
+import dev.voxelc.compiler.api.ShaderCompilerBackend;
+import dev.voxelc.compiler.backend.refux.RefuxSlangBackend;
+
 import dev.voxelc.core.vulkan.compute.ComputePassId;
 import dev.voxelc.core.vulkan.runtime.ViewportSizing;
 import dev.voxelc.core.vulkan.runtime.VulkanFrameExecutor;
 import dev.voxelc.testutil.SpirvTestAssertions;
-import io.github.refux.slang.Stage;
+import dev.voxelc.compiler.api.ShaderStage;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -34,11 +40,11 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  */
 final class LarrabeeDualPsoAndSoaContractTest {
 
-    private static SlangShaderCompiler compiler;
+    private static ShaderCompilerBackend compiler;
 
     @BeforeAll
     static void setUp() {
-        compiler = new SlangShaderCompiler();
+        compiler = new RefuxSlangBackend();
     }
 
     @AfterAll
@@ -59,15 +65,12 @@ final class LarrabeeDualPsoAndSoaContractTest {
     })
     void rasterLarrabeeCompilesUnderOpaqueOnlyAndWithCutoutMacros(
             String opaqueOnly, String useVisR64Image, String useSharedInt64Atomics) {
-        CompiledShader compiled = compiler.compileModule(
-                "passes/raster_larrabee",
-                "rasterLarrabeeMain",
-                Stage.COMPUTE,
-                ShaderCompileOptions.spirv15(Map.of(
+        CompiledArtifact compiled = compiler.compile(CompileRequest.classpath(
+                "passes/raster_larrabee", "rasterLarrabeeMain", ShaderStage.COMPUTE, ShaderCompileOptions.spirv15(Map.of(
                         "LARRABEE_OPAQUE_ONLY", opaqueOnly,
                         "USE_VIS_R64_IMAGE", useVisR64Image,
                         "USE_SHARED_INT64_ATOMICS", useSharedInt64Atomics
-                ))
+                )))
         );
         SpirvTestAssertions.assertValidSpirv(compiled.bytecode());
         SpirvTestAssertions.assertSpirvVersionAtLeast(compiled.bytecode(), 1, 5);

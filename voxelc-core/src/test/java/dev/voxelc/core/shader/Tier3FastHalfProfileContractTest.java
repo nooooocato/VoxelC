@@ -1,9 +1,15 @@
 package dev.voxelc.core.shader;
 
+import dev.voxelc.compiler.api.CompileRequest;
+import dev.voxelc.compiler.api.CompiledArtifact;
+import dev.voxelc.compiler.api.ShaderCompileOptions;
+import dev.voxelc.compiler.api.ShaderCompilerBackend;
+import dev.voxelc.compiler.backend.refux.RefuxSlangBackend;
+
 import dev.voxelc.core.hardware.AdaptiveParameterSolver;
 import dev.voxelc.testutil.HardwareProbeFixtures;
 import dev.voxelc.testutil.SpirvTestAssertions;
-import io.github.refux.slang.Stage;
+import dev.voxelc.compiler.api.ShaderStage;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -29,11 +35,11 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  */
 final class Tier3FastHalfProfileContractTest {
 
-    private static SlangShaderCompiler compiler;
+    private static ShaderCompilerBackend compiler;
 
     @BeforeAll
     static void setUp() {
-        compiler = new SlangShaderCompiler();
+        compiler = new RefuxSlangBackend();
     }
 
     @AfterAll
@@ -66,11 +72,8 @@ final class Tier3FastHalfProfileContractTest {
     })
     void shadingPassesCompileUnderBothFastHalfModes(
             String moduleName, String entryPoint, String useFastHalf) {
-        CompiledShader compiled = compiler.compileModule(
-                moduleName,
-                entryPoint,
-                Stage.COMPUTE,
-                ShaderCompileOptions.spirv15(Map.of("USE_FAST_HALF", useFastHalf))
+        CompiledArtifact compiled = compiler.compile(CompileRequest.classpath(
+                moduleName, entryPoint, ShaderStage.COMPUTE, ShaderCompileOptions.spirv15(Map.of("USE_FAST_HALF", useFastHalf)))
         );
         SpirvTestAssertions.assertValidSpirv(compiled.bytecode());
         SpirvTestAssertions.assertSpirvVersionAtLeast(compiled.bytecode(), 1, 5);

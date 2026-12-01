@@ -11,7 +11,8 @@ import dev.voxelc.api.FrameTelemetryRecord;
 import dev.voxelc.api.GpuDiagnosticsReader;
 import dev.voxelc.api.TelemetrySink;
 import dev.voxelc.core.config.TerrainConfig;
-import dev.voxelc.core.shader.SlangShaderCompiler;
+import dev.voxelc.compiler.api.ShaderCompilerBackend;
+import dev.voxelc.compiler.backend.refux.RefuxSlangBackend;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
@@ -62,7 +63,7 @@ final class LiveRendererPcieTelemetryTest {
                 controller,
                 fakeActivePort(),
                 new TerrainCoordinator(),
-                SlangShaderCompiler::new,
+                RefuxSlangBackend::new,
                 System::nanoTime)) {
             FrameTelemetryRecord rec = renderer.buildTelemetryRecord(
                     DebugViewMode.SHADED, 16.5, 1.25, 1280, 720,
@@ -90,7 +91,7 @@ final class LiveRendererPcieTelemetryTest {
                 controller,
                 fakeActivePort(),
                 new TerrainCoordinator(),
-                SlangShaderCompiler::new,
+                RefuxSlangBackend::new,
                 System::nanoTime)) {
             FrameTelemetryRecord active = renderer.buildTelemetryRecord(
                     DebugViewMode.SHADED, 16.5, 1.25, 1280, 720, 300, 1024L, 3, 0, 0L);
@@ -120,7 +121,7 @@ final class LiveRendererPcieTelemetryTest {
                 controller,
                 fakeActivePort(),
                 new TerrainCoordinator(),
-                SlangShaderCompiler::new,
+                RefuxSlangBackend::new,
                 System::nanoTime)) {
             renderer.onLevelRenderFrame(1280, 720);
 
@@ -147,7 +148,7 @@ final class LiveRendererPcieTelemetryTest {
                 controller,
                 fakeActivePort(),
                 new TerrainCoordinator(),
-                SlangShaderCompiler::new,
+                RefuxSlangBackend::new,
                 System::nanoTime)) {
             renderer.onLevelRenderFrame(1280, 720);
 

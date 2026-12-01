@@ -1,6 +1,6 @@
 package dev.voxelc.core.vulkan.runtime;
 
-import dev.voxelc.core.shader.ShaderArtifactCache;
+import dev.voxelc.compiler.cache.ShaderArtifactCache;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 

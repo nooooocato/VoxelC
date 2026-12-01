@@ -5,7 +5,8 @@ import dev.voxelc.adapter.port.VulkanBackendPort;
 import dev.voxelc.adapter.world.TerrainCoordinator;
 import dev.voxelc.api.DebugViewMode;
 import dev.voxelc.core.config.TerrainConfig;
-import dev.voxelc.core.shader.SlangShaderCompiler;
+import dev.voxelc.compiler.api.ShaderCompilerBackend;
+import dev.voxelc.compiler.backend.refux.RefuxSlangBackend;
 import org.junit.jupiter.api.Test;
 
 import java.util.Set;
@@ -70,7 +71,7 @@ final class VoxelCLiveRendererHotReloadTest {
                         }
                         throw new IllegalStateException("Simulated F9 syntax error");
                     }
-                    return new SlangShaderCompiler();
+                    return new RefuxSlangBackend();
                 },
                 clock::get)) {
 

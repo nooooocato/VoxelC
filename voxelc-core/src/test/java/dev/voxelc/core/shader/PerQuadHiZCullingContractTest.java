@@ -1,10 +1,16 @@
 package dev.voxelc.core.shader;
 
+import dev.voxelc.compiler.api.CompileRequest;
+import dev.voxelc.compiler.api.CompiledArtifact;
+import dev.voxelc.compiler.api.ShaderCompileOptions;
+import dev.voxelc.compiler.api.ShaderCompilerBackend;
+import dev.voxelc.compiler.backend.refux.RefuxSlangBackend;
+
 import dev.voxelc.core.vulkan.compute.ComputePassId;
 import dev.voxelc.core.vulkan.runtime.ViewportSizing;
 import dev.voxelc.core.vulkan.runtime.VmaVulkanRuntime;
 import dev.voxelc.testutil.SpirvTestAssertions;
-import io.github.refux.slang.Stage;
+import dev.voxelc.compiler.api.ShaderStage;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -34,11 +40,11 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  */
 final class PerQuadHiZCullingContractTest {
 
-    private static SlangShaderCompiler compiler;
+    private static ShaderCompilerBackend compiler;
 
     @BeforeAll
     static void setUp() {
-        compiler = new SlangShaderCompiler();
+        compiler = new RefuxSlangBackend();
     }
 
     @AfterAll
@@ -70,15 +76,15 @@ final class PerQuadHiZCullingContractTest {
 
     @Test
     void shadersCompileToSpirv15WithPerQuadHiZAndPhase2Bin1Scatter() throws IOException {
-        CompiledShader clear = compiler.compileModule(
-                "passes/clear", "clearMain", Stage.COMPUTE, ShaderCompileOptions.spirv15());
+        CompiledArtifact clear = compiler.compile(CompileRequest.classpath(
+                "passes/clear", "clearMain", ShaderStage.COMPUTE, ShaderCompileOptions.spirv15()));
         SpirvTestAssertions.assertValidSpirv(clear.bytecode());
         assertEquals(
                 IntStream.rangeClosed(0, 7).mapToObj(b -> "0:" + b).collect(Collectors.toUnmodifiableSet()),
                 SpirvTestAssertions.extractDescriptorBindings(clear.bytecode()));
 
-        CompiledShader quadSetup = compiler.compileModule(
-                "passes/quad_setup", "quadSetupMain", Stage.COMPUTE, ShaderCompileOptions.spirv15());
+        CompiledArtifact quadSetup = compiler.compile(CompileRequest.classpath(
+                "passes/quad_setup", "quadSetupMain", ShaderStage.COMPUTE, ShaderCompileOptions.spirv15()));
         SpirvTestAssertions.assertValidSpirv(quadSetup.bytecode());
         Set<String> expectedQuadSetupBindings = Stream.concat(
                 IntStream.rangeClosed(0, 17).mapToObj(b -> "0:" + b),
@@ -86,8 +92,8 @@ final class PerQuadHiZCullingContractTest {
         ).collect(Collectors.toUnmodifiableSet());
         assertEquals(expectedQuadSetupBindings, SpirvTestAssertions.extractDescriptorBindings(quadSetup.bytecode()));
 
-        CompiledShader prefixSum = compiler.compileModule(
-                "passes/tile_prefix_sum", "tilePrefixSumMain", Stage.COMPUTE, ShaderCompileOptions.spirv15());
+        CompiledArtifact prefixSum = compiler.compile(CompileRequest.classpath(
+                "passes/tile_prefix_sum", "tilePrefixSumMain", ShaderStage.COMPUTE, ShaderCompileOptions.spirv15()));
         SpirvTestAssertions.assertValidSpirv(prefixSum.bytecode());
         assertEquals(
                 IntStream.rangeClosed(0, 10).mapToObj(b -> "0:" + b).collect(Collectors.toUnmodifiableSet()),

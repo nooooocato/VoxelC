@@ -1,7 +1,13 @@
 package dev.voxelc.core.shader;
 
+import dev.voxelc.compiler.api.CompileRequest;
+import dev.voxelc.compiler.api.CompiledArtifact;
+import dev.voxelc.compiler.api.ShaderCompileOptions;
+import dev.voxelc.compiler.api.ShaderCompilerBackend;
+import dev.voxelc.compiler.backend.refux.RefuxSlangBackend;
+
 import dev.voxelc.testutil.SpirvTestAssertions;
-import io.github.refux.slang.Stage;
+import dev.voxelc.compiler.api.ShaderStage;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -22,11 +28,11 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  */
 final class ShadingAndLightGridContractTest {
 
-    private static SlangShaderCompiler compiler;
+    private static ShaderCompilerBackend compiler;
 
     @BeforeAll
     static void setUp() {
-        compiler = new SlangShaderCompiler();
+        compiler = new RefuxSlangBackend();
     }
 
     @AfterAll
@@ -55,12 +61,8 @@ final class ShadingAndLightGridContractTest {
                 }
                 """;
 
-        CompiledShader compiled = compiler.compileSource(
-                "test_light_row3x_probe",
-                probeSource,
-                "probeMain",
-                Stage.COMPUTE,
-                ShaderCompileOptions.spirv15()
+        CompiledArtifact compiled = compiler.compile(CompileRequest.inline(
+                "test_light_row3x_probe", probeSource, "probeMain", ShaderStage.COMPUTE, ShaderCompileOptions.spirv15())
         );
         SpirvTestAssertions.assertValidSpirv(compiled.bytecode());
         SpirvTestAssertions.assertSpirvVersionAtLeast(compiled.bytecode(), 1, 5);
@@ -84,12 +86,8 @@ final class ShadingAndLightGridContractTest {
                 }
                 """;
 
-        CompiledShader compiled = compiler.compileSource(
-                "test_tile_flag_probe",
-                probeSource,
-                "probeMain",
-                Stage.COMPUTE,
-                ShaderCompileOptions.spirv15()
+        CompiledArtifact compiled = compiler.compile(CompileRequest.inline(
+                "test_tile_flag_probe", probeSource, "probeMain", ShaderStage.COMPUTE, ShaderCompileOptions.spirv15())
         );
         SpirvTestAssertions.assertValidSpirv(compiled.bytecode());
         SpirvTestAssertions.assertSpirvVersionAtLeast(compiled.bytecode(), 1, 5);

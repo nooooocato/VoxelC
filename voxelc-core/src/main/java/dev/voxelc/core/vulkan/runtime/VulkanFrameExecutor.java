@@ -203,6 +203,10 @@ public final class VulkanFrameExecutor {
         Objects.requireNonNull(pipelines, "pipelines");
         Objects.requireNonNull(runtime, "runtime");
         Objects.requireNonNull(strategies, "strategies");
+        if (strategies.visBufferStrategy().usesStorageImage()) {
+            throw new UnsupportedOperationException(
+                    "R64_UINT storage image visBuffer is not yet allocated in ViewportResources");
+        }
         if (!shouldRecordMode(mode)) {
             return;
         }

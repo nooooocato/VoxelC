@@ -36,12 +36,17 @@ import dev.voxelc.compiler.api.CompileRequest;
 import dev.voxelc.compiler.api.CompiledArtifact;
 import dev.voxelc.compiler.api.ShaderCompileOptions;
 import dev.voxelc.compiler.api.ShaderCompilerBackend;
+import dev.voxelc.compiler.api.VirtualShaderOverlay;
 import dev.voxelc.compiler.cache.GlslPostProcessor;
 import dev.voxelc.compiler.cache.ShaderArtifactCache;
+import dev.voxelc.core.hardware.BackendConfigGenerator;
+import dev.voxelc.core.hardware.BackendProfile;
 import dev.voxelc.core.vulkan.compute.ComputePassId;
 import dev.voxelc.core.vulkan.compute.SectionFrustumCuller;
 import dev.voxelc.core.vulkan.compute.SectionSortOrder;
+import dev.voxelc.core.vulkan.runtime.BackendStrategyBundle;
 import dev.voxelc.core.vulkan.runtime.DeferredCloseQueue;
+import dev.voxelc.core.vulkan.runtime.SpecializationConstants;
 import dev.voxelc.core.vulkan.runtime.VmaVulkanRuntime;
 import dev.voxelc.core.vulkan.runtime.VulkanBindlessDescriptorSet;
 import dev.voxelc.core.vulkan.runtime.VulkanComputePipelineSet;
@@ -111,6 +116,7 @@ final class VoxelCGpuBridge implements AutoCloseable {
             new DeferredCloseQueue<>(3);
     private ResolveTargetPort resolveBridge;
     private VoxelCLiveRenderer.CompiledPipelineBundle activeBundle;
+    private BackendStrategyBundle activeStrategies = BackendStrategyBundle.BASELINE;
     private int allocatedQuadSlots;
     private int uploadedMaterialVersion = -1;
     private boolean sectionSortDirty;
@@ -215,7 +221,8 @@ final class VoxelCGpuBridge implements AutoCloseable {
                             minSubgroupSize,
                             maxSubgroupSize,
                             artifactCache,
-                            pipelineCacheKey);
+                            pipelineCacheKey,
+                            bundle.specializationConstants());
             if (oldPipelines != null) {
                 retiredPipelines.retire(oldPipelines, frameIndex);
             }
@@ -225,6 +232,7 @@ final class VoxelCGpuBridge implements AutoCloseable {
                     bundle.resolveFragDepthGlsl(),
                     bundle.resolveFragDiffGlsl());
             activeBundle = bundle;
+            activeStrategies = BackendStrategyBundle.assemble(bundle.backendProfile());
             LOGGER.info("VoxelC {} VulkanComputePipelineSet (11 passes, bindlessSet1={}) & Renderpearl resolve pipelines.",
                     prebuilt != null ? "swapped pre-built" : "built",
                     bindlessLayout != 0L);
@@ -522,6 +530,7 @@ final class VoxelCGpuBridge implements AutoCloseable {
                 dynamicQuadCount,
                 bindlessSetHandle,
                 outputTarget,
+                activeStrategies,
                 (pass, isStart) -> gpuTelemetry.recordPassTimestamp(cmd, frameIndex, pass, isStart)
         );
 
@@ -799,9 +808,18 @@ final class VoxelCGpuBridge implements AutoCloseable {
                 enableCutoutAlphaMask,
                 useSamplerFilterMinmax,
                 useFastHalf);
-        LOGGER.info("VoxelC compiling {} compute passes with macros: {}",
-                ComputePassId.values().length, new java.util.TreeMap<>(computeMacros));
-        ShaderCompileOptions computeOptions = ShaderCompileOptions.spirv15(computeMacros);
+        // ViewportResources currently allocates visBuffer as a 1D SSBO; keep live profile SSBO-backed
+        // until R64_UINT storage image allocation is wired in ViewportResources.
+        BackendProfile backendProfile = useFastHalf
+                ? BackendProfile.TBDR_LOW_BANDWIDTH
+                : BackendProfile.BASELINE_SSBO;
+        VirtualShaderOverlay profileOverlay = BackendConfigGenerator.generateOverlay(backendProfile);
+        SpecializationConstants specConstants = SpecializationConstants.from(
+                hardwareSnapshot, enableCutoutAlphaMask, true);
+
+        LOGGER.info("VoxelC compiling {} compute passes (profile={}, macros={})",
+                ComputePassId.values().length, backendProfile, new java.util.TreeMap<>(computeMacros));
+        ShaderCompileOptions computeOptions = ShaderCompileOptions.spirv15(computeMacros, profileOverlay);
 
         EnumMap<ComputePassId, byte[]> spirvByPass = new EnumMap<>(ComputePassId.class);
         try (ShaderCompilerBackend compiler = Objects.requireNonNull(
@@ -817,7 +835,7 @@ final class VoxelCGpuBridge implements AutoCloseable {
                 if (!pass.compileMacros().isEmpty()) {
                     Map<String, String> merged = new HashMap<>(computeMacros);
                     merged.putAll(pass.compileMacros());
-                    passOptions = ShaderCompileOptions.spirv15(merged);
+                    passOptions = ShaderCompileOptions.spirv15(merged, profileOverlay);
                 }
                 requests.add(CompileRequest.classpath(moduleName, pass.entryPoint(), passOptions));
                 order.add(pass);
@@ -848,7 +866,15 @@ final class VoxelCGpuBridge implements AutoCloseable {
 
             long elapsedMs = Math.max(0L, (nanoTimeSupplier.getAsLong() - startNanos) / 1_000_000L);
             return new VoxelCLiveRenderer.CompiledPipelineBundle(
-                    spirvByPass, resolveVert, resolveFragNoDepth, resolveFragDepth, resolveFragDiff, elapsedMs);
+                    spirvByPass,
+                    resolveVert,
+                    resolveFragNoDepth,
+                    resolveFragDepth,
+                    resolveFragDiff,
+                    elapsedMs,
+                    backendProfile,
+                    specConstants,
+                    null);
         }
     }
 

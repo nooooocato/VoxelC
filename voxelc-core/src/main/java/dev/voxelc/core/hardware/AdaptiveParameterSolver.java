@@ -15,7 +15,7 @@ public final class AdaptiveParameterSolver {
     private static final int SHARED_MEM_32K = 32 * 1024;
     private static final int SHARED_MEM_48K = 48 * 1024;
     private static final int SHARED_MEM_64K = 64 * 1024;
-    private static final long VRAM_8_GIB = 8L << 30;
+    private static final long VRAM_7_GIB = 7L << 30;
     private static final long VRAM_4_GIB = 4L << 30;
 
     /** Minimum dynamically solved heavy-tile split chunk size. */
@@ -295,7 +295,7 @@ public final class AdaptiveParameterSolver {
             maxResidentSections = 4_096;
             maxFrustumDist = 16;
             retentionDist = 8;
-        } else if (vram >= VRAM_8_GIB) {
+        } else if (vram >= VRAM_7_GIB) {
             quadArenaCapacity = 4_194_304;
             maxSetupQuads = 2_097_152;
             maxResidentSections = FrameUniformsLayout.MAX_RESIDENT_SECTIONS;

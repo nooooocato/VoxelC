@@ -43,7 +43,8 @@ public final class VmaBufferFactory {
 
     /**
      * Computes the Stream 1 static general quad capacity from Stream 0 quad capacity:
-     * {@code max(1024, quadCapacity / 2)}.
+     * {@code max(1024, quadCapacity)} so foliage-dense biomes (e.g. jungle/bamboo) do not
+     * saturate Stream 1 and trigger eviction ping-pong.
      *
      * @param quadCapacity Stream 0 quad slot capacity
      * @return Stream 1 static general quad slot capacity
@@ -52,7 +53,7 @@ public final class VmaBufferFactory {
         if (quadCapacity <= 0) {
             throw new IllegalArgumentException("quadCapacity must be > 0, got " + quadCapacity);
         }
-        return Math.max(MIN_STATIC_GENERAL_QUADS, quadCapacity / 2);
+        return Math.max(MIN_STATIC_GENERAL_QUADS, quadCapacity);
     }
 
     /**

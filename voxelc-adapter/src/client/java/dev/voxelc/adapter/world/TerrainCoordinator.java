@@ -424,26 +424,48 @@ public final class TerrainCoordinator implements AutoCloseable {
      * @return number of jobs dispatched
      */
     public int pumpQueuedSections() {
-        if (closed || queuedByCoord.isEmpty() || inFlightCount.get() >= maxInFlight) {
+        if (closed
+                || queuedByCoord.isEmpty()
+                || inFlightCount.get() >= maxInFlight
+                || (inFlightCount.get() + pendingUploadCount.get()) >= maxPendingUploads
+                || pendingUploadBytes.get() >= maxPendingUploadBytes) {
             return 0;
         }
-        synchronized (this) {
-            return pumpQueuedSectionsLocked();
+        List<QueuedSection> batch = popQueuedBatch();
+        if (batch.isEmpty()) {
+            return 0;
         }
+        int dispatched = 0;
+        for (int i = 0; i < batch.size(); i++) {
+            QueuedSection current = batch.get(i);
+            SubmitResult res = submitSection(
+                    current.sectionX(), current.sectionY(), current.sectionZ(), true, false, current.task());
+            if (res == SubmitResult.ACCEPTED) {
+                dispatched++;
+            } else if (res == SubmitResult.REJECTED_IN_FLIGHT_CAP
+                    || res == SubmitResult.REJECTED_PENDING_UPLOAD_CAP) {
+                requeueBatchTail(batch, i);
+                break;
+            }
+        }
+        return dispatched;
     }
 
-    private int pumpQueuedSectionsLocked() {
+    private synchronized List<QueuedSection> popQueuedBatch() {
         if (heapNeedsResort && !backgroundHeap.isEmpty()) {
             List<QueuedSection> current = new ArrayList<>(queuedByCoord.values());
             backgroundHeap.clear();
             backgroundHeap.addAll(current);
             heapNeedsResort = false;
         }
-        int dispatched = 0;
-        while (!closed
-                && inFlightCount.get() < maxInFlight
-                && (inFlightCount.get() + pendingUploadCount.get()) < maxPendingUploads
-                && pendingUploadBytes.get() < maxPendingUploadBytes) {
+        int availInFlight = maxInFlight - inFlightCount.get();
+        int availPending = maxPendingUploads - (inFlightCount.get() + pendingUploadCount.get());
+        int budget = Math.min(availInFlight, availPending);
+        if (closed || budget <= 0 || pendingUploadBytes.get() >= maxPendingUploadBytes) {
+            return List.of();
+        }
+        List<QueuedSection> batch = new ArrayList<>(Math.min(budget, 16));
+        while (batch.size() < budget) {
             QueuedSection heapTop = backgroundHeap.poll();
             if (heapTop == null) {
                 break;
@@ -458,20 +480,24 @@ public final class TerrainCoordinator implements AutoCloseable {
             if (isStaleSection(current.sectionX(), current.sectionZ())) {
                 continue;
             }
-            SubmitResult res = submitSection(
-                    current.sectionX(), current.sectionY(), current.sectionZ(), true, false, current.task());
-            if (res == SubmitResult.ACCEPTED) {
-                dispatched++;
-            } else if (res == SubmitResult.REJECTED_IN_FLIGHT_CAP
-                    || res == SubmitResult.REJECTED_PENDING_UPLOAD_CAP) {
-                if (queuedByCoord.putIfAbsent(key, current) == null) {
-                    incrementTracked(key);
-                    backgroundHeap.add(current);
-                }
-                break;
+            batch.add(current);
+        }
+        return batch;
+    }
+
+    private synchronized void requeueBatchTail(List<QueuedSection> batch, int startIndex) {
+        long currentEpoch = worldEpoch.get();
+        for (int i = startIndex; i < batch.size(); i++) {
+            QueuedSection item = batch.get(i);
+            if (item.epoch() != currentEpoch || closed) {
+                continue;
+            }
+            SectionCoordKey key = new SectionCoordKey(item.sectionX(), item.sectionY(), item.sectionZ());
+            if (queuedByCoord.putIfAbsent(key, item) == null) {
+                incrementTracked(key);
+                backgroundHeap.add(item);
             }
         }
-        return dispatched;
     }
 
     /** @return number of sections currently waiting in the extraction backlog queue. */

@@ -54,6 +54,27 @@ public final class MinecraftSubchunkSource implements SubchunkExtractor.Subchunk
     private final VanillaFluidQuadBridge fluidQuadBridge = new VanillaFluidQuadBridge();
     private final int[] biomePalette = new int[256];
     private int biomePaletteCount = 1;
+    private final int[] blockTintRgbCache = new int[4096];
+    private final int[] blockTintTagCache = new int[4096];
+
+    private static final SubchunkExtractor.BlockClassification[] CANONICAL_CLASSIFICATIONS =
+            buildCanonicalClassifications();
+
+    private static SubchunkExtractor.BlockClassification[] buildCanonicalClassifications() {
+        SubchunkExtractor.BlockClassification[] table = new SubchunkExtractor.BlockClassification[32];
+        for (int i = 0; i < 32; i++) {
+            boolean fullSolid = (i & 1) != 0;
+            boolean hasStaticModel = (i & 2) != 0;
+            float shade = (i & 4) != 0 ? 0.2f : 1.0f;
+            boolean lightPermeable = (i & 8) != 0;
+            boolean fluidSolidOccludes = (i & 16) != 0;
+            table[i] = new SubchunkExtractor.BlockClassification(
+                    fullSolid, false, FluidQuadExtractor.FluidKind.NONE, 0.0f,
+                    shade, lightPermeable, hasStaticModel, 0xFFFFFFFF, 0.0f, 0.0f,
+                    fluidSolidOccludes, 0);
+        }
+        return table;
+    }
 
     /**
      * Creates a section source backed by {@code region} at {@code sectionPos}.
@@ -155,6 +176,15 @@ public final class MinecraftSubchunkSource implements SubchunkExtractor.Subchunk
         float shadeBrightness = state.getShadeBrightness(region, mutablePos);
         boolean fluidSolidOccludes = state.isSolid();
         int lightEmission = state.getLightEmission() & 0xF;
+        if (!hasBe && fluidKind == FluidQuadExtractor.FluidKind.NONE && lightEmission == 0
+                && (shadeBrightness == 0.2f || shadeBrightness == 1.0f)) {
+            int idx = (fullSolid ? 1 : 0)
+                    | (hasStaticModel ? 2 : 0)
+                    | (shadeBrightness == 0.2f ? 4 : 0)
+                    | (profile.lightPermeable() ? 8 : 0)
+                    | (fluidSolidOccludes ? 16 : 0);
+            return CANONICAL_CLASSIFICATIONS[idx];
+        }
         return new SubchunkExtractor.BlockClassification(
                 fullSolid,
                 hasBe,
@@ -390,15 +420,34 @@ public final class MinecraftSubchunkSource implements SubchunkExtractor.Subchunk
     }
 
     private int resolveBlockQuadTintRgb(BlockState state, int tintIndex, boolean foliageTint) {
+        int lx = mutablePos.getX() - sectionPos.minBlockX();
+        int ly = mutablePos.getY() - sectionPos.minBlockY();
+        int lz = mutablePos.getZ() - sectionPos.minBlockZ();
+        int cacheIdx = -1;
+        int tag = 0;
+        if ((lx | ly | lz) >= 0 && lx < 16 && ly < 16 && lz < 16) {
+            cacheIdx = (ly << 8) | (lz << 4) | lx;
+            tag = ((tintIndex + 1) << 1) | (foliageTint ? 1 : 0) | 0x10000;
+            if (blockTintTagCache[cacheIdx] == tag) {
+                return blockTintRgbCache[cacheIdx];
+            }
+        }
+        int rgb;
         Minecraft mc = Minecraft.getInstance();
         if (mc != null && mc.getBlockColors() != null) {
             BlockTintSource src = mc.getBlockColors().getTintSource(state, tintIndex);
             // Match vanilla BlockColors: unregistered tintIndex (e.g. stonecutter saw) returns white.
-            return src != null ? src.colorInWorld(state, region, mutablePos) : 0xFFFFFF;
+            rgb = src != null ? src.colorInWorld(state, region, mutablePos) : 0xFFFFFF;
+        } else {
+            rgb = region.getBlockTint(
+                    mutablePos,
+                    foliageTint ? BiomeColors.FOLIAGE_COLOR_RESOLVER : BiomeColors.GRASS_COLOR_RESOLVER);
         }
-        return region.getBlockTint(
-                mutablePos,
-                foliageTint ? BiomeColors.FOLIAGE_COLOR_RESOLVER : BiomeColors.GRASS_COLOR_RESOLVER);
+        if (cacheIdx >= 0) {
+            blockTintTagCache[cacheIdx] = tag;
+            blockTintRgbCache[cacheIdx] = rgb;
+        }
+        return rgb;
     }
 
     private static QuadDirection fromMcDirection(Direction dir) {

@@ -226,6 +226,7 @@ public final class VulkanComputePipelineSet implements AutoCloseable {
                 spirvEntryPoint,
                 shaderModule,
                 pipelineLayout,
+                spirv,
                 subgroupSizeControlEnabled,
                 minSubgroupSize,
                 maxSubgroupSize,
@@ -311,6 +312,7 @@ public final class VulkanComputePipelineSet implements AutoCloseable {
             String entryPointName,
             long shaderModule,
             long pipelineLayout,
+            byte[] spirv,
             boolean subgroupSizeControlEnabled,
             int minSubgroupSize,
             int maxSubgroupSize,
@@ -352,7 +354,8 @@ public final class VulkanComputePipelineSet implements AutoCloseable {
                         "vkCreateComputePipelines failed for " + passId + " with VkResult " + err);
             }
             long pipeline = pPipeline.get(0);
-            PipelineExecutableInspector.captureAndPublishIfEnabled(device, passId, pipeline, isaExtSupported);
+            PipelineExecutableInspector.captureAndPublishIfEnabled(
+                    device, passId, pipeline, spirv, isaExtSupported);
             return pipeline;
         }
     }

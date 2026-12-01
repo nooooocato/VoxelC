@@ -4,6 +4,7 @@ import dev.voxelc.api.DiagnosticsSpi;
 import dev.voxelc.api.ExecutableStatistic;
 import dev.voxelc.api.InternalRepresentation;
 import dev.voxelc.api.PipelineExecutableReport;
+import dev.voxelc.compiler.inspect.SpirvInspector;
 import dev.voxelc.core.vulkan.compute.ComputePassId;
 import org.lwjgl.system.MemoryStack;
 import org.lwjgl.system.MemoryUtil;
@@ -70,6 +71,28 @@ public final class PipelineExecutableInspector {
             long pipeline,
             boolean extensionSupported
     ) {
+        captureAndPublishIfEnabled(device, passId, pipeline, null, extensionSupported);
+    }
+
+    /**
+     * Queries pipeline executable properties, statistics, and internal representations (ISA/IR)
+     * when {@link DiagnosticsSpi#isShaderIsaInspectionEnabled()} is {@code true} and the extension
+     * is supported on {@code device}, appending offline SPIR-V disassembly when the driver omits
+     * proprietary ISA text.
+     *
+     * @param device             active Vulkan logical device
+     * @param passId             compute pass identifier
+     * @param pipeline           created {@code VkPipeline} handle
+     * @param spirv              compiled SPIR-V bytecode for fallback disassembly (nullable)
+     * @param extensionSupported whether {@code VK_KHR_pipeline_executable_properties} is supported
+     */
+    public static void captureAndPublishIfEnabled(
+            VkDevice device,
+            ComputePassId passId,
+            long pipeline,
+            byte[] spirv,
+            boolean extensionSupported
+    ) {
         if (!DiagnosticsSpi.isShaderIsaInspectionEnabled() || !extensionSupported || pipeline == 0L) {
             return;
         }
@@ -107,7 +130,16 @@ public final class PipelineExecutableInspector {
                         .executableIndex(i);
 
                 List<ExecutableStatistic> stats = queryStatistics(device, execInfo, stack);
-                List<InternalRepresentation> irs = queryInternalRepresentations(device, execInfo, stack);
+                List<InternalRepresentation> irs = new ArrayList<>(queryInternalRepresentations(device, execInfo, stack));
+                if (irs.isEmpty() && spirv != null && spirv.length > 0) {
+                    String spirvAsm = SpirvInspector.disassemble(spirv);
+                    irs.add(new InternalRepresentation(
+                            "SPIR-V",
+                            "Offline SPIR-V disassembly (driver exposed 0 native ISA IRs)",
+                            true,
+                            spirvAsm,
+                            spirvAsm.getBytes(StandardCharsets.UTF_8)));
+                }
                 PipelineExecutableReport report = new PipelineExecutableReport(
                         passId.name(),
                         execProp.nameString(),

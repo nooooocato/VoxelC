@@ -192,6 +192,14 @@ public final class BlockMaterialRegistry {
         return version.get();
     }
 
+    /** Clears all cached material mappings on resource-pack reload and bumps {@link #version()}. */
+    public synchronized void reset() {
+        table.reset();
+        idByKey.clear();
+        tintIndexByKey.clear();
+        version.incrementAndGet();
+    }
+
     /**
      * Uploads the current {@link MaterialTable} entries and variants to {@code backend}.
      */

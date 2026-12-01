@@ -132,7 +132,7 @@ public final class VoxelCRegistrySync {
         if (atlasView != pinnedAtlasView || atlasSampler != pinnedAtlasSampler) {
             boolean reloaded = pinnedAtlasView != 0L && atlasView != pinnedAtlasView;
             if (reloaded) {
-                clearOnResourceReload();
+                clearOnResourceReload(dynamicCollectionController.activeFrameIndex() + 1L, atlasView, atlasSampler);
             }
             bindlessTextureRegistry.pinBlockAtlas(atlasView, atlasSampler);
             pinnedAtlasView = atlasView;
@@ -244,12 +244,18 @@ public final class VoxelCRegistrySync {
 
     /** Clears mask, animation, bindless (with 3-frame deferred reclaim), and profile caches. */
     public synchronized void clearOnResourceReload(long currentFrame) {
+        clearOnResourceReload(currentFrame, 0L, 0L);
+    }
+
+    /** Clears caches on resource-pack reload and overwrites retired slots with the safe atlas handle. */
+    public synchronized void clearOnResourceReload(long currentFrame, long fallbackAtlasView, long fallbackAtlasSampler) {
         cutoutAlphaMaskRegistry.clear();
         dev.voxelc.adapter.world.CutoutSpriteMaskHelper.clearCache();
         dynamicAnimRegistry.clear();
-        bindlessTextureRegistry.beginResourceReload(Math.max(0L, currentFrame));
+        bindlessTextureRegistry.beginResourceReload(Math.max(0L, currentFrame), fallbackAtlasView, fallbackAtlasSampler);
         bindlessGeneration++;
         VoxelCRenderWiring.shared().blockProfiles().clearCache();
+        dev.voxelc.adapter.world.BlockMaterialRegistry.shared().reset();
         uploadedCutoutMaskCount = 0;
         pinnedAtlasView = 0L;
         pinnedAtlasSampler = 0L;

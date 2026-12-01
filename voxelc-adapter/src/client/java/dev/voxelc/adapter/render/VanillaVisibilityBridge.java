@@ -53,6 +53,15 @@ final class VanillaVisibilityBridge {
         this.hybridCpuOcclusionEnabled = enabled;
     }
 
+    /** Resets cached visibility state and recovery cooldowns on world switch. */
+    void reset() {
+        recoveryCooldownByNode.clear();
+        lastCleanNodeCount = -1;
+        lastCleanArenaVersion = -1L;
+        lastDispatchedCount = -1;
+        lastDispatchWasClean = false;
+    }
+
     /**
      * Resolves effective {@code hiZParams.x} mode respecting {@code config.twoPhaseHiZEnabled()}.
      */

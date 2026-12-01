@@ -582,6 +582,8 @@ final class VoxelCGpuBridge implements AutoCloseable {
             arena.reset();
             sectionSortDirty = true;
         }
+        vanillaVisibilityBridge.reset();
+        sectionSortOrder.reset();
         allocatedQuadSlots = 0;
         lastDispatchedSectionSlots = 0;
         hiZPyramidPrimed = false;

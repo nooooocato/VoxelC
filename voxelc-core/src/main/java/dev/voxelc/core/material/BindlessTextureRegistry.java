@@ -118,8 +118,21 @@ public final class BindlessTextureRegistry {
      * @param currentFrame current frame index
      */
     public void beginResourceReload(long currentFrame) {
+        beginResourceReload(currentFrame, 0L, 0L);
+    }
+
+    /**
+     * Retires all active dynamic slots ({@code 1..4_095}) for deferred reclamation after
+     * {@link #FRAMES_IN_FLIGHT} frames on resource-pack reload, optionally overwriting retired
+     * descriptors with a safe fallback atlas handle so no destroyed {@code VkImageView} remains bound.
+     */
+    public void beginResourceReload(long currentFrame, long fallbackAtlasView, long fallbackAtlasSampler) {
         long reclaimAt = currentFrame + FRAMES_IN_FLIGHT;
+        boolean hasFallback = fallbackAtlasView != 0L && fallbackAtlasSampler != 0L;
         for (BindingEntry entry : activeByKey.values()) {
+            if (hasFallback) {
+                backend.updateDescriptorSlot(entry.slot(), fallbackAtlasView, fallbackAtlasSampler);
+            }
             retiredSlots.addLast(new RetiredSlot(entry.slot(), reclaimAt));
         }
         activeByKey.clear();

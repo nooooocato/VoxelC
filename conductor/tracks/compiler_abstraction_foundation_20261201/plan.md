@@ -57,3 +57,6 @@
   - [x] Write failing HTTP handler tests for `/api/shader-isa` (JSON summary + raw ISA/ASM text download)
   - [x] Register the `voxelc-api` shader-inspection SPI in `voxelc-agent` and wire `/api/shader-isa` into the embedded Web Inspector
 - [x] Task: Final Full-Suite Verification, `jscpd` (< 3%) Gate & Phase Checkpoint (Refer to workflow.md) (a0d21e1)
+
+## Phase: Review Fixes
+- [x] Task: Apply review suggestions (4d385a1)

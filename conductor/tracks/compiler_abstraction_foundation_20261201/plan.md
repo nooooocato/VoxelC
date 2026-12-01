@@ -50,10 +50,10 @@
 - [x] Task: Add `voxelc-api` agent-gated shader inspection SPI & DTOs (TDD) (eaf8664)
   - [x] Write failing unit tests verifying default no-op `DiagnosticsSpi.isShaderIsaInspectionEnabled() == false` and immutable DTO behavior (`PipelineExecutableReport`, `ExecutableStatistic`, `InternalRepresentation`)
   - [x] Implement SPI methods and zero-alloc no-op defaults in `voxelc-api`
-- [~] Task: Implement `VK_KHR_pipeline_executable_properties` runtime capture in `voxelc-core` & `voxelc-adapter` (TDD)
-  - [ ] Write failing unit tests verifying zero capture flags and zero extension requests when `isShaderIsaInspectionEnabled()` is `false`, and structured report extraction when enabled
-  - [ ] Conditionally register `VK_KHR_pipeline_executable_properties` in `VoxelCFeatureSets` when agent inspection is active, add `CAPTURE_STATISTICS_BIT_KHR | CAPTURE_INTERNAL_REPRESENTATIONS_BIT_KHR` on compute pipeline creation, and publish reports via `voxelc-api`
-- [ ] Task: Expose Shader ISA/Statistics viewer & dump endpoint in `voxelc-agent` Web Inspector (TDD)
+- [x] Task: Implement `VK_KHR_pipeline_executable_properties` runtime capture in `voxelc-core` & `voxelc-adapter` (TDD) (2446f6d)
+  - [x] Write failing unit tests verifying zero capture flags and zero extension requests when `isShaderIsaInspectionEnabled()` is `false`, and structured report extraction when enabled
+  - [x] Conditionally register `VK_KHR_pipeline_executable_properties` in `VoxelCFeatureSets` when agent inspection is active, add `CAPTURE_STATISTICS_BIT_KHR | CAPTURE_INTERNAL_REPRESENTATIONS_BIT_KHR` on compute pipeline creation, and publish reports via `voxelc-api`
+- [~] Task: Expose Shader ISA/Statistics viewer & dump endpoint in `voxelc-agent` Web Inspector (TDD)
   - [ ] Write failing HTTP handler tests for `/api/shader-isa` (JSON summary + raw ISA/ASM text download)
   - [ ] Register the `voxelc-api` shader-inspection SPI in `voxelc-agent` and wire `/api/shader-isa` into the embedded Web Inspector
 - [ ] Task: Final Full-Suite Verification, `jscpd` (< 3%) Gate & Phase Checkpoint (Refer to workflow.md)

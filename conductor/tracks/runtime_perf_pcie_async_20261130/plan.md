@@ -34,7 +34,7 @@
   - [x] 在 `VmaVulkanRuntime` 与 `RenderpearlResolveBridge` 将内部 `overlayColor/Depth` 与 `vanillaColorTex` 改为按需懒加载（仅 HDR 回退或 F10 Diff 模式分配）
 - [x] Task: Phase Verification & Checkpoint (Refer to workflow.md) c30e9b1
 
-## Phase 4: PCIe 3 帧 Ring Staging Belt、ReBAR 直写与冗余池裁切（FR-3）
+## Phase 4: PCIe 3 帧 Ring Staging Belt、ReBAR 直写与冗余池裁切（FR-3）[checkpoint: ecdf03e]
 - [x] Task: 编写 Ring Staging Belt、ReBAR 直写与冗余池裁切单元测试（Red Phase） 89c437b
   - [x] 为 3 帧持久化 Ring Staging Belt 的线性分配、按目标 Pool 合并 `VkBufferCopy`、溢出弹性回退及 3 帧安全回收编写单元测试
   - [x] 为 `DynamicQuadRingBuffer` 直接映射写入、`BIOME_PALETTE` 按 `biomePaletteCount` 裁切上传与 `OCCUPANCY_BITMAP` 按需门控编写单元测试
@@ -42,7 +42,7 @@
   - [x] 在 `VmaVulkanRuntime` 用 3 帧持久 Mapped Ring Staging Belt 替换 `writePool` 的逐次 `vmaCreateBuffer`/`vmaDestroyBuffer`
   - [x] 消除 `DynamicQuadRingBuffer` 的 30 MiB Java 堆中转并接入 `createBarPreferredBuffer`（ReBAR 硬件直写 `FrameUniforms`、`ShadingUniforms`、`SectionOrder` 与 Stream 2 Ring）
   - [x] 落地 `BIOME_PALETTE` 实际长度裁切上传与 `OCCUPANCY_BITMAP` 按需门控
-- [ ] Task: Phase Verification & Checkpoint (Refer to workflow.md)
+- [x] Task: Phase Verification & Checkpoint (Refer to workflow.md) ecdf03e
 
 ## Phase 5: Java 主线程零分配与后台 Mesher 彻底解耦（FR-4）
 - [ ] Task: 编写后台 Mesher 解耦与主线程零分配热路径单元测试（Red Phase）

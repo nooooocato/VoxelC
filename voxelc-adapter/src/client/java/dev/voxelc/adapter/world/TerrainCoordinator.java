@@ -24,17 +24,26 @@ import java.util.function.Supplier;
  */
 public final class TerrainCoordinator implements AutoCloseable {
 
-    /** Number of background mesher worker threads (Spec 4.2). */
-    public static final int MESHER_THREAD_COUNT = 2;
+    /** Computes elastic background mesher thread count from available CPU cores: {@code clamp(cores - 2, 2, 8)}. */
+    public static int computeMesherThreadCount(int availableProcessors) {
+        return Math.clamp(availableProcessors - 2, 2, 8);
+    }
+
+    /** Number of background mesher worker threads. */
+    public static final int MESHER_THREAD_COUNT =
+            computeMesherThreadCount(Runtime.getRuntime().availableProcessors());
 
     /** Maximum out-of-frustum section jobs accepted per frame (Spec 4.2). */
     public static final int MAX_OUT_OF_FRUSTUM_PER_FRAME = 1;
 
-    /** Maximum concurrent in-flight background meshing jobs (Spec 4.2). */
-    public static final int MAX_IN_FLIGHT = 4;
+    /** Maximum concurrent in-flight background meshing jobs ({@code MESHER_THREAD_COUNT * 2}). */
+    public static final int MAX_IN_FLIGHT = MESHER_THREAD_COUNT * 2;
 
-    /** Maximum pending completed background uploads queued for GPU staging (Spec 4.2). */
-    public static final int MAX_PENDING_UPLOADS = 24;
+    /** Maximum pending completed background uploads queued for GPU staging (count safety cap). */
+    public static final int MAX_PENDING_UPLOADS = 128;
+
+    /** Maximum pending completed background upload payload bytes (48 MiB byte watermark). */
+    public static final long MAX_PENDING_UPLOAD_BYTES = 48L * 1024L * 1024L;
 
     /**
      * Section extraction result queued for GPU upload.
@@ -94,11 +103,15 @@ public final class TerrainCoordinator implements AutoCloseable {
 
     private final ExecutorService mesherPool;
     private final ExecutorService priorityPool;
+    private final int maxInFlight;
+    private final long maxPendingUploadBytes;
+    private final int maxPendingUploads;
     private final AtomicLong worldEpoch = new AtomicLong(0L);
     private final AtomicLong enqueueSeq = new AtomicLong(0L);
     private final AtomicInteger inFlightCount = new AtomicInteger(0);
     private final AtomicInteger priorityInFlightCount = new AtomicInteger(0);
     private final AtomicInteger pendingUploadCount = new AtomicInteger(0);
+    private final AtomicLong pendingUploadBytes = new AtomicLong(0L);
     private final AtomicInteger priorityPendingUploadCount = new AtomicInteger(0);
     private final ConcurrentLinkedQueue<CompletedSection> pendingUploads = new ConcurrentLinkedQueue<>();
     private final ConcurrentLinkedQueue<CompletedSection> priorityPendingUploads = new ConcurrentLinkedQueue<>();
@@ -119,7 +132,21 @@ public final class TerrainCoordinator implements AutoCloseable {
      * {@code voxelc-priority-mesher-*} pool for live edits and near-camera sections.
      */
     public TerrainCoordinator() {
-        int bgThreads = Math.clamp(Runtime.getRuntime().availableProcessors() / 2, MESHER_THREAD_COUNT, 4);
+        this(MESHER_THREAD_COUNT, MAX_PENDING_UPLOAD_BYTES, MAX_PENDING_UPLOADS);
+    }
+
+    /**
+     * Creates a coordinator with explicit thread count and backpressure limits (primarily for testing).
+     *
+     * @param mesherThreads         background mesher worker thread count
+     * @param maxPendingUploadBytes byte watermark for pending background uploads
+     * @param maxPendingUploads     count safety cap for pending background uploads
+     */
+    public TerrainCoordinator(int mesherThreads, long maxPendingUploadBytes, int maxPendingUploads) {
+        int bgThreads = Math.max(1, mesherThreads);
+        this.maxInFlight = bgThreads * 2;
+        this.maxPendingUploadBytes = Math.max(1L, maxPendingUploadBytes);
+        this.maxPendingUploads = Math.max(1, maxPendingUploads);
         AtomicInteger threadIndex = new AtomicInteger(1);
         this.mesherPool = Executors.newFixedThreadPool(bgThreads, runnable -> {
             Thread thread = new Thread(runnable, "voxelc-mesher-" + threadIndex.getAndIncrement());
@@ -218,7 +245,9 @@ public final class TerrainCoordinator implements AutoCloseable {
         backgroundHeap.clear();
         trackedCounts.clear();
         heapNeedsResort = false;
-        while (pendingUploads.poll() != null) {
+        CompletedSection item;
+        while ((item = pendingUploads.poll()) != null) {
+            pendingUploadBytes.addAndGet(-payloadBytesOf(item.packed()));
             pendingUploadCount.decrementAndGet();
         }
         while (priorityPendingUploads.poll() != null) {
@@ -331,8 +360,9 @@ public final class TerrainCoordinator implements AutoCloseable {
         }
         int dispatched = 0;
         while (!closed
-                && inFlightCount.get() < MAX_IN_FLIGHT
-                && (inFlightCount.get() + pendingUploadCount.get()) < MAX_PENDING_UPLOADS) {
+                && inFlightCount.get() < maxInFlight
+                && (inFlightCount.get() + pendingUploadCount.get()) < maxPendingUploads
+                && pendingUploadBytes.get() < maxPendingUploadBytes) {
             QueuedSection heapTop = backgroundHeap.poll();
             if (heapTop == null) {
                 break;
@@ -394,7 +424,8 @@ public final class TerrainCoordinator implements AutoCloseable {
         if (!inFrustum && outOfFrustumThisFrame >= MAX_OUT_OF_FRUSTUM_PER_FRAME) {
             return SubmitResult.REJECTED_OUT_OF_FRUSTUM_BUDGET;
         }
-        if (pendingUploadCount.get() >= MAX_PENDING_UPLOADS) {
+        if (pendingUploadCount.get() >= maxPendingUploads
+                || pendingUploadBytes.get() >= maxPendingUploadBytes) {
             return SubmitResult.REJECTED_PENDING_UPLOAD_CAP;
         }
         if (!tryAcquireInFlightSlot()) {
@@ -417,6 +448,7 @@ public final class TerrainCoordinator implements AutoCloseable {
                     return;
                 }
                 BackgroundSectionPacker.PackedSectionPayload packed = BackgroundSectionPacker.pack(extracted);
+                pendingUploadBytes.addAndGet(payloadBytesOf(packed));
                 pendingUploadCount.incrementAndGet();
                 pendingUploads.add(new CompletedSection(
                         sectionX, sectionY, sectionZ, capturedEpoch, extracted, packed));
@@ -461,6 +493,7 @@ public final class TerrainCoordinator implements AutoCloseable {
             if (item == null) {
                 break;
             }
+            pendingUploadBytes.addAndGet(-payloadBytesOf(item.packed()));
             pendingUploadCount.decrementAndGet();
             decrementTracked(item.sectionX(), item.sectionY(), item.sectionZ());
             if (item.epoch() == currentEpoch) {
@@ -487,10 +520,19 @@ public final class TerrainCoordinator implements AutoCloseable {
         return pendingUploadCount.get() + priorityPendingUploadCount.get();
     }
 
+    /** @return current byte size of completed background uploads queued for staging. */
+    public long pendingUploadBytes() {
+        return Math.max(0L, pendingUploadBytes.get());
+    }
+
+    private static long payloadBytesOf(BackgroundSectionPacker.PackedSectionPayload packed) {
+        return packed != null ? packed.totalBytes() : 0L;
+    }
+
     private boolean tryAcquireInFlightSlot() {
         while (true) {
             int current = inFlightCount.get();
-            if (current >= MAX_IN_FLIGHT) {
+            if (current >= maxInFlight) {
                 return false;
             }
             if (inFlightCount.compareAndSet(current, current + 1)) {
@@ -512,6 +554,7 @@ public final class TerrainCoordinator implements AutoCloseable {
             backgroundHeap.clear();
             trackedCounts.clear();
             pendingUploadCount.set(0);
+            pendingUploadBytes.set(0L);
             priorityPendingUploadCount.set(0);
         }
     }

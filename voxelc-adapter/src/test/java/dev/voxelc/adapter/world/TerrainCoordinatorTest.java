@@ -124,7 +124,7 @@ final class TerrainCoordinatorTest {
 
             List<TerrainCoordinator.CompletedSection> batch = coordinator.drainPendingUploads(16);
             assertEquals(16, batch.size());
-            assertEquals(8, coordinator.pendingUploadCount());
+            assertEquals(TerrainCoordinator.MAX_PENDING_UPLOADS - 16, coordinator.pendingUploadCount());
         }
     }
 
@@ -180,6 +180,58 @@ final class TerrainCoordinatorTest {
             assertTrue(foundPriority, "High-priority edit must drain immediately ahead of distant backlog");
             coordinator.onWorldSwitch();
             assertFalse(coordinator.isSectionTracked(55, 0, 0));
+        }
+    }
+
+    @Test
+    void computesElasticMesherThreadCountAndDefaults() {
+        assertEquals(2, TerrainCoordinator.computeMesherThreadCount(1));
+        assertEquals(2, TerrainCoordinator.computeMesherThreadCount(4));
+        assertEquals(4, TerrainCoordinator.computeMesherThreadCount(6));
+        assertEquals(6, TerrainCoordinator.computeMesherThreadCount(8));
+        assertEquals(8, TerrainCoordinator.computeMesherThreadCount(16));
+        assertEquals(TerrainCoordinator.MESHER_THREAD_COUNT * 2, TerrainCoordinator.MAX_IN_FLIGHT);
+        assertEquals(128, TerrainCoordinator.MAX_PENDING_UPLOADS);
+        assertEquals(48L * 1024L * 1024L, TerrainCoordinator.MAX_PENDING_UPLOAD_BYTES);
+    }
+
+    @Test
+    void enforcesByteWatermarkBackpressureBeforeCountCapAndKeepsPriorityUnblocked() throws Exception {
+        try (TerrainCoordinator coordinator = new TerrainCoordinator(2, 512L, 128)) {
+            assertEquals(TerrainCoordinator.SubmitResult.ACCEPTED,
+                    coordinator.submitSection(1, 0, 0, true, false, TerrainCoordinatorTest::dummyExtracted));
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+            while (coordinator.pendingUploadCount() < 1 && System.nanoTime() < deadline) {
+                Thread.sleep(2);
+            }
+            assertEquals(1, coordinator.pendingUploadCount());
+            assertTrue(coordinator.pendingUploadBytes() >= 512L,
+                    "Completed section payload bytes must be tracked");
+
+            // Byte watermark reached -> background submission rejected even though count (1) < 128
+            assertEquals(TerrainCoordinator.SubmitResult.REJECTED_PENDING_UPLOAD_CAP,
+                    coordinator.submitSection(2, 0, 0, true, false, TerrainCoordinatorTest::dummyExtracted));
+
+            // Priority lane must bypass byte-watermark backpressure and drain immediately
+            coordinator.enqueueSection(0, 0, 2, true, TerrainCoordinatorTest::dummyExtracted);
+            boolean foundPriority = false;
+            long prioDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+            while (!foundPriority && System.nanoTime() < prioDeadline) {
+                List<TerrainCoordinator.CompletedSection> drained = coordinator.drainPendingUploads(0);
+                foundPriority = drained.stream()
+                        .anyMatch(s -> s.sectionX() == 0 && s.sectionY() == 0 && s.sectionZ() == 2);
+                if (!foundPriority) {
+                    Thread.sleep(2);
+                }
+            }
+            assertTrue(foundPriority, "Priority mesher must remain unblocked by background byte watermark");
+
+            // Draining background section releases byte watermark
+            List<TerrainCoordinator.CompletedSection> bgDrained = coordinator.drainPendingUploads(1);
+            assertEquals(1, bgDrained.size());
+            assertEquals(0L, coordinator.pendingUploadBytes());
+            assertEquals(TerrainCoordinator.SubmitResult.ACCEPTED,
+                    coordinator.submitSection(2, 0, 0, true, false, TerrainCoordinatorTest::dummyExtracted));
         }
     }
 }

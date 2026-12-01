@@ -33,6 +33,14 @@ public final class BackgroundSectionPacker {
             int biomePaletteBytes,
             boolean hasTranslucent
     ) {
+        /** Returns total packed byte size across all GPU upload buffers for this section. */
+        public long totalBytes() {
+            return (long) voxelQuads.length
+                    + generalQuads.length
+                    + occupancy.length
+                    + lightGrid.length
+                    + biomePaletteBytes;
+        }
     }
 
     private static final class ThreadScratch {

@@ -73,11 +73,38 @@ public final class RenderpearlCameraExtractor {
             float fogRenderEnd,
             float skyEnd,
             float cloudEnd,
-            float depthFar
+            float depthFar,
+            float forwardX,
+            float forwardY,
+            float forwardZ
     ) {
         public CapturedCameraFrame {
             Objects.requireNonNull(camRelViewProj, "camRelViewProj");
             camRelViewProj = new Matrix4f(camRelViewProj);
+        }
+
+        public CapturedCameraFrame(
+                Matrix4f camRelViewProj,
+                double camPosX,
+                double camPosY,
+                double camPosZ,
+                int viewportWidth,
+                int viewportHeight,
+                float fogR,
+                float fogG,
+                float fogB,
+                float fogA,
+                float fogEnvStart,
+                float fogEnvEnd,
+                float fogRenderStart,
+                float fogRenderEnd,
+                float skyEnd,
+                float cloudEnd,
+                float depthFar
+        ) {
+            this(camRelViewProj, camPosX, camPosY, camPosZ, viewportWidth, viewportHeight,
+                    fogR, fogG, fogB, fogA, fogEnvStart, fogEnvEnd, fogRenderStart, fogRenderEnd,
+                    skyEnd, cloudEnd, depthFar, 0.0f, 0.0f, 0.0f);
         }
     }
 
@@ -193,6 +220,7 @@ public final class RenderpearlCameraExtractor {
         float skyEnd = fog != null ? fog.skyEnd : defaults.skyEnd();
         float cloudEnd = fog != null ? fog.cloudEnd : defaults.cloudEnd();
         float depthFar = cameraState.depthFar > 0.0f ? cameraState.depthFar : defaults.depthFar();
+        org.joml.Vector3f forward = viewRot.positiveZ(new org.joml.Vector3f()).negate();
 
         latestFrame = new CapturedCameraFrame(
                 combined,
@@ -201,7 +229,8 @@ public final class RenderpearlCameraExtractor {
                 Math.max(1, height),
                 fr, fg, fb, fa,
                 envStart, envEnd, renderStart, renderEnd, skyEnd, cloudEnd,
-                depthFar
+                depthFar,
+                forward.x(), forward.y(), forward.z()
         );
     }
 

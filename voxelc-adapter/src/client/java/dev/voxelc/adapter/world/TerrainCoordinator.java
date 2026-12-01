@@ -123,6 +123,11 @@ public final class TerrainCoordinator implements AutoCloseable {
     private volatile int cameraSecY;
     private volatile int cameraSecZ;
     private volatile boolean hasCameraSection;
+    private volatile double forwardX;
+    private volatile double forwardY;
+    private volatile double forwardZ;
+    private volatile boolean hasForwardVector;
+    private volatile int maxRetentionDistanceSections;
     private boolean heapNeedsResort;
     private int outOfFrustumThisFrame;
     private volatile boolean closed;
@@ -166,10 +171,25 @@ public final class TerrainCoordinator implements AutoCloseable {
 
     private Comparator<QueuedSection> backgroundComparator() {
         return (a, b) -> {
-            int cmp = Long.compare(distanceSqToCamera(a.sectionX(), a.sectionY(), a.sectionZ()),
-                    distanceSqToCamera(b.sectionX(), b.sectionY(), b.sectionZ()));
+            int cmp = Double.compare(
+                    priorityScore(a.sectionX(), a.sectionY(), a.sectionZ()),
+                    priorityScore(b.sectionX(), b.sectionY(), b.sectionZ()));
             return cmp != 0 ? cmp : Long.compare(a.seq(), b.seq());
         };
+    }
+
+    private double priorityScore(int sx, int sy, int sz) {
+        long distSq = distanceSqToCamera(sx, sy, sz);
+        if (!hasForwardVector || distSq == 0L) {
+            return (double) distSq;
+        }
+        double dx = (double) sx - cameraSecX;
+        double dy = (double) sy - cameraSecY;
+        double dz = (double) sz - cameraSecZ;
+        double len = Math.sqrt((double) distSq);
+        double dot = (dx * forwardX + dy * forwardY + dz * forwardZ) / len;
+        double weight = 1.0 - 0.5 * dot + (dot < 0.0 ? -0.5 * dot : 0.0);
+        return distSq * weight;
     }
 
     private long distanceSqToCamera(int sx, int sy, int sz) {
@@ -180,6 +200,14 @@ public final class TerrainCoordinator implements AutoCloseable {
         long dy = (long) sy - cameraSecY;
         long dz = (long) sz - cameraSecZ;
         return dx * dx + dy * dy + dz * dz;
+    }
+
+    private boolean isStaleSection(int sx, int sz) {
+        int limit = maxRetentionDistanceSections;
+        if (limit <= 0 || !hasCameraSection) {
+            return false;
+        }
+        return Math.max(Math.abs(sx - cameraSecX), Math.abs(sz - cameraSecZ)) > limit;
     }
 
     /**
@@ -194,6 +222,48 @@ public final class TerrainCoordinator implements AutoCloseable {
                 this.cameraSecZ = camSecZ;
                 this.hasCameraSection = true;
                 this.heapNeedsResort = true;
+            }
+        }
+    }
+
+    /**
+     * Updates camera section, normalized forward/flight direction, and 2D XZ retention distance
+     * for flight-aware prioritization and dual-node Stale Culling.
+     */
+    public void updateCameraState(
+            int camSecX,
+            int camSecY,
+            int camSecZ,
+            double fwdX,
+            double fwdY,
+            double fwdZ,
+            int maxRetentionDistanceSections
+    ) {
+        double lenSq = fwdX * fwdX + fwdY * fwdY + fwdZ * fwdZ;
+        boolean validFwd = lenSq > 1e-8;
+        double nx = validFwd ? fwdX / Math.sqrt(lenSq) : 0.0;
+        double ny = validFwd ? fwdY / Math.sqrt(lenSq) : 0.0;
+        double nz = validFwd ? fwdZ / Math.sqrt(lenSq) : 0.0;
+        boolean secChanged = !hasCameraSection
+                || camSecX != cameraSecX || camSecY != cameraSecY || camSecZ != cameraSecZ;
+        boolean dirChanged = validFwd && (!hasForwardVector
+                || (nx * forwardX + ny * forwardY + nz * forwardZ) < 0.98);
+        if (secChanged || dirChanged || this.maxRetentionDistanceSections != maxRetentionDistanceSections) {
+            synchronized (this) {
+                this.cameraSecX = camSecX;
+                this.cameraSecY = camSecY;
+                this.cameraSecZ = camSecZ;
+                this.hasCameraSection = true;
+                if (validFwd) {
+                    this.forwardX = nx;
+                    this.forwardY = ny;
+                    this.forwardZ = nz;
+                    this.hasForwardVector = true;
+                }
+                this.maxRetentionDistanceSections = Math.max(0, maxRetentionDistanceSections);
+                if (secChanged || dirChanged) {
+                    this.heapNeedsResort = true;
+                }
             }
         }
     }
@@ -324,7 +394,7 @@ public final class TerrainCoordinator implements AutoCloseable {
         CompletableFuture.runAsync(() -> {
             boolean queuedForUpload = false;
             try {
-                if (capturedEpoch != worldEpoch.get() || closed) {
+                if (capturedEpoch != worldEpoch.get() || closed || isStaleSection(sectionX, sectionZ)) {
                     return;
                 }
                 SubchunkExtractor.ExtractedSection extracted = task.get();
@@ -374,6 +444,9 @@ public final class TerrainCoordinator implements AutoCloseable {
             }
             queuedByCoord.remove(key);
             decrementTracked(heapTop.sectionX(), heapTop.sectionY(), heapTop.sectionZ());
+            if (isStaleSection(current.sectionX(), current.sectionZ())) {
+                continue;
+            }
             SubmitResult res = submitSection(
                     current.sectionX(), current.sectionY(), current.sectionZ(), true, false, current.task());
             if (res == SubmitResult.ACCEPTED) {
@@ -440,7 +513,7 @@ public final class TerrainCoordinator implements AutoCloseable {
         CompletableFuture.runAsync(() -> {
             boolean queuedForUpload = false;
             try {
-                if (capturedEpoch != worldEpoch.get() || closed) {
+                if (capturedEpoch != worldEpoch.get() || closed || isStaleSection(sectionX, sectionZ)) {
                     return;
                 }
                 SubchunkExtractor.ExtractedSection extracted = task.get();
@@ -535,7 +608,7 @@ public final class TerrainCoordinator implements AutoCloseable {
             pendingUploadBytes.addAndGet(-payloadBytesOf(item.packed()));
             pendingUploadCount.decrementAndGet();
             decrementTracked(item.sectionX(), item.sectionY(), item.sectionZ());
-            if (item.epoch() == currentEpoch) {
+            if (item.epoch() == currentEpoch && !isStaleSection(item.sectionX(), item.sectionZ())) {
                 return item;
             }
         }

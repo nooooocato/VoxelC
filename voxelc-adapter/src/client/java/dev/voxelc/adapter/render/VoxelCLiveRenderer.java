@@ -844,10 +844,16 @@ public final class VoxelCLiveRenderer implements AutoCloseable {
 
         RenderpearlCameraExtractor.CapturedCameraFrame camFrame = RenderpearlCameraExtractor.latestFrame();
         if (camFrame != null) {
-            terrainCoordinator.updateCameraSection(
+            int retentionDist = controller.config().maxFrustumDistance()
+                    + controller.config().outOfFrustumRetentionDistance();
+            terrainCoordinator.updateCameraState(
                     Math.floorDiv((int) Math.floor(camFrame.camPosX()), 16),
                     Math.floorDiv((int) Math.floor(camFrame.camPosY()), 16),
-                    Math.floorDiv((int) Math.floor(camFrame.camPosZ()), 16));
+                    Math.floorDiv((int) Math.floor(camFrame.camPosZ()), 16),
+                    camFrame.forwardX(),
+                    camFrame.forwardY(),
+                    camFrame.forwardZ(),
+                    retentionDist);
         }
         int uploadBudget = initialTakeoverReady
                 ? Math.max(controller.config().maxUploadsPerFrame(), 64)

@@ -64,7 +64,9 @@ public final class TerrainCoordinator implements AutoCloseable {
             BackgroundSectionPacker.PackedSectionPayload packed
     ) {
         public CompletedSection {
-            Objects.requireNonNull(extracted, "extracted");
+            if (extracted == null && packed == null) {
+                throw new IllegalArgumentException("Either extracted or packed must be non-null");
+            }
         }
 
         public CompletedSection(
@@ -404,7 +406,7 @@ public final class TerrainCoordinator implements AutoCloseable {
                 BackgroundSectionPacker.PackedSectionPayload packed = BackgroundSectionPacker.pack(extracted);
                 priorityPendingUploadCount.incrementAndGet();
                 priorityPendingUploads.add(new CompletedSection(
-                        sectionX, sectionY, sectionZ, capturedEpoch, extracted, packed));
+                        sectionX, sectionY, sectionZ, capturedEpoch, null, packed));
                 queuedForUpload = true;
             } finally {
                 if (!queuedForUpload) {
@@ -421,7 +423,16 @@ public final class TerrainCoordinator implements AutoCloseable {
      *
      * @return number of jobs dispatched
      */
-    public synchronized int pumpQueuedSections() {
+    public int pumpQueuedSections() {
+        if (closed || queuedByCoord.isEmpty() || inFlightCount.get() >= maxInFlight) {
+            return 0;
+        }
+        synchronized (this) {
+            return pumpQueuedSectionsLocked();
+        }
+    }
+
+    private int pumpQueuedSectionsLocked() {
         if (heapNeedsResort && !backgroundHeap.isEmpty()) {
             List<QueuedSection> current = new ArrayList<>(queuedByCoord.values());
             backgroundHeap.clear();
@@ -524,7 +535,7 @@ public final class TerrainCoordinator implements AutoCloseable {
                 pendingUploadBytes.addAndGet(payloadBytesOf(packed));
                 pendingUploadCount.incrementAndGet();
                 pendingUploads.add(new CompletedSection(
-                        sectionX, sectionY, sectionZ, capturedEpoch, extracted, packed));
+                        sectionX, sectionY, sectionZ, capturedEpoch, null, packed));
                 queuedForUpload = true;
             } finally {
                 if (!queuedForUpload) {

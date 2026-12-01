@@ -20,6 +20,8 @@ public final class CutoutSpriteMaskHelper {
     public static final float UV_EPSILON = 1e-4f;
 
     private static final ConcurrentHashMap<String, byte[]> SPRITE_ALPHA_CACHE = new ConcurrentHashMap<>();
+    private static final ConcurrentHashMap<SpriteContents, int[]> RESOLVED_MASK_CACHE = new ConcurrentHashMap<>();
+    private static volatile CutoutAlphaMaskRegistry cachedRegistryRef;
     private static final byte[] NO_ALPHA = new byte[0];
     private static final Field ORIGINAL_IMAGE_FIELD = findOriginalImageField();
 
@@ -158,6 +160,19 @@ public final class CutoutSpriteMaskHelper {
             return 0;
         }
         boolean transposed = orientation == UvOrientation.TRANSPOSED;
+        int slot = (transposed ? 2 : 0) | (fullBright ? 1 : 0);
+        if (cachedRegistryRef == registry && registry.size() > 0) {
+            int[] cachedIds = RESOLVED_MASK_CACHE.get(contents);
+            if (cachedIds != null) {
+                int cachedId = cachedIds[slot];
+                if (cachedId >= 0) {
+                    return cachedId;
+                }
+            }
+        } else if (cachedRegistryRef != registry || registry.size() == 0) {
+            RESOLVED_MASK_CACHE.clear();
+            cachedRegistryRef = registry;
+        }
         String spriteKey = transposed ? contents.name().toString() + "#T" : contents.name().toString();
         byte[] alphaBytes = getOrExtractAlphaBytes(spriteKey, contents, width, height, transposed);
         int maskW = transposed ? height : width;
@@ -166,7 +181,10 @@ public final class CutoutSpriteMaskHelper {
             return 0;
         }
         int cutoffMode = fullBright ? GeneralQuadLayout.ALPHA_CUTOFF_0_1 : GeneralQuadLayout.ALPHA_CUTOFF_0_5;
-        return registry.registerOrGet(spriteKey, cutoffMode, maskW, maskH, alphaBytes, false);
+        int maskId = registry.registerOrGet(spriteKey, cutoffMode, maskW, maskH, alphaBytes, false);
+        int[] ids = RESOLVED_MASK_CACHE.computeIfAbsent(contents, _ -> new int[]{-1, -1, -1, -1});
+        ids[slot] = maskId;
+        return maskId;
     }
 
     private static byte[] getOrExtractAlphaBytes(

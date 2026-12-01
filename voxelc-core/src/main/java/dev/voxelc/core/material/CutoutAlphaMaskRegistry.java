@@ -5,10 +5,10 @@ import dev.voxelc.core.layout.GeneralQuadLayout;
 
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.List;
-import java.util.Map;
 import java.util.Objects;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * Registry that bakes 16x16 conservative {@code CutoutAlphaMask} bitmasks (64B each) from sprite
@@ -19,8 +19,9 @@ public final class CutoutAlphaMaskRegistry {
     private record SpriteMaskKey(String spriteKey, int alphaCutoffMode) {
     }
 
-    private final Map<SpriteMaskKey, Integer> keyToId = new HashMap<>();
+    private final ConcurrentHashMap<SpriteMaskKey, Integer> keyToId = new ConcurrentHashMap<>();
     private final List<CutoutAlphaMaskLayout.CutoutAlphaMask> masks = new ArrayList<>();
+    private final AtomicInteger maskCount = new AtomicInteger(0);
     private int dirtyStartIndex;
     private int lastWrittenEndIndex;
 
@@ -38,7 +39,7 @@ public final class CutoutAlphaMaskRegistry {
      * @param animated        whether the sprite is animated (animated sprites return {@code 0})
      * @return 1-based {@code cutoutMaskId}, or {@code 0} when unavailable
      */
-    public synchronized int registerOrGet(
+    public int registerOrGet(
             String spriteKey,
             int alphaCutoffMode,
             int width,
@@ -58,15 +59,22 @@ public final class CutoutAlphaMaskRegistry {
         if (existing != null) {
             return existing;
         }
-        if (masks.size() >= CutoutAlphaMaskLayout.MAX_MASKS) {
-            return 0;
+        synchronized (this) {
+            existing = keyToId.get(key);
+            if (existing != null) {
+                return existing;
+            }
+            if (masks.size() >= CutoutAlphaMaskLayout.MAX_MASKS) {
+                return 0;
+            }
+            float threshold = thresholdForMode(alphaCutoffMode);
+            CutoutAlphaMaskLayout.CutoutAlphaMask mask = bakeMask(width, height, alphaBytes, threshold);
+            masks.add(mask);
+            int id = masks.size(); // 1-based
+            maskCount.set(id);
+            keyToId.put(key, id);
+            return id;
         }
-        float threshold = thresholdForMode(alphaCutoffMode);
-        CutoutAlphaMaskLayout.CutoutAlphaMask mask = bakeMask(width, height, alphaBytes, threshold);
-        masks.add(mask);
-        int id = masks.size(); // 1-based
-        keyToId.put(key, id);
-        return id;
     }
 
     private static float thresholdForMode(int alphaCutoffMode) {
@@ -153,15 +161,16 @@ public final class CutoutAlphaMaskRegistry {
         dirtyStartIndex = lastWrittenEndIndex > dirtyStartIndex ? lastWrittenEndIndex : masks.size();
     }
 
-    /** @return number of registered masks. */
-    public synchronized int size() {
-        return masks.size();
+    /** @return number of registered masks (lock-free read). */
+    public int size() {
+        return maskCount.get();
     }
 
     /** Clears all masks on resource-pack reload. */
     public synchronized void clear() {
         keyToId.clear();
         masks.clear();
+        maskCount.set(0);
         dirtyStartIndex = 0;
         lastWrittenEndIndex = 0;
     }

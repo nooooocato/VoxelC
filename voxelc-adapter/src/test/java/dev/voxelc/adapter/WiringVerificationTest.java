@@ -274,8 +274,8 @@ final class WiringVerificationTest {
                 drained = coordinator.drainPendingUploads(8);
             }
             assertEquals(1, drained.size(), "TerrainCoordinator must complete and drain synthetic section");
-            GreedyMesher.MeshResult mesh = GreedyMesher.mesh(drained.getFirst().extracted().snapshot());
-            assertTrue(mesh.quads().size() >= 6, "2x2x2 stone cube must emit at least 6 greedy quads");
+            assertTrue(drained.getFirst().packed() != null && drained.getFirst().packed().voxelQuadCount() >= 6,
+                    "2x2x2 stone cube must emit at least 6 greedy quads");
         }
     }
 

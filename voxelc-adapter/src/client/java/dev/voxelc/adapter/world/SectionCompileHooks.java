@@ -1,8 +1,7 @@
 package dev.voxelc.adapter.world;
 
-import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
-import it.unimi.dsi.fastutil.longs.LongSet;
-import it.unimi.dsi.fastutil.longs.LongSets;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import net.minecraft.client.renderer.chunk.RenderSectionRegion;
 import net.minecraft.client.renderer.chunk.SectionCompiler;
 import net.minecraft.client.renderer.chunk.VisGraph;
@@ -35,7 +34,7 @@ public final class SectionCompileHooks {
 
     private static volatile SectionCompileListener compileListener;
     private static volatile boolean vanillaCompileShortCircuited;
-    private static final LongSet KNOWN_NON_EMPTY_SECTIONS = LongSets.synchronize(new LongOpenHashSet());
+    private static final Set<Long> KNOWN_NON_EMPTY_SECTIONS = ConcurrentHashMap.newKeySet();
 
     private SectionCompileHooks() {
     }

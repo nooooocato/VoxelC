@@ -32,10 +32,10 @@
 - [x] Task: Phase Verification & Checkpoint (Refer to workflow.md) (23b54b6)
 
 ## Phase 3: Initialization-Time Strategy Assembly, FeatureSet Parity & Layered `voxelc_api.slang`
-- [~] Task: Extract initialization-time backend strategies out of `VulkanFrameExecutor` hot loop (TDD)
-  - [ ] Write failing unit tests for strategy assembly (`VisBufferStorageStrategy`, `HiZSamplingStrategy`) verifying `BackendProfile`-driven descriptor binding and barrier selection
-  - [ ] Implement strategy interfaces and factory assembly in `voxelc-core`, removing hardware capability branching from `VulkanFrameExecutor.recordFrame(...)`
-- [ ] Task: Enforce cross-module `BackendProfile` <-> `VoxelCFeatureSets` parity (TDD)
+- [x] Task: Extract initialization-time backend strategies out of `VulkanFrameExecutor` hot loop (TDD) (f9c2f30)
+  - [x] Write failing unit tests for strategy assembly (`VisBufferStorageStrategy`, `HiZSamplingStrategy`) verifying `BackendProfile`-driven descriptor binding and barrier selection
+  - [x] Implement strategy interfaces and factory assembly in `voxelc-core`, removing hardware capability branching from `VulkanFrameExecutor.recordFrame(...)`
+- [~] Task: Enforce cross-module `BackendProfile` <-> `VoxelCFeatureSets` parity (TDD)
   - [ ] Write failing contract test asserting every Vulkan extension/feature required by any `BackendProfile` in `voxelc-core` (including `VK_EXT_shader_image_atomic_int64` for `IMR_IMAGE64_MINMAX`) is declared in `VoxelCFeatureSets`
   - [ ] Align `VoxelCFeatureSets` and `RenderpearlVulkanBackendPort` with the shared capability requirement contract
 - [ ] Task: Refactor `shaders/api/voxelc_api.slang` into layered Shader Pack SDK contract (TDD)

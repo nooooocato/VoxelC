@@ -104,16 +104,19 @@ public static const uint kHizLocalY = HIZ_LOCAL_Y;
 
 public static const uint kRasterBatchSize = RASTER_BATCH_SIZE;
 public static const uint kTranslucentBatchSize = TRANSLUCENT_BATCH_SIZE;
-public static const uint kHeavyTileChunkQuads = HEAVY_TILE_CHUNK_QUADS;
+[[vk::constant_id(0)]]
+public const uint kHeavyTileChunkQuads = HEAVY_TILE_CHUNK_QUADS;
 
 // FR-1: micro-quad routing thresholds are no longer compile-time macros. They depend on viewport
 // size, so baking them in forced a full 12-pass recompile on every resize. They now travel in
 // FrameUniforms.tuningParams; see decodeMicroMaxPixels / decodeMicroCutoutMaxPixels in
 // common.quad_setup_common. This module stays free of a dependency on common.v2_types.
 public static const uint kUseSharedInt64Atomics = USE_SHARED_INT64_ATOMICS;
-public static const uint kEnableTileLights = ENABLE_TILE_LIGHTS;
+[[vk::constant_id(2)]]
+public const uint kEnableTileLights = ENABLE_TILE_LIGHTS;
 public static const uint kCutoutCompactCap = CUTOUT_COMPACT_CAP;
-public static const uint kEnableCutoutAlphaMask = ENABLE_CUTOUT_ALPHA_MASK;
+[[vk::constant_id(1)]]
+public const uint kEnableCutoutAlphaMask = ENABLE_CUTOUT_ALPHA_MASK;
 
 // Hard architectural ceilings (Spec 2.1, 3.6, 5.2).
 public static const uint kMaxResidentSections = 16384u;

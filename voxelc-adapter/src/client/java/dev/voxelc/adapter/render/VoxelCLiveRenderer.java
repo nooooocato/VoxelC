@@ -824,8 +824,8 @@ public final class VoxelCLiveRenderer implements AutoCloseable {
             } else {
                 consecutiveDrainedFrames = 0;
             }
-            boolean backlogSettled = initialCatchUpFrames >= 30 && consecutiveDrainedFrames >= 15;
-            boolean safetyTimeoutReached = residentSections >= 256 && initialCatchUpFrames >= 120;
+            boolean backlogSettled = initialCatchUpFrames >= 30 && consecutiveDrainedFrames >= 20;
+            boolean safetyTimeoutReached = residentSections >= 1024 && initialCatchUpFrames >= 450;
             if (backlogSettled || safetyTimeoutReached) {
                 initialTakeoverReady = true;
                 LOGGER.info(

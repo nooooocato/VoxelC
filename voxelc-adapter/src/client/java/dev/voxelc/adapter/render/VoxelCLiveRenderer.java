@@ -428,6 +428,7 @@ public final class VoxelCLiveRenderer implements AutoCloseable {
                     }
                     // FR-1: viewport-driven micro thresholds are runtime values in
                     // FrameUniforms.tuningParams, so resizing never recompiles shaders.
+                    syncClientRenderDistance();
                     executeActiveFrameStep(activeMode, viewportWidth, viewportHeight);
                     cpuMs = (nanoTimeSupplier.getAsLong() - frameStartNanos) / 1_000_000.0;
                 }
@@ -853,6 +854,17 @@ public final class VoxelCLiveRenderer implements AutoCloseable {
         int cus = hw != null && hw.computeUnits() > 0 ? hw.computeUnits() : 16;
         return AdaptiveParameterSolver.solveDynamicHeavyTileChunkQuads(
                 baseChunk, viewportWidth, viewportHeight, cus);
+    }
+
+    private void syncClientRenderDistance() {
+        try {
+            net.minecraft.client.Minecraft mc = net.minecraft.client.Minecraft.getInstance();
+            if (mc != null && mc.options != null) {
+                controller.config().applyAutoRenderDistance(mc.options.renderDistance().get());
+            }
+        } catch (Throwable ignored) {
+            // Headless unit test without Minecraft client singleton.
+        }
     }
 
     private void detectLevelSwitch() {

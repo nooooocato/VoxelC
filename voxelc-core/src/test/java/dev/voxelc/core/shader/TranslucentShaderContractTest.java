@@ -46,6 +46,8 @@ final class TranslucentShaderContractTest {
                 "raster_translucent.slang must not allocate groupshared g_TileColor[512]");
         assertTrue(src.contains("resolveGeneralQuadCoalesced("),
                 "raster_translucent.slang must use WaveActiveAllEqual uniform-warp GeneralQuad coalescing");
+        assertTrue(src.contains("sampleGeneralQuadAlpha("),
+                "raster_translucent.slang must prune zero-alpha pixels before K-buffer insertion");
     }
 
     @ParameterizedTest

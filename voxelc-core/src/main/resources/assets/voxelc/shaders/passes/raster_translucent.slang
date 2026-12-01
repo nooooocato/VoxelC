@@ -306,7 +306,28 @@ void rasterTranslucentMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
                         let halfIdx = sb * 32u + laneId;
                         if (fragDepth >= g_TileDepth[halfIdx])
                         {
-                            insertKBufferLayer(halfIdx, fragDepth, batchQuadIdx);
+                            float2 duvDx;
+                            float2 duvDy;
+                            let uv = solveScreenToPlaneUv(
+                                rq.invH_row0, rq.invH_row1, rq.invH_row2, p.xy, duvDx, duvDy);
+                            bool isDyn;
+                            float3 dummyOrigin;
+                            uint dummyLightSlot;
+                            let gq = resolveGeneralQuadCoalesced(
+                                rq.primId, frame, uSectionMetas, uStaticGeneralQuads, uDynamicGeneralQuads,
+                                isDyn, dummyOrigin, dummyLightSlot);
+                            let texSlot = getGeneralTextureSlot(gq);
+                            let alpha = texSlot == 0u
+                                ? sampleGeneralQuadAlpha(gq, uv, duvDx, duvDy, isDyn, uBlockAtlas)
+                                : sampleGeneralQuadAlpha(gq, uv, duvDx, duvDy, isDyn, g_Textures[NonUniformResourceIndex(texSlot)]);
+                            let cutoffMode = getGeneralAlphaCutoffMode(gq);
+                            let minAlpha = cutoffMode == ALPHA_CUTOFF_NONE
+                                ? (1.0 / 255.0)
+                                : (cutoffMode == ALPHA_CUTOFF_0_1 ? 0.1 : 0.5);
+                            if (alpha >= minAlpha)
+                            {
+                                insertKBufferLayer(halfIdx, fragDepth, batchQuadIdx);
+                            }
                         }
                     }
                 }

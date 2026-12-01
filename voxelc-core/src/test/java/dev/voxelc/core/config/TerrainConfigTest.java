@@ -114,4 +114,19 @@ class TerrainConfigTest {
         config.setViewMode(DebugViewMode.OFF);
         assertFalse(config.isVanillaSuppressionEffective());
     }
+
+    @Test
+    void applyAutoRenderDistanceSyncsUnlessManuallyOverridden() {
+        TerrainConfig config = new TerrainConfig();
+        config.applyAutoRenderDistance(12);
+        assertEquals(12, config.maxFrustumDistance());
+
+        config.applyAutoRenderDistance(512);
+        assertEquals(TerrainConfig.MAX_FRUSTUM_DISTANCE, config.maxFrustumDistance());
+
+        config.setMaxFrustumDistance(48);
+        config.applyAutoRenderDistance(16);
+        assertEquals(48, config.maxFrustumDistance(),
+                "manual maxFrustumDistance override must not be overwritten by auto renderDistance");
+    }
 }

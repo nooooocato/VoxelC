@@ -105,6 +105,19 @@ public final class TerrainConfig {
         this.maxFrustumDistanceOverridden = true;
     }
 
+    /**
+     * Synchronizes {@link #maxFrustumDistance} with the client's active chunk render distance
+     * unless the user has manually overridden {@code maxFrustumDistance}.
+     *
+     * @param chunkRenderDistance client render distance in chunks
+     */
+    public void applyAutoRenderDistance(int chunkRenderDistance) {
+        if (!maxFrustumDistanceOverridden) {
+            this.maxFrustumDistance = clampInt(
+                    chunkRenderDistance, MIN_FRUSTUM_DISTANCE, MAX_FRUSTUM_DISTANCE);
+        }
+    }
+
     public int outOfFrustumRetentionDistance() {
         return outOfFrustumRetentionDistance;
     }

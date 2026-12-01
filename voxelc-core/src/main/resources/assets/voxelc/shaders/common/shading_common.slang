@@ -256,6 +256,36 @@ public GeneralQuad resolveGeneralQuadAndInvH(
     return gq;
 }
 
+// Lightweight alpha-only evaluation for K-buffer transparent-border pruning in raster_translucent.
+public float sampleGeneralQuadAlpha(
+    GeneralQuad gq,
+    float2 uv,
+    float2 duvDx,
+    float2 duvDy,
+    bool isDynamic,
+    Sampler2D<float4> albedoSampler)
+{
+    var evalUv = uv;
+    var evalDuvDx = duvDx;
+    var evalDuvDy = duvDy;
+    if (!isDynamic && useGeneralSmoothLightGrid(gq) && gq.materialId != 0u)
+    {
+        let tileSpan = float2(float(gq.materialId & 0xFFu), float((gq.materialId >> 8u) & 0xFFu));
+        evalUv = frac(uv * tileSpan);
+        evalDuvDx = duvDx * tileSpan;
+        evalDuvDy = duvDy * tileSpan;
+    }
+
+    float2 texUv;
+    float2 dtexDx;
+    float2 dtexDy;
+    evalAffineUvAndDerivs(gq.uvOrigin, gq.uvAxisU, gq.uvAxisV, evalUv, evalDuvDx, evalDuvDy, texUv, dtexDx, dtexDy);
+
+    let texA = albedoSampler.SampleGrad(texUv, dtexDx, dtexDy).a;
+    let vertA = float((gq.packedColor >> 24u) & 0xFFu) / 255.0;
+    return texA * vertA;
+}
+
 // Shared pixel shading routine for Stream 1 & Stream 2 GeneralQuads (Spec 4.4 & 6.1).
 // Used by both blit_general and raster_translucent deferred K-buffer flush.
 public float4 shadeGeneralQuadPixel(

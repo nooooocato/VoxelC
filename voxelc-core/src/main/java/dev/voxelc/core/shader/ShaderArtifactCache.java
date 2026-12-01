@@ -10,6 +10,7 @@ import java.nio.file.StandardCopyOption;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Properties;
+import java.util.concurrent.atomic.AtomicLong;
 
 /**
  * On-disk double cache for compiled shader artifacts and Vulkan pipeline-cache blobs
@@ -35,8 +36,8 @@ public final class ShaderArtifactCache {
     private final Path root;
     private final Path shaderDir;
     private final Path pipelineDir;
-    private long hitCount;
-    private long missCount;
+    private final AtomicLong hitCount = new AtomicLong();
+    private final AtomicLong missCount = new AtomicLong();
 
     /**
      * Creates a cache rooted at {@code root}, creating the directory layout.
@@ -84,7 +85,7 @@ public final class ShaderArtifactCache {
         Path meta = shaderDir.resolve(key.artifactId() + ".meta");
         Path data = shaderDir.resolve(key.artifactId() + ".bin");
         if (!Files.isRegularFile(meta) || !Files.isRegularFile(data)) {
-            missCount++;
+            missCount.incrementAndGet();
             return Optional.empty();
         }
         try {
@@ -95,20 +96,20 @@ public final class ShaderArtifactCache {
             String canonical = key.canonicalForm();
             if (!canonical.equals(recorded.getProperty("canonical"))) {
                 // Key text differs although the artifact id matched: treat as corrupted.
-                missCount++;
+                missCount.incrementAndGet();
                 return Optional.empty();
             }
             byte[] bytes = Files.readAllBytes(data);
             String expectedDigest = recorded.getProperty("payloadSha256");
             if (expectedDigest != null && !expectedDigest.equals(Hex.ofBytes(bytes))) {
                 // Truncated or partially written payload: never hand it to the driver.
-                missCount++;
+                missCount.incrementAndGet();
                 return Optional.empty();
             }
-            hitCount++;
+            hitCount.incrementAndGet();
             return Optional.of(bytes);
         } catch (IOException | RuntimeException _) {
-            missCount++;
+            missCount.incrementAndGet();
             return Optional.empty();
         }
     }
@@ -179,12 +180,12 @@ public final class ShaderArtifactCache {
 
     /** @return number of successful shader cache hits since construction. */
     public long hitCount() {
-        return hitCount;
+        return hitCount.get();
     }
 
     /** @return number of shader cache misses since construction. */
     public long missCount() {
-        return missCount;
+        return missCount.get();
     }
 
     private void writeAtomically(Path target, byte[] bytes) throws IOException {

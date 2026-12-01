@@ -24,7 +24,7 @@ public final class VulkanTimestampProfiler {
             VK10.VK_QUERY_RESULT_64_BIT | VK10.VK_QUERY_RESULT_WITH_AVAILABILITY_BIT;
 
     /**
-     * 16-ordinal GPU pass enum matching {@link FrameTelemetryRecord#PASS_COUNT}.
+     * 17-ordinal GPU pass enum matching {@link FrameTelemetryRecord#PASS_COUNT}.
      * Exactly 14 passes are disjoint (summed into {@code gpuTotalMs}); {@link #HIZ_BUILD} (nested)
      * and {@link #FRAME_SPAN} (enclosing) are excluded from {@code gpuTotalMs}.
      *

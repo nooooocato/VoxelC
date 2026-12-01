@@ -48,10 +48,11 @@ final class SlangSessionPool implements AutoCloseable {
     /** A session plus the diagnostics sink bound to it at creation time. */
     static final class PooledSession {
         private final Session session;
-        private final List<String> diagnostics = Collections.synchronizedList(new ArrayList<>());
+        private final List<String> diagnostics;
 
-        private PooledSession(Session session) {
+        private PooledSession(Session session, List<String> diagnostics) {
             this.session = session;
+            this.diagnostics = diagnostics;
         }
 
         Session session() {
@@ -150,8 +151,9 @@ final class SlangSessionPool implements AutoCloseable {
             }
             if (counter.get() < MAX_SESSIONS_PER_CONFIG) {
                 counter.incrementAndGet();
+                List<String> diagnostics = Collections.synchronizedList(new ArrayList<>());
                 PooledSession fresh = new PooledSession(
-                        sessionFactory.create(options, fileSystem, new ArrayList<>()));
+                        sessionFactory.create(options, fileSystem, diagnostics), diagnostics);
                 return new Lease(key, fresh);
             }
         }

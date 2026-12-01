@@ -170,6 +170,21 @@ public final class RingStagingBelt implements AutoCloseable {
         regions.add(new CopyRegion(srcOffset, dstOffset, len));
     }
 
+    /** @return per-frame slab capacity in bytes. */
+    public long slabCapacityBytes() {
+        return slabBytes;
+    }
+
+    /** @return bytes written into the active frame's ring slab so far. */
+    public long usedSlabBytes() {
+        return headOffset;
+    }
+
+    /** @return remaining byte capacity in the active frame's ring slab before overflow. */
+    public long remainingSlabBytes() {
+        return Math.max(0L, slabBytes - headOffset);
+    }
+
     private static long alignUp(long value, long alignment) {
         return (value + alignment - 1L) & ~(alignment - 1L);
     }

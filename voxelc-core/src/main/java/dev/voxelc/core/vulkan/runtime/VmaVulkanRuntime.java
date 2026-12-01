@@ -628,6 +628,16 @@ public final class VmaVulkanRuntime implements ArenaPoolBackend, AutoCloseable {
         return pSampler.get(0);
     }
 
+    /** @return bytes staged in the active frame's ring staging slab so far. */
+    public long stagingSlabUsedBytes() {
+        return stagingBelt != null ? stagingBelt.usedSlabBytes() : 0L;
+    }
+
+    /** @return per-frame ring staging slab capacity in bytes. */
+    public long stagingSlabCapacityBytes() {
+        return stagingBelt != null ? stagingBelt.slabCapacityBytes() : RingStagingBelt.DEFAULT_SLAB_BYTES;
+    }
+
     private void destroyBuffer(GpuBuffer buf) {
         if (buf != null) {
             Vma.vmaDestroyBuffer(allocator, buf.buffer(), buf.allocation());

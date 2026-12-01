@@ -850,8 +850,8 @@ public final class VoxelCLiveRenderer implements AutoCloseable {
                     Math.floorDiv((int) Math.floor(camFrame.camPosZ()), 16));
         }
         int uploadBudget = initialTakeoverReady
-                ? controller.config().maxUploadsPerFrame()
-                : Math.max(controller.config().maxUploadsPerFrame(), TerrainCoordinator.MAX_PENDING_UPLOADS);
+                ? Math.max(controller.config().maxUploadsPerFrame(), 64)
+                : TerrainCoordinator.MAX_PENDING_UPLOADS;
         gpuBridge.drainAndUploadSections(
                 terrainCoordinator,
                 uploadBudget,

@@ -476,33 +476,69 @@ public final class TerrainCoordinator implements AutoCloseable {
     public List<CompletedSection> drainPendingUploads(int maxUploads) {
         long currentEpoch = worldEpoch.get();
         List<CompletedSection> drained = new ArrayList<>(Math.max(4, Math.min(Math.max(maxUploads, 0), MAX_PENDING_UPLOADS)));
+        CompletedSection prio;
+        while ((prio = pollPriorityUpload(currentEpoch)) != null) {
+            drained.add(prio);
+        }
+        int bgDrained = 0;
+        while (bgDrained < maxUploads) {
+            CompletedSection item = pollBackgroundUpload(currentEpoch);
+            if (item == null) {
+                break;
+            }
+            drained.add(item);
+            bgDrained++;
+        }
+        pumpQueuedSections();
+        return drained;
+    }
+
+    /**
+     * Polls the next valid high-priority completed section for the current {@code worldEpoch}.
+     *
+     * @return next priority section, or {@code null} if none available
+     */
+    public CompletedSection pollPriorityUpload() {
+        return pollPriorityUpload(worldEpoch.get());
+    }
+
+    private CompletedSection pollPriorityUpload(long currentEpoch) {
         while (true) {
             CompletedSection prio = priorityPendingUploads.poll();
             if (prio == null) {
-                break;
+                return null;
             }
             priorityPendingUploadCount.decrementAndGet();
             decrementTracked(prio.sectionX(), prio.sectionY(), prio.sectionZ());
             if (prio.epoch() == currentEpoch) {
-                drained.add(prio);
+                return prio;
             }
         }
-        int bgDrained = 0;
-        while (bgDrained < maxUploads) {
+    }
+
+    /**
+     * Polls the next valid background completed section for the current {@code worldEpoch},
+     * updating byte-watermark and count tracking.
+     *
+     * @return next background section, or {@code null} if none available
+     */
+    public CompletedSection pollBackgroundUpload() {
+        return pollBackgroundUpload(worldEpoch.get());
+    }
+
+    private CompletedSection pollBackgroundUpload(long currentEpoch) {
+        while (true) {
             CompletedSection item = pendingUploads.poll();
             if (item == null) {
-                break;
+                return null;
             }
             pendingUploadBytes.addAndGet(-payloadBytesOf(item.packed()));
             pendingUploadCount.decrementAndGet();
             decrementTracked(item.sectionX(), item.sectionY(), item.sectionZ());
             if (item.epoch() == currentEpoch) {
-                drained.add(item);
-                bgDrained++;
+                return item;
             }
         }
-        pumpQueuedSections();
-        return drained;
     }
 
     /** @return current monotonic {@code worldEpoch}. */

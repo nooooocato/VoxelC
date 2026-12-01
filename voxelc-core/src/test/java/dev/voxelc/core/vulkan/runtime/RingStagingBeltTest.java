@@ -121,4 +121,46 @@ final class RingStagingBeltTest {
             assertEquals(1, tempDestroyed.get(), "overflow buffer must be reclaimed after 3 frames");
         }
     }
+
+    @Test
+    void reportsUsedAndRemainingSlabBytesAcrossStagingAndFlush() {
+        RingStagingBelt.SlabOps ops = new RingStagingBelt.SlabOps() {
+            @Override
+            public RingStagingBelt.SlabBuffer createSlab(long byteSize) {
+                return new RingStagingBelt.SlabBuffer(
+                        0x1000L, 0x2000L, ByteBuffer.allocate((int) byteSize).order(ByteOrder.LITTLE_ENDIAN), byteSize);
+            }
+
+            @Override
+            public RingStagingBelt.SlabBuffer createOverflowBuffer(ByteBuffer src) {
+                return new RingStagingBelt.SlabBuffer(0x9000L, 0x9001L, src, src.remaining());
+            }
+
+            @Override
+            public void destroyBuffer(RingStagingBelt.SlabBuffer buffer) {
+            }
+
+            @Override
+            public void flushSlabRange(RingStagingBelt.SlabBuffer slab, long offset, long size) {
+            }
+
+            @Override
+            public void cmdCopyRegions(long srcBuffer, long dstBuffer, List<RingStagingBelt.CopyRegion> regions) {
+            }
+        };
+
+        try (RingStagingBelt belt = new RingStagingBelt(1024, ops)) {
+            assertEquals(1024L, belt.slabCapacityBytes());
+            assertEquals(0L, belt.usedSlabBytes());
+            assertEquals(1024L, belt.remainingSlabBytes());
+
+            belt.stage(0xAAL, 0L, ByteBuffer.allocate(300));
+            assertEquals(300L, belt.usedSlabBytes());
+            assertEquals(724L, belt.remainingSlabBytes());
+
+            belt.flush(0L);
+            assertEquals(0L, belt.usedSlabBytes());
+            assertEquals(1024L, belt.remainingSlabBytes());
+        }
+    }
 }

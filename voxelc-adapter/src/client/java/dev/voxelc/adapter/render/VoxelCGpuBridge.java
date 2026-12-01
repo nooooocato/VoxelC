@@ -55,6 +55,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.function.Consumer;
 import java.util.function.LongSupplier;
 import java.util.function.Supplier;
 import net.minecraft.client.Minecraft;
@@ -78,6 +79,8 @@ final class VoxelCGpuBridge implements AutoCloseable {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(VoxelCCore.modId());
     private static final int MAX_INDICES_PER_BIN = 2_097_152;
+    static final long DEFAULT_UPLOAD_TIME_BUDGET_NANOS = 800_000L;
+    static final double DEFAULT_STAGING_WATERMARK_RATIO = 0.75;
 
     private final ByteBuffer frameUniformsBuf =
             ByteBuffer.allocateDirect(FrameUniformsLayout.BYTE_SIZE).order(ByteOrder.LITTLE_ENDIAN);
@@ -232,26 +235,84 @@ final class VoxelCGpuBridge implements AutoCloseable {
     }
 
     /**
-     * Drains up to {@code maxUploads} completed section extractions from {@code coordinator} and
-     * uploads them into {@link VmaRegionArena}.
+     * Drains up to {@code maxUploads} completed section extractions from {@code coordinator} using
+     * a dual budget ({@code 0.8 ms} frame time + {@code 75%} staging slab watermark, with at least
+     * 1 section guaranteed) and uploads them into {@link VmaRegionArena}.
      */
     void drainAndUploadSections(
             TerrainCoordinator coordinator,
             int maxUploads,
             long frameIndex,
             RenderpearlCameraExtractor.CapturedCameraFrame camFrame) {
-        if (arena == null || closed) {
-            return;
-        }
-        List<TerrainCoordinator.CompletedSection> completed = coordinator.drainPendingUploads(maxUploads);
-        if (completed.isEmpty()) {
+        if (arena == null || runtime == null || closed) {
             return;
         }
         int camSecX = camFrame != null ? Math.floorDiv((int) Math.floor(camFrame.camPosX()), 16) : 0;
         int camSecY = camFrame != null ? Math.floorDiv((int) Math.floor(camFrame.camPosY()), 16) : 0;
         int camSecZ = camFrame != null ? Math.floorDiv((int) Math.floor(camFrame.camPosZ()), 16) : 0;
+        long stagingWatermarkBytes = (long) (runtime.stagingSlabCapacityBytes() * DEFAULT_STAGING_WATERMARK_RATIO);
 
-        for (TerrainCoordinator.CompletedSection sec : completed) {
+        int uploadedCount = drainWithDualBudget(
+                coordinator,
+                maxUploads,
+                DEFAULT_UPLOAD_TIME_BUDGET_NANOS,
+                stagingWatermarkBytes,
+                runtime::stagingSlabUsedBytes,
+                System::nanoTime,
+                sec -> uploadCompletedSection(sec, camSecX, camSecY, camSecZ, frameIndex));
+
+        if (!loggedFirstSectionUpload && uploadedCount > 0 && arena.residentCount() > 0) {
+            loggedFirstSectionUpload = true;
+            LOGGER.info("VoxelC uploaded first {} sections (total resident={}, allocatedQuadSlots={}).",
+                    uploadedCount, arena.residentCount(), allocatedQuadSlots);
+        }
+    }
+
+    static int drainWithDualBudget(
+            TerrainCoordinator coordinator,
+            int maxUploads,
+            long timeBudgetNanos,
+            long stagingWatermarkBytes,
+            LongSupplier stagingUsedBytesSupplier,
+            LongSupplier nanoTimeSupplier,
+            Consumer<TerrainCoordinator.CompletedSection> uploader) {
+        long startNanos = nanoTimeSupplier.getAsLong();
+        int uploaded = 0;
+        TerrainCoordinator.CompletedSection prio;
+        while ((prio = coordinator.pollPriorityUpload()) != null) {
+            uploader.accept(prio);
+            uploaded++;
+            if (uploaded >= 1
+                    && ((nanoTimeSupplier.getAsLong() - startNanos) >= timeBudgetNanos
+                    || stagingUsedBytesSupplier.getAsLong() >= stagingWatermarkBytes)) {
+                break;
+            }
+        }
+        int bgUploaded = 0;
+        while (bgUploaded < maxUploads) {
+            if (uploaded >= 1
+                    && ((nanoTimeSupplier.getAsLong() - startNanos) >= timeBudgetNanos
+                    || stagingUsedBytesSupplier.getAsLong() >= stagingWatermarkBytes)) {
+                break;
+            }
+            TerrainCoordinator.CompletedSection bg = coordinator.pollBackgroundUpload();
+            if (bg == null) {
+                break;
+            }
+            uploader.accept(bg);
+            uploaded++;
+            bgUploaded++;
+        }
+        coordinator.pumpQueuedSections();
+        return uploaded;
+    }
+
+    private void uploadCompletedSection(
+            TerrainCoordinator.CompletedSection sec,
+            int camSecX,
+            int camSecY,
+            int camSecZ,
+            long frameIndex) {
             dev.voxelc.adapter.world.BackgroundSectionPacker.PackedSectionPayload packed = sec.packed();
             ByteBuffer voxelBuf;
             int voxelQuadCount;
@@ -309,12 +370,6 @@ final class VoxelCGpuBridge implements AutoCloseable {
             );
             allocatedQuadSlots += uploaded.voxelQuadCount();
             sectionSortDirty = true;
-        }
-        if (!loggedFirstSectionUpload && arena.residentCount() > 0) {
-            loggedFirstSectionUpload = true;
-            LOGGER.info("VoxelC uploaded first {} sections (total resident={}, allocatedQuadSlots={}).",
-                    completed.size(), arena.residentCount(), allocatedQuadSlots);
-        }
     }
 
     /** @return {@code true} if the given section is currently resident in {@link VmaRegionArena}. */

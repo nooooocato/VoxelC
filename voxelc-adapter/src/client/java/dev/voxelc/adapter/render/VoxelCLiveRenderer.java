@@ -213,6 +213,7 @@ public final class VoxelCLiveRenderer implements AutoCloseable {
     private volatile boolean reloadInFlight;
     private volatile String pipelineCacheKey;
     private volatile boolean initialTakeoverReady;
+    private boolean wasVanillaCompileShortCircuited;
     private volatile boolean compiledWithSharedInt64Atomics;
     private volatile int shaderRecompileCount;
     private volatile int lastViewportWidth;
@@ -460,7 +461,25 @@ public final class VoxelCLiveRenderer implements AutoCloseable {
         }
 
         lastCpuTotalMs = cpuMs;
+        updateVanillaCompileShortCircuit(controller.viewMode());
         publishTelemetry(activeMode, frameIntervalMs, cpuMs, viewportWidth, viewportHeight);
+    }
+
+    private void updateVanillaCompileShortCircuit(DebugViewMode currentMode) {
+        boolean backendActive = controller.backendStatus() == CapabilityEvaluator.BackendStatus.ACTIVE;
+        boolean diffCompareActive = dev.voxelc.adapter.VoxelCClientMod.isDiffCompareActive(
+                currentMode, controller.config());
+        boolean nowShortCircuited = SectionCompileHooks.shouldShortCircuitVanillaCompile(
+                currentMode.isEnabled() && backendActive,
+                isTerrainReadyForTakeover(),
+                diffCompareActive);
+        SectionCompileHooks.setVanillaCompileShortCircuited(nowShortCircuited);
+        if (wasVanillaCompileShortCircuited && !nowShortCircuited) {
+            wasVanillaCompileShortCircuited = false;
+            controller.rebuildSections();
+        } else {
+            wasVanillaCompileShortCircuited = nowShortCircuited;
+        }
     }
 
     /**
@@ -681,6 +700,8 @@ public final class VoxelCLiveRenderer implements AutoCloseable {
         allocatedQuadSlots = 0;
         requestedInitialSectionRebuild = false;
         initialTakeoverReady = false;
+        wasVanillaCompileShortCircuited = false;
+        SectionCompileHooks.setVanillaCompileShortCircuited(false);
         initialCatchUpFrames = 0;
         consecutiveDrainedFrames = 0;
         lastObservedLevel = null;
@@ -1192,6 +1213,8 @@ public final class VoxelCLiveRenderer implements AutoCloseable {
     public void close() {
         if (!closed) {
             closed = true;
+            wasVanillaCompileShortCircuited = false;
+            SectionCompileHooks.setVanillaCompileShortCircuited(false);
             Stream2FeatureCapture.reset();
             SectionCompileHooks.setCompileListener(null);
             gpuBridge.close();

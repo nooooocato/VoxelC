@@ -1,8 +1,13 @@
 package dev.voxelc.adapter.world;
 
 import net.minecraft.client.renderer.chunk.RenderSectionRegion;
+import net.minecraft.client.renderer.chunk.SectionCompiler;
+import net.minecraft.client.renderer.chunk.VisGraph;
+import net.minecraft.core.BlockPos;
 import net.minecraft.core.SectionPos;
 import net.minecraft.world.level.block.RenderShape;
+import net.minecraft.world.level.block.entity.BlockEntity;
+import net.minecraft.world.level.block.state.BlockState;
 
 /**
  * Non-Mixin bridge for {@link dev.voxelc.adapter.mixin.SectionCompilerMixin}, keeping all Mixin
@@ -26,6 +31,7 @@ public final class SectionCompileHooks {
     }
 
     private static volatile SectionCompileListener compileListener;
+    private static volatile boolean vanillaCompileShortCircuited;
 
     private SectionCompileHooks() {
     }
@@ -59,6 +65,79 @@ public final class SectionCompileHooks {
         if (listener != null && sectionPos != null && region != null) {
             listener.onSectionCompile(sectionPos, region);
         }
+    }
+
+    /**
+     * Pure predicate determining whether vanilla {@link SectionCompiler#compile} block/fluid meshing
+     * should be short-circuited for the current frame state.
+     *
+     * @param viewModeEnabled   whether VoxelC is enabled and backend is active
+     * @param takeoverReady     whether VoxelC has completed initial terrain takeover
+     * @param diffCompareActive whether F10 Vanilla Diff comparison mode is active
+     * @return {@code true} if vanilla block/fluid meshing should be skipped
+     */
+    public static boolean shouldShortCircuitVanillaCompile(
+            boolean viewModeEnabled,
+            boolean takeoverReady,
+            boolean diffCompareActive
+    ) {
+        return viewModeEnabled && takeoverReady && !diffCompareActive;
+    }
+
+    /**
+     * Updates the global vanilla compile short-circuit state used by {@code SectionCompilerMixin}.
+     *
+     * @param shortCircuited {@code true} to skip vanilla block/fluid meshing
+     */
+    public static void setVanillaCompileShortCircuited(boolean shortCircuited) {
+        vanillaCompileShortCircuited = shortCircuited;
+    }
+
+    /**
+     * Returns whether vanilla {@link SectionCompiler#compile} is currently short-circuited.
+     *
+     * @return {@code true} if vanilla block/fluid meshing is skipped
+     */
+    public static boolean isVanillaCompileShortCircuited() {
+        return vanillaCompileShortCircuited;
+    }
+
+    /**
+     * Produces a lightweight {@link SectionCompiler.Results} when vanilla block/fluid meshing is
+     * short-circuited during VoxelC takeover, preserving {@code VisibilitySet} and
+     * {@link BlockEntity} collection with zero {@code BufferBuilder}/{@code MeshData} allocation.
+     *
+     * @param sectionPos world section coordinates
+     * @param region     read-only section region snapshot
+     * @return lightweight compile results with empty rendered layers
+     */
+    public static SectionCompiler.Results compileLightweightResults(
+            SectionPos sectionPos,
+            RenderSectionRegion region
+    ) {
+        SectionCompiler.Results results = new SectionCompiler.Results();
+        VisGraph visGraph = new VisGraph();
+        if (sectionPos != null && region != null) {
+            BlockPos minPos = sectionPos.origin();
+            BlockPos maxPos = minPos.offset(15, 15, 15);
+            for (BlockPos pos : BlockPos.betweenClosed(minPos, maxPos)) {
+                BlockState state = region.getBlockState(pos);
+                if (state.isAir()) {
+                    continue;
+                }
+                if (state.isSolidRender()) {
+                    visGraph.setOpaque(pos);
+                }
+                if (state.hasBlockEntity()) {
+                    BlockEntity be = region.getBlockEntity(pos);
+                    if (be != null) {
+                        results.blockEntities.add(be);
+                    }
+                }
+            }
+        }
+        results.visibilitySet = visGraph.resolve();
+        return results;
     }
 
     /**

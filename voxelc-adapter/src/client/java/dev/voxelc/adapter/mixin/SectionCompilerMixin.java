@@ -20,7 +20,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 @Mixin(SectionCompiler.class)
 public abstract class SectionCompilerMixin {
 
-    @Inject(method = "compile", at = @At("HEAD"))
+    @Inject(method = "compile", at = @At("HEAD"), cancellable = true)
     private void voxelc$onSectionCompile(
             SectionPos sectionPos,
             RenderSectionRegion region,
@@ -29,5 +29,8 @@ public abstract class SectionCompilerMixin {
             CallbackInfoReturnable<SectionCompiler.Results> cir
     ) {
         SectionCompileHooks.onSectionCompile(sectionPos, region);
+        if (SectionCompileHooks.isVanillaCompileShortCircuited()) {
+            cir.setReturnValue(SectionCompileHooks.compileLightweightResults(sectionPos, region));
+        }
     }
 }

@@ -170,6 +170,7 @@ final class SlangSessionPool implements AutoCloseable {
             case WGSL -> CompileTarget.WGSL;
             case METAL -> CompileTarget.METAL;
             case DXIL -> CompileTarget.DXIL;
+            case PTX -> CompileTarget.PTX;
         };
     }
 

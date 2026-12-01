@@ -30,6 +30,9 @@ public record ShaderCompileOptions(
     /** Default GLSL 460 target profile for graphics resolve passes. */
     public static final String PROFILE_GLSL_460 = "glsl_460";
 
+    /** Default PTX target profile for NVIDIA virtual assembly inspection. */
+    public static final String PROFILE_PTX = "sm_6_1";
+
     /** Required SPIR-V capabilities for VoxelC Hybrid Nanite + Larrabee compute passes. */
     public static final List<String> DEFAULT_SPIRV_CAPABILITIES = List.of(
             "spvGroupNonUniformBallot",
@@ -124,6 +127,25 @@ public record ShaderCompileOptions(
                 ShaderMatrixLayout.COLUMN_MAJOR,
                 ShaderOptLevel.HIGH,
                 VirtualShaderOverlay.empty()
+        );
+    }
+
+    /**
+     * Creates PTX compilation options for NVIDIA virtual assembly output.
+     *
+     * @param defines preprocessor macro overrides
+     * @param overlay virtual shader overlay
+     * @return immutable PTX compile options
+     */
+    public static ShaderCompileOptions ptx(Map<String, String> defines, VirtualShaderOverlay overlay) {
+        return new ShaderCompileOptions(
+                ShaderTarget.PTX,
+                PROFILE_PTX,
+                List.of(),
+                defines,
+                ShaderMatrixLayout.COLUMN_MAJOR,
+                ShaderOptLevel.HIGH,
+                overlay
         );
     }
 

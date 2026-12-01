@@ -10,5 +10,6 @@ public enum ShaderTarget {
     HLSL,
     WGSL,
     METAL,
-    DXIL
+    DXIL,
+    PTX
 }

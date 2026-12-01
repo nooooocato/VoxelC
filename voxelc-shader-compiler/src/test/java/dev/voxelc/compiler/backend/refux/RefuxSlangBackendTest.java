@@ -2,6 +2,7 @@ package dev.voxelc.compiler.backend.refux;
 
 import dev.voxelc.compiler.api.CompileRequest;
 import dev.voxelc.compiler.api.CompiledArtifact;
+import dev.voxelc.compiler.api.ShaderCompilationException;
 import dev.voxelc.compiler.api.ShaderCompileOptions;
 import dev.voxelc.compiler.api.ShaderStage;
 import dev.voxelc.compiler.api.ShaderTarget;
@@ -81,5 +82,31 @@ class RefuxSlangBackendTest {
                 null);
         byte[] bytes = fs.loadFile("common/backend_config.slang");
         assertArrayEquals("// virtual".getBytes(java.nio.charset.StandardCharsets.UTF_8), bytes);
+    }
+
+    @Test
+    void compilesInlineComputeShaderToPtxOrReportsMissingNvrtc() {
+        String shader = """
+                RWStructuredBuffer<uint> g_Out;
+                [shader("compute")]
+                [numthreads(8, 1, 1)]
+                void computeMain(uint3 tid : SV_DispatchThreadID) {
+                    g_Out[tid.x] = tid.x * 2u + 1u;
+                }
+                """;
+        try (RefuxSlangBackend backend = new RefuxSlangBackend()) {
+            try {
+                CompiledArtifact ptx = backend.compile(CompileRequest.inline(
+                        "test_ptx", shader, "computeMain", ShaderStage.COMPUTE,
+                        ShaderCompileOptions.ptx(Map.of(), VirtualShaderOverlay.empty())));
+                assertEquals(ShaderTarget.PTX, ptx.target());
+                String text = ptx.asUtf8Text();
+                assertTrue(text.contains(".version") || text.contains(".entry"),
+                        "Expected PTX assembly text, got:\n" + text);
+            } catch (ShaderCompilationException ex) {
+                assertTrue(ex.getMessage().contains("nvrtc"),
+                        "Unexpected PTX compilation failure: " + ex.getMessage());
+            }
+        }
     }
 }

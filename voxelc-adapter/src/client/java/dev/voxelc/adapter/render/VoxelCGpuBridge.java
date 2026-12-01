@@ -79,7 +79,7 @@ final class VoxelCGpuBridge implements AutoCloseable {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(VoxelCCore.modId());
     private static final int MAX_INDICES_PER_BIN = 2_097_152;
-    static final long DEFAULT_UPLOAD_TIME_BUDGET_NANOS = 800_000L;
+    static final long DEFAULT_UPLOAD_TIME_BUDGET_NANOS = 2_000_000L;
     static final double DEFAULT_STAGING_WATERMARK_RATIO = 0.75;
 
     private final ByteBuffer frameUniformsBuf =
@@ -364,12 +364,14 @@ final class VoxelCGpuBridge implements AutoCloseable {
                     frameIndex,
                     key -> !hasLastCamera || SectionFrustumCuller.intersectsSection(
                             lastFrustumPlanes, key.sx(), key.sy(), key.sz(), lastCamX, lastCamY, lastCamZ),
-                    key -> Math.max(
-                            Math.abs(key.sx() - camSecX),
-                            Math.max(Math.abs(key.sy() - camSecY), Math.abs(key.sz() - camSecZ)))
+                    key -> chebyshevDistXz(key, camSecX, camSecZ)
             );
             allocatedQuadSlots += uploaded.voxelQuadCount();
             sectionSortDirty = true;
+    }
+
+    private static int chebyshevDistXz(VmaRegionArena.SectionKey key, int camSecX, int camSecZ) {
+        return Math.max(Math.abs(key.sx() - camSecX), Math.abs(key.sz() - camSecZ));
     }
 
     /** @return {@code true} if the given section is currently resident in {@link VmaRegionArena}. */
@@ -477,9 +479,7 @@ final class VoxelCGpuBridge implements AutoCloseable {
                     60L,
                     key -> SectionFrustumCuller.intersectsSection(
                             lastFrustumPlanes, key.sx(), key.sy(), key.sz(), lastCamX, lastCamY, lastCamZ),
-                    key -> Math.max(
-                            Math.abs(key.sx() - camSecX),
-                            Math.max(Math.abs(key.sy() - camSecY), Math.abs(key.sz() - camSecZ)))
+                    key -> chebyshevDistXz(key, camSecX, camSecZ)
             );
             if (evicted > 0) {
                 sectionSortDirty = true;
@@ -491,7 +491,7 @@ final class VoxelCGpuBridge implements AutoCloseable {
                 mc,
                 arena,
                 config.maxFrustumDistance(),
-                config.maxUploadsPerFrame(),
+                Math.max(config.maxUploadsPerFrame(), 64),
                 frameIndex,
                 lastFrustumPlanes,
                 lastCamX,

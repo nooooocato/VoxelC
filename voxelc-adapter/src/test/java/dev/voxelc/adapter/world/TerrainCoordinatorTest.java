@@ -148,4 +148,38 @@ final class TerrainCoordinatorTest {
             assertEquals(0, coordinator.queuedCount());
         }
     }
+
+    @Test
+    void prioritySectionBypassesBackgroundBacklogAndUploadCap() throws InterruptedException {
+        try (TerrainCoordinator coordinator = new TerrainCoordinator()) {
+            coordinator.updateCameraSection(0, 0, 0);
+            // Flood background queue with distant sections
+            for (int i = 0; i < 40; i++) {
+                coordinator.enqueueSection(50 + i, 0, 0, false, TerrainCoordinatorTest::dummyExtracted);
+            }
+            assertTrue(coordinator.isSectionTracked(55, 0, 0));
+
+            // Enqueue high-priority near-camera edit
+            coordinator.enqueueSection(0, 0, 1, true, TerrainCoordinatorTest::dummyExtracted);
+            assertTrue(coordinator.isSectionTracked(0, 0, 1));
+
+            // Wait briefly for priority task to finish, then drain with maxUploads=1
+            boolean foundPriority = false;
+            long deadline = System.currentTimeMillis() + 5000L;
+            while (System.currentTimeMillis() < deadline && !foundPriority) {
+                List<TerrainCoordinator.CompletedSection> drained = coordinator.drainPendingUploads(1);
+                for (TerrainCoordinator.CompletedSection sec : drained) {
+                    if (sec.sectionX() == 0 && sec.sectionY() == 0 && sec.sectionZ() == 1) {
+                        foundPriority = true;
+                    }
+                }
+                if (!foundPriority) {
+                    Thread.sleep(10L);
+                }
+            }
+            assertTrue(foundPriority, "High-priority edit must drain immediately ahead of distant backlog");
+            coordinator.onWorldSwitch();
+            assertFalse(coordinator.isSectionTracked(55, 0, 0));
+        }
+    }
 }

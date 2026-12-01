@@ -317,6 +317,27 @@ final class VoxelCGpuBridge implements AutoCloseable {
         }
     }
 
+    /** @return {@code true} if the given section is currently resident in {@link VmaRegionArena}. */
+    boolean isSectionResident(int sectionX, int sectionY, int sectionZ) {
+        return arena != null && !closed
+                && arena.findSection(new VmaRegionArena.SectionKey(sectionX, sectionY, sectionZ)).isPresent();
+    }
+
+    /** Measures visible non-empty section coverage for pre-takeover gating. */
+    VanillaVisibilityBridge.VisibleCoverage measureVisibleCoverage(
+            Minecraft mc,
+            RenderpearlCameraExtractor.CapturedCameraFrame camFrame,
+            int nearRadius
+    ) {
+        if (arena == null || closed || camFrame == null) {
+            return new VanillaVisibilityBridge.VisibleCoverage(0, 0, 0);
+        }
+        int camSecX = Math.floorDiv((int) Math.floor(camFrame.camPosX()), 16);
+        int camSecY = Math.floorDiv((int) Math.floor(camFrame.camPosY()), 16);
+        int camSecZ = Math.floorDiv((int) Math.floor(camFrame.camPosZ()), 16);
+        return vanillaVisibilityBridge.measureVisibleCoverage(mc, arena, camSecX, camSecY, camSecZ, nearRadius);
+    }
+
     /**
      * Executes the full 11-pass compute pipeline, copies {@code overlayColor}/{@code overlayDepth}
      * into Renderpearl's resolve targets, and draws the fullscreen resolve pass onto {@code mainTarget}.
@@ -332,7 +353,8 @@ final class VoxelCGpuBridge implements AutoCloseable {
             int viewportHeight,
             int heavyTileChunkQuads,
             int microMaxPixels,
-            int microCutoutMaxPixels) {
+            int microCutoutMaxPixels,
+            VanillaVisibilityBridge.SectionTrackedPredicate trackedPredicate) {
         if (runtime == null || pipelines == null || resolveBridge == null || camFrame == null || closed) {
             if (!closed && !loggedSkippedFrameWarning) {
                 loggedSkippedFrameWarning = true;
@@ -420,7 +442,8 @@ final class VoxelCGpuBridge implements AutoCloseable {
                 lastCamX,
                 lastCamY,
                 lastCamZ,
-                compactDispatchSlots
+                compactDispatchSlots,
+                trackedPredicate
         );
         if (dispatchedSections >= 0) {
             if (sectionSortDirty || !vanillaVisibilityBridge.wasLastDispatchClean()) {

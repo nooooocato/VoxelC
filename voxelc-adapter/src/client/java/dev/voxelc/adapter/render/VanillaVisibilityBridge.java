@@ -77,6 +77,72 @@ final class VanillaVisibilityBridge {
         return !previousEnabled && currentEnabled;
     }
 
+    /** Predicate checking whether a section is already queued/in-flight/pending in the coordinator. */
+    @FunctionalInterface
+    interface SectionTrackedPredicate {
+        boolean isTracked(int sectionX, int sectionY, int sectionZ);
+    }
+
+    /** Snapshot of visible non-empty frustum coverage in {@link VmaRegionArena}. */
+    record VisibleCoverage(int visibleNonEmptyCount, int visibleResidentCount, int nearMissingCount) {
+        boolean isNearReadyAndCovered(int minCoveragePercent) {
+            if (visibleNonEmptyCount <= 0) {
+                return false;
+            }
+            return nearMissingCount == 0
+                    && (visibleResidentCount * 100L) >= ((long) visibleNonEmptyCount * minCoveragePercent);
+        }
+    }
+
+    /**
+     * Measures how many of Minecraft's currently visible non-empty sections are already resident
+     * in {@code arena}, plus how many near-camera visible sections (within {@code nearRadius}) are
+     * still missing.
+     */
+    VisibleCoverage measureVisibleCoverage(
+            Minecraft mc,
+            VmaRegionArena arena,
+            int camSecX,
+            int camSecY,
+            int camSecZ,
+            int nearRadius
+    ) {
+        if (mc == null || mc.levelRenderer == null || arena == null) {
+            return new VisibleCoverage(0, 0, 0);
+        }
+        ObjectArrayList<SectionRenderDispatcher.RenderSection> visible = mc.levelRenderer.visibleSections();
+        if (visible == null || visible.isEmpty()) {
+            return new VisibleCoverage(0, 0, 0);
+        }
+        int nonEmpty = 0;
+        int resident = 0;
+        int nearMissing = 0;
+        for (int i = 0, n = visible.size(); i < n; i++) {
+            SectionRenderDispatcher.RenderSection rs = visible.get(i);
+            if (rs == null) {
+                continue;
+            }
+            SectionMesh mesh = rs.getSectionMesh();
+            if (mesh == null || !mesh.hasRenderableLayers()) {
+                continue;
+            }
+            nonEmpty++;
+            long node = rs.getSectionNode();
+            int sx = SectionPos.x(node);
+            int sy = SectionPos.y(node);
+            int sz = SectionPos.z(node);
+            if (arena.findSection(new SectionKey(sx, sy, sz)).isPresent()) {
+                resident++;
+            } else {
+                int dist = Math.max(Math.abs(sx - camSecX), Math.max(Math.abs(sy - camSecY), Math.abs(sz - camSecZ)));
+                if (dist <= nearRadius) {
+                    nearMissing++;
+                }
+            }
+        }
+        return new VisibleCoverage(nonEmpty, resident, nearMissing);
+    }
+
     /**
      * Captures primary-camera {@code LevelRenderer.visibleSections()}, selects compact front-to-back
      * resident slots, and requests budgeted re-extraction for missing non-empty visible sections.
@@ -95,6 +161,29 @@ final class VanillaVisibilityBridge {
             double camY,
             double camZ,
             int[] outSlots
+    ) {
+        return preparePrimaryCameraDispatch(
+                mc, arena, maxFrustumDistance, maxUploadsPerFrame, frameIndex,
+                frustumPlanes, camX, camY, camZ, outSlots, (_, _, _) -> false);
+    }
+
+    /**
+     * Captures primary-camera {@code LevelRenderer.visibleSections()}, selects compact front-to-back
+     * resident slots, and requests budgeted re-extraction for missing non-empty visible sections
+     * that are not already tracked by {@code trackedPredicate}.
+     */
+    int preparePrimaryCameraDispatch(
+            Minecraft mc,
+            VmaRegionArena arena,
+            int maxFrustumDistance,
+            int maxUploadsPerFrame,
+            long frameIndex,
+            float[] frustumPlanes,
+            double camX,
+            double camY,
+            double camZ,
+            int[] outSlots,
+            SectionTrackedPredicate trackedPredicate
     ) {
         if (!hybridCpuOcclusionEnabled || mc == null || mc.levelRenderer == null || mc.options == null) {
             return -1;
@@ -136,6 +225,7 @@ final class VanillaVisibilityBridge {
                     maxUploadsPerFrame,
                     DEFAULT_RECOVERY_COOLDOWN_FRAMES,
                     recoveryCooldownByNode,
+                    trackedPredicate != null ? trackedPredicate : (_, _, _) -> false,
                     node -> mc.level.setSectionRangeDirty(
                             SectionPos.x(node), SectionPos.y(node), SectionPos.z(node),
                             SectionPos.x(node), SectionPos.y(node), SectionPos.z(node))
@@ -212,6 +302,7 @@ final class VanillaVisibilityBridge {
             int maxUploadsPerFrame,
             long cooldownFrames,
             Long2LongOpenHashMap cooldownUntilFrame,
+            SectionTrackedPredicate trackedPredicate,
             java.util.function.LongConsumer onRecover
     ) {
         if (maxUploadsPerFrame <= 0 || count <= 0) {
@@ -223,8 +314,11 @@ final class VanillaVisibilityBridge {
         int emitted = 0;
         for (int i = 0; i < count && emitted < maxUploadsPerFrame; i++) {
             long node = visibleNonEmptyNodes[i];
-            SectionKey key = new SectionKey(SectionPos.x(node), SectionPos.y(node), SectionPos.z(node));
-            if (arena.findSection(key).isPresent()) {
+            int sx = SectionPos.x(node);
+            int sy = SectionPos.y(node);
+            int sz = SectionPos.z(node);
+            SectionKey key = new SectionKey(sx, sy, sz);
+            if (arena.findSection(key).isPresent() || trackedPredicate.isTracked(sx, sy, sz)) {
                 continue;
             }
             long until = cooldownUntilFrame.getOrDefault(node, -1L);

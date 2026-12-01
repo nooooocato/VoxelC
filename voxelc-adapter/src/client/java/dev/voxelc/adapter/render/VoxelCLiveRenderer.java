@@ -334,10 +334,23 @@ public final class VoxelCLiveRenderer implements AutoCloseable {
                 LOGGER.info("VoxelC received first section compile hook at ({}, {}, {}).",
                         sectionPos.x(), sectionPos.y(), sectionPos.z());
             }
+            int sx = sectionPos.x();
+            int sy = sectionPos.y();
+            int sz = sectionPos.z();
+            boolean onRenderThread = false;
+            try {
+                net.minecraft.client.Minecraft mc = net.minecraft.client.Minecraft.getInstance();
+                onRenderThread = mc != null && mc.isSameThread();
+            } catch (Throwable ignored) {
+            }
+            boolean highPriority = onRenderThread
+                    || gpuBridge.isSectionResident(sx, sy, sz)
+                    || this.terrainCoordinator.isWithinCameraRadius(sx, sy, sz, 3);
             this.terrainCoordinator.enqueueSection(
-                    sectionPos.x(),
-                    sectionPos.y(),
-                    sectionPos.z(),
+                    sx,
+                    sy,
+                    sz,
+                    highPriority,
                     () -> {
                         net.minecraft.client.renderer.block.BlockModelLighter.enableCaching();
                         try {
@@ -806,6 +819,12 @@ public final class VoxelCLiveRenderer implements AutoCloseable {
                 resolvePipelineCacheKey(vkDevice));
 
         RenderpearlCameraExtractor.CapturedCameraFrame camFrame = RenderpearlCameraExtractor.latestFrame();
+        if (camFrame != null) {
+            terrainCoordinator.updateCameraSection(
+                    Math.floorDiv((int) Math.floor(camFrame.camPosX()), 16),
+                    Math.floorDiv((int) Math.floor(camFrame.camPosY()), 16),
+                    Math.floorDiv((int) Math.floor(camFrame.camPosZ()), 16));
+        }
         int uploadBudget = initialTakeoverReady
                 ? controller.config().maxUploadsPerFrame()
                 : Math.max(controller.config().maxUploadsPerFrame(), TerrainCoordinator.MAX_PENDING_UPLOADS);
@@ -824,13 +843,19 @@ public final class VoxelCLiveRenderer implements AutoCloseable {
             } else {
                 consecutiveDrainedFrames = 0;
             }
-            boolean backlogSettled = initialCatchUpFrames >= 30 && consecutiveDrainedFrames >= 20;
-            boolean safetyTimeoutReached = residentSections >= 1024 && initialCatchUpFrames >= 450;
-            if (backlogSettled || safetyTimeoutReached) {
+            VanillaVisibilityBridge.VisibleCoverage coverage = gpuBridge.measureVisibleCoverage(
+                    net.minecraft.client.Minecraft.getInstance(), camFrame, 4);
+            boolean coverageReady = coverage.isNearReadyAndCovered(90);
+            boolean queueSettled = initialCatchUpFrames >= 20 && consecutiveDrainedFrames >= 10;
+            boolean safetyTimeoutReached = initialCatchUpFrames >= 600 && coverage.nearMissingCount() == 0;
+            if (coverageReady || queueSettled || safetyTimeoutReached) {
                 initialTakeoverReady = true;
                 LOGGER.info(
-                        "VoxelC initial terrain catch-up complete ({} resident sections in {} frames); enabling seamless takeover.",
+                        "VoxelC initial terrain catch-up complete (resident={}, visible={}/{}, nearMissing={}, frames={}); enabling seamless takeover.",
                         residentSections,
+                        coverage.visibleResidentCount(),
+                        coverage.visibleNonEmptyCount(),
+                        coverage.nearMissingCount(),
                         initialCatchUpFrames);
             }
         }
@@ -852,7 +877,8 @@ public final class VoxelCLiveRenderer implements AutoCloseable {
                 viewportHeight,
                 dynamicChunkQuads,
                 cachedSolvedMicroMaxPixels,
-                cachedSolvedMicroCutoutMaxPixels);
+                cachedSolvedMicroCutoutMaxPixels,
+                terrainCoordinator::isSectionTracked);
     }
 
     private int solveActiveHeavyTileChunkQuads(int viewportWidth, int viewportHeight) {

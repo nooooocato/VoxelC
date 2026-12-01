@@ -12,6 +12,7 @@ import java.util.List;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class VanillaVisibilityBridgeTest {
@@ -127,5 +128,13 @@ class VanillaVisibilityBridgeTest {
         assertEquals(0, VanillaVisibilityBridge.resolveEffectiveHiZMode(true, false));
         assertEquals(1, VanillaVisibilityBridge.resolveEffectiveHiZMode(true, true));
         assertTrue(VanillaVisibilityBridge.shouldResetHiZPrimeOnToggle(false, true));
+    }
+
+    @Test
+    void visibleCoverageRequiresZeroNearMissingAndTargetPercentage() {
+        assertFalse(new VanillaVisibilityBridge.VisibleCoverage(0, 0, 0).isNearReadyAndCovered(90));
+        assertFalse(new VanillaVisibilityBridge.VisibleCoverage(100, 95, 1).isNearReadyAndCovered(90));
+        assertFalse(new VanillaVisibilityBridge.VisibleCoverage(100, 89, 0).isNearReadyAndCovered(90));
+        assertTrue(new VanillaVisibilityBridge.VisibleCoverage(100, 90, 0).isNearReadyAndCovered(90));
     }
 }

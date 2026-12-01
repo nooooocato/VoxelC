@@ -656,6 +656,7 @@ public final class VoxelCLiveRenderer implements AutoCloseable {
      */
     public void onWorldUnload() {
         Stream2FeatureCapture.finishCaptureForFrame();
+        Stream2FeatureCapture.invalidateRenderTypeCache();
         long nextEpoch = terrainCoordinator.onWorldSwitch();
         gpuBridge.resetWorld();
         gpuBridge.registrySync().clearOnResourceReload();

@@ -72,6 +72,7 @@ public final class Stream2FeatureCapture {
     private static final Map<RenderType, MinecraftDynamicVertexConsumer> activeByRenderType = new IdentityHashMap<>();
     private static final Map<RenderType, BatchConfig> renderTypeConfigCache = new IdentityHashMap<>();
     private static final BatchConfig UNSUPPORTED_RENDER_TYPE = new BatchConfig(-1, 0, false, false, false, -1, 0);
+    private static long cachedBindlessGeneration = -1L;
     private static MinecraftDynamicVertexConsumer particleConsumer;
     private static int usedConsumersThisFrame;
 
@@ -91,10 +92,13 @@ public final class Stream2FeatureCapture {
             suppressVanillaDraws = false;
             return;
         }
-        if (activeSync != sync) {
-            consumerPool.clear();
+        if (activeSync != sync || sync.bindlessGeneration() != cachedBindlessGeneration) {
+            if (activeSync != sync) {
+                consumerPool.clear();
+                particleConsumer = null;
+            }
             renderTypeConfigCache.clear();
-            particleConsumer = null;
+            cachedBindlessGeneration = sync.bindlessGeneration();
         }
         activeSync = sync;
         suppressVanillaDraws = suppressVanilla;
@@ -122,12 +126,18 @@ public final class Stream2FeatureCapture {
         }
     }
 
+    /** Invalidates cached {@link RenderType} classifications (e.g. on world switch or resource reload). */
+    public static void invalidateRenderTypeCache() {
+        renderTypeConfigCache.clear();
+        cachedBindlessGeneration = -1L;
+    }
+
     /** Resets cached consumer state on renderer teardown. */
     public static void reset() {
         finishCaptureForFrame();
         activeSync = null;
         consumerPool.clear();
-        renderTypeConfigCache.clear();
+        invalidateRenderTypeCache();
         particleConsumer = null;
         suppressVanillaDraws = false;
     }
@@ -293,20 +303,18 @@ public final class Stream2FeatureCapture {
         if (sync == null || !sync.dynamicCollectionController().shouldIntercept(DynamicSubmissionPort.Category.ENTITY)) {
             return null;
         }
+        if (sync.bindlessGeneration() != cachedBindlessGeneration) {
+            renderTypeConfigCache.clear();
+            cachedBindlessGeneration = sync.bindlessGeneration();
+        }
+        boolean rendererSpecificOverride = (renderer instanceof FlameFeatureRenderer)
+                || (renderer instanceof ShadowFeatureRenderer);
         BatchConfig cached = renderTypeConfigCache.get(renderType);
-        if (cached != null) {
-            if (cached == UNSUPPORTED_RENDER_TYPE) {
-                return null;
-            }
-            if (renderer instanceof FlameFeatureRenderer && !cached.forceFullBright()) {
-                return new BatchConfig(
-                        cached.renderLayer(), cached.alphaCutoffMode(), cached.doubleSided(),
-                        true, true, cached.textureSlot(), cached.depthBiasTier());
-            }
-            return cached;
+        if (cached != null && !rendererSpecificOverride) {
+            return cached == UNSUPPORTED_RENDER_TYPE ? null : cached;
         }
         BatchConfig computed = computeRenderTypeConfig(sync, renderer, renderType);
-        if (!(renderer instanceof FlameFeatureRenderer)) {
+        if (!rendererSpecificOverride) {
             renderTypeConfigCache.put(renderType, computed != null ? computed : UNSUPPORTED_RENDER_TYPE);
         }
         return computed;

@@ -43,6 +43,7 @@ public final class VoxelCRegistrySync {
     private int uploadedCutoutMaskCount;
     private int lastDynamicUploadBytes;
     private int lastDynamicQuadCount;
+    private long bindlessGeneration;
     private long pinnedAtlasView;
     private long pinnedAtlasSampler;
 
@@ -86,8 +87,14 @@ public final class VoxelCRegistrySync {
     /** Attaches (or detaches when {@code null}) the live Vulkan bindless descriptor backend. */
     public void attachBindlessBackend(BindlessTextureRegistry.BindlessBackend backend) {
         this.liveBindlessBackend = backend;
+        this.bindlessGeneration++;
         this.pinnedAtlasView = 0L;
         this.pinnedAtlasSampler = 0L;
+    }
+
+    /** Returns a monotonic generation incremented whenever bindless slots are reset or reattached. */
+    public long bindlessGeneration() {
+        return bindlessGeneration;
     }
 
     /** @return {@code true} if a live Vulkan bindless descriptor backend is attached. */
@@ -228,6 +235,7 @@ public final class VoxelCRegistrySync {
         dev.voxelc.adapter.world.CutoutSpriteMaskHelper.clearCache();
         dynamicAnimRegistry.clear();
         bindlessTextureRegistry.beginResourceReload(Math.max(0L, currentFrame));
+        bindlessGeneration++;
         VoxelCRenderWiring.shared().blockProfiles().clearCache();
         uploadedCutoutMaskCount = 0;
         pinnedAtlasView = 0L;

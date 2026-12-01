@@ -210,6 +210,7 @@ public final class VoxelCClientMod implements ClientModInitializer {
     /** Called at {@code GameRenderer.renderLevel} RETURN. */
     public static void onEndWorldRender() {
         inWorldRender = false;
+        dev.voxelc.adapter.dynamic.Stream2FeatureCapture.finishCaptureForFrame();
     }
 
     /** Returns whether execution is currently inside 3D world rendering. */

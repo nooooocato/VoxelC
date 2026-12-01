@@ -3,7 +3,7 @@
 **Track ID:** `compiler_abstraction_foundation_20261201`  
 **Spec:** [spec.md](./spec.md)
 
-## Phase 1: Standalone `voxelc-shader-compiler` Submodule & Backend SPI Isolation
+## Phase 1: Standalone `voxelc-shader-compiler` Submodule & Backend SPI Isolation [checkpoint: 8baf496]
 - [x] Task: Document 5-module architecture in `conductor/tech-stack.md` and `AGENTS.md` (1786ae1)
   - [x] Add `voxelc-shader-compiler` module boundary rules (zero Vulkan/LWJGL/MC/Fabric/agent deps; `io.github.refux.slang` confined to `backend.refux`)
   - [x] Update `settings.gradle`, `voxelc-shader-compiler/build.gradle`, `voxelc-core/build.gradle`, and `voxelc-adapter/build.gradle` (including Jar-in-Jar packaging)
@@ -16,10 +16,10 @@
 - [x] Task: Rewire `voxelc-core` and add boundary guard test (TDD) (8baf496)
   - [x] Write a failing architecture guard test asserting zero `io.github.refux.slang` imports exist in `voxelc-core`, `voxelc-api`, `voxelc-adapter`, or `voxelc-agent`
   - [x] Update `voxelc-core` call sites (`ShaderPackHotReloadBridge`, `VulkanPipelineCache`, and SPIR-V contract tests) to consume `voxelc-shader-compiler` SPI and pass all existing tests
-- [~] Task: Phase Verification & Checkpoint (Refer to workflow.md)
+- [x] Task: Phase Verification & Checkpoint (Refer to workflow.md) (8baf496)
 
 ## Phase 2: Two-Tier Compile-Time Optimization & Slang `interface` Abstractions
-- [ ] Task: Implement virtual configuration module generator & `BackendProfile` enum (TDD)
+- [~] Task: Implement virtual configuration module generator & `BackendProfile` enum (TDD)
   - [ ] Write failing unit tests mapping `CapabilityEvaluator` + `HardwareProbeFixtures` (`pascal1070`, `rtx4090`, `intelIrisXe32k`, `armMaliTbdr`) to discrete `BackendProfile` values (`BASELINE_SSBO`, `IMR_IMAGE64_MINMAX`, `IMR_MODERN_FP16`, `TBDR_LOW_BANDWIDTH`) and deterministic `common/backend_config.slang` virtual source output
   - [ ] Implement `BackendProfile`, `BackendConfigGenerator`, and `CapabilityEvaluator` profile resolution (retaining `BASELINE_SSBO` as overridable golden reference)
 - [ ] Task: Introduce Slang `interface` abstractions in `shaders/common/` (TDD)

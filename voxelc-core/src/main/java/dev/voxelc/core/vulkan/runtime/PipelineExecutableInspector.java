@@ -116,10 +116,14 @@ public final class PipelineExecutableInspector {
                         stats,
                         irs);
                 DiagnosticsSpi.shaderInspectionSink().publishReport(report);
+                if (passId == ComputePassId.CLEAR && i == 0) {
+                    LOGGER.info("VK_KHR_pipeline_executable_properties active: captured {} (stats={}, irs={})",
+                            passId, stats.size(), irs.size());
+                }
             }
         } catch (Throwable t) {
-            LOGGER.debug("VK_KHR_pipeline_executable_properties capture skipped for {}: {}",
-                    passId, t.getMessage());
+            LOGGER.warn("VK_KHR_pipeline_executable_properties capture failed for {}: {}",
+                    passId, t.toString());
         }
     }
 

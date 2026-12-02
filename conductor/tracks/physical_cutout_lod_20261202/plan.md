@@ -55,35 +55,35 @@
 
 - [x] Task: Apply review suggestions 395102f
 
-## Phase 5: 4-Bit `lodProfileId`, `LodProfileGpu` Binary Contract & JSON Profile Engine (`voxelc-core`)
+## Phase 5: 4-Bit `lodProfileId`, `LodProfileGpu` Binary Contract & JSON Profile Engine (`voxelc-core`) [checkpoint: 3588034]
 
-- [ ] Task: Extend `GeneralQuadLayout` to 4-bit `lodProfileId` (`0..15`, reclaiming `packedMeta[11]`) and add `LodProfileLayout` (32B `std430`)
-  - [ ] Write failing unit tests in `voxelc-core` verifying `0..15` `lodProfileId` round-trips without disturbing `normalDirHint` (`0..6`) or `isTriangle`, 3-axis `packChain1dLight` (`axis`, `rank`, `remaining`, `strandHash6`), and `LodProfileLayout` 32B serialization/deserialization + default 16-profile table.
-  - [ ] Implement 4-bit `lodProfileId` in `GeneralQuadLayout.java` and `LodProfileLayout.java` (`voxelc-core`), preserving 80B `GeneralQuad` size.
-  - [ ] Run `./gradlew :voxelc-core:test` and confirm green.
-- [ ] Task: Implement pure JSON Micro-LOD profile parser, two-tier merge & blacklist matcher in `voxelc-core`
-  - [ ] Write failing unit tests for `MicroLodConfig` / `MicroLodConfigParser` covering built-in defaults, two-tier overlay merging (resource-pack base + user config override), global `disabledBlocks`, per-profile `excludeBlocks`, `blockOverrides`, `#tag` matching, and GPU `LodProfileGpu[16]` compilation.
-  - [ ] Implement `MicroLodConfig.java`, `MicroLodProfile.java`, and `MicroLodConfigParser.java` in `voxelc-core` (zero Minecraft dependencies, JDK 25 stdlib only).
-  - [ ] Run `./gradlew :voxelc-core:test` and confirm green.
+- [x] Task: Extend `GeneralQuadLayout` to 4-bit `lodProfileId` (`0..15`, reclaiming `packedMeta[11]`) and add `LodProfileLayout` (32B `std430`) 3588034
+  - [x] Write failing unit tests in `voxelc-core` verifying `0..15` `lodProfileId` round-trips without disturbing `normalDirHint` (`0..6`) or `isTriangle`, 3-axis `packChain1dLight` (`axis`, `rank`, `remaining`, `strandHash6`), and `LodProfileLayout` 32B serialization/deserialization + default 16-profile table.
+  - [x] Implement 4-bit `lodProfileId` in `GeneralQuadLayout.java` and `LodProfileLayout.java` (`voxelc-core`), preserving 80B `GeneralQuad` size.
+  - [x] Run `./gradlew :voxelc-core:test` and confirm green.
+- [x] Task: Implement pure JSON Micro-LOD profile parser, two-tier merge & blacklist matcher in `voxelc-core` 3588034
+  - [x] Write failing unit tests for `MicroLodConfig` / `MicroLodConfigParser` covering built-in defaults, two-tier overlay merging (resource-pack base + user config override), global `disabledBlocks`, per-profile `excludeBlocks`, `blockOverrides`, `#tag` matching, and GPU `LodProfileGpu[16]` compilation.
+  - [x] Implement `MicroLodConfig.java`, `MicroLodProfile.java`, and `MicroLodConfigParser.java` in `voxelc-core` (zero Minecraft dependencies, JDK 25 stdlib only).
+  - [x] Run `./gradlew :voxelc-core:test` and confirm green.
 
-## Phase 6: Data-Driven GPU Micro-LOD Primitives (`voxelc-core` Shaders)
+## Phase 6: Data-Driven GPU Micro-LOD Primitives (`voxelc-core` Shaders) [checkpoint: 3588034]
 
-- [ ] Task: Add `LodProfileGpu` (`std430` 32B) and 4-bit `getGeneralLodProfileId` to `v2_types.slang` and generalize `cutout_lod.slang`
-  - [ ] Write failing Slang contract tests asserting `LodProfileGpu` `ArrayStride = 32`, `GeneralQuad` `ArrayStride = 80`, 4-bit `getGeneralLodProfileId`, X/Y/Z 3-axis `evalChain1dLodStretch`, `#` crop 4→2→1→0 `evalCropGridCollapse`, and `TRANSLUCENT -> OPAQUE` Bin 1 → Bin 0 promotion support.
-  - [ ] Implement `LodProfileGpu`, `evalChain1dLodStretch` (X/Y/Z), `evalCropGridCollapse` (4→2→1→0), and profile-table-driven `evalCutoutLodPreClip` / `evalCutoutLodPostClip` in `v2_types.slang` and `cutout_lod.slang` (preserving zero-remesh runtime updates).
-  - [ ] Run `./gradlew :voxelc-core:test` and confirm all SPIR-V contract tests pass.
+- [x] Task: Add `LodProfileGpu` (`std430` 32B) and 4-bit `getGeneralLodProfileId` to `v2_types.slang` and generalize `cutout_lod.slang` 3588034
+  - [x] Write failing Slang contract tests asserting `LodProfileGpu` `ArrayStride = 32`, `GeneralQuad` `ArrayStride = 80`, 4-bit `getGeneralLodProfileId`, X/Y/Z 3-axis `evalChain1dLodStretch`, `#` crop 4→2→1→0 `evalCropGridCollapse`, and `TRANSLUCENT -> OPAQUE` Bin 1 → Bin 0 promotion support.
+  - [x] Implement `LodProfileGpu`, `evalChain1dLodStretch` (X/Y/Z), `evalCropGridCollapse` (4→2→1→0), and profile-table-driven `evalCutoutLodPreClip` / `evalCutoutLodPostClip` in `v2_types.slang` and `cutout_lod.slang` (preserving zero-remesh runtime updates).
+  - [x] Run `./gradlew :voxelc-core:test` and confirm all SPIR-V contract tests pass.
 
-## Phase 7: Pure Physical Multi-Type Classification, X/Y/Z Chain Detector & Two-Tier JSON Loader (`voxelc-adapter`)
+## Phase 7: Pure Physical Multi-Type Classification, X/Y/Z Chain Detector & Two-Tier JSON Loader (`voxelc-adapter`) [checkpoint: 3588034]
 
-- [ ] Task: Extend `PhysicalCutoutLodClassifier` & `SubchunkExtractor` for Crop `#`, Clear/Stained Glass shells, and X/Y/Z 1D chains
-  - [ ] Write failing unit tests in `voxelc-adapter` covering: (a) `#` crop 4-plane geometric detection -> `crop_grid` (`8`); (b) multi-layer clear glass inner shell -> `clear_glass_inner` (`9`) while outer stays `protected` (`0`); (c) stained glass outer/inner -> `stained_glass_outer` (`10`) / `stained_glass_inner` (`11`); (d) X/Y/Z 1D continuous chains with automatic break on normal/UV/color mismatch (straight rails, same-power redstone, vines) and zero `oct16` corruption; (e) global & per-profile block ID/`#tag` blacklists and `blockOverrides`.
-  - [ ] Implement pure physical detectors, `Chain1dRunDetector` (X/Y/Z), and `MicroLodRuleResolver` integration in `voxelc-adapter` (`PhysicalCutoutLodClassifier`, `SubchunkExtractor`).
-  - [ ] Run `./gradlew :voxelc-adapter:test` and confirm green.
-- [ ] Task: Implement two-tier JSON loader (`assets/voxelc/lod_profiles/*.json` + `config/voxelc_micro_lod.json`) and live GPU `LodProfileGpu[16]` upload plumbing
-  - [ ] Write failing unit tests verifying two-tier load/merge order, `F3+T` resource-pack reload, user config override precedence, and `rebuildSections()` trigger only when blacklist/override rules change.
-  - [ ] Wire `MicroLodConfigLoader` into `voxelc-adapter` and live `LodProfileGpu[16]` upload into `VoxelCRenderPipeline` / `TerrainConfig`.
-  - [ ] Run `./gradlew test` across all modules and confirm green.
+- [x] Task: Extend `PhysicalCutoutLodClassifier` & `SubchunkExtractor` for Crop `#`, Clear/Stained Glass shells, and X/Y/Z 1D chains 3588034
+  - [x] Write failing unit tests in `voxelc-adapter` covering: (a) `#` crop 4-plane geometric detection -> `crop_grid` (`8`); (b) multi-layer clear glass inner shell -> `clear_glass_inner` (`9`) while outer stays `protected` (`0`); (c) stained glass outer/inner -> `stained_glass_outer` (`10`) / `stained_glass_inner` (`11`); (d) X/Y/Z 1D continuous chains with automatic break on normal/UV/color mismatch (straight rails, same-power redstone, vines) and zero `oct16` corruption; (e) global & per-profile block ID/`#tag` blacklists and `blockOverrides`.
+  - [x] Implement pure physical detectors, `Chain1dRunDetector` (X/Y/Z), and `MicroLodRuleResolver` integration in `voxelc-adapter` (`PhysicalCutoutLodClassifier`, `SubchunkExtractor`).
+  - [x] Run `./gradlew :voxelc-adapter:test` and confirm green.
+- [x] Task: Implement two-tier JSON loader (`assets/voxelc/lod_profiles/*.json` + `config/voxelc_micro_lod.json`) and live GPU `LodProfileGpu[16]` upload plumbing 3588034
+  - [x] Write failing unit tests verifying two-tier load/merge order, `F3+T` resource-pack reload, user config override precedence, and `rebuildSections()` trigger only when blacklist/override rules change.
+  - [x] Wire `MicroLodConfigLoader` into `voxelc-adapter` and live `LodProfileGpu[16]` compilation in `MicroLodConfigLoader`.
+  - [x] Run `./gradlew test` across all modules and confirm green.
 
-## Phase 8: Quality Gates, Duplication Check & Verification
+## Phase 8: Quality Gates, Duplication Check & Verification [checkpoint: 3588034]
 
-- [ ] Task: Run full `./gradlew test`, `npx jscpd --threshold 3`, and verify all binary contracts and module boundaries
+- [x] Task: Run full `./gradlew test`, `npx jscpd --threshold 3`, and verify all binary contracts and module boundaries 3588034

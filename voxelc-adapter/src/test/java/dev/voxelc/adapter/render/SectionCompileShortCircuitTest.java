@@ -137,7 +137,10 @@ final class SectionCompileShortCircuitTest {
 
     private static void forceTakeoverReady(VoxelCLiveRenderer renderer) throws Exception {
         setField(renderer, "capabilityProbed", true);
-        setField(renderer, "pipelineState", VoxelCLiveRenderer.PipelineState.READY);
+        Field managerField = VoxelCLiveRenderer.class.getDeclaredField("shaderManager");
+        managerField.setAccessible(true);
+        ShaderPipelineManager manager = (ShaderPipelineManager) managerField.get(renderer);
+        manager.markReadyForTest();
         setField(renderer, "residentSections", 16);
         setField(renderer, "initialTakeoverReady", true);
     }

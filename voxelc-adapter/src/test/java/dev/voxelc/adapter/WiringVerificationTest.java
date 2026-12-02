@@ -6,6 +6,8 @@ import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import dev.voxelc.adapter.control.VoxelCControlController;
 import dev.voxelc.adapter.port.VulkanBackendPort;
+import dev.voxelc.adapter.render.CompiledPipelineBundle;
+import dev.voxelc.adapter.render.ShaderPipelineManager;
 import dev.voxelc.adapter.render.VoxelCLiveRenderer;
 import dev.voxelc.adapter.world.FluidQuadExtractor;
 import dev.voxelc.adapter.world.SubchunkExtractor;
@@ -292,14 +294,17 @@ final class WiringVerificationTest {
                 RefuxSlangBackend::new,
                 System::nanoTime)) {
             assertTrue(renderer.reloadShadersImmediate(), "reloadShadersImmediate() should succeed");
-            assertEquals(VoxelCLiveRenderer.PipelineState.READY, renderer.pipelineState());
+            assertEquals(ShaderPipelineManager.PipelineState.READY, renderer.pipelineState());
 
-            Field bridgeField = VoxelCLiveRenderer.class.getDeclaredField("hotReloadBridge");
+            Field managerField = VoxelCLiveRenderer.class.getDeclaredField("shaderManager");
+            managerField.setAccessible(true);
+            ShaderPipelineManager manager = (ShaderPipelineManager) managerField.get(renderer);
+            Field bridgeField = ShaderPipelineManager.class.getDeclaredField("hotReloadBridge");
             bridgeField.setAccessible(true);
-            ShaderPackHotReloadBridge<VoxelCLiveRenderer.CompiledPipelineBundle> bridge =
-                    (ShaderPackHotReloadBridge<VoxelCLiveRenderer.CompiledPipelineBundle>) bridgeField.get(renderer);
-            VoxelCLiveRenderer.CompiledPipelineBundle active = bridge.activePack()
-                    .orElse(VoxelCLiveRenderer.CompiledPipelineBundle.EMPTY);
+            ShaderPackHotReloadBridge<CompiledPipelineBundle> bridge =
+                    (ShaderPackHotReloadBridge<CompiledPipelineBundle>) bridgeField.get(manager);
+            CompiledPipelineBundle active = bridge.activePack()
+                    .orElse(CompiledPipelineBundle.EMPTY);
             assertTrue(active.isCompiled(),
                     "reloadShadersImmediate() must swap the compiled bundle into hotReloadBridge");
         }

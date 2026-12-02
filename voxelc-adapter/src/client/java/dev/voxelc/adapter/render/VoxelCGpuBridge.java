@@ -118,7 +118,7 @@ final class VoxelCGpuBridge implements AutoCloseable {
     private final DeferredCloseQueue<VulkanComputePipelineSet> retiredPipelines =
             new DeferredCloseQueue<>(3);
     private ResolveTargetPort resolveBridge;
-    private VoxelCLiveRenderer.CompiledPipelineBundle activeBundle;
+    private CompiledPipelineBundle activeBundle;
     private BackendStrategyBundle activeStrategies = BackendStrategyBundle.BASELINE;
     private int allocatedQuadSlots;
     private int uploadedMaterialVersion = -1;
@@ -142,7 +142,7 @@ final class VoxelCGpuBridge implements AutoCloseable {
      */
     void ensureReady(
             VkDevice device,
-            VoxelCLiveRenderer.CompiledPipelineBundle bundle,
+            CompiledPipelineBundle bundle,
             TerrainConfig config,
             boolean subgroupSizeControlEnabled,
             boolean bindlessTexturesEnabled) {
@@ -152,7 +152,7 @@ final class VoxelCGpuBridge implements AutoCloseable {
 
     void ensureReady(
             VkDevice device,
-            VoxelCLiveRenderer.CompiledPipelineBundle bundle,
+            CompiledPipelineBundle bundle,
             TerrainConfig config,
             boolean subgroupSizeControlEnabled,
             int minSubgroupSize,
@@ -164,7 +164,7 @@ final class VoxelCGpuBridge implements AutoCloseable {
 
     void ensureReady(
             VkDevice device,
-            VoxelCLiveRenderer.CompiledPipelineBundle bundle,
+            CompiledPipelineBundle bundle,
             TerrainConfig config,
             boolean subgroupSizeControlEnabled,
             int minSubgroupSize,
@@ -801,175 +801,6 @@ final class VoxelCGpuBridge implements AutoCloseable {
             biomePaletteScratch.putInt(i * Integer.BYTES, palette[i]);
         }
         biomePaletteScratch.position(0).limit(count * Integer.BYTES);
-    }
-
-    static Map<String, String> buildComputeCompileMacros(
-            dev.voxelc.api.HardwareSnapshot hw,
-            boolean useSharedInt64Atomics,
-            boolean enableCutoutAlphaMask
-    ) {
-        return buildComputeCompileMacros(hw, useSharedInt64Atomics, enableCutoutAlphaMask, false, false);
-    }
-
-    static Map<String, String> buildComputeCompileMacros(
-            dev.voxelc.api.HardwareSnapshot hw,
-            boolean useSharedInt64Atomics,
-            boolean enableCutoutAlphaMask,
-            boolean useSamplerFilterMinmax,
-            boolean useFastHalf
-    ) {
-        dev.voxelc.api.HardwareSnapshot resolved = hw != null ? hw : dev.voxelc.api.HardwareSnapshot.UNKNOWN;
-        int heavyTileChunkQuads = resolved.heavyTileChunkQuads() > 0 ? resolved.heavyTileChunkQuads() : 256;
-        int cutoutCompactCap = heavyTileChunkQuads > 256 ? 512 : 256;
-        // FR-1 & FR-2: MICRO_MAX_PIXELS / MICRO_CUTOUT_MAX_PIXELS travel in FrameUniforms.tuningParams
-        // (Tier C), and HEAVY_TILE_CHUNK_QUADS / ENABLE_CUTOUT_ALPHA_MASK / ENABLE_TILE_LIGHTS travel
-        // via Vulkan VkSpecializationInfo (Tier B), so none of them invalidate the SPIR-V disk cache.
-        return Map.of(
-                "RASTER_BATCH_SIZE", Integer.toString(resolved.rasterBatchSize() > 0 ? resolved.rasterBatchSize() : 8),
-                "TRANSLUCENT_BATCH_SIZE", Integer.toString(resolved.translucentBatchSize() > 0 ? resolved.translucentBatchSize() : 4),
-                "CUTOUT_COMPACT_CAP", Integer.toString(cutoutCompactCap),
-                "USE_SHARED_INT64_ATOMICS", useSharedInt64Atomics ? "1" : "0"
-        );
-    }
-
-    static VoxelCLiveRenderer.CompiledPipelineBundle compileAllShaders(
-            Supplier<ShaderCompilerBackend> compilerFactory,
-            LongSupplier nanoTimeSupplier,
-            boolean useSharedInt64Atomics) {
-        return compileAllShaders(
-                compilerFactory,
-                nanoTimeSupplier,
-                dev.voxelc.api.HardwareSnapshot.UNKNOWN,
-                useSharedInt64Atomics,
-                true);
-    }
-
-    static VoxelCLiveRenderer.CompiledPipelineBundle compileAllShaders(
-            Supplier<ShaderCompilerBackend> compilerFactory,
-            LongSupplier nanoTimeSupplier,
-            dev.voxelc.api.HardwareSnapshot hardwareSnapshot,
-            boolean useSharedInt64Atomics,
-            boolean enableCutoutAlphaMask) {
-        return compileAllShaders(
-                compilerFactory,
-                nanoTimeSupplier,
-                hardwareSnapshot,
-                useSharedInt64Atomics,
-                enableCutoutAlphaMask,
-                false,
-                false);
-    }
-
-    static VoxelCLiveRenderer.CompiledPipelineBundle compileAllShaders(
-            Supplier<ShaderCompilerBackend> compilerFactory,
-            LongSupplier nanoTimeSupplier,
-            dev.voxelc.api.HardwareSnapshot hardwareSnapshot,
-            boolean useSharedInt64Atomics,
-            boolean enableCutoutAlphaMask,
-            boolean useSamplerFilterMinmax,
-            boolean useFastHalf) {
-        BackendProfile fallbackProfile = useFastHalf
-                ? BackendProfile.TBDR_LOW_BANDWIDTH
-                : (useSamplerFilterMinmax ? BackendProfile.IMR_SSBO_MINMAX : BackendProfile.BASELINE_SSBO);
-        return compileAllShaders(
-                compilerFactory,
-                nanoTimeSupplier,
-                hardwareSnapshot,
-                useSharedInt64Atomics,
-                enableCutoutAlphaMask,
-                fallbackProfile);
-    }
-
-    static VoxelCLiveRenderer.CompiledPipelineBundle compileAllShaders(
-            Supplier<ShaderCompilerBackend> compilerFactory,
-            LongSupplier nanoTimeSupplier,
-            dev.voxelc.api.HardwareSnapshot hardwareSnapshot,
-            boolean useSharedInt64Atomics,
-            boolean enableCutoutAlphaMask,
-            BackendProfile requestedProfile) {
-        long startNanos = nanoTimeSupplier.getAsLong();
-        BackendProfile backendProfile = clampToSupportedLiveProfile(requestedProfile);
-        Map<String, String> computeMacros = buildComputeCompileMacros(
-                hardwareSnapshot,
-                useSharedInt64Atomics,
-                enableCutoutAlphaMask,
-                backendProfile.usesSamplerFilterMinmax(),
-                backendProfile.usesFastHalf());
-        VirtualShaderOverlay profileOverlay = BackendConfigGenerator.generateOverlay(backendProfile);
-        SpecializationConstants specConstants = SpecializationConstants.from(
-                hardwareSnapshot, enableCutoutAlphaMask, false);
-
-        LOGGER.info("VoxelC compiling {} compute passes (profile={}, macros={})",
-                ComputePassId.values().length, backendProfile, new java.util.TreeMap<>(computeMacros));
-        ShaderCompileOptions computeOptions = ShaderCompileOptions.spirv15(computeMacros, profileOverlay);
-
-        EnumMap<ComputePassId, byte[]> spirvByPass = new EnumMap<>(ComputePassId.class);
-        try (ShaderCompilerBackend compiler = Objects.requireNonNull(
-                compilerFactory.get(), "compilerFactory returned null")) {
-            List<CompileRequest> requests = new ArrayList<>();
-            List<ComputePassId> order = new ArrayList<>();
-            for (ComputePassId pass : ComputePassId.values()) {
-                String path = pass.shaderPath();
-                String moduleName = path.endsWith(".slang")
-                        ? path.substring(0, path.length() - ".slang".length())
-                        : path;
-                ShaderCompileOptions passOptions = computeOptions;
-                if (!pass.compileMacros().isEmpty()) {
-                    Map<String, String> merged = new HashMap<>(computeMacros);
-                    merged.putAll(pass.compileMacros());
-                    passOptions = ShaderCompileOptions.spirv15(merged, profileOverlay);
-                }
-                requests.add(CompileRequest.classpath(moduleName, pass.entryPoint(), passOptions));
-                order.add(pass);
-            }
-            List<CompiledArtifact> compiledBatch = compiler.compileBatch(requests);
-            for (int i = 0; i < order.size(); i++) {
-                spirvByPass.put(order.get(i), compiledBatch.get(i).bytecode());
-            }
-
-            String resolveVert = GlslPostProcessor.stripResolveSamplerSuffixes(
-                    compiler.compile(CompileRequest.classpath(
-                            "resolve", "vertexMain", ShaderCompileOptions.glsl460(Map.of())))
-                            .asUtf8Text());
-            String resolveFragNoDepth = GlslPostProcessor.stripResolveSamplerSuffixes(
-                    compiler.compile(CompileRequest.classpath(
-                            "resolve", "fragmentMain", ShaderCompileOptions.glsl460(Map.of())))
-                            .asUtf8Text());
-            String resolveFragDepth = GlslPostProcessor.stripResolveSamplerSuffixes(
-                    compiler.compile(CompileRequest.classpath(
-                            "resolve", "fragmentMain",
-                            ShaderCompileOptions.glsl460(Map.of("VOXELC_WRITE_DEPTH", "1"))))
-                            .asUtf8Text());
-            String resolveFragDiff = GlslPostProcessor.stripResolveSamplerSuffixes(
-                    compiler.compile(CompileRequest.classpath(
-                            "resolve", "fragmentMain",
-                            ShaderCompileOptions.glsl460(Map.of("VOXELC_DIFF_COMPARE", "1"))))
-                            .asUtf8Text());
-
-            long elapsedMs = Math.max(0L, (nanoTimeSupplier.getAsLong() - startNanos) / 1_000_000L);
-            return new VoxelCLiveRenderer.CompiledPipelineBundle(
-                    spirvByPass,
-                    resolveVert,
-                    resolveFragNoDepth,
-                    resolveFragDepth,
-                    resolveFragDiff,
-                    elapsedMs,
-                    backendProfile,
-                    specConstants,
-                    null);
-        }
-    }
-
-    /**
-     * Clamps {@link dev.voxelc.core.hardware.CapabilityEvaluator#resolveProfile} output to
-     * SSBO-backed profiles until {@code ViewportResources} allocates an {@code R64_UINT} storage
-     * image visibility buffer.
-     */
-    static BackendProfile clampToSupportedLiveProfile(BackendProfile requested) {
-        if (requested == null) {
-            return BackendProfile.BASELINE_SSBO;
-        }
-        return requested.usesImage64VisBuffer() ? BackendProfile.IMR_SSBO_MINMAX : requested;
     }
 
     @Override

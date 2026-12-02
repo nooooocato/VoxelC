@@ -62,7 +62,7 @@ final class ResizeDoesNotRecompileShadersTest {
 
             renderer.prewarmShadersAsync().get(30, TimeUnit.SECONDS);
             renderer.onLevelRenderFrame(1280, 720);
-            assertEquals(VoxelCLiveRenderer.PipelineState.READY, renderer.pipelineState());
+            assertEquals(ShaderPipelineManager.PipelineState.READY, renderer.pipelineState());
             assertEquals(0, renderer.shaderRecompileCount(),
                     "pre-warm must not count as a resize-driven recompile");
 
@@ -70,7 +70,7 @@ final class ResizeDoesNotRecompileShadersTest {
             int[][] sizes = {{1920, 1009}, {1280, 720}, {2560, 1440}, {800, 600}, {1920, 1009}};
             for (int[] size : sizes) {
                 renderer.onLevelRenderFrame(size[0], size[1]);
-                assertEquals(VoxelCLiveRenderer.PipelineState.READY, renderer.pipelineState(),
+                assertEquals(ShaderPipelineManager.PipelineState.READY, renderer.pipelineState(),
                         "pipeline must stay READY at " + size[0] + "x" + size[1]);
                 Thread.sleep(30);
                 renderer.onLevelRenderFrame(size[0], size[1]);
@@ -83,7 +83,7 @@ final class ResizeDoesNotRecompileShadersTest {
                             + renderer.shaderRecompileCount());
             assertEquals(1, compilerCreations.get(),
                     "exactly one ShaderCompilerBackend instance should ever be created");
-            assertEquals(VoxelCLiveRenderer.PipelineState.READY, renderer.pipelineState());
+            assertEquals(ShaderPipelineManager.PipelineState.READY, renderer.pipelineState());
         }
     }
 

@@ -21,7 +21,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 /**
  * Red-phase tests verifying FR-1 seamless hot reload:
  * <ul>
- *   <li>Once {@link VoxelCLiveRenderer.PipelineState#READY} is reached, queued F9 reloads keep
+ *   <li>Once {@link ShaderPipelineManager.PipelineState#READY} is reached, queued F9 reloads keep
  *       {@code READY} throughout background compilation (never flashing vanilla).</li>
  *   <li>If a hot-reload fails, {@code READY} is preserved and the previous working bundle stays active.</li>
  * </ul>
@@ -76,13 +76,13 @@ final class VoxelCLiveRendererHotReloadTest {
                 clock::get)) {
 
             long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(30);
-            while (renderer.pipelineState() != VoxelCLiveRenderer.PipelineState.READY
+            while (renderer.pipelineState() != ShaderPipelineManager.PipelineState.READY
                     && System.nanoTime() < deadline) {
                 clock.addAndGet(16_000_000L);
                 renderer.onLevelRenderFrame(1920, 1080);
                 Thread.sleep(10L);
             }
-            assertEquals(VoxelCLiveRenderer.PipelineState.READY, renderer.pipelineState());
+            assertEquals(ShaderPipelineManager.PipelineState.READY, renderer.pipelineState());
 
             // Queue F9 reload that will block in background and then fail.
             assertTrue(renderer.queueShaderReload());
@@ -91,7 +91,7 @@ final class VoxelCLiveRendererHotReloadTest {
 
             assertTrue(reloadStarted.await(5, TimeUnit.SECONDS), "reload should start on background thread");
             // While background compile is in-flight, pipelineState MUST stay READY.
-            assertEquals(VoxelCLiveRenderer.PipelineState.READY, renderer.pipelineState(),
+            assertEquals(ShaderPipelineManager.PipelineState.READY, renderer.pipelineState(),
                     "pipelineState must remain READY during background hot-reload");
 
             allowReloadFinish.countDown();
@@ -103,7 +103,7 @@ final class VoxelCLiveRendererHotReloadTest {
                 Thread.sleep(10L);
             }
 
-            assertEquals(VoxelCLiveRenderer.PipelineState.READY, renderer.pipelineState(),
+            assertEquals(ShaderPipelineManager.PipelineState.READY, renderer.pipelineState(),
                     "pipelineState must stay READY when a hot-reload fails with a working pipeline");
             assertTrue(renderer.lastError().contains("Simulated F9 syntax error"),
                     "lastError should surface the hot-reload failure reason");

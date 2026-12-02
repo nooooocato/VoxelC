@@ -63,7 +63,7 @@ final class VoxelCLiveRendererTest {
                 "NVIDIA GeForce GTX 1070", 0x10DE, "IMR_DESKTOP", "1.3.0",
                 15, 32, 49152, 8L << 30, true, false, true, true,
                 24, 12, 512, 12, 8);
-        java.util.Map<String, String> macros = VoxelCGpuBridge.buildComputeCompileMacros(hw, false, true);
+        java.util.Map<String, String> macros = ShaderPipelineManager.buildComputeCompileMacros(hw, false, true);
         assertEquals("12", macros.get("RASTER_BATCH_SIZE"));
         assertEquals("8", macros.get("TRANSLUCENT_BATCH_SIZE"));
         assertEquals("512", macros.get("CUTOUT_COMPACT_CAP"));
@@ -84,7 +84,7 @@ final class VoxelCLiveRendererTest {
                 "Mali-G78", 0x13B5, "TBDR_MOBILE", "1.2.0",
                 14, 16, 32768, 4L << 30, true, false, true, false,
                 16, 8, 256, 8, 4);
-        java.util.Map<String, String> mobileMacros = VoxelCGpuBridge.buildComputeCompileMacros(mobile, true, false);
+        java.util.Map<String, String> mobileMacros = ShaderPipelineManager.buildComputeCompileMacros(mobile, true, false);
         assertEquals("256", mobileMacros.get("CUTOUT_COMPACT_CAP"));
         assertEquals("1", mobileMacros.get("USE_SHARED_INT64_ATOMICS"));
     }
@@ -123,7 +123,7 @@ final class VoxelCLiveRendererTest {
             assertEquals(3, recorded.size());
             assertEquals(DebugViewMode.OFF, recorded.get(1).viewMode());
             assertEquals(16.5, recorded.get(1).frameIntervalMs(), 1e-3);
-            assertEquals(VoxelCLiveRenderer.PipelineState.UNINITIALIZED, renderer.pipelineState());
+            assertEquals(ShaderPipelineManager.PipelineState.UNINITIALIZED, renderer.pipelineState());
         }
     }
 
@@ -145,19 +145,19 @@ final class VoxelCLiveRendererTest {
             renderer.onLevelRenderFrame(1280, 720);
             assertEquals(CapabilityEvaluator.BackendStatus.ACTIVE, controller.backendStatus());
             assertTrue(
-                    renderer.pipelineState() == VoxelCLiveRenderer.PipelineState.COMPILING_SHADERS
-                            || renderer.pipelineState() == VoxelCLiveRenderer.PipelineState.READY);
+                    renderer.pipelineState() == ShaderPipelineManager.PipelineState.COMPILING_SHADERS
+                            || renderer.pipelineState() == ShaderPipelineManager.PipelineState.READY);
 
             // Poll frames until background Slang compilation finishes.
             long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(15);
-            while (renderer.pipelineState() != VoxelCLiveRenderer.PipelineState.READY
+            while (renderer.pipelineState() != ShaderPipelineManager.PipelineState.READY
                     && System.nanoTime() < deadline) {
                 Thread.sleep(20);
                 clockNanos.addAndGet(16_000_000L);
                 renderer.onLevelRenderFrame(1280, 720);
             }
 
-            assertEquals(VoxelCLiveRenderer.PipelineState.READY, renderer.pipelineState(),
+            assertEquals(ShaderPipelineManager.PipelineState.READY, renderer.pipelineState(),
                     "All 11 compute passes + resolve.slang must compile cleanly to READY; lastError=" + renderer.lastError());
             assertEquals("", renderer.lastError());
 
@@ -184,7 +184,7 @@ final class VoxelCLiveRendererTest {
 
             boolean ok = renderer.reloadShadersImmediate();
             assertFalse(ok);
-            assertEquals(VoxelCLiveRenderer.PipelineState.FALLBACK_ERROR, renderer.pipelineState());
+            assertEquals(ShaderPipelineManager.PipelineState.FALLBACK_ERROR, renderer.pipelineState());
             assertEquals(CapabilityEvaluator.BackendStatus.INIT_FAILED, controller.backendStatus());
             assertEquals(DebugViewMode.OFF, controller.viewMode());
             assertTrue(controller.failureReason().contains("Synthetic Slang native library load failure"));
@@ -207,7 +207,7 @@ final class VoxelCLiveRendererTest {
             renderer.onLevelRenderFrame(1280, 720);
             assertEquals(CapabilityEvaluator.BackendStatus.UNSUPPORTED_BACKEND, controller.backendStatus());
             assertFalse(controller.failureReason().isBlank());
-            assertEquals(VoxelCLiveRenderer.PipelineState.UNINITIALIZED, renderer.pipelineState());
+            assertEquals(ShaderPipelineManager.PipelineState.UNINITIALIZED, renderer.pipelineState());
             assertFalse(renderer.isTerrainReadyForTakeover());
         }
     }
@@ -254,7 +254,7 @@ final class VoxelCLiveRendererTest {
             renderer.prewarmShadersAsync().get(15, TimeUnit.SECONDS);
             // First rendered frame picks up the pre-compiled bundle immediately without stalling.
             renderer.onLevelRenderFrame(1280, 720);
-            assertEquals(VoxelCLiveRenderer.PipelineState.READY, renderer.pipelineState(),
+            assertEquals(ShaderPipelineManager.PipelineState.READY, renderer.pipelineState(),
                     "Pre-warmed shaders must already be READY on first render frame; lastError=" + renderer.lastError());
             assertEquals("", renderer.lastError());
         }
@@ -390,7 +390,7 @@ final class VoxelCLiveRendererTest {
                     }
                 };
 
-        VoxelCLiveRenderer.CompiledPipelineBundle bundle = VoxelCGpuBridge.compileAllShaders(
+        CompiledPipelineBundle bundle = ShaderPipelineManager.compileAllShaders(
                 () -> recordingBackend,
                 System::nanoTime,
                 snapshot,

@@ -7,6 +7,7 @@ import dev.voxelc.adapter.debug.CrosshairRenderInspector;
 import dev.voxelc.adapter.hud.CompactF3HudFormatter;
 import dev.voxelc.adapter.hud.F3LinePadder;
 import dev.voxelc.adapter.port.VulkanBackendPort;
+import dev.voxelc.adapter.render.ShaderPipelineManager;
 import dev.voxelc.adapter.render.VoxelCLiveRenderer;
 import dev.voxelc.adapter.world.TerrainCoordinator;
 import dev.voxelc.api.DiagnosticsSpi;
@@ -192,7 +193,7 @@ public final class VoxelCClientMod implements ClientModInitializer {
                         0,
                         active.config().maxResidentSections(),
                         0,
-                        VoxelCLiveRenderer.PipelineState.UNINITIALIZED.name(),
+                        ShaderPipelineManager.PipelineState.UNINITIALIZED.name(),
                         active.failureReason());
         List<String> rawLines = CompactF3HudFormatter.buildHudLines(snapshot, active.config().detailedF3Mode());
         List<String> padded = F3LinePadder.padLines(rawLines, fontWidth);

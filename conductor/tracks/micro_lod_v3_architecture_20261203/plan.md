@@ -11,19 +11,19 @@
   - [x] 实现 `LodSlangTableGenerator` 生成 `common/lod_profile_table.slang`，并提供 classpath 默认兜底文件 `common/lod_profile_table.slang`
   - [x] 删除手写 `MicroLodConfigParser.java` 及其旧解析测试
   - [x] 运行 `./gradlew :voxelc-core:test` 确认 Green Phase 通过
-- [~] Task: Phase Verification & Checkpoint (Refer to workflow.md)
+- [x] Task: Phase Verification & Checkpoint (Refer to workflow.md) [checkpoint: 7712ba4]
 
 ## Phase 2: GPU 着色器瘦身与撤回 `uLodProfiles` SSBO 侵入管线
-- [ ] Task: 更新 Shader 契约测试与描述符绑定测试（Red Phase）
-  - [ ] 更新 `PhysicalCutoutLodShaderContractTest`、`HiZPhase2AndPrecisionContractTest`、`PerQuadHiZCullingContractTest`、`ComputeDispatchAndDescriptorPlanTest`、`VulkanRuntimeTest`：断言 `QUAD_SETUP` 回归 `16 SSBO + 2 Sampler`、`cutout_lod.slang` 零方块语义常量且使用 `kLodProfiles` + `kLodGlobalTuning`
-  - [ ] 运行 `./gradlew :voxelc-core:test` 确认 Red Phase 失败
-- [ ] Task: 撤回 `uLodProfiles` SSBO 并重写零方块语义 GPU 内核（Green Phase）
-  - [ ] 撤回 `ViewportResourceSet`、`VmaVulkanRuntime`、`ComputePassId`、`ComputeDispatchTemplate`、`VulkanFrameExecutor`、`VoxelCGpuBridge`、`LazyOverlayTargetsTest` 中的 `uLodProfiles` SSBO 绑定与上传代码
-  - [ ] 更新 `v2_types.slang` 暴露 `packedMeta[31:16]` 预烘焙字段解码器，移除硬编码的方块语义 `LOD_PROFILE_*` 常量
-  - [ ] 彻底瘦身 `cutout_lod.slang`：删除旧版 ~400 行 `evalCutoutLod*` / `evalCropGridCollapse` / `evalEmissiveMultiPlaneCollapse` / `shouldCullClutterQuad` 与硬编码调教常数，重写为 `pid == 0u` 短路 + Section 级 `groupshared` 仰角增益 + 4 个正交通用原语
-  - [ ] 更新 `quad_setup.slang`、`shading_common.slang`、`debug_blit.slang` 统一读取 `common/lod_profile_table.slang` 编译期常量（彻底消除链条拉伸 UV 错位，且 `shading_common` 实心化防过曝系数来自 `kLodGlobalTuning`）
-  - [ ] 运行 `./gradlew :voxelc-core:test` 确认 SPIR-V 1.5 编译与 `ArrayStride` 全部通过
-- [ ] Task: Phase Verification & Checkpoint (Refer to workflow.md)
+- [x] Task: 更新 Shader 契约测试与描述符绑定测试（Red Phase）
+  - [x] 更新 `PhysicalCutoutLodShaderContractTest`、`HiZPhase2AndPrecisionContractTest`、`PerQuadHiZCullingContractTest`、`ComputeDispatchAndDescriptorPlanTest`、`VulkanRuntimeTest`：断言 `QUAD_SETUP` 回归 `16 SSBO + 2 Sampler`、`cutout_lod.slang` 零方块语义常量且使用 `kLodProfiles` + `kLodGlobalTuning`
+  - [x] 运行 `./gradlew :voxelc-core:test` 确认 Red Phase 失败
+- [x] Task: 撤回 `uLodProfiles` SSBO 并重写零方块语义 GPU 内核（Green Phase） [02d9136]
+  - [x] 撤回 `ViewportResourceSet`、`VmaVulkanRuntime`、`ComputePassId`、`ComputeDispatchTemplate`、`VulkanFrameExecutor`、`VoxelCGpuBridge`、`LazyOverlayTargetsTest` 中的 `uLodProfiles` SSBO 绑定与上传代码
+  - [x] 更新 `v2_types.slang` 暴露 `packedMeta[31:16]` 预烘焙字段解码器，移除硬编码的方块语义 `LOD_PROFILE_*` 常量
+  - [x] 彻底瘦身 `cutout_lod.slang`：删除旧版 ~400 行 `evalCutoutLod*` / `evalCropGridCollapse` / `evalEmissiveMultiPlaneCollapse` / `shouldCullClutterQuad` 与硬编码调教常数，重写为 `pid == 0u` 短路 + Section 级 `groupshared` 仰角增益 + 4 个正交通用原语
+  - [x] 更新 `quad_setup.slang`、`shading_common.slang`、`debug_blit.slang` 统一读取 `common/lod_profile_table.slang` 编译期常量（彻底消除链条拉伸 UV 错位，且 `shading_common` 实心化防过曝系数来自 `kLodGlobalTuning`）
+  - [x] 运行 `./gradlew :voxelc-core:test` 确认 SPIR-V 1.5 编译与 `ArrayStride` 全部通过
+- [~] Task: Phase Verification & Checkpoint (Refer to workflow.md)
 
 ## Phase 3: Core `QuadLodBaker` 与 Adapter Gson / 原版 `parent` 原型扫描接线
 - [ ] Task: 编写 Gson 配置加载、原版 `parent` 原型扫描与拓扑预烘焙 TDD 测试（Red Phase）

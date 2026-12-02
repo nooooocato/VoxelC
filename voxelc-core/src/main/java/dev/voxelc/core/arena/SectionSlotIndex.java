@@ -136,6 +136,10 @@ final class SectionSlotIndex {
         }
     }
 
+    int size() {
+        return size;
+    }
+
     private static int mix(long k) {
         k ^= (k >>> 33);
         k *= 0xff51afd7ed558ccdL;

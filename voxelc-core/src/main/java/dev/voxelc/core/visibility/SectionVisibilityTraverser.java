@@ -276,7 +276,12 @@ public final class SectionVisibilityTraverser {
                     }
                 } else if (tail < MAX_QUEUE_CAPACITY
                         && markAirVisited(nx, ny, nz, camSecX, camSecY, camSecZ)) {
-                    if (acceptMissing) {
+                    int emptyVisMask = arena.emptySectionVisibilityMask(nx, ny, nz);
+                    if (emptyVisMask == SectionVisibilityBuilder.NONE_VISIBLE) {
+                        // Buried 0-quad solid stone occluder: blocks cave sightline with zero GPU slot.
+                        continue;
+                    }
+                    if (acceptMissing && emptyVisMask < 0) {
                         acceptMissing = missingVisitor.onMissingSection(nx, ny, nz);
                     }
                     queueX[tail] = nx;

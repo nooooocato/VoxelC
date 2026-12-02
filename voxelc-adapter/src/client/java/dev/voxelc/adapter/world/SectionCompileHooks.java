@@ -1,9 +1,11 @@
 package dev.voxelc.adapter.world;
 
+import it.unimi.dsi.fastutil.longs.LongIterator;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.locks.StampedLock;
+import java.util.function.LongConsumer;
 import net.minecraft.client.renderer.chunk.RenderSectionRegion;
 import net.minecraft.client.renderer.chunk.SectionCompiler;
 import net.minecraft.client.renderer.chunk.VisGraph;
@@ -158,6 +160,21 @@ public final class SectionCompileHooks {
         stamp = KNOWN_NON_EMPTY_LOCK.readLock();
         try {
             return KNOWN_NON_EMPTY_SECTIONS.contains(sectionNode);
+        } finally {
+            KNOWN_NON_EMPTY_LOCK.unlockRead(stamp);
+        }
+    }
+
+    /**
+     * Visits every known-non-empty packed section coordinate without boxing under a shared read lock.
+     */
+    public static void forEachKnownNonEmpty(LongConsumer consumer) {
+        long stamp = KNOWN_NON_EMPTY_LOCK.readLock();
+        try {
+            LongIterator it = KNOWN_NON_EMPTY_SECTIONS.iterator();
+            while (it.hasNext()) {
+                consumer.accept(it.nextLong());
+            }
         } finally {
             KNOWN_NON_EMPTY_LOCK.unlockRead(stamp);
         }

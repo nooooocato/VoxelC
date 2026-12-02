@@ -57,6 +57,8 @@ public final class VmaRegionArena implements SectionSortOrder.ResidentSectionSou
     private final RegionArenaAllocator generalQuadAllocator;
     private final Map<SectionKey, ResidentSection> residents = new HashMap<>();
     private final SectionSlotIndex slotIndex = new SectionSlotIndex(1024);
+    /** CPU-only 15-bit visibility masks for 0-quad opaque occluders (e.g. buried solid stone), using zero GPU slots. */
+    private final SectionSlotIndex opaqueEmptyIndex = new SectionSlotIndex(4096);
     private final ResidentSection[] slotToResident = new ResidentSection[PrimId.MAX_RESIDENT_SECTIONS];
     private final long[] slotLastUsedFrame = new long[PrimId.MAX_RESIDENT_SECTIONS];
     private final short[] slotVisibilityMasks = new short[PrimId.MAX_RESIDENT_SECTIONS];
@@ -227,6 +229,7 @@ public final class VmaRegionArena implements SectionSortOrder.ResidentSectionSou
                 key, sectionSlot, voxelOffset, voxelQuadCount, generalOffset, generalQuadCount, frameIndex);
         residents.put(key, updated);
         slotIndex.put(key.sx(), key.sy(), key.sz(), sectionSlot);
+        opaqueEmptyIndex.remove(key.sx(), key.sy(), key.sz());
         slotToResident[sectionSlot] = updated;
         slotLastUsedFrame[sectionSlot] = frameIndex;
         slotVisibilityMasks[sectionSlot] = visibilityMask;
@@ -244,6 +247,40 @@ public final class VmaRegionArena implements SectionSortOrder.ResidentSectionSou
         }
         mutationVersion++;
         return updated;
+    }
+
+    /**
+     * Records a 0-quad section without consuming any GPU {@code sectionSlot} or PCIe upload bandwidth.
+     *
+     * <p>If the section was previously GPU-resident, its GPU slot and quad spans are freed immediately.
+     * Non-trivial occluders (such as {@code NONE_VISIBLE} buried solid stone) are retained in a tiny
+     * CPU-only primitive index so {@code SectionVisibilityTraverser} preserves cave occlusion for free.
+     */
+    public void recordEmptySection(SectionKey key, short visibilityMask) {
+        Objects.requireNonNull(key, "key");
+        if (residents.containsKey(key)) {
+            evictSection(key);
+        }
+        if (visibilityMask != SectionVisibilityBuilder.ALL_VISIBLE) {
+            opaqueEmptyIndex.put(key.sx(), key.sy(), key.sz(), visibilityMask & 0x7FFF);
+            mutationVersion++;
+        } else if (opaqueEmptyIndex.getSlot(key.sx(), key.sy(), key.sz()) >= 0) {
+            opaqueEmptyIndex.remove(key.sx(), key.sy(), key.sz());
+            mutationVersion++;
+        }
+    }
+
+    /**
+     * Returns the CPU-only 15-bit visibility mask for a 0-quad opaque section at {@code (sx, sy, sz)},
+     * or {@code -1} if no 0-quad occluder is recorded at that coordinate.
+     */
+    public int emptySectionVisibilityMask(int sx, int sy, int sz) {
+        return opaqueEmptyIndex.getSlot(sx, sy, sz);
+    }
+
+    /** Returns the number of 0-quad opaque occluder sections tracked on CPU (using zero GPU slots). */
+    public int opaqueEmptyCount() {
+        return opaqueEmptyIndex.size();
     }
 
     /** Returns whether {@code OCCUPANCY_BITMAP} uploads are currently enabled (FR-3). */
@@ -686,6 +723,7 @@ public final class VmaRegionArena implements SectionSortOrder.ResidentSectionSou
         }
         residents.clear();
         slotIndex.clear();
+        opaqueEmptyIndex.clear();
         Arrays.fill(slotToResident, null);
         Arrays.fill(slotLastUsedFrame, 0L);
         Arrays.fill(slotVisibilityMasks, SectionVisibilityBuilder.ALL_VISIBLE);

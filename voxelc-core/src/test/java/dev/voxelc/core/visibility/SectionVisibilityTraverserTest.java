@@ -289,6 +289,36 @@ class SectionVisibilityTraverserTest {
         }
     }
 
+    @Test
+    void zeroQuadOpaqueOccludersBlockCavesWithoutConsumingGpuSectionSlots() {
+        RecordingArenaPoolBackend backend = new RecordingArenaPoolBackend();
+        try (VmaRegionArena arena = new VmaRegionArena(backend, 1024, 64)) {
+            // Record a solid 0-quad rock shell around camera using recordEmptySection (0 GPU slots!).
+            for (int dy = -1; dy <= 1; dy++) {
+                for (int dz = -1; dz <= 1; dz++) {
+                    for (int dx = -1; dx <= 1; dx++) {
+                        if (dx == 0 && dy == 0 && dz == 0) {
+                            continue;
+                        }
+                        arena.recordEmptySection(new SectionKey(dx, dy, dz), SectionVisibilityBuilder.NONE_VISIBLE);
+                    }
+                }
+            }
+            assertEquals(0, arena.residentCount(), "0-quad opaque occluders must consume zero GPU sectionSlots");
+            assertEquals(26, arena.opaqueEmptyCount());
+
+            int sealedCave = uploadSection(arena, 0, 0, -4, SectionVisibilityBuilder.ALL_VISIBLE);
+            assertEquals(1, arena.residentCount(), "Only the renderable cave section should consume a GPU slot");
+
+            SectionVisibilityTraverser traverser = new SectionVisibilityTraverser();
+            int[] outSlots = new int[64];
+            int count = traverser.traverse(
+                    arena, lookingNorthFrustumPlanes(), 8.0, 8.0, 8.0, 8, 8, outSlots);
+            assertEquals(-1, indexOf(outSlots, count, sealedCave),
+                    "CPU-only 0-quad opaque occluders must still cull sealed caves behind them");
+        }
+    }
+
     private static int indexOf(int[] arr, int count, int target) {
         for (int i = 0; i < count; i++) {
             if (arr[i] == target) {

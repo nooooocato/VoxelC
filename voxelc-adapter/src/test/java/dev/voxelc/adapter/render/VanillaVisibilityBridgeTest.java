@@ -97,8 +97,8 @@ class VanillaVisibilityBridgeTest {
         RecordingArenaPoolBackend backend = new RecordingArenaPoolBackend();
         try (VmaRegionArena arena = new VmaRegionArena(backend, 1024, 64)) {
             uploadSection(arena, new SectionKey(0, 0, 0), SectionVisibilityBuilder.ALL_VISIBLE);
-            // Mark 8 absent in-frustum sections as known non-empty (e.g. previously evicted).
-            for (int z = -1; z >= -8; z--) {
+            // Mark 14 absent in-frustum sections as known non-empty (e.g. previously evicted).
+            for (int z = -1; z >= -14; z--) {
                 dev.voxelc.adapter.world.SectionCompileHooks.markSectionNonEmpty(
                         net.minecraft.core.SectionPos.asLong(0, 0, z), true);
             }
@@ -108,9 +108,9 @@ class VanillaVisibilityBridgeTest {
             float[] planes = wideForwardFrustumPlanes();
             java.util.List<int[]> recovered = new java.util.ArrayList<>();
 
-            // Frame 1: (0,0,-2) is already tracked -> skipped; remaining capped at MAX_RECOVERY_PER_FRAME (6).
+            // Frame 1: (0,0,-2) is already tracked -> skipped; remaining capped at MAX_RECOVERY_PER_FRAME (12).
             bridge.preparePrimaryCameraDispatch(
-                    arena, 12, planes, 8.0, 8.0, 8.0, outSlots,
+                    arena, 16, planes, 8.0, 8.0, 8.0, outSlots,
                     1L,
                     (sx, sy, sz) -> sx == 0 && sy == 0 && sz == -2,
                     (sx, sy, sz) -> recovered.add(new int[]{sx, sy, sz}));
@@ -120,15 +120,28 @@ class VanillaVisibilityBridgeTest {
             assertFalse(recovered.stream().anyMatch(c -> c[2] == -2),
                     "Already-tracked section must not be re-requested");
 
-            // Frame 2 (1 frame later): follow-up waits >= 2 frames; Frame 3 recovers the remaining 1 section (-8).
+            // Frame 3: follow-up recovers the remaining 1 section (-14).
             bridge.preparePrimaryCameraDispatch(
-                    arena, 12, planes, 8.0, 8.0, 8.0, outSlots,
+                    arena, 16, planes, 8.0, 8.0, 8.0, outSlots,
                     3L,
                     (sx, sy, sz) -> sx == 0 && sy == 0 && sz == -2,
                     (sx, sy, sz) -> recovered.add(new int[]{sx, sy, sz}));
-            assertEquals(7, recovered.size(),
+            assertEquals(13, recovered.size(),
                     "Follow-up frame must recover remaining absent section without re-triggering cooled-down ones");
-            assertEquals(-8, recovered.get(6)[2]);
+            assertEquals(-14, recovered.get(12)[2]);
+
+            // Bypass mode (camera inside solid) also recovers newly evicted known-non-empty underground sections.
+            dev.voxelc.adapter.world.SectionCompileHooks.markSectionNonEmpty(
+                    net.minecraft.core.SectionPos.asLong(0, -2, -3), true);
+            java.util.List<int[]> bypassRecovered = new java.util.ArrayList<>();
+            bridge.preparePrimaryCameraDispatch(
+                    arena, 16, planes, 8.0, 8.0, 8.0, outSlots,
+                    5L,
+                    (_, _, _) -> false,
+                    (sx, sy, sz) -> bypassRecovered.add(new int[]{sx, sy, sz}),
+                    true);
+            assertTrue(bypassRecovered.stream().anyMatch(c -> c[0] == 0 && c[1] == -2 && c[2] == -3),
+                    "Bypass mode must still recover absent known-non-empty underground sections");
         } finally {
             dev.voxelc.adapter.world.SectionCompileHooks.clearKnownNonEmptySections();
         }

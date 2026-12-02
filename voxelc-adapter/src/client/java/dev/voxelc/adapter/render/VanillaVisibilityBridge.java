@@ -21,7 +21,7 @@ import net.minecraft.core.SectionPos;
  */
 final class VanillaVisibilityBridge {
 
-    static final int MAX_RECOVERY_PER_FRAME = 6;
+    static final int MAX_RECOVERY_PER_FRAME = 12;
     static final long RECOVERY_COOLDOWN_FRAMES = 60L;
     private static final int MAX_COOLDOWN_ENTRIES = 4096;
 
@@ -216,7 +216,6 @@ final class VanillaVisibilityBridge {
         }
         long arenaVer = arena.mutationVersion();
         boolean needsRecoveryFollowUp = recoveryAction != null
-                && !bypassCaveCulling
                 && lastTraversalCappedRecovery
                 && (frameIndex - lastRecoveryFrame) >= 2L;
         if (!needsRecoveryFollowUp
@@ -266,12 +265,100 @@ final class VanillaVisibilityBridge {
                 missingVisitor,
                 bypassCaveCulling
         );
+        if (bypassCaveCulling && recoveryAction != null) {
+            recoveredCount[0] = recoverMissingInBypassMode(
+                    arena, Math.max(1, maxFrustumDistance), frustumPlanes,
+                    camX, camY, camZ, frameIndex, trackedPredicate, recoveryAction);
+        }
         lastTraversalCappedRecovery = recoveredCount[0] >= MAX_RECOVERY_PER_FRAME;
         if (recoveredCount[0] > 0) {
             lastRecoveryFrame = frameIndex;
         }
         markDispatchClean(frustumPlanes, maxFrustumDistance, camX, camY, camZ, arenaVer);
         lastDispatchedCount = count;
+        return count;
+    }
+
+    private final long[] bypassRecoveryNodes = new long[MAX_RECOVERY_PER_FRAME];
+    private final long[] bypassRecoveryDistSq = new long[MAX_RECOVERY_PER_FRAME];
+
+    private int recoverMissingInBypassMode(
+            VmaRegionArena arena,
+            int maxDist,
+            float[] frustumPlanes,
+            double camX,
+            double camY,
+            double camZ,
+            long frameIndex,
+            SectionCoordPredicate trackedPredicate,
+            SectionRecoveryAction recoveryAction
+    ) {
+        int camSecX = Math.floorDiv((int) Math.floor(camX), 16);
+        int camSecY = Math.floorDiv((int) Math.floor(camY), 16);
+        int camSecZ = Math.floorDiv((int) Math.floor(camZ), 16);
+        int[] selected = {0};
+        long[] worstDistSq = {Long.MIN_VALUE};
+        int[] worstIdx = {0};
+
+        SectionCompileHooks.forEachKnownNonEmpty(node -> {
+            int sx = SectionPos.x(node);
+            int sz = SectionPos.z(node);
+            int chebXz = Math.max(Math.abs(sx - camSecX), Math.abs(sz - camSecZ));
+            if (chebXz > maxDist) {
+                return;
+            }
+            int sy = SectionPos.y(node);
+            if (arena.containsSection(sx, sy, sz)) {
+                return;
+            }
+            if (trackedPredicate != null && trackedPredicate.test(sx, sy, sz)) {
+                return;
+            }
+            long prevFrame = recoveryCooldownByNode.get(node);
+            if (prevFrame != Long.MIN_VALUE && (frameIndex - prevFrame) < RECOVERY_COOLDOWN_FRAMES) {
+                return;
+            }
+            long dx = (long) sx - camSecX;
+            long dy = (long) sy - camSecY;
+            long dz = (long) sz - camSecZ;
+            long distSq = dx * dx + dy * dy + dz * dz;
+            if (selected[0] == MAX_RECOVERY_PER_FRAME && distSq >= worstDistSq[0]) {
+                return;
+            }
+            if (chebXz > 1 && !SectionFrustumCuller.intersectsSection(
+                    frustumPlanes, sx, sy, sz, camX, camY, camZ)) {
+                return;
+            }
+            if (selected[0] < MAX_RECOVERY_PER_FRAME) {
+                int idx = selected[0]++;
+                bypassRecoveryNodes[idx] = node;
+                bypassRecoveryDistSq[idx] = distSq;
+                if (distSq > worstDistSq[0]) {
+                    worstDistSq[0] = distSq;
+                    worstIdx[0] = idx;
+                }
+            } else {
+                bypassRecoveryNodes[worstIdx[0]] = node;
+                bypassRecoveryDistSq[worstIdx[0]] = distSq;
+                long newWorst = -1L;
+                int newWorstIdx = 0;
+                for (int i = 0; i < MAX_RECOVERY_PER_FRAME; i++) {
+                    if (bypassRecoveryDistSq[i] > newWorst) {
+                        newWorst = bypassRecoveryDistSq[i];
+                        newWorstIdx = i;
+                    }
+                }
+                worstDistSq[0] = newWorst;
+                worstIdx[0] = newWorstIdx;
+            }
+        });
+
+        int count = selected[0];
+        for (int i = 0; i < count; i++) {
+            long node = bypassRecoveryNodes[i];
+            recoveryCooldownByNode.put(node, frameIndex);
+            recoveryAction.recover(SectionPos.x(node), SectionPos.y(node), SectionPos.z(node));
+        }
         return count;
     }
 

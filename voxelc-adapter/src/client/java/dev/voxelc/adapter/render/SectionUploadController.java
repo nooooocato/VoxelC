@@ -188,12 +188,21 @@ final class SectionUploadController {
             visibilityMask = SectionVisibilityBuilder.build(snap.solidOpaque(), snap.solidVoxelCount());
         }
 
+        VmaRegionArena.SectionKey sectionKey =
+                new VmaRegionArena.SectionKey(sec.sectionX(), sec.sectionY(), sec.sectionZ());
+        boolean hasRenderableQuads = voxelQuadCount > 0 || generalQuadCount > 0;
         SectionCompileHooks.markSectionNonEmpty(
                 SectionPos.asLong(sec.sectionX(), sec.sectionY(), sec.sectionZ()),
-                voxelQuadCount > 0 || generalQuadCount > 0);
+                hasRenderableQuads);
+        if (!hasRenderableQuads) {
+            // 0-quad sections (pure air or completely buried solid rock) need zero GPU sectionSlots
+            // and zero PCIe staging bandwidth; opaque occluders are kept in VmaRegionArena's CPU set.
+            arena.recordEmptySection(sectionKey, visibilityMask);
+            return false;
+        }
 
         return arena.uploadSection(
-                new VmaRegionArena.SectionKey(sec.sectionX(), sec.sectionY(), sec.sectionZ()),
+                sectionKey,
                 voxelBuf, voxelQuadCount,
                 generalBuf, generalQuadCount,
                 occBuf,

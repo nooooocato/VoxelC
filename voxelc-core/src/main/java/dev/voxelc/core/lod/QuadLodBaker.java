@@ -4,10 +4,7 @@ import dev.voxelc.core.layout.GeneralQuadLayout;
 import dev.voxelc.core.layout.LodProfileLayout;
 import dev.voxelc.core.layout.QuadDirection;
 import java.util.ArrayList;
-import java.util.Comparator;
-import java.util.HashMap;
 import java.util.List;
-import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.function.Supplier;
@@ -26,8 +23,7 @@ public final class QuadLodBaker {
     private static final float OPPOSITE_NORMAL_DOT = -0.92f;
     private static final float COPLANAR_DIST_MAX = 0.12f;
     private static final float PAIR_CENTER_DIST_SQ_MAX = 0.25f;
-    private static final float FULL_CELL_CHAIN_MIN_SPAN = 0.95f;
-    private static final float POS_QUANT_SCALE = 64.0f;
+    static final float FULL_CELL_CHAIN_MIN_SPAN = 0.95f;
 
     /**
      * Immutable Stream 1 input quad descriptor agnostic of Minecraft classes.
@@ -139,7 +135,8 @@ public final class QuadLodBaker {
                     && (evX * evX + evY * evY + evZ * evZ) >= 0.25f) {
                 wideEmissive++;
             }
-            QuadDirection verticalDir = resolveDominantVerticalDir(euX, euY, euZ, evX, evY, evZ, q.cardinalHint());
+            QuadDirection verticalDir = GeneralQuadLodEncoder.resolveDominantVerticalDir(
+                    euX, euY, euZ, evX, evY, evZ, q.cardinalHint());
             if (verticalDir != null) {
                 float cx = 0.5f * (q.p1x() + q.p3x()) - cellX;
                 float cz = 0.5f * (q.p1z() + q.p3z()) - cellZ;
@@ -297,70 +294,7 @@ public final class QuadLodBaker {
             int[] blockStateHashes,
             CompiledLodTable table
     ) {
-        if (stream1 == null || stream1.size() < 2) {
-            return;
-        }
-        int promotedChainSlot = table != null
-                ? table.resolveSlot(new CompiledLodTable.MatchInput(
-                        null, Set.of(), ModelPrototype.FLAT_SHEET, "CUTOUT", false, true, 0))
-                : 0;
-        Map<ChainRunKey, List<ChainCandidate>> groups = new HashMap<>();
-        for (int i = 0; i < stream1.size(); i++) {
-            GeneralQuadLayout.GeneralQuad q = stream1.get(i);
-            int slot = GeneralQuadLayout.lodProfileId(q.packedMeta());
-            if (slot == GeneralQuadLayout.CUTOUT_LOD_PROTECTED) {
-                continue;
-            }
-            if (table != null) {
-                LodRuleSpec spec = table.specForSlot(slot);
-                boolean hasChain = spec != null && (spec.actionFlags() & LodProfileLayout.ACTION_CHAIN_STRETCH) != 0;
-                boolean canPromote = spec != null
-                        && (spec.actionFlags() & (LodProfileLayout.ACTION_SHELL_CULL
-                                | LodProfileLayout.ACTION_PLANE_COLLAPSE)) == 0
-                        && promotedChainSlot != 0;
-                if (!hasChain && !canPromote) {
-                    continue;
-                }
-            }
-            if (!isEligibleHorizontalChainQuad(q)) {
-                continue;
-            }
-            int stateHash = (blockStateHashes != null && i < blockStateHashes.length)
-                    ? blockStateHashes[i]
-                    : 0;
-            float cx = q.originX() + 0.5f * (q.edgeUX() + q.edgeVX());
-            float cy = q.originY() + 0.5f * (q.edgeUY() + q.edgeVY());
-            float cz = q.originZ() + 0.5f * (q.edgeUZ() + q.edgeVZ());
-            ChainRunKey key = new ChainRunKey(
-                    stateHash,
-                    GeneralQuadLayout.normalDirHint(q.packedMeta()),
-                    Math.round(cy * POS_QUANT_SCALE),
-                    q.packedColor(),
-                    Float.floatToRawIntBits(q.uvOriginU()),
-                    Float.floatToRawIntBits(q.uvOriginV()),
-                    Float.floatToRawIntBits(q.uvAxisUU()),
-                    Float.floatToRawIntBits(q.uvAxisUV()),
-                    Float.floatToRawIntBits(q.uvAxisVU()),
-                    Float.floatToRawIntBits(q.uvAxisVV())
-            );
-            groups.computeIfAbsent(key, _ -> new ArrayList<>()).add(new ChainCandidate(
-                    i,
-                    Math.clamp((int) Math.floor(cx), 0, 15),
-                    Math.clamp((int) Math.floor(cy), 0, 15),
-                    Math.clamp((int) Math.floor(cz), 0, 15)
-            ));
-        }
-        if (groups.isEmpty()) {
-            return;
-        }
-        boolean[] claimed = new boolean[stream1.size()];
-        for (List<ChainCandidate> group : groups.values()) {
-            if (group.size() < 2) {
-                continue;
-            }
-            tagHorizontalAxisRuns(stream1, group, claimed, GeneralQuadLayout.CHAIN_AXIS_X, table, promotedChainSlot);
-            tagHorizontalAxisRuns(stream1, group, claimed, GeneralQuadLayout.CHAIN_AXIS_Z, table, promotedChainSlot);
-        }
+        HorizontalChainLodBaker.bake(stream1, blockStateHashes, table);
     }
 
     /**
@@ -401,115 +335,6 @@ public final class QuadLodBaker {
                 quads.addAll(b);
             }
         }
-    }
-
-    private record ChainRunKey(
-            int blockStateHash, int dirHint, int quantY, int packedColor,
-            int uo, int vo, int uu, int vu, int uv, int vv
-    ) {
-    }
-
-    private record ChainCandidate(int listIdx, int x, int y, int z) {
-    }
-
-    private static boolean isEligibleHorizontalChainQuad(GeneralQuadLayout.GeneralQuad q) {
-        if (GeneralQuadLayout.renderLayer(q.packedMeta()) != GeneralQuadLayout.LAYER_CUTOUT
-                || GeneralQuadLayout.isCameraRelative(q.packedMeta())
-                || GeneralQuadLayout.normalDirHint(q.packedMeta()) >= 6) {
-            return false;
-        }
-        float maxHorizX = Math.max(Math.abs(q.edgeUX()), Math.abs(q.edgeVX()));
-        float maxHorizZ = Math.max(Math.abs(q.edgeUZ()), Math.abs(q.edgeVZ()));
-        return maxHorizX > 0.2f && maxHorizZ > 0.2f;
-    }
-
-    private static void tagHorizontalAxisRuns(
-            List<GeneralQuadLayout.GeneralQuad> stream1,
-            List<ChainCandidate> group,
-            boolean[] claimed,
-            int axis,
-            CompiledLodTable table,
-            int promotedChainSlot
-    ) {
-        List<ChainCandidate> sorted = new ArrayList<>();
-        for (ChainCandidate c : group) {
-            if (!claimed[c.listIdx()]) {
-                sorted.add(c);
-            }
-        }
-        if (sorted.size() < 2) {
-            return;
-        }
-        sorted.sort(axis == GeneralQuadLayout.CHAIN_AXIS_X
-                ? Comparator.comparingInt(ChainCandidate::y).thenComparingInt(ChainCandidate::z).thenComparingInt(ChainCandidate::x)
-                : Comparator.comparingInt(ChainCandidate::y).thenComparingInt(ChainCandidate::x).thenComparingInt(ChainCandidate::z));
-
-        int i = 0;
-        while (i < sorted.size()) {
-            int j = i + 1;
-            while (j < sorted.size() && isNextHorizontalCell(sorted.get(j - 1), sorted.get(j), axis)
-                    && (j - i) < 16) {
-                j++;
-            }
-            int runLen = j - i;
-            if (runLen >= 2) {
-                ChainCandidate start = sorted.get(i);
-                int strandHash6 = ((start.x() * 17) ^ (start.y() * 31) ^ (start.z() * 13)) & 0x3F;
-                for (int r = 0; r < runLen; r++) {
-                    ChainCandidate c = sorted.get(i + r);
-                    claimed[c.listIdx()] = true;
-                    GeneralQuadLayout.GeneralQuad q = stream1.get(c.listIdx());
-                    float axisSpan = axis == GeneralQuadLayout.CHAIN_AXIS_X
-                            ? Math.max(Math.abs(q.edgeUX()), Math.abs(q.edgeVX()))
-                            : Math.max(Math.abs(q.edgeUZ()), Math.abs(q.edgeVZ()));
-                    boolean fullCell = axisSpan >= FULL_CELL_CHAIN_MIN_SPAN;
-                    int curSlot = GeneralQuadLayout.lodProfileId(q.packedMeta());
-                    LodRuleSpec curSpec = table != null ? table.specForSlot(curSlot) : null;
-                    boolean alreadyChain = curSpec != null
-                            && (curSpec.actionFlags() & LodProfileLayout.ACTION_CHAIN_STRETCH) != 0;
-                    int targetSlot = (fullCell && !alreadyChain && promotedChainSlot != 0)
-                            ? promotedChainSlot
-                            : curSlot;
-                    int baseMeta = replaceLodSlot(q.packedMeta(), targetSlot);
-                    int updatedMeta = GeneralQuadLayout.withStream1LodMeta(
-                            baseMeta,
-                            GeneralQuadLayout.lodPlaneRank(q.packedMeta()),
-                            GeneralQuadLayout.lodFacingGroup(q.packedMeta()),
-                            GeneralQuadLayout.lodCoherentHash(q.packedMeta()),
-                            fullCell,
-                            GeneralQuadLayout.lodSolidifyPreblend(q.packedMeta()),
-                            GeneralQuadLayout.lodIsOuterShell(q.packedMeta()));
-                    int updatedLight = fullCell
-                            ? GeneralQuadLayout.packChain1dLight(
-                                    q.packedLight() & 0xFFFF, r, runLen - 1 - r, axis, strandHash6)
-                            : q.packedLight();
-                    stream1.set(c.listIdx(), new GeneralQuadLayout.GeneralQuad(
-                            q.originX(), q.originY(), q.originZ(), updatedMeta,
-                            q.edgeUX(), q.edgeUY(), q.edgeUZ(), q.packedColor(),
-                            q.edgeVX(), q.edgeVY(), q.edgeVZ(), updatedLight,
-                            q.uvOriginU(), q.uvOriginV(),
-                            q.uvAxisUU(), q.uvAxisUV(), q.uvAxisVU(), q.uvAxisVV(),
-                            q.materialId(), q.animAndFlags()));
-                }
-            }
-            i = j;
-        }
-    }
-
-    private static int replaceLodSlot(int packedMeta, int targetSlot) {
-        int cleared = packedMeta & ~(GeneralQuadLayout.LOD_PROFILE_HIGH_BIT
-                | (GeneralQuadLayout.CUTOUT_LOD_MASK << GeneralQuadLayout.CUTOUT_LOD_SHIFT));
-        int highBit = (targetSlot & 0x8) != 0 ? GeneralQuadLayout.LOD_PROFILE_HIGH_BIT : 0;
-        return cleared | highBit | ((targetSlot & GeneralQuadLayout.CUTOUT_LOD_MASK) << GeneralQuadLayout.CUTOUT_LOD_SHIFT);
-    }
-
-    private static boolean isNextHorizontalCell(ChainCandidate prev, ChainCandidate cur, int axis) {
-        if (prev.y() != cur.y()) {
-            return false;
-        }
-        return axis == GeneralQuadLayout.CHAIN_AXIS_X
-                ? prev.z() == cur.z() && prev.x() + 1 == cur.x()
-                : prev.x() == cur.x() && prev.z() + 1 == cur.z();
     }
 
     private static int[] assignPairedPlaneRanks(
@@ -633,36 +458,6 @@ public final class QuadLodBaker {
                 : GeneralQuadLayout.LOD_FACING_DIAGONAL_B;
     }
 
-    private static QuadDirection resolveDominantVerticalDir(
-            float euX, float euY, float euZ,
-            float evX, float evY, float evZ,
-            QuadDirection hint
-    ) {
-        if (hint != null) {
-            return (hint == QuadDirection.UP || hint == QuadDirection.DOWN) ? null : hint;
-        }
-        if (Math.abs(euY) <= 0.25f && Math.abs(evY) <= 0.25f) {
-            return null;
-        }
-        float rx = euY * evZ - euZ * evY;
-        float ry = euZ * evX - euX * evZ;
-        float rz = euX * evY - euY * evX;
-        float lenSq = rx * rx + ry * ry + rz * rz;
-        if (lenSq < 1e-10f) {
-            return null;
-        }
-        float invLen = (float) (1.0 / Math.sqrt(lenSq));
-        float nx = rx * invLen;
-        float nz = rz * invLen;
-        if (Math.abs(nx) >= 0.9f) {
-            return nx > 0f ? QuadDirection.EAST : QuadDirection.WEST;
-        }
-        if (Math.abs(nz) >= 0.9f) {
-            return nz > 0f ? QuadDirection.SOUTH : QuadDirection.NORTH;
-        }
-        return null;
-    }
-
     private static int computeCoherentHash(int slot, int x, int y, int z) {
         int h = (slot * 73856093) ^ (x * 19349663) ^ (y * 83492791) ^ (z * 0x9E3779B1);
         h = ((h >>> 16) ^ h) * 0x45D9F3B;
@@ -679,118 +474,9 @@ public final class QuadLodBaker {
             int verticalStrandHash,
             boolean encodeVerticalChain
     ) {
-        float ox = mq.p0x();
-        float oy = mq.p0y();
-        float oz = mq.p0z();
-        float euX = mq.p1x() - ox;
-        float euY = mq.p1y() - oy;
-        float euZ = mq.p1z() - oz;
-        float evX = mq.p3x() - ox;
-        float evY = mq.p3y() - oy;
-        float evZ = mq.p3z() - oz;
-        float uvOx = mq.uvOriginU();
-        float uvOy = mq.uvOriginV();
-        float uvUx = mq.uvAxisUU();
-        float uvUy = mq.uvAxisUV();
-        float uvVx = mq.uvAxisVU();
-        float uvVy = mq.uvAxisVV();
-
-        int dirHint = mq.cardinalHint() != null
-                ? mq.cardinalHint().dir()
-                : GeneralQuadLayout.NORMAL_DIR_HINT_OCT16;
-        if (encodeVerticalChain && dirHint == GeneralQuadLayout.NORMAL_DIR_HINT_OCT16) {
-            QuadDirection verticalDir = resolveDominantVerticalDir(euX, euY, euZ, evX, evY, evZ, null);
-            if (verticalDir != null) {
-                dirHint = verticalDir.dir();
-            }
-        }
-
-        int bakedShadeWord = mq.bakedShadeWord();
-        int bakedLightWord = mq.bakedLightWord();
-        if (mq.cardinalHint() != null) {
-            float nx = euY * evZ - euZ * evY;
-            float ny = euZ * evX - euX * evZ;
-            float nz = euX * evY - euY * evX;
-            float dot = nx * mq.cardinalHint().normalX()
-                    + ny * mq.cardinalHint().normalY()
-                    + nz * mq.cardinalHint().normalZ();
-            if (dot < 0f) {
-                float tx = euX;
-                float ty = euY;
-                float tz = euZ;
-                euX = evX;
-                euY = evY;
-                euZ = evZ;
-                evX = tx;
-                evY = ty;
-                evZ = tz;
-
-                float tu = uvUx;
-                float tv = uvUy;
-                uvUx = uvVx;
-                uvUy = uvVy;
-                uvVx = tu;
-                uvVy = tv;
-
-                bakedShadeWord = swapCorners1And3(bakedShadeWord);
-                bakedLightWord = swapCorners1And3(bakedLightWord);
-            }
-        }
-
-        int packedLight;
-        if (encodeVerticalChain) {
-            packedLight = GeneralQuadLayout.packChain1dLight(
-                    mq.cutoutMaskId(), verticalRank, verticalRemaining,
-                    GeneralQuadLayout.CHAIN_AXIS_Y, verticalStrandHash);
-        } else if (dirHint < GeneralQuadLayout.NORMAL_DIR_HINT_OCT16) {
-            packedLight = GeneralQuadLayout.packCutoutMaskAndOct16(mq.cutoutMaskId(), 128, 128);
-        } else {
-            packedLight = packOct16FromEdges(mq.cutoutMaskId(), euX, euY, euZ, evX, evY, evZ);
-        }
-
-        int packedMeta = GeneralQuadLayout.packMeta(
-                mq.renderLayer(),
-                mq.alphaCutoffMode(),
-                false,
-                false,
-                false,
-                mq.emissive(),
-                dirHint,
-                false,
-                lodProfileId,
-                stream1Upper16);
-
-        return new GeneralQuadLayout.GeneralQuad(
-                ox, oy, oz, packedMeta,
-                euX, euY, euZ, mq.packedColor(),
-                evX, evY, evZ, packedLight,
-                uvOx, uvOy, uvUx, uvUy, uvVx, uvVy,
-                bakedShadeWord, bakedLightWord);
-    }
-
-    private static int encodeOctByte(float val) {
-        return Math.clamp(Math.round((val * 0.5f + 0.5f) * 255.0f), 0, 255);
-    }
-
-    private static int packOct16FromEdges(
-            int cutoutMaskId, float euX, float euY, float euZ, float evX, float evY, float evZ
-    ) {
-        float rx = euY * evZ - euZ * evY;
-        float ry = euZ * evX - euX * evZ;
-        float rz = euX * evY - euY * evX;
-        float l1 = Math.abs(rx) + Math.abs(ry) + Math.abs(rz);
-        if (l1 < 1e-6f) {
-            return GeneralQuadLayout.packCutoutMaskAndOct16(cutoutMaskId, 128, 128);
-        }
-        float ox = rx / l1;
-        float oy = ry / l1;
-        if (rz < 0f) {
-            float tx = (1f - Math.abs(oy)) * (ox >= 0f ? 1f : -1f);
-            float ty = (1f - Math.abs(ox)) * (oy >= 0f ? 1f : -1f);
-            ox = tx;
-            oy = ty;
-        }
-        return GeneralQuadLayout.packCutoutMaskAndOct16(cutoutMaskId, encodeOctByte(ox), encodeOctByte(oy));
+        return GeneralQuadLodEncoder.encodeStaticQuad(
+                mq, lodProfileId, stream1Upper16,
+                verticalRank, verticalRemaining, verticalStrandHash, encodeVerticalChain);
     }
 
     /** Swaps byte lanes 1 and 3 in a 4-corner packed {@code shadeWord} or {@code lightWord}. */

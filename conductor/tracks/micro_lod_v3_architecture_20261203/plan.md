@@ -36,11 +36,11 @@
   - [x] 瘦身 `SubchunkExtractor`、`FluidQuadExtractor`、`VanillaFluidQuadBridge`、`MinecraftSubchunkSource`，清理 `PhysicalCutoutLodClassifier` / `Chain1dRunDetector` 中被 `QuadLodBaker` 取代的冗余代码，按 `BlockState` 缓存配置匹配结果
   - [x] 将 `LodSlangTableGenerator` 生成的 `VirtualShaderOverlay` 接入客户端 Shader 编译与热重载路径（`VoxelCLiveRenderer` / `VoxelCRegistrySync` / `VoxelCClientMod`），确保 `F3+T` + 重载 Shader 完整生效
   - [x] 运行 `./gradlew test` 确认全部 5 模块 Green Phase 通过
-- [~] Task: Phase Verification & Checkpoint (Refer to workflow.md)
+- [x] Task: Phase Verification & Checkpoint (Refer to workflow.md) [checkpoint: 739f0e2]
 
 ## Phase 4: 清理审计、端到端集成验收与质量门禁
-- [ ] Task: 端到端集成验证与死代码清理
-  - [ ] 审计 `voxelc-core` 与 `voxelc-adapter` 确认无孤立旧类、无硬编码调教常量、无模块边界违规
-  - [ ] 编写端到端测试验证：改 JSON → Gson 解析 → `LodRuleCompiler` → `LodSlangTableGenerator` → `VirtualShaderOverlay` 编译 SPIR-V + `QuadLodBaker` 预烘焙完整闭环
-  - [ ] 运行 `./gradlew test` 与 `npx jscpd` 门禁（总重复率 `< 3%`）
-- [ ] Task: Phase Verification & Checkpoint (Refer to workflow.md)
+- [x] Task: 端到端集成验证与死代码清理 [06aa4ef]
+  - [x] 审计 `voxelc-core` 与 `voxelc-adapter` 确认无孤立旧类、无硬编码调教常量、无模块边界违规
+  - [x] 编写端到端测试验证：改 JSON → Gson 解析 → `LodRuleCompiler` → `LodSlangTableGenerator` → `VirtualShaderOverlay` 编译 SPIR-V + `QuadLodBaker` 预烘焙完整闭环
+  - [x] 运行 `./gradlew test` 与 `npx jscpd` 门禁（总重复率 `< 3%`）
+- [~] Task: Phase Verification & Checkpoint (Refer to workflow.md)

@@ -103,6 +103,12 @@ public final class GeneralQuadLayout {
     public static final int LOD_PROFILE_STAINED_GLASS_OUTER = 10;
     /** Micro-LOD profile 11: Stained glass inner multi-layer shell (mid-distance cull). */
     public static final int LOD_PROFILE_STAINED_GLASS_INNER = 11;
+    /** Micro-LOD profile 12: Cross/X vertical 1D chain (sugar cane, weeping/twisting vines: cross + chain). */
+    public static final int LOD_PROFILE_CROSS_CHAIN_1D = 12;
+    /** Micro-LOD profile 13: Translucent water fluid (extreme far Bin 1 -> Bin 0 solidification). */
+    public static final int LOD_PROFILE_FLUID_WATER = 13;
+    /** Micro-LOD profile 14: Emissive multi-plane (fire / soul fire: progressive plane reduction, never culled). */
+    public static final int LOD_PROFILE_EMISSIVE_MULTIPLANE = 14;
 
     /** 1D continuous chain axis: vertical Y (hanging vines, curtains). */
     public static final int CHAIN_AXIS_Y = 0;

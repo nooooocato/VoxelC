@@ -25,6 +25,7 @@ public final class Chain1dRunDetector {
     }
 
     private record RunGroupKey(
+            int blockStateHash,
             int dirHint,
             int quantPlaneCoord,
             int packedColor,
@@ -42,11 +43,24 @@ public final class Chain1dRunDetector {
 
     /**
      * Scans {@code stream1} in-place for contiguous straight horizontal (+X or +Z) runs of length
-     * {@code >= 2} among eligible cardinal {@code LAYER_CUTOUT} quads and tags them with
-     * {@link GeneralQuadLayout#CUTOUT_LOD_VINE} ({@code chain_1d}) and axis-aware
-     * {@link GeneralQuadLayout#packChain1dLight}.
+     * {@code >= 2} among eligible cardinal {@code LAYER_CUTOUT} quads.
      */
     public static void detectAndTagHorizontalChains(List<GeneralQuadLayout.GeneralQuad> stream1) {
+        detectAndTagHorizontalChains(stream1, null);
+    }
+
+    /**
+     * Scans {@code stream1} in-place for contiguous straight horizontal (+X or +Z) runs of length
+     * {@code >= 2}, strictly breaking chains whenever {@code blockStateHashes} (exact BlockState
+     * identity), normal, plane height, sprite UV, or vertex color differ.
+     *
+     * @param stream1          Stream 1 quad list
+     * @param blockStateHashes optional per-quad {@code BlockState} identity hashes (nullable)
+     */
+    public static void detectAndTagHorizontalChains(
+            List<GeneralQuadLayout.GeneralQuad> stream1,
+            int[] blockStateHashes
+    ) {
         if (stream1 == null || stream1.size() < 2) {
             return;
         }
@@ -56,6 +70,9 @@ public final class Chain1dRunDetector {
             if (!isEligibleHorizontalChainQuad(q)) {
                 continue;
             }
+            int stateHash = (blockStateHashes != null && i < blockStateHashes.length)
+                    ? blockStateHashes[i]
+                    : 0;
             int dirHint = GeneralQuadLayout.normalDirHint(q.packedMeta());
             float cx = q.originX() + 0.5f * (q.edgeUX() + q.edgeVX());
             float cy = q.originY() + 0.5f * (q.edgeUY() + q.edgeVY());
@@ -65,6 +82,7 @@ public final class Chain1dRunDetector {
             int cellZ = Math.clamp((int) Math.floor(cz), 0, 15);
             int quantY = Math.round(cy * POS_QUANT_SCALE);
             RunGroupKey key = new RunGroupKey(
+                    stateHash,
                     dirHint,
                     quantY,
                     q.packedColor(),

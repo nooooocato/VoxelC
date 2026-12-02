@@ -12,6 +12,9 @@
     "crop_grid": { "enabled": true, "stage1Dist": 28, "stage2Dist": 52, "farCullDist": 88, "planeCollapseMode": "crop_grid" },
     "clear_glass_inner": { "enabled": true, "stage1Dist": 48 },
     "stained_glass_outer": { "enabled": true, "solidifyDist": 140, "subpixelMaxPx": 4 },
-    "stained_glass_inner": { "enabled": true, "stage1Dist": 48 }
+    "stained_glass_inner": { "enabled": true, "stage1Dist": 48 },
+    "cross_chain_1d": { "enabled": true, "stage1Dist": 52, "chainLod1Dist": 47, "chainLod2Dist": 90, "chainFarDist": 158, "planeCollapseMode": "cross" },
+    "fluid_water": { "enabled": true, "solidifyDist": 160, "subpixelMaxPx": 2 },
+    "emissive_multiplane": { "enabled": true, "stage1Dist": 36, "stage2Dist": 68, "farCullDist": 0, "planeCollapseMode": "multiplane" }
   }
 }

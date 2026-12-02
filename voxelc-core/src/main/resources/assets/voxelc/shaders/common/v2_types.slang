@@ -34,6 +34,9 @@ public static const uint LOD_PROFILE_CROP_GRID = 8u;
 public static const uint LOD_PROFILE_CLEAR_GLASS_INNER = 9u;
 public static const uint LOD_PROFILE_STAINED_GLASS_OUTER = 10u;
 public static const uint LOD_PROFILE_STAINED_GLASS_INNER = 11u;
+public static const uint LOD_PROFILE_CROSS_CHAIN_1D = 12u;
+public static const uint LOD_PROFILE_FLUID_WATER = 13u;
+public static const uint LOD_PROFILE_EMISSIVE_MULTIPLANE = 14u;
 
 public static const uint CHAIN_AXIS_Y = 0u;
 public static const uint CHAIN_AXIS_X = 1u;
@@ -57,6 +60,7 @@ public static const uint LOD_ACTION_TRANSLUCENT_TO_OPAQUE = 1u << 8u;
 public static const uint PLANE_COLLAPSE_NONE = 0u;
 public static const uint PLANE_COLLAPSE_CROSS = 1u;
 public static const uint PLANE_COLLAPSE_CROP_GRID = 2u;
+public static const uint PLANE_COLLAPSE_MULTIPLANE = 3u;
 
 // --- Material Tint Types (Spec 2.6) ---
 public static const uint TINT_NONE = 0u;

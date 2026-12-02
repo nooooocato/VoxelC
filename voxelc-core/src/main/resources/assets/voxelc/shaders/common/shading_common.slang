@@ -167,7 +167,8 @@ public GeneralQuad resolveGeneralQuadForPrim(
     let secDelta = meta.sectionCoord - frame.camSectionAndSlots.xyz;
     let secOriginCamRel = float3(secDelta) * 16.0 - frame.camFracAndMaxDist.xyz;
     originCamRel = secOriginCamRel + gq.origin;
-    if (getGeneralCutoutLodTag(gq) == CUTOUT_LOD_VINE)
+    let lodTag = getGeneralLodProfileId(gq);
+    if (lodTag == CUTOUT_LOD_VINE || lodTag == LOD_PROFILE_CROSS_CHAIN_1D)
     {
         float3 stretchedOriginCamRel;
         float3 stretchedEdgeU;
@@ -393,6 +394,14 @@ public float4 shadeGeneralQuadPixel(
     {
         let foliageBlurT = invDistSCurve(dot(camRelPos, camRelPos), 40.0, 150.0);
         texSample.rgb = sampleCutoutShellHoleFallbackRgb(gq, evalUv, foliageBlurT, albedoSampler);
+    }
+    else if (!isDynamic
+        && holeFallbackEnabled
+        && getGeneralRenderLayer(gq) == RENDER_LAYER_TRANSLUCENT)
+    {
+        // Solidified translucent water / stained glass (Bin 1 -> Bin 0): pre-blend against a dimmed
+        // environment fog tint so opaque promotion never pops brightly over dark interiors/seabeds.
+        texSample.rgb = lerp(uShading.fogColor.rgb * 0.45, texSample.rgb, saturate(texSample.a * 1.4));
     }
     let vertColor = unpackRgba8(gq.packedColor);
     var albedo = debugModeId == DEBUG_MODE_WHITE_AO

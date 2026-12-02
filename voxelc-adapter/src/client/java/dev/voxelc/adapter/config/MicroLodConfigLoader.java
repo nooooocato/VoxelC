@@ -4,11 +4,18 @@ import dev.voxelc.core.layout.LodProfileLayout;
 import dev.voxelc.core.lod.MicroLodConfig;
 import dev.voxelc.core.lod.MicroLodConfigParser;
 import java.io.IOException;
+import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.atomic.AtomicReference;
+import net.minecraft.client.Minecraft;
+import net.minecraft.resources.Identifier;
+import net.minecraft.server.packs.resources.Resource;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -79,6 +86,41 @@ public final class MicroLodConfigLoader {
         activeGpuTable.set(merged.compileGpuTable());
         boolean requiresRemesh = previous.requiresRemeshComparedTo(merged);
         return new ReloadResult(merged, requiresRemesh);
+    }
+
+    /**
+     * Reloads Micro-LOD configuration from the live Minecraft client's active resource packs
+     * ({@code assets/voxelc/lod_profiles/*.json}) and user override file
+     * ({@code <gameDir>/config/voxelc_micro_lod.json}). Safe to invoke in headless/test runs.
+     */
+    public ReloadResult reloadFromClient() {
+        List<String> overlays = new ArrayList<>();
+        Path userConfigPath = null;
+        try {
+            Minecraft mc = Minecraft.getInstance();
+            if (mc != null) {
+                if (mc.gameDirectory != null) {
+                    userConfigPath = mc.gameDirectory.toPath().resolve(USER_CONFIG_RELATIVE_PATH);
+                }
+                if (mc.getResourceManager() != null) {
+                    Map<Identifier, Resource> resources = mc.getResourceManager().listResources(
+                            "lod_profiles",
+                            id -> "voxelc".equals(id.getNamespace()) && id.getPath().endsWith(".json"));
+                    resources.entrySet().stream()
+                            .sorted(Comparator.comparing(e -> e.getKey().getPath()))
+                            .forEach(entry -> {
+                                try (InputStream in = entry.getValue().open()) {
+                                    overlays.add(new String(in.readAllBytes(), StandardCharsets.UTF_8));
+                                } catch (IOException e) {
+                                    LOG.warn("Failed to read Micro-LOD resource {}: {}", entry.getKey(), e.getMessage());
+                                }
+                            });
+                }
+            }
+        } catch (Throwable ignored) {
+            // Headless unit test or early bootstrap before Minecraft client singleton is initialized.
+        }
+        return reload(overlays, userConfigPath);
     }
 
     private static MicroLodConfig tryApplyOverlay(MicroLodConfig base, String json, String sourceLabel) {

@@ -69,7 +69,7 @@ final class PerQuadHiZCullingContractTest {
     @Test
     void clearAndQuadSetupAndPrefixSumDeclareOccludedQuadsBindings() {
         assertEquals(8, ComputePassId.CLEAR.descriptorPlan().ssboCount());
-        assertEquals(16, ComputePassId.QUAD_SETUP.descriptorPlan().ssboCount());
+        assertEquals(17, ComputePassId.QUAD_SETUP.descriptorPlan().ssboCount());
         assertEquals(2, ComputePassId.QUAD_SETUP.descriptorPlan().samplerCount());
         assertEquals(11, ComputePassId.TILE_PREFIX_SUM.descriptorPlan().ssboCount());
     }
@@ -87,7 +87,7 @@ final class PerQuadHiZCullingContractTest {
                 "passes/quad_setup", "quadSetupMain", ShaderStage.COMPUTE, ShaderCompileOptions.spirv15()));
         SpirvTestAssertions.assertValidSpirv(quadSetup.bytecode());
         Set<String> expectedQuadSetupBindings = Stream.concat(
-                IntStream.rangeClosed(0, 17).mapToObj(b -> "0:" + b),
+                IntStream.rangeClosed(0, 18).mapToObj(b -> "0:" + b),
                 Stream.of("1:0")
         ).collect(Collectors.toUnmodifiableSet());
         assertEquals(expectedQuadSetupBindings, SpirvTestAssertions.extractDescriptorBindings(quadSetup.bytecode()));

@@ -238,6 +238,11 @@ public final class SubchunkExtractor {
         default Set<String> blockTags(int x, int y, int z) {
             return Set.of();
         }
+
+        /** Optional BlockState identity hash so 1D horizontal chains only merge identical states. */
+        default int blockStateHash(int x, int y, int z) {
+            return 0;
+        }
     }
 
     /**
@@ -257,6 +262,7 @@ public final class SubchunkExtractor {
         final BlockClassification[] cached = new BlockClassification[VoxelCoords.PADDED_VOLUME];
         final boolean[] generalCandidate = new boolean[VoxelCoords.CORE_VOLUME];
         final boolean[] volumetricCutout = new boolean[VoxelCoords.PADDED_VOLUME];
+        final boolean[] glassFullCube = new boolean[VoxelCoords.PADDED_VOLUME];
         final byte[] shellDepth = new byte[VoxelCoords.PADDED_VOLUME];
         final boolean[] vineCore = new boolean[VoxelCoords.CORE_VOLUME];
         final byte[] vineRankFromTop = new byte[VoxelCoords.CORE_VOLUME];
@@ -291,6 +297,7 @@ public final class SubchunkExtractor {
         BlockClassification[] cached = scratch.cached;
         boolean[] generalCandidate = scratch.generalCandidate;
         boolean[] volumetricCutout = scratch.volumetricCutout;
+        boolean[] glassFullCube = scratch.glassFullCube;
         byte[] shellDepth = scratch.shellDepth;
         boolean[] vineCore = scratch.vineCore;
         byte[] vineRankFromTop = scratch.vineRankFromTop;
@@ -324,6 +331,8 @@ public final class SubchunkExtractor {
                     aoSolid[idx] = isAoSolid;
                     lightBlocking[idx] = isLightBlocking;
                     volumetricCutout[idx] = c.volumetricCutout() && !isSolidOpaque && !isFluid;
+                    glassFullCube[idx] = !isSolidOpaque && !isFluid
+                            && !c.volumetricCutout() && c.blocksMotion() && c.hasStaticModel();
 
                     if (x >= 0 && x < 16 && y >= 0 && y < 16 && z >= 0 && z < 16) {
                         if (isSolidOpaque) {
@@ -373,6 +382,7 @@ public final class SubchunkExtractor {
         // Pass 3: Count buried 6-solid fast-skips & emit Stream 1 GeneralQuads (up to 65,535).
         int buriedSkipped = 0;
         List<GeneralQuadLayout.GeneralQuad> stream1 = new ArrayList<>();
+        int[] stream1StateHashes = new int[256];
         FluidQuadExtractor.FluidFieldSource fluidSource = (fx, fy, fz) -> {
             if (fx < -1 || fx > 16 || fy < -1 || fy > 16 || fz < -1 || fz > 16) {
                 return FluidQuadExtractor.FluidCell.EMPTY;
@@ -403,22 +413,40 @@ public final class SubchunkExtractor {
                         List<StaticModelQuad> modelQuads = source.extractStaticModelQuads(x, y, z);
                         boolean isCropGrid = !bc.blocksMotion() && !bc.volumetricCutout()
                                 && PhysicalCutoutLodClassifier.isCropGridCell(modelQuads, x, y, z);
+                        boolean isEmissiveMultiPlane = !bc.blocksMotion() && !bc.volumetricCutout()
+                                && PhysicalCutoutLodClassifier.isEmissiveMultiPlaneCell(modelQuads);
+                        boolean isCrossPlant = !bc.blocksMotion() && !bc.volumetricCutout()
+                                && PhysicalCutoutLodClassifier.isCrossPlantCell(modelQuads);
+                        boolean isInteriorGlass = bc.blocksMotion() && !bc.volumetricCutout()
+                                && PhysicalCutoutLodClassifier.isInteriorGlassCell(
+                                        x, y, z, glassFullCube, solidOpaque);
                         MicroLodConfig lodConfig = source.microLodConfig();
                         String blockId = source.blockId(x, y, z);
                         Set<String> blockTags = source.blockTags(x, y, z);
+                        int cellStateHash = source.blockStateHash(x, y, z);
+                        int coreIdx = VoxelCoords.coreIndex(x, y, z);
+                        int vineRank = vineRankFromTop[coreIdx] & 0xFF;
+                        int vineBelow = vineBelowCount[coreIdx] & 0xFF;
                         for (StaticModelQuad mq : modelQuads) {
                             if (stream1.size() >= MAX_STREAM1_QUADS) {
                                 break;
                             }
-                            int coreIdx = VoxelCoords.coreIndex(x, y, z);
-                            int vineRank = vineRankFromTop[coreIdx] & 0xFF;
-                            int vineBelow = vineBelowCount[coreIdx] & 0xFF;
                             int cutoutLodTag;
-                            if (isCropGrid && mq.renderLayer() == GeneralQuadLayout.LAYER_CUTOUT && !mq.emissive()) {
+                            if (isEmissiveMultiPlane && mq.renderLayer() == GeneralQuadLayout.LAYER_CUTOUT && mq.emissive()) {
+                                cutoutLodTag = GeneralQuadLayout.LOD_PROFILE_EMISSIVE_MULTIPLANE;
+                            } else if (isCrossPlant && mq.renderLayer() == GeneralQuadLayout.LAYER_CUTOUT
+                                    && !mq.emissive() && (vineRank > 0 || vineBelow > 0)) {
+                                cutoutLodTag = GeneralQuadLayout.LOD_PROFILE_CROSS_CHAIN_1D;
+                            } else if (isCropGrid && mq.renderLayer() == GeneralQuadLayout.LAYER_CUTOUT && !mq.emissive()) {
                                 cutoutLodTag = GeneralQuadLayout.LOD_PROFILE_CROP_GRID;
                             } else if (mq.renderLayer() == GeneralQuadLayout.LAYER_TRANSLUCENT
                                     && bc.blocksMotion() && !mq.emissive()) {
-                                cutoutLodTag = GeneralQuadLayout.LOD_PROFILE_STAINED_GLASS_OUTER;
+                                cutoutLodTag = isInteriorGlass
+                                        ? GeneralQuadLayout.LOD_PROFILE_STAINED_GLASS_INNER
+                                        : GeneralQuadLayout.LOD_PROFILE_STAINED_GLASS_OUTER;
+                            } else if (mq.renderLayer() == GeneralQuadLayout.LAYER_CUTOUT
+                                    && isInteriorGlass && !mq.emissive()) {
+                                cutoutLodTag = GeneralQuadLayout.LOD_PROFILE_CLEAR_GLASS_INNER;
                             } else {
                                 cutoutLodTag = PhysicalCutoutLodClassifier.classifyStaticQuad(
                                         mq, bc, x, y, z, volumetricCutout, shellDepth, solidOpaque,
@@ -430,7 +458,8 @@ public final class SubchunkExtractor {
                             if (lodConfig != null && (!blockId.isEmpty() || !blockTags.isEmpty())) {
                                 cutoutLodTag = lodConfig.resolveProfileId(blockId, blockTags, cutoutLodTag);
                             }
-                            if (cutoutLodTag == GeneralQuadLayout.CUTOUT_LOD_VINE) {
+                            if (cutoutLodTag == GeneralQuadLayout.CUTOUT_LOD_VINE
+                                    || cutoutLodTag == GeneralQuadLayout.LOD_PROFILE_CROSS_CHAIN_1D) {
                                 int topY = Math.min(15, y + vineRank);
                                 int colId = ((((x & 0xF) << 4) | (z & 0xF)) ^ (topY * 31)) & 0xFF;
                                 stream1.add(encodeStaticModelQuad(
@@ -442,10 +471,12 @@ public final class SubchunkExtractor {
                             } else {
                                 stream1.add(encodeStaticModelQuad(mq, cutoutLodTag));
                             }
+                            stream1StateHashes = setStateHash(stream1StateHashes, stream1.size() - 1, cellStateHash);
                         }
                     }
                     if (bc.fluidKind() != FluidQuadExtractor.FluidKind.NONE
                             && stream1.size() < MAX_STREAM1_QUADS) {
+                        int beforeFluid = stream1.size();
                         if (!source.extractNativeFluidQuads(x, y, z, stream1, MAX_STREAM1_QUADS)) {
                             float[] suv = source.resolveFluidSpriteUv(bc.fluidKind());
                             float[] fuv = source.resolveFluidFlowSpriteUv(bc.fluidKind());
@@ -457,13 +488,16 @@ public final class SubchunkExtractor {
                                     fuv[0], fuv[1], fuv[2] - fuv[0], fuv[3] - fuv[1],
                                     stream1, MAX_STREAM1_QUADS);
                         }
+                        for (int fi = beforeFluid; fi < stream1.size(); fi++) {
+                            stream1StateHashes = setStateHash(stream1StateHashes, fi, 0);
+                        }
                     }
                 }
             }
         }
 
+        Chain1dRunDetector.detectAndTagHorizontalChains(stream1, stream1StateHashes);
         FluidQuadGreedyMerger.mergeInPlace(stream1);
-        Chain1dRunDetector.detectAndTagHorizontalChains(stream1);
         PhysicalCutoutLodClassifier.sortStream1BySurvivalOrder(stream1);
 
         SectionSnapshot snapshot = new SectionSnapshot(
@@ -583,9 +617,10 @@ public final class SubchunkExtractor {
                 0);
 
         int packedLight;
-        if (cutoutLodTag == GeneralQuadLayout.CUTOUT_LOD_VINE
-                && dirHint < GeneralQuadLayout.NORMAL_DIR_HINT_OCT16
-                && (Math.abs(euY) > 0.5f || Math.abs(evY) > 0.5f)) {
+        boolean allowChainPack = (cutoutLodTag == GeneralQuadLayout.CUTOUT_LOD_VINE
+                        && dirHint < GeneralQuadLayout.NORMAL_DIR_HINT_OCT16)
+                || cutoutLodTag == GeneralQuadLayout.LOD_PROFILE_CROSS_CHAIN_1D;
+        if (allowChainPack && (Math.abs(euY) > 0.5f || Math.abs(evY) > 0.5f)) {
             packedLight = GeneralQuadLayout.packVineChainLight(
                     mq.cutoutMaskId(), vineRankFromTop, vineBelowCount, vineColId);
         } else {
@@ -598,6 +633,14 @@ public final class SubchunkExtractor {
                 uvOx, uvOy, uvUx, uvUy, uvVx, uvVy,
                 bakedShadeWord,
                 bakedLightWord);
+    }
+
+    private static int[] setStateHash(int[] arr, int index, int value) {
+        if (index >= arr.length) {
+            arr = java.util.Arrays.copyOf(arr, Math.max(arr.length * 2, index + 1));
+        }
+        arr[index] = value;
+        return arr;
     }
 
     static int swapCorners1And3(int packed4Bytes) {

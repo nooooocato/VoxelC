@@ -44,6 +44,8 @@ public final class LodProfileLayout {
     public static final int PLANE_COLLAPSE_CROSS = 1;
     /** Plane collapse mode 2: crop {@code #} 4-plane grid ({@code 4 -> 2 -> 1 -> 0}). */
     public static final int PLANE_COLLAPSE_CROP_GRID = 2;
+    /** Plane collapse mode 3: emissive multi-plane ({@code N -> 2 -> 1}, never fully culled). */
+    public static final int PLANE_COLLAPSE_MULTIPLANE = 3;
 
     /** Default vertical elevation gain byte ({@code min=0.90, max=1.30}). */
     public static final int DEFAULT_VERTICAL_GAIN = packVerticalGain(0.90f, 1.30f);
@@ -223,6 +225,25 @@ public final class LodProfileLayout {
                 packUint8x4(48, 0, 0, 0),
                 packUint8x4(0, 0, dither, DEFAULT_VERTICAL_GAIN),
                 0, PLANE_COLLAPSE_NONE, 0, 0, 0);
+        // 12: cross_chain_1d (sugar cane, weeping/twisting vines: cross 2->1 + Y-chain stride 2->4 + far cull)
+        table[GeneralQuadLayout.LOD_PROFILE_CROSS_CHAIN_1D] = new LodProfileGpu(
+                ACTION_ENABLED | ACTION_PLANE_COLLAPSE | ACTION_CHAIN_STRETCH | ACTION_FAR_CULL,
+                packUint8x4(Math.round(cl * 0.72f), 0, 0, Math.min(255, Math.round(cl * 2.2f))),
+                packUint8x4(0, 0, dither, DEFAULT_VERTICAL_GAIN),
+                packUint8x4(Math.round(cl * 0.65f), Math.round(cl * 1.25f), Math.min(255, Math.round(cl * 2.2f)), 0),
+                PLANE_COLLAPSE_CROSS, 0, 0, 0);
+        // 13: fluid_water (extreme far / sub-pixel Bin 1 -> Bin 0 solidification)
+        table[GeneralQuadLayout.LOD_PROFILE_FLUID_WATER] = new LodProfileGpu(
+                ACTION_ENABLED | ACTION_TRANSLUCENT_TO_OPAQUE,
+                0,
+                packUint8x4(160, 2, dither, DEFAULT_VERTICAL_GAIN),
+                0, PLANE_COLLAPSE_NONE, 0, 0, 0);
+        // 14: emissive_multiplane (fire / soul fire: progressive plane reduction N->2->1, never fully culled)
+        table[GeneralQuadLayout.LOD_PROFILE_EMISSIVE_MULTIPLANE] = new LodProfileGpu(
+                ACTION_ENABLED | ACTION_PLANE_COLLAPSE,
+                packUint8x4(36, 68, 0, 0),
+                packUint8x4(0, 0, dither, DEFAULT_VERTICAL_GAIN),
+                0, PLANE_COLLAPSE_MULTIPLANE, 0, 0, 0);
         return table;
     }
 }

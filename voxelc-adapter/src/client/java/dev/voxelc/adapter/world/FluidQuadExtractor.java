@@ -218,9 +218,12 @@ public final class FluidQuadExtractor {
 
         // Bottom face (-Y): inset inward by FACE_INSET (0.001f).
         if (visibility.shouldRenderFace(x, y, z, QuadDirection.DOWN) && out.size() < maxQuads) {
+            int fluidLodTag = renderLayer == GeneralQuadLayout.LAYER_TRANSLUCENT
+                    ? GeneralQuadLayout.LOD_PROFILE_FLUID_WATER
+                    : GeneralQuadLayout.CUTOUT_LOD_PROTECTED;
             int meta = GeneralQuadLayout.packMeta(
                     renderLayer, GeneralQuadLayout.ALPHA_CUTOFF_NONE, false, false, true,
-                    disableDirShade, QuadDirection.DOWN.dir(), false, 0);
+                    disableDirShade, QuadDirection.DOWN.dir(), false, fluidLodTag, 0);
             out.add(new GeneralQuadLayout.GeneralQuad(
                     x, y + FACE_INSET, z, meta,
                     1f, 0f, 0f, color,
@@ -287,13 +290,16 @@ public final class FluidQuadExtractor {
             dvX = 0f;
         }
 
+        int fluidLodTag = renderLayer == GeneralQuadLayout.LAYER_TRANSLUCENT
+                ? GeneralQuadLayout.LOD_PROFILE_FLUID_WATER
+                : GeneralQuadLayout.CUTOUT_LOD_PROTECTED;
         if (!nonCoplanar) {
             if (out.size() >= maxQuads) {
                 return;
             }
             int meta = GeneralQuadLayout.packMeta(
                     renderLayer, GeneralQuadLayout.ALPHA_CUTOFF_NONE, doubleSided, false, true,
-                    disableDirShade, QuadDirection.UP.dir(), false, 0);
+                    disableDirShade, QuadDirection.UP.dir(), false, fluidLodTag, 0);
             // Outward +Y CCW: edgeU along +Z, edgeV along +X -> cross(+Z, +X) = +Y.
             out.add(new GeneralQuadLayout.GeneralQuad(
                     x, y + h00, z, meta,
@@ -306,7 +312,7 @@ public final class FluidQuadExtractor {
 
         int triMeta = GeneralQuadLayout.packMeta(
                 renderLayer, GeneralQuadLayout.ALPHA_CUTOFF_NONE, doubleSided, false, true,
-                disableDirShade, QuadDirection.UP.dir(), true, 0);
+                disableDirShade, QuadDirection.UP.dir(), true, fluidLodTag, 0);
         // Triangle 1 (+Y CCW): (0,h00,0) -> (0,h01,1) -> (1,h10,0)
         if (out.size() < maxQuads) {
             out.add(new GeneralQuadLayout.GeneralQuad(
@@ -344,13 +350,16 @@ public final class FluidQuadExtractor {
 
         float bottomV = uvMinV + uvSizeV;
         boolean isTrapezoid = Math.abs(hA - hB) >= SPLIT_EPSILON;
+        int fluidLodTag = renderLayer == GeneralQuadLayout.LAYER_TRANSLUCENT
+                ? GeneralQuadLayout.LOD_PROFILE_FLUID_WATER
+                : GeneralQuadLayout.CUTOUT_LOD_PROTECTED;
         if (!isTrapezoid) {
             if (out.size() >= maxQuads) {
                 return;
             }
             int meta = GeneralQuadLayout.packMeta(
                     renderLayer, GeneralQuadLayout.ALPHA_CUTOFF_NONE, doubleSided, false, true,
-                    disableDirShade, dir.dir(), false, 0);
+                    disableDirShade, dir.dir(), false, fluidLodTag, 0);
             out.add(new GeneralQuadLayout.GeneralQuad(
                     baseX, y, baseZ, meta,
                     dx, 0f, dz, color,
@@ -362,7 +371,7 @@ public final class FluidQuadExtractor {
 
         int triMeta = GeneralQuadLayout.packMeta(
                 renderLayer, GeneralQuadLayout.ALPHA_CUTOFF_NONE, doubleSided, false, true,
-                disableDirShade, dir.dir(), true, 0);
+                disableDirShade, dir.dir(), true, fluidLodTag, 0);
         // Triangle 1: bottom-A -> bottom-B -> top-A
         if (out.size() < maxQuads && hA > 0f) {
             out.add(new GeneralQuadLayout.GeneralQuad(

@@ -26,8 +26,9 @@ import common.quad_setup_common;
 [[vk::binding(13, 0)]] StructuredBuffer<MaterialEntry> uMaterials;
 [[vk::binding(14, 0)]] StructuredBuffer<CutoutAlphaMask> uCutoutAlphaMasks;
 [[vk::binding(15, 0)]] RWStructuredBuffer<uint> uOccludedQuads;
-[[vk::binding(16, 0)]] Sampler2D<float> uHiZSampler;
-[[vk::binding(17, 0)]] Sampler2D<float4> uBlockAtlas;
+[[vk::binding(16, 0)]] StructuredBuffer<LodProfileGpu> uLodProfiles;
+[[vk::binding(17, 0)]] Sampler2D<float> uHiZSampler;
+[[vk::binding(18, 0)]] Sampler2D<float4> uBlockAtlas;
 
 [[vk::binding(0, 1)]] Sampler2D<float4> g_Textures[];
 
@@ -167,9 +168,10 @@ void processStream1Quad(
     }
 
     let primId = packStaticPrimId(PRIM_STREAM_STATIC_GENERAL, slot, localIdx);
+    let lodProfile = uLodProfiles[getGeneralLodProfileId(gq)];
     CutoutLodEvalCtx lodCtx;
-    if (!evalCutoutLodPreClip(
-            frame, slot, primId, gq, secOrigin,
+    if (!evalLodProfilePreClip(
+            frame, lodProfile, slot, primId, gq, secOrigin,
             quadOriginCamRel, quadEdgeU, quadEdgeV, lodCtx))
     {
         return;
@@ -205,8 +207,8 @@ void processStream1Quad(
     }
 
     var effectiveLayer = renderLayer;
-    if (!evalCutoutLodPostClip(
-            frame, slot, gq, secOrigin, lodCtx, setup.pixelArea, effectiveLayer, setup.rq))
+    if (!evalLodProfilePostClip(
+            frame, lodProfile, slot, gq, secOrigin, lodCtx, setup.pixelArea, effectiveLayer, setup.rq))
     {
         return;
     }

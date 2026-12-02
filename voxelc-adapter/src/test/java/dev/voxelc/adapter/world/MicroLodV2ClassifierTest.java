@@ -4,12 +4,14 @@ import dev.voxelc.core.layout.GeneralQuadLayout;
 import dev.voxelc.core.layout.QuadDirection;
 import dev.voxelc.core.lod.MicroLodConfig;
 import dev.voxelc.core.lod.MicroLodConfigParser;
+import dev.voxelc.core.meshing.VoxelCoords;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -103,6 +105,109 @@ final class MicroLodV2ClassifierTest {
         assertEquals(GeneralQuadLayout.CUTOUT_LOD_PROTECTED,
                 config.resolveProfileId("minecraft:black_stained_glass", Set.of(),
                         GeneralQuadLayout.LOD_PROFILE_STAINED_GLASS_OUTER));
+    }
+
+    @Test
+    void breaksHorizontal1dChainWhenBlockStateHashDiffersEvenWithIdenticalUvAndColor() {
+        List<GeneralQuadLayout.GeneralQuad> quads = new ArrayList<>();
+        quads.add(horizontalTrackQuad(2f, 4.0625f, 7f, 0xFFFFFFFF, 0.0f));
+        quads.add(horizontalTrackQuad(3f, 4.0625f, 7f, 0xFFFFFFFF, 0.0f));
+        quads.add(horizontalTrackQuad(4f, 4.0625f, 7f, 0xFFFFFFFF, 0.0f));
+        // Quad 2 has a different BlockState identity hash (e.g. powered=true vs powered=false)
+        int[] stateHashes = new int[]{101, 101, 202};
+
+        Chain1dRunDetector.detectAndTagHorizontalChains(quads, stateHashes);
+
+        assertEquals(GeneralQuadLayout.CUTOUT_LOD_VINE, GeneralQuadLayout.lodProfileId(quads.get(0).packedMeta()));
+        assertEquals(GeneralQuadLayout.CUTOUT_LOD_VINE, GeneralQuadLayout.lodProfileId(quads.get(1).packedMeta()));
+        assertEquals(1, GeneralQuadLayout.chain1dRemaining(quads.get(0).packedLight()));
+        assertEquals(GeneralQuadLayout.CUTOUT_LOD_OVERLAY, GeneralQuadLayout.lodProfileId(quads.get(2).packedMeta()),
+                "Different BlockState hash must prevent merging across state boundaries");
+    }
+
+    @Test
+    void detectsCrossPlantEmissiveMultiPlaneFireAndInteriorGlassShells() {
+        // Cross plant (sugar cane / weeping vine) has diagonal vertical cutout planes
+        List<SubchunkExtractor.StaticModelQuad> crossPlant = List.of(
+                new SubchunkExtractor.StaticModelQuad(
+                        4.15f, 5f, 6.15f, 4.85f, 5f, 6.85f, 4.15f, 6f, 6.15f,
+                        GeneralQuadLayout.LAYER_CUTOUT, false, null,
+                        0xFFFFFFFF, 1, 0f, 0f, 1f, 0f, 0f, 1f, 0xFFFFFFFF, 0xF0F0F0F0),
+                new SubchunkExtractor.StaticModelQuad(
+                        4.15f, 5f, 6.85f, 4.85f, 5f, 6.15f, 4.15f, 6f, 6.85f,
+                        GeneralQuadLayout.LAYER_CUTOUT, false, null,
+                        0xFFFFFFFF, 1, 0f, 0f, 1f, 0f, 0f, 1f, 0xFFFFFFFF, 0xF0F0F0F0)
+        );
+        assertTrue(PhysicalCutoutLodClassifier.isCrossPlantCell(crossPlant));
+
+        // Fire: >= 3 large emissive cutout quads
+        List<SubchunkExtractor.StaticModelQuad> fireQuads = List.of(
+                emissiveCutoutQuad(4f, 5f, 6f, 1f, 1f),
+                emissiveCutoutQuad(4f, 5f, 6.9f, 1f, 1f),
+                emissiveCutoutQuad(4.5f, 5f, 6f, 1f, 1f)
+        );
+        assertTrue(PhysicalCutoutLodClassifier.isEmissiveMultiPlaneCell(fireQuads),
+                "Fire with >= 3 large emissive cutout planes must match emissive_multiplane");
+
+        // Tiny torch: emissive quads have area << 0.45 -> must stay protected
+        List<SubchunkExtractor.StaticModelQuad> torchQuads = List.of(
+                emissiveCutoutQuad(4.4f, 5f, 6.4f, 0.125f, 0.5f),
+                emissiveCutoutQuad(4.4f, 5f, 6.5f, 0.125f, 0.5f),
+                emissiveCutoutQuad(4.5f, 5f, 6.4f, 0.125f, 0.5f)
+        );
+        assertFalse(PhysicalCutoutLodClassifier.isEmissiveMultiPlaneCell(torchQuads),
+                "Small torch planes must NOT match emissive_multiplane");
+
+        // Interior glass shell: surrounded on all 6 faces by glass/solid -> interior; expose 1 face -> outer
+        boolean[] glassFullCube = new boolean[VoxelCoords.PADDED_VOLUME];
+        boolean[] solidOpaque = new boolean[VoxelCoords.PADDED_VOLUME];
+        glassFullCube[VoxelCoords.paddedIndex(5, 5, 5)] = true;
+        glassFullCube[VoxelCoords.paddedIndex(6, 5, 5)] = true;
+        glassFullCube[VoxelCoords.paddedIndex(4, 5, 5)] = true;
+        glassFullCube[VoxelCoords.paddedIndex(5, 6, 5)] = true;
+        glassFullCube[VoxelCoords.paddedIndex(5, 4, 5)] = true;
+        glassFullCube[VoxelCoords.paddedIndex(5, 5, 6)] = true;
+        solidOpaque[VoxelCoords.paddedIndex(5, 5, 4)] = true;
+        assertTrue(PhysicalCutoutLodClassifier.isInteriorGlassCell(5, 5, 5, glassFullCube, solidOpaque));
+
+        // Interior glass shell: >= 4 enclosed neighbors -> interior; <= 3 -> outer shell
+        solidOpaque[VoxelCoords.paddedIndex(5, 5, 4)] = false;
+        glassFullCube[VoxelCoords.paddedIndex(5, 5, 6)] = false;
+        glassFullCube[VoxelCoords.paddedIndex(5, 6, 5)] = false;
+        assertFalse(PhysicalCutoutLodClassifier.isInteriorGlassCell(5, 5, 5, glassFullCube, solidOpaque));
+    }
+
+    @Test
+    void tagsWaterFluidsWithFluidWaterProfileWhileLeavingLavaProtected() {
+        List<GeneralQuadLayout.GeneralQuad> waterOut = new ArrayList<>();
+        FluidQuadExtractor.extractCell(
+                (x, y, z) -> (x == 2 && y == 3 && z == 4)
+                        ? new FluidQuadExtractor.FluidCell(FluidQuadExtractor.FluidKind.WATER, 0.875f, false, 0xFF3F76E4)
+                        : FluidQuadExtractor.FluidCell.EMPTY,
+                (x, y, z, d) -> d == QuadDirection.UP,
+                2, 3, 4, 0f, 0f, 0.1f, 0.1f, waterOut, 16);
+        assertEquals(1, waterOut.size());
+        assertEquals(GeneralQuadLayout.LOD_PROFILE_FLUID_WATER,
+                GeneralQuadLayout.lodProfileId(waterOut.get(0).packedMeta()));
+
+        List<GeneralQuadLayout.GeneralQuad> lavaOut = new ArrayList<>();
+        FluidQuadExtractor.extractCell(
+                (x, y, z) -> (x == 2 && y == 3 && z == 4)
+                        ? new FluidQuadExtractor.FluidCell(FluidQuadExtractor.FluidKind.LAVA, 0.875f, false, 0xFFFFFFFF)
+                        : FluidQuadExtractor.FluidCell.EMPTY,
+                (x, y, z, d) -> d == QuadDirection.UP,
+                2, 3, 4, 0f, 0f, 0.1f, 0.1f, lavaOut, 16);
+        assertEquals(1, lavaOut.size());
+        assertEquals(GeneralQuadLayout.CUTOUT_LOD_PROTECTED,
+                GeneralQuadLayout.lodProfileId(lavaOut.get(0).packedMeta()));
+    }
+
+    private static SubchunkExtractor.StaticModelQuad emissiveCutoutQuad(
+            float x, float y, float z, float w, float h) {
+        return new SubchunkExtractor.StaticModelQuad(
+                x, y, z, x + w, y, z, x, y + h, z,
+                GeneralQuadLayout.LAYER_CUTOUT, true, QuadDirection.SOUTH,
+                0xFFFFFFFF, 1, 0f, 0f, 1f, 0f, 0f, 1f, 0xFFFFFFFF, 0xF0F0F0F0);
     }
 
     private static SubchunkExtractor.StaticModelQuad verticalPlaneX(float x, float y, float z) {

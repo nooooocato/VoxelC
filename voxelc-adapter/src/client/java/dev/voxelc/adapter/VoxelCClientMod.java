@@ -88,6 +88,7 @@ public final class VoxelCClientMod implements ClientModInitializer {
     public void onInitializeClient() {
         LOGGER.info("VoxelC client initialization starting (mod id: {}, java: {}).",
                 VoxelCCore.modId(), System.getProperty("java.version"));
+        dev.voxelc.adapter.config.MicroLodConfigLoader.shared().reloadFromClient();
         TerrainConfig config = new TerrainConfig();
         VoxelCControlController ctrl = new VoxelCControlController(config, createRuntimeHooks());
         controller = ctrl;

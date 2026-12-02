@@ -79,8 +79,24 @@ public final class ComputeDispatchTemplate {
             long hiZSampler,
             long blockAtlasView,
             long blockAtlasSampler,
-            long bindlessSet1
+            long bindlessSet1,
+            long uLodProfiles
     ) {
+        public BinAndRasterBindings(
+                long uFrame, long sectionMetas, long quads, long sectionOrder,
+                long rasterQuads, long quadTileRects, long setupCountBuf, long tileCounts,
+                long tileOffsets, long tileCursors, long tileQuadIndices, long activeTileWorkList,
+                long indirectArgs, long occludedList, long occludedQuads, long diagCounters,
+                long staticGeneralQuads, long dynamicGeneralQuads, long visBuffer, long tileTotalCounts,
+                long materials, long cutoutAlphaMasks, long hiZImageView, long hiZSampler,
+                long blockAtlasView, long blockAtlasSampler, long bindlessSet1) {
+            this(uFrame, sectionMetas, quads, sectionOrder, rasterQuads, quadTileRects,
+                    setupCountBuf, tileCounts, tileOffsets, tileCursors, tileQuadIndices,
+                    activeTileWorkList, indirectArgs, occludedList, occludedQuads, diagCounters,
+                    staticGeneralQuads, dynamicGeneralQuads, visBuffer, tileTotalCounts,
+                    materials, cutoutAlphaMasks, hiZImageView, hiZSampler,
+                    blockAtlasView, blockAtlasSampler, bindlessSet1, 0L);
+        }
     }
 
     /**
@@ -193,6 +209,7 @@ public final class ComputeDispatchTemplate {
                 .ssbo(bindings.materials())
                 .ssbo(bindings.cutoutAlphaMasks())
                 .ssbo(bindings.occludedQuads())
+                .ssbo(bindings.uLodProfiles())
                 .sampler(bindings.hiZImageView(), bindings.hiZSampler())
                 .sampler(bindings.blockAtlasView(), bindings.blockAtlasSampler())
                 .bindlessSet1(bindings.bindlessSet1())

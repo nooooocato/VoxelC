@@ -597,6 +597,12 @@ public final class MinecraftSubchunkSource implements SubchunkExtractor.Subchunk
     }
 
     @Override
+    public int blockStateHash(int x, int y, int z) {
+        mutablePos.set(sectionPos.minBlockX() + x, sectionPos.minBlockY() + y, sectionPos.minBlockZ() + z);
+        return System.identityHashCode(region.getBlockState(mutablePos));
+    }
+
+    @Override
     public float[] resolveFluidSpriteUv(FluidQuadExtractor.FluidKind fluidKind) {
         return resolveFluidModelUv(fluidKind, false);
     }

@@ -3,6 +3,7 @@ package dev.voxelc.core.vulkan.runtime;
 import dev.voxelc.api.DebugViewMode;
 import dev.voxelc.core.arena.ArenaPoolId;
 import dev.voxelc.core.layout.FrameUniformsLayout;
+import dev.voxelc.core.layout.LodProfileLayout;
 import dev.voxelc.core.layout.ShadingUniformsLayout;
 import dev.voxelc.core.telemetry.VulkanTimestampProfiler;
 import dev.voxelc.core.vulkan.compute.ComputePassId;
@@ -81,7 +82,7 @@ public final class VulkanFrameExecutor {
     ) {
         recordFrame(
                 cmd, pipelines, runtime, mode, activeSectionSlots,
-                frameUniformsBytes, shadingUniformsBytes,
+                frameUniformsBytes, shadingUniformsBytes, null,
                 blockAtlasView, blockAtlasSampler, lightmapView, lightmapSampler,
                 dynamicQuadsBuffer, dynamicQuadCount, true,
                 bindlessDescriptorSet, outputTarget, strategies,
@@ -100,6 +101,41 @@ public final class VulkanFrameExecutor {
             int activeSectionSlots,
             ByteBuffer frameUniformsBytes,
             ByteBuffer shadingUniformsBytes,
+            long blockAtlasView,
+            long blockAtlasSampler,
+            long lightmapView,
+            long lightmapSampler,
+            long dynamicQuadsBuffer,
+            int dynamicQuadCount,
+            boolean hasStaticGeneralQuads,
+            long bindlessDescriptorSet,
+            ComputeOutputTarget outputTarget,
+            BackendStrategyBundle strategies,
+            Runnable preBarrierTransfers,
+            PassTimestampSink timestampSink
+    ) {
+        recordFrame(
+                cmd, pipelines, runtime, mode, activeSectionSlots,
+                frameUniformsBytes, shadingUniformsBytes, null,
+                blockAtlasView, blockAtlasSampler, lightmapView, lightmapSampler,
+                dynamicQuadsBuffer, dynamicQuadCount, hasStaticGeneralQuads,
+                bindlessDescriptorSet, outputTarget, strategies,
+                preBarrierTransfers, timestampSink);
+    }
+
+    /**
+     * Records the full VoxelC compute pipeline for one frame, including optional 512B
+     * {@code LodProfileGpu[16]} table upload for data-driven Micro-LOD evaluation.
+     */
+    public static void recordFrame(
+            VkCommandBuffer cmd,
+            VulkanComputePipelineSet pipelines,
+            VmaVulkanRuntime runtime,
+            DebugViewMode mode,
+            int activeSectionSlots,
+            ByteBuffer frameUniformsBytes,
+            ByteBuffer shadingUniformsBytes,
+            ByteBuffer lodProfilesBytes,
             long blockAtlasView,
             long blockAtlasSampler,
             long lightmapView,
@@ -152,6 +188,9 @@ public final class VulkanFrameExecutor {
         boolean hadPendingUploads = runtime.flushPendingUploads(cmd);
         markStagingUpdate(cmd, runtime, runtime.activeFrameUniforms(), frameUniformsBytes);
         markStagingUpdate(cmd, runtime, runtime.activeShadingUniforms(), shadingUniformsBytes);
+        if (lodProfilesBytes != null && lodProfilesBytes.remaining() == LodProfileLayout.TABLE_BYTE_SIZE) {
+            markStagingUpdate(cmd, runtime, runtime.activeLodProfiles(), lodProfilesBytes);
+        }
         // vkCmdFillBuffer writes a GPU-side constant and moves no host data, so it is deliberately
         // not attributed to the PCIe ledger (FR-5 counts only vkCmdCopyBuffer/vkCmdUpdateBuffer).
         VK10.vkCmdFillBuffer(cmd, vr.occludedSectionList().buffer(), 0L, Integer.BYTES, 0);
@@ -524,7 +563,8 @@ public final class VulkanFrameExecutor {
                      "sectionMetas", "quads", "sectionOrder", "rasterQuads", "quadTileRects",
                      "occludedList", "staticGeneralQuads", "dynamicGeneralQuads", "materials",
                      "cutoutAlphaMasks", "tileOffsets", "tileCursors", "activeTileWorkList",
-                     "tileQuadIndices", "biomePalettes", "lightGridWords", "materialVariants" -> true;
+                     "tileQuadIndices", "biomePalettes", "lightGridWords", "materialVariants",
+                     "uLodProfiles" -> true;
                 default -> false;
             };
             case COMBINED_IMAGE_SAMPLER -> switch (name) {
@@ -570,6 +610,7 @@ public final class VulkanFrameExecutor {
             case "biomePalettes" -> poolOrFallback(runtime, ArenaPoolId.BIOME_PALETTE, fallback);
             case "lightGridWords" -> poolOrFallback(runtime, ArenaPoolId.LIGHT_GRID, fallback);
             case "materialVariants" -> poolOrFallback(runtime, ArenaPoolId.MATERIAL_VARIANTS, fallback);
+            case "uLodProfiles" -> runtime.activeLodProfiles().buffer();
             default -> throw new IllegalArgumentException("Unknown SSBO descriptor binding: " + name);
         };
     }

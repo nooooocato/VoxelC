@@ -49,7 +49,7 @@ class ComputeDispatchAndDescriptorPlanTest {
     void definesAll11ComputePassesMatchingSpecSection34() {
         assertEquals(12, ComputePassId.values().length);
         assertPassSchema(ComputePassId.CLEAR, 8, 0, 0, 0, false);
-        assertPassSchema(ComputePassId.QUAD_SETUP, 16, 2, 0, 0, true);
+        assertPassSchema(ComputePassId.QUAD_SETUP, 17, 2, 0, 0, true);
         assertPassSchema(ComputePassId.QUAD_SETUP_DYNAMIC, 11, 1, 0, 4, true);
         assertPassSchema(ComputePassId.TILE_PREFIX_SUM, 11, 0, 0, 0, false);
         assertPassSchema(ComputePassId.TILE_SCATTER, 5, 0, 0, 0, false);
@@ -115,7 +115,7 @@ class ComputeDispatchAndDescriptorPlanTest {
         template.recordBinAndRasterSubgraph(bindings, false, 64, 5, ts);
         assertEquals(
                 List.of(
-                        "ts:2", "bind:QUAD_SETUP", "push0:16/2/0", "bindless:5000", "dispatch:64,1,1", "ts:3", "barrier",
+                        "ts:2", "bind:QUAD_SETUP", "push0:17/2/0", "bindless:5000", "dispatch:64,1,1", "ts:3", "barrier",
                         "ts:4", "bind:TILE_PREFIX_SUM", "push0:11/0/0", "dispatch:2,1,1", "ts:5", "barrier",
                         "ts:6", "bind:TILE_SCATTER", "push0:5/0/0", "indirect:13@32", "ts:7", "barrier",
                         "ts:8", "bind:RASTER_LARRABEE", "push0:8/0/0", "indirect:13@0",

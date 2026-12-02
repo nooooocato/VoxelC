@@ -306,6 +306,80 @@ public final class PhysicalCutoutLodClassifier {
         return xPlanes >= 2 && zPlanes >= 2;
     }
 
+    /**
+     * Pure physical detector for diagonal cross/X plant cells (sugar cane, weeping/twisting vines,
+     * tall grass, flowers): returns {@code true} when {@code quads} contains at least one non-cardinal
+     * diagonal vertical plane spanning {@code > 0.25} along Y and both horizontal axes.
+     */
+    public static boolean isCrossPlantCell(List<SubchunkExtractor.StaticModelQuad> quads) {
+        if (quads == null || quads.isEmpty()) {
+            return false;
+        }
+        for (SubchunkExtractor.StaticModelQuad mq : quads) {
+            if (mq.renderLayer() != GeneralQuadLayout.LAYER_CUTOUT || mq.emissive() || mq.cardinalHint() != null) {
+                continue;
+            }
+            float euX = mq.p1x() - mq.p0x();
+            float euY = mq.p1y() - mq.p0y();
+            float euZ = mq.p1z() - mq.p0z();
+            float evX = mq.p3x() - mq.p0x();
+            float evY = mq.p3y() - mq.p0y();
+            float evZ = mq.p3z() - mq.p0z();
+            boolean uMoreHoriz = Math.abs(euY) < Math.abs(evY);
+            float hx = uMoreHoriz ? euX : evX;
+            float hz = uMoreHoriz ? euZ : evZ;
+            float vertSpan = uMoreHoriz ? Math.abs(evY) : Math.abs(euY);
+            if (vertSpan > 0.25f && Math.abs(hx) > 0.25f && Math.abs(hz) > 0.25f) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Pure physical detector for emissive multi-plane blocks (fire / soul fire): returns {@code true}
+     * when {@code quads} has at least 2 wide emissive {@code LAYER_CUTOUT} planes ({@code span >= 0.5}),
+     * excluding small single-stick emitters like torches.
+     */
+    public static boolean isEmissiveMultiPlaneCell(List<SubchunkExtractor.StaticModelQuad> quads) {
+        if (quads == null || quads.size() < 2) {
+            return false;
+        }
+        int wideEmissivePlanes = 0;
+        for (SubchunkExtractor.StaticModelQuad mq : quads) {
+            if (mq.renderLayer() != GeneralQuadLayout.LAYER_CUTOUT || !mq.emissive()) {
+                continue;
+            }
+            float euLenSq = sq(mq.p1x() - mq.p0x()) + sq(mq.p1y() - mq.p0y()) + sq(mq.p1z() - mq.p0z());
+            float evLenSq = sq(mq.p3x() - mq.p0x()) + sq(mq.p3y() - mq.p0y()) + sq(mq.p3z() - mq.p0z());
+            if (euLenSq >= 0.25f && evLenSq >= 0.25f) {
+                wideEmissivePlanes++;
+            }
+        }
+        return wideEmissivePlanes >= 2;
+    }
+
+    /**
+     * Returns {@code true} when a full-cube glass block at {@code (x, y, z)} sits inside a
+     * multi-layer glass volume (at least 4 of its 6 neighbors are glass or solid opaque blocks).
+     */
+    public static boolean isInteriorGlassCell(
+            int x, int y, int z, boolean[] glassFullCube, boolean[] solidOpaque
+    ) {
+        int enclosedNeighbors = 0;
+        for (QuadDirection dir : DIRECTIONS) {
+            int nIdx = VoxelCoords.paddedIndex(x + dir.normalX(), y + dir.normalY(), z + dir.normalZ());
+            if (glassFullCube[nIdx] || solidOpaque[nIdx]) {
+                enclosedNeighbors++;
+            }
+        }
+        return enclosedNeighbors >= 4;
+    }
+
+    private static float sq(float v) {
+        return v * v;
+    }
+
     private static boolean isVerticalHangingSheet(
             SubchunkExtractor.StaticModelQuad mq, int x, int y, int z
     ) {

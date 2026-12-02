@@ -243,7 +243,8 @@ void debugBlitMain(uint3 tid : SV_DispatchThreadID)
             let meta = uSectionMetas[slot];
             let secRel = float3((meta.sectionCoord - frame.camSectionAndSlots.xyz) * 16) - frame.camFracAndMaxDist.xyz;
             originCamRel = isGeneralCameraRelative(gq) ? gq.origin : (secRel + gq.origin);
-            if (getGeneralCutoutLodTag(gq) == CUTOUT_LOD_VINE)
+            let lodTag = getGeneralLodProfileId(gq);
+            if (lodTag == CUTOUT_LOD_VINE || lodTag == LOD_PROFILE_CROSS_CHAIN_1D)
             {
                 evalVineLodStretch(frame, slot, gq, originCamRel, originCamRel, edgeU, edgeV);
             }

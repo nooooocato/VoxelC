@@ -96,6 +96,7 @@ public final class MicroLodConfigParser {
             return switch (s) {
                 case "cross" -> LodProfileLayout.PLANE_COLLAPSE_CROSS;
                 case "crop_grid" -> LodProfileLayout.PLANE_COLLAPSE_CROP_GRID;
+                case "multiplane" -> LodProfileLayout.PLANE_COLLAPSE_MULTIPLANE;
                 default -> LodProfileLayout.PLANE_COLLAPSE_NONE;
             };
         }

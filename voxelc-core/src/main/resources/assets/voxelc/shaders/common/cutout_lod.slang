@@ -182,8 +182,10 @@ public bool evalChain1dLodStretch(
     outEdgeU = gq.edgeU;
     outEdgeV = gq.edgeV;
 
-    // Never interpret oct16 normal bits as chain metadata.
-    if (getGeneralNormalDirHint(gq) >= 6u)
+    // Never interpret oct16 normal bits as chain metadata on non-baked quads.
+    // Baked-vertex-light static models (including cross_chain_1d sugar cane / weeping vines)
+    // derive surface normals from cross(edgeU, edgeV) and leave packedLight[31:16] free for chain data.
+    if (getGeneralNormalDirHint(gq) >= 6u && !hasBakedVertexLight(gq))
     {
         return true;
     }
@@ -355,6 +357,55 @@ public bool evalCropGridCollapse(
             {
                 return false;
             }
+        }
+    }
+    return true;
+}
+
+// Progressive plane reduction for emissive multi-plane blocks (fire / soul fire):
+// Stage 1 (stage1Dist) drops half of redundant planes, Stage 2 (stage2Dist) collapses down to
+// 1 surviving plane per block, and NEVER culls all planes so fire remains visible at distance.
+public bool evalEmissiveMultiPlaneCollapse(
+    uint slot,
+    uint primId,
+    GeneralQuad gq,
+    float3 centerCamRel,
+    float stage1Dist,
+    float stage2Dist,
+    float minHalfBand)
+{
+    let distSq = dot(centerCamRel, centerCamRel);
+    let centerSec = gq.origin + 0.5 * (gq.edgeU + gq.edgeV);
+    let cell = uint3(clamp(int3(floor(centerSec)), int3(0, 0, 0), int3(15, 15, 15)));
+    let blockKey = (slot << 12u) | (cell.y << 8u) | (cell.z << 4u) | cell.x;
+
+    // Classify each fire quad into a 2-bit deterministic plane bucket from its normal/orientation
+    // so exactly one primary bucket (bucket 0) always survives per fire cell.
+    let rawN = cross(gq.edgeU, gq.edgeV);
+    let isXDom = abs(rawN.x) >= abs(rawN.z);
+    let localPos = frac(centerSec);
+    let sideBit = (isXDom ? localPos.x : localPos.z) >= 0.5 ? 1u : 0u;
+    let bucket = (isXDom ? 0u : 2u) | sideBit;
+    let keepPrimary = uint(floor(cutoutLodHash01(blockKey ^ 0x9E3779B9u) * 4.0)) & 3u;
+    if (bucket == keepPrimary)
+    {
+        return true;
+    }
+
+    if (stage1Dist > 0.0 && ((bucket ^ keepPrimary) & 1u) != 0u)
+    {
+        let s1Prob = evalCutoutLodTransitionProb(centerCamRel, distSq, stage1Dist, minHalfBand);
+        if (cutoutLodHash01(primId ^ 0x85EBCA6Bu) < s1Prob)
+        {
+            return false;
+        }
+    }
+    if (stage2Dist > 0.0)
+    {
+        let s2Prob = evalCutoutLodTransitionProb(centerCamRel, distSq, stage2Dist, minHalfBand);
+        if (cutoutLodHash01(primId ^ 0xC2B2AE35u) < s2Prob)
+        {
+            return false;
         }
     }
     return true;
@@ -717,8 +768,9 @@ public bool evalLodProfilePreClip(
     ctx.blockCenterCamRel = float3(0.0, 0.0, 0.0);
     ctx.blockDistSq = 0.0;
 
+    let lodFlags = decodeFrameCutoutLodFlags(frame);
     let actions = profile.actionAndDist.x;
-    if ((actions & LOD_ACTION_ENABLED) == 0u)
+    if ((lodFlags & CUTOUT_LOD_FLAG_ENABLED) == 0u || (actions & LOD_ACTION_ENABLED) == 0u)
     {
         return true;
     }
@@ -728,7 +780,7 @@ public bool evalLodProfilePreClip(
     let farDist = float((profile.actionAndDist.y >> 24u) & 0xFFu);
     let dither = float((profile.actionAndDist.z >> 16u) & 0xFFu);
 
-    if ((actions & LOD_ACTION_CHAIN_STRETCH) != 0u)
+    if ((lodFlags & CUTOUT_LOD_FLAG_DISTANCE_CULL) != 0u && (actions & LOD_ACTION_CHAIN_STRETCH) != 0u)
     {
         let c1 = float(profile.actionAndDist.w & 0xFFu);
         let c2 = float((profile.actionAndDist.w >> 8u) & 0xFFu);
@@ -741,7 +793,7 @@ public bool evalLodProfilePreClip(
         }
     }
 
-    if ((actions & LOD_ACTION_SHELL_CULL) != 0u && s1 > 0.0)
+    if ((lodFlags & CUTOUT_LOD_FLAG_DISTANCE_CULL) != 0u && (actions & LOD_ACTION_SHELL_CULL) != 0u && s1 > 0.0)
     {
         uint blockKey;
         evalCoherentBlockCoord(slot, gq, secOrigin, blockKey, ctx.blockCenterCamRel);
@@ -754,7 +806,7 @@ public bool evalLodProfilePreClip(
         }
     }
 
-    if ((actions & LOD_ACTION_PLANE_COLLAPSE) != 0u)
+    if ((lodFlags & CUTOUT_LOD_FLAG_DISTANCE_CULL) != 0u && (actions & LOD_ACTION_PLANE_COLLAPSE) != 0u)
     {
         let centerCamRel = quadOriginCamRel + 0.5 * (quadEdgeU + quadEdgeV);
         let mode = profile.extraParams.x;
@@ -762,13 +814,17 @@ public bool evalLodProfilePreClip(
         {
             return evalCropGridCollapse(slot, gq, centerCamRel, s1, s2, farDist, dither);
         }
+        if (mode == PLANE_COLLAPSE_MULTIPLANE)
+        {
+            return evalEmissiveMultiPlaneCollapse(slot, primId, gq, centerCamRel, s1, s2, dither);
+        }
         if (mode == PLANE_COLLAPSE_CROSS)
         {
             return !shouldCullClutterQuad(frame, primId, slot, gq, centerCamRel);
         }
     }
 
-    if ((actions & LOD_ACTION_FAR_CULL) != 0u && farDist > 0.0)
+    if ((lodFlags & CUTOUT_LOD_FLAG_DISTANCE_CULL) != 0u && (actions & LOD_ACTION_FAR_CULL) != 0u && farDist > 0.0)
     {
         let centerCamRel = quadOriginCamRel + 0.5 * (quadEdgeU + quadEdgeV);
         let prob = evalCutoutLodTransitionProb(
@@ -793,21 +849,27 @@ public bool evalLodProfilePostClip(
     inout uint effectiveLayer,
     inout RasterQuad rq)
 {
+    let lodFlags = decodeFrameCutoutLodFlags(frame);
     let actions = profile.actionAndDist.x;
-    if ((actions & LOD_ACTION_ENABLED) == 0u)
+    if ((lodFlags & CUTOUT_LOD_FLAG_ENABLED) == 0u || (actions & LOD_ACTION_ENABLED) == 0u)
     {
         return true;
     }
     let solidifyDist = float(profile.actionAndDist.z & 0xFFu);
     let subpixelMaxPx = (profile.actionAndDist.z >> 8u) & 0xFFu;
 
-    if ((actions & LOD_ACTION_SUBPIXEL_CULL) != 0u && subpixelMaxPx > 0u && pixelArea <= subpixelMaxPx)
+    if ((lodFlags & CUTOUT_LOD_FLAG_OVERLAY_CULL) != 0u
+        && (actions & LOD_ACTION_SUBPIXEL_CULL) != 0u
+        && subpixelMaxPx > 0u
+        && pixelArea <= subpixelMaxPx)
     {
         return false;
     }
 
-    let canPromoteCutout = effectiveLayer == RENDER_LAYER_CUTOUT && (actions & LOD_ACTION_SOLIDIFY_OPAQUE) != 0u;
-    let canPromoteTranslucent = effectiveLayer == RENDER_LAYER_TRANSLUCENT
+    let promoAllowed = (lodFlags & CUTOUT_LOD_FLAG_OPAQUE_PROMO) != 0u;
+    let canPromoteCutout = promoAllowed && effectiveLayer == RENDER_LAYER_CUTOUT
+        && (actions & LOD_ACTION_SOLIDIFY_OPAQUE) != 0u;
+    let canPromoteTranslucent = promoAllowed && effectiveLayer == RENDER_LAYER_TRANSLUCENT
         && (actions & LOD_ACTION_TRANSLUCENT_TO_OPAQUE) != 0u;
     if (canPromoteCutout || canPromoteTranslucent)
     {

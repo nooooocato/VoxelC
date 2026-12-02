@@ -269,6 +269,7 @@ public final class VoxelCRegistrySync {
         bindlessGeneration++;
         VoxelCRenderWiring.shared().blockProfiles().clearCache();
         dev.voxelc.adapter.world.BlockMaterialRegistry.shared().reset();
+        dev.voxelc.adapter.config.MicroLodConfigLoader.shared().reloadFromClient();
         uploadedCutoutMaskCount = 0;
         pinnedAtlasView = 0L;
         pinnedAtlasSampler = 0L;

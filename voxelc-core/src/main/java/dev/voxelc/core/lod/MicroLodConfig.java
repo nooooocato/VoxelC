@@ -42,7 +42,10 @@ public record MicroLodConfig(
             "crop_grid",
             "clear_glass_inner",
             "stained_glass_outer",
-            "stained_glass_inner"
+            "stained_glass_inner",
+            "cross_chain_1d",
+            "fluid_water",
+            "emissive_multiplane"
     };
 
     /** Sparse JSON overlay representing one resource-pack or user-config layer. */

@@ -100,12 +100,14 @@ final class PhysicalCutoutLodShaderContractTest {
         String quadSetup = Files.readString(
                 Path.of("src/main/resources/assets/voxelc/shaders/passes/quad_setup.slang"),
                 StandardCharsets.UTF_8);
-        int earlyCullIdx = quadSetup.indexOf("evalCutoutLodPreClip(");
+        assertTrue(quadSetup.contains("StructuredBuffer<LodProfileGpu> uLodProfiles"),
+                "quad_setup.slang must bind StructuredBuffer<LodProfileGpu> uLodProfiles");
+        int earlyCullIdx = quadSetup.indexOf("evalLodProfilePreClip(");
         int stream1PreSetupIdx = quadSetup.indexOf("preSetupClipQuad(", quadSetup.indexOf("processStream1Quad("));
         assertTrue(earlyCullIdx >= 0 && stream1PreSetupIdx >= 0 && earlyCullIdx < stream1PreSetupIdx,
-                "Early Cutout LOD pre-clip evaluation must run BEFORE preSetupClipQuad in processStream1Quad");
-        assertTrue(quadSetup.contains("evalCutoutLodPostClip("),
-                "quad_setup.slang must invoke evalCutoutLodPostClip after finalizeClipQuad");
+                "Early Micro-LOD pre-clip evaluation must run BEFORE preSetupClipQuad in processStream1Quad");
+        assertTrue(quadSetup.contains("evalLodProfilePostClip("),
+                "quad_setup.slang must invoke evalLodProfilePostClip after finalizeClipQuad");
         assertTrue(quadSetup.contains("resolveActiveGeneralQuadCount("),
                 "quad_setup must truncate culled Stream 1 suffixes using resolveActiveGeneralQuadCount");
 
@@ -157,8 +159,12 @@ final class PhysicalCutoutLodShaderContractTest {
                 "v2_types.slang must expose 4-bit getGeneralLodProfileId");
         assertTrue(v2Types.contains("LOD_PROFILE_CROP_GRID")
                         && v2Types.contains("LOD_PROFILE_STAINED_GLASS_OUTER")
+                        && v2Types.contains("LOD_PROFILE_CROSS_CHAIN_1D")
+                        && v2Types.contains("LOD_PROFILE_FLUID_WATER")
+                        && v2Types.contains("LOD_PROFILE_EMISSIVE_MULTIPLANE")
+                        && v2Types.contains("PLANE_COLLAPSE_MULTIPLANE")
                         && v2Types.contains("CHAIN_AXIS_Z"),
-                "v2_types.slang must define V2 profile IDs and X/Y/Z chain axis constants");
+                "v2_types.slang must define V2 profile IDs (0..14), multiplane collapse, and X/Y/Z chain axis constants");
 
         String cutoutLod = Files.readString(
                 Path.of("src/main/resources/assets/voxelc/shaders/common/cutout_lod.slang"),
@@ -167,6 +173,8 @@ final class PhysicalCutoutLodShaderContractTest {
                 "cutout_lod.slang must generalize vine stretch into 3-axis evalChain1dLodStretch");
         assertTrue(cutoutLod.contains("evalCropGridCollapse("),
                 "cutout_lod.slang must implement 4->2->1->0 evalCropGridCollapse");
+        assertTrue(cutoutLod.contains("evalEmissiveMultiPlaneCollapse("),
+                "cutout_lod.slang must implement fire N->2->1 evalEmissiveMultiPlaneCollapse");
         assertTrue(cutoutLod.contains("evalLodProfilePreClip(")
                         && cutoutLod.contains("evalLodProfilePostClip("),
                 "cutout_lod.slang must expose data-driven LodProfileGpu pre/post-clip evaluators");

@@ -172,6 +172,11 @@ public final class VmaVulkanRuntime implements ArenaPoolBackend, AutoCloseable {
         return viewportResources.shadingUniforms(activeUniformSlot);
     }
 
+    /** @return active frame's 512B {@code lodProfiles} buffer (triple-buffered on ReBAR). */
+    public GpuBuffer activeLodProfiles() {
+        return viewportResources.lodProfiles(activeUniformSlot);
+    }
+
     /** @return active {@code sectionOrder} buffer (triple-buffered on ReBAR, retaining last written slot on clean frames). */
     public GpuBuffer activeSectionOrder() {
         return viewportResources.sectionOrder(activeSectionOrderSlot);

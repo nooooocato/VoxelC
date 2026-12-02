@@ -160,10 +160,13 @@ final class VanillaFluidQuadBridge implements FluidRenderer.Output, VertexConsum
         boolean nonAffineUv = Math.abs((vu[0] + vu[2]) - (vu[1] + vu[3])) > SPLIT_EPSILON
                 || Math.abs((vv[0] + vv[2]) - (vv[1] + vv[3])) > SPLIT_EPSILON;
 
+        int fluidLodTag = activeLayer == GeneralQuadLayout.LAYER_TRANSLUCENT
+                ? GeneralQuadLayout.LOD_PROFILE_FLUID_WATER
+                : GeneralQuadLayout.CUTOUT_LOD_PROTECTED;
         if (!nonPlanar && !nonAffineUv) {
             int meta = GeneralQuadLayout.packMeta(
                     activeLayer, GeneralQuadLayout.ALPHA_CUTOFF_NONE, false, false, useSmoothGrid,
-                    true, GeneralQuadLayout.NORMAL_DIR_HINT_OCT16, false, 0);
+                    true, GeneralQuadLayout.NORMAL_DIR_HINT_OCT16, false, fluidLodTag, 0);
             targetOut.add(new GeneralQuadLayout.GeneralQuad(
                     vx[0], vy[0], vz[0], meta,
                     euX, euY, euZ, packedColor,
@@ -177,7 +180,7 @@ final class VanillaFluidQuadBridge implements FluidRenderer.Output, VertexConsum
 
         int triMeta = GeneralQuadLayout.packMeta(
                 activeLayer, GeneralQuadLayout.ALPHA_CUTOFF_NONE, false, false, useSmoothGrid,
-                true, GeneralQuadLayout.NORMAL_DIR_HINT_OCT16, true, 0);
+                true, GeneralQuadLayout.NORMAL_DIR_HINT_OCT16, true, fluidLodTag, 0);
         // Triangle 1: (v0, v1, v2)
         targetOut.add(new GeneralQuadLayout.GeneralQuad(
                 vx[0], vy[0], vz[0], triMeta,

@@ -147,6 +147,33 @@ public final class VmaRegionArena implements SectionSortOrder.ResidentSectionSou
             ToIntFunction<SectionKey> chebyshevDistFn,
             short visibilityMask
     ) {
+        return uploadSection(
+                key, voxelQuads, voxelQuadCount, generalQuads, generalQuadCount,
+                occupancy, lightGrid, biomePalette, hasTranslucent, frameIndex,
+                inFrustumFn, chebyshevDistFn, visibilityMask,
+                SectionMetaLayout.Stream1Bounds.EMPTY);
+    }
+
+    /**
+     * Uploads or re-uploads a compiled section with precomputed {@link SectionMetaLayout.Stream1Bounds}
+     * stored inside {@code SectionMeta.reserved} for empty-read avoidance in {@code quad_setup}.
+     */
+    public ResidentSection uploadSection(
+            SectionKey key,
+            ByteBuffer voxelQuads,
+            int voxelQuadCount,
+            ByteBuffer generalQuads,
+            int generalQuadCount,
+            ByteBuffer occupancy,
+            ByteBuffer lightGrid,
+            ByteBuffer biomePalette,
+            boolean hasTranslucent,
+            long frameIndex,
+            Predicate<SectionKey> inFrustumFn,
+            ToIntFunction<SectionKey> chebyshevDistFn,
+            short visibilityMask,
+            SectionMetaLayout.Stream1Bounds stream1Bounds
+    ) {
         Objects.requireNonNull(key, "key");
         if (voxelQuadCount > voxelQuadAllocator.capacity()
                 || generalQuadCount > generalQuadAllocator.capacity()) {
@@ -210,13 +237,17 @@ public final class VmaRegionArena implements SectionSortOrder.ResidentSectionSou
         writeSectionAux(ArenaPoolId.LIGHT_GRID, sectionSlot, lightGrid);
         writeSectionAux(ArenaPoolId.BIOME_PALETTE, sectionSlot, biomePalette);
 
+        SectionMetaLayout.Stream1Bounds safeBounds =
+                stream1Bounds != null ? stream1Bounds : SectionMetaLayout.Stream1Bounds.EMPTY;
         SectionMetaLayout.SectionMeta meta = new SectionMetaLayout.SectionMeta(
                 key.sx(), key.sy(), key.sz(),
                 voxelOffset, voxelQuadCount,
                 generalOffset, generalQuadCount,
                 sectionSlot * SectionMetaLayout.OCCUPANCY_WORDS_PER_SECTION,
-                SectionMetaLayout.packLodAndFlags(0, true, hasTranslucent),
-                sectionSlot
+                SectionMetaLayout.packLodAndFlags(0, true, hasTranslucent, safeBounds.valid()),
+                sectionSlot,
+                safeBounds.boundsLow(),
+                safeBounds.boundsHigh()
         );
         metaScratch.clear();
         SectionMetaLayout.writeTo(meta, metaScratch, 0);

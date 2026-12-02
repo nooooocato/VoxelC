@@ -378,12 +378,78 @@ public uint decodeCutoutLodFlags(FrameUniforms frame)
     return (frame.tuningParams.w >> 24u) & 0xFFu;
 }
 
+bool isCutoutBucketNeededAtMinDistSq(
+    uint baseDist,
+    float maxScale,
+    float minHalfBand,
+    float secMinDistSq)
+{
+    if (baseDist == 0u)
+    {
+        return true;
+    }
+    let maxCenter = float(baseDist) * maxScale * 1.30;
+    let hardMaxDist = max(maxCenter + minHalfBand, maxCenter * 1.38);
+    return secMinDistSq <= (hardMaxDist * hardMaxDist);
+}
+
+// Resolves the conservative active Stream 1 loop upper bound for a visible 16^3 section from its
+// survival-sorted prefix boundaries packed in SectionMeta.reserved.xy, eliminating empty 80B
+// SSBO loads for distance-culled shells and clutter beyond their hard cutoff.
+public uint resolveActiveGeneralQuadCount(
+    SectionMeta meta,
+    FrameUniforms frame,
+    float3 bmin,
+    float3 bmax)
+{
+    if (!sectionHasStream1Bounds(meta) || meta.generalQuadCount == 0u)
+    {
+        return meta.generalQuadCount;
+    }
+    let requiredFlags = CUTOUT_LOD_FLAG_ENABLED | CUTOUT_LOD_FLAG_DISTANCE_CULL;
+    if ((decodeCutoutLodFlags(frame) & requiredFlags) != requiredFlags)
+    {
+        return meta.generalQuadCount;
+    }
+
+    let closestToCam = clamp(float3(0.0, 0.0, 0.0), bmin, bmax);
+    let secMinDistSq = dot(closestToCam, closestToCam);
+    let minHalfBand = float(decodeCutoutDitherHalfBandMeters(frame));
+
+    let p0 = meta.reserved.x & 0xFFFFu;
+    let p1 = (meta.reserved.x >> 16u) & 0xFFFFu;
+    let p2 = meta.reserved.y & 0xFFFFu;
+    let p3 = (meta.reserved.y >> 16u) & 0xFFFFu;
+
+    var activeCount = p0;
+    if (isCutoutBucketNeededAtMinDistSq(decodeCutoutLodClutterDist(frame), 1.65, minHalfBand, secMinDistSq))
+    {
+        activeCount = p1;
+    }
+    if (isCutoutBucketNeededAtMinDistSq(decodeCutoutLodShell1Dist(frame), 1.00, minHalfBand, secMinDistSq))
+    {
+        activeCount = p2;
+    }
+    if (isCutoutBucketNeededAtMinDistSq(decodeCutoutLodShell2Dist(frame), 1.00, minHalfBand, secMinDistSq))
+    {
+        activeCount = p3;
+    }
+    if (isCutoutBucketNeededAtMinDistSq(decodeCutoutLodShell3Dist(frame), 1.00, minHalfBand, secMinDistSq))
+    {
+        activeCount = meta.generalQuadCount;
+    }
+    return min(activeCount, meta.generalQuadCount);
+}
+
 // Early pre-transform distance culling for Cutout LOD shells (2..4) and clutter (5).
-// Uses deterministic primId hash dithering across +-ditherHalfBandMeters to avoid popping.
+// Cross plants (tall grass/flowers) use a 2-stage LOD: Stage 1 collapses 2 cross planes -> 1
+// card around 0.72*clutterDist (cutting quads 50%), and Stage 2 extends thinning to 1.65*clutterDist.
 public bool shouldDistanceCullCutoutLod(
     FrameUniforms frame,
     uint cutoutLodTag,
     uint primId,
+    uint slot,
+    GeneralQuad gq,
     float3 centerCamRel)
 {
     if (cutoutLodTag < CUTOUT_LOD_SHELL_1 || cutoutLodTag > CUTOUT_LOD_CLUTTER)
@@ -396,6 +462,50 @@ public bool shouldDistanceCullCutoutLod(
         return false;
     }
 
+    let minHalfBand = float(decodeCutoutDitherHalfBandMeters(frame));
+    let distSq = dot(centerCamRel, centerCamRel);
+
+    if (cutoutLodTag == CUTOUT_LOD_CLUTTER)
+    {
+        let clutterDist = decodeCutoutLodClutterDist(frame);
+        if (clutterDist == 0u)
+        {
+            return false;
+        }
+        let baseDist = float(clutterDist);
+        let dirHint = getGeneralNormalDirHint(gq);
+        let absEu = abs(gq.edgeU);
+        let absEv = abs(gq.edgeV);
+        let uMoreHoriz = absEu.y < absEv.y;
+        let horiz = uMoreHoriz ? gq.edgeU.xz : gq.edgeV.xz;
+        let vertSpan = uMoreHoriz ? absEv.y : absEu.y;
+        let isCrossQuad = dirHint >= 6u && vertSpan > 0.25 && abs(horiz.x) > 0.25 && abs(horiz.y) > 0.25;
+        if (isCrossQuad)
+        {
+            let centerSec = gq.origin + 0.5 * (gq.edgeU + gq.edgeV);
+            let cellXZ = uint2(clamp(int2(floor(centerSec.xz)), int2(0, 0), int2(15, 15)));
+            let blockKey = (slot << 8u) | (cellXZ.y << 4u) | cellXZ.x;
+            let stage2Prob = evalCutoutLodTransitionProb(
+                centerCamRel, distSq, baseDist * 1.65, minHalfBand);
+            if (cutoutLodHash01(blockKey ^ 0x517CC1B7u) < stage2Prob)
+            {
+                return true;
+            }
+            let keepPlaneBit = cutoutLodHash01(blockKey ^ 0x9E3779B9u) < 0.5 ? 0u : 1u;
+            let planeBit = (horiz.x * horiz.y >= 0.0) ? 0u : 1u;
+            if (planeBit != keepPlaneBit)
+            {
+                let stage1Prob = evalCutoutLodTransitionProb(
+                    centerCamRel, distSq, baseDist * 0.72, minHalfBand);
+                return cutoutLodHash01(blockKey ^ 0x85EBCA6Bu) < stage1Prob;
+            }
+            return false;
+        }
+        let clutterProb = evalCutoutLodTransitionProb(
+            centerCamRel, distSq, baseDist * 1.35, minHalfBand);
+        return cutoutLodHash01(primId) < clutterProb;
+    }
+
     uint maxDist = 0u;
     if (cutoutLodTag == CUTOUT_LOD_SHELL_1)
     {
@@ -405,24 +515,17 @@ public bool shouldDistanceCullCutoutLod(
     {
         maxDist = decodeCutoutLodShell2Dist(frame);
     }
-    else if (cutoutLodTag == CUTOUT_LOD_SHELL_3)
-    {
-        maxDist = decodeCutoutLodShell3Dist(frame);
-    }
     else
     {
-        maxDist = decodeCutoutLodClutterDist(frame);
+        maxDist = decodeCutoutLodShell3Dist(frame);
     }
     if (maxDist == 0u)
     {
         return false;
     }
 
-    let u01 = cutoutLodHash01(primId);
-    let minHalfBand = float(decodeCutoutDitherHalfBandMeters(frame));
-    let distSq = dot(centerCamRel, centerCamRel);
     let cullProb = evalCutoutLodTransitionProb(centerCamRel, distSq, float(maxDist), minHalfBand);
-    return u01 < cullProb;
+    return cutoutLodHash01(primId) < cullProb;
 }
 
 // Pure world-distance opaque promotion for Shell 0 (tag 1) so distant canopies close their holes

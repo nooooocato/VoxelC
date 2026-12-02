@@ -254,6 +254,11 @@ public bool sectionHasTranslucent(SectionMeta meta)
     return ((meta.lodAndFlags >> 3u) & 0x1u) != 0u;
 }
 
+public bool sectionHasStream1Bounds(SectionMeta meta)
+{
+    return ((meta.lodAndFlags >> 4u) & 0x1u) != 0u;
+}
+
 // --- 2.6 CutoutAlphaMask (64 Bytes, std430 ArrayStride = 64) ---
 public struct CutoutAlphaMask
 {

@@ -2,6 +2,7 @@ package dev.voxelc.adapter.world;
 
 import dev.voxelc.core.layout.GeneralQuadLayout;
 import dev.voxelc.core.layout.QuadData;
+import dev.voxelc.core.layout.SectionMetaLayout;
 import dev.voxelc.core.meshing.GreedyMesher;
 import dev.voxelc.core.meshing.SectionSnapshot;
 import dev.voxelc.core.meshing.VoxelCoords;
@@ -33,8 +34,26 @@ public final class BackgroundSectionPacker {
             byte[] biomePalette,
             int biomePaletteBytes,
             boolean hasTranslucent,
-            short visibilityMask
+            short visibilityMask,
+            SectionMetaLayout.Stream1Bounds stream1Bounds
     ) {
+        public PackedSectionPayload(
+                byte[] voxelQuads,
+                int voxelQuadCount,
+                byte[] generalQuads,
+                int generalQuadCount,
+                byte[] occupancy,
+                byte[] lightGrid,
+                byte[] biomePalette,
+                int biomePaletteBytes,
+                boolean hasTranslucent,
+                short visibilityMask
+        ) {
+            this(voxelQuads, voxelQuadCount, generalQuads, generalQuadCount,
+                    occupancy, lightGrid, biomePalette, biomePaletteBytes,
+                    hasTranslucent, visibilityMask, SectionMetaLayout.Stream1Bounds.EMPTY);
+        }
+
         public PackedSectionPayload(
                 byte[] voxelQuads,
                 int voxelQuadCount,
@@ -48,7 +67,8 @@ public final class BackgroundSectionPacker {
         ) {
             this(voxelQuads, voxelQuadCount, generalQuads, generalQuadCount,
                     occupancy, lightGrid, biomePalette, biomePaletteBytes,
-                    hasTranslucent, SectionVisibilityBuilder.ALL_VISIBLE);
+                    hasTranslucent, SectionVisibilityBuilder.ALL_VISIBLE,
+                    SectionMetaLayout.Stream1Bounds.EMPTY);
         }
 
         /** Returns total packed byte size across all GPU upload buffers for this section. */
@@ -164,6 +184,7 @@ public final class BackgroundSectionPacker {
         }
 
         short visibilityMask = SectionVisibilityBuilder.build(snap.solidOpaque(), snap.solidVoxelCount());
+        SectionMetaLayout.Stream1Bounds stream1Bounds = SectionMetaLayout.computeSortedBounds(generalQuads);
 
         return new PackedSectionPayload(
                 voxelBytes, voxelCount,
@@ -171,7 +192,8 @@ public final class BackgroundSectionPacker {
                 occBytes, lightBytes,
                 paletteBytes, paletteByteLen,
                 hasTranslucent,
-                visibilityMask);
+                visibilityMask,
+                stream1Bounds);
     }
 
     /** Returns the trimmed biome palette entry count (trailing {@code 0xFFFFFFFF} omitted). */

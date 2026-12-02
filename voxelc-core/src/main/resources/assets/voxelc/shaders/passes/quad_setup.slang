@@ -32,6 +32,7 @@ import common.quad_setup_common;
 
 groupshared uint g_SectionSlot;
 groupshared uint g_SectionVisible;
+groupshared uint g_ActiveGeneralQuadCount;
 groupshared SectionMeta g_Meta;
 groupshared float3 g_SectionOriginCamRel;
 
@@ -176,7 +177,7 @@ void processStream1Quad(
     let quadCenterCamRel = quadOriginCamRel + 0.5 * (quadEdgeU + quadEdgeV);
     if (cutoutLodTag != CUTOUT_LOD_PROTECTED
         && cutoutLodTag != CUTOUT_LOD_VINE
-        && shouldDistanceCullCutoutLod(frame, cutoutLodTag, primId, quadCenterCamRel))
+        && shouldDistanceCullCutoutLod(frame, cutoutLodTag, primId, slot, gq, quadCenterCamRel))
     {
         return;
     }
@@ -304,6 +305,7 @@ void quadSetupMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
     if (gtid == 0u)
     {
         g_SectionVisible = 0u;
+        g_ActiveGeneralQuadCount = 0u;
         let activeSlots = min(uint(max(frame.camSectionAndSlots.w, 0)), kMaxResidentSections);
         var slot = kNoTileSentinel;
 
@@ -363,6 +365,7 @@ void quadSetupMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
                     else
                     {
                         g_SectionVisible = 1u;
+                        g_ActiveGeneralQuadCount = resolveActiveGeneralQuadCount(meta, frame, bmin, bmax);
                         uint prevVis = 0u;
                         InterlockedAdd(uDiagCounters[DIAG_VISIBLE_SECTIONS], 1u, prevVis);
                         if (hiZMode == 2u)
@@ -398,8 +401,9 @@ void quadSetupMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
         processStream0Quad(frame, slot, meta.voxelQuadOffset, i, secOrigin, testPerQuadHiZ, recordPerQuadHiZ);
     }
 
-    // 2. Stream 1 (Static 80B GeneralQuads: opaque, cutout, translucent).
-    for (uint i = gtid; i < meta.generalQuadCount; i += kCullLocalX)
+    // 2. Stream 1 (Static 80B GeneralQuads: opaque, cutout, translucent) with suffix truncation.
+    let activeGeneralCount = g_ActiveGeneralQuadCount;
+    for (uint i = gtid; i < activeGeneralCount; i += kCullLocalX)
     {
         processStream1Quad(frame, slot, meta.generalQuadOffset, i, secOrigin, testPerQuadHiZ, recordPerQuadHiZ);
     }

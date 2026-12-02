@@ -2,6 +2,7 @@ package dev.voxelc.adapter.world;
 
 import dev.voxelc.core.layout.GeneralQuadLayout;
 import dev.voxelc.core.layout.QuadDirection;
+import dev.voxelc.core.layout.SectionMetaLayout;
 import dev.voxelc.core.meshing.VoxelCoords;
 import org.junit.jupiter.api.Test;
 
@@ -212,6 +213,9 @@ final class PhysicalCutoutLodClassifierTest {
         // (e) Emissive cutout at x=11 -> tag 0 (Protected)
         assertEquals(GeneralQuadLayout.CUTOUT_LOD_PROTECTED,
                 GeneralQuadLayout.cutoutLodTag(quadAtX(quads, 11.0f).packedMeta()));
+        // Survival-order sort guarantees valid monotonic prefix bounds in SectionMeta.reserved.xy
+        assertTrue(SectionMetaLayout.computeSortedBounds(quads).valid(),
+                "SubchunkExtractor stream1Quads must be sorted by Cutout LOD survival order");
     }
 
     private static GeneralQuadLayout.GeneralQuad quadAtX(

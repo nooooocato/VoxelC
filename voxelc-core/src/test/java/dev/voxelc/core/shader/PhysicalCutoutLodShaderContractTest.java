@@ -92,10 +92,16 @@ final class PhysicalCutoutLodShaderContractTest {
                 "Shell 0 opaque promotion must use world-distance-driven shouldPromoteCutoutShell0ToOpaque");
         assertTrue(quadSetup.contains("CUTOUT_LOD_OVERLAY"),
                 "quad_setup.slang must support tag 7 overlay sub-pixel culling");
+        assertTrue(common.contains("resolveActiveGeneralQuadCount(")
+                        && quadSetup.contains("resolveActiveGeneralQuadCount("),
+                "quad_setup must truncate culled Stream 1 suffixes using resolveActiveGeneralQuadCount");
+        assertTrue(common.contains("isCrossQuad") && common.contains("keepPlaneBit"),
+                "CUTOUT_LOD_CLUTTER must implement 2-stage cross-to-card and extended thinning LOD");
 
         CompiledArtifact setupSpirv = compiler.compile(CompileRequest.classpath(
                 "passes/quad_setup", "quadSetupMain", ShaderStage.COMPUTE, ShaderCompileOptions.spirv15()));
         SpirvTestAssertions.assertValidSpirv(setupSpirv.bytecode());
+        SpirvTestAssertions.assertStructArrayStride(setupSpirv.bytecode(), "SectionMeta", 48);
     }
 
     @Test

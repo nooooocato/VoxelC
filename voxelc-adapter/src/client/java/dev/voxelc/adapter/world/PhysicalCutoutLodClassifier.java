@@ -2,7 +2,10 @@ package dev.voxelc.adapter.world;
 
 import dev.voxelc.core.layout.GeneralQuadLayout;
 import dev.voxelc.core.layout.QuadDirection;
+import dev.voxelc.core.layout.SectionMetaLayout;
 import dev.voxelc.core.meshing.VoxelCoords;
+import java.util.ArrayList;
+import java.util.List;
 
 /**
  * Pure physical-property Cutout LOD classifier and {@code 18^3} 3-step Manhattan shell-depth solver
@@ -126,6 +129,46 @@ public final class PhysicalCutoutLodClassifier {
                         below = 0;
                     }
                 }
+            }
+        }
+    }
+
+    /**
+     * Partitions Stream 1 quads in-place by Cutout LOD survival order
+     * ({@code [PROTECTED/SHELL_0/VINE/OVERLAY | CLUTTER | SHELL_1 | SHELL_2 | SHELL_3]}) in O(N)
+     * so GPU {@code quad_setup} can truncate culled suffixes without reading 80B structs.
+     */
+    @SuppressWarnings("unchecked")
+    public static void sortStream1BySurvivalOrder(List<GeneralQuadLayout.GeneralQuad> quads) {
+        if (quads == null || quads.size() < 2) {
+            return;
+        }
+        int n = quads.size();
+        List<GeneralQuadLayout.GeneralQuad>[] buckets = new List[5];
+        for (int i = 0; i < n; i++) {
+            GeneralQuadLayout.GeneralQuad q = quads.get(i);
+            int bucket = SectionMetaLayout.stream1SurvivalBucket(
+                    GeneralQuadLayout.cutoutLodTag(q.packedMeta()));
+            List<GeneralQuadLayout.GeneralQuad> list = buckets[bucket];
+            if (list == null) {
+                list = new ArrayList<>();
+                buckets[bucket] = list;
+            }
+            list.add(q);
+        }
+        int nonEmpty = 0;
+        for (List<GeneralQuadLayout.GeneralQuad> list : buckets) {
+            if (list != null) {
+                nonEmpty++;
+            }
+        }
+        if (nonEmpty <= 1) {
+            return;
+        }
+        quads.clear();
+        for (List<GeneralQuadLayout.GeneralQuad> list : buckets) {
+            if (list != null) {
+                quads.addAll(list);
             }
         }
     }

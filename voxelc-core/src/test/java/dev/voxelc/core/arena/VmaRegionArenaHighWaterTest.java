@@ -106,4 +106,24 @@ class VmaRegionArenaHighWaterTest {
             assertEquals(2, arena.activeSectionSlotBound());
         }
     }
+
+    @Test
+    void reuploadFailureOnExistingSectionDoesNotDoubleFreeOldQuadSpans() {
+        RecordingArenaPoolBackend backend = new RecordingArenaPoolBackend();
+        // quadCapacity = 4 -> staticGeneralQuadCapacity = 1024
+        try (VmaRegionArena arena = new VmaRegionArena(backend, 4, 10)) {
+            SectionKey k1 = new SectionKey(1, 0, 0);
+            SectionKey k2 = new SectionKey(2, 0, 0);
+            assertNotNull(upload(arena, k1, 2, 10L));
+            assertNotNull(upload(arena, k2, 2, 10L));
+
+            // Re-upload k2 (farther than k1) requesting 3 voxel quads (only 2 freed, k1 is closer so cannot be evicted).
+            // Must return null cleanly without throwing Double-free IllegalArgumentException.
+            ResidentSection rejected = assertDoesNotThrow(() -> upload(arena, k2, 3, 20L));
+            assertNull(rejected);
+            assertTrue(arena.findSection(k2).isEmpty());
+            assertTrue(arena.findSection(k1).isPresent());
+            assertEquals(1, arena.residentCount());
+        }
+    }
 }

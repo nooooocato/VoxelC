@@ -176,7 +176,7 @@ public final class VmaRegionArena implements SectionSortOrder.ResidentSectionSou
             if (existing == null) {
                 sectionSlotAllocator.free(sectionSlot, 1);
             } else {
-                evictSection(key);
+                evictExistingWithQuadsAlreadyFreed(key, sectionSlot);
             }
             return null;
         }
@@ -189,7 +189,7 @@ public final class VmaRegionArena implements SectionSortOrder.ResidentSectionSou
             if (existing == null) {
                 sectionSlotAllocator.free(sectionSlot, 1);
             } else {
-                evictSection(key);
+                evictExistingWithQuadsAlreadyFreed(key, sectionSlot);
             }
             return null;
         }
@@ -362,6 +362,26 @@ public final class VmaRegionArena implements SectionSortOrder.ResidentSectionSou
             case VOXEL_QUADS -> voxelMerged;
             case GENERAL_QUADS -> generalMerged;
         };
+    }
+
+    /**
+     * Completes eviction of an existing section whose old quad spans were already freed at the
+     * start of a re-upload attempt, preventing double-free in {@link RegionArenaAllocator}.
+     */
+    private void evictExistingWithQuadsAlreadyFreed(SectionKey key, int sectionSlot) {
+        residents.remove(key);
+        slotIndex.remove(key.sx(), key.sy(), key.sz());
+        sectionSlotAllocator.free(sectionSlot, 1);
+        slotToResident[sectionSlot] = null;
+        slotLastUsedFrame[sectionSlot] = 0L;
+        slotVisibilityMasks[sectionSlot] = SectionVisibilityBuilder.ALL_VISIBLE;
+        mutationVersion++;
+
+        metaScratch.clear();
+        SectionMetaLayout.writeZeroed(metaScratch, 0);
+        metaScratch.position(0).limit(SectionMetaLayout.BYTE_SIZE);
+        backend.writePool(ArenaPoolId.SECTION_META,
+                (long) sectionSlot * SectionMetaLayout.BYTE_SIZE, metaScratch);
     }
 
     /**

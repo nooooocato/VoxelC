@@ -409,10 +409,19 @@ public float4 shadeGeneralQuadPixel(
             transSolidifyT = evalTranslucentSolidifyBlendT(gq, camRelPos, elevGain, cutoutLodFlags);
             if (transSolidifyT > 0.0)
             {
+                let brightSkyBase = lerp(
+                    float3(0.90, 0.94, 0.98),
+                    max(uShading.fogColor.rgb, float3(0.60, 0.66, 0.75)),
+                    0.40);
+                let isClearCenter = texSample.a < 0.15;
+                let baseTarget = isClearCenter
+                    ? brightSkyBase
+                    : (uShading.fogColor.rgb * kLodGlobalTuning.solidifyFogWeight);
+                let fillRgb = isClearCenter ? brightSkyBase : texSample.rgb;
                 let opaqueTargetRgb = lerp(
-                    uShading.fogColor.rgb * kLodGlobalTuning.solidifyFogWeight,
-                    texSample.rgb,
-                    saturate(texSample.a * kLodGlobalTuning.solidifyAlphaBoost));
+                    baseTarget,
+                    fillRgb,
+                    saturate(max(texSample.a, isClearCenter ? 0.5 : 0.0) * kLodGlobalTuning.solidifyAlphaBoost));
                 texSample.rgb = lerp(texSample.rgb, opaqueTargetRgb, transSolidifyT);
             }
         }

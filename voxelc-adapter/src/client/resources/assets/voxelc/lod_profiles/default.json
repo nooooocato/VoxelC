@@ -175,7 +175,7 @@
       },
       "actions": ["translucent_to_opaque"],
       "solidifyDist": 140,
-      "subpixelMaxPx": 4,
+      "subpixelMaxPx": 0,
       "solidifyPreblend": true
     },
     {

@@ -171,22 +171,27 @@ public final class VoxelCRegistrySync {
      */
     public synchronized int syncCutoutAlphaMasks(ArenaPoolBackend backend) {
         Objects.requireNonNull(backend, "backend");
-        int total = cutoutAlphaMaskRegistry.size();
-        int dirtyCount = total - uploadedCutoutMaskCount;
-        if (dirtyCount <= 0) {
-            return 0;
-        }
-        int bytes = dirtyCount * CutoutAlphaMaskLayout.BYTE_SIZE;
-        ByteBuffer staging = ByteBuffer.allocate(bytes).order(ByteOrder.LITTLE_ENDIAN);
-        int written = cutoutAlphaMaskRegistry.writeDirtyTo(staging, 0);
-        if (written <= 0) {
-            return 0;
+        final ByteBuffer staging;
+        final int written;
+        final long dstOffset;
+        synchronized (cutoutAlphaMaskRegistry) {
+            int total = cutoutAlphaMaskRegistry.size();
+            int dirtyCount = total - uploadedCutoutMaskCount;
+            if (dirtyCount <= 0) {
+                return 0;
+            }
+            int bytes = dirtyCount * CutoutAlphaMaskLayout.BYTE_SIZE;
+            staging = ByteBuffer.allocate(bytes).order(ByteOrder.LITTLE_ENDIAN);
+            written = cutoutAlphaMaskRegistry.writeDirtyTo(staging, 0);
+            if (written <= 0) {
+                return 0;
+            }
+            cutoutAlphaMaskRegistry.markClean();
+            dstOffset = (long) uploadedCutoutMaskCount * CutoutAlphaMaskLayout.BYTE_SIZE;
+            uploadedCutoutMaskCount += written;
         }
         staging.position(0).limit(written * CutoutAlphaMaskLayout.BYTE_SIZE);
-        long dstOffset = (long) uploadedCutoutMaskCount * CutoutAlphaMaskLayout.BYTE_SIZE;
         backend.writePool(ArenaPoolId.CUTOUT_ALPHA_MASK, dstOffset, staging);
-        cutoutAlphaMaskRegistry.markClean();
-        uploadedCutoutMaskCount += written;
         return written;
     }
 

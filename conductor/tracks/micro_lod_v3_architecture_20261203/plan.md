@@ -1,17 +1,17 @@
 # Implementation Plan: Micro-LOD V3 三层架构收口重构
 
 ## Phase 1: Core 数据模型、动态槽位编排器与 Slang 常量表生成器
-- [ ] Task: 为 `LodRuleCompiler`、`LodGlobalTuning` 与 `LodSlangTableGenerator` 编写 TDD 失败测试（Red Phase）
-  - [ ] 在 `voxelc-core` 新增 `LodRuleCompilerTest`：覆盖 `0 = protected` 固定、`1..15` 动态分配、超 15 槽位 WARN 降级、黑名单短路、配置优先级（`blocks/tags` > `modelPrototypes` > 兜底）以及 `SectionMeta` 尾部截断距离自动分档
-  - [ ] 新增 `LodSlangTableGeneratorTest`：覆盖 `globalTuning` 与 `kLodProfiles[16]` 源码生成、通过 `VirtualShaderOverlay` 注入 `common/lod_profile_table.slang` 编译 SPIR-V 1.5 及 `ShaderCacheKey.overlayDigest` 变化验证
-  - [ ] 运行 `./gradlew :voxelc-core:test` 确认 Red Phase 失败
-- [ ] Task: 实现 `voxelc-core` 编排层与 16-bit 预烘焙位契约（Green Phase）
-  - [ ] 新增纯 DTO `LodGlobalTuning`、`ModelPrototype`、`LodRuleSpec`、`CompiledLodTable` 与 `LodRuleCompiler`
-  - [ ] 在 `GeneralQuadLayout` 中新增 `packedMeta[31:16]` 的 `planeRank` / `facingGroup` / `coherentHash` / `canStretch` / `solidifyPreblend` / `isOuterShell` 编解码方法（保持 `GeneralQuad = 80B` 冻结）
-  - [ ] 实现 `LodSlangTableGenerator` 生成 `common/lod_profile_table.slang`，并提供 classpath 默认兜底文件 `common/lod_profile_table.slang`
-  - [ ] 删除手写 `MicroLodConfigParser.java` 及其旧解析测试
-  - [ ] 运行 `./gradlew :voxelc-core:test` 确认 Green Phase 通过
-- [ ] Task: Phase Verification & Checkpoint (Refer to workflow.md)
+- [x] Task: 为 `LodRuleCompiler`、`LodGlobalTuning` 与 `LodSlangTableGenerator` 编写 TDD 失败测试（Red Phase）
+  - [x] 在 `voxelc-core` 新增 `LodRuleCompilerTest`：覆盖 `0 = protected` 固定、`1..15` 动态分配、超 15 槽位 WARN 降级、黑名单短路、配置优先级（`blocks/tags` > `modelPrototypes` > 兜底）以及 `SectionMeta` 尾部截断距离自动分档
+  - [x] 新增 `LodSlangTableGeneratorTest`：覆盖 `globalTuning` 与 `kLodProfiles[16]` 源码生成、通过 `VirtualShaderOverlay` 注入 `common/lod_profile_table.slang` 编译 SPIR-V 1.5 及 `ShaderCacheKey.overlayDigest` 变化验证
+  - [x] 运行 `./gradlew :voxelc-core:test` 确认 Red Phase 失败
+- [x] Task: 实现 `voxelc-core` 编排层与 16-bit 预烘焙位契约（Green Phase） [1900a73]
+  - [x] 新增纯 DTO `LodGlobalTuning`、`ModelPrototype`、`LodRuleSpec`、`CompiledLodTable` 与 `LodRuleCompiler`
+  - [x] 在 `GeneralQuadLayout` 中新增 `packedMeta[31:16]` 的 `planeRank` / `facingGroup` / `coherentHash` / `canStretch` / `solidifyPreblend` / `isOuterShell` 编解码方法（保持 `GeneralQuad = 80B` 冻结）
+  - [x] 实现 `LodSlangTableGenerator` 生成 `common/lod_profile_table.slang`，并提供 classpath 默认兜底文件 `common/lod_profile_table.slang`
+  - [x] 删除手写 `MicroLodConfigParser.java` 及其旧解析测试
+  - [x] 运行 `./gradlew :voxelc-core:test` 确认 Green Phase 通过
+- [~] Task: Phase Verification & Checkpoint (Refer to workflow.md)
 
 ## Phase 2: GPU 着色器瘦身与撤回 `uLodProfiles` SSBO 侵入管线
 - [ ] Task: 更新 Shader 契约测试与描述符绑定测试（Red Phase）

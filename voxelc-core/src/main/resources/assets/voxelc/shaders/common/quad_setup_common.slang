@@ -430,20 +430,32 @@ public bool shouldDistanceCullCutoutLod(
     let u01 = cutoutLodHash01(primId);
     let minHalfBand = float(decodeCutoutDitherHalfBandMeters(frame));
     let distSq = dot(centerCamRel, centerCamRel);
-    let cullProb = evalCutoutLodTransitionProb(distSq, float(maxDist), minHalfBand);
+    let cullProb = evalCutoutLodTransitionProb(centerCamRel, distSq, float(maxDist), minHalfBand);
     return u01 < cullProb;
+}
+
+// World Y-axis elevation multiplier (100% camera-rotation invariant):
+// Horizon-level canopy walls (|y|/d ~ 0) solidify slightly earlier (0.90x) where trees stack
+// densely, while sky-silhouetted crowns and deep undergrowth (high |y|/d) stay fluffy/cutout
+// up to 1.30x farther out.
+float evalCutoutLodVerticalGain(float3 centerCamRel, float distSq)
+{
+    let absSinElev = abs(centerCamRel.y) * rsqrt(max(distSq, 1e-4));
+    let elevT = smootherstep01(absSinElev * 1.6);
+    return lerp(0.90, 1.30, elevT);
 }
 
 // Geometric octave band [center/1.38, center*1.38] evaluated with a C2 Quintic S-curve in
 // inverse-distance (1/d) space so transition progress tracks retinal angular shrinkage without kinks.
-float evalCutoutLodTransitionProb(float distSq, float centerDist, float minHalfBand)
+float evalCutoutLodTransitionProb(float3 centerCamRel, float distSq, float centerDist, float minHalfBand)
 {
+    let effectiveCenter = centerDist * evalCutoutLodVerticalGain(centerCamRel, distSq);
     if (minHalfBand <= 0.0)
     {
-        return distSq > (centerDist * centerDist) ? 1.0 : 0.0;
+        return distSq > (effectiveCenter * effectiveCenter) ? 1.0 : 0.0;
     }
-    let d0 = max(1.0, min(centerDist - minHalfBand, centerDist * (1.0 / 1.38)));
-    let d1 = max(centerDist + minHalfBand, centerDist * 1.38);
+    let d0 = max(1.0, min(effectiveCenter - minHalfBand, effectiveCenter * (1.0 / 1.38)));
+    let d1 = max(effectiveCenter + minHalfBand, effectiveCenter * 1.38);
     return invDistSCurve(distSq, d0, d1);
 }
 
@@ -473,7 +485,7 @@ public bool shouldPromoteCutoutShell0ToOpaque(
         let minHalfBand = float(decodeCutoutDitherHalfBandMeters(frame));
         let u01 = cutoutLodHash01(primId ^ 0x517CC1B7u);
         let promoProb = evalCutoutLodTransitionProb(
-            dot(centerCamRel, centerCamRel), float(shell1Dist) + 4.0, minHalfBand);
+            centerCamRel, dot(centerCamRel, centerCamRel), float(shell1Dist) + 4.0, minHalfBand);
         return u01 < promoProb;
     }
     return pixelArea <= promoMaxPx;

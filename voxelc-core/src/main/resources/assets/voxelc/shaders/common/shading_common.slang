@@ -286,28 +286,21 @@ public float sampleGeneralQuadAlpha(
     return texA * vertA;
 }
 
-// Local mipmap-blurred RGB fallback for promoted Shell 0 (tag 1) leaves hitting partial-alpha
-// edges or transparent PNG holes. Samples a local higher-mip blur clamped inside the sprite
-// first, falling back to a 4-tap local cross blur at mip 0 when MC mipmap=0 is active.
+// Alpha-safe local blur fallback for promoted Shell 0 (tag 1) leaves hitting transparent holes.
+// Averages only opaque (alpha >= 0.5) sprite-clamped mip-0 taps with a distance-ramped radius so
+// black transparent texels never bleed into and darken the foliage fill.
 float3 sampleCutoutShellHoleFallbackRgb(
     GeneralQuad gq, float2 evalUv, float blurT, Sampler2D<float4> albedoSampler)
 {
     let safeUv = clamp(evalUv, float2(0.08, 0.08), float2(0.92, 0.92));
-    let localTexUv = gq.uvOrigin + safeUv.x * gq.uvAxisU + safeUv.y * gq.uvAxisV;
-    let mipScale = lerp(0.14, 0.26, blurT);
-    let blurredMip = albedoSampler.SampleGrad(localTexUv, mipScale * gq.uvAxisU, mipScale * gq.uvAxisV);
-    if (blurredMip.a >= 0.65)
-    {
-        return blurredMip.rgb;
-    }
-
+    let radius = lerp(0.12, 0.28, blurT);
     var rgbSum = float3(0.0, 0.0, 0.0);
     var weightSum = 0.0;
     float2 offsets[4] = {
-        float2(-0.18, 0.0),
-        float2(0.18, 0.0),
-        float2(0.0, -0.18),
-        float2(0.0, 0.18)
+        float2(-radius, 0.0),
+        float2(radius, 0.0),
+        float2(0.0, -radius),
+        float2(0.0, radius)
     };
     [unroll]
     for (int i = 0; i < 4; ++i)
@@ -327,7 +320,13 @@ float3 sampleCutoutShellHoleFallbackRgb(
     }
     let centerSample = albedoSampler.SampleLevel(
         gq.uvOrigin + 0.5 * (gq.uvAxisU + gq.uvAxisV), 0.0);
-    return centerSample.a >= 0.5 ? centerSample.rgb : blurredMip.rgb;
+    if (centerSample.a >= 0.5)
+    {
+        return centerSample.rgb;
+    }
+    let mipScale = lerp(0.14, 0.26, blurT);
+    let localTexUv = gq.uvOrigin + safeUv.x * gq.uvAxisU + safeUv.y * gq.uvAxisV;
+    return albedoSampler.SampleGrad(localTexUv, mipScale * gq.uvAxisU, mipScale * gq.uvAxisV).rgb;
 }
 
 // Shared pixel shading routine for Stream 1 & Stream 2 GeneralQuads (Spec 4.4 & 6.1).
@@ -370,11 +369,15 @@ public float4 shadeGeneralQuadPixel(
     evalAffineUvAndDerivs(gq.uvOrigin, gq.uvAxisU, gq.uvAxisV, evalUv, evalDuvDx, evalDuvDy, texUv, dtexDx, dtexDy);
 
     var texSample = albedoSampler.SampleGrad(texUv, dtexDx, dtexDy);
-    if (!isDynamic && getGeneralCutoutLodTag(gq) == CUTOUT_LOD_SHELL_0 && texSample.a < 0.9)
+    let isShell0Cutout = !isDynamic && getGeneralCutoutLodTag(gq) == CUTOUT_LOD_SHELL_0;
+    let foliageBlurT = isShell0Cutout
+        ? invDistSCurve(dot(camRelPos, camRelPos), 52.0, 160.0)
+        : 0.0;
+    if (isShell0Cutout && texSample.a < 0.9)
     {
-        let blurT = invDistSCurve(dot(camRelPos, camRelPos), 52.0, 160.0);
-        let holeShade = lerp(0.68, 0.86, blurT);
-        let holeColor = sampleCutoutShellHoleFallbackRgb(gq, evalUv, blurT, albedoSampler) * holeShade;
+        let topBonus = normal.y > 0.5 ? 0.04 : 0.0;
+        let holeShade = min(1.0, lerp(0.84, 0.96, foliageBlurT) + topBonus);
+        let holeColor = sampleCutoutShellHoleFallbackRgb(gq, evalUv, foliageBlurT, albedoSampler) * holeShade;
         let crispWeight = texSample.a < 0.5 ? 0.0 : saturate((texSample.a - 0.5) * 2.5);
         texSample.rgb = lerp(holeColor, texSample.rgb, crispWeight);
     }
@@ -419,12 +422,19 @@ public float4 shadeGeneralQuadPixel(
             }
             else
             {
-                let shade = evalBakedVertexShadeSmooth(gq.materialId, uv, isTri);
+                var shade = evalBakedVertexShadeSmooth(gq.materialId, uv, isTri);
                 let rawN = cross(gq.edgeU, gq.edgeV);
                 var surfN = dot(rawN, rawN) > 1e-12 ? normalize(rawN) : normal;
                 if (dot(surfN, camRelPos) > 0.0)
                 {
                     surfN = -surfN;
+                }
+                if (isShell0Cutout)
+                {
+                    // Soften harsh solid-block corner AO on outer canopy leaves (especially top
+                    // faces and distant promoted shells) so foliage stays airy instead of heavy.
+                    let aoLift = saturate(lerp(0.18, 0.48, foliageBlurT) + (surfN.y > 0.5 ? 0.16 : 0.0));
+                    shade = lerp(shade, max(shade, 0.92), aoLift);
                 }
                 let lightCoord = sampleSurfaceBSpline3x3Light(
                     lightGridWords, lightGridSlot, sectionLocalPos, surfN, 0.0);

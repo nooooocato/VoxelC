@@ -133,4 +133,50 @@ class MetricsJsonAndConfigSchemaTest {
         Map<String, Object> validated = RuntimeConfigSchema.validateConfigPatch(json.toString());
         assertEquals(RuntimeConfigSchema.MUTABLE_KEYS.size(), validated.size());
     }
+
+    @Test
+    void cutoutLodRuntimeConfigKeysAreValidatedBoundedAndExposedInConfigResponse() {
+        assertTrue(RuntimeConfigSchema.MUTABLE_KEYS.contains("cutoutLodEnabled"));
+        assertTrue(RuntimeConfigSchema.MUTABLE_KEYS.contains("cutoutLodShell1MaxDist"));
+        assertTrue(RuntimeConfigSchema.MUTABLE_KEYS.contains("cutoutLodShell2MaxDist"));
+        assertTrue(RuntimeConfigSchema.MUTABLE_KEYS.contains("cutoutLodShell3MaxDist"));
+        assertTrue(RuntimeConfigSchema.MUTABLE_KEYS.contains("cutoutLodClutterMaxDist"));
+        assertTrue(RuntimeConfigSchema.MUTABLE_KEYS.contains("cutoutLodOpaquePromoMaxPixels"));
+        assertTrue(RuntimeConfigSchema.MUTABLE_KEYS.contains("cutoutLodOverlayCullMaxPixels"));
+
+        Map<String, Object> patch = RuntimeConfigSchema.validateConfigPatch("""
+                {
+                  "cutoutLodEnabled": false,
+                  "cutoutLodShell1MaxDist": 40,
+                  "cutoutLodShell2MaxDist": 24,
+                  "cutoutLodShell3MaxDist": 14,
+                  "cutoutLodClutterMaxDist": 64,
+                  "cutoutLodOpaquePromoMaxPixels": 20,
+                  "cutoutLodOverlayCullMaxPixels": 2
+                }
+                """);
+        assertEquals(false, patch.get("cutoutLodEnabled"));
+        assertEquals(40, patch.get("cutoutLodShell1MaxDist"));
+        assertEquals(24, patch.get("cutoutLodShell2MaxDist"));
+        assertEquals(14, patch.get("cutoutLodShell3MaxDist"));
+        assertEquals(64, patch.get("cutoutLodClutterMaxDist"));
+        assertEquals(20, patch.get("cutoutLodOpaquePromoMaxPixels"));
+        assertEquals(2, patch.get("cutoutLodOverlayCullMaxPixels"));
+
+        assertThrows(RuntimeConfigSchema.ValidationException.class,
+                () -> RuntimeConfigSchema.validateConfigPatch("{\"cutoutLodEnabled\":1}"));
+        assertThrows(RuntimeConfigSchema.ValidationException.class,
+                () -> RuntimeConfigSchema.validateConfigPatch("{\"cutoutLodShell1MaxDist\":256}"));
+        assertThrows(RuntimeConfigSchema.ValidationException.class,
+                () -> RuntimeConfigSchema.validateConfigPatch("{\"cutoutLodClutterMaxDist\":-1}"));
+        assertThrows(RuntimeConfigSchema.ValidationException.class,
+                () -> RuntimeConfigSchema.validateConfigPatch("{\"cutoutLodOpaquePromoMaxPixels\":256}"));
+        assertThrows(RuntimeConfigSchema.ValidationException.class,
+                () -> RuntimeConfigSchema.validateConfigPatch("{\"cutoutLodOverlayCullMaxPixels\":-5}"));
+
+        String response = RuntimeConfigSchema.serializeConfigResponse(dev.voxelc.api.ControlHostBridge.NO_OP);
+        assertTrue(response.contains("\"cutoutLodShell1MaxDist\":{\"min\":0,\"max\":255}"));
+        assertTrue(response.contains("\"cutoutLodOpaquePromoMaxPixels\":{\"min\":0,\"max\":255}"));
+        assertTrue(response.contains("\"cutoutLodOverlayCullMaxPixels\":{\"min\":0,\"max\":255}"));
+    }
 }

@@ -3,7 +3,9 @@ package dev.voxelc.api;
 import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -182,5 +184,86 @@ class ApiContractsTest {
                 null, 0, "OTHER", "1.2", 0, 32, 0, 0L,
                 false, false, false, false, 16, 8, 256, 8, 4
         ));
+    }
+
+    @Test
+    void controlHostBridgeExposesCutoutLodDefaultsGettersSettersAndBounds() {
+        assertTrue(ControlHostBridge.NO_OP.cutoutLodEnabled());
+        assertEquals(36, ControlHostBridge.NO_OP.cutoutLodShell1MaxDist());
+        assertEquals(22, ControlHostBridge.NO_OP.cutoutLodShell2MaxDist());
+        assertEquals(12, ControlHostBridge.NO_OP.cutoutLodShell3MaxDist());
+        assertEquals(56, ControlHostBridge.NO_OP.cutoutLodClutterMaxDist());
+        assertEquals(16, ControlHostBridge.NO_OP.cutoutLodOpaquePromoMaxPixels());
+        assertEquals(1, ControlHostBridge.NO_OP.cutoutLodOverlayCullMaxPixels());
+
+        Map<String, Object> backing = new HashMap<>();
+        ControlHostBridge bridge = new ControlHostBridge() {
+            @Override
+            public DebugViewMode viewMode() {
+                return DebugViewMode.SHADED;
+            }
+
+            @Override
+            public void setViewMode(DebugViewMode mode) {
+            }
+
+            @Override
+            public boolean isVanillaSuppressionEffective() {
+                return true;
+            }
+
+            @Override
+            public boolean rebuildSections() {
+                return true;
+            }
+
+            @Override
+            public boolean reloadShaders() {
+                return true;
+            }
+
+            @Override
+            public boolean resetDefaults() {
+                backing.clear();
+                return true;
+            }
+
+            @Override
+            public Map<String, Object> configValues() {
+                return Map.copyOf(backing);
+            }
+
+            @Override
+            public Map<String, Object> configDefaults() {
+                return Map.of();
+            }
+
+            @Override
+            public boolean applyConfigPatch(Map<String, Object> patch) {
+                backing.putAll(patch);
+                return true;
+            }
+        };
+
+        bridge.setCutoutLodEnabled(false);
+        bridge.setCutoutLodShell1MaxDist(48);
+        bridge.setCutoutLodShell2MaxDist(30);
+        bridge.setCutoutLodShell3MaxDist(16);
+        bridge.setCutoutLodClutterMaxDist(72);
+        bridge.setCutoutLodOpaquePromoMaxPixels(24);
+        bridge.setCutoutLodOverlayCullMaxPixels(2);
+
+        assertFalse(bridge.cutoutLodEnabled());
+        assertEquals(48, bridge.cutoutLodShell1MaxDist());
+        assertEquals(30, bridge.cutoutLodShell2MaxDist());
+        assertEquals(16, bridge.cutoutLodShell3MaxDist());
+        assertEquals(72, bridge.cutoutLodClutterMaxDist());
+        assertEquals(24, bridge.cutoutLodOpaquePromoMaxPixels());
+        assertEquals(2, bridge.cutoutLodOverlayCullMaxPixels());
+
+        assertThrows(IllegalArgumentException.class, () -> bridge.setCutoutLodShell1MaxDist(-1));
+        assertThrows(IllegalArgumentException.class, () -> bridge.setCutoutLodShell1MaxDist(256));
+        assertThrows(IllegalArgumentException.class, () -> bridge.setCutoutLodOpaquePromoMaxPixels(256));
+        assertThrows(IllegalArgumentException.class, () -> bridge.setCutoutLodOverlayCullMaxPixels(-1));
     }
 }

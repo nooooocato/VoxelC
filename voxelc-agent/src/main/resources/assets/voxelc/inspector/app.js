@@ -281,6 +281,12 @@ const NUMERIC_FIELDS = [
   {id: 'maxSetupQuads', isInt: true},
   {id: 'nearEpsilon', isInt: false},
   {id: 'bobMargin', isInt: false},
+  {id: 'cutoutLodShell1MaxDist', isInt: true},
+  {id: 'cutoutLodShell2MaxDist', isInt: true},
+  {id: 'cutoutLodShell3MaxDist', isInt: true},
+  {id: 'cutoutLodClutterMaxDist', isInt: true},
+  {id: 'cutoutLodOpaquePromoMaxPixels', isInt: true},
+  {id: 'cutoutLodOverlayCullMaxPixels', isInt: true},
 ];
 
 /**
@@ -396,6 +402,7 @@ async function loadConfig(force = false) {
     'twoPhaseHiZEnabled',
     'suppressVanillaFullBlocks',
     'detailedF3Mode',
+    'cutoutLodEnabled',
   ];
   for (const id of boolIds) {
     const el = document.getElementById(id);
@@ -530,6 +537,8 @@ function initInspector() {
             document.getElementById('suppressVanillaFullBlocks').checked,
         detailedF3Mode:
             document.getElementById('detailedF3Mode').checked,
+        cutoutLodEnabled:
+            document.getElementById('cutoutLodEnabled').checked,
       };
       const errors = [];
       for (const {id, isInt} of NUMERIC_FIELDS) {

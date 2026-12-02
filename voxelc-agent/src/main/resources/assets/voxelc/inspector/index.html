@@ -116,6 +116,10 @@
             <input id="detailedF3Mode" name="detailedF3Mode" type="checkbox">
             <span>Detailed F3 HUD (F7)</span>
           </label>
+          <label class="checkbox">
+            <input id="cutoutLodEnabled" name="cutoutLodEnabled" type="checkbox">
+            <span>Cutout LOD</span>
+          </label>
         </div>
         <div class="num-grid">
           <label>
@@ -159,6 +163,48 @@
               <button type="button" class="field-reset" data-reset-field="bobMargin" title="Restore default">↺</button>
             </span>
             <input id="bobMargin" name="bobMargin" type="text" inputmode="decimal" autocomplete="off">
+          </label>
+          <label>
+            <span class="field-head">
+              <span>Shell 1 Max Dist (m) <small class="field-hint" data-hint-for="cutoutLodShell1MaxDist"></small></span>
+              <button type="button" class="field-reset" data-reset-field="cutoutLodShell1MaxDist" title="Restore default">↺</button>
+            </span>
+            <input id="cutoutLodShell1MaxDist" name="cutoutLodShell1MaxDist" type="text" inputmode="numeric" autocomplete="off">
+          </label>
+          <label>
+            <span class="field-head">
+              <span>Shell 2 Max Dist (m) <small class="field-hint" data-hint-for="cutoutLodShell2MaxDist"></small></span>
+              <button type="button" class="field-reset" data-reset-field="cutoutLodShell2MaxDist" title="Restore default">↺</button>
+            </span>
+            <input id="cutoutLodShell2MaxDist" name="cutoutLodShell2MaxDist" type="text" inputmode="numeric" autocomplete="off">
+          </label>
+          <label>
+            <span class="field-head">
+              <span>Shell 3 Max Dist (m) <small class="field-hint" data-hint-for="cutoutLodShell3MaxDist"></small></span>
+              <button type="button" class="field-reset" data-reset-field="cutoutLodShell3MaxDist" title="Restore default">↺</button>
+            </span>
+            <input id="cutoutLodShell3MaxDist" name="cutoutLodShell3MaxDist" type="text" inputmode="numeric" autocomplete="off">
+          </label>
+          <label>
+            <span class="field-head">
+              <span>Clutter Max Dist (m) <small class="field-hint" data-hint-for="cutoutLodClutterMaxDist"></small></span>
+              <button type="button" class="field-reset" data-reset-field="cutoutLodClutterMaxDist" title="Restore default">↺</button>
+            </span>
+            <input id="cutoutLodClutterMaxDist" name="cutoutLodClutterMaxDist" type="text" inputmode="numeric" autocomplete="off">
+          </label>
+          <label>
+            <span class="field-head">
+              <span>Opaque Promo (px) <small class="field-hint" data-hint-for="cutoutLodOpaquePromoMaxPixels"></small></span>
+              <button type="button" class="field-reset" data-reset-field="cutoutLodOpaquePromoMaxPixels" title="Restore default">↺</button>
+            </span>
+            <input id="cutoutLodOpaquePromoMaxPixels" name="cutoutLodOpaquePromoMaxPixels" type="text" inputmode="numeric" autocomplete="off">
+          </label>
+          <label>
+            <span class="field-head">
+              <span>Overlay Cull (px) <small class="field-hint" data-hint-for="cutoutLodOverlayCullMaxPixels"></small></span>
+              <button type="button" class="field-reset" data-reset-field="cutoutLodOverlayCullMaxPixels" title="Restore default">↺</button>
+            </span>
+            <input id="cutoutLodOverlayCullMaxPixels" name="cutoutLodOverlayCullMaxPixels" type="text" inputmode="numeric" autocomplete="off">
           </label>
         </div>
         <div class="actions">

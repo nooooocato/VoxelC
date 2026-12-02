@@ -2,12 +2,12 @@
 
 ## Phase 1: Dual-Layer Tint Fix & 32-Chunk Arena High-Water Protection (FR-1 & FR-2)
 
-- [ ] Task: Fix dual-layer face tint extraction in `BlockMaterialRegistry` (FR-1)
-  - [ ] Write failing unit tests covering `detectFaceTint` and `findFirstQuad` when a tinted overlay quad appears before or after the untinted base quad, plus single-layer tinted faces (`grass_block` top / leaves).
-  - [ ] Update `BlockMaterialRegistry.detectFaceTint` and `findFirstQuad` to always select an untinted quad as `primary` and a tinted quad as `overlay` (`TINT_GRASS_SIDE`), falling back to `TINT_GRASS` only when all quads on the face are tinted.
-  - [ ] Run `:voxelc-adapter:test` to verify tests pass.
+- [x] Task: Fix dual-layer face tint extraction in `BlockMaterialRegistry` (FR-1) ae65811
+  - [x] Write failing unit tests covering `detectFaceTint` and `findFirstQuad` when a tinted overlay quad appears before or after the untinted base quad, plus single-layer tinted faces (`grass_block` top / leaves).
+  - [x] Update `BlockMaterialRegistry.detectFaceTint` and `findFirstQuad` to always select an untinted quad as `primary` and a tinted quad as `overlay` (`TINT_GRASS_SIDE`), falling back to `TINT_GRASS` only when all quads on the face are tinted.
+  - [x] Run `:voxelc-adapter:test` to verify tests pass.
 
-- [ ] Task: Add high-water (>92%) capacity protection & non-throwing admission guard to `VmaRegionArena` (FR-2)
+- [~] Task: Add high-water (>92%) capacity protection & non-throwing admission guard to `VmaRegionArena` (FR-2)
   - [ ] Write failing unit tests in `voxelc-core` verifying that at >92% `maxResidentSections`, farther/out-of-frustum uploads cannot evict closer in-frustum sections and return a clean rejected status instead of throwing `IllegalStateException`.
   - [ ] Implement high-water admission check and priority-protected eviction in `VmaRegionArena` + handle rejected uploads gracefully in `VoxelCGpuBridge` (without triggering `FALLBACK_ERROR` or dirty-requeue thrashing).
   - [ ] Run `:voxelc-core:test` and `:voxelc-adapter:test` to verify tests pass.

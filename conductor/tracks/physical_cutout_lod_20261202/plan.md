@@ -42,11 +42,11 @@
 
 ## Phase 4: Adapter Integration, Quality Gates & Real-GPU Validation
 
-- [~] Task: Wire live Cutout LOD thresholds from runtime config into `FrameUniforms.tuningParams.zw`
-  - [ ] Write failing unit tests in `voxelc-adapter` verifying `RenderpearlCameraExtractor` / `VoxelCGpuBridge` / `VoxelCLiveRenderer` pack active Cutout LOD config into `FrameUniforms.tuningParams.zw` and respect master disable (`0`).
-  - [ ] Wire runtime config plumbing end-to-end with zero per-frame heap allocations.
-  - [ ] Run full `./gradlew test` and confirm all modules pass.
-- [ ] Task: Quality gates and real-GPU jungle biome benchmark validation
+- [x] Task: Wire live Cutout LOD thresholds from runtime config into `FrameUniforms.tuningParams.zw` e9fdea1
+  - [x] Write failing unit tests in `voxelc-adapter` verifying `RenderpearlCameraExtractor` / `VoxelCGpuBridge` / `VoxelCLiveRenderer` pack active Cutout LOD config into `FrameUniforms.tuningParams.zw` and respect master disable (`0`).
+  - [x] Wire runtime config plumbing end-to-end with zero per-frame heap allocations.
+  - [x] Run full `./gradlew test` and confirm all modules pass.
+- [~] Task: Quality gates and real-GPU jungle biome benchmark validation
   - [ ] Run `npx jscpd voxelc-api voxelc-shader-compiler voxelc-core voxelc-adapter voxelc-agent --format java,hlsl --formats-exts "java:java;hlsl:slang,hlsl" --min-lines 10 --min-tokens 50 --threshold 3` and verify duplication < 3%.
   - [ ] Validate in a dense jungle biome via `./gradlew :voxelc-adapter:runClient` and `/api/metrics`, comparing `QUAD_SETUP`, `RASTER_LARRABEE`, `rasterizedQuads`, `microRasterizedQuads`, `cutoutMaskHits`, and `splitHeavyTiles` against the baseline (`5.33 ms` + `7.75 ms`), and visually verifying glass protection and distant leaf color.
 - [ ] Task: Phase Verification & Checkpoint (Refer to `workflow.md`)

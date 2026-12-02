@@ -40,7 +40,10 @@ public final class VmaRegionArena implements SectionSortOrder.ResidentSectionSou
     ) {
     }
 
+    private static final long HIGH_WATER_PERCENT = 92L;
+
     private final ArenaPoolBackend backend;
+    private final int maxResidentSections;
     private final RegionArenaAllocator sectionSlotAllocator;
     private final RegionArenaAllocator voxelQuadAllocator;
     private final RegionArenaAllocator generalQuadAllocator;
@@ -62,6 +65,7 @@ public final class VmaRegionArena implements SectionSortOrder.ResidentSectionSou
      */
     public VmaRegionArena(ArenaPoolBackend backend, int quadCapacity, int maxSections) {
         this.backend = Objects.requireNonNull(backend, "backend");
+        this.maxResidentSections = maxSections;
         Map<ArenaPoolId, VmaBufferFactory.PoolSpec> specs =
                 VmaBufferFactory.createArenaPoolSpecs(quadCapacity, maxSections);
         for (VmaBufferFactory.PoolSpec spec : specs.values()) {
@@ -106,6 +110,8 @@ public final class VmaRegionArena implements SectionSortOrder.ResidentSectionSou
             ToIntFunction<SectionKey> chebyshevDistFn
     ) {
         Objects.requireNonNull(key, "key");
+        boolean incomingInFrustum = inFrustumFn.test(key);
+        int incomingDist = chebyshevDistFn.applyAsInt(key);
         ResidentSection existing = residents.get(key);
         int sectionSlot;
         if (existing != null) {
@@ -113,33 +119,46 @@ public final class VmaRegionArena implements SectionSortOrder.ResidentSectionSou
             voxelQuadAllocator.free(existing.voxelQuadOffset(), existing.voxelQuadCount());
             generalQuadAllocator.free(existing.generalQuadOffset(), existing.generalQuadCount());
         } else {
+            if (isAboveHighWater() && !incomingInFrustum) {
+                return null;
+            }
             sectionSlot = ArenaEvictionHelper.allocateWithEviction(
                     () -> sectionSlotAllocator.allocate(1),
-                    () -> buildCandidates(key, inFrustumFn, chebyshevDistFn),
+                    () -> buildCandidates(key, incomingInFrustum, incomingDist, inFrustumFn, chebyshevDistFn),
                     this::evictSection
             );
             if (sectionSlot < 0 || sectionSlot >= PrimId.MAX_RESIDENT_SECTIONS) {
-                throw new IllegalStateException("Unable to allocate sectionSlot for " + key);
+                return null;
             }
         }
 
         int voxelOffset = ArenaEvictionHelper.allocateWithEviction(
                 () -> voxelQuadAllocator.allocate(voxelQuadCount),
-                () -> buildCandidates(key, inFrustumFn, chebyshevDistFn),
+                () -> buildCandidates(key, incomingInFrustum, incomingDist, inFrustumFn, chebyshevDistFn),
                 this::evictSection
         );
         if (voxelOffset < 0) {
-            throw new IllegalStateException("Unable to allocate " + voxelQuadCount + " voxel quads");
+            if (existing == null) {
+                sectionSlotAllocator.free(sectionSlot, 1);
+            } else {
+                evictSection(key);
+            }
+            return null;
         }
 
         int generalOffset = ArenaEvictionHelper.allocateWithEviction(
                 () -> generalQuadAllocator.allocate(generalQuadCount),
-                () -> buildCandidates(key, inFrustumFn, chebyshevDistFn),
+                () -> buildCandidates(key, incomingInFrustum, incomingDist, inFrustumFn, chebyshevDistFn),
                 this::evictSection
         );
         if (generalOffset < 0) {
             voxelQuadAllocator.free(voxelOffset, voxelQuadCount);
-            throw new IllegalStateException("Unable to allocate " + generalQuadCount + " general quads");
+            if (existing == null) {
+                sectionSlotAllocator.free(sectionSlot, 1);
+            } else {
+                evictSection(key);
+            }
+            return null;
         }
 
         if (voxelQuadCount > 0 && voxelQuads != null && voxelQuads.remaining() > 0) {
@@ -194,19 +213,35 @@ public final class VmaRegionArena implements SectionSortOrder.ResidentSectionSou
         }
     }
 
+    private boolean isAboveHighWater() {
+        return (long) residents.size() * 100L > (long) maxResidentSections * HIGH_WATER_PERCENT;
+    }
+
+    /** @return configured maximum resident section capacity. */
+    public int maxResidentSections() {
+        return maxResidentSections;
+    }
+
     private List<ArenaEvictionHelper.ResidentCandidate<SectionKey>> buildCandidates(
             SectionKey protectedKey,
+            boolean incomingInFrustum,
+            int incomingDist,
             Predicate<SectionKey> inFrustumFn,
             ToIntFunction<SectionKey> chebyshevDistFn
     ) {
         List<ArenaEvictionHelper.ResidentCandidate<SectionKey>> list = new ArrayList<>(residents.size());
         for (ResidentSection sec : residents.values()) {
             if (!sec.key().equals(protectedKey)) {
+                boolean secInFrustum = inFrustumFn.test(sec.key());
+                int secDist = chebyshevDistFn.applyAsInt(sec.key());
+                if (secInFrustum && (!incomingInFrustum || secDist <= incomingDist)) {
+                    continue;
+                }
                 list.add(new ArenaEvictionHelper.ResidentCandidate<>(
                         sec.key(),
-                        inFrustumFn.test(sec.key()),
+                        secInFrustum,
                         slotLastUsedFrame[sec.sectionSlot()],
-                        chebyshevDistFn.applyAsInt(sec.key())
+                        secDist
                 ));
             }
         }

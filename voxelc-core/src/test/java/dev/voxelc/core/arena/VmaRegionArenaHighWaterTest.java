@@ -1,0 +1,109 @@
+package dev.voxelc.core.arena;
+
+import dev.voxelc.core.arena.VmaRegionArena.ResidentSection;
+import dev.voxelc.core.arena.VmaRegionArena.SectionKey;
+import dev.voxelc.core.layout.QuadData;
+import dev.voxelc.testutil.RecordingArenaPoolBackend;
+import org.junit.jupiter.api.Test;
+
+import java.nio.ByteBuffer;
+
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/**
+ * Unit tests for FR-2 high-water (>92%) capacity protection and priority-protected eviction
+ * in {@link VmaRegionArena}.
+ */
+class VmaRegionArenaHighWaterTest {
+
+    private static ResidentSection upload(
+            VmaRegionArena arena,
+            SectionKey key,
+            int voxelQuadCount,
+            long frameIndex
+    ) {
+        return arena.uploadSection(
+                key,
+                ByteBuffer.allocate(voxelQuadCount * QuadData.BYTE_SIZE),
+                voxelQuadCount,
+                ByteBuffer.allocate(0),
+                0,
+                null,
+                null,
+                null,
+                false,
+                frameIndex,
+                k -> k.sz() <= 0,
+                k -> Math.max(Math.abs(k.sx()), Math.abs(k.sz()))
+        );
+    }
+
+    @Test
+    void rejectsOutOfFrustumUploadAbove92PercentHighWaterWithoutEvictingInFrustum() {
+        RecordingArenaPoolBackend backend = new RecordingArenaPoolBackend();
+        // maxSections = 25 -> 92% is 23.0; 24 residents is > 92%
+        try (VmaRegionArena arena = new VmaRegionArena(backend, 1024, 25)) {
+            for (int i = 0; i < 24; i++) {
+                SectionKey key = new SectionKey(i, 0, 0); // inFrustum (sz <= 0)
+                assertNotNull(upload(arena, key, 1, 10L));
+            }
+            assertEquals(24, arena.residentCount());
+
+            SectionKey outOfFrustum = new SectionKey(100, 0, 5); // !inFrustum (sz > 0)
+            ResidentSection result = assertDoesNotThrow(() -> upload(arena, outOfFrustum, 1, 20L));
+            assertNull(result, "Out-of-frustum upload above 92% high-water must be rejected cleanly");
+            assertEquals(24, arena.residentCount());
+            assertTrue(arena.findSection(new SectionKey(0, 0, 0)).isPresent());
+        }
+    }
+
+    @Test
+    void rejectsFartherInFrustumUploadWhenAllResidentsAreCloserWithoutThrowing() {
+        RecordingArenaPoolBackend backend = new RecordingArenaPoolBackend();
+        try (VmaRegionArena arena = new VmaRegionArena(backend, 1024, 10)) {
+            // Fill all 10 slots with closer in-frustum sections at distances 0..9
+            for (int i = 0; i < 10; i++) {
+                assertNotNull(upload(arena, new SectionKey(i, 0, 0), 1, 10L));
+            }
+            assertEquals(10, arena.residentCount());
+
+            // Farther in-frustum section (dist=20) must NOT evict any closer (dist 0..9) in-frustum section
+            SectionKey farther = new SectionKey(20, 0, 0);
+            ResidentSection rejected = assertDoesNotThrow(() -> upload(arena, farther, 1, 20L));
+            assertNull(rejected, "Farther upload must be rejected when all eviction candidates are closer in-frustum");
+            assertEquals(10, arena.residentCount());
+            for (int i = 0; i < 10; i++) {
+                assertTrue(arena.findSection(new SectionKey(i, 0, 0)).isPresent());
+            }
+
+            // Closer in-frustum section (dist=1, negative sx) CAN evict the farthest (dist=9)
+            SectionKey closer = new SectionKey(-1, 0, 0);
+            ResidentSection admitted = assertDoesNotThrow(() -> upload(arena, closer, 1, 20L));
+            assertNotNull(admitted, "Closer in-frustum section must be able to evict a farther section");
+            assertTrue(arena.findSection(closer).isPresent());
+            assertTrue(arena.findSection(new SectionKey(9, 0, 0)).isEmpty());
+        }
+    }
+
+    @Test
+    void returnsNullWithoutLeakingSlotWhenQuadCapacityExhaustedWithOnlyHigherPriorityResidents() {
+        RecordingArenaPoolBackend backend = new RecordingArenaPoolBackend();
+        // quadCapacity = 4 quads total, maxSections = 10
+        try (VmaRegionArena arena = new VmaRegionArena(backend, 4, 10)) {
+            assertNotNull(upload(arena, new SectionKey(1, 0, 0), 2, 10L));
+            assertNotNull(upload(arena, new SectionKey(2, 0, 0), 2, 10L));
+            assertEquals(2, arena.residentCount());
+
+            // Farther section needing 2 quads cannot evict dist 1 or 2 -> returns null cleanly, no slot leak
+            ResidentSection rejected = assertDoesNotThrow(
+                    () -> upload(arena, new SectionKey(10, 0, 0), 2, 20L));
+            assertNull(rejected);
+            assertEquals(2, arena.residentCount());
+            assertEquals(2, arena.activeSectionSlotBound());
+        }
+    }
+}

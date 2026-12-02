@@ -45,6 +45,7 @@ public final class VmaRegionArena implements SectionSortOrder.ResidentSectionSou
     private final RegionArenaAllocator voxelQuadAllocator;
     private final RegionArenaAllocator generalQuadAllocator;
     private final Map<SectionKey, ResidentSection> residents = new HashMap<>();
+    private final SectionSlotIndex slotIndex = new SectionSlotIndex(1024);
     private final ResidentSection[] slotToResident = new ResidentSection[PrimId.MAX_RESIDENT_SECTIONS];
     private final long[] slotLastUsedFrame = new long[PrimId.MAX_RESIDENT_SECTIONS];
     private final ByteBuffer metaScratch =
@@ -170,6 +171,7 @@ public final class VmaRegionArena implements SectionSortOrder.ResidentSectionSou
         ResidentSection updated = new ResidentSection(
                 key, sectionSlot, voxelOffset, voxelQuadCount, generalOffset, generalQuadCount, frameIndex);
         residents.put(key, updated);
+        slotIndex.put(key.sx(), key.sy(), key.sz(), sectionSlot);
         slotToResident[sectionSlot] = updated;
         slotLastUsedFrame[sectionSlot] = frameIndex;
         mutationVersion++;
@@ -222,6 +224,7 @@ public final class VmaRegionArena implements SectionSortOrder.ResidentSectionSou
         if (removed == null) {
             return false;
         }
+        slotIndex.remove(key.sx(), key.sy(), key.sz());
         voxelQuadAllocator.free(removed.voxelQuadOffset(), removed.voxelQuadCount());
         generalQuadAllocator.free(removed.generalQuadOffset(), removed.generalQuadCount());
         sectionSlotAllocator.free(removed.sectionSlot(), 1);
@@ -362,6 +365,21 @@ public final class VmaRegionArena implements SectionSortOrder.ResidentSectionSou
         return sectionSlotAllocator.activeBound();
     }
 
+    /** Returns whether section {@code (sx, sy, sz)} is currently resident (zero allocation). */
+    public boolean containsSection(int sx, int sy, int sz) {
+        return slotIndex.getSlot(sx, sy, sz) >= 0;
+    }
+
+    /** Returns the resident {@code sectionSlot} for {@code (sx, sy, sz)}, or {@code -1} if absent (zero allocation). */
+    public int findSectionSlot(int sx, int sy, int sz) {
+        return slotIndex.getSlot(sx, sy, sz);
+    }
+
+    /** Returns the total number of currently allocated Stream 0 voxel quad slots in the arena. */
+    public int allocatedVoxelQuadSlots() {
+        return voxelQuadAllocator.usedSlots();
+    }
+
     /** @return count of currently resident sections. */
     public int residentCount() {
         return residents.size();
@@ -442,6 +460,7 @@ public final class VmaRegionArena implements SectionSortOrder.ResidentSectionSou
                     (long) sec.sectionSlot() * SectionMetaLayout.BYTE_SIZE, metaScratch);
         }
         residents.clear();
+        slotIndex.clear();
         Arrays.fill(slotToResident, null);
         Arrays.fill(slotLastUsedFrame, 0L);
         mutationVersion++;

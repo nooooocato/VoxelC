@@ -199,6 +199,39 @@ public final class VulkanFrameExecutor {
             BackendStrategyBundle strategies,
             PassTimestampSink timestampSink
     ) {
+        recordFrame(
+                cmd, pipelines, runtime, mode, activeSectionSlots,
+                frameUniformsBytes, shadingUniformsBytes,
+                blockAtlasView, blockAtlasSampler, lightmapView, lightmapSampler,
+                dynamicQuadsBuffer, dynamicQuadCount, bindlessDescriptorSet,
+                outputTarget, strategies, null, timestampSink);
+    }
+
+    /**
+     * Records the full VoxelC compute pipeline for one frame using an initialization-time
+     * assembled {@link BackendStrategyBundle} and an optional pre-barrier transfer hook executed
+     * inside the {@link VulkanTimestampProfiler.Pass#TRANSFER} window.
+     */
+    public static void recordFrame(
+            VkCommandBuffer cmd,
+            VulkanComputePipelineSet pipelines,
+            VmaVulkanRuntime runtime,
+            DebugViewMode mode,
+            int activeSectionSlots,
+            ByteBuffer frameUniformsBytes,
+            ByteBuffer shadingUniformsBytes,
+            long blockAtlasView,
+            long blockAtlasSampler,
+            long lightmapView,
+            long lightmapSampler,
+            long dynamicQuadsBuffer,
+            int dynamicQuadCount,
+            long bindlessDescriptorSet,
+            ComputeOutputTarget outputTarget,
+            BackendStrategyBundle strategies,
+            Runnable preBarrierTransfers,
+            PassTimestampSink timestampSink
+    ) {
         Objects.requireNonNull(cmd, "cmd");
         Objects.requireNonNull(pipelines, "pipelines");
         Objects.requireNonNull(runtime, "runtime");
@@ -232,6 +265,9 @@ public final class VulkanFrameExecutor {
         // barrier that publishes them. It is opened before the first byte is staged and closed right
         // after the barrier, so all host-to-device traffic is attributed to exactly one GPU window.
         markTs(timestampSink, VulkanTimestampProfiler.Pass.TRANSFER, true);
+        if (preBarrierTransfers != null) {
+            preBarrierTransfers.run();
+        }
         boolean hadPendingUploads = runtime.flushPendingUploads(cmd);
         markStagingUpdate(cmd, runtime, vr.frameUniforms().buffer(), frameUniformsBytes);
         markStagingUpdate(cmd, runtime, vr.shadingUniforms().buffer(), shadingUniformsBytes);
@@ -244,10 +280,10 @@ public final class VulkanFrameExecutor {
         markTs(timestampSink, VulkanTimestampProfiler.Pass.TRANSFER, false);
 
         long dynBuf = dynamicQuadsBuffer != 0L ? dynamicQuadsBuffer : poolOrFallback(runtime, ArenaPoolId.STATIC_GENERAL_QUAD, vr.visBuffer().buffer());
-        long atlasView = blockAtlasView != 0L ? blockAtlasView : vr.overlayColor().fullView();
-        long atlasSmp = blockAtlasSampler != 0L ? blockAtlasSampler : vr.overlayColor().sampler();
-        long lmView = lightmapView != 0L ? lightmapView : vr.overlayColor().fullView();
-        long lmSmp = lightmapSampler != 0L ? lightmapSampler : vr.overlayColor().sampler();
+        long atlasView = blockAtlasView != 0L ? blockAtlasView : vr.hizPyramid().fullView();
+        long atlasSmp = blockAtlasSampler != 0L ? blockAtlasSampler : vr.hizPyramid().sampler();
+        long lmView = lightmapView != 0L ? lightmapView : vr.hizPyramid().fullView();
+        long lmSmp = lightmapSampler != 0L ? lightmapSampler : vr.hizPyramid().sampler();
 
         int w = vr.sizing().width();
         int h = vr.sizing().height();

@@ -133,7 +133,7 @@ final class VanillaVisibilityBridge {
             int sx = SectionPos.x(node);
             int sy = SectionPos.y(node);
             int sz = SectionPos.z(node);
-            if (arena.findSection(new SectionKey(sx, sy, sz)).isPresent()) {
+            if (arena.containsSection(sx, sy, sz)) {
                 resident++;
             } else {
                 int dist = Math.max(Math.abs(sx - camSecX), Math.max(Math.abs(sy - camSecY), Math.abs(sz - camSecZ)));
@@ -243,16 +243,11 @@ final class VanillaVisibilityBridge {
         }
         lastDispatchWasClean = false;
 
-        frameVisibleKeys.clear();
-        for (int i = 0; i < visibleCount; i++) {
-            long node = frameVisibleNodes[i];
-            frameVisibleKeys.add(new SectionKey(SectionPos.x(node), SectionPos.y(node), SectionPos.z(node)));
-        }
-
         int effectiveRenderDistance = Math.max(1, mc.options.getEffectiveRenderDistance());
-        int count = selectDispatchSlots(
+        int count = selectDispatchSlotsFromNodes(
                 arena,
-                frameVisibleKeys,
+                frameVisibleNodes,
+                visibleCount,
                 effectiveRenderDistance,
                 maxFrustumDistance,
                 frustumPlanes,
@@ -320,8 +315,7 @@ final class VanillaVisibilityBridge {
             int sx = SectionPos.x(node);
             int sy = SectionPos.y(node);
             int sz = SectionPos.z(node);
-            SectionKey key = new SectionKey(sx, sy, sz);
-            if (arena.findSection(key).isPresent() || trackedPredicate.isTracked(sx, sy, sz)) {
+            if (arena.containsSection(sx, sy, sz) || trackedPredicate.isTracked(sx, sy, sz)) {
                 continue;
             }
             long until = cooldownUntilFrame.getOrDefault(node, -1L);
@@ -364,16 +358,60 @@ final class VanillaVisibilityBridge {
         int count = 0;
 
         for (SectionKey key : vanillaVisibleKeys) {
-            ResidentSection sec = arena.findSection(key).orElse(null);
-            if (sec == null) {
-                continue;
-            }
-            int slot = sec.sectionSlot();
+            int slot = arena.findSectionSlot(key.sx(), key.sy(), key.sz());
             if (slot >= 0 && slot < bound && !seenSlots[slot] && count < outSlots.length) {
                 seenSlots[slot] = true;
-                sortKeys[count++] = packSortKey(slot, sec.key(), camX, camY, camZ);
+                sortKeys[count++] = packSortKey(slot, key, camX, camY, camZ);
             }
         }
+        return finishSelectDispatchSlots(
+                arena, bound, count, effectiveRenderDistance, maxFrustumDistance,
+                frustumPlanes, camX, camY, camZ, outSlots);
+    }
+
+    private int selectDispatchSlotsFromNodes(
+            VmaRegionArena arena,
+            long[] visibleNodes,
+            int nodeCount,
+            int effectiveRenderDistance,
+            int maxFrustumDistance,
+            float[] frustumPlanes,
+            double camX,
+            double camY,
+            double camZ,
+            int[] outSlots
+    ) {
+        int bound = arena.activeSectionSlotBound();
+        Arrays.fill(seenSlots, 0, bound, false);
+        int count = 0;
+        for (int i = 0; i < nodeCount; i++) {
+            long node = visibleNodes[i];
+            int sx = SectionPos.x(node);
+            int sy = SectionPos.y(node);
+            int sz = SectionPos.z(node);
+            int slot = arena.findSectionSlot(sx, sy, sz);
+            if (slot >= 0 && slot < bound && !seenSlots[slot] && count < outSlots.length) {
+                seenSlots[slot] = true;
+                sortKeys[count++] = packSortKey(slot, sx, sy, sz, camX, camY, camZ);
+            }
+        }
+        return finishSelectDispatchSlots(
+                arena, bound, count, effectiveRenderDistance, maxFrustumDistance,
+                frustumPlanes, camX, camY, camZ, outSlots);
+    }
+
+    private int finishSelectDispatchSlots(
+            VmaRegionArena arena,
+            int bound,
+            int count,
+            int effectiveRenderDistance,
+            int maxFrustumDistance,
+            float[] frustumPlanes,
+            double camX,
+            double camY,
+            double camZ,
+            int[] outSlots
+    ) {
 
         int camSecX = Math.floorDiv((int) Math.floor(camX), 16);
         int camSecZ = Math.floorDiv((int) Math.floor(camZ), 16);

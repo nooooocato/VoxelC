@@ -508,7 +508,26 @@ public final class VoxelCLiveRenderer implements AutoCloseable {
         SectionCompileHooks.setVanillaCompileShortCircuited(nowShortCircuited);
         if (wasVanillaCompileShortCircuited && !nowShortCircuited) {
             wasVanillaCompileShortCircuited = false;
-            controller.rebuildSections();
+            long[] shortCircuited = SectionCompileHooks.drainShortCircuitedSections();
+            boolean dirtiedTargeted = false;
+            if (shortCircuited.length > 0) {
+                try {
+                    net.minecraft.client.Minecraft mc = net.minecraft.client.Minecraft.getInstance();
+                    if (mc != null && mc.level != null) {
+                        for (long node : shortCircuited) {
+                            int sx = net.minecraft.core.SectionPos.x(node);
+                            int sy = net.minecraft.core.SectionPos.y(node);
+                            int sz = net.minecraft.core.SectionPos.z(node);
+                            mc.level.setSectionRangeDirty(sx, sy, sz, sx, sy, sz);
+                        }
+                        dirtiedTargeted = true;
+                    }
+                } catch (Throwable ignored) {
+                }
+            }
+            if (!dirtiedTargeted) {
+                controller.rebuildSections();
+            }
         } else {
             wasVanillaCompileShortCircuited = nowShortCircuited;
         }
@@ -714,6 +733,7 @@ public final class VoxelCLiveRenderer implements AutoCloseable {
      */
     public void onChunkUnload(int chunkX, int chunkZ) {
         gpuBridge.evictChunkColumn(chunkX, chunkZ);
+        SectionCompileHooks.onChunkColumnUnload(chunkX, chunkZ);
         residentSections = gpuBridge.residentSections();
         LOGGER.debug("VoxelC chunk unloaded: ({}, {}).", chunkX, chunkZ);
     }

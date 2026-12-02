@@ -18,6 +18,13 @@ public enum BackendProfile {
     BASELINE_SSBO(false, false, false, false, false, Set.of()),
 
     /**
+     * Desktop IMR SSBO profile: 1D SSBO visibility buffer with hardware {@code samplerFilterMinmax}
+     * 1-tap Hi-Z reduction and Wave32 subgroup fast-path (zero {@code VK_EXT_shader_image_atomic_int64}
+     * requirement).
+     */
+    IMR_SSBO_MINMAX(false, true, true, false, false, Set.of()),
+
+    /**
      * Desktop IMR profile using {@code R64_UINT} storage image visibility buffer and
      * {@code samplerFilterMinmax} hardware Hi-Z reduction.
      */

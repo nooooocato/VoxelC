@@ -40,10 +40,6 @@ VSOut vertexMain(uint vid : SV_VertexID)
 FSOut fragmentMain(VSOut input)
 {
     let color = InColorSampler.Sample(input.uv);
-    if (color.a <= 0.001)
-    {
-        discard;
-    }
 
     FSOut o;
 #ifdef VOXELC_DIFF_COMPARE
@@ -68,6 +64,10 @@ FSOut fragmentMain(VSOut input)
         o.color = float4(lerp(bg, tint, 0.55 + 0.45 * intensity), 1.0);
     }
 #else
+    if (color.a <= 0.001)
+    {
+        discard;
+    }
     o.color = color;
 #ifdef VOXELC_WRITE_DEPTH
     // Renderpearl mainRenderTarget uses native Reversed-Z [1=near, 0=far].

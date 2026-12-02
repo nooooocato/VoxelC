@@ -35,6 +35,7 @@ public final class SectionCompileHooks {
     private static volatile SectionCompileListener compileListener;
     private static volatile boolean vanillaCompileShortCircuited;
     private static final Set<Long> KNOWN_NON_EMPTY_SECTIONS = ConcurrentHashMap.newKeySet();
+    private static final Set<Long> SHORT_CIRCUITED_SECTIONS = ConcurrentHashMap.newKeySet();
 
     private SectionCompileHooks() {
     }
@@ -64,6 +65,9 @@ public final class SectionCompileHooks {
      * @param region     read-only section region snapshot
      */
     public static void onSectionCompile(SectionPos sectionPos, RenderSectionRegion region) {
+        if (sectionPos != null && !vanillaCompileShortCircuited) {
+            SHORT_CIRCUITED_SECTIONS.remove(sectionPos.asLong());
+        }
         SectionCompileListener listener = compileListener;
         if (listener != null && sectionPos != null && region != null) {
             listener.onSectionCompile(sectionPos, region);
@@ -121,9 +125,32 @@ public final class SectionCompileHooks {
         return KNOWN_NON_EMPTY_SECTIONS.contains(sectionNode);
     }
 
-    /** Clears recorded non-empty section flags on world unload or renderer close. */
+    /** Clears recorded non-empty and short-circuited section flags on world unload or renderer close. */
     public static void clearKnownNonEmptySections() {
         KNOWN_NON_EMPTY_SECTIONS.clear();
+        SHORT_CIRCUITED_SECTIONS.clear();
+    }
+
+    /** Removes unloaded chunk-column sections from tracking sets to prevent unbounded growth. */
+    public static void onChunkColumnUnload(int chunkX, int chunkZ) {
+        KNOWN_NON_EMPTY_SECTIONS.removeIf(node -> SectionPos.x(node) == chunkX && SectionPos.z(node) == chunkZ);
+        SHORT_CIRCUITED_SECTIONS.removeIf(node -> SectionPos.x(node) == chunkX && SectionPos.z(node) == chunkZ);
+    }
+
+    /** Drains all section nodes that were short-circuited while vanilla compile suppression was active. */
+    public static long[] drainShortCircuitedSections() {
+        if (SHORT_CIRCUITED_SECTIONS.isEmpty()) {
+            return new long[0];
+        }
+        Long[] boxed = SHORT_CIRCUITED_SECTIONS.toArray(Long[]::new);
+        long[] out = new long[boxed.length];
+        int count = 0;
+        for (Long node : boxed) {
+            if (node != null && SHORT_CIRCUITED_SECTIONS.remove(node)) {
+                out[count++] = node;
+            }
+        }
+        return count == out.length ? out : java.util.Arrays.copyOf(out, count);
     }
 
     /**
@@ -142,6 +169,7 @@ public final class SectionCompileHooks {
         SectionCompiler.Results results = new SectionCompiler.Results();
         VisGraph visGraph = new VisGraph();
         if (sectionPos != null && region != null) {
+            SHORT_CIRCUITED_SECTIONS.add(sectionPos.asLong());
             boolean hasNonAir = false;
             BlockPos minPos = sectionPos.origin();
             BlockPos maxPos = minPos.offset(15, 15, 15);

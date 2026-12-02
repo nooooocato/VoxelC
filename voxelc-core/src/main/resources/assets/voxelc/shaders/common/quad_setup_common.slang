@@ -378,6 +378,15 @@ public uint decodeCutoutLodFlags(FrameUniforms frame)
     return (frame.tuningParams.w >> 24u) & 0xFFu;
 }
 
+// Deterministic [0, 1) hash per primitive ID for pop-free LOD dithering.
+public float cutoutLodHash01(uint primId)
+{
+    uint h = primId * 747796405u + 2891336453u;
+    h = ((h >> ((h >> 28u) + 4u)) ^ h) * 277803737u;
+    h = (h >> 22u) ^ h;
+    return float(h & 0xFFFFu) * (1.0 / 65536.0);
+}
+
 // Early pre-transform distance culling for Cutout LOD shells (2..4) and clutter (5).
 // Uses deterministic primId hash dithering across +-ditherHalfBandMeters to avoid popping.
 public bool shouldDistanceCullCutoutLod(
@@ -418,10 +427,7 @@ public bool shouldDistanceCullCutoutLod(
         return false;
     }
 
-    uint h = primId * 747796405u + 2891336453u;
-    h = ((h >> ((h >> 28u) + 4u)) ^ h) * 277803737u;
-    h = (h >> 22u) ^ h;
-    let u01 = float(h & 0xFFFFu) * (1.0 / 65536.0);
+    let u01 = cutoutLodHash01(primId);
     let halfBand = float(decodeCutoutDitherHalfBandMeters(frame));
     let distSq = dot(centerCamRel, centerCamRel);
 
@@ -440,6 +446,38 @@ public bool shouldDistanceCullCutoutLod(
 
     let ditheredDist = max(0.0, float(maxDist) + (u01 * 2.0 - 1.0) * halfBand);
     return distSq > (ditheredDist * ditheredDist);
+}
+
+// Pure world-distance opaque promotion for Shell 0 (tag 1) so distant canopies close their holes
+// smoothly around shell1Dist without depending on camera view angle or screen center vs edge.
+public bool shouldPromoteCutoutShell0ToOpaque(
+    FrameUniforms frame,
+    uint primId,
+    float3 centerCamRel,
+    uint pixelArea)
+{
+    let lodFlags = decodeCutoutLodFlags(frame);
+    if ((lodFlags & (CUTOUT_LOD_FLAG_ENABLED | CUTOUT_LOD_FLAG_OPAQUE_PROMO))
+        != (CUTOUT_LOD_FLAG_ENABLED | CUTOUT_LOD_FLAG_OPAQUE_PROMO))
+    {
+        return false;
+    }
+    let promoMaxPx = decodeCutoutOpaquePromoMaxPixels(frame);
+    if (promoMaxPx == 0u)
+    {
+        return false;
+    }
+
+    let shell1Dist = decodeCutoutLodShell1Dist(frame);
+    if ((lodFlags & CUTOUT_LOD_FLAG_DISTANCE_CULL) != 0u && shell1Dist > 0u)
+    {
+        let halfBand = float(decodeCutoutDitherHalfBandMeters(frame));
+        let u01 = cutoutLodHash01(primId ^ 0x517CC1B7u);
+        let centerDist = max(0.0, float(shell1Dist) - halfBand);
+        let ditheredDist = max(0.0, centerDist + (u01 * 2.0 - 1.0) * halfBand);
+        return dot(centerCamRel, centerCamRel) > (ditheredDist * ditheredDist);
+    }
+    return pixelArea <= promoMaxPx;
 }
 
 public bool shouldMicroRasterize(ClipSetupResult setup, uint maxPixels)

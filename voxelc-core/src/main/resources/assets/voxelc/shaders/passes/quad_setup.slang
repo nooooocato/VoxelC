@@ -203,22 +203,11 @@ void processStream1Quad(
                 return;
             }
         }
-        else if (cutoutLodTag == CUTOUT_LOD_SHELL_0 && (lodFlags & CUTOUT_LOD_FLAG_OPAQUE_PROMO) != 0u)
+        else if (cutoutLodTag == CUTOUT_LOD_SHELL_0
+            && shouldPromoteCutoutShell0ToOpaque(frame, primId, quadCenterCamRel, setup.pixelArea))
         {
-            let promoMaxPx = decodeCutoutOpaquePromoMaxPixels(frame);
-            if (promoMaxPx > 0u)
-            {
-                let shell1Dist = decodeCutoutLodShell1Dist(frame);
-                let promoStart = max(0.0, float(shell1Dist) - float(decodeCutoutDitherHalfBandMeters(frame)));
-                let shell1CulledZone = (lodFlags & CUTOUT_LOD_FLAG_DISTANCE_CULL) != 0u
-                    && shell1Dist > 0u
-                    && dot(quadCenterCamRel, quadCenterCamRel) > (promoStart * promoStart);
-                if (setup.pixelArea <= promoMaxPx || shell1CulledZone)
-                {
-                    effectiveLayer = RENDER_LAYER_OPAQUE;
-                    setup.rq.rasterFlags = (RENDER_LAYER_OPAQUE & 0x3u) | (setup.rq.rasterFlags & ~0x3u);
-                }
-            }
+            effectiveLayer = RENDER_LAYER_OPAQUE;
+            setup.rq.rasterFlags = (RENDER_LAYER_OPAQUE & 0x3u) | (setup.rq.rasterFlags & ~0x3u);
         }
     }
 

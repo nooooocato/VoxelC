@@ -286,31 +286,33 @@ public float sampleGeneralQuadAlpha(
     return texA * vertA;
 }
 
-// Alpha-hole RGB fallback for promoted Shell 0 (tag 1) leaves hitting a transparent PNG texel.
-// Uses a sprite-centered higher-mip fetch first, falling back to 4 interior SampleLevel(0) taps
-// so distant foliage never turns black even with mipmap=0 or custom resource packs.
-float3 sampleCutoutShellHoleFallbackRgb(GeneralQuad gq, Sampler2D<float4> albedoSampler)
+// Local mipmap-blurred RGB fallback for promoted Shell 0 (tag 1) leaves hitting partial-alpha
+// edges or transparent PNG holes. Samples a local higher-mip blur clamped inside the sprite
+// first, falling back to a 4-tap local cross blur at mip 0 when MC mipmap=0 is active.
+float3 sampleCutoutShellHoleFallbackRgb(GeneralQuad gq, float2 evalUv, Sampler2D<float4> albedoSampler)
 {
-    let centerUv = gq.uvOrigin + 0.5 * (gq.uvAxisU + gq.uvAxisV);
-    let mipCenter = albedoSampler.SampleGrad(centerUv, 0.25 * gq.uvAxisU, 0.25 * gq.uvAxisV);
-    if (mipCenter.a >= 0.75)
+    let safeUv = clamp(evalUv, float2(0.08, 0.08), float2(0.92, 0.92));
+    let localTexUv = gq.uvOrigin + safeUv.x * gq.uvAxisU + safeUv.y * gq.uvAxisV;
+    let blurredMip = albedoSampler.SampleGrad(localTexUv, 0.22 * gq.uvAxisU, 0.22 * gq.uvAxisV);
+    if (blurredMip.a >= 0.65)
     {
-        return mipCenter.rgb;
+        return blurredMip.rgb;
     }
 
     var rgbSum = float3(0.0, 0.0, 0.0);
     var weightSum = 0.0;
     float2 offsets[4] = {
-        float2(0.25, 0.25),
-        float2(0.75, 0.25),
-        float2(0.25, 0.75),
-        float2(0.75, 0.75)
+        float2(-0.18, 0.0),
+        float2(0.18, 0.0),
+        float2(0.0, -0.18),
+        float2(0.0, 0.18)
     };
     [unroll]
     for (int i = 0; i < 4; ++i)
     {
+        let tapUv = clamp(safeUv + offsets[i], float2(0.08, 0.08), float2(0.92, 0.92));
         let s = albedoSampler.SampleLevel(
-            gq.uvOrigin + offsets[i].x * gq.uvAxisU + offsets[i].y * gq.uvAxisV, 0.0);
+            gq.uvOrigin + tapUv.x * gq.uvAxisU + tapUv.y * gq.uvAxisV, 0.0);
         if (s.a >= 0.5)
         {
             rgbSum += s.rgb;
@@ -321,7 +323,9 @@ float3 sampleCutoutShellHoleFallbackRgb(GeneralQuad gq, Sampler2D<float4> albedo
     {
         return rgbSum / weightSum;
     }
-    return mipCenter.rgb;
+    let centerSample = albedoSampler.SampleLevel(
+        gq.uvOrigin + 0.5 * (gq.uvAxisU + gq.uvAxisV), 0.0);
+    return centerSample.a >= 0.5 ? centerSample.rgb : blurredMip.rgb;
 }
 
 // Shared pixel shading routine for Stream 1 & Stream 2 GeneralQuads (Spec 4.4 & 6.1).
@@ -364,9 +368,11 @@ public float4 shadeGeneralQuadPixel(
     evalAffineUvAndDerivs(gq.uvOrigin, gq.uvAxisU, gq.uvAxisV, evalUv, evalDuvDx, evalDuvDy, texUv, dtexDx, dtexDy);
 
     var texSample = albedoSampler.SampleGrad(texUv, dtexDx, dtexDy);
-    if (!isDynamic && getGeneralCutoutLodTag(gq) == CUTOUT_LOD_SHELL_0 && texSample.a < 0.5)
+    if (!isDynamic && getGeneralCutoutLodTag(gq) == CUTOUT_LOD_SHELL_0 && texSample.a < 0.9)
     {
-        texSample.rgb = sampleCutoutShellHoleFallbackRgb(gq, albedoSampler) * 0.82;
+        let holeColor = sampleCutoutShellHoleFallbackRgb(gq, evalUv, albedoSampler) * 0.80;
+        let crispWeight = texSample.a < 0.5 ? 0.0 : saturate((texSample.a - 0.5) * 2.5);
+        texSample.rgb = lerp(holeColor, texSample.rgb, crispWeight);
     }
     let vertColor = unpackRgba8(gq.packedColor);
     var albedo = debugModeId == DEBUG_MODE_WHITE_AO

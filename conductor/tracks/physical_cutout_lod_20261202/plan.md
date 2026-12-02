@@ -12,7 +12,7 @@
   - [x] Run `./gradlew :voxelc-api:test :voxelc-agent:test` and confirm green.
 - [x] Task: Phase Verification & Checkpoint (Refer to `workflow.md`) 37debd1
 
-## Phase 2: Pure Physical-Property Classification & Canopy Shell Depth (`voxelc-adapter`)
+## Phase 2: Pure Physical-Property Classification & Canopy Shell Depth (`voxelc-adapter`) [checkpoint: 25cea2d]
 
 - [x] Task: Compute O(1) `opaqueRatio` from `CutoutAlphaMask` f8b395b
   - [x] Write failing unit tests verifying `opaqueRatio` calculation (`popcount(opaqueBits) / 256.0`) for high-fill leaf masks (`>= 0.55`), low-fill glass/bar masks (`< 0.55`), empty masks, and full-opaque masks.
@@ -22,11 +22,11 @@
   - [x] Write failing unit tests in `voxelc-adapter` covering: (a) Volumetric High-Fill full cubes receiving Shell `0..3` tags and static CPU culling of depth `>= 4`; (b) low-fill glass/bars (`opaqueRatio < 0.55`) staying tag `0` (Protected); (c) non-colliding quads within `0.125` blocks of a `solidOpaque` neighbor receiving tag `7` (Solid-Backed Overlay); (d) non-full, non-colliding, non-emissive foliage receiving tag `5` (Non-Solid Clutter); (e) colliding or emissive cutouts staying tag `0`.
   - [x] Create a dedicated cohesive helper class (e.g., `PhysicalCutoutLodClassifier`) invoked by `SubchunkExtractor` / `MinecraftSubchunkSource` to run the `18³` 3-step Manhattan shell-depth pass and encode `cutoutLodTag` into `GeneralQuad.packedMeta[15:13]`, keeping `SubchunkExtractor` modular and under 600 lines.
   - [x] Run `./gradlew :voxelc-adapter:test` and confirm green.
-- [~] Task: Phase Verification & Checkpoint (Refer to `workflow.md`)
+- [x] Task: Phase Verification & Checkpoint (Refer to `workflow.md`) 25cea2d
 
 ## Phase 3: GPU Distance Culling, Mip-Level Opaque Promotion & Hole RGB Fallback (`voxelc-core` Shaders)
 
-- [ ] Task: Add Slang bitfield decoders and fix `DIAG_CUTOUT_MASK_HITS` global atomic contention
+- [~] Task: Add Slang bitfield decoders and fix `DIAG_CUTOUT_MASK_HITS` global atomic contention
   - [ ] Write failing Slang contract tests in `voxelc-core` asserting `getGeneralCutoutLodTag` in `v2_types.slang`, `tuningParams.zw` decoders in `quad_setup_common.slang`, `WaveActiveSum` aggregation on `DIAG_CUTOUT_MASK_HITS` in `rasterizeMicroQuadCutout`, and unchanged SPIR-V `ArrayStride` (80B / 272B).
   - [ ] Update `v2_types.slang` and `quad_setup_common.slang` to expose the decoders and aggregate `DIAG_CUTOUT_MASK_HITS` per wave before `InterlockedAdd`.
   - [ ] Run shader compilation and contract tests to confirm green.

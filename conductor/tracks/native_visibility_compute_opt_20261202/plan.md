@@ -44,9 +44,9 @@
 
 ## Phase 4: Live Pipeline Integration, Legacy Bridge Removal & Final Quality Gates (FR-4.3)
 
-- [~] Task: Wire `SectionVisibilityBuilder` and `SectionVisibilityTraverser` into `voxelc-adapter` and retire `VanillaVisibilityBridge` hard allow-list (FR-4.3)
-  - [ ] Write/update adapter unit tests verifying `BackgroundSectionPacker` computes & carries the 15-bit visibility mask, `VoxelCGpuBridge` dispatches using `SectionVisibilityTraverser` without calling `LevelRenderer.visibleSections()` or `collectMissingRecoveryNodes`, and camera-adjacent sections are never dropped.
-  - [ ] Wire `SectionVisibilityBuilder` into background section extraction/packing, switch `VoxelCGpuBridge` primary dispatch to `SectionVisibilityTraverser`, and remove the obsolete `VanillaVisibilityBridge` hard allow-list & dirty-recovery loop.
-  - [ ] Run full `./gradlew build` and `npx jscpd` (`--threshold 3`) across all 5 modules to verify 100% green tests and `< 3%` duplication.
+- [x] Task: Wire `SectionVisibilityBuilder` and `SectionVisibilityTraverser` into `voxelc-adapter` and retire `VanillaVisibilityBridge` hard allow-list (FR-4.3) 3071e49
+  - [x] Write/update adapter unit tests verifying `BackgroundSectionPacker` computes & carries the 15-bit visibility mask, `VoxelCGpuBridge` dispatches using `SectionVisibilityTraverser` without calling `LevelRenderer.visibleSections()` or `collectMissingRecoveryNodes`, and camera-adjacent sections are never dropped.
+  - [x] Wire `SectionVisibilityBuilder` into background section extraction/packing, switch `VoxelCGpuBridge` primary dispatch to `SectionVisibilityTraverser`, and remove the obsolete `VanillaVisibilityBridge` hard allow-list & dirty-recovery loop.
+  - [x] Run full `./gradlew build` and `npx jscpd` (`--threshold 3`) across all 5 modules to verify 100% green tests and `< 3%` duplication.
 
-- [ ] Task: Phase Verification & Checkpoint (Refer to `workflow.md`)
+- [~] Task: Phase Verification & Checkpoint (Refer to `workflow.md`)

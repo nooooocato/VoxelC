@@ -364,14 +364,6 @@ bool evalPlaneCollapse(
 
     if (collapseMode == PLANE_COLLAPSE_MULTIPLANE)
     {
-        if (!isGeneralDoubleSided(gq) && facingGroup < 6u)
-        {
-            let frontFacing = dot(buildPlaneBasis(facingGroup).normal, centerCamRel) < 0.0;
-            if (frontFacing && planeRank == 0u)
-            {
-                return true;
-            }
-        }
         if (planeRank == 0u)
         {
             return true;

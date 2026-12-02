@@ -579,6 +579,12 @@ public final class MinecraftSubchunkSource implements SubchunkExtractor.Subchunk
     private static final ConcurrentHashMap<Block, String> BLOCK_ID_CACHE = new ConcurrentHashMap<>();
     private static final ConcurrentHashMap<Block, Set<String>> BLOCK_TAGS_CACHE = new ConcurrentHashMap<>();
 
+    /** Clears cached block IDs and block tags on resource/datapack reloads. */
+    public static void clearCache() {
+        BLOCK_ID_CACHE.clear();
+        BLOCK_TAGS_CACHE.clear();
+    }
+
     @Override
     public CompiledLodTable compiledLodTable() {
         return MicroLodGsonLoader.shared().activeTable();

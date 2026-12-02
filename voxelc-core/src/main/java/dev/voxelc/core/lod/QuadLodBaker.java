@@ -387,8 +387,8 @@ public final class QuadLodBaker {
                 groupRank[groupOf[i]] = facingGroups[i] == GeneralQuadLayout.LOD_FACING_DIAGONAL_B ? 1 : 0;
             }
         } else if (prototype == ModelPrototype.CROP_GRID) {
-            int xSeen = 0;
-            int zSeen = 0;
+            int firstXRank = -1;
+            int firstZRank = -1;
             boolean[] assigned = new boolean[groupCount];
             for (int i = 0; i < n; i++) {
                 int gid = groupOf[i];
@@ -399,10 +399,20 @@ public final class QuadLodBaker {
                 boolean xDom = Math.abs(nx[i]) >= Math.abs(nz[i]);
                 if (xDom) {
                     int posBit = (cx[i] - cellX) >= 0.5f ? 2 : 0;
-                    groupRank[gid] = (xSeen++ == 0) ? posBit : (posBit ^ 2);
+                    if (firstXRank < 0) {
+                        firstXRank = posBit;
+                        groupRank[gid] = posBit;
+                    } else {
+                        groupRank[gid] = (posBit == firstXRank) ? (firstXRank ^ 2) : posBit;
+                    }
                 } else {
                     int posBit = (cz[i] - cellZ) >= 0.5f ? 2 : 0;
-                    groupRank[gid] = 1 | ((zSeen++ == 0) ? posBit : (posBit ^ 2));
+                    if (firstZRank < 0) {
+                        firstZRank = posBit;
+                        groupRank[gid] = 1 | posBit;
+                    } else {
+                        groupRank[gid] = 1 | ((posBit == firstZRank) ? (firstZRank ^ 2) : posBit);
+                    }
                 }
             }
         } else {

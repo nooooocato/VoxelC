@@ -27,7 +27,7 @@ public final class SectionMetaLayout {
     public static final int OFFSET_GENERAL_QUAD_COUNT = 24;
     /** Offset of reserved {@code uint occupancyOffset} (4B, {@code sectionSlot * 64} uint64 words). */
     public static final int OFFSET_OCCUPANCY_OFFSET = 28;
-    /** Offset of {@code uint lodAndFlags} (4B: {@code [1:0]} reserved LOD, {@code [2]} active, {@code [3]} hasTranslucent). */
+    /** Offset of {@code uint lodAndFlags} (4B: {@code [1:0]} LOD, {@code [2]} active, {@code [3]} translucent). */
     public static final int OFFSET_LOD_AND_FLAGS = 32;
     /** Offset of {@code uint lightGridSlot} (4B). */
     public static final int OFFSET_LIGHT_GRID_SLOT = 36;

@@ -187,14 +187,8 @@ class ApiContractsTest {
     }
 
     @Test
-    void controlHostBridgeExposesCutoutLodDefaultsGettersSettersAndBounds() {
+    void controlHostBridgeExposesCutoutLodMasterToggleDefaultAndSetter() {
         assertTrue(ControlHostBridge.NO_OP.cutoutLodEnabled());
-        assertEquals(72, ControlHostBridge.NO_OP.cutoutLodShell1MaxDist());
-        assertEquals(44, ControlHostBridge.NO_OP.cutoutLodShell2MaxDist());
-        assertEquals(24, ControlHostBridge.NO_OP.cutoutLodShell3MaxDist());
-        assertEquals(72, ControlHostBridge.NO_OP.cutoutLodClutterMaxDist());
-        assertEquals(16, ControlHostBridge.NO_OP.cutoutLodOpaquePromoMaxPixels());
-        assertEquals(1, ControlHostBridge.NO_OP.cutoutLodOverlayCullMaxPixels());
 
         Map<String, Object> backing = new HashMap<>();
         ControlHostBridge bridge = new ControlHostBridge() {
@@ -246,24 +240,6 @@ class ApiContractsTest {
         };
 
         bridge.setCutoutLodEnabled(false);
-        bridge.setCutoutLodShell1MaxDist(48);
-        bridge.setCutoutLodShell2MaxDist(30);
-        bridge.setCutoutLodShell3MaxDist(16);
-        bridge.setCutoutLodClutterMaxDist(72);
-        bridge.setCutoutLodOpaquePromoMaxPixels(24);
-        bridge.setCutoutLodOverlayCullMaxPixels(2);
-
         assertFalse(bridge.cutoutLodEnabled());
-        assertEquals(48, bridge.cutoutLodShell1MaxDist());
-        assertEquals(30, bridge.cutoutLodShell2MaxDist());
-        assertEquals(16, bridge.cutoutLodShell3MaxDist());
-        assertEquals(72, bridge.cutoutLodClutterMaxDist());
-        assertEquals(24, bridge.cutoutLodOpaquePromoMaxPixels());
-        assertEquals(2, bridge.cutoutLodOverlayCullMaxPixels());
-
-        assertThrows(IllegalArgumentException.class, () -> bridge.setCutoutLodShell1MaxDist(-1));
-        assertThrows(IllegalArgumentException.class, () -> bridge.setCutoutLodShell1MaxDist(256));
-        assertThrows(IllegalArgumentException.class, () -> bridge.setCutoutLodOpaquePromoMaxPixels(256));
-        assertThrows(IllegalArgumentException.class, () -> bridge.setCutoutLodOverlayCullMaxPixels(-1));
     }
 }

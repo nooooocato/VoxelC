@@ -281,12 +281,6 @@ const NUMERIC_FIELDS = [
   {id: 'maxSetupQuads', isInt: true},
   {id: 'nearEpsilon', isInt: false},
   {id: 'bobMargin', isInt: false},
-  {id: 'cutoutLodShell1MaxDist', isInt: true},
-  {id: 'cutoutLodShell2MaxDist', isInt: true},
-  {id: 'cutoutLodShell3MaxDist', isInt: true},
-  {id: 'cutoutLodClutterMaxDist', isInt: true},
-  {id: 'cutoutLodOpaquePromoMaxPixels', isInt: true},
-  {id: 'cutoutLodOverlayCullMaxPixels', isInt: true},
 ];
 
 /**

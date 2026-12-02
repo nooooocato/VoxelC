@@ -471,7 +471,7 @@ public struct FrameUniforms
     public uint4 binAndDebug;
     public float4 timingAndClip;
     public uint4 hiZParams;
-    public uint4 tuningParams;   // x = microMaxPixels, y = microCutoutMaxPixels, z = cutoutLodDistances, w = cutoutLodParams
+    public uint4 tuningParams;   // x = microMaxPixels, y = microCutoutMaxPixels, z = reserved, w = cutoutLodFlags[31:24]
 };
 
 // --- 2.8 LodProfileGpu (32 Bytes = 2 x uint4, std430 ArrayStride = 32) ---
@@ -482,42 +482,7 @@ public struct LodProfileGpu
     public uint4 extraParams;   // x=planeCollapseMode, y=extraFlags, z/w=reserved
 };
 
-// Canonical FrameUniforms.tuningParams.zw Cutout LOD decoders (single source of truth).
-public uint decodeFrameCutoutLodShell1Dist(FrameUniforms frame)
-{
-    return frame.tuningParams.z & 0xFFu;
-}
-
-public uint decodeFrameCutoutLodShell2Dist(FrameUniforms frame)
-{
-    return (frame.tuningParams.z >> 8u) & 0xFFu;
-}
-
-public uint decodeFrameCutoutLodShell3Dist(FrameUniforms frame)
-{
-    return (frame.tuningParams.z >> 16u) & 0xFFu;
-}
-
-public uint decodeFrameCutoutLodClutterDist(FrameUniforms frame)
-{
-    return (frame.tuningParams.z >> 24u) & 0xFFu;
-}
-
-public uint decodeFrameCutoutOpaquePromoMaxPixels(FrameUniforms frame)
-{
-    return frame.tuningParams.w & 0xFFu;
-}
-
-public uint decodeFrameCutoutOverlayCullMaxPixels(FrameUniforms frame)
-{
-    return (frame.tuningParams.w >> 8u) & 0xFFu;
-}
-
-public uint decodeFrameCutoutDitherHalfBandMeters(FrameUniforms frame)
-{
-    return (frame.tuningParams.w >> 16u) & 0xFFu;
-}
-
+// Canonical FrameUniforms.tuningParams.w Micro-LOD master flags decoder.
 public uint decodeFrameCutoutLodFlags(FrameUniforms frame)
 {
     return (frame.tuningParams.w >> 24u) & 0xFFu;

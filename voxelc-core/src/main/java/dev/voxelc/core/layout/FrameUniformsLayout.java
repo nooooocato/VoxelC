@@ -1,6 +1,5 @@
 package dev.voxelc.core.layout;
 
-import dev.voxelc.api.ControlHostBridge;
 import java.nio.ByteBuffer;
 import java.util.Arrays;
 import java.util.Objects;
@@ -70,18 +69,6 @@ public final class FrameUniformsLayout {
             | CUTOUT_LOD_FLAG_OPAQUE_PROMO
             | CUTOUT_LOD_FLAG_OVERLAY_CULL;
 
-    /** Default Shell 1 max culling distance in meters. */
-    public static final int DEFAULT_SHELL1_MAX_DIST = ControlHostBridge.DEFAULT_CUTOUT_LOD_SHELL1_MAX_DIST;
-    /** Default Shell 2 max culling distance in meters. */
-    public static final int DEFAULT_SHELL2_MAX_DIST = ControlHostBridge.DEFAULT_CUTOUT_LOD_SHELL2_MAX_DIST;
-    /** Default Shell 3 max culling distance in meters. */
-    public static final int DEFAULT_SHELL3_MAX_DIST = ControlHostBridge.DEFAULT_CUTOUT_LOD_SHELL3_MAX_DIST;
-    /** Default Non-Solid Clutter thinning distance in meters. */
-    public static final int DEFAULT_CLUTTER_MAX_DIST = ControlHostBridge.DEFAULT_CUTOUT_LOD_CLUTTER_MAX_DIST;
-    /** Default Shell 0 opaque promotion threshold in pixels. */
-    public static final int DEFAULT_OPAQUE_PROMO_MAX_PIXELS = ControlHostBridge.DEFAULT_CUTOUT_LOD_OPAQUE_PROMO_MAX_PIXELS;
-    /** Default Solid-Backed Overlay culling threshold in pixels. */
-    public static final int DEFAULT_OVERLAY_CULL_MAX_PIXELS = ControlHostBridge.DEFAULT_CUTOUT_LOD_OVERLAY_CULL_MAX_PIXELS;
     /** Default distance dither half-band width in meters. */
     public static final int DEFAULT_DITHER_HALF_BAND_METERS = 4;
 

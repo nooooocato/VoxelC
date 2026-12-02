@@ -4,15 +4,15 @@ package dev.voxelc.core.lod;
  * Global perceptual Micro-LOD transition-curve and solidify-shading tuning parameters
  * injected into {@code common/lod_profile_table.slang} at compile time.
  *
- * @param elevGainMin              minimum world-Y elevation distance multiplier ({@code > 0}, default {@code 0.90})
- * @param elevGainMax              maximum world-Y elevation distance multiplier ({@code >= elevGainMin}, default {@code 1.30})
- * @param elevSlope                smoothstep slope over {@code |dy|/d} ({@code >= 0}, default {@code 1.60})
- * @param octaveRatio              geometric inverse-distance transition octave ratio ({@code >= 1.0}, default {@code 1.38})
- * @param ditherHalfBand           default minimum transition half-band width in meters ({@code 0..255}, default {@code 4})
- * @param solidifyFogWeight        dimmed fog tint multiplier during opaque solidification ({@code 0..2}, default {@code 0.45})
- * @param solidifyAlphaBoost       alpha saturation boost during solidify pre-blend ({@code > 0}, default {@code 1.40})
- * @param foliageHoleBlurNearDist  foliage alpha-hole RGB fallback blur start distance in meters ({@code >= 1}, default {@code 40})
- * @param foliageHoleBlurFarDist   foliage alpha-hole RGB fallback blur end distance in meters ({@code >= near}, default {@code 150})
+ * @param elevGainMin             min world-Y elevation distance multiplier ({@code > 0}, default {@code 0.90})
+ * @param elevGainMax             max world-Y elevation distance multiplier ({@code >= min}, default {@code 1.30})
+ * @param elevSlope               smoothstep slope over {@code |dy|/d} ({@code >= 0}, default {@code 1.60})
+ * @param octaveRatio             inverse-distance transition octave ratio ({@code >= 1.0}, default {@code 1.38})
+ * @param ditherHalfBand          default transition half-band width in meters ({@code 0..255}, default {@code 4})
+ * @param solidifyFogWeight       dimmed fog tint multiplier during solidify ({@code 0..2}, default {@code 0.45})
+ * @param solidifyAlphaBoost      alpha saturation boost during solidify ({@code > 0}, default {@code 1.40})
+ * @param foliageHoleBlurNearDist foliage hole fallback blur start dist in m ({@code >= 1}, default {@code 40})
+ * @param foliageHoleBlurFarDist  foliage hole fallback blur end dist in m ({@code >= near}, default {@code 150})
  */
 public record LodGlobalTuning(
         float elevGainMin,

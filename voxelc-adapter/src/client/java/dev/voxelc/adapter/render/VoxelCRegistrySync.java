@@ -264,6 +264,7 @@ public final class VoxelCRegistrySync {
     public synchronized void clearOnResourceReload(long currentFrame, long fallbackAtlasView, long fallbackAtlasSampler) {
         cutoutAlphaMaskRegistry.clear();
         dev.voxelc.adapter.world.CutoutSpriteMaskHelper.clearCache();
+        dev.voxelc.adapter.world.MinecraftSubchunkSource.clearCache();
         dynamicAnimRegistry.clear();
         bindlessTextureRegistry.beginResourceReload(Math.max(0L, currentFrame), fallbackAtlasView, fallbackAtlasSampler);
         bindlessGeneration++;

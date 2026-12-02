@@ -33,13 +33,7 @@ public final class RuntimeConfigSchema {
             "maxSetupQuads",
             "nearEpsilon",
             "bobMargin",
-            ControlHostBridge.KEY_CUTOUT_LOD_ENABLED,
-            ControlHostBridge.KEY_CUTOUT_LOD_SHELL1_MAX_DIST,
-            ControlHostBridge.KEY_CUTOUT_LOD_SHELL2_MAX_DIST,
-            ControlHostBridge.KEY_CUTOUT_LOD_SHELL3_MAX_DIST,
-            ControlHostBridge.KEY_CUTOUT_LOD_CLUTTER_MAX_DIST,
-            ControlHostBridge.KEY_CUTOUT_LOD_OPAQUE_PROMO_MAX_PIXELS,
-            ControlHostBridge.KEY_CUTOUT_LOD_OVERLAY_CULL_MAX_PIXELS
+            ControlHostBridge.KEY_CUTOUT_LOD_ENABLED
     );
 
     /** Startup-only keys excluded from {@code resetDefaults} and runtime mutation. */
@@ -75,14 +69,6 @@ public final class RuntimeConfigSchema {
         map.put("nearEpsilon", 0.05f);
         map.put("bobMargin", 0.15f);
         map.put(ControlHostBridge.KEY_CUTOUT_LOD_ENABLED, ControlHostBridge.DEFAULT_CUTOUT_LOD_ENABLED);
-        map.put(ControlHostBridge.KEY_CUTOUT_LOD_SHELL1_MAX_DIST, ControlHostBridge.DEFAULT_CUTOUT_LOD_SHELL1_MAX_DIST);
-        map.put(ControlHostBridge.KEY_CUTOUT_LOD_SHELL2_MAX_DIST, ControlHostBridge.DEFAULT_CUTOUT_LOD_SHELL2_MAX_DIST);
-        map.put(ControlHostBridge.KEY_CUTOUT_LOD_SHELL3_MAX_DIST, ControlHostBridge.DEFAULT_CUTOUT_LOD_SHELL3_MAX_DIST);
-        map.put(ControlHostBridge.KEY_CUTOUT_LOD_CLUTTER_MAX_DIST, ControlHostBridge.DEFAULT_CUTOUT_LOD_CLUTTER_MAX_DIST);
-        map.put(ControlHostBridge.KEY_CUTOUT_LOD_OPAQUE_PROMO_MAX_PIXELS,
-                ControlHostBridge.DEFAULT_CUTOUT_LOD_OPAQUE_PROMO_MAX_PIXELS);
-        map.put(ControlHostBridge.KEY_CUTOUT_LOD_OVERLAY_CULL_MAX_PIXELS,
-                ControlHostBridge.DEFAULT_CUTOUT_LOD_OVERLAY_CULL_MAX_PIXELS);
         map.put("quadArenaCapacitySlots", 4_194_304);
         map.put("maxResidentSections", MAX_RESIDENT_SECTIONS);
         return Map.copyOf(map);
@@ -146,13 +132,6 @@ public final class RuntimeConfigSchema {
                 }
                 yield b;
             }
-            case ControlHostBridge.KEY_CUTOUT_LOD_SHELL1_MAX_DIST,
-                    ControlHostBridge.KEY_CUTOUT_LOD_SHELL2_MAX_DIST,
-                    ControlHostBridge.KEY_CUTOUT_LOD_SHELL3_MAX_DIST,
-                    ControlHostBridge.KEY_CUTOUT_LOD_CLUTTER_MAX_DIST,
-                    ControlHostBridge.KEY_CUTOUT_LOD_OPAQUE_PROMO_MAX_PIXELS,
-                    ControlHostBridge.KEY_CUTOUT_LOD_OVERLAY_CULL_MAX_PIXELS ->
-                    requireIntRange(key, val, 0, ControlHostBridge.CUTOUT_LOD_PARAM_MAX);
             case "maxFrustumDistance" -> requireIntRange(key, val, 2, 256);
             case "outOfFrustumRetentionDistance" -> requireIntRange(key, val, 0, 256);
             case "maxUploadsPerFrame" -> requireIntRange(key, val, 1, 256);
@@ -218,18 +197,6 @@ public final class RuntimeConfigSchema {
                 .append("\"maxSetupQuads\":{\"min\":1,\"max\":4194304},")
                 .append("\"nearEpsilon\":{\"minExclusive\":0.001,\"max\":1.0},")
                 .append("\"bobMargin\":{\"min\":0.0,\"max\":1.0},")
-                .append("\"cutoutLodShell1MaxDist\":{\"min\":0,\"max\":")
-                .append(ControlHostBridge.CUTOUT_LOD_PARAM_MAX).append("},")
-                .append("\"cutoutLodShell2MaxDist\":{\"min\":0,\"max\":")
-                .append(ControlHostBridge.CUTOUT_LOD_PARAM_MAX).append("},")
-                .append("\"cutoutLodShell3MaxDist\":{\"min\":0,\"max\":")
-                .append(ControlHostBridge.CUTOUT_LOD_PARAM_MAX).append("},")
-                .append("\"cutoutLodClutterMaxDist\":{\"min\":0,\"max\":")
-                .append(ControlHostBridge.CUTOUT_LOD_PARAM_MAX).append("},")
-                .append("\"cutoutLodOpaquePromoMaxPixels\":{\"min\":0,\"max\":")
-                .append(ControlHostBridge.CUTOUT_LOD_PARAM_MAX).append("},")
-                .append("\"cutoutLodOverlayCullMaxPixels\":{\"min\":0,\"max\":")
-                .append(ControlHostBridge.CUTOUT_LOD_PARAM_MAX).append("},")
                 .append("\"quadArenaCapacitySlots\":{\"min\":1,\"startupOnly\":true},")
                 .append("\"maxResidentSections\":{\"min\":1,\"max\":16384,\"startupOnly\":true}")
                 .append("},\"viewModes\":[");

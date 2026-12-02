@@ -131,37 +131,19 @@ class TerrainConfigTest {
     }
 
     @Test
-    void managesCutoutLodDefaultsBoundsPackingAndReset() {
+    void managesCutoutLodMasterTogglePackingAndReset() {
         TerrainConfig config = new TerrainConfig();
         assertTrue(config.cutoutLodEnabled());
-        assertEquals(72, config.cutoutLodShell1MaxDist());
-        assertEquals(44, config.cutoutLodShell2MaxDist());
-        assertEquals(24, config.cutoutLodShell3MaxDist());
-        assertEquals(72, config.cutoutLodClutterMaxDist());
-        assertEquals(16, config.cutoutLodOpaquePromoMaxPixels());
-        assertEquals(1, config.cutoutLodOverlayCullMaxPixels());
-
-        assertEquals(
-                FrameUniformsLayout.packCutoutLodDistances(72, 44, 24, 72),
-                config.packCutoutLodDistances());
         assertEquals(
                 FrameUniformsLayout.packCutoutLodParams(
-                        16, 1, FrameUniformsLayout.DEFAULT_DITHER_HALF_BAND_METERS,
+                        0, 0, FrameUniformsLayout.DEFAULT_DITHER_HALF_BAND_METERS,
                         FrameUniformsLayout.CUTOUT_LOD_FLAG_ENABLE_ALL),
                 config.packCutoutLodParams());
 
         config.setCutoutLodEnabled(false);
-        config.setCutoutLodShell1MaxDist(44);
-        config.setCutoutLodOpaquePromoMaxPixels(24);
         assertEquals(0, FrameUniformsLayout.decodeCutoutLodFlags(config.packCutoutLodParams()));
-
-        assertThrows(IllegalArgumentException.class, () -> config.setCutoutLodShell1MaxDist(-1));
-        assertThrows(IllegalArgumentException.class, () -> config.setCutoutLodShell1MaxDist(256));
-        assertThrows(IllegalArgumentException.class, () -> config.setCutoutLodOverlayCullMaxPixels(256));
 
         config.resetDefaults();
         assertTrue(config.cutoutLodEnabled());
-        assertEquals(72, config.cutoutLodShell1MaxDist());
-        assertEquals(16, config.cutoutLodOpaquePromoMaxPixels());
     }
 }

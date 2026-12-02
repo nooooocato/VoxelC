@@ -1,6 +1,5 @@
 package dev.voxelc.core.layout;
 
-import dev.voxelc.api.ControlHostBridge;
 import java.nio.ByteBuffer;
 import java.util.Objects;
 
@@ -90,7 +89,7 @@ public final class LodProfileLayout {
 
     /**
      * Packs vertical elevation gain endpoints into one {@code uint8}:
-     * low nibble = {@code round(minGain * 10)} ({@code 0..15}), high nibble = {@code round(maxGain * 10)} ({@code 0..15}).
+     * low nibble = {@code round(minGain * 10)}, high nibble = {@code round(maxGain * 10)} ({@code 0..15}).
      */
     public static int packVerticalGain(float minGain, float maxGain) {
         int lo = Math.clamp(Math.round(minGain * 10.0f), 1, 15);
@@ -150,12 +149,12 @@ public final class LodProfileLayout {
         for (int i = 0; i < MAX_PROFILES; i++) {
             table[i] = LodProfileGpu.PROTECTED;
         }
-        int s1 = ControlHostBridge.DEFAULT_CUTOUT_LOD_SHELL1_MAX_DIST;
-        int s2 = ControlHostBridge.DEFAULT_CUTOUT_LOD_SHELL2_MAX_DIST;
-        int s3 = ControlHostBridge.DEFAULT_CUTOUT_LOD_SHELL3_MAX_DIST;
-        int cl = ControlHostBridge.DEFAULT_CUTOUT_LOD_CLUTTER_MAX_DIST;
-        int promoPx = ControlHostBridge.DEFAULT_CUTOUT_LOD_OPAQUE_PROMO_MAX_PIXELS;
-        int overlayPx = ControlHostBridge.DEFAULT_CUTOUT_LOD_OVERLAY_CULL_MAX_PIXELS;
+        int s1 = 72;
+        int s2 = 44;
+        int s3 = 24;
+        int cl = 72;
+        int promoPx = 16;
+        int overlayPx = 1;
         int dither = FrameUniformsLayout.DEFAULT_DITHER_HALF_BAND_METERS;
 
         // 1: leaves_shell_0

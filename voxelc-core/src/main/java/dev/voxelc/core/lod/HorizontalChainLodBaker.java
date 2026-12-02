@@ -113,6 +113,11 @@ final class HorizontalChainLodBaker {
                 || GeneralQuadLayout.normalDirHint(q.packedMeta()) >= 6) {
             return false;
         }
+        // Preserve pre-baked vertical Y-axis chains (e.g. hanging vine curtains) when columns sit side-by-side.
+        if (GeneralQuadLayout.lodCanStretch(q.packedMeta())
+                && GeneralQuadLayout.chain1dAxis(q.packedLight()) == GeneralQuadLayout.CHAIN_AXIS_Y) {
+            return false;
+        }
         float maxHorizX = Math.max(Math.abs(q.edgeUX()), Math.abs(q.edgeVX()));
         float maxHorizZ = Math.max(Math.abs(q.edgeUZ()), Math.abs(q.edgeVZ()));
         return maxHorizX > 0.2f || maxHorizZ > 0.2f;
@@ -136,8 +141,12 @@ final class HorizontalChainLodBaker {
             return;
         }
         sorted.sort(axis == GeneralQuadLayout.CHAIN_AXIS_X
-                ? Comparator.comparingInt(ChainCandidate::y).thenComparingInt(ChainCandidate::z).thenComparingInt(ChainCandidate::x)
-                : Comparator.comparingInt(ChainCandidate::y).thenComparingInt(ChainCandidate::x).thenComparingInt(ChainCandidate::z));
+                ? Comparator.comparingInt(ChainCandidate::y)
+                        .thenComparingInt(ChainCandidate::z)
+                        .thenComparingInt(ChainCandidate::x)
+                : Comparator.comparingInt(ChainCandidate::y)
+                        .thenComparingInt(ChainCandidate::x)
+                        .thenComparingInt(ChainCandidate::z));
 
         int i = 0;
         while (i < sorted.size()) {
@@ -195,7 +204,8 @@ final class HorizontalChainLodBaker {
         int cleared = packedMeta & ~(GeneralQuadLayout.LOD_PROFILE_HIGH_BIT
                 | (GeneralQuadLayout.CUTOUT_LOD_MASK << GeneralQuadLayout.CUTOUT_LOD_SHIFT));
         int highBit = (targetSlot & 0x8) != 0 ? GeneralQuadLayout.LOD_PROFILE_HIGH_BIT : 0;
-        return cleared | highBit | ((targetSlot & GeneralQuadLayout.CUTOUT_LOD_MASK) << GeneralQuadLayout.CUTOUT_LOD_SHIFT);
+        return cleared | highBit
+                | ((targetSlot & GeneralQuadLayout.CUTOUT_LOD_MASK) << GeneralQuadLayout.CUTOUT_LOD_SHIFT);
     }
 
     private static boolean isNextHorizontalCell(ChainCandidate prev, ChainCandidate cur, int axis) {

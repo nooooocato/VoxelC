@@ -91,6 +91,80 @@ final class QuadLodBakerTest {
     }
 
     @Test
+    void assignsDistinctFourPlaneRanksForCropGridAndPreservesAdjacentVerticalVineChains() {
+        List<LodRuleSpec> rules = List.of(
+                new LodRuleSpec(
+                        "crop_grid", true,
+                        LodRuleSpec.MatchCriteria.EMPTY.withModelPrototypes(Set.of(ModelPrototype.CROP_GRID)),
+                        LodProfileLayout.ACTION_PLANE_COLLAPSE | LodProfileLayout.ACTION_FAR_CULL,
+                        28, 52, 0, 88, 0, 0, null, 0, 0, 0,
+                        LodProfileLayout.PLANE_COLLAPSE_CROP_GRID, false, Set.of()),
+                new LodRuleSpec(
+                        "chain_1d", true,
+                        new LodRuleSpec.MatchCriteria(
+                                Set.of(), Set.of(), Set.of(ModelPrototype.FLAT_SHEET),
+                                Set.of("CUTOUT"), false, true, null, null),
+                        LodProfileLayout.ACTION_CHAIN_STRETCH,
+                        0, 0, 0, 0, 0, 0, 0, 64, 112, 220,
+                        LodProfileLayout.PLANE_COLLAPSE_NONE, false, Set.of())
+        );
+        CompiledLodTable table = LodRuleCompiler.compile(LodGlobalTuning.DEFAULTS, Set.of(), Map.of(), rules);
+
+        // 4 crop planes (each front+back paired) at x=0.25, x=0.75, z=0.25, z=0.75
+        List<QuadLodBaker.InputQuad> cropQuads = List.of(
+                quad(4.25f, 5f, 6f, 4.25f, 5f, 7f, 4.25f, 6f, 6f,
+                        GeneralQuadLayout.LAYER_CUTOUT, false, QuadDirection.EAST),
+                quad(4.25f, 5f, 7f, 4.25f, 5f, 6f, 4.25f, 6f, 7f,
+                        GeneralQuadLayout.LAYER_CUTOUT, false, QuadDirection.WEST),
+                quad(4.75f, 5f, 6f, 4.75f, 5f, 7f, 4.75f, 6f, 6f,
+                        GeneralQuadLayout.LAYER_CUTOUT, false, QuadDirection.EAST),
+                quad(4.75f, 5f, 7f, 4.75f, 5f, 6f, 4.75f, 6f, 7f,
+                        GeneralQuadLayout.LAYER_CUTOUT, false, QuadDirection.WEST),
+                quad(4f, 5f, 6.25f, 5f, 5f, 6.25f, 4f, 6f, 6.25f,
+                        GeneralQuadLayout.LAYER_CUTOUT, false, QuadDirection.SOUTH),
+                quad(5f, 5f, 6.25f, 4f, 5f, 6.25f, 5f, 6f, 6.25f,
+                        GeneralQuadLayout.LAYER_CUTOUT, false, QuadDirection.NORTH),
+                quad(4f, 5f, 6.75f, 5f, 5f, 6.75f, 4f, 6f, 6.75f,
+                        GeneralQuadLayout.LAYER_CUTOUT, false, QuadDirection.SOUTH),
+                quad(5f, 5f, 6.75f, 4f, 5f, 6.75f, 5f, 6f, 6.75f,
+                        GeneralQuadLayout.LAYER_CUTOUT, false, QuadDirection.NORTH)
+        );
+        List<GeneralQuadLayout.GeneralQuad> bakedCrop = QuadLodBaker.bakeCellQuads(
+                table,
+                new CompiledLodTable.MatchInput(
+                        "minecraft:wheat", Set.of(), ModelPrototype.CROP_GRID, "CUTOUT", false, false, 0),
+                4, 5, 6, 0, false, cropQuads);
+        assertEquals(0, GeneralQuadLayout.lodPlaneRank(bakedCrop.get(0).packedMeta()));
+        assertEquals(0, GeneralQuadLayout.lodPlaneRank(bakedCrop.get(1).packedMeta()));
+        assertEquals(2, GeneralQuadLayout.lodPlaneRank(bakedCrop.get(2).packedMeta()));
+        assertEquals(2, GeneralQuadLayout.lodPlaneRank(bakedCrop.get(3).packedMeta()));
+        assertEquals(1, GeneralQuadLayout.lodPlaneRank(bakedCrop.get(4).packedMeta()));
+        assertEquals(1, GeneralQuadLayout.lodPlaneRank(bakedCrop.get(5).packedMeta()));
+        assertEquals(3, GeneralQuadLayout.lodPlaneRank(bakedCrop.get(6).packedMeta()));
+        assertEquals(3, GeneralQuadLayout.lodPlaneRank(bakedCrop.get(7).packedMeta()));
+
+        // Two adjacent vertical hanging vine columns (x=2 and x=3, y=8 and y=7) must preserve CHAIN_AXIS_Y!
+        List<GeneralQuadLayout.GeneralQuad> vines = new ArrayList<>();
+        CompiledLodTable.MatchInput vineMatch = new CompiledLodTable.MatchInput(
+                "minecraft:vine", Set.of(), ModelPrototype.FLAT_SHEET, "CUTOUT", false, true, 0);
+        for (int vx = 2; vx <= 3; vx++) {
+            for (int r = 0; r <= 1; r++) {
+                int vy = 8 - r;
+                vines.addAll(QuadLodBaker.bakeCellQuads(
+                        table, vineMatch, vx, vy, 5, r, 1 - r, vx, true,
+                        List.of(quad(vx, vy, 5.05f, vx + 1f, vy, 5.05f, vx, vy + 1f, 5.05f,
+                                GeneralQuadLayout.LAYER_CUTOUT, false, QuadDirection.SOUTH))));
+            }
+        }
+        QuadLodBaker.bakeHorizontalChains(vines, new int[] { 555, 555, 555, 555 }, table);
+        for (GeneralQuadLayout.GeneralQuad vq : vines) {
+            assertTrue(GeneralQuadLayout.lodCanStretch(vq.packedMeta()));
+            assertEquals(GeneralQuadLayout.CHAIN_AXIS_Y, GeneralQuadLayout.chain1dAxis(vq.packedLight()),
+                    "Horizontal adjacency must not overwrite vertical Y-axis vine chain metadata");
+        }
+    }
+
+    @Test
     void setsCanStretchOnlyForFullCellSameBlockStateChainsAndProtectsHalfBlockRedstone() {
         List<LodRuleSpec> rules = List.of(
                 new LodRuleSpec(

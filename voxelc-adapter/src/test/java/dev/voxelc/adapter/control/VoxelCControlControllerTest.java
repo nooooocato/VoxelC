@@ -140,32 +140,17 @@ class VoxelCControlControllerTest {
     }
 
     @Test
-    void exposesAndPatchesCutoutLodConfigWithoutSectionRebuild() {
+    void exposesAndPatchesCutoutLodMasterToggleWithoutSectionRebuild() {
         RecordingHooks hooks = new RecordingHooks();
         TerrainConfig config = new TerrainConfig();
         VoxelCControlController controller = new VoxelCControlController(config, hooks);
 
         assertEquals(true, controller.configValues().get("cutoutLodEnabled"));
-        assertEquals(72, controller.configValues().get("cutoutLodShell1MaxDist"));
-        assertEquals(16, controller.configDefaults().get("cutoutLodOpaquePromoMaxPixels"));
+        assertEquals(true, controller.configDefaults().get("cutoutLodEnabled"));
 
-        assertTrue(controller.applyConfigPatch(Map.of(
-                "cutoutLodEnabled", false,
-                "cutoutLodShell1MaxDist", 48,
-                "cutoutLodShell2MaxDist", 28,
-                "cutoutLodShell3MaxDist", 16,
-                "cutoutLodClutterMaxDist", 64,
-                "cutoutLodOpaquePromoMaxPixels", 20,
-                "cutoutLodOverlayCullMaxPixels", 2
-        )));
+        assertTrue(controller.applyConfigPatch(Map.of("cutoutLodEnabled", false)));
         assertFalse(config.cutoutLodEnabled());
-        assertEquals(48, config.cutoutLodShell1MaxDist());
-        assertEquals(28, config.cutoutLodShell2MaxDist());
-        assertEquals(16, config.cutoutLodShell3MaxDist());
-        assertEquals(64, config.cutoutLodClutterMaxDist());
-        assertEquals(20, config.cutoutLodOpaquePromoMaxPixels());
-        assertEquals(2, config.cutoutLodOverlayCullMaxPixels());
-        assertEquals(0, hooks.rebuilds.get(), "Cutout LOD runtime tuning must not force section rebuild");
+        assertEquals(0, hooks.rebuilds.get(), "Cutout LOD master toggle must not force section rebuild");
     }
 
     private static final class RecordingHooks implements VoxelCControlController.ClientRuntimeHooks {

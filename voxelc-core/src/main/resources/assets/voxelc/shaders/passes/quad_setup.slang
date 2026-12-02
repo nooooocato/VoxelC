@@ -220,7 +220,7 @@ void processStream1Quad(
     }
     else if (effectiveLayer == RENDER_LAYER_CUTOUT && shouldMicroRasterize(setup, decodeMicroCutoutMaxPixels(frame)))
     {
-        let maskId = getCutoutMaskId(gq, uMaterials);
+        let maskId = isGeneralLodCanStretch(gq) ? 0u : getCutoutMaskId(gq, uMaterials);
         let cutoff = alphaCutoffFromMode(getGeneralAlphaCutoffMode(gq));
         let texSlot = getGeneralTextureSlot(gq);
         if (texSlot == 0u)

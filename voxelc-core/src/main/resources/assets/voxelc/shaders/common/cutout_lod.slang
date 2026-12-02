@@ -133,6 +133,64 @@ float axisComponent(float3 v, uint axis)
     return axis == CHAIN_AXIS_Y ? v.y : (axis == CHAIN_AXIS_X ? v.x : v.z);
 }
 
+// Computes the chain-start distance squared used by 1D chain LOD so all segments in a strand
+// agree on plane-collapse and decimation distances cleanly.
+float evalChain1dAnchorDistSq(GeneralQuad gq, float3 baseOriginCamRel)
+{
+    let rankFromStart = (gq.packedLight >> 16u) & 0xFu;
+    let axis = (gq.packedLight >> 24u) & 0x3u;
+    var anchorOffset = 0.5 * (gq.edgeU + gq.edgeV);
+    if (axis == CHAIN_AXIS_Y)
+    {
+        anchorOffset.y += float(rankFromStart);
+    }
+    else if (axis == CHAIN_AXIS_X)
+    {
+        anchorOffset.x -= float(rankFromStart);
+    }
+    else
+    {
+        anchorOffset.z -= float(rankFromStart);
+    }
+    let chainStartCamRel = baseOriginCamRel + anchorOffset;
+    return dot(chainStartCamRel, chainStartCamRel);
+}
+
+// Smooth inverse-distance opacity transition factor [0..1] for translucent -> opaque promotion,
+// ramping progressively over [0.35 * solidifyDist, solidifyDist] so fluids and glass do not snap.
+public float evalTranslucentSolidifyBlendT(
+    GeneralQuad gq,
+    float3 camRelPos,
+    float sectionElevGain,
+    uint cutoutLodFlags)
+{
+    let requiredFlags = CUTOUT_LOD_FLAG_ENABLED | CUTOUT_LOD_FLAG_OPAQUE_PROMO;
+    if ((cutoutLodFlags & requiredFlags) != requiredFlags)
+    {
+        return 0.0;
+    }
+    let pid = getGeneralLodProfileId(gq);
+    if (pid == CUTOUT_LOD_PROTECTED)
+    {
+        return 0.0;
+    }
+    let profile = kLodProfiles[pid];
+    let actions = profile.actionAndDist.x;
+    if ((actions & (LOD_ACTION_ENABLED | LOD_ACTION_TRANSLUCENT_TO_OPAQUE))
+        != (LOD_ACTION_ENABLED | LOD_ACTION_TRANSLUCENT_TO_OPAQUE))
+    {
+        return 0.0;
+    }
+    let solidifyDist = float(profile.actionAndDist.z & 0xFFu);
+    if (solidifyDist <= 0.0)
+    {
+        return 0.0;
+    }
+    let effEnd = solidifyDist * sectionElevGain;
+    let effStart = max(1.0, effEnd * 0.35);
+    return invDistSCurve(dot(camRelPos, camRelPos), effStart, effEnd);
+}
+
 // Orthogonal Primitive 1: X/Y/Z 1D continuous chain decimation + length-preserving stretch,
 // strictly gated by CPU pre-baked packedMeta[29] (canStretch).
 public bool evalChain1dLodStretch(
@@ -421,6 +479,9 @@ public bool evalLodProfilePreClip(
     }
 
     let isChainStretchQuad = (actions & LOD_ACTION_CHAIN_STRETCH) != 0u && isGeneralLodCanStretch(gq);
+    let chainAnchorDistSq = isChainStretchQuad
+        ? evalChain1dAnchorDistSq(gq, quadOriginCamRel)
+        : 0.0;
     if (isChainStretchQuad
         && !evalChain1dLodStretch(profile, slot, gq, sectionElevGain, quadOriginCamRel,
             quadOriginCamRel, quadEdgeU, quadEdgeV))
@@ -448,7 +509,7 @@ public bool evalLodProfilePreClip(
     if ((actions & (LOD_ACTION_PLANE_COLLAPSE | LOD_ACTION_FAR_CULL)) != 0u)
     {
         let quadCenter = quadOriginCamRel + 0.5 * (quadEdgeU + quadEdgeV);
-        let quadDistSq = dot(quadCenter, quadCenter);
+        let quadDistSq = isChainStretchQuad ? chainAnchorDistSq : dot(quadCenter, quadCenter);
 
         // Continuous stretchable chains evaluate whole-strand culling inside evalChain1dLodStretch;
         // never apply per-cell hash far culling on them.

@@ -141,15 +141,16 @@ float4 shadeKBufferQuad(
     let camRelPos = originCamRel + gq.edgeU * uv.x + gq.edgeV * uv.y;
     let sectionLocalPos = gq.origin + gq.edgeU * uv.x + gq.edgeV * uv.y;
     let texSlot = getGeneralTextureSlot(gq);
+    let cutoutLodFlags = decodeFrameCutoutLodFlags(frame);
     var shaded = texSlot == 0u
         ? shadeGeneralQuadPixel(
             gq, uv, duvDx, duvDy, camRelPos, sectionLocalPos, lightGridSlot, isDynamic,
             frame.binAndDebug.y, frame.timingAndClip.x,
-            shading, uLightGridWords, uBlockAtlas, g_Lightmap)
+            shading, uLightGridWords, uBlockAtlas, g_Lightmap, cutoutLodFlags)
         : shadeGeneralQuadPixel(
             gq, uv, duvDx, duvDy, camRelPos, sectionLocalPos, lightGridSlot, isDynamic,
             frame.binAndDebug.y, frame.timingAndClip.x,
-            shading, uLightGridWords, g_Textures[NonUniformResourceIndex(texSlot)], g_Lightmap);
+            shading, uLightGridWords, g_Textures[NonUniformResourceIndex(texSlot)], g_Lightmap, cutoutLodFlags);
 
     let cutoffMode = getGeneralAlphaCutoffMode(gq);
     if (cutoffMode != ALPHA_CUTOFF_NONE)

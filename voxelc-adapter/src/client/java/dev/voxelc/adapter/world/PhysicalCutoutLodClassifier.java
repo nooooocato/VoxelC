@@ -133,6 +133,26 @@ public final class PhysicalCutoutLodClassifier {
         return faceDepth >= STATIC_CULL_MIN_DEPTH ? -1 : faceDepth;
     }
 
+    /**
+     * Resolves per-face glass shell depth: any face pointing toward non-glass, non-solid space is an
+     * exposed exterior face ({@code 0}, never culled by {@code glass_inner}), while faces facing
+     * adjacent glass or solid blocks receive depth {@code 1}.
+     */
+    public static int glassFaceDepth(
+            QuadDirection dir,
+            int x,
+            int y,
+            int z,
+            boolean[] glassFullCube,
+            boolean[] solidOpaque
+    ) {
+        if (dir == null) {
+            return isInteriorGlassCell(x, y, z, glassFullCube, solidOpaque) ? 1 : 0;
+        }
+        int nIdx = VoxelCoords.paddedIndex(x + dir.normalX(), y + dir.normalY(), z + dir.normalZ());
+        return (glassFullCube[nIdx] || solidOpaque[nIdx]) ? 1 : 0;
+    }
+
     /** Returns {@code true} when a full-cube glass block at {@code (x, y, z)} has {@code >= 4} glass/solid neighbors. */
     public static boolean isInteriorGlassCell(
             int x, int y, int z, boolean[] glassFullCube, boolean[] solidOpaque

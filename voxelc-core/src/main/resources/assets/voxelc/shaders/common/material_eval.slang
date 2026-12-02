@@ -91,23 +91,27 @@ public void evalAffineUvAndDerivs(
     float2 duvDy,
     out float2 outTexUv,
     out float2 outDtexDx,
-    out float2 outDtexDy)
+    out float2 outDtexDy,
+    bool capAniso = true)
 {
     outTexUv = uvOrigin + uvAxisU * uv.x + uvAxisV * uv.y;
     outDtexDx = uvAxisU * duvDx.x + uvAxisV * duvDx.y;
     outDtexDy = uvAxisU * duvDy.x + uvAxisV * duvDy.y;
-    // Cap extreme grazing-angle derivative anisotropy (e.g. ground rails/redstone wires) so
-    // isotropic mipmap selection does not jump to mip 3-4 prematurely and erase thin details.
-    let lenXSq = dot(outDtexDx, outDtexDx);
-    let lenYSq = dot(outDtexDy, outDtexDy);
-    let maxAnisoSq = 4.0;
-    if (lenXSq > lenYSq * maxAnisoSq && lenYSq > 1e-16)
+    // Cap extreme grazing-angle derivative anisotropy on unstretched floor quads (e.g. rails/redstone)
+    // without distorting stretched 1D vertical chains.
+    if (capAniso)
     {
-        outDtexDx *= sqrt((lenYSq * maxAnisoSq) / lenXSq);
-    }
-    else if (lenYSq > lenXSq * maxAnisoSq && lenXSq > 1e-16)
-    {
-        outDtexDy *= sqrt((lenXSq * maxAnisoSq) / lenYSq);
+        let lenXSq = dot(outDtexDx, outDtexDx);
+        let lenYSq = dot(outDtexDy, outDtexDy);
+        let maxAnisoSq = 9.0;
+        if (lenXSq > lenYSq * maxAnisoSq && lenYSq > 1e-16)
+        {
+            outDtexDx *= sqrt((lenYSq * maxAnisoSq) / lenXSq);
+        }
+        else if (lenYSq > lenXSq * maxAnisoSq && lenXSq > 1e-16)
+        {
+            outDtexDy *= sqrt((lenXSq * maxAnisoSq) / lenYSq);
+        }
     }
 }
 

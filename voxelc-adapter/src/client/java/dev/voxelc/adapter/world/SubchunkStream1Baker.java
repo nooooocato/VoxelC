@@ -90,11 +90,33 @@ final class SubchunkStream1Baker {
                             inputs, x, y, z, true, false, bc.lightEmission() > 0)
                     : proto;
             if (fallback == ModelPrototype.CUBE_GLASS || fallback == ModelPrototype.UNKNOWN) {
-                int glassDepth = PhysicalCutoutLodClassifier.isInteriorGlassCell(
-                        x, y, z, glassFullCube, solidOpaque) ? 1 : 0;
-                emitLayerGroups(
-                        lodTable, blockId, blockTags, ModelPrototype.CUBE_GLASS,
-                        glassDepth, 0, 0, 0, false, x, y, z, inputs, stream1);
+                List<QuadLodBaker.InputQuad> outerInputs = null;
+                List<QuadLodBaker.InputQuad> innerInputs = null;
+                for (SubchunkExtractor.StaticModelQuad mq : modelQuads) {
+                    int faceDepth = PhysicalCutoutLodClassifier.glassFaceDepth(
+                            mq.cardinalHint(), x, y, z, glassFullCube, solidOpaque);
+                    if (faceDepth == 0) {
+                        if (outerInputs == null) {
+                            outerInputs = new ArrayList<>();
+                        }
+                        outerInputs.add(mq.toBakerInput());
+                    } else {
+                        if (innerInputs == null) {
+                            innerInputs = new ArrayList<>();
+                        }
+                        innerInputs.add(mq.toBakerInput());
+                    }
+                }
+                if (outerInputs != null) {
+                    emitLayerGroups(
+                            lodTable, blockId, blockTags, ModelPrototype.CUBE_GLASS,
+                            0, 0, 0, 0, false, x, y, z, outerInputs, stream1);
+                }
+                if (innerInputs != null) {
+                    emitLayerGroups(
+                            lodTable, blockId, blockTags, ModelPrototype.CUBE_GLASS,
+                            1, 0, 0, 0, false, x, y, z, innerInputs, stream1);
+                }
                 return;
             }
             proto = fallback;

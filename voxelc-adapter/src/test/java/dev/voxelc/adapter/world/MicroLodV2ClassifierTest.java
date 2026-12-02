@@ -154,6 +154,13 @@ final class MicroLodV2ClassifierTest {
         glassFullCube[VoxelCoords.paddedIndex(5, 5, 6)] = true;
         solidOpaque[VoxelCoords.paddedIndex(5, 5, 4)] = true;
         assertTrue(PhysicalCutoutLodClassifier.isInteriorGlassCell(5, 5, 5, glassFullCube, solidOpaque));
+        solidOpaque[VoxelCoords.paddedIndex(5, 5, 4)] = false;
+        assertEquals(0, PhysicalCutoutLodClassifier.glassFaceDepth(
+                QuadDirection.NORTH, 5, 5, 5, glassFullCube, solidOpaque),
+                "Exposed exterior front glass face must remain outer shell (depth 0) even with 5 neighbors");
+        assertEquals(1, PhysicalCutoutLodClassifier.glassFaceDepth(
+                QuadDirection.SOUTH, 5, 5, 5, glassFullCube, solidOpaque),
+                "Enclosed glass face abutting another glass block must classify as inner (depth 1)");
 
         List<GeneralQuadLayout.GeneralQuad> waterOut = new ArrayList<>();
         FluidQuadExtractor.extractCell(

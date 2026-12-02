@@ -287,7 +287,9 @@ public float sampleGeneralQuadAlpha(
     float2 texUv;
     float2 dtexDx;
     float2 dtexDy;
-    evalAffineUvAndDerivs(gq.uvOrigin, gq.uvAxisU, gq.uvAxisV, evalUv, evalDuvDx, evalDuvDy, texUv, dtexDx, dtexDy);
+    evalAffineUvAndDerivs(
+        gq.uvOrigin, gq.uvAxisU, gq.uvAxisV, evalUv, evalDuvDx, evalDuvDy,
+        texUv, dtexDx, dtexDy, !isGeneralLodCanStretch(gq));
 
     let texA = albedoSampler.SampleGrad(texUv, dtexDx, dtexDy).a;
     let vertA = float((gq.packedColor >> 24u) & 0xFFu) / 255.0;
@@ -375,7 +377,9 @@ public float4 shadeGeneralQuadPixel(
     float2 texUv;
     float2 dtexDx;
     float2 dtexDy;
-    evalAffineUvAndDerivs(gq.uvOrigin, gq.uvAxisU, gq.uvAxisV, evalUv, evalDuvDx, evalDuvDy, texUv, dtexDx, dtexDy);
+    evalAffineUvAndDerivs(
+        gq.uvOrigin, gq.uvAxisU, gq.uvAxisV, evalUv, evalDuvDx, evalDuvDy,
+        texUv, dtexDx, dtexDy, !isGeneralLodCanStretch(gq));
 
     var texSample = albedoSampler.SampleGrad(texUv, dtexDx, dtexDy);
     let holeFallbackEnabled = (cutoutLodFlags & (CUTOUT_LOD_FLAG_ENABLED | CUTOUT_LOD_FLAG_OPAQUE_PROMO))
@@ -385,6 +389,7 @@ public float4 shadeGeneralQuadPixel(
     let profileActions = (pid != CUTOUT_LOD_PROTECTED && (profile.actionAndDist.x & LOD_ACTION_ENABLED) != 0u)
         ? profile.actionAndDist.x
         : 0u;
+    var transSolidifyT = 0.0;
     if (!isDynamic && holeFallbackEnabled && pid != CUTOUT_LOD_PROTECTED)
     {
         if (getGeneralRenderLayer(gq) == RENDER_LAYER_CUTOUT
@@ -400,16 +405,26 @@ public float4 shadeGeneralQuadPixel(
         else if (getGeneralRenderLayer(gq) == RENDER_LAYER_TRANSLUCENT
             && ((profileActions & LOD_ACTION_TRANSLUCENT_TO_OPAQUE) != 0u || isGeneralLodSolidifyPreblend(gq)))
         {
-            texSample.rgb = lerp(
-                uShading.fogColor.rgb * kLodGlobalTuning.solidifyFogWeight,
-                texSample.rgb,
-                saturate(texSample.a * kLodGlobalTuning.solidifyAlphaBoost));
+            let elevGain = evalCutoutLodVerticalGain(camRelPos, dot(camRelPos, camRelPos));
+            transSolidifyT = evalTranslucentSolidifyBlendT(gq, camRelPos, elevGain, cutoutLodFlags);
+            if (transSolidifyT > 0.0)
+            {
+                let opaqueTargetRgb = lerp(
+                    uShading.fogColor.rgb * kLodGlobalTuning.solidifyFogWeight,
+                    texSample.rgb,
+                    saturate(texSample.a * kLodGlobalTuning.solidifyAlphaBoost));
+                texSample.rgb = lerp(texSample.rgb, opaqueTargetRgb, transSolidifyT);
+            }
         }
     }
     let vertColor = unpackRgba8(gq.packedColor);
     var albedo = debugModeId == DEBUG_MODE_WHITE_AO
         ? float4(1.0, 1.0, 1.0, texSample.a * vertColor.a)
         : (texSample * vertColor);
+    if (transSolidifyT > 0.0 && debugModeId != DEBUG_MODE_WHITE_AO)
+    {
+        albedo.a = lerp(albedo.a, 1.0, transSolidifyT);
+    }
 
     let isTri = isGeneralTriangle(gq);
     var litShadeRgb = float3(1.0, 1.0, 1.0);

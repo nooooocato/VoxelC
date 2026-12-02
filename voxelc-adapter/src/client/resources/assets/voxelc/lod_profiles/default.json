@@ -76,11 +76,11 @@
         "chain1d": true
       },
       "actions": ["plane_collapse", "chain_stretch"],
-      "stage1Dist": 64,
+      "stage1Dist": 56,
       "ditherHalfBand": 0,
-      "chainLod1Dist": 64,
-      "chainLod2Dist": 112,
-      "chainFarDist": 200,
+      "chainLod1Dist": 96,
+      "chainLod2Dist": 160,
+      "chainFarDist": 210,
       "planeCollapseMode": "cross"
     },
     {
@@ -188,7 +188,7 @@
       },
       "actions": ["translucent_to_opaque"],
       "solidifyDist": 160,
-      "subpixelMaxPx": 2,
+      "subpixelMaxPx": 0,
       "solidifyPreblend": true
     },
     {

@@ -28,23 +28,23 @@
 
 - [x] Task: Phase Verification & Checkpoint (Refer to `workflow.md`) 9eae50e
 
-## Phase 3: Native 15-Bit `SectionVisibilityGraph` & Synchronous CPU BFS in `voxelc-core` (FR-4.1 & FR-4.2)
+## Phase 3: Native 15-Bit `SectionVisibilityGraph` & Synchronous CPU BFS in `voxelc-core` (FR-4.1 & FR-4.2) [checkpoint: f4c2f4e]
 
 - [x] Task: Implement `SectionVisibilityBuilder` (15-bit 6-face flood-fill) and per-slot storage in `VmaRegionArena` (FR-4.1) d690b3a
   - [x] Write failing unit tests in `voxelc-core` covering empty sections (all 15 bits set), solid divider walls (opposite faces disconnected), 1-voxel tunnel openings (faces connected), and zero-allocation `ThreadLocal` reuse.
   - [x] Implement `SectionVisibilityBuilder` in `voxelc-core` (`dev.voxelc.core.visibility`) and store the `short[MAX_RESIDENT_SECTIONS]` mask array in `VmaRegionArena` (zero GPU struct layout changes).
   - [x] Run `:voxelc-core:test` to verify tests pass.
 
-- [~] Task: Implement `SectionVisibilityTraverser` (zero-alloc synchronous CPU BFS with LOD/ultra-far decoupling) (FR-4.2)
-  - [ ] Write failing unit tests in `voxelc-core` verifying sealed underground cave culling, front-to-back Manhattan ordering, unconditional `dist <= 1` near-camera inclusion, bounded `bfsMaxDistance` with far/LOD section bypass into frustum output, and sparse `SectionSlotIndex` addressing across large world coordinates (`+-1024+`).
-  - [ ] Implement `SectionVisibilityTraverser` in `voxelc-core` (`dev.voxelc.core.visibility`) with pre-allocated primitive queues and slot-indexed `visited` bitset (zero per-frame heap allocation).
-  - [ ] Run `:voxelc-core:test` to verify tests pass.
+- [x] Task: Implement `SectionVisibilityTraverser` (zero-alloc synchronous CPU BFS with LOD/ultra-far decoupling) (FR-4.2) f4c2f4e
+  - [x] Write failing unit tests in `voxelc-core` verifying sealed underground cave culling, front-to-back Manhattan ordering, unconditional `dist <= 1` near-camera inclusion, bounded `bfsMaxDistance` with far/LOD section bypass into frustum output, and sparse `SectionSlotIndex` addressing across large world coordinates (`+-1024+`).
+  - [x] Implement `SectionVisibilityTraverser` in `voxelc-core` (`dev.voxelc.core.visibility`) with pre-allocated primitive queues and slot-indexed `visited` bitset (zero per-frame heap allocation).
+  - [x] Run `:voxelc-core:test` to verify tests pass.
 
-- [ ] Task: Phase Verification & Checkpoint (Refer to `workflow.md`)
+- [x] Task: Phase Verification & Checkpoint (Refer to `workflow.md`) f4c2f4e
 
 ## Phase 4: Live Pipeline Integration, Legacy Bridge Removal & Final Quality Gates (FR-4.3)
 
-- [ ] Task: Wire `SectionVisibilityBuilder` and `SectionVisibilityTraverser` into `voxelc-adapter` and retire `VanillaVisibilityBridge` hard allow-list (FR-4.3)
+- [~] Task: Wire `SectionVisibilityBuilder` and `SectionVisibilityTraverser` into `voxelc-adapter` and retire `VanillaVisibilityBridge` hard allow-list (FR-4.3)
   - [ ] Write/update adapter unit tests verifying `BackgroundSectionPacker` computes & carries the 15-bit visibility mask, `VoxelCGpuBridge` dispatches using `SectionVisibilityTraverser` without calling `LevelRenderer.visibleSections()` or `collectMissingRecoveryNodes`, and camera-adjacent sections are never dropped.
   - [ ] Wire `SectionVisibilityBuilder` into background section extraction/packing, switch `VoxelCGpuBridge` primary dispatch to `SectionVisibilityTraverser`, and remove the obsolete `VanillaVisibilityBridge` hard allow-list & dirty-recovery loop.
   - [ ] Run full `./gradlew build` and `npx jscpd` (`--threshold 3`) across all 5 modules to verify 100% green tests and `< 3%` duplication.

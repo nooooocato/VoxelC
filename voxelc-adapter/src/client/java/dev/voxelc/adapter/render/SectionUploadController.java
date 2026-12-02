@@ -11,6 +11,7 @@ import dev.voxelc.core.layout.QuadData;
 import dev.voxelc.core.meshing.GreedyMesher;
 import dev.voxelc.core.meshing.SectionSnapshot;
 import dev.voxelc.core.meshing.VoxelCoords;
+import dev.voxelc.core.visibility.SectionVisibilityBuilder;
 import dev.voxelc.core.vulkan.compute.SectionFrustumCuller;
 import dev.voxelc.core.vulkan.runtime.VmaVulkanRuntime;
 import org.slf4j.Logger;
@@ -149,6 +150,7 @@ final class SectionUploadController {
         ByteBuffer lightBuf;
         ByteBuffer biomeBuf;
         boolean hasTranslucent;
+        short visibilityMask;
 
         if (packed != null) {
             voxelQuadCount = packed.voxelQuadCount();
@@ -160,6 +162,7 @@ final class SectionUploadController {
             biomeBuf = ByteBuffer.wrap(packed.biomePalette(), 0, packed.biomePaletteBytes())
                     .order(ByteOrder.LITTLE_ENDIAN);
             hasTranslucent = packed.hasTranslucent();
+            visibilityMask = packed.visibilityMask();
         } else {
             SubchunkExtractor.ExtractedSection ext = sec.extracted();
             SectionSnapshot snap = ext.snapshot();
@@ -175,6 +178,7 @@ final class SectionUploadController {
             biomeBuf = packBiomePalette(snap.biomePalette());
             hasTranslucent = generalQuads.stream()
                     .anyMatch(q -> GeneralQuadLayout.renderLayer(q.packedMeta()) == GeneralQuadLayout.LAYER_TRANSLUCENT);
+            visibilityMask = SectionVisibilityBuilder.build(snap.solidOpaque(), snap.solidVoxelCount());
         }
 
         arena.uploadSection(
@@ -188,7 +192,8 @@ final class SectionUploadController {
                 frameIndex,
                 key -> !hasLastCamera || SectionFrustumCuller.intersectsSection(
                         lastFrustumPlanes, key.sx(), key.sy(), key.sz(), lastCamX, lastCamY, lastCamZ),
-                key -> chebyshevDistXz(key, camSecX, camSecZ)
+                key -> chebyshevDistXz(key, camSecX, camSecZ),
+                visibilityMask
         );
     }
 

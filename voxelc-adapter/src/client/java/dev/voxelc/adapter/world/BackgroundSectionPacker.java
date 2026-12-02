@@ -5,6 +5,7 @@ import dev.voxelc.core.layout.QuadData;
 import dev.voxelc.core.meshing.GreedyMesher;
 import dev.voxelc.core.meshing.SectionSnapshot;
 import dev.voxelc.core.meshing.VoxelCoords;
+import dev.voxelc.core.visibility.SectionVisibilityBuilder;
 
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
@@ -31,8 +32,25 @@ public final class BackgroundSectionPacker {
             byte[] lightGrid,
             byte[] biomePalette,
             int biomePaletteBytes,
-            boolean hasTranslucent
+            boolean hasTranslucent,
+            short visibilityMask
     ) {
+        public PackedSectionPayload(
+                byte[] voxelQuads,
+                int voxelQuadCount,
+                byte[] generalQuads,
+                int generalQuadCount,
+                byte[] occupancy,
+                byte[] lightGrid,
+                byte[] biomePalette,
+                int biomePaletteBytes,
+                boolean hasTranslucent
+        ) {
+            this(voxelQuads, voxelQuadCount, generalQuads, generalQuadCount,
+                    occupancy, lightGrid, biomePalette, biomePaletteBytes,
+                    hasTranslucent, SectionVisibilityBuilder.ALL_VISIBLE);
+        }
+
         /** Returns total packed byte size across all GPU upload buffers for this section. */
         public long totalBytes() {
             return (long) voxelQuads.length
@@ -145,12 +163,15 @@ public final class BackgroundSectionPacker {
             }
         }
 
+        short visibilityMask = SectionVisibilityBuilder.build(snap.solidOpaque(), snap.solidVoxelCount());
+
         return new PackedSectionPayload(
                 voxelBytes, voxelCount,
                 generalBytes, generalCount,
                 occBytes, lightBytes,
                 paletteBytes, paletteByteLen,
-                hasTranslucent);
+                hasTranslucent,
+                visibilityMask);
     }
 
     /** Returns the trimmed biome palette entry count (trailing {@code 0xFFFFFFFF} omitted). */

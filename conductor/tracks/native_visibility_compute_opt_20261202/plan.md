@@ -7,12 +7,12 @@
   - [x] Update `BlockMaterialRegistry.detectFaceTint` and `findFirstQuad` to always select an untinted quad as `primary` and a tinted quad as `overlay` (`TINT_GRASS_SIDE`), falling back to `TINT_GRASS` only when all quads on the face are tinted.
   - [x] Run `:voxelc-adapter:test` to verify tests pass.
 
-- [~] Task: Add high-water (>92%) capacity protection & non-throwing admission guard to `VmaRegionArena` (FR-2)
-  - [ ] Write failing unit tests in `voxelc-core` verifying that at >92% `maxResidentSections`, farther/out-of-frustum uploads cannot evict closer in-frustum sections and return a clean rejected status instead of throwing `IllegalStateException`.
-  - [ ] Implement high-water admission check and priority-protected eviction in `VmaRegionArena` + handle rejected uploads gracefully in `VoxelCGpuBridge` (without triggering `FALLBACK_ERROR` or dirty-requeue thrashing).
-  - [ ] Run `:voxelc-core:test` and `:voxelc-adapter:test` to verify tests pass.
+- [x] Task: Add high-water (>92%) capacity protection & non-throwing admission guard to `VmaRegionArena` (FR-2) 60d6969
+  - [x] Write failing unit tests in `voxelc-core` verifying that at >92% `maxResidentSections`, farther/out-of-frustum uploads cannot evict closer in-frustum sections and return a clean rejected status instead of throwing `IllegalStateException`.
+  - [x] Implement high-water admission check and priority-protected eviction in `VmaRegionArena` + handle rejected uploads gracefully in `VoxelCGpuBridge` (without triggering `FALLBACK_ERROR` or dirty-requeue thrashing).
+  - [x] Run `:voxelc-core:test` and `:voxelc-adapter:test` to verify tests pass.
 
-- [ ] Task: Phase Verification & Checkpoint (Refer to `workflow.md`)
+- [~] Task: Phase Verification & Checkpoint (Refer to `workflow.md`)
 
 ## Phase 2: Pure-Compute Floor / Close-Up Bandwidth Optimization — Option B (FR-3)
 

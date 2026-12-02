@@ -2,7 +2,7 @@
   "trackId": "large_java_modularization_20261202",
   "title": "Large Java File Modularization & Responsibility Decoupling",
   "type": "refactor",
-  "status": "new",
+  "status": "complete",
   "createdAt": "2026-12-02",
   "modules": [
     "voxelc-core",

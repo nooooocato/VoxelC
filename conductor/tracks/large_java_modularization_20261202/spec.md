@@ -6,8 +6,8 @@ Refactor the 5 Java source files in VoxelC that currently exceed 600 lines (`Vox
 ## 2. Functional Requirements
 
 ### FR-1: Render Package Decoupling (`dev.voxelc.adapter.render`)
-- **FR-1.1 (`CompiledPipelineBundle`)**: Extract `CompiledPipelineBundle` and `PrebuiltComputeHolder` from `VoxelCLiveRenderer` into a top-level type `CompiledPipelineBundle` to break the `VoxelCGpuBridge -> VoxelCLiveRenderer` reverse dependency.
-- **FR-1.2 (`ShaderPipelineManager`)**: Consolidate shader compilation (`compileAllShaders`, `buildComputeCompileMacros`), disk artifact cache wiring, async pre-warm, hot-reload state machine (`PipelineState`, `HotReloadBridge`, `reloadInFlight`, `pendingShaderReload`, `shaderRecompileCount`), and prebuilt compute pipeline management into `ShaderPipelineManager`.
+- **FR-1.1 (`CompiledPipelineBundle`)**: Extract `CompiledPipelineBundle` (including its `SpecializationConstants` / `BackendProfile` metadata and `PrebuiltComputeHolder`) from `VoxelCLiveRenderer` into a top-level type `CompiledPipelineBundle` to break the `VoxelCGpuBridge -> VoxelCLiveRenderer` reverse dependency.
+- **FR-1.2 (`ShaderPipelineManager`)**: Consolidate shader compilation (`compileAllShaders`, `buildComputeCompileMacros`, Tier B `SpecializationConstants` derivation), disk artifact cache wiring, async pre-warm, hot-reload state machine (`PipelineState`, `HotReloadBridge`, `reloadInFlight`, `pendingShaderReload`, `shaderRecompileCount`), and prebuilt compute pipeline management into `ShaderPipelineManager`.
 - **FR-1.3 (`SectionUploadController`)**: Consolidate dual-budget section drain/upload throttling (`drainAndUploadSections`, `drainWithDualBudget`, `uploadCompletedSection`, `chebyshevDistXz`) and CPU-side `ByteBuffer` packing (`packVoxelQuads`, `packGeneralQuads`, `packOccupancy`, `packLightGrid`, `packBiomePalette`, scratch buffers) into `SectionUploadController`.
 - **FR-1.4 (`VoxelCLiveRenderer` & `VoxelCGpuBridge` Convergence)**:
   - Keep takeover readiness gating and adaptive viewport parameter caching inside `VoxelCLiveRenderer` to avoid file explosion (target total files in `dev.voxelc.adapter.render` <= 9-10).
@@ -20,16 +20,16 @@ Refactor the 5 Java source files in VoxelC that currently exceed 600 lines (`Vox
 
 ### FR-3: Lightweight Vulkan Boilerplate Extraction (`dev.voxelc.core.vulkan.runtime`)
 - **FR-3.1 (`VulkanFrameExecutor` Simplification)**:
-  - Introduce `FrameRecordContext` to eliminate long repeated parameter lists across `recordXxx` helpers.
-  - Move synchronization2 barrier helpers (`emit*Barrier`, `initImageBarrier`, `transitionToFinalLayout`) into `VulkanSync2`.
-  - Drive per-pass descriptor binding directly from `ComputePassId`'s existing `DescriptorPlan` (single source of truth), removing duplicated manual `long[]` arrays while keeping static sequential pass recording in pure Java.
+  - Introduce `FrameRecordContext` to eliminate long repeated parameter lists (`cmd`, `pipelines`, `runtime`, `vr`, `target`, `dynBuf`, `atlasView`/`atlasSmp`, `lmView`/`lmSmp`, `bindlessDescriptorSet`) across `recordXxx` helpers.
+  - Merge `VulkanFrameExecutor`'s local synchronization2 barrier helpers (`emit*Barrier`, `initImageBarrier`, `transitionToFinalLayout`) into the existing `VulkanSync2`.
+  - Drive per-pass descriptor binding directly from `ComputePassId`'s existing `DescriptorPlan` (single source of truth), replacing duplicated manual `DescriptorScratch` `.ssbo(...)`/`.sampler(...)` chains while preserving zero-allocation `DESCRIPTOR_SCRATCH` reuse and static sequential pass recording in pure Java.
 - **FR-3.2 (`VmaVulkanRuntime` Simplification)**:
-  - Extract `ViewportResources` and its allocation/destruction helpers into `ViewportResourceSet`.
+  - Extract `ViewportResources` and its allocation, destruction, and deferred frame-retirement helpers (`retiredViewportResources`, `destroyViewportResourcesSet`) into `ViewportResourceSet`.
   - Extract `VmaSlabOps` into package-private `VmaStagingSlabOps`.
 
 ### FR-4: Clean Test & Interface Migration
 - Migrate package-private static helper methods (`drainWithDualBudget`, `buildComputeCompileMacros`, `compileAllShaders`, etc.) directly to their new owning classes without leaving forwarding wrapper methods in old classes.
-- Update corresponding unit tests to target the new owning classes directly.
+- Update corresponding unit, reflection, and source-scanning contract tests (`WiringVerificationTest`, `DualBudgetUploadTest`, `PerQuadHiZCullingContractTest`, `ResolveTargetPortTest`, `ShadingAndLightGridContractTest`, `Tier1MicroArchContractTest`, etc.) to target the new owning classes directly.
 
 ## 3. Non-Functional Requirements & Guardrails
 - **Module Boundaries**: Preserve all `AGENTS.md` module rules (`voxelc-core` must never import `net.minecraft.*`, `com.mojang.*`, Fabric API, or `voxelc-agent`).
@@ -47,3 +47,5 @@ Refactor the 5 Java source files in VoxelC that currently exceed 600 lines (`Vox
 ## 5. Out of Scope
 - Replacing the core 11-pass Vulkan compute pipeline with JSON configuration or a dynamic RenderGraph (deferred to future Shader Pack tracks).
 - Altering runtime rendering behavior, shader algorithms, or performance tuning heuristics.
+- Splitting `DiagnosticsSpiBridge` (644 lines) and `RenderpearlResolveBridge` (642 lines), which are deferred from this track.
+- Functional changes planned in `native_visibility_compute_opt_20261202` (recommended to execute after this modularization track).

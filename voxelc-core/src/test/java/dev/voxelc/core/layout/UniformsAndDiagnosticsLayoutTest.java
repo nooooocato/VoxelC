@@ -61,6 +61,35 @@ class UniformsAndDiagnosticsLayoutTest {
         assertEquals(12, buf.getInt(FrameUniformsLayout.OFFSET_TUNING_PARAMS + 4));
         assertEquals(uniforms, FrameUniformsLayout.readFrom(buf, 0));
 
+        // tuningParams.zw Cutout LOD distance and promotion/cull parameter packing
+        int lodDistances = FrameUniformsLayout.packCutoutLodDistances(36, 22, 12, 56);
+        int lodParams = FrameUniformsLayout.packCutoutLodParams(
+                16, 1, 4, FrameUniformsLayout.CUTOUT_LOD_FLAG_ENABLE_ALL);
+        assertEquals(36, FrameUniformsLayout.decodeShell1MaxDist(lodDistances));
+        assertEquals(22, FrameUniformsLayout.decodeShell2MaxDist(lodDistances));
+        assertEquals(12, FrameUniformsLayout.decodeShell3MaxDist(lodDistances));
+        assertEquals(56, FrameUniformsLayout.decodeClutterMaxDist(lodDistances));
+        assertEquals(16, FrameUniformsLayout.decodeOpaquePromoMaxPixels(lodParams));
+        assertEquals(1, FrameUniformsLayout.decodeOverlayCullMaxPixels(lodParams));
+        assertEquals(4, FrameUniformsLayout.decodeDitherHalfBandMeters(lodParams));
+        assertEquals(FrameUniformsLayout.CUTOUT_LOD_FLAG_ENABLE_ALL,
+                FrameUniformsLayout.decodeCutoutLodFlags(lodParams));
+
+        FrameUniformsLayout.FrameUniforms lodUniforms = new FrameUniformsLayout.FrameUniforms(
+                mat, planes,
+                10, 4, -8, 16_384,
+                3.5f, 12.25f, 0.0f, 512.0f,
+                1920, 1080, 60, 34,
+                2_097_152, 5, 1, FrameUniformsLayout.MAX_RASTER_QUADS,
+                12.5f, 0.05f, 0.15f, 10_240.0f,
+                1, 8, 1920, 1080,
+                24, 12, lodDistances, lodParams
+        );
+        FrameUniformsLayout.writeTo(lodUniforms, buf, 0);
+        assertEquals(lodDistances, buf.getInt(FrameUniformsLayout.OFFSET_TUNING_PARAMS + 8));
+        assertEquals(lodParams, buf.getInt(FrameUniformsLayout.OFFSET_TUNING_PARAMS + 12));
+        assertEquals(lodUniforms, FrameUniformsLayout.readFrom(buf, 0));
+
         FrameUniformsLayout.patchHiZPhaseMode(buf, 0, 2);
         assertEquals(2, buf.getInt(FrameUniformsLayout.OFFSET_HIZ_PARAMS));
 

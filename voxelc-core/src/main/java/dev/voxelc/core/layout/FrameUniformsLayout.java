@@ -52,6 +52,37 @@ public final class FrameUniformsLayout {
     public static final int MICRO_THRESHOLD_MAX = 0xFF;
     /** Maximum representable {@code heavyTileChunkQuads} value ({@code 2^16 - 1}). */
     public static final int HEAVY_TILE_CHUNK_MAX = 0xFFFF;
+    /** Upper bound for each {@code uint8} field packed into {@code tuningParams.zw}. */
+    public static final int CUTOUT_PARAM_MAX = 0xFF;
+
+    /** Cutout LOD master enable bit inside {@code lodFlags} ({@code tuningParams.w[31:24]}). */
+    public static final int CUTOUT_LOD_FLAG_ENABLED = 1 << 0;
+    /** Cutout LOD distance culling enable bit inside {@code lodFlags}. */
+    public static final int CUTOUT_LOD_FLAG_DISTANCE_CULL = 1 << 1;
+    /** Cutout LOD opaque promotion enable bit inside {@code lodFlags}. */
+    public static final int CUTOUT_LOD_FLAG_OPAQUE_PROMO = 1 << 2;
+    /** Cutout LOD solid-backed overlay culling enable bit inside {@code lodFlags}. */
+    public static final int CUTOUT_LOD_FLAG_OVERLAY_CULL = 1 << 3;
+    /** Enables all Cutout LOD features in {@code lodFlags}. */
+    public static final int CUTOUT_LOD_FLAG_ENABLE_ALL = CUTOUT_LOD_FLAG_ENABLED
+            | CUTOUT_LOD_FLAG_DISTANCE_CULL
+            | CUTOUT_LOD_FLAG_OPAQUE_PROMO
+            | CUTOUT_LOD_FLAG_OVERLAY_CULL;
+
+    /** Default Shell 1 max culling distance in meters. */
+    public static final int DEFAULT_SHELL1_MAX_DIST = 36;
+    /** Default Shell 2 max culling distance in meters. */
+    public static final int DEFAULT_SHELL2_MAX_DIST = 22;
+    /** Default Shell 3 max culling distance in meters. */
+    public static final int DEFAULT_SHELL3_MAX_DIST = 12;
+    /** Default Non-Solid Clutter thinning distance in meters. */
+    public static final int DEFAULT_CLUTTER_MAX_DIST = 56;
+    /** Default Shell 0 opaque promotion threshold in pixels. */
+    public static final int DEFAULT_OPAQUE_PROMO_MAX_PIXELS = 16;
+    /** Default Solid-Backed Overlay culling threshold in pixels. */
+    public static final int DEFAULT_OVERLAY_CULL_MAX_PIXELS = 1;
+    /** Default distance dither half-band width in meters. */
+    public static final int DEFAULT_DITHER_HALF_BAND_METERS = 4;
 
     private static final int MATRIX_FLOATS = 16;
     private static final int FRUSTUM_FLOATS = 24;
@@ -90,6 +121,8 @@ public final class FrameUniformsLayout {
      * @param hiZHeight               Hi-Z base height
      * @param microMaxPixels          runtime opaque micro-quad pixel threshold in {@code [0, 255]}
      * @param microCutoutMaxPixels    runtime cutout micro-quad pixel threshold in {@code [0, 255]}
+     * @param cutoutLodDistances      packed {@code uint8x4} distances in {@code tuningParams.z}
+     * @param cutoutLodParams         packed {@code uint8x4} promotion/cull/dither/flags in {@code tuningParams.w}
      */
     public record FrameUniforms(
             float[] camRelViewProj,
@@ -100,8 +133,33 @@ public final class FrameUniformsLayout {
             int maxTileQuadIndicesPerBin, int debugModeId, int flags, int maxSetupQuads,
             float elapsedSeconds, float nearEpsilon, float bobMargin, float maxWorkItemsPerBin,
             int hiZPhaseMode, int hiZMipCount, int hiZWidth, int hiZHeight,
-            int microMaxPixels, int microCutoutMaxPixels
+            int microMaxPixels, int microCutoutMaxPixels,
+            int cutoutLodDistances, int cutoutLodParams
     ) {
+        /** Backward-compatible constructor leaving {@code tuningParams.zw} zeroed (Cutout LOD disabled). */
+        public FrameUniforms(
+                float[] camRelViewProj,
+                float[] frustumPlanes,
+                int camSecX, int camSecY, int camSecZ, int activeSectionSlots,
+                float camFracX, float camFracY, float camFracZ, float maxFrustumDistBlocks,
+                int viewportWidth, int viewportHeight, int numTilesX, int numTilesY,
+                int maxTileQuadIndicesPerBin, int debugModeId, int flags, int maxSetupQuads,
+                float elapsedSeconds, float nearEpsilon, float bobMargin, float maxWorkItemsPerBin,
+                int hiZPhaseMode, int hiZMipCount, int hiZWidth, int hiZHeight,
+                int microMaxPixels, int microCutoutMaxPixels
+        ) {
+            this(
+                    camRelViewProj, frustumPlanes,
+                    camSecX, camSecY, camSecZ, activeSectionSlots,
+                    camFracX, camFracY, camFracZ, maxFrustumDistBlocks,
+                    viewportWidth, viewportHeight, numTilesX, numTilesY,
+                    maxTileQuadIndicesPerBin, debugModeId, flags, maxSetupQuads,
+                    elapsedSeconds, nearEpsilon, bobMargin, maxWorkItemsPerBin,
+                    hiZPhaseMode, hiZMipCount, hiZWidth, hiZHeight,
+                    microMaxPixels, microCutoutMaxPixels,
+                    0, 0
+            );
+        }
         /** Validates array lengths and spec invariants on construction. */
         public FrameUniforms {
             Objects.requireNonNull(camRelViewProj, "camRelViewProj");
@@ -183,7 +241,9 @@ public final class FrameUniformsLayout {
                     && hiZWidth == other.hiZWidth
                     && hiZHeight == other.hiZHeight
                     && microMaxPixels == other.microMaxPixels
-                    && microCutoutMaxPixels == other.microCutoutMaxPixels;
+                    && microCutoutMaxPixels == other.microCutoutMaxPixels
+                    && cutoutLodDistances == other.cutoutLodDistances
+                    && cutoutLodParams == other.cutoutLodParams;
         }
 
         @Override
@@ -197,7 +257,8 @@ public final class FrameUniformsLayout {
                     maxTileQuadIndicesPerBin, debugModeId, flags, maxSetupQuads,
                     elapsedSeconds, nearEpsilon, bobMargin, maxWorkItemsPerBin,
                     hiZPhaseMode, hiZMipCount, hiZWidth, hiZHeight,
-                    microMaxPixels, microCutoutMaxPixels);
+                    microMaxPixels, microCutoutMaxPixels,
+                    cutoutLodDistances, cutoutLodParams);
             return result;
         }
     }
@@ -225,6 +286,95 @@ public final class FrameUniformsLayout {
      */
     public static int decodeHeavyTileChunkQuads(int flags) {
         return (flags >>> 16) & HEAVY_TILE_CHUNK_MAX;
+    }
+
+    /**
+     * Packs Cutout LOD distance thresholds into {@code tuningParams.z}.
+     *
+     * @param shell1MaxDist  Shell 1 max distance in meters ({@code 0..255}, {@code 0} disables)
+     * @param shell2MaxDist  Shell 2 max distance in meters ({@code 0..255}, {@code 0} disables)
+     * @param shell3MaxDist  Shell 3 max distance in meters ({@code 0..255}, {@code 0} disables)
+     * @param clutterMaxDist Non-Solid Clutter thinning distance in meters ({@code 0..255}, {@code 0} disables)
+     * @return packed {@code tuningParams.z} word
+     */
+    public static int packCutoutLodDistances(
+            int shell1MaxDist, int shell2MaxDist, int shell3MaxDist, int clutterMaxDist) {
+        return packUint8x4(
+                "shell1MaxDist", shell1MaxDist,
+                "shell2MaxDist", shell2MaxDist,
+                "shell3MaxDist", shell3MaxDist,
+                "clutterMaxDist", clutterMaxDist);
+    }
+
+    /**
+     * Packs Cutout LOD promotion/culling/dither/flag parameters into {@code tuningParams.w}.
+     *
+     * @param opaquePromoMaxPixels Shell 0 opaque promotion threshold in pixels ({@code 0..255})
+     * @param overlayCullMaxPixels Solid-backed overlay culling threshold in pixels ({@code 0..255})
+     * @param ditherHalfBandMeters Distance dither half-band width in meters ({@code 0..255})
+     * @param lodFlags             8-bit {@code CUTOUT_LOD_FLAG_*} bitmask ({@code 0..255})
+     * @return packed {@code tuningParams.w} word
+     */
+    public static int packCutoutLodParams(
+            int opaquePromoMaxPixels, int overlayCullMaxPixels, int ditherHalfBandMeters, int lodFlags) {
+        return packUint8x4(
+                "opaquePromoMaxPixels", opaquePromoMaxPixels,
+                "overlayCullMaxPixels", overlayCullMaxPixels,
+                "ditherHalfBandMeters", ditherHalfBandMeters,
+                "lodFlags", lodFlags);
+    }
+
+    /** @param packed {@code tuningParams.z} @return Shell 1 max distance in meters. */
+    public static int decodeShell1MaxDist(int packed) {
+        return unpackByte(packed, 0);
+    }
+
+    /** @param packed {@code tuningParams.z} @return Shell 2 max distance in meters. */
+    public static int decodeShell2MaxDist(int packed) {
+        return unpackByte(packed, 1);
+    }
+
+    /** @param packed {@code tuningParams.z} @return Shell 3 max distance in meters. */
+    public static int decodeShell3MaxDist(int packed) {
+        return unpackByte(packed, 2);
+    }
+
+    /** @param packed {@code tuningParams.z} @return Non-Solid Clutter thinning distance in meters. */
+    public static int decodeClutterMaxDist(int packed) {
+        return unpackByte(packed, 3);
+    }
+
+    /** @param packed {@code tuningParams.w} @return Shell 0 opaque promotion max pixels. */
+    public static int decodeOpaquePromoMaxPixels(int packed) {
+        return unpackByte(packed, 0);
+    }
+
+    /** @param packed {@code tuningParams.w} @return Solid-backed overlay cull max pixels. */
+    public static int decodeOverlayCullMaxPixels(int packed) {
+        return unpackByte(packed, 1);
+    }
+
+    /** @param packed {@code tuningParams.w} @return Distance dither half-band width in meters. */
+    public static int decodeDitherHalfBandMeters(int packed) {
+        return unpackByte(packed, 2);
+    }
+
+    /** @param packed {@code tuningParams.w} @return Cutout LOD enable flags byte. */
+    public static int decodeCutoutLodFlags(int packed) {
+        return unpackByte(packed, 3);
+    }
+
+    private static int packUint8x4(
+            String n0, int v0, String n1, int v1, String n2, int v2, String n3, int v3) {
+        requireField(n0, v0, CUTOUT_PARAM_MAX);
+        requireField(n1, v1, CUTOUT_PARAM_MAX);
+        requireField(n2, v2, CUTOUT_PARAM_MAX);
+        requireField(n3, v3, CUTOUT_PARAM_MAX);
+        return v0 | (v1 << 8) | (v2 << 16) | (v3 << 24);
+    }
+
+    private static int unpackByte(int word, int lane) {
+        return (word >>> (lane * 8)) & CUTOUT_PARAM_MAX;
     }
 
     private static void requireField(String name, int value, int max) {
@@ -307,8 +457,8 @@ public final class FrameUniformsLayout {
 
         buf.putInt(byteOffset + OFFSET_TUNING_PARAMS, u.microMaxPixels());
         buf.putInt(byteOffset + OFFSET_TUNING_PARAMS + 4, u.microCutoutMaxPixels());
-        buf.putInt(byteOffset + OFFSET_TUNING_PARAMS + 8, 0);
-        buf.putInt(byteOffset + OFFSET_TUNING_PARAMS + 12, 0);
+        buf.putInt(byteOffset + OFFSET_TUNING_PARAMS + 8, u.cutoutLodDistances());
+        buf.putInt(byteOffset + OFFSET_TUNING_PARAMS + 12, u.cutoutLodParams());
     }
 
     /**
@@ -356,7 +506,9 @@ public final class FrameUniformsLayout {
                 buf.getInt(byteOffset + OFFSET_HIZ_PARAMS + 8),
                 buf.getInt(byteOffset + OFFSET_HIZ_PARAMS + 12),
                 buf.getInt(byteOffset + OFFSET_TUNING_PARAMS),
-                buf.getInt(byteOffset + OFFSET_TUNING_PARAMS + 4)
+                buf.getInt(byteOffset + OFFSET_TUNING_PARAMS + 4),
+                buf.getInt(byteOffset + OFFSET_TUNING_PARAMS + 8),
+                buf.getInt(byteOffset + OFFSET_TUNING_PARAMS + 12)
         );
     }
 }

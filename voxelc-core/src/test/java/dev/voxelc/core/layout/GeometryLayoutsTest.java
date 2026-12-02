@@ -151,6 +151,38 @@ class GeometryLayoutsTest {
         assertEquals(bakedShade, buf.getInt(72));
         assertEquals(bakedLight, buf.getInt(76));
         assertEquals(bakedQuad, GeneralQuadLayout.readFrom(buf, 0));
+
+        // Default 9-arg packMeta sets cutoutLodTag to PROTECTED (0)
+        assertEquals(GeneralQuadLayout.CUTOUT_LOD_PROTECTED, GeneralQuadLayout.cutoutLodTag(bakedMeta));
+
+        // 10-arg packMeta round-trips all 3-bit cutoutLodTag values (0..7) without disturbing adjacent bits
+        for (int tag = 0; tag <= 7; tag++) {
+            int metaWithTag = GeneralQuadLayout.packMeta(
+                    GeneralQuadLayout.LAYER_CUTOUT,
+                    GeneralQuadLayout.ALPHA_CUTOFF_0_5,
+                    true, false, true, true,
+                    GeneralQuadLayout.NORMAL_DIR_HINT_OCT16,
+                    true,
+                    tag,
+                    0xBEEF
+            );
+            assertEquals(tag, GeneralQuadLayout.cutoutLodTag(metaWithTag));
+            assertEquals(GeneralQuadLayout.LAYER_CUTOUT, GeneralQuadLayout.renderLayer(metaWithTag));
+            assertEquals(GeneralQuadLayout.ALPHA_CUTOFF_0_5, GeneralQuadLayout.alphaCutoffMode(metaWithTag));
+            assertTrue(GeneralQuadLayout.isDoubleSided(metaWithTag));
+            assertTrue(GeneralQuadLayout.useSmoothLightGrid(metaWithTag));
+            assertTrue(GeneralQuadLayout.disableDirShade(metaWithTag));
+            assertEquals(GeneralQuadLayout.NORMAL_DIR_HINT_OCT16, GeneralQuadLayout.normalDirHint(metaWithTag));
+            assertTrue(GeneralQuadLayout.isTriangle(metaWithTag));
+            assertEquals(0xBEEF, GeneralQuadLayout.textureSlot(metaWithTag));
+        }
+        assertEquals(1, GeneralQuadLayout.CUTOUT_LOD_SHELL_0);
+        assertEquals(2, GeneralQuadLayout.CUTOUT_LOD_SHELL_1);
+        assertEquals(3, GeneralQuadLayout.CUTOUT_LOD_SHELL_2);
+        assertEquals(4, GeneralQuadLayout.CUTOUT_LOD_SHELL_3);
+        assertEquals(5, GeneralQuadLayout.CUTOUT_LOD_CLUTTER);
+        assertEquals(6, GeneralQuadLayout.CUTOUT_LOD_RESERVED);
+        assertEquals(7, GeneralQuadLayout.CUTOUT_LOD_OVERLAY);
     }
 
     @Test

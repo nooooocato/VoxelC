@@ -68,6 +68,28 @@ public final class GeneralQuadLayout {
     /** {@code packedMeta} bit 12: native 3-vertex triangle primitive. */
     public static final int META_IS_TRIANGLE = 1 << 12;
 
+    /** Bit shift of the 3-bit {@code cutoutLodTag} field ({@code packedMeta[15:13]}). */
+    public static final int CUTOUT_LOD_SHIFT = 13;
+    /** Bit mask of the 3-bit {@code cutoutLodTag} field ({@code packedMeta[15:13]}). */
+    public static final int CUTOUT_LOD_MASK = 0x7;
+
+    /** Cutout LOD tag 0: Protected / Default (glass, bars, colliding, dynamic, unknown). */
+    public static final int CUTOUT_LOD_PROTECTED = 0;
+    /** Cutout LOD tag 1: Volumetric high-fill Shell 0 (outer skin, eligible for opaque promotion). */
+    public static final int CUTOUT_LOD_SHELL_0 = 1;
+    /** Cutout LOD tag 2: Volumetric high-fill Shell 1 (1 block deep inside volume). */
+    public static final int CUTOUT_LOD_SHELL_1 = 2;
+    /** Cutout LOD tag 3: Volumetric high-fill Shell 2 (2 blocks deep inside volume). */
+    public static final int CUTOUT_LOD_SHELL_2 = 3;
+    /** Cutout LOD tag 4: Volumetric high-fill Shell 3 (3 blocks deep inside volume). */
+    public static final int CUTOUT_LOD_SHELL_3 = 4;
+    /** Cutout LOD tag 5: Non-solid foliage/decoration clutter (distance-thinned, never promoted). */
+    public static final int CUTOUT_LOD_CLUTTER = 5;
+    /** Cutout LOD tag 6: Reserved (treated as Protected). */
+    public static final int CUTOUT_LOD_RESERVED = 6;
+    /** Cutout LOD tag 7: Solid-backed non-colliding overlay (sub-pixel culled, never promoted). */
+    public static final int CUTOUT_LOD_OVERLAY = 7;
+
     /** Stream 2 {@code overlayFlags} bit 0: hurt flash overlay. */
     public static final int OVERLAY_HURT_FLASH = 1 << 0;
     /** Stream 2 {@code overlayFlags} bit 1: white flash overlay. */
@@ -144,9 +166,51 @@ public final class GeneralQuadLayout {
             boolean isTriangle,
             int textureSlot
     ) {
+        return packMeta(
+                renderLayer,
+                alphaCutoffMode,
+                doubleSided,
+                isCameraRelative,
+                useSmoothLightGrid,
+                disableDirShade,
+                normalDirHint,
+                isTriangle,
+                CUTOUT_LOD_PROTECTED,
+                textureSlot
+        );
+    }
+
+    /**
+     * Packs {@code packedMeta} bitfields including {@code cutoutLodTag} in {@code [15:13]}.
+     *
+     * @param renderLayer        {@code 0=OPAQUE, 1=CUTOUT, 2=TRANSLUCENT}
+     * @param alphaCutoffMode    {@code 0=NONE, 1=0.1, 2=0.5, 3=DITHER}
+     * @param doubleSided        double-sided flag
+     * @param isCameraRelative   camera-relative coordinate flag (Stream 2)
+     * @param useSmoothLightGrid smooth {@code LightGrid} sampling flag
+     * @param disableDirShade    disable directional shading flag
+     * @param normalDirHint      {@code 0..5} cardinal direction or {@code 6} for oct16
+     * @param isTriangle         native 3-vertex triangle flag
+     * @param cutoutLodTag       3-bit Cutout LOD tag ({@code 0..7})
+     * @param textureSlot        bindless texture slot ({@code 0..65,535}, {@code 0 = uBlockAtlas})
+     * @return packed 32-bit {@code packedMeta}
+     */
+    public static int packMeta(
+            int renderLayer,
+            int alphaCutoffMode,
+            boolean doubleSided,
+            boolean isCameraRelative,
+            boolean useSmoothLightGrid,
+            boolean disableDirShade,
+            int normalDirHint,
+            boolean isTriangle,
+            int cutoutLodTag,
+            int textureSlot
+    ) {
         LayoutBuffers.requireRange("renderLayer", renderLayer, 0, 2);
         LayoutBuffers.requireRange("alphaCutoffMode", alphaCutoffMode, 0, 3);
         LayoutBuffers.requireRange("normalDirHint", normalDirHint, 0, 6);
+        LayoutBuffers.requireRange("cutoutLodTag", cutoutLodTag, 0, CUTOUT_LOD_MASK);
         LayoutBuffers.requireRange("textureSlot", textureSlot, 0, 0xFFFF);
         return renderLayer
                 | (alphaCutoffMode << 2)
@@ -156,6 +220,7 @@ public final class GeneralQuadLayout {
                 | (disableDirShade ? META_DISABLE_DIR_SHADE : 0)
                 | (normalDirHint << 8)
                 | (isTriangle ? META_IS_TRIANGLE : 0)
+                | (cutoutLodTag << CUTOUT_LOD_SHIFT)
                 | (textureSlot << 16);
     }
 
@@ -197,6 +262,11 @@ public final class GeneralQuadLayout {
     /** @param packedMeta packed word @return {@code true} if primitive is a native triangle. */
     public static boolean isTriangle(int packedMeta) {
         return (packedMeta & META_IS_TRIANGLE) != 0;
+    }
+
+    /** @param packedMeta packed word @return 3-bit Cutout LOD tag ({@code 0..7}). */
+    public static int cutoutLodTag(int packedMeta) {
+        return (packedMeta >>> CUTOUT_LOD_SHIFT) & CUTOUT_LOD_MASK;
     }
 
     /** @param packedMeta packed word @return bindless texture slot ({@code 0..65,535}). */

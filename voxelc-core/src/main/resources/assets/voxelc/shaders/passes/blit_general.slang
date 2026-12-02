@@ -111,9 +111,7 @@ void blitGeneralMain(uint3 tid : SV_DispatchThreadID)
 
     let camRelPos = originCamRel + gq.edgeU * uv.x + gq.edgeV * uv.y;
     let sectionLocalPos = gq.origin + gq.edgeU * uv.x + gq.edgeV * uv.y;
-    let cutoutLodFlags = decodeFrameCutoutOpaquePromoMaxPixels(frame) > 0u
-        ? decodeFrameCutoutLodFlags(frame)
-        : 0u;
+    let cutoutLodFlags = decodeFrameCutoutLodFlags(frame);
     let texSlot = getGeneralTextureSlot(gq);
     let shaded = texSlot == 0u
         ? shadeGeneralQuadPixel(

@@ -1,6 +1,5 @@
 package dev.voxelc.core.vulkan.runtime;
 
-import dev.voxelc.core.layout.LodProfileLayout;
 import org.lwjgl.vulkan.VK10;
 
 /**
@@ -24,7 +23,6 @@ public record ViewportResourceSet(
         VmaVulkanRuntime.GpuBuffer indirectDispatchArgs,
         VmaVulkanRuntime.GpuBuffer[] frameUniformsRing,
         VmaVulkanRuntime.GpuBuffer[] shadingUniformsRing,
-        VmaVulkanRuntime.GpuBuffer[] lodProfilesRing,
         VmaVulkanRuntime.GpuBuffer diagCounters,
         VmaVulkanRuntime.GpuImage hizPyramid,
         VmaVulkanRuntime.GpuImage overlayColor,
@@ -60,11 +58,6 @@ public record ViewportResourceSet(
         return shadingUniformsRing[Math.floorMod(slot, shadingUniformsRing.length)];
     }
 
-    /** Returns the {@code lodProfiles} buffer for the given frame ring slot. */
-    public VmaVulkanRuntime.GpuBuffer lodProfiles(int slot) {
-        return lodProfilesRing[Math.floorMod(slot, lodProfilesRing.length)];
-    }
-
     /** Returns whether both lazy internal overlay images have been allocated. */
     public boolean hasInternalOverlayImages() {
         return overlayColor != null && overlayDepth != null;
@@ -78,7 +71,7 @@ public record ViewportResourceSet(
                 sizing, visBuffer, tileCounts, tileOffsets, tileCursors, tileTotalCounts,
                 tileQuadIndices, activeTileWorkList, rasterQuads, quadTileRects, setupCountBuf,
                 occludedSectionList, occludedQuads, sectionOrderRing, indirectDispatchArgs,
-                frameUniformsRing, shadingUniformsRing, lodProfilesRing, diagCounters, hizPyramid,
+                frameUniformsRing, shadingUniformsRing, diagCounters, hizPyramid,
                 newOverlayColor, newOverlayDepth);
     }
 
@@ -87,7 +80,7 @@ public record ViewportResourceSet(
                 newSizing, visBuffer, tileCounts, tileOffsets, tileCursors, tileTotalCounts,
                 tileQuadIndices, activeTileWorkList, rasterQuads, quadTileRects, setupCountBuf,
                 occludedSectionList, occludedQuads, sectionOrderRing, indirectDispatchArgs,
-                frameUniformsRing, shadingUniformsRing, lodProfilesRing, diagCounters, newHizPyramid,
+                frameUniformsRing, shadingUniformsRing, diagCounters, newHizPyramid,
                 null, null);
     }
 
@@ -121,7 +114,6 @@ public record ViewportResourceSet(
                 runtime.createDeviceBuffer(ssboSizing.indirectDispatchArgsBytes(), indirectAndSsbo),
                 runtime.createBarPreferredRing(ssboSizing.frameUniformsBytes(), uniformAndSsbo),
                 runtime.createBarPreferredRing(ssboSizing.shadingUniformsBytes(), uniformAndSsbo),
-                runtime.createBarPreferredRing(LodProfileLayout.TABLE_BYTE_SIZE, uniformAndSsbo),
                 runtime.createDeviceBuffer(ssboSizing.diagCountersBytes(), diagFlags),
                 runtime.createImageWithViews(
                         VK10.VK_FORMAT_R32_SFLOAT, width, height, viewSizing.hiZMipCount(), effectiveMinmax),
@@ -152,7 +144,6 @@ public record ViewportResourceSet(
         runtime.destroyBuffer(vr.indirectDispatchArgs());
         destroyBufferRing(runtime, vr.frameUniformsRing());
         destroyBufferRing(runtime, vr.shadingUniformsRing());
-        destroyBufferRing(runtime, vr.lodProfilesRing());
         runtime.destroyBuffer(vr.diagCounters());
     }
 

@@ -6,6 +6,7 @@ import common.packing;
 import common.light_sampling;
 import common.material_eval;
 import common.quad_math;
+import common.lod_profile_table;
 import common.cutout_lod;
 
 // Unified directional shading, fog, dynamic overlays, debug colors, tone mapping,
@@ -167,18 +168,11 @@ public GeneralQuad resolveGeneralQuadForPrim(
     let secDelta = meta.sectionCoord - frame.camSectionAndSlots.xyz;
     let secOriginCamRel = float3(secDelta) * 16.0 - frame.camFracAndMaxDist.xyz;
     originCamRel = secOriginCamRel + gq.origin;
-    let lodTag = getGeneralLodProfileId(gq);
-    if (lodTag == CUTOUT_LOD_VINE || lodTag == LOD_PROFILE_CROSS_CHAIN_1D)
-    {
-        float3 stretchedOriginCamRel;
-        float3 stretchedEdgeU;
-        float3 stretchedEdgeV;
-        evalVineLodStretch(frame, slot, gq, originCamRel, stretchedOriginCamRel, stretchedEdgeU, stretchedEdgeV);
-        gq.origin += (stretchedOriginCamRel - originCamRel);
-        gq.edgeU = stretchedEdgeU;
-        gq.edgeV = stretchedEdgeV;
-        originCamRel = stretchedOriginCamRel;
-    }
+    var stretchedOriginCamRel = originCamRel;
+    applyStream1ChainStretchIfNeeded(
+        frame, slot, secOriginCamRel, gq, stretchedOriginCamRel, gq.edgeU, gq.edgeV);
+    gq.origin += (stretchedOriginCamRel - originCamRel);
+    originCamRel = stretchedOriginCamRel;
     lightGridSlot = meta.lightGridSlot;
     return gq;
 }
@@ -386,22 +380,31 @@ public float4 shadeGeneralQuadPixel(
     var texSample = albedoSampler.SampleGrad(texUv, dtexDx, dtexDy);
     let holeFallbackEnabled = (cutoutLodFlags & (CUTOUT_LOD_FLAG_ENABLED | CUTOUT_LOD_FLAG_OPAQUE_PROMO))
         == (CUTOUT_LOD_FLAG_ENABLED | CUTOUT_LOD_FLAG_OPAQUE_PROMO);
-    let cutoutLodTag = getGeneralCutoutLodTag(gq);
-    if (!isDynamic
-        && holeFallbackEnabled
-        && (cutoutLodTag == CUTOUT_LOD_SHELL_0 || cutoutLodTag == CUTOUT_LOD_SHELL_1)
-        && texSample.a < 0.5)
+    let pid = getGeneralLodProfileId(gq);
+    let profile = kLodProfiles[pid];
+    let profileActions = (pid != CUTOUT_LOD_PROTECTED && (profile.actionAndDist.x & LOD_ACTION_ENABLED) != 0u)
+        ? profile.actionAndDist.x
+        : 0u;
+    if (!isDynamic && holeFallbackEnabled && pid != CUTOUT_LOD_PROTECTED)
     {
-        let foliageBlurT = invDistSCurve(dot(camRelPos, camRelPos), 40.0, 150.0);
-        texSample.rgb = sampleCutoutShellHoleFallbackRgb(gq, evalUv, foliageBlurT, albedoSampler);
-    }
-    else if (!isDynamic
-        && holeFallbackEnabled
-        && getGeneralRenderLayer(gq) == RENDER_LAYER_TRANSLUCENT)
-    {
-        // Solidified translucent water / stained glass (Bin 1 -> Bin 0): pre-blend against a dimmed
-        // environment fog tint so opaque promotion never pops brightly over dark interiors/seabeds.
-        texSample.rgb = lerp(uShading.fogColor.rgb * 0.45, texSample.rgb, saturate(texSample.a * 1.4));
+        if (getGeneralRenderLayer(gq) == RENDER_LAYER_CUTOUT
+            && ((profileActions & LOD_ACTION_HOLE_RGB_FALLBACK) != 0u || isGeneralLodSolidifyPreblend(gq))
+            && texSample.a < 0.5)
+        {
+            let foliageBlurT = invDistSCurve(
+                dot(camRelPos, camRelPos),
+                kLodGlobalTuning.foliageHoleBlurNearDist,
+                kLodGlobalTuning.foliageHoleBlurFarDist);
+            texSample.rgb = sampleCutoutShellHoleFallbackRgb(gq, evalUv, foliageBlurT, albedoSampler);
+        }
+        else if (getGeneralRenderLayer(gq) == RENDER_LAYER_TRANSLUCENT
+            && ((profileActions & LOD_ACTION_TRANSLUCENT_TO_OPAQUE) != 0u || isGeneralLodSolidifyPreblend(gq)))
+        {
+            texSample.rgb = lerp(
+                uShading.fogColor.rgb * kLodGlobalTuning.solidifyFogWeight,
+                texSample.rgb,
+                saturate(texSample.a * kLodGlobalTuning.solidifyAlphaBoost));
+        }
     }
     let vertColor = unpackRgba8(gq.packedColor);
     var albedo = debugModeId == DEBUG_MODE_WHITE_AO

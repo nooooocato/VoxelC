@@ -12,13 +12,13 @@ public struct LodGlobalTuningGpu
     public float octaveRatio;
     public float solidifyFogWeight;
     public float solidifyAlphaBoost;
-    public float foliageHoleBlurNearDistSq;
-    public float foliageHoleBlurFarDistSq;
+    public float foliageHoleBlurNearDist;
+    public float foliageHoleBlurFarDist;
 };
 
 public static const LodGlobalTuningGpu kLodGlobalTuning = {
     0.900000f, 1.300000f, 1.600000f, 1.380000f,
-    0.450000f, 1.400000f, 1600.000000f, 22500.000000f
+    0.450000f, 1.400000f, 40.000000f, 150.000000f
 };
 
 public static const float kLodBucketHardMaxDistSq[4] = {

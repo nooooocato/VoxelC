@@ -11,9 +11,7 @@ import dev.voxelc.core.VoxelCCore;
 import dev.voxelc.core.arena.ArenaPoolBackend;
 import dev.voxelc.core.arena.VmaRegionArena;
 import dev.voxelc.core.config.TerrainConfig;
-import dev.voxelc.adapter.config.MicroLodConfigLoader;
 import dev.voxelc.core.layout.FrameUniformsLayout;
-import dev.voxelc.core.layout.LodProfileLayout;
 import dev.voxelc.core.layout.PrimId;
 import dev.voxelc.core.layout.ShadingUniformsLayout;
 import dev.voxelc.compiler.cache.ShaderArtifactCache;
@@ -50,8 +48,6 @@ final class VoxelCGpuBridge implements AutoCloseable {
             ByteBuffer.allocateDirect(FrameUniformsLayout.BYTE_SIZE).order(ByteOrder.LITTLE_ENDIAN);
     private final ByteBuffer shadingUniformsBuf =
             ByteBuffer.allocateDirect(ShadingUniformsLayout.BYTE_SIZE).order(ByteOrder.LITTLE_ENDIAN);
-    private final ByteBuffer lodProfilesBuf =
-            ByteBuffer.allocateDirect(LodProfileLayout.TABLE_BYTE_SIZE).order(ByteOrder.LITTLE_ENDIAN);
     private final SectionUploadController sectionUploadController = new SectionUploadController();
 
     private final SectionSortOrder sectionSortOrder = new SectionSortOrder();
@@ -350,10 +346,6 @@ final class VoxelCGpuBridge implements AutoCloseable {
         ShadingUniformsLayout.writeTo(shadingUniforms, shadingUniformsBuf, 0);
         shadingUniformsBuf.position(0).limit(ShadingUniformsLayout.BYTE_SIZE);
 
-        lodProfilesBuf.clear();
-        LodProfileLayout.writeTable(MicroLodConfigLoader.shared().activeGpuTable(), lodProfilesBuf, 0);
-        lodProfilesBuf.position(0).limit(LodProfileLayout.TABLE_BYTE_SIZE);
-
         RenderpearlCameraExtractor.SamplerHandles atlas = RenderpearlCameraExtractor.unwrapBlockAtlas();
         RenderpearlCameraExtractor.SamplerHandles lightmap = RenderpearlCameraExtractor.unwrapLightmap();
 
@@ -383,7 +375,6 @@ final class VoxelCGpuBridge implements AutoCloseable {
                 dispatchedSections,
                 frameUniformsBuf,
                 shadingUniformsBuf,
-                lodProfilesBuf,
                 atlas.imageViewHandle(),
                 atlas.samplerHandle(),
                 lightmap.imageViewHandle(),

@@ -20,23 +20,13 @@ public static const uint ALPHA_CUTOFF_0_1 = 1u;
 public static const uint ALPHA_CUTOFF_0_5 = 2u;
 public static const uint ALPHA_CUTOFF_DITHER = 3u;
 
-// --- Cutout / Micro-LOD Profile & Action Constants (GeneralQuad.packedMeta{[11],[15:13]} & LodProfileGpu) ---
+// --- Micro-LOD Profile, Action & Pre-Baked Topology Constants ---
+// Profile slot 0 is permanently reserved as Protected (no-op); slots 1..15 are dynamically
+// assigned by LodRuleCompiler and injected via common/lod_profile_table.slang.
 public static const uint CUTOUT_LOD_PROTECTED = 0u;
-public static const uint CUTOUT_LOD_SHELL_0 = 1u;
-public static const uint CUTOUT_LOD_SHELL_1 = 2u;
-public static const uint CUTOUT_LOD_SHELL_2 = 3u;
-public static const uint CUTOUT_LOD_SHELL_3 = 4u;
-public static const uint CUTOUT_LOD_CLUTTER = 5u;
-public static const uint CUTOUT_LOD_VINE = 6u;
-public static const uint CUTOUT_LOD_RESERVED = CUTOUT_LOD_VINE;
-public static const uint CUTOUT_LOD_OVERLAY = 7u;
-public static const uint LOD_PROFILE_CROP_GRID = 8u;
-public static const uint LOD_PROFILE_CLEAR_GLASS_INNER = 9u;
-public static const uint LOD_PROFILE_STAINED_GLASS_OUTER = 10u;
-public static const uint LOD_PROFILE_STAINED_GLASS_INNER = 11u;
-public static const uint LOD_PROFILE_CROSS_CHAIN_1D = 12u;
-public static const uint LOD_PROFILE_FLUID_WATER = 13u;
-public static const uint LOD_PROFILE_EMISSIVE_MULTIPLANE = 14u;
+
+public static const uint LOD_FACING_DIAG_A = 6u;
+public static const uint LOD_FACING_DIAG_B = 7u;
 
 public static const uint CHAIN_AXIS_Y = 0u;
 public static const uint CHAIN_AXIS_X = 1u;
@@ -362,7 +352,37 @@ public uint getGeneralCutoutLodTag(GeneralQuad q)
 
 public uint getGeneralTextureSlot(GeneralQuad q)
 {
-    return (q.packedMeta >> 16u) & 0xFFFFu;
+    return isGeneralCameraRelative(q) ? ((q.packedMeta >> 16u) & 0xFFFFu) : 0u;
+}
+
+public uint getGeneralLodPlaneRank(GeneralQuad q)
+{
+    return (q.packedMeta >> 16u) & 0x3u;
+}
+
+public uint getGeneralLodFacingGroup(GeneralQuad q)
+{
+    return (q.packedMeta >> 18u) & 0x7u;
+}
+
+public uint getGeneralLodCoherentHash(GeneralQuad q)
+{
+    return (q.packedMeta >> 21u) & 0xFFu;
+}
+
+public bool isGeneralLodCanStretch(GeneralQuad q)
+{
+    return ((q.packedMeta >> 29u) & 0x1u) != 0u;
+}
+
+public bool isGeneralLodSolidifyPreblend(GeneralQuad q)
+{
+    return ((q.packedMeta >> 30u) & 0x1u) != 0u;
+}
+
+public bool isGeneralLodOuterShell(GeneralQuad q)
+{
+    return ((q.packedMeta >> 31u) & 0x1u) != 0u;
 }
 
 // Stream 1 BlockModelLighter quads carry baked per-vertex light & shade when static,

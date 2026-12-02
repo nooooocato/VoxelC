@@ -26,15 +26,15 @@ import common.quad_setup_common;
 [[vk::binding(13, 0)]] StructuredBuffer<MaterialEntry> uMaterials;
 [[vk::binding(14, 0)]] StructuredBuffer<CutoutAlphaMask> uCutoutAlphaMasks;
 [[vk::binding(15, 0)]] RWStructuredBuffer<uint> uOccludedQuads;
-[[vk::binding(16, 0)]] StructuredBuffer<LodProfileGpu> uLodProfiles;
-[[vk::binding(17, 0)]] Sampler2D<float> uHiZSampler;
-[[vk::binding(18, 0)]] Sampler2D<float4> uBlockAtlas;
+[[vk::binding(16, 0)]] Sampler2D<float> uHiZSampler;
+[[vk::binding(17, 0)]] Sampler2D<float4> uBlockAtlas;
 
 [[vk::binding(0, 1)]] Sampler2D<float4> g_Textures[];
 
 groupshared uint g_SectionSlot;
 groupshared uint g_SectionVisible;
 groupshared uint g_ActiveGeneralQuadCount;
+groupshared float g_SectionElevGain;
 groupshared SectionMeta g_Meta;
 groupshared float3 g_SectionOriginCamRel;
 
@@ -151,7 +151,7 @@ void processStream0Quad(
 
 void processStream1Quad(
     FrameUniforms frame, uint slot, uint generalQuadOffset, uint localIdx, float3 secOrigin,
-    bool testHiZ, bool recordOccluded)
+    float sectionElevGain, bool testHiZ, bool recordOccluded)
 {
     let gq = uStaticGeneralQuads[generalQuadOffset + localIdx];
     let renderLayer = getGeneralRenderLayer(gq);
@@ -168,10 +168,9 @@ void processStream1Quad(
     }
 
     let primId = packStaticPrimId(PRIM_STREAM_STATIC_GENERAL, slot, localIdx);
-    let lodProfile = uLodProfiles[getGeneralLodProfileId(gq)];
     CutoutLodEvalCtx lodCtx;
     if (!evalLodProfilePreClip(
-            frame, lodProfile, slot, primId, gq, secOrigin,
+            frame, slot, primId, gq, secOrigin, sectionElevGain,
             quadOriginCamRel, quadEdgeU, quadEdgeV, lodCtx))
     {
         return;
@@ -208,7 +207,7 @@ void processStream1Quad(
 
     var effectiveLayer = renderLayer;
     if (!evalLodProfilePostClip(
-            frame, lodProfile, slot, gq, secOrigin, lodCtx, setup.pixelArea, effectiveLayer, setup.rq))
+            frame, slot, gq, secOrigin, sectionElevGain, lodCtx, setup.pixelArea, effectiveLayer, setup.rq))
     {
         return;
     }
@@ -277,7 +276,9 @@ void quadSetupMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
                 }
                 else if (streamType == PRIM_STREAM_STATIC_GENERAL)
                 {
-                    processStream1Quad(frame, slot, meta.generalQuadOffset, localIdx, secOrigin, true, false);
+                    let secElevGain = evalSectionLodElevGain(secOrigin);
+                    processStream1Quad(
+                        frame, slot, meta.generalQuadOffset, localIdx, secOrigin, secElevGain, true, false);
                 }
             }
         }
@@ -347,6 +348,7 @@ void quadSetupMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
                     else
                     {
                         g_SectionVisible = 1u;
+                        g_SectionElevGain = evalSectionLodElevGain(originCamRel);
                         g_ActiveGeneralQuadCount = resolveActiveGeneralQuadCount(meta, frame, bmin, bmax);
                         uint prevVis = 0u;
                         InterlockedAdd(uDiagCounters[DIAG_VISIBLE_SECTIONS], 1u, prevVis);
@@ -385,8 +387,11 @@ void quadSetupMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
 
     // 2. Stream 1 (Static 80B GeneralQuads: opaque, cutout, translucent) with suffix truncation.
     let activeGeneralCount = g_ActiveGeneralQuadCount;
+    let sectionElevGain = g_SectionElevGain;
     for (uint i = gtid; i < activeGeneralCount; i += kCullLocalX)
     {
-        processStream1Quad(frame, slot, meta.generalQuadOffset, i, secOrigin, testPerQuadHiZ, recordPerQuadHiZ);
+        processStream1Quad(
+            frame, slot, meta.generalQuadOffset, i, secOrigin, sectionElevGain,
+            testPerQuadHiZ, recordPerQuadHiZ);
     }
 }

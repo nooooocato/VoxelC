@@ -71,6 +71,22 @@ This track performs a unified architectural overhaul of VoxelC's world ingestion
 - **Stateless `CameraView` Parameterization**:
   - Parameterize `SectionVisibilityTraverser` and `SectionSortOrder` over a stateless `CameraView` descriptor (view kind, frustum planes, camera position, allowed LOD mask, max distance) so primary views run `15-bit BFS + frustum + Two-Phase Hi-Z` while future shadow/reflection orthographic views can reuse the same Arena and LOD tree with zero refactoring.
 
+### FR-7: Cross-Track Architecture Audit & Shared Foundation Hardening (Phase 6)
+- **Unified Three-Track Consolidation**:
+  - Review the combined surface of `native_visibility_compute_opt_20261202`, `physical_cutout_lod_20261202`, and `world_streaming_lod_v3_20261202`, extracting shared low-level foundations (degradable JDK 25 Vector API SIMD kernels, `VoxelSectionSnapshot` DTOs, physical block classification, 4-port adapter boundaries, and Arena V3 pool abstractions).
+  - Retire transitional compatibility shims and duplicated helpers so module boundaries (`AGENTS.md`), `< 600`-line file cohesion, and `< 3%` `npx jscpd` duplication hold across the entire repository.
+
+### FR-8: Native Visibility & Autonomous Streaming / Arena V3 Integration (Phase 7)
+- **Zero-Loss High-Throughput Residency & Visibility**:
+  - Unify `native_visibility_compute_opt_20261202`'s 256-bit Vector API visibility graph, 33.5 KB camera-centered 3D bitset octant-monotonic BFS, 8-wide SIMD batch frustum culler, 0-quad CPU-only opaque occluder index, and physical `cameraInsideSolid` cave bypass with V3's 131,072-slot `PrimId`, `2^n` fragmentation-free Slab Arena, and autonomous event-driven streaming.
+  - Retire passive `SectionCompiler` dirty-recovery heuristics (`MissingSectionVisitor` dirty-guessing) in favor of V3's authoritative chunk residency table, guaranteeing sustained high-throughput streaming with zero permanent section loss above or below ground.
+
+### FR-9: Physical Cutout LOD & Clipmap Voxel LOD Deep Integration (Phase 8)
+- **Seamless Foliage, Cutout & Far-Water LOD Continuity**:
+  - Integrate `physical_cutout_lod_20261202`'s physical cutout classification and mip-level opaque promotion rules directly into V3's `MacroVoxelDownsampler`, `ClipmapLodMesher`, and `blit_voxel.slang` blue-noise dithered cross-fade rings.
+  - Validate visual and bandwidth continuity across `LOD 0 -> LOD 1..5` transitions (zero canopy disappearance, zero boundary flicker, and low memory bandwidth across desktop IMR and mobile TBDR).
+  - Prepare joint final `/conductor-review` and co-archiving of `native_visibility_compute_opt_20261202` and `world_streaming_lod_v3_20261202` upon completion.
+
 ## 3. Non-Functional Requirements
 - **Strict Module Isolation (`AGENTS.md`)**: `voxelc-core` imports zero `net.minecraft.*`, `com.mojang.*`, or Fabric API types; all new and refactored Java files remain cohesive and `< 600` lines.
 - **Zero Per-Frame GC**: Hot-path culling, Clipmap active-set updates, `CameraView` dispatch, and staging writes perform zero per-frame heap allocations.

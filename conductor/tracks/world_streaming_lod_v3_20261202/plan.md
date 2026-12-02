@@ -78,3 +78,30 @@
   - [ ] Run `./gradlew :voxelc-adapter:runClient` for real-GPU verification (64–256 chunk render distance, elytra/creative high-speed flight, `.vclod` persistence across reconnect, F8/F10 mode switching)
 
 - [ ] Task: Phase Verification & Checkpoint (Refer to `workflow.md`)
+
+## Phase 6: Cross-Track Architecture Audit & Shared Foundation Hardening (FR-7)
+
+- [ ] Task: Audit all three tracks (`native_visibility_compute_opt_20261202`, `physical_cutout_lod_20261202`, `world_streaming_lod_v3_20261202`) and design unified consolidation blueprint
+  - [ ] Inventory overlapping abstractions across visibility, SIMD kernels, physical block classification, snapshots, Arena V3 pools, and 4-port adapter boundaries; document the consolidation map
+  - [ ] Extract shared primitives into cohesive `voxelc-core` packages, retire transitional shims, and verify every modified/new Java file remains `< 600` lines with zero boundary violations (`AGENTS.md`)
+  - [ ] Run `./gradlew build` and `npx jscpd` (`--threshold 3`) to verify green tests and `< 3%` duplication
+
+- [ ] Task: Phase Verification & Checkpoint (Refer to `workflow.md`)
+
+## Phase 7: Native Visibility & Autonomous Streaming / Arena V3 Integration — High Throughput, Zero Section Loss (FR-8)
+
+- [ ] Task: Integrate native visibility (Vector API flood-fill, 3D bitset octant-monotonic BFS, SIMD batch frustum, 0-quad CPU occluders, `cameraInsideSolid` bypass) with Arena V3 & `WorldStreamingScheduler`
+  - [ ] Write failing integration & stress tests verifying 131,072-slot zero-fragmentation residency, 0-quad CPU-only occluder integration, `cameraInsideSolid` underground cave visibility, and zero permanent section loss across rapid 32–128 chunk flight without passive `SectionCompiler` dirty-recovery loops
+  - [ ] Retire legacy passive dirty-recovery shims, wire authoritative residency state directly with `SectionVisibilityTraverser` (`CameraView`), and validate high-throughput zero-hole streaming in headless tests and `:voxelc-adapter:runClient`
+  - [ ] Run `./gradlew build` and `npx jscpd` (`--threshold 3`) to verify all gates pass
+
+- [ ] Task: Phase Verification & Checkpoint (Refer to `workflow.md`)
+
+## Phase 8: Physical Cutout LOD & Clipmap Voxel LOD Deep Integration + Joint Archive Readiness (FR-9)
+
+- [ ] Task: Integrate `physical_cutout_lod_20261202` physical classification & mip opaque promotion into V3 `ClipmapLodMesher` & `blit_voxel.slang`
+  - [ ] Write failing unit & shader contract tests verifying seamless `LOD 0 -> LOD 1..5` canopy/foliage/cutout promotion, opaque `TINT_WATER` far-water continuity, blue-noise cross-fade transitions, and zero canopy loss in dense jungle biomes
+  - [ ] Wire physical cutout LOD rules end-to-end across `MacroVoxelDownsampler`, `ClipmapLodMesher`, and `blit_voxel.slang`, and validate on real GPU via `:voxelc-adapter:runClient` (32–256 chunk jungle & underground flight)
+  - [ ] Run full `./gradlew build` and `npx jscpd` (`--threshold 3`), then run joint `/conductor-review` across `native_visibility_compute_opt_20261202` and `world_streaming_lod_v3_20261202` before co-archiving both tracks
+
+- [ ] Task: Phase Verification & Checkpoint (Refer to `workflow.md`)

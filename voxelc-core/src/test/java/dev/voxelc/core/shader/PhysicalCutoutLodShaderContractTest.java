@@ -145,4 +145,71 @@ final class PhysicalCutoutLodShaderContractTest {
                 "passes/blit_general", "blitGeneralMain", ShaderStage.COMPUTE, ShaderCompileOptions.spirv15()));
         SpirvTestAssertions.assertValidSpirv(blitSpirv.bytecode());
     }
+
+    @Test
+    void v2TypesAndCutoutLodSupport16ProfileGpuTable3AxisChainsCropGridAndStainedGlass() throws IOException {
+        String v2Types = Files.readString(
+                Path.of("src/main/resources/assets/voxelc/shaders/common/v2_types.slang"),
+                StandardCharsets.UTF_8);
+        assertTrue(v2Types.contains("public struct LodProfileGpu"),
+                "v2_types.slang must define 32-byte LodProfileGpu struct");
+        assertTrue(v2Types.contains("public uint getGeneralLodProfileId(GeneralQuad q)"),
+                "v2_types.slang must expose 4-bit getGeneralLodProfileId");
+        assertTrue(v2Types.contains("LOD_PROFILE_CROP_GRID")
+                        && v2Types.contains("LOD_PROFILE_STAINED_GLASS_OUTER")
+                        && v2Types.contains("CHAIN_AXIS_Z"),
+                "v2_types.slang must define V2 profile IDs and X/Y/Z chain axis constants");
+
+        String cutoutLod = Files.readString(
+                Path.of("src/main/resources/assets/voxelc/shaders/common/cutout_lod.slang"),
+                StandardCharsets.UTF_8);
+        assertTrue(cutoutLod.contains("evalChain1dLodStretch("),
+                "cutout_lod.slang must generalize vine stretch into 3-axis evalChain1dLodStretch");
+        assertTrue(cutoutLod.contains("evalCropGridCollapse("),
+                "cutout_lod.slang must implement 4->2->1->0 evalCropGridCollapse");
+        assertTrue(cutoutLod.contains("evalLodProfilePreClip(")
+                        && cutoutLod.contains("evalLodProfilePostClip("),
+                "cutout_lod.slang must expose data-driven LodProfileGpu pre/post-clip evaluators");
+        assertTrue(cutoutLod.contains("LOD_PROFILE_STAINED_GLASS_OUTER")
+                        && cutoutLod.contains("RENDER_LAYER_TRANSLUCENT"),
+                "cutout_lod.slang must support Bin 1 -> Bin 0 solidification for stained_glass_outer");
+
+        String probeSource = """
+                module test_lod_profile_probe;
+                import common.v2_types;
+                import common.cutout_lod;
+
+                [[vk::binding(0, 0)]] StructuredBuffer<FrameUniforms> uFrame;
+                [[vk::binding(1, 0)]] StructuredBuffer<LodProfileGpu> uProfiles;
+                [[vk::binding(2, 0)]] StructuredBuffer<GeneralQuad> uQuads;
+                [[vk::binding(3, 0)]] RWStructuredBuffer<uint> uOut;
+
+                [shader("compute")]
+                [numthreads(1, 1, 1)]
+                void probeMain(uint3 tid : SV_DispatchThreadID)
+                {
+                    let gq = uQuads[tid.x];
+                    let pid = getGeneralLodProfileId(gq);
+                    let prof = uProfiles[pid];
+                    var orig = gq.origin;
+                    var eu = gq.edgeU;
+                    var ev = gq.edgeV;
+                    CutoutLodEvalCtx ctx;
+                    let keep = evalLodProfilePreClip(
+                        uFrame[0], prof, 0u, tid.x, gq, float3(0.0, 0.0, 0.0), orig, eu, ev, ctx);
+                    var layer = getGeneralRenderLayer(gq);
+                    RasterQuad rq;
+                    rq.rasterFlags = layer;
+                    let keepPost = keep && evalLodProfilePostClip(
+                        uFrame[0], prof, 0u, gq, float3(0.0, 0.0, 0.0), ctx, 2u, layer, rq);
+                    uOut[tid.x] = keepPost ? (layer | (pid << 4u)) : 0u;
+                }
+                """;
+        CompiledArtifact probeSpirv = compiler.compile(CompileRequest.inline(
+                "test_lod_profile_probe", probeSource, "probeMain",
+                ShaderStage.COMPUTE, ShaderCompileOptions.spirv15()));
+        SpirvTestAssertions.assertValidSpirv(probeSpirv.bytecode());
+        SpirvTestAssertions.assertStructArrayStride(probeSpirv.bytecode(), "LodProfileGpu", 32);
+        SpirvTestAssertions.assertStructArrayStride(probeSpirv.bytecode(), "GeneralQuad", 80);
+    }
 }

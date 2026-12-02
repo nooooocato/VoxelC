@@ -20,7 +20,7 @@ public static const uint ALPHA_CUTOFF_0_1 = 1u;
 public static const uint ALPHA_CUTOFF_0_5 = 2u;
 public static const uint ALPHA_CUTOFF_DITHER = 3u;
 
-// --- Cutout LOD Tag & Flag Constants (GeneralQuad.packedMeta[15:13] & FrameUniforms.tuningParams.zw) ---
+// --- Cutout / Micro-LOD Profile & Action Constants (GeneralQuad.packedMeta{[11],[15:13]} & LodProfileGpu) ---
 public static const uint CUTOUT_LOD_PROTECTED = 0u;
 public static const uint CUTOUT_LOD_SHELL_0 = 1u;
 public static const uint CUTOUT_LOD_SHELL_1 = 2u;
@@ -30,11 +30,33 @@ public static const uint CUTOUT_LOD_CLUTTER = 5u;
 public static const uint CUTOUT_LOD_VINE = 6u;
 public static const uint CUTOUT_LOD_RESERVED = CUTOUT_LOD_VINE;
 public static const uint CUTOUT_LOD_OVERLAY = 7u;
+public static const uint LOD_PROFILE_CROP_GRID = 8u;
+public static const uint LOD_PROFILE_CLEAR_GLASS_INNER = 9u;
+public static const uint LOD_PROFILE_STAINED_GLASS_OUTER = 10u;
+public static const uint LOD_PROFILE_STAINED_GLASS_INNER = 11u;
+
+public static const uint CHAIN_AXIS_Y = 0u;
+public static const uint CHAIN_AXIS_X = 1u;
+public static const uint CHAIN_AXIS_Z = 2u;
 
 public static const uint CUTOUT_LOD_FLAG_ENABLED = 1u;
 public static const uint CUTOUT_LOD_FLAG_DISTANCE_CULL = 2u;
 public static const uint CUTOUT_LOD_FLAG_OPAQUE_PROMO = 4u;
 public static const uint CUTOUT_LOD_FLAG_OVERLAY_CULL = 8u;
+
+public static const uint LOD_ACTION_ENABLED = 1u << 0u;
+public static const uint LOD_ACTION_SHELL_CULL = 1u << 1u;
+public static const uint LOD_ACTION_PLANE_COLLAPSE = 1u << 2u;
+public static const uint LOD_ACTION_CHAIN_STRETCH = 1u << 3u;
+public static const uint LOD_ACTION_SOLIDIFY_OPAQUE = 1u << 4u;
+public static const uint LOD_ACTION_HOLE_RGB_FALLBACK = 1u << 5u;
+public static const uint LOD_ACTION_FAR_CULL = 1u << 6u;
+public static const uint LOD_ACTION_SUBPIXEL_CULL = 1u << 7u;
+public static const uint LOD_ACTION_TRANSLUCENT_TO_OPAQUE = 1u << 8u;
+
+public static const uint PLANE_COLLAPSE_NONE = 0u;
+public static const uint PLANE_COLLAPSE_CROSS = 1u;
+public static const uint PLANE_COLLAPSE_CROP_GRID = 2u;
 
 // --- Material Tint Types (Spec 2.6) ---
 public static const uint TINT_NONE = 0u;
@@ -314,7 +336,7 @@ public bool isGeneralDirShadeDisabled(GeneralQuad q)
 
 public uint getGeneralNormalDirHint(GeneralQuad q)
 {
-    return (q.packedMeta >> 8u) & 0xFu;
+    return (q.packedMeta >> 8u) & 0x7u;
 }
 
 public bool isGeneralTriangle(GeneralQuad q)
@@ -322,9 +344,16 @@ public bool isGeneralTriangle(GeneralQuad q)
     return ((q.packedMeta >> 12u) & 0x1u) != 0u;
 }
 
+public uint getGeneralLodProfileId(GeneralQuad q)
+{
+    let low = (q.packedMeta >> 13u) & 0x7u;
+    let high = ((q.packedMeta >> 11u) & 0x1u) << 3u;
+    return low | high;
+}
+
 public uint getGeneralCutoutLodTag(GeneralQuad q)
 {
-    return (q.packedMeta >> 13u) & 0x7u;
+    return getGeneralLodProfileId(q);
 }
 
 public uint getGeneralTextureSlot(GeneralQuad q)
@@ -419,6 +448,14 @@ public struct FrameUniforms
     public float4 timingAndClip;
     public uint4 hiZParams;
     public uint4 tuningParams;   // x = microMaxPixels, y = microCutoutMaxPixels, z = cutoutLodDistances, w = cutoutLodParams
+};
+
+// --- 2.8 LodProfileGpu (32 Bytes = 2 x uint4, std430 ArrayStride = 32) ---
+// 16-entry data-driven Micro-LOD profile table indexed by 4-bit getGeneralLodProfileId(gq).
+public struct LodProfileGpu
+{
+    public uint4 actionAndDist; // x=actionFlags, y=stageDistances, z=promoteAndCull, w=chainDistances
+    public uint4 extraParams;   // x=planeCollapseMode, y=extraFlags, z/w=reserved
 };
 
 // Canonical FrameUniforms.tuningParams.zw Cutout LOD decoders (single source of truth).

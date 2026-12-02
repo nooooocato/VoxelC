@@ -1,17 +1,23 @@
 package dev.voxelc.adapter.world;
 
 import com.mojang.blaze3d.vertex.QuadInstance;
+import dev.voxelc.adapter.config.MicroLodConfigLoader;
 import dev.voxelc.adapter.registry.BlockProfileRegistry;
 import dev.voxelc.adapter.registry.BlockRenderProfile;
 import dev.voxelc.adapter.registry.VoxelCRenderWiring;
 import dev.voxelc.core.layout.GeneralQuadLayout;
 import dev.voxelc.core.layout.QuadDirection;
+import dev.voxelc.core.lod.MicroLodConfig;
 import dev.voxelc.core.material.CutoutAlphaMaskRegistry;
 import dev.voxelc.core.meshing.SectionSnapshot;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Objects;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.color.block.BlockTintSource;
 import net.minecraft.client.model.geom.builders.UVPair;
@@ -562,6 +568,32 @@ public final class MinecraftSubchunkSource implements SubchunkExtractor.Subchunk
         }
         BlockState neighborState = region.getBlockState(mutablePos);
         return !neighborState.isSolidRender();
+    }
+
+    private static final ConcurrentHashMap<Block, String> BLOCK_ID_CACHE = new ConcurrentHashMap<>();
+    private static final ConcurrentHashMap<Block, Set<String>> BLOCK_TAGS_CACHE = new ConcurrentHashMap<>();
+
+    @Override
+    public MicroLodConfig microLodConfig() {
+        return MicroLodConfigLoader.shared().activeConfig();
+    }
+
+    @Override
+    public String blockId(int x, int y, int z) {
+        mutablePos.set(sectionPos.minBlockX() + x, sectionPos.minBlockY() + y, sectionPos.minBlockZ() + z);
+        Block block = region.getBlockState(mutablePos).getBlock();
+        return BLOCK_ID_CACHE.computeIfAbsent(block, b -> BuiltInRegistries.BLOCK.getKey(b).toString());
+    }
+
+    @Override
+    public Set<String> blockTags(int x, int y, int z) {
+        mutablePos.set(sectionPos.minBlockX() + x, sectionPos.minBlockY() + y, sectionPos.minBlockZ() + z);
+        BlockState state = region.getBlockState(mutablePos);
+        return BLOCK_TAGS_CACHE.computeIfAbsent(state.getBlock(), _ -> {
+            Set<String> tags = new LinkedHashSet<>();
+            state.tags().forEach(t -> tags.add("#" + t.location()));
+            return tags.isEmpty() ? Set.of() : Set.copyOf(tags);
+        });
     }
 
     @Override

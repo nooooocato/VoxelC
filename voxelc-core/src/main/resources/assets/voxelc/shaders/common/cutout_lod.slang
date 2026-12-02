@@ -114,22 +114,161 @@ public void evalCoherentBlockCoord(
     outBlockCenterCamRel = secOrigin + float3(cell) + float3(0.5, 0.5, 0.5);
 }
 
-void stretchVerticalEdge(inout float3 originCamRel, inout float3 edge, float extraDown)
+void stretchAxisEdge(inout float3 originCamRel, inout float3 edge, uint axis, float extraSpan)
 {
-    if (edge.y < 0.0)
+    if (axis == CHAIN_AXIS_Y)
     {
-        edge.y -= extraDown;
+        // Vertical hanging chains grow downward (-Y) from chain top.
+        if (edge.y < 0.0)
+        {
+            edge.y -= extraSpan;
+        }
+        else
+        {
+            originCamRel.y -= extraSpan;
+            edge.y += extraSpan;
+        }
+    }
+    else if (axis == CHAIN_AXIS_X)
+    {
+        // Horizontal X chains grow toward +X from chain start.
+        if (edge.x >= 0.0)
+        {
+            edge.x += extraSpan;
+        }
+        else
+        {
+            originCamRel.x += extraSpan;
+            edge.x -= extraSpan;
+        }
     }
     else
     {
-        originCamRel.y -= extraDown;
-        edge.y += extraDown;
+        // Horizontal Z chains grow toward +Z from chain start.
+        if (edge.z >= 0.0)
+        {
+            edge.z += extraSpan;
+        }
+        else
+        {
+            originCamRel.z += extraSpan;
+            edge.z -= extraSpan;
+        }
     }
 }
 
-// Bottom-up decimation + top-down length-preserving stretch for vertical hanging vine chains
-// (CUTOUT_LOD_VINE = 6). Shared by quad_setup, shading_common, and debug_blit so Visibility-Buffer
-// UV reconstruction matches stretched vine geometry bit-for-bit.
+float axisComponent(float3 v, uint axis)
+{
+    return axis == CHAIN_AXIS_Y ? v.y : (axis == CHAIN_AXIS_X ? v.x : v.z);
+}
+
+// Generalized X/Y/Z 1D continuous chain decimation + length-preserving stretch (CUTOUT_LOD_VINE = 6).
+// Shared by quad_setup, shading_common, and debug_blit so Visibility-Buffer UV reconstruction
+// matches stretched vine/rail/redstone geometry bit-for-bit.
+public bool evalChain1dLodStretch(
+    FrameUniforms frame,
+    uint slot,
+    GeneralQuad gq,
+    float3 originCamRel,
+    float lod1Dist,
+    float lod2Dist,
+    float farCullDist,
+    float minHalfBand,
+    out float3 outOriginCamRel,
+    out float3 outEdgeU,
+    out float3 outEdgeV)
+{
+    outOriginCamRel = originCamRel;
+    outEdgeU = gq.edgeU;
+    outEdgeV = gq.edgeV;
+
+    // Never interpret oct16 normal bits as chain metadata.
+    if (getGeneralNormalDirHint(gq) >= 6u)
+    {
+        return true;
+    }
+
+    let rankFromStart = (gq.packedLight >> 16u) & 0xFu;
+    let remaining = (gq.packedLight >> 20u) & 0xFu;
+    let axis = (gq.packedLight >> 24u) & 0x3u;
+    let strandHash = (gq.packedLight >> 26u) & 0x3Fu;
+    if (axis > CHAIN_AXIS_Z)
+    {
+        return true;
+    }
+
+    let absU = abs(axisComponent(gq.edgeU, axis));
+    let absV = abs(axisComponent(gq.edgeV, axis));
+    let isAxisU = absU > 0.5 && absU >= absV;
+    let isAxisV = !isAxisU && absV > 0.5;
+    if (!isAxisU && !isAxisV)
+    {
+        return true;
+    }
+
+    let quadCenter = 0.5 * (gq.edgeU + gq.edgeV);
+    var anchorOffset = quadCenter;
+    if (axis == CHAIN_AXIS_Y)
+    {
+        anchorOffset.y += float(rankFromStart);
+    }
+    else if (axis == CHAIN_AXIS_X)
+    {
+        anchorOffset.x -= float(rankFromStart);
+    }
+    else
+    {
+        anchorOffset.z -= float(rankFromStart);
+    }
+    let chainStartCamRel = originCamRel + anchorOffset;
+    let distSq = dot(chainStartCamRel, chainStartCamRel);
+    let chainU01 = cutoutLodHash01((slot << 8u) | (axis << 6u) | strandHash);
+
+    if (farCullDist > 0.0)
+    {
+        let farCullProb = evalCutoutLodTransitionProb(chainStartCamRel, distSq, farCullDist, minHalfBand);
+        if (chainU01 < farCullProb)
+        {
+            return false;
+        }
+    }
+
+    if (rankFromStart == 0u && remaining == 0u)
+    {
+        return true;
+    }
+
+    let lod2Prob = lod2Dist > 0.0
+        ? evalCutoutLodTransitionProb(chainStartCamRel, distSq, lod2Dist, minHalfBand)
+        : 0.0;
+    let lod1Prob = lod1Dist > 0.0
+        ? evalCutoutLodTransitionProb(chainStartCamRel, distSq, lod1Dist, minHalfBand)
+        : 0.0;
+    let stride = (chainU01 < lod2Prob) ? 4u : ((chainU01 < lod1Prob) ? 2u : 1u);
+    if ((rankFromStart & (stride - 1u)) != 0u)
+    {
+        return false;
+    }
+
+    let span = min(stride, remaining + 1u);
+    if (span <= 1u)
+    {
+        return true;
+    }
+
+    let extraSpan = float(span - 1u);
+    if (isAxisV)
+    {
+        stretchAxisEdge(outOriginCamRel, outEdgeV, axis, extraSpan);
+    }
+    else
+    {
+        stretchAxisEdge(outOriginCamRel, outEdgeU, axis, extraSpan);
+    }
+    return true;
+}
+
+// Backward-compatible wrapper using FrameUniforms.tuningParams.zw clutter distance scaling.
 public bool evalVineLodStretch(
     FrameUniforms frame,
     uint slot,
@@ -154,65 +293,69 @@ public bool evalVineLodStretch(
     {
         return true;
     }
-    // Never interpret oct16 normal bits as vine chain metadata.
-    if (getGeneralNormalDirHint(gq) >= 6u)
-    {
-        return true;
-    }
-
-    let rankFromTop = (gq.packedLight >> 16u) & 0xFu;
-    let belowCount = (gq.packedLight >> 20u) & 0xFu;
-    let colId = (gq.packedLight >> 24u) & 0xFFu;
-    let isVerticalU = abs(gq.edgeU.y) > 0.5 && abs(gq.edgeU.y) >= abs(gq.edgeV.y);
-    let isVerticalV = !isVerticalU && abs(gq.edgeV.y) > 0.5;
-    if (!isVerticalU && !isVerticalV)
-    {
-        return true;
-    }
-
-    let quadCenter = 0.5 * (gq.edgeU + gq.edgeV);
-    let chainTopCamRel = originCamRel + float3(quadCenter.x, quadCenter.y + float(rankFromTop), quadCenter.z);
-    let distSq = dot(chainTopCamRel, chainTopCamRel);
-    let minHalfBand = float(decodeFrameCutoutDitherHalfBandMeters(frame));
-    let chainU01 = cutoutLodHash01((slot << 8u) | colId);
     let baseDist = float(clutterDist);
+    let minHalfBand = float(decodeFrameCutoutDitherHalfBandMeters(frame));
+    return evalChain1dLodStretch(
+        frame, slot, gq, originCamRel,
+        baseDist * kCutoutLodVineLod1Scale,
+        baseDist * kCutoutLodVineLod2Scale,
+        baseDist * kCutoutLodVineFarCullScale,
+        minHalfBand,
+        outOriginCamRel, outEdgeU, outEdgeV);
+}
 
-    let farCullProb = evalCutoutLodTransitionProb(
-        chainTopCamRel, distSq, baseDist * kCutoutLodVineFarCullScale, minHalfBand);
-    if (chainU01 < farCullProb)
+// Camera-position-invariant 4->2->1->0 plane collapse for `#` crop grids (LOD_PROFILE_CROP_GRID = 8).
+// Stage 1 (4->2): keeps 1 X-plane + 1 Z-plane per cell; Stage 2 (2->1): keeps the plane facing
+// centerCamRel.xz more head-on (100% camera-rotation invariant); Stage 3 (1->0): smooth far cull.
+public bool evalCropGridCollapse(
+    uint slot,
+    GeneralQuad gq,
+    float3 centerCamRel,
+    float stage1Dist,
+    float stage2Dist,
+    float farCullDist,
+    float minHalfBand)
+{
+    let distSq = dot(centerCamRel, centerCamRel);
+    let centerSec = gq.origin + 0.5 * (gq.edgeU + gq.edgeV);
+    let cell = uint3(clamp(int3(floor(centerSec)), int3(0, 0, 0), int3(15, 15, 15)));
+    let blockKey = (slot << 12u) | (cell.y << 8u) | (cell.z << 4u) | cell.x;
+
+    if (farCullDist > 0.0)
     {
-        return false;
+        let farProb = evalCutoutLodTransitionProb(centerCamRel, distSq, farCullDist, minHalfBand);
+        if (cutoutLodHash01(blockKey ^ 0x517CC1B7u) < farProb)
+        {
+            return false;
+        }
     }
 
-    if (rankFromTop == 0u && belowCount == 0u)
+    let localPos = frac(centerSec);
+    let rawN = cross(gq.edgeU, gq.edgeV);
+    let isXNormal = abs(rawN.x) >= abs(rawN.z);
+    let pairBit = (isXNormal ? localPos.x : localPos.z) >= 0.5 ? 1u : 0u;
+    let keepPairBit = cutoutLodHash01(blockKey ^ 0x9E3779B9u) < 0.5 ? 0u : 1u;
+
+    if (stage1Dist > 0.0 && pairBit != keepPairBit)
     {
-        return true;
+        let s1Prob = evalCutoutLodTransitionProb(centerCamRel, distSq, stage1Dist, minHalfBand);
+        if (cutoutLodHash01(blockKey ^ 0x85EBCA6Bu) < s1Prob)
+        {
+            return false;
+        }
     }
 
-    let lod2Prob = evalCutoutLodTransitionProb(
-        chainTopCamRel, distSq, baseDist * kCutoutLodVineLod2Scale, minHalfBand);
-    let lod1Prob = evalCutoutLodTransitionProb(
-        chainTopCamRel, distSq, baseDist * kCutoutLodVineLod1Scale, minHalfBand);
-    let stride = (chainU01 < lod2Prob) ? 4u : ((chainU01 < lod1Prob) ? 2u : 1u);
-    if ((rankFromTop & (stride - 1u)) != 0u)
+    if (stage2Dist > 0.0)
     {
-        return false;
-    }
-
-    let span = min(stride, belowCount + 1u);
-    if (span <= 1u)
-    {
-        return true;
-    }
-
-    let extraDown = float(span - 1u);
-    if (isVerticalV)
-    {
-        stretchVerticalEdge(outOriginCamRel, outEdgeV, extraDown);
-    }
-    else
-    {
-        stretchVerticalEdge(outOriginCamRel, outEdgeU, extraDown);
+        let preferXNormal = abs(centerCamRel.x) >= abs(centerCamRel.z);
+        if (isXNormal != preferXNormal)
+        {
+            let s2Prob = evalCutoutLodTransitionProb(centerCamRel, distSq, stage2Dist, minHalfBand);
+            if (cutoutLodHash01(blockKey ^ 0xC2B2AE35u) < s2Prob)
+            {
+                return false;
+            }
+        }
     }
     return true;
 }
@@ -412,6 +555,22 @@ public bool evalCutoutLodPreClip(
         case CUTOUT_LOD_SHELL_2:
         case CUTOUT_LOD_SHELL_3:
             return !shouldCullShellQuad(frame, tag, slot, gq, secOrigin, ctx);
+        case LOD_PROFILE_CROP_GRID:
+        {
+            let centerCamRel = quadOriginCamRel + 0.5 * (quadEdgeU + quadEdgeV);
+            let minHalfBand = float(decodeFrameCutoutDitherHalfBandMeters(frame));
+            return evalCropGridCollapse(slot, gq, centerCamRel, 28.0, 52.0, 88.0, minHalfBand);
+        }
+        case LOD_PROFILE_CLEAR_GLASS_INNER:
+        case LOD_PROFILE_STAINED_GLASS_INNER:
+        {
+            uint glassBlockKey;
+            evalCoherentBlockCoord(slot, gq, secOrigin, glassBlockKey, ctx.blockCenterCamRel);
+            ctx.blockDistSq = dot(ctx.blockCenterCamRel, ctx.blockCenterCamRel);
+            ctx.hasBlockMetrics = true;
+            let eff = 48.0 * evalCutoutLodVerticalGain(ctx.blockCenterCamRel, ctx.blockDistSq);
+            return ctx.blockDistSq <= (eff * eff);
+        }
         default:
             return true;
     }
@@ -481,10 +640,6 @@ public bool evalCutoutLodPostClip(
     inout uint effectiveLayer,
     inout RasterQuad rq)
 {
-    if (effectiveLayer != RENDER_LAYER_CUTOUT)
-    {
-        return true;
-    }
     let lodFlags = decodeFrameCutoutLodFlags(frame);
     if ((lodFlags & CUTOUT_LOD_FLAG_ENABLED) == 0u)
     {
@@ -492,6 +647,30 @@ public bool evalCutoutLodPostClip(
     }
 
     let tag = getGeneralCutoutLodTag(gq);
+    if (effectiveLayer == RENDER_LAYER_TRANSLUCENT
+        && tag == LOD_PROFILE_STAINED_GLASS_OUTER
+        && (lodFlags & CUTOUT_LOD_FLAG_OPAQUE_PROMO) != 0u)
+    {
+        var blockCenter = ctx.blockCenterCamRel;
+        var blockDistSq = ctx.blockDistSq;
+        if (!ctx.hasBlockMetrics)
+        {
+            uint glassKey;
+            evalCoherentBlockCoord(slot, gq, secOrigin, glassKey, blockCenter);
+            blockDistSq = dot(blockCenter, blockCenter);
+        }
+        if (pixelArea <= 4u || blockDistSq > (140.0 * 140.0))
+        {
+            effectiveLayer = RENDER_LAYER_OPAQUE;
+            rq.rasterFlags = (RENDER_LAYER_OPAQUE & 0x3u) | (rq.rasterFlags & ~0x3u);
+        }
+        return true;
+    }
+    if (effectiveLayer != RENDER_LAYER_CUTOUT)
+    {
+        return true;
+    }
+
     switch (tag)
     {
         case CUTOUT_LOD_OVERLAY:
@@ -519,4 +698,138 @@ public bool evalCutoutLodPostClip(
         default:
             return true;
     }
+}
+
+// Data-driven LodProfileGpu pre-clip evaluator composing the 4 orthogonal GPU reduction primitives.
+public bool evalLodProfilePreClip(
+    FrameUniforms frame,
+    LodProfileGpu profile,
+    uint slot,
+    uint primId,
+    GeneralQuad gq,
+    float3 secOrigin,
+    inout float3 quadOriginCamRel,
+    inout float3 quadEdgeU,
+    inout float3 quadEdgeV,
+    out CutoutLodEvalCtx ctx)
+{
+    ctx.hasBlockMetrics = false;
+    ctx.blockCenterCamRel = float3(0.0, 0.0, 0.0);
+    ctx.blockDistSq = 0.0;
+
+    let actions = profile.actionAndDist.x;
+    if ((actions & LOD_ACTION_ENABLED) == 0u)
+    {
+        return true;
+    }
+
+    let s1 = float(profile.actionAndDist.y & 0xFFu);
+    let s2 = float((profile.actionAndDist.y >> 8u) & 0xFFu);
+    let farDist = float((profile.actionAndDist.y >> 24u) & 0xFFu);
+    let dither = float((profile.actionAndDist.z >> 16u) & 0xFFu);
+
+    if ((actions & LOD_ACTION_CHAIN_STRETCH) != 0u)
+    {
+        let c1 = float(profile.actionAndDist.w & 0xFFu);
+        let c2 = float((profile.actionAndDist.w >> 8u) & 0xFFu);
+        let cFar = float((profile.actionAndDist.w >> 16u) & 0xFFu);
+        if (!evalChain1dLodStretch(
+                frame, slot, gq, quadOriginCamRel, c1, c2, cFar, dither,
+                quadOriginCamRel, quadEdgeU, quadEdgeV))
+        {
+            return false;
+        }
+    }
+
+    if ((actions & LOD_ACTION_SHELL_CULL) != 0u && s1 > 0.0)
+    {
+        uint blockKey;
+        evalCoherentBlockCoord(slot, gq, secOrigin, blockKey, ctx.blockCenterCamRel);
+        ctx.blockDistSq = dot(ctx.blockCenterCamRel, ctx.blockCenterCamRel);
+        ctx.hasBlockMetrics = true;
+        let eff = s1 * evalCutoutLodVerticalGain(ctx.blockCenterCamRel, ctx.blockDistSq);
+        if (ctx.blockDistSq > (eff * eff))
+        {
+            return false;
+        }
+    }
+
+    if ((actions & LOD_ACTION_PLANE_COLLAPSE) != 0u)
+    {
+        let centerCamRel = quadOriginCamRel + 0.5 * (quadEdgeU + quadEdgeV);
+        let mode = profile.extraParams.x;
+        if (mode == PLANE_COLLAPSE_CROP_GRID)
+        {
+            return evalCropGridCollapse(slot, gq, centerCamRel, s1, s2, farDist, dither);
+        }
+        if (mode == PLANE_COLLAPSE_CROSS)
+        {
+            return !shouldCullClutterQuad(frame, primId, slot, gq, centerCamRel);
+        }
+    }
+
+    if ((actions & LOD_ACTION_FAR_CULL) != 0u && farDist > 0.0)
+    {
+        let centerCamRel = quadOriginCamRel + 0.5 * (quadEdgeU + quadEdgeV);
+        let prob = evalCutoutLodTransitionProb(
+            centerCamRel, dot(centerCamRel, centerCamRel), farDist, dither);
+        if (cutoutLodHash01(primId) < prob)
+        {
+            return false;
+        }
+    }
+    return true;
+}
+
+// Data-driven LodProfileGpu post-clip evaluator (subpixel cull & Cutout/Translucent -> Opaque promotion).
+public bool evalLodProfilePostClip(
+    FrameUniforms frame,
+    LodProfileGpu profile,
+    uint slot,
+    GeneralQuad gq,
+    float3 secOrigin,
+    CutoutLodEvalCtx ctx,
+    uint pixelArea,
+    inout uint effectiveLayer,
+    inout RasterQuad rq)
+{
+    let actions = profile.actionAndDist.x;
+    if ((actions & LOD_ACTION_ENABLED) == 0u)
+    {
+        return true;
+    }
+    let solidifyDist = float(profile.actionAndDist.z & 0xFFu);
+    let subpixelMaxPx = (profile.actionAndDist.z >> 8u) & 0xFFu;
+
+    if ((actions & LOD_ACTION_SUBPIXEL_CULL) != 0u && subpixelMaxPx > 0u && pixelArea <= subpixelMaxPx)
+    {
+        return false;
+    }
+
+    let canPromoteCutout = effectiveLayer == RENDER_LAYER_CUTOUT && (actions & LOD_ACTION_SOLIDIFY_OPAQUE) != 0u;
+    let canPromoteTranslucent = effectiveLayer == RENDER_LAYER_TRANSLUCENT
+        && (actions & LOD_ACTION_TRANSLUCENT_TO_OPAQUE) != 0u;
+    if (canPromoteCutout || canPromoteTranslucent)
+    {
+        var promote = subpixelMaxPx > 0u && pixelArea <= subpixelMaxPx;
+        if (!promote && solidifyDist > 0.0)
+        {
+            var blockCenter = ctx.blockCenterCamRel;
+            var blockDistSq = ctx.blockDistSq;
+            if (!ctx.hasBlockMetrics)
+            {
+                uint key;
+                evalCoherentBlockCoord(slot, gq, secOrigin, key, blockCenter);
+                blockDistSq = dot(blockCenter, blockCenter);
+            }
+            let eff = solidifyDist * evalCutoutLodVerticalGain(blockCenter, blockDistSq);
+            promote = blockDistSq > (eff * eff);
+        }
+        if (promote)
+        {
+            effectiveLayer = RENDER_LAYER_OPAQUE;
+            rq.rasterFlags = (RENDER_LAYER_OPAQUE & 0x3u) | (rq.rasterFlags & ~0x3u);
+        }
+    }
+    return true;
 }

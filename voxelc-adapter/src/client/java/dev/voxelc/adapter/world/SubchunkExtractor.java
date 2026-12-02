@@ -2,12 +2,14 @@ package dev.voxelc.adapter.world;
 
 import dev.voxelc.core.layout.GeneralQuadLayout;
 import dev.voxelc.core.layout.QuadDirection;
+import dev.voxelc.core.lod.MicroLodConfig;
 import dev.voxelc.core.meshing.SectionSnapshot;
 import dev.voxelc.core.meshing.VoxelCoords;
 
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
+import java.util.Set;
 
 /**
  * 3-pass {@code 18^3} padded-skirt subchunk extractor producing pure DTOs for {@code voxelc-core}
@@ -221,6 +223,21 @@ public final class SubchunkExtractor {
         default float[] resolveFluidFlowSpriteUv(FluidQuadExtractor.FluidKind fluidKind) {
             return resolveFluidSpriteUv(fluidKind);
         }
+
+        /** Optional active Micro-LOD configuration for blacklists & overrides (default = built-in). */
+        default MicroLodConfig microLodConfig() {
+            return MicroLodConfig.defaults();
+        }
+
+        /** Optional registry block ID (e.g. {@code "minecraft:wheat"}) for blacklist/override matching. */
+        default String blockId(int x, int y, int z) {
+            return "";
+        }
+
+        /** Optional block tag IDs (e.g. {@code "#minecraft:crops"}) for blacklist/override matching. */
+        default Set<String> blockTags(int x, int y, int z) {
+            return Set.of();
+        }
     }
 
     /**
@@ -383,18 +400,35 @@ public final class SubchunkExtractor {
 
                     BlockClassification bc = cached[pIdx];
                     if (bc.hasStaticModel()) {
-                        for (StaticModelQuad mq : source.extractStaticModelQuads(x, y, z)) {
+                        List<StaticModelQuad> modelQuads = source.extractStaticModelQuads(x, y, z);
+                        boolean isCropGrid = !bc.blocksMotion() && !bc.volumetricCutout()
+                                && PhysicalCutoutLodClassifier.isCropGridCell(modelQuads, x, y, z);
+                        MicroLodConfig lodConfig = source.microLodConfig();
+                        String blockId = source.blockId(x, y, z);
+                        Set<String> blockTags = source.blockTags(x, y, z);
+                        for (StaticModelQuad mq : modelQuads) {
                             if (stream1.size() >= MAX_STREAM1_QUADS) {
                                 break;
                             }
                             int coreIdx = VoxelCoords.coreIndex(x, y, z);
                             int vineRank = vineRankFromTop[coreIdx] & 0xFF;
                             int vineBelow = vineBelowCount[coreIdx] & 0xFF;
-                            int cutoutLodTag = PhysicalCutoutLodClassifier.classifyStaticQuad(
-                                    mq, bc, x, y, z, volumetricCutout, shellDepth, solidOpaque,
-                                    vineRank, vineBelow);
+                            int cutoutLodTag;
+                            if (isCropGrid && mq.renderLayer() == GeneralQuadLayout.LAYER_CUTOUT && !mq.emissive()) {
+                                cutoutLodTag = GeneralQuadLayout.LOD_PROFILE_CROP_GRID;
+                            } else if (mq.renderLayer() == GeneralQuadLayout.LAYER_TRANSLUCENT
+                                    && bc.blocksMotion() && !mq.emissive()) {
+                                cutoutLodTag = GeneralQuadLayout.LOD_PROFILE_STAINED_GLASS_OUTER;
+                            } else {
+                                cutoutLodTag = PhysicalCutoutLodClassifier.classifyStaticQuad(
+                                        mq, bc, x, y, z, volumetricCutout, shellDepth, solidOpaque,
+                                        vineRank, vineBelow);
+                            }
                             if (cutoutLodTag < 0) {
                                 continue;
+                            }
+                            if (lodConfig != null && (!blockId.isEmpty() || !blockTags.isEmpty())) {
+                                cutoutLodTag = lodConfig.resolveProfileId(blockId, blockTags, cutoutLodTag);
                             }
                             if (cutoutLodTag == GeneralQuadLayout.CUTOUT_LOD_VINE) {
                                 int topY = Math.min(15, y + vineRank);
@@ -429,6 +463,7 @@ public final class SubchunkExtractor {
         }
 
         FluidQuadGreedyMerger.mergeInPlace(stream1);
+        Chain1dRunDetector.detectAndTagHorizontalChains(stream1);
         PhysicalCutoutLodClassifier.sortStream1BySurvivalOrder(stream1);
 
         SectionSnapshot snapshot = new SectionSnapshot(

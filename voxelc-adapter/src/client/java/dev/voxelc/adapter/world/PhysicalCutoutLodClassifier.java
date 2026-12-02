@@ -263,6 +263,49 @@ public final class PhysicalCutoutLodClassifier {
         return null;
     }
 
+    /**
+     * Pure physical detector for {@code #}-shaped 4-plane crop grids (wheat, carrots, potatoes,
+     * beetroot, modded crops): returns {@code true} when {@code quads} contains at least 2 interior
+     * X-normal vertical planes and at least 2 interior Z-normal vertical planes inside cell
+     * {@code (x, y, z)}.
+     */
+    public static boolean isCropGridCell(
+            List<SubchunkExtractor.StaticModelQuad> quads, int x, int y, int z
+    ) {
+        if (quads == null || quads.size() < 4) {
+            return false;
+        }
+        int xPlanes = 0;
+        int zPlanes = 0;
+        for (SubchunkExtractor.StaticModelQuad mq : quads) {
+            if (mq.renderLayer() != GeneralQuadLayout.LAYER_CUTOUT || mq.emissive()) {
+                continue;
+            }
+            float euX = mq.p1x() - mq.p0x();
+            float euY = mq.p1y() - mq.p0y();
+            float euZ = mq.p1z() - mq.p0z();
+            float evX = mq.p3x() - mq.p0x();
+            float evY = mq.p3y() - mq.p0y();
+            float evZ = mq.p3z() - mq.p0z();
+            if (Math.abs(euY) <= 0.25f && Math.abs(evY) <= 0.25f) {
+                continue;
+            }
+            QuadDirection dir = resolveVerticalCardinalDir(
+                    euX, euY, euZ, evX, evY, evZ, mq.cardinalHint());
+            if (dir == null) {
+                continue;
+            }
+            float cx = 0.5f * (mq.p1x() + mq.p3x()) - x;
+            float cz = 0.5f * (mq.p1z() + mq.p3z()) - z;
+            if ((dir == QuadDirection.EAST || dir == QuadDirection.WEST) && cx > 0.15f && cx < 0.85f) {
+                xPlanes++;
+            } else if ((dir == QuadDirection.NORTH || dir == QuadDirection.SOUTH) && cz > 0.15f && cz < 0.85f) {
+                zPlanes++;
+            }
+        }
+        return xPlanes >= 2 && zPlanes >= 2;
+    }
+
     private static boolean isVerticalHangingSheet(
             SubchunkExtractor.StaticModelQuad mq, int x, int y, int z
     ) {

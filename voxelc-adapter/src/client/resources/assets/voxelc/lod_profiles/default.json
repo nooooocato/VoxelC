@@ -1,0 +1,17 @@
+{
+  "disabledBlocks": [],
+  "blockOverrides": {},
+  "profiles": {
+    "leaves_shell_0": { "enabled": true, "solidifyDist": 108, "subpixelMaxPx": 16 },
+    "leaves_shell_1": { "enabled": true, "stage1Dist": 112, "solidifyDist": 40, "subpixelMaxPx": 16 },
+    "leaves_shell_2": { "enabled": true, "stage1Dist": 44 },
+    "leaves_shell_3": { "enabled": true, "stage1Dist": 24 },
+    "cross_plant": { "enabled": true, "stage1Dist": 52, "farCullDist": 119, "planeCollapseMode": "cross" },
+    "chain_1d": { "enabled": true, "chainLod1Dist": 47, "chainLod2Dist": 90, "chainFarDist": 202 },
+    "single_face": { "enabled": true, "subpixelMaxPx": 1 },
+    "crop_grid": { "enabled": true, "stage1Dist": 28, "stage2Dist": 52, "farCullDist": 88, "planeCollapseMode": "crop_grid" },
+    "clear_glass_inner": { "enabled": true, "stage1Dist": 48 },
+    "stained_glass_outer": { "enabled": true, "solidifyDist": 140, "subpixelMaxPx": 4 },
+    "stained_glass_inner": { "enabled": true, "stage1Dist": 48 }
+  }
+}

@@ -68,10 +68,14 @@ public final class GeneralQuadLayout {
     /** {@code packedMeta} bit 12: native 3-vertex triangle primitive. */
     public static final int META_IS_TRIANGLE = 1 << 12;
 
-    /** Bit shift of the 3-bit {@code cutoutLodTag} field ({@code packedMeta[15:13]}). */
+    /** Bit shift of the low 3 bits of {@code lodProfileId} ({@code packedMeta[15:13]}). */
     public static final int CUTOUT_LOD_SHIFT = 13;
-    /** Bit mask of the 3-bit {@code cutoutLodTag} field ({@code packedMeta[15:13]}). */
+    /** Bit mask of the low 3 bits of {@code lodProfileId} ({@code packedMeta[15:13]}). */
     public static final int CUTOUT_LOD_MASK = 0x7;
+    /** Reclaimed bit 11 carrying bit 3 of the 4-bit {@code lodProfileId} ({@code 0..15}). */
+    public static final int LOD_PROFILE_HIGH_BIT = 1 << 11;
+    /** Maximum 4-bit {@code lodProfileId} value ({@code 15}). */
+    public static final int LOD_PROFILE_MAX = 0xF;
 
     /** Cutout LOD tag 0: Protected / Default (glass, bars, colliding, dynamic, unknown). */
     public static final int CUTOUT_LOD_PROTECTED = 0;
@@ -83,14 +87,29 @@ public final class GeneralQuadLayout {
     public static final int CUTOUT_LOD_SHELL_2 = 3;
     /** Cutout LOD tag 4: Volumetric high-fill Shell 3 (3 blocks deep inside volume). */
     public static final int CUTOUT_LOD_SHELL_3 = 4;
-    /** Cutout LOD tag 5: Non-solid foliage/decoration clutter (distance-thinned, never promoted). */
+    /** Cutout LOD tag 5: Non-solid foliage/decoration clutter (cross 2->1->0 / distance-thinned). */
     public static final int CUTOUT_LOD_CLUTTER = 5;
-    /** Cutout LOD tag 6: Vertical hanging vine chain (bottom-up decimated + top-down stretched). */
+    /** Cutout LOD tag 6: X/Y/Z 1D continuous chain (vines, straight rails, redstone). */
     public static final int CUTOUT_LOD_VINE = 6;
     /** Backward-compatible alias for Cutout LOD tag 6 ({@link #CUTOUT_LOD_VINE}). */
     public static final int CUTOUT_LOD_RESERVED = CUTOUT_LOD_VINE;
-    /** Cutout LOD tag 7: Solid-backed non-colliding overlay (sub-pixel culled, never promoted). */
+    /** Cutout LOD tag 7: Solid-backed non-colliding single-face overlay (sub-pixel/far culled). */
     public static final int CUTOUT_LOD_OVERLAY = 7;
+    /** Micro-LOD profile 8: Crop {@code #} 4-plane grid (4->2->1->0 plane collapse + far cull). */
+    public static final int LOD_PROFILE_CROP_GRID = 8;
+    /** Micro-LOD profile 9: Clear glass inner multi-layer shell (mid-distance cull). */
+    public static final int LOD_PROFILE_CLEAR_GLASS_INNER = 9;
+    /** Micro-LOD profile 10: Stained glass outer skin (extreme far/sub-pixel Bin 1 -> Bin 0 solidify). */
+    public static final int LOD_PROFILE_STAINED_GLASS_OUTER = 10;
+    /** Micro-LOD profile 11: Stained glass inner multi-layer shell (mid-distance cull). */
+    public static final int LOD_PROFILE_STAINED_GLASS_INNER = 11;
+
+    /** 1D continuous chain axis: vertical Y (hanging vines, curtains). */
+    public static final int CHAIN_AXIS_Y = 0;
+    /** 1D continuous chain axis: horizontal X (straight rails, redstone). */
+    public static final int CHAIN_AXIS_X = 1;
+    /** 1D continuous chain axis: horizontal Z (straight rails, redstone). */
+    public static final int CHAIN_AXIS_Z = 2;
 
     /** Stream 2 {@code overlayFlags} bit 0: hurt flash overlay. */
     public static final int OVERLAY_HURT_FLASH = 1 << 0;
@@ -212,26 +231,60 @@ public final class GeneralQuadLayout {
         LayoutBuffers.requireRange("renderLayer", renderLayer, 0, 2);
         LayoutBuffers.requireRange("alphaCutoffMode", alphaCutoffMode, 0, 3);
         LayoutBuffers.requireRange("normalDirHint", normalDirHint, 0, 6);
-        LayoutBuffers.requireRange("cutoutLodTag", cutoutLodTag, 0, CUTOUT_LOD_MASK);
+        LayoutBuffers.requireRange("cutoutLodTag", cutoutLodTag, 0, LOD_PROFILE_MAX);
         LayoutBuffers.requireRange("textureSlot", textureSlot, 0, 0xFFFF);
+        int highProfileBit = (cutoutLodTag & 0x8) != 0 ? LOD_PROFILE_HIGH_BIT : 0;
         return renderLayer
                 | (alphaCutoffMode << 2)
                 | (doubleSided ? META_DOUBLE_SIDED : 0)
                 | (isCameraRelative ? META_IS_CAMERA_RELATIVE : 0)
                 | (useSmoothLightGrid ? META_USE_SMOOTH_LIGHT_GRID : 0)
                 | (disableDirShade ? META_DISABLE_DIR_SHADE : 0)
-                | (normalDirHint << 8)
+                | ((normalDirHint & 0x7) << 8)
+                | highProfileBit
                 | (isTriangle ? META_IS_TRIANGLE : 0)
-                | (cutoutLodTag << CUTOUT_LOD_SHIFT)
+                | ((cutoutLodTag & CUTOUT_LOD_MASK) << CUTOUT_LOD_SHIFT)
                 | (textureSlot << 16);
     }
 
-    /** @return packed {@code packedLight} word for {@link #CUTOUT_LOD_VINE} quads. */
-    public static int packVineChainLight(int cutoutMaskId, int rankFromTop, int belowCount, int colId) {
+    /**
+     * Packs {@code packedLight} for generalized X/Y/Z 1D continuous chain quads
+     * ({@link #CUTOUT_LOD_VINE}, strictly guarded by {@code dirHint < 6}):
+     * {@code [15:0]=cutoutMaskId, [19:16]=rank, [23:20]=remaining, [25:24]=axis, [31:26]=strandHash6}.
+     */
+    public static int packChain1dLight(
+            int cutoutMaskId, int rankFromStart, int remainingCount, int chainAxis, int strandHash6) {
+        LayoutBuffers.requireRange("chainAxis", chainAxis, 0, 3);
         return (cutoutMaskId & 0xFFFF)
-                | ((rankFromTop & 0xF) << 16)
-                | ((belowCount & 0xF) << 20)
-                | ((colId & 0xFF) << 24);
+                | ((rankFromStart & 0xF) << 16)
+                | ((remainingCount & 0xF) << 20)
+                | ((chainAxis & 0x3) << 24)
+                | ((strandHash6 & 0x3F) << 26);
+    }
+
+    /** @return packed {@code packedLight} word for vertical Y-axis {@link #CUTOUT_LOD_VINE} quads. */
+    public static int packVineChainLight(int cutoutMaskId, int rankFromTop, int belowCount, int colId) {
+        return packChain1dLight(cutoutMaskId, rankFromTop, belowCount, CHAIN_AXIS_Y, colId & 0x3F);
+    }
+
+    /** @param packedLight packed word @return 4-bit rank from chain start ({@code 0..15}). */
+    public static int chain1dRank(int packedLight) {
+        return (packedLight >>> 16) & 0xF;
+    }
+
+    /** @param packedLight packed word @return 4-bit remaining quads after this quad ({@code 0..15}). */
+    public static int chain1dRemaining(int packedLight) {
+        return (packedLight >>> 20) & 0xF;
+    }
+
+    /** @param packedLight packed word @return 2-bit chain axis ({@code 0=Y, 1=X, 2=Z}). */
+    public static int chain1dAxis(int packedLight) {
+        return (packedLight >>> 24) & 0x3;
+    }
+
+    /** @param packedLight packed word @return 6-bit per-strand hash ({@code 0..63}). */
+    public static int chain1dStrandHash(int packedLight) {
+        return (packedLight >>> 26) & 0x3F;
     }
 
     /** @param packedMeta packed word @return render layer ({@code 0..2}). */
@@ -266,7 +319,7 @@ public final class GeneralQuadLayout {
 
     /** @param packedMeta packed word @return normal direction hint ({@code 0..6}). */
     public static int normalDirHint(int packedMeta) {
-        return (packedMeta >>> 8) & 0xF;
+        return (packedMeta >>> 8) & 0x7;
     }
 
     /** @param packedMeta packed word @return {@code true} if primitive is a native triangle. */
@@ -274,9 +327,16 @@ public final class GeneralQuadLayout {
         return (packedMeta & META_IS_TRIANGLE) != 0;
     }
 
-    /** @param packedMeta packed word @return 3-bit Cutout LOD tag ({@code 0..7}). */
+    /** @param packedMeta packed word @return 4-bit Micro-LOD profile ID ({@code 0..15}). */
+    public static int lodProfileId(int packedMeta) {
+        int low = (packedMeta >>> CUTOUT_LOD_SHIFT) & CUTOUT_LOD_MASK;
+        int high = (packedMeta & LOD_PROFILE_HIGH_BIT) != 0 ? 0x8 : 0;
+        return low | high;
+    }
+
+    /** @param packedMeta packed word @return 4-bit Cutout/Micro-LOD profile ID ({@code 0..15}). */
     public static int cutoutLodTag(int packedMeta) {
-        return (packedMeta >>> CUTOUT_LOD_SHIFT) & CUTOUT_LOD_MASK;
+        return lodProfileId(packedMeta);
     }
 
     /** @param packedMeta packed word @return bindless texture slot ({@code 0..65,535}). */

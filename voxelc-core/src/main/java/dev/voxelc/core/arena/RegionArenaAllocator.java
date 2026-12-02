@@ -76,11 +76,23 @@ public final class RegionArenaAllocator {
      * @param count  number of slots ({@code 0} is a no-op)
      */
     public void free(int offset, int count) {
+        freeAndMergedLength(offset, count);
+    }
+
+    /**
+     * Frees {@code count} contiguous slots starting at {@code offset}, coalesces adjacent free
+     * spans, and returns the resulting contiguous merged free-span length (or {@code 0} if {@code count == 0}).
+     *
+     * @param offset starting slot offset
+     * @param count  number of slots ({@code 0} is a no-op)
+     * @return length of the coalesced free span containing {@code offset}
+     */
+    public int freeAndMergedLength(int offset, int count) {
         if (count < 0) {
             throw new IllegalArgumentException("count must be >= 0, got " + count);
         }
         if (count == 0) {
-            return;
+            return 0;
         }
         if (offset < 0 || offset > capacity - count) {
             throw new IndexOutOfBoundsException(
@@ -117,6 +129,7 @@ public final class RegionArenaAllocator {
 
         freeByOffset.put(mergedStart, mergedLen);
         usedSlots -= count;
+        return mergedLen;
     }
 
     /**

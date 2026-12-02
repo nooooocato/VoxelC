@@ -41,6 +41,13 @@ public final class VmaRegionArena implements SectionSortOrder.ResidentSectionSou
     }
 
     private static final long HIGH_WATER_PERCENT = 92L;
+    private static final int MAX_EVICTIONS_PER_ALLOC = 128;
+
+    private enum EvictionPoolKind {
+        SECTION_SLOT,
+        VOXEL_QUADS,
+        GENERAL_QUADS
+    }
 
     private final ArenaPoolBackend backend;
     private final int maxResidentSections;
@@ -110,6 +117,10 @@ public final class VmaRegionArena implements SectionSortOrder.ResidentSectionSou
             ToIntFunction<SectionKey> chebyshevDistFn
     ) {
         Objects.requireNonNull(key, "key");
+        if (voxelQuadCount > voxelQuadAllocator.capacity()
+                || generalQuadCount > generalQuadAllocator.capacity()) {
+            return null;
+        }
         boolean incomingInFrustum = inFrustumFn.test(key);
         int incomingDist = chebyshevDistFn.applyAsInt(key);
         ResidentSection existing = residents.get(key);
@@ -122,21 +133,17 @@ public final class VmaRegionArena implements SectionSortOrder.ResidentSectionSou
             if (isAboveHighWater() && !incomingInFrustum) {
                 return null;
             }
-            sectionSlot = ArenaEvictionHelper.allocateWithEviction(
-                    () -> sectionSlotAllocator.allocate(1),
-                    () -> buildCandidates(key, incomingInFrustum, incomingDist, inFrustumFn, chebyshevDistFn),
-                    this::evictSection
-            );
+            sectionSlot = allocatePoolWithEviction(
+                    EvictionPoolKind.SECTION_SLOT, 1, key,
+                    incomingInFrustum, incomingDist, inFrustumFn, chebyshevDistFn);
             if (sectionSlot < 0 || sectionSlot >= PrimId.MAX_RESIDENT_SECTIONS) {
                 return null;
             }
         }
 
-        int voxelOffset = ArenaEvictionHelper.allocateWithEviction(
-                () -> voxelQuadAllocator.allocate(voxelQuadCount),
-                () -> buildCandidates(key, incomingInFrustum, incomingDist, inFrustumFn, chebyshevDistFn),
-                this::evictSection
-        );
+        int voxelOffset = allocatePoolWithEviction(
+                EvictionPoolKind.VOXEL_QUADS, voxelQuadCount, key,
+                incomingInFrustum, incomingDist, inFrustumFn, chebyshevDistFn);
         if (voxelOffset < 0) {
             if (existing == null) {
                 sectionSlotAllocator.free(sectionSlot, 1);
@@ -146,11 +153,9 @@ public final class VmaRegionArena implements SectionSortOrder.ResidentSectionSou
             return null;
         }
 
-        int generalOffset = ArenaEvictionHelper.allocateWithEviction(
-                () -> generalQuadAllocator.allocate(generalQuadCount),
-                () -> buildCandidates(key, incomingInFrustum, incomingDist, inFrustumFn, chebyshevDistFn),
-                this::evictSection
-        );
+        int generalOffset = allocatePoolWithEviction(
+                EvictionPoolKind.GENERAL_QUADS, generalQuadCount, key,
+                incomingInFrustum, incomingDist, inFrustumFn, chebyshevDistFn);
         if (generalOffset < 0) {
             voxelQuadAllocator.free(voxelOffset, voxelQuadCount);
             if (existing == null) {
@@ -222,30 +227,70 @@ public final class VmaRegionArena implements SectionSortOrder.ResidentSectionSou
         return maxResidentSections;
     }
 
-    private List<ArenaEvictionHelper.ResidentCandidate<SectionKey>> buildCandidates(
+    private int allocatePoolWithEviction(
+            EvictionPoolKind poolKind,
+            int requestedCount,
             SectionKey protectedKey,
             boolean incomingInFrustum,
             int incomingDist,
             Predicate<SectionKey> inFrustumFn,
             ToIntFunction<SectionKey> chebyshevDistFn
     ) {
-        List<ArenaEvictionHelper.ResidentCandidate<SectionKey>> list = new ArrayList<>(residents.size());
+        RegionArenaAllocator allocator = switch (poolKind) {
+            case SECTION_SLOT -> sectionSlotAllocator;
+            case VOXEL_QUADS -> voxelQuadAllocator;
+            case GENERAL_QUADS -> generalQuadAllocator;
+        };
+        int offset = allocator.allocate(requestedCount);
+        if (offset >= 0 || requestedCount > allocator.capacity()) {
+            return offset;
+        }
+
+        List<ArenaEvictionHelper.ResidentCandidate<SectionKey>> candidates =
+                new ArrayList<>(Math.min(residents.size(), 1024));
+        long totalEvictableSlots = 0L;
         for (ResidentSection sec : residents.values()) {
-            if (!sec.key().equals(protectedKey)) {
-                boolean secInFrustum = inFrustumFn.test(sec.key());
-                int secDist = chebyshevDistFn.applyAsInt(sec.key());
-                if (secInFrustum && (!incomingInFrustum || secDist <= incomingDist)) {
-                    continue;
+            if (sec.key().equals(protectedKey)) {
+                continue;
+            }
+            int contribution = switch (poolKind) {
+                case SECTION_SLOT -> 1;
+                case VOXEL_QUADS -> sec.voxelQuadCount();
+                case GENERAL_QUADS -> sec.generalQuadCount();
+            };
+            if (contribution <= 0) {
+                continue;
+            }
+            boolean secInFrustum = inFrustumFn.test(sec.key());
+            int secDist = chebyshevDistFn.applyAsInt(sec.key());
+            if (secInFrustum && (!incomingInFrustum || secDist <= incomingDist)) {
+                continue;
+            }
+            totalEvictableSlots += contribution;
+            candidates.add(new ArenaEvictionHelper.ResidentCandidate<>(
+                    sec.key(),
+                    secInFrustum,
+                    slotLastUsedFrame[sec.sectionSlot()],
+                    secDist
+            ));
+        }
+
+        if (candidates.isEmpty() || (long) allocator.freeSlots() + totalEvictableSlots < requestedCount) {
+            return -1;
+        }
+
+        candidates.sort(ArenaEvictionHelper.evictionOrder());
+        int limit = Math.min(candidates.size(), MAX_EVICTIONS_PER_ALLOC);
+        for (int i = 0; i < limit; i++) {
+            int mergedSpan = evictSectionAndMeasurePool(candidates.get(i).key(), poolKind);
+            if (mergedSpan >= requestedCount) {
+                offset = allocator.allocate(requestedCount);
+                if (offset >= 0) {
+                    return offset;
                 }
-                list.add(new ArenaEvictionHelper.ResidentCandidate<>(
-                        sec.key(),
-                        secInFrustum,
-                        slotLastUsedFrame[sec.sectionSlot()],
-                        secDist
-                ));
             }
         }
-        return list;
+        return -1;
     }
 
     /**
@@ -255,14 +300,20 @@ public final class VmaRegionArena implements SectionSortOrder.ResidentSectionSou
      * @return {@code true} if the section was resident and evicted
      */
     public boolean evictSection(SectionKey key) {
+        return evictSectionAndMeasurePool(key, null) >= 0;
+    }
+
+    private int evictSectionAndMeasurePool(SectionKey key, EvictionPoolKind measuredPool) {
         ResidentSection removed = residents.remove(key);
         if (removed == null) {
-            return false;
+            return -1;
         }
         slotIndex.remove(key.sx(), key.sy(), key.sz());
-        voxelQuadAllocator.free(removed.voxelQuadOffset(), removed.voxelQuadCount());
-        generalQuadAllocator.free(removed.generalQuadOffset(), removed.generalQuadCount());
-        sectionSlotAllocator.free(removed.sectionSlot(), 1);
+        int voxelMerged = voxelQuadAllocator.freeAndMergedLength(
+                removed.voxelQuadOffset(), removed.voxelQuadCount());
+        int generalMerged = generalQuadAllocator.freeAndMergedLength(
+                removed.generalQuadOffset(), removed.generalQuadCount());
+        int slotMerged = sectionSlotAllocator.freeAndMergedLength(removed.sectionSlot(), 1);
         slotToResident[removed.sectionSlot()] = null;
         slotLastUsedFrame[removed.sectionSlot()] = 0L;
         mutationVersion++;
@@ -272,7 +323,15 @@ public final class VmaRegionArena implements SectionSortOrder.ResidentSectionSou
         metaScratch.position(0).limit(SectionMetaLayout.BYTE_SIZE);
         backend.writePool(ArenaPoolId.SECTION_META,
                 (long) removed.sectionSlot() * SectionMetaLayout.BYTE_SIZE, metaScratch);
-        return true;
+
+        if (measuredPool == null) {
+            return 0;
+        }
+        return switch (measuredPool) {
+            case SECTION_SLOT -> slotMerged;
+            case VOXEL_QUADS -> voxelMerged;
+            case GENERAL_QUADS -> generalMerged;
+        };
     }
 
     /**

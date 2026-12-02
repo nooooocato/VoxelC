@@ -52,6 +52,9 @@ public final class MinecraftSubchunkSource implements SubchunkExtractor.Subchunk
     private final SmoothBlockLighter smoothLighter = new SmoothBlockLighter();
     private final QuadInstance quadInstance = new QuadInstance();
     private final VanillaFluidQuadBridge fluidQuadBridge = new VanillaFluidQuadBridge();
+    private final RandomSource blockSeedRandom = RandomSource.create(0L);
+    private final List<BlockStateModelPart> reusableParts = new ArrayList<>(4);
+    private final List<SubchunkExtractor.StaticModelQuad> reusableModelQuads = new ArrayList<>(16);
     private final int[] biomePalette = new int[256];
     private int biomePaletteCount = 1;
     private final int[] blockTintRgbCache = new int[4096];
@@ -273,9 +276,10 @@ public final class MinecraftSubchunkSource implements SubchunkExtractor.Subchunk
         if (model == null) {
             return List.of();
         }
-        List<BlockStateModelPart> parts = new ArrayList<>(2);
-        model.collectParts(RandomSource.create(state.getSeed(mutablePos)), parts);
-        if (parts.isEmpty()) {
+        reusableParts.clear();
+        blockSeedRandom.setSeed(state.getSeed(mutablePos));
+        model.collectParts(blockSeedRandom, reusableParts);
+        if (reusableParts.isEmpty()) {
             return List.of();
         }
 
@@ -289,17 +293,17 @@ public final class MinecraftSubchunkSource implements SubchunkExtractor.Subchunk
         boolean aoEnabled = mc.options == null || mc.options.ambientOcclusion().get();
         boolean useAo = aoEnabled
                 && state.getLightEmission() == 0
-                && parts.getFirst().useAmbientOcclusion();
+                && reusableParts.getFirst().useAmbientOcclusion();
         if (useAo) {
             smoothLighter.prepareBlock(region, state, wx, wy, wz);
         }
-        List<SubchunkExtractor.StaticModelQuad> out = new ArrayList<>();
+        reusableModelQuads.clear();
 
-        for (BlockStateModelPart part : parts) {
+        for (BlockStateModelPart part : reusableParts) {
             mutablePos.set(wx, wy, wz);
             collectLitStaticQuads(
                     part.getQuads(null), state, baseX, baseY, baseZ, null,
-                    foliageTint, layer, emissive, useAo, out);
+                    foliageTint, layer, emissive, useAo, reusableModelQuads);
             for (Direction mcDir : ALL_DIRECTIONS) {
                 QuadDirection qDir = fromMcDirection(mcDir);
                 mutablePos.set(wx + qDir.normalX(), wy + qDir.normalY(), wz + qDir.normalZ());
@@ -313,10 +317,10 @@ public final class MinecraftSubchunkSource implements SubchunkExtractor.Subchunk
                 mutablePos.set(wx, wy, wz);
                 collectLitStaticQuads(
                         faceQuads, state, baseX, baseY, baseZ, qDir,
-                        foliageTint, layer, emissive, useAo, out);
+                        foliageTint, layer, emissive, useAo, reusableModelQuads);
             }
         }
-        return out;
+        return reusableModelQuads;
     }
 
     /**

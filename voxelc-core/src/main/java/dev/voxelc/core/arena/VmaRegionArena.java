@@ -4,6 +4,7 @@ import dev.voxelc.core.layout.GeneralQuadLayout;
 import dev.voxelc.core.layout.PrimId;
 import dev.voxelc.core.layout.QuadData;
 import dev.voxelc.core.layout.SectionMetaLayout;
+import dev.voxelc.core.visibility.SectionVisibilityBuilder;
 import dev.voxelc.core.vulkan.compute.SectionSortOrder;
 
 import java.nio.ByteBuffer;
@@ -58,6 +59,7 @@ public final class VmaRegionArena implements SectionSortOrder.ResidentSectionSou
     private final SectionSlotIndex slotIndex = new SectionSlotIndex(1024);
     private final ResidentSection[] slotToResident = new ResidentSection[PrimId.MAX_RESIDENT_SECTIONS];
     private final long[] slotLastUsedFrame = new long[PrimId.MAX_RESIDENT_SECTIONS];
+    private final short[] slotVisibilityMasks = new short[PrimId.MAX_RESIDENT_SECTIONS];
     private final ByteBuffer metaScratch =
             ByteBuffer.allocate(SectionMetaLayout.BYTE_SIZE).order(ByteOrder.LITTLE_ENDIAN);
     private boolean occupancyBitmapEnabled;
@@ -82,6 +84,7 @@ public final class VmaRegionArena implements SectionSortOrder.ResidentSectionSou
         this.voxelQuadAllocator = new RegionArenaAllocator(quadCapacity);
         this.generalQuadAllocator = new RegionArenaAllocator(
                 VmaBufferFactory.staticGeneralQuadCapacity(quadCapacity));
+        Arrays.fill(this.slotVisibilityMasks, SectionVisibilityBuilder.ALL_VISIBLE);
     }
 
     /**
@@ -115,6 +118,31 @@ public final class VmaRegionArena implements SectionSortOrder.ResidentSectionSou
             long frameIndex,
             Predicate<SectionKey> inFrustumFn,
             ToIntFunction<SectionKey> chebyshevDistFn
+    ) {
+        return uploadSection(
+                key, voxelQuads, voxelQuadCount, generalQuads, generalQuadCount,
+                occupancy, lightGrid, biomePalette, hasTranslucent, frameIndex,
+                inFrustumFn, chebyshevDistFn, SectionVisibilityBuilder.ALL_VISIBLE);
+    }
+
+    /**
+     * Uploads or re-uploads a compiled section with its precomputed 15-bit {@code visibilityMask}
+     * (FR-4.1, stored CPU-side per slot with zero GPU struct layout change).
+     */
+    public ResidentSection uploadSection(
+            SectionKey key,
+            ByteBuffer voxelQuads,
+            int voxelQuadCount,
+            ByteBuffer generalQuads,
+            int generalQuadCount,
+            ByteBuffer occupancy,
+            ByteBuffer lightGrid,
+            ByteBuffer biomePalette,
+            boolean hasTranslucent,
+            long frameIndex,
+            Predicate<SectionKey> inFrustumFn,
+            ToIntFunction<SectionKey> chebyshevDistFn,
+            short visibilityMask
     ) {
         Objects.requireNonNull(key, "key");
         if (voxelQuadCount > voxelQuadAllocator.capacity()
@@ -198,6 +226,7 @@ public final class VmaRegionArena implements SectionSortOrder.ResidentSectionSou
         slotIndex.put(key.sx(), key.sy(), key.sz(), sectionSlot);
         slotToResident[sectionSlot] = updated;
         slotLastUsedFrame[sectionSlot] = frameIndex;
+        slotVisibilityMasks[sectionSlot] = visibilityMask;
         mutationVersion++;
         return updated;
     }
@@ -316,6 +345,7 @@ public final class VmaRegionArena implements SectionSortOrder.ResidentSectionSou
         int slotMerged = sectionSlotAllocator.freeAndMergedLength(removed.sectionSlot(), 1);
         slotToResident[removed.sectionSlot()] = null;
         slotLastUsedFrame[removed.sectionSlot()] = 0L;
+        slotVisibilityMasks[removed.sectionSlot()] = SectionVisibilityBuilder.ALL_VISIBLE;
         mutationVersion++;
 
         metaScratch.clear();
@@ -484,6 +514,14 @@ public final class VmaRegionArena implements SectionSortOrder.ResidentSectionSou
         return generalQuadAllocator.usedSlots() > 0;
     }
 
+    /** Returns the CPU-side 15-bit 6-face visibility mask for {@code slot} (defaults to {@link SectionVisibilityBuilder#ALL_VISIBLE}). */
+    public short visibilityMask(int slot) {
+        if (slot < 0 || slot >= slotVisibilityMasks.length || slotToResident[slot] == null) {
+            return SectionVisibilityBuilder.ALL_VISIBLE;
+        }
+        return slotVisibilityMasks[slot];
+    }
+
     /** @return count of currently resident sections. */
     public int residentCount() {
         return residents.size();
@@ -567,6 +605,7 @@ public final class VmaRegionArena implements SectionSortOrder.ResidentSectionSou
         slotIndex.clear();
         Arrays.fill(slotToResident, null);
         Arrays.fill(slotLastUsedFrame, 0L);
+        Arrays.fill(slotVisibilityMasks, SectionVisibilityBuilder.ALL_VISIBLE);
         mutationVersion++;
         sectionSlotAllocator.reset();
         voxelQuadAllocator.reset();

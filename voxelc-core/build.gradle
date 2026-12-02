@@ -29,3 +29,12 @@ dependencies {
     testRuntimeOnly libs.junit.platform.launcher
     testRuntimeOnly libs.slf4j.simple
 }
+
+tasks.withType(JavaCompile).configureEach {
+    options.release = null
+    options.compilerArgs.addAll(['--add-modules', 'jdk.incubator.vector'])
+}
+
+tasks.withType(Test).configureEach {
+    jvmArgs '--add-modules=jdk.incubator.vector'
+}

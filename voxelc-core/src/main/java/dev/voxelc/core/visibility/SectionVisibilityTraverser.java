@@ -40,6 +40,7 @@ public final class SectionVisibilityTraverser {
     }
 
     private static final int MAX_QUEUE_CAPACITY = 131_072;
+    private static final int FAR_CULL_BATCH_SIZE = 64;
     private static final int GRID_DIM = 2 * MAX_BFS_DISTANCE + 1; // 65
     private static final int GRID_SLICE = GRID_DIM * GRID_DIM;    // 4,225
     private static final int AIR_BITSET_WORDS = (GRID_SLICE * GRID_DIM + 63) >>> 6; // 4,292 longs (~33.5 KB)
@@ -61,6 +62,12 @@ public final class SectionVisibilityTraverser {
 
     /** Camera-centered 65×65×65 3D bitset (~33.5 KB, L1/L2 resident) for zero-hash air deduplication. */
     private final long[] airVisitedBits = new long[AIR_BITSET_WORDS];
+
+    /** Zero-allocation SoA scratch buffers for explicit SIMD batch frustum culling of far/LOD sections. */
+    private final float[] farBatchMinX = new float[FAR_CULL_BATCH_SIZE];
+    private final float[] farBatchMinY = new float[FAR_CULL_BATCH_SIZE];
+    private final float[] farBatchMinZ = new float[FAR_CULL_BATCH_SIZE];
+    private final int[] farBatchSlots = new int[FAR_CULL_BATCH_SIZE];
 
     private int currentStamp;
 
@@ -249,8 +256,9 @@ public final class SectionVisibilityTraverser {
             }
         }
 
-        // 3. Far-field / LOD bypass: resident sections beyond bfsMaxDistance merge via frustum culling.
+        // 3. Far-field / LOD bypass: resident sections beyond bfsMaxDistance merge via SIMD batch frustum culling.
         if (effectiveMaxFrustumDist > effectiveBfsDist && outCount < outSlots.length) {
+            int batchCount = 0;
             for (int slot = 0; slot < bound && outCount < outSlots.length; slot++) {
                 if (slotEmittedStamp[slot] == stamp || !arena.isActive(slot)) {
                     continue;
@@ -262,14 +270,37 @@ public final class SectionVisibilityTraverser {
                     continue;
                 }
                 int sy = arena.sectionY(slot);
-                if (SectionFrustumCuller.intersectsSection(frustumPlanes, sx, sy, sz, camX, camY, camZ)) {
-                    slotEmittedStamp[slot] = stamp;
-                    outSlots[outCount++] = slot;
+                farBatchMinX[batchCount] = (float) ((sx << 4) - camX);
+                farBatchMinY[batchCount] = (float) ((sy << 4) - camY);
+                farBatchMinZ[batchCount] = (float) ((sz << 4) - camZ);
+                farBatchSlots[batchCount] = slot;
+                batchCount++;
+                if (batchCount == FAR_CULL_BATCH_SIZE) {
+                    outCount = flushFarBatch(frustumPlanes, batchCount, stamp, outSlots, outCount);
+                    batchCount = 0;
                 }
+            }
+            if (batchCount > 0 && outCount < outSlots.length) {
+                outCount = flushFarBatch(frustumPlanes, batchCount, stamp, outSlots, outCount);
             }
         }
 
         return outCount;
+    }
+
+    private int flushFarBatch(
+            float[] frustumPlanes,
+            int batchCount,
+            int stamp,
+            int[] outSlots,
+            int outCount
+    ) {
+        int newOutCount = SectionFrustumCuller.filterIntersectingBatch(
+                frustumPlanes, farBatchMinX, farBatchMinY, farBatchMinZ, farBatchSlots, batchCount, outSlots, outCount);
+        for (int i = outCount; i < newOutCount; i++) {
+            slotEmittedStamp[outSlots[i]] = stamp;
+        }
+        return newOutCount;
     }
 
     private int emitImmediateNeighbors(

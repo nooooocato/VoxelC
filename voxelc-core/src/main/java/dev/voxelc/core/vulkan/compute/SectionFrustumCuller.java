@@ -1,5 +1,7 @@
 package dev.voxelc.core.vulkan.compute;
 
+import dev.voxelc.core.simd.VectorApiSupport;
+
 import java.util.Objects;
 
 /**
@@ -66,5 +68,63 @@ public final class SectionFrustumCuller {
             }
         }
         return true;
+    }
+
+    /**
+     * Evaluates a single camera-relative 16×16×16 section AABB {@code [min, min + 16]} against the 6
+     * frustum planes in single-precision float.
+     */
+    public static boolean intersectsRelativeBox(float[] frustumPlanes, float minX, float minY, float minZ) {
+        float maxX = minX + 16.0f;
+        float maxY = minY + 16.0f;
+        float maxZ = minZ + 16.0f;
+        for (int i = 0; i < 6; i++) {
+            int base = i << 2;
+            float nx = frustumPlanes[base];
+            float ny = frustumPlanes[base + 1];
+            float nz = frustumPlanes[base + 2];
+            float d = frustumPlanes[base + 3];
+            float px = nx >= 0.0f ? maxX : minX;
+            float py = ny >= 0.0f ? maxY : minY;
+            float pz = nz >= 0.0f ? maxZ : minZ;
+            if (Math.fma(nx, px, Math.fma(ny, py, Math.fma(nz, pz, d))) < 0.0f) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /**
+     * Batch-filters {@code count} camera-relative 16×16×16 section AABBs against the 6 frustum
+     * planes, dispatching to explicit JDK 25 Vector API SIMD FMA when {@code jdk.incubator.vector}
+     * is available and falling back seamlessly to scalar FMA otherwise.
+     *
+     * @return updated output write cursor in {@code outSlots}
+     */
+    public static int filterIntersectingBatch(
+            float[] frustumPlanes,
+            float[] minX,
+            float[] minY,
+            float[] minZ,
+            int[] candidateSlots,
+            int count,
+            int[] outSlots,
+            int outOffset
+    ) {
+        if (count <= 0 || outOffset >= outSlots.length) {
+            return outOffset;
+        }
+        if (VectorApiSupport.isAvailable()) {
+            return SectionFrustumVectorKernel.filterIntersectingBatch(
+                    frustumPlanes, minX, minY, minZ, candidateSlots, count, outSlots, outOffset);
+        }
+        int out = outOffset;
+        int outLimit = outSlots.length;
+        for (int i = 0; i < count && out < outLimit; i++) {
+            if (intersectsRelativeBox(frustumPlanes, minX[i], minY[i], minZ[i])) {
+                outSlots[out++] = candidateSlots[i];
+            }
+        }
+        return out;
     }
 }

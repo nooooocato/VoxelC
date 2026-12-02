@@ -2,6 +2,7 @@ package dev.voxelc.core.visibility;
 
 import dev.voxelc.core.layout.QuadDirection;
 import dev.voxelc.core.meshing.VoxelCoords;
+import dev.voxelc.core.simd.VectorApiSupport;
 
 import java.util.Arrays;
 import java.util.Objects;
@@ -180,11 +181,14 @@ public final class SectionVisibilityBuilder {
         }
 
         int resultMask = 0;
+        boolean useVectorApi = VectorApiSupport.isAvailable();
         for (int w = 0; w < WORDS; w++) {
             long boundaryOpen = open[w] & BOUNDARY_MASK[w];
             while (boundaryOpen != 0L) {
                 long seedBit = boundaryOpen & -boundaryOpen;
-                int touchedFaces = floodComponentSwar(w, seedBit, open, comp);
+                int touchedFaces = useVectorApi
+                        ? SectionVisibilityVectorKernel.floodComponent(w, seedBit, open, comp)
+                        : floodComponentSwar(w, seedBit, open, comp);
                 resultMask |= faceMaskToPairMask(touchedFaces);
                 if (resultMask == ALL_VISIBLE) {
                     return ALL_VISIBLE;

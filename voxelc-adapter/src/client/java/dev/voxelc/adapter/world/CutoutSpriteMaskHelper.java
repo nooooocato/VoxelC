@@ -47,6 +47,14 @@ public final class CutoutSpriteMaskHelper {
         SPRITE_ALPHA_CACHE.clear();
     }
 
+    /**
+     * Returns the O(1) opaque cell ratio ({@code [0.0, 1.0]}) for {@code cutoutMaskId}, or
+     * {@code 0.0f} if {@code registry} is {@code null} or {@code cutoutMaskId <= 0}.
+     */
+    public static float opaqueRatio(CutoutAlphaMaskRegistry registry, int cutoutMaskId) {
+        return registry != null ? registry.opaqueRatio(cutoutMaskId) : 0.0f;
+    }
+
     /** Orientation of a full-sprite static UV mapping relative to {@code quadUv}. */
     public enum UvOrientation {
         NONE,

@@ -121,6 +121,20 @@ public final class CutoutAlphaMaskLayout {
             return true;
         }
 
+        /**
+         * Computes the fraction of 16x16 cells classified as {@link MaskClassification#OPAQUE}
+         * ({@code popcount(opaqueBits) / 256.0}).
+         *
+         * @return opaque fill ratio in {@code [0.0, 1.0]}
+         */
+        public float opaqueRatio() {
+            int opaqueCells = 0;
+            for (int i = 0; i < WORD_COUNT; i++) {
+                opaqueCells += Integer.bitCount(opaqueBits[i]);
+            }
+            return opaqueCells / (float) CELL_COUNT;
+        }
+
         @Override
         public boolean equals(Object o) {
             return o instanceof CutoutAlphaMask other

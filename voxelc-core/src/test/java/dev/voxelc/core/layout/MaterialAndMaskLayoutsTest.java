@@ -142,5 +142,43 @@ class MaterialAndMaskLayoutsTest {
         CutoutAlphaMaskLayout.CutoutAlphaMask vanillaMask =
                 new CutoutAlphaMaskLayout.CutoutAlphaMask(vanillaOpaque, vanillaEmpty);
         assertTrue(vanillaMask.isFullHitRate());
+        assertEquals(0.5f, vanillaMask.opaqueRatio(), 1e-6f);
+
+        // Empty mask -> 0.0, full-opaque mask -> 1.0
+        int[] allZero = new int[8];
+        int[] allOnes = new int[8];
+        java.util.Arrays.fill(allOnes, -1);
+        assertEquals(0.0f, new CutoutAlphaMaskLayout.CutoutAlphaMask(allZero, allOnes).opaqueRatio(), 1e-6f);
+        assertEquals(1.0f, new CutoutAlphaMaskLayout.CutoutAlphaMask(allOnes, allZero).opaqueRatio(), 1e-6f);
+    }
+
+    @Test
+    void cutoutAlphaMaskRegistryExposesOpaqueRatioInO1() {
+        dev.voxelc.core.material.CutoutAlphaMaskRegistry registry =
+                new dev.voxelc.core.material.CutoutAlphaMaskRegistry();
+        assertEquals(0.0f, registry.opaqueRatio(0), 1e-6f);
+        assertEquals(0.0f, registry.opaqueRatio(99), 1e-6f);
+
+        // High-fill leaf mask: 160 / 256 = 0.625 >= 0.55
+        byte[] leafAlpha = new byte[256];
+        for (int i = 0; i < 160; i++) {
+            leafAlpha[i] = (byte) 0xFF;
+        }
+        int leafId = registry.registerOrGet("minecraft:block/oak_leaves", GeneralQuadLayout.ALPHA_CUTOFF_0_5,
+                16, 16, leafAlpha, false);
+        assertTrue(leafId > 0);
+        assertEquals(160f / 256f, registry.opaqueRatio(leafId), 1e-6f);
+        assertTrue(registry.opaqueRatio(leafId) >= 0.55f);
+
+        // Low-fill glass/bars mask: 40 / 256 = 0.15625 < 0.55
+        byte[] glassAlpha = new byte[256];
+        for (int i = 0; i < 40; i++) {
+            glassAlpha[i] = (byte) 0xFF;
+        }
+        int glassId = registry.registerOrGet("minecraft:block/glass", GeneralQuadLayout.ALPHA_CUTOFF_0_5,
+                16, 16, glassAlpha, false);
+        assertTrue(glassId > 0);
+        assertEquals(40f / 256f, registry.opaqueRatio(glassId), 1e-6f);
+        assertTrue(registry.opaqueRatio(glassId) < 0.55f);
     }
 }

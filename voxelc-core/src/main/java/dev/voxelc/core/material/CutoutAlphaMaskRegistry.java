@@ -21,6 +21,7 @@ public final class CutoutAlphaMaskRegistry {
 
     private final ConcurrentHashMap<SpriteMaskKey, Integer> keyToId = new ConcurrentHashMap<>();
     private final List<CutoutAlphaMaskLayout.CutoutAlphaMask> masks = new ArrayList<>();
+    private final float[] opaqueRatios = new float[CutoutAlphaMaskLayout.MAX_MASKS];
     private final AtomicInteger maskCount = new AtomicInteger(0);
     private int dirtyStartIndex;
     private int lastWrittenEndIndex;
@@ -71,6 +72,7 @@ public final class CutoutAlphaMaskRegistry {
             CutoutAlphaMaskLayout.CutoutAlphaMask mask = bakeMask(width, height, alphaBytes, threshold);
             masks.add(mask);
             int id = masks.size(); // 1-based
+            opaqueRatios[id - 1] = mask.opaqueRatio();
             maskCount.set(id);
             keyToId.put(key, id);
             return id;
@@ -159,6 +161,21 @@ public final class CutoutAlphaMaskRegistry {
     /** Marks all currently uploaded masks as clean without dropping masks registered concurrently. */
     public synchronized void markClean() {
         dirtyStartIndex = lastWrittenEndIndex > dirtyStartIndex ? lastWrittenEndIndex : masks.size();
+    }
+
+    /**
+     * Returns the precomputed O(1) opaque cell fill ratio ({@code popcount(opaqueBits) / 256.0})
+     * for a 1-based {@code cutoutMaskId}, or {@code 0.0f} when {@code cutoutMaskId <= 0} or unknown.
+     *
+     * @param cutoutMaskId 1-based mask ID ({@code 0 = none})
+     * @return opaque fill ratio in {@code [0.0, 1.0]}
+     */
+    public float opaqueRatio(int cutoutMaskId) {
+        int count = maskCount.get();
+        if (cutoutMaskId < 1 || cutoutMaskId > count) {
+            return 0.0f;
+        }
+        return opaqueRatios[cutoutMaskId - 1];
     }
 
     /** @return number of registered masks (lock-free read). */

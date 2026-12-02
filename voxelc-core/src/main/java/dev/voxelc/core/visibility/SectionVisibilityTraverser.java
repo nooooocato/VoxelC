@@ -113,6 +113,31 @@ public final class SectionVisibilityTraverser {
             int[] outSlots,
             MissingSectionVisitor missingVisitor
     ) {
+        return traverse(
+                arena, frustumPlanes, camX, camY, camZ,
+                bfsMaxDistance, maxFrustumDistance, outSlots, missingVisitor, false);
+    }
+
+    /**
+     * Traverses visible resident sections synchronously from the camera's current position.
+     *
+     * <p>When {@code bypassCaveCulling} is {@code true} (e.g. camera inside a solid opaque block),
+     * 15-bit cave-graph occlusion is bypassed and all in-frustum resident sections within
+     * {@code maxFrustumDistance} are emitted via explicit SIMD batch frustum culling so underground
+     * cave networks remain completely visible without affecting normal-mode performance.
+     */
+    public int traverse(
+            VmaRegionArena arena,
+            float[] frustumPlanes,
+            double camX,
+            double camY,
+            double camZ,
+            int bfsMaxDistance,
+            int maxFrustumDistance,
+            int[] outSlots,
+            MissingSectionVisitor missingVisitor,
+            boolean bypassCaveCulling
+    ) {
         Objects.requireNonNull(arena, "arena");
         Objects.requireNonNull(frustumPlanes, "frustumPlanes");
         Objects.requireNonNull(outSlots, "outSlots");
@@ -129,6 +154,19 @@ public final class SectionVisibilityTraverser {
 
         int effectiveBfsDist = Math.clamp(bfsMaxDistance, 1, MAX_BFS_DISTANCE);
         int effectiveMaxFrustumDist = Math.max(effectiveBfsDist, maxFrustumDistance);
+        int outCount = 0;
+
+        if (bypassCaveCulling) {
+            int camSlot = arena.findSectionSlot(camSecX, camSecY, camSecZ);
+            if (camSlot >= 0 && camSlot < bound) {
+                slotEmittedStamp[camSlot] = stamp;
+                outSlots[outCount++] = camSlot;
+            }
+            outCount = emitImmediateNeighbors(arena, bound, camSecX, camSecY, camSecZ, stamp, outSlots, outCount);
+            return emitFrustumBatch(
+                    arena, bound, frustumPlanes, camX, camY, camZ,
+                    camSecX, camSecZ, -1, effectiveMaxFrustumDist, stamp, outSlots, outCount);
+        }
         int resMinY = arena.minResidentY();
         int resMaxY = arena.maxResidentY();
         int minBfsY = Math.max(camSecY - effectiveBfsDist, Math.min(camSecY, resMinY - 1));
@@ -141,14 +179,14 @@ public final class SectionVisibilityTraverser {
         int clearEndWord = Math.min(AIR_BITSET_WORDS, (((maxLy + 1) * GRID_SLICE) + 63) >>> 6);
         Arrays.fill(airVisitedBits, clearStartWord, clearEndWord, 0L);
 
-        int outCount = 0;
+        int outCountLocal = outCount;
         boolean acceptMissing = missingVisitor != null;
 
         // 1. Unconditionally emit camera's own section first, then dist <= 1 neighbors (zero near-camera holes).
         int camSlot = arena.findSectionSlot(camSecX, camSecY, camSecZ);
         if (camSlot >= 0 && camSlot < bound) {
             slotEmittedStamp[camSlot] = stamp;
-            outSlots[outCount++] = camSlot;
+            outSlots[outCountLocal++] = camSlot;
             slotVisitedStamp[camSlot] = stamp;
             slotVisitedFaces[camSlot] = 0x3F;
         } else {
@@ -158,7 +196,7 @@ public final class SectionVisibilityTraverser {
             }
         }
 
-        outCount = emitImmediateNeighbors(arena, bound, camSecX, camSecY, camSecZ, stamp, outSlots, outCount);
+        outCount = emitImmediateNeighbors(arena, bound, camSecX, camSecY, camSecZ, stamp, outSlots, outCountLocal);
 
         // 2. Seed synchronous BFS from camera section (entryFace = -1 allows all 6 outgoing directions).
         int head = 0;
@@ -252,33 +290,54 @@ public final class SectionVisibilityTraverser {
 
         // 3. Far-field / LOD bypass: resident sections beyond bfsMaxDistance merge via SIMD batch frustum culling.
         if (effectiveMaxFrustumDist > effectiveBfsDist && outCount < outSlots.length) {
-            int batchCount = 0;
-            for (int slot = 0; slot < bound && outCount < outSlots.length; slot++) {
-                if (slotEmittedStamp[slot] == stamp || !arena.isActive(slot)) {
-                    continue;
-                }
-                int sx = arena.sectionX(slot);
-                int sz = arena.sectionZ(slot);
-                int chebXz = Math.max(Math.abs(sx - camSecX), Math.abs(sz - camSecZ));
-                if (chebXz <= effectiveBfsDist || chebXz > effectiveMaxFrustumDist) {
-                    continue;
-                }
-                int sy = arena.sectionY(slot);
-                farBatchMinX[batchCount] = (float) ((sx << 4) - camX);
-                farBatchMinY[batchCount] = (float) ((sy << 4) - camY);
-                farBatchMinZ[batchCount] = (float) ((sz << 4) - camZ);
-                farBatchSlots[batchCount] = slot;
-                batchCount++;
-                if (batchCount == FAR_CULL_BATCH_SIZE) {
-                    outCount = flushFarBatch(frustumPlanes, batchCount, stamp, outSlots, outCount);
-                    batchCount = 0;
-                }
-            }
-            if (batchCount > 0 && outCount < outSlots.length) {
-                outCount = flushFarBatch(frustumPlanes, batchCount, stamp, outSlots, outCount);
-            }
+            outCount = emitFrustumBatch(
+                    arena, bound, frustumPlanes, camX, camY, camZ,
+                    camSecX, camSecZ, effectiveBfsDist, effectiveMaxFrustumDist, stamp, outSlots, outCount);
         }
 
+        return outCount;
+    }
+
+    private int emitFrustumBatch(
+            VmaRegionArena arena,
+            int bound,
+            float[] frustumPlanes,
+            double camX,
+            double camY,
+            double camZ,
+            int camSecX,
+            int camSecZ,
+            int minExclusiveChebXz,
+            int maxInclusiveChebXz,
+            int stamp,
+            int[] outSlots,
+            int outCount
+    ) {
+        int batchCount = 0;
+        for (int slot = 0; slot < bound && outCount < outSlots.length; slot++) {
+            if (slotEmittedStamp[slot] == stamp || !arena.isActive(slot)) {
+                continue;
+            }
+            int sx = arena.sectionX(slot);
+            int sz = arena.sectionZ(slot);
+            int chebXz = Math.max(Math.abs(sx - camSecX), Math.abs(sz - camSecZ));
+            if (chebXz <= minExclusiveChebXz || chebXz > maxInclusiveChebXz) {
+                continue;
+            }
+            int sy = arena.sectionY(slot);
+            farBatchMinX[batchCount] = (float) ((sx << 4) - camX);
+            farBatchMinY[batchCount] = (float) ((sy << 4) - camY);
+            farBatchMinZ[batchCount] = (float) ((sz << 4) - camZ);
+            farBatchSlots[batchCount] = slot;
+            batchCount++;
+            if (batchCount == FAR_CULL_BATCH_SIZE) {
+                outCount = flushFarBatch(frustumPlanes, batchCount, stamp, outSlots, outCount);
+                batchCount = 0;
+            }
+        }
+        if (batchCount > 0 && outCount < outSlots.length) {
+            outCount = flushFarBatch(frustumPlanes, batchCount, stamp, outSlots, outCount);
+        }
         return outCount;
     }
 

@@ -317,6 +317,7 @@ final class VoxelCGpuBridge implements AutoCloseable {
                 (mc != null && mc.level != null)
                         ? (sx, sy, sz) -> mc.level.setSectionRangeDirty(sx, sy, sz, sx, sy, sz)
                         : null;
+        boolean cameraInsideSolid = isCameraInsideSolidBlock(mc, lastCamX, lastCamY, lastCamZ);
         int dispatchedSections = vanillaVisibilityBridge.preparePrimaryCameraDispatch(
                 arena,
                 config.maxFrustumDistance(),
@@ -327,7 +328,8 @@ final class VoxelCGpuBridge implements AutoCloseable {
                 compactDispatchSlots,
                 frameIndex,
                 trackedPredicate,
-                recoveryAction
+                recoveryAction,
+                cameraInsideSolid
         );
         final boolean useHybridSlots = dispatchedSections >= 0;
         final boolean uploadHybridSlots = useHybridSlots && (sectionSortDirty || !vanillaVisibilityBridge.wasLastDispatchClean());
@@ -563,5 +565,12 @@ final class VoxelCGpuBridge implements AutoCloseable {
                 runtime = null;
             }
         }
+    }
+
+    private static boolean isCameraInsideSolidBlock(Minecraft mc, double camX, double camY, double camZ) {
+        if (mc == null || mc.level == null) {
+            return false;
+        }
+        return mc.level.getBlockState(net.minecraft.core.BlockPos.containing(camX, camY, camZ)).isSolidRender();
     }
 }

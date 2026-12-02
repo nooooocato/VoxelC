@@ -255,6 +255,40 @@ class SectionVisibilityTraverserTest {
         }
     }
 
+    @Test
+    void bypassCaveCullingEmitsSealedUndergroundCavesWhileStillFrustumCullingBehindCamera() {
+        RecordingArenaPoolBackend backend = new RecordingArenaPoolBackend();
+        try (VmaRegionArena arena = new VmaRegionArena(backend, 1024, 64)) {
+            // Solid opaque rock shell around camera at (0, 0, 0), sealing an underground cave at (0, 0, -4).
+            for (int dy = -1; dy <= 1; dy++) {
+                for (int dz = -1; dz <= 1; dz++) {
+                    for (int dx = -1; dx <= 1; dx++) {
+                        uploadSection(arena, dx, dy, dz, SectionVisibilityBuilder.NONE_VISIBLE);
+                    }
+                }
+            }
+            int sealedCave = uploadSection(arena, 0, 0, -4, SectionVisibilityBuilder.ALL_VISIBLE);
+            int behindCamera = uploadSection(arena, 0, 0, 5, SectionVisibilityBuilder.ALL_VISIBLE);
+
+            SectionVisibilityTraverser traverser = new SectionVisibilityTraverser();
+            int[] outSlots = new int[64];
+
+            // Normal mode (bypassCaveCulling = false): sealed cave is culled.
+            int normalCount = traverser.traverse(
+                    arena, lookingNorthFrustumPlanes(), 8.0, 8.0, 8.0, 8, 8, outSlots, null, false);
+            assertEquals(-1, indexOf(outSlots, normalCount, sealedCave),
+                    "Normal mode must keep culling sealed caves behind solid rock");
+
+            // Camera-inside-solid bypass (bypassCaveCulling = true): sealed cave is emitted, behind-camera culled.
+            int bypassCount = traverser.traverse(
+                    arena, lookingNorthFrustumPlanes(), 8.0, 8.0, 8.0, 8, 8, outSlots, null, true);
+            assertTrue(indexOf(outSlots, bypassCount, sealedCave) >= 0,
+                    "Camera-inside-solid bypass must emit full underground cave network in frustum");
+            assertEquals(-1, indexOf(outSlots, bypassCount, behindCamera),
+                    "Bypass mode must still frustum-cull sections behind the camera");
+        }
+    }
+
     private static int indexOf(int[] arr, int count, int target) {
         for (int i = 0; i < count; i++) {
             if (arr[i] == target) {

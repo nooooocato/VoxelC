@@ -43,6 +43,7 @@ final class VanillaVisibilityBridge {
     private double lastCleanCamZ = Double.NaN;
     private int lastCleanMaxDist = -1;
     private long lastCleanArenaVersion = -1L;
+    private boolean lastCleanBypassCaveCulling;
     private int lastDispatchedCount = -1;
     private boolean lastDispatchWasClean;
     private boolean lastTraversalCappedRecovery;
@@ -70,6 +71,7 @@ final class VanillaVisibilityBridge {
         lastCleanCamZ = Double.NaN;
         lastCleanMaxDist = -1;
         lastCleanArenaVersion = -1L;
+        lastCleanBypassCaveCulling = false;
         lastDispatchedCount = -1;
         lastDispatchWasClean = false;
         lastTraversalCappedRecovery = false;
@@ -188,6 +190,24 @@ final class VanillaVisibilityBridge {
             SectionCoordPredicate trackedPredicate,
             SectionRecoveryAction recoveryAction
     ) {
+        return preparePrimaryCameraDispatch(
+                arena, maxFrustumDistance, frustumPlanes, camX, camY, camZ, outSlots,
+                frameIndex, trackedPredicate, recoveryAction, false);
+    }
+
+    int preparePrimaryCameraDispatch(
+            VmaRegionArena arena,
+            int maxFrustumDistance,
+            float[] frustumPlanes,
+            double camX,
+            double camY,
+            double camZ,
+            int[] outSlots,
+            long frameIndex,
+            SectionCoordPredicate trackedPredicate,
+            SectionRecoveryAction recoveryAction,
+            boolean bypassCaveCulling
+    ) {
         Objects.requireNonNull(arena, "arena");
         Objects.requireNonNull(frustumPlanes, "frustumPlanes");
         Objects.requireNonNull(outSlots, "outSlots");
@@ -196,21 +216,24 @@ final class VanillaVisibilityBridge {
         }
         long arenaVer = arena.mutationVersion();
         boolean needsRecoveryFollowUp = recoveryAction != null
+                && !bypassCaveCulling
                 && lastTraversalCappedRecovery
                 && (frameIndex - lastRecoveryFrame) >= 2L;
         if (!needsRecoveryFollowUp
+                && lastCleanBypassCaveCulling == bypassCaveCulling
                 && !isDispatchDirty(frustumPlanes, maxFrustumDistance, camX, camY, camZ, arenaVer)
                 && lastDispatchedCount >= 0) {
             lastDispatchWasClean = true;
             return lastDispatchedCount;
         }
         lastDispatchWasClean = false;
+        lastCleanBypassCaveCulling = bypassCaveCulling;
 
         if (recoveryCooldownByNode.size() > MAX_COOLDOWN_ENTRIES) {
             recoveryCooldownByNode.clear();
         }
         int[] recoveredCount = {0};
-        SectionVisibilityTraverser.MissingSectionVisitor missingVisitor = recoveryAction == null
+        SectionVisibilityTraverser.MissingSectionVisitor missingVisitor = (recoveryAction == null || bypassCaveCulling)
                 ? null
                 : (sx, sy, sz) -> {
                     long node = SectionPos.asLong(sx, sy, sz);
@@ -240,7 +263,8 @@ final class VanillaVisibilityBridge {
                 bfsMaxDist,
                 Math.max(1, maxFrustumDistance),
                 outSlots,
-                missingVisitor
+                missingVisitor,
+                bypassCaveCulling
         );
         lastTraversalCappedRecovery = recoveredCount[0] >= MAX_RECOVERY_PER_FRAME;
         if (recoveredCount[0] > 0) {

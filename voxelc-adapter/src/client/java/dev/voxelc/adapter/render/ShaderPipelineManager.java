@@ -259,7 +259,7 @@ public final class ShaderPipelineManager implements AutoCloseable {
 
     /**
      * Clamps {@link dev.voxelc.core.hardware.CapabilityEvaluator#resolveProfile} output to
-     * SSBO-backed profiles until {@code ViewportResources} allocates an {@code R64_UINT} storage
+     * SSBO-backed profiles until {@code ViewportResourceSet} allocates an {@code R64_UINT} storage
      * image visibility buffer.
      */
     static BackendProfile clampToSupportedLiveProfile(BackendProfile requested) {

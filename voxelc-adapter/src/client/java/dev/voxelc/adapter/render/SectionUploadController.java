@@ -237,17 +237,7 @@ final class SectionUploadController {
     }
 
     static int effectiveBiomePaletteCount(int[] palette) {
-        if (palette == null || palette.length == 0) {
-            return 0;
-        }
-        int lastUsed = 0;
-        for (int i = palette.length - 1; i >= 1; i--) {
-            if (palette[i] != 0xFFFFFFFF) {
-                lastUsed = i;
-                break;
-            }
-        }
-        return lastUsed + 1;
+        return BackgroundSectionPacker.effectiveBiomePaletteCount(palette);
     }
 
     ByteBuffer packBiomePalette(int[] palette) {

@@ -3,6 +3,11 @@ package dev.voxelc.adapter.render;
 import dev.voxelc.adapter.dynamic.DynamicCollectionController;
 import dev.voxelc.adapter.dynamic.DynamicTextureResolver;
 import dev.voxelc.adapter.registry.VoxelCRenderWiring;
+import dev.voxelc.adapter.world.MinecraftSubchunkSource;
+import dev.voxelc.adapter.world.SectionCompileHooks;
+import dev.voxelc.adapter.world.SubchunkExtractor;
+import dev.voxelc.adapter.world.TerrainCoordinator;
+import dev.voxelc.core.VoxelCCore;
 import dev.voxelc.core.arena.ArenaPoolBackend;
 import dev.voxelc.core.arena.ArenaPoolId;
 import dev.voxelc.core.arena.DynamicQuadRingBuffer;
@@ -12,6 +17,9 @@ import dev.voxelc.core.layout.GeneralQuadLayout;
 import dev.voxelc.core.material.BindlessTextureRegistry;
 import dev.voxelc.core.material.CutoutAlphaMaskRegistry;
 import dev.voxelc.core.material.DynamicAnimRegistry;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.renderer.block.BlockModelLighter;
+import org.slf4j.LoggerFactory;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.Objects;
@@ -266,12 +274,12 @@ public final class VoxelCRegistrySync {
         pinnedAtlasSampler = 0L;
     }
 
-    void installSectionCompileHook(dev.voxelc.adapter.world.TerrainCoordinator terrainCoordinator) {
+    void installSectionCompileHook(TerrainCoordinator terrainCoordinator) {
         final boolean[] loggedFirst = { false };
-        dev.voxelc.adapter.world.SectionCompileHooks.setCompileListener((sectionPos, region) -> {
+        SectionCompileHooks.setCompileListener((sectionPos, region) -> {
             if (!loggedFirst[0]) {
                 loggedFirst[0] = true;
-                org.slf4j.LoggerFactory.getLogger(dev.voxelc.core.VoxelCCore.modId())
+                LoggerFactory.getLogger(VoxelCCore.modId())
                         .info("VoxelC received first section compile hook at ({}, {}, {}).",
                                 sectionPos.x(), sectionPos.y(), sectionPos.z());
             }
@@ -280,21 +288,21 @@ public final class VoxelCRegistrySync {
             int sz = sectionPos.z();
             boolean onRenderThread = false;
             try {
-                net.minecraft.client.Minecraft mc = net.minecraft.client.Minecraft.getInstance();
+                Minecraft mc = Minecraft.getInstance();
                 onRenderThread = mc != null && mc.isSameThread();
-            } catch (Throwable ignored) {
+            } catch (Throwable _) {
             }
             boolean highPriority = onRenderThread
                     || terrainCoordinator.isWithinCameraRadius(sx, sy, sz, 2);
             terrainCoordinator.enqueueSection(sx, sy, sz, highPriority, () -> {
-                net.minecraft.client.renderer.block.BlockModelLighter.enableCaching();
+                BlockModelLighter.enableCaching();
                 try {
-                    dev.voxelc.adapter.world.MinecraftSubchunkSource source =
-                            new dev.voxelc.adapter.world.MinecraftSubchunkSource(
+                    MinecraftSubchunkSource source =
+                            new MinecraftSubchunkSource(
                                     sectionPos, region, cutoutAlphaMaskRegistry());
-                    return dev.voxelc.adapter.world.SubchunkExtractor.extract(source, source.biomePalette());
+                    return SubchunkExtractor.extract(source, source.biomePalette());
                 } finally {
-                    net.minecraft.client.renderer.block.BlockModelLighter.clearCache();
+                    BlockModelLighter.clearCache();
                 }
             });
         });

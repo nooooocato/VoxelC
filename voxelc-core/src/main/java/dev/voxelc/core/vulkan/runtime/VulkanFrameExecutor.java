@@ -77,14 +77,14 @@ public final class VulkanFrameExecutor {
         Objects.requireNonNull(strategies, "strategies");
         if (strategies.visBufferStrategy().usesStorageImage()) {
             throw new UnsupportedOperationException(
-                    "R64_UINT storage image visBuffer is not yet allocated in ViewportResources");
+                    "R64_UINT storage image visBuffer is not yet allocated in ViewportResourceSet");
         }
         if (!shouldRecordMode(mode)) {
             return;
         }
         ViewportResourceSet vr = runtime.viewportResources();
         if (vr == null) {
-            throw new IllegalStateException("ViewportResources must be allocated before recordFrame");
+            throw new IllegalStateException("ViewportResourceSet must be allocated before recordFrame");
         }
         ComputeOutputTarget target = outputTarget != null
                 ? outputTarget

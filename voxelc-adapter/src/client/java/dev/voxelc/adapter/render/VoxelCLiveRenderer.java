@@ -1,5 +1,7 @@
 package dev.voxelc.adapter.render;
 
+import com.mojang.blaze3d.pipeline.RenderTarget;
+import dev.voxelc.adapter.VoxelCClientMod;
 import dev.voxelc.adapter.backend.RenderpearlCameraExtractor;
 import dev.voxelc.adapter.backend.RenderpearlVulkanBackendPort;
 import dev.voxelc.adapter.control.VoxelCControlController;
@@ -22,6 +24,7 @@ import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
 import java.util.function.LongSupplier;
 import java.util.function.Supplier;
+import net.minecraft.client.Minecraft;
 import org.lwjgl.vulkan.VkCommandBuffer;
 import org.lwjgl.vulkan.VkDevice;
 import org.slf4j.Logger;
@@ -213,7 +216,7 @@ public final class VoxelCLiveRenderer implements AutoCloseable {
         wasVanillaCompileShortCircuited = VanillaVisibilityBridge.updateVanillaCompileShortCircuit(
                 controller.viewMode(), controller.backendStatus() == CapabilityEvaluator.BackendStatus.ACTIVE,
                 controller.isVanillaSuppressionEffective(),
-                dev.voxelc.adapter.VoxelCClientMod.isDiffCompareActive(controller.viewMode(), controller.config()),
+                VoxelCClientMod.isDiffCompareActive(controller.viewMode(), controller.config()),
                 isTerrainReadyForTakeover(), wasVanillaCompileShortCircuited, controller::rebuildSections);
         int dispatchedSlotBound = activeMode.isEnabled() ? gpuBridge.lastDispatchedSectionSlots() : residentSections;
         gpuBridge.telemetry().publishIfAttached(frameIndex, activeMode, frameIntervalMs, cpuMs,
@@ -463,7 +466,7 @@ public final class VoxelCLiveRenderer implements AutoCloseable {
             initialCatchUpFrames++;
             consecutiveDrainedFrames = hasPendingSections() ? 0 : consecutiveDrainedFrames + 1;
             VanillaVisibilityBridge.VisibleCoverage coverage = gpuBridge.measureVisibleCoverage(
-                    net.minecraft.client.Minecraft.getInstance(), camFrame, 4);
+                    Minecraft.getInstance(), camFrame, 4);
             boolean coverageReady = coverage.isNearReadyAndCovered(90);
             boolean queueSettled = initialCatchUpFrames >= 20 && consecutiveDrainedFrames >= 10;
             boolean safetyTimeoutReached = initialCatchUpFrames >= 600 && coverage.nearMissingCount() == 0;
@@ -481,10 +484,10 @@ public final class VoxelCLiveRenderer implements AutoCloseable {
         float elapsedSeconds = (float) Math.max(0.0, (nanoTimeSupplier.getAsLong() - startNanos) / 1_000_000_000.0);
         int dynamicChunkQuads = AdaptiveParameterSolver.solveActiveHeavyTileChunkQuads(
                 lastHardwareSnapshot, viewportWidth, viewportHeight);
-        net.minecraft.client.Minecraft mc = net.minecraft.client.Minecraft.getInstance();
-        com.mojang.blaze3d.pipeline.RenderTarget mainTarget =
+        Minecraft mc = Minecraft.getInstance();
+        RenderTarget mainTarget =
                 (mc != null && mc.gameRenderer != null) ? mc.gameRenderer.mainRenderTarget() : null;
-        boolean diffCompare = dev.voxelc.adapter.VoxelCClientMod.isDiffCompareActive(mode, controller.config());
+        boolean diffCompare = VoxelCClientMod.isDiffCompareActive(mode, controller.config());
         gpuBridge.executeFrame(vkCmd, mc, mainTarget, diffCompare, frameIndex, mode, controller.config(),
                 camFrame, elapsedSeconds, viewportWidth, viewportHeight, dynamicChunkQuads,
                 cachedSolvedMicroMaxPixels, cachedSolvedMicroCutoutMaxPixels, terrainCoordinator::isSectionTracked);
@@ -492,7 +495,7 @@ public final class VoxelCLiveRenderer implements AutoCloseable {
 
     private void syncMinecraftWorldState(boolean syncRenderDistance) {
         try {
-            net.minecraft.client.Minecraft mc = net.minecraft.client.Minecraft.getInstance();
+            Minecraft mc = Minecraft.getInstance();
             if (mc == null) {
                 return;
             }
@@ -505,7 +508,7 @@ public final class VoxelCLiveRenderer implements AutoCloseable {
                 }
                 lastObservedLevel = currentLevel;
             }
-        } catch (Throwable ignored) {}
+        } catch (Throwable _) {}
     }
 
     private ShaderPipelineManager.CompileRequestContext buildCompileRequestContext() {

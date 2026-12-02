@@ -24,9 +24,7 @@ import org.lwjgl.vulkan.VkSamplerReductionModeCreateInfo;
 
 import java.nio.ByteBuffer;
 import java.nio.LongBuffer;
-import java.util.ArrayList;
 import java.util.EnumMap;
-import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 
@@ -412,7 +410,7 @@ public final class VmaVulkanRuntime implements ArenaPoolBackend, AutoCloseable {
         ensureOpen();
         ViewportResourceSet vr = viewportResources;
         if (vr == null) {
-            throw new IllegalStateException("ViewportResources not allocated");
+            throw new IllegalStateException("ViewportResourceSet not allocated");
         }
         if (vr.hasInternalOverlayImages()) {
             return vr;

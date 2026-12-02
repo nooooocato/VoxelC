@@ -50,3 +50,7 @@
   - [x] Run `npx jscpd voxelc-api voxelc-shader-compiler voxelc-core voxelc-adapter voxelc-agent --format java,hlsl --formats-exts "java:java;hlsl:slang,hlsl" --min-lines 10 --min-tokens 50 --threshold 3` and verify duplication < 3%.
   - [x] Validate in a dense jungle biome via `./gradlew :voxelc-adapter:runClient` and `/api/metrics`, comparing `QUAD_SETUP`, `RASTER_LARRABEE`, `rasterizedQuads`, `microRasterizedQuads`, `cutoutMaskHits`, and `splitHeavyTiles` against the baseline (`5.33 ms` + `7.75 ms`), and visually verifying glass protection and distant leaf color.
 - [x] Task: Phase Verification & Checkpoint (Refer to `workflow.md`) [checkpoint: e63a165]
+
+## Phase: Review Fixes
+
+- [x] Task: Apply review suggestions 395102f

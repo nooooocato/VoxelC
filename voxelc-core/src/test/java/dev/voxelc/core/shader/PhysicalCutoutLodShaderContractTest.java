@@ -87,6 +87,8 @@ final class PhysicalCutoutLodShaderContractTest {
                 "Early Cutout LOD distance culling must run BEFORE preSetupClipQuad in processStream1Quad");
         assertTrue(quadSetup.contains("CUTOUT_LOD_SHELL_0") && quadSetup.contains("RENDER_LAYER_OPAQUE"),
                 "quad_setup.slang must promote small-area tag 1 quads to RENDER_LAYER_OPAQUE");
+        assertTrue(quadSetup.contains("shell1CulledZone"),
+                "quad_setup.slang must couple Shell 0 opaque promotion with Shell 1 distance culling to avoid hollow canopies");
         assertTrue(quadSetup.contains("CUTOUT_LOD_OVERLAY"),
                 "quad_setup.slang must support tag 7 overlay sub-pixel culling");
 

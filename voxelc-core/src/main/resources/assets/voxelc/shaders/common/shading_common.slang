@@ -366,7 +366,7 @@ public float4 shadeGeneralQuadPixel(
     var texSample = albedoSampler.SampleGrad(texUv, dtexDx, dtexDy);
     if (!isDynamic && getGeneralCutoutLodTag(gq) == CUTOUT_LOD_SHELL_0 && texSample.a < 0.5)
     {
-        texSample.rgb = sampleCutoutShellHoleFallbackRgb(gq, albedoSampler);
+        texSample.rgb = sampleCutoutShellHoleFallbackRgb(gq, albedoSampler) * 0.82;
     }
     let vertColor = unpackRgba8(gq.packedColor);
     var albedo = debugModeId == DEBUG_MODE_WHITE_AO

@@ -116,7 +116,8 @@ public final class PhysicalCutoutLodClassifier {
         }
         int pIdx = VoxelCoords.paddedIndex(x, y, z);
         if (bc.volumetricCutout()) {
-            return classifyVolumetricFace(mq.cardinalHint(), x, y, z, pIdx, volumetricCutout, shellDepth);
+            return classifyVolumetricFace(
+                    mq.cardinalHint(), x, y, z, pIdx, volumetricCutout, shellDepth, solidOpaque);
         }
         if (bc.blocksMotion()) {
             return GeneralQuadLayout.CUTOUT_LOD_PROTECTED;
@@ -134,7 +135,8 @@ public final class PhysicalCutoutLodClassifier {
             int z,
             int pIdx,
             boolean[] volumetricCutout,
-            byte[] shellDepth
+            byte[] shellDepth,
+            boolean[] solidOpaque
     ) {
         if (dir == null) {
             int depth = shellDepth[pIdx] & 0xFF;
@@ -142,6 +144,9 @@ public final class PhysicalCutoutLodClassifier {
         }
         int nIdx = VoxelCoords.paddedIndex(
                 x + dir.normalX(), y + dir.normalY(), z + dir.normalZ());
+        if (solidOpaque[nIdx]) {
+            return -1;
+        }
         if (!volumetricCutout[nIdx]) {
             return GeneralQuadLayout.CUTOUT_LOD_SHELL_0;
         }

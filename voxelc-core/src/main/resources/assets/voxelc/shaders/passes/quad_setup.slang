@@ -152,9 +152,17 @@ void processStream1Quad(
 {
     let gq = uStaticGeneralQuads[generalQuadOffset + localIdx];
     let renderLayer = getGeneralRenderLayer(gq);
+    let quadOriginCamRel = secOrigin + gq.origin;
+    let dirHint = getGeneralNormalDirHint(gq);
+    if (!isGeneralDoubleSided(gq)
+        && dirHint < 6u
+        && !isAxialFrontFacing(dirHint, quadOriginCamRel, frame.timingAndClip.z))
+    {
+        return;
+    }
+
     let cutoutLodTag = getGeneralCutoutLodTag(gq);
     let primId = packStaticPrimId(PRIM_STREAM_STATIC_GENERAL, slot, localIdx);
-    let quadOriginCamRel = secOrigin + gq.origin;
     let quadCenterCamRel = quadOriginCamRel + 0.5 * (gq.edgeU + gq.edgeV);
     if (cutoutLodTag != CUTOUT_LOD_PROTECTED
         && shouldDistanceCullCutoutLod(frame, cutoutLodTag, primId, quadCenterCamRel))

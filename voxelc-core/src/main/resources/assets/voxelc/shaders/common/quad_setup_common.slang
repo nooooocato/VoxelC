@@ -429,24 +429,22 @@ public bool shouldDistanceCullCutoutLod(
 
     let u01 = cutoutLodHash01(primId);
     let minHalfBand = float(decodeCutoutDitherHalfBandMeters(frame));
-    let halfBand = max(minHalfBand, float(maxDist) * 0.22);
     let distSq = dot(centerCamRel, centerCamRel);
+    let cullProb = evalCutoutLodTransitionProb(distSq, float(maxDist), minHalfBand);
+    return u01 < cullProb;
+}
 
-    if (cutoutLodTag == CUTOUT_LOD_CLUTTER)
+// Geometric octave band [center/1.38, center*1.38] evaluated with a C2 Quintic S-curve in
+// inverse-distance (1/d) space so transition progress tracks retinal angular shrinkage without kinks.
+float evalCutoutLodTransitionProb(float distSq, float centerDist, float minHalfBand)
+{
+    if (minHalfBand <= 0.0)
     {
-        let startDist = float(maxDist);
-        if (distSq <= startDist * startDist)
-        {
-            return false;
-        }
-        let fadeSpan = max(halfBand * 2.0, 20.0);
-        let dist = sqrt(distSq);
-        let keepProb = saturate(1.0 - (dist - startDist) / fadeSpan);
-        return u01 >= keepProb;
+        return distSq > (centerDist * centerDist) ? 1.0 : 0.0;
     }
-
-    let ditheredDist = max(0.0, float(maxDist) + (u01 * 2.0 - 1.0) * halfBand);
-    return distSq > (ditheredDist * ditheredDist);
+    let d0 = max(1.0, min(centerDist - minHalfBand, centerDist * (1.0 / 1.38)));
+    let d1 = max(centerDist + minHalfBand, centerDist * 1.38);
+    return invDistSCurve(distSq, d0, d1);
 }
 
 // Pure world-distance opaque promotion for Shell 0 (tag 1) so distant canopies close their holes
@@ -473,11 +471,10 @@ public bool shouldPromoteCutoutShell0ToOpaque(
     if ((lodFlags & CUTOUT_LOD_FLAG_DISTANCE_CULL) != 0u && shell1Dist > 0u)
     {
         let minHalfBand = float(decodeCutoutDitherHalfBandMeters(frame));
-        let halfBand = max(minHalfBand, float(shell1Dist) * 0.22);
         let u01 = cutoutLodHash01(primId ^ 0x517CC1B7u);
-        let centerDist = float(shell1Dist) + 4.0;
-        let ditheredDist = max(0.0, centerDist + (u01 * 2.0 - 1.0) * halfBand);
-        return dot(centerCamRel, centerCamRel) > (ditheredDist * ditheredDist);
+        let promoProb = evalCutoutLodTransitionProb(
+            dot(centerCamRel, centerCamRel), float(shell1Dist) + 4.0, minHalfBand);
+        return u01 < promoProb;
     }
     return pixelArea <= promoMaxPx;
 }

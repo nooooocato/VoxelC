@@ -270,3 +270,31 @@ public bool isSectionOccludedByHiZ(
 
     return isScreenRectOccludedByHiZ(hiZSampler, hiZParams, minPx, maxPx, maxRevZ);
 }
+
+// Quintic C2-continuous Hermite S-curve (6t^5 - 15t^4 + 10t^3): zero 1st & 2nd derivatives
+// at both endpoints to avoid C0 linear Mach-band transition rings.
+public float smootherstep01(float t)
+{
+    let x = saturate(t);
+    return x * x * x * (x * (x * 6.0 - 15.0) + 10.0);
+}
+
+// Perceptual inverse-distance (1/d, proportional to retinal angular texel size) Quintic S-curve
+// mapped over [d0, d1]. Uses a single rsqrt() inside the band with zero ALU outside.
+public float invDistSCurve(float distSq, float d0, float d1)
+{
+    let safeD0 = max(d0, 1e-3);
+    let safeD1 = max(d1, safeD0);
+    if (distSq <= safeD0 * safeD0)
+    {
+        return 0.0;
+    }
+    if (distSq >= safeD1 * safeD1)
+    {
+        return 1.0;
+    }
+    let invD = rsqrt(distSq);
+    let invD0 = rcp(safeD0);
+    let invD1 = rcp(safeD1);
+    return smootherstep01((invD0 - invD) * rcp(max(invD0 - invD1, 1e-6)));
+}

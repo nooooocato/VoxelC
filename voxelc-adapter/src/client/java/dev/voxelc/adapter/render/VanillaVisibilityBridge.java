@@ -22,6 +22,7 @@ import net.minecraft.core.SectionPos;
 final class VanillaVisibilityBridge {
 
     static final int MAX_RECOVERY_PER_FRAME = 12;
+    static final int MAX_VANILLA_REDRAW_PER_FRAME = 64;
     static final long RECOVERY_COOLDOWN_FRAMES = 60L;
     private static final int MAX_COOLDOWN_ENTRIES = 4096;
 
@@ -414,8 +415,10 @@ final class VanillaVisibilityBridge {
         boolean nowShortCircuited = dev.voxelc.adapter.world.SectionCompileHooks.shouldShortCircuitVanillaCompile(
                 vanillaSuppressed, terrainReadyForTakeover, diffCompareActive);
         dev.voxelc.adapter.world.SectionCompileHooks.setVanillaCompileShortCircuited(nowShortCircuited);
-        if (wasShortCircuited && !nowShortCircuited) {
-            long[] shortCircuited = dev.voxelc.adapter.world.SectionCompileHooks.drainShortCircuitedSections();
+        if (!nowShortCircuited && (wasShortCircuited || SectionCompileHooks.hasShortCircuitedSections())) {
+            // Pace vanilla rebuilds to at most MAX_VANILLA_REDRAW_PER_FRAME per frame so toggling
+            // F10 Diff View never floods Worker-Main and deadlocks PipelineCache.get().
+            long[] shortCircuited = SectionCompileHooks.drainShortCircuitedSections(MAX_VANILLA_REDRAW_PER_FRAME);
             boolean dirtiedTargeted = false;
             if (shortCircuited.length > 0) {
                 try {
@@ -432,7 +435,7 @@ final class VanillaVisibilityBridge {
                 } catch (Throwable ignored) {
                 }
             }
-            if (!dirtiedTargeted && fallbackRebuild != null) {
+            if (wasShortCircuited && !dirtiedTargeted && fallbackRebuild != null) {
                 fallbackRebuild.run();
             }
         }

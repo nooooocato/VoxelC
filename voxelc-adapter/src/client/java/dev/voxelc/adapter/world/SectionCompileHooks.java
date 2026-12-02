@@ -214,15 +214,31 @@ public final class SectionCompileHooks {
         }
     }
 
+    /** Returns whether any sections remain queued for vanilla rebuild after short-circuiting ends. */
+    public static boolean hasShortCircuitedSections() {
+        return !SHORT_CIRCUITED_SECTIONS.isEmpty();
+    }
+
     /** Drains all section nodes that were short-circuited while vanilla compile suppression was active. */
     public static long[] drainShortCircuitedSections() {
-        if (SHORT_CIRCUITED_SECTIONS.isEmpty()) {
+        return drainShortCircuitedSections(Integer.MAX_VALUE);
+    }
+
+    /**
+     * Drains up to {@code maxCount} section nodes that were short-circuited while vanilla compile
+     * suppression was active, allowing paced per-frame vanilla rebuilds without flooding
+     * {@code Worker-Main} and starving {@code PipelineCache.get()}.
+     */
+    public static long[] drainShortCircuitedSections(int maxCount) {
+        if (maxCount <= 0 || SHORT_CIRCUITED_SECTIONS.isEmpty()) {
             return new long[0];
         }
-        Long[] boxed = SHORT_CIRCUITED_SECTIONS.toArray(Long[]::new);
-        long[] out = new long[boxed.length];
+        int limit = Math.min(maxCount, SHORT_CIRCUITED_SECTIONS.size());
+        long[] out = new long[limit];
         int count = 0;
-        for (Long node : boxed) {
+        var it = SHORT_CIRCUITED_SECTIONS.iterator();
+        while (count < limit && it.hasNext()) {
+            Long node = it.next();
             if (node != null && SHORT_CIRCUITED_SECTIONS.remove(node)) {
                 out[count++] = node;
             }

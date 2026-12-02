@@ -30,12 +30,12 @@
 
 ## Phase 3: Native 15-Bit `SectionVisibilityGraph` & Synchronous CPU BFS in `voxelc-core` (FR-4.1 & FR-4.2)
 
-- [~] Task: Implement `SectionVisibilityBuilder` (15-bit 6-face flood-fill) and per-slot storage in `VmaRegionArena` (FR-4.1)
-  - [ ] Write failing unit tests in `voxelc-core` covering empty sections (all 15 bits set), solid divider walls (opposite faces disconnected), 1-voxel tunnel openings (faces connected), and zero-allocation `ThreadLocal` reuse.
-  - [ ] Implement `SectionVisibilityBuilder` in `voxelc-core` (`dev.voxelc.core.visibility`) and store the `short[MAX_RESIDENT_SECTIONS]` mask array in `VmaRegionArena` (zero GPU struct layout changes).
-  - [ ] Run `:voxelc-core:test` to verify tests pass.
+- [x] Task: Implement `SectionVisibilityBuilder` (15-bit 6-face flood-fill) and per-slot storage in `VmaRegionArena` (FR-4.1) d690b3a
+  - [x] Write failing unit tests in `voxelc-core` covering empty sections (all 15 bits set), solid divider walls (opposite faces disconnected), 1-voxel tunnel openings (faces connected), and zero-allocation `ThreadLocal` reuse.
+  - [x] Implement `SectionVisibilityBuilder` in `voxelc-core` (`dev.voxelc.core.visibility`) and store the `short[MAX_RESIDENT_SECTIONS]` mask array in `VmaRegionArena` (zero GPU struct layout changes).
+  - [x] Run `:voxelc-core:test` to verify tests pass.
 
-- [ ] Task: Implement `SectionVisibilityTraverser` (zero-alloc synchronous CPU BFS with LOD/ultra-far decoupling) (FR-4.2)
+- [~] Task: Implement `SectionVisibilityTraverser` (zero-alloc synchronous CPU BFS with LOD/ultra-far decoupling) (FR-4.2)
   - [ ] Write failing unit tests in `voxelc-core` verifying sealed underground cave culling, front-to-back Manhattan ordering, unconditional `dist <= 1` near-camera inclusion, bounded `bfsMaxDistance` with far/LOD section bypass into frustum output, and sparse `SectionSlotIndex` addressing across large world coordinates (`+-1024+`).
   - [ ] Implement `SectionVisibilityTraverser` in `voxelc-core` (`dev.voxelc.core.visibility`) with pre-allocated primitive queues and slot-indexed `visited` bitset (zero per-frame heap allocation).
   - [ ] Run `:voxelc-core:test` to verify tests pass.

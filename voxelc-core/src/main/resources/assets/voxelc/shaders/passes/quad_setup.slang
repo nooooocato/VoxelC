@@ -152,19 +152,30 @@ void processStream1Quad(
 {
     let gq = uStaticGeneralQuads[generalQuadOffset + localIdx];
     let renderLayer = getGeneralRenderLayer(gq);
-    let quadOriginCamRel = secOrigin + gq.origin;
+    let baseOriginCamRel = secOrigin + gq.origin;
+    var quadOriginCamRel = baseOriginCamRel;
+    var quadEdgeU = gq.edgeU;
+    var quadEdgeV = gq.edgeV;
     let dirHint = getGeneralNormalDirHint(gq);
     if (!isGeneralDoubleSided(gq)
         && dirHint < 6u
-        && !isAxialFrontFacing(dirHint, quadOriginCamRel, frame.timingAndClip.z))
+        && !isAxialFrontFacing(dirHint, baseOriginCamRel, frame.timingAndClip.z))
     {
         return;
     }
 
     let cutoutLodTag = getGeneralCutoutLodTag(gq);
     let primId = packStaticPrimId(PRIM_STREAM_STATIC_GENERAL, slot, localIdx);
-    let quadCenterCamRel = quadOriginCamRel + 0.5 * (gq.edgeU + gq.edgeV);
+    if (cutoutLodTag == CUTOUT_LOD_VINE)
+    {
+        if (!evalVineLodStretch(frame, slot, gq, baseOriginCamRel, quadOriginCamRel, quadEdgeU, quadEdgeV))
+        {
+            return;
+        }
+    }
+    let quadCenterCamRel = quadOriginCamRel + 0.5 * (quadEdgeU + quadEdgeV);
     if (cutoutLodTag != CUTOUT_LOD_PROTECTED
+        && cutoutLodTag != CUTOUT_LOD_VINE
         && shouldDistanceCullCutoutLod(frame, cutoutLodTag, primId, quadCenterCamRel))
     {
         return;
@@ -173,8 +184,8 @@ void processStream1Quad(
     let isTriangle = isGeneralTriangle(gq);
     let pre = preSetupClipQuad(
         quadOriginCamRel,
-        gq.edgeU,
-        gq.edgeV,
+        quadEdgeU,
+        quadEdgeV,
         frame.camRelViewProj,
         frame.viewportAndTiles.xy,
         frame.timingAndClip.y,

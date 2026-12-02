@@ -85,8 +85,10 @@ public final class GeneralQuadLayout {
     public static final int CUTOUT_LOD_SHELL_3 = 4;
     /** Cutout LOD tag 5: Non-solid foliage/decoration clutter (distance-thinned, never promoted). */
     public static final int CUTOUT_LOD_CLUTTER = 5;
-    /** Cutout LOD tag 6: Reserved (treated as Protected). */
-    public static final int CUTOUT_LOD_RESERVED = 6;
+    /** Cutout LOD tag 6: Vertical hanging vine chain (bottom-up decimated + top-down stretched). */
+    public static final int CUTOUT_LOD_VINE = 6;
+    /** Backward-compatible alias for Cutout LOD tag 6 ({@link #CUTOUT_LOD_VINE}). */
+    public static final int CUTOUT_LOD_RESERVED = CUTOUT_LOD_VINE;
     /** Cutout LOD tag 7: Solid-backed non-colliding overlay (sub-pixel culled, never promoted). */
     public static final int CUTOUT_LOD_OVERLAY = 7;
 
@@ -222,6 +224,14 @@ public final class GeneralQuadLayout {
                 | (isTriangle ? META_IS_TRIANGLE : 0)
                 | (cutoutLodTag << CUTOUT_LOD_SHIFT)
                 | (textureSlot << 16);
+    }
+
+    /** @return packed {@code packedLight} word for {@link #CUTOUT_LOD_VINE} quads. */
+    public static int packVineChainLight(int cutoutMaskId, int rankFromTop, int belowCount, int colId) {
+        return (cutoutMaskId & 0xFFFF)
+                | ((rankFromTop & 0xF) << 16)
+                | ((belowCount & 0xF) << 20)
+                | ((colId & 0xFF) << 24);
     }
 
     /** @param packedMeta packed word @return render layer ({@code 0..2}). */

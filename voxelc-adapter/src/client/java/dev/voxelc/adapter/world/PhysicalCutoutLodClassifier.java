@@ -94,6 +94,43 @@ public final class PhysicalCutoutLodClassifier {
     }
 
     /**
+     * Computes per-column top-down rank ({@code 0 = top of strand}) and remaining length below
+     * ({@code 0 = bottom tip}) for vertical hanging vine chains inside the {@code 16^3} core.
+     */
+    public static void computeVineChainMetrics(
+            boolean[] vineCore,
+            byte[] rankFromTopOut,
+            byte[] belowCountOut
+    ) {
+        for (int z = 0; z < 16; z++) {
+            for (int x = 0; x < 16; x++) {
+                int rank = 0;
+                for (int y = 15; y >= 0; y--) {
+                    int idx = VoxelCoords.coreIndex(x, y, z);
+                    if (vineCore[idx]) {
+                        rankFromTopOut[idx] = (byte) rank;
+                        rank++;
+                    } else {
+                        rankFromTopOut[idx] = 0;
+                        rank = 0;
+                    }
+                }
+                int below = 0;
+                for (int y = 0; y < 16; y++) {
+                    int idx = VoxelCoords.coreIndex(x, y, z);
+                    if (vineCore[idx]) {
+                        belowCountOut[idx] = (byte) below;
+                        below++;
+                    } else {
+                        belowCountOut[idx] = 0;
+                        below = 0;
+                    }
+                }
+            }
+        }
+    }
+
+    /**
      * Classifies a Stream 1 {@link SubchunkExtractor.StaticModelQuad} into a 3-bit
      * {@code cutoutLodTag} ({@code 0..7}), or returns {@code -1} when a volumetric interior face
      * reaches depth {@code >= 4} and should be statically culled on CPU.

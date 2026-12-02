@@ -162,9 +162,21 @@ public GeneralQuad resolveGeneralQuadForPrim(
     let slot = unpackPrimOwnerSlot(primId);
     let localIdx = unpackPrimLocalIndex(primId);
     let meta = sectionMetas[slot];
-    let gq = staticGeneralQuads[meta.generalQuadOffset + localIdx];
+    var gq = staticGeneralQuads[meta.generalQuadOffset + localIdx];
     let secDelta = meta.sectionCoord - frame.camSectionAndSlots.xyz;
-    originCamRel = float3(secDelta) * 16.0 - frame.camFracAndMaxDist.xyz + gq.origin;
+    let secOriginCamRel = float3(secDelta) * 16.0 - frame.camFracAndMaxDist.xyz;
+    originCamRel = secOriginCamRel + gq.origin;
+    if (getGeneralCutoutLodTag(gq) == CUTOUT_LOD_VINE)
+    {
+        float3 stretchedOriginCamRel;
+        float3 stretchedEdgeU;
+        float3 stretchedEdgeV;
+        evalVineLodStretch(frame, slot, gq, originCamRel, stretchedOriginCamRel, stretchedEdgeU, stretchedEdgeV);
+        gq.origin += (stretchedOriginCamRel - originCamRel);
+        gq.edgeU = stretchedEdgeU;
+        gq.edgeV = stretchedEdgeV;
+        originCamRel = stretchedOriginCamRel;
+    }
     lightGridSlot = meta.lightGridSlot;
     return gq;
 }

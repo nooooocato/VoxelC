@@ -234,6 +234,9 @@ public final class SubchunkExtractor {
         final boolean[] generalCandidate = new boolean[VoxelCoords.CORE_VOLUME];
         final boolean[] volumetricCutout = new boolean[VoxelCoords.PADDED_VOLUME];
         final byte[] shellDepth = new byte[VoxelCoords.PADDED_VOLUME];
+        final boolean[] vineCore = new boolean[VoxelCoords.CORE_VOLUME];
+        final byte[] vineRankFromTop = new byte[VoxelCoords.CORE_VOLUME];
+        final byte[] vineBelowCount = new byte[VoxelCoords.CORE_VOLUME];
     }
 
     private static final ThreadLocal<ExtractScratch> SCRATCH = ThreadLocal.withInitial(ExtractScratch::new);
@@ -265,7 +268,11 @@ public final class SubchunkExtractor {
         boolean[] generalCandidate = scratch.generalCandidate;
         boolean[] volumetricCutout = scratch.volumetricCutout;
         byte[] shellDepth = scratch.shellDepth;
+        boolean[] vineCore = scratch.vineCore;
+        byte[] vineRankFromTop = scratch.vineRankFromTop;
+        byte[] vineBelowCount = scratch.vineBelowCount;
         java.util.Arrays.fill(generalCandidate, false);
+        java.util.Arrays.fill(vineCore, false);
         int solidVoxelCount = 0;
         try {
 
@@ -300,7 +307,11 @@ public final class SubchunkExtractor {
                             occupancyBitmap[VoxelCoords.occupancyWord(x, y, z)] |=
                                     VoxelCoords.occupancyBitMask(x, y, z);
                         } else if (c.hasStaticModel() || isFluid) {
-                            generalCandidate[VoxelCoords.coreIndex(x, y, z)] = true;
+                            int coreIdx = VoxelCoords.coreIndex(x, y, z);
+                            generalCandidate[coreIdx] = true;
+                            if (c.cutoutLodOverride() == GeneralQuadLayout.CUTOUT_LOD_VINE && !isFluid) {
+                                vineCore[coreIdx] = true;
+                            }
                         }
                     }
                 }
@@ -308,6 +319,7 @@ public final class SubchunkExtractor {
         }
 
         PhysicalCutoutLodClassifier.computeShellDepthField(volumetricCutout, shellDepth);
+        PhysicalCutoutLodClassifier.computeVineChainMetrics(vineCore, vineRankFromTop, vineBelowCount);
 
         // Pass 2: Sample LightGrid ONLY for !solidOpaque cells (buried solid interiors skipped).
         int lightQueries = 0;
@@ -368,7 +380,18 @@ public final class SubchunkExtractor {
                             if (cutoutLodTag < 0) {
                                 continue;
                             }
-                            stream1.add(encodeStaticModelQuad(mq, cutoutLodTag));
+                            if (cutoutLodTag == GeneralQuadLayout.CUTOUT_LOD_VINE) {
+                                int coreIdx = VoxelCoords.coreIndex(x, y, z);
+                                int colId = ((x & 0xF) << 4) | (z & 0xF);
+                                stream1.add(encodeStaticModelQuad(
+                                        mq,
+                                        cutoutLodTag,
+                                        vineRankFromTop[coreIdx] & 0xFF,
+                                        vineBelowCount[coreIdx] & 0xFF,
+                                        colId));
+                            } else {
+                                stream1.add(encodeStaticModelQuad(mq, cutoutLodTag));
+                            }
                         }
                     }
                     if (bc.fluidKind() != FluidQuadExtractor.FluidKind.NONE
@@ -418,6 +441,16 @@ public final class SubchunkExtractor {
      * Encodes a Stream 1 static model quad with an explicit {@code cutoutLodTag} ({@code 0..7}).
      */
     static GeneralQuadLayout.GeneralQuad encodeStaticModelQuad(StaticModelQuad mq, int cutoutLodTag) {
+        return encodeStaticModelQuad(mq, cutoutLodTag, 0, 0, 0);
+    }
+
+    static GeneralQuadLayout.GeneralQuad encodeStaticModelQuad(
+            StaticModelQuad mq,
+            int cutoutLodTag,
+            int vineRankFromTop,
+            int vineBelowCount,
+            int vineColId
+    ) {
         float ox = mq.p0x();
         float oy = mq.p0y();
         float oz = mq.p0z();
@@ -489,7 +522,14 @@ public final class SubchunkExtractor {
                 cutoutLodTag,
                 0);
 
-        int packedLight = GeneralQuadLayout.packCutoutMaskAndOct16(mq.cutoutMaskId(), 128, 128);
+        int packedLight;
+        if (cutoutLodTag == GeneralQuadLayout.CUTOUT_LOD_VINE
+                && (Math.abs(euY) > 0.5f || Math.abs(evY) > 0.5f)) {
+            packedLight = GeneralQuadLayout.packVineChainLight(
+                    mq.cutoutMaskId(), vineRankFromTop, vineBelowCount, vineColId);
+        } else {
+            packedLight = GeneralQuadLayout.packCutoutMaskAndOct16(mq.cutoutMaskId(), 128, 128);
+        }
         return new GeneralQuadLayout.GeneralQuad(
                 ox, oy, oz, meta,
                 euX, euY, euZ, mq.packedColor(),

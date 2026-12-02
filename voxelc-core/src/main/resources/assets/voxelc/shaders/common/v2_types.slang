@@ -27,7 +27,8 @@ public static const uint CUTOUT_LOD_SHELL_1 = 2u;
 public static const uint CUTOUT_LOD_SHELL_2 = 3u;
 public static const uint CUTOUT_LOD_SHELL_3 = 4u;
 public static const uint CUTOUT_LOD_CLUTTER = 5u;
-public static const uint CUTOUT_LOD_RESERVED = 6u;
+public static const uint CUTOUT_LOD_VINE = 6u;
+public static const uint CUTOUT_LOD_RESERVED = CUTOUT_LOD_VINE;
 public static const uint CUTOUT_LOD_OVERLAY = 7u;
 
 public static const uint CUTOUT_LOD_FLAG_ENABLED = 1u;

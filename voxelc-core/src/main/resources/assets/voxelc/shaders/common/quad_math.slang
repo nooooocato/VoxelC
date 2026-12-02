@@ -1,6 +1,7 @@
 module quad_math;
 
 import common.backend_config;
+import common.v2_types;
 
 // Geometry, homography, frustum, axial backface, and Hi-Z occlusion math (Spec 2.2 & 6.1).
 
@@ -297,4 +298,141 @@ public float invDistSCurve(float distSq, float d0, float d1)
     let invD0 = rcp(safeD0);
     let invD1 = rcp(safeD1);
     return smootherstep01((invD0 - invD) * rcp(max(invD0 - invD1, 1e-6)));
+}
+
+// Deterministic [0, 1) hash per primitive or strand ID for pop-free LOD dithering.
+public float cutoutLodHash01(uint key)
+{
+    uint h = key * 747796405u + 2891336453u;
+    h = ((h >> ((h >> 28u) + 4u)) ^ h) * 277803737u;
+    h = (h >> 22u) ^ h;
+    return float(h & 0xFFFFu) * (1.0 / 65536.0);
+}
+
+// World Y-axis elevation multiplier (100% camera-rotation invariant):
+// Horizon-level canopy walls (|y|/d ~ 0) solidify slightly earlier (0.90x) where trees stack
+// densely, while sky-silhouetted crowns and deep undergrowth (high |y|/d) stay fluffy/cutout
+// up to 1.30x farther out.
+public float evalCutoutLodVerticalGain(float3 centerCamRel, float distSq)
+{
+    let absSinElev = abs(centerCamRel.y) * rsqrt(max(distSq, 1e-4));
+    let elevT = smootherstep01(absSinElev * 1.6);
+    return lerp(0.90, 1.30, elevT);
+}
+
+// Geometric octave band [center/1.38, center*1.38] evaluated with a C2 Quintic S-curve in
+// inverse-distance (1/d) space so transition progress tracks retinal angular shrinkage without kinks.
+public float evalCutoutLodTransitionProb(
+    float3 centerCamRel, float distSq, float centerDist, float minHalfBand)
+{
+    let effectiveCenter = centerDist * evalCutoutLodVerticalGain(centerCamRel, distSq);
+    if (minHalfBand <= 0.0)
+    {
+        return distSq > (effectiveCenter * effectiveCenter) ? 1.0 : 0.0;
+    }
+    let d0 = max(1.0, min(effectiveCenter - minHalfBand, effectiveCenter * (1.0 / 1.38)));
+    let d1 = max(effectiveCenter + minHalfBand, effectiveCenter * 1.38);
+    return invDistSCurve(distSq, d0, d1);
+}
+
+// Bottom-up decimation + top-down length-preserving stretch for vertical hanging vine chains
+// (CUTOUT_LOD_VINE = 6). Shared by quad_setup and shading_common so Visibility-Buffer UV
+// reconstruction matches stretched vine geometry bit-for-bit.
+public bool evalVineLodStretch(
+    FrameUniforms frame,
+    uint slot,
+    GeneralQuad gq,
+    float3 originCamRel,
+    out float3 outOriginCamRel,
+    out float3 outEdgeU,
+    out float3 outEdgeV)
+{
+    outOriginCamRel = originCamRel;
+    outEdgeU = gq.edgeU;
+    outEdgeV = gq.edgeV;
+
+    let lodFlags = (frame.tuningParams.z >> 24u) & 0xFFu;
+    let requiredFlags = CUTOUT_LOD_FLAG_ENABLED | CUTOUT_LOD_FLAG_DISTANCE_CULL;
+    if ((lodFlags & requiredFlags) != requiredFlags)
+    {
+        return true;
+    }
+    let clutterDist = (frame.tuningParams.w >> 16u) & 0xFFu;
+    if (clutterDist == 0u)
+    {
+        return true;
+    }
+
+    let rankFromTop = (gq.packedLight >> 16u) & 0xFu;
+    let belowCount = (gq.packedLight >> 20u) & 0xFu;
+    let colId = (gq.packedLight >> 24u) & 0xFFu;
+    let isVerticalU = abs(gq.edgeU.y) > 0.5 && abs(gq.edgeU.y) >= abs(gq.edgeV.y);
+    let isVerticalV = !isVerticalU && abs(gq.edgeV.y) > 0.5;
+    if (!isVerticalU && !isVerticalV)
+    {
+        return true;
+    }
+
+    // Anchor distance to the strand's top block so every quad in one vertical vine strand
+    // evaluates the exact same distance, hash, and stride (atomic strand LOD, zero gaps/overlap).
+    let chainTopCamRel = originCamRel
+        + float3(0.5 * (gq.edgeU.x + gq.edgeV.x), float(rankFromTop) + 0.5, 0.5 * (gq.edgeU.z + gq.edgeV.z));
+    let distSq = dot(chainTopCamRel, chainTopCamRel);
+    let minHalfBand = float((frame.tuningParams.w >> 24u) & 0xFFu);
+    let chainU01 = cutoutLodHash01((slot << 8u) | colId);
+    let baseDist = float(clutterDist);
+
+    // Extreme horizon fade-out only past 2.8x clutterDist (~200m) so distant jungle hills keep
+    // their iconic hanging vine silhouettes.
+    let farCullProb = evalCutoutLodTransitionProb(chainTopCamRel, distSq, baseDist * 2.8, minHalfBand);
+    if (chainU01 < farCullProb)
+    {
+        return false;
+    }
+
+    if (rankFromTop == 0u && belowCount == 0u)
+    {
+        return true;
+    }
+
+    let lod2Prob = evalCutoutLodTransitionProb(chainTopCamRel, distSq, baseDist * 1.25, minHalfBand);
+    let lod1Prob = evalCutoutLodTransitionProb(chainTopCamRel, distSq, baseDist * 0.65, minHalfBand);
+    let stride = (chainU01 < lod2Prob) ? 4u : ((chainU01 < lod1Prob) ? 2u : 1u);
+    if ((rankFromTop & (stride - 1u)) != 0u)
+    {
+        return false;
+    }
+
+    let span = min(stride, belowCount + 1u);
+    if (span <= 1u)
+    {
+        return true;
+    }
+
+    let extraDown = float(span - 1u);
+    if (isVerticalV)
+    {
+        if (outEdgeV.y < 0.0)
+        {
+            outEdgeV.y -= extraDown;
+        }
+        else
+        {
+            outOriginCamRel.y -= extraDown;
+            outEdgeV.y += extraDown;
+        }
+    }
+    else
+    {
+        if (outEdgeU.y < 0.0)
+        {
+            outEdgeU.y -= extraDown;
+        }
+        else
+        {
+            outOriginCamRel.y -= extraDown;
+            outEdgeU.y += extraDown;
+        }
+    }
+    return true;
 }

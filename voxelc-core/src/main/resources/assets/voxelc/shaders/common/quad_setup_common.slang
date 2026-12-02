@@ -378,15 +378,6 @@ public uint decodeCutoutLodFlags(FrameUniforms frame)
     return (frame.tuningParams.w >> 24u) & 0xFFu;
 }
 
-// Deterministic [0, 1) hash per primitive ID for pop-free LOD dithering.
-public float cutoutLodHash01(uint primId)
-{
-    uint h = primId * 747796405u + 2891336453u;
-    h = ((h >> ((h >> 28u) + 4u)) ^ h) * 277803737u;
-    h = (h >> 22u) ^ h;
-    return float(h & 0xFFFFu) * (1.0 / 65536.0);
-}
-
 // Early pre-transform distance culling for Cutout LOD shells (2..4) and clutter (5).
 // Uses deterministic primId hash dithering across +-ditherHalfBandMeters to avoid popping.
 public bool shouldDistanceCullCutoutLod(
@@ -432,31 +423,6 @@ public bool shouldDistanceCullCutoutLod(
     let distSq = dot(centerCamRel, centerCamRel);
     let cullProb = evalCutoutLodTransitionProb(centerCamRel, distSq, float(maxDist), minHalfBand);
     return u01 < cullProb;
-}
-
-// World Y-axis elevation multiplier (100% camera-rotation invariant):
-// Horizon-level canopy walls (|y|/d ~ 0) solidify slightly earlier (0.90x) where trees stack
-// densely, while sky-silhouetted crowns and deep undergrowth (high |y|/d) stay fluffy/cutout
-// up to 1.30x farther out.
-float evalCutoutLodVerticalGain(float3 centerCamRel, float distSq)
-{
-    let absSinElev = abs(centerCamRel.y) * rsqrt(max(distSq, 1e-4));
-    let elevT = smootherstep01(absSinElev * 1.6);
-    return lerp(0.90, 1.30, elevT);
-}
-
-// Geometric octave band [center/1.38, center*1.38] evaluated with a C2 Quintic S-curve in
-// inverse-distance (1/d) space so transition progress tracks retinal angular shrinkage without kinks.
-float evalCutoutLodTransitionProb(float3 centerCamRel, float distSq, float centerDist, float minHalfBand)
-{
-    let effectiveCenter = centerDist * evalCutoutLodVerticalGain(centerCamRel, distSq);
-    if (minHalfBand <= 0.0)
-    {
-        return distSq > (effectiveCenter * effectiveCenter) ? 1.0 : 0.0;
-    }
-    let d0 = max(1.0, min(effectiveCenter - minHalfBand, effectiveCenter * (1.0 / 1.38)));
-    let d1 = max(effectiveCenter + minHalfBand, effectiveCenter * 1.38);
-    return invDistSCurve(distSq, d0, d1);
 }
 
 // Pure world-distance opaque promotion for Shell 0 (tag 1) so distant canopies close their holes

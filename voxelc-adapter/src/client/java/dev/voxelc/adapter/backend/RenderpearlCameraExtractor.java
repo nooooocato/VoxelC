@@ -357,7 +357,9 @@ public final class RenderpearlCameraExtractor {
                 w,
                 h,
                 microMaxPixels,
-                microCutoutMaxPixels
+                microCutoutMaxPixels,
+                config.packCutoutLodDistances(),
+                config.packCutoutLodParams()
         );
     }
 

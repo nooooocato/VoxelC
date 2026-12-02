@@ -129,4 +129,39 @@ class TerrainConfigTest {
         assertEquals(48, config.maxFrustumDistance(),
                 "manual maxFrustumDistance override must not be overwritten by auto renderDistance");
     }
+
+    @Test
+    void managesCutoutLodDefaultsBoundsPackingAndReset() {
+        TerrainConfig config = new TerrainConfig();
+        assertTrue(config.cutoutLodEnabled());
+        assertEquals(36, config.cutoutLodShell1MaxDist());
+        assertEquals(22, config.cutoutLodShell2MaxDist());
+        assertEquals(12, config.cutoutLodShell3MaxDist());
+        assertEquals(56, config.cutoutLodClutterMaxDist());
+        assertEquals(16, config.cutoutLodOpaquePromoMaxPixels());
+        assertEquals(1, config.cutoutLodOverlayCullMaxPixels());
+
+        assertEquals(
+                FrameUniformsLayout.packCutoutLodDistances(36, 22, 12, 56),
+                config.packCutoutLodDistances());
+        assertEquals(
+                FrameUniformsLayout.packCutoutLodParams(
+                        16, 1, FrameUniformsLayout.DEFAULT_DITHER_HALF_BAND_METERS,
+                        FrameUniformsLayout.CUTOUT_LOD_FLAG_ENABLE_ALL),
+                config.packCutoutLodParams());
+
+        config.setCutoutLodEnabled(false);
+        config.setCutoutLodShell1MaxDist(44);
+        config.setCutoutLodOpaquePromoMaxPixels(24);
+        assertEquals(0, FrameUniformsLayout.decodeCutoutLodFlags(config.packCutoutLodParams()));
+
+        assertThrows(IllegalArgumentException.class, () -> config.setCutoutLodShell1MaxDist(-1));
+        assertThrows(IllegalArgumentException.class, () -> config.setCutoutLodShell1MaxDist(256));
+        assertThrows(IllegalArgumentException.class, () -> config.setCutoutLodOverlayCullMaxPixels(256));
+
+        config.resetDefaults();
+        assertTrue(config.cutoutLodEnabled());
+        assertEquals(36, config.cutoutLodShell1MaxDist());
+        assertEquals(16, config.cutoutLodOpaquePromoMaxPixels());
+    }
 }

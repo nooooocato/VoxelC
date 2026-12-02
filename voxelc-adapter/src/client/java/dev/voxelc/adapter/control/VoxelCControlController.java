@@ -267,6 +267,13 @@ public final class VoxelCControlController implements ControlHostBridge {
         values.put("maxSetupQuads", config.maxSetupQuads());
         values.put("nearEpsilon", config.nearEpsilon());
         values.put("bobMargin", config.bobMargin());
+        values.put(KEY_CUTOUT_LOD_ENABLED, config.cutoutLodEnabled());
+        values.put(KEY_CUTOUT_LOD_SHELL1_MAX_DIST, config.cutoutLodShell1MaxDist());
+        values.put(KEY_CUTOUT_LOD_SHELL2_MAX_DIST, config.cutoutLodShell2MaxDist());
+        values.put(KEY_CUTOUT_LOD_SHELL3_MAX_DIST, config.cutoutLodShell3MaxDist());
+        values.put(KEY_CUTOUT_LOD_CLUTTER_MAX_DIST, config.cutoutLodClutterMaxDist());
+        values.put(KEY_CUTOUT_LOD_OPAQUE_PROMO_MAX_PIXELS, config.cutoutLodOpaquePromoMaxPixels());
+        values.put(KEY_CUTOUT_LOD_OVERLAY_CULL_MAX_PIXELS, config.cutoutLodOverlayCullMaxPixels());
         values.put("quadArenaCapacitySlots", config.quadArenaCapacitySlots());
         values.put("maxResidentSections", config.maxResidentSections());
         return Map.copyOf(values);
@@ -285,6 +292,13 @@ public final class VoxelCControlController implements ControlHostBridge {
         defaults.put("maxSetupQuads", TerrainConfig.DEFAULT_MAX_SETUP_QUADS);
         defaults.put("nearEpsilon", TerrainConfig.DEFAULT_NEAR_EPSILON);
         defaults.put("bobMargin", TerrainConfig.DEFAULT_BOB_MARGIN);
+        defaults.put(KEY_CUTOUT_LOD_ENABLED, DEFAULT_CUTOUT_LOD_ENABLED);
+        defaults.put(KEY_CUTOUT_LOD_SHELL1_MAX_DIST, DEFAULT_CUTOUT_LOD_SHELL1_MAX_DIST);
+        defaults.put(KEY_CUTOUT_LOD_SHELL2_MAX_DIST, DEFAULT_CUTOUT_LOD_SHELL2_MAX_DIST);
+        defaults.put(KEY_CUTOUT_LOD_SHELL3_MAX_DIST, DEFAULT_CUTOUT_LOD_SHELL3_MAX_DIST);
+        defaults.put(KEY_CUTOUT_LOD_CLUTTER_MAX_DIST, DEFAULT_CUTOUT_LOD_CLUTTER_MAX_DIST);
+        defaults.put(KEY_CUTOUT_LOD_OPAQUE_PROMO_MAX_PIXELS, DEFAULT_CUTOUT_LOD_OPAQUE_PROMO_MAX_PIXELS);
+        defaults.put(KEY_CUTOUT_LOD_OVERLAY_CULL_MAX_PIXELS, DEFAULT_CUTOUT_LOD_OVERLAY_CULL_MAX_PIXELS);
         defaults.put("quadArenaCapacitySlots", TerrainConfig.DEFAULT_QUAD_ARENA_CAPACITY_SLOTS);
         defaults.put("maxResidentSections", TerrainConfig.DEFAULT_MAX_RESIDENT_SECTIONS);
         return Map.copyOf(defaults);
@@ -325,6 +339,13 @@ public final class VoxelCControlController implements ControlHostBridge {
         copy.setMaxSetupQuads(src.maxSetupQuads());
         copy.setNearEpsilon(src.nearEpsilon());
         copy.setBobMargin(src.bobMargin());
+        copy.setCutoutLodEnabled(src.cutoutLodEnabled());
+        copy.setCutoutLodShell1MaxDist(src.cutoutLodShell1MaxDist());
+        copy.setCutoutLodShell2MaxDist(src.cutoutLodShell2MaxDist());
+        copy.setCutoutLodShell3MaxDist(src.cutoutLodShell3MaxDist());
+        copy.setCutoutLodClutterMaxDist(src.cutoutLodClutterMaxDist());
+        copy.setCutoutLodOpaquePromoMaxPixels(src.cutoutLodOpaquePromoMaxPixels());
+        copy.setCutoutLodOverlayCullMaxPixels(src.cutoutLodOverlayCullMaxPixels());
         return copy;
     }
 
@@ -359,6 +380,15 @@ public final class VoxelCControlController implements ControlHostBridge {
             case "maxSetupQuads" -> target.setMaxSetupQuads(requireInt(key, rawValue));
             case "nearEpsilon" -> target.setNearEpsilon(requireFloat(key, rawValue));
             case "bobMargin" -> target.setBobMargin(requireFloat(key, rawValue));
+            case KEY_CUTOUT_LOD_ENABLED -> target.setCutoutLodEnabled(requireBoolean(key, rawValue));
+            case KEY_CUTOUT_LOD_SHELL1_MAX_DIST -> target.setCutoutLodShell1MaxDist(requireInt(key, rawValue));
+            case KEY_CUTOUT_LOD_SHELL2_MAX_DIST -> target.setCutoutLodShell2MaxDist(requireInt(key, rawValue));
+            case KEY_CUTOUT_LOD_SHELL3_MAX_DIST -> target.setCutoutLodShell3MaxDist(requireInt(key, rawValue));
+            case KEY_CUTOUT_LOD_CLUTTER_MAX_DIST -> target.setCutoutLodClutterMaxDist(requireInt(key, rawValue));
+            case KEY_CUTOUT_LOD_OPAQUE_PROMO_MAX_PIXELS ->
+                    target.setCutoutLodOpaquePromoMaxPixels(requireInt(key, rawValue));
+            case KEY_CUTOUT_LOD_OVERLAY_CULL_MAX_PIXELS ->
+                    target.setCutoutLodOverlayCullMaxPixels(requireInt(key, rawValue));
             default -> throw new IllegalArgumentException("Unknown or startup-only config key: " + key);
         }
     }

@@ -139,6 +139,35 @@ class VoxelCControlControllerTest {
         assertEquals(1, host.resetCount());
     }
 
+    @Test
+    void exposesAndPatchesCutoutLodConfigWithoutSectionRebuild() {
+        RecordingHooks hooks = new RecordingHooks();
+        TerrainConfig config = new TerrainConfig();
+        VoxelCControlController controller = new VoxelCControlController(config, hooks);
+
+        assertEquals(true, controller.configValues().get("cutoutLodEnabled"));
+        assertEquals(36, controller.configValues().get("cutoutLodShell1MaxDist"));
+        assertEquals(16, controller.configDefaults().get("cutoutLodOpaquePromoMaxPixels"));
+
+        assertTrue(controller.applyConfigPatch(Map.of(
+                "cutoutLodEnabled", false,
+                "cutoutLodShell1MaxDist", 48,
+                "cutoutLodShell2MaxDist", 28,
+                "cutoutLodShell3MaxDist", 16,
+                "cutoutLodClutterMaxDist", 64,
+                "cutoutLodOpaquePromoMaxPixels", 20,
+                "cutoutLodOverlayCullMaxPixels", 2
+        )));
+        assertFalse(config.cutoutLodEnabled());
+        assertEquals(48, config.cutoutLodShell1MaxDist());
+        assertEquals(28, config.cutoutLodShell2MaxDist());
+        assertEquals(16, config.cutoutLodShell3MaxDist());
+        assertEquals(64, config.cutoutLodClutterMaxDist());
+        assertEquals(20, config.cutoutLodOpaquePromoMaxPixels());
+        assertEquals(2, config.cutoutLodOverlayCullMaxPixels());
+        assertEquals(0, hooks.rebuilds.get(), "Cutout LOD runtime tuning must not force section rebuild");
+    }
+
     private static final class RecordingHooks implements VoxelCControlController.ClientRuntimeHooks {
         final AtomicInteger rebuilds = new AtomicInteger();
         final AtomicInteger immediateReloads = new AtomicInteger();

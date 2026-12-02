@@ -1,5 +1,6 @@
 package dev.voxelc.core.config;
 
+import dev.voxelc.api.ControlHostBridge;
 import dev.voxelc.api.DebugViewMode;
 import dev.voxelc.core.hardware.AdaptiveParameterSolver;
 import dev.voxelc.core.layout.FrameUniformsLayout;
@@ -51,6 +52,13 @@ public final class TerrainConfig {
     private int maxSetupQuads = DEFAULT_MAX_SETUP_QUADS;
     private float nearEpsilon = DEFAULT_NEAR_EPSILON;
     private float bobMargin = DEFAULT_BOB_MARGIN;
+    private boolean cutoutLodEnabled = ControlHostBridge.DEFAULT_CUTOUT_LOD_ENABLED;
+    private int cutoutLodShell1MaxDist = ControlHostBridge.DEFAULT_CUTOUT_LOD_SHELL1_MAX_DIST;
+    private int cutoutLodShell2MaxDist = ControlHostBridge.DEFAULT_CUTOUT_LOD_SHELL2_MAX_DIST;
+    private int cutoutLodShell3MaxDist = ControlHostBridge.DEFAULT_CUTOUT_LOD_SHELL3_MAX_DIST;
+    private int cutoutLodClutterMaxDist = ControlHostBridge.DEFAULT_CUTOUT_LOD_CLUTTER_MAX_DIST;
+    private int cutoutLodOpaquePromoMaxPixels = ControlHostBridge.DEFAULT_CUTOUT_LOD_OPAQUE_PROMO_MAX_PIXELS;
+    private int cutoutLodOverlayCullMaxPixels = ControlHostBridge.DEFAULT_CUTOUT_LOD_OVERLAY_CULL_MAX_PIXELS;
 
     // Startup-only fields (not reset by resetDefaults())
     private int quadArenaCapacitySlots = DEFAULT_QUAD_ARENA_CAPACITY_SLOTS;
@@ -175,6 +183,87 @@ public final class TerrainConfig {
         this.bobMargin = value;
     }
 
+    public boolean cutoutLodEnabled() {
+        return cutoutLodEnabled;
+    }
+
+    public void setCutoutLodEnabled(boolean cutoutLodEnabled) {
+        this.cutoutLodEnabled = cutoutLodEnabled;
+    }
+
+    public int cutoutLodShell1MaxDist() {
+        return cutoutLodShell1MaxDist;
+    }
+
+    public void setCutoutLodShell1MaxDist(int value) {
+        requireIntRange("cutoutLodShell1MaxDist", value, 0, FrameUniformsLayout.CUTOUT_PARAM_MAX);
+        this.cutoutLodShell1MaxDist = value;
+    }
+
+    public int cutoutLodShell2MaxDist() {
+        return cutoutLodShell2MaxDist;
+    }
+
+    public void setCutoutLodShell2MaxDist(int value) {
+        requireIntRange("cutoutLodShell2MaxDist", value, 0, FrameUniformsLayout.CUTOUT_PARAM_MAX);
+        this.cutoutLodShell2MaxDist = value;
+    }
+
+    public int cutoutLodShell3MaxDist() {
+        return cutoutLodShell3MaxDist;
+    }
+
+    public void setCutoutLodShell3MaxDist(int value) {
+        requireIntRange("cutoutLodShell3MaxDist", value, 0, FrameUniformsLayout.CUTOUT_PARAM_MAX);
+        this.cutoutLodShell3MaxDist = value;
+    }
+
+    public int cutoutLodClutterMaxDist() {
+        return cutoutLodClutterMaxDist;
+    }
+
+    public void setCutoutLodClutterMaxDist(int value) {
+        requireIntRange("cutoutLodClutterMaxDist", value, 0, FrameUniformsLayout.CUTOUT_PARAM_MAX);
+        this.cutoutLodClutterMaxDist = value;
+    }
+
+    public int cutoutLodOpaquePromoMaxPixels() {
+        return cutoutLodOpaquePromoMaxPixels;
+    }
+
+    public void setCutoutLodOpaquePromoMaxPixels(int value) {
+        requireIntRange("cutoutLodOpaquePromoMaxPixels", value, 0, FrameUniformsLayout.CUTOUT_PARAM_MAX);
+        this.cutoutLodOpaquePromoMaxPixels = value;
+    }
+
+    public int cutoutLodOverlayCullMaxPixels() {
+        return cutoutLodOverlayCullMaxPixels;
+    }
+
+    public void setCutoutLodOverlayCullMaxPixels(int value) {
+        requireIntRange("cutoutLodOverlayCullMaxPixels", value, 0, FrameUniformsLayout.CUTOUT_PARAM_MAX);
+        this.cutoutLodOverlayCullMaxPixels = value;
+    }
+
+    /** Packs active Cutout LOD distance thresholds into {@code FrameUniforms.tuningParams.z}. */
+    public int packCutoutLodDistances() {
+        return FrameUniformsLayout.packCutoutLodDistances(
+                cutoutLodShell1MaxDist,
+                cutoutLodShell2MaxDist,
+                cutoutLodShell3MaxDist,
+                cutoutLodClutterMaxDist);
+    }
+
+    /** Packs active Cutout LOD promotion/cull/dither/flag values into {@code FrameUniforms.tuningParams.w}. */
+    public int packCutoutLodParams() {
+        int flags = cutoutLodEnabled ? FrameUniformsLayout.CUTOUT_LOD_FLAG_ENABLE_ALL : 0;
+        return FrameUniformsLayout.packCutoutLodParams(
+                cutoutLodOpaquePromoMaxPixels,
+                cutoutLodOverlayCullMaxPixels,
+                FrameUniformsLayout.DEFAULT_DITHER_HALF_BAND_METERS,
+                flags);
+    }
+
     public int quadArenaCapacitySlots() {
         return quadArenaCapacitySlots;
     }
@@ -261,6 +350,13 @@ public final class TerrainConfig {
         this.maxSetupQuads = DEFAULT_MAX_SETUP_QUADS;
         this.nearEpsilon = DEFAULT_NEAR_EPSILON;
         this.bobMargin = DEFAULT_BOB_MARGIN;
+        this.cutoutLodEnabled = ControlHostBridge.DEFAULT_CUTOUT_LOD_ENABLED;
+        this.cutoutLodShell1MaxDist = ControlHostBridge.DEFAULT_CUTOUT_LOD_SHELL1_MAX_DIST;
+        this.cutoutLodShell2MaxDist = ControlHostBridge.DEFAULT_CUTOUT_LOD_SHELL2_MAX_DIST;
+        this.cutoutLodShell3MaxDist = ControlHostBridge.DEFAULT_CUTOUT_LOD_SHELL3_MAX_DIST;
+        this.cutoutLodClutterMaxDist = ControlHostBridge.DEFAULT_CUTOUT_LOD_CLUTTER_MAX_DIST;
+        this.cutoutLodOpaquePromoMaxPixels = ControlHostBridge.DEFAULT_CUTOUT_LOD_OPAQUE_PROMO_MAX_PIXELS;
+        this.cutoutLodOverlayCullMaxPixels = ControlHostBridge.DEFAULT_CUTOUT_LOD_OVERLAY_CULL_MAX_PIXELS;
         this.maxFrustumDistanceOverridden = false;
         this.retentionDistanceOverridden = false;
         this.maxSetupQuadsOverridden = false;

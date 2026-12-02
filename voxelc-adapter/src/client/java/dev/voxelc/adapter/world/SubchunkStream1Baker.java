@@ -79,16 +79,27 @@ final class SubchunkStream1Baker {
             return;
         }
 
-        if (bc.blocksMotion()) {
-            int glassDepth = PhysicalCutoutLodClassifier.isInteriorGlassCell(x, y, z, glassFullCube, solidOpaque) ? 1 : 0;
-            ModelPrototype glassProto = proto == ModelPrototype.UNKNOWN ? ModelPrototype.CUBE_GLASS : proto;
-            emitLayerGroups(
-                    lodTable, blockId, blockTags, glassProto,
-                    glassDepth, 0, 0, 0, false, x, y, z, toBakerInputs(modelQuads), stream1);
-            return;
+        List<QuadLodBaker.InputQuad> inputs = toBakerInputs(modelQuads);
+        if (bc.blocksMotion()
+                && proto != ModelPrototype.CROSS
+                && proto != ModelPrototype.CROP_GRID
+                && proto != ModelPrototype.FLAT_SHEET
+                && proto != ModelPrototype.FIRE_MULTIPLANE) {
+            ModelPrototype fallback = proto == ModelPrototype.UNKNOWN
+                    ? QuadLodBaker.inferBakedFallbackPrototype(
+                            inputs, x, y, z, true, false, bc.lightEmission() > 0)
+                    : proto;
+            if (fallback == ModelPrototype.CUBE_GLASS || fallback == ModelPrototype.UNKNOWN) {
+                int glassDepth = PhysicalCutoutLodClassifier.isInteriorGlassCell(
+                        x, y, z, glassFullCube, solidOpaque) ? 1 : 0;
+                emitLayerGroups(
+                        lodTable, blockId, blockTags, ModelPrototype.CUBE_GLASS,
+                        glassDepth, 0, 0, 0, false, x, y, z, inputs, stream1);
+                return;
+            }
+            proto = fallback;
         }
 
-        List<QuadLodBaker.InputQuad> inputs = toBakerInputs(modelQuads);
         if (proto == ModelPrototype.UNKNOWN) {
             proto = QuadLodBaker.inferBakedFallbackPrototype(
                     inputs, x, y, z, false, false, bc.lightEmission() > 0);
@@ -96,9 +107,11 @@ final class SubchunkStream1Baker {
         int coreIdx = VoxelCoords.coreIndex(x, y, z);
         int vineRank = vineRankFromTop[coreIdx] & 0xFF;
         int vineBelow = vineBelowCount[coreIdx] & 0xFF;
-        boolean isChain1d = (vineRank > 0 || vineBelow > 0) && bc.lightEmission() == 0;
+        boolean taperedCone = isTaperedVerticalCone(blockId);
+        boolean inVerticalColumn = (vineRank > 0 || vineBelow > 0) && bc.lightEmission() == 0;
+        boolean isChain1d = inVerticalColumn && !taperedCone;
         if ((proto == ModelPrototype.UNKNOWN || proto == ModelPrototype.FLAT_SHEET)
-                && !isChain1d
+                && !inVerticalColumn
                 && PhysicalCutoutLodClassifier.isSolidBackedOverlay(modelQuads.getFirst(), x, y, z, solidOpaque)) {
             proto = ModelPrototype.PARTIAL_OVERLAY;
         }
@@ -107,6 +120,13 @@ final class SubchunkStream1Baker {
         emitLayerGroups(
                 lodTable, blockId, blockTags, proto,
                 0, vineRank, vineBelow, strandHash, isChain1d, x, y, z, inputs, stream1);
+    }
+
+    private static boolean isTaperedVerticalCone(String blockId) {
+        if (blockId == null || blockId.isEmpty()) {
+            return false;
+        }
+        return blockId.endsWith(":pointed_dripstone") || blockId.endsWith(":sulfur_spike");
     }
 
     static GeneralQuadLayout.GeneralQuad encodeStaticModelQuad(SubchunkExtractor.StaticModelQuad mq) {

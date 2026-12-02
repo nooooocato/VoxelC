@@ -96,6 +96,19 @@ public void evalAffineUvAndDerivs(
     outTexUv = uvOrigin + uvAxisU * uv.x + uvAxisV * uv.y;
     outDtexDx = uvAxisU * duvDx.x + uvAxisV * duvDx.y;
     outDtexDy = uvAxisU * duvDy.x + uvAxisV * duvDy.y;
+    // Cap extreme grazing-angle derivative anisotropy (e.g. ground rails/redstone wires) so
+    // isotropic mipmap selection does not jump to mip 3-4 prematurely and erase thin details.
+    let lenXSq = dot(outDtexDx, outDtexDx);
+    let lenYSq = dot(outDtexDy, outDtexDy);
+    let maxAnisoSq = 4.0;
+    if (lenXSq > lenYSq * maxAnisoSq && lenYSq > 1e-16)
+    {
+        outDtexDx *= sqrt((lenYSq * maxAnisoSq) / lenXSq);
+    }
+    else if (lenYSq > lenXSq * maxAnisoSq && lenXSq > 1e-16)
+    {
+        outDtexDy *= sqrt((lenXSq * maxAnisoSq) / lenYSq);
+    }
 }
 
 // Returns true when screen-space UV derivatives stay within Mip 0 (< 1 texel of a 16x16 sprite per pixel),

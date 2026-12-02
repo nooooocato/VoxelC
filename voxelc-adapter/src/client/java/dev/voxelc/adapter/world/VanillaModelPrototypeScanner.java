@@ -50,6 +50,14 @@ public final class VanillaModelPrototypeScanner {
             Map.entry("minecraft:block/template_fire_side_alt", ModelPrototype.FIRE_MULTIPLANE),
             Map.entry("minecraft:block/template_fire_up_alt", ModelPrototype.FIRE_MULTIPLANE),
             Map.entry("minecraft:block/vine", ModelPrototype.FLAT_SHEET),
+            Map.entry("minecraft:block/ladder", ModelPrototype.FLAT_SHEET),
+            Map.entry("minecraft:block/template_glass_pane_post", ModelPrototype.FLAT_SHEET),
+            Map.entry("minecraft:block/template_glass_pane_side", ModelPrototype.FLAT_SHEET),
+            Map.entry("minecraft:block/template_bars_post", ModelPrototype.FLAT_SHEET),
+            Map.entry("minecraft:block/template_bars_side", ModelPrototype.FLAT_SHEET),
+            Map.entry("minecraft:block/pointed_dripstone", ModelPrototype.CROSS),
+            Map.entry("minecraft:block/sulfur_spike", ModelPrototype.CROSS),
+            Map.entry("minecraft:block/template_chain", ModelPrototype.FLAT_SHEET),
             Map.entry("minecraft:block/rail_flat", ModelPrototype.FLAT_SHEET),
             Map.entry("minecraft:block/rail_raised_ne", ModelPrototype.FLAT_SHEET),
             Map.entry("minecraft:block/rail_raised_sw", ModelPrototype.FLAT_SHEET),
@@ -71,9 +79,10 @@ public final class VanillaModelPrototypeScanner {
 
     private record Snapshot(
             Map<String, String> modelParents,
+            Map<String, ModelPrototype> elementPrototypes,
             Map<String, String> blockPrimaryModels
     ) {
-        static final Snapshot EMPTY = new Snapshot(Map.of(), Map.of());
+        static final Snapshot EMPTY = new Snapshot(Map.of(), Map.of(), Map.of());
     }
 
     /** Returns the process-wide shared scanner refreshed on resource reloads. */
@@ -198,7 +207,11 @@ public final class VanillaModelPrototypeScanner {
             if (!visited.add(cursor)) {
                 return ModelPrototype.UNKNOWN;
             }
-            cursor = snap.modelParents().get(cursor);
+            String nextParent = snap.modelParents().get(cursor);
+            if (nextParent == null) {
+                return snap.elementPrototypes().getOrDefault(cursor, ModelPrototype.UNKNOWN);
+            }
+            cursor = nextParent;
         }
         return ModelPrototype.UNKNOWN;
     }
@@ -208,12 +221,18 @@ public final class VanillaModelPrototypeScanner {
             Map<String, String> stateJsonById
     ) {
         Map<String, String> parents = new HashMap<>();
+        Map<String, ModelPrototype> elemPrototypes = new HashMap<>();
         if (modelJsonById != null) {
             for (Map.Entry<String, String> entry : modelJsonById.entrySet()) {
                 String modelId = normalizeModelId(entry.getKey());
                 String parent = extractParentModel(entry.getValue());
                 if (parent != null) {
                     parents.put(modelId, normalizeModelId(parent));
+                } else {
+                    ModelPrototype inferred = inferPrototypeFromElements(entry.getValue());
+                    if (inferred != ModelPrototype.UNKNOWN) {
+                        elemPrototypes.put(modelId, inferred);
+                    }
                 }
             }
         }
@@ -226,7 +245,71 @@ public final class VanillaModelPrototypeScanner {
                 }
             }
         }
-        return new Snapshot(Map.copyOf(parents), Map.copyOf(blockPrimary));
+        return new Snapshot(Map.copyOf(parents), Map.copyOf(elemPrototypes), Map.copyOf(blockPrimary));
+    }
+
+    private static ModelPrototype inferPrototypeFromElements(String json) {
+        if (json == null || json.isBlank()) {
+            return ModelPrototype.UNKNOWN;
+        }
+        try {
+            if (!(JsonParser.parseString(json) instanceof JsonObject root)
+                    || !(root.get("elements") instanceof JsonArray elements)
+                    || elements.isEmpty()) {
+                return ModelPrototype.UNKNOWN;
+            }
+            boolean hasRotatedDiagonal = false;
+            boolean allFlatPlanes = true;
+            boolean thinCenteredPillar = true;
+            for (JsonElement el : elements) {
+                if (!(el instanceof JsonObject obj)) {
+                    continue;
+                }
+                if (obj.get("rotation") instanceof JsonObject rot
+                        && rot.get("angle") instanceof JsonElement ang
+                        && ang.isJsonPrimitive()
+                        && Math.abs(Math.abs(ang.getAsFloat()) - 45.0f) < 1.0f) {
+                    hasRotatedDiagonal = true;
+                }
+                float[] from = readVec3(obj.get("from"));
+                float[] to = readVec3(obj.get("to"));
+                if (from == null || to == null) {
+                    continue;
+                }
+                float dx = Math.abs(to[0] - from[0]);
+                float dy = Math.abs(to[1] - from[1]);
+                float dz = Math.abs(to[2] - from[2]);
+                if (dx > 0.25f && dy > 0.25f && dz > 0.25f) {
+                    allFlatPlanes = false;
+                }
+                if (dx > 4.5f || dz > 4.5f || dy < 12.0f) {
+                    thinCenteredPillar = false;
+                }
+            }
+            if (hasRotatedDiagonal) {
+                return ModelPrototype.CROSS;
+            }
+            if (thinCenteredPillar || allFlatPlanes) {
+                return ModelPrototype.FLAT_SHEET;
+            }
+        } catch (JsonSyntaxException _) {
+        }
+        return ModelPrototype.UNKNOWN;
+    }
+
+    private static float[] readVec3(JsonElement el) {
+        if (!(el instanceof JsonArray arr) || arr.size() < 3) {
+            return null;
+        }
+        try {
+            return new float[] {
+                    arr.get(0).getAsFloat(),
+                    arr.get(1).getAsFloat(),
+                    arr.get(2).getAsFloat()
+            };
+        } catch (RuntimeException _) {
+            return null;
+        }
     }
 
     private static String extractParentModel(String json) {

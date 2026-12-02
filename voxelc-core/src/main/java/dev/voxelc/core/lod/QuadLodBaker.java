@@ -221,7 +221,12 @@ public final class QuadLodBaker {
                 : table.resolveSlot(matchInput);
         boolean solidifyPreblend = table.isSolidifyPreblend(slot);
         boolean isOuterShell = matchInput.shellDepth() == 0;
-        int coherentHash = computeCoherentHash(slot, cellX, cellY, cellZ);
+        boolean columnCoherent = verticalFullChain
+                || matchInput.chain1d()
+                || (verticalStrandHash != 0 && (verticalRankFromStart > 0 || verticalRemaining > 0));
+        int coherentHash = columnCoherent
+                ? computeCoherentHash(slot, cellX, 0, cellZ)
+                : computeCoherentHash(slot, cellX, cellY, cellZ);
         LodRuleSpec spec = table.specForSlot(slot);
         boolean profileAllowsStretch = spec != null
                 && (spec.actionFlags() & LodProfileLayout.ACTION_CHAIN_STRETCH) != 0;

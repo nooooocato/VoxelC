@@ -350,9 +350,14 @@ public final class SubchunkExtractor {
                     solidOpaque[idx] = isSolidOpaque;
                     aoSolid[idx] = isAoSolid;
                     lightBlocking[idx] = isLightBlocking;
-                    volumetricCutout[idx] = c.volumetricCutout() && !isSolidOpaque && !isFluid;
-                    glassFullCube[idx] = !isSolidOpaque && !isFluid
-                            && !c.volumetricCutout() && c.blocksMotion() && c.hasStaticModel();
+                    boolean cellVolumetric = c.volumetricCutout() && !isSolidOpaque && !isFluid;
+                    volumetricCutout[idx] = cellVolumetric;
+                    ModelPrototype cellProto = (!isSolidOpaque && !isFluid && !cellVolumetric && c.hasStaticModel())
+                            ? source.modelPrototype(x, y, z)
+                            : ModelPrototype.UNKNOWN;
+                    glassFullCube[idx] = !isSolidOpaque && !isFluid && !cellVolumetric
+                            && c.blocksMotion() && c.hasStaticModel()
+                            && (cellProto == ModelPrototype.CUBE_GLASS || cellProto == ModelPrototype.UNKNOWN);
 
                     if (x >= 0 && x < 16 && y >= 0 && y < 16 && z >= 0 && z < 16) {
                         if (isSolidOpaque) {
@@ -362,10 +367,15 @@ public final class SubchunkExtractor {
                         } else if (c.hasStaticModel() || isFluid) {
                             int coreIdx = VoxelCoords.coreIndex(x, y, z);
                             generalCandidate[coreIdx] = true;
+                            boolean verticalChainCandidate = !c.blocksMotion()
+                                    || cellProto == ModelPrototype.CROSS
+                                    || cellProto == ModelPrototype.FLAT_SHEET;
                             if (!isFluid
                                     && !c.volumetricCutout()
-                                    && !c.blocksMotion()
-                                    && c.lightEmission() == 0) {
+                                    && c.lightEmission() == 0
+                                    && cellProto != ModelPrototype.CUBE_GLASS
+                                    && cellProto != ModelPrototype.PARTIAL_OVERLAY
+                                    && verticalChainCandidate) {
                                 vineCore[coreIdx] = true;
                             }
                         }

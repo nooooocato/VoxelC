@@ -46,6 +46,15 @@ final class VanillaModelPrototypeScannerTest {
                 Map.entry("minecraft:block/redstone_dust_side0", """
                         {"parent": "minecraft:block/redstone_dust_side"}
                         """),
+                Map.entry("minecraft:block/pointed_dripstone", """
+                        {"elements": [{"from": [0.8, 0, 8], "to": [15.2, 16, 8], "rotation": {"origin": [8, 8, 8], "axis": "y", "angle": 45}}]}
+                        """),
+                Map.entry("minecraft:block/sulfur_spike_up_base", """
+                        {"parent": "minecraft:block/pointed_dripstone"}
+                        """),
+                Map.entry("minecraft:block/bamboo1_age0", """
+                        {"elements": [{"from": [7, 0, 7], "to": [9, 16, 9]}]}
+                        """),
                 Map.entry("mod:block/custom_shrub", """
                         {"parent": "mod:block/shrub_base"}
                         """),
@@ -71,6 +80,9 @@ final class VanillaModelPrototypeScannerTest {
         assertEquals(ModelPrototype.FLAT_SHEET, scanner.resolveModelPrototype("minecraft:block/vine_1"));
         assertEquals(ModelPrototype.FLAT_SHEET, scanner.resolveModelPrototype("minecraft:block/rail"));
         assertEquals(ModelPrototype.FLAT_SHEET, scanner.resolveModelPrototype("minecraft:block/redstone_dust_side0"));
+        assertEquals(ModelPrototype.CROSS, scanner.resolveModelPrototype("minecraft:block/pointed_dripstone"));
+        assertEquals(ModelPrototype.CROSS, scanner.resolveModelPrototype("minecraft:block/sulfur_spike_up_base"));
+        assertEquals(ModelPrototype.FLAT_SHEET, scanner.resolveModelPrototype("minecraft:block/bamboo1_age0"));
         assertEquals(ModelPrototype.CROSS, scanner.resolveModelPrototype("mod:block/custom_shrub"));
         assertEquals(ModelPrototype.UNKNOWN, scanner.resolveModelPrototype("mod:block/cycle_a"));
         assertEquals(ModelPrototype.UNKNOWN, scanner.resolveModelPrototype("mod:block/missing"));

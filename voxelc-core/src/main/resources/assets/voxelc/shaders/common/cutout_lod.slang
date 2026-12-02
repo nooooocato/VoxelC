@@ -331,9 +331,13 @@ bool evalPlaneCollapse(
     }
 
     // Default PLANE_COLLAPSE_CROSS (2->1): preserves same-plane front/back pairs atomically.
-    if (stage1Dist > 0.0 && (planeRank & 1u) != (coherentHash & 1u))
+    // Continuous 1D chains align via packedLight[31:26] strandHash so the whole column collapses
+    // onto one consistent plane without per-block checkerboard hashing.
+    let collapseHash = isGeneralLodCanStretch(gq) ? ((gq.packedLight >> 26u) & 0x3Fu) : coherentHash;
+    let collapseAltHash = cutoutLodHash01(collapseHash ^ (planeRank * 0x9E3779B9u) ^ 0x85EBCA6Bu);
+    if (stage1Dist > 0.0 && (planeRank & 1u) != (collapseHash & 1u))
     {
-        return altHash01 >= evalLodTransitionProb(distSq, elevGain, stage1Dist, dither);
+        return collapseAltHash >= evalLodTransitionProb(distSq, elevGain, stage1Dist, dither);
     }
     return true;
 }
@@ -416,7 +420,8 @@ public bool evalLodProfilePreClip(
         return true;
     }
 
-    if ((actions & LOD_ACTION_CHAIN_STRETCH) != 0u
+    let isChainStretchQuad = (actions & LOD_ACTION_CHAIN_STRETCH) != 0u && isGeneralLodCanStretch(gq);
+    if (isChainStretchQuad
         && !evalChain1dLodStretch(profile, slot, gq, sectionElevGain, quadOriginCamRel,
             quadOriginCamRel, quadEdgeU, quadEdgeV))
     {
@@ -445,7 +450,9 @@ public bool evalLodProfilePreClip(
         let quadCenter = quadOriginCamRel + 0.5 * (quadEdgeU + quadEdgeV);
         let quadDistSq = dot(quadCenter, quadCenter);
 
-        if ((actions & LOD_ACTION_FAR_CULL) != 0u && farDist > 0.0)
+        // Continuous stretchable chains evaluate whole-strand culling inside evalChain1dLodStretch;
+        // never apply per-cell hash far culling on them.
+        if (!isChainStretchQuad && (actions & LOD_ACTION_FAR_CULL) != 0u && farDist > 0.0)
         {
             let farProb = evalLodTransitionProb(quadDistSq, sectionElevGain, farDist, dither);
             let farHash01 = cutoutLodHash01(getGeneralLodCoherentHash(gq) ^ 0x517CC1B7u);

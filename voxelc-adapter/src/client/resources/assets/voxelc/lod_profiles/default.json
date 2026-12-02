@@ -75,12 +75,12 @@
         "emissive": false,
         "chain1d": true
       },
-      "actions": ["plane_collapse", "chain_stretch", "far_cull"],
-      "stage1Dist": 52,
-      "farCullDist": 158,
-      "chainLod1Dist": 47,
-      "chainLod2Dist": 90,
-      "chainFarDist": 158,
+      "actions": ["plane_collapse", "chain_stretch"],
+      "stage1Dist": 64,
+      "ditherHalfBand": 0,
+      "chainLod1Dist": 64,
+      "chainLod2Dist": 112,
+      "chainFarDist": 200,
       "planeCollapseMode": "cross"
     },
     {
@@ -97,6 +97,21 @@
       "planeCollapseMode": "cross"
     },
     {
+      "name": "rail_and_wire",
+      "enabled": true,
+      "match": {
+        "blocks": ["minecraft:redstone_wire"],
+        "tags": ["#minecraft:rails"],
+        "renderLayers": ["CUTOUT", "TRANSLUCENT"],
+        "emissive": false
+      },
+      "actions": ["chain_stretch"],
+      "ditherHalfBand": 0,
+      "chainLod1Dist": 120,
+      "chainLod2Dist": 185,
+      "chainFarDist": 255
+    },
+    {
       "name": "chain_1d",
       "enabled": true,
       "match": {
@@ -105,11 +120,11 @@
         "emissive": false,
         "chain1d": true
       },
-      "actions": ["chain_stretch", "far_cull"],
-      "farCullDist": 202,
-      "chainLod1Dist": 47,
-      "chainLod2Dist": 90,
-      "chainFarDist": 202
+      "actions": ["chain_stretch"],
+      "ditherHalfBand": 0,
+      "chainLod1Dist": 64,
+      "chainLod2Dist": 112,
+      "chainFarDist": 220
     },
     {
       "name": "single_face",
@@ -137,11 +152,11 @@
       "planeCollapseMode": "crop_grid"
     },
     {
-      "name": "clear_glass_inner",
+      "name": "glass_inner",
       "enabled": true,
       "match": {
         "modelPrototypes": ["CUBE_GLASS"],
-        "renderLayers": ["CUTOUT"],
+        "renderLayers": ["CUTOUT", "TRANSLUCENT"],
         "emissive": false,
         "minShellDepth": 1
       },
@@ -162,18 +177,6 @@
       "solidifyDist": 140,
       "subpixelMaxPx": 4,
       "solidifyPreblend": true
-    },
-    {
-      "name": "stained_glass_inner",
-      "enabled": true,
-      "match": {
-        "modelPrototypes": ["CUBE_GLASS"],
-        "renderLayers": ["TRANSLUCENT"],
-        "emissive": false,
-        "minShellDepth": 1
-      },
-      "actions": ["shell_cull"],
-      "stage1Dist": 48
     },
     {
       "name": "fluid_water",

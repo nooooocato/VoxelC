@@ -7,6 +7,7 @@ import dev.voxelc.core.layout.SectionMetaLayout;
 import dev.voxelc.core.lod.CompiledLodTable;
 import dev.voxelc.core.lod.ModelPrototype;
 import dev.voxelc.core.lod.QuadLodBaker;
+import dev.voxelc.core.meshing.SectionSnapshot;
 import dev.voxelc.core.meshing.VoxelCoords;
 import java.util.Arrays;
 import java.util.List;
@@ -311,6 +312,161 @@ final class PhysicalCutoutLodClassifierTest {
         assertTrue(GeneralQuadLayout.lodCanStretch(encodedDiag.packedMeta()));
         assertEquals(1, GeneralQuadLayout.chain1dRank(encodedDiag.packedLight()));
         assertEquals(2, GeneralQuadLayout.chain1dRemaining(encodedDiag.packedLight()));
+    }
+
+    @Test
+    void classifiesCollidingConesBambooLongRangeRailsAndEnergizedRedstoneSafely() {
+        int[] palette = new int[256];
+        Arrays.fill(palette, 0xFFFFFFFF);
+        SubchunkExtractor.BlockClassification collidingCutout = new SubchunkExtractor.BlockClassification(
+                false, false, FluidQuadExtractor.FluidKind.NONE, 0f, 1.0f, true, true,
+                0xFFFFFFFF, 0f, 0f, false, 0, true, false);
+        SubchunkExtractor.BlockClassification redstoneCell = NON_COLLIDING_FOLIAGE;
+
+        SubchunkExtractor.SubchunkSource source = new SubchunkExtractor.SubchunkSource() {
+            @Override
+            public SubchunkExtractor.BlockClassification classify(int x, int y, int z) {
+                if ((x == 2 && z == 2 && (y == 4 || y == 5))
+                        || (x == 4 && z == 2 && (y == 4 || y == 5))
+                        || (x == 6 && z == 2 && (y == 4 || y == 5))) {
+                    return collidingCutout;
+                }
+                if ((y == 4 && z == 6 && (x == 2 || x == 3))
+                        || (y == 4 && z == 8 && (x == 2 || x == 3))) {
+                    return redstoneCell;
+                }
+                return SubchunkExtractor.BlockClassification.AIR;
+            }
+
+            @Override
+            public int samplePackedLight(int x, int y, int z) {
+                return 0xF0;
+            }
+
+            @Override
+            public SectionSnapshot.FaceMaterial resolveSolidFaceMaterial(int x, int y, int z, QuadDirection dir) {
+                return new SectionSnapshot.FaceMaterial(1, 0, false);
+            }
+
+            @Override
+            public List<SubchunkExtractor.StaticModelQuad> extractStaticModelQuads(int x, int y, int z) {
+                if (z == 2 && (x == 2 || x == 4)) {
+                    return List.of(new SubchunkExtractor.StaticModelQuad(
+                            x + 0.1f, y, z + 0.1f, x + 0.9f, y, z + 0.9f, x + 0.1f, y + 1f, z + 0.1f,
+                            GeneralQuadLayout.LAYER_CUTOUT, false, null, 0xFFFFFFFF, 1,
+                            0f, 0f, 1f, 0f, 0f, 1f, 0xFFFFFFFF, 0xF0F0F0F0));
+                }
+                if (z == 2 && x == 6) {
+                    return List.of(new SubchunkExtractor.StaticModelQuad(
+                            x + 0.4375f, y, z + 0.4375f, x + 0.5625f, y, z + 0.4375f,
+                            x + 0.4375f, y + 1f, z + 0.4375f,
+                            GeneralQuadLayout.LAYER_CUTOUT, false, QuadDirection.NORTH, 0xFFFFFFFF, 1,
+                            0f, 0f, 1f, 0f, 0f, 1f, 0xFFFFFFFF, 0xF0F0F0F0));
+                }
+                int tint = (z == 8) ? (x == 2 ? 0xFF0000FF : 0xFF0000D0) : 0xFFFFFFFF;
+                int layer = (z == 8) ? GeneralQuadLayout.LAYER_TRANSLUCENT : GeneralQuadLayout.LAYER_CUTOUT;
+                return List.of(new SubchunkExtractor.StaticModelQuad(
+                        x, y + 0.0625f, z, x + 1f, y + 0.0625f, z, x, y + 0.0625f, z + 1f,
+                        layer, false, QuadDirection.UP, tint, 1,
+                        0f, 0f, 1f, 0f, 0f, 1f, 0xFFFFFFFF, 0xF0F0F0F0));
+            }
+
+            @Override
+            public boolean shouldRenderFluidFace(int x, int y, int z, QuadDirection dir) {
+                return false;
+            }
+
+            @Override
+            public ModelPrototype modelPrototype(int x, int y, int z) {
+                if (z == 2 && (x == 2 || x == 4)) {
+                    return ModelPrototype.CROSS;
+                }
+                if (z == 2 && x == 6) {
+                    return ModelPrototype.FLAT_SHEET;
+                }
+                if (z == 6 || z == 8) {
+                    return ModelPrototype.FLAT_SHEET;
+                }
+                return ModelPrototype.UNKNOWN;
+            }
+
+            @Override
+            public String blockId(int x, int y, int z) {
+                if (z == 2 && x == 2) {
+                    return "minecraft:pointed_dripstone";
+                }
+                if (z == 2 && x == 4) {
+                    return "minecraft:sulfur_spike";
+                }
+                if (z == 2 && x == 6) {
+                    return "minecraft:bamboo";
+                }
+                if (z == 6) {
+                    return "minecraft:rail";
+                }
+                if (z == 8) {
+                    return "minecraft:redstone_wire";
+                }
+                return "";
+            }
+
+            @Override
+            public Set<String> blockTags(int x, int y, int z) {
+                return z == 6 ? Set.of("#minecraft:rails") : Set.of();
+            }
+
+            @Override
+            public int blockStateHash(int x, int y, int z) {
+                return z == 8 ? (x == 2 ? 1001 : 1002) : 500;
+            }
+        };
+
+        CompiledLodTable table = MicroLodGsonLoader.shared().activeTable();
+        int crossSlot = table.ruleNameToSlot().get("cross_plant");
+        int chainSlot = table.ruleNameToSlot().get("chain_1d");
+        int railWireSlot = table.ruleNameToSlot().get("rail_and_wire");
+
+        SubchunkExtractor.ExtractedSection res = SubchunkExtractor.extract(source, palette);
+        List<GeneralQuadLayout.GeneralQuad> quads = res.stream1Quads();
+
+        GeneralQuadLayout.GeneralQuad dripY4 = quadAt(quads, 2.1f, 4.0f, 2.1f);
+        GeneralQuadLayout.GeneralQuad dripY5 = quadAt(quads, 2.1f, 5.0f, 2.1f);
+        assertEquals(crossSlot, GeneralQuadLayout.lodProfileId(dripY4.packedMeta()));
+        assertFalse(GeneralQuadLayout.lodCanStretch(dripY4.packedMeta()),
+                "Tapered pointed_dripstone cone must keep tip silhouette unstretched");
+        assertEquals(GeneralQuadLayout.lodCoherentHash(dripY4.packedMeta()),
+                GeneralQuadLayout.lodCoherentHash(dripY5.packedMeta()),
+                "Pointed dripstone segments in a column must share coherentHash without per-block checkerboard");
+
+        GeneralQuadLayout.GeneralQuad sulfurY4 = quadAt(quads, 4.1f, 4.0f, 2.1f);
+        assertEquals(crossSlot, GeneralQuadLayout.lodProfileId(sulfurY4.packedMeta()));
+
+        GeneralQuadLayout.GeneralQuad bambooY4 = quadAt(quads, 6.4375f, 4.0f, 2.4375f);
+        assertEquals(chainSlot, GeneralQuadLayout.lodProfileId(bambooY4.packedMeta()));
+        assertTrue(GeneralQuadLayout.lodCanStretch(bambooY4.packedMeta()),
+                "Bamboo stalk must simplify along Y growth direction");
+
+        GeneralQuadLayout.GeneralQuad railX2 = quadAt(quads, 2.0f, 4.0625f, 6.0f);
+        assertEquals(railWireSlot, GeneralQuadLayout.lodProfileId(railX2.packedMeta()));
+        assertTrue(GeneralQuadLayout.lodCanStretch(railX2.packedMeta()));
+        assertEquals(120, table.gpuProfiles()[railWireSlot].chainDistances() & 0xFF);
+
+        GeneralQuadLayout.GeneralQuad redX2 = quadAt(quads, 2.0f, 4.0625f, 8.0f);
+        GeneralQuadLayout.GeneralQuad redX3 = quadAt(quads, 3.0f, 4.0625f, 8.0f);
+        assertEquals(railWireSlot, GeneralQuadLayout.lodProfileId(redX2.packedMeta()));
+        assertFalse(GeneralQuadLayout.lodCanStretch(redX2.packedMeta()),
+                "Differing-power energized redstone cells must NOT merge/stretch");
+        assertFalse(GeneralQuadLayout.lodCanStretch(redX3.packedMeta()));
+    }
+
+    private static GeneralQuadLayout.GeneralQuad quadAt(
+            List<GeneralQuadLayout.GeneralQuad> quads, float ox, float oy, float oz) {
+        return quads.stream()
+                .filter(q -> Math.abs(q.originX() - ox) < 1e-3f
+                        && Math.abs(q.originY() - oy) < 1e-3f
+                        && Math.abs(q.originZ() - oz) < 1e-3f)
+                .findFirst()
+                .orElseThrow(() -> new AssertionError("No quad at (" + ox + ", " + oy + ", " + oz + ")"));
     }
 
     private static GeneralQuadLayout.GeneralQuad quadAtX(

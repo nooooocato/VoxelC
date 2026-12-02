@@ -111,7 +111,7 @@ final class HorizontalChainLodBaker {
         }
         float maxHorizX = Math.max(Math.abs(q.edgeUX()), Math.abs(q.edgeVX()));
         float maxHorizZ = Math.max(Math.abs(q.edgeUZ()), Math.abs(q.edgeVZ()));
-        return maxHorizX > 0.2f && maxHorizZ > 0.2f;
+        return maxHorizX > 0.2f || maxHorizZ > 0.2f;
     }
 
     private static void tagHorizontalAxisRuns(
@@ -166,7 +166,7 @@ final class HorizontalChainLodBaker {
                             baseMeta,
                             GeneralQuadLayout.lodPlaneRank(q.packedMeta()),
                             GeneralQuadLayout.lodFacingGroup(q.packedMeta()),
-                            GeneralQuadLayout.lodCoherentHash(q.packedMeta()),
+                            fullCell ? ((strandHash6 * 73) & 0xFF) : GeneralQuadLayout.lodCoherentHash(q.packedMeta()),
                             fullCell,
                             GeneralQuadLayout.lodSolidifyPreblend(q.packedMeta()),
                             GeneralQuadLayout.lodIsOuterShell(q.packedMeta()));

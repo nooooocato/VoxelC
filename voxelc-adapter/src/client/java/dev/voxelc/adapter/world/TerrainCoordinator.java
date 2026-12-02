@@ -1,5 +1,7 @@
 package dev.voxelc.adapter.world;
 
+import dev.voxelc.adapter.config.VoxelCOptions;
+
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
@@ -23,14 +25,22 @@ import java.util.function.Supplier;
  */
 public final class TerrainCoordinator implements AutoCloseable {
 
-    /** Computes elastic background mesher thread count from available CPU cores: {@code clamp(cores - 2, 2, 8)}. */
+    /**
+     * Computes conservative default background mesher thread count (default {@code 2} background +
+     * {@code 1} priority = {@code 3} total threads) so background meshing never starves the host OS.
+     */
     public static int computeMesherThreadCount(int availableProcessors) {
-        return Math.clamp(availableProcessors - 2, 2, 8);
+        int maxTotal = Math.max(1, availableProcessors);
+        int defaultTotal = Math.min(VoxelCOptions.DEFAULT_MESHER_THREADS, maxTotal);
+        return Math.max(1, defaultTotal - 1);
     }
 
-    /** Number of background mesher worker threads. */
+    /** Number of default background mesher worker threads. */
     public static final int MESHER_THREAD_COUNT =
             computeMesherThreadCount(Runtime.getRuntime().availableProcessors());
+
+    /** Default number of dedicated priority-lane worker threads. */
+    public static final int DEFAULT_PRIORITY_THREAD_COUNT = 1;
 
     /** Maximum out-of-frustum section jobs accepted per frame (Spec 4.2). */
     public static final int MAX_OUT_OF_FRUSTUM_PER_FRAME = 1;
@@ -117,18 +127,35 @@ public final class TerrainCoordinator implements AutoCloseable {
     private final ConcurrentLinkedQueue<CompletedSection> pendingUploads = new ConcurrentLinkedQueue<>();
     private final ConcurrentLinkedQueue<CompletedSection> priorityPendingUploads = new ConcurrentLinkedQueue<>();
     private final ConcurrentHashMap<SectionCoordKey, AtomicInteger> trackedCounts = new ConcurrentHashMap<>();
-    private final CameraSectionPriorityQueue priorityQueue = new CameraSectionPriorityQueue();
+    private final CameraSectionPriorityQueue priorityQueue;
     private final AtomicBoolean pumping = new AtomicBoolean(false);
+    private final int backgroundThreadCount;
+    private final int priorityThreadCount;
 
     private int outOfFrustumThisFrame;
     private volatile boolean closed;
 
     /**
-     * Creates a coordinator backed by a background {@code voxelc-mesher-*} pool and a dedicated
-     * {@code voxelc-priority-mesher-*} pool for live edits and near-camera sections.
+     * Creates a coordinator backed by a conservative default {@code voxelc-mesher-*} pool and a
+     * dedicated {@code voxelc-priority-mesher-*} pool for live edits and near-camera sections.
      */
     public TerrainCoordinator() {
-        this(MESHER_THREAD_COUNT, MAX_PENDING_UPLOAD_BYTES, MAX_PENDING_UPLOADS);
+        this(MESHER_THREAD_COUNT, DEFAULT_PRIORITY_THREAD_COUNT,
+                MAX_PENDING_UPLOAD_BYTES, MAX_PENDING_UPLOADS, VoxelCOptions.DEFAULT_MAX_QUEUED_SECTIONS);
+    }
+
+    /**
+     * Creates a coordinator configured from {@link VoxelCOptions} ({@code VoxelCoptions.txt}).
+     *
+     * @param options loaded client options
+     */
+    public TerrainCoordinator(VoxelCOptions options) {
+        this(
+                Objects.requireNonNull(options, "options").backgroundMesherThreads(),
+                options.priorityMesherThreads(),
+                MAX_PENDING_UPLOAD_BYTES,
+                MAX_PENDING_UPLOADS,
+                options.maxQueuedSections());
     }
 
     /**
@@ -139,10 +166,28 @@ public final class TerrainCoordinator implements AutoCloseable {
      * @param maxPendingUploads     count safety cap for pending background uploads
      */
     public TerrainCoordinator(int mesherThreads, long maxPendingUploadBytes, int maxPendingUploads) {
+        this(mesherThreads, DEFAULT_PRIORITY_THREAD_COUNT,
+                maxPendingUploadBytes, maxPendingUploads, VoxelCOptions.DEFAULT_MAX_QUEUED_SECTIONS);
+    }
+
+    /**
+     * Creates a coordinator with explicit background/priority thread counts, backpressure limits,
+     * and priority queue retention cap.
+     */
+    public TerrainCoordinator(
+            int mesherThreads,
+            int priorityThreads,
+            long maxPendingUploadBytes,
+            int maxPendingUploads,
+            int maxQueuedSections) {
         int bgThreads = Math.max(1, mesherThreads);
+        int prioThreads = Math.max(1, priorityThreads);
+        this.backgroundThreadCount = bgThreads;
+        this.priorityThreadCount = prioThreads;
         this.maxInFlight = bgThreads * 2;
         this.maxPendingUploadBytes = Math.max(1L, maxPendingUploadBytes);
         this.maxPendingUploads = Math.max(1, maxPendingUploads);
+        this.priorityQueue = new CameraSectionPriorityQueue(maxQueuedSections);
         AtomicInteger threadIndex = new AtomicInteger(1);
         this.mesherPool = Executors.newFixedThreadPool(bgThreads, runnable -> {
             Thread thread = new Thread(runnable, "voxelc-mesher-" + threadIndex.getAndIncrement());
@@ -151,12 +196,22 @@ public final class TerrainCoordinator implements AutoCloseable {
             return thread;
         });
         AtomicInteger priorityIndex = new AtomicInteger(1);
-        this.priorityPool = Executors.newFixedThreadPool(2, runnable -> {
+        this.priorityPool = Executors.newFixedThreadPool(prioThreads, runnable -> {
             Thread thread = new Thread(runnable, "voxelc-priority-mesher-" + priorityIndex.getAndIncrement());
             thread.setDaemon(true);
             thread.setPriority(Thread.NORM_PRIORITY);
             return thread;
         });
+    }
+
+    /** Returns the configured background mesher thread count. */
+    public int backgroundThreadCount() {
+        return backgroundThreadCount;
+    }
+
+    /** Returns the configured priority mesher thread count. */
+    public int priorityThreadCount() {
+        return priorityThreadCount;
     }
 
     /**

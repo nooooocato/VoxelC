@@ -49,4 +49,28 @@
   - [x] Wire `SectionVisibilityBuilder` into background section extraction/packing, switch `VoxelCGpuBridge` primary dispatch to `SectionVisibilityTraverser`, and remove the obsolete `VanillaVisibilityBridge` hard allow-list & dirty-recovery loop.
   - [x] Run full `./gradlew build` and `npx jscpd` (`--threshold 3`) across all 5 modules to verify 100% green tests and `< 3%` duplication.
 
-- [~] Task: Phase Verification & Checkpoint (Refer to `workflow.md`)
+- [x] Task: Phase Verification & Checkpoint (Refer to `workflow.md`) 1b7d77b
+
+## Phase 5: `VoxelCoptions.txt` Thread Budget, Biome Tint Cache, Native Missing-Section Recovery & Cache/SWAR Optimization (FR-5.1–FR-5.4)
+
+- [ ] Task: Introduce `VoxelCoptions.txt` (default 3 mesher threads) and bound `CameraSectionPriorityQueue` memory/contention (FR-5.1)
+  - [ ] Write failing unit tests for `VoxelCOptions` file load/create/parse/clamp (default `mesherThreads=3`, `-Dvoxelc.mesher.threads` override, invalid-line resilience) and `TerrainCoordinator` / `CameraSectionPriorityQueue` bounded capacity & thread counts.
+  - [ ] Implement `VoxelCOptions` reading/writing `VoxelCoptions.txt` next to vanilla `options.txt`, wire default 3-thread budget (2 background + 1 priority) into `TerrainCoordinator`, and cap/trim `CameraSectionPriorityQueue` to prevent `RenderSectionRegion` heap bloat & lock contention.
+  - [ ] Run `:voxelc-adapter:test` to verify tests pass.
+
+- [ ] Task: Add 2D `(x, z)` column biome tint caching in `MinecraftSubchunkSource` (FR-5.2)
+  - [ ] Write unit tests verifying 2D column tint caching reuses grass/foliage/water tints across Y levels in a column without redundant lookups while preserving per-block-state non-biome tints.
+  - [ ] Implement lazy 256-entry `(x, z)` column tint caches for water, grass, and foliage in `MinecraftSubchunkSource`.
+  - [ ] Run `:voxelc-adapter:test` to verify tests pass.
+
+- [ ] Task: Fix permanent turn-around hollow sections via native missing-section recovery & Y±1 topology margin (FR-5.3)
+  - [ ] Write failing unit tests in `voxelc-core` and `voxelc-adapter` verifying: (a) Y±1 air margin allows over-the-wall sightlines above `maxResidentY` and below `minResidentY`; (b) absent known-non-empty frustum sections encountered during BFS are reported up to a per-frame budget and re-queued for compilation without `LevelRenderer.visibleSections()`.
+  - [ ] Implement Y±1 margin and optional missing-section callback/collector in `SectionVisibilityTraverser`, and wire budgeted nearest-first re-scheduling in `VanillaVisibilityBridge` / `VoxelCGpuBridge`.
+  - [ ] Run `:voxelc-core:test` and `:voxelc-adapter:test` to verify tests pass.
+
+- [ ] Task: Upgrade `SectionVisibilityTraverser` air table to ~34 KB 3D Bitset and `SectionVisibilityBuilder` to 512 B SWAR `long[64]` flood-fill (FR-5.4)
+  - [ ] Write/extend unit tests verifying bit-exact equivalence of SWAR flood-fill on all existing + adversarial 3D maze/cave/checkerboard masks, and verifying camera-centered 3D bitset air deduplication across arbitrary negative/large world coordinates.
+  - [ ] Implement 512 B `long[64]` SWAR bit-parallel flood-fill in `SectionVisibilityBuilder` and camera-centered compact 3D bitset in `SectionVisibilityTraverser`.
+  - [ ] Run full `./gradlew build` and `npx jscpd` (`--threshold 3`) across all 5 modules.
+
+- [ ] Task: Phase Verification & Checkpoint (Refer to `workflow.md`)

@@ -109,4 +109,23 @@ final class CameraSectionPriorityQueueTest {
         assertTrue(pool.awaitTermination(10, TimeUnit.SECONDS));
         assertTrue(errors.isEmpty(), "Concurrent operations must not throw: " + errors);
     }
+
+    @Test
+    void trimsFarthestSectionsWhenExceedingMaxQueuedSections() {
+        CameraSectionPriorityQueue queue = new CameraSectionPriorityQueue(8);
+        queue.updateCameraState(0, 0, 0, 0.0, 0.0, 1.0, 64);
+
+        AtomicInteger added = new AtomicInteger();
+        AtomicInteger removed = new AtomicInteger();
+        for (int z = 1; z <= 20; z++) {
+            queue.enqueue(new TerrainCoordinator.QueuedSection(0, 0, z, 1L, z, () -> null), _ -> added.incrementAndGet());
+        }
+        assertEquals(20, added.get());
+
+        List<TerrainCoordinator.QueuedSection> popped = queue.popBatch(1, 1L, () -> false, _ -> removed.incrementAndGet());
+        assertEquals(1, popped.size());
+        assertEquals(1, popped.get(0).sectionZ(), "Closest section must be popped first");
+        assertEquals(7, queue.size(), "Queue must trim excess farthest sections down to maxQueuedSections - popped");
+        assertEquals(13, removed.get(), "1 popped + 12 trimmed sections must invoke onRemovedKey");
+    }
 }

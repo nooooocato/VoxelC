@@ -97,10 +97,16 @@ public final class VoxelCClientMod implements ClientModInitializer {
         VulkanBackendPort backendPort = discoverVulkanBackendPort();
         LOGGER.info("VoxelC [2/5] BackendPort discovered: {}.", backendPort.getClass().getSimpleName());
 
-        TerrainCoordinator coordinator = new TerrainCoordinator();
-        liveRenderer = new VoxelCLiveRenderer(ctrl, backendPort, coordinator, resolveCacheRoot());
-        LOGGER.info("VoxelC [3/5] LiveRenderer & TerrainCoordinator ready ({} mesher threads, SectionCompileHooks wired).",
-                TerrainCoordinator.MESHER_THREAD_COUNT);
+        Path gameDir = resolveCacheRoot();
+        dev.voxelc.adapter.config.VoxelCOptions options =
+                dev.voxelc.adapter.config.VoxelCOptions.loadOrCreate(gameDir);
+        TerrainCoordinator coordinator = new TerrainCoordinator(options);
+        liveRenderer = new VoxelCLiveRenderer(ctrl, backendPort, coordinator, gameDir);
+        LOGGER.info("VoxelC [3/5] LiveRenderer & TerrainCoordinator ready (threads={} bg + {} prio, maxQueued={}, options={}).",
+                coordinator.backgroundThreadCount(),
+                coordinator.priorityThreadCount(),
+                options.maxQueuedSections(),
+                gameDir != null ? gameDir.resolve(dev.voxelc.adapter.config.VoxelCOptions.FILE_NAME) : "in-memory");
 
         DiagnosticsSpi.registerControlHost(ctrl);
         DiagnosticsSpi.discoverFromServiceLoader();

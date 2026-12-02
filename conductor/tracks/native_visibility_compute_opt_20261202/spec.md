@@ -38,6 +38,20 @@ This track eliminates the architectural "two-masters" conflict between Minecraft
 - **FR-4.3 Replace `VanillaVisibilityBridge` Hard Allow-List**:
   - Wire `SectionVisibilityTraverser` into `VoxelCGpuBridge` as the primary visibility source, removing dependency on Minecraft's asynchronous `LevelRenderer.visibleSections()` hard allow-list and removing the `collectMissingRecoveryNodes` dirty-requeue loop.
 
+### 2.5 Phase 5: Thread Budget Config (`VoxelCoptions.txt`), Biome Tint Caching, Native Missing-Section Recovery & Cache/SWAR Optimization
+- **FR-5.1 `VoxelCoptions.txt` & Conservative Thread Budget**:
+  - Introduce `VoxelCoptions.txt` co-located with vanilla `options.txt` (`Minecraft.getInstance().gameDirectory`), auto-generated with defaults if absent.
+  - Support `mesherThreads` (default `3`, e.g. `2` background + `1` priority, overridable via `-Dvoxelc.mesher.threads`), eliminating OS CPU starvation and host audio/system stuttering.
+  - Bound `CameraSectionPriorityQueue` retention and reduce lock contention so queued `RenderSectionRegion` captures do not exhaust heap / trigger 500ms+ G1GC `EvacuationFailed` pauses.
+- **FR-5.2 2D Column Biome Tint Caching**:
+  - Cache per-`(x, z)` column biome tints (grass, foliage, water) in `MinecraftSubchunkSource` so dense foliage/ocean columns do not invoke `BlockTintCache -> BiomeManager.getBiome` redundantly across all 16 Y levels (reducing the #1 JFR CPU hotspot of ~21%).
+- **FR-5.3 Native Missing-Section Recovery & Y-Margin**:
+  - Add a ±1 air-margin to `SectionVisibilityTraverser`'s dynamic resident Y clamp (`[min(camSecY, resMinY - 1), max(camSecY, resMaxY + 1)]`) so over-the-wall air sightlines in Skylands / Nether / Amplified worlds are never clipped.
+  - Detect known-non-empty frustum sections that are absent from `VmaRegionArena` (e.g., after eviction or high-water rejection) during native BFS traversal and re-schedule a small per-frame budget (nearest-first) without using vanilla `LevelRenderer.visibleSections()`, eliminating permanent turn-around holes.
+- **FR-5.4 Cache-Resident 3D Bitset BFS & SWAR Bit-Parallel Flood-Fill**:
+  - Replace `SectionVisibilityTraverser`'s 3 MB open-addressing `airTable` with a camera-centered compact 3D bitset (~34 KB for radius 32) for L1/L2 cache residency and zero hash probing.
+  - Upgrade `SectionVisibilityBuilder` from 32 KB `int[4096]` queue flood-fill to 512 B `long[64]` SWAR bit-parallel 64-voxel-wide flood-fill.
+
 ## 3. Non-Functional Requirements
 - **Module Boundaries**: `SectionVisibilityBuilder` and `SectionVisibilityTraverser` reside strictly in `voxelc-core` with zero `net.minecraft.*` / `com.mojang.*` imports.
 - **Binary Contract Stability**: No modifications to frozen `std430` GPU structs in `shaders/common/v2_types.slang`.

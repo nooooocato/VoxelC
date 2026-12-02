@@ -184,12 +184,13 @@ final class TerrainCoordinatorTest {
     }
 
     @Test
-    void computesElasticMesherThreadCountAndDefaults() {
-        assertEquals(2, TerrainCoordinator.computeMesherThreadCount(1));
-        assertEquals(2, TerrainCoordinator.computeMesherThreadCount(4));
-        assertEquals(4, TerrainCoordinator.computeMesherThreadCount(6));
-        assertEquals(6, TerrainCoordinator.computeMesherThreadCount(8));
-        assertEquals(8, TerrainCoordinator.computeMesherThreadCount(16));
+    void computesConservativeDefaultMesherThreadCountAndDefaults() {
+        assertEquals(1, TerrainCoordinator.computeMesherThreadCount(1));
+        assertEquals(1, TerrainCoordinator.computeMesherThreadCount(2));
+        assertEquals(2, TerrainCoordinator.computeMesherThreadCount(3));
+        assertEquals(2, TerrainCoordinator.computeMesherThreadCount(8));
+        assertEquals(2, TerrainCoordinator.computeMesherThreadCount(16));
+        assertEquals(1, TerrainCoordinator.DEFAULT_PRIORITY_THREAD_COUNT);
         assertEquals(TerrainCoordinator.MESHER_THREAD_COUNT * 2, TerrainCoordinator.MAX_IN_FLIGHT);
         assertEquals(128, TerrainCoordinator.MAX_PENDING_UPLOADS);
         assertEquals(48L * 1024L * 1024L, TerrainCoordinator.MAX_PENDING_UPLOAD_BYTES);

@@ -1,24 +1,30 @@
 package dev.voxelc.adapter.world;
 
+import dev.voxelc.adapter.config.VoxelCOptions;
+
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.PriorityQueue;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.function.LongSupplier;
 
 /**
- * Thread-safe camera-relative section priority queue with coordinate deduplication and
- * stale-section culling, guarded by its own private lock.
+ * Thread-safe camera-relative section priority queue with lock-free ingress, coordinate
+ * deduplication, bounded capacity trimming, and stale-section culling.
  */
 final class CameraSectionPriorityQueue {
 
     private final Object lock = new Object();
     private final ConcurrentHashMap<TerrainCoordinator.SectionCoordKey, TerrainCoordinator.QueuedSection> queuedByCoord =
             new ConcurrentHashMap<>();
+    private final ConcurrentLinkedQueue<TerrainCoordinator.QueuedSection> ingressQueue =
+            new ConcurrentLinkedQueue<>();
     private final PriorityQueue<TerrainCoordinator.QueuedSection> backgroundHeap;
+    private final int maxQueuedSections;
 
     private volatile int cameraSecX;
     private volatile int cameraSecY;
@@ -32,6 +38,11 @@ final class CameraSectionPriorityQueue {
     private boolean heapNeedsResort;
 
     CameraSectionPriorityQueue() {
+        this(VoxelCOptions.DEFAULT_MAX_QUEUED_SECTIONS);
+    }
+
+    CameraSectionPriorityQueue(int maxQueuedSections) {
+        this.maxQueuedSections = Math.max(1, maxQueuedSections);
         this.backgroundHeap = new PriorityQueue<>(256, backgroundComparator());
     }
 
@@ -139,19 +150,15 @@ final class CameraSectionPriorityQueue {
             Consumer<TerrainCoordinator.SectionCoordKey> onNewKey) {
         TerrainCoordinator.SectionCoordKey key =
                 new TerrainCoordinator.SectionCoordKey(entry.sectionX(), entry.sectionY(), entry.sectionZ());
-        synchronized (lock) {
-            TerrainCoordinator.QueuedSection prev = queuedByCoord.put(key, entry);
-            if (prev == null && onNewKey != null) {
-                onNewKey.accept(key);
-            }
-            backgroundHeap.add(entry);
+        TerrainCoordinator.QueuedSection prev = queuedByCoord.put(key, entry);
+        if (prev == null && onNewKey != null) {
+            onNewKey.accept(key);
         }
+        ingressQueue.offer(entry);
     }
 
     TerrainCoordinator.QueuedSection remove(TerrainCoordinator.SectionCoordKey key) {
-        synchronized (lock) {
-            return queuedByCoord.remove(key);
-        }
+        return queuedByCoord.remove(key);
     }
 
     List<TerrainCoordinator.QueuedSection> popBatch(
@@ -160,11 +167,11 @@ final class CameraSectionPriorityQueue {
             BooleanSupplier closedSupplier,
             Consumer<TerrainCoordinator.SectionCoordKey> onRemovedKey) {
         synchronized (lock) {
-            if (heapNeedsResort && !backgroundHeap.isEmpty()) {
-                List<TerrainCoordinator.QueuedSection> current = new ArrayList<>(queuedByCoord.values());
-                backgroundHeap.clear();
-                backgroundHeap.addAll(current);
-                heapNeedsResort = false;
+            drainIngressIntoHeap(currentEpoch);
+            if (queuedByCoord.size() > maxQueuedSections) {
+                trimAndRebuildHeap(currentEpoch, onRemovedKey);
+            } else if (heapNeedsResort && !backgroundHeap.isEmpty()) {
+                rebuildHeapFromLiveEntries(currentEpoch, onRemovedKey);
             }
             if (closedSupplier.getAsBoolean() || budget <= 0) {
                 return List.of();
@@ -181,7 +188,9 @@ final class CameraSectionPriorityQueue {
                 if (current == null || current.seq() != heapTop.seq() || current.epoch() != currentEpoch) {
                     continue;
                 }
-                queuedByCoord.remove(key);
+                if (!queuedByCoord.remove(key, current)) {
+                    continue;
+                }
                 if (onRemovedKey != null) {
                     onRemovedKey.accept(key);
                 }
@@ -192,6 +201,64 @@ final class CameraSectionPriorityQueue {
             }
             return batch;
         }
+    }
+
+    private void drainIngressIntoHeap(long currentEpoch) {
+        TerrainCoordinator.QueuedSection entry;
+        while ((entry = ingressQueue.poll()) != null) {
+            if (entry.epoch() != currentEpoch) {
+                continue;
+            }
+            backgroundHeap.add(entry);
+        }
+    }
+
+    private void rebuildHeapFromLiveEntries(
+            long currentEpoch,
+            Consumer<TerrainCoordinator.SectionCoordKey> onRemovedKey) {
+        List<TerrainCoordinator.QueuedSection> live = collectLiveEntriesAndPruneStale(currentEpoch, onRemovedKey);
+        backgroundHeap.clear();
+        backgroundHeap.addAll(live);
+        heapNeedsResort = false;
+    }
+
+    private void trimAndRebuildHeap(
+            long currentEpoch,
+            Consumer<TerrainCoordinator.SectionCoordKey> onRemovedKey) {
+        List<TerrainCoordinator.QueuedSection> live = collectLiveEntriesAndPruneStale(currentEpoch, onRemovedKey);
+        if (live.size() > maxQueuedSections) {
+            live.sort(backgroundComparator());
+            for (int i = maxQueuedSections, n = live.size(); i < n; i++) {
+                TerrainCoordinator.QueuedSection dropped = live.get(i);
+                TerrainCoordinator.SectionCoordKey key = new TerrainCoordinator.SectionCoordKey(
+                        dropped.sectionX(), dropped.sectionY(), dropped.sectionZ());
+                if (queuedByCoord.remove(key, dropped) && onRemovedKey != null) {
+                    onRemovedKey.accept(key);
+                }
+            }
+            live = live.subList(0, maxQueuedSections);
+        }
+        backgroundHeap.clear();
+        backgroundHeap.addAll(live);
+        heapNeedsResort = false;
+    }
+
+    private List<TerrainCoordinator.QueuedSection> collectLiveEntriesAndPruneStale(
+            long currentEpoch,
+            Consumer<TerrainCoordinator.SectionCoordKey> onRemovedKey) {
+        List<TerrainCoordinator.QueuedSection> live = new ArrayList<>(queuedByCoord.size());
+        for (TerrainCoordinator.QueuedSection item : queuedByCoord.values()) {
+            if (item.epoch() != currentEpoch || isStaleSection(item.sectionX(), item.sectionZ())) {
+                TerrainCoordinator.SectionCoordKey key = new TerrainCoordinator.SectionCoordKey(
+                        item.sectionX(), item.sectionY(), item.sectionZ());
+                if (queuedByCoord.remove(key, item) && onRemovedKey != null) {
+                    onRemovedKey.accept(key);
+                }
+            } else {
+                live.add(item);
+            }
+        }
+        return live;
     }
 
     void requeueTail(
@@ -222,6 +289,7 @@ final class CameraSectionPriorityQueue {
     void clear() {
         synchronized (lock) {
             queuedByCoord.clear();
+            ingressQueue.clear();
             backgroundHeap.clear();
             heapNeedsResort = false;
         }

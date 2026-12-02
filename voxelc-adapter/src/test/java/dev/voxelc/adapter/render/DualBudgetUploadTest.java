@@ -33,16 +33,29 @@ final class DualBudgetUploadTest {
                         snapshot, new long[VoxelCoords.OCCUPANCY_WORDS], List.of(), 0, 0));
     }
 
+    private static void submitAndWait(TerrainCoordinator coordinator, int count) throws Exception {
+        int accepted = 0;
+        long deadline = System.nanoTime() + 5_000_000_000L;
+        while (accepted < count && System.nanoTime() < deadline) {
+            TerrainCoordinator.SubmitResult res = coordinator.submitSection(
+                    accepted, 0, 0, true, false, () -> dummyCompleted(0, 0, 0, 0L).extracted());
+            if (res == TerrainCoordinator.SubmitResult.ACCEPTED) {
+                accepted++;
+            } else {
+                Thread.sleep(1);
+            }
+        }
+        assertEquals(count, accepted, "All sections must be accepted into coordinator");
+        while (coordinator.pendingUploadCount() < count && System.nanoTime() < deadline) {
+            Thread.sleep(2);
+        }
+        assertEquals(count, coordinator.pendingUploadCount());
+    }
+
     @Test
     void drainsUpToMaxUploadsWhenWithinTimeAndSlabBudgets() throws Exception {
         try (TerrainCoordinator coordinator = new TerrainCoordinator()) {
-            for (int i = 0; i < 10; i++) {
-                coordinator.submitSection(i, 0, 0, true, false, () -> dummyCompleted(0, 0, 0, 0L).extracted());
-            }
-            long deadline = System.nanoTime() + 5_000_000_000L;
-            while (coordinator.pendingUploadCount() < 10 && System.nanoTime() < deadline) {
-                Thread.sleep(2);
-            }
+            submitAndWait(coordinator, 10);
 
             List<Integer> uploadedX = new ArrayList<>();
             AtomicLong clockNanos = new AtomicLong(1_000_000L);
@@ -64,13 +77,7 @@ final class DualBudgetUploadTest {
     @Test
     void stopsEarlyOnTimeBudgetAfterUploadingAtLeastOneSection() throws Exception {
         try (TerrainCoordinator coordinator = new TerrainCoordinator()) {
-            for (int i = 0; i < 5; i++) {
-                coordinator.submitSection(i, 0, 0, true, false, () -> dummyCompleted(0, 0, 0, 0L).extracted());
-            }
-            long deadline = System.nanoTime() + 5_000_000_000L;
-            while (coordinator.pendingUploadCount() < 5 && System.nanoTime() < deadline) {
-                Thread.sleep(2);
-            }
+            submitAndWait(coordinator, 5);
 
             AtomicLong clockNanos = new AtomicLong(0L);
             List<Integer> uploadedX = new ArrayList<>();
@@ -96,13 +103,7 @@ final class DualBudgetUploadTest {
     @Test
     void stopsEarlyOnSlabWatermarkAfterUploadingAtLeastOneSection() throws Exception {
         try (TerrainCoordinator coordinator = new TerrainCoordinator()) {
-            for (int i = 0; i < 5; i++) {
-                coordinator.submitSection(i, 0, 0, true, false, () -> dummyCompleted(0, 0, 0, 0L).extracted());
-            }
-            long deadline = System.nanoTime() + 5_000_000_000L;
-            while (coordinator.pendingUploadCount() < 5 && System.nanoTime() < deadline) {
-                Thread.sleep(2);
-            }
+            submitAndWait(coordinator, 5);
 
             AtomicLong stagingUsed = new AtomicLong(6L << 20); // Already at 75% watermark!
             List<Integer> uploadedX = new ArrayList<>();

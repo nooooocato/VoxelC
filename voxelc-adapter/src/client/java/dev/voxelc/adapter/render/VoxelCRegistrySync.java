@@ -260,4 +260,38 @@ public final class VoxelCRegistrySync {
         pinnedAtlasView = 0L;
         pinnedAtlasSampler = 0L;
     }
+
+    void installSectionCompileHook(dev.voxelc.adapter.world.TerrainCoordinator terrainCoordinator) {
+        final boolean[] loggedFirst = { false };
+        dev.voxelc.adapter.world.SectionCompileHooks.setCompileListener((sectionPos, region) -> {
+            if (!loggedFirst[0]) {
+                loggedFirst[0] = true;
+                org.slf4j.LoggerFactory.getLogger(dev.voxelc.core.VoxelCCore.modId())
+                        .info("VoxelC received first section compile hook at ({}, {}, {}).",
+                                sectionPos.x(), sectionPos.y(), sectionPos.z());
+            }
+            int sx = sectionPos.x();
+            int sy = sectionPos.y();
+            int sz = sectionPos.z();
+            boolean onRenderThread = false;
+            try {
+                net.minecraft.client.Minecraft mc = net.minecraft.client.Minecraft.getInstance();
+                onRenderThread = mc != null && mc.isSameThread();
+            } catch (Throwable ignored) {
+            }
+            boolean highPriority = onRenderThread
+                    || terrainCoordinator.isWithinCameraRadius(sx, sy, sz, 2);
+            terrainCoordinator.enqueueSection(sx, sy, sz, highPriority, () -> {
+                net.minecraft.client.renderer.block.BlockModelLighter.enableCaching();
+                try {
+                    dev.voxelc.adapter.world.MinecraftSubchunkSource source =
+                            new dev.voxelc.adapter.world.MinecraftSubchunkSource(
+                                    sectionPos, region, cutoutAlphaMaskRegistry());
+                    return dev.voxelc.adapter.world.SubchunkExtractor.extract(source, source.biomePalette());
+                } finally {
+                    net.minecraft.client.renderer.block.BlockModelLighter.clearCache();
+                }
+            });
+        });
+    }
 }

@@ -1,5 +1,6 @@
 package dev.voxelc.adapter.render;
 
+import dev.voxelc.api.DebugViewMode;
 import dev.voxelc.core.arena.VmaRegionArena;
 import dev.voxelc.core.arena.VmaRegionArena.ResidentSection;
 import dev.voxelc.core.arena.VmaRegionArena.SectionKey;
@@ -487,5 +488,42 @@ final class VanillaVisibilityBridge {
         long maxDistSq = (1L << (63 - PrimId.OWNER_SLOT_BITS)) - 1L;
         long distSq = Math.min(maxDistSq, Math.round(dx * dx + dy * dy + dz * dz));
         return (distSq << PrimId.OWNER_SLOT_BITS) | (long) slot;
+    }
+
+    static boolean updateVanillaCompileShortCircuit(
+            DebugViewMode currentMode,
+            boolean backendActive,
+            boolean vanillaSuppressionEffective,
+            boolean diffCompareActive,
+            boolean terrainReadyForTakeover,
+            boolean wasShortCircuited,
+            Runnable fallbackRebuild) {
+        boolean vanillaSuppressed = currentMode.isEnabled() && backendActive && vanillaSuppressionEffective;
+        boolean nowShortCircuited = dev.voxelc.adapter.world.SectionCompileHooks.shouldShortCircuitVanillaCompile(
+                vanillaSuppressed, terrainReadyForTakeover, diffCompareActive);
+        dev.voxelc.adapter.world.SectionCompileHooks.setVanillaCompileShortCircuited(nowShortCircuited);
+        if (wasShortCircuited && !nowShortCircuited) {
+            long[] shortCircuited = dev.voxelc.adapter.world.SectionCompileHooks.drainShortCircuitedSections();
+            boolean dirtiedTargeted = false;
+            if (shortCircuited.length > 0) {
+                try {
+                    Minecraft mc = Minecraft.getInstance();
+                    if (mc != null && mc.level != null) {
+                        for (long node : shortCircuited) {
+                            int sx = net.minecraft.core.SectionPos.x(node);
+                            int sy = net.minecraft.core.SectionPos.y(node);
+                            int sz = net.minecraft.core.SectionPos.z(node);
+                            mc.level.setSectionRangeDirty(sx, sy, sz, sx, sy, sz);
+                        }
+                        dirtiedTargeted = true;
+                    }
+                } catch (Throwable ignored) {
+                }
+            }
+            if (!dirtiedTargeted && fallbackRebuild != null) {
+                fallbackRebuild.run();
+            }
+        }
+        return nowShortCircuited;
     }
 }

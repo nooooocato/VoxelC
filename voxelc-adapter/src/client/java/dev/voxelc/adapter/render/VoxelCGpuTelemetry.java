@@ -3,6 +3,7 @@ package dev.voxelc.adapter.render;
 import dev.voxelc.api.DebugViewMode;
 import dev.voxelc.api.DiagnosticsSpi;
 import dev.voxelc.api.FrameTelemetryRecord;
+import dev.voxelc.api.HardwareSnapshot;
 import dev.voxelc.core.VoxelCCore;
 import dev.voxelc.core.layout.GpuDiagnosticCountersLayout;
 import dev.voxelc.core.telemetry.CounterReadbackLedger;
@@ -380,6 +381,62 @@ final class VoxelCGpuTelemetry implements AutoCloseable {
                 getOrCreatePerfLogWriter().appendLine(line);
             }
         }
+    }
+
+    void publishIfAttached(
+            long frameIndex,
+            DebugViewMode mode,
+            double frameIntervalMs,
+            double cpuMs,
+            int viewportWidth,
+            int viewportHeight,
+            int residentSectionsValue,
+            int dispatchedSlotBound,
+            HardwareSnapshot liveHw) {
+        if (!DiagnosticsSpi.isAgentAttached()) {
+            return;
+        }
+        DiagnosticsSpi.telemetrySink().recordFrame(buildTelemetryRecord(
+                frameIndex, mode, frameIntervalMs, cpuMs, viewportWidth, viewportHeight,
+                residentSectionsValue, dispatchedSlotBound, stagingUploadBytes(),
+                pcieCopyCount(), pcieReadbackCopyCount(), pcieReadbackBytes(), liveHw));
+    }
+
+    FrameTelemetryRecord buildTelemetryRecord(
+            long frameIndex,
+            DebugViewMode mode,
+            double frameIntervalMs,
+            double cpuMs,
+            int viewportWidth,
+            int viewportHeight,
+            int residentSectionsValue,
+            int dispatchedSlotBound,
+            long stagingUploadBytes,
+            int pcieCopyCount,
+            int pcieReadbackCopyCount,
+            long pcieReadbackBytes,
+            HardwareSnapshot liveHw) {
+        return new FrameTelemetryRecord(
+                frameIndex,
+                mode,
+                frameIntervalMs,
+                Double.isFinite(cpuMs) ? cpuMs : 0.0,
+                measuredPassesMask(),
+                passTimingsMs(),
+                diagnosticCountersArray(),
+                gpuTotalMs(),
+                gpuSpanMs(),
+                Math.max(0, viewportWidth),
+                Math.max(0, viewportHeight),
+                residentSectionsValue,
+                dispatchedSlotBound,
+                stagingUploadBytes,
+                pcieCopyCount,
+                pcieReadbackCopyCount,
+                pcieReadbackBytes,
+                rasterCountersAvailable(),
+                liveHw
+        );
     }
 
     private VoxelCPerfLogWriter getOrCreatePerfLogWriter() {

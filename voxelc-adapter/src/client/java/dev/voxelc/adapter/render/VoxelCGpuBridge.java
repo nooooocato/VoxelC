@@ -124,28 +124,6 @@ final class VoxelCGpuBridge implements AutoCloseable {
             CompiledPipelineBundle bundle,
             TerrainConfig config,
             boolean subgroupSizeControlEnabled,
-            boolean bindlessTexturesEnabled) {
-        ensureReady(device, bundle, config, subgroupSizeControlEnabled, 32, 32, bindlessTexturesEnabled,
-                0L, null, null);
-    }
-
-    void ensureReady(
-            VkDevice device,
-            CompiledPipelineBundle bundle,
-            TerrainConfig config,
-            boolean subgroupSizeControlEnabled,
-            int minSubgroupSize,
-            int maxSubgroupSize,
-            boolean bindlessTexturesEnabled) {
-        ensureReady(device, bundle, config, subgroupSizeControlEnabled, minSubgroupSize, maxSubgroupSize,
-                bindlessTexturesEnabled, 0L, null, null);
-    }
-
-    void ensureReady(
-            VkDevice device,
-            CompiledPipelineBundle bundle,
-            TerrainConfig config,
-            boolean subgroupSizeControlEnabled,
             int minSubgroupSize,
             int maxSubgroupSize,
             boolean bindlessTexturesEnabled,
@@ -274,6 +252,9 @@ final class VoxelCGpuBridge implements AutoCloseable {
      */
     void executeFrame(
             VkCommandBuffer cmd,
+            Minecraft mc,
+            RenderTarget mainTarget,
+            boolean diffCompare,
             long frameIndex,
             DebugViewMode mode,
             TerrainConfig config,
@@ -311,7 +292,6 @@ final class VoxelCGpuBridge implements AutoCloseable {
             sectionSortDirty = true;
             hiZPyramidPrimed = false;
         }
-        boolean diffCompare = dev.voxelc.adapter.VoxelCClientMod.isDiffCompareActive(mode, config);
         resolveBridge.ensureTargets(w, h, diffCompare, frameIndex);
 
         int maxWorkItems = vr.sizing().maxWorkItemsPerBin();
@@ -362,7 +342,6 @@ final class VoxelCGpuBridge implements AutoCloseable {
             }
         }
 
-        Minecraft mc = Minecraft.getInstance();
         int dispatchedSections = vanillaVisibilityBridge.preparePrimaryCameraDispatch(
                 mc,
                 arena,
@@ -468,9 +447,6 @@ final class VoxelCGpuBridge implements AutoCloseable {
         resolveBridge.copyFromInternalOverlayIfNeeded(
                 cmd, internalColorImg, internalDepthImg, w, h, !diffCompare && mode.writesDepth());
 
-        RenderTarget mainTarget = (mc != null && mc.gameRenderer != null)
-                ? mc.gameRenderer.mainRenderTarget()
-                : null;
         if (mainTarget != null) {
             loggedMissingMainTargetWarning = false;
             if (diffCompare) {

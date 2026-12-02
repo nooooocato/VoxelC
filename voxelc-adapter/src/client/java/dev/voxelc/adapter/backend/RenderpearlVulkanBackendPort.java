@@ -123,6 +123,21 @@ public final class RenderpearlVulkanBackendPort implements VulkanBackendPort {
         return encoder != null ? ((VulkanCommandEncoderAccessor) (Object) encoder).voxelc$getCurrentCommandBuffer() : null;
     }
 
+    /** Evaluates capability decision for a non-Renderpearl {@link VulkanBackendPort} (used in headless tests). */
+    public static CapabilityEvaluator.CapabilityDecision evaluateFallbackCapabilities(VulkanBackendPort port) {
+        boolean vulkanActive = port.isVulkanBackendActive();
+        boolean int64Atomics = port.isBufferInt64AtomicsEnabled();
+        return CapabilityEvaluator.evaluate(CapabilityEvaluator.CapabilityInput.builder()
+                .enabledByUser(true)
+                .vulkanBackendAvailable(vulkanActive)
+                .shaderInt64(int64Atomics)
+                .shaderBufferInt64Atomics(int64Atomics)
+                .shaderSharedInt64Atomics(port.isSharedInt64AtomicsEnabled())
+                .bindlessTextures(port.isBindlessTexturesEnabled())
+                .subgroupSizeControl(port.isSubgroupSizeControlEnabled())
+                .build());
+    }
+
     private final BackendProbeSource source;
     private volatile ProbeResult cachedProbeResult;
 

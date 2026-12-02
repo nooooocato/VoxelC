@@ -331,4 +331,41 @@ public final class AdaptiveParameterSolver {
                 computeUnits
         );
     }
+
+    public static int[] solveActiveMicroThresholds(HardwareSnapshot hw, int viewportWidth, int viewportHeight) {
+        if (hw == null || hw == HardwareSnapshot.UNKNOWN) {
+            return new int[] { 16, 8 };
+        }
+        return solveMicroThresholds(
+                hw.architectureTier(), hw.vendorId(), hw.gpuName(),
+                hw.computeUnits(), viewportWidth, viewportHeight);
+    }
+
+    public static int solveActiveHeavyTileChunkQuads(HardwareSnapshot hw, int viewportWidth, int viewportHeight) {
+        int baseChunk = hw != null && hw.heavyTileChunkQuads() > 0 ? hw.heavyTileChunkQuads() : 256;
+        int cus = hw != null && hw.computeUnits() > 0 ? hw.computeUnits() : 16;
+        return solveDynamicHeavyTileChunkQuads(baseChunk, viewportWidth, viewportHeight, cus);
+    }
+
+    public static HardwareSnapshot resolveSnapshotForViewport(
+            HardwareSnapshot baseHw, int viewportWidth, int viewportHeight) {
+        if (baseHw == null || baseHw == HardwareSnapshot.UNKNOWN || viewportWidth <= 0 || viewportHeight <= 0) {
+            return baseHw != null ? baseHw : HardwareSnapshot.UNKNOWN;
+        }
+        int[] micro = solveActiveMicroThresholds(baseHw, viewportWidth, viewportHeight);
+        int activeChunk = solveActiveHeavyTileChunkQuads(baseHw, viewportWidth, viewportHeight);
+        if (baseHw.microMaxPixels() == micro[0]
+                && baseHw.microCutoutMaxPixels() == micro[1]
+                && baseHw.heavyTileChunkQuads() == activeChunk) {
+            return baseHw;
+        }
+        return new HardwareSnapshot(
+                baseHw.gpuName(), baseHw.vendorId(), baseHw.architectureTier(),
+                baseHw.vulkanApiVersion(), baseHw.computeUnits(), baseHw.subgroupSize(),
+                baseHw.maxSharedMemoryBytes(), baseHw.dedicatedVramBytes(),
+                baseHw.shaderBufferInt64Atomics(), baseHw.shaderSharedInt64Atomics(),
+                baseHw.bindlessTextures(), baseHw.subgroupSizeControl(),
+                micro[0], micro[1], activeChunk,
+                baseHw.rasterBatchSize(), baseHw.translucentBatchSize());
+    }
 }

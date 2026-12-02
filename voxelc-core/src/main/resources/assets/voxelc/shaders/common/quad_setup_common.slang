@@ -429,19 +429,36 @@ public uint resolveActiveGeneralQuadCount(
     {
         activeCount = p1;
     }
-    if (isCutoutBucketNeededAtMinDistSq(decodeCutoutLodShell1Dist(frame), 1.00, 0.0, 1.00, secMinDistSq))
+    if (isCutoutBucketNeededAtMinDistSq(decodeCutoutLodShell1Dist(frame), 1.00, minHalfBand, 1.38, secMinDistSq))
     {
         activeCount = p2;
     }
-    if (isCutoutBucketNeededAtMinDistSq(decodeCutoutLodShell2Dist(frame), 1.00, 0.0, 1.00, secMinDistSq))
+    if (isCutoutBucketNeededAtMinDistSq(decodeCutoutLodShell2Dist(frame), 1.00, minHalfBand, 1.38, secMinDistSq))
     {
         activeCount = p3;
     }
-    if (isCutoutBucketNeededAtMinDistSq(decodeCutoutLodShell3Dist(frame), 1.00, 0.0, 1.00, secMinDistSq))
+    if (isCutoutBucketNeededAtMinDistSq(decodeCutoutLodShell3Dist(frame), 1.00, minHalfBand, 1.38, secMinDistSq))
     {
         activeCount = meta.generalQuadCount;
     }
     return min(activeCount, meta.generalQuadCount);
+}
+
+// Resolves a quad's owning 16^3 voxel coordinate and camera-relative cube center by stepping
+// 0.25 blocks inward along cardinal normals, so all 6 faces of a leaf block hash and transition atomically.
+void evalCoherentBlockCoord(
+    uint slot,
+    GeneralQuad gq,
+    float3 secOrigin,
+    out uint outBlockKey,
+    out float3 outBlockCenterCamRel)
+{
+    let dirHint = getGeneralNormalDirHint(gq);
+    let nrm = dirHint < 6u ? buildPlaneBasis(dirHint).normal : float3(0.0, 0.0, 0.0);
+    let innerPos = gq.origin + 0.5 * (gq.edgeU + gq.edgeV) - nrm * 0.25;
+    let cell = uint3(clamp(int3(floor(innerPos)), int3(0, 0, 0), int3(15, 15, 15)));
+    outBlockKey = (slot << 12u) | (cell.y << 8u) | (cell.z << 4u) | cell.x;
+    outBlockCenterCamRel = secOrigin + float3(cell) + float3(0.5, 0.5, 0.5);
 }
 
 // Early pre-transform distance culling for Cutout LOD shells (2..4) and clutter (5).
@@ -453,6 +470,7 @@ public bool shouldDistanceCullCutoutLod(
     uint primId,
     uint slot,
     GeneralQuad gq,
+    float3 secOrigin,
     float3 centerCamRel)
 {
     if (cutoutLodTag < CUTOUT_LOD_SHELL_1 || cutoutLodTag > CUTOUT_LOD_CLUTTER)
@@ -527,19 +545,23 @@ public bool shouldDistanceCullCutoutLod(
         return false;
     }
 
-    // Foliage inner shells (1..3) use pure deterministic world distance + Y-axis gain without
-    // per-quad hashing so oblique canopy surfaces stay cohesive instead of looking speckled.
-    let effectiveDist = float(maxDist) * evalCutoutLodVerticalGain(centerCamRel, distSq);
-    return distSq > (effectiveDist * effectiveDist);
+    // Block-coherent hash + S-curve across [d/1.38, d*1.38] keeps all faces of each interior
+    // leaf cube synchronized without oblique checkerboard tearing or hard transition rings.
+    uint leafBlockKey;
+    float3 leafCenterCamRel;
+    evalCoherentBlockCoord(slot, gq, secOrigin, leafBlockKey, leafCenterCamRel);
+    let cullProb = evalCutoutLodTransitionProb(
+        leafCenterCamRel, dot(leafCenterCamRel, leafCenterCamRel), float(maxDist), minHalfBand);
+    return cutoutLodHash01(leafBlockKey ^ 0xA341316Cu) < cullProb;
 }
 
-// Pure deterministic world-distance opaque promotion for Shell 0 (tag 1) without per-quad
-// hashing. Solidifies slightly before Shell 1 culls (shell1Dist - 4m) so distant canopies never
-// flash single-layer holes while staying cohesive from every oblique viewing angle.
+// Block-coherent world-distance opaque promotion for Shell 0 (tag 1): all faces of one leaf block
+// promote atomically with the smooth inverse-distance Quintic S-curve centered at shell1Dist + 4m.
 public bool shouldPromoteCutoutShell0ToOpaque(
     FrameUniforms frame,
-    uint primId,
-    float3 centerCamRel,
+    uint slot,
+    GeneralQuad gq,
+    float3 secOrigin,
     uint pixelArea)
 {
     let lodFlags = decodeCutoutLodFlags(frame);
@@ -557,10 +579,14 @@ public bool shouldPromoteCutoutShell0ToOpaque(
     let shell1Dist = decodeCutoutLodShell1Dist(frame);
     if ((lodFlags & CUTOUT_LOD_FLAG_DISTANCE_CULL) != 0u && shell1Dist > 0u)
     {
-        let distSq = dot(centerCamRel, centerCamRel);
-        let promoBaseDist = max(8.0, float(shell1Dist) - 4.0);
-        let effectivePromoDist = promoBaseDist * evalCutoutLodVerticalGain(centerCamRel, distSq);
-        return distSq > (effectivePromoDist * effectivePromoDist);
+        let minHalfBand = float(decodeCutoutDitherHalfBandMeters(frame));
+        uint leafBlockKey;
+        float3 leafCenterCamRel;
+        evalCoherentBlockCoord(slot, gq, secOrigin, leafBlockKey, leafCenterCamRel);
+        let promoProb = evalCutoutLodTransitionProb(
+            leafCenterCamRel, dot(leafCenterCamRel, leafCenterCamRel),
+            float(shell1Dist) + 4.0, minHalfBand);
+        return cutoutLodHash01(leafBlockKey ^ 0x517CC1B7u) < promoProb;
     }
     return pixelArea <= promoMaxPx;
 }

@@ -177,7 +177,7 @@ void processStream1Quad(
     let quadCenterCamRel = quadOriginCamRel + 0.5 * (quadEdgeU + quadEdgeV);
     if (cutoutLodTag != CUTOUT_LOD_PROTECTED
         && cutoutLodTag != CUTOUT_LOD_VINE
-        && shouldDistanceCullCutoutLod(frame, cutoutLodTag, primId, slot, gq, quadCenterCamRel))
+        && shouldDistanceCullCutoutLod(frame, cutoutLodTag, primId, slot, gq, secOrigin, quadCenterCamRel))
     {
         return;
     }
@@ -224,7 +224,7 @@ void processStream1Quad(
             }
         }
         else if (cutoutLodTag == CUTOUT_LOD_SHELL_0
-            && shouldPromoteCutoutShell0ToOpaque(frame, primId, quadCenterCamRel, setup.pixelArea))
+            && shouldPromoteCutoutShell0ToOpaque(frame, slot, gq, secOrigin, setup.pixelArea))
         {
             effectiveLayer = RENDER_LAYER_OPAQUE;
             setup.rq.rasterFlags = (RENDER_LAYER_OPAQUE & 0x3u) | (setup.rq.rasterFlags & ~0x3u);

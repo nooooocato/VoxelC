@@ -88,8 +88,9 @@ final class PhysicalCutoutLodShaderContractTest {
         assertTrue(quadSetup.contains("CUTOUT_LOD_SHELL_0") && quadSetup.contains("RENDER_LAYER_OPAQUE"),
                 "quad_setup.slang must promote small-area tag 1 quads to RENDER_LAYER_OPAQUE");
         assertTrue(common.contains("shouldPromoteCutoutShell0ToOpaque(")
+                        && common.contains("evalCoherentBlockCoord(")
                         && quadSetup.contains("shouldPromoteCutoutShell0ToOpaque("),
-                "Shell 0 opaque promotion must use world-distance-driven shouldPromoteCutoutShell0ToOpaque");
+                "Shell 0 opaque promotion must use block-coherent world-distance shouldPromoteCutoutShell0ToOpaque");
         assertTrue(quadSetup.contains("CUTOUT_LOD_OVERLAY"),
                 "quad_setup.slang must support tag 7 overlay sub-pixel culling");
         assertTrue(common.contains("resolveActiveGeneralQuadCount(")

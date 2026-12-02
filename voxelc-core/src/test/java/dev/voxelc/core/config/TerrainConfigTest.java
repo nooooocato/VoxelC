@@ -129,4 +129,21 @@ class TerrainConfigTest {
         assertEquals(48, config.maxFrustumDistance(),
                 "manual maxFrustumDistance override must not be overwritten by auto renderDistance");
     }
+
+    @Test
+    void managesCutoutLodMasterTogglePackingAndReset() {
+        TerrainConfig config = new TerrainConfig();
+        assertTrue(config.cutoutLodEnabled());
+        assertEquals(
+                FrameUniformsLayout.packCutoutLodParams(
+                        0, 0, FrameUniformsLayout.DEFAULT_DITHER_HALF_BAND_METERS,
+                        FrameUniformsLayout.CUTOUT_LOD_FLAG_ENABLE_ALL),
+                config.packCutoutLodParams());
+
+        config.setCutoutLodEnabled(false);
+        assertEquals(0, FrameUniformsLayout.decodeCutoutLodFlags(config.packCutoutLodParams()));
+
+        config.resetDefaults();
+        assertTrue(config.cutoutLodEnabled());
+    }
 }

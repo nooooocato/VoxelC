@@ -73,6 +73,18 @@ class RenderpearlCameraAndSectionTest {
         assertEquals(100.0f, su.fogEnvStart(), 1e-6f);
         assertEquals(200.0f, su.fogEnvEnd(), 1e-6f);
         assertEquals(1.0f, su.targetIsReversedZ(), 1e-6f);
+
+        // Cutout LOD master toggle flows into FrameUniforms.tuningParams.w and respects disable (0)
+        assertEquals(0, fu.cutoutLodDistances());
+        assertEquals(config.packCutoutLodParams(), fu.cutoutLodParams());
+        assertEquals(FrameUniformsLayout.CUTOUT_LOD_FLAG_ENABLE_ALL,
+                FrameUniformsLayout.decodeCutoutLodFlags(fu.cutoutLodParams()));
+
+        config.setCutoutLodEnabled(false);
+        FrameUniformsLayout.FrameUniforms disabledFu = RenderpearlCameraExtractor.buildFrameUniforms(
+                frame, config, 42, 5, 0, 12.5f, 4096.0f
+        );
+        assertEquals(0, FrameUniformsLayout.decodeCutoutLodFlags(disabledFu.cutoutLodParams()));
     }
 
     @Test

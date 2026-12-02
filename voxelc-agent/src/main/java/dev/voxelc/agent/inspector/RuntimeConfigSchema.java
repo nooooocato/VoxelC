@@ -32,7 +32,8 @@ public final class RuntimeConfigSchema {
             "maxUploadsPerFrame",
             "maxSetupQuads",
             "nearEpsilon",
-            "bobMargin"
+            "bobMargin",
+            ControlHostBridge.KEY_CUTOUT_LOD_ENABLED
     );
 
     /** Startup-only keys excluded from {@code resetDefaults} and runtime mutation. */
@@ -67,6 +68,7 @@ public final class RuntimeConfigSchema {
         map.put("maxSetupQuads", 2_097_152);
         map.put("nearEpsilon", 0.05f);
         map.put("bobMargin", 0.15f);
+        map.put(ControlHostBridge.KEY_CUTOUT_LOD_ENABLED, ControlHostBridge.DEFAULT_CUTOUT_LOD_ENABLED);
         map.put("quadArenaCapacitySlots", 4_194_304);
         map.put("maxResidentSections", MAX_RESIDENT_SECTIONS);
         return Map.copyOf(map);
@@ -123,7 +125,8 @@ public final class RuntimeConfigSchema {
                 yield DebugViewMode.fromNameIgnoreCase(s)
                         .orElseThrow(() -> new ValidationException("Invalid viewMode: " + s));
             }
-            case "twoPhaseHiZEnabled", "suppressVanillaFullBlocks", "detailedF3Mode" -> {
+            case "twoPhaseHiZEnabled", "suppressVanillaFullBlocks", "detailedF3Mode",
+                    ControlHostBridge.KEY_CUTOUT_LOD_ENABLED -> {
                 if (!(val instanceof Boolean b)) {
                     throw new ValidationException(key + " must be a boolean");
                 }

@@ -1,6 +1,7 @@
 package dev.voxelc.adapter.render;
 
 import dev.voxelc.adapter.backend.RenderpearlCameraExtractor;
+import dev.voxelc.adapter.config.MicroLodGsonLoader;
 import dev.voxelc.adapter.world.BackgroundSectionPacker;
 import dev.voxelc.adapter.world.SectionCompileHooks;
 import dev.voxelc.adapter.world.SubchunkExtractor;
@@ -10,6 +11,7 @@ import dev.voxelc.core.VoxelCCore;
 import dev.voxelc.core.arena.VmaRegionArena;
 import dev.voxelc.core.layout.GeneralQuadLayout;
 import dev.voxelc.core.layout.QuadData;
+import dev.voxelc.core.layout.SectionMetaLayout;
 import dev.voxelc.core.meshing.GreedyMesher;
 import dev.voxelc.core.meshing.SectionSnapshot;
 import dev.voxelc.core.meshing.VoxelCoords;
@@ -158,6 +160,7 @@ final class SectionUploadController {
         ByteBuffer biomeBuf;
         boolean hasTranslucent;
         short visibilityMask;
+        SectionMetaLayout.Stream1Bounds stream1Bounds;
 
         if (packed != null) {
             voxelQuadCount = packed.voxelQuadCount();
@@ -170,6 +173,7 @@ final class SectionUploadController {
                     .order(ByteOrder.LITTLE_ENDIAN);
             hasTranslucent = packed.hasTranslucent();
             visibilityMask = packed.visibilityMask();
+            stream1Bounds = packed.stream1Bounds();
         } else {
             SubchunkExtractor.ExtractedSection ext = sec.extracted();
             SectionSnapshot snap = ext.snapshot();
@@ -186,6 +190,8 @@ final class SectionUploadController {
             hasTranslucent = generalQuads.stream()
                     .anyMatch(q -> GeneralQuadLayout.renderLayer(q.packedMeta()) == GeneralQuadLayout.LAYER_TRANSLUCENT);
             visibilityMask = SectionVisibilityBuilder.build(snap.solidOpaque(), snap.solidVoxelCount());
+            stream1Bounds = SectionMetaLayout.computeSortedBounds(
+                    generalQuads, MicroLodGsonLoader.shared().activeTable()::survivalBucket);
         }
 
         VmaRegionArena.SectionKey sectionKey =
@@ -213,7 +219,8 @@ final class SectionUploadController {
                 key -> !hasLastCamera || SectionFrustumCuller.intersectsSection(
                         lastFrustumPlanes, key.sx(), key.sy(), key.sz(), lastCamX, lastCamY, lastCamZ),
                 key -> chebyshevDistXz(key, camSecX, camSecZ),
-                visibilityMask
+                visibilityMask,
+                stream1Bounds
         ) != null;
     }
 

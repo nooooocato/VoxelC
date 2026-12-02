@@ -111,16 +111,17 @@ void blitGeneralMain(uint3 tid : SV_DispatchThreadID)
 
     let camRelPos = originCamRel + gq.edgeU * uv.x + gq.edgeV * uv.y;
     let sectionLocalPos = gq.origin + gq.edgeU * uv.x + gq.edgeV * uv.y;
+    let cutoutLodFlags = decodeFrameCutoutLodFlags(frame);
     let texSlot = getGeneralTextureSlot(gq);
     let shaded = texSlot == 0u
         ? shadeGeneralQuadPixel(
             gq, uv, duvDx, duvDy, camRelPos, sectionLocalPos, lightGridSlot, isDynamic,
             frame.binAndDebug.y, frame.timingAndClip.x,
-            uShading[0], uLightGridWords, uBlockAtlas, uLightmap)
+            uShading[0], uLightGridWords, uBlockAtlas, uLightmap, cutoutLodFlags)
         : shadeGeneralQuadPixel(
             gq, uv, duvDx, duvDy, camRelPos, sectionLocalPos, lightGridSlot, isDynamic,
             frame.binAndDebug.y, frame.timingAndClip.x,
-            uShading[0], uLightGridWords, g_Textures[NonUniformResourceIndex(texSlot)], uLightmap);
+            uShading[0], uLightGridWords, g_Textures[NonUniformResourceIndex(texSlot)], uLightmap, cutoutLodFlags);
 
     uOutColor[tid.xy] = float4(shaded.rgb, 1.0);
     uOutDepth[tid.xy] = unpackVisRevZ(packed);

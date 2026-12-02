@@ -139,6 +139,20 @@ class VoxelCControlControllerTest {
         assertEquals(1, host.resetCount());
     }
 
+    @Test
+    void exposesAndPatchesCutoutLodMasterToggleWithoutSectionRebuild() {
+        RecordingHooks hooks = new RecordingHooks();
+        TerrainConfig config = new TerrainConfig();
+        VoxelCControlController controller = new VoxelCControlController(config, hooks);
+
+        assertEquals(true, controller.configValues().get("cutoutLodEnabled"));
+        assertEquals(true, controller.configDefaults().get("cutoutLodEnabled"));
+
+        assertTrue(controller.applyConfigPatch(Map.of("cutoutLodEnabled", false)));
+        assertFalse(config.cutoutLodEnabled());
+        assertEquals(0, hooks.rebuilds.get(), "Cutout LOD master toggle must not force section rebuild");
+    }
+
     private static final class RecordingHooks implements VoxelCControlController.ClientRuntimeHooks {
         final AtomicInteger rebuilds = new AtomicInteger();
         final AtomicInteger immediateReloads = new AtomicInteger();

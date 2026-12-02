@@ -7,6 +7,12 @@ import java.util.Map;
  */
 public interface ControlHostBridge {
 
+    /** Config key for Cutout LOD master enable flag. */
+    String KEY_CUTOUT_LOD_ENABLED = "cutoutLodEnabled";
+
+    /** Default Cutout LOD master enable state. */
+    boolean DEFAULT_CUTOUT_LOD_ENABLED = true;
+
     /**
      * Zero-allocation no-op bridge used when no client host is registered.
      */
@@ -128,5 +134,17 @@ public interface ControlHostBridge {
      */
     default String inspectCrosshair() {
         return "";
+    }
+
+    /** @return whether Cutout LOD is enabled. */
+    default boolean cutoutLodEnabled() {
+        return configValues().get(KEY_CUTOUT_LOD_ENABLED) instanceof Boolean b
+                ? b
+                : DEFAULT_CUTOUT_LOD_ENABLED;
+    }
+
+    /** @param enabled master Cutout LOD enable flag. */
+    default void setCutoutLodEnabled(boolean enabled) {
+        applyConfigPatch(Map.of(KEY_CUTOUT_LOD_ENABLED, enabled));
     }
 }

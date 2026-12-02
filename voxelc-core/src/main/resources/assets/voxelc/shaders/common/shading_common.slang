@@ -6,6 +6,8 @@ import common.packing;
 import common.light_sampling;
 import common.material_eval;
 import common.quad_math;
+import common.lod_profile_table;
+import common.cutout_lod;
 
 // Unified directional shading, fog, dynamic overlays, debug colors, tone mapping,
 // and shared shadeGeneralQuadPixel helper for blit_general & raster_translucent (Spec 6.1).
@@ -162,9 +164,15 @@ public GeneralQuad resolveGeneralQuadForPrim(
     let slot = unpackPrimOwnerSlot(primId);
     let localIdx = unpackPrimLocalIndex(primId);
     let meta = sectionMetas[slot];
-    let gq = staticGeneralQuads[meta.generalQuadOffset + localIdx];
+    var gq = staticGeneralQuads[meta.generalQuadOffset + localIdx];
     let secDelta = meta.sectionCoord - frame.camSectionAndSlots.xyz;
-    originCamRel = float3(secDelta) * 16.0 - frame.camFracAndMaxDist.xyz + gq.origin;
+    let secOriginCamRel = float3(secDelta) * 16.0 - frame.camFracAndMaxDist.xyz;
+    originCamRel = secOriginCamRel + gq.origin;
+    var stretchedOriginCamRel = originCamRel;
+    applyStream1ChainStretchIfNeeded(
+        frame, slot, secOriginCamRel, gq, stretchedOriginCamRel, gq.edgeU, gq.edgeV);
+    gq.origin += (stretchedOriginCamRel - originCamRel);
+    originCamRel = stretchedOriginCamRel;
     lightGridSlot = meta.lightGridSlot;
     return gq;
 }
@@ -279,11 +287,56 @@ public float sampleGeneralQuadAlpha(
     float2 texUv;
     float2 dtexDx;
     float2 dtexDy;
-    evalAffineUvAndDerivs(gq.uvOrigin, gq.uvAxisU, gq.uvAxisV, evalUv, evalDuvDx, evalDuvDy, texUv, dtexDx, dtexDy);
+    evalAffineUvAndDerivs(
+        gq.uvOrigin, gq.uvAxisU, gq.uvAxisV, evalUv, evalDuvDx, evalDuvDy,
+        texUv, dtexDx, dtexDy, !isGeneralLodCanStretch(gq));
 
     let texA = albedoSampler.SampleGrad(texUv, dtexDx, dtexDy).a;
     let vertA = float((gq.packedColor >> 24u) & 0xFFu) / 255.0;
     return texA * vertA;
+}
+
+// Alpha-safe local blur fallback for promoted Shell 0 (tag 1) leaves hitting transparent holes.
+// Averages only opaque (alpha >= 0.5) sprite-clamped mip-0 taps with a distance-ramped radius so
+// black transparent texels never bleed into and darken the foliage fill.
+float3 sampleCutoutShellHoleFallbackRgb(
+    GeneralQuad gq, float2 evalUv, float blurT, Sampler2D<float4> albedoSampler)
+{
+    let safeUv = clamp(evalUv, float2(0.08, 0.08), float2(0.92, 0.92));
+    let radius = lerp(0.12, 0.28, blurT);
+    var rgbSum = float3(0.0, 0.0, 0.0);
+    var weightSum = 0.0;
+    float2 offsets[4] = {
+        float2(-radius, 0.0),
+        float2(radius, 0.0),
+        float2(0.0, -radius),
+        float2(0.0, radius)
+    };
+    [unroll]
+    for (int i = 0; i < 4; ++i)
+    {
+        let tapUv = clamp(safeUv + offsets[i], float2(0.08, 0.08), float2(0.92, 0.92));
+        let s = albedoSampler.SampleLevel(
+            gq.uvOrigin + tapUv.x * gq.uvAxisU + tapUv.y * gq.uvAxisV, 0.0);
+        if (s.a >= 0.5)
+        {
+            rgbSum += s.rgb;
+            weightSum += 1.0;
+        }
+    }
+    if (weightSum > 0.0)
+    {
+        return rgbSum / weightSum;
+    }
+    let centerSample = albedoSampler.SampleLevel(
+        gq.uvOrigin + 0.5 * (gq.uvAxisU + gq.uvAxisV), 0.0);
+    if (centerSample.a >= 0.5)
+    {
+        return centerSample.rgb;
+    }
+    let mipScale = lerp(0.14, 0.26, blurT);
+    let localTexUv = gq.uvOrigin + safeUv.x * gq.uvAxisU + safeUv.y * gq.uvAxisV;
+    return albedoSampler.SampleGrad(localTexUv, mipScale * gq.uvAxisU, mipScale * gq.uvAxisV).rgb;
 }
 
 // Shared pixel shading routine for Stream 1 & Stream 2 GeneralQuads (Spec 4.4 & 6.1).
@@ -302,7 +355,8 @@ public float4 shadeGeneralQuadPixel(
     ShadingUniforms uShading,
     StructuredBuffer<uint> lightGridWords,
     Sampler2D<float4> albedoSampler,
-    Sampler2D<float4> lightmapSampler)
+    Sampler2D<float4> lightmapSampler,
+    uint cutoutLodFlags = 0u)
 {
     let dirHint = getGeneralNormalDirHint(gq);
     let normal = dirHint < 6u
@@ -323,13 +377,63 @@ public float4 shadeGeneralQuadPixel(
     float2 texUv;
     float2 dtexDx;
     float2 dtexDy;
-    evalAffineUvAndDerivs(gq.uvOrigin, gq.uvAxisU, gq.uvAxisV, evalUv, evalDuvDx, evalDuvDy, texUv, dtexDx, dtexDy);
+    evalAffineUvAndDerivs(
+        gq.uvOrigin, gq.uvAxisU, gq.uvAxisV, evalUv, evalDuvDx, evalDuvDy,
+        texUv, dtexDx, dtexDy, !isGeneralLodCanStretch(gq));
 
-    let texSample = albedoSampler.SampleGrad(texUv, dtexDx, dtexDy);
+    var texSample = albedoSampler.SampleGrad(texUv, dtexDx, dtexDy);
+    let holeFallbackEnabled = (cutoutLodFlags & (CUTOUT_LOD_FLAG_ENABLED | CUTOUT_LOD_FLAG_OPAQUE_PROMO))
+        == (CUTOUT_LOD_FLAG_ENABLED | CUTOUT_LOD_FLAG_OPAQUE_PROMO);
+    let pid = getGeneralLodProfileId(gq);
+    let profile = kLodProfiles[pid];
+    let profileActions = (pid != CUTOUT_LOD_PROTECTED && (profile.actionAndDist.x & LOD_ACTION_ENABLED) != 0u)
+        ? profile.actionAndDist.x
+        : 0u;
+    var transSolidifyT = 0.0;
+    if (!isDynamic && holeFallbackEnabled && pid != CUTOUT_LOD_PROTECTED)
+    {
+        if (getGeneralRenderLayer(gq) == RENDER_LAYER_CUTOUT
+            && ((profileActions & LOD_ACTION_HOLE_RGB_FALLBACK) != 0u || isGeneralLodSolidifyPreblend(gq))
+            && texSample.a < 0.5)
+        {
+            let foliageBlurT = invDistSCurve(
+                dot(camRelPos, camRelPos),
+                kLodGlobalTuning.foliageHoleBlurNearDist,
+                kLodGlobalTuning.foliageHoleBlurFarDist);
+            texSample.rgb = sampleCutoutShellHoleFallbackRgb(gq, evalUv, foliageBlurT, albedoSampler);
+        }
+        else if (getGeneralRenderLayer(gq) == RENDER_LAYER_TRANSLUCENT
+            && ((profileActions & LOD_ACTION_TRANSLUCENT_TO_OPAQUE) != 0u || isGeneralLodSolidifyPreblend(gq)))
+        {
+            let elevGain = evalCutoutLodVerticalGain(camRelPos, dot(camRelPos, camRelPos));
+            transSolidifyT = evalTranslucentSolidifyBlendT(gq, camRelPos, elevGain, cutoutLodFlags);
+            if (transSolidifyT > 0.0)
+            {
+                let brightSkyBase = lerp(
+                    float3(0.90, 0.94, 0.98),
+                    max(uShading.fogColor.rgb, float3(0.60, 0.66, 0.75)),
+                    0.40);
+                let isClearCenter = texSample.a < 0.15;
+                let baseTarget = isClearCenter
+                    ? brightSkyBase
+                    : (uShading.fogColor.rgb * kLodGlobalTuning.solidifyFogWeight);
+                let fillRgb = isClearCenter ? brightSkyBase : texSample.rgb;
+                let opaqueTargetRgb = lerp(
+                    baseTarget,
+                    fillRgb,
+                    saturate(max(texSample.a, isClearCenter ? 0.5 : 0.0) * kLodGlobalTuning.solidifyAlphaBoost));
+                texSample.rgb = lerp(texSample.rgb, opaqueTargetRgb, transSolidifyT);
+            }
+        }
+    }
     let vertColor = unpackRgba8(gq.packedColor);
     var albedo = debugModeId == DEBUG_MODE_WHITE_AO
         ? float4(1.0, 1.0, 1.0, texSample.a * vertColor.a)
         : (texSample * vertColor);
+    if (transSolidifyT > 0.0 && debugModeId != DEBUG_MODE_WHITE_AO)
+    {
+        albedo.a = lerp(albedo.a, 1.0, transSolidifyT);
+    }
 
     let isTri = isGeneralTriangle(gq);
     var litShadeRgb = float3(1.0, 1.0, 1.0);

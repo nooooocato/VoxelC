@@ -1,0 +1,208 @@
+{
+  "globalTuning": {
+    "elevGainMin": 0.90,
+    "elevGainMax": 1.30,
+    "elevSlope": 1.60,
+    "octaveRatio": 1.38,
+    "ditherHalfBand": 4,
+    "solidifyFogWeight": 0.45,
+    "solidifyAlphaBoost": 1.40,
+    "foliageHoleBlurNearDist": 40.0,
+    "foliageHoleBlurFarDist": 150.0
+  },
+  "disabledBlocks": [],
+  "blockOverrides": {},
+  "rules": [
+    {
+      "name": "leaves_shell_0",
+      "enabled": true,
+      "match": {
+        "modelPrototypes": ["CUBE_VOLUMETRIC"],
+        "renderLayers": ["CUTOUT"],
+        "minShellDepth": 0,
+        "maxShellDepth": 0
+      },
+      "actions": ["solidify_opaque", "hole_rgb_fallback"],
+      "solidifyDist": 108,
+      "subpixelMaxPx": 16,
+      "solidifyPreblend": true
+    },
+    {
+      "name": "leaves_shell_1",
+      "enabled": true,
+      "match": {
+        "modelPrototypes": ["CUBE_VOLUMETRIC"],
+        "renderLayers": ["CUTOUT"],
+        "minShellDepth": 1,
+        "maxShellDepth": 1
+      },
+      "actions": ["shell_cull", "solidify_opaque", "hole_rgb_fallback"],
+      "stage1Dist": 112,
+      "solidifyDist": 40,
+      "subpixelMaxPx": 16,
+      "solidifyPreblend": true
+    },
+    {
+      "name": "leaves_shell_2",
+      "enabled": true,
+      "match": {
+        "modelPrototypes": ["CUBE_VOLUMETRIC"],
+        "renderLayers": ["CUTOUT"],
+        "minShellDepth": 2,
+        "maxShellDepth": 2
+      },
+      "actions": ["shell_cull"],
+      "stage1Dist": 44
+    },
+    {
+      "name": "leaves_shell_3",
+      "enabled": true,
+      "match": {
+        "modelPrototypes": ["CUBE_VOLUMETRIC"],
+        "renderLayers": ["CUTOUT"],
+        "minShellDepth": 3,
+        "maxShellDepth": 3
+      },
+      "actions": ["shell_cull"],
+      "stage1Dist": 24
+    },
+    {
+      "name": "cross_chain_1d",
+      "enabled": true,
+      "match": {
+        "modelPrototypes": ["CROSS"],
+        "renderLayers": ["CUTOUT"],
+        "emissive": false,
+        "chain1d": true
+      },
+      "actions": ["plane_collapse", "chain_stretch"],
+      "stage1Dist": 56,
+      "ditherHalfBand": 0,
+      "chainLod1Dist": 96,
+      "chainLod2Dist": 160,
+      "chainFarDist": 210,
+      "planeCollapseMode": "cross"
+    },
+    {
+      "name": "cross_plant",
+      "enabled": true,
+      "match": {
+        "modelPrototypes": ["CROSS"],
+        "renderLayers": ["CUTOUT"],
+        "emissive": false
+      },
+      "actions": ["plane_collapse", "far_cull"],
+      "stage1Dist": 52,
+      "farCullDist": 119,
+      "planeCollapseMode": "cross"
+    },
+    {
+      "name": "rail_and_wire",
+      "enabled": true,
+      "match": {
+        "blocks": ["minecraft:redstone_wire"],
+        "tags": ["#minecraft:rails"],
+        "renderLayers": ["CUTOUT", "TRANSLUCENT"],
+        "emissive": false
+      },
+      "actions": ["chain_stretch"],
+      "ditherHalfBand": 0,
+      "chainLod1Dist": 120,
+      "chainLod2Dist": 185,
+      "chainFarDist": 255
+    },
+    {
+      "name": "chain_1d",
+      "enabled": true,
+      "match": {
+        "modelPrototypes": ["FLAT_SHEET"],
+        "renderLayers": ["CUTOUT"],
+        "emissive": false,
+        "chain1d": true
+      },
+      "actions": ["chain_stretch"],
+      "ditherHalfBand": 0,
+      "chainLod1Dist": 64,
+      "chainLod2Dist": 112,
+      "chainFarDist": 220
+    },
+    {
+      "name": "single_face",
+      "enabled": true,
+      "match": {
+        "modelPrototypes": ["FLAT_SHEET", "PARTIAL_OVERLAY"],
+        "renderLayers": ["CUTOUT"],
+        "emissive": false
+      },
+      "actions": ["subpixel_cull"],
+      "subpixelMaxPx": 1
+    },
+    {
+      "name": "crop_grid",
+      "enabled": true,
+      "match": {
+        "modelPrototypes": ["CROP_GRID"],
+        "renderLayers": ["CUTOUT"],
+        "emissive": false
+      },
+      "actions": ["plane_collapse", "far_cull"],
+      "stage1Dist": 28,
+      "stage2Dist": 52,
+      "farCullDist": 88,
+      "planeCollapseMode": "crop_grid"
+    },
+    {
+      "name": "glass_inner",
+      "enabled": true,
+      "match": {
+        "modelPrototypes": ["CUBE_GLASS"],
+        "renderLayers": ["CUTOUT", "TRANSLUCENT"],
+        "emissive": false,
+        "minShellDepth": 1
+      },
+      "actions": ["shell_cull"],
+      "stage1Dist": 48
+    },
+    {
+      "name": "stained_glass_outer",
+      "enabled": true,
+      "match": {
+        "modelPrototypes": ["CUBE_GLASS"],
+        "renderLayers": ["TRANSLUCENT"],
+        "emissive": false,
+        "minShellDepth": 0,
+        "maxShellDepth": 0
+      },
+      "actions": ["translucent_to_opaque"],
+      "solidifyDist": 140,
+      "subpixelMaxPx": 0,
+      "solidifyPreblend": true
+    },
+    {
+      "name": "fluid_water",
+      "enabled": true,
+      "match": {
+        "modelPrototypes": ["FLUID_TRANSLUCENT"],
+        "renderLayers": ["TRANSLUCENT"],
+        "emissive": false
+      },
+      "actions": ["translucent_to_opaque"],
+      "solidifyDist": 160,
+      "subpixelMaxPx": 0,
+      "solidifyPreblend": true
+    },
+    {
+      "name": "emissive_multiplane",
+      "enabled": true,
+      "match": {
+        "modelPrototypes": ["FIRE_MULTIPLANE"],
+        "renderLayers": ["CUTOUT"],
+        "emissive": true
+      },
+      "actions": ["plane_collapse"],
+      "stage1Dist": 36,
+      "stage2Dist": 68,
+      "planeCollapseMode": "multiplane"
+    }
+  ]
+}

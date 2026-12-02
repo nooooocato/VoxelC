@@ -133,4 +133,26 @@ class MetricsJsonAndConfigSchemaTest {
         Map<String, Object> validated = RuntimeConfigSchema.validateConfigPatch(json.toString());
         assertEquals(RuntimeConfigSchema.MUTABLE_KEYS.size(), validated.size());
     }
+
+    @Test
+    void cutoutLodMasterToggleIsValidatedAndExposedInConfigResponse() {
+        assertTrue(RuntimeConfigSchema.MUTABLE_KEYS.contains("cutoutLodEnabled"));
+        assertFalse(RuntimeConfigSchema.MUTABLE_KEYS.contains("cutoutLodShell1MaxDist"));
+
+        Map<String, Object> patch = RuntimeConfigSchema.validateConfigPatch("""
+                {
+                  "cutoutLodEnabled": false
+                }
+                """);
+        assertEquals(false, patch.get("cutoutLodEnabled"));
+
+        assertThrows(RuntimeConfigSchema.ValidationException.class,
+                () -> RuntimeConfigSchema.validateConfigPatch("{\"cutoutLodEnabled\":1}"));
+        assertThrows(RuntimeConfigSchema.ValidationException.class,
+                () -> RuntimeConfigSchema.validateConfigPatch("{\"cutoutLodShell1MaxDist\":40}"));
+
+        String response = RuntimeConfigSchema.serializeConfigResponse(dev.voxelc.api.ControlHostBridge.NO_OP);
+        assertTrue(response.contains("\"cutoutLodEnabled\":true"));
+        assertFalse(response.contains("cutoutLodShell1MaxDist"));
+    }
 }

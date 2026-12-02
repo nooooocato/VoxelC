@@ -5,6 +5,7 @@ import common.v2_types;
 import common.visibility;
 import common.packing;
 import common.quad_math;
+import common.cutout_lod;
 import common.shading_common;
 import common.debug_shading;
 
@@ -230,19 +231,23 @@ void debugBlitMain(uint3 tid : SV_DispatchThreadID)
     else
     {
         let isDynamic = streamType == PRIM_STREAM_DYNAMIC_GENERAL;
-        let gq = isDynamic
+        var gq = isDynamic
             ? uDynamicGeneralQuads[unpackPrimDynamicIndex(primId)]
             : uStaticGeneralQuads[uSectionMetas[unpackPrimOwnerSlot(primId)].generalQuadOffset + unpackPrimLocalIndex(primId)];
         var originCamRel = gq.origin;
+        var edgeU = gq.edgeU;
+        var edgeV = gq.edgeV;
         if (!isDynamic)
         {
-            let meta = uSectionMetas[unpackPrimOwnerSlot(primId)];
+            let slot = unpackPrimOwnerSlot(primId);
+            let meta = uSectionMetas[slot];
             let secRel = float3((meta.sectionCoord - frame.camSectionAndSlots.xyz) * 16) - frame.camFracAndMaxDist.xyz;
             originCamRel = isGeneralCameraRelative(gq) ? gq.origin : (secRel + gq.origin);
+            applyStream1ChainStretchIfNeeded(frame, slot, secRel, gq, originCamRel, edgeU, edgeV);
         }
         float3 invH0, invH1, invH2;
         computeInvScreenHomography(
-            originCamRel, gq.edgeU, gq.edgeV,
+            originCamRel, edgeU, edgeV,
             frame.camRelViewProj, float2(float(width), float(height)),
             invH0, invH1, invH2);
         float2 dUvDx, dUvDy;

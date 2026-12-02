@@ -268,7 +268,9 @@ void rasterizeBatch(
                                 rq.invH_row0, rq.invH_row1, rq.invH_row2, p.xy, duvDx, duvDy);
 
                             var maskRes = CUTOUT_MASK_INDETERMINATE;
-                            if (kEnableCutoutAlphaMask != 0u)
+                            if (!isGeneralLodCanStretch(gq)
+                                && kEnableCutoutAlphaMask != 0u
+                                && isCutoutMaskMip0(duvDx, duvDy))
                             {
                                 let maskId = getCutoutMaskId(gq, uMaterials);
                                 maskRes = testCutoutAlphaMask(uCutoutAlphaMasks, maskId, quadUv);
@@ -290,7 +292,7 @@ void rasterizeBatch(
                                 float2 dtexDy;
                                 evalAffineUvAndDerivs(
                                     gq.uvOrigin, gq.uvAxisU, gq.uvAxisV,
-                                    quadUv, duvDx, duvDy, texUv, dtexDx, dtexDy);
+                                    quadUv, duvDx, duvDy, texUv, dtexDx, dtexDy, !isGeneralLodCanStretch(gq));
                                 let texSlot = getGeneralTextureSlot(gq);
                                 let cutoffMode = getGeneralAlphaCutoffMode(gq);
                                 let threshold = cutoffMode == ALPHA_CUTOFF_0_1 ? 0.1 : 0.5;

@@ -267,6 +267,7 @@ public final class VoxelCControlController implements ControlHostBridge {
         values.put("maxSetupQuads", config.maxSetupQuads());
         values.put("nearEpsilon", config.nearEpsilon());
         values.put("bobMargin", config.bobMargin());
+        values.put(KEY_CUTOUT_LOD_ENABLED, config.cutoutLodEnabled());
         values.put("quadArenaCapacitySlots", config.quadArenaCapacitySlots());
         values.put("maxResidentSections", config.maxResidentSections());
         return Map.copyOf(values);
@@ -285,6 +286,7 @@ public final class VoxelCControlController implements ControlHostBridge {
         defaults.put("maxSetupQuads", TerrainConfig.DEFAULT_MAX_SETUP_QUADS);
         defaults.put("nearEpsilon", TerrainConfig.DEFAULT_NEAR_EPSILON);
         defaults.put("bobMargin", TerrainConfig.DEFAULT_BOB_MARGIN);
+        defaults.put(KEY_CUTOUT_LOD_ENABLED, DEFAULT_CUTOUT_LOD_ENABLED);
         defaults.put("quadArenaCapacitySlots", TerrainConfig.DEFAULT_QUAD_ARENA_CAPACITY_SLOTS);
         defaults.put("maxResidentSections", TerrainConfig.DEFAULT_MAX_RESIDENT_SECTIONS);
         return Map.copyOf(defaults);
@@ -325,6 +327,7 @@ public final class VoxelCControlController implements ControlHostBridge {
         copy.setMaxSetupQuads(src.maxSetupQuads());
         copy.setNearEpsilon(src.nearEpsilon());
         copy.setBobMargin(src.bobMargin());
+        copy.setCutoutLodEnabled(src.cutoutLodEnabled());
         return copy;
     }
 
@@ -359,6 +362,7 @@ public final class VoxelCControlController implements ControlHostBridge {
             case "maxSetupQuads" -> target.setMaxSetupQuads(requireInt(key, rawValue));
             case "nearEpsilon" -> target.setNearEpsilon(requireFloat(key, rawValue));
             case "bobMargin" -> target.setBobMargin(requireFloat(key, rawValue));
+            case KEY_CUTOUT_LOD_ENABLED -> target.setCutoutLodEnabled(requireBoolean(key, rawValue));
             default -> throw new IllegalArgumentException("Unknown or startup-only config key: " + key);
         }
     }

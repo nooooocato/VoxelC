@@ -1,0 +1,505 @@
+package dev.voxelc.core.lod;
+
+import dev.voxelc.core.layout.GeneralQuadLayout;
+import dev.voxelc.core.layout.LodProfileLayout;
+import dev.voxelc.core.layout.QuadDirection;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Objects;
+import java.util.Set;
+import java.util.function.Supplier;
+
+/**
+ * Pure Core Micro-LOD V3 CPU geometry pre-baker ({@code Spec FR-3 & FR-4}).
+ *
+ * <p>Resolves effective 4-bit GPU slots via {@link CompiledLodTable}, pairs thin-sheet front/back
+ * faces under identical {@code planeRank}, derives camera-invariant {@code facingGroup} and
+ * {@code coherentHash}, gates {@code canStretch} strictly on full-cell same-{@code BlockState}
+ * 1D chains, packs {@code packedMeta[31:16]}, and partitions Stream 1 quads in O(N) survival order.
+ */
+public final class QuadLodBaker {
+
+    private static final float AXIS_DOMINANT_THRESHOLD = 0.85f;
+    private static final float OPPOSITE_NORMAL_DOT = -0.92f;
+    private static final float COPLANAR_DIST_MAX = 0.12f;
+    private static final float PAIR_CENTER_DIST_SQ_MAX = 0.25f;
+    static final float FULL_CELL_CHAIN_MIN_SPAN = 0.95f;
+
+    /**
+     * Immutable Stream 1 input quad descriptor agnostic of Minecraft classes.
+     *
+     * @param p0x            corner 0 X
+     * @param p0y            corner 0 Y
+     * @param p0z            corner 0 Z
+     * @param p1x            corner 1 X
+     * @param p1y            corner 1 Y
+     * @param p1z            corner 1 Z
+     * @param p3x            corner 3 X
+     * @param p3y            corner 3 Y
+     * @param p3z            corner 3 Z
+     * @param renderLayer    {@code 0=OPAQUE, 1=CUTOUT, 2=TRANSLUCENT}
+     * @param alphaCutoffMode {@code GeneralQuadLayout.ALPHA_CUTOFF_*}
+     * @param emissive       emissive flag
+     * @param cardinalHint   explicit cardinal direction or {@code null}
+     * @param packedColor    little-endian RGBA8 tint
+     * @param cutoutMaskId   16-bit {@code CutoutAlphaMask} ID
+     * @param uvOriginU      UV origin U
+     * @param uvOriginV      UV origin V
+     * @param uvAxisUU       UV U delta along edgeU
+     * @param uvAxisUV       UV V delta along edgeU
+     * @param uvAxisVU       UV U delta along edgeV
+     * @param uvAxisVV       UV V delta along edgeV
+     * @param bakedShadeWord 4x uint8 baked vertex shade multipliers
+     * @param bakedLightWord 4x uint8 baked vertex light nibbles
+     */
+    public record InputQuad(
+            float p0x, float p0y, float p0z,
+            float p1x, float p1y, float p1z,
+            float p3x, float p3y, float p3z,
+            int renderLayer,
+            int alphaCutoffMode,
+            boolean emissive,
+            QuadDirection cardinalHint,
+            int packedColor,
+            int cutoutMaskId,
+            float uvOriginU, float uvOriginV,
+            float uvAxisUU, float uvAxisUV,
+            float uvAxisVU, float uvAxisVV,
+            int bakedShadeWord,
+            int bakedLightWord
+    ) {
+    }
+
+    private QuadLodBaker() {
+    }
+
+    /**
+     * Short-circuits blacklisted blocks to {@code 0 (protected)} without running
+     * {@code matchInputSupplier} geometry analysis.
+     *
+     * @param table              compiled LOD runtime table
+     * @param blockId            registry block ID
+     * @param blockTags          block tags
+     * @param matchInputSupplier lazy supplier invoked only if not blacklisted
+     * @return resolved 4-bit GPU profile ID ({@code 0..15})
+     */
+    public static int resolveOrShortCircuit(
+            CompiledLodTable table,
+            String blockId,
+            Set<String> blockTags,
+            Supplier<CompiledLodTable.MatchInput> matchInputSupplier
+    ) {
+        Objects.requireNonNull(table, "table");
+        Objects.requireNonNull(matchInputSupplier, "matchInputSupplier");
+        if (table.isDisabledBlock(blockId, blockTags)) {
+            return GeneralQuadLayout.CUTOUT_LOD_PROTECTED;
+        }
+        return table.resolveSlot(Objects.requireNonNull(matchInputSupplier.get(), "matchInput"));
+    }
+
+    /**
+     * Infers a geometric fallback {@link ModelPrototype} from baked quads when JSON {@code parent}
+     * scanning yields {@link ModelPrototype#UNKNOWN} (e.g. code-generated mod block models).
+     */
+    public static ModelPrototype inferBakedFallbackPrototype(
+            List<InputQuad> quads,
+            int cellX,
+            int cellY,
+            int cellZ,
+            boolean blocksMotion,
+            boolean volumetricCutout,
+            boolean emissive
+    ) {
+        if (volumetricCutout) {
+            return ModelPrototype.CUBE_VOLUMETRIC;
+        }
+        if (blocksMotion) {
+            return ModelPrototype.CUBE_GLASS;
+        }
+        if (quads == null || quads.isEmpty()) {
+            return ModelPrototype.UNKNOWN;
+        }
+        int wideEmissive = 0;
+        int cropX = 0;
+        int cropZ = 0;
+        boolean hasCross = false;
+        boolean hasSheet = false;
+        for (InputQuad q : quads) {
+            float euX = q.p1x() - q.p0x();
+            float euY = q.p1y() - q.p0y();
+            float euZ = q.p1z() - q.p0z();
+            float evX = q.p3x() - q.p0x();
+            float evY = q.p3y() - q.p0y();
+            float evZ = q.p3z() - q.p0z();
+            if ((emissive || q.emissive()) && (euX * euX + euY * euY + euZ * euZ) >= 0.25f
+                    && (evX * evX + evY * evY + evZ * evZ) >= 0.25f) {
+                wideEmissive++;
+            }
+            QuadDirection verticalDir = GeneralQuadLodEncoder.resolveDominantVerticalDir(
+                    euX, euY, euZ, evX, evY, evZ, q.cardinalHint());
+            if (verticalDir != null) {
+                float cx = 0.5f * (q.p1x() + q.p3x()) - cellX;
+                float cz = 0.5f * (q.p1z() + q.p3z()) - cellZ;
+                if ((verticalDir == QuadDirection.EAST || verticalDir == QuadDirection.WEST)
+                        && cx > 0.15f && cx < 0.85f) {
+                    cropX++;
+                } else if ((verticalDir == QuadDirection.NORTH || verticalDir == QuadDirection.SOUTH)
+                        && cz > 0.15f && cz < 0.85f) {
+                    cropZ++;
+                } else {
+                    hasSheet = true;
+                }
+            } else if (q.cardinalHint() == null) {
+                boolean uHoriz = Math.abs(euY) < Math.abs(evY);
+                float hx = uHoriz ? euX : evX;
+                float hz = uHoriz ? euZ : evZ;
+                float vSpan = uHoriz ? Math.abs(evY) : Math.abs(euY);
+                if (vSpan > 0.25f && Math.abs(hx) > 0.25f && Math.abs(hz) > 0.25f) {
+                    hasCross = true;
+                } else {
+                    hasSheet = true;
+                }
+            } else {
+                hasSheet = true;
+            }
+        }
+        if (wideEmissive >= 2) {
+            return ModelPrototype.FIRE_MULTIPLANE;
+        }
+        if (cropX >= 2 && cropZ >= 2) {
+            return ModelPrototype.CROP_GRID;
+        }
+        if (hasCross) {
+            return ModelPrototype.CROSS;
+        }
+        return hasSheet ? ModelPrototype.FLAT_SHEET : ModelPrototype.UNKNOWN;
+    }
+
+    /**
+     * Bakes all Stream 1 {@link GeneralQuadLayout.GeneralQuad}s for one block cell, resolving the
+     * active GPU slot, pairing front/back thin sheets to identical {@code planeRank}, computing
+     * {@code facingGroup}, {@code coherentHash}, {@code isOuterShell}, and {@code solidifyPreblend}.
+     */
+    public static List<GeneralQuadLayout.GeneralQuad> bakeCellQuads(
+            CompiledLodTable table,
+            CompiledLodTable.MatchInput matchInput,
+            int cellX,
+            int cellY,
+            int cellZ,
+            int verticalRankFromStart,
+            boolean verticalFullChain,
+            List<InputQuad> inputs
+    ) {
+        return bakeCellQuads(
+                table, matchInput, cellX, cellY, cellZ,
+                verticalRankFromStart, 0, 0, verticalFullChain, inputs);
+    }
+
+    /**
+     * Bakes all Stream 1 {@link GeneralQuadLayout.GeneralQuad}s for one block cell with explicit
+     * vertical 1D chain rank/remaining/strand metadata.
+     */
+    public static List<GeneralQuadLayout.GeneralQuad> bakeCellQuads(
+            CompiledLodTable table,
+            CompiledLodTable.MatchInput matchInput,
+            int cellX,
+            int cellY,
+            int cellZ,
+            int verticalRankFromStart,
+            int verticalRemaining,
+            int verticalStrandHash,
+            boolean verticalFullChain,
+            List<InputQuad> inputs
+    ) {
+        Objects.requireNonNull(table, "table");
+        Objects.requireNonNull(matchInput, "matchInput");
+        if (inputs == null || inputs.isEmpty()) {
+            return List.of();
+        }
+        int slot = table.isDisabledBlock(matchInput.blockId(), matchInput.blockTags())
+                ? GeneralQuadLayout.CUTOUT_LOD_PROTECTED
+                : table.resolveSlot(matchInput);
+        boolean solidifyPreblend = table.isSolidifyPreblend(slot);
+        boolean isOuterShell = matchInput.shellDepth() == 0;
+        boolean columnCoherent = verticalFullChain
+                || matchInput.chain1d()
+                || (verticalStrandHash != 0 && (verticalRankFromStart > 0 || verticalRemaining > 0));
+        int coherentHash = columnCoherent
+                ? computeCoherentHash(slot, cellX, 0, cellZ)
+                : computeCoherentHash(slot, cellX, cellY, cellZ);
+        LodRuleSpec spec = table.specForSlot(slot);
+        boolean profileAllowsStretch = spec != null
+                && (spec.actionFlags() & LodProfileLayout.ACTION_CHAIN_STRETCH) != 0;
+
+        int n = inputs.size();
+        float[] nx = new float[n];
+        float[] ny = new float[n];
+        float[] nz = new float[n];
+        float[] cx = new float[n];
+        float[] cy = new float[n];
+        float[] cz = new float[n];
+        int[] facingGroups = new int[n];
+        for (int i = 0; i < n; i++) {
+            InputQuad q = inputs.get(i);
+            float euX = q.p1x() - q.p0x();
+            float euY = q.p1y() - q.p0y();
+            float euZ = q.p1z() - q.p0z();
+            float evX = q.p3x() - q.p0x();
+            float evY = q.p3y() - q.p0y();
+            float evZ = q.p3z() - q.p0z();
+            float rx = euY * evZ - euZ * evY;
+            float ry = euZ * evX - euX * evZ;
+            float rz = euX * evY - euY * evX;
+            float len = (float) Math.sqrt(rx * rx + ry * ry + rz * rz);
+            if (len > 1e-6f) {
+                nx[i] = rx / len;
+                ny[i] = ry / len;
+                nz[i] = rz / len;
+            }
+            cx[i] = 0.5f * (q.p1x() + q.p3x());
+            cy[i] = 0.5f * (q.p1y() + q.p3y());
+            cz[i] = 0.5f * (q.p1z() + q.p3z());
+            facingGroups[i] = resolveFacingGroup(q.cardinalHint(), nx[i], ny[i], nz[i], euX, euZ, evX, evZ);
+        }
+
+        int[] planeRanks = assignPairedPlaneRanks(
+                inputs, matchInput.prototype(), matchInput.shellDepth(),
+                cellX, cellZ, nx, ny, nz, cx, cy, cz, facingGroups);
+
+        List<GeneralQuadLayout.GeneralQuad> out = new ArrayList<>(n);
+        for (int i = 0; i < n; i++) {
+            InputQuad q = inputs.get(i);
+            float euX = q.p1x() - q.p0x();
+            float euY = q.p1y() - q.p0y();
+            float euZ = q.p1z() - q.p0z();
+            float evX = q.p3x() - q.p0x();
+            float evY = q.p3y() - q.p0y();
+            float evZ = q.p3z() - q.p0z();
+            boolean fullVerticalSpan = Math.max(Math.abs(euY), Math.abs(evY)) >= FULL_CELL_CHAIN_MIN_SPAN;
+            boolean canStretch = verticalFullChain && profileAllowsStretch && fullVerticalSpan;
+            int bakedUpper = GeneralQuadLayout.packStream1LodMeta(
+                    planeRanks[i], facingGroups[i], coherentHash,
+                    canStretch, solidifyPreblend, isOuterShell);
+            out.add(encodeStaticQuad(
+                    q, slot, bakedUpper,
+                    verticalRankFromStart, verticalRemaining, verticalStrandHash,
+                    verticalFullChain && profileAllowsStretch && fullVerticalSpan));
+        }
+        return out;
+    }
+
+    /**
+     * Scans {@code stream1} in-place for contiguous straight horizontal (+X or +Z) runs of length
+     * {@code >= 2}, requiring identical {@code blockStateHashes}, normal, plane height, UVs, and
+     * color. Strictly sets {@code canStretch = true} ONLY for full-cell spans ({@code >= 0.95}),
+     * leaving blacklisted ({@code slot == 0}) and half-cell quads unstretched.
+     */
+    public static void bakeHorizontalChains(
+            List<GeneralQuadLayout.GeneralQuad> stream1,
+            int[] blockStateHashes,
+            CompiledLodTable table
+    ) {
+        HorizontalChainLodBaker.bake(stream1, blockStateHashes, table);
+    }
+
+    /**
+     * Partitions Stream 1 quads in-place by {@link CompiledLodTable#survivalBucket(int)} in O(N)
+     * so GPU {@code quad_setup} skips distance-culled tail buckets without reading 80B structs.
+     */
+    @SuppressWarnings("unchecked")
+    public static void sortStream1BySurvivalOrder(
+            List<GeneralQuadLayout.GeneralQuad> quads,
+            CompiledLodTable table
+    ) {
+        Objects.requireNonNull(table, "table");
+        if (quads == null || quads.size() < 2) {
+            return;
+        }
+        List<GeneralQuadLayout.GeneralQuad>[] buckets = new List[5];
+        for (GeneralQuadLayout.GeneralQuad q : quads) {
+            int bucket = table.survivalBucket(GeneralQuadLayout.lodProfileId(q.packedMeta()));
+            List<GeneralQuadLayout.GeneralQuad> list = buckets[bucket];
+            if (list == null) {
+                list = new ArrayList<>();
+                buckets[bucket] = list;
+            }
+            list.add(q);
+        }
+        int nonEmpty = 0;
+        for (List<GeneralQuadLayout.GeneralQuad> b : buckets) {
+            if (b != null) {
+                nonEmpty++;
+            }
+        }
+        if (nonEmpty <= 1) {
+            return;
+        }
+        quads.clear();
+        for (List<GeneralQuadLayout.GeneralQuad> b : buckets) {
+            if (b != null) {
+                quads.addAll(b);
+            }
+        }
+    }
+
+    private static int[] assignPairedPlaneRanks(
+            List<InputQuad> inputs,
+            ModelPrototype prototype,
+            int shellDepth,
+            int cellX,
+            int cellZ,
+            float[] nx, float[] ny, float[] nz,
+            float[] cx, float[] cy, float[] cz,
+            int[] facingGroups
+    ) {
+        int n = inputs.size();
+        int[] ranks = new int[n];
+        if (prototype == ModelPrototype.CUBE_VOLUMETRIC || prototype == ModelPrototype.CUBE_GLASS) {
+            int clamped = Math.clamp(shellDepth, 0, GeneralQuadLayout.LOD_PLANE_RANK_MAX);
+            java.util.Arrays.fill(ranks, clamped);
+            return ranks;
+        }
+
+        // Union/pair front & back coplanar quads into physical thin sheets.
+        int[] groupOf = new int[n];
+        int groupCount = 0;
+        java.util.Arrays.fill(groupOf, -1);
+        for (int i = 0; i < n; i++) {
+            if (groupOf[i] >= 0) {
+                continue;
+            }
+            int gid = groupCount++;
+            groupOf[i] = gid;
+            for (int j = i + 1; j < n; j++) {
+                if (groupOf[j] >= 0) {
+                    continue;
+                }
+                if (arePairedThinSheetFaces(nx[i], ny[i], nz[i], cx[i], cy[i], cz[i],
+                        nx[j], ny[j], nz[j], cx[j], cy[j], cz[j])) {
+                    groupOf[j] = gid;
+                }
+            }
+        }
+
+        int[] groupRank = new int[groupCount];
+        if (prototype == ModelPrototype.CROSS) {
+            for (int i = 0; i < n; i++) {
+                groupRank[groupOf[i]] = facingGroups[i] == GeneralQuadLayout.LOD_FACING_DIAGONAL_B ? 1 : 0;
+            }
+        } else if (prototype == ModelPrototype.CROP_GRID) {
+            int firstXRank = -1;
+            int firstZRank = -1;
+            boolean[] assigned = new boolean[groupCount];
+            for (int i = 0; i < n; i++) {
+                int gid = groupOf[i];
+                if (assigned[gid]) {
+                    continue;
+                }
+                assigned[gid] = true;
+                boolean xDom = Math.abs(nx[i]) >= Math.abs(nz[i]);
+                if (xDom) {
+                    int posBit = (cx[i] - cellX) >= 0.5f ? 2 : 0;
+                    if (firstXRank < 0) {
+                        firstXRank = posBit;
+                        groupRank[gid] = posBit;
+                    } else {
+                        groupRank[gid] = (posBit == firstXRank) ? (firstXRank ^ 2) : posBit;
+                    }
+                } else {
+                    int posBit = (cz[i] - cellZ) >= 0.5f ? 2 : 0;
+                    if (firstZRank < 0) {
+                        firstZRank = posBit;
+                        groupRank[gid] = 1 | posBit;
+                    } else {
+                        groupRank[gid] = 1 | ((posBit == firstZRank) ? (firstZRank ^ 2) : posBit);
+                    }
+                }
+            }
+        } else {
+            for (int gid = 0; gid < groupCount; gid++) {
+                groupRank[gid] = gid & 0x3;
+            }
+        }
+
+        for (int i = 0; i < n; i++) {
+            ranks[i] = groupRank[groupOf[i]] & 0x3;
+        }
+        return ranks;
+    }
+
+    private static boolean arePairedThinSheetFaces(
+            float nax, float nay, float naz, float cax, float cay, float caz,
+            float nbx, float nby, float nbz, float cbx, float cby, float cbz
+    ) {
+        float dot = nax * nbx + nay * nby + naz * nbz;
+        if (dot > OPPOSITE_NORMAL_DOT) {
+            return false;
+        }
+        float dx = cax - cbx;
+        float dy = cay - cby;
+        float dz = caz - cbz;
+        if (dx * dx + dy * dy + dz * dz > PAIR_CENTER_DIST_SQ_MAX) {
+            return false;
+        }
+        float normalSep = Math.abs(dx * nax + dy * nay + dz * naz);
+        return normalSep <= COPLANAR_DIST_MAX;
+    }
+
+    private static int resolveFacingGroup(
+            QuadDirection cardinalHint,
+            float nx, float ny, float nz,
+            float euX, float euZ, float evX, float evZ
+    ) {
+        if (cardinalHint != null) {
+            return cardinalHint.dir();
+        }
+        float ax = Math.abs(nx);
+        float ay = Math.abs(ny);
+        float az = Math.abs(nz);
+        if (ax >= AXIS_DOMINANT_THRESHOLD && ax >= ay && ax >= az) {
+            return nx >= 0f ? QuadDirection.EAST.dir() : QuadDirection.WEST.dir();
+        }
+        if (ay >= AXIS_DOMINANT_THRESHOLD && ay >= ax && ay >= az) {
+            return ny >= 0f ? QuadDirection.UP.dir() : QuadDirection.DOWN.dir();
+        }
+        if (az >= AXIS_DOMINANT_THRESHOLD && az >= ax && az >= ay) {
+            return nz >= 0f ? QuadDirection.SOUTH.dir() : QuadDirection.NORTH.dir();
+        }
+        boolean useU = (euX * euX + euZ * euZ) >= (evX * evX + evZ * evZ);
+        float hx = useU ? euX : evX;
+        float hz = useU ? euZ : evZ;
+        return (hx * hz >= 0f)
+                ? GeneralQuadLayout.LOD_FACING_DIAGONAL_A
+                : GeneralQuadLayout.LOD_FACING_DIAGONAL_B;
+    }
+
+    private static int computeCoherentHash(int slot, int x, int y, int z) {
+        int h = (slot * 73856093) ^ (x * 19349663) ^ (y * 83492791) ^ (z * 0x9E3779B1);
+        h = ((h >>> 16) ^ h) * 0x45D9F3B;
+        h = (h >>> 16) ^ h;
+        return h & 0xFF;
+    }
+
+    private static GeneralQuadLayout.GeneralQuad encodeStaticQuad(
+            InputQuad mq,
+            int lodProfileId,
+            int stream1Upper16,
+            int verticalRank,
+            int verticalRemaining,
+            int verticalStrandHash,
+            boolean encodeVerticalChain
+    ) {
+        return GeneralQuadLodEncoder.encodeStaticQuad(
+                mq, lodProfileId, stream1Upper16,
+                verticalRank, verticalRemaining, verticalStrandHash, encodeVerticalChain);
+    }
+
+    /** Swaps byte lanes 1 and 3 in a 4-corner packed {@code shadeWord} or {@code lightWord}. */
+    public static int swapCorners1And3(int packed4Bytes) {
+        int b0 = packed4Bytes & 0xFF;
+        int b1 = (packed4Bytes >>> 8) & 0xFF;
+        int b2 = (packed4Bytes >>> 16) & 0xFF;
+        int b3 = (packed4Bytes >>> 24) & 0xFF;
+        return b0 | (b3 << 8) | (b2 << 16) | (b1 << 24);
+    }
+}

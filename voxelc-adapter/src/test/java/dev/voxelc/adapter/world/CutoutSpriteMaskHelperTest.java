@@ -62,4 +62,21 @@ final class CutoutSpriteMaskHelperTest {
                 CutoutSpriteMaskHelper.classifyFullStaticSpriteUv(
                         U0, V0, 0.0f, DV, DU, 0.0f, U0, V0, U1, V1, true));
     }
+
+    @Test
+    void exposesOpaqueRatioLookupViaRegistryWithSafeFallbacks() {
+        dev.voxelc.core.material.CutoutAlphaMaskRegistry registry =
+                new dev.voxelc.core.material.CutoutAlphaMaskRegistry();
+        byte[] alpha = new byte[256];
+        for (int i = 0; i < 192; i++) {
+            alpha[i] = (byte) 0xFF;
+        }
+        int id = registry.registerOrGet("test:leaves", 2, 16, 16, alpha, false);
+        org.junit.jupiter.api.Assertions.assertEquals(
+                0.75f, CutoutSpriteMaskHelper.opaqueRatio(registry, id), 1e-6f);
+        org.junit.jupiter.api.Assertions.assertEquals(
+                0.0f, CutoutSpriteMaskHelper.opaqueRatio(registry, 0), 1e-6f);
+        org.junit.jupiter.api.Assertions.assertEquals(
+                0.0f, CutoutSpriteMaskHelper.opaqueRatio(null, id), 1e-6f);
+    }
 }

@@ -68,6 +68,87 @@ public final class GeneralQuadLayout {
     /** {@code packedMeta} bit 12: native 3-vertex triangle primitive. */
     public static final int META_IS_TRIANGLE = 1 << 12;
 
+    /** Bit shift of the low 3 bits of {@code lodProfileId} ({@code packedMeta[15:13]}). */
+    public static final int CUTOUT_LOD_SHIFT = 13;
+    /** Bit mask of the low 3 bits of {@code lodProfileId} ({@code packedMeta[15:13]}). */
+    public static final int CUTOUT_LOD_MASK = 0x7;
+    /** Reclaimed bit 11 carrying bit 3 of the 4-bit {@code lodProfileId} ({@code 0..15}). */
+    public static final int LOD_PROFILE_HIGH_BIT = 1 << 11;
+    /** Maximum 4-bit {@code lodProfileId} value ({@code 15}). */
+    public static final int LOD_PROFILE_MAX = 0xF;
+
+    /** {@code packedMeta} bit shift for Stream 1 pre-baked 2-bit {@code planeRank} ({@code [17:16]}). */
+    public static final int LOD_PLANE_RANK_SHIFT = 16;
+    /** Bit mask for Stream 1 2-bit {@code planeRank} ({@code 0..3}). */
+    public static final int LOD_PLANE_RANK_MASK = 0x3;
+    /** Maximum value for Stream 1 {@code planeRank}. */
+    public static final int LOD_PLANE_RANK_MAX = 3;
+
+    /** {@code packedMeta} bit shift for Stream 1 pre-baked 3-bit {@code facingGroup} ({@code [20:18]}). */
+    public static final int LOD_FACING_GROUP_SHIFT = 18;
+    /** Bit mask for Stream 1 3-bit {@code facingGroup} ({@code 0..7}). */
+    public static final int LOD_FACING_GROUP_MASK = 0x7;
+    /** Maximum value for Stream 1 {@code facingGroup}. */
+    public static final int LOD_FACING_GROUP_MAX = 7;
+    /** Stream 1 {@code facingGroup} value 6: diagonal X/Z plane A ({@code dx * dz >= 0}). */
+    public static final int LOD_FACING_DIAGONAL_A = 6;
+    /** Stream 1 {@code facingGroup} value 7: diagonal X/Z plane B ({@code dx * dz < 0}). */
+    public static final int LOD_FACING_DIAGONAL_B = 7;
+
+    /** {@code packedMeta} bit shift for Stream 1 pre-baked 8-bit {@code coherentHash} ({@code [28:21]}). */
+    public static final int LOD_COHERENT_HASH_SHIFT = 21;
+    /** Bit mask for Stream 1 8-bit {@code coherentHash} ({@code 0..255}). */
+    public static final int LOD_COHERENT_HASH_MASK = 0xFF;
+    /** Maximum value for Stream 1 {@code coherentHash}. */
+    public static final int LOD_COHERENT_HASH_MAX = 255;
+
+    /** {@code packedMeta} bit 29 (Stream 1 only): quad belongs to a stretchable full-cell 1D chain. */
+    public static final int META_LOD_CAN_STRETCH = 1 << 29;
+    /** {@code packedMeta} bit 30 (Stream 1 only): apply solidify fog pre-blend / hole RGB fallback. */
+    public static final int META_LOD_SOLIDIFY_PREBLEND = 1 << 30;
+    /** {@code packedMeta} bit 31 (Stream 1 only): quad is on the outer volumetric boundary shell. */
+    public static final int META_LOD_IS_OUTER_SHELL = 1 << 31;
+
+    /** Cutout LOD tag 0: Protected / Default (glass, bars, colliding, dynamic, unknown). */
+    public static final int CUTOUT_LOD_PROTECTED = 0;
+    /** Cutout LOD tag 1: Volumetric high-fill Shell 0 (outer skin, eligible for opaque promotion). */
+    public static final int CUTOUT_LOD_SHELL_0 = 1;
+    /** Cutout LOD tag 2: Volumetric high-fill Shell 1 (1 block deep inside volume). */
+    public static final int CUTOUT_LOD_SHELL_1 = 2;
+    /** Cutout LOD tag 3: Volumetric high-fill Shell 2 (2 blocks deep inside volume). */
+    public static final int CUTOUT_LOD_SHELL_2 = 3;
+    /** Cutout LOD tag 4: Volumetric high-fill Shell 3 (3 blocks deep inside volume). */
+    public static final int CUTOUT_LOD_SHELL_3 = 4;
+    /** Cutout LOD tag 5: Non-solid foliage/decoration clutter (cross 2->1->0 / distance-thinned). */
+    public static final int CUTOUT_LOD_CLUTTER = 5;
+    /** Cutout LOD tag 6: X/Y/Z 1D continuous chain (vines, straight rails, redstone). */
+    public static final int CUTOUT_LOD_VINE = 6;
+    /** Backward-compatible alias for Cutout LOD tag 6 ({@link #CUTOUT_LOD_VINE}). */
+    public static final int CUTOUT_LOD_RESERVED = CUTOUT_LOD_VINE;
+    /** Cutout LOD tag 7: Solid-backed non-colliding single-face overlay (sub-pixel/far culled). */
+    public static final int CUTOUT_LOD_OVERLAY = 7;
+    /** Micro-LOD profile 8: Crop {@code #} 4-plane grid (4->2->1->0 plane collapse + far cull). */
+    public static final int LOD_PROFILE_CROP_GRID = 8;
+    /** Micro-LOD profile 9: Clear glass inner multi-layer shell (mid-distance cull). */
+    public static final int LOD_PROFILE_CLEAR_GLASS_INNER = 9;
+    /** Micro-LOD profile 10: Stained glass outer skin (extreme far/sub-pixel Bin 1 -> Bin 0 solidify). */
+    public static final int LOD_PROFILE_STAINED_GLASS_OUTER = 10;
+    /** Micro-LOD profile 11: Stained glass inner multi-layer shell (mid-distance cull). */
+    public static final int LOD_PROFILE_STAINED_GLASS_INNER = 11;
+    /** Micro-LOD profile 12: Cross/X vertical 1D chain (sugar cane, weeping/twisting vines: cross + chain). */
+    public static final int LOD_PROFILE_CROSS_CHAIN_1D = 12;
+    /** Micro-LOD profile 13: Translucent water fluid (extreme far Bin 1 -> Bin 0 solidification). */
+    public static final int LOD_PROFILE_FLUID_WATER = 13;
+    /** Micro-LOD profile 14: Emissive multi-plane (fire / soul fire: progressive plane reduction, never culled). */
+    public static final int LOD_PROFILE_EMISSIVE_MULTIPLANE = 14;
+
+    /** 1D continuous chain axis: vertical Y (hanging vines, curtains). */
+    public static final int CHAIN_AXIS_Y = 0;
+    /** 1D continuous chain axis: horizontal X (straight rails, redstone). */
+    public static final int CHAIN_AXIS_X = 1;
+    /** 1D continuous chain axis: horizontal Z (straight rails, redstone). */
+    public static final int CHAIN_AXIS_Z = 2;
+
     /** Stream 2 {@code overlayFlags} bit 0: hurt flash overlay. */
     public static final int OVERLAY_HURT_FLASH = 1 << 0;
     /** Stream 2 {@code overlayFlags} bit 1: white flash overlay. */
@@ -144,19 +225,104 @@ public final class GeneralQuadLayout {
             boolean isTriangle,
             int textureSlot
     ) {
+        return packMeta(
+                renderLayer,
+                alphaCutoffMode,
+                doubleSided,
+                isCameraRelative,
+                useSmoothLightGrid,
+                disableDirShade,
+                normalDirHint,
+                isTriangle,
+                CUTOUT_LOD_PROTECTED,
+                textureSlot
+        );
+    }
+
+    /**
+     * Packs {@code packedMeta} bitfields including {@code cutoutLodTag} in {@code [15:13]}.
+     *
+     * @param renderLayer        {@code 0=OPAQUE, 1=CUTOUT, 2=TRANSLUCENT}
+     * @param alphaCutoffMode    {@code 0=NONE, 1=0.1, 2=0.5, 3=DITHER}
+     * @param doubleSided        double-sided flag
+     * @param isCameraRelative   camera-relative coordinate flag (Stream 2)
+     * @param useSmoothLightGrid smooth {@code LightGrid} sampling flag
+     * @param disableDirShade    disable directional shading flag
+     * @param normalDirHint      {@code 0..5} cardinal direction or {@code 6} for oct16
+     * @param isTriangle         native 3-vertex triangle flag
+     * @param cutoutLodTag       3-bit Cutout LOD tag ({@code 0..7})
+     * @param textureSlot        bindless texture slot ({@code 0..65,535}, {@code 0 = uBlockAtlas})
+     * @return packed 32-bit {@code packedMeta}
+     */
+    public static int packMeta(
+            int renderLayer,
+            int alphaCutoffMode,
+            boolean doubleSided,
+            boolean isCameraRelative,
+            boolean useSmoothLightGrid,
+            boolean disableDirShade,
+            int normalDirHint,
+            boolean isTriangle,
+            int cutoutLodTag,
+            int textureSlot
+    ) {
         LayoutBuffers.requireRange("renderLayer", renderLayer, 0, 2);
         LayoutBuffers.requireRange("alphaCutoffMode", alphaCutoffMode, 0, 3);
         LayoutBuffers.requireRange("normalDirHint", normalDirHint, 0, 6);
+        LayoutBuffers.requireRange("cutoutLodTag", cutoutLodTag, 0, LOD_PROFILE_MAX);
         LayoutBuffers.requireRange("textureSlot", textureSlot, 0, 0xFFFF);
+        int highProfileBit = (cutoutLodTag & 0x8) != 0 ? LOD_PROFILE_HIGH_BIT : 0;
         return renderLayer
                 | (alphaCutoffMode << 2)
                 | (doubleSided ? META_DOUBLE_SIDED : 0)
                 | (isCameraRelative ? META_IS_CAMERA_RELATIVE : 0)
                 | (useSmoothLightGrid ? META_USE_SMOOTH_LIGHT_GRID : 0)
                 | (disableDirShade ? META_DISABLE_DIR_SHADE : 0)
-                | (normalDirHint << 8)
+                | ((normalDirHint & 0x7) << 8)
+                | highProfileBit
                 | (isTriangle ? META_IS_TRIANGLE : 0)
+                | ((cutoutLodTag & CUTOUT_LOD_MASK) << CUTOUT_LOD_SHIFT)
                 | (textureSlot << 16);
+    }
+
+    /**
+     * Packs {@code packedLight} for generalized X/Y/Z 1D continuous chain quads
+     * ({@link #CUTOUT_LOD_VINE}, strictly guarded by {@code dirHint < 6}):
+     * {@code [15:0]=cutoutMaskId, [19:16]=rank, [23:20]=remaining, [25:24]=axis, [31:26]=strandHash6}.
+     */
+    public static int packChain1dLight(
+            int cutoutMaskId, int rankFromStart, int remainingCount, int chainAxis, int strandHash6) {
+        LayoutBuffers.requireRange("chainAxis", chainAxis, 0, 3);
+        return (cutoutMaskId & 0xFFFF)
+                | ((rankFromStart & 0xF) << 16)
+                | ((remainingCount & 0xF) << 20)
+                | ((chainAxis & 0x3) << 24)
+                | ((strandHash6 & 0x3F) << 26);
+    }
+
+    /** @return packed {@code packedLight} word for vertical Y-axis {@link #CUTOUT_LOD_VINE} quads. */
+    public static int packVineChainLight(int cutoutMaskId, int rankFromTop, int belowCount, int colId) {
+        return packChain1dLight(cutoutMaskId, rankFromTop, belowCount, CHAIN_AXIS_Y, colId & 0x3F);
+    }
+
+    /** @param packedLight packed word @return 4-bit rank from chain start ({@code 0..15}). */
+    public static int chain1dRank(int packedLight) {
+        return (packedLight >>> 16) & 0xF;
+    }
+
+    /** @param packedLight packed word @return 4-bit remaining quads after this quad ({@code 0..15}). */
+    public static int chain1dRemaining(int packedLight) {
+        return (packedLight >>> 20) & 0xF;
+    }
+
+    /** @param packedLight packed word @return 2-bit chain axis ({@code 0=Y, 1=X, 2=Z}). */
+    public static int chain1dAxis(int packedLight) {
+        return (packedLight >>> 24) & 0x3;
+    }
+
+    /** @param packedLight packed word @return 6-bit per-strand hash ({@code 0..63}). */
+    public static int chain1dStrandHash(int packedLight) {
+        return (packedLight >>> 26) & 0x3F;
     }
 
     /** @param packedMeta packed word @return render layer ({@code 0..2}). */
@@ -191,7 +357,7 @@ public final class GeneralQuadLayout {
 
     /** @param packedMeta packed word @return normal direction hint ({@code 0..6}). */
     public static int normalDirHint(int packedMeta) {
-        return (packedMeta >>> 8) & 0xF;
+        return (packedMeta >>> 8) & 0x7;
     }
 
     /** @param packedMeta packed word @return {@code true} if primitive is a native triangle. */
@@ -199,9 +365,109 @@ public final class GeneralQuadLayout {
         return (packedMeta & META_IS_TRIANGLE) != 0;
     }
 
-    /** @param packedMeta packed word @return bindless texture slot ({@code 0..65,535}). */
+    /** @param packedMeta packed word @return 4-bit Micro-LOD profile ID ({@code 0..15}). */
+    public static int lodProfileId(int packedMeta) {
+        int low = (packedMeta >>> CUTOUT_LOD_SHIFT) & CUTOUT_LOD_MASK;
+        int high = (packedMeta & LOD_PROFILE_HIGH_BIT) != 0 ? 0x8 : 0;
+        return low | high;
+    }
+
+    /** @param packedMeta packed word @return 4-bit Cutout/Micro-LOD profile ID ({@code 0..15}). */
+    public static int cutoutLodTag(int packedMeta) {
+        return lodProfileId(packedMeta);
+    }
+
+    /** @param packedMeta packed word @return bindless texture slot ({@code 0..65,535}, Stream 2 only). */
     public static int textureSlot(int packedMeta) {
         return (packedMeta >>> 16) & 0xFFFF;
+    }
+
+    /**
+     * Packs the 16-bit Stream 1 CPU-prebaked LOD topology payload stored in {@code packedMeta[31:16]}
+     * (Stream 1 static world quads always use {@code uBlockAtlas} slot 0).
+     *
+     * @param planeRank        2-bit collapse priority rank ({@code 0..3})
+     * @param facingGroup      3-bit orientation group ({@code 0..5 = cardinal, 6/7 = diagonal A/B})
+     * @param coherentHash     8-bit block/strand-coherent deterministic hash ({@code 0..255})
+     * @param canStretch       {@code true} when quad is part of a full-cell continuous 1D chain
+     * @param solidifyPreblend {@code true} when solidify fog pre-blend / hole fallback applies
+     * @param isOuterShell     {@code true} for outer boundary shell faces
+     * @return unsigned 16-bit value for {@code packedMeta[31:16]}
+     */
+    public static int packStream1LodMeta(
+            int planeRank,
+            int facingGroup,
+            int coherentHash,
+            boolean canStretch,
+            boolean solidifyPreblend,
+            boolean isOuterShell
+    ) {
+        LayoutBuffers.requireRange("planeRank", planeRank, 0, LOD_PLANE_RANK_MAX);
+        LayoutBuffers.requireRange("facingGroup", facingGroup, 0, LOD_FACING_GROUP_MAX);
+        LayoutBuffers.requireRange("coherentHash", coherentHash, 0, LOD_COHERENT_HASH_MAX);
+        return (planeRank & LOD_PLANE_RANK_MASK)
+                | ((facingGroup & LOD_FACING_GROUP_MASK) << (LOD_FACING_GROUP_SHIFT - LOD_PLANE_RANK_SHIFT))
+                | ((coherentHash & LOD_COHERENT_HASH_MASK) << (LOD_COHERENT_HASH_SHIFT - LOD_PLANE_RANK_SHIFT))
+                | (canStretch ? (1 << 13) : 0)
+                | (solidifyPreblend ? (1 << 14) : 0)
+                | (isOuterShell ? (1 << 15) : 0);
+    }
+
+    /**
+     * Replaces {@code packedMeta[31:16]} on a Stream 1 quad with the given CPU-prebaked LOD bits
+     * while preserving {@code packedMeta[15:0]}.
+     *
+     * @param packedMeta       existing low 16 bits of {@code packedMeta}
+     * @param planeRank        2-bit collapse priority rank ({@code 0..3})
+     * @param facingGroup      3-bit orientation group ({@code 0..7})
+     * @param coherentHash     8-bit block/strand-coherent hash ({@code 0..255})
+     * @param canStretch       stretch eligibility bit
+     * @param solidifyPreblend solidify pre-blend / hole fallback bit
+     * @param isOuterShell     outer shell bit
+     * @return updated 32-bit {@code packedMeta}
+     */
+    public static int withStream1LodMeta(
+            int packedMeta,
+            int planeRank,
+            int facingGroup,
+            int coherentHash,
+            boolean canStretch,
+            boolean solidifyPreblend,
+            boolean isOuterShell
+    ) {
+        int upper16 = packStream1LodMeta(
+                planeRank, facingGroup, coherentHash, canStretch, solidifyPreblend, isOuterShell);
+        return (packedMeta & 0xFFFF) | (upper16 << 16);
+    }
+
+    /** @param packedMeta Stream 1 packed word @return pre-baked 2-bit {@code planeRank} ({@code 0..3}). */
+    public static int lodPlaneRank(int packedMeta) {
+        return (packedMeta >>> LOD_PLANE_RANK_SHIFT) & LOD_PLANE_RANK_MASK;
+    }
+
+    /** @param packedMeta Stream 1 packed word @return pre-baked 3-bit {@code facingGroup} ({@code 0..7}). */
+    public static int lodFacingGroup(int packedMeta) {
+        return (packedMeta >>> LOD_FACING_GROUP_SHIFT) & LOD_FACING_GROUP_MASK;
+    }
+
+    /** @param packedMeta Stream 1 packed word @return pre-baked 8-bit {@code coherentHash} ({@code 0..255}). */
+    public static int lodCoherentHash(int packedMeta) {
+        return (packedMeta >>> LOD_COHERENT_HASH_SHIFT) & LOD_COHERENT_HASH_MASK;
+    }
+
+    /** @param packedMeta Stream 1 packed word @return {@code true} if 1D chain stretching is permitted. */
+    public static boolean lodCanStretch(int packedMeta) {
+        return (packedMeta & META_LOD_CAN_STRETCH) != 0;
+    }
+
+    /** @param packedMeta Stream 1 packed word @return {@code true} if solidify pre-blend is active. */
+    public static boolean lodSolidifyPreblend(int packedMeta) {
+        return (packedMeta & META_LOD_SOLIDIFY_PREBLEND) != 0;
+    }
+
+    /** @param packedMeta Stream 1 packed word @return {@code true} if marked as outer shell face. */
+    public static boolean lodIsOuterShell(int packedMeta) {
+        return (packedMeta & META_LOD_IS_OUTER_SHELL) != 0;
     }
 
     /**

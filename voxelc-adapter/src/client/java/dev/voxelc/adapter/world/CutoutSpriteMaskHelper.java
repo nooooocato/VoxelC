@@ -1,15 +1,28 @@
 package dev.voxelc.adapter.world;
 
 import com.mojang.blaze3d.platform.NativeImage;
+import dev.voxelc.adapter.registry.BlockRenderProfile;
 import dev.voxelc.core.layout.CutoutAlphaMaskLayout;
 import dev.voxelc.core.layout.GeneralQuadLayout;
 import dev.voxelc.core.material.CutoutAlphaMaskRegistry;
 import java.lang.reflect.Field;
+import java.util.List;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicIntegerArray;
+import java.util.concurrent.atomic.AtomicReference;
+import net.minecraft.client.model.geom.builders.UVPair;
+import net.minecraft.client.renderer.block.BlockStateModelSet;
+import net.minecraft.client.renderer.block.dispatch.BlockStateModel;
+import net.minecraft.client.renderer.block.dispatch.BlockStateModelPart;
+import net.minecraft.client.renderer.chunk.ChunkSectionLayer;
 import net.minecraft.client.renderer.texture.SpriteContents;
 import net.minecraft.client.renderer.texture.TextureAtlasSprite;
 import net.minecraft.client.resources.model.geometry.BakedQuad;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
+import net.minecraft.util.RandomSource;
+import net.minecraft.world.level.BlockGetter;
+import net.minecraft.world.level.block.state.BlockState;
 
 /**
  * Pure UV-alignment, animation-safety, and sprite-alpha extraction helpers for wiring
@@ -20,10 +33,17 @@ public final class CutoutSpriteMaskHelper {
     /** Allowed UV tolerance when verifying full unrotated sprite coverage. */
     public static final float UV_EPSILON = 1e-4f;
 
+    private record CacheGeneration(
+            CutoutAlphaMaskRegistry registry,
+            ConcurrentHashMap<SpriteContents, AtomicIntegerArray> resolvedMasks,
+            ConcurrentHashMap<BlockState, Boolean> volumetricCutouts
+    ) {
+    }
+
+    private static final Direction[] ALL_DIRECTIONS = Direction.values();
     private static final ConcurrentHashMap<String, byte[]> SPRITE_ALPHA_CACHE = new ConcurrentHashMap<>();
-    private static final ConcurrentHashMap<SpriteContents, AtomicIntegerArray> RESOLVED_MASK_CACHE =
-            new ConcurrentHashMap<>();
-    private static volatile CutoutAlphaMaskRegistry cachedRegistryRef;
+    private static final AtomicReference<CacheGeneration> CACHE_GEN = new AtomicReference<>();
+    private static final Object CACHE_GEN_LOCK = new Object();
     private static final byte[] NO_ALPHA = new byte[0];
     private static final Field ORIGINAL_IMAGE_FIELD = findOriginalImageField();
 
@@ -42,9 +62,133 @@ public final class CutoutSpriteMaskHelper {
         }
     }
 
-    /** Clears cached sprite alpha arrays on resource-pack reload. */
+    /** Clears cached sprite alpha arrays and registry-bound caches on resource-pack reload. */
     public static void clearCache() {
         SPRITE_ALPHA_CACHE.clear();
+        synchronized (CACHE_GEN_LOCK) {
+            CACHE_GEN.set(null);
+        }
+    }
+
+    private static CacheGeneration generationFor(CutoutAlphaMaskRegistry registry) {
+        CacheGeneration gen = CACHE_GEN.get();
+        if (gen != null && gen.registry() == registry) {
+            return gen;
+        }
+        synchronized (CACHE_GEN_LOCK) {
+            gen = CACHE_GEN.get();
+            if (gen != null && gen.registry() == registry) {
+                return gen;
+            }
+            CacheGeneration fresh = new CacheGeneration(
+                    registry, new ConcurrentHashMap<>(), new ConcurrentHashMap<>());
+            CACHE_GEN.set(fresh);
+            return fresh;
+        }
+    }
+
+    /**
+     * Resolves and caches whether {@code state} is a Volumetric High-Fill Cutout block (full-cube
+     * collision shape, {@code LAYER_CUTOUT}, non-emissive, and {@code opaqueRatio >= 0.55}).
+     */
+    public static boolean isVolumetricHighFillCutout(
+            BlockState state,
+            BlockRenderProfile profile,
+            BlockGetter level,
+            BlockPos pos,
+            BlockStateModelSet modelSet,
+            CutoutAlphaMaskRegistry registry,
+            RandomSource random,
+            List<BlockStateModelPart> scratchParts
+    ) {
+        if (state == null
+                || profile == null
+                || modelSet == null
+                || registry == null
+                || profile.streamRoute() != BlockRenderProfile.StreamRoute.STREAM1_STATIC_MODEL
+                || profile.renderLayer() != GeneralQuadLayout.LAYER_CUTOUT
+                || profile.emissive()
+                || profile.cutoutLodTagOverride() >= 0) {
+            return false;
+        }
+        CacheGeneration gen = generationFor(registry);
+        Boolean cached = gen.volumetricCutouts().get(state);
+        if (cached != null) {
+            return cached;
+        }
+        boolean result = computeVolumetricHighFillCutout(
+                state, level, pos, modelSet, registry, random, scratchParts);
+        gen.volumetricCutouts().putIfAbsent(state, result);
+        return result;
+    }
+
+    private static boolean computeVolumetricHighFillCutout(
+            BlockState state,
+            BlockGetter level,
+            BlockPos pos,
+            BlockStateModelSet modelSet,
+            CutoutAlphaMaskRegistry registry,
+            RandomSource random,
+            List<BlockStateModelPart> scratchParts
+    ) {
+        if (!state.isCollisionShapeFullBlock(level, pos)) {
+            return false;
+        }
+        BlockStateModel model = modelSet.get(state);
+        if (model == null) {
+            return false;
+        }
+        scratchParts.clear();
+        random.setSeed(state.getSeed(pos));
+        model.collectParts(random, scratchParts);
+        if (scratchParts.isEmpty()) {
+            return false;
+        }
+        float ratioSum = 0.0f;
+        int ratioCount = 0;
+        for (BlockStateModelPart part : scratchParts) {
+            // Inspect both unculled (cullface == null) and cardinal-face quads so custom/mod leaf
+            // cube models without cullface still classify accurately.
+            for (int d = -1; d < ALL_DIRECTIONS.length; d++) {
+                Direction dir = d < 0 ? null : ALL_DIRECTIONS[d];
+                for (BakedQuad q : part.getQuads(dir)) {
+                    if (q.materialInfo().layer() != null
+                            && q.materialInfo().layer() != ChunkSectionLayer.CUTOUT) {
+                        continue;
+                    }
+                    long uv0 = q.packedUV0();
+                    long uv1 = q.packedUV(1);
+                    long uv3 = q.packedUV(3);
+                    float u0 = UVPair.unpackU(uv0);
+                    float v0 = UVPair.unpackV(uv0);
+                    int maskId = resolveCutoutMaskId(
+                            q,
+                            GeneralQuadLayout.LAYER_CUTOUT,
+                            false,
+                            u0,
+                            v0,
+                            UVPair.unpackU(uv1) - u0,
+                            UVPair.unpackV(uv1) - v0,
+                            UVPair.unpackU(uv3) - u0,
+                            UVPair.unpackV(uv3) - v0,
+                            registry);
+                    if (maskId > 0) {
+                        ratioSum += opaqueRatio(registry, maskId);
+                        ratioCount++;
+                    }
+                }
+            }
+        }
+        return ratioCount > 0
+                && PhysicalCutoutLodClassifier.isVolumetricHighFillRatio(ratioSum / ratioCount);
+    }
+
+    /**
+     * Returns the O(1) opaque cell ratio ({@code [0.0, 1.0]}) for {@code cutoutMaskId}, or
+     * {@code 0.0f} if {@code registry} is {@code null} or {@code cutoutMaskId <= 0}.
+     */
+    public static float opaqueRatio(CutoutAlphaMaskRegistry registry, int cutoutMaskId) {
+        return registry != null ? registry.opaqueRatio(cutoutMaskId) : 0.0f;
     }
 
     /** Orientation of a full-sprite static UV mapping relative to {@code quadUv}. */
@@ -163,17 +307,15 @@ public final class CutoutSpriteMaskHelper {
         }
         boolean transposed = orientation == UvOrientation.TRANSPOSED;
         int slot = (transposed ? 2 : 0) | (fullBright ? 1 : 0);
-        if (cachedRegistryRef == registry && registry.size() > 0) {
-            AtomicIntegerArray cachedIds = RESOLVED_MASK_CACHE.get(contents);
+        CacheGeneration gen = generationFor(registry);
+        if (registry.size() > 0) {
+            AtomicIntegerArray cachedIds = gen.resolvedMasks().get(contents);
             if (cachedIds != null) {
                 int cachedId = cachedIds.get(slot);
                 if (cachedId >= 0) {
                     return cachedId;
                 }
             }
-        } else if (cachedRegistryRef != registry || registry.size() == 0) {
-            RESOLVED_MASK_CACHE.clear();
-            cachedRegistryRef = registry;
         }
         String spriteKey = transposed ? contents.name().toString() + "#T" : contents.name().toString();
         byte[] alphaBytes = getOrExtractAlphaBytes(spriteKey, contents, width, height, transposed);
@@ -184,7 +326,7 @@ public final class CutoutSpriteMaskHelper {
         }
         int cutoffMode = fullBright ? GeneralQuadLayout.ALPHA_CUTOFF_0_1 : GeneralQuadLayout.ALPHA_CUTOFF_0_5;
         int maskId = registry.registerOrGet(spriteKey, cutoffMode, maskW, maskH, alphaBytes, false);
-        AtomicIntegerArray ids = RESOLVED_MASK_CACHE.computeIfAbsent(
+        AtomicIntegerArray ids = gen.resolvedMasks().computeIfAbsent(
                 contents, _ -> new AtomicIntegerArray(new int[]{-1, -1, -1, -1}));
         ids.set(slot, maskId);
         return maskId;

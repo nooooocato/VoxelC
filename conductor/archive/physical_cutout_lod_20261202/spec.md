@@ -71,5 +71,24 @@ Instead of maintaining brittle block-ID or mod-specific whitelists, this track i
 ## 5. Out of Scope
 
 - Direct CPU mutation of Minecraft's shared `uBlockAtlas` mipmap chain.
-- Translucent (`LAYER_TRANSLUCENT`, Bin 1 K-buffer) LOD or dynamic Stream 2 entity LOD.
+- Dynamic Stream 2 entity LOD.
 - Hardcoded mod-specific block ID whitelists.
+
+## 6. Composable Micro-LOD V2 Extension (Data-Driven Profiles, Multi-Axis Chains & Two-Tier JSON)
+
+Extending Phases 1–4 into a general, imperceptible GPU load-reduction framework without expanding `GeneralQuad` (80B) or introducing per-block shader `if` jungles:
+
+### FR-5: 4-Bit `lodProfileId` & 16-Entry `LodProfileGpu` Table (`std430`, 32B/entry)
+- Reclaim unused `packedMeta[11]` (since `normalDirHint` `0..6` uses only 3 bits `[10:8]`) combined with `packedMeta[15:13]` to address 16 LOD profiles (`0..15`), remaining 100% backward compatible for tags `0..7` (`GeneralQuad` stays 80B).
+- Define a 16-entry `LodProfileGpu` table (32B each, `512B` total, `std430 ArrayStride = 32`) uploaded per frame with zero chunk remesh, composing 4 orthogonal GPU reduction primitives:
+  1. **Shell / Plane Decimation** (`leaves_shell_0..3`, `clear_glass_inner`, `stained_glass_inner`).
+  2. **Plane Collapse** (`cross_plant` 2→1→0; `crop_grid` `#` 4→2→1→0 using camera-position-invariant `centerCamRel.xz` selection).
+  3. **X/Y/Z 1D Chain Stride-Stretch** (`chain_1d` generalized across Y/X/Z axes with automatic CPU break on normal/UV/color/plane mismatch, strictly guarded by `dirHint < 6`).
+  4. **Layer Promotion / Solidification & Terminal Cull** (`CUTOUT -> OPAQUE` with optional hole RGB fallback; `TRANSLUCENT Bin 1 -> OPAQUE Bin 0` at extreme far/sub-pixel for `stained_glass_outer`; sub-pixel/far cull for `single_face`).
+- **Clear Glass Outer Wall Note**: By default, outer clear glass faces stay protected (inner multi-layer glass shells cull at mid distance). Full far-distance culling of outer clear glass is opt-in via JSON; **Stream 1 planar glass greedy merging + projected-area-gated far cull** is documented as the recommended future evolution path so large glass walls never vanish while tiny distant windows can be culled.
+
+### FR-6: Two-Tier JSON Configuration & Blacklist Engine
+- **Layer 1 (Base Presets)**: Resource-pack JSON under `assets/voxelc/lod_profiles/*.json` (reloaded on `F3+T`).
+- **Layer 2 (Highest Priority Override)**: User config file `config/voxelc_micro_lod.json` (live-editable and synced with Web Inspector `/api/config`).
+- **Precedence**: Global `disabledBlocks` blacklist (`modid:block` & `#tag`) > explicit `blockOverrides` > pure physical auto-classifier > per-profile `excludeBlocks`.
+- Distance/threshold/flag edits update GPU `LodProfileGpu[16]` with zero remesh; blacklist/override edits trigger `rebuildSections()`.

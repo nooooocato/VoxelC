@@ -4,6 +4,7 @@ import common.config;
 import common.v2_types;
 import common.visibility;
 import common.quad_math;
+import common.cutout_lod;
 import common.quad_setup_common;
 
 // Pass 1a: Static Streams 0 & 1 culling, Nanite micro-quad direct scatter,
@@ -32,6 +33,8 @@ import common.quad_setup_common;
 
 groupshared uint g_SectionSlot;
 groupshared uint g_SectionVisible;
+groupshared uint g_ActiveGeneralQuadCount;
+groupshared float g_SectionElevGain;
 groupshared SectionMeta g_Meta;
 groupshared float3 g_SectionOriginCamRel;
 
@@ -148,16 +151,36 @@ void processStream0Quad(
 
 void processStream1Quad(
     FrameUniforms frame, uint slot, uint generalQuadOffset, uint localIdx, float3 secOrigin,
-    bool testHiZ, bool recordOccluded)
+    float sectionElevGain, bool testHiZ, bool recordOccluded)
 {
     let gq = uStaticGeneralQuads[generalQuadOffset + localIdx];
     let renderLayer = getGeneralRenderLayer(gq);
+    let baseOriginCamRel = secOrigin + gq.origin;
+    var quadOriginCamRel = baseOriginCamRel;
+    var quadEdgeU = gq.edgeU;
+    var quadEdgeV = gq.edgeV;
+    let dirHint = getGeneralNormalDirHint(gq);
+    if (!isGeneralDoubleSided(gq)
+        && dirHint < 6u
+        && !isAxialFrontFacing(dirHint, baseOriginCamRel, frame.timingAndClip.z))
+    {
+        return;
+    }
+
     let primId = packStaticPrimId(PRIM_STREAM_STATIC_GENERAL, slot, localIdx);
+    CutoutLodEvalCtx lodCtx;
+    if (!evalLodProfilePreClip(
+            frame, slot, primId, gq, secOrigin, sectionElevGain,
+            quadOriginCamRel, quadEdgeU, quadEdgeV, lodCtx))
+    {
+        return;
+    }
+
     let isTriangle = isGeneralTriangle(gq);
     let pre = preSetupClipQuad(
-        secOrigin + gq.origin,
-        gq.edgeU,
-        gq.edgeV,
+        quadOriginCamRel,
+        quadEdgeU,
+        quadEdgeV,
         frame.camRelViewProj,
         frame.viewportAndTiles.xy,
         frame.timingAndClip.y,
@@ -168,7 +191,7 @@ void processStream1Quad(
         return;
     }
 
-    let setup = finalizeClipQuad(
+    var setup = finalizeClipQuad(
         pre,
         frame.viewportAndTiles.xy,
         isGeneralDoubleSided(gq),
@@ -182,15 +205,22 @@ void processStream1Quad(
         return;
     }
 
-    if (renderLayer == RENDER_LAYER_OPAQUE && shouldMicroRasterize(setup, decodeMicroMaxPixels(frame)))
+    var effectiveLayer = renderLayer;
+    if (!evalLodProfilePostClip(
+            frame, slot, gq, secOrigin, sectionElevGain, lodCtx, setup.pixelArea, effectiveLayer, setup.rq))
+    {
+        return;
+    }
+
+    if (effectiveLayer == RENDER_LAYER_OPAQUE && shouldMicroRasterize(setup, decodeMicroMaxPixels(frame)))
     {
         rasterizeMicroQuadOpaque(
             setup.rq, setup.pixelRect, frame.viewportAndTiles, uVisBuffer, uTileTotalCounts);
         addMicroQuadDiagWave(uDiagCounters);
     }
-    else if (renderLayer == RENDER_LAYER_CUTOUT && shouldMicroRasterize(setup, decodeMicroCutoutMaxPixels(frame)))
+    else if (effectiveLayer == RENDER_LAYER_CUTOUT && shouldMicroRasterize(setup, decodeMicroCutoutMaxPixels(frame)))
     {
-        let maskId = getCutoutMaskId(gq, uMaterials);
+        let maskId = isGeneralLodCanStretch(gq) ? 0u : getCutoutMaskId(gq, uMaterials);
         let cutoff = alphaCutoffFromMode(getGeneralAlphaCutoffMode(gq));
         let texSlot = getGeneralTextureSlot(gq);
         if (texSlot == 0u)
@@ -212,7 +242,7 @@ void processStream1Quad(
     }
     else
     {
-        let binLayer = renderLayer == RENDER_LAYER_TRANSLUCENT ? 1u : 0u;
+        let binLayer = effectiveLayer == RENDER_LAYER_TRANSLUCENT ? 1u : 0u;
         emitToBin(frame, setup.rq, setup.pixelRect, binLayer);
     }
 }
@@ -246,7 +276,9 @@ void quadSetupMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
                 }
                 else if (streamType == PRIM_STREAM_STATIC_GENERAL)
                 {
-                    processStream1Quad(frame, slot, meta.generalQuadOffset, localIdx, secOrigin, true, false);
+                    let secElevGain = evalSectionLodElevGain(secOrigin);
+                    processStream1Quad(
+                        frame, slot, meta.generalQuadOffset, localIdx, secOrigin, secElevGain, true, false);
                 }
             }
         }
@@ -256,6 +288,7 @@ void quadSetupMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
     if (gtid == 0u)
     {
         g_SectionVisible = 0u;
+        g_ActiveGeneralQuadCount = 0u;
         let activeSlots = min(uint(max(frame.camSectionAndSlots.w, 0)), kMaxResidentSections);
         var slot = kNoTileSentinel;
 
@@ -315,6 +348,8 @@ void quadSetupMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
                     else
                     {
                         g_SectionVisible = 1u;
+                        g_SectionElevGain = evalSectionLodElevGain(originCamRel);
+                        g_ActiveGeneralQuadCount = resolveActiveGeneralQuadCount(meta, frame, bmin, bmax);
                         uint prevVis = 0u;
                         InterlockedAdd(uDiagCounters[DIAG_VISIBLE_SECTIONS], 1u, prevVis);
                         if (hiZMode == 2u)
@@ -350,9 +385,13 @@ void quadSetupMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
         processStream0Quad(frame, slot, meta.voxelQuadOffset, i, secOrigin, testPerQuadHiZ, recordPerQuadHiZ);
     }
 
-    // 2. Stream 1 (Static 80B GeneralQuads: opaque, cutout, translucent).
-    for (uint i = gtid; i < meta.generalQuadCount; i += kCullLocalX)
+    // 2. Stream 1 (Static 80B GeneralQuads: opaque, cutout, translucent) with suffix truncation.
+    let activeGeneralCount = g_ActiveGeneralQuadCount;
+    let sectionElevGain = g_SectionElevGain;
+    for (uint i = gtid; i < activeGeneralCount; i += kCullLocalX)
     {
-        processStream1Quad(frame, slot, meta.generalQuadOffset, i, secOrigin, testPerQuadHiZ, recordPerQuadHiZ);
+        processStream1Quad(
+            frame, slot, meta.generalQuadOffset, i, secOrigin, sectionElevGain,
+            testPerQuadHiZ, recordPerQuadHiZ);
     }
 }

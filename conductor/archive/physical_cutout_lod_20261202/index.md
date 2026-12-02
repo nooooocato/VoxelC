@@ -2,7 +2,7 @@
 
 - **Track ID**: `physical_cutout_lod_20261202`
 - **Type**: Feature
-- **Status**: New
+- **Status**: Completed (Archived)
 
 ## Artifacts
 - [Specification](./spec.md)

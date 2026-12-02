@@ -1,5 +1,6 @@
 package dev.voxelc.core.config;
 
+import dev.voxelc.api.ControlHostBridge;
 import dev.voxelc.api.DebugViewMode;
 import dev.voxelc.core.hardware.AdaptiveParameterSolver;
 import dev.voxelc.core.layout.FrameUniformsLayout;
@@ -51,6 +52,7 @@ public final class TerrainConfig {
     private int maxSetupQuads = DEFAULT_MAX_SETUP_QUADS;
     private float nearEpsilon = DEFAULT_NEAR_EPSILON;
     private float bobMargin = DEFAULT_BOB_MARGIN;
+    private boolean cutoutLodEnabled = ControlHostBridge.DEFAULT_CUTOUT_LOD_ENABLED;
 
     // Startup-only fields (not reset by resetDefaults())
     private int quadArenaCapacitySlots = DEFAULT_QUAD_ARENA_CAPACITY_SLOTS;
@@ -175,6 +177,24 @@ public final class TerrainConfig {
         this.bobMargin = value;
     }
 
+    public boolean cutoutLodEnabled() {
+        return cutoutLodEnabled;
+    }
+
+    public void setCutoutLodEnabled(boolean cutoutLodEnabled) {
+        this.cutoutLodEnabled = cutoutLodEnabled;
+    }
+
+    /** Packs active Cutout LOD flag word into {@code FrameUniforms.tuningParams.w}. */
+    public int packCutoutLodParams() {
+        int flags = cutoutLodEnabled ? FrameUniformsLayout.CUTOUT_LOD_FLAG_ENABLE_ALL : 0;
+        return FrameUniformsLayout.packCutoutLodParams(
+                0,
+                0,
+                FrameUniformsLayout.DEFAULT_DITHER_HALF_BAND_METERS,
+                flags);
+    }
+
     public int quadArenaCapacitySlots() {
         return quadArenaCapacitySlots;
     }
@@ -261,6 +281,7 @@ public final class TerrainConfig {
         this.maxSetupQuads = DEFAULT_MAX_SETUP_QUADS;
         this.nearEpsilon = DEFAULT_NEAR_EPSILON;
         this.bobMargin = DEFAULT_BOB_MARGIN;
+        this.cutoutLodEnabled = ControlHostBridge.DEFAULT_CUTOUT_LOD_ENABLED;
         this.maxFrustumDistanceOverridden = false;
         this.retentionDistanceOverridden = false;
         this.maxSetupQuadsOverridden = false;

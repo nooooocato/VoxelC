@@ -1,17 +1,25 @@
 package dev.voxelc.adapter.world;
 
 import com.mojang.blaze3d.vertex.QuadInstance;
+import dev.voxelc.adapter.config.MicroLodGsonLoader;
 import dev.voxelc.adapter.registry.BlockProfileRegistry;
 import dev.voxelc.adapter.registry.BlockRenderProfile;
 import dev.voxelc.adapter.registry.VoxelCRenderWiring;
 import dev.voxelc.core.layout.GeneralQuadLayout;
 import dev.voxelc.core.layout.QuadDirection;
+import dev.voxelc.core.lod.CompiledLodTable;
+import dev.voxelc.core.lod.ModelPrototype;
+import dev.voxelc.core.lod.QuadLodBaker;
 import dev.voxelc.core.material.CutoutAlphaMaskRegistry;
 import dev.voxelc.core.meshing.SectionSnapshot;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Objects;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.color.block.BlockTintSource;
 import net.minecraft.client.model.geom.builders.UVPair;
@@ -63,17 +71,19 @@ public final class MinecraftSubchunkSource implements SubchunkExtractor.Subchunk
             buildCanonicalClassifications();
 
     private static SubchunkExtractor.BlockClassification[] buildCanonicalClassifications() {
-        SubchunkExtractor.BlockClassification[] table = new SubchunkExtractor.BlockClassification[32];
-        for (int i = 0; i < 32; i++) {
+        SubchunkExtractor.BlockClassification[] table = new SubchunkExtractor.BlockClassification[128];
+        for (int i = 0; i < 128; i++) {
             boolean fullSolid = (i & 1) != 0;
             boolean hasStaticModel = (i & 2) != 0;
             float shade = (i & 4) != 0 ? 0.2f : 1.0f;
             boolean lightPermeable = (i & 8) != 0;
             boolean fluidSolidOccludes = (i & 16) != 0;
+            boolean blocksMotion = (i & 32) != 0;
+            boolean volumetricCutout = (i & 64) != 0;
             table[i] = new SubchunkExtractor.BlockClassification(
                     fullSolid, false, FluidQuadExtractor.FluidKind.NONE, 0.0f,
                     shade, lightPermeable, hasStaticModel, 0xFFFFFFFF, 0.0f, 0.0f,
-                    fluidSolidOccludes, 0);
+                    fluidSolidOccludes, 0, blocksMotion, volumetricCutout, -1);
         }
         return table;
     }
@@ -179,13 +189,22 @@ public final class MinecraftSubchunkSource implements SubchunkExtractor.Subchunk
         float shadeBrightness = state.getShadeBrightness(region, mutablePos);
         boolean fluidSolidOccludes = state.isSolid();
         int lightEmission = state.getLightEmission() & 0xF;
+        boolean blocksMotion = fullSolid || !state.getCollisionShape(region, mutablePos).isEmpty();
+        BlockStateModelSet modelSet = resolveModelSet();
+        boolean volumetricCutout = CutoutSpriteMaskHelper.isVolumetricHighFillCutout(
+                state, profile, region, mutablePos, modelSet,
+                cutoutAlphaMaskRegistry, blockSeedRandom, reusableParts);
+        int lodOverride = profile.cutoutLodTagOverride();
         if (!hasBe && fluidKind == FluidQuadExtractor.FluidKind.NONE && lightEmission == 0
+                && lodOverride < 0
                 && (shadeBrightness == 0.2f || shadeBrightness == 1.0f)) {
             int idx = (fullSolid ? 1 : 0)
                     | (hasStaticModel ? 2 : 0)
                     | (shadeBrightness == 0.2f ? 4 : 0)
                     | (profile.lightPermeable() ? 8 : 0)
-                    | (fluidSolidOccludes ? 16 : 0);
+                    | (fluidSolidOccludes ? 16 : 0)
+                    | (blocksMotion ? 32 : 0)
+                    | (volumetricCutout ? 64 : 0);
             return CANONICAL_CLASSIFICATIONS[idx];
         }
         return new SubchunkExtractor.BlockClassification(
@@ -200,7 +219,10 @@ public final class MinecraftSubchunkSource implements SubchunkExtractor.Subchunk
                 flowX,
                 flowZ,
                 fluidSolidOccludes,
-                lightEmission);
+                lightEmission,
+                blocksMotion,
+                volumetricCutout,
+                lodOverride);
     }
 
     @Override
@@ -252,6 +274,13 @@ public final class MinecraftSubchunkSource implements SubchunkExtractor.Subchunk
     }
 
     private static final Direction[] ALL_DIRECTIONS = Direction.values();
+
+    private static BlockStateModelSet resolveModelSet() {
+        Minecraft mc = Minecraft.getInstance();
+        return (mc != null && mc.getModelManager() != null)
+                ? mc.getModelManager().getBlockStateModelSet()
+                : null;
+    }
 
     @Override
     public List<SubchunkExtractor.StaticModelQuad> extractStaticModelQuads(int x, int y, int z) {
@@ -389,6 +418,50 @@ public final class MinecraftSubchunkSource implements SubchunkExtractor.Subchunk
             float dvU = UVPair.unpackV(uv1) - v0;
             float duV = UVPair.unpackU(uv3) - u0;
             float dvV = UVPair.unpackV(uv3) - v0;
+            float p0x = p0.x();
+            float p0y = p0.y();
+            float p0z = p0.z();
+            float p1x = p1.x();
+            float p1y = p1.y();
+            float p1z = p1.z();
+            float p3x = p3.x();
+            float p3y = p3.y();
+            float p3z = p3.z();
+            // When cullface == null, orient axis-aligned BakedQuads outward using q.direction() so
+            // solid-backed overlay detection and backface culling agree with Minecraft's face normal.
+            if (dirHint == null && q.direction() != null) {
+                QuadDirection qd = fromMcDirection(q.direction());
+                float euX = p1x - p0x;
+                float euY = p1y - p0y;
+                float euZ = p1z - p0z;
+                float evX = p3x - p0x;
+                float evY = p3y - p0y;
+                float evZ = p3z - p0z;
+                float nx = euY * evZ - euZ * evY;
+                float ny = euZ * evX - euX * evZ;
+                float nz = euX * evY - euY * evX;
+                float dot = nx * qd.normalX() + ny * qd.normalY() + nz * qd.normalZ();
+                float lenSq = nx * nx + ny * ny + nz * nz;
+                if (lenSq > 1e-10f && (dot * dot) > 0.81f * lenSq && dot < 0.0f) {
+                    float tx = p1x;
+                    float ty = p1y;
+                    float tz = p1z;
+                    p1x = p3x;
+                    p1y = p3y;
+                    p1z = p3z;
+                    p3x = tx;
+                    p3y = ty;
+                    p3z = tz;
+                    float tu = duU;
+                    float tv = dvU;
+                    duU = duV;
+                    dvU = dvV;
+                    duV = tu;
+                    dvV = tv;
+                    shadeWord = QuadLodBaker.swapCorners1And3(shadeWord);
+                    lightWord = QuadLodBaker.swapCorners1And3(lightWord);
+                }
+            }
 
             int packedColor = 0xFFFFFFFF;
             if (q.materialInfo().isTinted()) {
@@ -402,9 +475,9 @@ public final class MinecraftSubchunkSource implements SubchunkExtractor.Subchunk
             int cutoutMaskId = CutoutSpriteMaskHelper.resolveCutoutMaskId(
                     q, quadLayer, fullBright, u0, v0, duU, dvU, duV, dvV, cutoutAlphaMaskRegistry);
             out.add(new SubchunkExtractor.StaticModelQuad(
-                    baseX + p0.x(), baseY + p0.y(), baseZ + p0.z(),
-                    baseX + p1.x(), baseY + p1.y(), baseZ + p1.z(),
-                    baseX + p3.x(), baseY + p3.y(), baseZ + p3.z(),
+                    baseX + p0x, baseY + p0y, baseZ + p0z,
+                    baseX + p1x, baseY + p1y, baseZ + p1z,
+                    baseX + p3x, baseY + p3y, baseZ + p3z,
                     quadLayer, fullBright, dirHint, packedColor, cutoutMaskId,
                     u0, v0, duU, dvU, duV, dvV,
                     shadeWord, lightWord));
@@ -462,7 +535,11 @@ public final class MinecraftSubchunkSource implements SubchunkExtractor.Subchunk
         if (fluidState.isEmpty()) {
             return true;
         }
-        return fluidQuadBridge.extractFluidQuads(region, mutablePos, blockState, fluidState, out, maxQuads);
+        return fluidQuadBridge.extractFluidQuads(
+                region, mutablePos, blockState, fluidState,
+                MicroLodGsonLoader.shared().activeTable(),
+                blockId(x, y, z), blockTags(x, y, z),
+                out, maxQuads);
     }
 
     @Override
@@ -482,6 +559,50 @@ public final class MinecraftSubchunkSource implements SubchunkExtractor.Subchunk
         }
         BlockState neighborState = region.getBlockState(mutablePos);
         return !neighborState.isSolidRender();
+    }
+
+    private static final ConcurrentHashMap<Block, String> BLOCK_ID_CACHE = new ConcurrentHashMap<>();
+    private static final ConcurrentHashMap<Block, Set<String>> BLOCK_TAGS_CACHE = new ConcurrentHashMap<>();
+
+    /** Clears cached block IDs and block tags on resource/datapack reloads. */
+    public static void clearCache() {
+        BLOCK_ID_CACHE.clear();
+        BLOCK_TAGS_CACHE.clear();
+    }
+
+    @Override
+    public CompiledLodTable compiledLodTable() {
+        return MicroLodGsonLoader.shared().activeTable();
+    }
+
+    @Override
+    public ModelPrototype modelPrototype(int x, int y, int z) {
+        mutablePos.set(sectionPos.minBlockX() + x, sectionPos.minBlockY() + y, sectionPos.minBlockZ() + z);
+        return VanillaModelPrototypeScanner.shared().resolveBlockState(region.getBlockState(mutablePos));
+    }
+
+    @Override
+    public String blockId(int x, int y, int z) {
+        mutablePos.set(sectionPos.minBlockX() + x, sectionPos.minBlockY() + y, sectionPos.minBlockZ() + z);
+        Block block = region.getBlockState(mutablePos).getBlock();
+        return BLOCK_ID_CACHE.computeIfAbsent(block, b -> BuiltInRegistries.BLOCK.getKey(b).toString());
+    }
+
+    @Override
+    public Set<String> blockTags(int x, int y, int z) {
+        mutablePos.set(sectionPos.minBlockX() + x, sectionPos.minBlockY() + y, sectionPos.minBlockZ() + z);
+        BlockState state = region.getBlockState(mutablePos);
+        return BLOCK_TAGS_CACHE.computeIfAbsent(state.getBlock(), _ -> {
+            Set<String> tags = new LinkedHashSet<>();
+            state.tags().forEach(t -> tags.add("#" + t.location()));
+            return tags.isEmpty() ? Set.of() : Set.copyOf(tags);
+        });
+    }
+
+    @Override
+    public int blockStateHash(int x, int y, int z) {
+        mutablePos.set(sectionPos.minBlockX() + x, sectionPos.minBlockY() + y, sectionPos.minBlockZ() + z);
+        return System.identityHashCode(region.getBlockState(mutablePos));
     }
 
     @Override

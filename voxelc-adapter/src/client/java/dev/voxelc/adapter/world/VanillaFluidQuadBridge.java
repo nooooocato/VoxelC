@@ -1,8 +1,12 @@
 package dev.voxelc.adapter.world;
 
 import com.mojang.blaze3d.vertex.VertexConsumer;
+import dev.voxelc.adapter.config.MicroLodGsonLoader;
 import dev.voxelc.core.layout.GeneralQuadLayout;
+import dev.voxelc.core.lod.CompiledLodTable;
+import dev.voxelc.core.lod.ModelPrototype;
 import java.util.List;
+import java.util.Set;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.block.FluidRenderer;
 import net.minecraft.client.renderer.block.FluidStateModelSet;
@@ -36,6 +40,9 @@ final class VanillaFluidQuadBridge implements FluidRenderer.Output, VertexConsum
     private int activeLayer = GeneralQuadLayout.LAYER_TRANSLUCENT;
     private List<GeneralQuadLayout.GeneralQuad> targetOut;
     private int targetMaxQuads;
+    private CompiledLodTable activeLodTable = MicroLodGsonLoader.shared().activeTable();
+    private String activeBlockId = "";
+    private Set<String> activeBlockTags = Set.of();
 
     /**
      * Tesselates {@code fluidState} at {@code pos} using Minecraft's {@link FluidRenderer}.
@@ -47,6 +54,9 @@ final class VanillaFluidQuadBridge implements FluidRenderer.Output, VertexConsum
             BlockPos pos,
             BlockState blockState,
             FluidState fluidState,
+            CompiledLodTable lodTable,
+            String blockId,
+            Set<String> blockTags,
             List<GeneralQuadLayout.GeneralQuad> out,
             int maxQuads
     ) {
@@ -56,6 +66,9 @@ final class VanillaFluidQuadBridge implements FluidRenderer.Output, VertexConsum
         }
         this.targetOut = out;
         this.targetMaxQuads = maxQuads;
+        this.activeLodTable = lodTable != null ? lodTable : MicroLodGsonLoader.shared().activeTable();
+        this.activeBlockId = blockId != null ? blockId : "";
+        this.activeBlockTags = blockTags != null ? blockTags : Set.of();
         this.vertexCount = 0;
         try {
             renderer.tesselate(region, pos, this, blockState, fluidState);
@@ -160,10 +173,18 @@ final class VanillaFluidQuadBridge implements FluidRenderer.Output, VertexConsum
         boolean nonAffineUv = Math.abs((vu[0] + vu[2]) - (vu[1] + vu[3])) > SPLIT_EPSILON
                 || Math.abs((vv[0] + vv[2]) - (vv[1] + vv[3])) > SPLIT_EPSILON;
 
+        int fluidLodSlot = activeLayer == GeneralQuadLayout.LAYER_TRANSLUCENT
+                ? activeLodTable.resolveSlot(new CompiledLodTable.MatchInput(
+                        activeBlockId, activeBlockTags, ModelPrototype.FLUID_TRANSLUCENT,
+                        "TRANSLUCENT", false, false, 0))
+                : GeneralQuadLayout.CUTOUT_LOD_PROTECTED;
+        boolean solidifyPreblend = activeLodTable.isSolidifyPreblend(fluidLodSlot);
+        int upper16 = GeneralQuadLayout.packStream1LodMeta(
+                0, GeneralQuadLayout.NORMAL_DIR_HINT_OCT16, 0, false, solidifyPreblend, true);
         if (!nonPlanar && !nonAffineUv) {
             int meta = GeneralQuadLayout.packMeta(
                     activeLayer, GeneralQuadLayout.ALPHA_CUTOFF_NONE, false, false, useSmoothGrid,
-                    true, GeneralQuadLayout.NORMAL_DIR_HINT_OCT16, false, 0);
+                    true, GeneralQuadLayout.NORMAL_DIR_HINT_OCT16, false, fluidLodSlot, upper16);
             targetOut.add(new GeneralQuadLayout.GeneralQuad(
                     vx[0], vy[0], vz[0], meta,
                     euX, euY, euZ, packedColor,
@@ -177,7 +198,7 @@ final class VanillaFluidQuadBridge implements FluidRenderer.Output, VertexConsum
 
         int triMeta = GeneralQuadLayout.packMeta(
                 activeLayer, GeneralQuadLayout.ALPHA_CUTOFF_NONE, false, false, useSmoothGrid,
-                true, GeneralQuadLayout.NORMAL_DIR_HINT_OCT16, true, 0);
+                true, GeneralQuadLayout.NORMAL_DIR_HINT_OCT16, true, fluidLodSlot, upper16);
         // Triangle 1: (v0, v1, v2)
         targetOut.add(new GeneralQuadLayout.GeneralQuad(
                 vx[0], vy[0], vz[0], triMeta,

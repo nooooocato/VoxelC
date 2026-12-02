@@ -396,6 +396,7 @@ async function loadConfig(force = false) {
     'twoPhaseHiZEnabled',
     'suppressVanillaFullBlocks',
     'detailedF3Mode',
+    'cutoutLodEnabled',
   ];
   for (const id of boolIds) {
     const el = document.getElementById(id);
@@ -530,6 +531,8 @@ function initInspector() {
             document.getElementById('suppressVanillaFullBlocks').checked,
         detailedF3Mode:
             document.getElementById('detailedF3Mode').checked,
+        cutoutLodEnabled:
+            document.getElementById('cutoutLodEnabled').checked,
       };
       const errors = [];
       for (const {id, isInt} of NUMERIC_FIELDS) {

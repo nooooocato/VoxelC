@@ -15,7 +15,7 @@
 
 ### 2. Three-Stream Geometry Pipeline
 - **Stream 0 (`QuadData`, 8B)**: 2D greedy-meshed full solid opaque terrain quads with 4-corner smooth AO, `LightGrid` sampling, and `BiomePalette` tinting.
-- **Stream 1 (`GeneralQuad`, 80B)**: Static non-full block models, cutouts, and fluids (including 2D greedy-merged flat fluid surfaces + heightfield/triangle slopes) with vanilla-matched `BlockModelLighter` baking.
+- **Stream 1 (`GeneralQuad`, 80B)**: Static non-full block models, cutouts, and fluids (including 2D greedy-merged flat fluid surfaces + heightfield/triangle slopes) with vanilla-matched `BlockModelLighter` baking and a data-driven **Micro-LOD V3** pipeline (Adapter Gson + vanilla `parent` model scanner → Core rule compiler, `QuadLodBaker`, and `LodSlangTableGenerator` compile-time Slang overlay → zero-block-semantic GPU kernels).
 - **Stream 2 (`GeneralQuad`, 80B)**: Triple-buffered dynamic entities, block entities, first-person hand, and particles with Vulkan 1.2 bindless textures (`set=1`).
 
 ### 3. Shader Pack Extensibility

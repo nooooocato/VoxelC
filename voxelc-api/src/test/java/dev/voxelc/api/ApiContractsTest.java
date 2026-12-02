@@ -3,7 +3,9 @@ package dev.voxelc.api;
 import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -182,5 +184,62 @@ class ApiContractsTest {
                 null, 0, "OTHER", "1.2", 0, 32, 0, 0L,
                 false, false, false, false, 16, 8, 256, 8, 4
         ));
+    }
+
+    @Test
+    void controlHostBridgeExposesCutoutLodMasterToggleDefaultAndSetter() {
+        assertTrue(ControlHostBridge.NO_OP.cutoutLodEnabled());
+
+        Map<String, Object> backing = new HashMap<>();
+        ControlHostBridge bridge = new ControlHostBridge() {
+            @Override
+            public DebugViewMode viewMode() {
+                return DebugViewMode.SHADED;
+            }
+
+            @Override
+            public void setViewMode(DebugViewMode mode) {
+            }
+
+            @Override
+            public boolean isVanillaSuppressionEffective() {
+                return true;
+            }
+
+            @Override
+            public boolean rebuildSections() {
+                return true;
+            }
+
+            @Override
+            public boolean reloadShaders() {
+                return true;
+            }
+
+            @Override
+            public boolean resetDefaults() {
+                backing.clear();
+                return true;
+            }
+
+            @Override
+            public Map<String, Object> configValues() {
+                return Map.copyOf(backing);
+            }
+
+            @Override
+            public Map<String, Object> configDefaults() {
+                return Map.of();
+            }
+
+            @Override
+            public boolean applyConfigPatch(Map<String, Object> patch) {
+                backing.putAll(patch);
+                return true;
+            }
+        };
+
+        bridge.setCutoutLodEnabled(false);
+        assertFalse(bridge.cutoutLodEnabled());
     }
 }

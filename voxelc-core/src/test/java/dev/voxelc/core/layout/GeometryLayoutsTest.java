@@ -2,6 +2,7 @@ package dev.voxelc.core.layout;
 
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
+import java.util.List;
 
 import org.junit.jupiter.api.Test;
 
@@ -60,6 +61,45 @@ class GeometryLayoutsTest {
         for (int i = 0; i < SectionMetaLayout.BYTE_SIZE; i += 4) {
             assertEquals(0, buf.getInt(i));
         }
+
+        // Stream 1 survival-sorted prefix bounds packed into SectionMeta.reserved.xy
+        int boundsFlags = SectionMetaLayout.packLodAndFlags(1, true, false, true);
+        assertTrue(SectionMetaLayout.hasStream1Bounds(boundsFlags));
+        List<GeneralQuadLayout.GeneralQuad> sorted = List.of(
+                dummyQuadWithTag(GeneralQuadLayout.CUTOUT_LOD_SHELL_0),
+                dummyQuadWithTag(GeneralQuadLayout.CUTOUT_LOD_CLUTTER),
+                dummyQuadWithTag(GeneralQuadLayout.CUTOUT_LOD_SHELL_1),
+                dummyQuadWithTag(GeneralQuadLayout.CUTOUT_LOD_SHELL_2),
+                dummyQuadWithTag(GeneralQuadLayout.CUTOUT_LOD_SHELL_3)
+        );
+        SectionMetaLayout.Stream1Bounds bounds = SectionMetaLayout.computeSortedBounds(sorted);
+        assertTrue(bounds.valid());
+        assertEquals(1 | (2 << 16), bounds.boundsLow());
+        assertEquals(3 | (4 << 16), bounds.boundsHigh());
+
+        List<GeneralQuadLayout.GeneralQuad> unsorted = List.of(
+                dummyQuadWithTag(GeneralQuadLayout.CUTOUT_LOD_SHELL_3),
+                dummyQuadWithTag(GeneralQuadLayout.CUTOUT_LOD_SHELL_0)
+        );
+        assertFalse(SectionMetaLayout.computeSortedBounds(unsorted).valid());
+
+        SectionMetaLayout.SectionMeta withBounds = new SectionMetaLayout.SectionMeta(
+                1, 2, 3, 10, 5, 20, 5, 0, boundsFlags, 0,
+                bounds.boundsLow(), bounds.boundsHigh());
+        SectionMetaLayout.writeTo(withBounds, buf, 0);
+        assertEquals(withBounds, SectionMetaLayout.readFrom(buf, 0));
+    }
+
+    private static GeneralQuadLayout.GeneralQuad dummyQuadWithTag(int cutoutLodTag) {
+        int meta = GeneralQuadLayout.packMeta(
+                GeneralQuadLayout.LAYER_CUTOUT, GeneralQuadLayout.ALPHA_CUTOFF_0_5,
+                false, false, false, false, 0, false, cutoutLodTag, 0);
+        return new GeneralQuadLayout.GeneralQuad(
+                0f, 0f, 0f, meta,
+                1f, 0f, 0f, 0xFFFFFFFF,
+                0f, 1f, 0f, 0,
+                0f, 0f, 1f, 0f, 0f, 1f,
+                0xFFFFFFFF, 0xF0F0F0F0);
     }
 
     @Test
@@ -151,6 +191,59 @@ class GeometryLayoutsTest {
         assertEquals(bakedShade, buf.getInt(72));
         assertEquals(bakedLight, buf.getInt(76));
         assertEquals(bakedQuad, GeneralQuadLayout.readFrom(buf, 0));
+
+        // Default 9-arg packMeta sets cutoutLodTag to PROTECTED (0)
+        assertEquals(GeneralQuadLayout.CUTOUT_LOD_PROTECTED, GeneralQuadLayout.cutoutLodTag(bakedMeta));
+
+        // 10-arg packMeta round-trips all 3-bit cutoutLodTag values (0..7) without disturbing adjacent bits
+        for (int tag = 0; tag <= 7; tag++) {
+            int metaWithTag = GeneralQuadLayout.packMeta(
+                    GeneralQuadLayout.LAYER_CUTOUT,
+                    GeneralQuadLayout.ALPHA_CUTOFF_0_5,
+                    true, false, true, true,
+                    GeneralQuadLayout.NORMAL_DIR_HINT_OCT16,
+                    true,
+                    tag,
+                    0xBEEF
+            );
+            assertEquals(tag, GeneralQuadLayout.cutoutLodTag(metaWithTag));
+            assertEquals(GeneralQuadLayout.LAYER_CUTOUT, GeneralQuadLayout.renderLayer(metaWithTag));
+            assertEquals(GeneralQuadLayout.ALPHA_CUTOFF_0_5, GeneralQuadLayout.alphaCutoffMode(metaWithTag));
+            assertTrue(GeneralQuadLayout.isDoubleSided(metaWithTag));
+            assertTrue(GeneralQuadLayout.useSmoothLightGrid(metaWithTag));
+            assertTrue(GeneralQuadLayout.disableDirShade(metaWithTag));
+            assertEquals(GeneralQuadLayout.NORMAL_DIR_HINT_OCT16, GeneralQuadLayout.normalDirHint(metaWithTag));
+            assertTrue(GeneralQuadLayout.isTriangle(metaWithTag));
+            assertEquals(0xBEEF, GeneralQuadLayout.textureSlot(metaWithTag));
+        }
+        assertEquals(1, GeneralQuadLayout.CUTOUT_LOD_SHELL_0);
+        assertEquals(2, GeneralQuadLayout.CUTOUT_LOD_SHELL_1);
+        assertEquals(3, GeneralQuadLayout.CUTOUT_LOD_SHELL_2);
+        assertEquals(4, GeneralQuadLayout.CUTOUT_LOD_SHELL_3);
+        assertEquals(5, GeneralQuadLayout.CUTOUT_LOD_CLUTTER);
+        assertEquals(6, GeneralQuadLayout.CUTOUT_LOD_RESERVED);
+        assertEquals(7, GeneralQuadLayout.CUTOUT_LOD_OVERLAY);
+
+        // Stream 1 16-bit CPU topology pre-bake metadata in packedMeta[31:16]
+        int stream1Base = GeneralQuadLayout.packMeta(
+                GeneralQuadLayout.LAYER_CUTOUT,
+                GeneralQuadLayout.ALPHA_CUTOFF_0_5,
+                true, false, false, false,
+                3, false, 8, 0);
+        int bakedUpper = GeneralQuadLayout.packStream1LodMeta(
+                2, GeneralQuadLayout.LOD_FACING_DIAGONAL_B, 173, true, true, false);
+        int stream1Packed = GeneralQuadLayout.withStream1LodMeta(
+                stream1Base, 2, GeneralQuadLayout.LOD_FACING_DIAGONAL_B, 173, true, true, false);
+        assertEquals(bakedUpper << 16, stream1Packed & 0xFFFF0000);
+        assertEquals(stream1Base & 0xFFFF, stream1Packed & 0xFFFF);
+        assertEquals(8, GeneralQuadLayout.lodProfileId(stream1Packed));
+        assertEquals(3, GeneralQuadLayout.normalDirHint(stream1Packed));
+        assertEquals(2, GeneralQuadLayout.lodPlaneRank(stream1Packed));
+        assertEquals(GeneralQuadLayout.LOD_FACING_DIAGONAL_B, GeneralQuadLayout.lodFacingGroup(stream1Packed));
+        assertEquals(173, GeneralQuadLayout.lodCoherentHash(stream1Packed));
+        assertTrue(GeneralQuadLayout.lodCanStretch(stream1Packed));
+        assertTrue(GeneralQuadLayout.lodSolidifyPreblend(stream1Packed));
+        assertFalse(GeneralQuadLayout.lodIsOuterShell(stream1Packed));
     }
 
     @Test

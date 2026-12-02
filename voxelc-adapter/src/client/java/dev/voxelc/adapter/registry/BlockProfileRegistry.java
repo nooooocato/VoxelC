@@ -125,6 +125,7 @@ public final class BlockProfileRegistry {
                 emissive,
                 fullSolid,
                 lightPermeable,
-                !fullSolid && shape == RenderShape.MODEL);
+                !fullSolid && shape == RenderShape.MODEL,
+                -1);
     }
 }

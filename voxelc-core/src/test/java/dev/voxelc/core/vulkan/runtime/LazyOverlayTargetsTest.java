@@ -16,8 +16,8 @@ final class LazyOverlayTargetsTest {
         ViewportResourceSet lazy = new ViewportResourceSet(
                 sizing,
                 null, null, null, null, null, null, null, null,
-                null, null, null, null, null, null, null, null, null,
-                null, null, null);
+                null, null, null, null, null, null, null, null,
+                null, null, null, null);
         assertFalse(lazy.hasInternalOverlayImages(),
                 "lazy ViewportResources must allow null overlayColor/overlayDepth in direct-write mode");
 

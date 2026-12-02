@@ -326,7 +326,8 @@ public ClipSetupResult setupClipQuad(
 // viewport-dependent solution into the SPIR-V and forced a 12-pass recompile on every resize.
 //   tuningParams.x = microMaxPixels
 //   tuningParams.y = microCutoutMaxPixels
-//   tuningParams.zw reserved
+//   tuningParams.z = uint8x4(shell1MaxDist, shell2MaxDist, shell3MaxDist, clutterMaxDist)
+//   tuningParams.w = uint8x4(opaquePromoMaxPixels, overlayCullMaxPixels, ditherHalfBandMeters, lodFlags)
 public uint decodeMicroMaxPixels(FrameUniforms frame)
 {
     return frame.tuningParams.x;
@@ -634,7 +635,7 @@ public bool rasterizeMicroQuadCutout(
                 rq.invH_row0, rq.invH_row1, rq.invH_row2, p.xy, duvDx, duvDy);
 
             var maskResult = CUTOUT_MASK_INDETERMINATE;
-            if (kEnableCutoutAlphaMask != 0u)
+            if (kEnableCutoutAlphaMask != 0u && isCutoutMaskMip0(duvDx, duvDy))
             {
                 maskResult = testCutoutAlphaMask(cutoutAlphaMasks, cutoutMaskId, quadUv);
             }
@@ -674,9 +675,10 @@ public bool rasterizeMicroQuadCutout(
             unpackPrimStreamType(rq.primId) != PRIM_STREAM_STATIC_VOXEL,
             tileTotalCounts);
     }
-    if (maskHits > 0u)
+    let waveMaskHits = WaveActiveSum(maskHits);
+    if (waveMaskHits > 0u && WaveIsFirstLane())
     {
-        InterlockedAdd(diagCounters[DIAG_CUTOUT_MASK_HITS], maskHits);
+        InterlockedAdd(diagCounters[DIAG_CUTOUT_MASK_HITS], waveMaskHits);
     }
     return wroteAny;
 }

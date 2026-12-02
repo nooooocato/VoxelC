@@ -91,11 +91,35 @@ public void evalAffineUvAndDerivs(
     float2 duvDy,
     out float2 outTexUv,
     out float2 outDtexDx,
-    out float2 outDtexDy)
+    out float2 outDtexDy,
+    bool capAniso = true)
 {
     outTexUv = uvOrigin + uvAxisU * uv.x + uvAxisV * uv.y;
     outDtexDx = uvAxisU * duvDx.x + uvAxisV * duvDx.y;
     outDtexDy = uvAxisU * duvDy.x + uvAxisV * duvDy.y;
+    // Cap extreme grazing-angle derivative anisotropy on unstretched floor quads (e.g. rails/redstone)
+    // without distorting stretched 1D vertical chains.
+    if (capAniso)
+    {
+        let lenXSq = dot(outDtexDx, outDtexDx);
+        let lenYSq = dot(outDtexDy, outDtexDy);
+        let maxAnisoSq = 2.25;
+        if (lenXSq > lenYSq * maxAnisoSq && lenYSq > 1e-16)
+        {
+            outDtexDx *= sqrt((lenYSq * maxAnisoSq) / lenXSq);
+        }
+        else if (lenYSq > lenXSq * maxAnisoSq && lenXSq > 1e-16)
+        {
+            outDtexDy *= sqrt((lenXSq * maxAnisoSq) / lenYSq);
+        }
+    }
+}
+
+// Returns true when screen-space UV derivatives stay within Mip 0 (< 1 texel of a 16x16 sprite per pixel),
+// allowing the 16x16 CutoutAlphaMask bitmask to bypass texture fetches without breaking mipmap alpha averaging.
+public bool isCutoutMaskMip0(float2 duvDx, float2 duvDy)
+{
+    return max(dot(duvDx, duvDx), dot(duvDy, duvDy)) < (1.0 / 256.0);
 }
 
 // Conservative 16x16 CutoutAlphaMask bit-test (Spec 2.6 & 4.4).

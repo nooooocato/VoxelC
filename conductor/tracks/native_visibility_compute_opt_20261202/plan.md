@@ -14,23 +14,23 @@
 
 - [x] Task: Phase Verification & Checkpoint (Refer to `workflow.md`) 53351da
 
-## Phase 2: Pure-Compute Floor / Close-Up Bandwidth Optimization — Option B (FR-3)
+## Phase 2: Pure-Compute Floor / Close-Up Bandwidth Optimization — Option B (FR-3) [checkpoint: 9eae50e]
 
 - [x] Task: Conditionally skip full-screen `blit_general` when no Stream 1/2 quads are active (FR-3.1) e8e022c
   - [x] Write failing unit tests verifying `VulkanFrameExecutor` skips `BLIT_GENERAL` when both resident static general quads and dynamic quads are zero, and dispatches `BLIT_GENERAL` when either is non-zero.
   - [x] Track active static general quad presence in `VmaRegionArena` and gate `recordBlitGeneral` in `VulkanFrameExecutor` (also skipping `Pass.BLIT_GENERAL` timestamp when skipped).
   - [x] Run `:voxelc-core:test` and `:voxelc-adapter:test` to verify tests pass.
 
-- [~] Task: Add wave-coalesced 3x3 `LightGrid` sampling to `blit_voxel.slang` (FR-3.2)
-  - [ ] Write failing shader contract test verifying `blit_voxel.slang` uses `WaveActiveAllEqual` on `localVoxel` + `WaveReadLaneFirst` for coalesced 3x3 `LightGrid` fetches and compiles to valid SPIR-V 1.5.
-  - [ ] Implement wave-uniform `(primId, localVoxel)` fast path in `blit_voxel.slang` (fetching the 9 `LightGrid` neighbors on `WaveIsFirstLane()` and broadcasting via `WaveReadLaneFirst`, keeping per-pixel `localFrac` B-Spline & `SampleGrad` exact).
-  - [ ] Run `:voxelc-core:test` to verify Slang SPIR-V 1.5 compilation and contract tests pass.
+- [x] Task: Add wave-coalesced 3x3 `LightGrid` sampling to `blit_voxel.slang` (FR-3.2) 9eae50e
+  - [x] Write failing shader contract test verifying `blit_voxel.slang` uses `WaveActiveAllEqual` on `localVoxel` + `WaveReadLaneFirst` for coalesced 3x3 `LightGrid` fetches and compiles to valid SPIR-V 1.5.
+  - [x] Implement wave-uniform `(primId, localVoxel)` fast path in `blit_voxel.slang` (fetching the 9 `LightGrid` neighbors on `WaveIsFirstLane()` and broadcasting via `WaveReadLaneFirst`, keeping per-pixel `localFrac` B-Spline & `SampleGrad` exact).
+  - [x] Run `:voxelc-core:test` to verify Slang SPIR-V 1.5 compilation and contract tests pass.
 
-- [ ] Task: Phase Verification & Checkpoint (Refer to `workflow.md`)
+- [x] Task: Phase Verification & Checkpoint (Refer to `workflow.md`) 9eae50e
 
 ## Phase 3: Native 15-Bit `SectionVisibilityGraph` & Synchronous CPU BFS in `voxelc-core` (FR-4.1 & FR-4.2)
 
-- [ ] Task: Implement `SectionVisibilityBuilder` (15-bit 6-face flood-fill) and per-slot storage in `VmaRegionArena` (FR-4.1)
+- [~] Task: Implement `SectionVisibilityBuilder` (15-bit 6-face flood-fill) and per-slot storage in `VmaRegionArena` (FR-4.1)
   - [ ] Write failing unit tests in `voxelc-core` covering empty sections (all 15 bits set), solid divider walls (opposite faces disconnected), 1-voxel tunnel openings (faces connected), and zero-allocation `ThreadLocal` reuse.
   - [ ] Implement `SectionVisibilityBuilder` in `voxelc-core` (`dev.voxelc.core.visibility`) and store the `short[MAX_RESIDENT_SECTIONS]` mask array in `VmaRegionArena` (zero GPU struct layout changes).
   - [ ] Run `:voxelc-core:test` to verify tests pass.

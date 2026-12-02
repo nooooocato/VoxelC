@@ -1,6 +1,7 @@
 package dev.voxelc.adapter.render;
 
 import dev.voxelc.adapter.backend.RenderpearlVulkanBackendPort;
+import dev.voxelc.adapter.config.MicroLodGsonLoader;
 import dev.voxelc.api.HardwareSnapshot;
 import dev.voxelc.compiler.api.CompileRequest;
 import dev.voxelc.compiler.api.CompiledArtifact;
@@ -13,6 +14,8 @@ import dev.voxelc.compiler.cache.ShaderArtifactCache;
 import dev.voxelc.core.hardware.BackendConfigGenerator;
 import dev.voxelc.core.hardware.BackendProfile;
 import dev.voxelc.core.hardware.VulkanPhysicalDeviceProber;
+import dev.voxelc.core.lod.CompiledLodTable;
+import dev.voxelc.core.lod.LodSlangTableGenerator;
 import dev.voxelc.core.shader.ShaderPackHotReloadBridge;
 import dev.voxelc.core.vulkan.compute.ComputePassId;
 import dev.voxelc.core.vulkan.runtime.SpecializationConstants;
@@ -184,6 +187,24 @@ public final class ShaderPipelineManager implements AutoCloseable {
             boolean useSharedInt64Atomics,
             boolean enableCutoutAlphaMask,
             BackendProfile requestedProfile) {
+        return compileAllShaders(
+                compilerFactory,
+                nanoTimeSupplier,
+                hardwareSnapshot,
+                useSharedInt64Atomics,
+                enableCutoutAlphaMask,
+                requestedProfile,
+                MicroLodGsonLoader.shared().activeTable());
+    }
+
+    static CompiledPipelineBundle compileAllShaders(
+            Supplier<ShaderCompilerBackend> compilerFactory,
+            LongSupplier nanoTimeSupplier,
+            HardwareSnapshot hardwareSnapshot,
+            boolean useSharedInt64Atomics,
+            boolean enableCutoutAlphaMask,
+            BackendProfile requestedProfile,
+            CompiledLodTable lodTable) {
         long startNanos = nanoTimeSupplier.getAsLong();
         BackendProfile backendProfile = clampToSupportedLiveProfile(requestedProfile);
         Map<String, String> computeMacros = buildComputeCompileMacros(
@@ -192,7 +213,11 @@ public final class ShaderPipelineManager implements AutoCloseable {
                 enableCutoutAlphaMask,
                 backendProfile.usesSamplerFilterMinmax(),
                 backendProfile.usesFastHalf());
-        VirtualShaderOverlay profileOverlay = BackendConfigGenerator.generateOverlay(backendProfile);
+        CompiledLodTable effectiveLodTable = lodTable != null
+                ? lodTable
+                : MicroLodGsonLoader.shared().activeTable();
+        VirtualShaderOverlay profileOverlay = BackendConfigGenerator.generateOverlay(backendProfile)
+                .merge(LodSlangTableGenerator.generateOverlay(effectiveLodTable));
         SpecializationConstants specConstants = SpecializationConstants.from(
                 hardwareSnapshot, enableCutoutAlphaMask, false);
 

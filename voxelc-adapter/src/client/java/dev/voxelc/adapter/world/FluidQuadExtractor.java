@@ -1,10 +1,13 @@
 package dev.voxelc.adapter.world;
 
+import dev.voxelc.adapter.config.MicroLodGsonLoader;
 import dev.voxelc.core.layout.GeneralQuadLayout;
 import dev.voxelc.core.layout.QuadDirection;
-
+import dev.voxelc.core.lod.CompiledLodTable;
+import dev.voxelc.core.lod.ModelPrototype;
 import java.util.List;
 import java.util.Objects;
+import java.util.Set;
 
 /**
  * Pure fluid geometry extractor implementing Spec Sections 4.2 and 5.3:
@@ -189,6 +192,29 @@ public final class FluidQuadExtractor {
             float flowU0, float flowV0, float flowSizeU, float flowSizeV,
             List<GeneralQuadLayout.GeneralQuad> out,
             int maxQuads) {
+        extractCell(
+                source, visibility, x, y, z,
+                stillU0, stillV0, stillSizeU, stillSizeV,
+                flowU0, flowV0, flowSizeU, flowSizeV,
+                MicroLodGsonLoader.shared().activeTable(), "", Set.of(),
+                out, maxQuads);
+    }
+
+    /**
+     * Extracts all visible fluid faces for voxel {@code (x, y, z)} resolving dynamic Micro-LOD slots
+     * from {@code lodTable}.
+     */
+    public static void extractCell(
+            FluidFieldSource source,
+            FaceVisibilityPredicate visibility,
+            int x, int y, int z,
+            float stillU0, float stillV0, float stillSizeU, float stillSizeV,
+            float flowU0, float flowV0, float flowSizeU, float flowSizeV,
+            CompiledLodTable lodTable,
+            String blockId,
+            Set<String> blockTags,
+            List<GeneralQuadLayout.GeneralQuad> out,
+            int maxQuads) {
         FluidCell cell = source.sample(x, y, z);
         if (cell.kind() == FluidKind.NONE || out.size() >= maxQuads) {
             return;
@@ -196,6 +222,12 @@ public final class FluidQuadExtractor {
 
         boolean isLava = cell.kind() == FluidKind.LAVA;
         int renderLayer = isLava ? GeneralQuadLayout.LAYER_OPAQUE : GeneralQuadLayout.LAYER_TRANSLUCENT;
+        CompiledLodTable table = lodTable != null ? lodTable : MicroLodGsonLoader.shared().activeTable();
+        int fluidLodSlot = isLava
+                ? GeneralQuadLayout.CUTOUT_LOD_PROTECTED
+                : table.resolveSlot(new CompiledLodTable.MatchInput(
+                        blockId, blockTags, ModelPrototype.FLUID_TRANSLUCENT, "TRANSLUCENT", false, false, 0));
+        boolean solidifyPreblend = table.isSolidifyPreblend(fluidLodSlot);
         boolean disableDirShade = false;
         int color = cell.packedColor();
 
@@ -211,6 +243,7 @@ public final class FluidQuadExtractor {
             emitTopFace(
                     x, y, z, h00, h10, h01, h11,
                     renderLayer, topDoubleSided, disableDirShade, color,
+                    fluidLodSlot, solidifyPreblend,
                     stillU0, stillV0, stillSizeU, stillSizeV,
                     flowU0, flowV0, flowSizeU, flowSizeV,
                     cell.flowX(), cell.flowZ(), nonCoplanar, out, maxQuads);
@@ -218,12 +251,9 @@ public final class FluidQuadExtractor {
 
         // Bottom face (-Y): inset inward by FACE_INSET (0.001f).
         if (visibility.shouldRenderFace(x, y, z, QuadDirection.DOWN) && out.size() < maxQuads) {
-            int fluidLodTag = renderLayer == GeneralQuadLayout.LAYER_TRANSLUCENT
-                    ? GeneralQuadLayout.LOD_PROFILE_FLUID_WATER
-                    : GeneralQuadLayout.CUTOUT_LOD_PROTECTED;
-            int meta = GeneralQuadLayout.packMeta(
-                    renderLayer, GeneralQuadLayout.ALPHA_CUTOFF_NONE, false, false, true,
-                    disableDirShade, QuadDirection.DOWN.dir(), false, fluidLodTag, 0);
+            int meta = packFluidMeta(
+                    renderLayer, false, disableDirShade, QuadDirection.DOWN.dir(),
+                    false, fluidLodSlot, solidifyPreblend);
             out.add(new GeneralQuadLayout.GeneralQuad(
                     x, y + FACE_INSET, z, meta,
                     1f, 0f, 0f, color,
@@ -236,26 +266,43 @@ public final class FluidQuadExtractor {
         // inset inward by FACE_INSET, downward flowing UVs.
         emitSideFace(visibility, x, y, z, QuadDirection.NORTH,
                 x + 1f, z + FACE_INSET, -1f, 0f, h10, h00,
-                renderLayer, false, disableDirShade, color,
+                renderLayer, false, disableDirShade, color, fluidLodSlot, solidifyPreblend,
                 flowU0, flowV0, flowSizeU, flowSizeV, out, maxQuads);
         emitSideFace(visibility, x, y, z, QuadDirection.SOUTH,
                 x, z + 1f - FACE_INSET, 1f, 0f, h01, h11,
-                renderLayer, false, disableDirShade, color,
+                renderLayer, false, disableDirShade, color, fluidLodSlot, solidifyPreblend,
                 flowU0, flowV0, flowSizeU, flowSizeV, out, maxQuads);
         emitSideFace(visibility, x, y, z, QuadDirection.WEST,
                 x + FACE_INSET, z, 0f, 1f, h00, h01,
-                renderLayer, false, disableDirShade, color,
+                renderLayer, false, disableDirShade, color, fluidLodSlot, solidifyPreblend,
                 flowU0, flowV0, flowSizeU, flowSizeV, out, maxQuads);
         emitSideFace(visibility, x, y, z, QuadDirection.EAST,
                 x + 1f - FACE_INSET, z + 1f, 0f, -1f, h11, h10,
-                renderLayer, false, disableDirShade, color,
+                renderLayer, false, disableDirShade, color, fluidLodSlot, solidifyPreblend,
                 flowU0, flowV0, flowSizeU, flowSizeV, out, maxQuads);
+    }
+
+    private static int packFluidMeta(
+            int renderLayer,
+            boolean doubleSided,
+            boolean disableDirShade,
+            int facingGroup,
+            boolean isTriangle,
+            int fluidLodSlot,
+            boolean solidifyPreblend
+    ) {
+        int upper16 = GeneralQuadLayout.packStream1LodMeta(
+                0, facingGroup, 0, false, solidifyPreblend, true);
+        return GeneralQuadLayout.packMeta(
+                renderLayer, GeneralQuadLayout.ALPHA_CUTOFF_NONE, doubleSided, false, true,
+                disableDirShade, facingGroup, isTriangle, fluidLodSlot, upper16);
     }
 
     private static void emitTopFace(
             int x, int y, int z,
             float h00, float h10, float h01, float h11,
             int renderLayer, boolean doubleSided, boolean disableDirShade, int color,
+            int fluidLodSlot, boolean solidifyPreblend,
             float stillU0, float stillV0, float stillSizeU, float stillSizeV,
             float flowU0, float flowV0, float flowSizeU, float flowSizeV,
             float flowX, float flowZ,
@@ -290,16 +337,13 @@ public final class FluidQuadExtractor {
             dvX = 0f;
         }
 
-        int fluidLodTag = renderLayer == GeneralQuadLayout.LAYER_TRANSLUCENT
-                ? GeneralQuadLayout.LOD_PROFILE_FLUID_WATER
-                : GeneralQuadLayout.CUTOUT_LOD_PROTECTED;
         if (!nonCoplanar) {
             if (out.size() >= maxQuads) {
                 return;
             }
-            int meta = GeneralQuadLayout.packMeta(
-                    renderLayer, GeneralQuadLayout.ALPHA_CUTOFF_NONE, doubleSided, false, true,
-                    disableDirShade, QuadDirection.UP.dir(), false, fluidLodTag, 0);
+            int meta = packFluidMeta(
+                    renderLayer, doubleSided, disableDirShade, QuadDirection.UP.dir(),
+                    false, fluidLodSlot, solidifyPreblend);
             // Outward +Y CCW: edgeU along +Z, edgeV along +X -> cross(+Z, +X) = +Y.
             out.add(new GeneralQuadLayout.GeneralQuad(
                     x, y + h00, z, meta,
@@ -310,9 +354,9 @@ public final class FluidQuadExtractor {
             return;
         }
 
-        int triMeta = GeneralQuadLayout.packMeta(
-                renderLayer, GeneralQuadLayout.ALPHA_CUTOFF_NONE, doubleSided, false, true,
-                disableDirShade, QuadDirection.UP.dir(), true, fluidLodTag, 0);
+        int triMeta = packFluidMeta(
+                renderLayer, doubleSided, disableDirShade, QuadDirection.UP.dir(),
+                true, fluidLodSlot, solidifyPreblend);
         // Triangle 1 (+Y CCW): (0,h00,0) -> (0,h01,1) -> (1,h10,0)
         if (out.size() < maxQuads) {
             out.add(new GeneralQuadLayout.GeneralQuad(
@@ -341,6 +385,7 @@ public final class FluidQuadExtractor {
             float dx, float dz,
             float hA, float hB,
             int renderLayer, boolean doubleSided, boolean disableDirShade, int color,
+            int fluidLodSlot, boolean solidifyPreblend,
             float uvMinU, float uvMinV, float uvSizeU, float uvSizeV,
             List<GeneralQuadLayout.GeneralQuad> out,
             int maxQuads) {
@@ -350,16 +395,13 @@ public final class FluidQuadExtractor {
 
         float bottomV = uvMinV + uvSizeV;
         boolean isTrapezoid = Math.abs(hA - hB) >= SPLIT_EPSILON;
-        int fluidLodTag = renderLayer == GeneralQuadLayout.LAYER_TRANSLUCENT
-                ? GeneralQuadLayout.LOD_PROFILE_FLUID_WATER
-                : GeneralQuadLayout.CUTOUT_LOD_PROTECTED;
         if (!isTrapezoid) {
             if (out.size() >= maxQuads) {
                 return;
             }
-            int meta = GeneralQuadLayout.packMeta(
-                    renderLayer, GeneralQuadLayout.ALPHA_CUTOFF_NONE, doubleSided, false, true,
-                    disableDirShade, dir.dir(), false, fluidLodTag, 0);
+            int meta = packFluidMeta(
+                    renderLayer, doubleSided, disableDirShade, dir.dir(),
+                    false, fluidLodSlot, solidifyPreblend);
             out.add(new GeneralQuadLayout.GeneralQuad(
                     baseX, y, baseZ, meta,
                     dx, 0f, dz, color,
@@ -369,9 +411,9 @@ public final class FluidQuadExtractor {
             return;
         }
 
-        int triMeta = GeneralQuadLayout.packMeta(
-                renderLayer, GeneralQuadLayout.ALPHA_CUTOFF_NONE, doubleSided, false, true,
-                disableDirShade, dir.dir(), true, fluidLodTag, 0);
+        int triMeta = packFluidMeta(
+                renderLayer, doubleSided, disableDirShade, dir.dir(),
+                true, fluidLodSlot, solidifyPreblend);
         // Triangle 1: bottom-A -> bottom-B -> top-A
         if (out.size() < maxQuads && hA > 0f) {
             out.add(new GeneralQuadLayout.GeneralQuad(

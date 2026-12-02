@@ -1,5 +1,6 @@
 package dev.voxelc.adapter.world;
 
+import dev.voxelc.adapter.config.MicroLodGsonLoader;
 import dev.voxelc.core.layout.GeneralQuadLayout;
 import dev.voxelc.core.layout.QuadData;
 import dev.voxelc.core.layout.SectionMetaLayout;
@@ -184,7 +185,8 @@ public final class BackgroundSectionPacker {
         }
 
         short visibilityMask = SectionVisibilityBuilder.build(snap.solidOpaque(), snap.solidVoxelCount());
-        SectionMetaLayout.Stream1Bounds stream1Bounds = SectionMetaLayout.computeSortedBounds(generalQuads);
+        SectionMetaLayout.Stream1Bounds stream1Bounds = SectionMetaLayout.computeSortedBounds(
+                generalQuads, MicroLodGsonLoader.shared().activeTable()::survivalBucket);
 
         return new PackedSectionPayload(
                 voxelBytes, voxelCount,

@@ -1,13 +1,17 @@
 package dev.voxelc.adapter.world;
 
+import dev.voxelc.adapter.config.MicroLodGsonLoader;
 import dev.voxelc.core.layout.GeneralQuadLayout;
 import dev.voxelc.core.layout.QuadDirection;
 import dev.voxelc.core.layout.SectionMetaLayout;
+import dev.voxelc.core.lod.CompiledLodTable;
+import dev.voxelc.core.lod.ModelPrototype;
+import dev.voxelc.core.lod.QuadLodBaker;
 import dev.voxelc.core.meshing.VoxelCoords;
-import org.junit.jupiter.api.Test;
-
 import java.util.Arrays;
 import java.util.List;
+import java.util.Set;
+import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -85,25 +89,23 @@ final class PhysicalCutoutLodClassifierTest {
             }
         };
 
+        CompiledLodTable table = MicroLodGsonLoader.shared().activeTable();
+        int shell0 = table.ruleNameToSlot().get("leaves_shell_0");
+        int shell1 = table.ruleNameToSlot().get("leaves_shell_1");
+        int shell2 = table.ruleNameToSlot().get("leaves_shell_2");
+        int shell3 = table.ruleNameToSlot().get("leaves_shell_3");
+
         SubchunkExtractor.ExtractedSection res = SubchunkExtractor.extract(source, palette);
-        // x=2 (+X -> x=3): depth min(0,1)+1 = 1 -> Shell 1 (tag 2)
-        // x=3 (+X -> x=4): depth min(1,2)+1 = 2 -> Shell 2 (tag 3)
-        // x=4 (+X -> x=5): depth min(2,3)+1 = 3 -> Shell 3 (tag 4)
-        // x=5 (+X -> x=6): depth min(3,4)+1 = 4 -> CULLED statically!
-        // x=6 (+X -> x=7): depth min(4,3)+1 = 4 -> CULLED statically!
-        // x=7 (+X -> x=8): depth min(3,2)+1 = 3 -> Shell 3 (tag 4)
-        // x=8 (+X -> x=9): depth min(2,1)+1 = 2 -> Shell 2 (tag 3)
-        // x=9 (+X -> x=10): depth min(1,0)+1 = 1 -> Shell 1 (tag 2)
-        // x=10 (+X -> x=11 air): neighbor not volumetric -> Shell 0 (tag 1)
         List<GeneralQuadLayout.GeneralQuad> quads = res.stream1Quads();
         assertEquals(7, quads.size(), "x=5 and x=6 interior faces (depth >= 4) must be statically culled");
-        assertEquals(GeneralQuadLayout.CUTOUT_LOD_SHELL_1, GeneralQuadLayout.cutoutLodTag(quadAtX(quads, 3f).packedMeta()));
-        assertEquals(GeneralQuadLayout.CUTOUT_LOD_SHELL_2, GeneralQuadLayout.cutoutLodTag(quadAtX(quads, 4f).packedMeta()));
-        assertEquals(GeneralQuadLayout.CUTOUT_LOD_SHELL_3, GeneralQuadLayout.cutoutLodTag(quadAtX(quads, 5f).packedMeta()));
-        assertEquals(GeneralQuadLayout.CUTOUT_LOD_SHELL_3, GeneralQuadLayout.cutoutLodTag(quadAtX(quads, 8f).packedMeta()));
-        assertEquals(GeneralQuadLayout.CUTOUT_LOD_SHELL_2, GeneralQuadLayout.cutoutLodTag(quadAtX(quads, 9f).packedMeta()));
-        assertEquals(GeneralQuadLayout.CUTOUT_LOD_SHELL_1, GeneralQuadLayout.cutoutLodTag(quadAtX(quads, 10f).packedMeta()));
-        assertEquals(GeneralQuadLayout.CUTOUT_LOD_SHELL_0, GeneralQuadLayout.cutoutLodTag(quadAtX(quads, 11f).packedMeta()));
+        assertEquals(shell1, GeneralQuadLayout.lodProfileId(quadAtX(quads, 3f).packedMeta()));
+        assertEquals(shell2, GeneralQuadLayout.lodProfileId(quadAtX(quads, 4f).packedMeta()));
+        assertEquals(shell3, GeneralQuadLayout.lodProfileId(quadAtX(quads, 5f).packedMeta()));
+        assertEquals(shell3, GeneralQuadLayout.lodProfileId(quadAtX(quads, 8f).packedMeta()));
+        assertEquals(shell2, GeneralQuadLayout.lodProfileId(quadAtX(quads, 9f).packedMeta()));
+        assertEquals(shell1, GeneralQuadLayout.lodProfileId(quadAtX(quads, 10f).packedMeta()));
+        assertEquals(shell0, GeneralQuadLayout.lodProfileId(quadAtX(quads, 11f).packedMeta()));
+        assertTrue(SectionMetaLayout.computeSortedBounds(quads, table::survivalBucket).valid());
     }
 
     @Test
@@ -197,24 +199,26 @@ final class PhysicalCutoutLodClassifierTest {
             }
         };
 
+        CompiledLodTable table = MicroLodGsonLoader.shared().activeTable();
+        int overlaySlot = table.ruleNameToSlot().get("single_face");
+        int clutterSlot = table.ruleNameToSlot().get("cross_plant");
+
         SubchunkExtractor.ExtractedSection res = SubchunkExtractor.extract(source, palette);
         List<GeneralQuadLayout.GeneralQuad> quads = res.stream1Quads();
         assertEquals(4, quads.size());
 
-        // (c) Solid-backed overlay at x=5.05 -> tag 7
-        assertEquals(GeneralQuadLayout.CUTOUT_LOD_OVERLAY,
-                GeneralQuadLayout.cutoutLodTag(quadAtX(quads, 5.05f).packedMeta()));
-        // (d) Non-colliding foliage clutter at x=7.15 -> tag 5
-        assertEquals(GeneralQuadLayout.CUTOUT_LOD_CLUTTER,
-                GeneralQuadLayout.cutoutLodTag(quadAtX(quads, 7.15f).packedMeta()));
-        // (b) Low-fill colliding glass at x=10 (EAST face of x=9) -> tag 0 (Protected)
+        // (c) Solid-backed overlay at x=5.05 -> single_face
+        assertEquals(overlaySlot, GeneralQuadLayout.lodProfileId(quadAtX(quads, 5.05f).packedMeta()));
+        // (d) Non-colliding foliage clutter at x=7.15 -> cross_plant
+        assertEquals(clutterSlot, GeneralQuadLayout.lodProfileId(quadAtX(quads, 7.15f).packedMeta()));
+        // (b) Low-fill colliding glass at x=10 (EAST face of x=9) -> Protected (0)
         assertEquals(GeneralQuadLayout.CUTOUT_LOD_PROTECTED,
-                GeneralQuadLayout.cutoutLodTag(quadAtX(quads, 10.0f).packedMeta()));
-        // (e) Emissive cutout at x=11 -> tag 0 (Protected)
+                GeneralQuadLayout.lodProfileId(quadAtX(quads, 10.0f).packedMeta()));
+        // (e) Emissive cutout at x=11 -> Protected (0)
         assertEquals(GeneralQuadLayout.CUTOUT_LOD_PROTECTED,
-                GeneralQuadLayout.cutoutLodTag(quadAtX(quads, 11.0f).packedMeta()));
+                GeneralQuadLayout.lodProfileId(quadAtX(quads, 11.0f).packedMeta()));
         // Survival-order sort guarantees valid monotonic prefix bounds in SectionMeta.reserved.xy
-        assertTrue(SectionMetaLayout.computeSortedBounds(quads).valid(),
+        assertTrue(SectionMetaLayout.computeSortedBounds(quads, table::survivalBucket).valid(),
                 "SubchunkExtractor stream1Quads must be sorted by Cutout LOD survival order");
     }
 
@@ -268,6 +272,8 @@ final class PhysicalCutoutLodClassifierTest {
             }
         };
 
+        CompiledLodTable table = MicroLodGsonLoader.shared().activeTable();
+        int chainSlot = table.ruleNameToSlot().get("chain_1d");
         SubchunkExtractor.ExtractedSection res = SubchunkExtractor.extract(source, palette);
         List<GeneralQuadLayout.GeneralQuad> quads = res.stream1Quads();
         assertEquals(6, quads.size());
@@ -277,8 +283,9 @@ final class PhysicalCutoutLodClassifierTest {
         GeneralQuadLayout.GeneralQuad topStrandB = quads.stream()
                 .filter(q -> Math.abs(q.originY() - 4.0f) < 1e-3f).findFirst().orElseThrow();
 
-        assertEquals(GeneralQuadLayout.CUTOUT_LOD_VINE, GeneralQuadLayout.cutoutLodTag(topStrandA.packedMeta()));
-        assertEquals(GeneralQuadLayout.CUTOUT_LOD_VINE, GeneralQuadLayout.cutoutLodTag(topStrandB.packedMeta()));
+        assertEquals(chainSlot, GeneralQuadLayout.lodProfileId(topStrandA.packedMeta()));
+        assertEquals(chainSlot, GeneralQuadLayout.lodProfileId(topStrandB.packedMeta()));
+        assertTrue(GeneralQuadLayout.lodCanStretch(topStrandA.packedMeta()));
         assertEquals(QuadDirection.EAST.dir(), GeneralQuadLayout.normalDirHint(topStrandA.packedMeta()),
                 "Axis-aligned hanging vine must receive cardinal dirHint so oct16 normal is never corrupted");
         int colIdA = (topStrandA.packedLight() >>> 24) & 0xFF;
@@ -286,18 +293,24 @@ final class PhysicalCutoutLodClassifierTest {
         assertTrue(colIdA != colIdB,
                 "Disconnected vine strands in the same (x, z) column must not collide in colId hash");
 
-        // Diagonal cross quad explicitly overridden to CUTOUT_LOD_VINE must keep oct16 normal intact.
+        // Diagonal cross_chain_1d quad keeps NORMAL_DIR_HINT_OCT16 intact while packing chain metadata cleanly.
+        int crossChainSlot = table.ruleNameToSlot().get("cross_chain_1d");
         SubchunkExtractor.StaticModelQuad diagonalQuad = new SubchunkExtractor.StaticModelQuad(
                 3.15f, 5.0f, 4.15f,
                 3.85f, 5.0f, 4.85f,
                 3.15f, 6.0f, 4.15f,
                 GeneralQuadLayout.LAYER_CUTOUT, false, null,
                 0xFFFFFFFF, 7, 0f, 0f, 1f, 0f, 0f, 1f, 0xFFFFFFFF, 0xF0F0F0F0);
-        GeneralQuadLayout.GeneralQuad encodedDiag =
-                SubchunkExtractor.encodeStaticModelQuad(diagonalQuad, GeneralQuadLayout.CUTOUT_LOD_VINE, 1, 2, 99);
+        GeneralQuadLayout.GeneralQuad encodedDiag = QuadLodBaker.bakeCellQuads(
+                table,
+                new CompiledLodTable.MatchInput(
+                        "", Set.of(), ModelPrototype.CROSS, "CUTOUT", false, true, 0),
+                3, 5, 4, 1, 2, 19, true, List.of(diagonalQuad.toBakerInput())).getFirst();
+        assertEquals(crossChainSlot, GeneralQuadLayout.lodProfileId(encodedDiag.packedMeta()));
         assertEquals(GeneralQuadLayout.NORMAL_DIR_HINT_OCT16, GeneralQuadLayout.normalDirHint(encodedDiag.packedMeta()));
-        assertEquals(GeneralQuadLayout.packCutoutMaskAndOct16(7, 128, 128), encodedDiag.packedLight(),
-                "Diagonal oct16 quad must never have its upper 16-bit normal overwritten by vine chain metadata");
+        assertTrue(GeneralQuadLayout.lodCanStretch(encodedDiag.packedMeta()));
+        assertEquals(1, GeneralQuadLayout.chain1dRank(encodedDiag.packedLight()));
+        assertEquals(2, GeneralQuadLayout.chain1dRemaining(encodedDiag.packedLight()));
     }
 
     private static GeneralQuadLayout.GeneralQuad quadAtX(

@@ -1,8 +1,11 @@
 package dev.voxelc.adapter.world;
 
+import dev.voxelc.adapter.config.MicroLodGsonLoader;
 import dev.voxelc.core.layout.GeneralQuadLayout;
 import dev.voxelc.core.layout.QuadDirection;
-import dev.voxelc.core.lod.MicroLodConfig;
+import dev.voxelc.core.lod.CompiledLodTable;
+import dev.voxelc.core.lod.ModelPrototype;
+import dev.voxelc.core.lod.QuadLodBaker;
 import dev.voxelc.core.meshing.SectionSnapshot;
 import dev.voxelc.core.meshing.VoxelCoords;
 
@@ -188,6 +191,18 @@ public final class SubchunkExtractor {
             int bakedShadeWord,
             int bakedLightWord
     ) {
+        /** Converts this static model quad into a pure Core {@link QuadLodBaker.InputQuad}. */
+        public QuadLodBaker.InputQuad toBakerInput() {
+            int cutoffMode = renderLayer == GeneralQuadLayout.LAYER_CUTOUT
+                    ? (emissive ? GeneralQuadLayout.ALPHA_CUTOFF_0_1 : GeneralQuadLayout.ALPHA_CUTOFF_0_5)
+                    : GeneralQuadLayout.ALPHA_CUTOFF_NONE;
+            return new QuadLodBaker.InputQuad(
+                    p0x, p0y, p0z, p1x, p1y, p1z, p3x, p3y, p3z,
+                    renderLayer, cutoffMode, emissive, cardinalHint,
+                    packedColor, cutoutMaskId,
+                    uvOriginU, uvOriginV, uvAxisUU, uvAxisUV, uvAxisVU, uvAxisVV,
+                    bakedShadeWord, bakedLightWord);
+        }
     }
 
     /** World sampling port implemented by Minecraft chunk regions or headless test fixtures. */
@@ -224,9 +239,14 @@ public final class SubchunkExtractor {
             return resolveFluidSpriteUv(fluidKind);
         }
 
-        /** Optional active Micro-LOD configuration for blacklists & overrides (default = built-in). */
-        default MicroLodConfig microLodConfig() {
-            return MicroLodConfig.defaults();
+        /** Active compiled V3 Micro-LOD runtime table (defaults to classpath {@code default.json}). */
+        default CompiledLodTable compiledLodTable() {
+            return MicroLodGsonLoader.shared().activeTable();
+        }
+
+        /** Structural {@link ModelPrototype} scanned from {@code models/block/*.json} ({@code UNKNOWN} if synthetic). */
+        default ModelPrototype modelPrototype(int x, int y, int z) {
+            return ModelPrototype.UNKNOWN;
         }
 
         /** Optional registry block ID (e.g. {@code "minecraft:wheat"}) for blacklist/override matching. */
@@ -345,9 +365,7 @@ public final class SubchunkExtractor {
                             if (!isFluid
                                     && !c.volumetricCutout()
                                     && !c.blocksMotion()
-                                    && c.lightEmission() == 0
-                                    && (c.cutoutLodOverride() == GeneralQuadLayout.CUTOUT_LOD_VINE
-                                            || c.cutoutLodOverride() < 0)) {
+                                    && c.lightEmission() == 0) {
                                 vineCore[coreIdx] = true;
                             }
                         }
@@ -393,6 +411,9 @@ public final class SubchunkExtractor {
                     bc.fluidFlowX(), bc.fluidFlowZ());
         };
 
+        CompiledLodTable lodTable = Objects.requireNonNullElseGet(
+                source.compiledLodTable(), () -> MicroLodGsonLoader.shared().activeTable());
+
         for (int y = 0; y < 16; y++) {
             for (int z = 0; z < 16; z++) {
                 for (int x = 0; x < 16; x++) {
@@ -409,69 +430,21 @@ public final class SubchunkExtractor {
                     }
 
                     BlockClassification bc = cached[pIdx];
+                    String blockId = source.blockId(x, y, z);
+                    Set<String> blockTags = source.blockTags(x, y, z);
                     if (bc.hasStaticModel()) {
                         List<StaticModelQuad> modelQuads = source.extractStaticModelQuads(x, y, z);
-                        boolean isCropGrid = !bc.blocksMotion() && !bc.volumetricCutout()
-                                && PhysicalCutoutLodClassifier.isCropGridCell(modelQuads, x, y, z);
-                        boolean isEmissiveMultiPlane = !bc.blocksMotion() && !bc.volumetricCutout()
-                                && PhysicalCutoutLodClassifier.isEmissiveMultiPlaneCell(modelQuads);
-                        boolean isCrossPlant = !bc.blocksMotion() && !bc.volumetricCutout()
-                                && PhysicalCutoutLodClassifier.isCrossPlantCell(modelQuads);
-                        boolean isInteriorGlass = bc.blocksMotion() && !bc.volumetricCutout()
-                                && PhysicalCutoutLodClassifier.isInteriorGlassCell(
-                                        x, y, z, glassFullCube, solidOpaque);
-                        MicroLodConfig lodConfig = source.microLodConfig();
-                        String blockId = source.blockId(x, y, z);
-                        Set<String> blockTags = source.blockTags(x, y, z);
-                        int cellStateHash = source.blockStateHash(x, y, z);
-                        int coreIdx = VoxelCoords.coreIndex(x, y, z);
-                        int vineRank = vineRankFromTop[coreIdx] & 0xFF;
-                        int vineBelow = vineBelowCount[coreIdx] & 0xFF;
-                        for (StaticModelQuad mq : modelQuads) {
-                            if (stream1.size() >= MAX_STREAM1_QUADS) {
-                                break;
+                        if (!modelQuads.isEmpty()) {
+                            int before = stream1.size();
+                            bakeStaticCell(
+                                    source, lodTable, bc, x, y, z, pIdx,
+                                    blockId, blockTags, modelQuads,
+                                    volumetricCutout, glassFullCube, shellDepth, solidOpaque,
+                                    vineRankFromTop, vineBelowCount, stream1);
+                            int cellStateHash = source.blockStateHash(x, y, z);
+                            for (int qi = before; qi < stream1.size(); qi++) {
+                                stream1StateHashes = setStateHash(stream1StateHashes, qi, cellStateHash);
                             }
-                            int cutoutLodTag;
-                            if (isEmissiveMultiPlane && mq.renderLayer() == GeneralQuadLayout.LAYER_CUTOUT && mq.emissive()) {
-                                cutoutLodTag = GeneralQuadLayout.LOD_PROFILE_EMISSIVE_MULTIPLANE;
-                            } else if (isCrossPlant && mq.renderLayer() == GeneralQuadLayout.LAYER_CUTOUT
-                                    && !mq.emissive() && (vineRank > 0 || vineBelow > 0)) {
-                                cutoutLodTag = GeneralQuadLayout.LOD_PROFILE_CROSS_CHAIN_1D;
-                            } else if (isCropGrid && mq.renderLayer() == GeneralQuadLayout.LAYER_CUTOUT && !mq.emissive()) {
-                                cutoutLodTag = GeneralQuadLayout.LOD_PROFILE_CROP_GRID;
-                            } else if (mq.renderLayer() == GeneralQuadLayout.LAYER_TRANSLUCENT
-                                    && bc.blocksMotion() && !mq.emissive()) {
-                                cutoutLodTag = isInteriorGlass
-                                        ? GeneralQuadLayout.LOD_PROFILE_STAINED_GLASS_INNER
-                                        : GeneralQuadLayout.LOD_PROFILE_STAINED_GLASS_OUTER;
-                            } else if (mq.renderLayer() == GeneralQuadLayout.LAYER_CUTOUT
-                                    && isInteriorGlass && !mq.emissive()) {
-                                cutoutLodTag = GeneralQuadLayout.LOD_PROFILE_CLEAR_GLASS_INNER;
-                            } else {
-                                cutoutLodTag = PhysicalCutoutLodClassifier.classifyStaticQuad(
-                                        mq, bc, x, y, z, volumetricCutout, shellDepth, solidOpaque,
-                                        vineRank, vineBelow);
-                            }
-                            if (cutoutLodTag < 0) {
-                                continue;
-                            }
-                            if (lodConfig != null && (!blockId.isEmpty() || !blockTags.isEmpty())) {
-                                cutoutLodTag = lodConfig.resolveProfileId(blockId, blockTags, cutoutLodTag);
-                            }
-                            if (cutoutLodTag == GeneralQuadLayout.CUTOUT_LOD_VINE
-                                    || cutoutLodTag == GeneralQuadLayout.LOD_PROFILE_CROSS_CHAIN_1D) {
-                                int topY = Math.min(15, y + vineRank);
-                                int colId = ((((x & 0xF) << 4) | (z & 0xF)) ^ (topY * 31)) & 0xFF;
-                                stream1.add(encodeStaticModelQuad(
-                                        mq,
-                                        cutoutLodTag,
-                                        vineRank,
-                                        vineBelow,
-                                        colId));
-                            } else {
-                                stream1.add(encodeStaticModelQuad(mq, cutoutLodTag));
-                            }
-                            stream1StateHashes = setStateHash(stream1StateHashes, stream1.size() - 1, cellStateHash);
                         }
                     }
                     if (bc.fluidKind() != FluidQuadExtractor.FluidKind.NONE
@@ -486,6 +459,7 @@ public final class SubchunkExtractor {
                                     x, y, z,
                                     suv[0], suv[1], suv[2] - suv[0], suv[3] - suv[1],
                                     fuv[0], fuv[1], fuv[2] - fuv[0], fuv[3] - fuv[1],
+                                    lodTable, blockId, blockTags,
                                     stream1, MAX_STREAM1_QUADS);
                         }
                         for (int fi = beforeFluid; fi < stream1.size(); fi++) {
@@ -496,9 +470,9 @@ public final class SubchunkExtractor {
             }
         }
 
-        Chain1dRunDetector.detectAndTagHorizontalChains(stream1, stream1StateHashes);
+        QuadLodBaker.bakeHorizontalChains(stream1, stream1StateHashes, lodTable);
         FluidQuadGreedyMerger.mergeInPlace(stream1);
-        PhysicalCutoutLodClassifier.sortStream1BySurvivalOrder(stream1);
+        QuadLodBaker.sortStream1BySurvivalOrder(stream1, lodTable);
 
         SectionSnapshot snapshot = new SectionSnapshot(
                 solidOpaque,
@@ -515,124 +489,187 @@ public final class SubchunkExtractor {
         }
     }
 
+    private static void bakeStaticCell(
+            SubchunkSource source,
+            CompiledLodTable lodTable,
+            BlockClassification bc,
+            int x,
+            int y,
+            int z,
+            int pIdx,
+            String blockId,
+            Set<String> blockTags,
+            List<StaticModelQuad> modelQuads,
+            boolean[] volumetricCutout,
+            boolean[] glassFullCube,
+            byte[] shellDepth,
+            boolean[] solidOpaque,
+            byte[] vineRankFromTop,
+            byte[] vineBelowCount,
+            List<GeneralQuadLayout.GeneralQuad> stream1
+    ) {
+        if (lodTable.isDisabledBlock(blockId, blockTags)) {
+            List<QuadLodBaker.InputQuad> disabledInputs = toBakerInputs(modelQuads);
+            emitCapped(stream1, QuadLodBaker.bakeCellQuads(
+                    lodTable,
+                    new CompiledLodTable.MatchInput(blockId, blockTags, ModelPrototype.UNKNOWN, "CUTOUT", false, false, 0),
+                    x, y, z, 0, false, disabledInputs));
+            return;
+        }
+
+        ModelPrototype proto = source.modelPrototype(x, y, z);
+        if (bc.volumetricCutout() || proto == ModelPrototype.CUBE_VOLUMETRIC) {
+            for (int depth = 0; depth < PhysicalCutoutLodClassifier.STATIC_CULL_MIN_DEPTH; depth++) {
+                List<QuadLodBaker.InputQuad> depthInputs = null;
+                for (StaticModelQuad mq : modelQuads) {
+                    int faceDepth = PhysicalCutoutLodClassifier.volumetricFaceDepth(
+                            mq.cardinalHint(), x, y, z, pIdx, volumetricCutout, shellDepth, solidOpaque);
+                    if (faceDepth != depth) {
+                        continue;
+                    }
+                    if (depthInputs == null) {
+                        depthInputs = new ArrayList<>();
+                    }
+                    depthInputs.add(mq.toBakerInput());
+                }
+                if (depthInputs != null) {
+                    emitLayerGroups(
+                            lodTable, blockId, blockTags, ModelPrototype.CUBE_VOLUMETRIC,
+                            depth, 0, 0, 0, false, x, y, z, depthInputs, stream1);
+                }
+            }
+            return;
+        }
+
+        if (bc.blocksMotion()) {
+            int glassDepth = PhysicalCutoutLodClassifier.isInteriorGlassCell(x, y, z, glassFullCube, solidOpaque) ? 1 : 0;
+            ModelPrototype glassProto = proto == ModelPrototype.UNKNOWN ? ModelPrototype.CUBE_GLASS : proto;
+            emitLayerGroups(
+                    lodTable, blockId, blockTags, glassProto,
+                    glassDepth, 0, 0, 0, false, x, y, z, toBakerInputs(modelQuads), stream1);
+            return;
+        }
+
+        List<QuadLodBaker.InputQuad> inputs = toBakerInputs(modelQuads);
+        if (proto == ModelPrototype.UNKNOWN) {
+            proto = QuadLodBaker.inferBakedFallbackPrototype(
+                    inputs, x, y, z, false, false, bc.lightEmission() > 0);
+        }
+        int coreIdx = VoxelCoords.coreIndex(x, y, z);
+        int vineRank = vineRankFromTop[coreIdx] & 0xFF;
+        int vineBelow = vineBelowCount[coreIdx] & 0xFF;
+        boolean isChain1d = (vineRank > 0 || vineBelow > 0) && bc.lightEmission() == 0;
+        if ((proto == ModelPrototype.UNKNOWN || proto == ModelPrototype.FLAT_SHEET)
+                && !isChain1d
+                && PhysicalCutoutLodClassifier.isSolidBackedOverlay(modelQuads.getFirst(), x, y, z, solidOpaque)) {
+            proto = ModelPrototype.PARTIAL_OVERLAY;
+        }
+        int topY = Math.min(15, y + vineRank);
+        int strandHash = ((((x & 0xF) << 4) | (z & 0xF)) ^ (topY * 31)) & 0x3F;
+        emitLayerGroups(
+                lodTable, blockId, blockTags, proto,
+                0, vineRank, vineBelow, strandHash, isChain1d, x, y, z, inputs, stream1);
+    }
+
+    private static List<QuadLodBaker.InputQuad> toBakerInputs(List<StaticModelQuad> modelQuads) {
+        List<QuadLodBaker.InputQuad> inputs = new ArrayList<>(modelQuads.size());
+        for (StaticModelQuad mq : modelQuads) {
+            inputs.add(mq.toBakerInput());
+        }
+        return inputs;
+    }
+
+    private static void emitLayerGroups(
+            CompiledLodTable lodTable,
+            String blockId,
+            Set<String> blockTags,
+            ModelPrototype prototype,
+            int shellDepth,
+            int verticalRank,
+            int verticalRemaining,
+            int verticalStrandHash,
+            boolean isChain1d,
+            int x,
+            int y,
+            int z,
+            List<QuadLodBaker.InputQuad> inputs,
+            List<GeneralQuadLayout.GeneralQuad> stream1
+    ) {
+        if (inputs.isEmpty()) {
+            return;
+        }
+        int firstLayer = inputs.getFirst().renderLayer();
+        boolean firstEmissive = inputs.getFirst().emissive();
+        boolean homogeneous = true;
+        for (int i = 1; i < inputs.size(); i++) {
+            QuadLodBaker.InputQuad q = inputs.get(i);
+            if (q.renderLayer() != firstLayer || q.emissive() != firstEmissive) {
+                homogeneous = false;
+                break;
+            }
+        }
+        if (homogeneous) {
+            CompiledLodTable.MatchInput match = new CompiledLodTable.MatchInput(
+                    blockId, blockTags, prototype, renderLayerName(firstLayer), firstEmissive, isChain1d, shellDepth);
+            emitCapped(stream1, QuadLodBaker.bakeCellQuads(
+                    lodTable, match, x, y, z,
+                    verticalRank, verticalRemaining, verticalStrandHash, isChain1d, inputs));
+            return;
+        }
+        for (int layer = 0; layer <= GeneralQuadLayout.LAYER_TRANSLUCENT; layer++) {
+            for (int em = 0; em < 2; em++) {
+                boolean emissive = em == 1;
+                List<QuadLodBaker.InputQuad> group = null;
+                for (QuadLodBaker.InputQuad q : inputs) {
+                    if (q.renderLayer() == layer && q.emissive() == emissive) {
+                        if (group == null) {
+                            group = new ArrayList<>();
+                        }
+                        group.add(q);
+                    }
+                }
+                if (group != null) {
+                    CompiledLodTable.MatchInput match = new CompiledLodTable.MatchInput(
+                            blockId, blockTags, prototype, renderLayerName(layer), emissive, isChain1d, shellDepth);
+                    emitCapped(stream1, QuadLodBaker.bakeCellQuads(
+                            lodTable, match, x, y, z,
+                            verticalRank, verticalRemaining, verticalStrandHash, isChain1d, group));
+                }
+            }
+        }
+    }
+
+    private static void emitCapped(
+            List<GeneralQuadLayout.GeneralQuad> stream1,
+            List<GeneralQuadLayout.GeneralQuad> baked
+    ) {
+        for (GeneralQuadLayout.GeneralQuad gq : baked) {
+            if (stream1.size() >= MAX_STREAM1_QUADS) {
+                break;
+            }
+            stream1.add(gq);
+        }
+    }
+
+    private static String renderLayerName(int renderLayer) {
+        return switch (renderLayer) {
+            case GeneralQuadLayout.LAYER_OPAQUE -> "OPAQUE";
+            case GeneralQuadLayout.LAYER_TRANSLUCENT -> "TRANSLUCENT";
+            default -> "CUTOUT";
+        };
+    }
+
     /**
-     * Encodes a Stream 1 static model quad with {@code doubleSided = false} (prevents
-     * {@code cross.json} Z-fighting) and outward CCW canonicalization for cardinal normals.
+     * Encodes a single unprotected Stream 1 static model quad via {@link QuadLodBaker}
+     * (with {@code doubleSided = false} and outward CCW canonicalization for cardinal normals).
      */
     static GeneralQuadLayout.GeneralQuad encodeStaticModelQuad(StaticModelQuad mq) {
-        return encodeStaticModelQuad(mq, GeneralQuadLayout.CUTOUT_LOD_PROTECTED);
-    }
-
-    /**
-     * Encodes a Stream 1 static model quad with an explicit {@code cutoutLodTag} ({@code 0..7}).
-     */
-    static GeneralQuadLayout.GeneralQuad encodeStaticModelQuad(StaticModelQuad mq, int cutoutLodTag) {
-        return encodeStaticModelQuad(mq, cutoutLodTag, 0, 0, 0);
-    }
-
-    static GeneralQuadLayout.GeneralQuad encodeStaticModelQuad(
-            StaticModelQuad mq,
-            int cutoutLodTag,
-            int vineRankFromTop,
-            int vineBelowCount,
-            int vineColId
-    ) {
-        float ox = mq.p0x();
-        float oy = mq.p0y();
-        float oz = mq.p0z();
-        float euX = mq.p1x() - ox;
-        float euY = mq.p1y() - oy;
-        float euZ = mq.p1z() - oz;
-        float evX = mq.p3x() - ox;
-        float evY = mq.p3y() - oy;
-        float evZ = mq.p3z() - oz;
-        float uvOx = mq.uvOriginU();
-        float uvOy = mq.uvOriginV();
-        float uvUx = mq.uvAxisUU();
-        float uvUy = mq.uvAxisUV();
-        float uvVx = mq.uvAxisVU();
-        float uvVy = mq.uvAxisVV();
-
-        int dirHint = mq.cardinalHint() != null
-                ? mq.cardinalHint().dir()
-                : GeneralQuadLayout.NORMAL_DIR_HINT_OCT16;
-        if (cutoutLodTag == GeneralQuadLayout.CUTOUT_LOD_VINE
-                && dirHint == GeneralQuadLayout.NORMAL_DIR_HINT_OCT16) {
-            QuadDirection verticalDir = PhysicalCutoutLodClassifier.resolveVerticalCardinalDir(
-                    euX, euY, euZ, evX, evY, evZ, null);
-            if (verticalDir != null) {
-                dirHint = verticalDir.dir();
-            }
-        }
-
-        int bakedShadeWord = mq.bakedShadeWord();
-        int bakedLightWord = mq.bakedLightWord();
-
-        // Canonicalize CW winding to outward CCW for cardinal normals (Spec 4.2 & 5.3).
-        if (mq.cardinalHint() != null) {
-            float nx = euY * evZ - euZ * evY;
-            float ny = euZ * evX - euX * evZ;
-            float nz = euX * evY - euY * evX;
-            float dot = nx * mq.cardinalHint().normalX()
-                    + ny * mq.cardinalHint().normalY()
-                    + nz * mq.cardinalHint().normalZ();
-            if (dot < 0f) {
-                // Swap edgeU and edgeV (and their UV axes + corners 1 & 3) to flip winding to outward CCW.
-                float tx = euX;
-                float ty = euY;
-                float tz = euZ;
-                euX = evX;
-                euY = evY;
-                euZ = evZ;
-                evX = tx;
-                evY = ty;
-                evZ = tz;
-
-                float tu = uvUx;
-                float tv = uvUy;
-                uvUx = uvVx;
-                uvUy = uvVy;
-                uvVx = tu;
-                uvVy = tv;
-
-                bakedShadeWord = swapCorners1And3(bakedShadeWord);
-                bakedLightWord = swapCorners1And3(bakedLightWord);
-            }
-        }
-
-        int cutoffMode = mq.renderLayer() == GeneralQuadLayout.LAYER_CUTOUT
-                ? (mq.emissive() ? GeneralQuadLayout.ALPHA_CUTOFF_0_1 : GeneralQuadLayout.ALPHA_CUTOFF_0_5)
-                : GeneralQuadLayout.ALPHA_CUTOFF_NONE;
-
-        int meta = GeneralQuadLayout.packMeta(
-                mq.renderLayer(),
-                cutoffMode,
-                false, // Spec 5.3: doubleSided = false on all static BakedQuads
-                false,
-                false,
-                mq.emissive(),
-                dirHint,
-                false,
-                cutoutLodTag,
-                0);
-
-        int packedLight;
-        boolean allowChainPack = (cutoutLodTag == GeneralQuadLayout.CUTOUT_LOD_VINE
-                        && dirHint < GeneralQuadLayout.NORMAL_DIR_HINT_OCT16)
-                || cutoutLodTag == GeneralQuadLayout.LOD_PROFILE_CROSS_CHAIN_1D;
-        if (allowChainPack && (Math.abs(euY) > 0.5f || Math.abs(evY) > 0.5f)) {
-            packedLight = GeneralQuadLayout.packVineChainLight(
-                    mq.cutoutMaskId(), vineRankFromTop, vineBelowCount, vineColId);
-        } else {
-            packedLight = GeneralQuadLayout.packCutoutMaskAndOct16(mq.cutoutMaskId(), 128, 128);
-        }
-        return new GeneralQuadLayout.GeneralQuad(
-                ox, oy, oz, meta,
-                euX, euY, euZ, mq.packedColor(),
-                evX, evY, evZ, packedLight,
-                uvOx, uvOy, uvUx, uvUy, uvVx, uvVy,
-                bakedShadeWord,
-                bakedLightWord);
+        return QuadLodBaker.bakeCellQuads(
+                dev.voxelc.core.lod.LodRuleCompiler.compile(
+                        dev.voxelc.core.lod.LodGlobalTuning.DEFAULTS, Set.of(), java.util.Map.of(), List.of()),
+                new CompiledLodTable.MatchInput("", Set.of(), ModelPrototype.UNKNOWN,
+                        renderLayerName(mq.renderLayer()), mq.emissive(), false, 0),
+                0, 0, 0, 0, false, List.of(mq.toBakerInput())).getFirst();
     }
 
     private static int[] setStateHash(int[] arr, int index, int value) {
@@ -641,14 +678,6 @@ public final class SubchunkExtractor {
         }
         arr[index] = value;
         return arr;
-    }
-
-    static int swapCorners1And3(int packed4Bytes) {
-        int c0 = packed4Bytes & 0xFF;
-        int c1 = (packed4Bytes >>> 8) & 0xFF;
-        int c2 = (packed4Bytes >>> 16) & 0xFF;
-        int c3 = (packed4Bytes >>> 24) & 0xFF;
-        return c0 | (c3 << 8) | (c2 << 16) | (c1 << 24);
     }
 
     private static boolean isBuriedBySixSolids(boolean[] solidOpaque, int x, int y, int z) {

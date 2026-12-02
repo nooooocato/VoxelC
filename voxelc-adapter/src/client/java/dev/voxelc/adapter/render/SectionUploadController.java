@@ -1,6 +1,7 @@
 package dev.voxelc.adapter.render;
 
 import dev.voxelc.adapter.backend.RenderpearlCameraExtractor;
+import dev.voxelc.adapter.config.MicroLodGsonLoader;
 import dev.voxelc.adapter.world.BackgroundSectionPacker;
 import dev.voxelc.adapter.world.SubchunkExtractor;
 import dev.voxelc.adapter.world.TerrainCoordinator;
@@ -187,7 +188,8 @@ final class SectionUploadController {
             hasTranslucent = generalQuads.stream()
                     .anyMatch(q -> GeneralQuadLayout.renderLayer(q.packedMeta()) == GeneralQuadLayout.LAYER_TRANSLUCENT);
             visibilityMask = SectionVisibilityBuilder.build(snap.solidOpaque(), snap.solidVoxelCount());
-            stream1Bounds = SectionMetaLayout.computeSortedBounds(generalQuads);
+            stream1Bounds = SectionMetaLayout.computeSortedBounds(
+                    generalQuads, MicroLodGsonLoader.shared().activeTable()::survivalBucket);
         }
 
         return arena.uploadSection(

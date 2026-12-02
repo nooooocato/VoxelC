@@ -1,13 +1,15 @@
 package dev.voxelc.adapter.world;
 
 import com.mojang.blaze3d.vertex.QuadInstance;
-import dev.voxelc.adapter.config.MicroLodConfigLoader;
+import dev.voxelc.adapter.config.MicroLodGsonLoader;
 import dev.voxelc.adapter.registry.BlockProfileRegistry;
 import dev.voxelc.adapter.registry.BlockRenderProfile;
 import dev.voxelc.adapter.registry.VoxelCRenderWiring;
 import dev.voxelc.core.layout.GeneralQuadLayout;
 import dev.voxelc.core.layout.QuadDirection;
-import dev.voxelc.core.lod.MicroLodConfig;
+import dev.voxelc.core.lod.CompiledLodTable;
+import dev.voxelc.core.lod.ModelPrototype;
+import dev.voxelc.core.lod.QuadLodBaker;
 import dev.voxelc.core.material.CutoutAlphaMaskRegistry;
 import dev.voxelc.core.meshing.SectionSnapshot;
 import java.util.ArrayList;
@@ -456,8 +458,8 @@ public final class MinecraftSubchunkSource implements SubchunkExtractor.Subchunk
                     dvU = dvV;
                     duV = tu;
                     dvV = tv;
-                    shadeWord = SubchunkExtractor.swapCorners1And3(shadeWord);
-                    lightWord = SubchunkExtractor.swapCorners1And3(lightWord);
+                    shadeWord = QuadLodBaker.swapCorners1And3(shadeWord);
+                    lightWord = QuadLodBaker.swapCorners1And3(lightWord);
                 }
             }
 
@@ -548,7 +550,11 @@ public final class MinecraftSubchunkSource implements SubchunkExtractor.Subchunk
         if (fluidState.isEmpty()) {
             return true;
         }
-        return fluidQuadBridge.extractFluidQuads(region, mutablePos, blockState, fluidState, out, maxQuads);
+        return fluidQuadBridge.extractFluidQuads(
+                region, mutablePos, blockState, fluidState,
+                MicroLodGsonLoader.shared().activeTable(),
+                blockId(x, y, z), blockTags(x, y, z),
+                out, maxQuads);
     }
 
     @Override
@@ -574,8 +580,14 @@ public final class MinecraftSubchunkSource implements SubchunkExtractor.Subchunk
     private static final ConcurrentHashMap<Block, Set<String>> BLOCK_TAGS_CACHE = new ConcurrentHashMap<>();
 
     @Override
-    public MicroLodConfig microLodConfig() {
-        return MicroLodConfigLoader.shared().activeConfig();
+    public CompiledLodTable compiledLodTable() {
+        return MicroLodGsonLoader.shared().activeTable();
+    }
+
+    @Override
+    public ModelPrototype modelPrototype(int x, int y, int z) {
+        mutablePos.set(sectionPos.minBlockX() + x, sectionPos.minBlockY() + y, sectionPos.minBlockZ() + z);
+        return VanillaModelPrototypeScanner.shared().resolveBlockState(region.getBlockState(mutablePos));
     }
 
     @Override

@@ -57,8 +57,7 @@ public final class MinecraftSubchunkSource implements SubchunkExtractor.Subchunk
     private final List<SubchunkExtractor.StaticModelQuad> reusableModelQuads = new ArrayList<>(16);
     private final int[] biomePalette = new int[256];
     private int biomePaletteCount = 1;
-    private final int[] blockTintRgbCache = new int[4096];
-    private final int[] blockTintTagCache = new int[4096];
+    private final ColumnTintCache columnTintCache = new ColumnTintCache();
 
     private static final SubchunkExtractor.BlockClassification[] CANONICAL_CLASSIFICATIONS =
             buildCanonicalClassifications();
@@ -164,7 +163,8 @@ public final class MinecraftSubchunkSource implements SubchunkExtractor.Subchunk
             flowX = (float) flow.x;
             flowZ = (float) flow.z;
             if (fluidKind == FluidQuadExtractor.FluidKind.WATER) {
-                int rgb = region.getBlockTint(mutablePos, BiomeColors.WATER_COLOR_RESOLVER);
+                int rgb = columnTintCache.getOrComputeWater(
+                        x, z, () -> region.getBlockTint(mutablePos, BiomeColors.WATER_COLOR_RESOLVER));
                 int r = (rgb >>> 16) & 0xFF;
                 int g = (rgb >>> 8) & 0xFF;
                 int b = rgb & 0xFF;
@@ -425,33 +425,18 @@ public final class MinecraftSubchunkSource implements SubchunkExtractor.Subchunk
 
     private int resolveBlockQuadTintRgb(BlockState state, int tintIndex, boolean foliageTint) {
         int lx = mutablePos.getX() - sectionPos.minBlockX();
-        int ly = mutablePos.getY() - sectionPos.minBlockY();
         int lz = mutablePos.getZ() - sectionPos.minBlockZ();
-        int cacheIdx = -1;
-        int tag = 0;
-        if ((lx | ly | lz) >= 0 && lx < 16 && ly < 16 && lz < 16) {
-            cacheIdx = (ly << 8) | (lz << 4) | lx;
-            tag = ((tintIndex + 1) << 1) | (foliageTint ? 1 : 0) | 0x10000;
-            if (blockTintTagCache[cacheIdx] == tag) {
-                return blockTintRgbCache[cacheIdx];
+        return columnTintCache.getOrComputeBlockTint(lx, lz, state, tintIndex, foliageTint, () -> {
+            Minecraft mc = Minecraft.getInstance();
+            if (mc != null && mc.getBlockColors() != null) {
+                BlockTintSource src = mc.getBlockColors().getTintSource(state, tintIndex);
+                // Match vanilla BlockColors: unregistered tintIndex (e.g. stonecutter saw) returns white.
+                return src != null ? src.colorInWorld(state, region, mutablePos) : 0xFFFFFF;
             }
-        }
-        int rgb;
-        Minecraft mc = Minecraft.getInstance();
-        if (mc != null && mc.getBlockColors() != null) {
-            BlockTintSource src = mc.getBlockColors().getTintSource(state, tintIndex);
-            // Match vanilla BlockColors: unregistered tintIndex (e.g. stonecutter saw) returns white.
-            rgb = src != null ? src.colorInWorld(state, region, mutablePos) : 0xFFFFFF;
-        } else {
-            rgb = region.getBlockTint(
+            return region.getBlockTint(
                     mutablePos,
                     foliageTint ? BiomeColors.FOLIAGE_COLOR_RESOLVER : BiomeColors.GRASS_COLOR_RESOLVER);
-        }
-        if (cacheIdx >= 0) {
-            blockTintTagCache[cacheIdx] = tag;
-            blockTintRgbCache[cacheIdx] = rgb;
-        }
-        return rgb;
+        });
     }
 
     private static QuadDirection fromMcDirection(Direction dir) {

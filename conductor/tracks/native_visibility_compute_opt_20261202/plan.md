@@ -16,12 +16,12 @@
 
 ## Phase 2: Pure-Compute Floor / Close-Up Bandwidth Optimization — Option B (FR-3)
 
-- [~] Task: Conditionally skip full-screen `blit_general` when no Stream 1/2 quads are active (FR-3.1)
-  - [ ] Write failing unit tests verifying `VulkanFrameExecutor` skips `BLIT_GENERAL` when both resident static general quads and dynamic quads are zero, and dispatches `BLIT_GENERAL` when either is non-zero.
-  - [ ] Track active static general quad presence in `VmaRegionArena` and gate `recordBlitGeneral` in `VulkanFrameExecutor` (also skipping `Pass.BLIT_GENERAL` timestamp when skipped).
-  - [ ] Run `:voxelc-core:test` and `:voxelc-adapter:test` to verify tests pass.
+- [x] Task: Conditionally skip full-screen `blit_general` when no Stream 1/2 quads are active (FR-3.1) e8e022c
+  - [x] Write failing unit tests verifying `VulkanFrameExecutor` skips `BLIT_GENERAL` when both resident static general quads and dynamic quads are zero, and dispatches `BLIT_GENERAL` when either is non-zero.
+  - [x] Track active static general quad presence in `VmaRegionArena` and gate `recordBlitGeneral` in `VulkanFrameExecutor` (also skipping `Pass.BLIT_GENERAL` timestamp when skipped).
+  - [x] Run `:voxelc-core:test` and `:voxelc-adapter:test` to verify tests pass.
 
-- [ ] Task: Add wave-coalesced 3x3 `LightGrid` sampling to `blit_voxel.slang` (FR-3.2)
+- [~] Task: Add wave-coalesced 3x3 `LightGrid` sampling to `blit_voxel.slang` (FR-3.2)
   - [ ] Write failing shader contract test verifying `blit_voxel.slang` uses `WaveActiveAllEqual` on `localVoxel` + `WaveReadLaneFirst` for coalesced 3x3 `LightGrid` fetches and compiles to valid SPIR-V 1.5.
   - [ ] Implement wave-uniform `(primId, localVoxel)` fast path in `blit_voxel.slang` (fetching the 9 `LightGrid` neighbors on `WaveIsFirstLane()` and broadcasting via `WaveReadLaneFirst`, keeping per-pixel `localFrac` B-Spline & `SampleGrad` exact).
   - [ ] Run `:voxelc-core:test` to verify Slang SPIR-V 1.5 compilation and contract tests pass.

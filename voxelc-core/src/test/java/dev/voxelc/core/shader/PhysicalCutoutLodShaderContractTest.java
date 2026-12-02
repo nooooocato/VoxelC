@@ -68,4 +68,30 @@ final class PhysicalCutoutLodShaderContractTest {
         SpirvTestAssertions.assertStructArrayStride(setupSpirv.bytecode(), "GeneralQuad", 80);
         SpirvTestAssertions.assertStructArrayStride(setupSpirv.bytecode(), "FrameUniforms", 272);
     }
+
+    @Test
+    void quadSetupAppliesEarlyDistanceCullingOpaquePromotionAndOverlayCulling() throws IOException {
+        String common = Files.readString(
+                Path.of("src/main/resources/assets/voxelc/shaders/common/quad_setup_common.slang"),
+                StandardCharsets.UTF_8);
+        assertTrue(common.contains("shouldDistanceCullCutoutLod("),
+                "quad_setup_common.slang must expose shouldDistanceCullCutoutLod");
+
+        String quadSetup = Files.readString(
+                Path.of("src/main/resources/assets/voxelc/shaders/passes/quad_setup.slang"),
+                StandardCharsets.UTF_8);
+        int earlyCullIdx = quadSetup.indexOf("shouldDistanceCullCutoutLod(");
+        int preSetupIdx = quadSetup.indexOf("preSetupClipQuad(");
+        int stream1PreSetupIdx = quadSetup.indexOf("preSetupClipQuad(", quadSetup.indexOf("processStream1Quad("));
+        assertTrue(earlyCullIdx >= 0 && preSetupIdx >= 0 && earlyCullIdx < stream1PreSetupIdx,
+                "Early Cutout LOD distance culling must run BEFORE preSetupClipQuad in processStream1Quad");
+        assertTrue(quadSetup.contains("CUTOUT_LOD_SHELL_0") && quadSetup.contains("RENDER_LAYER_OPAQUE"),
+                "quad_setup.slang must promote small-area tag 1 quads to RENDER_LAYER_OPAQUE");
+        assertTrue(quadSetup.contains("CUTOUT_LOD_OVERLAY"),
+                "quad_setup.slang must support tag 7 overlay sub-pixel culling");
+
+        CompiledArtifact setupSpirv = compiler.compile(CompileRequest.classpath(
+                "passes/quad_setup", "quadSetupMain", ShaderStage.COMPUTE, ShaderCompileOptions.spirv15()));
+        SpirvTestAssertions.assertValidSpirv(setupSpirv.bytecode());
+    }
 }

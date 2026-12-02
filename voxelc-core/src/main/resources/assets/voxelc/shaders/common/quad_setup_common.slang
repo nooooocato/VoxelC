@@ -378,6 +378,70 @@ public uint decodeCutoutLodFlags(FrameUniforms frame)
     return (frame.tuningParams.w >> 24u) & 0xFFu;
 }
 
+// Early pre-transform distance culling for Cutout LOD shells (2..4) and clutter (5).
+// Uses deterministic primId hash dithering across +-ditherHalfBandMeters to avoid popping.
+public bool shouldDistanceCullCutoutLod(
+    FrameUniforms frame,
+    uint cutoutLodTag,
+    uint primId,
+    float3 centerCamRel)
+{
+    if (cutoutLodTag < CUTOUT_LOD_SHELL_1 || cutoutLodTag > CUTOUT_LOD_CLUTTER)
+    {
+        return false;
+    }
+    let requiredFlags = CUTOUT_LOD_FLAG_ENABLED | CUTOUT_LOD_FLAG_DISTANCE_CULL;
+    if ((decodeCutoutLodFlags(frame) & requiredFlags) != requiredFlags)
+    {
+        return false;
+    }
+
+    uint maxDist = 0u;
+    if (cutoutLodTag == CUTOUT_LOD_SHELL_1)
+    {
+        maxDist = decodeCutoutLodShell1Dist(frame);
+    }
+    else if (cutoutLodTag == CUTOUT_LOD_SHELL_2)
+    {
+        maxDist = decodeCutoutLodShell2Dist(frame);
+    }
+    else if (cutoutLodTag == CUTOUT_LOD_SHELL_3)
+    {
+        maxDist = decodeCutoutLodShell3Dist(frame);
+    }
+    else
+    {
+        maxDist = decodeCutoutLodClutterDist(frame);
+    }
+    if (maxDist == 0u)
+    {
+        return false;
+    }
+
+    uint h = primId * 747796405u + 2891336453u;
+    h = ((h >> ((h >> 28u) + 4u)) ^ h) * 277803737u;
+    h = (h >> 22u) ^ h;
+    let u01 = float(h & 0xFFFFu) * (1.0 / 65536.0);
+    let halfBand = float(decodeCutoutDitherHalfBandMeters(frame));
+    let distSq = dot(centerCamRel, centerCamRel);
+
+    if (cutoutLodTag == CUTOUT_LOD_CLUTTER)
+    {
+        let startDist = float(maxDist);
+        if (distSq <= startDist * startDist)
+        {
+            return false;
+        }
+        let fadeSpan = max(halfBand * 4.0, 16.0);
+        let dist = sqrt(distSq);
+        let keepProb = saturate(1.0 - (dist - startDist) / fadeSpan);
+        return u01 >= keepProb;
+    }
+
+    let ditheredDist = max(0.0, float(maxDist) + (u01 * 2.0 - 1.0) * halfBand);
+    return distSq > (ditheredDist * ditheredDist);
+}
+
 public bool shouldMicroRasterize(ClipSetupResult setup, uint maxPixels)
 {
     let rectW = uint(setup.pixelRect.z - setup.pixelRect.x + 1);

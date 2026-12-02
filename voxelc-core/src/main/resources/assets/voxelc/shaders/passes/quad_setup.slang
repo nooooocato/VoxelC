@@ -152,10 +152,19 @@ void processStream1Quad(
 {
     let gq = uStaticGeneralQuads[generalQuadOffset + localIdx];
     let renderLayer = getGeneralRenderLayer(gq);
+    let cutoutLodTag = getGeneralCutoutLodTag(gq);
     let primId = packStaticPrimId(PRIM_STREAM_STATIC_GENERAL, slot, localIdx);
+    let quadOriginCamRel = secOrigin + gq.origin;
+    if (cutoutLodTag != CUTOUT_LOD_PROTECTED
+        && shouldDistanceCullCutoutLod(
+            frame, cutoutLodTag, primId, quadOriginCamRel + 0.5 * (gq.edgeU + gq.edgeV)))
+    {
+        return;
+    }
+
     let isTriangle = isGeneralTriangle(gq);
     let pre = preSetupClipQuad(
-        secOrigin + gq.origin,
+        quadOriginCamRel,
         gq.edgeU,
         gq.edgeV,
         frame.camRelViewProj,
@@ -168,7 +177,7 @@ void processStream1Quad(
         return;
     }
 
-    let setup = finalizeClipQuad(
+    var setup = finalizeClipQuad(
         pre,
         frame.viewportAndTiles.xy,
         isGeneralDoubleSided(gq),
@@ -182,13 +191,36 @@ void processStream1Quad(
         return;
     }
 
-    if (renderLayer == RENDER_LAYER_OPAQUE && shouldMicroRasterize(setup, decodeMicroMaxPixels(frame)))
+    var effectiveLayer = renderLayer;
+    let lodFlags = decodeCutoutLodFlags(frame);
+    if ((lodFlags & CUTOUT_LOD_FLAG_ENABLED) != 0u && effectiveLayer == RENDER_LAYER_CUTOUT)
+    {
+        if (cutoutLodTag == CUTOUT_LOD_OVERLAY && (lodFlags & CUTOUT_LOD_FLAG_OVERLAY_CULL) != 0u)
+        {
+            let overlayMaxPx = decodeCutoutOverlayCullMaxPixels(frame);
+            if (overlayMaxPx > 0u && setup.pixelArea <= overlayMaxPx)
+            {
+                return;
+            }
+        }
+        else if (cutoutLodTag == CUTOUT_LOD_SHELL_0 && (lodFlags & CUTOUT_LOD_FLAG_OPAQUE_PROMO) != 0u)
+        {
+            let promoMaxPx = decodeCutoutOpaquePromoMaxPixels(frame);
+            if (promoMaxPx > 0u && setup.pixelArea <= promoMaxPx)
+            {
+                effectiveLayer = RENDER_LAYER_OPAQUE;
+                setup.rq.rasterFlags = (RENDER_LAYER_OPAQUE & 0x3u) | (setup.rq.rasterFlags & ~0x3u);
+            }
+        }
+    }
+
+    if (effectiveLayer == RENDER_LAYER_OPAQUE && shouldMicroRasterize(setup, decodeMicroMaxPixels(frame)))
     {
         rasterizeMicroQuadOpaque(
             setup.rq, setup.pixelRect, frame.viewportAndTiles, uVisBuffer, uTileTotalCounts);
         addMicroQuadDiagWave(uDiagCounters);
     }
-    else if (renderLayer == RENDER_LAYER_CUTOUT && shouldMicroRasterize(setup, decodeMicroCutoutMaxPixels(frame)))
+    else if (effectiveLayer == RENDER_LAYER_CUTOUT && shouldMicroRasterize(setup, decodeMicroCutoutMaxPixels(frame)))
     {
         let maskId = getCutoutMaskId(gq, uMaterials);
         let cutoff = alphaCutoffFromMode(getGeneralAlphaCutoffMode(gq));
@@ -212,7 +244,7 @@ void processStream1Quad(
     }
     else
     {
-        let binLayer = renderLayer == RENDER_LAYER_TRANSLUCENT ? 1u : 0u;
+        let binLayer = effectiveLayer == RENDER_LAYER_TRANSLUCENT ? 1u : 0u;
         emitToBin(frame, setup.rq, setup.pixelRect, binLayer);
     }
 }

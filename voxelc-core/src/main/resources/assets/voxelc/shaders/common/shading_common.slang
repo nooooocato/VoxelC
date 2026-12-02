@@ -286,6 +286,44 @@ public float sampleGeneralQuadAlpha(
     return texA * vertA;
 }
 
+// Alpha-hole RGB fallback for promoted Shell 0 (tag 1) leaves hitting a transparent PNG texel.
+// Uses a sprite-centered higher-mip fetch first, falling back to 4 interior SampleLevel(0) taps
+// so distant foliage never turns black even with mipmap=0 or custom resource packs.
+float3 sampleCutoutShellHoleFallbackRgb(GeneralQuad gq, Sampler2D<float4> albedoSampler)
+{
+    let centerUv = gq.uvOrigin + 0.5 * (gq.uvAxisU + gq.uvAxisV);
+    let mipCenter = albedoSampler.SampleGrad(centerUv, 0.25 * gq.uvAxisU, 0.25 * gq.uvAxisV);
+    if (mipCenter.a >= 0.75)
+    {
+        return mipCenter.rgb;
+    }
+
+    var rgbSum = float3(0.0, 0.0, 0.0);
+    var weightSum = 0.0;
+    float2 offsets[4] = {
+        float2(0.25, 0.25),
+        float2(0.75, 0.25),
+        float2(0.25, 0.75),
+        float2(0.75, 0.75)
+    };
+    [unroll]
+    for (int i = 0; i < 4; ++i)
+    {
+        let s = albedoSampler.SampleLevel(
+            gq.uvOrigin + offsets[i].x * gq.uvAxisU + offsets[i].y * gq.uvAxisV, 0.0);
+        if (s.a >= 0.5)
+        {
+            rgbSum += s.rgb;
+            weightSum += 1.0;
+        }
+    }
+    if (weightSum > 0.0)
+    {
+        return rgbSum / weightSum;
+    }
+    return mipCenter.rgb;
+}
+
 // Shared pixel shading routine for Stream 1 & Stream 2 GeneralQuads (Spec 4.4 & 6.1).
 // Used by both blit_general and raster_translucent deferred K-buffer flush.
 public float4 shadeGeneralQuadPixel(
@@ -325,7 +363,11 @@ public float4 shadeGeneralQuadPixel(
     float2 dtexDy;
     evalAffineUvAndDerivs(gq.uvOrigin, gq.uvAxisU, gq.uvAxisV, evalUv, evalDuvDx, evalDuvDy, texUv, dtexDx, dtexDy);
 
-    let texSample = albedoSampler.SampleGrad(texUv, dtexDx, dtexDy);
+    var texSample = albedoSampler.SampleGrad(texUv, dtexDx, dtexDy);
+    if (!isDynamic && getGeneralCutoutLodTag(gq) == CUTOUT_LOD_SHELL_0 && texSample.a < 0.5)
+    {
+        texSample.rgb = sampleCutoutShellHoleFallbackRgb(gq, albedoSampler);
+    }
     let vertColor = unpackRgba8(gq.packedColor);
     var albedo = debugModeId == DEBUG_MODE_WHITE_AO
         ? float4(1.0, 1.0, 1.0, texSample.a * vertColor.a)

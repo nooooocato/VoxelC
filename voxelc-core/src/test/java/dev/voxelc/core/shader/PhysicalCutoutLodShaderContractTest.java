@@ -94,4 +94,20 @@ final class PhysicalCutoutLodShaderContractTest {
                 "passes/quad_setup", "quadSetupMain", ShaderStage.COMPUTE, ShaderCompileOptions.spirv15()));
         SpirvTestAssertions.assertValidSpirv(setupSpirv.bytecode());
     }
+
+    @Test
+    void shadingCommonAppliesAlphaHoleRgbFallbackForPromotedShell0Quads() throws IOException {
+        String shadingCommon = Files.readString(
+                Path.of("src/main/resources/assets/voxelc/shaders/common/shading_common.slang"),
+                StandardCharsets.UTF_8);
+        assertTrue(shadingCommon.contains("sampleCutoutShellHoleFallbackRgb("),
+                "shading_common.slang must implement sampleCutoutShellHoleFallbackRgb helper");
+        assertTrue(shadingCommon.contains("getGeneralCutoutLodTag(gq) == CUTOUT_LOD_SHELL_0")
+                        && shadingCommon.contains("texSample.a < 0.5"),
+                "shadeGeneralQuadPixel must apply hole RGB fallback for tag 1 pixels with texSample.a < 0.5");
+
+        CompiledArtifact blitSpirv = compiler.compile(CompileRequest.classpath(
+                "passes/blit_general", "blitGeneralMain", ShaderStage.COMPUTE, ShaderCompileOptions.spirv15()));
+        SpirvTestAssertions.assertValidSpirv(blitSpirv.bytecode());
+    }
 }

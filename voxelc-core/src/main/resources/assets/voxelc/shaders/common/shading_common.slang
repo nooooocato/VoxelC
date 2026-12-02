@@ -369,17 +369,10 @@ public float4 shadeGeneralQuadPixel(
     evalAffineUvAndDerivs(gq.uvOrigin, gq.uvAxisU, gq.uvAxisV, evalUv, evalDuvDx, evalDuvDy, texUv, dtexDx, dtexDy);
 
     var texSample = albedoSampler.SampleGrad(texUv, dtexDx, dtexDy);
-    let isShell0Cutout = !isDynamic && getGeneralCutoutLodTag(gq) == CUTOUT_LOD_SHELL_0;
-    let foliageBlurT = isShell0Cutout
-        ? invDistSCurve(dot(camRelPos, camRelPos), 52.0, 160.0)
-        : 0.0;
-    if (isShell0Cutout && texSample.a < 0.9)
+    if (!isDynamic && getGeneralCutoutLodTag(gq) == CUTOUT_LOD_SHELL_0 && texSample.a < 0.5)
     {
-        let topBonus = normal.y > 0.5 ? 0.04 : 0.0;
-        let holeShade = min(1.0, lerp(0.84, 0.96, foliageBlurT) + topBonus);
-        let holeColor = sampleCutoutShellHoleFallbackRgb(gq, evalUv, foliageBlurT, albedoSampler) * holeShade;
-        let crispWeight = texSample.a < 0.5 ? 0.0 : saturate((texSample.a - 0.5) * 2.5);
-        texSample.rgb = lerp(holeColor, texSample.rgb, crispWeight);
+        let foliageBlurT = invDistSCurve(dot(camRelPos, camRelPos), 52.0, 160.0);
+        texSample.rgb = sampleCutoutShellHoleFallbackRgb(gq, evalUv, foliageBlurT, albedoSampler);
     }
     let vertColor = unpackRgba8(gq.packedColor);
     var albedo = debugModeId == DEBUG_MODE_WHITE_AO
@@ -422,19 +415,12 @@ public float4 shadeGeneralQuadPixel(
             }
             else
             {
-                var shade = evalBakedVertexShadeSmooth(gq.materialId, uv, isTri);
+                let shade = evalBakedVertexShadeSmooth(gq.materialId, uv, isTri);
                 let rawN = cross(gq.edgeU, gq.edgeV);
                 var surfN = dot(rawN, rawN) > 1e-12 ? normalize(rawN) : normal;
                 if (dot(surfN, camRelPos) > 0.0)
                 {
                     surfN = -surfN;
-                }
-                if (isShell0Cutout)
-                {
-                    // Soften harsh solid-block corner AO on outer canopy leaves (especially top
-                    // faces and distant promoted shells) so foliage stays airy instead of heavy.
-                    let aoLift = saturate(lerp(0.18, 0.48, foliageBlurT) + (surfN.y > 0.5 ? 0.16 : 0.0));
-                    shade = lerp(shade, max(shade, 0.92), aoLift);
                 }
                 let lightCoord = sampleSurfaceBSpline3x3Light(
                     lightGridWords, lightGridSlot, sectionLocalPos, surfN, 0.0);

@@ -381,9 +381,11 @@ public float4 shadeGeneralQuadPixel(
     evalAffineUvAndDerivs(gq.uvOrigin, gq.uvAxisU, gq.uvAxisV, evalUv, evalDuvDx, evalDuvDy, texUv, dtexDx, dtexDy);
 
     var texSample = albedoSampler.SampleGrad(texUv, dtexDx, dtexDy);
-    if (!isDynamic && getGeneralCutoutLodTag(gq) == CUTOUT_LOD_SHELL_0 && texSample.a < 0.5)
+    if (!isDynamic
+        && (getGeneralCutoutLodTag(gq) == CUTOUT_LOD_SHELL_0 || getGeneralCutoutLodTag(gq) == CUTOUT_LOD_SHELL_1)
+        && texSample.a < 0.5)
     {
-        let foliageBlurT = invDistSCurve(dot(camRelPos, camRelPos), 52.0, 160.0);
+        let foliageBlurT = invDistSCurve(dot(camRelPos, camRelPos), 40.0, 150.0);
         texSample.rgb = sampleCutoutShellHoleFallbackRgb(gq, evalUv, foliageBlurT, albedoSampler);
     }
     let vertColor = unpackRgba8(gq.packedColor);

@@ -268,7 +268,8 @@ void rasterizeBatch(
                                 rq.invH_row0, rq.invH_row1, rq.invH_row2, p.xy, duvDx, duvDy);
 
                             var maskRes = CUTOUT_MASK_INDETERMINATE;
-                            if (kEnableCutoutAlphaMask != 0u)
+                            let isMip0 = max(dot(duvDx, duvDx), dot(duvDy, duvDy)) < (1.0 / 256.0);
+                            if (kEnableCutoutAlphaMask != 0u && isMip0)
                             {
                                 let maskId = getCutoutMaskId(gq, uMaterials);
                                 maskRes = testCutoutAlphaMask(uCutoutAlphaMasks, maskId, quadUv);

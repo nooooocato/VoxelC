@@ -223,8 +223,10 @@ void processStream1Quad(
                 return;
             }
         }
-        else if (cutoutLodTag == CUTOUT_LOD_SHELL_0
-            && shouldPromoteCutoutShell0ToOpaque(frame, slot, gq, secOrigin, setup.pixelArea))
+        else if ((cutoutLodTag == CUTOUT_LOD_SHELL_0
+                && shouldPromoteCutoutShell0ToOpaque(frame, slot, gq, secOrigin, setup.pixelArea))
+            || (cutoutLodTag == CUTOUT_LOD_SHELL_1
+                && shouldPromoteCutoutShell1ToOpaque(frame, slot, gq, secOrigin)))
         {
             effectiveLayer = RENDER_LAYER_OPAQUE;
             setup.rq.rasterFlags = (RENDER_LAYER_OPAQUE & 0x3u) | (setup.rq.rasterFlags & ~0x3u);

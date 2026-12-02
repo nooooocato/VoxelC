@@ -15,12 +15,12 @@ final class BiomePaletteTrimTest {
     void trimsTrailingDefaultEntriesAndRetainsAtLeastOneSlot() {
         int[] single = new int[256];
         Arrays.fill(single, 0xFFFFFFFF);
-        assertEquals(1, VoxelCGpuBridge.effectiveBiomePaletteCount(single));
+        assertEquals(1, SectionUploadController.effectiveBiomePaletteCount(single));
 
         int[] threeBiomes = new int[256];
         Arrays.fill(threeBiomes, 0xFFFFFFFF);
         threeBiomes[1] = 0xFF55AA33;
         threeBiomes[2] = 0xFF2288FF;
-        assertEquals(3, VoxelCGpuBridge.effectiveBiomePaletteCount(threeBiomes));
+        assertEquals(3, SectionUploadController.effectiveBiomePaletteCount(threeBiomes));
     }
 }

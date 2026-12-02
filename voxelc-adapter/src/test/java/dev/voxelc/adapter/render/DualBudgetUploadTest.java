@@ -46,10 +46,10 @@ final class DualBudgetUploadTest {
 
             List<Integer> uploadedX = new ArrayList<>();
             AtomicLong clockNanos = new AtomicLong(1_000_000L);
-            int uploaded = VoxelCGpuBridge.drainWithDualBudget(
+            int uploaded = SectionUploadController.drainWithDualBudget(
                     coordinator,
                     64,
-                    VoxelCGpuBridge.DEFAULT_UPLOAD_TIME_BUDGET_NANOS,
+                    SectionUploadController.DEFAULT_UPLOAD_TIME_BUDGET_NANOS,
                     6L << 20,
                     () -> 1L << 20,
                     () -> clockNanos.addAndGet(10_000L),
@@ -74,7 +74,7 @@ final class DualBudgetUploadTest {
 
             AtomicLong clockNanos = new AtomicLong(0L);
             List<Integer> uploadedX = new ArrayList<>();
-            int uploaded = VoxelCGpuBridge.drainWithDualBudget(
+            int uploaded = SectionUploadController.drainWithDualBudget(
                     coordinator,
                     64,
                     800_000L,
@@ -106,7 +106,7 @@ final class DualBudgetUploadTest {
 
             AtomicLong stagingUsed = new AtomicLong(6L << 20); // Already at 75% watermark!
             List<Integer> uploadedX = new ArrayList<>();
-            int uploaded = VoxelCGpuBridge.drainWithDualBudget(
+            int uploaded = SectionUploadController.drainWithDualBudget(
                     coordinator,
                     64,
                     800_000L,

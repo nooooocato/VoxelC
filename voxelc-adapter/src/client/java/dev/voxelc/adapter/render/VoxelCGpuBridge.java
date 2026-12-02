@@ -2,18 +2,10 @@ package dev.voxelc.adapter.render;
 
 import com.mojang.blaze3d.pipeline.RenderTarget;
 import com.mojang.blaze3d.systems.RenderSystem;
-import com.mojang.renderpearl.api.device.GpuDevice;
-import com.mojang.renderpearl.backend.api.GpuDeviceBackend;
-import com.mojang.renderpearl.backend.vulkan.VulkanCommandEncoder;
-import com.mojang.renderpearl.backend.vulkan.VulkanDevice;
 import dev.voxelc.adapter.backend.RenderpearlCameraExtractor;
 import dev.voxelc.adapter.backend.RenderpearlResolveBridge;
 import dev.voxelc.adapter.port.ResolveTargetPort;
-import dev.voxelc.adapter.mixin.FrontendGpuDeviceAccessor;
-import dev.voxelc.adapter.mixin.VulkanCommandEncoderAccessor;
-import dev.voxelc.adapter.mixin.VulkanDeviceAccessor;
 import dev.voxelc.adapter.world.BlockMaterialRegistry;
-import dev.voxelc.adapter.world.SubchunkExtractor;
 import dev.voxelc.adapter.world.TerrainCoordinator;
 import dev.voxelc.api.DebugViewMode;
 import dev.voxelc.core.VoxelCCore;
@@ -22,16 +14,11 @@ import dev.voxelc.core.arena.ArenaPoolId;
 import dev.voxelc.core.arena.VmaRegionArena;
 import dev.voxelc.core.config.TerrainConfig;
 import dev.voxelc.core.layout.FrameUniformsLayout;
-import dev.voxelc.core.layout.GeneralQuadLayout;
 import dev.voxelc.core.layout.MaterialEntryLayout;
 import dev.voxelc.core.layout.MaterialVariantLayout;
-import dev.voxelc.core.layout.QuadData;
 import dev.voxelc.core.layout.PrimId;
 import dev.voxelc.core.layout.ShadingUniformsLayout;
 import dev.voxelc.core.material.MaterialTable;
-import dev.voxelc.core.meshing.GreedyMesher;
-import dev.voxelc.core.meshing.SectionSnapshot;
-import dev.voxelc.core.meshing.VoxelCoords;
 import dev.voxelc.compiler.api.CompileRequest;
 import dev.voxelc.compiler.api.CompiledArtifact;
 import dev.voxelc.compiler.api.ShaderCompileOptions;
@@ -85,19 +72,12 @@ final class VoxelCGpuBridge implements AutoCloseable {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(VoxelCCore.modId());
     private static final int MAX_INDICES_PER_BIN = 2_097_152;
-    static final long DEFAULT_UPLOAD_TIME_BUDGET_NANOS = 2_000_000L;
-    static final double DEFAULT_STAGING_WATERMARK_RATIO = 0.75;
 
     private final ByteBuffer frameUniformsBuf =
             ByteBuffer.allocateDirect(FrameUniformsLayout.BYTE_SIZE).order(ByteOrder.LITTLE_ENDIAN);
     private final ByteBuffer shadingUniformsBuf =
             ByteBuffer.allocateDirect(ShadingUniformsLayout.BYTE_SIZE).order(ByteOrder.LITTLE_ENDIAN);
-    private final ByteBuffer occupancyScratch =
-            ByteBuffer.allocate(VoxelCoords.OCCUPANCY_WORDS * Long.BYTES).order(ByteOrder.LITTLE_ENDIAN);
-    private final ByteBuffer lightGridScratch =
-            ByteBuffer.allocate(VoxelCoords.PADDED_VOLUME).order(ByteOrder.LITTLE_ENDIAN);
-    private final ByteBuffer biomePaletteScratch =
-            ByteBuffer.allocate(256 * Integer.BYTES).order(ByteOrder.LITTLE_ENDIAN);
+    private final SectionUploadController sectionUploadController = new SectionUploadController();
 
     private final SectionSortOrder sectionSortOrder = new SectionSortOrder();
     private final VanillaVisibilityBridge vanillaVisibilityBridge = new VanillaVisibilityBridge();
@@ -124,7 +104,6 @@ final class VoxelCGpuBridge implements AutoCloseable {
     private int uploadedMaterialVersion = -1;
     private boolean sectionSortDirty;
     private boolean hiZPyramidPrimed;
-    private boolean loggedFirstSectionUpload;
     private boolean loggedFirstDispatch;
     private boolean loggedSkippedFrameWarning;
     private boolean loggedMissingMainTargetWarning;
@@ -259,131 +238,13 @@ final class VoxelCGpuBridge implements AutoCloseable {
         if (arena == null || runtime == null || closed) {
             return;
         }
-        int camSecX = camFrame != null ? Math.floorDiv((int) Math.floor(camFrame.camPosX()), 16) : 0;
-        int camSecY = camFrame != null ? Math.floorDiv((int) Math.floor(camFrame.camPosY()), 16) : 0;
-        int camSecZ = camFrame != null ? Math.floorDiv((int) Math.floor(camFrame.camPosZ()), 16) : 0;
-        long stagingWatermarkBytes = (long) (runtime.stagingSlabCapacityBytes() * DEFAULT_STAGING_WATERMARK_RATIO);
-
-        int uploadedCount = drainWithDualBudget(
-                coordinator,
-                maxUploads,
-                DEFAULT_UPLOAD_TIME_BUDGET_NANOS,
-                stagingWatermarkBytes,
-                runtime::stagingSlabUsedBytes,
-                System::nanoTime,
-                sec -> uploadCompletedSection(sec, camSecX, camSecY, camSecZ, frameIndex));
-
-        if (!loggedFirstSectionUpload && uploadedCount > 0 && arena.residentCount() > 0) {
-            loggedFirstSectionUpload = true;
-            LOGGER.info("VoxelC uploaded first {} sections (total resident={}, allocatedQuadSlots={}).",
-                    uploadedCount, arena.residentCount(), allocatedQuadSlots);
+        boolean uploaded = sectionUploadController.drainAndUploadSections(
+                arena, runtime, coordinator, maxUploads, frameIndex, camFrame,
+                hasLastCamera, lastFrustumPlanes, lastCamX, lastCamY, lastCamZ);
+        if (uploaded) {
+            allocatedQuadSlots = arena.allocatedVoxelQuadSlots();
+            sectionSortDirty = true;
         }
-    }
-
-    static int drainWithDualBudget(
-            TerrainCoordinator coordinator,
-            int maxUploads,
-            long timeBudgetNanos,
-            long stagingWatermarkBytes,
-            LongSupplier stagingUsedBytesSupplier,
-            LongSupplier nanoTimeSupplier,
-            Consumer<TerrainCoordinator.CompletedSection> uploader) {
-        long startNanos = nanoTimeSupplier.getAsLong();
-        int uploaded = 0;
-        TerrainCoordinator.CompletedSection prio;
-        while ((prio = coordinator.pollPriorityUpload()) != null) {
-            uploader.accept(prio);
-            uploaded++;
-            if (uploaded >= 1
-                    && ((nanoTimeSupplier.getAsLong() - startNanos) >= timeBudgetNanos
-                    || stagingUsedBytesSupplier.getAsLong() >= stagingWatermarkBytes)) {
-                break;
-            }
-        }
-        int bgUploaded = 0;
-        while (bgUploaded < maxUploads) {
-            if (uploaded >= 1
-                    && ((nanoTimeSupplier.getAsLong() - startNanos) >= timeBudgetNanos
-                    || stagingUsedBytesSupplier.getAsLong() >= stagingWatermarkBytes)) {
-                break;
-            }
-            TerrainCoordinator.CompletedSection bg = coordinator.pollBackgroundUpload();
-            if (bg == null) {
-                break;
-            }
-            uploader.accept(bg);
-            uploaded++;
-            bgUploaded++;
-        }
-        coordinator.pumpQueuedSections();
-        return uploaded;
-    }
-
-    private void uploadCompletedSection(
-            TerrainCoordinator.CompletedSection sec,
-            int camSecX,
-            int camSecY,
-            int camSecZ,
-            long frameIndex) {
-        dev.voxelc.adapter.world.BackgroundSectionPacker.PackedSectionPayload packed = sec.packed();
-        ByteBuffer voxelBuf;
-        int voxelQuadCount;
-        ByteBuffer generalBuf;
-        int generalQuadCount;
-        ByteBuffer occBuf;
-        ByteBuffer lightBuf;
-        ByteBuffer biomeBuf;
-        boolean hasTranslucent;
-
-        if (packed != null) {
-            voxelQuadCount = packed.voxelQuadCount();
-            voxelBuf = ByteBuffer.wrap(packed.voxelQuads()).order(ByteOrder.LITTLE_ENDIAN);
-            generalQuadCount = packed.generalQuadCount();
-            generalBuf = ByteBuffer.wrap(packed.generalQuads()).order(ByteOrder.LITTLE_ENDIAN);
-            occBuf = ByteBuffer.wrap(packed.occupancy()).order(ByteOrder.LITTLE_ENDIAN);
-            lightBuf = ByteBuffer.wrap(packed.lightGrid()).order(ByteOrder.LITTLE_ENDIAN);
-            biomeBuf = ByteBuffer.wrap(packed.biomePalette(), 0, packed.biomePaletteBytes())
-                    .order(ByteOrder.LITTLE_ENDIAN);
-            hasTranslucent = packed.hasTranslucent();
-        } else {
-            SubchunkExtractor.ExtractedSection ext = sec.extracted();
-            SectionSnapshot snap = ext.snapshot();
-            GreedyMesher.MeshResult mesh = GreedyMesher.mesh(snap);
-            List<QuadData> voxelQuads = mesh.quads();
-            List<GeneralQuadLayout.GeneralQuad> generalQuads = ext.stream1Quads();
-            voxelQuadCount = voxelQuads.size();
-            voxelBuf = packVoxelQuads(voxelQuads);
-            generalQuadCount = generalQuads.size();
-            generalBuf = packGeneralQuads(generalQuads);
-            packOccupancy(mesh.occupancyBitmap());
-            packLightGrid(snap.lightGrid());
-            packBiomePalette(snap.biomePalette());
-            occBuf = occupancyScratch;
-            lightBuf = lightGridScratch;
-            biomeBuf = biomePaletteScratch;
-            hasTranslucent = generalQuads.stream()
-                    .anyMatch(q -> GeneralQuadLayout.renderLayer(q.packedMeta()) == GeneralQuadLayout.LAYER_TRANSLUCENT);
-        }
-
-        VmaRegionArena.ResidentSection uploaded = arena.uploadSection(
-                new VmaRegionArena.SectionKey(sec.sectionX(), sec.sectionY(), sec.sectionZ()),
-                voxelBuf, voxelQuadCount,
-                generalBuf, generalQuadCount,
-                occBuf,
-                lightBuf,
-                biomeBuf,
-                hasTranslucent,
-                frameIndex,
-                key -> !hasLastCamera || SectionFrustumCuller.intersectsSection(
-                        lastFrustumPlanes, key.sx(), key.sy(), key.sz(), lastCamX, lastCamY, lastCamZ),
-                key -> chebyshevDistXz(key, camSecX, camSecZ)
-        );
-        allocatedQuadSlots = arena.allocatedVoxelQuadSlots();
-        sectionSortDirty = true;
-    }
-
-    private static int chebyshevDistXz(VmaRegionArena.SectionKey key, int camSecX, int camSecZ) {
-        return Math.max(Math.abs(key.sx() - camSecX), Math.abs(key.sz() - camSecZ));
     }
 
     /** @return {@code true} if the given section is currently resident in {@link VmaRegionArena}. */
@@ -493,7 +354,7 @@ final class VoxelCGpuBridge implements AutoCloseable {
                     60L,
                     key -> SectionFrustumCuller.intersectsSection(
                             lastFrustumPlanes, key.sx(), key.sy(), key.sz(), lastCamX, lastCamY, lastCamZ),
-                    key -> chebyshevDistXz(key, camSecX, camSecZ)
+                    key -> SectionUploadController.chebyshevDistXz(key, camSecX, camSecZ)
             );
             if (evicted > 0) {
                 allocatedQuadSlots = arena.allocatedVoxelQuadSlots();
@@ -691,7 +552,7 @@ final class VoxelCGpuBridge implements AutoCloseable {
         allocatedQuadSlots = 0;
         lastDispatchedSectionSlots = 0;
         hiZPyramidPrimed = false;
-        loggedFirstSectionUpload = false;
+        sectionUploadController.resetFirstUploadLog();
     }
 
     VoxelCGpuTelemetry telemetry() {
@@ -717,90 +578,6 @@ final class VoxelCGpuBridge implements AutoCloseable {
     static void uploadBaselineMaterialTable(ArenaPoolBackend backend) {
         Objects.requireNonNull(backend, "backend");
         BlockMaterialRegistry.shared().uploadTo(backend);
-    }
-
-    static VkDevice tryUnwrapVkDevice() {
-        VulkanDevice vd = unwrapVulkanDevice();
-        return vd != null ? ((VulkanDeviceAccessor) (Object) vd).voxelc$getVkDevice() : null;
-    }
-
-    static VkCommandBuffer tryUnwrapCommandBuffer() {
-        VulkanDevice vd = unwrapVulkanDevice();
-        if (vd == null) {
-            return null;
-        }
-        VulkanCommandEncoder encoder = ((VulkanDeviceAccessor) (Object) vd).voxelc$getCommandEncoder();
-        return encoder != null ? ((VulkanCommandEncoderAccessor) (Object) encoder).voxelc$getCurrentCommandBuffer() : null;
-    }
-
-    private static VulkanDevice unwrapVulkanDevice() {
-        GpuDevice gpu = RenderSystem.tryGetDevice();
-        if (gpu == null) {
-            return null;
-        }
-        GpuDeviceBackend backend = ((FrontendGpuDeviceAccessor) (Object) gpu).voxelc$getBackend();
-        return backend instanceof VulkanDevice vd ? vd : null;
-    }
-
-    private static ByteBuffer packVoxelQuads(List<QuadData> quads) {
-        if (quads.isEmpty()) {
-            return ByteBuffer.allocate(0);
-        }
-        ByteBuffer buf = ByteBuffer.allocate(quads.size() * QuadData.BYTE_SIZE).order(ByteOrder.LITTLE_ENDIAN);
-        for (int i = 0; i < quads.size(); i++) {
-            quads.get(i).writeTo(buf, i * QuadData.BYTE_SIZE);
-        }
-        buf.position(0).limit(quads.size() * QuadData.BYTE_SIZE);
-        return buf;
-    }
-
-    private static ByteBuffer packGeneralQuads(List<GeneralQuadLayout.GeneralQuad> quads) {
-        if (quads.isEmpty()) {
-            return ByteBuffer.allocate(0);
-        }
-        ByteBuffer buf = ByteBuffer.allocate(quads.size() * GeneralQuadLayout.BYTE_SIZE).order(ByteOrder.LITTLE_ENDIAN);
-        for (int i = 0; i < quads.size(); i++) {
-            GeneralQuadLayout.writeTo(quads.get(i), buf, i * GeneralQuadLayout.BYTE_SIZE);
-        }
-        buf.position(0).limit(quads.size() * GeneralQuadLayout.BYTE_SIZE);
-        return buf;
-    }
-
-    private void packOccupancy(long[] words) {
-        occupancyScratch.clear();
-        for (int i = 0; i < VoxelCoords.OCCUPANCY_WORDS; i++) {
-            occupancyScratch.putLong(i * Long.BYTES, words[i]);
-        }
-        occupancyScratch.position(0).limit(VoxelCoords.OCCUPANCY_WORDS * Long.BYTES);
-    }
-
-    private void packLightGrid(byte[] lightGrid) {
-        lightGridScratch.clear();
-        lightGridScratch.put(lightGrid, 0, VoxelCoords.PADDED_VOLUME);
-        lightGridScratch.position(0).limit(VoxelCoords.PADDED_VOLUME);
-    }
-
-    static int effectiveBiomePaletteCount(int[] palette) {
-        if (palette == null || palette.length == 0) {
-            return 0;
-        }
-        int lastUsed = 0;
-        for (int i = palette.length - 1; i >= 1; i--) {
-            if (palette[i] != 0xFFFFFFFF) {
-                lastUsed = i;
-                break;
-            }
-        }
-        return lastUsed + 1;
-    }
-
-    private void packBiomePalette(int[] palette) {
-        biomePaletteScratch.clear();
-        int count = effectiveBiomePaletteCount(palette);
-        for (int i = 0; i < count; i++) {
-            biomePaletteScratch.putInt(i * Integer.BYTES, palette[i]);
-        }
-        biomePaletteScratch.position(0).limit(count * Integer.BYTES);
     }
 
     @Override

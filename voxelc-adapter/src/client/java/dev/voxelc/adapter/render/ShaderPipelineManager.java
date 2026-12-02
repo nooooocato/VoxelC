@@ -1,5 +1,6 @@
 package dev.voxelc.adapter.render;
 
+import dev.voxelc.adapter.backend.RenderpearlVulkanBackendPort;
 import dev.voxelc.api.HardwareSnapshot;
 import dev.voxelc.compiler.api.CompileRequest;
 import dev.voxelc.compiler.api.CompiledArtifact;
@@ -412,7 +413,7 @@ public final class ShaderPipelineManager implements AutoCloseable {
         if (ctx.deviceHandle() == 0L) {
             return bundle;
         }
-        VkDevice vkDevice = VoxelCGpuBridge.tryUnwrapVkDevice();
+        VkDevice vkDevice = RenderpearlVulkanBackendPort.tryUnwrapVkDevice();
         if (vkDevice == null) {
             return bundle;
         }

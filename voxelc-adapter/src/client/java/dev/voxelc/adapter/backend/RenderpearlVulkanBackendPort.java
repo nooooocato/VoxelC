@@ -108,6 +108,21 @@ public final class RenderpearlVulkanBackendPort implements VulkanBackendPort {
         }
     }
 
+    /** Returns the active Renderpearl {@link VkDevice}, or {@code null} if unavailable. */
+    public static VkDevice tryUnwrapVkDevice() {
+        return LiveRenderpearlProbeSource.unwrapVkDevice();
+    }
+
+    /** Returns the active Renderpearl {@link VkCommandBuffer}, or {@code null} if unavailable. */
+    public static VkCommandBuffer tryUnwrapCommandBuffer() {
+        VulkanDevice vd = LiveRenderpearlProbeSource.unwrapVulkanDevice();
+        if (vd == null) {
+            return null;
+        }
+        VulkanCommandEncoder encoder = ((VulkanDeviceAccessor) (Object) vd).voxelc$getCommandEncoder();
+        return encoder != null ? ((VulkanCommandEncoderAccessor) (Object) encoder).voxelc$getCurrentCommandBuffer() : null;
+    }
+
     private final BackendProbeSource source;
     private volatile ProbeResult cachedProbeResult;
 

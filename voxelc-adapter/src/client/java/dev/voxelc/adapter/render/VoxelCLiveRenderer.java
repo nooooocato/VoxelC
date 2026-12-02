@@ -605,8 +605,8 @@ public final class VoxelCLiveRenderer implements AutoCloseable {
         }
         loggedDispatchUnavailableWarning = false;
 
-        VkDevice vkDevice = VoxelCGpuBridge.tryUnwrapVkDevice();
-        VkCommandBuffer vkCmd = VoxelCGpuBridge.tryUnwrapCommandBuffer();
+        VkDevice vkDevice = RenderpearlVulkanBackendPort.tryUnwrapVkDevice();
+        VkCommandBuffer vkCmd = RenderpearlVulkanBackendPort.tryUnwrapCommandBuffer();
         if (vkDevice == null || vkCmd == null) {
             if (!loggedDispatchUnavailableWarning) {
                 loggedDispatchUnavailableWarning = true;

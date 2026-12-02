@@ -1,0 +1,52 @@
+# Implementation Plan: Native Visibility Graph, Pure-Compute Floor Bandwidth Optimization & Rendering Bug Fixes
+
+## Phase 1: Dual-Layer Tint Fix & 32-Chunk Arena High-Water Protection (FR-1 & FR-2)
+
+- [ ] Task: Fix dual-layer face tint extraction in `BlockMaterialRegistry` (FR-1)
+  - [ ] Write failing unit tests covering `detectFaceTint` and `findFirstQuad` when a tinted overlay quad appears before or after the untinted base quad, plus single-layer tinted faces (`grass_block` top / leaves).
+  - [ ] Update `BlockMaterialRegistry.detectFaceTint` and `findFirstQuad` to always select an untinted quad as `primary` and a tinted quad as `overlay` (`TINT_GRASS_SIDE`), falling back to `TINT_GRASS` only when all quads on the face are tinted.
+  - [ ] Run `:voxelc-adapter:test` to verify tests pass.
+
+- [ ] Task: Add high-water (>92%) capacity protection & non-throwing admission guard to `VmaRegionArena` (FR-2)
+  - [ ] Write failing unit tests in `voxelc-core` verifying that at >92% `maxResidentSections`, farther/out-of-frustum uploads cannot evict closer in-frustum sections and return a clean rejected status instead of throwing `IllegalStateException`.
+  - [ ] Implement high-water admission check and priority-protected eviction in `VmaRegionArena` + handle rejected uploads gracefully in `VoxelCGpuBridge` (without triggering `FALLBACK_ERROR` or dirty-requeue thrashing).
+  - [ ] Run `:voxelc-core:test` and `:voxelc-adapter:test` to verify tests pass.
+
+- [ ] Task: Phase Verification & Checkpoint (Refer to `workflow.md`)
+
+## Phase 2: Pure-Compute Floor / Close-Up Bandwidth Optimization — Option B (FR-3)
+
+- [ ] Task: Conditionally skip full-screen `blit_general` when no Stream 1/2 quads are active (FR-3.1)
+  - [ ] Write failing unit tests verifying `VulkanFrameExecutor` skips `BLIT_GENERAL` when both resident static general quads and dynamic quads are zero, and dispatches `BLIT_GENERAL` when either is non-zero.
+  - [ ] Track active static general quad presence in `VmaRegionArena` and gate `recordBlitGeneral` in `VulkanFrameExecutor` (also skipping `Pass.BLIT_GENERAL` timestamp when skipped).
+  - [ ] Run `:voxelc-core:test` and `:voxelc-adapter:test` to verify tests pass.
+
+- [ ] Task: Add wave-coalesced 3x3 `LightGrid` sampling to `blit_voxel.slang` (FR-3.2)
+  - [ ] Write failing shader contract test verifying `blit_voxel.slang` uses `WaveActiveAllEqual` on `localVoxel` + `WaveReadLaneFirst` for coalesced 3x3 `LightGrid` fetches and compiles to valid SPIR-V 1.5.
+  - [ ] Implement wave-uniform `(primId, localVoxel)` fast path in `blit_voxel.slang` (fetching the 9 `LightGrid` neighbors on `WaveIsFirstLane()` and broadcasting via `WaveReadLaneFirst`, keeping per-pixel `localFrac` B-Spline & `SampleGrad` exact).
+  - [ ] Run `:voxelc-core:test` to verify Slang SPIR-V 1.5 compilation and contract tests pass.
+
+- [ ] Task: Phase Verification & Checkpoint (Refer to `workflow.md`)
+
+## Phase 3: Native 15-Bit `SectionVisibilityGraph` & Synchronous CPU BFS in `voxelc-core` (FR-4.1 & FR-4.2)
+
+- [ ] Task: Implement `SectionVisibilityBuilder` (15-bit 6-face flood-fill) and per-slot storage in `VmaRegionArena` (FR-4.1)
+  - [ ] Write failing unit tests in `voxelc-core` covering empty sections (all 15 bits set), solid divider walls (opposite faces disconnected), 1-voxel tunnel openings (faces connected), and zero-allocation `ThreadLocal` reuse.
+  - [ ] Implement `SectionVisibilityBuilder` in `voxelc-core` (`dev.voxelc.core.visibility`) and store the `short[MAX_RESIDENT_SECTIONS]` mask array in `VmaRegionArena` (zero GPU struct layout changes).
+  - [ ] Run `:voxelc-core:test` to verify tests pass.
+
+- [ ] Task: Implement `SectionVisibilityTraverser` (zero-alloc synchronous CPU BFS with LOD/ultra-far decoupling) (FR-4.2)
+  - [ ] Write failing unit tests in `voxelc-core` verifying sealed underground cave culling, front-to-back Manhattan ordering, unconditional `dist <= 1` near-camera inclusion, bounded `bfsMaxDistance` with far/LOD section bypass into frustum output, and sparse `SectionSlotIndex` addressing across large world coordinates (`+-1024+`).
+  - [ ] Implement `SectionVisibilityTraverser` in `voxelc-core` (`dev.voxelc.core.visibility`) with pre-allocated primitive queues and slot-indexed `visited` bitset (zero per-frame heap allocation).
+  - [ ] Run `:voxelc-core:test` to verify tests pass.
+
+- [ ] Task: Phase Verification & Checkpoint (Refer to `workflow.md`)
+
+## Phase 4: Live Pipeline Integration, Legacy Bridge Removal & Final Quality Gates (FR-4.3)
+
+- [ ] Task: Wire `SectionVisibilityBuilder` and `SectionVisibilityTraverser` into `voxelc-adapter` and retire `VanillaVisibilityBridge` hard allow-list (FR-4.3)
+  - [ ] Write/update adapter unit tests verifying `BackgroundSectionPacker` computes & carries the 15-bit visibility mask, `VoxelCGpuBridge` dispatches using `SectionVisibilityTraverser` without calling `LevelRenderer.visibleSections()` or `collectMissingRecoveryNodes`, and camera-adjacent sections are never dropped.
+  - [ ] Wire `SectionVisibilityBuilder` into background section extraction/packing, switch `VoxelCGpuBridge` primary dispatch to `SectionVisibilityTraverser`, and remove the obsolete `VanillaVisibilityBridge` hard allow-list & dirty-recovery loop.
+  - [ ] Run full `./gradlew build` and `npx jscpd` (`--threshold 3`) across all 5 modules to verify 100% green tests and `< 3%` duplication.
+
+- [ ] Task: Phase Verification & Checkpoint (Refer to `workflow.md`)

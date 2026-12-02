@@ -1,0 +1,8 @@
+{
+  "track_id": "native_visibility_compute_opt_20261202",
+  "type": "feature",
+  "status": "new",
+  "created_at": "2026-12-02T08:41:30+08:00",
+  "updated_at": "2026-12-02T08:41:30+08:00",
+  "description": "Native 15-bit SectionVisibilityGraph & synchronous CPU BFS, pure-compute floor bandwidth optimization (Option B), dual-layer face tint fix, and 32-chunk Arena high-water capacity protection"
+}

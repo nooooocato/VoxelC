@@ -53,11 +53,17 @@ class VmaRegionArenaHighWaterTest {
             }
             assertEquals(24, arena.residentCount());
 
-            SectionKey outOfFrustum = new SectionKey(100, 0, 5); // !inFrustum (sz > 0)
+            SectionKey outOfFrustum = new SectionKey(100, 0, 5); // !inFrustum (sz > 0), dist > 2
             ResidentSection result = assertDoesNotThrow(() -> upload(arena, outOfFrustum, 1, 20L));
-            assertNull(result, "Out-of-frustum upload above 92% high-water must be rejected cleanly");
+            assertNull(result, "Far out-of-frustum upload above 92% high-water must be rejected cleanly");
             assertEquals(24, arena.residentCount());
             assertTrue(arena.findSection(new SectionKey(0, 0, 0)).isPresent());
+
+            // Immediate behind-camera section (dist <= 2) must STILL be admitted above 92% to prevent turn-around holes
+            SectionKey nearBehind = new SectionKey(0, 0, 1); // !inFrustum (sz > 0), dist = 1
+            ResidentSection admittedNear = assertDoesNotThrow(() -> upload(arena, nearBehind, 1, 21L));
+            assertNotNull(admittedNear, "Near-camera (dist <= 2) out-of-frustum section must be admitted");
+            assertEquals(25, arena.residentCount());
         }
     }
 

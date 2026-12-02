@@ -168,7 +168,10 @@ public final class SectionVisibilityTraverser {
                     if (tail < MAX_QUEUE_CAPACITY) {
                         if (slotVisitedStamp[nSlot] != stamp) {
                             slotVisitedStamp[nSlot] = stamp;
-                            slotVisitedFaces[nSlot] = (byte) nEntryBit;
+                            slotVisitedFaces[nSlot] =
+                                    arena.visibilityMask(nSlot) == SectionVisibilityBuilder.ALL_VISIBLE
+                                            ? (byte) 0x3F
+                                            : (byte) nEntryBit;
                             queueX[tail] = nx;
                             queueY[tail] = ny;
                             queueZ[tail] = nz;

@@ -158,7 +158,7 @@ public final class VmaRegionArena implements SectionSortOrder.ResidentSectionSou
             voxelQuadAllocator.free(existing.voxelQuadOffset(), existing.voxelQuadCount());
             generalQuadAllocator.free(existing.generalQuadOffset(), existing.generalQuadCount());
         } else {
-            if (isAboveHighWater() && !incomingInFrustum) {
+            if (isAboveHighWater() && !incomingInFrustum && incomingDist > 2) {
                 return null;
             }
             sectionSlot = allocatePoolWithEviction(

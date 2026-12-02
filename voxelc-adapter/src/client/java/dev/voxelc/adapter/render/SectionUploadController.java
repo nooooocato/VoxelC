@@ -72,6 +72,7 @@ final class SectionUploadController {
         int camSecZ = camFrame != null ? Math.floorDiv((int) Math.floor(camFrame.camPosZ()), 16) : 0;
         long stagingWatermarkBytes = (long) (runtime.stagingSlabCapacityBytes() * DEFAULT_STAGING_WATERMARK_RATIO);
 
+        boolean[] anyAdmitted = {false};
         int uploadedCount = drainWithDualBudget(
                 coordinator,
                 maxUploads,
@@ -79,16 +80,20 @@ final class SectionUploadController {
                 stagingWatermarkBytes,
                 runtime::stagingSlabUsedBytes,
                 System::nanoTime,
-                sec -> uploadCompletedSection(
-                        arena, sec, camSecX, camSecZ, frameIndex,
-                        hasLastCamera, lastFrustumPlanes, lastCamX, lastCamY, lastCamZ));
+                sec -> {
+                    if (uploadCompletedSection(
+                            arena, sec, camSecX, camSecZ, frameIndex,
+                            hasLastCamera, lastFrustumPlanes, lastCamX, lastCamY, lastCamZ)) {
+                        anyAdmitted[0] = true;
+                    }
+                });
 
-        if (!loggedFirstSectionUpload && uploadedCount > 0 && arena.residentCount() > 0) {
+        if (!loggedFirstSectionUpload && anyAdmitted[0] && arena.residentCount() > 0) {
             loggedFirstSectionUpload = true;
             LOGGER.info("VoxelC uploaded first {} sections (total resident={}, allocatedQuadSlots={}).",
                     uploadedCount, arena.residentCount(), arena.allocatedVoxelQuadSlots());
         }
-        return uploadedCount > 0;
+        return anyAdmitted[0];
     }
 
     static int drainWithDualBudget(
@@ -130,7 +135,7 @@ final class SectionUploadController {
         return uploaded;
     }
 
-    private void uploadCompletedSection(
+    private boolean uploadCompletedSection(
             VmaRegionArena arena,
             TerrainCoordinator.CompletedSection sec,
             int camSecX,
@@ -181,7 +186,7 @@ final class SectionUploadController {
             visibilityMask = SectionVisibilityBuilder.build(snap.solidOpaque(), snap.solidVoxelCount());
         }
 
-        arena.uploadSection(
+        return arena.uploadSection(
                 new VmaRegionArena.SectionKey(sec.sectionX(), sec.sectionY(), sec.sectionZ()),
                 voxelBuf, voxelQuadCount,
                 generalBuf, generalQuadCount,
@@ -194,7 +199,7 @@ final class SectionUploadController {
                         lastFrustumPlanes, key.sx(), key.sy(), key.sz(), lastCamX, lastCamY, lastCamZ),
                 key -> chebyshevDistXz(key, camSecX, camSecZ),
                 visibilityMask
-        );
+        ) != null;
     }
 
     static int chebyshevDistXz(VmaRegionArena.SectionKey key, int camSecX, int camSecZ) {

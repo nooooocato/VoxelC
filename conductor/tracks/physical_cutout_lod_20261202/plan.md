@@ -2,11 +2,11 @@
 
 ## Phase 1: Binary Contract & Runtime Config Plumbing (`voxelc-api`, `voxelc-core`, `voxelc-agent`)
 
-- [ ] Task: Extend `GeneralQuadLayout` (`packedMeta[15:13]`) and `FrameUniformsLayout` (`tuningParams.zw`) binary contracts
-  - [ ] Write failing unit tests in `voxelc-core` for `GeneralQuadLayout` `cutoutLodTag` (`0..7`) pack/unpack round-trips (default `0`, backward compatibility with existing `packMeta` callers) and `FrameUniformsLayout` `tuningParams.zw` distance/area threshold packing while asserting unchanged 80B / 272B sizes.
-  - [ ] Implement `CUTOUT_LOD_*` constants and `packMeta` overload / `cutoutLodTag(int)` accessor in `GeneralQuadLayout.java`, plus `tuningParams.zw` packing/decoding in `FrameUniformsLayout.java`.
-  - [ ] Verify all `voxelc-core` layout and SPIR-V `ArrayStride` contract tests pass.
-- [ ] Task: Expose Cutout LOD runtime controls via `voxelc-api` and `voxelc-agent` Web Inspector (`/api/config`)
+- [x] Task: Extend `GeneralQuadLayout` (`packedMeta[15:13]`) and `FrameUniformsLayout` (`tuningParams.zw`) binary contracts 7c89bf7
+  - [x] Write failing unit tests in `voxelc-core` for `GeneralQuadLayout` `cutoutLodTag` (`0..7`) pack/unpack round-trips (default `0`, backward compatibility with existing `packMeta` callers) and `FrameUniformsLayout` `tuningParams.zw` distance/area threshold packing while asserting unchanged 80B / 272B sizes.
+  - [x] Implement `CUTOUT_LOD_*` constants and `packMeta` overload / `cutoutLodTag(int)` accessor in `GeneralQuadLayout.java`, plus `tuningParams.zw` packing/decoding in `FrameUniformsLayout.java`.
+  - [x] Verify all `voxelc-core` layout and SPIR-V `ArrayStride` contract tests pass.
+- [~] Task: Expose Cutout LOD runtime controls via `voxelc-api` and `voxelc-agent` Web Inspector (`/api/config`)
   - [ ] Write failing unit tests in `voxelc-api` and `voxelc-agent` (`MetricsJsonAndConfigSchemaTest`) verifying schema entries, validation bounds, and live updates for Cutout LOD enable flag, shell distances, clutter distance, opaque-promotion pixel threshold, and overlay cull threshold.
   - [ ] Add runtime control fields/getters/setters to the `voxelc-api` control bridge and expose them in `voxelc-agent`'s `/api/config` schema and inspector UI.
   - [ ] Run `./gradlew :voxelc-api:test :voxelc-agent:test` and confirm green.

@@ -24,7 +24,7 @@
   - [x] Run `./gradlew :voxelc-adapter:test` and confirm green.
 - [x] Task: Phase Verification & Checkpoint (Refer to `workflow.md`) 25cea2d
 
-## Phase 3: GPU Distance Culling, Mip-Level Opaque Promotion & Hole RGB Fallback (`voxelc-core` Shaders)
+## Phase 3: GPU Distance Culling, Mip-Level Opaque Promotion & Hole RGB Fallback (`voxelc-core` Shaders) [checkpoint: 62b5b73]
 
 - [x] Task: Add Slang bitfield decoders and fix `DIAG_CUTOUT_MASK_HITS` global atomic contention 0da440c
   - [x] Write failing Slang contract tests in `voxelc-core` asserting `getGeneralCutoutLodTag` in `v2_types.slang`, `tuningParams.zw` decoders in `quad_setup_common.slang`, `WaveActiveSum` aggregation on `DIAG_CUTOUT_MASK_HITS` in `rasterizeMicroQuadCutout`, and unchanged SPIR-V `ArrayStride` (80B / 272B).
@@ -38,11 +38,11 @@
   - [x] Write failing Slang contract tests verifying `shadeGeneralQuadPixel` applies an alpha-hole RGB fallback for tag `1` quads when `texSample.a < 0.5`.
   - [x] Update `shading_common.slang` so promoted tag `1` pixels hitting a transparent hole sample a higher-mip / valid opaque texel fallback color rather than black `(0,0,0)` (compatible with MC mipmap=0 and arbitrary resource packs).
   - [x] Verify all `voxelc-core` tests pass.
-- [~] Task: Phase Verification & Checkpoint (Refer to `workflow.md`)
+- [x] Task: Phase Verification & Checkpoint (Refer to `workflow.md`) 62b5b73
 
 ## Phase 4: Adapter Integration, Quality Gates & Real-GPU Validation
 
-- [ ] Task: Wire live Cutout LOD thresholds from runtime config into `FrameUniforms.tuningParams.zw`
+- [~] Task: Wire live Cutout LOD thresholds from runtime config into `FrameUniforms.tuningParams.zw`
   - [ ] Write failing unit tests in `voxelc-adapter` verifying `RenderpearlCameraExtractor` / `VoxelCGpuBridge` / `VoxelCLiveRenderer` pack active Cutout LOD config into `FrameUniforms.tuningParams.zw` and respect master disable (`0`).
   - [ ] Wire runtime config plumbing end-to-end with zero per-frame heap allocations.
   - [ ] Run full `./gradlew test` and confirm all modules pass.

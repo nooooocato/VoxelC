@@ -326,7 +326,8 @@ public ClipSetupResult setupClipQuad(
 // viewport-dependent solution into the SPIR-V and forced a 12-pass recompile on every resize.
 //   tuningParams.x = microMaxPixels
 //   tuningParams.y = microCutoutMaxPixels
-//   tuningParams.zw reserved
+//   tuningParams.z = uint8x4(shell1MaxDist, shell2MaxDist, shell3MaxDist, clutterMaxDist)
+//   tuningParams.w = uint8x4(opaquePromoMaxPixels, overlayCullMaxPixels, ditherHalfBandMeters, lodFlags)
 public uint decodeMicroMaxPixels(FrameUniforms frame)
 {
     return frame.tuningParams.x;
@@ -335,6 +336,46 @@ public uint decodeMicroMaxPixels(FrameUniforms frame)
 public uint decodeMicroCutoutMaxPixels(FrameUniforms frame)
 {
     return frame.tuningParams.y;
+}
+
+public uint decodeCutoutLodShell1Dist(FrameUniforms frame)
+{
+    return frame.tuningParams.z & 0xFFu;
+}
+
+public uint decodeCutoutLodShell2Dist(FrameUniforms frame)
+{
+    return (frame.tuningParams.z >> 8u) & 0xFFu;
+}
+
+public uint decodeCutoutLodShell3Dist(FrameUniforms frame)
+{
+    return (frame.tuningParams.z >> 16u) & 0xFFu;
+}
+
+public uint decodeCutoutLodClutterDist(FrameUniforms frame)
+{
+    return (frame.tuningParams.z >> 24u) & 0xFFu;
+}
+
+public uint decodeCutoutOpaquePromoMaxPixels(FrameUniforms frame)
+{
+    return frame.tuningParams.w & 0xFFu;
+}
+
+public uint decodeCutoutOverlayCullMaxPixels(FrameUniforms frame)
+{
+    return (frame.tuningParams.w >> 8u) & 0xFFu;
+}
+
+public uint decodeCutoutDitherHalfBandMeters(FrameUniforms frame)
+{
+    return (frame.tuningParams.w >> 16u) & 0xFFu;
+}
+
+public uint decodeCutoutLodFlags(FrameUniforms frame)
+{
+    return (frame.tuningParams.w >> 24u) & 0xFFu;
 }
 
 public bool shouldMicroRasterize(ClipSetupResult setup, uint maxPixels)
@@ -674,9 +715,10 @@ public bool rasterizeMicroQuadCutout(
             unpackPrimStreamType(rq.primId) != PRIM_STREAM_STATIC_VOXEL,
             tileTotalCounts);
     }
-    if (maskHits > 0u)
+    let waveMaskHits = WaveActiveSum(maskHits);
+    if (waveMaskHits > 0u && WaveIsFirstLane())
     {
-        InterlockedAdd(diagCounters[DIAG_CUTOUT_MASK_HITS], maskHits);
+        InterlockedAdd(diagCounters[DIAG_CUTOUT_MASK_HITS], waveMaskHits);
     }
     return wroteAny;
 }

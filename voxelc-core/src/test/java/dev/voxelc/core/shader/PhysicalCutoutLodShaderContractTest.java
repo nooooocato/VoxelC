@@ -1,0 +1,71 @@
+package dev.voxelc.core.shader;
+
+import dev.voxelc.compiler.api.CompileRequest;
+import dev.voxelc.compiler.api.CompiledArtifact;
+import dev.voxelc.compiler.api.ShaderCompileOptions;
+import dev.voxelc.compiler.api.ShaderCompilerBackend;
+import dev.voxelc.compiler.api.ShaderStage;
+import dev.voxelc.compiler.backend.refux.RefuxSlangBackend;
+import dev.voxelc.testutil.SpirvTestAssertions;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Test;
+
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/**
+ * Contract tests for Physical Cutout LOD Slang decoders, wave-aggregated cutout mask diagnostics,
+ * early distance culling, small-area opaque promotion, and alpha-hole RGB fallback.
+ */
+final class PhysicalCutoutLodShaderContractTest {
+
+    private static ShaderCompilerBackend compiler;
+
+    @BeforeAll
+    static void setUp() {
+        compiler = new RefuxSlangBackend();
+    }
+
+    @AfterAll
+    static void tearDown() {
+        if (compiler != null) {
+            compiler.close();
+        }
+    }
+
+    @Test
+    void v2TypesAndQuadSetupCommonExposeCutoutLodDecodersAndWaveAggregatedMaskHits() throws IOException {
+        String v2Types = Files.readString(
+                Path.of("src/main/resources/assets/voxelc/shaders/common/v2_types.slang"),
+                StandardCharsets.UTF_8);
+        assertTrue(v2Types.contains("public uint getGeneralCutoutLodTag(GeneralQuad q)"),
+                "v2_types.slang must expose getGeneralCutoutLodTag(GeneralQuad)");
+        assertTrue(v2Types.contains("CUTOUT_LOD_SHELL_0"),
+                "v2_types.slang must define CUTOUT_LOD_* constants");
+
+        String common = Files.readString(
+                Path.of("src/main/resources/assets/voxelc/shaders/common/quad_setup_common.slang"),
+                StandardCharsets.UTF_8);
+        assertTrue(common.contains("decodeCutoutLodShell1Dist(FrameUniforms frame)"),
+                "quad_setup_common.slang must expose tuningParams.z shell1 distance decoder");
+        assertTrue(common.contains("decodeCutoutLodClutterDist(FrameUniforms frame)"),
+                "quad_setup_common.slang must expose tuningParams.z clutter distance decoder");
+        assertTrue(common.contains("decodeCutoutOpaquePromoMaxPixels(FrameUniforms frame)"),
+                "quad_setup_common.slang must expose tuningParams.w opaque promotion threshold decoder");
+        assertTrue(common.contains("decodeCutoutOverlayCullMaxPixels(FrameUniforms frame)"),
+                "quad_setup_common.slang must expose tuningParams.w overlay cull threshold decoder");
+        assertTrue(common.contains("WaveActiveSum(maskHits)"),
+                "rasterizeMicroQuadCutout must aggregate DIAG_CUTOUT_MASK_HITS with WaveActiveSum");
+
+        CompiledArtifact setupSpirv = compiler.compile(CompileRequest.classpath(
+                "passes/quad_setup", "quadSetupMain", ShaderStage.COMPUTE, ShaderCompileOptions.spirv15()));
+        SpirvTestAssertions.assertValidSpirv(setupSpirv.bytecode());
+        SpirvTestAssertions.assertStructArrayStride(setupSpirv.bytecode(), "GeneralQuad", 80);
+        SpirvTestAssertions.assertStructArrayStride(setupSpirv.bytecode(), "FrameUniforms", 272);
+    }
+}

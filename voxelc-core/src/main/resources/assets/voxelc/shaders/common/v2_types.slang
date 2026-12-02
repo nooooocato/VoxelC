@@ -20,6 +20,21 @@ public static const uint ALPHA_CUTOFF_0_1 = 1u;
 public static const uint ALPHA_CUTOFF_0_5 = 2u;
 public static const uint ALPHA_CUTOFF_DITHER = 3u;
 
+// --- Cutout LOD Tag & Flag Constants (GeneralQuad.packedMeta[15:13] & FrameUniforms.tuningParams.zw) ---
+public static const uint CUTOUT_LOD_PROTECTED = 0u;
+public static const uint CUTOUT_LOD_SHELL_0 = 1u;
+public static const uint CUTOUT_LOD_SHELL_1 = 2u;
+public static const uint CUTOUT_LOD_SHELL_2 = 3u;
+public static const uint CUTOUT_LOD_SHELL_3 = 4u;
+public static const uint CUTOUT_LOD_CLUTTER = 5u;
+public static const uint CUTOUT_LOD_RESERVED = 6u;
+public static const uint CUTOUT_LOD_OVERLAY = 7u;
+
+public static const uint CUTOUT_LOD_FLAG_ENABLED = 1u;
+public static const uint CUTOUT_LOD_FLAG_DISTANCE_CULL = 2u;
+public static const uint CUTOUT_LOD_FLAG_OPAQUE_PROMO = 4u;
+public static const uint CUTOUT_LOD_FLAG_OVERLAY_CULL = 8u;
+
 // --- Material Tint Types (Spec 2.6) ---
 public static const uint TINT_NONE = 0u;
 public static const uint TINT_GRASS = 1u;
@@ -301,6 +316,11 @@ public bool isGeneralTriangle(GeneralQuad q)
     return ((q.packedMeta >> 12u) & 0x1u) != 0u;
 }
 
+public uint getGeneralCutoutLodTag(GeneralQuad q)
+{
+    return (q.packedMeta >> 13u) & 0x7u;
+}
+
 public uint getGeneralTextureSlot(GeneralQuad q)
 {
     return (q.packedMeta >> 16u) & 0xFFFFu;
@@ -392,5 +412,5 @@ public struct FrameUniforms
     public uint4 binAndDebug;
     public float4 timingAndClip;
     public uint4 hiZParams;
-    public uint4 tuningParams;   // x = microMaxPixels, y = microCutoutMaxPixels, zw reserved
+    public uint4 tuningParams;   // x = microMaxPixels, y = microCutoutMaxPixels, z = cutoutLodDistances, w = cutoutLodParams
 };

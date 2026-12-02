@@ -26,11 +26,11 @@
 
 ## Phase 3: GPU Distance Culling, Mip-Level Opaque Promotion & Hole RGB Fallback (`voxelc-core` Shaders)
 
-- [~] Task: Add Slang bitfield decoders and fix `DIAG_CUTOUT_MASK_HITS` global atomic contention
-  - [ ] Write failing Slang contract tests in `voxelc-core` asserting `getGeneralCutoutLodTag` in `v2_types.slang`, `tuningParams.zw` decoders in `quad_setup_common.slang`, `WaveActiveSum` aggregation on `DIAG_CUTOUT_MASK_HITS` in `rasterizeMicroQuadCutout`, and unchanged SPIR-V `ArrayStride` (80B / 272B).
-  - [ ] Update `v2_types.slang` and `quad_setup_common.slang` to expose the decoders and aggregate `DIAG_CUTOUT_MASK_HITS` per wave before `InterlockedAdd`.
-  - [ ] Run shader compilation and contract tests to confirm green.
-- [ ] Task: Implement pre-transform distance culling and small-area opaque promotion in `quad_setup.slang`
+- [x] Task: Add Slang bitfield decoders and fix `DIAG_CUTOUT_MASK_HITS` global atomic contention 0da440c
+  - [x] Write failing Slang contract tests in `voxelc-core` asserting `getGeneralCutoutLodTag` in `v2_types.slang`, `tuningParams.zw` decoders in `quad_setup_common.slang`, `WaveActiveSum` aggregation on `DIAG_CUTOUT_MASK_HITS` in `rasterizeMicroQuadCutout`, and unchanged SPIR-V `ArrayStride` (80B / 272B).
+  - [x] Update `v2_types.slang` and `quad_setup_common.slang` to expose the decoders and aggregate `DIAG_CUTOUT_MASK_HITS` per wave before `InterlockedAdd`.
+  - [x] Run shader compilation and contract tests to confirm green.
+- [~] Task: Implement pre-transform distance culling and small-area opaque promotion in `quad_setup.slang`
   - [ ] Write failing Slang contract tests verifying early distance culling (tags `2..4` with deterministic `localIdx` hash dither, tag `5` stochastic thinning), tag `1` small-area promotion to `RENDER_LAYER_OPAQUE`, and tag `7` sub-pixel culling in `quad_setup.slang`.
   - [ ] Implement the early distance-cull check before `preSetupClipQuad` and post-`finalizeClipQuad` opaque promotion / overlay culling in `quad_setup.slang`.
   - [ ] Verify Slang compilation and all `voxelc-core` shader contract tests pass.

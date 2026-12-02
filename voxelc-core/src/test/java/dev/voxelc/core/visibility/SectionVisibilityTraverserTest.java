@@ -1,0 +1,174 @@
+package dev.voxelc.core.visibility;
+
+import dev.voxelc.core.arena.VmaRegionArena;
+import dev.voxelc.core.arena.VmaRegionArena.SectionKey;
+import dev.voxelc.core.vulkan.compute.SectionFrustumCuller;
+import dev.voxelc.testutil.RecordingArenaPoolBackend;
+import org.junit.jupiter.api.Test;
+
+import java.nio.ByteBuffer;
+import java.util.HashSet;
+import java.util.Set;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/**
+ * Unit tests for FR-4.2 {@link SectionVisibilityTraverser} zero-allocation synchronous CPU BFS
+ * with cave culling, front-to-back Manhattan ordering, near-camera inclusion, LOD/far bypass,
+ * and sparse world-coordinate addressing.
+ */
+class SectionVisibilityTraverserTest {
+
+    /** Frustum planes that accept every section in all directions (for pure graph tests). */
+    private static float[] allPassFrustumPlanes() {
+        float[] planes = new float[SectionFrustumCuller.FRUSTUM_PLANE_FLOATS];
+        for (int i = 0; i < 6; i++) {
+            planes[i * 4] = 0.0f;
+            planes[i * 4 + 1] = 0.0f;
+            planes[i * 4 + 2] = 0.0f;
+            planes[i * 4 + 3] = 1_000_000.0f;
+        }
+        return planes;
+    }
+
+    private static float[] lookingNorthFrustumPlanes() {
+        float[] planes = allPassFrustumPlanes();
+        // Plane 0: -z >= 0 (accepts sections at or north of camera, rejects sections strictly south of camera)
+        planes[0] = 0.0f;
+        planes[1] = 0.0f;
+        planes[2] = -1.0f;
+        planes[3] = 0.0f;
+        return planes;
+    }
+
+    private static int uploadSection(VmaRegionArena arena, int sx, int sy, int sz, short visMask) {
+        return arena.uploadSection(
+                new SectionKey(sx, sy, sz),
+                ByteBuffer.allocate(0), 0,
+                ByteBuffer.allocate(0), 0,
+                null, null, null, false, 1L,
+                _ -> true, _ -> 0, visMask
+        ).sectionSlot();
+    }
+
+    @Test
+    void cullsSealedUndergroundCaveBehindSolidBarrier() {
+        RecordingArenaPoolBackend backend = new RecordingArenaPoolBackend();
+        try (VmaRegionArena arena = new VmaRegionArena(backend, 1024, 128)) {
+            // Camera at (0, 2, 0). Build a 5x5 solid ceiling layer at sy=1 (NONE_VISIBLE)
+            // sealing off a cave section at (0, -1, 0) from above.
+            for (int x = -2; x <= 2; x++) {
+                for (int z = -2; z <= 2; z++) {
+                    uploadSection(arena, x, 1, z, SectionVisibilityBuilder.NONE_VISIBLE);
+                    // Side walls at sy=0 and sy=-1 around perimeter to fully seal the cave
+                    if (Math.abs(x) == 2 || Math.abs(z) == 2) {
+                        uploadSection(arena, x, 0, z, SectionVisibilityBuilder.NONE_VISIBLE);
+                        uploadSection(arena, x, -1, z, SectionVisibilityBuilder.NONE_VISIBLE);
+                    }
+                }
+            }
+            // Also seal the bottom at sy=-2
+            for (int x = -2; x <= 2; x++) {
+                for (int z = -2; z <= 2; z++) {
+                    uploadSection(arena, x, -2, z, SectionVisibilityBuilder.NONE_VISIBLE);
+                }
+            }
+            int caveSlot = uploadSection(arena, 0, -1, 0, SectionVisibilityBuilder.ALL_VISIBLE);
+            int surfaceSlot = uploadSection(arena, 0, 2, -2, SectionVisibilityBuilder.ALL_VISIBLE);
+
+            SectionVisibilityTraverser traverser = new SectionVisibilityTraverser();
+            int[] outSlots = new int[128];
+            int count = traverser.traverse(
+                    arena,
+                    allPassFrustumPlanes(),
+                    8.0, 40.0, 8.0, // section (0, 2, 0)
+                    16,
+                    16,
+                    outSlots);
+
+            Set<Integer> emitted = new HashSet<>();
+            for (int i = 0; i < count; i++) {
+                emitted.add(outSlots[i]);
+            }
+            assertTrue(emitted.contains(surfaceSlot), "Open surface section must be visible");
+            assertFalse(emitted.contains(caveSlot), "Completely sealed underground cave must be culled");
+        }
+    }
+
+    @Test
+    void outputsFrontToBackManhattanOrderAndUnconditionallyIncludesNearCameraNeighbors() {
+        RecordingArenaPoolBackend backend = new RecordingArenaPoolBackend();
+        try (VmaRegionArena arena = new VmaRegionArena(backend, 1024, 64)) {
+            // Camera section is completely solid (NONE_VISIBLE), simulating spectator inside rock
+            int camSlot = uploadSection(arena, 0, 0, 0, SectionVisibilityBuilder.NONE_VISIBLE);
+            int nearSlot = uploadSection(arena, 0, 0, -1, SectionVisibilityBuilder.ALL_VISIBLE);
+            int midSlot = uploadSection(arena, 0, 0, -3, SectionVisibilityBuilder.ALL_VISIBLE);
+            int farSlot = uploadSection(arena, 0, 0, -6, SectionVisibilityBuilder.ALL_VISIBLE);
+
+            SectionVisibilityTraverser traverser = new SectionVisibilityTraverser();
+            int[] outSlots = new int[64];
+            int count = traverser.traverse(
+                    arena,
+                    lookingNorthFrustumPlanes(),
+                    8.0, 8.0, 8.0, // section (0, 0, 0)
+                    16,
+                    16,
+                    outSlots);
+
+            int idxCam = indexOf(outSlots, count, camSlot);
+            int idxNear = indexOf(outSlots, count, nearSlot);
+            int idxMid = indexOf(outSlots, count, midSlot);
+            int idxFar = indexOf(outSlots, count, farSlot);
+
+            assertTrue(idxCam >= 0, "Camera's own section must always be emitted");
+            assertTrue(idxNear >= 0, "dist <= 1 neighbor must always be emitted unconditionally");
+            assertTrue(idxMid >= 0 && idxFar >= 0, "In-frustum sections ahead must be emitted");
+            assertTrue(idxCam < idxNear && idxNear < idxMid && idxMid < idxFar,
+                    "Output must be strictly front-to-back ordered");
+        }
+    }
+
+    @Test
+    void bypassesCaveBfsForFarLodSectionsBeyondBfsMaxDistanceAndHandlesLargeCoordinates() {
+        RecordingArenaPoolBackend backend = new RecordingArenaPoolBackend();
+        try (VmaRegionArena arena = new VmaRegionArena(backend, 1024, 64)) {
+            int baseX = 2048;
+            int baseZ = -3072;
+            // Near section at dist 2 (within bfsMaxDistance=8)
+            int nearSlot = uploadSection(arena, baseX, 4, baseZ - 2, SectionVisibilityBuilder.ALL_VISIBLE);
+            // Far LOD section at dist 40 (beyond bfsMaxDistance=8, within maxFrustumDistance=64)
+            int farLodSlot = uploadSection(arena, baseX, 4, baseZ - 40, SectionVisibilityBuilder.ALL_VISIBLE);
+            // Behind-camera far section at dist +40 (outside north-looking frustum)
+            int behindFarSlot = uploadSection(arena, baseX, 4, baseZ + 40, SectionVisibilityBuilder.ALL_VISIBLE);
+
+            SectionVisibilityTraverser traverser = new SectionVisibilityTraverser();
+            int[] outSlots = new int[64];
+            int count = traverser.traverse(
+                    arena,
+                    lookingNorthFrustumPlanes(),
+                    baseX * 16.0 + 8.0, 4 * 16.0 + 8.0, baseZ * 16.0 + 8.0,
+                    8,  // bfsMaxDistance
+                    64, // maxFrustumDistance
+                    outSlots);
+
+            assertTrue(indexOf(outSlots, count, nearSlot) >= 0, "Near section at large coords must be emitted");
+            assertTrue(indexOf(outSlots, count, farLodSlot) >= 0,
+                    "Far/LOD section beyond bfsMaxDistance must bypass cave BFS into frustum output");
+            assertEquals(-1, indexOf(outSlots, count, behindFarSlot),
+                    "Out-of-frustum far section must not be emitted");
+            assertTrue(indexOf(outSlots, count, nearSlot) < indexOf(outSlots, count, farLodSlot),
+                    "Near BFS sections must precede far/LOD bypass sections");
+        }
+    }
+
+    private static int indexOf(int[] arr, int count, int target) {
+        for (int i = 0; i < count; i++) {
+            if (arr[i] == target) {
+                return i;
+            }
+        }
+        return -1;
+    }
+}

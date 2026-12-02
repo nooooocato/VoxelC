@@ -87,3 +87,4 @@
 ## Phase 8: Quality Gates, Duplication Check & Verification [checkpoint: 3588034]
 
 - [x] Task: Run full `./gradlew test`, `npx jscpd --threshold 3`, and verify all binary contracts and module boundaries 3588034
+- [x] Task: Wire live `LodProfileGpu[16]` SSBO, cross+1D dual LOD, water/fire profiles, state-aware chains, and client reload lifecycle 1f09317

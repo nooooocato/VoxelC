@@ -96,4 +96,20 @@ final class BlitWaveOptContractTest {
         assertTrue(resolveIdx > waveAllEqIdx,
                 "resolveGeneralQuadAndInvH(...) must be guarded by WaveActiveAllEqual(primId)");
     }
+
+    @Test
+    void blitVoxelUsesWaveCoalesced3x3LightGridSampling() throws IOException {
+        String src = Files.readString(
+                Path.of("src/main/resources/assets/voxelc/shaders/passes/blit_voxel.slang"),
+                StandardCharsets.UTF_8);
+        int uniformVoxelIdx = src.indexOf("WaveActiveAllEqual(packedLocalVoxel)");
+        int sample3x3Idx = src.indexOf("sampleLightGrid3x3(");
+        int readFirstClIdx = src.indexOf("WaveReadLaneFirst(cL)");
+        assertTrue(uniformVoxelIdx >= 0,
+                "blit_voxel.slang must detect wave-uniform localVoxel via WaveActiveAllEqual(packedLocalVoxel)");
+        assertTrue(sample3x3Idx >= 0,
+                "blit_voxel.slang must factor 3x3 LightGrid fetch into sampleLightGrid3x3(...)");
+        assertTrue(readFirstClIdx > uniformVoxelIdx,
+                "blit_voxel.slang must broadcast coalesced 3x3 LightGrid values via WaveReadLaneFirst(...)");
+    }
 }

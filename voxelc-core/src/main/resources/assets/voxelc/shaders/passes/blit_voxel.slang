@@ -58,6 +58,54 @@ void loadVoxelQuadAndInvH(
         invH0, invH1, invH2);
 }
 
+void sampleLightGrid3x3(
+    uint lightGridSlot,
+    int3 localVoxel,
+    int3 iU,
+    int3 iV,
+    uint dir,
+    bool centerOccluded,
+    out float2 cL,
+    out float2 nU0,
+    out float2 nU1,
+    out float2 nV0,
+    out float2 nV1,
+    out float2 n00,
+    out float2 n10,
+    out float2 n11,
+    out float2 n01)
+{
+    let pCenter = localVoxel + faceNormalIvec(dir);
+    if (iU.x == 1)
+    {
+        float2 rowV0[3];
+        float2 rowC[3];
+        float2 rowV1[3];
+        sampleLightGridRow3X(uLightGridWords, lightGridSlot, pCenter.x, pCenter.y - iV.y, pCenter.z - iV.z, rowV0);
+        sampleLightGridRow3X(uLightGridWords, lightGridSlot, pCenter.x, pCenter.y, pCenter.z, rowC);
+        sampleLightGridRow3X(uLightGridWords, lightGridSlot, pCenter.x, pCenter.y + iV.y, pCenter.z + iV.z, rowV1);
+        n00 = rowV0[0]; nV0 = rowV0[1]; n10 = rowV0[2];
+        nU0 = rowC[0];  cL  = rowC[1];  nU1 = rowC[2];
+        n01 = rowV1[0]; nV1 = rowV1[1]; n11 = rowV1[2];
+    }
+    else
+    {
+        cL  = sampleLightGrid(uLightGridWords, lightGridSlot, pCenter);
+        nU0 = sampleLightGrid(uLightGridWords, lightGridSlot, pCenter - iU);
+        nU1 = sampleLightGrid(uLightGridWords, lightGridSlot, pCenter + iU);
+        nV0 = sampleLightGrid(uLightGridWords, lightGridSlot, pCenter - iV);
+        nV1 = sampleLightGrid(uLightGridWords, lightGridSlot, pCenter + iV);
+        n00 = sampleLightGrid(uLightGridWords, lightGridSlot, pCenter - iU - iV);
+        n10 = sampleLightGrid(uLightGridWords, lightGridSlot, pCenter + iU - iV);
+        n11 = sampleLightGrid(uLightGridWords, lightGridSlot, pCenter + iU + iV);
+        n01 = sampleLightGrid(uLightGridWords, lightGridSlot, pCenter - iU + iV);
+    }
+    if (centerOccluded && cL.x <= 0.0 && cL.y <= 0.0 && dir != 2u && dir != 3u)
+    {
+        cL = sampleLightGrid(uLightGridWords, lightGridSlot, pCenter + int3(0, 1, 0));
+    }
+}
+
 groupshared uint g_TileTotal;
 
 [shader("compute")]
@@ -116,7 +164,8 @@ void blitVoxelMain(uint3 tid : SV_DispatchThreadID, uint gtid : SV_GroupIndex)
     float3 invH2;
     let viewportSize = float2(float(width), float(height));
 
-    if (WaveActiveAllEqual(primId))
+    let waveUniformPrim = WaveActiveAllEqual(primId);
+    if (waveUniformPrim)
     {
         if (WaveIsFirstLane())
         {
@@ -201,7 +250,22 @@ void blitVoxelMain(uint3 tid : SV_DispatchThreadID, uint gtid : SV_GroupIndex)
 
     // 3x3 Uniform Quadratic B-Spline AO & Light (C1-continuous across every voxel edge:
     // zero block seams, zero multi-block stepping, zero 4-pointed stars, and exact corner AO).
-    let selfEmit = sampleLightGrid(uLightGridWords, lightGridSlot, localVoxel).x;
+    // FR-3.2: Coalesce LightGrid SSBO reads across lanes sharing (primId, localVoxel).
+    let packedLocalVoxel = uint((localVoxel.x & 15) | ((localVoxel.y & 15) << 4) | ((localVoxel.z & 15) << 8));
+    let waveUniformVoxel = waveUniformPrim && WaveActiveAllEqual(packedLocalVoxel);
+    var selfEmit = 0.0;
+    if (waveUniformVoxel)
+    {
+        if (WaveIsFirstLane())
+        {
+            selfEmit = sampleLightGrid(uLightGridWords, lightGridSlot, localVoxel).x;
+        }
+        selfEmit = WaveReadLaneFirst(selfEmit);
+    }
+    else
+    {
+        selfEmit = sampleLightGrid(uLightGridWords, lightGridSlot, localVoxel).x;
+    }
     let isLightEmitter = isMaterialEmissive(mat) || selfEmit > 0.0;
     let aoCorners = unpackCornerAo(unpackQuadCornerAoBits(q));
     let aoFloor = isQuadCenterOccluded(q) ? 0.20 : 0.40;
@@ -215,36 +279,38 @@ void blitVoxelMain(uint3 tid : SV_DispatchThreadID, uint gtid : SV_GroupIndex)
     {
         let iU = int3(basis.tU);
         let iV = int3(basis.tV);
-        let pCenter = localVoxel + faceNormalIvec(dir);
         var cL = float2(0.0, 0.0);
-        float2 nU0, nU1, nV0, nV1, n00, n10, n11, n01;
-        if (iU.x == 1)
+        var nU0 = float2(0.0, 0.0);
+        var nU1 = float2(0.0, 0.0);
+        var nV0 = float2(0.0, 0.0);
+        var nV1 = float2(0.0, 0.0);
+        var n00 = float2(0.0, 0.0);
+        var n10 = float2(0.0, 0.0);
+        var n11 = float2(0.0, 0.0);
+        var n01 = float2(0.0, 0.0);
+        if (waveUniformVoxel)
         {
-            float2 rowV0[3];
-            float2 rowC[3];
-            float2 rowV1[3];
-            sampleLightGridRow3X(uLightGridWords, lightGridSlot, pCenter.x, pCenter.y - iV.y, pCenter.z - iV.z, rowV0);
-            sampleLightGridRow3X(uLightGridWords, lightGridSlot, pCenter.x, pCenter.y, pCenter.z, rowC);
-            sampleLightGridRow3X(uLightGridWords, lightGridSlot, pCenter.x, pCenter.y + iV.y, pCenter.z + iV.z, rowV1);
-            n00 = rowV0[0]; nV0 = rowV0[1]; n10 = rowV0[2];
-            nU0 = rowC[0];  cL  = rowC[1];  nU1 = rowC[2];
-            n01 = rowV1[0]; nV1 = rowV1[1]; n11 = rowV1[2];
+            if (WaveIsFirstLane())
+            {
+                sampleLightGrid3x3(
+                    lightGridSlot, localVoxel, iU, iV, dir, isQuadCenterOccluded(q),
+                    cL, nU0, nU1, nV0, nV1, n00, n10, n11, n01);
+            }
+            cL  = WaveReadLaneFirst(cL);
+            nU0 = WaveReadLaneFirst(nU0);
+            nU1 = WaveReadLaneFirst(nU1);
+            nV0 = WaveReadLaneFirst(nV0);
+            nV1 = WaveReadLaneFirst(nV1);
+            n00 = WaveReadLaneFirst(n00);
+            n10 = WaveReadLaneFirst(n10);
+            n11 = WaveReadLaneFirst(n11);
+            n01 = WaveReadLaneFirst(n01);
         }
         else
         {
-            cL  = sampleLightGrid(uLightGridWords, lightGridSlot, pCenter);
-            nU0 = sampleLightGrid(uLightGridWords, lightGridSlot, pCenter - iU);
-            nU1 = sampleLightGrid(uLightGridWords, lightGridSlot, pCenter + iU);
-            nV0 = sampleLightGrid(uLightGridWords, lightGridSlot, pCenter - iV);
-            nV1 = sampleLightGrid(uLightGridWords, lightGridSlot, pCenter + iV);
-            n00 = sampleLightGrid(uLightGridWords, lightGridSlot, pCenter - iU - iV);
-            n10 = sampleLightGrid(uLightGridWords, lightGridSlot, pCenter + iU - iV);
-            n11 = sampleLightGrid(uLightGridWords, lightGridSlot, pCenter + iU + iV);
-            n01 = sampleLightGrid(uLightGridWords, lightGridSlot, pCenter - iU + iV);
-        }
-        if (isQuadCenterOccluded(q) && cL.x <= 0.0 && cL.y <= 0.0 && dir != 2u && dir != 3u)
-        {
-            cL = sampleLightGrid(uLightGridWords, lightGridSlot, pCenter + int3(0, 1, 0));
+            sampleLightGrid3x3(
+                lightGridSlot, localVoxel, iU, iV, dir, isQuadCenterOccluded(q),
+                cL, nU0, nU1, nV0, nV1, n00, n10, n11, n01);
         }
 
         // Unified C1 3x3 Quadratic B-Spline light field + exact GreedyMesher aoCorners.

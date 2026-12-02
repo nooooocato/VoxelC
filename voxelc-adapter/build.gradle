@@ -15,7 +15,7 @@ loom {
 
     runs {
         client {
-            vmArgs '-Xmx4G', '-XX:+IgnoreUnrecognizedVMOptions', '-XX:+AllowEnhancedClassRedefinition',
+            vmArgs '-Xmx8G', '-XX:+UseZGC', '-XX:+IgnoreUnrecognizedVMOptions', '-XX:+AllowEnhancedClassRedefinition',
                     '--enable-native-access=ALL-UNNAMED', '--add-modules=jdk.incubator.vector'
             if (withAgent) {
                 vmArgs "-Xbootclasspath/a:${bootApiJar}", "-javaagent:${agentJarPath}"
@@ -23,7 +23,7 @@ loom {
         }
         clientWithAgent {
             inherit client
-            vmArgs '-Xmx4G', '-XX:+IgnoreUnrecognizedVMOptions', '-XX:+AllowEnhancedClassRedefinition',
+            vmArgs '-Xmx8G', '-XX:+UseZGC', '-XX:+IgnoreUnrecognizedVMOptions', '-XX:+AllowEnhancedClassRedefinition',
                     '--enable-native-access=ALL-UNNAMED', '--add-modules=jdk.incubator.vector',
                     "-Xbootclasspath/a:${bootApiJar}", "-javaagent:${agentJarPath}"
         }

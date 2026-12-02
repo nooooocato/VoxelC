@@ -46,7 +46,7 @@ public record ComputeOutputTarget(
     }
 
     /**
-     * Creates an internal VMA fallback target from {@link VmaVulkanRuntime.ViewportResources}.
+     * Creates an internal VMA fallback target from {@link ViewportResourceSet}.
      *
      * @param vr                allocated viewport resources
      * @param imagesInitialized whether internal viewport images have already been initialized
@@ -54,7 +54,7 @@ public record ComputeOutputTarget(
      * @return internal fallback {@link ComputeOutputTarget}
      */
     public static ComputeOutputTarget fromViewportResources(
-            VmaVulkanRuntime.ViewportResources vr,
+            ViewportResourceSet vr,
             boolean imagesInitialized,
             ColorPrecision colorPrecision) {
         Objects.requireNonNull(vr, "vr");

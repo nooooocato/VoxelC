@@ -3,7 +3,7 @@ package dev.voxelc.adapter.port;
 import com.mojang.blaze3d.pipeline.RenderTarget;
 import dev.voxelc.api.DebugViewMode;
 import dev.voxelc.core.vulkan.runtime.ComputeOutputTarget;
-import dev.voxelc.core.vulkan.runtime.VmaVulkanRuntime;
+import dev.voxelc.core.vulkan.runtime.ViewportResourceSet;
 import org.lwjgl.vulkan.VkCommandBuffer;
 
 /**
@@ -57,7 +57,7 @@ public interface ResolveTargetPort extends AutoCloseable {
      */
     ComputeOutputTarget acquireComputeOutputTarget(
             boolean requiresHdrSceneColor,
-            VmaVulkanRuntime.ViewportResources fallbackResources,
+            ViewportResourceSet fallbackResources,
             boolean internalImagesInitialized);
 
     /**

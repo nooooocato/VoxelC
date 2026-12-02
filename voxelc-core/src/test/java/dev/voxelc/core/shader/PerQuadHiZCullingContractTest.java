@@ -8,7 +8,7 @@ import dev.voxelc.compiler.backend.refux.RefuxSlangBackend;
 
 import dev.voxelc.core.vulkan.compute.ComputePassId;
 import dev.voxelc.core.vulkan.runtime.ViewportSizing;
-import dev.voxelc.core.vulkan.runtime.VmaVulkanRuntime;
+import dev.voxelc.core.vulkan.runtime.ViewportResourceSet;
 import dev.voxelc.testutil.SpirvTestAssertions;
 import dev.voxelc.compiler.api.ShaderStage;
 import org.junit.jupiter.api.AfterAll;
@@ -59,7 +59,7 @@ final class PerQuadHiZCullingContractTest {
         ViewportSizing sizing = ViewportSizing.compute(1920, 1009, 2_097_152, 2_097_152);
         assertEquals(262_144L * 4L, sizing.occludedQuadsBytes());
 
-        Set<String> components = Arrays.stream(VmaVulkanRuntime.ViewportResources.class.getRecordComponents())
+        Set<String> components = Arrays.stream(ViewportResourceSet.class.getRecordComponents())
                 .map(RecordComponent::getName)
                 .collect(Collectors.toUnmodifiableSet());
         assertTrue(components.contains("occludedQuads"),

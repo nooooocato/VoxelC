@@ -34,6 +34,7 @@ import dev.voxelc.core.vulkan.compute.SectionSortOrder;
 import dev.voxelc.core.vulkan.runtime.BackendStrategyBundle;
 import dev.voxelc.core.vulkan.runtime.DeferredCloseQueue;
 import dev.voxelc.core.vulkan.runtime.SpecializationConstants;
+import dev.voxelc.core.vulkan.runtime.ViewportResourceSet;
 import dev.voxelc.core.vulkan.runtime.VmaVulkanRuntime;
 import dev.voxelc.core.vulkan.runtime.VulkanBindlessDescriptorSet;
 import dev.voxelc.core.vulkan.runtime.VulkanComputePipelineSet;
@@ -284,8 +285,8 @@ final class VoxelCGpuBridge implements AutoCloseable {
         // Reset PCIe transfer accounting before any copy is recorded for this frame (FR-5).
         gpuTelemetry.beginTransferFrame();
 
-        VmaVulkanRuntime.ViewportResources prevVr = runtime.viewportResources();
-        VmaVulkanRuntime.ViewportResources vr = runtime.allocateViewportResources(
+        ViewportResourceSet prevVr = runtime.viewportResources();
+        ViewportResourceSet vr = runtime.allocateViewportResources(
                 w, h, config.maxSetupQuads(), MAX_INDICES_PER_BIN, frameIndex,
                 activeStrategies.hiZStrategy().usesSamplerFilterMinmax());
         if (vr != prevVr) {
@@ -397,7 +398,7 @@ final class VoxelCGpuBridge implements AutoCloseable {
             vr = runtime.ensureInternalOverlayTargets();
         }
         runtime.beginFrameSlots(frameIndex);
-        final VmaVulkanRuntime.ViewportResources activeVr = vr;
+        final ViewportResourceSet activeVr = vr;
         final int finalDispatchedSections = dispatchedSections;
         var outputTarget = resolveBridge.acquireComputeOutputTarget(
                 false, activeVr, runtime.viewportImagesInitialized());

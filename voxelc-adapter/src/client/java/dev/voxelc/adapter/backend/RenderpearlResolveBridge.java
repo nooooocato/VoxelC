@@ -28,7 +28,7 @@ import dev.voxelc.api.DebugViewMode;
 import dev.voxelc.core.VoxelCCore;
 import dev.voxelc.core.vulkan.runtime.ComputeOutputTarget;
 import dev.voxelc.core.vulkan.runtime.DeferredCloseQueue;
-import dev.voxelc.core.vulkan.runtime.VmaVulkanRuntime;
+import dev.voxelc.core.vulkan.runtime.ViewportResourceSet;
 import dev.voxelc.core.vulkan.runtime.VulkanSync2;
 import java.util.Objects;
 import java.util.Optional;
@@ -416,7 +416,7 @@ public final class RenderpearlResolveBridge implements ResolveTargetPort {
     @Override
     public ComputeOutputTarget acquireComputeOutputTarget(
             boolean requiresHdrSceneColor,
-            VmaVulkanRuntime.ViewportResources fallbackResources,
+            ViewportResourceSet fallbackResources,
             boolean internalImagesInitialized) {
         if (!requiresHdrSceneColor && cachedDirectLdrTarget != null) {
             lastAcquiredDirectWrite = true;

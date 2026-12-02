@@ -3,7 +3,7 @@ package dev.voxelc.adapter.port;
 import com.mojang.blaze3d.pipeline.RenderTarget;
 import dev.voxelc.api.DebugViewMode;
 import dev.voxelc.core.vulkan.runtime.ComputeOutputTarget;
-import dev.voxelc.core.vulkan.runtime.VmaVulkanRuntime;
+import dev.voxelc.core.vulkan.runtime.ViewportResourceSet;
 import org.junit.jupiter.api.Test;
 import org.lwjgl.vulkan.VK10;
 import org.lwjgl.vulkan.VkCommandBuffer;
@@ -81,7 +81,7 @@ final class ResolveTargetPortTest {
         @Override
         public ComputeOutputTarget acquireComputeOutputTarget(
                 boolean requiresHdrSceneColor,
-                VmaVulkanRuntime.ViewportResources fallbackResources,
+                ViewportResourceSet fallbackResources,
                 boolean internalImagesInitialized) {
             if (!requiresHdrSceneColor && hostSupportsDirectWrite) {
                 lastWasDirectWrite = true;

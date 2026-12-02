@@ -43,7 +43,7 @@ public final class VulkanSync2 {
 
     static void emitTransferToComputeBarrier(
             VkCommandBuffer cmd, VmaVulkanRuntime runtime,
-            VmaVulkanRuntime.ViewportResources vr, ComputeOutputTarget target) {
+            ViewportResourceSet vr, ComputeOutputTarget target) {
         try (MemoryStack stack = MemoryStack.stackPush()) {
             VkMemoryBarrier2.Buffer mem = VkMemoryBarrier2.calloc(1, stack)
                     .sType(VK13.VK_STRUCTURE_TYPE_MEMORY_BARRIER_2)

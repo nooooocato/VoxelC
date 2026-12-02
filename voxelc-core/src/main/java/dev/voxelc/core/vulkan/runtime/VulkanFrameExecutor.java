@@ -82,7 +82,7 @@ public final class VulkanFrameExecutor {
         if (!shouldRecordMode(mode)) {
             return;
         }
-        VmaVulkanRuntime.ViewportResources vr = runtime.viewportResources();
+        ViewportResourceSet vr = runtime.viewportResources();
         if (vr == null) {
             throw new IllegalStateException("ViewportResources must be allocated before recordFrame");
         }
@@ -227,7 +227,7 @@ public final class VulkanFrameExecutor {
             VkCommandBuffer cmd,
             VulkanComputePipelineSet pipelines,
             VmaVulkanRuntime runtime,
-            VmaVulkanRuntime.ViewportResources vr,
+            ViewportResourceSet vr,
             ComputeOutputTarget target,
             long dynBuf,
             long atlasView,
@@ -256,7 +256,7 @@ public final class VulkanFrameExecutor {
 
     private static void recordPhase2HiZResurrection(FrameRecordContext ctx) {
         VkCommandBuffer cmd = ctx.cmd();
-        VmaVulkanRuntime.ViewportResources vr = ctx.vr();
+        ViewportResourceSet vr = ctx.vr();
         VulkanSync2.emitComputeToTransferBarrier(cmd);
         long bin0ByteSize = (long) vr.sizing().totalTiles() * Integer.BYTES;
         try (MemoryStack stack = MemoryStack.stackPush()) {
@@ -353,13 +353,13 @@ public final class VulkanFrameExecutor {
     }
 
     private static void recordHiZBuild(
-            VkCommandBuffer cmd, VulkanComputePipelineSet.PassPipeline p, VmaVulkanRuntime.ViewportResources vr
+            VkCommandBuffer cmd, VulkanComputePipelineSet.PassPipeline p, ViewportResourceSet vr
     ) {
         recordHiZBuildInternal(cmd, p, vr, false);
     }
 
     private static void recordHiZBuildIndirect(
-            VkCommandBuffer cmd, VulkanComputePipelineSet.PassPipeline p, VmaVulkanRuntime.ViewportResources vr
+            VkCommandBuffer cmd, VulkanComputePipelineSet.PassPipeline p, ViewportResourceSet vr
     ) {
         recordHiZBuildInternal(cmd, p, vr, true);
     }
@@ -367,7 +367,7 @@ public final class VulkanFrameExecutor {
     private static void recordHiZBuildInternal(
             VkCommandBuffer cmd,
             VulkanComputePipelineSet.PassPipeline p,
-            VmaVulkanRuntime.ViewportResources vr,
+            ViewportResourceSet vr,
             boolean indirect
     ) {
         int w = vr.sizing().width();
@@ -497,7 +497,7 @@ public final class VulkanFrameExecutor {
 
     private static long resolveSsbo(String name, FrameRecordContext ctx) {
         VmaVulkanRuntime runtime = ctx.runtime();
-        VmaVulkanRuntime.ViewportResources vr = ctx.vr();
+        ViewportResourceSet vr = ctx.vr();
         long fallback = vr.visBuffer().buffer();
         return switch (name) {
             case "uFrame" -> runtime.activeFrameUniforms().buffer();

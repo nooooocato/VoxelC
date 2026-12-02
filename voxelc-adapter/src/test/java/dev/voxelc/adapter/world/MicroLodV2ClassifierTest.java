@@ -1,9 +1,9 @@
 package dev.voxelc.adapter.world;
 
+import dev.voxelc.adapter.config.MicroLodConfigLoader;
 import dev.voxelc.core.layout.GeneralQuadLayout;
 import dev.voxelc.core.layout.QuadDirection;
 import dev.voxelc.core.lod.MicroLodConfig;
-import dev.voxelc.core.lod.MicroLodConfigParser;
 import dev.voxelc.core.meshing.VoxelCoords;
 import java.util.ArrayList;
 import java.util.List;
@@ -85,7 +85,7 @@ final class MicroLodV2ClassifierTest {
 
     @Test
     void classifiesGlassShellsAndRespectsMicroLodConfigBlacklists() {
-        MicroLodConfig config = MicroLodConfig.defaults().merge(MicroLodConfigParser.parseOverlay("""
+        MicroLodConfig config = new MicroLodConfigLoader().reload(List.of("""
                 {
                   "disabledBlocks": ["minecraft:tinted_glass"],
                   "profiles": {
@@ -94,7 +94,7 @@ final class MicroLodV2ClassifierTest {
                     }
                   }
                 }
-                """));
+                """), null).config();
 
         assertEquals(GeneralQuadLayout.LOD_PROFILE_STAINED_GLASS_OUTER,
                 config.resolveProfileId("minecraft:red_stained_glass", Set.of(),

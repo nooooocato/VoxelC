@@ -223,6 +223,27 @@ class GeometryLayoutsTest {
         assertEquals(5, GeneralQuadLayout.CUTOUT_LOD_CLUTTER);
         assertEquals(6, GeneralQuadLayout.CUTOUT_LOD_RESERVED);
         assertEquals(7, GeneralQuadLayout.CUTOUT_LOD_OVERLAY);
+
+        // Stream 1 16-bit CPU topology pre-bake metadata in packedMeta[31:16]
+        int stream1Base = GeneralQuadLayout.packMeta(
+                GeneralQuadLayout.LAYER_CUTOUT,
+                GeneralQuadLayout.ALPHA_CUTOFF_0_5,
+                true, false, false, false,
+                3, false, 8, 0);
+        int bakedUpper = GeneralQuadLayout.packStream1LodMeta(
+                2, GeneralQuadLayout.LOD_FACING_DIAGONAL_B, 173, true, true, false);
+        int stream1Packed = GeneralQuadLayout.withStream1LodMeta(
+                stream1Base, 2, GeneralQuadLayout.LOD_FACING_DIAGONAL_B, 173, true, true, false);
+        assertEquals(bakedUpper << 16, stream1Packed & 0xFFFF0000);
+        assertEquals(stream1Base & 0xFFFF, stream1Packed & 0xFFFF);
+        assertEquals(8, GeneralQuadLayout.lodProfileId(stream1Packed));
+        assertEquals(3, GeneralQuadLayout.normalDirHint(stream1Packed));
+        assertEquals(2, GeneralQuadLayout.lodPlaneRank(stream1Packed));
+        assertEquals(GeneralQuadLayout.LOD_FACING_DIAGONAL_B, GeneralQuadLayout.lodFacingGroup(stream1Packed));
+        assertEquals(173, GeneralQuadLayout.lodCoherentHash(stream1Packed));
+        assertTrue(GeneralQuadLayout.lodCanStretch(stream1Packed));
+        assertTrue(GeneralQuadLayout.lodSolidifyPreblend(stream1Packed));
+        assertFalse(GeneralQuadLayout.lodIsOuterShell(stream1Packed));
     }
 
     @Test

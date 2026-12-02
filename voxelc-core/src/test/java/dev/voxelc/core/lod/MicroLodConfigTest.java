@@ -2,6 +2,7 @@ package dev.voxelc.core.lod;
 
 import dev.voxelc.core.layout.GeneralQuadLayout;
 import dev.voxelc.core.layout.LodProfileLayout;
+import java.util.Map;
 import java.util.Set;
 import org.junit.jupiter.api.Test;
 
@@ -10,8 +11,8 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * Unit tests for {@link MicroLodConfig}, {@link MicroLodProfile}, and {@link MicroLodConfigParser}:
- * built-in defaults, two-tier JSON overlay merging, block/tag blacklists, overrides, and GPU compilation.
+ * Unit tests for {@link MicroLodConfig} and {@link MicroLodProfile}:
+ * built-in defaults, overlay merging, blacklists, overrides, and GPU table compilation.
  */
 final class MicroLodConfigTest {
 
@@ -29,51 +30,31 @@ final class MicroLodConfigTest {
     }
 
     @Test
-    void parsesTwoTierJsonOverlayWithGlobalAndPerProfileBlacklistsAndOverrides() {
-        String resourcePackJson = """
-                {
-                  "disabledBlocks": ["minecraft:barrier"],
-                  "blockOverrides": {
-                    "mod:custom_fern": "cross_plant",
-                    "#mod:hanging_curtains": "chain_1d"
-                  },
-                  "profiles": {
-                    "crop_grid": {
-                      "stage1Dist": 30,
-                      "stage2Dist": 55,
-                      "farCullDist": 95,
-                      "excludeBlocks": ["minecraft:nether_wart"]
-                    },
-                    "stained_glass_outer": {
-                      "solidifyDist": 120,
-                      "subpixelMaxPx": 6
-                    }
-                  }
-                }
-                """;
-        String userOverrideJson = """
-                {
-                  "disabledBlocks": ["#minecraft:shulker_boxes", "minecraft:tinted_glass"],
-                  "blockOverrides": {
-                    "mod:custom_fern": "protected"
-                  },
-                  "profiles": {
-                    "crop_grid": {
-                      "stage1Dist": 40,
-                      "excludeBlocks": ["minecraft:pitcher_crop"]
-                    },
-                    "chain_1d": {
-                      "enabled": false
-                    }
-                  }
-                }
-                """;
+    void mergesProgrammaticOverlaysWithBlacklistsOverridesAndRemeshDetection() {
+        MicroLodConfig.Overlay resourcePackOverlay = new MicroLodConfig.Overlay(
+                Map.of(
+                        "crop_grid", patch(null, 30, 55, 95, null, null, Set.of("minecraft:nether_wart")),
+                        "stained_glass_outer", patch(null, null, null, null, 120, 6, Set.of())
+                ),
+                Set.of("minecraft:barrier"),
+                Map.of(
+                        "mod:custom_fern", "cross_plant",
+                        "#mod:hanging_curtains", "chain_1d"
+                )
+        );
+        MicroLodConfig.Overlay userOverrideOverlay = new MicroLodConfig.Overlay(
+                Map.of(
+                        "crop_grid", patch(null, 40, null, null, null, null, Set.of("minecraft:pitcher_crop")),
+                        "chain_1d", patch(false, null, null, null, null, null, Set.of())
+                ),
+                Set.of("#minecraft:shulker_boxes", "minecraft:tinted_glass"),
+                Map.of("mod:custom_fern", "protected")
+        );
 
         MicroLodConfig merged = MicroLodConfig.defaults()
-                .merge(MicroLodConfigParser.parseOverlay(resourcePackJson))
-                .merge(MicroLodConfigParser.parseOverlay(userOverrideJson));
+                .merge(resourcePackOverlay)
+                .merge(userOverrideOverlay);
 
-        // 1. Global blacklist (exact ID & #tag) beats everything -> PROTECTED (0)
         assertEquals(GeneralQuadLayout.CUTOUT_LOD_PROTECTED,
                 merged.resolveProfileId("minecraft:barrier", Set.of(), GeneralQuadLayout.CUTOUT_LOD_SHELL_0));
         assertEquals(GeneralQuadLayout.CUTOUT_LOD_PROTECTED,
@@ -83,14 +64,12 @@ final class MicroLodConfigTest {
                 merged.resolveProfileId("minecraft:blue_shulker_box", Set.of("#minecraft:shulker_boxes"),
                         GeneralQuadLayout.CUTOUT_LOD_SHELL_0));
 
-        // 2. User override beats resource-pack override
         assertEquals(GeneralQuadLayout.CUTOUT_LOD_PROTECTED,
                 merged.resolveProfileId("mod:custom_fern", Set.of(), GeneralQuadLayout.CUTOUT_LOD_CLUTTER));
         assertEquals(GeneralQuadLayout.CUTOUT_LOD_VINE,
                 merged.resolveProfileId("mod:silk_drape", Set.of("#mod:hanging_curtains"),
                         GeneralQuadLayout.CUTOUT_LOD_OVERLAY));
 
-        // 3. Per-profile excludeBlocks (merged from both tiers) falls back to PROTECTED (0)
         assertEquals(GeneralQuadLayout.CUTOUT_LOD_PROTECTED,
                 merged.resolveProfileId("minecraft:nether_wart", Set.of(),
                         GeneralQuadLayout.LOD_PROFILE_CROP_GRID));
@@ -101,7 +80,6 @@ final class MicroLodConfigTest {
                 merged.resolveProfileId("minecraft:wheat", Set.of(),
                         GeneralQuadLayout.LOD_PROFILE_CROP_GRID));
 
-        // 4. GPU table reflects user distance override (40), preserved base fields (55, 95), and disabled chain_1d
         LodProfileLayout.LodProfileGpu[] table = merged.compileGpuTable();
         LodProfileLayout.LodProfileGpu cropGpu = table[GeneralQuadLayout.LOD_PROFILE_CROP_GRID];
         assertEquals(40, cropGpu.stageDistances() & 0xFF);
@@ -109,15 +87,32 @@ final class MicroLodConfigTest {
         assertEquals(95, (cropGpu.stageDistances() >>> 24) & 0xFF);
         assertEquals(0, table[GeneralQuadLayout.CUTOUT_LOD_VINE].actionFlags() & LodProfileLayout.ACTION_ENABLED);
 
-        // 5. Distance-only edit does NOT require remesh; blacklist edit DOES require remesh
-        MicroLodConfig distOnlyEdit = merged.merge(MicroLodConfigParser.parseOverlay("""
-                {"profiles": {"crop_grid": {"stage1Dist": 45}}}
-                """));
+        MicroLodConfig distOnlyEdit = merged.merge(new MicroLodConfig.Overlay(
+                Map.of("crop_grid", patch(null, 45, null, null, null, null, Set.of())),
+                Set.of(),
+                Map.of()
+        ));
         assertFalse(merged.requiresRemeshComparedTo(distOnlyEdit));
 
-        MicroLodConfig blacklistEdit = merged.merge(MicroLodConfigParser.parseOverlay("""
-                {"disabledBlocks": ["minecraft:oak_leaves"]}
-                """));
+        MicroLodConfig blacklistEdit = merged.merge(new MicroLodConfig.Overlay(
+                Map.of(),
+                Set.of("minecraft:oak_leaves"),
+                Map.of()
+        ));
         assertTrue(merged.requiresRemeshComparedTo(blacklistEdit));
+    }
+
+    private static MicroLodProfile.Patch patch(
+            Boolean enabled,
+            Integer stage1Dist,
+            Integer stage2Dist,
+            Integer farCullDist,
+            Integer solidifyDist,
+            Integer subpixelMaxPx,
+            Set<String> excludeBlocks
+    ) {
+        return new MicroLodProfile.Patch(
+                null, enabled, null, stage1Dist, stage2Dist, null, farCullDist,
+                solidifyDist, subpixelMaxPx, null, null, null, null, null, excludeBlocks);
     }
 }

@@ -3,6 +3,7 @@ package dev.voxelc.core.layout;
 import java.nio.ByteBuffer;
 import java.util.List;
 import java.util.Objects;
+import java.util.function.IntUnaryOperator;
 
 /**
  * {@code SectionMeta} binary layout (48 bytes, 16-byte aligned, {@code std430}) matching Spec Section 2.3.
@@ -163,9 +164,27 @@ public final class SectionMetaLayout {
 
     /**
      * Verifies bucket monotonicity and computes 4 {@code uint16} prefix end bounds
-     * {@code [p0=end(bucket0), p1=end(bucket1), p2=end(bucket2), p3=end(bucket3)]}.
+     * {@code [p0=end(bucket0), p1=end(bucket1), p2=end(bucket2), p3=end(bucket3)]}
+     * using the default legacy survival bucketing.
      */
     public static Stream1Bounds computeSortedBounds(List<GeneralQuadLayout.GeneralQuad> quads) {
+        return computeSortedBounds(quads, SectionMetaLayout::stream1SurvivalBucket);
+    }
+
+    /**
+     * Verifies bucket monotonicity and computes 4 {@code uint16} prefix end bounds
+     * {@code [p0=end(bucket0), p1=end(bucket1), p2=end(bucket2), p3=end(bucket3)]}
+     * using the supplied dynamic {@code profileId -> bucket (0..4)} lookup.
+     *
+     * @param quads              Stream 1 quads partitioned in survival order
+     * @param profileIdToBucket  maps 4-bit {@code lodProfileId} ({@code 0..15}) to survival bucket ({@code 0..4})
+     * @return monotonic prefix bounds or {@link Stream1Bounds#EMPTY} if unsorted
+     */
+    public static Stream1Bounds computeSortedBounds(
+            List<GeneralQuadLayout.GeneralQuad> quads,
+            IntUnaryOperator profileIdToBucket
+    ) {
+        Objects.requireNonNull(profileIdToBucket, "profileIdToBucket");
         if (quads == null || quads.isEmpty()) {
             return new Stream1Bounds(true, 0, 0);
         }
@@ -176,7 +195,9 @@ public final class SectionMetaLayout {
         int prevBucket = 0;
         int[] ends = new int[5];
         for (int i = 0; i < count; i++) {
-            int bucket = stream1SurvivalBucket(GeneralQuadLayout.cutoutLodTag(quads.get(i).packedMeta()));
+            int bucket = Math.clamp(
+                    profileIdToBucket.applyAsInt(GeneralQuadLayout.lodProfileId(quads.get(i).packedMeta())),
+                    0, 4);
             if (bucket < prevBucket) {
                 return Stream1Bounds.EMPTY;
             }

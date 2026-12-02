@@ -77,6 +77,38 @@ public final class GeneralQuadLayout {
     /** Maximum 4-bit {@code lodProfileId} value ({@code 15}). */
     public static final int LOD_PROFILE_MAX = 0xF;
 
+    /** {@code packedMeta} bit shift for Stream 1 pre-baked 2-bit {@code planeRank} ({@code [17:16]}). */
+    public static final int LOD_PLANE_RANK_SHIFT = 16;
+    /** Bit mask for Stream 1 2-bit {@code planeRank} ({@code 0..3}). */
+    public static final int LOD_PLANE_RANK_MASK = 0x3;
+    /** Maximum value for Stream 1 {@code planeRank}. */
+    public static final int LOD_PLANE_RANK_MAX = 3;
+
+    /** {@code packedMeta} bit shift for Stream 1 pre-baked 3-bit {@code facingGroup} ({@code [20:18]}). */
+    public static final int LOD_FACING_GROUP_SHIFT = 18;
+    /** Bit mask for Stream 1 3-bit {@code facingGroup} ({@code 0..7}). */
+    public static final int LOD_FACING_GROUP_MASK = 0x7;
+    /** Maximum value for Stream 1 {@code facingGroup}. */
+    public static final int LOD_FACING_GROUP_MAX = 7;
+    /** Stream 1 {@code facingGroup} value 6: diagonal X/Z plane A ({@code dx * dz >= 0}). */
+    public static final int LOD_FACING_DIAGONAL_A = 6;
+    /** Stream 1 {@code facingGroup} value 7: diagonal X/Z plane B ({@code dx * dz < 0}). */
+    public static final int LOD_FACING_DIAGONAL_B = 7;
+
+    /** {@code packedMeta} bit shift for Stream 1 pre-baked 8-bit {@code coherentHash} ({@code [28:21]}). */
+    public static final int LOD_COHERENT_HASH_SHIFT = 21;
+    /** Bit mask for Stream 1 8-bit {@code coherentHash} ({@code 0..255}). */
+    public static final int LOD_COHERENT_HASH_MASK = 0xFF;
+    /** Maximum value for Stream 1 {@code coherentHash}. */
+    public static final int LOD_COHERENT_HASH_MAX = 255;
+
+    /** {@code packedMeta} bit 29 (Stream 1 only): quad belongs to a stretchable full-cell 1D chain. */
+    public static final int META_LOD_CAN_STRETCH = 1 << 29;
+    /** {@code packedMeta} bit 30 (Stream 1 only): apply solidify fog pre-blend / hole RGB fallback. */
+    public static final int META_LOD_SOLIDIFY_PREBLEND = 1 << 30;
+    /** {@code packedMeta} bit 31 (Stream 1 only): quad is on the outer volumetric boundary shell. */
+    public static final int META_LOD_IS_OUTER_SHELL = 1 << 31;
+
     /** Cutout LOD tag 0: Protected / Default (glass, bars, colliding, dynamic, unknown). */
     public static final int CUTOUT_LOD_PROTECTED = 0;
     /** Cutout LOD tag 1: Volumetric high-fill Shell 0 (outer skin, eligible for opaque promotion). */
@@ -345,9 +377,97 @@ public final class GeneralQuadLayout {
         return lodProfileId(packedMeta);
     }
 
-    /** @param packedMeta packed word @return bindless texture slot ({@code 0..65,535}). */
+    /** @param packedMeta packed word @return bindless texture slot ({@code 0..65,535}, Stream 2 only). */
     public static int textureSlot(int packedMeta) {
         return (packedMeta >>> 16) & 0xFFFF;
+    }
+
+    /**
+     * Packs the 16-bit Stream 1 CPU-prebaked LOD topology payload stored in {@code packedMeta[31:16]}
+     * (Stream 1 static world quads always use {@code uBlockAtlas} slot 0).
+     *
+     * @param planeRank        2-bit collapse priority rank ({@code 0..3})
+     * @param facingGroup      3-bit orientation group ({@code 0..5 = cardinal, 6/7 = diagonal A/B})
+     * @param coherentHash     8-bit block/strand-coherent deterministic hash ({@code 0..255})
+     * @param canStretch       {@code true} when quad is part of a full-cell continuous 1D chain
+     * @param solidifyPreblend {@code true} when solidify fog pre-blend / hole fallback applies
+     * @param isOuterShell     {@code true} for outer boundary shell faces
+     * @return unsigned 16-bit value for {@code packedMeta[31:16]}
+     */
+    public static int packStream1LodMeta(
+            int planeRank,
+            int facingGroup,
+            int coherentHash,
+            boolean canStretch,
+            boolean solidifyPreblend,
+            boolean isOuterShell
+    ) {
+        LayoutBuffers.requireRange("planeRank", planeRank, 0, LOD_PLANE_RANK_MAX);
+        LayoutBuffers.requireRange("facingGroup", facingGroup, 0, LOD_FACING_GROUP_MAX);
+        LayoutBuffers.requireRange("coherentHash", coherentHash, 0, LOD_COHERENT_HASH_MAX);
+        return (planeRank & LOD_PLANE_RANK_MASK)
+                | ((facingGroup & LOD_FACING_GROUP_MASK) << (LOD_FACING_GROUP_SHIFT - LOD_PLANE_RANK_SHIFT))
+                | ((coherentHash & LOD_COHERENT_HASH_MASK) << (LOD_COHERENT_HASH_SHIFT - LOD_PLANE_RANK_SHIFT))
+                | (canStretch ? (1 << 13) : 0)
+                | (solidifyPreblend ? (1 << 14) : 0)
+                | (isOuterShell ? (1 << 15) : 0);
+    }
+
+    /**
+     * Replaces {@code packedMeta[31:16]} on a Stream 1 quad with the given CPU-prebaked LOD bits
+     * while preserving {@code packedMeta[15:0]}.
+     *
+     * @param packedMeta       existing low 16 bits of {@code packedMeta}
+     * @param planeRank        2-bit collapse priority rank ({@code 0..3})
+     * @param facingGroup      3-bit orientation group ({@code 0..7})
+     * @param coherentHash     8-bit block/strand-coherent hash ({@code 0..255})
+     * @param canStretch       stretch eligibility bit
+     * @param solidifyPreblend solidify pre-blend / hole fallback bit
+     * @param isOuterShell     outer shell bit
+     * @return updated 32-bit {@code packedMeta}
+     */
+    public static int withStream1LodMeta(
+            int packedMeta,
+            int planeRank,
+            int facingGroup,
+            int coherentHash,
+            boolean canStretch,
+            boolean solidifyPreblend,
+            boolean isOuterShell
+    ) {
+        int upper16 = packStream1LodMeta(
+                planeRank, facingGroup, coherentHash, canStretch, solidifyPreblend, isOuterShell);
+        return (packedMeta & 0xFFFF) | (upper16 << 16);
+    }
+
+    /** @param packedMeta Stream 1 packed word @return pre-baked 2-bit {@code planeRank} ({@code 0..3}). */
+    public static int lodPlaneRank(int packedMeta) {
+        return (packedMeta >>> LOD_PLANE_RANK_SHIFT) & LOD_PLANE_RANK_MASK;
+    }
+
+    /** @param packedMeta Stream 1 packed word @return pre-baked 3-bit {@code facingGroup} ({@code 0..7}). */
+    public static int lodFacingGroup(int packedMeta) {
+        return (packedMeta >>> LOD_FACING_GROUP_SHIFT) & LOD_FACING_GROUP_MASK;
+    }
+
+    /** @param packedMeta Stream 1 packed word @return pre-baked 8-bit {@code coherentHash} ({@code 0..255}). */
+    public static int lodCoherentHash(int packedMeta) {
+        return (packedMeta >>> LOD_COHERENT_HASH_SHIFT) & LOD_COHERENT_HASH_MASK;
+    }
+
+    /** @param packedMeta Stream 1 packed word @return {@code true} if 1D chain stretching is permitted. */
+    public static boolean lodCanStretch(int packedMeta) {
+        return (packedMeta & META_LOD_CAN_STRETCH) != 0;
+    }
+
+    /** @param packedMeta Stream 1 packed word @return {@code true} if solidify pre-blend is active. */
+    public static boolean lodSolidifyPreblend(int packedMeta) {
+        return (packedMeta & META_LOD_SOLIDIFY_PREBLEND) != 0;
+    }
+
+    /** @param packedMeta Stream 1 packed word @return {@code true} if marked as outer shell face. */
+    public static boolean lodIsOuterShell(int packedMeta) {
+        return (packedMeta & META_LOD_IS_OUTER_SHELL) != 0;
     }
 
     /**

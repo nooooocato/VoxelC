@@ -1,8 +1,13 @@
 package dev.voxelc.adapter.config;
 
+import com.google.gson.JsonArray;
+import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
+import com.google.gson.JsonSyntaxException;
 import dev.voxelc.core.layout.LodProfileLayout;
 import dev.voxelc.core.lod.MicroLodConfig;
-import dev.voxelc.core.lod.MicroLodConfigParser;
+import dev.voxelc.core.lod.MicroLodProfile;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
@@ -10,8 +15,11 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicReference;
 import net.minecraft.client.Minecraft;
 import net.minecraft.resources.Identifier;
@@ -128,10 +136,128 @@ public final class MicroLodConfigLoader {
             return base;
         }
         try {
-            return base.merge(MicroLodConfigParser.parseOverlay(json));
-        } catch (IllegalArgumentException e) {
+            JsonElement rootEl = JsonParser.parseString(json);
+            if (!rootEl.isJsonObject()) {
+                throw new IllegalArgumentException("Micro-LOD config root must be a JSON object");
+            }
+            JsonObject root = rootEl.getAsJsonObject();
+            Set<String> disabled = readStringSet(root.get("disabledBlocks"));
+            Map<String, String> overrides = readStringMap(root.get("blockOverrides"));
+            Map<String, MicroLodProfile.Patch> patches = new LinkedHashMap<>();
+            if (root.get("profiles") instanceof JsonObject profObj) {
+                for (Map.Entry<String, JsonElement> entry : profObj.entrySet()) {
+                    if (entry.getValue() instanceof JsonObject obj) {
+                        patches.put(entry.getKey(), parsePatch(obj));
+                    }
+                }
+            }
+            return base.merge(new MicroLodConfig.Overlay(patches, disabled, overrides));
+        } catch (JsonSyntaxException | IllegalArgumentException e) {
             LOG.warn("Ignoring invalid Micro-LOD JSON from {}: {}", sourceLabel, e.getMessage());
             return base;
         }
+    }
+
+    private static MicroLodProfile.Patch parsePatch(JsonObject obj) {
+        return new MicroLodProfile.Patch(
+                optInt(obj, "id"),
+                optBool(obj, "enabled"),
+                optActionFlags(obj.get("actions")),
+                optInt(obj, "stage1Dist"),
+                optInt(obj, "stage2Dist"),
+                optInt(obj, "stage3Dist"),
+                optInt(obj, "farCullDist"),
+                optInt(obj, "solidifyDist"),
+                optInt(obj, "subpixelMaxPx"),
+                optInt(obj, "ditherHalfBand"),
+                optInt(obj, "chainLod1Dist"),
+                optInt(obj, "chainLod2Dist"),
+                optInt(obj, "chainFarDist"),
+                optPlaneCollapseMode(obj.get("planeCollapseMode")),
+                readStringSet(obj.get("excludeBlocks"))
+        );
+    }
+
+    private static Integer optActionFlags(JsonElement raw) {
+        if (!(raw instanceof JsonArray arr)) {
+            return null;
+        }
+        int flags = 0;
+        for (JsonElement item : arr) {
+            if (item.isJsonPrimitive() && item.getAsJsonPrimitive().isString()) {
+                flags |= switch (item.getAsString()) {
+                    case "shell_cull" -> LodProfileLayout.ACTION_SHELL_CULL;
+                    case "plane_collapse" -> LodProfileLayout.ACTION_PLANE_COLLAPSE;
+                    case "chain_stretch" -> LodProfileLayout.ACTION_CHAIN_STRETCH;
+                    case "solidify_opaque" -> LodProfileLayout.ACTION_SOLIDIFY_OPAQUE;
+                    case "hole_rgb_fallback" -> LodProfileLayout.ACTION_HOLE_RGB_FALLBACK;
+                    case "far_cull" -> LodProfileLayout.ACTION_FAR_CULL;
+                    case "subpixel_cull" -> LodProfileLayout.ACTION_SUBPIXEL_CULL;
+                    case "translucent_to_opaque" -> LodProfileLayout.ACTION_TRANSLUCENT_TO_OPAQUE;
+                    default -> 0;
+                };
+            }
+        }
+        return flags;
+    }
+
+    private static Integer optPlaneCollapseMode(JsonElement raw) {
+        if (raw == null || !raw.isJsonPrimitive()) {
+            return null;
+        }
+        if (raw.getAsJsonPrimitive().isNumber()) {
+            return raw.getAsInt();
+        }
+        if (raw.getAsJsonPrimitive().isString()) {
+            return switch (raw.getAsString()) {
+                case "cross" -> LodProfileLayout.PLANE_COLLAPSE_CROSS;
+                case "crop_grid" -> LodProfileLayout.PLANE_COLLAPSE_CROP_GRID;
+                case "multiplane" -> LodProfileLayout.PLANE_COLLAPSE_MULTIPLANE;
+                default -> LodProfileLayout.PLANE_COLLAPSE_NONE;
+            };
+        }
+        return null;
+    }
+
+    private static Integer optInt(JsonObject obj, String key) {
+        JsonElement el = obj.get(key);
+        return el != null && el.isJsonPrimitive() && el.getAsJsonPrimitive().isNumber() ? el.getAsInt() : null;
+    }
+
+    private static Boolean optBool(JsonObject obj, String key) {
+        JsonElement el = obj.get(key);
+        return el != null && el.isJsonPrimitive() && el.getAsJsonPrimitive().isBoolean()
+                ? el.getAsBoolean()
+                : null;
+    }
+
+    private static Set<String> readStringSet(JsonElement raw) {
+        if (!(raw instanceof JsonArray arr)) {
+            return Set.of();
+        }
+        Set<String> out = new LinkedHashSet<>();
+        for (JsonElement el : arr) {
+            if (el.isJsonPrimitive() && el.getAsJsonPrimitive().isString()) {
+                String s = el.getAsString().trim();
+                if (!s.isEmpty()) {
+                    out.add(s);
+                }
+            }
+        }
+        return Set.copyOf(out);
+    }
+
+    private static Map<String, String> readStringMap(JsonElement raw) {
+        if (!(raw instanceof JsonObject obj)) {
+            return Map.of();
+        }
+        Map<String, String> out = new LinkedHashMap<>();
+        for (Map.Entry<String, JsonElement> entry : obj.entrySet()) {
+            JsonElement val = entry.getValue();
+            if (val.isJsonPrimitive() && val.getAsJsonPrimitive().isString()) {
+                out.put(entry.getKey().trim(), val.getAsString().trim());
+            }
+        }
+        return Map.copyOf(out);
     }
 }

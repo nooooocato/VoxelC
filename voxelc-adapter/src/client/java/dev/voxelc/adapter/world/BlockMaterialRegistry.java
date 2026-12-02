@@ -20,6 +20,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.IntPredicate;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.model.geom.builders.UVPair;
 import net.minecraft.client.renderer.block.BlockStateModelSet;
@@ -267,7 +268,7 @@ public final class BlockMaterialRegistry {
             for (int probe = 0; probe < 16; probe++) {
                 parts.clear();
                 model.collectParts(RandomSource.create(0x9E3779B97F4A7C15L * (probe + 1L)), parts);
-                BakedQuad primary = findFirstQuad(parts, mcDir);
+                BakedQuad primary = findFirstQuad(parts, mcDir, tintType);
                 VariantKey vk = buildVariantKey(model, primary, dir);
                 variantCounts.merge(vk, 1, Integer::sum);
             }
@@ -287,7 +288,7 @@ public final class BlockMaterialRegistry {
         }
     }
 
-    private record DetectedFaceTint(int tintType, int tintIndex, float[] overlayUv) {
+    record DetectedFaceTint(int tintType, int tintIndex, float[] overlayUv) {
         static final DetectedFaceTint NONE = new DetectedFaceTint(MaterialEntryLayout.TINT_NONE, -1, null);
     }
 
@@ -300,36 +301,44 @@ public final class BlockMaterialRegistry {
     ) {
         parts.clear();
         model.collectParts(RandomSource.create(42L), parts);
-        BakedQuad primary = null;
-        BakedQuad overlay = null;
+        return detectFaceTint(
+                parts,
+                mcDir,
+                idx -> mc.getBlockColors() == null || mc.getBlockColors().getTintSource(state, idx) != null);
+    }
+
+    static DetectedFaceTint detectFaceTint(
+            List<BlockStateModelPart> parts,
+            Direction mcDir,
+            IntPredicate isValidTint
+    ) {
+        BakedQuad firstUntinted = null;
+        BakedQuad firstTinted = null;
         for (BlockStateModelPart part : parts) {
             List<BakedQuad> quads = part.getQuads(mcDir);
             if (quads.isEmpty()) {
                 quads = part.getQuads(null);
             }
             for (BakedQuad q : quads) {
-                if (primary == null) {
-                    primary = q;
-                } else if (overlay == null && q.materialInfo().isTinted()) {
-                    overlay = q;
+                if (q.materialInfo().isTinted()) {
+                    if (firstTinted == null && isValidTint.test(q.materialInfo().tintIndex())) {
+                        firstTinted = q;
+                    }
+                } else if (firstUntinted == null) {
+                    firstUntinted = q;
                 }
             }
         }
-        if (primary != null && primary.materialInfo().isTinted()) {
-            int idx = primary.materialInfo().tintIndex();
-            if (mc.getBlockColors() == null || mc.getBlockColors().getTintSource(state, idx) != null) {
-                return new DetectedFaceTint(MaterialEntryLayout.TINT_GRASS, idx, null);
-            }
+        if (firstTinted == null) {
+            return DetectedFaceTint.NONE;
         }
-        if (overlay != null && overlay.materialInfo().isTinted()) {
-            int idx = overlay.materialInfo().tintIndex();
-            if (mc.getBlockColors() == null || mc.getBlockColors().getTintSource(state, idx) != null) {
-                TextureAtlasSprite s = overlay.materialInfo().sprite();
-                float[] ovUv = s != null ? new float[]{s.getU0(), s.getV0(), s.getU1(), s.getV1()} : null;
-                return new DetectedFaceTint(MaterialEntryLayout.TINT_GRASS_SIDE, idx, ovUv);
-            }
+        int idx = firstTinted.materialInfo().tintIndex();
+        if (firstUntinted == null) {
+            return new DetectedFaceTint(MaterialEntryLayout.TINT_GRASS, idx, null);
         }
-        return DetectedFaceTint.NONE;
+        TextureAtlasSprite s = firstTinted.materialInfo().sprite();
+        float[] ovUv = s != null ? new float[]{s.getU0(), s.getV0(), s.getU1(), s.getV1()} : null;
+        return new DetectedFaceTint(MaterialEntryLayout.TINT_GRASS_SIDE, idx, ovUv);
     }
 
     private static List<MaterialTable.WeightedVariantInput> tryExtractWeightedVariants(
@@ -358,7 +367,7 @@ public final class BlockMaterialRegistry {
                 }
                 parts.clear();
                 sub.collectParts(RandomSource.create(42L), parts);
-                BakedQuad primary = findFirstQuad(parts, mcDir);
+                BakedQuad primary = findFirstQuad(parts, mcDir, tintType);
                 VariantKey vk = buildVariantKey(sub, primary, dir);
                 result.add(new MaterialTable.WeightedVariantInput(
                         vk.u0(), vk.v0(), vk.u1(), vk.v1(), vk.uvTransform(), 0, Math.max(1, entry.weight())));
@@ -369,17 +378,24 @@ public final class BlockMaterialRegistry {
         }
     }
 
-    private static BakedQuad findFirstQuad(List<BlockStateModelPart> parts, Direction mcDir) {
+    static BakedQuad findFirstQuad(List<BlockStateModelPart> parts, Direction mcDir, int tintType) {
+        BakedQuad fallback = null;
+        boolean preferUntinted = tintType == MaterialEntryLayout.TINT_GRASS_SIDE;
         for (BlockStateModelPart part : parts) {
             List<BakedQuad> quads = part.getQuads(mcDir);
             if (quads.isEmpty()) {
                 quads = part.getQuads(null);
             }
-            if (!quads.isEmpty()) {
-                return quads.getFirst();
+            for (BakedQuad q : quads) {
+                if (!preferUntinted || !q.materialInfo().isTinted()) {
+                    return q;
+                }
+                if (fallback == null) {
+                    fallback = q;
+                }
             }
         }
-        return null;
+        return fallback;
     }
 
     private static VariantKey buildVariantKey(BlockStateModel model, BakedQuad quad, QuadDirection dir) {

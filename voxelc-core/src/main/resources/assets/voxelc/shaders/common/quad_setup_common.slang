@@ -355,7 +355,7 @@ public uint decodeCutoutLodShell3Dist(FrameUniforms frame)
 
 public uint decodeCutoutLodClutterDist(FrameUniforms frame)
 {
-    return (frame.tuningParams.z >> 24u) & 0xFFu;
+    return decodeFrameCutoutLodClutterDist(frame);
 }
 
 public uint decodeCutoutOpaquePromoMaxPixels(FrameUniforms frame)
@@ -370,12 +370,12 @@ public uint decodeCutoutOverlayCullMaxPixels(FrameUniforms frame)
 
 public uint decodeCutoutDitherHalfBandMeters(FrameUniforms frame)
 {
-    return (frame.tuningParams.w >> 16u) & 0xFFu;
+    return decodeFrameCutoutDitherHalfBandMeters(frame);
 }
 
 public uint decodeCutoutLodFlags(FrameUniforms frame)
 {
-    return (frame.tuningParams.w >> 24u) & 0xFFu;
+    return decodeFrameCutoutLodFlags(frame);
 }
 
 bool isCutoutBucketNeededAtMinDistSq(

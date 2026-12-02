@@ -420,3 +420,19 @@ public struct FrameUniforms
     public uint4 hiZParams;
     public uint4 tuningParams;   // x = microMaxPixels, y = microCutoutMaxPixels, z = cutoutLodDistances, w = cutoutLodParams
 };
+
+// Canonical FrameUniforms.tuningParams.zw Cutout LOD decoders shared by quad_math & quad_setup_common.
+public uint decodeFrameCutoutLodClutterDist(FrameUniforms frame)
+{
+    return (frame.tuningParams.z >> 24u) & 0xFFu;
+}
+
+public uint decodeFrameCutoutDitherHalfBandMeters(FrameUniforms frame)
+{
+    return (frame.tuningParams.w >> 16u) & 0xFFu;
+}
+
+public uint decodeFrameCutoutLodFlags(FrameUniforms frame)
+{
+    return (frame.tuningParams.w >> 24u) & 0xFFu;
+}

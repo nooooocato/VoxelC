@@ -351,13 +351,13 @@ public bool evalVineLodStretch(
     outEdgeU = gq.edgeU;
     outEdgeV = gq.edgeV;
 
-    let lodFlags = (frame.tuningParams.z >> 24u) & 0xFFu;
+    let lodFlags = decodeFrameCutoutLodFlags(frame);
     let requiredFlags = CUTOUT_LOD_FLAG_ENABLED | CUTOUT_LOD_FLAG_DISTANCE_CULL;
     if ((lodFlags & requiredFlags) != requiredFlags)
     {
         return true;
     }
-    let clutterDist = (frame.tuningParams.w >> 16u) & 0xFFu;
+    let clutterDist = decodeFrameCutoutLodClutterDist(frame);
     if (clutterDist == 0u)
     {
         return true;
@@ -375,10 +375,10 @@ public bool evalVineLodStretch(
 
     // Anchor distance to the strand's top block so every quad in one vertical vine strand
     // evaluates the exact same distance, hash, and stride (atomic strand LOD, zero gaps/overlap).
-    let chainTopCamRel = originCamRel
-        + float3(0.5 * (gq.edgeU.x + gq.edgeV.x), float(rankFromTop) + 0.5, 0.5 * (gq.edgeU.z + gq.edgeV.z));
+    let quadCenter = 0.5 * (gq.edgeU + gq.edgeV);
+    let chainTopCamRel = originCamRel + float3(quadCenter.x, quadCenter.y + float(rankFromTop), quadCenter.z);
     let distSq = dot(chainTopCamRel, chainTopCamRel);
-    let minHalfBand = float((frame.tuningParams.w >> 24u) & 0xFFu);
+    let minHalfBand = float(decodeFrameCutoutDitherHalfBandMeters(frame));
     let chainU01 = cutoutLodHash01((slot << 8u) | colId);
     let baseDist = float(clutterDist);
 

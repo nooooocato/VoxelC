@@ -230,19 +230,26 @@ void debugBlitMain(uint3 tid : SV_DispatchThreadID)
     else
     {
         let isDynamic = streamType == PRIM_STREAM_DYNAMIC_GENERAL;
-        let gq = isDynamic
+        var gq = isDynamic
             ? uDynamicGeneralQuads[unpackPrimDynamicIndex(primId)]
             : uStaticGeneralQuads[uSectionMetas[unpackPrimOwnerSlot(primId)].generalQuadOffset + unpackPrimLocalIndex(primId)];
         var originCamRel = gq.origin;
+        var edgeU = gq.edgeU;
+        var edgeV = gq.edgeV;
         if (!isDynamic)
         {
-            let meta = uSectionMetas[unpackPrimOwnerSlot(primId)];
+            let slot = unpackPrimOwnerSlot(primId);
+            let meta = uSectionMetas[slot];
             let secRel = float3((meta.sectionCoord - frame.camSectionAndSlots.xyz) * 16) - frame.camFracAndMaxDist.xyz;
             originCamRel = isGeneralCameraRelative(gq) ? gq.origin : (secRel + gq.origin);
+            if (getGeneralCutoutLodTag(gq) == CUTOUT_LOD_VINE)
+            {
+                evalVineLodStretch(frame, slot, gq, originCamRel, originCamRel, edgeU, edgeV);
+            }
         }
         float3 invH0, invH1, invH2;
         computeInvScreenHomography(
-            originCamRel, gq.edgeU, gq.edgeV,
+            originCamRel, edgeU, edgeV,
             frame.camRelViewProj, float2(float(width), float(height)),
             invH0, invH1, invH2);
         float2 dUvDx, dUvDy;

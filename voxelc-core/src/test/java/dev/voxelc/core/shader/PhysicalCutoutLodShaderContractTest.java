@@ -98,6 +98,23 @@ final class PhysicalCutoutLodShaderContractTest {
         assertTrue(common.contains("isCrossQuad") && common.contains("keepPlaneBit"),
                 "CUTOUT_LOD_CLUTTER must implement 2-stage cross-to-card and extended thinning LOD");
 
+        String quadMath = Files.readString(
+                Path.of("src/main/resources/assets/voxelc/shaders/common/quad_math.slang"),
+                StandardCharsets.UTF_8);
+        assertTrue(quadMath.contains("decodeFrameCutoutLodFlags(frame)")
+                        && quadMath.contains("decodeFrameCutoutLodClutterDist(frame)"),
+                "evalVineLodStretch must use canonical v2_types tuningParams.zw decoders");
+
+        String debugBlit = Files.readString(
+                Path.of("src/main/resources/assets/voxelc/shaders/passes/debug_blit.slang"),
+                StandardCharsets.UTF_8);
+        assertTrue(debugBlit.contains("evalVineLodStretch("),
+                "debug_blit must apply evalVineLodStretch so wireframe reflects stretched vine quads");
+
+        CompiledArtifact debugSpirv = compiler.compile(CompileRequest.classpath(
+                "passes/debug_blit", "debugBlitMain", ShaderStage.COMPUTE, ShaderCompileOptions.spirv15()));
+        SpirvTestAssertions.assertValidSpirv(debugSpirv.bytecode());
+
         CompiledArtifact setupSpirv = compiler.compile(CompileRequest.classpath(
                 "passes/quad_setup", "quadSetupMain", ShaderStage.COMPUTE, ShaderCompileOptions.spirv15()));
         SpirvTestAssertions.assertValidSpirv(setupSpirv.bytecode());

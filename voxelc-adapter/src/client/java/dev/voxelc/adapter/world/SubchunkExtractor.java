@@ -41,8 +41,15 @@ public final class SubchunkExtractor {
      * @param fluidHeight     fluid height in {@code [0, 1]}
      * @param shadeBrightness vanilla shade brightness ({@code < 0.8f} casts AO)
      * @param lightPermeable  whether light passes through the block
-     * @param hasStaticModel  whether the block emits Stream 1 static model quads
-     * @param fluidColor      packed RGBA8 fluid color
+     * @param hasStaticModel    whether the block emits Stream 1 static model quads
+     * @param fluidColor        packed RGBA8 fluid color
+     * @param fluidFlowX        horizontal fluid flow X component
+     * @param fluidFlowZ        horizontal fluid flow Z component
+     * @param fluidSolidOccludes whether the block occludes adjacent fluid faces
+     * @param lightEmission     block light emission level ({@code 0..15})
+     * @param blocksMotion      whether the block has a non-empty collision shape
+     * @param volumetricCutout  whether the block is a full-cube high-fill volumetric cutout
+     * @param cutoutLodOverride explicit {@code cutoutLodTag} override ({@code -1 = auto}, {@code 0..7})
      */
     public record BlockClassification(
             boolean fullSolidCube,
@@ -309,7 +316,12 @@ public final class SubchunkExtractor {
                         } else if (c.hasStaticModel() || isFluid) {
                             int coreIdx = VoxelCoords.coreIndex(x, y, z);
                             generalCandidate[coreIdx] = true;
-                            if (c.cutoutLodOverride() == GeneralQuadLayout.CUTOUT_LOD_VINE && !isFluid) {
+                            if (!isFluid
+                                    && !c.volumetricCutout()
+                                    && !c.blocksMotion()
+                                    && c.lightEmission() == 0
+                                    && (c.cutoutLodOverride() == GeneralQuadLayout.CUTOUT_LOD_VINE
+                                            || c.cutoutLodOverride() < 0)) {
                                 vineCore[coreIdx] = true;
                             }
                         }
@@ -375,19 +387,23 @@ public final class SubchunkExtractor {
                             if (stream1.size() >= MAX_STREAM1_QUADS) {
                                 break;
                             }
+                            int coreIdx = VoxelCoords.coreIndex(x, y, z);
+                            int vineRank = vineRankFromTop[coreIdx] & 0xFF;
+                            int vineBelow = vineBelowCount[coreIdx] & 0xFF;
                             int cutoutLodTag = PhysicalCutoutLodClassifier.classifyStaticQuad(
-                                    mq, bc, x, y, z, volumetricCutout, shellDepth, solidOpaque);
+                                    mq, bc, x, y, z, volumetricCutout, shellDepth, solidOpaque,
+                                    vineRank, vineBelow);
                             if (cutoutLodTag < 0) {
                                 continue;
                             }
                             if (cutoutLodTag == GeneralQuadLayout.CUTOUT_LOD_VINE) {
-                                int coreIdx = VoxelCoords.coreIndex(x, y, z);
-                                int colId = ((x & 0xF) << 4) | (z & 0xF);
+                                int topY = Math.min(15, y + vineRank);
+                                int colId = ((((x & 0xF) << 4) | (z & 0xF)) ^ (topY * 31)) & 0xFF;
                                 stream1.add(encodeStaticModelQuad(
                                         mq,
                                         cutoutLodTag,
-                                        vineRankFromTop[coreIdx] & 0xFF,
-                                        vineBelowCount[coreIdx] & 0xFF,
+                                        vineRank,
+                                        vineBelow,
                                         colId));
                             } else {
                                 stream1.add(encodeStaticModelQuad(mq, cutoutLodTag));
@@ -471,6 +487,14 @@ public final class SubchunkExtractor {
         int dirHint = mq.cardinalHint() != null
                 ? mq.cardinalHint().dir()
                 : GeneralQuadLayout.NORMAL_DIR_HINT_OCT16;
+        if (cutoutLodTag == GeneralQuadLayout.CUTOUT_LOD_VINE
+                && dirHint == GeneralQuadLayout.NORMAL_DIR_HINT_OCT16) {
+            QuadDirection verticalDir = PhysicalCutoutLodClassifier.resolveVerticalCardinalDir(
+                    euX, euY, euZ, evX, evY, evZ, null);
+            if (verticalDir != null) {
+                dirHint = verticalDir.dir();
+            }
+        }
 
         int bakedShadeWord = mq.bakedShadeWord();
         int bakedLightWord = mq.bakedLightWord();
@@ -525,6 +549,7 @@ public final class SubchunkExtractor {
 
         int packedLight;
         if (cutoutLodTag == GeneralQuadLayout.CUTOUT_LOD_VINE
+                && dirHint < GeneralQuadLayout.NORMAL_DIR_HINT_OCT16
                 && (Math.abs(euY) > 0.5f || Math.abs(evY) > 0.5f)) {
             packedLight = GeneralQuadLayout.packVineChainLight(
                     mq.cutoutMaskId(), vineRankFromTop, vineBelowCount, vineColId);

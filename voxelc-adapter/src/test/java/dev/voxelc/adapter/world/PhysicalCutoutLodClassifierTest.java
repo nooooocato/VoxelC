@@ -218,6 +218,88 @@ final class PhysicalCutoutLodClassifierTest {
                 "SubchunkExtractor stream1Quads must be sorted by Cutout LOD survival order");
     }
 
+    @Test
+    void classifiesHangingVineChainsPhysicallyWithoutOct16CorruptionOrSameColumnCollision() {
+        int[] palette = new int[256];
+        Arrays.fill(palette, 0xFFFFFFFF);
+
+        // Two disconnected hanging vine strands in the same (x=3, z=4) column:
+        // Strand A: y = 10..12, Strand B: y = 2..4. Both use cullface==null vertical thin sheets at x=3.0625.
+        SubchunkExtractor.SubchunkSource source = new SubchunkExtractor.SubchunkSource() {
+            @Override
+            public SubchunkExtractor.BlockClassification classify(int x, int y, int z) {
+                if (x == 3 && z == 4 && ((y >= 10 && y <= 12) || (y >= 2 && y <= 4))) {
+                    return NON_COLLIDING_FOLIAGE;
+                }
+                return SubchunkExtractor.BlockClassification.AIR;
+            }
+
+            @Override
+            public int samplePackedLight(int x, int y, int z) {
+                return 0xF0;
+            }
+
+            @Override
+            public dev.voxelc.core.meshing.SectionSnapshot.FaceMaterial resolveSolidFaceMaterial(
+                    int x, int y, int z, QuadDirection dir) {
+                return new dev.voxelc.core.meshing.SectionSnapshot.FaceMaterial(1, 0, false);
+            }
+
+            @Override
+            public List<SubchunkExtractor.StaticModelQuad> extractStaticModelQuads(int x, int y, int z) {
+                if (x == 3 && z == 4 && ((y >= 10 && y <= 12) || (y >= 2 && y <= 4))) {
+                    return List.of(new SubchunkExtractor.StaticModelQuad(
+                            3.0625f, y, 4.0f,
+                            3.0625f, y + 1.0f, 4.0f,
+                            3.0625f, y, 5.0f,
+                            GeneralQuadLayout.LAYER_CUTOUT,
+                            false,
+                            null, // cullface == null like vanilla vine.json
+                            0xFFFFFFFF, 7,
+                            0f, 0f, 1f, 0f, 0f, 1f,
+                            0xFFFFFFFF, 0xF0F0F0F0));
+                }
+                return List.of();
+            }
+
+            @Override
+            public boolean shouldRenderFluidFace(int x, int y, int z, QuadDirection dir) {
+                return false;
+            }
+        };
+
+        SubchunkExtractor.ExtractedSection res = SubchunkExtractor.extract(source, palette);
+        List<GeneralQuadLayout.GeneralQuad> quads = res.stream1Quads();
+        assertEquals(6, quads.size());
+
+        GeneralQuadLayout.GeneralQuad topStrandA = quads.stream()
+                .filter(q -> Math.abs(q.originY() - 12.0f) < 1e-3f).findFirst().orElseThrow();
+        GeneralQuadLayout.GeneralQuad topStrandB = quads.stream()
+                .filter(q -> Math.abs(q.originY() - 4.0f) < 1e-3f).findFirst().orElseThrow();
+
+        assertEquals(GeneralQuadLayout.CUTOUT_LOD_VINE, GeneralQuadLayout.cutoutLodTag(topStrandA.packedMeta()));
+        assertEquals(GeneralQuadLayout.CUTOUT_LOD_VINE, GeneralQuadLayout.cutoutLodTag(topStrandB.packedMeta()));
+        assertEquals(QuadDirection.EAST.dir(), GeneralQuadLayout.normalDirHint(topStrandA.packedMeta()),
+                "Axis-aligned hanging vine must receive cardinal dirHint so oct16 normal is never corrupted");
+        int colIdA = (topStrandA.packedLight() >>> 24) & 0xFF;
+        int colIdB = (topStrandB.packedLight() >>> 24) & 0xFF;
+        assertTrue(colIdA != colIdB,
+                "Disconnected vine strands in the same (x, z) column must not collide in colId hash");
+
+        // Diagonal cross quad explicitly overridden to CUTOUT_LOD_VINE must keep oct16 normal intact.
+        SubchunkExtractor.StaticModelQuad diagonalQuad = new SubchunkExtractor.StaticModelQuad(
+                3.15f, 5.0f, 4.15f,
+                3.85f, 5.0f, 4.85f,
+                3.15f, 6.0f, 4.15f,
+                GeneralQuadLayout.LAYER_CUTOUT, false, null,
+                0xFFFFFFFF, 7, 0f, 0f, 1f, 0f, 0f, 1f, 0xFFFFFFFF, 0xF0F0F0F0);
+        GeneralQuadLayout.GeneralQuad encodedDiag =
+                SubchunkExtractor.encodeStaticModelQuad(diagonalQuad, GeneralQuadLayout.CUTOUT_LOD_VINE, 1, 2, 99);
+        assertEquals(GeneralQuadLayout.NORMAL_DIR_HINT_OCT16, GeneralQuadLayout.normalDirHint(encodedDiag.packedMeta()));
+        assertEquals(GeneralQuadLayout.packCutoutMaskAndOct16(7, 128, 128), encodedDiag.packedLight(),
+                "Diagonal oct16 quad must never have its upper 16-bit normal overwritten by vine chain metadata");
+    }
+
     private static GeneralQuadLayout.GeneralQuad quadAtX(
             List<GeneralQuadLayout.GeneralQuad> quads, float expectedOriginX) {
         return quads.stream()

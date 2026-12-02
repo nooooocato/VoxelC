@@ -182,8 +182,9 @@ public final class MinecraftSubchunkSource implements SubchunkExtractor.Subchunk
         boolean fluidSolidOccludes = state.isSolid();
         int lightEmission = state.getLightEmission() & 0xF;
         boolean blocksMotion = fullSolid || !state.getCollisionShape(region, mutablePos).isEmpty();
+        BlockStateModelSet modelSet = resolveModelSet();
         boolean volumetricCutout = CutoutSpriteMaskHelper.isVolumetricHighFillCutout(
-                state, profile, region, mutablePos,
+                state, profile, region, mutablePos, modelSet,
                 cutoutAlphaMaskRegistry, blockSeedRandom, reusableParts);
         int lodOverride = profile.cutoutLodTagOverride();
         if (!hasBe && fluidKind == FluidQuadExtractor.FluidKind.NONE && lightEmission == 0
@@ -265,6 +266,13 @@ public final class MinecraftSubchunkSource implements SubchunkExtractor.Subchunk
     }
 
     private static final Direction[] ALL_DIRECTIONS = Direction.values();
+
+    private static BlockStateModelSet resolveModelSet() {
+        Minecraft mc = Minecraft.getInstance();
+        return (mc != null && mc.getModelManager() != null)
+                ? mc.getModelManager().getBlockStateModelSet()
+                : null;
+    }
 
     @Override
     public List<SubchunkExtractor.StaticModelQuad> extractStaticModelQuads(int x, int y, int z) {

@@ -1,6 +1,5 @@
 package dev.voxelc.core.layout;
 
-import dev.voxelc.core.layout.GeneralQuadLayout;
 import java.nio.ByteBuffer;
 import java.util.List;
 import java.util.Objects;
@@ -80,6 +79,8 @@ public final class SectionMetaLayout {
      * @param occupancyOffset   reserved offset into {@code OccupancyBitmap[]} ({@code sectionSlot * 64})
      * @param lodAndFlags       packed {@code lodAndFlags} word
      * @param lightGridSlot     index into {@code LightGrid[]} (equals {@code sectionSlot})
+     * @param stream1BoundsLow  packed {@code uint16[2]} Stream 1 survival prefix ends {@code (p0, p1)}
+     * @param stream1BoundsHigh packed {@code uint16[2]} Stream 1 survival prefix ends {@code (p2, p3)}
      */
     public record SectionMeta(
             int sectionX,

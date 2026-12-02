@@ -98,6 +98,13 @@ public void evalAffineUvAndDerivs(
     outDtexDy = uvAxisU * duvDy.x + uvAxisV * duvDy.y;
 }
 
+// Returns true when screen-space UV derivatives stay within Mip 0 (< 1 texel of a 16x16 sprite per pixel),
+// allowing the 16x16 CutoutAlphaMask bitmask to bypass texture fetches without breaking mipmap alpha averaging.
+public bool isCutoutMaskMip0(float2 duvDx, float2 duvDy)
+{
+    return max(dot(duvDx, duvDx), dot(duvDy, duvDy)) < (1.0 / 256.0);
+}
+
 // Conservative 16x16 CutoutAlphaMask bit-test (Spec 2.6 & 4.4).
 // maskId is 1-based (0 = no mask -> CUTOUT_MASK_INDETERMINATE).
 public uint testCutoutAlphaMask(

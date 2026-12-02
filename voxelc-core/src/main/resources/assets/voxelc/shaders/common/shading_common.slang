@@ -6,6 +6,7 @@ import common.packing;
 import common.light_sampling;
 import common.material_eval;
 import common.quad_math;
+import common.cutout_lod;
 
 // Unified directional shading, fog, dynamic overlays, debug colors, tone mapping,
 // and shared shadeGeneralQuadPixel helper for blit_general & raster_translucent (Spec 6.1).
@@ -357,7 +358,8 @@ public float4 shadeGeneralQuadPixel(
     ShadingUniforms uShading,
     StructuredBuffer<uint> lightGridWords,
     Sampler2D<float4> albedoSampler,
-    Sampler2D<float4> lightmapSampler)
+    Sampler2D<float4> lightmapSampler,
+    uint cutoutLodFlags = 0u)
 {
     let dirHint = getGeneralNormalDirHint(gq);
     let normal = dirHint < 6u
@@ -381,8 +383,12 @@ public float4 shadeGeneralQuadPixel(
     evalAffineUvAndDerivs(gq.uvOrigin, gq.uvAxisU, gq.uvAxisV, evalUv, evalDuvDx, evalDuvDy, texUv, dtexDx, dtexDy);
 
     var texSample = albedoSampler.SampleGrad(texUv, dtexDx, dtexDy);
+    let holeFallbackEnabled = (cutoutLodFlags & (CUTOUT_LOD_FLAG_ENABLED | CUTOUT_LOD_FLAG_OPAQUE_PROMO))
+        == (CUTOUT_LOD_FLAG_ENABLED | CUTOUT_LOD_FLAG_OPAQUE_PROMO);
+    let cutoutLodTag = getGeneralCutoutLodTag(gq);
     if (!isDynamic
-        && (getGeneralCutoutLodTag(gq) == CUTOUT_LOD_SHELL_0 || getGeneralCutoutLodTag(gq) == CUTOUT_LOD_SHELL_1)
+        && holeFallbackEnabled
+        && (cutoutLodTag == CUTOUT_LOD_SHELL_0 || cutoutLodTag == CUTOUT_LOD_SHELL_1)
         && texSample.a < 0.5)
     {
         let foliageBlurT = invDistSCurve(dot(camRelPos, camRelPos), 40.0, 150.0);

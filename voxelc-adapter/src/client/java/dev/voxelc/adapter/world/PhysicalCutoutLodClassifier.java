@@ -175,8 +175,19 @@ public final class PhysicalCutoutLodClassifier {
 
     /**
      * Classifies a Stream 1 {@link SubchunkExtractor.StaticModelQuad} into a 3-bit
-     * {@code cutoutLodTag} ({@code 0..7}), or returns {@code -1} when a volumetric interior face
-     * reaches depth {@code >= 4} and should be statically culled on CPU.
+     * {@code cutoutLodTag} ({@code 0..7}), or returns {@code -1} when statically culled on CPU.
+     */
+    public static int classifyStaticQuad(
+            SubchunkExtractor.StaticModelQuad mq, SubchunkExtractor.BlockClassification bc,
+            int x, int y, int z,
+            boolean[] volumetricCutout, byte[] shellDepth, boolean[] solidOpaque) {
+        return classifyStaticQuad(mq, bc, x, y, z, volumetricCutout, shellDepth, solidOpaque, 0, 0);
+    }
+
+    /**
+     * Classifies a Stream 1 {@link SubchunkExtractor.StaticModelQuad} into a 3-bit
+     * {@code cutoutLodTag} ({@code 0..7}) using vertical chain metrics for pure physical hanging-vine
+     * detection, or returns {@code -1} when statically culled on CPU.
      */
     public static int classifyStaticQuad(
             SubchunkExtractor.StaticModelQuad mq,
@@ -186,7 +197,9 @@ public final class PhysicalCutoutLodClassifier {
             int z,
             boolean[] volumetricCutout,
             byte[] shellDepth,
-            boolean[] solidOpaque
+            boolean[] solidOpaque,
+            int vineRankFromTop,
+            int vineBelowCount
     ) {
         if (mq.renderLayer() != GeneralQuadLayout.LAYER_CUTOUT || mq.emissive()) {
             return GeneralQuadLayout.CUTOUT_LOD_PROTECTED;
@@ -202,10 +215,88 @@ public final class PhysicalCutoutLodClassifier {
         if (bc.blocksMotion()) {
             return GeneralQuadLayout.CUTOUT_LOD_PROTECTED;
         }
+        if (isVerticalHangingSheet(mq, x, y, z)) {
+            if (vineRankFromTop > 0 || vineBelowCount > 0) {
+                return GeneralQuadLayout.CUTOUT_LOD_VINE;
+            }
+            if (isSolidBackedOverlay(mq, x, y, z, solidOpaque)) {
+                return GeneralQuadLayout.CUTOUT_LOD_OVERLAY;
+            }
+            return GeneralQuadLayout.CUTOUT_LOD_VINE;
+        }
         if (isSolidBackedOverlay(mq, x, y, z, solidOpaque)) {
             return GeneralQuadLayout.CUTOUT_LOD_OVERLAY;
         }
         return GeneralQuadLayout.CUTOUT_LOD_CLUTTER;
+    }
+
+    /**
+     * Resolves a horizontal cardinal {@link QuadDirection} ({@code EAST/WEST/NORTH/SOUTH}) for a
+     * vertical axis-aligned sheet quad, or {@code null} for diagonal/horizontal/degenerate quads.
+     */
+    public static QuadDirection resolveVerticalCardinalDir(
+            float euX, float euY, float euZ,
+            float evX, float evY, float evZ,
+            QuadDirection cardinalHint
+    ) {
+        if (cardinalHint != null) {
+            return (cardinalHint == QuadDirection.UP || cardinalHint == QuadDirection.DOWN)
+                    ? null
+                    : cardinalHint;
+        }
+        float rx = euY * evZ - euZ * evY;
+        float ry = euZ * evX - euX * evZ;
+        float rz = euX * evY - euY * evX;
+        float lenSq = rx * rx + ry * ry + rz * rz;
+        if (lenSq < 1e-10f) {
+            return null;
+        }
+        float invLen = (float) (1.0 / Math.sqrt(lenSq));
+        float nx = rx * invLen;
+        float nz = rz * invLen;
+        if (Math.abs(nx) >= OVERLAY_NORMAL_DOT_THRESHOLD) {
+            return nx > 0.0f ? QuadDirection.EAST : QuadDirection.WEST;
+        }
+        if (Math.abs(nz) >= OVERLAY_NORMAL_DOT_THRESHOLD) {
+            return nz > 0.0f ? QuadDirection.SOUTH : QuadDirection.NORTH;
+        }
+        return null;
+    }
+
+    private static boolean isVerticalHangingSheet(
+            SubchunkExtractor.StaticModelQuad mq, int x, int y, int z
+    ) {
+        float euX = mq.p1x() - mq.p0x();
+        float euY = mq.p1y() - mq.p0y();
+        float euZ = mq.p1z() - mq.p0z();
+        float evX = mq.p3x() - mq.p0x();
+        float evY = mq.p3y() - mq.p0y();
+        float evZ = mq.p3z() - mq.p0z();
+        if (Math.abs(euY) <= 0.5f && Math.abs(evY) <= 0.5f) {
+            return false;
+        }
+        QuadDirection outwardDir = resolveVerticalCardinalDir(
+                euX, euY, euZ, evX, evY, evZ, mq.cardinalHint());
+        if (outwardDir == null) {
+            return false;
+        }
+        float cx = 0.5f * (mq.p1x() + mq.p3x()) - x;
+        float cy = 0.5f * (mq.p1y() + mq.p3y()) - y;
+        float cz = 0.5f * (mq.p1z() + mq.p3z()) - z;
+        float distFromWall = distanceToNeighborBoundary(oppositeHorizontalDir(outwardDir), cx, cy, cz);
+        return distFromWall >= OVERLAY_MIN_OFFSET_TOLERANCE
+                && distFromWall <= OVERLAY_MAX_OFFSET_BLOCKS;
+    }
+
+    private static QuadDirection oppositeHorizontalDir(QuadDirection dir) {
+        return switch (dir) {
+            case EAST -> QuadDirection.WEST;
+            case WEST -> QuadDirection.EAST;
+            case NORTH -> QuadDirection.SOUTH;
+            case SOUTH -> QuadDirection.NORTH;
+            case UP -> QuadDirection.DOWN;
+            case DOWN -> QuadDirection.UP;
+        };
     }
 
     private static int classifyVolumetricFace(

@@ -5,6 +5,7 @@ import common.v2_types;
 import common.visibility;
 import common.packing;
 import common.quad_math;
+import common.cutout_lod;
 import common.shading_common;
 import common.debug_shading;
 

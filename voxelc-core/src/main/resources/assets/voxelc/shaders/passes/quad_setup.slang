@@ -4,6 +4,7 @@ import common.config;
 import common.v2_types;
 import common.visibility;
 import common.quad_math;
+import common.cutout_lod;
 import common.quad_setup_common;
 
 // Pass 1a: Static Streams 0 & 1 culling, Nanite micro-quad direct scatter,
@@ -165,19 +166,11 @@ void processStream1Quad(
         return;
     }
 
-    let cutoutLodTag = getGeneralCutoutLodTag(gq);
     let primId = packStaticPrimId(PRIM_STREAM_STATIC_GENERAL, slot, localIdx);
-    if (cutoutLodTag == CUTOUT_LOD_VINE)
-    {
-        if (!evalVineLodStretch(frame, slot, gq, baseOriginCamRel, quadOriginCamRel, quadEdgeU, quadEdgeV))
-        {
-            return;
-        }
-    }
-    let quadCenterCamRel = quadOriginCamRel + 0.5 * (quadEdgeU + quadEdgeV);
-    if (cutoutLodTag != CUTOUT_LOD_PROTECTED
-        && cutoutLodTag != CUTOUT_LOD_VINE
-        && shouldDistanceCullCutoutLod(frame, cutoutLodTag, primId, slot, gq, secOrigin, quadCenterCamRel))
+    CutoutLodEvalCtx lodCtx;
+    if (!evalCutoutLodPreClip(
+            frame, slot, primId, gq, secOrigin,
+            quadOriginCamRel, quadEdgeU, quadEdgeV, lodCtx))
     {
         return;
     }
@@ -212,25 +205,10 @@ void processStream1Quad(
     }
 
     var effectiveLayer = renderLayer;
-    let lodFlags = decodeCutoutLodFlags(frame);
-    if ((lodFlags & CUTOUT_LOD_FLAG_ENABLED) != 0u && effectiveLayer == RENDER_LAYER_CUTOUT)
+    if (!evalCutoutLodPostClip(
+            frame, slot, gq, secOrigin, lodCtx, setup.pixelArea, effectiveLayer, setup.rq))
     {
-        if (cutoutLodTag == CUTOUT_LOD_OVERLAY && (lodFlags & CUTOUT_LOD_FLAG_OVERLAY_CULL) != 0u)
-        {
-            let overlayMaxPx = decodeCutoutOverlayCullMaxPixels(frame);
-            if (overlayMaxPx > 0u && setup.pixelArea <= overlayMaxPx)
-            {
-                return;
-            }
-        }
-        else if ((cutoutLodTag == CUTOUT_LOD_SHELL_0
-                && shouldPromoteCutoutShell0ToOpaque(frame, slot, gq, secOrigin, setup.pixelArea))
-            || (cutoutLodTag == CUTOUT_LOD_SHELL_1
-                && shouldPromoteCutoutShell1ToOpaque(frame, slot, gq, secOrigin)))
-        {
-            effectiveLayer = RENDER_LAYER_OPAQUE;
-            setup.rq.rasterFlags = (RENDER_LAYER_OPAQUE & 0x3u) | (setup.rq.rasterFlags & ~0x3u);
-        }
+        return;
     }
 
     if (effectiveLayer == RENDER_LAYER_OPAQUE && shouldMicroRasterize(setup, decodeMicroMaxPixels(frame)))

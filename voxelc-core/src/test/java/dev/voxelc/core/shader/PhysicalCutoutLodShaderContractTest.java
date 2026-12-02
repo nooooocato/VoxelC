@@ -47,20 +47,28 @@ final class PhysicalCutoutLodShaderContractTest {
                 "v2_types.slang must expose getGeneralCutoutLodTag(GeneralQuad)");
         assertTrue(v2Types.contains("CUTOUT_LOD_SHELL_0"),
                 "v2_types.slang must define CUTOUT_LOD_* constants");
+        assertTrue(v2Types.contains("decodeFrameCutoutLodShell1Dist(FrameUniforms frame)"),
+                "v2_types.slang must expose canonical tuningParams.z shell1 distance decoder");
+        assertTrue(v2Types.contains("decodeFrameCutoutLodClutterDist(FrameUniforms frame)"),
+                "v2_types.slang must expose canonical tuningParams.z clutter distance decoder");
+        assertTrue(v2Types.contains("decodeFrameCutoutOpaquePromoMaxPixels(FrameUniforms frame)"),
+                "v2_types.slang must expose canonical tuningParams.w opaque promotion threshold decoder");
+        assertTrue(v2Types.contains("decodeFrameCutoutOverlayCullMaxPixels(FrameUniforms frame)"),
+                "v2_types.slang must expose canonical tuningParams.w overlay cull threshold decoder");
 
         String common = Files.readString(
                 Path.of("src/main/resources/assets/voxelc/shaders/common/quad_setup_common.slang"),
                 StandardCharsets.UTF_8);
-        assertTrue(common.contains("decodeCutoutLodShell1Dist(FrameUniforms frame)"),
-                "quad_setup_common.slang must expose tuningParams.z shell1 distance decoder");
-        assertTrue(common.contains("decodeCutoutLodClutterDist(FrameUniforms frame)"),
-                "quad_setup_common.slang must expose tuningParams.z clutter distance decoder");
-        assertTrue(common.contains("decodeCutoutOpaquePromoMaxPixels(FrameUniforms frame)"),
-                "quad_setup_common.slang must expose tuningParams.w opaque promotion threshold decoder");
-        assertTrue(common.contains("decodeCutoutOverlayCullMaxPixels(FrameUniforms frame)"),
-                "quad_setup_common.slang must expose tuningParams.w overlay cull threshold decoder");
         assertTrue(common.contains("WaveActiveSum(maskHits)"),
                 "rasterizeMicroQuadCutout must aggregate DIAG_CUTOUT_MASK_HITS with WaveActiveSum");
+        assertTrue(common.contains("isCutoutMaskMip0("),
+                "rasterizeMicroQuadCutout must use shared isCutoutMaskMip0 helper from material_eval.slang");
+
+        String materialEval = Files.readString(
+                Path.of("src/main/resources/assets/voxelc/shaders/common/material_eval.slang"),
+                StandardCharsets.UTF_8);
+        assertTrue(materialEval.contains("public bool isCutoutMaskMip0("),
+                "material_eval.slang must expose shared isCutoutMaskMip0 helper");
 
         CompiledArtifact setupSpirv = compiler.compile(CompileRequest.classpath(
                 "passes/quad_setup", "quadSetupMain", ShaderStage.COMPUTE, ShaderCompileOptions.spirv15()));
@@ -71,40 +79,35 @@ final class PhysicalCutoutLodShaderContractTest {
 
     @Test
     void quadSetupAppliesEarlyDistanceCullingOpaquePromotionAndOverlayCulling() throws IOException {
-        String common = Files.readString(
-                Path.of("src/main/resources/assets/voxelc/shaders/common/quad_setup_common.slang"),
+        String cutoutLod = Files.readString(
+                Path.of("src/main/resources/assets/voxelc/shaders/common/cutout_lod.slang"),
                 StandardCharsets.UTF_8);
-        assertTrue(common.contains("shouldDistanceCullCutoutLod("),
-                "quad_setup_common.slang must expose shouldDistanceCullCutoutLod");
+        assertTrue(cutoutLod.contains("evalCutoutLodPreClip(")
+                        && cutoutLod.contains("evalCutoutLodPostClip("),
+                "cutout_lod.slang must expose unified evalCutoutLodPreClip and evalCutoutLodPostClip");
+        assertTrue(cutoutLod.contains("kCutoutLodShell1CullBias")
+                        && cutoutLod.contains("max(activeCount, p2)"),
+                "resolveActiveGeneralQuadCount must use exact Shell 1 bias and monotonic max bounds");
+        assertTrue(cutoutLod.contains("evalCoherentBlockCoord(")
+                        && cutoutLod.contains("pixelArea <= promoMaxPx"),
+                "cutout_lod.slang must support block-coherent and pixelArea-responsive Shell 0 promotion");
+        assertTrue(cutoutLod.contains("isCrossQuad") && cutoutLod.contains("keepPlaneBit"),
+                "CUTOUT_LOD_CLUTTER must implement 2-stage cross-to-card and extended thinning LOD");
+        assertTrue(cutoutLod.contains("decodeFrameCutoutLodFlags(frame)")
+                        && cutoutLod.contains("decodeFrameCutoutLodClutterDist(frame)"),
+                "cutout_lod.slang must use canonical v2_types tuningParams.zw decoders");
 
         String quadSetup = Files.readString(
                 Path.of("src/main/resources/assets/voxelc/shaders/passes/quad_setup.slang"),
                 StandardCharsets.UTF_8);
-        int earlyCullIdx = quadSetup.indexOf("shouldDistanceCullCutoutLod(");
-        int preSetupIdx = quadSetup.indexOf("preSetupClipQuad(");
+        int earlyCullIdx = quadSetup.indexOf("evalCutoutLodPreClip(");
         int stream1PreSetupIdx = quadSetup.indexOf("preSetupClipQuad(", quadSetup.indexOf("processStream1Quad("));
-        assertTrue(earlyCullIdx >= 0 && preSetupIdx >= 0 && earlyCullIdx < stream1PreSetupIdx,
-                "Early Cutout LOD distance culling must run BEFORE preSetupClipQuad in processStream1Quad");
-        assertTrue(quadSetup.contains("CUTOUT_LOD_SHELL_0") && quadSetup.contains("RENDER_LAYER_OPAQUE"),
-                "quad_setup.slang must promote small-area tag 1 quads to RENDER_LAYER_OPAQUE");
-        assertTrue(common.contains("shouldPromoteCutoutShell0ToOpaque(")
-                        && common.contains("evalCoherentBlockCoord(")
-                        && quadSetup.contains("shouldPromoteCutoutShell0ToOpaque("),
-                "Shell 0 opaque promotion must use block-coherent world-distance shouldPromoteCutoutShell0ToOpaque");
-        assertTrue(quadSetup.contains("CUTOUT_LOD_OVERLAY"),
-                "quad_setup.slang must support tag 7 overlay sub-pixel culling");
-        assertTrue(common.contains("resolveActiveGeneralQuadCount(")
-                        && quadSetup.contains("resolveActiveGeneralQuadCount("),
+        assertTrue(earlyCullIdx >= 0 && stream1PreSetupIdx >= 0 && earlyCullIdx < stream1PreSetupIdx,
+                "Early Cutout LOD pre-clip evaluation must run BEFORE preSetupClipQuad in processStream1Quad");
+        assertTrue(quadSetup.contains("evalCutoutLodPostClip("),
+                "quad_setup.slang must invoke evalCutoutLodPostClip after finalizeClipQuad");
+        assertTrue(quadSetup.contains("resolveActiveGeneralQuadCount("),
                 "quad_setup must truncate culled Stream 1 suffixes using resolveActiveGeneralQuadCount");
-        assertTrue(common.contains("isCrossQuad") && common.contains("keepPlaneBit"),
-                "CUTOUT_LOD_CLUTTER must implement 2-stage cross-to-card and extended thinning LOD");
-
-        String quadMath = Files.readString(
-                Path.of("src/main/resources/assets/voxelc/shaders/common/quad_math.slang"),
-                StandardCharsets.UTF_8);
-        assertTrue(quadMath.contains("decodeFrameCutoutLodFlags(frame)")
-                        && quadMath.contains("decodeFrameCutoutLodClutterDist(frame)"),
-                "evalVineLodStretch must use canonical v2_types tuningParams.zw decoders");
 
         String debugBlit = Files.readString(
                 Path.of("src/main/resources/assets/voxelc/shaders/passes/debug_blit.slang"),
@@ -115,6 +118,10 @@ final class PhysicalCutoutLodShaderContractTest {
         CompiledArtifact debugSpirv = compiler.compile(CompileRequest.classpath(
                 "passes/debug_blit", "debugBlitMain", ShaderStage.COMPUTE, ShaderCompileOptions.spirv15()));
         SpirvTestAssertions.assertValidSpirv(debugSpirv.bytecode());
+
+        CompiledArtifact larrabeeSpirv = compiler.compile(CompileRequest.classpath(
+                "passes/raster_larrabee", "rasterLarrabeeMain", ShaderStage.COMPUTE, ShaderCompileOptions.spirv15()));
+        SpirvTestAssertions.assertValidSpirv(larrabeeSpirv.bytecode());
 
         CompiledArtifact setupSpirv = compiler.compile(CompileRequest.classpath(
                 "passes/quad_setup", "quadSetupMain", ShaderStage.COMPUTE, ShaderCompileOptions.spirv15()));
@@ -129,9 +136,10 @@ final class PhysicalCutoutLodShaderContractTest {
                 StandardCharsets.UTF_8);
         assertTrue(shadingCommon.contains("sampleCutoutShellHoleFallbackRgb("),
                 "shading_common.slang must implement sampleCutoutShellHoleFallbackRgb helper");
-        assertTrue(shadingCommon.contains("getGeneralCutoutLodTag(gq) == CUTOUT_LOD_SHELL_0")
+        assertTrue(shadingCommon.contains("holeFallbackEnabled")
+                        && shadingCommon.contains("CUTOUT_LOD_SHELL_0")
                         && shadingCommon.contains("texSample.a < 0.5"),
-                "shadeGeneralQuadPixel must apply hole RGB fallback for tag 1 pixels with texSample.a < 0.5");
+                "shadeGeneralQuadPixel must gate hole RGB fallback on cutoutLodFlags and texSample.a < 0.5");
 
         CompiledArtifact blitSpirv = compiler.compile(CompileRequest.classpath(
                 "passes/blit_general", "blitGeneralMain", ShaderStage.COMPUTE, ShaderCompileOptions.spirv15()));

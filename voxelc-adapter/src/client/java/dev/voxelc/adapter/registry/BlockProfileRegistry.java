@@ -7,11 +7,8 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.Supplier;
 import net.minecraft.tags.FluidTags;
-import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
-import net.minecraft.world.level.block.GrowingPlantBlock;
 import net.minecraft.world.level.block.RenderShape;
-import net.minecraft.world.level.block.VineBlock;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.material.FluidState;
 
@@ -121,12 +118,6 @@ public final class BlockProfileRegistry {
         int layer = fullSolid || state.canOcclude()
                 ? GeneralQuadLayout.LAYER_OPAQUE
                 : GeneralQuadLayout.LAYER_CUTOUT;
-        Block block = state.getBlock();
-        int cutoutLodOverride = (layer == GeneralQuadLayout.LAYER_CUTOUT
-                && !emissive
-                && (block instanceof VineBlock || block instanceof GrowingPlantBlock))
-                ? GeneralQuadLayout.CUTOUT_LOD_VINE
-                : -1;
         return new BlockRenderProfile(
                 route,
                 layer,
@@ -135,6 +126,6 @@ public final class BlockProfileRegistry {
                 fullSolid,
                 lightPermeable,
                 !fullSolid && shape == RenderShape.MODEL,
-                cutoutLodOverride);
+                -1);
     }
 }

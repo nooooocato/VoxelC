@@ -118,4 +118,104 @@ class SectionVisibilityBuilderTest {
             assertEquals(SectionVisibilityBuilder.ALL_VISIBLE, arena.visibilityMask(sec.sectionSlot()));
         }
     }
+
+    @Test
+    void swarFloodFillMatchesReferenceScalarBfsAcrossRandom3DCavesAndWindingTunnels() {
+        java.util.Random rng = new java.util.Random(0xC0FFEE1234L);
+        // 1. Winding 1-voxel tunnel crossing all Z-group word boundaries (z=3->4, 7->8, 11->12)
+        // connecting NORTH (z=0) to SOUTH (z=15) through an otherwise solid cube.
+        boolean[] tunnel = new boolean[VoxelCoords.PADDED_VOLUME];
+        for (int y = 0; y < 16; y++) {
+            for (int z = 0; z < 16; z++) {
+                for (int x = 0; x < 16; x++) {
+                    tunnel[VoxelCoords.paddedIndex(x, y, z)] = true;
+                }
+            }
+        }
+        int x = 2, y = 2;
+        for (int z = 0; z < 16; z++) {
+            tunnel[VoxelCoords.paddedIndex(x, y, z)] = false;
+            if (z == 3 || z == 7 || z == 11) {
+                for (int step = 0; step < 3; step++) {
+                    x++;
+                    tunnel[VoxelCoords.paddedIndex(x, y, z)] = false;
+                }
+                y += 2;
+                tunnel[VoxelCoords.paddedIndex(x, y - 1, z)] = false;
+                tunnel[VoxelCoords.paddedIndex(x, y, z)] = false;
+            }
+        }
+        assertEquals(referenceScalarBuild(tunnel), SectionVisibilityBuilder.build(tunnel),
+                "SWAR flood-fill must match scalar BFS on winding 1-voxel tunnel across Z-group boundaries");
+
+        // 2. 25 random 3D cave grids spanning sparse-to-dense fill ratios (40%..95% solid).
+        for (int trial = 0; trial < 25; trial++) {
+            double solidProb = 0.40 + (trial / 24.0) * 0.55;
+            boolean[] grid = new boolean[VoxelCoords.PADDED_VOLUME];
+            int solidCount = 0;
+            for (int gy = 0; gy < 16; gy++) {
+                for (int gz = 0; gz < 16; gz++) {
+                    for (int gx = 0; gx < 16; gx++) {
+                        if (rng.nextDouble() < solidProb) {
+                            grid[VoxelCoords.paddedIndex(gx, gy, gz)] = true;
+                            solidCount++;
+                        }
+                    }
+                }
+            }
+            assertEquals(
+                    referenceScalarBuild(grid),
+                    SectionVisibilityBuilder.build(grid, solidCount),
+                    "SWAR flood-fill mismatch on random 3D grid trial=" + trial + " solidCount=" + solidCount);
+        }
+    }
+
+    private static short referenceScalarBuild(boolean[] solid) {
+        boolean[] visited = new boolean[4096];
+        int[] queue = new int[4096];
+        int resultMask = 0;
+        for (int y = 0; y < 16; y++) {
+            for (int z = 0; z < 16; z++) {
+                for (int x = 0; x < 16; x++) {
+                    if (x != 0 && x != 15 && y != 0 && y != 15 && z != 0 && z != 15) {
+                        continue;
+                    }
+                    int start = (y << 8) | (z << 4) | x;
+                    if (visited[start] || solid[VoxelCoords.paddedIndex(x, y, z)]) {
+                        continue;
+                    }
+                    int head = 0, tail = 0;
+                    visited[start] = true;
+                    queue[tail++] = start;
+                    int faces = 0;
+                    while (head < tail) {
+                        int idx = queue[head++];
+                        int cx = idx & 15, cz = (idx >>> 4) & 15, cy = (idx >>> 8) & 15;
+                        if (cx == 15) faces |= 1 << 0;
+                        else if (!visited[idx + 1] && !solid[VoxelCoords.paddedIndex(cx + 1, cy, cz)]) { visited[idx + 1] = true; queue[tail++] = idx + 1; }
+                        if (cx == 0) faces |= 1 << 1;
+                        else if (!visited[idx - 1] && !solid[VoxelCoords.paddedIndex(cx - 1, cy, cz)]) { visited[idx - 1] = true; queue[tail++] = idx - 1; }
+                        if (cy == 15) faces |= 1 << 2;
+                        else if (!visited[idx + 256] && !solid[VoxelCoords.paddedIndex(cx, cy + 1, cz)]) { visited[idx + 256] = true; queue[tail++] = idx + 256; }
+                        if (cy == 0) faces |= 1 << 3;
+                        else if (!visited[idx - 256] && !solid[VoxelCoords.paddedIndex(cx, cy - 1, cz)]) { visited[idx - 256] = true; queue[tail++] = idx - 256; }
+                        if (cz == 15) faces |= 1 << 4;
+                        else if (!visited[idx + 16] && !solid[VoxelCoords.paddedIndex(cx, cy, cz + 1)]) { visited[idx + 16] = true; queue[tail++] = idx + 16; }
+                        if (cz == 0) faces |= 1 << 5;
+                        else if (!visited[idx - 16] && !solid[VoxelCoords.paddedIndex(cx, cy, cz - 1)]) { visited[idx - 16] = true; queue[tail++] = idx - 16; }
+                    }
+                    int bit = 0;
+                    for (int a = 0; a < 6; a++) {
+                        for (int b = a + 1; b < 6; b++) {
+                            if ((faces & (1 << a)) != 0 && (faces & (1 << b)) != 0) {
+                                resultMask |= 1 << bit;
+                            }
+                            bit++;
+                        }
+                    }
+                }
+            }
+        }
+        return (short) resultMask;
+    }
 }

@@ -27,26 +27,22 @@ public final class SectionVisibilityBuilder {
     private static final int FACE_COUNT = 6;
     private static final int SIZE = VoxelCoords.SECTION_SIZE;
     private static final int CORE_VOLUME = VoxelCoords.CORE_VOLUME;
+    private static final int WORDS = CORE_VOLUME >>> 6; // 64 longs = 512 bytes (4 Z-rows of 16 X-bits per word)
     /** Minimum solid-block vertex cut required to separate any two faces of a 16x16x16 cube. */
     private static final int MIN_CUT_SOLID_VOXELS = SIZE * SIZE;
 
+    private static final long EAST_MASK = 0x8000_8000_8000_8000L;
+    private static final long WEST_MASK = 0x0001_0001_0001_0001L;
+    private static final long SOUTH_ROW_MASK = 0xFFFF_0000_0000_0000L;
+    private static final long NORTH_ROW_MASK = 0x0000_0000_0000_FFFFL;
+
     private static final int[][] PAIR_BIT = buildPairBitTable();
-    private static final int[] BOUNDARY_INDICES = buildBoundaryIndices();
+    private static final long[] BOUNDARY_MASK = buildBoundaryMask();
 
+    /** Compact 1 KB (16 cache-line) L1-resident SWAR flood-fill scratch buffer. */
     private static final class FloodScratch {
-        final int[] visitedStamp = new int[CORE_VOLUME];
-        final int[] queue = new int[CORE_VOLUME];
-        int stamp;
-
-        int nextStamp() {
-            int next = ++stamp;
-            if (next == 0) {
-                Arrays.fill(visitedStamp, 0);
-                stamp = 1;
-                next = 1;
-            }
-            return next;
-        }
+        final long[] open = new long[WORDS];
+        final long[] comp = new long[WORDS];
     }
 
     private static final ThreadLocal<FloodScratch> SCRATCH = ThreadLocal.withInitial(FloodScratch::new);
@@ -67,19 +63,25 @@ public final class SectionVisibilityBuilder {
         return table;
     }
 
-    private static int[] buildBoundaryIndices() {
-        int[] buf = new int[CORE_VOLUME];
-        int n = 0;
-        for (int y = 0; y < SIZE; y++) {
-            for (int z = 0; z < SIZE; z++) {
-                for (int x = 0; x < SIZE; x++) {
-                    if (x == 0 || x == 15 || y == 0 || y == 15 || z == 0 || z == 15) {
-                        buf[n++] = (y << 8) | (z << 4) | x;
-                    }
+    private static long[] buildBoundaryMask() {
+        long[] mask = new long[WORDS];
+        for (int w = 0; w < WORDS; w++) {
+            int y = w >>> 2;
+            int zGroup = w & 3;
+            long m = EAST_MASK | WEST_MASK;
+            if (y == 0 || y == 15) {
+                m = -1L;
+            } else {
+                if (zGroup == 0) {
+                    m |= NORTH_ROW_MASK;
+                }
+                if (zGroup == 3) {
+                    m |= SOUTH_ROW_MASK;
                 }
             }
+            mask[w] = m;
         }
-        return Arrays.copyOf(buf, n);
+        return mask;
     }
 
     /**
@@ -153,92 +155,160 @@ public final class SectionVisibilityBuilder {
         }
 
         FloodScratch scratch = SCRATCH.get();
-        int stamp = scratch.nextStamp();
-        int[] visited = scratch.visitedStamp;
-        int[] queue = scratch.queue;
+        long[] open = scratch.open;
+        long[] comp = scratch.comp;
 
-        // Pre-mark all solid core voxels with the current stamp in one cache-friendly linear pass.
+        // Pack 16x16x16 non-solid voxels into 64 longs (512 bytes, 4 Z-rows of 16 X-bits per word).
         for (int y = 0; y < SIZE; y++) {
             int py = (y + 1) * VoxelCoords.PADDED_SIZE;
-            int coreY = y << 8;
-            for (int z = 0; z < SIZE; z++) {
-                int row = (py + (z + 1)) * VoxelCoords.PADDED_SIZE + 1;
-                int coreYZ = coreY | (z << 4);
-                for (int x = 0; x < SIZE; x++) {
-                    if (solidOpaque18x18x18[row + x]) {
-                        visited[coreYZ | x] = stamp;
+            int wBase = y << 2;
+            for (int zg = 0; zg < 4; zg++) {
+                long word = 0L;
+                int z0 = zg << 2;
+                for (int dz = 0; dz < 4; dz++) {
+                    int row = (py + (z0 + dz + 1)) * VoxelCoords.PADDED_SIZE + 1;
+                    int bits16 = 0;
+                    for (int x = 0; x < SIZE; x++) {
+                        if (!solidOpaque18x18x18[row + x]) {
+                            bits16 |= (1 << x);
+                        }
                     }
+                    word |= ((long) bits16) << (dz << 4);
                 }
+                open[wBase + zg] = word;
             }
         }
 
         int resultMask = 0;
-        for (int seed : BOUNDARY_INDICES) {
-            if (visited[seed] == stamp) {
-                continue;
-            }
-            int touchedFaces = floodComponent(seed, stamp, visited, queue);
-            resultMask |= faceMaskToPairMask(touchedFaces);
-            if (resultMask == ALL_VISIBLE) {
-                return ALL_VISIBLE;
+        for (int w = 0; w < WORDS; w++) {
+            long boundaryOpen = open[w] & BOUNDARY_MASK[w];
+            while (boundaryOpen != 0L) {
+                long seedBit = boundaryOpen & -boundaryOpen;
+                int touchedFaces = floodComponentSwar(w, seedBit, open, comp);
+                resultMask |= faceMaskToPairMask(touchedFaces);
+                if (resultMask == ALL_VISIBLE) {
+                    return ALL_VISIBLE;
+                }
+                boundaryOpen = open[w] & BOUNDARY_MASK[w];
             }
         }
         return (short) resultMask;
     }
 
-    private static int floodComponent(int seed, int stamp, int[] visited, int[] queue) {
-        int head = 0;
-        int tail = 0;
-        visited[seed] = stamp;
-        queue[tail++] = seed;
-        int touchedFaces = 0;
+    /**
+     * 64-voxel-wide SWAR bit-parallel flood fill inside the 512-byte {@code comp[64]} bitmap.
+     * Alternates forward and backward sweeps across {@code 0..63} so propagation converges in a
+     * handful of branchless cache-resident passes.
+     */
+    private static int floodComponentSwar(int seedWord, long seedBit, long[] open, long[] comp) {
+        Arrays.fill(comp, 0L);
+        comp[seedWord] = seedBit;
 
-        while (head < tail) {
-            int idx = queue[head++];
-            int x = idx & 15;
-            int z = (idx >>> 4) & 15;
-            int y = (idx >>> 8) & 15;
-
-            if (x == 15) {
-                touchedFaces |= (1 << 0); // EAST
-            } else if (visited[idx + 1] != stamp) {
-                visited[idx + 1] = stamp;
-                queue[tail++] = idx + 1;
+        boolean changed = true;
+        while (changed) {
+            changed = false;
+            for (int w = 0; w < WORDS; w++) {
+                long o = open[w];
+                if (o == 0L) {
+                    continue;
+                }
+                long next = dilateWord(w, comp) & o;
+                if (next != comp[w]) {
+                    comp[w] = next;
+                    changed = true;
+                }
             }
-            if (x == 0) {
-                touchedFaces |= (1 << 1); // WEST
-            } else if (visited[idx - 1] != stamp) {
-                visited[idx - 1] = stamp;
-                queue[tail++] = idx - 1;
+            if (!changed) {
+                break;
             }
-
-            if (y == 15) {
-                touchedFaces |= (1 << 2); // UP
-            } else if (visited[idx + 256] != stamp) {
-                visited[idx + 256] = stamp;
-                queue[tail++] = idx + 256;
-            }
-            if (y == 0) {
-                touchedFaces |= (1 << 3); // DOWN
-            } else if (visited[idx - 256] != stamp) {
-                visited[idx - 256] = stamp;
-                queue[tail++] = idx - 256;
-            }
-
-            if (z == 15) {
-                touchedFaces |= (1 << 4); // SOUTH
-            } else if (visited[idx + 16] != stamp) {
-                visited[idx + 16] = stamp;
-                queue[tail++] = idx + 16;
-            }
-            if (z == 0) {
-                touchedFaces |= (1 << 5); // NORTH
-            } else if (visited[idx - 16] != stamp) {
-                visited[idx - 16] = stamp;
-                queue[tail++] = idx - 16;
+            changed = false;
+            for (int w = WORDS - 1; w >= 0; w--) {
+                long o = open[w];
+                if (o == 0L) {
+                    continue;
+                }
+                long next = dilateWord(w, comp) & o;
+                if (next != comp[w]) {
+                    comp[w] = next;
+                    changed = true;
+                }
             }
         }
-        return touchedFaces;
+
+        long anyEast = 0L;
+        long anyWest = 0L;
+        long anyUp = 0L;
+        long anyDown = 0L;
+        long anySouth = 0L;
+        long anyNorth = 0L;
+
+        for (int w = 0; w < WORDS; w++) {
+            long c = comp[w];
+            if (c == 0L) {
+                continue;
+            }
+            open[w] &= ~c;
+            anyEast |= c & EAST_MASK;
+            anyWest |= c & WEST_MASK;
+            if (w >= 60) {
+                anyUp |= c;
+            }
+            if (w < 4) {
+                anyDown |= c;
+            }
+            int zGroup = w & 3;
+            if (zGroup == 3) {
+                anySouth |= c & SOUTH_ROW_MASK;
+            }
+            if (zGroup == 0) {
+                anyNorth |= c & NORTH_ROW_MASK;
+            }
+        }
+
+        int touched = 0;
+        if (anyEast != 0L) {
+            touched |= (1 << 0);
+        }
+        if (anyWest != 0L) {
+            touched |= (1 << 1);
+        }
+        if (anyUp != 0L) {
+            touched |= (1 << 2);
+        }
+        if (anyDown != 0L) {
+            touched |= (1 << 3);
+        }
+        if (anySouth != 0L) {
+            touched |= (1 << 4);
+        }
+        if (anyNorth != 0L) {
+            touched |= (1 << 5);
+        }
+        return touched;
+    }
+
+    private static long dilateWord(int w, long[] comp) {
+        long v = comp[w];
+        // Intra-word X (±1 within each 16-bit lane) and Z (±16 bits across the 4 Z-rows)
+        long spread = v
+                | ((v & ~EAST_MASK) << 1)
+                | ((v & ~WEST_MASK) >>> 1)
+                | (v << 16)
+                | (v >>> 16);
+        int zGroup = w & 3;
+        if (zGroup > 0) {
+            spread |= comp[w - 1] >>> 48;
+        }
+        if (zGroup < 3) {
+            spread |= comp[w + 1] << 48;
+        }
+        if (w >= 4) {
+            spread |= comp[w - 4];
+        }
+        if (w < WORDS - 4) {
+            spread |= comp[w + 4];
+        }
+        return spread;
     }
 
     private static int faceMaskToPairMask(int touchedFaces) {

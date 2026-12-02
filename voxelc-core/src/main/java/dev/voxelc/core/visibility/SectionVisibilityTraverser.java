@@ -40,9 +40,9 @@ public final class SectionVisibilityTraverser {
     }
 
     private static final int MAX_QUEUE_CAPACITY = 131_072;
-    private static final int AIR_TABLE_CAPACITY = 262_144;
-    private static final int AIR_TABLE_MASK = AIR_TABLE_CAPACITY - 1;
-    private static final int AIR_LOAD_LIMIT = (AIR_TABLE_CAPACITY * 3) / 4;
+    private static final int GRID_DIM = 2 * MAX_BFS_DISTANCE + 1; // 65
+    private static final int GRID_SLICE = GRID_DIM * GRID_DIM;    // 4,225
+    private static final int AIR_BITSET_WORDS = (GRID_SLICE * GRID_DIM + 63) >>> 6; // 4,292 longs (~33.5 KB)
 
     // Canonical QuadDirection order: 0=EAST(+X), 1=WEST(-X), 2=UP(+Y), 3=DOWN(-Y), 4=SOUTH(+Z), 5=NORTH(-Z)
     private static final int[] DX = {1, -1, 0, 0, 0, 0};
@@ -59,8 +59,8 @@ public final class SectionVisibilityTraverser {
     private final int[] slotVisitedStamp = new int[PrimId.MAX_RESIDENT_SECTIONS];
     private final byte[] slotVisitedFaces = new byte[PrimId.MAX_RESIDENT_SECTIONS];
 
-    private final long[] airTableKeys = new long[AIR_TABLE_CAPACITY];
-    private final int[] airTableStamps = new int[AIR_TABLE_CAPACITY];
+    /** Camera-centered 65×65×65 3D bitset (~33.5 KB, L1/L2 resident) for zero-hash air deduplication. */
+    private final long[] airVisitedBits = new long[AIR_BITSET_WORDS];
 
     private int currentStamp;
 
@@ -128,6 +128,13 @@ public final class SectionVisibilityTraverser {
         int minBfsY = Math.max(camSecY - effectiveBfsDist, Math.min(camSecY, resMinY - 1));
         int maxBfsY = Math.min(camSecY + effectiveBfsDist, Math.max(camSecY, resMaxY + 1));
 
+        // Clear only the active Y-slice of the camera-centered 3D air bitset (~7-10 KB typical).
+        int minLy = Math.max(0, minBfsY - camSecY + MAX_BFS_DISTANCE);
+        int maxLy = Math.min(GRID_DIM - 1, maxBfsY - camSecY + MAX_BFS_DISTANCE);
+        int clearStartWord = (minLy * GRID_SLICE) >>> 6;
+        int clearEndWord = Math.min(AIR_BITSET_WORDS, (((maxLy + 1) * GRID_SLICE) + 63) >>> 6);
+        Arrays.fill(airVisitedBits, clearStartWord, clearEndWord, 0L);
+
         int outCount = 0;
         boolean acceptMissing = missingVisitor != null;
 
@@ -139,7 +146,7 @@ public final class SectionVisibilityTraverser {
             slotVisitedStamp[camSlot] = stamp;
             slotVisitedFaces[camSlot] = 0x3F;
         } else {
-            markAirVisited(packCoord(camSecX, camSecY, camSecZ), stamp, 0);
+            markAirVisited(camSecX, camSecY, camSecZ, camSecX, camSecY, camSecZ);
             if (acceptMissing) {
                 acceptMissing = missingVisitor.onMissingSection(camSecX, camSecY, camSecZ);
             }
@@ -150,7 +157,6 @@ public final class SectionVisibilityTraverser {
         // 2. Seed synchronous BFS from camera section (entryFace = -1 allows all 6 outgoing directions).
         int head = 0;
         int tail = 0;
-        int airVisitedCount = camSlot >= 0 ? 0 : 1;
 
         queueX[tail] = camSecX;
         queueY[tail] = camSecY;
@@ -228,20 +234,17 @@ public final class SectionVisibilityTraverser {
                             tail++;
                         }
                     }
-                } else if (tail < MAX_QUEUE_CAPACITY && airVisitedCount < AIR_LOAD_LIMIT) {
-                    long packed = packCoord(nx, ny, nz);
-                    if (markAirVisited(packed, stamp, airVisitedCount)) {
-                        airVisitedCount++;
-                        if (acceptMissing) {
-                            acceptMissing = missingVisitor.onMissingSection(nx, ny, nz);
-                        }
-                        queueX[tail] = nx;
-                        queueY[tail] = ny;
-                        queueZ[tail] = nz;
-                        queueEntryFace[tail] = (byte) nEntryFace;
-                        queueDirMask[tail] = nDirMask;
-                        tail++;
+                } else if (tail < MAX_QUEUE_CAPACITY
+                        && markAirVisited(nx, ny, nz, camSecX, camSecY, camSecZ)) {
+                    if (acceptMissing) {
+                        acceptMissing = missingVisitor.onMissingSection(nx, ny, nz);
                     }
+                    queueX[tail] = nx;
+                    queueY[tail] = ny;
+                    queueZ[tail] = nz;
+                    queueEntryFace[tail] = (byte) nEntryFace;
+                    queueDirMask[tail] = nDirMask;
+                    tail++;
                 }
             }
         }
@@ -304,22 +307,21 @@ public final class SectionVisibilityTraverser {
         return outCount;
     }
 
-    private boolean markAirVisited(long packedCoord, int stamp, int currentCount) {
-        if (currentCount >= AIR_LOAD_LIMIT) {
+    private boolean markAirVisited(int nx, int ny, int nz, int camSecX, int camSecY, int camSecZ) {
+        int lx = nx - camSecX + MAX_BFS_DISTANCE;
+        int ly = ny - camSecY + MAX_BFS_DISTANCE;
+        int lz = nz - camSecZ + MAX_BFS_DISTANCE;
+        if ((lx | ly | lz) < 0 || lx >= GRID_DIM || ly >= GRID_DIM || lz >= GRID_DIM) {
             return false;
         }
-        int idx = mixHash(packedCoord) & AIR_TABLE_MASK;
-        while (true) {
-            if (airTableStamps[idx] != stamp) {
-                airTableStamps[idx] = stamp;
-                airTableKeys[idx] = packedCoord;
-                return true;
-            }
-            if (airTableKeys[idx] == packedCoord) {
-                return false;
-            }
-            idx = (idx + 1) & AIR_TABLE_MASK;
+        int bitIdx = ly * GRID_SLICE + lz * GRID_DIM + lx;
+        int word = bitIdx >>> 6;
+        long mask = 1L << (bitIdx & 63);
+        if ((airVisitedBits[word] & mask) != 0L) {
+            return false;
         }
+        airVisitedBits[word] |= mask;
+        return true;
     }
 
     private int nextStamp() {
@@ -327,25 +329,9 @@ public final class SectionVisibilityTraverser {
         if (next == 0) {
             Arrays.fill(slotEmittedStamp, 0);
             Arrays.fill(slotVisitedStamp, 0);
-            Arrays.fill(airTableStamps, 0);
             currentStamp = 1;
             next = 1;
         }
         return next;
-    }
-
-    private static long packCoord(int sx, int sy, int sz) {
-        return (((long) sx & 0x3FFFFFL) << 42)
-                | (((long) sz & 0x3FFFFFL) << 20)
-                | ((long) sy & 0xFFFFFL);
-    }
-
-    private static int mixHash(long k) {
-        k ^= (k >>> 33);
-        k *= 0xff51afd7ed558ccdL;
-        k ^= (k >>> 33);
-        k *= 0xc4ceb9fe1a85ec53L;
-        k ^= (k >>> 33);
-        return (int) k;
     }
 }

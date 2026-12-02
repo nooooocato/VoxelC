@@ -30,11 +30,11 @@
   - [x] Write failing Slang contract tests in `voxelc-core` asserting `getGeneralCutoutLodTag` in `v2_types.slang`, `tuningParams.zw` decoders in `quad_setup_common.slang`, `WaveActiveSum` aggregation on `DIAG_CUTOUT_MASK_HITS` in `rasterizeMicroQuadCutout`, and unchanged SPIR-V `ArrayStride` (80B / 272B).
   - [x] Update `v2_types.slang` and `quad_setup_common.slang` to expose the decoders and aggregate `DIAG_CUTOUT_MASK_HITS` per wave before `InterlockedAdd`.
   - [x] Run shader compilation and contract tests to confirm green.
-- [~] Task: Implement pre-transform distance culling and small-area opaque promotion in `quad_setup.slang`
-  - [ ] Write failing Slang contract tests verifying early distance culling (tags `2..4` with deterministic `localIdx` hash dither, tag `5` stochastic thinning), tag `1` small-area promotion to `RENDER_LAYER_OPAQUE`, and tag `7` sub-pixel culling in `quad_setup.slang`.
-  - [ ] Implement the early distance-cull check before `preSetupClipQuad` and post-`finalizeClipQuad` opaque promotion / overlay culling in `quad_setup.slang`.
-  - [ ] Verify Slang compilation and all `voxelc-core` shader contract tests pass.
-- [ ] Task: Implement alpha-hole RGB fallback in `shading_common.slang`
+- [x] Task: Implement pre-transform distance culling and small-area opaque promotion in `quad_setup.slang` 8588716
+  - [x] Write failing Slang contract tests verifying early distance culling (tags `2..4` with deterministic `localIdx` hash dither, tag `5` stochastic thinning), tag `1` small-area promotion to `RENDER_LAYER_OPAQUE`, and tag `7` sub-pixel culling in `quad_setup.slang`.
+  - [x] Implement the early distance-cull check before `preSetupClipQuad` and post-`finalizeClipQuad` opaque promotion / overlay culling in `quad_setup.slang`.
+  - [x] Verify Slang compilation and all `voxelc-core` shader contract tests pass.
+- [~] Task: Implement alpha-hole RGB fallback in `shading_common.slang`
   - [ ] Write failing Slang contract tests verifying `shadeGeneralQuadPixel` applies an alpha-hole RGB fallback for tag `1` quads when `texSample.a < 0.5`.
   - [ ] Update `shading_common.slang` so promoted tag `1` pixels hitting a transparent hole sample a higher-mip / valid opaque texel fallback color rather than black `(0,0,0)` (compatible with MC mipmap=0 and arbitrary resource packs).
   - [ ] Verify all `voxelc-core` tests pass.

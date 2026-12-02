@@ -103,7 +103,7 @@ public void evalAffineUvAndDerivs(
     {
         let lenXSq = dot(outDtexDx, outDtexDx);
         let lenYSq = dot(outDtexDy, outDtexDy);
-        let maxAnisoSq = 9.0;
+        let maxAnisoSq = 2.25;
         if (lenXSq > lenYSq * maxAnisoSq && lenYSq > 1e-16)
         {
             outDtexDx *= sqrt((lenYSq * maxAnisoSq) / lenXSq);

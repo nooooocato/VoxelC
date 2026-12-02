@@ -55,8 +55,12 @@ final class HorizontalChainLodBaker {
                 LodRuleSpec spec = table.specForSlot(slot);
                 boolean hasChain = spec != null && (spec.actionFlags() & LodProfileLayout.ACTION_CHAIN_STRETCH) != 0;
                 boolean canPromote = spec != null
+                        && spec.match().modelPrototypes().contains(ModelPrototype.FLAT_SHEET)
                         && (spec.actionFlags() & (LodProfileLayout.ACTION_SHELL_CULL
-                                | LodProfileLayout.ACTION_PLANE_COLLAPSE)) == 0
+                                | LodProfileLayout.ACTION_PLANE_COLLAPSE
+                                | LodProfileLayout.ACTION_SOLIDIFY_OPAQUE
+                                | LodProfileLayout.ACTION_HOLE_RGB_FALLBACK
+                                | LodProfileLayout.ACTION_TRANSLUCENT_TO_OPAQUE)) == 0
                         && promotedChainSlot != 0;
                 if (!hasChain && !canPromote) {
                     continue;

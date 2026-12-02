@@ -112,6 +112,20 @@ final class MicroLodV2ClassifierTest {
         assertEquals(1, GeneralQuadLayout.chain1dRemaining(stateSplitQuads.get(0).packedLight()));
         assertEquals(singleFaceSlot, GeneralQuadLayout.lodProfileId(stateSplitQuads.get(2).packedMeta()),
                 "Different BlockState hash must prevent merging across state boundaries");
+
+        // Player-placed leaves wall (leaves_shell_0, identical persistent=true BlockState) must NEVER promote to chain_1d
+        int leavesShell0Slot = table.ruleNameToSlot().get("leaves_shell_0");
+        List<GeneralQuadLayout.GeneralQuad> leavesWall = new ArrayList<>(List.of(
+                horizontalTrackQuad(2f, 5f, 7f, 0xFF00AA00, 0.0f, leavesShell0Slot),
+                horizontalTrackQuad(3f, 5f, 7f, 0xFF00AA00, 0.0f, leavesShell0Slot),
+                horizontalTrackQuad(4f, 5f, 7f, 0xFF00AA00, 0.0f, leavesShell0Slot)
+        ));
+        QuadLodBaker.bakeHorizontalChains(leavesWall, new int[] { 777, 777, 777 }, table);
+        for (GeneralQuadLayout.GeneralQuad leaf : leavesWall) {
+            assertEquals(leavesShell0Slot, GeneralQuadLayout.lodProfileId(leaf.packedMeta()),
+                    "leaves_shell_0 wall must never be promoted into chain_1d");
+            assertFalse(GeneralQuadLayout.lodCanStretch(leaf.packedMeta()));
+        }
     }
 
     @Test

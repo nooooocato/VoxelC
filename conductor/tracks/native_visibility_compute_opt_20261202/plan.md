@@ -1,6 +1,6 @@
 # Implementation Plan: Native Visibility Graph, Pure-Compute Floor Bandwidth Optimization & Rendering Bug Fixes
 
-## Phase 1: Dual-Layer Tint Fix & 32-Chunk Arena High-Water Protection (FR-1 & FR-2)
+## Phase 1: Dual-Layer Tint Fix & 32-Chunk Arena High-Water Protection (FR-1 & FR-2) [checkpoint: 53351da]
 
 - [x] Task: Fix dual-layer face tint extraction in `BlockMaterialRegistry` (FR-1) ae65811
   - [x] Write failing unit tests covering `detectFaceTint` and `findFirstQuad` when a tinted overlay quad appears before or after the untinted base quad, plus single-layer tinted faces (`grass_block` top / leaves).
@@ -12,11 +12,11 @@
   - [x] Implement high-water admission check and priority-protected eviction in `VmaRegionArena` + handle rejected uploads gracefully in `VoxelCGpuBridge` (without triggering `FALLBACK_ERROR` or dirty-requeue thrashing).
   - [x] Run `:voxelc-core:test` and `:voxelc-adapter:test` to verify tests pass.
 
-- [~] Task: Phase Verification & Checkpoint (Refer to `workflow.md`)
+- [x] Task: Phase Verification & Checkpoint (Refer to `workflow.md`) 53351da
 
 ## Phase 2: Pure-Compute Floor / Close-Up Bandwidth Optimization — Option B (FR-3)
 
-- [ ] Task: Conditionally skip full-screen `blit_general` when no Stream 1/2 quads are active (FR-3.1)
+- [~] Task: Conditionally skip full-screen `blit_general` when no Stream 1/2 quads are active (FR-3.1)
   - [ ] Write failing unit tests verifying `VulkanFrameExecutor` skips `BLIT_GENERAL` when both resident static general quads and dynamic quads are zero, and dispatches `BLIT_GENERAL` when either is non-zero.
   - [ ] Track active static general quad presence in `VmaRegionArena` and gate `recordBlitGeneral` in `VulkanFrameExecutor` (also skipping `Pass.BLIT_GENERAL` timestamp when skipped).
   - [ ] Run `:voxelc-core:test` and `:voxelc-adapter:test` to verify tests pass.

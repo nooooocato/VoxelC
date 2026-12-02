@@ -474,6 +474,16 @@ public final class VmaRegionArena implements SectionSortOrder.ResidentSectionSou
         return voxelQuadAllocator.usedSlots();
     }
 
+    /** Returns the total number of currently allocated Stream 1 static general quad slots in the arena. */
+    public int allocatedGeneralQuadSlots() {
+        return generalQuadAllocator.usedSlots();
+    }
+
+    /** Returns {@code true} when at least one Stream 1 static general quad is currently resident. */
+    public boolean hasActiveStaticGeneralQuads() {
+        return generalQuadAllocator.usedSlots() > 0;
+    }
+
     /** @return count of currently resident sections. */
     public int residentCount() {
         return residents.size();

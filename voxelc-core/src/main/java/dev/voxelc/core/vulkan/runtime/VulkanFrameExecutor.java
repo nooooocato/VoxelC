@@ -47,6 +47,14 @@ public final class VulkanFrameExecutor {
     }
 
     /**
+     * Returns {@code true} when full-screen {@code blit_general} must be dispatched because at least
+     * one Stream 1 static general quad or Stream 2 dynamic quad is active this frame (FR-3.1).
+     */
+    public static boolean shouldDispatchBlitGeneral(boolean hasStaticGeneralQuads, int dynamicQuadCount) {
+        return hasStaticGeneralQuads || dynamicQuadCount > 0;
+    }
+
+    /**
      * Records the full VoxelC compute pipeline for one frame using an initialization-time
      * assembled {@link BackendStrategyBundle} and an optional pre-barrier transfer hook executed
      * inside the {@link VulkanTimestampProfiler.Pass#TRANSFER} window.
@@ -65,6 +73,40 @@ public final class VulkanFrameExecutor {
             long lightmapSampler,
             long dynamicQuadsBuffer,
             int dynamicQuadCount,
+            long bindlessDescriptorSet,
+            ComputeOutputTarget outputTarget,
+            BackendStrategyBundle strategies,
+            Runnable preBarrierTransfers,
+            PassTimestampSink timestampSink
+    ) {
+        recordFrame(
+                cmd, pipelines, runtime, mode, activeSectionSlots,
+                frameUniformsBytes, shadingUniformsBytes,
+                blockAtlasView, blockAtlasSampler, lightmapView, lightmapSampler,
+                dynamicQuadsBuffer, dynamicQuadCount, true,
+                bindlessDescriptorSet, outputTarget, strategies,
+                preBarrierTransfers, timestampSink);
+    }
+
+    /**
+     * Records the full VoxelC compute pipeline for one frame, conditionally skipping
+     * {@code blit_general} when neither Stream 1 nor Stream 2 quads are active.
+     */
+    public static void recordFrame(
+            VkCommandBuffer cmd,
+            VulkanComputePipelineSet pipelines,
+            VmaVulkanRuntime runtime,
+            DebugViewMode mode,
+            int activeSectionSlots,
+            ByteBuffer frameUniformsBytes,
+            ByteBuffer shadingUniformsBytes,
+            long blockAtlasView,
+            long blockAtlasSampler,
+            long lightmapView,
+            long lightmapSampler,
+            long dynamicQuadsBuffer,
+            int dynamicQuadCount,
+            boolean hasStaticGeneralQuads,
             long bindlessDescriptorSet,
             ComputeOutputTarget outputTarget,
             BackendStrategyBundle strategies,
@@ -190,9 +232,11 @@ public final class VulkanFrameExecutor {
             markTs(timestampSink, VulkanTimestampProfiler.Pass.BLIT_VOXEL, true);
             recordBlitVoxel(ctx);
             markTs(timestampSink, VulkanTimestampProfiler.Pass.BLIT_VOXEL, false);
-            markTs(timestampSink, VulkanTimestampProfiler.Pass.BLIT_GENERAL, true);
-            recordBlitGeneral(ctx);
-            markTs(timestampSink, VulkanTimestampProfiler.Pass.BLIT_GENERAL, false);
+            if (shouldDispatchBlitGeneral(hasStaticGeneralQuads, dynamicQuadCount)) {
+                markTs(timestampSink, VulkanTimestampProfiler.Pass.BLIT_GENERAL, true);
+                recordBlitGeneral(ctx);
+                markTs(timestampSink, VulkanTimestampProfiler.Pass.BLIT_GENERAL, false);
+            }
         } else if (mode.isOverlay()) {
             markTs(timestampSink, VulkanTimestampProfiler.Pass.DEBUG_BLIT, true);
             recordDebugBlit(ctx);

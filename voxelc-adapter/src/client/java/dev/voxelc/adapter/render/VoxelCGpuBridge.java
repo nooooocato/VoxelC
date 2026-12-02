@@ -386,6 +386,7 @@ final class VoxelCGpuBridge implements AutoCloseable {
                 lightmap.samplerHandle(),
                 dynamicBufHandle,
                 dynamicQuadCount,
+                arena != null && arena.hasActiveStaticGeneralQuads(),
                 bindlessSetHandle,
                 outputTarget,
                 activeStrategies,

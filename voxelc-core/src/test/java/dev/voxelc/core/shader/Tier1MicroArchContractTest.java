@@ -133,7 +133,7 @@ final class Tier1MicroArchContractTest {
         String execSrc = Files.readString(
                 Path.of("src/main/java/dev/voxelc/core/vulkan/runtime/VulkanFrameExecutor.java"),
                 StandardCharsets.UTF_8);
-        int setupCall = execSrc.indexOf("recordQuadSetup(cmd,");
+        int setupCall = execSrc.indexOf("recordQuadSetup(ctx,");
         int dynCall = execSrc.indexOf("recordQuadSetupDynamic(");
         assertTrue(setupCall > 0 && dynCall > setupCall,
                 "Expected recordQuadSetup followed by recordQuadSetupDynamic");

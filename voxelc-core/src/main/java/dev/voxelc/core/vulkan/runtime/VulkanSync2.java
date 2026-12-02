@@ -1,10 +1,14 @@
 package dev.voxelc.core.vulkan.runtime;
 
 import java.util.Objects;
+import org.lwjgl.system.MemoryStack;
 import org.lwjgl.vulkan.KHRSynchronization2;
+import org.lwjgl.vulkan.VK10;
 import org.lwjgl.vulkan.VK13;
 import org.lwjgl.vulkan.VkCommandBuffer;
 import org.lwjgl.vulkan.VkDependencyInfo;
+import org.lwjgl.vulkan.VkImageMemoryBarrier2;
+import org.lwjgl.vulkan.VkMemoryBarrier2;
 
 /**
  * Dispatches Synchronization2 pipeline barriers using Vulkan 1.3 core
@@ -35,5 +39,113 @@ public final class VulkanSync2 {
             throw new IllegalStateException(
                     "Neither VK13 vkCmdPipelineBarrier2 nor KHR_synchronization2 vkCmdPipelineBarrier2KHR is available");
         }
+    }
+
+    static void emitTransferToComputeBarrier(
+            VkCommandBuffer cmd, VmaVulkanRuntime runtime,
+            VmaVulkanRuntime.ViewportResources vr, ComputeOutputTarget target) {
+        try (MemoryStack stack = MemoryStack.stackPush()) {
+            VkMemoryBarrier2.Buffer mem = VkMemoryBarrier2.calloc(1, stack)
+                    .sType(VK13.VK_STRUCTURE_TYPE_MEMORY_BARRIER_2)
+                    .srcStageMask(VK13.VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT)
+                    .srcAccessMask(VK13.VK_ACCESS_2_TRANSFER_WRITE_BIT)
+                    .dstStageMask(VK13.VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT)
+                    .dstAccessMask(VK13.VK_ACCESS_2_SHADER_READ_BIT | VK13.VK_ACCESS_2_SHADER_WRITE_BIT);
+
+            VkImageMemoryBarrier2.Buffer imgBarriers = VkImageMemoryBarrier2.calloc(3, stack);
+            int hizOldLayout = runtime.viewportImagesInitialized()
+                    ? VK10.VK_IMAGE_LAYOUT_GENERAL : VK10.VK_IMAGE_LAYOUT_UNDEFINED;
+            initImageBarrier(imgBarriers.get(0), vr.hizPyramid().image(), vr.sizing().hiZMipCount(), hizOldLayout);
+            initImageBarrier(imgBarriers.get(1), target.colorImage(), 1, target.initialColorLayout());
+            initImageBarrier(imgBarriers.get(2), target.depthImage(), 1, target.initialDepthLayout());
+
+            cmdPipelineBarrier2(cmd, VkDependencyInfo.calloc(stack)
+                    .sType(VK13.VK_STRUCTURE_TYPE_DEPENDENCY_INFO)
+                    .pMemoryBarriers(mem)
+                    .pImageMemoryBarriers(imgBarriers));
+            runtime.markViewportImagesInitialized();
+        }
+    }
+
+    static void emitComputeToTransferBarrier(VkCommandBuffer cmd) {
+        emitMemoryBarrier(cmd,
+                VK13.VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+                VK13.VK_ACCESS_2_SHADER_WRITE_BIT,
+                VK13.VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT,
+                VK13.VK_ACCESS_2_TRANSFER_READ_BIT | VK13.VK_ACCESS_2_TRANSFER_WRITE_BIT);
+    }
+
+    static void emitPhase2TransferToComputeBarrier(VkCommandBuffer cmd) {
+        emitMemoryBarrier(cmd,
+                VK13.VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT,
+                VK13.VK_ACCESS_2_TRANSFER_WRITE_BIT,
+                VK13.VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT | VK13.VK_PIPELINE_STAGE_2_DRAW_INDIRECT_BIT,
+                VK13.VK_ACCESS_2_SHADER_READ_BIT | VK13.VK_ACCESS_2_SHADER_WRITE_BIT
+                        | VK13.VK_ACCESS_2_INDIRECT_COMMAND_READ_BIT);
+    }
+
+    static void emitComputeBarrier(VkCommandBuffer cmd) {
+        emitMemoryBarrier(cmd,
+                VK13.VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+                VK13.VK_ACCESS_2_SHADER_WRITE_BIT,
+                VK13.VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT | VK13.VK_PIPELINE_STAGE_2_DRAW_INDIRECT_BIT,
+                VK13.VK_ACCESS_2_SHADER_READ_BIT | VK13.VK_ACCESS_2_SHADER_WRITE_BIT
+                        | VK13.VK_ACCESS_2_INDIRECT_COMMAND_READ_BIT);
+    }
+
+    static void emitOverlayToShaderReadBarrier(VkCommandBuffer cmd, ComputeOutputTarget target) {
+        try (MemoryStack stack = MemoryStack.stackPush()) {
+            VkImageMemoryBarrier2.Buffer imgs = VkImageMemoryBarrier2.calloc(2, stack);
+            transitionToFinalLayout(imgs.get(0), target.colorImage(), target.finalColorLayout());
+            transitionToFinalLayout(imgs.get(1), target.depthImage(), target.finalDepthLayout());
+            cmdPipelineBarrier2(cmd, VkDependencyInfo.calloc(stack)
+                    .sType(VK13.VK_STRUCTURE_TYPE_DEPENDENCY_INFO)
+                    .pImageMemoryBarriers(imgs));
+        }
+    }
+
+    private static void emitMemoryBarrier(
+            VkCommandBuffer cmd, long srcStage, long srcAccess, long dstStage, long dstAccess) {
+        try (MemoryStack stack = MemoryStack.stackPush()) {
+            VkMemoryBarrier2.Buffer mem = VkMemoryBarrier2.calloc(1, stack)
+                    .sType(VK13.VK_STRUCTURE_TYPE_MEMORY_BARRIER_2)
+                    .srcStageMask(srcStage)
+                    .srcAccessMask(srcAccess)
+                    .dstStageMask(dstStage)
+                    .dstAccessMask(dstAccess);
+            cmdPipelineBarrier2(cmd, VkDependencyInfo.calloc(stack)
+                    .sType(VK13.VK_STRUCTURE_TYPE_DEPENDENCY_INFO)
+                    .pMemoryBarriers(mem));
+        }
+    }
+
+    private static void initImageBarrier(VkImageMemoryBarrier2 b, long image, int mips, int oldLayout) {
+        b.sType(VK13.VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2)
+                .srcStageMask(VK13.VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT)
+                .srcAccessMask(VK13.VK_ACCESS_2_MEMORY_WRITE_BIT)
+                .dstStageMask(VK13.VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT)
+                .dstAccessMask(VK13.VK_ACCESS_2_SHADER_READ_BIT | VK13.VK_ACCESS_2_SHADER_WRITE_BIT)
+                .oldLayout(oldLayout)
+                .newLayout(VK10.VK_IMAGE_LAYOUT_GENERAL)
+                .srcQueueFamilyIndex(VK10.VK_QUEUE_FAMILY_IGNORED)
+                .dstQueueFamilyIndex(VK10.VK_QUEUE_FAMILY_IGNORED)
+                .image(image)
+                .subresourceRange(r -> r.aspectMask(VK10.VK_IMAGE_ASPECT_COLOR_BIT)
+                        .baseMipLevel(0).levelCount(mips).baseArrayLayer(0).layerCount(1));
+    }
+
+    private static void transitionToFinalLayout(VkImageMemoryBarrier2 b, long image, int newLayout) {
+        b.sType(VK13.VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2)
+                .srcStageMask(VK13.VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT)
+                .srcAccessMask(VK13.VK_ACCESS_2_SHADER_WRITE_BIT)
+                .dstStageMask(VK13.VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT)
+                .dstAccessMask(VK13.VK_ACCESS_2_SHADER_SAMPLED_READ_BIT)
+                .oldLayout(VK10.VK_IMAGE_LAYOUT_GENERAL)
+                .newLayout(newLayout)
+                .srcQueueFamilyIndex(VK10.VK_QUEUE_FAMILY_IGNORED)
+                .dstQueueFamilyIndex(VK10.VK_QUEUE_FAMILY_IGNORED)
+                .image(image)
+                .subresourceRange(r -> r.aspectMask(VK10.VK_IMAGE_ASPECT_COLOR_BIT)
+                        .baseMipLevel(0).levelCount(1).baseArrayLayer(0).layerCount(1));
     }
 }

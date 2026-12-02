@@ -1,7 +1,9 @@
 package dev.voxelc.adapter.world;
 
+import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.locks.StampedLock;
 import net.minecraft.client.renderer.chunk.RenderSectionRegion;
 import net.minecraft.client.renderer.chunk.SectionCompiler;
 import net.minecraft.client.renderer.chunk.VisGraph;
@@ -34,7 +36,8 @@ public final class SectionCompileHooks {
 
     private static volatile SectionCompileListener compileListener;
     private static volatile boolean vanillaCompileShortCircuited;
-    private static final Set<Long> KNOWN_NON_EMPTY_SECTIONS = ConcurrentHashMap.newKeySet();
+    private static final StampedLock KNOWN_NON_EMPTY_LOCK = new StampedLock();
+    private static final LongOpenHashSet KNOWN_NON_EMPTY_SECTIONS = new LongOpenHashSet(4096);
     private static final Set<Long> SHORT_CIRCUITED_SECTIONS = ConcurrentHashMap.newKeySet();
     private static volatile int minTrackedSecY = -4;
     private static volatile int maxTrackedSecY = 20;
@@ -119,24 +122,55 @@ public final class SectionCompileHooks {
         if (sy > maxTrackedSecY) {
             maxTrackedSecY = sy;
         }
-        if (nonEmpty) {
-            KNOWN_NON_EMPTY_SECTIONS.add(sectionNode);
-        } else {
-            KNOWN_NON_EMPTY_SECTIONS.remove(sectionNode);
+        // Optimistic read fast path avoids write-lock acquisition when state is unchanged.
+        if (isSectionKnownNonEmpty(sectionNode) == nonEmpty) {
+            return;
+        }
+        long stamp = KNOWN_NON_EMPTY_LOCK.writeLock();
+        try {
+            if (nonEmpty) {
+                KNOWN_NON_EMPTY_SECTIONS.add(sectionNode);
+            } else {
+                KNOWN_NON_EMPTY_SECTIONS.remove(sectionNode);
+            }
+        } finally {
+            KNOWN_NON_EMPTY_LOCK.unlockWrite(stamp);
         }
     }
 
     /**
-     * Returns whether a short-circuited section was observed to contain at least one non-air block,
-     * allowing {@code VanillaVisibilityBridge} to recover it if evicted or missed.
+     * Returns whether a section was observed to contain at least one non-air block, allowing
+     * {@code VanillaVisibilityBridge} to recover it if evicted or missed. Uses a zero-boxing
+     * primitive {@link LongOpenHashSet} with optimistic lock-free reads on the BFS hot path.
      */
     public static boolean isSectionKnownNonEmpty(long sectionNode) {
-        return KNOWN_NON_EMPTY_SECTIONS.contains(sectionNode);
+        long stamp = KNOWN_NON_EMPTY_LOCK.tryOptimisticRead();
+        if (stamp != 0L) {
+            try {
+                boolean present = KNOWN_NON_EMPTY_SECTIONS.contains(sectionNode);
+                if (KNOWN_NON_EMPTY_LOCK.validate(stamp)) {
+                    return present;
+                }
+            } catch (ArrayIndexOutOfBoundsException _) {
+                // Concurrent rehash in progress; fall back to read lock.
+            }
+        }
+        stamp = KNOWN_NON_EMPTY_LOCK.readLock();
+        try {
+            return KNOWN_NON_EMPTY_SECTIONS.contains(sectionNode);
+        } finally {
+            KNOWN_NON_EMPTY_LOCK.unlockRead(stamp);
+        }
     }
 
     /** Clears recorded non-empty and short-circuited section flags on world unload or renderer close. */
     public static void clearKnownNonEmptySections() {
-        KNOWN_NON_EMPTY_SECTIONS.clear();
+        long stamp = KNOWN_NON_EMPTY_LOCK.writeLock();
+        try {
+            KNOWN_NON_EMPTY_SECTIONS.clear();
+        } finally {
+            KNOWN_NON_EMPTY_LOCK.unlockWrite(stamp);
+        }
         SHORT_CIRCUITED_SECTIONS.clear();
         minTrackedSecY = -4;
         maxTrackedSecY = 20;
@@ -144,15 +178,22 @@ public final class SectionCompileHooks {
 
     /** Removes unloaded chunk-column sections in O(Y) direct lookups instead of O(N) table scans. */
     public static void onChunkColumnUnload(int chunkX, int chunkZ) {
-        if (KNOWN_NON_EMPTY_SECTIONS.isEmpty() && SHORT_CIRCUITED_SECTIONS.isEmpty()) {
-            return;
-        }
         int minY = minTrackedSecY;
         int maxY = maxTrackedSecY;
-        for (int sy = minY; sy <= maxY; sy++) {
-            long node = SectionPos.asLong(chunkX, sy, chunkZ);
-            KNOWN_NON_EMPTY_SECTIONS.remove(node);
-            SHORT_CIRCUITED_SECTIONS.remove(node);
+        long stamp = KNOWN_NON_EMPTY_LOCK.writeLock();
+        try {
+            if (!KNOWN_NON_EMPTY_SECTIONS.isEmpty()) {
+                for (int sy = minY; sy <= maxY; sy++) {
+                    KNOWN_NON_EMPTY_SECTIONS.remove(SectionPos.asLong(chunkX, sy, chunkZ));
+                }
+            }
+        } finally {
+            KNOWN_NON_EMPTY_LOCK.unlockWrite(stamp);
+        }
+        if (!SHORT_CIRCUITED_SECTIONS.isEmpty()) {
+            for (int sy = minY; sy <= maxY; sy++) {
+                SHORT_CIRCUITED_SECTIONS.remove(SectionPos.asLong(chunkX, sy, chunkZ));
+            }
         }
     }
 

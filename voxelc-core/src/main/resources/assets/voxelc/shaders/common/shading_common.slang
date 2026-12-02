@@ -289,11 +289,14 @@ public float sampleGeneralQuadAlpha(
 // Local mipmap-blurred RGB fallback for promoted Shell 0 (tag 1) leaves hitting partial-alpha
 // edges or transparent PNG holes. Samples a local higher-mip blur clamped inside the sprite
 // first, falling back to a 4-tap local cross blur at mip 0 when MC mipmap=0 is active.
-float3 sampleCutoutShellHoleFallbackRgb(GeneralQuad gq, float2 evalUv, Sampler2D<float4> albedoSampler)
+float3 sampleCutoutShellHoleFallbackRgb(
+    GeneralQuad gq, float2 evalUv, float dist, Sampler2D<float4> albedoSampler)
 {
     let safeUv = clamp(evalUv, float2(0.08, 0.08), float2(0.92, 0.92));
     let localTexUv = gq.uvOrigin + safeUv.x * gq.uvAxisU + safeUv.y * gq.uvAxisV;
-    let blurredMip = albedoSampler.SampleGrad(localTexUv, 0.22 * gq.uvAxisU, 0.22 * gq.uvAxisV);
+    let blurT = saturate((dist - 56.0) / 64.0);
+    let mipScale = lerp(0.14, 0.26, blurT);
+    let blurredMip = albedoSampler.SampleGrad(localTexUv, mipScale * gq.uvAxisU, mipScale * gq.uvAxisV);
     if (blurredMip.a >= 0.65)
     {
         return blurredMip.rgb;
@@ -370,7 +373,9 @@ public float4 shadeGeneralQuadPixel(
     var texSample = albedoSampler.SampleGrad(texUv, dtexDx, dtexDy);
     if (!isDynamic && getGeneralCutoutLodTag(gq) == CUTOUT_LOD_SHELL_0 && texSample.a < 0.9)
     {
-        let holeColor = sampleCutoutShellHoleFallbackRgb(gq, evalUv, albedoSampler) * 0.80;
+        let dist = length(camRelPos);
+        let holeShade = lerp(0.68, 0.86, saturate((dist - 56.0) / 64.0));
+        let holeColor = sampleCutoutShellHoleFallbackRgb(gq, evalUv, dist, albedoSampler) * holeShade;
         let crispWeight = texSample.a < 0.5 ? 0.0 : saturate((texSample.a - 0.5) * 2.5);
         texSample.rgb = lerp(holeColor, texSample.rgb, crispWeight);
     }

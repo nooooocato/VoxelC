@@ -428,7 +428,8 @@ public bool shouldDistanceCullCutoutLod(
     }
 
     let u01 = cutoutLodHash01(primId);
-    let halfBand = float(decodeCutoutDitherHalfBandMeters(frame));
+    let minHalfBand = float(decodeCutoutDitherHalfBandMeters(frame));
+    let halfBand = max(minHalfBand, float(maxDist) * 0.22);
     let distSq = dot(centerCamRel, centerCamRel);
 
     if (cutoutLodTag == CUTOUT_LOD_CLUTTER)
@@ -438,7 +439,7 @@ public bool shouldDistanceCullCutoutLod(
         {
             return false;
         }
-        let fadeSpan = max(halfBand * 4.0, 16.0);
+        let fadeSpan = max(halfBand * 2.0, 20.0);
         let dist = sqrt(distSq);
         let keepProb = saturate(1.0 - (dist - startDist) / fadeSpan);
         return u01 >= keepProb;
@@ -449,7 +450,7 @@ public bool shouldDistanceCullCutoutLod(
 }
 
 // Pure world-distance opaque promotion for Shell 0 (tag 1) so distant canopies close their holes
-// smoothly around shell1Dist without depending on camera view angle or screen center vs edge.
+// smoothly across the sub-texel Nyquist-to-Mip1 regime without depending on view angle.
 public bool shouldPromoteCutoutShell0ToOpaque(
     FrameUniforms frame,
     uint primId,
@@ -471,9 +472,10 @@ public bool shouldPromoteCutoutShell0ToOpaque(
     let shell1Dist = decodeCutoutLodShell1Dist(frame);
     if ((lodFlags & CUTOUT_LOD_FLAG_DISTANCE_CULL) != 0u && shell1Dist > 0u)
     {
-        let halfBand = float(decodeCutoutDitherHalfBandMeters(frame));
+        let minHalfBand = float(decodeCutoutDitherHalfBandMeters(frame));
+        let halfBand = max(minHalfBand, float(shell1Dist) * 0.22);
         let u01 = cutoutLodHash01(primId ^ 0x517CC1B7u);
-        let centerDist = max(0.0, float(shell1Dist) - halfBand);
+        let centerDist = float(shell1Dist) + 4.0;
         let ditheredDist = max(0.0, centerDist + (u01 * 2.0 - 1.0) * halfBand);
         return dot(centerCamRel, centerCamRel) > (ditheredDist * ditheredDist);
     }

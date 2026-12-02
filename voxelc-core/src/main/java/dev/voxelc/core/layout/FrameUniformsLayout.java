@@ -70,13 +70,13 @@ public final class FrameUniformsLayout {
             | CUTOUT_LOD_FLAG_OVERLAY_CULL;
 
     /** Default Shell 1 max culling distance in meters. */
-    public static final int DEFAULT_SHELL1_MAX_DIST = 36;
+    public static final int DEFAULT_SHELL1_MAX_DIST = 72;
     /** Default Shell 2 max culling distance in meters. */
-    public static final int DEFAULT_SHELL2_MAX_DIST = 22;
+    public static final int DEFAULT_SHELL2_MAX_DIST = 44;
     /** Default Shell 3 max culling distance in meters. */
-    public static final int DEFAULT_SHELL3_MAX_DIST = 12;
+    public static final int DEFAULT_SHELL3_MAX_DIST = 24;
     /** Default Non-Solid Clutter thinning distance in meters. */
-    public static final int DEFAULT_CLUTTER_MAX_DIST = 56;
+    public static final int DEFAULT_CLUTTER_MAX_DIST = 72;
     /** Default Shell 0 opaque promotion threshold in pixels. */
     public static final int DEFAULT_OPAQUE_PROMO_MAX_PIXELS = 16;
     /** Default Solid-Backed Overlay culling threshold in pixels. */

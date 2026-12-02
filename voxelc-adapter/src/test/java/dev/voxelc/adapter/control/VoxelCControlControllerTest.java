@@ -146,7 +146,7 @@ class VoxelCControlControllerTest {
         VoxelCControlController controller = new VoxelCControlController(config, hooks);
 
         assertEquals(true, controller.configValues().get("cutoutLodEnabled"));
-        assertEquals(36, controller.configValues().get("cutoutLodShell1MaxDist"));
+        assertEquals(72, controller.configValues().get("cutoutLodShell1MaxDist"));
         assertEquals(16, controller.configDefaults().get("cutoutLodOpaquePromoMaxPixels"));
 
         assertTrue(controller.applyConfigPatch(Map.of(

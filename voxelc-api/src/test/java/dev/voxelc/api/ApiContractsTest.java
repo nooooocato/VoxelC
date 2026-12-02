@@ -189,10 +189,10 @@ class ApiContractsTest {
     @Test
     void controlHostBridgeExposesCutoutLodDefaultsGettersSettersAndBounds() {
         assertTrue(ControlHostBridge.NO_OP.cutoutLodEnabled());
-        assertEquals(36, ControlHostBridge.NO_OP.cutoutLodShell1MaxDist());
-        assertEquals(22, ControlHostBridge.NO_OP.cutoutLodShell2MaxDist());
-        assertEquals(12, ControlHostBridge.NO_OP.cutoutLodShell3MaxDist());
-        assertEquals(56, ControlHostBridge.NO_OP.cutoutLodClutterMaxDist());
+        assertEquals(72, ControlHostBridge.NO_OP.cutoutLodShell1MaxDist());
+        assertEquals(44, ControlHostBridge.NO_OP.cutoutLodShell2MaxDist());
+        assertEquals(24, ControlHostBridge.NO_OP.cutoutLodShell3MaxDist());
+        assertEquals(72, ControlHostBridge.NO_OP.cutoutLodClutterMaxDist());
         assertEquals(16, ControlHostBridge.NO_OP.cutoutLodOpaquePromoMaxPixels());
         assertEquals(1, ControlHostBridge.NO_OP.cutoutLodOverlayCullMaxPixels());
 

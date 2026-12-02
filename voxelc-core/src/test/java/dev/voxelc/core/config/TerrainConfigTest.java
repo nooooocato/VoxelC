@@ -134,15 +134,15 @@ class TerrainConfigTest {
     void managesCutoutLodDefaultsBoundsPackingAndReset() {
         TerrainConfig config = new TerrainConfig();
         assertTrue(config.cutoutLodEnabled());
-        assertEquals(36, config.cutoutLodShell1MaxDist());
-        assertEquals(22, config.cutoutLodShell2MaxDist());
-        assertEquals(12, config.cutoutLodShell3MaxDist());
-        assertEquals(56, config.cutoutLodClutterMaxDist());
+        assertEquals(72, config.cutoutLodShell1MaxDist());
+        assertEquals(44, config.cutoutLodShell2MaxDist());
+        assertEquals(24, config.cutoutLodShell3MaxDist());
+        assertEquals(72, config.cutoutLodClutterMaxDist());
         assertEquals(16, config.cutoutLodOpaquePromoMaxPixels());
         assertEquals(1, config.cutoutLodOverlayCullMaxPixels());
 
         assertEquals(
-                FrameUniformsLayout.packCutoutLodDistances(36, 22, 12, 56),
+                FrameUniformsLayout.packCutoutLodDistances(72, 44, 24, 72),
                 config.packCutoutLodDistances());
         assertEquals(
                 FrameUniformsLayout.packCutoutLodParams(
@@ -161,7 +161,7 @@ class TerrainConfigTest {
 
         config.resetDefaults();
         assertTrue(config.cutoutLodEnabled());
-        assertEquals(36, config.cutoutLodShell1MaxDist());
+        assertEquals(72, config.cutoutLodShell1MaxDist());
         assertEquals(16, config.cutoutLodOpaquePromoMaxPixels());
     }
 }

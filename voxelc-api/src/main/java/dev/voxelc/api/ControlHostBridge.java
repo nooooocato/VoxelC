@@ -27,14 +27,14 @@ public interface ControlHostBridge {
 
     /** Default Cutout LOD master enable state. */
     boolean DEFAULT_CUTOUT_LOD_ENABLED = true;
-    /** Default Shell 1 max culling distance (meters). */
-    int DEFAULT_CUTOUT_LOD_SHELL1_MAX_DIST = 36;
+    /** Default Shell 1 max culling distance (meters, anchored above 1080p Nyquist ~48m). */
+    int DEFAULT_CUTOUT_LOD_SHELL1_MAX_DIST = 72;
     /** Default Shell 2 max culling distance (meters). */
-    int DEFAULT_CUTOUT_LOD_SHELL2_MAX_DIST = 22;
+    int DEFAULT_CUTOUT_LOD_SHELL2_MAX_DIST = 44;
     /** Default Shell 3 max culling distance (meters). */
-    int DEFAULT_CUTOUT_LOD_SHELL3_MAX_DIST = 12;
+    int DEFAULT_CUTOUT_LOD_SHELL3_MAX_DIST = 24;
     /** Default Non-Solid Clutter thinning distance (meters). */
-    int DEFAULT_CUTOUT_LOD_CLUTTER_MAX_DIST = 56;
+    int DEFAULT_CUTOUT_LOD_CLUTTER_MAX_DIST = 72;
     /** Default Shell 0 opaque promotion threshold (pixels). */
     int DEFAULT_CUTOUT_LOD_OPAQUE_PROMO_MAX_PIXELS = 16;
     /** Default Solid-Backed Overlay culling threshold (pixels). */

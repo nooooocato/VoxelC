@@ -462,23 +462,13 @@ public final class VoxelCLiveRenderer implements AutoCloseable {
         residentSections = gpuBridge.residentSections();
         allocatedQuadSlots = gpuBridge.allocatedQuadSlots();
 
-        if (!initialTakeoverReady && residentSections > 0) {
-            initialCatchUpFrames++;
-            consecutiveDrainedFrames = hasPendingSections() ? 0 : consecutiveDrainedFrames + 1;
-            VanillaVisibilityBridge.VisibleCoverage coverage = gpuBridge.measureVisibleCoverage(
-                    Minecraft.getInstance(), camFrame, 4);
-            boolean coverageReady = coverage.isNearReadyAndCovered(90);
-            boolean queueSettled = initialCatchUpFrames >= 20 && consecutiveDrainedFrames >= 10;
-            boolean safetyTimeoutReached = initialCatchUpFrames >= 600 && coverage.nearMissingCount() == 0;
-            if (coverageReady || queueSettled || safetyTimeoutReached) {
-                initialTakeoverReady = true;
-                LOGGER.info("VoxelC initial terrain catch-up complete (resident={}, visible={}/{}, nearMissing={}, frames={}); enabling seamless takeover.",
-                        residentSections, coverage.visibleResidentCount(), coverage.visibleNonEmptyCount(),
-                        coverage.nearMissingCount(), initialCatchUpFrames);
-            }
-        }
-        if (mode.autoSuppressesVanilla() && !initialTakeoverReady) {
-            return;
+        if (!initialTakeoverReady) {
+            // Take over immediately on the first compiled GPU frame so chunks stream directly
+            // through VoxelC without a jarring 1-3s Vanilla->VoxelC full-screen pop, and immediately
+            // short-circuit redundant Vanilla terrain meshing.
+            initialTakeoverReady = true;
+            LOGGER.info("VoxelC immediate native takeover enabled on frame {} (resident={}).",
+                    frameIndex, residentSections);
         }
 
         float elapsedSeconds = (float) Math.max(0.0, (nanoTimeSupplier.getAsLong() - startNanos) / 1_000_000_000.0);

@@ -54,7 +54,6 @@ public final class SectionVisibilityTraverser {
     private final int[] queueY = new int[MAX_QUEUE_CAPACITY];
     private final int[] queueZ = new int[MAX_QUEUE_CAPACITY];
     private final byte[] queueEntryFace = new byte[MAX_QUEUE_CAPACITY];
-    private final byte[] queueDirMask = new byte[MAX_QUEUE_CAPACITY];
 
     private final int[] slotEmittedStamp = new int[PrimId.MAX_RESIDENT_SECTIONS];
     private final int[] slotVisitedStamp = new int[PrimId.MAX_RESIDENT_SECTIONS];
@@ -169,7 +168,6 @@ public final class SectionVisibilityTraverser {
         queueY[tail] = camSecY;
         queueZ[tail] = camSecZ;
         queueEntryFace[tail] = -1;
-        queueDirMask[tail] = 0;
         tail++;
 
         while (head < tail) {
@@ -177,7 +175,6 @@ public final class SectionVisibilityTraverser {
             int sy = queueY[head];
             int sz = queueZ[head];
             int entryFace = queueEntryFace[head];
-            int dirMask = queueDirMask[head] & 0xFF;
             head++;
 
             int slot = arena.findSectionSlot(sx, sy, sz);
@@ -186,8 +183,9 @@ public final class SectionVisibilityTraverser {
                     : SectionVisibilityBuilder.ALL_VISIBLE;
 
             for (int outDir = 0; outDir < 6; outDir++) {
-                // Standard cave-graph non-backtracking rule.
-                if ((dirMask & (1 << (outDir ^ 1))) != 0) {
+                // Path-independent octant monotonicity (Sodium/Vanilla ray-monotonicity theorem):
+                // never step back toward the camera along an axis already displaced from the camera.
+                if (isBacktrackingTowardCamera(outDir, sx, sy, sz, camSecX, camSecY, camSecZ)) {
                     continue;
                 }
                 if (entryFace >= 0 && !SectionVisibilityBuilder.canSeeThrough(visMask, entryFace, outDir)) {
@@ -210,7 +208,6 @@ public final class SectionVisibilityTraverser {
 
                 int nEntryFace = outDir ^ 1;
                 int nEntryBit = 1 << nEntryFace;
-                byte nDirMask = (byte) (dirMask | (1 << outDir));
                 int nSlot = arena.findSectionSlot(nx, ny, nz);
 
                 if (nSlot >= 0 && nSlot < bound) {
@@ -229,7 +226,6 @@ public final class SectionVisibilityTraverser {
                             queueY[tail] = ny;
                             queueZ[tail] = nz;
                             queueEntryFace[tail] = (byte) nEntryFace;
-                            queueDirMask[tail] = nDirMask;
                             tail++;
                         } else if ((slotVisitedFaces[nSlot] & nEntryBit) == 0) {
                             slotVisitedFaces[nSlot] |= (byte) nEntryBit;
@@ -237,7 +233,6 @@ public final class SectionVisibilityTraverser {
                             queueY[tail] = ny;
                             queueZ[tail] = nz;
                             queueEntryFace[tail] = (byte) nEntryFace;
-                            queueDirMask[tail] = nDirMask;
                             tail++;
                         }
                     }
@@ -250,7 +245,6 @@ public final class SectionVisibilityTraverser {
                     queueY[tail] = ny;
                     queueZ[tail] = nz;
                     queueEntryFace[tail] = (byte) nEntryFace;
-                    queueDirMask[tail] = nDirMask;
                     tail++;
                 }
             }
@@ -336,6 +330,19 @@ public final class SectionVisibilityTraverser {
             }
         }
         return outCount;
+    }
+
+    private static boolean isBacktrackingTowardCamera(
+            int outDir, int sx, int sy, int sz, int camSecX, int camSecY, int camSecZ) {
+        return switch (outDir) {
+            case 0 -> sx < camSecX; // EAST (+X) forbidden when strictly WEST of camera
+            case 1 -> sx > camSecX; // WEST (-X) forbidden when strictly EAST of camera
+            case 2 -> sy < camSecY; // UP   (+Y) forbidden when strictly BELOW camera
+            case 3 -> sy > camSecY; // DOWN (-Y) forbidden when strictly ABOVE camera
+            case 4 -> sz < camSecZ; // SOUTH(+Z) forbidden when strictly NORTH of camera
+            case 5 -> sz > camSecZ; // NORTH(-Z) forbidden when strictly SOUTH of camera
+            default -> false;
+        };
     }
 
     private boolean markAirVisited(int nx, int ny, int nz, int camSecX, int camSecY, int camSecZ) {

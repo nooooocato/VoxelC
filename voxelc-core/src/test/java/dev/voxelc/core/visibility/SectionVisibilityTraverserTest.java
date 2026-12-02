@@ -232,6 +232,29 @@ class SectionVisibilityTraverserTest {
         }
     }
 
+    @Test
+    void octantMonotonicityDoesNotPoisonAllVisibleCanopySectionsOnDetour() {
+        RecordingArenaPoolBackend backend = new RecordingArenaPoolBackend();
+        try (VmaRegionArena arena = new VmaRegionArena(backend, 1024, 64)) {
+            // Canopy section at (0, 0, -2) is ALL_VISIBLE; lower canopy at (-1, -1, -3) and (1, 1, -3)
+            // must both remain reachable from the camera at (0, 0, 0) without path-history dirMask poisoning.
+            int midCanopy = uploadSection(arena, 0, 0, -2, SectionVisibilityBuilder.ALL_VISIBLE);
+            int westLowerCanopy = uploadSection(arena, -1, -1, -3, SectionVisibilityBuilder.ALL_VISIBLE);
+            int eastUpperCanopy = uploadSection(arena, 1, 1, -3, SectionVisibilityBuilder.ALL_VISIBLE);
+
+            SectionVisibilityTraverser traverser = new SectionVisibilityTraverser();
+            int[] outSlots = new int[64];
+            int count = traverser.traverse(
+                    arena, lookingNorthFrustumPlanes(), 8.0, 8.0, 8.0, 6, 6, outSlots);
+
+            assertTrue(indexOf(outSlots, count, midCanopy) >= 0);
+            assertTrue(indexOf(outSlots, count, westLowerCanopy) >= 0,
+                    "West-lower canopy must not be culled by path-dependent dirMask poisoning");
+            assertTrue(indexOf(outSlots, count, eastUpperCanopy) >= 0,
+                    "East-upper canopy must not be culled by path-dependent dirMask poisoning");
+        }
+    }
+
     private static int indexOf(int[] arr, int count, int target) {
         for (int i = 0; i < count; i++) {
             if (arr[i] == target) {

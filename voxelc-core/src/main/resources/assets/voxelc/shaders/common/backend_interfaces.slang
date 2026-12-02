@@ -168,7 +168,9 @@ public struct HiZManual4Tap : IHiZQuery
                 minHiZ = min(minHiZ, hiZSampler.SampleLevel(uv, mipF));
             }
         }
-        return maxRevZ < minHiZ;
+        // Conservative Reversed-Z tolerance prevents 1-ULP self-occlusion oscillation on coplanar
+        // surfaces viewed head-on (e.g. pitch = -90 deg looking straight down at a flat floor).
+        return (maxRevZ * 1.0001 + 1e-6) < minHiZ;
     }
 }
 
@@ -190,12 +192,13 @@ public struct HiZMinmaxSampler : IHiZQuery
 
         let invMipSize = float2(1.0 / float(mipW), 1.0 / float(mipH));
         let mipF = float(mip);
+        let biasedMaxRevZ = maxRevZ * 1.0001 + 1e-6;
 
         if ((tx1 - tx0) <= 1u && (ty1 - ty0) <= 1u)
         {
             let uv = (float2(float(tx0 + tx1), float(ty0 + ty1)) * 0.5 + float2(0.5, 0.5)) * invMipSize;
             let minHiZ = hiZSampler.SampleLevel(uv, mipF);
-            return maxRevZ < minHiZ;
+            return biasedMaxRevZ < minHiZ;
         }
 
         var minHiZ = 1.0;
@@ -207,7 +210,7 @@ public struct HiZMinmaxSampler : IHiZQuery
                 minHiZ = min(minHiZ, hiZSampler.SampleLevel(uv, mipF));
             }
         }
-        return maxRevZ < minHiZ;
+        return biasedMaxRevZ < minHiZ;
     }
 }
 

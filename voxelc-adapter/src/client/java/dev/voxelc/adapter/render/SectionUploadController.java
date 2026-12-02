@@ -2,8 +2,10 @@ package dev.voxelc.adapter.render;
 
 import dev.voxelc.adapter.backend.RenderpearlCameraExtractor;
 import dev.voxelc.adapter.world.BackgroundSectionPacker;
+import dev.voxelc.adapter.world.SectionCompileHooks;
 import dev.voxelc.adapter.world.SubchunkExtractor;
 import dev.voxelc.adapter.world.TerrainCoordinator;
+import net.minecraft.core.SectionPos;
 import dev.voxelc.core.VoxelCCore;
 import dev.voxelc.core.arena.VmaRegionArena;
 import dev.voxelc.core.layout.GeneralQuadLayout;
@@ -185,6 +187,10 @@ final class SectionUploadController {
                     .anyMatch(q -> GeneralQuadLayout.renderLayer(q.packedMeta()) == GeneralQuadLayout.LAYER_TRANSLUCENT);
             visibilityMask = SectionVisibilityBuilder.build(snap.solidOpaque(), snap.solidVoxelCount());
         }
+
+        SectionCompileHooks.markSectionNonEmpty(
+                SectionPos.asLong(sec.sectionX(), sec.sectionY(), sec.sectionZ()),
+                voxelQuadCount > 0 || generalQuadCount > 0);
 
         return arena.uploadSection(
                 new VmaRegionArena.SectionKey(sec.sectionX(), sec.sectionY(), sec.sectionZ()),

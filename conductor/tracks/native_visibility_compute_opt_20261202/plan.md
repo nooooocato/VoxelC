@@ -51,7 +51,7 @@
 
 - [x] Task: Phase Verification & Checkpoint (Refer to `workflow.md`) 1b7d77b
 
-## Phase 5: `VoxelCoptions.txt` Thread Budget, Biome Tint Cache, Native Missing-Section Recovery & Cache/SWAR Optimization (FR-5.1–FR-5.4)
+## Phase 5: `VoxelCoptions.txt` Thread Budget, Biome Tint Cache, Native Missing-Section Recovery & Cache/SWAR Optimization (FR-5.1–FR-5.4) [checkpoint: 69c82e4]
 
 - [x] Task: Introduce `VoxelCoptions.txt` (default 3 mesher threads) and bound `CameraSectionPriorityQueue` memory/contention (FR-5.1) 940b104
   - [x] Write failing unit tests for `VoxelCOptions` file load/create/parse/clamp (default `mesherThreads=3`, `-Dvoxelc.mesher.threads` override, invalid-line resilience) and `TerrainCoordinator` / `CameraSectionPriorityQueue` bounded capacity & thread counts.
@@ -73,4 +73,5 @@
   - [x] Implement 512 B `long[64]` SWAR bit-parallel flood-fill in `SectionVisibilityBuilder` and camera-centered compact 3D bitset in `SectionVisibilityTraverser`.
   - [x] Run full `./gradlew build` and `npx jscpd` (`--threshold 3`) across all 5 modules.
 
-- [~] Task: Phase Verification & Checkpoint (Refer to `workflow.md`)
+- [x] Task: Phase Verification & Checkpoint (Refer to `workflow.md`) 69c82e4
+  - Includes explicit degradable JDK 25 Vector API SIMD kernels (`e3ed102`), octant-monotonic BFS + Hi-Z epsilon + immediate takeover (`e5351bb`), zero-boxing `SectionCompileHooks` (`fed00a7`), camera-inside-solid cave bypass (`651e7dc`), 0-quad zero-slot CPU occluder index + bypass recovery (`4c77ce1`), and paced F10 Diff View redraws (`69c82e4`).

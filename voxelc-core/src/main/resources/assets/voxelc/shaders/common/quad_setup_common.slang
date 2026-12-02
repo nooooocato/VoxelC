@@ -382,6 +382,7 @@ bool isCutoutBucketNeededAtMinDistSq(
     uint baseDist,
     float maxScale,
     float minHalfBand,
+    float ditherMultiplier,
     float secMinDistSq)
 {
     if (baseDist == 0u)
@@ -389,7 +390,9 @@ bool isCutoutBucketNeededAtMinDistSq(
         return true;
     }
     let maxCenter = float(baseDist) * maxScale * 1.30;
-    let hardMaxDist = max(maxCenter + minHalfBand, maxCenter * 1.38);
+    let hardMaxDist = ditherMultiplier > 1.0
+        ? max(maxCenter + minHalfBand, maxCenter * ditherMultiplier)
+        : maxCenter;
     return secMinDistSq <= (hardMaxDist * hardMaxDist);
 }
 
@@ -422,19 +425,19 @@ public uint resolveActiveGeneralQuadCount(
     let p3 = (meta.reserved.y >> 16u) & 0xFFFFu;
 
     var activeCount = p0;
-    if (isCutoutBucketNeededAtMinDistSq(decodeCutoutLodClutterDist(frame), 1.65, minHalfBand, secMinDistSq))
+    if (isCutoutBucketNeededAtMinDistSq(decodeCutoutLodClutterDist(frame), 1.65, minHalfBand, 1.38, secMinDistSq))
     {
         activeCount = p1;
     }
-    if (isCutoutBucketNeededAtMinDistSq(decodeCutoutLodShell1Dist(frame), 1.00, minHalfBand, secMinDistSq))
+    if (isCutoutBucketNeededAtMinDistSq(decodeCutoutLodShell1Dist(frame), 1.00, 0.0, 1.00, secMinDistSq))
     {
         activeCount = p2;
     }
-    if (isCutoutBucketNeededAtMinDistSq(decodeCutoutLodShell2Dist(frame), 1.00, minHalfBand, secMinDistSq))
+    if (isCutoutBucketNeededAtMinDistSq(decodeCutoutLodShell2Dist(frame), 1.00, 0.0, 1.00, secMinDistSq))
     {
         activeCount = p3;
     }
-    if (isCutoutBucketNeededAtMinDistSq(decodeCutoutLodShell3Dist(frame), 1.00, minHalfBand, secMinDistSq))
+    if (isCutoutBucketNeededAtMinDistSq(decodeCutoutLodShell3Dist(frame), 1.00, 0.0, 1.00, secMinDistSq))
     {
         activeCount = meta.generalQuadCount;
     }
@@ -524,12 +527,15 @@ public bool shouldDistanceCullCutoutLod(
         return false;
     }
 
-    let cullProb = evalCutoutLodTransitionProb(centerCamRel, distSq, float(maxDist), minHalfBand);
-    return cutoutLodHash01(primId) < cullProb;
+    // Foliage inner shells (1..3) use pure deterministic world distance + Y-axis gain without
+    // per-quad hashing so oblique canopy surfaces stay cohesive instead of looking speckled.
+    let effectiveDist = float(maxDist) * evalCutoutLodVerticalGain(centerCamRel, distSq);
+    return distSq > (effectiveDist * effectiveDist);
 }
 
-// Pure world-distance opaque promotion for Shell 0 (tag 1) so distant canopies close their holes
-// smoothly across the sub-texel Nyquist-to-Mip1 regime without depending on view angle.
+// Pure deterministic world-distance opaque promotion for Shell 0 (tag 1) without per-quad
+// hashing. Solidifies slightly before Shell 1 culls (shell1Dist - 4m) so distant canopies never
+// flash single-layer holes while staying cohesive from every oblique viewing angle.
 public bool shouldPromoteCutoutShell0ToOpaque(
     FrameUniforms frame,
     uint primId,
@@ -551,11 +557,10 @@ public bool shouldPromoteCutoutShell0ToOpaque(
     let shell1Dist = decodeCutoutLodShell1Dist(frame);
     if ((lodFlags & CUTOUT_LOD_FLAG_DISTANCE_CULL) != 0u && shell1Dist > 0u)
     {
-        let minHalfBand = float(decodeCutoutDitherHalfBandMeters(frame));
-        let u01 = cutoutLodHash01(primId ^ 0x517CC1B7u);
-        let promoProb = evalCutoutLodTransitionProb(
-            centerCamRel, dot(centerCamRel, centerCamRel), float(shell1Dist) + 4.0, minHalfBand);
-        return u01 < promoProb;
+        let distSq = dot(centerCamRel, centerCamRel);
+        let promoBaseDist = max(8.0, float(shell1Dist) - 4.0);
+        let effectivePromoDist = promoBaseDist * evalCutoutLodVerticalGain(centerCamRel, distSq);
+        return distSq > (effectivePromoDist * effectivePromoDist);
     }
     return pixelArea <= promoMaxPx;
 }

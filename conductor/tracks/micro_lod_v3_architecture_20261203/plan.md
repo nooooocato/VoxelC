@@ -23,20 +23,20 @@
   - [x] 彻底瘦身 `cutout_lod.slang`：删除旧版 ~400 行 `evalCutoutLod*` / `evalCropGridCollapse` / `evalEmissiveMultiPlaneCollapse` / `shouldCullClutterQuad` 与硬编码调教常数，重写为 `pid == 0u` 短路 + Section 级 `groupshared` 仰角增益 + 4 个正交通用原语
   - [x] 更新 `quad_setup.slang`、`shading_common.slang`、`debug_blit.slang` 统一读取 `common/lod_profile_table.slang` 编译期常量（彻底消除链条拉伸 UV 错位，且 `shading_common` 实心化防过曝系数来自 `kLodGlobalTuning`）
   - [x] 运行 `./gradlew :voxelc-core:test` 确认 SPIR-V 1.5 编译与 `ArrayStride` 全部通过
-- [~] Task: Phase Verification & Checkpoint (Refer to workflow.md)
+- [x] Task: Phase Verification & Checkpoint (Refer to workflow.md) [checkpoint: c8da1e2]
 
 ## Phase 3: Core `QuadLodBaker` 与 Adapter Gson / 原版 `parent` 原型扫描接线
-- [ ] Task: 编写 Gson 配置加载、原版 `parent` 原型扫描与拓扑预烘焙 TDD 测试（Red Phase）
-  - [ ] 在 `voxelc-adapter` 新增 `MicroLodGsonLoaderTest` 与 `VanillaModelPrototypeScannerTest`：覆盖 Gson 加载 `default.json` + 用户覆盖（含 `globalTuning`）、`models/block/*.json` `parent` 链归并（`cross` / `tinted_cross` / `crop` / `template_fire_floor` / `leaves` / `cube_all` / `vine` / `rail_flat` / `redstone_dust_side`）
-  - [ ] 扩展 `QuadLodBakerTest` / `MicroLodV2ClassifierTest`：覆盖薄片正反面同 `planeRank` 配对、单面火焰 `facingGroup` 保护、半格红石 `canStretch=0`、满格同 `BlockState` 水平链 `canStretch=1`、配置黑名单跳过几何分析
-  - [ ] 运行 `./gradlew :voxelc-core:test :voxelc-adapter:test` 确认 Red Phase 失败
-- [ ] Task: 实现 `QuadLodBaker`、Gson 加载器、原型扫描器并完成全链路接线（Green Phase）
-  - [ ] 在 `voxelc-core` 实现 `QuadLodBaker`（统一处理静态模型 + 流体 + 1D 链条的拓扑预烘焙与尾部排序）
-  - [ ] 在 `voxelc-adapter` 实现 `MicroLodGsonLoader`（基于 MC `com.google.gson`）与 `VanillaModelPrototypeScanner`，升级 `default.json` 为新版全数据驱动 Schema（含 `globalTuning` 与所有内置规则）
-  - [ ] 瘦身 `SubchunkExtractor`、`FluidQuadExtractor`、`VanillaFluidQuadBridge`、`MinecraftSubchunkSource`，清理 `PhysicalCutoutLodClassifier` / `Chain1dRunDetector` 中被 `QuadLodBaker` 取代的冗余代码，按 `BlockState` 缓存配置匹配结果
-  - [ ] 将 `LodSlangTableGenerator` 生成的 `VirtualShaderOverlay` 接入客户端 Shader 编译与热重载路径（`VoxelCLiveRenderer` / `VoxelCRegistrySync` / `VoxelCClientMod`），确保 `F3+T` + 重载 Shader 完整生效
-  - [ ] 运行 `./gradlew test` 确认全部 5 模块 Green Phase 通过
-- [ ] Task: Phase Verification & Checkpoint (Refer to workflow.md)
+- [x] Task: 编写 Gson 配置加载、原版 `parent` 原型扫描与拓扑预烘焙 TDD 测试（Red Phase）
+  - [x] 在 `voxelc-adapter` 新增 `MicroLodGsonLoaderTest` 与 `VanillaModelPrototypeScannerTest`：覆盖 Gson 加载 `default.json` + 用户覆盖（含 `globalTuning`）、`models/block/*.json` `parent` 链归并（`cross` / `tinted_cross` / `crop` / `template_fire_floor` / `leaves` / `cube_all` / `vine` / `rail_flat` / `redstone_dust_side`）
+  - [x] 扩展 `QuadLodBakerTest` / `MicroLodV2ClassifierTest`：覆盖薄片正反面同 `planeRank` 配对、单面火焰 `facingGroup` 保护、半格红石 `canStretch=0`、满格同 `BlockState` 水平链 `canStretch=1`、配置黑名单跳过几何分析
+  - [x] 运行 `./gradlew :voxelc-core:test :voxelc-adapter:test` 确认 Red Phase 失败
+- [x] Task: 实现 `QuadLodBaker`、Gson 加载器、原型扫描器并完成全链路接线（Green Phase） [d978391]
+  - [x] 在 `voxelc-core` 实现 `QuadLodBaker`（统一处理静态模型 + 流体 + 1D 链条的拓扑预烘焙与尾部排序）
+  - [x] 在 `voxelc-adapter` 实现 `MicroLodGsonLoader`（基于 MC `com.google.gson`）与 `VanillaModelPrototypeScanner`，升级 `default.json` 为新版全数据驱动 Schema（含 `globalTuning` 与所有内置规则）
+  - [x] 瘦身 `SubchunkExtractor`、`FluidQuadExtractor`、`VanillaFluidQuadBridge`、`MinecraftSubchunkSource`，清理 `PhysicalCutoutLodClassifier` / `Chain1dRunDetector` 中被 `QuadLodBaker` 取代的冗余代码，按 `BlockState` 缓存配置匹配结果
+  - [x] 将 `LodSlangTableGenerator` 生成的 `VirtualShaderOverlay` 接入客户端 Shader 编译与热重载路径（`VoxelCLiveRenderer` / `VoxelCRegistrySync` / `VoxelCClientMod`），确保 `F3+T` + 重载 Shader 完整生效
+  - [x] 运行 `./gradlew test` 确认全部 5 模块 Green Phase 通过
+- [~] Task: Phase Verification & Checkpoint (Refer to workflow.md)
 
 ## Phase 4: 清理审计、端到端集成验收与质量门禁
 - [ ] Task: 端到端集成验证与死代码清理

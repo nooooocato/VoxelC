@@ -64,17 +64,19 @@ public final class MinecraftSubchunkSource implements SubchunkExtractor.Subchunk
             buildCanonicalClassifications();
 
     private static SubchunkExtractor.BlockClassification[] buildCanonicalClassifications() {
-        SubchunkExtractor.BlockClassification[] table = new SubchunkExtractor.BlockClassification[32];
-        for (int i = 0; i < 32; i++) {
+        SubchunkExtractor.BlockClassification[] table = new SubchunkExtractor.BlockClassification[128];
+        for (int i = 0; i < 128; i++) {
             boolean fullSolid = (i & 1) != 0;
             boolean hasStaticModel = (i & 2) != 0;
             float shade = (i & 4) != 0 ? 0.2f : 1.0f;
             boolean lightPermeable = (i & 8) != 0;
             boolean fluidSolidOccludes = (i & 16) != 0;
+            boolean blocksMotion = (i & 32) != 0;
+            boolean volumetricCutout = (i & 64) != 0;
             table[i] = new SubchunkExtractor.BlockClassification(
                     fullSolid, false, FluidQuadExtractor.FluidKind.NONE, 0.0f,
                     shade, lightPermeable, hasStaticModel, 0xFFFFFFFF, 0.0f, 0.0f,
-                    fluidSolidOccludes, 0);
+                    fluidSolidOccludes, 0, blocksMotion, volumetricCutout, -1);
         }
         return table;
     }
@@ -179,13 +181,21 @@ public final class MinecraftSubchunkSource implements SubchunkExtractor.Subchunk
         float shadeBrightness = state.getShadeBrightness(region, mutablePos);
         boolean fluidSolidOccludes = state.isSolid();
         int lightEmission = state.getLightEmission() & 0xF;
+        boolean blocksMotion = fullSolid || !state.getCollisionShape(region, mutablePos).isEmpty();
+        boolean volumetricCutout = CutoutSpriteMaskHelper.isVolumetricHighFillCutout(
+                state, profile, region, mutablePos,
+                cutoutAlphaMaskRegistry, blockSeedRandom, reusableParts);
+        int lodOverride = profile.cutoutLodTagOverride();
         if (!hasBe && fluidKind == FluidQuadExtractor.FluidKind.NONE && lightEmission == 0
+                && lodOverride < 0
                 && (shadeBrightness == 0.2f || shadeBrightness == 1.0f)) {
             int idx = (fullSolid ? 1 : 0)
                     | (hasStaticModel ? 2 : 0)
                     | (shadeBrightness == 0.2f ? 4 : 0)
                     | (profile.lightPermeable() ? 8 : 0)
-                    | (fluidSolidOccludes ? 16 : 0);
+                    | (fluidSolidOccludes ? 16 : 0)
+                    | (blocksMotion ? 32 : 0)
+                    | (volumetricCutout ? 64 : 0);
             return CANONICAL_CLASSIFICATIONS[idx];
         }
         return new SubchunkExtractor.BlockClassification(
@@ -200,7 +210,10 @@ public final class MinecraftSubchunkSource implements SubchunkExtractor.Subchunk
                 flowX,
                 flowZ,
                 fluidSolidOccludes,
-                lightEmission);
+                lightEmission,
+                blocksMotion,
+                volumetricCutout,
+                lodOverride);
     }
 
     @Override
@@ -389,6 +402,50 @@ public final class MinecraftSubchunkSource implements SubchunkExtractor.Subchunk
             float dvU = UVPair.unpackV(uv1) - v0;
             float duV = UVPair.unpackU(uv3) - u0;
             float dvV = UVPair.unpackV(uv3) - v0;
+            float p0x = p0.x();
+            float p0y = p0.y();
+            float p0z = p0.z();
+            float p1x = p1.x();
+            float p1y = p1.y();
+            float p1z = p1.z();
+            float p3x = p3.x();
+            float p3y = p3.y();
+            float p3z = p3.z();
+            // When cullface == null, orient axis-aligned BakedQuads outward using q.direction() so
+            // solid-backed overlay detection and backface culling agree with Minecraft's face normal.
+            if (dirHint == null && q.direction() != null) {
+                QuadDirection qd = fromMcDirection(q.direction());
+                float euX = p1x - p0x;
+                float euY = p1y - p0y;
+                float euZ = p1z - p0z;
+                float evX = p3x - p0x;
+                float evY = p3y - p0y;
+                float evZ = p3z - p0z;
+                float nx = euY * evZ - euZ * evY;
+                float ny = euZ * evX - euX * evZ;
+                float nz = euX * evY - euY * evX;
+                float dot = nx * qd.normalX() + ny * qd.normalY() + nz * qd.normalZ();
+                float lenSq = nx * nx + ny * ny + nz * nz;
+                if (lenSq > 1e-10f && (dot * dot) > 0.81f * lenSq && dot < 0.0f) {
+                    float tx = p1x;
+                    float ty = p1y;
+                    float tz = p1z;
+                    p1x = p3x;
+                    p1y = p3y;
+                    p1z = p3z;
+                    p3x = tx;
+                    p3y = ty;
+                    p3z = tz;
+                    float tu = duU;
+                    float tv = dvU;
+                    duU = duV;
+                    dvU = dvV;
+                    duV = tu;
+                    dvV = tv;
+                    shadeWord = SubchunkExtractor.swapCorners1And3(shadeWord);
+                    lightWord = SubchunkExtractor.swapCorners1And3(lightWord);
+                }
+            }
 
             int packedColor = 0xFFFFFFFF;
             if (q.materialInfo().isTinted()) {
@@ -402,9 +459,9 @@ public final class MinecraftSubchunkSource implements SubchunkExtractor.Subchunk
             int cutoutMaskId = CutoutSpriteMaskHelper.resolveCutoutMaskId(
                     q, quadLayer, fullBright, u0, v0, duU, dvU, duV, dvV, cutoutAlphaMaskRegistry);
             out.add(new SubchunkExtractor.StaticModelQuad(
-                    baseX + p0.x(), baseY + p0.y(), baseZ + p0.z(),
-                    baseX + p1.x(), baseY + p1.y(), baseZ + p1.z(),
-                    baseX + p3.x(), baseY + p3.y(), baseZ + p3.z(),
+                    baseX + p0x, baseY + p0y, baseZ + p0z,
+                    baseX + p1x, baseY + p1y, baseZ + p1z,
+                    baseX + p3x, baseY + p3y, baseZ + p3z,
                     quadLayer, fullBright, dirHint, packedColor, cutoutMaskId,
                     u0, v0, duU, dvU, duV, dvV,
                     shadeWord, lightWord));

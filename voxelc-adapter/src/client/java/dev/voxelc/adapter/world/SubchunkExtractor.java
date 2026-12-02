@@ -56,7 +56,10 @@ public final class SubchunkExtractor {
             float fluidFlowX,
             float fluidFlowZ,
             boolean fluidSolidOccludes,
-            int lightEmission
+            int lightEmission,
+            boolean blocksMotion,
+            boolean volumetricCutout,
+            int cutoutLodOverride
     ) {
         public BlockClassification(
                 boolean fullSolidCube,
@@ -69,7 +72,8 @@ public final class SubchunkExtractor {
                 int fluidColor
         ) {
             this(fullSolidCube, blockEntity, fluidKind, fluidHeight, shadeBrightness,
-                    lightPermeable, hasStaticModel, fluidColor, 0f, 0f, fullSolidCube, 0);
+                    lightPermeable, hasStaticModel, fluidColor, 0f, 0f, fullSolidCube, 0,
+                    fullSolidCube, false, -1);
         }
 
         public BlockClassification(
@@ -85,11 +89,53 @@ public final class SubchunkExtractor {
                 float fluidFlowZ
         ) {
             this(fullSolidCube, blockEntity, fluidKind, fluidHeight, shadeBrightness,
-                    lightPermeable, hasStaticModel, fluidColor, fluidFlowX, fluidFlowZ, fullSolidCube, 0);
+                    lightPermeable, hasStaticModel, fluidColor, fluidFlowX, fluidFlowZ,
+                    fullSolidCube, 0, fullSolidCube, false, -1);
+        }
+
+        public BlockClassification(
+                boolean fullSolidCube,
+                boolean blockEntity,
+                FluidQuadExtractor.FluidKind fluidKind,
+                float fluidHeight,
+                float shadeBrightness,
+                boolean lightPermeable,
+                boolean hasStaticModel,
+                int fluidColor,
+                float fluidFlowX,
+                float fluidFlowZ,
+                boolean fluidSolidOccludes,
+                int lightEmission
+        ) {
+            this(fullSolidCube, blockEntity, fluidKind, fluidHeight, shadeBrightness,
+                    lightPermeable, hasStaticModel, fluidColor, fluidFlowX, fluidFlowZ,
+                    fluidSolidOccludes, lightEmission, fullSolidCube, false, -1);
+        }
+
+        public BlockClassification(
+                boolean fullSolidCube,
+                boolean blockEntity,
+                FluidQuadExtractor.FluidKind fluidKind,
+                float fluidHeight,
+                float shadeBrightness,
+                boolean lightPermeable,
+                boolean hasStaticModel,
+                int fluidColor,
+                float fluidFlowX,
+                float fluidFlowZ,
+                boolean fluidSolidOccludes,
+                int lightEmission,
+                boolean blocksMotion,
+                boolean volumetricCutout
+        ) {
+            this(fullSolidCube, blockEntity, fluidKind, fluidHeight, shadeBrightness,
+                    lightPermeable, hasStaticModel, fluidColor, fluidFlowX, fluidFlowZ,
+                    fluidSolidOccludes, lightEmission, blocksMotion, volumetricCutout, -1);
         }
 
         public static final BlockClassification AIR = new BlockClassification(
-                false, false, FluidQuadExtractor.FluidKind.NONE, 0f, 1.0f, true, false, 0xFFFFFFFF, 0f, 0f, false, 0);
+                false, false, FluidQuadExtractor.FluidKind.NONE, 0f, 1.0f, true, false,
+                0xFFFFFFFF, 0f, 0f, false, 0, false, false, -1);
     }
 
     /**
@@ -186,6 +232,8 @@ public final class SubchunkExtractor {
     private static final class ExtractScratch {
         final BlockClassification[] cached = new BlockClassification[VoxelCoords.PADDED_VOLUME];
         final boolean[] generalCandidate = new boolean[VoxelCoords.CORE_VOLUME];
+        final boolean[] volumetricCutout = new boolean[VoxelCoords.PADDED_VOLUME];
+        final byte[] shellDepth = new byte[VoxelCoords.PADDED_VOLUME];
     }
 
     private static final ThreadLocal<ExtractScratch> SCRATCH = ThreadLocal.withInitial(ExtractScratch::new);
@@ -215,6 +263,8 @@ public final class SubchunkExtractor {
         ExtractScratch scratch = SCRATCH.get();
         BlockClassification[] cached = scratch.cached;
         boolean[] generalCandidate = scratch.generalCandidate;
+        boolean[] volumetricCutout = scratch.volumetricCutout;
+        byte[] shellDepth = scratch.shellDepth;
         java.util.Arrays.fill(generalCandidate, false);
         int solidVoxelCount = 0;
         try {
@@ -242,6 +292,7 @@ public final class SubchunkExtractor {
                     solidOpaque[idx] = isSolidOpaque;
                     aoSolid[idx] = isAoSolid;
                     lightBlocking[idx] = isLightBlocking;
+                    volumetricCutout[idx] = c.volumetricCutout() && !isSolidOpaque && !isFluid;
 
                     if (x >= 0 && x < 16 && y >= 0 && y < 16 && z >= 0 && z < 16) {
                         if (isSolidOpaque) {
@@ -255,6 +306,8 @@ public final class SubchunkExtractor {
                 }
             }
         }
+
+        PhysicalCutoutLodClassifier.computeShellDepthField(volumetricCutout, shellDepth);
 
         // Pass 2: Sample LightGrid ONLY for !solidOpaque cells (buried solid interiors skipped).
         int lightQueries = 0;
@@ -310,7 +363,12 @@ public final class SubchunkExtractor {
                             if (stream1.size() >= MAX_STREAM1_QUADS) {
                                 break;
                             }
-                            stream1.add(encodeStaticModelQuad(mq));
+                            int cutoutLodTag = PhysicalCutoutLodClassifier.classifyStaticQuad(
+                                    mq, bc, x, y, z, volumetricCutout, shellDepth, solidOpaque);
+                            if (cutoutLodTag < 0) {
+                                continue;
+                            }
+                            stream1.add(encodeStaticModelQuad(mq, cutoutLodTag));
                         }
                     }
                     if (bc.fluidKind() != FluidQuadExtractor.FluidKind.NONE
@@ -353,6 +411,13 @@ public final class SubchunkExtractor {
      * {@code cross.json} Z-fighting) and outward CCW canonicalization for cardinal normals.
      */
     static GeneralQuadLayout.GeneralQuad encodeStaticModelQuad(StaticModelQuad mq) {
+        return encodeStaticModelQuad(mq, GeneralQuadLayout.CUTOUT_LOD_PROTECTED);
+    }
+
+    /**
+     * Encodes a Stream 1 static model quad with an explicit {@code cutoutLodTag} ({@code 0..7}).
+     */
+    static GeneralQuadLayout.GeneralQuad encodeStaticModelQuad(StaticModelQuad mq, int cutoutLodTag) {
         float ox = mq.p0x();
         float oy = mq.p0y();
         float oz = mq.p0z();
@@ -421,6 +486,7 @@ public final class SubchunkExtractor {
                 mq.emissive(),
                 dirHint,
                 false,
+                cutoutLodTag,
                 0);
 
         int packedLight = GeneralQuadLayout.packCutoutMaskAndOct16(mq.cutoutMaskId(), 128, 128);
@@ -433,7 +499,7 @@ public final class SubchunkExtractor {
                 bakedLightWord);
     }
 
-    private static int swapCorners1And3(int packed4Bytes) {
+    static int swapCorners1And3(int packed4Bytes) {
         int c0 = packed4Bytes & 0xFF;
         int c1 = (packed4Bytes >>> 8) & 0xFF;
         int c2 = (packed4Bytes >>> 16) & 0xFF;

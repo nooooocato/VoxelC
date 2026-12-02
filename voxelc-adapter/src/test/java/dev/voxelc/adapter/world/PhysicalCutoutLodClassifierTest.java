@@ -1,0 +1,244 @@
+package dev.voxelc.adapter.world;
+
+import dev.voxelc.core.layout.GeneralQuadLayout;
+import dev.voxelc.core.layout.QuadDirection;
+import dev.voxelc.core.meshing.VoxelCoords;
+import org.junit.jupiter.api.Test;
+
+import java.util.Arrays;
+import java.util.List;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/**
+ * Unit tests for {@link PhysicalCutoutLodClassifier} and its {@code 18^3} 3-step Manhattan
+ * shell-depth integration in {@link SubchunkExtractor}.
+ */
+final class PhysicalCutoutLodClassifierTest {
+
+    private static final SubchunkExtractor.BlockClassification SOLID_STONE =
+            new SubchunkExtractor.BlockClassification(
+                    true, false, FluidQuadExtractor.FluidKind.NONE, 0f, 1.0f, false, false,
+                    0xFFFFFFFF, 0f, 0f, true, 0, true, false);
+
+    private static final SubchunkExtractor.BlockClassification HIGH_FILL_LEAVES =
+            new SubchunkExtractor.BlockClassification(
+                    false, false, FluidQuadExtractor.FluidKind.NONE, 0f, 0.2f, true, true,
+                    0xFFFFFFFF, 0f, 0f, false, 0, true, true);
+
+    private static final SubchunkExtractor.BlockClassification LOW_FILL_GLASS =
+            new SubchunkExtractor.BlockClassification(
+                    false, false, FluidQuadExtractor.FluidKind.NONE, 0f, 1.0f, true, true,
+                    0xFFFFFFFF, 0f, 0f, false, 0, true, false);
+
+    private static final SubchunkExtractor.BlockClassification NON_COLLIDING_FOLIAGE =
+            new SubchunkExtractor.BlockClassification(
+                    false, false, FluidQuadExtractor.FluidKind.NONE, 0f, 1.0f, true, true,
+                    0xFFFFFFFF, 0f, 0f, false, 0, false, false);
+
+    @Test
+    void volumetricHighFillCubeAssignsShell0To3AndStaticallyCullsDepth4Plus() {
+        // 9x9x9 cube of high-fill volumetric leaves at [2..10]^3 surrounded by air.
+        // Outer layer (x=2,10) is Shell 0 (depth 0), depth 1..3 map to tags 2..4,
+        // and the center core (x=6, depth >= 4) faces are statically culled on CPU.
+        int[] palette = new int[256];
+        Arrays.fill(palette, 0xFFFFFFFF);
+
+        SubchunkExtractor.SubchunkSource source = new SubchunkExtractor.SubchunkSource() {
+            @Override
+            public SubchunkExtractor.BlockClassification classify(int x, int y, int z) {
+                if (x >= 2 && x <= 10 && y >= 2 && y <= 10 && z >= 2 && z <= 10) {
+                    return HIGH_FILL_LEAVES;
+                }
+                return SubchunkExtractor.BlockClassification.AIR;
+            }
+
+            @Override
+            public int samplePackedLight(int x, int y, int z) {
+                return 0xF0;
+            }
+
+            @Override
+            public dev.voxelc.core.meshing.SectionSnapshot.FaceMaterial resolveSolidFaceMaterial(
+                    int x, int y, int z, QuadDirection dir) {
+                return new dev.voxelc.core.meshing.SectionSnapshot.FaceMaterial(1, 0, false);
+            }
+
+            @Override
+            public List<SubchunkExtractor.StaticModelQuad> extractStaticModelQuads(int x, int y, int z) {
+                if (x < 2 || x > 10 || y < 2 || y > 10 || z < 2 || z > 10) {
+                    return List.of();
+                }
+                // Emit +X face for cells on the y=6, z=6 centerline to inspect tags across x=2..10.
+                if (y == 6 && z == 6) {
+                    return List.of(unitQuad(x, y, z, QuadDirection.EAST, GeneralQuadLayout.LAYER_CUTOUT, false));
+                }
+                return List.of();
+            }
+
+            @Override
+            public boolean shouldRenderFluidFace(int x, int y, int z, QuadDirection dir) {
+                return false;
+            }
+        };
+
+        SubchunkExtractor.ExtractedSection res = SubchunkExtractor.extract(source, palette);
+        // x=2 (+X -> x=3): depth min(0,1)+1 = 1 -> Shell 1 (tag 2)
+        // x=3 (+X -> x=4): depth min(1,2)+1 = 2 -> Shell 2 (tag 3)
+        // x=4 (+X -> x=5): depth min(2,3)+1 = 3 -> Shell 3 (tag 4)
+        // x=5 (+X -> x=6): depth min(3,4)+1 = 4 -> CULLED statically!
+        // x=6 (+X -> x=7): depth min(4,3)+1 = 4 -> CULLED statically!
+        // x=7 (+X -> x=8): depth min(3,2)+1 = 3 -> Shell 3 (tag 4)
+        // x=8 (+X -> x=9): depth min(2,1)+1 = 2 -> Shell 2 (tag 3)
+        // x=9 (+X -> x=10): depth min(1,0)+1 = 1 -> Shell 1 (tag 2)
+        // x=10 (+X -> x=11 air): neighbor not volumetric -> Shell 0 (tag 1)
+        List<GeneralQuadLayout.GeneralQuad> quads = res.stream1Quads();
+        assertEquals(7, quads.size(), "x=5 and x=6 interior faces (depth >= 4) must be statically culled");
+        assertEquals(GeneralQuadLayout.CUTOUT_LOD_SHELL_1, GeneralQuadLayout.cutoutLodTag(quadAtX(quads, 3f).packedMeta()));
+        assertEquals(GeneralQuadLayout.CUTOUT_LOD_SHELL_2, GeneralQuadLayout.cutoutLodTag(quadAtX(quads, 4f).packedMeta()));
+        assertEquals(GeneralQuadLayout.CUTOUT_LOD_SHELL_3, GeneralQuadLayout.cutoutLodTag(quadAtX(quads, 5f).packedMeta()));
+        assertEquals(GeneralQuadLayout.CUTOUT_LOD_SHELL_3, GeneralQuadLayout.cutoutLodTag(quadAtX(quads, 8f).packedMeta()));
+        assertEquals(GeneralQuadLayout.CUTOUT_LOD_SHELL_2, GeneralQuadLayout.cutoutLodTag(quadAtX(quads, 9f).packedMeta()));
+        assertEquals(GeneralQuadLayout.CUTOUT_LOD_SHELL_1, GeneralQuadLayout.cutoutLodTag(quadAtX(quads, 10f).packedMeta()));
+        assertEquals(GeneralQuadLayout.CUTOUT_LOD_SHELL_0, GeneralQuadLayout.cutoutLodTag(quadAtX(quads, 11f).packedMeta()));
+    }
+
+    @Test
+    void classifiesLowFillGlassOverlayClutterAndProtectedCutoutsPurelyByPhysicalProperties() {
+        assertTrue(PhysicalCutoutLodClassifier.isVolumetricHighFillRatio(0.55f));
+        assertTrue(PhysicalCutoutLodClassifier.isVolumetricHighFillRatio(0.85f));
+        assertFalse(PhysicalCutoutLodClassifier.isVolumetricHighFillRatio(0.549f));
+        assertFalse(PhysicalCutoutLodClassifier.isVolumetricHighFillRatio(0.15f));
+
+        int[] palette = new int[256];
+        Arrays.fill(palette, 0xFFFFFFFF);
+
+        SubchunkExtractor.SubchunkSource source = new SubchunkExtractor.SubchunkSource() {
+            @Override
+            public SubchunkExtractor.BlockClassification classify(int x, int y, int z) {
+                // Solid stone backing block at (4, 5, 5) for overlay test
+                if (x == 4 && y == 5 && z == 5) {
+                    return SOLID_STONE;
+                }
+                // (5, 5, 5): non-colliding thin overlay sitting 0.05 off x=4 solidOpaque face (+X normal)
+                // AND a non-overlay clutter cross-quad in the same cell or (7, 5, 5)
+                if (x == 5 && y == 5 && z == 5) {
+                    return NON_COLLIDING_FOLIAGE;
+                }
+                // (7, 5, 5): non-colliding foliage clutter (tall grass)
+                if (x == 7 && y == 5 && z == 5) {
+                    return NON_COLLIDING_FOLIAGE;
+                }
+                // (9, 5, 5): low-fill glass / iron bars (colliding, volumetricCutout=false)
+                if (x == 9 && y == 5 && z == 5) {
+                    return LOW_FILL_GLASS;
+                }
+                // (11, 5, 5): emissive non-colliding cutout (e.g. glow torch/lichen)
+                if (x == 11 && y == 5 && z == 5) {
+                    return NON_COLLIDING_FOLIAGE;
+                }
+                return SubchunkExtractor.BlockClassification.AIR;
+            }
+
+            @Override
+            public int samplePackedLight(int x, int y, int z) {
+                return 0xF0;
+            }
+
+            @Override
+            public dev.voxelc.core.meshing.SectionSnapshot.FaceMaterial resolveSolidFaceMaterial(
+                    int x, int y, int z, QuadDirection dir) {
+                return new dev.voxelc.core.meshing.SectionSnapshot.FaceMaterial(1, 0, false);
+            }
+
+            @Override
+            public List<SubchunkExtractor.StaticModelQuad> extractStaticModelQuads(int x, int y, int z) {
+                if (x == 5 && y == 5 && z == 5) {
+                    // Thin vine/lichen overlay at x = 5.05 facing +X (outward from stone at x=4)
+                    return List.of(new SubchunkExtractor.StaticModelQuad(
+                            5.05f, 5.0f, 5.0f,
+                            5.05f, 6.0f, 5.0f,
+                            5.05f, 5.0f, 6.0f,
+                            GeneralQuadLayout.LAYER_CUTOUT,
+                            false,
+                            null, // even without cardinalHint, normal is (+1, 0, 0)
+                            0xFFFFFFFF, 1,
+                            0f, 0f, 1f, 0f, 0f, 1f,
+                            0xFFFFFFFF, 0xF0F0F0F0));
+                }
+                if (x == 7 && y == 5 && z == 5) {
+                    // Diagonal grass cross quad (non-full, non-colliding, non-emissive)
+                    return List.of(new SubchunkExtractor.StaticModelQuad(
+                            7.15f, 5.0f, 5.15f,
+                            7.85f, 5.0f, 5.85f,
+                            7.15f, 5.8f, 5.15f,
+                            GeneralQuadLayout.LAYER_CUTOUT,
+                            false,
+                            null,
+                            0xFFFFFFFF, 2,
+                            0f, 0f, 1f, 0f, 0f, 1f,
+                            0xFFFFFFFF, 0xF0F0F0F0));
+                }
+                if (x == 9 && y == 5 && z == 5) {
+                    return List.of(unitQuad(9, 5, 5, QuadDirection.EAST, GeneralQuadLayout.LAYER_CUTOUT, false));
+                }
+                if (x == 11 && y == 5 && z == 5) {
+                    return List.of(unitQuad(11, 5, 5, QuadDirection.UP, GeneralQuadLayout.LAYER_CUTOUT, true));
+                }
+                return List.of();
+            }
+
+            @Override
+            public boolean shouldRenderFluidFace(int x, int y, int z, QuadDirection dir) {
+                return false;
+            }
+        };
+
+        SubchunkExtractor.ExtractedSection res = SubchunkExtractor.extract(source, palette);
+        List<GeneralQuadLayout.GeneralQuad> quads = res.stream1Quads();
+        assertEquals(4, quads.size());
+
+        // (c) Solid-backed overlay at x=5.05 -> tag 7
+        assertEquals(GeneralQuadLayout.CUTOUT_LOD_OVERLAY,
+                GeneralQuadLayout.cutoutLodTag(quadAtX(quads, 5.05f).packedMeta()));
+        // (d) Non-colliding foliage clutter at x=7.15 -> tag 5
+        assertEquals(GeneralQuadLayout.CUTOUT_LOD_CLUTTER,
+                GeneralQuadLayout.cutoutLodTag(quadAtX(quads, 7.15f).packedMeta()));
+        // (b) Low-fill colliding glass at x=10 (EAST face of x=9) -> tag 0 (Protected)
+        assertEquals(GeneralQuadLayout.CUTOUT_LOD_PROTECTED,
+                GeneralQuadLayout.cutoutLodTag(quadAtX(quads, 10.0f).packedMeta()));
+        // (e) Emissive cutout at x=11 -> tag 0 (Protected)
+        assertEquals(GeneralQuadLayout.CUTOUT_LOD_PROTECTED,
+                GeneralQuadLayout.cutoutLodTag(quadAtX(quads, 11.0f).packedMeta()));
+    }
+
+    private static GeneralQuadLayout.GeneralQuad quadAtX(
+            List<GeneralQuadLayout.GeneralQuad> quads, float expectedOriginX) {
+        return quads.stream()
+                .filter(q -> Math.abs(q.originX() - expectedOriginX) < 1e-3f)
+                .findFirst()
+                .orElseThrow(() -> new AssertionError("No quad found at originX=" + expectedOriginX));
+    }
+
+    private static SubchunkExtractor.StaticModelQuad unitQuad(
+            int x, int y, int z, QuadDirection dir, int layer, boolean emissive) {
+        if (dir == QuadDirection.EAST) {
+            return new SubchunkExtractor.StaticModelQuad(
+                    x + 1f, y, z,
+                    x + 1f, y + 1f, z,
+                    x + 1f, y, z + 1f,
+                    layer, emissive, dir, 0xFFFFFFFF, 1,
+                    0f, 0f, 1f, 0f, 0f, 1f,
+                    0xFFFFFFFF, 0xF0F0F0F0);
+        }
+        return new SubchunkExtractor.StaticModelQuad(
+                x, y + 1f, z,
+                x, y + 1f, z + 1f,
+                x + 1f, y + 1f, z,
+                layer, emissive, dir, 0xFFFFFFFF, 1,
+                0f, 0f, 1f, 0f, 0f, 1f,
+                0xFFFFFFFF, 0xF0F0F0F0);
+    }
+}

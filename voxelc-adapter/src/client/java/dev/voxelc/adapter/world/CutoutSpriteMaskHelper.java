@@ -1,15 +1,28 @@
 package dev.voxelc.adapter.world;
 
 import com.mojang.blaze3d.platform.NativeImage;
+import dev.voxelc.adapter.registry.BlockRenderProfile;
 import dev.voxelc.core.layout.CutoutAlphaMaskLayout;
 import dev.voxelc.core.layout.GeneralQuadLayout;
 import dev.voxelc.core.material.CutoutAlphaMaskRegistry;
 import java.lang.reflect.Field;
+import java.util.List;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicIntegerArray;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.model.geom.builders.UVPair;
+import net.minecraft.client.renderer.block.BlockStateModelSet;
+import net.minecraft.client.renderer.block.dispatch.BlockStateModel;
+import net.minecraft.client.renderer.block.dispatch.BlockStateModelPart;
+import net.minecraft.client.renderer.chunk.ChunkSectionLayer;
 import net.minecraft.client.renderer.texture.SpriteContents;
 import net.minecraft.client.renderer.texture.TextureAtlasSprite;
 import net.minecraft.client.resources.model.geometry.BakedQuad;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
+import net.minecraft.util.RandomSource;
+import net.minecraft.world.level.BlockGetter;
+import net.minecraft.world.level.block.state.BlockState;
 
 /**
  * Pure UV-alignment, animation-safety, and sprite-alpha extraction helpers for wiring
@@ -22,6 +35,8 @@ public final class CutoutSpriteMaskHelper {
 
     private static final ConcurrentHashMap<String, byte[]> SPRITE_ALPHA_CACHE = new ConcurrentHashMap<>();
     private static final ConcurrentHashMap<SpriteContents, AtomicIntegerArray> RESOLVED_MASK_CACHE =
+            new ConcurrentHashMap<>();
+    private static final ConcurrentHashMap<BlockState, Boolean> VOLUMETRIC_CUTOUT_CACHE =
             new ConcurrentHashMap<>();
     private static volatile CutoutAlphaMaskRegistry cachedRegistryRef;
     private static final byte[] NO_ALPHA = new byte[0];
@@ -45,6 +60,110 @@ public final class CutoutSpriteMaskHelper {
     /** Clears cached sprite alpha arrays on resource-pack reload. */
     public static void clearCache() {
         SPRITE_ALPHA_CACHE.clear();
+        RESOLVED_MASK_CACHE.clear();
+        VOLUMETRIC_CUTOUT_CACHE.clear();
+    }
+
+    /**
+     * Resolves and caches whether {@code state} is a Volumetric High-Fill Cutout block (full-cube
+     * collision shape, {@code LAYER_CUTOUT}, non-emissive, and {@code opaqueRatio >= 0.55}).
+     */
+    public static boolean isVolumetricHighFillCutout(
+            BlockState state,
+            BlockRenderProfile profile,
+            BlockGetter level,
+            BlockPos pos,
+            CutoutAlphaMaskRegistry registry,
+            RandomSource random,
+            List<BlockStateModelPart> scratchParts
+    ) {
+        if (state == null
+                || profile == null
+                || registry == null
+                || profile.streamRoute() != BlockRenderProfile.StreamRoute.STREAM1_STATIC_MODEL
+                || profile.renderLayer() != GeneralQuadLayout.LAYER_CUTOUT
+                || profile.emissive()
+                || profile.cutoutLodTagOverride() >= 0) {
+            return false;
+        }
+        if (cachedRegistryRef != registry) {
+            RESOLVED_MASK_CACHE.clear();
+            VOLUMETRIC_CUTOUT_CACHE.clear();
+            cachedRegistryRef = registry;
+        }
+        Boolean cached = VOLUMETRIC_CUTOUT_CACHE.get(state);
+        if (cached != null) {
+            return cached;
+        }
+        boolean result = computeVolumetricHighFillCutout(
+                state, level, pos, registry, random, scratchParts);
+        VOLUMETRIC_CUTOUT_CACHE.putIfAbsent(state, result);
+        return result;
+    }
+
+    private static boolean computeVolumetricHighFillCutout(
+            BlockState state,
+            BlockGetter level,
+            BlockPos pos,
+            CutoutAlphaMaskRegistry registry,
+            RandomSource random,
+            List<BlockStateModelPart> scratchParts
+    ) {
+        if (!state.isCollisionShapeFullBlock(level, pos)) {
+            return false;
+        }
+        Minecraft mc = Minecraft.getInstance();
+        if (mc == null || mc.getModelManager() == null) {
+            return false;
+        }
+        BlockStateModelSet modelSet = mc.getModelManager().getBlockStateModelSet();
+        if (modelSet == null) {
+            return false;
+        }
+        BlockStateModel model = modelSet.get(state);
+        if (model == null) {
+            return false;
+        }
+        scratchParts.clear();
+        random.setSeed(state.getSeed(pos));
+        model.collectParts(random, scratchParts);
+        if (scratchParts.isEmpty()) {
+            return false;
+        }
+        float ratioSum = 0.0f;
+        int ratioCount = 0;
+        for (BlockStateModelPart part : scratchParts) {
+            for (Direction dir : Direction.values()) {
+                for (BakedQuad q : part.getQuads(dir)) {
+                    if (q.materialInfo().layer() != null
+                            && q.materialInfo().layer() != ChunkSectionLayer.CUTOUT) {
+                        continue;
+                    }
+                    long uv0 = q.packedUV0();
+                    long uv1 = q.packedUV(1);
+                    long uv3 = q.packedUV(3);
+                    float u0 = UVPair.unpackU(uv0);
+                    float v0 = UVPair.unpackV(uv0);
+                    int maskId = resolveCutoutMaskId(
+                            q,
+                            GeneralQuadLayout.LAYER_CUTOUT,
+                            false,
+                            u0,
+                            v0,
+                            UVPair.unpackU(uv1) - u0,
+                            UVPair.unpackV(uv1) - v0,
+                            UVPair.unpackU(uv3) - u0,
+                            UVPair.unpackV(uv3) - v0,
+                            registry);
+                    if (maskId > 0) {
+                        ratioSum += opaqueRatio(registry, maskId);
+                        ratioCount++;
+                    }
+                }
+            }
+        }
+        return ratioCount > 0
+                && PhysicalCutoutLodClassifier.isVolumetricHighFillRatio(ratioSum / ratioCount);
     }
 
     /**

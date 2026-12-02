@@ -120,7 +120,7 @@ public final class DetailedF7HudFormatter implements DetailedHudProvider {
                         + " Readback=" + (active ? r.pcieReadbackBytes() + "B" : NA)
                         + " UpCopies=" + (active ? Integer.toString(r.pcieCopyCount()) : NA)
                         + " RbCopies=" + (active ? Integer.toString(r.pcieReadbackCopyCount()) : NA)
-                        + " UpBW=" + (active && bw.pcieUploadBytes() > 0L ? fmtGbps(bw.pcieUploadGbps()) : NA)
+                        + " UpBW=" + (active && bw.pcieUploadBytes() > 0L ? fmtMbps(bw.pcieUploadGbps()) : NA)
                         + " Transfer=" + passStr(r, TRANSFER_PASS_ORDINAL, active),
                 "[VoxelC|Bandwidth] Est=" + String.format(Locale.ROOT, "%.2f GB/s", bw.gbps())
                         + " (" + bw.estimatedBytes() + "B)",
@@ -169,7 +169,7 @@ public final class DetailedF7HudFormatter implements DetailedHudProvider {
         return String.format(Locale.ROOT, "%.2fms", ms);
     }
 
-    private static String fmtGbps(double gbps) {
-        return String.format(Locale.ROOT, "%.2fGB/s", gbps);
+    private static String fmtMbps(double gbps) {
+        return Double.isFinite(gbps) ? String.format(Locale.ROOT, "%.1fMB/s", gbps * 1000.0) : NA;
     }
 }

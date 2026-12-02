@@ -4,6 +4,8 @@ import dev.voxelc.core.layout.QuadData;
 import dev.voxelc.core.layout.QuadDirection;
 
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
 import java.util.List;
 import java.util.Objects;
 
@@ -30,6 +32,13 @@ public final class GreedyMesher {
             {1, 1},
             {-1, 1}
     };
+
+    private static final class MeshScratch {
+        final boolean[] exposed = new boolean[VoxelCoords.CORE_VOLUME];
+        final long[] sliceKeys = new long[SIZE * SIZE];
+    }
+
+    private static final ThreadLocal<MeshScratch> SCRATCH = ThreadLocal.withInitial(MeshScratch::new);
 
     private GreedyMesher() {
     }
@@ -66,7 +75,9 @@ public final class GreedyMesher {
         boolean[] solid = snapshot.solidOpaque();
         boolean[] aoSolid = snapshot.aoSolid();
         boolean[] lightBlocking = snapshot.lightBlocking();
-        boolean[] exposed = new boolean[VoxelCoords.CORE_VOLUME];
+        MeshScratch scratch = SCRATCH.get();
+        boolean[] exposed = scratch.exposed;
+        Arrays.fill(exposed, false);
         int buriedSkipped = 0;
 
         for (int y = 0; y < SIZE; y++) {
@@ -87,7 +98,7 @@ public final class GreedyMesher {
         }
 
         List<QuadData> quads = new ArrayList<>();
-        long[] sliceKeys = new long[SIZE * SIZE];
+        long[] sliceKeys = scratch.sliceKeys;
         int materialQueries = 0;
 
         for (QuadDirection dir : QuadDirection.values()) {
@@ -133,7 +144,7 @@ public final class GreedyMesher {
             }
         }
 
-        return new MeshResult(List.copyOf(quads), occupancy, buriedSkipped, materialQueries);
+        return new MeshResult(Collections.unmodifiableList(quads), occupancy, buriedSkipped, materialQueries);
     }
 
     private static boolean isBuried(boolean[] solid, int x, int y, int z) {

@@ -83,7 +83,7 @@ void updateSubblockAndTileMinDepth(
     uint warpSubblockMask
 )
 {
-    if (WaveGetLaneCount() == 32u)
+    if (ActiveSubgroupMath.isWave32())
     {
         var mask = warpSubblockMask;
         while (mask != 0u)
@@ -176,7 +176,7 @@ void classifyBatch(
             localEarlyZPruned++;
         }
 
-        if (WaveGetLaneCount() == 32u)
+        if (ActiveSubgroupMath.isWave32())
         {
             let mask = WaveActiveBallot(covered).x;
             let trivialMask = WaveActiveBallot(trivial).x;
@@ -222,7 +222,7 @@ void rasterizeBatch(
     inout uint dirtySbMask
 )
 {
-    let isWave32 = WaveGetLaneCount() == 32u;
+    let isWave32 = ActiveSubgroupMath.isWave32();
     for (uint q = 0u; q < batchCount; ++q)
     {
         var sbMask = g_BatchMasks[q] & warpSubblockMask;
@@ -500,7 +500,7 @@ void rasterLarrabeeMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
 #endif
 
     // 4. Dual-mode writeout (Spec 4.4 & 5.3) — skip clean subblocks via dirtySbMask.
-    if (WaveGetLaneCount() == 32u)
+    if (ActiveSubgroupMath.isWave32())
     {
         if (laneId == 0u && dirtySbMask != 0u)
         {

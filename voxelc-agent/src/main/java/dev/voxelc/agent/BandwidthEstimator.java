@@ -13,6 +13,9 @@ public final class BandwidthEstimator {
     /** Minimum GPU time window floor in milliseconds (50 microseconds). */
     public static final double MIN_GPU_WINDOW_MS = 0.05;
 
+    /** Ordinal of {@code VulkanTimestampProfiler.Pass.TRANSFER} in {@link FrameTelemetryRecord}. */
+    private static final int TRANSFER_PASS_ORDINAL = 14;
+
     private BandwidthEstimator() {
     }
 
@@ -53,9 +56,20 @@ public final class BandwidthEstimator {
         }
 
         double gpuWindowMs = Math.max(selectGpuWindowMs(record.gpuSpanMs(), record.gpuTotalMs()), MIN_GPU_WINDOW_MS);
+        double transferWindowMs = selectTransferWindowMs(record, gpuWindowMs);
         double gbps = bytes <= 0L ? 0.0 : (bytes / 1e9) / (gpuWindowMs / 1000.0);
-        double pcieUploadGbps = stagingBytes <= 0L ? 0.0 : (stagingBytes / 1e9) / (gpuWindowMs / 1000.0);
+        double pcieUploadGbps = stagingBytes <= 0L ? 0.0 : (stagingBytes / 1e9) / (transferWindowMs / 1000.0);
         return new BandwidthEstimate(bytes, gbps, stagingBytes, pcieUploadGbps);
+    }
+
+    private static double selectTransferWindowMs(FrameTelemetryRecord record, double fallbackGpuWindowMs) {
+        if (record.isPassMeasured(TRANSFER_PASS_ORDINAL)) {
+            double transferMs = record.passTimingMs(TRANSFER_PASS_ORDINAL);
+            if (Double.isFinite(transferMs) && transferMs > 0.0) {
+                return Math.max(transferMs, MIN_GPU_WINDOW_MS);
+            }
+        }
+        return fallbackGpuWindowMs;
     }
 
     private static double selectGpuWindowMs(double gpuSpanMs, double gpuTotalMs) {

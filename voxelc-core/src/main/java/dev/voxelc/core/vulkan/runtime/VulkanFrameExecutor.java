@@ -269,8 +269,8 @@ public final class VulkanFrameExecutor {
             preBarrierTransfers.run();
         }
         boolean hadPendingUploads = runtime.flushPendingUploads(cmd);
-        markStagingUpdate(cmd, runtime, vr.frameUniforms().buffer(), frameUniformsBytes);
-        markStagingUpdate(cmd, runtime, vr.shadingUniforms().buffer(), shadingUniformsBytes);
+        markStagingUpdate(cmd, runtime, runtime.activeFrameUniforms(), frameUniformsBytes);
+        markStagingUpdate(cmd, runtime, runtime.activeShadingUniforms(), shadingUniformsBytes);
         // vkCmdFillBuffer writes a GPU-side constant and moves no host data, so it is deliberately
         // not attributed to the PCIe ledger (FR-5 counts only vkCmdCopyBuffer/vkCmdUpdateBuffer).
         VK10.vkCmdFillBuffer(cmd, vr.occludedSectionList().buffer(), 0L, Integer.BYTES, 0);
@@ -290,11 +290,17 @@ public final class VulkanFrameExecutor {
 
         // Pass 0: clear
         markTs(timestampSink, VulkanTimestampProfiler.Pass.CLEAR, true);
-        bindAndPushSsbos(cmd, pipelines.get(ComputePassId.CLEAR), new long[] {
-                vr.frameUniforms().buffer(), vr.visBuffer().buffer(), vr.tileCounts().buffer(),
-                vr.diagCounters().buffer(), vr.setupCountBuf().buffer(), vr.indirectDispatchArgs().buffer(),
-                vr.tileTotalCounts().buffer(), vr.occludedQuads().buffer()
-        });
+        pushDescriptors(cmd, pipelines.get(ComputePassId.CLEAR),
+                DESCRIPTOR_SCRATCH.get().reset()
+                        .ssbo(runtime.activeFrameUniforms().buffer())
+                        .ssbo(vr.visBuffer().buffer())
+                        .ssbo(vr.tileCounts().buffer())
+                        .ssbo(vr.diagCounters().buffer())
+                        .ssbo(vr.setupCountBuf().buffer())
+                        .ssbo(vr.indirectDispatchArgs().buffer())
+                        .ssbo(vr.tileTotalCounts().buffer())
+                        .ssbo(vr.occludedQuads().buffer()),
+                false, 0L);
         VK10.vkCmdDispatch(cmd, Math.max(1, (w * h + 63) / 64), 1, 1);
         markTs(timestampSink, VulkanTimestampProfiler.Pass.CLEAR, false);
         emitComputeBarrier(cmd);
@@ -316,22 +322,14 @@ public final class VulkanFrameExecutor {
 
         // Pass 2a: tile_prefix_sum
         markTs(timestampSink, VulkanTimestampProfiler.Pass.TILE_PREFIX_SUM, true);
-        bindAndPushSsbos(cmd, pipelines.get(ComputePassId.TILE_PREFIX_SUM), new long[] {
-                vr.frameUniforms().buffer(), vr.tileCounts().buffer(), vr.tileOffsets().buffer(),
-                vr.tileCursors().buffer(), vr.activeTileWorkList().buffer(), vr.indirectDispatchArgs().buffer(),
-                vr.diagCounters().buffer(), vr.setupCountBuf().buffer(), vr.occludedSectionList().buffer(),
-                vr.tileTotalCounts().buffer(), vr.occludedQuads().buffer()
-        });
+        bindTilePrefixSum(cmd, pipelines, runtime, vr);
         VK10.vkCmdDispatch(cmd, 2, 1, 1);
         markTs(timestampSink, VulkanTimestampProfiler.Pass.TILE_PREFIX_SUM, false);
         emitComputeBarrier(cmd);
 
         // Pass 2b: tile_scatter (indirect [2] at +32)
         markTs(timestampSink, VulkanTimestampProfiler.Pass.TILE_SCATTER, true);
-        bindAndPushSsbos(cmd, pipelines.get(ComputePassId.TILE_SCATTER), new long[] {
-                vr.frameUniforms().buffer(), vr.quadTileRects().buffer(), vr.setupCountBuf().buffer(),
-                vr.tileCursors().buffer(), vr.tileQuadIndices().buffer()
-        });
+        bindTileScatter(cmd, pipelines, runtime, vr);
         VK10.vkCmdDispatchIndirect(cmd, vr.indirectDispatchArgs().buffer(), INDIRECT_TILE_SCATTER_OFFSET);
         markTs(timestampSink, VulkanTimestampProfiler.Pass.TILE_SCATTER, false);
         emitComputeBarrier(cmd);
@@ -393,11 +391,10 @@ public final class VulkanFrameExecutor {
         }
     }
 
-    /** Records a {@code vkCmdUpdateBuffer} transfer and attributes its bytes to the PCIe ledger. */
+    /** Writes a uniform/SSBO buffer via ReBAR direct-write when mapped, or {@code vkCmdUpdateBuffer} fallback. */
     private static void markStagingUpdate(
-            VkCommandBuffer cmd, VmaVulkanRuntime runtime, long dstBuffer, ByteBuffer src) {
-        VK10.vkCmdUpdateBuffer(cmd, dstBuffer, 0L, src.slice());
-        runtime.transferStats().recordUpload(src.remaining(), 1);
+            VkCommandBuffer cmd, VmaVulkanRuntime runtime, VmaVulkanRuntime.GpuBuffer dst, ByteBuffer src) {
+        runtime.writeBufferOrUpdate(cmd, dst, 0L, src);
     }
 
     private static void recordQuadSetup(
@@ -417,22 +414,20 @@ public final class VulkanFrameExecutor {
         VulkanComputePipelineSet.PassPipeline p = pipelines.get(ComputePassId.QUAD_SETUP_DYNAMIC);
         long fallback = vr.visBuffer().buffer();
         pushDescriptors(cmd, p,
-                new long[] {
-                        vr.frameUniforms().buffer(),
-                        dynBuf,
-                        vr.rasterQuads().buffer(),
-                        vr.quadTileRects().buffer(),
-                        vr.setupCountBuf().buffer(),
-                        vr.tileCounts().buffer(),
-                        vr.diagCounters().buffer(),
-                        vr.visBuffer().buffer(),
-                        vr.tileTotalCounts().buffer(),
-                        poolOrFallback(runtime, ArenaPoolId.MATERIAL_TABLE, fallback),
-                        poolOrFallback(runtime, ArenaPoolId.CUTOUT_ALPHA_MASK, fallback)
-                },
-                new long[] { atlasView },
-                new long[] { atlasSmp },
-                null, true, bindlessDescriptorSet);
+                DESCRIPTOR_SCRATCH.get().reset()
+                        .ssbo(runtime.activeFrameUniforms().buffer())
+                        .ssbo(dynBuf)
+                        .ssbo(vr.rasterQuads().buffer())
+                        .ssbo(vr.quadTileRects().buffer())
+                        .ssbo(vr.setupCountBuf().buffer())
+                        .ssbo(vr.tileCounts().buffer())
+                        .ssbo(vr.diagCounters().buffer())
+                        .ssbo(vr.visBuffer().buffer())
+                        .ssbo(vr.tileTotalCounts().buffer())
+                        .ssbo(poolOrFallback(runtime, ArenaPoolId.MATERIAL_TABLE, fallback))
+                        .ssbo(poolOrFallback(runtime, ArenaPoolId.CUTOUT_ALPHA_MASK, fallback))
+                        .sampler(atlasView, atlasSmp),
+                true, bindlessDescriptorSet);
         try (MemoryStack stack = MemoryStack.stackPush()) {
             IntBuffer pc = stack.ints(dynamicQuadCount);
             VK10.vkCmdPushConstants(cmd, p.pipelineLayout(), VK10.VK_SHADER_STAGE_COMPUTE_BIT, 0, pc);
@@ -447,27 +442,60 @@ public final class VulkanFrameExecutor {
         VulkanComputePipelineSet.PassPipeline p = pipelines.get(ComputePassId.QUAD_SETUP);
         long fallback = vr.visBuffer().buffer();
         pushDescriptors(cmd, p,
-                new long[] {
-                        vr.frameUniforms().buffer(),
-                        poolOrFallback(runtime, ArenaPoolId.SECTION_META, fallback),
-                        poolOrFallback(runtime, ArenaPoolId.QUAD_DATA, fallback),
-                        vr.sectionOrder().buffer(),
-                        vr.rasterQuads().buffer(),
-                        vr.quadTileRects().buffer(),
-                        vr.setupCountBuf().buffer(),
-                        vr.tileCounts().buffer(),
-                        vr.occludedSectionList().buffer(),
-                        vr.diagCounters().buffer(),
-                        poolOrFallback(runtime, ArenaPoolId.STATIC_GENERAL_QUAD, fallback),
-                        vr.visBuffer().buffer(),
-                        vr.tileTotalCounts().buffer(),
-                        poolOrFallback(runtime, ArenaPoolId.MATERIAL_TABLE, fallback),
-                        poolOrFallback(runtime, ArenaPoolId.CUTOUT_ALPHA_MASK, fallback),
-                        vr.occludedQuads().buffer()
-                },
-                new long[] { vr.hizPyramid().fullView(), atlasView },
-                new long[] { vr.hizPyramid().sampler(), atlasSmp },
-                null, true, bindlessDescriptorSet);
+                DESCRIPTOR_SCRATCH.get().reset()
+                        .ssbo(runtime.activeFrameUniforms().buffer())
+                        .ssbo(poolOrFallback(runtime, ArenaPoolId.SECTION_META, fallback))
+                        .ssbo(poolOrFallback(runtime, ArenaPoolId.QUAD_DATA, fallback))
+                        .ssbo(runtime.activeSectionOrder().buffer())
+                        .ssbo(vr.rasterQuads().buffer())
+                        .ssbo(vr.quadTileRects().buffer())
+                        .ssbo(vr.setupCountBuf().buffer())
+                        .ssbo(vr.tileCounts().buffer())
+                        .ssbo(vr.occludedSectionList().buffer())
+                        .ssbo(vr.diagCounters().buffer())
+                        .ssbo(poolOrFallback(runtime, ArenaPoolId.STATIC_GENERAL_QUAD, fallback))
+                        .ssbo(vr.visBuffer().buffer())
+                        .ssbo(vr.tileTotalCounts().buffer())
+                        .ssbo(poolOrFallback(runtime, ArenaPoolId.MATERIAL_TABLE, fallback))
+                        .ssbo(poolOrFallback(runtime, ArenaPoolId.CUTOUT_ALPHA_MASK, fallback))
+                        .ssbo(vr.occludedQuads().buffer())
+                        .sampler(vr.hizPyramid().fullView(), vr.hizPyramid().sampler())
+                        .sampler(atlasView, atlasSmp),
+                true, bindlessDescriptorSet);
+    }
+
+    private static void bindTilePrefixSum(
+            VkCommandBuffer cmd, VulkanComputePipelineSet pipelines,
+            VmaVulkanRuntime runtime, VmaVulkanRuntime.ViewportResources vr
+    ) {
+        pushDescriptors(cmd, pipelines.get(ComputePassId.TILE_PREFIX_SUM),
+                DESCRIPTOR_SCRATCH.get().reset()
+                        .ssbo(runtime.activeFrameUniforms().buffer())
+                        .ssbo(vr.tileCounts().buffer())
+                        .ssbo(vr.tileOffsets().buffer())
+                        .ssbo(vr.tileCursors().buffer())
+                        .ssbo(vr.activeTileWorkList().buffer())
+                        .ssbo(vr.indirectDispatchArgs().buffer())
+                        .ssbo(vr.diagCounters().buffer())
+                        .ssbo(vr.setupCountBuf().buffer())
+                        .ssbo(vr.occludedSectionList().buffer())
+                        .ssbo(vr.tileTotalCounts().buffer())
+                        .ssbo(vr.occludedQuads().buffer()),
+                false, 0L);
+    }
+
+    private static void bindTileScatter(
+            VkCommandBuffer cmd, VulkanComputePipelineSet pipelines,
+            VmaVulkanRuntime runtime, VmaVulkanRuntime.ViewportResources vr
+    ) {
+        pushDescriptors(cmd, pipelines.get(ComputePassId.TILE_SCATTER),
+                DESCRIPTOR_SCRATCH.get().reset()
+                        .ssbo(runtime.activeFrameUniforms().buffer())
+                        .ssbo(vr.quadTileRects().buffer())
+                        .ssbo(vr.setupCountBuf().buffer())
+                        .ssbo(vr.tileCursors().buffer())
+                        .ssbo(vr.tileQuadIndices().buffer()),
+                false, 0L);
     }
 
     private static void recordPhase2HiZResurrection(
@@ -489,7 +517,7 @@ public final class VulkanFrameExecutor {
             // Patch hiZParams.x = 2 in FrameUniforms and reset Bin 0 / tile_scatter indirect dispatch counts.
             ByteBuffer phase2Mode = stack.malloc(Integer.BYTES);
             phase2Mode.putInt(0, 2);
-            VK10.vkCmdUpdateBuffer(cmd, vr.frameUniforms().buffer(), FrameUniformsLayout.OFFSET_HIZ_PARAMS, phase2Mode);
+            VK10.vkCmdUpdateBuffer(cmd, runtime.activeFrameUniforms().buffer(), FrameUniformsLayout.OFFSET_HIZ_PARAMS, phase2Mode);
 
             ByteBuffer zeroDispatch = stack.malloc(16);
             zeroDispatch.putInt(0, 0).putInt(4, 1).putInt(8, 1).putInt(12, 0);
@@ -506,20 +534,12 @@ public final class VulkanFrameExecutor {
         emitComputeBarrier(cmd);
 
         // Phase 2b: tile_prefix_sum for Bin 0 + Bin 1 (recomputes Bin 1 offsets/worklist if Bin 1 quads resurrected).
-        bindAndPushSsbos(cmd, pipelines.get(ComputePassId.TILE_PREFIX_SUM), new long[] {
-                vr.frameUniforms().buffer(), vr.tileCounts().buffer(), vr.tileOffsets().buffer(),
-                vr.tileCursors().buffer(), vr.activeTileWorkList().buffer(), vr.indirectDispatchArgs().buffer(),
-                vr.diagCounters().buffer(), vr.setupCountBuf().buffer(), vr.occludedSectionList().buffer(),
-                vr.tileTotalCounts().buffer(), vr.occludedQuads().buffer()
-        });
+        bindTilePrefixSum(cmd, pipelines, runtime, vr);
         VK10.vkCmdDispatch(cmd, 2, 1, 1);
         emitComputeBarrier(cmd);
 
         // Phase 2c: tile_scatter (skips Phase-1 Bin 0 quads < setupCountBuf[1]; re-scatters all Bin 1 quads).
-        bindAndPushSsbos(cmd, pipelines.get(ComputePassId.TILE_SCATTER), new long[] {
-                vr.frameUniforms().buffer(), vr.quadTileRects().buffer(), vr.setupCountBuf().buffer(),
-                vr.tileCursors().buffer(), vr.tileQuadIndices().buffer()
-        });
+        bindTileScatter(cmd, pipelines, runtime, vr);
         VK10.vkCmdDispatchIndirect(cmd, vr.indirectDispatchArgs().buffer(), INDIRECT_TILE_SCATTER_OFFSET);
         emitComputeBarrier(cmd);
 
@@ -576,29 +596,39 @@ public final class VulkanFrameExecutor {
 
         // 1. Opaque-only tiles (stripped bindings & zero Cutout branches for lower VGPR pressure).
         VulkanComputePipelineSet.PassPipeline opaquePipe = pipelines.get(ComputePassId.RASTER_LARRABEE);
-        bindAndPushSsbos(cmd, opaquePipe, new long[] {
-                vr.frameUniforms().buffer(), vr.rasterQuads().buffer(), vr.tileOffsets().buffer(),
-                vr.tileCounts().buffer(), vr.tileQuadIndices().buffer(), vr.activeTileWorkList().buffer(),
-                vr.visBuffer().buffer(), vr.diagCounters().buffer()
-        });
+        pushDescriptors(cmd, opaquePipe,
+                DESCRIPTOR_SCRATCH.get().reset()
+                        .ssbo(runtime.activeFrameUniforms().buffer())
+                        .ssbo(vr.rasterQuads().buffer())
+                        .ssbo(vr.tileOffsets().buffer())
+                        .ssbo(vr.tileCounts().buffer())
+                        .ssbo(vr.tileQuadIndices().buffer())
+                        .ssbo(vr.activeTileWorkList().buffer())
+                        .ssbo(vr.visBuffer().buffer())
+                        .ssbo(vr.diagCounters().buffer()),
+                false, 0L);
         VK10.vkCmdDispatchIndirect(cmd, indirectBuf, INDIRECT_RASTER_LARRABEE_OFFSET);
 
         // 2. Cutout-containing tiles (disjoint tile set from Opaque-only, so no barrier needed between them).
         VulkanComputePipelineSet.PassPipeline cutoutPipe = pipelines.get(ComputePassId.RASTER_LARRABEE_CUTOUT);
         long fallback = vr.visBuffer().buffer();
         pushDescriptors(cmd, cutoutPipe,
-                new long[] {
-                        vr.frameUniforms().buffer(), vr.rasterQuads().buffer(), vr.tileOffsets().buffer(),
-                        vr.tileCounts().buffer(), vr.tileQuadIndices().buffer(), vr.activeTileWorkList().buffer(),
-                        vr.visBuffer().buffer(),
-                        poolOrFallback(runtime, ArenaPoolId.SECTION_META, fallback),
-                        poolOrFallback(runtime, ArenaPoolId.STATIC_GENERAL_QUAD, fallback),
-                        dynBuf,
-                        vr.diagCounters().buffer(),
-                        poolOrFallback(runtime, ArenaPoolId.MATERIAL_TABLE, fallback),
-                        poolOrFallback(runtime, ArenaPoolId.CUTOUT_ALPHA_MASK, fallback)
-                },
-                new long[] { atlasView }, new long[] { atlasSmp }, null, true, bindlessDescriptorSet);
+                DESCRIPTOR_SCRATCH.get().reset()
+                        .ssbo(runtime.activeFrameUniforms().buffer())
+                        .ssbo(vr.rasterQuads().buffer())
+                        .ssbo(vr.tileOffsets().buffer())
+                        .ssbo(vr.tileCounts().buffer())
+                        .ssbo(vr.tileQuadIndices().buffer())
+                        .ssbo(vr.activeTileWorkList().buffer())
+                        .ssbo(vr.visBuffer().buffer())
+                        .ssbo(poolOrFallback(runtime, ArenaPoolId.SECTION_META, fallback))
+                        .ssbo(poolOrFallback(runtime, ArenaPoolId.STATIC_GENERAL_QUAD, fallback))
+                        .ssbo(dynBuf)
+                        .ssbo(vr.diagCounters().buffer())
+                        .ssbo(poolOrFallback(runtime, ArenaPoolId.MATERIAL_TABLE, fallback))
+                        .ssbo(poolOrFallback(runtime, ArenaPoolId.CUTOUT_ALPHA_MASK, fallback))
+                        .sampler(atlasView, atlasSmp),
+                true, bindlessDescriptorSet);
         VK10.vkCmdDispatchIndirect(cmd, indirectBuf, indirectRasterLarrabeeCutoutOffset(vr.sizing().hiZMipCount()));
     }
 
@@ -631,17 +661,18 @@ public final class VulkanFrameExecutor {
 
             // Pass A: visBuffer -> Mip 0..4 in 16x16 workgroups (1 dispatch + 1 barrier).
             int passAMips = Math.min(mips, 5);
-            long[] passAViews = new long[] {
-                    mipViews[0],
-                    mipViews[0],
-                    mipViews[Math.min(1, lastMip)],
-                    mipViews[Math.min(2, lastMip)],
-                    mipViews[Math.min(3, lastMip)],
-                    mipViews[Math.min(4, lastMip)],
-                    mipViews[Math.min(4, lastMip)],
-                    mipViews[Math.min(4, lastMip)]
-            };
-            pushDescriptors(cmd, p, new long[] { vr.visBuffer().buffer() }, null, null, passAViews, false);
+            pushDescriptors(cmd, p,
+                    DESCRIPTOR_SCRATCH.get().reset()
+                            .ssbo(vr.visBuffer().buffer())
+                            .storageImg(mipViews[0])
+                            .storageImg(mipViews[0])
+                            .storageImg(mipViews[Math.min(1, lastMip)])
+                            .storageImg(mipViews[Math.min(2, lastMip)])
+                            .storageImg(mipViews[Math.min(3, lastMip)])
+                            .storageImg(mipViews[Math.min(4, lastMip)])
+                            .storageImg(mipViews[Math.min(4, lastMip)])
+                            .storageImg(mipViews[Math.min(4, lastMip)]),
+                    false, 0L);
             pc.put(0, 0).put(1, w).put(2, h).put(3, passAMips).put(4, w).put(5, h);
             VK10.vkCmdPushConstants(cmd, p.pipelineLayout(), VK10.VK_SHADER_STAGE_COMPUTE_BIT, 0, pc);
             if (indirect) {
@@ -656,17 +687,18 @@ public final class VulkanFrameExecutor {
                 int passBMips = Math.min(mips - 5, 7);
                 int mip4W = ViewportSizing.mipDim(w, 4);
                 int mip4H = ViewportSizing.mipDim(h, 4);
-                long[] passBViews = new long[] {
-                        mipViews[4],
-                        mipViews[5],
-                        mipViews[Math.min(6, lastMip)],
-                        mipViews[Math.min(7, lastMip)],
-                        mipViews[Math.min(8, lastMip)],
-                        mipViews[Math.min(9, lastMip)],
-                        mipViews[Math.min(10, lastMip)],
-                        mipViews[Math.min(11, lastMip)]
-                };
-                pushDescriptors(cmd, p, new long[] { vr.visBuffer().buffer() }, null, null, passBViews, false);
+                pushDescriptors(cmd, p,
+                        DESCRIPTOR_SCRATCH.get().reset()
+                                .ssbo(vr.visBuffer().buffer())
+                                .storageImg(mipViews[4])
+                                .storageImg(mipViews[5])
+                                .storageImg(mipViews[Math.min(6, lastMip)])
+                                .storageImg(mipViews[Math.min(7, lastMip)])
+                                .storageImg(mipViews[Math.min(8, lastMip)])
+                                .storageImg(mipViews[Math.min(9, lastMip)])
+                                .storageImg(mipViews[Math.min(10, lastMip)])
+                                .storageImg(mipViews[Math.min(11, lastMip)]),
+                        false, 0L);
                 pc.put(0, 1).put(1, mip4W).put(2, mip4H).put(3, passBMips).put(4, w).put(5, h);
                 VK10.vkCmdPushConstants(cmd, p.pipelineLayout(), VK10.VK_SHADER_STAGE_COMPUTE_BIT, 0, pc);
                 if (indirect) {
@@ -686,20 +718,22 @@ public final class VulkanFrameExecutor {
     ) {
         long fallback = vr.visBuffer().buffer();
         pushDescriptors(cmd, p,
-                new long[] {
-                        vr.frameUniforms().buffer(), vr.shadingUniforms().buffer(),
-                        poolOrFallback(runtime, ArenaPoolId.SECTION_META, fallback),
-                        poolOrFallback(runtime, ArenaPoolId.QUAD_DATA, fallback),
-                        poolOrFallback(runtime, ArenaPoolId.MATERIAL_TABLE, fallback),
-                        poolOrFallback(runtime, ArenaPoolId.BIOME_PALETTE, fallback),
-                        vr.visBuffer().buffer(),
-                        poolOrFallback(runtime, ArenaPoolId.LIGHT_GRID, fallback),
-                        vr.tileTotalCounts().buffer(),
-                        poolOrFallback(runtime, ArenaPoolId.MATERIAL_VARIANTS, fallback)
-                },
-                new long[] { atlasView, lmView },
-                new long[] { atlasSmp, lmSmp },
-                new long[] { target.colorView(), target.depthView() }, false);
+                DESCRIPTOR_SCRATCH.get().reset()
+                        .ssbo(runtime.activeFrameUniforms().buffer())
+                        .ssbo(runtime.activeShadingUniforms().buffer())
+                        .ssbo(poolOrFallback(runtime, ArenaPoolId.SECTION_META, fallback))
+                        .ssbo(poolOrFallback(runtime, ArenaPoolId.QUAD_DATA, fallback))
+                        .ssbo(poolOrFallback(runtime, ArenaPoolId.MATERIAL_TABLE, fallback))
+                        .ssbo(poolOrFallback(runtime, ArenaPoolId.BIOME_PALETTE, fallback))
+                        .ssbo(vr.visBuffer().buffer())
+                        .ssbo(poolOrFallback(runtime, ArenaPoolId.LIGHT_GRID, fallback))
+                        .ssbo(vr.tileTotalCounts().buffer())
+                        .ssbo(poolOrFallback(runtime, ArenaPoolId.MATERIAL_VARIANTS, fallback))
+                        .sampler(atlasView, atlasSmp)
+                        .sampler(lmView, lmSmp)
+                        .storageImg(target.colorView())
+                        .storageImg(target.depthView()),
+                false, 0L);
         VK10.vkCmdDispatch(cmd, Math.max(1, (vr.sizing().width() + 7) / 8),
                 Math.max(1, (vr.sizing().height() + 7) / 8), 1);
     }
@@ -712,18 +746,20 @@ public final class VulkanFrameExecutor {
     ) {
         long fallback = vr.visBuffer().buffer();
         pushDescriptors(cmd, p,
-                new long[] {
-                        vr.frameUniforms().buffer(), vr.shadingUniforms().buffer(),
-                        poolOrFallback(runtime, ArenaPoolId.SECTION_META, fallback),
-                        vr.visBuffer().buffer(),
-                        poolOrFallback(runtime, ArenaPoolId.LIGHT_GRID, fallback),
-                        vr.tileTotalCounts().buffer(),
-                        poolOrFallback(runtime, ArenaPoolId.STATIC_GENERAL_QUAD, fallback),
-                        dynBuf
-                },
-                new long[] { atlasView, lmView },
-                new long[] { atlasSmp, lmSmp },
-                new long[] { target.colorView(), target.depthView() }, false, bindlessDescriptorSet);
+                DESCRIPTOR_SCRATCH.get().reset()
+                        .ssbo(runtime.activeFrameUniforms().buffer())
+                        .ssbo(runtime.activeShadingUniforms().buffer())
+                        .ssbo(poolOrFallback(runtime, ArenaPoolId.SECTION_META, fallback))
+                        .ssbo(vr.visBuffer().buffer())
+                        .ssbo(poolOrFallback(runtime, ArenaPoolId.LIGHT_GRID, fallback))
+                        .ssbo(vr.tileTotalCounts().buffer())
+                        .ssbo(poolOrFallback(runtime, ArenaPoolId.STATIC_GENERAL_QUAD, fallback))
+                        .ssbo(dynBuf)
+                        .sampler(atlasView, atlasSmp)
+                        .sampler(lmView, lmSmp)
+                        .storageImg(target.colorView())
+                        .storageImg(target.depthView()),
+                false, bindlessDescriptorSet);
         VK10.vkCmdDispatch(cmd, Math.max(1, (vr.sizing().width() + 7) / 8),
                 Math.max(1, (vr.sizing().height() + 7) / 8), 1);
     }
@@ -734,18 +770,18 @@ public final class VulkanFrameExecutor {
     ) {
         long fallback = vr.visBuffer().buffer();
         pushDescriptors(cmd, p,
-                new long[] {
-                        vr.frameUniforms().buffer(),
-                        poolOrFallback(runtime, ArenaPoolId.SECTION_META, fallback),
-                        poolOrFallback(runtime, ArenaPoolId.QUAD_DATA, fallback),
-                        vr.visBuffer().buffer(),
-                        vr.tileTotalCounts().buffer(),
-                        poolOrFallback(runtime, ArenaPoolId.STATIC_GENERAL_QUAD, fallback),
-                        dynBuf
-                },
-                new long[] { vr.hizPyramid().fullView() },
-                new long[] { vr.hizPyramid().sampler() },
-                new long[] { target.colorView(), target.depthView() }, false);
+                DESCRIPTOR_SCRATCH.get().reset()
+                        .ssbo(runtime.activeFrameUniforms().buffer())
+                        .ssbo(poolOrFallback(runtime, ArenaPoolId.SECTION_META, fallback))
+                        .ssbo(poolOrFallback(runtime, ArenaPoolId.QUAD_DATA, fallback))
+                        .ssbo(vr.visBuffer().buffer())
+                        .ssbo(vr.tileTotalCounts().buffer())
+                        .ssbo(poolOrFallback(runtime, ArenaPoolId.STATIC_GENERAL_QUAD, fallback))
+                        .ssbo(dynBuf)
+                        .sampler(vr.hizPyramid().fullView(), vr.hizPyramid().sampler())
+                        .storageImg(target.colorView())
+                        .storageImg(target.depthView()),
+                false, 0L);
         VK10.vkCmdDispatch(cmd, Math.max(1, (vr.sizing().width() + 7) / 8),
                 Math.max(1, (vr.sizing().height() + 7) / 8), 1);
     }
@@ -758,58 +794,80 @@ public final class VulkanFrameExecutor {
     ) {
         long fallback = vr.visBuffer().buffer();
         pushDescriptors(cmd, p,
-                new long[] {
-                        vr.frameUniforms().buffer(), vr.shadingUniforms().buffer(), vr.rasterQuads().buffer(),
-                        vr.tileOffsets().buffer(), vr.tileCounts().buffer(), vr.tileQuadIndices().buffer(),
-                        vr.activeTileWorkList().buffer(),
-                        poolOrFallback(runtime, ArenaPoolId.SECTION_META, fallback),
-                        poolOrFallback(runtime, ArenaPoolId.STATIC_GENERAL_QUAD, fallback),
-                        dynBuf,
-                        poolOrFallback(runtime, ArenaPoolId.LIGHT_GRID, fallback),
-                        vr.diagCounters().buffer()
-                },
-                new long[] { atlasView, lmView, vr.hizPyramid().fullView() },
-                new long[] { atlasSmp, lmSmp, vr.hizPyramid().sampler() },
-                new long[] { target.depthView(), target.colorView() }, false, bindlessDescriptorSet);
+                DESCRIPTOR_SCRATCH.get().reset()
+                        .ssbo(runtime.activeFrameUniforms().buffer())
+                        .ssbo(runtime.activeShadingUniforms().buffer())
+                        .ssbo(vr.rasterQuads().buffer())
+                        .ssbo(vr.tileOffsets().buffer())
+                        .ssbo(vr.tileCounts().buffer())
+                        .ssbo(vr.tileQuadIndices().buffer())
+                        .ssbo(vr.activeTileWorkList().buffer())
+                        .ssbo(poolOrFallback(runtime, ArenaPoolId.SECTION_META, fallback))
+                        .ssbo(poolOrFallback(runtime, ArenaPoolId.STATIC_GENERAL_QUAD, fallback))
+                        .ssbo(dynBuf)
+                        .ssbo(poolOrFallback(runtime, ArenaPoolId.LIGHT_GRID, fallback))
+                        .ssbo(vr.diagCounters().buffer())
+                        .sampler(atlasView, atlasSmp)
+                        .sampler(lmView, lmSmp)
+                        .sampler(vr.hizPyramid().fullView(), vr.hizPyramid().sampler())
+                        .storageImg(target.depthView())
+                        .storageImg(target.colorView()),
+                false, bindlessDescriptorSet);
         VK10.vkCmdDispatchIndirect(cmd, vr.indirectDispatchArgs().buffer(), INDIRECT_RASTER_TRANSLUCENT_OFFSET);
     }
 
-    private static void bindAndPushSsbos(
-            VkCommandBuffer cmd, VulkanComputePipelineSet.PassPipeline p, long[] ssbos
-    ) {
-        pushDescriptors(cmd, p, ssbos, null, null, null, false, 0L);
+    private static final class DescriptorScratch {
+        final long[] ssbos = new long[20];
+        final long[] samplerViews = new long[4];
+        final long[] samplers = new long[4];
+        final long[] storageImages = new long[8];
+        int ssboCount;
+        int samplerCount;
+        int storageImgCount;
+
+        DescriptorScratch reset() {
+            ssboCount = 0;
+            samplerCount = 0;
+            storageImgCount = 0;
+            return this;
+        }
+
+        DescriptorScratch ssbo(long h) {
+            ssbos[ssboCount++] = h;
+            return this;
+        }
+
+        DescriptorScratch sampler(long view, long smp) {
+            samplerViews[samplerCount] = view;
+            samplers[samplerCount++] = smp;
+            return this;
+        }
+
+        DescriptorScratch storageImg(long view) {
+            storageImages[storageImgCount++] = view;
+            return this;
+        }
     }
+
+    private static final ThreadLocal<DescriptorScratch> DESCRIPTOR_SCRATCH =
+            ThreadLocal.withInitial(DescriptorScratch::new);
 
     private static void pushDescriptors(
             VkCommandBuffer cmd,
             VulkanComputePipelineSet.PassPipeline p,
-            long[] ssbos,
-            long[] samplerViews,
-            long[] samplers,
-            long[] storageImageViews,
-            boolean imageSamplersAreReadOnly
-    ) {
-        pushDescriptors(cmd, p, ssbos, samplerViews, samplers, storageImageViews, imageSamplersAreReadOnly, 0L);
-    }
-
-    private static void pushDescriptors(
-            VkCommandBuffer cmd,
-            VulkanComputePipelineSet.PassPipeline p,
-            long[] ssbos,
-            long[] samplerViews,
-            long[] samplers,
-            long[] storageImageViews,
+            DescriptorScratch desc,
             boolean imageSamplersAreReadOnly,
             long bindlessDescriptorSet
     ) {
         VK10.vkCmdBindPipeline(cmd, VK10.VK_PIPELINE_BIND_POINT_COMPUTE, p.pipeline());
-        int samplerCount = (samplerViews != null && samplers != null) ? samplerViews.length : 0;
-        int storageImgCount = storageImageViews != null ? storageImageViews.length : 0;
-        int total = ssbos.length + samplerCount + storageImgCount;
+        int ssboCount = desc.ssboCount;
+        int samplerCount = desc.samplerCount;
+        int storageImgCount = desc.storageImgCount;
+        int total = ssboCount + samplerCount + storageImgCount;
         try (MemoryStack stack = MemoryStack.stackPush()) {
             VkWriteDescriptorSet.Buffer writes = VkWriteDescriptorSet.calloc(total, stack);
-            VkDescriptorBufferInfo.Buffer bufInfos = ssbos.length > 0
-                    ? VkDescriptorBufferInfo.calloc(ssbos.length, stack)
+            VkDescriptorBufferInfo.Buffer bufInfos = ssboCount > 0
+                    ? VkDescriptorBufferInfo.calloc(ssboCount, stack)
                     : null;
             int totalImgInfos = samplerCount + storageImgCount;
             VkDescriptorImageInfo.Buffer imgInfos = totalImgInfos > 0
@@ -817,8 +875,8 @@ public final class VulkanFrameExecutor {
                     : null;
 
             int idx = 0;
-            for (int i = 0; i < ssbos.length; i++) {
-                bufInfos.get(i).set(ssbos[i], 0L, VK10.VK_WHOLE_SIZE);
+            for (int i = 0; i < ssboCount; i++) {
+                bufInfos.get(i).set(desc.ssbos[i], 0L, VK10.VK_WHOLE_SIZE);
                 writes.get(idx).sType(VK10.VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET)
                         .dstBinding(idx).descriptorCount(1)
                         .descriptorType(VK10.VK_DESCRIPTOR_TYPE_STORAGE_BUFFER)
@@ -831,7 +889,7 @@ public final class VulkanFrameExecutor {
                         ? VK10.VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL
                         : VK10.VK_IMAGE_LAYOUT_GENERAL;
                 for (int i = 0; i < samplerCount; i++) {
-                    imgInfos.get(imgCursor).set(samplers[i], samplerViews[i], layout);
+                    imgInfos.get(imgCursor).set(desc.samplers[i], desc.samplerViews[i], layout);
                     writes.get(idx).sType(VK10.VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET)
                             .dstBinding(idx).descriptorCount(1)
                             .descriptorType(VK10.VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER)
@@ -842,7 +900,7 @@ public final class VulkanFrameExecutor {
             }
             if (storageImgCount > 0) {
                 for (int i = 0; i < storageImgCount; i++) {
-                    imgInfos.get(imgCursor).set(VK10.VK_NULL_HANDLE, storageImageViews[i], VK10.VK_IMAGE_LAYOUT_GENERAL);
+                    imgInfos.get(imgCursor).set(VK10.VK_NULL_HANDLE, desc.storageImages[i], VK10.VK_IMAGE_LAYOUT_GENERAL);
                     writes.get(idx).sType(VK10.VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET)
                             .dstBinding(idx).descriptorCount(1)
                             .descriptorType(VK10.VK_DESCRIPTOR_TYPE_STORAGE_IMAGE)

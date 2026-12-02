@@ -894,8 +894,9 @@ public final class VoxelCLiveRenderer implements AutoCloseable {
 
         RenderpearlCameraExtractor.CapturedCameraFrame camFrame = RenderpearlCameraExtractor.latestFrame();
         if (camFrame != null) {
-            int retentionDist = controller.config().maxFrustumDistance()
-                    + controller.config().outOfFrustumRetentionDistance();
+            // Align stale culling boundary with VmaRegionArena.evictOutOfRetentionWithGrace outer cap
+            // so sections beyond maxFrustumDistance are never meshed & uploaded only to be immediately evicted.
+            int retentionDist = controller.config().maxFrustumDistance();
             terrainCoordinator.updateCameraState(
                     Math.floorDiv((int) Math.floor(camFrame.camPosX()), 16),
                     Math.floorDiv((int) Math.floor(camFrame.camPosY()), 16),
@@ -1041,18 +1042,16 @@ public final class VoxelCLiveRenderer implements AutoCloseable {
     private CompiledPipelineBundle compileAllShaders(boolean useSharedInt64Atomics) {
         HardwareSnapshot compileSnapshot = resolveSnapshotForViewport(
                 lastHardwareSnapshot, lastViewportWidth, lastViewportHeight);
-        boolean useSamplerFilterMinmax = lastCapabilityDecision != null
-                && lastCapabilityDecision.samplerFilterMinmax();
-        boolean useFastHalf = lastCapabilityDecision != null
-                && lastCapabilityDecision.fastHalf();
+        dev.voxelc.core.hardware.BackendProfile resolvedProfile = lastCapabilityDecision != null
+                ? lastCapabilityDecision.backendProfile()
+                : dev.voxelc.core.hardware.BackendProfile.BASELINE_SSBO;
         CompiledPipelineBundle bundle = VoxelCGpuBridge.compileAllShaders(
                 compilerFactory,
                 nanoTimeSupplier,
                 compileSnapshot,
                 useSharedInt64Atomics,
                 true,
-                useSamplerFilterMinmax,
-                useFastHalf);
+                resolvedProfile);
         return prebuildComputePipelinesIfDeviceReady(bundle);
     }
 

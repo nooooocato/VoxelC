@@ -53,8 +53,8 @@ final class TranslucentOptContractTest {
                 Path.of("src/main/resources/assets/voxelc/shaders/passes/raster_translucent.slang"),
                 StandardCharsets.UTF_8);
 
-        assertTrue(src.contains("WaveGetLaneCount() == 32u") && src.contains("WaveActiveMin("),
-                "raster_translucent.slang must use WaveActiveMin on Wave32 for zero-atomic g_HalfSubblockMinDepth");
+        assertTrue(src.contains("ActiveSubgroupMath.isWave32()") && src.contains("WaveActiveMin("),
+                "raster_translucent.slang must use ActiveSubgroupMath.isWave32() + WaveActiveMin for zero-atomic g_HalfSubblockMinDepth");
         assertTrue(src.contains("g_TransBatchQuadIdx"),
                 "raster_translucent.slang must track quadIdx in g_TransBatchQuadIdx for K-buffer invH reuse");
         assertTrue(src.contains("resolveGeneralQuadCoalesced("),

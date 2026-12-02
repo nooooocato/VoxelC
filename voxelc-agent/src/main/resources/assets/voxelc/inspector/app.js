@@ -115,7 +115,11 @@ function renderKpis(latest, history) {
       `Unattributed: ${formatFixed(latest.unattributedGpuMs, 2, ' ms')}`);
 
   setText('kpi-cpu', formatFixed(latest.cpuTotalMs, 2, ' ms'));
-  setText('kpi-staging', `Staging: ${formatBytes(latest.stagingUploadBytes)}`);
+  const pcieCopies = typeof latest.pcieCopyCount === 'number' ? latest.pcieCopyCount : 0;
+  const pcieMbps = typeof latest.pcieUploadGbps === 'number' ?
+      (latest.pcieUploadGbps * 1000).toFixed(1) : '0.0';
+  setText('kpi-staging',
+      `PCIe: ${formatBytes(latest.stagingUploadBytes)} | ${pcieCopies} cp | ${pcieMbps} MB/s`);
 
   setText('kpi-bw', formatFixed(latest.estimatedBandwidthGbps, 2, ' GB/s'));
   setText('kpi-viewport',
@@ -618,6 +622,13 @@ function initInspector() {
   const exportBtn = document.getElementById('export-json-btn');
   if (exportBtn) {
     exportBtn.addEventListener('click', exportSnapshotJson);
+  }
+
+  const isaBtn = document.getElementById('export-isa-btn');
+  if (isaBtn) {
+    isaBtn.addEventListener('click', () => {
+      window.open('/api/shader-isa?format=text', '_blank', 'noopener');
+    });
   }
 
   const inspectBtn = document.getElementById('inspect-crosshair-btn');

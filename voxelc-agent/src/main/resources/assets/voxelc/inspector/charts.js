@@ -4,6 +4,7 @@
  */
 
 const PASS_SPECS = [
+  {index: 14, label: 'Transfer', color: '#8b949e'},
   {index: 0, label: 'Clear', color: '#58a6ff'},
   {index: 1, label: 'QuadSetup', color: '#39c5cf'},
   {index: 13, label: 'QuadSetupDyn', color: '#56d4dd'},

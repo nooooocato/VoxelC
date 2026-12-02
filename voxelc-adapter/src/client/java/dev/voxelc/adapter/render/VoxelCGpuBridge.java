@@ -444,7 +444,8 @@ final class VoxelCGpuBridge implements AutoCloseable {
 
         VmaVulkanRuntime.ViewportResources prevVr = runtime.viewportResources();
         VmaVulkanRuntime.ViewportResources vr = runtime.allocateViewportResources(
-                w, h, config.maxSetupQuads(), MAX_INDICES_PER_BIN, frameIndex);
+                w, h, config.maxSetupQuads(), MAX_INDICES_PER_BIN, frameIndex,
+                activeStrategies.hiZStrategy().usesSamplerFilterMinmax());
         if (vr != prevVr) {
             sectionSortDirty = true;
             hiZPyramidPrimed = false;
@@ -555,6 +556,7 @@ final class VoxelCGpuBridge implements AutoCloseable {
         if (!vr.hasInternalOverlayImages() && !resolveBridge.hasDirectLdrTarget()) {
             vr = runtime.ensureInternalOverlayTargets();
         }
+        runtime.beginFrameSlots(frameIndex);
         final VmaVulkanRuntime.ViewportResources activeVr = vr;
         final int finalDispatchedSections = dispatchedSections;
         var outputTarget = resolveBridge.acquireComputeOutputTarget(
@@ -579,11 +581,11 @@ final class VoxelCGpuBridge implements AutoCloseable {
                 () -> {
                     if (uploadHybridSlots) {
                         sectionSortOrder.uploadFilteredSlots(
-                                activeVr.sectionOrder().buffer(), compactDispatchSlots, finalDispatchedSections,
+                                runtime.activeSectionOrder().buffer(), compactDispatchSlots, finalDispatchedSections,
                                 pciRecordingSink(cmd));
                     } else if (uploadFallbackSort) {
                         sectionSortOrder.updateAndUpload(
-                                activeVr.sectionOrder().buffer(),
+                                runtime.activeSectionOrder().buffer(),
                                 lastCamX,
                                 lastCamY,
                                 lastCamZ,
@@ -637,16 +639,19 @@ final class VoxelCGpuBridge implements AutoCloseable {
     }
 
     /**
-     * Builds a {@code sectionOrder} chunk sink that records {@code vkCmdUpdateBuffer} transfers into
-     * this frame's PCIe ledger, so zoom/pan re-sorts show up as upload bandwidth (FR-5).
+     * Builds a {@code sectionOrder} chunk sink that writes via persistent ReBAR direct-write when
+     * mapped (advancing the triple-buffered ring slot on the first chunk) or falls back to
+     * {@code vkCmdUpdateBuffer}, recording all bytes in this frame's PCIe ledger (FR-3 &amp; FR-5).
      *
      * @param cmd active command buffer
      * @return recording chunk upload sink
      */
     private SectionSortOrder.ChunkUploadSink pciRecordingSink(VkCommandBuffer cmd) {
         return (dstBuf, dstOff, data) -> {
-            VK10.vkCmdUpdateBuffer(cmd, dstBuf, dstOff, data);
-            runtime.transferStats().recordUpload(data.remaining(), 1);
+            VmaVulkanRuntime.GpuBuffer target = dstOff == 0L
+                    ? runtime.advanceSectionOrderSlot()
+                    : runtime.activeSectionOrder();
+            runtime.writeBufferOrUpdate(cmd, target, dstOff, data);
         };
     }
 
@@ -816,15 +821,13 @@ final class VoxelCGpuBridge implements AutoCloseable {
         dev.voxelc.api.HardwareSnapshot resolved = hw != null ? hw : dev.voxelc.api.HardwareSnapshot.UNKNOWN;
         int heavyTileChunkQuads = resolved.heavyTileChunkQuads() > 0 ? resolved.heavyTileChunkQuads() : 256;
         int cutoutCompactCap = heavyTileChunkQuads > 256 ? 512 : 256;
-        // FR-1: MICRO_MAX_PIXELS / MICRO_CUTOUT_MAX_PIXELS are deliberately NOT compile macros.
-        // They depend on viewport size and now travel in FrameUniforms.tuningParams, so the same
-        // SPIR-V serves every resolution and a resize can never invalidate the compile cache.
+        // FR-1 & FR-2: MICRO_MAX_PIXELS / MICRO_CUTOUT_MAX_PIXELS travel in FrameUniforms.tuningParams
+        // (Tier C), and HEAVY_TILE_CHUNK_QUADS / ENABLE_CUTOUT_ALPHA_MASK / ENABLE_TILE_LIGHTS travel
+        // via Vulkan VkSpecializationInfo (Tier B), so none of them invalidate the SPIR-V disk cache.
         return Map.of(
                 "RASTER_BATCH_SIZE", Integer.toString(resolved.rasterBatchSize() > 0 ? resolved.rasterBatchSize() : 8),
                 "TRANSLUCENT_BATCH_SIZE", Integer.toString(resolved.translucentBatchSize() > 0 ? resolved.translucentBatchSize() : 4),
-                "HEAVY_TILE_CHUNK_QUADS", Integer.toString(heavyTileChunkQuads),
                 "CUTOUT_COMPACT_CAP", Integer.toString(cutoutCompactCap),
-                "ENABLE_CUTOUT_ALPHA_MASK", enableCutoutAlphaMask ? "1" : "0",
                 "USE_SHARED_INT64_ATOMICS", useSharedInt64Atomics ? "1" : "0"
         );
     }
@@ -865,21 +868,36 @@ final class VoxelCGpuBridge implements AutoCloseable {
             boolean enableCutoutAlphaMask,
             boolean useSamplerFilterMinmax,
             boolean useFastHalf) {
+        BackendProfile fallbackProfile = useFastHalf
+                ? BackendProfile.TBDR_LOW_BANDWIDTH
+                : (useSamplerFilterMinmax ? BackendProfile.IMR_SSBO_MINMAX : BackendProfile.BASELINE_SSBO);
+        return compileAllShaders(
+                compilerFactory,
+                nanoTimeSupplier,
+                hardwareSnapshot,
+                useSharedInt64Atomics,
+                enableCutoutAlphaMask,
+                fallbackProfile);
+    }
+
+    static VoxelCLiveRenderer.CompiledPipelineBundle compileAllShaders(
+            Supplier<ShaderCompilerBackend> compilerFactory,
+            LongSupplier nanoTimeSupplier,
+            dev.voxelc.api.HardwareSnapshot hardwareSnapshot,
+            boolean useSharedInt64Atomics,
+            boolean enableCutoutAlphaMask,
+            BackendProfile requestedProfile) {
         long startNanos = nanoTimeSupplier.getAsLong();
+        BackendProfile backendProfile = clampToSupportedLiveProfile(requestedProfile);
         Map<String, String> computeMacros = buildComputeCompileMacros(
                 hardwareSnapshot,
                 useSharedInt64Atomics,
                 enableCutoutAlphaMask,
-                useSamplerFilterMinmax,
-                useFastHalf);
-        // ViewportResources currently allocates visBuffer as a 1D SSBO; keep live profile SSBO-backed
-        // while enabling hardware samplerFilterMinmax + Wave32 on capable desktop GPUs.
-        BackendProfile backendProfile = useFastHalf
-                ? BackendProfile.TBDR_LOW_BANDWIDTH
-                : (useSamplerFilterMinmax ? BackendProfile.IMR_SSBO_MINMAX : BackendProfile.BASELINE_SSBO);
+                backendProfile.usesSamplerFilterMinmax(),
+                backendProfile.usesFastHalf());
         VirtualShaderOverlay profileOverlay = BackendConfigGenerator.generateOverlay(backendProfile);
         SpecializationConstants specConstants = SpecializationConstants.from(
-                hardwareSnapshot, enableCutoutAlphaMask, true);
+                hardwareSnapshot, enableCutoutAlphaMask, false);
 
         LOGGER.info("VoxelC compiling {} compute passes (profile={}, macros={})",
                 ComputePassId.values().length, backendProfile, new java.util.TreeMap<>(computeMacros));
@@ -940,6 +958,18 @@ final class VoxelCGpuBridge implements AutoCloseable {
                     specConstants,
                     null);
         }
+    }
+
+    /**
+     * Clamps {@link dev.voxelc.core.hardware.CapabilityEvaluator#resolveProfile} output to
+     * SSBO-backed profiles until {@code ViewportResources} allocates an {@code R64_UINT} storage
+     * image visibility buffer.
+     */
+    static BackendProfile clampToSupportedLiveProfile(BackendProfile requested) {
+        if (requested == null) {
+            return BackendProfile.BASELINE_SSBO;
+        }
+        return requested.usesImage64VisBuffer() ? BackendProfile.IMR_SSBO_MINMAX : requested;
     }
 
     @Override

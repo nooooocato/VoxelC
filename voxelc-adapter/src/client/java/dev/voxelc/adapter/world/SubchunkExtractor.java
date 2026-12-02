@@ -183,6 +183,13 @@ public final class SubchunkExtractor {
     ) {
     }
 
+    private static final class ExtractScratch {
+        final BlockClassification[] cached = new BlockClassification[VoxelCoords.PADDED_VOLUME];
+        final boolean[] generalCandidate = new boolean[VoxelCoords.CORE_VOLUME];
+    }
+
+    private static final ThreadLocal<ExtractScratch> SCRATCH = ThreadLocal.withInitial(ExtractScratch::new);
+
     private SubchunkExtractor() {
     }
 
@@ -205,9 +212,12 @@ public final class SubchunkExtractor {
         byte[] lightGrid = new byte[VoxelCoords.PADDED_VOLUME];
         long[] occupancyBitmap = new long[VoxelCoords.OCCUPANCY_WORDS];
 
-        BlockClassification[] cached = new BlockClassification[VoxelCoords.PADDED_VOLUME];
-        boolean[] generalCandidate = new boolean[VoxelCoords.CORE_VOLUME];
+        ExtractScratch scratch = SCRATCH.get();
+        BlockClassification[] cached = scratch.cached;
+        boolean[] generalCandidate = scratch.generalCandidate;
+        java.util.Arrays.fill(generalCandidate, false);
         int solidVoxelCount = 0;
+        try {
 
         // Pass 1: Classify 18^3 padded skirt with strictly decoupled solid/AO/light flags.
         for (int y = -1; y <= 16; y++) {
@@ -333,6 +343,9 @@ public final class SubchunkExtractor {
                 source::resolveSolidFaceMaterial);
 
         return new ExtractedSection(snapshot, occupancyBitmap, stream1, buriedSkipped, lightQueries);
+        } finally {
+            java.util.Arrays.fill(cached, null);
+        }
     }
 
     /**

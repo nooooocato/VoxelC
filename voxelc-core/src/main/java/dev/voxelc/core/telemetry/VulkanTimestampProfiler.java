@@ -7,7 +7,7 @@ import org.lwjgl.vulkan.VK10;
 
 /**
  * Triple-buffered Vulkan GPU timestamp profiler ({@code 3 frames x 30 queries = 90 queries})
- * with 16-ordinal {@link Pass} tracking, {@code measuredPassesMask}, and strict exclusion of nested
+ * with 17-ordinal {@link Pass} tracking, {@code measuredPassesMask}, and strict exclusion of nested
  * {@link Pass#HIZ_BUILD} and enclosing {@link Pass#FRAME_SPAN} from {@code gpuTotalMs}
  * (Spec Sections 3.3 &amp; 5.3, plus FR-5 {@link Pass#TRANSFER}/{@link Pass#QUAD_SETUP_DYNAMIC}).
  */
@@ -62,7 +62,7 @@ public final class VulkanTimestampProfiler {
         }
 
         /**
-         * Returns the per-frame start query offset in {@code [0, 25]}, or {@code -1} if unassigned.
+         * Returns the per-frame start query offset in {@code [0, 29]}, or {@code -1} if unassigned.
          *
          * @return start query offset
          */
@@ -71,7 +71,7 @@ public final class VulkanTimestampProfiler {
         }
 
         /**
-         * Returns the per-frame end query offset in {@code [0, 25]}, or {@code -1} if unassigned.
+         * Returns the per-frame end query offset in {@code [0, 29]}, or {@code -1} if unassigned.
          *
          * @return end query offset
          */
@@ -80,7 +80,7 @@ public final class VulkanTimestampProfiler {
         }
 
         /**
-         * Returns whether this pass has dedicated hardware timestamp query indices in the 26-query ring.
+         * Returns whether this pass has dedicated hardware timestamp query indices in the 30-query ring.
          *
          * @return {@code true} if backed by a hardware query pair
          */
@@ -117,7 +117,7 @@ public final class VulkanTimestampProfiler {
          * {@code firstQuery} into {@code outValuesAndAvailability} (length {@code >= queryCount * 2},
          * interleaved {@code [timestamp0, avail0, timestamp1, avail1, ...]}).
          *
-         * @param firstQuery               first query index in the 78-query pool
+         * @param firstQuery               first query index in the 90-query pool
          * @param queryCount               number of queries to read ({@link #QUERIES_PER_FRAME})
          * @param flags                    expected {@link #READBACK_FLAGS}
          * @param outValuesAndAvailability destination buffer of length {@code queryCount * 2}

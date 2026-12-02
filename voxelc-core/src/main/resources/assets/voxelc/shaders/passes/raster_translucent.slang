@@ -190,7 +190,7 @@ void rasterTranslucentMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
     var localPruned = 0u;
     let halfPass = (work.flags >> 1u) & 1u;
     let halfOriginY = tileOriginY + halfPass * 16u;
-    let isWave32 = WaveGetLaneCount() == 32u;
+    let isWave32 = ActiveSubgroupMath.isWave32();
 
     if (!isWave32 && gtid < 16u)
     {

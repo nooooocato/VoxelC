@@ -44,3 +44,6 @@
   - [x] 编写端到端测试验证：改 JSON → Gson 解析 → `LodRuleCompiler` → `LodSlangTableGenerator` → `VirtualShaderOverlay` 编译 SPIR-V + `QuadLodBaker` 预烘焙完整闭环
   - [x] 运行 `./gradlew test` 与 `npx jscpd` 门禁（总重复率 `< 3%`）
 - [x] Task: Phase Verification & Checkpoint (Refer to workflow.md) [checkpoint: 8c64293]
+
+## Phase: Review Fixes
+- [x] Task: Apply review suggestions 1afeeee

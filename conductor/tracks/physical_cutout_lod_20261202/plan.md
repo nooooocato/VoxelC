@@ -1,6 +1,6 @@
 # Implementation Plan: Data-Driven Physical Cutout LOD & Mip-Level Opaque Promotion
 
-## Phase 1: Binary Contract & Runtime Config Plumbing (`voxelc-api`, `voxelc-core`, `voxelc-agent`)
+## Phase 1: Binary Contract & Runtime Config Plumbing (`voxelc-api`, `voxelc-core`, `voxelc-agent`) [checkpoint: 37debd1]
 
 - [x] Task: Extend `GeneralQuadLayout` (`packedMeta[15:13]`) and `FrameUniformsLayout` (`tuningParams.zw`) binary contracts 7c89bf7
   - [x] Write failing unit tests in `voxelc-core` for `GeneralQuadLayout` `cutoutLodTag` (`0..7`) pack/unpack round-trips (default `0`, backward compatibility with existing `packMeta` callers) and `FrameUniformsLayout` `tuningParams.zw` distance/area threshold packing while asserting unchanged 80B / 272B sizes.
@@ -10,11 +10,11 @@
   - [x] Write failing unit tests in `voxelc-api` and `voxelc-agent` (`MetricsJsonAndConfigSchemaTest`) verifying schema entries, validation bounds, and live updates for Cutout LOD enable flag, shell distances, clutter distance, opaque-promotion pixel threshold, and overlay cull threshold.
   - [x] Add runtime control fields/getters/setters to the `voxelc-api` control bridge and expose them in `voxelc-agent`'s `/api/config` schema and inspector UI.
   - [x] Run `./gradlew :voxelc-api:test :voxelc-agent:test` and confirm green.
-- [~] Task: Phase Verification & Checkpoint (Refer to `workflow.md`)
+- [x] Task: Phase Verification & Checkpoint (Refer to `workflow.md`) 37debd1
 
 ## Phase 2: Pure Physical-Property Classification & Canopy Shell Depth (`voxelc-adapter`)
 
-- [ ] Task: Compute O(1) `opaqueRatio` from `CutoutAlphaMask`
+- [~] Task: Compute O(1) `opaqueRatio` from `CutoutAlphaMask`
   - [ ] Write failing unit tests verifying `opaqueRatio` calculation (`popcount(opaqueBits) / 256.0`) for high-fill leaf masks (`>= 0.55`), low-fill glass/bar masks (`< 0.55`), empty masks, and full-opaque masks.
   - [ ] Expose `opaqueRatio` lookup on `CutoutAlphaMaskRegistry` / `CutoutSpriteMaskHelper` without altering the 64B GPU `CutoutAlphaMask` layout.
   - [ ] Verify unit tests pass.

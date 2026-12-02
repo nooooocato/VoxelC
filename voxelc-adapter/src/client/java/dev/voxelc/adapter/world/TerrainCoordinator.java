@@ -8,6 +8,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Supplier;
@@ -117,6 +118,7 @@ public final class TerrainCoordinator implements AutoCloseable {
     private final ConcurrentLinkedQueue<CompletedSection> priorityPendingUploads = new ConcurrentLinkedQueue<>();
     private final ConcurrentHashMap<SectionCoordKey, AtomicInteger> trackedCounts = new ConcurrentHashMap<>();
     private final CameraSectionPriorityQueue priorityQueue = new CameraSectionPriorityQueue();
+    private final AtomicBoolean pumping = new AtomicBoolean(false);
 
     private int outOfFrustumThisFrame;
     private volatile boolean closed;
@@ -325,34 +327,41 @@ public final class TerrainCoordinator implements AutoCloseable {
                 || pendingUploadBytes.get() >= maxPendingUploadBytes) {
             return 0;
         }
-        int availInFlight = maxInFlight - inFlightCount.get();
-        int availPending = maxPendingUploads - (inFlightCount.get() + pendingUploadCount.get());
-        int budget = Math.min(availInFlight, availPending);
-        if (budget <= 0 || pendingUploadBytes.get() >= maxPendingUploadBytes) {
+        if (!pumping.compareAndSet(false, true)) {
             return 0;
         }
-        List<QueuedSection> batch = priorityQueue.popBatch(
-                budget,
-                worldEpoch.get(),
-                () -> closed,
-                key -> decrementTracked(key.x(), key.y(), key.z()));
-        if (batch.isEmpty()) {
-            return 0;
-        }
-        int dispatched = 0;
-        for (int i = 0; i < batch.size(); i++) {
-            QueuedSection current = batch.get(i);
-            SubmitResult res = submitSection(
-                    current.sectionX(), current.sectionY(), current.sectionZ(), true, false, current.task());
-            if (res == SubmitResult.ACCEPTED) {
-                dispatched++;
-            } else if (res == SubmitResult.REJECTED_IN_FLIGHT_CAP
-                    || res == SubmitResult.REJECTED_PENDING_UPLOAD_CAP) {
-                priorityQueue.requeueTail(batch, i, worldEpoch::get, () -> closed, this::incrementTracked);
-                break;
+        try {
+            int availInFlight = maxInFlight - inFlightCount.get();
+            int availPending = maxPendingUploads - (inFlightCount.get() + pendingUploadCount.get());
+            int budget = Math.min(availInFlight, availPending);
+            if (budget <= 0 || pendingUploadBytes.get() >= maxPendingUploadBytes) {
+                return 0;
             }
+            List<QueuedSection> batch = priorityQueue.popBatch(
+                    budget,
+                    worldEpoch.get(),
+                    () -> closed,
+                    key -> decrementTracked(key.x(), key.y(), key.z()));
+            if (batch.isEmpty()) {
+                return 0;
+            }
+            int dispatched = 0;
+            for (int i = 0; i < batch.size(); i++) {
+                QueuedSection current = batch.get(i);
+                SubmitResult res = submitSection(
+                        current.sectionX(), current.sectionY(), current.sectionZ(), true, false, current.task());
+                if (res == SubmitResult.ACCEPTED) {
+                    dispatched++;
+                } else if (res == SubmitResult.REJECTED_IN_FLIGHT_CAP
+                        || res == SubmitResult.REJECTED_PENDING_UPLOAD_CAP) {
+                    priorityQueue.requeueTail(batch, i, worldEpoch::get, () -> closed, this::incrementTracked);
+                    break;
+                }
+            }
+            return dispatched;
+        } finally {
+            pumping.set(false);
         }
-        return dispatched;
     }
 
     /** @return number of sections currently waiting in the extraction backlog queue. */

@@ -49,6 +49,10 @@ public final class BlockProfileRegistry {
         if (state == null || state.isAir()) {
             return BlockRenderProfile.AIR;
         }
+        BlockRenderProfile cached = cache.get(state);
+        if (cached != null) {
+            return cached;
+        }
         return cache.computeIfAbsent(state, _ -> evaluateRules(state));
     }
 

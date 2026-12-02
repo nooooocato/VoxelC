@@ -24,8 +24,8 @@ public final class SectionVisibilityTraverser {
     /** Maximum radius (in sections) for 16^3 cave-graph BFS before far/LOD bypass takes over. */
     public static final int MAX_BFS_DISTANCE = 32;
 
-    private static final int MAX_QUEUE_CAPACITY = 65_536;
-    private static final int AIR_TABLE_CAPACITY = 131_072;
+    private static final int MAX_QUEUE_CAPACITY = 131_072;
+    private static final int AIR_TABLE_CAPACITY = 262_144;
     private static final int AIR_TABLE_MASK = AIR_TABLE_CAPACITY - 1;
     private static final int AIR_LOAD_LIMIT = (AIR_TABLE_CAPACITY * 3) / 4;
 
@@ -89,8 +89,10 @@ public final class SectionVisibilityTraverser {
 
         int effectiveBfsDist = Math.clamp(bfsMaxDistance, 1, MAX_BFS_DISTANCE);
         int effectiveMaxFrustumDist = Math.max(effectiveBfsDist, maxFrustumDistance);
-        int minBfsY = camSecY - effectiveBfsDist;
-        int maxBfsY = camSecY + effectiveBfsDist;
+        int resMinY = arena.minResidentY();
+        int resMaxY = arena.maxResidentY();
+        int minBfsY = Math.max(camSecY - effectiveBfsDist, Math.min(camSecY, resMinY));
+        int maxBfsY = Math.min(camSecY + effectiveBfsDist, Math.max(camSecY, resMaxY));
 
         int outCount = 0;
 

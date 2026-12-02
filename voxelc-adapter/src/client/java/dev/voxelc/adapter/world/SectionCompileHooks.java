@@ -36,6 +36,8 @@ public final class SectionCompileHooks {
     private static volatile boolean vanillaCompileShortCircuited;
     private static final Set<Long> KNOWN_NON_EMPTY_SECTIONS = ConcurrentHashMap.newKeySet();
     private static final Set<Long> SHORT_CIRCUITED_SECTIONS = ConcurrentHashMap.newKeySet();
+    private static volatile int minTrackedSecY = -4;
+    private static volatile int maxTrackedSecY = 20;
 
     private SectionCompileHooks() {
     }
@@ -110,6 +112,13 @@ public final class SectionCompileHooks {
     }
 
     public static void markSectionNonEmpty(long sectionNode, boolean nonEmpty) {
+        int sy = SectionPos.y(sectionNode);
+        if (sy < minTrackedSecY) {
+            minTrackedSecY = sy;
+        }
+        if (sy > maxTrackedSecY) {
+            maxTrackedSecY = sy;
+        }
         if (nonEmpty) {
             KNOWN_NON_EMPTY_SECTIONS.add(sectionNode);
         } else {
@@ -129,12 +138,22 @@ public final class SectionCompileHooks {
     public static void clearKnownNonEmptySections() {
         KNOWN_NON_EMPTY_SECTIONS.clear();
         SHORT_CIRCUITED_SECTIONS.clear();
+        minTrackedSecY = -4;
+        maxTrackedSecY = 20;
     }
 
-    /** Removes unloaded chunk-column sections from tracking sets to prevent unbounded growth. */
+    /** Removes unloaded chunk-column sections in O(Y) direct lookups instead of O(N) table scans. */
     public static void onChunkColumnUnload(int chunkX, int chunkZ) {
-        KNOWN_NON_EMPTY_SECTIONS.removeIf(node -> SectionPos.x(node) == chunkX && SectionPos.z(node) == chunkZ);
-        SHORT_CIRCUITED_SECTIONS.removeIf(node -> SectionPos.x(node) == chunkX && SectionPos.z(node) == chunkZ);
+        if (KNOWN_NON_EMPTY_SECTIONS.isEmpty() && SHORT_CIRCUITED_SECTIONS.isEmpty()) {
+            return;
+        }
+        int minY = minTrackedSecY;
+        int maxY = maxTrackedSecY;
+        for (int sy = minY; sy <= maxY; sy++) {
+            long node = SectionPos.asLong(chunkX, sy, chunkZ);
+            KNOWN_NON_EMPTY_SECTIONS.remove(node);
+            SHORT_CIRCUITED_SECTIONS.remove(node);
+        }
     }
 
     /** Drains all section nodes that were short-circuited while vanilla compile suppression was active. */

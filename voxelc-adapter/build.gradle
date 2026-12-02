@@ -15,14 +15,14 @@ loom {
 
     runs {
         client {
-            vmArgs '-XX:+IgnoreUnrecognizedVMOptions', '-XX:+AllowEnhancedClassRedefinition', '--enable-native-access=ALL-UNNAMED'
+            vmArgs '-Xmx4G', '-XX:+IgnoreUnrecognizedVMOptions', '-XX:+AllowEnhancedClassRedefinition', '--enable-native-access=ALL-UNNAMED'
             if (withAgent) {
                 vmArgs "-Xbootclasspath/a:${bootApiJar}", "-javaagent:${agentJarPath}"
             }
         }
         clientWithAgent {
             inherit client
-            vmArgs '-XX:+IgnoreUnrecognizedVMOptions', '-XX:+AllowEnhancedClassRedefinition', '--enable-native-access=ALL-UNNAMED',
+            vmArgs '-Xmx4G', '-XX:+IgnoreUnrecognizedVMOptions', '-XX:+AllowEnhancedClassRedefinition', '--enable-native-access=ALL-UNNAMED',
                     "-Xbootclasspath/a:${bootApiJar}", "-javaagent:${agentJarPath}"
         }
     }

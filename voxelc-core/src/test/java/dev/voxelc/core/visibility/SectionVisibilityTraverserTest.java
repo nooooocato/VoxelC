@@ -163,6 +163,26 @@ class SectionVisibilityTraverserTest {
         }
     }
 
+    @Test
+    void tracksResidentYBoundsAcrossUploadEvictAndReset() {
+        RecordingArenaPoolBackend backend = new RecordingArenaPoolBackend();
+        try (VmaRegionArena arena = new VmaRegionArena(backend, 1024, 32)) {
+            uploadSection(arena, 0, -2, 0, SectionVisibilityBuilder.ALL_VISIBLE);
+            uploadSection(arena, 0, 5, 0, SectionVisibilityBuilder.ALL_VISIBLE);
+            uploadSection(arena, 0, 11, 0, SectionVisibilityBuilder.ALL_VISIBLE);
+            assertEquals(-2, arena.minResidentY());
+            assertEquals(11, arena.maxResidentY());
+
+            arena.evictSection(new SectionKey(0, 11, 0));
+            assertEquals(-2, arena.minResidentY());
+            assertEquals(5, arena.maxResidentY());
+
+            arena.reset();
+            assertEquals(Integer.MAX_VALUE, arena.minResidentY());
+            assertEquals(Integer.MIN_VALUE, arena.maxResidentY());
+        }
+    }
+
     private static int indexOf(int[] arr, int count, int target) {
         for (int i = 0; i < count; i++) {
             if (arr[i] == target) {

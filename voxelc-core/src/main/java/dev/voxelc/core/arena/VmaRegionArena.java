@@ -64,6 +64,9 @@ public final class VmaRegionArena implements SectionSortOrder.ResidentSectionSou
             ByteBuffer.allocate(SectionMetaLayout.BYTE_SIZE).order(ByteOrder.LITTLE_ENDIAN);
     private boolean occupancyBitmapEnabled;
     private long mutationVersion;
+    private int minResidentY = Integer.MAX_VALUE;
+    private int maxResidentY = Integer.MIN_VALUE;
+    private boolean yBoundsDirty;
 
     /**
      * Initializes all 9 VMA Arena pools via {@code backend}.
@@ -227,6 +230,18 @@ public final class VmaRegionArena implements SectionSortOrder.ResidentSectionSou
         slotToResident[sectionSlot] = updated;
         slotLastUsedFrame[sectionSlot] = frameIndex;
         slotVisibilityMasks[sectionSlot] = visibilityMask;
+        if (residents.size() == 1) {
+            minResidentY = key.sy();
+            maxResidentY = key.sy();
+            yBoundsDirty = false;
+        } else if (!yBoundsDirty) {
+            if (key.sy() < minResidentY) {
+                minResidentY = key.sy();
+            }
+            if (key.sy() > maxResidentY) {
+                maxResidentY = key.sy();
+            }
+        }
         mutationVersion++;
         return updated;
     }
@@ -346,6 +361,7 @@ public final class VmaRegionArena implements SectionSortOrder.ResidentSectionSou
         slotToResident[removed.sectionSlot()] = null;
         slotLastUsedFrame[removed.sectionSlot()] = 0L;
         slotVisibilityMasks[removed.sectionSlot()] = SectionVisibilityBuilder.ALL_VISIBLE;
+        markYBoundsAfterRemoval(key.sy());
         mutationVersion++;
 
         metaScratch.clear();
@@ -375,6 +391,7 @@ public final class VmaRegionArena implements SectionSortOrder.ResidentSectionSou
         slotToResident[sectionSlot] = null;
         slotLastUsedFrame[sectionSlot] = 0L;
         slotVisibilityMasks[sectionSlot] = SectionVisibilityBuilder.ALL_VISIBLE;
+        markYBoundsAfterRemoval(key.sy());
         mutationVersion++;
 
         metaScratch.clear();
@@ -542,6 +559,52 @@ public final class VmaRegionArena implements SectionSortOrder.ResidentSectionSou
         return slotVisibilityMasks[slot];
     }
 
+    /** @return minimum section Y coordinate among currently resident sections, or {@code Integer.MAX_VALUE} if empty. */
+    public int minResidentY() {
+        ensureYBounds();
+        return minResidentY;
+    }
+
+    /** @return maximum section Y coordinate among currently resident sections, or {@code Integer.MIN_VALUE} if empty. */
+    public int maxResidentY() {
+        ensureYBounds();
+        return maxResidentY;
+    }
+
+    private void markYBoundsAfterRemoval(int removedSy) {
+        if (residents.isEmpty()) {
+            minResidentY = Integer.MAX_VALUE;
+            maxResidentY = Integer.MIN_VALUE;
+            yBoundsDirty = false;
+        } else if (removedSy == minResidentY || removedSy == maxResidentY) {
+            yBoundsDirty = true;
+        }
+    }
+
+    private void ensureYBounds() {
+        if (!yBoundsDirty) {
+            return;
+        }
+        int min = Integer.MAX_VALUE;
+        int max = Integer.MIN_VALUE;
+        int bound = sectionSlotAllocator.activeBound();
+        for (int i = 0; i < bound; i++) {
+            ResidentSection sec = slotToResident[i];
+            if (sec != null) {
+                int sy = sec.key().sy();
+                if (sy < min) {
+                    min = sy;
+                }
+                if (sy > max) {
+                    max = sy;
+                }
+            }
+        }
+        minResidentY = min;
+        maxResidentY = max;
+        yBoundsDirty = false;
+    }
+
     /** @return count of currently resident sections. */
     public int residentCount() {
         return residents.size();
@@ -626,6 +689,9 @@ public final class VmaRegionArena implements SectionSortOrder.ResidentSectionSou
         Arrays.fill(slotToResident, null);
         Arrays.fill(slotLastUsedFrame, 0L);
         Arrays.fill(slotVisibilityMasks, SectionVisibilityBuilder.ALL_VISIBLE);
+        minResidentY = Integer.MAX_VALUE;
+        maxResidentY = Integer.MIN_VALUE;
+        yBoundsDirty = false;
         mutationVersion++;
         sectionSlotAllocator.reset();
         voxelQuadAllocator.reset();

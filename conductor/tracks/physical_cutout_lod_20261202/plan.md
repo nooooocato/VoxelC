@@ -34,11 +34,11 @@
   - [x] Write failing Slang contract tests verifying early distance culling (tags `2..4` with deterministic `localIdx` hash dither, tag `5` stochastic thinning), tag `1` small-area promotion to `RENDER_LAYER_OPAQUE`, and tag `7` sub-pixel culling in `quad_setup.slang`.
   - [x] Implement the early distance-cull check before `preSetupClipQuad` and post-`finalizeClipQuad` opaque promotion / overlay culling in `quad_setup.slang`.
   - [x] Verify Slang compilation and all `voxelc-core` shader contract tests pass.
-- [~] Task: Implement alpha-hole RGB fallback in `shading_common.slang`
-  - [ ] Write failing Slang contract tests verifying `shadeGeneralQuadPixel` applies an alpha-hole RGB fallback for tag `1` quads when `texSample.a < 0.5`.
-  - [ ] Update `shading_common.slang` so promoted tag `1` pixels hitting a transparent hole sample a higher-mip / valid opaque texel fallback color rather than black `(0,0,0)` (compatible with MC mipmap=0 and arbitrary resource packs).
-  - [ ] Verify all `voxelc-core` tests pass.
-- [ ] Task: Phase Verification & Checkpoint (Refer to `workflow.md`)
+- [x] Task: Implement alpha-hole RGB fallback in `shading_common.slang` 62b5b73
+  - [x] Write failing Slang contract tests verifying `shadeGeneralQuadPixel` applies an alpha-hole RGB fallback for tag `1` quads when `texSample.a < 0.5`.
+  - [x] Update `shading_common.slang` so promoted tag `1` pixels hitting a transparent hole sample a higher-mip / valid opaque texel fallback color rather than black `(0,0,0)` (compatible with MC mipmap=0 and arbitrary resource packs).
+  - [x] Verify all `voxelc-core` tests pass.
+- [~] Task: Phase Verification & Checkpoint (Refer to `workflow.md`)
 
 ## Phase 4: Adapter Integration, Quality Gates & Real-GPU Validation
 

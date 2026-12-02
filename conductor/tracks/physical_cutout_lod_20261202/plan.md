@@ -14,15 +14,15 @@
 
 ## Phase 2: Pure Physical-Property Classification & Canopy Shell Depth (`voxelc-adapter`)
 
-- [~] Task: Compute O(1) `opaqueRatio` from `CutoutAlphaMask`
-  - [ ] Write failing unit tests verifying `opaqueRatio` calculation (`popcount(opaqueBits) / 256.0`) for high-fill leaf masks (`>= 0.55`), low-fill glass/bar masks (`< 0.55`), empty masks, and full-opaque masks.
-  - [ ] Expose `opaqueRatio` lookup on `CutoutAlphaMaskRegistry` / `CutoutSpriteMaskHelper` without altering the 64B GPU `CutoutAlphaMask` layout.
-  - [ ] Verify unit tests pass.
-- [ ] Task: Implement pure physical-property Cutout LOD classifier & `18³` 3-step shell-depth solver
-  - [ ] Write failing unit tests in `voxelc-adapter` covering: (a) Volumetric High-Fill full cubes receiving Shell `0..3` tags and static CPU culling of depth `>= 4`; (b) low-fill glass/bars (`opaqueRatio < 0.55`) staying tag `0` (Protected); (c) non-colliding quads within `0.125` blocks of a `solidOpaque` neighbor receiving tag `7` (Solid-Backed Overlay); (d) non-full, non-colliding, non-emissive foliage receiving tag `5` (Non-Solid Clutter); (e) colliding or emissive cutouts staying tag `0`.
-  - [ ] Create a dedicated cohesive helper class (e.g., `PhysicalCutoutLodClassifier`) invoked by `SubchunkExtractor` / `MinecraftSubchunkSource` to run the `18³` 3-step Manhattan shell-depth pass and encode `cutoutLodTag` into `GeneralQuad.packedMeta[15:13]`, keeping `SubchunkExtractor` modular and under 600 lines.
-  - [ ] Run `./gradlew :voxelc-adapter:test` and confirm green.
-- [ ] Task: Phase Verification & Checkpoint (Refer to `workflow.md`)
+- [x] Task: Compute O(1) `opaqueRatio` from `CutoutAlphaMask` f8b395b
+  - [x] Write failing unit tests verifying `opaqueRatio` calculation (`popcount(opaqueBits) / 256.0`) for high-fill leaf masks (`>= 0.55`), low-fill glass/bar masks (`< 0.55`), empty masks, and full-opaque masks.
+  - [x] Expose `opaqueRatio` lookup on `CutoutAlphaMaskRegistry` / `CutoutSpriteMaskHelper` without altering the 64B GPU `CutoutAlphaMask` layout.
+  - [x] Verify unit tests pass.
+- [x] Task: Implement pure physical-property Cutout LOD classifier & `18³` 3-step shell-depth solver 25cea2d
+  - [x] Write failing unit tests in `voxelc-adapter` covering: (a) Volumetric High-Fill full cubes receiving Shell `0..3` tags and static CPU culling of depth `>= 4`; (b) low-fill glass/bars (`opaqueRatio < 0.55`) staying tag `0` (Protected); (c) non-colliding quads within `0.125` blocks of a `solidOpaque` neighbor receiving tag `7` (Solid-Backed Overlay); (d) non-full, non-colliding, non-emissive foliage receiving tag `5` (Non-Solid Clutter); (e) colliding or emissive cutouts staying tag `0`.
+  - [x] Create a dedicated cohesive helper class (e.g., `PhysicalCutoutLodClassifier`) invoked by `SubchunkExtractor` / `MinecraftSubchunkSource` to run the `18³` 3-step Manhattan shell-depth pass and encode `cutoutLodTag` into `GeneralQuad.packedMeta[15:13]`, keeping `SubchunkExtractor` modular and under 600 lines.
+  - [x] Run `./gradlew :voxelc-adapter:test` and confirm green.
+- [~] Task: Phase Verification & Checkpoint (Refer to `workflow.md`)
 
 ## Phase 3: GPU Distance Culling, Mip-Level Opaque Promotion & Hole RGB Fallback (`voxelc-core` Shaders)
 

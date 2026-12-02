@@ -183,6 +183,55 @@ class SectionVisibilityTraverserTest {
         }
     }
 
+    @Test
+    void yMarginAllowsDiscoveringAbsentSectionAboveMaxResidentY() {
+        RecordingArenaPoolBackend backend = new RecordingArenaPoolBackend();
+        try (VmaRegionArena arena = new VmaRegionArena(backend, 1024, 64)) {
+            // Only y=0 sections are resident (e.g., y=1 treetop was evicted -> maxResidentY == 0).
+            uploadSection(arena, 0, 0, 0, SectionVisibilityBuilder.ALL_VISIBLE);
+            uploadSection(arena, 0, 0, -2, SectionVisibilityBuilder.ALL_VISIBLE);
+
+            SectionVisibilityTraverser traverser = new SectionVisibilityTraverser();
+            int[] outSlots = new int[64];
+            boolean[] sawAboveMaxY = {false};
+            traverser.traverse(
+                    arena, lookingNorthFrustumPlanes(), 8.0, 8.0, 8.0, 6, 6, outSlots,
+                    (sx, sy, sz) -> {
+                        if (sx == 0 && sy == 1 && sz == -2) {
+                            sawAboveMaxY[0] = true;
+                        }
+                        return true;
+                    });
+
+            assertTrue(sawAboveMaxY[0],
+                    "Y+1 air margin must allow discovering evicted sections one layer above maxResidentY");
+        }
+    }
+
+    @Test
+    void reportsAbsentInFrustumSectionsFrontToBackUntilVisitorStops() {
+        RecordingArenaPoolBackend backend = new RecordingArenaPoolBackend();
+        try (VmaRegionArena arena = new VmaRegionArena(backend, 1024, 32)) {
+            // Upload only a far anchor so arena is non-empty and min/max Y = 0.
+            uploadSection(arena, 0, 0, -5, SectionVisibilityBuilder.ALL_VISIBLE);
+
+            SectionVisibilityTraverser traverser = new SectionVisibilityTraverser();
+            int[] outSlots = new int[32];
+            java.util.List<int[]> missing = new java.util.ArrayList<>();
+            traverser.traverse(
+                    arena, lookingNorthFrustumPlanes(), 8.0, 8.0, 8.0, 5, 5, outSlots,
+                    (sx, sy, sz) -> {
+                        missing.add(new int[]{sx, sy, sz});
+                        return missing.size() < 4;
+                    });
+
+            assertEquals(4, missing.size(), "Traversal must stop notifying visitor once it returns false");
+            assertEquals(0, missing.get(0)[0]);
+            assertEquals(0, missing.get(0)[1]);
+            assertEquals(0, missing.get(0)[2], "Camera's own absent section must be reported first");
+        }
+    }
+
     private static int indexOf(int[] arr, int count, int target) {
         for (int i = 0; i < count; i++) {
             if (arr[i] == target) {

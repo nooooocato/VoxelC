@@ -490,7 +490,7 @@ public final class VoxelCLiveRenderer implements AutoCloseable {
         boolean diffCompare = VoxelCClientMod.isDiffCompareActive(mode, controller.config());
         gpuBridge.executeFrame(vkCmd, mc, mainTarget, diffCompare, frameIndex, mode, controller.config(),
                 camFrame, elapsedSeconds, viewportWidth, viewportHeight, dynamicChunkQuads,
-                cachedSolvedMicroMaxPixels, cachedSolvedMicroCutoutMaxPixels);
+                cachedSolvedMicroMaxPixels, cachedSolvedMicroCutoutMaxPixels, terrainCoordinator::isSectionTracked);
     }
 
     private void syncMinecraftWorldState(boolean syncRenderDistance) {

@@ -235,7 +235,8 @@ final class VoxelCGpuBridge implements AutoCloseable {
             int viewportHeight,
             int heavyTileChunkQuads,
             int microMaxPixels,
-            int microCutoutMaxPixels) {
+            int microCutoutMaxPixels,
+            VanillaVisibilityBridge.SectionCoordPredicate trackedPredicate) {
         if (runtime == null || pipelines == null || resolveBridge == null || camFrame == null || closed) {
             if (!closed && !loggedSkippedFrameWarning) {
                 loggedSkippedFrameWarning = true;
@@ -312,6 +313,10 @@ final class VoxelCGpuBridge implements AutoCloseable {
             }
         }
 
+        VanillaVisibilityBridge.SectionRecoveryAction recoveryAction =
+                (mc != null && mc.level != null)
+                        ? (sx, sy, sz) -> mc.level.setSectionRangeDirty(sx, sy, sz, sx, sy, sz)
+                        : null;
         int dispatchedSections = vanillaVisibilityBridge.preparePrimaryCameraDispatch(
                 arena,
                 config.maxFrustumDistance(),
@@ -319,7 +324,10 @@ final class VoxelCGpuBridge implements AutoCloseable {
                 lastCamX,
                 lastCamY,
                 lastCamZ,
-                compactDispatchSlots
+                compactDispatchSlots,
+                frameIndex,
+                trackedPredicate,
+                recoveryAction
         );
         final boolean useHybridSlots = dispatchedSections >= 0;
         final boolean uploadHybridSlots = useHybridSlots && (sectionSortDirty || !vanillaVisibilityBridge.wasLastDispatchClean());

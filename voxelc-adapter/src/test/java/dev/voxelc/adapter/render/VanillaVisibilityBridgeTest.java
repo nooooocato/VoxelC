@@ -91,6 +91,49 @@ class VanillaVisibilityBridgeTest {
         assertTrue(new VanillaVisibilityBridge.VisibleCoverage(100, 90, 0).isNearReadyAndCovered(90));
     }
 
+    @Test
+    void recoversAbsentKnownNonEmptyFrustumSectionsWithinPerFrameBudgetAndCooldown() {
+        dev.voxelc.adapter.world.SectionCompileHooks.clearKnownNonEmptySections();
+        RecordingArenaPoolBackend backend = new RecordingArenaPoolBackend();
+        try (VmaRegionArena arena = new VmaRegionArena(backend, 1024, 64)) {
+            uploadSection(arena, new SectionKey(0, 0, 0), SectionVisibilityBuilder.ALL_VISIBLE);
+            // Mark 8 absent in-frustum sections as known non-empty (e.g. previously evicted).
+            for (int z = -1; z >= -8; z--) {
+                dev.voxelc.adapter.world.SectionCompileHooks.markSectionNonEmpty(
+                        net.minecraft.core.SectionPos.asLong(0, 0, z), true);
+            }
+
+            VanillaVisibilityBridge bridge = new VanillaVisibilityBridge();
+            int[] outSlots = new int[64];
+            float[] planes = wideForwardFrustumPlanes();
+            java.util.List<int[]> recovered = new java.util.ArrayList<>();
+
+            // Frame 1: (0,0,-2) is already tracked -> skipped; remaining capped at MAX_RECOVERY_PER_FRAME (6).
+            bridge.preparePrimaryCameraDispatch(
+                    arena, 12, planes, 8.0, 8.0, 8.0, outSlots,
+                    1L,
+                    (sx, sy, sz) -> sx == 0 && sy == 0 && sz == -2,
+                    (sx, sy, sz) -> recovered.add(new int[]{sx, sy, sz}));
+            assertEquals(VanillaVisibilityBridge.MAX_RECOVERY_PER_FRAME, recovered.size(),
+                    "First frame must recover up to MAX_RECOVERY_PER_FRAME absent known-non-empty sections");
+            assertEquals(-1, recovered.get(0)[2], "Nearest absent section must be recovered first");
+            assertFalse(recovered.stream().anyMatch(c -> c[2] == -2),
+                    "Already-tracked section must not be re-requested");
+
+            // Frame 2 (1 frame later): follow-up waits >= 2 frames; Frame 3 recovers the remaining 1 section (-8).
+            bridge.preparePrimaryCameraDispatch(
+                    arena, 12, planes, 8.0, 8.0, 8.0, outSlots,
+                    3L,
+                    (sx, sy, sz) -> sx == 0 && sy == 0 && sz == -2,
+                    (sx, sy, sz) -> recovered.add(new int[]{sx, sy, sz}));
+            assertEquals(7, recovered.size(),
+                    "Follow-up frame must recover remaining absent section without re-triggering cooled-down ones");
+            assertEquals(-8, recovered.get(6)[2]);
+        } finally {
+            dev.voxelc.adapter.world.SectionCompileHooks.clearKnownNonEmptySections();
+        }
+    }
+
     private static boolean contains(int[] arr, int count, int target) {
         for (int i = 0; i < count; i++) {
             if (arr[i] == target) {

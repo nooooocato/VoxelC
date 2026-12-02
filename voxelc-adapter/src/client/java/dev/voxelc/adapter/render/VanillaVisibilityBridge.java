@@ -1,9 +1,11 @@
 package dev.voxelc.adapter.render;
 
 import dev.voxelc.api.DebugViewMode;
+import dev.voxelc.adapter.world.SectionCompileHooks;
 import dev.voxelc.core.arena.VmaRegionArena;
 import dev.voxelc.core.visibility.SectionVisibilityTraverser;
 import dev.voxelc.core.vulkan.compute.SectionFrustumCuller;
+import it.unimi.dsi.fastutil.longs.Long2LongOpenHashMap;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import java.util.Arrays;
 import java.util.Objects;
@@ -19,8 +21,23 @@ import net.minecraft.core.SectionPos;
  */
 final class VanillaVisibilityBridge {
 
+    static final int MAX_RECOVERY_PER_FRAME = 6;
+    static final long RECOVERY_COOLDOWN_FRAMES = 60L;
+    private static final int MAX_COOLDOWN_ENTRIES = 4096;
+
+    @FunctionalInterface
+    interface SectionCoordPredicate {
+        boolean test(int sx, int sy, int sz);
+    }
+
+    @FunctionalInterface
+    interface SectionRecoveryAction {
+        void recover(int sx, int sy, int sz);
+    }
+
     private final SectionVisibilityTraverser traverser = new SectionVisibilityTraverser();
     private final float[] lastCleanFrustumPlanes = new float[SectionFrustumCuller.FRUSTUM_PLANE_FLOATS];
+    private final Long2LongOpenHashMap recoveryCooldownByNode = createCooldownMap();
     private double lastCleanCamX = Double.NaN;
     private double lastCleanCamY = Double.NaN;
     private double lastCleanCamZ = Double.NaN;
@@ -28,7 +45,15 @@ final class VanillaVisibilityBridge {
     private long lastCleanArenaVersion = -1L;
     private int lastDispatchedCount = -1;
     private boolean lastDispatchWasClean;
+    private boolean lastTraversalCappedRecovery;
+    private long lastRecoveryFrame = Long.MIN_VALUE;
     private boolean nativeVisibilityEnabled = true;
+
+    private static Long2LongOpenHashMap createCooldownMap() {
+        Long2LongOpenHashMap map = new Long2LongOpenHashMap(256);
+        map.defaultReturnValue(Long.MIN_VALUE);
+        return map;
+    }
 
     boolean isNativeVisibilityEnabled() {
         return nativeVisibilityEnabled;
@@ -47,6 +72,9 @@ final class VanillaVisibilityBridge {
         lastCleanArenaVersion = -1L;
         lastDispatchedCount = -1;
         lastDispatchWasClean = false;
+        lastTraversalCappedRecovery = false;
+        lastRecoveryFrame = Long.MIN_VALUE;
+        recoveryCooldownByNode.clear();
     }
 
     /**
@@ -143,6 +171,23 @@ final class VanillaVisibilityBridge {
             double camZ,
             int[] outSlots
     ) {
+        return preparePrimaryCameraDispatch(
+                arena, maxFrustumDistance, frustumPlanes, camX, camY, camZ, outSlots,
+                0L, null, null);
+    }
+
+    int preparePrimaryCameraDispatch(
+            VmaRegionArena arena,
+            int maxFrustumDistance,
+            float[] frustumPlanes,
+            double camX,
+            double camY,
+            double camZ,
+            int[] outSlots,
+            long frameIndex,
+            SectionCoordPredicate trackedPredicate,
+            SectionRecoveryAction recoveryAction
+    ) {
         Objects.requireNonNull(arena, "arena");
         Objects.requireNonNull(frustumPlanes, "frustumPlanes");
         Objects.requireNonNull(outSlots, "outSlots");
@@ -150,12 +195,40 @@ final class VanillaVisibilityBridge {
             return -1;
         }
         long arenaVer = arena.mutationVersion();
-        if (!isDispatchDirty(frustumPlanes, maxFrustumDistance, camX, camY, camZ, arenaVer)
+        boolean needsRecoveryFollowUp = recoveryAction != null
+                && lastTraversalCappedRecovery
+                && (frameIndex - lastRecoveryFrame) >= 2L;
+        if (!needsRecoveryFollowUp
+                && !isDispatchDirty(frustumPlanes, maxFrustumDistance, camX, camY, camZ, arenaVer)
                 && lastDispatchedCount >= 0) {
             lastDispatchWasClean = true;
             return lastDispatchedCount;
         }
         lastDispatchWasClean = false;
+
+        if (recoveryCooldownByNode.size() > MAX_COOLDOWN_ENTRIES) {
+            recoveryCooldownByNode.clear();
+        }
+        int[] recoveredCount = {0};
+        SectionVisibilityTraverser.MissingSectionVisitor missingVisitor = recoveryAction == null
+                ? null
+                : (sx, sy, sz) -> {
+                    long node = SectionPos.asLong(sx, sy, sz);
+                    if (!SectionCompileHooks.isSectionKnownNonEmpty(node)) {
+                        return true;
+                    }
+                    if (trackedPredicate != null && trackedPredicate.test(sx, sy, sz)) {
+                        return true;
+                    }
+                    long prevFrame = recoveryCooldownByNode.get(node);
+                    if (prevFrame != Long.MIN_VALUE && (frameIndex - prevFrame) < RECOVERY_COOLDOWN_FRAMES) {
+                        return true;
+                    }
+                    recoveryCooldownByNode.put(node, frameIndex);
+                    recoveryAction.recover(sx, sy, sz);
+                    recoveredCount[0]++;
+                    return recoveredCount[0] < MAX_RECOVERY_PER_FRAME;
+                };
 
         int bfsMaxDist = Math.min(Math.max(1, maxFrustumDistance), SectionVisibilityTraverser.MAX_BFS_DISTANCE);
         int count = traverser.traverse(
@@ -166,8 +239,13 @@ final class VanillaVisibilityBridge {
                 camZ,
                 bfsMaxDist,
                 Math.max(1, maxFrustumDistance),
-                outSlots
+                outSlots,
+                missingVisitor
         );
+        lastTraversalCappedRecovery = recoveredCount[0] >= MAX_RECOVERY_PER_FRAME;
+        if (recoveredCount[0] > 0) {
+            lastRecoveryFrame = frameIndex;
+        }
         markDispatchClean(frustumPlanes, maxFrustumDistance, camX, camY, camZ, arenaVer);
         lastDispatchedCount = count;
         return count;

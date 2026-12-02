@@ -24,6 +24,21 @@ public final class SectionVisibilityTraverser {
     /** Maximum radius (in sections) for 16^3 cave-graph BFS before far/LOD bypass takes over. */
     public static final int MAX_BFS_DISTANCE = 32;
 
+    /**
+     * Optional zero-allocation callback invoked in front-to-back BFS order when traversal visits a
+     * frustum-visible section coordinate that is absent from {@link VmaRegionArena}.
+     */
+    @FunctionalInterface
+    public interface MissingSectionVisitor {
+        /**
+         * Notifies the caller of an absent section coordinate.
+         *
+         * @return {@code true} to continue receiving absent coordinates this frame, or {@code false}
+         * once the caller's per-frame recovery budget is exhausted
+         */
+        boolean onMissingSection(int sx, int sy, int sz);
+    }
+
     private static final int MAX_QUEUE_CAPACITY = 131_072;
     private static final int AIR_TABLE_CAPACITY = 262_144;
     private static final int AIR_TABLE_MASK = AIR_TABLE_CAPACITY - 1;
@@ -73,6 +88,25 @@ public final class SectionVisibilityTraverser {
             int maxFrustumDistance,
             int[] outSlots
     ) {
+        return traverse(arena, frustumPlanes, camX, camY, camZ, bfsMaxDistance, maxFrustumDistance, outSlots, null);
+    }
+
+    /**
+     * Traverses visible resident sections synchronously from the camera's current position, writes
+     * front-to-back ordered slot indices into {@code outSlots}, and optionally reports absent
+     * frustum-visible coordinates in front-to-back order to {@code missingVisitor}.
+     */
+    public int traverse(
+            VmaRegionArena arena,
+            float[] frustumPlanes,
+            double camX,
+            double camY,
+            double camZ,
+            int bfsMaxDistance,
+            int maxFrustumDistance,
+            int[] outSlots,
+            MissingSectionVisitor missingVisitor
+    ) {
         Objects.requireNonNull(arena, "arena");
         Objects.requireNonNull(frustumPlanes, "frustumPlanes");
         Objects.requireNonNull(outSlots, "outSlots");
@@ -91,10 +125,11 @@ public final class SectionVisibilityTraverser {
         int effectiveMaxFrustumDist = Math.max(effectiveBfsDist, maxFrustumDistance);
         int resMinY = arena.minResidentY();
         int resMaxY = arena.maxResidentY();
-        int minBfsY = Math.max(camSecY - effectiveBfsDist, Math.min(camSecY, resMinY));
-        int maxBfsY = Math.min(camSecY + effectiveBfsDist, Math.max(camSecY, resMaxY));
+        int minBfsY = Math.max(camSecY - effectiveBfsDist, Math.min(camSecY, resMinY - 1));
+        int maxBfsY = Math.min(camSecY + effectiveBfsDist, Math.max(camSecY, resMaxY + 1));
 
         int outCount = 0;
+        boolean acceptMissing = missingVisitor != null;
 
         // 1. Unconditionally emit camera's own section first, then dist <= 1 neighbors (zero near-camera holes).
         int camSlot = arena.findSectionSlot(camSecX, camSecY, camSecZ);
@@ -105,6 +140,9 @@ public final class SectionVisibilityTraverser {
             slotVisitedFaces[camSlot] = 0x3F;
         } else {
             markAirVisited(packCoord(camSecX, camSecY, camSecZ), stamp, 0);
+            if (acceptMissing) {
+                acceptMissing = missingVisitor.onMissingSection(camSecX, camSecY, camSecZ);
+            }
         }
 
         outCount = emitImmediateNeighbors(arena, bound, camSecX, camSecY, camSecZ, stamp, outSlots, outCount);
@@ -194,6 +232,9 @@ public final class SectionVisibilityTraverser {
                     long packed = packCoord(nx, ny, nz);
                     if (markAirVisited(packed, stamp, airVisitedCount)) {
                         airVisitedCount++;
+                        if (acceptMissing) {
+                            acceptMissing = missingVisitor.onMissingSection(nx, ny, nz);
+                        }
                         queueX[tail] = nx;
                         queueY[tail] = ny;
                         queueZ[tail] = nz;

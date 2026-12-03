@@ -21,13 +21,13 @@
   - [x] Implement `dirEnds[6]` output in `GreedyMesher.MeshResult` and strict `UNIFORM_LIGHT` packing in `SectionUploadController` / `BackgroundSectionPacker` / `VmaRegionArena`
   - [x] Run `./gradlew :voxelc-core:test :voxelc-adapter:test` to verify meshing and uploader tests pass
 
-- [~] Task: Implement Section basis-vector 3-FMA projection & 6-direction backface skipping in `quad_setup.slang`
+- [x] Task: Implement Section basis-vector 3-FMA projection & 6-direction backface skipping in `quad_setup.slang` 3dc2690
   - [x] Write failing shader contract tests verifying `kUseSectionBasisProjection` specialization/config switch, 3-FMA basis projection in `quad_setup.slang`, and camera-outside 6-direction bucket skipping
-  - [ ] Implement section-level `clipOrigin` + `stepX/Y/Z` precomputation, compile-time fallback path, and direction-bucket range culling in `common/config.slang`, `common/quad_setup_common.slang`, and `passes/quad_setup.slang`
-  - [ ] Run `./gradlew :voxelc-core:test` and `ShaderStaticMetricsReportTest` to verify `QUAD_SETUP <= 64` regs and `0/0` spill
+  - [x] Implement section-level `clipOrigin` + `stepX/Y/Z` precomputation, compile-time fallback path, and direction-bucket range culling in `common/config.slang`, `common/quad_setup_common.slang`, and `passes/quad_setup.slang`
+  - [x] Run `./gradlew :voxelc-core:test` and `ShaderStaticMetricsReportTest` to verify `QUAD_SETUP <= 64` regs and `0/0` spill
 
-- [ ] Task: Implement `FLAG_UNIFORM_LIGHT` SSBO bypass in `blit_voxel.slang` (and `blit_general.slang`)
-  - [ ] Write failing shader contract tests verifying `sectionHasUniformLight(meta)` (including `lightGridSlot == 0xFFFFFFFFu` fallback) skips `uLightGridWords` reads while preserving emissive/AO/lightmap shading
+- [~] Task: Implement `FLAG_UNIFORM_LIGHT` SSBO bypass in `blit_voxel.slang` (and `blit_general.slang`)
+  - [x] Write failing shader contract tests verifying `sectionHasUniformLight(meta)` (including `lightGridSlot == 0xFFFFFFFFu` fallback) skips `uLightGridWords` reads while preserving emissive/AO/lightmap shading
   - [ ] Implement the `UNIFORM_LIGHT` fast path in `blit_voxel.slang` and `blit_general.slang`
   - [ ] Run `./gradlew :voxelc-core:test` and `ShaderStaticMetricsReportTest` to verify `BLIT_VOXEL <= 64` regs and `0/0` spill
 

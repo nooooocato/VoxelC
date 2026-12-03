@@ -16,13 +16,13 @@
 
 ## Phase 2: Stream 0 6-Direction Bucketing, Basis-Vector 3-FMA Projection & `UNIFORM_LIGHT` Fast Path (FR-1 & FR-2)
 
-- [ ] Task: Implement Stream 0 6-direction bucketing in `GreedyMesher` & strict `UNIFORM_LIGHT` detection in uploaders
-  - [ ] Write failing tests in `GreedyMesherTest` and `SectionUploadControllerTest` verifying contiguous `QuadDirection` (`0..5`) emission with accurate `dirEnds[6]`, plus strict `18^3` `LightGrid` equality detection (`minLight == maxLight` sets `FLAG_UNIFORM_LIGHT`; single-voxel difference disables it)
-  - [ ] Implement `dirEnds[6]` output in `GreedyMesher.MeshResult` and strict `UNIFORM_LIGHT` packing in `SectionUploadController` / `BackgroundSectionPacker` / `VmaRegionArena`
-  - [ ] Run `./gradlew :voxelc-core:test :voxelc-adapter:test` to verify meshing and uploader tests pass
+- [x] Task: Implement Stream 0 6-direction bucketing in `GreedyMesher` & strict `UNIFORM_LIGHT` detection in uploaders a20b750
+  - [x] Write failing tests in `GreedyMesherTest` and `SectionUploadControllerTest` verifying contiguous `QuadDirection` (`0..5`) emission with accurate `dirEnds[6]`, plus strict `18^3` `LightGrid` equality detection (`minLight == maxLight` sets `FLAG_UNIFORM_LIGHT`; single-voxel difference disables it)
+  - [x] Implement `dirEnds[6]` output in `GreedyMesher.MeshResult` and strict `UNIFORM_LIGHT` packing in `SectionUploadController` / `BackgroundSectionPacker` / `VmaRegionArena`
+  - [x] Run `./gradlew :voxelc-core:test :voxelc-adapter:test` to verify meshing and uploader tests pass
 
-- [ ] Task: Implement Section basis-vector 3-FMA projection & 6-direction backface skipping in `quad_setup.slang`
-  - [ ] Write failing shader contract tests verifying `kUseSectionBasisProjection` specialization/config switch, 3-FMA basis projection in `quad_setup.slang`, and camera-outside 6-direction bucket skipping
+- [~] Task: Implement Section basis-vector 3-FMA projection & 6-direction backface skipping in `quad_setup.slang`
+  - [x] Write failing shader contract tests verifying `kUseSectionBasisProjection` specialization/config switch, 3-FMA basis projection in `quad_setup.slang`, and camera-outside 6-direction bucket skipping
   - [ ] Implement section-level `clipOrigin` + `stepX/Y/Z` precomputation, compile-time fallback path, and direction-bucket range culling in `common/config.slang`, `common/quad_setup_common.slang`, and `passes/quad_setup.slang`
   - [ ] Run `./gradlew :voxelc-core:test` and `ShaderStaticMetricsReportTest` to verify `QUAD_SETUP <= 64` regs and `0/0` spill
 

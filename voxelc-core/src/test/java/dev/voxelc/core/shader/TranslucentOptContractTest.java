@@ -57,8 +57,9 @@ final class TranslucentOptContractTest {
                 "raster_translucent.slang must use ActiveSubgroupMath.isWave32() + WaveActiveMin for zero-atomic g_HalfSubblockMinDepth");
         assertTrue(src.contains("g_TransBatchQuadIdx"),
                 "raster_translucent.slang must track quadIdx in g_TransBatchQuadIdx for K-buffer invH reuse");
-        assertTrue(src.contains("resolveGeneralQuadCoalesced("),
-                "raster_translucent.slang must reuse uRasterQuads invH via resolveGeneralQuadCoalesced");
+        assertTrue(src.contains("resolveGeneralQuadForPrim(")
+                        && src.contains("uRasterQuads[quadIdx]"),
+                "raster_translucent.slang must reuse uRasterQuads invH via resolveGeneralQuadForPrim");
         assertFalse(src.contains("for (uint halfPass = 0u; halfPass < 2u; ++halfPass)"),
                 "raster_translucent.slang must process one 32x16 half-tile per workgroup via work.flags");
         assertTrue(src.contains("(work.flags >> 1u) & 1u"),

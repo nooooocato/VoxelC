@@ -92,7 +92,12 @@ public final class LodSlangTableGenerator {
                     p.actionFlags(), p.stageDistances(), p.promoteAndCull(), p.chainDistances(),
                     p.planeCollapseMode(), p.extraFlags(), p.reserved0(), p.reserved1(), comma));
         }
-        sb.append("};\n");
+        sb.append("};\n\n");
+        sb.append("public LodProfileGpu getLodProfile(uint pid)\n{\n    switch (pid & 15u)\n    {\n");
+        for (int i = 0; i < LodProfileLayout.MAX_PROFILES - 1; i++) {
+            sb.append("        case ").append(i).append("u: return kLodProfiles[").append(i).append("];\n");
+        }
+        sb.append("        default: return kLodProfiles[15];\n    }\n}\n");
         return sb.toString();
     }
 }

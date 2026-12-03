@@ -142,6 +142,62 @@ public float3 acesFilmicToneMap(float3 x)
     return saturate((x * (a * x + b)) / (x * (c * x + d) + e));
 }
 
+void waveBroadcastGeneralQuad(inout GeneralQuad gq)
+{
+    gq.origin = WaveReadLaneFirst(gq.origin);
+    gq.packedMeta = WaveReadLaneFirst(gq.packedMeta);
+    gq.edgeU = WaveReadLaneFirst(gq.edgeU);
+    gq.packedColor = WaveReadLaneFirst(gq.packedColor);
+    gq.edgeV = WaveReadLaneFirst(gq.edgeV);
+    gq.packedLight = WaveReadLaneFirst(gq.packedLight);
+    gq.uvOrigin = WaveReadLaneFirst(gq.uvOrigin);
+    gq.uvAxisU = WaveReadLaneFirst(gq.uvAxisU);
+    gq.uvAxisV = WaveReadLaneFirst(gq.uvAxisV);
+    gq.materialId = WaveReadLaneFirst(gq.materialId);
+    gq.animAndFlags = WaveReadLaneFirst(gq.animAndFlags);
+}
+
+// Raw GeneralQuad metadata lookup without section origin or chain-stretch evaluation (used by alpha pruning).
+public GeneralQuad resolveRawGeneralQuadForPrim(
+    uint primId,
+    StructuredBuffer<SectionMeta> sectionMetas,
+    StructuredBuffer<GeneralQuad> staticGeneralQuads,
+    StructuredBuffer<GeneralQuad> dynamicGeneralQuads,
+    out bool isDynamic)
+{
+    isDynamic = unpackPrimStreamType(primId) == PRIM_STREAM_DYNAMIC_GENERAL;
+    if (isDynamic)
+    {
+        return dynamicGeneralQuads[unpackPrimDynamicIndex(primId)];
+    }
+    let meta = sectionMetas[unpackPrimOwnerSlot(primId)];
+    return staticGeneralQuads[meta.generalQuadOffset + unpackPrimLocalIndex(primId)];
+}
+
+public GeneralQuad resolveRawGeneralQuadCoalesced(
+    uint primId,
+    StructuredBuffer<SectionMeta> sectionMetas,
+    StructuredBuffer<GeneralQuad> staticGeneralQuads,
+    StructuredBuffer<GeneralQuad> dynamicGeneralQuads,
+    out bool isDynamic)
+{
+    GeneralQuad gq;
+    uint isDynU = 0u;
+    let allEqual = WaveActiveAllEqual(primId);
+    if (!allEqual || WaveIsFirstLane())
+    {
+        gq = resolveRawGeneralQuadForPrim(
+            primId, sectionMetas, staticGeneralQuads, dynamicGeneralQuads, isDynamic);
+        isDynU = isDynamic ? 1u : 0u;
+    }
+    if (allEqual)
+    {
+        waveBroadcastGeneralQuad(gq);
+        isDynamic = WaveReadLaneFirst(isDynU) != 0u;
+    }
+    return gq;
+}
+
 // Resolves a Stream 1 or Stream 2 GeneralQuad, its camera-relative origin, and its LightGrid slot.
 public GeneralQuad resolveGeneralQuadForPrim(
     uint primId,
@@ -153,18 +209,16 @@ public GeneralQuad resolveGeneralQuadForPrim(
     out float3 originCamRel,
     out uint lightGridSlot)
 {
-    isDynamic = unpackPrimStreamType(primId) == PRIM_STREAM_DYNAMIC_GENERAL;
+    var gq = resolveRawGeneralQuadForPrim(
+        primId, sectionMetas, staticGeneralQuads, dynamicGeneralQuads, isDynamic);
     if (isDynamic)
     {
-        let gq = dynamicGeneralQuads[unpackPrimDynamicIndex(primId)];
         originCamRel = gq.origin;
         lightGridSlot = 0u;
         return gq;
     }
     let slot = unpackPrimOwnerSlot(primId);
-    let localIdx = unpackPrimLocalIndex(primId);
     let meta = sectionMetas[slot];
-    var gq = staticGeneralQuads[meta.generalQuadOffset + localIdx];
     let secDelta = meta.sectionCoord - frame.camSectionAndSlots.xyz;
     let secOriginCamRel = float3(secDelta) * 16.0 - frame.camFracAndMaxDist.xyz;
     originCamRel = secOriginCamRel + gq.origin;
@@ -201,17 +255,7 @@ public GeneralQuad resolveGeneralQuadCoalesced(
     }
     if (allEqual)
     {
-        gq.origin = WaveReadLaneFirst(gq.origin);
-        gq.packedMeta = WaveReadLaneFirst(gq.packedMeta);
-        gq.edgeU = WaveReadLaneFirst(gq.edgeU);
-        gq.packedColor = WaveReadLaneFirst(gq.packedColor);
-        gq.edgeV = WaveReadLaneFirst(gq.edgeV);
-        gq.packedLight = WaveReadLaneFirst(gq.packedLight);
-        gq.uvOrigin = WaveReadLaneFirst(gq.uvOrigin);
-        gq.uvAxisU = WaveReadLaneFirst(gq.uvAxisU);
-        gq.uvAxisV = WaveReadLaneFirst(gq.uvAxisV);
-        gq.materialId = WaveReadLaneFirst(gq.materialId);
-        gq.animAndFlags = WaveReadLaneFirst(gq.animAndFlags);
+        waveBroadcastGeneralQuad(gq);
         isDynamic = WaveReadLaneFirst(isDynU) != 0u;
         originCamRel = WaveReadLaneFirst(originCamRel);
         lightGridSlot = WaveReadLaneFirst(lightGridSlot);
@@ -379,9 +423,46 @@ float3 sampleCutoutShellHoleFallbackRgb<TSampler : IGeneralAlbedoSampler>(
     return albedoSampler.sampleGrad(localTexUv, mipScale * gq.uvAxisU, mipScale * gq.uvAxisV).rgb;
 }
 
+// Abstraction letting hot passes read ShadingUniforms lazily from StructuredBuffer without pinning 80B live in registers.
+public interface IShadingUniformSource
+{
+    ShadingUniforms load();
+    float3 getFogColorRgb();
+}
+
+public struct ValueShadingUniformSource : IShadingUniformSource
+{
+    public ShadingUniforms value;
+
+    public ShadingUniforms load()
+    {
+        return value;
+    }
+
+    public float3 getFogColorRgb()
+    {
+        return value.fogColor.rgb;
+    }
+}
+
+public struct BufferShadingUniformSource : IShadingUniformSource
+{
+    public StructuredBuffer<ShadingUniforms> buf;
+
+    public ShadingUniforms load()
+    {
+        return buf[0];
+    }
+
+    public float3 getFogColorRgb()
+    {
+        return buf[0].fogColor.rgb;
+    }
+}
+
 // Shared pixel shading routine for Stream 1 & Stream 2 GeneralQuads (Spec 4.4 & 6.1).
 // Used by both blit_general and raster_translucent deferred K-buffer flush.
-public float4 shadeGeneralQuadPixel<TSampler : IGeneralAlbedoSampler>(
+float4 shadeGeneralQuadPixelImpl<TSampler : IGeneralAlbedoSampler, TShading : IShadingUniformSource>(
     GeneralQuad gq,
     float2 uv,
     float2 duvDx,
@@ -392,11 +473,11 @@ public float4 shadeGeneralQuadPixel<TSampler : IGeneralAlbedoSampler>(
     bool isDynamic,
     uint debugModeId,
     float elapsedSeconds,
-    ShadingUniforms uShading,
+    TShading shadingSource,
     StructuredBuffer<uint> lightGridWords,
     TSampler albedoSampler,
     Sampler2D<float4> lightmapSampler,
-    uint cutoutLodFlags = 0u)
+    uint cutoutLodFlags)
 {
     let dirHint = getGeneralNormalDirHint(gq);
     let normal = dirHint < 6u
@@ -425,7 +506,7 @@ public float4 shadeGeneralQuadPixel<TSampler : IGeneralAlbedoSampler>(
     let holeFallbackEnabled = (cutoutLodFlags & (CUTOUT_LOD_FLAG_ENABLED | CUTOUT_LOD_FLAG_OPAQUE_PROMO))
         == (CUTOUT_LOD_FLAG_ENABLED | CUTOUT_LOD_FLAG_OPAQUE_PROMO);
     let pid = getGeneralLodProfileId(gq);
-    let profile = kLodProfiles[pid];
+    let profile = getLodProfile(pid);
     let profileActions = (pid != CUTOUT_LOD_PROTECTED && (profile.actionAndDist.x & LOD_ACTION_ENABLED) != 0u)
         ? profile.actionAndDist.x
         : 0u;
@@ -449,14 +530,15 @@ public float4 shadeGeneralQuadPixel<TSampler : IGeneralAlbedoSampler>(
             transSolidifyT = evalTranslucentSolidifyBlendT(gq, camRelPos, elevGain, cutoutLodFlags);
             if (transSolidifyT > 0.0)
             {
+                let fogRgb = shadingSource.getFogColorRgb();
                 let brightSkyBase = lerp(
                     float3(0.90, 0.94, 0.98),
-                    max(uShading.fogColor.rgb, float3(0.60, 0.66, 0.75)),
+                    max(fogRgb, float3(0.60, 0.66, 0.75)),
                     0.40);
                 let isClearCenter = texSample.a < 0.15;
                 let baseTarget = isClearCenter
                     ? brightSkyBase
-                    : (uShading.fogColor.rgb * kLodGlobalTuning.solidifyFogWeight);
+                    : (fogRgb * kLodGlobalTuning.solidifyFogWeight);
                 let fillRgb = isClearCenter ? brightSkyBase : texSample.rgb;
                 let opaqueTargetRgb = lerp(
                     baseTarget,
@@ -526,7 +608,7 @@ public float4 shadeGeneralQuadPixel<TSampler : IGeneralAlbedoSampler>(
         else if (useGeneralSmoothLightGrid(gq))
         {
             let blockSkyLight = sampleGeneralQuadSmoothLight(lightGridWords, lightGridSlot, sectionLocalPos, normal);
-            let shadeFactor = isGeneralDirShadeDisabled(gq) ? 1.0 : directionalShadeFromNormal(normal, uShading);
+            let shadeFactor = isGeneralDirShadeDisabled(gq) ? 1.0 : directionalShadeFromNormal(normal, shadingSource.load());
             litShadeRgb = lightmapSampler.SampleLevel(lightCoordsToLightmapUv(blockSkyLight), 0.0).rgb * shadeFactor;
         }
         else
@@ -535,15 +617,61 @@ public float4 shadeGeneralQuadPixel<TSampler : IGeneralAlbedoSampler>(
                 float(gq.packedLight & 0xFFu),
                 float((gq.packedLight >> 8u) & 0xFFu)
             );
-            let shadeFactor = isGeneralDirShadeDisabled(gq) ? 1.0 : directionalShadeFromNormal(normal, uShading);
+            let shadeFactor = isGeneralDirShadeDisabled(gq) ? 1.0 : directionalShadeFromNormal(normal, shadingSource.load());
             litShadeRgb = lightmapSampler.SampleLevel(lightCoordsToLightmapUv(blockSkyLight), 0.0).rgb * shadeFactor;
         }
         shadedRgb = albedo.rgb * litShadeRgb;
     }
 
-    shadedRgb = applyVanillaFog(shadedRgb, camRelPos, uShading);
+    shadedRgb = applyVanillaFog(shadedRgb, camRelPos, shadingSource.load());
 
     return float4(shadedRgb, albedo.a);
+}
+
+public float4 shadeGeneralQuadPixel<TSampler : IGeneralAlbedoSampler>(
+    GeneralQuad gq,
+    float2 uv,
+    float2 duvDx,
+    float2 duvDy,
+    float3 camRelPos,
+    float3 sectionLocalPos,
+    uint lightGridSlot,
+    bool isDynamic,
+    uint debugModeId,
+    float elapsedSeconds,
+    StructuredBuffer<ShadingUniforms> shadingBuf,
+    StructuredBuffer<uint> lightGridWords,
+    TSampler albedoSampler,
+    Sampler2D<float4> lightmapSampler,
+    uint cutoutLodFlags = 0u)
+{
+    return shadeGeneralQuadPixelImpl(
+        gq, uv, duvDx, duvDy, camRelPos, sectionLocalPos, lightGridSlot, isDynamic,
+        debugModeId, elapsedSeconds, BufferShadingUniformSource(shadingBuf), lightGridWords,
+        albedoSampler, lightmapSampler, cutoutLodFlags);
+}
+
+public float4 shadeGeneralQuadPixel<TSampler : IGeneralAlbedoSampler>(
+    GeneralQuad gq,
+    float2 uv,
+    float2 duvDx,
+    float2 duvDy,
+    float3 camRelPos,
+    float3 sectionLocalPos,
+    uint lightGridSlot,
+    bool isDynamic,
+    uint debugModeId,
+    float elapsedSeconds,
+    ShadingUniforms uShading,
+    StructuredBuffer<uint> lightGridWords,
+    TSampler albedoSampler,
+    Sampler2D<float4> lightmapSampler,
+    uint cutoutLodFlags = 0u)
+{
+    return shadeGeneralQuadPixelImpl(
+        gq, uv, duvDx, duvDy, camRelPos, sectionLocalPos, lightGridSlot, isDynamic,
+        debugModeId, elapsedSeconds, ValueShadingUniformSource(uShading), lightGridWords,
+        albedoSampler, lightmapSampler, cutoutLodFlags);
 }
 
 public float4 shadeGeneralQuadPixel(
@@ -563,8 +691,8 @@ public float4 shadeGeneralQuadPixel(
     Sampler2D<float4> lightmapSampler,
     uint cutoutLodFlags = 0u)
 {
-    return shadeGeneralQuadPixel(
+    return shadeGeneralQuadPixelImpl(
         gq, uv, duvDx, duvDy, camRelPos, sectionLocalPos, lightGridSlot, isDynamic,
-        debugModeId, elapsedSeconds, uShading, lightGridWords,
+        debugModeId, elapsedSeconds, ValueShadingUniformSource(uShading), lightGridWords,
         SingleAlbedoSampler(albedoSampler), lightmapSampler, cutoutLodFlags);
 }

@@ -287,32 +287,52 @@ public float2 sampleSurfaceBSpline3x3Light(
         fracUV = saturate(samplePos.xy - float2(baseCoord.xy));
     }
 
-    float2 nU0, nU1, nV0, nV1, n00, n10, n11, n01;
+    let wx = quadBSplineWeights(fracUV.x);
+    let wy = quadBSplineWeights(fracUV.y);
+    let isDark = (cL.x <= 2.0 && cL.y <= 2.0);
+    let emitFloor = float2(minBlockEmit, 0.0);
+    let lC = max(cL, emitFloor);
+    float2 nU0, nU1;
     if (iU.x == 1)
     {
-        float2 rowV0[3];
         float2 rowC[3];
-        float2 rowV1[3];
-        sampleLightGridRow3X(lightGridWords, lightGridSlot, baseCoord.x, baseCoord.y - iV.y, baseCoord.z - iV.z, rowV0);
         sampleLightGridRow3X(lightGridWords, lightGridSlot, baseCoord.x, baseCoord.y, baseCoord.z, rowC);
-        sampleLightGridRow3X(lightGridWords, lightGridSlot, baseCoord.x, baseCoord.y + iV.y, baseCoord.z + iV.z, rowV1);
-        n00 = rowV0[0]; nV0 = rowV0[1]; n10 = rowV0[2];
-        nU0 = rowC[0];                  nU1 = rowC[2];
-        n01 = rowV1[0]; nV1 = rowV1[1]; n11 = rowV1[2];
+        nU0 = rowC[0];
+        nU1 = rowC[2];
     }
     else
     {
         nU0 = sampleLightGrid(lightGridWords, lightGridSlot, baseCoord - iU);
         nU1 = sampleLightGrid(lightGridWords, lightGridSlot, baseCoord + iU);
-        nV0 = sampleLightGrid(lightGridWords, lightGridSlot, baseCoord - iV);
-        nV1 = sampleLightGrid(lightGridWords, lightGridSlot, baseCoord + iV);
-        n00 = sampleLightGrid(lightGridWords, lightGridSlot, baseCoord - iU - iV);
-        n10 = sampleLightGrid(lightGridWords, lightGridSlot, baseCoord + iU - iV);
-        n11 = sampleLightGrid(lightGridWords, lightGridSlot, baseCoord + iU + iV);
-        n01 = sampleLightGrid(lightGridWords, lightGridSlot, baseCoord - iU + iV);
     }
+    let bU0 = (nU0.x <= 0.0 && nU0.y <= 0.0);
+    let bU1 = (nU1.x <= 0.0 && nU1.y <= 0.0);
+    let lU0 = isDark ? max(nU0, emitFloor) : max(fixZeroLightNeighbor(cL, nU0), emitFloor);
+    let lU1 = isDark ? max(nU1, emitFloor) : max(fixZeroLightNeighbor(cL, nU1), emitFloor);
+    var accum = (lU0 * wx.x + lC * wx.y + lU1 * wx.z) * wy.y;
 
-    return evalBSpline3x3SeamlessLight(cL, nU0, nU1, nV0, nV1, n00, n10, n11, n01, minBlockEmit, fracUV);
+    for (int side = -1; side <= 1; side += 2)
+    {
+        let cMid = baseCoord + iV * side;
+        float2 r0, r1, r2;
+        if (iU.x == 1)
+        {
+            float2 row[3];
+            sampleLightGridRow3X(lightGridWords, lightGridSlot, cMid.x, cMid.y, cMid.z, row);
+            r0 = row[0];
+            r1 = row[1];
+            r2 = row[2];
+        }
+        else
+        {
+            r0 = sampleLightGrid(lightGridWords, lightGridSlot, cMid - iU);
+            r1 = sampleLightGrid(lightGridWords, lightGridSlot, cMid);
+            r2 = sampleLightGrid(lightGridWords, lightGridSlot, cMid + iU);
+        }
+        accum += evalBSpline3x3RowAccum(
+            r0, r1, r2, cL, lC, lU0, lU1, bU0, bU1, isDark, emitFloor, wx, side < 0 ? wy.x : wy.z);
+    }
+    return accum;
 }
 
 // Unified smooth 4-corner AO interpolator shared by Stream 0 and Stream 1:
@@ -364,18 +384,27 @@ public float2 sampleGeneralQuadSmoothLight(
     let baseCoord = int3(floor(samplePos));
     let fracXZ = saturate(samplePos.xz - float2(baseCoord.xz));
 
-    float2 rowZ0[3];
-    float2 rowZC[3];
-    float2 rowZ1[3];
-    sampleFluidColumnRow3X(lightGridWords, lightGridSlot, baseCoord.x, baseCoord.y, baseCoord.z - 1, isBottom, rowZ0);
-    sampleFluidColumnRow3X(lightGridWords, lightGridSlot, baseCoord.x, baseCoord.y, baseCoord.z, isBottom, rowZC);
-    sampleFluidColumnRow3X(lightGridWords, lightGridSlot, baseCoord.x, baseCoord.y, baseCoord.z + 1, isBottom, rowZ1);
+    let wx = quadBSplineWeights(fracXZ.x);
+    let wy = quadBSplineWeights(fracXZ.y);
+    float2 rowC[3];
+    sampleFluidColumnRow3X(lightGridWords, lightGridSlot, baseCoord.x, baseCoord.y, baseCoord.z, isBottom, rowC);
+    let cL = rowC[1];
+    let isDark = (cL.x <= 2.0 && cL.y <= 2.0);
+    let emitFloor = float2(0.0, 0.0);
+    let bU0 = (rowC[0].x <= 0.0 && rowC[0].y <= 0.0);
+    let bU1 = (rowC[2].x <= 0.0 && rowC[2].y <= 0.0);
+    let lU0 = isDark ? rowC[0] : fixZeroLightNeighbor(cL, rowC[0]);
+    let lU1 = isDark ? rowC[2] : fixZeroLightNeighbor(cL, rowC[2]);
+    var accum = (lU0 * wx.x + cL * wx.y + lU1 * wx.z) * wy.y;
 
-    let n00 = rowZ0[0]; let nV0 = rowZ0[1]; let n10 = rowZ0[2];
-    let nU0 = rowZC[0]; let cL  = rowZC[1]; let nU1 = rowZC[2];
-    let n01 = rowZ1[0]; let nV1 = rowZ1[1]; let n11 = rowZ1[2];
-
-    return evalBSpline3x3SeamlessLight(cL, nU0, nU1, nV0, nV1, n00, n10, n11, n01, 0.0, fracXZ);
+    float2 rowOuter[3];
+    sampleFluidColumnRow3X(lightGridWords, lightGridSlot, baseCoord.x, baseCoord.y, baseCoord.z - 1, isBottom, rowOuter);
+    accum += evalBSpline3x3RowAccum(
+        rowOuter[0], rowOuter[1], rowOuter[2], cL, cL, lU0, lU1, bU0, bU1, isDark, emitFloor, wx, wy.x);
+    sampleFluidColumnRow3X(lightGridWords, lightGridSlot, baseCoord.x, baseCoord.y, baseCoord.z + 1, isBottom, rowOuter);
+    accum += evalBSpline3x3RowAccum(
+        rowOuter[0], rowOuter[1], rowOuter[2], cL, cL, lU0, lU1, bU0, bU1, isDark, emitFloor, wx, wy.z);
+    return accum;
 }
 
 public float2 unpackBakedVertexLight(uint packedVertexLight, uint cornerIdx)

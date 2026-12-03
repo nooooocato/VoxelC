@@ -174,7 +174,7 @@ public float evalTranslucentSolidifyBlendT(
     {
         return 0.0;
     }
-    let profile = kLodProfiles[pid];
+    let profile = getLodProfile(pid);
     let actions = profile.actionAndDist.x;
     if ((actions & (LOD_ACTION_ENABLED | LOD_ACTION_TRANSLUCENT_TO_OPAQUE))
         != (LOD_ACTION_ENABLED | LOD_ACTION_TRANSLUCENT_TO_OPAQUE))
@@ -313,7 +313,7 @@ public void applyStream1ChainStretchIfNeeded(
     {
         return;
     }
-    let profile = kLodProfiles[pid];
+    let profile = getLodProfile(pid);
     if ((profile.actionAndDist.x & (LOD_ACTION_ENABLED | LOD_ACTION_CHAIN_STRETCH))
         != (LOD_ACTION_ENABLED | LOD_ACTION_CHAIN_STRETCH))
     {
@@ -481,7 +481,7 @@ public bool evalLodProfilePreClip(
     {
         return true;
     }
-    let profile = kLodProfiles[pid];
+    let profile = getLodProfile(pid);
     let actions = profile.actionAndDist.x;
     if ((lodFlags & CUTOUT_LOD_FLAG_ENABLED) == 0u
         || (actions & LOD_ACTION_ENABLED) == 0u
@@ -580,7 +580,7 @@ public bool evalLodProfilePostClip(
     {
         return true;
     }
-    let profile = kLodProfiles[pid];
+    let profile = getLodProfile(pid);
     let actions = profile.actionAndDist.x;
     if ((lodFlags & CUTOUT_LOD_FLAG_ENABLED) == 0u || (actions & LOD_ACTION_ENABLED) == 0u)
     {

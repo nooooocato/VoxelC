@@ -43,3 +43,26 @@ public static const LodProfileGpu kLodProfiles[16] = {
     { uint4(0x00000005u, 0x00004424u, 0xD9040000u, 0x00000000u), uint4(0x00000003u, 0x00000000u, 0x00000000u, 0x00000000u) },
     { uint4(0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u), uint4(0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u) }
 };
+
+public LodProfileGpu getLodProfile(uint pid)
+{
+    switch (pid & 15u)
+    {
+        case 0u: return kLodProfiles[0];
+        case 1u: return kLodProfiles[1];
+        case 2u: return kLodProfiles[2];
+        case 3u: return kLodProfiles[3];
+        case 4u: return kLodProfiles[4];
+        case 5u: return kLodProfiles[5];
+        case 6u: return kLodProfiles[6];
+        case 7u: return kLodProfiles[7];
+        case 8u: return kLodProfiles[8];
+        case 9u: return kLodProfiles[9];
+        case 10u: return kLodProfiles[10];
+        case 11u: return kLodProfiles[11];
+        case 12u: return kLodProfiles[12];
+        case 13u: return kLodProfiles[13];
+        case 14u: return kLodProfiles[14];
+        default: return kLodProfiles[15];
+    }
+}

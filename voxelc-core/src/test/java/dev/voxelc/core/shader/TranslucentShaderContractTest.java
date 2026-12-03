@@ -50,8 +50,8 @@ final class TranslucentShaderContractTest {
         String src = Files.readString(path, StandardCharsets.UTF_8);
         assertFalse(src.contains("g_TileColor"),
                 "raster_translucent.slang must not allocate groupshared g_TileColor[512]");
-        assertTrue(src.contains("resolveGeneralQuadCoalesced("),
-                "raster_translucent.slang must use WaveActiveAllEqual uniform-warp GeneralQuad coalescing");
+        assertTrue(src.contains("resolveRawGeneralQuadCoalesced("),
+                "raster_translucent.slang must use WaveActiveAllEqual uniform-warp GeneralQuad coalescing during Stage 2 alpha pruning");
         assertTrue(src.contains("sampleGeneralQuadAlpha("),
                 "raster_translucent.slang must prune zero-alpha pixels before K-buffer insertion");
     }
@@ -83,5 +83,33 @@ final class TranslucentShaderContractTest {
         // Baseline with double-inlining was 12,565 instructions; >= 40% reduction requires <= 7,539.
         assertTrue(instCount <= 7539,
                 "Expected RASTER_TRANSLUCENT SPIR-V instruction count <= 7539 (>=40% below 12565), got " + instCount);
+    }
+
+    @Test
+    void rasterTranslucentKeepsKBufferInLdsAndGatesHotLoopDiagnostics() throws IOException {
+        String src = Files.readString(
+                Path.of("src/main/resources/assets/voxelc/shaders/passes/raster_translucent.slang"),
+                StandardCharsets.UTF_8);
+        assertTrue(src.contains("groupshared float g_KDepth[4][512];")
+                        && src.contains("groupshared uint g_KPrimId[4][512];"),
+                "raster_translucent.slang must preserve on-chip LDS K-buffer arrays");
+        assertTrue(src.contains("kEnableDiagCounters"),
+                "raster_translucent.slang must gate hot-loop diagnostic counters behind kEnableDiagCounters");
+
+        CompiledArtifact compiled = compiler.compile(CompileRequest.classpath(
+                "passes/raster_translucent", "rasterTranslucentMain", ShaderStage.COMPUTE, ShaderCompileOptions.spirv15()));
+        byte[] spirv = compiled.bytecode();
+        var bindings = SpirvTestAssertions.extractDescriptorBindings(spirv);
+        assertTrue(bindings.size() <= 18
+                        && bindings.contains("0:15")
+                        && bindings.contains("0:16")
+                        && bindings.contains("1:0")
+                        && bindings.stream().noneMatch(b -> {
+                            String[] parts = b.split(":");
+                            return "0".equals(parts[0]) && Integer.parseInt(parts[1]) >= 17;
+                        }),
+                "raster_translucent must keep existing descriptor bindings (<= 18 active from 0:0..0:16 + 1:0) without extra VRAM K-buffer bindings, got " + bindings);
+        assertTrue(SpirvTestAssertions.extractSpecConstantIds(spirv).contains(3),
+                "raster_translucent must emit SpecId 3 for kEnableDiagCounters");
     }
 }

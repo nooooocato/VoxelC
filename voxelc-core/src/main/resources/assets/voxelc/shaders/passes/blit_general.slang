@@ -125,7 +125,7 @@ void blitGeneralMain(uint3 tid : SV_DispatchThreadID)
     let shaded = shadeGeneralQuadPixel(
         gq, uv, duvDx, duvDy, camRelPos, sectionLocalPos, lightGridSlot, isDynamic,
         frame.binAndDebug.y, frame.timingAndClip.x,
-        uShading[0], uLightGridWords, BlitGeneralAlbedoSampler(texSlot), uLightmap, cutoutLodFlags);
+        uShading, uLightGridWords, BlitGeneralAlbedoSampler(texSlot), uLightmap, cutoutLodFlags);
 
     uOutColor[tid.xy] = float4(shaded.rgb, 1.0);
     uOutDepth[tid.xy] = unpackVisRevZ(packed);

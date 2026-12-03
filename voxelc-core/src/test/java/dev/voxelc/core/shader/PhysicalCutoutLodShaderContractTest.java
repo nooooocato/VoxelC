@@ -89,8 +89,8 @@ final class PhysicalCutoutLodShaderContractTest {
                 "cutout_lod.slang must import compile-time common/lod_profile_table");
         assertTrue(cutoutLod.contains("kLodGlobalTuning")
                         && cutoutLod.contains("kLodBucketHardMaxDistSq")
-                        && cutoutLod.contains("kLodProfiles["),
-                "cutout_lod.slang must evaluate kLodGlobalTuning, kLodBucketHardMaxDistSq, and kLodProfiles");
+                        && cutoutLod.contains("getLodProfile("),
+                "cutout_lod.slang must evaluate kLodGlobalTuning, kLodBucketHardMaxDistSq, and getLodProfile");
         assertTrue(cutoutLod.contains("evalSectionLodElevGain(")
                         && cutoutLod.contains("evalLodProfilePreClip(")
                         && cutoutLod.contains("evalLodProfilePostClip(")

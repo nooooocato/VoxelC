@@ -62,7 +62,7 @@ public final class VulkanTimestampProfiler {
         }
 
         /**
-         * Returns the per-frame start query offset in {@code [0, 29]}, or {@code -1} if unassigned.
+         * Returns the per-frame start query offset in {@code [0, 31]}, or {@code -1} if unassigned.
          *
          * @return start query offset
          */
@@ -71,7 +71,7 @@ public final class VulkanTimestampProfiler {
         }
 
         /**
-         * Returns the per-frame end query offset in {@code [0, 29]}, or {@code -1} if unassigned.
+         * Returns the per-frame end query offset in {@code [0, 31]}, or {@code -1} if unassigned.
          *
          * @return end query offset
          */
@@ -80,7 +80,7 @@ public final class VulkanTimestampProfiler {
         }
 
         /**
-         * Returns whether this pass has dedicated hardware timestamp query indices in the 30-query ring.
+         * Returns whether this pass has dedicated hardware timestamp query indices in the 32-query ring.
          *
          * @return {@code true} if backed by a hardware query pair
          */
@@ -117,7 +117,7 @@ public final class VulkanTimestampProfiler {
          * {@code firstQuery} into {@code outValuesAndAvailability} (length {@code >= queryCount * 2},
          * interleaved {@code [timestamp0, avail0, timestamp1, avail1, ...]}).
          *
-         * @param firstQuery               first query index in the 90-query pool
+         * @param firstQuery               first query index in the 96-query pool
          * @param queryCount               number of queries to read ({@link #QUERIES_PER_FRAME})
          * @param flags                    expected {@link #READBACK_FLAGS}
          * @param outValuesAndAvailability destination buffer of length {@code queryCount * 2}

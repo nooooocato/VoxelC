@@ -2,7 +2,9 @@ package dev.voxelc.core.vulkan.compute;
 
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
+import java.util.EnumMap;
 import java.util.List;
+import java.util.Map;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -125,6 +127,18 @@ class ComputeDispatchAndDescriptorPlanTest {
                 ),
                 sink.events
         );
+        assertEquals(
+                List.of(1L, 2L, 3L, 4L, 5L, 6L, 7L, 8L, 14L, 16L, 19L, 20L, 15L),
+                sink.pushedSsbos.get(ComputePassId.QUAD_SETUP));
+        assertEquals(
+                List.of(1L, 2L, 4L, 5L, 6L, 7L, 8L, 14L, 16L, 17L, 19L, 20L, 21L, 22L, 15L),
+                sink.pushedSsbos.get(ComputePassId.QUAD_SETUP_GENERAL));
+        assertEquals(
+                List.of(1L, 5L, 9L, 8L, 11L, 12L, 19L, 16L),
+                sink.pushedSsbos.get(ComputePassId.RASTER_LARRABEE));
+        assertEquals(
+                List.of(1L, 5L, 9L, 8L, 11L, 12L, 19L, 16L, 2L, 17L, 18L, 21L, 22L),
+                sink.pushedSsbos.get(ComputePassId.RASTER_LARRABEE_CUTOUT));
 
         // Phase 2: indirect quad_setup + quad_setup_general at slot [3] (+48) with no intra-setup barrier
         sink.events.clear();
@@ -199,6 +213,7 @@ class ComputeDispatchAndDescriptorPlanTest {
 
     private static final class RecordingComputeSink implements ComputePassRecorder.ComputeCommandSink {
         final List<String> events = new ArrayList<>();
+        final Map<ComputePassId, List<Long>> pushedSsbos = new EnumMap<>(ComputePassId.class);
 
         @Override
         public void writeTimestamp(int queryIndex) {
@@ -222,6 +237,11 @@ class ComputeDispatchAndDescriptorPlanTest {
                 int storageImgCount
         ) {
             events.add("push0:" + ssboCount + "/" + samplerCount + "/" + storageImgCount);
+            List<Long> ssbos = new ArrayList<>(ssboCount);
+            for (int i = 0; i < ssboCount; i++) {
+                ssbos.add(ssboHandles[i]);
+            }
+            pushedSsbos.put(handle.passId(), List.copyOf(ssbos));
         }
 
         @Override

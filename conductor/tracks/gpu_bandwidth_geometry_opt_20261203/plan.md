@@ -7,12 +7,12 @@
   - [x] Update `SectionMetaLayout`, `RasterQuadLayout`, `ViewportSizing`, `VmaRegionArena`, `BackgroundSectionPacker`, and `SectionUploadController` to support the 64B layouts
   - [x] Run `./gradlew :voxelc-core:test :voxelc-adapter:test` to verify Java binary layout tests pass
 
-- [ ] Task: Upgrade `v2_types.slang`, `quad_setup_common.slang`, setup passes, and rasterizers to 64B structs
-  - [ ] Update `SlangCommonLibraryContractTest` and SPIR-V contract tests to expect `SectionMeta ArrayStride = 64` and `RasterQuad ArrayStride = 64` and verify red-phase failure against old shaders
-  - [ ] Update `v2_types.slang`, `common/quad_setup_common.slang` (4-dot homography edge evaluation & 8x4 subblock reconstruction using `edgeCornerBits`), `quad_setup.slang`, `quad_setup_general.slang`, `quad_setup_dynamic.slang`, `raster_larrabee.slang`, and `raster_translucent.slang`
-  - [ ] Run `./gradlew :voxelc-core:test` and `ShaderStaticMetricsReportTest` (`IMR_SSBO_MINMAX`, `sm_86`) to verify SPIR-V contracts, `0/0` spill, and register ceilings pass
+- [x] Task: Upgrade `v2_types.slang`, `quad_setup_common.slang`, setup passes, and rasterizers to 64B structs 95d067a
+  - [x] Update `SlangCommonLibraryContractTest` and SPIR-V contract tests to expect `SectionMeta ArrayStride = 64` and `RasterQuad ArrayStride = 64` and verify red-phase failure against old shaders
+  - [x] Update `v2_types.slang`, `common/quad_setup_common.slang` (4-dot homography edge evaluation & 8x4 subblock reconstruction using `edgeCornerBits`), `quad_setup.slang`, `quad_setup_general.slang`, `quad_setup_dynamic.slang`, `raster_larrabee.slang`, and `raster_translucent.slang`
+  - [x] Run `./gradlew :voxelc-core:test` and `ShaderStaticMetricsReportTest` (`IMR_SSBO_MINMAX`, `sm_86`) to verify SPIR-V contracts, `0/0` spill, and register ceilings pass
 
-- [ ] Task: Phase Verification & Checkpoint (Refer to `workflow.md`)
+- [~] Task: Phase Verification & Checkpoint (Refer to `workflow.md`)
 
 ## Phase 2: Stream 0 6-Direction Bucketing, Basis-Vector 3-FMA Projection & `UNIFORM_LIGHT` Fast Path (FR-1 & FR-2)
 

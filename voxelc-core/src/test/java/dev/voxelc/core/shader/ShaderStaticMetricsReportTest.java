@@ -98,7 +98,7 @@ final class ShaderStaticMetricsReportTest {
     void generateSpirvAndPtxStaticMetricsReport() throws IOException {
         BackendProfile profile = BackendProfile.valueOf(
                 System.getProperty("voxelc.metrics.profile", BackendProfile.IMR_SSBO_MINMAX.name()));
-        String ptxArch = System.getProperty("voxelc.ptxas.arch", "sm_86");
+        String ptxArch = System.getProperty("voxelc.ptxas.arch", "sm_61");
         boolean enforceBudgets = Boolean.parseBoolean(System.getProperty("voxelc.metrics.enforce", "true"));
         VirtualShaderOverlay overlay = BackendConfigGenerator.generateOverlay(profile);
         boolean ptxasAvailable = isPtxasAvailable();

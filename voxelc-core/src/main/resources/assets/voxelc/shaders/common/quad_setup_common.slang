@@ -577,6 +577,25 @@ uint recordTileBins(
     let isGeneralOpaque = (binLayer == 0u) && (unpackPrimStreamType(primId) != PRIM_STREAM_STATIC_VOXEL);
     let isCutoutBin0 = (binLayer == 0u) && (renderLayer == RENDER_LAYER_CUTOUT);
     let tileFlags = (isGeneralOpaque ? kTileFlagHasGeneral : 0u) | (isCutoutBin0 ? kTileFlagHasCutout : 0u);
+
+    let isSingleTile = (tx0 == tx1) && (ty0 == ty1);
+    let singleTileIdx = ty0 * numTilesX + tx0;
+    let singleTileKey = binBase + singleTileIdx;
+    if (WaveActiveAllTrue(isSingleTile) && WaveActiveAllEqual(singleTileKey))
+    {
+        let waveCount = WaveActiveCountBits(true);
+        let combinedFlags = WaveActiveBitOr(tileFlags);
+        if (WaveIsFirstLane())
+        {
+            InterlockedAdd(tileCounts[singleTileKey], waveCount);
+            if (combinedFlags != 0u)
+            {
+                InterlockedOr(tileTotalCounts[singleTileIdx], combinedFlags);
+            }
+        }
+        return 1u;
+    }
+
     for (uint ty = ty0; ty <= ty1; ++ty)
     {
         for (uint tx = tx0; tx <= tx1; ++tx)
@@ -760,6 +779,20 @@ bool commitMicroQuadPixel(
     {
         return false;
     }
+    let packedCoord = (coord.x & 0xFFFFu) | (coord.y << 16u);
+    if (WaveActiveAllEqual(packedCoord))
+    {
+        let depth32 = uint(packed >> 32ULL);
+        let maxDepth = WaveActiveMax(depth32);
+        let candLow = (depth32 == maxDepth) ? uint(packed & 0xFFFFFFFFULL) : 0u;
+        let winLow = WaveActiveMax(candLow);
+        let winPacked = (uint64_t(maxDepth) << 32ULL) | uint64_t(winLow);
+        if (WaveIsFirstLane())
+        {
+            writeVisMaxPrecheckedNoReturn(visBuffer, coord, width, winPacked);
+        }
+        return packed == winPacked;
+    }
     writeVisMaxPrecheckedNoReturn(visBuffer, coord, width, packed);
     return true;
 }
@@ -775,6 +808,17 @@ void recordMicroQuadTiles(
     let tx1 = uint(pixelRect.z) >> kTileWShift;
     let ty1 = uint(pixelRect.w) >> kTileHShift;
     let flags = kTileFlagHasMicro | (markGeneral ? kTileFlagHasGeneral : 0u);
+    let isSingleTile = (tx0 == tx1) && (ty0 == ty1);
+    let singleTileIdx = ty0 * numTilesX + tx0;
+    if (WaveActiveAllTrue(isSingleTile) && WaveActiveAllEqual(singleTileIdx))
+    {
+        let combinedFlags = WaveActiveBitOr(flags);
+        if (WaveIsFirstLane() && (tileTotalCounts[singleTileIdx] & combinedFlags) != combinedFlags)
+        {
+            InterlockedOr(tileTotalCounts[singleTileIdx], combinedFlags);
+        }
+        return;
+    }
     for (uint ty = ty0; ty <= ty1; ++ty)
     {
         for (uint tx = tx0; tx <= tx1; ++tx)

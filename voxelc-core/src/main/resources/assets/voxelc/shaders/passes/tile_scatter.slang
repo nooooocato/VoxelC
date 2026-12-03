@@ -45,6 +45,25 @@ void tileScatterMain(uint3 tid : SV_DispatchThreadID)
     let cursorBase = binLayer * totalTiles;
     let indexBase = binLayer * maxIndicesPerBin;
 
+    let isSingleTile = (tx0 == tx1) && (ty0 == ty1);
+    let singleTileIdx = ty0 * numTilesX + tx0;
+    let singleCursorKey = cursorBase + singleTileIdx;
+    if (WaveActiveAllTrue(isSingleTile) && WaveActiveAllEqual(singleCursorKey))
+    {
+        let waveCount = WaveActiveCountBits(true);
+        uint waveBaseSlot = 0u;
+        if (WaveIsFirstLane())
+        {
+            InterlockedAdd(uTileCursors[singleCursorKey], waveCount, waveBaseSlot);
+        }
+        let slot = WaveReadLaneFirst(waveBaseSlot) + WavePrefixCountBits(true);
+        if (slot < maxIndicesPerBin)
+        {
+            uTileQuadIndices[indexBase + slot] = quadIdx;
+        }
+        return;
+    }
+
     for (uint ty = ty0; ty <= ty1; ++ty)
     {
         for (uint tx = tx0; tx <= tx1; ++tx)

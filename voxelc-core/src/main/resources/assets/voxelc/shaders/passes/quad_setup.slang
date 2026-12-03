@@ -31,32 +31,37 @@ groupshared uint g_VoxelQuadOffset;
 groupshared uint g_VoxelQuadCount;
 groupshared float3 g_SectionOriginCamRel;
 groupshared float4 g_SectionClipOrigin;
-groupshared float4 g_StepAxis[3];
+groupshared float4 g_StepX;
+groupshared float4 g_StepY;
+groupshared float4 g_StepZ;
 groupshared uint g_DirActiveTotal;
 groupshared uint g_Len0;
 groupshared uint g_Len01;
 groupshared uint g_Start0;
 groupshared uint g_Start1;
 groupshared uint g_Start2;
-groupshared uint g_LaneSlot[kCullLocalX];
-groupshared uint g_LaneOffset[kCullLocalX];
-groupshared float3 g_LaneOrigin[kCullLocalX];
-groupshared float4 g_LaneClipOrigin[kCullLocalX];
 
 void storeFrameStepBasis()
 {
     let vp = uFrame[0].camRelViewProj;
-    g_StepAxis[0] = float4(vp[0][0], vp[1][0], vp[2][0], vp[3][0]);
-    g_StepAxis[1] = float4(vp[0][1], vp[1][1], vp[2][1], vp[3][1]);
-    g_StepAxis[2] = float4(vp[0][2], vp[1][2], vp[2][2], vp[3][2]);
+    g_StepX = float4(vp[0][0], vp[1][0], vp[2][0], vp[3][0]);
+    g_StepY = float4(vp[0][1], vp[1][1], vp[2][1], vp[3][1]);
+    g_StepZ = float4(vp[0][2], vp[1][2], vp[2][2], vp[3][2]);
 }
 
-void loadSectionDirRanges(uint slot, uint voxelQuadCount, float3 originCamRel)
+void loadSectionDirRanges(
+    uint voxelDirEnd01,
+    uint voxelDirEnd23,
+    uint voxelDirEnd45,
+    uint voxelQuadCount,
+    float3 originCamRel)
 {
     let bob = uFrame[0].timingAndClip.z;
     let camInsideSection = all(originCamRel <= float3(bob))
         && all(originCamRel + float3(16.0, 16.0, 16.0) >= float3(-bob));
-    if (kUseSectionBasisProjection == 0u || camInsideSection)
+    if (kUseSectionBasisProjection == 0u
+        || camInsideSection
+        || (voxelDirEnd45 >> 16u) != voxelQuadCount)
     {
         g_Start0 = 0u;
         g_Len0 = voxelQuadCount;
@@ -65,22 +70,12 @@ void loadSectionDirRanges(uint slot, uint voxelQuadCount, float3 originCamRel)
         return;
     }
 
-    let meta = uSectionMetas[slot];
-    if ((meta.voxelDirEnd45 >> 16u) != voxelQuadCount)
-    {
-        g_Start0 = 0u;
-        g_Len0 = voxelQuadCount;
-        g_Len01 = voxelQuadCount;
-        g_DirActiveTotal = voxelQuadCount;
-        return;
-    }
-
-    let e0 = meta.voxelDirEnd01 & 0xFFFFu;
-    let e1 = meta.voxelDirEnd01 >> 16u;
-    let e2 = meta.voxelDirEnd23 & 0xFFFFu;
-    let e3 = meta.voxelDirEnd23 >> 16u;
-    let e4 = meta.voxelDirEnd45 & 0xFFFFu;
-    let e5 = meta.voxelDirEnd45 >> 16u;
+    let e0 = voxelDirEnd01 & 0xFFFFu;
+    let e1 = voxelDirEnd01 >> 16u;
+    let e2 = voxelDirEnd23 & 0xFFFFu;
+    let e3 = voxelDirEnd23 >> 16u;
+    let e4 = voxelDirEnd45 & 0xFFFFu;
+    let e5 = voxelDirEnd45 >> 16u;
 
     let xStart = (originCamRel.x + 1.0 <= bob) ? 0u : e0;
     let xEnd = (originCamRel.x + 15.0 >= -bob) ? e1 : e0;
@@ -117,6 +112,9 @@ void cullAndPublishSection(uint groupIdX, uint hiZMode)
         return;
     }
 
+    let dirEnd01 = meta.voxelDirEnd01;
+    let dirEnd23 = meta.voxelDirEnd23;
+    let dirEnd45 = meta.voxelDirEnd45;
     let camSectionAndSlots = uFrame[0].camSectionAndSlots;
     let camFracAndMaxDist = uFrame[0].camFracAndMaxDist;
     let secDelta = meta.sectionCoord - camSectionAndSlots.xyz;
@@ -163,7 +161,7 @@ void cullAndPublishSection(uint groupIdX, uint hiZMode)
                     g_SectionClipOrigin = mul(uFrame[0].camRelViewProj, float4(secOrg, 1.0));
                     storeFrameStepBasis();
                 }
-                loadSectionDirRanges(slot, vCount, secOrg);
+                loadSectionDirRanges(dirEnd01, dirEnd23, dirEnd45, vCount, secOrg);
             }
             uint prevVis = 0u;
             InterlockedAdd(uDiagCounters[DIAG_VISIBLE_SECTIONS], 1u, prevVis);
@@ -180,9 +178,13 @@ void cullAndPublishSection(uint groupIdX, uint hiZMode)
     }
 }
 
-void processStream0Quad(uint gtid, uint localIdx)
+void processStream0Quad(
+    uint slot,
+    uint voxelQuadOffset,
+    uint localIdx,
+    float3 secOrigin,
+    float4 secClipOrigin)
 {
-    let voxelQuadOffset = g_LaneOffset[gtid];
     QuadData qHeader;
     qHeader.word0 = uQuads[voxelQuadOffset + localIdx].word0;
     qHeader.word1 = 0u;
@@ -192,31 +194,26 @@ void processStream0Quad(uint gtid, uint localIdx)
         dir == 2u ? 1.0 : 0.0,
         dir == 4u ? 1.0 : 0.0);
 
-    if (!isAxialFrontFacing(dir, g_LaneOrigin[gtid] + anchor, uFrame[0].timingAndClip.z))
+    let quadOrigin = secOrigin + anchor;
+    if (!isAxialFrontFacing(dir, quadOrigin, uFrame[0].timingAndClip.z))
     {
         return;
     }
 
     let size = float2(unpackQuadSize(qHeader));
-    let primId = packStaticPrimId(PRIM_STREAM_STATIC_VOXEL, g_LaneSlot[gtid], localIdx);
+    let primId = packStaticPrimId(PRIM_STREAM_STATIC_VOXEL, slot, localIdx);
     float4 c0;
     float4 du;
     float4 dv;
     if (kUseSectionBasisProjection != 0u)
     {
-        c0 = g_LaneClipOrigin[gtid];
-        c0 += g_StepAxis[0] * anchor.x;
-        c0 += g_StepAxis[1] * anchor.y;
-        c0 += g_StepAxis[2] * anchor.z;
-        let axisU = dir < 2u ? 2u : 0u;
-        let axisV = (dir == 2u || dir == 3u) ? 2u : 1u;
-        du = g_StepAxis[axisU] * size.x;
-        dv = g_StepAxis[axisV] * size.y;
+        c0 = secClipOrigin + g_StepX * anchor.x + g_StepY * anchor.y + g_StepZ * anchor.z;
+        du = (dir < 2u ? g_StepZ : g_StepX) * size.x;
+        dv = ((dir == 2u || dir == 3u) ? g_StepZ : g_StepY) * size.y;
     }
     else
     {
         let basis = buildPlaneBasis(dir);
-        let quadOrigin = g_LaneOrigin[gtid] + anchor;
         let vp = uFrame[0].camRelViewProj;
         c0 = mul(vp, float4(quadOrigin, 1.0));
         du = mul(vp, float4(basis.tU * size.x, 0.0));
@@ -290,18 +287,17 @@ void quadSetupMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
 
     var loopStart = gtid;
     var loopEnd = 0u;
+    var secSlot = 0u;
+    var voxelQuadOffset = 0u;
+    var secOrigin = float3(0.0, 0.0, 0.0);
+    var secClipOrigin = float4(0.0, 0.0, 0.0, 0.0);
+    var isPrimarySection = false;
 
     if (hiZMode == 2u && wgid.x >= occSectionCount)
     {
-        if (gtid == 0u)
+        if (gtid == 0u && kUseSectionBasisProjection != 0u)
         {
-            if (kUseSectionBasisProjection != 0u)
-            {
-                storeFrameStepBasis();
-            }
-            g_Start0 = 0u;
-            g_Len0 = 0xFFFFFFFFu;
-            g_Len01 = 0xFFFFFFFFu;
+            storeFrameStepBasis();
         }
         let occQuads = min(uOccludedQuads[0], kMaxOccludedQuads);
         let quadIdx = (wgid.x - occSectionCount) * kCullLocalX + gtid;
@@ -315,13 +311,12 @@ void quadSetupMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
                 {
                     let occMeta = uSectionMetas[occSlot];
                     let secDelta = occMeta.sectionCoord - uFrame[0].camSectionAndSlots.xyz;
-                    let occSecOrigin = float3(secDelta) * 16.0 - uFrame[0].camFracAndMaxDist.xyz;
-                    g_LaneSlot[gtid] = occSlot;
-                    g_LaneOffset[gtid] = occMeta.voxelQuadOffset;
-                    g_LaneOrigin[gtid] = occSecOrigin;
+                    secSlot = occSlot;
+                    voxelQuadOffset = occMeta.voxelQuadOffset;
+                    secOrigin = float3(secDelta) * 16.0 - uFrame[0].camFracAndMaxDist.xyz;
                     if (kUseSectionBasisProjection != 0u)
                     {
-                        g_LaneClipOrigin[gtid] = mul(uFrame[0].camRelViewProj, float4(occSecOrigin, 1.0));
+                        secClipOrigin = mul(uFrame[0].camRelViewProj, float4(secOrigin, 1.0));
                     }
                     loopStart = unpackPrimLocalIndex(primId);
                     loopEnd = loopStart + 1u;
@@ -341,18 +336,20 @@ void quadSetupMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
         {
             return;
         }
-        g_LaneSlot[gtid] = g_SectionSlot;
-        g_LaneOffset[gtid] = g_VoxelQuadOffset;
-        g_LaneOrigin[gtid] = g_SectionOriginCamRel;
+        isPrimarySection = true;
+        secSlot = g_SectionSlot;
+        voxelQuadOffset = g_VoxelQuadOffset;
+        secOrigin = g_SectionOriginCamRel;
         if (kUseSectionBasisProjection != 0u)
         {
-            g_LaneClipOrigin[gtid] = g_SectionClipOrigin;
+            secClipOrigin = g_SectionClipOrigin;
         }
         loopEnd = g_DirActiveTotal;
     }
 
     for (uint k = loopStart; k < loopEnd; k += kCullLocalX)
     {
-        processStream0Quad(gtid, mapActiveQuadIndex(k));
+        let localIdx = isPrimarySection ? mapActiveQuadIndex(k) : k;
+        processStream0Quad(secSlot, voxelQuadOffset, localIdx, secOrigin, secClipOrigin);
     }
 }

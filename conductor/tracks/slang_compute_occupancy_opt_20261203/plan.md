@@ -59,3 +59,6 @@
   - [x] Run `./gradlew :voxelc-adapter:runClient` with `voxelc-agent` (`VK_KHR_pipeline_executable_properties` ISA inspection) to verify driver-reported register/occupancy improvements and visual equivalence across `DebugViewMode`s.
 
 - [x] Task: Phase Verification & Checkpoint (Refer to `workflow.md`) [checkpoint: 6291eb5]
+
+## Phase: Review Fixes
+- [x] Task: Apply review suggestions `6365e90`

@@ -84,7 +84,7 @@ final class AllPassesSpirvContractTest {
         ));
 
         CompiledArtifact compiled = compiler.compile(CompileRequest.classpath(
-                "passes/raster_larrabee", "rasterLarrabeeMain", ShaderStage.COMPUTE, options
+                "passes/raster_larrabee", "rasterLarrabeeCutoutMain", ShaderStage.COMPUTE, options
         ));
 
         byte[] spirv = compiled.bytecode();
@@ -120,7 +120,7 @@ final class AllPassesSpirvContractTest {
                 "HEAVY_TILE_CHUNK_QUADS", "256"
         ));
         byte[] baselineSpirv = compiler.compile(CompileRequest.classpath(
-                "passes/raster_larrabee", "rasterLarrabeeMain", ShaderStage.COMPUTE, baselineOptions)).bytecode();
+                "passes/raster_larrabee", "rasterLarrabeeCutoutMain", ShaderStage.COMPUTE, baselineOptions)).bytecode();
 
         ShaderCompileOptions variantOptions = ShaderCompileOptions.spirv15(Map.of(
                 "RASTER_BATCH_SIZE", rasterBatchSize,
@@ -130,7 +130,7 @@ final class AllPassesSpirvContractTest {
                 "HEAVY_TILE_CHUNK_QUADS", cutoutCompactCap
         ));
         byte[] variantSpirv = compiler.compile(CompileRequest.classpath(
-                "passes/raster_larrabee", "rasterLarrabeeMain", ShaderStage.COMPUTE, variantOptions)).bytecode();
+                "passes/raster_larrabee", "rasterLarrabeeCutoutMain", ShaderStage.COMPUTE, variantOptions)).bytecode();
 
         SpirvTestAssertions.assertValidSpirv(variantSpirv);
         SpirvTestAssertions.assertSpirvVersionAtLeast(variantSpirv, 1, 5);

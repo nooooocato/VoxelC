@@ -351,6 +351,7 @@ public bool shouldMicroRasterize(ClipSetupResult setup, uint maxPixels)
     return setup.pixelArea <= maxPixels && aabbArea <= maxPixels * 2u;
 }
 
+[ForceInline]
 public bool testFiveEdges(RasterQuad rq, float3 p)
 {
     return dot(rq.edges[0].abc, p) >= 0.0
@@ -360,6 +361,7 @@ public bool testFiveEdges(RasterQuad rq, float3 p)
         && dot(rq.edges[4].abc, p) >= 0.0;
 }
 
+[ForceInline]
 public bool testSubblockEdges8x4WithTrivial(
     RasterQuad rq,
     float2 sbOrigin,

@@ -127,13 +127,12 @@ public enum ComputePassId {
                     .ssbo("diagCounters")
                     .pushConstants(0)
                     .bindlessSet1(false)
-                    .build(),
-            Map.of("LARRABEE_OPAQUE_ONLY", "1")
+                    .build()
     ),
 
     RASTER_LARRABEE_CUTOUT(
             "passes/raster_larrabee.slang",
-            "rasterLarrabeeMain",
+            "rasterLarrabeeCutoutMain",
             true,
             DescriptorPlan.builder()
                     .ssbo("uFrame")
@@ -143,17 +142,16 @@ public enum ComputePassId {
                     .ssbo("tileQuadIndices")
                     .ssbo("activeTileWorkList")
                     .ssbo("visBuffer")
+                    .ssbo("diagCounters")
                     .ssbo("sectionMetas")
                     .ssbo("staticGeneralQuads")
                     .ssbo("dynamicGeneralQuads")
-                    .ssbo("diagCounters")
                     .ssbo("materials")
                     .ssbo("cutoutAlphaMasks")
                     .sampler("uBlockAtlas")
                     .pushConstants(0)
                     .bindlessSet1(true)
-                    .build(),
-            Map.of("LARRABEE_OPAQUE_ONLY", "0")
+                    .build()
     ),
 
     HIZ_BUILD(

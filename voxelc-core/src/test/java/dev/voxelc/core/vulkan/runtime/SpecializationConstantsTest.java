@@ -74,11 +74,21 @@ class SpecializationConstantsTest {
             assertTrue(specIds.contains(SpecializationConstants.ID_HEAVY_TILE_CHUNK_QUADS),
                     "tile_prefix_sum must emit SpecId 0 for kHeavyTileChunkQuads, found: " + specIds);
 
-            CompiledArtifact larrabee = backend.compile(CompileRequest.classpath(
+            CompiledArtifact larrabeeOpaque = backend.compile(CompileRequest.classpath(
                     "passes/raster_larrabee", "rasterLarrabeeMain", ShaderCompileOptions.spirv15()));
-            Set<Integer> larrabeeSpecIds = SpirvTestAssertions.extractSpecConstantIds(larrabee.bytecode());
-            assertTrue(larrabeeSpecIds.contains(SpecializationConstants.ID_ENABLE_CUTOUT_ALPHA_MASK),
-                    "raster_larrabee must emit SpecId 1 for kEnableCutoutAlphaMask, found: " + larrabeeSpecIds);
+            Set<Integer> larrabeeOpaqueSpecIds = SpirvTestAssertions.extractSpecConstantIds(larrabeeOpaque.bytecode());
+            assertTrue(larrabeeOpaqueSpecIds.contains(SpecializationConstants.ID_ENABLE_DIAG_COUNTERS),
+                    "rasterLarrabeeMain must emit SpecId 3 for kEnableDiagCounters, found: " + larrabeeOpaqueSpecIds);
+
+            CompiledArtifact larrabeeCutout = backend.compile(CompileRequest.classpath(
+                    "passes/raster_larrabee", "rasterLarrabeeCutoutMain", ShaderCompileOptions.spirv15()));
+            Set<Integer> larrabeeCutoutSpecIds = SpirvTestAssertions.extractSpecConstantIds(larrabeeCutout.bytecode());
+            assertTrue(larrabeeCutoutSpecIds.contains(SpecializationConstants.ID_ENABLE_CUTOUT_ALPHA_MASK),
+                    "rasterLarrabeeCutoutMain must emit SpecId 1 for kEnableCutoutAlphaMask, found: "
+                            + larrabeeCutoutSpecIds);
+            assertTrue(larrabeeCutoutSpecIds.contains(SpecializationConstants.ID_ENABLE_DIAG_COUNTERS),
+                    "rasterLarrabeeCutoutMain must emit SpecId 3 for kEnableDiagCounters, found: "
+                            + larrabeeCutoutSpecIds);
 
             String diagProbeSource = """
                     module test_diag_spec_probe;

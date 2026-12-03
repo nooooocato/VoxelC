@@ -5,18 +5,15 @@ import common.v2_types;
 import common.visibility;
 import common.quad_math;
 import common.quad_setup_common;
-#if LARRABEE_OPAQUE_ONLY == 0
 import common.material_eval;
-#endif
-
-#ifndef LARRABEE_OPAQUE_ONLY
-#define LARRABEE_OPAQUE_ONLY 0
-#endif
+import common.shading_common;
 
 // Pass 3: Larrabee 32x32 compute rasterizer (128 threads = 4 x Wave32) with:
 //   - Preloaded global visBuffer into uint32 SoA (g_TileDepth + g_TilePrim)
 //   - 2x2 checkerboard static warp-to-subblock ownership (zero shared atomics, zero per-quad barriers)
-//   - Dual-PSO split: LARRABEE_OPAQUE_ONLY=1 strips cutout/texture bindings & branches for lower VGPRs
+//   - Dual-PSO specialization via IRasterCutoutPolicy (OpaqueOnlyPolicy vs CutoutEnabledPolicy)
+//     with unified bindings 0..7 (zero binding slot drift)
+//   - Tier-B kEnableDiagCounters Specialization Constant gating hot-loop diagnostic accumulators
 //   - Dual-mode writeout: plain store for normal tiles (isSplit==0),
 //     Read-Before-Atomic 64-bit InterlockedMax for split heavy-tile chunks (isSplit==1)
 // (Spec 3.4, 4.4, 5.3).
@@ -28,19 +25,15 @@ import common.material_eval;
 [[vk::binding(4, 0)]] StructuredBuffer<uint> uTileQuadIndices;
 [[vk::binding(5, 0)]] StructuredBuffer<TileWorkItem> uActiveTileWorkList;
 [[vk::binding(6, 0)]] VisBufferRW uVisBuffer;
-#if LARRABEE_OPAQUE_ONLY == 1
 [[vk::binding(7, 0)]] RWStructuredBuffer<uint> uDiagCounters;
-#else
-[[vk::binding(7, 0)]] StructuredBuffer<SectionMeta> uSectionMetas;
-[[vk::binding(8, 0)]] StructuredBuffer<GeneralQuad> uStaticGeneralQuads;
-[[vk::binding(9, 0)]] StructuredBuffer<GeneralQuad> uDynamicGeneralQuads;
-[[vk::binding(10, 0)]] RWStructuredBuffer<uint> uDiagCounters;
+[[vk::binding(8, 0)]] StructuredBuffer<SectionMeta> uSectionMetas;
+[[vk::binding(9, 0)]] StructuredBuffer<GeneralQuad> uStaticGeneralQuads;
+[[vk::binding(10, 0)]] StructuredBuffer<GeneralQuad> uDynamicGeneralQuads;
 [[vk::binding(11, 0)]] StructuredBuffer<MaterialEntry> uMaterials;
 [[vk::binding(12, 0)]] StructuredBuffer<CutoutAlphaMask> uCutoutAlphaMasks;
 [[vk::binding(13, 0)]] Sampler2D<float4> uBlockAtlas;
 
 [[vk::binding(0, 1)]] Sampler2D<float4> g_Textures[];
-#endif
 
 groupshared uint g_TileDepth[1024];
 groupshared uint g_TilePrim[1024];
@@ -49,12 +42,10 @@ groupshared uint g_TileMinDepth;
 groupshared RasterQuad g_Batch[kRasterBatchSize];
 groupshared uint g_BatchMasks[kRasterBatchSize];
 groupshared uint g_BatchTrivialMasks[kRasterBatchSize];
-#if LARRABEE_OPAQUE_ONLY == 0
 groupshared uint g_CutoutIndices[kCutoutCompactCap];
 groupshared uint g_CutoutCount;
 groupshared uint g_CutoutOverflow;
 groupshared uint g_WgCutoutMaskHits;
-#endif
 groupshared uint g_WgWroteInInterval;
 groupshared uint g_WgSharedAtomics;
 groupshared uint g_WgEarlyZPruned;
@@ -62,7 +53,6 @@ groupshared uint g_WgSlotsTested;
 groupshared uint g_WgSlotsAccepted;
 groupshared uint g_DirtySbMask;
 
-#if LARRABEE_OPAQUE_ONLY == 0
 GeneralQuad loadGeneralQuadForPrim(uint primId)
 {
     let streamType = unpackPrimStreamType(primId);
@@ -75,7 +65,162 @@ GeneralQuad loadGeneralQuadForPrim(uint primId)
     let meta = uSectionMetas[slot];
     return uStaticGeneralQuads[meta.generalQuadOffset + localIdx];
 }
-#endif
+
+public interface IRasterCutoutPolicy
+{
+    static const bool kSupportCutout;
+    static TileWorkItem loadWorkItem(uint groupIdx, uint maxWorkItemsPerBin);
+    static void initCutoutCounters();
+    static void recordCutoutQuad(RasterQuad rq, uint quadIdx);
+    static bool testPixelCutoutAlpha(
+        uint primId,
+        float3 invH0,
+        float3 invH1,
+        float3 invH2,
+        float2 pixelCenter,
+        inout uint localMaskHits);
+    static void flushCutoutMaskHits(uint localMaskHits);
+    static void flushGlobalCutoutMaskHits();
+}
+
+public struct OpaqueOnlyPolicy : IRasterCutoutPolicy
+{
+    public static const bool kSupportCutout = false;
+
+    public static TileWorkItem loadWorkItem(uint groupIdx, uint maxWorkItemsPerBin)
+    {
+        return uActiveTileWorkList[groupIdx];
+    }
+
+    public static void initCutoutCounters() {}
+
+    public static void recordCutoutQuad(RasterQuad rq, uint quadIdx) {}
+
+    public static bool testPixelCutoutAlpha(
+        uint primId,
+        float3 invH0,
+        float3 invH1,
+        float3 invH2,
+        float2 pixelCenter,
+        inout uint localMaskHits)
+    {
+        return true;
+    }
+
+    public static void flushCutoutMaskHits(uint localMaskHits) {}
+
+    public static void flushGlobalCutoutMaskHits() {}
+}
+
+public struct CutoutEnabledPolicy : IRasterCutoutPolicy
+{
+    public static const bool kSupportCutout = true;
+
+    public static TileWorkItem loadWorkItem(uint groupIdx, uint maxWorkItemsPerBin)
+    {
+        return uActiveTileWorkList[maxWorkItemsPerBin - 1u - groupIdx];
+    }
+
+    public static void initCutoutCounters()
+    {
+        g_CutoutCount = 0u;
+        g_CutoutOverflow = 0u;
+        if (kEnableDiagCounters != 0u)
+        {
+            g_WgCutoutMaskHits = 0u;
+        }
+    }
+
+    public static void recordCutoutQuad(RasterQuad rq, uint quadIdx)
+    {
+        if (getRasterRenderLayer(rq) == RENDER_LAYER_CUTOUT)
+        {
+            uint dst = 0u;
+            InterlockedAdd(g_CutoutCount, 1u, dst);
+            if (dst < kCutoutCompactCap)
+            {
+                g_CutoutIndices[dst] = quadIdx;
+            }
+            else
+            {
+                g_CutoutOverflow = 1u;
+            }
+        }
+    }
+
+    public static bool testPixelCutoutAlpha(
+        uint primId,
+        float3 invH0,
+        float3 invH1,
+        float3 invH2,
+        float2 pixelCenter,
+        inout uint localMaskHits)
+    {
+        let gq = loadGeneralQuadForPrim(primId);
+        float2 duvDx;
+        float2 duvDy;
+        let quadUv = solveScreenToPlaneUv(invH0, invH1, invH2, pixelCenter, duvDx, duvDy);
+
+        var maskRes = CUTOUT_MASK_INDETERMINATE;
+        if (!isGeneralLodCanStretch(gq)
+            && kEnableCutoutAlphaMask != 0u
+            && isCutoutMaskMip0(duvDx, duvDy))
+        {
+            let maskId = getCutoutMaskId(gq, uMaterials);
+            maskRes = testCutoutAlphaMask(uCutoutAlphaMasks, maskId, quadUv);
+        }
+
+        if (maskRes == CUTOUT_MASK_EMPTY)
+        {
+            if (kEnableDiagCounters != 0u)
+            {
+                localMaskHits++;
+            }
+            return false;
+        }
+        if (maskRes == CUTOUT_MASK_OPAQUE)
+        {
+            if (kEnableDiagCounters != 0u)
+            {
+                localMaskHits++;
+            }
+            return true;
+        }
+
+        float2 texUv;
+        float2 dtexDx;
+        float2 dtexDy;
+        evalAffineUvAndDerivs(
+            gq.uvOrigin, gq.uvAxisU, gq.uvAxisV,
+            quadUv, duvDx, duvDy, texUv, dtexDx, dtexDy, !isGeneralLodCanStretch(gq));
+        let texSlot = getGeneralTextureSlot(gq);
+        let cutoffMode = getGeneralAlphaCutoffMode(gq);
+        let threshold = cutoffMode == ALPHA_CUTOFF_0_1 ? 0.1 : 0.5;
+        let alpha = sampleGeneralAlbedoGrad(
+            texSlot, uBlockAtlas, g_Textures, texUv, dtexDx, dtexDy).a;
+        return alpha >= threshold;
+    }
+
+    public static void flushCutoutMaskHits(uint localMaskHits)
+    {
+        if (kEnableDiagCounters != 0u)
+        {
+            let wMaskHits = WaveActiveSum(localMaskHits);
+            if (WaveIsFirstLane())
+            {
+                InterlockedAdd(g_WgCutoutMaskHits, wMaskHits);
+            }
+        }
+    }
+
+    public static void flushGlobalCutoutMaskHits()
+    {
+        if (kEnableDiagCounters != 0u && g_WgCutoutMaskHits > 0u)
+        {
+            InterlockedAdd(uDiagCounters[DIAG_CUTOUT_MASK_HITS], g_WgCutoutMaskHits);
+        }
+    }
+}
 
 void updateSubblockAndTileMinDepth(
     uint gtid,
@@ -141,7 +286,8 @@ void classifyBatch(
     uint warpId,
     uint laneId,
     uint subblockId,
-    float2 sbOrigin,
+    uint tileOriginX,
+    uint tileOriginY,
     uint batchCount,
     uint targetLayer,
     inout uint localEarlyZPruned,
@@ -149,6 +295,10 @@ void classifyBatch(
     inout uint localSlotsAccepted
 )
 {
+    let sbOrigin = float2(
+        float(tileOriginX + (subblockId & 3u) * 8u),
+        float(tileOriginY + (subblockId >> 2u) * 4u)
+    );
     for (uint q = warpId; q < batchCount; q += 4u)
     {
         let rq = g_Batch[q];
@@ -164,14 +314,17 @@ void classifyBatch(
         {
             if (maxZBits <= g_SubblockMinDepth[subblockId])
             {
-                localEarlyZPruned++;
+                if (kEnableDiagCounters != 0u)
+                {
+                    localEarlyZPruned++;
+                }
             }
             else
             {
                 covered = testSubblockEdges8x4WithTrivial(rq, sbOrigin, trivial);
             }
         }
-        else
+        else if (kEnableDiagCounters != 0u)
         {
             localEarlyZPruned++;
         }
@@ -184,8 +337,11 @@ void classifyBatch(
             {
                 g_BatchMasks[q] = mask;
                 g_BatchTrivialMasks[q] = trivialMask;
-                localSlotsTested += 32u;
-                localSlotsAccepted += countbits(mask);
+                if (kEnableDiagCounters != 0u)
+                {
+                    localSlotsTested += 32u;
+                    localSlotsAccepted += countbits(mask);
+                }
             }
         }
         else
@@ -193,13 +349,16 @@ void classifyBatch(
             if (covered)
             {
                 InterlockedOr(g_BatchMasks[q], 1u << subblockId);
-                localSlotsAccepted++;
+                if (kEnableDiagCounters != 0u)
+                {
+                    localSlotsAccepted++;
+                }
             }
             if (trivial)
             {
                 InterlockedOr(g_BatchTrivialMasks[q], 1u << subblockId);
             }
-            if (laneId == 0u)
+            if (laneId == 0u && kEnableDiagCounters != 0u)
             {
                 localSlotsTested += 32u;
             }
@@ -207,7 +366,7 @@ void classifyBatch(
     }
 }
 
-void rasterizeBatch(
+void rasterizeBatch<TCutout : IRasterCutoutPolicy>(
     uint laneId,
     uint tileOriginX,
     uint tileOriginY,
@@ -230,10 +389,10 @@ void rasterizeBatch(
         {
             continue;
         }
-        let rq = g_Batch[q];
         let trivialMask = g_BatchTrivialMasks[q];
 
         // Static 2x2 checkerboard ownership: each warp owns 8 permanently disjoint subblocks.
+        // Read g_Batch[q] fields lazily from LDS instead of holding 144B RasterQuad live in VGPRs.
         while (sbMask != 0u)
         {
             let sb = firstbitlow(sbMask);
@@ -248,68 +407,37 @@ void rasterizeBatch(
             if (px < width && py < height)
             {
                 let p = float3(float(px) + 0.5, float(py) + 0.5, 1.0);
-                if (isTrivial || testFiveEdges(rq, p))
+                if (isTrivial || testFiveEdges(g_Batch[q], p))
                 {
-                    let revZ = clamp(dot(rq.depthPlane, p), 0.0, 1.0);
+                    let revZ = clamp(dot(g_Batch[q].depthPlane, p), 0.0, 1.0);
                     let revZBits = asuint(revZ);
                     let localIdx = sb * 32u + laneId;
                     let curDepth = g_TileDepth[localIdx];
+                    let primId = g_Batch[q].primId;
 
-                    if (revZ > 0.0 && (revZBits > curDepth || (revZBits == curDepth && rq.primId > g_TilePrim[localIdx])))
+                    if (revZ > 0.0 && (revZBits > curDepth || (revZBits == curDepth && primId > g_TilePrim[localIdx])))
                     {
                         var passesAlpha = true;
-#if LARRABEE_OPAQUE_ONLY == 0
-                        if (isCutoutPass)
+                        if (TCutout.kSupportCutout && isCutoutPass)
                         {
-                            let gq = loadGeneralQuadForPrim(rq.primId);
-                            float2 duvDx;
-                            float2 duvDy;
-                            let quadUv = solveScreenToPlaneUv(
-                                rq.invH_row0, rq.invH_row1, rq.invH_row2, p.xy, duvDx, duvDy);
-
-                            var maskRes = CUTOUT_MASK_INDETERMINATE;
-                            if (!isGeneralLodCanStretch(gq)
-                                && kEnableCutoutAlphaMask != 0u
-                                && isCutoutMaskMip0(duvDx, duvDy))
-                            {
-                                let maskId = getCutoutMaskId(gq, uMaterials);
-                                maskRes = testCutoutAlphaMask(uCutoutAlphaMasks, maskId, quadUv);
-                            }
-
-                            if (maskRes == CUTOUT_MASK_EMPTY)
-                            {
-                                localMaskHits++;
-                                passesAlpha = false;
-                            }
-                            else if (maskRes == CUTOUT_MASK_OPAQUE)
-                            {
-                                localMaskHits++;
-                            }
-                            else
-                            {
-                                float2 texUv;
-                                float2 dtexDx;
-                                float2 dtexDy;
-                                evalAffineUvAndDerivs(
-                                    gq.uvOrigin, gq.uvAxisU, gq.uvAxisV,
-                                    quadUv, duvDx, duvDy, texUv, dtexDx, dtexDy, !isGeneralLodCanStretch(gq));
-                                let texSlot = getGeneralTextureSlot(gq);
-                                let cutoffMode = getGeneralAlphaCutoffMode(gq);
-                                let threshold = cutoffMode == ALPHA_CUTOFF_0_1 ? 0.1 : 0.5;
-                                let alpha = texSlot == 0u
-                                    ? uBlockAtlas.SampleGrad(texUv, dtexDx, dtexDy).a
-                                    : g_Textures[NonUniformResourceIndex(texSlot)].SampleGrad(texUv, dtexDx, dtexDy).a;
-                                passesAlpha = alpha >= threshold;
-                            }
+                            passesAlpha = TCutout.testPixelCutoutAlpha(
+                                primId,
+                                g_Batch[q].invH_row0,
+                                g_Batch[q].invH_row1,
+                                g_Batch[q].invH_row2,
+                                p.xy,
+                                localMaskHits);
                         }
-#endif
 
                         if (passesAlpha)
                         {
                             // Disjoint 2x2 checkerboard subblock ownership guarantees no pixel race.
                             g_TileDepth[localIdx] = revZBits;
-                            g_TilePrim[localIdx] = rq.primId;
-                            localSharedAtomics++;
+                            g_TilePrim[localIdx] = primId;
+                            if (kEnableDiagCounters != 0u)
+                            {
+                                localSharedAtomics++;
+                            }
                             wroteAnyPixel = true;
                             sbWrote = true;
                         }
@@ -331,21 +459,15 @@ void rasterizeBatch(
     }
 }
 
-[shader("compute")]
-[numthreads(128, 1, 1)]
-void rasterLarrabeeMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
+void rasterLarrabeeKernel<TCutout : IRasterCutoutPolicy>(uint3 wgid, uint gtid)
 {
     let frame = uFrame[0];
     let width = frame.viewportAndTiles.x;
     let height = frame.viewportAndTiles.y;
     let numTilesX = frame.viewportAndTiles.z;
-
-#if LARRABEE_OPAQUE_ONLY == 1
-    let work = uActiveTileWorkList[wgid.x];
-#else
     let maxWorkItemsPerBin = uint(max(frame.timingAndClip.w, 1.0));
-    let work = uActiveTileWorkList[maxWorkItemsPerBin - 1u - wgid.x];
-#endif
+
+    let work = TCutout.loadWorkItem(wgid.x, maxWorkItemsPerBin);
     let tileId = work.tileId;
     let tileOriginX = (tileId % numTilesX) * kTileW;
     let tileOriginY = (tileId / numTilesX) * kTileH;
@@ -353,17 +475,16 @@ void rasterLarrabeeMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
 
     if (gtid == 0u)
     {
-#if LARRABEE_OPAQUE_ONLY == 0
-        g_CutoutCount = 0u;
-        g_CutoutOverflow = 0u;
-        g_WgCutoutMaskHits = 0u;
-#endif
+        TCutout.initCutoutCounters();
         g_WgWroteInInterval = 0u;
-        g_WgSharedAtomics = 0u;
-        g_WgEarlyZPruned = 0u;
-        g_WgSlotsTested = 0u;
-        g_WgSlotsAccepted = 0u;
         g_DirtySbMask = 0u;
+        if (kEnableDiagCounters != 0u)
+        {
+            g_WgSharedAtomics = 0u;
+            g_WgEarlyZPruned = 0u;
+            g_WgSlotsTested = 0u;
+            g_WgSlotsAccepted = 0u;
+        }
     }
 
     // 1. Preload global visBuffer into uint32 SoA Subblock-Major shared memory (Spec 4.4).
@@ -388,10 +509,6 @@ void rasterLarrabeeMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
     let laneId = gtid & 31u;
     let subblockId = laneId; // 32 subblocks (4x8 grid of 8x4 pixels)
     let warpSubblockMask = (0x05050505u << (warpId & 1u)) << ((warpId >> 1u) * 4u);
-    let sbOrigin = float2(
-        float(tileOriginX + (subblockId & 3u) * 8u),
-        float(tileOriginY + (subblockId >> 2u) * 4u)
-    );
 
     updateSubblockAndTileMinDepth(gtid, laneId, warpSubblockMask);
 
@@ -411,36 +528,20 @@ void rasterLarrabeeMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
         if (gtid < batchCount)
         {
             let quadIdx = uTileQuadIndices[work.quadOffset + batchStart + gtid];
-            let rq = uRasterQuads[quadIdx];
-            g_Batch[gtid] = rq;
+            g_Batch[gtid] = uRasterQuads[quadIdx];
             g_BatchMasks[gtid] = 0u;
             g_BatchTrivialMasks[gtid] = 0u;
-
-#if LARRABEE_OPAQUE_ONLY == 0
-            if (getRasterRenderLayer(rq) == RENDER_LAYER_CUTOUT)
-            {
-                uint dst = 0u;
-                InterlockedAdd(g_CutoutCount, 1u, dst);
-                if (dst < kCutoutCompactCap)
-                {
-                    g_CutoutIndices[dst] = quadIdx;
-                }
-                else
-                {
-                    g_CutoutOverflow = 1u;
-                }
-            }
-#endif
+            TCutout.recordCutoutQuad(g_Batch[gtid], quadIdx);
         }
         GroupMemoryBarrierWithGroupSync();
 
         classifyBatch(
-            warpId, laneId, subblockId, sbOrigin, batchCount, RENDER_LAYER_OPAQUE,
+            warpId, laneId, subblockId, tileOriginX, tileOriginY, batchCount, RENDER_LAYER_OPAQUE,
             localEarlyZPruned, localSlotsTested, localSlotsAccepted);
         GroupMemoryBarrierWithGroupSync();
 
         var wroteAnyPixel = false;
-        rasterizeBatch(
+        rasterizeBatch<TCutout>(
             laneId, tileOriginX, tileOriginY, width, height, batchCount, warpSubblockMask,
             false, localSharedAtomics, localMaskHits, wroteAnyPixel, dirtySbMask);
 
@@ -463,9 +564,8 @@ void rasterLarrabeeMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
         batchIdx++;
     }
 
-#if LARRABEE_OPAQUE_ONLY == 0
-    // 3. Subpass 1: Cutout quads (skipped completely when g_CutoutCount == 0).
-    if (g_CutoutCount > 0u)
+    // 3. Subpass 1: Cutout quads (compile-time stripped for OpaqueOnlyPolicy, skipped at runtime when g_CutoutCount == 0).
+    if (TCutout.kSupportCutout && g_CutoutCount > 0u)
     {
         updateSubblockAndTileMinDepth(gtid, laneId, warpSubblockMask);
 
@@ -488,18 +588,17 @@ void rasterLarrabeeMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
             GroupMemoryBarrierWithGroupSync();
 
             classifyBatch(
-                warpId, laneId, subblockId, sbOrigin, batchCount, RENDER_LAYER_CUTOUT,
+                warpId, laneId, subblockId, tileOriginX, tileOriginY, batchCount, RENDER_LAYER_CUTOUT,
                 localEarlyZPruned, localSlotsTested, localSlotsAccepted);
             GroupMemoryBarrierWithGroupSync();
 
             var unusedWrote = false;
-            rasterizeBatch(
+            rasterizeBatch<TCutout>(
                 laneId, tileOriginX, tileOriginY, width, height, batchCount, warpSubblockMask,
                 true, localSharedAtomics, localMaskHits, unusedWrote, dirtySbMask);
             GroupMemoryBarrierWithGroupSync();
         }
     }
-#endif
 
     // 4. Dual-mode writeout (Spec 4.4 & 5.3) — skip clean subblocks via dirtySbMask.
     if (ActiveSubgroupMath.isWave32())
@@ -547,48 +646,55 @@ void rasterLarrabeeMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
         }
     }
 
-    // 5. Wave-summed diagnostic flush (1 global atomic per WG).
-    let wAtomics = WaveActiveSum(localSharedAtomics);
-#if LARRABEE_OPAQUE_ONLY == 0
-    let wMaskHits = WaveActiveSum(localMaskHits);
-#endif
-    let wEarlyZ = WaveActiveSum(localEarlyZPruned);
-    let wTested = WaveActiveSum(localSlotsTested);
-    let wAccepted = WaveActiveSum(localSlotsAccepted);
-    if (WaveIsFirstLane())
+    // 5. Wave-summed diagnostic flush (1 global atomic per WG, folded away when kEnableDiagCounters == 0u).
+    if (kEnableDiagCounters != 0u)
     {
-        InterlockedAdd(g_WgSharedAtomics, wAtomics);
-#if LARRABEE_OPAQUE_ONLY == 0
-        InterlockedAdd(g_WgCutoutMaskHits, wMaskHits);
-#endif
-        InterlockedAdd(g_WgEarlyZPruned, wEarlyZ);
-        InterlockedAdd(g_WgSlotsTested, wTested);
-        InterlockedAdd(g_WgSlotsAccepted, wAccepted);
-    }
-    GroupMemoryBarrierWithGroupSync();
-    if (gtid == 0u)
-    {
-        if (g_WgSharedAtomics > 0u)
+        let wAtomics = WaveActiveSum(localSharedAtomics);
+        let wEarlyZ = WaveActiveSum(localEarlyZPruned);
+        let wTested = WaveActiveSum(localSlotsTested);
+        let wAccepted = WaveActiveSum(localSlotsAccepted);
+        if (WaveIsFirstLane())
         {
-            InterlockedAdd(uDiagCounters[DIAG_RASTER_SHARED_ATOMICS], g_WgSharedAtomics);
+            InterlockedAdd(g_WgSharedAtomics, wAtomics);
+            InterlockedAdd(g_WgEarlyZPruned, wEarlyZ);
+            InterlockedAdd(g_WgSlotsTested, wTested);
+            InterlockedAdd(g_WgSlotsAccepted, wAccepted);
         }
-#if LARRABEE_OPAQUE_ONLY == 0
-        if (g_WgCutoutMaskHits > 0u)
+        TCutout.flushCutoutMaskHits(localMaskHits);
+        GroupMemoryBarrierWithGroupSync();
+        if (gtid == 0u)
         {
-            InterlockedAdd(uDiagCounters[DIAG_CUTOUT_MASK_HITS], g_WgCutoutMaskHits);
-        }
-#endif
-        if (g_WgEarlyZPruned > 0u)
-        {
-            InterlockedAdd(uDiagCounters[DIAG_SUBBLOCK_EARLYZ_PRUNED], g_WgEarlyZPruned);
-        }
-        if (g_WgSlotsTested > 0u)
-        {
-            InterlockedAdd(uDiagCounters[DIAG_SUBBLOCK_SLOTS_TESTED], g_WgSlotsTested);
-        }
-        if (g_WgSlotsAccepted > 0u)
-        {
-            InterlockedAdd(uDiagCounters[DIAG_SUBBLOCK_SLOTS_ACCEPTED], g_WgSlotsAccepted);
+            if (g_WgSharedAtomics > 0u)
+            {
+                InterlockedAdd(uDiagCounters[DIAG_RASTER_SHARED_ATOMICS], g_WgSharedAtomics);
+            }
+            TCutout.flushGlobalCutoutMaskHits();
+            if (g_WgEarlyZPruned > 0u)
+            {
+                InterlockedAdd(uDiagCounters[DIAG_SUBBLOCK_EARLYZ_PRUNED], g_WgEarlyZPruned);
+            }
+            if (g_WgSlotsTested > 0u)
+            {
+                InterlockedAdd(uDiagCounters[DIAG_SUBBLOCK_SLOTS_TESTED], g_WgSlotsTested);
+            }
+            if (g_WgSlotsAccepted > 0u)
+            {
+                InterlockedAdd(uDiagCounters[DIAG_SUBBLOCK_SLOTS_ACCEPTED], g_WgSlotsAccepted);
+            }
         }
     }
+}
+
+[shader("compute")]
+[numthreads(128, 1, 1)]
+void rasterLarrabeeMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
+{
+    rasterLarrabeeKernel<OpaqueOnlyPolicy>(wgid, gtid);
+}
+
+[shader("compute")]
+[numthreads(128, 1, 1)]
+void rasterLarrabeeCutoutMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
+{
+    rasterLarrabeeKernel<CutoutEnabledPolicy>(wgid, gtid);
 }

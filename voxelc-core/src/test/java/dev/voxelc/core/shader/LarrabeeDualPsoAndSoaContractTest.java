@@ -29,11 +29,11 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * Contract tests for Route A Phase 2 ({@code raster_larrabee.slang} uint32 SoA + Dual-PSO split):
+ * Contract tests for {@code raster_larrabee.slang} uint32 SoA + Dual-PSO specialization:
  * <ul>
- *   <li>SPIR-V 1.5 compilation under {@code LARRABEE_OPAQUE_ONLY=1} and {@code 0}</li>
+ *   <li>SPIR-V 1.5 compilation for {@code rasterLarrabeeMain} (OpaqueOnlyPolicy) and {@code rasterLarrabeeCutoutMain} (CutoutEnabledPolicy)</li>
  *   <li>{@code g_TileDepth[1024]} / {@code g_TilePrim[1024]} uint32 SoA LDS layout</li>
- *   <li>Cutout/texture stripping in {@code LARRABEE_OPAQUE_ONLY=1}</li>
+ *   <li>Elimination of {@code #if LARRABEE_OPAQUE_ONLY} binding drift via {@code IRasterCutoutPolicy}</li>
  *   <li>{@code kTileFlagHasCutout} routing in {@code quad_setup_common.slang} and {@code tile_prefix_sum.slang}</li>
  *   <li>{@link ComputePassId#RASTER_LARRABEE_CUTOUT} and {@link VulkanFrameExecutor#indirectRasterLarrabeeCutoutOffset(int)}</li>
  * </ul>
@@ -56,18 +56,17 @@ final class LarrabeeDualPsoAndSoaContractTest {
 
     @ParameterizedTest
     @CsvSource({
-            "1, 0, 0",
-            "1, 1, 0",
-            "1, 0, 1",
-            "0, 0, 0",
-            "0, 1, 0",
-            "0, 0, 1"
+            "rasterLarrabeeMain, 0, 0",
+            "rasterLarrabeeMain, 1, 0",
+            "rasterLarrabeeMain, 0, 1",
+            "rasterLarrabeeCutoutMain, 0, 0",
+            "rasterLarrabeeCutoutMain, 1, 0",
+            "rasterLarrabeeCutoutMain, 0, 1"
     })
-    void rasterLarrabeeCompilesUnderOpaqueOnlyAndWithCutoutMacros(
-            String opaqueOnly, String useVisR64Image, String useSharedInt64Atomics) {
+    void rasterLarrabeeCompilesUnderOpaqueOnlyAndCutoutEntryPoints(
+            String entryPoint, String useVisR64Image, String useSharedInt64Atomics) {
         CompiledArtifact compiled = compiler.compile(CompileRequest.classpath(
-                "passes/raster_larrabee", "rasterLarrabeeMain", ShaderStage.COMPUTE, ShaderCompileOptions.spirv15(Map.of(
-                        "LARRABEE_OPAQUE_ONLY", opaqueOnly,
+                "passes/raster_larrabee", entryPoint, ShaderStage.COMPUTE, ShaderCompileOptions.spirv15(Map.of(
                         "USE_VIS_R64_IMAGE", useVisR64Image,
                         "USE_SHARED_INT64_ATOMICS", useSharedInt64Atomics
                 )))
@@ -90,12 +89,33 @@ final class LarrabeeDualPsoAndSoaContractTest {
     }
 
     @Test
-    void rasterLarrabeeOpaqueOnlyStripsCutoutAndTextureBindings() throws IOException {
+    void rasterLarrabeeReplacesMacroWithInterfacePolicyAndUnifiesDiagCountersBinding() throws IOException {
         String src = Files.readString(
                 Path.of("src/main/resources/assets/voxelc/shaders/passes/raster_larrabee.slang"),
                 StandardCharsets.UTF_8);
-        assertTrue(src.contains("LARRABEE_OPAQUE_ONLY"),
-                "raster_larrabee.slang must gate cutout/texture paths on LARRABEE_OPAQUE_ONLY");
+        assertFalse(src.contains("#if LARRABEE_OPAQUE_ONLY"),
+                "raster_larrabee.slang must replace #if LARRABEE_OPAQUE_ONLY with IRasterCutoutPolicy");
+        assertTrue(src.contains("interface IRasterCutoutPolicy"),
+                "raster_larrabee.slang must declare interface IRasterCutoutPolicy");
+        assertTrue(src.contains("OpaqueOnlyPolicy") && src.contains("CutoutEnabledPolicy"),
+                "raster_larrabee.slang must provide OpaqueOnlyPolicy and CutoutEnabledPolicy");
+        assertTrue(src.contains("kEnableDiagCounters"),
+                "raster_larrabee.slang must gate hot-loop diagnostics behind kEnableDiagCounters");
+
+        var opaquePlan = ComputePassId.RASTER_LARRABEE.descriptorPlan();
+        var cutoutPlan = ComputePassId.RASTER_LARRABEE_CUTOUT.descriptorPlan();
+        assertEquals("diagCounters", opaquePlan.bindings().get(7).name(),
+                "RASTER_LARRABEE must bind diagCounters at slot 7");
+        assertEquals("diagCounters", cutoutPlan.bindings().get(7).name(),
+                "RASTER_LARRABEE_CUTOUT must bind diagCounters at slot 7 without binding drift");
+
+        CompiledArtifact opaqueSpirv = compiler.compile(CompileRequest.classpath(
+                "passes/raster_larrabee", "rasterLarrabeeMain", ShaderStage.COMPUTE, ShaderCompileOptions.spirv15()));
+        var opaqueBindings = SpirvTestAssertions.extractDescriptorBindings(opaqueSpirv.bytecode());
+        assertFalse(opaqueBindings.contains("1:0"),
+                "rasterLarrabeeMain (OpaqueOnlyPolicy) must strip bindless set=1");
+        assertFalse(opaqueBindings.contains("0:13"),
+                "rasterLarrabeeMain (OpaqueOnlyPolicy) must strip uBlockAtlas sampler");
     }
 
     @Test

@@ -26,12 +26,12 @@
   - [x] Implement section-level `clipOrigin` + `stepX/Y/Z` precomputation, compile-time fallback path, and direction-bucket range culling in `common/config.slang`, `common/quad_setup_common.slang`, and `passes/quad_setup.slang`
   - [x] Run `./gradlew :voxelc-core:test` and `ShaderStaticMetricsReportTest` to verify `QUAD_SETUP <= 64` regs and `0/0` spill
 
-- [~] Task: Implement `FLAG_UNIFORM_LIGHT` SSBO bypass in `blit_voxel.slang` (and `blit_general.slang`)
+- [x] Task: Implement `FLAG_UNIFORM_LIGHT` SSBO bypass in `blit_voxel.slang` (and `blit_general.slang`) affd051
   - [x] Write failing shader contract tests verifying `sectionHasUniformLight(meta)` (including `lightGridSlot == 0xFFFFFFFFu` fallback) skips `uLightGridWords` reads while preserving emissive/AO/lightmap shading
-  - [ ] Implement the `UNIFORM_LIGHT` fast path in `blit_voxel.slang` and `blit_general.slang`
-  - [ ] Run `./gradlew :voxelc-core:test` and `ShaderStaticMetricsReportTest` to verify `BLIT_VOXEL <= 64` regs and `0/0` spill
+  - [x] Implement the `UNIFORM_LIGHT` fast path in `blit_voxel.slang` and `blit_general.slang`
+  - [x] Run `./gradlew :voxelc-core:test` and `ShaderStaticMetricsReportTest` to verify `BLIT_VOXEL <= 64` regs and `0/0` spill
 
-- [ ] Task: Phase Verification & Checkpoint (Refer to `workflow.md`)
+- [~] Task: Phase Verification & Checkpoint (Refer to `workflow.md`)
 
 ## Phase 3: `VisBufferSsbo` Tile-Subblock-Major Layout & Portable Wave Atomic Coalescing (FR-4 & FR-5)
 

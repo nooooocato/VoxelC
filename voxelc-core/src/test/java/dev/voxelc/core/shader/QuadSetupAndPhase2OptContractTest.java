@@ -17,6 +17,7 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -142,5 +143,44 @@ final class QuadSetupAndPhase2OptContractTest {
         CompiledArtifact scatter = compiler.compile(CompileRequest.classpath(
                 "passes/tile_scatter", "tileScatterMain", ShaderStage.COMPUTE, ShaderCompileOptions.spirv15()));
         SpirvTestAssertions.assertValidSpirv(scatter.bytecode());
+    }
+
+    @Test
+    void quadSetupUsesSectionBasisProjectionWithFallbackSwitchAndSixDirBucketing() throws IOException {
+        String configSrc = Files.readString(
+                Path.of("src/main/resources/assets/voxelc/shaders/common/config.slang"),
+                StandardCharsets.UTF_8);
+        assertTrue(configSrc.contains("USE_SECTION_BASIS_PROJECTION")
+                        && configSrc.contains("kUseSectionBasisProjection"),
+                "config.slang must expose USE_SECTION_BASIS_PROJECTION / kUseSectionBasisProjection toggle");
+
+        String commonSrc = Files.readString(
+                Path.of("src/main/resources/assets/voxelc/shaders/common/quad_setup_common.slang"),
+                StandardCharsets.UTF_8);
+        assertTrue(commonSrc.contains("public PreClipQuad preSetupClipQuadFromBasis("),
+                "quad_setup_common.slang must export preSetupClipQuadFromBasis");
+
+        String quadSetupSrc = Files.readString(
+                Path.of("src/main/resources/assets/voxelc/shaders/passes/quad_setup.slang"),
+                StandardCharsets.UTF_8);
+        assertTrue(quadSetupSrc.contains("kUseSectionBasisProjection"),
+                "quad_setup.slang must guard basis projection with kUseSectionBasisProjection");
+        assertTrue(quadSetupSrc.contains("preSetupClipQuadFromBasis("),
+                "quad_setup.slang must evaluate per-quad clip corners via 3-FMA preSetupClipQuadFromBasis");
+        assertTrue(quadSetupSrc.contains("voxelDirEnd01")
+                        && quadSetupSrc.contains("voxelDirEnd23")
+                        && quadSetupSrc.contains("voxelDirEnd45"),
+                "quad_setup.slang must consume SectionMeta 6-direction cumulative bucket bounds");
+
+        CompiledArtifact defaultCompiled = compiler.compile(CompileRequest.classpath(
+                "passes/quad_setup", "quadSetupMain", ShaderStage.COMPUTE, ShaderCompileOptions.spirv15()));
+        SpirvTestAssertions.assertValidSpirv(defaultCompiled.bytecode());
+
+        CompiledArtifact fallbackCompiled = compiler.compile(CompileRequest.classpath(
+                "passes/quad_setup", "quadSetupMain", ShaderStage.COMPUTE,
+                ShaderCompileOptions.spirv15(Map.of("USE_SECTION_BASIS_PROJECTION", "0"))));
+        SpirvTestAssertions.assertValidSpirv(fallbackCompiled.bytecode());
+        assertTrue(defaultCompiled.bytecode().length != fallbackCompiled.bytecode().length,
+                "USE_SECTION_BASIS_PROJECTION=0 must compile distinct fallback SPIR-V");
     }
 }

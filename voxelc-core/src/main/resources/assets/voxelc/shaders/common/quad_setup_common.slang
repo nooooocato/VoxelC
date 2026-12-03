@@ -146,7 +146,7 @@ public void applyDepthBiasTier(inout RasterQuad rq, uint tier)
 }
 
 [ForceInline]
-PreClipQuad preSetupClipQuadFromBasis(
+public PreClipQuad preSetupClipQuadFromBasis(
     float4 c0,
     float4 du,
     float4 dv,

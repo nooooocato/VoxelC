@@ -31,11 +31,11 @@
   - [x] Implement the `UNIFORM_LIGHT` fast path in `blit_voxel.slang` and `blit_general.slang`
   - [x] Run `./gradlew :voxelc-core:test` and `ShaderStaticMetricsReportTest` to verify `BLIT_VOXEL <= 64` regs and `0/0` spill
 
-- [~] Task: Phase Verification & Checkpoint (Refer to `workflow.md`)
+- [x] Task: Phase Verification & Checkpoint (Refer to `workflow.md`) [checkpoint: 75d4970]
 
 ## Phase 3: `VisBufferSsbo` Tile-Subblock-Major Layout & Portable Wave Atomic Coalescing (FR-4 & FR-5)
 
-- [ ] Task: Switch `VisBufferSsbo` to Tile-Subblock-Major layout (`backend_interfaces.slang`, `clear.slang`, `ViewportSizing`)
+- [~] Task: Switch `VisBufferSsbo` to Tile-Subblock-Major layout (`backend_interfaces.slang`, `clear.slang`, `ViewportSizing`)
   - [ ] Write failing unit and shader contract tests verifying bijective 32x32 Tile / 8x4 Subblock / 32-lane SSBO indexing, `ViewportSizing` padded tile buffer bytes (`totalTiles * 1024 * 8`), `VisBufferImageR64` remaining 2D, and zero raw linear indexing across passes & `voxelc_api.slang`
   - [ ] Implement Tile-Subblock-Major addressing in `VisBufferSsbo` (`common/backend_interfaces.slang` / `common/visibility.slang`), update `clear.slang`, `ViewportSizing`, and `VulkanFrameExecutor` `clear` dispatch range
   - [ ] Run `./gradlew :voxelc-core:test` to verify all VisBuffer layout and SPIR-V contract tests pass

@@ -37,5 +37,5 @@
 - **Unit Testing**: JUnit Jupiter `5.12.2` + `org.junit.platform:junit-platform-launcher`
 - **Test Doubles**: Gradle `java-test-fixtures` (`dev.voxelc.testutil.*`)
 - **Duplication Gate**: `npx jscpd` (`--threshold 3` across Java and Slang/HLSL)
-- **CI**: GitHub Actions (GPU-free headless Gradle build, JUnit 5 test suite, Slang SPIR-V contract checks, `jscpd` gate)
-- **Local GPU Debugging**: Real-GPU Minecraft 26.3 client runs (`-XX:+IgnoreUnrecognizedVMOptions`, `-XX:+AllowEnhancedClassRedefinition`, `--enable-native-access=ALL-UNNAMED`) + NVIDIA Nsight Graphics `2026.1.0`
+- **CI & Static Metrics Gate**: GitHub Actions (GPU-free headless Gradle build, JUnit 5 test suite, Slang SPIR-V/PTX `ShaderStaticMetricsReportTest` ceiling assertions, `jscpd` gate)
+- **Local GPU Debugging**: Real-GPU Minecraft 26.3 client runs (`runClientWithAgent` with `VK_KHR_pipeline_executable_properties` ISA inspection, `-XX:+IgnoreUnrecognizedVMOptions`, `-XX:+AllowEnhancedClassRedefinition`, `--enable-native-access=ALL-UNNAMED`) + NVIDIA Nsight Graphics `2026.1.0`

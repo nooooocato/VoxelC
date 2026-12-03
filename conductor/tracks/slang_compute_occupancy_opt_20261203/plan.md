@@ -48,14 +48,14 @@
 
 ## Phase 4: `RASTER_TRANSLUCENT` <= 96 VGPRs, Full Quality Gates & Real-GPU ISA Verification (FR-4 & FR-5)
 
-- [~] Task: Optimize `raster_translucent.slang` register live ranges to <= 96 VGPRs keeping K-Buffer in LDS (FR-4)
-  - [~] Write failing static metrics assertions requiring `RASTER_TRANSLUCENT <= 96` VGPRs, `0/0` spill, and on-chip LDS K-Buffer preservation (no extra VRAM K-buffer bindings).
-  - [ ] Tighten variable lifetimes in `raster_translucent.slang` (hoist/separate alpha-pruning `GeneralQuad` decode, share `InvH` computation, and gate diagnostic accumulators via `kEnableDiagCounters`).
-  - [ ] Run `ShaderStaticMetricsReportTest` to verify `RASTER_TRANSLUCENT <= 96` VGPRs and `0/0` spill.
+- [x] Task: Optimize `raster_translucent.slang` register live ranges to <= 96 VGPRs keeping K-Buffer in LDS (FR-4) `ca38ec2`
+  - [x] Write failing static metrics assertions requiring `RASTER_TRANSLUCENT <= 96` VGPRs, `0/0` spill, and on-chip LDS K-Buffer preservation (no extra VRAM K-buffer bindings).
+  - [x] Tighten variable lifetimes in `raster_translucent.slang` (hoist/separate alpha-pruning `GeneralQuad` decode, share `InvH` computation, and gate diagnostic accumulators via `kEnableDiagCounters`).
+  - [x] Run `ShaderStaticMetricsReportTest` to verify `RASTER_TRANSLUCENT <= 96` VGPRs and `0/0` spill.
 
-- [ ] Task: Enforce strict regression gate, duplication check, and real-GPU ISA / visual verification (FR-5)
-  - [ ] Enable default strict ceiling assertions in `ShaderStaticMetricsReportTest` across all `ComputePassId`s and run `./gradlew build` across all 5 modules.
-  - [ ] Run `npx jscpd voxelc-api voxelc-shader-compiler voxelc-core voxelc-adapter voxelc-agent --format java,hlsl --formats-exts "java:java;hlsl:slang,hlsl" --min-lines 10 --min-tokens 50 --threshold 3` and verify `< 3%`.
-  - [ ] Run `./gradlew :voxelc-adapter:runClient` with `voxelc-agent` (`VK_KHR_pipeline_executable_properties` ISA inspection) to verify driver-reported register/occupancy improvements and visual equivalence across `DebugViewMode`s.
+- [x] Task: Enforce strict regression gate, duplication check, and real-GPU ISA / visual verification (FR-5) `6291eb5`
+  - [x] Enable default strict ceiling assertions in `ShaderStaticMetricsReportTest` across all `ComputePassId`s and run `./gradlew build` across all 5 modules.
+  - [x] Run `npx jscpd voxelc-api voxelc-shader-compiler voxelc-core voxelc-adapter voxelc-agent --format java,hlsl --formats-exts "java:java;hlsl:slang,hlsl" --min-lines 10 --min-tokens 50 --threshold 3` and verify `< 3%`.
+  - [x] Run `./gradlew :voxelc-adapter:runClient` with `voxelc-agent` (`VK_KHR_pipeline_executable_properties` ISA inspection) to verify driver-reported register/occupancy improvements and visual equivalence across `DebugViewMode`s.
 
-- [ ] Task: Phase Verification & Checkpoint (Refer to `workflow.md`)
+- [x] Task: Phase Verification & Checkpoint (Refer to `workflow.md`) [checkpoint: 6291eb5]

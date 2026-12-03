@@ -15,22 +15,22 @@
 
 ## Phase 2: Slang Specialization Constants, Subgroup Pruning & <= 64 VGPRs on `RASTER_LARRABEE` / `BLIT_VOXEL` (FR-3 & FR-4)
 
-- [~] Task: Add `kEnableDiagCounters` (`[[vk::constant_id(3)]]`) and enforce compile-time Wave32 pruning (FR-3)
-  - [~] Write failing unit tests for `SpecializationConstants` (`constant_id = 3`, `VkSpecializationInfo` layout) and SPIR-V contract tests verifying `kEnableDiagCounters` specialization constant emission and zero dead non-Wave32 fallback instructions when `kProfileWave32 == true`.
-  - [ ] Add `[[vk::constant_id(3)]] public const uint kEnableDiagCounters` in `common/config.slang`, wire `enableDiagCounters` into `SpecializationConstants.java` and `VulkanComputePipelineSet`, and ensure `ISubgroupMath` in `common/backend_interfaces.slang` evaluates compile-time constants cleanly.
-  - [ ] Run `:voxelc-core:test` to verify tests pass.
+- [x] Task: Add `kEnableDiagCounters` (`[[vk::constant_id(3)]]`) and enforce compile-time Wave32 pruning (FR-3) `da0ef55`
+  - [x] Write failing unit tests for `SpecializationConstants` (`constant_id = 3`, `VkSpecializationInfo` layout) and SPIR-V contract tests verifying `kEnableDiagCounters` specialization constant emission and zero dead non-Wave32 fallback instructions when `kProfileWave32 == true`.
+  - [x] Add `[[vk::constant_id(3)]] public const uint kEnableDiagCounters` in `common/config.slang`, wire `enableDiagCounters` into `SpecializationConstants.java` and `VulkanComputePipelineSet`, and ensure `ISubgroupMath` in `common/backend_interfaces.slang` evaluates compile-time constants cleanly.
+  - [x] Run `:voxelc-core:test` to verify tests pass.
 
-- [ ] Task: Refactor `raster_larrabee.slang` to Slang `interface` policy & push `RASTER_LARRABEE` <= 64 VGPRs (FR-3 & FR-4)
-  - [ ] Write failing contract & metrics assertions verifying `raster_larrabee.slang` eliminates `#if LARRABEE_OPAQUE_ONLY` binding drift via Slang `interface`/generic policy and compiles `RASTER_LARRABEE` to `<= 64` VGPRs with `0/0` spill under `IMR_SSBO_MINMAX` / `sm_86`.
-  - [ ] Introduce `IRasterCutoutPolicy` (`OpaqueOnlyPolicy` / `CutoutEnabledPolicy`) in `raster_larrabee.slang`, gate hot-loop diagnostic accumulators behind `kEnableDiagCounters`, and tighten inner-loop live ranges.
-  - [ ] Run `:voxelc-core:test` and `ShaderStaticMetricsReportTest` to verify `RASTER_LARRABEE <= 64` VGPRs and zero regressions.
+- [x] Task: Refactor `raster_larrabee.slang` to Slang `interface` policy & push `RASTER_LARRABEE` <= 64 VGPRs (FR-3 & FR-4) `99803d2`
+  - [x] Write failing contract & metrics assertions verifying `raster_larrabee.slang` eliminates `#if LARRABEE_OPAQUE_ONLY` binding drift via Slang `interface`/generic policy and compiles `RASTER_LARRABEE` to `<= 64` VGPRs with `0/0` spill under `IMR_SSBO_MINMAX` / `sm_86`.
+  - [x] Introduce `IRasterCutoutPolicy` (`OpaqueOnlyPolicy` / `CutoutEnabledPolicy`) in `raster_larrabee.slang`, gate hot-loop diagnostic accumulators behind `kEnableDiagCounters`, and tighten inner-loop live ranges.
+  - [x] Run `:voxelc-core:test` and `ShaderStaticMetricsReportTest` to verify `RASTER_LARRABEE <= 64` VGPRs and zero regressions.
 
-- [ ] Task: Stream-accumulate 3x3 `LightGrid` weights in `blit_voxel.slang` to reach <= 64 VGPRs (FR-4)
-  - [ ] Write failing shader contract & metrics assertions verifying `blit_voxel.slang` preserves wave-coalesced `(primId, localVoxel)` `LightGrid` reads and compiles to `<= 64` VGPRs with `0/0` spill under `IMR_SSBO_MINMAX` / `sm_86`.
-  - [ ] Refactor `sampleLightGrid3x3` / `evalBSpline3x3SeamlessLight` in `blit_voxel.slang` and `common/light_sampling.slang` to stream-accumulate B-spline row weights incrementally and shorten `quadOrigin`/`edgeU`/`edgeV`/`invH0..2` live ranges.
-  - [ ] Run `:voxelc-core:test` and `ShaderStaticMetricsReportTest` to verify `BLIT_VOXEL <= 64` VGPRs and exact shader contracts.
+- [x] Task: Stream-accumulate 3x3 `LightGrid` weights in `blit_voxel.slang` to reach <= 64 VGPRs (FR-4) `dcdd8c4`
+  - [x] Write failing shader contract & metrics assertions verifying `blit_voxel.slang` preserves wave-coalesced `(primId, localVoxel)` `LightGrid` reads and compiles to `<= 64` VGPRs with `0/0` spill under `IMR_SSBO_MINMAX` / `sm_86`.
+  - [x] Refactor `sampleLightGrid3x3` / `evalBSpline3x3SeamlessLight` in `blit_voxel.slang` and `common/light_sampling.slang` to stream-accumulate B-spline row weights incrementally and shorten `quadOrigin`/`edgeU`/`edgeV`/`invH0..2` live ranges.
+  - [x] Run `:voxelc-core:test` and `ShaderStaticMetricsReportTest` to verify `BLIT_VOXEL <= 64` VGPRs and exact shader contracts.
 
-- [ ] Task: Phase Verification & Checkpoint (Refer to `workflow.md`)
+- [~] Task: Phase Verification & Checkpoint (Refer to `workflow.md`)
 
 ## Phase 3: Dual-PSO Split of `QUAD_SETUP` (Stream 0 Voxel vs Stream 1 General/Cutout) (FR-2)
 

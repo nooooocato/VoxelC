@@ -95,7 +95,7 @@ public final class BottleneckClassifier {
     public static BottleneckKind classify(FrameTelemetryRecord record) {
         Objects.requireNonNull(record, "record");
         double clearMs = passOrZero(record, 0);
-        double quadSetupMs = passOrZero(record, 1);
+        double quadSetupMs = passOrZero(record, 1) + passOrZero(record, 15);
         double prefixSumMs = passOrZero(record, 2);
         double scatterMs = passOrZero(record, 3);
         double rasterLarrabeeMs = passOrZero(record, 4);

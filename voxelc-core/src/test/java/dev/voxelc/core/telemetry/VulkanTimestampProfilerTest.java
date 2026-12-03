@@ -13,8 +13,8 @@ class VulkanTimestampProfilerTest {
     @Test
     void ringConstantsAndPassEnumMatchSpecSection33() {
         assertEquals(3, VulkanTimestampProfiler.FRAMES_IN_FLIGHT);
-        assertEquals(30, VulkanTimestampProfiler.QUERIES_PER_FRAME);
-        assertEquals(90, VulkanTimestampProfiler.TOTAL_QUERIES);
+        assertEquals(32, VulkanTimestampProfiler.QUERIES_PER_FRAME);
+        assertEquals(96, VulkanTimestampProfiler.TOTAL_QUERIES);
         assertEquals(FrameTelemetryRecord.PASS_COUNT, VulkanTimestampProfiler.Pass.values().length);
 
         long disjointCount = java.util.Arrays.stream(VulkanTimestampProfiler.Pass.values())
@@ -25,11 +25,11 @@ class VulkanTimestampProfilerTest {
         assertFalse(VulkanTimestampProfiler.Pass.FRAME_SPAN.includedInGpuTotal());
 
         assertEquals(0, VulkanTimestampProfiler.baseQueryIndex(0));
-        assertEquals(30, VulkanTimestampProfiler.baseQueryIndex(1));
-        assertEquals(60, VulkanTimestampProfiler.baseQueryIndex(2));
+        assertEquals(32, VulkanTimestampProfiler.baseQueryIndex(1));
+        assertEquals(64, VulkanTimestampProfiler.baseQueryIndex(2));
         assertEquals(0, VulkanTimestampProfiler.baseQueryIndex(3));
         assertEquals(25, VulkanTimestampProfiler.endQueryIndex(0, VulkanTimestampProfiler.Pass.FRAME_SPAN));
-        assertEquals(89, VulkanTimestampProfiler.endQueryIndex(2, VulkanTimestampProfiler.Pass.TRANSFER));
+        assertEquals(95, VulkanTimestampProfiler.endQueryIndex(2, VulkanTimestampProfiler.Pass.QUAD_SETUP_GENERAL));
     }
 
     @Test

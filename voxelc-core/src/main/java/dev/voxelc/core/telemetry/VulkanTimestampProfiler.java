@@ -6,18 +6,18 @@ import java.util.Objects;
 import org.lwjgl.vulkan.VK10;
 
 /**
- * Triple-buffered Vulkan GPU timestamp profiler ({@code 3 frames x 30 queries = 90 queries})
+ * Triple-buffered Vulkan GPU timestamp profiler ({@code 3 frames x 32 queries = 96 queries})
  * with 17-ordinal {@link Pass} tracking, {@code measuredPassesMask}, and strict exclusion of nested
  * {@link Pass#HIZ_BUILD} and enclosing {@link Pass#FRAME_SPAN} from {@code gpuTotalMs}
- * (Spec Sections 3.3 &amp; 5.3, plus FR-5 {@link Pass#TRANSFER}/{@link Pass#QUAD_SETUP_DYNAMIC}).
+ * (Spec Sections 3.3 &amp; 5.3, plus {@link Pass#TRANSFER}/{@link Pass#QUAD_SETUP_DYNAMIC}/{@link Pass#QUAD_SETUP_GENERAL}).
  */
 public final class VulkanTimestampProfiler {
 
     /** Number of buffered frame slots in the query ring. */
     public static final int FRAMES_IN_FLIGHT = 3;
-    /** Number of timestamp queries per frame slot (15 start/end pairs). */
-    public static final int QUERIES_PER_FRAME = 30;
-    /** Total queries allocated in the Vulkan {@code VkQueryPool} ({@code 3 * 30 = 90}). */
+    /** Number of timestamp queries per frame slot (16 start/end pairs). */
+    public static final int QUERIES_PER_FRAME = 32;
+    /** Total queries allocated in the Vulkan {@code VkQueryPool} ({@code 3 * 32 = 96}). */
     public static final int TOTAL_QUERIES = FRAMES_IN_FLIGHT * QUERIES_PER_FRAME;
     /** Non-blocking 64-bit readback flags required by Spec Section 3.3. */
     public static final int READBACK_FLAGS =
@@ -25,12 +25,12 @@ public final class VulkanTimestampProfiler {
 
     /**
      * 17-ordinal GPU pass enum matching {@link FrameTelemetryRecord#PASS_COUNT}.
-     * Exactly 14 passes are disjoint (summed into {@code gpuTotalMs}); {@link #HIZ_BUILD} (nested)
+     * 14 disjoint passes sum into {@code gpuTotalMs}; {@link #HIZ_BUILD} (nested)
      * and {@link #FRAME_SPAN} (enclosing) are excluded from {@code gpuTotalMs}.
      *
-     * <p>{@link #QUAD_SETUP_DYNAMIC} and {@link #TRANSFER} gained dedicated query pairs under FR-5;
-     * {@link #GBUFFER_RESOLVE} and {@link #POST_PROCESS} remain ordinal placeholders without
-     * hardware queries because no such pass exists in the current pipeline.
+     * <p>{@link #QUAD_SETUP_DYNAMIC}, {@link #TRANSFER}, and {@link #QUAD_SETUP_GENERAL} have dedicated
+     * hardware query pairs; {@link #POST_PROCESS} remains an ordinal placeholder without
+     * hardware queries.
      */
     public enum Pass {
         CLEAR(0, 1, true),
@@ -48,7 +48,7 @@ public final class VulkanTimestampProfiler {
         FRAME_SPAN(24, 25, false),
         QUAD_SETUP_DYNAMIC(26, 27, true),
         TRANSFER(28, 29, true),
-        GBUFFER_RESOLVE(-1, -1, true),
+        QUAD_SETUP_GENERAL(30, 31, true),
         POST_PROCESS(-1, -1, true);
 
         private final int startQueryOffset;

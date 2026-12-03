@@ -182,10 +182,12 @@ public final class VulkanFrameExecutor {
         // Pass 1a: quad_setup (Stream 0 Voxel) + quad_setup_general (Stream 1 General/Cutout, barrier-free)
         markTs(timestampSink, VulkanTimestampProfiler.Pass.QUAD_SETUP, true);
         recordQuadSetup(ctx, activeSectionSlots);
-        if (hasStaticGeneralQuads) {
-            recordQuadSetupGeneral(ctx, activeSectionSlots);
-        }
         markTs(timestampSink, VulkanTimestampProfiler.Pass.QUAD_SETUP, false);
+        if (hasStaticGeneralQuads) {
+            markTs(timestampSink, VulkanTimestampProfiler.Pass.QUAD_SETUP_GENERAL, true);
+            recordQuadSetupGeneral(ctx, activeSectionSlots);
+            markTs(timestampSink, VulkanTimestampProfiler.Pass.QUAD_SETUP_GENERAL, false);
+        }
 
         // Pass 1b: quad_setup_dynamic (Stream 2 dynamic entities, block entities, particles).
         // No barrier needed between 1a and 1b: both share buffers only via atomics and disjoint setupIdx.

@@ -93,7 +93,7 @@ class VulkanTimestampProfilerTransferTest {
                         + VulkanTimestampProfiler.Pass.QUAD_SETUP_DYNAMIC.startQueryOffset(),
                 VulkanTimestampProfiler.startQueryIndex(1L, VulkanTimestampProfiler.Pass.QUAD_SETUP_DYNAMIC));
         assertThrows(IllegalArgumentException.class,
-                () -> VulkanTimestampProfiler.startQueryIndex(0L, VulkanTimestampProfiler.Pass.GBUFFER_RESOLVE));
+                () -> VulkanTimestampProfiler.startQueryIndex(0L, VulkanTimestampProfiler.Pass.POST_PROCESS));
     }
 
     private static void writePair(long[] out, VulkanTimestampProfiler.Pass pass, long start, long end, long avail) {

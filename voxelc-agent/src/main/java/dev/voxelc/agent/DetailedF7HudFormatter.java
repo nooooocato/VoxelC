@@ -19,6 +19,8 @@ public final class DetailedF7HudFormatter implements DetailedHudProvider {
     private static final int TRANSFER_PASS_ORDINAL = 14;
     /** Ordinal of {@code VulkanTimestampProfiler.Pass.QUAD_SETUP_DYNAMIC}. */
     private static final int QUAD_SETUP_DYNAMIC_PASS_ORDINAL = 13;
+    /** Ordinal of {@code VulkanTimestampProfiler.Pass.QUAD_SETUP_GENERAL}. */
+    private static final int QUAD_SETUP_GENERAL_PASS_ORDINAL = 15;
 
     private final FrameTelemetryRing ring;
 
@@ -92,6 +94,7 @@ public final class DetailedF7HudFormatter implements DetailedHudProvider {
                         + " UpCopies=" + r.pcieCopyCount(),
                 "[VoxelC|GPU] Total=" + gpuTotalStr + " Span=" + gpuSpanStr + " Unattributed=" + unattributedStr,
                 "[VoxelC|Pass0] Clear=" + passStr(r, 0, active) + " QuadSetup=" + passStr(r, 1, active)
+                        + " QsGen=" + passStr(r, QUAD_SETUP_GENERAL_PASS_ORDINAL, active)
                         + " QsDyn=" + passStr(r, QUAD_SETUP_DYNAMIC_PASS_ORDINAL, active),
                 "[VoxelC|Pass2] PrefixSum=" + passStr(r, 2, active) + " Scatter=" + passStr(r, 3, active),
                 "[VoxelC|Pass3] Larrabee=" + passStr(r, 4, active) + " HiZ=" + passStr(r, 5, active)
@@ -134,7 +137,7 @@ public final class DetailedF7HudFormatter implements DetailedHudProvider {
                 "[VoxelC|Frame] Index=n/a Interval=n/a Viewport=n/a",
                 "[VoxelC|CPU] Total=n/a Staging=n/a UpCopies=n/a",
                 "[VoxelC|GPU] Total=n/a Span=n/a Unattributed=n/a",
-                "[VoxelC|Pass0] Clear=n/a QuadSetup=n/a QsDyn=n/a",
+                "[VoxelC|Pass0] Clear=n/a QuadSetup=n/a QsGen=n/a QsDyn=n/a",
                 "[VoxelC|Pass2] PrefixSum=n/a Scatter=n/a",
                 "[VoxelC|Pass3] Larrabee=n/a HiZ=n/a Phase2=n/a",
                 "[VoxelC|Pass4] BlitVoxel=n/a BlitGeneral=n/a DebugBlit=n/a",

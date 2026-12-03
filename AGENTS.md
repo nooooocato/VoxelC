@@ -37,7 +37,7 @@ Read [conductor/index.md](conductor/index.md) before making architectural or wor
 - **Three-Tier Analysis & Regression Prevention Workflow (Capture-Free First)**:
   1. **Offline Static Baseline (SPIR-V + PTX/`ptxas`)**: After every `.slang` modification, run the static metrics test to output and compare SPIR-V instruction count, branch count, LDS bytes, `ptxas` VGPR usage, and register spills in `voxelc-core/build/reports/shader-static-metrics.md` (maintain `0/0` spill as a rule):
      `​`​`powershell
-     ./gradlew :voxelc-core:test --tests dev.voxelc.core.shader.ShaderStaticMetricsReportTest -Dvoxelc.ptxas.arch=sm_86 -Dvoxelc.metrics.profile=IMR_SSBO_MINMAX --rerun-tasks --info
+     ./gradlew :voxelc-core:test --tests dev.voxelc.core.shader.ShaderStaticMetricsReportTest -Dvoxelc.ptxas.arch=sm_61 -Dvoxelc.metrics.profile=IMR_SSBO_MINMAX --rerun-tasks --info
      `​`​`
   2. **Mandatory Live Check Data Pull (`/api/shader-isa` + `/api/metrics`)**: Every runtime verification (`:voxelc-adapter:runClientWithAgent`) or phase checkpoint MUST pull live data from the Web Inspector HTTP endpoints:
      - `GET http://127.0.0.1:26300/api/shader-isa` (`VK_KHR_pipeline_executable_properties` / `PipelineExecutableInspector`) to verify real Vulkan driver register usage, spills, LDS, and occupancy cliffs (64 / 96) from final machine code (SASS / RDNA ISA).

@@ -81,7 +81,7 @@
 
 - [ ] Task: Full Quality Gate, Static Shader Metrics, Duplication Audit & Real-GPU Ultra-Far Flight Verification
   - [ ] Run `./gradlew build` across all 5 modules (`voxelc-api`, `voxelc-shader-compiler`, `voxelc-core`, `voxelc-adapter`, `voxelc-agent`)
-  - [ ] Run `./gradlew :voxelc-core:test --tests dev.voxelc.core.shader.ShaderStaticMetricsReportTest -Dvoxelc.ptxas.arch=sm_86 -Dvoxelc.metrics.profile=IMR_SSBO_MINMAX --rerun-tasks --info` and verify `0/0` spill and VGPR ceilings
+  - [ ] Run `./gradlew :voxelc-core:test --tests dev.voxelc.core.shader.ShaderStaticMetricsReportTest -Dvoxelc.ptxas.arch=sm_61 -Dvoxelc.metrics.profile=IMR_SSBO_MINMAX --rerun-tasks --info` and verify `0/0` spill and VGPR ceilings
   - [ ] Run `npx jscpd voxelc-api voxelc-shader-compiler voxelc-core voxelc-adapter voxelc-agent --format java,hlsl --formats-exts "java:java;hlsl:slang,hlsl" --min-lines 10 --min-tokens 50 --threshold 3` (`< 3%`) and audit all new/modified Java files remain `< 600` lines
   - [ ] Run `./gradlew :voxelc-adapter:runClient` (with `voxelc-agent` attached) for real-GPU verification: 64–256 chunk render distance, high-speed elytra/creative flight with zero horizon holes or lost sections, dense jungle `LOD 0 <-> LOD 1..5` Micro-LOD continuity, underground caves, `.vclod` persistence across reconnect, `F8`/`F10` mode switching, and `/api/shader-isa` occupancy checks
 

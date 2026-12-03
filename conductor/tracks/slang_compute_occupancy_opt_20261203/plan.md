@@ -1,6 +1,6 @@
 # Implementation Plan: Slang Compute Pipeline, Compile-Time Specialization & Occupancy Optimization
 
-## Phase 1: Eliminate `shadeGeneralQuadPixel` Double-Inlining & Static Metrics Gate Baseline (FR-1 & FR-5)
+## Phase 1: Eliminate `shadeGeneralQuadPixel` Double-Inlining & Static Metrics Gate Baseline (FR-1 & FR-5) [checkpoint: 73eb284]
 
 - [x] Task: Formalize `ShaderStaticMetricsReportTest` with structured SPIR-V & `ptxas` regression assertions (FR-5) `9af5963`
   - [x] Write/update unit test assertions in `ShaderStaticMetricsReportTest` covering valid SPIR-V reflection, instruction/branch metrics across all `ComputePassId`s, `0/0` spill verification when `ptxas` is present, and configurable strict threshold enforcement (`-Dvoxelc.metrics.enforce=true`).
@@ -11,12 +11,12 @@
   - [x] Extract minimal texture sampling helpers (encapsulating `texSlot == 0u ? uBlockAtlas : g_Textures[NonUniformResourceIndex(texSlot)]` exclusively around `SampleGrad` / `SampleLevel`) in `common/shading_common.slang`, and refactor `shadeGeneralQuadPixel`, `blit_general.slang`, and `raster_translucent.slang` to instantiate each shading routine once.
   - [x] Run `:voxelc-core:test` and `ShaderStaticMetricsReportTest` to verify contract tests pass and instruction/VGPR reductions are achieved.
 
-- [~] Task: Phase Verification & Checkpoint (Refer to `workflow.md`)
+- [x] Task: Phase Verification & Checkpoint (Refer to `workflow.md`)
 
 ## Phase 2: Slang Specialization Constants, Subgroup Pruning & <= 64 VGPRs on `RASTER_LARRABEE` / `BLIT_VOXEL` (FR-3 & FR-4)
 
-- [ ] Task: Add `kEnableDiagCounters` (`[[vk::constant_id(3)]]`) and enforce compile-time Wave32 pruning (FR-3)
-  - [ ] Write failing unit tests for `SpecializationConstants` (`constant_id = 3`, `VkSpecializationInfo` layout) and SPIR-V contract tests verifying `kEnableDiagCounters` specialization constant emission and zero dead non-Wave32 fallback instructions when `kProfileWave32 == true`.
+- [~] Task: Add `kEnableDiagCounters` (`[[vk::constant_id(3)]]`) and enforce compile-time Wave32 pruning (FR-3)
+  - [~] Write failing unit tests for `SpecializationConstants` (`constant_id = 3`, `VkSpecializationInfo` layout) and SPIR-V contract tests verifying `kEnableDiagCounters` specialization constant emission and zero dead non-Wave32 fallback instructions when `kProfileWave32 == true`.
   - [ ] Add `[[vk::constant_id(3)]] public const uint kEnableDiagCounters` in `common/config.slang`, wire `enableDiagCounters` into `SpecializationConstants.java` and `VulkanComputePipelineSet`, and ensure `ISubgroupMath` in `common/backend_interfaces.slang` evaluates compile-time constants cleanly.
   - [ ] Run `:voxelc-core:test` to verify tests pass.
 

@@ -40,12 +40,12 @@
   - [x] Implement Tile-Subblock-Major addressing in `VisBufferSsbo` (`common/backend_interfaces.slang` / `common/visibility.slang`), update `clear.slang`, `ViewportSizing`, and `VulkanFrameExecutor` `clear` dispatch range
   - [x] Run `./gradlew :voxelc-core:test` to verify all VisBuffer layout and SPIR-V contract tests pass
 
-- [~] Task: Implement cross-platform Wave atomic coalescing in Binning & Micro-Scatter
-  - [ ] Write failing shader contract tests verifying portable Vulkan 1.2 subgroup coalescing (`WaveActiveAllEqual` / `WaveActiveMax`) in `recordTileBins`, `tile_scatter.slang`, and Micro-Scatter with zero `WaveMatch` or unbounded `while` loops
-  - [ ] Implement single-tile wave coalescing in `quad_setup_common.slang` & `tile_scatter.slang`, and uniform-pixel / bounded `<= 2`-step reduction in `rasterizeMicroQuadOpaqueHomography`
-  - [ ] Run `./gradlew :voxelc-core:test` and `ShaderStaticMetricsReportTest` to verify SPIR-V validity and `0/0` spill
+- [x] Task: Implement cross-platform Wave atomic coalescing in Binning & Micro-Scatter f4c0507
+  - [x] Write failing shader contract tests verifying portable Vulkan 1.2 subgroup coalescing (`WaveActiveAllEqual` / `WaveActiveMax`) in `recordTileBins`, `tile_scatter.slang`, and Micro-Scatter with zero `WaveMatch` or unbounded `while` loops
+  - [x] Implement single-tile wave coalescing in `quad_setup_common.slang` & `tile_scatter.slang`, and uniform-pixel / bounded `<= 2`-step reduction in `rasterizeMicroQuadOpaqueHomography`
+  - [x] Run `./gradlew :voxelc-core:test` and `ShaderStaticMetricsReportTest` to verify SPIR-V validity and `0/0` spill
 
-- [ ] Task: Phase Verification & Checkpoint (Refer to `workflow.md`)
+- [~] Task: Phase Verification & Checkpoint (Refer to `workflow.md`)
 
 ## Phase 4: Zero-Cost Phase 2 Empty Skip, Hardware Fast Clear Sky Skip & `R32_SFLOAT` Fallback (FR-6 & FR-7)
 

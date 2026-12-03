@@ -2,12 +2,12 @@
 
 ## Phase 1: Eliminate `shadeGeneralQuadPixel` Double-Inlining & Static Metrics Gate Baseline (FR-1 & FR-5)
 
-- [ ] Task: Formalize `ShaderStaticMetricsReportTest` with structured SPIR-V & `ptxas` regression assertions (FR-5)
-  - [ ] Write/update unit test assertions in `ShaderStaticMetricsReportTest` covering valid SPIR-V reflection, instruction/branch metrics across all `ComputePassId`s, `0/0` spill verification when `ptxas` is present, and configurable strict threshold enforcement (`-Dvoxelc.metrics.enforce=true`).
-  - [ ] Run `:voxelc-core:test --tests dev.voxelc.core.shader.ShaderStaticMetricsReportTest` to confirm baseline metrics and failing strict targets before shader refactors.
+- [x] Task: Formalize `ShaderStaticMetricsReportTest` with structured SPIR-V & `ptxas` regression assertions (FR-5) `9af5963`
+  - [x] Write/update unit test assertions in `ShaderStaticMetricsReportTest` covering valid SPIR-V reflection, instruction/branch metrics across all `ComputePassId`s, `0/0` spill verification when `ptxas` is present, and configurable strict threshold enforcement (`-Dvoxelc.metrics.enforce=true`).
+  - [x] Run `:voxelc-core:test --tests dev.voxelc.core.shader.ShaderStaticMetricsReportTest` to confirm baseline metrics and failing strict targets before shader refactors.
 
-- [ ] Task: Extract minimal sampler helper and eliminate `shadeGeneralQuadPixel` / `sampleGeneralQuadAlpha` double-inlining (FR-1)
-  - [ ] Write/update shader contract test in `voxelc-core` asserting `BLIT_GENERAL` and `RASTER_TRANSLUCENT` SPIR-V instruction counts drop by >= 40% vs baseline (`11,329` and `12,565`) while preserving bindless `set=1` and `uBlockAtlas` sampling contracts.
+- [~] Task: Extract minimal sampler helper and eliminate `shadeGeneralQuadPixel` / `sampleGeneralQuadAlpha` double-inlining (FR-1)
+  - [~] Write/update shader contract test in `voxelc-core` asserting `BLIT_GENERAL` and `RASTER_TRANSLUCENT` SPIR-V instruction counts drop by >= 40% vs baseline (`11,329` and `12,565`) while preserving bindless `set=1` and `uBlockAtlas` sampling contracts.
   - [ ] Extract minimal texture sampling helpers (encapsulating `texSlot == 0u ? uBlockAtlas : g_Textures[NonUniformResourceIndex(texSlot)]` exclusively around `SampleGrad` / `SampleLevel`) in `common/shading_common.slang`, and refactor `shadeGeneralQuadPixel`, `blit_general.slang`, and `raster_translucent.slang` to instantiate each shading routine once.
   - [ ] Run `:voxelc-core:test` and `ShaderStaticMetricsReportTest` to verify contract tests pass and instruction/VGPR reductions are achieved.
 

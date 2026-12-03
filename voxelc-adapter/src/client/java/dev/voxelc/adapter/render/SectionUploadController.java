@@ -161,6 +161,7 @@ final class SectionUploadController {
         boolean hasTranslucent;
         short visibilityMask;
         SectionMetaLayout.Stream1Bounds stream1Bounds;
+        SectionMetaLayout.Stream0LayoutHints stream0Hints;
 
         if (packed != null) {
             voxelQuadCount = packed.voxelQuadCount();
@@ -174,6 +175,7 @@ final class SectionUploadController {
             hasTranslucent = packed.hasTranslucent();
             visibilityMask = packed.visibilityMask();
             stream1Bounds = packed.stream1Bounds();
+            stream0Hints = packed.stream0Hints();
         } else {
             SubchunkExtractor.ExtractedSection ext = sec.extracted();
             SectionSnapshot snap = ext.snapshot();
@@ -185,13 +187,17 @@ final class SectionUploadController {
             generalQuadCount = generalQuads.size();
             generalBuf = packGeneralQuads(generalQuads);
             occBuf = packOccupancy(mesh.occupancyBitmap());
-            lightBuf = packLightGrid(snap.lightGrid());
+            byte[] lightBytes = snap.lightGrid();
+            lightBuf = packLightGrid(lightBytes);
             biomeBuf = packBiomePalette(snap.biomePalette());
             hasTranslucent = generalQuads.stream()
                     .anyMatch(q -> GeneralQuadLayout.renderLayer(q.packedMeta()) == GeneralQuadLayout.LAYER_TRANSLUCENT);
             visibilityMask = SectionVisibilityBuilder.build(snap.solidOpaque(), snap.solidVoxelCount());
             stream1Bounds = SectionMetaLayout.computeSortedBounds(
                     generalQuads, MicroLodGsonLoader.shared().activeTable()::survivalBucket);
+            stream0Hints = SectionMetaLayout.Stream0LayoutHints.of(
+                    mesh.dirEnds(),
+                    SectionMetaLayout.detectUniformLight(lightBytes));
         }
 
         VmaRegionArena.SectionKey sectionKey =
@@ -220,7 +226,8 @@ final class SectionUploadController {
                         lastFrustumPlanes, key.sx(), key.sy(), key.sz(), lastCamX, lastCamY, lastCamZ),
                 key -> chebyshevDistXz(key, camSecX, camSecZ),
                 visibilityMask,
-                stream1Bounds
+                stream1Bounds,
+                stream0Hints
         ) != null;
     }
 

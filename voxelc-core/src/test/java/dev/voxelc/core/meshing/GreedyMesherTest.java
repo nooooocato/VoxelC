@@ -29,9 +29,40 @@ class GreedyMesherTest {
         assertTrue(result.quads().isEmpty());
         assertEquals(0, result.materialQueries());
         assertEquals(0, result.buriedSolidSkipped());
+        assertEquals(6, result.dirEnds().length);
+        for (int end : result.dirEnds()) {
+            assertEquals(0, end);
+        }
         for (long word : result.occupancyBitmap()) {
             assertEquals(0L, word);
         }
+    }
+
+    @Test
+    void emitsContiguousDirectionBucketsWithAccurateCumulativeDirEnds() {
+        // Two non-adjacent solids on X=0 and X=15 -> uneven per-direction counts with merged/split slabs.
+        SectionSnapshot snapshot = new StubRegionSource()
+                .fillSolidBox(0, 0, 0, 2, 1, 0)   // 3x2x1 slab
+                .fillSolidBox(8, 5, 5, 8, 5, 5)   // 1x1x1 isolated voxel
+                .build();
+
+        GreedyMesher.MeshResult result = GreedyMesher.mesh(snapshot);
+        int[] dirEnds = result.dirEnds();
+        assertEquals(6, dirEnds.length);
+        assertEquals(result.quads().size(), dirEnds[5]);
+
+        int start = 0;
+        for (int d = 0; d < 6; d++) {
+            int end = dirEnds[d];
+            assertTrue(end >= start && end <= result.quads().size());
+            QuadDirection expectedDir = QuadDirection.fromDir(d);
+            for (int i = start; i < end; i++) {
+                assertEquals(expectedDir, result.quads().get(i).direction());
+            }
+            start = end;
+        }
+        assertEquals(2, dirEnds[QuadDirection.EAST.dir()]);
+        assertEquals(4, dirEnds[QuadDirection.WEST.dir()]);
     }
 
     @Test

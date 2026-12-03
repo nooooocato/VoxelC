@@ -36,8 +36,28 @@ public final class BackgroundSectionPacker {
             int biomePaletteBytes,
             boolean hasTranslucent,
             short visibilityMask,
-            SectionMetaLayout.Stream1Bounds stream1Bounds
+            SectionMetaLayout.Stream1Bounds stream1Bounds,
+            SectionMetaLayout.Stream0LayoutHints stream0Hints
     ) {
+        public PackedSectionPayload(
+                byte[] voxelQuads,
+                int voxelQuadCount,
+                byte[] generalQuads,
+                int generalQuadCount,
+                byte[] occupancy,
+                byte[] lightGrid,
+                byte[] biomePalette,
+                int biomePaletteBytes,
+                boolean hasTranslucent,
+                short visibilityMask,
+                SectionMetaLayout.Stream1Bounds stream1Bounds
+        ) {
+            this(voxelQuads, voxelQuadCount, generalQuads, generalQuadCount,
+                    occupancy, lightGrid, biomePalette, biomePaletteBytes,
+                    hasTranslucent, visibilityMask, stream1Bounds,
+                    SectionMetaLayout.Stream0LayoutHints.EMPTY);
+        }
+
         public PackedSectionPayload(
                 byte[] voxelQuads,
                 int voxelQuadCount,
@@ -52,7 +72,8 @@ public final class BackgroundSectionPacker {
         ) {
             this(voxelQuads, voxelQuadCount, generalQuads, generalQuadCount,
                     occupancy, lightGrid, biomePalette, biomePaletteBytes,
-                    hasTranslucent, visibilityMask, SectionMetaLayout.Stream1Bounds.EMPTY);
+                    hasTranslucent, visibilityMask, SectionMetaLayout.Stream1Bounds.EMPTY,
+                    SectionMetaLayout.Stream0LayoutHints.EMPTY);
         }
 
         public PackedSectionPayload(
@@ -69,7 +90,8 @@ public final class BackgroundSectionPacker {
             this(voxelQuads, voxelQuadCount, generalQuads, generalQuadCount,
                     occupancy, lightGrid, biomePalette, biomePaletteBytes,
                     hasTranslucent, SectionVisibilityBuilder.ALL_VISIBLE,
-                    SectionMetaLayout.Stream1Bounds.EMPTY);
+                    SectionMetaLayout.Stream1Bounds.EMPTY,
+                    SectionMetaLayout.Stream0LayoutHints.EMPTY);
         }
 
         /** Returns total packed byte size across all GPU upload buffers for this section. */
@@ -187,6 +209,9 @@ public final class BackgroundSectionPacker {
         short visibilityMask = SectionVisibilityBuilder.build(snap.solidOpaque(), snap.solidVoxelCount());
         SectionMetaLayout.Stream1Bounds stream1Bounds = SectionMetaLayout.computeSortedBounds(
                 generalQuads, MicroLodGsonLoader.shared().activeTable()::survivalBucket);
+        SectionMetaLayout.Stream0LayoutHints stream0Hints = SectionMetaLayout.Stream0LayoutHints.of(
+                mesh.dirEnds(),
+                SectionMetaLayout.detectUniformLight(lightBytes));
 
         return new PackedSectionPayload(
                 voxelBytes, voxelCount,
@@ -195,7 +220,8 @@ public final class BackgroundSectionPacker {
                 paletteBytes, paletteByteLen,
                 hasTranslucent,
                 visibilityMask,
-                stream1Bounds);
+                stream1Bounds,
+                stream0Hints);
     }
 
     /** Returns the trimmed biome palette entry count (trailing {@code 0xFFFFFFFF} omitted). */

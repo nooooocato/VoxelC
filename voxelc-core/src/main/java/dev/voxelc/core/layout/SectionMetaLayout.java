@@ -63,6 +63,88 @@ public final class SectionMetaLayout {
     public static final int FLAG_UNIFORM_LIGHT = 1 << 6;
 
     /**
+     * Strict 18x18x18 LightGrid uniformity check result.
+     *
+     * @param uniform         {@code true} when all 5,832 padded voxels share the exact same packed light byte
+     * @param packedLightByte unsigned {@code (sky << 4) | block} byte in {@code [0, 255]} when uniform
+     */
+    public record LightUniformity(boolean uniform, int packedLightByte) {
+        public static final LightUniformity NON_UNIFORM = new LightUniformity(false, 0);
+    }
+
+    /**
+     * Packed Stream 0 direction bucket bounds and strict uniform-light metadata for 64B {@code SectionMeta}.
+     *
+     * @param voxelDirEnd01    packed {@code [dirEnd0, dirEnd1]}
+     * @param voxelDirEnd23    packed {@code [dirEnd2, dirEnd3]}
+     * @param voxelDirEnd45    packed {@code [dirEnd4, dirEnd5]}
+     * @param uniformLight     {@code true} when {@link #FLAG_UNIFORM_LIGHT} should be set
+     * @param uniformLightByte unsigned {@code (sky << 4) | block} byte in {@code [0, 255]}
+     */
+    public record Stream0LayoutHints(
+            int voxelDirEnd01,
+            int voxelDirEnd23,
+            int voxelDirEnd45,
+            boolean uniformLight,
+            int uniformLightByte
+    ) {
+        public static final Stream0LayoutHints EMPTY = new Stream0LayoutHints(0, 0, 0, false, 0);
+
+        /**
+         * Builds {@link Stream0LayoutHints} from 6-direction cumulative end counts and light uniformity.
+         *
+         * @param dirEnds    optional 6-element monotonic cumulative quad end array ({@code dir 0..5})
+         * @param uniformity light uniformity detection result
+         * @return packed layout hints
+         */
+        public static Stream0LayoutHints of(int[] dirEnds, LightUniformity uniformity) {
+            int end01 = 0;
+            int end23 = 0;
+            int end45 = 0;
+            if (dirEnds != null) {
+                if (dirEnds.length != 6) {
+                    throw new IllegalArgumentException("dirEnds length must be 6, got " + dirEnds.length);
+                }
+                int prev = 0;
+                for (int d = 0; d < 6; d++) {
+                    int end = dirEnds[d];
+                    if (end < prev || end > 0xFFFF) {
+                        throw new IllegalArgumentException(
+                                "dirEnds[" + d + "] must be monotonic in [" + prev + ", 65535], got " + end);
+                    }
+                    prev = end;
+                }
+                end01 = packDirEndPair(dirEnds[0], dirEnds[1]);
+                end23 = packDirEndPair(dirEnds[2], dirEnds[3]);
+                end45 = packDirEndPair(dirEnds[4], dirEnds[5]);
+            }
+            boolean isUniform = uniformity != null && uniformity.uniform();
+            int lightByte = isUniform ? (uniformity.packedLightByte() & 0xFF) : 0;
+            return new Stream0LayoutHints(end01, end23, end45, isUniform, lightByte);
+        }
+    }
+
+    /**
+     * Checks whether all {@code 18x18x18} ({@link #LIGHT_GRID_BYTES_PER_SECTION}) bytes of
+     * {@code lightGrid} are strictly equal ({@code minLight == maxLight}).
+     *
+     * @param lightGrid padded 18x18x18 LightGrid bytes
+     * @return {@link LightUniformity} with {@code uniform=true} iff all 5,832 entries match
+     */
+    public static LightUniformity detectUniformLight(byte[] lightGrid) {
+        if (lightGrid == null || lightGrid.length != LIGHT_GRID_BYTES_PER_SECTION) {
+            return LightUniformity.NON_UNIFORM;
+        }
+        byte first = lightGrid[0];
+        for (int i = 1; i < LIGHT_GRID_BYTES_PER_SECTION; i++) {
+            if (lightGrid[i] != first) {
+                return LightUniformity.NON_UNIFORM;
+            }
+        }
+        return new LightUniformity(true, first & 0xFF);
+    }
+
+    /**
      * Packed Stream 1 bucket prefix boundaries stored inside {@code SectionMeta.reserved.xy}
      * ({@code uint16[4]} cumulative counts: {@code [p0, p1, p2, p3]}).
      *

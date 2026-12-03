@@ -46,17 +46,42 @@ public final class GreedyMesher {
     /**
      * Output of Stream 0 greedy meshing for one section.
      *
-     * @param quads              merged 8B {@link QuadData} faces
+     * @param quads              merged 8B {@link QuadData} faces grouped contiguously by {@code QuadDirection} ({@code 0..5})
      * @param occupancyBitmap    64x {@code uint64} reserved occupancy bitmap
      * @param buriedSolidSkipped count of buried solid voxels fast-skipped
      * @param materialQueries    count of exposed face material queries executed
+     * @param dirEnds            6-element cumulative end indices per {@code QuadDirection} ({@code 0..5})
      */
     public record MeshResult(
             List<QuadData> quads,
             long[] occupancyBitmap,
             int buriedSolidSkipped,
-            int materialQueries
+            int materialQueries,
+            int[] dirEnds
     ) {
+        /** Backward-compatible constructor deriving {@code dirEnds} from sorted {@code quads}. */
+        public MeshResult(
+                List<QuadData> quads,
+                long[] occupancyBitmap,
+                int buriedSolidSkipped,
+                int materialQueries
+        ) {
+            this(quads, occupancyBitmap, buriedSolidSkipped, materialQueries, computeDirEnds(quads));
+        }
+
+        private static int[] computeDirEnds(List<QuadData> quads) {
+            int[] ends = new int[6];
+            if (quads == null || quads.isEmpty()) {
+                return ends;
+            }
+            for (QuadData q : quads) {
+                ends[q.direction().dir()]++;
+            }
+            for (int d = 1; d < 6; d++) {
+                ends[d] += ends[d - 1];
+            }
+            return ends;
+        }
     }
 
     /**
@@ -69,7 +94,7 @@ public final class GreedyMesher {
         Objects.requireNonNull(snapshot, "snapshot");
         long[] occupancy = new long[VoxelCoords.OCCUPANCY_WORDS];
         if (snapshot.solidVoxelCount() <= 0) {
-            return new MeshResult(List.of(), occupancy, 0, 0);
+            return new MeshResult(List.of(), occupancy, 0, 0, new int[6]);
         }
 
         boolean[] solid = snapshot.solidOpaque();
@@ -100,6 +125,7 @@ public final class GreedyMesher {
         List<QuadData> quads = new ArrayList<>();
         long[] sliceKeys = scratch.sliceKeys;
         int materialQueries = 0;
+        int[] dirEnds = new int[6];
 
         for (QuadDirection dir : QuadDirection.values()) {
             int nx = dir.normalX();
@@ -142,9 +168,10 @@ public final class GreedyMesher {
                 }
                 greedyMergeSlice(sliceKeys, dir, slice, quads);
             }
+            dirEnds[dir.dir()] = quads.size();
         }
 
-        return new MeshResult(Collections.unmodifiableList(quads), occupancy, buriedSkipped, materialQueries);
+        return new MeshResult(Collections.unmodifiableList(quads), occupancy, buriedSkipped, materialQueries, dirEnds);
     }
 
     private static boolean isBuried(boolean[] solid, int x, int y, int z) {

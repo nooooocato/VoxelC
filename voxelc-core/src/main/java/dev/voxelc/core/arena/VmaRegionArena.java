@@ -176,6 +176,34 @@ public final class VmaRegionArena implements SectionSortOrder.ResidentSectionSou
             short visibilityMask,
             SectionMetaLayout.Stream1Bounds stream1Bounds
     ) {
+        return uploadSection(
+                key, voxelQuads, voxelQuadCount, generalQuads, generalQuadCount,
+                occupancy, lightGrid, biomePalette, hasTranslucent, frameIndex,
+                inFrustumFn, chebyshevDistFn, visibilityMask, stream1Bounds,
+                SectionMetaLayout.Stream0LayoutHints.EMPTY);
+    }
+
+    /**
+     * Uploads or re-uploads a compiled section with precomputed {@link SectionMetaLayout.Stream1Bounds}
+     * and {@link SectionMetaLayout.Stream0LayoutHints} packed into the 64B {@code SectionMeta}.
+     */
+    public ResidentSection uploadSection(
+            SectionKey key,
+            ByteBuffer voxelQuads,
+            int voxelQuadCount,
+            ByteBuffer generalQuads,
+            int generalQuadCount,
+            ByteBuffer occupancy,
+            ByteBuffer lightGrid,
+            ByteBuffer biomePalette,
+            boolean hasTranslucent,
+            long frameIndex,
+            Predicate<SectionKey> inFrustumFn,
+            ToIntFunction<SectionKey> chebyshevDistFn,
+            short visibilityMask,
+            SectionMetaLayout.Stream1Bounds stream1Bounds,
+            SectionMetaLayout.Stream0LayoutHints stream0Hints
+    ) {
         Objects.requireNonNull(key, "key");
         if (voxelQuadCount > voxelQuadAllocator.capacity()
                 || generalQuadCount > generalQuadAllocator.capacity()) {
@@ -241,15 +269,27 @@ public final class VmaRegionArena implements SectionSortOrder.ResidentSectionSou
 
         SectionMetaLayout.Stream1Bounds safeBounds =
                 stream1Bounds != null ? stream1Bounds : SectionMetaLayout.Stream1Bounds.EMPTY;
+        SectionMetaLayout.Stream0LayoutHints safeHints =
+                stream0Hints != null ? stream0Hints : SectionMetaLayout.Stream0LayoutHints.EMPTY;
+        int packedUniformLight = safeHints.uniformLight()
+                ? SectionMetaLayout.packUniformLight(
+                        safeHints.uniformLightByte() & 0xF,
+                        (safeHints.uniformLightByte() >>> 4) & 0xF)
+                : 0;
         SectionMetaLayout.SectionMeta meta = new SectionMetaLayout.SectionMeta(
                 key.sx(), key.sy(), key.sz(),
                 voxelOffset, voxelQuadCount,
                 generalOffset, generalQuadCount,
                 sectionSlot * SectionMetaLayout.OCCUPANCY_WORDS_PER_SECTION,
-                SectionMetaLayout.packLodAndFlags(0, true, hasTranslucent, safeBounds.valid()),
+                SectionMetaLayout.packLodAndFlags(
+                        0, true, hasTranslucent, safeBounds.valid(), safeHints.uniformLight()),
                 sectionSlot,
                 safeBounds.boundsLow(),
-                safeBounds.boundsHigh()
+                safeBounds.boundsHigh(),
+                safeHints.voxelDirEnd01(),
+                safeHints.voxelDirEnd23(),
+                safeHints.voxelDirEnd45(),
+                packedUniformLight
         );
         metaScratch.clear();
         SectionMetaLayout.writeTo(meta, metaScratch, 0);

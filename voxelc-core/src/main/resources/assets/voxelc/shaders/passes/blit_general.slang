@@ -24,6 +24,21 @@ import common.shading_common;
 
 [[vk::binding(0, 1)]] Sampler2D<float4> g_Textures[];
 
+struct BlitGeneralAlbedoSampler : IGeneralAlbedoSampler
+{
+    uint texSlot;
+
+    float4 sampleGrad(float2 texUv, float2 dtexDx, float2 dtexDy)
+    {
+        return sampleGeneralAlbedoGrad(texSlot, uBlockAtlas, g_Textures, texUv, dtexDx, dtexDy);
+    }
+
+    float4 sampleLevel(float2 texUv, float level)
+    {
+        return sampleGeneralAlbedoLevel(texSlot, uBlockAtlas, g_Textures, texUv, level);
+    }
+}
+
 [shader("compute")]
 [numthreads(kRasterLocalX, kRasterLocalY, 1)]
 void blitGeneralMain(uint3 tid : SV_DispatchThreadID)
@@ -69,15 +84,16 @@ void blitGeneralMain(uint3 tid : SV_DispatchThreadID)
     float3 invH1;
     float3 invH2;
 
-    if (WaveActiveAllEqual(primId))
+    let uniformPrim = WaveActiveAllEqual(primId);
+    if (!uniformPrim || WaveIsFirstLane())
     {
-        if (WaveIsFirstLane())
-        {
-            gq = resolveGeneralQuadAndInvH(
-                primId, frame, uSectionMetas, uStaticGeneralQuads, uDynamicGeneralQuads,
-                viewportSize,
-                isDynamic, originCamRel, lightGridSlot, invH0, invH1, invH2);
-        }
+        gq = resolveGeneralQuadAndInvH(
+            primId, frame, uSectionMetas, uStaticGeneralQuads, uDynamicGeneralQuads,
+            viewportSize,
+            isDynamic, originCamRel, lightGridSlot, invH0, invH1, invH2);
+    }
+    if (uniformPrim)
+    {
         gq.origin = WaveReadLaneFirst(gq.origin);
         gq.packedMeta = WaveReadLaneFirst(gq.packedMeta);
         gq.edgeU = WaveReadLaneFirst(gq.edgeU);
@@ -96,13 +112,6 @@ void blitGeneralMain(uint3 tid : SV_DispatchThreadID)
         invH1 = WaveReadLaneFirst(invH1);
         invH2 = WaveReadLaneFirst(invH2);
     }
-    else
-    {
-        gq = resolveGeneralQuadAndInvH(
-            primId, frame, uSectionMetas, uStaticGeneralQuads, uDynamicGeneralQuads,
-            viewportSize,
-            isDynamic, originCamRel, lightGridSlot, invH0, invH1, invH2);
-    }
 
     float2 duvDx;
     float2 duvDy;
@@ -113,15 +122,10 @@ void blitGeneralMain(uint3 tid : SV_DispatchThreadID)
     let sectionLocalPos = gq.origin + gq.edgeU * uv.x + gq.edgeV * uv.y;
     let cutoutLodFlags = decodeFrameCutoutLodFlags(frame);
     let texSlot = getGeneralTextureSlot(gq);
-    let shaded = texSlot == 0u
-        ? shadeGeneralQuadPixel(
-            gq, uv, duvDx, duvDy, camRelPos, sectionLocalPos, lightGridSlot, isDynamic,
-            frame.binAndDebug.y, frame.timingAndClip.x,
-            uShading[0], uLightGridWords, uBlockAtlas, uLightmap, cutoutLodFlags)
-        : shadeGeneralQuadPixel(
-            gq, uv, duvDx, duvDy, camRelPos, sectionLocalPos, lightGridSlot, isDynamic,
-            frame.binAndDebug.y, frame.timingAndClip.x,
-            uShading[0], uLightGridWords, g_Textures[NonUniformResourceIndex(texSlot)], uLightmap, cutoutLodFlags);
+    let shaded = shadeGeneralQuadPixel(
+        gq, uv, duvDx, duvDy, camRelPos, sectionLocalPos, lightGridSlot, isDynamic,
+        frame.binAndDebug.y, frame.timingAndClip.x,
+        uShading[0], uLightGridWords, BlitGeneralAlbedoSampler(texSlot), uLightmap, cutoutLodFlags);
 
     uOutColor[tid.xy] = float4(shaded.rgb, 1.0);
     uOutDepth[tid.xy] = unpackVisRevZ(packed);

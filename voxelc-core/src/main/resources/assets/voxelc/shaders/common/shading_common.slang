@@ -191,15 +191,16 @@ public GeneralQuad resolveGeneralQuadCoalesced(
 {
     GeneralQuad gq;
     uint isDynU = 0u;
-    if (WaveActiveAllEqual(primId))
+    let allEqual = WaveActiveAllEqual(primId);
+    if (!allEqual || WaveIsFirstLane())
     {
-        if (WaveIsFirstLane())
-        {
-            gq = resolveGeneralQuadForPrim(
-                primId, frame, sectionMetas, staticGeneralQuads, dynamicGeneralQuads,
-                isDynamic, originCamRel, lightGridSlot);
-            isDynU = isDynamic ? 1u : 0u;
-        }
+        gq = resolveGeneralQuadForPrim(
+            primId, frame, sectionMetas, staticGeneralQuads, dynamicGeneralQuads,
+            isDynamic, originCamRel, lightGridSlot);
+        isDynU = isDynamic ? 1u : 0u;
+    }
+    if (allEqual)
+    {
         gq.origin = WaveReadLaneFirst(gq.origin);
         gq.packedMeta = WaveReadLaneFirst(gq.packedMeta);
         gq.edgeU = WaveReadLaneFirst(gq.edgeU);
@@ -215,17 +216,12 @@ public GeneralQuad resolveGeneralQuadCoalesced(
         originCamRel = WaveReadLaneFirst(originCamRel);
         lightGridSlot = WaveReadLaneFirst(lightGridSlot);
     }
-    else
-    {
-        gq = resolveGeneralQuadForPrim(
-            primId, frame, sectionMetas, staticGeneralQuads, dynamicGeneralQuads,
-            isDynamic, originCamRel, lightGridSlot);
-    }
     return gq;
 }
 
-// Uniform-warp fast path for GeneralQuad metadata + inverse screen homography.
-// When all active lanes share primId, evaluates setup once on lane 0 and broadcasts via WaveReadLaneFirst.
+// Single-instance GeneralQuad metadata + inverse screen homography resolution.
+// Callers (e.g. blit_general) handle wave-uniform WaveActiveAllEqual(primId) + WaveReadLaneFirst
+// around this call so resolveGeneralQuadForPrim and computeInvScreenHomography are instantiated once.
 public GeneralQuad resolveGeneralQuadAndInvH(
     uint primId,
     FrameUniforms frame,
@@ -240,38 +236,71 @@ public GeneralQuad resolveGeneralQuadAndInvH(
     out float3 invH1,
     out float3 invH2)
 {
-    let gq = resolveGeneralQuadCoalesced(
+    let gq = resolveGeneralQuadForPrim(
         primId, frame, sectionMetas, staticGeneralQuads, dynamicGeneralQuads,
         isDynamic, originCamRel, lightGridSlot);
-    if (WaveActiveAllEqual(primId))
-    {
-        if (WaveIsFirstLane())
-        {
-            computeInvScreenHomography(
-                originCamRel, gq.edgeU, gq.edgeV, frame.camRelViewProj, viewportSize,
-                invH0, invH1, invH2);
-        }
-        invH0 = WaveReadLaneFirst(invH0);
-        invH1 = WaveReadLaneFirst(invH1);
-        invH2 = WaveReadLaneFirst(invH2);
-    }
-    else
-    {
-        computeInvScreenHomography(
-            originCamRel, gq.edgeU, gq.edgeV, frame.camRelViewProj, viewportSize,
-            invH0, invH1, invH2);
-    }
+    computeInvScreenHomography(
+        originCamRel, gq.edgeU, gq.edgeV, frame.camRelViewProj, viewportSize,
+        invH0, invH1, invH2);
     return gq;
 }
 
+// Minimal albedo sampler abstraction so bindless (texSlot == 0u ? uBlockAtlas : g_Textures[...])
+// branches only at the texture fetch site instead of duplicating entire shading routines.
+public interface IGeneralAlbedoSampler
+{
+    float4 sampleGrad(float2 texUv, float2 dtexDx, float2 dtexDy);
+    float4 sampleLevel(float2 texUv, float level);
+}
+
+public struct SingleAlbedoSampler : IGeneralAlbedoSampler
+{
+    public Sampler2D<float4> albedoSampler;
+
+    public float4 sampleGrad(float2 texUv, float2 dtexDx, float2 dtexDy)
+    {
+        return albedoSampler.SampleGrad(texUv, dtexDx, dtexDy);
+    }
+
+    public float4 sampleLevel(float2 texUv, float level)
+    {
+        return albedoSampler.SampleLevel(texUv, level);
+    }
+}
+
+public float4 sampleGeneralAlbedoGrad(
+    uint texSlot,
+    Sampler2D<float4> blockAtlas,
+    Sampler2D<float4> bindlessTextures[],
+    float2 texUv,
+    float2 dtexDx,
+    float2 dtexDy)
+{
+    return texSlot == 0u
+        ? blockAtlas.SampleGrad(texUv, dtexDx, dtexDy)
+        : bindlessTextures[NonUniformResourceIndex(texSlot)].SampleGrad(texUv, dtexDx, dtexDy);
+}
+
+public float4 sampleGeneralAlbedoLevel(
+    uint texSlot,
+    Sampler2D<float4> blockAtlas,
+    Sampler2D<float4> bindlessTextures[],
+    float2 texUv,
+    float level)
+{
+    return texSlot == 0u
+        ? blockAtlas.SampleLevel(texUv, level)
+        : bindlessTextures[NonUniformResourceIndex(texSlot)].SampleLevel(texUv, level);
+}
+
 // Lightweight alpha-only evaluation for K-buffer transparent-border pruning in raster_translucent.
-public float sampleGeneralQuadAlpha(
+public float sampleGeneralQuadAlpha<TSampler : IGeneralAlbedoSampler>(
     GeneralQuad gq,
     float2 uv,
     float2 duvDx,
     float2 duvDy,
     bool isDynamic,
-    Sampler2D<float4> albedoSampler)
+    TSampler albedoSampler)
 {
     var evalUv = uv;
     var evalDuvDx = duvDx;
@@ -291,16 +320,27 @@ public float sampleGeneralQuadAlpha(
         gq.uvOrigin, gq.uvAxisU, gq.uvAxisV, evalUv, evalDuvDx, evalDuvDy,
         texUv, dtexDx, dtexDy, !isGeneralLodCanStretch(gq));
 
-    let texA = albedoSampler.SampleGrad(texUv, dtexDx, dtexDy).a;
+    let texA = albedoSampler.sampleGrad(texUv, dtexDx, dtexDy).a;
     let vertA = float((gq.packedColor >> 24u) & 0xFFu) / 255.0;
     return texA * vertA;
+}
+
+public float sampleGeneralQuadAlpha(
+    GeneralQuad gq,
+    float2 uv,
+    float2 duvDx,
+    float2 duvDy,
+    bool isDynamic,
+    Sampler2D<float4> albedoSampler)
+{
+    return sampleGeneralQuadAlpha(gq, uv, duvDx, duvDy, isDynamic, SingleAlbedoSampler(albedoSampler));
 }
 
 // Alpha-safe local blur fallback for promoted Shell 0 (tag 1) leaves hitting transparent holes.
 // Averages only opaque (alpha >= 0.5) sprite-clamped mip-0 taps with a distance-ramped radius so
 // black transparent texels never bleed into and darken the foliage fill.
-float3 sampleCutoutShellHoleFallbackRgb(
-    GeneralQuad gq, float2 evalUv, float blurT, Sampler2D<float4> albedoSampler)
+float3 sampleCutoutShellHoleFallbackRgb<TSampler : IGeneralAlbedoSampler>(
+    GeneralQuad gq, float2 evalUv, float blurT, TSampler albedoSampler)
 {
     let safeUv = clamp(evalUv, float2(0.08, 0.08), float2(0.92, 0.92));
     let radius = lerp(0.12, 0.28, blurT);
@@ -316,7 +356,7 @@ float3 sampleCutoutShellHoleFallbackRgb(
     for (int i = 0; i < 4; ++i)
     {
         let tapUv = clamp(safeUv + offsets[i], float2(0.08, 0.08), float2(0.92, 0.92));
-        let s = albedoSampler.SampleLevel(
+        let s = albedoSampler.sampleLevel(
             gq.uvOrigin + tapUv.x * gq.uvAxisU + tapUv.y * gq.uvAxisV, 0.0);
         if (s.a >= 0.5)
         {
@@ -328,7 +368,7 @@ float3 sampleCutoutShellHoleFallbackRgb(
     {
         return rgbSum / weightSum;
     }
-    let centerSample = albedoSampler.SampleLevel(
+    let centerSample = albedoSampler.sampleLevel(
         gq.uvOrigin + 0.5 * (gq.uvAxisU + gq.uvAxisV), 0.0);
     if (centerSample.a >= 0.5)
     {
@@ -336,12 +376,12 @@ float3 sampleCutoutShellHoleFallbackRgb(
     }
     let mipScale = lerp(0.14, 0.26, blurT);
     let localTexUv = gq.uvOrigin + safeUv.x * gq.uvAxisU + safeUv.y * gq.uvAxisV;
-    return albedoSampler.SampleGrad(localTexUv, mipScale * gq.uvAxisU, mipScale * gq.uvAxisV).rgb;
+    return albedoSampler.sampleGrad(localTexUv, mipScale * gq.uvAxisU, mipScale * gq.uvAxisV).rgb;
 }
 
 // Shared pixel shading routine for Stream 1 & Stream 2 GeneralQuads (Spec 4.4 & 6.1).
 // Used by both blit_general and raster_translucent deferred K-buffer flush.
-public float4 shadeGeneralQuadPixel(
+public float4 shadeGeneralQuadPixel<TSampler : IGeneralAlbedoSampler>(
     GeneralQuad gq,
     float2 uv,
     float2 duvDx,
@@ -354,7 +394,7 @@ public float4 shadeGeneralQuadPixel(
     float elapsedSeconds,
     ShadingUniforms uShading,
     StructuredBuffer<uint> lightGridWords,
-    Sampler2D<float4> albedoSampler,
+    TSampler albedoSampler,
     Sampler2D<float4> lightmapSampler,
     uint cutoutLodFlags = 0u)
 {
@@ -381,7 +421,7 @@ public float4 shadeGeneralQuadPixel(
         gq.uvOrigin, gq.uvAxisU, gq.uvAxisV, evalUv, evalDuvDx, evalDuvDy,
         texUv, dtexDx, dtexDy, !isGeneralLodCanStretch(gq));
 
-    var texSample = albedoSampler.SampleGrad(texUv, dtexDx, dtexDy);
+    var texSample = albedoSampler.sampleGrad(texUv, dtexDx, dtexDy);
     let holeFallbackEnabled = (cutoutLodFlags & (CUTOUT_LOD_FLAG_ENABLED | CUTOUT_LOD_FLAG_OPAQUE_PROMO))
         == (CUTOUT_LOD_FLAG_ENABLED | CUTOUT_LOD_FLAG_OPAQUE_PROMO);
     let pid = getGeneralLodProfileId(gq);
@@ -504,4 +544,27 @@ public float4 shadeGeneralQuadPixel(
     shadedRgb = applyVanillaFog(shadedRgb, camRelPos, uShading);
 
     return float4(shadedRgb, albedo.a);
+}
+
+public float4 shadeGeneralQuadPixel(
+    GeneralQuad gq,
+    float2 uv,
+    float2 duvDx,
+    float2 duvDy,
+    float3 camRelPos,
+    float3 sectionLocalPos,
+    uint lightGridSlot,
+    bool isDynamic,
+    uint debugModeId,
+    float elapsedSeconds,
+    ShadingUniforms uShading,
+    StructuredBuffer<uint> lightGridWords,
+    Sampler2D<float4> albedoSampler,
+    Sampler2D<float4> lightmapSampler,
+    uint cutoutLodFlags = 0u)
+{
+    return shadeGeneralQuadPixel(
+        gq, uv, duvDx, duvDy, camRelPos, sectionLocalPos, lightGridSlot, isDynamic,
+        debugModeId, elapsedSeconds, uShading, lightGridWords,
+        SingleAlbedoSampler(albedoSampler), lightmapSampler, cutoutLodFlags);
 }

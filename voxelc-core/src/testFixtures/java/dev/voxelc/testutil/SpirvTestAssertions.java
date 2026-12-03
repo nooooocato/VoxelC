@@ -388,6 +388,25 @@ public final class SpirvTestAssertions {
                 "Expected zero Workgroup OpAtomicUMax instructions, found " + workgroupAtomicUMaxCount);
     }
 
+    /**
+     * Counts the total number of SPIR-V instructions following the 5-word header.
+     *
+     * @param spirv compiled SPIR-V bytes
+     * @return instruction count
+     */
+    public static int countInstructions(byte[] spirv) {
+        assertValidSpirv(spirv);
+        int[] words = toWords(spirv);
+        int count = 0;
+        int index = HEADER_WORDS;
+        while (index < words.length) {
+            int wordCount = words[index] >>> 16;
+            count++;
+            index += wordCount;
+        }
+        return count;
+    }
+
     private static int[] toWords(byte[] bytes) {
         ByteBuffer buf = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN);
         int[] words = new int[bytes.length / Integer.BYTES];

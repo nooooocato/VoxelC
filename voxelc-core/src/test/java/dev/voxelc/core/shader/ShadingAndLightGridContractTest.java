@@ -17,6 +17,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -125,5 +126,21 @@ final class ShadingAndLightGridContractTest {
         String between = src.substring(blitVoxelIdx, blitGeneralIdx);
         assertFalse(between.contains("emitComputeBarrier("),
                 "VulkanFrameExecutor must not emit a redundant compute barrier between BlitVoxel and BlitGeneral");
+    }
+
+    @Test
+    void blitGeneralEliminatesShadeGeneralQuadPixelDoubleInlining() {
+        CompiledArtifact compiled = compiler.compile(CompileRequest.classpath(
+                "passes/blit_general", "blitGeneralMain", ShaderStage.COMPUTE, ShaderCompileOptions.spirv15()));
+        byte[] spirv = compiled.bytecode();
+        SpirvTestAssertions.assertValidSpirv(spirv);
+        var bindings = SpirvTestAssertions.extractDescriptorBindings(spirv);
+        assertTrue(bindings.contains("0:8"), "blit_general must preserve uBlockAtlas binding 0:8");
+        assertTrue(bindings.contains("1:0"), "blit_general must preserve bindless g_Textures binding 1:0");
+
+        int instCount = SpirvTestAssertions.countInstructions(spirv);
+        // Baseline with double-inlining was 11,329 instructions; >= 40% reduction requires <= 6,797.
+        assertTrue(instCount <= 6797,
+                "Expected BLIT_GENERAL SPIR-V instruction count <= 6797 (>=40% below 11329), got " + instCount);
     }
 }

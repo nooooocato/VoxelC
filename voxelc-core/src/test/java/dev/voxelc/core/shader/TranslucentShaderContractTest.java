@@ -68,4 +68,20 @@ final class TranslucentShaderContractTest {
         SpirvTestAssertions.assertValidSpirv(compiled.bytecode());
         SpirvTestAssertions.assertSpirvVersionAtLeast(compiled.bytecode(), 1, 5);
     }
+
+    @Test
+    void rasterTranslucentEliminatesDoubleInliningAndReducesSpirvSizeByAtLeast40Percent() {
+        CompiledArtifact compiled = compiler.compile(CompileRequest.classpath(
+                "passes/raster_translucent", "rasterTranslucentMain", ShaderStage.COMPUTE, ShaderCompileOptions.spirv15()));
+        byte[] spirv = compiled.bytecode();
+        SpirvTestAssertions.assertValidSpirv(spirv);
+        var bindings = SpirvTestAssertions.extractDescriptorBindings(spirv);
+        assertTrue(bindings.contains("0:12"), "raster_translucent must preserve uBlockAtlas binding 0:12");
+        assertTrue(bindings.contains("1:0"), "raster_translucent must preserve bindless g_Textures binding 1:0");
+
+        int instCount = SpirvTestAssertions.countInstructions(spirv);
+        // Baseline with double-inlining was 12,565 instructions; >= 40% reduction requires <= 7,539.
+        assertTrue(instCount <= 7539,
+                "Expected RASTER_TRANSLUCENT SPIR-V instruction count <= 7539 (>=40% below 12565), got " + instCount);
+    }
 }

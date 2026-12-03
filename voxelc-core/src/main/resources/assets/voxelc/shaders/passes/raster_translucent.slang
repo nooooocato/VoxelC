@@ -35,6 +35,21 @@ import common.debug_shading;
 
 [[vk::binding(0, 1)]] Sampler2D<float4> g_Textures[];
 
+struct TranslucentAlbedoSampler : IGeneralAlbedoSampler
+{
+    uint texSlot;
+
+    float4 sampleGrad(float2 texUv, float2 dtexDx, float2 dtexDy)
+    {
+        return sampleGeneralAlbedoGrad(texSlot, uBlockAtlas, g_Textures, texUv, dtexDx, dtexDy);
+    }
+
+    float4 sampleLevel(float2 texUv, float level)
+    {
+        return sampleGeneralAlbedoLevel(texSlot, uBlockAtlas, g_Textures, texUv, level);
+    }
+}
+
 groupshared float g_TileDepth[512];
 groupshared float g_KDepth[4][512];
 groupshared uint g_KPrimId[4][512];
@@ -95,28 +110,21 @@ float4 shadeKBufferQuad(
     float3 invH0;
     float3 invH1;
     float3 invH2;
-    if (WaveActiveAllEqual(quadIdx))
-    {
-        if (WaveIsFirstLane())
-        {
-            let rq = uRasterQuads[quadIdx];
-            primId = rq.primId;
-            invH0 = rq.invH_row0;
-            invH1 = rq.invH_row1;
-            invH2 = rq.invH_row2;
-        }
-        primId = WaveReadLaneFirst(primId);
-        invH0 = WaveReadLaneFirst(invH0);
-        invH1 = WaveReadLaneFirst(invH1);
-        invH2 = WaveReadLaneFirst(invH2);
-    }
-    else
+    let uniformQuad = WaveActiveAllEqual(quadIdx);
+    if (!uniformQuad || WaveIsFirstLane())
     {
         let rq = uRasterQuads[quadIdx];
         primId = rq.primId;
         invH0 = rq.invH_row0;
         invH1 = rq.invH_row1;
         invH2 = rq.invH_row2;
+    }
+    if (uniformQuad)
+    {
+        primId = WaveReadLaneFirst(primId);
+        invH0 = WaveReadLaneFirst(invH0);
+        invH1 = WaveReadLaneFirst(invH1);
+        invH2 = WaveReadLaneFirst(invH2);
     }
 
     bool isDynamic;
@@ -142,15 +150,10 @@ float4 shadeKBufferQuad(
     let sectionLocalPos = gq.origin + gq.edgeU * uv.x + gq.edgeV * uv.y;
     let texSlot = getGeneralTextureSlot(gq);
     let cutoutLodFlags = decodeFrameCutoutLodFlags(frame);
-    var shaded = texSlot == 0u
-        ? shadeGeneralQuadPixel(
-            gq, uv, duvDx, duvDy, camRelPos, sectionLocalPos, lightGridSlot, isDynamic,
-            frame.binAndDebug.y, frame.timingAndClip.x,
-            shading, uLightGridWords, uBlockAtlas, g_Lightmap, cutoutLodFlags)
-        : shadeGeneralQuadPixel(
-            gq, uv, duvDx, duvDy, camRelPos, sectionLocalPos, lightGridSlot, isDynamic,
-            frame.binAndDebug.y, frame.timingAndClip.x,
-            shading, uLightGridWords, g_Textures[NonUniformResourceIndex(texSlot)], g_Lightmap, cutoutLodFlags);
+    var shaded = shadeGeneralQuadPixel(
+        gq, uv, duvDx, duvDy, camRelPos, sectionLocalPos, lightGridSlot, isDynamic,
+        frame.binAndDebug.y, frame.timingAndClip.x,
+        shading, uLightGridWords, TranslucentAlbedoSampler(texSlot), g_Lightmap, cutoutLodFlags);
 
     let cutoffMode = getGeneralAlphaCutoffMode(gq);
     if (cutoffMode != ALPHA_CUTOFF_NONE)
@@ -318,9 +321,8 @@ void rasterTranslucentMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
                                 rq.primId, frame, uSectionMetas, uStaticGeneralQuads, uDynamicGeneralQuads,
                                 isDyn, dummyOrigin, dummyLightSlot);
                             let texSlot = getGeneralTextureSlot(gq);
-                            let alpha = texSlot == 0u
-                                ? sampleGeneralQuadAlpha(gq, uv, duvDx, duvDy, isDyn, uBlockAtlas)
-                                : sampleGeneralQuadAlpha(gq, uv, duvDx, duvDy, isDyn, g_Textures[NonUniformResourceIndex(texSlot)]);
+                            let alpha = sampleGeneralQuadAlpha(
+                                gq, uv, duvDx, duvDy, isDyn, TranslucentAlbedoSampler(texSlot));
                             let cutoffMode = getGeneralAlphaCutoffMode(gq);
                             let minAlpha = cutoffMode == ALPHA_CUTOFF_NONE
                                 ? (1.0 / 255.0)

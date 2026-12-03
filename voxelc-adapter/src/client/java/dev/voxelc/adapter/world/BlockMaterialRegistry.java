@@ -193,6 +193,28 @@ public final class BlockMaterialRegistry {
         return version.get();
     }
 
+    /** Returns cached material ID for {@code (state, dir)} without mutating the registry, or {@code -1}. */
+    public int resolveExistingMaterialId(BlockState state, QuadDirection dir) {
+        if (state == null || state.isAir() || dir == null) {
+            return -1;
+        }
+        Integer existing = idByKey.get(new Key(state, dir.dir()));
+        return existing != null ? existing : -1;
+    }
+
+    /** Returns the registered {@link MaterialEntryLayout.MaterialEntry} for {@code materialId}, or {@code null}. */
+    public synchronized MaterialEntryLayout.MaterialEntry entry(int materialId) {
+        if (materialId < 0 || materialId >= table.entryCount()) {
+            return null;
+        }
+        return table.entry(materialId);
+    }
+
+    /** @return current entry count in the backing {@link MaterialTable}. */
+    public synchronized int entryCount() {
+        return table.entryCount();
+    }
+
     /** Clears all cached material mappings on resource-pack reload and bumps {@link #version()}. */
     public synchronized void reset() {
         table.reset();

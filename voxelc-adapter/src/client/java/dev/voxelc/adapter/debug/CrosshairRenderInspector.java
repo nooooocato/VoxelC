@@ -3,7 +3,10 @@ package dev.voxelc.adapter.debug;
 import com.mojang.blaze3d.vertex.QuadInstance;
 import dev.voxelc.adapter.registry.BlockRenderProfile;
 import dev.voxelc.adapter.registry.VoxelCRenderWiring;
+import dev.voxelc.adapter.world.BlockMaterialRegistry;
 import dev.voxelc.core.VoxelCCore;
+import dev.voxelc.core.layout.MaterialEntryLayout;
+import dev.voxelc.core.layout.QuadDirection;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -133,14 +136,18 @@ public final class CrosshairRenderInspector {
         sb.append("Profile: route=").append(profile.streamRoute())
                 .append(" layer=").append(profile.renderLayer())
                 .append(" emissive=").append(profile.emissive())
+                .append(" castsAo=").append(profile.castsAo())
                 .append(" lightPermeable=").append(profile.lightPermeable()).append('\n');
         sb.append(String.format(Locale.ROOT,
-                "Vanilla: solidRender=%s canOcclude=%s isSolid=%s shadeBrightness=%.3f lightEmission=%d\n",
+                "Vanilla: solidRender=%s canOcclude=%s isSolid=%s shadeBrightness=%.3f lightEmission=%d emissiveRendering=%s skyDarken=%d\n",
                 state.isSolidRender(),
                 state.canOcclude(),
                 state.isSolid(),
                 state.getShadeBrightness(level, pos),
-                state.getLightEmission()));
+                state.getLightEmission(),
+                state.emissiveRendering(),
+                level.getSkyDarken()));
+        appendVoxelCMaterialInfo(sb, state, hitFace);
         sb.append(String.format(Locale.ROOT,
                 "Light: self(sky=%d,blk=%d) adj[%s](sky=%d,blk=%d)\n",
                 selfSky, selfBlk, hitFace, adjSky, adjBlk));
@@ -216,13 +223,59 @@ public final class CrosshairRenderInspector {
         for (Direction d : ALL_DIRS) {
             BlockPos np = pos.relative(d);
             BlockState ns = level.getBlockState(np);
-            sb.append(String.format(Locale.ROOT, " %s=%s(sb=%.1f,lp=%s)",
+            int nSky = light.getLayerListener(LightLayer.SKY).getLightValue(np);
+            int nBlk = light.getLayerListener(LightLayer.BLOCK).getLightValue(np);
+            sb.append(String.format(Locale.ROOT, " %s=%s(sb=%.1f,lp=%s,em=%d,s%db%d)",
                     d.getName().substring(0, 1).toUpperCase(Locale.ROOT),
                     ns.getBlock().getDescriptionId().replace("block.minecraft.", ""),
                     ns.getShadeBrightness(level, np),
-                    ns.isLightPermeable() ? "T" : "F"));
+                    ns.isLightPermeable() ? "T" : "F",
+                    ns.getLightEmission(),
+                    nSky,
+                    nBlk));
         }
         return sb.toString();
+    }
+
+    private static void appendVoxelCMaterialInfo(StringBuilder sb, BlockState state, Direction hitFace) {
+        BlockMaterialRegistry matReg = BlockMaterialRegistry.shared();
+        QuadDirection hitQDir = toQuadDirection(hitFace);
+        int cachedId = matReg.resolveExistingMaterialId(state, hitQDir);
+        int matId = cachedId >= 0 ? cachedId : matReg.resolveMaterialId(state, hitQDir);
+        MaterialEntryLayout.MaterialEntry entry = matReg.entry(matId);
+        if (entry != null) {
+            sb.append(String.format(Locale.ROOT,
+                    "VoxelCMaterial[hit=%s]: cachedId=%d matId=%d entries=%d ver=%d flags=0x%X "
+                            + "matEmissive=%s doubleSided=%s tintType=%d overlay=%d vars=%d..+%d\n",
+                    hitFace, cachedId, matId, matReg.entryCount(), matReg.version(), entry.flags(),
+                    MaterialEntryLayout.isEmissive(entry.flags()),
+                    MaterialEntryLayout.isDoubleSided(entry.flags()),
+                    entry.tintType(), entry.overlayMatId(), entry.variantOffset(), entry.variantCount()));
+        } else {
+            sb.append(String.format(Locale.ROOT,
+                    "VoxelCMaterial[hit=%s]: cachedId=%d matId=%d entries=%d ver=%d entry=null\n",
+                    hitFace, cachedId, matId, matReg.entryCount(), matReg.version()));
+        }
+        sb.append("VoxelCFaceMaterials:");
+        for (Direction d : ALL_DIRS) {
+            int fId = matReg.resolveExistingMaterialId(state, toQuadDirection(d));
+            MaterialEntryLayout.MaterialEntry fe = matReg.entry(fId);
+            boolean em = fe != null && MaterialEntryLayout.isEmissive(fe.flags());
+            sb.append(String.format(Locale.ROOT, " %s=%d(em=%s)",
+                    d.getName().substring(0, 1).toUpperCase(Locale.ROOT), fId, em ? "T" : "F"));
+        }
+        sb.append('\n');
+    }
+
+    private static QuadDirection toQuadDirection(Direction dir) {
+        return switch (dir) {
+            case EAST -> QuadDirection.EAST;
+            case WEST -> QuadDirection.WEST;
+            case UP -> QuadDirection.UP;
+            case DOWN -> QuadDirection.DOWN;
+            case SOUTH -> QuadDirection.SOUTH;
+            case NORTH -> QuadDirection.NORTH;
+        };
     }
 
     private static int appendQuads(

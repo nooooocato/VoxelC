@@ -66,6 +66,7 @@ public final class BlockMaterialRegistry {
     private final ConcurrentHashMap<Key, Integer> idByKey = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<Key, Integer> tintIndexByKey = new ConcurrentHashMap<>();
     private final AtomicInteger version = new AtomicInteger(0);
+    private final AtomicInteger resetEpoch = new AtomicInteger(0);
 
     public BlockMaterialRegistry() {
         this(VoxelCRenderWiring.shared().blockProfiles());
@@ -73,13 +74,17 @@ public final class BlockMaterialRegistry {
 
     public BlockMaterialRegistry(BlockProfileRegistry blockProfiles) {
         this.blockProfiles = Objects.requireNonNull(blockProfiles, "blockProfiles");
+        registerDefaultSentinelEntry();
+        version.incrementAndGet();
+    }
+
+    private void registerDefaultSentinelEntry() {
         int defaultFlags = MaterialEntryLayout.packFlags(false, false, GeneralQuadLayout.ALPHA_CUTOFF_NONE, 0);
         table.registerMaterial(
                 MaterialEntryLayout.TINT_NONE,
                 defaultFlags,
                 0, 0, 0, 0,
                 List.of(new MaterialTable.WeightedVariantInput(0.0f, 0.0f, 1.0f, 1.0f, 0, 0, 1)));
-        version.incrementAndGet();
     }
 
     /** @return process-wide shared block material registry. */
@@ -96,12 +101,19 @@ public final class BlockMaterialRegistry {
             return 0;
         }
         Key key = new Key(state, dir.dir());
-        Integer existing = idByKey.get(key);
-        if (existing != null) {
-            return existing;
+        for (;;) {
+            Integer existing = idByKey.get(key);
+            if (existing != null) {
+                return existing;
+            }
+            int epoch = resetEpoch.get();
+            ResolvedFaceMaterial resolved = resolveFaceMaterial(state, dir);
+            synchronized (this) {
+                if (resetEpoch.get() == epoch) {
+                    return registerOrGet(key, resolved);
+                }
+            }
         }
-        ResolvedFaceMaterial resolved = resolveFaceMaterial(state, dir);
-        return registerOrGet(key, resolved);
     }
 
     /**
@@ -234,7 +246,9 @@ public final class BlockMaterialRegistry {
 
     /** Clears all cached material mappings on resource-pack reload and bumps {@link #version()}. */
     public synchronized void reset() {
+        resetEpoch.incrementAndGet();
         table.reset();
+        registerDefaultSentinelEntry();
         idByKey.clear();
         tintIndexByKey.clear();
         version.incrementAndGet();

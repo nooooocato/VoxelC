@@ -105,4 +105,27 @@ final class BlockMaterialRegistryTest {
 
         assertSame(dirtQuad, primary);
     }
+
+    @Test
+    void resetPreservesDefaultSentinelEntrySoFirstOverlayNeverGetsZeroId() {
+        BlockMaterialRegistry registry = new BlockMaterialRegistry();
+        int initialCount = registry.entryCount();
+        assertEquals(1, initialCount);
+
+        int preReloadId = registry.registerDirect(MaterialEntryLayout.TINT_GRASS, 0f, 0f, 0.5f, 0.5f);
+        assertEquals(1, preReloadId);
+
+        registry.reset();
+        assertEquals(1, registry.entryCount(), "reset() must preserve sentinel entry 0 (0 = no overlay)");
+
+        int overlayId = registry.registerDirect(MaterialEntryLayout.TINT_GRASS, 0f, 0f, 0.25f, 0.25f);
+        assertEquals(1, overlayId, "First overlay registered after reset() must receive non-zero ID (>= 1)");
+        int sideId = registry.registerDirect(
+                MaterialEntryLayout.TINT_GRASS_SIDE,
+                overlayId,
+                java.util.List.of(new dev.voxelc.core.material.MaterialTable.WeightedVariantInput(
+                        0.25f, 0f, 0.5f, 0.25f, 0, 0, 1)));
+        assertEquals(2, sideId);
+        assertEquals(overlayId, registry.entry(sideId).overlayMatId());
+    }
 }

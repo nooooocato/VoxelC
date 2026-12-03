@@ -166,6 +166,9 @@ final class VanillaFluidQuadBridge implements FluidRenderer.Output, VertexConsum
                 euY * evZ - euZ * evY,
                 euZ * evX - euX * evZ,
                 euX * evY - euY * evX);
+        if (activeLayer == GeneralQuadLayout.LAYER_TRANSLUCENT && ((packedColor >>> 24) & 0xFF) != 0) {
+            packedLightOct |= GeneralQuadLayout.TRANSLUCENT_NO_ZERO_ALPHA_TAG;
+        }
 
         boolean nonPlanar = Math.abs((vx[0] + vx[2]) - (vx[1] + vx[3])) > SPLIT_EPSILON
                 || Math.abs((vy[0] + vy[2]) - (vy[1] + vy[3])) > SPLIT_EPSILON

@@ -461,6 +461,18 @@ public uint getCutoutMaskId(GeneralQuad q, StructuredBuffer<MaterialEntry> mater
     return materials[q.materialId & 0xFFFFu].cutoutMaskId;
 }
 
+// Translucent sprites with strictly non-zero alpha carry TRANSLUCENT_NO_ZERO_ALPHA_TAG (1u)
+// in packedLight[15:0] on Stream 1 so raster_translucent Stage 2 can skip UV + texture alpha tests.
+public bool isGeneralTranslucentOpaqueAlpha(GeneralQuad q)
+{
+    return !isGeneralCameraRelative(q)
+        && getGeneralRenderLayer(q) == RENDER_LAYER_TRANSLUCENT
+        && getGeneralAlphaCutoffMode(q) == ALPHA_CUTOFF_NONE
+        && (hasBakedVertexLight(q) || useGeneralSmoothLightGrid(q))
+        && ((q.packedColor >> 24u) & 0xFFu) != 0u
+        && ((q.packedLight & 0xFFFFu) != 0u);
+}
+
 // --- 2.7 ShadingUniforms (80 Bytes = 5 x vec4, std430 ArrayStride = 80) ---
 public struct ShadingUniforms
 {

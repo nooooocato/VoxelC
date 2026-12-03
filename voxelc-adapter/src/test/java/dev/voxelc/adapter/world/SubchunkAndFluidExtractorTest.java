@@ -292,5 +292,22 @@ final class SubchunkAndFluidExtractorTest {
                 .findFirst().orElseThrow();
         assertTrue(top.uvAxisVV() > 0.1f,
                 "Eastward flowing top face must orient increasing V along +X, got " + top.uvAxisVV());
+        assertFalse(GeneralQuadLayout.isTranslucentOpaqueAlpha(top),
+                "Lava is opaque layer and must not set TRANSLUCENT_NO_ZERO_ALPHA_TAG");
+
+        // Water faces in translucent layer must carry TRANSLUCENT_NO_ZERO_ALPHA_TAG for Stage 2 skip.
+        FluidQuadExtractor.FluidCell waterCell = new FluidQuadExtractor.FluidCell(
+                FluidQuadExtractor.FluidKind.WATER, 0.888f, false, 0xFF3F76E4, 0.0f, 0.0f);
+        List<GeneralQuadLayout.GeneralQuad> waterQuads = new ArrayList<>();
+        FluidQuadExtractor.extractCell(
+                (x, y, z) -> (x == 0 && y == 0 && z == 0) ? waterCell : FluidQuadExtractor.FluidCell.EMPTY,
+                (_, _, _, _) -> true,
+                0, 0, 0,
+                0.0f, 0.0f, 0.25f, 0.25f,
+                0.5f, 0.5f, 0.25f, 0.25f,
+                waterQuads, SubchunkExtractor.MAX_STREAM1_QUADS);
+        assertFalse(waterQuads.isEmpty());
+        assertTrue(waterQuads.stream().allMatch(GeneralQuadLayout::isTranslucentOpaqueAlpha),
+                "Water translucent quads must carry TRANSLUCENT_NO_ZERO_ALPHA_TAG");
     }
 }

@@ -143,7 +143,7 @@ void tilePrefixSumMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
         let clampedCount = hasWork ? min(count, maxIndicesPerBin - clampedOffset) : 0u;
         let isHeavy = hasWork && binLayer == 0u && clampedCount > heavyChunk;
         let chunks = isHeavy ? ((clampedCount + heavyChunk - 1u) / heavyChunk) : 0u;
-        let itemNeed = hasWork ? (isHeavy ? chunks : (binLayer == 1u ? 2u : 1u)) : 0u;
+        let itemNeed = hasWork ? (isHeavy ? chunks : (binLayer == 1u ? 4u : 1u)) : 0u;
         let isCutoutTile = hasWork && binLayer == 0u && hasTileCutoutFlag(uTileTotalCounts[tileId]);
         let opaqueNeed = (binLayer == 0u && !isCutoutTile) ? itemNeed : 0u;
         let cutoutNeed = (binLayer == 0u && isCutoutTile) ? itemNeed : 0u;
@@ -217,17 +217,17 @@ void tilePrefixSumMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
                 }
                 else if (binLayer == 1u)
                 {
-                    // Split each active Bin-1 tile into two 32x16 half-tile workgroups (bit 1 = halfPass).
-                    for (uint hp = 0u; hp < 2u; ++hp)
+                    // Split each active Bin-1 tile into four 16x16 quarter-tile workgroups (bits [2:1] = quarterPass).
+                    for (uint qp = 0u; qp < 4u; ++qp)
                     {
-                        let outIdx = baseSlot + hp;
+                        let outIdx = baseSlot + qp;
                         if (outIdx < maxWorkItemsPerBin)
                         {
                             TileWorkItem item;
                             item.tileId = tileId;
                             item.quadOffset = clampedOffset;
                             item.quadCount = clampedCount;
-                            item.flags = hp == 0u ? 0u : 2u;
+                            item.flags = qp << 1u;
                             uActiveTileWorkList[workBase + outIdx] = item;
                         }
                     }

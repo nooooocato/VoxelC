@@ -250,6 +250,9 @@ public final class FluidQuadExtractor {
         }
 
         // Bottom face (-Y): inset inward by FACE_INSET (0.001f).
+        int opaqueAlphaTag = (!isLava && ((color >>> 24) & 0xFF) != 0)
+                ? GeneralQuadLayout.TRANSLUCENT_NO_ZERO_ALPHA_TAG
+                : 0;
         if (visibility.shouldRenderFace(x, y, z, QuadDirection.DOWN) && out.size() < maxQuads) {
             int meta = packFluidMeta(
                     renderLayer, false, disableDirShade, QuadDirection.DOWN.dir(),
@@ -257,7 +260,7 @@ public final class FluidQuadExtractor {
             out.add(new GeneralQuadLayout.GeneralQuad(
                     x, y + FACE_INSET, z, meta,
                     1f, 0f, 0f, color,
-                    0f, 0f, 1f, 0,
+                    0f, 0f, 1f, opaqueAlphaTag,
                     stillU0, stillV0, stillSizeU, 0f, 0f, stillSizeV,
                     0, 0));
         }
@@ -337,6 +340,9 @@ public final class FluidQuadExtractor {
             dvX = 0f;
         }
 
+        int opaqueAlphaTag = (renderLayer == GeneralQuadLayout.LAYER_TRANSLUCENT && ((color >>> 24) & 0xFF) != 0)
+                ? GeneralQuadLayout.TRANSLUCENT_NO_ZERO_ALPHA_TAG
+                : 0;
         if (!nonCoplanar) {
             if (out.size() >= maxQuads) {
                 return;
@@ -348,7 +354,7 @@ public final class FluidQuadExtractor {
             out.add(new GeneralQuadLayout.GeneralQuad(
                     x, y + h00, z, meta,
                     0f, h01 - h00, 1f, color,
-                    1f, h10 - h00, 0f, 0,
+                    1f, h10 - h00, 0f, opaqueAlphaTag,
                     u00, v00, duZ, dvZ, duX, dvX,
                     0, 0));
             return;
@@ -362,7 +368,7 @@ public final class FluidQuadExtractor {
             out.add(new GeneralQuadLayout.GeneralQuad(
                     x, y + h00, z, triMeta,
                     0f, h01 - h00, 1f, color,
-                    1f, h10 - h00, 0f, 0,
+                    1f, h10 - h00, 0f, opaqueAlphaTag,
                     u00, v00, duZ, dvZ, duX, dvX,
                     0, 0));
         }
@@ -371,7 +377,7 @@ public final class FluidQuadExtractor {
             out.add(new GeneralQuadLayout.GeneralQuad(
                     x + 1f, y + h11, z + 1f, triMeta,
                     0f, h10 - h11, -1f, color,
-                    -1f, h01 - h11, 0f, 0,
+                    -1f, h01 - h11, 0f, opaqueAlphaTag,
                     u00 + duZ + duX, v00 + dvZ + dvX, -duZ, -dvZ, -duX, -dvX,
                     0, 0));
         }
@@ -394,6 +400,9 @@ public final class FluidQuadExtractor {
         }
 
         float bottomV = uvMinV + uvSizeV;
+        int opaqueAlphaTag = (renderLayer == GeneralQuadLayout.LAYER_TRANSLUCENT && ((color >>> 24) & 0xFF) != 0)
+                ? GeneralQuadLayout.TRANSLUCENT_NO_ZERO_ALPHA_TAG
+                : 0;
         boolean isTrapezoid = Math.abs(hA - hB) >= SPLIT_EPSILON;
         if (!isTrapezoid) {
             if (out.size() >= maxQuads) {
@@ -405,7 +414,7 @@ public final class FluidQuadExtractor {
             out.add(new GeneralQuadLayout.GeneralQuad(
                     baseX, y, baseZ, meta,
                     dx, 0f, dz, color,
-                    0f, hA, 0f, 0,
+                    0f, hA, 0f, opaqueAlphaTag,
                     uvMinU, bottomV, uvSizeU, 0f, 0f, -uvSizeV * hA,
                     0, 0));
             return;
@@ -419,7 +428,7 @@ public final class FluidQuadExtractor {
             out.add(new GeneralQuadLayout.GeneralQuad(
                     baseX, y, baseZ, triMeta,
                     dx, 0f, dz, color,
-                    0f, hA, 0f, 0,
+                    0f, hA, 0f, opaqueAlphaTag,
                     uvMinU, bottomV, uvSizeU, 0f, 0f, -uvSizeV * hA,
                     0, 0));
         }
@@ -428,7 +437,7 @@ public final class FluidQuadExtractor {
             out.add(new GeneralQuadLayout.GeneralQuad(
                     baseX + dx, y + hB, baseZ + dz, triMeta,
                     -dx, hA - hB, -dz, color,
-                    0f, -hB, 0f, 0,
+                    0f, -hB, 0f, opaqueAlphaTag,
                     uvMinU + uvSizeU, bottomV - uvSizeV * hB,
                     -uvSizeU, uvSizeV * (hB - hA),
                     0f, uvSizeV * hB,

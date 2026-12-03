@@ -42,6 +42,8 @@ public final class CutoutSpriteMaskHelper {
 
     private static final Direction[] ALL_DIRECTIONS = Direction.values();
     private static final ConcurrentHashMap<String, byte[]> SPRITE_ALPHA_CACHE = new ConcurrentHashMap<>();
+    private static final ConcurrentHashMap<SpriteContents, Boolean> SPRITE_NO_ZERO_ALPHA_CACHE =
+            new ConcurrentHashMap<>();
     private static final AtomicReference<CacheGeneration> CACHE_GEN = new AtomicReference<>();
     private static final Object CACHE_GEN_LOCK = new Object();
     private static final byte[] NO_ALPHA = new byte[0];
@@ -65,6 +67,7 @@ public final class CutoutSpriteMaskHelper {
     /** Clears cached sprite alpha arrays and registry-bound caches on resource-pack reload. */
     public static void clearCache() {
         SPRITE_ALPHA_CACHE.clear();
+        SPRITE_NO_ZERO_ALPHA_CACHE.clear();
         synchronized (CACHE_GEN_LOCK) {
             CACHE_GEN.set(null);
         }
@@ -266,9 +269,55 @@ public final class CutoutSpriteMaskHelper {
     }
 
     /**
+     * Returns whether every texel across {@code sprite}'s source image has non-zero alpha ({@code >= 1}),
+     * allowing Stream 1 {@code LAYER_TRANSLUCENT} quads (such as ice or tinted glass) to skip Stage 2
+     * K-buffer alpha pruning while preserving exact pruning for custom textures with alpha=0 holes.
+     */
+    public static boolean hasNoZeroAlpha(TextureAtlasSprite sprite) {
+        if (sprite == null || ORIGINAL_IMAGE_FIELD == null) {
+            return false;
+        }
+        SpriteContents contents = sprite.contents();
+        if (contents == null) {
+            return false;
+        }
+        Boolean cached = SPRITE_NO_ZERO_ALPHA_CACHE.get(contents);
+        if (cached != null) {
+            return cached;
+        }
+        boolean computed = computeHasNoZeroAlpha(contents);
+        Boolean prev = SPRITE_NO_ZERO_ALPHA_CACHE.putIfAbsent(contents, computed);
+        return prev != null ? prev : computed;
+    }
+
+    private static boolean computeHasNoZeroAlpha(SpriteContents contents) {
+        try {
+            if (!(ORIGINAL_IMAGE_FIELD.get(contents) instanceof NativeImage img)) {
+                return false;
+            }
+            int w = img.getWidth();
+            int h = img.getHeight();
+            if (w <= 0 || h <= 0) {
+                return false;
+            }
+            for (int y = 0; y < h; y++) {
+                for (int x = 0; x < w; x++) {
+                    if (((img.getPixel(x, y) >>> 24) & 0xFF) == 0) {
+                        return false;
+                    }
+                }
+            }
+            return true;
+        } catch (ReflectiveOperationException ignored) {
+            return false;
+        }
+    }
+
+    /**
      * Resolves a 1-based {@code cutoutMaskId} for {@code quad} when it is a {@code LAYER_CUTOUT}
-     * quad using an unrotated, uncropped, non-animated sprite; returns {@code 0} otherwise so
-     * sub-rect, rotated, or animated quads safely fall back to exact {@code SampleGrad}.
+     * quad using an unrotated, uncropped, non-animated sprite, or returns
+     * {@link GeneralQuadLayout#TRANSLUCENT_NO_ZERO_ALPHA_TAG} for {@code LAYER_TRANSLUCENT} quads
+     * whose sprite contains zero transparent holes.
      */
     public static int resolveCutoutMaskId(
             BakedQuad quad,
@@ -282,7 +331,15 @@ public final class CutoutSpriteMaskHelper {
             float dvV,
             CutoutAlphaMaskRegistry registry
     ) {
-        if (quadLayer != GeneralQuadLayout.LAYER_CUTOUT || registry == null || quad == null) {
+        if (quad == null) {
+            return 0;
+        }
+        if (quadLayer == GeneralQuadLayout.LAYER_TRANSLUCENT) {
+            return hasNoZeroAlpha(quad.materialInfo().sprite())
+                    ? GeneralQuadLayout.TRANSLUCENT_NO_ZERO_ALPHA_TAG
+                    : 0;
+        }
+        if (quadLayer != GeneralQuadLayout.LAYER_CUTOUT || registry == null) {
             return 0;
         }
         TextureAtlasSprite sprite = quad.materialInfo().sprite();

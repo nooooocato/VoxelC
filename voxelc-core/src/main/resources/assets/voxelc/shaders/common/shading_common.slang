@@ -182,7 +182,7 @@ public struct TranslucentAlphaMeta
     public float2 tileSpan;
     public float vertAlpha;
     public float minAlpha;
-    public uint flags; // [0] isDyn, [1] tileRepeat, [2] applyUvBounds, [18:3] texSlot
+    public uint flags; // [0] isDyn, [1] tileRepeat, [2] applyUvBounds, [18:3] texSlot, [19] needsAlphaPrune
 };
 
 public TranslucentAlphaMeta resolveTranslucentAlphaMetaWarp(
@@ -206,6 +206,7 @@ public TranslucentAlphaMeta resolveTranslucentAlphaMetaWarp(
             ? (1.0 / 255.0)
             : (cutoffMode == ALPHA_CUTOFF_0_1 ? 0.1 : 0.5);
         let texSlot = getGeneralTextureSlot(gq);
+        let needsAlphaPrune = !isGeneralTranslucentOpaqueAlpha(gq);
         metaOut.uvOrigin = gq.uvOrigin;
         metaOut.uvAxisU = gq.uvAxisU;
         metaOut.uvAxisV = gq.uvAxisV;
@@ -215,7 +216,8 @@ public TranslucentAlphaMeta resolveTranslucentAlphaMetaWarp(
         metaOut.flags = (isDynamic ? 1u : 0u)
             | (tileRepeat ? 2u : 0u)
             | (!isGeneralLodCanStretch(gq) ? 4u : 0u)
-            | ((texSlot & 0xFFFFu) << 3u);
+            | ((texSlot & 0xFFFFu) << 3u)
+            | (needsAlphaPrune ? (1u << 19u) : 0u);
     }
     metaOut.uvOrigin = WaveReadLaneFirst(metaOut.uvOrigin);
     metaOut.uvAxisU = WaveReadLaneFirst(metaOut.uvAxisU);
@@ -230,6 +232,11 @@ public TranslucentAlphaMeta resolveTranslucentAlphaMetaWarp(
 public uint getTranslucentAlphaTexSlot(TranslucentAlphaMeta meta)
 {
     return (meta.flags >> 3u) & 0xFFFFu;
+}
+
+public bool isTranslucentAlphaPruneRequired(TranslucentAlphaMeta meta)
+{
+    return (meta.flags & (1u << 19u)) != 0u;
 }
 
 public float sampleTranslucentAlpha<TSampler : IGeneralAlbedoSampler>(

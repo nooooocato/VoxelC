@@ -90,9 +90,9 @@ final class TranslucentShaderContractTest {
         String src = Files.readString(
                 Path.of("src/main/resources/assets/voxelc/shaders/passes/raster_translucent.slang"),
                 StandardCharsets.UTF_8);
-        assertTrue(src.contains("groupshared float g_KDepth[4][512];")
-                        && src.contains("groupshared uint g_KPrimId[4][512];"),
-                "raster_translucent.slang must preserve on-chip LDS K-buffer arrays");
+        assertTrue(src.contains("groupshared float g_KDepth[4][256];")
+                        && src.contains("groupshared uint g_KPrimId[4][256];"),
+                "raster_translucent.slang must preserve on-chip LDS K-buffer arrays sized to 16x16 quarter-tiles");
         assertTrue(src.contains("kEnableDiagCounters"),
                 "raster_translucent.slang must gate hot-loop diagnostic counters behind kEnableDiagCounters");
 
@@ -127,9 +127,20 @@ final class TranslucentShaderContractTest {
         assertTrue(bgSrc.contains("OpaqueAndCutoutLayerPolicy"),
                 "blit_general.slang must specialize shadeGeneralQuadPixel with OpaqueAndCutoutLayerPolicy to eliminate dead translucent solidify math");
 
-        int depthGateIdx = rtSrc.indexOf("let backD = g_KDepth[3][halfIdx];");
-        int alphaSampleIdx = rtSrc.indexOf("sampleTranslucentAlpha(");
-        assertTrue(depthGateIdx >= 0 && alphaSampleIdx > depthGateIdx,
-                "raster_translucent.slang must reject fragDepth < g_KDepth[3][halfIdx] BEFORE solveScreenToPlaneUv and sampleTranslucentAlpha");
+        int depthGateIdx = rtSrc.indexOf("let backD = g_KDepth[3][quarterIdx];");
+        int pruneMetaIdx = rtSrc.indexOf("isTranslucentAlphaPruneRequired(");
+        int pruneBranchIdx = rtSrc.indexOf("if (pruneAlpha)", depthGateIdx);
+        int alphaSampleIdx = rtSrc.indexOf("sampleTranslucentAlpha(", pruneBranchIdx);
+        assertTrue(pruneMetaIdx >= 0
+                        && depthGateIdx >= 0
+                        && pruneBranchIdx > depthGateIdx
+                        && alphaSampleIdx > pruneBranchIdx,
+                "raster_translucent.slang must check g_KDepth[3][quarterIdx] and pruneAlpha BEFORE solveScreenToPlaneUv and sampleTranslucentAlpha");
+
+        String typesSrc = Files.readString(
+                Path.of("src/main/resources/assets/voxelc/shaders/common/v2_types.slang"),
+                StandardCharsets.UTF_8);
+        assertTrue(typesSrc.contains("isGeneralTranslucentOpaqueAlpha("),
+                "v2_types.slang must define isGeneralTranslucentOpaqueAlpha for Stage 2 opaque-alpha skip");
     }
 }

@@ -24,7 +24,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * Contract tests for Phase 3 of {@code cull_scatter_tile_opt_20261130}:
  * <ul>
  *   <li>{@code config.slang} reserves bit 30 ({@code kTileFlagHasMicro = 0x40000000u}) and {@code kTileCountMask = 0x3FFFFFFFu}</li>
- *   <li>{@code raster_translucent.slang} uses {@code g_HalfSubblockMinDepth[16]} for 8x4 subblock Early-Z</li>
+ *   <li>{@code raster_translucent.slang} uses {@code g_QuarterSubblockMinDepth[8]} for 8x4 subblock Early-Z</li>
  *   <li>{@code blit_voxel.slang}, {@code debug_blit.slang}, and {@code quad_setup_common.slang} compile cleanly to SPIR-V 1.5</li>
  * </ul>
  */
@@ -58,7 +58,7 @@ final class TranslucentSubblockEarlyZAndHeatmapContractTest {
     }
 
     @Test
-    void rasterTranslucentCompilesWith16SubblockMinDepth() throws IOException {
+    void rasterTranslucentCompilesWithQuarterSubblockMinDepth() throws IOException {
         CompiledArtifact compiled = compiler.compile(CompileRequest.classpath(
                 "passes/raster_translucent", "rasterTranslucentMain", ShaderStage.COMPUTE, ShaderCompileOptions.spirv15()));
         SpirvTestAssertions.assertValidSpirv(compiled.bytecode());
@@ -67,10 +67,10 @@ final class TranslucentSubblockEarlyZAndHeatmapContractTest {
         String src = Files.readString(
                 Path.of("src/main/resources/assets/voxelc/shaders/passes/raster_translucent.slang"),
                 StandardCharsets.UTF_8);
-        assertTrue(src.contains("g_HalfSubblockMinDepth[16]"),
-                "raster_translucent.slang must declare groupshared uint g_HalfSubblockMinDepth[16]");
-        assertFalse(src.contains("g_HalfTileMinDepth"),
-                "raster_translucent.slang must replace g_HalfTileMinDepth with per-subblock g_HalfSubblockMinDepth");
+        assertTrue(src.contains("g_QuarterSubblockMinDepth[8]"),
+                "raster_translucent.slang must declare groupshared uint g_QuarterSubblockMinDepth[8]");
+        assertFalse(src.contains("g_HalfSubblockMinDepth"),
+                "raster_translucent.slang must replace g_HalfSubblockMinDepth with g_QuarterSubblockMinDepth[8]");
     }
 
     @Test

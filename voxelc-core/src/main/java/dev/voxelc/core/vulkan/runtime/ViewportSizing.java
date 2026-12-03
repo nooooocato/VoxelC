@@ -98,7 +98,7 @@ public record ViewportSizing(
         int totalTiles = numTilesX * numTilesY;
         int maxDim = Math.max(width, height);
         int hiZMipCount = Math.max(1, 32 - Integer.numberOfLeadingZeros(maxDim));
-        int maxWorkItemsPerBin = totalTiles + (maxIndicesPerBin + DEFAULT_HEAVY_TILE_CHUNK_QUADS - 1)
+        int maxWorkItemsPerBin = 4 * totalTiles + (maxIndicesPerBin + DEFAULT_HEAVY_TILE_CHUNK_QUADS - 1)
                 / DEFAULT_HEAVY_TILE_CHUNK_QUADS;
 
         return new ViewportSizing(

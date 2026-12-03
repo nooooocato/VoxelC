@@ -50,10 +50,10 @@ struct TranslucentAlbedoSampler : IGeneralAlbedoSampler
     }
 }
 
-groupshared float g_TileDepth[512];
-groupshared float g_KDepth[4][512];
-groupshared uint g_KPrimId[4][512];
-groupshared uint g_HalfSubblockMinDepth[16];
+groupshared float g_TileDepth[256];
+groupshared float g_KDepth[4][256];
+groupshared uint g_KPrimId[4][256];
+groupshared uint g_QuarterSubblockMinDepth[8];
 groupshared RasterQuad g_TransBatch[kTranslucentBatchSize];
 groupshared uint g_TransBatchQuadIdx[kTranslucentBatchSize];
 groupshared uint g_TransBatchMask[kTranslucentBatchSize];
@@ -175,49 +175,50 @@ void rasterTranslucentMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
     }
 
     var localPruned = 0u;
-    let halfPass = (work.flags >> 1u) & 1u;
-    let halfOriginY = tileOriginY + halfPass * 16u;
+    let quarterPass = (work.flags >> 1u) & 3u;
+    let quarterOriginX = tileOriginX + (quarterPass & 1u) * 16u;
+    let quarterOriginY = tileOriginY + (quarterPass >> 1u) * 16u;
     let isWave32 = ActiveSubgroupMath.isWave32();
 
-    if (!isWave32 && gtid < 16u)
+    if (!isWave32 && gtid < 8u)
     {
-        g_HalfSubblockMinDepth[gtid] = 0xFFFFFFFFu;
+        g_QuarterSubblockMinDepth[gtid] = 0xFFFFFFFFu;
     }
     if (!isWave32)
     {
         GroupMemoryBarrierWithGroupSync();
     }
 
-    // 1. Preload SceneDepth in 8x4 subblocks and clear 4-layer K-buffer (zero shared atomics on Wave32).
-    for (uint sbLocal = 0u; sbLocal < 4u; ++sbLocal)
+    // 1. Preload 16x16 quarter-tile SceneDepth in 8x4 subblocks and clear 4-layer K-buffer (8 subblocks = 2 per warp).
+    for (uint sbLocal = 0u; sbLocal < 2u; ++sbLocal)
     {
         let sb = sbLocal * 4u + warpId;
-        let lx = (sb & 3u) * 8u + (laneId & 7u);
-        let ly = (sb >> 2u) * 4u + (laneId >> 3u);
-        let halfIdx = sb * 32u + laneId;
-        let px = tileOriginX + lx;
-        let py = halfOriginY + ly;
+        let lx = (sb & 1u) * 8u + (laneId & 7u);
+        let ly = (sb >> 1u) * 4u + (laneId >> 3u);
+        let quarterIdx = sb * 32u + laneId;
+        let px = quarterOriginX + lx;
+        let py = quarterOriginY + ly;
         let inBounds = px < width && py < height;
         let bgD = inBounds ? g_SceneDepth[uint2(px, py)] : 0.0;
-        g_TileDepth[halfIdx] = bgD;
+        g_TileDepth[quarterIdx] = bgD;
         [unroll]
         for (int s = 0; s < 4; ++s)
         {
-            g_KDepth[s][halfIdx] = 0.0;
-            g_KPrimId[s][halfIdx] = EMPTY_PRIM_ID;
+            g_KDepth[s][quarterIdx] = 0.0;
+            g_KPrimId[s][quarterIdx] = EMPTY_PRIM_ID;
         }
         if (isWave32)
         {
             let minD = WaveActiveMin(asuint(bgD));
             if (WaveIsFirstLane())
             {
-                g_HalfSubblockMinDepth[sb] = minD;
+                g_QuarterSubblockMinDepth[sb] = minD;
             }
         }
         else
         {
             uint dummy = 0u;
-            InterlockedMin(g_HalfSubblockMinDepth[sb], asuint(bgD), dummy);
+            InterlockedMin(g_QuarterSubblockMinDepth[sb], asuint(bgD), dummy);
         }
     }
     GroupMemoryBarrierWithGroupSync();
@@ -235,14 +236,14 @@ void rasterTranslucentMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
         }
         GroupMemoryBarrierWithGroupSync();
 
-        // Classify 16 half-tile 8x4 subblocks across warps (lanes 0..15) using per-8x4-subblock Early-Z.
+        // Classify 8 quarter-tile 8x4 subblocks across warps (lanes 0..7) using per-8x4-subblock Early-Z.
         for (uint q = warpId; q < batchCount; q += 4u)
         {
             let maxZBits = asuint(clamp(g_TransBatch[q].maxNdcZ, 0.0, 1.0));
             var covered = false;
-            if (laneId < 16u)
+            if (laneId < 8u)
             {
-                if (maxZBits < g_HalfSubblockMinDepth[laneId])
+                if (maxZBits < g_QuarterSubblockMinDepth[laneId])
                 {
                     if (kEnableDiagCounters != 0u)
                     {
@@ -252,13 +253,13 @@ void rasterTranslucentMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
                 else
                 {
                     let sbOrigin = float2(
-                        float(tileOriginX + (laneId & 3u) * 8u),
-                        float(halfOriginY + (laneId >> 2u) * 4u)
+                        float(quarterOriginX + (laneId & 1u) * 8u),
+                        float(quarterOriginY + (laneId >> 1u) * 4u)
                     );
                     covered = testSubblockEdges8x4(g_TransBatch[q], sbOrigin);
                 }
             }
-            let mask = WaveActiveBallot(covered).x & 0xFFFFu;
+            let mask = WaveActiveBallot(covered).x & 0xFFu;
             if (laneId == 0u)
             {
                 g_TransBatchMask[q] = mask;
@@ -266,9 +267,9 @@ void rasterTranslucentMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
         }
         GroupMemoryBarrierWithGroupSync();
 
-        // Each warp permanently owns 4 disjoint subblocks (sb % 4 == warpId), guaranteeing
+        // Each warp permanently owns 2 disjoint subblocks (sb % 4 == warpId), guaranteeing
         // zero cross-warp pixel races in g_KDepth/g_KPrimId and eliminating per-quad barriers.
-        let warpSubblockMask = 0x1111u << warpId;
+        let warpSubblockMask = 0x11u << warpId;
         for (uint q = 0u; q < batchCount; ++q)
         {
             var sbMask = g_TransBatchMask[q] & warpSubblockMask;
@@ -280,37 +281,43 @@ void rasterTranslucentMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
             let alphaMeta = resolveTranslucentAlphaMetaWarp(
                 g_TransBatch[q].primId, uSectionMetas, uStaticGeneralQuads, uDynamicGeneralQuads);
             let alphaTexSlot = getTranslucentAlphaTexSlot(alphaMeta);
+            let pruneAlpha = isTranslucentAlphaPruneRequired(alphaMeta);
             while (sbMask != 0u)
             {
                 let sb = firstbitlow(sbMask);
                 sbMask &= (sbMask - 1u);
-                let lx = (sb & 3u) * 8u + (laneId & 7u);
-                let ly = (sb >> 2u) * 4u + (laneId >> 3u);
-                let px = tileOriginX + lx;
-                let py = halfOriginY + ly;
+                let lx = (sb & 1u) * 8u + (laneId & 7u);
+                let ly = (sb >> 1u) * 4u + (laneId >> 3u);
+                let px = quarterOriginX + lx;
+                let py = quarterOriginY + ly;
                 if (px < width && py < height)
                 {
                     let p = float3(float(px) + 0.5, float(py) + 0.5, 1.0);
                     if (testFiveEdges(g_TransBatch[q], p))
                     {
                         let fragDepth = clamp(dot(g_TransBatch[q].depthPlane, p), 0.0, 1.0);
-                        let halfIdx = sb * 32u + laneId;
-                        let backD = g_KDepth[3][halfIdx];
-                        if (fragDepth >= g_TileDepth[halfIdx]
-                            && (fragDepth > backD || (fragDepth == backD && isQuadInFrontOnTie(batchQuadIdx, g_KPrimId[3][halfIdx]))))
+                        let quarterIdx = sb * 32u + laneId;
+                        let backD = g_KDepth[3][quarterIdx];
+                        if (fragDepth >= g_TileDepth[quarterIdx]
+                            && (fragDepth > backD || (fragDepth == backD && isQuadInFrontOnTie(batchQuadIdx, g_KPrimId[3][quarterIdx]))))
                         {
-                            float2 duvDx;
-                            float2 duvDy;
-                            let uv = solveScreenToPlaneUv(
-                                g_TransBatch[q].invH_row0,
-                                g_TransBatch[q].invH_row1,
-                                g_TransBatch[q].invH_row2,
-                                p.xy, duvDx, duvDy);
-                            let alpha = sampleTranslucentAlpha(
-                                alphaMeta, uv, duvDx, duvDy, TranslucentAlbedoSampler(alphaTexSlot));
-                            if (alpha >= alphaMeta.minAlpha)
+                            var passAlpha = !pruneAlpha;
+                            if (pruneAlpha)
                             {
-                                insertKBufferLayer(halfIdx, fragDepth, batchQuadIdx);
+                                float2 duvDx;
+                                float2 duvDy;
+                                let uv = solveScreenToPlaneUv(
+                                    g_TransBatch[q].invH_row0,
+                                    g_TransBatch[q].invH_row1,
+                                    g_TransBatch[q].invH_row2,
+                                    p.xy, duvDx, duvDy);
+                                let alpha = sampleTranslucentAlpha(
+                                    alphaMeta, uv, duvDx, duvDy, TranslucentAlbedoSampler(alphaTexSlot));
+                                passAlpha = alpha >= alphaMeta.minAlpha;
+                            }
+                            if (passAlpha)
+                            {
+                                insertKBufferLayer(quarterIdx, fragDepth, batchQuadIdx);
                             }
                         }
                     }
@@ -321,34 +328,34 @@ void rasterTranslucentMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
     }
 
     // 3. Deferred Back-to-Front Flush in 8x4 2D subblocks (slot 3 -> 0): O(4) shading cap per pixel (Spec 4.4).
-    for (uint sbLocal = 0u; sbLocal < 4u; ++sbLocal)
+    for (uint sbLocal = 0u; sbLocal < 2u; ++sbLocal)
     {
         let sb = sbLocal * 4u + warpId;
-        let lx = (sb & 3u) * 8u + (laneId & 7u);
-        let ly = (sb >> 2u) * 4u + (laneId >> 3u);
-        let halfIdx = sb * 32u + laneId;
-        let px = tileOriginX + lx;
-        let py = halfOriginY + ly;
+        let lx = (sb & 1u) * 8u + (laneId & 7u);
+        let ly = (sb >> 1u) * 4u + (laneId >> 3u);
+        let quarterIdx = sb * 32u + laneId;
+        let px = quarterOriginX + lx;
+        let py = quarterOriginY + ly;
         if (px >= width || py >= height)
         {
             continue;
         }
-        if (g_KPrimId[0][halfIdx] == EMPTY_PRIM_ID)
+        if (g_KPrimId[0][quarterIdx] == EMPTY_PRIM_ID)
         {
             continue;
         }
 
         var accum = g_SceneColor[uint2(px, py)];
-        var frontDepth = g_TileDepth[halfIdx];
+        var frontDepth = g_TileDepth[quarterIdx];
         let pixelCenter = float2(float(px) + 0.5, float(py) + 0.5);
         for (int s = 3; s >= 0; --s)
         {
-            let quadIdx = g_KPrimId[s][halfIdx];
+            let quadIdx = g_KPrimId[s][quarterIdx];
             if (quadIdx == EMPTY_PRIM_ID)
             {
                 continue;
             }
-            let layerDepth = g_KDepth[s][halfIdx];
+            let layerDepth = g_KDepth[s][quarterIdx];
             uint pid = 0u;
             let src = shadeKBufferQuad(quadIdx, layerDepth, pixelCenter, pid);
             let outA = src.a + accum.a * (1.0 - src.a);
@@ -360,7 +367,7 @@ void rasterTranslucentMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
             }
         }
         g_SceneColor[uint2(px, py)] = accum;
-        if (frontDepth > g_TileDepth[halfIdx])
+        if (frontDepth > g_TileDepth[quarterIdx])
         {
             g_SceneDepth[uint2(px, py)] = frontDepth;
         }

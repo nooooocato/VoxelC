@@ -337,4 +337,45 @@ class GeometryLayoutsTest {
         assertEquals(0, tileBuf.getInt(12));
         assertEquals(1, tileBuf.getInt(28));
     }
+
+    @Test
+    void translucentOpaqueAlphaTagMatchesShaderContract() {
+        int taggedMeta = GeneralQuadLayout.packMeta(
+                GeneralQuadLayout.LAYER_TRANSLUCENT, GeneralQuadLayout.ALPHA_CUTOFF_NONE,
+                true, false, true, false, GeneralQuadLayout.NORMAL_DIR_HINT_OCT16, false, 0);
+        int opaqueLightOct = GeneralQuadLayout.packCutoutMaskAndOct16(
+                GeneralQuadLayout.TRANSLUCENT_NO_ZERO_ALPHA_TAG, 128, 255);
+        GeneralQuadLayout.GeneralQuad opaqueWater = new GeneralQuadLayout.GeneralQuad(
+                0f, 0f, 0f, taggedMeta,
+                1f, 0f, 0f, 0xFF3F76E4,
+                0f, 0f, 1f, opaqueLightOct,
+                0f, 0f, 1f, 0f, 0f, 1f, 0, 0);
+        assertTrue(GeneralQuadLayout.isTranslucentOpaqueAlpha(opaqueWater));
+
+        // Zero packedLight[15:0] disables opaque-alpha fast skip (sprite may have alpha==0 texels)
+        GeneralQuadLayout.GeneralQuad zeroTagQuad = new GeneralQuadLayout.GeneralQuad(
+                0f, 0f, 0f, taggedMeta,
+                1f, 0f, 0f, 0xFF3F76E4,
+                0f, 0f, 1f, GeneralQuadLayout.packCutoutMaskAndOct16(0, 128, 255),
+                0f, 0f, 1f, 0f, 0f, 1f, 0, 0);
+        assertFalse(GeneralQuadLayout.isTranslucentOpaqueAlpha(zeroTagQuad));
+
+        // Zero packedColor alpha or non-NONE alpha cutoff must still run Stage 2 alpha prune
+        GeneralQuadLayout.GeneralQuad zeroAlphaQuad = new GeneralQuadLayout.GeneralQuad(
+                0f, 0f, 0f, taggedMeta,
+                1f, 0f, 0f, 0x00FFFFFF,
+                0f, 0f, 1f, opaqueLightOct,
+                0f, 0f, 1f, 0f, 0f, 1f, 0, 0);
+        assertFalse(GeneralQuadLayout.isTranslucentOpaqueAlpha(zeroAlphaQuad));
+
+        int ditherMeta = GeneralQuadLayout.packMeta(
+                GeneralQuadLayout.LAYER_TRANSLUCENT, GeneralQuadLayout.ALPHA_CUTOFF_DITHER,
+                true, false, true, false, GeneralQuadLayout.NORMAL_DIR_HINT_OCT16, false, 0);
+        GeneralQuadLayout.GeneralQuad ditherQuad = new GeneralQuadLayout.GeneralQuad(
+                0f, 0f, 0f, ditherMeta,
+                1f, 0f, 0f, 0xFFFFFFFF,
+                0f, 0f, 1f, opaqueLightOct,
+                0f, 0f, 1f, 0f, 0f, 1f, 0, 0);
+        assertFalse(GeneralQuadLayout.isTranslucentOpaqueAlpha(ditherQuad));
+    }
 }

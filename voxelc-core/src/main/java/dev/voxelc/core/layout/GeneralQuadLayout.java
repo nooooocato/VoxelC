@@ -44,6 +44,11 @@ public final class GeneralQuadLayout {
     public static final int LAYER_CUTOUT = 1;
     /** Render layer 2: translucent geometry (Bin 1 K-buffer). */
     public static final int LAYER_TRANSLUCENT = 2;
+    /**
+     * Stream 1 {@code packedLight[15:0]} tag on {@link #LAYER_TRANSLUCENT} quads indicating zero-hole
+     * opaque-alpha sprites/fluids (e.g. ice, water) that can bypass Stage 2 alpha pruning.
+     */
+    public static final int TRANSLUCENT_NO_ZERO_ALPHA_TAG = 1;
 
     /** Alpha cutoff mode 0: none. */
     public static final int ALPHA_CUTOFF_NONE = 0;
@@ -607,6 +612,22 @@ public final class GeneralQuadLayout {
             return packedCutoutMaskId(quad.packedLight());
         }
         return materialCutoutMaskLookup.applyAsInt(quad.materialId());
+    }
+
+    /**
+     * Returns whether a {@link GeneralQuad} is a Stream 1 {@link #LAYER_TRANSLUCENT} quad tagged
+     * with {@link #TRANSLUCENT_NO_ZERO_ALPHA_TAG} so Stage 2 K-buffer insertion can skip redundant
+     * texture alpha fetches.
+     */
+    public static boolean isTranslucentOpaqueAlpha(GeneralQuad quad) {
+        Objects.requireNonNull(quad, "quad");
+        int meta = quad.packedMeta();
+        return !isCameraRelative(meta)
+                && renderLayer(meta) == LAYER_TRANSLUCENT
+                && alphaCutoffMode(meta) == ALPHA_CUTOFF_NONE
+                && (useSmoothLightGrid(meta) || hasBakedVertexLight(meta, quad.materialId()))
+                && ((quad.packedColor() >>> 24) & 0xFF) != 0
+                && packedCutoutMaskId(quad.packedLight()) != 0;
     }
 
     /**

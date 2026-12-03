@@ -59,33 +59,6 @@ groupshared uint g_TransBatchQuadIdx[kTranslucentBatchSize];
 groupshared uint g_TransBatchMask[kTranslucentBatchSize];
 groupshared uint g_WgPruned;
 
-[ForceInline]
-bool testFiveEdgesTransBatch(uint q, float3 p)
-{
-    return dot(g_TransBatch[q].edges[0].abc, p) >= 0.0
-        && dot(g_TransBatch[q].edges[1].abc, p) >= 0.0
-        && dot(g_TransBatch[q].edges[2].abc, p) >= 0.0
-        && dot(g_TransBatch[q].edges[3].abc, p) >= 0.0
-        && dot(g_TransBatch[q].edges[4].abc, p) >= 0.0;
-}
-
-[ForceInline]
-bool testSubblockEdges8x4TransBatch(uint q, float2 sbOrigin)
-{
-    [unroll]
-    for (int e = 0; e < 5; ++e)
-    {
-        let eq = g_TransBatch[q].edges[e];
-        let rx = (eq.cornerBits & 1u) != 0u ? (sbOrigin.x + 8.0) : sbOrigin.x;
-        let ry = (eq.cornerBits & 2u) != 0u ? (sbOrigin.y + 4.0) : sbOrigin.y;
-        if (dot(eq.abc, float3(rx, ry, 1.0)) < 0.0)
-        {
-            return false;
-        }
-    }
-    return true;
-}
-
 bool isQuadInFrontOnTie(uint aQuadIdx, uint bQuadIdx)
 {
     if (bQuadIdx == EMPTY_PRIM_ID)
@@ -280,7 +253,7 @@ void rasterTranslucentMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
                         float(tileOriginX + (laneId & 3u) * 8u),
                         float(halfOriginY + (laneId >> 2u) * 4u)
                     );
-                    covered = testSubblockEdges8x4TransBatch(q, sbOrigin);
+                    covered = testSubblockEdges8x4(g_TransBatch[q], sbOrigin);
                 }
             }
             let mask = WaveActiveBallot(covered).x & 0xFFFFu;
@@ -313,7 +286,7 @@ void rasterTranslucentMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
                 if (px < width && py < height)
                 {
                     let p = float3(float(px) + 0.5, float(py) + 0.5, 1.0);
-                    if (testFiveEdgesTransBatch(q, p))
+                    if (testFiveEdges(g_TransBatch[q], p))
                     {
                         let fragDepth = clamp(dot(g_TransBatch[q].depthPlane, p), 0.0, 1.0);
                         let halfIdx = sb * 32u + laneId;

@@ -162,7 +162,7 @@ void processStream0Quad(
     else
     {
         let materialId = uQuads[voxelQuadOffset + localIdx].word1 & 0xFFFFu;
-        setup.rasterFlags = (RENDER_LAYER_OPAQUE & 0x3u) | ((materialId & 0x3FFFFFFFu) << 2u);
+        setup.rasterFlags = packRasterFlags(RENDER_LAYER_OPAQUE, false, materialId);
         emitHomographyQuadToBin(
             uFrame[0].binAndDebug.w, viewportAndTiles, uFrame[0].hiZParams.x,
             setup, 0u,

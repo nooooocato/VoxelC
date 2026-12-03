@@ -93,7 +93,7 @@ final class AllPassesSpirvContractTest {
         java.util.Set<String> entryPoints = SpirvTestAssertions.extractEntryPointNames(spirv);
         assertFalse(entryPoints.isEmpty(),
                 "SPIR-V OpEntryPoint missing for passes/raster_larrabee");
-        SpirvTestAssertions.assertStructArrayStride(spirv, "RasterQuad", 144);
+        SpirvTestAssertions.assertStructArrayStride(spirv, "RasterQuad", 64);
         SpirvTestAssertions.assertStructArrayStride(spirv, "TileWorkItem", 16);
         SpirvTestAssertions.assertStructArrayStride(spirv, "CutoutAlphaMask", 64);
         SpirvTestAssertions.assertNoWorkgroupAtomicUMax(spirv);
@@ -134,7 +134,7 @@ final class AllPassesSpirvContractTest {
 
         SpirvTestAssertions.assertValidSpirv(variantSpirv);
         SpirvTestAssertions.assertSpirvVersionAtLeast(variantSpirv, 1, 5);
-        SpirvTestAssertions.assertStructArrayStride(variantSpirv, "RasterQuad", 144);
+        SpirvTestAssertions.assertStructArrayStride(variantSpirv, "RasterQuad", 64);
         SpirvTestAssertions.assertStructArrayStride(variantSpirv, "TileWorkItem", 16);
         if ("1".equals(enableCutoutAlphaMask)) {
             SpirvTestAssertions.assertStructArrayStride(variantSpirv, "CutoutAlphaMask", 64);

@@ -49,6 +49,13 @@ public uint packCornerBits(float a, float b)
     return (a > 0.0 ? 1u : 0u) | (b > 0.0 ? 2u : 0u);
 }
 
+public uint packRasterFlags(uint renderLayer, bool isTriangle, uint materialId)
+{
+    return (renderLayer & 0x3u)
+        | (isTriangle ? (1u << 2u) : 0u)
+        | ((materialId & 0x1FFFFFFFu) << 3u);
+}
+
 public bool intersectsFrustumAabbFromFrame(StructuredBuffer<FrameUniforms> frameBuf, float3 bmin, float3 bmax)
 {
     for (int i = 0; i < 6; ++i)
@@ -65,14 +72,6 @@ public bool intersectsFrustumAabbFromFrame(StructuredBuffer<FrameUniforms> frame
         }
     }
     return true;
-}
-
-public EdgeEq makeEdgeEq(float3 abc)
-{
-    EdgeEq e;
-    e.abc = abc;
-    e.cornerBits = packCornerBits(abc.x, abc.y);
-    return e;
 }
 
 // Clips a convex clip-space polygon (up to 4 input vertices) against w >= nearEps.
@@ -132,7 +131,7 @@ public void applyDepthBiasTierToHomography(inout QuadHomography h, uint tier)
     h.maxNdcZ = clamp(h.maxNdcZ * scale, 0.0, 1.0);
 }
 
-// Scales Reversed-Z depth plane, maxNdcZ, and 5th edge by (1.0 + tier * 5e-4) (Spec 4.4).
+// Scales Reversed-Z depth plane, maxNdcZ, and depth-edge corner bits by (1.0 + tier * 5e-4) (Spec 4.4).
 public void applyDepthBiasTier(inout RasterQuad rq, uint tier)
 {
     if (tier == 0u)
@@ -142,8 +141,8 @@ public void applyDepthBiasTier(inout RasterQuad rq, uint tier)
     let scale = 1.0 + float(tier) * 5e-4;
     rq.depthPlane *= scale;
     rq.maxNdcZ = clamp(rq.maxNdcZ * scale, 0.0, 1.0);
-    // 5th edge: ndcZ <= 1.0  <=>  1.0 - dot(depthPlane, (px, py, 1)) >= 0
-    rq.edges[4] = makeEdgeEq(float3(-rq.depthPlane.x, -rq.depthPlane.y, 1.0 - rq.depthPlane.z));
+    let c4 = packCornerBits(-rq.depthPlane.x, -rq.depthPlane.y);
+    rq.edgeCornerBits = (rq.edgeCornerBits & 0xFFu) | (c4 << 8u);
 }
 
 [ForceInline]
@@ -270,21 +269,14 @@ public RasterQuad buildRasterQuadFromHomography(QuadHomography h)
     let eU = h.invH0;
     let eV = h.invH1;
     let eW = h.invH2;
-    if (h.isTriangle)
-    {
-        rq.edges[0] = makeEdgeEq(eU);
-        rq.edges[1] = makeEdgeEq(eV);
-        rq.edges[2] = makeEdgeEq(eW - eU - eV);
-        rq.edges[3] = rq.edges[2];
-    }
-    else
-    {
-        rq.edges[0] = makeEdgeEq(eU);
-        rq.edges[1] = makeEdgeEq(eW - eU);
-        rq.edges[2] = makeEdgeEq(eV);
-        rq.edges[3] = makeEdgeEq(eW - eV);
-    }
-    rq.edges[4] = makeEdgeEq(float3(-h.depthPlane.x, -h.depthPlane.y, 1.0 - h.depthPlane.z));
+    let triScale = h.isTriangle ? 1.0 : 0.0;
+    let e2 = eW - eU - triScale * eV;
+    let e3 = eW - eV - triScale * eU;
+    let c0 = packCornerBits(eU.x, eU.y);
+    let c1 = packCornerBits(eV.x, eV.y);
+    let c2 = packCornerBits(e2.x, e2.y);
+    let c3 = packCornerBits(e3.x, e3.y);
+    let c4 = packCornerBits(-h.depthPlane.x, -h.depthPlane.y);
     rq.invH_row0 = h.invH0;
     rq.primId = h.primId;
     rq.invH_row1 = h.invH1;
@@ -292,11 +284,11 @@ public RasterQuad buildRasterQuadFromHomography(QuadHomography h)
     rq.invH_row2 = h.invH2;
     rq.maxNdcZ = h.maxNdcZ;
     rq.depthPlane = h.depthPlane;
-    rq.pad0 = 0u;
+    rq.edgeCornerBits = c0 | (c1 << 2u) | (c2 << 4u) | (c3 << 6u) | (c4 << 8u);
     return rq;
 }
 
-// Slim homography stage 2: computes invH + depthPlane without keeping 144B RasterQuad live across branches.
+// Slim homography stage 2: computes invH + depthPlane without keeping 64B RasterQuad live across branches.
 public QuadHomography finalizeClipQuadHomography(
     PreClipQuad pre,
     uint2 viewport,
@@ -316,7 +308,7 @@ public QuadHomography finalizeClipQuadHomography(
     h.pixelArea = 0u;
     h.maxNdcZ = pre.maxNdcZ;
     h.primId = primId;
-    h.rasterFlags = (renderLayer & 0x3u) | ((materialId & 0x3FFFFFFFu) << 2u);
+    h.rasterFlags = packRasterFlags(renderLayer, isTriangle, materialId);
     h.isTriangle = isTriangle;
     if (!pre.valid)
     {
@@ -393,7 +385,7 @@ public ClipSetupResult finalizeClipQuad(
     return res;
 }
 
-// Builds a 144B RasterQuad and clamped screen pixel AABB from camera-relative origin, edgeU, edgeV.
+// Builds a 64B RasterQuad and clamped screen pixel AABB from camera-relative origin, edgeU, edgeV.
 public ClipSetupResult setupClipQuad(
     float3 originCamRel,
     float3 edgeU,
@@ -455,11 +447,57 @@ public bool shouldMicroRasterize(QuadHomography h, uint maxPixels)
 [ForceInline]
 public bool testFiveEdges(RasterQuad rq, float3 p)
 {
-    return dot(rq.edges[0].abc, p) >= 0.0
-        && dot(rq.edges[1].abc, p) >= 0.0
-        && dot(rq.edges[2].abc, p) >= 0.0
-        && dot(rq.edges[3].abc, p) >= 0.0
-        && dot(rq.edges[4].abc, p) >= 0.0;
+    let u = dot(rq.invH_row0, p);
+    let v = dot(rq.invH_row1, p);
+    let w = dot(rq.invH_row2, p);
+    let e2 = isRasterTriangle(rq) ? (w - u - v) : min(w - u, w - v);
+    return min(min(u, v), e2) >= 0.0 && dot(rq.depthPlane, p) <= 1.0;
+}
+
+[ForceInline]
+void accumSubblockEdge(
+    float3 abc,
+    uint cornerBits,
+    float x0,
+    float y0,
+    float x1,
+    float y1,
+    inout uint acceptMask,
+    inout uint trivialMask)
+{
+    let posX = (cornerBits & 1u) != 0u;
+    let posY = (cornerBits & 2u) != 0u;
+    let rx = posX ? x1 : x0;
+    let ry = posY ? y1 : y0;
+    acceptMask &= uint(dot(abc, float3(rx, ry, 1.0)) >= 0.0);
+    let ax = posX ? x0 : x1;
+    let ay = posY ? y0 : y1;
+    trivialMask &= uint(dot(abc, float3(ax, ay, 1.0)) >= 0.0);
+}
+
+[ForceInline]
+bool testSubblockEdgeWithTrivial(
+    float3 abc,
+    uint cornerBits,
+    float x0,
+    float y0,
+    float x1,
+    float y1,
+    inout uint trivialMask)
+{
+    let posX = (cornerBits & 1u) != 0u;
+    let posY = (cornerBits & 2u) != 0u;
+    let rx = posX ? x1 : x0;
+    let ry = posY ? y1 : y0;
+    if (dot(abc, float3(rx, ry, 1.0)) < 0.0)
+    {
+        trivialMask = 0u;
+        return false;
+    }
+    let ax = posX ? x0 : x1;
+    let ay = posY ? y0 : y1;
+    trivialMask &= uint(dot(abc, float3(ax, ay, 1.0)) >= 0.0);
+    return true;
 }
 
 [ForceInline]
@@ -468,32 +506,31 @@ public bool testSubblockEdges8x4WithTrivial(
     float2 sbOrigin,
     out bool trivialAccept)
 {
-    trivialAccept = true;
-    [unroll]
-    for (int e = 0; e < 5; ++e)
+    var acceptMask = 1u;
+    var trivialMask = 1u;
+    let x0 = sbOrigin.x;
+    let x1 = sbOrigin.x + 8.0;
+    let y0 = sbOrigin.y;
+    let y1 = sbOrigin.y + 4.0;
+    let bits = rq.edgeCornerBits;
+
+    accumSubblockEdge(rq.invH_row0, bits & 0x3u, x0, y0, x1, y1, acceptMask, trivialMask);
+    accumSubblockEdge(rq.invH_row1, (bits >> 2u) & 0x3u, x0, y0, x1, y1, acceptMask, trivialMask);
+    if (acceptMask == 0u)
     {
-        let eq = rq.edges[e];
-        let x0 = sbOrigin.x;
-        let x1 = sbOrigin.x + 8.0;
-        let y0 = sbOrigin.y;
-        let y1 = sbOrigin.y + 4.0;
-        let posX = (eq.cornerBits & 1u) != 0u;
-        let posY = (eq.cornerBits & 2u) != 0u;
-        let rx = posX ? x1 : x0;
-        let ry = posY ? y1 : y0;
-        if (dot(eq.abc, float3(rx, ry, 1.0)) < 0.0)
-        {
-            trivialAccept = false;
-            return false;
-        }
-        let ax = posX ? x0 : x1;
-        let ay = posY ? y0 : y1;
-        if (dot(eq.abc, float3(ax, ay, 1.0)) < 0.0)
-        {
-            trivialAccept = false;
-        }
+        trivialAccept = false;
+        return false;
     }
-    return true;
+    let triScale = isRasterTriangle(rq) ? 1.0 : 0.0;
+    if (!testSubblockEdgeWithTrivial(rq.invH_row2 - rq.invH_row0 - triScale * rq.invH_row1, (bits >> 4u) & 0x3u, x0, y0, x1, y1, trivialMask)
+        || !testSubblockEdgeWithTrivial(rq.invH_row2 - rq.invH_row1 - triScale * rq.invH_row0, (bits >> 6u) & 0x3u, x0, y0, x1, y1, trivialMask))
+    {
+        trivialAccept = false;
+        return false;
+    }
+    accumSubblockEdge(float3(-rq.depthPlane.x, -rq.depthPlane.y, 1.0 - rq.depthPlane.z), (bits >> 8u) & 0x3u, x0, y0, x1, y1, acceptMask, trivialMask);
+    trivialAccept = (acceptMask & trivialMask) != 0u;
+    return acceptMask != 0u;
 }
 
 public bool testSubblockEdges8x4(RasterQuad rq, float2 sbOrigin)

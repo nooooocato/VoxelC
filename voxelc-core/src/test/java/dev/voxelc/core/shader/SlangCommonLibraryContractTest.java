@@ -45,7 +45,6 @@ final class SlangCommonLibraryContractTest {
             [[vk::binding(0, 0)]] StructuredBuffer<FrameUniforms> uFrame;
             [[vk::binding(1, 0)]] StructuredBuffer<ShadingUniforms> uShading;
             [[vk::binding(2, 0)]] StructuredBuffer<QuadData> uQuads;
-            [[vk::binding(3, 0)]] StructuredBuffer<EdgeEq> uEdges;
             [[vk::binding(4, 0)]] StructuredBuffer<TileWorkItem> uWorkItems;
             [[vk::binding(5, 0)]] StructuredBuffer<MaterialVariant> uVariants;
             [[vk::binding(6, 0)]] StructuredBuffer<MaterialEntry> uMaterials;
@@ -78,7 +77,6 @@ final class SlangCommonLibraryContractTest {
                 let frame = uFrame[0];
                 let shading = uShading[0];
                 let q = uQuads[idx];
-                let edge = uEdges[idx];
                 let work = uWorkItems[idx];
                 let variant = uVariants[idx];
                 let mat = uMaterials[idx];
@@ -161,7 +159,7 @@ final class SlangCommonLibraryContractTest {
 
                 let tone = acesFilmicToneMap(shaded.rgb * aoShade + hashMaterialColor(vIdx) * 0.01);
                 let misc = float(isSplitTileWorkItem(work)) + float(inFrustum) + float(front)
-                         + float(occluded) + dot(octN, edge.abc) + col0.x + animA.x + animB.x
+                         + float(occluded) + dot(octN, float3(1.0)) + col0.x + animA.x + animB.x
                          + animBlend + float(isSkyVis(mergedVis));
                 uOut[idx] = float4(tone + misc * 1e-6, shaded.a);
             }
@@ -223,25 +221,24 @@ final class SlangCommonLibraryContractTest {
         SpirvTestAssertions.assertValidSpirv(spirv);
         SpirvTestAssertions.assertSpirvVersionAtLeast(spirv, 1, 5);
 
-        // Spec 7 & 2.x exact std430 ArrayStride contract:
-        // 8 (QuadData), 16 (EdgeEq, TileWorkItem), 24 (MaterialVariant),
-        // 32 (MaterialEntry, DynamicAnimFrame), 48 (SectionMeta),
-        // 64 (CutoutAlphaMask), 80 (GeneralQuad, ShadingUniforms),
-        // 144 (RasterQuad), 272 (FrameUniforms; 256 + tuningParams).
+        // Spec 7 & 2.x + FR-1/FR-3 exact std430 ArrayStride contract:
+        // 8 (QuadData), 16 (TileWorkItem), 24 (MaterialVariant),
+        // 32 (MaterialEntry, DynamicAnimFrame),
+        // 64 (SectionMeta, CutoutAlphaMask, RasterQuad),
+        // 80 (GeneralQuad, ShadingUniforms), 272 (FrameUniforms; 256 + tuningParams).
         SpirvTestAssertions.assertContainsArrayStrides(
-                spirv, 8, 16, 24, 32, 48, 64, 80, 144, 272);
+                spirv, 8, 16, 24, 32, 64, 80, 272);
 
         SpirvTestAssertions.assertStructArrayStride(spirv, "QuadData", 8);
-        SpirvTestAssertions.assertStructArrayStride(spirv, "EdgeEq", 16);
         SpirvTestAssertions.assertStructArrayStride(spirv, "TileWorkItem", 16);
         SpirvTestAssertions.assertStructArrayStride(spirv, "MaterialVariant", 24);
         SpirvTestAssertions.assertStructArrayStride(spirv, "MaterialEntry", 32);
         SpirvTestAssertions.assertStructArrayStride(spirv, "DynamicAnimFrame", 32);
-        SpirvTestAssertions.assertStructArrayStride(spirv, "SectionMeta", 48);
+        SpirvTestAssertions.assertStructArrayStride(spirv, "SectionMeta", 64);
         SpirvTestAssertions.assertStructArrayStride(spirv, "CutoutAlphaMask", 64);
         SpirvTestAssertions.assertStructArrayStride(spirv, "GeneralQuad", 80);
         SpirvTestAssertions.assertStructArrayStride(spirv, "ShadingUniforms", 80);
-        SpirvTestAssertions.assertStructArrayStride(spirv, "RasterQuad", 144);
+        SpirvTestAssertions.assertStructArrayStride(spirv, "RasterQuad", 64);
         SpirvTestAssertions.assertStructArrayStride(spirv, "FrameUniforms", 272);
     }
 

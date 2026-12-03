@@ -178,13 +178,6 @@ public uint unpackQuadBiomeIdx(QuadData q)
     return (q.word1 >> 24u) & 0xFFu;
 }
 
-// --- 2.5 EdgeEq (16 Bytes, std430 ArrayStride = 16) ---
-public struct EdgeEq
-{
-    public float3 abc;
-    public uint cornerBits;
-};
-
 // --- 2.5 TileWorkItem (16 Bytes, std430 ArrayStride = 16) ---
 public struct TileWorkItem
 {
@@ -246,7 +239,7 @@ public struct DynamicAnimFrame
     public uint flags;
 };
 
-// --- 2.3 SectionMeta (48 Bytes, std430 ArrayStride = 48) ---
+// --- 2.3 SectionMeta (64 Bytes, std430 ArrayStride = 64) ---
 public struct SectionMeta
 {
     public int3 sectionCoord;
@@ -258,21 +251,45 @@ public struct SectionMeta
     public uint lodAndFlags;
     public uint lightGridSlot;
     public uint2 reserved;
+    public uint voxelDirEnd01;
+    public uint voxelDirEnd23;
+    public uint voxelDirEnd45;
+    public uint uniformLightAndReserved;
 };
 
-public bool isSectionActive(SectionMeta meta)
+public uint getSectionLod(SectionMeta meta)
 {
-    return ((meta.lodAndFlags >> 2u) & 0x1u) != 0u;
+    return meta.lodAndFlags & 0x7u;
 }
 
-public bool sectionHasTranslucent(SectionMeta meta)
+public bool isSectionActive(SectionMeta meta)
 {
     return ((meta.lodAndFlags >> 3u) & 0x1u) != 0u;
 }
 
-public bool sectionHasStream1Bounds(SectionMeta meta)
+public bool sectionHasTranslucent(SectionMeta meta)
 {
     return ((meta.lodAndFlags >> 4u) & 0x1u) != 0u;
+}
+
+public bool sectionHasStream1Bounds(SectionMeta meta)
+{
+    return ((meta.lodAndFlags >> 5u) & 0x1u) != 0u;
+}
+
+public bool sectionHasUniformLight(SectionMeta meta)
+{
+    return ((meta.lodAndFlags >> 6u) & 0x1u) != 0u;
+}
+
+public uint getSectionUniformBlockLight(SectionMeta meta)
+{
+    return meta.uniformLightAndReserved & 0xFu;
+}
+
+public uint getSectionUniformSkyLight(SectionMeta meta)
+{
+    return (meta.uniformLightAndReserved >> 4u) & 0xFu;
 }
 
 // --- 2.6 CutoutAlphaMask (64 Bytes, std430 ArrayStride = 64) ---
@@ -432,10 +449,9 @@ public struct ShadingUniforms
     public float4 shadeZAndDepth;
 };
 
-// --- 2.5 RasterQuad (144 Bytes, std430 ArrayStride = 144) ---
+// --- 2.5 RasterQuad (64 Bytes = 4 x float4, std430 ArrayStride = 64) ---
 public struct RasterQuad
 {
-    public EdgeEq edges[5];
     public float3 invH_row0;
     public uint primId;
     public float3 invH_row1;
@@ -443,7 +459,7 @@ public struct RasterQuad
     public float3 invH_row2;
     public float maxNdcZ;
     public float3 depthPlane;
-    public uint pad0;
+    public uint edgeCornerBits;
 };
 
 public uint getRasterRenderLayer(RasterQuad rq)
@@ -451,9 +467,14 @@ public uint getRasterRenderLayer(RasterQuad rq)
     return rq.rasterFlags & 0x3u;
 }
 
+public bool isRasterTriangle(RasterQuad rq)
+{
+    return ((rq.rasterFlags >> 2u) & 0x1u) != 0u;
+}
+
 public uint getRasterMaterialId(RasterQuad rq)
 {
-    return (rq.rasterFlags >> 2u) & 0x3FFFFFFFu;
+    return (rq.rasterFlags >> 3u) & 0x1FFFFFFFu;
 }
 
 // --- 2.7 FrameUniforms (272 Bytes = 17 x vec4, std430 ArrayStride = 272) ---

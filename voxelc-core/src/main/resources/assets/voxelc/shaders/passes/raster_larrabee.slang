@@ -301,13 +301,12 @@ void classifyBatch(
     );
     for (uint q = warpId; q < batchCount; q += 4u)
     {
-        let rq = g_Batch[q];
-        if (getRasterRenderLayer(rq) != targetLayer)
+        if (getRasterRenderLayer(g_Batch[q]) != targetLayer)
         {
             continue;
         }
 
-        let maxZBits = asuint(clamp(rq.maxNdcZ, 0.0, 1.0));
+        let maxZBits = asuint(clamp(g_Batch[q].maxNdcZ, 0.0, 1.0));
         var covered = false;
         var trivial = false;
         if (maxZBits > g_TileMinDepth)
@@ -321,7 +320,7 @@ void classifyBatch(
             }
             else
             {
-                covered = testSubblockEdges8x4WithTrivial(rq, sbOrigin, trivial);
+                covered = testSubblockEdges8x4WithTrivial(g_Batch[q], sbOrigin, trivial);
             }
         }
         else if (kEnableDiagCounters != 0u)
@@ -392,7 +391,7 @@ void rasterizeBatch<TCutout : IRasterCutoutPolicy>(
         let trivialMask = g_BatchTrivialMasks[q];
 
         // Static 2x2 checkerboard ownership: each warp owns 8 permanently disjoint subblocks.
-        // Read g_Batch[q] fields lazily from LDS instead of holding 144B RasterQuad live in VGPRs.
+        // Read g_Batch[q] fields lazily from LDS instead of holding 64B RasterQuad live in VGPRs.
         while (sbMask != 0u)
         {
             let sb = firstbitlow(sbMask);

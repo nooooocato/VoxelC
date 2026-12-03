@@ -16,19 +16,23 @@ Building on the completed `native_visibility_compute_opt_20261202` and `slang_co
 ## 2. Functional Requirements
 
 ### FR-1: 64B `SectionMeta`, Stream 0 6-Direction Bucketing & `UNIFORM_LIGHT` Fast Path
-- **64B Cache-Line-Aligned `SectionMeta` (`v2_types.slang` & `SectionMetaLayout.java`)**:
+- **64B Cache-Line-Aligned `SectionMeta` (`v2_types.slang` & `SectionMetaLayout.java`, Forward-Compatible with V4 Streaming/LOD)**:
   - Expand `SectionMeta` from 48B to **64B** (`std430 ArrayStride = 64`), retaining existing offsets `0..47` (including `Stream1Bounds` at `+40`), and appending:
     - `+48`: `voxelDirEnd01` (`uint16 dirEnd0 | (dirEnd1 << 16)`)
     - `+52`: `voxelDirEnd23` (`uint16 dirEnd2 | (dirEnd3 << 16)`)
     - `+56`: `voxelDirEnd45` (`uint16 dirEnd4 | (dirEnd5 << 16)`)
-    - `+60`: `uniformLightAndReserved` (`[7:0]` packed uniform `(sky << 4) | block` when `FLAG_UNIFORM_LIGHT` is set, `[31:8]` zero).
-  - Add `FLAG_UNIFORM_LIGHT` (`1 << 5`) in `lodAndFlags` (`SectionMetaLayout` & `v2_types.slang`).
+    - `+60`: `uniformLightAndReserved` (`[7:0]` packed uniform `(sky << 4) | block` when `FLAG_UNIFORM_LIGHT` is set; `[31:8]` zero-reserved for future pooled `biomePaletteSlot` in World Streaming / Clipmap LOD v4).
+  - Reserve **3-bit `LOD` (`[2:0]`, `LOD_MASK = 0x7`, `0..7`)** in `lodAndFlags` now so future Clipmap `LOD 0..5` requires zero secondary binary-contract breaks; shift flags cleanly to:
+    - `[3]` `FLAG_ACTIVE` (`1 << 3`)
+    - `[4]` `FLAG_HAS_TRANSLUCENT` (`1 << 4`)
+    - `[5]` `FLAG_HAS_STREAM1_BOUNDS` (`1 << 5`)
+    - `[6]` `FLAG_UNIFORM_LIGHT` (`1 << 6`)
 - **Stream 0 6-Direction Bucketing (`GreedyMesher` & uploaders)**:
   - `GreedyMesher.mesh(...)` emits Stream 0 `QuadData` grouped contiguously by `QuadDirection` (`0..5`: `+X, -X, +Y, -Y, +Z, -Z`) and returns cumulative end offsets (`dirEnds[6]`).
   - `VmaRegionArena` / `SectionUploadController` / `BackgroundSectionPacker` pack `dirEnds[0..5]` into the 64B `SectionMeta`.
 - **Strict `UNIFORM_LIGHT` Detection & Blit Fast Path**:
   - Detect during section light packing whether all `18×18×18` entries in `lightGrid` are strictly identical (`minLight == maxLight`, 100% visual equivalence).
-  - When equal, set `FLAG_UNIFORM_LIGHT` and pack `(sky << 4) | block` in `SectionMeta`; in `blit_voxel.slang` (and `blit_general.slang` smooth-light path), bypass all 3×3 `uLightGridWords` SSBO reads and sample `uLightmap` directly using the uniform light coordinates (preserving emissive/AO behavior).
+  - When equal, set `FLAG_UNIFORM_LIGHT` and pack `(sky << 4) | block` in `SectionMeta`; in `blit_voxel.slang` (and `blit_general.slang` smooth-light path), bypass all 3×3 `uLightGridWords` SSBO reads whenever `FLAG_UNIFORM_LIGHT` is set (or `lightGridSlot == 0xFFFFFFFFu`, unifying with future LOD/pooled-light fallback) and sample `uLightmap` directly using the uniform light coordinates (preserving emissive/AO behavior).
 
 ### FR-2: Section Basis-Vector 3-FMA Projection & Section-Level Axial Backface Skipping (`quad_setup.slang`)
 - **Section Basis-Vector 3-FMA Projection**:
@@ -91,4 +95,4 @@ Building on the completed `native_visibility_compute_opt_20261202` and `slang_co
 ## 5. Out of Scope
 - Single-phase parallax-dilated Hi-Z replacement (explicitly rejected to guarantee zero block-break flicker and 1% low stability).
 - Dual-buffer Hot/Cold `RasterQuad` split (superseded by single 64B `invH` compact layout).
-- Modifying `world_streaming_lod_v3_20261202` specs/plans, `VmaRegionArena` CPU mesh cache, `.vclod` disk cache, or Path B/C shader-pack G-Buffer / CSM / RTGI pipelines.
+- Future World Streaming / Clipmap LOD v4 architecture (`SizeClassSlabAllocator`, 17-bit `PrimId`, `.vclod` disk cache, `BlockStateDescriptorTable`, or Path B/C shader-pack G-Buffer / CSM / RTGI pipelines).

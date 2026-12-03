@@ -3,7 +3,7 @@
 ## Phase 1: 64B Binary Contracts (`SectionMeta` & `RasterQuad`) & Compact Homography Math (FR-1 & FR-3)
 
 - [ ] Task: Upgrade `SectionMetaLayout` (48B -> 64B) and `RasterQuadLayout` (144B -> 64B) in `voxelc-core`
-  - [ ] Write failing unit tests in `voxelc-core` (`GeometryLayoutsTest` / `ViewportSizingTest`) validating `SectionMetaLayout.BYTE_SIZE == 64` (preserving `Stream1Bounds` at `+40`, `voxelDirEnd01/23/45` at `+48..+56`, `uniformLightAndReserved` at `+60`, `FLAG_UNIFORM_LIGHT = 1 << 5`) and `RasterQuadLayout.BYTE_SIZE == 64` (`invH_row0..2`, `depthPlane`, `primId`, `rasterFlags`, `maxNdcZ`, `edgeCornerBits`)
+  - [ ] Write failing unit tests in `voxelc-core` (`GeometryLayoutsTest` / `ViewportSizingTest`) validating `SectionMetaLayout.BYTE_SIZE == 64` (preserving `Stream1Bounds` at `+40`, `voxelDirEnd01/23/45` at `+48..+56`, `uniformLightAndReserved` at `+60` with `[31:8]` reserved for future pooled `biomePaletteSlot`, 3-bit `LOD_MASK = 0x7` at `[2:0]`, `FLAG_ACTIVE = 1 << 3`, `FLAG_HAS_TRANSLUCENT = 1 << 4`, `FLAG_HAS_STREAM1_BOUNDS = 1 << 5`, `FLAG_UNIFORM_LIGHT = 1 << 6`) and `RasterQuadLayout.BYTE_SIZE == 64` (`invH_row0..2`, `depthPlane`, `primId`, `rasterFlags`, `maxNdcZ`, `edgeCornerBits`)
   - [ ] Update `SectionMetaLayout`, `RasterQuadLayout`, `ViewportSizing`, `VmaRegionArena`, `BackgroundSectionPacker`, and `SectionUploadController` to support the 64B layouts
   - [ ] Run `./gradlew :voxelc-core:test :voxelc-adapter:test` to verify Java binary layout tests pass
 
@@ -27,7 +27,7 @@
   - [ ] Run `./gradlew :voxelc-core:test` and `ShaderStaticMetricsReportTest` to verify `QUAD_SETUP <= 64` regs and `0/0` spill
 
 - [ ] Task: Implement `FLAG_UNIFORM_LIGHT` SSBO bypass in `blit_voxel.slang` (and `blit_general.slang`)
-  - [ ] Write failing shader contract tests verifying `sectionHasUniformLight(meta)` skips `uLightGridWords` reads while preserving emissive/AO/lightmap shading
+  - [ ] Write failing shader contract tests verifying `sectionHasUniformLight(meta)` (including `lightGridSlot == 0xFFFFFFFFu` fallback) skips `uLightGridWords` reads while preserving emissive/AO/lightmap shading
   - [ ] Implement the `UNIFORM_LIGHT` fast path in `blit_voxel.slang` and `blit_general.slang`
   - [ ] Run `./gradlew :voxelc-core:test` and `ShaderStaticMetricsReportTest` to verify `BLIT_VOXEL <= 64` regs and `0/0` spill
 

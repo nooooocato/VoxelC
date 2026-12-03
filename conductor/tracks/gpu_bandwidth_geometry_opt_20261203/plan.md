@@ -35,12 +35,12 @@
 
 ## Phase 3: `VisBufferSsbo` Tile-Subblock-Major Layout & Portable Wave Atomic Coalescing (FR-4 & FR-5)
 
-- [~] Task: Switch `VisBufferSsbo` to Tile-Subblock-Major layout (`backend_interfaces.slang`, `clear.slang`, `ViewportSizing`)
-  - [ ] Write failing unit and shader contract tests verifying bijective 32x32 Tile / 8x4 Subblock / 32-lane SSBO indexing, `ViewportSizing` padded tile buffer bytes (`totalTiles * 1024 * 8`), `VisBufferImageR64` remaining 2D, and zero raw linear indexing across passes & `voxelc_api.slang`
-  - [ ] Implement Tile-Subblock-Major addressing in `VisBufferSsbo` (`common/backend_interfaces.slang` / `common/visibility.slang`), update `clear.slang`, `ViewportSizing`, and `VulkanFrameExecutor` `clear` dispatch range
-  - [ ] Run `./gradlew :voxelc-core:test` to verify all VisBuffer layout and SPIR-V contract tests pass
+- [x] Task: Switch `VisBufferSsbo` to Tile-Subblock-Major layout (`backend_interfaces.slang`, `clear.slang`, `ViewportSizing`) d47de54
+  - [x] Write failing unit and shader contract tests verifying bijective 32x32 Tile / 8x4 Subblock / 32-lane SSBO indexing, `ViewportSizing` padded tile buffer bytes (`totalTiles * 1024 * 8`), `VisBufferImageR64` remaining 2D, and zero raw linear indexing across passes & `voxelc_api.slang`
+  - [x] Implement Tile-Subblock-Major addressing in `VisBufferSsbo` (`common/backend_interfaces.slang` / `common/visibility.slang`), update `clear.slang`, `ViewportSizing`, and `VulkanFrameExecutor` `clear` dispatch range
+  - [x] Run `./gradlew :voxelc-core:test` to verify all VisBuffer layout and SPIR-V contract tests pass
 
-- [ ] Task: Implement cross-platform Wave atomic coalescing in Binning & Micro-Scatter
+- [~] Task: Implement cross-platform Wave atomic coalescing in Binning & Micro-Scatter
   - [ ] Write failing shader contract tests verifying portable Vulkan 1.2 subgroup coalescing (`WaveActiveAllEqual` / `WaveActiveMax`) in `recordTileBins`, `tile_scatter.slang`, and Micro-Scatter with zero `WaveMatch` or unbounded `while` loops
   - [ ] Implement single-tile wave coalescing in `quad_setup_common.slang` & `tile_scatter.slang`, and uniform-pixel / bounded `<= 2`-step reduction in `rasterizeMicroQuadOpaqueHomography`
   - [ ] Run `./gradlew :voxelc-core:test` and `ShaderStaticMetricsReportTest` to verify SPIR-V validity and `0/0` spill

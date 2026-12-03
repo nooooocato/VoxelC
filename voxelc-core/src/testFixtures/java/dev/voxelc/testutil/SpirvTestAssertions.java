@@ -64,8 +64,17 @@ public final class SpirvTestAssertions {
     /** SPIR-V opcode {@code OpAtomicUMax}. */
     private static final int OP_ATOMIC_U_MAX = 239;
 
+    /** SPIR-V decoration {@code SpecId}. */
+    private static final int DECORATION_SPEC_ID = 1;
+
     /** SPIR-V decoration {@code ArrayStride}. */
     private static final int DECORATION_ARRAY_STRIDE = 6;
+
+    /** SPIR-V decoration {@code BuiltIn}. */
+    private static final int DECORATION_BUILT_IN = 11;
+
+    /** SPIR-V BuiltIn {@code SubgroupSize}. */
+    public static final int BUILT_IN_SUBGROUP_SIZE = 36;
 
     /** SPIR-V decoration {@code Binding}. */
     private static final int DECORATION_BINDING = 33;
@@ -386,6 +395,55 @@ public final class SpirvTestAssertions {
         }
         assertEquals(0, workgroupAtomicUMaxCount,
                 "Expected zero Workgroup OpAtomicUMax instructions, found " + workgroupAtomicUMaxCount);
+    }
+
+    /**
+     * Extracts all {@code OpDecorate ... SpecId <id>} specialization constant IDs from {@code spirv}.
+     *
+     * @param spirv compiled SPIR-V bytes
+     * @return immutable set of specialization constant IDs
+     */
+    public static Set<Integer> extractSpecConstantIds(byte[] spirv) {
+        assertValidSpirv(spirv);
+        int[] words = toWords(spirv);
+        Set<Integer> specIds = new HashSet<>();
+        int index = HEADER_WORDS;
+        while (index < words.length) {
+            int first = words[index];
+            int wordCount = first >>> 16;
+            int opcode = first & 0xFFFF;
+            if (opcode == OP_DECORATE && wordCount >= 4 && words[index + 2] == DECORATION_SPEC_ID) {
+                specIds.add(words[index + 3]);
+            }
+            index += wordCount;
+        }
+        return Set.copyOf(specIds);
+    }
+
+    /**
+     * Returns whether {@code spirv} declares {@code OpDecorate ... BuiltIn <builtInId>}.
+     *
+     * @param spirv     compiled SPIR-V bytes
+     * @param builtInId SPIR-V BuiltIn enum value
+     * @return {@code true} if the BuiltIn decoration is present
+     */
+    public static boolean hasBuiltInDecoration(byte[] spirv, int builtInId) {
+        assertValidSpirv(spirv);
+        int[] words = toWords(spirv);
+        int index = HEADER_WORDS;
+        while (index < words.length) {
+            int first = words[index];
+            int wordCount = first >>> 16;
+            int opcode = first & 0xFFFF;
+            if (opcode == OP_DECORATE
+                    && wordCount >= 4
+                    && words[index + 2] == DECORATION_BUILT_IN
+                    && words[index + 3] == builtInId) {
+                return true;
+            }
+            index += wordCount;
+        }
+        return false;
     }
 
     /**

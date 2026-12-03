@@ -9,6 +9,7 @@ import dev.voxelc.compiler.backend.refux.RefuxSlangBackend;
 import dev.voxelc.core.hardware.BackendConfigGenerator;
 import dev.voxelc.core.hardware.BackendProfile;
 import dev.voxelc.core.vulkan.compute.ComputePassId;
+import dev.voxelc.testutil.SpirvTestAssertions;
 import org.junit.jupiter.api.Test;
 
 import java.io.IOException;
@@ -56,9 +57,34 @@ class MultiProfileInterfaceContractTest {
         assertTrue(interfacesText.contains("interface IVisBuffer"));
         assertTrue(interfacesText.contains("interface IHiZQuery"));
         assertTrue(interfacesText.contains("interface ISubgroupMath"));
+        assertTrue(interfacesText.contains("kIsWave32Guaranteed"),
+                "ISubgroupMath must expose compile-time constant kIsWave32Guaranteed");
         assertTrue(interfacesText.contains("interface IPrecisionPolicy"));
         assertTrue(interfacesText.contains("interface ILightGrid"));
         assertTrue(interfacesText.contains("interface IPackedMath"));
+    }
+
+    @Test
+    void wave32ProfilePrunesNonWave32FallbackInstructionsInSpirv() {
+        try (ShaderCompilerBackend backend = new RefuxSlangBackend()) {
+            VirtualShaderOverlay wave32Overlay = BackendConfigGenerator.generateOverlay(BackendProfile.IMR_SSBO_MINMAX);
+            for (ComputePassId pass : List.of(
+                    ComputePassId.RASTER_LARRABEE,
+                    ComputePassId.RASTER_LARRABEE_CUTOUT,
+                    ComputePassId.RASTER_TRANSLUCENT)) {
+                String path = pass.shaderPath();
+                String moduleName = path.endsWith(".slang")
+                        ? path.substring(0, path.length() - ".slang".length())
+                        : path;
+                CompiledArtifact artifact = backend.compile(CompileRequest.classpath(
+                        moduleName,
+                        pass.entryPoint(),
+                        ShaderCompileOptions.spirv15(pass.compileMacros(), wave32Overlay)));
+                assertFalse(SpirvTestAssertions.hasBuiltInDecoration(
+                        artifact.bytecode(), SpirvTestAssertions.BUILT_IN_SUBGROUP_SIZE),
+                        pass + " under kProfileWave32=true must prune SubgroupGeneric/SubgroupSize fallback");
+            }
+        }
     }
 
     @Test

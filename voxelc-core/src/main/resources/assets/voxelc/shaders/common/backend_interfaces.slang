@@ -219,6 +219,7 @@ public struct HiZMinmaxSampler : IHiZQuery
 // ---------------------------------------------------------------------------
 public interface ISubgroupMath
 {
+    static const bool kIsWave32Guaranteed;
     static bool isWave32Preferred();
     static bool isWave32();
     static uint ballotCount(bool pred);
@@ -226,15 +227,23 @@ public interface ISubgroupMath
 
 public struct SubgroupWave32 : ISubgroupMath
 {
+    public static const bool kIsWave32Guaranteed = true;
+    [ForceInline]
     public static bool isWave32Preferred() { return true; }
+    [ForceInline]
     public static bool isWave32() { return true; }
+    [ForceInline]
     public static uint ballotCount(bool pred) { return countbits(WaveActiveBallot(pred).x); }
 }
 
 public struct SubgroupGeneric : ISubgroupMath
 {
+    public static const bool kIsWave32Guaranteed = false;
+    [ForceInline]
     public static bool isWave32Preferred() { return false; }
+    [ForceInline]
     public static bool isWave32() { return WaveGetLaneCount() == 32u; }
+    [ForceInline]
     public static uint ballotCount(bool pred)
     {
         let b = WaveActiveBallot(pred);

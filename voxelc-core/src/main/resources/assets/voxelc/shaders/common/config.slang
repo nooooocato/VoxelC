@@ -81,6 +81,10 @@ __exported import common.backend_config;
 #define ENABLE_CUTOUT_ALPHA_MASK 1
 #endif
 
+#ifndef ENABLE_DIAG_COUNTERS
+#define ENABLE_DIAG_COUNTERS 0
+#endif
+
 public typealias fast_half = ActivePrecision.Scalar;
 public typealias fast_half2 = ActivePrecision.Vec2;
 public typealias fast_half3 = ActivePrecision.Vec3;
@@ -118,6 +122,8 @@ public const uint kEnableTileLights = ENABLE_TILE_LIGHTS;
 public static const uint kCutoutCompactCap = CUTOUT_COMPACT_CAP;
 [[vk::constant_id(1)]]
 public const uint kEnableCutoutAlphaMask = ENABLE_CUTOUT_ALPHA_MASK;
+[[vk::constant_id(3)]]
+public const uint kEnableDiagCounters = ENABLE_DIAG_COUNTERS;
 
 // Hard architectural ceilings (Spec 2.1, 3.6, 5.2).
 public static const uint kMaxResidentSections = 16384u;

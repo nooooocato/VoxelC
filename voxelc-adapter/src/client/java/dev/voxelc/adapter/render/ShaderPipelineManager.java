@@ -2,6 +2,7 @@ package dev.voxelc.adapter.render;
 
 import dev.voxelc.adapter.backend.RenderpearlVulkanBackendPort;
 import dev.voxelc.adapter.config.MicroLodGsonLoader;
+import dev.voxelc.api.DiagnosticsSpi;
 import dev.voxelc.api.HardwareSnapshot;
 import dev.voxelc.compiler.api.CompileRequest;
 import dev.voxelc.compiler.api.CompiledArtifact;
@@ -219,7 +220,7 @@ public final class ShaderPipelineManager implements AutoCloseable {
         VirtualShaderOverlay profileOverlay = BackendConfigGenerator.generateOverlay(backendProfile)
                 .merge(LodSlangTableGenerator.generateOverlay(effectiveLodTable));
         SpecializationConstants specConstants = SpecializationConstants.from(
-                hardwareSnapshot, enableCutoutAlphaMask, false);
+                hardwareSnapshot, enableCutoutAlphaMask, false, DiagnosticsSpi.isAgentAttached());
 
         LOGGER.info("VoxelC compiling {} compute passes (profile={}, macros={})",
                 ComputePassId.values().length, backendProfile, new TreeMap<>(computeMacros));

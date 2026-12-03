@@ -121,5 +121,14 @@ class VulkanRuntimeTest {
         VulkanFrameExecutor.markPhase2Timestamp(sink, true);
         VulkanFrameExecutor.markPhase2Timestamp(sink, false);
         assertEquals(java.util.List.of("PHASE2:true", "PHASE2:false"), recorded);
+
+        VulkanSync2.OutputBarrierTransition fastClear = VulkanSync2.resolveOutputInitTransition(true);
+        assertEquals(org.lwjgl.vulkan.VK10.VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, fastClear.layout());
+        assertEquals(org.lwjgl.vulkan.VK13.VK_PIPELINE_STAGE_2_TRANSFER_BIT, fastClear.stageMask());
+        assertEquals(org.lwjgl.vulkan.VK13.VK_ACCESS_2_TRANSFER_WRITE_BIT, fastClear.accessMask());
+
+        VulkanSync2.OutputBarrierTransition directCompute = VulkanSync2.resolveOutputInitTransition(false);
+        assertEquals(org.lwjgl.vulkan.VK10.VK_IMAGE_LAYOUT_GENERAL, directCompute.layout());
+        assertEquals(org.lwjgl.vulkan.VK13.VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, directCompute.stageMask());
     }
 }

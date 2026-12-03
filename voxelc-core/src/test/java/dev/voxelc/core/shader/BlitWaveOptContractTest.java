@@ -124,6 +124,8 @@ final class BlitWaveOptContractTest {
         assertTrue(voxelSrc.contains("sectionHasUniformLight(")
                         && voxelSrc.contains("0xFFFFFFFFu"),
                 "blit_voxel.slang must check sectionHasUniformLight(meta) and lightGridSlot == 0xFFFFFFFFu");
+        assertTrue(voxelSrc.contains("max(unpackUniformLightCoords(lightGridSlot), float2(selfEmit, 0.0))"),
+                "blit_voxel.slang UNIFORM_LIGHT fast path must preserve selfEmit floor");
         assertTrue(voxelSrc.contains("getMaterialLightEmission("),
                 "blit_voxel.slang must read selfEmit from MaterialEntry.flags instead of LightGrid solid cells");
         assertFalse(voxelSrc.contains("sampleLightGrid(uLightGridWords, lightGridSlot, localVoxel)"),

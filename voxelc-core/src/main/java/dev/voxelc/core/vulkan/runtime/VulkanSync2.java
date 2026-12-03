@@ -49,6 +49,21 @@ public final class VulkanSync2 {
         emitTransferToComputeBarrier(cmd, runtime, vr, target, false);
     }
 
+    record OutputBarrierTransition(int layout, long stageMask, long accessMask) {
+    }
+
+    static OutputBarrierTransition resolveOutputInitTransition(boolean fastClearOutputs) {
+        return fastClearOutputs
+                ? new OutputBarrierTransition(
+                        VK10.VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                        VK13.VK_PIPELINE_STAGE_2_TRANSFER_BIT,
+                        VK13.VK_ACCESS_2_TRANSFER_WRITE_BIT)
+                : new OutputBarrierTransition(
+                        VK10.VK_IMAGE_LAYOUT_GENERAL,
+                        VK13.VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+                        VK13.VK_ACCESS_2_SHADER_READ_BIT | VK13.VK_ACCESS_2_SHADER_WRITE_BIT);
+    }
+
     static void emitTransferToComputeBarrier(
             VkCommandBuffer cmd, VmaVulkanRuntime runtime,
             ViewportResourceSet vr, ComputeOutputTarget target, boolean fastClearOutputs) {
@@ -60,15 +75,7 @@ public final class VulkanSync2 {
                     .dstStageMask(VK13.VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT)
                     .dstAccessMask(VK13.VK_ACCESS_2_SHADER_READ_BIT | VK13.VK_ACCESS_2_SHADER_WRITE_BIT);
 
-            int outputInitLayout = fastClearOutputs
-                    ? VK10.VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL
-                    : VK10.VK_IMAGE_LAYOUT_GENERAL;
-            long outputDstStage = fastClearOutputs
-                    ? VK13.VK_PIPELINE_STAGE_2_TRANSFER_BIT
-                    : VK13.VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
-            long outputDstAccess = fastClearOutputs
-                    ? VK13.VK_ACCESS_2_TRANSFER_WRITE_BIT
-                    : (VK13.VK_ACCESS_2_SHADER_READ_BIT | VK13.VK_ACCESS_2_SHADER_WRITE_BIT);
+            OutputBarrierTransition outputInit = resolveOutputInitTransition(fastClearOutputs);
 
             VkImageMemoryBarrier2.Buffer imgBarriers = VkImageMemoryBarrier2.calloc(3, stack);
             int hizOldLayout = runtime.viewportImagesInitialized()
@@ -80,10 +87,12 @@ public final class VulkanSync2 {
                     hizOldLayout, VK10.VK_IMAGE_LAYOUT_GENERAL);
             initImageBarrier(imgBarriers.get(1), target.colorImage(), 1,
                     VK13.VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, VK13.VK_ACCESS_2_MEMORY_WRITE_BIT,
-                    outputDstStage, outputDstAccess, target.initialColorLayout(), outputInitLayout);
+                    outputInit.stageMask(), outputInit.accessMask(),
+                    target.initialColorLayout(), outputInit.layout());
             initImageBarrier(imgBarriers.get(2), target.depthImage(), 1,
                     VK13.VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, VK13.VK_ACCESS_2_MEMORY_WRITE_BIT,
-                    outputDstStage, outputDstAccess, target.initialDepthLayout(), outputInitLayout);
+                    outputInit.stageMask(), outputInit.accessMask(),
+                    target.initialDepthLayout(), outputInit.layout());
 
             cmdPipelineBarrier2(cmd, VkDependencyInfo.calloc(stack)
                     .sType(VK13.VK_STRUCTURE_TYPE_DEPENDENCY_INFO)

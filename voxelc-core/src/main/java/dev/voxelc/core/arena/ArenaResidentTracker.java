@@ -1,0 +1,345 @@
+package dev.voxelc.core.arena;
+
+import dev.voxelc.core.layout.PrimId;
+import dev.voxelc.core.visibility.SectionVisibilityBuilder;
+
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collection;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.Set;
+import java.util.function.Predicate;
+import java.util.function.ToIntFunction;
+
+/**
+ * Tracks resident section slots, CPU-side 15-bit visibility masks, empty occluder coordinates,
+ * per-slot LRU frame stamps, and dirty-tracked resident section Y bounds for {@link VmaRegionArena}.
+ */
+final class ArenaResidentTracker {
+
+    private final Map<VmaRegionArena.SectionKey, VmaRegionArena.ResidentSection> residents = new HashMap<>();
+    private final SectionSlotIndex slotIndex = new SectionSlotIndex(1024);
+    private final SectionSlotIndex opaqueEmptyIndex = new SectionSlotIndex(4096);
+    private final VmaRegionArena.ResidentSection[] slotToResident =
+            new VmaRegionArena.ResidentSection[PrimId.MAX_RESIDENT_SECTIONS];
+    private final long[] slotLastUsedFrame = new long[PrimId.MAX_RESIDENT_SECTIONS];
+    private final short[] slotVisibilityMasks = new short[PrimId.MAX_RESIDENT_SECTIONS];
+    private long mutationVersion;
+    private int minResidentY = Integer.MAX_VALUE;
+    private int maxResidentY = Integer.MIN_VALUE;
+    private boolean yBoundsDirty;
+
+    ArenaResidentTracker() {
+        Arrays.fill(this.slotVisibilityMasks, SectionVisibilityBuilder.ALL_VISIBLE);
+    }
+
+    VmaRegionArena.ResidentSection get(VmaRegionArena.SectionKey key) {
+        return residents.get(key);
+    }
+
+    boolean containsKey(VmaRegionArena.SectionKey key) {
+        return residents.containsKey(key);
+    }
+
+    int size() {
+        return residents.size();
+    }
+
+    Collection<VmaRegionArena.ResidentSection> values() {
+        return residents.values();
+    }
+
+    Set<Map.Entry<VmaRegionArena.SectionKey, VmaRegionArena.ResidentSection>> entrySet() {
+        return residents.entrySet();
+    }
+
+    Set<VmaRegionArena.SectionKey> keySet() {
+        return residents.keySet();
+    }
+
+    void recordUpload(
+            VmaRegionArena.SectionKey key,
+            VmaRegionArena.ResidentSection updated,
+            long frameIndex,
+            short visibilityMask) {
+        int sectionSlot = updated.sectionSlot();
+        residents.put(key, updated);
+        slotIndex.put(key.sx(), key.sy(), key.sz(), sectionSlot);
+        opaqueEmptyIndex.remove(key.sx(), key.sy(), key.sz());
+        slotToResident[sectionSlot] = updated;
+        slotLastUsedFrame[sectionSlot] = frameIndex;
+        slotVisibilityMasks[sectionSlot] = visibilityMask;
+        if (residents.size() == 1) {
+            minResidentY = key.sy();
+            maxResidentY = key.sy();
+            yBoundsDirty = false;
+        } else if (!yBoundsDirty) {
+            if (key.sy() < minResidentY) {
+                minResidentY = key.sy();
+            }
+            if (key.sy() > maxResidentY) {
+                maxResidentY = key.sy();
+            }
+        }
+        mutationVersion++;
+    }
+
+    VmaRegionArena.ResidentSection removeResident(VmaRegionArena.SectionKey key) {
+        VmaRegionArena.ResidentSection removed = residents.remove(key);
+        if (removed == null) {
+            return null;
+        }
+        clearSlotMetadata(key, removed.sectionSlot());
+        return removed;
+    }
+
+    void clearSlotMetadata(VmaRegionArena.SectionKey key, int sectionSlot) {
+        residents.remove(key);
+        slotIndex.remove(key.sx(), key.sy(), key.sz());
+        slotToResident[sectionSlot] = null;
+        slotLastUsedFrame[sectionSlot] = 0L;
+        slotVisibilityMasks[sectionSlot] = SectionVisibilityBuilder.ALL_VISIBLE;
+        markYBoundsAfterRemoval(key.sy());
+        mutationVersion++;
+    }
+
+    void recordEmptyMask(VmaRegionArena.SectionKey key, short visibilityMask) {
+        if (visibilityMask != SectionVisibilityBuilder.ALL_VISIBLE) {
+            opaqueEmptyIndex.put(key.sx(), key.sy(), key.sz(), visibilityMask & 0x7FFF);
+            mutationVersion++;
+        } else if (opaqueEmptyIndex.getSlot(key.sx(), key.sy(), key.sz()) >= 0) {
+            opaqueEmptyIndex.remove(key.sx(), key.sy(), key.sz());
+            mutationVersion++;
+        }
+    }
+
+    int emptySectionVisibilityMask(int sx, int sy, int sz) {
+        return opaqueEmptyIndex.getSlot(sx, sy, sz);
+    }
+
+    int opaqueEmptyCount() {
+        return opaqueEmptyIndex.size();
+    }
+
+    void touchSectionSlots(int[] slots, int count, long frameIndex) {
+        Objects.requireNonNull(slots, "slots");
+        int limit = Math.min(count, slots.length);
+        for (int i = 0; i < limit; i++) {
+            int slot = slots[i];
+            if (slot < 0 || slot >= slotToResident.length) {
+                continue;
+            }
+            if (slotToResident[slot] != null && slotLastUsedFrame[slot] < frameIndex) {
+                slotLastUsedFrame[slot] = frameIndex;
+            }
+        }
+    }
+
+    long slotLastUsedFrame(int slot) {
+        if (slot < 0 || slot >= slotLastUsedFrame.length) {
+            return 0L;
+        }
+        return slotLastUsedFrame[slot];
+    }
+
+    long mutationVersion() {
+        return mutationVersion;
+    }
+
+    boolean containsSection(int sx, int sy, int sz) {
+        return slotIndex.getSlot(sx, sy, sz) >= 0;
+    }
+
+    int findSectionSlot(int sx, int sy, int sz) {
+        return slotIndex.getSlot(sx, sy, sz);
+    }
+
+    short visibilityMask(int slot) {
+        if (slot < 0 || slot >= slotVisibilityMasks.length || slotToResident[slot] == null) {
+            return SectionVisibilityBuilder.ALL_VISIBLE;
+        }
+        return slotVisibilityMasks[slot];
+    }
+
+    int minResidentY(int activeSlotBound) {
+        ensureYBounds(activeSlotBound);
+        return minResidentY;
+    }
+
+    int maxResidentY(int activeSlotBound) {
+        ensureYBounds(activeSlotBound);
+        return maxResidentY;
+    }
+
+    Optional<VmaRegionArena.ResidentSection> findSection(VmaRegionArena.SectionKey key) {
+        VmaRegionArena.ResidentSection sec = residents.get(key);
+        if (sec == null) {
+            return Optional.empty();
+        }
+        long touched = slotLastUsedFrame[sec.sectionSlot()];
+        if (sec.lastUsedFrame() == touched) {
+            return Optional.of(sec);
+        }
+        return Optional.of(new VmaRegionArena.ResidentSection(
+                sec.key(), sec.sectionSlot(),
+                sec.voxelQuadOffset(), sec.voxelQuadCount(),
+                sec.generalQuadOffset(), sec.generalQuadCount(),
+                touched));
+    }
+
+    boolean isActive(int slot) {
+        return slot >= 0 && slot < slotToResident.length && slotToResident[slot] != null;
+    }
+
+    int sectionX(int slot) {
+        VmaRegionArena.ResidentSection s = slotToResident[slot];
+        return s != null ? s.key().sx() : 0;
+    }
+
+    int sectionY(int slot) {
+        VmaRegionArena.ResidentSection s = slotToResident[slot];
+        return s != null ? s.key().sy() : 0;
+    }
+
+    int sectionZ(int slot) {
+        VmaRegionArena.ResidentSection s = slotToResident[slot];
+        return s != null ? s.key().sz() : 0;
+    }
+
+    long collectEvictionCandidates(
+            ToIntFunction<VmaRegionArena.ResidentSection> contributionFn,
+            VmaRegionArena.SectionKey protectedKey,
+            boolean incomingInFrustum,
+            int incomingDist,
+            Predicate<VmaRegionArena.SectionKey> inFrustumFn,
+            ToIntFunction<VmaRegionArena.SectionKey> chebyshevDistFn,
+            List<ArenaEvictionHelper.ResidentCandidate<VmaRegionArena.SectionKey>> outCandidates) {
+        long totalEvictableSlots = 0L;
+        for (VmaRegionArena.ResidentSection sec : residents.values()) {
+            if (sec.key().equals(protectedKey)) {
+                continue;
+            }
+            int contribution = contributionFn.applyAsInt(sec);
+            if (contribution <= 0) {
+                continue;
+            }
+            boolean secInFrustum = inFrustumFn.test(sec.key());
+            int secDist = chebyshevDistFn.applyAsInt(sec.key());
+            if (secInFrustum && (!incomingInFrustum || secDist <= incomingDist)) {
+                continue;
+            }
+            totalEvictableSlots += contribution;
+            outCandidates.add(new ArenaEvictionHelper.ResidentCandidate<>(
+                    sec.key(), secInFrustum, slotLastUsedFrame[sec.sectionSlot()], secDist));
+        }
+        return totalEvictableSlots;
+    }
+
+    List<VmaRegionArena.SectionKey> collectOutOfRetentionKeys(
+            int maxFrustumDist,
+            int outOfFrustumRetentionDist,
+            Predicate<VmaRegionArena.SectionKey> inFrustumFn,
+            ToIntFunction<VmaRegionArena.SectionKey> chebyshevDistFn) {
+        List<VmaRegionArena.SectionKey> toEvict = new ArrayList<>();
+        for (VmaRegionArena.SectionKey key : residents.keySet()) {
+            if (!ArenaEvictionHelper.shouldRetain(
+                    inFrustumFn.test(key),
+                    chebyshevDistFn.applyAsInt(key),
+                    maxFrustumDist,
+                    outOfFrustumRetentionDist)) {
+                toEvict.add(key);
+            }
+        }
+        return toEvict;
+    }
+
+    List<VmaRegionArena.SectionKey> collectOutOfRetentionWithGraceKeys(
+            int maxFrustumDist,
+            int outOfFrustumRetentionDist,
+            int minRetentionFloorDist,
+            long currentFrame,
+            long outOfFrustumGraceFrames,
+            Predicate<VmaRegionArena.SectionKey> inFrustumFn,
+            ToIntFunction<VmaRegionArena.SectionKey> chebyshevDistFn) {
+        int effectiveRetentionDist = Math.min(
+                maxFrustumDist,
+                Math.max(outOfFrustumRetentionDist, Math.max(0, minRetentionFloorDist)));
+        List<VmaRegionArena.SectionKey> toEvict = new ArrayList<>();
+        for (Map.Entry<VmaRegionArena.SectionKey, VmaRegionArena.ResidentSection> entry : residents.entrySet()) {
+            VmaRegionArena.SectionKey key = entry.getKey();
+            int dist = chebyshevDistFn.applyAsInt(key);
+            if (dist > maxFrustumDist) {
+                toEvict.add(key);
+                continue;
+            }
+            if (dist <= effectiveRetentionDist) {
+                continue;
+            }
+            long idleFrames = currentFrame - slotLastUsedFrame[entry.getValue().sectionSlot()];
+            if (!inFrustumFn.test(key) && idleFrames >= outOfFrustumGraceFrames) {
+                toEvict.add(key);
+            }
+        }
+        return toEvict;
+    }
+
+    List<VmaRegionArena.SectionKey> collectChunkColumnKeys(int chunkX, int chunkZ) {
+        List<VmaRegionArena.SectionKey> toEvict = new ArrayList<>();
+        for (VmaRegionArena.SectionKey key : residents.keySet()) {
+            if (key.sx() == chunkX && key.sz() == chunkZ) {
+                toEvict.add(key);
+            }
+        }
+        return toEvict;
+    }
+
+    void clear() {
+        residents.clear();
+        slotIndex.clear();
+        opaqueEmptyIndex.clear();
+        Arrays.fill(slotToResident, null);
+        Arrays.fill(slotLastUsedFrame, 0L);
+        Arrays.fill(slotVisibilityMasks, SectionVisibilityBuilder.ALL_VISIBLE);
+        minResidentY = Integer.MAX_VALUE;
+        maxResidentY = Integer.MIN_VALUE;
+        yBoundsDirty = false;
+        mutationVersion++;
+    }
+
+    private void markYBoundsAfterRemoval(int removedSy) {
+        if (residents.isEmpty()) {
+            minResidentY = Integer.MAX_VALUE;
+            maxResidentY = Integer.MIN_VALUE;
+            yBoundsDirty = false;
+        } else if (removedSy == minResidentY || removedSy == maxResidentY) {
+            yBoundsDirty = true;
+        }
+    }
+
+    private void ensureYBounds(int activeSlotBound) {
+        if (!yBoundsDirty) {
+            return;
+        }
+        int min = Integer.MAX_VALUE;
+        int max = Integer.MIN_VALUE;
+        for (int i = 0; i < activeSlotBound; i++) {
+            VmaRegionArena.ResidentSection sec = slotToResident[i];
+            if (sec != null) {
+                int sy = sec.key().sy();
+                if (sy < min) {
+                    min = sy;
+                }
+                if (sy > max) {
+                    max = sy;
+                }
+            }
+        }
+        minResidentY = min;
+        maxResidentY = max;
+        yBoundsDirty = false;
+    }
+}

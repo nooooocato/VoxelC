@@ -275,7 +275,7 @@ void blitVoxelMain(uint3 tid : SV_DispatchThreadID, uint gtid : SV_GroupIndex)
     var smoothLightCoord = float2(0.0, 0.0);
     if (isUniformLight)
     {
-        smoothLightCoord = unpackUniformLightCoords(lightGridSlot);
+        smoothLightCoord = max(unpackUniformLightCoords(lightGridSlot), float2(selfEmit, 0.0));
     }
     else
     {

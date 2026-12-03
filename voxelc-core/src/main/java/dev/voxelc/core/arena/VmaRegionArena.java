@@ -1,17 +1,12 @@
 package dev.voxelc.core.arena;
 
-import dev.voxelc.core.layout.GeneralQuadLayout;
 import dev.voxelc.core.layout.PrimId;
-import dev.voxelc.core.layout.QuadData;
 import dev.voxelc.core.layout.SectionMetaLayout;
 import dev.voxelc.core.visibility.SectionVisibilityBuilder;
 import dev.voxelc.core.vulkan.compute.SectionSortOrder;
 
 import java.nio.ByteBuffer;
-import java.nio.ByteOrder;
 import java.util.ArrayList;
-import java.util.Arrays;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -55,20 +50,9 @@ public final class VmaRegionArena implements SectionSortOrder.ResidentSectionSou
     private final RegionArenaAllocator sectionSlotAllocator;
     private final RegionArenaAllocator voxelQuadAllocator;
     private final RegionArenaAllocator generalQuadAllocator;
-    private final Map<SectionKey, ResidentSection> residents = new HashMap<>();
-    private final SectionSlotIndex slotIndex = new SectionSlotIndex(1024);
-    /** CPU-only 15-bit visibility masks for 0-quad opaque occluders (e.g. buried solid stone), using zero GPU slots. */
-    private final SectionSlotIndex opaqueEmptyIndex = new SectionSlotIndex(4096);
-    private final ResidentSection[] slotToResident = new ResidentSection[PrimId.MAX_RESIDENT_SECTIONS];
-    private final long[] slotLastUsedFrame = new long[PrimId.MAX_RESIDENT_SECTIONS];
-    private final short[] slotVisibilityMasks = new short[PrimId.MAX_RESIDENT_SECTIONS];
-    private final ByteBuffer metaScratch =
-            ByteBuffer.allocate(SectionMetaLayout.BYTE_SIZE).order(ByteOrder.LITTLE_ENDIAN);
+    private final ArenaResidentTracker tracker = new ArenaResidentTracker();
+    private final ArenaSectionPoolWriter poolWriter;
     private boolean occupancyBitmapEnabled;
-    private long mutationVersion;
-    private int minResidentY = Integer.MAX_VALUE;
-    private int maxResidentY = Integer.MIN_VALUE;
-    private boolean yBoundsDirty;
 
     /**
      * Initializes all 9 VMA Arena pools via {@code backend}.
@@ -79,6 +63,7 @@ public final class VmaRegionArena implements SectionSortOrder.ResidentSectionSou
      */
     public VmaRegionArena(ArenaPoolBackend backend, int quadCapacity, int maxSections) {
         this.backend = Objects.requireNonNull(backend, "backend");
+        this.poolWriter = new ArenaSectionPoolWriter(this.backend);
         this.maxResidentSections = maxSections;
         Map<ArenaPoolId, VmaBufferFactory.PoolSpec> specs =
                 VmaBufferFactory.createArenaPoolSpecs(quadCapacity, maxSections);
@@ -89,7 +74,6 @@ public final class VmaRegionArena implements SectionSortOrder.ResidentSectionSou
         this.voxelQuadAllocator = new RegionArenaAllocator(quadCapacity);
         this.generalQuadAllocator = new RegionArenaAllocator(
                 VmaBufferFactory.staticGeneralQuadCapacity(quadCapacity));
-        Arrays.fill(this.slotVisibilityMasks, SectionVisibilityBuilder.ALL_VISIBLE);
     }
 
     /**
@@ -211,7 +195,7 @@ public final class VmaRegionArena implements SectionSortOrder.ResidentSectionSou
         }
         boolean incomingInFrustum = inFrustumFn.test(key);
         int incomingDist = chebyshevDistFn.applyAsInt(key);
-        ResidentSection existing = residents.get(key);
+        ResidentSection existing = tracker.get(key);
         int sectionSlot;
         if (existing != null) {
             sectionSlot = existing.sectionSlot();
@@ -254,69 +238,16 @@ public final class VmaRegionArena implements SectionSortOrder.ResidentSectionSou
             return null;
         }
 
-        if (voxelQuadCount > 0 && voxelQuads != null && voxelQuads.remaining() > 0) {
-            backend.writePool(ArenaPoolId.QUAD_DATA, (long) voxelOffset * QuadData.BYTE_SIZE, voxelQuads);
-        }
-        if (generalQuadCount > 0 && generalQuads != null && generalQuads.remaining() > 0) {
-            backend.writePool(ArenaPoolId.STATIC_GENERAL_QUAD,
-                    (long) generalOffset * GeneralQuadLayout.BYTE_SIZE, generalQuads);
-        }
-        if (occupancyBitmapEnabled) {
-            writeSectionAux(ArenaPoolId.OCCUPANCY_BITMAP, sectionSlot, occupancy);
-        }
-        writeSectionAux(ArenaPoolId.LIGHT_GRID, sectionSlot, lightGrid);
-        writeSectionAux(ArenaPoolId.BIOME_PALETTE, sectionSlot, biomePalette);
-
-        SectionMetaLayout.Stream1Bounds safeBounds =
-                stream1Bounds != null ? stream1Bounds : SectionMetaLayout.Stream1Bounds.EMPTY;
-        SectionMetaLayout.Stream0LayoutHints safeHints =
-                stream0Hints != null ? stream0Hints : SectionMetaLayout.Stream0LayoutHints.EMPTY;
-        int packedUniformLight = safeHints.uniformLight()
-                ? SectionMetaLayout.packUniformLight(
-                        safeHints.uniformLightByte() & 0xF,
-                        (safeHints.uniformLightByte() >>> 4) & 0xF)
-                : 0;
-        SectionMetaLayout.SectionMeta meta = new SectionMetaLayout.SectionMeta(
-                key.sx(), key.sy(), key.sz(),
-                voxelOffset, voxelQuadCount,
-                generalOffset, generalQuadCount,
-                sectionSlot * SectionMetaLayout.OCCUPANCY_WORDS_PER_SECTION,
-                SectionMetaLayout.packLodAndFlags(
-                        0, true, hasTranslucent, safeBounds.valid(), safeHints.uniformLight()),
-                sectionSlot,
-                safeBounds.boundsLow(),
-                safeBounds.boundsHigh(),
-                safeHints.voxelDirEnd01(),
-                safeHints.voxelDirEnd23(),
-                safeHints.voxelDirEnd45(),
-                packedUniformLight
-        );
-        metaScratch.clear();
-        SectionMetaLayout.writeTo(meta, metaScratch, 0);
-        metaScratch.position(0).limit(SectionMetaLayout.BYTE_SIZE);
-        backend.writePool(ArenaPoolId.SECTION_META, (long) sectionSlot * SectionMetaLayout.BYTE_SIZE, metaScratch);
+        poolWriter.writeSectionBuffersAndMeta(
+                key, sectionSlot,
+                voxelOffset, voxelQuadCount, voxelQuads,
+                generalOffset, generalQuadCount, generalQuads,
+                occupancyBitmapEnabled, occupancy, lightGrid, biomePalette,
+                hasTranslucent, stream1Bounds, stream0Hints);
 
         ResidentSection updated = new ResidentSection(
                 key, sectionSlot, voxelOffset, voxelQuadCount, generalOffset, generalQuadCount, frameIndex);
-        residents.put(key, updated);
-        slotIndex.put(key.sx(), key.sy(), key.sz(), sectionSlot);
-        opaqueEmptyIndex.remove(key.sx(), key.sy(), key.sz());
-        slotToResident[sectionSlot] = updated;
-        slotLastUsedFrame[sectionSlot] = frameIndex;
-        slotVisibilityMasks[sectionSlot] = visibilityMask;
-        if (residents.size() == 1) {
-            minResidentY = key.sy();
-            maxResidentY = key.sy();
-            yBoundsDirty = false;
-        } else if (!yBoundsDirty) {
-            if (key.sy() < minResidentY) {
-                minResidentY = key.sy();
-            }
-            if (key.sy() > maxResidentY) {
-                maxResidentY = key.sy();
-            }
-        }
-        mutationVersion++;
+        tracker.recordUpload(key, updated, frameIndex, visibilityMask);
         return updated;
     }
 
@@ -329,16 +260,10 @@ public final class VmaRegionArena implements SectionSortOrder.ResidentSectionSou
      */
     public void recordEmptySection(SectionKey key, short visibilityMask) {
         Objects.requireNonNull(key, "key");
-        if (residents.containsKey(key)) {
+        if (tracker.containsKey(key)) {
             evictSection(key);
         }
-        if (visibilityMask != SectionVisibilityBuilder.ALL_VISIBLE) {
-            opaqueEmptyIndex.put(key.sx(), key.sy(), key.sz(), visibilityMask & 0x7FFF);
-            mutationVersion++;
-        } else if (opaqueEmptyIndex.getSlot(key.sx(), key.sy(), key.sz()) >= 0) {
-            opaqueEmptyIndex.remove(key.sx(), key.sy(), key.sz());
-            mutationVersion++;
-        }
+        tracker.recordEmptyMask(key, visibilityMask);
     }
 
     /**
@@ -346,12 +271,12 @@ public final class VmaRegionArena implements SectionSortOrder.ResidentSectionSou
      * or {@code -1} if no 0-quad occluder is recorded at that coordinate.
      */
     public int emptySectionVisibilityMask(int sx, int sy, int sz) {
-        return opaqueEmptyIndex.getSlot(sx, sy, sz);
+        return tracker.emptySectionVisibilityMask(sx, sy, sz);
     }
 
     /** Returns the number of 0-quad opaque occluder sections tracked on CPU (using zero GPU slots). */
     public int opaqueEmptyCount() {
-        return opaqueEmptyIndex.size();
+        return tracker.opaqueEmptyCount();
     }
 
     /** Returns whether {@code OCCUPANCY_BITMAP} uploads are currently enabled (FR-3). */
@@ -364,14 +289,8 @@ public final class VmaRegionArena implements SectionSortOrder.ResidentSectionSou
         this.occupancyBitmapEnabled = enabled;
     }
 
-    private void writeSectionAux(ArenaPoolId pool, int sectionSlot, ByteBuffer data) {
-        if (data != null && data.remaining() > 0) {
-            backend.writePool(pool, (long) sectionSlot * pool.elementByteSize(), data);
-        }
-    }
-
     private boolean isAboveHighWater() {
-        return (long) residents.size() * 100L > (long) maxResidentSections * HIGH_WATER_PERCENT;
+        return (long) tracker.size() * 100L > (long) maxResidentSections * HIGH_WATER_PERCENT;
     }
 
     /** @return configured maximum resident section capacity. */
@@ -399,33 +318,15 @@ public final class VmaRegionArena implements SectionSortOrder.ResidentSectionSou
         }
 
         List<ArenaEvictionHelper.ResidentCandidate<SectionKey>> candidates =
-                new ArrayList<>(Math.min(residents.size(), 1024));
-        long totalEvictableSlots = 0L;
-        for (ResidentSection sec : residents.values()) {
-            if (sec.key().equals(protectedKey)) {
-                continue;
-            }
-            int contribution = switch (poolKind) {
-                case SECTION_SLOT -> 1;
-                case VOXEL_QUADS -> sec.voxelQuadCount();
-                case GENERAL_QUADS -> sec.generalQuadCount();
-            };
-            if (contribution <= 0) {
-                continue;
-            }
-            boolean secInFrustum = inFrustumFn.test(sec.key());
-            int secDist = chebyshevDistFn.applyAsInt(sec.key());
-            if (secInFrustum && (!incomingInFrustum || secDist <= incomingDist)) {
-                continue;
-            }
-            totalEvictableSlots += contribution;
-            candidates.add(new ArenaEvictionHelper.ResidentCandidate<>(
-                    sec.key(),
-                    secInFrustum,
-                    slotLastUsedFrame[sec.sectionSlot()],
-                    secDist
-            ));
-        }
+                new ArrayList<>(Math.min(tracker.size(), 1024));
+        ToIntFunction<ResidentSection> contributionFn = switch (poolKind) {
+            case SECTION_SLOT -> _ -> 1;
+            case VOXEL_QUADS -> ResidentSection::voxelQuadCount;
+            case GENERAL_QUADS -> ResidentSection::generalQuadCount;
+        };
+        long totalEvictableSlots = tracker.collectEvictionCandidates(
+                contributionFn, protectedKey, incomingInFrustum, incomingDist,
+                inFrustumFn, chebyshevDistFn, candidates);
 
         if (candidates.isEmpty() || (long) allocator.freeSlots() + totalEvictableSlots < requestedCount) {
             return -1;
@@ -446,7 +347,7 @@ public final class VmaRegionArena implements SectionSortOrder.ResidentSectionSou
     }
 
     /**
-     * Evicts a resident section, freeing its quad and section slots and zeroing its 48B {@code SectionMeta}.
+     * Evicts a resident section, freeing its quad and section slots and zeroing its 64B {@code SectionMeta}.
      *
      * @param key section key to evict
      * @return {@code true} if the section was resident and evicted
@@ -456,27 +357,16 @@ public final class VmaRegionArena implements SectionSortOrder.ResidentSectionSou
     }
 
     private int evictSectionAndMeasurePool(SectionKey key, EvictionPoolKind measuredPool) {
-        ResidentSection removed = residents.remove(key);
+        ResidentSection removed = tracker.removeResident(key);
         if (removed == null) {
             return -1;
         }
-        slotIndex.remove(key.sx(), key.sy(), key.sz());
         int voxelMerged = voxelQuadAllocator.freeAndMergedLength(
                 removed.voxelQuadOffset(), removed.voxelQuadCount());
         int generalMerged = generalQuadAllocator.freeAndMergedLength(
                 removed.generalQuadOffset(), removed.generalQuadCount());
         int slotMerged = sectionSlotAllocator.freeAndMergedLength(removed.sectionSlot(), 1);
-        slotToResident[removed.sectionSlot()] = null;
-        slotLastUsedFrame[removed.sectionSlot()] = 0L;
-        slotVisibilityMasks[removed.sectionSlot()] = SectionVisibilityBuilder.ALL_VISIBLE;
-        markYBoundsAfterRemoval(key.sy());
-        mutationVersion++;
-
-        metaScratch.clear();
-        SectionMetaLayout.writeZeroed(metaScratch, 0);
-        metaScratch.position(0).limit(SectionMetaLayout.BYTE_SIZE);
-        backend.writePool(ArenaPoolId.SECTION_META,
-                (long) removed.sectionSlot() * SectionMetaLayout.BYTE_SIZE, metaScratch);
+        zeroSectionMetaSlot(removed.sectionSlot());
 
         if (measuredPool == null) {
             return 0;
@@ -493,20 +383,13 @@ public final class VmaRegionArena implements SectionSortOrder.ResidentSectionSou
      * start of a re-upload attempt, preventing double-free in {@link RegionArenaAllocator}.
      */
     private void evictExistingWithQuadsAlreadyFreed(SectionKey key, int sectionSlot) {
-        residents.remove(key);
-        slotIndex.remove(key.sx(), key.sy(), key.sz());
+        tracker.clearSlotMetadata(key, sectionSlot);
         sectionSlotAllocator.free(sectionSlot, 1);
-        slotToResident[sectionSlot] = null;
-        slotLastUsedFrame[sectionSlot] = 0L;
-        slotVisibilityMasks[sectionSlot] = SectionVisibilityBuilder.ALL_VISIBLE;
-        markYBoundsAfterRemoval(key.sy());
-        mutationVersion++;
+        zeroSectionMetaSlot(sectionSlot);
+    }
 
-        metaScratch.clear();
-        SectionMetaLayout.writeZeroed(metaScratch, 0);
-        metaScratch.position(0).limit(SectionMetaLayout.BYTE_SIZE);
-        backend.writePool(ArenaPoolId.SECTION_META,
-                (long) sectionSlot * SectionMetaLayout.BYTE_SIZE, metaScratch);
+    private void zeroSectionMetaSlot(int sectionSlot) {
+        poolWriter.zeroSectionMetaSlot(sectionSlot);
     }
 
     /**
@@ -524,22 +407,8 @@ public final class VmaRegionArena implements SectionSortOrder.ResidentSectionSou
             Predicate<SectionKey> inFrustumFn,
             ToIntFunction<SectionKey> chebyshevDistFn
     ) {
-        List<SectionKey> toEvict = new ArrayList<>();
-        for (SectionKey key : residents.keySet()) {
-            boolean keep = ArenaEvictionHelper.shouldRetain(
-                    inFrustumFn.test(key),
-                    chebyshevDistFn.applyAsInt(key),
-                    maxFrustumDist,
-                    outOfFrustumRetentionDist
-            );
-            if (!keep) {
-                toEvict.add(key);
-            }
-        }
-        for (SectionKey key : toEvict) {
-            evictSection(key);
-        }
-        return toEvict.size();
+        return evictAll(tracker.collectOutOfRetentionKeys(
+                maxFrustumDist, outOfFrustumRetentionDist, inFrustumFn, chebyshevDistFn));
     }
 
     /**
@@ -550,30 +419,17 @@ public final class VmaRegionArena implements SectionSortOrder.ResidentSectionSou
      * @param frameIndex current frame index
      */
     public void touchSectionSlots(int[] slots, int count, long frameIndex) {
-        Objects.requireNonNull(slots, "slots");
-        int limit = Math.min(count, slots.length);
-        for (int i = 0; i < limit; i++) {
-            int slot = slots[i];
-            if (slot < 0 || slot >= slotToResident.length) {
-                continue;
-            }
-            if (slotToResident[slot] != null && slotLastUsedFrame[slot] < frameIndex) {
-                slotLastUsedFrame[slot] = frameIndex;
-            }
-        }
+        tracker.touchSectionSlots(slots, count, frameIndex);
     }
 
     /** Returns the last frame index at which {@code slot} was touched or uploaded. */
     public long slotLastUsedFrame(int slot) {
-        if (slot < 0 || slot >= slotLastUsedFrame.length) {
-            return 0L;
-        }
-        return slotLastUsedFrame[slot];
+        return tracker.slotLastUsedFrame(slot);
     }
 
     /** Returns a monotonic counter incremented on section upload, eviction, or reset. */
     public long mutationVersion() {
-        return mutationVersion;
+        return tracker.mutationVersion();
     }
 
     /**
@@ -604,29 +460,9 @@ public final class VmaRegionArena implements SectionSortOrder.ResidentSectionSou
             Predicate<SectionKey> inFrustumFn,
             ToIntFunction<SectionKey> chebyshevDistFn
     ) {
-        int effectiveRetentionDist = Math.min(
-                maxFrustumDist,
-                Math.max(outOfFrustumRetentionDist, Math.max(0, minRetentionFloorDist))
-        );
-        List<SectionKey> toEvict = new ArrayList<>();
-        for (Map.Entry<SectionKey, ResidentSection> entry : residents.entrySet()) {
-            SectionKey key = entry.getKey();
-            int dist = chebyshevDistFn.applyAsInt(key);
-            if (dist > maxFrustumDist) {
-                toEvict.add(key);
-                continue;
-            }
-            if (dist <= effectiveRetentionDist) {
-                continue;
-            }
-            if (!inFrustumFn.test(key) && (currentFrame - slotLastUsedFrame[entry.getValue().sectionSlot()]) >= outOfFrustumGraceFrames) {
-                toEvict.add(key);
-            }
-        }
-        for (SectionKey key : toEvict) {
-            evictSection(key);
-        }
-        return toEvict.size();
+        return evictAll(tracker.collectOutOfRetentionWithGraceKeys(
+                maxFrustumDist, outOfFrustumRetentionDist, minRetentionFloorDist,
+                currentFrame, outOfFrustumGraceFrames, inFrustumFn, chebyshevDistFn));
     }
 
     /** @return exclusive upper bound of active section slots (shrinks on tail eviction). */
@@ -636,12 +472,12 @@ public final class VmaRegionArena implements SectionSortOrder.ResidentSectionSou
 
     /** Returns whether section {@code (sx, sy, sz)} is currently resident (zero allocation). */
     public boolean containsSection(int sx, int sy, int sz) {
-        return slotIndex.getSlot(sx, sy, sz) >= 0;
+        return tracker.containsSection(sx, sy, sz);
     }
 
     /** Returns the resident {@code sectionSlot} for {@code (sx, sy, sz)}, or {@code -1} if absent (zero allocation). */
     public int findSectionSlot(int sx, int sy, int sz) {
-        return slotIndex.getSlot(sx, sy, sz);
+        return tracker.findSectionSlot(sx, sy, sz);
     }
 
     /** Returns the total number of currently allocated Stream 0 voxel quad slots in the arena. */
@@ -661,61 +497,22 @@ public final class VmaRegionArena implements SectionSortOrder.ResidentSectionSou
 
     /** Returns the CPU-side 15-bit 6-face visibility mask for {@code slot} (defaults to {@link SectionVisibilityBuilder#ALL_VISIBLE}). */
     public short visibilityMask(int slot) {
-        if (slot < 0 || slot >= slotVisibilityMasks.length || slotToResident[slot] == null) {
-            return SectionVisibilityBuilder.ALL_VISIBLE;
-        }
-        return slotVisibilityMasks[slot];
+        return tracker.visibilityMask(slot);
     }
 
     /** @return minimum section Y coordinate among currently resident sections, or {@code Integer.MAX_VALUE} if empty. */
     public int minResidentY() {
-        ensureYBounds();
-        return minResidentY;
+        return tracker.minResidentY(sectionSlotAllocator.activeBound());
     }
 
     /** @return maximum section Y coordinate among currently resident sections, or {@code Integer.MIN_VALUE} if empty. */
     public int maxResidentY() {
-        ensureYBounds();
-        return maxResidentY;
-    }
-
-    private void markYBoundsAfterRemoval(int removedSy) {
-        if (residents.isEmpty()) {
-            minResidentY = Integer.MAX_VALUE;
-            maxResidentY = Integer.MIN_VALUE;
-            yBoundsDirty = false;
-        } else if (removedSy == minResidentY || removedSy == maxResidentY) {
-            yBoundsDirty = true;
-        }
-    }
-
-    private void ensureYBounds() {
-        if (!yBoundsDirty) {
-            return;
-        }
-        int min = Integer.MAX_VALUE;
-        int max = Integer.MIN_VALUE;
-        int bound = sectionSlotAllocator.activeBound();
-        for (int i = 0; i < bound; i++) {
-            ResidentSection sec = slotToResident[i];
-            if (sec != null) {
-                int sy = sec.key().sy();
-                if (sy < min) {
-                    min = sy;
-                }
-                if (sy > max) {
-                    max = sy;
-                }
-            }
-        }
-        minResidentY = min;
-        maxResidentY = max;
-        yBoundsDirty = false;
+        return tracker.maxResidentY(sectionSlotAllocator.activeBound());
     }
 
     /** @return count of currently resident sections. */
     public int residentCount() {
-        return residents.size();
+        return tracker.size();
     }
 
     /**
@@ -725,42 +522,27 @@ public final class VmaRegionArena implements SectionSortOrder.ResidentSectionSou
      * @return optional resident section
      */
     public Optional<ResidentSection> findSection(SectionKey key) {
-        ResidentSection sec = residents.get(key);
-        if (sec == null) {
-            return Optional.empty();
-        }
-        long touched = slotLastUsedFrame[sec.sectionSlot()];
-        if (sec.lastUsedFrame() == touched) {
-            return Optional.of(sec);
-        }
-        return Optional.of(new ResidentSection(
-                sec.key(), sec.sectionSlot(),
-                sec.voxelQuadOffset(), sec.voxelQuadCount(),
-                sec.generalQuadOffset(), sec.generalQuadCount(),
-                touched));
+        return tracker.findSection(key);
     }
 
     @Override
     public boolean isActive(int slot) {
-        return slot >= 0 && slot < slotToResident.length && slotToResident[slot] != null;
+        return tracker.isActive(slot);
     }
 
     @Override
     public int sectionX(int slot) {
-        ResidentSection s = slotToResident[slot];
-        return s != null ? s.key().sx() : 0;
+        return tracker.sectionX(slot);
     }
 
     @Override
     public int sectionY(int slot) {
-        ResidentSection s = slotToResident[slot];
-        return s != null ? s.key().sy() : 0;
+        return tracker.sectionY(slot);
     }
 
     @Override
     public int sectionZ(int slot) {
-        ResidentSection s = slotToResident[slot];
-        return s != null ? s.key().sz() : 0;
+        return tracker.sectionZ(slot);
     }
 
     /**
@@ -771,12 +553,10 @@ public final class VmaRegionArena implements SectionSortOrder.ResidentSectionSou
      * @return number of sections evicted
      */
     public int evictChunkColumn(int chunkX, int chunkZ) {
-        List<SectionKey> toEvict = new ArrayList<>();
-        for (SectionKey key : residents.keySet()) {
-            if (key.sx() == chunkX && key.sz() == chunkZ) {
-                toEvict.add(key);
-            }
-        }
+        return evictAll(tracker.collectChunkColumnKeys(chunkX, chunkZ));
+    }
+
+    private int evictAll(List<SectionKey> toEvict) {
         for (SectionKey key : toEvict) {
             evictSection(key);
         }
@@ -785,23 +565,10 @@ public final class VmaRegionArena implements SectionSortOrder.ResidentSectionSou
 
     /** Clears all resident state, zeroes active GPU SectionMeta entries, and resets allocators (used on world switch). */
     public void reset() {
-        for (ResidentSection sec : residents.values()) {
-            metaScratch.clear();
-            SectionMetaLayout.writeZeroed(metaScratch, 0);
-            metaScratch.position(0).limit(SectionMetaLayout.BYTE_SIZE);
-            backend.writePool(ArenaPoolId.SECTION_META,
-                    (long) sec.sectionSlot() * SectionMetaLayout.BYTE_SIZE, metaScratch);
+        for (ResidentSection sec : tracker.values()) {
+            zeroSectionMetaSlot(sec.sectionSlot());
         }
-        residents.clear();
-        slotIndex.clear();
-        opaqueEmptyIndex.clear();
-        Arrays.fill(slotToResident, null);
-        Arrays.fill(slotLastUsedFrame, 0L);
-        Arrays.fill(slotVisibilityMasks, SectionVisibilityBuilder.ALL_VISIBLE);
-        minResidentY = Integer.MAX_VALUE;
-        maxResidentY = Integer.MIN_VALUE;
-        yBoundsDirty = false;
-        mutationVersion++;
+        tracker.clear();
         sectionSlotAllocator.reset();
         voxelQuadAllocator.reset();
         generalQuadAllocator.reset();

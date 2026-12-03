@@ -1,6 +1,5 @@
 package dev.voxelc.adapter.world;
 
-import com.mojang.blaze3d.vertex.QuadInstance;
 import dev.voxelc.adapter.config.MicroLodGsonLoader;
 import dev.voxelc.adapter.registry.BlockProfileRegistry;
 import dev.voxelc.adapter.registry.BlockRenderProfile;
@@ -9,7 +8,6 @@ import dev.voxelc.core.layout.GeneralQuadLayout;
 import dev.voxelc.core.layout.QuadDirection;
 import dev.voxelc.core.lod.CompiledLodTable;
 import dev.voxelc.core.lod.ModelPrototype;
-import dev.voxelc.core.lod.QuadLodBaker;
 import dev.voxelc.core.material.CutoutAlphaMaskRegistry;
 import dev.voxelc.core.meshing.SectionSnapshot;
 import java.util.ArrayList;
@@ -19,31 +17,23 @@ import java.util.List;
 import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
-import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.color.block.BlockTintSource;
-import net.minecraft.client.model.geom.builders.UVPair;
-import net.minecraft.client.renderer.BiomeColors;
-import net.minecraft.client.renderer.block.BlockModelLighter;
 import net.minecraft.client.renderer.block.BlockStateModelSet;
 import net.minecraft.client.renderer.block.dispatch.BlockStateModel;
 import net.minecraft.client.renderer.block.dispatch.BlockStateModelPart;
-import net.minecraft.client.renderer.chunk.ChunkSectionLayer;
 import net.minecraft.client.renderer.chunk.RenderSectionRegion;
 import net.minecraft.client.resources.model.geometry.BakedQuad;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.SectionPos;
-import net.minecraft.util.LightCoordsUtil;
+import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.util.RandomSource;
 import net.minecraft.world.level.LightLayer;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.lighting.LevelLightEngine;
 import net.minecraft.world.level.material.FluidState;
-import net.minecraft.world.level.material.Fluids;
 import net.minecraft.world.phys.Vec3;
-import org.joml.Vector3fc;
 
 /**
  * Adapts Minecraft 26.3's immutable {@link RenderSectionRegion} snapshot into
@@ -56,16 +46,13 @@ public final class MinecraftSubchunkSource implements SubchunkExtractor.Subchunk
     private final BlockProfileRegistry blockProfiles;
     private final CutoutAlphaMaskRegistry cutoutAlphaMaskRegistry;
     private final BlockPos.MutableBlockPos mutablePos = new BlockPos.MutableBlockPos();
-    private final BlockModelLighter modelLighter = new BlockModelLighter();
-    private final SmoothBlockLighter smoothLighter = new SmoothBlockLighter();
-    private final QuadInstance quadInstance = new QuadInstance();
+    private final MinecraftSubchunkQuadCollector quadCollector;
     private final VanillaFluidQuadBridge fluidQuadBridge = new VanillaFluidQuadBridge();
     private final RandomSource blockSeedRandom = RandomSource.create(0L);
     private final List<BlockStateModelPart> reusableParts = new ArrayList<>(4);
     private final List<SubchunkExtractor.StaticModelQuad> reusableModelQuads = new ArrayList<>(16);
     private final int[] biomePalette = new int[256];
     private int biomePaletteCount = 1;
-    private final ColumnTintCache columnTintCache = new ColumnTintCache();
 
     private static final SubchunkExtractor.BlockClassification[] CANONICAL_CLASSIFICATIONS =
             buildCanonicalClassifications();
@@ -133,6 +120,8 @@ public final class MinecraftSubchunkSource implements SubchunkExtractor.Subchunk
         this.region = Objects.requireNonNull(region, "region");
         this.blockProfiles = Objects.requireNonNull(blockProfiles, "blockProfiles");
         this.cutoutAlphaMaskRegistry = cutoutAlphaMaskRegistry;
+        this.quadCollector = new MinecraftSubchunkQuadCollector(
+                this.sectionPos, this.region, this.cutoutAlphaMaskRegistry);
         Arrays.fill(this.biomePalette, 0xFFFFFFFF);
     }
 
@@ -173,8 +162,7 @@ public final class MinecraftSubchunkSource implements SubchunkExtractor.Subchunk
             flowX = (float) flow.x;
             flowZ = (float) flow.z;
             if (fluidKind == FluidQuadExtractor.FluidKind.WATER) {
-                int rgb = columnTintCache.getOrComputeWater(
-                        x, z, () -> region.getBlockTint(mutablePos, BiomeColors.WATER_COLOR_RESOLVER));
+                int rgb = quadCollector.getOrComputeWaterTint(x, z, mutablePos);
                 int r = (rgb >>> 16) & 0xFF;
                 int g = (rgb >>> 8) & 0xFF;
                 int b = rgb & 0xFF;
@@ -256,7 +244,7 @@ public final class MinecraftSubchunkSource implements SubchunkExtractor.Subchunk
         boolean tinted = tintIndex >= 0;
         int biomeIdx = 0;
         if (tinted) {
-            int rgb = resolveBlockQuadTintRgb(state, tintIndex, profile.isFoliageTint());
+            int rgb = quadCollector.resolveBlockQuadTintRgb(mutablePos, state, tintIndex, profile.isFoliageTint());
             biomeIdx = internBiomeColor(0xFF000000 | (rgb & 0x00FFFFFF));
         }
         return new SectionSnapshot.FaceMaterial(materialId, biomeIdx, tinted);
@@ -327,17 +315,17 @@ public final class MinecraftSubchunkSource implements SubchunkExtractor.Subchunk
                 && state.getLightEmission() == 0
                 && reusableParts.getFirst().useAmbientOcclusion();
         if (useAo) {
-            smoothLighter.prepareBlock(region, state, wx, wy, wz);
+            quadCollector.prepareBlockAo(state, wx, wy, wz);
         }
         reusableModelQuads.clear();
 
         for (BlockStateModelPart part : reusableParts) {
             mutablePos.set(wx, wy, wz);
-            collectLitStaticQuads(
-                    part.getQuads(null), state, baseX, baseY, baseZ, null,
+            quadCollector.collectLitStaticQuads(
+                    part.getQuads(null), mutablePos, state, baseX, baseY, baseZ, null,
                     foliageTint, layer, emissive, useAo, reusableModelQuads);
             for (Direction mcDir : ALL_DIRECTIONS) {
-                QuadDirection qDir = fromMcDirection(mcDir);
+                QuadDirection qDir = MinecraftSubchunkQuadCollector.fromMcDirection(mcDir);
                 mutablePos.set(wx + qDir.normalX(), wy + qDir.normalY(), wz + qDir.normalZ());
                 if (!Block.shouldRenderFace(state, region.getBlockState(mutablePos), mcDir)) {
                     continue;
@@ -347,183 +335,12 @@ public final class MinecraftSubchunkSource implements SubchunkExtractor.Subchunk
                     continue;
                 }
                 mutablePos.set(wx, wy, wz);
-                collectLitStaticQuads(
-                        faceQuads, state, baseX, baseY, baseZ, qDir,
+                quadCollector.collectLitStaticQuads(
+                        faceQuads, mutablePos, state, baseX, baseY, baseZ, qDir,
                         foliageTint, layer, emissive, useAo, reusableModelQuads);
             }
         }
         return reusableModelQuads;
-    }
-
-    /**
-     * Lights and collects Stream 1 {@link BakedQuad}s using Minecraft 26.3's exact
-     * {@link BlockModelLighter} ({@code prepareQuadAmbientOcclusion} / {@code prepareQuadFlat})
-     * so AO, partial-face bilinear blending, leaves, dirt paths, slabs, stairs, and emitters
-     * match vanilla bit-for-bit.
-     */
-    private void collectLitStaticQuads(
-            List<BakedQuad> quads,
-            BlockState state,
-            float baseX, float baseY, float baseZ,
-            QuadDirection dirHint,
-            boolean foliageTint,
-            int layer,
-            boolean emissive,
-            boolean useAo,
-            List<SubchunkExtractor.StaticModelQuad> out
-    ) {
-        if (quads.isEmpty()) {
-            return;
-        }
-        for (BakedQuad q : quads) {
-            int quadEmission = q.materialInfo().lightEmission();
-            boolean fullBright = emissive || quadEmission >= 15;
-            int shadeWord;
-            int lightWord;
-            if (useAo) {
-                SmoothBlockLighter.BakedQuadLight baked =
-                        smoothLighter.lightQuadAo(q, quadEmission, fullBright);
-                shadeWord = baked.shadeWord();
-                lightWord = baked.lightWord();
-            } else {
-                quadInstance.setColor(0xFFFFFFFF);
-                quadInstance.setLightCoords(0);
-                modelLighter.prepareQuadFlat(
-                        region, state, mutablePos, BlockModelLighter.CHECK_LIGHT, q, quadInstance);
-                shadeWord = 0;
-                lightWord = 0;
-                for (int c = 0; c < 4; c++) {
-                    // Clamp shade byte to >= 1 so v2_types.hasBakedVertexLight() remains true.
-                    int shadeByte = Math.max(1, quadInstance.getColor(c) & 0xFF);
-                    int lightByte;
-                    if (fullBright) {
-                        lightByte = 0xFF;
-                    } else {
-                        int lc = quadInstance.getLightCoordsWithEmission(c, quadEmission);
-                        int blk = Math.clamp((LightCoordsUtil.smoothBlock(lc) + 8) >> 4, 0, 15);
-                        int sky = Math.clamp((LightCoordsUtil.smoothSky(lc) + 8) >> 4, 0, 15);
-                        lightByte = (sky << 4) | blk;
-                    }
-                    shadeWord |= (shadeByte & 0xFF) << (c * 8);
-                    lightWord |= (lightByte & 0xFF) << (c * 8);
-                }
-            }
-
-            Vector3fc p0 = q.position0();
-            Vector3fc p1 = q.position(1);
-            Vector3fc p3 = q.position(3);
-            long uv0 = q.packedUV0();
-            long uv1 = q.packedUV(1);
-            long uv3 = q.packedUV(3);
-            float u0 = UVPair.unpackU(uv0);
-            float v0 = UVPair.unpackV(uv0);
-            float duU = UVPair.unpackU(uv1) - u0;
-            float dvU = UVPair.unpackV(uv1) - v0;
-            float duV = UVPair.unpackU(uv3) - u0;
-            float dvV = UVPair.unpackV(uv3) - v0;
-            float p0x = p0.x();
-            float p0y = p0.y();
-            float p0z = p0.z();
-            float p1x = p1.x();
-            float p1y = p1.y();
-            float p1z = p1.z();
-            float p3x = p3.x();
-            float p3y = p3.y();
-            float p3z = p3.z();
-            // When cullface == null, orient axis-aligned BakedQuads outward using q.direction() so
-            // solid-backed overlay detection and backface culling agree with Minecraft's face normal.
-            if (dirHint == null && q.direction() != null) {
-                QuadDirection qd = fromMcDirection(q.direction());
-                float euX = p1x - p0x;
-                float euY = p1y - p0y;
-                float euZ = p1z - p0z;
-                float evX = p3x - p0x;
-                float evY = p3y - p0y;
-                float evZ = p3z - p0z;
-                float nx = euY * evZ - euZ * evY;
-                float ny = euZ * evX - euX * evZ;
-                float nz = euX * evY - euY * evX;
-                float dot = nx * qd.normalX() + ny * qd.normalY() + nz * qd.normalZ();
-                float lenSq = nx * nx + ny * ny + nz * nz;
-                if (lenSq > 1e-10f && (dot * dot) > 0.81f * lenSq && dot < 0.0f) {
-                    float tx = p1x;
-                    float ty = p1y;
-                    float tz = p1z;
-                    p1x = p3x;
-                    p1y = p3y;
-                    p1z = p3z;
-                    p3x = tx;
-                    p3y = ty;
-                    p3z = tz;
-                    float tu = duU;
-                    float tv = dvU;
-                    duU = duV;
-                    dvU = dvV;
-                    duV = tu;
-                    dvV = tv;
-                    shadeWord = QuadLodBaker.swapCorners1And3(shadeWord);
-                    lightWord = QuadLodBaker.swapCorners1And3(lightWord);
-                }
-            }
-
-            int packedColor = 0xFFFFFFFF;
-            if (q.materialInfo().isTinted()) {
-                int rgb = resolveBlockQuadTintRgb(state, q.materialInfo().tintIndex(), foliageTint);
-                int r = (rgb >>> 16) & 0xFF;
-                int g = (rgb >>> 8) & 0xFF;
-                int b = rgb & 0xFF;
-                packedColor = 0xFF000000 | (b << 16) | (g << 8) | r;
-            }
-            int quadLayer = resolveQuadRenderLayer(q, layer);
-            int cutoutMaskId = CutoutSpriteMaskHelper.resolveCutoutMaskId(
-                    q, quadLayer, fullBright, u0, v0, duU, dvU, duV, dvV, cutoutAlphaMaskRegistry);
-            out.add(new SubchunkExtractor.StaticModelQuad(
-                    baseX + p0x, baseY + p0y, baseZ + p0z,
-                    baseX + p1x, baseY + p1y, baseZ + p1z,
-                    baseX + p3x, baseY + p3y, baseZ + p3z,
-                    quadLayer, fullBright, dirHint, packedColor, cutoutMaskId,
-                    u0, v0, duU, dvU, duV, dvV,
-                    shadeWord, lightWord));
-        }
-    }
-
-    private static int resolveQuadRenderLayer(BakedQuad quad, int fallbackLayer) {
-        ChunkSectionLayer mcLayer = quad.materialInfo().layer();
-        if (mcLayer == null) {
-            return fallbackLayer;
-        }
-        return switch (mcLayer) {
-            case SOLID -> GeneralQuadLayout.LAYER_OPAQUE;
-            case CUTOUT -> GeneralQuadLayout.LAYER_CUTOUT;
-            case TRANSLUCENT -> GeneralQuadLayout.LAYER_TRANSLUCENT;
-        };
-    }
-
-    private int resolveBlockQuadTintRgb(BlockState state, int tintIndex, boolean foliageTint) {
-        int lx = mutablePos.getX() - sectionPos.minBlockX();
-        int lz = mutablePos.getZ() - sectionPos.minBlockZ();
-        return columnTintCache.getOrComputeBlockTint(lx, lz, state, tintIndex, foliageTint, () -> {
-            Minecraft mc = Minecraft.getInstance();
-            if (mc != null && mc.getBlockColors() != null) {
-                BlockTintSource src = mc.getBlockColors().getTintSource(state, tintIndex);
-                // Match vanilla BlockColors: unregistered tintIndex (e.g. stonecutter saw) returns white.
-                return src != null ? src.colorInWorld(state, region, mutablePos) : 0xFFFFFF;
-            }
-            return region.getBlockTint(
-                    mutablePos,
-                    foliageTint ? BiomeColors.FOLIAGE_COLOR_RESOLVER : BiomeColors.GRASS_COLOR_RESOLVER);
-        });
-    }
-
-    private static QuadDirection fromMcDirection(Direction dir) {
-        return switch (dir) {
-            case EAST -> QuadDirection.EAST;
-            case WEST -> QuadDirection.WEST;
-            case UP -> QuadDirection.UP;
-            case DOWN -> QuadDirection.DOWN;
-            case SOUTH -> QuadDirection.SOUTH;
-            case NORTH -> QuadDirection.NORTH;
-        };
     }
 
     @Override
@@ -610,40 +427,11 @@ public final class MinecraftSubchunkSource implements SubchunkExtractor.Subchunk
 
     @Override
     public float[] resolveFluidSpriteUv(FluidQuadExtractor.FluidKind fluidKind) {
-        return resolveFluidModelUv(fluidKind, false);
+        return MinecraftSubchunkQuadCollector.resolveFluidModelUv(fluidKind, false);
     }
 
     @Override
     public float[] resolveFluidFlowSpriteUv(FluidQuadExtractor.FluidKind fluidKind) {
-        return resolveFluidModelUv(fluidKind, true);
-    }
-
-    private static float[] resolveFluidModelUv(FluidQuadExtractor.FluidKind fluidKind, boolean flowing) {
-        try {
-            Minecraft mc = Minecraft.getInstance();
-            if (mc != null && mc.getModelManager() != null) {
-                FluidState fs = fluidKind == FluidQuadExtractor.FluidKind.LAVA
-                        ? Fluids.LAVA.defaultFluidState()
-                        : Fluids.WATER.defaultFluidState();
-                var fluidModelSet = mc.getModelManager().getFluidStateModelSet();
-                if (fluidModelSet != null) {
-                    var fm = fluidModelSet.get(fs);
-                    if (fm != null) {
-                        var mat = flowing ? fm.flowingMaterial() : fm.stillMaterial();
-                        if (mat == null) {
-                            mat = fm.stillMaterial();
-                        }
-                        if (mat != null && mat.sprite() != null) {
-                            var s = mat.sprite();
-                            return flowing
-                                    ? new float[]{s.getU0(), s.getV0(), s.getU(0.5f), s.getV(0.5f)}
-                                    : new float[]{s.getU0(), s.getV0(), s.getU1(), s.getV1()};
-                        }
-                    }
-                }
-            }
-        } catch (Throwable ignored) {
-        }
-        return new float[]{0f, 0f, 1f, 1f};
+        return MinecraftSubchunkQuadCollector.resolveFluidModelUv(fluidKind, true);
     }
 }

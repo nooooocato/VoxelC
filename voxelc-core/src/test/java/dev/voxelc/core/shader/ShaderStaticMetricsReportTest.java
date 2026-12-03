@@ -52,6 +52,8 @@ final class ShaderStaticMetricsReportTest {
     private static final Pattern SPILL_STORE_PATTERN = Pattern.compile("(\\d+)\\s+bytes\\s+spill\\s+stores");
     private static final Pattern SPILL_LOAD_PATTERN = Pattern.compile("(\\d+)\\s+bytes\\s+spill\\s+loads");
     private static final Pattern SMEM_PATTERN = Pattern.compile("(\\d+)\\s+bytes\\s+smem");
+    private static final Pattern SM_NUMBER_PATTERN = Pattern.compile("sm_(\\d+)");
+    private static final Pattern PTX_TARGET_PATTERN = Pattern.compile("^\\s*\\.target\\s+(sm_\\d+)", Pattern.MULTILINE);
 
     // Selected SPIR-V opcodes for static complexity profiling.
     private static final int OP_BRANCH_CONDITIONAL = 250;
@@ -160,8 +162,7 @@ final class ShaderStaticMetricsReportTest {
             boolean ptxasAvailable) {
         List<String> violations = new ArrayList<>();
         boolean checkPtxRegs = ptxasAvailable
-                && profile == BackendProfile.IMR_SSBO_MINMAX
-                && "sm_86".equals(ptxArch);
+                && profile == BackendProfile.IMR_SSBO_MINMAX;
 
         for (PassMetrics row : rows) {
             String name = row.pass().name();
@@ -219,8 +220,9 @@ final class ShaderStaticMetricsReportTest {
             Path cubinFile = tempDir.resolve(passName + ".cubin");
             Files.writeString(ptxFile, ptxText, StandardCharsets.UTF_8);
 
+            String effectiveArch = resolveEffectivePtxArch(ptxText, ptxArch);
             Process process = new ProcessBuilder(
-                    "ptxas", "-v", "-arch=" + ptxArch,
+                    "ptxas", "-v", "-arch=" + effectiveArch,
                     ptxFile.toAbsolutePath().toString(),
                     "-o", cubinFile.toAbsolutePath().toString())
                     .redirectErrorStream(true)
@@ -253,6 +255,17 @@ final class ShaderStaticMetricsReportTest {
                 }
             }
         }
+    }
+
+    private static String resolveEffectivePtxArch(String ptxText, String requestedArch) {
+        Matcher targetMatcher = PTX_TARGET_PATTERN.matcher(ptxText);
+        if (!targetMatcher.find()) {
+            return requestedArch;
+        }
+        String emittedArch = targetMatcher.group(1);
+        int requestedSm = matchInt(SM_NUMBER_PATTERN, requestedArch, -1);
+        int emittedSm = matchInt(SM_NUMBER_PATTERN, emittedArch, -1);
+        return (requestedSm > 0 && emittedSm > requestedSm) ? emittedArch : requestedArch;
     }
 
     private static boolean isPtxasAvailable() {

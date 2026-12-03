@@ -2,10 +2,10 @@
 
 ## Phase 1: 64B Binary Contracts (`SectionMeta` & `RasterQuad`) & Compact Homography Math (FR-1 & FR-3)
 
-- [ ] Task: Upgrade `SectionMetaLayout` (48B -> 64B) and `RasterQuadLayout` (144B -> 64B) in `voxelc-core`
-  - [ ] Write failing unit tests in `voxelc-core` (`GeometryLayoutsTest` / `ViewportSizingTest`) validating `SectionMetaLayout.BYTE_SIZE == 64` (preserving `Stream1Bounds` at `+40`, `voxelDirEnd01/23/45` at `+48..+56`, `uniformLightAndReserved` at `+60` with `[31:8]` reserved for future pooled `biomePaletteSlot`, 3-bit `LOD_MASK = 0x7` at `[2:0]`, `FLAG_ACTIVE = 1 << 3`, `FLAG_HAS_TRANSLUCENT = 1 << 4`, `FLAG_HAS_STREAM1_BOUNDS = 1 << 5`, `FLAG_UNIFORM_LIGHT = 1 << 6`) and `RasterQuadLayout.BYTE_SIZE == 64` (`invH_row0..2`, `depthPlane`, `primId`, `rasterFlags`, `maxNdcZ`, `edgeCornerBits`)
-  - [ ] Update `SectionMetaLayout`, `RasterQuadLayout`, `ViewportSizing`, `VmaRegionArena`, `BackgroundSectionPacker`, and `SectionUploadController` to support the 64B layouts
-  - [ ] Run `./gradlew :voxelc-core:test :voxelc-adapter:test` to verify Java binary layout tests pass
+- [x] Task: Upgrade `SectionMetaLayout` (48B -> 64B) and `RasterQuadLayout` (144B -> 64B) in `voxelc-core` c302405
+  - [x] Write failing unit tests in `voxelc-core` (`GeometryLayoutsTest` / `ViewportSizingTest`) validating `SectionMetaLayout.BYTE_SIZE == 64` (preserving `Stream1Bounds` at `+40`, `voxelDirEnd01/23/45` at `+48..+56`, `uniformLightAndReserved` at `+60` with `[31:8]` reserved for future pooled `biomePaletteSlot`, 3-bit `LOD_MASK = 0x7` at `[2:0]`, `FLAG_ACTIVE = 1 << 3`, `FLAG_HAS_TRANSLUCENT = 1 << 4`, `FLAG_HAS_STREAM1_BOUNDS = 1 << 5`, `FLAG_UNIFORM_LIGHT = 1 << 6`) and `RasterQuadLayout.BYTE_SIZE == 64` (`invH_row0..2`, `depthPlane`, `primId`, `rasterFlags`, `maxNdcZ`, `edgeCornerBits`)
+  - [x] Update `SectionMetaLayout`, `RasterQuadLayout`, `ViewportSizing`, `VmaRegionArena`, `BackgroundSectionPacker`, and `SectionUploadController` to support the 64B layouts
+  - [x] Run `./gradlew :voxelc-core:test :voxelc-adapter:test` to verify Java binary layout tests pass
 
 - [ ] Task: Upgrade `v2_types.slang`, `quad_setup_common.slang`, setup passes, and rasterizers to 64B structs
   - [ ] Update `SlangCommonLibraryContractTest` and SPIR-V contract tests to expect `SectionMeta ArrayStride = 64` and `RasterQuad ArrayStride = 64` and verify red-phase failure against old shaders

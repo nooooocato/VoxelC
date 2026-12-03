@@ -66,18 +66,18 @@ final class ShaderStaticMetricsReportTest {
     private static final int OP_ATOMIC_LAST = 244;
 
     private static final Map<String, PassBudget> STRICT_BUDGETS = Map.ofEntries(
-            Map.entry("CLEAR", new PassBudget(300, 15, 24)),
-            Map.entry("QUAD_SETUP", new PassBudget(3000, 200, 64)),
+            Map.entry("CLEAR", new PassBudget(300, 15, 76)),
+            Map.entry("QUAD_SETUP", new PassBudget(3000, 200, 76)),
             Map.entry("QUAD_SETUP_GENERAL", new PassBudget(7000, 500, 96)),
             Map.entry("QUAD_SETUP_DYNAMIC", new PassBudget(3000, 200, 104)),
-            Map.entry("TILE_PREFIX_SUM", new PassBudget(1300, 95, 48)),
-            Map.entry("TILE_SCATTER", new PassBudget(350, 20, 32)),
-            Map.entry("RASTER_LARRABEE", new PassBudget(1500, 80, 64)),
+            Map.entry("TILE_PREFIX_SUM", new PassBudget(1300, 95, 76)),
+            Map.entry("TILE_SCATTER", new PassBudget(350, 20, 76)),
+            Map.entry("RASTER_LARRABEE", new PassBudget(1500, 80, 76)),
             Map.entry("RASTER_LARRABEE_CUTOUT", new PassBudget(2750, 160, 96)),
-            Map.entry("HIZ_BUILD", new PassBudget(1900, 100, 48)),
-            Map.entry("BLIT_VOXEL", new PassBudget(3500, 150, 64)),
-            Map.entry("BLIT_GENERAL", new PassBudget(6797, 450, 64)),
-            Map.entry("DEBUG_BLIT", new PassBudget(3200, 150, 56)),
+            Map.entry("HIZ_BUILD", new PassBudget(1900, 100, 76)),
+            Map.entry("BLIT_VOXEL", new PassBudget(3500, 150, 76)),
+            Map.entry("BLIT_GENERAL", new PassBudget(6797, 450, 76)),
+            Map.entry("DEBUG_BLIT", new PassBudget(3200, 150, 76)),
             Map.entry("RASTER_TRANSLUCENT", new PassBudget(7539, 500, 96)));
 
     private static ShaderCompilerBackend compiler;

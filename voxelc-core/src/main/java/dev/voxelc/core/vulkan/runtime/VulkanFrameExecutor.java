@@ -179,9 +179,12 @@ public final class VulkanFrameExecutor {
         markTs(timestampSink, VulkanTimestampProfiler.Pass.CLEAR, false);
         VulkanSync2.emitComputeBarrier(cmd);
 
-        // Pass 1a: quad_setup
+        // Pass 1a: quad_setup (Stream 0 Voxel) + quad_setup_general (Stream 1 General/Cutout, barrier-free)
         markTs(timestampSink, VulkanTimestampProfiler.Pass.QUAD_SETUP, true);
         recordQuadSetup(ctx, activeSectionSlots);
+        if (hasStaticGeneralQuads) {
+            recordQuadSetupGeneral(ctx, activeSectionSlots);
+        }
         markTs(timestampSink, VulkanTimestampProfiler.Pass.QUAD_SETUP, false);
 
         // Pass 1b: quad_setup_dynamic (Stream 2 dynamic entities, block entities, particles).
@@ -221,7 +224,7 @@ public final class VulkanFrameExecutor {
         // Two-Phase Hi-Z Phase 2: re-test Phase-1 occluded sections against freshly built Hi-Z
         if (runPhase2) {
             markPhase2Timestamp(timestampSink, true);
-            recordPhase2HiZResurrection(ctx);
+            recordPhase2HiZResurrection(ctx, hasStaticGeneralQuads);
             markPhase2Timestamp(timestampSink, false);
         }
 
@@ -288,6 +291,11 @@ public final class VulkanFrameExecutor {
         VK10.vkCmdDispatch(ctx.cmd(), Math.max(1, activeSectionSlots), 1, 1);
     }
 
+    private static void recordQuadSetupGeneral(FrameRecordContext ctx, int activeSectionSlots) {
+        pushPlanDescriptors(ctx, ComputePassId.QUAD_SETUP_GENERAL, true);
+        VK10.vkCmdDispatch(ctx.cmd(), Math.max(1, activeSectionSlots), 1, 1);
+    }
+
     private static void recordQuadSetupDynamic(FrameRecordContext ctx, int dynamicQuadCount) {
         VulkanComputePipelineSet.PassPipeline p = ctx.pipelines().get(ComputePassId.QUAD_SETUP_DYNAMIC);
         pushPlanDescriptors(ctx, ComputePassId.QUAD_SETUP_DYNAMIC, true);
@@ -298,7 +306,7 @@ public final class VulkanFrameExecutor {
         VK10.vkCmdDispatch(ctx.cmd(), Math.max(1, (dynamicQuadCount + 63) / 64), 1, 1);
     }
 
-    private static void recordPhase2HiZResurrection(FrameRecordContext ctx) {
+    private static void recordPhase2HiZResurrection(FrameRecordContext ctx, boolean hasStaticGeneralQuads) {
         VkCommandBuffer cmd = ctx.cmd();
         ViewportResourceSet vr = ctx.vr();
         VulkanSync2.emitComputeToTransferBarrier(cmd);
@@ -326,9 +334,13 @@ public final class VulkanFrameExecutor {
         }
         VulkanSync2.emitPhase2TransferToComputeBarrier(cmd);
 
-        // Phase 2a: quad_setup indirect over Phase-1 occluded sections (re-tested against fresh Hi-Z).
+        // Phase 2a: quad_setup (Stream 0) + quad_setup_general (Stream 1, barrier-free) indirect over Phase-1 occluded sections.
         pushPlanDescriptors(ctx, ComputePassId.QUAD_SETUP, true);
         VK10.vkCmdDispatchIndirect(cmd, vr.indirectDispatchArgs().buffer(), INDIRECT_HIZ_RESURRECT_OFFSET);
+        if (hasStaticGeneralQuads) {
+            pushPlanDescriptors(ctx, ComputePassId.QUAD_SETUP_GENERAL, true);
+            VK10.vkCmdDispatchIndirect(cmd, vr.indirectDispatchArgs().buffer(), INDIRECT_HIZ_RESURRECT_OFFSET);
+        }
         VulkanSync2.emitComputeBarrier(cmd);
 
         // Phase 2b: tile_prefix_sum for Bin 0 + Bin 1.

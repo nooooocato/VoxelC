@@ -41,6 +41,29 @@ public enum ComputePassId {
                     .ssbo("tileCounts")
                     .ssbo("occludedList")
                     .ssbo("diagCounters")
+                    .ssbo("visBuffer")
+                    .ssbo("tileTotalCounts")
+                    .ssbo("occludedQuads")
+                    .sampler("hiZSampler")
+                    .pushConstants(0)
+                    .bindlessSet1(false)
+                    .build()
+    ),
+
+    QUAD_SETUP_GENERAL(
+            "passes/quad_setup_general.slang",
+            "quadSetupGeneralMain",
+            false,
+            DescriptorPlan.builder()
+                    .ssbo("uFrame")
+                    .ssbo("sectionMetas")
+                    .ssbo("sectionOrder")
+                    .ssbo("rasterQuads")
+                    .ssbo("quadTileRects")
+                    .ssbo("setupCountBuf")
+                    .ssbo("tileCounts")
+                    .ssbo("occludedList")
+                    .ssbo("diagCounters")
                     .ssbo("staticGeneralQuads")
                     .ssbo("visBuffer")
                     .ssbo("tileTotalCounts")

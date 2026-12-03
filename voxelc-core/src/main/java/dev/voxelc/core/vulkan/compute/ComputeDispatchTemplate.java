@@ -175,11 +175,34 @@ public final class ComputeDispatchTemplate {
         Objects.requireNonNull(bindings, "bindings");
         Objects.requireNonNull(timestamps, "timestamps");
 
-        // 1. quad_setup (16 SSBO + 2 Samplers + bindless Set 1)
+        // 1a. quad_setup (Stream 0 Voxel: 13 SSBO + 1 Sampler, zero bindless Set 1)
         ComputePassRecorder setup = pass(ComputePassId.QUAD_SETUP)
                 .ssbo(bindings.uFrame())
                 .ssbo(bindings.sectionMetas())
                 .ssbo(bindings.quads())
+                .ssbo(bindings.sectionOrder())
+                .ssbo(bindings.rasterQuads())
+                .ssbo(bindings.quadTileRects())
+                .ssbo(bindings.setupCountBuf())
+                .ssbo(bindings.tileCounts())
+                .ssbo(bindings.occludedList())
+                .ssbo(bindings.diagCounters())
+                .ssbo(bindings.visBuffer())
+                .ssbo(bindings.tileTotalCounts())
+                .ssbo(bindings.occludedQuads())
+                .sampler(bindings.hiZImageView(), bindings.hiZSampler())
+                .timestamps(timestamps.setupStart(), -1)
+                .barrierAfter(false);
+        if (indirectQuadSetup) {
+            setup.dispatchIndirect(bindings.indirectArgs(), INDIRECT_OFFSET_PHASE2_QUAD_SETUP);
+        } else {
+            setup.dispatch(Math.max(1, activeSectionSlotCount), 1, 1);
+        }
+
+        // 1b. quad_setup_general (Stream 1 General/Cutout: 15 SSBO + 2 Samplers + bindless Set 1, barrier-free after 1a)
+        ComputePassRecorder setupGeneral = pass(ComputePassId.QUAD_SETUP_GENERAL)
+                .ssbo(bindings.uFrame())
+                .ssbo(bindings.sectionMetas())
                 .ssbo(bindings.sectionOrder())
                 .ssbo(bindings.rasterQuads())
                 .ssbo(bindings.quadTileRects())
@@ -196,12 +219,12 @@ public final class ComputeDispatchTemplate {
                 .sampler(bindings.hiZImageView(), bindings.hiZSampler())
                 .sampler(bindings.blockAtlasView(), bindings.blockAtlasSampler())
                 .bindlessSet1(bindings.bindlessSet1())
-                .timestamps(timestamps.setupStart(), timestamps.setupEnd())
+                .timestamps(-1, timestamps.setupEnd())
                 .barrierAfter(true);
         if (indirectQuadSetup) {
-            setup.dispatchIndirect(bindings.indirectArgs(), INDIRECT_OFFSET_PHASE2_QUAD_SETUP);
+            setupGeneral.dispatchIndirect(bindings.indirectArgs(), INDIRECT_OFFSET_PHASE2_QUAD_SETUP);
         } else {
-            setup.dispatch(Math.max(1, activeSectionSlotCount), 1, 1);
+            setupGeneral.dispatch(Math.max(1, activeSectionSlotCount), 1, 1);
         }
 
         // 2. tile_prefix_sum (11 SSBO, 2 workgroups: Bin 0 + Bin 1)

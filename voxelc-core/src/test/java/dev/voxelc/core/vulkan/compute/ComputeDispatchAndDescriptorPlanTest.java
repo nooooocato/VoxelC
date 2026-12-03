@@ -46,10 +46,11 @@ class ComputeDispatchAndDescriptorPlanTest {
     }
 
     @Test
-    void definesAll11ComputePassesMatchingSpecSection34() {
-        assertEquals(12, ComputePassId.values().length);
+    void definesAll13ComputePassesMatchingDualPsoPipeline() {
+        assertEquals(13, ComputePassId.values().length);
         assertPassSchema(ComputePassId.CLEAR, 8, 0, 0, 0, false);
-        assertPassSchema(ComputePassId.QUAD_SETUP, 16, 2, 0, 0, true);
+        assertPassSchema(ComputePassId.QUAD_SETUP, 13, 1, 0, 0, false);
+        assertPassSchema(ComputePassId.QUAD_SETUP_GENERAL, 15, 2, 0, 0, true);
         assertPassSchema(ComputePassId.QUAD_SETUP_DYNAMIC, 11, 1, 0, 4, true);
         assertPassSchema(ComputePassId.TILE_PREFIX_SUM, 11, 0, 0, 0, false);
         assertPassSchema(ComputePassId.TILE_SCATTER, 5, 0, 0, 0, false);
@@ -90,7 +91,7 @@ class ComputeDispatchAndDescriptorPlanTest {
         assertEquals(List.of(oldClear), destroyed);
 
         registry.destroyAll();
-        assertEquals(13, destroyed.size());
+        assertEquals(14, destroyed.size());
     }
 
     @Test
@@ -111,11 +112,12 @@ class ComputeDispatchAndDescriptorPlanTest {
         ComputeDispatchTemplate.SubgraphTimestamps ts =
                 new ComputeDispatchTemplate.SubgraphTimestamps(2, 3, 4, 5, 6, 7, 8, 9);
 
-        // Phase 1: direct quad_setup (64 sections), hiZMipCount = 5 -> cutout indirect at (4 + 5) * 16 = 144
+        // Phase 1: direct quad_setup (64 sections) + quad_setup_general (64 sections), hiZMipCount = 5 -> cutout indirect at (4 + 5) * 16 = 144
         template.recordBinAndRasterSubgraph(bindings, false, 64, 5, ts);
         assertEquals(
                 List.of(
-                        "ts:2", "bind:QUAD_SETUP", "push0:16/2/0", "bindless:5000", "dispatch:64,1,1", "ts:3", "barrier",
+                        "ts:2", "bind:QUAD_SETUP", "push0:13/1/0", "dispatch:64,1,1",
+                        "bind:QUAD_SETUP_GENERAL", "push0:15/2/0", "bindless:5000", "dispatch:64,1,1", "ts:3", "barrier",
                         "ts:4", "bind:TILE_PREFIX_SUM", "push0:11/0/0", "dispatch:2,1,1", "ts:5", "barrier",
                         "ts:6", "bind:TILE_SCATTER", "push0:5/0/0", "indirect:13@32", "ts:7", "barrier",
                         "ts:8", "bind:RASTER_LARRABEE", "push0:8/0/0", "indirect:13@0",
@@ -124,10 +126,11 @@ class ComputeDispatchAndDescriptorPlanTest {
                 sink.events
         );
 
-        // Phase 2: indirect quad_setup at slot [3] (+48)
+        // Phase 2: indirect quad_setup + quad_setup_general at slot [3] (+48) with no intra-setup barrier
         sink.events.clear();
         template.recordBinAndRasterSubgraph(bindings, true, 0, 5, ComputeDispatchTemplate.SubgraphTimestamps.NONE);
-        assertTrue(sink.events.contains("indirect:13@48"));
+        assertEquals(2L, sink.events.stream().filter("indirect:13@48"::equals).count());
+        assertTrue(sink.events.contains("bind:QUAD_SETUP_GENERAL"));
         assertTrue(sink.events.contains("indirect:13@32"));
         assertTrue(sink.events.contains("indirect:13@0"));
         assertTrue(sink.events.contains("indirect:13@144"));

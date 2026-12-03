@@ -25,15 +25,9 @@ void clearMain(uint3 tid : SV_DispatchThreadID)
     let frame = uFrame[0];
     let width = frame.viewportAndTiles.x;
     let height = frame.viewportAndTiles.y;
-    let totalPixels = width * height;
     let totalTiles = frame.viewportAndTiles.z * frame.viewportAndTiles.w;
 
-    if (idx < totalPixels)
-    {
-        let px = idx % width;
-        let py = idx / width;
-        writeVisPixel(uVisBuffer, uint2(px, py), width, EMPTY_VIS_ENTRY);
-    }
+    clearVisEntry(uVisBuffer, idx, width, height, totalTiles);
 
     if (idx < totalTiles * 2u)
     {

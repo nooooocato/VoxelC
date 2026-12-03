@@ -28,7 +28,9 @@ class VulkanRuntimeTest {
         assertEquals(2040, sizing.totalTiles());
         assertEquals(11, sizing.hiZMipCount());
 
-        assertEquals(1920L * 1080L * VisBuffer64.BYTE_SIZE, sizing.visBufferBytes());
+        assertEquals(2040L * 1024L * VisBuffer64.BYTE_SIZE, sizing.visBufferBytes());
+        ViewportSizing oddSizing = ViewportSizing.compute(1920, 1009, 2_097_152, 2_097_152);
+        assertEquals(60 * 32 * 1024L * VisBuffer64.BYTE_SIZE, oddSizing.visBufferBytes());
         assertEquals(2L * 2040L * 4L, sizing.tileCountsBytes());
         assertEquals(2L * 2040L * 4L, sizing.tileOffsetsBytes());
         assertEquals(2L * 2040L * 4L, sizing.tileCursorsBytes());
@@ -79,6 +81,10 @@ class VulkanRuntimeTest {
         assertTrue(VulkanFrameExecutor.shouldRecordMode(DebugViewMode.TILE_HEATMAP));
         assertFalse(DebugViewMode.TILE_HEATMAP.dispatchesTranslucent());
         assertTrue(DebugViewMode.SHADED.dispatchesTranslucent());
+        assertEquals((2040 * 1024 + 63) / 64, VulkanFrameExecutor.clearDispatchGroups(1920, 1080, false));
+        assertEquals((1920 * 1080 + 63) / 64, VulkanFrameExecutor.clearDispatchGroups(1920, 1080, true));
+        assertEquals((60 * 32 * 1024 + 63) / 64, VulkanFrameExecutor.clearDispatchGroups(1920, 1009, false));
+        assertEquals((1920 * 1009 + 63) / 64, VulkanFrameExecutor.clearDispatchGroups(1920, 1009, true));
     }
 
     @Test

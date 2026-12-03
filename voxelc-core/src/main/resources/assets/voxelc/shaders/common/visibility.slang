@@ -48,36 +48,13 @@ public void writeVisPixel(VisBufferRW visBuffer, uint2 coord, uint width, uint64
     ActiveVisBuffer.writeRW(visBuffer, coord, width, packed);
 }
 
-// Read-Before-Atomic Early-Z 64-bit InterlockedMax (Spec 5.3).
-// Returns true if the atomic write actually won (or strictly beat the pre-read).
-public bool writeVisMaxPrechecked(
-    RWStructuredBuffer<uint64_t> visBuffer,
-    uint pixelIdx,
-    uint64_t packed)
+public void clearVisEntry(VisBufferRW visBuffer, uint idx, uint width, uint height, uint totalTiles)
 {
-    if (packed <= visBuffer[pixelIdx])
-    {
-        return false;
-    }
-    uint64_t prev = 0ULL;
-    InterlockedMax(visBuffer[pixelIdx], packed, prev);
-    return packed > prev;
+    ActiveVisBuffer.clearEntry(visBuffer, idx, width, height, totalTiles);
 }
 
 // Fire-and-forget Read-Before-Atomic Early-Z 64-bit InterlockedMax (RED.E.MAX.64).
 // Omits the previous-value return register when the caller only updates visBuffer.
-public void writeVisMaxPrecheckedNoReturn(
-    RWStructuredBuffer<uint64_t> visBuffer,
-    uint pixelIdx,
-    uint64_t packed)
-{
-    if (packed <= visBuffer[pixelIdx])
-    {
-        return;
-    }
-    InterlockedMax(visBuffer[pixelIdx], packed);
-}
-
 public void writeVisMaxPrecheckedNoReturn(
     VisBufferRW visBuffer,
     uint2 coord,

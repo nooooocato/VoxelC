@@ -1082,8 +1082,7 @@ public bool rasterizeMicroQuadCutout<TSampler : IGeneralAlbedoSampler>(
     var wroteAny = false;
     var maskHits = 0u;
 
-    uint rowIdx = uint(pixelRect.y) * width;
-    for (int py = pixelRect.y; py <= pixelRect.w; ++py, rowIdx += width)
+    for (int py = pixelRect.y; py <= pixelRect.w; ++py)
     {
         for (int px = pixelRect.x; px <= pixelRect.z; ++px)
         {
@@ -1099,7 +1098,6 @@ public bool rasterizeMicroQuadCutout<TSampler : IGeneralAlbedoSampler>(
             {
                 continue;
             }
-            let _unusedRowIdx = rowIdx;
             uint maskInc = 0u;
             let passed = testMicroQuadCutoutAlpha(
                 rq.invH_row0, rq.invH_row1, rq.invH_row2, p.xy,

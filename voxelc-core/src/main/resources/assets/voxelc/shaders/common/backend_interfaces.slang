@@ -6,6 +6,18 @@ module backend_interfaces;
 // ---------------------------------------------------------------------------
 // 1. IVisBuffer: 64-bit Visibility Buffer storage abstraction
 // ---------------------------------------------------------------------------
+public uint visPixelTileSubblockIndex(uint2 coord, uint width)
+{
+    let numTilesX = (width + 31u) >> 5u;
+    let tx = coord.x >> 5u;
+    let ty = coord.y >> 5u;
+    let lx = coord.x & 31u;
+    let ly = coord.y & 31u;
+    let sb = (ly & 0x1Cu) | (lx >> 3u);
+    let lane = ((ly & 3u) << 3u) | (lx & 7u);
+    return ((ty * numTilesX + tx) << 10u) | (sb << 5u) | lane;
+}
+
 public interface IVisBuffer
 {
     associatedtype RWHandle;
@@ -15,6 +27,7 @@ public interface IVisBuffer
     static uint64_t readRW(RWHandle buf, uint2 coord, uint width);
     static void writeRW(RWHandle buf, uint2 coord, uint width, uint64_t packed);
     static void writeMaxNoReturn(RWHandle buf, uint2 coord, uint width, uint64_t packed);
+    static void clearEntry(RWHandle buf, uint idx, uint width, uint height, uint totalTiles);
 }
 
 public struct VisBufferSsbo : IVisBuffer
@@ -24,27 +37,35 @@ public struct VisBufferSsbo : IVisBuffer
 
     public static uint64_t readRO(ROHandle buf, uint2 coord, uint width)
     {
-        return buf[coord.y * width + coord.x];
+        return buf[visPixelTileSubblockIndex(coord, width)];
     }
 
     public static uint64_t readRW(RWHandle buf, uint2 coord, uint width)
     {
-        return buf[coord.y * width + coord.x];
+        return buf[visPixelTileSubblockIndex(coord, width)];
     }
 
     public static void writeRW(RWHandle buf, uint2 coord, uint width, uint64_t packed)
     {
-        buf[coord.y * width + coord.x] = packed;
+        buf[visPixelTileSubblockIndex(coord, width)] = packed;
     }
 
     public static void writeMaxNoReturn(RWHandle buf, uint2 coord, uint width, uint64_t packed)
     {
-        uint pixelIdx = coord.y * width + coord.x;
+        uint pixelIdx = visPixelTileSubblockIndex(coord, width);
         if (packed <= buf[pixelIdx])
         {
             return;
         }
         InterlockedMax(buf[pixelIdx], packed);
+    }
+
+    public static void clearEntry(RWHandle buf, uint idx, uint width, uint height, uint totalTiles)
+    {
+        if (idx < (totalTiles << 10u))
+        {
+            buf[idx] = 0ULL;
+        }
     }
 }
 
@@ -75,6 +96,14 @@ public struct VisBufferImageR64 : IVisBuffer
             return;
         }
         InterlockedMax(buf[coord], packed);
+    }
+
+    public static void clearEntry(RWHandle buf, uint idx, uint width, uint height, uint totalTiles)
+    {
+        if (idx < width * height)
+        {
+            buf[uint2(idx % width, idx / width)] = 0ULL;
+        }
     }
 }
 

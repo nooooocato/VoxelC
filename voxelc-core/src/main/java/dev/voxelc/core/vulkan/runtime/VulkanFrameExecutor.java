@@ -55,6 +55,19 @@ public final class VulkanFrameExecutor {
     }
 
     /**
+     * Computes the workgroup count for {@code clearMain} ({@code localX = 64}), covering padded
+     * {@code totalTiles * 1024} entries for Tile-Subblock-Major SSBO or {@code width * height} for R64 image.
+     */
+    public static int clearDispatchGroups(int width, int height, boolean usesStorageImage) {
+        long count = usesStorageImage
+                ? (long) width * height
+                : (long) FrameUniformsLayout.tileCount(width)
+                        * FrameUniformsLayout.tileCount(height)
+                        * 1024L;
+        return Math.max(1, (int) ((count + 63L) / 64L));
+    }
+
+    /**
      * Records the full VoxelC compute pipeline for one frame using an initialization-time
      * assembled {@link BackendStrategyBundle} and an optional pre-barrier transfer hook executed
      * inside the {@link VulkanTimestampProfiler.Pass#TRANSFER} window.
@@ -175,7 +188,11 @@ public final class VulkanFrameExecutor {
         // Pass 0: clear
         markTs(timestampSink, VulkanTimestampProfiler.Pass.CLEAR, true);
         pushPlanDescriptors(ctx, ComputePassId.CLEAR, false);
-        VK10.vkCmdDispatch(cmd, Math.max(1, (w * h + 63) / 64), 1, 1);
+        VK10.vkCmdDispatch(
+                cmd,
+                clearDispatchGroups(w, h, strategies.visBufferStrategy().usesStorageImage()),
+                1,
+                1);
         markTs(timestampSink, VulkanTimestampProfiler.Pass.CLEAR, false);
         VulkanSync2.emitComputeBarrier(cmd);
 

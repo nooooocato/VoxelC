@@ -20,7 +20,7 @@ import dev.voxelc.core.layout.VisBuffer64;
  * @param maxSetupQuads            maximum setup/raster quads ({@code <= 4_194_304})
  * @param maxIndicesPerBin         maximum tile quad indices per bin
  * @param maxWorkItemsPerBin       maximum {@code TileWorkItem} entries per bin
- * @param visBufferBytes           64-bit visibility buffer size
+ * @param visBufferBytes           64-bit visibility buffer size (padded to full 32x32 tiles)
  * @param tileCountsBytes          dual-bin tile counts size
  * @param tileOffsetsBytes         dual-bin tile offsets size
  * @param tileCursorsBytes         dual-bin tile cursors size
@@ -111,7 +111,7 @@ public record ViewportSizing(
                 maxSetupQuads,
                 maxIndicesPerBin,
                 maxWorkItemsPerBin,
-                (long) width * height * VisBuffer64.BYTE_SIZE,
+                (long) totalTiles * 1024L * VisBuffer64.BYTE_SIZE,
                 2L * totalTiles * 4L,
                 2L * totalTiles * 4L,
                 2L * totalTiles * 4L,

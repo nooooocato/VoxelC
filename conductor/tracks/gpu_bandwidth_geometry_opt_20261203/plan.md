@@ -73,7 +73,7 @@
   - [x] Run `./gradlew :voxelc-core:test --tests dev.voxelc.core.shader.ShaderStaticMetricsReportTest -Dvoxelc.ptxas.arch=sm_86 -Dvoxelc.metrics.profile=IMR_SSBO_MINMAX --rerun-tasks --info` and verify `0/0` spill and register ceilings
   - [x] Run `npx jscpd voxelc-api voxelc-shader-compiler voxelc-core voxelc-adapter voxelc-agent --format java,hlsl --formats-exts "java:java;hlsl:slang,hlsl" --min-lines 10 --min-tokens 50 --threshold 3` (`< 3%`) and verify modified Java files stay `< 600` lines
 
-- [~] Task: Real-GPU validation via `:voxelc-adapter:runClient`
-  - [ ] Launch `./gradlew :voxelc-adapter:runClient` (with `voxelc-agent` attached) to verify `SHADED`, `F10` Vanilla Diff View, `F8` debug views, block-break Two-Phase Hi-Z zero-flicker, empty-sky resolve without ghosting, and `/api/shader-isa` occupancy metrics
+- [x] Task: Real-GPU validation via `:voxelc-adapter:runClient`
+  - [x] Launch `./gradlew :voxelc-adapter:runClient` (with `voxelc-agent` attached) to verify `SHADED`, `F10` Vanilla Diff View, `F8` debug views, block-break Two-Phase Hi-Z zero-flicker, empty-sky resolve without ghosting, and `/api/shader-isa` occupancy metrics
 
-- [ ] Task: Phase Verification & Checkpoint (Refer to `workflow.md`)
+- [x] Task: Phase Verification & Checkpoint (Refer to `workflow.md`) c32c20d

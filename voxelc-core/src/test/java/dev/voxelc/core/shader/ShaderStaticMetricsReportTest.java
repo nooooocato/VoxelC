@@ -68,7 +68,7 @@ final class ShaderStaticMetricsReportTest {
     private static final Map<String, PassBudget> STRICT_BUDGETS = Map.ofEntries(
             Map.entry("CLEAR", new PassBudget(300, 15, 24)),
             Map.entry("QUAD_SETUP", new PassBudget(3000, 200, 64)),
-            Map.entry("QUAD_SETUP_GENERAL", new PassBudget(11000, 750, 112)),
+            Map.entry("QUAD_SETUP_GENERAL", new PassBudget(7000, 500, 96)),
             Map.entry("QUAD_SETUP_DYNAMIC", new PassBudget(3000, 200, 104)),
             Map.entry("TILE_PREFIX_SUM", new PassBudget(1300, 95, 48)),
             Map.entry("TILE_SCATTER", new PassBudget(350, 20, 32)),
@@ -76,7 +76,7 @@ final class ShaderStaticMetricsReportTest {
             Map.entry("RASTER_LARRABEE_CUTOUT", new PassBudget(2750, 160, 96)),
             Map.entry("HIZ_BUILD", new PassBudget(1900, 100, 48)),
             Map.entry("BLIT_VOXEL", new PassBudget(3500, 150, 64)),
-            Map.entry("BLIT_GENERAL", new PassBudget(6797, 450, 96)),
+            Map.entry("BLIT_GENERAL", new PassBudget(6797, 450, 64)),
             Map.entry("DEBUG_BLIT", new PassBudget(3200, 150, 56)),
             Map.entry("RASTER_TRANSLUCENT", new PassBudget(7539, 500, 96)));
 
@@ -99,7 +99,7 @@ final class ShaderStaticMetricsReportTest {
         BackendProfile profile = BackendProfile.valueOf(
                 System.getProperty("voxelc.metrics.profile", BackendProfile.IMR_SSBO_MINMAX.name()));
         String ptxArch = System.getProperty("voxelc.ptxas.arch", "sm_86");
-        boolean enforceBudgets = Boolean.parseBoolean(System.getProperty("voxelc.metrics.enforce", "false"));
+        boolean enforceBudgets = Boolean.parseBoolean(System.getProperty("voxelc.metrics.enforce", "true"));
         VirtualShaderOverlay overlay = BackendConfigGenerator.generateOverlay(profile);
         boolean ptxasAvailable = isPtxasAvailable();
 

@@ -34,17 +34,17 @@
 
 ## Phase 3: Dual-PSO Split of `QUAD_SETUP` (Stream 0 Voxel vs Stream 1 General/Cutout) (FR-2)
 
-- [~] Task: Wire `QUAD_SETUP` (Stream 0 Voxel) and `QUAD_SETUP_GENERAL` (Stream 1) in `voxelc-core` runtime & dispatch plan (FR-2)
-  - [~] Write failing unit & descriptor contract tests (`ComputeDispatchAndDescriptorPlanTest`, `PerQuadHiZCullingContractTest`, `PhysicalCutoutLodShaderContractTest`, `Tier1MicroArchContractTest`) defining separate descriptor plans, indirect/direct dispatches, and barrier-free intra-setup execution before `TILE_PREFIX_SUM`.
-  - [ ] Update `ComputePassId`, `ComputeDispatchTemplate`, `VulkanFrameExecutor`, and `VulkanTimestampProfiler` to support `QUAD_SETUP` (Stream 0 Voxel-only, zero bindless `set=1`) and `QUAD_SETUP_GENERAL` (Stream 1 General/Cutout).
-  - [ ] Run `:voxelc-core:test` (excluding shader-compile targets until shader split is complete) / verify runtime wiring tests pass.
+- [x] Task: Wire `QUAD_SETUP` (Stream 0 Voxel) and `QUAD_SETUP_GENERAL` (Stream 1) in `voxelc-core` runtime & dispatch plan (FR-2) `c7c26c1`
+  - [x] Write failing unit & descriptor contract tests (`ComputeDispatchAndDescriptorPlanTest`, `PerQuadHiZCullingContractTest`, `PhysicalCutoutLodShaderContractTest`, `Tier1MicroArchContractTest`) defining separate descriptor plans, indirect/direct dispatches, and barrier-free intra-setup execution before `TILE_PREFIX_SUM`.
+  - [x] Update `ComputePassId`, `ComputeDispatchTemplate`, `VulkanFrameExecutor`, and `VulkanTimestampProfiler` to support `QUAD_SETUP` (Stream 0 Voxel-only, zero bindless `set=1`) and `QUAD_SETUP_GENERAL` (Stream 1 General/Cutout).
+  - [x] Run `:voxelc-core:test` (excluding shader-compile targets until shader split is complete) / verify runtime wiring tests pass.
 
-- [ ] Task: Implement Stream 0 / Stream 1 Slang split for `quad_setup` reusing `quad_setup_common.slang` (FR-2)
-  - [ ] Write failing static metrics assertions requiring Stream-0 `QUAD_SETUP <= 64` VGPRs and Stream-1 `QUAD_SETUP_GENERAL` well below the `166` VGPR baseline with `0/0` spill.
-  - [ ] Split `quad_setup.slang` (via Slang `IStaticSetupStreamPolicy` / dedicated entry points sharing `quad_setup_common.slang` helpers) so Stream 0 strips `GeneralQuad`, `CutoutAlphaMask`, Micro-LOD V3, and bindless `set=1` bindings, while Stream 1 handles `GeneralQuad` + Cutout + Translucent binning and Phase-2 `uOccludedQuads`.
-  - [ ] Run full `:voxelc-core:test` and `ShaderStaticMetricsReportTest` to verify all shader contracts and VGPR targets pass.
+- [x] Task: Implement Stream 0 / Stream 1 Slang split for `quad_setup` reusing `quad_setup_common.slang` (FR-2) `00837a1`
+  - [x] Write failing static metrics assertions requiring Stream-0 `QUAD_SETUP <= 64` VGPRs and Stream-1 `QUAD_SETUP_GENERAL` well below the `166` VGPR baseline with `0/0` spill.
+  - [x] Split `quad_setup.slang` (via dedicated Stream 0 `quad_setup.slang` & Stream 1 `quad_setup_general.slang` entry points sharing `quad_setup_common.slang` helpers) so Stream 0 strips `GeneralQuad`, `CutoutAlphaMask`, Micro-LOD V3, and bindless `set=1` bindings, while Stream 1 handles `GeneralQuad` + Cutout + Translucent binning and Phase-2 `uOccludedQuads`.
+  - [x] Run full `:voxelc-core:test` and `ShaderStaticMetricsReportTest` to verify all shader contracts and VGPR targets pass.
 
-- [ ] Task: Phase Verification & Checkpoint (Refer to `workflow.md`)
+- [~] Task: Phase Verification & Checkpoint (Refer to `workflow.md`)
 
 ## Phase 4: `RASTER_TRANSLUCENT` <= 96 VGPRs, Full Quality Gates & Real-GPU ISA Verification (FR-4 & FR-5)
 

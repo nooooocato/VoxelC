@@ -597,49 +597,55 @@ float4 shadeGeneralQuadPixelImpl<TSampler : IGeneralAlbedoSampler, TShading : IS
     }
     else
     {
+        bool bakedEmissive = false;
+        float2 blockSkyLight = float2(0.0, 0.0);
+        float shadeFactor = 1.0;
         if (hasBakedVertexLight(gq))
         {
             // Unified GPU 3x3 Quadratic B-Spline light field for non-emissive Stream 1 models,
             // paired with SmoothBlockLighter's exact baked AO (emissive quads keep full-bright
             // even indoors/at night when skyLight < 15).
-            let isEmissive = isGeneralDirShadeDisabled(gq)
+            bakedEmissive = isGeneralDirShadeDisabled(gq)
                 || gq.animAndFlags == 0xFFFFFFFFu
                 || ((gq.animAndFlags & 0x0F0F0F0Fu) == 0x0F0F0F0Fu);
-            if (isEmissive)
+            if (bakedEmissive)
             {
                 litShadeRgb = evalBakedVertexLitColor(gq.animAndFlags, gq.materialId, uv, isTri, lightmapSampler);
             }
             else
             {
-                let shade = evalBakedVertexShadeSmooth(gq.materialId, uv, isTri);
+                shadeFactor = evalBakedVertexShadeSmooth(gq.materialId, uv, isTri);
                 let rawN = cross(gq.edgeU, gq.edgeV);
                 var surfN = dot(rawN, rawN) > 1e-12 ? normalize(rawN) : normal;
                 if (dot(surfN, camRelPos) > 0.0)
                 {
                     surfN = -surfN;
                 }
-                let lightCoord = isUniformLightState(lightGridSlot)
+                blockSkyLight = isUniformLightState(lightGridSlot)
                     ? unpackUniformLightCoords(lightGridSlot)
                     : sampleSurfaceBSpline3x3Light(
                         lightGridWords, lightGridSlot, sectionLocalPos, surfN, 0.0);
-                litShadeRgb = lightmapSampler.SampleLevel(lightCoordsToLightmapUv(lightCoord), 0.0).rgb * shade;
             }
-        }
-        else if (useGeneralSmoothLightGrid(gq))
-        {
-            let blockSkyLight = isUniformLightState(lightGridSlot)
-                ? unpackUniformLightCoords(lightGridSlot)
-                : sampleGeneralQuadSmoothLight(lightGridWords, lightGridSlot, sectionLocalPos, normal);
-            let shadeFactor = isGeneralDirShadeDisabled(gq) ? 1.0 : directionalShadeFromNormal(normal, shadingSource.load());
-            litShadeRgb = lightmapSampler.SampleLevel(lightCoordsToLightmapUv(blockSkyLight), 0.0).rgb * shadeFactor;
         }
         else
         {
-            let blockSkyLight = float2(
-                float(gq.packedLight & 0xFFu),
-                float((gq.packedLight >> 8u) & 0xFFu)
-            );
-            let shadeFactor = isGeneralDirShadeDisabled(gq) ? 1.0 : directionalShadeFromNormal(normal, shadingSource.load());
+            shadeFactor = isGeneralDirShadeDisabled(gq) ? 1.0 : directionalShadeFromNormal(normal, shadingSource.load());
+            if (useGeneralSmoothLightGrid(gq))
+            {
+                blockSkyLight = isUniformLightState(lightGridSlot)
+                    ? unpackUniformLightCoords(lightGridSlot)
+                    : sampleGeneralQuadSmoothLight(lightGridWords, lightGridSlot, sectionLocalPos, normal);
+            }
+            else
+            {
+                blockSkyLight = float2(
+                    float(gq.packedLight & 0xFFu),
+                    float((gq.packedLight >> 8u) & 0xFFu)
+                );
+            }
+        }
+        if (!bakedEmissive)
+        {
             litShadeRgb = lightmapSampler.SampleLevel(lightCoordsToLightmapUv(blockSkyLight), 0.0).rgb * shadeFactor;
         }
         shadedRgb = albedo.rgb * litShadeRgb;

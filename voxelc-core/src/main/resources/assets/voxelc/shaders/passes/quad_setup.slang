@@ -252,7 +252,7 @@ void processStream0Quad(
     {
         rasterizeMicroQuadOpaqueHomography(
             setup, viewportAndTiles, uVisBuffer, uTileTotalCounts);
-        addMicroQuadDiagWave(uDiagCounters);
+        addMicroQuadDiagWaveWithPhase2(uFrame[0].hiZParams.x, uSetupCountBuf, uDiagCounters);
     }
     else
     {

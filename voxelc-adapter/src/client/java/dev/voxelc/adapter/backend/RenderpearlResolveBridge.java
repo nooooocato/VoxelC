@@ -14,7 +14,6 @@ import com.mojang.renderpearl.api.pipeline.DepthStencilState;
 import com.mojang.renderpearl.api.pipeline.PrimitiveTopology;
 import com.mojang.renderpearl.api.pipeline.RenderPipeline;
 import com.mojang.renderpearl.api.pipeline.ShaderSource;
-import com.mojang.renderpearl.api.pipeline.ShaderType;
 import com.mojang.renderpearl.api.pipeline.UniformType;
 import com.mojang.renderpearl.api.textures.FilterMode;
 import com.mojang.renderpearl.api.textures.GpuSampler;
@@ -29,18 +28,12 @@ import dev.voxelc.core.VoxelCCore;
 import dev.voxelc.core.vulkan.runtime.ComputeOutputTarget;
 import dev.voxelc.core.vulkan.runtime.DeferredCloseQueue;
 import dev.voxelc.core.vulkan.runtime.ViewportResourceSet;
-import dev.voxelc.core.vulkan.runtime.VulkanSync2;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.OptionalDouble;
 import net.minecraft.resources.Identifier;
-import org.lwjgl.system.MemoryStack;
 import org.lwjgl.vulkan.VK10;
-import org.lwjgl.vulkan.VK13;
 import org.lwjgl.vulkan.VkCommandBuffer;
-import org.lwjgl.vulkan.VkDependencyInfo;
-import org.lwjgl.vulkan.VkImageCopy;
-import org.lwjgl.vulkan.VkImageMemoryBarrier2;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -76,8 +69,22 @@ public final class RenderpearlResolveBridge implements ResolveTargetPort {
     private String compiledDiffFragGlsl;
     private boolean loggedFirstResolve;
     private ComputeOutputTarget cachedDirectLdrTarget;
+    private volatile boolean directDepthStorageSupported = true;
     private boolean lastAcquiredDirectWrite;
     private boolean loggedMissingTargetWarning;
+
+    static int resolveOverlayDepthUsage(boolean storageSupported) {
+        return GpuTexture.USAGE_TEXTURE_BINDING
+                | GpuTexture.USAGE_COPY_DST
+                | (storageSupported ? VulkanBackendPort.CUSTOM_STORAGE_IMAGE_USAGE_BIT : 0);
+    }
+
+    static boolean shouldUseDirectLdrWrite(
+            boolean requiresHdrSceneColor,
+            boolean directDepthStorageSupported,
+            ComputeOutputTarget cachedDirectLdrTarget) {
+        return !requiresHdrSceneColor && directDepthStorageSupported && cachedDirectLdrTarget != null;
+    }
 
     interface TargetAllocationOps {
         void createOverlayTargets(int width, int height);
@@ -146,12 +153,12 @@ public final class RenderpearlResolveBridge implements ResolveTargetPort {
         @Override
         public void createOverlayTargets(int width, int height) {
             GpuDevice device = RenderSystem.getDevice();
-            int usage = GpuTexture.USAGE_TEXTURE_BINDING
-                    | GpuTexture.USAGE_COPY_DST
-                    | VulkanBackendPort.CUSTOM_STORAGE_IMAGE_USAGE_BIT;
-            overlayColorTex = device.createTexture("voxelc_overlay_color", usage, GpuFormat.RGBA8_UNORM, width, height, 1, 1);
+            boolean depthStorage = directDepthStorageSupported;
+            int colorUsage = resolveOverlayDepthUsage(true);
+            int depthUsage = resolveOverlayDepthUsage(depthStorage);
+            overlayColorTex = device.createTexture("voxelc_overlay_color", colorUsage, GpuFormat.RGBA8_UNORM, width, height, 1, 1);
             overlayColorView = device.createTextureView(overlayColorTex);
-            overlayDepthTex = device.createTexture("voxelc_overlay_depth", usage, GpuFormat.R32_FLOAT, width, height, 1, 1);
+            overlayDepthTex = device.createTexture("voxelc_overlay_depth", depthUsage, GpuFormat.R32_FLOAT, width, height, 1, 1);
             overlayDepthView = device.createTextureView(overlayDepthTex);
             currentWidth = width;
             currentHeight = height;
@@ -159,7 +166,7 @@ public final class RenderpearlResolveBridge implements ResolveTargetPort {
             long colorView = overlayColorViewHandle();
             long depthImg = overlayDepthImageHandle();
             long depthView = overlayDepthViewHandle();
-            cachedDirectLdrTarget = (colorImg != 0L && colorView != 0L && depthImg != 0L && depthView != 0L)
+            cachedDirectLdrTarget = (depthStorage && colorImg != 0L && colorView != 0L && depthImg != 0L && depthView != 0L)
                     ? ComputeOutputTarget.externalDirect(
                             colorImg, colorView, depthImg, depthView,
                             VK10.VK_IMAGE_LAYOUT_UNDEFINED,
@@ -275,7 +282,9 @@ public final class RenderpearlResolveBridge implements ResolveTargetPort {
 
         destroyPipelines();
         GpuDevice device = RenderSystem.getDevice();
-        ShaderSource source = new InMemoryShaderSource(vertexGlsl, overlayFragGlsl, depthFragGlsl, safeDiff);
+        ShaderSource source = new RenderpearlResolveShaderSource(
+                VERTEX_ID, FRAG_OVERLAY_ID, FRAG_DEPTH_ID, FRAG_DIFF_ID,
+                vertexGlsl, overlayFragGlsl, depthFragGlsl, safeDiff);
 
         RenderPipeline overlaySpec = RenderPipeline.builder()
                 .withLocation("voxelc/resolve_overlay")
@@ -410,7 +419,12 @@ public final class RenderpearlResolveBridge implements ResolveTargetPort {
 
     @Override
     public boolean hasDirectLdrTarget() {
-        return cachedDirectLdrTarget != null;
+        return directDepthStorageSupported && cachedDirectLdrTarget != null;
+    }
+
+    @Override
+    public void setDirectDepthStorageSupported(boolean supported) {
+        this.directDepthStorageSupported = supported;
     }
 
     @Override
@@ -418,7 +432,7 @@ public final class RenderpearlResolveBridge implements ResolveTargetPort {
             boolean requiresHdrSceneColor,
             ViewportResourceSet fallbackResources,
             boolean internalImagesInitialized) {
-        if (!requiresHdrSceneColor && cachedDirectLdrTarget != null) {
+        if (shouldUseDirectLdrWrite(requiresHdrSceneColor, directDepthStorageSupported, cachedDirectLdrTarget)) {
             lastAcquiredDirectWrite = true;
             return cachedDirectLdrTarget;
         }
@@ -456,78 +470,8 @@ public final class RenderpearlResolveBridge implements ResolveTargetPort {
             return;
         }
         loggedMissingTargetWarning = false;
-        try (MemoryStack stack = MemoryStack.stackPush()) {
-            int count = copyDepth ? 2 : 1;
-            VkImageMemoryBarrier2.Buffer preBarriers = VkImageMemoryBarrier2.calloc(count * 2, stack);
-            fillBarrier(preBarriers.get(0), internalColorImage,
-                    VK13.VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK13.VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
-                    VK13.VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK13.VK_ACCESS_2_TRANSFER_READ_BIT,
-                    VK10.VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK10.VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
-            fillBarrier(preBarriers.get(1), dstColor,
-                    VK13.VK_PIPELINE_STAGE_2_NONE, 0L,
-                    VK13.VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK13.VK_ACCESS_2_TRANSFER_WRITE_BIT,
-                    VK10.VK_IMAGE_LAYOUT_UNDEFINED, VK10.VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
-            if (copyDepth) {
-                fillBarrier(preBarriers.get(2), internalDepthImage,
-                        VK13.VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK13.VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
-                        VK13.VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK13.VK_ACCESS_2_TRANSFER_READ_BIT,
-                        VK10.VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK10.VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
-                fillBarrier(preBarriers.get(3), dstDepth,
-                        VK13.VK_PIPELINE_STAGE_2_NONE, 0L,
-                        VK13.VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK13.VK_ACCESS_2_TRANSFER_WRITE_BIT,
-                        VK10.VK_IMAGE_LAYOUT_UNDEFINED, VK10.VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
-            }
-            VulkanSync2.cmdPipelineBarrier2(cmd, VkDependencyInfo.calloc(stack).sType$Default().pImageMemoryBarriers(preBarriers));
-
-            VkImageCopy.Buffer region = VkImageCopy.calloc(1, stack);
-            region.srcSubresource(s -> s.aspectMask(VK10.VK_IMAGE_ASPECT_COLOR_BIT).layerCount(1));
-            region.dstSubresource(s -> s.aspectMask(VK10.VK_IMAGE_ASPECT_COLOR_BIT).layerCount(1));
-            region.extent(e -> e.width(width).height(height).depth(1));
-            VK10.vkCmdCopyImage(cmd, internalColorImage, VK10.VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
-                    dstColor, VK10.VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, region);
-            if (copyDepth) {
-                VK10.vkCmdCopyImage(cmd, internalDepthImage, VK10.VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
-                        dstDepth, VK10.VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, region);
-            }
-
-            VkImageMemoryBarrier2.Buffer postBarriers = VkImageMemoryBarrier2.calloc(count * 2, stack);
-            fillBarrier(postBarriers.get(0), dstColor,
-                    VK13.VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK13.VK_ACCESS_2_TRANSFER_WRITE_BIT,
-                    VK13.VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK13.VK_ACCESS_2_SHADER_SAMPLED_READ_BIT,
-                    VK10.VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK10.VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
-            fillBarrier(postBarriers.get(1), internalColorImage,
-                    VK13.VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK13.VK_ACCESS_2_TRANSFER_READ_BIT,
-                    VK13.VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
-                    VK13.VK_ACCESS_2_SHADER_READ_BIT | VK13.VK_ACCESS_2_SHADER_WRITE_BIT,
-                    VK10.VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK10.VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
-            if (copyDepth) {
-                fillBarrier(postBarriers.get(2), dstDepth,
-                        VK13.VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK13.VK_ACCESS_2_TRANSFER_WRITE_BIT,
-                        VK13.VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK13.VK_ACCESS_2_SHADER_SAMPLED_READ_BIT,
-                        VK10.VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK10.VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
-                fillBarrier(postBarriers.get(3), internalDepthImage,
-                        VK13.VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK13.VK_ACCESS_2_TRANSFER_READ_BIT,
-                        VK13.VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
-                        VK13.VK_ACCESS_2_SHADER_READ_BIT | VK13.VK_ACCESS_2_SHADER_WRITE_BIT,
-                        VK10.VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK10.VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
-            }
-            VulkanSync2.cmdPipelineBarrier2(cmd, VkDependencyInfo.calloc(stack).sType$Default().pImageMemoryBarriers(postBarriers));
-        }
-    }
-
-    private static void fillBarrier(
-            VkImageMemoryBarrier2 b, long image,
-            long srcStage, long srcAccess, long dstStage, long dstAccess,
-            int oldLayout, int newLayout) {
-        b.sType$Default()
-                .srcStageMask(srcStage).srcAccessMask(srcAccess)
-                .dstStageMask(dstStage).dstAccessMask(dstAccess)
-                .oldLayout(oldLayout).newLayout(newLayout)
-                .srcQueueFamilyIndex(VK10.VK_QUEUE_FAMILY_IGNORED)
-                .dstQueueFamilyIndex(VK10.VK_QUEUE_FAMILY_IGNORED)
-                .image(image)
-                .subresourceRange(r -> r.aspectMask(VK10.VK_IMAGE_ASPECT_COLOR_BIT)
-                        .baseMipLevel(0).levelCount(1).baseArrayLayer(0).layerCount(1));
+        RenderpearlResolveOverlayCopier.copyToHostTargets(
+                cmd, internalColorImage, internalDepthImage, dstColor, dstDepth, width, height, copyDepth);
     }
 
     /** Returns the unwrapped {@code VkImage} handle for {@code overlayColor}, or {@code 0L}. */
@@ -601,42 +545,6 @@ public final class RenderpearlResolveBridge implements ResolveTargetPort {
         if (diffComparePipeline != null) {
             diffComparePipeline.close();
             diffComparePipeline = null;
-        }
-    }
-
-    private record InMemoryShaderSource(
-            String vertexGlsl,
-            String overlayFragGlsl,
-            String depthFragGlsl,
-            String diffFragGlsl
-    ) implements ShaderSource {
-
-        @Override
-        public String getShader(Identifier id, ShaderType type) {
-            if (type == ShaderType.VERTEX && VERTEX_ID.equals(id)) {
-                return vertexGlsl;
-            }
-            if (type == ShaderType.FRAGMENT) {
-                if (FRAG_OVERLAY_ID.equals(id)) {
-                    return overlayFragGlsl;
-                }
-                if (FRAG_DEPTH_ID.equals(id)) {
-                    return depthFragGlsl;
-                }
-                if (FRAG_DIFF_ID.equals(id)) {
-                    return diffFragGlsl;
-                }
-            }
-            return null;
-        }
-
-        @Override
-        public CachedIncludeSource getInclude(Identifier id) {
-            return null;
-        }
-
-        @Override
-        public void close() {
         }
     }
 }

@@ -130,9 +130,34 @@ final class PerQuadHiZCullingContractTest {
         String executorSrc = Files.readString(
                 Path.of("src/main/java/dev/voxelc/core/vulkan/runtime/VulkanFrameExecutor.java"),
                 StandardCharsets.UTF_8);
-        assertTrue(executorSrc.contains("vr.occludedQuads().buffer()"),
-                "VulkanFrameExecutor must bind vr.occludedQuads().buffer()");
+        String binderSrc = Files.readString(
+                Path.of("src/main/java/dev/voxelc/core/vulkan/runtime/VulkanFrameDescriptorBinder.java"),
+                StandardCharsets.UTF_8);
+        assertTrue(binderSrc.contains("vr.occludedQuads().buffer()"),
+                "VulkanFrameDescriptorBinder must bind vr.occludedQuads().buffer()");
         assertTrue(executorSrc.contains("Phase 2b: tile_prefix_sum for Bin 0 + Bin 1"),
                 "VulkanFrameExecutor Phase 2 must dispatch tile_prefix_sum for both Bin 0 and Bin 1");
+        assertTrue(executorSrc.contains("indirectPhase2PrefixSumOffset("),
+                "VulkanFrameExecutor Phase 2 tile_prefix_sum must use vkCmdDispatchIndirect for zero-resurrection skip");
+
+        String prefixSumSrc = Files.readString(
+                Path.of("src/main/resources/assets/voxelc/shaders/passes/tile_prefix_sum.slang"),
+                StandardCharsets.UTF_8);
+        assertTrue(prefixSumSrc.contains("uIndirectArgs[5u + frame.hiZParams.y]")
+                        && prefixSumSrc.contains("hasPhase2Binned")
+                        && prefixSumSrc.contains("uSetupCountBuf[3]"),
+                "tile_prefix_sum.slang must gate Phase 2 dispatch on Phase 1 occluded counts and skip prefix scan on 0-resurrection frames");
+
+        String quadSetupSrc = Files.readString(
+                Path.of("src/main/resources/assets/voxelc/shaders/passes/quad_setup.slang"),
+                StandardCharsets.UTF_8);
+        assertTrue(quadSetupSrc.contains("addMicroQuadDiagWaveWithPhase2("),
+                "quad_setup.slang must track Phase-2 micro-quad resurrection in uSetupCountBuf[3]");
+
+        String quadSetupGeneralSrc = Files.readString(
+                Path.of("src/main/resources/assets/voxelc/shaders/passes/quad_setup_general.slang"),
+                StandardCharsets.UTF_8);
+        assertTrue(quadSetupGeneralSrc.contains("addMicroQuadDiagWaveWithPhase2("),
+                "quad_setup_general.slang must track Phase-2 micro-quad resurrection in uSetupCountBuf[3]");
     }
 }

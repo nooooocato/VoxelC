@@ -174,7 +174,7 @@ void processStream1Quad(
     {
         rasterizeMicroQuadOpaqueHomography(
             setup, viewportAndTiles, uVisBuffer, uTileTotalCounts);
-        addMicroQuadDiagWave(uDiagCounters);
+        addMicroQuadDiagWaveWithPhase2(hiZMode, uSetupCountBuf, uDiagCounters);
     }
     else if (effectiveLayer == RENDER_LAYER_CUTOUT && shouldMicroRasterize(setup, decodeMicroCutoutMaxPixels(uFrame[0])))
     {
@@ -186,7 +186,7 @@ void processStream1Quad(
             postClipGq.uvOrigin, postClipGq.uvAxisU, postClipGq.uvAxisV, maskId, cutoff,
             uCutoutAlphaMasks, SetupGeneralAlbedoSampler(texSlot),
             uVisBuffer, uTileTotalCounts, uDiagCounters);
-        addMicroQuadDiagWave(uDiagCounters);
+        addMicroQuadDiagWaveWithPhase2(hiZMode, uSetupCountBuf, uDiagCounters);
     }
     else
     {

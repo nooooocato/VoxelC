@@ -170,10 +170,11 @@ public final class VulkanFrameExecutor {
         VK10.vkCmdFillBuffer(cmd, vr.occludedSectionList().buffer(), 0L, Integer.BYTES, 0);
         boolean runPhase2 = runtime.phase2SkipPolicy().shouldExecutePhase2(
                 hiZMode, frameUniformsBytes, hadPendingUploads, dynamicQuadCount);
-        VulkanSync2.emitTransferToComputeBarrier(cmd, runtime, vr, target);
+        VulkanSync2.emitTransferToComputeBarrier(cmd, runtime, vr, target, mode.isShaded());
         markTs(timestampSink, VulkanTimestampProfiler.Pass.TRANSFER, false);
 
-        long dynBuf = dynamicQuadsBuffer != 0L ? dynamicQuadsBuffer : poolOrFallback(runtime, ArenaPoolId.STATIC_GENERAL_QUAD, vr.visBuffer().buffer());
+        long dynBuf = dynamicQuadsBuffer != 0L ? dynamicQuadsBuffer
+                : VulkanFrameDescriptorBinder.poolOrFallback(runtime, ArenaPoolId.STATIC_GENERAL_QUAD, vr.visBuffer().buffer());
         long atlasView = blockAtlasView != 0L ? blockAtlasView : vr.hizPyramid().fullView();
         long atlasSmp = blockAtlasSampler != 0L ? blockAtlasSampler : vr.hizPyramid().sampler();
         long lmView = lightmapView != 0L ? lightmapView : vr.hizPyramid().fullView();
@@ -289,7 +290,7 @@ public final class VulkanFrameExecutor {
         runtime.writeBufferOrUpdate(cmd, dst, 0L, src);
     }
 
-    private record FrameRecordContext(
+    record FrameRecordContext(
             VkCommandBuffer cmd,
             VulkanComputePipelineSet pipelines,
             VmaVulkanRuntime runtime,
@@ -350,6 +351,8 @@ public final class VulkanFrameExecutor {
             VK10.vkCmdUpdateBuffer(cmd, vr.indirectDispatchArgs().buffer(),
                     indirectRasterLarrabeeCutoutOffset(vr.sizing().hiZMipCount()), zeroDispatch);
             VK10.vkCmdUpdateBuffer(cmd, vr.indirectDispatchArgs().buffer(), INDIRECT_TILE_SCATTER_OFFSET, zeroDispatch);
+            VK10.vkCmdUpdateBuffer(cmd, vr.indirectDispatchArgs().buffer(), hiZBuildIndirectOffset(0), zeroDispatch);
+            VK10.vkCmdUpdateBuffer(cmd, vr.indirectDispatchArgs().buffer(), hiZBuildIndirectOffset(1), zeroDispatch);
         }
         VulkanSync2.emitPhase2TransferToComputeBarrier(cmd);
 
@@ -362,9 +365,10 @@ public final class VulkanFrameExecutor {
         }
         VulkanSync2.emitComputeBarrier(cmd);
 
-        // Phase 2b: tile_prefix_sum for Bin 0 + Bin 1.
+        // Phase 2b: tile_prefix_sum for Bin 0 + Bin 1 (indirect-gated so 0-occluded frames execute zero workgroups).
         pushPlanDescriptors(ctx, ComputePassId.TILE_PREFIX_SUM, false);
-        VK10.vkCmdDispatch(cmd, 2, 1, 1);
+        VK10.vkCmdDispatchIndirect(cmd, vr.indirectDispatchArgs().buffer(),
+                indirectPhase2PrefixSumOffset(vr.sizing().hiZMipCount()));
         VulkanSync2.emitComputeBarrier(cmd);
 
         // Phase 2c: tile_scatter (skips Phase-1 Bin 0 quads < setupCountBuf[1]; re-scatters all Bin 1 quads).
@@ -404,6 +408,19 @@ public final class VulkanFrameExecutor {
             throw new IllegalArgumentException("hiZMipCount must be >= 0: " + hiZMipCount);
         }
         return (4L + hiZMipCount) * 16L;
+    }
+
+    /**
+     * Returns the byte offset into {@code indirectDispatchArgs} for Phase-2 indirect {@link ComputePassId#TILE_PREFIX_SUM}.
+     *
+     * @param hiZMipCount Hi-Z mip level count ({@code >= 0})
+     * @return byte offset {@code (5L + hiZMipCount) * 16L}
+     */
+    public static long indirectPhase2PrefixSumOffset(int hiZMipCount) {
+        if (hiZMipCount < 0) {
+            throw new IllegalArgumentException("hiZMipCount must be >= 0: " + hiZMipCount);
+        }
+        return (5L + hiZMipCount) * 16L;
     }
 
     /**
@@ -533,97 +550,10 @@ public final class VulkanFrameExecutor {
             FrameRecordContext ctx,
             ComputePassId passId,
             boolean imageSamplersAreReadOnly) {
-        DescriptorPlan plan = passId.descriptorPlan();
-        PushDescriptorWriter.DescriptorScratch scratch = PushDescriptorWriter.scratch();
-        for (DescriptorPlan.DescriptorBinding binding : plan.bindings()) {
-            switch (binding.type()) {
-                case STORAGE_BUFFER -> scratch.ssbo(resolveSsbo(binding.name(), ctx));
-                case COMBINED_IMAGE_SAMPLER -> resolveSampler(binding.name(), ctx, scratch);
-                case STORAGE_IMAGE -> scratch.storageImg(resolveStorageImage(binding.name(), ctx));
-            }
-        }
-        long bindlessSet = plan.usesBindlessSet1() ? ctx.bindlessDescriptorSet() : 0L;
-        PushDescriptorWriter.pushDescriptors(
-                ctx.cmd(), ctx.pipelines().get(passId), scratch, imageSamplersAreReadOnly, bindlessSet);
+        VulkanFrameDescriptorBinder.pushPlanDescriptors(ctx, passId, imageSamplersAreReadOnly);
     }
 
     static boolean isKnownDescriptorBinding(DescriptorPlan.BindingType type, String name) {
-        return switch (type) {
-            case STORAGE_BUFFER -> switch (name) {
-                case "uFrame", "uShading", "visBuffer", "tileCounts", "diagCounters",
-                     "setupCountBuf", "indirectArgs", "tileTotalCounts", "occludedQuads",
-                     "sectionMetas", "quads", "sectionOrder", "rasterQuads", "quadTileRects",
-                     "occludedList", "staticGeneralQuads", "dynamicGeneralQuads", "materials",
-                     "cutoutAlphaMasks", "tileOffsets", "tileCursors", "activeTileWorkList",
-                     "tileQuadIndices", "biomePalettes", "lightGridWords", "materialVariants" -> true;
-                default -> false;
-            };
-            case COMBINED_IMAGE_SAMPLER -> switch (name) {
-                case "hiZSampler", "uBlockAtlas", "uLightmap", "g_Lightmap" -> true;
-                default -> false;
-            };
-            case STORAGE_IMAGE -> switch (name) {
-                case "uOutColor", "g_SceneColor", "uOutDepth", "g_SceneDepth",
-                     "srcMip", "dstMip0", "dstMip1", "dstMip2", "dstMip3", "dstMip4", "dstMip5", "dstMip6" -> true;
-                default -> false;
-            };
-        };
-    }
-
-    private static long resolveSsbo(String name, FrameRecordContext ctx) {
-        VmaVulkanRuntime runtime = ctx.runtime();
-        ViewportResourceSet vr = ctx.vr();
-        long fallback = vr.visBuffer().buffer();
-        return switch (name) {
-            case "uFrame" -> runtime.activeFrameUniforms().buffer();
-            case "uShading" -> runtime.activeShadingUniforms().buffer();
-            case "visBuffer" -> fallback;
-            case "tileCounts" -> vr.tileCounts().buffer();
-            case "diagCounters" -> vr.diagCounters().buffer();
-            case "setupCountBuf" -> vr.setupCountBuf().buffer();
-            case "indirectArgs" -> vr.indirectDispatchArgs().buffer();
-            case "tileTotalCounts" -> vr.tileTotalCounts().buffer();
-            case "occludedQuads" -> vr.occludedQuads().buffer();
-            case "sectionMetas" -> poolOrFallback(runtime, ArenaPoolId.SECTION_META, fallback);
-            case "quads" -> poolOrFallback(runtime, ArenaPoolId.QUAD_DATA, fallback);
-            case "sectionOrder" -> runtime.activeSectionOrder().buffer();
-            case "rasterQuads" -> vr.rasterQuads().buffer();
-            case "quadTileRects" -> vr.quadTileRects().buffer();
-            case "occludedList" -> vr.occludedSectionList().buffer();
-            case "staticGeneralQuads" -> poolOrFallback(runtime, ArenaPoolId.STATIC_GENERAL_QUAD, fallback);
-            case "dynamicGeneralQuads" -> ctx.dynBuf();
-            case "materials" -> poolOrFallback(runtime, ArenaPoolId.MATERIAL_TABLE, fallback);
-            case "cutoutAlphaMasks" -> poolOrFallback(runtime, ArenaPoolId.CUTOUT_ALPHA_MASK, fallback);
-            case "tileOffsets" -> vr.tileOffsets().buffer();
-            case "tileCursors" -> vr.tileCursors().buffer();
-            case "activeTileWorkList" -> vr.activeTileWorkList().buffer();
-            case "tileQuadIndices" -> vr.tileQuadIndices().buffer();
-            case "biomePalettes" -> poolOrFallback(runtime, ArenaPoolId.BIOME_PALETTE, fallback);
-            case "lightGridWords" -> poolOrFallback(runtime, ArenaPoolId.LIGHT_GRID, fallback);
-            case "materialVariants" -> poolOrFallback(runtime, ArenaPoolId.MATERIAL_VARIANTS, fallback);
-            default -> throw new IllegalArgumentException("Unknown SSBO descriptor binding: " + name);
-        };
-    }
-
-    private static void resolveSampler(String name, FrameRecordContext ctx, PushDescriptorWriter.DescriptorScratch scratch) {
-        switch (name) {
-            case "hiZSampler" -> scratch.sampler(ctx.vr().hizPyramid().fullView(), ctx.vr().hizPyramid().sampler());
-            case "uBlockAtlas" -> scratch.sampler(ctx.atlasView(), ctx.atlasSmp());
-            case "uLightmap", "g_Lightmap" -> scratch.sampler(ctx.lmView(), ctx.lmSmp());
-            default -> throw new IllegalArgumentException("Unknown sampler descriptor binding: " + name);
-        }
-    }
-
-    private static long resolveStorageImage(String name, FrameRecordContext ctx) {
-        return switch (name) {
-            case "uOutColor", "g_SceneColor" -> ctx.target().colorView();
-            case "uOutDepth", "g_SceneDepth" -> ctx.target().depthView();
-            default -> throw new IllegalArgumentException("Unknown storage image descriptor binding: " + name);
-        };
-    }
-
-    private static long poolOrFallback(VmaVulkanRuntime runtime, ArenaPoolId pool, long fallback) {
-        long h = runtime.poolBufferHandle(pool);
-        return h != 0L ? h : fallback;
+        return VulkanFrameDescriptorBinder.isKnownDescriptorBinding(type, name);
     }
 }

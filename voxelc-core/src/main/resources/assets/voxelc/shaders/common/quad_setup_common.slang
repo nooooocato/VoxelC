@@ -717,6 +717,19 @@ public void addMicroQuadDiagWave(RWStructuredBuffer<uint> diagCounters)
     }
 }
 
+// Tracks micro-quad diagnostics and flags Phase-2 micro-quad resurrection in setupCountBuf[3].
+public void addMicroQuadDiagWaveWithPhase2(
+    uint hiZMode,
+    RWStructuredBuffer<uint> setupCountBuf,
+    RWStructuredBuffer<uint> diagCounters)
+{
+    addMicroQuadDiagWave(diagCounters);
+    if (hiZMode == 2u && WaveIsFirstLane())
+    {
+        setupCountBuf[3] = 1u;
+    }
+}
+
 bool evalMicroQuadHomographyPixel(
     QuadHomography h,
     int px,

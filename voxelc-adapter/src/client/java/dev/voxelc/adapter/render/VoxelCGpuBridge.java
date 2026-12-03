@@ -81,6 +81,13 @@ final class VoxelCGpuBridge implements AutoCloseable {
     private int lastDispatchedSectionSlots;
     private boolean closed;
 
+    /** Configures whether direct-write host {@code R32_SFLOAT} storage images are supported. */
+    void setDirectDepthStorageSupported(boolean supported) {
+        if (resolveBridge != null) {
+            resolveBridge.setDirectDepthStorageSupported(supported);
+        }
+    }
+
     /** Returns the active bindless {@code set=1} descriptor set layout handle, or {@code 0L}. */
     long bindlessLayoutHandle() {
         return bindlessDescriptorSet != null ? bindlessDescriptorSet.descriptorSetLayout() : 0L;

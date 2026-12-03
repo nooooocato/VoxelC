@@ -284,6 +284,7 @@ public final class RenderpearlVulkanBackendPort implements VulkanBackendPort {
 
             boolean samplerFilterMinmax = false;
             boolean fastHalf = false;
+            boolean r32SfloatStorageImage = true;
             HardwareSnapshot hwSnapshot = HardwareSnapshot.UNKNOWN;
             Optional<AdaptiveParameterSolver.SolvedParameters> solvedOpt = Optional.empty();
             int minSubgroupSize = 32;
@@ -297,6 +298,7 @@ public final class RenderpearlVulkanBackendPort implements VulkanBackendPort {
                     VulkanPhysicalDeviceInfo vkInfo = vkInfoOpt.get();
                     samplerFilterMinmax = vkInfo.samplerFilterMinmax();
                     fastHalf = AdaptiveParameterSolver.supportsFastHalf(vkInfo, vkInfo.shaderFloat16());
+                    r32SfloatStorageImage = vkInfo.r32SfloatStorageImage();
                     minSubgroupSize = vkInfo.minSubgroupSize();
                     maxSubgroupSize = vkInfo.maxSubgroupSize();
                     List<OpenClDeviceInfo> clDevices = source.probeOpenClDevices();
@@ -310,19 +312,18 @@ public final class RenderpearlVulkanBackendPort implements VulkanBackendPort {
             }
 
             CapabilityEvaluator.CapabilityDecision decision = CapabilityEvaluator.evaluate(
-                    new CapabilityEvaluator.CapabilityInput(
-                            enabledByUser,
-                            vulkanActive,
-                            shaderInt64,
-                            bufferInt64Atomics,
-                            false,
-                            "",
-                            sharedInt64Atomics,
-                            bindless,
-                            subgroupControl,
-                            samplerFilterMinmax,
-                            fastHalf
-                    )
+                    CapabilityEvaluator.CapabilityInput.builder()
+                            .enabledByUser(enabledByUser)
+                            .vulkanBackendAvailable(vulkanActive)
+                            .shaderInt64(shaderInt64)
+                            .shaderBufferInt64Atomics(bufferInt64Atomics)
+                            .shaderSharedInt64Atomics(sharedInt64Atomics)
+                            .bindlessTextures(bindless)
+                            .subgroupSizeControl(subgroupControl)
+                            .samplerFilterMinmax(samplerFilterMinmax)
+                            .fastHalf(fastHalf)
+                            .r32SfloatStorageImage(r32SfloatStorageImage)
+                            .build()
             );
 
             logProbeSummary(decision, hwSnapshot);

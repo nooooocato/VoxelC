@@ -10,6 +10,7 @@ import org.lwjgl.vulkan.EXTSubgroupSizeControl;
 import org.lwjgl.vulkan.VK10;
 import org.lwjgl.vulkan.VK11;
 import org.lwjgl.vulkan.VkExtensionProperties;
+import org.lwjgl.vulkan.VkFormatProperties;
 import org.lwjgl.vulkan.VkPhysicalDevice;
 import org.lwjgl.vulkan.VkPhysicalDeviceFeatures2;
 import org.lwjgl.vulkan.VkPhysicalDeviceIDProperties;
@@ -116,6 +117,29 @@ public final class VulkanPhysicalDeviceProber {
             return false;
         }
         return extensions.contains(EXTShaderImageAtomicInt64.VK_EXT_SHADER_IMAGE_ATOMIC_INT64_EXTENSION_NAME);
+    }
+
+    /**
+     * Returns whether {@code VK_FORMAT_R32_SFLOAT} supports {@code VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT}
+     * under optimal tiling via {@code vkGetPhysicalDeviceFormatProperties}.
+     *
+     * @param physicalDevice live Vulkan physical device
+     * @return {@code true} if {@code R32_SFLOAT} storage images are supported
+     */
+    public static boolean supportsR32SfloatStorageImage(VkPhysicalDevice physicalDevice) {
+        Objects.requireNonNull(physicalDevice, "physicalDevice");
+        try (MemoryStack stack = MemoryStack.stackPush()) {
+            VkFormatProperties props = VkFormatProperties.calloc(stack);
+            VK10.vkGetPhysicalDeviceFormatProperties(physicalDevice, VK10.VK_FORMAT_R32_SFLOAT, props);
+            return hasR32SfloatStorageImageFeature(props.optimalTilingFeatures());
+        }
+    }
+
+    /**
+     * Checks whether optimal tiling format features include {@code VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT}.
+     */
+    public static boolean hasR32SfloatStorageImageFeature(int optimalTilingFeatures) {
+        return (optimalTilingFeatures & VK10.VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT) != 0;
     }
 
     /**
@@ -313,6 +337,7 @@ public final class VulkanPhysicalDeviceProber {
             boolean[] vk12Flags = queryVk12Flags(physicalDevice, apiVersion, extensions, stack);
             boolean samplerFilterMinmax = vk12Flags[0];
             boolean shaderFloat16 = vk12Flags[1];
+            boolean r32SfloatStorageImage = supportsR32SfloatStorageImage(physicalDevice);
             return new VulkanPhysicalDeviceInfo(
                     deviceName,
                     vendorId,
@@ -336,7 +361,8 @@ public final class VulkanPhysicalDeviceProber {
                     bindlessTextures,
                     subgroupSizeControl,
                     samplerFilterMinmax,
-                    shaderFloat16
+                    shaderFloat16,
+                    r32SfloatStorageImage
             );
         }
     }

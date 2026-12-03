@@ -34,6 +34,10 @@ public interface ResolveTargetPort extends AutoCloseable {
         return true;
     }
 
+    /** Configures whether host {@code R32_SFLOAT} textures support {@code STORAGE_IMAGE_BIT}. */
+    default void setDirectDepthStorageSupported(boolean supported) {
+    }
+
     /**
      * Ensures fullscreen resolve graphics pipelines are compiled from the given GLSL sources.
      *

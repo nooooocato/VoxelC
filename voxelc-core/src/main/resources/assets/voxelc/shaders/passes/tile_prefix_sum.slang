@@ -29,6 +29,22 @@ groupshared uint g_MinActiveTileCount;
 groupshared uint g_ActiveTiles;
 groupshared uint g_SplitHeavyTiles;
 
+void writePhase2HiZIndirectArgs(
+    FrameUniforms frame,
+    bool hasResurrected,
+    RWStructuredBuffer<uint4> indirectArgs)
+{
+    let mipCount = frame.hiZParams.y;
+    let baseW = max(frame.hiZParams.z, 1u);
+    let baseH = max(frame.hiZParams.w, 1u);
+    indirectArgs[4u] = hasResurrected
+        ? uint4((baseW + 15u) >> 4u, (baseH + 15u) >> 4u, 1u, 0u)
+        : uint4(0u, 1u, 1u, 0u);
+    indirectArgs[5u] = (hasResurrected && mipCount > 5u)
+        ? uint4(1u, 1u, 1u, 0u)
+        : uint4(0u, 1u, 1u, 0u);
+}
+
 [shader("compute")]
 [numthreads(256, 1, 1)]
 void tilePrefixSumMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
@@ -43,6 +59,22 @@ void tilePrefixSumMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
     if (frame.hiZParams.x == 2u && binLayer == 1u && uSetupCountBuf[2] == 0u)
     {
         return;
+    }
+    if (frame.hiZParams.x == 2u && binLayer == 0u)
+    {
+        let setupCount0 = min(uSetupCountBuf[0], min(frame.binAndDebug.w, kMaxRasterQuads));
+        let watermark0 = min(uSetupCountBuf[1], setupCount0);
+        let hasPhase2Binned = (setupCount0 > watermark0) || (uSetupCountBuf[2] != 0u);
+        if (!hasPhase2Binned)
+        {
+            if (gtid == 0u)
+            {
+                let hasResurrected = (uDiagCounters[DIAG_HIZ_RESURRECTED_SECTIONS] > 0u)
+                    || (uSetupCountBuf[3] != 0u);
+                writePhase2HiZIndirectArgs(frame, hasResurrected, uIndirectArgs);
+            }
+            return;
+        }
     }
     let totalTiles = frame.viewportAndTiles.z * frame.viewportAndTiles.w;
     let maxIndicesPerBin = frame.binAndDebug.x;
@@ -309,22 +341,20 @@ void tilePrefixSumMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
             let occCount = min(uOccludedList[0], kMaxResidentSections);
             let occQuads = min(uOccludedQuads[0], kMaxOccludedQuads);
             let occQuadWgs = (occQuads + kCullLocalX - 1u) / kCullLocalX;
-            uIndirectArgs[3] = (occCount == 0u && occQuads == 0u)
-                ? uint4(0u, 1u, 1u, 0u)
-                : uint4(occCount + occQuadWgs, 1u, 1u, 0u);
+            let hasPhase1Occluded = !(occCount == 0u && occQuads == 0u);
+            uIndirectArgs[3] = hasPhase1Occluded
+                ? uint4(occCount + occQuadWgs, 1u, 1u, 0u)
+                : uint4(0u, 1u, 1u, 0u);
+            uIndirectArgs[5u + frame.hiZParams.y] = hasPhase1Occluded
+                ? uint4(2u, 1u, 1u, 0u)
+                : uint4(0u, 1u, 1u, 0u);
 
             if (frame.hiZParams.x == 2u)
             {
-                let hasResurrected = (uDiagCounters[DIAG_HIZ_RESURRECTED_SECTIONS] > 0u) || (g_WorkItemCount > 0u);
-                let mipCount = frame.hiZParams.y;
-                let baseW = max(frame.hiZParams.z, 1u);
-                let baseH = max(frame.hiZParams.w, 1u);
-                uIndirectArgs[4u] = hasResurrected
-                    ? uint4((baseW + 15u) >> 4u, (baseH + 15u) >> 4u, 1u, 0u)
-                    : uint4(0u, 1u, 1u, 0u);
-                uIndirectArgs[5u] = (hasResurrected && mipCount > 5u)
-                    ? uint4(1u, 1u, 1u, 0u)
-                    : uint4(0u, 1u, 1u, 0u);
+                let hasResurrected = (uDiagCounters[DIAG_HIZ_RESURRECTED_SECTIONS] > 0u)
+                    || (uSetupCountBuf[3] != 0u)
+                    || (g_WorkItemCount > 0u);
+                writePhase2HiZIndirectArgs(frame, hasResurrected, uIndirectArgs);
             }
         }
     }

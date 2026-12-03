@@ -66,9 +66,9 @@ final class HiZPhase2AndPrecisionContractTest {
         );
         assertTrue(src.contains("DIAG_HIZ_RESURRECTED_SECTIONS"),
                 "tile_prefix_sum.slang must check DIAG_HIZ_RESURRECTED_SECTIONS for conditional Phase 2 Hi-Z rebuild");
-        assertTrue(src.contains("uIndirectArgs[4u]"),
+        assertTrue(src.contains("indirectArgs[4u]"),
                 "tile_prefix_sum.slang must populate uIndirectArgs[4u] for indirect Phase 2 Hi-Z Pass A dispatch");
-        assertTrue(src.contains("uIndirectArgs[5u]"),
+        assertTrue(src.contains("indirectArgs[5u]"),
                 "tile_prefix_sum.slang must populate uIndirectArgs[5u] for indirect Phase 2 Hi-Z Pass B dispatch");
     }
 

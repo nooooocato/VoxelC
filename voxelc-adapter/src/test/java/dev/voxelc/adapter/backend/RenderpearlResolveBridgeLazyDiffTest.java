@@ -1,6 +1,10 @@
 package dev.voxelc.adapter.backend;
 
+import com.mojang.renderpearl.api.textures.GpuTexture;
+import dev.voxelc.adapter.port.VulkanBackendPort;
+import dev.voxelc.core.vulkan.runtime.ComputeOutputTarget;
 import org.junit.jupiter.api.Test;
+import org.lwjgl.vulkan.VK10;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -62,5 +66,29 @@ final class RenderpearlResolveBridgeLazyDiffTest {
         state.ensureTargets(1280, 720, true, 12L, ops);
         assertTrue(state.hasVanillaDiffTarget());
         assertEquals(List.of("overlay:1920x1080", "overlay:1280x720", "vanillaDiff:1280x720"), created);
+    }
+
+    @Test
+    void fallsBackToInternalCopyWhenR32SfloatStorageImageUnsupported() {
+        int supportedUsage = RenderpearlResolveBridge.resolveOverlayDepthUsage(true);
+        int fallbackUsage = RenderpearlResolveBridge.resolveOverlayDepthUsage(false);
+        assertTrue((supportedUsage & VulkanBackendPort.CUSTOM_STORAGE_IMAGE_USAGE_BIT) != 0);
+        assertEquals(0, fallbackUsage & VulkanBackendPort.CUSTOM_STORAGE_IMAGE_USAGE_BIT);
+        assertTrue((fallbackUsage & GpuTexture.USAGE_COPY_DST) != 0);
+
+        ComputeOutputTarget dummyDirect = ComputeOutputTarget.externalDirect(
+                0x1L, 0x2L, 0x3L, 0x4L,
+                VK10.VK_IMAGE_LAYOUT_UNDEFINED, VK10.VK_IMAGE_LAYOUT_UNDEFINED,
+                VK10.VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK10.VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                ComputeOutputTarget.ColorPrecision.LDR_RGBA8);
+        assertTrue(RenderpearlResolveBridge.shouldUseDirectLdrWrite(false, true, dummyDirect));
+        assertFalse(RenderpearlResolveBridge.shouldUseDirectLdrWrite(false, false, dummyDirect),
+                "Unsupported R32_SFLOAT storage image must route away from direct write");
+        assertFalse(RenderpearlResolveBridge.shouldUseDirectLdrWrite(true, true, dummyDirect));
+
+        try (RenderpearlResolveBridge bridge = new RenderpearlResolveBridge()) {
+            bridge.setDirectDepthStorageSupported(false);
+            assertFalse(bridge.hasDirectLdrTarget());
+        }
     }
 }

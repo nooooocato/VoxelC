@@ -45,35 +45,35 @@
   - [x] Implement single-tile wave coalescing in `quad_setup_common.slang` & `tile_scatter.slang`, and uniform-pixel / bounded `<= 2`-step reduction in `rasterizeMicroQuadOpaqueHomography`
   - [x] Run `./gradlew :voxelc-core:test` and `ShaderStaticMetricsReportTest` to verify SPIR-V validity and `0/0` spill
 
-- [~] Task: Phase Verification & Checkpoint (Refer to `workflow.md`)
+- [x] Task: Phase Verification & Checkpoint (Refer to `workflow.md`) 8e6efbf
 
 ## Phase 4: Zero-Cost Phase 2 Empty Skip, Hardware Fast Clear Sky Skip & `R32_SFLOAT` Fallback (FR-6 & FR-7)
 
-- [ ] Task: Eliminate wasted Phase 2 GPU work on zero-resurrection frames
-  - [ ] Write failing tests in `VulkanFrameExecutor` / shader contract tests verifying that when Phase 1 produces 0 occluded sections/quads (`uOccludedList[0] == 0 && uOccludedQuads[0] == 0`), Phase 2 `TILE_PREFIX_SUM` and downstream passes execute zero workgroups while preserving full Two-Phase Hi-Z accuracy when items resurrect
-  - [ ] Implement GPU indirect gating for Phase 2 `TILE_PREFIX_SUM` / downstream dispatch in `VulkanFrameExecutor`, `quad_setup.slang`, `quad_setup_general.slang`, and `clear.slang`
-  - [ ] Run `./gradlew :voxelc-core:test` to verify Phase 2 empty-skip and resurrection tests pass
+- [x] Task: Eliminate wasted Phase 2 GPU work on zero-resurrection frames
+  - [x] Write failing tests in `VulkanFrameExecutor` / shader contract tests verifying that when Phase 1 produces 0 occluded sections/quads (`uOccludedList[0] == 0 && uOccludedQuads[0] == 0`), Phase 2 `TILE_PREFIX_SUM` and downstream passes execute zero workgroups while preserving full Two-Phase Hi-Z accuracy when items resurrect
+  - [x] Implement GPU indirect gating for Phase 2 `TILE_PREFIX_SUM` / downstream dispatch in `VulkanFrameExecutor`, `quad_setup.slang`, `quad_setup_general.slang`, and `clear.slang`
+  - [x] Run `./gradlew :voxelc-core:test` to verify Phase 2 empty-skip and resurrection tests pass
 
-- [ ] Task: Implement hardware Fast Clear (`vkCmdClearColorImage`) + empty sky tile early `return` in `blit_voxel.slang`
-  - [ ] Write failing tests for `VulkanSync2` / `VulkanFrameExecutor` Fast Clear barrier transitions and `blit_voxel.slang` zero-store early exit on `(g_TileTotal & 0x7FFFFFFFu) == 0u` and `isSkyVis(packed)`
-  - [ ] Implement `vkCmdClearColorImage` zero clear for `uOutColor`/`uOutDepth` with proper `VulkanSync2` layout transitions in `VulkanFrameExecutor` / `VulkanSync2`, and remove sky stores from `blit_voxel.slang`
-  - [ ] Run `./gradlew :voxelc-core:test` to verify barrier, Fast Clear, and shader tests pass
+- [x] Task: Implement hardware Fast Clear (`vkCmdClearColorImage`) + empty sky tile early `return` in `blit_voxel.slang`
+  - [x] Write failing tests for `VulkanSync2` / `VulkanFrameExecutor` Fast Clear barrier transitions and `blit_voxel.slang` zero-store early exit on `(g_TileTotal & 0x7FFFFFFFu) == 0u` and `isSkyVis(packed)`
+  - [x] Implement `vkCmdClearColorImage` zero clear for `uOutColor`/`uOutDepth` with proper `VulkanSync2` layout transitions in `VulkanFrameExecutor` / `VulkanSync2`, and remove sky stores from `blit_voxel.slang`
+  - [x] Run `./gradlew :voxelc-core:test` to verify barrier, Fast Clear, and shader tests pass
 
-- [ ] Task: Add `R32_SFLOAT` `STORAGE_IMAGE_BIT` capability probe & `RenderpearlResolveBridge` fallback
-  - [ ] Write failing tests in `CapabilityEvaluatorTest` and `RenderpearlResolveBridge` target tests verifying fallback routing to internal copy path when `R32_SFLOAT` lacks `VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT`
-  - [ ] Extend `CapabilityEvaluator.CapabilityInput` / `CapabilityDecision`, probe `vkGetPhysicalDeviceFormatProperties` in the Vulkan device probe, and wire internal copy fallback in `RenderpearlResolveBridge`
-  - [ ] Run `./gradlew :voxelc-core:test :voxelc-adapter:test` to verify all capability & resolve bridge tests pass
+- [x] Task: Add `R32_SFLOAT` `STORAGE_IMAGE_BIT` capability probe & `RenderpearlResolveBridge` fallback
+  - [x] Write failing tests in `CapabilityEvaluatorTest` and `RenderpearlResolveBridge` target tests verifying fallback routing to internal copy path when `R32_SFLOAT` lacks `VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT`
+  - [x] Extend `CapabilityEvaluator.CapabilityInput` / `CapabilityDecision`, probe `vkGetPhysicalDeviceFormatProperties` in the Vulkan device probe, and wire internal copy fallback in `RenderpearlResolveBridge`
+  - [x] Run `./gradlew :voxelc-core:test :voxelc-adapter:test` to verify all capability & resolve bridge tests pass
 
-- [ ] Task: Phase Verification & Checkpoint (Refer to `workflow.md`)
+- [x] Task: Phase Verification & Checkpoint (Refer to `workflow.md`)
 
 ## Phase 5: Full Quality Gates, Static Metrics Regression & Real-GPU Verification
 
-- [ ] Task: Run full build, static shader metrics gate, duplication gate, and file cohesion audit
-  - [ ] Run `./gradlew build` across all 5 modules (`voxelc-api`, `voxelc-shader-compiler`, `voxelc-core`, `voxelc-adapter`, `voxelc-agent`)
-  - [ ] Run `./gradlew :voxelc-core:test --tests dev.voxelc.core.shader.ShaderStaticMetricsReportTest -Dvoxelc.ptxas.arch=sm_86 -Dvoxelc.metrics.profile=IMR_SSBO_MINMAX --rerun-tasks --info` and verify `0/0` spill and register ceilings
-  - [ ] Run `npx jscpd voxelc-api voxelc-shader-compiler voxelc-core voxelc-adapter voxelc-agent --format java,hlsl --formats-exts "java:java;hlsl:slang,hlsl" --min-lines 10 --min-tokens 50 --threshold 3` (`< 3%`) and verify modified Java files stay `< 600` lines
+- [x] Task: Run full build, static shader metrics gate, duplication gate, and file cohesion audit
+  - [x] Run `./gradlew build` across all 5 modules (`voxelc-api`, `voxelc-shader-compiler`, `voxelc-core`, `voxelc-adapter`, `voxelc-agent`)
+  - [x] Run `./gradlew :voxelc-core:test --tests dev.voxelc.core.shader.ShaderStaticMetricsReportTest -Dvoxelc.ptxas.arch=sm_86 -Dvoxelc.metrics.profile=IMR_SSBO_MINMAX --rerun-tasks --info` and verify `0/0` spill and register ceilings
+  - [x] Run `npx jscpd voxelc-api voxelc-shader-compiler voxelc-core voxelc-adapter voxelc-agent --format java,hlsl --formats-exts "java:java;hlsl:slang,hlsl" --min-lines 10 --min-tokens 50 --threshold 3` (`< 3%`) and verify modified Java files stay `< 600` lines
 
-- [ ] Task: Real-GPU validation via `:voxelc-adapter:runClient`
+- [~] Task: Real-GPU validation via `:voxelc-adapter:runClient`
   - [ ] Launch `./gradlew :voxelc-adapter:runClient` (with `voxelc-agent` attached) to verify `SHADED`, `F10` Vanilla Diff View, `F8` debug views, block-break Two-Phase Hi-Z zero-flicker, empty-sky resolve without ghosting, and `/api/shader-isa` occupancy metrics
 
 - [ ] Task: Phase Verification & Checkpoint (Refer to `workflow.md`)

@@ -157,16 +157,12 @@ void blitVoxelMain(uint3 tid : SV_DispatchThreadID, uint gtid : SV_GroupIndex)
 
     if ((g_TileTotal & 0x7FFFFFFFu) == 0u)
     {
-        uOutColor[tid.xy] = float4(0.0, 0.0, 0.0, 0.0);
-        uOutDepth[tid.xy] = 0.0;
         return;
     }
 
     let packed = readVisPixel(uVisBuffer, tid.xy, width);
     if (isSkyVis(packed))
     {
-        uOutColor[tid.xy] = float4(0.0, 0.0, 0.0, 0.0);
-        uOutDepth[tid.xy] = 0.0;
         return;
     }
 

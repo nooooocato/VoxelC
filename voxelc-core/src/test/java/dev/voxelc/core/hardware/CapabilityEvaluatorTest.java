@@ -1,6 +1,7 @@
 package dev.voxelc.core.hardware;
 
 import org.junit.jupiter.api.Test;
+import org.lwjgl.vulkan.VK10;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -82,5 +83,34 @@ class CapabilityEvaluatorTest {
         assertTrue(active.shaderSharedInt64Atomics());
         assertFalse(active.bindlessTextures());
         assertTrue(active.subgroupSizeControl());
+        assertTrue(active.r32SfloatStorageImage());
+    }
+
+    @Test
+    void propagatesR32SfloatStorageImageCapabilityAndFeatureBitCheck() {
+        CapabilityEvaluator.CapabilityDecision supported = CapabilityEvaluator.evaluate(
+                CapabilityEvaluator.CapabilityInput.builder()
+                        .vulkanBackendAvailable(true)
+                        .shaderInt64(true)
+                        .shaderBufferInt64Atomics(true)
+                        .r32SfloatStorageImage(true)
+                        .build()
+        );
+        assertTrue(supported.r32SfloatStorageImage());
+
+        CapabilityEvaluator.CapabilityDecision unsupported = CapabilityEvaluator.evaluate(
+                CapabilityEvaluator.CapabilityInput.builder()
+                        .vulkanBackendAvailable(true)
+                        .shaderInt64(true)
+                        .shaderBufferInt64Atomics(true)
+                        .r32SfloatStorageImage(false)
+                        .build()
+        );
+        assertFalse(unsupported.r32SfloatStorageImage());
+
+        assertTrue(VulkanPhysicalDeviceProber.hasR32SfloatStorageImageFeature(
+                VK10.VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT | VK10.VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT));
+        assertFalse(VulkanPhysicalDeviceProber.hasR32SfloatStorageImageFeature(
+                VK10.VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT | VK10.VK_FORMAT_FEATURE_BLIT_DST_BIT));
     }
 }

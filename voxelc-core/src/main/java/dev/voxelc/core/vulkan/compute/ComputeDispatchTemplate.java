@@ -227,8 +227,8 @@ public final class ComputeDispatchTemplate {
             setupGeneral.dispatch(Math.max(1, activeSectionSlotCount), 1, 1);
         }
 
-        // 2. tile_prefix_sum (11 SSBO, 2 workgroups: Bin 0 + Bin 1)
-        pass(ComputePassId.TILE_PREFIX_SUM)
+        // 2. tile_prefix_sum (11 SSBO, 2 workgroups: Bin 0 + Bin 1, or indirect slot [5 + hiZMipCount] in Phase 2)
+        ComputePassRecorder prefixSum = pass(ComputePassId.TILE_PREFIX_SUM)
                 .ssbo(bindings.uFrame())
                 .ssbo(bindings.tileCounts())
                 .ssbo(bindings.tileOffsets())
@@ -241,8 +241,12 @@ public final class ComputeDispatchTemplate {
                 .ssbo(bindings.tileTotalCounts())
                 .ssbo(bindings.occludedQuads())
                 .timestamps(timestamps.prefixStart(), timestamps.prefixEnd())
-                .barrierAfter(true)
-                .dispatch(2, 1, 1);
+                .barrierAfter(true);
+        if (indirectQuadSetup) {
+            prefixSum.dispatchIndirect(bindings.indirectArgs(), (5L + hiZMipCount) * INDIRECT_SLOT_STRIDE_BYTES);
+        } else {
+            prefixSum.dispatch(2, 1, 1);
+        }
 
         // 3. tile_scatter (5 SSBO, indirect slot [2])
         pass(ComputePassId.TILE_SCATTER)

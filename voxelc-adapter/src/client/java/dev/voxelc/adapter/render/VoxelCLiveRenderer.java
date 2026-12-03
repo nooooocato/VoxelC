@@ -442,9 +442,11 @@ public final class VoxelCLiveRenderer implements AutoCloseable {
 
         boolean subgroupControl = lastCapabilityDecision != null && lastCapabilityDecision.subgroupSizeControl();
         boolean bindlessTextures = lastCapabilityDecision != null && lastCapabilityDecision.bindlessTextures();
+        boolean r32SfloatStorage = lastCapabilityDecision == null || lastCapabilityDecision.r32SfloatStorageImage();
         gpuBridge.ensureReady(vkDevice, bundle, controller.config(), subgroupControl,
                 lastMinSubgroupSize, lastMaxSubgroupSize, bindlessTextures, frameIndex,
                 shaderManager.artifactCache(), shaderManager.resolvePipelineCacheKey(vkDevice));
+        gpuBridge.setDirectDepthStorageSupported(r32SfloatStorage);
 
         RenderpearlCameraExtractor.CapturedCameraFrame camFrame = RenderpearlCameraExtractor.latestFrame();
         if (camFrame != null) {

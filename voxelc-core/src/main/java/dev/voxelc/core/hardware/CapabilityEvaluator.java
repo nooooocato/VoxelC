@@ -50,11 +50,34 @@ public final class CapabilityEvaluator {
             boolean fastHalf,
             GpuArchitectureTier architectureTier,
             boolean imageInt64Atomics,
-            BackendProfile profileOverride
+            BackendProfile profileOverride,
+            boolean r32SfloatStorageImage
     ) {
         public CapabilityInput {
             initFailureReason = initFailureReason == null ? "" : initFailureReason;
             architectureTier = architectureTier == null ? GpuArchitectureTier.OTHER : architectureTier;
+        }
+
+        public CapabilityInput(
+                boolean enabledByUser,
+                boolean vulkanBackendAvailable,
+                boolean shaderInt64,
+                boolean shaderBufferInt64Atomics,
+                boolean initFailed,
+                String initFailureReason,
+                boolean shaderSharedInt64Atomics,
+                boolean bindlessTextures,
+                boolean subgroupSizeControl,
+                boolean samplerFilterMinmax,
+                boolean fastHalf,
+                GpuArchitectureTier architectureTier,
+                boolean imageInt64Atomics,
+                BackendProfile profileOverride
+        ) {
+            this(enabledByUser, vulkanBackendAvailable, shaderInt64, shaderBufferInt64Atomics,
+                    initFailed, initFailureReason, shaderSharedInt64Atomics, bindlessTextures,
+                    subgroupSizeControl, samplerFilterMinmax, fastHalf,
+                    architectureTier, imageInt64Atomics, profileOverride, true);
         }
 
         public CapabilityInput(
@@ -73,7 +96,7 @@ public final class CapabilityEvaluator {
             this(enabledByUser, vulkanBackendAvailable, shaderInt64, shaderBufferInt64Atomics,
                     initFailed, initFailureReason, shaderSharedInt64Atomics, bindlessTextures,
                     subgroupSizeControl, samplerFilterMinmax, fastHalf,
-                    GpuArchitectureTier.OTHER, false, null);
+                    GpuArchitectureTier.OTHER, false, null, true);
         }
 
         /**
@@ -103,6 +126,7 @@ public final class CapabilityEvaluator {
             private GpuArchitectureTier architectureTier = GpuArchitectureTier.OTHER;
             private boolean imageInt64Atomics;
             private BackendProfile profileOverride;
+            private boolean r32SfloatStorageImage = true;
 
             private Builder() {
             }
@@ -121,6 +145,7 @@ public final class CapabilityEvaluator {
             public Builder architectureTier(GpuArchitectureTier v) { this.architectureTier = v; return this; }
             public Builder imageInt64Atomics(boolean v) { this.imageInt64Atomics = v; return this; }
             public Builder profileOverride(BackendProfile v) { this.profileOverride = v; return this; }
+            public Builder r32SfloatStorageImage(boolean v) { this.r32SfloatStorageImage = v; return this; }
 
             /**
              * Builds the immutable {@link CapabilityInput} record.
@@ -133,7 +158,7 @@ public final class CapabilityEvaluator {
                         shaderBufferInt64Atomics, initFailed, initFailureReason,
                         shaderSharedInt64Atomics, bindlessTextures, subgroupSizeControl,
                         samplerFilterMinmax, fastHalf, architectureTier, imageInt64Atomics,
-                        profileOverride
+                        profileOverride, r32SfloatStorageImage
                 );
             }
         }
@@ -158,7 +183,8 @@ public final class CapabilityEvaluator {
             boolean subgroupSizeControl,
             boolean samplerFilterMinmax,
             boolean fastHalf,
-            BackendProfile backendProfile
+            BackendProfile backendProfile,
+            boolean r32SfloatStorageImage
     ) {
         public CapabilityDecision {
             Objects.requireNonNull(status, "status");
@@ -173,10 +199,24 @@ public final class CapabilityEvaluator {
                 boolean bindlessTextures,
                 boolean subgroupSizeControl,
                 boolean samplerFilterMinmax,
+                boolean fastHalf,
+                BackendProfile backendProfile
+        ) {
+            this(status, reason, shaderSharedInt64Atomics, bindlessTextures,
+                    subgroupSizeControl, samplerFilterMinmax, fastHalf, backendProfile, true);
+        }
+
+        public CapabilityDecision(
+                BackendStatus status,
+                String reason,
+                boolean shaderSharedInt64Atomics,
+                boolean bindlessTextures,
+                boolean subgroupSizeControl,
+                boolean samplerFilterMinmax,
                 boolean fastHalf
         ) {
             this(status, reason, shaderSharedInt64Atomics, bindlessTextures,
-                    subgroupSizeControl, samplerFilterMinmax, fastHalf, BackendProfile.BASELINE_SSBO);
+                    subgroupSizeControl, samplerFilterMinmax, fastHalf, BackendProfile.BASELINE_SSBO, true);
         }
 
         /**
@@ -288,7 +328,8 @@ public final class CapabilityEvaluator {
                 input.subgroupSizeControl(),
                 input.samplerFilterMinmax(),
                 input.fastHalf(),
-                profile
+                profile,
+                input.r32SfloatStorageImage()
         );
     }
 }

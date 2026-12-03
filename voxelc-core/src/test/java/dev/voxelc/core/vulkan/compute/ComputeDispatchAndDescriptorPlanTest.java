@@ -140,11 +140,12 @@ class ComputeDispatchAndDescriptorPlanTest {
                 List.of(1L, 5L, 9L, 8L, 11L, 12L, 19L, 16L, 2L, 17L, 18L, 21L, 22L),
                 sink.pushedSsbos.get(ComputePassId.RASTER_LARRABEE_CUTOUT));
 
-        // Phase 2: indirect quad_setup + quad_setup_general at slot [3] (+48) with no intra-setup barrier
+        // Phase 2: indirect quad_setup + quad_setup_general at slot [3] (+48) and indirect tile_prefix_sum at (5 + 5) * 16 = 160
         sink.events.clear();
         template.recordBinAndRasterSubgraph(bindings, true, 0, 5, ComputeDispatchTemplate.SubgraphTimestamps.NONE);
         assertEquals(2L, sink.events.stream().filter("indirect:13@48"::equals).count());
         assertTrue(sink.events.contains("bind:QUAD_SETUP_GENERAL"));
+        assertTrue(sink.events.contains("indirect:13@160"));
         assertTrue(sink.events.contains("indirect:13@32"));
         assertTrue(sink.events.contains("indirect:13@0"));
         assertTrue(sink.events.contains("indirect:13@144"));

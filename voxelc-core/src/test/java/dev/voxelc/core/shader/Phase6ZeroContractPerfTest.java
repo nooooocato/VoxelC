@@ -72,7 +72,29 @@ final class Phase6ZeroContractPerfTest {
     }
 
     @Test
-    void blitVoxelCompilesCleanlyWithEmptyTileFastPath() {
+    void blitVoxelCompilesCleanlyWithEmptyTileAndSkyEarlyReturn() throws IOException {
+        String blitSrc = Files.readString(
+                Path.of("src/main/resources/assets/voxelc/shaders/passes/blit_voxel.slang"),
+                StandardCharsets.UTF_8);
+        int tileCheck = blitSrc.indexOf("(g_TileTotal & 0x7FFFFFFFu) == 0u");
+        int skyCheck = blitSrc.indexOf("isSkyVis(packed)");
+        int firstStore = blitSrc.indexOf("uOutColor[tid.xy]");
+        assertTrue(tileCheck >= 0 && skyCheck > tileCheck && firstStore > skyCheck,
+                "blit_voxel.slang must return early on empty tiles and sky pixels before any uOutColor/uOutDepth store");
+
+        String syncSrc = Files.readString(
+                Path.of("src/main/java/dev/voxelc/core/vulkan/runtime/VulkanSync2.java"),
+                StandardCharsets.UTF_8);
+        assertTrue(syncSrc.contains("vkCmdClearColorImage")
+                        && syncSrc.contains("VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL"),
+                "VulkanSync2 must issue hardware vkCmdClearColorImage fast clear with proper layout transitions");
+
+        String execSrc = Files.readString(
+                Path.of("src/main/java/dev/voxelc/core/vulkan/runtime/VulkanFrameExecutor.java"),
+                StandardCharsets.UTF_8);
+        assertTrue(execSrc.contains("mode.isShaded()"),
+                "VulkanFrameExecutor must enable Fast Clear for shaded modes");
+
         CompiledArtifact compiled = compiler.compile(CompileRequest.classpath(
                 "passes/blit_voxel", "blitVoxelMain", ShaderStage.COMPUTE, ShaderCompileOptions.spirv15(Map.of())));
         SpirvTestAssertions.assertValidSpirv(compiled.bytecode());

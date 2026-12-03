@@ -124,7 +124,7 @@ public record ViewportSizing(
                 (1L + PrimId.MAX_RESIDENT_SECTIONS) * 4L,
                 (long) OCCLUDED_QUADS_WORDS * 4L,
                 (long) PrimId.MAX_RESIDENT_SECTIONS * 4L,
-                (5L + hiZMipCount) * 16L,
+                (6L + hiZMipCount) * 16L,
                 FrameUniformsLayout.BYTE_SIZE,
                 ShadingUniformsLayout.BYTE_SIZE,
                 GpuDiagnosticCountersLayout.BYTE_SIZE

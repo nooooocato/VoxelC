@@ -43,7 +43,7 @@ class VulkanRuntimeTest {
         assertEquals(16L, sizing.setupCountBufBytes());
         assertEquals((1L + PrimId.MAX_RESIDENT_SECTIONS) * 4L, sizing.occludedSectionListBytes());
         assertEquals((long) PrimId.MAX_RESIDENT_SECTIONS * 4L, sizing.sectionOrderBytes());
-        assertEquals((5L + 11L) * 16L, sizing.indirectDispatchArgsBytes());
+        assertEquals((6L + 11L) * 16L, sizing.indirectDispatchArgsBytes());
         assertEquals(FrameUniformsLayout.BYTE_SIZE, sizing.frameUniformsBytes());
         assertEquals(ShadingUniformsLayout.BYTE_SIZE, sizing.shadingUniformsBytes());
         assertEquals(GpuDiagnosticCountersLayout.BYTE_SIZE, sizing.diagCountersBytes());
@@ -113,6 +113,8 @@ class VulkanRuntimeTest {
             assertEquals((4L + mip) * 16L, VulkanFrameExecutor.hiZBuildIndirectOffset(mip));
         }
         assertThrows(IllegalArgumentException.class, () -> VulkanFrameExecutor.hiZBuildIndirectOffset(-1));
+        assertEquals((5L + 11L) * 16L, VulkanFrameExecutor.indirectPhase2PrefixSumOffset(11));
+        assertThrows(IllegalArgumentException.class, () -> VulkanFrameExecutor.indirectPhase2PrefixSumOffset(-1));
 
         java.util.List<String> recorded = new java.util.ArrayList<>();
         VulkanFrameExecutor.PassTimestampSink sink = (pass, isStart) -> recorded.add(pass.name() + ":" + isStart);

@@ -292,6 +292,23 @@ public uint getSectionUniformSkyLight(SectionMeta meta)
     return (meta.uniformLightAndReserved >> 4u) & 0xFu;
 }
 
+public static const uint kUniformLightSlotFlag = 0x80000000u;
+
+public uint encodeUniformLightState(SectionMeta meta)
+{
+    return kUniformLightSlotFlag | (meta.uniformLightAndReserved & 0xFFu);
+}
+
+public bool isUniformLightState(uint lightSlotOrUniform)
+{
+    return (lightSlotOrUniform & kUniformLightSlotFlag) != 0u;
+}
+
+public float2 unpackUniformLightCoords(uint lightSlotOrUniform)
+{
+    return float2(float(lightSlotOrUniform & 0xFu), float((lightSlotOrUniform >> 4u) & 0xFu));
+}
+
 // --- 2.6 CutoutAlphaMask (64 Bytes, std430 ArrayStride = 64) ---
 public struct CutoutAlphaMask
 {

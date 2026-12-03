@@ -114,4 +114,21 @@ final class BlitWaveOptContractTest {
         assertTrue(src.contains("evalBSpline3x3RowAccum("),
                 "blit_voxel.slang must stream-accumulate 3x3 LightGrid B-spline weights row-by-row to stay <= 64 VGPRs");
     }
+
+    @Test
+    void blitPassesBypassLightGridOnUniformLightOrFallbackSlot() throws IOException {
+        String voxelSrc = Files.readString(
+                Path.of("src/main/resources/assets/voxelc/shaders/passes/blit_voxel.slang"),
+                StandardCharsets.UTF_8);
+        assertTrue(voxelSrc.contains("sectionHasUniformLight(")
+                        && voxelSrc.contains("0xFFFFFFFFu"),
+                "blit_voxel.slang must check sectionHasUniformLight(meta) and lightGridSlot == 0xFFFFFFFFu");
+
+        String shadingSrc = Files.readString(
+                Path.of("src/main/resources/assets/voxelc/shaders/common/shading_common.slang"),
+                StandardCharsets.UTF_8);
+        assertTrue(shadingSrc.contains("sectionHasUniformLight(")
+                        && shadingSrc.contains("0xFFFFFFFFu"),
+                "shading_common.slang (blit_general / raster_translucent) must bypass LightGrid on uniform light or fallback slot");
+    }
 }

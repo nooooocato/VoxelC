@@ -227,7 +227,9 @@ public GeneralQuad resolveGeneralQuadForPrim(
         frame, slot, secOriginCamRel, gq, stretchedOriginCamRel, gq.edgeU, gq.edgeV);
     gq.origin += (stretchedOriginCamRel - originCamRel);
     originCamRel = stretchedOriginCamRel;
-    lightGridSlot = meta.lightGridSlot;
+    lightGridSlot = (sectionHasUniformLight(meta) || meta.lightGridSlot == 0xFFFFFFFFu)
+        ? encodeUniformLightState(meta)
+        : meta.lightGridSlot;
     return gq;
 }
 
@@ -600,14 +602,18 @@ float4 shadeGeneralQuadPixelImpl<TSampler : IGeneralAlbedoSampler, TShading : IS
                 {
                     surfN = -surfN;
                 }
-                let lightCoord = sampleSurfaceBSpline3x3Light(
-                    lightGridWords, lightGridSlot, sectionLocalPos, surfN, 0.0);
+                let lightCoord = isUniformLightState(lightGridSlot)
+                    ? unpackUniformLightCoords(lightGridSlot)
+                    : sampleSurfaceBSpline3x3Light(
+                        lightGridWords, lightGridSlot, sectionLocalPos, surfN, 0.0);
                 litShadeRgb = lightmapSampler.SampleLevel(lightCoordsToLightmapUv(lightCoord), 0.0).rgb * shade;
             }
         }
         else if (useGeneralSmoothLightGrid(gq))
         {
-            let blockSkyLight = sampleGeneralQuadSmoothLight(lightGridWords, lightGridSlot, sectionLocalPos, normal);
+            let blockSkyLight = isUniformLightState(lightGridSlot)
+                ? unpackUniformLightCoords(lightGridSlot)
+                : sampleGeneralQuadSmoothLight(lightGridWords, lightGridSlot, sectionLocalPos, normal);
             let shadeFactor = isGeneralDirShadeDisabled(gq) ? 1.0 : directionalShadeFromNormal(normal, shadingSource.load());
             litShadeRgb = lightmapSampler.SampleLevel(lightCoordsToLightmapUv(blockSkyLight), 0.0).rgb * shadeFactor;
         }

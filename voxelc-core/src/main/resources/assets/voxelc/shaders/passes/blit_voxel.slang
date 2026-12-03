@@ -45,7 +45,9 @@ void loadVoxelQuadAndInvH(
     let localIdx = unpackPrimLocalIndex(primId);
     let meta = uSectionMetas[slot];
     sectionCoord = meta.sectionCoord;
-    lightGridSlot = meta.lightGridSlot;
+    lightGridSlot = (sectionHasUniformLight(meta) || meta.lightGridSlot == 0xFFFFFFFFu)
+        ? encodeUniformLightState(meta)
+        : meta.lightGridSlot;
     q = uQuads[meta.voxelQuadOffset + localIdx];
     let basis = buildPlaneBasis(unpackQuadDir(q));
     let secOrigin = float3(sectionCoord - frame.camSectionAndSlots.xyz) * 16.0 - frame.camFracAndMaxDist.xyz;
@@ -272,16 +274,68 @@ void blitVoxelMain(uint3 tid : SV_DispatchThreadID, uint gtid : SV_GroupIndex)
 
     // 3x3 Uniform Quadratic B-Spline AO & Light (C1-continuous across every voxel edge).
     // FR-3.2: Coalesce LightGrid SSBO reads across lanes sharing (primId, localVoxel).
-    let packedLocalVoxel = uint((localVoxel.x & 15) | ((localVoxel.y & 15) << 4) | ((localVoxel.z & 15) << 8));
-    let waveUniformVoxel = waveUniformPrim && WaveActiveAllEqual(packedLocalVoxel);
+    let isUniformLight = isUniformLightState(lightGridSlot);
     var selfEmit = 0.0;
-    if (!waveUniformVoxel || WaveIsFirstLane())
+    var smoothLightCoord = float2(0.0, 0.0);
+    if (isUniformLight)
     {
-        selfEmit = sampleLightGrid(uLightGridWords, lightGridSlot, localVoxel).x;
+        smoothLightCoord = unpackUniformLightCoords(lightGridSlot);
+        selfEmit = smoothLightCoord.x;
     }
-    if (waveUniformVoxel)
+    else
     {
-        selfEmit = WaveReadLaneFirst(selfEmit);
+        let packedLocalVoxel = uint((localVoxel.x & 15) | ((localVoxel.y & 15) << 4) | ((localVoxel.z & 15) << 8));
+        let waveUniformVoxel = waveUniformPrim && WaveActiveAllEqual(packedLocalVoxel);
+        if (!waveUniformVoxel || WaveIsFirstLane())
+        {
+            selfEmit = sampleLightGrid(uLightGridWords, lightGridSlot, localVoxel).x;
+        }
+        if (waveUniformVoxel)
+        {
+            selfEmit = WaveReadLaneFirst(selfEmit);
+        }
+
+        if (!isMatEmissive)
+        {
+            let iU = int3(basis.tU);
+            let iV = int3(basis.tV);
+            let pCenter = localVoxel + faceNormalIvec(dir);
+            let centerOccluded = isQuadCenterOccluded(q);
+
+            var nU0 = float2(0.0, 0.0);
+            var cL = float2(0.0, 0.0);
+            var nU1 = float2(0.0, 0.0);
+            if (!waveUniformVoxel || WaveIsFirstLane())
+            {
+                if (iU.x == 1)
+                {
+                    float2 rowC[3];
+                    sampleLightGridRow3X(uLightGridWords, lightGridSlot, pCenter.x, pCenter.y, pCenter.z, rowC);
+                    nU0 = rowC[0];
+                    cL = rowC[1];
+                    nU1 = rowC[2];
+                }
+                else
+                {
+                    nU0 = sampleLightGrid(uLightGridWords, lightGridSlot, pCenter - iU);
+                    cL = sampleLightGrid(uLightGridWords, lightGridSlot, pCenter);
+                    nU1 = sampleLightGrid(uLightGridWords, lightGridSlot, pCenter + iU);
+                }
+                if (centerOccluded && cL.x <= 0.0 && cL.y <= 0.0 && dir != 2u && dir != 3u)
+                {
+                    cL = sampleLightGrid(uLightGridWords, lightGridSlot, pCenter + int3(0, 1, 0));
+                }
+            }
+            if (waveUniformVoxel)
+            {
+                cL = WaveReadLaneFirst(cL);
+                nU0 = WaveReadLaneFirst(nU0);
+                nU1 = WaveReadLaneFirst(nU1);
+            }
+
+            smoothLightCoord = sampleLightGrid3x3(
+                lightGridSlot, pCenter, iU, iV, waveUniformVoxel, cL, nU0, nU1, selfEmit, localFrac);
+        }
     }
 
     let isLightEmitter = isMatEmissive || selfEmit > 0.0;
@@ -295,43 +349,6 @@ void blitVoxelMain(uint3 tid : SV_DispatchThreadID, uint gtid : SV_GroupIndex)
     }
     else
     {
-        let iU = int3(basis.tU);
-        let iV = int3(basis.tV);
-        let pCenter = localVoxel + faceNormalIvec(dir);
-
-        var nU0 = float2(0.0, 0.0);
-        var cL = float2(0.0, 0.0);
-        var nU1 = float2(0.0, 0.0);
-        if (!waveUniformVoxel || WaveIsFirstLane())
-        {
-            if (iU.x == 1)
-            {
-                float2 rowC[3];
-                sampleLightGridRow3X(uLightGridWords, lightGridSlot, pCenter.x, pCenter.y, pCenter.z, rowC);
-                nU0 = rowC[0];
-                cL = rowC[1];
-                nU1 = rowC[2];
-            }
-            else
-            {
-                nU0 = sampleLightGrid(uLightGridWords, lightGridSlot, pCenter - iU);
-                cL = sampleLightGrid(uLightGridWords, lightGridSlot, pCenter);
-                nU1 = sampleLightGrid(uLightGridWords, lightGridSlot, pCenter + iU);
-            }
-            if (centerOccluded && cL.x <= 0.0 && cL.y <= 0.0 && dir != 2u && dir != 3u)
-            {
-                cL = sampleLightGrid(uLightGridWords, lightGridSlot, pCenter + int3(0, 1, 0));
-            }
-        }
-        if (waveUniformVoxel)
-        {
-            cL = WaveReadLaneFirst(cL);
-            nU0 = WaveReadLaneFirst(nU0);
-            nU1 = WaveReadLaneFirst(nU1);
-        }
-
-        let smoothLightCoord = sampleLightGrid3x3(
-            lightGridSlot, pCenter, iU, iV, waveUniformVoxel, cL, nU0, nU1, selfEmit, localFrac);
         let smoothLight = uLightmap.SampleLevel(lightCoordsToLightmapUv(smoothLightCoord), 0.0).rgb;
 
         var smoothAo = 1.0;

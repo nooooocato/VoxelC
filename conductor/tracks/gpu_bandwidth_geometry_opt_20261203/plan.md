@@ -1,6 +1,6 @@
 # Implementation Plan: GPU Bandwidth, Geometry Fast-Paths & Binary Contract Optimization
 
-## Phase 1: 64B Binary Contracts (`SectionMeta` & `RasterQuad`) & Compact Homography Math (FR-1 & FR-3)
+## Phase 1: 64B Binary Contracts (`SectionMeta` & `RasterQuad`) & Compact Homography Math (FR-1 & FR-3) [checkpoint: 95d067a]
 
 - [x] Task: Upgrade `SectionMetaLayout` (48B -> 64B) and `RasterQuadLayout` (144B -> 64B) in `voxelc-core` c302405
   - [x] Write failing unit tests in `voxelc-core` (`GeometryLayoutsTest` / `ViewportSizingTest`) validating `SectionMetaLayout.BYTE_SIZE == 64` (preserving `Stream1Bounds` at `+40`, `voxelDirEnd01/23/45` at `+48..+56`, `uniformLightAndReserved` at `+60` with `[31:8]` reserved for future pooled `biomePaletteSlot`, 3-bit `LOD_MASK = 0x7` at `[2:0]`, `FLAG_ACTIVE = 1 << 3`, `FLAG_HAS_TRANSLUCENT = 1 << 4`, `FLAG_HAS_STREAM1_BOUNDS = 1 << 5`, `FLAG_UNIFORM_LIGHT = 1 << 6`) and `RasterQuadLayout.BYTE_SIZE == 64` (`invH_row0..2`, `depthPlane`, `primId`, `rasterFlags`, `maxNdcZ`, `edgeCornerBits`)
@@ -12,7 +12,7 @@
   - [x] Update `v2_types.slang`, `common/quad_setup_common.slang` (4-dot homography edge evaluation & 8x4 subblock reconstruction using `edgeCornerBits`), `quad_setup.slang`, `quad_setup_general.slang`, `quad_setup_dynamic.slang`, `raster_larrabee.slang`, and `raster_translucent.slang`
   - [x] Run `./gradlew :voxelc-core:test` and `ShaderStaticMetricsReportTest` (`IMR_SSBO_MINMAX`, `sm_86`) to verify SPIR-V contracts, `0/0` spill, and register ceilings pass
 
-- [~] Task: Phase Verification & Checkpoint (Refer to `workflow.md`)
+- [x] Task: Phase Verification & Checkpoint (Refer to `workflow.md`) 95d067a
 
 ## Phase 2: Stream 0 6-Direction Bucketing, Basis-Vector 3-FMA Projection & `UNIFORM_LIGHT` Fast Path (FR-1 & FR-2)
 

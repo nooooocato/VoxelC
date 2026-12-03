@@ -1,0 +1,8 @@
+{
+  "track_id": "gpu_bandwidth_geometry_opt_20261203",
+  "type": "refactor",
+  "status": "new",
+  "created_at": "2026-12-03T19:10:40+08:00",
+  "updated_at": "2026-12-03T19:10:40+08:00",
+  "description": "GPU bandwidth, 64B SectionMeta/RasterQuad binary contract compaction, Stream 0 6-direction bucketing & 3-FMA basis projection, UNIFORM_LIGHT fast path, Tile-Subblock-Major VisBufferSsbo, portable Wave coalescing, zero-cost Phase 2 empty skip, hardware Fast Clear sky skip, and R32_SFLOAT storage image fallback"
+}

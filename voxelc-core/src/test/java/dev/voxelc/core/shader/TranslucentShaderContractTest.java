@@ -112,4 +112,24 @@ final class TranslucentShaderContractTest {
         assertTrue(SpirvTestAssertions.extractSpecConstantIds(spirv).contains(3),
                 "raster_translucent must emit SpecId 3 for kEnableDiagCounters");
     }
+
+    @Test
+    void rasterTranslucentSpecializesLayerPolicyAndChecksKDepthBeforeAlphaSample() throws IOException {
+        String rtSrc = Files.readString(
+                Path.of("src/main/resources/assets/voxelc/shaders/passes/raster_translucent.slang"),
+                StandardCharsets.UTF_8);
+        assertTrue(rtSrc.contains("TranslucentOnlyLayerPolicy"),
+                "raster_translucent.slang must specialize shadeGeneralQuadPixel with TranslucentOnlyLayerPolicy to eliminate dead cutout fallback samples");
+
+        String bgSrc = Files.readString(
+                Path.of("src/main/resources/assets/voxelc/shaders/passes/blit_general.slang"),
+                StandardCharsets.UTF_8);
+        assertTrue(bgSrc.contains("OpaqueAndCutoutLayerPolicy"),
+                "blit_general.slang must specialize shadeGeneralQuadPixel with OpaqueAndCutoutLayerPolicy to eliminate dead translucent solidify math");
+
+        int depthGateIdx = rtSrc.indexOf("let backD = g_KDepth[3][halfIdx];");
+        int alphaSampleIdx = rtSrc.indexOf("sampleTranslucentAlpha(");
+        assertTrue(depthGateIdx >= 0 && alphaSampleIdx > depthGateIdx,
+                "raster_translucent.slang must reject fragDepth < g_KDepth[3][halfIdx] BEFORE solveScreenToPlaneUv and sampleTranslucentAlpha");
+    }
 }

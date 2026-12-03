@@ -132,10 +132,12 @@ float4 shadeKBufferQuad(
     let sectionLocalPos = gq.origin + gq.edgeU * uv.x + gq.edgeV * uv.y;
     let texSlot = getGeneralTextureSlot(gq);
     let cutoutLodFlags = decodeFrameCutoutLodFlags(frame);
-    var shaded = shadeGeneralQuadPixel(
+    var shaded = shadeGeneralQuadPixelCore(
         gq, uv, duvDx, duvDy, camRelPos, sectionLocalPos, lightGridSlot, isDynamic,
         mode, frame.timingAndClip.x,
-        uShading, uLightGridWords, TranslucentAlbedoSampler(texSlot), g_Lightmap, cutoutLodFlags);
+        BufferShadingUniformSource(uShading), uLightGridWords,
+        TranslucentAlbedoSampler(texSlot), g_Lightmap, cutoutLodFlags,
+        TranslucentOnlyLayerPolicy());
 
     let cutoffMode = getGeneralAlphaCutoffMode(gq);
     if (cutoffMode != ALPHA_CUTOFF_NONE)
@@ -293,7 +295,9 @@ void rasterTranslucentMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
                     {
                         let fragDepth = clamp(dot(g_TransBatch[q].depthPlane, p), 0.0, 1.0);
                         let halfIdx = sb * 32u + laneId;
-                        if (fragDepth >= g_TileDepth[halfIdx])
+                        let backD = g_KDepth[3][halfIdx];
+                        if (fragDepth >= g_TileDepth[halfIdx]
+                            && (fragDepth > backD || (fragDepth == backD && isQuadInFrontOnTie(batchQuadIdx, g_KPrimId[3][halfIdx]))))
                         {
                             float2 duvDx;
                             float2 duvDy;

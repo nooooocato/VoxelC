@@ -478,9 +478,35 @@ public struct BufferShadingUniformSource : IShadingUniformSource
     }
 }
 
+// Compile-time layer specialization so Bin 0 (blit_general) and Bin 1 (raster_translucent)
+// eliminate unreachable cutout/translucent branches and extra texture samples during SPIR-V->ISA DCE.
+public interface IGeneralLayerShadingPolicy
+{
+    static const bool kIncludeCutoutFallback;
+    static const bool kIncludeTranslucentSolidify;
+}
+
+public struct OpaqueAndCutoutLayerPolicy : IGeneralLayerShadingPolicy
+{
+    public static const bool kIncludeCutoutFallback = true;
+    public static const bool kIncludeTranslucentSolidify = false;
+}
+
+public struct TranslucentOnlyLayerPolicy : IGeneralLayerShadingPolicy
+{
+    public static const bool kIncludeCutoutFallback = false;
+    public static const bool kIncludeTranslucentSolidify = true;
+}
+
+public struct AllLayersShadingPolicy : IGeneralLayerShadingPolicy
+{
+    public static const bool kIncludeCutoutFallback = true;
+    public static const bool kIncludeTranslucentSolidify = true;
+}
+
 // Shared pixel shading routine for Stream 1 & Stream 2 GeneralQuads (Spec 4.4 & 6.1).
 // Used by both blit_general and raster_translucent deferred K-buffer flush.
-float4 shadeGeneralQuadPixelImpl<TSampler : IGeneralAlbedoSampler, TShading : IShadingUniformSource>(
+public float4 shadeGeneralQuadPixelCore<TSampler : IGeneralAlbedoSampler, TShading : IShadingUniformSource, TLayerPolicy : IGeneralLayerShadingPolicy>(
     GeneralQuad gq,
     float2 uv,
     float2 duvDx,
@@ -495,7 +521,8 @@ float4 shadeGeneralQuadPixelImpl<TSampler : IGeneralAlbedoSampler, TShading : IS
     StructuredBuffer<uint> lightGridWords,
     TSampler albedoSampler,
     Sampler2D<float4> lightmapSampler,
-    uint cutoutLodFlags)
+    uint cutoutLodFlags,
+    TLayerPolicy policy)
 {
     let dirHint = getGeneralNormalDirHint(gq);
     let normal = dirHint < 6u
@@ -531,7 +558,8 @@ float4 shadeGeneralQuadPixelImpl<TSampler : IGeneralAlbedoSampler, TShading : IS
     var transSolidifyT = 0.0;
     if (!isDynamic && holeFallbackEnabled && pid != CUTOUT_LOD_PROTECTED)
     {
-        if (getGeneralRenderLayer(gq) == RENDER_LAYER_CUTOUT
+        if (TLayerPolicy.kIncludeCutoutFallback
+            && getGeneralRenderLayer(gq) == RENDER_LAYER_CUTOUT
             && ((profileActions & LOD_ACTION_HOLE_RGB_FALLBACK) != 0u || isGeneralLodSolidifyPreblend(gq))
             && texSample.a < 0.5)
         {
@@ -541,7 +569,8 @@ float4 shadeGeneralQuadPixelImpl<TSampler : IGeneralAlbedoSampler, TShading : IS
                 kLodGlobalTuning.foliageHoleBlurFarDist);
             texSample.rgb = sampleCutoutShellHoleFallbackRgb(gq, evalUv, foliageBlurT, albedoSampler);
         }
-        else if (getGeneralRenderLayer(gq) == RENDER_LAYER_TRANSLUCENT
+        else if (TLayerPolicy.kIncludeTranslucentSolidify
+            && getGeneralRenderLayer(gq) == RENDER_LAYER_TRANSLUCENT
             && ((profileActions & LOD_ACTION_TRANSLUCENT_TO_OPAQUE) != 0u || isGeneralLodSolidifyPreblend(gq)))
         {
             let elevGain = evalCutoutLodVerticalGain(camRelPos, dot(camRelPos, camRelPos));
@@ -673,10 +702,10 @@ public float4 shadeGeneralQuadPixel<TSampler : IGeneralAlbedoSampler>(
     Sampler2D<float4> lightmapSampler,
     uint cutoutLodFlags = 0u)
 {
-    return shadeGeneralQuadPixelImpl(
+    return shadeGeneralQuadPixelCore(
         gq, uv, duvDx, duvDy, camRelPos, sectionLocalPos, lightGridSlot, isDynamic,
         debugModeId, elapsedSeconds, BufferShadingUniformSource(shadingBuf), lightGridWords,
-        albedoSampler, lightmapSampler, cutoutLodFlags);
+        albedoSampler, lightmapSampler, cutoutLodFlags, AllLayersShadingPolicy());
 }
 
 public float4 shadeGeneralQuadPixel<TSampler : IGeneralAlbedoSampler>(
@@ -696,10 +725,10 @@ public float4 shadeGeneralQuadPixel<TSampler : IGeneralAlbedoSampler>(
     Sampler2D<float4> lightmapSampler,
     uint cutoutLodFlags = 0u)
 {
-    return shadeGeneralQuadPixelImpl(
+    return shadeGeneralQuadPixelCore(
         gq, uv, duvDx, duvDy, camRelPos, sectionLocalPos, lightGridSlot, isDynamic,
         debugModeId, elapsedSeconds, ValueShadingUniformSource(uShading), lightGridWords,
-        albedoSampler, lightmapSampler, cutoutLodFlags);
+        albedoSampler, lightmapSampler, cutoutLodFlags, AllLayersShadingPolicy());
 }
 
 public float4 shadeGeneralQuadPixel(
@@ -719,8 +748,8 @@ public float4 shadeGeneralQuadPixel(
     Sampler2D<float4> lightmapSampler,
     uint cutoutLodFlags = 0u)
 {
-    return shadeGeneralQuadPixelImpl(
+    return shadeGeneralQuadPixelCore(
         gq, uv, duvDx, duvDy, camRelPos, sectionLocalPos, lightGridSlot, isDynamic,
         debugModeId, elapsedSeconds, ValueShadingUniformSource(uShading), lightGridWords,
-        SingleAlbedoSampler(albedoSampler), lightmapSampler, cutoutLodFlags);
+        SingleAlbedoSampler(albedoSampler), lightmapSampler, cutoutLodFlags, AllLayersShadingPolicy());
 }

@@ -71,8 +71,17 @@ final class MicroThresholdRuntimeContractTest {
                 "quad_setup must read the threshold from FrameUniforms at runtime");
         assertFalse(quadSetup.contains("kMicroCutoutMaxPixels"),
                 "quad_setup must read the cutout threshold from FrameUniforms at runtime");
-        assertTrue(quadSetup.contains("decodeMicroMaxPixels(frame)"),
+        assertTrue(quadSetup.contains("decodeMicroMaxPixels("),
                 "quad_setup must decode the runtime threshold from the frame uniform");
+
+        String quadSetupGeneral = readResource("assets/voxelc/shaders/passes/quad_setup_general.slang");
+        assertFalse(quadSetupGeneral.contains("kMicroMaxPixels"),
+                "quad_setup_general must read the threshold from FrameUniforms at runtime");
+        assertFalse(quadSetupGeneral.contains("kMicroCutoutMaxPixels"),
+                "quad_setup_general must read the cutout threshold from FrameUniforms at runtime");
+        assertTrue(quadSetupGeneral.contains("decodeMicroMaxPixels(")
+                        && quadSetupGeneral.contains("decodeMicroCutoutMaxPixels("),
+                "quad_setup_general must decode the runtime thresholds from the frame uniform");
 
         String quadSetupDynamic = readResource("assets/voxelc/shaders/passes/quad_setup_dynamic.slang");
         assertFalse(quadSetupDynamic.contains("kMicroMaxPixels"),

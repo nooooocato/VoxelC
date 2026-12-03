@@ -5,6 +5,7 @@ import common.v2_types;
 import common.visibility;
 import common.quad_math;
 import common.material_eval;
+import common.shading_common;
 
 // Shared near-plane clipping, screen homography setup, depth bias, and Nanite micro-quad
 // direct scatter for both quad_setup and quad_setup_dynamic (Spec 2.5, 4.4, 5.1 #6, 6.1).
@@ -15,10 +16,24 @@ public struct PreClipQuad
     public float4 c0;
     public float4 du;
     public float4 dv;
-    public float2 screenPoly[5];
-    public int clipCount;
+    public float twiceArea;
     public int4 pixelRect;
     public float maxNdcZ;
+};
+
+public struct QuadHomography
+{
+    public bool valid;
+    public float3 invH0;
+    public float3 invH1;
+    public float3 invH2;
+    public float3 depthPlane;
+    public int4 pixelRect;
+    public uint pixelArea;
+    public float maxNdcZ;
+    public uint primId;
+    public uint rasterFlags;
+    public bool isTriangle;
 };
 
 public struct ClipSetupResult
@@ -32,6 +47,24 @@ public struct ClipSetupResult
 public uint packCornerBits(float a, float b)
 {
     return (a > 0.0 ? 1u : 0u) | (b > 0.0 ? 2u : 0u);
+}
+
+public bool intersectsFrustumAabbFromFrame(StructuredBuffer<FrameUniforms> frameBuf, float3 bmin, float3 bmax)
+{
+    for (int i = 0; i < 6; ++i)
+    {
+        let plane = frameBuf[0].frustumPlanes[i];
+        let pVertex = float3(
+            plane.x >= 0.0 ? bmax.x : bmin.x,
+            plane.y >= 0.0 ? bmax.y : bmin.y,
+            plane.z >= 0.0 ? bmax.z : bmin.z
+        );
+        if (dot(plane.xyz, pVertex) + plane.w < 0.0)
+        {
+            return false;
+        }
+    }
+    return true;
 }
 
 public EdgeEq makeEdgeEq(float3 abc)
@@ -88,6 +121,17 @@ public int clipPolygonNearW(
     return outCount;
 }
 
+public void applyDepthBiasTierToHomography(inout QuadHomography h, uint tier)
+{
+    if (tier == 0u)
+    {
+        return;
+    }
+    let scale = 1.0 + float(tier) * 5e-4;
+    h.depthPlane *= scale;
+    h.maxNdcZ = clamp(h.maxNdcZ * scale, 0.0, 1.0);
+}
+
 // Scales Reversed-Z depth plane, maxNdcZ, and 5th edge by (1.0 + tier * 5e-4) (Spec 4.4).
 public void applyDepthBiasTier(inout RasterQuad rq, uint tier)
 {
@@ -102,35 +146,15 @@ public void applyDepthBiasTier(inout RasterQuad rq, uint tier)
     rq.edges[4] = makeEdgeEq(float3(-rq.depthPlane.x, -rq.depthPlane.y, 1.0 - rq.depthPlane.z));
 }
 
-// Stage 1 of quad setup: transforms, near-clips, and computes screen pixel AABB + maxNdcZ
-// before homography/edge setup so Hi-Z culling can reject occluded quads early.
-public PreClipQuad preSetupClipQuad(
-    float3 originCamRel,
-    float3 edgeU,
-    float3 edgeV,
-    float4x4 camRelViewProj,
+[ForceInline]
+PreClipQuad preSetupClipQuadFromBasis(
+    float4 c0,
+    float4 du,
+    float4 dv,
     uint2 viewport,
     float nearEps,
     bool isTriangle)
 {
-    PreClipQuad pre;
-    pre.valid = false;
-    pre.c0 = float4(0.0, 0.0, 0.0, 1.0);
-    pre.du = float4(0.0, 0.0, 0.0, 0.0);
-    pre.dv = float4(0.0, 0.0, 0.0, 0.0);
-    [unroll]
-    for (int i = 0; i < 5; ++i)
-    {
-        pre.screenPoly[i] = float2(0.0, 0.0);
-    }
-    pre.clipCount = 0;
-    pre.pixelRect = int4(0, 0, -1, -1);
-    pre.maxNdcZ = 0.0;
-
-    let c0 = mul(camRelViewProj, float4(originCamRel, 1.0));
-    let du = mul(camRelViewProj, float4(edgeU, 0.0));
-    let dv = mul(camRelViewProj, float4(edgeV, 0.0));
-
     float4 polyIn[4];
     polyIn[0] = c0;
     polyIn[1] = c0 + du;
@@ -147,6 +171,15 @@ public PreClipQuad preSetupClipQuad(
 
     float4 clipped[5];
     let clipCount = clipPolygonNearW(polyIn, isTriangle ? 3 : 4, nearEps, clipped);
+
+    PreClipQuad pre;
+    pre.valid = false;
+    pre.c0 = c0;
+    pre.du = du;
+    pre.dv = dv;
+    pre.twiceArea = 0.0;
+    pre.pixelRect = int4(0, 0, -1, -1);
+    pre.maxNdcZ = 0.0;
     if (clipCount < 3)
     {
         return pre;
@@ -157,17 +190,29 @@ public PreClipQuad preSetupClipQuad(
     var minPx = float2(fw, fh);
     var maxPx = float2(-1.0, -1.0);
     var maxNdcZ = 0.0;
+    var firstPx = float2(0.0, 0.0);
+    var prevPx = float2(0.0, 0.0);
+    var twiceArea = 0.0;
 
     for (int i = 0; i < clipCount; ++i)
     {
         let invW = rcp(max(clipped[i].w, nearEps));
         let ndc = clipped[i].xyz * invW;
         let px = float2((ndc.x * 0.5 + 0.5) * fw, (ndc.y * 0.5 + 0.5) * fh);
-        pre.screenPoly[i] = px;
+        if (i == 0)
+        {
+            firstPx = px;
+        }
+        else
+        {
+            twiceArea += prevPx.x * px.y - px.x * prevPx.y;
+        }
+        prevPx = px;
         minPx = min(minPx, px);
         maxPx = max(maxPx, px);
         maxNdcZ = max(maxNdcZ, clamp(ndc.z, 0.0, 1.0));
     }
+    twiceArea += prevPx.x * firstPx.y - firstPx.x * prevPx.y;
 
     let iMinX = max(0, int(floor(minPx.x)));
     let iMinY = max(0, int(floor(minPx.y)));
@@ -179,18 +224,80 @@ public PreClipQuad preSetupClipQuad(
     }
 
     pre.valid = true;
-    pre.c0 = c0;
-    pre.du = du;
-    pre.dv = dv;
-    pre.clipCount = clipCount;
+    pre.twiceArea = twiceArea;
     pre.pixelRect = int4(iMinX, iMinY, iMaxX, iMaxY);
     pre.maxNdcZ = maxNdcZ;
     return pre;
 }
 
-// Stage 2 of quad setup: computes shoelace area, 3x3 inverse screen homography, depth plane,
-// and 5 edge equations for quads that survive Hi-Z culling.
-public ClipSetupResult finalizeClipQuad(
+// Stage 1 of quad setup reading camRelViewProj directly from FrameUniforms SSBO to avoid 16-float by-value copy.
+[ForceInline]
+public PreClipQuad preSetupClipQuad(
+    float3 originCamRel,
+    float3 edgeU,
+    float3 edgeV,
+    StructuredBuffer<FrameUniforms> frameBuf,
+    uint2 viewport,
+    float nearEps,
+    bool isTriangle)
+{
+    let c0 = mul(frameBuf[0].camRelViewProj, float4(originCamRel, 1.0));
+    let du = mul(frameBuf[0].camRelViewProj, float4(edgeU, 0.0));
+    let dv = mul(frameBuf[0].camRelViewProj, float4(edgeV, 0.0));
+    return preSetupClipQuadFromBasis(c0, du, dv, viewport, nearEps, isTriangle);
+}
+
+// Stage 1 of quad setup: transforms, near-clips, and computes screen pixel AABB + maxNdcZ
+// before homography/edge setup so Hi-Z culling can reject occluded quads early.
+public PreClipQuad preSetupClipQuad(
+    float3 originCamRel,
+    float3 edgeU,
+    float3 edgeV,
+    float4x4 camRelViewProj,
+    uint2 viewport,
+    float nearEps,
+    bool isTriangle)
+{
+    let c0 = mul(camRelViewProj, float4(originCamRel, 1.0));
+    let du = mul(camRelViewProj, float4(edgeU, 0.0));
+    let dv = mul(camRelViewProj, float4(edgeV, 0.0));
+    return preSetupClipQuadFromBasis(c0, du, dv, viewport, nearEps, isTriangle);
+}
+
+public RasterQuad buildRasterQuadFromHomography(QuadHomography h)
+{
+    RasterQuad rq;
+    let eU = h.invH0;
+    let eV = h.invH1;
+    let eW = h.invH2;
+    if (h.isTriangle)
+    {
+        rq.edges[0] = makeEdgeEq(eU);
+        rq.edges[1] = makeEdgeEq(eV);
+        rq.edges[2] = makeEdgeEq(eW - eU - eV);
+        rq.edges[3] = rq.edges[2];
+    }
+    else
+    {
+        rq.edges[0] = makeEdgeEq(eU);
+        rq.edges[1] = makeEdgeEq(eW - eU);
+        rq.edges[2] = makeEdgeEq(eV);
+        rq.edges[3] = makeEdgeEq(eW - eV);
+    }
+    rq.edges[4] = makeEdgeEq(float3(-h.depthPlane.x, -h.depthPlane.y, 1.0 - h.depthPlane.z));
+    rq.invH_row0 = h.invH0;
+    rq.primId = h.primId;
+    rq.invH_row1 = h.invH1;
+    rq.rasterFlags = h.rasterFlags;
+    rq.invH_row2 = h.invH2;
+    rq.maxNdcZ = h.maxNdcZ;
+    rq.depthPlane = h.depthPlane;
+    rq.pad0 = 0u;
+    return rq;
+}
+
+// Slim homography stage 2: computes invH + depthPlane without keeping 144B RasterQuad live across branches.
+public QuadHomography finalizeClipQuadHomography(
     PreClipQuad pre,
     uint2 viewport,
     bool doubleSided,
@@ -199,28 +306,31 @@ public ClipSetupResult finalizeClipQuad(
     uint renderLayer,
     uint materialId)
 {
-    ClipSetupResult res;
-    res.valid = false;
-    res.pixelRect = pre.pixelRect;
-    res.pixelArea = 0u;
+    QuadHomography h;
+    h.valid = false;
+    h.invH0 = float3(0.0);
+    h.invH1 = float3(0.0);
+    h.invH2 = float3(0.0);
+    h.depthPlane = float3(0.0);
+    h.pixelRect = pre.pixelRect;
+    h.pixelArea = 0u;
+    h.maxNdcZ = pre.maxNdcZ;
+    h.primId = primId;
+    h.rasterFlags = (renderLayer & 0x3u) | ((materialId & 0x3FFFFFFFu) << 2u);
+    h.isTriangle = isTriangle;
     if (!pre.valid)
     {
-        return res;
+        return h;
     }
 
-    var twiceArea = 0.0;
-    for (int i = 0; i < pre.clipCount; ++i)
-    {
-        let j = (i + 1) < pre.clipCount ? (i + 1) : 0;
-        twiceArea += pre.screenPoly[i].x * pre.screenPoly[j].y - pre.screenPoly[j].x * pre.screenPoly[i].y;
-    }
-    let realPixelArea = max(1u, uint(ceil(abs(twiceArea) * 0.5)));
+    let realPixelArea = max(1u, uint(ceil(abs(pre.twiceArea) * 0.5)));
 
     let fw = float(viewport.x);
     let fh = float(viewport.y);
     let c0 = pre.c0;
     let du = pre.du;
     let dv = pre.dv;
+    let hz = float3(du.z, dv.z, c0.z);
 
     // Build 3x3 screen homography H mapping (u, v, 1) -> (px * w, py * w, w).
     let hx = float3(
@@ -241,64 +351,45 @@ public ClipSetupResult finalizeClipQuad(
     let cof2 = cross(hx, hy);
     let det = dot(hx, cof0);
 
-    if (abs(det) < 1e-12)
+    if (abs(det) < 1e-12 || (!doubleSided && det < 0.0))
     {
-        return res;
-    }
-    if (!doubleSided && det < 0.0)
-    {
-        return res;
+        return h;
     }
 
     let invDet = rcp(det);
+    let depthPlane = float3(dot(hz, cof0), dot(hz, cof1), dot(hz, cof2)) * invDet;
     // Rows of inv(H) = transpose([cof0, cof1, cof2]) * invDet.
     let invH0 = float3(cof0.x, cof1.x, cof2.x) * invDet;
     let invH1 = float3(cof0.y, cof1.y, cof2.y) * invDet;
     let invH2 = float3(cof0.z, cof1.z, cof2.z) * invDet;
 
-    // inv(H) * (px, py, 1) = (u/w, v/w, 1/w), which is already positive for w > 0 regardless of det sign.
-    let eU = invH0;
-    let eV = invH1;
-    let eW = invH2;
-
-    // Depth plane: ndcZ = (du.z*u + dv.z*v + c0.z) / w = dot(float3(du.z, dv.z, c0.z), inv(H) * (px, py, 1)).
-    let hz = float3(du.z, dv.z, c0.z);
-    let depthPlane = float3(
-        dot(hz, float3(invH0.x, invH1.x, invH2.x)),
-        dot(hz, float3(invH0.y, invH1.y, invH2.y)),
-        dot(hz, float3(invH0.z, invH1.z, invH2.z))
-    );
-
-    RasterQuad rq;
-    if (isTriangle)
-    {
-        rq.edges[0] = makeEdgeEq(eU);
-        rq.edges[1] = makeEdgeEq(eV);
-        rq.edges[2] = makeEdgeEq(eW - eU - eV);
-        rq.edges[3] = rq.edges[2];
-    }
-    else
-    {
-        rq.edges[0] = makeEdgeEq(eU);
-        rq.edges[1] = makeEdgeEq(eW - eU);
-        rq.edges[2] = makeEdgeEq(eV);
-        rq.edges[3] = makeEdgeEq(eW - eV);
-    }
-    rq.edges[4] = makeEdgeEq(float3(-depthPlane.x, -depthPlane.y, 1.0 - depthPlane.z));
-    rq.invH_row0 = invH0;
-    rq.primId = primId;
-    rq.invH_row1 = invH1;
-    rq.rasterFlags = (renderLayer & 0x3u) | ((materialId & 0x3FFFFFFFu) << 2u);
-    rq.invH_row2 = invH2;
-    rq.maxNdcZ = pre.maxNdcZ;
-    rq.depthPlane = depthPlane;
-    rq.pad0 = 0u;
-
-    res.valid = true;
-    res.rq = rq;
-    res.pixelRect = pre.pixelRect;
+    h.valid = true;
+    h.invH0 = invH0;
+    h.invH1 = invH1;
+    h.invH2 = invH2;
+    h.depthPlane = depthPlane;
     let aabbArea = uint((pre.pixelRect.z - pre.pixelRect.x + 1) * (pre.pixelRect.w - pre.pixelRect.y + 1));
-    res.pixelArea = min(realPixelArea, aabbArea);
+    h.pixelArea = min(realPixelArea, aabbArea);
+    return h;
+}
+
+// Stage 2 of quad setup: computes shoelace area, 3x3 inverse screen homography, depth plane,
+// and 5 edge equations for quads that survive Hi-Z culling.
+public ClipSetupResult finalizeClipQuad(
+    PreClipQuad pre,
+    uint2 viewport,
+    bool doubleSided,
+    bool isTriangle,
+    uint primId,
+    uint renderLayer,
+    uint materialId)
+{
+    let h = finalizeClipQuadHomography(pre, viewport, doubleSided, isTriangle, primId, renderLayer, materialId);
+    ClipSetupResult res;
+    res.valid = h.valid;
+    res.pixelRect = h.pixelRect;
+    res.pixelArea = h.pixelArea;
+    res.rq = buildRasterQuadFromHomography(h);
     return res;
 }
 
@@ -338,17 +429,27 @@ public uint decodeMicroCutoutMaxPixels(FrameUniforms frame)
     return frame.tuningParams.y;
 }
 
-public bool shouldMicroRasterize(ClipSetupResult setup, uint maxPixels)
+public bool shouldMicroRasterizeRectArea(int4 pixelRect, uint pixelArea, uint maxPixels)
 {
-    let rectW = uint(setup.pixelRect.z - setup.pixelRect.x + 1);
-    let rectH = uint(setup.pixelRect.w - setup.pixelRect.y + 1);
+    let rectW = uint(pixelRect.z - pixelRect.x + 1);
+    let rectH = uint(pixelRect.w - pixelRect.y + 1);
     let aabbArea = rectW * rectH;
     let isThinStrip = min(rectW, rectH) <= 2u;
     if (isThinStrip)
     {
-        return setup.pixelArea <= maxPixels && aabbArea <= min(maxPixels * 2u, 48u);
+        return pixelArea <= maxPixels && aabbArea <= min(maxPixels * 2u, 48u);
     }
-    return setup.pixelArea <= maxPixels && aabbArea <= maxPixels * 2u;
+    return pixelArea <= maxPixels && aabbArea <= maxPixels * 2u;
+}
+
+public bool shouldMicroRasterize(ClipSetupResult setup, uint maxPixels)
+{
+    return shouldMicroRasterizeRectArea(setup.pixelRect, setup.pixelArea, maxPixels);
+}
+
+public bool shouldMicroRasterize(QuadHomography h, uint maxPixels)
+{
+    return shouldMicroRasterizeRectArea(h.pixelRect, h.pixelArea, maxPixels);
 }
 
 [ForceInline]
@@ -401,64 +502,72 @@ public bool testSubblockEdges8x4(RasterQuad rq, float2 sbOrigin)
     return testSubblockEdges8x4WithTrivial(rq, sbOrigin, unusedTrivial);
 }
 
-public void emitQuadToBin(
-    FrameUniforms frame,
-    RasterQuad rq,
-    int4 pixelRect,
-    uint binLayer,
-    RWStructuredBuffer<RasterQuad> rasterQuads,
-    RWStructuredBuffer<uint4> quadTileRects,
-    RWStructuredBuffer<uint> setupCountBuf,
-    RWStructuredBuffer<uint> tileCounts,
-    RWStructuredBuffer<uint> tileTotalCounts,
-    RWStructuredBuffer<uint> diagCounters)
+uint allocateBinSetupSlot(
+    uint maxSetupQuads,
+    RWStructuredBuffer<uint> setupCountBuf)
 {
-    let maxSetupQuads = min(frame.binAndDebug.w, kMaxRasterQuads);
     let laneCount = WaveActiveCountBits(true);
     uint setupBase = 0u;
     if (WaveIsFirstLane())
     {
         InterlockedAdd(setupCountBuf[0], laneCount, setupBase);
     }
-    let setupIdx = WaveReadLaneFirst(setupBase) + WavePrefixCountBits(true);
-    let validLane = setupIdx < maxSetupQuads;
-    let validCount = WaveActiveCountBits(validLane);
-    let ovCount = laneCount - validCount;
+    return WaveReadLaneFirst(setupBase) + WavePrefixCountBits(true);
+}
 
-    uint tileRefs = 0u;
-    if (validLane)
+uint recordTileBins(
+    uint setupIdx,
+    uint4 viewportAndTiles,
+    int4 pixelRect,
+    uint binLayer,
+    uint primId,
+    uint renderLayer,
+    RWStructuredBuffer<uint4> quadTileRects,
+    RWStructuredBuffer<uint> tileCounts,
+    RWStructuredBuffer<uint> tileTotalCounts)
+{
+    let numTilesX = viewportAndTiles.z;
+    let totalTiles = numTilesX * viewportAndTiles.w;
+    let tx0 = uint(pixelRect.x) >> kTileWShift;
+    let ty0 = uint(pixelRect.y) >> kTileHShift;
+    let tx1 = uint(pixelRect.z) >> kTileWShift;
+    let ty1 = uint(pixelRect.w) >> kTileHShift;
+
+    quadTileRects[setupIdx] = uint4(tx0, ty0, tx1, (ty1 & 0xFFFFu) | ((binLayer & 0xFFFFu) << 16u));
+
+    let binBase = binLayer * totalTiles;
+    let tileRefs = (tx1 - tx0 + 1u) * (ty1 - ty0 + 1u);
+    let isGeneralOpaque = (binLayer == 0u) && (unpackPrimStreamType(primId) != PRIM_STREAM_STATIC_VOXEL);
+    let isCutoutBin0 = (binLayer == 0u) && (renderLayer == RENDER_LAYER_CUTOUT);
+    let tileFlags = (isGeneralOpaque ? kTileFlagHasGeneral : 0u) | (isCutoutBin0 ? kTileFlagHasCutout : 0u);
+    for (uint ty = ty0; ty <= ty1; ++ty)
     {
-        let numTilesX = frame.viewportAndTiles.z;
-        let totalTiles = numTilesX * frame.viewportAndTiles.w;
-        let tx0 = uint(pixelRect.x) >> kTileWShift;
-        let ty0 = uint(pixelRect.y) >> kTileHShift;
-        let tx1 = uint(pixelRect.z) >> kTileWShift;
-        let ty1 = uint(pixelRect.w) >> kTileHShift;
-
-        rasterQuads[setupIdx] = rq;
-        quadTileRects[setupIdx] = uint4(tx0, ty0, tx1, (ty1 & 0xFFFFu) | ((binLayer & 0xFFFFu) << 16u));
-
-        let binBase = binLayer * totalTiles;
-        tileRefs = (tx1 - tx0 + 1u) * (ty1 - ty0 + 1u);
-        let isGeneralOpaque = (binLayer == 0u) && (unpackPrimStreamType(rq.primId) != PRIM_STREAM_STATIC_VOXEL);
-        let isCutoutBin0 = (binLayer == 0u) && (getRasterRenderLayer(rq) == RENDER_LAYER_CUTOUT);
-        let tileFlags = (isGeneralOpaque ? kTileFlagHasGeneral : 0u) | (isCutoutBin0 ? kTileFlagHasCutout : 0u);
-        for (uint ty = ty0; ty <= ty1; ++ty)
+        for (uint tx = tx0; tx <= tx1; ++tx)
         {
-            for (uint tx = tx0; tx <= tx1; ++tx)
+            let tileIdx = ty * numTilesX + tx;
+            InterlockedAdd(tileCounts[binBase + tileIdx], 1u);
+            if (tileFlags != 0u)
             {
-                let tileIdx = ty * numTilesX + tx;
-                InterlockedAdd(tileCounts[binBase + tileIdx], 1u);
-                if (tileFlags != 0u)
-                {
-                    InterlockedOr(tileTotalCounts[tileIdx], tileFlags);
-                }
+                InterlockedOr(tileTotalCounts[tileIdx], tileFlags);
             }
         }
     }
+    return tileRefs;
+}
 
+void flushBinWaveCounters(
+    bool validLane,
+    uint tileRefs,
+    uint hiZMode,
+    uint binLayer,
+    RWStructuredBuffer<uint> setupCountBuf,
+    RWStructuredBuffer<uint> diagCounters)
+{
+    let laneCount = WaveActiveCountBits(true);
+    let validCount = WaveActiveCountBits(validLane);
+    let ovCount = laneCount - validCount;
     let tileRefsSum = WaveActiveSum(tileRefs);
-    let hasPhase2Bin1 = WaveActiveAnyTrue(validLane && frame.hiZParams.x == 2u && binLayer == 1u);
+    let hasPhase2Bin1 = WaveActiveAnyTrue(validLane && hiZMode == 2u && binLayer == 1u);
     if (WaveIsFirstLane())
     {
         if (validCount > 0u)
@@ -481,6 +590,67 @@ public void emitQuadToBin(
     }
 }
 
+public void emitQuadToBin(
+    uint maxSetupQuadsRaw,
+    uint4 viewportAndTiles,
+    uint hiZMode,
+    RasterQuad rq,
+    int4 pixelRect,
+    uint binLayer,
+    RWStructuredBuffer<RasterQuad> rasterQuads,
+    RWStructuredBuffer<uint4> quadTileRects,
+    RWStructuredBuffer<uint> setupCountBuf,
+    RWStructuredBuffer<uint> tileCounts,
+    RWStructuredBuffer<uint> tileTotalCounts,
+    RWStructuredBuffer<uint> diagCounters)
+{
+    let maxSetupQuads = min(maxSetupQuadsRaw, kMaxRasterQuads);
+    let setupIdx = allocateBinSetupSlot(maxSetupQuads, setupCountBuf);
+    let validLane = setupIdx < maxSetupQuads;
+
+    uint tileRefs = 0u;
+    if (validLane)
+    {
+        rasterQuads[setupIdx] = rq;
+        tileRefs = recordTileBins(
+            setupIdx, viewportAndTiles, pixelRect, binLayer,
+            rq.primId, getRasterRenderLayer(rq),
+            quadTileRects, tileCounts, tileTotalCounts);
+    }
+
+    flushBinWaveCounters(validLane, tileRefs, hiZMode, binLayer, setupCountBuf, diagCounters);
+}
+
+public void emitHomographyQuadToBin(
+    uint maxSetupQuadsRaw,
+    uint4 viewportAndTiles,
+    uint hiZMode,
+    QuadHomography h,
+    uint binLayer,
+    RWStructuredBuffer<RasterQuad> rasterQuads,
+    RWStructuredBuffer<uint4> quadTileRects,
+    RWStructuredBuffer<uint> setupCountBuf,
+    RWStructuredBuffer<uint> tileCounts,
+    RWStructuredBuffer<uint> tileTotalCounts,
+    RWStructuredBuffer<uint> diagCounters)
+{
+    let maxSetupQuads = min(maxSetupQuadsRaw, kMaxRasterQuads);
+    let setupIdx = allocateBinSetupSlot(maxSetupQuads, setupCountBuf);
+    let validLane = setupIdx < maxSetupQuads;
+
+    uint tileRefs = 0u;
+    if (validLane)
+    {
+        rasterQuads[setupIdx] = buildRasterQuadFromHomography(h);
+        tileRefs = recordTileBins(
+            setupIdx, viewportAndTiles, h.pixelRect, binLayer,
+            h.primId, h.rasterFlags & 0x3u,
+            quadTileRects, tileCounts, tileTotalCounts);
+    }
+
+    flushBinWaveCounters(validLane, tileRefs, hiZMode, binLayer, setupCountBuf, diagCounters);
+}
+
 // Wave-aggregated micro-quad diagnostic counter update shared by static and dynamic setup.
 public void addMicroQuadDiagWave(RWStructuredBuffer<uint> diagCounters)
 {
@@ -489,6 +659,36 @@ public void addMicroQuadDiagWave(RWStructuredBuffer<uint> diagCounters)
     {
         InterlockedAdd(diagCounters[DIAG_MICRO_RASTERIZED_QUADS], microCount);
     }
+}
+
+bool evalMicroQuadHomographyPixel(
+    QuadHomography h,
+    int px,
+    int py,
+    out float3 p,
+    out uint64_t packed)
+{
+    p = float3(float(px) + 0.5, float(py) + 0.5, 1.0);
+    packed = EMPTY_VIS_ENTRY;
+    let uw = dot(h.invH0, p);
+    let vw = dot(h.invH1, p);
+    let wi = dot(h.invH2, p);
+    if (uw < 0.0 || vw < 0.0)
+    {
+        return false;
+    }
+    let e2 = h.isTriangle ? (wi - uw - vw) : min(wi - uw, wi - vw);
+    if (e2 < 0.0)
+    {
+        return false;
+    }
+    let revZ = dot(h.depthPlane, p);
+    if (revZ <= 0.0 || revZ > 1.0)
+    {
+        return false;
+    }
+    packed = packVis64(revZ, h.primId);
+    return true;
 }
 
 bool evalMicroQuadPixel(
@@ -551,6 +751,42 @@ void recordMicroQuadTiles(
     }
 }
 
+public bool rasterizeMicroQuadOpaqueHomography(
+    QuadHomography h,
+    uint4 viewportAndTiles,
+    VisBufferRW visBuffer,
+    RWStructuredBuffer<uint> tileTotalCounts)
+{
+    let width = viewportAndTiles.x;
+    let numTilesX = viewportAndTiles.z;
+    var wroteAny = false;
+
+    for (int py = h.pixelRect.y; py <= h.pixelRect.w; ++py)
+    {
+        for (int px = h.pixelRect.x; px <= h.pixelRect.z; ++px)
+        {
+            float3 p;
+            uint64_t packed;
+            if (!evalMicroQuadHomographyPixel(h, px, py, p, packed))
+            {
+                continue;
+            }
+            if (commitMicroQuadPixel(uint2(uint(px), uint(py)), width, packed, visBuffer))
+            {
+                wroteAny = true;
+            }
+        }
+    }
+    if (wroteAny)
+    {
+        recordMicroQuadTiles(
+            h.pixelRect, numTilesX,
+            unpackPrimStreamType(h.primId) != PRIM_STREAM_STATIC_VOXEL,
+            tileTotalCounts);
+    }
+    return wroteAny;
+}
+
 // Nanite Micro-Quad Direct Scatter (Opaque) (Spec 4.4 & 5.1 #6).
 // Returns true if at least one pixel was written to visBuffer.
 public bool rasterizeMicroQuadOpaque(
@@ -592,8 +828,204 @@ public bool rasterizeMicroQuadOpaque(
     return wroteAny;
 }
 
+// Shared alpha cutoff decoder for Stream 1 & Stream 2 cutout quads.
+public float alphaCutoffFromMode(uint mode)
+{
+    if (mode == ALPHA_CUTOFF_0_1)
+    {
+        return 0.1;
+    }
+    if (mode == ALPHA_CUTOFF_0_5 || mode == ALPHA_CUTOFF_DITHER)
+    {
+        return 0.5;
+    }
+    return 0.0;
+}
+
+// Resolves the section slot index for Phase 1 direct dispatch or Phase 2 occluded-section resurrection.
+public uint resolveStaticSectionSlot(
+    int activeSlotsRaw,
+    uint hiZMode,
+    uint groupIdX,
+    StructuredBuffer<uint> occludedList,
+    StructuredBuffer<uint> sectionOrder)
+{
+    let activeSlots = min(uint(max(activeSlotsRaw, 0)), kMaxResidentSections);
+    if (hiZMode == 2u)
+    {
+        let occCount = occludedList[0];
+        return groupIdX < occCount ? occludedList[1u + groupIdX] : kNoTileSentinel;
+    }
+    return groupIdX < activeSlots ? sectionOrder[groupIdX] : kNoTileSentinel;
+}
+
+public uint resolveStaticSectionSlot(
+    int activeSlotsRaw,
+    uint hiZMode,
+    uint groupIdX,
+    RWStructuredBuffer<uint> occludedList,
+    StructuredBuffer<uint> sectionOrder)
+{
+    let activeSlots = min(uint(max(activeSlotsRaw, 0)), kMaxResidentSections);
+    if (hiZMode == 2u)
+    {
+        let occCount = occludedList[0];
+        return groupIdX < occCount ? occludedList[1u + groupIdX] : kNoTileSentinel;
+    }
+    return groupIdX < activeSlots ? sectionOrder[groupIdX] : kNoTileSentinel;
+}
+
+// Per-quad 2x2 Hi-Z occlusion test with Phase-1 uOccludedQuads recording and overflow fallback.
+public bool tryCullQuadByHiZ(
+    uint4 hiZParams,
+    Sampler2D<float> hiZSampler,
+    RWStructuredBuffer<uint> occludedQuads,
+    int4 pixelRect,
+    float maxNdcZ,
+    uint primId,
+    bool testHiZ,
+    bool recordOccluded)
+{
+    if (!testHiZ)
+    {
+        return false;
+    }
+    if (!isScreenRectOccludedByHiZ2x2(
+            hiZSampler, hiZParams,
+            float2(pixelRect.xy), float2(pixelRect.zw), maxNdcZ))
+    {
+        return false;
+    }
+    if (recordOccluded)
+    {
+        let occCount = WaveActiveCountBits(true);
+        uint occBase = 0u;
+        if (WaveIsFirstLane())
+        {
+            InterlockedAdd(occludedQuads[0], occCount, occBase);
+        }
+        let occIdx = WaveReadLaneFirst(occBase) + WavePrefixCountBits(true);
+        if (occIdx < kMaxOccludedQuads)
+        {
+            occludedQuads[1u + occIdx] = primId;
+            return true;
+        }
+        // Overflow: fall back to normal Phase-1 emission for zero-hole safety.
+        return false;
+    }
+    return true;
+}
+
+bool testMicroQuadCutoutAlpha<TSampler : IGeneralAlbedoSampler>(
+    float3 invH0,
+    float3 invH1,
+    float3 invH2,
+    float2 pXY,
+    float2 uvOrigin,
+    float2 uvAxisU,
+    float2 uvAxisV,
+    uint cutoutMaskId,
+    float alphaThreshold,
+    StructuredBuffer<CutoutAlphaMask> cutoutAlphaMasks,
+    TSampler albedoSampler,
+    out uint maskHitInc)
+{
+    maskHitInc = 0u;
+    float2 duvDx;
+    float2 duvDy;
+    let quadUv = solveScreenToPlaneUv(invH0, invH1, invH2, pXY, duvDx, duvDy);
+
+    var maskResult = CUTOUT_MASK_INDETERMINATE;
+    if (kEnableCutoutAlphaMask != 0u && isCutoutMaskMip0(duvDx, duvDy))
+    {
+        maskResult = testCutoutAlphaMask(cutoutAlphaMasks, cutoutMaskId, quadUv);
+    }
+    if (maskResult == CUTOUT_MASK_EMPTY)
+    {
+        maskHitInc = 1u;
+        return false;
+    }
+    if (maskResult == CUTOUT_MASK_OPAQUE)
+    {
+        maskHitInc = 1u;
+        return true;
+    }
+    float2 texUv;
+    float2 dtexDx;
+    float2 dtexDy;
+    evalAffineUvAndDerivs(uvOrigin, uvAxisU, uvAxisV, quadUv, duvDx, duvDy, texUv, dtexDx, dtexDy);
+    return albedoSampler.sampleGrad(texUv, dtexDx, dtexDy).a >= alphaThreshold;
+}
+
+public bool rasterizeMicroQuadCutoutHomography<TSampler : IGeneralAlbedoSampler>(
+    QuadHomography h,
+    uint4 viewportAndTiles,
+    float2 uvOrigin,
+    float2 uvAxisU,
+    float2 uvAxisV,
+    uint cutoutMaskId,
+    float alphaThreshold,
+    StructuredBuffer<CutoutAlphaMask> cutoutAlphaMasks,
+    TSampler albedoSampler,
+    VisBufferRW visBuffer,
+    RWStructuredBuffer<uint> tileTotalCounts,
+    RWStructuredBuffer<uint> diagCounters)
+{
+    let width = viewportAndTiles.x;
+    let numTilesX = viewportAndTiles.z;
+    var wroteAny = false;
+    var maskHits = 0u;
+
+    for (int py = h.pixelRect.y; py <= h.pixelRect.w; ++py)
+    {
+        for (int px = h.pixelRect.x; px <= h.pixelRect.z; ++px)
+        {
+            float3 p;
+            uint64_t packed;
+            if (!evalMicroQuadHomographyPixel(h, px, py, p, packed))
+            {
+                continue;
+            }
+            let coord = uint2(uint(px), uint(py));
+            if (packed <= readVisPixelRW(visBuffer, coord, width))
+            {
+                continue;
+            }
+            uint maskInc = 0u;
+            let passed = testMicroQuadCutoutAlpha(
+                h.invH0, h.invH1, h.invH2, p.xy,
+                uvOrigin, uvAxisU, uvAxisV, cutoutMaskId, alphaThreshold,
+                cutoutAlphaMasks, albedoSampler, maskInc);
+            maskHits += maskInc;
+            if (!passed)
+            {
+                continue;
+            }
+            if (commitMicroQuadPixel(coord, width, packed, visBuffer))
+            {
+                wroteAny = true;
+            }
+        }
+    }
+
+    if (wroteAny)
+    {
+        recordMicroQuadTiles(
+            h.pixelRect, numTilesX,
+            unpackPrimStreamType(h.primId) != PRIM_STREAM_STATIC_VOXEL,
+            tileTotalCounts);
+    }
+    let waveMaskHits = WaveActiveSum(maskHits);
+    if (waveMaskHits > 0u && WaveIsFirstLane())
+    {
+        InterlockedAdd(diagCounters[DIAG_CUTOUT_MASK_HITS], waveMaskHits);
+    }
+    return wroteAny;
+}
+
 // Nanite Micro-Quad Direct Scatter (Cutout with 16x16 CutoutAlphaMask fast path) (Spec 4.4 & 5.1 #6).
-public bool rasterizeMicroQuadCutout(
+// Generic over IGeneralAlbedoSampler so bindless set=1 vs uBlockAtlas branches only at the SampleGrad call.
+public bool rasterizeMicroQuadCutout<TSampler : IGeneralAlbedoSampler>(
     RasterQuad rq,
     int4 pixelRect,
     uint4 viewportAndTiles,
@@ -603,7 +1035,7 @@ public bool rasterizeMicroQuadCutout(
     uint cutoutMaskId,
     float alphaThreshold,
     StructuredBuffer<CutoutAlphaMask> cutoutAlphaMasks,
-    Sampler2D<float4> albedoSampler,
+    TSampler albedoSampler,
     VisBufferRW visBuffer,
     RWStructuredBuffer<uint> tileTotalCounts,
     RWStructuredBuffer<uint> diagCounters)
@@ -630,39 +1062,17 @@ public bool rasterizeMicroQuadCutout(
             {
                 continue;
             }
-
-            float2 duvDx;
-            float2 duvDy;
-            let quadUv = solveScreenToPlaneUv(
-                rq.invH_row0, rq.invH_row1, rq.invH_row2, p.xy, duvDx, duvDy);
-
-            var maskResult = CUTOUT_MASK_INDETERMINATE;
-            if (kEnableCutoutAlphaMask != 0u && isCutoutMaskMip0(duvDx, duvDy))
+            let _unusedRowIdx = rowIdx;
+            uint maskInc = 0u;
+            let passed = testMicroQuadCutoutAlpha(
+                rq.invH_row0, rq.invH_row1, rq.invH_row2, p.xy,
+                uvOrigin, uvAxisU, uvAxisV, cutoutMaskId, alphaThreshold,
+                cutoutAlphaMasks, albedoSampler, maskInc);
+            maskHits += maskInc;
+            if (!passed)
             {
-                maskResult = testCutoutAlphaMask(cutoutAlphaMasks, cutoutMaskId, quadUv);
-            }
-            if (maskResult == CUTOUT_MASK_EMPTY)
-            {
-                maskHits++;
                 continue;
             }
-            if (maskResult == CUTOUT_MASK_OPAQUE)
-            {
-                maskHits++;
-            }
-            else
-            {
-                float2 texUv;
-                float2 dtexDx;
-                float2 dtexDy;
-                evalAffineUvAndDerivs(uvOrigin, uvAxisU, uvAxisV, quadUv, duvDx, duvDy, texUv, dtexDx, dtexDy);
-                let alpha = albedoSampler.SampleGrad(texUv, dtexDx, dtexDy).a;
-                if (alpha < alphaThreshold)
-                {
-                    continue;
-                }
-            }
-
             if (commitMicroQuadPixel(coord, width, packed, visBuffer))
             {
                 wroteAny = true;
@@ -683,4 +1093,25 @@ public bool rasterizeMicroQuadCutout(
         InterlockedAdd(diagCounters[DIAG_CUTOUT_MASK_HITS], waveMaskHits);
     }
     return wroteAny;
+}
+
+public bool rasterizeMicroQuadCutout(
+    RasterQuad rq,
+    int4 pixelRect,
+    uint4 viewportAndTiles,
+    float2 uvOrigin,
+    float2 uvAxisU,
+    float2 uvAxisV,
+    uint cutoutMaskId,
+    float alphaThreshold,
+    StructuredBuffer<CutoutAlphaMask> cutoutAlphaMasks,
+    Sampler2D<float4> albedoSampler,
+    VisBufferRW visBuffer,
+    RWStructuredBuffer<uint> tileTotalCounts,
+    RWStructuredBuffer<uint> diagCounters)
+{
+    return rasterizeMicroQuadCutout(
+        rq, pixelRect, viewportAndTiles, uvOrigin, uvAxisU, uvAxisV,
+        cutoutMaskId, alphaThreshold, cutoutAlphaMasks,
+        SingleAlbedoSampler(albedoSampler), visBuffer, tileTotalCounts, diagCounters);
 }

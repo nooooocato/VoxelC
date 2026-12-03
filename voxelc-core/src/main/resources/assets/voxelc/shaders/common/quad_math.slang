@@ -236,20 +236,22 @@ public bool isSectionOccludedByHiZ(
 {
     let width = float(max(hiZParams.z, 1u));
     let height = float(max(hiZParams.w, 1u));
+    let ext = aabbMaxCamRel - aabbMinCamRel;
+    let c000 = mul(camRelViewProj, float4(aabbMinCamRel, 1.0));
+    let dx = mul(camRelViewProj, float4(ext.x, 0.0, 0.0, 0.0));
+    let dy = mul(camRelViewProj, float4(0.0, ext.y, 0.0, 0.0));
+    let dz = mul(camRelViewProj, float4(0.0, 0.0, ext.z, 0.0));
 
     var minPx = float2(width, height);
     var maxPx = float2(-1.0, -1.0);
     var maxRevZ = 0.0;
 
-    [unroll]
     for (int i = 0; i < 8; ++i)
     {
-        let corner = float3(
-            (i & 1) != 0 ? aabbMaxCamRel.x : aabbMinCamRel.x,
-            (i & 2) != 0 ? aabbMaxCamRel.y : aabbMinCamRel.y,
-            (i & 4) != 0 ? aabbMaxCamRel.z : aabbMinCamRel.z
-        );
-        let clip = mul(camRelViewProj, float4(corner, 1.0));
+        let clip = c000
+            + ((i & 1) != 0 ? dx : float4(0.0))
+            + ((i & 2) != 0 ? dy : float4(0.0))
+            + ((i & 4) != 0 ? dz : float4(0.0));
         if (clip.w <= nearEps)
         {
             // Straddles or behind near plane: conservatively visible.

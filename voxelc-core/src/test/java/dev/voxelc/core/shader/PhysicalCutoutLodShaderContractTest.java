@@ -72,12 +72,12 @@ final class PhysicalCutoutLodShaderContractTest {
         assertTrue(common.contains("isCutoutMaskMip0("),
                 "rasterizeMicroQuadCutout must use shared isCutoutMaskMip0 helper from material_eval.slang");
 
-        CompiledArtifact setupSpirv = compiler.compile(CompileRequest.classpath(
-                "passes/quad_setup", "quadSetupMain", ShaderStage.COMPUTE, ShaderCompileOptions.spirv15()));
-        SpirvTestAssertions.assertValidSpirv(setupSpirv.bytecode());
-        SpirvTestAssertions.assertStructArrayStride(setupSpirv.bytecode(), "GeneralQuad", 80);
-        SpirvTestAssertions.assertStructArrayStride(setupSpirv.bytecode(), "FrameUniforms", 272);
-        SpirvTestAssertions.assertStructArrayStride(setupSpirv.bytecode(), "SectionMeta", 48);
+        CompiledArtifact setupGeneralSpirv = compiler.compile(CompileRequest.classpath(
+                "passes/quad_setup_general", "quadSetupGeneralMain", ShaderStage.COMPUTE, ShaderCompileOptions.spirv15()));
+        SpirvTestAssertions.assertValidSpirv(setupGeneralSpirv.bytecode());
+        SpirvTestAssertions.assertStructArrayStride(setupGeneralSpirv.bytecode(), "GeneralQuad", 80);
+        SpirvTestAssertions.assertStructArrayStride(setupGeneralSpirv.bytecode(), "FrameUniforms", 272);
+        SpirvTestAssertions.assertStructArrayStride(setupGeneralSpirv.bytecode(), "SectionMeta", 48);
     }
 
     @Test
@@ -109,19 +109,26 @@ final class PhysicalCutoutLodShaderContractTest {
         String quadSetup = Files.readString(
                 Path.of("src/main/resources/assets/voxelc/shaders/passes/quad_setup.slang"),
                 StandardCharsets.UTF_8);
-        assertFalse(quadSetup.contains("uLodProfiles"),
-                "quad_setup.slang must NOT bind uLodProfiles SSBO");
-        assertTrue(quadSetup.contains("groupshared float g_SectionElevGain;")
-                        && quadSetup.contains("evalSectionLodElevGain("),
-                "quad_setup.slang must compute section-level elevation gain once in groupshared memory");
-        int earlyCullIdx = quadSetup.indexOf("evalLodProfilePreClip(");
-        int stream1PreSetupIdx = quadSetup.indexOf("preSetupClipQuad(", quadSetup.indexOf("processStream1Quad("));
+        assertFalse(quadSetup.contains("uStaticGeneralQuads") || quadSetup.contains("uBlockAtlas"),
+                "quad_setup.slang (Stream 0 Voxel) must not reference uStaticGeneralQuads or uBlockAtlas");
+
+        String quadSetupGeneral = Files.readString(
+                Path.of("src/main/resources/assets/voxelc/shaders/passes/quad_setup_general.slang"),
+                StandardCharsets.UTF_8);
+        assertFalse(quadSetupGeneral.contains("uLodProfiles"),
+                "quad_setup_general.slang must NOT bind uLodProfiles SSBO");
+        assertTrue(quadSetupGeneral.contains("groupshared float g_SectionElevGain;")
+                        && quadSetupGeneral.contains("evalSectionLodElevGain("),
+                "quad_setup_general.slang must compute section-level elevation gain once in groupshared memory");
+        int earlyCullIdx = quadSetupGeneral.indexOf("evalLodProfilePreClip(");
+        int stream1PreSetupIdx = quadSetupGeneral.indexOf(
+                "preSetupClipQuad(", quadSetupGeneral.indexOf("processStream1Quad("));
         assertTrue(earlyCullIdx >= 0 && stream1PreSetupIdx >= 0 && earlyCullIdx < stream1PreSetupIdx,
                 "Early Micro-LOD pre-clip evaluation must run BEFORE preSetupClipQuad in processStream1Quad");
-        assertTrue(quadSetup.contains("evalLodProfilePostClip("),
-                "quad_setup.slang must invoke evalLodProfilePostClip after finalizeClipQuad");
-        assertTrue(quadSetup.contains("resolveActiveGeneralQuadCount("),
-                "quad_setup.slang must truncate culled Stream 1 suffixes using resolveActiveGeneralQuadCount");
+        assertTrue(quadSetupGeneral.contains("evalLodProfilePostClip("),
+                "quad_setup_general.slang must invoke evalLodProfilePostClip after finalizeClipQuad");
+        assertTrue(quadSetupGeneral.contains("resolveActiveGeneralQuadCount("),
+                "quad_setup_general.slang must truncate culled Stream 1 suffixes using resolveActiveGeneralQuadCount");
 
         String debugBlit = Files.readString(
                 Path.of("src/main/resources/assets/voxelc/shaders/passes/debug_blit.slang"),

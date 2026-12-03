@@ -103,15 +103,15 @@ final class QuadSetupAndPhase2OptContractTest {
         assertTrue(commonSrc.contains("WaveActiveCountBits") && commonSrc.contains("WaveActiveSum"),
                 "quad_setup_common.slang must aggregate setup and diag counters via Wave intrinsics");
 
+        assertTrue(commonSrc.contains("isScreenRectOccludedByHiZ2x2"),
+                "quad_setup_common.slang must use isScreenRectOccludedByHiZ2x2 for shared per-quad Hi-Z culling");
         String quadSetupSrc = Files.readString(
                 Path.of("src/main/resources/assets/voxelc/shaders/passes/quad_setup.slang"),
                 StandardCharsets.UTF_8);
-        assertTrue(quadSetupSrc.contains("isScreenRectOccludedByHiZ2x2"),
-                "quad_setup.slang must use isScreenRectOccludedByHiZ2x2 for per-quad Hi-Z culling");
         int hizIdx = quadSetupSrc.indexOf("tryCullQuadByHiZ(");
-        int finalizeIdx = quadSetupSrc.indexOf("finalizeClipQuad(");
+        int finalizeIdx = quadSetupSrc.indexOf("finalizeClipQuad");
         assertTrue(hizIdx >= 0 && finalizeIdx > hizIdx,
-                "quad_setup.slang must run tryCullQuadByHiZ before finalizeClipQuad");
+                "quad_setup.slang must run tryCullQuadByHiZ before finalizeClipQuad*");
 
         CompiledArtifact compiled = compiler.compile(CompileRequest.classpath(
                 "passes/quad_setup", "quadSetupMain", ShaderStage.COMPUTE, ShaderCompileOptions.spirv15()));

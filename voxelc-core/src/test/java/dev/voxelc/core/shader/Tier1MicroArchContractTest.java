@@ -101,6 +101,10 @@ final class Tier1MicroArchContractTest {
                 "passes/quad_setup", "quadSetupMain", ShaderStage.COMPUTE, ShaderCompileOptions.spirv15()));
         SpirvTestAssertions.assertValidSpirv(setup.bytecode());
 
+        CompiledArtifact setupGeneral = compiler.compile(CompileRequest.classpath(
+                "passes/quad_setup_general", "quadSetupGeneralMain", ShaderStage.COMPUTE, ShaderCompileOptions.spirv15()));
+        SpirvTestAssertions.assertValidSpirv(setupGeneral.bytecode());
+
         CompiledArtifact setupDyn = compiler.compile(CompileRequest.classpath(
                 "passes/quad_setup_dynamic", "quadSetupDynamicMain", ShaderStage.COMPUTE, ShaderCompileOptions.spirv15()));
         SpirvTestAssertions.assertValidSpirv(setupDyn.bytecode());
@@ -110,8 +114,12 @@ final class Tier1MicroArchContractTest {
                 StandardCharsets.UTF_8);
         assertFalse(setupSrc.contains("uSectionMetas[slot].voxelQuadOffset"),
                 "quad_setup.slang must reuse cached g_Meta.voxelQuadOffset instead of re-reading uSectionMetas[slot]");
-        assertFalse(setupSrc.contains("uSectionMetas[slot].generalQuadOffset"),
-                "quad_setup.slang must reuse cached g_Meta.generalQuadOffset instead of re-reading uSectionMetas[slot]");
+
+        String setupGeneralSrc = Files.readString(
+                Path.of("src/main/resources/assets/voxelc/shaders/passes/quad_setup_general.slang"),
+                StandardCharsets.UTF_8);
+        assertFalse(setupGeneralSrc.contains("uSectionMetas[slot].generalQuadOffset"),
+                "quad_setup_general.slang must reuse cached g_Meta.generalQuadOffset instead of re-reading uSectionMetas[slot]");
 
         String dynSrc = Files.readString(
                 Path.of("src/main/resources/assets/voxelc/shaders/passes/quad_setup_dynamic.slang"),
@@ -129,16 +137,17 @@ final class Tier1MicroArchContractTest {
     }
 
     @Test
-    void vulkanFrameExecutorOmitsBarrierBetweenQuadSetupAndDynamic() throws IOException {
+    void vulkanFrameExecutorOmitsBarrierBetweenQuadSetupStreamsAndDynamic() throws IOException {
         String execSrc = Files.readString(
                 Path.of("src/main/java/dev/voxelc/core/vulkan/runtime/VulkanFrameExecutor.java"),
                 StandardCharsets.UTF_8);
         int setupCall = execSrc.indexOf("recordQuadSetup(ctx,");
+        int setupGeneralCall = execSrc.indexOf("recordQuadSetupGeneral(ctx,");
         int dynCall = execSrc.indexOf("recordQuadSetupDynamic(");
-        assertTrue(setupCall > 0 && dynCall > setupCall,
-                "Expected recordQuadSetup followed by recordQuadSetupDynamic");
+        assertTrue(setupCall > 0 && setupGeneralCall > setupCall && dynCall > setupGeneralCall,
+                "Expected recordQuadSetup -> recordQuadSetupGeneral -> recordQuadSetupDynamic");
         String between = execSrc.substring(setupCall, dynCall);
         assertFalse(between.contains("emitComputeBarrier(cmd)"),
-                "Redundant emitComputeBarrier(cmd) between QUAD_SETUP and QUAD_SETUP_DYNAMIC must be removed");
+                "Redundant emitComputeBarrier(cmd) between QUAD_SETUP, QUAD_SETUP_GENERAL, and QUAD_SETUP_DYNAMIC must be removed");
     }
 }

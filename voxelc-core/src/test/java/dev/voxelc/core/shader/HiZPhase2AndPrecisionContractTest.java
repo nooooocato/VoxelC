@@ -74,17 +74,28 @@ final class HiZPhase2AndPrecisionContractTest {
 
     @Test
     void quadSetupCompilesWithConservative4x4HiZSampling() throws IOException {
-        CompiledArtifact compiled = compiler.compile(CompileRequest.classpath(
+        CompiledArtifact compiledVoxel = compiler.compile(CompileRequest.classpath(
                 "passes/quad_setup", "quadSetupMain", ShaderStage.COMPUTE, ShaderCompileOptions.spirv15())
         );
-        byte[] spirv = compiled.bytecode();
-        SpirvTestAssertions.assertValidSpirv(spirv);
-        SpirvTestAssertions.assertSpirvVersionAtLeast(spirv, 1, 5);
-        Set<String> expectedBindings = java.util.stream.Stream.concat(
-                IntStream.rangeClosed(0, 17).mapToObj(b -> "0:" + b),
+        byte[] spirvVoxel = compiledVoxel.bytecode();
+        SpirvTestAssertions.assertValidSpirv(spirvVoxel);
+        SpirvTestAssertions.assertSpirvVersionAtLeast(spirvVoxel, 1, 5);
+        Set<String> expectedVoxelBindings = IntStream.rangeClosed(0, 13)
+                .mapToObj(b -> "0:" + b)
+                .collect(java.util.stream.Collectors.toUnmodifiableSet());
+        assertEquals(expectedVoxelBindings, SpirvTestAssertions.extractDescriptorBindings(spirvVoxel));
+
+        CompiledArtifact compiledGeneral = compiler.compile(CompileRequest.classpath(
+                "passes/quad_setup_general", "quadSetupGeneralMain", ShaderStage.COMPUTE, ShaderCompileOptions.spirv15())
+        );
+        byte[] spirvGeneral = compiledGeneral.bytecode();
+        SpirvTestAssertions.assertValidSpirv(spirvGeneral);
+        SpirvTestAssertions.assertSpirvVersionAtLeast(spirvGeneral, 1, 5);
+        Set<String> expectedGeneralBindings = java.util.stream.Stream.concat(
+                IntStream.rangeClosed(0, 16).mapToObj(b -> "0:" + b),
                 java.util.stream.Stream.of("1:0")
         ).collect(java.util.stream.Collectors.toUnmodifiableSet());
-        assertEquals(expectedBindings, SpirvTestAssertions.extractDescriptorBindings(spirv));
+        assertEquals(expectedGeneralBindings, SpirvTestAssertions.extractDescriptorBindings(spirvGeneral));
 
         String backendIfacesSrc = Files.readString(
                 Path.of("src/main/resources/assets/voxelc/shaders/common/backend_interfaces.slang"),

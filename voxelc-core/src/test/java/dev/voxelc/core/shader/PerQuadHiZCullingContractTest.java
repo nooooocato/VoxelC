@@ -69,8 +69,10 @@ final class PerQuadHiZCullingContractTest {
     @Test
     void clearAndQuadSetupAndPrefixSumDeclareOccludedQuadsBindings() {
         assertEquals(8, ComputePassId.CLEAR.descriptorPlan().ssboCount());
-        assertEquals(16, ComputePassId.QUAD_SETUP.descriptorPlan().ssboCount());
-        assertEquals(2, ComputePassId.QUAD_SETUP.descriptorPlan().samplerCount());
+        assertEquals(13, ComputePassId.QUAD_SETUP.descriptorPlan().ssboCount());
+        assertEquals(1, ComputePassId.QUAD_SETUP.descriptorPlan().samplerCount());
+        assertEquals(15, ComputePassId.QUAD_SETUP_GENERAL.descriptorPlan().ssboCount());
+        assertEquals(2, ComputePassId.QUAD_SETUP_GENERAL.descriptorPlan().samplerCount());
         assertEquals(11, ComputePassId.TILE_PREFIX_SUM.descriptorPlan().ssboCount());
     }
 
@@ -86,11 +88,20 @@ final class PerQuadHiZCullingContractTest {
         CompiledArtifact quadSetup = compiler.compile(CompileRequest.classpath(
                 "passes/quad_setup", "quadSetupMain", ShaderStage.COMPUTE, ShaderCompileOptions.spirv15()));
         SpirvTestAssertions.assertValidSpirv(quadSetup.bytecode());
-        Set<String> expectedQuadSetupBindings = Stream.concat(
-                IntStream.rangeClosed(0, 17).mapToObj(b -> "0:" + b),
+        Set<String> expectedQuadSetupBindings = IntStream.rangeClosed(0, 13)
+                .mapToObj(b -> "0:" + b)
+                .collect(Collectors.toUnmodifiableSet());
+        assertEquals(expectedQuadSetupBindings, SpirvTestAssertions.extractDescriptorBindings(quadSetup.bytecode()));
+
+        CompiledArtifact quadSetupGeneral = compiler.compile(CompileRequest.classpath(
+                "passes/quad_setup_general", "quadSetupGeneralMain", ShaderStage.COMPUTE, ShaderCompileOptions.spirv15()));
+        SpirvTestAssertions.assertValidSpirv(quadSetupGeneral.bytecode());
+        Set<String> expectedQuadSetupGeneralBindings = Stream.concat(
+                IntStream.rangeClosed(0, 16).mapToObj(b -> "0:" + b),
                 Stream.of("1:0")
         ).collect(Collectors.toUnmodifiableSet());
-        assertEquals(expectedQuadSetupBindings, SpirvTestAssertions.extractDescriptorBindings(quadSetup.bytecode()));
+        assertEquals(expectedQuadSetupGeneralBindings,
+                SpirvTestAssertions.extractDescriptorBindings(quadSetupGeneral.bytecode()));
 
         CompiledArtifact prefixSum = compiler.compile(CompileRequest.classpath(
                 "passes/tile_prefix_sum", "tilePrefixSumMain", ShaderStage.COMPUTE, ShaderCompileOptions.spirv15()));
@@ -102,8 +113,8 @@ final class PerQuadHiZCullingContractTest {
         String quadSetupSrc = Files.readString(
                 Path.of("src/main/resources/assets/voxelc/shaders/passes/quad_setup.slang"),
                 StandardCharsets.UTF_8);
-        assertTrue(quadSetupSrc.contains("isScreenRectOccludedByHiZ"),
-                "quad_setup.slang must run per-quad Hi-Z culling via isScreenRectOccludedByHiZ");
+        assertTrue(quadSetupSrc.contains("tryCullQuadByHiZ"),
+                "quad_setup.slang must run per-quad Hi-Z culling via tryCullQuadByHiZ");
         assertTrue(quadSetupSrc.contains("uOccludedQuads"),
                 "quad_setup.slang must append occluded quads to uOccludedQuads");
 

@@ -292,10 +292,10 @@ public bool evalChain1dLodStretch(
     return true;
 }
 
-// Shared helper invoked by quad_setup, shading_common, and debug_blit so Visibility-Buffer
+// Shared helper invoked by quad_setup_general, shading_common, and debug_blit so Visibility-Buffer
 // UV reconstruction and wireframes match stretched 1D chains bit-for-bit.
 public void applyStream1ChainStretchIfNeeded(
-    FrameUniforms frame,
+    uint lodFlags,
     uint slot,
     float3 secOriginCamRel,
     GeneralQuad gq,
@@ -308,7 +308,6 @@ public void applyStream1ChainStretchIfNeeded(
     {
         return;
     }
-    let lodFlags = decodeFrameCutoutLodFlags(frame);
     let requiredFlags = CUTOUT_LOD_FLAG_ENABLED | CUTOUT_LOD_FLAG_DISTANCE_CULL;
     if ((lodFlags & requiredFlags) != requiredFlags)
     {
@@ -322,6 +321,19 @@ public void applyStream1ChainStretchIfNeeded(
     }
     let elevGain = evalSectionLodElevGain(secOriginCamRel);
     evalChain1dLodStretch(profile, slot, gq, elevGain, originCamRel, originCamRel, edgeU, edgeV);
+}
+
+public void applyStream1ChainStretchIfNeeded(
+    FrameUniforms frame,
+    uint slot,
+    float3 secOriginCamRel,
+    GeneralQuad gq,
+    inout float3 originCamRel,
+    inout float3 edgeU,
+    inout float3 edgeV)
+{
+    applyStream1ChainStretchIfNeeded(
+        decodeFrameCutoutLodFlags(frame), slot, secOriginCamRel, gq, originCamRel, edgeU, edgeV);
 }
 
 // Orthogonal Primitive 2: Pre-baked planeRank + facingGroup multi-plane reduction.
@@ -396,7 +408,7 @@ bool evalPlaneCollapse(
 // driven purely by LodRuleCompiler's kLodBucketHardMaxDistSq[4] (zero block semantics).
 public uint resolveActiveGeneralQuadCount(
     SectionMeta meta,
-    FrameUniforms frame,
+    uint lodFlags,
     float3 bmin,
     float3 bmax)
 {
@@ -405,7 +417,7 @@ public uint resolveActiveGeneralQuadCount(
         return meta.generalQuadCount;
     }
     let requiredFlags = CUTOUT_LOD_FLAG_ENABLED | CUTOUT_LOD_FLAG_DISTANCE_CULL;
-    if ((decodeFrameCutoutLodFlags(frame) & requiredFlags) != requiredFlags)
+    if ((lodFlags & requiredFlags) != requiredFlags)
     {
         return meta.generalQuadCount;
     }
@@ -438,9 +450,18 @@ public uint resolveActiveGeneralQuadCount(
     return min(activeCount, meta.generalQuadCount);
 }
 
+public uint resolveActiveGeneralQuadCount(
+    SectionMeta meta,
+    FrameUniforms frame,
+    float3 bmin,
+    float3 bmax)
+{
+    return resolveActiveGeneralQuadCount(meta, decodeFrameCutoutLodFlags(frame), bmin, bmax);
+}
+
 // Pre-clip Micro-LOD evaluation: pid == 0u short-circuits cleanly; active slots compose orthogonal primitives.
 public bool evalLodProfilePreClip(
-    FrameUniforms frame,
+    uint lodFlags,
     uint slot,
     uint primId,
     GeneralQuad gq,
@@ -460,7 +481,6 @@ public bool evalLodProfilePreClip(
     {
         return true;
     }
-    let lodFlags = decodeFrameCutoutLodFlags(frame);
     let profile = kLodProfiles[pid];
     let actions = profile.actionAndDist.x;
     if ((lodFlags & CUTOUT_LOD_FLAG_ENABLED) == 0u
@@ -526,9 +546,26 @@ public bool evalLodProfilePreClip(
     return true;
 }
 
+public bool evalLodProfilePreClip(
+    FrameUniforms frame,
+    uint slot,
+    uint primId,
+    GeneralQuad gq,
+    float3 secOrigin,
+    float sectionElevGain,
+    inout float3 quadOriginCamRel,
+    inout float3 quadEdgeU,
+    inout float3 quadEdgeV,
+    out CutoutLodEvalCtx ctx)
+{
+    return evalLodProfilePreClip(
+        decodeFrameCutoutLodFlags(frame), slot, primId, gq, secOrigin, sectionElevGain,
+        quadOriginCamRel, quadEdgeU, quadEdgeV, ctx);
+}
+
 // Post-clip Micro-LOD evaluation: sub-pixel cull & Cutout/Translucent -> Opaque solidification.
 public bool evalLodProfilePostClip(
-    FrameUniforms frame,
+    uint lodFlags,
     uint slot,
     GeneralQuad gq,
     float3 secOrigin,
@@ -536,14 +573,13 @@ public bool evalLodProfilePostClip(
     CutoutLodEvalCtx ctx,
     uint pixelArea,
     inout uint effectiveLayer,
-    inout RasterQuad rq)
+    inout uint rasterFlags)
 {
     let pid = getGeneralLodProfileId(gq);
     if (pid == CUTOUT_LOD_PROTECTED)
     {
         return true;
     }
-    let lodFlags = decodeFrameCutoutLodFlags(frame);
     let profile = kLodProfiles[pid];
     let actions = profile.actionAndDist.x;
     if ((lodFlags & CUTOUT_LOD_FLAG_ENABLED) == 0u || (actions & LOD_ACTION_ENABLED) == 0u)
@@ -585,8 +621,40 @@ public bool evalLodProfilePostClip(
         if (promote)
         {
             effectiveLayer = RENDER_LAYER_OPAQUE;
-            rq.rasterFlags = (RENDER_LAYER_OPAQUE & 0x3u) | (rq.rasterFlags & ~0x3u);
+            rasterFlags = (RENDER_LAYER_OPAQUE & 0x3u) | (rasterFlags & ~0x3u);
         }
     }
     return true;
+}
+
+public bool evalLodProfilePostClip(
+    uint lodFlags,
+    uint slot,
+    GeneralQuad gq,
+    float3 secOrigin,
+    float sectionElevGain,
+    CutoutLodEvalCtx ctx,
+    uint pixelArea,
+    inout uint effectiveLayer,
+    inout RasterQuad rq)
+{
+    return evalLodProfilePostClip(
+        lodFlags, slot, gq, secOrigin, sectionElevGain,
+        ctx, pixelArea, effectiveLayer, rq.rasterFlags);
+}
+
+public bool evalLodProfilePostClip(
+    FrameUniforms frame,
+    uint slot,
+    GeneralQuad gq,
+    float3 secOrigin,
+    float sectionElevGain,
+    CutoutLodEvalCtx ctx,
+    uint pixelArea,
+    inout uint effectiveLayer,
+    inout RasterQuad rq)
+{
+    return evalLodProfilePostClip(
+        decodeFrameCutoutLodFlags(frame), slot, gq, secOrigin, sectionElevGain,
+        ctx, pixelArea, effectiveLayer, rq);
 }

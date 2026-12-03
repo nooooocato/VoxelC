@@ -4,11 +4,11 @@ import common.config;
 import common.v2_types;
 import common.visibility;
 import common.quad_math;
-import common.cutout_lod;
 import common.quad_setup_common;
 
-// Pass 1a: Static Streams 0 & 1 culling, Nanite micro-quad direct scatter,
-// and Larrabee Bin 0 / Bin 1 binning with Two-Phase Hi-Z occlusion culling (Spec 3.4, 4.4, 5.1 #6).
+// Pass 1a: Stream 0 (8B greedy voxel quads) culling, Nanite micro-quad direct scatter,
+// section frustum/Hi-Z occlusion list population, and Phase-2 Stream 0 resurrection.
+// Pure voxel-only pipeline with zero bindless set=1 or Stream 1 dependencies.
 
 [[vk::binding(0, 0)]] StructuredBuffer<FrameUniforms> uFrame;
 [[vk::binding(1, 0)]] StructuredBuffer<SectionMeta> uSectionMetas;
@@ -20,90 +20,102 @@ import common.quad_setup_common;
 [[vk::binding(7, 0)]] RWStructuredBuffer<uint> uTileCounts;
 [[vk::binding(8, 0)]] RWStructuredBuffer<uint> uOccludedList;
 [[vk::binding(9, 0)]] RWStructuredBuffer<uint> uDiagCounters;
-[[vk::binding(10, 0)]] StructuredBuffer<GeneralQuad> uStaticGeneralQuads;
-[[vk::binding(11, 0)]] VisBufferRW uVisBuffer;
-[[vk::binding(12, 0)]] RWStructuredBuffer<uint> uTileTotalCounts;
-[[vk::binding(13, 0)]] StructuredBuffer<MaterialEntry> uMaterials;
-[[vk::binding(14, 0)]] StructuredBuffer<CutoutAlphaMask> uCutoutAlphaMasks;
-[[vk::binding(15, 0)]] RWStructuredBuffer<uint> uOccludedQuads;
-[[vk::binding(16, 0)]] Sampler2D<float> uHiZSampler;
-[[vk::binding(17, 0)]] Sampler2D<float4> uBlockAtlas;
-
-[[vk::binding(0, 1)]] Sampler2D<float4> g_Textures[];
+[[vk::binding(10, 0)]] VisBufferRW uVisBuffer;
+[[vk::binding(11, 0)]] RWStructuredBuffer<uint> uTileTotalCounts;
+[[vk::binding(12, 0)]] RWStructuredBuffer<uint> uOccludedQuads;
+[[vk::binding(13, 0)]] Sampler2D<float> uHiZSampler;
 
 groupshared uint g_SectionSlot;
 groupshared uint g_SectionVisible;
-groupshared uint g_ActiveGeneralQuadCount;
-groupshared float g_SectionElevGain;
-groupshared SectionMeta g_Meta;
+groupshared uint g_VoxelQuadOffset;
+groupshared uint g_VoxelQuadCount;
 groupshared float3 g_SectionOriginCamRel;
+groupshared uint g_LaneSlot[kCullLocalX];
+groupshared uint g_LaneOffset[kCullLocalX];
+groupshared float3 g_LaneOrigin[kCullLocalX];
 
-void emitToBin(FrameUniforms frame, RasterQuad rq, int4 pixelRect, uint binLayer)
+void cullAndPublishSection(uint groupIdX, uint hiZMode)
 {
-    emitQuadToBin(
-        frame, rq, pixelRect, binLayer,
-        uRasterQuads, uQuadTileRects, uSetupCountBuf, uTileCounts, uTileTotalCounts, uDiagCounters);
-}
+    g_SectionVisible = 0u;
+    let slot = resolveStaticSectionSlot(
+        uFrame[0].camSectionAndSlots.w, hiZMode, groupIdX, uOccludedList, uSectionOrder);
+    g_SectionSlot = slot;
+    if (slot >= kMaxResidentSections)
+    {
+        return;
+    }
 
-float alphaCutoffFromMode(uint mode)
-{
-    if (mode == ALPHA_CUTOFF_0_1)
+    let meta = uSectionMetas[slot];
+    if (!isSectionActive(meta) || (meta.voxelQuadCount == 0u && meta.generalQuadCount == 0u))
     {
-        return 0.1;
+        return;
     }
-    if (mode == ALPHA_CUTOFF_0_5 || mode == ALPHA_CUTOFF_DITHER)
-    {
-        return 0.5;
-    }
-    return 0.0;
-}
 
-bool tryCullQuadByHiZ(
-    FrameUniforms frame, int4 pixelRect, float maxNdcZ, uint primId, bool testHiZ, bool recordOccluded)
-{
-    if (!testHiZ)
+    let camSectionAndSlots = uFrame[0].camSectionAndSlots;
+    let camFracAndMaxDist = uFrame[0].camFracAndMaxDist;
+    let secDelta = meta.sectionCoord - camSectionAndSlots.xyz;
+    let originCamRel = float3(secDelta) * 16.0 - camFracAndMaxDist.xyz;
+    g_SectionOriginCamRel = originCamRel;
+    g_VoxelQuadOffset = meta.voxelQuadOffset;
+    g_VoxelQuadCount = meta.voxelQuadCount;
+
+    let bmin = originCamRel;
+    let bmax = originCamRel + float3(16.0, 16.0, 16.0);
+    let centerXZ = originCamRel.xz + float2(8.0, 8.0);
+    let maxDist = camFracAndMaxDist.w + 14.0;
+
+    if (dot(centerXZ, centerXZ) <= maxDist * maxDist
+        && intersectsFrustumAabbFromFrame(uFrame, bmin, bmax))
     {
-        return false;
-    }
-    if (!isScreenRectOccludedByHiZ2x2(
-            uHiZSampler, frame.hiZParams,
-            float2(pixelRect.xy), float2(pixelRect.zw), maxNdcZ))
-    {
-        return false;
-    }
-    if (recordOccluded)
-    {
-        let occCount = WaveActiveCountBits(true);
-        uint occBase = 0u;
-        if (WaveIsFirstLane())
+        let secOccluded = (hiZMode == 1u || hiZMode == 2u)
+            && isSectionOccludedByHiZ(
+                uHiZSampler, uFrame[0].camRelViewProj, uFrame[0].hiZParams,
+                bmin, bmax, uFrame[0].timingAndClip.y);
+        if (secOccluded)
         {
-            InterlockedAdd(uOccludedQuads[0], occCount, occBase);
+            if (hiZMode == 1u)
+            {
+                uint occIdx = 0u;
+                InterlockedAdd(uOccludedList[0], 1u, occIdx);
+                if (occIdx < kMaxResidentSections)
+                {
+                    uOccludedList[1u + occIdx] = slot;
+                }
+                uint prevHiZ = 0u;
+                InterlockedAdd(uDiagCounters[DIAG_HIZ_CULLED_SECTIONS], 1u, prevHiZ);
+            }
         }
-        let occIdx = WaveReadLaneFirst(occBase) + WavePrefixCountBits(true);
-        if (occIdx < kMaxOccludedQuads)
+        else
         {
-            uOccludedQuads[1u + occIdx] = primId;
-            return true;
+            g_SectionVisible = meta.voxelQuadCount > 0u ? 1u : 0u;
+            uint prevVis = 0u;
+            InterlockedAdd(uDiagCounters[DIAG_VISIBLE_SECTIONS], 1u, prevVis);
+            if (hiZMode == 2u)
+            {
+                InterlockedAdd(uDiagCounters[DIAG_HIZ_RESURRECTED_SECTIONS], 1u, prevVis);
+            }
         }
-        // Overflow: fall back to normal Phase-1 emission for zero-hole safety.
-        return false;
     }
-    return true;
+    else
+    {
+        uint prevCulled = 0u;
+        InterlockedAdd(uDiagCounters[DIAG_CULLED_SECTIONS], 1u, prevCulled);
+    }
 }
-
 
 void processStream0Quad(
-    FrameUniforms frame, uint slot, uint voxelQuadOffset, uint localIdx, float3 secOrigin,
-    bool testHiZ, bool recordOccluded)
+    uint slot, uint voxelQuadOffset, uint localIdx, float3 secOrigin)
 {
-    let q = uQuads[voxelQuadOffset + localIdx];
-    let dir = unpackQuadDir(q);
-    let pos = float3(unpackQuadPos(q));
-    let size = float2(unpackQuadSize(q));
+    QuadData qHeader;
+    qHeader.word0 = uQuads[voxelQuadOffset + localIdx].word0;
+    qHeader.word1 = 0u;
+    let dir = unpackQuadDir(qHeader);
+    let pos = float3(unpackQuadPos(qHeader));
+    let size = float2(unpackQuadSize(qHeader));
     let basis = buildPlaneBasis(dir);
     let quadOrigin = secOrigin + pos + basis.originOffset;
 
-    if (!isAxialFrontFacing(dir, quadOrigin, frame.timingAndClip.z))
+    if (!isAxialFrontFacing(dir, quadOrigin, uFrame[0].timingAndClip.z))
     {
         return;
     }
@@ -113,137 +125,48 @@ void processStream0Quad(
         quadOrigin,
         basis.tU * size.x,
         basis.tV * size.y,
-        frame.camRelViewProj,
-        frame.viewportAndTiles.xy,
-        frame.timingAndClip.y,
+        uFrame,
+        uFrame[0].viewportAndTiles.xy,
+        uFrame[0].timingAndClip.y,
         false);
 
-    if (!pre.valid || tryCullQuadByHiZ(frame, pre.pixelRect, pre.maxNdcZ, primId, testHiZ, recordOccluded))
+    let hiZMode = uFrame[0].hiZParams.x;
+    if (!pre.valid || tryCullQuadByHiZ(
+            uFrame[0].hiZParams, uHiZSampler, uOccludedQuads, pre.pixelRect, pre.maxNdcZ, primId,
+            hiZMode != 0u, hiZMode == 1u))
     {
         return;
     }
 
-    let setup = finalizeClipQuad(
+    var setup = finalizeClipQuadHomography(
         pre,
-        frame.viewportAndTiles.xy,
+        uFrame[0].viewportAndTiles.xy,
         true,
         false,
         primId,
         RENDER_LAYER_OPAQUE,
-        unpackQuadMaterialId(q));
+        0u);
 
     if (!setup.valid)
     {
         return;
     }
 
-    if (shouldMicroRasterize(setup, decodeMicroMaxPixels(frame)))
+    let viewportAndTiles = uFrame[0].viewportAndTiles;
+    if (shouldMicroRasterize(setup, decodeMicroMaxPixels(uFrame[0])))
     {
-        rasterizeMicroQuadOpaque(
-            setup.rq, setup.pixelRect, frame.viewportAndTiles, uVisBuffer, uTileTotalCounts);
+        rasterizeMicroQuadOpaqueHomography(
+            setup, viewportAndTiles, uVisBuffer, uTileTotalCounts);
         addMicroQuadDiagWave(uDiagCounters);
     }
     else
     {
-        emitToBin(frame, setup.rq, setup.pixelRect, 0u);
-    }
-}
-
-void processStream1Quad(
-    FrameUniforms frame, uint slot, uint generalQuadOffset, uint localIdx, float3 secOrigin,
-    float sectionElevGain, bool testHiZ, bool recordOccluded)
-{
-    let gq = uStaticGeneralQuads[generalQuadOffset + localIdx];
-    let renderLayer = getGeneralRenderLayer(gq);
-    let baseOriginCamRel = secOrigin + gq.origin;
-    var quadOriginCamRel = baseOriginCamRel;
-    var quadEdgeU = gq.edgeU;
-    var quadEdgeV = gq.edgeV;
-    let dirHint = getGeneralNormalDirHint(gq);
-    if (!isGeneralDoubleSided(gq)
-        && dirHint < 6u
-        && !isAxialFrontFacing(dirHint, baseOriginCamRel, frame.timingAndClip.z))
-    {
-        return;
-    }
-
-    let primId = packStaticPrimId(PRIM_STREAM_STATIC_GENERAL, slot, localIdx);
-    CutoutLodEvalCtx lodCtx;
-    if (!evalLodProfilePreClip(
-            frame, slot, primId, gq, secOrigin, sectionElevGain,
-            quadOriginCamRel, quadEdgeU, quadEdgeV, lodCtx))
-    {
-        return;
-    }
-
-    let isTriangle = isGeneralTriangle(gq);
-    let pre = preSetupClipQuad(
-        quadOriginCamRel,
-        quadEdgeU,
-        quadEdgeV,
-        frame.camRelViewProj,
-        frame.viewportAndTiles.xy,
-        frame.timingAndClip.y,
-        isTriangle);
-
-    if (!pre.valid || tryCullQuadByHiZ(frame, pre.pixelRect, pre.maxNdcZ, primId, testHiZ, recordOccluded))
-    {
-        return;
-    }
-
-    var setup = finalizeClipQuad(
-        pre,
-        frame.viewportAndTiles.xy,
-        isGeneralDoubleSided(gq),
-        isTriangle,
-        primId,
-        renderLayer,
-        gq.materialId);
-
-    if (!setup.valid)
-    {
-        return;
-    }
-
-    var effectiveLayer = renderLayer;
-    if (!evalLodProfilePostClip(
-            frame, slot, gq, secOrigin, sectionElevGain, lodCtx, setup.pixelArea, effectiveLayer, setup.rq))
-    {
-        return;
-    }
-
-    if (effectiveLayer == RENDER_LAYER_OPAQUE && shouldMicroRasterize(setup, decodeMicroMaxPixels(frame)))
-    {
-        rasterizeMicroQuadOpaque(
-            setup.rq, setup.pixelRect, frame.viewportAndTiles, uVisBuffer, uTileTotalCounts);
-        addMicroQuadDiagWave(uDiagCounters);
-    }
-    else if (effectiveLayer == RENDER_LAYER_CUTOUT && shouldMicroRasterize(setup, decodeMicroCutoutMaxPixels(frame)))
-    {
-        let maskId = isGeneralLodCanStretch(gq) ? 0u : getCutoutMaskId(gq, uMaterials);
-        let cutoff = alphaCutoffFromMode(getGeneralAlphaCutoffMode(gq));
-        let texSlot = getGeneralTextureSlot(gq);
-        if (texSlot == 0u)
-        {
-            rasterizeMicroQuadCutout(
-                setup.rq, setup.pixelRect, frame.viewportAndTiles,
-                gq.uvOrigin, gq.uvAxisU, gq.uvAxisV, maskId, cutoff,
-                uCutoutAlphaMasks, uBlockAtlas, uVisBuffer, uTileTotalCounts, uDiagCounters);
-        }
-        else
-        {
-            rasterizeMicroQuadCutout(
-                setup.rq, setup.pixelRect, frame.viewportAndTiles,
-                gq.uvOrigin, gq.uvAxisU, gq.uvAxisV, maskId, cutoff,
-                uCutoutAlphaMasks, g_Textures[NonUniformResourceIndex(texSlot)],
-                uVisBuffer, uTileTotalCounts, uDiagCounters);
-        }
-        addMicroQuadDiagWave(uDiagCounters);
-    }
-    else
-    {
-        let binLayer = effectiveLayer == RENDER_LAYER_TRANSLUCENT ? 1u : 0u;
-        emitToBin(frame, setup.rq, setup.pixelRect, binLayer);
+        let materialId = uQuads[voxelQuadOffset + localIdx].word1 & 0xFFFFu;
+        setup.rasterFlags = (RENDER_LAYER_OPAQUE & 0x3u) | ((materialId & 0x3FFFFFFFu) << 2u);
+        emitHomographyQuadToBin(
+            uFrame[0].binAndDebug.w, viewportAndTiles, uFrame[0].hiZParams.x,
+            setup, 0u,
+            uRasterQuads, uQuadTileRects, uSetupCountBuf, uTileCounts, uTileTotalCounts, uDiagCounters);
     }
 }
 
@@ -251,9 +174,11 @@ void processStream1Quad(
 [numthreads(kCullLocalX, 1, 1)]
 void quadSetupMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
 {
-    let frame = uFrame[0];
-    let hiZMode = frame.hiZParams.x;
+    let hiZMode = uFrame[0].hiZParams.x;
     let occSectionCount = (hiZMode == 2u) ? min(uOccludedList[0], kMaxResidentSections) : 0u;
+
+    var loopStart = gtid;
+    var loopEnd = 0u;
 
     if (hiZMode == 2u && wgid.x >= occSectionCount)
     {
@@ -262,136 +187,41 @@ void quadSetupMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
         if (quadIdx < occQuads)
         {
             let primId = uOccludedQuads[1u + quadIdx];
-            let streamType = unpackPrimStreamType(primId);
-            let slot = unpackPrimOwnerSlot(primId);
-            let localIdx = unpackPrimLocalIndex(primId);
-            if (slot < kMaxResidentSections)
+            if (unpackPrimStreamType(primId) == PRIM_STREAM_STATIC_VOXEL)
             {
-                let meta = uSectionMetas[slot];
-                let secDelta = meta.sectionCoord - frame.camSectionAndSlots.xyz;
-                let secOrigin = float3(secDelta) * 16.0 - frame.camFracAndMaxDist.xyz;
-                if (streamType == PRIM_STREAM_STATIC_VOXEL)
+                let occSlot = unpackPrimOwnerSlot(primId);
+                if (occSlot < kMaxResidentSections)
                 {
-                    processStream0Quad(frame, slot, meta.voxelQuadOffset, localIdx, secOrigin, true, false);
-                }
-                else if (streamType == PRIM_STREAM_STATIC_GENERAL)
-                {
-                    let secElevGain = evalSectionLodElevGain(secOrigin);
-                    processStream1Quad(
-                        frame, slot, meta.generalQuadOffset, localIdx, secOrigin, secElevGain, true, false);
-                }
-            }
-        }
-        return;
-    }
-
-    if (gtid == 0u)
-    {
-        g_SectionVisible = 0u;
-        g_ActiveGeneralQuadCount = 0u;
-        let activeSlots = min(uint(max(frame.camSectionAndSlots.w, 0)), kMaxResidentSections);
-        var slot = kNoTileSentinel;
-
-        if (hiZMode == 2u)
-        {
-            let occCount = uOccludedList[0];
-            if (wgid.x < occCount)
-            {
-                slot = uOccludedList[1u + wgid.x];
-            }
-        }
-        else if (wgid.x < activeSlots)
-        {
-            slot = uSectionOrder[wgid.x];
-        }
-
-        g_SectionSlot = slot;
-        if (slot < kMaxResidentSections)
-        {
-            let meta = uSectionMetas[slot];
-            g_Meta = meta;
-            if (isSectionActive(meta) && (meta.voxelQuadCount > 0u || meta.generalQuadCount > 0u))
-            {
-                let secDelta = meta.sectionCoord - frame.camSectionAndSlots.xyz;
-                let originCamRel = float3(secDelta) * 16.0 - frame.camFracAndMaxDist.xyz;
-                g_SectionOriginCamRel = originCamRel;
-
-                let bmin = originCamRel;
-                let bmax = originCamRel + float3(16.0, 16.0, 16.0);
-                let centerXZ = originCamRel.xz + float2(8.0, 8.0);
-                let maxDist = frame.camFracAndMaxDist.w + 14.0;
-
-                if (dot(centerXZ, centerXZ) <= maxDist * maxDist
-                    && intersectsFrustumAabb(frame.frustumPlanes, bmin, bmax))
-                {
-                    if (hiZMode == 1u
-                        && isSectionOccludedByHiZ(
-                            uHiZSampler, frame.camRelViewProj, frame.hiZParams,
-                            bmin, bmax, frame.timingAndClip.y))
-                    {
-                        uint occIdx = 0u;
-                        InterlockedAdd(uOccludedList[0], 1u, occIdx);
-                        if (occIdx < kMaxResidentSections)
-                        {
-                            uOccludedList[1u + occIdx] = slot;
-                        }
-                        uint prevHiZ = 0u;
-                        InterlockedAdd(uDiagCounters[DIAG_HIZ_CULLED_SECTIONS], 1u, prevHiZ);
-                    }
-                    else if (hiZMode == 2u
-                        && isSectionOccludedByHiZ(
-                            uHiZSampler, frame.camRelViewProj, frame.hiZParams,
-                            bmin, bmax, frame.timingAndClip.y))
-                    {
-                        // Still occluded by freshly built Phase-1 Hi-Z: do not resurrect.
-                    }
-                    else
-                    {
-                        g_SectionVisible = 1u;
-                        g_SectionElevGain = evalSectionLodElevGain(originCamRel);
-                        g_ActiveGeneralQuadCount = resolveActiveGeneralQuadCount(meta, frame, bmin, bmax);
-                        uint prevVis = 0u;
-                        InterlockedAdd(uDiagCounters[DIAG_VISIBLE_SECTIONS], 1u, prevVis);
-                        if (hiZMode == 2u)
-                        {
-                            InterlockedAdd(uDiagCounters[DIAG_HIZ_RESURRECTED_SECTIONS], 1u, prevVis);
-                        }
-                    }
-                }
-                else
-                {
-                    uint prevCulled = 0u;
-                    InterlockedAdd(uDiagCounters[DIAG_CULLED_SECTIONS], 1u, prevCulled);
+                    let occMeta = uSectionMetas[occSlot];
+                    let secDelta = occMeta.sectionCoord - uFrame[0].camSectionAndSlots.xyz;
+                    g_LaneSlot[gtid] = occSlot;
+                    g_LaneOffset[gtid] = occMeta.voxelQuadOffset;
+                    g_LaneOrigin[gtid] = float3(secDelta) * 16.0 - uFrame[0].camFracAndMaxDist.xyz;
+                    loopStart = unpackPrimLocalIndex(primId);
+                    loopEnd = loopStart + 1u;
                 }
             }
         }
     }
-
-    GroupMemoryBarrierWithGroupSync();
-    if (g_SectionVisible == 0u)
+    else
     {
-        return;
+        if (gtid == 0u)
+        {
+            cullAndPublishSection(wgid.x, hiZMode);
+        }
+        GroupMemoryBarrierWithGroupSync();
+        if (g_SectionVisible == 0u)
+        {
+            return;
+        }
+        g_LaneSlot[gtid] = g_SectionSlot;
+        g_LaneOffset[gtid] = g_VoxelQuadOffset;
+        g_LaneOrigin[gtid] = g_SectionOriginCamRel;
+        loopEnd = g_VoxelQuadCount;
     }
 
-    let meta = g_Meta;
-    let secOrigin = g_SectionOriginCamRel;
-    let slot = g_SectionSlot;
-    let testPerQuadHiZ = (hiZMode == 1u) || (hiZMode == 2u);
-    let recordPerQuadHiZ = (hiZMode == 1u);
-
-    // 1. Stream 0 (Opaque 8B greedy voxel quads) runs BEFORE Stream 1 (Spec 4.4).
-    for (uint i = gtid; i < meta.voxelQuadCount; i += kCullLocalX)
+    for (uint i = loopStart; i < loopEnd; i += kCullLocalX)
     {
-        processStream0Quad(frame, slot, meta.voxelQuadOffset, i, secOrigin, testPerQuadHiZ, recordPerQuadHiZ);
-    }
-
-    // 2. Stream 1 (Static 80B GeneralQuads: opaque, cutout, translucent) with suffix truncation.
-    let activeGeneralCount = g_ActiveGeneralQuadCount;
-    let sectionElevGain = g_SectionElevGain;
-    for (uint i = gtid; i < activeGeneralCount; i += kCullLocalX)
-    {
-        processStream1Quad(
-            frame, slot, meta.generalQuadOffset, i, secOrigin, sectionElevGain,
-            testPerQuadHiZ, recordPerQuadHiZ);
+        processStream0Quad(g_LaneSlot[gtid], g_LaneOffset[gtid], i, g_LaneOrigin[gtid]);
     }
 }

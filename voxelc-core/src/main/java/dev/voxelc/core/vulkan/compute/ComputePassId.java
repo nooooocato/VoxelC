@@ -289,8 +289,8 @@ public enum ComputePassId {
                     .build()
     );
 
-    /** Total number of core compute passes defined in Spec Section 3.4. */
-    public static final int PASS_COUNT = 12;
+    /** Total number of compute passes (including Stream 0 / Stream 1 split setup). */
+    public static final int PASS_COUNT = values().length;
 
     private final String shaderPath;
     private final String entryPoint;

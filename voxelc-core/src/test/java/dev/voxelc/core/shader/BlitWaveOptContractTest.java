@@ -111,5 +111,7 @@ final class BlitWaveOptContractTest {
                 "blit_voxel.slang must factor 3x3 LightGrid fetch into sampleLightGrid3x3(...)");
         assertTrue(readFirstClIdx > uniformVoxelIdx,
                 "blit_voxel.slang must broadcast coalesced 3x3 LightGrid values via WaveReadLaneFirst(...)");
+        assertTrue(src.contains("evalBSpline3x3RowAccum("),
+                "blit_voxel.slang must stream-accumulate 3x3 LightGrid B-spline weights row-by-row to stay <= 64 VGPRs");
     }
 }

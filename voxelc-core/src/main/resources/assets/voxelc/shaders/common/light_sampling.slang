@@ -204,6 +204,39 @@ public float2 evalBSpline3x3SeamlessLight(
         evalBSpline3x3Float(l00.y, lV0.y, l10.y, lU0.y, lC.y, lU1.y, l01.y, lV1.y, l11.y, t));
 }
 
+// Evaluates one outer row (V0 or V1) of the 3x3 seamless B-spline light stencil without keeping
+// the opposite outer row live in registers.
+public float2 evalBSpline3x3RowAccum(
+    float2 row0,
+    float2 row1,
+    float2 row2,
+    float2 cL,
+    float2 lC,
+    float2 lU0,
+    float2 lU1,
+    bool bU0,
+    bool bU1,
+    bool isDark,
+    float2 emitFloor,
+    float3 wx,
+    float wy)
+{
+    if (isDark)
+    {
+        let lL = max(row0, emitFloor);
+        let lV = max(row1, emitFloor);
+        let lR = max(row2, emitFloor);
+        return (lL * wx.x + lV * wx.y + lR * wx.z) * wy;
+    }
+    let bV = (row1.x <= 0.0 && row1.y <= 0.0);
+    let lV = max(fixZeroLightNeighbor(cL, row1), emitFloor);
+    let dLFb = (!bU0 && bV) ? lU0 : ((bU0 && !bV) ? lV : lC);
+    let dRFb = (!bU1 && bV) ? lU1 : ((bU1 && !bV) ? lV : lC);
+    let lL = max(fixZeroLightNeighbor(dLFb, (bU0 && bV) ? float2(0.0, 0.0) : row0), emitFloor);
+    let lR = max(fixZeroLightNeighbor(dRFb, (bU1 && bV) ? float2(0.0, 0.0) : row2), emitFloor);
+    return (lL * wx.x + lV * wx.y + lR * wx.z) * wy;
+}
+
 // Unified GPU 3x3 Quadratic B-Spline light sampler for Stream 1 surfaces (dirt_path, beds,
 // slabs, stairs, fences). Steps +0.01 outward so flush outer faces (1.0) cross into pos+face
 // while inset faces (dirt_path 0.9375, beds 0.5625, slabs 0.5) stay in their own lit cell;

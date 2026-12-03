@@ -50,9 +50,9 @@ final class TranslucentShaderContractTest {
         String src = Files.readString(path, StandardCharsets.UTF_8);
         assertFalse(src.contains("g_TileColor"),
                 "raster_translucent.slang must not allocate groupshared g_TileColor[512]");
-        assertTrue(src.contains("resolveRawGeneralQuadCoalesced("),
-                "raster_translucent.slang must use WaveActiveAllEqual uniform-warp GeneralQuad coalescing during Stage 2 alpha pruning");
-        assertTrue(src.contains("sampleGeneralQuadAlpha("),
+        assertTrue(src.contains("resolveTranslucentAlphaMetaWarp("),
+                "raster_translucent.slang must hoist Stage 2 GeneralQuad alpha metadata once per warp");
+        assertTrue(src.contains("sampleTranslucentAlpha("),
                 "raster_translucent.slang must prune zero-alpha pixels before K-buffer insertion");
     }
 

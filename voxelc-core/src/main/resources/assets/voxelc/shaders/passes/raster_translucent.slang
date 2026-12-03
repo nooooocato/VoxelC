@@ -275,6 +275,9 @@ void rasterTranslucentMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
                 continue;
             }
             let batchQuadIdx = g_TransBatchQuadIdx[q];
+            let alphaMeta = resolveTranslucentAlphaMetaWarp(
+                g_TransBatch[q].primId, uSectionMetas, uStaticGeneralQuads, uDynamicGeneralQuads);
+            let alphaTexSlot = getTranslucentAlphaTexSlot(alphaMeta);
             while (sbMask != 0u)
             {
                 let sb = firstbitlow(sbMask);
@@ -299,19 +302,9 @@ void rasterTranslucentMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
                                 g_TransBatch[q].invH_row1,
                                 g_TransBatch[q].invH_row2,
                                 p.xy, duvDx, duvDy);
-                            bool isDyn;
-                            let gq = resolveRawGeneralQuadCoalesced(
-                                g_TransBatch[q].primId,
-                                uSectionMetas, uStaticGeneralQuads, uDynamicGeneralQuads,
-                                isDyn);
-                            let texSlot = getGeneralTextureSlot(gq);
-                            let alpha = sampleGeneralQuadAlpha(
-                                gq, uv, duvDx, duvDy, isDyn, TranslucentAlbedoSampler(texSlot));
-                            let cutoffMode = getGeneralAlphaCutoffMode(gq);
-                            let minAlpha = cutoffMode == ALPHA_CUTOFF_NONE
-                                ? (1.0 / 255.0)
-                                : (cutoffMode == ALPHA_CUTOFF_0_1 ? 0.1 : 0.5);
-                            if (alpha >= minAlpha)
+                            let alpha = sampleTranslucentAlpha(
+                                alphaMeta, uv, duvDx, duvDy, TranslucentAlbedoSampler(alphaTexSlot));
+                            if (alpha >= alphaMeta.minAlpha)
                             {
                                 insertKBufferLayer(halfIdx, fragDepth, batchQuadIdx);
                             }

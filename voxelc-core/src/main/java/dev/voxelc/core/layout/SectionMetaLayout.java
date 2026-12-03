@@ -6,12 +6,12 @@ import java.util.Objects;
 import java.util.function.IntUnaryOperator;
 
 /**
- * {@code SectionMeta} binary layout (48 bytes, 16-byte aligned, {@code std430}) matching Spec Section 2.3.
+ * {@code SectionMeta} binary layout (64 bytes, 16-byte aligned, {@code std430}) matching FR-1.
  */
 public final class SectionMetaLayout {
 
     /** Size in bytes of one {@code SectionMeta} struct. */
-    public static final int BYTE_SIZE = 48;
+    public static final int BYTE_SIZE = 64;
     /** Alignment in bytes of {@code SectionMeta}. */
     public static final int ALIGNMENT = 16;
 
@@ -27,12 +27,20 @@ public final class SectionMetaLayout {
     public static final int OFFSET_GENERAL_QUAD_COUNT = 24;
     /** Offset of reserved {@code uint occupancyOffset} (4B, {@code sectionSlot * 64} uint64 words). */
     public static final int OFFSET_OCCUPANCY_OFFSET = 28;
-    /** Offset of {@code uint lodAndFlags} (4B: {@code [1:0]} LOD, {@code [2]} active, {@code [3]} translucent). */
+    /** Offset of {@code uint lodAndFlags} (4B: {@code [2:0]} LOD, {@code [3..6]} flags). */
     public static final int OFFSET_LOD_AND_FLAGS = 32;
     /** Offset of {@code uint lightGridSlot} (4B). */
     public static final int OFFSET_LIGHT_GRID_SLOT = 36;
-    /** Offset of zero-padded {@code uint2 reserved} (8B). */
+    /** Offset of Stream 1 prefix bounds {@code uint2 reserved} (8B). */
     public static final int OFFSET_RESERVED = 40;
+    /** Offset of packed Stream 0 cumulative direction ends {@code [dirEnd0, dirEnd1]} (4B). */
+    public static final int OFFSET_VOXEL_DIR_END_01 = 48;
+    /** Offset of packed Stream 0 cumulative direction ends {@code [dirEnd2, dirEnd3]} (4B). */
+    public static final int OFFSET_VOXEL_DIR_END_23 = 52;
+    /** Offset of packed Stream 0 cumulative direction ends {@code [dirEnd4, dirEnd5]} (4B). */
+    public static final int OFFSET_VOXEL_DIR_END_45 = 56;
+    /** Offset of {@code uniformLightAndReserved} (4B: {@code [7:0]} uniform light, {@code [31:8]} reserved). */
+    public static final int OFFSET_UNIFORM_LIGHT_AND_RESERVED = 60;
 
     /** Reserved {@code OccupancyBitmap} uint64 word count per section. */
     public static final int OCCUPANCY_WORDS_PER_SECTION = 64;
@@ -43,14 +51,16 @@ public final class SectionMetaLayout {
     /** Per-section 256-entry ARGB {@code BiomePalette} byte size (1,024B). */
     public static final int BIOME_PALETTE_BYTES_PER_SECTION = 1_024;
 
-    /** Bitmask for reserved LOD bits {@code [1:0]}. */
-    public static final int LOD_MASK = 0x3;
-    /** Flag bit 2: section is active and resident. */
-    public static final int FLAG_ACTIVE = 1 << 2;
-    /** Flag bit 3: section contains translucent Stream 1 quads. */
-    public static final int FLAG_HAS_TRANSLUCENT = 1 << 3;
-    /** Flag bit 4: {@code reserved.xy} holds valid monotonic Stream 1 Cutout LOD prefix bounds. */
-    public static final int FLAG_HAS_STREAM1_BOUNDS = 1 << 4;
+    /** Bitmask for reserved LOD bits {@code [2:0]} ({@code 0..7}). */
+    public static final int LOD_MASK = 0x7;
+    /** Flag bit 3: section is active and resident. */
+    public static final int FLAG_ACTIVE = 1 << 3;
+    /** Flag bit 4: section contains translucent Stream 1 quads. */
+    public static final int FLAG_HAS_TRANSLUCENT = 1 << 4;
+    /** Flag bit 5: {@code reserved.xy} holds valid monotonic Stream 1 Cutout LOD prefix bounds. */
+    public static final int FLAG_HAS_STREAM1_BOUNDS = 1 << 5;
+    /** Flag bit 6: section's 18x18x18 LightGrid is uniform; {@code uniformLightAndReserved[7:0]} holds light. */
+    public static final int FLAG_UNIFORM_LIGHT = 1 << 6;
 
     /**
      * Packed Stream 1 bucket prefix boundaries stored inside {@code SectionMeta.reserved.xy}
@@ -68,20 +78,24 @@ public final class SectionMetaLayout {
     }
 
     /**
-     * Immutable CPU mirror of the 48-byte {@code SectionMeta} GPU struct.
+     * Immutable CPU mirror of the 64-byte {@code SectionMeta} GPU struct.
      *
-     * @param sectionX          world section X coordinate
-     * @param sectionY          world section Y coordinate
-     * @param sectionZ          world section Z coordinate
-     * @param voxelQuadOffset   start index in {@code QuadData[]} (Stream 0)
-     * @param voxelQuadCount    count of Stream 0 quads
-     * @param generalQuadOffset start index in {@code staticGeneralQuads[]} (Stream 1)
-     * @param generalQuadCount  count of Stream 1 quads
-     * @param occupancyOffset   reserved offset into {@code OccupancyBitmap[]} ({@code sectionSlot * 64})
-     * @param lodAndFlags       packed {@code lodAndFlags} word
-     * @param lightGridSlot     index into {@code LightGrid[]} (equals {@code sectionSlot})
-     * @param stream1BoundsLow  packed {@code uint16[2]} Stream 1 survival prefix ends {@code (p0, p1)}
-     * @param stream1BoundsHigh packed {@code uint16[2]} Stream 1 survival prefix ends {@code (p2, p3)}
+     * @param sectionX                world section X coordinate
+     * @param sectionY                world section Y coordinate
+     * @param sectionZ                world section Z coordinate
+     * @param voxelQuadOffset         start index in {@code QuadData[]} (Stream 0)
+     * @param voxelQuadCount          count of Stream 0 quads
+     * @param generalQuadOffset       start index in {@code staticGeneralQuads[]} (Stream 1)
+     * @param generalQuadCount        count of Stream 1 quads
+     * @param occupancyOffset         reserved offset into {@code OccupancyBitmap[]} ({@code sectionSlot * 64})
+     * @param lodAndFlags             packed {@code lodAndFlags} word
+     * @param lightGridSlot           index into {@code LightGrid[]} (equals {@code sectionSlot})
+     * @param stream1BoundsLow        packed {@code uint16[2]} Stream 1 survival prefix ends {@code (p0, p1)}
+     * @param stream1BoundsHigh       packed {@code uint16[2]} Stream 1 survival prefix ends {@code (p2, p3)}
+     * @param voxelDirEnd01           packed {@code uint16[2]} Stream 0 cumulative direction ends {@code (dir0, dir1)}
+     * @param voxelDirEnd23           packed {@code uint16[2]} Stream 0 cumulative direction ends {@code (dir2, dir3)}
+     * @param voxelDirEnd45           packed {@code uint16[2]} Stream 0 cumulative direction ends {@code (dir4, dir5)}
+     * @param uniformLightAndReserved {@code [7:0]} packed uniform {@code (sky << 4) | block}, {@code [31:8]} reserved
      */
     public record SectionMeta(
             int sectionX,
@@ -95,9 +109,13 @@ public final class SectionMetaLayout {
             int lodAndFlags,
             int lightGridSlot,
             int stream1BoundsLow,
-            int stream1BoundsHigh
+            int stream1BoundsHigh,
+            int voxelDirEnd01,
+            int voxelDirEnd23,
+            int voxelDirEnd45,
+            int uniformLightAndReserved
     ) {
-        /** Backward-compatible constructor with zeroed {@code reserved} Stream 1 prefix bounds. */
+        /** Backward-compatible constructor with zeroed Stream 1 bounds, direction ends, and uniform light. */
         public SectionMeta(
                 int sectionX,
                 int sectionY,
@@ -114,20 +132,43 @@ public final class SectionMetaLayout {
                     voxelQuadOffset, voxelQuadCount,
                     generalQuadOffset, generalQuadCount,
                     occupancyOffset, lodAndFlags, lightGridSlot,
-                    0, 0);
+                    0, 0, 0, 0, 0, 0);
+        }
+
+        /** Backward-compatible constructor with Stream 1 bounds and zeroed direction ends / uniform light. */
+        public SectionMeta(
+                int sectionX,
+                int sectionY,
+                int sectionZ,
+                int voxelQuadOffset,
+                int voxelQuadCount,
+                int generalQuadOffset,
+                int generalQuadCount,
+                int occupancyOffset,
+                int lodAndFlags,
+                int lightGridSlot,
+                int stream1BoundsLow,
+                int stream1BoundsHigh
+        ) {
+            this(sectionX, sectionY, sectionZ,
+                    voxelQuadOffset, voxelQuadCount,
+                    generalQuadOffset, generalQuadCount,
+                    occupancyOffset, lodAndFlags, lightGridSlot,
+                    stream1BoundsLow, stream1BoundsHigh,
+                    0, 0, 0, 0);
         }
     }
 
     /**
      * Packs {@code lodAndFlags} from reserved LOD bits and section flags.
      *
-     * @param lod            reserved LOD level in {@code [0, 3]}
+     * @param lod            reserved LOD level in {@code [0, 7]}
      * @param active         whether section is active
      * @param hasTranslucent whether section has translucent geometry
      * @return packed {@code lodAndFlags} word
      */
     public static int packLodAndFlags(int lod, boolean active, boolean hasTranslucent) {
-        return packLodAndFlags(lod, active, hasTranslucent, false);
+        return packLodAndFlags(lod, active, hasTranslucent, false, false);
     }
 
     /**
@@ -135,16 +176,88 @@ public final class SectionMetaLayout {
      */
     public static int packLodAndFlags(
             int lod, boolean active, boolean hasTranslucent, boolean hasStream1Bounds) {
-        LayoutBuffers.requireRange("lod", lod, 0, 3);
+        return packLodAndFlags(lod, active, hasTranslucent, hasStream1Bounds, false);
+    }
+
+    /**
+     * Packs {@code lodAndFlags} with all section flags including {@link #FLAG_UNIFORM_LIGHT}.
+     *
+     * @param lod              reserved LOD level in {@code [0, 7]}
+     * @param active           whether section is active
+     * @param hasTranslucent   whether section has translucent geometry
+     * @param hasStream1Bounds whether {@code reserved.xy} holds Stream 1 prefix bounds
+     * @param uniformLight     whether the section's 18x18x18 light grid is strictly uniform
+     * @return packed {@code lodAndFlags} word
+     */
+    public static int packLodAndFlags(
+            int lod,
+            boolean active,
+            boolean hasTranslucent,
+            boolean hasStream1Bounds,
+            boolean uniformLight
+    ) {
+        LayoutBuffers.requireRange("lod", lod, 0, LOD_MASK);
         return lod
                 | (active ? FLAG_ACTIVE : 0)
                 | (hasTranslucent ? FLAG_HAS_TRANSLUCENT : 0)
-                | (hasStream1Bounds ? FLAG_HAS_STREAM1_BOUNDS : 0);
+                | (hasStream1Bounds ? FLAG_HAS_STREAM1_BOUNDS : 0)
+                | (uniformLight ? FLAG_UNIFORM_LIGHT : 0);
     }
 
     /** @param lodAndFlags packed word @return {@code true} if Stream 1 prefix bounds are packed. */
     public static boolean hasStream1Bounds(int lodAndFlags) {
         return (lodAndFlags & FLAG_HAS_STREAM1_BOUNDS) != 0;
+    }
+
+    /** @param lodAndFlags packed word @return {@code true} if {@link #FLAG_UNIFORM_LIGHT} is set. */
+    public static boolean hasUniformLight(int lodAndFlags) {
+        return (lodAndFlags & FLAG_UNIFORM_LIGHT) != 0;
+    }
+
+    /**
+     * Packs two 16-bit cumulative Stream 0 direction end counts into one 32-bit word.
+     *
+     * @param endLow  first cumulative end count in {@code [0, 65535]}
+     * @param endHigh second cumulative end count in {@code [0, 65535]}
+     * @return packed {@code uint16[2]} word
+     */
+    public static int packDirEndPair(int endLow, int endHigh) {
+        LayoutBuffers.requireRange("endLow", endLow, 0, 0xFFFF);
+        LayoutBuffers.requireRange("endHigh", endHigh, 0, 0xFFFF);
+        return (endLow & 0xFFFF) | ((endHigh & 0xFFFF) << 16);
+    }
+
+    /** @param packedDirEndPair packed word @return low 16-bit cumulative direction end count. */
+    public static int unpackDirEndLow(int packedDirEndPair) {
+        return packedDirEndPair & 0xFFFF;
+    }
+
+    /** @param packedDirEndPair packed word @return high 16-bit cumulative direction end count. */
+    public static int unpackDirEndHigh(int packedDirEndPair) {
+        return (packedDirEndPair >>> 16) & 0xFFFF;
+    }
+
+    /**
+     * Packs uniform block/sky light nibbles into bits {@code [7:0]} as {@code (sky << 4) | block}.
+     *
+     * @param blockLight block light in {@code [0, 15]}
+     * @param skyLight   sky light in {@code [0, 15]}
+     * @return packed {@code uniformLightAndReserved} word with upper bits {@code [31:8]} zeroed
+     */
+    public static int packUniformLight(int blockLight, int skyLight) {
+        LayoutBuffers.requireRange("blockLight", blockLight, 0, 15);
+        LayoutBuffers.requireRange("skyLight", skyLight, 0, 15);
+        return (blockLight & 0xF) | ((skyLight & 0xF) << 4);
+    }
+
+    /** @param uniformLightAndReserved packed word @return uniform block light in {@code [0, 15]}. */
+    public static int unpackUniformBlockLight(int uniformLightAndReserved) {
+        return uniformLightAndReserved & 0xF;
+    }
+
+    /** @param uniformLightAndReserved packed word @return uniform sky light in {@code [0, 15]}. */
+    public static int unpackUniformSkyLight(int uniformLightAndReserved) {
+        return (uniformLightAndReserved >>> 4) & 0xF;
     }
 
     /**
@@ -250,10 +363,14 @@ public final class SectionMetaLayout {
         buf.putInt(byteOffset + OFFSET_LIGHT_GRID_SLOT, meta.lightGridSlot());
         buf.putInt(byteOffset + OFFSET_RESERVED, meta.stream1BoundsLow());
         buf.putInt(byteOffset + OFFSET_RESERVED + 4, meta.stream1BoundsHigh());
+        buf.putInt(byteOffset + OFFSET_VOXEL_DIR_END_01, meta.voxelDirEnd01());
+        buf.putInt(byteOffset + OFFSET_VOXEL_DIR_END_23, meta.voxelDirEnd23());
+        buf.putInt(byteOffset + OFFSET_VOXEL_DIR_END_45, meta.voxelDirEnd45());
+        buf.putInt(byteOffset + OFFSET_UNIFORM_LIGHT_AND_RESERVED, meta.uniformLightAndReserved());
     }
 
     /**
-     * Writes 48 zero bytes (used to clear evicted section slots).
+     * Writes 64 zero bytes (used to clear evicted section slots).
      *
      * @param buf        target little-endian buffer
      * @param byteOffset starting byte offset
@@ -286,7 +403,11 @@ public final class SectionMetaLayout {
                 buf.getInt(byteOffset + OFFSET_LOD_AND_FLAGS),
                 buf.getInt(byteOffset + OFFSET_LIGHT_GRID_SLOT),
                 buf.getInt(byteOffset + OFFSET_RESERVED),
-                buf.getInt(byteOffset + OFFSET_RESERVED + 4)
+                buf.getInt(byteOffset + OFFSET_RESERVED + 4),
+                buf.getInt(byteOffset + OFFSET_VOXEL_DIR_END_01),
+                buf.getInt(byteOffset + OFFSET_VOXEL_DIR_END_23),
+                buf.getInt(byteOffset + OFFSET_VOXEL_DIR_END_45),
+                buf.getInt(byteOffset + OFFSET_UNIFORM_LIGHT_AND_RESERVED)
         );
     }
 }

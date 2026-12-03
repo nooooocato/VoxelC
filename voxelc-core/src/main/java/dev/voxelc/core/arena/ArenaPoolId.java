@@ -15,7 +15,7 @@ public enum ArenaPoolId {
     QUAD_DATA(QuadData.BYTE_SIZE),
     /** Stream 1 static general quads (80B each). */
     STATIC_GENERAL_QUAD(GeneralQuadLayout.BYTE_SIZE),
-    /** Per-section metadata (48B each). */
+    /** Per-section metadata (64B each). */
     SECTION_META(SectionMetaLayout.BYTE_SIZE),
     /** Reserved per-section 4096-bit occupancy bitmap (512B each). */
     OCCUPANCY_BITMAP(SectionMetaLayout.OCCUPANCY_BYTES_PER_SECTION),

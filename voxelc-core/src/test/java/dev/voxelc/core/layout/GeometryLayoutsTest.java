@@ -14,7 +14,7 @@ class GeometryLayoutsTest {
 
     @Test
     void sectionMetaLayoutExactOffsetsAndFlags() {
-        assertEquals(48, SectionMetaLayout.BYTE_SIZE);
+        assertEquals(64, SectionMetaLayout.BYTE_SIZE);
         assertEquals(16, SectionMetaLayout.ALIGNMENT);
         assertEquals(0, SectionMetaLayout.OFFSET_SECTION_COORD);
         assertEquals(12, SectionMetaLayout.OFFSET_VOXEL_QUAD_OFFSET);
@@ -25,11 +25,32 @@ class GeometryLayoutsTest {
         assertEquals(32, SectionMetaLayout.OFFSET_LOD_AND_FLAGS);
         assertEquals(36, SectionMetaLayout.OFFSET_LIGHT_GRID_SLOT);
         assertEquals(40, SectionMetaLayout.OFFSET_RESERVED);
+        assertEquals(48, SectionMetaLayout.OFFSET_VOXEL_DIR_END_01);
+        assertEquals(52, SectionMetaLayout.OFFSET_VOXEL_DIR_END_23);
+        assertEquals(56, SectionMetaLayout.OFFSET_VOXEL_DIR_END_45);
+        assertEquals(60, SectionMetaLayout.OFFSET_UNIFORM_LIGHT_AND_RESERVED);
 
-        int lodAndFlags = SectionMetaLayout.packLodAndFlags(2, true, true);
-        assertEquals(2, SectionMetaLayout.unpackLod(lodAndFlags));
+        assertEquals(0x7, SectionMetaLayout.LOD_MASK);
+        assertEquals(1 << 3, SectionMetaLayout.FLAG_ACTIVE);
+        assertEquals(1 << 4, SectionMetaLayout.FLAG_HAS_TRANSLUCENT);
+        assertEquals(1 << 5, SectionMetaLayout.FLAG_HAS_STREAM1_BOUNDS);
+        assertEquals(1 << 6, SectionMetaLayout.FLAG_UNIFORM_LIGHT);
+
+        int lodAndFlags = SectionMetaLayout.packLodAndFlags(5, true, true, false, true);
+        assertEquals(5, SectionMetaLayout.unpackLod(lodAndFlags));
         assertTrue(SectionMetaLayout.isActive(lodAndFlags));
         assertTrue(SectionMetaLayout.hasTranslucent(lodAndFlags));
+        assertFalse(SectionMetaLayout.hasStream1Bounds(lodAndFlags));
+        assertTrue(SectionMetaLayout.hasUniformLight(lodAndFlags));
+
+        int dir01 = SectionMetaLayout.packDirEndPair(12, 40);
+        int dir23 = SectionMetaLayout.packDirEndPair(88, 120);
+        int dir45 = SectionMetaLayout.packDirEndPair(200, 250);
+        int uniformLight = SectionMetaLayout.packUniformLight(9, 15);
+        assertEquals(12, SectionMetaLayout.unpackDirEndLow(dir01));
+        assertEquals(40, SectionMetaLayout.unpackDirEndHigh(dir01));
+        assertEquals(9, SectionMetaLayout.unpackUniformBlockLight(uniformLight));
+        assertEquals(15, SectionMetaLayout.unpackUniformSkyLight(uniformLight));
 
         SectionMetaLayout.SectionMeta meta = new SectionMetaLayout.SectionMeta(
                 -12, 4, 33,
@@ -37,7 +58,9 @@ class GeometryLayoutsTest {
                 5_000, 80,
                 7 * SectionMetaLayout.OCCUPANCY_WORDS_PER_SECTION,
                 lodAndFlags,
-                7
+                7,
+                0, 0,
+                dir01, dir23, dir45, uniformLight
         );
 
         ByteBuffer buf = ByteBuffer.allocate(SectionMetaLayout.BYTE_SIZE).order(ByteOrder.LITTLE_ENDIAN);
@@ -55,6 +78,10 @@ class GeometryLayoutsTest {
         assertEquals(7, buf.getInt(36));
         assertEquals(0, buf.getInt(40));
         assertEquals(0, buf.getInt(44));
+        assertEquals(dir01, buf.getInt(48));
+        assertEquals(dir23, buf.getInt(52));
+        assertEquals(dir45, buf.getInt(56));
+        assertEquals(uniformLight, buf.getInt(60));
         assertEquals(meta, SectionMetaLayout.readFrom(buf, 0));
 
         SectionMetaLayout.writeZeroed(buf, 0);
@@ -247,52 +274,50 @@ class GeometryLayoutsTest {
     }
 
     @Test
-    void rasterQuadLayoutExact144BytesAndTileWorkItem16Bytes() {
-        assertEquals(16, RasterQuadLayout.EDGE_EQ_BYTE_SIZE);
-        assertEquals(144, RasterQuadLayout.BYTE_SIZE);
+    void rasterQuadLayoutExact64BytesAndTileWorkItem16Bytes() {
+        assertEquals(64, RasterQuadLayout.BYTE_SIZE);
         assertEquals(16, RasterQuadLayout.ALIGNMENT);
-        assertEquals(0, RasterQuadLayout.OFFSET_EDGES);
-        assertEquals(80, RasterQuadLayout.OFFSET_INV_H_ROW0);
-        assertEquals(92, RasterQuadLayout.OFFSET_PRIM_ID);
-        assertEquals(96, RasterQuadLayout.OFFSET_INV_H_ROW1);
-        assertEquals(108, RasterQuadLayout.OFFSET_RASTER_FLAGS);
-        assertEquals(112, RasterQuadLayout.OFFSET_INV_H_ROW2);
-        assertEquals(124, RasterQuadLayout.OFFSET_MAX_NDC_Z);
-        assertEquals(128, RasterQuadLayout.OFFSET_DEPTH_PLANE);
-        assertEquals(140, RasterQuadLayout.OFFSET_PAD0);
+        assertEquals(0, RasterQuadLayout.OFFSET_INV_H_ROW0);
+        assertEquals(12, RasterQuadLayout.OFFSET_PRIM_ID);
+        assertEquals(16, RasterQuadLayout.OFFSET_INV_H_ROW1);
+        assertEquals(28, RasterQuadLayout.OFFSET_RASTER_FLAGS);
+        assertEquals(32, RasterQuadLayout.OFFSET_INV_H_ROW2);
+        assertEquals(44, RasterQuadLayout.OFFSET_MAX_NDC_Z);
+        assertEquals(48, RasterQuadLayout.OFFSET_DEPTH_PLANE);
+        assertEquals(60, RasterQuadLayout.OFFSET_EDGE_CORNER_BITS);
 
         assertEquals(0b11, RasterQuadLayout.packCornerBits(1.0f, 2.0f));
         assertEquals(0b01, RasterQuadLayout.packCornerBits(1.0f, -2.0f));
         assertEquals(0b10, RasterQuadLayout.packCornerBits(-1.0f, 2.0f));
         assertEquals(0b00, RasterQuadLayout.packCornerBits(0.0f, 0.0f));
 
-        int rasterFlags = RasterQuadLayout.packRasterFlags(GeneralQuadLayout.LAYER_CUTOUT, 55_555);
+        int edgeCornerBits = RasterQuadLayout.packEdgeCornerBits(0b01, 0b10, 0b11, 0b00, 0b10);
+        assertEquals(0b01, RasterQuadLayout.unpackEdgeCornerBits(edgeCornerBits, 0));
+        assertEquals(0b10, RasterQuadLayout.unpackEdgeCornerBits(edgeCornerBits, 1));
+        assertEquals(0b11, RasterQuadLayout.unpackEdgeCornerBits(edgeCornerBits, 2));
+        assertEquals(0b00, RasterQuadLayout.unpackEdgeCornerBits(edgeCornerBits, 3));
+        assertEquals(0b10, RasterQuadLayout.unpackEdgeCornerBits(edgeCornerBits, 4));
+
+        int rasterFlags = RasterQuadLayout.packRasterFlags(GeneralQuadLayout.LAYER_CUTOUT, true, 55_555);
         assertEquals(GeneralQuadLayout.LAYER_CUTOUT, RasterQuadLayout.unpackRenderLayer(rasterFlags));
+        assertTrue(RasterQuadLayout.isTriangle(rasterFlags));
         assertEquals(55_555, RasterQuadLayout.unpackMaterialId(rasterFlags));
 
-        RasterQuadLayout.EdgeEq[] edges = new RasterQuadLayout.EdgeEq[] {
-                RasterQuadLayout.EdgeEq.of(1f, 0f, -10f),
-                RasterQuadLayout.EdgeEq.of(-1f, 0f, 20f),
-                RasterQuadLayout.EdgeEq.of(0f, 1f, -5f),
-                RasterQuadLayout.EdgeEq.of(0f, -1f, 15f),
-                RasterQuadLayout.EdgeEq.of(0.01f, -0.02f, 0.9f)
-        };
         int primId = PrimId.packStaticVoxel(12, 345);
         RasterQuadLayout.RasterQuad rq = new RasterQuadLayout.RasterQuad(
-                edges,
                 1f, 2f, 3f, primId,
                 4f, 5f, 6f, rasterFlags,
                 7f, 8f, 9f, 0.875f,
-                0.001f, -0.002f, 0.75f
+                0.001f, -0.002f, 0.75f, edgeCornerBits
         );
 
         ByteBuffer buf = ByteBuffer.allocate(RasterQuadLayout.BYTE_SIZE).order(ByteOrder.LITTLE_ENDIAN);
         RasterQuadLayout.writeTo(rq, buf, 0);
-        assertEquals(primId, buf.getInt(92));
-        assertEquals(rasterFlags, buf.getInt(108));
-        assertEquals(0.875f, buf.getFloat(124));
-        assertEquals(0.75f, buf.getFloat(136));
-        assertEquals(0, buf.getInt(140));
+        assertEquals(primId, buf.getInt(12));
+        assertEquals(rasterFlags, buf.getInt(28));
+        assertEquals(0.875f, buf.getFloat(44));
+        assertEquals(0.75f, buf.getFloat(56));
+        assertEquals(edgeCornerBits, buf.getInt(60));
         assertEquals(rq, RasterQuadLayout.readFrom(buf, 0));
 
         // TileWorkItem 16B

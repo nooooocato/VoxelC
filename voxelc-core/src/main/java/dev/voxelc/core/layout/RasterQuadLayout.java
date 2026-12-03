@@ -1,156 +1,77 @@
 package dev.voxelc.core.layout;
 
 import java.nio.ByteBuffer;
-import java.util.Arrays;
 import java.util.Objects;
 
 /**
- * {@code EdgeEq} (16 bytes) and {@code RasterQuad} (144 bytes, 16-byte aligned, {@code std430})
- * binary layouts matching Spec Section 2.5.
+ * Compact {@code RasterQuad} (64 bytes = 4 x float4, 16-byte aligned, {@code std430})
+ * binary layout matching FR-3.
  */
 public final class RasterQuadLayout {
 
-    /** Size in bytes of one {@code EdgeEq} struct. */
-    public static final int EDGE_EQ_BYTE_SIZE = 16;
-    /** Alignment in bytes of {@code EdgeEq}. */
-    public static final int EDGE_EQ_ALIGNMENT = 16;
-    /** Offset of {@code float3 abc} within {@code EdgeEq}. */
-    public static final int EDGE_EQ_OFFSET_ABC = 0;
-    /** Offset of {@code uint cornerBits} within {@code EdgeEq}. */
-    public static final int EDGE_EQ_OFFSET_CORNER_BITS = 12;
-
-    /** Number of edge equations stored in {@code RasterQuad}. */
+    /** Number of screen-space edge corner masks packed into {@code edgeCornerBits}. */
     public static final int EDGE_COUNT = 5;
 
-    /** Size in bytes of one {@code RasterQuad} struct. */
-    public static final int BYTE_SIZE = 144;
+    /** Size in bytes of one compact {@code RasterQuad} struct. */
+    public static final int BYTE_SIZE = 64;
     /** Alignment in bytes of {@code RasterQuad}. */
     public static final int ALIGNMENT = 16;
 
-    /** Offset of {@code EdgeEq[5] edges} (80B). */
-    public static final int OFFSET_EDGES = 0;
     /** Offset of {@code float3 invH_row0} (12B). */
-    public static final int OFFSET_INV_H_ROW0 = 80;
+    public static final int OFFSET_INV_H_ROW0 = 0;
     /** Offset of {@code uint primId} (4B). */
-    public static final int OFFSET_PRIM_ID = 92;
+    public static final int OFFSET_PRIM_ID = 12;
     /** Offset of {@code float3 invH_row1} (12B). */
-    public static final int OFFSET_INV_H_ROW1 = 96;
-    /** Offset of {@code uint rasterFlags} (4B: {@code [1:0]} renderLayer, {@code [31:2]} materialId). */
-    public static final int OFFSET_RASTER_FLAGS = 108;
+    public static final int OFFSET_INV_H_ROW1 = 16;
+    /** Offset of {@code uint rasterFlags} (4B: {@code [1:0]} renderLayer, {@code [2]} isTriangle, {@code [31:3]} materialId). */
+    public static final int OFFSET_RASTER_FLAGS = 28;
     /** Offset of {@code float3 invH_row2} (12B). */
-    public static final int OFFSET_INV_H_ROW2 = 112;
+    public static final int OFFSET_INV_H_ROW2 = 32;
     /** Offset of {@code float maxNdcZ} (4B). */
-    public static final int OFFSET_MAX_NDC_Z = 124;
+    public static final int OFFSET_MAX_NDC_Z = 44;
     /** Offset of {@code float3 depthPlane} (12B). */
-    public static final int OFFSET_DEPTH_PLANE = 128;
-    /** Offset of {@code uint pad0} (4B, zero). */
-    public static final int OFFSET_PAD0 = 140;
+    public static final int OFFSET_DEPTH_PLANE = 48;
+    /** Offset of {@code uint edgeCornerBits} (4B: {@code [9:0]} packed 2-bit corner bits for edges {@code 0..4}). */
+    public static final int OFFSET_EDGE_CORNER_BITS = 60;
 
-    private static final int MAX_RASTER_MATERIAL_ID = 0x3FFF_FFFF;
+    /** Flag bit 2 within {@code rasterFlags}: primitive is a 3-vertex triangle. */
+    public static final int FLAG_TRIANGLE = 1 << 2;
+
+    private static final int MAX_RASTER_MATERIAL_ID = 0x1FFF_FFFF;
 
     private RasterQuadLayout() {
     }
 
     /**
-     * Linear screen-space edge equation {@code a*px + b*py + c >= 0} with precomputed corner bits.
+     * Immutable CPU mirror of the 64-byte compact {@code RasterQuad} GPU struct.
      *
-     * @param a          X coefficient
-     * @param b          Y coefficient
-     * @param c          constant term
-     * @param cornerBits bit 0: {@code a > 0}, bit 1: {@code b > 0}
-     */
-    public record EdgeEq(float a, float b, float c, int cornerBits) {
-        /**
-         * Creates an {@link EdgeEq} with automatically computed {@code cornerBits}.
-         *
-         * @param a X coefficient
-         * @param b Y coefficient
-         * @param c constant term
-         * @return constructed {@link EdgeEq}
-         */
-        public static EdgeEq of(float a, float b, float c) {
-            return new EdgeEq(a, b, c, packCornerBits(a, b));
-        }
-    }
-
-    /**
-     * Immutable CPU mirror of the 144-byte {@code RasterQuad} GPU struct.
-     *
-     * @param edges       5 screen-space edge equations
-     * @param invH00      {@code invH_row0.x}
-     * @param invH01      {@code invH_row0.y}
-     * @param invH02      {@code invH_row0.z}
-     * @param primId      32-bit {@link PrimId}
-     * @param invH10      {@code invH_row1.x}
-     * @param invH11      {@code invH_row1.y}
-     * @param invH12      {@code invH_row1.z}
-     * @param rasterFlags packed {@code renderLayer} and 30-bit {@code materialId}
-     * @param invH20      {@code invH_row2.x}
-     * @param invH21      {@code invH_row2.y}
-     * @param invH22      {@code invH_row2.z}
-     * @param maxNdcZ     conservative maximum Reversed-Z over clipped vertices
-     * @param depthPlaneX {@code depthPlane.x}
-     * @param depthPlaneY {@code depthPlane.y}
-     * @param depthPlaneZ {@code depthPlane.z}
+     * @param invH00         {@code invH_row0.x}
+     * @param invH01         {@code invH_row0.y}
+     * @param invH02         {@code invH_row0.z}
+     * @param primId         32-bit {@link PrimId}
+     * @param invH10         {@code invH_row1.x}
+     * @param invH11         {@code invH_row1.y}
+     * @param invH12         {@code invH_row1.z}
+     * @param rasterFlags    packed {@code renderLayer}, {@code isTriangle}, and 29-bit {@code materialId}
+     * @param invH20         {@code invH_row2.x}
+     * @param invH21         {@code invH_row2.y}
+     * @param invH22         {@code invH_row2.z}
+     * @param maxNdcZ        conservative maximum Reversed-Z over clipped vertices
+     * @param depthPlaneX    {@code depthPlane.x}
+     * @param depthPlaneY    {@code depthPlane.y}
+     * @param depthPlaneZ    {@code depthPlane.z}
+     * @param edgeCornerBits {@code [9:0]} packed 2-bit corner bits for edges {@code 0..4}
      */
     public record RasterQuad(
-            EdgeEq[] edges,
             float invH00, float invH01, float invH02,
             int primId,
             float invH10, float invH11, float invH12,
             int rasterFlags,
             float invH20, float invH21, float invH22,
             float maxNdcZ,
-            float depthPlaneX, float depthPlaneY, float depthPlaneZ
+            float depthPlaneX, float depthPlaneY, float depthPlaneZ,
+            int edgeCornerBits
     ) {
-        /** Validates {@code edges} length and clones defensively. */
-        public RasterQuad {
-            Objects.requireNonNull(edges, "edges");
-            if (edges.length != EDGE_COUNT) {
-                throw new IllegalArgumentException("edges length must be " + EDGE_COUNT + ", got " + edges.length);
-            }
-            edges = edges.clone();
-            for (int i = 0; i < EDGE_COUNT; i++) {
-                Objects.requireNonNull(edges[i], "edges[" + i + "]");
-            }
-        }
-
-        @Override
-        public EdgeEq[] edges() {
-            return edges.clone();
-        }
-
-        @Override
-        public boolean equals(Object o) {
-            return o instanceof RasterQuad other
-                    && Arrays.equals(edges, other.edges)
-                    && Float.compare(invH00, other.invH00) == 0
-                    && Float.compare(invH01, other.invH01) == 0
-                    && Float.compare(invH02, other.invH02) == 0
-                    && primId == other.primId
-                    && Float.compare(invH10, other.invH10) == 0
-                    && Float.compare(invH11, other.invH11) == 0
-                    && Float.compare(invH12, other.invH12) == 0
-                    && rasterFlags == other.rasterFlags
-                    && Float.compare(invH20, other.invH20) == 0
-                    && Float.compare(invH21, other.invH21) == 0
-                    && Float.compare(invH22, other.invH22) == 0
-                    && Float.compare(maxNdcZ, other.maxNdcZ) == 0
-                    && Float.compare(depthPlaneX, other.depthPlaneX) == 0
-                    && Float.compare(depthPlaneY, other.depthPlaneY) == 0
-                    && Float.compare(depthPlaneZ, other.depthPlaneZ) == 0;
-        }
-
-        @Override
-        public int hashCode() {
-            int result = Arrays.hashCode(edges);
-            result = 31 * result + Objects.hash(
-                    invH00, invH01, invH02, primId,
-                    invH10, invH11, invH12, rasterFlags,
-                    invH20, invH21, invH22, maxNdcZ,
-                    depthPlaneX, depthPlaneY, depthPlaneZ);
-            return result;
-        }
     }
 
     /**
@@ -165,16 +86,59 @@ public final class RasterQuadLayout {
     }
 
     /**
-     * Packs {@code rasterFlags} from {@code renderLayer} ({@code [1:0]}) and 30-bit {@code materialId} ({@code [31:2]}).
+     * Packs 2-bit corner masks for edges {@code 0..4} into bits {@code [9:0]}.
+     *
+     * @param c0 edge 0 corner bits ({@code 0..3})
+     * @param c1 edge 1 corner bits ({@code 0..3})
+     * @param c2 edge 2 corner bits ({@code 0..3})
+     * @param c3 edge 3 corner bits ({@code 0..3})
+     * @param c4 edge 4 corner bits ({@code 0..3})
+     * @return packed 10-bit {@code edgeCornerBits} word
+     */
+    public static int packEdgeCornerBits(int c0, int c1, int c2, int c3, int c4) {
+        return (c0 & 0x3)
+                | ((c1 & 0x3) << 2)
+                | ((c2 & 0x3) << 4)
+                | ((c3 & 0x3) << 6)
+                | ((c4 & 0x3) << 8);
+    }
+
+    /**
+     * Unpacks the 2-bit corner mask for {@code edgeIndex} ({@code 0..4}).
+     *
+     * @param edgeCornerBits packed {@code edgeCornerBits} word
+     * @param edgeIndex      edge ordinal in {@code [0, 4]}
+     * @return 2-bit corner mask
+     */
+    public static int unpackEdgeCornerBits(int edgeCornerBits, int edgeIndex) {
+        LayoutBuffers.requireRange("edgeIndex", edgeIndex, 0, EDGE_COUNT - 1);
+        return (edgeCornerBits >>> (edgeIndex * 2)) & 0x3;
+    }
+
+    /**
+     * Packs {@code rasterFlags} for a quad ({@code isTriangle = false}) from {@code renderLayer} and {@code materialId}.
      *
      * @param renderLayer render layer in {@code [0, 3]}
-     * @param materialId  30-bit material ID in {@code [0, 0x3FFFFFFF]}
+     * @param materialId  29-bit material ID in {@code [0, 0x1FFFFFFF]}
      * @return packed {@code rasterFlags}
      */
     public static int packRasterFlags(int renderLayer, int materialId) {
+        return packRasterFlags(renderLayer, false, materialId);
+    }
+
+    /**
+     * Packs {@code rasterFlags} from {@code renderLayer} ({@code [1:0]}), {@code isTriangle} ({@code [2]}),
+     * and 29-bit {@code materialId} ({@code [31:3]}).
+     *
+     * @param renderLayer render layer in {@code [0, 3]}
+     * @param isTriangle  whether primitive is a triangle
+     * @param materialId  29-bit material ID in {@code [0, 0x1FFFFFFF]}
+     * @return packed {@code rasterFlags}
+     */
+    public static int packRasterFlags(int renderLayer, boolean isTriangle, int materialId) {
         LayoutBuffers.requireRange("renderLayer", renderLayer, 0, 3);
         LayoutBuffers.requireRange("materialId", materialId, 0, MAX_RASTER_MATERIAL_ID);
-        return renderLayer | (materialId << 2);
+        return renderLayer | (isTriangle ? FLAG_TRIANGLE : 0) | (materialId << 3);
     }
 
     /** @param rasterFlags packed word @return 2-bit {@code renderLayer}. */
@@ -182,9 +146,14 @@ public final class RasterQuadLayout {
         return rasterFlags & 0x3;
     }
 
-    /** @param rasterFlags packed word @return 30-bit {@code materialId}. */
+    /** @param rasterFlags packed word @return {@code true} if triangle bit {@code [2]} is set. */
+    public static boolean isTriangle(int rasterFlags) {
+        return (rasterFlags & FLAG_TRIANGLE) != 0;
+    }
+
+    /** @param rasterFlags packed word @return 29-bit {@code materialId}. */
     public static int unpackMaterialId(int rasterFlags) {
-        return rasterFlags >>> 2;
+        return rasterFlags >>> 3;
     }
 
     /**
@@ -197,14 +166,6 @@ public final class RasterQuadLayout {
     public static void writeTo(RasterQuad quad, ByteBuffer buf, int byteOffset) {
         Objects.requireNonNull(quad, "quad");
         LayoutBuffers.requireWritable(buf, byteOffset, BYTE_SIZE);
-        for (int i = 0; i < EDGE_COUNT; i++) {
-            int eo = byteOffset + OFFSET_EDGES + i * EDGE_EQ_BYTE_SIZE;
-            EdgeEq edge = quad.edges[i];
-            buf.putFloat(eo + EDGE_EQ_OFFSET_ABC, edge.a());
-            buf.putFloat(eo + EDGE_EQ_OFFSET_ABC + 4, edge.b());
-            buf.putFloat(eo + EDGE_EQ_OFFSET_ABC + 8, edge.c());
-            buf.putInt(eo + EDGE_EQ_OFFSET_CORNER_BITS, edge.cornerBits());
-        }
         buf.putFloat(byteOffset + OFFSET_INV_H_ROW0, quad.invH00());
         buf.putFloat(byteOffset + OFFSET_INV_H_ROW0 + 4, quad.invH01());
         buf.putFloat(byteOffset + OFFSET_INV_H_ROW0 + 8, quad.invH02());
@@ -220,7 +181,7 @@ public final class RasterQuadLayout {
         buf.putFloat(byteOffset + OFFSET_DEPTH_PLANE, quad.depthPlaneX());
         buf.putFloat(byteOffset + OFFSET_DEPTH_PLANE + 4, quad.depthPlaneY());
         buf.putFloat(byteOffset + OFFSET_DEPTH_PLANE + 8, quad.depthPlaneZ());
-        buf.putInt(byteOffset + OFFSET_PAD0, 0);
+        buf.putInt(byteOffset + OFFSET_EDGE_CORNER_BITS, quad.edgeCornerBits());
     }
 
     /**
@@ -232,18 +193,7 @@ public final class RasterQuadLayout {
      */
     public static RasterQuad readFrom(ByteBuffer buf, int byteOffset) {
         LayoutBuffers.requireWritable(buf, byteOffset, BYTE_SIZE);
-        EdgeEq[] edges = new EdgeEq[EDGE_COUNT];
-        for (int i = 0; i < EDGE_COUNT; i++) {
-            int eo = byteOffset + OFFSET_EDGES + i * EDGE_EQ_BYTE_SIZE;
-            edges[i] = new EdgeEq(
-                    buf.getFloat(eo + EDGE_EQ_OFFSET_ABC),
-                    buf.getFloat(eo + EDGE_EQ_OFFSET_ABC + 4),
-                    buf.getFloat(eo + EDGE_EQ_OFFSET_ABC + 8),
-                    buf.getInt(eo + EDGE_EQ_OFFSET_CORNER_BITS)
-            );
-        }
         return new RasterQuad(
-                edges,
                 buf.getFloat(byteOffset + OFFSET_INV_H_ROW0),
                 buf.getFloat(byteOffset + OFFSET_INV_H_ROW0 + 4),
                 buf.getFloat(byteOffset + OFFSET_INV_H_ROW0 + 8),
@@ -258,7 +208,8 @@ public final class RasterQuadLayout {
                 buf.getFloat(byteOffset + OFFSET_MAX_NDC_Z),
                 buf.getFloat(byteOffset + OFFSET_DEPTH_PLANE),
                 buf.getFloat(byteOffset + OFFSET_DEPTH_PLANE + 4),
-                buf.getFloat(byteOffset + OFFSET_DEPTH_PLANE + 8)
+                buf.getFloat(byteOffset + OFFSET_DEPTH_PLANE + 8),
+                buf.getInt(byteOffset + OFFSET_EDGE_CORNER_BITS)
         );
     }
 }

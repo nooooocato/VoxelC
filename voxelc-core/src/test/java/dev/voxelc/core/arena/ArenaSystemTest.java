@@ -83,7 +83,7 @@ class ArenaSystemTest {
         assertEquals(9, backend.allocatedSizes().size());
         assertEquals(64L * 8L, backend.allocatedSizes().get(ArenaPoolId.QUAD_DATA));
         assertEquals(1024L * 80L, backend.allocatedSizes().get(ArenaPoolId.STATIC_GENERAL_QUAD));
-        assertEquals(4L * 48L, backend.allocatedSizes().get(ArenaPoolId.SECTION_META));
+        assertEquals(4L * 64L, backend.allocatedSizes().get(ArenaPoolId.SECTION_META));
         assertEquals(4_096L * 64L, backend.allocatedSizes().get(ArenaPoolId.CUTOUT_ALPHA_MASK));
 
         var key = new VmaRegionArena.SectionKey(1, 2, 3);

@@ -44,12 +44,12 @@
   - [x] Split `quad_setup.slang` (via dedicated Stream 0 `quad_setup.slang` & Stream 1 `quad_setup_general.slang` entry points sharing `quad_setup_common.slang` helpers) so Stream 0 strips `GeneralQuad`, `CutoutAlphaMask`, Micro-LOD V3, and bindless `set=1` bindings, while Stream 1 handles `GeneralQuad` + Cutout + Translucent binning and Phase-2 `uOccludedQuads`.
   - [x] Run full `:voxelc-core:test` and `ShaderStaticMetricsReportTest` to verify all shader contracts and VGPR targets pass.
 
-- [~] Task: Phase Verification & Checkpoint (Refer to `workflow.md`)
+- [x] Task: Phase Verification & Checkpoint (Refer to `workflow.md`) [checkpoint: 00837a1]
 
 ## Phase 4: `RASTER_TRANSLUCENT` <= 96 VGPRs, Full Quality Gates & Real-GPU ISA Verification (FR-4 & FR-5)
 
-- [ ] Task: Optimize `raster_translucent.slang` register live ranges to <= 96 VGPRs keeping K-Buffer in LDS (FR-4)
-  - [ ] Write failing static metrics assertions requiring `RASTER_TRANSLUCENT <= 96` VGPRs, `0/0` spill, and on-chip LDS K-Buffer preservation (no extra VRAM K-buffer bindings).
+- [~] Task: Optimize `raster_translucent.slang` register live ranges to <= 96 VGPRs keeping K-Buffer in LDS (FR-4)
+  - [~] Write failing static metrics assertions requiring `RASTER_TRANSLUCENT <= 96` VGPRs, `0/0` spill, and on-chip LDS K-Buffer preservation (no extra VRAM K-buffer bindings).
   - [ ] Tighten variable lifetimes in `raster_translucent.slang` (hoist/separate alpha-pruning `GeneralQuad` decode, share `InvH` computation, and gate diagnostic accumulators via `kEnableDiagCounters`).
   - [ ] Run `ShaderStaticMetricsReportTest` to verify `RASTER_TRANSLUCENT <= 96` VGPRs and `0/0` spill.
 

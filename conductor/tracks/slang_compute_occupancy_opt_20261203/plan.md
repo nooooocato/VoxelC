@@ -13,7 +13,7 @@
 
 - [x] Task: Phase Verification & Checkpoint (Refer to `workflow.md`)
 
-## Phase 2: Slang Specialization Constants, Subgroup Pruning & <= 64 VGPRs on `RASTER_LARRABEE` / `BLIT_VOXEL` (FR-3 & FR-4)
+## Phase 2: Slang Specialization Constants, Subgroup Pruning & <= 64 VGPRs on `RASTER_LARRABEE` / `BLIT_VOXEL` (FR-3 & FR-4) [checkpoint: dcdd8c4]
 
 - [x] Task: Add `kEnableDiagCounters` (`[[vk::constant_id(3)]]`) and enforce compile-time Wave32 pruning (FR-3) `da0ef55`
   - [x] Write failing unit tests for `SpecializationConstants` (`constant_id = 3`, `VkSpecializationInfo` layout) and SPIR-V contract tests verifying `kEnableDiagCounters` specialization constant emission and zero dead non-Wave32 fallback instructions when `kProfileWave32 == true`.
@@ -30,12 +30,12 @@
   - [x] Refactor `sampleLightGrid3x3` / `evalBSpline3x3SeamlessLight` in `blit_voxel.slang` and `common/light_sampling.slang` to stream-accumulate B-spline row weights incrementally and shorten `quadOrigin`/`edgeU`/`edgeV`/`invH0..2` live ranges.
   - [x] Run `:voxelc-core:test` and `ShaderStaticMetricsReportTest` to verify `BLIT_VOXEL <= 64` VGPRs and exact shader contracts.
 
-- [~] Task: Phase Verification & Checkpoint (Refer to `workflow.md`)
+- [x] Task: Phase Verification & Checkpoint (Refer to `workflow.md`)
 
 ## Phase 3: Dual-PSO Split of `QUAD_SETUP` (Stream 0 Voxel vs Stream 1 General/Cutout) (FR-2)
 
-- [ ] Task: Wire `QUAD_SETUP` (Stream 0 Voxel) and `QUAD_SETUP_GENERAL` (Stream 1) in `voxelc-core` runtime & dispatch plan (FR-2)
-  - [ ] Write failing unit & descriptor contract tests (`ComputeDispatchAndDescriptorPlanTest`, `PerQuadHiZCullingContractTest`, `PhysicalCutoutLodShaderContractTest`, `Tier1MicroArchContractTest`) defining separate descriptor plans, indirect/direct dispatches, and barrier-free intra-setup execution before `TILE_PREFIX_SUM`.
+- [~] Task: Wire `QUAD_SETUP` (Stream 0 Voxel) and `QUAD_SETUP_GENERAL` (Stream 1) in `voxelc-core` runtime & dispatch plan (FR-2)
+  - [~] Write failing unit & descriptor contract tests (`ComputeDispatchAndDescriptorPlanTest`, `PerQuadHiZCullingContractTest`, `PhysicalCutoutLodShaderContractTest`, `Tier1MicroArchContractTest`) defining separate descriptor plans, indirect/direct dispatches, and barrier-free intra-setup execution before `TILE_PREFIX_SUM`.
   - [ ] Update `ComputePassId`, `ComputeDispatchTemplate`, `VulkanFrameExecutor`, and `VulkanTimestampProfiler` to support `QUAD_SETUP` (Stream 0 Voxel-only, zero bindless `set=1`) and `QUAD_SETUP_GENERAL` (Stream 1 General/Cutout).
   - [ ] Run `:voxelc-core:test` (excluding shader-compile targets until shader split is complete) / verify runtime wiring tests pass.
 

@@ -163,6 +163,14 @@ public float2 evalBSpline3x3SeamlessLight(
     float2 t)
 {
     let emitFloor = float2(selfEmit, 0.0);
+    let bU0 = (nU0.x <= 0.0 && nU0.y <= 0.0);
+    let bU1 = (nU1.x <= 0.0 && nU1.y <= 0.0);
+    let bV0 = (nV0.x <= 0.0 && nV0.y <= 0.0);
+    let bV1 = (nV1.x <= 0.0 && nV1.y <= 0.0);
+    let m00 = (bU0 && bV0) ? float2(0.0, 0.0) : n00;
+    let m10 = (bU1 && bV0) ? float2(0.0, 0.0) : n10;
+    let m11 = (bU1 && bV1) ? float2(0.0, 0.0) : n11;
+    let m01 = (bU0 && bV1) ? float2(0.0, 0.0) : n01;
     if (cL.x <= 2.0 && cL.y <= 2.0)
     {
         let lC  = max(cL,  emitFloor);
@@ -170,19 +178,14 @@ public float2 evalBSpline3x3SeamlessLight(
         let lU1 = max(nU1, emitFloor);
         let lV0 = max(nV0, emitFloor);
         let lV1 = max(nV1, emitFloor);
-        let l00 = max(n00, emitFloor);
-        let l10 = max(n10, emitFloor);
-        let l11 = max(n11, emitFloor);
-        let l01 = max(n01, emitFloor);
+        let l00 = max(m00, emitFloor);
+        let l10 = max(m10, emitFloor);
+        let l11 = max(m11, emitFloor);
+        let l01 = max(m01, emitFloor);
         return float2(
             evalBSpline3x3Float(l00.x, lV0.x, l10.x, lU0.x, lC.x, lU1.x, l01.x, lV1.x, l11.x, t),
             evalBSpline3x3Float(l00.y, lV0.y, l10.y, lU0.y, lC.y, lU1.y, l01.y, lV1.y, l11.y, t));
     }
-
-    let bU0 = (nU0.x <= 0.0 && nU0.y <= 0.0);
-    let bU1 = (nU1.x <= 0.0 && nU1.y <= 0.0);
-    let bV0 = (nV0.x <= 0.0 && nV0.y <= 0.0);
-    let bV1 = (nV1.x <= 0.0 && nV1.y <= 0.0);
 
     let lC  = max(cL, emitFloor);
     let lU0 = max(fixZeroLightNeighbor(cL, nU0), emitFloor);
@@ -194,10 +197,10 @@ public float2 evalBSpline3x3SeamlessLight(
     let d10Fb = (!bU1 && bV0) ? lU1 : ((bU1 && !bV0) ? lV0 : lC);
     let d11Fb = (!bU1 && bV1) ? lU1 : ((bU1 && !bV1) ? lV1 : lC);
     let d01Fb = (!bU0 && bV1) ? lU0 : ((bU0 && !bV1) ? lV1 : lC);
-    let l00 = max(fixZeroLightNeighbor(d00Fb, (bU0 && bV0) ? float2(0.0, 0.0) : n00), emitFloor);
-    let l10 = max(fixZeroLightNeighbor(d10Fb, (bU1 && bV0) ? float2(0.0, 0.0) : n10), emitFloor);
-    let l11 = max(fixZeroLightNeighbor(d11Fb, (bU1 && bV1) ? float2(0.0, 0.0) : n11), emitFloor);
-    let l01 = max(fixZeroLightNeighbor(d01Fb, (bU0 && bV1) ? float2(0.0, 0.0) : n01), emitFloor);
+    let l00 = max(fixZeroLightNeighbor(d00Fb, m00), emitFloor);
+    let l10 = max(fixZeroLightNeighbor(d10Fb, m10), emitFloor);
+    let l11 = max(fixZeroLightNeighbor(d11Fb, m11), emitFloor);
+    let l01 = max(fixZeroLightNeighbor(d01Fb, m01), emitFloor);
 
     return float2(
         evalBSpline3x3Float(l00.x, lV0.x, l10.x, lU0.x, lC.x, lU1.x, l01.x, lV1.x, l11.x, t),
@@ -221,19 +224,21 @@ public float2 evalBSpline3x3RowAccum(
     float3 wx,
     float wy)
 {
+    let bV = (row1.x <= 0.0 && row1.y <= 0.0);
+    let m0 = (bU0 && bV) ? float2(0.0, 0.0) : row0;
+    let m2 = (bU1 && bV) ? float2(0.0, 0.0) : row2;
     if (isDark)
     {
-        let lL = max(row0, emitFloor);
+        let lL = max(m0, emitFloor);
         let lV = max(row1, emitFloor);
-        let lR = max(row2, emitFloor);
+        let lR = max(m2, emitFloor);
         return (lL * wx.x + lV * wx.y + lR * wx.z) * wy;
     }
-    let bV = (row1.x <= 0.0 && row1.y <= 0.0);
     let lV = max(fixZeroLightNeighbor(cL, row1), emitFloor);
     let dLFb = (!bU0 && bV) ? lU0 : ((bU0 && !bV) ? lV : lC);
     let dRFb = (!bU1 && bV) ? lU1 : ((bU1 && !bV) ? lV : lC);
-    let lL = max(fixZeroLightNeighbor(dLFb, (bU0 && bV) ? float2(0.0, 0.0) : row0), emitFloor);
-    let lR = max(fixZeroLightNeighbor(dRFb, (bU1 && bV) ? float2(0.0, 0.0) : row2), emitFloor);
+    let lL = max(fixZeroLightNeighbor(dLFb, m0), emitFloor);
+    let lR = max(fixZeroLightNeighbor(dRFb, m2), emitFloor);
     return (lL * wx.x + lV * wx.y + lR * wx.z) * wy;
 }
 

@@ -143,4 +143,18 @@ final class ShadingAndLightGridContractTest {
         assertTrue(instCount <= 6797,
                 "Expected BLIT_GENERAL SPIR-V instruction count <= 6797 (>=40% below 11329), got " + instCount);
     }
+
+    @Test
+    void lightSamplingMasksOccludedDiagonalsEvenInDarkBranch() throws IOException {
+        Path path = Path.of("src/main/resources/assets/voxelc/shaders/common/light_sampling.slang");
+        String src = Files.readString(path, StandardCharsets.UTF_8);
+        int rowAccumIdx = src.indexOf("evalBSpline3x3RowAccum(");
+        int darkIdx = src.indexOf("if (isDark)", rowAccumIdx);
+        assertTrue(rowAccumIdx >= 0 && darkIdx > rowAccumIdx);
+        String beforeDark = src.substring(rowAccumIdx, darkIdx);
+        assertTrue(beforeDark.contains("(bU0 && bV)"),
+                "evalBSpline3x3RowAccum must mask (bU0 && bV) diagonals before dark-cave early return so 0xFF emissive solids cannot leak through solid corners");
+        assertTrue(beforeDark.contains("(bU1 && bV)"),
+                "evalBSpline3x3RowAccum must mask (bU1 && bV) diagonals before dark-cave early return");
+    }
 }

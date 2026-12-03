@@ -83,7 +83,7 @@ public final class MinecraftSubchunkSource implements SubchunkExtractor.Subchunk
             table[i] = new SubchunkExtractor.BlockClassification(
                     fullSolid, false, FluidQuadExtractor.FluidKind.NONE, 0.0f,
                     shade, lightPermeable, hasStaticModel, 0xFFFFFFFF, 0.0f, 0.0f,
-                    fluidSolidOccludes, 0, blocksMotion, volumetricCutout, -1);
+                    fluidSolidOccludes, 0, blocksMotion, volumetricCutout, -1, false);
         }
         return table;
     }
@@ -195,7 +195,9 @@ public final class MinecraftSubchunkSource implements SubchunkExtractor.Subchunk
                 state, profile, region, mutablePos, modelSet,
                 cutoutAlphaMaskRegistry, blockSeedRandom, reusableParts);
         int lodOverride = profile.cutoutLodTagOverride();
+        boolean emissiveRendering = state.emissiveRendering();
         if (!hasBe && fluidKind == FluidQuadExtractor.FluidKind.NONE && lightEmission == 0
+                && !emissiveRendering
                 && lodOverride < 0
                 && (shadeBrightness == 0.2f || shadeBrightness == 1.0f)) {
             int idx = (fullSolid ? 1 : 0)
@@ -222,7 +224,8 @@ public final class MinecraftSubchunkSource implements SubchunkExtractor.Subchunk
                 lightEmission,
                 blocksMotion,
                 volumetricCutout,
-                lodOverride);
+                lodOverride,
+                emissiveRendering);
     }
 
     @Override

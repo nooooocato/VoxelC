@@ -103,11 +103,20 @@ final class SubchunkAndFluidExtractorTest {
                 "Solid opaque cells must stay 0x00 in lightGrid to prevent sky=15 leak into caves");
         SubchunkExtractor.BlockClassification magmaSolid = new SubchunkExtractor.BlockClassification(
                 true, false, FluidQuadExtractor.FluidKind.NONE, 0.0f, 0.2f, false, false,
-                0xFFFFFFFF, 0.0f, 0.0f, true, 3);
+                0xFFFFFFFF, 0.0f, 0.0f, true, 3, true, false, -1, true);
+        SubchunkExtractor.BlockClassification nonEmissiveLitSolid = new SubchunkExtractor.BlockClassification(
+                true, false, FluidQuadExtractor.FluidKind.NONE, 0.0f, 0.2f, false, false,
+                0xFFFFFFFF, 0.0f, 0.0f, true, 3, true, false, -1, false);
         SubchunkExtractor.SubchunkSource magmaSource = new SubchunkExtractor.SubchunkSource() {
             @Override
             public SubchunkExtractor.BlockClassification classify(int x, int y, int z) {
-                return (x == 5 && y == 5 && z == 5) ? magmaSolid : SubchunkExtractor.BlockClassification.AIR;
+                if (x == 5 && y == 5 && z == 5) {
+                    return magmaSolid;
+                }
+                if (x == 9 && y == 5 && z == 5) {
+                    return nonEmissiveLitSolid;
+                }
+                return SubchunkExtractor.BlockClassification.AIR;
             }
 
             @Override
@@ -132,10 +141,12 @@ final class SubchunkAndFluidExtractorTest {
             }
         };
         SubchunkExtractor.ExtractedSection magmaRes = SubchunkExtractor.extract(magmaSource, palette);
-        assertEquals((byte) 0x00, magmaRes.snapshot().lightGrid()[VoxelCoords.paddedIndex(5, 5, 5)],
-                "Luminous solid opaque cells (e.g. magma_block) must stay 0x00 in lightGrid so fixZeroLightNeighbor protects adjacent blocks");
+        assertEquals((byte) 0xFF, magmaRes.snapshot().lightGrid()[VoxelCoords.paddedIndex(5, 5, 5)],
+                "Solid emissiveRendering blocks (e.g. magma_block) must encode 0xFF (FULL_BRIGHT) in lightGrid to match MC 26.3 LightCoordsUtil.getLightCoords");
+        assertEquals((byte) 0x00, magmaRes.snapshot().lightGrid()[VoxelCoords.paddedIndex(9, 5, 5)],
+                "Non-emissive solid opaque cells must stay 0x00 in lightGrid so fixZeroLightNeighbor protects adjacent blocks");
         assertEquals((byte) 0xFB, magmaRes.snapshot().lightGrid()[VoxelCoords.paddedIndex(6, 5, 5)]);
-        assertEquals(VoxelCoords.PADDED_VOLUME - 1, magmaRes.lightQueriesExecuted());
+        assertEquals(VoxelCoords.PADDED_VOLUME - 2, magmaRes.lightQueriesExecuted());
 
         // Stream 1 quad: doubleSided=false, cutoff 0.5, CCW canonicalized (+Y normal).
         assertEquals(1, res.stream1Quads().size());

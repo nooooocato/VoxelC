@@ -55,6 +55,7 @@ public final class SubchunkExtractor {
      * @param blocksMotion      whether the block has a non-empty collision shape
      * @param volumetricCutout  whether the block is a full-cube high-fill volumetric cutout
      * @param cutoutLodOverride explicit {@code cutoutLodTag} override ({@code -1 = auto}, {@code 0..7})
+     * @param emissiveRendering whether vanilla {@code BlockState.emissiveRendering()} returns {@code true}
      */
     public record BlockClassification(
             boolean fullSolidCube,
@@ -71,7 +72,8 @@ public final class SubchunkExtractor {
             int lightEmission,
             boolean blocksMotion,
             boolean volumetricCutout,
-            int cutoutLodOverride
+            int cutoutLodOverride,
+            boolean emissiveRendering
     ) {
         public BlockClassification(
                 boolean fullSolidCube,
@@ -142,12 +144,35 @@ public final class SubchunkExtractor {
         ) {
             this(fullSolidCube, blockEntity, fluidKind, fluidHeight, shadeBrightness,
                     lightPermeable, hasStaticModel, fluidColor, fluidFlowX, fluidFlowZ,
-                    fluidSolidOccludes, lightEmission, blocksMotion, volumetricCutout, -1);
+                    fluidSolidOccludes, lightEmission, blocksMotion, volumetricCutout, -1, false);
+        }
+
+        public BlockClassification(
+                boolean fullSolidCube,
+                boolean blockEntity,
+                FluidQuadExtractor.FluidKind fluidKind,
+                float fluidHeight,
+                float shadeBrightness,
+                boolean lightPermeable,
+                boolean hasStaticModel,
+                int fluidColor,
+                float fluidFlowX,
+                float fluidFlowZ,
+                boolean fluidSolidOccludes,
+                int lightEmission,
+                boolean blocksMotion,
+                boolean volumetricCutout,
+                int cutoutLodOverride
+        ) {
+            this(fullSolidCube, blockEntity, fluidKind, fluidHeight, shadeBrightness,
+                    lightPermeable, hasStaticModel, fluidColor, fluidFlowX, fluidFlowZ,
+                    fluidSolidOccludes, lightEmission, blocksMotion, volumetricCutout,
+                    cutoutLodOverride, false);
         }
 
         public static final BlockClassification AIR = new BlockClassification(
                 false, false, FluidQuadExtractor.FluidKind.NONE, 0f, 1.0f, true, false,
-                0xFFFFFFFF, 0f, 0f, false, 0, false, false, -1);
+                0xFFFFFFFF, 0f, 0f, false, 0, false, false, -1, false);
     }
 
     /**
@@ -394,6 +419,12 @@ public final class SubchunkExtractor {
                 for (int x = -1; x <= 16; x++) {
                     int idx = VoxelCoords.paddedIndex(x, y, z);
                     if (solidOpaque[idx]) {
+                        // Match MC 26.3 LightCoordsUtil.getLightCoords: emissiveRendering() blocks
+                        // (e.g. magma_block) supply FULL_BRIGHT (0xFF) to adjacent smooth-light stencils,
+                        // whereas non-emissive solid blocks remain 0x00 so fixZeroLightNeighbor protects seams.
+                        if (cached[idx].emissiveRendering()) {
+                            lightGrid[idx] = (byte) 0xFF;
+                        }
                         continue;
                     }
                     int sampled = source.samplePackedLight(x, y, z);

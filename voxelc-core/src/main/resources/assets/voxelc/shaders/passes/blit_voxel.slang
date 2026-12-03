@@ -275,26 +275,16 @@ void blitVoxelMain(uint3 tid : SV_DispatchThreadID, uint gtid : SV_GroupIndex)
     // 3x3 Uniform Quadratic B-Spline AO & Light (C1-continuous across every voxel edge).
     // FR-3.2: Coalesce LightGrid SSBO reads across lanes sharing (primId, localVoxel).
     let isUniformLight = isUniformLightState(lightGridSlot);
-    var selfEmit = 0.0;
+    let selfEmit = float(getMaterialLightEmission(mat));
     var smoothLightCoord = float2(0.0, 0.0);
     if (isUniformLight)
     {
         smoothLightCoord = unpackUniformLightCoords(lightGridSlot);
-        selfEmit = smoothLightCoord.x;
     }
     else
     {
         let packedLocalVoxel = uint((localVoxel.x & 15) | ((localVoxel.y & 15) << 4) | ((localVoxel.z & 15) << 8));
         let waveUniformVoxel = waveUniformPrim && WaveActiveAllEqual(packedLocalVoxel);
-        if (!waveUniformVoxel || WaveIsFirstLane())
-        {
-            selfEmit = sampleLightGrid(uLightGridWords, lightGridSlot, localVoxel).x;
-        }
-        if (waveUniformVoxel)
-        {
-            selfEmit = WaveReadLaneFirst(selfEmit);
-        }
-
         if (!isMatEmissive)
         {
             let iU = int3(basis.tU);

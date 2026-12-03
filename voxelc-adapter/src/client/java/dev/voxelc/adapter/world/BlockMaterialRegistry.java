@@ -162,8 +162,23 @@ public final class BlockMaterialRegistry {
             int overlayMatId,
             List<MaterialTable.WeightedVariantInput> variants
     ) {
+        return registerDirect(tintType, emissive, emissive ? 15 : 0, overlayMatId, variants);
+    }
+
+    /**
+     * Registers a material entry with explicit emissive flag, intrinsic block light emission,
+     * variants, and optional overlay material ID.
+     */
+    public synchronized int registerDirect(
+            int tintType,
+            boolean emissive,
+            int lightEmission,
+            int overlayMatId,
+            List<MaterialTable.WeightedVariantInput> variants
+    ) {
+        int clampedEmit = Math.clamp(lightEmission, 0, 15);
         int flags = MaterialEntryLayout.packFlags(
-                emissive, false, GeneralQuadLayout.ALPHA_CUTOFF_NONE, 0);
+                emissive, false, GeneralQuadLayout.ALPHA_CUTOFF_NONE, 0, clampedEmit);
         int id = table.registerMaterial(tintType, flags, overlayMatId, 0, 0, 0, variants);
         version.incrementAndGet();
         return id;
@@ -182,7 +197,9 @@ public final class BlockMaterialRegistry {
             float[] ov = resolved.overlayUv();
             overlayMatId = registerDirect(MaterialEntryLayout.TINT_GRASS, ov[0], ov[1], ov[2], ov[3]);
         }
-        int id = registerDirect(resolved.tintType(), resolved.emissive(), overlayMatId, resolved.variants());
+        int id = registerDirect(
+                resolved.tintType(), resolved.emissive(), resolved.lightEmission(),
+                overlayMatId, resolved.variants());
         idByKey.put(key, id);
         tintIndexByKey.put(key, resolved.tintIndex());
         return id;
@@ -248,6 +265,7 @@ public final class BlockMaterialRegistry {
             int tintType,
             int tintIndex,
             boolean emissive,
+            int lightEmission,
             List<MaterialTable.WeightedVariantInput> variants,
             float[] overlayUv
     ) {
@@ -258,20 +276,24 @@ public final class BlockMaterialRegistry {
         int fallbackTintType = profile.tintTypeForDirection(dir);
         int fallbackTintIndex = fallbackTintType != MaterialEntryLayout.TINT_NONE ? 0 : -1;
         boolean emissive = profile.emissive();
+        int lightEmission = Math.clamp(state.getLightEmission(), 0, 15);
         List<MaterialTable.WeightedVariantInput> fallback = List.of(
                 new MaterialTable.WeightedVariantInput(0.0f, 0.0f, 1.0f, 1.0f, 0, 0, 1));
         try {
             Minecraft mc = Minecraft.getInstance();
             if (mc == null || mc.getModelManager() == null) {
-                return new ResolvedFaceMaterial(fallbackTintType, fallbackTintIndex, emissive, fallback, null);
+                return new ResolvedFaceMaterial(
+                        fallbackTintType, fallbackTintIndex, emissive, lightEmission, fallback, null);
             }
             BlockStateModelSet modelSet = mc.getModelManager().getBlockStateModelSet();
             if (modelSet == null) {
-                return new ResolvedFaceMaterial(fallbackTintType, fallbackTintIndex, emissive, fallback, null);
+                return new ResolvedFaceMaterial(
+                        fallbackTintType, fallbackTintIndex, emissive, lightEmission, fallback, null);
             }
             BlockStateModel model = modelSet.get(state);
             if (model == null) {
-                return new ResolvedFaceMaterial(fallbackTintType, fallbackTintIndex, emissive, fallback, null);
+                return new ResolvedFaceMaterial(
+                        fallbackTintType, fallbackTintIndex, emissive, lightEmission, fallback, null);
             }
             Direction mcDir = toMcDirection(dir);
             List<BlockStateModelPart> parts = new ArrayList<>(2);
@@ -283,7 +305,7 @@ public final class BlockMaterialRegistry {
             List<MaterialTable.WeightedVariantInput> direct = tryExtractWeightedVariants(
                     model, dir, mcDir, tintType, parts);
             if (!direct.isEmpty()) {
-                return new ResolvedFaceMaterial(tintType, tintIndex, emissive, direct, overlayUv);
+                return new ResolvedFaceMaterial(tintType, tintIndex, emissive, lightEmission, direct, overlayUv);
             }
 
             Map<VariantKey, Integer> variantCounts = new LinkedHashMap<>();
@@ -302,11 +324,13 @@ public final class BlockMaterialRegistry {
                         vk.u0(), vk.v0(), vk.u1(), vk.v1(), vk.uvTransform(), 0, e.getValue()));
             }
             if (variants.isEmpty()) {
-                return new ResolvedFaceMaterial(tintType, tintIndex, emissive, fallback, overlayUv);
+                return new ResolvedFaceMaterial(tintType, tintIndex, emissive, lightEmission, fallback, overlayUv);
             }
-            return new ResolvedFaceMaterial(tintType, tintIndex, emissive, List.copyOf(variants), overlayUv);
+            return new ResolvedFaceMaterial(
+                    tintType, tintIndex, emissive, lightEmission, List.copyOf(variants), overlayUv);
         } catch (Throwable ignored) {
-            return new ResolvedFaceMaterial(fallbackTintType, fallbackTintIndex, emissive, fallback, null);
+            return new ResolvedFaceMaterial(
+                    fallbackTintType, fallbackTintIndex, emissive, lightEmission, fallback, null);
         }
     }
 

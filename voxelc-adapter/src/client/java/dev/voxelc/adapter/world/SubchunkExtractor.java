@@ -394,10 +394,6 @@ public final class SubchunkExtractor {
                 for (int x = -1; x <= 16; x++) {
                     int idx = VoxelCoords.paddedIndex(x, y, z);
                     if (solidOpaque[idx]) {
-                        int emit = cached[idx].lightEmission() & 0xF;
-                        if (emit > 0) {
-                            lightGrid[idx] = (byte) emit;
-                        }
                         continue;
                     }
                     int sampled = source.samplePackedLight(x, y, z);

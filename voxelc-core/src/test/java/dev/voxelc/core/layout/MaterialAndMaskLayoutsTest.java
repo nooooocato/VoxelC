@@ -31,6 +31,11 @@ class MaterialAndMaskLayoutsTest {
         assertTrue(MaterialEntryLayout.isDoubleSided(flags));
         assertEquals(GeneralQuadLayout.ALPHA_CUTOFF_0_5, MaterialEntryLayout.alphaCutoffMode(flags));
         assertEquals(0x3A, MaterialEntryLayout.pbrMaterialClass(flags));
+        assertEquals(0, MaterialEntryLayout.lightEmission(flags));
+
+        int litFlags = MaterialEntryLayout.packFlags(false, false, GeneralQuadLayout.ALPHA_CUTOFF_NONE, 0x12, 9);
+        assertEquals(9, MaterialEntryLayout.lightEmission(litFlags));
+        assertEquals(0x12, MaterialEntryLayout.pbrMaterialClass(litFlags));
 
         MaterialEntryLayout.MaterialEntry entry = new MaterialEntryLayout.MaterialEntry(
                 100, 4, MaterialEntryLayout.TINT_GRASS_SIDE, flags, 200, 0, 5, 17

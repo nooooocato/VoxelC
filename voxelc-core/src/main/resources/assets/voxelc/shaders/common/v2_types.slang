@@ -229,6 +229,11 @@ public uint getMaterialAlphaCutoffMode(MaterialEntry m)
     return (m.flags >> 2u) & 0x3u;
 }
 
+public uint getMaterialLightEmission(MaterialEntry m)
+{
+    return (m.flags >> 4u) & 0xFu;
+}
+
 // --- 2.6 DynamicAnimFrame (32 Bytes, std430 ArrayStride = 32) ---
 public struct DynamicAnimFrame
 {

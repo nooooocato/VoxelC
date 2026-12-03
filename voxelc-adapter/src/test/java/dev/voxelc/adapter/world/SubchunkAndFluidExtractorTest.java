@@ -101,6 +101,41 @@ final class SubchunkAndFluidExtractorTest {
                 "Solid voxels must skip light grid queries");
         assertEquals((byte) 0x00, snap.lightGrid()[VoxelCoords.paddedIndex(5, 5, 5)],
                 "Solid opaque cells must stay 0x00 in lightGrid to prevent sky=15 leak into caves");
+        SubchunkExtractor.BlockClassification magmaSolid = new SubchunkExtractor.BlockClassification(
+                true, false, FluidQuadExtractor.FluidKind.NONE, 0.0f, 0.2f, false, false,
+                0xFFFFFFFF, 0.0f, 0.0f, true, 3);
+        SubchunkExtractor.SubchunkSource magmaSource = new SubchunkExtractor.SubchunkSource() {
+            @Override
+            public SubchunkExtractor.BlockClassification classify(int x, int y, int z) {
+                return (x == 5 && y == 5 && z == 5) ? magmaSolid : SubchunkExtractor.BlockClassification.AIR;
+            }
+
+            @Override
+            public int samplePackedLight(int x, int y, int z) {
+                return 0xFB; // sky=15, block=11
+            }
+
+            @Override
+            public SectionSnapshot.FaceMaterial resolveSolidFaceMaterial(
+                    int x, int y, int z, QuadDirection dir) {
+                return new SectionSnapshot.FaceMaterial(1, 0, false);
+            }
+
+            @Override
+            public boolean shouldRenderFluidFace(int x, int y, int z, QuadDirection dir) {
+                return false;
+            }
+
+            @Override
+            public List<SubchunkExtractor.StaticModelQuad> extractStaticModelQuads(int x, int y, int z) {
+                return List.of();
+            }
+        };
+        SubchunkExtractor.ExtractedSection magmaRes = SubchunkExtractor.extract(magmaSource, palette);
+        assertEquals((byte) 0x00, magmaRes.snapshot().lightGrid()[VoxelCoords.paddedIndex(5, 5, 5)],
+                "Luminous solid opaque cells (e.g. magma_block) must stay 0x00 in lightGrid so fixZeroLightNeighbor protects adjacent blocks");
+        assertEquals((byte) 0xFB, magmaRes.snapshot().lightGrid()[VoxelCoords.paddedIndex(6, 5, 5)]);
+        assertEquals(VoxelCoords.PADDED_VOLUME - 1, magmaRes.lightQueriesExecuted());
 
         // Stream 1 quad: doubleSided=false, cutoff 0.5, CCW canonicalized (+Y normal).
         assertEquals(1, res.stream1Quads().size());

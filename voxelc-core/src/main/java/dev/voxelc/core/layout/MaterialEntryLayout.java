@@ -62,7 +62,8 @@ public final class MaterialEntryLayout {
      * @param variantCount  number of variants
      * @param tintType      tint classification ({@code 0..6})
      * @param flags         packed flags ({@code [0]} emissive, {@code [1]} doubleSided,
-     *                      {@code [3:2]} alphaCutoffMode, {@code [15:8]} pbrMaterialClass)
+     *                      {@code [3:2]} alphaCutoffMode, {@code [7:4]} lightEmission,
+     *                      {@code [15:8]} pbrMaterialClass)
      * @param overlayMatId  secondary overlay material ID ({@code 0 = none})
      * @param textureSlot   bindless texture slot ({@code 0 = uBlockAtlas})
      * @param animSlot      1-based dynamic animation slot ({@code 0 = static})
@@ -95,12 +96,32 @@ public final class MaterialEntryLayout {
             int alphaCutoffMode,
             int pbrMaterialClass
     ) {
+        return packFlags(emissive, doubleSided, alphaCutoffMode, pbrMaterialClass, 0);
+    }
+
+    /**
+     * Packs {@code MaterialEntry.flags} including intrinsic block light emission ({@code [7:4]}).
+     */
+    public static int packFlags(
+            boolean emissive,
+            boolean doubleSided,
+            int alphaCutoffMode,
+            int pbrMaterialClass,
+            int lightEmission
+    ) {
         LayoutBuffers.requireRange("alphaCutoffMode", alphaCutoffMode, 0, 3);
         LayoutBuffers.requireRange("pbrMaterialClass", pbrMaterialClass, 0, 255);
+        LayoutBuffers.requireRange("lightEmission", lightEmission, 0, 15);
         return (emissive ? FLAG_EMISSIVE : 0)
                 | (doubleSided ? FLAG_DOUBLE_SIDED : 0)
                 | (alphaCutoffMode << 2)
+                | ((lightEmission & 0xF) << 4)
                 | (pbrMaterialClass << 8);
+    }
+
+    /** @param flags packed flags @return intrinsic block light emission in {@code [0, 15]}. */
+    public static int lightEmission(int flags) {
+        return (flags >>> 4) & 0xF;
     }
 
     /** @param flags packed flags @return {@code true} if emissive. */

@@ -20,6 +20,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Map;
 
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -123,6 +124,10 @@ final class BlitWaveOptContractTest {
         assertTrue(voxelSrc.contains("sectionHasUniformLight(")
                         && voxelSrc.contains("0xFFFFFFFFu"),
                 "blit_voxel.slang must check sectionHasUniformLight(meta) and lightGridSlot == 0xFFFFFFFFu");
+        assertTrue(voxelSrc.contains("getMaterialLightEmission("),
+                "blit_voxel.slang must read selfEmit from MaterialEntry.flags instead of LightGrid solid cells");
+        assertFalse(voxelSrc.contains("sampleLightGrid(uLightGridWords, lightGridSlot, localVoxel)"),
+                "blit_voxel.slang must not sample LightGrid for solid selfEmit");
 
         String shadingSrc = Files.readString(
                 Path.of("src/main/resources/assets/voxelc/shaders/common/shading_common.slang"),

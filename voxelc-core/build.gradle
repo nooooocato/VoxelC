@@ -37,4 +37,10 @@ tasks.withType(JavaCompile).configureEach {
 
 tasks.withType(Test).configureEach {
     jvmArgs '--add-modules=jdk.incubator.vector'
+    for (propName in ['voxelc.metrics.enforce', 'voxelc.metrics.profile', 'voxelc.ptxas.arch']) {
+        def prop = providers.systemProperty(propName)
+        if (prop.isPresent()) {
+            systemProperty propName, prop.get()
+        }
+    }
 }

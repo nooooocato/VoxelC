@@ -25,6 +25,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.TimeUnit;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -64,6 +65,21 @@ final class ShaderStaticMetricsReportTest {
     private static final int OP_ATOMIC_FIRST = 227;
     private static final int OP_ATOMIC_LAST = 244;
 
+    private static final Map<String, PassBudget> STRICT_BUDGETS = Map.ofEntries(
+            Map.entry("CLEAR", new PassBudget(300, 15, 24)),
+            Map.entry("QUAD_SETUP", new PassBudget(3000, 200, 64)),
+            Map.entry("QUAD_SETUP_GENERAL", new PassBudget(11000, 750, 112)),
+            Map.entry("QUAD_SETUP_DYNAMIC", new PassBudget(3000, 200, 104)),
+            Map.entry("TILE_PREFIX_SUM", new PassBudget(1300, 95, 48)),
+            Map.entry("TILE_SCATTER", new PassBudget(350, 20, 32)),
+            Map.entry("RASTER_LARRABEE", new PassBudget(1500, 80, 64)),
+            Map.entry("RASTER_LARRABEE_CUTOUT", new PassBudget(2750, 160, 96)),
+            Map.entry("HIZ_BUILD", new PassBudget(1900, 100, 48)),
+            Map.entry("BLIT_VOXEL", new PassBudget(3500, 150, 64)),
+            Map.entry("BLIT_GENERAL", new PassBudget(6797, 450, 96)),
+            Map.entry("DEBUG_BLIT", new PassBudget(3200, 150, 56)),
+            Map.entry("RASTER_TRANSLUCENT", new PassBudget(7539, 500, 96)));
+
     private static ShaderCompilerBackend compiler;
 
     @BeforeAll
@@ -83,6 +99,7 @@ final class ShaderStaticMetricsReportTest {
         BackendProfile profile = BackendProfile.valueOf(
                 System.getProperty("voxelc.metrics.profile", BackendProfile.IMR_SSBO_MINMAX.name()));
         String ptxArch = System.getProperty("voxelc.ptxas.arch", "sm_86");
+        boolean enforceBudgets = Boolean.parseBoolean(System.getProperty("voxelc.metrics.enforce", "false"));
         VirtualShaderOverlay overlay = BackendConfigGenerator.generateOverlay(profile);
         boolean ptxasAvailable = isPtxasAvailable();
 
@@ -101,15 +118,73 @@ final class ShaderStaticMetricsReportTest {
         }
 
         assertEquals(ComputePassId.values().length, rows.size());
-        for (PassMetrics row : rows) {
-            assertTrue(row.spirv().instructions() > 0, "Expected non-empty SPIR-V for " + row.pass());
-        }
 
         String report = formatMarkdownReport(profile, ptxArch, ptxasAvailable, rows);
         Path reportPath = Path.of("build/reports/shader-static-metrics.md");
         Files.createDirectories(reportPath.getParent());
         Files.writeString(reportPath, report, StandardCharsets.UTF_8);
         System.out.println(report);
+
+        assertBaselineMetrics(rows, ptxasAvailable);
+        if (enforceBudgets) {
+            assertStrictBudgets(rows, profile, ptxArch, ptxasAvailable);
+        }
+    }
+
+    private static void assertBaselineMetrics(List<PassMetrics> rows, boolean ptxasAvailable) {
+        for (PassMetrics row : rows) {
+            ComputePassId pass = row.pass();
+            SpirvStats spirv = row.spirv();
+            assertTrue(spirv.byteSize() > 20 && spirv.byteSize() % Integer.BYTES == 0,
+                    "Expected valid SPIR-V byte stream for " + pass);
+            assertTrue(spirv.instructions() > 0, "Expected non-empty SPIR-V for " + pass);
+            assertTrue(spirv.ssaBound() > 0, "Expected positive SSA bound for " + pass);
+            assertTrue(spirv.wgThreads() > 0, "Expected positive workgroup thread count for " + pass);
+            assertTrue(spirv.bindings() > 0, "Expected reflected descriptor bindings for " + pass);
+            assertTrue(spirv.branches() >= 0, "Expected non-negative branch count for " + pass);
+
+            if (ptxasAvailable) {
+                PtxStats ptx = row.ptx();
+                assertEquals("OK", ptx.status(), "ptxas failed for " + pass + ": " + ptx.note());
+                assertTrue(ptx.regs() > 0, "Expected positive register count for " + pass);
+                assertEquals(0, ptx.spillStores(), "Non-zero spill stores for " + pass);
+                assertEquals(0, ptx.spillLoads(), "Non-zero spill loads for " + pass);
+            }
+        }
+    }
+
+    private static void assertStrictBudgets(
+            List<PassMetrics> rows,
+            BackendProfile profile,
+            String ptxArch,
+            boolean ptxasAvailable) {
+        List<String> violations = new ArrayList<>();
+        boolean checkPtxRegs = ptxasAvailable
+                && profile == BackendProfile.IMR_SSBO_MINMAX
+                && "sm_86".equals(ptxArch);
+
+        for (PassMetrics row : rows) {
+            String name = row.pass().name();
+            PassBudget budget = STRICT_BUDGETS.get(name);
+            if (budget == null) {
+                violations.add(name + ": missing strict budget definition");
+                continue;
+            }
+            if (row.spirv().instructions() > budget.maxInstructions()) {
+                violations.add(name + " SPIR-V instructions=" + row.spirv().instructions()
+                        + " > budget " + budget.maxInstructions());
+            }
+            if (row.spirv().branches() > budget.maxBranches()) {
+                violations.add(name + " SPIR-V branches=" + row.spirv().branches()
+                        + " > budget " + budget.maxBranches());
+            }
+            if (checkPtxRegs && row.ptx().regs() > budget.maxPtxRegs()) {
+                violations.add(name + " ptxas regs=" + row.ptx().regs()
+                        + " > budget " + budget.maxPtxRegs());
+            }
+        }
+        assertTrue(violations.isEmpty(),
+                "Strict shader static metrics budget violations:\n - " + String.join("\n - ", violations));
     }
 
     private static PtxStats compileAndAnalyzePtx(
@@ -337,5 +412,8 @@ final class ShaderStaticMetricsReportTest {
     }
 
     private record PassMetrics(ComputePassId pass, SpirvStats spirv, PtxStats ptx) {
+    }
+
+    private record PassBudget(int maxInstructions, int maxBranches, int maxPtxRegs) {
     }
 }

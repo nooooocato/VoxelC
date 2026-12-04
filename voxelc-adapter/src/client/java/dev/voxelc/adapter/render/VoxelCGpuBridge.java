@@ -388,7 +388,8 @@ final class VoxelCGpuBridge implements AutoCloseable {
                     registrySync, skyState != null ? skyState.moonPhaseName() : null);
             SkyAndCloudUniformsLayout.SkyAndCloudUniforms skyUniforms =
                     SkyAndCloudExtractor.buildUniforms(camFrame, skyState, skyTex);
-            if (!loggedFirstSkyClouds && skyState != null) {
+            if (!loggedFirstSkyClouds && skyState != null
+                    && (skyUniforms.skyMode() != SkyAndCloudUniformsLayout.SKY_MODE_NONE || frameIndex >= 5L)) {
                 loggedFirstSkyClouds = true;
                 LOGGER.info(
                         "VoxelC first ENV_SKY_CLOUDS frame: skyMode={}, flags=0x{}, cloudMode={}, cloudH={}, camY={}, cloudRange={}, cloudEnd={}, slots=[cel={}, end={}, cloud={} ({}x{})], cloudRgb=({}, {}, {}).",

@@ -121,8 +121,7 @@ public final class SkyAndCloudExtractor {
     public static void captureFrameState(
             LevelRenderState levelRenderState,
             CameraRenderState cameraState,
-            boolean renderSky,
-            boolean renderClouds
+            boolean renderSky
     ) {
         if (levelRenderState == null) {
             return;
@@ -143,13 +142,20 @@ public final class SkyAndCloudExtractor {
             };
         }
 
+        int argb = levelRenderState.cloudColor;
+        int cloudAlphaByte = (argb >>> 24) & 0xFF;
+        float cloudR = ((argb >>> 16) & 0xFF) / 255.0f;
+        float cloudG = ((argb >>> 8) & 0xFF) / 255.0f;
+        float cloudB = (argb & 0xFF) / 255.0f;
+
         int cloudMode = 0;
         float cloudRangeBlocks = 128.0f;
         try {
             Minecraft mc = Minecraft.getInstance();
             if (mc != null && mc.options != null) {
                 CloudStatus status = mc.options.cloudStatus().get();
-                if (!skyBlocked && renderClouds && skyMode == SkyAndCloudUniformsLayout.SKY_MODE_OVERWORLD
+                if (!skyBlocked && skyMode == SkyAndCloudUniformsLayout.SKY_MODE_OVERWORLD
+                        && cloudAlphaByte > 0
                         && status != null && status != CloudStatus.OFF) {
                     cloudMode = status == CloudStatus.FANCY ? 2 : 1;
                 }
@@ -158,11 +164,6 @@ public final class SkyAndCloudExtractor {
         } catch (Throwable ignored) {
             // Headless unit test without Minecraft options.
         }
-
-        int argb = levelRenderState.cloudColor;
-        float cloudR = ((argb >>> 16) & 0xFF) / 255.0f;
-        float cloudG = ((argb >>> 8) & 0xFF) / 255.0f;
-        float cloudB = (argb & 0xFF) / 255.0f;
 
         MoonPhase phase = sky != null && sky.moonPhase != null ? sky.moonPhase : MoonPhase.FULL_MOON;
         var skyVec = sky != null && sky.skyColor != null ? sky.skyColor : null;

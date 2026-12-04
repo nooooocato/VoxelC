@@ -39,7 +39,7 @@ public abstract class LevelRendererMixin {
             GpuBufferSlice fogBuffer,
             Vector4f fogColor,
             boolean renderSky,
-            boolean renderClouds,
+            boolean hasPostEffects,
             CallbackInfo ci
     ) {
         Minecraft mc = Minecraft.getInstance();
@@ -50,7 +50,7 @@ public abstract class LevelRendererMixin {
                 ? mc.gameRenderer.mainRenderTarget().height
                 : 1;
         RenderpearlCameraExtractor.captureFrameState(cameraRenderState, fogColor, width, height);
-        SkyAndCloudExtractor.captureFrameState(levelRenderState, cameraRenderState, renderSky, renderClouds);
+        SkyAndCloudExtractor.captureFrameState(levelRenderState, cameraRenderState, renderSky);
         VoxelCClientMod.onBeforeLevelRenderFrame();
     }
 

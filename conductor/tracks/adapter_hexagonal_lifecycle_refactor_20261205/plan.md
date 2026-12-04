@@ -15,14 +15,14 @@
 ## Phase 2: 完整 `DynamicFrameCaptureSession` 状态机、ReBAR 激活与 Fabric `v1` 生命周期总线
 *Goal: 落地覆盖 F8/F1/F5/切世界首帧全部真实分支的 FSM 与零分配分类缓存，打通 `mapSlot` ReBAR 直写，消除 `F3+T` / 切维度 / 单人退主菜单的时序踩踏与显存残留。*
 
-- [ ] Task: 落地 `DynamicFrameCaptureSession` 完整状态机、组件拆分与 `mapSlot` 绑定
-  - [ ] 编写失败单测覆盖完整状态转移表：常规 `IDLE -> WORLD_3D -> WORLD_FLUSHED -> FIRST_PERSON_HAND -> IDLE`、非 F10 的 F8 调试模式 `WORLD_FLUSHED -> IDLE` 无异常短路、切世界首帧中途就绪 `IDLE --beginFirstPersonHand()--> IDLE` 安全拒绝、任意阶段 `endFrameOrAbort() -> IDLE`、真非法重入抛 `IllegalStateException`、`(RenderType, BatchConfig)` 池隔离及 `(RenderType, RendererOverrideKind)` 阴影/火焰零分配缓存命中
-  - [ ] 拆分 `Stream2FeatureCapture`（617 行）为 `DynamicFrameCaptureSession` + `Stream2PipelineClassifier` + `Stream2ConsumerPool`，并在 `VoxelCRegistrySync` 转发 `mapSlot(int, int)` 配合后端绑定激活 ReBAR 直写
-- [ ] Task: 落地 Fabric `v1` `ClientResourceReloadCoordinator`、同步维度切换与单人退服回收
-  - [ ] 编写失败单测覆盖：非 Bindless 模式下 `F3+T` 触发、权威 `frameIndex` 保证 3 帧延迟描述符回收、`MicroLodGsonLoader` 变更触发 `ShaderPipelineManager` 重编 Slang overlay、同步 `AFTER_CLIENT_LEVEL_CHANGE` 不踩踏新维度首帧天空/实体/区块、以及单人 *"Save & Quit to Title"* 完整释放 `VmaRegionArena`
-  - [ ] 基于 `ResourceLoader.get(PackType.CLIENT_RESOURCES)`（排序在 `ATLAS`/`MODELS` 之后）与 `ClientLevelEvents.AFTER_CLIENT_LEVEL_CHANGE` + `clearClientLevel` 钩子实现有序 `ClientLifecycleParticipant` 总线，将 `syncBlockAtlasPin(long frameIndex)` 退化为纯描述符同步
-- [ ] Task: Phase Verification & Checkpoint (Refer to `conductor/workflow.md`)
-  - [ ] 运行 `./gradlew :voxelc-adapter:test` 验证状态机与生命周期总线全绿
+- [x] Task: 落地 `DynamicFrameCaptureSession` 完整状态机、组件拆分与 `mapSlot` 绑定 (70fd01a)
+  - [x] 编写失败单测覆盖完整状态转移表：常规 `IDLE -> WORLD_3D -> WORLD_FLUSHED -> FIRST_PERSON_HAND -> IDLE`、非 F10 的 F8 调试模式 `WORLD_FLUSHED -> IDLE` 无异常短路、切世界首帧中途就绪 `IDLE --beginFirstPersonHand()--> IDLE` 安全拒绝、任意阶段 `endFrameOrAbort() -> IDLE`、真非法重入抛 `IllegalStateException`、`(RenderType, BatchConfig)` 池隔离及 `(RenderType, RendererOverrideKind)` 阴影/火焰零分配缓存命中
+  - [x] 拆分 `Stream2FeatureCapture`（617 行）为 `DynamicFrameCaptureSession` + `Stream2PipelineClassifier` + `Stream2ConsumerPool`，并在 `VoxelCRegistrySync` 转发 `mapSlot(int, int)` 配合后端绑定激活 ReBAR 直写
+- [x] Task: 落地 Fabric `v1` `ClientResourceReloadCoordinator`、同步维度切换与单人退服回收 (81575cd)
+  - [x] 编写失败单测覆盖：非 Bindless 模式下 `F3+T` 触发、权威 `frameIndex` 保证 3 帧延迟描述符回收、`MicroLodGsonLoader` 变更触发 `ShaderPipelineManager` 重编 Slang overlay、同步 `AFTER_CLIENT_LEVEL_CHANGE` 不踩踏新维度首帧天空/实体/区块、以及单人 *"Save & Quit to Title"* 完整释放 `VmaRegionArena`
+  - [x] 基于 `ResourceLoader.get(PackType.CLIENT_RESOURCES)`（排序在 `ATLAS`/`MODELS` 之后）与 `ClientLevelEvents.AFTER_CLIENT_LEVEL_CHANGE` + `clearClientLevel` 钩子实现有序 `ClientLifecycleParticipant` 总线，将 `syncBlockAtlasPin(long frameIndex)` 退化为纯描述符同步
+- [x] Task: Phase Verification & Checkpoint (Refer to `conductor/workflow.md`) [checkpoint: 81575cd]
+  - [x] 运行 `./gradlew :voxelc-adapter:test` 验证状态机与生命周期总线全绿
 
 ## Phase 3: 双点区块序列号、`onChunkUnload` 防复活、打包去重与上帝类拆分
 *Goal: 根治 `compileSync` 乱序覆盖、活塞跨帧撕裂、卸载区块复活与水体火把光照接缝，将 `voxelc-adapter` 全部 Java 类压回 `< 600` 行。*

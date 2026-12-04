@@ -145,20 +145,67 @@ final class VulkanTierAArrayBackendTest {
     }
 
     @Test
-    void retiringGrownPoolBeforeFlushCancelsObsoletePendingCopiesAndRetiresSourcesCleanly() {
+    void deferredUploadsAndGrowthCopiesPreserveStrictFifoOrderingAcrossBothOfflineAndInFrameCalls() {
+        FakeVulkanOps ops = new FakeVulkanOps();
+        VulkanTierAArrayBackend backend = new VulkanTierAArrayBackend(ops);
+
+        // Offline: upload to p1 -> grow p1->p2 -> upload to p2 -> flush
+        var p1 = backend.createPool(KEY_16, 3, 4);
+        backend.enqueueLayerMipUpload(p1.imageHandle(), 0, 0, 16, 16, ByteBuffer.wrap(new byte[16]));
+        var p2 = backend.growAndCopyPool(KEY_16, p1, 8, 4, 1L);
+        backend.enqueueLayerMipUpload(p2.imageHandle(), 4, 0, 16, 16, ByteBuffer.wrap(new byte[16]));
+
+        assertEquals(1, backend.pendingCopyCount());
+        assertEquals(2, backend.pendingUploadCount());
+
+        backend.flushPendingOperationsInternal("cmd-fifo", 5L);
+        assertEquals(0, backend.pendingCopyCount());
+        assertEquals(0, backend.pendingUploadCount());
+        assertEquals(
+                List.of(
+                        "upload:" + p1.imageHandle() + ":0",
+                        "copy:" + p1.imageHandle() + "->" + p2.imageHandle(),
+                        "upload:" + p2.imageHandle() + ":4"),
+                ops.eventTimeline,
+                "Uploads queued before growth MUST execute before copy, and uploads queued after growth after copy");
+
+        // In-frame: enqueue upload to p2, then immediately grow p2->p3 inside active frame
+        ops.eventTimeline.clear();
+        backend.beginFrameInternal("cmd-inframe", 6L);
+        backend.enqueueLayerMipUpload(p2.imageHandle(), 5, 0, 16, 16, ByteBuffer.wrap(new byte[16]));
+        var p3 = backend.growAndCopyPool(KEY_16, p2, 16, 8, 6L);
+        backend.endFrame();
+
+        assertEquals(
+                List.of(
+                        "upload:" + p2.imageHandle() + ":5",
+                        "copy:" + p2.imageHandle() + "->" + p3.imageHandle()),
+                ops.eventTimeline,
+                "In-frame growth MUST flush queued uploads onto oldPool before copying oldPool->newPool");
+
+        backend.close();
+    }
+
+    @Test
+    void retiringGrownPoolBeforeFlushCancelsObsoletePendingCopiesAndUploadsCleanly() {
         FakeVulkanOps ops = new FakeVulkanOps();
         VulkanTierAArrayBackend backend = new VulkanTierAArrayBackend(ops);
 
         var p1 = backend.createPool(KEY_16, 5, 4);
+        backend.enqueueLayerMipUpload(p1.imageHandle(), 0, 0, 16, 16, ByteBuffer.wrap(new byte[16]));
         var p2 = backend.growAndCopyPool(KEY_16, p1, 8, 4, 1L);
+        backend.enqueueLayerMipUpload(p2.imageHandle(), 4, 0, 16, 16, ByteBuffer.wrap(new byte[16]));
         assertEquals(1, backend.pendingCopyCount());
+        assertEquals(2, backend.pendingUploadCount());
 
-        // Resource reload retires p2 before p1->p2 ever flushed.
+        // Resource reload retires p2 before p1->p2 or uploads ever flushed.
         backend.retirePool(p2, 2L);
         assertEquals(0, backend.pendingCopyCount());
+        assertEquals(0, backend.pendingUploadCount(), "Uploads targeting retired pool and cancelled source must be pruned");
 
         backend.flushPendingOperationsInternal("cmd-5", 5L);
         assertEquals(0, ops.copyRecords.size(), "Obsolete copy into retired pool must be cancelled");
+        assertEquals(0, ops.batchedUploadCalls.size(), "Obsolete uploads into retired pools must not execute");
         assertTrue(ops.destroyedImages.contains(p1.imageHandle()));
         assertTrue(ops.destroyedImages.contains(p2.imageHandle()));
         assertEquals(List.of(p1.samplerHandle()), ops.destroyedSamplers);
@@ -180,6 +227,7 @@ final class VulkanTierAArrayBackendTest {
         final List<Long> destroyedImages = new ArrayList<>();
         final List<CopyRecord> copyRecords = new ArrayList<>();
         final List<BatchedUploadRecord> batchedUploadCalls = new ArrayList<>();
+        final List<String> eventTimeline = new ArrayList<>();
         int stagingAllocationsCreated;
         int stagingAllocationsDestroyed;
 
@@ -222,6 +270,7 @@ final class VulkanTierAArrayBackendTest {
                 Object cmdToken, long srcImage, long dstImage,
                 int baseWidth, int baseHeight, int mipLevels, int layerCount) {
             copyRecords.add(new CopyRecord(cmdToken, srcImage, dstImage, layerCount));
+            eventTimeline.add("copy:" + srcImage + "->" + dstImage);
         }
 
         @Override
@@ -236,6 +285,9 @@ final class VulkanTierAArrayBackendTest {
                 Object cmdToken, long stagingBufferHandle,
                 List<VulkanTierAArrayBackend.StagedUploadRegion> regions) {
             batchedUploadCalls.add(new BatchedUploadRecord(cmdToken, stagingBufferHandle, List.copyOf(regions)));
+            for (VulkanTierAArrayBackend.StagedUploadRegion r : regions) {
+                eventTimeline.add("upload:" + r.poolImageHandle() + ":" + r.layerIndex());
+            }
         }
     }
 }

@@ -352,13 +352,7 @@ public final class QuadLodBaker {
             CompiledLodTable table
     ) {
         Objects.requireNonNull(stream1, "stream1");
-        if (stream1.size() < 2) {
-            return stream1;
-        }
-        List<StaticGeneralLodSidecarLayout.StaticGeneralLodSidecar> mutableSidecars =
-                new ArrayList<>(stream1.sidecars());
-        HorizontalChainLodBaker.bake(stream1.quads(), mutableSidecars, blockStateHashes, table);
-        return Stream1QuadList.of(stream1.quads(), mutableSidecars);
+        return HorizontalChainLodBaker.bake(stream1, blockStateHashes, table);
     }
 
     /**

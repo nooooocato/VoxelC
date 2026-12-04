@@ -6,10 +6,12 @@ import java.util.Objects;
 import org.lwjgl.vulkan.VK10;
 
 /**
- * Triple-buffered Vulkan GPU timestamp profiler ({@code 3 frames x 32 queries = 96 queries})
- * with 17-ordinal {@link Pass} tracking, {@code measuredPassesMask}, and strict exclusion of nested
- * {@link Pass#HIZ_BUILD} and enclosing {@link Pass#FRAME_SPAN} from {@code gpuTotalMs}
- * (Spec Sections 3.3 &amp; 5.3, plus {@link Pass#TRANSFER}/{@link Pass#QUAD_SETUP_DYNAMIC}/{@link Pass#QUAD_SETUP_GENERAL}).
+ * Triple-buffered Vulkan GPU timestamp profiler ({@code 3 frames x 36 queries = 108 queries})
+ * with 19-ordinal {@link Pass} tracking, {@code measuredPassesMask}, and strict exclusion of nested
+ * {@link Pass#HIZ_BUILD}, enclosing {@link Pass#FRAME_SPAN}, and post-span {@link Pass#HAND_SUBFRAME}
+ * from {@code gpuTotalMs} (Spec Sections 3.3 &amp; 5.3, plus {@link Pass#TRANSFER},
+ * {@link Pass#QUAD_SETUP_DYNAMIC}, {@link Pass#QUAD_SETUP_GENERAL}, {@link Pass#ENV_SKY_CLOUDS},
+ * and {@link Pass#HAND_SUBFRAME}).
  */
 public final class VulkanTimestampProfiler {
 
@@ -24,13 +26,13 @@ public final class VulkanTimestampProfiler {
             VK10.VK_QUERY_RESULT_64_BIT | VK10.VK_QUERY_RESULT_WITH_AVAILABILITY_BIT;
 
     /**
-     * 17-ordinal GPU pass enum matching {@link FrameTelemetryRecord#PASS_COUNT}.
-     * 14 disjoint passes sum into {@code gpuTotalMs}; {@link #HIZ_BUILD} (nested)
-     * and {@link #FRAME_SPAN} (enclosing) are excluded from {@code gpuTotalMs}.
+     * 19-ordinal GPU pass enum matching {@link FrameTelemetryRecord#PASS_COUNT}.
+     * 16 disjoint passes sum into {@code gpuTotalMs}; {@link #HIZ_BUILD} (nested),
+     * {@link #FRAME_SPAN} (enclosing), and {@link #HAND_SUBFRAME} (post-span) are excluded from {@code gpuTotalMs}.
      *
-     * <p>{@link #QUAD_SETUP_DYNAMIC}, {@link #TRANSFER}, and {@link #QUAD_SETUP_GENERAL} have dedicated
-     * hardware query pairs; {@link #POST_PROCESS} remains an ordinal placeholder without
-     * hardware queries.
+     * <p>{@link #QUAD_SETUP_DYNAMIC}, {@link #TRANSFER}, {@link #QUAD_SETUP_GENERAL},
+     * {@link #ENV_SKY_CLOUDS}, and {@link #HAND_SUBFRAME} have dedicated hardware query pairs;
+     * {@link #POST_PROCESS} remains an ordinal placeholder without hardware queries.
      */
     public enum Pass {
         CLEAR(0, 1, true),
@@ -64,7 +66,7 @@ public final class VulkanTimestampProfiler {
         }
 
         /**
-         * Returns the per-frame start query offset in {@code [0, 31]}, or {@code -1} if unassigned.
+         * Returns the per-frame start query offset in {@code [0, 35]}, or {@code -1} if unassigned.
          *
          * @return start query offset
          */
@@ -73,7 +75,7 @@ public final class VulkanTimestampProfiler {
         }
 
         /**
-         * Returns the per-frame end query offset in {@code [0, 31]}, or {@code -1} if unassigned.
+         * Returns the per-frame end query offset in {@code [0, 35]}, or {@code -1} if unassigned.
          *
          * @return end query offset
          */
@@ -82,7 +84,7 @@ public final class VulkanTimestampProfiler {
         }
 
         /**
-         * Returns whether this pass has dedicated hardware timestamp query indices in the 32-query ring.
+         * Returns whether this pass has dedicated hardware timestamp query indices in the 36-query ring.
          *
          * @return {@code true} if backed by a hardware query pair
          */
@@ -119,7 +121,7 @@ public final class VulkanTimestampProfiler {
          * {@code firstQuery} into {@code outValuesAndAvailability} (length {@code >= queryCount * 2},
          * interleaved {@code [timestamp0, avail0, timestamp1, avail1, ...]}).
          *
-         * @param firstQuery               first query index in the 96-query pool
+         * @param firstQuery               first query index in the 108-query pool
          * @param queryCount               number of queries to read ({@link #QUERIES_PER_FRAME})
          * @param flags                    expected {@link #READBACK_FLAGS}
          * @param outValuesAndAvailability destination buffer of length {@code queryCount * 2}
@@ -216,7 +218,7 @@ public final class VulkanTimestampProfiler {
     }
 
     /**
-     * Returns the base query pool index for {@code frameIndex} in {@code [0, 78)}.
+     * Returns the base query pool index for {@code frameIndex} in {@code [0, 108)}.
      *
      * @param frameIndex monotonic frame index ({@code >= 0})
      * @return first query index for this frame's ring slot
@@ -233,7 +235,7 @@ public final class VulkanTimestampProfiler {
      *
      * @param frameIndex monotonic frame index
      * @param pass       target pass with hardware queries
-     * @return absolute query index in {@code [0, 77]}
+     * @return absolute query index in {@code [0, 107]}
      */
     public static int startQueryIndex(long frameIndex, Pass pass) {
         Objects.requireNonNull(pass, "pass");
@@ -248,7 +250,7 @@ public final class VulkanTimestampProfiler {
      *
      * @param frameIndex monotonic frame index
      * @param pass       target pass with hardware queries
-     * @return absolute query index in {@code [0, 77]}
+     * @return absolute query index in {@code [0, 107]}
      */
     public static int endQueryIndex(long frameIndex, Pass pass) {
         Objects.requireNonNull(pass, "pass");

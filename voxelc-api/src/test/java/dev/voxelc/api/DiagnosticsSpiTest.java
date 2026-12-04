@@ -472,7 +472,7 @@ class DiagnosticsSpiTest {
                 if (loaded == null && name.startsWith("dev.voxelc.api.")) {
                     try {
                         loaded = findClass(name);
-                    } catch (ClassNotFoundException ignored) {
+                    } catch (ClassNotFoundException _) {
                         // Fallback to parent
                     }
                 }

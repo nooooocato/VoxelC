@@ -176,6 +176,13 @@ class ArchitectureBoundaryGuardTest {
         assertFalse(containsPackagePrefix(stripped, "net.minecraft."));
         assertFalse(containsPackagePrefix(stripped, "com.mojang."));
         assertTrue(stripped.contains("char c ="));
+
+        // Text block ending with an unescaped quote right before closing """ (JLS 3.10.6)
+        String trailingQuoteTextBlock = "String t = \"\"\"\nhello \"net.minecraft.X\"\"\"\";\norg.lwjgl.vulkan.VK13.noop();";
+        String strippedBlock = stripCommentsAndLiterals(trailingQuoteTextBlock);
+        assertFalse(containsPackagePrefix(strippedBlock, "net.minecraft."));
+        assertTrue(containsPackagePrefix(strippedBlock, "org.lwjgl.vulkan."),
+                "Trailing quote inside text block must not desynchronize subsequent code");
     }
 
     @Test
@@ -325,7 +332,9 @@ class ArchitectureBoundaryGuardTest {
                         continue;
                     }
                     if (ch == '"' && i + 2 < len && src.charAt(i + 1) == '"' && src.charAt(i + 2) == '"') {
-                        i += 3;
+                        while (i < len && src.charAt(i) == '"') {
+                            i++;
+                        }
                         break;
                     }
                     if (ch == '\n') {

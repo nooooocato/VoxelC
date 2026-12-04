@@ -178,28 +178,28 @@ public final class VoxelCRegistrySync {
     }
 
     /**
-     * Pins block atlas to bindless slot 0 whenever handles change.
+     * Pure descriptor sync pinning block atlas to bindless slot 0 whenever handles change.
+     * Tracks atlas handles even in non-bindless mode so fallback {@code F3+T} reload detection works
+     * uniformly without triggering {@link #clearOnResourceReload} inside the descriptor sync.
      *
-     * <p>When a previously pinned atlas {@code VkImageView} changes (e.g. after {@code F3+T}
-     * resource-pack reload), automatically invokes {@link #clearOnResourceReload()} so all
-     * pre-reload dynamic texture slots and {@code Stream2FeatureCapture} caches are invalidated
-     * before any destroyed {@code VkImageView} can be sampled by the GPU.
+     * @param frameIndex   authoritative frame index
+     * @param atlasView    block atlas {@code VkImageView} handle
+     * @param atlasSampler block atlas {@code VkSampler} handle
+     * @return {@code true} if a previously observed non-zero atlas {@code VkImageView} changed
      */
-    public boolean syncBlockAtlasPin(long atlasView, long atlasSampler) {
-        if (liveBindlessBackend == null || atlasView == 0L || atlasSampler == 0L) {
+    public boolean syncBlockAtlasPin(long frameIndex, long atlasView, long atlasSampler) {
+        if (atlasView == 0L || atlasSampler == 0L) {
             return false;
         }
+        boolean reloaded = pinnedAtlasView != 0L && atlasView != pinnedAtlasView;
         if (atlasView != pinnedAtlasView || atlasSampler != pinnedAtlasSampler) {
-            boolean reloaded = pinnedAtlasView != 0L && atlasView != pinnedAtlasView;
-            if (reloaded) {
-                clearOnResourceReload(dynamicCollectionController.activeFrameIndex() + 1L, atlasView, atlasSampler);
-            }
-            bindlessTextureRegistry.pinBlockAtlas(atlasView, atlasSampler);
             pinnedAtlasView = atlasView;
             pinnedAtlasSampler = atlasSampler;
-            return reloaded;
+            if (liveBindlessBackend != null) {
+                bindlessTextureRegistry.pinBlockAtlas(atlasView, atlasSampler);
+            }
         }
-        return false;
+        return reloaded;
     }
 
     /** Reclaims retired bindless slots whose 3-frame fence window has elapsed. */
@@ -319,11 +319,20 @@ public final class VoxelCRegistrySync {
 
     /** Clears mask, animation, bindless (with 3-frame deferred reclaim), and profile caches. */
     public synchronized void clearOnResourceReload(long currentFrame) {
-        clearOnResourceReload(currentFrame, 0L, 0L);
+        clearOnResourceReload(currentFrame, 0L, 0L, true);
     }
 
     /** Clears caches on resource-pack reload and overwrites retired slots with the safe atlas handle. */
     public synchronized void clearOnResourceReload(long currentFrame, long fallbackAtlasView, long fallbackAtlasSampler) {
+        clearOnResourceReload(currentFrame, fallbackAtlasView, fallbackAtlasSampler, true);
+    }
+
+    /** Clears caches on resource reload, skipping duplicate Micro-LOD parsing when coordinated upstream. */
+    public synchronized void clearOnResourceReload(
+            long currentFrame,
+            long fallbackAtlasView,
+            long fallbackAtlasSampler,
+            boolean reloadMicroLod) {
         cutoutAlphaMaskRegistry.clear();
         dev.voxelc.adapter.world.CutoutSpriteMaskHelper.clearCache();
         dev.voxelc.adapter.world.MinecraftSubchunkSource.clearCache();
@@ -332,7 +341,9 @@ public final class VoxelCRegistrySync {
         bindlessGeneration++;
         VoxelCRenderWiring.shared().blockProfiles().clearCache();
         dev.voxelc.adapter.world.BlockMaterialRegistry.shared().reset();
-        dev.voxelc.adapter.config.MicroLodGsonLoader.shared().reloadFromClient();
+        if (reloadMicroLod) {
+            dev.voxelc.adapter.config.MicroLodGsonLoader.shared().reloadFromClient();
+        }
         dev.voxelc.adapter.world.VanillaModelPrototypeScanner.shared().reloadFromClient();
         uploadedCutoutMaskCount = 0;
         pinnedAtlasView = 0L;

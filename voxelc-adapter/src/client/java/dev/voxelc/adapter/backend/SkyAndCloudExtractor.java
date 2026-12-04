@@ -302,6 +302,11 @@ public final class SkyAndCloudExtractor {
         }
     }
 
+    /** Invalidates cached bindless texture slots on resource reload without clearing sky state. */
+    public void invalidateTextureSlots() {
+        loggedTextureFailure = false;
+    }
+
     /**
      * Packs {@link SkyAndCloudUniformsLayout.SkyAndCloudUniforms} (320B) from camera + sky + bindless bindings.
      */

@@ -130,7 +130,7 @@ public final class MicroLodGsonLoader {
      * Safe to invoke in headless unit tests.
      */
     public ReloadResult reloadFromClient() {
-        List<String> overlays = new ArrayList<>();
+        net.minecraft.server.packs.resources.ResourceManager rm = null;
         Path userConfigPath = null;
         try {
             Minecraft mc = Minecraft.getInstance();
@@ -138,26 +138,49 @@ public final class MicroLodGsonLoader {
                 if (mc.gameDirectory != null) {
                     userConfigPath = mc.gameDirectory.toPath().resolve(USER_CONFIG_RELATIVE_PATH);
                 }
-                if (mc.getResourceManager() != null) {
-                    Map<Identifier, Resource> resources = mc.getResourceManager().listResources(
-                            "lod_profiles",
-                            id -> "voxelc".equals(id.getNamespace()) && id.getPath().endsWith(".json"));
-                    resources.entrySet().stream()
-                            .sorted(Comparator.comparing(e -> e.getKey().getPath()))
-                            .forEach(entry -> {
-                                try (InputStream in = entry.getValue().open()) {
-                                    overlays.add(new String(in.readAllBytes(), StandardCharsets.UTF_8));
-                                } catch (IOException e) {
-                                    LOG.warn("Failed to read Micro-LOD resource {}: {}",
-                                            entry.getKey(), e.getMessage());
-                                }
-                            });
-                }
+                rm = mc.getResourceManager();
             }
         } catch (Throwable _) {
             // Headless unit test or early bootstrap.
         }
-        return reload(overlays, userConfigPath);
+        return reloadFromResourceManager(rm, userConfigPath);
+    }
+
+    /** Reloads Micro-LOD configuration from the given {@link net.minecraft.server.packs.resources.ResourceManager}. */
+    public ReloadResult reloadFromResourceManager(
+            net.minecraft.server.packs.resources.ResourceManager resourceManager,
+            Path userConfigOverride) {
+        List<String> overlays = new ArrayList<>();
+        if (resourceManager != null) {
+            try {
+                Map<Identifier, Resource> resources = resourceManager.listResources(
+                        "lod_profiles",
+                        id -> "voxelc".equals(id.getNamespace()) && id.getPath().endsWith(".json"));
+                resources.entrySet().stream()
+                        .sorted(Comparator.comparing(e -> e.getKey().getPath()))
+                        .forEach(entry -> {
+                            try (InputStream in = entry.getValue().open()) {
+                                overlays.add(new String(in.readAllBytes(), StandardCharsets.UTF_8));
+                            } catch (IOException e) {
+                                LOG.warn("Failed to read Micro-LOD resource {}: {}",
+                                        entry.getKey(), e.getMessage());
+                            }
+                        });
+            } catch (Throwable _) {
+                // Ignore resource enumeration failures in headless/partial test environments.
+            }
+        }
+        Path resolvedUserConfig = userConfigOverride;
+        if (resolvedUserConfig == null) {
+            try {
+                Minecraft mc = Minecraft.getInstance();
+                if (mc != null && mc.gameDirectory != null) {
+                    resolvedUserConfig = mc.gameDirectory.toPath().resolve(USER_CONFIG_RELATIVE_PATH);
+                }
+            } catch (Throwable _) {
+            }
+        }
+        return reload(overlays, resolvedUserConfig);
     }
 
     private static CompiledLodTable compileDefaultTable() {

@@ -140,6 +140,13 @@ public final class ClientFrameLifecycleBridge {
         }
     }
 
+    public static void onClientLevelChanged(net.minecraft.client.multiplayer.ClientLevel level) {
+        VoxelCClientRuntime rt = activeRuntime;
+        if (rt != null) {
+            rt.onClientLevelChanged(level);
+        }
+    }
+
     public static void appendRightF3Lines(List<String> lines, boolean left, ToIntFunction<String> fontWidth) {
         VoxelCClientRuntime rt = activeRuntime;
         if (rt != null && !left && lines != null) {

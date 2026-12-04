@@ -465,6 +465,11 @@ public final class ShaderPipelineManager implements AutoCloseable {
         return pipelineState;
     }
 
+    /** Returns whether an asynchronous shader reload has been queued. */
+    public boolean pendingShaderReload() {
+        return pendingShaderReload;
+    }
+
     void markReadyForTest() {
         this.pipelineState = PipelineState.READY;
     }

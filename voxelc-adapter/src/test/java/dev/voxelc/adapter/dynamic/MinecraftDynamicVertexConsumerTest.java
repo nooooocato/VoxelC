@@ -147,8 +147,8 @@ class MinecraftDynamicVertexConsumerTest {
         });
         assertTrue(sync.isBindlessBackendAttached());
 
-        sync.syncBlockAtlasPin(0x1111L, 0x2222L);
-        sync.syncBlockAtlasPin(0x1111L, 0x2222L);
+        sync.syncBlockAtlasPin(1L, 0x1111L, 0x2222L);
+        sync.syncBlockAtlasPin(2L, 0x1111L, 0x2222L);
         assertEquals(1, pinnedSlots.get());
 
         sync.beginDynamicFrame(5L);

@@ -592,6 +592,11 @@ public final class RenderpearlCameraExtractor {
         return h.isValid() ? new SamplerHandles(h.imageViewHandle(), h.samplerHandle()) : SamplerHandles.NONE;
     }
 
+    /** Invalidates cached bindless texture handles on resource reload without wiping camera pose. */
+    public void invalidateTextureSlots() {
+        // Camera pose and projection scratch remain valid across F3+T reloads.
+    }
+
     private static void writeNormalizedPlane(float[] out, int offset, float nx, float ny, float nz, float d) {
         float len = (float) Math.sqrt(nx * nx + ny * ny + nz * nz);
         if (len > 1e-12f) {

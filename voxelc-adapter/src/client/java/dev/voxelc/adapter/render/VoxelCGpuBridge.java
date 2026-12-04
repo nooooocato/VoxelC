@@ -370,7 +370,7 @@ final class VoxelCGpuBridge implements AutoCloseable {
         gpuTelemetry.pollAndBeginFrame(cmd, frameIndex, mode, residentSections());
 
         renderpearlSyncMaterials();
-        registrySync.syncBlockAtlasPin(atlas.imageViewHandle(), atlas.samplerHandle());
+        registrySync.syncBlockAtlasPin(frameIndex, atlas.imageViewHandle(), atlas.samplerHandle());
         registrySync.reclaimRetiredBindlessSlots(frameIndex);
         ByteBuffer activeSkyCloudBuf = null;
         if (mode.isShaded()) {

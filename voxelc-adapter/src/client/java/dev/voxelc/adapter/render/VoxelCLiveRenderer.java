@@ -80,7 +80,7 @@ public final class VoxelCLiveRenderer implements AutoCloseable {
 
     private long frameIndex;
     private long lastFrameNanos = -1L;
-    private Object lastObservedLevel;
+    private volatile Runnable fallbackReloadHandler;
     private boolean capabilityProbed;
     private boolean loggedInactiveWarning;
     private boolean loggedDispatchUnavailableWarning;
@@ -192,6 +192,21 @@ public final class VoxelCLiveRenderer implements AutoCloseable {
         return gpuBridge.registrySync().dynamicCollectionController();
     }
 
+    /** Returns the registry sync helper owned by {@link VoxelCGpuBridge}. */
+    public VoxelCRegistrySync registrySync() {
+        return gpuBridge.registrySync();
+    }
+
+    /** Returns the shader pipeline manager owned by this renderer. */
+    public ShaderPipelineManager shaderPipelineManager() {
+        return shaderManager;
+    }
+
+    /** Registers the fallback resource reload coordinator handler used on atlas handle diffs. */
+    public void setFallbackReloadHandler(Runnable handler) {
+        this.fallbackReloadHandler = Objects.requireNonNull(handler, "handler");
+    }
+
     /**
      * Opens the Stream 2 3D world dynamic capture window before Minecraft submits entities,
      * block entities, and particles for the current frame.
@@ -246,7 +261,6 @@ public final class VoxelCLiveRenderer implements AutoCloseable {
         frameIndex++;
 
         shaderManager.pollCompletedShaderSwap(frameIndex, controller::onFrameThrowable);
-        syncMinecraftWorldState(false);
 
         if (shaderManager.consumePendingShaderReload()) {
             LOGGER.info("VoxelC executing queued asynchronous shader reload on frame {}.", frameIndex);
@@ -292,7 +306,7 @@ public final class VoxelCLiveRenderer implements AutoCloseable {
                         triggerAsyncShaderCompile();
                     }
                     // FR-1: viewport-driven micro thresholds are runtime values in FrameUniforms.tuningParams.
-                    syncMinecraftWorldState(true);
+                    syncMinecraftRenderDistance();
                     executeActiveFrameStep(activeMode, viewportWidth, viewportHeight);
                     cpuMs = (nanoTimeSupplier.getAsLong() - frameStartNanos) / 1_000_000.0;
                 }
@@ -422,44 +436,54 @@ public final class VoxelCLiveRenderer implements AutoCloseable {
      */
     public void onWorldUnload() {
         dynamicCaptureSession.endFrameOrAbort();
-        long nextEpoch = resetTerrainArenaAndCaches();
-        gpuBridge.registrySync().clearOnResourceReload();
-        initialTakeoverReady = false;
-        wasVanillaCompileShortCircuited = false;
-        sectionCompileHooks.setVanillaCompileShortCircuited(false);
-        lastObservedLevel = null;
-        LOGGER.info("VoxelC world unloaded; cleared GPU arena & advanced terrain worldEpoch to {}.", nextEpoch);
+        resetTerrainAndVisibility(true);
+        gpuBridge.registrySync().clearOnResourceReload(frameIndex);
+        skyAndCloudExtractor.reset();
+        cameraExtractor.reset();
+        LOGGER.info("VoxelC world unloaded; cleared GPU arena & advanced terrain worldEpoch to {}.",
+                terrainCoordinator.worldEpoch());
     }
 
     /**
      * Handles texture-atlas / resource-pack reloads (including Mipmap level changes and {@code F3+T}):
-     * drops stale GPU sections and pre-reload mesher jobs whose material IDs or sprite UVs were
-     * invalidated by {@link VoxelCRegistrySync#clearOnResourceReload}, then schedules a full rebuild.
+     * routes through the ordered reload coordinator when attached, or falls back to local reset.
      */
-    void onResourceReload() {
-        long nextEpoch = resetTerrainArenaAndCaches();
-        controller.rebuildSections();
+    public void onResourceReload() {
+        Runnable handler = fallbackReloadHandler;
+        if (handler != null) {
+            handler.run();
+            return;
+        }
+        dynamicCaptureSession.invalidateCache();
+        gpuBridge.registrySync().clearOnResourceReload(frameIndex);
+        long nextEpoch = resetTerrainAndVisibility(false);
         LOGGER.info(
                 "VoxelC block atlas reloaded; cleared GPU arena, advanced terrain worldEpoch to {}, and requested section rebuild.",
                 nextEpoch);
     }
 
-    private long resetTerrainArenaAndCaches() {
-        dynamicCaptureSession.invalidateCache();
-        skyAndCloudExtractor.reset();
-        cameraExtractor.reset();
+    /** Clears GPU arena, section compile visibility, and coordinator epoch on reload or quit. */
+    public long resetTerrainAndVisibility(boolean worldUnloaded) {
         long nextEpoch = terrainCoordinator.onWorldSwitch();
         gpuBridge.resetWorld();
         sectionCompileHooks.clearKnownNonEmptySections();
         residentSections = 0;
         allocatedQuadSlots = 0;
+        if (worldUnloaded) {
+            initialTakeoverReady = false;
+            wasVanillaCompileShortCircuited = false;
+            sectionCompileHooks.setVanillaCompileShortCircuited(false);
+        } else {
+            controller.rebuildSections();
+        }
         return nextEpoch;
     }
 
     private void syncBlockAtlasAndHandleReload() {
         RenderpearlCameraExtractor.SamplerHandles atlas = RenderpearlCameraExtractor.unwrapBlockAtlas();
         if (atlas != null && atlas.imageViewHandle() != 0L && atlas.samplerHandle() != 0L
-                && gpuBridge.registrySync().syncBlockAtlasPin(atlas.imageViewHandle(), atlas.samplerHandle())) {
+                && gpuBridge.registrySync().syncBlockAtlasPin(
+                        frameIndex, atlas.imageViewHandle(), atlas.samplerHandle())) {
             onResourceReload();
         }
     }
@@ -649,22 +673,14 @@ public final class VoxelCLiveRenderer implements AutoCloseable {
                 range.quadOffset(), range.quadCount());
     }
 
-    private void syncMinecraftWorldState(boolean syncRenderDistance) {
+    private void syncMinecraftRenderDistance() {
         try {
             Minecraft mc = Minecraft.getInstance();
-            if (mc == null) {
-                return;
-            }
-            if (syncRenderDistance && mc.options != null) {
+            if (mc != null && mc.options != null) {
                 controller.config().applyAutoRenderDistance(mc.options.renderDistance().get());
-            } else if (!syncRenderDistance) {
-                Object currentLevel = mc.level;
-                if (lastObservedLevel != null && currentLevel != lastObservedLevel) {
-                    onWorldUnload();
-                }
-                lastObservedLevel = currentLevel;
             }
-        } catch (Throwable _) {}
+        } catch (Throwable _) {
+        }
     }
 
     private ShaderPipelineManager.CompileRequestContext buildCompileRequestContext() {

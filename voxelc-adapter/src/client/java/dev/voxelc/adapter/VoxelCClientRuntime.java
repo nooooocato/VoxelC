@@ -85,6 +85,7 @@ public final class VoxelCClientRuntime implements AutoCloseable {
     private final SectionCompileHooks sectionCompileHooks;
     private final DynamicFrameCaptureSession dynamicCaptureSession;
     private final VoxelCLiveRenderer liveRenderer;
+    private final ClientResourceReloadCoordinator reloadCoordinator;
     private final VoxelCKeybinds keybinds;
     private volatile boolean closed;
 
@@ -169,6 +170,75 @@ public final class VoxelCClientRuntime implements AutoCloseable {
                         this.sectionCompileHooks, this.dynamicCaptureSession,
                         gameDir);
         rendererRef[0] = this.liveRenderer;
+
+        this.reloadCoordinator = new ClientResourceReloadCoordinator(
+                this.liveRenderer::frameIndex,
+                RenderpearlCameraExtractor::unwrapBlockAtlas,
+                MicroLodGsonLoader.shared(),
+                List.of(
+                        // 1. DynamicFrameCaptureSession
+                        new ClientLifecycleParticipant() {
+                            @Override
+                            public void onResourceReload(ReloadContext ctx) {
+                                dynamicCaptureSession.endFrameOrAbort();
+                                dynamicCaptureSession.invalidateCache();
+                            }
+
+                            @Override
+                            public void onWorldUnload() {
+                                dynamicCaptureSession.endFrameOrAbort();
+                                dynamicCaptureSession.invalidateCache();
+                            }
+                        },
+                        // 2. VoxelCRegistrySync (preserves authoritative frameIndex for deferred reclaim)
+                        new ClientLifecycleParticipant() {
+                            @Override
+                            public void onResourceReload(ReloadContext ctx) {
+                                liveRenderer.registrySync().clearOnResourceReload(
+                                        ctx.frameIndex(), ctx.atlasViewHandle(), ctx.atlasSamplerHandle(), false);
+                            }
+
+                            @Override
+                            public void onWorldUnload() {
+                                liveRenderer.registrySync().clearOnResourceReload(liveRenderer.frameIndex());
+                            }
+                        },
+                        // 3. ShaderPipelineManager (recompiles Slang overlay when Micro-LOD rules changed)
+                        new ClientLifecycleParticipant() {
+                            @Override
+                            public void onResourceReload(ReloadContext ctx) {
+                                if (ctx.microLodRequiresRemesh()) {
+                                    liveRenderer.queueShaderReload();
+                                }
+                            }
+                        },
+                        // 4. SkyAndCloudExtractor & RenderpearlCameraExtractor
+                        new ClientLifecycleParticipant() {
+                            @Override
+                            public void onResourceReload(ReloadContext ctx) {
+                                skyAndCloudExtractor.invalidateTextureSlots();
+                                cameraExtractor.invalidateTextureSlots();
+                            }
+
+                            @Override
+                            public void onWorldUnload() {
+                                skyAndCloudExtractor.reset();
+                                cameraExtractor.reset();
+                            }
+                        },
+                        // 5. TerrainCoordinator + SectionCompileHooks + VoxelCGpuBridge
+                        new ClientLifecycleParticipant() {
+                            @Override
+                            public void onResourceReload(ReloadContext ctx) {
+                                liveRenderer.resetTerrainAndVisibility(false);
+                            }
+
+                            @Override
+                            public void onWorldUnload() {
+                                liveRenderer.resetTerrainAndVisibility(true);
+                            }
+                        }));
+        this.liveRenderer.setFallbackReloadHandler(this.reloadCoordinator::onFallbackAtlasChanged);
 
         this.hostClientPort = registerLiveKeybinds
                 ? MinecraftHostClientPort.createLive(
@@ -270,6 +340,7 @@ public final class VoxelCClientRuntime implements AutoCloseable {
     public SectionCompileHooks sectionCompileHooks() { return sectionCompileHooks; }
     public DynamicFrameCaptureSession dynamicCaptureSession() { return dynamicCaptureSession; }
     public VoxelCLiveRenderer liveRenderer() { return liveRenderer; }
+    public ClientResourceReloadCoordinator reloadCoordinator() { return reloadCoordinator; }
 
     public void onClientTick(Minecraft client) {
         if (closed) {
@@ -352,8 +423,12 @@ public final class VoxelCClientRuntime implements AutoCloseable {
 
     public void onWorldUnload() {
         if (!closed) {
-            liveRenderer.onWorldUnload();
+            reloadCoordinator.onWorldUnload();
         }
+    }
+
+    public void onClientLevelChanged(net.minecraft.client.multiplayer.ClientLevel level) {
+        onWorldUnload();
     }
 
     public void onRendererClose() {

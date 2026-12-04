@@ -4,6 +4,7 @@
 - **Build Tool**: Gradle `9.8.2` (Wrapper, `org.gradle.parallel=true`, `org.gradle.configuration-cache=true`, `org.gradle.jvmargs=-Xmx2G`)
 - **Multi-Module Layout**:
   - `voxelc-api`: Public SPI & zero-alloc no-op defaults
+  - `voxelc-texture`: Pure Vulkan-free & Minecraft-free KTX2 + Basis Universal (`UASTC`/`ETC1S`) texture encoding, coverage-preserving mipmap & macro-block baking, and persistent pack-scoped disk cache
   - `voxelc-shader-compiler`: Pure Vulkan-free Slang compilation, virtual overlay, disk cache & offline SPIR-V inspection
   - `voxelc-core`: Pure Vulkan compute rendering engine (+ `java-test-fixtures`)
   - `voxelc-adapter`: Fabric mod entrypoint, Mixins, Minecraft/Renderpearl integration
@@ -22,7 +23,7 @@
 - **Graphics API**: Vulkan `1.2+`
   - Mandatory features: `shaderInt64`, `shaderBufferInt64Atomics`
   - Optional features: `shaderSharedInt64Atomics`, `VK_EXT_descriptor_indexing` (bindless `set=1`), `VK_EXT_subgroup_size_control` (or VK 1.3), `VK_KHR_synchronization2` (or VK 1.3), `VK_EXT_memory_budget`
-- **Native Bindings & Math**: LWJGL `3.4.3` (Vulkan, VMA, OpenCL `org.lwjgl:lwjgl-opencl:3.4.3`), JOML
+- **Native Bindings & Math**: LWJGL `3.4.3` (Vulkan, VMA, OpenCL `org.lwjgl:lwjgl-opencl:3.4.3`, KTX2/Basis Universal `org.lwjgl:lwjgl-ktx:3.4.3` wrapping Khronos `libktx` for UASTC/ETC1S encode and multi-platform BC7/BC4/ASTC/EAC/RGBA8 transcode), JOML
 - **Shader Language & Compiler**: Slang runtime compilation via `io.github.refux:slang-java:0.0.12` (natives per platform, including `windows-x86_64`) targeting SPIR-V `1.5` (compute passes) and GLSL `460` (fullscreen hardware resolve)
 - **Logging**: SLF4J
 

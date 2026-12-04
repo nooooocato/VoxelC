@@ -1,0 +1,25 @@
+import org.gradle.internal.os.OperatingSystem
+
+plugins {
+    id 'java-library'
+}
+
+def currentOs = OperatingSystem.current()
+def lwjglNatives = currentOs.isWindows() ? 'natives-windows'
+        : currentOs.isLinux() ? 'natives-linux'
+        : 'natives-macos'
+
+dependencies {
+    api project(':voxelc-api')
+
+    implementation libs.lwjgl.core
+    implementation libs.lwjgl.ktx
+    implementation libs.slf4j.api
+
+    runtimeOnly "org.lwjgl:lwjgl:${libs.versions.lwjgl.get()}:${lwjglNatives}"
+    runtimeOnly "org.lwjgl:lwjgl-ktx:${libs.versions.lwjgl.get()}:${lwjglNatives}"
+
+    testImplementation libs.junit.jupiter
+    testRuntimeOnly libs.junit.platform.launcher
+    testRuntimeOnly libs.slf4j.simple
+}

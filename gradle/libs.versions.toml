@@ -18,6 +18,7 @@ lwjgl-core = { module = "org.lwjgl:lwjgl", version.ref = "lwjgl" }
 lwjgl-vulkan = { module = "org.lwjgl:lwjgl-vulkan", version.ref = "lwjgl" }
 lwjgl-vma = { module = "org.lwjgl:lwjgl-vma", version.ref = "lwjgl" }
 lwjgl-opencl = { module = "org.lwjgl:lwjgl-opencl", version.ref = "lwjgl" }
+lwjgl-ktx = { module = "org.lwjgl:lwjgl-ktx", version.ref = "lwjgl" }
 
 joml = { module = "org.joml:joml", version.ref = "joml" }
 slang-java = { module = "io.github.refux:slang-java", version.ref = "slang-java" }

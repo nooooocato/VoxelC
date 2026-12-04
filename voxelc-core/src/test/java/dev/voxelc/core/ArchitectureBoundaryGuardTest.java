@@ -19,6 +19,7 @@ class ArchitectureBoundaryGuardTest {
 
     private static final List<String> GUARDED_MODULES = List.of(
             "voxelc-api",
+            "voxelc-texture",
             "voxelc-core",
             "voxelc-adapter",
             "voxelc-agent"

@@ -184,8 +184,8 @@ public void evalAnimFrameUvs(
     out float blend)
 {
     let wrapped = frac(localUv);
-    uvA = anim.uvOffsetA + wrapped * anim.uvSize;
-    uvB = anim.uvOffsetB + wrapped * anim.uvSize;
+    uvA = asfloat(anim.uvOffsetA) + wrapped * anim.uvSize;
+    uvB = asfloat(anim.uvOffsetB) + wrapped * anim.uvSize;
     blend = (anim.flags & ANIM_FLAG_INTERPOLATE_ENABLED) != 0u ? saturate(anim.blendFactor) : 0.0;
 }
 
@@ -349,6 +349,7 @@ public float sampleTieredAlphaGrad(
     StructuredBuffer<DynamicAnimFrame> animFrames,
     Sampler2D<float4> blockAtlas,
     Sampler2D<float4> g_Textures[],
+    Sampler2DArray<float4> g_ColorArrays[],
     Sampler2DArray<float> g_AlphaArrays[],
     float2 localUv,
     float2 localDx,
@@ -385,9 +386,11 @@ public float sampleTieredAlphaGrad(
         return aA;
     }
 
-    let handle = alphaTexHandle != ALPHA_HANDLE_NONE ? alphaTexHandle : colorTexHandle;
-    let slot = isTierBHandle(handle) ? getTierBBindlessSlot(handle) : 0u;
-    return sampleTierBColorGrad(slot, blockAtlas, g_Textures, atlasUv, atlasDx, atlasDy).a;
+    let fallbackHandle = alphaTexHandle != ALPHA_HANDLE_NONE ? alphaTexHandle : colorTexHandle;
+    return sampleTieredColorGrad(
+        fallbackHandle, animSlot, animFrames,
+        blockAtlas, g_Textures, g_ColorArrays,
+        localUv, localDx, localDy, atlasUv, atlasDx, atlasDy).a;
 }
 
 public float sampleTieredAlphaLevel(
@@ -397,6 +400,7 @@ public float sampleTieredAlphaLevel(
     StructuredBuffer<DynamicAnimFrame> animFrames,
     Sampler2D<float4> blockAtlas,
     Sampler2D<float4> g_Textures[],
+    Sampler2DArray<float4> g_ColorArrays[],
     Sampler2DArray<float> g_AlphaArrays[],
     float2 localUv,
     float2 atlasUv,
@@ -430,7 +434,9 @@ public float sampleTieredAlphaLevel(
         return aA;
     }
 
-    let handle = alphaTexHandle != ALPHA_HANDLE_NONE ? alphaTexHandle : colorTexHandle;
-    let slot = isTierBHandle(handle) ? getTierBBindlessSlot(handle) : 0u;
-    return sampleTierBColorLevel(slot, blockAtlas, g_Textures, atlasUv, level).a;
+    let fallbackHandle = alphaTexHandle != ALPHA_HANDLE_NONE ? alphaTexHandle : colorTexHandle;
+    return sampleTieredColorLevel(
+        fallbackHandle, animSlot, animFrames,
+        blockAtlas, g_Textures, g_ColorArrays,
+        localUv, atlasUv, level).a;
 }

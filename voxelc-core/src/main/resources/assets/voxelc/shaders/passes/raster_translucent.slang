@@ -56,20 +56,27 @@ struct TranslucentAlbedoSampler : IGeneralAlbedoSampler
         animSlot = binding.animSlot;
     }
 
-    float4 sampleGrad(float2 texUv, float2 dtexDx, float2 dtexDy)
+    float4 sampleGrad(
+        float2 quadLocalUv, float2 quadLocalDx, float2 quadLocalDy,
+        float2 texUv, float2 dtexDx, float2 dtexDy)
     {
+        let useQuadLocal = isTierBHandle(texHandle);
+        let localUv = useQuadLocal ? quadLocalUv : texUv;
+        let localDx = useQuadLocal ? quadLocalDx : dtexDx;
+        let localDy = useQuadLocal ? quadLocalDy : dtexDy;
         return sampleTieredColorGrad(
             texHandle, animSlot, uDynamicAnimFrames,
             uBlockAtlas, g_Textures, g_ColorArrays,
-            texUv, dtexDx, dtexDy, texUv, dtexDx, dtexDy);
+            localUv, localDx, localDy, texUv, dtexDx, dtexDy);
     }
 
-    float4 sampleLevel(float2 texUv, float level)
+    float4 sampleLevel(float2 quadLocalUv, float2 texUv, float level)
     {
+        let localUv = isTierBHandle(texHandle) ? quadLocalUv : texUv;
         return sampleTieredColorLevel(
             texHandle, animSlot, uDynamicAnimFrames,
             uBlockAtlas, g_Textures, g_ColorArrays,
-            texUv, texUv, level);
+            localUv, texUv, level);
     }
 }
 

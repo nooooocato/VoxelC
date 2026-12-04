@@ -262,7 +262,8 @@ public float sampleTranslucentAlpha<TSampler : IGeneralAlbedoSampler>(
     evalAffineUvAndDerivs(
         meta.uvOrigin, meta.uvAxisU, meta.uvAxisV, evalUv, evalDuvDx, evalDuvDy,
         texUv, dtexDx, dtexDy, (meta.flags & 4u) != 0u);
-    return albedoSampler.sampleGrad(texUv, dtexDx, dtexDy).a * meta.vertAlpha;
+    return albedoSampler.sampleGrad(
+        evalUv, evalDuvDx, evalDuvDy, texUv, dtexDx, dtexDy).a * meta.vertAlpha;
 }
 
 // Resolves a Stream 1 or Stream 2 GeneralQuad, its camera-relative origin, and its LightGrid slot.
@@ -357,20 +358,24 @@ public GeneralQuad resolveGeneralQuadAndInvH(
 // branches only at the texture fetch site instead of duplicating entire shading routines.
 public interface IGeneralAlbedoSampler
 {
-    float4 sampleGrad(float2 texUv, float2 dtexDx, float2 dtexDy);
-    float4 sampleLevel(float2 texUv, float level);
+    float4 sampleGrad(
+        float2 quadLocalUv, float2 quadLocalDx, float2 quadLocalDy,
+        float2 texUv, float2 dtexDx, float2 dtexDy);
+    float4 sampleLevel(float2 quadLocalUv, float2 texUv, float level);
 }
 
 public struct SingleAlbedoSampler : IGeneralAlbedoSampler
 {
     public Sampler2D<float4> albedoSampler;
 
-    public float4 sampleGrad(float2 texUv, float2 dtexDx, float2 dtexDy)
+    public float4 sampleGrad(
+        float2 quadLocalUv, float2 quadLocalDx, float2 quadLocalDy,
+        float2 texUv, float2 dtexDx, float2 dtexDy)
     {
         return albedoSampler.SampleGrad(texUv, dtexDx, dtexDy);
     }
 
-    public float4 sampleLevel(float2 texUv, float level)
+    public float4 sampleLevel(float2 quadLocalUv, float2 texUv, float level)
     {
         return albedoSampler.SampleLevel(texUv, level);
     }
@@ -421,7 +426,7 @@ float3 sampleCutoutShellHoleFallbackRgb<TSampler : IGeneralAlbedoSampler>(
     {
         let tapUv = clamp(safeUv + offsets[i], float2(0.08, 0.08), float2(0.92, 0.92));
         let s = albedoSampler.sampleLevel(
-            gq.uvOrigin + tapUv.x * gq.uvAxisU + tapUv.y * gq.uvAxisV, 0.0);
+            tapUv, gq.uvOrigin + tapUv.x * gq.uvAxisU + tapUv.y * gq.uvAxisV, 0.0);
         if (s.a >= 0.5)
         {
             rgbSum += s.rgb;
@@ -433,14 +438,16 @@ float3 sampleCutoutShellHoleFallbackRgb<TSampler : IGeneralAlbedoSampler>(
         return rgbSum / weightSum;
     }
     let centerSample = albedoSampler.sampleLevel(
-        gq.uvOrigin + 0.5 * (gq.uvAxisU + gq.uvAxisV), 0.0);
+        float2(0.5, 0.5), gq.uvOrigin + 0.5 * (gq.uvAxisU + gq.uvAxisV), 0.0);
     if (centerSample.a >= 0.5)
     {
         return centerSample.rgb;
     }
     let mipScale = lerp(0.14, 0.26, blurT);
     let localTexUv = gq.uvOrigin + safeUv.x * gq.uvAxisU + safeUv.y * gq.uvAxisV;
-    return albedoSampler.sampleGrad(localTexUv, mipScale * gq.uvAxisU, mipScale * gq.uvAxisV).rgb;
+    return albedoSampler.sampleGrad(
+        safeUv, float2(mipScale, 0.0), float2(0.0, mipScale),
+        localTexUv, mipScale * gq.uvAxisU, mipScale * gq.uvAxisV).rgb;
 }
 
 // Abstraction letting hot passes read ShadingUniforms lazily from StructuredBuffer without pinning 80B live in registers.
@@ -555,7 +562,8 @@ public float4 shadeGeneralQuadPixelCore<TSampler : IGeneralAlbedoSampler, TShadi
         gq.uvOrigin, gq.uvAxisU, gq.uvAxisV, evalUv, evalDuvDx, evalDuvDy,
         texUv, dtexDx, dtexDy, !isStretchedChainSpan);
 
-    var texSample = albedoSampler.sampleGrad(texUv, dtexDx, dtexDy);
+    var texSample = albedoSampler.sampleGrad(
+        evalUv, evalDuvDx, evalDuvDy, texUv, dtexDx, dtexDy);
     let holeFallbackEnabled = (cutoutLodFlags & (CUTOUT_LOD_FLAG_ENABLED | CUTOUT_LOD_FLAG_OPAQUE_PROMO))
         == (CUTOUT_LOD_FLAG_ENABLED | CUTOUT_LOD_FLAG_OPAQUE_PROMO);
     var transSolidifyT = 0.0;

@@ -117,10 +117,22 @@ class MaterialAndMaskLayoutsTest {
         assertEquals(3, layerFrame.layerOffsetA());
         assertEquals(4, layerFrame.layerOffsetB());
         DynamicAnimFrameLayout.writeTo(layerFrame, buf, 0);
+        assertEquals(3, buf.getInt(DynamicAnimFrameLayout.OFFSET_UV_OFFSET_A));
+        assertEquals(4, buf.getInt(DynamicAnimFrameLayout.OFFSET_UV_OFFSET_B));
         DynamicAnimFrameLayout.DynamicAnimFrame decodedLayer = DynamicAnimFrameLayout.readFrom(buf, 0);
         assertEquals(layerFrame, decodedLayer);
         assertEquals(3, decodedLayer.layerOffsetA());
         assertEquals(4, decodedLayer.layerOffsetB());
+
+        // Verify subnormal integer bit patterns (1 .. 0x007F_FFFF) are stored as raw int bits, never float-typed components.
+        assertEquals(int.class, DynamicAnimFrameLayout.DynamicAnimFrame.class.getRecordComponents()[0].getType(),
+                "DynamicAnimFrame offset components must be raw int bits to avoid IEEE-754 subnormal FTZ");
+        DynamicAnimFrameLayout.DynamicAnimFrame maxSubnormal =
+                DynamicAnimFrameLayout.DynamicAnimFrame.ofLayerMode(1, 0x007F_FFFF, 0.5f, true, false);
+        DynamicAnimFrameLayout.writeTo(maxSubnormal, buf, 0);
+        assertEquals(1, buf.getInt(0));
+        assertEquals(0x007F_FFFF, buf.getInt(8));
+        assertEquals(maxSubnormal, DynamicAnimFrameLayout.readFrom(buf, 0));
     }
 
     @Test

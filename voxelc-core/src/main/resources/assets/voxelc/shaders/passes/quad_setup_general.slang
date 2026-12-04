@@ -38,12 +38,14 @@ struct SetupGeneralAlbedoSampler : IGeneralAlbedoSampler
 {
     uint texSlot;
 
-    float4 sampleGrad(float2 texUv, float2 dtexDx, float2 dtexDy)
+    float4 sampleGrad(
+        float2 quadLocalUv, float2 quadLocalDx, float2 quadLocalDy,
+        float2 texUv, float2 dtexDx, float2 dtexDy)
     {
         return sampleGeneralAlbedoGrad(texSlot, uBlockAtlas, g_Textures, texUv, dtexDx, dtexDy);
     }
 
-    float4 sampleLevel(float2 texUv, float level)
+    float4 sampleLevel(float2 quadLocalUv, float2 texUv, float level)
     {
         return sampleGeneralAlbedoLevel(texSlot, uBlockAtlas, g_Textures, texUv, level);
     }

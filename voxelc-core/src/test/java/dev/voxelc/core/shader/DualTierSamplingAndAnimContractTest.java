@@ -20,6 +20,7 @@ import java.nio.file.Path;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -76,6 +77,7 @@ final class DualTierSamplingAndAnimContractTest {
                 [[vk::binding(1, 0)]] Sampler2D<float4> uBlockAtlas;
                 [[vk::binding(2, 0)]] RWStructuredBuffer<float> uOut;
                 [[vk::binding(0, 1)]] Sampler2D<float4> g_Textures[];
+                [[vk::binding(1, 1)]] Sampler2DArray<float4> g_ColorArrays[];
                 [[vk::binding(2, 1)]] Sampler2DArray<float> g_AlphaArrays[];
 
                 [shader("compute")]
@@ -84,13 +86,17 @@ final class DualTierSamplingAndAnimContractTest {
                 {
                     let h = packTierAHandle(2u, 5u);
                     let a0 = sampleTieredAlphaGrad(
-                        h, h, 1u, uAnim, uBlockAtlas, g_Textures, g_AlphaArrays,
+                        h, h, 1u, uAnim, uBlockAtlas, g_Textures, g_ColorArrays, g_AlphaArrays,
                         float2(0.5, 0.5), float2(0.01, 0.0), float2(0.0, 0.01),
                         float2(0.5, 0.5), float2(0.01, 0.0), float2(0.0, 0.01));
                     let a1 = sampleTieredAlphaLevel(
-                        h, h, 1u, uAnim, uBlockAtlas, g_Textures, g_AlphaArrays,
+                        ALPHA_HANDLE_NONE, h, 1u, uAnim, uBlockAtlas, g_Textures, g_ColorArrays, g_AlphaArrays,
                         float2(0.5, 0.5), float2(0.5, 0.5), 1.0);
-                    uOut[0] = a0 + a1;
+                    let a2 = sampleTieredAlphaGrad(
+                        ALPHA_HANDLE_NONE, packTierBHandle(7u), 1u, uAnim, uBlockAtlas, g_Textures, g_ColorArrays, g_AlphaArrays,
+                        float2(0.5, 0.5), float2(0.01, 0.0), float2(0.0, 0.01),
+                        float2(0.5, 0.5), float2(0.01, 0.0), float2(0.0, 0.01));
+                    uOut[0] = a0 + a1 + a2;
                 }
                 """;
         CompiledArtifact compiled = compiler.compile(CompileRequest.inline(
@@ -112,6 +118,43 @@ final class DualTierSamplingAndAnimContractTest {
                 "blit_general.slang must invoke shadeGeneralQuadPixelCore exactly once");
         assertEquals(1, countOccurrences(translucent, "shadeGeneralQuadPixelCore("),
                 "raster_translucent.slang must invoke shadeGeneralQuadPixelCore exactly once");
+        assertTrue(blitGeneral.contains("isTierBHandle(texHandle)"),
+                "blit_general.slang must separate Tier B quadLocalUv from Tier A cropped texUv");
+        assertTrue(translucent.contains("isTierBHandle(texHandle)"),
+                "raster_translucent.slang must separate Tier B quadLocalUv from Tier A cropped texUv");
+    }
+
+    @Test
+    void skyAndCloudsAvoidsNanSpirvPowUbAndUnnecessaryTerrainWrites() throws IOException {
+        String sky = Files.readString(
+                Path.of("src/main/resources/assets/voxelc/shaders/passes/sky_and_clouds.slang"),
+                StandardCharsets.UTF_8);
+        assertFalse(sky.contains("normalize(cross(orthoAxis, dir))"),
+                "sampleCelestialBillboard must check cross length before normalizing");
+        assertTrue(sky.contains("abs(dir.x) < 0.9"),
+                "sampleCelestialBillboard must use two-axis orthogonal fallback");
+        assertFalse(sky.contains("float3(1e-5, 0.0, 0.0)"),
+                "evaluateOverworldSky must not add 1e-5 bias to rd.xz before normalize");
+        assertTrue(sky.contains("azim > 1e-5 && elev > 1e-5"),
+                "evaluateOverworldSky must guard Pow(0, y) UB");
+        assertFalse(sky.contains("isSky ? float4(0.0, 0.0, 0.0, 0.0) : uOutColor[tid.xy]"),
+                "Terrain pixels must defer uOutColor read/write until cloud.a > 0.001");
+
+        CompiledArtifact compiled = compiler.compile(CompileRequest.classpath(
+                "passes/sky_and_clouds", "skyAndCloudsMain",
+                ShaderStage.COMPUTE, ShaderCompileOptions.spirv15(Map.of())));
+        SpirvTestAssertions.assertValidSpirv(compiled.bytecode());
+    }
+
+    @Test
+    void dynamicAnimFrameUsesUint2OffsetsForSubnormalSafety() throws IOException {
+        String types = Files.readString(
+                Path.of("src/main/resources/assets/voxelc/shaders/common/v2_types.slang"),
+                StandardCharsets.UTF_8);
+        assertTrue(types.contains("public uint2 uvOffsetA;"),
+                "DynamicAnimFrame.uvOffsetA must be uint2 to avoid IEEE-754 subnormal FTZ");
+        assertTrue(types.contains("public uint2 uvOffsetB;"),
+                "DynamicAnimFrame.uvOffsetB must be uint2 to avoid IEEE-754 subnormal FTZ");
     }
 
     private static int countOccurrences(String text, String needle) {

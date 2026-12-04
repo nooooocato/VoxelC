@@ -1048,7 +1048,7 @@ bool testMicroQuadCutoutAlpha<TSampler : IGeneralAlbedoSampler>(
     float2 dtexDx;
     float2 dtexDy;
     evalAffineUvAndDerivs(uvOrigin, uvAxisU, uvAxisV, quadUv, duvDx, duvDy, texUv, dtexDx, dtexDy);
-    return albedoSampler.sampleGrad(texUv, dtexDx, dtexDy).a >= alphaThreshold;
+    return albedoSampler.sampleGrad(quadUv, duvDx, duvDy, texUv, dtexDx, dtexDy).a >= alphaThreshold;
 }
 
 public bool rasterizeMicroQuadCutoutHomography<TSampler : IGeneralAlbedoSampler>(

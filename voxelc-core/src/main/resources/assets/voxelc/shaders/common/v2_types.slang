@@ -284,8 +284,8 @@ public static const uint ANIM_FLAG_LAYER_MODE = 1u << 2u;
 
 public struct DynamicAnimFrame
 {
-    public float2 uvOffsetA;
-    public float2 uvOffsetB;
+    public uint2 uvOffsetA;
+    public uint2 uvOffsetB;
     public float2 uvSize;
     public float blendFactor;
     public uint flags;
@@ -298,12 +298,12 @@ public bool isAnimLayerMode(DynamicAnimFrame anim)
 
 public uint getAnimLayerOffsetA(DynamicAnimFrame anim)
 {
-    return asuint(anim.uvOffsetA.x);
+    return anim.uvOffsetA.x;
 }
 
 public uint getAnimLayerOffsetB(DynamicAnimFrame anim)
 {
-    return asuint(anim.uvOffsetB.x);
+    return anim.uvOffsetB.x;
 }
 
 // --- 2.3 SectionMeta (64 Bytes, std430 ArrayStride = 64) ---

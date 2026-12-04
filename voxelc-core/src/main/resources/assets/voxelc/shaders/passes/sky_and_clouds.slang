@@ -132,11 +132,15 @@ float4 sampleCelestialBillboard(
     {
         return float4(0.0, 0.0, 0.0, 0.0);
     }
-    float3 right = normalize(cross(orthoAxis, dir));
-    if (dot(right, right) < 1e-6)
+    float3 rawRight = cross(orthoAxis, dir);
+    float rightLenSq = dot(rawRight, rawRight);
+    if (rightLenSq < 1e-6)
     {
-        right = float3(1.0, 0.0, 0.0);
+        float3 fallbackAxis = abs(dir.x) < 0.9 ? float3(1.0, 0.0, 0.0) : float3(0.0, 1.0, 0.0);
+        rawRight = cross(fallbackAxis, dir);
+        rightLenSq = dot(rawRight, rawRight);
     }
+    float3 right = rawRight * rsqrt(max(rightLenSq, 1e-12));
     float3 up = cross(dir, right);
     float3 proj = rd * rcp(cosTheta) - dir;
     float2 localUv = float2(dot(proj, right), dot(proj, up)) * rcp(halfExtent) * 0.5 + 0.5;
@@ -180,11 +184,18 @@ float3 evaluateOverworldSky(float3 rd, SkyAndCloudUniforms sky, ShadingUniforms 
         float sunLen = length(sunH);
         if (sunLen > 1e-4)
         {
-            float3 rdH = normalize(float3(rd.x, 0.0, rd.z) + float3(1e-5, 0.0, 0.0));
-            float azim = saturate(dot(rdH, sunH * rcp(sunLen)));
-            float elev = saturate(1.0 - abs(rd.y) * 2.4);
-            float fan = pow(azim, 1.6) * pow(elev, 1.8) * sky.sunriseColor.a;
-            col = lerp(col, sky.sunriseColor.rgb, fan);
+            float rdHorizLenSq = dot(rd.xz, rd.xz);
+            if (rdHorizLenSq > 1e-8)
+            {
+                float2 rdH = rd.xz * rsqrt(rdHorizLenSq);
+                float azim = saturate(dot(rdH, sunH.xz * rcp(sunLen)));
+                float elev = saturate(1.0 - abs(rd.y) * 2.4);
+                if (azim > 1e-5 && elev > 1e-5)
+                {
+                    float fan = pow(azim, 1.6) * pow(elev, 1.8) * sky.sunriseColor.a;
+                    col = lerp(col, sky.sunriseColor.rgb, fan);
+                }
+            }
         }
     }
 
@@ -397,7 +408,12 @@ void skyAndCloudsMain(uint3 tid : SV_DispatchThreadID)
     let rd = reconstructViewRay(sky.invCamRelViewProj, ndcXY, opaqueRevZ, hitCamRel);
     let opaqueDist = isSky ? 1e6 : length(hitCamRel);
 
-    var bgColor = isSky ? float4(0.0, 0.0, 0.0, 0.0) : uOutColor[tid.xy];
+    var cloud = float4(0.0, 0.0, 0.0, 0.0);
+    if (cloudsEnabled)
+    {
+        cloud = marchCloudLayer(rd, opaqueDist, sky, shading);
+    }
+
     if (isSky)
     {
         var skyRgb = shading.fogColor.rgb;
@@ -409,17 +425,17 @@ void skyAndCloudsMain(uint3 tid : SV_DispatchThreadID)
         {
             skyRgb = evaluateEndSky(rd, sky);
         }
-        bgColor = float4(skyRgb, 1.0);
-    }
-
-    if (cloudsEnabled)
-    {
-        let cloud = marchCloudLayer(rd, opaqueDist, sky, shading);
+        var bgColor = float4(skyRgb, 1.0);
         if (cloud.a > 0.001)
         {
             bgColor.rgb = lerp(bgColor.rgb, cloud.rgb, cloud.a);
         }
+        uOutColor[tid.xy] = bgColor;
     }
-
-    uOutColor[tid.xy] = bgColor;
+    else if (cloud.a > 0.001)
+    {
+        var prev = uOutColor[tid.xy];
+        prev.rgb = lerp(prev.rgb, cloud.rgb, cloud.a);
+        uOutColor[tid.xy] = prev;
+    }
 }

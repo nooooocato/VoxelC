@@ -15,11 +15,11 @@
 ## Phase 2: Slang `common/` 全员 `< 600` 行正交拆分、去重与苦力怕/TNT 白闪保护
 *Goal: 将 `v2_types`、`cutout_lod`、`shading_common`、`quad_setup_common` 全部正交拆至 `< 600` 行，保持 `api/voxelc_api.slang` 兼容且不丢失白闪动画强度。*
 
-- [~] Task: 净化 `v2_types.slang`（701 行 → `< 600` 行）、保护白闪强度并去重 `material_eval.slang`
-  - [~] 编写契约测试验证 `getGeneralOverlayFlags` `[19:16]` 与新增 `getGeneralWhiteFlashIntensity` `[23:20]` 共同驱动 `applyDynamicOverlay`（确保苦力怕/TNT 引信白闪不归零）
-  - [ ] 将材质查表函数迁入 `material_eval.slang`、`DEBUG_MODE_*`/`DIAG_*` 迁入 `config.slang`、`SKY_*`/`SkyAndCloudUniforms` 迁入 `sky_types.slang`；在 `material_eval.slang` 抽取 `resolveTierALayers(...)` 消除 4× 重复并公开 `sampleTierBColor*` 删除 `sampleGeneralAlbedo*`
-- [ ] Task: 拆分 `cutout_lod.slang`（679 行）、`shading_common.slang`（756 行）与 `quad_setup_common.slang`（1209 行）
-  - [ ] 将 1D 拉伸链拆为 `common/chain_lod.slang`；将 `shading_common.slang` 拆为 `lighting_fog.slang`、`general_quad_resolve.slang`（公开 `waveBroadcastGeneralQuad` 消除 `blit_general` 手写重复）与 `general_shading.slang`，保留薄 `__exported import` 门面 `shading_common.slang` 兼容 `api/voxelc_api.slang`；将 `quad_setup_common.slang` 拆出 `micro_quad_raster.slang` 与 `quad_clip_homography.slang`，确保 `shaders/common/*.slang` 全员 `< 600` 行
+- [x] Task: 净化 `v2_types.slang`（701 行 → `< 600` 行）、保护白闪强度并去重 `material_eval.slang` (7fab5c2)
+  - [x] 编写契约测试验证 `getGeneralOverlayFlags` `[19:16]` 与新增 `getGeneralWhiteFlashIntensity` `[23:20]` 共同驱动 `applyDynamicOverlay`（确保苦力怕/TNT 引信白闪不归零）
+  - [x] 将材质查表函数迁入 `material_eval.slang`、`DEBUG_MODE_*`/`DIAG_*` 迁入 `config.slang`、`SKY_*`/`SkyAndCloudUniforms` 迁入 `sky_types.slang`；在 `material_eval.slang` 抽取 `resolveTierALayers(...)` 消除 4× 重复并公开 `sampleTierBColor*` 删除 `sampleGeneralAlbedo*`
+- [~] Task: 拆分 `cutout_lod.slang`（679 行）、`shading_common.slang`（756 行）与 `quad_setup_common.slang`（1209 行）
+  - [~] 将 1D 拉伸链拆为 `common/chain_lod.slang`；将 `shading_common.slang` 拆为 `lighting_fog.slang`、`general_quad_resolve.slang`（公开 `waveBroadcastGeneralQuad` 消除 `blit_general` 手写重复）与 `general_shading.slang`，保留薄 `__exported import` 门面 `shading_common.slang` 兼容 `api/voxelc_api.slang`；将 `quad_setup_common.slang` 拆出 `micro_quad_raster.slang` 与 `quad_clip_homography.slang`，确保 `shaders/common/*.slang` 全员 `< 600` 行
   - [ ] 清理 `TranslucentAlphaMeta.flags` 死位、`dynamicStableHash`、`resolveGeneralQuadCoalesced` 及过期注释，同步更新 5 个受影响的 Shader 契约测试
 - [ ] Task: Phase Verification & Checkpoint (Refer to `conductor/workflow.md`)
   - [ ] 运行全量 Shader 契约测试与 6 模块 `npx jscpd < 3%`

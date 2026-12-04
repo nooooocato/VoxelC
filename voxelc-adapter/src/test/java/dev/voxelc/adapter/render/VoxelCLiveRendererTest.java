@@ -238,6 +238,56 @@ final class VoxelCLiveRendererTest {
     }
 
     @Test
+    void resourceReloadClearsStaleSectionsAdvancesEpochAndTriggersSectionRebuild() {
+        TerrainConfig config = new TerrainConfig();
+        config.setViewMode(DebugViewMode.SHADED);
+        java.util.concurrent.atomic.AtomicInteger rebuildCalls = new java.util.concurrent.atomic.AtomicInteger();
+        VoxelCControlController.ClientRuntimeHooks hooks = new VoxelCControlController.ClientRuntimeHooks() {
+            @Override
+            public boolean rebuildSections() {
+                return false;
+            }
+
+            @Override
+            public boolean forceRebuildSections() {
+                rebuildCalls.incrementAndGet();
+                return true;
+            }
+
+            @Override
+            public boolean reloadShadersImmediate() {
+                return false;
+            }
+
+            @Override
+            public boolean queueShaderReloadNextFrame() {
+                return false;
+            }
+        };
+        VoxelCControlController controller = new VoxelCControlController(config, hooks);
+        TerrainCoordinator coordinator = new TerrainCoordinator();
+
+        try (VoxelCLiveRenderer renderer = new VoxelCLiveRenderer(
+                controller,
+                fakeBackendPort(true, true, 0x100L, 0x200L),
+                coordinator,
+                RefuxSlangBackend::new,
+                System::nanoTime)) {
+
+            long epochBefore = coordinator.worldEpoch();
+            coordinator.enqueueSection(2, 3, 4, () -> null);
+            renderer.onResourceReload();
+
+            assertTrue(coordinator.worldEpoch() > epochBefore,
+                    "Resource/mipmap reload must advance worldEpoch so pre-reload mesher jobs are dropped");
+            assertFalse(renderer.hasPendingSections());
+            assertEquals(0, renderer.residentSections());
+            assertEquals(1, rebuildCalls.get(),
+                    "Resource/mipmap reload must request a full section rebuild against the new atlas");
+        }
+    }
+
+    @Test
     void prewarmShadersAsyncCompilesInBackgroundBeforeFirstRenderFrame() throws Exception {
         TerrainConfig config = new TerrainConfig();
         assertEquals(DebugViewMode.SHADED, config.viewMode());

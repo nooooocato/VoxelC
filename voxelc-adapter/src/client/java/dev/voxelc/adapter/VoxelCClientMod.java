@@ -284,7 +284,7 @@ public final class VoxelCClientMod implements ClientModInitializer {
     public static void onBeginFirstPersonHand() {
         VoxelCLiveRenderer renderer = liveRenderer;
         if (renderer != null) {
-            renderer.beginFirstPersonHand(isVanillaHandRenderSuppressed());
+            renderer.beginFirstPersonHand(isVanillaHandRenderSuppressed(), isDiffCompareActive());
         }
     }
 

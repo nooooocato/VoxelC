@@ -382,7 +382,7 @@ final class VoxelCGpuBridge implements AutoCloseable {
         registrySync.syncBlockAtlasPin(atlas.imageViewHandle(), atlas.samplerHandle());
         registrySync.reclaimRetiredBindlessSlots(frameIndex);
         ByteBuffer activeSkyCloudBuf = null;
-        if (mode.isShaded() && !diffCompare) {
+        if (mode.isShaded()) {
             SkyAndCloudExtractor.CapturedSkyCloudState skyState = SkyAndCloudExtractor.latestState();
             SkyAndCloudExtractor.SkyTextureBindings skyTex = SkyAndCloudExtractor.resolveTextures(
                     registrySync, skyState != null ? skyState.moonPhaseName() : null);
@@ -498,6 +498,7 @@ final class VoxelCGpuBridge implements AutoCloseable {
     void executeHandSubFrame(
             VkCommandBuffer cmd,
             RenderTarget mainTarget,
+            boolean diffCompare,
             long frameIndex,
             DebugViewMode mode,
             TerrainConfig config,
@@ -530,7 +531,8 @@ final class VoxelCGpuBridge implements AutoCloseable {
         }
         int w = Math.max(1, viewportWidth);
         int h = Math.max(1, viewportHeight);
-        int effectiveShaderModeId = mode.shaderModeId();
+        resolveBridge.ensureTargets(w, h, diffCompare, frameIndex);
+        int effectiveShaderModeId = diffCompare ? DebugViewMode.SHADED.shaderModeId() : mode.shaderModeId();
         int frameFlags = FrameUniformsLayout.packFrameFlags(heavyTileChunkQuads);
         float maxWorkItems = vr.sizing().maxWorkItemsPerBin();
 
@@ -581,13 +583,17 @@ final class VoxelCGpuBridge implements AutoCloseable {
         long internalColorImg = vr.overlayColor() != null ? vr.overlayColor().image() : 0L;
         long internalDepthImg = vr.overlayDepth() != null ? vr.overlayDepth().image() : 0L;
         resolveBridge.copyFromInternalOverlayIfNeeded(
-                cmd, internalColorImg, internalDepthImg, w, h, mode.writesDepth());
-        resolveBridge.resolveToMainTarget(mode, mainTarget);
+                cmd, internalColorImg, internalDepthImg, w, h, false);
+        if (diffCompare) {
+            resolveBridge.resolveHandDiffToMainTarget(mainTarget);
+        } else {
+            resolveBridge.resolveHandToMainTarget(mode, mainTarget);
+        }
         if (!loggedFirstHandDispatch) {
             loggedFirstHandDispatch = true;
             LOGGER.info(
-                    "VoxelC first FIRST_PERSON_HAND sub-frame resolved (offset={}, count={}, hasHudProj={}).",
-                    handQuadOffset, handQuadCount, hudProjection != null);
+                    "VoxelC first FIRST_PERSON_HAND sub-frame resolved (offset={}, count={}, hasHudProj={}, diffCompare={}).",
+                    handQuadOffset, handQuadCount, hudProjection != null, diffCompare);
         }
     }
 
@@ -637,7 +643,7 @@ final class VoxelCGpuBridge implements AutoCloseable {
         }
     }
 
-    /** Clears all GPU-resident sections on world unload / dimension switch. */
+    /** Clears all GPU-resident sections on world unload / dimension switch / resource reload. */
     void resetWorld() {
         if (arena != null && !closed) {
             arena.reset();
@@ -647,6 +653,7 @@ final class VoxelCGpuBridge implements AutoCloseable {
         sectionSortOrder.reset();
         allocatedQuadSlots = 0;
         lastDispatchedSectionSlots = 0;
+        uploadedMaterialVersion = -1;
         hiZPyramidPrimed = false;
         sectionUploadController.resetFirstUploadLog();
     }

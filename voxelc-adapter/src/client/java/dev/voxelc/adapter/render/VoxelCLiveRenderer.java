@@ -130,10 +130,7 @@ public final class VoxelCLiveRenderer implements AutoCloseable {
             Stream2FeatureCapture.finishCaptureForFrame();
             return;
         }
-        RenderpearlCameraExtractor.SamplerHandles atlas = RenderpearlCameraExtractor.unwrapBlockAtlas();
-        if (atlas != null && atlas.imageViewHandle() != 0L && atlas.samplerHandle() != 0L) {
-            gpuBridge.registrySync().syncBlockAtlasPin(atlas.imageViewHandle(), atlas.samplerHandle());
-        }
+        syncBlockAtlasAndHandleReload();
         Stream2FeatureCapture.beginFrame(gpuBridge.registrySync(), frameIndex + 1L, suppressVanilla);
     }
 
@@ -354,21 +351,47 @@ public final class VoxelCLiveRenderer implements AutoCloseable {
      */
     public void onWorldUnload() {
         Stream2FeatureCapture.finishCaptureForFrame();
-        Stream2FeatureCapture.invalidateRenderTypeCache();
-        SkyAndCloudExtractor.reset();
-        long nextEpoch = terrainCoordinator.onWorldSwitch();
-        gpuBridge.resetWorld();
+        long nextEpoch = resetTerrainArenaAndCaches();
         gpuBridge.registrySync().clearOnResourceReload();
-        residentSections = 0;
-        allocatedQuadSlots = 0;
         initialTakeoverReady = false;
         wasVanillaCompileShortCircuited = false;
         SectionCompileHooks.setVanillaCompileShortCircuited(false);
-        SectionCompileHooks.clearKnownNonEmptySections();
         initialCatchUpFrames = 0;
         consecutiveDrainedFrames = 0;
         lastObservedLevel = null;
         LOGGER.info("VoxelC world unloaded; cleared GPU arena & advanced terrain worldEpoch to {}.", nextEpoch);
+    }
+
+    /**
+     * Handles texture-atlas / resource-pack reloads (including Mipmap level changes and {@code F3+T}):
+     * drops stale GPU sections and pre-reload mesher jobs whose material IDs or sprite UVs were
+     * invalidated by {@link VoxelCRegistrySync#clearOnResourceReload}, then schedules a full rebuild.
+     */
+    void onResourceReload() {
+        long nextEpoch = resetTerrainArenaAndCaches();
+        controller.rebuildSections();
+        LOGGER.info(
+                "VoxelC block atlas reloaded; cleared GPU arena, advanced terrain worldEpoch to {}, and requested section rebuild.",
+                nextEpoch);
+    }
+
+    private long resetTerrainArenaAndCaches() {
+        Stream2FeatureCapture.invalidateRenderTypeCache();
+        SkyAndCloudExtractor.reset();
+        long nextEpoch = terrainCoordinator.onWorldSwitch();
+        gpuBridge.resetWorld();
+        SectionCompileHooks.clearKnownNonEmptySections();
+        residentSections = 0;
+        allocatedQuadSlots = 0;
+        return nextEpoch;
+    }
+
+    private void syncBlockAtlasAndHandleReload() {
+        RenderpearlCameraExtractor.SamplerHandles atlas = RenderpearlCameraExtractor.unwrapBlockAtlas();
+        if (atlas != null && atlas.imageViewHandle() != 0L && atlas.samplerHandle() != 0L
+                && gpuBridge.registrySync().syncBlockAtlasPin(atlas.imageViewHandle(), atlas.samplerHandle())) {
+            onResourceReload();
+        }
     }
 
     /** Builds a live {@link CompactF3HudFormatter.CompactHudSnapshot}. */
@@ -459,6 +482,7 @@ public final class VoxelCLiveRenderer implements AutoCloseable {
                     camFrame.forwardX(), camFrame.forwardY(), camFrame.forwardZ(),
                     controller.config().maxFrustumDistance());
         }
+        syncBlockAtlasAndHandleReload();
         int uploadBudget = initialTakeoverReady
                 ? Math.max(controller.config().maxUploadsPerFrame(), 64)
                 : TerrainCoordinator.MAX_PENDING_UPLOADS;
@@ -489,12 +513,20 @@ public final class VoxelCLiveRenderer implements AutoCloseable {
 
     /** Opens Stream 2 capture for First-Person Hand rendering inside {@code renderItemInHand}. */
     public void beginFirstPersonHand(boolean suppressVanillaHand) {
-        if (closed || !suppressVanillaHand
+        beginFirstPersonHand(suppressVanillaHand, false);
+    }
+
+    /**
+     * Opens Stream 2 capture for First-Person Hand rendering inside {@code renderItemInHand},
+     * running in suppressed takeover mode normally or tee mode during {@code F10} Diff View.
+     */
+    public void beginFirstPersonHand(boolean suppressVanillaHand, boolean diffCompare) {
+        if (closed || (!suppressVanillaHand && !diffCompare)
                 || shaderManager.pipelineState() != ShaderPipelineManager.PipelineState.READY
                 || !controller.viewMode().isEnabled()) {
             return;
         }
-        Stream2FeatureCapture.beginHandFrame(gpuBridge.registrySync(), true);
+        Stream2FeatureCapture.beginHandFrame(gpuBridge.registrySync(), suppressVanillaHand);
     }
 
     /** Closes First-Person Hand Stream 2 capture and dispatches the isolated hand GPU sub-frame. */
@@ -521,8 +553,9 @@ public final class VoxelCLiveRenderer implements AutoCloseable {
         int height = Math.max(1, lastViewportHeight > 0 ? lastViewportHeight : mainTarget.height);
         int dynamicChunkQuads = AdaptiveParameterSolver.solveActiveHeavyTileChunkQuads(
                 lastHardwareSnapshot, width, height);
+        boolean diffCompare = VoxelCClientMod.isDiffCompareActive(mode, controller.config());
         gpuBridge.executeHandSubFrame(
-                vkCmd, mainTarget, frameIndex, mode, controller.config(), camFrame,
+                vkCmd, mainTarget, diffCompare, frameIndex, mode, controller.config(), camFrame,
                 RenderpearlCameraExtractor.capturedHudProjection(),
                 elapsedSeconds, width, height, dynamicChunkQuads,
                 cachedSolvedMicroMaxPixels, cachedSolvedMicroCutoutMaxPixels,

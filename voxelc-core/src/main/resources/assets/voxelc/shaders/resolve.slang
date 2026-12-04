@@ -49,9 +49,10 @@ FSOut fragmentMain(VSOut input)
     let diff = color.rgb - van.rgb;
     let absDiff = abs(diff);
     let maxErr = max(absDiff.r, max(absDiff.g, absDiff.b));
+    let maskA = color.a > 0.001 ? 1.0 : 0.0;
     if (maxErr <= (3.0 / 255.0))
     {
-        o.color = float4(bg, 1.0);
+        o.color = float4(bg, maskA);
     }
     else
     {
@@ -61,7 +62,7 @@ FSOut fragmentMain(VSOut input)
         let brighterCol = lerp(float3(0.85, 0.05, 0.05), float3(1.0, 0.15, 0.35), intensity);
         let darkerCol   = lerp(float3(0.05, 0.75, 0.15), float3(0.20, 1.0, 0.35), intensity);
         let tint = signedLuma >= 0.0 ? brighterCol : darkerCol;
-        o.color = float4(lerp(bg, tint, 0.55 + 0.45 * intensity), 1.0);
+        o.color = float4(lerp(bg, tint, 0.55 + 0.45 * intensity), maskA);
     }
 #else
     if (color.a <= 0.001)

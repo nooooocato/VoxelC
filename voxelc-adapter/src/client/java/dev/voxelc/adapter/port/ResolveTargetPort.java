@@ -98,6 +98,27 @@ public interface ResolveTargetPort extends AutoCloseable {
      */
     void resolveDiffToMainTarget(RenderTarget mainTarget);
 
+    /**
+     * Resolves the First-Person Hand sub-frame onto {@code mainTarget} without world depth rejection
+     * ({@code ALWAYS_PASS} premultiplied-alpha composite).
+     *
+     * @param mode       active debug/shaded view mode
+     * @param mainTarget Minecraft's main render target
+     */
+    default void resolveHandToMainTarget(DebugViewMode mode, RenderTarget mainTarget) {
+        resolveToMainTarget(mode, mainTarget);
+    }
+
+    /**
+     * Resolves the F10 vanilla diff-compare heatmap for First-Person Hand pixels only, preserving
+     * the already-diffed world background wherever the hand target is transparent.
+     *
+     * @param mainTarget Minecraft's main render target
+     */
+    default void resolveHandDiffToMainTarget(RenderTarget mainTarget) {
+        resolveDiffToMainTarget(mainTarget);
+    }
+
     @Override
     void close();
 }

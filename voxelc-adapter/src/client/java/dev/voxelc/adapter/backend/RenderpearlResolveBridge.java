@@ -63,6 +63,7 @@ public final class RenderpearlResolveBridge implements ResolveTargetPort {
     private CompiledRenderPipeline debugOverlayPipeline;
     private CompiledRenderPipeline shadedWriteDepthPipeline;
     private CompiledRenderPipeline diffComparePipeline;
+    private CompiledRenderPipeline handDiffComparePipeline;
     private String compiledVertexGlsl;
     private String compiledOverlayFragGlsl;
     private String compiledDepthFragGlsl;
@@ -272,7 +273,7 @@ public final class RenderpearlResolveBridge implements ResolveTargetPort {
 
         if (debugOverlayPipeline != null
                 && shadedWriteDepthPipeline != null
-                && (safeDiff.isEmpty() || diffComparePipeline != null)
+                && (safeDiff.isEmpty() || (diffComparePipeline != null && handDiffComparePipeline != null))
                 && vertexGlsl.equals(compiledVertexGlsl)
                 && overlayFragGlsl.equals(compiledOverlayFragGlsl)
                 && depthFragGlsl.equals(compiledDepthFragGlsl)
@@ -324,21 +325,34 @@ public final class RenderpearlResolveBridge implements ResolveTargetPort {
         this.debugOverlayPipeline = pendingOverlay.finishCompile();
         this.shadedWriteDepthPipeline = pendingDepth.finishCompile();
         if (!safeDiff.isEmpty()) {
+            BindGroupLayout diffLayout = BindGroupLayout.builder()
+                    .withUniform("InColorSampler", UniformType.COMBINED_IMAGE_SAMPLER)
+                    .withUniform("VanillaColorSampler", UniformType.COMBINED_IMAGE_SAMPLER)
+                    .build();
             RenderPipeline diffSpec = RenderPipeline.builder()
                     .withLocation("voxelc/resolve_diff")
                     .withVertexShader(VERTEX_ID)
                     .withFragmentShader(FRAG_DIFF_ID)
-                    .withBindGroupLayout(BindGroupLayout.builder()
-                            .withUniform("InColorSampler", UniformType.COMBINED_IMAGE_SAMPLER)
-                            .withUniform("VanillaColorSampler", UniformType.COMBINED_IMAGE_SAMPLER)
-                            .build())
+                    .withBindGroupLayout(diffLayout)
                     .withColorTargetState(new ColorTargetState(
-                            Optional.empty(), GpuFormat.RGBA8_UNORM, ColorTargetState.WRITE_ALL))
+                            Optional.empty(), GpuFormat.RGBA8_UNORM, ColorTargetState.WRITE_COLOR))
+                    .withDepthStencilState(new DepthStencilState(CompareOp.ALWAYS_PASS, false))
+                    .withPrimitiveTopology(PrimitiveTopology.TRIANGLES)
+                    .withCull(false)
+                    .build();
+            RenderPipeline handDiffSpec = RenderPipeline.builder()
+                    .withLocation("voxelc/resolve_diff_hand")
+                    .withVertexShader(VERTEX_ID)
+                    .withFragmentShader(FRAG_DIFF_ID)
+                    .withBindGroupLayout(diffLayout)
+                    .withColorTargetState(new ColorTargetState(
+                            Optional.of(BlendFunction.TRANSLUCENT), GpuFormat.RGBA8_UNORM, ColorTargetState.WRITE_COLOR))
                     .withDepthStencilState(new DepthStencilState(CompareOp.ALWAYS_PASS, false))
                     .withPrimitiveTopology(PrimitiveTopology.TRIANGLES)
                     .withCull(false)
                     .build();
             this.diffComparePipeline = device.compilePipeline(diffSpec, source, Runnable::run).join().finishCompile();
+            this.handDiffComparePipeline = device.compilePipeline(handDiffSpec, source, Runnable::run).join().finishCompile();
         }
         this.compiledVertexGlsl = vertexGlsl;
         this.compiledOverlayFragGlsl = overlayFragGlsl;
@@ -350,10 +364,20 @@ public final class RenderpearlResolveBridge implements ResolveTargetPort {
      * Copies {@code mainTarget}'s Vanilla color buffer into {@code vanillaColorTex} and runs the
      * zero-Z-fighting pixel-diff heatmap resolve pass ({@code abs(VoxelC Shaded - Vanilla)}).
      */
+    @Override
     public void resolveDiffToMainTarget(RenderTarget mainTarget) {
+        resolveDiffInternal(mainTarget, diffComparePipeline, "VoxelC Diff Compare");
+    }
+
+    @Override
+    public void resolveHandDiffToMainTarget(RenderTarget mainTarget) {
+        resolveDiffInternal(mainTarget, handDiffComparePipeline, "VoxelC Hand Diff Compare");
+    }
+
+    private void resolveDiffInternal(RenderTarget mainTarget, CompiledRenderPipeline pipeline, String passName) {
         Objects.requireNonNull(mainTarget, "mainTarget");
         if (overlayColorView == null || vanillaColorView == null || vanillaColorTex == null
-                || diffComparePipeline == null || diffComparePipeline.isClosed()
+                || pipeline == null || pipeline.isClosed()
                 || mainTarget.getColorTexture() == null) {
             return;
         }
@@ -363,15 +387,37 @@ public final class RenderpearlResolveBridge implements ResolveTargetPort {
                 0, 0, 0, 0, 0, currentWidth, currentHeight);
         GpuSampler nearest = RenderSystem.getSamplerCache().getClampToEdge(FilterMode.NEAREST);
         try (RenderPass pass = encoder.createRenderPass(
-                () -> "VoxelC Diff Compare",
+                () -> passName,
                 mainTarget.getColorTextureView(),
                 Optional.empty(),
                 mainTarget.getDepthTextureView(),
                 OptionalDouble.empty()
         )) {
-            pass.setPipeline(diffComparePipeline);
+            pass.setPipeline(pipeline);
             pass.setUniform("InColorSampler", overlayColorView, nearest);
             pass.setUniform("VanillaColorSampler", vanillaColorView, nearest);
+            pass.draw(3, 1, 0, 0);
+        }
+    }
+
+    @Override
+    public void resolveHandToMainTarget(DebugViewMode viewMode, RenderTarget mainTarget) {
+        Objects.requireNonNull(viewMode, "viewMode");
+        Objects.requireNonNull(mainTarget, "mainTarget");
+        if (!viewMode.isEnabled() || overlayColorView == null
+                || debugOverlayPipeline == null || debugOverlayPipeline.isClosed()) {
+            return;
+        }
+        GpuSampler nearest = RenderSystem.getSamplerCache().getClampToEdge(FilterMode.NEAREST);
+        try (RenderPass pass = RenderSystem.getDevice().createCommandEncoder().createRenderPass(
+                () -> "VoxelC Hand Resolve",
+                mainTarget.getColorTextureView(),
+                Optional.empty(),
+                mainTarget.getDepthTextureView(),
+                OptionalDouble.empty()
+        )) {
+            pass.setPipeline(debugOverlayPipeline);
+            pass.setUniform("InColorSampler", overlayColorView, nearest);
             pass.draw(3, 1, 0, 0);
         }
     }
@@ -545,6 +591,10 @@ public final class RenderpearlResolveBridge implements ResolveTargetPort {
         if (diffComparePipeline != null) {
             diffComparePipeline.close();
             diffComparePipeline = null;
+        }
+        if (handDiffComparePipeline != null) {
+            handDiffComparePipeline.close();
+            handDiffComparePipeline = null;
         }
     }
 }

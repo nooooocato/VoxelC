@@ -346,6 +346,24 @@ class RenderGraphProductionPlanTest {
         assertTrue(sink.recordedTimestampPasses().contains(VulkanTimestampProfiler.Pass.HAND_SUBFRAME));
         assertTrue(FrameDispatchRequest.class.isRecord());
         assertTrue(HandSubFrameRequest.class.isRecord());
+
+        // Migrated Phase 1 direct & Phase 2 indirect offset assertions (16x16 -> hiZMipCount = 5)
+        RenderGraphExecutor exec16 = new RenderGraphExecutor(16, 16, false);
+        sink.reset();
+        VulkanFrameExecutor.executeWorldWithSink(
+                exec16,
+                new RenderGraphExecutor.ExecutionParams(
+                        DebugViewMode.SHADED, 64, 0, 0, true, true, false, false, target),
+                sink);
+        List<Long> indirectOffsets = sink.commands().stream()
+                .filter(c -> "DISPATCH_INDIRECT".equals(c.type()))
+                .map(RecordingRenderGraphCommandSink.RecordedCommand::arg1)
+                .toList();
+        assertTrue(indirectOffsets.contains(48L));  // Phase 2 quad_setup & quad_setup_general
+        assertTrue(indirectOffsets.contains(160L)); // Phase 2 tile_prefix_sum (5 + 5) * 16
+        assertTrue(indirectOffsets.contains(32L));  // tile_scatter
+        assertTrue(indirectOffsets.contains(0L));   // raster_larrabee
+        assertTrue(indirectOffsets.contains(144L)); // raster_larrabee_cutout (4 + 5) * 16
     }
 
     private static void assertIndirectOffset(

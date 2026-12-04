@@ -3,7 +3,9 @@ package dev.voxelc.core.vulkan.runtime;
 import dev.voxelc.core.arena.ArenaPoolBackend;
 import dev.voxelc.core.arena.ArenaPoolId;
 import dev.voxelc.core.hardware.VulkanPhysicalDeviceProber;
+import dev.voxelc.core.rendergraph.RenderGraph;
 import dev.voxelc.core.rendergraph.RenderGraphExecutor;
+import dev.voxelc.core.rendergraph.RenderResourceRegistry;
 import dev.voxelc.core.telemetry.TransferStatsLedger;
 import org.lwjgl.PointerBuffer;
 import org.lwjgl.system.MemoryStack;
@@ -77,6 +79,7 @@ public final class VmaVulkanRuntime implements ArenaPoolBackend, AutoCloseable {
     private final ViewportResizePolicy resizePolicy = new ViewportResizePolicy();
     private final Phase2SkipPolicy phase2SkipPolicy = new Phase2SkipPolicy();
     private final DeferredCloseQueue<AutoCloseable> retiredViewportResources = new DeferredCloseQueue<>(3);
+    private RenderResourceRegistry customTargetRegistry;
     private RingStagingBelt stagingBelt;
     private VkCommandBuffer activeFlushCmd;
     private long stagingFlushFrameCounter;
@@ -471,6 +474,17 @@ public final class VmaVulkanRuntime implements ArenaPoolBackend, AutoCloseable {
         return viewportResources;
     }
 
+    /** Synchronizes custom Shader Pack RenderGraph targets with 3-frame deferred retirement. */
+    public RenderResourceRegistry customTargetRegistry(
+            RenderGraph.CompiledRenderGraph graph, int width, int height, long frameIndex) {
+        ensureOpen();
+        if (customTargetRegistry == null) {
+            customTargetRegistry = new RenderResourceRegistry(new VmaGraphResourceAllocator(this), BAR_RING_SLOTS);
+        }
+        customTargetRegistry.sync(graph, width, height, frameIndex);
+        return customTargetRegistry;
+    }
+
     /** Returns the per-runtime {@link Phase2SkipPolicy} instance. */
     public Phase2SkipPolicy phase2SkipPolicy() {
         return phase2SkipPolicy;
@@ -653,6 +667,10 @@ public final class VmaVulkanRuntime implements ArenaPoolBackend, AutoCloseable {
     @Override
     public void destroyAll() {
         destroyViewportResources();
+        if (customTargetRegistry != null) {
+            customTargetRegistry.close();
+            customTargetRegistry = null;
+        }
         retiredViewportResources.close();
         for (GpuBuffer buf : arenaPools.values()) {
             destroyBuffer(buf);

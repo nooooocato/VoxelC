@@ -1,16 +1,24 @@
 package dev.voxelc.core.rendergraph;
 
 import dev.voxelc.core.layout.FrameUniformsLayout;
+import dev.voxelc.core.vulkan.runtime.VulkanFrameExecutor;
+import java.util.Objects;
 
 /**
- * Sealed dispatch geometry specification for a compute or graphics RenderGraph pass.
+ * Sealed dispatch geometry specification for a compute or transfer RenderGraph pass.
  */
 public sealed interface DispatchRule permits
         DispatchRule.FullScreen8x8,
         DispatchRule.HalfScreen8x8,
         DispatchRule.Tile32,
         DispatchRule.Indirect,
-        DispatchRule.Custom {
+        DispatchRule.ViewportIndirect,
+        DispatchRule.Custom,
+        DispatchRule.HiZStageA16x16,
+        DispatchRule.VisBufferClear,
+        DispatchRule.SectionSlots,
+        DispatchRule.DynamicQuads64,
+        DispatchRule.Transfer {
 
     /**
      * Concrete 3D workgroup count for direct dispatches.
@@ -29,40 +37,24 @@ public sealed interface DispatchRule permits
         }
     }
 
-    /**
-     * Full-resolution 8x8 compute dispatch: {@code (ceil(width / 8), ceil(height / 8), 1)}.
-     */
+    /** Full-resolution 8x8 compute dispatch: {@code (ceil(width / 8), ceil(height / 8), 1)}. */
     record FullScreen8x8() implements DispatchRule {
         /** Shared singleton instance. */
         public static final FullScreen8x8 INSTANCE = new FullScreen8x8();
 
-        /**
-         * Resolves workgroup dimensions for the given viewport size.
-         *
-         * @param width  viewport width in pixels ({@code > 0})
-         * @param height viewport height in pixels ({@code > 0})
-         * @return resolved workgroup dimensions
-         */
+        /** Resolves workgroup dimensions for the given viewport size. */
         public WorkgroupDimensions resolve(int width, int height) {
             requirePositiveViewport(width, height);
             return new WorkgroupDimensions(ceilDiv(width, 8), ceilDiv(height, 8), 1);
         }
     }
 
-    /**
-     * Half-resolution 8x8 compute dispatch: {@code (ceil(max(1, width / 2) / 8), ceil(max(1, height / 2) / 8), 1)}.
-     */
+    /** Half-resolution 8x8 compute dispatch. */
     record HalfScreen8x8() implements DispatchRule {
         /** Shared singleton instance. */
         public static final HalfScreen8x8 INSTANCE = new HalfScreen8x8();
 
-        /**
-         * Resolves workgroup dimensions for the given viewport size.
-         *
-         * @param width  viewport width in pixels ({@code > 0})
-         * @param height viewport height in pixels ({@code > 0})
-         * @return resolved workgroup dimensions
-         */
+        /** Resolves workgroup dimensions for the given viewport size. */
         public WorkgroupDimensions resolve(int width, int height) {
             requirePositiveViewport(width, height);
             int halfW = Math.max(1, width / 2);
@@ -71,20 +63,12 @@ public sealed interface DispatchRule permits
         }
     }
 
-    /**
-     * Screen-space 32x32 tile compute dispatch: {@code (ceil(width / 32), ceil(height / 32), 1)}.
-     */
+    /** Screen-space 32x32 tile compute dispatch: {@code (ceil(width / 32), ceil(height / 32), 1)}. */
     record Tile32() implements DispatchRule {
         /** Shared singleton instance. */
         public static final Tile32 INSTANCE = new Tile32();
 
-        /**
-         * Resolves workgroup dimensions for the given viewport size.
-         *
-         * @param width  viewport width in pixels ({@code > 0})
-         * @param height viewport height in pixels ({@code > 0})
-         * @return resolved workgroup dimensions
-         */
+        /** Resolves workgroup dimensions for the given viewport size. */
         public WorkgroupDimensions resolve(int width, int height) {
             requirePositiveViewport(width, height);
             return new WorkgroupDimensions(
@@ -96,15 +80,46 @@ public sealed interface DispatchRule permits
     }
 
     /**
-     * Indirect compute dispatch whose workgroup counts are supplied by an indirect argument buffer on the GPU.
+     * Indirect compute dispatch at a fixed 16B-aligned slot index in {@code indirectArgs}.
      *
-     * @param indirectSlotIndex slot index into {@code IndirectDispatchArgs} ({@code >= 0})
+     * @param indirectSlotIndex slot index into {@code indirectArgs} ({@code >= 0})
      */
     record Indirect(int indirectSlotIndex) implements DispatchRule {
         public Indirect {
             if (indirectSlotIndex < 0) {
                 throw new IllegalArgumentException("indirectSlotIndex must be >= 0, got " + indirectSlotIndex);
             }
+        }
+
+        /** @return byte offset {@code indirectSlotIndex * 16L} into {@code indirectArgs}. */
+        public long byteOffset() {
+            return indirectSlotIndex * 16L;
+        }
+    }
+
+    /**
+     * Indirect compute dispatch whose {@code indirectArgs} slot offset depends on {@code hiZMipCount}.
+     *
+     * @param kind viewport-dependent indirect slot kind
+     */
+    record ViewportIndirect(Kind kind) implements DispatchRule {
+        public enum Kind {
+            /** Cutout raster indirect slot at {@code (4L + hiZMipCount) * 16L}. */
+            RASTER_LARRABEE_CUTOUT,
+            /** Phase-2 tile prefix-sum indirect slot at {@code (5L + hiZMipCount) * 16L}. */
+            PHASE2_TILE_PREFIX_SUM
+        }
+
+        public ViewportIndirect {
+            Objects.requireNonNull(kind, "kind");
+        }
+
+        /** Resolves the byte offset in {@code indirectArgs} for {@code hiZMipCount}. */
+        public long byteOffset(int hiZMipCount) {
+            return switch (kind) {
+                case RASTER_LARRABEE_CUTOUT -> VulkanFrameExecutor.indirectRasterLarrabeeCutoutOffset(hiZMipCount);
+                case PHASE2_TILE_PREFIX_SUM -> VulkanFrameExecutor.indirectPhase2PrefixSumOffset(hiZMipCount);
+            };
         }
     }
 
@@ -124,14 +139,54 @@ public sealed interface DispatchRule permits
             }
         }
 
-        /**
-         * Returns the fixed workgroup dimensions.
-         *
-         * @return workgroup dimensions
-         */
+        /** @return fixed workgroup dimensions. */
         public WorkgroupDimensions toDimensions() {
             return new WorkgroupDimensions(x, y, z);
         }
+    }
+
+    /** Two-stage merged SPD Hi-Z Stage A direct 16x16 dispatch ({@code ceil(w/16) x ceil(h/16) x 1}). */
+    record HiZStageA16x16() implements DispatchRule {
+        public static final HiZStageA16x16 INSTANCE = new HiZStageA16x16();
+
+        /** Resolves Stage A 16x16 workgroup dimensions for the given viewport size. */
+        public WorkgroupDimensions resolve(int width, int height) {
+            requirePositiveViewport(width, height);
+            return new WorkgroupDimensions(ceilDiv(width, 16), ceilDiv(height, 16), 1);
+        }
+    }
+
+    /** Visibility-buffer clear dispatch covering {@code totalTiles * 1024} (SSBO) or {@code w * h} (image). */
+    record VisBufferClear(boolean usesStorageImage) implements DispatchRule {
+        /** Resolves workgroup dimensions for clearing the visibility buffer. */
+        public WorkgroupDimensions resolve(int width, int height) {
+            requirePositiveViewport(width, height);
+            return new WorkgroupDimensions(
+                    VulkanFrameExecutor.clearDispatchGroups(width, height, usesStorageImage), 1, 1);
+        }
+    }
+
+    /** Direct dispatch with X workgroup count equal to active section slots ({@code max(1, activeSectionSlots)}). */
+    record SectionSlots() implements DispatchRule {
+        public static final SectionSlots INSTANCE = new SectionSlots();
+
+        public WorkgroupDimensions resolve(int activeSectionSlots) {
+            return new WorkgroupDimensions(Math.max(1, activeSectionSlots), 1, 1);
+        }
+    }
+
+    /** Direct 64-wide dispatch over dynamic quads ({@code max(1, ceilDiv(dynamicQuadCount, 64))}). */
+    record DynamicQuads64() implements DispatchRule {
+        public static final DynamicQuads64 INSTANCE = new DynamicQuads64();
+
+        public WorkgroupDimensions resolve(int dynamicQuadCount) {
+            return new WorkgroupDimensions(Math.max(1, ceilDiv(dynamicQuadCount, 64)), 1, 1);
+        }
+    }
+
+    /** GPU transfer / fill / update / hardware fast-clear pass (no compute shader dispatch). */
+    record Transfer() implements DispatchRule {
+        public static final Transfer INSTANCE = new Transfer();
     }
 
     private static void requirePositiveViewport(int width, int height) {

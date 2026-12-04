@@ -254,6 +254,12 @@ public final class RenderGraph {
         }
         return CanonicalResource.fromName(name)
                 .map(c -> c.toSpec(width, height))
-                .orElseThrow(() -> new IllegalArgumentException("Unregistered RenderGraph resource: " + name));
+                .orElseGet(() -> {
+                    EngineGraphResource engineRes = EngineGraphResource.fromBindingName(name);
+                    if (engineRes != null) {
+                        return engineRes.toSpec(width, height);
+                    }
+                    throw new IllegalArgumentException("Unregistered RenderGraph resource: " + name);
+                });
     }
 }

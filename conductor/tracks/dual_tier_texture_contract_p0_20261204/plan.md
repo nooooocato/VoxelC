@@ -15,9 +15,9 @@
   - [x] Update Java layout/codec classes in `voxelc-core` and matching structs/bitfield helpers (`resolveGeneralTexHandle`, `StaticGeneralLodSidecar`, `MacroMaskHeader`) in `shaders/common/v2_types.slang`
   - [x] Wire `StaticGeneralLodSidecar` parallel buffer into `quad_setup_general.slang` & persistent arena uploaders so `blit_general` and `raster_translucent` incur zero sidecar bandwidth
   - [x] Run `ShaderStaticMetricsReportTest` (`IMR_SSBO_MINMAX`) and confirm `0/0` register spills and VGPR ceilings (`RASTER_LARRABEE=61 <= 64`, `BLIT_VOXEL=64 <= 64`, `BLIT_GENERAL=64 <= 64`, `RASTER_TRANSLUCENT=80 <= 96`; `QUAD_SETUP=68` untouched, `QUAD_SETUP_GENERAL=87`, `0/0` spill across all passes)
-- [~] Task: Phase Verification & Checkpoint (Refer to `conductor/workflow.md`)
+- [x] Task: Phase Verification & Checkpoint (Refer to `conductor/workflow.md`)
   - [x] Run `./gradlew test` and `ShaderStaticMetricsReportTest`
-  - [ ] Run `:voxelc-adapter:runClientWithAgent` (vanilla 16² + entities/overlays + Micro-LOD V3) and inspect `/api/shader-isa` + `/api/metrics` for zero regression
+  - [x] Run `:voxelc-adapter:runClientWithAgent` (vanilla 16² + entities/overlays + Micro-LOD V3) and inspect `/api/shader-isa` + `/api/metrics` for zero regression
 
 ## Phase 2: Dual-Tier Bindless Descriptor Set (`set = 1`), Cross-Platform Format Negotiation & Layer-Mode Animation
 *Goal: Expand `VulkanBindlessDescriptorSet` to 3 bindings (`g_Tex2D[4096]`, `g_ColorArrays[64]`, `g_AlphaArrays[64]`), implement dynamic `(width, height, VkFormat)` Tier A pooling with cross-platform hardware target negotiation (`BC7/BC4`, `ASTC_4x4/EAC_R11`, `RGBA8/R8`), and enable zero-copy Tier A layer-interpolated animation.*

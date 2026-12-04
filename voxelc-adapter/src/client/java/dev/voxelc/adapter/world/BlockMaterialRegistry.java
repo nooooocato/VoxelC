@@ -85,8 +85,7 @@ public final class BlockMaterialRegistry {
                 MaterialEntryLayout.TINT_NONE,
                 defaultFlags,
                 0, DEFAULT_TIER_B_ATLAS_HANDLE, 0, 0,
-                List.of(new MaterialTable.WeightedVariantInput(
-                        0.0f, 0.0f, 1.0f, 1.0f, 0, DEFAULT_TIER_B_ATLAS_HANDLE, 1)));
+                List.of(MaterialTable.WeightedVariantInput.blockAtlas(0.0f, 0.0f, 1.0f, 1.0f, 0, 1)));
     }
 
     /** @return process-wide shared block material registry. */
@@ -153,8 +152,7 @@ public final class BlockMaterialRegistry {
                 tintType,
                 false,
                 0,
-                List.of(new MaterialTable.WeightedVariantInput(
-                        u0, v0, u1, v1, 0, DEFAULT_TIER_B_ATLAS_HANDLE, 1)));
+                List.of(MaterialTable.WeightedVariantInput.blockAtlas(u0, v0, u1, v1, 0, 1)));
     }
 
     /**
@@ -296,8 +294,7 @@ public final class BlockMaterialRegistry {
         boolean emissive = profile.emissive();
         int lightEmission = Math.clamp(state.getLightEmission(), 0, 15);
         List<MaterialTable.WeightedVariantInput> fallback = List.of(
-                new MaterialTable.WeightedVariantInput(
-                        0.0f, 0.0f, 1.0f, 1.0f, 0, DEFAULT_TIER_B_ATLAS_HANDLE, 1));
+                MaterialTable.WeightedVariantInput.blockAtlas(0.0f, 0.0f, 1.0f, 1.0f, 0, 1));
         try {
             Minecraft mc = Minecraft.getInstance();
             if (mc == null || mc.getModelManager() == null) {
@@ -339,9 +336,8 @@ public final class BlockMaterialRegistry {
             List<MaterialTable.WeightedVariantInput> variants = new ArrayList<>(variantCounts.size());
             for (Map.Entry<VariantKey, Integer> e : variantCounts.entrySet()) {
                 VariantKey vk = e.getKey();
-                variants.add(new MaterialTable.WeightedVariantInput(
-                        vk.u0(), vk.v0(), vk.u1(), vk.v1(), vk.uvTransform(),
-                        DEFAULT_TIER_B_ATLAS_HANDLE, e.getValue()));
+                variants.add(MaterialTable.WeightedVariantInput.blockAtlas(
+                        vk.u0(), vk.v0(), vk.u1(), vk.v1(), vk.uvTransform(), e.getValue()));
             }
             if (variants.isEmpty()) {
                 return new ResolvedFaceMaterial(tintType, tintIndex, emissive, lightEmission, fallback, overlayUv);
@@ -435,9 +431,8 @@ public final class BlockMaterialRegistry {
                 sub.collectParts(RandomSource.create(42L), parts);
                 BakedQuad primary = findFirstQuad(parts, mcDir, tintType);
                 VariantKey vk = buildVariantKey(sub, primary, dir);
-                result.add(new MaterialTable.WeightedVariantInput(
-                        vk.u0(), vk.v0(), vk.u1(), vk.v1(), vk.uvTransform(),
-                        DEFAULT_TIER_B_ATLAS_HANDLE, Math.max(1, entry.weight())));
+                result.add(MaterialTable.WeightedVariantInput.blockAtlas(
+                        vk.u0(), vk.v0(), vk.u1(), vk.v1(), vk.uvTransform(), Math.max(1, entry.weight())));
             }
             return List.copyOf(result);
         } catch (Throwable ignored) {

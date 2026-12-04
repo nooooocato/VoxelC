@@ -534,13 +534,32 @@ public uint getGeneralTextureSlot(GeneralQuad q)
     return isGeneralCameraRelative(q) ? ((q.packedMeta >> 16u) & 0xFFFFu) : 0u;
 }
 
-public uint resolveGeneralTexHandle(GeneralQuad q, StructuredBuffer<MaterialEntry> materials)
+public struct GeneralMaterialBinding
 {
+    public uint texHandle;
+    public uint animSlot;
+};
+
+public GeneralMaterialBinding resolveGeneralMaterialBinding(
+    GeneralQuad q,
+    StructuredBuffer<MaterialEntry> materials)
+{
+    GeneralMaterialBinding b;
     if (isGeneralCameraRelative(q))
     {
-        return packTierBHandle((q.packedMeta >> 16u) & 0xFFFFu);
+        b.texHandle = packTierBHandle((q.packedMeta >> 16u) & 0xFFFFu);
+        b.animSlot = 0u;
+        return b;
     }
-    return materials[(q.packedMeta >> 16u) & 0xFFFFu].colorTexHandle;
+    let mat = materials[(q.packedMeta >> 16u) & 0xFFFFu];
+    b.texHandle = mat.colorTexHandle;
+    b.animSlot = getMaterialAnimSlot(mat);
+    return b;
+}
+
+public uint resolveGeneralTexHandle(GeneralQuad q, StructuredBuffer<MaterialEntry> materials)
+{
+    return resolveGeneralMaterialBinding(q, materials).texHandle;
 }
 
 public uint getGeneralOverlayFlags(GeneralQuad q)

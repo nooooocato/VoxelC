@@ -41,6 +41,32 @@ public final class MaterialTable {
                 throw new IllegalArgumentException("weight must be >= 1, got " + weight);
             }
         }
+
+        /** Creates a Tier B block-atlas (slot 0) variant without risking a raw {@code 0} Tier A handle. */
+        public static WeightedVariantInput blockAtlas(
+                float uvMinU, float uvMinV, float uvMaxU, float uvMaxV, int uvTransform, int weight) {
+            return new WeightedVariantInput(
+                    uvMinU, uvMinV, uvMaxU, uvMaxV, uvTransform,
+                    MaterialEntryLayout.TIER_B_BLOCK_ATLAS_HANDLE, weight);
+        }
+
+        /** Creates a Tier B bindless {@code g_Tex2D} variant targeting {@code bindlessSlot}. */
+        public static WeightedVariantInput tierB(
+                float uvMinU, float uvMinV, float uvMaxU, float uvMaxV,
+                int uvTransform, int bindlessSlot, int weight) {
+            return new WeightedVariantInput(
+                    uvMinU, uvMinV, uvMaxU, uvMaxV, uvTransform,
+                    MaterialEntryLayout.packTierBHandle(bindlessSlot), weight);
+        }
+
+        /** Creates a Tier A {@code Sampler2DArray} variant targeting {@code (arrayPoolId, baseLayer)}. */
+        public static WeightedVariantInput tierA(
+                float uvMinU, float uvMinV, float uvMaxU, float uvMaxV,
+                int uvTransform, int arrayPoolId, int baseLayer, int weight) {
+            return new WeightedVariantInput(
+                    uvMinU, uvMinV, uvMaxU, uvMaxV, uvTransform,
+                    MaterialEntryLayout.packTierAHandle(arrayPoolId, baseLayer), weight);
+        }
     }
 
     private final List<MaterialEntryLayout.MaterialEntry> entries = new ArrayList<>();

@@ -208,8 +208,7 @@ public TranslucentAlphaMeta resolveTranslucentAlphaMetaWarp(
         let minAlpha = cutoffMode == ALPHA_CUTOFF_NONE
             ? (1.0 / 255.0)
             : (cutoffMode == ALPHA_CUTOFF_0_1 ? 0.1 : 0.5);
-        let texHandle = resolveGeneralTexHandle(gq, materials);
-        let animSlot = !isDynamic ? getMaterialAnimSlot(materials[getGeneralMaterialId(gq)]) : 0u;
+        let matBinding = resolveGeneralMaterialBinding(gq, materials);
         let needsAlphaPrune = !isGeneralTranslucentOpaqueAlpha(gq);
         metaOut.uvOrigin = gq.uvOrigin;
         metaOut.uvAxisU = gq.uvAxisU;
@@ -217,8 +216,8 @@ public TranslucentAlphaMeta resolveTranslucentAlphaMetaWarp(
         metaOut.tileSpan = tileSpan;
         metaOut.vertAlpha = float((gq.packedColor >> 24u) & 0xFFu) / 255.0;
         metaOut.minAlpha = minAlpha;
-        metaOut.texHandle = texHandle;
-        metaOut.animSlot = animSlot;
+        metaOut.texHandle = matBinding.texHandle;
+        metaOut.animSlot = matBinding.animSlot;
         metaOut.flags = (isDynamic ? 1u : 0u)
             | (tileRepeat ? 2u : 0u)
             | 4u

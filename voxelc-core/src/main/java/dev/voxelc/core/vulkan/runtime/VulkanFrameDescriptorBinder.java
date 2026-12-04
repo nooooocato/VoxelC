@@ -32,14 +32,12 @@ final class VulkanFrameDescriptorBinder {
 
     static boolean isKnownDescriptorBinding(DescriptorPlan.BindingType type, String name) {
         return switch (type) {
-            case STORAGE_BUFFER -> switch (name) {
+            case STORAGE_BUFFER -> ArenaPoolId.fromShaderBindingName(name) != null || switch (name) {
                 case "uFrame", "uShading", "uSkyCloud", "visBuffer", "tileCounts", "diagCounters",
                      "setupCountBuf", "indirectArgs", "tileTotalCounts", "occludedQuads",
-                     "sectionMetas", "quads", "sectionOrder", "rasterQuads", "quadTileRects",
-                     "occludedList", "staticGeneralQuads", "staticGeneralLodSidecars", "dynamicGeneralQuads", "materials",
-                     "cutoutAlphaMasks", "tileOffsets", "tileCursors", "activeTileWorkList",
-                     "tileQuadIndices", "biomePalettes", "lightGridWords", "materialVariants",
-                     "dynamicAnimFrames" -> true;
+                     "sectionOrder", "rasterQuads", "quadTileRects", "occludedList",
+                     "dynamicGeneralQuads", "tileOffsets", "tileCursors", "activeTileWorkList",
+                     "tileQuadIndices" -> true;
                 default -> false;
             };
             case COMBINED_IMAGE_SAMPLER -> switch (name) {
@@ -58,6 +56,10 @@ final class VulkanFrameDescriptorBinder {
         VmaVulkanRuntime runtime = ctx.runtime();
         ViewportResourceSet vr = ctx.vr();
         long fallback = vr.visBuffer().buffer();
+        ArenaPoolId arenaPool = ArenaPoolId.fromShaderBindingName(name);
+        if (arenaPool != null) {
+            return poolOrFallback(runtime, arenaPool, fallback);
+        }
         return switch (name) {
             case "uFrame" -> ctx.frameUniformsBuffer();
             case "uShading" -> ctx.shadingUniformsBuffer();
@@ -69,25 +71,15 @@ final class VulkanFrameDescriptorBinder {
             case "indirectArgs" -> vr.indirectDispatchArgs().buffer();
             case "tileTotalCounts" -> vr.tileTotalCounts().buffer();
             case "occludedQuads" -> vr.occludedQuads().buffer();
-            case "sectionMetas" -> poolOrFallback(runtime, ArenaPoolId.SECTION_META, fallback);
-            case "quads" -> poolOrFallback(runtime, ArenaPoolId.QUAD_DATA, fallback);
             case "sectionOrder" -> runtime.activeSectionOrder().buffer();
             case "rasterQuads" -> vr.rasterQuads().buffer();
             case "quadTileRects" -> vr.quadTileRects().buffer();
             case "occludedList" -> vr.occludedSectionList().buffer();
-            case "staticGeneralQuads" -> poolOrFallback(runtime, ArenaPoolId.STATIC_GENERAL_QUAD, fallback);
-            case "staticGeneralLodSidecars" -> poolOrFallback(runtime, ArenaPoolId.STATIC_GENERAL_LOD_SIDECAR, fallback);
             case "dynamicGeneralQuads" -> ctx.dynBuf();
-            case "materials" -> poolOrFallback(runtime, ArenaPoolId.MATERIAL_TABLE, fallback);
-            case "cutoutAlphaMasks" -> poolOrFallback(runtime, ArenaPoolId.CUTOUT_ALPHA_MASK, fallback);
             case "tileOffsets" -> vr.tileOffsets().buffer();
             case "tileCursors" -> vr.tileCursors().buffer();
             case "activeTileWorkList" -> vr.activeTileWorkList().buffer();
             case "tileQuadIndices" -> vr.tileQuadIndices().buffer();
-            case "biomePalettes" -> poolOrFallback(runtime, ArenaPoolId.BIOME_PALETTE, fallback);
-            case "lightGridWords" -> poolOrFallback(runtime, ArenaPoolId.LIGHT_GRID, fallback);
-            case "materialVariants" -> poolOrFallback(runtime, ArenaPoolId.MATERIAL_VARIANTS, fallback);
-            case "dynamicAnimFrames" -> poolOrFallback(runtime, ArenaPoolId.DYNAMIC_ANIM_FRAME, fallback);
             default -> throw new IllegalArgumentException("Unknown SSBO descriptor binding: " + name);
         };
     }

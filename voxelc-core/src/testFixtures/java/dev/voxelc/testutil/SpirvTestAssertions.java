@@ -37,11 +37,20 @@ public final class SpirvTestAssertions {
     /** SPIR-V opcode {@code OpCapability}. */
     private static final int OP_CAPABILITY = 17;
 
+    /** SPIR-V opcode {@code OpTypeImage}. */
+    private static final int OP_TYPE_IMAGE = 25;
+
+    /** SPIR-V opcode {@code OpTypeSampledImage}. */
+    private static final int OP_TYPE_SAMPLED_IMAGE = 27;
+
     /** SPIR-V opcode {@code OpTypeArray}. */
     private static final int OP_TYPE_ARRAY = 28;
 
     /** SPIR-V opcode {@code OpTypeRuntimeArray}. */
     private static final int OP_TYPE_RUNTIME_ARRAY = 29;
+
+    /** SPIR-V opcode {@code OpTypeStruct}. */
+    private static final int OP_TYPE_STRUCT = 30;
 
     /** SPIR-V opcode {@code OpTypePointer}. */
     private static final int OP_TYPE_POINTER = 32;
@@ -84,6 +93,16 @@ public final class SpirvTestAssertions {
 
     /** SPIR-V storage class {@code Workgroup}. */
     private static final int STORAGE_CLASS_WORKGROUP = 4;
+
+    /** SPIR-V storage class {@code StorageBuffer}. */
+    private static final int STORAGE_CLASS_STORAGE_BUFFER = 12;
+
+    /** Descriptor kind inferred directly from SPIR-V variable/type declarations. */
+    public enum SpirvDescriptorKind {
+        STORAGE_BUFFER,
+        COMBINED_IMAGE_SAMPLER,
+        STORAGE_IMAGE
+    }
 
     private SpirvTestAssertions() {
     }
@@ -346,6 +365,114 @@ public final class SpirvTestAssertions {
             }
         }
         return Set.copyOf(bindings);
+    }
+
+    /**
+     * Extracts a mapping from {@code "set:binding"} to its inferred {@link SpirvDescriptorKind}
+     * by inspecting every {@code OpVariable} with {@code DescriptorSet} and {@code Binding} decorations.
+     *
+     * @param spirv compiled SPIR-V bytes
+     * @return immutable map of {@code "set:binding"} to descriptor kind
+     */
+    public static Map<String, SpirvDescriptorKind> extractDescriptorBindingKinds(byte[] spirv) {
+        assertValidSpirv(spirv);
+        int[] words = toWords(spirv);
+        Map<Integer, Integer> setById = new HashMap<>();
+        Map<Integer, Integer> bindingById = new HashMap<>();
+        Map<Integer, Integer> varPtrTypeById = new HashMap<>();
+        Map<Integer, Integer> ptrStorageClassById = new HashMap<>();
+        Map<Integer, Integer> ptrPointeeById = new HashMap<>();
+        Map<Integer, Integer> arrayElemById = new HashMap<>();
+        Map<Integer, Integer> imageSampledById = new HashMap<>();
+        Set<Integer> sampledImageTypeIds = new HashSet<>();
+        Set<Integer> structTypeIds = new HashSet<>();
+
+        int index = HEADER_WORDS;
+        while (index < words.length) {
+            int first = words[index];
+            int wordCount = first >>> 16;
+            int opcode = first & 0xFFFF;
+            switch (opcode) {
+                case OP_DECORATE -> {
+                    if (wordCount >= 4) {
+                        int targetId = words[index + 1];
+                        int decoration = words[index + 2];
+                        if (decoration == DECORATION_DESCRIPTOR_SET) {
+                            setById.put(targetId, words[index + 3]);
+                        } else if (decoration == DECORATION_BINDING) {
+                            bindingById.put(targetId, words[index + 3]);
+                        }
+                    }
+                }
+                case OP_VARIABLE -> {
+                    if (wordCount >= 4) {
+                        varPtrTypeById.put(words[index + 2], words[index + 1]);
+                    }
+                }
+                case OP_TYPE_POINTER -> {
+                    if (wordCount >= 4) {
+                        ptrStorageClassById.put(words[index + 1], words[index + 2]);
+                        ptrPointeeById.put(words[index + 1], words[index + 3]);
+                    }
+                }
+                case OP_TYPE_ARRAY, OP_TYPE_RUNTIME_ARRAY -> {
+                    if (wordCount >= 3) {
+                        arrayElemById.put(words[index + 1], words[index + 2]);
+                    }
+                }
+                case OP_TYPE_IMAGE -> {
+                    if (wordCount >= 8) {
+                        imageSampledById.put(words[index + 1], words[index + 7]);
+                    }
+                }
+                case OP_TYPE_SAMPLED_IMAGE -> {
+                    if (wordCount >= 3) {
+                        sampledImageTypeIds.add(words[index + 1]);
+                    }
+                }
+                case OP_TYPE_STRUCT -> {
+                    if (wordCount >= 2) {
+                        structTypeIds.add(words[index + 1]);
+                    }
+                }
+                default -> {
+                    // Ignored for descriptor classification.
+                }
+            }
+            index += wordCount;
+        }
+
+        Map<String, SpirvDescriptorKind> kinds = new HashMap<>();
+        for (Map.Entry<Integer, Integer> entry : bindingById.entrySet()) {
+            int varId = entry.getKey();
+            Integer set = setById.get(varId);
+            Integer ptrTypeId = varPtrTypeById.get(varId);
+            if (set == null || ptrTypeId == null) {
+                continue;
+            }
+            Integer pointeeId = ptrPointeeById.get(ptrTypeId);
+            if (pointeeId == null) {
+                continue;
+            }
+            int leafTypeId = arrayElemById.getOrDefault(pointeeId, pointeeId);
+            Integer storageClass = ptrStorageClassById.get(ptrTypeId);
+            SpirvDescriptorKind kind;
+            if (sampledImageTypeIds.contains(leafTypeId)) {
+                kind = SpirvDescriptorKind.COMBINED_IMAGE_SAMPLER;
+            } else if (imageSampledById.containsKey(leafTypeId)) {
+                kind = imageSampledById.get(leafTypeId) == 2
+                        ? SpirvDescriptorKind.STORAGE_IMAGE
+                        : SpirvDescriptorKind.COMBINED_IMAGE_SAMPLER;
+            } else if (structTypeIds.contains(leafTypeId)
+                    && storageClass != null
+                    && storageClass == STORAGE_CLASS_STORAGE_BUFFER) {
+                kind = SpirvDescriptorKind.STORAGE_BUFFER;
+            } else {
+                continue;
+            }
+            kinds.put(set + ":" + entry.getValue(), kind);
+        }
+        return Map.copyOf(kinds);
     }
 
     /**

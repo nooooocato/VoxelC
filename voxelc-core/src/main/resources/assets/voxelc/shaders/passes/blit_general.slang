@@ -33,6 +33,12 @@ struct BlitGeneralAlbedoSampler : IGeneralAlbedoSampler
     uint texHandle;
     uint animSlot;
 
+    __init(GeneralMaterialBinding binding)
+    {
+        texHandle = binding.texHandle;
+        animSlot = binding.animSlot;
+    }
+
     float4 sampleGrad(float2 texUv, float2 dtexDx, float2 dtexDy)
     {
         return sampleTieredColorGrad(
@@ -134,13 +140,12 @@ void blitGeneralMain(uint3 tid : SV_DispatchThreadID)
     let camRelPos = originCamRel + gq.edgeU * uv.x + gq.edgeV * uv.y;
     let sectionLocalPos = gq.origin + gq.edgeU * uv.x + gq.edgeV * uv.y;
     let cutoutLodFlags = decodeFrameCutoutLodFlags(frame);
-    let texHandle = resolveGeneralTexHandle(gq, uMaterials);
-    let animSlot = !isDynamic ? getMaterialAnimSlot(uMaterials[getGeneralMaterialId(gq)]) : 0u;
+    let matBinding = resolveGeneralMaterialBinding(gq, uMaterials);
     let shaded = shadeGeneralQuadPixelCore(
         gq, uv, duvDx, duvDy, camRelPos, sectionLocalPos, lightGridSlot, isDynamic,
         frame.binAndDebug.y, frame.timingAndClip.x,
         BufferShadingUniformSource(uShading), uLightGridWords,
-        BlitGeneralAlbedoSampler(texHandle, animSlot), uLightmap, cutoutLodFlags,
+        BlitGeneralAlbedoSampler(matBinding), uLightmap, cutoutLodFlags,
         OpaqueAndCutoutLayerPolicy());
 
     uOutColor[tid.xy] = float4(shaded.rgb, 1.0);

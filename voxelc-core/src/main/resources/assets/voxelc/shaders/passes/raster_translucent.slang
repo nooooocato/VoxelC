@@ -44,6 +44,18 @@ struct TranslucentAlbedoSampler : IGeneralAlbedoSampler
     uint texHandle;
     uint animSlot;
 
+    __init(uint texHandleIn, uint animSlotIn)
+    {
+        texHandle = texHandleIn;
+        animSlot = animSlotIn;
+    }
+
+    __init(GeneralMaterialBinding binding)
+    {
+        texHandle = binding.texHandle;
+        animSlot = binding.animSlot;
+    }
+
     float4 sampleGrad(float2 texUv, float2 dtexDx, float2 dtexDy)
     {
         return sampleTieredColorGrad(
@@ -141,14 +153,13 @@ float4 shadeKBufferQuad(
 
     let camRelPos = originCamRel + gq.edgeU * uv.x + gq.edgeV * uv.y;
     let sectionLocalPos = gq.origin + gq.edgeU * uv.x + gq.edgeV * uv.y;
-    let texHandle = resolveGeneralTexHandle(gq, uMaterials);
-    let animSlot = !isDynamic ? getMaterialAnimSlot(uMaterials[getGeneralMaterialId(gq)]) : 0u;
+    let matBinding = resolveGeneralMaterialBinding(gq, uMaterials);
     let cutoutLodFlags = decodeFrameCutoutLodFlags(frame);
     var shaded = shadeGeneralQuadPixelCore(
         gq, uv, duvDx, duvDy, camRelPos, sectionLocalPos, lightGridSlot, isDynamic,
         mode, frame.timingAndClip.x,
         BufferShadingUniformSource(uShading), uLightGridWords,
-        TranslucentAlbedoSampler(texHandle, animSlot), g_Lightmap, cutoutLodFlags,
+        TranslucentAlbedoSampler(matBinding), g_Lightmap, cutoutLodFlags,
         TranslucentOnlyLayerPolicy());
 
     let cutoffMode = getGeneralAlphaCutoffMode(gq);

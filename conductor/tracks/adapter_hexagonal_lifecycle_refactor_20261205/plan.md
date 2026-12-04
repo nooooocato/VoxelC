@@ -6,11 +6,11 @@
 - [x] Task: 落地 4-Port 实现、收口 `dev.voxelc.adapter.backend.vulkan` 并清理死端口/死注册表 (cc8a841)
   - [x] 编写单测验证 `HostWorldPort` / `HostModelPort` / `VulkanHostGraphicsPort` / `HostClientPort` 实现与唯一权威 `mainRenderTarget` 视口尺寸及 `0x0` 最小化短路保护
   - [x] 将 7 个非 Mixin Renderpearl 引用文件全部收敛至 `dev.voxelc.adapter.backend.vulkan`（同步将 `RenderpearlResolveBridge` 600 行拆至 `< 600` 行），退役旧 5-Port（`VulkanConstMixin` 改引 `HostGraphicsPort.CUSTOM_STORAGE_IMAGE_USAGE_BIT`）并删除 0 调用的 `DynamicExtractor` / `DynamicExtractorRegistry`
-- [~] Task: 引入 `VoxelCClientRuntime` 与 `ClientFrameLifecycleBridge`，修正全部 11 个 `@Mixin`
-  - [~] 将 `VoxelCClientMod`、`RenderpearlCameraExtractor`、`SkyAndCloudExtractor`、`SectionCompileHooks`（修复 `minTrackedSecY`/`maxTrackedSecY` 竞态）的可变静态态迁入 `VoxelCClientRuntime`，清理死字段与死方法（`inWorldRender`、`initialCatchUpFrames`、`consecutiveDrainedFrames`、`measureVisibleCoverage`、`prewarmShadersAsync`、`reloadShadersImmediate`、`resolveSuppressedRenderShape` 及 `GameRendererMixin:57` 每帧 `new Matrix4f()`）
-  - [~] 重构全部生命周期/渲染 Mixin 单行转发至 `ClientFrameLifecycleBridge`，并按 MC 26.3 字节码修正 `LevelRendererMixin` 全部 4 处错名布尔参数（`useImprovedTransparency`、`hasAlwaysOnTopGizmos`、`consistentDepthRequired`、`hasPostEffects`）
-- [ ] Task: Phase Verification & Checkpoint (Refer to `conductor/workflow.md`)
-  - [ ] 运行 `./gradlew test` 确认 Renderpearl 临时白名单清零且 4-Port 单测全绿
+- [x] Task: 引入 `VoxelCClientRuntime` 与 `ClientFrameLifecycleBridge`，修正全部 11 个 `@Mixin` (6f36825)
+  - [x] 将 `VoxelCClientMod`、`RenderpearlCameraExtractor`、`SkyAndCloudExtractor`、`SectionCompileHooks`（修复 `minTrackedSecY`/`maxTrackedSecY` 竞态）的可变静态态迁入 `VoxelCClientRuntime`，清理死字段与死方法（`inWorldRender`、`initialCatchUpFrames`、`consecutiveDrainedFrames`、`measureVisibleCoverage`、`prewarmShadersAsync`、`reloadShadersImmediate`、`resolveSuppressedRenderShape` 及 `GameRendererMixin:57` 每帧 `new Matrix4f()`）
+  - [x] 重构全部生命周期/渲染 Mixin 单行转发至 `ClientFrameLifecycleBridge`，并按 MC 26.3 字节码修正 `LevelRendererMixin` 全部 4 处错名布尔参数（`useImprovedTransparency`、`hasAlwaysOnTopGizmos`、`consistentDepthRequired`、`hasPostEffects`）
+- [x] Task: Phase Verification & Checkpoint (Refer to `conductor/workflow.md`) [checkpoint: 6f36825]
+  - [x] 运行 `./gradlew test` 确认 Renderpearl 临时白名单清零且 4-Port 单测全绿
 
 ## Phase 2: 完整 `DynamicFrameCaptureSession` 状态机、ReBAR 激活与 Fabric `v1` 生命周期总线
 *Goal: 落地覆盖 F8/F1/F5/切世界首帧全部真实分支的 FSM 与零分配分类缓存，打通 `mapSlot` ReBAR 直写，消除 `F3+T` / 切维度 / 单人退主菜单的时序踩踏与显存残留。*

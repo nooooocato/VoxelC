@@ -3,6 +3,7 @@ package dev.voxelc.core.vulkan.runtime;
 import dev.voxelc.core.arena.ArenaPoolBackend;
 import dev.voxelc.core.arena.ArenaPoolId;
 import dev.voxelc.core.hardware.VulkanPhysicalDeviceProber;
+import dev.voxelc.core.rendergraph.RenderGraphExecutor;
 import dev.voxelc.core.telemetry.TransferStatsLedger;
 import org.lwjgl.PointerBuffer;
 import org.lwjgl.system.MemoryStack;
@@ -80,6 +81,10 @@ public final class VmaVulkanRuntime implements ArenaPoolBackend, AutoCloseable {
     private VkCommandBuffer activeFlushCmd;
     private long stagingFlushFrameCounter;
     private ViewportResourceSet viewportResources;
+    private RenderGraphExecutor renderGraphExecutor;
+    private boolean renderGraphUsesStorageImage;
+    private final VulkanRenderGraphCommandSink commandSink = new VulkanRenderGraphCommandSink();
+    private long activeFrameIndex;
     private int activeUniformSlot;
     private int activeSectionOrderSlot;
     private boolean activeHiZSamplerMinmax;
@@ -159,7 +164,28 @@ public final class VmaVulkanRuntime implements ArenaPoolBackend, AutoCloseable {
      * @param frameIndex monotonically increasing frame index
      */
     public void beginFrameSlots(long frameIndex) {
+        this.activeFrameIndex = frameIndex;
         this.activeUniformSlot = Math.floorMod(frameIndex, BAR_RING_SLOTS);
+    }
+
+    /** @return monotonic frame index set by the most recent {@link #beginFrameSlots(long)} call. */
+    public long activeFrameIndex() {
+        return activeFrameIndex;
+    }
+
+    RenderGraphExecutor renderGraphExecutor(int width, int height, boolean usesStorageImage) {
+        if (renderGraphExecutor == null
+                || renderGraphExecutor.width() != width
+                || renderGraphExecutor.height() != height
+                || renderGraphUsesStorageImage != usesStorageImage) {
+            renderGraphExecutor = new RenderGraphExecutor(width, height, usesStorageImage);
+            renderGraphUsesStorageImage = usesStorageImage;
+        }
+        return renderGraphExecutor;
+    }
+
+    VulkanRenderGraphCommandSink commandSink() {
+        return commandSink;
     }
 
     /** @return active frame's {@code frameUniforms} buffer (triple-buffered on ReBAR). */
@@ -400,6 +426,9 @@ public final class VmaVulkanRuntime implements ArenaPoolBackend, AutoCloseable {
             activeHiZSamplerMinmax = effectiveMinmax;
             viewportResources = current.withResizedView(viewSizing, newHiz);
             viewportImagesInitialized = false;
+            if (renderGraphExecutor != null) {
+                renderGraphExecutor.resetTracker();
+            }
             return viewportResources;
         }
 
@@ -414,6 +443,9 @@ public final class VmaVulkanRuntime implements ArenaPoolBackend, AutoCloseable {
         activeHiZSamplerMinmax = effectiveMinmax;
         activeSectionOrderSlot = 0;
         viewportImagesInitialized = false;
+        if (renderGraphExecutor != null) {
+            renderGraphExecutor.resetTracker();
+        }
         return viewportResources;
     }
 

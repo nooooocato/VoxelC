@@ -6,8 +6,11 @@ import dev.voxelc.core.arena.ArenaPoolId;
 import dev.voxelc.core.telemetry.VulkanTimestampProfiler;
 import dev.voxelc.core.vulkan.compute.ComputePassId;
 import dev.voxelc.core.vulkan.runtime.ComputeOutputTarget;
+import dev.voxelc.core.vulkan.runtime.FrameDispatchRequest;
+import dev.voxelc.core.vulkan.runtime.HandSubFrameRequest;
 import dev.voxelc.core.vulkan.runtime.PushDescriptorWriter;
 import dev.voxelc.core.vulkan.runtime.ViewportSizing;
+import dev.voxelc.core.vulkan.runtime.VulkanFrameExecutor;
 import dev.voxelc.testutil.RecordingRenderGraphCommandSink;
 import java.util.List;
 import org.junit.jupiter.api.Test;
@@ -277,6 +280,72 @@ class RenderGraphProductionPlanTest {
                 .sampler(12L, 22L, VK10.VK_IMAGE_LAYOUT_GENERAL);
         assertEquals(VK10.VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, scratch.samplerLayout(0));
         assertEquals(VK10.VK_IMAGE_LAYOUT_GENERAL, scratch.samplerLayout(1));
+    }
+
+    @Test
+    void frameExecutorDrivesWorldAndHandSubFramesViaRenderGraphCommandSink() {
+        RenderGraphExecutor executor = new RenderGraphExecutor(1920, 1080, false);
+        RecordingRenderGraphCommandSink sink = new RecordingRenderGraphCommandSink();
+        ComputeOutputTarget target = ComputeOutputTarget.externalDirect(
+                1001L, 1002L, 1003L, 1004L,
+                VK10.VK_IMAGE_LAYOUT_UNDEFINED, VK10.VK_IMAGE_LAYOUT_UNDEFINED,
+                VK10.VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK10.VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                ComputeOutputTarget.ColorPrecision.LDR_RGBA8);
+
+        VulkanFrameExecutor.executeWorldWithSink(
+                executor,
+                new RenderGraphExecutor.ExecutionParams(
+                        DebugViewMode.SHADED, 64, 16, 0, true, true, true, false, target),
+                sink);
+        assertEquals(List.of(
+                "world_pre_transfer",
+                "world_clear",
+                "phase1_quad_setup",
+                "phase1_quad_setup_general",
+                "phase1_quad_setup_dynamic",
+                "phase1_tile_prefix_sum",
+                "phase1_tile_scatter",
+                "phase1_raster_larrabee",
+                "phase1_raster_larrabee_cutout",
+                "phase1_hiz_build_a",
+                "phase1_hiz_build_b",
+                "phase2_transfer",
+                "phase2_quad_setup",
+                "phase2_quad_setup_general",
+                "phase2_tile_prefix_sum",
+                "phase2_tile_scatter",
+                "phase2_raster_larrabee",
+                "phase2_raster_larrabee_cutout",
+                "phase2_hiz_build_a",
+                "phase2_hiz_build_b",
+                "blit_voxel",
+                "blit_general",
+                "env_sky_clouds",
+                "raster_translucent"
+        ), sink.executedPasses());
+        assertTrue(sink.fastClearedOutput());
+        assertTrue(sink.phase2Transferred());
+
+        sink.reset();
+        VulkanFrameExecutor.executeHandWithSink(
+                executor,
+                new RenderGraphExecutor.ExecutionParams(
+                        DebugViewMode.SHADED, 0, 8, 4, false, false, false, true, target),
+                sink);
+        assertEquals(List.of(
+                "hand_pre_transfer",
+                "hand_clear",
+                "hand_quad_setup_dynamic",
+                "hand_tile_prefix_sum",
+                "hand_tile_scatter",
+                "hand_raster_larrabee",
+                "hand_raster_larrabee_cutout",
+                "hand_blit_general",
+                "hand_raster_translucent"
+        ), sink.executedPasses());
+        assertTrue(sink.recordedTimestampPasses().contains(VulkanTimestampProfiler.Pass.HAND_SUBFRAME));
+        assertTrue(FrameDispatchRequest.class.isRecord());
+        assertTrue(HandSubFrameRequest.class.isRecord());
     }
 
     private static void assertIndirectOffset(

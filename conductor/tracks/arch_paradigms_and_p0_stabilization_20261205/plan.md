@@ -1,44 +1,47 @@
-# Implementation Plan: Architecture Paradigms Constitution, CI Guardrails, P0 Bug Stabilization & API Contract Freeze (Track A)
+# Implementation Plan: Architecture Paradigms Constitution, CI Guardrails, 7 P0 Bug Stabilizations & API/Core Contract Freeze (Track A)
 
-## Phase 1: 架构范式宪法与自动化 CI 架构守卫
-*Goal: 正式固化 6 模块软件范式宪法与 VGPR 门禁，将核心模块隔离、Renderpearl 封装与 `VulkanSync2` 安全红线升级为 `./gradlew test` 强制门禁。*
+## Phase 1: 架构范式宪法与无误报自动化 CI 架构守卫
+*Goal: 固化 6 模块软件范式宪法与 5 轨重构边界，构建剥离注释/字符串/文本块字面量的精准 `ArchitectureBoundaryGuardTest`，零白名单锁死 `VulkanSync2` 屏障入口。*
 
-- [ ] Task: 固化 `conductor/architecture-paradigms.md` 与文档导航更新
-  - [ ] 确认并完善 `conductor/architecture-paradigms.md`（含 6 模块范式矩阵、包分层红线、CI 门禁清单与 DAG 拓扑）
-  - [ ] 核对 `conductor/index.md` 与 `AGENTS.md` 中的范式宪法链接与 VGPR 门禁说明（实机尽量 `<= 64`、`ptxas <= 76`、`0/0` spill）
-- [ ] Task: 扩展 `ArchitectureBoundaryGuardTest`（TDD）
-  - [ ] 编写失败架构守卫测试，覆盖 6 模块 import 隔离（`api` 纯 JDK、`texture` 零 Vulkan/MC/Core、`shader-compiler` 零 Vulkan/LWJGL/MC/Core、`core` 零 MC/Fabric/Renderpearl/Agent、`adapter` 零 Agent/`refux.slang`、`agent` 仅 API+JDK 且无 JFR）与全仓禁止绕过 `VulkanSync2`/`Sync2BarrierEmitter` 直调 `VK13.vkCmdPipelineBarrier2`
-  - [ ] 建立 `com.mojang.renderpearl.backend.vulkan.*` 边界守卫测试框架（Track A 阶段记录待 Track C 收敛的临时白名单，Track C 完成后清零闭合）
-  - [ ] 修复测试暴露出的即时违规点（如 `VulkanTierAArrayBackend` 直调 `VK13`），确认全部守卫测试转绿
+- [ ] Task: 核对 `conductor/architecture-paradigms.md`、`conductor/index.md` 与 `AGENTS.md`
+  - [ ] 确认 `AGENTS.md` 6 模块规则、6 模块 `npx jscpd` 命令（含 `voxelc-texture`）及 VGPR 门禁说明全部一致
+  - [ ] 确认 `conductor/architecture-paradigms.md` 收录完整 FSM 合法转移表、SpongePowered Mixin 包规则、B/C/D 并行文件写隔离矩阵及未接线/暂停类台账
+- [ ] Task: 扩展 `ArchitectureBoundaryGuardTest` 并消除即时屏障违规（TDD）
+  - [ ] 编写注释 + 字符串 + `"""..."""` 文本块剥离器单测（防止 `ShaderCompilerBackend` Javadoc、`VoxelCTextureIsolationTest` 类名字面量、`RefuxSlangBackendTest` 内联 Slang `import` 产生误报）
+  - [ ] 编写失败守卫测试覆盖全 6 模块 import + FQN 隔离（含禁 `voxelc-api` 引 JOML/SLF4J、禁 `voxelc-core` 引 `adapter`/`texture`）、Renderpearl 包隔离（允许 `dev.voxelc.adapter.backend.vulkan` + `dev.voxelc.adapter.mixin` 4 个 Mixin/Accessor，登记 7 个待 Track C 清零的临时白名单文件）以及全仓禁止绕过 `VulkanSync2` 调用 `vkCmdPipelineBarrier2*` / `VK10.vkCmdPipelineBarrier`
+  - [ ] 将 `VulkanTierAArrayBackend.java:338` 与 `VoxelCGpuTelemetry.java:236` 迁移至 `VulkanSync2.cmdPipelineBarrier2`，使全部架构守卫测试转绿
 - [ ] Task: Phase Verification & Checkpoint (Refer to `conductor/workflow.md`)
-  - [ ] 运行 `./gradlew test` 验证新架构守卫全绿
+  - [ ] 运行 `./gradlew test` 确认架构守卫全绿
 
-## Phase 2: P0 正确性 Bug 与资源泄漏全量止血
-*Goal: 修复审计发现的 7 项 P0 真实 Bug（错绘、NaN、FTZ 归零、Sampler 泄漏、静默丢层、UV 错传、slot 0 启发式猜测），逐项 TDD 覆盖。*
+## Phase 2: 7 项 P0 正确性、GPU 崩溃与资源泄漏全量止血
+*Goal: 逐项 TDD 复现并修复全部 7 类 P0 缺陷及其衍生陷阱（悬空 `pendingCmd` 原生崩溃、`-1 & 0xFFFF` `DEVICE_LOST`、Tier A 子精灵 UV 裁剪丢失、两轴正交退化 NaN 等）。*
 
-- [ ] Task: 修复 Adapter 与 Core 运行时 P0 缺陷
-  - [ ] 编写失败单测复现：`Stream2FeatureCapture.finishHandCaptureAndUpload()` 在非 `FIRST_PERSON_HAND` 阶段错误重绘世界动态图元；`GeneralQuadCodec.resolveCutoutMaskId` 缺失 `isCameraRelative` 判断；`BindlessTextureRegistry.registerOrUpdate` 满槽/失败与 `BLOCK_ATLAS_SLOT(0)` 冲突
-  - [ ] 实现修复：`finishHandCaptureAndUpload` 增加阶段守卫；`GeneralQuadCodec` 与 `v2_types.slang` 对齐；`BindlessTextureRegistry` 引入显式 `INVALID_SLOT = -1` 并删除 `Stream2FeatureCapture`/`SkyAndCloudExtractor` 中的 `contains("blocks")` 启发式特判
-- [ ] Task: 修复 `VulkanTierAArrayBackend` 4 处缺陷与 `TierATextureArrayPoolManager` 线程可见性
-  - [ ] 编写失败单测复现：扩容 `VkSampler` 所有权丢失泄漏、`pendingCmd == null` 静默丢层、单 mip barrier/staging 膨胀、`setCurrentFrame` 竞态
-  - [ ] 实现修复：切换 `VulkanSync2.cmdPipelineBarrier2`、修正扩容 `ownsSampler` 交接、为 `pendingCmd == null` 提供延迟拷贝队列或显式报错、改用批量 staging + 合并 barrier、修复 `setCurrentFrame` 同步
-- [ ] Task: 修复 Shader P0 缺陷（`DynamicAnimFrame` `uint2`、`sky_and_clouds` NaN/带宽、`localUv` 错传、`sampleTieredAlpha*`）
-  - [ ] 编写失败契约与 SPIR-V 测试覆盖：`DynamicAnimFrame` 整数层偏移不经 `float` bit-pun、`sky_and_clouds` 平行向量零 NaN 与非天空像素懒读写、Tier B 动画 `localUv` vs `atlasUv` 分离、`sampleTieredAlpha*` Tier B 动画与 Tier A 回退
-  - [ ] 修改 `DynamicAnimFrameLayout.java`、`v2_types.slang`、`sky_and_clouds.slang`、`material_eval.slang`、`blit_general.slang`、`raster_translucent.slang` 使测试全部转绿
+- [ ] Task: 修复 `Stream2FeatureCapture` 阶段错位、`GeneralQuadCodec` 掩码与 Bindless `-1` 越界炸弹
+  - [ ] 编写失败单测覆盖：① 非 `FIRST_PERSON_HAND` 阶段调用 `finishHandCaptureAndUpload()` 不重绘世界图元、本帧未执行 `beginFrame` 时 `beginHandFrame()` 安全拒绝、`captureParticles` 严限 `WORLD_3D`；② `GeneralQuadCodec.resolveCutoutMaskId` 对 `isCameraRelative` 返回 `0`；③ `BindlessTextureRegistry.registerOrUpdate` 与 `DynamicTextureResolver.resolveSampler0Slot` 在 `0L`/满槽时返回 `INVALID_SLOT = -1`，且 `DynamicVertexConsumer.configureBatch` 拦截 `< 0 || >= 4096`（消除 `-1 & 0xFFFF == 65535` `DEVICE_LOST`）
+  - [ ] 实现修复并清理 `Stream2FeatureCapture` / `SkyAndCloudExtractor` 中的 `contains("blocks")` / `== BLOCK_ATLAS_SLOT` 启发式特判，同步更新 `MaterialRegistriesTest` 与 `DynamicPipelineTest`
+- [ ] Task: 根治 `VulkanTierAArrayBackend`（悬空 `pendingCmd` / 提前销毁 `oldPool` / Sampler 泄漏）与 `TierATextureArrayPoolManager` 竞态
+  - [ ] 编写失败单测复现：扩容 `VkSampler` 所有权丢失泄漏、帧外调用 `growAndCopyPool` 复用已提交悬空 `pendingCmd` 崩溃、无命令缓冲时静默丢层或提前 3 帧销毁尚未拷贝的 `oldPool`、逐层逐 mip 碎 staging/barrier 风暴、`setCurrentFrame` 未同步竞态
+  - [ ] 实现修复：移除跨帧悬空 `pendingCmd` 改为显式延迟拷贝/上传队列并在实际录制到 `cmd` 时再将 `oldPool` 送入 3 帧延迟回收，活跃池固定 `ownsSampler = true`，合并批量 staging + barrier，并为 `setCurrentFrame` 加 `synchronized`
+- [ ] Task: 修复 Shader P0 缺陷（`DynamicAnimFrame` `uint2`、`sky_and_clouds` NaN/UB/带宽、Tier A/B UV 分离与 `sampleTieredAlpha*`）
+  - [ ] 编写失败契约与 SPIR-V 测试覆盖：① `DynamicAnimFrameLayout` `int` 原始位读写（拒绝 `Float.intBitsToFloat` 次正规数）与 Slang `uint2 uvOffsetA/B`；② `sky_and_clouds.slang` 中 `sampleCelestialBillboard` 两轴正交退化兜底、`evaluateOverworldSky` `rd.xz` 零向量与 `Pow(0, y)` 保护、`!isSky` 像素仅在 `cloud.a > 0.001` 时读写 `uOutColor`；③ `IGeneralAlbedoSampler` 区分 `isTierBHandle ? quadLocalUv : texUv`（保护 Tier A 楼梯/半砖/水流子区域 UV 裁剪与旋转）及 `sampleTieredAlpha*` 委托 `sampleTieredColor*.a`
+  - [ ] 修改 `DynamicAnimFrameLayout.java`、`v2_types.slang`、`sky_and_clouds.slang`、`material_eval.slang`、`shading_common.slang`、`quad_setup_common.slang`、`blit_general.slang`、`raster_translucent.slang`（同步更新 `DualTierSamplingAndAnimContractTest`）使测试全部转绿
 - [ ] Task: Phase Verification & Checkpoint (Refer to `conductor/workflow.md`)
-  - [ ] 运行 `./gradlew test` 与 `ShaderStaticMetricsReportTest`（确认 `0/0` spill 且满足 `ptxas` 预算）
+  - [ ] 运行 `./gradlew test` 与 `ShaderStaticMetricsReportTest`（确认全 Pass `0/0` spill 且热路径 `ptxas <= 76`）
 
-## Phase 3: 冻结 `voxelc-api` 公共契约底座与 `DiagnosticsSpiBridge` 拆分
-*Goal: 在 `voxelc-api` 冻结 `PackedTextureHandle` 与 4-Port 纯 JDK 25 接口，为后续 B/C/D 三个并行 Track 锁死稳定边界。*
+## Phase 3: 冻结跨模块公共契约底座（`voxelc-api` + `voxelc-core` 共享值类型 + 19-Pass 遥测）
+*Goal: 在串行前置阶段一次性锁死 `voxelc-api`、`voxelc-agent` 与跨模块共享值类型，确保后续 B/C/D 三轨并行时拥有 100% 互不重叠的文件写集合。*
 
-- [ ] Task: 落地 `dev.voxelc.api.contract.PackedTextureHandle` 真·类型安全值对象
-  - [ ] 编写 `PackedTextureHandleTest`（覆盖 Tier A/B 编解码、6-bit poolId 范围校验、拒绝非法原始值、消除 `0` 误变 Tier A(0,0) 陷阱）
-  - [ ] 在 `voxelc-api` 实现 `PackedTextureHandle` 并迁移 `MaterialEntryLayout`、`MaterialTable`、`BlockMaterialRegistry` 及相关测试全面采用强类型句柄（同步修正 `MaterialEntryLayout` `[30:24]` 注释与 `0x3F` 掩码一致）
-- [ ] Task: 冻结 `dev.voxelc.api.host` 4-Port 纯 JDK 25 接口骨架
-  - [ ] 编写纯 JDK 25 契约与默认/无依赖单测覆盖 `HostWorldPort`、`HostModelPort`、`HostGraphicsPort`、`HostClientPort`
-  - [ ] 在 `voxelc-api` 落地 4-Port 接口定义与配套不可变值对象（确保零 LWJGL/Vulkan/JOML/MC 依赖）
-- [ ] Task: 拆分 `DiagnosticsSpiBridge.java`（644 行 → `< 600` 行）
-  - [ ] 将 5 个 `Foreign*` 跨 ClassLoader 代理类拆为包内私有类，跑通既有跨 ClassLoader 测试集
+- [ ] Task: 落地私有构造 `dev.voxelc.api.contract.PackedTextureHandle` 并拦截 `colorTexHandle = alphaNone()`
+  - [ ] 编写 `PackedTextureHandleTest`（覆盖私有构造器封装、Tier A 6-bit `poolId` / 24-bit `baseLayer`、Tier B `< 4096` 校验、`fromWireBits` 校验第 30 位保留位为 `0`、`requireColorHandle()` 拒绝 `0xFFFFFFFF` 防止 GPU 越界访问 `16,777,215` 槽）
+  - [ ] 实现 `PackedTextureHandle` 并迁移 `MaterialEntryLayout`（修正 `[30:24]` 注释为 `[29:24]`）、`MaterialVariantLayout`、`MaterialTable`、`TierATextureArrayPoolManager.LayerAllocation`、`BlockMaterialRegistry` 及相关测试
+- [ ] Task: 冻结 `dev.voxelc.api.host` 4-Port 纯 JDK 25 契约与 `VulkanHostGraphicsPort`
+  - [ ] 编写纯 JDK 25 单测验证 `HostWorldPort`、`HostModelPort`、`HostGraphicsPort`（含 `CUSTOM_STORAGE_IMAGE_USAGE_BIT`、`SamplerImageHandles`、`HostResolveTargetDesc`）与 `HostClientPort`（前向兼容 `world_streaming_lod_v4`）
+  - [ ] 在 `voxelc-api` 落地 4-Port 接口，并在 `voxelc-core` 定义 `VulkanHostGraphicsPort extends HostGraphicsPort`（保留完整 LWJGL `VkDevice` 扩展函数表能力）
+- [ ] Task: 扩展 19-Pass 遥测契约并拆分 `DiagnosticsSpiBridge`（含真实跨 ClassLoader 测试）
+  - [ ] 将 `FrameTelemetryRecord.PASS_COUNT` 从 `17` 扩至 `19`（新增 `ENV_SKY_CLOUDS` 计入总耗时、`HAND_SUBFRAME` 设 `includedInGpuTotal = false`），同步更新 `VulkanTimestampProfiler`（`36` queries/frame）、`DetailedF7HudFormatter` 与 `charts.js`
+  - [ ] 将 5 个 `Foreign*` 代理类拆出 `DiagnosticsSpiBridge.java`（`< 300` 行），修复第 242 行 `getConstructors()[0]` 为 `findRecordConstructor`，并在 `DiagnosticsSpiTest` 新增真实 child-first `URLClassLoader` 隔离测试覆盖全部 5 个 `Foreign*` 代理
+- [ ] Task: 下沉 `Oct16NormalCodec` 与 `Stream1QuadList` 至 `voxelc-core`
+  - [ ] 编写单测并在 `voxelc-core` 落地 `Oct16NormalCodec`（复用给 `GeneralQuadLodEncoder`）与 `Stream1QuadList`（接入 `QuadLodBaker`、`HorizontalChainLodBaker` 与 3 参 `SectionMetaLayout.computeSortedBounds`），为 Track C 锁定纯 `voxelc-adapter` 写边界
 - [ ] Task: Phase Verification & Checkpoint (Refer to `conductor/workflow.md`)
-  - [ ] 运行全 6 模块 `./gradlew build`、`ShaderStaticMetricsReportTest` 与 `npx jscpd`（`< 3%`）
-  - [ ] 运行 `:voxelc-adapter:runClientWithAgent` 实机验证基础渲染、天空/手部、Diff View 并拉取 `/api/shader-isa` + `/api/metrics`
+  - [ ] 运行全 6 模块 `./gradlew build`、`ShaderStaticMetricsReportTest` 与 6 模块 `npx jscpd`（`< 3%`）
+  - [ ] 运行 `:voxelc-adapter:runClientWithAgent` 实机验证基础渲染、天空/手部、F8/F10 调试对比视图、楼梯/水流/实体采样，并拉取 `/api/shader-isa` + `/api/metrics`

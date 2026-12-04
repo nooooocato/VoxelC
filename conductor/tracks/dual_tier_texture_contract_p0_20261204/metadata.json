@@ -1,8 +1,8 @@
 {
   "track_id": "dual_tier_texture_contract_p0_20261204",
   "type": "feature",
-  "status": "new",
+  "status": "paused",
   "created_at": "2026-12-04T05:35:00+08:00",
-  "updated_at": "2026-12-04T05:49:00+08:00",
-  "description": "Dual-Tier Bindless Texture System (set=1 dynamic Sampler2DArray pools + cross-platform BC7/BC4/ASTC/EAC/RGBA8 transcode), standalone voxelc-texture KTX2 (Basis Universal UASTC/ETC1S via lwjgl-ktx) & macro-block pack-cache module, GPU binary contract de-overloading (MaterialEntry/MaterialVariant/DynamicAnimFrame/GeneralQuad + 8B StaticGeneralLodSidecar), and CutoutPolicy analytic-derivative raster switch (P0)"
+  "updated_at": "2026-12-05T01:57:00+08:00",
+  "description": "Paused after Phase 2; resumes Phase 3/4 after Tracks A-E complete. Dual-Tier Bindless Texture System, standalone voxelc-texture KTX2 (Basis Universal UASTC/ETC1S via lwjgl-ktx) & macro-block pack-cache module, GPU binary contract de-overloading, and CutoutPolicy analytic-derivative raster switch."
 }

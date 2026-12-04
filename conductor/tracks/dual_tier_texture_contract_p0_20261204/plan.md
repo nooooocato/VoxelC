@@ -62,8 +62,8 @@
   - [ ] Update `raster_larrabee.slang` (`CutoutPolicy`) and remove obsolete fixed 16×16 `CutoutAlphaMask` (64B) path once parity is verified
   - [ ] Verify `ShaderStaticMetricsReportTest` (`IMR_SSBO_MINMAX`, `sm_61` / `sm_86`): `0/0` spill, `RASTER_LARRABEE <= 64` VGPRs
 - [ ] Task: `voxelc-adapter` Resource-Pack Reload, Mod API Bridge & Tier B UV-Escape Fallback
-  - [ ] Write failing integration/unit tests for adapter sprite ingestion, `TextureRegistryApi` mod registration into Tier A, KTX2 transcode-on-upload wiring, and automatic Tier B `g_Tex2D[]` fallback for unregistered/non-PoT/UV-escaping models
-  - [ ] Integrate `AsyncTextureCompiler`, `Ktx2TextureCodec` transcoding, and `TierATextureArrayPoolManager` into `voxelc-adapter` resource-pack startup/hot-reload and progressive mod-sprite hooks
+  - [ ] Write failing integration/unit tests for adapter sprite ingestion, `TextureRegistryApi` mod registration into Tier A (`PackedTextureHandle`), KTX2 transcode-on-upload wiring, and automatic Tier B `g_Tex2D[]` fallback for unregistered/non-PoT/UV-escaping models
+  - [ ] Integrate `AsyncTextureCompiler`, `Ktx2TextureCodec` transcoding, `VulkanTierAArrayBackend` (`flushPendingOperations` in `RenderGraph` pre-frame transfer), and `TierATextureArrayPoolManager` into `VoxelCClientRuntime`'s `ClientResourceReloadCoordinator` / `ClientLifecycleParticipant` bus and `DynamicAnimRegistry` sprite animation hooks (established in Tracks A–E)
 - [ ] Task: Final Quality Gates & Real-GPU High-Res Validation
   - [ ] Run full `./gradlew build` across all 6 Gradle modules
   - [ ] Run `npx jscpd voxelc-api voxelc-texture voxelc-shader-compiler voxelc-core voxelc-adapter voxelc-agent --format java,hlsl --formats-exts "java:java;hlsl:slang,hlsl" --min-lines 10 --min-tokens 50 --threshold 3` and verify `< 3%` duplication

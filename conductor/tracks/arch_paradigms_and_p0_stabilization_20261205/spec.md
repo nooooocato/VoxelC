@@ -1,56 +1,83 @@
-# Specification: Architecture Paradigms Constitution, CI Guardrails, P0 Bug Stabilization & API Contract Freeze (Track A)
+# Specification: Architecture Paradigms Constitution, CI Guardrails, 7 P0 Bug Stabilizations & API/Core Contract Freeze (Track A)
 
 **Track Type:** Chore + Bug Fix + Architectural Contract Freeze  
-**Execution Role:** Serial Prerequisite for Parallel Tracks B (`rendergraph_production_unification_20261205`), C (`adapter_hexagonal_lifecycle_refactor_20261205`), and D (`shader_modularization_and_sidecar_cleanup_20261205`).
+**Execution Role:** Serial Prerequisite for Parallel Tracks B (`rendergraph_production_unification_20261205`), C (`adapter_hexagonal_lifecycle_refactor_20261205`), and D (`shader_modularization_and_sidecar_cleanup_20261205`), which later converge in Track E (`convergence_cutover_and_deadcode_sweep_20261205`).
 
 ## 1. Overview
-Establish VoxelC's authoritative 6-module Software Architecture Paradigms Constitution (`conductor/architecture-paradigms.md`) and automated CI boundary guardrails, eliminate all P0 correctness, synchronization, and resource-leak bugs exposed between `528da499` and `HEAD`, and freeze the shared `voxelc-api` contracts (`PackedTextureHandle` and the 4-Port `dev.voxelc.api.host` interfaces) so Tracks B, C, and D can execute concurrently in Swarm without contract drift or merge conflicts.
+Establish VoxelC's authoritative 6-module Software Architecture Paradigms Constitution (`conductor/architecture-paradigms.md`) and automated CI boundary guardrails, eliminate all 7 P0 correctness, GPU crash, synchronization, and resource-leak bugs exposed between `528da499` and `HEAD`, and freeze all shared cross-module contracts (`PackedTextureHandle`, `dev.voxelc.api.host` 4-Port + `VulkanHostGraphicsPort`, `FrameTelemetryRecord` 19-pass schema, `Oct16NormalCodec`, and `Stream1QuadList`) so Tracks B, C, and D can execute concurrently in Swarm with strictly disjoint write sets and zero merge conflicts.
 
 ## 2. Functional Requirements
 
 ### FR-A1: Architecture Paradigms Constitution & Rule Alignment
-- Link `conductor/architecture-paradigms.md` from `conductor/index.md` and `AGENTS.md`.
-- Record the explicit shader register gate in `AGENTS.md` (live driver ISA `/api/shader-isa` target `<= 64` VGPRs, offline `ptxas <= 76` for hot passes, `0/0` register spills across all passes).
+- Ensure `conductor/architecture-paradigms.md` is linked from `conductor/index.md` and `AGENTS.md`.
+- Ensure `AGENTS.md` includes `voxelc-texture` in the 6-module guardrail list **and** in the `npx jscpd` duplication gate command, and records the authoritative shader register gate (live driver ISA `/api/shader-isa` target `<= 64` VGPRs, offline `ptxas <= 76` for hot passes, `0/0` register spills across all passes).
 
 ### FR-A2: Automated CI Architecture Guardrails (`ArchitectureBoundaryGuardTest`)
-Expand `ArchitectureBoundaryGuardTest` to enforce hard CI fitness gates:
-1. **6-Module Import Isolation**:
-   - `voxelc-api`: JDK 25 stdlib only (no Minecraft, Fabric, LWJGL, `voxelc-core`, `voxelc-shader-compiler`, `voxelc-texture`, or `voxelc-agent`).
-   - `voxelc-texture`: `voxelc-api` + `lwjgl-ktx`/`lwjgl-core`/SLF4J only (no Vulkan, Minecraft, Fabric, or `voxelc-core`).
-   - `voxelc-shader-compiler`: zero Vulkan, LWJGL, Minecraft, Fabric, `voxelc-api`, `voxelc-core`, `voxelc-adapter`, or `voxelc-agent`; `io.github.refux.slang` strictly confined to `dev.voxelc.compiler.backend.refux`.
-   - `voxelc-core`: zero `net.minecraft.*`, `com.mojang.*`, Fabric API, `voxelc-agent`, or `io.github.refux.slang.*`.
-   - `voxelc-adapter`: zero `voxelc-agent` or `io.github.refux.slang.*`.
-   - `voxelc-agent`: `voxelc-api` + JDK 25 APIs only (no JFR, `voxelc-core`, or `voxelc-adapter`).
-2. **Renderpearl Boundary Guardrail**: `com.mojang.renderpearl.backend.vulkan.*` confined to the `HostGraphicsPort` backend implementation package (using a minimal temporary allowlist in Track A that Track C shrinks to zero).
-3. **Sync2 Barrier Guardrail**: Prohibit direct `VK13.vkCmdPipelineBarrier2` calls anywhere in the repository outside `VulkanSync2` and `Sync2BarrierEmitter`.
-*(Note: The ~600-line file guideline and zero-mutable-static-state discipline remain code-review standards rather than failing unit tests.)*
+Expand `voxelc-core/src/test/java/dev/voxelc/core/ArchitectureBoundaryGuardTest.java` across all 6 modules (`src/main`, `src/client`, `src/test`, `src/testFixtures`):
+1. **Comment & String/Text-Block Stripper (False-Positive Prevention)**:
+   - Strip `//...` line comments, `/*...*/` / Javadoc comments (e.g., `ShaderCompilerBackend.java:9` referencing `{@code io.github.refux.slang.*}`), `"..."` string literals (used in `VoxelCTextureIsolationTest`, `VoxelCCoreIsolationTest`, `VoxelCBytecodeProbeTransformer`), and `"""..."""` Java text blocks (containing Slang `import` lines in `RefuxSlangBackendTest`, `ShaderPackSdkContractTest`, `LodSlangTableGeneratorTest`) **before** matching both `import` declarations and fully-qualified package tokens (catching un-imported FQNs like `org.lwjgl.vulkan.VK13`).
+2. **6-Module Import Isolation**:
+   - `voxelc-api`: JDK 25 stdlib only — forbid `net.minecraft.*`, `com.mojang.*`, `net.fabricmc.*`, `org.lwjgl.*`, `org.joml.*`, `org.slf4j.*`, `dev.voxelc.{core,compiler,texture,adapter,agent}.*`, `io.github.refux.slang.*`.
+   - `voxelc-texture`: allow `dev.voxelc.api.*`, `org.lwjgl.util.ktx.*`, `org.lwjgl.system.*`, `org.slf4j.*`; forbid `org.lwjgl.vulkan.*`, `org.lwjgl.util.vma.*`, `org.lwjgl.opencl.*`, `org.joml.*`, `net.minecraft.*`, `com.mojang.*`, `net.fabricmc.*`, `dev.voxelc.{core,compiler,adapter,agent}.*`, `io.github.refux.slang.*`.
+   - `voxelc-shader-compiler`: forbid `org.lwjgl.*`, `org.joml.*`, `net.minecraft.*`, `com.mojang.*`, `net.fabricmc.*`, `dev.voxelc.{api,core,texture,adapter,agent}.*`; confine `io.github.refux.slang.*` strictly to `dev.voxelc.compiler.backend.refux` (`dev.voxelc.compiler.backend.refux.RefuxSlangBackend` remains public for callers).
+   - `voxelc-core`: forbid `net.minecraft.*`, `com.mojang.*`, `net.fabricmc.*`, `dev.voxelc.{adapter,texture,agent}.*`, `io.github.refux.slang.*`.
+   - `voxelc-adapter`: forbid `dev.voxelc.agent.*`, `io.github.refux.slang.*`.
+   - `voxelc-agent`: forbid `jdk.jfr.*`, `org.lwjgl.*`, `org.joml.*`, `org.slf4j.*`, `net.minecraft.*`, `com.mojang.*`, `net.fabricmc.*`, `dev.voxelc.{core,compiler,texture,adapter}.*`, `io.github.refux.slang.*`.
+3. **Renderpearl Boundary Guardrail (SpongePowered Mixin Aware)**:
+   - Permanently permit `com.mojang.renderpearl.backend.vulkan.*` **only** inside:
+     - `dev.voxelc.adapter.backend.vulkan` (dedicated subpackage for `HostGraphicsPort` Renderpearl implementation + tests — do **not** whitelist `dev.voxelc.adapter.backend.*`, because `RenderpearlCameraExtractor` and `SkyAndCloudExtractor` currently reside there!), and
+     - `@Mixin` / `@Accessor` types inside `dev.voxelc.adapter.mixin` (`VulkanCommandEncoderAccessor`, `VulkanConstMixin`, `VulkanDeviceAccessor`, `VulkanFeatureSetsMixin` — SpongePowered Mixin throws `MixinPackageViolation` / `IllegalClassLoadError` if Mixins leave the configured mixin package or if normal classes enter it).
+   - Record an explicit temporary allowlist of the **7** existing non-Mixin files (`RenderpearlCameraExtractor`, `RenderpearlResolveBridge`, `SkyAndCloudExtractor`, `Stream2FeatureCapture`, `RenderpearlVulkanBackendPort`, `VoxelCFeatureSets`, `VoxelCFeatureSetsTest`) that Track C shrinks to **zero**.
+4. **Unified Barrier Guardrail (Zero Allowlist)**:
+   - Prohibit `vkCmdPipelineBarrier2` / `vkCmdPipelineBarrier2KHR` tokens (calls, method references `VK13::vkCmdPipelineBarrier2`, static imports) anywhere outside `VulkanSync2` and `Sync2BarrierEmitter`, **and** prohibit legacy `VK10.vkCmdPipelineBarrier` everywhere (migrating `VulkanTierAArrayBackend.java:338` and `VoxelCGpuTelemetry.java:236` to `VulkanSync2.cmdPipelineBarrier2` in this Track).
 
-### FR-A3: P0 Correctness & Resource-Leak Stabilization
-1. **Hand Capture Phase Guard**: Add an explicit `capturePhase == CapturePhase.FIRST_PERSON_HAND` check inside `Stream2FeatureCapture.finishHandCaptureAndUpload()` so non-suppressed debug views (`suppressVanillaHand == false && diffCompare == false`) never re-upload and re-render world Stream 2 quads with HUD projection.
-2. **Sky & Clouds NaN + Bandwidth Fix (`sky_and_clouds.slang`)**: Check `dot(rawCross, rawCross) < 1e-6` *before* `normalize()` in `evaluateCelestialSprite` (preventing NaN propagation from `normalize(0)`), and defer `uOutColor[tid.xy]` reads/writes on `!isSky` terrain pixels until `marchCloudLayer` produces `cloud.a > 0.001`.
-3. **IEEE-754 Subnormal FTZ Elimination (`DynamicAnimFrame`)**: Replace `float2 uvOffsetA/B` bit-pun integer storage in `DynamicAnimFrameLayout` and `v2_types.slang` with `uint2` storage (`asfloat()` for UV mode, direct unsigned read for `ANIM_FLAG_LAYER_MODE`), eliminating silent FTZ zeroing of layer offsets `< 0x0080_0000`.
-4. **`VulkanTierAArrayBackend` & `TierATextureArrayPoolManager` Fixes**:
-   - Switch `transitionSubresource` from `VK13.vkCmdPipelineBarrier2` to `VulkanSync2.cmdPipelineBarrier2`.
-   - Fix `VkSampler` ownership transfer during `growAndCopyPool` so sampler handles never leak.
-   - Replace silent layer-copy drop when `pendingCmd == null` with an explicit pending-copy queue or fail-fast error.
-   - Replace per-layer-per-mip `createHostStagingBuffer` + 2-barrier storm with batched staging + coalesced barriers.
-   - Make `TierATextureArrayPoolManager.setCurrentFrame(long)` `synchronized` (or `volatile`) for visibility consistency.
-5. **CPU/GPU Cutout Mask Parity (`GeneralQuadCodec`)**: Match `v2_types.slang`'s `isGeneralCameraRelative(q)` guard in `GeneralQuadCodec.resolveCutoutMaskId(...)` (returning `0`).
-6. **Tier B Animation UV & Tiered Alpha Fixes**: Separate `localUv` from `atlasUv` in `IGeneralAlbedoSampler` (`blit_general.slang`, `raster_translucent.slang`) so Tier B animated quads do not multiply `anim.uvSize` twice; fix `sampleTieredAlpha*` to respect Tier B `animSlot` and fall back to `g_ColorArrays` for Tier A when `alphaTexHandle == ALPHA_HANDLE_NONE`.
-7. **Explicit Bindless Slot Sentinel**: Return `BindlessTextureRegistry.INVALID_SLOT = -1` on allocation failure instead of `BLOCK_ATLAS_SLOT (0)`, removing the fragile `!location.getPath().contains("blocks")` heuristic in `Stream2FeatureCapture` and `SkyAndCloudExtractor`.
+### FR-A3: P0 Correctness, GPU Crash & Resource-Leak Stabilization
+1. **Hand & First-Frame Capture Phase Guards (`Stream2FeatureCapture`)**:
+   - Check `if (capturePhase != CapturePhase.FIRST_PERSON_HAND) return HandCaptureRange.EMPTY;` at the top of `finishHandCaptureAndUpload()` (`:170`) **before** mutating `capturePhase`, so non-suppressed debug views (`suppressVanillaHand == false && diffCompare == false`) never re-upload and re-render `[0..W)` world Stream 2 quads with HUD projection.
+   - Track `lastWorldBeginFrameIndex` so `beginHandFrame()` refuses to open if `beginFrame(frameIndex)` did not execute in the same frame (preventing frame-1 / post-reload mid-frame takeover from appending onto a stale `DynamicQuadRingBuffer` slot), and guard `captureParticles()` (`:308`) with `capturePhase == CapturePhase.WORLD_3D`.
+2. **Sky & Clouds NaN, SPIR-V UB & Terrain Bandwidth Fix (`sky_and_clouds.slang`)**:
+   - In **`sampleCelestialBillboard`** (`sky_and_clouds.slang:118` — note exact function name), compute `rawRight = cross(orthoAxis, dir)` and check `dot(rawRight, rawRight) < 1e-6` **before** normalization; use a **two-axis orthogonal fallback** (`abs(dir.x) < 0.9 ? float3(1,0,0) : float3(0,1,0)`) and `rawRight = cross(fallbackAxis, dir)` before `rsqrt` (because a hardcoded `float3(1,0,0)` still yields `up = cross(dir, right) == (0,0,0)` when `dir = (±1,0,0)`).
+   - In `evaluateOverworldSky` (`lines 183-186`), replace `normalize(float3(rd.x, 0, rd.z) + float3(1e-5, 0, 0))` (which produces `NaN` when `rd.x == -1e-5, rd.z == 0`) with a safe `dot(rd.xz, rd.xz) > 1e-8` guard, and guard `pow(azim, 1.6) * pow(elev, 1.8)` with `azim > 1e-5 && elev > 1e-5` to avoid SPIR-V `GLSL.std.450 Pow(0, y)` undefined behavior.
+   - On `!isSky` terrain pixels (`lines 400-424`), defer `uOutColor[tid.xy]` read/write until `marchCloudLayer` produces `cloud.a > 0.001` (preserving `prev.a`).
+3. **IEEE-754 Subnormal FTZ Elimination (`DynamicAnimFrame`)**:
+   - In `DynamicAnimFrameLayout.java`, replace `float` record components and `buf.putFloat`/`buf.getFloat` (`lines 49-157`) with raw `int offsetBitsAX, offsetBitsAY, offsetBitsBX, offsetBitsBY` serialized via `buf.putInt`/`buf.getInt` (eliminating `Float.intBitsToFloat` subnormal flushing for layer offsets `1 .. 0x007F_FFFF`). Provide `ofUvMode(...)` and a delegating float constructor (`Float.floatToRawIntBits`) for UV-mode callers (`MaterialRegistriesTest`, `Phase3RegistriesAndStreamsTest`, `MaterialAndMaskLayoutsTest`).
+   - In `v2_types.slang:287-307`, change `DynamicAnimFrame.uvOffsetA/B` to `uint2` (exact same 32B `std430` layout & `ArrayStride = 32`), read `anim.uvOffsetA.x` / `anim.uvOffsetB.x` directly in `getAnimLayerOffsetA/B`, and use `asfloat(anim.uvOffsetA)` / `asfloat(anim.uvOffsetB)` in `material_eval.slang:evalAnimFrameUvs`.
+4. **`VulkanTierAArrayBackend` (7 Defects) & `TierATextureArrayPoolManager` Stabilization**:
+   - Switch `transitionSubresource` (`:338`) to `VulkanSync2.cmdPipelineBarrier2` (and migrate `VoxelCGpuTelemetry.java:236` `VK10.vkCmdPipelineBarrier` to `VulkanSync2.cmdPipelineBarrier2`).
+   - Fix `VkSampler` leak in `growAndCopyPool`: active `AllocatedArray` unconditionally sets `ownsSampler = true` while `retirePoolInternal(oldPool, destroySampler = false, ...)` disowns `oldPool`'s sampler across N growth steps.
+   - **Eliminate dangling `pendingCmd` native crash (`:67, 78-81`)**: never retain a submitted `VkCommandBuffer` reference across frames! Queue deferred `PendingArrayCopy` / layer upload commands when outside active command recording and flush them explicitly via `flushPendingOperations(VkCommandBuffer cmd, long frameIndex)` (clearing any command reference at frame end).
+   - **Prevent premature `oldPool` use-after-free (`:104`)**: when `growAndCopyPool` queues a deferred copy, do **not** call `retirePoolInternal(oldPool, ...)` immediately — retire `oldPool` only when `recordCopyArrayLayers` is actually recorded onto `cmd` using *that* execution frame's `frameIndex`.
+   - Coalesce multi-layer/multi-mip uploads into batched staging + merged barriers instead of per-layer-per-mip `vmaCreateBuffer` + 2 barriers.
+   - Make `TierATextureArrayPoolManager.setCurrentFrame(long)` `synchronized` on `this` matching all sibling methods.
+5. **CPU/GPU Cutout Mask Parity (`GeneralQuadCodec`)**:
+   - Add `if (GeneralQuadLayout.isCameraRelative(quad.packedMeta())) return 0;` at the top of `GeneralQuadCodec.resolveCutoutMaskId(...)` (`:100-109`) to match `v2_types.slang:getCutoutMaskId`.
+6. **Tier B Animation UV & `sampleTieredAlpha*` Fixes (Preserving Tier A Sub-Sprite UVs!)**:
+   - Update all 5 `IGeneralAlbedoSampler` implementations (`blit_general.slang`, `raster_translucent.slang`, `shading_common.slang`, `quad_setup_common.slang`) and all 4 call sites to pass `(quadLocalUv, quadLocalDx, quadLocalDy, texUv, dtexDx, dtexDy)`. Inside `BlitGeneralAlbedoSampler` and `TranslucentAlbedoSampler`, pass **`isTierBHandle(texHandle) ? quadLocalUv : texUv`** (and matching derivatives) as `localUv` so Tier B animated sprites do not multiply `anim.uvSize` twice **without breaking `gq.uvOrigin/uvAxisU/uvAxisV` sub-sprite UV cropping and rotation on Tier A stairs/slabs/torches/flowing water**!
+   - Update `sampleTieredAlphaGrad` and `sampleTieredAlphaLevel` in `material_eval.slang` (`:345-436`) to accept `Sampler2DArray<float4> g_ColorArrays[]` and delegate to `sampleTieredColorGrad(...).a` / `sampleTieredColorLevel(...).a` whenever `alphaTexHandle == ALPHA_HANDLE_NONE || isTierBHandle(alphaTexHandle)` (fixing both Tier A `ALPHA_HANDLE_NONE` fallback and Tier B `animSlot` animation; update `DualTierSamplingAndAnimContractTest`).
+7. **Explicit Bindless Slot Sentinel & `uint16` `DEVICE_LOST` Guard**:
+   - Return `BindlessTextureRegistry.INVALID_SLOT = -1` on `0L` handles and slot exhaustion in **both** `BindlessTextureRegistry.registerOrUpdate` (`:112, 126`) **and** `DynamicTextureResolver.resolveSampler0Slot` (`:53-73`), removing the `!location.getPath().contains("blocks")` / `== BLOCK_ATLAS_SLOT` heuristics in `Stream2FeatureCapture` and `SkyAndCloudExtractor` (updating `MaterialRegistriesTest:186` and `DynamicPipelineTest:130`).
+   - **Mandatory `uint16` Guard**: Replace `this.textureSlot = textureSlot & 0xFFFF;` in `DynamicVertexConsumer.configureBatch` (`:131`) with an explicit bounds check `0 <= textureSlot < BindlessTextureRegistry.MAX_SLOTS (4096)` (throwing `IllegalArgumentException` on negative/out-of-range slots so `-1` can never wrap to `65535` and trigger `VK_ERROR_DEVICE_LOST` on `g_Textures[65535]`).
 
-### FR-A4: Freeze `voxelc-api` Shared Contracts & Split `DiagnosticsSpiBridge`
-1. Introduce `dev.voxelc.api.contract.PackedTextureHandle` (immutable pure-Java value object enforcing Tier A/B encoding and valid 6-bit `poolId` bounds, eliminating the raw `0` -> Tier A `(0,0)` footgun across `MaterialEntryLayout`, `MaterialTable`, and `BlockMaterialRegistry`; align `MaterialEntryLayout`'s `[30:24]` comment with its 6-bit `0x3F` mask).
-2. Define the pure JDK 25 4-Port interfaces in `dev.voxelc.api.host`: `HostWorldPort`, `HostModelPort`, `HostGraphicsPort`, and `HostClientPort` (zero LWJGL/Vulkan/JOML/Minecraft dependencies) ready for Track B and Track C alignment.
-3. Split the 5 package-private `Foreign*` cross-ClassLoader proxy classes out of `DiagnosticsSpiBridge.java` (644 lines -> `< 600` lines) while preserving exact behavior and all existing tests.
+### FR-A4: Freeze Cross-Module `voxelc-api` & Shared `voxelc-core` Contracts
+1. **`dev.voxelc.api.contract.PackedTextureHandle` (Private Constructor + `ALPHA_HANDLE_NONE` Guard)**:
+   - Implement as an immutable pure-JDK `final class` with a **`private` constructor** (not a `public record(int)` whose canonical constructor still permits raw `0`!). Expose explicit factories: `blockAtlas()`, `tierA(int poolId, int baseLayer)` (`0 <= poolId < 64`, `0 <= baseLayer <= 0xFFFFFF`), `tierB(int bindlessSlot)` (`0 <= bindlessSlot < 4096`), `alphaNone()` (`0xFFFFFFFF`), and `fromWireBits(int rawBits)` (validating reserved bit 30 `== 0` and Tier B bits `[30:24] == 0` when `!= ALPHA_HANDLE_NONE`).
+   - Add `requireColorHandle()` rejecting `alphaNone()` (`0xFFFFFFFF`, which Slang `isTierBHandle` decodes as Tier B slot `16,777,215`!) on `MaterialEntry.colorTexHandle`, `MaterialVariant.colorTexHandle`, `WeightedVariantInput`, and `MaterialTable.registerMaterial`; migrate `MaterialEntryLayout` (fixing `[30:24]` Javadoc to `[30] reserved(0), [29:24] poolId`), `MaterialVariantLayout`, `MaterialTable`, `TierATextureArrayPoolManager.LayerAllocation`, and `BlockMaterialRegistry`.
+2. **4-Port Pure JDK 25 Host Boundary (`dev.voxelc.api.host`) + `VulkanHostGraphicsPort` (`voxelc-core`)**:
+   - Define `HostWorldPort`, `HostModelPort`, `HostGraphicsPort`, and `HostClientPort` in `voxelc-api` with zero LWJGL/Vulkan/JOML/SLF4J/MC dependencies (including `HostGraphicsPort.CUSTOM_STORAGE_IMAGE_USAGE_BIT` for `VulkanConstMixin`, `SamplerImageHandles`, `HostResolveTargetDesc`, primitive `float[]` camera/matrix DTOs, and forward-compatible `onChunkLoaded`, `activeWorldId()`, `activeDimensionId()`, `viewportWidth/Height()`, `Optional<Path> gameDirectory()` for `world_streaming_lod_v4`).
+   - Define `dev.voxelc.core.vulkan.runtime.VulkanHostGraphicsPort extends HostGraphicsPort` in `voxelc-core` exposing `VkDevice vkDevice()` so `VmaVulkanRuntime`, `VulkanSync2`, and `PipelineExecutableInspector` retain full LWJGL extension `VKCapabilities` (`vkCmdPipelineBarrier2KHR`, `vkGetPipelineExecutablePropertiesKHR`) instead of reconstructing crippled `VkDevice` wrappers from raw `long` handles.
+3. **19-Pass Telemetry Schema Freeze (`FrameTelemetryRecord`) & `DiagnosticsSpiBridge` Split**:
+   - Expand `FrameTelemetryRecord.PASS_COUNT` from `17 -> 19` in `voxelc-api` right here in Track A (reserving ordinal `17 = ENV_SKY_CLOUDS` with `includedInGpuTotal = true`, and ordinal `18 = HAND_SUBFRAME` with **`includedInGpuTotal = false`** because `FRAME_SPAN` ends before `render3dHud`), updating `VulkanTimestampProfiler` (`QUERIES_PER_FRAME = 36`, `TOTAL_QUERIES = 108`), `voxelc-agent` (`DetailedF7HudFormatter` & `charts.js` `PASS_SPECS`), and `DiagnosticsSpiBridge` (`findRecordConstructor` arg count) so Track B never touches `voxelc-api` or `voxelc-agent`.
+   - Split the 5 `Foreign*` proxy classes out of `DiagnosticsSpiBridge.java` (`644` lines -> `~280` lines), fix `DiagnosticsSpiBridge.java:242`'s fragile `getConstructors()[0]` to use `findRecordConstructor`, and **add a real child-first `URLClassLoader` unit test** in `DiagnosticsSpiTest` exercising all 5 `Foreign*` proxies across isolated ClassLoaders.
+4. **Shared `voxelc-core` Helpers for Disjoint Track C Execution**:
+   - Introduce `dev.voxelc.core.layout.Oct16NormalCodec` (deduplicating `GeneralQuadLodEncoder.encodeOct16Normal`) and `dev.voxelc.core.lod.Stream1QuadList` (enforcing lockstep `GeneralQuad` + `StaticGeneralLodSidecar` invariants across `QuadLodBaker`, `HorizontalChainLodBaker`, and `SectionMetaLayout.computeSortedBounds`) in Track A so Track C works exclusively inside `voxelc-adapter/**`.
 
 ## 3. Non-Functional Requirements & Acceptance Criteria
-- All 6 Gradle modules pass `./gradlew test` and `./gradlew build`, including new unit tests covering `ArchitectureBoundaryGuardTest` extensions, `PackedTextureHandle`, `dev.voxelc.api.host` 4-Port contracts, and all 7 P0 fixes.
-- `ShaderStaticMetricsReportTest` passes with `0/0` spills and within budgets; `npx jscpd` duplication stays `< 3%`.
-- Live verification (`:voxelc-adapter:runClientWithAgent`) confirms clean rendering (World, Sky/Clouds, Hand, Diff View) and healthy `/api/shader-isa` + `/api/metrics`.
+- All 6 Gradle modules pass `./gradlew test` and `./gradlew build`, including unit tests for `ArchitectureBoundaryGuardTest` (with comment/string/text-block torture cases), `PackedTextureHandle`, `dev.voxelc.api.host` 4-Port + `VulkanHostGraphicsPort`, isolated-ClassLoader `DiagnosticsSpiBridge` proxies, `Oct16NormalCodec`, `Stream1QuadList`, and all 7 P0 bug fixes.
+- `ShaderStaticMetricsReportTest` (`IMR_SSBO_MINMAX`, `sm_61`) passes with `0/0` spills and within hot-path `ptxas <= 76` budgets; `npx jscpd` across all 6 modules stays `< 3%`.
+- Live verification (`:voxelc-adapter:runClientWithAgent`) confirms clean rendering (World, Sky/Clouds, Hand, non-F10 `F8` Debug Views, `F10` Diff View, Tier A stairs/slabs/animated water, Tier B entities) and healthy `/api/shader-isa` + `/api/metrics`.
 
 ## 4. Out of Scope
-- Switching `VulkanFrameExecutor` onto `RenderGraph` or deleting `ComputeDispatchTemplate` (Track B).
-- Refactoring `VoxelCClientRuntime`, `Stream2FeatureCapture` FSM, or `ClientResourceReloadCoordinator` beyond the FR-A3/FR-A4 P0 fixes (Track C).
-- Changing `StaticGeneralLodSidecar` shader bindings or splitting `shading_common.slang` (Track D).
+- Switching `VulkanFrameExecutor` onto `RenderGraphExecutor` or deleting `ComputeDispatchTemplate` and its 4 sibling dead classes (Track B).
+- Refactoring `VoxelCClientRuntime`, `DynamicFrameCaptureSession` FSM, or `ClientResourceReloadCoordinator` beyond FR-A3/FR-A4 (Track C).
+- Binding `staticGeneralLodSidecars` in `blit_general`/`raster_translucent`/`debug_blit` or splitting Slang common libraries (Track D).
 - Implementing `voxelc-texture` Phase 3/4 KTX2 encoding or transcoding.

@@ -1,38 +1,41 @@
-# Implementation Plan: RenderGraph Production Unification & Core Runtime Slimming (Track B)
+# Implementation Plan: RenderGraph Production Unification, Dead-Code Purge & Core Runtime Slimming (Track B)
 
-## Phase 1: 扩展 `RenderGraph` 生产建模能力
-*Goal: 补齐 `RenderGraph` 缺失的 4 块生产拼图（底层瞬态 Buffer、动态/条件 DispatchRule、`ComputePassId`/Timestamp 绑定、SubGraph 复用）。*
+## Phase 1: 补齐 `RenderGraph` 真实生产拓扑与零分配 `RenderGraphExecutor`
+*Goal: 修复 `VIS_BUFFER` 越界计算，建模双级合并 SPD `HIZ_BUILD`、9 路 Indirect Dispatch、Phase-2 中途 `TRANSFER` 与 3 处蓄意省屏障链路，实现条件跳过零 VVL 报错的 `RuntimeResourceStateTracker`。*
 
-- [ ] Task: 扩展 RenderGraph 资源目录与动态/条件 `DispatchRule`
-  - [ ] 编写失败单测覆盖：底层计算瞬态缓冲（`RasterQuadBuffer`、`TileCounts`、`TileIndices`、`HeavyTileWorkItems`、`IndirectDispatchArgs`、`DynamicQuads` 等）注册与 Barrier 规划；动态组数 / 条件跳过 / Hi-Z 逐级 mip 的 `DispatchRule` 解析；SubGraph（Hand 子帧）编译与裁剪
-  - [ ] 扩展 `CanonicalResource`（或细分 `EngineGraphResource`）、`DispatchRule`、`RenderPassSpec`、`BarrierPlanner` 与 `RenderGraph`
-- [ ] Task: 关联 `ComputePassId`、`DescriptorPlan` 与 `VulkanTimestampProfiler`
-  - [ ] 编写失败单测覆盖：Graph Pass 到 `ComputePassId`/`DescriptorPlan` 绑定校验，以及 `ENV_SKY_CLOUDS` / `HAND_SUBFRAME` GPU Timestamp 埋点记录
-  - [ ] 扩展 `VulkanTimestampProfiler.Pass` 与 `RenderGraphExecutor` 执行绑定层（保持编译后 `CompiledRenderGraph` 与 `BarrierPlan` 帧间零分配复用）
+- [ ] Task: 修复 `CanonicalResource.VIS_BUFFER` 并扩展生产资源目录、Stage 序与 `DispatchRule`
+  - [ ] 编写失败单测覆盖：`VIS_BUFFER` 按 `totalTiles * 1024 * 8` 精确对齐（消除 1080p 122 KB 溢出）；全量瞬态与外部导入资源注册；双级合并 SPD `HIZ_BUILD`（Stage A `mips 0..4` + 条件 Stage B `mips > 5` + 24B Push Constants）；9 路 `READ_INDIRECT_ARGS`（含视口相关 `(4+mips)*16` 与 `(5+mips)*16` 偏移）；Pre-Frame 与 Phase-2 中途 `TRANSFER` 节点排序（确保 Phase 2 绝不排到 Phase-1 `RASTER_LARRABEE` 之前）及 Hand SubGraph 复用
+  - [ ] 扩展 `CanonicalResource` / `EngineGraphResource`、`ResourceAccessMode`（新增 `READ_INDIRECT_ARGS` 与并发/不相交写语义）、`RenderStageId`、`DispatchRule`、`RenderPassSpec` 与 `RenderGraph`
+- [ ] Task: 新建零分配 `RenderGraphExecutor` + `RuntimeResourceStateTracker` 并修复每绑定 Sampler Layout
+  - [ ] 编写失败单测覆盖：动态跳过 `QUAD_SETUP_GENERAL` / `QUAD_SETUP_DYNAMIC` / Phase 2 / `BLIT_GENERAL` / `ENV_SKY_CLOUDS` / Hand 时，平面数组 `RuntimeResourceStateTracker` 仍输出精确 `oldLayout -> newLayout` 与 `WRITE -> READ` 屏障（无 RAR 漏屏障与 `oldLayout` 失配），同时保留 3 处蓄意零屏障链路（Setup 三连、Opaque->Cutout 光栅、`BLIT_VOXEL -> BLIT_GENERAL`）
+  - [ ] 实现 `RenderGraphExecutor`（动态从 `ComputePassId.descriptorPlan()` 推导资源读依赖，不触碰 `ComputePassId.java`；补齐 `HIZ_BUILD` 多 mip 存储图像绑定；接入 `ENV_SKY_CLOUDS` 与 `HAND_SUBFRAME` GPU Timestamp；将 `Sync2BarrierEmitter` 委托至 `VulkanSync2::cmdPipelineBarrier2`），并将 `PushDescriptorWriter` 升级为逐 Sampler 绑定记录真实 `VkImageLayout`
 - [ ] Task: Phase Verification & Checkpoint (Refer to `conductor/workflow.md`)
-  - [ ] 运行 `./gradlew :voxelc-core:test` 验证 `RenderGraph` 规划与同步单测全绿
+  - [ ] 运行 `./gradlew :voxelc-core:test` 验证 `RenderGraph` 编译、动态跳过屏障与零分配单测全绿
 
-## Phase 2: `RenderGraph` 全面接管生产帧与淘汰 `ComputeDispatchTemplate`
-*Goal: 用 `RenderGraph` + `Sync2BarrierEmitter` 替换手写 `VulkanFrameExecutor` 过程式逻辑，删除 `ComputeDispatchTemplate` 消除双轨。*
+## Phase 2: `VulkanFrameExecutor` 生产切换、死代码连根清剿与动态环修复
+*Goal: 用 `RenderGraphExecutor` 全面接管 World / Hi-Z / Sky / Hand 生产执行，连根删除 `ComputeDispatchTemplate` 家族 5 个死类 + `StagingTransferBuffer`，并修复 `VulkanDynamicQuadRing` 全部 5 处缺陷。*
 
-- [ ] Task: 定义不可变 `FrameDispatchRequest` / `HandSubFrameRequest` 并接管 World / Sky / Hand 执行
-  - [ ] 编写失败单测（基于 `testFixtures` 录制命令）验证 World 主帧（含 Phase 1/2 Hi-Z、条件 `blit_general`、Sky/Clouds）与 Hand 子帧通过同一 `RenderGraph` 驱动输出正确 Pass 顺序与 Sync2 Barrier
-  - [ ] 重构 `VulkanFrameExecutor`（705 行 → `< 400` 行）为薄 `RenderGraph` 驱动入口，彻底删除 18/19/20 参伸缩重载与复制粘贴的 `recordDynamicSubFrame`
-- [ ] Task: 删除 `ComputeDispatchTemplate` 并修复 `VulkanDynamicQuadRing`
-  - [ ] 将 `ComputeDispatchAndDescriptorPlanTest` 中有效断言迁移至真实 `RenderGraph` + `DescriptorPlan`，删除生产 0 调用的 `ComputeDispatchTemplate.java`
-  - [ ] 编写失败单测复现 `VulkanDynamicQuadRing` 连续两次 `uploadSlotRange` 覆盖 pending copy 及外部 direct buffer 跳过拷贝 Bug，改为多区域 pending copy 队列并清理 `DynamicQuadRingBuffer` 过时参数名
+- [ ] Task: 切换 `VulkanFrameExecutor` 至 `FrameDispatchRequest` / `HandSubFrameRequest` 并更新契约单测
+  - [ ] 编写基于 `testFixtures` 命令录制器的失败单测验证 World 主帧（含 `mode.isShaded()` 硬件快清、Phase 1/2 双级 SPD Hi-Z、条件 `BLIT_GENERAL`、Sky/Clouds）与 Hand 子帧完整录制序列
+  - [ ] 重构 `VulkanFrameExecutor`（705 行 → `< 400` 行），删除 0 调用的 18/19 参重载，保留 20 参 `recordFrame` 与 17 参 `recordDynamicSubFrame` 5 行 `@Deprecated(forRemoval = true)` 转发壳供并行期的 `voxelc-adapter` 编译；将 5 个脆弱源码字符串匹配测试（`ShadingAndLightGridContractTest`、`Tier1MicroArchContractTest`、`PerQuadHiZCullingContractTest`、`Phase6ZeroContractPerfTest`、`Tier2HiZAndSamplerMinmaxContractTest`）升级为行为录制断言
+- [ ] Task: 连根删除 6 个零调用死类并收口 `RenderResourceRegistry`
+  - [ ] 将 `ComputeDispatchAndDescriptorPlanTest` 中有效断言迁入 `RenderGraphProductionPlanTest`，彻底删除 `ComputeDispatchTemplate`、`ComputePassRecorder`、`ComputePipelineRegistry`、`ComputePipelineHandle`、重名的 `vulkan.compute.ShaderReloadState`（共 925 行）及 `StagingTransferBuffer`（127 行）
+  - [ ] 为 `RenderResourceRegistry` 补齐 3 帧延迟回收并接入运行时（若无需独立注册表则一并退役），确保 `rendergraph/` 内零悬空类
+- [ ] Task: 修复 `VulkanDynamicQuadRing` 与 `DynamicQuadRingBuffer` 全部 5 处缺陷
+  - [ ] 编写失败单测覆盖：同帧多次 `uploadSlotRange` 多区域拷贝队列不相互覆盖、外部 direct `ByteBuffer`（非映射槽地址）不漏拷贝、`DynamicQuadRingBuffer.rebindBackend()` 激活 `mapSlot` ReBAR 直写、以及 `beginFrame(frameIndex)` 在 0 图元帧推进 `activeSlot` 并清空陈旧拷贝项
+  - [ ] 实现上述修复并将 `appendQuadRaw` 过期参数名更正为 `bakedShadeOrAux` / `auxFlags`
 - [ ] Task: Phase Verification & Checkpoint (Refer to `conductor/workflow.md`)
-  - [ ] 运行 `./gradlew test` 验证无双轨回归
+  - [ ] 运行 `./gradlew test` 确认全仓零回归
 
-## Phase 3: Runtime / Viewport / Arena DTO 瘦身与实机 Validation 验收
-*Goal: 拆分超 600 行上帝类并消除 15~69 参构造器债，配合实机 Validation Layer 验收零同步 hazard。*
+## Phase 3: Runtime / Viewport / Uniform / Arena 瘦身（严守并行写边界）
+*Goal: 将 `VmaVulkanRuntime` 与 `VmaRegionArena` 压回 `< 600` 行，消除 16~65 参构造器债，保持对 `voxelc-adapter` 零文件改动。*
 
-- [ ] Task: 拆分 `VmaVulkanRuntime` 与 `ViewportResourceSet`
-  - [ ] 删除 `VmaVulkanRuntime` 尾部重复的 `vkDevice()`/`vmaAllocator()`，拆分核心设备/分配管理与每帧资源环（`< 600` 行）
-  - [ ] 将 `ViewportResourceSet`（24 字段）按 World / Sky / Hand 分组嵌套并删除传 `null` 埋 NPE 的 21 参兼容构造器
-- [ ] Task: 引入 `SectionUploadPayload` 与分组 `SkyAndCloudUniforms`
-  - [ ] 编写单元测试覆盖 `SectionUploadPayload`、`SkyAndCloudUniforms` 分组子 record/Builder，以及移除 `SectionMetaLayout.computeSortedBounds` 退化无 sidecar 重载
-  - [ ] 落地改造并拆分 `VmaRegionArena`（609 行 → `< 600` 行）
+- [ ] Task: 拆分 `VmaVulkanRuntime`（644 行）与 `ViewportResourceSet`（24 字段）
+  - [ ] 将 `VulkanTierAArrayBackend` 对 `vkDevice()`/`vmaAllocator()` 的调用切换至 `device()`/`allocatorHandle()`，删除重复辅助方法并拆出帧环/暂存管理使 `VmaVulkanRuntime < 600` 行（同时让主帧走带真实 `frameIndex` 的 `flushPendingUploads(cmd, frameIndex)`）
+  - [ ] 将 `ViewportResourceSet` 拆分为嵌套子 record，删除传 `null` 的 21 参构造器（更新 `LazyOverlayTargetsTest`），保留 `@Deprecated(forRemoval = true)` 委托 getter 待 Track E 清理
+- [ ] Task: 落地 `SectionUploadPayload`、分组 `SkyAndCloudUniforms`（65 字段）与 `SectionMetaLayout` 清理
+  - [ ] 编写单测覆盖 `SectionUploadPayload`、`SkyAndCloudUniformsLayout` 分组子 record / Builder，以及删除 `SectionMetaLayout.computeSortedBounds` 1 参与 2 参无 sidecar 退化重载
+  - [ ] 拆分 `VmaRegionArena`（609 行 → `< 600` 行），在 `VmaRegionArena` 与 `SkyAndCloudUniformsLayout` 上保留薄 `@Deprecated(forRemoval = true)` 转发壳确保 `voxelc-adapter` 零改动通过编译
 - [ ] Task: Phase Verification & Checkpoint (Refer to `conductor/workflow.md`)
-  - [ ] 运行全 6 模块 `./gradlew build`、`npx jscpd < 3%`
-  - [ ] 运行 `:voxelc-adapter:runClientWithAgent`（开启 Vulkan Validation Layer）实机核验 World / Sky / Hand / Diff View 零 sync/layout hazard，拉取 `/api/metrics` 确认 Sky/Hand Timestamp 正常上报
+  - [ ] 运行全 6 模块 `./gradlew build` 与 6 模块 `npx jscpd < 3%`
+  - [ ] 运行 `git status` 核验未触碰任何 `voxelc-adapter`、`*.slang` 或 `ComputePassId.java` 文件

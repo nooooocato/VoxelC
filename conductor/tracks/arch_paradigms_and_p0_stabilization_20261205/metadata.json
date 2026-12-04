@@ -3,6 +3,6 @@
   "type": "chore",
   "status": "new",
   "created_at": "2026-12-05T01:15:00+08:00",
-  "updated_at": "2026-12-05T01:15:00+08:00",
-  "description": "Establish the 6-module VoxelC Architecture Paradigms Constitution, expand CI boundary guardrails in ArchitectureBoundaryGuardTest, fix all P0 correctness/resource-leak bugs from commit 528da499..HEAD, and freeze voxelc-api 4-Port and PackedTextureHandle shared contracts as the serial prerequisite for parallel Tracks B/C/D."
+  "updated_at": "2026-12-05T01:52:00+08:00",
+  "description": "Establish the 6-module VoxelC Architecture Paradigms Constitution, build comment/literal-safe CI boundary guardrails in ArchitectureBoundaryGuardTest, fix all 7 P0 correctness/crash/resource-leak bugs with verified GPU/Mixin guards, and freeze voxelc-api (PackedTextureHandle, 4-Port, FrameTelemetryRecord 19-pass contract) plus shared voxelc-core helpers (VulkanHostGraphicsPort, Oct16NormalCodec, Stream1QuadList) so Tracks B/C/D run concurrently with zero file collisions."
 }

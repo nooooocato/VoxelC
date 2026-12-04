@@ -8,12 +8,12 @@
 Read [conductor/index.md](conductor/index.md) and [conductor/architecture-paradigms.md](conductor/architecture-paradigms.md) before making architectural or workflow decisions.
 
 ## Module Boundary Guardrails
-1. **`voxelc-api`**: JDK 25 stdlib only. Pure platform-independent shared contract foundation (`dev.voxelc.api` external SPIs, `dev.voxelc.api.host` internal 4-Port interfaces, `dev.voxelc.api.contract` immutable value objects). Never depend on Minecraft, Fabric, LWJGL, `voxelc-core`, `voxelc-shader-compiler`, `voxelc-texture`, or `voxelc-agent`.
-2. **`voxelc-texture`**: Stateless offline texture processing pipeline depending only on `voxelc-api`, `lwjgl-ktx`/`lwjgl-core`, and SLF4J. Zero dependency on Vulkan, Minecraft, Fabric, or `voxelc-core`.
-3. **`voxelc-shader-compiler`**: Pure shader compiler module. Zero dependency on Vulkan, LWJGL, Minecraft, Fabric, `voxelc-api`, `voxelc-core`, `voxelc-adapter`, or `voxelc-agent`. `io.github.refux.slang` is strictly confined to `dev.voxelc.compiler.backend.refux`.
-4. **`voxelc-core`**: Depends on `voxelc-api` and `voxelc-shader-compiler`. Never import `net.minecraft.*`, `com.mojang.*`, Fabric API, `voxelc-agent`, or `io.github.refux.slang.*`. All Minecraft data must cross the boundary via the 4-Port contracts and pure DTOs. Prohibit direct `VK13.vkCmdPipelineBarrier2` calls outside `VulkanSync2` and `Sync2BarrierEmitter`.
-5. **`voxelc-adapter`**: Consolidate Mixins behind `ClientFrameLifecycleBridge` and the 4-Port boundary (`HostWorldPort`, `HostModelPort`, `HostGraphicsPort`, `HostClientPort`). Confine `com.mojang.renderpearl.backend.vulkan.*` to the `HostGraphicsPort` implementation package. Never depend on `voxelc-agent` or `io.github.refux.slang.*`.
-6. **`voxelc-agent`**: Standalone `-javaagent` JAR depending on `voxelc-api` and JDK 25 APIs only (Class-File API, `ScopedValue`, FFM, `jdk.httpserver`; no JFR).
+1. **`voxelc-api`**: JDK 25 stdlib only. Pure platform-independent shared contract foundation (`dev.voxelc.api` external SPIs, `dev.voxelc.api.host` internal 4-Port interfaces, `dev.voxelc.api.contract` immutable value objects). Never depend on Minecraft, Fabric, LWJGL, JOML, SLF4J, `voxelc-core`, `voxelc-shader-compiler`, `voxelc-texture`, or `voxelc-agent`.
+2. **`voxelc-texture`**: Stateless offline texture processing pipeline depending only on `voxelc-api`, `lwjgl-ktx`/`lwjgl-core`, and SLF4J. Zero dependency on Vulkan, VMA, JOML, Minecraft, Fabric, `voxelc-core`, `voxelc-shader-compiler`, `voxelc-adapter`, or `voxelc-agent`.
+3. **`voxelc-shader-compiler`**: Pure shader compiler module. Zero dependency on Vulkan, LWJGL, JOML, Minecraft, Fabric, `voxelc-api`, `voxelc-core`, `voxelc-texture`, `voxelc-adapter`, or `voxelc-agent`. `io.github.refux.slang` is strictly confined to `dev.voxelc.compiler.backend.refux`.
+4. **`voxelc-core`**: Depends on `voxelc-api` and `voxelc-shader-compiler`. Never import `net.minecraft.*`, `com.mojang.*`, Fabric API, `dev.voxelc.adapter.*`, `dev.voxelc.texture.*`, `voxelc-agent`, or `io.github.refux.slang.*`. All Minecraft data must cross the boundary via the 4-Port contracts and pure DTOs. Prohibit direct `vkCmdPipelineBarrier2` / `vkCmdPipelineBarrier2KHR` / legacy `VK10.vkCmdPipelineBarrier` calls anywhere outside `VulkanSync2` (and `Sync2BarrierEmitter` delegating to `VulkanSync2`).
+5. **`voxelc-adapter`**: Consolidate Mixins behind `ClientFrameLifecycleBridge` and the 4-Port boundary (`HostWorldPort`, `HostModelPort`, `HostGraphicsPort`, `HostClientPort`). Confine `com.mojang.renderpearl.backend.vulkan.*` strictly to `dev.voxelc.adapter.backend.vulkan` (the `HostGraphicsPort` Vulkan implementation package) and `@Mixin`/`@Accessor` declarations in `dev.voxelc.adapter.mixin` (mandated by SpongePowered Mixin). Never depend on `voxelc-agent` or `io.github.refux.slang.*`.
+6. **`voxelc-agent`**: Standalone `-javaagent` JAR depending on `voxelc-api` and JDK 25 APIs only (Class-File API, `ScopedValue`, FFM, `jdk.httpserver`; no JFR, LWJGL, JOML, SLF4J, `voxelc-core`, or `voxelc-adapter`).
 
 ## Binary Contract & Shared Layer Rules
 - Do not modify frozen `std430` GPU struct layouts (`shaders/common/v2_types.slang` and Java counterparts) or `shaders/common/` utilities without updating matching SPIR-V `ArrayStride` and Java serialization tests.
@@ -29,7 +29,7 @@ Read [conductor/index.md](conductor/index.md) and [conductor/architecture-paradi
 - Run `./gradlew test` (or `./gradlew build`) before committing; all GPU-free tests must pass.
 - Keep Java + Slang duplication below 3%:
   ```bash
-  npx jscpd voxelc-api voxelc-shader-compiler voxelc-core voxelc-adapter voxelc-agent --format java,hlsl --formats-exts "java:java;hlsl:slang,hlsl" --min-lines 10 --min-tokens 50 --threshold 3
+  npx jscpd voxelc-api voxelc-texture voxelc-shader-compiler voxelc-core voxelc-adapter voxelc-agent --format java,hlsl --formats-exts "java:java;hlsl:slang,hlsl" --min-lines 10 --min-tokens 50 --threshold 3
   ```
 - Never commit machine-local paths (such as local `JAVA_HOME`), secrets, or Minecraft proprietary assets.
 - Use `DebugViewMode` / real-GPU `./gradlew :voxelc-adapter:runClient` (and Nsight Graphics where available) for local rendering validation.

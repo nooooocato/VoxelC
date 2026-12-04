@@ -1,37 +1,37 @@
-# Implementation Plan: Slang Orthogonal Modularization, On-Demand Sidecar & VGPR Preservation (Track D)
+# Implementation Plan: Slang Orthogonal Modularization, On-Demand Sidecar, Zero-Binding Chain Stretch & VGPR Guard (Track D)
 
-## Phase 1: Sidecar 按需条件读与多 Pass 拉伸链 UV 统一
-*Goal: 彻底删除 `cutout_lod.slang` 1..15 全表扫描与 `shading_common.slang` 猜 UV 脏补丁，统一 1D 拉伸链在所有 Pass 中的几何与 UV 语义。*
+## Phase 1: 按需 Sidecar（置换 `RASTER_TRANSLUCENT` 死绑定）与四 Pass 零额外绑定 1D 拉伸链统一
+*Goal: 删除 `cutout_lod.slang` 1..15 全表扫描与猜 UV 补丁，用 `RasterQuad` 4-bit `span` 实现 `raster_larrabee` 零额外绑定拉伸链平铺，保证 `blit_general` 光照/雾坐标与 mip 完全一致。*
 
-- [ ] Task: 绑定 `uStaticGeneralLodSidecars` 至 `blit_general` / `raster_translucent` / `debug_blit` 并恢复精确 `pid` 门控
-  - [ ] 编写失败 Shader 契约测试验证：清晰玻璃（未开 `TRANSLUCENT_TO_OPAQUE`）不被错误实心化、不同半透明材质拥有各自独立 `solidifyDist`、非树叶外壳 Cutout 不盲目触发孔洞 RGB 回退、SPIR-V 绑定一致性测试全绿
-  - [ ] 更新 `ComputePassId`、`DescriptorPlan` 与 3 个 Pass 绑定，严格以 `if (hasGeneralLodSidecar(gq))` 按需读取 8B sidecar，删除 `cutout_lod.slang` 1..15 全表扫描并恢复精准 `LOD_ACTION_HOLE_RGB_FALLBACK` / `ALPHA_CUTOFF_0_1` 门控
-- [ ] Task: 统一 1D 拉伸链（Chain Stretch）在 `quad_setup_general` / `raster_larrabee` / `blit_general` / `debug_blit` 的 UV 与几何语义
-  - [ ] 编写失败契约测试覆盖拉伸链在 `raster_larrabee` Alpha 测试与 `blit_general` 颜色采样的 UV/Mip 一致性及 `debug_blit` 线框正确性
-  - [ ] 落地统一拉伸链实现，删除 `shading_common.slang` `uv < 0 || uv > 1` 猜测补丁与 `cutout_lod.slang` 死代码
+- [ ] Task: 绑定 `staticGeneralLodSidecars`、移除 `RASTER_TRANSLUCENT` 死 `uHiZSampler` 并恢复精确 `pid` 门控
+  - [ ] 编写失败 Shader 契约测试（升级 `ShaderDescriptorBindingParityTest` 校验 SPIR-V `OpName`）覆盖：清晰 `glass_inner` 不被错误实心化、水流与染色玻璃各自独立 `solidifyDist`、非树叶外壳 Cutout 不触发 4–6× 孔洞 RGB 回退、`RASTER_TRANSLUCENT` Set 0 保持 `< 19` 绑定
+  - [ ] 更新 `ComputePassId`（`BLIT_GENERAL`、`DEBUG_BLIT`、`RASTER_TRANSLUCENT` 加 `staticGeneralLodSidecars`，`RASTER_TRANSLUCENT` 删 0 引用的 `hiZSampler`），在 `resolveGeneralQuad*` 内以 `!isDynamic && hasGeneralLodSidecar(gq)`（配合 `WaveReadLaneFirst` 合并）单次读取并按值传递 `sidecarLodMeta`，删除 `cutout_lod.slang` 1..15 全表扫描并恢复 `isSidecarSolidifyPreblend` / `LOD_ACTION_HOLE_RGB_FALLBACK` / `ALPHA_CUTOFF_0_1` 门控
+- [ ] Task: 通过 `RasterQuad` 4-bit `span` 统一 `quad_setup_general` / `raster_larrabee` / `blit_general` / `debug_blit` 拉伸链
+  - [ ] 编写失败契约测试覆盖拉伸链（`span = 1..4`）在 `quad_setup_general` 微图元、`raster_larrabee` Cutout Alpha 测试、`blit_general` 着色（含跨 3 格的 `sectionLocalPos` 光照与 `camRelPos` 雾坐标精确性及统一 `capAniso = !isStretched`）与 `debug_blit` 线框的一致性
+  - [ ] 在 `RasterQuad.rasterFlags[22:19]`（清理 0 调用 `getRasterMaterialId`）与 `QuadHomography` 编码 `(spanU - 1, spanV - 1)`，同步更新 `blit_general` / `debug_blit` 中拉伸后的 `(gq.origin, gq.edgeU, gq.edgeV, originCamRel)`，删除 `uv < 0 || uv > 1` 猜测补丁、死分支 `!inUnitUv` 与废弃 `applyStream1ChainStretchIfNeeded` / `resolveActiveGeneralQuadCount`
 - [ ] Task: Phase Verification & Checkpoint (Refer to `conductor/workflow.md`)
-  - [ ] 运行 `ShaderDescriptorBindingParityTest` 与 `ShaderStaticMetricsReportTest`（`0/0` spill，`ptxas` 在预算内）
+  - [ ] 运行 `ShaderDescriptorBindingParityTest` 与 `ShaderStaticMetricsReportTest`（确认 `BLIT_GENERAL <= 76`、`RASTER_TRANSLUCENT <= 96`、全 Pass `0/0` spill）
 
-## Phase 2: Slang 公共库正交分层、去重与死代码清理
-*Goal: 将超 600 行的 `v2_types.slang` 和 `shading_common.slang` 拆清职责边界，消灭重复辅助函数与位宽偏差。*
+## Phase 2: Slang `common/` 全员 `< 600` 行正交拆分、去重与苦力怕/TNT 白闪保护
+*Goal: 将 `v2_types`、`cutout_lod`、`shading_common`、`quad_setup_common` 全部正交拆至 `< 600` 行，保持 `api/voxelc_api.slang` 兼容且不丢失白闪动画强度。*
 
-- [ ] Task: 净化 `v2_types.slang` 与合并 `material_eval.slang`
-  - [ ] 将 `resolveGeneralMaterialBinding` / `getCutoutMaskId` 等资源查表函数从 `v2_types.slang` 迁入 `material_eval.slang`（`v2_types.slang` 保持纯 POD + 位域解码 `< 600` 行）
-  - [ ] 修复 `getGeneralOverlayFlags` 位掩码与 Java `GeneralQuadLayout` `[19:16]` 对齐；抽取 `resolveTierALayers(...)` 消除 `material_eval.slang` 4× 重复代码；删除 `shading_common.slang` 重复的 `sampleGeneralAlbedo*`
-- [ ] Task: 拆分 `shading_common.slang`（756 行）并清理死代码与过期注释
-  - [ ] 按正交职责拆分 `shading_common.slang` 为 `lighting_fog.slang`、`general_quad_resolve.slang`、`general_shading.slang`（均 `< 600` 行）
-  - [ ] 暴露 `public waveBroadcastGeneralQuad` 消除 `blit_general.slang` 11 行重复手写广播；清理 `TranslucentAlphaMeta.flags` 残留位补丁、死函数与过期注释
+- [ ] Task: 净化 `v2_types.slang`（701 行 → `< 600` 行）、保护白闪强度并去重 `material_eval.slang`
+  - [ ] 编写契约测试验证 `getGeneralOverlayFlags` `[19:16]` 与新增 `getGeneralWhiteFlashIntensity` `[23:20]` 共同驱动 `applyDynamicOverlay`（确保苦力怕/TNT 引信白闪不归零）
+  - [ ] 将材质查表函数迁入 `material_eval.slang`、`DEBUG_MODE_*`/`DIAG_*` 迁入 `config.slang`、`SKY_*`/`SkyAndCloudUniforms` 迁入 `sky_types.slang`；在 `material_eval.slang` 抽取 `resolveTierALayers(...)` 消除 4× 重复并公开 `sampleTierBColor*` 删除 `sampleGeneralAlbedo*`
+- [ ] Task: 拆分 `cutout_lod.slang`（679 行）、`shading_common.slang`（756 行）与 `quad_setup_common.slang`（1209 行）
+  - [ ] 将 1D 拉伸链拆为 `common/chain_lod.slang`；将 `shading_common.slang` 拆为 `lighting_fog.slang`、`general_quad_resolve.slang`（公开 `waveBroadcastGeneralQuad` 消除 `blit_general` 手写重复）与 `general_shading.slang`，保留薄 `__exported import` 门面 `shading_common.slang` 兼容 `api/voxelc_api.slang`；将 `quad_setup_common.slang` 拆出 `micro_quad_raster.slang` 与 `quad_clip_homography.slang`，确保 `shaders/common/*.slang` 全员 `< 600` 行
+  - [ ] 清理 `TranslucentAlphaMeta.flags` 死位、`dynamicStableHash`、`resolveGeneralQuadCoalesced` 及过期注释，同步更新 5 个受影响的 Shader 契约测试
 - [ ] Task: Phase Verification & Checkpoint (Refer to `conductor/workflow.md`)
-  - [ ] 运行全量 Shader 契约测试与 `npx jscpd < 3%`
+  - [ ] 运行全量 Shader 契约测试与 6 模块 `npx jscpd < 3%`
 
-## Phase 3: 编译期优化、热路径 VGPR 守护与 `sky_and_clouds` 精炼
-*Goal: 守住实机 `<= 64 VGPR` / 离线 `ptxas <= 76` / `0/0` spill 红线，并优化 `sky_and_clouds.slang`。*
+## Phase 3: 热路径 VGPR 压缩与 `sky_and_clouds.slang` 精炼（严守并行写边界）
+*Goal: 压降 `BLIT_VOXEL` 与 `RASTER_TRANSLUCENT` 寄存器占用，优化天空矩阵与 3D 云内部着色/远距 DDA，零改动 `SkyAndCloudUniformsLayout.java`。*
 
-- [ ] Task: 优化 `blit_voxel.slang` 与 `raster_translucent.slang` 热路径 VGPR 压力
-  - [ ] 剥离 `blit_voxel.slang` 草地侧面叠加不必要的双帧动态动画展开，利用 Slang 编译期多态/特化常量压缩分支
-  - [ ] 简化 `raster_translucent.slang` Stage 2 Alpha 剪枝采样路径（无需完整颜色着色链路），验证 `BLIT_VOXEL` / `BLIT_GENERAL` / `RASTER_TRANSLUCENT` 静态与实机 VGPR 改善
-- [ ] Task: 精炼 `sky_and_clouds.slang`
-  - [ ] 消除 `reconstructViewRay` 2/3 冗余 `float4x4` 矩阵乘、提取魔术数为命名常量、补齐相机在云块内部着色与 DDA 步数保护、清理/消费未用 `SkyAndCloudUniforms` 字段
+- [ ] Task: 压缩 `blit_voxel.slang` 与 `raster_translucent.slang` VGPR 活变量范围
+  - [ ] 将 `blit_voxel.slang` 草地侧面叠加切换为单次静态 `sampleTieredColorStaticGrad`
+  - [ ] 缩减 `raster_translucent.slang` Stage 2 循环内 `TranslucentAlphaMeta` 标量存活数（合并 `effectiveMinAlpha`、仅在 `pruneAlpha` 时懒加载 UV）并改用单通道 `.a` `sampleTieredColorAlphaGrad`（严禁引入 Cutout 专用 `g_AlphaArrays`）
+- [ ] Task: 精炼 `sky_and_clouds.slang`（冻结 320B 布局不改 Java Layout）
+  - [ ] 提取 `reconstructViewRay` 公共 `base + colZ * z` 省去 2/3 矩阵乘（保留 Track A 的 NaN 与懒写保护）、实现相机处于 3D 云块内部的出射面方向着色、将固定 `48` 步 DDA 改为按射线跨度有界步数（`<= 128` 消除对角线 `~407m` 截断）、常量具名化并接入 `starUpAndHorizon.w`（`horizonBias`）
 - [ ] Task: Phase Verification & Checkpoint (Refer to `conductor/workflow.md`)
-  - [ ] 运行全 6 模块 `./gradlew build`、`ShaderStaticMetricsReportTest`（`sm_61` / `sm_86` 全 Pass `0/0` spill，热路径 `ptxas <= 76`）与 `npx jscpd < 3%`
-  - [ ] 运行 `:voxelc-adapter:runClientWithAgent` 拉取 `GET /api/shader-isa` 核验实机驱动 VGPR 尽量 `<= 64`、零 spill，并目视验证藤蔓拉伸链、清晰/染色玻璃、水、草地与天空渲染质量
+  - [ ] 运行全 6 模块 `./gradlew build`、`ShaderStaticMetricsReportTest`（`sm_61` / `sm_86` 全 Pass `0/0` spill，热路径 `ptxas <= 76`）与 6 模块 `npx jscpd < 3%`
+  - [ ] 运行 `git status` 确认未触碰 `SkyAndCloudUniformsLayout.java`、`rendergraph/**` 或 `voxelc-adapter/**`

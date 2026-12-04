@@ -1,7 +1,7 @@
 # Specification: Dual-Tier Bindless Texture System, `voxelc-texture` KTX2 (Basis Universal) Pipeline & GPU Binary Contract De-Overloading (`P0`)
 
 **Track Type:** Feature + Architectural Refactor  
-**Ordering / Prerequisite:** Standalone `P0` track executed **prior to** `world_streaming_lod_v4_20261203` (establishes clean `MaterialEntry` / `GeneralQuad` / `StaticGeneralLodSidecar` binary contracts and cross-platform dual-tier bindless texture infrastructure).
+**Ordering / Prerequisite:** Phase 1 & Phase 2 completed; **Phase 3 & Phase 4 resume after Tracks A–E (`arch_paradigms_and_p0_stabilization_20261205` -> `convergence_cutover_and_deadcode_sweep_20261205`)** and execute **prior to** `world_streaming_lod_v4_20261203`.
 
 ## 1. Overview
 This track overhauls VoxelC's texture management, offline material preprocessing, GPU binary struct contracts, and cutout rasterization path to eliminate atlas-size bottlenecks, resolve bitfield overloading in `GeneralQuad`, and enable high-resolution resource packs (`64²–1024²`) across **both desktop IMR and mobile TBDR GPUs** without blowing up L1 texture bandwidth or VGPR budgets:
@@ -46,7 +46,7 @@ This track overhauls VoxelC's texture management, offline material preprocessing
 ### FR-3: GPU Binary Contract De-Overloading (`voxelc-core` + `v2_types.slang`)
 - **`MaterialEntry` (32B, `std430 ArrayStride = 32`, zero bloat)**:
   - `+0` `variantOffset`, `+4` `variantCount`, `+8` `tintType`, `+12` `flags` (`emissive`, `doubleSided`, `alphaCutoffMode`, `lightEmission`, `pbrClass`), `+16` `overlayMatId`.
-  - `+20` `colorTexHandle`: `[31] isTierB`; Tier A = `[30:24] arrayPoolId (0..63)` + `[23:0] baseLayer`; Tier B = `[23:0] bindlessSlot`.
+  - `+20` `colorTexHandle`: `[31] isTierB`; Tier A = `[30] reserved(0)` + `[29:24] arrayPoolId (0..63)` + `[23:0] baseLayer`; Tier B = `[23:0] bindlessSlot` (represented in Java via `dev.voxelc.api.contract.PackedTextureHandle`; `alphaNone()` forbidden on `colorTexHandle`).
   - `+24` `alphaTexHandle`: `0xFFFFFFFFu` if no standalone alpha; otherwise same handle encoding targeting `g_AlphaArrays` / Tier B.
   - `+28` `animAndMacroId`: `[15:0] animSlot` (`0 = static`), `[31:16] macroMaskId` (`0 = none`, `1..N` indexes `MacroMaskHeader`).
 - **`MaterialVariant` (24B, `std430 ArrayStride = 24`, zero bloat)**:
@@ -55,7 +55,7 @@ This track overhauls VoxelC's texture management, offline material preprocessing
 - **`DynamicAnimFrame` (32B, `std430 ArrayStride = 32`, dual-mode)**:
   - Add `ANIM_FLAG_LAYER_MODE` in `flags`: Tier A reads `layerOffsetA`, `layerOffsetB`, `blendFactor` to interpolate `baseLayer + layerOffsetA/B` directly with zero texture copies; Tier B preserves existing `uvOffsetA/B` + `uvSize` offset interpolation.
 - **`GeneralQuad` (80B, `std430 ArrayStride = 80`) + `StaticGeneralLodSidecar` (8B)**:
-  - Extract all Micro-LOD V3 metadata (`lodProfileId`, `planeRank`, `facingGroup`, `coherentHash`, `canStretch`, `solidifyPreblend`, `isOuterShell`, and 1D chain topology `rank/remaining/axis/strandHash`) into a parallel 8B `StaticGeneralLodSidecar` buffer matching `STATIC_GENERAL_QUAD` indexing (read only by `quad_setup_general` / chain stretch; zero bandwidth in `blit_general` and `raster_translucent`).
+  - Extract all Micro-LOD V3 metadata (`lodProfileId`, `planeRank`, `facingGroup`, `coherentHash`, `canStretch`, `solidifyPreblend`, `isOuterShell`, and 1D chain topology `rank/remaining/axis/strandHash`) into a parallel 8B `StaticGeneralLodSidecar` buffer matching `STATIC_GENERAL_QUAD` indexing (bound in `quad_setup_general`, `blit_general`, `raster_translucent`, and `debug_blit` under strict `!isDynamic && hasGeneralLodSidecar(gq)` on-demand guards per Track D — do **not** strip those conditional sidecar bindings in Phase 4; `raster_larrabee` receives 4-bit `(spanU - 1, spanV - 1)` via `RasterQuad`).
   - Cleaned `GeneralQuad` layout (zero bitfield collisions):
     - `+0` `float3 origin`
     - `+12` `uint packedMeta`: `[10:0]` unchanged (`renderLayer[1:0]`, `alphaCutoff[3:2]`, `doubleSided[4]`, `isCameraRelative[5]`, `useSmoothLightGrid[6]`, `disableDirShade[7]`, `normalDirHint[10:8]`); `[11]` explicit `hasBakedVertexLight`; `[12]` `isTriangle` (unchanged); `[13]` `hasLodSidecar`; `[15:14]` reserved; `[31:16]` **`16-bit materialId` for Stream 1** (`isCameraRelative == 0`) or **Tier B `bindlessSlot` for Stream 2** (`isCameraRelative == 1`), unified in Slang via a minimal `resolveGeneralTexHandle()` helper.
@@ -74,7 +74,7 @@ This track overhauls VoxelC's texture management, offline material preprocessing
 
 ## 3. Non-Functional Requirements
 - **Strict Module Boundaries (`AGENTS.md`)**: `voxelc-api` JDK 25 stdlib only; `voxelc-texture` zero Vulkan/MC/Fabric dependencies (`voxelc-api` + `lwjgl-ktx` only); `voxelc-shader-compiler` Vulkan-free; `voxelc-core` zero MC/Fabric/slang-java imports.
-- **Shader Static Metrics & Occupancy Gate**: `ShaderStaticMetricsReportTest` (`IMR_SSBO_MINMAX`, `sm_61` / `sm_86`) MUST maintain `0/0` register spills across all passes and preserve target VGPR ceilings (`RASTER_LARRABEE <= 64`, `BLIT_VOXEL <= 64`, `QUAD_SETUP <= 64`, `RASTER_TRANSLUCENT <= 96`).
+- **Shader Static Metrics & Occupancy Gate**: `ShaderStaticMetricsReportTest` (`IMR_SSBO_MINMAX`, `sm_61` / `sm_86`) MUST maintain `0/0` register spills across all passes and preserve authoritative register ceilings (hot passes `ptxas <= 76`, `ENV_SKY_CLOUDS <= 64`, live driver ISA `/api/shader-isa <= 64` target, heavy passes `RASTER_LARRABEE_CUTOUT <= 96` & `RASTER_TRANSLUCENT <= 96`).
 - **Code Quality & Cohesion**: All new/refactored Java files `< 600` lines; `npx jscpd` duplication `< 3%` across Java + Slang; unit test coverage `> 80%` for new code.
 - **Cross-Platform Portability**: Pure Vulkan 1.2+ bindless compute pipeline with KTX2/Basis Universal delivering native hardware block compression on both desktop IMR (`BC7`/`BC4`) and mobile TBDR (`ASTC_4x4`/`EAC_R11`) from the same cached `.ktx2` assets.
 
@@ -82,7 +82,7 @@ This track overhauls VoxelC's texture management, offline material preprocessing
 1. All updated GPU binary layouts (`MaterialEntry` 32B, `MaterialVariant` 24B, `DynamicAnimFrame` 32B, `GeneralQuad` 80B, `StaticGeneralLodSidecar` 8B, `MacroMaskHeader`) pass Java serialization round-trip tests and SPIR-V 1.5 `ArrayStride` contract tests.
 2. `VulkanBindlessDescriptorSet` creates and updates `set = 1` bindings `0/1/2` (`g_Tex2D[4096]`, `g_ColorArrays[64]`, `g_AlphaArrays[64]`), dynamic `(res, VkFormat)` pool allocation, Tier A layer-interpolated animation, and cross-platform hardware target negotiation (`BC7/BC4`, `ASTC_4x4/EAC_R11`, `RGBA8/R8`).
 3. `voxelc-texture` passes unit tests for 3-tier semantic JSON rule merging, coverage-preserving alpha mip generation, dynamic `cellSize` 2-bit macro-block baking, KTX2 Basis Universal (`UASTC`/`ETC1S`) encoding and transcoding to `BC7`/`BC4`/`ASTC_4x4`/`EAC_R11`/`RGBA8`/`R8`, GPU-agnostic content-hash incremental cache hits, progressive on-demand encoding, CRC32 corruption self-healing, and orphan GC.
-4. `ShaderStaticMetricsReportTest` passes with `0/0` register spills and VGPR counts within ceilings (`RASTER_LARRABEE <= 64`, `BLIT_VOXEL <= 64`, `QUAD_SETUP <= 64`, `RASTER_TRANSLUCENT <= 96`).
+4. `ShaderStaticMetricsReportTest` passes with `0/0` register spills and register counts within authoritative ceilings (hot passes `ptxas <= 76`, live ISA `<= 64` target, `RASTER_LARRABEE_CUTOUT <= 96`, `RASTER_TRANSLUCENT <= 96`).
 5. Full `./gradlew build` across all 6 Gradle modules and `npx jscpd < 3%` pass cleanly.
 6. Real-GPU `:voxelc-adapter:runClientWithAgent` with live `/api/shader-isa` + `/api/metrics` inspection verifies: (a) zero visual regression on vanilla 16² textures, entities/overlays, animated blocks, and Micro-LOD V3; (b) measurable cutout pass time & L1 bandwidth improvement on high-res (`128²–1024²`) foliage scenes.
 

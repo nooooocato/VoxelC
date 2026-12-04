@@ -1,7 +1,7 @@
 # Specification: Unified World Streaming, Size-Class Slab Arena V3, Clipmap Voxel LOD (with Micro-LOD V3 Continuity) & 4-Port Cross-Loader Decoupling (`v4`)
 
 **Track Type:** Feature + Architectural Refactor  
-**Prerequisite Baseline:** `gpu_bandwidth_geometry_opt_20261203` (64B `SectionMeta` & `RasterQuad`, Dual `QUAD_SETUP` / `QUAD_SETUP_GENERAL` PSOs, `ShaderStaticMetricsReportTest` `0/0` spill) & `micro_lod_v3_architecture_20261203`
+**Prerequisite Baseline:** Tracks A–E (`arch_paradigms_and_p0_stabilization_20261205` -> `convergence_cutover_and_deadcode_sweep_20261205`) & `dual_tier_texture_contract_p0_20261204` (64B `SectionMeta` & `RasterQuad`, `RenderGraphExecutor`, `VoxelCClientRuntime`, frozen `dev.voxelc.api.host` 4-Port boundary, `PackedTextureHandle`, `ShaderStaticMetricsReportTest` `0/0` spill) & `micro_lod_v3_architecture_20261203`
 
 ## 1. Overview
 This track performs a unified overhaul of VoxelC's world ingestion, block descriptor representation, persistent GPU memory allocation, multi-scale Clipmap voxel LOD, client-side disk caching, and cross-loader adapter boundaries—explicitly resolving the residual upload-loss / missing-section problem from `native_visibility_compute_opt_20261202` and unifying `Micro-LOD V3` with far-field `Clipmap LOD 1..5`:
@@ -84,15 +84,15 @@ This track performs a unified overhaul of VoxelC's world ingestion, block descri
   4. **User Controls & Quota**: expose `diskLodCacheEnabled` toggle and `diskLodCacheMaxSizeMb` LRU region eviction cap.
 
 ### FR-7: 4-Port Cross-Loader Decoupling & Stateless `CameraView` Traversal (`voxelc-core` & `voxelc-adapter`)
-- **4-Port Adapter Boundary**:
-  - Consolidate `voxelc-adapter`'s existing 5 ports (`TerrainWorldPort`, `FrameRenderPort`, `DynamicSubmissionPort`, `ResolveTargetPort`, `VulkanBackendPort`) and model/config hooks behind **4 pure-Java ports** (`HostWorldPort`, `HostModelPort`, `HostGraphicsPort`, `HostClientPort`) so all streaming, descriptor tables, Clipmap LOD, `.vclod` cache, visibility traversal, and Arena V3 live strictly in pure-Java `voxelc-core`, minimizing surface area for future NeoForge / Forge / 1.20.1 ports.
+- **4-Port Adapter Boundary (Extending Track A/C Foundation)**:
+  - Build directly on the 4 pure-JDK ports in `dev.voxelc.api.host` (`HostWorldPort`, `HostModelPort`, `HostGraphicsPort`, `HostClientPort`) already established and wired by Track A and Track C (which retired the 5 legacy ports), wiring COW `VoxelSectionSnapshot` extraction and `BlockStateDescriptorTable` baking so all streaming, descriptor tables, Clipmap LOD, `.vclod` cache, visibility traversal, and Arena V3 live strictly in pure-Java `voxelc-core`, minimizing surface area for future NeoForge / Forge / 1.20.1 ports.
 - **Stateless `CameraView` Parameterization**:
   - Parameterize `SectionVisibilityTraverser` (34 KB 3D bitset octant-monotonic BFS + 0-quad CPU-only occluders + `cameraInsideSolid` bypass + SIMD frustum culler) and `SectionSortOrder` over a stateless `CameraView` descriptor (view kind, frustum planes, camera position, allowed LOD mask, `bfsMaxDistance`), enabling primary perspective views and future orthographic shadow/reflection views to share the same Arena and Clipmap tree with zero per-frame heap allocation.
 
 ## 3. Non-Functional Requirements
-- **Strict Module Isolation (`AGENTS.md`)**: `voxelc-api` JDK 25 stdlib only; `voxelc-shader-compiler` Vulkan-free; `voxelc-core` zero `net.minecraft.*`, `com.mojang.*`, Fabric API, `voxelc-agent`, or `io.github.refux.slang.*` dependencies.
-- **File Cohesion & Duplication**: All new and refactored Java files stay `< 600` lines; `npx jscpd` across Java + Slang stays `< 3%`.
-- **Shader Static Metrics & Occupancy Gate**: `ShaderStaticMetricsReportTest` (`IMR_SSBO_MINMAX`, `sm_86`) maintains `0/0` register spills across all compute passes and preserves target VGPR ceilings (`BLIT_VOXEL <= 64`, `RASTER_LARRABEE <= 64`, `RASTER_TRANSLUCENT <= 96`, `QUAD_SETUP <= 64`).
+- **Strict Module Isolation (`AGENTS.md`)**: `voxelc-api` JDK 25 stdlib only; `voxelc-texture` Vulkan/MC-free; `voxelc-shader-compiler` Vulkan-free; `voxelc-core` zero `net.minecraft.*`, `com.mojang.*`, Fabric API, `dev.voxelc.adapter.*`, `dev.voxelc.texture.*`, `voxelc-agent`, or `io.github.refux.slang.*` dependencies.
+- **File Cohesion & Duplication**: All new and refactored Java and Slang common files stay `< 600` lines; 6-module `npx jscpd` across Java + Slang stays `< 3%`.
+- **Shader Static Metrics & Occupancy Gate**: `ShaderStaticMetricsReportTest` (`IMR_SSBO_MINMAX`, `sm_61` / `sm_86`) maintains `0/0` register spills across all compute passes and preserves authoritative register ceilings (hot passes `ptxas <= 76`, live ISA `/api/shader-isa <= 64` target, `RASTER_TRANSLUCENT <= 96`).
 - **Zero Per-Frame GC**: Hot-path visibility traversal, Clipmap active-set updates, `CameraView` dispatch, COW dequeue, and staging writes perform zero per-frame heap allocations.
 - **Portability**: Pure Vulkan 1.2+ compute pipeline benefiting desktop IMR and mobile TBDR equally.
 
@@ -103,7 +103,7 @@ This track performs a unified overhaul of VoxelC's world ingestion, block descri
 4. `WorldStreamingScheduler` + `ChunkResidencyTable` pass unit/stress tests for zero-retention `long` dirty queues, COW `PalettedContainer.copy()` slicing, velocity-cone flight prediction, `worldEpoch` isolation, Coarse-Before-Fine scheduling, and zero permanent section loss (with `SectionCompilerMixin` parasitic extraction & `MissingSectionVisitor` removed).
 5. `ClipmapLodManager` and stateless multi-`CameraView` `SectionVisibilityTraverser` pass unit tests for `LOD 0..5`, `>= 2`-chunk hysteresis, perspective + orthographic traversal, and zero per-frame allocations.
 6. `.vclod` + LZ4 disk cache passes round-trip, structural-hash zero-write revisit, write-behind batch coalescing, CRC32 self-healing, and LRU quota eviction tests.
-7. `./gradlew build` across all 5 modules, `ShaderStaticMetricsReportTest`, `npx jscpd < 3%`, and real-GPU `:voxelc-adapter:runClient` (64–256 chunk render distance, high-speed elytra/creative flight, dense jungle + underground caves, `.vclod` persistence across reconnect, `F8`/`F10` mode switching) pass cleanly.
+7. `./gradlew build` across all 6 modules, `ShaderStaticMetricsReportTest`, 6-module `npx jscpd < 3%`, and real-GPU `:voxelc-adapter:runClientWithAgent` (64–256 chunk render distance, high-speed elytra/creative flight, dense jungle + underground caves, `.vclod` persistence across reconnect, `F8`/`F10` mode switching) pass cleanly.
 
 ## 5. Out of Scope
 - Implementing actual shader-pack shadow or planar reflection render passes (only stateless `CameraView` culling/dispatch hooks are provided).

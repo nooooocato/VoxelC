@@ -1,8 +1,8 @@
 {
   "track_id": "arch_paradigms_and_p0_stabilization_20261205",
   "type": "chore",
-  "status": "new",
+  "status": "complete",
   "created_at": "2026-12-05T01:15:00+08:00",
-  "updated_at": "2026-12-05T01:52:00+08:00",
+  "updated_at": "2026-12-05T02:49:00+08:00",
   "description": "Establish the 6-module VoxelC Architecture Paradigms Constitution, build comment/literal-safe CI boundary guardrails in ArchitectureBoundaryGuardTest, fix all 7 P0 correctness/crash/resource-leak bugs with verified GPU/Mixin guards, and freeze voxelc-api (PackedTextureHandle, 4-Port, FrameTelemetryRecord 19-pass contract) plus shared voxelc-core helpers (VulkanHostGraphicsPort, Oct16NormalCodec, Stream1QuadList) so Tracks B/C/D run concurrently with zero file collisions."
 }

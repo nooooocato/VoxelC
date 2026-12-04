@@ -1,11 +1,10 @@
 package dev.voxelc.adapter.backend;
 
 import com.mojang.blaze3d.systems.RenderSystem;
-import com.mojang.renderpearl.api.textures.FilterMode;
 import com.mojang.renderpearl.api.textures.GpuSampler;
 import com.mojang.renderpearl.api.textures.GpuTextureView;
-import com.mojang.renderpearl.backend.vulkan.VulkanGpuSampler;
-import com.mojang.renderpearl.backend.vulkan.VulkanGpuTextureView;
+import dev.voxelc.adapter.backend.vulkan.RenderpearlHandleUnwrapper;
+import dev.voxelc.api.host.HostGraphicsPort;
 import dev.voxelc.core.config.TerrainConfig;
 import dev.voxelc.core.layout.FrameUniformsLayout;
 import dev.voxelc.core.layout.ShadingUniformsLayout;
@@ -13,8 +12,6 @@ import java.util.Objects;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.fog.FogData;
 import net.minecraft.client.renderer.state.level.CameraRenderState;
-import net.minecraft.client.renderer.texture.AbstractTexture;
-import net.minecraft.client.renderer.texture.TextureAtlas;
 import net.minecraft.core.Direction;
 import net.minecraft.world.level.CardinalLighting;
 import org.joml.Matrix4f;
@@ -271,8 +268,8 @@ public final class RenderpearlCameraExtractor {
         latestFrame = new CapturedCameraFrame(
                 combined,
                 px, py, pz,
-                Math.max(1, width),
-                Math.max(1, height),
+                Math.max(0, width),
+                Math.max(0, height),
                 fr, fg, fb, fa,
                 envStart, envEnd, renderStart, renderEnd, skyEnd, cloudEnd,
                 depthFar,
@@ -555,20 +552,8 @@ public final class RenderpearlCameraExtractor {
      * @return block atlas handles, or {@link SamplerHandles#NONE} if unavailable
      */
     public static SamplerHandles unwrapBlockAtlas() {
-        Minecraft mc = Minecraft.getInstance();
-        if (mc == null || mc.getTextureManager() == null) {
-            return SamplerHandles.NONE;
-        }
-        AbstractTexture atlas = mc.getTextureManager().getTexture(TextureAtlas.LOCATION_BLOCKS);
-        if (atlas == null) {
-            return SamplerHandles.NONE;
-        }
-        GpuSampler mipSampler = RenderSystem.getSamplerCache().getClampToEdge(FilterMode.NEAREST, true);
-        SamplerHandles handles = unwrapHandles(atlas.getTextureView(), mipSampler);
-        if (!handles.isValid()) {
-            handles = unwrapHandles(atlas.getTextureView(), atlas.getSampler());
-        }
-        return handles;
+        HostGraphicsPort.SamplerImageHandles h = RenderpearlHandleUnwrapper.unwrapBlockAtlas();
+        return h.isValid() ? new SamplerHandles(h.imageViewHandle(), h.samplerHandle()) : SamplerHandles.NONE;
     }
 
     /**
@@ -577,19 +562,8 @@ public final class RenderpearlCameraExtractor {
      * @return lightmap handles, or {@link SamplerHandles#NONE} if unavailable
      */
     public static SamplerHandles unwrapLightmap() {
-        Minecraft mc = Minecraft.getInstance();
-        if (mc == null || mc.gameRenderer == null) {
-            return SamplerHandles.NONE;
-        }
-        GpuTextureView view = mc.gameRenderer.levelLightmap();
-        GpuSampler sampler = RenderSystem.getSamplerCache().getClampToEdge(FilterMode.LINEAR);
-        return unwrapHandles(view, sampler);
-    }
-
-    private static SamplerHandles unwrapHandles(GpuTextureView view, GpuSampler sampler) {
-        long viewHandle = view instanceof VulkanGpuTextureView vkView ? vkView.vkImageView() : 0L;
-        long samplerHandle = sampler instanceof VulkanGpuSampler vkSampler ? vkSampler.vkSampler() : 0L;
-        return new SamplerHandles(viewHandle, samplerHandle);
+        HostGraphicsPort.SamplerImageHandles h = RenderpearlHandleUnwrapper.unwrapLightmap();
+        return h.isValid() ? new SamplerHandles(h.imageViewHandle(), h.samplerHandle()) : SamplerHandles.NONE;
     }
 
     private static void writeNormalizedPlane(float[] out, int offset, float nx, float ny, float nz, float d) {

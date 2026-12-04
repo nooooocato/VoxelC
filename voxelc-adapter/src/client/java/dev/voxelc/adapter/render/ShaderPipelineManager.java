@@ -1,6 +1,6 @@
 package dev.voxelc.adapter.render;
 
-import dev.voxelc.adapter.backend.RenderpearlVulkanBackendPort;
+import dev.voxelc.adapter.backend.vulkan.RenderpearlVulkanBackendPort;
 import dev.voxelc.adapter.config.MicroLodGsonLoader;
 import dev.voxelc.api.DiagnosticsSpi;
 import dev.voxelc.api.HardwareSnapshot;

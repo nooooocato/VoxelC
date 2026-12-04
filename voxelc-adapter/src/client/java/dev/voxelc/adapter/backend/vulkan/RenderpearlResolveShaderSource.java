@@ -1,4 +1,4 @@
-package dev.voxelc.adapter.backend;
+package dev.voxelc.adapter.backend.vulkan;
 
 import com.mojang.renderpearl.api.pipeline.ShaderSource;
 import com.mojang.renderpearl.api.pipeline.ShaderType;

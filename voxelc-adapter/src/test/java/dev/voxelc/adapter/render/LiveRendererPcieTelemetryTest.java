@@ -1,7 +1,7 @@
 package dev.voxelc.adapter.render;
 
+import dev.voxelc.adapter.TestHostPorts;
 import dev.voxelc.adapter.control.VoxelCControlController;
-import dev.voxelc.adapter.port.VulkanBackendPort;
 import dev.voxelc.adapter.world.TerrainCoordinator;
 import dev.voxelc.api.DebugViewMode;
 import dev.voxelc.api.DetailedHudProvider;
@@ -61,7 +61,7 @@ final class LiveRendererPcieTelemetryTest {
 
         try (VoxelCLiveRenderer renderer = new VoxelCLiveRenderer(
                 controller,
-                fakeActivePort(),
+                TestHostPorts.fakeGraphicsPort(true, true, 0x100L, 0x200L),
                 new TerrainCoordinator(),
                 RefuxSlangBackend::new,
                 System::nanoTime)) {
@@ -89,7 +89,7 @@ final class LiveRendererPcieTelemetryTest {
 
         try (VoxelCLiveRenderer renderer = new VoxelCLiveRenderer(
                 controller,
-                fakeActivePort(),
+                TestHostPorts.fakeGraphicsPort(true, true, 0x100L, 0x200L),
                 new TerrainCoordinator(),
                 RefuxSlangBackend::new,
                 System::nanoTime)) {
@@ -119,7 +119,7 @@ final class LiveRendererPcieTelemetryTest {
 
         try (VoxelCLiveRenderer renderer = new VoxelCLiveRenderer(
                 controller,
-                fakeActivePort(),
+                TestHostPorts.fakeGraphicsPort(true, true, 0x100L, 0x200L),
                 new TerrainCoordinator(),
                 RefuxSlangBackend::new,
                 System::nanoTime)) {
@@ -146,7 +146,7 @@ final class LiveRendererPcieTelemetryTest {
 
         try (VoxelCLiveRenderer renderer = new VoxelCLiveRenderer(
                 controller,
-                fakeActivePort(),
+                TestHostPorts.fakeGraphicsPort(true, true, 0x100L, 0x200L),
                 new TerrainCoordinator(),
                 RefuxSlangBackend::new,
                 System::nanoTime)) {
@@ -160,55 +160,6 @@ final class LiveRendererPcieTelemetryTest {
             assertEquals(0, rec.pcieReadbackCopyCount());
             assertEquals(0L, rec.pcieReadbackBytes());
         }
-    }
-
-    private static VulkanBackendPort fakeActivePort() {
-        return new VulkanBackendPort() {
-            @Override
-            public boolean isVulkanBackendActive() {
-                return true;
-            }
-
-            @Override
-            public long physicalDeviceHandle() {
-                return 0x101L;
-            }
-
-            @Override
-            public long deviceHandle() {
-                return 0x100L;
-            }
-
-            @Override
-            public long currentCommandBufferHandle() {
-                return 0x200L;
-            }
-
-            @Override
-            public Set<String> enabledFeatures() {
-                return Set.of("INT64_ATOMICS");
-            }
-
-            @Override
-            public boolean isBufferInt64AtomicsEnabled() {
-                return true;
-            }
-
-            @Override
-            public boolean isSharedInt64AtomicsEnabled() {
-                return false;
-            }
-
-            @Override
-            public boolean isBindlessTexturesEnabled() {
-                return false;
-            }
-
-            @Override
-            public boolean isSubgroupSizeControlEnabled() {
-                return false;
-            }
-        };
     }
 
     private static DiagnosticsProvider recordingProvider(List<FrameTelemetryRecord> sink) {

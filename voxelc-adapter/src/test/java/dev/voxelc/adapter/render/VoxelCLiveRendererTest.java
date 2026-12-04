@@ -1,8 +1,8 @@
 package dev.voxelc.adapter.render;
 
+import dev.voxelc.adapter.TestHostPorts;
 import dev.voxelc.adapter.control.VoxelCControlController;
 import dev.voxelc.adapter.hud.CompactF3HudFormatter;
-import dev.voxelc.adapter.port.VulkanBackendPort;
 import dev.voxelc.adapter.world.TerrainCoordinator;
 import dev.voxelc.api.DebugViewMode;
 import dev.voxelc.api.DetailedHudProvider;
@@ -101,7 +101,7 @@ final class VoxelCLiveRendererTest {
 
         try (VoxelCLiveRenderer renderer = new VoxelCLiveRenderer(
                 controller,
-                fakeBackendPort(true, true, 0x100L, 0x200L),
+                TestHostPorts.fakeGraphicsPort(true, true, 0x100L, 0x200L),
                 new TerrainCoordinator(),
                 RefuxSlangBackend::new,
                 clockNanos::get)) {
@@ -136,7 +136,7 @@ final class VoxelCLiveRendererTest {
 
         try (VoxelCLiveRenderer renderer = new VoxelCLiveRenderer(
                 controller,
-                fakeBackendPort(true, true, 0x100L, 0x200L),
+                TestHostPorts.fakeGraphicsPort(true, true, 0x100L, 0x200L),
                 new TerrainCoordinator(),
                 RefuxSlangBackend::new,
                 clockNanos::get)) {
@@ -175,7 +175,7 @@ final class VoxelCLiveRendererTest {
 
         try (VoxelCLiveRenderer renderer = new VoxelCLiveRenderer(
                 controller,
-                fakeBackendPort(true, true, 0x100L, 0x200L),
+                TestHostPorts.fakeGraphicsPort(true, true, 0x100L, 0x200L),
                 new TerrainCoordinator(),
                 () -> {
                     throw new IllegalStateException("Synthetic Slang native library load failure");
@@ -199,7 +199,7 @@ final class VoxelCLiveRendererTest {
 
         try (VoxelCLiveRenderer renderer = new VoxelCLiveRenderer(
                 controller,
-                fakeBackendPort(false, false, 0L, 0L),
+                TestHostPorts.fakeGraphicsPort(false, false, 0L, 0L),
                 new TerrainCoordinator(),
                 RefuxSlangBackend::new,
                 System::nanoTime)) {
@@ -221,7 +221,7 @@ final class VoxelCLiveRendererTest {
 
         try (VoxelCLiveRenderer renderer = new VoxelCLiveRenderer(
                 controller,
-                fakeBackendPort(true, true, 0x100L, 0x200L),
+                TestHostPorts.fakeGraphicsPort(true, true, 0x100L, 0x200L),
                 coordinator,
                 RefuxSlangBackend::new,
                 System::nanoTime)) {
@@ -269,7 +269,7 @@ final class VoxelCLiveRendererTest {
 
         try (VoxelCLiveRenderer renderer = new VoxelCLiveRenderer(
                 controller,
-                fakeBackendPort(true, true, 0x100L, 0x200L),
+                TestHostPorts.fakeGraphicsPort(true, true, 0x100L, 0x200L),
                 coordinator,
                 RefuxSlangBackend::new,
                 System::nanoTime)) {
@@ -296,7 +296,7 @@ final class VoxelCLiveRendererTest {
 
         try (VoxelCLiveRenderer renderer = new VoxelCLiveRenderer(
                 controller,
-                fakeBackendPort(true, true, 0x100L, 0x200L),
+                TestHostPorts.fakeGraphicsPort(true, true, 0x100L, 0x200L),
                 new TerrainCoordinator(),
                 RefuxSlangBackend::new,
                 clockNanos::get)) {
@@ -308,59 +308,6 @@ final class VoxelCLiveRendererTest {
                     "Pre-warmed shaders must already be READY on first render frame; lastError=" + renderer.lastError());
             assertEquals("", renderer.lastError());
         }
-    }
-
-    private static VulkanBackendPort fakeBackendPort(
-            boolean vulkanActive,
-            boolean int64Atomics,
-            long deviceHandle,
-            long commandBufferHandle) {
-        return new VulkanBackendPort() {
-            @Override
-            public boolean isVulkanBackendActive() {
-                return vulkanActive;
-            }
-
-            @Override
-            public long physicalDeviceHandle() {
-                return deviceHandle != 0L ? deviceHandle + 1L : 0L;
-            }
-
-            @Override
-            public long deviceHandle() {
-                return deviceHandle;
-            }
-
-            @Override
-            public long currentCommandBufferHandle() {
-                return commandBufferHandle;
-            }
-
-            @Override
-            public Set<String> enabledFeatures() {
-                return int64Atomics ? Set.of("INT64_ATOMICS") : Set.of();
-            }
-
-            @Override
-            public boolean isBufferInt64AtomicsEnabled() {
-                return int64Atomics;
-            }
-
-            @Override
-            public boolean isSharedInt64AtomicsEnabled() {
-                return false;
-            }
-
-            @Override
-            public boolean isBindlessTexturesEnabled() {
-                return false;
-            }
-
-            @Override
-            public boolean isSubgroupSizeControlEnabled() {
-                return false;
-            }
-        };
     }
 
     private static DiagnosticsProvider recordingProvider(List<FrameTelemetryRecord> sink) {

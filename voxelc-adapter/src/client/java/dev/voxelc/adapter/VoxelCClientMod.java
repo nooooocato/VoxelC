@@ -1,16 +1,16 @@
 package dev.voxelc.adapter;
 
-import dev.voxelc.adapter.backend.RenderpearlVulkanBackendPort;
+import dev.voxelc.adapter.backend.vulkan.RenderpearlVulkanBackendPort;
 import dev.voxelc.adapter.control.VoxelCControlController;
 import dev.voxelc.adapter.control.VoxelCKeybinds;
 import dev.voxelc.adapter.debug.CrosshairRenderInspector;
 import dev.voxelc.adapter.hud.CompactF3HudFormatter;
 import dev.voxelc.adapter.hud.F3LinePadder;
-import dev.voxelc.adapter.port.VulkanBackendPort;
 import dev.voxelc.adapter.render.ShaderPipelineManager;
 import dev.voxelc.adapter.render.VoxelCLiveRenderer;
 import dev.voxelc.adapter.world.TerrainCoordinator;
 import dev.voxelc.api.DiagnosticsSpi;
+import dev.voxelc.api.host.HostGraphicsPort;
 import dev.voxelc.core.VoxelCCore;
 import dev.voxelc.core.config.TerrainConfig;
 import java.nio.file.Path;
@@ -32,7 +32,7 @@ public final class VoxelCClientMod implements ClientModInitializer {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(VoxelCCore.modId());
 
-    private static final VulkanBackendPort UNAVAILABLE_BACKEND_PORT = new VulkanBackendPort() {
+    private static final HostGraphicsPort UNAVAILABLE_BACKEND_PORT = new HostGraphicsPort() {
         @Override
         public boolean isVulkanBackendActive() {
             return false;
@@ -96,7 +96,7 @@ public final class VoxelCClientMod implements ClientModInitializer {
         LOGGER.info("VoxelC [1/5] ControlController ready (initial viewMode={}, maxSections={}, quadCap={}).",
                 ctrl.viewMode(), config.maxResidentSections(), config.quadArenaCapacitySlots());
 
-        VulkanBackendPort backendPort = discoverVulkanBackendPort();
+        HostGraphicsPort backendPort = discoverVulkanBackendPort();
         LOGGER.info("VoxelC [2/5] BackendPort discovered: {}.", backendPort.getClass().getSimpleName());
 
         Path gameDir = resolveCacheRoot();
@@ -313,9 +313,10 @@ public final class VoxelCClientMod implements ClientModInitializer {
         int width = 0;
         int height = 0;
         Minecraft mc = Minecraft.getInstance();
-        if (mc != null && mc.getWindow() != null) {
-            width = mc.getWindow().getWidth();
-            height = mc.getWindow().getHeight();
+        if (mc != null && mc.getWindow() != null && !mc.getWindow().isIconified()
+                && mc.gameRenderer != null && mc.gameRenderer.mainRenderTarget() != null) {
+            width = Math.max(0, mc.gameRenderer.mainRenderTarget().width);
+            height = Math.max(0, mc.gameRenderer.mainRenderTarget().height);
         }
         renderer.onLevelRenderFrame(width, height);
     }
@@ -347,7 +348,7 @@ public final class VoxelCClientMod implements ClientModInitializer {
         }
     }
 
-    private static VulkanBackendPort discoverVulkanBackendPort() {
+    private static HostGraphicsPort discoverVulkanBackendPort() {
         try {
             return new RenderpearlVulkanBackendPort();
         } catch (Throwable t) {

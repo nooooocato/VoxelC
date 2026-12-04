@@ -1,4 +1,4 @@
-package dev.voxelc.adapter.backend;
+package dev.voxelc.adapter.backend.vulkan;
 
 import com.mojang.renderpearl.backend.vulkan.VulkanFeatureSets;
 import com.mojang.renderpearl.backend.vulkan.init.FeatureSet;

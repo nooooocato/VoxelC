@@ -1,6 +1,6 @@
 package dev.voxelc.adapter.backend;
 
-import dev.voxelc.adapter.port.DynamicSubmissionPort;
+import dev.voxelc.api.host.HostModelPort.DynamicCategory;
 import dev.voxelc.adapter.render.VoxelCRegistrySync;
 import dev.voxelc.core.config.TerrainConfig;
 import dev.voxelc.core.layout.FrameUniformsLayout;
@@ -156,22 +156,22 @@ final class SkyCloudsAndHandIntegrationTest {
         sync.attachBindlessBackend((slot, view, sampler) -> { });
 
         sync.beginDynamicFrame(1L);
-        assertTrue(sync.dynamicCollectionController().shouldIntercept(DynamicSubmissionPort.Category.ENTITY));
+        assertTrue(sync.dynamicCollectionController().shouldIntercept(DynamicCategory.ENTITY));
         sync.recordDynamicQuad(dummyQuad(0));
         sync.recordDynamicQuad(dummyQuad(1));
         int worldBytes = sync.endDynamicFrameAndUpload();
         assertEquals(2 * GeneralQuadLayout.BYTE_SIZE, worldBytes);
-        assertFalse(sync.dynamicCollectionController().shouldIntercept(DynamicSubmissionPort.Category.ENTITY));
+        assertFalse(sync.dynamicCollectionController().shouldIntercept(DynamicCategory.ENTITY));
 
         int startOffset = sync.beginFirstPersonHand();
         assertEquals(2, startOffset);
-        assertTrue(sync.dynamicCollectionController().shouldIntercept(DynamicSubmissionPort.Category.FIRST_PERSON_HAND));
-        assertFalse(sync.dynamicCollectionController().shouldIntercept(DynamicSubmissionPort.Category.ENTITY));
-        assertFalse(sync.dynamicCollectionController().shouldIntercept(DynamicSubmissionPort.Category.PARTICLE));
+        assertTrue(sync.dynamicCollectionController().shouldIntercept(DynamicCategory.FIRST_PERSON_HAND));
+        assertFalse(sync.dynamicCollectionController().shouldIntercept(DynamicCategory.ENTITY));
+        assertFalse(sync.dynamicCollectionController().shouldIntercept(DynamicCategory.PARTICLE));
         sync.recordDynamicQuad(dummyQuad(2));
         int handBytes = sync.endFirstPersonHandAndUpload(startOffset);
         assertEquals(GeneralQuadLayout.BYTE_SIZE, handBytes);
-        assertFalse(sync.dynamicCollectionController().shouldIntercept(DynamicSubmissionPort.Category.FIRST_PERSON_HAND));
+        assertFalse(sync.dynamicCollectionController().shouldIntercept(DynamicCategory.FIRST_PERSON_HAND));
 
         assertEquals(2, calls.size());
         assertEquals(0, calls.get(0).byteOffset());

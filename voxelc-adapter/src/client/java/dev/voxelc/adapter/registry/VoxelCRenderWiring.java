@@ -6,23 +6,17 @@ import java.util.Objects;
 import java.util.ServiceLoader;
 
 /**
- * Explicit Pure-DI Composition Root wiring VoxelC's flat block profile table and Stream 2 dynamic
- * extractor registry, with optional startup-only {@link ServiceLoader} discovery for
- * {@link VoxelCRenderModule} extensions.
+ * Explicit Pure-DI Composition Root wiring VoxelC's flat block profile table with optional
+ * startup-only {@link ServiceLoader} discovery for {@link VoxelCRenderModule} extensions.
  */
 public final class VoxelCRenderWiring {
 
     private static final VoxelCRenderWiring SHARED = createWithServiceLoader();
 
     private final BlockProfileRegistry blockProfiles;
-    private final DynamicExtractorRegistry dynamicExtractors;
 
-    private VoxelCRenderWiring(
-            BlockProfileRegistry blockProfiles,
-            DynamicExtractorRegistry dynamicExtractors
-    ) {
+    private VoxelCRenderWiring(BlockProfileRegistry blockProfiles) {
         this.blockProfiles = Objects.requireNonNull(blockProfiles, "blockProfiles");
-        this.dynamicExtractors = Objects.requireNonNull(dynamicExtractors, "dynamicExtractors");
     }
 
     /** @return process-wide default wiring initialized via startup {@link ServiceLoader}. */
@@ -47,23 +41,16 @@ public final class VoxelCRenderWiring {
     public static VoxelCRenderWiring create(List<VoxelCRenderModule> modules) {
         Objects.requireNonNull(modules, "modules");
         BlockProfileRegistry blockProfiles = new BlockProfileRegistry();
-        DynamicExtractorRegistry dynamicExtractors = new DynamicExtractorRegistry();
         for (VoxelCRenderModule module : modules) {
             if (module != null) {
                 module.registerBlockRules(blockProfiles);
-                module.registerDynamicExtractors(dynamicExtractors);
             }
         }
-        return new VoxelCRenderWiring(blockProfiles, dynamicExtractors);
+        return new VoxelCRenderWiring(blockProfiles);
     }
 
     /** @return flat thread-safe block render profile table. */
     public BlockProfileRegistry blockProfiles() {
         return blockProfiles;
-    }
-
-    /** @return flat O(1) Stream 2 dynamic extractor registry. */
-    public DynamicExtractorRegistry dynamicExtractors() {
-        return dynamicExtractors;
     }
 }

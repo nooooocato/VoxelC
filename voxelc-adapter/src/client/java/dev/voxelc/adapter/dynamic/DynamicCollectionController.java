@@ -1,8 +1,7 @@
 package dev.voxelc.adapter.dynamic;
 
-import dev.voxelc.adapter.port.DynamicSubmissionPort;
+import dev.voxelc.api.host.HostModelPort.DynamicCategory;
 import dev.voxelc.core.arena.DynamicQuadRingBuffer;
-
 import java.util.Objects;
 import java.util.function.BiFunction;
 
@@ -11,13 +10,13 @@ import java.util.function.BiFunction;
  * toggles (Spec Section 4.3).
  *
  * <p>Outside the {@link #beginWorld3D(long)} / {@link #endWorld3DAndUpload()} window,
- * {@link #interceptCollector(Category, Object)} always returns the untouched delegate so 2D
+ * {@link #interceptCollector(DynamicCategory, Object)} always returns the untouched delegate so 2D
  * GUI/HUD rendering is never intercepted.
  */
-public final class DynamicCollectionController implements DynamicSubmissionPort {
+public final class DynamicCollectionController {
 
-    private final DynamicQuadRingBuffer ringBuffer;
-    private final BiFunction<Category, Object, Object> collectorWrapper;
+    private volatile DynamicQuadRingBuffer ringBuffer;
+    private final BiFunction<DynamicCategory, Object, Object> collectorWrapper;
 
     private volatile boolean dynamicStreamEnabled = true;
     private volatile boolean entitiesEnabled = true;
@@ -37,16 +36,17 @@ public final class DynamicCollectionController implements DynamicSubmissionPort 
      */
     public DynamicCollectionController(
             DynamicQuadRingBuffer ringBuffer,
-            BiFunction<Category, Object, Object> collectorWrapper) {
+            BiFunction<DynamicCategory, Object, Object> collectorWrapper) {
         this.ringBuffer = Objects.requireNonNull(ringBuffer, "ringBuffer");
         this.collectorWrapper = Objects.requireNonNull(collectorWrapper, "collectorWrapper");
     }
 
-    /**
-     * Opens the 3D world collection window for {@code frameIndex}.
-     *
-     * @param frameIndex monotonic frame index
-     */
+    /** Rebinds the underlying ring buffer (used when ReBAR persistent mapping attaches). */
+    public void rebindRingBuffer(DynamicQuadRingBuffer nextRingBuffer) {
+        this.ringBuffer = Objects.requireNonNull(nextRingBuffer, "nextRingBuffer");
+    }
+
+    /** Opens the 3D world collection window for {@code frameIndex}. */
     public void beginWorld3D(long frameIndex) {
         this.activeFrameIndex = frameIndex;
         this.inFirstPersonHand = false;
@@ -54,44 +54,32 @@ public final class DynamicCollectionController implements DynamicSubmissionPort 
         this.inWorld3D = true;
     }
 
-    /**
-     * Closes the 3D world collection window and uploads recorded dynamic quads to the active ring slot.
-     *
-     * @return number of bytes uploaded ({@code 0} when no dynamic quads were recorded)
-     */
+    /** Closes the 3D world collection window and uploads recorded dynamic quads to the active ring slot. */
     public int endWorld3DAndUpload() {
         this.inWorld3D = false;
         return this.ringBuffer.flushAndUpload();
     }
 
-    /**
-     * Opens the post-world first-person hand collection sub-window without resetting {@code ringBuffer}.
-     *
-     * @return starting quad index in the active ring slot where hand quads begin
-     */
+    /** Opens the post-world first-person hand collection sub-window without resetting {@code ringBuffer}. */
     public int beginFirstPersonHand() {
         this.inFirstPersonHand = true;
         return this.ringBuffer.quadCount();
     }
 
-    /**
-     * Closes the first-person hand sub-window and uploads only {@code [startQuadIndex .. quadCount)}.
-     *
-     * @return number of hand bytes uploaded
-     */
+    /** Closes the first-person hand sub-window and uploads only {@code [startQuadIndex .. quadCount)}. */
     public int endFirstPersonHandAndUpload(int startQuadIndex) {
         this.inFirstPersonHand = false;
         return this.ringBuffer.flushSubRangeAndUpload(startQuadIndex);
     }
 
-    @Override
-    public boolean shouldIntercept(Category category) {
+    /** Returns whether interception is currently enabled for {@code category}. */
+    public boolean shouldIntercept(DynamicCategory category) {
         Objects.requireNonNull(category, "category");
         if (!dynamicStreamEnabled) {
             return false;
         }
         if (inFirstPersonHand) {
-            return category == Category.FIRST_PERSON_HAND && firstPersonHandEnabled;
+            return category == DynamicCategory.FIRST_PERSON_HAND && firstPersonHandEnabled;
         }
         if (!inWorld3D) {
             return false;
@@ -104,9 +92,9 @@ public final class DynamicCollectionController implements DynamicSubmissionPort 
         };
     }
 
-    @Override
+    /** Wraps a submission collector delegate during 3D rendering, returning {@code delegate} untouched otherwise. */
     @SuppressWarnings("unchecked")
-    public <T> T interceptCollector(Category category, T delegate) {
+    public <T> T interceptCollector(DynamicCategory category, T delegate) {
         Objects.requireNonNull(category, "category");
         if (delegate == null || !shouldIntercept(category)) {
             return delegate;
@@ -124,52 +112,42 @@ public final class DynamicCollectionController implements DynamicSubmissionPort 
         return activeFrameIndex;
     }
 
-    /** @return master Stream 2 dynamic collection toggle. */
     public boolean isDynamicStreamEnabled() {
         return dynamicStreamEnabled;
     }
 
-    /** @param enabled master Stream 2 toggle. */
     public void setDynamicStreamEnabled(boolean enabled) {
         this.dynamicStreamEnabled = enabled;
     }
 
-    /** @return entities category toggle. */
     public boolean isEntitiesEnabled() {
         return entitiesEnabled;
     }
 
-    /** @param enabled entities category toggle. */
     public void setEntitiesEnabled(boolean enabled) {
         this.entitiesEnabled = enabled;
     }
 
-    /** @return block entities category toggle. */
     public boolean isBlockEntitiesEnabled() {
         return blockEntitiesEnabled;
     }
 
-    /** @param enabled block entities category toggle. */
     public void setBlockEntitiesEnabled(boolean enabled) {
         this.blockEntitiesEnabled = enabled;
     }
 
-    /** @return first-person hand category toggle. */
     public boolean isFirstPersonHandEnabled() {
         return firstPersonHandEnabled;
     }
 
-    /** @param enabled first-person hand category toggle. */
     public void setFirstPersonHandEnabled(boolean enabled) {
         this.firstPersonHandEnabled = enabled;
     }
 
-    /** @return particles category toggle. */
     public boolean isParticlesEnabled() {
         return particlesEnabled;
     }
 
-    /** @param enabled particles category toggle. */
     public void setParticlesEnabled(boolean enabled) {
         this.particlesEnabled = enabled;
     }

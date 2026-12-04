@@ -5,8 +5,7 @@ import com.mojang.renderpearl.api.textures.FilterMode;
 import com.mojang.renderpearl.api.textures.GpuSampler;
 import com.mojang.renderpearl.api.textures.GpuTexture;
 import com.mojang.renderpearl.api.textures.GpuTextureView;
-import com.mojang.renderpearl.backend.vulkan.VulkanGpuSampler;
-import com.mojang.renderpearl.backend.vulkan.VulkanGpuTextureView;
+import dev.voxelc.adapter.backend.vulkan.RenderpearlHandleUnwrapper;
 import dev.voxelc.adapter.render.VoxelCRegistrySync;
 import dev.voxelc.core.layout.SkyAndCloudUniformsLayout;
 import dev.voxelc.core.material.BindlessTextureRegistry;
@@ -404,8 +403,8 @@ public final class SkyAndCloudExtractor {
 
     private static int registerBindlessTexture(
             BindlessTextureRegistry registry, String key, GpuTextureView view, GpuSampler sampler) {
-        long viewHandle = view instanceof VulkanGpuTextureView vkView ? vkView.vkImageView() : 0L;
-        long samplerHandle = sampler instanceof VulkanGpuSampler vkSampler ? vkSampler.vkSampler() : 0L;
+        long viewHandle = RenderpearlHandleUnwrapper.unwrapView(view);
+        long samplerHandle = RenderpearlHandleUnwrapper.unwrapSampler(sampler);
         if (viewHandle == 0L || samplerHandle == 0L) {
             return SkyAndCloudUniformsLayout.NO_TEX_SLOT;
         }

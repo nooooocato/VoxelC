@@ -12,12 +12,11 @@ import com.mojang.renderpearl.api.pipeline.RenderPipeline;
 import com.mojang.renderpearl.api.textures.GpuSampler;
 import com.mojang.renderpearl.api.textures.GpuTextureView;
 import com.mojang.renderpearl.api.vertex.VertexFormat;
-import com.mojang.renderpearl.backend.vulkan.VulkanGpuSampler;
-import com.mojang.renderpearl.backend.vulkan.VulkanGpuTextureView;
+import dev.voxelc.adapter.backend.vulkan.RenderpearlHandleUnwrapper;
 import dev.voxelc.adapter.mixin.RenderSetupAccessor;
 import dev.voxelc.adapter.mixin.RenderTypeAccessor;
-import dev.voxelc.adapter.port.DynamicSubmissionPort;
 import dev.voxelc.adapter.render.VoxelCRegistrySync;
+import dev.voxelc.api.host.HostModelPort.DynamicCategory;
 import dev.voxelc.core.VoxelCCore;
 import dev.voxelc.core.layout.GeneralQuadLayout;
 import dev.voxelc.core.material.BindlessTextureRegistry;
@@ -318,7 +317,7 @@ public final class Stream2FeatureCapture {
             return false;
         }
         VoxelCRegistrySync sync = activeSync;
-        if (!sync.dynamicCollectionController().shouldIntercept(DynamicSubmissionPort.Category.PARTICLE)) {
+        if (!sync.dynamicCollectionController().shouldIntercept(DynamicCategory.PARTICLE)) {
             return false;
         }
         Minecraft mc = Minecraft.getInstance();
@@ -376,9 +375,9 @@ public final class Stream2FeatureCapture {
             return null;
         }
         VoxelCRegistrySync sync = activeSync;
-        DynamicSubmissionPort.Category category = capturePhase == CapturePhase.FIRST_PERSON_HAND
-                ? DynamicSubmissionPort.Category.FIRST_PERSON_HAND
-                : DynamicSubmissionPort.Category.ENTITY;
+        DynamicCategory category = capturePhase == CapturePhase.FIRST_PERSON_HAND
+                ? DynamicCategory.FIRST_PERSON_HAND
+                : DynamicCategory.ENTITY;
         if (sync == null || !sync.dynamicCollectionController().shouldIntercept(category)) {
             return null;
         }
@@ -586,8 +585,8 @@ public final class Stream2FeatureCapture {
             if (tex == null || tex.name() == null) {
                 continue;
             }
-            long viewHandle = tex.textureView() instanceof VulkanGpuTextureView vkView ? vkView.vkImageView() : 0L;
-            long samplerHandle = tex.sampler() instanceof VulkanGpuSampler vkSampler ? vkSampler.vkSampler() : 0L;
+            long viewHandle = RenderpearlHandleUnwrapper.unwrapView(tex.textureView());
+            long samplerHandle = RenderpearlHandleUnwrapper.unwrapSampler(tex.sampler());
             if (DynamicTextureResolver.SAMPLER_0_NAME.equals(tex.name())) {
                 if (viewHandle == 0L || samplerHandle == 0L) {
                     return -1;
@@ -613,8 +612,8 @@ public final class Stream2FeatureCapture {
         }
         GpuTextureView view = texture.getTextureView();
         GpuSampler sampler = texture.getSampler();
-        long viewHandle = view instanceof VulkanGpuTextureView vkView ? vkView.vkImageView() : 0L;
-        long samplerHandle = sampler instanceof VulkanGpuSampler vkSampler ? vkSampler.vkSampler() : 0L;
+        long viewHandle = RenderpearlHandleUnwrapper.unwrapView(view);
+        long samplerHandle = RenderpearlHandleUnwrapper.unwrapSampler(sampler);
         if (viewHandle == 0L || samplerHandle == 0L) {
             return -1;
         }

@@ -2,9 +2,8 @@ package dev.voxelc.adapter.render;
 
 import com.mojang.blaze3d.pipeline.RenderTarget;
 import dev.voxelc.adapter.backend.RenderpearlCameraExtractor;
-import dev.voxelc.adapter.backend.RenderpearlResolveBridge;
 import dev.voxelc.adapter.backend.SkyAndCloudExtractor;
-import dev.voxelc.adapter.port.ResolveTargetPort;
+import dev.voxelc.adapter.backend.vulkan.RenderpearlResolveBridge;
 import dev.voxelc.adapter.world.BlockMaterialRegistry;
 import dev.voxelc.adapter.world.TerrainCoordinator;
 import dev.voxelc.api.DebugViewMode;
@@ -76,7 +75,7 @@ final class VoxelCGpuBridge implements AutoCloseable {
     private VulkanComputePipelineSet pipelines;
     private final DeferredCloseQueue<VulkanComputePipelineSet> retiredPipelines =
             new DeferredCloseQueue<>(3);
-    private ResolveTargetPort resolveBridge;
+    private RenderpearlResolveBridge resolveBridge;
     private CompiledPipelineBundle activeBundle;
     private BackendStrategyBundle activeStrategies = BackendStrategyBundle.BASELINE;
     private int allocatedQuadSlots;

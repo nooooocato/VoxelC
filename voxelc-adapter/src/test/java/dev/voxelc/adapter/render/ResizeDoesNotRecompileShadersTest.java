@@ -1,8 +1,8 @@
 package dev.voxelc.adapter.render;
 
+import dev.voxelc.adapter.TestHostPorts;
 import dev.voxelc.adapter.control.VoxelCControlController;
 import dev.voxelc.adapter.hud.CompactF3HudFormatter;
-import dev.voxelc.adapter.port.VulkanBackendPort;
 import dev.voxelc.adapter.world.TerrainCoordinator;
 import dev.voxelc.api.DebugViewMode;
 import dev.voxelc.core.config.TerrainConfig;
@@ -52,7 +52,7 @@ final class ResizeDoesNotRecompileShadersTest {
 
         try (VoxelCLiveRenderer renderer = new VoxelCLiveRenderer(
                 controller,
-                fakeBackendPort(),
+                TestHostPorts.fakeGraphicsPort(true, true, 0x100L, 0x200L),
                 new TerrainCoordinator(),
                 () -> {
                     compilerCreations.incrementAndGet();
@@ -85,54 +85,5 @@ final class ResizeDoesNotRecompileShadersTest {
                     "exactly one ShaderCompilerBackend instance should ever be created");
             assertEquals(ShaderPipelineManager.PipelineState.READY, renderer.pipelineState());
         }
-    }
-
-    private static VulkanBackendPort fakeBackendPort() {
-        return new VulkanBackendPort() {
-            @Override
-            public boolean isVulkanBackendActive() {
-                return true;
-            }
-
-            @Override
-            public long physicalDeviceHandle() {
-                return 0x101L;
-            }
-
-            @Override
-            public long deviceHandle() {
-                return 0x100L;
-            }
-
-            @Override
-            public long currentCommandBufferHandle() {
-                return 0x200L;
-            }
-
-            @Override
-            public Set<String> enabledFeatures() {
-                return Set.of("INT64_ATOMICS");
-            }
-
-            @Override
-            public boolean isBufferInt64AtomicsEnabled() {
-                return true;
-            }
-
-            @Override
-            public boolean isSharedInt64AtomicsEnabled() {
-                return false;
-            }
-
-            @Override
-            public boolean isBindlessTexturesEnabled() {
-                return false;
-            }
-
-            @Override
-            public boolean isSubgroupSizeControlEnabled() {
-                return false;
-            }
-        };
     }
 }

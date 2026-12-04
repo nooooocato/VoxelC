@@ -3,21 +3,22 @@ package dev.voxelc.adapter.render;
 import com.mojang.blaze3d.pipeline.RenderTarget;
 import dev.voxelc.adapter.VoxelCClientMod;
 import dev.voxelc.adapter.backend.RenderpearlCameraExtractor;
-import dev.voxelc.adapter.backend.RenderpearlVulkanBackendPort;
 import dev.voxelc.adapter.backend.SkyAndCloudExtractor;
+import dev.voxelc.adapter.backend.vulkan.RenderpearlVulkanBackendPort;
 import dev.voxelc.adapter.control.VoxelCControlController;
 import dev.voxelc.adapter.dynamic.Stream2FeatureCapture;
 import dev.voxelc.adapter.hud.CompactF3HudFormatter;
-import dev.voxelc.adapter.port.VulkanBackendPort;
 import dev.voxelc.adapter.world.SectionCompileHooks;
 import dev.voxelc.adapter.world.TerrainCoordinator;
 import dev.voxelc.api.DebugViewMode;
 import dev.voxelc.api.FrameTelemetryRecord;
 import dev.voxelc.api.HardwareSnapshot;
+import dev.voxelc.api.host.HostGraphicsPort;
 import dev.voxelc.core.VoxelCCore;
 import dev.voxelc.core.hardware.AdaptiveParameterSolver;
 import dev.voxelc.core.hardware.BackendProfile;
 import dev.voxelc.core.hardware.CapabilityEvaluator;
+import dev.voxelc.core.vulkan.runtime.VulkanHostGraphicsPort;
 import dev.voxelc.compiler.api.ShaderCompilerBackend;
 import dev.voxelc.compiler.cache.ShaderArtifactCache;
 import java.nio.file.Path;
@@ -46,7 +47,7 @@ public final class VoxelCLiveRenderer implements AutoCloseable {
     public static final double MAX_FRAME_INTERVAL_MS = 2_000.0;
 
     private final VoxelCControlController controller;
-    private final VulkanBackendPort backendPort;
+    private final HostGraphicsPort backendPort;
     private final TerrainCoordinator terrainCoordinator;
     private final LongSupplier nanoTimeSupplier;
     private final ShaderPipelineManager shaderManager;
@@ -84,14 +85,14 @@ public final class VoxelCLiveRenderer implements AutoCloseable {
 
     /** Creates a live renderer using the default Refux Slang backend and on-disk shader cache. */
     public VoxelCLiveRenderer(
-            VoxelCControlController controller, VulkanBackendPort backendPort,
+            VoxelCControlController controller, HostGraphicsPort backendPort,
             TerrainCoordinator terrainCoordinator, Path gameDirectory) {
         this(controller, backendPort, terrainCoordinator,
                 ShaderPipelineManager.openArtifactCache(gameDirectory), System::nanoTime);
     }
 
     private VoxelCLiveRenderer(
-            VoxelCControlController controller, VulkanBackendPort backendPort,
+            VoxelCControlController controller, HostGraphicsPort backendPort,
             TerrainCoordinator terrainCoordinator, ShaderArtifactCache artifactCache,
             LongSupplier nanoTimeSupplier) {
         this(controller, backendPort, terrainCoordinator,
@@ -100,14 +101,14 @@ public final class VoxelCLiveRenderer implements AutoCloseable {
 
     /** Creates a live renderer with injectable compiler factory and clock for headless testing. */
     public VoxelCLiveRenderer(
-            VoxelCControlController controller, VulkanBackendPort backendPort,
+            VoxelCControlController controller, HostGraphicsPort backendPort,
             TerrainCoordinator terrainCoordinator, Supplier<ShaderCompilerBackend> compilerFactory,
             LongSupplier nanoTimeSupplier) {
         this(controller, backendPort, terrainCoordinator, compilerFactory, nanoTimeSupplier, null);
     }
 
     private VoxelCLiveRenderer(
-            VoxelCControlController controller, VulkanBackendPort backendPort,
+            VoxelCControlController controller, HostGraphicsPort backendPort,
             TerrainCoordinator terrainCoordinator, Supplier<ShaderCompilerBackend> compilerFactory,
             LongSupplier nanoTimeSupplier, ShaderArtifactCache artifactCache) {
         this.controller = Objects.requireNonNull(controller, "controller");
@@ -181,6 +182,9 @@ public final class VoxelCLiveRenderer implements AutoCloseable {
                                 controller.failureReason()
                         );
                     }
+                } else if (viewportWidth <= 0 || viewportHeight <= 0) {
+                    // Minimized / 0x0 viewport: short-circuit cleanly without clamping to 1x1.
+                    loggedInactiveWarning = false;
                 } else {
                     loggedInactiveWarning = false;
                     lastViewportWidth = viewportWidth;
@@ -442,8 +446,16 @@ public final class VoxelCLiveRenderer implements AutoCloseable {
             }
             return;
         }
-        VkDevice vkDevice = RenderpearlVulkanBackendPort.tryUnwrapVkDevice();
-        VkCommandBuffer vkCmd = RenderpearlVulkanBackendPort.tryUnwrapCommandBuffer();
+        VkDevice vkDevice = backendPort instanceof VulkanHostGraphicsPort vkPort
+                ? vkPort.vkDevice() : RenderpearlVulkanBackendPort.tryUnwrapVkDevice();
+        if (vkDevice == null) {
+            vkDevice = RenderpearlVulkanBackendPort.tryUnwrapVkDevice();
+        }
+        VkCommandBuffer vkCmd = backendPort instanceof VulkanHostGraphicsPort vkPort
+                ? vkPort.currentVkCommandBuffer() : RenderpearlVulkanBackendPort.tryUnwrapCommandBuffer();
+        if (vkCmd == null) {
+            vkCmd = RenderpearlVulkanBackendPort.tryUnwrapCommandBuffer();
+        }
         if (vkDevice == null || vkCmd == null) {
             if (!loggedDispatchUnavailableWarning) {
                 loggedDispatchUnavailableWarning = true;
@@ -533,14 +545,19 @@ public final class VoxelCLiveRenderer implements AutoCloseable {
     public void endFirstPersonHand() {
         Stream2FeatureCapture.HandCaptureRange range = Stream2FeatureCapture.finishHandCaptureAndUpload();
         if (closed || range.quadCount() <= 0
-                || shaderManager.pipelineState() != ShaderPipelineManager.PipelineState.READY) {
+                || shaderManager.pipelineState() != ShaderPipelineManager.PipelineState.READY
+                || lastViewportWidth <= 0 || lastViewportHeight <= 0) {
             return;
         }
         DebugViewMode mode = controller.viewMode();
         if (!mode.isEnabled()) {
             return;
         }
-        VkCommandBuffer vkCmd = RenderpearlVulkanBackendPort.tryUnwrapCommandBuffer();
+        VkCommandBuffer vkCmd = backendPort instanceof VulkanHostGraphicsPort vkPort
+                ? vkPort.currentVkCommandBuffer() : RenderpearlVulkanBackendPort.tryUnwrapCommandBuffer();
+        if (vkCmd == null) {
+            vkCmd = RenderpearlVulkanBackendPort.tryUnwrapCommandBuffer();
+        }
         Minecraft mc = Minecraft.getInstance();
         RenderTarget mainTarget =
                 (mc != null && mc.gameRenderer != null) ? mc.gameRenderer.mainRenderTarget() : null;
@@ -549,8 +566,11 @@ public final class VoxelCLiveRenderer implements AutoCloseable {
             return;
         }
         float elapsedSeconds = (float) Math.max(0.0, (nanoTimeSupplier.getAsLong() - startNanos) / 1_000_000_000.0);
-        int width = Math.max(1, lastViewportWidth > 0 ? lastViewportWidth : mainTarget.width);
-        int height = Math.max(1, lastViewportHeight > 0 ? lastViewportHeight : mainTarget.height);
+        int width = mainTarget.width;
+        int height = mainTarget.height;
+        if (width <= 0 || height <= 0) {
+            return;
+        }
         int dynamicChunkQuads = AdaptiveParameterSolver.solveActiveHeavyTileChunkQuads(
                 lastHardwareSnapshot, width, height);
         boolean diffCompare = VoxelCClientMod.isDiffCompareActive(mode, controller.config());

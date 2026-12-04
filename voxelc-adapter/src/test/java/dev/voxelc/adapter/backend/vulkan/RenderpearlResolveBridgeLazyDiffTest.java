@@ -1,7 +1,7 @@
-package dev.voxelc.adapter.backend;
+package dev.voxelc.adapter.backend.vulkan;
 
 import com.mojang.renderpearl.api.textures.GpuTexture;
-import dev.voxelc.adapter.port.VulkanBackendPort;
+import dev.voxelc.api.host.HostGraphicsPort;
 import dev.voxelc.core.vulkan.runtime.ComputeOutputTarget;
 import org.junit.jupiter.api.Test;
 import org.lwjgl.vulkan.VK10;
@@ -14,8 +14,8 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * Red-phase tests verifying FR-2 lazy {@code vanillaColorTex} allocation in
- * {@link RenderpearlResolveBridge} (only allocated when F10 Diff Compare is active).
+ * Red/Green tests verifying lazy {@code vanillaColorTex} allocation, zero-copy direct-write
+ * routing, and HDR-safe fallback in {@link RenderpearlResolveBridge}.
  */
 final class RenderpearlResolveBridgeLazyDiffTest {
 
@@ -69,11 +69,11 @@ final class RenderpearlResolveBridgeLazyDiffTest {
     }
 
     @Test
-    void fallsBackToInternalCopyWhenR32SfloatStorageImageUnsupported() {
+    void fallsBackToInternalCopyWhenR32SfloatStorageImageUnsupportedOrHdrRequested() {
         int supportedUsage = RenderpearlResolveBridge.resolveOverlayDepthUsage(true);
         int fallbackUsage = RenderpearlResolveBridge.resolveOverlayDepthUsage(false);
-        assertTrue((supportedUsage & VulkanBackendPort.CUSTOM_STORAGE_IMAGE_USAGE_BIT) != 0);
-        assertEquals(0, fallbackUsage & VulkanBackendPort.CUSTOM_STORAGE_IMAGE_USAGE_BIT);
+        assertTrue((supportedUsage & HostGraphicsPort.CUSTOM_STORAGE_IMAGE_USAGE_BIT) != 0);
+        assertEquals(0, fallbackUsage & HostGraphicsPort.CUSTOM_STORAGE_IMAGE_USAGE_BIT);
         assertTrue((fallbackUsage & GpuTexture.USAGE_COPY_DST) != 0);
 
         ComputeOutputTarget dummyDirect = ComputeOutputTarget.externalDirect(
@@ -84,7 +84,8 @@ final class RenderpearlResolveBridgeLazyDiffTest {
         assertTrue(RenderpearlResolveBridge.shouldUseDirectLdrWrite(false, true, dummyDirect));
         assertFalse(RenderpearlResolveBridge.shouldUseDirectLdrWrite(false, false, dummyDirect),
                 "Unsupported R32_SFLOAT storage image must route away from direct write");
-        assertFalse(RenderpearlResolveBridge.shouldUseDirectLdrWrite(true, true, dummyDirect));
+        assertFalse(RenderpearlResolveBridge.shouldUseDirectLdrWrite(true, true, dummyDirect),
+                "HDR SCENE_COLOR must bypass LDR direct-write");
 
         try (RenderpearlResolveBridge bridge = new RenderpearlResolveBridge()) {
             bridge.setDirectDepthStorageSupported(false);

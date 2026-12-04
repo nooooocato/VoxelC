@@ -1,6 +1,6 @@
 package dev.voxelc.adapter.dynamic;
 
-import dev.voxelc.adapter.port.DynamicSubmissionPort;
+import dev.voxelc.api.host.HostModelPort.DynamicCategory;
 import dev.voxelc.adapter.render.VoxelCRegistrySync;
 import dev.voxelc.core.arena.DynamicQuadRingBuffer;
 import dev.voxelc.core.layout.GeneralQuadLayout;
@@ -36,24 +36,24 @@ final class DynamicPipelineTest {
         // Outside 3D world window: 2D GUI/HUD is never intercepted.
         assertFalse(controller.isInWorld3D());
         assertSame(vanillaDelegate,
-                controller.interceptCollector(DynamicSubmissionPort.Category.ENTITY, vanillaDelegate));
+                controller.interceptCollector(DynamicCategory.ENTITY, vanillaDelegate));
 
         controller.beginWorld3D(7L);
         assertTrue(controller.isInWorld3D());
-        Object wrapped = controller.interceptCollector(DynamicSubmissionPort.Category.ENTITY, vanillaDelegate);
+        Object wrapped = controller.interceptCollector(DynamicCategory.ENTITY, vanillaDelegate);
         assertNotSame(vanillaDelegate, wrapped);
         assertEquals("wrapped:ENTITY:gui-collector", wrapped);
 
         // Per-category volatile A/B toggle restores vanilla immediately.
         controller.setEntitiesEnabled(false);
         assertSame(vanillaDelegate,
-                controller.interceptCollector(DynamicSubmissionPort.Category.ENTITY, vanillaDelegate));
+                controller.interceptCollector(DynamicCategory.ENTITY, vanillaDelegate));
         assertNotSame(vanillaDelegate,
-                controller.interceptCollector(DynamicSubmissionPort.Category.PARTICLE, vanillaDelegate));
+                controller.interceptCollector(DynamicCategory.PARTICLE, vanillaDelegate));
 
         controller.setDynamicStreamEnabled(false);
         assertSame(vanillaDelegate,
-                controller.interceptCollector(DynamicSubmissionPort.Category.PARTICLE, vanillaDelegate));
+                controller.interceptCollector(DynamicCategory.PARTICLE, vanillaDelegate));
 
         // 0 quads recorded -> upload skipped (0 bytes).
         assertEquals(0, controller.endWorld3DAndUpload());

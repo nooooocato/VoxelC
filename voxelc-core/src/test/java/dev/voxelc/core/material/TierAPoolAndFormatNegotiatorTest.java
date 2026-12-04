@@ -8,6 +8,7 @@ import dev.voxelc.testutil.RecordingBindlessBackend;
 import org.junit.jupiter.api.Test;
 import org.lwjgl.vulkan.VK10;
 
+import java.lang.reflect.Modifier;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
@@ -160,6 +161,15 @@ final class TierAPoolAndFormatNegotiatorTest {
         assertEquals(0, manager.poolCount(TierATextureArrayPoolManager.PoolKind.COLOR));
         assertEquals(0, manager.poolCount(TierATextureArrayPoolManager.PoolKind.ALPHA));
         assertTrue(arrayBackend.retiredCount >= 65);
+    }
+
+    @Test
+    void setCurrentFrameIsSynchronizedConsistentWithSiblingMethods() throws NoSuchMethodException {
+        int mods = TierATextureArrayPoolManager.class
+                .getMethod("setCurrentFrame", long.class)
+                .getModifiers();
+        assertTrue(Modifier.isSynchronized(mods),
+                "TierATextureArrayPoolManager.setCurrentFrame(long) must be synchronized matching sibling methods");
     }
 
     private static final class FakeTierABackend implements TierATextureArrayPoolManager.TierAArrayBackend {

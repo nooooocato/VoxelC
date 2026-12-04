@@ -129,7 +129,7 @@ public final class TierATextureArrayPoolManager {
     }
 
     /** Updates the monotonic frame counter used when deferring retired pool destruction. */
-    public void setCurrentFrame(long frameIndex) {
+    public synchronized void setCurrentFrame(long frameIndex) {
         this.currentFrameIndex = Math.max(0L, frameIndex);
     }
 

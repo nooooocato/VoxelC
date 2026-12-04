@@ -668,6 +668,10 @@ final class VoxelCGpuBridge implements AutoCloseable {
         }
         if (runtime != null) {
             registrySync.syncCutoutAlphaMasks(runtime);
+            ByteBuffer animBuf = registrySync.packDynamicAnimFrames();
+            if (animBuf.remaining() > 0) {
+                runtime.writePool(dev.voxelc.core.arena.ArenaPoolId.DYNAMIC_ANIM_FRAME, 0L, animBuf);
+            }
         }
     }
 

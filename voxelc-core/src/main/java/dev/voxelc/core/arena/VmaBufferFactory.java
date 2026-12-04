@@ -1,6 +1,7 @@
 package dev.voxelc.core.arena;
 
 import dev.voxelc.core.layout.CutoutAlphaMaskLayout;
+import dev.voxelc.core.layout.DynamicAnimFrameLayout;
 import dev.voxelc.core.layout.GeneralQuadLayout;
 import dev.voxelc.core.layout.MaterialEntryLayout;
 import dev.voxelc.core.layout.MaterialVariantLayout;
@@ -104,6 +105,9 @@ public final class VmaBufferFactory {
         specs.put(ArenaPoolId.CUTOUT_ALPHA_MASK,
                 new PoolSpec(ArenaPoolId.CUTOUT_ALPHA_MASK,
                         (long) CutoutAlphaMaskLayout.MAX_MASKS * CutoutAlphaMaskLayout.BYTE_SIZE, STORAGE_USAGE_FLAGS));
+        specs.put(ArenaPoolId.DYNAMIC_ANIM_FRAME,
+                new PoolSpec(ArenaPoolId.DYNAMIC_ANIM_FRAME,
+                        4_096L * DynamicAnimFrameLayout.BYTE_SIZE, STORAGE_USAGE_FLAGS));
         return Map.copyOf(specs);
     }
 }

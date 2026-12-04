@@ -337,6 +337,9 @@ public final class VulkanPhysicalDeviceProber {
             boolean[] vk12Flags = queryVk12Flags(physicalDevice, apiVersion, extensions, stack);
             boolean samplerFilterMinmax = vk12Flags[0];
             boolean shaderFloat16 = vk12Flags[1];
+            boolean texBC = vk12Flags[2];
+            boolean texAstc = vk12Flags[3];
+            boolean texEtc2 = vk12Flags[4];
             boolean r32SfloatStorageImage = supportsR32SfloatStorageImage(physicalDevice);
             return new VulkanPhysicalDeviceInfo(
                     deviceName,
@@ -362,7 +365,10 @@ public final class VulkanPhysicalDeviceProber {
                     subgroupSizeControl,
                     samplerFilterMinmax,
                     shaderFloat16,
-                    r32SfloatStorageImage
+                    r32SfloatStorageImage,
+                    texBC,
+                    texAstc,
+                    texEtc2
             );
         }
     }
@@ -387,6 +393,9 @@ public final class VulkanPhysicalDeviceProber {
         boolean hasVk12 = major > 1 || (major == 1 && minor >= 2);
         boolean vk12Minmax = false;
         boolean shaderFloat16 = false;
+        boolean texBC = false;
+        boolean texAstc = false;
+        boolean texEtc2 = false;
         if (hasVk12) {
             VkPhysicalDeviceVulkan12Features vk12Features = VkPhysicalDeviceVulkan12Features.calloc(stack)
                     .sType$Default();
@@ -396,10 +405,16 @@ public final class VulkanPhysicalDeviceProber {
             VK11.vkGetPhysicalDeviceFeatures2(physicalDevice, features2);
             vk12Minmax = vk12Features.samplerFilterMinmax();
             shaderFloat16 = vk12Features.shaderFloat16();
+            texBC = features2.features().textureCompressionBC();
+            texAstc = features2.features().textureCompressionASTC_LDR();
+            texEtc2 = features2.features().textureCompressionETC2();
         }
         return new boolean[] {
                 supportsSamplerFilterMinmax(apiVersion, extensions, vk12Minmax),
-                shaderFloat16
+                shaderFloat16,
+                texBC,
+                texAstc,
+                texEtc2
         };
     }
 

@@ -55,7 +55,10 @@ public record VulkanPhysicalDeviceInfo(
         boolean subgroupSizeControl,
         boolean samplerFilterMinmax,
         boolean shaderFloat16,
-        boolean r32SfloatStorageImage
+        boolean r32SfloatStorageImage,
+        boolean textureCompressionBC,
+        boolean textureCompressionASTC_LDR,
+        boolean textureCompressionETC2
 ) {
 
     public VulkanPhysicalDeviceInfo {
@@ -88,6 +91,41 @@ public record VulkanPhysicalDeviceInfo(
             boolean bindlessTextures,
             boolean subgroupSizeControl,
             boolean samplerFilterMinmax,
+            boolean shaderFloat16,
+            boolean r32SfloatStorageImage
+    ) {
+        this(deviceName, vendorId, deviceId, deviceType, apiVersion,
+                maxComputeSharedMemorySize, maxComputeWorkGroupInvocations,
+                subgroupSize, minSubgroupSize, maxSubgroupSize, amdComputeUnits,
+                dedicatedVramBytes, deviceUuid, deviceLuid, pciBusInfo, extensions,
+                shaderInt64, shaderBufferInt64Atomics, shaderSharedInt64Atomics,
+                bindlessTextures, subgroupSizeControl, samplerFilterMinmax, shaderFloat16,
+                r32SfloatStorageImage, false, false, false);
+    }
+
+    public VulkanPhysicalDeviceInfo(
+            String deviceName,
+            int vendorId,
+            int deviceId,
+            int deviceType,
+            int apiVersion,
+            int maxComputeSharedMemorySize,
+            int maxComputeWorkGroupInvocations,
+            int subgroupSize,
+            int minSubgroupSize,
+            int maxSubgroupSize,
+            int amdComputeUnits,
+            long dedicatedVramBytes,
+            byte[] deviceUuid,
+            byte[] deviceLuid,
+            PciBusInfo pciBusInfo,
+            Set<String> extensions,
+            boolean shaderInt64,
+            boolean shaderBufferInt64Atomics,
+            boolean shaderSharedInt64Atomics,
+            boolean bindlessTextures,
+            boolean subgroupSizeControl,
+            boolean samplerFilterMinmax,
             boolean shaderFloat16
     ) {
         this(deviceName, vendorId, deviceId, deviceType, apiVersion,
@@ -95,7 +133,8 @@ public record VulkanPhysicalDeviceInfo(
                 subgroupSize, minSubgroupSize, maxSubgroupSize, amdComputeUnits,
                 dedicatedVramBytes, deviceUuid, deviceLuid, pciBusInfo, extensions,
                 shaderInt64, shaderBufferInt64Atomics, shaderSharedInt64Atomics,
-                bindlessTextures, subgroupSizeControl, samplerFilterMinmax, shaderFloat16, true);
+                bindlessTextures, subgroupSizeControl, samplerFilterMinmax, shaderFloat16,
+                true, false, false, false);
     }
 
     /**

@@ -22,10 +22,14 @@ import common.shading_common;
 [[vk::binding(7, 0)]] StructuredBuffer<uint> uLightGridWords;
 [[vk::binding(8, 0)]] StructuredBuffer<uint> uTileTotalCounts;
 [[vk::binding(9, 0)]] StructuredBuffer<MaterialVariant> uMaterialVariants;
-[[vk::binding(10, 0)]] Sampler2D<float4> uBlockAtlas;
-[[vk::binding(11, 0)]] Sampler2D<float4> uLightmap;
-[[vk::binding(12, 0)]] RWTexture2D<float4> uOutColor;
-[[vk::binding(13, 0)]] RWTexture2D<float> uOutDepth;
+[[vk::binding(10, 0)]] StructuredBuffer<DynamicAnimFrame> uDynamicAnimFrames;
+[[vk::binding(11, 0)]] Sampler2D<float4> uBlockAtlas;
+[[vk::binding(12, 0)]] Sampler2D<float4> uLightmap;
+[[vk::binding(13, 0)]] RWTexture2D<float4> uOutColor;
+[[vk::binding(14, 0)]] RWTexture2D<float> uOutDepth;
+
+[[vk::binding(0, 1)]] Sampler2D<float4> g_Textures[];
+[[vk::binding(1, 1)]] Sampler2DArray<float4> g_ColorArrays[];
 
 void loadVoxelQuadAndInvH(
     uint primId,
@@ -245,7 +249,11 @@ void blitVoxelMain(uint3 tid : SV_DispatchThreadID, uint gtid : SV_GroupIndex)
     let atlasDx = d4Dx * uvSpan;
     let atlasDy = d4Dy * uvSpan;
 
-    var albedo = uBlockAtlas.SampleGrad(atlasUv, atlasDx, atlasDy).rgb;
+    let matAnimSlot = getMaterialAnimSlot(mat);
+    var albedo = sampleTieredColorGrad(
+        variant.colorTexHandle, matAnimSlot, uDynamicAnimFrames,
+        uBlockAtlas, g_Textures, g_ColorArrays,
+        d4Uv, d4Dx, d4Dy, atlasUv, atlasDx, atlasDy).rgb;
     if (frame.binAndDebug.y == DEBUG_MODE_WHITE_AO)
     {
         albedo = float3(1.0, 1.0, 1.0);
@@ -259,7 +267,11 @@ void blitVoxelMain(uint3 tid : SV_DispatchThreadID, uint gtid : SV_GroupIndex)
             let ovMat = uMaterials[mat.overlayMatId];
             let ovVar = uMaterialVariants[ovMat.variantOffset];
             let ovSpan = ovVar.uvMax - ovVar.uvMin;
-            let ovSample = uBlockAtlas.SampleGrad(ovVar.uvMin + d4Uv * ovSpan, d4Dx * ovSpan, d4Dy * ovSpan);
+            let ovSample = sampleTieredColorGrad(
+                ovVar.colorTexHandle, getMaterialAnimSlot(ovMat), uDynamicAnimFrames,
+                uBlockAtlas, g_Textures, g_ColorArrays,
+                d4Uv, d4Dx, d4Dy,
+                ovVar.uvMin + d4Uv * ovSpan, d4Dx * ovSpan, d4Dy * ovSpan);
             albedo = lerp(albedo, ovSample.rgb * tint, ovSample.a);
         }
         else

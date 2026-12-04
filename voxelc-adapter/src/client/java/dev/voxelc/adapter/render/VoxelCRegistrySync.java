@@ -91,12 +91,35 @@ public final class VoxelCRegistrySync {
                 DEFAULT_DYNAMIC_CAPACITY_QUADS);
         this.dynamicCollectionController = new DynamicCollectionController(
                 dynamicQuadRing, (_, delegate) -> delegate);
-        this.bindlessTextureRegistry = new BindlessTextureRegistry((slot, view, sampler) -> {
-            BindlessTextureRegistry.BindlessBackend active = this.liveBindlessBackend;
-            if (active != null) {
-                active.updateDescriptorSlot(slot, view, sampler);
-            }
-        });
+        this.bindlessTextureRegistry = new BindlessTextureRegistry(
+                new BindlessTextureRegistry.BindlessBackend() {
+                    @Override
+                    public void updateDescriptorSlot(int slot, long view, long sampler) {
+                        BindlessTextureRegistry.BindlessBackend active =
+                                VoxelCRegistrySync.this.liveBindlessBackend;
+                        if (active != null) {
+                            active.updateDescriptorSlot(slot, view, sampler);
+                        }
+                    }
+
+                    @Override
+                    public void updateColorArrayPool(int poolId, long view, long sampler) {
+                        BindlessTextureRegistry.BindlessBackend active =
+                                VoxelCRegistrySync.this.liveBindlessBackend;
+                        if (active != null) {
+                            active.updateColorArrayPool(poolId, view, sampler);
+                        }
+                    }
+
+                    @Override
+                    public void updateAlphaArrayPool(int poolId, long view, long sampler) {
+                        BindlessTextureRegistry.BindlessBackend active =
+                                VoxelCRegistrySync.this.liveBindlessBackend;
+                        if (active != null) {
+                            active.updateAlphaArrayPool(poolId, view, sampler);
+                        }
+                    }
+                });
         this.dynamicTextureResolver = new DynamicTextureResolver(this.bindlessTextureRegistry);
     }
 

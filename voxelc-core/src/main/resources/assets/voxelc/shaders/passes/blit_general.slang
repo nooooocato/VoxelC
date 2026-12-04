@@ -4,10 +4,11 @@ import common.config;
 import common.v2_types;
 import common.visibility;
 import common.quad_math;
+import common.material_eval;
 import common.shading_common;
 
 // Pass 4b: Shaded blit for Stream 1 (static general) & Stream 2 (dynamic general)
-// using bindless set=1 and shared shadeGeneralQuadPixel (Spec 3.4, 4.4, 5.1 #4).
+// using Dual-Tier bindless set=1 and shared shadeGeneralQuadPixel (Spec 3.4, 4.4, 5.1 #4).
 
 [[vk::binding(0, 0)]] StructuredBuffer<FrameUniforms> uFrame;
 [[vk::binding(1, 0)]] StructuredBuffer<ShadingUniforms> uShading;
@@ -17,25 +18,35 @@ import common.shading_common;
 [[vk::binding(5, 0)]] StructuredBuffer<uint> uTileTotalCounts;
 [[vk::binding(6, 0)]] StructuredBuffer<GeneralQuad> uStaticGeneralQuads;
 [[vk::binding(7, 0)]] StructuredBuffer<GeneralQuad> uDynamicGeneralQuads;
-[[vk::binding(8, 0)]] Sampler2D<float4> uBlockAtlas;
-[[vk::binding(9, 0)]] Sampler2D<float4> uLightmap;
-[[vk::binding(10, 0)]] RWTexture2D<float4> uOutColor;
-[[vk::binding(11, 0)]] RWTexture2D<float> uOutDepth;
+[[vk::binding(8, 0)]] StructuredBuffer<MaterialEntry> uMaterials;
+[[vk::binding(9, 0)]] StructuredBuffer<DynamicAnimFrame> uDynamicAnimFrames;
+[[vk::binding(10, 0)]] Sampler2D<float4> uBlockAtlas;
+[[vk::binding(11, 0)]] Sampler2D<float4> uLightmap;
+[[vk::binding(12, 0)]] RWTexture2D<float4> uOutColor;
+[[vk::binding(13, 0)]] RWTexture2D<float> uOutDepth;
 
 [[vk::binding(0, 1)]] Sampler2D<float4> g_Textures[];
+[[vk::binding(1, 1)]] Sampler2DArray<float4> g_ColorArrays[];
 
 struct BlitGeneralAlbedoSampler : IGeneralAlbedoSampler
 {
-    uint texSlot;
+    uint texHandle;
+    uint animSlot;
 
     float4 sampleGrad(float2 texUv, float2 dtexDx, float2 dtexDy)
     {
-        return sampleGeneralAlbedoGrad(texSlot, uBlockAtlas, g_Textures, texUv, dtexDx, dtexDy);
+        return sampleTieredColorGrad(
+            texHandle, animSlot, uDynamicAnimFrames,
+            uBlockAtlas, g_Textures, g_ColorArrays,
+            texUv, dtexDx, dtexDy, texUv, dtexDx, dtexDy);
     }
 
     float4 sampleLevel(float2 texUv, float level)
     {
-        return sampleGeneralAlbedoLevel(texSlot, uBlockAtlas, g_Textures, texUv, level);
+        return sampleTieredColorLevel(
+            texHandle, animSlot, uDynamicAnimFrames,
+            uBlockAtlas, g_Textures, g_ColorArrays,
+            texUv, texUv, level);
     }
 }
 
@@ -121,12 +132,13 @@ void blitGeneralMain(uint3 tid : SV_DispatchThreadID)
     let camRelPos = originCamRel + gq.edgeU * uv.x + gq.edgeV * uv.y;
     let sectionLocalPos = gq.origin + gq.edgeU * uv.x + gq.edgeV * uv.y;
     let cutoutLodFlags = decodeFrameCutoutLodFlags(frame);
-    let texSlot = getGeneralTextureSlot(gq);
+    let texHandle = resolveGeneralTexHandle(gq, uMaterials);
+    let animSlot = !isDynamic ? getMaterialAnimSlot(uMaterials[getGeneralMaterialId(gq)]) : 0u;
     let shaded = shadeGeneralQuadPixelCore(
         gq, uv, duvDx, duvDy, camRelPos, sectionLocalPos, lightGridSlot, isDynamic,
         frame.binAndDebug.y, frame.timingAndClip.x,
         BufferShadingUniformSource(uShading), uLightGridWords,
-        BlitGeneralAlbedoSampler(texSlot), uLightmap, cutoutLodFlags,
+        BlitGeneralAlbedoSampler(texHandle, animSlot), uLightmap, cutoutLodFlags,
         OpaqueAndCutoutLayerPolicy());
 
     uOutColor[tid.xy] = float4(shaded.rgb, 1.0);

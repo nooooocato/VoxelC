@@ -22,18 +22,18 @@
 ## Phase 2: Dual-Tier Bindless Descriptor Set (`set = 1`), Cross-Platform Format Negotiation & Layer-Mode Animation
 *Goal: Expand `VulkanBindlessDescriptorSet` to 3 bindings (`g_Tex2D[4096]`, `g_ColorArrays[64]`, `g_AlphaArrays[64]`), implement dynamic `(width, height, VkFormat)` Tier A pooling with cross-platform hardware target negotiation (`BC7/BC4`, `ASTC_4x4/EAC_R11`, `RGBA8/R8`), and enable zero-copy Tier A layer-interpolated animation.*
 
-- [ ] Task: Dual-Tier Bindless Descriptor Set (`set = 1`, bindings `0/1/2`)
-  - [ ] Write failing unit tests (using `voxelc-core` `testFixtures`) for `BindlessTextureRegistry` and `VulkanBindlessDescriptorSet` supporting bindings `0` (`Sampler2D[4096]`), `1` (`Sampler2DArray[64]`), and `2` (`Sampler2DArray[64]`)
-  - [ ] Extend `VulkanBindlessDescriptorSet` and pipeline layout builders for the 3-binding `UPDATE_AFTER_BIND | PARTIALLY_BOUND` descriptor set
-- [ ] Task: Dynamic `(width, height, VkFormat)` Tier A Pool Allocator & Cross-Platform Hardware Target Negotiation
-  - [ ] Write failing unit tests for `GpuTextureFormatNegotiator` and `TierATextureArrayPoolManager`: dynamic pool creation per `(width, height, VkFormat)`, contiguous `N`-layer allocation for animated sprites, pool capacity guards (`<= 64`), and target selection across Desktop (`BC7_SRGB`/`BC4_UNORM`), Mobile TBDR (`ASTC_4x4_SRGB`/`EAC_R11_UNORM`), and uncompressed fallback (`RGBA8_SRGB`/`R8_UNORM`)
-  - [ ] Implement `GpuTextureFormatNegotiator`, `TierATextureArrayPoolManager`, and Vulkan `VkImage` (`VK_IMAGE_TYPE_2D` array + mipmaps) upload/resize lifecycle in `voxelc-core`
-- [ ] Task: Unified Slang Sampling Helpers & `DynamicAnimFrame` Layer Interpolation
-  - [ ] Write failing shader compilation & SPIR-V inspection tests verifying single-helper Tier A/B dispatch (no double-inlining of shading functions) and `ANIM_FLAG_LAYER_MODE` interpolation
-  - [ ] Implement minimal `sampleTieredColor()` / `sampleTieredAlpha()` helpers in `shaders/common/material_eval.slang` and update `blit_voxel.slang`, `blit_general.slang`, and `raster_translucent.slang`
-  - [ ] Verify `ShaderStaticMetricsReportTest` stays at `0/0` spill and within VGPR ceilings
-- [ ] Task: Phase Verification & Checkpoint (Refer to `conductor/workflow.md`)
-  - [ ] Run `./gradlew test` and `ShaderStaticMetricsReportTest`
+- [x] Task: Dual-Tier Bindless Descriptor Set (`set = 1`, bindings `0/1/2`)
+  - [x] Write failing unit tests (using `voxelc-core` `testFixtures`) for `BindlessTextureRegistry` and `VulkanBindlessDescriptorSet` supporting bindings `0` (`Sampler2D[4096]`), `1` (`Sampler2DArray[64]`), and `2` (`Sampler2DArray[64]`)
+  - [x] Extend `VulkanBindlessDescriptorSet` and pipeline layout builders for the 3-binding `UPDATE_AFTER_BIND | PARTIALLY_BOUND` descriptor set
+- [x] Task: Dynamic `(width, height, VkFormat)` Tier A Pool Allocator & Cross-Platform Hardware Target Negotiation
+  - [x] Write failing unit tests for `GpuTextureFormatNegotiator` and `TierATextureArrayPoolManager`: dynamic pool creation per `(width, height, VkFormat)`, contiguous `N`-layer allocation for animated sprites, pool capacity guards (`<= 64`), and target selection across Desktop (`BC7_SRGB`/`BC4_UNORM`), Mobile TBDR (`ASTC_4x4_SRGB`/`EAC_R11_UNORM`), and uncompressed fallback (`RGBA8_SRGB`/`R8_UNORM`)
+  - [x] Implement `GpuTextureFormatNegotiator`, `TierATextureArrayPoolManager`, and Vulkan `VkImage` (`VK_IMAGE_TYPE_2D` array + mipmaps) upload/resize lifecycle in `voxelc-core`
+- [x] Task: Unified Slang Sampling Helpers & `DynamicAnimFrame` Layer Interpolation
+  - [x] Write failing shader compilation & SPIR-V inspection tests verifying single-helper Tier A/B dispatch (no double-inlining of shading functions) and `ANIM_FLAG_LAYER_MODE` interpolation
+  - [x] Implement minimal `sampleTieredColor()` / `sampleTieredAlpha()` helpers in `shaders/common/material_eval.slang` and update `blit_voxel.slang`, `blit_general.slang`, and `raster_translucent.slang`
+  - [x] Verify `ShaderStaticMetricsReportTest` stays at `0/0` spill and within VGPR ceilings
+- [~] Task: Phase Verification & Checkpoint (Refer to `conductor/workflow.md`)
+  - [x] Run `./gradlew test` and `ShaderStaticMetricsReportTest`
   - [ ] Run `:voxelc-adapter:runClientWithAgent` verifying animated blocks (water/lava/prismarine/fire), random multi-texture variants, and entity Tier B fallback + pull `/api/shader-isa`
 
 ## Phase 3: Standalone `voxelc-texture` Module (JSON Rules, Mips, Macro-Blocks, KTX2 Basis Universal & Pack Cache)

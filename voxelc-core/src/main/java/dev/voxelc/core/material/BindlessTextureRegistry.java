@@ -14,23 +14,51 @@ import java.util.Objects;
  */
 public final class BindlessTextureRegistry {
 
-    /** Total bindless descriptor array capacity. */
+    /** Total bindless Tier B {@code Sampler2D} descriptor array capacity ({@code binding = 0}). */
     public static final int MAX_SLOTS = 4_096;
+    /** Total bindless Tier A {@code Sampler2DArray} pool capacity per binding ({@code binding = 1, 2}). */
+    public static final int MAX_TIER_A_POOLS = 64;
+    /** Descriptor binding index for Tier B {@code Sampler2D<float4> g_Tex2D[4096]}. */
+    public static final int BINDING_TEX_2D = 0;
+    /** Descriptor binding index for Tier A {@code Sampler2DArray<float4> g_ColorArrays[64]}. */
+    public static final int BINDING_COLOR_ARRAYS = 1;
+    /** Descriptor binding index for Tier A {@code Sampler2DArray<float> g_AlphaArrays[64]}. */
+    public static final int BINDING_ALPHA_ARRAYS = 2;
     /** Permanently pinned block atlas slot. */
     public static final int BLOCK_ATLAS_SLOT = 0;
     /** Deferred reclamation delay in frames ({@code FRAMES_IN_FLIGHT = 3}). */
     public static final int FRAMES_IN_FLIGHT = 3;
 
-    /** Backend descriptor-set update port. */
+    /** Backend descriptor-set update port for {@code set=1} bindings 0/1/2. */
     public interface BindlessBackend {
         /**
-         * Updates bindless descriptor {@code set=1, binding=0, arrayElement=slot}.
+         * Updates bindless descriptor {@code set=1, binding=0, arrayElement=slot} ({@code g_Tex2D}).
          *
          * @param slot            descriptor slot index {@code 0..4_095}
          * @param imageViewHandle Vulkan {@code VkImageView} handle
          * @param samplerHandle   Vulkan {@code VkSampler} handle
          */
         void updateDescriptorSlot(int slot, long imageViewHandle, long samplerHandle);
+
+        /**
+         * Updates bindless descriptor {@code set=1, binding=1, arrayElement=poolId} ({@code g_ColorArrays}).
+         *
+         * @param poolId          Tier A color pool index {@code 0..63}
+         * @param imageViewHandle Vulkan {@code VkImageView} ({@code 2D_ARRAY}) handle
+         * @param samplerHandle   Vulkan {@code VkSampler} handle
+         */
+        default void updateColorArrayPool(int poolId, long imageViewHandle, long samplerHandle) {
+        }
+
+        /**
+         * Updates bindless descriptor {@code set=1, binding=2, arrayElement=poolId} ({@code g_AlphaArrays}).
+         *
+         * @param poolId          Tier A alpha pool index {@code 0..63}
+         * @param imageViewHandle Vulkan {@code VkImageView} ({@code 2D_ARRAY}) handle
+         * @param samplerHandle   Vulkan {@code VkSampler} handle
+         */
+        default void updateAlphaArrayPool(int poolId, long imageViewHandle, long samplerHandle) {
+        }
     }
 
     private record BindingEntry(int slot, long imageViewHandle, long samplerHandle) {
@@ -41,6 +69,8 @@ public final class BindlessTextureRegistry {
 
     private final BindlessBackend backend;
     private final Map<String, BindingEntry> activeByKey = new HashMap<>();
+    private final Map<Integer, BindingEntry> activeColorPools = new HashMap<>();
+    private final Map<Integer, BindingEntry> activeAlphaPools = new HashMap<>();
     private final Deque<Integer> freeDynamicSlots = new ArrayDeque<>();
     private final Deque<RetiredSlot> retiredSlots = new ArrayDeque<>();
     private int nextFreshSlot = 1;
@@ -136,6 +166,72 @@ public final class BindlessTextureRegistry {
             retiredSlots.addLast(new RetiredSlot(entry.slot(), reclaimAt));
         }
         activeByKey.clear();
+        activeColorPools.clear();
+        activeAlphaPools.clear();
+    }
+
+    /**
+     * Registers or updates a Tier A color {@code Sampler2DArray} pool at {@code set=1, binding=1}.
+     * Rejects {@code 0L} handles without poisoning cached entries.
+     *
+     * @param poolId          pool index in {@code [0, 63]}
+     * @param imageViewHandle {@code VkImageView} handle
+     * @param samplerHandle   {@code VkSampler} handle
+     * @return {@code true} if handles were valid and registered/deduplicated
+     */
+    public boolean registerOrUpdateColorArrayPool(int poolId, long imageViewHandle, long samplerHandle) {
+        return registerOrUpdateTierAPool(poolId, imageViewHandle, samplerHandle, activeColorPools, true);
+    }
+
+    /**
+     * Registers or updates a Tier A cutout alpha {@code Sampler2DArray} pool at {@code set=1, binding=2}.
+     * Rejects {@code 0L} handles without poisoning cached entries.
+     *
+     * @param poolId          pool index in {@code [0, 63]}
+     * @param imageViewHandle {@code VkImageView} handle
+     * @param samplerHandle   {@code VkSampler} handle
+     * @return {@code true} if handles were valid and registered/deduplicated
+     */
+    public boolean registerOrUpdateAlphaArrayPool(int poolId, long imageViewHandle, long samplerHandle) {
+        return registerOrUpdateTierAPool(poolId, imageViewHandle, samplerHandle, activeAlphaPools, false);
+    }
+
+    private boolean registerOrUpdateTierAPool(
+            int poolId,
+            long imageViewHandle,
+            long samplerHandle,
+            Map<Integer, BindingEntry> cache,
+            boolean isColorPool) {
+        if (poolId < 0 || poolId >= MAX_TIER_A_POOLS) {
+            throw new IllegalArgumentException(
+                    "poolId must be in [0, " + (MAX_TIER_A_POOLS - 1) + "], got " + poolId);
+        }
+        if (imageViewHandle == 0L || samplerHandle == 0L) {
+            return false;
+        }
+        BindingEntry existing = cache.get(poolId);
+        if (existing != null
+                && existing.imageViewHandle() == imageViewHandle
+                && existing.samplerHandle() == samplerHandle) {
+            return true;
+        }
+        if (isColorPool) {
+            backend.updateColorArrayPool(poolId, imageViewHandle, samplerHandle);
+        } else {
+            backend.updateAlphaArrayPool(poolId, imageViewHandle, samplerHandle);
+        }
+        cache.put(poolId, new BindingEntry(poolId, imageViewHandle, samplerHandle));
+        return true;
+    }
+
+    /** @return number of active Tier A color array pools ({@code binding = 1}). */
+    public int activeColorPoolCount() {
+        return activeColorPools.size();
+    }
+
+    /** @return number of active Tier A alpha array pools ({@code binding = 2}). */
+    public int activeAlphaPoolCount() {
+        return activeAlphaPools.size();
     }
 
     /**

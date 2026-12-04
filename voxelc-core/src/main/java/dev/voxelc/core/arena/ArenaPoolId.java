@@ -1,6 +1,7 @@
 package dev.voxelc.core.arena;
 
 import dev.voxelc.core.layout.CutoutAlphaMaskLayout;
+import dev.voxelc.core.layout.DynamicAnimFrameLayout;
 import dev.voxelc.core.layout.GeneralQuadLayout;
 import dev.voxelc.core.layout.MaterialEntryLayout;
 import dev.voxelc.core.layout.MaterialVariantLayout;
@@ -31,7 +32,9 @@ public enum ArenaPoolId {
     /** Global material variants (24B each, max 262,144). */
     MATERIAL_VARIANTS(MaterialVariantLayout.BYTE_SIZE),
     /** Precomputed 16x16 cutout alpha bitmasks (64B each, max 4,096). */
-    CUTOUT_ALPHA_MASK(CutoutAlphaMaskLayout.BYTE_SIZE);
+    CUTOUT_ALPHA_MASK(CutoutAlphaMaskLayout.BYTE_SIZE),
+    /** Dynamic animated sprite frame table (32B each, Tier A layer-mode &amp; Tier B UV-mode). */
+    DYNAMIC_ANIM_FRAME(DynamicAnimFrameLayout.BYTE_SIZE);
 
     private final int elementByteSize;
 

@@ -38,7 +38,8 @@ final class VulkanFrameDescriptorBinder {
                      "sectionMetas", "quads", "sectionOrder", "rasterQuads", "quadTileRects",
                      "occludedList", "staticGeneralQuads", "staticGeneralLodSidecars", "dynamicGeneralQuads", "materials",
                      "cutoutAlphaMasks", "tileOffsets", "tileCursors", "activeTileWorkList",
-                     "tileQuadIndices", "biomePalettes", "lightGridWords", "materialVariants" -> true;
+                     "tileQuadIndices", "biomePalettes", "lightGridWords", "materialVariants",
+                     "dynamicAnimFrames" -> true;
                 default -> false;
             };
             case COMBINED_IMAGE_SAMPLER -> switch (name) {
@@ -86,6 +87,7 @@ final class VulkanFrameDescriptorBinder {
             case "biomePalettes" -> poolOrFallback(runtime, ArenaPoolId.BIOME_PALETTE, fallback);
             case "lightGridWords" -> poolOrFallback(runtime, ArenaPoolId.LIGHT_GRID, fallback);
             case "materialVariants" -> poolOrFallback(runtime, ArenaPoolId.MATERIAL_VARIANTS, fallback);
+            case "dynamicAnimFrames" -> poolOrFallback(runtime, ArenaPoolId.DYNAMIC_ANIM_FRAME, fallback);
             default -> throw new IllegalArgumentException("Unknown SSBO descriptor binding: " + name);
         };
     }

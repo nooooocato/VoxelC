@@ -76,8 +76,9 @@ final class TranslucentShaderContractTest {
         byte[] spirv = compiled.bytecode();
         SpirvTestAssertions.assertValidSpirv(spirv);
         var bindings = SpirvTestAssertions.extractDescriptorBindings(spirv);
-        assertTrue(bindings.contains("0:12"), "raster_translucent must preserve uBlockAtlas binding 0:12");
+        assertTrue(bindings.contains("0:14"), "raster_translucent must preserve uBlockAtlas binding 0:14");
         assertTrue(bindings.contains("1:0"), "raster_translucent must preserve bindless g_Textures binding 1:0");
+        assertTrue(bindings.contains("1:1"), "raster_translucent must expose bindless Tier A g_ColorArrays binding 1:1");
 
         int instCount = SpirvTestAssertions.countInstructions(spirv);
         // Baseline with double-inlining was 12,565 instructions; >= 40% reduction requires <= 7,539.
@@ -100,15 +101,16 @@ final class TranslucentShaderContractTest {
                 "passes/raster_translucent", "rasterTranslucentMain", ShaderStage.COMPUTE, ShaderCompileOptions.spirv15()));
         byte[] spirv = compiled.bytecode();
         var bindings = SpirvTestAssertions.extractDescriptorBindings(spirv);
-        assertTrue(bindings.size() <= 18
-                        && bindings.contains("0:15")
-                        && bindings.contains("0:16")
+        assertTrue(bindings.size() <= 21
+                        && bindings.contains("0:17")
+                        && bindings.contains("0:18")
                         && bindings.contains("1:0")
+                        && bindings.contains("1:1")
                         && bindings.stream().noneMatch(b -> {
                             String[] parts = b.split(":");
-                            return "0".equals(parts[0]) && Integer.parseInt(parts[1]) >= 17;
+                            return "0".equals(parts[0]) && Integer.parseInt(parts[1]) >= 19;
                         }),
-                "raster_translucent must keep existing descriptor bindings (<= 18 active from 0:0..0:16 + 1:0) without extra VRAM K-buffer bindings, got " + bindings);
+                "raster_translucent must keep Dual-Tier descriptor bindings (<= 21 active from 0:0..0:18 + 1:0..1:1) without extra VRAM K-buffer bindings, got " + bindings);
         assertTrue(SpirvTestAssertions.extractSpecConstantIds(spirv).contains(3),
                 "raster_translucent must emit SpecId 3 for kEnableDiagCounters");
     }

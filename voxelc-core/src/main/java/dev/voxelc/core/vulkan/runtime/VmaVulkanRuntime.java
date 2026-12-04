@@ -558,6 +558,46 @@ public final class VmaVulkanRuntime implements ArenaPoolBackend, AutoCloseable {
         }
     }
 
+    VkDevice vkDevice() {
+        return device;
+    }
+
+    long vmaAllocator() {
+        return allocator;
+    }
+
+    GpuBuffer createHostStagingBuffer(long byteSize) {
+        try (MemoryStack stack = MemoryStack.stackPush()) {
+            VkBufferCreateInfo bufInfo = VkBufferCreateInfo.calloc(stack)
+                    .sType(VK10.VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO)
+                    .size(Math.max(4L, byteSize))
+                    .usage(VK10.VK_BUFFER_USAGE_TRANSFER_SRC_BIT)
+                    .sharingMode(VK10.VK_SHARING_MODE_EXCLUSIVE);
+            VmaAllocationCreateInfo allocInfo = VmaAllocationCreateInfo.calloc(stack)
+                    .usage(Vma.VMA_MEMORY_USAGE_CPU_ONLY)
+                    .flags(Vma.VMA_ALLOCATION_CREATE_MAPPED_BIT);
+            VmaAllocationInfo outInfo = VmaAllocationInfo.calloc(stack);
+            LongBuffer pBuf = stack.mallocLong(1);
+            PointerBuffer pAlloc = stack.mallocPointer(1);
+            int err = Vma.vmaCreateBuffer(allocator, bufInfo, allocInfo, pBuf, pAlloc, outInfo);
+            if (err != VK10.VK_SUCCESS) {
+                throw new IllegalStateException("vmaCreateBuffer (host staging) failed with VkResult " + err);
+            }
+            return new GpuBuffer(pBuf.get(0), pAlloc.get(0), byteSize, outInfo.pMappedData());
+        }
+    }
+
+    void copyToMappedBuffer(GpuBuffer staging, ByteBuffer data) {
+        int len = data.remaining();
+        if (len <= 0 || staging.mappedPtr() == 0L) {
+            return;
+        }
+        ByteBuffer dst = MemoryUtil.memByteBuffer(staging.mappedPtr(), len);
+        ByteBuffer slice = data.slice();
+        dst.put(slice);
+        Vma.vmaFlushAllocation(allocator, staging.allocation(), 0L, len);
+    }
+
     void destroyImage(GpuImage img) {
         if (img == null) {
             return;

@@ -1,0 +1,149 @@
+package dev.voxelc.core.shader;
+
+import dev.voxelc.compiler.api.CompileRequest;
+import dev.voxelc.compiler.api.CompiledArtifact;
+import dev.voxelc.compiler.api.ShaderCompileOptions;
+import dev.voxelc.compiler.api.ShaderCompilerBackend;
+import dev.voxelc.compiler.api.ShaderStage;
+import dev.voxelc.compiler.backend.refux.RefuxSlangBackend;
+import dev.voxelc.testutil.SpirvTestAssertions;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Test;
+
+import java.io.IOException;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.Map;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/**
+ * Verifies Phase 2 Dual-Tier Slang sampling helpers ({@code sampleTieredColor*} /
+ * {@code sampleTieredAlpha*}), {@code ANIM_FLAG_LAYER_MODE} interpolation, {@code Sampler2DArray}
+ * SPIR-V 1.5 image emission, and single-call shading (zero double-inlining).
+ */
+final class DualTierSamplingAndAnimContractTest {
+
+    private static final int OP_TYPE_IMAGE = 25;
+    private static final int DIM_2D = 1;
+
+    private static ShaderCompilerBackend compiler;
+
+    @BeforeAll
+    static void setUp() {
+        compiler = new RefuxSlangBackend();
+    }
+
+    @AfterAll
+    static void tearDown() {
+        if (compiler != null) {
+            compiler.close();
+        }
+    }
+
+    @Test
+    void blitVoxelBlitGeneralAndTranslucentEmitBoth2DAnd2DArrayImageTypes() {
+        String[][] passes = {
+                {"passes/blit_voxel", "blitVoxelMain"},
+                {"passes/blit_general", "blitGeneralMain"},
+                {"passes/raster_translucent", "rasterTranslucentMain"}
+        };
+        for (String[] pass : passes) {
+            CompiledArtifact compiled = compiler.compile(CompileRequest.classpath(
+                    pass[0], pass[1], ShaderStage.COMPUTE, ShaderCompileOptions.spirv15(Map.of())));
+            byte[] spirv = compiled.bytecode();
+            SpirvTestAssertions.assertValidSpirv(spirv);
+            SpirvTestAssertions.assertSpirvVersionAtLeast(spirv, 1, 5);
+            assertTrue(hasOpTypeImage2D(spirv, true),
+                    pass[0] + " must emit OpTypeImage Dim=2D Arrayed=1 for Tier A g_ColorArrays");
+            assertTrue(hasOpTypeImage2D(spirv, false),
+                    pass[0] + " must emit OpTypeImage Dim=2D Arrayed=0 for Tier B g_Textures/uBlockAtlas");
+        }
+    }
+
+    @Test
+    void alphaTieredSamplingAndLayerModeAnimHelpersCompileCleanlyToSpirv15() {
+        String probe = """
+                import common.v2_types;
+                import common.material_eval;
+
+                [[vk::binding(0, 0)]] StructuredBuffer<DynamicAnimFrame> uAnim;
+                [[vk::binding(1, 0)]] Sampler2D<float4> uBlockAtlas;
+                [[vk::binding(2, 0)]] RWStructuredBuffer<float> uOut;
+                [[vk::binding(0, 1)]] Sampler2D<float4> g_Textures[];
+                [[vk::binding(2, 1)]] Sampler2DArray<float> g_AlphaArrays[];
+
+                [shader("compute")]
+                [numthreads(1, 1, 1)]
+                void probeAlphaMain(uint3 tid : SV_DispatchThreadID)
+                {
+                    let h = packTierAHandle(2u, 5u);
+                    let a0 = sampleTieredAlphaGrad(
+                        h, h, 1u, uAnim, uBlockAtlas, g_Textures, g_AlphaArrays,
+                        float2(0.5, 0.5), float2(0.01, 0.0), float2(0.0, 0.01),
+                        float2(0.5, 0.5), float2(0.01, 0.0), float2(0.0, 0.01));
+                    let a1 = sampleTieredAlphaLevel(
+                        h, h, 1u, uAnim, uBlockAtlas, g_Textures, g_AlphaArrays,
+                        float2(0.5, 0.5), float2(0.5, 0.5), 1.0);
+                    uOut[0] = a0 + a1;
+                }
+                """;
+        CompiledArtifact compiled = compiler.compile(CompileRequest.inline(
+                "probe_alpha_tier", probe, "probeAlphaMain",
+                ShaderStage.COMPUTE, ShaderCompileOptions.spirv15(Map.of())));
+        SpirvTestAssertions.assertValidSpirv(compiled.bytecode());
+        assertTrue(hasOpTypeImage2D(compiled.bytecode(), true));
+    }
+
+    @Test
+    void generalAndTranslucentShadersInvokeShadeCoreExactlyOnceToPreventDoubleInlining() throws IOException {
+        String blitGeneral = Files.readString(
+                Path.of("src/main/resources/assets/voxelc/shaders/passes/blit_general.slang"),
+                StandardCharsets.UTF_8);
+        String translucent = Files.readString(
+                Path.of("src/main/resources/assets/voxelc/shaders/passes/raster_translucent.slang"),
+                StandardCharsets.UTF_8);
+        assertEquals(1, countOccurrences(blitGeneral, "shadeGeneralQuadPixelCore("),
+                "blit_general.slang must invoke shadeGeneralQuadPixelCore exactly once");
+        assertEquals(1, countOccurrences(translucent, "shadeGeneralQuadPixelCore("),
+                "raster_translucent.slang must invoke shadeGeneralQuadPixelCore exactly once");
+    }
+
+    private static int countOccurrences(String text, String needle) {
+        int count = 0;
+        int idx = 0;
+        while ((idx = text.indexOf(needle, idx)) >= 0) {
+            count++;
+            idx += needle.length();
+        }
+        return count;
+    }
+
+    private static boolean hasOpTypeImage2D(byte[] spirv, boolean arrayed) {
+        ByteBuffer buf = ByteBuffer.wrap(spirv).order(ByteOrder.LITTLE_ENDIAN);
+        int words = spirv.length / 4;
+        int pos = 5;
+        while (pos < words) {
+            int first = buf.getInt(pos * 4);
+            int opcode = first & 0xFFFF;
+            int wordCount = first >>> 16;
+            if (wordCount <= 0 || pos + wordCount > words) {
+                break;
+            }
+            if (opcode == OP_TYPE_IMAGE && wordCount >= 6) {
+                int dim = buf.getInt((pos + 3) * 4);
+                int arr = buf.getInt((pos + 5) * 4);
+                if (dim == DIM_2D && (arr != 0) == arrayed) {
+                    return true;
+                }
+            }
+            pos += wordCount;
+        }
+        return false;
+    }
+}

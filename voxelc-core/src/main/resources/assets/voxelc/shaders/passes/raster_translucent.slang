@@ -5,6 +5,7 @@ import common.v2_types;
 import common.packing;
 import common.quad_math;
 import common.quad_setup_common;
+import common.material_eval;
 import common.shading_common;
 import common.debug_shading;
 
@@ -27,26 +28,36 @@ import common.debug_shading;
 [[vk::binding(9, 0)]] StructuredBuffer<GeneralQuad> uDynamicGeneralQuads;
 [[vk::binding(10, 0)]] StructuredBuffer<uint> uLightGridWords;
 [[vk::binding(11, 0)]] RWStructuredBuffer<uint> uDiagCounters;
-[[vk::binding(12, 0)]] Sampler2D<float4> uBlockAtlas;
-[[vk::binding(13, 0)]] Sampler2D<float4> g_Lightmap;
-[[vk::binding(14, 0)]] Sampler2D<float> uHiZSampler;
-[[vk::binding(15, 0)]] RWTexture2D<float> g_SceneDepth;
-[[vk::binding(16, 0)]] RWTexture2D<float4> g_SceneColor;
+[[vk::binding(12, 0)]] StructuredBuffer<MaterialEntry> uMaterials;
+[[vk::binding(13, 0)]] StructuredBuffer<DynamicAnimFrame> uDynamicAnimFrames;
+[[vk::binding(14, 0)]] Sampler2D<float4> uBlockAtlas;
+[[vk::binding(15, 0)]] Sampler2D<float4> g_Lightmap;
+[[vk::binding(16, 0)]] Sampler2D<float> uHiZSampler;
+[[vk::binding(17, 0)]] RWTexture2D<float> g_SceneDepth;
+[[vk::binding(18, 0)]] RWTexture2D<float4> g_SceneColor;
 
 [[vk::binding(0, 1)]] Sampler2D<float4> g_Textures[];
+[[vk::binding(1, 1)]] Sampler2DArray<float4> g_ColorArrays[];
 
 struct TranslucentAlbedoSampler : IGeneralAlbedoSampler
 {
-    uint texSlot;
+    uint texHandle;
+    uint animSlot;
 
     float4 sampleGrad(float2 texUv, float2 dtexDx, float2 dtexDy)
     {
-        return sampleGeneralAlbedoGrad(texSlot, uBlockAtlas, g_Textures, texUv, dtexDx, dtexDy);
+        return sampleTieredColorGrad(
+            texHandle, animSlot, uDynamicAnimFrames,
+            uBlockAtlas, g_Textures, g_ColorArrays,
+            texUv, dtexDx, dtexDy, texUv, dtexDx, dtexDy);
     }
 
     float4 sampleLevel(float2 texUv, float level)
     {
-        return sampleGeneralAlbedoLevel(texSlot, uBlockAtlas, g_Textures, texUv, level);
+        return sampleTieredColorLevel(
+            texHandle, animSlot, uDynamicAnimFrames,
+            uBlockAtlas, g_Textures, g_ColorArrays,
+            texUv, texUv, level);
     }
 }
 
@@ -130,13 +141,14 @@ float4 shadeKBufferQuad(
 
     let camRelPos = originCamRel + gq.edgeU * uv.x + gq.edgeV * uv.y;
     let sectionLocalPos = gq.origin + gq.edgeU * uv.x + gq.edgeV * uv.y;
-    let texSlot = getGeneralTextureSlot(gq);
+    let texHandle = resolveGeneralTexHandle(gq, uMaterials);
+    let animSlot = !isDynamic ? getMaterialAnimSlot(uMaterials[getGeneralMaterialId(gq)]) : 0u;
     let cutoutLodFlags = decodeFrameCutoutLodFlags(frame);
     var shaded = shadeGeneralQuadPixelCore(
         gq, uv, duvDx, duvDy, camRelPos, sectionLocalPos, lightGridSlot, isDynamic,
         mode, frame.timingAndClip.x,
         BufferShadingUniformSource(uShading), uLightGridWords,
-        TranslucentAlbedoSampler(texSlot), g_Lightmap, cutoutLodFlags,
+        TranslucentAlbedoSampler(texHandle, animSlot), g_Lightmap, cutoutLodFlags,
         TranslucentOnlyLayerPolicy());
 
     let cutoffMode = getGeneralAlphaCutoffMode(gq);

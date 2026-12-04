@@ -410,8 +410,6 @@ public final class SkyAndCloudExtractor {
             return SkyAndCloudUniformsLayout.NO_TEX_SLOT;
         }
         int slot = registry.registerOrUpdate(key, viewHandle, samplerHandle);
-        return slot == BindlessTextureRegistry.BLOCK_ATLAS_SLOT
-                ? SkyAndCloudUniformsLayout.NO_TEX_SLOT
-                : slot;
+        return slot < 0 ? SkyAndCloudUniformsLayout.NO_TEX_SLOT : slot;
     }
 }

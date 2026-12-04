@@ -245,6 +245,15 @@ class GeometryLayoutsTest {
                 GeneralQuadLayout.OVERLAY_HURT_FLASH | GeneralQuadLayout.OVERLAY_ENCHANT_GLINT, 9, 5);
         assertEquals(0xBEEF, GeneralQuadLayout.textureSlot(stream2Meta));
         assertEquals(0, GeneralQuadLayout.materialId(stream2Meta));
+        GeneralQuadLayout.GeneralQuad stream2Quad = new GeneralQuadLayout.GeneralQuad(
+                0f, 0f, 0f, stream2Meta,
+                1f, 0f, 0f, packedColor,
+                0f, 1f, 0f, GeneralQuadLayout.packBlockSkyLightAndOct16(15, 15, 128, 128),
+                0f, 0f, 1f, 0f, 0f, 1f,
+                0, 0
+        );
+        assertEquals(0, GeneralQuadLayout.resolveCutoutMaskId(stream2Quad, _ -> 999),
+                "Stream 2 camera-relative quads must resolve cutoutMaskId to 0 matching Slang getCutoutMaskId");
         assertEquals(GeneralQuadLayout.OVERLAY_HURT_FLASH | GeneralQuadLayout.OVERLAY_ENCHANT_GLINT,
                 GeneralQuadLayout.overlayFlags(auxFlags));
         assertEquals(9, GeneralQuadLayout.whiteFlashIntensity(auxFlags));

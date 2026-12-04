@@ -2,6 +2,7 @@ package dev.voxelc.adapter.dynamic;
 
 import dev.voxelc.core.arena.DynamicQuadRingBuffer;
 import dev.voxelc.core.layout.GeneralQuadLayout;
+import dev.voxelc.core.material.BindlessTextureRegistry;
 
 import java.util.Objects;
 import java.util.function.Consumer;
@@ -124,11 +125,16 @@ public final class DynamicVertexConsumer {
             int textureSlot,
             int depthBiasTier,
             int extraOverlayFlags) {
+        if (textureSlot < 0 || textureSlot >= BindlessTextureRegistry.MAX_SLOTS) {
+            throw new IllegalArgumentException(
+                    "textureSlot must be in [0, " + (BindlessTextureRegistry.MAX_SLOTS - 1)
+                            + "], got " + textureSlot);
+        }
         this.renderLayer = renderLayer;
         this.alphaCutoffMode = alphaCutoffMode;
         this.doubleSided = doubleSided;
         this.disableDirShade = disableDirShade;
-        this.textureSlot = textureSlot & 0xFFFF;
+        this.textureSlot = textureSlot;
         this.depthBiasTier = Math.clamp(depthBiasTier, 0, 15);
         this.extraOverlayFlags = extraOverlayFlags & 0xF;
         this.vertexIndex = 0;

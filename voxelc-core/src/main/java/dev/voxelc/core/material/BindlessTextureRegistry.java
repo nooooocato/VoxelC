@@ -26,6 +26,8 @@ public final class BindlessTextureRegistry {
     public static final int BINDING_ALPHA_ARRAYS = 2;
     /** Permanently pinned block atlas slot. */
     public static final int BLOCK_ATLAS_SLOT = 0;
+    /** Explicit sentinel returned when a handle is invalid ({@code 0L}) or dynamic slots are exhausted. */
+    public static final int INVALID_SLOT = -1;
     /** Deferred reclamation delay in frames ({@code FRAMES_IN_FLIGHT = 3}). */
     public static final int FRAMES_IN_FLIGHT = 3;
 
@@ -99,17 +101,17 @@ public final class BindlessTextureRegistry {
 
     /**
      * Registers or updates a dynamic texture key. Rejects {@code 0L} handles without poisoning the cache,
-     * falling back to {@link #BLOCK_ATLAS_SLOT}.
+     * returning {@link #INVALID_SLOT} ({@code -1}) on invalid handles or slot exhaustion.
      *
      * @param textureKey      texture key
      * @param imageViewHandle {@code VkImageView} handle
      * @param samplerHandle   {@code VkSampler} handle
-     * @return assigned bindless slot index ({@code 0} on invalid handle or exhaustion)
+     * @return assigned bindless slot index, or {@link #INVALID_SLOT} ({@code -1}) on invalid handle or exhaustion
      */
     public int registerOrUpdate(String textureKey, long imageViewHandle, long samplerHandle) {
         Objects.requireNonNull(textureKey, "textureKey");
         if (imageViewHandle == 0L || samplerHandle == 0L) {
-            return BLOCK_ATLAS_SLOT;
+            return INVALID_SLOT;
         }
         BindingEntry existing = activeByKey.get(textureKey);
         if (existing != null) {
@@ -123,7 +125,7 @@ public final class BindlessTextureRegistry {
 
         int slot = allocateDynamicSlot();
         if (slot < 0) {
-            return BLOCK_ATLAS_SLOT;
+            return INVALID_SLOT;
         }
         backend.updateDescriptorSlot(slot, imageViewHandle, samplerHandle);
         activeByKey.put(textureKey, new BindingEntry(slot, imageViewHandle, samplerHandle));

@@ -102,6 +102,9 @@ final class GeneralQuadCodec {
             IntUnaryOperator materialCutoutMaskLookup) {
         Objects.requireNonNull(quad, "quad");
         Objects.requireNonNull(materialCutoutMaskLookup, "materialCutoutMaskLookup");
+        if (GeneralQuadLayout.isCameraRelative(quad.packedMeta())) {
+            return 0;
+        }
         if (GeneralQuadLayout.hasBakedVertexLight(quad.packedMeta())) {
             return GeneralQuadLayout.packedCutoutMaskId(quad.packedLight());
         }

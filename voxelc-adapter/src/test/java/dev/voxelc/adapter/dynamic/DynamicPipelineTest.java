@@ -1,6 +1,7 @@
 package dev.voxelc.adapter.dynamic;
 
 import dev.voxelc.adapter.port.DynamicSubmissionPort;
+import dev.voxelc.adapter.render.VoxelCRegistrySync;
 import dev.voxelc.core.arena.DynamicQuadRingBuffer;
 import dev.voxelc.core.layout.GeneralQuadLayout;
 import dev.voxelc.core.material.BindlessTextureRegistry;
@@ -15,6 +16,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -123,17 +125,85 @@ final class DynamicPipelineTest {
         int slot = resolver.resolveSampler0Slot(bindings);
         assertEquals(1, slot, "Must bind Sampler0, never getFirst() (Sampler1)");
 
-        // 0L handle must fall back to slot 0 without poisoning the cache for that texture key.
+        // 0L handle or absent Sampler0 must return INVALID_SLOT (-1) without poisoning the cache.
         List<DynamicTextureResolver.SamplerBinding> zeroHandle = List.of(
                 new DynamicTextureResolver.SamplerBinding("Sampler0", "minecraft:entity/creeper", 0L, 555L)
         );
-        assertEquals(BindlessTextureRegistry.BLOCK_ATLAS_SLOT, resolver.resolveSampler0Slot(zeroHandle));
+        assertEquals(BindlessTextureRegistry.INVALID_SLOT, resolver.resolveSampler0Slot(zeroHandle));
+        assertEquals(BindlessTextureRegistry.INVALID_SLOT, resolver.resolveSampler0Slot(List.of()));
 
         List<DynamicTextureResolver.SamplerBinding> validHandle = List.of(
                 new DynamicTextureResolver.SamplerBinding("Sampler0", "minecraft:entity/creeper", 666L, 555L)
         );
         assertEquals(2, resolver.resolveSampler0Slot(validHandle),
                 "Previously rejected 0L key must register normally once valid handles arrive");
+    }
+
+    @Test
+    void configureBatchRejectsNegativeAndOutOfBoundsTextureSlots() {
+        DynamicQuadRingBuffer ring = new DynamicQuadRingBuffer((_, _, _) -> { }, 16);
+        DynamicVertexConsumer consumer = new DynamicVertexConsumer(ring);
+
+        assertThrows(IllegalArgumentException.class, () -> consumer.configureBatch(
+                GeneralQuadLayout.LAYER_OPAQUE, GeneralQuadLayout.ALPHA_CUTOFF_NONE,
+                false, false, -1, 0, 0));
+        assertThrows(IllegalArgumentException.class, () -> consumer.configureBatch(
+                GeneralQuadLayout.LAYER_OPAQUE, GeneralQuadLayout.ALPHA_CUTOFF_NONE,
+                false, false, BindlessTextureRegistry.MAX_SLOTS, 0, 0));
+    }
+
+    @Test
+    void stream2FeatureCaptureGuardsHandUploadAndPhaseTransitions() {
+        FakeDynamicQuadRingBackend dynamicBackend = new FakeDynamicQuadRingBackend();
+        VoxelCRegistrySync sync = new VoxelCRegistrySync(dynamicBackend);
+        sync.attachBindlessBackend(new RecordingBindlessBackend());
+        try {
+            Stream2FeatureCapture.reset();
+
+            // Simulate world 3D capture recording 1 quad and closing before GPU execution.
+            Stream2FeatureCapture.beginFrame(sync, 10L, true);
+            assertTrue(Stream2FeatureCapture.isCaptureActive());
+            sync.dynamicQuadRing().appendQuadRaw(
+                    0f, 0f, 0f, 0, 1f, 0f, 0f, -1, 0f, 1f, 0f, 0,
+                    0f, 0f, 1f, 0f, 0f, 1f, 0, 0);
+            Stream2FeatureCapture.finishCaptureForFrame();
+            assertFalse(Stream2FeatureCapture.isCaptureActive());
+
+            // Non-suppressed debug view skips beginHandFrame(): finishHandCaptureAndUpload() MUST be a no-op
+            // and must NOT re-upload world quads [0..1) as hand geometry.
+            int uploadsBefore = dynamicBackend.uploads().size();
+            Stream2FeatureCapture.HandCaptureRange skipped = Stream2FeatureCapture.finishHandCaptureAndUpload();
+            assertEquals(Stream2FeatureCapture.HandCaptureRange.EMPTY, skipped);
+            assertEquals(uploadsBefore, dynamicBackend.uploads().size());
+
+            // Calling finishHandCaptureAndUpload() during WORLD_3D must also be a no-op without mutating phase.
+            Stream2FeatureCapture.beginFrame(sync, 11L, true);
+            assertEquals(Stream2FeatureCapture.HandCaptureRange.EMPTY,
+                    Stream2FeatureCapture.finishHandCaptureAndUpload());
+            assertTrue(Stream2FeatureCapture.isCaptureActive(),
+                    "WORLD_3D capturePhase must not be cleared by a stray finishHandCaptureAndUpload() call");
+            Stream2FeatureCapture.finishCaptureForFrame();
+
+            // beginHandFrame() MUST refuse to open when frameIndex does not match last beginFrame() (frame-1/reload guard).
+            assertEquals(0, Stream2FeatureCapture.beginHandFrame(sync, 12L, true));
+            assertFalse(Stream2FeatureCapture.isCaptureActive());
+
+            // Matching frameIndex opens FIRST_PERSON_HAND, and captureParticles() MUST reject FIRST_PERSON_HAND.
+            sync.dynamicQuadRing().appendQuadRaw(
+                    0f, 0f, 0f, 0, 1f, 0f, 0f, -1, 0f, 1f, 0f, 0,
+                    0f, 0f, 1f, 0f, 0f, 1f, 0, 0);
+            int handOffset = Stream2FeatureCapture.beginHandFrame(sync, 11L, true);
+            assertEquals(1, handOffset);
+            assertTrue(Stream2FeatureCapture.isCaptureActive());
+            assertFalse(Stream2FeatureCapture.captureParticles(
+                    List.of(new net.minecraft.client.renderer.feature.QuadParticleFeatureRenderer.Submit(
+                            null, false))));
+            Stream2FeatureCapture.HandCaptureRange handRange = Stream2FeatureCapture.finishHandCaptureAndUpload();
+            assertEquals(new Stream2FeatureCapture.HandCaptureRange(1, 0), handRange);
+            assertFalse(Stream2FeatureCapture.isCaptureActive());
+        } finally {
+            Stream2FeatureCapture.reset();
+        }
     }
 
     @Test

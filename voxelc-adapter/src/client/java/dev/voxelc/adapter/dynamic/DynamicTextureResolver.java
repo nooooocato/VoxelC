@@ -50,18 +50,18 @@ public final class DynamicTextureResolver {
 
     /**
      * Locates {@code "Sampler0"} explicitly in {@code bindings} and registers or updates its
-     * bindless slot. Falls back to {@link BindlessTextureRegistry#BLOCK_ATLAS_SLOT} ({@code 0})
-     * if {@code Sampler0} is absent or carries a {@code 0L} view/sampler handle.
+     * bindless slot. Returns {@link BindlessTextureRegistry#INVALID_SLOT} ({@code -1}) if
+     * {@code Sampler0} is absent, carries a {@code 0L} view/sampler handle, or slots are exhausted.
      *
      * @param bindings ordered sampler bindings from a render type (may place {@code Sampler1} first)
-     * @return assigned bindless slot ({@code 0} on fallback)
+     * @return assigned bindless slot, or {@link BindlessTextureRegistry#INVALID_SLOT} ({@code -1})
      */
     public int resolveSampler0Slot(List<SamplerBinding> bindings) {
         Objects.requireNonNull(bindings, "bindings");
         for (SamplerBinding binding : bindings) {
             if (SAMPLER_0_NAME.equals(binding.samplerName())) {
                 if (binding.imageViewHandle() == 0L || binding.samplerHandle() == 0L) {
-                    return BindlessTextureRegistry.BLOCK_ATLAS_SLOT;
+                    return BindlessTextureRegistry.INVALID_SLOT;
                 }
                 return registry.registerOrUpdate(
                         binding.textureKey(),
@@ -69,6 +69,6 @@ public final class DynamicTextureResolver {
                         binding.samplerHandle());
             }
         }
-        return BindlessTextureRegistry.BLOCK_ATLAS_SLOT;
+        return BindlessTextureRegistry.INVALID_SLOT;
     }
 }

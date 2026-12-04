@@ -181,10 +181,18 @@ class MaterialRegistriesTest {
         RecordingBindlessBackend backend = new RecordingBindlessBackend();
         BindlessTextureRegistry bindless = new BindlessTextureRegistry(backend);
 
-        // Slot 0 pinned to uBlockAtlas; 0L handles rejected without poisoning cache
+        // Slot 0 pinned to uBlockAtlas; 0L handles rejected with INVALID_SLOT (-1) without poisoning cache
         bindless.pinBlockAtlas(100L, 200L);
-        assertEquals(0, bindless.registerOrUpdate("entity/null", 0L, 200L));
-        assertEquals(0, bindless.registerOrUpdate("entity/null", 100L, 0L));
+        assertEquals(BindlessTextureRegistry.INVALID_SLOT, bindless.registerOrUpdate("entity/null", 0L, 200L));
+        assertEquals(BindlessTextureRegistry.INVALID_SLOT, bindless.registerOrUpdate("entity/null", 100L, 0L));
+
+        // Slot exhaustion also returns INVALID_SLOT (-1) rather than silently aliasing slot 0
+        BindlessTextureRegistry fullRegistry = new BindlessTextureRegistry(new RecordingBindlessBackend());
+        for (int i = 1; i < BindlessTextureRegistry.MAX_SLOTS; i++) {
+            assertEquals(i, fullRegistry.registerOrUpdate("tex/" + i, 1000L + i, 2000L + i));
+        }
+        assertEquals(BindlessTextureRegistry.INVALID_SLOT,
+                fullRegistry.registerOrUpdate("tex/overflow", 99_999L, 88_888L));
 
         int s1 = bindless.registerOrUpdate("entity/creeper", 101L, 201L);
         assertEquals(1, s1);

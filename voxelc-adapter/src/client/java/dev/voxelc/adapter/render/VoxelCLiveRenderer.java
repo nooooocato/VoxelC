@@ -526,7 +526,7 @@ public final class VoxelCLiveRenderer implements AutoCloseable {
                 || !controller.viewMode().isEnabled()) {
             return;
         }
-        Stream2FeatureCapture.beginHandFrame(gpuBridge.registrySync(), suppressVanillaHand);
+        Stream2FeatureCapture.beginHandFrame(gpuBridge.registrySync(), frameIndex, suppressVanillaHand);
     }
 
     /** Closes First-Person Hand Stream 2 capture and dispatches the isolated hand GPU sub-frame. */

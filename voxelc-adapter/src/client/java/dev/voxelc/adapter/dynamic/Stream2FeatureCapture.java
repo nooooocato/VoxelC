@@ -87,6 +87,7 @@ public final class Stream2FeatureCapture {
     private static volatile CapturePhase capturePhase = CapturePhase.NONE;
     private static volatile boolean suppressVanillaDraws;
     private static volatile int handStartQuadOffset;
+    private static volatile long lastWorldBeginFrameIndex = -1L;
     private static final List<MinecraftDynamicVertexConsumer> consumerPool = new ArrayList<>();
     private static final Map<RenderType, MinecraftDynamicVertexConsumer> activeByRenderType = new IdentityHashMap<>();
     private static final Map<RenderType, BatchConfig> renderTypeConfigCache = new IdentityHashMap<>();
@@ -118,15 +119,18 @@ public final class Stream2FeatureCapture {
         usedConsumersThisFrame = 0;
         handStartQuadOffset = 0;
         sync.beginDynamicFrame(frameIndex);
+        lastWorldBeginFrameIndex = frameIndex;
         capturePhase = CapturePhase.WORLD_3D;
     }
 
     /**
      * Opens the post-world First-Person Hand capture sub-window in {@code GameRenderer.renderItemInHand}
-     * without clearing world Stream 2 quads recorded earlier in the same frame.
+     * without clearing world Stream 2 quads recorded earlier in the same frame. Refuses to open if
+     * {@link #beginFrame} did not run for the same {@code frameIndex}.
      */
-    public static int beginHandFrame(VoxelCRegistrySync sync, boolean suppressVanilla) {
-        if (sync == null || !sync.isBindlessBackendAttached() || particleConsumer == null) {
+    public static int beginHandFrame(VoxelCRegistrySync sync, long frameIndex, boolean suppressVanilla) {
+        if (sync == null || !sync.isBindlessBackendAttached() || particleConsumer == null
+                || activeSync != sync || lastWorldBeginFrameIndex != frameIndex) {
             capturePhase = CapturePhase.NONE;
             suppressVanillaDraws = false;
             return 0;
@@ -168,6 +172,9 @@ public final class Stream2FeatureCapture {
      * and closes the hand capture window so {@code ScreenEffectRenderer} afterward runs untouched.
      */
     public static HandCaptureRange finishHandCaptureAndUpload() {
+        if (capturePhase != CapturePhase.FIRST_PERSON_HAND) {
+            return HandCaptureRange.EMPTY;
+        }
         capturePhase = CapturePhase.NONE;
         flushAndResetActiveConsumers();
         VoxelCRegistrySync sync = activeSync;
@@ -207,6 +214,7 @@ public final class Stream2FeatureCapture {
         particleConsumer = null;
         suppressVanillaDraws = false;
         handStartQuadOffset = 0;
+        lastWorldBeginFrameIndex = -1L;
     }
 
     /** @return {@code true} if Stream 2 capture is currently active inside 3D world or hand rendering. */
@@ -305,7 +313,8 @@ public final class Stream2FeatureCapture {
      * @return {@code true} if all non-empty particle layers were captured and vanilla should be suppressed
      */
     public static boolean captureParticles(List<QuadParticleFeatureRenderer.Submit> submits) {
-        if (!isCaptureActive() || submits == null || submits.isEmpty()) {
+        if (capturePhase != CapturePhase.WORLD_3D || activeSync == null || particleConsumer == null
+                || submits == null || submits.isEmpty()) {
             return false;
         }
         VoxelCRegistrySync sync = activeSync;
@@ -609,9 +618,6 @@ public final class Stream2FeatureCapture {
         if (viewHandle == 0L || samplerHandle == 0L) {
             return -1;
         }
-        int slot = sync.bindlessTextureRegistry().registerOrUpdate(location.toString(), viewHandle, samplerHandle);
-        return slot == BindlessTextureRegistry.BLOCK_ATLAS_SLOT && !location.getPath().contains("blocks")
-                ? -1
-                : slot;
+        return sync.bindlessTextureRegistry().registerOrUpdate(location.toString(), viewHandle, samplerHandle);
     }
 }

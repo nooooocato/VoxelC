@@ -1,16 +1,16 @@
 # Implementation Plan: RenderGraph Production Unification, Dead-Code Purge & Core Runtime Slimming (Track B)
 
-## Phase 1: 补齐 `RenderGraph` 真实生产拓扑与零分配 `RenderGraphExecutor`
+## Phase 1: 补齐 `RenderGraph` 真实生产拓扑与零分配 `RenderGraphExecutor` [checkpoint: 7ac823b]
 *Goal: 修复 `VIS_BUFFER` 越界计算，建模双级合并 SPD `HIZ_BUILD`、9 路 Indirect Dispatch、Phase-2 中途 `TRANSFER` 与 3 处蓄意省屏障链路，实现条件跳过零 VVL 报错的 `RuntimeResourceStateTracker`。*
 
 - [x] Task: 修复 `CanonicalResource.VIS_BUFFER` 并扩展生产资源目录、Stage 序与 `DispatchRule` (`69a2292`)
   - [x] 编写失败单测覆盖：`VIS_BUFFER` 按 `totalTiles * 1024 * 8` 精确对齐（消除 1080p 122 KB 溢出）；全量瞬态与外部导入资源注册；双级合并 SPD `HIZ_BUILD`（Stage A `mips 0..4` + 条件 Stage B `mips > 5` + 24B Push Constants）；9 路 `READ_INDIRECT_ARGS`（含视口相关 `(4+mips)*16` 与 `(5+mips)*16` 偏移）；Pre-Frame 与 Phase-2 中途 `TRANSFER` 节点排序（确保 Phase 2 绝不排到 Phase-1 `RASTER_LARRABEE` 之前）及 Hand SubGraph 复用
   - [x] 扩展 `CanonicalResource` / `EngineGraphResource`、`ResourceAccessMode`（新增 `READ_INDIRECT_ARGS` 与并发/不相交写语义）、`RenderStageId`、`DispatchRule`、`RenderPassSpec` 与 `RenderGraph`
-- [~] Task: 新建零分配 `RenderGraphExecutor` + `RuntimeResourceStateTracker` 并修复每绑定 Sampler Layout
-  - [~] 编写失败单测覆盖：动态跳过 `QUAD_SETUP_GENERAL` / `QUAD_SETUP_DYNAMIC` / Phase 2 / `BLIT_GENERAL` / `ENV_SKY_CLOUDS` / Hand 时，平面数组 `RuntimeResourceStateTracker` 仍输出精确 `oldLayout -> newLayout` 与 `WRITE -> READ` 屏障（无 RAR 漏屏障与 `oldLayout` 失配），同时保留 3 处蓄意零屏障链路（Setup 三连、Opaque->Cutout 光栅、`BLIT_VOXEL -> BLIT_GENERAL`）
-  - [ ] 实现 `RenderGraphExecutor`（动态从 `ComputePassId.descriptorPlan()` 推导资源读依赖，不触碰 `ComputePassId.java`；补齐 `HIZ_BUILD` 多 mip 存储图像绑定；接入 `ENV_SKY_CLOUDS` 与 `HAND_SUBFRAME` GPU Timestamp；将 `Sync2BarrierEmitter` 委托至 `VulkanSync2::cmdPipelineBarrier2`），并将 `PushDescriptorWriter` 升级为逐 Sampler 绑定记录真实 `VkImageLayout`
-- [ ] Task: Phase Verification & Checkpoint (Refer to `conductor/workflow.md`)
-  - [ ] 运行 `./gradlew :voxelc-core:test` 验证 `RenderGraph` 编译、动态跳过屏障与零分配单测全绿
+- [x] Task: 新建零分配 `RenderGraphExecutor` + `RuntimeResourceStateTracker` 并修复每绑定 Sampler Layout (`7ac823b`)
+  - [x] 编写失败单测覆盖：动态跳过 `QUAD_SETUP_GENERAL` / `QUAD_SETUP_DYNAMIC` / Phase 2 / `BLIT_GENERAL` / `ENV_SKY_CLOUDS` / Hand 时，平面数组 `RuntimeResourceStateTracker` 仍输出精确 `oldLayout -> newLayout` 与 `WRITE -> READ` 屏障（无 RAR 漏屏障与 `oldLayout` 失配），同时保留 3 处蓄意零屏障链路（Setup 三连、Opaque->Cutout 光栅、`BLIT_VOXEL -> BLIT_GENERAL`）
+  - [x] 实现 `RenderGraphExecutor`（动态从 `ComputePassId.descriptorPlan()` 推导资源读依赖，不触碰 `ComputePassId.java`；补齐 `HIZ_BUILD` 多 mip 存储图像绑定；接入 `ENV_SKY_CLOUDS` 与 `HAND_SUBFRAME` GPU Timestamp；将 `Sync2BarrierEmitter` 委托至 `VulkanSync2::cmdPipelineBarrier2`），并将 `PushDescriptorWriter` 升级为逐 Sampler 绑定记录真实 `VkImageLayout`
+- [x] Task: Phase Verification & Checkpoint (Refer to `conductor/workflow.md`) (`7ac823b`)
+  - [x] 运行 `./gradlew :voxelc-core:test` 验证 `RenderGraph` 编译、动态跳过屏障与零分配单测全绿
 
 ## Phase 2: `VulkanFrameExecutor` 生产切换、死代码连根清剿与动态环修复
 *Goal: 用 `RenderGraphExecutor` 全面接管 World / Hi-Z / Sky / Hand 生产执行，连根删除 `ComputeDispatchTemplate` 家族 5 个死类 + `StagingTransferBuffer`，并修复 `VulkanDynamicQuadRing` 全部 5 处缺陷。*

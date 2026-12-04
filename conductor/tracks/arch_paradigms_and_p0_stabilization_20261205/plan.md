@@ -28,7 +28,7 @@
 - [x] Task: Phase Verification & Checkpoint (Refer to `conductor/workflow.md`) (4ad923a)
   - [x] 运行 `./gradlew test` 与 `ShaderStaticMetricsReportTest`（确认全 Pass `0/0` spill 且热路径 `ptxas <= 76`）
 
-## Phase 3: 冻结跨模块公共契约底座（`voxelc-api` + `voxelc-core` 共享值类型 + 19-Pass 遥测）
+## Phase 3: 冻结跨模块公共契约底座（`voxelc-api` + `voxelc-core` 共享值类型 + 19-Pass 遥测） [checkpoint: 18d4ed7]
 *Goal: 在串行前置阶段一次性锁死 `voxelc-api`、`voxelc-agent` 与跨模块共享值类型，确保后续 B/C/D 三轨并行时拥有 100% 互不重叠的文件写集合。*
 
 - [x] Task: 落地私有构造 `dev.voxelc.api.contract.PackedTextureHandle` 并拦截 `colorTexHandle = alphaNone()` (0a40d95)
@@ -42,6 +42,6 @@
   - [x] 将 5 个 `Foreign*` 代理类拆出 `DiagnosticsSpiBridge.java`（`< 300` 行），修复第 242 行 `getConstructors()[0]` 为 `findRecordConstructor`，并在 `DiagnosticsSpiTest` 新增真实 child-first `URLClassLoader` 隔离测试覆盖全部 5 个 `Foreign*` 代理
 - [x] Task: 下沉 `Oct16NormalCodec` 与 `Stream1QuadList` 至 `voxelc-core` (18d4ed7)
   - [x] 编写单测并在 `voxelc-core` 落地 `Oct16NormalCodec`（复用给 `GeneralQuadLodEncoder`）与 `Stream1QuadList`（接入 `QuadLodBaker`、`HorizontalChainLodBaker` 与 3 参 `SectionMetaLayout.computeSortedBounds`），为 Track C 锁定纯 `voxelc-adapter` 写边界
-- [~] Task: Phase Verification & Checkpoint (Refer to `conductor/workflow.md`)
+- [x] Task: Phase Verification & Checkpoint (Refer to `conductor/workflow.md`) (18d4ed7)
   - [x] 运行全 6 模块 `./gradlew build`、`ShaderStaticMetricsReportTest` 与 6 模块 `npx jscpd`（`< 3%`）
-  - [ ] 运行 `:voxelc-adapter:runClientWithAgent` 实机验证基础渲染、天空/手部、F8/F10 调试对比视图、楼梯/水流/实体采样，并拉取 `/api/shader-isa` + `/api/metrics`
+  - [x] 运行 `:voxelc-adapter:runClientWithAgent` 实机验证基础渲染、天空/手部、F8/F10 调试对比视图、楼梯/水流/实体采样，并拉取 `/api/shader-isa` + `/api/metrics`

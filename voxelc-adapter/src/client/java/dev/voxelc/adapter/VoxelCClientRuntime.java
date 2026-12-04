@@ -9,8 +9,8 @@ import dev.voxelc.adapter.config.VoxelCOptions;
 import dev.voxelc.adapter.control.VoxelCControlController;
 import dev.voxelc.adapter.control.VoxelCKeybinds;
 import dev.voxelc.adapter.debug.CrosshairRenderInspector;
+import dev.voxelc.adapter.dynamic.DynamicFrameCaptureSession;
 import dev.voxelc.adapter.dynamic.MinecraftHostModelPort;
-import dev.voxelc.adapter.dynamic.Stream2FeatureCapture;
 import dev.voxelc.adapter.hud.CompactF3HudFormatter;
 import dev.voxelc.adapter.hud.F3LinePadder;
 import dev.voxelc.adapter.render.ShaderPipelineManager;
@@ -83,6 +83,7 @@ public final class VoxelCClientRuntime implements AutoCloseable {
     private final RenderpearlCameraExtractor cameraExtractor;
     private final SkyAndCloudExtractor skyAndCloudExtractor;
     private final SectionCompileHooks sectionCompileHooks;
+    private final DynamicFrameCaptureSession dynamicCaptureSession;
     private final VoxelCLiveRenderer liveRenderer;
     private final VoxelCKeybinds keybinds;
     private volatile boolean closed;
@@ -100,6 +101,7 @@ public final class VoxelCClientRuntime implements AutoCloseable {
         this.cameraExtractor = new RenderpearlCameraExtractor();
         this.skyAndCloudExtractor = new SkyAndCloudExtractor();
         this.sectionCompileHooks = new SectionCompileHooks();
+        this.dynamicCaptureSession = new DynamicFrameCaptureSession();
 
         VoxelCLiveRenderer[] rendererRef = new VoxelCLiveRenderer[1];
         VoxelCControlController[] controllerRef = new VoxelCControlController[1];
@@ -158,11 +160,13 @@ public final class VoxelCClientRuntime implements AutoCloseable {
         this.liveRenderer = compilerFactory != null
                 ? new VoxelCLiveRenderer(
                         this.controller, graphicsPort, this.terrainCoordinator,
-                        this.cameraExtractor, this.skyAndCloudExtractor, this.sectionCompileHooks,
+                        this.cameraExtractor, this.skyAndCloudExtractor,
+                        this.sectionCompileHooks, this.dynamicCaptureSession,
                         compilerFactory, nanoTimeSupplier)
                 : new VoxelCLiveRenderer(
                         this.controller, graphicsPort, this.terrainCoordinator,
-                        this.cameraExtractor, this.skyAndCloudExtractor, this.sectionCompileHooks,
+                        this.cameraExtractor, this.skyAndCloudExtractor,
+                        this.sectionCompileHooks, this.dynamicCaptureSession,
                         gameDir);
         rendererRef[0] = this.liveRenderer;
 
@@ -194,21 +198,15 @@ public final class VoxelCClientRuntime implements AutoCloseable {
                 this.controller::rebuildSections);
 
         this.hostModelPort = new MinecraftHostModelPort(
-                nullPlaceholder(),
+                this.liveRenderer.dynamicCollectionController(),
                 () -> dev.voxelc.adapter.world.BlockMaterialRegistry.shared().version(),
-                () -> { });
+                this.dynamicCaptureSession::invalidateCache);
 
         this.keybinds = registerLiveKeybinds ? VoxelCKeybinds.register() : null;
         if (registerLiveKeybinds) {
             DiagnosticsSpi.registerControlHost(this.controller);
             DiagnosticsSpi.discoverFromServiceLoader();
         }
-    }
-
-    private dev.voxelc.adapter.dynamic.DynamicCollectionController nullPlaceholder() {
-        return new dev.voxelc.adapter.dynamic.DynamicCollectionController(
-                new dev.voxelc.core.arena.DynamicQuadRingBuffer((_, _, _) -> { }, 1),
-                (_, d) -> d);
     }
 
     /** Creates and initializes the production {@link VoxelCClientRuntime}. */
@@ -270,6 +268,7 @@ public final class VoxelCClientRuntime implements AutoCloseable {
     public RenderpearlCameraExtractor cameraExtractor() { return cameraExtractor; }
     public SkyAndCloudExtractor skyAndCloudExtractor() { return skyAndCloudExtractor; }
     public SectionCompileHooks sectionCompileHooks() { return sectionCompileHooks; }
+    public DynamicFrameCaptureSession dynamicCaptureSession() { return dynamicCaptureSession; }
     public VoxelCLiveRenderer liveRenderer() { return liveRenderer; }
 
     public void onClientTick(Minecraft client) {
@@ -295,19 +294,20 @@ public final class VoxelCClientRuntime implements AutoCloseable {
         int height = hostClientPort.viewportHeight();
         cameraExtractor.captureFrameState(cameraRenderState, fogColor, width, height);
         skyAndCloudExtractor.captureFrameState(levelRenderState, cameraRenderState, renderSky);
-        liveRenderer.beginDynamicWorld3DCapture(isVanillaTerrainRenderSuppressed());
+        liveRenderer.beginDynamicWorld3DCapture(
+                isVanillaTerrainRenderSuppressed(), hostClientPort.isWindowIconified());
     }
 
     public void onBeforeMainPassExecute() {
         if (!closed && !isDiffCompareActive()) {
-            Stream2FeatureCapture.finishCaptureForFrame();
+            liveRenderer.finishDynamicWorld3DCapture();
             dispatchLevelRenderFrame();
         }
     }
 
     public void onAfterFrameGraphExecute() {
         if (!closed && isDiffCompareActive()) {
-            Stream2FeatureCapture.finishCaptureForFrame();
+            liveRenderer.finishDynamicWorld3DCapture();
             dispatchLevelRenderFrame();
         }
     }
@@ -321,7 +321,7 @@ public final class VoxelCClientRuntime implements AutoCloseable {
     }
 
     public void onEndWorldRender() {
-        Stream2FeatureCapture.finishCaptureForFrame();
+        liveRenderer.endDynamicFrameOrAbort();
     }
 
     public void captureLevelProjectionMatrix(Matrix4f projection) {
@@ -411,20 +411,20 @@ public final class VoxelCClientRuntime implements AutoCloseable {
     }
 
     public boolean captureParticles(List<QuadParticleFeatureRenderer.Submit> submits) {
-        return Stream2FeatureCapture.captureParticles(submits);
+        return dynamicCaptureSession.captureParticles(submits);
     }
 
     public VertexConsumer tryCaptureSuppressed(FeatureRenderer<?> renderer, RenderType renderType) {
-        return Stream2FeatureCapture.tryCaptureSuppressed(renderer, renderType);
+        return dynamicCaptureSession.tryCaptureSuppressed(renderer, renderType);
     }
 
     public VertexConsumer wrapTeeIfActive(
             FeatureRenderer<?> renderer, RenderType renderType, VertexConsumer original) {
-        return Stream2FeatureCapture.wrapTeeIfActive(renderer, renderType, original);
+        return dynamicCaptureSession.wrapTeeIfActive(renderer, renderType, original);
     }
 
     public void flushDynamicBatch() {
-        Stream2FeatureCapture.flushCurrentBatch();
+        dynamicCaptureSession.flushCurrentBatch();
     }
 
     @Override

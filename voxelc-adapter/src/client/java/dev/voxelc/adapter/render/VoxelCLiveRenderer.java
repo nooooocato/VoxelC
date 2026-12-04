@@ -6,7 +6,9 @@ import dev.voxelc.adapter.backend.RenderpearlCameraExtractor;
 import dev.voxelc.adapter.backend.SkyAndCloudExtractor;
 import dev.voxelc.adapter.backend.vulkan.RenderpearlVulkanBackendPort;
 import dev.voxelc.adapter.control.VoxelCControlController;
-import dev.voxelc.adapter.dynamic.Stream2FeatureCapture;
+import dev.voxelc.adapter.dynamic.DynamicCollectionController;
+import dev.voxelc.adapter.dynamic.DynamicFrameCaptureSession;
+import dev.voxelc.adapter.dynamic.Stream2ConsumerPool;
 import dev.voxelc.adapter.hud.CompactF3HudFormatter;
 import dev.voxelc.adapter.world.SectionCompileHooks;
 import dev.voxelc.adapter.world.TerrainCoordinator;
@@ -52,6 +54,7 @@ public final class VoxelCLiveRenderer implements AutoCloseable {
     private final RenderpearlCameraExtractor cameraExtractor;
     private final SkyAndCloudExtractor skyAndCloudExtractor;
     private final SectionCompileHooks sectionCompileHooks;
+    private final DynamicFrameCaptureSession dynamicCaptureSession;
     private final LongSupplier nanoTimeSupplier;
     private final ShaderPipelineManager shaderManager;
     private final VoxelCGpuBridge gpuBridge;
@@ -89,19 +92,22 @@ public final class VoxelCLiveRenderer implements AutoCloseable {
             VoxelCControlController controller, HostGraphicsPort backendPort,
             TerrainCoordinator terrainCoordinator, Path gameDirectory) {
         this(controller, backendPort, terrainCoordinator,
-                new RenderpearlCameraExtractor(), new SkyAndCloudExtractor(), new SectionCompileHooks(),
+                new RenderpearlCameraExtractor(), new SkyAndCloudExtractor(),
+                new SectionCompileHooks(), new DynamicFrameCaptureSession(),
                 gameDirectory);
     }
 
-    /** Creates a live renderer with runtime-owned extractors and section compile hooks. */
+    /** Creates a live renderer with runtime-owned extractors, compile hooks, and dynamic FSM session. */
     public VoxelCLiveRenderer(
             VoxelCControlController controller, HostGraphicsPort backendPort,
             TerrainCoordinator terrainCoordinator,
             RenderpearlCameraExtractor cameraExtractor,
             SkyAndCloudExtractor skyAndCloudExtractor,
             SectionCompileHooks sectionCompileHooks,
+            DynamicFrameCaptureSession dynamicCaptureSession,
             Path gameDirectory) {
-        this(controller, backendPort, terrainCoordinator, cameraExtractor, skyAndCloudExtractor, sectionCompileHooks,
+        this(controller, backendPort, terrainCoordinator, cameraExtractor, skyAndCloudExtractor,
+                sectionCompileHooks, dynamicCaptureSession,
                 ShaderPipelineManager.openArtifactCache(gameDirectory), System::nanoTime);
     }
 
@@ -111,9 +117,11 @@ public final class VoxelCLiveRenderer implements AutoCloseable {
             RenderpearlCameraExtractor cameraExtractor,
             SkyAndCloudExtractor skyAndCloudExtractor,
             SectionCompileHooks sectionCompileHooks,
+            DynamicFrameCaptureSession dynamicCaptureSession,
             ShaderArtifactCache artifactCache,
             LongSupplier nanoTimeSupplier) {
-        this(controller, backendPort, terrainCoordinator, cameraExtractor, skyAndCloudExtractor, sectionCompileHooks,
+        this(controller, backendPort, terrainCoordinator, cameraExtractor, skyAndCloudExtractor,
+                sectionCompileHooks, dynamicCaptureSession,
                 ShaderPipelineManager.diskCachingCompilerFactory(artifactCache), nanoTimeSupplier, artifactCache);
     }
 
@@ -123,11 +131,12 @@ public final class VoxelCLiveRenderer implements AutoCloseable {
             TerrainCoordinator terrainCoordinator, Supplier<ShaderCompilerBackend> compilerFactory,
             LongSupplier nanoTimeSupplier) {
         this(controller, backendPort, terrainCoordinator,
-                new RenderpearlCameraExtractor(), new SkyAndCloudExtractor(), new SectionCompileHooks(),
+                new RenderpearlCameraExtractor(), new SkyAndCloudExtractor(),
+                new SectionCompileHooks(), new DynamicFrameCaptureSession(),
                 compilerFactory, nanoTimeSupplier, null);
     }
 
-    /** Creates a live renderer with injectable extractors, compiler factory, and clock. */
+    /** Creates a live renderer with injectable extractors, compile hooks, compiler factory, and clock. */
     public VoxelCLiveRenderer(
             VoxelCControlController controller, HostGraphicsPort backendPort,
             TerrainCoordinator terrainCoordinator,
@@ -136,8 +145,23 @@ public final class VoxelCLiveRenderer implements AutoCloseable {
             SectionCompileHooks sectionCompileHooks,
             Supplier<ShaderCompilerBackend> compilerFactory,
             LongSupplier nanoTimeSupplier) {
-        this(controller, backendPort, terrainCoordinator, cameraExtractor, skyAndCloudExtractor, sectionCompileHooks,
+        this(controller, backendPort, terrainCoordinator, cameraExtractor, skyAndCloudExtractor,
+                sectionCompileHooks, new DynamicFrameCaptureSession(),
                 compilerFactory, nanoTimeSupplier, null);
+    }
+
+    /** Creates a live renderer with full runtime-owned collaborators for testing and production. */
+    public VoxelCLiveRenderer(
+            VoxelCControlController controller, HostGraphicsPort backendPort,
+            TerrainCoordinator terrainCoordinator,
+            RenderpearlCameraExtractor cameraExtractor,
+            SkyAndCloudExtractor skyAndCloudExtractor,
+            SectionCompileHooks sectionCompileHooks,
+            DynamicFrameCaptureSession dynamicCaptureSession,
+            Supplier<ShaderCompilerBackend> compilerFactory,
+            LongSupplier nanoTimeSupplier) {
+        this(controller, backendPort, terrainCoordinator, cameraExtractor, skyAndCloudExtractor,
+                sectionCompileHooks, dynamicCaptureSession, compilerFactory, nanoTimeSupplier, null);
     }
 
     private VoxelCLiveRenderer(
@@ -146,6 +170,7 @@ public final class VoxelCLiveRenderer implements AutoCloseable {
             RenderpearlCameraExtractor cameraExtractor,
             SkyAndCloudExtractor skyAndCloudExtractor,
             SectionCompileHooks sectionCompileHooks,
+            DynamicFrameCaptureSession dynamicCaptureSession,
             Supplier<ShaderCompilerBackend> compilerFactory,
             LongSupplier nanoTimeSupplier, ShaderArtifactCache artifactCache) {
         this.controller = Objects.requireNonNull(controller, "controller");
@@ -154,6 +179,7 @@ public final class VoxelCLiveRenderer implements AutoCloseable {
         this.cameraExtractor = Objects.requireNonNull(cameraExtractor, "cameraExtractor");
         this.skyAndCloudExtractor = Objects.requireNonNull(skyAndCloudExtractor, "skyAndCloudExtractor");
         this.sectionCompileHooks = Objects.requireNonNull(sectionCompileHooks, "sectionCompileHooks");
+        this.dynamicCaptureSession = Objects.requireNonNull(dynamicCaptureSession, "dynamicCaptureSession");
         this.nanoTimeSupplier = Objects.requireNonNull(nanoTimeSupplier, "nanoTimeSupplier");
         this.startNanos = nanoTimeSupplier.getAsLong();
         this.shaderManager = new ShaderPipelineManager(compilerFactory, nanoTimeSupplier, artifactCache);
@@ -161,19 +187,43 @@ public final class VoxelCLiveRenderer implements AutoCloseable {
         this.gpuBridge.registrySync().installSectionCompileHook(this.terrainCoordinator, this.sectionCompileHooks);
     }
 
+    /** Returns the Stream 2 dynamic collection controller owned by the registry sync. */
+    public DynamicCollectionController dynamicCollectionController() {
+        return gpuBridge.registrySync().dynamicCollectionController();
+    }
+
     /**
      * Opens the Stream 2 3D world dynamic capture window before Minecraft submits entities,
      * block entities, and particles for the current frame.
-     *
-     * @param suppressVanilla {@code true} to skip vanilla draws for captured dynamic geometry
      */
     public void beginDynamicWorld3DCapture(boolean suppressVanilla) {
-        if (closed || !controller.viewMode().isEnabled() || !isTerrainReadyForTakeover()) {
-            Stream2FeatureCapture.finishCaptureForFrame();
+        beginDynamicWorld3DCapture(suppressVanilla, false);
+    }
+
+    /**
+     * Opens the Stream 2 3D world dynamic capture window with minimized-window short-circuiting.
+     */
+    public void beginDynamicWorld3DCapture(boolean suppressVanilla, boolean windowIconified) {
+        boolean modeEnabled = !closed && controller.viewMode().isEnabled();
+        boolean takeoverReady = !closed && isTerrainReadyForTakeover();
+        if (!modeEnabled || !takeoverReady || windowIconified) {
+            dynamicCaptureSession.endFrameOrAbort();
             return;
         }
         syncBlockAtlasAndHandleReload();
-        Stream2FeatureCapture.beginFrame(gpuBridge.registrySync(), frameIndex + 1L, suppressVanilla);
+        dynamicCaptureSession.beginWorld3D(
+                gpuBridge.registrySync(), frameIndex + 1L, suppressVanilla,
+                takeoverReady, modeEnabled, windowIconified);
+    }
+
+    /** Flushes and uploads captured 3D world dynamic geometry right before GPU dispatch. */
+    public void finishDynamicWorld3DCapture() {
+        dynamicCaptureSession.finishWorld3DIfActive();
+    }
+
+    /** Unconditionally resets Stream 2 dynamic capture state back to {@code IDLE}. */
+    public void endDynamicFrameOrAbort() {
+        dynamicCaptureSession.endFrameOrAbort();
     }
 
     /**
@@ -186,7 +236,7 @@ public final class VoxelCLiveRenderer implements AutoCloseable {
      * @param viewportHeight active viewport height in pixels
      */
     public void onLevelRenderFrame(int viewportWidth, int viewportHeight) {
-        Stream2FeatureCapture.finishCaptureForFrame();
+        dynamicCaptureSession.finishWorld3DIfActive();
         if (closed) {
             return;
         }
@@ -371,7 +421,7 @@ public final class VoxelCLiveRenderer implements AutoCloseable {
      * clears GPU-resident sections in {@link VoxelCGpuBridge#resetWorld()}, and resets counters.
      */
     public void onWorldUnload() {
-        Stream2FeatureCapture.finishCaptureForFrame();
+        dynamicCaptureSession.endFrameOrAbort();
         long nextEpoch = resetTerrainArenaAndCaches();
         gpuBridge.registrySync().clearOnResourceReload();
         initialTakeoverReady = false;
@@ -395,7 +445,7 @@ public final class VoxelCLiveRenderer implements AutoCloseable {
     }
 
     private long resetTerrainArenaAndCaches() {
-        Stream2FeatureCapture.invalidateRenderTypeCache();
+        dynamicCaptureSession.invalidateCache();
         skyAndCloudExtractor.reset();
         cameraExtractor.reset();
         long nextEpoch = terrainCoordinator.onWorldSwitch();
@@ -554,12 +604,13 @@ public final class VoxelCLiveRenderer implements AutoCloseable {
                 || !controller.viewMode().isEnabled()) {
             return;
         }
-        Stream2FeatureCapture.beginHandFrame(gpuBridge.registrySync(), frameIndex, suppressVanillaHand);
+        dynamicCaptureSession.beginFirstPersonHand(
+                gpuBridge.registrySync(), frameIndex, suppressVanillaHand, controller.viewMode().isEnabled());
     }
 
     /** Closes First-Person Hand Stream 2 capture and dispatches the isolated hand GPU sub-frame. */
     public void endFirstPersonHand() {
-        Stream2FeatureCapture.HandCaptureRange range = Stream2FeatureCapture.finishHandCaptureAndUpload();
+        Stream2ConsumerPool.HandCaptureRange range = dynamicCaptureSession.finishHandIfActive();
         if (closed || range.quadCount() <= 0
                 || shaderManager.pipelineState() != ShaderPipelineManager.PipelineState.READY
                 || lastViewportWidth <= 0 || lastViewportHeight <= 0) {
@@ -643,6 +694,7 @@ public final class VoxelCLiveRenderer implements AutoCloseable {
     }
 
     private void recordFailure(Throwable error) {
+        dynamicCaptureSession.endFrameOrAbort();
         shaderManager.recordFailure(error, controller::onFrameThrowable);
     }
 
@@ -678,7 +730,7 @@ public final class VoxelCLiveRenderer implements AutoCloseable {
             wasVanillaCompileShortCircuited = false;
             sectionCompileHooks.setVanillaCompileShortCircuited(false);
             sectionCompileHooks.clearKnownNonEmptySections();
-            Stream2FeatureCapture.reset();
+            dynamicCaptureSession.reset();
             sectionCompileHooks.setCompileListener(null);
             gpuBridge.close();
             shaderManager.close();

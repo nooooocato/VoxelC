@@ -43,7 +43,8 @@ public final class VoxelCRegistrySync {
     private final DynamicAnimRegistry dynamicAnimRegistry = new DynamicAnimRegistry();
     private volatile DynamicQuadRingBuffer.DynamicQuadRingBackend liveDynamicBackend;
     private volatile BindlessTextureRegistry.BindlessBackend liveBindlessBackend;
-    private final DynamicQuadRingBuffer dynamicQuadRing;
+    private final DynamicQuadRingBuffer.DynamicQuadRingBackend dynamicRingBackendProxy;
+    private volatile DynamicQuadRingBuffer dynamicQuadRing;
     private final DynamicCollectionController dynamicCollectionController;
     private final BindlessTextureRegistry bindlessTextureRegistry;
     private final DynamicTextureResolver dynamicTextureResolver;
@@ -68,27 +69,34 @@ public final class VoxelCRegistrySync {
     public VoxelCRegistrySync(DynamicQuadRingBuffer.DynamicQuadRingBackend dynamicBackend) {
         Objects.requireNonNull(dynamicBackend, "dynamicBackend");
         this.liveDynamicBackend = dynamicBackend;
-        this.dynamicQuadRing = new DynamicQuadRingBuffer(
-                new DynamicQuadRingBuffer.DynamicQuadRingBackend() {
-                    @Override
-                    public void uploadSlot(int slot, ByteBuffer src, int len) {
-                        DynamicQuadRingBuffer.DynamicQuadRingBackend active =
-                                VoxelCRegistrySync.this.liveDynamicBackend;
-                        if (active != null) {
-                            active.uploadSlot(slot, src, len);
-                        }
-                    }
+        this.dynamicRingBackendProxy = new DynamicQuadRingBuffer.DynamicQuadRingBackend() {
+            @Override
+            public ByteBuffer mapSlot(int ringSlot, int capacityBytes) {
+                DynamicQuadRingBuffer.DynamicQuadRingBackend active =
+                        VoxelCRegistrySync.this.liveDynamicBackend;
+                return active != null ? active.mapSlot(ringSlot, capacityBytes) : null;
+            }
 
-                    @Override
-                    public void uploadSlotRange(int slot, ByteBuffer src, int byteOffset, int len) {
-                        DynamicQuadRingBuffer.DynamicQuadRingBackend active =
-                                VoxelCRegistrySync.this.liveDynamicBackend;
-                        if (active != null) {
-                            active.uploadSlotRange(slot, src, byteOffset, len);
-                        }
-                    }
-                },
-                DEFAULT_DYNAMIC_CAPACITY_QUADS);
+            @Override
+            public void uploadSlot(int slot, ByteBuffer src, int len) {
+                DynamicQuadRingBuffer.DynamicQuadRingBackend active =
+                        VoxelCRegistrySync.this.liveDynamicBackend;
+                if (active != null) {
+                    active.uploadSlot(slot, src, len);
+                }
+            }
+
+            @Override
+            public void uploadSlotRange(int slot, ByteBuffer src, int byteOffset, int len) {
+                DynamicQuadRingBuffer.DynamicQuadRingBackend active =
+                        VoxelCRegistrySync.this.liveDynamicBackend;
+                if (active != null) {
+                    active.uploadSlotRange(slot, src, byteOffset, len);
+                }
+            }
+        };
+        this.dynamicQuadRing = new DynamicQuadRingBuffer(
+                this.dynamicRingBackendProxy, DEFAULT_DYNAMIC_CAPACITY_QUADS);
         this.dynamicCollectionController = new DynamicCollectionController(
                 dynamicQuadRing, (_, delegate) -> delegate);
         this.bindlessTextureRegistry = new BindlessTextureRegistry(
@@ -123,9 +131,17 @@ public final class VoxelCRegistrySync {
         this.dynamicTextureResolver = new DynamicTextureResolver(this.bindlessTextureRegistry);
     }
 
-    /** Attaches the live Vulkan Stream 2 ring backend once GPU resources are initialized. */
+    /**
+     * Attaches the live Vulkan Stream 2 ring backend once GPU resources are initialized and
+     * reconstructs {@link DynamicQuadRingBuffer} so {@code mapSlot(int, int)} activates ReBAR
+     * zero-copy mapped slots.
+     */
     public void attachDynamicBackend(DynamicQuadRingBuffer.DynamicQuadRingBackend backend) {
         this.liveDynamicBackend = Objects.requireNonNull(backend, "backend");
+        DynamicQuadRingBuffer rebound = new DynamicQuadRingBuffer(
+                this.dynamicRingBackendProxy, DEFAULT_DYNAMIC_CAPACITY_QUADS);
+        this.dynamicQuadRing = rebound;
+        this.dynamicCollectionController.rebindRingBuffer(rebound);
     }
 
     /** Attaches (or detaches when {@code null}) the live Vulkan bindless descriptor backend. */

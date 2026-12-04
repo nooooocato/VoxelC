@@ -13,7 +13,7 @@
 - [x] Task: Phase Verification & Checkpoint (Refer to `conductor/workflow.md`) (15aa15f)
   - [x] 运行 `./gradlew test` 确认架构守卫全绿
 
-## Phase 2: 7 项 P0 正确性、GPU 崩溃与资源泄漏全量止血
+## Phase 2: 7 项 P0 正确性、GPU 崩溃与资源泄漏全量止血 [checkpoint: 4ad923a]
 *Goal: 逐项 TDD 复现并修复全部 7 类 P0 缺陷及其衍生陷阱（悬空 `pendingCmd` 原生崩溃、`-1 & 0xFFFF` `DEVICE_LOST`、Tier A 子精灵 UV 裁剪丢失、两轴正交退化 NaN 等）。*
 
 - [x] Task: 修复 `Stream2FeatureCapture` 阶段错位、`GeneralQuadCodec` 掩码与 Bindless `-1` 越界炸弹 (5fe9b79)
@@ -25,13 +25,13 @@
 - [x] Task: 修复 Shader P0 缺陷（`DynamicAnimFrame` `uint2`、`sky_and_clouds` NaN/UB/带宽、Tier A/B UV 分离与 `sampleTieredAlpha*`） (4ad923a)
   - [x] 编写失败契约与 SPIR-V 测试覆盖：① `DynamicAnimFrameLayout` `int` 原始位读写（拒绝 `Float.intBitsToFloat` 次正规数）与 Slang `uint2 uvOffsetA/B`；② `sky_and_clouds.slang` 中 `sampleCelestialBillboard` 两轴正交退化兜底、`evaluateOverworldSky` `rd.xz` 零向量与 `Pow(0, y)` 保护、`!isSky` 像素仅在 `cloud.a > 0.001` 时读写 `uOutColor`；③ `IGeneralAlbedoSampler` 区分 `isTierBHandle ? quadLocalUv : texUv`（保护 Tier A 楼梯/半砖/水流子区域 UV 裁剪与旋转）及 `sampleTieredAlpha*` 委托 `sampleTieredColor*.a`
   - [x] 修改 `DynamicAnimFrameLayout.java`、`v2_types.slang`、`sky_and_clouds.slang`、`material_eval.slang`、`shading_common.slang`、`quad_setup_common.slang`、`blit_general.slang`、`raster_translucent.slang`（同步更新 `DualTierSamplingAndAnimContractTest`）使测试全部转绿
-- [~] Task: Phase Verification & Checkpoint (Refer to `conductor/workflow.md`)
+- [x] Task: Phase Verification & Checkpoint (Refer to `conductor/workflow.md`) (4ad923a)
   - [x] 运行 `./gradlew test` 与 `ShaderStaticMetricsReportTest`（确认全 Pass `0/0` spill 且热路径 `ptxas <= 76`）
 
 ## Phase 3: 冻结跨模块公共契约底座（`voxelc-api` + `voxelc-core` 共享值类型 + 19-Pass 遥测）
 *Goal: 在串行前置阶段一次性锁死 `voxelc-api`、`voxelc-agent` 与跨模块共享值类型，确保后续 B/C/D 三轨并行时拥有 100% 互不重叠的文件写集合。*
 
-- [ ] Task: 落地私有构造 `dev.voxelc.api.contract.PackedTextureHandle` 并拦截 `colorTexHandle = alphaNone()`
+- [~] Task: 落地私有构造 `dev.voxelc.api.contract.PackedTextureHandle` 并拦截 `colorTexHandle = alphaNone()`
   - [ ] 编写 `PackedTextureHandleTest`（覆盖私有构造器封装、Tier A 6-bit `poolId` / 24-bit `baseLayer`、Tier B `< 4096` 校验、`fromWireBits` 校验第 30 位保留位为 `0`、`requireColorHandle()` 拒绝 `0xFFFFFFFF` 防止 GPU 越界访问 `16,777,215` 槽）
   - [ ] 实现 `PackedTextureHandle` 并迁移 `MaterialEntryLayout`（修正 `[30:24]` 注释为 `[29:24]`）、`MaterialVariantLayout`、`MaterialTable`、`TierATextureArrayPoolManager.LayerAllocation`、`BlockMaterialRegistry` 及相关测试
 - [ ] Task: 冻结 `dev.voxelc.api.host` 4-Port 纯 JDK 25 契约与 `VulkanHostGraphicsPort`

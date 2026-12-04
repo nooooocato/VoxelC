@@ -5,14 +5,15 @@
 - $env:PATH = "$env:JAVA_HOME\bin;$env:PATH"
 
 ## Project Context
-Read [conductor/index.md](conductor/index.md) before making architectural or workflow decisions.
+Read [conductor/index.md](conductor/index.md) and [conductor/architecture-paradigms.md](conductor/architecture-paradigms.md) before making architectural or workflow decisions.
 
 ## Module Boundary Guardrails
-1. **`voxelc-api`**: JDK 25 stdlib only. Never depend on Minecraft, Fabric, LWJGL, `voxelc-core`, `voxelc-shader-compiler`, or `voxelc-agent`.
-2. **`voxelc-shader-compiler`**: Pure shader compiler module. Zero dependency on Vulkan, LWJGL, Minecraft, Fabric, `voxelc-api`, `voxelc-core`, `voxelc-adapter`, or `voxelc-agent`. `io.github.refux.slang` is strictly confined to `dev.voxelc.compiler.backend.refux`.
-3. **`voxelc-core`**: Depends on `voxelc-api` and `voxelc-shader-compiler`. Never import `net.minecraft.*`, `com.mojang.*`, Fabric API, `voxelc-agent`, or `io.github.refux.slang.*`. All Minecraft data must cross the boundary as pure DTOs.
-4. **`voxelc-adapter`**: Consolidate Mixins behind pure adapter ports. Never depend on `voxelc-agent` or `io.github.refux.slang.*`.
-5. **`voxelc-agent`**: Standalone `-javaagent` JAR depending on `voxelc-api` and JDK 25 APIs only (Class-File API, `ScopedValue`, FFM, `jdk.httpserver`; no JFR).
+1. **`voxelc-api`**: JDK 25 stdlib only. Pure platform-independent shared contract foundation (`dev.voxelc.api` external SPIs, `dev.voxelc.api.host` internal 4-Port interfaces, `dev.voxelc.api.contract` immutable value objects). Never depend on Minecraft, Fabric, LWJGL, `voxelc-core`, `voxelc-shader-compiler`, `voxelc-texture`, or `voxelc-agent`.
+2. **`voxelc-texture`**: Stateless offline texture processing pipeline depending only on `voxelc-api`, `lwjgl-ktx`/`lwjgl-core`, and SLF4J. Zero dependency on Vulkan, Minecraft, Fabric, or `voxelc-core`.
+3. **`voxelc-shader-compiler`**: Pure shader compiler module. Zero dependency on Vulkan, LWJGL, Minecraft, Fabric, `voxelc-api`, `voxelc-core`, `voxelc-adapter`, or `voxelc-agent`. `io.github.refux.slang` is strictly confined to `dev.voxelc.compiler.backend.refux`.
+4. **`voxelc-core`**: Depends on `voxelc-api` and `voxelc-shader-compiler`. Never import `net.minecraft.*`, `com.mojang.*`, Fabric API, `voxelc-agent`, or `io.github.refux.slang.*`. All Minecraft data must cross the boundary via the 4-Port contracts and pure DTOs. Prohibit direct `VK13.vkCmdPipelineBarrier2` calls outside `VulkanSync2` and `Sync2BarrierEmitter`.
+5. **`voxelc-adapter`**: Consolidate Mixins behind `ClientFrameLifecycleBridge` and the 4-Port boundary (`HostWorldPort`, `HostModelPort`, `HostGraphicsPort`, `HostClientPort`). Confine `com.mojang.renderpearl.backend.vulkan.*` to the `HostGraphicsPort` implementation package. Never depend on `voxelc-agent` or `io.github.refux.slang.*`.
+6. **`voxelc-agent`**: Standalone `-javaagent` JAR depending on `voxelc-api` and JDK 25 APIs only (Class-File API, `ScopedValue`, FFM, `jdk.httpserver`; no JFR).
 
 ## Binary Contract & Shared Layer Rules
 - Do not modify frozen `std430` GPU struct layouts (`shaders/common/v2_types.slang` and Java counterparts) or `shaders/common/` utilities without updating matching SPIR-V `ArrayStride` and Java serialization tests.
@@ -44,7 +45,7 @@ Read [conductor/index.md](conductor/index.md) before making architectural or wor
   3. **Targeted Frame Capture for Dynamic Bottlenecks**: First pinpoint the most expensive passes using GPU Pass Timestamps and `uDiagCounters`. Only capture frames in Nsight Graphics to analyze Warp Stall Reasons, cache hit rates, and SM load balancing when static metrics and `/api/shader-isa` look healthy yet execution time is anomalous.
 - **Fast/Slow Path Separation (Avoid Uber-Kernels)**: GPUs allocate VGPRs based on the heaviest code path in a kernel. Avoid tightly coupling lightweight pure-ALU paths (e.g., Stream 0 axis-aligned voxels) with heavy bindless texture sampling / LOD paths (e.g., Stream 1 Cutout) inside the same hot PSO.
 - **Prevent Double-Inlining of Heavy Functions from Resource-Parameter Branching**: For `uBlockAtlas` and `g_Textures[NonUniformResourceIndex(...)]`, branch only inside the smallest possible sampling helper. Never invoke large shading functions (e.g., `shadeGeneralQuadPixel`) multiple times at the call site with different texture parameters, to avoid doubling SPIR-V instruction footprint and I-Cache pressure.
-- **Watch VGPR Occupancy Cliffs and LDS Balance**: Pay close attention to key register cliff thresholds such as 64 and 96. Reduce VGPR pressure by shortening the live ranges of hot arrays and local variables (e.g., streaming accumulation instead of full-block caching). If considering splitting a pass to reduce LDS usage or improve occupancy, first evaluate the VRAM bandwidth cost of writing intermediate data out to memory.
+- **Watch VGPR Occupancy Cliffs and LDS Balance**: Target `<= 64` VGPRs in live Vulkan driver ISA (`/api/shader-isa`) where practical, enforce offline `ptxas <= 76` registers on hot passes, and maintain `0/0` register spills across all compute passes. Reduce VGPR pressure by shortening the live ranges of hot arrays and local variables (e.g., streaming accumulation instead of full-block caching). If considering splitting a pass to reduce LDS usage or improve occupancy, first evaluate the VRAM bandwidth cost of writing intermediate data out to memory.
 - **Leverage Slang Compile-Time Specialization and Specialization Constants**: Prefer Slang `interface` / generics and `[[vk::constant_id]]` (e.g., diagnostic counter toggles, Hi-Z Phase, Debug Mode) over runtime branches in hot loops or `#if` macro sprawl. This allows the driver to perform constant folding and DCE directly during SPIR-V→ISA compilation, freeing persistent VGPRs in hot loops.
 
 ## Optimization Dialectics Protocol

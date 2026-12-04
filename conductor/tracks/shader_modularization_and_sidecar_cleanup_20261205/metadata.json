@@ -1,0 +1,8 @@
+{
+  "track_id": "shader_modularization_and_sidecar_cleanup_20261205",
+  "type": "refactor",
+  "status": "new",
+  "created_at": "2026-12-05T01:15:00+08:00",
+  "updated_at": "2026-12-05T01:15:00+08:00",
+  "description": "Bind StaticGeneralLodSidecar on demand with hasGeneralLodSidecar guards to eliminate full-table profile scan and UV-guessing workarounds, unify 1D chain stretch UVs across raster/blit/debug passes, split oversized Slang common modules orthogonally, and guard VGPR ceilings (live <= 64 target, ptxas <= 76, 0/0 spills)."
+}

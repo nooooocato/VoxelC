@@ -5,6 +5,7 @@
 -   [Product Definition](./product.md)
 -   [Product Guidelines](./product-guidelines.md)
 -   [Tech Stack](./tech-stack.md)
+-   [Architecture Paradigms](./architecture-paradigms.md)
 
 ## Workflow
 
@@ -13,4 +14,5 @@
 
 ## Tracks
 
--   [Tracks Index](./tracks.md)
+-   [Tracks Registry](./tracks.md)
+-   [Tracks Directory](./tracks/)

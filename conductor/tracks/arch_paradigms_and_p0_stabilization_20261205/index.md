@@ -1,0 +1,10 @@
+# Track A: Architecture Paradigms Constitution, CI Guardrails, P0 Bug Stabilization & API Contract Freeze
+
+- **Track ID**: `arch_paradigms_and_p0_stabilization_20261205`
+- **Type**: Chore / Bug Fix / Architectural Contract Freeze
+- **Status**: New (Serial Prerequisite for Tracks B, C, D)
+
+## Artifacts
+- [Specification](./spec.md)
+- [Implementation Plan](./plan.md)
+- [Metadata](./metadata.json)

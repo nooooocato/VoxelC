@@ -15,9 +15,9 @@ public final class VulkanTimestampProfiler {
 
     /** Number of buffered frame slots in the query ring. */
     public static final int FRAMES_IN_FLIGHT = 3;
-    /** Number of timestamp queries per frame slot (16 start/end pairs). */
-    public static final int QUERIES_PER_FRAME = 32;
-    /** Total queries allocated in the Vulkan {@code VkQueryPool} ({@code 3 * 32 = 96}). */
+    /** Number of timestamp queries per frame slot (18 start/end pairs). */
+    public static final int QUERIES_PER_FRAME = 36;
+    /** Total queries allocated in the Vulkan {@code VkQueryPool} ({@code 3 * 36 = 108}). */
     public static final int TOTAL_QUERIES = FRAMES_IN_FLIGHT * QUERIES_PER_FRAME;
     /** Non-blocking 64-bit readback flags required by Spec Section 3.3. */
     public static final int READBACK_FLAGS =
@@ -49,7 +49,9 @@ public final class VulkanTimestampProfiler {
         QUAD_SETUP_DYNAMIC(26, 27, true),
         TRANSFER(28, 29, true),
         QUAD_SETUP_GENERAL(30, 31, true),
-        POST_PROCESS(-1, -1, true);
+        POST_PROCESS(-1, -1, true),
+        ENV_SKY_CLOUDS(32, 33, true),
+        HAND_SUBFRAME(34, 35, false);
 
         private final int startQueryOffset;
         private final int endQueryOffset;

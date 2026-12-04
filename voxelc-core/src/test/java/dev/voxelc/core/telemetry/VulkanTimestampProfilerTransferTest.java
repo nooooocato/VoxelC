@@ -62,6 +62,8 @@ class VulkanTimestampProfilerTransferTest {
         profiler.beginFrame(0L, true);
         profiler.markPassWritten(0L, VulkanTimestampProfiler.Pass.QUAD_SETUP_DYNAMIC);
         profiler.markPassWritten(0L, VulkanTimestampProfiler.Pass.TRANSFER);
+        profiler.markPassWritten(0L, VulkanTimestampProfiler.Pass.ENV_SKY_CLOUDS);
+        profiler.markPassWritten(0L, VulkanTimestampProfiler.Pass.HAND_SUBFRAME);
         profiler.markPassWritten(0L, VulkanTimestampProfiler.Pass.FRAME_SPAN);
 
         VulkanTimestampProfiler.Snapshot snap = profiler.readback(3L, (firstQuery, count, _, out) -> {
@@ -69,6 +71,8 @@ class VulkanTimestampProfilerTransferTest {
             assertEquals(VulkanTimestampProfiler.QUERIES_PER_FRAME, count);
             writePair(out, VulkanTimestampProfiler.Pass.QUAD_SETUP_DYNAMIC, 100L, 900L, 1L);
             writePair(out, VulkanTimestampProfiler.Pass.TRANSFER, 1000L, 1400L, 1L);
+            writePair(out, VulkanTimestampProfiler.Pass.ENV_SKY_CLOUDS, 1500L, 1800L, 1L);
+            writePair(out, VulkanTimestampProfiler.Pass.HAND_SUBFRAME, 6000L, 6500L, 1L);
             writePair(out, VulkanTimestampProfiler.Pass.FRAME_SPAN, 0L, 5000L, 1L);
             return true;
         });
@@ -76,10 +80,15 @@ class VulkanTimestampProfilerTransferTest {
         // 1 tick = 1000 ns = 0.001 ms
         assertEquals(0.8, snap.timingMs(VulkanTimestampProfiler.Pass.QUAD_SETUP_DYNAMIC), 1e-6);
         assertEquals(0.4, snap.timingMs(VulkanTimestampProfiler.Pass.TRANSFER), 1e-6);
+        assertEquals(0.3, snap.timingMs(VulkanTimestampProfiler.Pass.ENV_SKY_CLOUDS), 1e-6);
+        assertEquals(0.5, snap.timingMs(VulkanTimestampProfiler.Pass.HAND_SUBFRAME), 1e-6);
         assertTrue(snap.isMeasured(VulkanTimestampProfiler.Pass.QUAD_SETUP_DYNAMIC));
         assertTrue(snap.isMeasured(VulkanTimestampProfiler.Pass.TRANSFER));
-        // gpuTotalMs sums only measured disjoint passes: QUAD_SETUP_DYNAMIC + TRANSFER (FRAME_SPAN excluded).
-        assertEquals(1.2, snap.gpuTotalMs(), 1e-6);
+        assertTrue(snap.isMeasured(VulkanTimestampProfiler.Pass.ENV_SKY_CLOUDS));
+        assertTrue(snap.isMeasured(VulkanTimestampProfiler.Pass.HAND_SUBFRAME));
+        // gpuTotalMs sums only measured disjoint passes: QUAD_SETUP_DYNAMIC + TRANSFER + ENV_SKY_CLOUDS
+        // (FRAME_SPAN and post-span HAND_SUBFRAME are excluded!).
+        assertEquals(1.5, snap.gpuTotalMs(), 1e-6);
         assertEquals(5.0, snap.gpuSpanMs(), 1e-6);
     }
 

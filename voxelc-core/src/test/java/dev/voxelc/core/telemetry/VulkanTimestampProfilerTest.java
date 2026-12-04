@@ -13,23 +13,28 @@ class VulkanTimestampProfilerTest {
     @Test
     void ringConstantsAndPassEnumMatchSpecSection33() {
         assertEquals(3, VulkanTimestampProfiler.FRAMES_IN_FLIGHT);
-        assertEquals(32, VulkanTimestampProfiler.QUERIES_PER_FRAME);
-        assertEquals(96, VulkanTimestampProfiler.TOTAL_QUERIES);
+        assertEquals(36, VulkanTimestampProfiler.QUERIES_PER_FRAME);
+        assertEquals(108, VulkanTimestampProfiler.TOTAL_QUERIES);
+        assertEquals(19, FrameTelemetryRecord.PASS_COUNT);
         assertEquals(FrameTelemetryRecord.PASS_COUNT, VulkanTimestampProfiler.Pass.values().length);
 
         long disjointCount = java.util.Arrays.stream(VulkanTimestampProfiler.Pass.values())
                 .filter(VulkanTimestampProfiler.Pass::includedInGpuTotal)
                 .count();
-        assertEquals(15L, disjointCount);
+        assertEquals(16L, disjointCount);
         assertFalse(VulkanTimestampProfiler.Pass.HIZ_BUILD.includedInGpuTotal());
         assertFalse(VulkanTimestampProfiler.Pass.FRAME_SPAN.includedInGpuTotal());
+        assertTrue(VulkanTimestampProfiler.Pass.ENV_SKY_CLOUDS.includedInGpuTotal());
+        assertFalse(VulkanTimestampProfiler.Pass.HAND_SUBFRAME.includedInGpuTotal());
 
         assertEquals(0, VulkanTimestampProfiler.baseQueryIndex(0));
-        assertEquals(32, VulkanTimestampProfiler.baseQueryIndex(1));
-        assertEquals(64, VulkanTimestampProfiler.baseQueryIndex(2));
+        assertEquals(36, VulkanTimestampProfiler.baseQueryIndex(1));
+        assertEquals(72, VulkanTimestampProfiler.baseQueryIndex(2));
         assertEquals(0, VulkanTimestampProfiler.baseQueryIndex(3));
         assertEquals(25, VulkanTimestampProfiler.endQueryIndex(0, VulkanTimestampProfiler.Pass.FRAME_SPAN));
-        assertEquals(95, VulkanTimestampProfiler.endQueryIndex(2, VulkanTimestampProfiler.Pass.QUAD_SETUP_GENERAL));
+        assertEquals(103, VulkanTimestampProfiler.endQueryIndex(2, VulkanTimestampProfiler.Pass.QUAD_SETUP_GENERAL));
+        assertEquals(105, VulkanTimestampProfiler.endQueryIndex(2, VulkanTimestampProfiler.Pass.ENV_SKY_CLOUDS));
+        assertEquals(107, VulkanTimestampProfiler.endQueryIndex(2, VulkanTimestampProfiler.Pass.HAND_SUBFRAME));
     }
 
     @Test

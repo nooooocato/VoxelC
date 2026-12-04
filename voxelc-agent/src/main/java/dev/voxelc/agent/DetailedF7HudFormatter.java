@@ -21,6 +21,10 @@ public final class DetailedF7HudFormatter implements DetailedHudProvider {
     private static final int QUAD_SETUP_DYNAMIC_PASS_ORDINAL = 13;
     /** Ordinal of {@code VulkanTimestampProfiler.Pass.QUAD_SETUP_GENERAL}. */
     private static final int QUAD_SETUP_GENERAL_PASS_ORDINAL = 15;
+    /** Ordinal of {@code VulkanTimestampProfiler.Pass.ENV_SKY_CLOUDS}. */
+    private static final int ENV_SKY_CLOUDS_PASS_ORDINAL = 17;
+    /** Ordinal of {@code VulkanTimestampProfiler.Pass.HAND_SUBFRAME}. */
+    private static final int HAND_SUBFRAME_PASS_ORDINAL = 18;
 
     private final FrameTelemetryRing ring;
 
@@ -100,8 +104,10 @@ public final class DetailedF7HudFormatter implements DetailedHudProvider {
                 "[VoxelC|Pass3] Larrabee=" + passStr(r, 4, active) + " HiZ=" + passStr(r, 5, active)
                         + " Phase2=" + passStr(r, 6, active),
                 "[VoxelC|Pass4] BlitVoxel=" + passStr(r, 7, active) + " BlitGeneral=" + passStr(r, 8, active)
+                        + " Sky=" + passStr(r, ENV_SKY_CLOUDS_PASS_ORDINAL, active)
                         + " DebugBlit=" + passStr(r, 11, active),
-                "[VoxelC|Pass5] Translucent=" + passStr(r, 9, active) + " Resolve=" + passStr(r, 10, active),
+                "[VoxelC|Pass5] Translucent=" + passStr(r, 9, active) + " Resolve=" + passStr(r, 10, active)
+                        + " Hand=" + passStr(r, HAND_SUBFRAME_PASS_ORDINAL, active),
                 "[VoxelC|Culling] VisSec=" + activeInt(active, visibleSec) + " Culled=" + activeInt(active, culledSec)
                         + " HiZRate=" + hiZRateStr,
                 "[VoxelC|HiZ] Culled=" + activeInt(active, hiZCulled)
@@ -140,8 +146,8 @@ public final class DetailedF7HudFormatter implements DetailedHudProvider {
                 "[VoxelC|Pass0] Clear=n/a QuadSetup=n/a QsGen=n/a QsDyn=n/a",
                 "[VoxelC|Pass2] PrefixSum=n/a Scatter=n/a",
                 "[VoxelC|Pass3] Larrabee=n/a HiZ=n/a Phase2=n/a",
-                "[VoxelC|Pass4] BlitVoxel=n/a BlitGeneral=n/a DebugBlit=n/a",
-                "[VoxelC|Pass5] Translucent=n/a Resolve=n/a",
+                "[VoxelC|Pass4] BlitVoxel=n/a BlitGeneral=n/a Sky=n/a DebugBlit=n/a",
+                "[VoxelC|Pass5] Translucent=n/a Resolve=n/a Hand=n/a",
                 "[VoxelC|Culling] VisSec=n/a Culled=n/a HiZRate=n/a",
                 "[VoxelC|HiZ] Culled=n/a Resurrected=n/a",
                 "[VoxelC|Routing] MicroQuads=n/a SplitTiles=n/a CutoutHits=n/a",

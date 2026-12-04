@@ -50,10 +50,12 @@ public record FrameTelemetryRecord(
     /**
      * Number of tracked GPU profiler pass slots.
      *
-     * <p>Grew from 16 to 17 under FR-5 to carry the {@code TRANSFER} PCIe window; this is a
-     * purely CPU-side telemetry ordinal list and does not touch any GPU {@code std430} contract.
+     * <p>19-pass frozen schema: ordinals {@code 0..16} (existing world/transfer/post-process passes),
+     * ordinal {@code 17} ({@code ENV_SKY_CLOUDS}, included in {@code gpuTotalMs}), and ordinal
+     * {@code 18} ({@code HAND_SUBFRAME}, excluded from {@code gpuTotalMs} since {@code FRAME_SPAN}
+     * ends before {@code render3dHud}).
      */
-    public static final int PASS_COUNT = 17;
+    public static final int PASS_COUNT = 19;
 
     /**
      * Number of 32-bit GPU diagnostic counters (80 bytes total).
@@ -182,7 +184,7 @@ public record FrameTelemetryRecord(
     /**
      * Returns whether the given pass ordinal has a measured GPU timestamp for this frame.
      *
-     * @param passOrdinal pass ordinal in {@code [0, 15]}
+     * @param passOrdinal pass ordinal in {@code [0, PASS_COUNT - 1]}
      * @return {@code true} if the corresponding bit in {@link #measuredPassesMask()} is set
      */
     public boolean isPassMeasured(int passOrdinal) {
@@ -195,7 +197,7 @@ public record FrameTelemetryRecord(
     /**
      * Returns the GPU timing in milliseconds for a specific pass ordinal without array cloning.
      *
-     * @param passOrdinal pass ordinal in {@code [0, 15]}
+     * @param passOrdinal pass ordinal in {@code [0, PASS_COUNT - 1]}
      * @return pass timing in milliseconds
      */
     public double passTimingMs(int passOrdinal) {

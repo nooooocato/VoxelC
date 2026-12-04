@@ -10,20 +10,27 @@ import java.io.InputStream;
 import java.lang.foreign.Arena;
 import java.lang.foreign.MemorySegment;
 import java.lang.foreign.ValueLayout;
+import java.lang.reflect.Method;
+import java.lang.reflect.Proxy;
 import java.net.URL;
+import java.net.URLClassLoader;
 import java.net.URLConnection;
 import java.net.URLStreamHandler;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Enumeration;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -253,6 +260,231 @@ class DiagnosticsSpiTest {
 
         assertFalse(DiagnosticsSpi.discoverFromServiceLoader(serviceLoader));
         assertEquals(Optional.of("premain-agent"), DiagnosticsSpi.activeProviderId());
+    }
+
+    @Test
+    void bridgesAllFiveForeignProxiesAcrossIsolatedChildFirstUrlClassLoader() throws Exception {
+        URL apiCodeLocation = DiagnosticsSpi.class.getProtectionDomain().getCodeSource().getLocation();
+        try (ChildFirstApiClassLoader childCl = new ChildFirstApiClassLoader(
+                new URL[]{apiCodeLocation}, getClass().getClassLoader())) {
+
+            Class<?> fSpi = Class.forName(DiagnosticsSpi.class.getName(), true, childCl);
+            Class<?> fProviderIface = Class.forName(DiagnosticsProvider.class.getName(), true, childCl);
+            Class<?> fSinkIface = Class.forName(TelemetrySink.class.getName(), true, childCl);
+            Class<?> fHudIface = Class.forName(DetailedHudProvider.class.getName(), true, childCl);
+            Class<?> fReaderIface = Class.forName(GpuDiagnosticsReader.class.getName(), true, childCl);
+            Class<?> fHostIface = Class.forName(ControlHostBridge.class.getName(), true, childCl);
+            Class<?> fShaderSinkIface = Class.forName(ShaderInspectionSink.class.getName(), true, childCl);
+            Class<?> fModeEnum = Class.forName(DebugViewMode.class.getName(), true, childCl);
+
+            assertNotEquals(DiagnosticsSpi.class, fSpi, "Child loader must define an isolated DiagnosticsSpi class");
+
+            AtomicReference<Object> capturedForeignFrame = new AtomicReference<>();
+            List<String> capturedSpans = new ArrayList<>();
+            AtomicInteger capturedCounterDelta = new AtomicInteger();
+            AtomicBoolean providerAttached = new AtomicBoolean();
+            AtomicBoolean providerDetached = new AtomicBoolean();
+            AtomicReference<Object> currentForeignMode = new AtomicReference<>(
+                    Enum.valueOf(fModeEnum.asSubclass(Enum.class), DebugViewMode.SHADED.name()));
+            List<Object> publishedReports = new ArrayList<>();
+            AtomicBoolean reportsCleared = new AtomicBoolean();
+
+            Object fSink = Proxy.newProxyInstance(childCl, new Class<?>[]{fSinkIface}, (_, m, args) -> switch (m.getName()) {
+                case "isEnabled" -> true;
+                case "recordFrame" -> { capturedForeignFrame.set(args[0]); yield null; }
+                case "recordSpan" -> { capturedSpans.add(args[0] + ":" + args[1]); yield null; }
+                case "recordCounter" -> { capturedCounterDelta.addAndGet((int) ((long) args[1])); yield null; }
+                default -> null;
+            });
+
+            Object fHud = Proxy.newProxyInstance(childCl, new Class<?>[]{fHudIface}, (_, m, _) -> switch (m.getName()) {
+                case "isAvailable" -> true;
+                case "buildDetailedLines" -> List.of("[VoxelC|Foreign] ok");
+                default -> null;
+            });
+
+            Object fReader = Proxy.newProxyInstance(childCl, new Class<?>[]{fReaderIface}, (_, m, args) -> switch (m.getName()) {
+                case "isAvailable" -> true;
+                case "readCounter" -> ((MemorySegment) args[0]).get(
+                        ValueLayout.JAVA_INT_UNALIGNED, (long) ((int) args[1]) * Integer.BYTES);
+                case "readAllCounters" -> {
+                    MemorySegment seg = (MemorySegment) args[0];
+                    int[] dst = (int[]) args[1];
+                    int n = Math.min(dst.length, GpuDiagnosticsReader.DIAGNOSTIC_COUNTER_COUNT);
+                    for (int i = 0; i < n; i++) {
+                        dst[i] = seg.get(ValueLayout.JAVA_INT_UNALIGNED, (long) i * Integer.BYTES);
+                    }
+                    yield n;
+                }
+                case "readTimestamp" -> ((MemorySegment) args[0]).get(
+                        ValueLayout.JAVA_LONG_UNALIGNED, (long) ((int) args[1]) * Long.BYTES);
+                default -> null;
+            });
+
+            Object fShaderSink = Proxy.newProxyInstance(childCl, new Class<?>[]{fShaderSinkIface}, (_, m, args) -> switch (m.getName()) {
+                case "publishReport" -> { publishedReports.add(args[0]); yield null; }
+                case "clearReports" -> { reportsCleared.set(true); yield null; }
+                default -> null;
+            });
+
+            Object fHost = Proxy.newProxyInstance(childCl, new Class<?>[]{fHostIface}, (_, m, args) -> switch (m.getName()) {
+                case "viewMode" -> currentForeignMode.get();
+                case "setViewMode" -> { currentForeignMode.set(args[0]); yield null; }
+                case "isVanillaSuppressionEffective" -> true;
+                case "rebuildSections", "reloadShaders", "resetDefaults" -> true;
+                case "configValues" -> Map.of("viewMode", ((Enum<?>) currentForeignMode.get()).name());
+                case "configDefaults" -> Map.of("viewMode", "OFF");
+                case "applyConfigPatch" -> {
+                    @SuppressWarnings("unchecked")
+                    Map<String, Object> patch = (Map<String, Object>) args[0];
+                    Object patchedMode = patch.get("viewMode");
+                    if (patchedMode != null) {
+                        currentForeignMode.set(patchedMode);
+                    }
+                    yield true;
+                }
+                case "inspectCrosshair" -> "{\"hit\":true}";
+                default -> null;
+            });
+
+            Object fProvider = Proxy.newProxyInstance(childCl, new Class<?>[]{fProviderIface}, (_, m, args) -> switch (m.getName()) {
+                case "providerId" -> "isolated-child-agent";
+                case "telemetrySink" -> fSink;
+                case "detailedHudProvider" -> fHud;
+                case "gpuDiagnosticsReader" -> fReader;
+                case "shaderInspectionSink" -> fShaderSink;
+                case "shaderIsaInspectionEnabled" -> true;
+                case "onAttach" -> {
+                    providerAttached.set(args[0] != null);
+                    yield null;
+                }
+                case "onDetach" -> { providerDetached.set(true); yield null; }
+                default -> null;
+            });
+
+            // Register provider & control host from the foreign ClassLoader into JVM-wide shared state.
+            Method regHost = fSpi.getMethod("registerControlHost", fHostIface);
+            Method regProv = fSpi.getMethod("registerProvider", fProviderIface);
+            regHost.invoke(null, fHost);
+            regProv.invoke(null, fProvider);
+
+            assertTrue(DiagnosticsSpi.isAgentAttached());
+            assertEquals(Optional.of("isolated-child-agent"), DiagnosticsSpi.activeProviderId());
+            assertTrue(providerAttached.get());
+
+            // 1. ForeignTelemetrySink (with 19-pass FrameTelemetryRecord + 17-component HardwareSnapshot)
+            TelemetrySink sink = DiagnosticsSpi.telemetrySink();
+            assertTrue(sink instanceof ForeignTelemetrySink);
+            assertTrue(sink.isEnabled());
+            double[] timings = new double[FrameTelemetryRecord.PASS_COUNT];
+            timings[17] = 0.42;
+            timings[18] = 0.19;
+            int[] counters = new int[FrameTelemetryRecord.DIAGNOSTIC_COUNTER_COUNT];
+            counters[4] = 9876;
+            FrameTelemetryRecord rec = new FrameTelemetryRecord(
+                    42L, DebugViewMode.SHADED, 8.33, 1.1, (1 << 17) | (1 << 18),
+                    timings, counters, 2.2, 2.5, 1920, 1080, 64, 128,
+                    8192L, 3, 1, 80L, true, HardwareSnapshot.UNKNOWN);
+            sink.recordFrame(rec);
+            sink.recordSpan("sky", 1234L);
+            sink.recordCounter("uploads", 5L);
+
+            Object foreignRec = capturedForeignFrame.get();
+            assertNotNull(foreignRec);
+            assertSame(childCl, foreignRec.getClass().getClassLoader());
+            assertEquals(42L, foreignRec.getClass().getMethod("frameIndex").invoke(foreignRec));
+            assertEquals(3, foreignRec.getClass().getMethod("pcieCopyCount").invoke(foreignRec));
+            double[] foreignTimings = (double[]) foreignRec.getClass().getMethod("passTimingsMs").invoke(foreignRec);
+            assertEquals(19, foreignTimings.length);
+            assertEquals(0.42, foreignTimings[17], 1e-9);
+            assertEquals(0.19, foreignTimings[18], 1e-9);
+            assertEquals(List.of("sky:1234"), capturedSpans);
+            assertEquals(5, capturedCounterDelta.get());
+
+            // 2. ForeignDetailedHudProvider
+            DetailedHudProvider hud = DiagnosticsSpi.detailedHudProvider();
+            assertTrue(hud instanceof ForeignDetailedHudProvider);
+            assertTrue(hud.isAvailable());
+            assertEquals(List.of("[VoxelC|Foreign] ok"), hud.buildDetailedLines());
+
+            // 3. ForeignGpuReader
+            GpuDiagnosticsReader reader = DiagnosticsSpi.gpuDiagnosticsReader();
+            assertTrue(reader instanceof ForeignGpuReader);
+            assertTrue(reader.isAvailable());
+            try (Arena arena = Arena.ofConfined()) {
+                MemorySegment seg = arena.allocate(GpuDiagnosticsReader.DIAGNOSTIC_BUFFER_BYTES);
+                seg.set(ValueLayout.JAVA_INT_UNALIGNED, 0L, 55);
+                seg.set(ValueLayout.JAVA_INT_UNALIGNED, 4L, 77);
+                assertEquals(55, reader.readCounter(seg, 0));
+                int[] all = new int[GpuDiagnosticsReader.DIAGNOSTIC_COUNTER_COUNT];
+                assertEquals(GpuDiagnosticsReader.DIAGNOSTIC_COUNTER_COUNT, reader.readAllCounters(seg, all));
+                assertEquals(77, all[1]);
+                seg.set(ValueLayout.JAVA_LONG_UNALIGNED, 0L, 0x1234_5678_9ABCL);
+                assertEquals(0x1234_5678_9ABCL, reader.readTimestamp(seg, 0));
+            }
+
+            // 4. ForeignControlHostBridge
+            ControlHostBridge host = DiagnosticsSpi.controlHostBridge();
+            assertTrue(host instanceof ForeignControlHostBridge);
+            assertEquals(DebugViewMode.SHADED, host.viewMode());
+            host.setViewMode(DebugViewMode.WIREFRAME);
+            assertEquals(DebugViewMode.WIREFRAME, host.viewMode());
+            assertTrue(host.isVanillaSuppressionEffective());
+            assertTrue(host.rebuildSections());
+            assertTrue(host.reloadShaders());
+            assertTrue(host.resetDefaults());
+            assertEquals(Map.of("viewMode", "WIREFRAME"), host.configValues());
+            assertEquals(Map.of("viewMode", "OFF"), host.configDefaults());
+            assertTrue(host.applyConfigPatch(Map.of("viewMode", DebugViewMode.WHITE_AO)));
+            assertEquals(DebugViewMode.WHITE_AO, host.viewMode());
+            assertEquals("{\"hit\":true}", host.inspectCrosshair());
+
+            // 5. ForeignShaderInspectionSink
+            ShaderInspectionSink shaderSink = DiagnosticsSpi.shaderInspectionSink();
+            assertTrue(shaderSink instanceof ForeignShaderInspectionSink);
+            PipelineExecutableReport report = new PipelineExecutableReport(
+                    "ENV_SKY_CLOUDS", "skyAndCloudsMain", "COMPUTE", 32,
+                    List.of(new ExecutableStatistic("VGPRs", "Register count", "UINT64", "52")),
+                    List.of(new InternalRepresentation("SASS", "Disassembly", true, "MOV R0, R1", new byte[]{1, 2})));
+            shaderSink.publishReport(report);
+            assertEquals(1, publishedReports.size());
+            Object foreignReport = publishedReports.getFirst();
+            assertSame(childCl, foreignReport.getClass().getClassLoader());
+            assertEquals("ENV_SKY_CLOUDS", foreignReport.getClass().getMethod("passName").invoke(foreignReport));
+            shaderSink.clearReports();
+            assertTrue(reportsCleared.get());
+
+            // Detach crosses back cleanly
+            DiagnosticsSpi.reset();
+            assertTrue(providerDetached.get());
+        }
+    }
+
+    private static final class ChildFirstApiClassLoader extends URLClassLoader {
+        ChildFirstApiClassLoader(URL[] urls, ClassLoader parent) {
+            super(urls, parent);
+        }
+
+        @Override
+        protected Class<?> loadClass(String name, boolean resolve) throws ClassNotFoundException {
+            synchronized (getClassLoadingLock(name)) {
+                Class<?> loaded = findLoadedClass(name);
+                if (loaded == null && name.startsWith("dev.voxelc.api.")) {
+                    try {
+                        loaded = findClass(name);
+                    } catch (ClassNotFoundException ignored) {
+                        // Fallback to parent
+                    }
+                }
+                if (loaded == null) {
+                    loaded = super.loadClass(name, false);
+                }
+                if (resolve) {
+                    resolveClass(loaded);
+                }
+                return loaded;
+            }
+        }
     }
 
     public static final class ServiceLoadedTestProvider implements DiagnosticsProvider {

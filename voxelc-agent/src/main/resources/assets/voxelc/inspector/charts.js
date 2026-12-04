@@ -16,9 +16,11 @@ const PASS_SPECS = [
   {index: 6, label: 'Phase2 HiZ', color: '#e3b341'},
   {index: 7, label: 'BlitVoxel', color: '#bc8cff'},
   {index: 8, label: 'BlitGeneral', color: '#d2a8ff'},
+  {index: 17, label: 'SkyClouds', color: '#58d1eb'},
   {index: 11, label: 'DebugBlit', color: '#f778ba'},
   {index: 9, label: 'Translucent', color: '#ffa657'},
   {index: 10, label: 'Resolve', color: '#f85149'},
+  {index: 18, label: 'HandSub', color: '#ff9bce'},
 ];
 
 /**

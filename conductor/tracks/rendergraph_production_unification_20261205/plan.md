@@ -27,15 +27,15 @@
 - [x] Task: Phase Verification & Checkpoint (Refer to `conductor/workflow.md`) (`da131c7`)
   - [x] 运行 `./gradlew test` 确认全仓零回归
 
-## Phase 3: Runtime / Viewport / Uniform / Arena 瘦身（严守并行写边界）
+## Phase 3: Runtime / Viewport / Uniform / Arena 瘦身（严守并行写边界） [checkpoint: c9305f8]
 *Goal: 将 `VmaVulkanRuntime` 与 `VmaRegionArena` 压回 `< 600` 行，消除 16~65 参构造器债，保持对 `voxelc-adapter` 零文件改动。*
 
 - [x] Task: 拆分 `VmaVulkanRuntime`（644 行）与 `ViewportResourceSet`（24 字段） (`e802f5f`)
   - [x] 将 `VulkanTierAArrayBackend` 对 `vkDevice()`/`vmaAllocator()` 的调用切换至 `device()`/`allocatorHandle()`，删除重复辅助方法并拆出帧环/暂存管理使 `VmaVulkanRuntime < 600` 行（同时让主帧走带真实 `frameIndex` 的 `flushPendingUploads(cmd, frameIndex)`）
   - [x] 将 `ViewportResourceSet` 拆分为嵌套子 record，删除传 `null` 的 21 参构造器（更新 `LazyOverlayTargetsTest`），保留 `@Deprecated(forRemoval = true)` 委托 getter 待 Track E 清理
-- [~] Task: 落地 `SectionUploadPayload`、分组 `SkyAndCloudUniforms`（65 字段）与 `SectionMetaLayout` 清理
-  - [~] 编写单测覆盖 `SectionUploadPayload`、`SkyAndCloudUniformsLayout` 分组子 record / Builder，以及删除 `SectionMetaLayout.computeSortedBounds` 1 参与 2 参无 sidecar 退化重载
-  - [ ] 拆分 `VmaRegionArena`（609 行 → `< 600` 行），在 `VmaRegionArena` 与 `SkyAndCloudUniformsLayout` 上保留薄 `@Deprecated(forRemoval = true)` 转发壳确保 `voxelc-adapter` 零改动通过编译
-- [ ] Task: Phase Verification & Checkpoint (Refer to `conductor/workflow.md`)
-  - [ ] 运行全 6 模块 `./gradlew build` 与 6 模块 `npx jscpd < 3%`
-  - [ ] 运行 `git status` 核验未触碰任何 `voxelc-adapter`、`*.slang` 或 `ComputePassId.java` 文件
+- [x] Task: 落地 `SectionUploadPayload`、分组 `SkyAndCloudUniforms`（65 字段）与 `SectionMetaLayout` 清理 (`c9305f8`)
+  - [x] 编写单测覆盖 `SectionUploadPayload`、`SkyAndCloudUniformsLayout` 分组子 record / Builder，以及删除 `SectionMetaLayout.computeSortedBounds` 1 参与 2 参无 sidecar 退化重载
+  - [x] 拆分 `VmaRegionArena`（609 行 → `< 600` 行），在 `VmaRegionArena` 与 `SkyAndCloudUniformsLayout` 上保留薄 `@Deprecated(forRemoval = true)` 转发壳确保 `voxelc-adapter` 零改动通过编译
+- [x] Task: Phase Verification & Checkpoint (Refer to `conductor/workflow.md`) (`c9305f8`)
+  - [x] 运行全 6 模块 `./gradlew build` 与 6 模块 `npx jscpd < 3%`
+  - [x] 运行 `git status` 核验未触碰任何 `voxelc-adapter`、`*.slang` 或 `ComputePassId.java` 文件

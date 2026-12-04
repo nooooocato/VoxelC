@@ -3,10 +3,10 @@
 ## Phase 1: 架构范式宪法与无误报自动化 CI 架构守卫
 *Goal: 固化 6 模块软件范式宪法与 5 轨重构边界，构建剥离注释/字符串/文本块字面量的精准 `ArchitectureBoundaryGuardTest`，零白名单锁死 `VulkanSync2` 屏障入口。*
 
-- [ ] Task: 核对 `conductor/architecture-paradigms.md`、`conductor/index.md` 与 `AGENTS.md`
-  - [ ] 确认 `AGENTS.md` 6 模块规则、6 模块 `npx jscpd` 命令（含 `voxelc-texture`）及 VGPR 门禁说明全部一致
-  - [ ] 确认 `conductor/architecture-paradigms.md` 收录完整 FSM 合法转移表、SpongePowered Mixin 包规则、B/C/D 并行文件写隔离矩阵及未接线/暂停类台账
-- [ ] Task: 扩展 `ArchitectureBoundaryGuardTest` 并消除即时屏障违规（TDD）
+- [x] Task: 核对 `conductor/architecture-paradigms.md`、`conductor/index.md` 与 `AGENTS.md` (02684de)
+  - [x] 确认 `AGENTS.md` 6 模块规则、6 模块 `npx jscpd` 命令（含 `voxelc-texture`）及 VGPR 门禁说明全部一致
+  - [x] 确认 `conductor/architecture-paradigms.md` 收录完整 FSM 合法转移表、SpongePowered Mixin 包规则、B/C/D 并行文件写隔离矩阵及未接线/暂停类台账
+- [~] Task: 扩展 `ArchitectureBoundaryGuardTest` 并消除即时屏障违规（TDD）
   - [ ] 编写注释 + 字符串 + `"""..."""` 文本块剥离器单测（防止 `ShaderCompilerBackend` Javadoc、`VoxelCTextureIsolationTest` 类名字面量、`RefuxSlangBackendTest` 内联 Slang `import` 产生误报）
   - [ ] 编写失败守卫测试覆盖全 6 模块 import + FQN 隔离（含禁 `voxelc-api` 引 JOML/SLF4J、禁 `voxelc-core` 引 `adapter`/`texture`）、Renderpearl 包隔离（允许 `dev.voxelc.adapter.backend.vulkan` + `dev.voxelc.adapter.mixin` 4 个 Mixin/Accessor，登记 7 个待 Track C 清零的临时白名单文件）以及全仓禁止绕过 `VulkanSync2` 调用 `vkCmdPipelineBarrier2*` / `VK10.vkCmdPipelineBarrier`
   - [ ] 将 `VulkanTierAArrayBackend.java:338` 与 `VoxelCGpuTelemetry.java:236` 迁移至 `VulkanSync2.cmdPipelineBarrier2`，使全部架构守卫测试转绿

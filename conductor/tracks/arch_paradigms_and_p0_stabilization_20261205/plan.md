@@ -1,6 +1,6 @@
 # Implementation Plan: Architecture Paradigms Constitution, CI Guardrails, 7 P0 Bug Stabilizations & API/Core Contract Freeze (Track A)
 
-## Phase 1: 架构范式宪法与无误报自动化 CI 架构守卫
+## Phase 1: 架构范式宪法与无误报自动化 CI 架构守卫 [checkpoint: 15aa15f]
 *Goal: 固化 6 模块软件范式宪法与 5 轨重构边界，构建剥离注释/字符串/文本块字面量的精准 `ArchitectureBoundaryGuardTest`，零白名单锁死 `VulkanSync2` 屏障入口。*
 
 - [x] Task: 核对 `conductor/architecture-paradigms.md`、`conductor/index.md` 与 `AGENTS.md` (02684de)
@@ -10,13 +10,13 @@
   - [x] 编写注释 + 字符串 + `"""..."""` 文本块剥离器单测（防止 `ShaderCompilerBackend` Javadoc、`VoxelCTextureIsolationTest` 类名字面量、`RefuxSlangBackendTest` 内联 Slang `import` 产生误报）
   - [x] 编写失败守卫测试覆盖全 6 模块 import + FQN 隔离（含禁 `voxelc-api` 引 JOML/SLF4J、禁 `voxelc-core` 引 `adapter`/`texture`）、Renderpearl 包隔离（允许 `dev.voxelc.adapter.backend.vulkan` + `dev.voxelc.adapter.mixin` 4 个 Mixin/Accessor，登记 7 个待 Track C 清零的临时白名单文件）以及全仓禁止绕过 `VulkanSync2` 调用 `vkCmdPipelineBarrier2*` / `VK10.vkCmdPipelineBarrier`
   - [x] 将 `VulkanTierAArrayBackend.java:338` 与 `VoxelCGpuTelemetry.java:236` 迁移至 `VulkanSync2.cmdPipelineBarrier2`，使全部架构守卫测试转绿
-- [~] Task: Phase Verification & Checkpoint (Refer to `conductor/workflow.md`)
+- [x] Task: Phase Verification & Checkpoint (Refer to `conductor/workflow.md`) (15aa15f)
   - [x] 运行 `./gradlew test` 确认架构守卫全绿
 
 ## Phase 2: 7 项 P0 正确性、GPU 崩溃与资源泄漏全量止血
 *Goal: 逐项 TDD 复现并修复全部 7 类 P0 缺陷及其衍生陷阱（悬空 `pendingCmd` 原生崩溃、`-1 & 0xFFFF` `DEVICE_LOST`、Tier A 子精灵 UV 裁剪丢失、两轴正交退化 NaN 等）。*
 
-- [ ] Task: 修复 `Stream2FeatureCapture` 阶段错位、`GeneralQuadCodec` 掩码与 Bindless `-1` 越界炸弹
+- [~] Task: 修复 `Stream2FeatureCapture` 阶段错位、`GeneralQuadCodec` 掩码与 Bindless `-1` 越界炸弹
   - [ ] 编写失败单测覆盖：① 非 `FIRST_PERSON_HAND` 阶段调用 `finishHandCaptureAndUpload()` 不重绘世界图元、本帧未执行 `beginFrame` 时 `beginHandFrame()` 安全拒绝、`captureParticles` 严限 `WORLD_3D`；② `GeneralQuadCodec.resolveCutoutMaskId` 对 `isCameraRelative` 返回 `0`；③ `BindlessTextureRegistry.registerOrUpdate` 与 `DynamicTextureResolver.resolveSampler0Slot` 在 `0L`/满槽时返回 `INVALID_SLOT = -1`，且 `DynamicVertexConsumer.configureBatch` 拦截 `< 0 || >= 4096`（消除 `-1 & 0xFFFF == 65535` `DEVICE_LOST`）
   - [ ] 实现修复并清理 `Stream2FeatureCapture` / `SkyAndCloudExtractor` 中的 `contains("blocks")` / `== BLOCK_ATLAS_SLOT` 启发式特判，同步更新 `MaterialRegistriesTest` 与 `DynamicPipelineTest`
 - [ ] Task: 根治 `VulkanTierAArrayBackend`（悬空 `pendingCmd` / 提前销毁 `oldPool` / Sampler 泄漏）与 `TierATextureArrayPoolManager` 竞态

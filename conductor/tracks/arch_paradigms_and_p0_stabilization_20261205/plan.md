@@ -43,5 +43,5 @@
 - [x] Task: 下沉 `Oct16NormalCodec` 与 `Stream1QuadList` 至 `voxelc-core` (18d4ed7)
   - [x] 编写单测并在 `voxelc-core` 落地 `Oct16NormalCodec`（复用给 `GeneralQuadLodEncoder`）与 `Stream1QuadList`（接入 `QuadLodBaker`、`HorizontalChainLodBaker` 与 3 参 `SectionMetaLayout.computeSortedBounds`），为 Track C 锁定纯 `voxelc-adapter` 写边界
 - [~] Task: Phase Verification & Checkpoint (Refer to `conductor/workflow.md`)
-  - [ ] 运行全 6 模块 `./gradlew build`、`ShaderStaticMetricsReportTest` 与 6 模块 `npx jscpd`（`< 3%`）
+  - [x] 运行全 6 模块 `./gradlew build`、`ShaderStaticMetricsReportTest` 与 6 模块 `npx jscpd`（`< 3%`）
   - [ ] 运行 `:voxelc-adapter:runClientWithAgent` 实机验证基础渲染、天空/手部、F8/F10 调试对比视图、楼梯/水流/实体采样，并拉取 `/api/shader-isa` + `/api/metrics`

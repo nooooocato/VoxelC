@@ -17,6 +17,41 @@ import common.shading_common;
 
 [[vk::binding(0, 1)]] Sampler2D<float4> g_Textures[];
 
+static const float kCloudAlphaThreshold = 0.04;
+static const float kInvProjMinAbsW = 1e-6;
+static const float kRayFarRevZ = 0.001;
+static const float kMinAlphaVisible = 0.001;
+static const float kOpaqueSkyFallbackDist = 1e6;
+
+static const float kStarMinDirY = -0.05;
+static const float kStarGridScale = 44.0;
+static const uint kStarCellHashMask = 31u;
+static const float kStarMinRadius = 0.08;
+static const float kStarRadiusStep = 0.015;
+static const float kStarFadeLow = -0.02;
+static const float kStarFadeHigh = 0.25;
+
+static const float kHorizonFadeLow = -0.08;
+static const float kHorizonFadeHigh = 0.08;
+static const float kSkyFloorHeight = 16.0;
+static const float kSkyMaxCylDist = 512.0;
+static const float kTwilightElevScale = 2.4;
+static const float kTwilightAzimPow = 1.6;
+static const float kTwilightElevPow = 1.8;
+
+static const float kEndSkyTileScale = 16.0;
+static const float kEndSkyTint = 40.0 / 255.0;
+static const float kEndFlashHalfExtent = 0.60;
+
+static const float kCloudShadeTop = 1.0;
+static const float kCloudShadeBottom = 0.7;
+static const float kCloudShadeSideX = 0.9;
+static const float kCloudShadeSideZ = 0.8;
+static const float kCloudInteriorEps = 1e-4;
+static const float kCloudAxisEps = 1e-5;
+static const float kCloudRayInf = 1e20;
+static const int kCloudMaxDdaSteps = 128;
+
 float4 sampleBindlessLevel(uint slot, float2 uv)
 {
     if (slot == SKY_NO_TEX_SLOT)
@@ -36,24 +71,25 @@ bool sampleCloudCellSolid(uint slot, int2 cellCoord, int2 texDim)
     int wz = ((cellCoord.y % texDim.y) + texDim.y) % texDim.y;
     float2 uv = (float2(wx, wz) + 0.5) / float2(texDim);
     float alpha = g_Textures[NonUniformResourceIndex(slot)].SampleLevel(uv, 0.0).a;
-    return alpha > 0.04;
+    return alpha > kCloudAlphaThreshold;
+}
+
+float3 perspectiveDivideSafe(float4 h)
+{
+    return h.xyz * rcp(max(abs(h.w), kInvProjMinAbsW)) * (h.w < 0.0 ? -1.0 : 1.0);
 }
 
 float3 reconstructViewRay(float4x4 invCamRelViewProj, float2 ndcXY, float revZ, out float3 hitCamRel)
 {
-    float4 hNear = mul(invCamRelViewProj, float4(ndcXY, 1.0, 1.0));
-    float4 hFar = mul(invCamRelViewProj, float4(ndcXY, 0.001, 1.0));
-    float3 pNear = hNear.xyz * rcp(max(abs(hNear.w), 1e-6)) * (hNear.w < 0.0 ? -1.0 : 1.0);
-    float3 pFar = hFar.xyz * rcp(max(abs(hFar.w), 1e-6)) * (hFar.w < 0.0 ? -1.0 : 1.0);
-    if (revZ > 0.0)
-    {
-        float4 hHit = mul(invCamRelViewProj, float4(ndcXY, revZ, 1.0));
-        hitCamRel = hHit.xyz * rcp(max(abs(hHit.w), 1e-6)) * (hHit.w < 0.0 ? -1.0 : 1.0);
-    }
-    else
-    {
-        hitCamRel = float3(0.0, 0.0, 0.0);
-    }
+    float4 base = mul(invCamRelViewProj, float4(ndcXY, 0.0, 1.0));
+    float4 colZ = float4(
+        invCamRelViewProj[0][2],
+        invCamRelViewProj[1][2],
+        invCamRelViewProj[2][2],
+        invCamRelViewProj[3][2]);
+    float3 pNear = perspectiveDivideSafe(base + colZ);
+    float3 pFar = perspectiveDivideSafe(base + colZ * kRayFarRevZ);
+    hitCamRel = revZ > 0.0 ? perspectiveDivideSafe(base + colZ * revZ) : float3(0.0, 0.0, 0.0);
     return normalize(pFar - pNear);
 }
 
@@ -69,7 +105,8 @@ uint hashUint3(uint3 v)
 float evalStarsMask(float3 rd, SkyAndCloudUniforms sky)
 {
     float starBright = sky.starRightAndBright.w;
-    if (starBright <= 0.001 || rd.y <= -0.05)
+    float horizonY = rd.y - sky.starUpAndHorizon.w;
+    if (starBright <= kMinAlphaVisible || horizonY <= kStarMinDirY)
     {
         return 0.0;
     }
@@ -99,20 +136,19 @@ float evalStarsMask(float3 rd, SkyAndCloudUniforms sky)
         uv = cube.xy;
     }
 
-    float gridScale = 44.0;
-    float2 gridPos = (uv * 0.5 + 0.5) * gridScale;
+    float2 gridPos = (uv * 0.5 + 0.5) * kStarGridScale;
     int2 cell = int2(floor(gridPos));
     uint h = hashUint3(uint3(uint(cell.x), uint(cell.y), faceId));
-    if ((h & 31u) != 0u)
+    if ((h & kStarCellHashMask) != 0u)
     {
         return 0.0;
     }
     float2 center = float2(float((h >> 8u) & 255u), float((h >> 16u) & 255u)) / 255.0;
     center = 0.25 + center * 0.5;
     float2 delta = frac(gridPos) - center;
-    float radius = 0.08 + float((h >> 5u) & 7u) * 0.015;
+    float radius = kStarMinRadius + float((h >> 5u) & 7u) * kStarRadiusStep;
     float mask = step(dot(delta, delta), radius * radius);
-    float horizonFade = smoothstep(-0.02, 0.25, rd.y);
+    float horizonFade = smoothstep(kStarFadeLow, kStarFadeHigh, horizonY);
     return mask * horizonFade * starBright;
 }
 
@@ -160,16 +196,17 @@ float3 evaluateOverworldSky(float3 rd, SkyAndCloudUniforms sky, ShadingUniforms 
     float3 skyRgb = sky.skyColorAndMode.rgb;
     uint flags = asuint(sky.starFwdAndFlags.w);
 
+    float horizonRdY = rd.y - sky.starUpAndHorizon.w;
     float3 col;
-    if (rd.y >= 0.0)
+    if (horizonRdY >= 0.0)
     {
-        float rCyl = min(16.0 * rcp(max(rd.y, 1e-4)), 512.0);
+        float rCyl = min(kSkyFloorHeight * rcp(max(horizonRdY, kCloudInteriorEps)), kSkyMaxCylDist);
         float skyFog = saturate(rCyl * rcp(fogSkyEnd));
         col = lerp(skyRgb, fogRgb, skyFog);
     }
     else if ((flags & SKY_FLAG_DARK_DISC) != 0u)
     {
-        float rCyl = min(16.0 * rcp(max(-rd.y, 1e-4)), 512.0);
+        float rCyl = min(kSkyFloorHeight * rcp(max(-horizonRdY, kCloudInteriorEps)), kSkyMaxCylDist);
         float voidFog = saturate(rCyl * rcp(fogSkyEnd));
         col = lerp(float3(0.0, 0.0, 0.0), fogRgb, voidFog);
     }
@@ -179,21 +216,21 @@ float3 evaluateOverworldSky(float3 rd, SkyAndCloudUniforms sky, ShadingUniforms 
     }
 
     // Twilight / dawn horizon fan glow centered on sun azimuth.
-    if (sky.sunriseColor.a > 0.001)
+    if (sky.sunriseColor.a > kMinAlphaVisible)
     {
         float3 sunH = float3(sky.sunDirAndRain.x, 0.0, sky.sunDirAndRain.z);
         float sunLen = length(sunH);
-        if (sunLen > 1e-4)
+        if (sunLen > kCloudInteriorEps)
         {
             float rdHorizLenSq = dot(rd.xz, rd.xz);
             if (rdHorizLenSq > 1e-8)
             {
                 float2 rdH = rd.xz * rsqrt(rdHorizLenSq);
                 float azim = saturate(dot(rdH, sunH.xz * rcp(sunLen)));
-                float elev = saturate(1.0 - abs(rd.y) * 2.4);
-                if (azim > 1e-5 && elev > 1e-5)
+                float elev = saturate(1.0 - abs(horizonRdY) * kTwilightElevScale);
+                if (azim > kCloudAxisEps && elev > kCloudAxisEps)
                 {
-                    float fan = pow(azim, 1.6) * pow(elev, 1.8) * sky.sunriseColor.a;
+                    float fan = pow(azim, kTwilightAzimPow) * pow(elev, kTwilightElevPow) * sky.sunriseColor.a;
                     col = lerp(col, sky.sunriseColor.rgb, fan);
                 }
             }
@@ -201,7 +238,7 @@ float3 evaluateOverworldSky(float3 rd, SkyAndCloudUniforms sky, ShadingUniforms 
     }
 
     float weatherAtten = saturate(1.0 - sky.sunDirAndRain.w);
-    float horizonVis = smoothstep(-0.08, 0.08, rd.y);
+    float horizonVis = smoothstep(kHorizonFadeLow, kHorizonFadeHigh, horizonRdY);
     float starVis = evalStarsMask(rd, sky);
     col += float3(starVis, starVis, starVis) * horizonVis;
 
@@ -235,14 +272,15 @@ float3 evaluateEndSky(float3 rd, SkyAndCloudUniforms sky)
     {
         faceUv = cube.xy * 0.5 + 0.5;
     }
-    float2 tiledUv = frac(faceUv * 16.0);
-    float3 col = sampleBindlessLevel(sky.texSlots.y, tiledUv).rgb * (40.0 / 255.0);
+    float2 tiledUv = frac(faceUv * kEndSkyTileScale);
+    float3 col = sampleBindlessLevel(sky.texSlots.y, tiledUv).rgb * kEndSkyTint;
 
     float flash = sky.cloudGridAndDist.w;
-    if (flash > 1e-5)
+    if (flash > kCloudAxisEps)
     {
         float4 flashSample = sampleCelestialBillboard(
-            rd, sky.endFlashDirAndSunAngle.xyz, float3(0.0, 1.0, 0.0), 0.60, sky.endFlashUvRect, sky.texSlots.x);
+            rd, sky.endFlashDirAndSunAngle.xyz, float3(0.0, 1.0, 0.0),
+            kEndFlashHalfExtent, sky.endFlashUvRect, sky.texSlots.x);
         col += flashSample.rgb * (flashSample.a * flash);
     }
     return col;
@@ -307,36 +345,58 @@ float4 marchCloudLayer(float3 rd, float opaqueDist, SkyAndCloudUniforms sky, Sha
     float entryY = rd.y * tMin;
     bool hit = false;
     float hitT = tMin;
-    float shade = 1.0;
+    float shade = kCloudShadeTop;
+
+    float2 rayXZ = rd.xz * rcp(cellSize);
+    int2 stepDir = int2(rayXZ.x >= 0.0 ? 1 : -1, rayXZ.y >= 0.0 ? 1 : -1);
+    float2 tDelta = float2(
+        abs(rayXZ.x) > 1e-7 ? abs(rcp(rayXZ.x)) : kCloudRayInf,
+        abs(rayXZ.y) > 1e-7 ? abs(rcp(rayXZ.y)) : kCloudRayInf);
+    float2 fracCell = posGrid - float2(cell);
+    float2 distToNext = float2(
+        stepDir.x > 0 ? (1.0 - fracCell.x) : fracCell.x,
+        stepDir.y > 0 ? (1.0 - fracCell.y) : fracCell.y);
+    float2 tNext = tMin + distToNext * tDelta;
 
     if (sampleCloudCellSolid(sky.texSlots.z, cell, texDim))
     {
         hit = true;
-        if (tMin > 1e-4)
+        if (tMin > kCloudInteriorEps)
         {
-            shade = entryY >= (yBot + thickness * 0.5) ? 1.0 : 0.7;
+            shade = entryY >= (yBot + thickness * 0.5) ? kCloudShadeTop : kCloudShadeBottom;
         }
         else
         {
-            // Camera inside cloud cell: find interior exit face or use top tint above bottom.
-            shade = 1.0;
+            // Camera inside cloud cell: shade by whichever boundary face the ray exits first.
+            float tY = kCloudRayInf;
+            float yFaceShade = kCloudShadeTop;
+            if (rd.y > kCloudAxisEps)
+            {
+                tY = max(0.0, yTop * rcp(rd.y));
+                yFaceShade = kCloudShadeTop;
+            }
+            else if (rd.y < -kCloudAxisEps)
+            {
+                tY = max(0.0, yBot * rcp(rd.y));
+                yFaceShade = kCloudShadeBottom;
+            }
+            float tSide = min(tNext.x, tNext.y);
+            if (tY <= tSide)
+            {
+                shade = yFaceShade;
+            }
+            else
+            {
+                shade = tNext.x < tNext.y ? kCloudShadeSideX : kCloudShadeSideZ;
+            }
         }
     }
     else
     {
-        float2 rayXZ = rd.xz * rcp(cellSize);
-        int2 stepDir = int2(rayXZ.x >= 0.0 ? 1 : -1, rayXZ.y >= 0.0 ? 1 : -1);
-        float2 tDelta = float2(
-            abs(rayXZ.x) > 1e-7 ? abs(rcp(rayXZ.x)) : 1e20,
-            abs(rayXZ.y) > 1e-7 ? abs(rcp(rayXZ.y)) : 1e20);
-        float2 fracCell = posGrid - float2(cell);
-        float2 distToNext = float2(
-            stepDir.x > 0 ? (1.0 - fracCell.x) : fracCell.x,
-            stepDir.y > 0 ? (1.0 - fracCell.y) : fracCell.y);
-        float2 tNext = tMin + distToNext * tDelta;
-
+        float2 spanXZ = abs(rayXZ) * max(tMax - tMin, 0.0);
+        int maxSteps = clamp(int(ceil(spanXZ.x + spanXZ.y)) + 2, 1, kCloudMaxDdaSteps);
         [loop]
-        for (int stepIdx = 0; stepIdx < 48; ++stepIdx)
+        for (int stepIdx = 0; stepIdx < maxSteps; ++stepIdx)
         {
             bool xFirst = tNext.x < tNext.y;
             float nextT = xFirst ? tNext.x : tNext.y;
@@ -358,7 +418,7 @@ float4 marchCloudLayer(float3 rd, float opaqueDist, SkyAndCloudUniforms sky, Sha
             {
                 hit = true;
                 hitT = nextT;
-                shade = xFirst ? 0.9 : 0.8;
+                shade = xFirst ? kCloudShadeSideX : kCloudShadeSideZ;
                 break;
             }
         }
@@ -392,7 +452,7 @@ void skyAndCloudsMain(uint3 tid : SV_DispatchThreadID)
     let isSky = opaqueRevZ <= 0.0;
     let flags = asuint(sky.starFwdAndFlags.w);
     let cloudsEnabled = (flags & SKY_FLAG_CLOUDS_ENABLED) != 0u
-        && sky.cloudColor.a > 0.001
+        && sky.cloudColor.a > kMinAlphaVisible
         && sky.texSlots.z != SKY_NO_TEX_SLOT;
 
     if (!cloudsEnabled && !WaveActiveAnyTrue(isSky))
@@ -407,7 +467,7 @@ void skyAndCloudsMain(uint3 tid : SV_DispatchThreadID)
     let ndcXY = ((float2(tid.xy) + 0.5) / float2(float(width), float(height))) * 2.0 - 1.0;
     float3 hitCamRel;
     let rd = reconstructViewRay(sky.invCamRelViewProj, ndcXY, opaqueRevZ, hitCamRel);
-    let opaqueDist = isSky ? 1e6 : length(hitCamRel);
+    let opaqueDist = isSky ? kOpaqueSkyFallbackDist : length(hitCamRel);
 
     var cloud = float4(0.0, 0.0, 0.0, 0.0);
     if (cloudsEnabled)
@@ -427,13 +487,13 @@ void skyAndCloudsMain(uint3 tid : SV_DispatchThreadID)
             skyRgb = evaluateEndSky(rd, sky);
         }
         var bgColor = float4(skyRgb, 1.0);
-        if (cloud.a > 0.001)
+        if (cloud.a > kMinAlphaVisible)
         {
             bgColor.rgb = lerp(bgColor.rgb, cloud.rgb, cloud.a);
         }
         uOutColor[tid.xy] = bgColor;
     }
-    else if (cloud.a > 0.001)
+    else if (cloud.a > kMinAlphaVisible)
     {
         var prev = uOutColor[tid.xy];
         prev.rgb = lerp(prev.rgb, cloud.rgb, cloud.a);

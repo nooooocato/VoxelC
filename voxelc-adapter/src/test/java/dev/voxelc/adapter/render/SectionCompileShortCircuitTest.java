@@ -1,6 +1,8 @@
 package dev.voxelc.adapter.render;
 
 import dev.voxelc.adapter.TestHostPorts;
+import dev.voxelc.adapter.backend.RenderpearlCameraExtractor;
+import dev.voxelc.adapter.backend.SkyAndCloudExtractor;
 import dev.voxelc.adapter.control.VoxelCControlController;
 import dev.voxelc.adapter.world.SectionCompileHooks;
 import dev.voxelc.adapter.world.TerrainCoordinator;
@@ -12,7 +14,6 @@ import java.lang.reflect.Field;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
-import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -24,12 +25,6 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * and debounced {@code allChanged()} section rebuild when leaving short-circuit state.
  */
 final class SectionCompileShortCircuitTest {
-
-    @AfterEach
-    void resetHooks() {
-        SectionCompileHooks.setVanillaCompileShortCircuited(false);
-        SectionCompileHooks.setCompileListener(null);
-    }
 
     @Test
     void shortCircuitPredicateRequiresEnabledTakeoverAndNoDiffCompare() {
@@ -55,11 +50,6 @@ final class SectionCompileShortCircuitTest {
             }
 
             @Override
-            public boolean reloadShadersImmediate() {
-                return true;
-            }
-
-            @Override
             public boolean queueShaderReloadNextFrame() {
                 return true;
             }
@@ -70,11 +60,15 @@ final class SectionCompileShortCircuitTest {
         config.setSuppressVanillaFullBlocks(false);
         VoxelCControlController controller = new VoxelCControlController(config, hooks);
 
+        SectionCompileHooks compileHooks = new SectionCompileHooks();
         AtomicLong clock = new AtomicLong(1_000_000_000L);
         try (VoxelCLiveRenderer renderer = new VoxelCLiveRenderer(
                 controller,
                 TestHostPorts.fakeGraphicsPort(true, true, 0L, 0L),
                 new TerrainCoordinator(),
+                new RenderpearlCameraExtractor(),
+                new SkyAndCloudExtractor(),
+                compileHooks,
                 RefuxSlangBackend::new,
                 clock::get)) {
 
@@ -83,34 +77,34 @@ final class SectionCompileShortCircuitTest {
             // Frame 1: active takeover without F10 diff -> short-circuit enabled, no rebuild triggered.
             clock.addAndGet(16_000_000L);
             renderer.onLevelRenderFrame(1280, 720);
-            assertTrue(SectionCompileHooks.isVanillaCompileShortCircuited());
+            assertTrue(compileHooks.isVanillaCompileShortCircuited());
             assertEquals(0, forceRebuildCalls.get());
 
             // F10 Vanilla Diff toggled ON -> exits short-circuit and triggers one rebuild.
             config.setSuppressVanillaFullBlocks(true);
             clock.addAndGet(16_000_000L);
             renderer.onLevelRenderFrame(1280, 720);
-            assertFalse(SectionCompileHooks.isVanillaCompileShortCircuited());
+            assertFalse(compileHooks.isVanillaCompileShortCircuited());
             assertEquals(1, forceRebuildCalls.get());
 
             // Subsequent frame in Diff mode -> debounced, must NOT trigger another rebuild.
             clock.addAndGet(16_000_000L);
             renderer.onLevelRenderFrame(1280, 720);
-            assertFalse(SectionCompileHooks.isVanillaCompileShortCircuited());
+            assertFalse(compileHooks.isVanillaCompileShortCircuited());
             assertEquals(1, forceRebuildCalls.get());
 
             // Exit Diff mode -> re-enters short-circuit without triggering vanilla rebuild.
             config.setSuppressVanillaFullBlocks(false);
             clock.addAndGet(16_000_000L);
             renderer.onLevelRenderFrame(1280, 720);
-            assertTrue(SectionCompileHooks.isVanillaCompileShortCircuited());
+            assertTrue(compileHooks.isVanillaCompileShortCircuited());
             assertEquals(1, forceRebuildCalls.get());
 
             // F8 toggled to OFF -> exits short-circuit and triggers one rebuild.
             config.setViewMode(DebugViewMode.OFF);
             clock.addAndGet(16_000_000L);
             renderer.onLevelRenderFrame(1280, 720);
-            assertFalse(SectionCompileHooks.isVanillaCompileShortCircuited());
+            assertFalse(compileHooks.isVanillaCompileShortCircuited());
             assertEquals(2, forceRebuildCalls.get());
 
             // Subsequent OFF frame -> debounced.
@@ -122,17 +116,17 @@ final class SectionCompileShortCircuitTest {
             config.setViewMode(DebugViewMode.SHADED);
             clock.addAndGet(16_000_000L);
             renderer.onLevelRenderFrame(1280, 720);
-            assertTrue(SectionCompileHooks.isVanillaCompileShortCircuited());
+            assertTrue(compileHooks.isVanillaCompileShortCircuited());
             assertEquals(2, forceRebuildCalls.get());
 
             // Switch to overlay debug view WITHOUT vanilla suppression -> must exit short-circuit and rebuild.
             config.setViewMode(DebugViewMode.NORMAL_MATERIAL);
             clock.addAndGet(16_000_000L);
             renderer.onLevelRenderFrame(1280, 720);
-            assertFalse(SectionCompileHooks.isVanillaCompileShortCircuited());
+            assertFalse(compileHooks.isVanillaCompileShortCircuited());
             assertEquals(3, forceRebuildCalls.get());
         }
-        assertFalse(SectionCompileHooks.isVanillaCompileShortCircuited());
+        assertFalse(compileHooks.isVanillaCompileShortCircuited());
     }
 
     private static void forceTakeoverReady(VoxelCLiveRenderer renderer) throws Exception {

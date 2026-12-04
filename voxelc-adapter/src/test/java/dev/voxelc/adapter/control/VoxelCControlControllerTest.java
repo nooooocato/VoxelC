@@ -32,7 +32,6 @@ class VoxelCControlControllerTest {
 
         // F9 when OFF -> async queued shader reload (never blocks render thread)
         assertTrue(controller.reloadShaders());
-        assertEquals(0, hooks.immediateReloads.get());
         assertEquals(1, hooks.queuedReloads.get());
 
         // F8 forward: OFF -> SHADED flips vanilla suppression false -> true -> triggers section rebuild
@@ -42,7 +41,6 @@ class VoxelCControlControllerTest {
 
         // F9 when active -> queues next-frame shader reload
         assertTrue(controller.reloadShaders());
-        assertEquals(0, hooks.immediateReloads.get());
         assertEquals(2, hooks.queuedReloads.get());
 
         // F8 forward: SHADED -> NORMAL_MATERIAL flips vanilla suppression true -> false -> rebuilds
@@ -155,19 +153,12 @@ class VoxelCControlControllerTest {
 
     private static final class RecordingHooks implements VoxelCControlController.ClientRuntimeHooks {
         final AtomicInteger rebuilds = new AtomicInteger();
-        final AtomicInteger immediateReloads = new AtomicInteger();
         final AtomicInteger queuedReloads = new AtomicInteger();
         final AtomicReference<Throwable> lastError = new AtomicReference<>();
 
         @Override
         public boolean rebuildSections() {
             rebuilds.incrementAndGet();
-            return true;
-        }
-
-        @Override
-        public boolean reloadShadersImmediate() {
-            immediateReloads.incrementAndGet();
             return true;
         }
 

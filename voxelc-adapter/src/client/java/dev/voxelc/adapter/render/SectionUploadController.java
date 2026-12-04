@@ -45,7 +45,16 @@ final class SectionUploadController {
     private final ByteBuffer biomePaletteScratch =
             ByteBuffer.allocate(256 * Integer.BYTES).order(ByteOrder.LITTLE_ENDIAN);
 
+    private final SectionCompileHooks sectionCompileHooks;
     private boolean loggedFirstSectionUpload;
+
+    SectionUploadController() {
+        this(new SectionCompileHooks());
+    }
+
+    SectionUploadController(SectionCompileHooks sectionCompileHooks) {
+        this.sectionCompileHooks = sectionCompileHooks;
+    }
 
     void resetFirstUploadLog() {
         loggedFirstSectionUpload = false;
@@ -208,9 +217,11 @@ final class SectionUploadController {
         VmaRegionArena.SectionKey sectionKey =
                 new VmaRegionArena.SectionKey(sec.sectionX(), sec.sectionY(), sec.sectionZ());
         boolean hasRenderableQuads = voxelQuadCount > 0 || generalQuadCount > 0;
-        SectionCompileHooks.markSectionNonEmpty(
-                SectionPos.asLong(sec.sectionX(), sec.sectionY(), sec.sectionZ()),
-                hasRenderableQuads);
+        if (sectionCompileHooks != null) {
+            sectionCompileHooks.markSectionNonEmpty(
+                    SectionPos.asLong(sec.sectionX(), sec.sectionY(), sec.sectionZ()),
+                    hasRenderableQuads);
+        }
         if (!hasRenderableQuads) {
             // 0-quad sections (pure air or completely buried solid rock) need zero GPU sectionSlots
             // and zero PCIe staging bandwidth; opaque occluders are kept in VmaRegionArena's CPU set.

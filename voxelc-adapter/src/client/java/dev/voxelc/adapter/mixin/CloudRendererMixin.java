@@ -2,7 +2,7 @@ package dev.voxelc.adapter.mixin;
 
 import com.mojang.renderpearl.api.commands.RenderPass;
 import com.mojang.renderpearl.api.textures.GpuTextureView;
-import dev.voxelc.adapter.VoxelCClientMod;
+import dev.voxelc.adapter.ClientFrameLifecycleBridge;
 import net.minecraft.client.CloudStatus;
 import net.minecraft.client.renderer.CloudRenderer;
 import net.minecraft.client.renderer.oit.OitRenderPassProvider;
@@ -24,7 +24,7 @@ public abstract class CloudRendererMixin {
             RenderPass renderPass,
             CallbackInfo ci
     ) {
-        if (VoxelCClientMod.isGpuSkyCloudsSuppressed()) {
+        if (ClientFrameLifecycleBridge.isGpuSkyCloudsSuppressed()) {
             ci.cancel();
         }
     }
@@ -37,7 +37,7 @@ public abstract class CloudRendererMixin {
             OitRenderPassProvider.Parameters params,
             CallbackInfo ci
     ) {
-        if (VoxelCClientMod.isGpuSkyCloudsSuppressed()) {
+        if (ClientFrameLifecycleBridge.isGpuSkyCloudsSuppressed()) {
             ci.cancel();
         }
     }

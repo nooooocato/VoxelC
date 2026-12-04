@@ -49,9 +49,12 @@ public final class VoxelCLiveRenderer implements AutoCloseable {
     private final VoxelCControlController controller;
     private final HostGraphicsPort backendPort;
     private final TerrainCoordinator terrainCoordinator;
+    private final RenderpearlCameraExtractor cameraExtractor;
+    private final SkyAndCloudExtractor skyAndCloudExtractor;
+    private final SectionCompileHooks sectionCompileHooks;
     private final LongSupplier nanoTimeSupplier;
     private final ShaderPipelineManager shaderManager;
-    private final VoxelCGpuBridge gpuBridge = new VoxelCGpuBridge();
+    private final VoxelCGpuBridge gpuBridge;
     private final long startNanos;
 
     private volatile CapabilityEvaluator.CapabilityDecision lastCapabilityDecision;
@@ -79,8 +82,6 @@ public final class VoxelCLiveRenderer implements AutoCloseable {
     private boolean loggedInactiveWarning;
     private boolean loggedDispatchUnavailableWarning;
     private boolean loggedUncompiledBundleWarning;
-    private int initialCatchUpFrames;
-    private int consecutiveDrainedFrames;
     private boolean closed;
 
     /** Creates a live renderer using the default Refux Slang backend and on-disk shader cache. */
@@ -88,14 +89,31 @@ public final class VoxelCLiveRenderer implements AutoCloseable {
             VoxelCControlController controller, HostGraphicsPort backendPort,
             TerrainCoordinator terrainCoordinator, Path gameDirectory) {
         this(controller, backendPort, terrainCoordinator,
+                new RenderpearlCameraExtractor(), new SkyAndCloudExtractor(), new SectionCompileHooks(),
+                gameDirectory);
+    }
+
+    /** Creates a live renderer with runtime-owned extractors and section compile hooks. */
+    public VoxelCLiveRenderer(
+            VoxelCControlController controller, HostGraphicsPort backendPort,
+            TerrainCoordinator terrainCoordinator,
+            RenderpearlCameraExtractor cameraExtractor,
+            SkyAndCloudExtractor skyAndCloudExtractor,
+            SectionCompileHooks sectionCompileHooks,
+            Path gameDirectory) {
+        this(controller, backendPort, terrainCoordinator, cameraExtractor, skyAndCloudExtractor, sectionCompileHooks,
                 ShaderPipelineManager.openArtifactCache(gameDirectory), System::nanoTime);
     }
 
     private VoxelCLiveRenderer(
             VoxelCControlController controller, HostGraphicsPort backendPort,
-            TerrainCoordinator terrainCoordinator, ShaderArtifactCache artifactCache,
+            TerrainCoordinator terrainCoordinator,
+            RenderpearlCameraExtractor cameraExtractor,
+            SkyAndCloudExtractor skyAndCloudExtractor,
+            SectionCompileHooks sectionCompileHooks,
+            ShaderArtifactCache artifactCache,
             LongSupplier nanoTimeSupplier) {
-        this(controller, backendPort, terrainCoordinator,
+        this(controller, backendPort, terrainCoordinator, cameraExtractor, skyAndCloudExtractor, sectionCompileHooks,
                 ShaderPipelineManager.diskCachingCompilerFactory(artifactCache), nanoTimeSupplier, artifactCache);
     }
 
@@ -104,20 +122,43 @@ public final class VoxelCLiveRenderer implements AutoCloseable {
             VoxelCControlController controller, HostGraphicsPort backendPort,
             TerrainCoordinator terrainCoordinator, Supplier<ShaderCompilerBackend> compilerFactory,
             LongSupplier nanoTimeSupplier) {
-        this(controller, backendPort, terrainCoordinator, compilerFactory, nanoTimeSupplier, null);
+        this(controller, backendPort, terrainCoordinator,
+                new RenderpearlCameraExtractor(), new SkyAndCloudExtractor(), new SectionCompileHooks(),
+                compilerFactory, nanoTimeSupplier, null);
+    }
+
+    /** Creates a live renderer with injectable extractors, compiler factory, and clock. */
+    public VoxelCLiveRenderer(
+            VoxelCControlController controller, HostGraphicsPort backendPort,
+            TerrainCoordinator terrainCoordinator,
+            RenderpearlCameraExtractor cameraExtractor,
+            SkyAndCloudExtractor skyAndCloudExtractor,
+            SectionCompileHooks sectionCompileHooks,
+            Supplier<ShaderCompilerBackend> compilerFactory,
+            LongSupplier nanoTimeSupplier) {
+        this(controller, backendPort, terrainCoordinator, cameraExtractor, skyAndCloudExtractor, sectionCompileHooks,
+                compilerFactory, nanoTimeSupplier, null);
     }
 
     private VoxelCLiveRenderer(
             VoxelCControlController controller, HostGraphicsPort backendPort,
-            TerrainCoordinator terrainCoordinator, Supplier<ShaderCompilerBackend> compilerFactory,
+            TerrainCoordinator terrainCoordinator,
+            RenderpearlCameraExtractor cameraExtractor,
+            SkyAndCloudExtractor skyAndCloudExtractor,
+            SectionCompileHooks sectionCompileHooks,
+            Supplier<ShaderCompilerBackend> compilerFactory,
             LongSupplier nanoTimeSupplier, ShaderArtifactCache artifactCache) {
         this.controller = Objects.requireNonNull(controller, "controller");
         this.backendPort = Objects.requireNonNull(backendPort, "backendPort");
         this.terrainCoordinator = Objects.requireNonNull(terrainCoordinator, "terrainCoordinator");
+        this.cameraExtractor = Objects.requireNonNull(cameraExtractor, "cameraExtractor");
+        this.skyAndCloudExtractor = Objects.requireNonNull(skyAndCloudExtractor, "skyAndCloudExtractor");
+        this.sectionCompileHooks = Objects.requireNonNull(sectionCompileHooks, "sectionCompileHooks");
         this.nanoTimeSupplier = Objects.requireNonNull(nanoTimeSupplier, "nanoTimeSupplier");
         this.startNanos = nanoTimeSupplier.getAsLong();
         this.shaderManager = new ShaderPipelineManager(compilerFactory, nanoTimeSupplier, artifactCache);
-        this.gpuBridge.registrySync().installSectionCompileHook(this.terrainCoordinator);
+        this.gpuBridge = new VoxelCGpuBridge(sectionCompileHooks, skyAndCloudExtractor);
+        this.gpuBridge.registrySync().installSectionCompileHook(this.terrainCoordinator, this.sectionCompileHooks);
     }
 
     /**
@@ -216,6 +257,7 @@ public final class VoxelCLiveRenderer implements AutoCloseable {
 
         lastCpuTotalMs = cpuMs;
         wasVanillaCompileShortCircuited = VanillaVisibilityBridge.updateVanillaCompileShortCircuit(
+                sectionCompileHooks,
                 controller.viewMode(), controller.backendStatus() == CapabilityEvaluator.BackendStatus.ACTIVE,
                 controller.isVanillaSuppressionEffective(),
                 VoxelCClientMod.isDiffCompareActive(controller.viewMode(), controller.config()),
@@ -284,21 +326,6 @@ public final class VoxelCLiveRenderer implements AutoCloseable {
     }
 
     /**
-     * Pre-warms Slang shader compilation asynchronously during client startup so SPIR-V / GLSL
-     * bundles are already ready before the player enters a world or toggles VoxelC modes.
-     *
-     * @return future completing when pre-warm compilation finishes
-     */
-    public CompletableFuture<Void> prewarmShadersAsync() {
-        if (closed || shaderManager.pipelineState() != ShaderPipelineManager.PipelineState.UNINITIALIZED) {
-            return CompletableFuture.completedFuture(null);
-        }
-        boolean useSharedInt64 = backendPort.isVulkanBackendActive()
-                && backendPort.isSharedInt64AtomicsEnabled();
-        return triggerAsyncShaderCompile(useSharedInt64);
-    }
-
-    /**
      * Triggers an asynchronous compilation of all 11 compute passes + {@code resolve.slang}
      * on the {@code VoxelC-Slang-Compiler} daemon thread.
      *
@@ -321,16 +348,6 @@ public final class VoxelCLiveRenderer implements AutoCloseable {
         return shaderManager.shaderRecompileCount();
     }
 
-    /** Executes an immediate synchronous shader reload (used by F9 when {@code viewMode == OFF}). */
-    public boolean reloadShadersImmediate() {
-        if (closed) {
-            return false;
-        }
-        boolean useSharedInt64 = lastCapabilityDecision != null && lastCapabilityDecision.shaderSharedInt64Atomics();
-        return shaderManager.reloadShadersImmediate(
-                useSharedInt64, frameIndex, buildCompileRequestContext(), controller::onFrameThrowable);
-    }
-
     /** Queues an asynchronous shader reload for the next active frame (used by F9 when enabled). */
     public boolean queueShaderReload() {
         return !closed && shaderManager.queueShaderReload();
@@ -344,7 +361,7 @@ public final class VoxelCLiveRenderer implements AutoCloseable {
      */
     public void onChunkUnload(int chunkX, int chunkZ) {
         gpuBridge.evictChunkColumn(chunkX, chunkZ);
-        SectionCompileHooks.onChunkColumnUnload(chunkX, chunkZ);
+        sectionCompileHooks.onChunkColumnUnload(chunkX, chunkZ);
         residentSections = gpuBridge.residentSections();
         LOGGER.debug("VoxelC chunk unloaded: ({}, {}).", chunkX, chunkZ);
     }
@@ -359,9 +376,7 @@ public final class VoxelCLiveRenderer implements AutoCloseable {
         gpuBridge.registrySync().clearOnResourceReload();
         initialTakeoverReady = false;
         wasVanillaCompileShortCircuited = false;
-        SectionCompileHooks.setVanillaCompileShortCircuited(false);
-        initialCatchUpFrames = 0;
-        consecutiveDrainedFrames = 0;
+        sectionCompileHooks.setVanillaCompileShortCircuited(false);
         lastObservedLevel = null;
         LOGGER.info("VoxelC world unloaded; cleared GPU arena & advanced terrain worldEpoch to {}.", nextEpoch);
     }
@@ -381,10 +396,11 @@ public final class VoxelCLiveRenderer implements AutoCloseable {
 
     private long resetTerrainArenaAndCaches() {
         Stream2FeatureCapture.invalidateRenderTypeCache();
-        SkyAndCloudExtractor.reset();
+        skyAndCloudExtractor.reset();
+        cameraExtractor.reset();
         long nextEpoch = terrainCoordinator.onWorldSwitch();
         gpuBridge.resetWorld();
-        SectionCompileHooks.clearKnownNonEmptySections();
+        sectionCompileHooks.clearKnownNonEmptySections();
         residentSections = 0;
         allocatedQuadSlots = 0;
         return nextEpoch;
@@ -485,7 +501,7 @@ public final class VoxelCLiveRenderer implements AutoCloseable {
                 shaderManager.artifactCache(), shaderManager.resolvePipelineCacheKey(vkDevice));
         gpuBridge.setDirectDepthStorageSupported(r32SfloatStorage);
 
-        RenderpearlCameraExtractor.CapturedCameraFrame camFrame = RenderpearlCameraExtractor.latestFrame();
+        RenderpearlCameraExtractor.CapturedCameraFrame camFrame = cameraExtractor.latestFrame();
         if (camFrame != null) {
             terrainCoordinator.updateCameraState(
                     Math.floorDiv((int) Math.floor(camFrame.camPosX()), 16),
@@ -561,7 +577,7 @@ public final class VoxelCLiveRenderer implements AutoCloseable {
         Minecraft mc = Minecraft.getInstance();
         RenderTarget mainTarget =
                 (mc != null && mc.gameRenderer != null) ? mc.gameRenderer.mainRenderTarget() : null;
-        RenderpearlCameraExtractor.CapturedCameraFrame camFrame = RenderpearlCameraExtractor.latestFrame();
+        RenderpearlCameraExtractor.CapturedCameraFrame camFrame = cameraExtractor.latestFrame();
         if (vkCmd == null || mainTarget == null || camFrame == null) {
             return;
         }
@@ -576,7 +592,7 @@ public final class VoxelCLiveRenderer implements AutoCloseable {
         boolean diffCompare = VoxelCClientMod.isDiffCompareActive(mode, controller.config());
         gpuBridge.executeHandSubFrame(
                 vkCmd, mainTarget, diffCompare, frameIndex, mode, controller.config(), camFrame,
-                RenderpearlCameraExtractor.capturedHudProjection(),
+                cameraExtractor.capturedHudProjection(),
                 elapsedSeconds, width, height, dynamicChunkQuads,
                 cachedSolvedMicroMaxPixels, cachedSolvedMicroCutoutMaxPixels,
                 range.quadOffset(), range.quadCount());
@@ -660,10 +676,10 @@ public final class VoxelCLiveRenderer implements AutoCloseable {
         if (!closed) {
             closed = true;
             wasVanillaCompileShortCircuited = false;
-            SectionCompileHooks.setVanillaCompileShortCircuited(false);
-            SectionCompileHooks.clearKnownNonEmptySections();
+            sectionCompileHooks.setVanillaCompileShortCircuited(false);
+            sectionCompileHooks.clearKnownNonEmptySections();
             Stream2FeatureCapture.reset();
-            SectionCompileHooks.setCompileListener(null);
+            sectionCompileHooks.setCompileListener(null);
             gpuBridge.close();
             shaderManager.close();
             terrainCoordinator.close();

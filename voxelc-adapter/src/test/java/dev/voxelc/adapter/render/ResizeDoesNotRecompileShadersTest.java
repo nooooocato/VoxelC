@@ -33,11 +33,6 @@ final class ResizeDoesNotRecompileShadersTest {
                 }
 
                 @Override
-                public boolean reloadShadersImmediate() {
-                    return true;
-                }
-
-                @Override
                 public boolean queueShaderReloadNextFrame() {
                     return true;
                 }
@@ -60,7 +55,7 @@ final class ResizeDoesNotRecompileShadersTest {
                 },
                 System::nanoTime)) {
 
-            renderer.prewarmShadersAsync().get(30, TimeUnit.SECONDS);
+            renderer.triggerAsyncShaderCompile().get(30, TimeUnit.SECONDS);
             renderer.onLevelRenderFrame(1280, 720);
             assertEquals(ShaderPipelineManager.PipelineState.READY, renderer.pipelineState());
             assertEquals(0, renderer.shaderRecompileCount(),

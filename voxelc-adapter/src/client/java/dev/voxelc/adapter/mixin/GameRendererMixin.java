@@ -1,8 +1,7 @@
 package dev.voxelc.adapter.mixin;
 
 import com.mojang.renderpearl.api.textures.GpuTextureView;
-import dev.voxelc.adapter.VoxelCClientMod;
-import dev.voxelc.adapter.backend.RenderpearlCameraExtractor;
+import dev.voxelc.adapter.ClientFrameLifecycleBridge;
 import net.minecraft.client.renderer.GameRenderer;
 import net.minecraft.client.renderer.Projection;
 import net.minecraft.client.renderer.state.level.CameraRenderState;
@@ -15,15 +14,15 @@ import org.spongepowered.asm.mixin.injection.ModifyArg;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 /**
- * Brackets 3D world and first-person hand rendering in {@link GameRenderer} and captures the
- * per-frame level and 3D HUD projection matrices.
+ * Brackets 3D world and first-person hand rendering in {@link GameRenderer}, captures per-frame
+ * level and 3D HUD projection matrices, and propagates level teardown on {@code resetData}.
  */
 @Mixin(GameRenderer.class)
 public abstract class GameRendererMixin {
 
     @Inject(method = "renderLevel", at = @At("HEAD"))
     private void voxelc$onBeginRenderLevel(CallbackInfo ci) {
-        VoxelCClientMod.onBeginWorldRender();
+        ClientFrameLifecycleBridge.onBeginWorldRender();
     }
 
     @ModifyArg(
@@ -35,13 +34,12 @@ public abstract class GameRendererMixin {
             index = 0
     )
     private Matrix4f voxelc$captureLevelProjectionMatrix(Matrix4f projection) {
-        RenderpearlCameraExtractor.captureProjectionMatrix(projection);
-        return projection;
+        return ClientFrameLifecycleBridge.captureLevelProjectionMatrix(projection);
     }
 
     @Inject(method = "renderLevel", at = @At("RETURN"))
     private void voxelc$onEndRenderLevel(CallbackInfo ci) {
-        VoxelCClientMod.onEndWorldRender();
+        ClientFrameLifecycleBridge.onEndWorldRender();
     }
 
     @ModifyArg(
@@ -53,10 +51,7 @@ public abstract class GameRendererMixin {
             index = 0
     )
     private Projection voxelc$captureHudProjectionMatrix(Projection projection) {
-        if (projection != null) {
-            RenderpearlCameraExtractor.captureHudProjectionMatrix(projection.getMatrix(new Matrix4f()));
-        }
-        return projection;
+        return ClientFrameLifecycleBridge.captureHudProjection(projection);
     }
 
     @Inject(method = "renderItemInHand", at = @At("HEAD"))
@@ -65,7 +60,7 @@ public abstract class GameRendererMixin {
             PlayerRenderState playerState,
             GpuTextureView depthView,
             CallbackInfo ci) {
-        VoxelCClientMod.onBeginFirstPersonHand();
+        ClientFrameLifecycleBridge.onBeginFirstPersonHand();
     }
 
     @Inject(method = "renderItemInHand", at = @At("RETURN"))
@@ -74,6 +69,11 @@ public abstract class GameRendererMixin {
             PlayerRenderState playerState,
             GpuTextureView depthView,
             CallbackInfo ci) {
-        VoxelCClientMod.onEndFirstPersonHand();
+        ClientFrameLifecycleBridge.onEndFirstPersonHand();
+    }
+
+    @Inject(method = "resetData", at = @At("HEAD"))
+    private void voxelc$onResetData(CallbackInfo ci) {
+        ClientFrameLifecycleBridge.onWorldUnload();
     }
 }

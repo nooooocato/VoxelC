@@ -322,42 +322,6 @@ public final class ShaderPipelineManager implements AutoCloseable {
                 keepReadyDuringReload);
     }
 
-    boolean reloadShadersImmediate(
-            boolean useSharedInt64,
-            long frameIndex,
-            CompileRequestContext context,
-            Consumer<Throwable> fatalErrorSink) {
-        if (closed) {
-            return false;
-        }
-        pendingShaderReload = false;
-        compiledWithSharedInt64Atomics = useSharedInt64;
-        boolean keepReady = pipelineState == PipelineState.READY && activeBundle().isCompiled();
-        try {
-            if (!keepReady) {
-                pipelineState = PipelineState.COMPILING_SHADERS;
-            }
-            CompiledPipelineBundle bundle = compileAndPrebuild(useSharedInt64, context);
-            hotReloadBridge.installSync(bundle, frameIndex, CompiledPipelineBundle::closeUnusedPrebuilt);
-            LOGGER.info(
-                    "VoxelC immediate shader reload succeeded ({} compute passes + 3 resolve variants in {} ms).",
-                    bundle.computeSpirv().size(),
-                    bundle.compileElapsedMs()
-            );
-            pipelineState = PipelineState.READY;
-            lastError = "";
-            return true;
-        } catch (Throwable t) {
-            if (keepReady) {
-                lastError = t.getMessage() != null ? t.getMessage() : t.getClass().getSimpleName();
-                LOGGER.warn("VoxelC immediate shader reload failed; keeping previous working pipelines: {}", lastError);
-            } else {
-                recordFailure(t, fatalErrorSink);
-            }
-            return false;
-        }
-    }
-
     boolean queueShaderReload() {
         if (closed) {
             return false;

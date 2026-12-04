@@ -20,11 +20,6 @@ public final class TestHostPorts {
             }
 
             @Override
-            public boolean reloadShadersImmediate() {
-                return true;
-            }
-
-            @Override
             public boolean queueShaderReloadNextFrame() {
                 return true;
             }

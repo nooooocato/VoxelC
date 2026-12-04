@@ -323,9 +323,9 @@ public final class VoxelCRegistrySync {
         pinnedAtlasSampler = 0L;
     }
 
-    void installSectionCompileHook(TerrainCoordinator terrainCoordinator) {
+    void installSectionCompileHook(TerrainCoordinator terrainCoordinator, SectionCompileHooks compileHooks) {
         final boolean[] loggedFirst = { false };
-        SectionCompileHooks.setCompileListener((sectionPos, region) -> {
+        compileHooks.setCompileListener((sectionPos, region) -> {
             if (!loggedFirst[0]) {
                 loggedFirst[0] = true;
                 LoggerFactory.getLogger(VoxelCCore.modId())

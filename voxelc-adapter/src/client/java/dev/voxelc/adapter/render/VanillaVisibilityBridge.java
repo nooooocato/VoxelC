@@ -36,6 +36,7 @@ final class VanillaVisibilityBridge {
         void recover(int sx, int sy, int sz);
     }
 
+    private final SectionCompileHooks sectionCompileHooks;
     private final SectionVisibilityTraverser traverser = new SectionVisibilityTraverser();
     private final float[] lastCleanFrustumPlanes = new float[SectionFrustumCuller.FRUSTUM_PLANE_FLOATS];
     private final Long2LongOpenHashMap recoveryCooldownByNode = createCooldownMap();
@@ -50,6 +51,14 @@ final class VanillaVisibilityBridge {
     private boolean lastTraversalCappedRecovery;
     private long lastRecoveryFrame = Long.MIN_VALUE;
     private boolean nativeVisibilityEnabled = true;
+
+    VanillaVisibilityBridge() {
+        this(new SectionCompileHooks());
+    }
+
+    VanillaVisibilityBridge(SectionCompileHooks sectionCompileHooks) {
+        this.sectionCompileHooks = Objects.requireNonNull(sectionCompileHooks, "sectionCompileHooks");
+    }
 
     private static Long2LongOpenHashMap createCooldownMap() {
         Long2LongOpenHashMap map = new Long2LongOpenHashMap(256);
@@ -93,68 +102,6 @@ final class VanillaVisibilityBridge {
      */
     static boolean shouldResetHiZPrimeOnToggle(boolean previousEnabled, boolean currentEnabled) {
         return !previousEnabled && currentEnabled;
-    }
-
-    /** Snapshot of visible non-empty frustum coverage in {@link VmaRegionArena}. */
-    record VisibleCoverage(int visibleNonEmptyCount, int visibleResidentCount, int nearMissingCount) {
-        boolean isNearReadyAndCovered(int minCoveragePercent) {
-            if (visibleNonEmptyCount <= 0) {
-                return false;
-            }
-            return nearMissingCount == 0
-                    && (visibleResidentCount * 100L) >= ((long) visibleNonEmptyCount * minCoveragePercent);
-        }
-    }
-
-    /**
-     * Measures how many of Minecraft's currently visible non-empty sections are already resident
-     * in {@code arena}, plus how many near-camera visible sections (within {@code nearRadius}) are
-     * still missing (used only for initial world-load takeover readiness gating).
-     */
-    VisibleCoverage measureVisibleCoverage(
-            Minecraft mc,
-            VmaRegionArena arena,
-            int camSecX,
-            int camSecY,
-            int camSecZ,
-            int nearRadius
-    ) {
-        if (mc == null || mc.levelRenderer == null || arena == null) {
-            return new VisibleCoverage(0, 0, 0);
-        }
-        ObjectArrayList<SectionRenderDispatcher.RenderSection> visible = mc.levelRenderer.visibleSections();
-        if (visible == null || visible.isEmpty()) {
-            return new VisibleCoverage(0, 0, 0);
-        }
-        int nonEmpty = 0;
-        int resident = 0;
-        int nearMissing = 0;
-        for (int i = 0, n = visible.size(); i < n; i++) {
-            SectionRenderDispatcher.RenderSection rs = visible.get(i);
-            if (rs == null) {
-                continue;
-            }
-            SectionMesh mesh = rs.getSectionMesh();
-            long node = rs.getSectionNode();
-            boolean nonEmptySection = (mesh != null && mesh.hasRenderableLayers())
-                    || dev.voxelc.adapter.world.SectionCompileHooks.isSectionKnownNonEmpty(node);
-            if (!nonEmptySection) {
-                continue;
-            }
-            nonEmpty++;
-            int sx = SectionPos.x(node);
-            int sy = SectionPos.y(node);
-            int sz = SectionPos.z(node);
-            if (arena.containsSection(sx, sy, sz)) {
-                resident++;
-            } else {
-                int dist = Math.max(Math.abs(sx - camSecX), Math.max(Math.abs(sy - camSecY), Math.abs(sz - camSecZ)));
-                if (dist <= nearRadius) {
-                    nearMissing++;
-                }
-            }
-        }
-        return new VisibleCoverage(nonEmpty, resident, nearMissing);
     }
 
     /**
@@ -237,7 +184,7 @@ final class VanillaVisibilityBridge {
                 ? null
                 : (sx, sy, sz) -> {
                     long node = SectionPos.asLong(sx, sy, sz);
-                    if (!SectionCompileHooks.isSectionKnownNonEmpty(node)) {
+                    if (!sectionCompileHooks.isSectionKnownNonEmpty(node)) {
                         return true;
                     }
                     if (trackedPredicate != null && trackedPredicate.test(sx, sy, sz)) {
@@ -301,7 +248,7 @@ final class VanillaVisibilityBridge {
         long[] worstDistSq = {Long.MIN_VALUE};
         int[] worstIdx = {0};
 
-        SectionCompileHooks.forEachKnownNonEmpty(node -> {
+        sectionCompileHooks.forEachKnownNonEmpty(node -> {
             int sx = SectionPos.x(node);
             int sz = SectionPos.z(node);
             int chebXz = Math.max(Math.abs(sx - camSecX), Math.abs(sz - camSecZ));
@@ -404,6 +351,7 @@ final class VanillaVisibilityBridge {
     }
 
     static boolean updateVanillaCompileShortCircuit(
+            SectionCompileHooks sectionCompileHooks,
             DebugViewMode currentMode,
             boolean backendActive,
             boolean vanillaSuppressionEffective,
@@ -412,13 +360,13 @@ final class VanillaVisibilityBridge {
             boolean wasShortCircuited,
             Runnable fallbackRebuild) {
         boolean vanillaSuppressed = currentMode.isEnabled() && backendActive && vanillaSuppressionEffective;
-        boolean nowShortCircuited = dev.voxelc.adapter.world.SectionCompileHooks.shouldShortCircuitVanillaCompile(
+        boolean nowShortCircuited = SectionCompileHooks.shouldShortCircuitVanillaCompile(
                 vanillaSuppressed, terrainReadyForTakeover, diffCompareActive);
-        dev.voxelc.adapter.world.SectionCompileHooks.setVanillaCompileShortCircuited(nowShortCircuited);
-        if (!nowShortCircuited && (wasShortCircuited || SectionCompileHooks.hasShortCircuitedSections())) {
+        sectionCompileHooks.setVanillaCompileShortCircuited(nowShortCircuited);
+        if (!nowShortCircuited && (wasShortCircuited || sectionCompileHooks.hasShortCircuitedSections())) {
             // Pace vanilla rebuilds to at most MAX_VANILLA_REDRAW_PER_FRAME per frame so toggling
             // F10 Diff View never floods Worker-Main and deadlocks PipelineCache.get().
-            long[] shortCircuited = SectionCompileHooks.drainShortCircuitedSections(MAX_VANILLA_REDRAW_PER_FRAME);
+            long[] shortCircuited = sectionCompileHooks.drainShortCircuitedSections(MAX_VANILLA_REDRAW_PER_FRAME);
             boolean dirtiedTargeted = false;
             if (shortCircuited.length > 0) {
                 try {

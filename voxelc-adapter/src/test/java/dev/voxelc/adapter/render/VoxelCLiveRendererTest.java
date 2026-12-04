@@ -42,11 +42,6 @@ final class VoxelCLiveRendererTest {
                 }
 
                 @Override
-                public boolean reloadShadersImmediate() {
-                    return true;
-                }
-
-                @Override
                 public boolean queueShaderReloadNextFrame() {
                     return true;
                 }
@@ -168,7 +163,7 @@ final class VoxelCLiveRendererTest {
     }
 
     @Test
-    void shaderCompilationFailureMarksInitFailedAndRestoresVanillaMode() {
+    void shaderCompilationFailureMarksInitFailedAndRestoresVanillaMode() throws Exception {
         TerrainConfig config = new TerrainConfig();
         config.setViewMode(DebugViewMode.SHADED);
         VoxelCControlController controller = new VoxelCControlController(config, NOOP_HOOKS);
@@ -182,8 +177,8 @@ final class VoxelCLiveRendererTest {
                 },
                 System::nanoTime)) {
 
-            boolean ok = renderer.reloadShadersImmediate();
-            assertFalse(ok);
+            renderer.triggerAsyncShaderCompile().get(15, TimeUnit.SECONDS);
+            renderer.onLevelRenderFrame(1280, 720);
             assertEquals(ShaderPipelineManager.PipelineState.FALLBACK_ERROR, renderer.pipelineState());
             assertEquals(CapabilityEvaluator.BackendStatus.INIT_FAILED, controller.backendStatus());
             assertEquals(DebugViewMode.OFF, controller.viewMode());
@@ -255,11 +250,6 @@ final class VoxelCLiveRendererTest {
             }
 
             @Override
-            public boolean reloadShadersImmediate() {
-                return false;
-            }
-
-            @Override
             public boolean queueShaderReloadNextFrame() {
                 return false;
             }
@@ -301,7 +291,7 @@ final class VoxelCLiveRendererTest {
                 RefuxSlangBackend::new,
                 clockNanos::get)) {
 
-            renderer.prewarmShadersAsync().get(15, TimeUnit.SECONDS);
+            renderer.triggerAsyncShaderCompile().get(15, TimeUnit.SECONDS);
             // First rendered frame picks up the pre-compiled bundle immediately without stalling.
             renderer.onLevelRenderFrame(1280, 720);
             assertEquals(ShaderPipelineManager.PipelineState.READY, renderer.pipelineState(),

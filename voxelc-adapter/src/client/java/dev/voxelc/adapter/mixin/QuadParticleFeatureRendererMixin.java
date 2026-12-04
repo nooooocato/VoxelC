@@ -1,7 +1,7 @@
 package dev.voxelc.adapter.mixin;
 
 import com.mojang.renderpearl.api.commands.RenderPass;
-import dev.voxelc.adapter.dynamic.Stream2FeatureCapture;
+import dev.voxelc.adapter.ClientFrameLifecycleBridge;
 import java.util.List;
 import net.minecraft.client.renderer.feature.FeatureFrameContext;
 import net.minecraft.client.renderer.feature.QuadParticleFeatureRenderer;
@@ -31,10 +31,7 @@ public abstract class QuadParticleFeatureRendererMixin {
             List<QuadParticleFeatureRenderer.Submit> submits,
             boolean strictlyOrdered,
             CallbackInfo ci) {
-        if (Stream2FeatureCapture.captureParticles(submits)) {
-            if (submits != null && !submits.isEmpty()) {
-                this.groups.add(null);
-            }
+        if (ClientFrameLifecycleBridge.captureParticles(submits, this.groups)) {
             ci.cancel();
         }
     }
@@ -48,7 +45,7 @@ public abstract class QuadParticleFeatureRendererMixin {
             List<QuadParticleFeatureRenderer.Submit> submits,
             boolean strictlyOrdered,
             CallbackInfo ci) {
-        if (groupIndex < 0 || groupIndex >= this.groups.size() || this.groups.get(groupIndex) == null) {
+        if (ClientFrameLifecycleBridge.shouldSkipParticleGroup(this.groups, groupIndex)) {
             ci.cancel();
         }
     }

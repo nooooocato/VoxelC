@@ -38,11 +38,6 @@ final class LiveRendererPcieTelemetryTest {
                 }
 
                 @Override
-                public boolean reloadShadersImmediate() {
-                    return true;
-                }
-
-                @Override
                 public boolean queueShaderReloadNextFrame() {
                     return true;
                 }

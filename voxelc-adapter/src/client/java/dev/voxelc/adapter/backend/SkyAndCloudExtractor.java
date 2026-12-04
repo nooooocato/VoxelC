@@ -110,14 +110,14 @@ public final class SkyAndCloudExtractor {
                 0.0f, 0.0f, 1.0f, 1.0f);
     }
 
-    private static volatile CapturedSkyCloudState latestState;
-    private static volatile boolean loggedTextureFailure;
+    private volatile CapturedSkyCloudState latestState;
+    private volatile boolean loggedTextureFailure;
 
-    private SkyAndCloudExtractor() {
+    public SkyAndCloudExtractor() {
     }
 
     /** Captures skybox and cloud state from {@code LevelRenderer.render(...)} on the render thread. */
-    public static void captureFrameState(
+    public void captureFrameState(
             LevelRenderState levelRenderState,
             CameraRenderState cameraState,
             boolean renderSky
@@ -198,17 +198,18 @@ public final class SkyAndCloudExtractor {
     }
 
     /** Returns the most recently captured sky &amp; cloud state, or {@code null} before first world frame. */
-    public static CapturedSkyCloudState latestState() {
+    public CapturedSkyCloudState latestState() {
         return latestState;
     }
 
     /** Clears captured sky &amp; cloud state on world unload. */
-    public static void reset() {
+    public void reset() {
         latestState = null;
+        loggedTextureFailure = false;
     }
 
     /** Resolves celestial atlas, End sky, and cloud textures into live bindless {@code set=1} slots. */
-    public static SkyTextureBindings resolveTextures(VoxelCRegistrySync sync, String moonPhaseName) {
+    public SkyTextureBindings resolveTextures(VoxelCRegistrySync sync, String moonPhaseName) {
         if (sync == null || !sync.isBindlessBackendAttached()) {
             return SkyTextureBindings.UNBOUND;
         }
@@ -294,7 +295,7 @@ public final class SkyAndCloudExtractor {
         }
     }
 
-    private static void logResolveFailureOnce(String stage, Throwable ex) {
+    private void logResolveFailureOnce(String stage, Throwable ex) {
         if (!loggedTextureFailure) {
             loggedTextureFailure = true;
             LOGGER.warn("VoxelC sky/cloud texture bindless lookup failed at stage '{}'.", stage, ex);

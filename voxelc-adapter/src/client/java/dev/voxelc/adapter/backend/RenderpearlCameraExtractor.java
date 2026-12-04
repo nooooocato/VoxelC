@@ -10,6 +10,7 @@ import dev.voxelc.core.layout.FrameUniformsLayout;
 import dev.voxelc.core.layout.ShadingUniformsLayout;
 import java.util.Objects;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.renderer.Projection;
 import net.minecraft.client.renderer.fog.FogData;
 import net.minecraft.client.renderer.state.level.CameraRenderState;
 import net.minecraft.core.Direction;
@@ -150,11 +151,12 @@ public final class RenderpearlCameraExtractor {
         }
     }
 
-    private static volatile CapturedCameraFrame latestFrame;
-    private static volatile Matrix4f capturedProjection;
-    private static volatile Matrix4f capturedHudProjection;
+    private volatile CapturedCameraFrame latestFrame;
+    private volatile Matrix4f capturedProjection;
+    private volatile Matrix4f capturedHudProjection;
+    private final Matrix4f hudProjectionScratch = new Matrix4f();
 
-    private RenderpearlCameraExtractor() {
+    public RenderpearlCameraExtractor() {
     }
 
     /**
@@ -162,26 +164,50 @@ public final class RenderpearlCameraExtractor {
      *
      * @param projection level projection matrix
      */
-    public static void captureProjectionMatrix(Matrix4f projection) {
+    public void captureProjectionMatrix(Matrix4f projection) {
         if (projection != null) {
             capturedProjection = new Matrix4f(projection);
         }
     }
 
+    /** Returns the most recently captured level projection matrix, or {@code null}. */
+    public Matrix4f capturedProjection() {
+        return capturedProjection != null ? new Matrix4f(capturedProjection) : null;
+    }
+
     /**
-     * Captures the first-person 3D HUD projection matrix from {@code GameRenderer.render3dHud(...)}.
+     * Captures the first-person 3D HUD projection matrix from {@code GameRenderer.render3dHud(...)}
+     * reusing a pre-allocated scratch matrix (zero per-frame heap allocation).
+     *
+     * @param projection HUD projection provider
+     */
+    public void captureHudProjection(Projection projection) {
+        if (projection != null) {
+            captureHudProjectionMatrix(projection.getMatrix(hudProjectionScratch));
+        }
+    }
+
+    /**
+     * Captures the first-person 3D HUD projection matrix.
      *
      * @param projection HUD projection matrix
      */
-    public static void captureHudProjectionMatrix(Matrix4f projection) {
+    public void captureHudProjectionMatrix(Matrix4f projection) {
         if (projection != null) {
             capturedHudProjection = new Matrix4f(projection);
         }
     }
 
     /** Returns the most recently captured HUD projection matrix, or {@code null}. */
-    public static Matrix4f capturedHudProjection() {
+    public Matrix4f capturedHudProjection() {
         return capturedHudProjection != null ? new Matrix4f(capturedHudProjection) : null;
+    }
+
+    /** Clears captured per-world camera and projection matrices on world unload. */
+    public void reset() {
+        latestFrame = null;
+        capturedProjection = null;
+        capturedHudProjection = null;
     }
 
     /**
@@ -229,7 +255,7 @@ public final class RenderpearlCameraExtractor {
      * @param width       viewport width in pixels
      * @param height      viewport height in pixels
      */
-    public static void captureFrameState(
+    public void captureFrameState(
             CameraRenderState cameraState,
             Vector4f fogColor,
             int width,
@@ -283,7 +309,7 @@ public final class RenderpearlCameraExtractor {
      *
      * @return latest captured frame or {@code null}
      */
-    public static CapturedCameraFrame latestFrame() {
+    public CapturedCameraFrame latestFrame() {
         return latestFrame;
     }
 

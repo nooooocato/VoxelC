@@ -3,10 +3,13 @@ package dev.voxelc.adapter.render;
 import com.mojang.blaze3d.pipeline.RenderTarget;
 import dev.voxelc.adapter.backend.RenderpearlCameraExtractor;
 import dev.voxelc.adapter.backend.SkyAndCloudExtractor;
+import dev.voxelc.adapter.backend.vulkan.RenderpearlHandleUnwrapper;
 import dev.voxelc.adapter.backend.vulkan.RenderpearlResolveBridge;
 import dev.voxelc.adapter.world.BlockMaterialRegistry;
+import dev.voxelc.adapter.world.SectionCompileHooks;
 import dev.voxelc.adapter.world.TerrainCoordinator;
 import dev.voxelc.api.DebugViewMode;
+import dev.voxelc.api.host.HostGraphicsPort;
 import dev.voxelc.core.VoxelCCore;
 import dev.voxelc.core.arena.ArenaPoolBackend;
 import dev.voxelc.core.arena.VmaRegionArena;
@@ -55,10 +58,10 @@ final class VoxelCGpuBridge implements AutoCloseable {
             ByteBuffer.allocateDirect(FrameUniformsLayout.BYTE_SIZE).order(ByteOrder.LITTLE_ENDIAN);
     private final ByteBuffer handShadingUniformsBuf =
             ByteBuffer.allocateDirect(ShadingUniformsLayout.BYTE_SIZE).order(ByteOrder.LITTLE_ENDIAN);
-    private final SectionUploadController sectionUploadController = new SectionUploadController();
-
+    private final SectionUploadController sectionUploadController;
     private final SectionSortOrder sectionSortOrder = new SectionSortOrder();
-    private final VanillaVisibilityBridge vanillaVisibilityBridge = new VanillaVisibilityBridge();
+    private final VanillaVisibilityBridge vanillaVisibilityBridge;
+    private final SkyAndCloudExtractor skyAndCloudExtractor;
     private final int[] compactDispatchSlots = new int[PrimId.MAX_RESIDENT_SECTIONS];
     private final float[] lastFrustumPlanes = new float[SectionFrustumCuller.FRUSTUM_PLANE_FLOATS];
     private double lastCamX;
@@ -89,6 +92,16 @@ final class VoxelCGpuBridge implements AutoCloseable {
     private boolean loggedMissingMainTargetWarning;
     private int lastDispatchedSectionSlots;
     private boolean closed;
+
+    VoxelCGpuBridge() {
+        this(new SectionCompileHooks(), new SkyAndCloudExtractor());
+    }
+
+    VoxelCGpuBridge(SectionCompileHooks sectionCompileHooks, SkyAndCloudExtractor skyAndCloudExtractor) {
+        this.sectionUploadController = new SectionUploadController(sectionCompileHooks);
+        this.vanillaVisibilityBridge = new VanillaVisibilityBridge(sectionCompileHooks);
+        this.skyAndCloudExtractor = Objects.requireNonNull(skyAndCloudExtractor, "skyAndCloudExtractor");
+    }
 
     /** Configures whether direct-write host {@code R32_SFLOAT} storage images are supported. */
     void setDirectDepthStorageSupported(boolean supported) {
@@ -210,27 +223,6 @@ final class VoxelCGpuBridge implements AutoCloseable {
             allocatedQuadSlots = arena.allocatedVoxelQuadSlots();
             sectionSortDirty = true;
         }
-    }
-
-    /** @return {@code true} if the given section is currently resident in {@link VmaRegionArena}. */
-    boolean isSectionResident(int sectionX, int sectionY, int sectionZ) {
-        return arena != null && !closed
-                && arena.containsSection(sectionX, sectionY, sectionZ);
-    }
-
-    /** Measures visible non-empty section coverage for pre-takeover gating. */
-    VanillaVisibilityBridge.VisibleCoverage measureVisibleCoverage(
-            Minecraft mc,
-            RenderpearlCameraExtractor.CapturedCameraFrame camFrame,
-            int nearRadius
-    ) {
-        if (arena == null || closed || camFrame == null) {
-            return new VanillaVisibilityBridge.VisibleCoverage(0, 0, 0);
-        }
-        int camSecX = Math.floorDiv((int) Math.floor(camFrame.camPosX()), 16);
-        int camSecY = Math.floorDiv((int) Math.floor(camFrame.camPosY()), 16);
-        int camSecZ = Math.floorDiv((int) Math.floor(camFrame.camPosZ()), 16);
-        return vanillaVisibilityBridge.measureVisibleCoverage(mc, arena, camSecX, camSecY, camSecZ, nearRadius);
     }
 
     /**
@@ -372,8 +364,8 @@ final class VoxelCGpuBridge implements AutoCloseable {
         ShadingUniformsLayout.writeTo(shadingUniforms, shadingUniformsBuf, 0);
         shadingUniformsBuf.position(0).limit(ShadingUniformsLayout.BYTE_SIZE);
 
-        RenderpearlCameraExtractor.SamplerHandles atlas = RenderpearlCameraExtractor.unwrapBlockAtlas();
-        RenderpearlCameraExtractor.SamplerHandles lightmap = RenderpearlCameraExtractor.unwrapLightmap();
+        HostGraphicsPort.SamplerImageHandles atlas = RenderpearlHandleUnwrapper.unwrapBlockAtlas();
+        HostGraphicsPort.SamplerImageHandles lightmap = RenderpearlHandleUnwrapper.unwrapLightmap();
 
         gpuTelemetry.pollAndBeginFrame(cmd, frameIndex, mode, residentSections());
 
@@ -382,8 +374,8 @@ final class VoxelCGpuBridge implements AutoCloseable {
         registrySync.reclaimRetiredBindlessSlots(frameIndex);
         ByteBuffer activeSkyCloudBuf = null;
         if (mode.isShaded()) {
-            SkyAndCloudExtractor.CapturedSkyCloudState skyState = SkyAndCloudExtractor.latestState();
-            SkyAndCloudExtractor.SkyTextureBindings skyTex = SkyAndCloudExtractor.resolveTextures(
+            SkyAndCloudExtractor.CapturedSkyCloudState skyState = skyAndCloudExtractor.latestState();
+            SkyAndCloudExtractor.SkyTextureBindings skyTex = skyAndCloudExtractor.resolveTextures(
                     registrySync, skyState != null ? skyState.moonPhaseName() : null);
             SkyAndCloudUniformsLayout.SkyAndCloudUniforms skyUniforms =
                     SkyAndCloudExtractor.buildUniforms(camFrame, skyState, skyTex);
@@ -549,8 +541,8 @@ final class VoxelCGpuBridge implements AutoCloseable {
         ShadingUniformsLayout.writeTo(handShadingUniforms, handShadingUniformsBuf, 0);
         handShadingUniformsBuf.position(0).limit(ShadingUniformsLayout.BYTE_SIZE);
 
-        RenderpearlCameraExtractor.SamplerHandles atlas = RenderpearlCameraExtractor.unwrapBlockAtlas();
-        RenderpearlCameraExtractor.SamplerHandles lightmap = RenderpearlCameraExtractor.unwrapLightmap();
+        HostGraphicsPort.SamplerImageHandles atlas = RenderpearlHandleUnwrapper.unwrapBlockAtlas();
+        HostGraphicsPort.SamplerImageHandles lightmap = RenderpearlHandleUnwrapper.unwrapLightmap();
         long dynamicBufHandle = dynamicQuadRing != null ? dynamicQuadRing.activeDeviceBufferHandle() : 0L;
         long bindlessSetHandle = bindlessDescriptorSet != null ? bindlessDescriptorSet.descriptorSet() : 0L;
         var outputTarget = resolveBridge.acquireComputeOutputTarget(

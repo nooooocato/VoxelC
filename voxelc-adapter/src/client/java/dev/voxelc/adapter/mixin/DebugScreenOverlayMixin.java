@@ -1,6 +1,6 @@
 package dev.voxelc.adapter.mixin;
 
-import dev.voxelc.adapter.VoxelCClientMod;
+import dev.voxelc.adapter.ClientFrameLifecycleBridge;
 import java.util.List;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
@@ -30,8 +30,6 @@ public abstract class DebugScreenOverlayMixin {
             int yOffset,
             CallbackInfo ci
     ) {
-        if (!left && lines != null) {
-            VoxelCClientMod.appendRightF3Lines(lines, this.font::width);
-        }
+        ClientFrameLifecycleBridge.appendRightF3Lines(lines, left, this.font::width);
     }
 }

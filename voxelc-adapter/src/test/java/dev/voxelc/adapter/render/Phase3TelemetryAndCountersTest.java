@@ -43,11 +43,6 @@ final class Phase3TelemetryAndCountersTest {
                 }
 
                 @Override
-                public boolean reloadShadersImmediate() {
-                    return true;
-                }
-
-                @Override
                 public boolean queueShaderReloadNextFrame() {
                     return true;
                 }

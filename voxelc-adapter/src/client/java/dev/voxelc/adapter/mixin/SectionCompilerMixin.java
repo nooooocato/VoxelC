@@ -1,7 +1,7 @@
 package dev.voxelc.adapter.mixin;
 
 import com.mojang.blaze3d.vertex.VertexSorting;
-import dev.voxelc.adapter.world.SectionCompileHooks;
+import dev.voxelc.adapter.ClientFrameLifecycleBridge;
 import net.minecraft.client.renderer.SectionBufferBuilderPack;
 import net.minecraft.client.renderer.chunk.RenderSectionRegion;
 import net.minecraft.client.renderer.chunk.SectionCompiler;
@@ -28,9 +28,6 @@ public abstract class SectionCompilerMixin {
             SectionBufferBuilderPack pack,
             CallbackInfoReturnable<SectionCompiler.Results> cir
     ) {
-        SectionCompileHooks.onSectionCompile(sectionPos, region);
-        if (SectionCompileHooks.isVanillaCompileShortCircuited()) {
-            cir.setReturnValue(SectionCompileHooks.compileLightweightResults(sectionPos, region));
-        }
+        ClientFrameLifecycleBridge.onSectionCompile(sectionPos, region, cir);
     }
 }

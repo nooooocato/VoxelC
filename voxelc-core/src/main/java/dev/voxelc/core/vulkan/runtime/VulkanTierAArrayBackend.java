@@ -335,7 +335,7 @@ public final class VulkanTierAArrayBackend implements TierATextureArrayPoolManag
         VkDependencyInfo dep = VkDependencyInfo.calloc(stack)
                 .sType(VK13.VK_STRUCTURE_TYPE_DEPENDENCY_INFO)
                 .pImageMemoryBarriers(barrier);
-        VK13.vkCmdPipelineBarrier2(cmd, dep);
+        VulkanSync2.cmdPipelineBarrier2(cmd, dep);
     }
 
     private void retirePoolInternal(long imageHandle, boolean destroySampler, long currentFrame) {

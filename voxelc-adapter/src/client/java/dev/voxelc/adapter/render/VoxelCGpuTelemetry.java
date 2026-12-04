@@ -10,6 +10,7 @@ import dev.voxelc.core.telemetry.CounterReadbackLedger;
 import dev.voxelc.core.telemetry.TransferStatsLedger;
 import dev.voxelc.core.telemetry.VulkanTimestampProfiler;
 import dev.voxelc.core.vulkan.runtime.VmaVulkanRuntime;
+import dev.voxelc.core.vulkan.runtime.VulkanSync2;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.LongBuffer;
@@ -24,10 +25,12 @@ import org.lwjgl.util.vma.Vma;
 import org.lwjgl.util.vma.VmaAllocationCreateInfo;
 import org.lwjgl.util.vma.VmaAllocationInfo;
 import org.lwjgl.vulkan.VK10;
+import org.lwjgl.vulkan.VK13;
 import org.lwjgl.vulkan.VkBufferCopy;
 import org.lwjgl.vulkan.VkBufferCreateInfo;
-import org.lwjgl.vulkan.VkBufferMemoryBarrier;
+import org.lwjgl.vulkan.VkBufferMemoryBarrier2;
 import org.lwjgl.vulkan.VkCommandBuffer;
+import org.lwjgl.vulkan.VkDependencyInfo;
 import org.lwjgl.vulkan.VkDevice;
 import org.lwjgl.vulkan.VkPhysicalDeviceProperties;
 import org.lwjgl.vulkan.VkQueryPoolCreateInfo;
@@ -224,20 +227,21 @@ final class VoxelCGpuTelemetry implements AutoCloseable {
         long dstBuf = readbackBuffers[slot];
         if (srcDiagCountersBuffer != 0L && dstBuf != 0L) {
             try (MemoryStack stack = MemoryStack.stackPush()) {
-                VkBufferMemoryBarrier.Buffer barrier = VkBufferMemoryBarrier.calloc(1, stack)
-                        .sType(VK10.VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER)
-                        .srcAccessMask(VK10.VK_ACCESS_SHADER_WRITE_BIT)
-                        .dstAccessMask(VK10.VK_ACCESS_TRANSFER_READ_BIT)
+                VkBufferMemoryBarrier2.Buffer barrier = VkBufferMemoryBarrier2.calloc(1, stack)
+                        .sType(VK13.VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER_2)
+                        .srcStageMask(VK13.VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT)
+                        .srcAccessMask(VK13.VK_ACCESS_2_SHADER_WRITE_BIT)
+                        .dstStageMask(VK13.VK_PIPELINE_STAGE_2_TRANSFER_BIT)
+                        .dstAccessMask(VK13.VK_ACCESS_2_TRANSFER_READ_BIT)
                         .srcQueueFamilyIndex(VK10.VK_QUEUE_FAMILY_IGNORED)
                         .dstQueueFamilyIndex(VK10.VK_QUEUE_FAMILY_IGNORED)
                         .buffer(srcDiagCountersBuffer)
                         .offset(0L)
                         .size(GpuDiagnosticCountersLayout.BYTE_SIZE);
-                VK10.vkCmdPipelineBarrier(
-                        cmd,
-                        VK10.VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
-                        VK10.VK_PIPELINE_STAGE_TRANSFER_BIT,
-                        0, null, barrier, null);
+                VkDependencyInfo dep = VkDependencyInfo.calloc(stack)
+                        .sType(VK13.VK_STRUCTURE_TYPE_DEPENDENCY_INFO)
+                        .pBufferMemoryBarriers(barrier);
+                VulkanSync2.cmdPipelineBarrier2(cmd, dep);
 
                 VkBufferCopy.Buffer copy = VkBufferCopy.calloc(1, stack)
                         .srcOffset(0L).dstOffset(0L).size(GpuDiagnosticCountersLayout.BYTE_SIZE);

@@ -6,52 +6,388 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.regex.Pattern;
 import java.util.stream.Stream;
 
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * Enforces module boundary guardrails: {@code io.github.refux.slang} must be strictly confined to
- * {@code voxelc-shader-compiler} ({@code dev.voxelc.compiler.backend.refux}).
+ * Automated CI architectural fitness functions enforcing VoxelC's 6-module boundaries,
+ * Renderpearl Vulkan package confinement (SpongePowered Mixin aware), and unified
+ * {@code VulkanSync2} barrier ownership across all source sets.
  */
 class ArchitectureBoundaryGuardTest {
 
-    private static final List<String> GUARDED_MODULES = List.of(
+    private static final List<String> ALL_MODULES = List.of(
             "voxelc-api",
             "voxelc-texture",
+            "voxelc-shader-compiler",
             "voxelc-core",
             "voxelc-adapter",
             "voxelc-agent"
     );
 
+    private static final Map<String, List<String>> FORBIDDEN_PREFIXES_BY_MODULE = createModuleRules();
+
+    private static final String RENDERPEARL_VULKAN_PREFIX = "com.mojang.renderpearl.backend.vulkan.";
+    private static final String REFUX_SLANG_PREFIX = "io.github.refux.slang.";
+
+    /**
+     * Explicit temporary allowlist of the 7 pre-existing non-Mixin adapter files that reference
+     * {@code com.mojang.renderpearl.backend.vulkan.*}. Track C shrinks this list to zero.
+     */
+    private static final Set<String> TEMPORARY_RENDERPEARL_ALLOWLIST = Set.of(
+            "voxelc-adapter/src/client/java/dev/voxelc/adapter/backend/RenderpearlCameraExtractor.java",
+            "voxelc-adapter/src/client/java/dev/voxelc/adapter/backend/RenderpearlResolveBridge.java",
+            "voxelc-adapter/src/client/java/dev/voxelc/adapter/backend/SkyAndCloudExtractor.java",
+            "voxelc-adapter/src/client/java/dev/voxelc/adapter/dynamic/Stream2FeatureCapture.java",
+            "voxelc-adapter/src/client/java/dev/voxelc/adapter/backend/RenderpearlVulkanBackendPort.java",
+            "voxelc-adapter/src/client/java/dev/voxelc/adapter/backend/VoxelCFeatureSets.java",
+            "voxelc-adapter/src/test/java/dev/voxelc/adapter/backend/VoxelCFeatureSetsTest.java"
+    );
+
+    private static final Set<String> ALLOWED_SYNC2_BARRIER_FILES = Set.of(
+            "voxelc-core/src/main/java/dev/voxelc/core/vulkan/runtime/VulkanSync2.java",
+            "voxelc-core/src/main/java/dev/voxelc/core/rendergraph/Sync2BarrierEmitter.java"
+    );
+
+    private static final Pattern LEGACY_BARRIER_PATTERN =
+            Pattern.compile("(?<![A-Za-z0-9_$])vkCmdPipelineBarrier(?![A-Za-z0-9_$])");
+    private static final Pattern SYNC2_BARRIER_PATTERN =
+            Pattern.compile("(?<![A-Za-z0-9_$])vkCmdPipelineBarrier2(?:KHR)?(?![A-Za-z0-9_$])");
+    private static final Pattern MIXIN_ANNOTATION_PATTERN =
+            Pattern.compile("@(?:org\\.spongepowered\\.asm\\.mixin\\.)?(?:Mixin|Accessor)(?![A-Za-z0-9_$])");
+
+    private static Map<String, List<String>> createModuleRules() {
+        Map<String, List<String>> rules = new LinkedHashMap<>();
+        rules.put("voxelc-api", List.of(
+                "net.minecraft.",
+                "com.mojang.",
+                "net.fabricmc.",
+                "org.lwjgl.",
+                "org.joml.",
+                "org.slf4j.",
+                "dev.voxelc.core.",
+                "dev.voxelc.compiler.",
+                "dev.voxelc.texture.",
+                "dev.voxelc.adapter.",
+                "dev.voxelc.agent.",
+                REFUX_SLANG_PREFIX
+        ));
+        rules.put("voxelc-texture", List.of(
+                "org.lwjgl.vulkan.",
+                "org.lwjgl.util.vma.",
+                "org.lwjgl.opencl.",
+                "org.joml.",
+                "net.minecraft.",
+                "com.mojang.",
+                "net.fabricmc.",
+                "dev.voxelc.core.",
+                "dev.voxelc.compiler.",
+                "dev.voxelc.adapter.",
+                "dev.voxelc.agent.",
+                REFUX_SLANG_PREFIX
+        ));
+        rules.put("voxelc-shader-compiler", List.of(
+                "org.lwjgl.",
+                "org.joml.",
+                "net.minecraft.",
+                "com.mojang.",
+                "net.fabricmc.",
+                "dev.voxelc.api.",
+                "dev.voxelc.core.",
+                "dev.voxelc.texture.",
+                "dev.voxelc.adapter.",
+                "dev.voxelc.agent."
+        ));
+        rules.put("voxelc-core", List.of(
+                "net.minecraft.",
+                "com.mojang.",
+                "net.fabricmc.",
+                "dev.voxelc.adapter.",
+                "dev.voxelc.texture.",
+                "dev.voxelc.agent.",
+                REFUX_SLANG_PREFIX
+        ));
+        rules.put("voxelc-adapter", List.of(
+                "dev.voxelc.agent.",
+                REFUX_SLANG_PREFIX
+        ));
+        rules.put("voxelc-agent", List.of(
+                "jdk.jfr.",
+                "org.lwjgl.",
+                "org.joml.",
+                "org.slf4j.",
+                "net.minecraft.",
+                "com.mojang.",
+                "net.fabricmc.",
+                "dev.voxelc.core.",
+                "dev.voxelc.compiler.",
+                "dev.voxelc.texture.",
+                "dev.voxelc.adapter.",
+                REFUX_SLANG_PREFIX
+        ));
+        return Map.copyOf(rules);
+    }
+
     @Test
-    void noRefuxSlangImportsOutsideShaderCompilerModule() throws IOException {
+    void stripperEliminatesCommentsStringsAndTextBlocksWithoutHidingCode() {
+        String sample = """
+                package dev.example;
+                // import net.minecraft.client.Minecraft;
+                /**
+                 * Third-party compiler bindings (such as {@code io.github.refux.slang.*})
+                 * and legacy VK10.vkCmdPipelineBarrier notes.
+                 */
+                class Torture {
+                    char quote = '"';
+                    char slash = '/';
+                    String literal = "org.lwjgl.vulkan.VK13.vkCmdPipelineBarrier2(\\"quoted\\")";
+                    String slang = \"\"\"
+                            import net.minecraft.world.Level;
+                            // embedded "quotes" and \\"escaped\\"
+                            vkCmdPipelineBarrier2KHR(cmd, dep);
+                            \"\"\";
+                    void realCall() {
+                        org.lwjgl.vulkan.VK13.vkCmdPipelineBarrier2(null, null);
+                        var ref = org.lwjgl.vulkan.VK13::vkCmdPipelineBarrier2;
+                    }
+                }
+                """;
+
+        String stripped = stripCommentsAndLiterals(sample);
+        assertFalse(containsPackagePrefix(stripped, "net.minecraft."), "Line comment / text block must be stripped");
+        assertFalse(containsPackagePrefix(stripped, REFUX_SLANG_PREFIX), "Javadoc must be stripped");
+        assertFalse(LEGACY_BARRIER_PATTERN.matcher(stripped).find(), "Block comment barrier mention must be stripped");
+        assertFalse(stripped.contains("vkCmdPipelineBarrier2KHR"), "Text block barrier mention must be stripped");
+        assertTrue(containsPackagePrefix(stripped, "org.lwjgl.vulkan."), "Real FQN must remain visible");
+        assertTrue(SYNC2_BARRIER_PATTERN.matcher(stripped).find(), "Real barrier call / method ref must remain visible");
+    }
+
+    @Test
+    void stripperHandlesCharEscapesAndTrailingLineComment() {
+        String sample = "char c = '\\''; String s = \"net.minecraft.A\\\\\"; // com.mojang.B";
+        String stripped = stripCommentsAndLiterals(sample);
+        assertFalse(containsPackagePrefix(stripped, "net.minecraft."));
+        assertFalse(containsPackagePrefix(stripped, "com.mojang."));
+        assertTrue(stripped.contains("char c ="));
+    }
+
+    @Test
+    void enforceSixModuleImportAndFqnIsolation() throws IOException {
         Path repoRoot = findRepoRoot();
         List<String> violations = new ArrayList<>();
 
-        for (String module : GUARDED_MODULES) {
-            Path srcDir = repoRoot.resolve(module).resolve("src");
-            if (!Files.isDirectory(srcDir)) {
-                continue;
-            }
-            try (Stream<Path> walk = Files.walk(srcDir)) {
-                for (Path file : walk.filter(Files::isRegularFile)
-                        .filter(p -> p.getFileName().toString().endsWith(".java"))
-                        .toList()) {
-                    if (file.getFileName().toString().equals("ArchitectureBoundaryGuardTest.java")) {
-                        continue;
+        for (Map.Entry<String, List<String>> entry : FORBIDDEN_PREFIXES_BY_MODULE.entrySet()) {
+            String module = entry.getKey();
+            List<String> forbiddenPrefixes = entry.getValue();
+            for (Path file : listModuleJavaFiles(repoRoot, module)) {
+                String rel = toUnixRelative(repoRoot, file);
+                if (rel.endsWith("/ArchitectureBoundaryGuardTest.java")) {
+                    continue;
+                }
+                String stripped = stripCommentsAndLiterals(Files.readString(file));
+                for (String prefix : forbiddenPrefixes) {
+                    if (containsPackagePrefix(stripped, prefix)) {
+                        violations.add(rel + " -> forbidden '" + prefix + "*'");
                     }
-                    String content = Files.readString(file);
-                    if (content.contains("io.github.refux.slang")) {
-                        violations.add(repoRoot.relativize(file).toString().replace('\\', '/'));
-                    }
+                }
+                if (module.equals("voxelc-shader-compiler")
+                        && !rel.contains("/dev/voxelc/compiler/backend/refux/")
+                        && containsPackagePrefix(stripped, REFUX_SLANG_PREFIX)) {
+                    violations.add(rel + " -> '" + REFUX_SLANG_PREFIX
+                            + "*' must stay inside dev.voxelc.compiler.backend.refux");
                 }
             }
         }
 
         assertTrue(violations.isEmpty(),
-                "Found forbidden io.github.refux.slang references outside voxelc-shader-compiler: " + violations);
+                "Module isolation boundary violations detected:\n  " + String.join("\n  ", violations));
+    }
+
+    @Test
+    void enforceRenderpearlVulkanPackageConfinement() throws IOException {
+        Path repoRoot = findRepoRoot();
+        List<String> violations = new ArrayList<>();
+
+        for (Path file : listModuleJavaFiles(repoRoot, "voxelc-adapter")) {
+            String rel = toUnixRelative(repoRoot, file);
+            String stripped = stripCommentsAndLiterals(Files.readString(file));
+            if (!containsPackagePrefix(stripped, RENDERPEARL_VULKAN_PREFIX)) {
+                continue;
+            }
+            if (rel.contains("/dev/voxelc/adapter/backend/vulkan/")) {
+                continue;
+            }
+            if (rel.contains("/dev/voxelc/adapter/mixin/")
+                    && MIXIN_ANNOTATION_PATTERN.matcher(stripped).find()) {
+                continue;
+            }
+            if (TEMPORARY_RENDERPEARL_ALLOWLIST.contains(rel)) {
+                continue;
+            }
+            violations.add(rel);
+        }
+
+        assertTrue(violations.isEmpty(),
+                "Forbidden com.mojang.renderpearl.backend.vulkan.* usage outside dev.voxelc.adapter.backend.vulkan "
+                        + "and @Mixin/@Accessor types in dev.voxelc.adapter.mixin:\n  "
+                        + String.join("\n  ", violations));
+    }
+
+    @Test
+    void enforceUnifiedVulkanSync2BarrierOwnership() throws IOException {
+        Path repoRoot = findRepoRoot();
+        List<String> violations = new ArrayList<>();
+
+        for (String module : ALL_MODULES) {
+            for (Path file : listModuleJavaFiles(repoRoot, module)) {
+                String rel = toUnixRelative(repoRoot, file);
+                if (rel.endsWith("/ArchitectureBoundaryGuardTest.java")) {
+                    continue;
+                }
+                String stripped = stripCommentsAndLiterals(Files.readString(file));
+                if (LEGACY_BARRIER_PATTERN.matcher(stripped).find()) {
+                    violations.add(rel + " -> forbidden legacy vkCmdPipelineBarrier");
+                }
+                if (!ALLOWED_SYNC2_BARRIER_FILES.contains(rel)
+                        && SYNC2_BARRIER_PATTERN.matcher(stripped).find()) {
+                    violations.add(rel + " -> direct vkCmdPipelineBarrier2* outside VulkanSync2/Sync2BarrierEmitter");
+                }
+            }
+        }
+
+        assertTrue(violations.isEmpty(),
+                "Vulkan pipeline barrier guardrail violations detected:\n  " + String.join("\n  ", violations));
+    }
+
+    static boolean containsPackagePrefix(String strippedSource, String packagePrefix) {
+        int idx = strippedSource.indexOf(packagePrefix);
+        while (idx >= 0) {
+            if (idx == 0 || !isJavaIdentPart(strippedSource.charAt(idx - 1))) {
+                return true;
+            }
+            idx = strippedSource.indexOf(packagePrefix, idx + 1);
+        }
+        return false;
+    }
+
+    private static boolean isJavaIdentPart(char c) {
+        return Character.isLetterOrDigit(c) || c == '_' || c == '$';
+    }
+
+    /**
+     * Strips Java line comments, block/Javadoc comments, character literals, string literals,
+     * and {@code """..."""} text blocks while preserving line structure and surrounding code tokens.
+     */
+    static String stripCommentsAndLiterals(String src) {
+        int len = src.length();
+        StringBuilder out = new StringBuilder(len);
+        int i = 0;
+        while (i < len) {
+            char c = src.charAt(i);
+            char next = (i + 1 < len) ? src.charAt(i + 1) : '\0';
+
+            if (c == '/' && next == '/') {
+                i += 2;
+                while (i < len && src.charAt(i) != '\n') {
+                    i++;
+                }
+                continue;
+            }
+            if (c == '/' && next == '*') {
+                out.append(' ');
+                i += 2;
+                while (i < len) {
+                    if (src.charAt(i) == '*' && i + 1 < len && src.charAt(i + 1) == '/') {
+                        i += 2;
+                        break;
+                    }
+                    if (src.charAt(i) == '\n') {
+                        out.append('\n');
+                    }
+                    i++;
+                }
+                continue;
+            }
+            if (c == '"' && i + 2 < len && src.charAt(i + 1) == '"' && src.charAt(i + 2) == '"') {
+                out.append("\"\"");
+                i += 3;
+                while (i < len) {
+                    char ch = src.charAt(i);
+                    if (ch == '\\' && i + 1 < len) {
+                        i += 2;
+                        continue;
+                    }
+                    if (ch == '"' && i + 2 < len && src.charAt(i + 1) == '"' && src.charAt(i + 2) == '"') {
+                        i += 3;
+                        break;
+                    }
+                    if (ch == '\n') {
+                        out.append('\n');
+                    }
+                    i++;
+                }
+                continue;
+            }
+            if (c == '"') {
+                out.append("\"\"");
+                i++;
+                while (i < len) {
+                    char ch = src.charAt(i);
+                    if (ch == '\\' && i + 1 < len) {
+                        i += 2;
+                        continue;
+                    }
+                    i++;
+                    if (ch == '"' || ch == '\n') {
+                        break;
+                    }
+                }
+                continue;
+            }
+            if (c == '\'') {
+                out.append("''");
+                i++;
+                while (i < len) {
+                    char ch = src.charAt(i);
+                    if (ch == '\\' && i + 1 < len) {
+                        i += 2;
+                        continue;
+                    }
+                    i++;
+                    if (ch == '\'' || ch == '\n') {
+                        break;
+                    }
+                }
+                continue;
+            }
+
+            out.append(c);
+            i++;
+        }
+        return out.toString();
+    }
+
+    private static List<Path> listModuleJavaFiles(Path repoRoot, String module) throws IOException {
+        Path srcDir = repoRoot.resolve(module).resolve("src");
+        if (!Files.isDirectory(srcDir)) {
+            return List.of();
+        }
+        try (Stream<Path> walk = Files.walk(srcDir)) {
+            return walk.filter(Files::isRegularFile)
+                    .filter(p -> p.getFileName().toString().endsWith(".java"))
+                    .toList();
+        }
+    }
+
+    private static String toUnixRelative(Path repoRoot, Path file) {
+        return repoRoot.relativize(file).toString().replace('\\', '/');
     }
 
     private static Path findRepoRoot() {

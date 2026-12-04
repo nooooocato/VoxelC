@@ -33,6 +33,20 @@ final class HorizontalChainLodBaker {
     private HorizontalChainLodBaker() {
     }
 
+    static Stream1QuadList bake(
+            Stream1QuadList stream1,
+            int[] blockStateHashes,
+            CompiledLodTable table
+    ) {
+        if (stream1 == null || stream1.size() < 2) {
+            return stream1 != null ? stream1 : Stream1QuadList.EMPTY;
+        }
+        List<StaticGeneralLodSidecarLayout.StaticGeneralLodSidecar> mutableSidecars =
+                new ArrayList<>(stream1.sidecars());
+        bake(stream1.quads(), mutableSidecars, blockStateHashes, table);
+        return Stream1QuadList.of(stream1.quads(), mutableSidecars);
+    }
+
     static void bake(
             List<GeneralQuadLayout.GeneralQuad> stream1,
             List<StaticGeneralLodSidecarLayout.StaticGeneralLodSidecar> sidecars,

@@ -1,6 +1,7 @@
 package dev.voxelc.core.lod;
 
 import dev.voxelc.core.layout.GeneralQuadLayout;
+import dev.voxelc.core.layout.Oct16NormalCodec;
 import dev.voxelc.core.layout.QuadDirection;
 import dev.voxelc.core.layout.StaticGeneralLodSidecarLayout;
 
@@ -153,28 +154,11 @@ final class GeneralQuadLodEncoder {
         return null;
     }
 
-    private static int encodeOctByte(float val) {
-        return Math.clamp(Math.round((val * 0.5f + 0.5f) * 255.0f), 0, 255);
-    }
-
     private static int packOct16FromEdges(
             int cutoutMaskId, float euX, float euY, float euZ, float evX, float evY, float evZ
     ) {
-        float rx = euY * evZ - euZ * evY;
-        float ry = euZ * evX - euX * evZ;
-        float rz = euX * evY - euY * evX;
-        float l1 = Math.abs(rx) + Math.abs(ry) + Math.abs(rz);
-        if (l1 < 1e-6f) {
-            return GeneralQuadLayout.packCutoutMaskAndOct16(cutoutMaskId, 128, 128);
-        }
-        float ox = rx / l1;
-        float oy = ry / l1;
-        if (rz < 0f) {
-            float tx = (1f - Math.abs(oy)) * (ox >= 0f ? 1f : -1f);
-            float ty = (1f - Math.abs(ox)) * (oy >= 0f ? 1f : -1f);
-            ox = tx;
-            oy = ty;
-        }
-        return GeneralQuadLayout.packCutoutMaskAndOct16(cutoutMaskId, encodeOctByte(ox), encodeOctByte(oy));
+        int oct16 = Oct16NormalCodec.encodeOct16FromEdges(euX, euY, euZ, evX, evY, evZ);
+        return GeneralQuadLayout.packCutoutMaskAndOct16(
+                cutoutMaskId, Oct16NormalCodec.octX(oct16), Oct16NormalCodec.octY(oct16));
     }
 }

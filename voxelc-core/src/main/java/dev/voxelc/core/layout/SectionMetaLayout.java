@@ -1,5 +1,6 @@
 package dev.voxelc.core.layout;
 
+import dev.voxelc.core.lod.Stream1QuadList;
 import java.nio.ByteBuffer;
 import java.util.List;
 import java.util.Objects;
@@ -376,6 +377,22 @@ public final class SectionMetaLayout {
             IntUnaryOperator profileIdToBucket
     ) {
         return computeSortedBounds(quads, null, profileIdToBucket);
+    }
+
+    /**
+     * Verifies bucket monotonicity and computes 4 {@code uint16} prefix end bounds from a
+     * lockstep {@link Stream1QuadList}.
+     *
+     * @param stream1           lockstep Stream 1 quads + parallel LOD sidecars
+     * @param profileIdToBucket maps 4-bit {@code lodProfileId} ({@code 0..15}) to survival bucket ({@code 0..4})
+     * @return monotonic prefix bounds or {@link Stream1Bounds#EMPTY} if unsorted
+     */
+    public static Stream1Bounds computeSortedBounds(
+            Stream1QuadList stream1,
+            IntUnaryOperator profileIdToBucket
+    ) {
+        Objects.requireNonNull(stream1, "stream1");
+        return computeSortedBounds(stream1.quads(), stream1.sidecars(), profileIdToBucket);
     }
 
     /**

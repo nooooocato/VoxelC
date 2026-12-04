@@ -343,6 +343,25 @@ public final class QuadLodBaker {
     }
 
     /**
+     * Scans {@code stream1} for contiguous horizontal (+X / +Z) 1D chain runs and returns a
+     * lockstep {@link Stream1QuadList} with updated sidecars.
+     */
+    public static Stream1QuadList bakeHorizontalChains(
+            Stream1QuadList stream1,
+            int[] blockStateHashes,
+            CompiledLodTable table
+    ) {
+        Objects.requireNonNull(stream1, "stream1");
+        if (stream1.size() < 2) {
+            return stream1;
+        }
+        List<StaticGeneralLodSidecarLayout.StaticGeneralLodSidecar> mutableSidecars =
+                new ArrayList<>(stream1.sidecars());
+        HorizontalChainLodBaker.bake(stream1.quads(), mutableSidecars, blockStateHashes, table);
+        return Stream1QuadList.of(stream1.quads(), mutableSidecars);
+    }
+
+    /**
      * Scans {@code stream1} and parallel {@code sidecars} in-place for contiguous horizontal
      * (+X / +Z) 1D chain runs.
      */
@@ -353,6 +372,25 @@ public final class QuadLodBaker {
             CompiledLodTable table
     ) {
         HorizontalChainLodBaker.bake(stream1, sidecars, blockStateHashes, table);
+    }
+
+    /**
+     * Partitions a lockstep {@link Stream1QuadList} by {@link CompiledLodTable#survivalBucket(int)} in O(N).
+     */
+    public static Stream1QuadList sortStream1BySurvivalOrder(
+            Stream1QuadList stream1,
+            CompiledLodTable table
+    ) {
+        Objects.requireNonNull(stream1, "stream1");
+        Objects.requireNonNull(table, "table");
+        if (stream1.size() < 2) {
+            return stream1;
+        }
+        List<GeneralQuadLayout.GeneralQuad> mutableQuads = new ArrayList<>(stream1.quads());
+        List<StaticGeneralLodSidecarLayout.StaticGeneralLodSidecar> mutableSidecars =
+                new ArrayList<>(stream1.sidecars());
+        sortStream1BySurvivalOrder(mutableQuads, mutableSidecars, table);
+        return Stream1QuadList.of(mutableQuads, mutableSidecars);
     }
 
     /**

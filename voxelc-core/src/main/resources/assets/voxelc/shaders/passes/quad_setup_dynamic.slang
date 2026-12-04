@@ -3,6 +3,7 @@ module quad_setup_dynamic;
 import common.config;
 import common.v2_types;
 import common.visibility;
+import common.material_eval;
 import common.quad_setup_common;
 import common.shading_common;
 
@@ -40,12 +41,12 @@ struct SetupDynamicAlbedoSampler : IGeneralAlbedoSampler
         float2 quadLocalUv, float2 quadLocalDx, float2 quadLocalDy,
         float2 texUv, float2 dtexDx, float2 dtexDy)
     {
-        return sampleGeneralAlbedoGrad(texSlot, uBlockAtlas, g_Textures, texUv, dtexDx, dtexDy);
+        return sampleTierBColorGrad(texSlot, uBlockAtlas, g_Textures, texUv, dtexDx, dtexDy);
     }
 
     float4 sampleLevel(float2 quadLocalUv, float2 texUv, float level)
     {
-        return sampleGeneralAlbedoLevel(texSlot, uBlockAtlas, g_Textures, texUv, level);
+        return sampleTierBColorLevel(texSlot, uBlockAtlas, g_Textures, texUv, level);
     }
 }
 

@@ -58,8 +58,11 @@ final class PhysicalCutoutLodShaderContractTest {
                 "v2_types.slang must expose all StaticGeneralLodSidecar CPU pre-bake decoders");
         assertTrue(v2Types.contains("isGeneralCameraRelative(q) ? ((q.packedMeta >> 16u) & 0xFFFFu) : 0u"),
                 "getGeneralTextureSlot must gate [31:16] on isGeneralCameraRelative so Stream 1 materialId never aliases texture slots");
-        assertTrue(v2Types.contains("public uint resolveGeneralTexHandle(GeneralQuad q, StructuredBuffer<MaterialEntry> materials)"),
-                "v2_types.slang must expose resolveGeneralTexHandle");
+        String matEval = Files.readString(
+                Path.of("src/main/resources/assets/voxelc/shaders/common/material_eval.slang"),
+                StandardCharsets.UTF_8);
+        assertTrue(matEval.contains("public uint resolveGeneralTexHandle(GeneralQuad q, StructuredBuffer<MaterialEntry> materials)"),
+                "material_eval.slang must expose resolveGeneralTexHandle");
         assertFalse(v2Types.contains("CUTOUT_LOD_SHELL_0")
                         || v2Types.contains("LOD_PROFILE_CROP_GRID")
                         || v2Types.contains("LOD_PROFILE_STAINED_GLASS_OUTER")
@@ -337,6 +340,76 @@ final class PhysicalCutoutLodShaderContractTest {
                 """;
         CompiledArtifact probeSpirv = compiler.compile(CompileRequest.inline(
                 "test_chain_span_probe", probeSource, "probeMain",
+                ShaderStage.COMPUTE, ShaderCompileOptions.spirv15()));
+        SpirvTestAssertions.assertValidSpirv(probeSpirv.bytecode());
+    }
+
+    @Test
+    void v2TypesIsPurifiedUnder600LinesPreservesWhiteFlashAndDeduplicatesMaterialEval() throws IOException {
+        Path v2TypesPath = Path.of("src/main/resources/assets/voxelc/shaders/common/v2_types.slang");
+        String v2Types = Files.readString(v2TypesPath, StandardCharsets.UTF_8);
+        long v2Lines = Files.readAllLines(v2TypesPath, StandardCharsets.UTF_8).size();
+        assertTrue(v2Lines < 600, "v2_types.slang must be strictly < 600 lines, got " + v2Lines);
+
+        assertFalse(v2Types.contains("DEBUG_MODE_")
+                        || v2Types.contains("public static const uint DIAG_")
+                        || v2Types.contains("SKY_MODE_")
+                        || v2Types.contains("SkyAndCloudUniforms")
+                        || v2Types.contains("GeneralMaterialBinding")
+                        || v2Types.contains("resolveGeneralMaterialBinding")
+                        || v2Types.contains("resolveGeneralTexHandle")
+                        || v2Types.contains("getCutoutMaskId"),
+                "v2_types.slang must not retain config/sky/material lookup declarations");
+
+        assertTrue(v2Types.contains("(q.auxFlags >> 16u) & 0xFu")
+                        && v2Types.contains("public uint getGeneralWhiteFlashIntensity(GeneralQuad q)")
+                        && v2Types.contains("(q.auxFlags >> 20u) & 0xFu"),
+                "v2_types.slang must expose both 4-bit getGeneralOverlayFlags [19:16] and getGeneralWhiteFlashIntensity [23:20]");
+
+        String configSrc = Files.readString(
+                Path.of("src/main/resources/assets/voxelc/shaders/common/config.slang"),
+                StandardCharsets.UTF_8);
+        assertTrue(configSrc.contains("DEBUG_MODE_SHADED") && configSrc.contains("DIAG_RASTERIZED_QUADS"),
+                "config.slang must host DEBUG_MODE_* and DIAG_* constants");
+
+        Path skyTypesPath = Path.of("src/main/resources/assets/voxelc/shaders/common/sky_types.slang");
+        assertTrue(Files.exists(skyTypesPath), "common/sky_types.slang must exist");
+        String skyTypesSrc = Files.readString(skyTypesPath, StandardCharsets.UTF_8);
+        assertTrue(skyTypesSrc.contains("public struct SkyAndCloudUniforms")
+                        && skyTypesSrc.contains("SKY_MODE_OVERWORLD"),
+                "sky_types.slang must host SKY_* and SkyAndCloudUniforms");
+
+        String matEvalSrc = Files.readString(
+                Path.of("src/main/resources/assets/voxelc/shaders/common/material_eval.slang"),
+                StandardCharsets.UTF_8);
+        assertTrue(matEvalSrc.contains("resolveTierALayers(")
+                        && matEvalSrc.contains("public float4 sampleTierBColorGrad(")
+                        && matEvalSrc.contains("public float4 sampleTierBColorLevel(")
+                        && matEvalSrc.contains("resolveGeneralMaterialBinding(")
+                        && matEvalSrc.contains("getCutoutMaskId("),
+                "material_eval.slang must deduplicate Tier A layer animation and own material lookup helpers");
+
+        String probeSource = """
+                module test_white_flash_probe;
+                import common.v2_types;
+                import common.shading_common;
+
+                [[vk::binding(0, 0)]] StructuredBuffer<GeneralQuad> uQuads;
+                [[vk::binding(1, 0)]] RWStructuredBuffer<float4> uOut;
+
+                [shader("compute")]
+                [numthreads(1, 1, 1)]
+                void probeMain(uint3 tid : SV_DispatchThreadID)
+                {
+                    let gq = uQuads[tid.x];
+                    let flags = getGeneralOverlayFlags(gq);
+                    let intensity = getGeneralWhiteFlashIntensity(gq);
+                    let col = applyDynamicOverlay(float3(0.2, 0.4, 0.2), flags, intensity, 1.0);
+                    uOut[tid.x] = float4(col, float(flags | (intensity << 4u)));
+                }
+                """;
+        CompiledArtifact probeSpirv = compiler.compile(CompileRequest.inline(
+                "test_white_flash_probe", probeSource, "probeMain",
                 ShaderStage.COMPUTE, ShaderCompileOptions.spirv15()));
         SpirvTestAssertions.assertValidSpirv(probeSpirv.bytecode());
     }

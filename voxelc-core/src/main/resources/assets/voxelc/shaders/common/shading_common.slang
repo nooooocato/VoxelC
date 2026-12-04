@@ -90,9 +90,13 @@ public float3 applyVanillaFog(float3 rgb, float3 camRelPos, ShadingUniforms uSha
     return float3(lerp(fast_half3(rgb), fogRgb, fogFactor * fogAlpha));
 }
 
-// Stream 2 overlayFlags: bit 0 HURT_FLASH, bit 1 WHITE_FLASH, bit 2 ENCHANT_GLINT,
-// [7:4] white-flash intensity 0..15 (Spec 2.4).
-public float3 applyDynamicOverlay(float3 color, uint overlayFlags, float elapsedSeconds)
+// Stream 2 overlayFlags: bit 0 HURT_FLASH, bit 1 WHITE_FLASH, bit 2 ENCHANT_GLINT;
+// whiteFlashIntensity [3:0] = GeneralQuad.auxFlags[23:20] white-flash intensity 0..15 (Spec 2.4).
+public float3 applyDynamicOverlay(
+    float3 color,
+    uint overlayFlags,
+    uint whiteFlashIntensity,
+    float elapsedSeconds)
 {
     var result = color;
     if ((overlayFlags & 0x1u) != 0u)
@@ -101,7 +105,7 @@ public float3 applyDynamicOverlay(float3 color, uint overlayFlags, float elapsed
     }
     if ((overlayFlags & 0x2u) != 0u)
     {
-        let intensity = float((overlayFlags >> 4u) & 0xFu) * (1.0 / 15.0);
+        let intensity = float(whiteFlashIntensity & 0xFu) * (1.0 / 15.0);
         result = lerp(result, float3(1.0, 1.0, 1.0), intensity);
     }
     if ((overlayFlags & 0x4u) != 0u)
@@ -431,31 +435,6 @@ public struct SingleAlbedoSampler : IGeneralAlbedoSampler
     }
 }
 
-public float4 sampleGeneralAlbedoGrad(
-    uint texSlot,
-    Sampler2D<float4> blockAtlas,
-    Sampler2D<float4> bindlessTextures[],
-    float2 texUv,
-    float2 dtexDx,
-    float2 dtexDy)
-{
-    return texSlot == 0u
-        ? blockAtlas.SampleGrad(texUv, dtexDx, dtexDy)
-        : bindlessTextures[NonUniformResourceIndex(texSlot)].SampleGrad(texUv, dtexDx, dtexDy);
-}
-
-public float4 sampleGeneralAlbedoLevel(
-    uint texSlot,
-    Sampler2D<float4> blockAtlas,
-    Sampler2D<float4> bindlessTextures[],
-    float2 texUv,
-    float level)
-{
-    return texSlot == 0u
-        ? blockAtlas.SampleLevel(texUv, level)
-        : bindlessTextures[NonUniformResourceIndex(texSlot)].SampleLevel(texUv, level);
-}
-
 // Alpha-safe local blur fallback for promoted Shell 0 (tag 1) leaves hitting transparent holes.
 // Averages only opaque (alpha >= 0.5) sprite-clamped mip-0 taps with a distance-ramped radius so
 // black transparent texels never bleed into and darken the foliage fill.
@@ -694,7 +673,11 @@ public float4 shadeGeneralQuadPixelCore<TSampler : IGeneralAlbedoSampler, TShadi
         }
         let shadeFactor = isGeneralDirShadeDisabled(gq) ? 1.0 : entityDualLightShade(dynN);
         // Match MC 26.3 entity.fsh calculateFinalColor: apply overlay BEFORE lightmap.
-        shadedRgb = applyDynamicOverlay(albedo.rgb * shadeFactor, getGeneralOverlayFlags(gq), elapsedSeconds);
+        shadedRgb = applyDynamicOverlay(
+            albedo.rgb * shadeFactor,
+            getGeneralOverlayFlags(gq),
+            getGeneralWhiteFlashIntensity(gq),
+            elapsedSeconds);
         shadedRgb *= lightmapSampler.SampleLevel(lightCoordsToLightmapUv(blockSkyLight), 0.0).rgb;
     }
     else

@@ -2,6 +2,7 @@ module sky_and_clouds;
 
 import common.config;
 import common.v2_types;
+import common.sky_types;
 import common.shading_common;
 
 // Dedicated GPU skybox (Overworld/End/Nether) + 2D/3D cloud raymarch compute pass.

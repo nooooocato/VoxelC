@@ -64,40 +64,6 @@ public static const uint TINT_GRASS_SIDE = 6u;
 // --- QuadData Flags (Spec 2.2) ---
 public static const uint QUAD_FLAG_BIOME_TINT = 1u;
 
-// --- Debug View Mode IDs (Spec 3.2) ---
-public static const uint DEBUG_MODE_OFF = 0u;
-public static const uint DEBUG_MODE_NORMAL_MATERIAL = 1u;
-public static const uint DEBUG_MODE_REVERSED_Z_DEPTH = 2u;
-public static const uint DEBUG_MODE_TILE_HEATMAP = 3u;
-public static const uint DEBUG_MODE_SHADED = 5u;
-public static const uint DEBUG_MODE_SECTION_BOUNDARY = 6u;
-public static const uint DEBUG_MODE_UV_AO = 7u;
-public static const uint DEBUG_MODE_HIZ_PYRAMID = 8u;
-public static const uint DEBUG_MODE_WIREFRAME = 9u;
-public static const uint DEBUG_MODE_WHITE_AO = 10u;
-
-// --- GpuDiagnosticCounters Indices (Spec 3.3, 20 x uint32 = 80B) ---
-public static const uint DIAG_BIN_INDEX_OVERFLOWS = 0u;
-public static const uint DIAG_VISIBLE_SECTIONS = 1u;
-public static const uint DIAG_CULLED_SECTIONS = 2u;
-public static const uint DIAG_BINNED_QUADS = 3u;
-public static const uint DIAG_RASTERIZED_QUADS = 4u;
-public static const uint DIAG_MAX_TILE_QUADS = 5u;
-public static const uint DIAG_ACTIVE_TILES = 6u;
-public static const uint DIAG_TOTAL_TILE_QUADS_SUM = 7u;
-public static const uint DIAG_HIZ_CULLED_SECTIONS = 8u;
-public static const uint DIAG_HIZ_RESURRECTED_SECTIONS = 9u;
-public static const uint DIAG_SETUP_OVERFLOWS = 10u;
-public static const uint DIAG_MICRO_RASTERIZED_QUADS = 11u;
-public static const uint DIAG_SPLIT_HEAVY_TILES = 12u;
-public static const uint DIAG_CUTOUT_MASK_HITS = 13u;
-public static const uint DIAG_SUBBLOCK_EARLYZ_PRUNED = 14u;
-public static const uint DIAG_MIN_ACTIVE_TILE_QUADS = 15u;
-public static const uint DIAG_HEAVIEST_TILE_ID = 16u;
-public static const uint DIAG_RASTER_SHARED_ATOMICS = 17u;
-public static const uint DIAG_SUBBLOCK_SLOTS_TESTED = 18u;
-public static const uint DIAG_SUBBLOCK_SLOTS_ACCEPTED = 19u;
-
 // --- PrimId Helpers (Spec 2.1) ---
 public uint packStaticPrimId(uint streamType, uint ownerSlot, uint localIndex)
 {
@@ -407,70 +373,19 @@ public struct StaticGeneralLodSidecar
     public uint chainMeta; // [3:0] rankFromStart, [7:4] remainingCount, [9:8] chainAxis, [15:10] strandHash6
 };
 
-public uint getSidecarLodProfileIdFromMeta(uint lodMeta)
-{
-    return lodMeta & 0xFu;
-}
-
-public bool isSidecarSolidifyPreblendMeta(uint lodMeta)
-{
-    return (lodMeta & LOD_META_SOLIDIFY_PREBLEND) != 0u;
-}
-
-public uint getSidecarLodProfileId(StaticGeneralLodSidecar s)
-{
-    return getSidecarLodProfileIdFromMeta(s.lodMeta);
-}
-
-public uint getSidecarPlaneRank(StaticGeneralLodSidecar s)
-{
-    return (s.lodMeta >> 4u) & 0x3u;
-}
-
-public uint getSidecarFacingGroup(StaticGeneralLodSidecar s)
-{
-    return (s.lodMeta >> 6u) & 0x7u;
-}
-
-public uint getSidecarCoherentHash(StaticGeneralLodSidecar s)
-{
-    return (s.lodMeta >> 9u) & 0xFFu;
-}
-
-public bool isSidecarCanStretch(StaticGeneralLodSidecar s)
-{
-    return ((s.lodMeta >> 17u) & 0x1u) != 0u;
-}
-
-public bool isSidecarSolidifyPreblend(StaticGeneralLodSidecar s)
-{
-    return ((s.lodMeta >> 18u) & 0x1u) != 0u;
-}
-
-public bool isSidecarOuterShell(StaticGeneralLodSidecar s)
-{
-    return ((s.lodMeta >> 19u) & 0x1u) != 0u;
-}
-
-public uint getSidecarChainRank(StaticGeneralLodSidecar s)
-{
-    return s.chainMeta & 0xFu;
-}
-
-public uint getSidecarChainRemaining(StaticGeneralLodSidecar s)
-{
-    return (s.chainMeta >> 4u) & 0xFu;
-}
-
-public uint getSidecarChainAxis(StaticGeneralLodSidecar s)
-{
-    return (s.chainMeta >> 8u) & 0x3u;
-}
-
-public uint getSidecarChainStrandHash(StaticGeneralLodSidecar s)
-{
-    return (s.chainMeta >> 10u) & 0x3Fu;
-}
+public uint getSidecarLodProfileIdFromMeta(uint lodMeta) { return lodMeta & 0xFu; }
+public bool isSidecarSolidifyPreblendMeta(uint lodMeta) { return (lodMeta & LOD_META_SOLIDIFY_PREBLEND) != 0u; }
+public uint getSidecarLodProfileId(StaticGeneralLodSidecar s) { return getSidecarLodProfileIdFromMeta(s.lodMeta); }
+public uint getSidecarPlaneRank(StaticGeneralLodSidecar s) { return (s.lodMeta >> 4u) & 0x3u; }
+public uint getSidecarFacingGroup(StaticGeneralLodSidecar s) { return (s.lodMeta >> 6u) & 0x7u; }
+public uint getSidecarCoherentHash(StaticGeneralLodSidecar s) { return (s.lodMeta >> 9u) & 0xFFu; }
+public bool isSidecarCanStretch(StaticGeneralLodSidecar s) { return ((s.lodMeta >> 17u) & 0x1u) != 0u; }
+public bool isSidecarSolidifyPreblend(StaticGeneralLodSidecar s) { return ((s.lodMeta >> 18u) & 0x1u) != 0u; }
+public bool isSidecarOuterShell(StaticGeneralLodSidecar s) { return ((s.lodMeta >> 19u) & 0x1u) != 0u; }
+public uint getSidecarChainRank(StaticGeneralLodSidecar s) { return s.chainMeta & 0xFu; }
+public uint getSidecarChainRemaining(StaticGeneralLodSidecar s) { return (s.chainMeta >> 4u) & 0xFu; }
+public uint getSidecarChainAxis(StaticGeneralLodSidecar s) { return (s.chainMeta >> 8u) & 0x3u; }
+public uint getSidecarChainStrandHash(StaticGeneralLodSidecar s) { return (s.chainMeta >> 10u) & 0x3Fu; }
 
 // --- 2.4 GeneralQuad (80 Bytes = 5 x float4, std430 ArrayStride = 80) ---
 public struct GeneralQuad
@@ -488,117 +403,21 @@ public struct GeneralQuad
     public uint auxFlags;
 };
 
-public uint getGeneralRenderLayer(GeneralQuad q)
-{
-    return q.packedMeta & 0x3u;
-}
-
-public uint getGeneralAlphaCutoffMode(GeneralQuad q)
-{
-    return (q.packedMeta >> 2u) & 0x3u;
-}
-
-public bool isGeneralDoubleSided(GeneralQuad q)
-{
-    return ((q.packedMeta >> 4u) & 0x1u) != 0u;
-}
-
-public bool isGeneralCameraRelative(GeneralQuad q)
-{
-    return ((q.packedMeta >> 5u) & 0x1u) != 0u;
-}
-
-public bool useGeneralSmoothLightGrid(GeneralQuad q)
-{
-    return ((q.packedMeta >> 6u) & 0x1u) != 0u;
-}
-
-public bool isGeneralDirShadeDisabled(GeneralQuad q)
-{
-    return ((q.packedMeta >> 7u) & 0x1u) != 0u;
-}
-
-public uint getGeneralNormalDirHint(GeneralQuad q)
-{
-    return (q.packedMeta >> 8u) & 0x7u;
-}
-
-public bool hasBakedVertexLight(GeneralQuad q)
-{
-    return !isGeneralCameraRelative(q) && ((q.packedMeta >> 11u) & 0x1u) != 0u;
-}
-
-public bool isGeneralTriangle(GeneralQuad q)
-{
-    return ((q.packedMeta >> 12u) & 0x1u) != 0u;
-}
-
-public bool hasGeneralLodSidecar(GeneralQuad q)
-{
-    return !isGeneralCameraRelative(q) && ((q.packedMeta >> 13u) & 0x1u) != 0u;
-}
-
-public uint getGeneralMaterialId(GeneralQuad q)
-{
-    return !isGeneralCameraRelative(q) ? ((q.packedMeta >> 16u) & 0xFFFFu) : 0u;
-}
-
-public uint getGeneralTextureSlot(GeneralQuad q)
-{
-    return isGeneralCameraRelative(q) ? ((q.packedMeta >> 16u) & 0xFFFFu) : 0u;
-}
-
-public struct GeneralMaterialBinding
-{
-    public uint texHandle;
-    public uint animSlot;
-};
-
-public GeneralMaterialBinding resolveGeneralMaterialBinding(
-    GeneralQuad q,
-    StructuredBuffer<MaterialEntry> materials)
-{
-    GeneralMaterialBinding b;
-    if (isGeneralCameraRelative(q))
-    {
-        b.texHandle = packTierBHandle((q.packedMeta >> 16u) & 0xFFFFu);
-        b.animSlot = 0u;
-        return b;
-    }
-    let mat = materials[(q.packedMeta >> 16u) & 0xFFFFu];
-    b.texHandle = mat.colorTexHandle;
-    b.animSlot = getMaterialAnimSlot(mat);
-    return b;
-}
-
-public uint resolveGeneralTexHandle(GeneralQuad q, StructuredBuffer<MaterialEntry> materials)
-{
-    return resolveGeneralMaterialBinding(q, materials).texHandle;
-}
-
-public uint getGeneralOverlayFlags(GeneralQuad q)
-{
-    return (q.auxFlags >> 16u) & 0xFFFFu;
-}
-
-public uint getGeneralDepthBiasTier(GeneralQuad q)
-{
-    return (q.auxFlags >> 24u) & 0xFu;
-}
-
-// Cutout Mask ID Resolution Contract (Spec 2.4).
-public uint getCutoutMaskId(GeneralQuad q, StructuredBuffer<MaterialEntry> materials)
-{
-    if (isGeneralCameraRelative(q))
-    {
-        return 0u;
-    }
-    if (hasBakedVertexLight(q))
-    {
-        return q.packedLight & 0xFFFFu;
-    }
-    return getMaterialMacroMaskId(materials[getGeneralMaterialId(q)]);
-}
+public uint getGeneralRenderLayer(GeneralQuad q) { return q.packedMeta & 0x3u; }
+public uint getGeneralAlphaCutoffMode(GeneralQuad q) { return (q.packedMeta >> 2u) & 0x3u; }
+public bool isGeneralDoubleSided(GeneralQuad q) { return ((q.packedMeta >> 4u) & 0x1u) != 0u; }
+public bool isGeneralCameraRelative(GeneralQuad q) { return ((q.packedMeta >> 5u) & 0x1u) != 0u; }
+public bool useGeneralSmoothLightGrid(GeneralQuad q) { return ((q.packedMeta >> 6u) & 0x1u) != 0u; }
+public bool isGeneralDirShadeDisabled(GeneralQuad q) { return ((q.packedMeta >> 7u) & 0x1u) != 0u; }
+public uint getGeneralNormalDirHint(GeneralQuad q) { return (q.packedMeta >> 8u) & 0x7u; }
+public bool hasBakedVertexLight(GeneralQuad q) { return !isGeneralCameraRelative(q) && ((q.packedMeta >> 11u) & 0x1u) != 0u; }
+public bool isGeneralTriangle(GeneralQuad q) { return ((q.packedMeta >> 12u) & 0x1u) != 0u; }
+public bool hasGeneralLodSidecar(GeneralQuad q) { return !isGeneralCameraRelative(q) && ((q.packedMeta >> 13u) & 0x1u) != 0u; }
+public uint getGeneralMaterialId(GeneralQuad q) { return !isGeneralCameraRelative(q) ? ((q.packedMeta >> 16u) & 0xFFFFu) : 0u; }
+public uint getGeneralTextureSlot(GeneralQuad q) { return isGeneralCameraRelative(q) ? ((q.packedMeta >> 16u) & 0xFFFFu) : 0u; }
+public uint getGeneralOverlayFlags(GeneralQuad q) { return (q.auxFlags >> 16u) & 0xFu; }
+public uint getGeneralWhiteFlashIntensity(GeneralQuad q) { return (q.auxFlags >> 20u) & 0xFu; }
+public uint getGeneralDepthBiasTier(GeneralQuad q) { return (q.auxFlags >> 24u) & 0xFu; }
 
 // Translucent sprites with strictly non-zero alpha carry TRANSLUCENT_NO_ZERO_ALPHA_TAG (1u)
 // in packedLight[15:0] on Stream 1 so raster_translucent Stage 2 can skip UV + texture alpha tests.
@@ -688,35 +507,3 @@ public uint decodeFrameCutoutLodFlags(FrameUniforms frame)
 {
     return (frame.tuningParams.w >> 24u) & 0xFFu;
 }
-
-// --- 2.9 SkyAndCloudUniforms (320 Bytes = 20 x vec4, std430 ArrayStride = 320) ---
-public static const uint SKY_MODE_NONE = 0u;
-public static const uint SKY_MODE_OVERWORLD = 1u;
-public static const uint SKY_MODE_END = 2u;
-public static const uint SKY_MODE_DISABLED = 3u;
-
-public static const uint SKY_FLAG_DARK_DISC = 1u << 0u;
-public static const uint SKY_FLAG_CLOUDS_ENABLED = 1u << 1u;
-public static const uint SKY_FLAG_CLOUDS_FANCY = 1u << 2u;
-public static const uint SKY_NO_TEX_SLOT = 0xFFFFFFFFu;
-
-public struct SkyAndCloudUniforms
-{
-    public float4x4 invCamRelViewProj;
-    public float4 skyColorAndMode;         // rgb = skyColor, asuint(w) = skyMode
-    public float4 sunriseColor;            // rgba = dawn/dusk horizon glow
-    public float4 sunDirAndRain;           // xyz = normalized sun dir, w = rainBrightness
-    public float4 moonDirAndPhase;         // xyz = normalized moon dir, asuint(w) = moonPhase
-    public float4 starRightAndBright;      // xyz = rotated star X axis, w = starBrightness
-    public float4 starUpAndHorizon;        // xyz = rotated star Y axis, w = horizonBias
-    public float4 starFwdAndFlags;         // xyz = rotated star Z axis, asuint(w) = flags
-    public float4 cloudColor;              // rgba = unpacked linear cloud tint + alpha
-    public float4 cloudParams;             // x = cloudHeight, y = camPosY, z = wrapX (texels), w = wrapZ (texels)
-    public float4 cloudGridAndDist;        // x = texW, y = texH, z = cloudMaxDistBlocks, w = endFlashIntensity
-    public float4 endFlashDirAndSunAngle;  // xyz = endFlashDir, w = sunAngleRad
-    public float4 sunUvRect;               // (u0, v0, u1, v1) in celestials atlas
-    public float4 moonUvRect;              // (u0, v0, u1, v1) for current moon phase
-    public float4 endFlashUvRect;          // (u0, v0, u1, v1) in celestials atlas
-    public uint4 texSlots;                 // x = celestialsSlot, y = endSkySlot, z = cloudsTexSlot, w = reserved0
-    public float4 cloudGeomParams;         // x = cellSize, y = thickness, z = sunHalfExtent, w = moonHalfExtent
-};

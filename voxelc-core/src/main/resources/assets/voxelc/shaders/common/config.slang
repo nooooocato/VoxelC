@@ -165,3 +165,37 @@ public uint unpackTileQuadCount(uint rawTileTotal)
 {
     return rawTileTotal & kTileCountMask;
 }
+
+// --- Debug View Mode IDs (Spec 3.2) ---
+public static const uint DEBUG_MODE_OFF = 0u;
+public static const uint DEBUG_MODE_NORMAL_MATERIAL = 1u;
+public static const uint DEBUG_MODE_REVERSED_Z_DEPTH = 2u;
+public static const uint DEBUG_MODE_TILE_HEATMAP = 3u;
+public static const uint DEBUG_MODE_SHADED = 5u;
+public static const uint DEBUG_MODE_SECTION_BOUNDARY = 6u;
+public static const uint DEBUG_MODE_UV_AO = 7u;
+public static const uint DEBUG_MODE_HIZ_PYRAMID = 8u;
+public static const uint DEBUG_MODE_WIREFRAME = 9u;
+public static const uint DEBUG_MODE_WHITE_AO = 10u;
+
+// --- GpuDiagnosticCounters Indices (Spec 3.3, 20 x uint32 = 80B) ---
+public static const uint DIAG_BIN_INDEX_OVERFLOWS = 0u;
+public static const uint DIAG_VISIBLE_SECTIONS = 1u;
+public static const uint DIAG_CULLED_SECTIONS = 2u;
+public static const uint DIAG_BINNED_QUADS = 3u;
+public static const uint DIAG_RASTERIZED_QUADS = 4u;
+public static const uint DIAG_MAX_TILE_QUADS = 5u;
+public static const uint DIAG_ACTIVE_TILES = 6u;
+public static const uint DIAG_TOTAL_TILE_QUADS_SUM = 7u;
+public static const uint DIAG_HIZ_CULLED_SECTIONS = 8u;
+public static const uint DIAG_HIZ_RESURRECTED_SECTIONS = 9u;
+public static const uint DIAG_SETUP_OVERFLOWS = 10u;
+public static const uint DIAG_MICRO_RASTERIZED_QUADS = 11u;
+public static const uint DIAG_SPLIT_HEAVY_TILES = 12u;
+public static const uint DIAG_CUTOUT_MASK_HITS = 13u;
+public static const uint DIAG_SUBBLOCK_EARLYZ_PRUNED = 14u;
+public static const uint DIAG_MIN_ACTIVE_TILE_QUADS = 15u;
+public static const uint DIAG_HEAVIEST_TILE_ID = 16u;
+public static const uint DIAG_RASTER_SHARED_ATOMICS = 17u;
+public static const uint DIAG_SUBBLOCK_SLOTS_TESTED = 18u;
+public static const uint DIAG_SUBBLOCK_SLOTS_ACCEPTED = 19u;

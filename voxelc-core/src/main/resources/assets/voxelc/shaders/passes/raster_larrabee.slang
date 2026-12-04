@@ -202,7 +202,7 @@ public struct CutoutEnabledPolicy : IRasterCutoutPolicy
         let texSlot = getGeneralTextureSlot(gq);
         let cutoffMode = getGeneralAlphaCutoffMode(gq);
         let threshold = cutoffMode == ALPHA_CUTOFF_0_1 ? 0.1 : 0.5;
-        let alpha = sampleGeneralAlbedoGrad(
+        let alpha = sampleTierBColorGrad(
             texSlot, uBlockAtlas, g_Textures, texUv, dtexDx, dtexDy).a;
         return alpha >= threshold;
     }

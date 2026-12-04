@@ -59,10 +59,10 @@ public record ComputeOutputTarget(
             ColorPrecision colorPrecision) {
         Objects.requireNonNull(vr, "vr");
         return internalFallback(
-                vr.overlayColor().image(),
-                vr.overlayColor().fullView(),
-                vr.overlayDepth().image(),
-                vr.overlayDepth().fullView(),
+                vr.images().overlayColor().image(),
+                vr.images().overlayColor().fullView(),
+                vr.images().overlayDepth().image(),
+                vr.images().overlayDepth().fullView(),
                 imagesInitialized,
                 colorPrecision);
     }

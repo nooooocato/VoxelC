@@ -68,7 +68,8 @@ final class VulkanFrameDescriptorBinder {
     static long resolveSsbo(String name, VulkanFrameExecutor.FrameRecordContext ctx) {
         VmaVulkanRuntime runtime = ctx.runtime();
         ViewportResourceSet vr = ctx.vr();
-        long fallback = vr.visBuffer().buffer();
+        ViewportResourceSet.WorldComputeBuffers wb = vr.worldBuffers();
+        long fallback = wb.visBuffer().buffer();
         ArenaPoolId arenaPool = ArenaPoolId.fromShaderBindingName(name);
         if (arenaPool != null) {
             return poolOrFallback(runtime, arenaPool, fallback);
@@ -78,21 +79,21 @@ final class VulkanFrameDescriptorBinder {
             case "uShading" -> ctx.shadingUniformsBuffer();
             case "uSkyCloud" -> runtime.activeSkyCloudUniforms().buffer();
             case "visBuffer" -> fallback;
-            case "tileCounts" -> vr.tileCounts().buffer();
-            case "diagCounters" -> vr.diagCounters().buffer();
-            case "setupCountBuf" -> vr.setupCountBuf().buffer();
-            case "indirectArgs" -> vr.indirectDispatchArgs().buffer();
-            case "tileTotalCounts" -> vr.tileTotalCounts().buffer();
+            case "tileCounts" -> wb.tileCounts().buffer();
+            case "diagCounters" -> wb.diagCounters().buffer();
+            case "setupCountBuf" -> wb.setupCountBuf().buffer();
+            case "indirectArgs" -> wb.indirectDispatchArgs().buffer();
+            case "tileTotalCounts" -> wb.tileTotalCounts().buffer();
             case "occludedQuads" -> vr.occludedQuads().buffer();
             case "sectionOrder" -> runtime.activeSectionOrder().buffer();
-            case "rasterQuads" -> vr.rasterQuads().buffer();
-            case "quadTileRects" -> vr.quadTileRects().buffer();
-            case "occludedList" -> vr.occludedSectionList().buffer();
+            case "rasterQuads" -> wb.rasterQuads().buffer();
+            case "quadTileRects" -> wb.quadTileRects().buffer();
+            case "occludedList" -> wb.occludedSectionList().buffer();
             case "dynamicGeneralQuads" -> ctx.dynBuf();
-            case "tileOffsets" -> vr.tileOffsets().buffer();
-            case "tileCursors" -> vr.tileCursors().buffer();
-            case "activeTileWorkList" -> vr.activeTileWorkList().buffer();
-            case "tileQuadIndices" -> vr.tileQuadIndices().buffer();
+            case "tileOffsets" -> wb.tileOffsets().buffer();
+            case "tileCursors" -> wb.tileCursors().buffer();
+            case "activeTileWorkList" -> wb.activeTileWorkList().buffer();
+            case "tileQuadIndices" -> wb.tileQuadIndices().buffer();
             default -> throw new IllegalArgumentException("Unknown SSBO descriptor binding: " + name);
         };
     }
@@ -104,8 +105,8 @@ final class VulkanFrameDescriptorBinder {
             int hiZSamplerLayout) {
         switch (name) {
             case "hiZSampler" -> scratch.sampler(
-                    ctx.vr().hizPyramid().fullView(),
-                    ctx.vr().hizPyramid().sampler(),
+                    ctx.vr().images().hizPyramid().fullView(),
+                    ctx.vr().images().hizPyramid().sampler(),
                     hiZSamplerLayout);
             case "uBlockAtlas" -> scratch.sampler(
                     ctx.atlasView(),
@@ -137,7 +138,7 @@ final class VulkanFrameDescriptorBinder {
     }
 
     private static long hiZMipView(VulkanFrameExecutor.FrameRecordContext ctx, int mip) {
-        long[] mipViews = ctx.vr().hizPyramid().mipViews();
+        long[] mipViews = ctx.vr().images().hizPyramid().mipViews();
         int lastMip = Math.max(0, mipViews.length - 1);
         return mipViews[Math.min(mip, lastMip)];
     }

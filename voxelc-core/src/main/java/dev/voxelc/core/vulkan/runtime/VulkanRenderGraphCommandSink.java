@@ -38,21 +38,22 @@ final class VulkanRenderGraphCommandSink implements RenderGraphCommandSink {
                 public long handle(int ord) {
                     EngineGraphResource res = EngineGraphResource.values()[ord];
                     ViewportResourceSet vr = ctx.vr();
+                    ViewportResourceSet.WorldComputeBuffers wb = vr.worldBuffers();
                     return switch (res) {
-                        case VIS_BUFFER -> vr.visBuffer().buffer();
-                        case TILE_COUNTS -> vr.tileCounts().buffer();
-                        case TILE_OFFSETS -> vr.tileOffsets().buffer();
-                        case TILE_CURSORS -> vr.tileCursors().buffer();
-                        case TILE_TOTAL_COUNTS -> vr.tileTotalCounts().buffer();
-                        case TILE_QUAD_INDICES -> vr.tileQuadIndices().buffer();
-                        case ACTIVE_TILE_WORK_LIST -> vr.activeTileWorkList().buffer();
-                        case RASTER_QUADS -> vr.rasterQuads().buffer();
-                        case QUAD_TILE_RECTS -> vr.quadTileRects().buffer();
-                        case SETUP_COUNT_BUF -> vr.setupCountBuf().buffer();
-                        case INDIRECT_ARGS -> vr.indirectDispatchArgs().buffer();
-                        case OCCLUDED_LIST -> vr.occludedSectionList().buffer();
-                        case OCCLUDED_QUADS -> vr.occludedQuads().buffer();
-                        case DIAG_COUNTERS -> vr.diagCounters().buffer();
+                        case VIS_BUFFER -> wb.visBuffer().buffer();
+                        case TILE_COUNTS -> wb.tileCounts().buffer();
+                        case TILE_OFFSETS -> wb.tileOffsets().buffer();
+                        case TILE_CURSORS -> wb.tileCursors().buffer();
+                        case TILE_TOTAL_COUNTS -> wb.tileTotalCounts().buffer();
+                        case TILE_QUAD_INDICES -> wb.tileQuadIndices().buffer();
+                        case ACTIVE_TILE_WORK_LIST -> wb.activeTileWorkList().buffer();
+                        case RASTER_QUADS -> wb.rasterQuads().buffer();
+                        case QUAD_TILE_RECTS -> wb.quadTileRects().buffer();
+                        case SETUP_COUNT_BUF -> wb.setupCountBuf().buffer();
+                        case INDIRECT_ARGS -> wb.indirectDispatchArgs().buffer();
+                        case OCCLUDED_LIST -> wb.occludedSectionList().buffer();
+                        case OCCLUDED_QUADS -> wb.occludedQuads().buffer();
+                        case DIAG_COUNTERS -> wb.diagCounters().buffer();
                         case U_FRAME -> ctx.frameUniformsBuffer();
                         case U_SHADING -> ctx.shadingUniformsBuffer();
                         case U_SKY_CLOUD -> ctx.runtime().activeSkyCloudUniforms().buffer();
@@ -69,7 +70,7 @@ final class VulkanRenderGraphCommandSink implements RenderGraphCommandSink {
                         case MATERIAL_VARIANTS -> ctx.runtime().poolBufferHandle(ArenaPoolId.MATERIAL_VARIANTS);
                         case CUTOUT_ALPHA_MASKS -> ctx.runtime().poolBufferHandle(ArenaPoolId.CUTOUT_ALPHA_MASK);
                         case DYNAMIC_ANIM_FRAMES -> ctx.runtime().poolBufferHandle(ArenaPoolId.DYNAMIC_ANIM_FRAME);
-                        case HIZ_PYRAMID -> vr.hizPyramid().image();
+                        case HIZ_PYRAMID -> vr.images().hizPyramid().image();
                         case OUT_COLOR -> ctx.target().colorImage();
                         case OUT_DEPTH -> ctx.target().depthImage();
                         case BLOCK_ATLAS, LIGHTMAP -> 0L;
@@ -149,7 +150,7 @@ final class VulkanRenderGraphCommandSink implements RenderGraphCommandSink {
             if (dispatchSkyClouds) {
                 runtime.writeBufferOrUpdate(ctx.cmd(), runtime.activeSkyCloudUniforms(), 0L, skyCloudUniformsBytes);
             }
-            VK10.vkCmdFillBuffer(ctx.cmd(), ctx.vr().occludedSectionList().buffer(), 0L, Integer.BYTES, 0);
+            VK10.vkCmdFillBuffer(ctx.cmd(), ctx.vr().worldBuffers().occludedSectionList().buffer(), 0L, Integer.BYTES, 0);
         } else {
             runtime.writeBufferOrUpdate(ctx.cmd(), runtime.activeHandFrameUniforms(), 0L, frameUniformsBytes);
             runtime.writeBufferOrUpdate(ctx.cmd(), runtime.activeHandShadingUniforms(), 0L, shadingUniformsBytes);
@@ -160,12 +161,13 @@ final class VulkanRenderGraphCommandSink implements RenderGraphCommandSink {
     @Override
     public void performPhase2Transfers() {
         ViewportResourceSet vr = ctx.vr();
+        ViewportResourceSet.WorldComputeBuffers wb = vr.worldBuffers();
         long bin0ByteSize = (long) vr.sizing().totalTiles() * Integer.BYTES;
         try (MemoryStack stack = MemoryStack.stackPush()) {
             VkBufferCopy.Buffer copy = VkBufferCopy.calloc(1, stack)
                     .srcOffset(0L).dstOffset(Integer.BYTES).size(Integer.BYTES);
-            VK10.vkCmdCopyBuffer(ctx.cmd(), vr.setupCountBuf().buffer(), vr.setupCountBuf().buffer(), copy);
-            VK10.vkCmdFillBuffer(ctx.cmd(), vr.tileCounts().buffer(), 0L, bin0ByteSize, 0);
+            VK10.vkCmdCopyBuffer(ctx.cmd(), wb.setupCountBuf().buffer(), wb.setupCountBuf().buffer(), copy);
+            VK10.vkCmdFillBuffer(ctx.cmd(), wb.tileCounts().buffer(), 0L, bin0ByteSize, 0);
 
             ByteBuffer phase2Mode = stack.malloc(Integer.BYTES);
             phase2Mode.putInt(0, 2);
@@ -174,7 +176,7 @@ final class VulkanRenderGraphCommandSink implements RenderGraphCommandSink {
 
             ByteBuffer zeroDispatch = stack.malloc(16);
             zeroDispatch.putInt(0, 0).putInt(4, 1).putInt(8, 1).putInt(12, 0);
-            long indirectBuf = vr.indirectDispatchArgs().buffer();
+            long indirectBuf = wb.indirectDispatchArgs().buffer();
             VK10.vkCmdUpdateBuffer(ctx.cmd(), indirectBuf, 0L, zeroDispatch);
             VK10.vkCmdUpdateBuffer(ctx.cmd(), indirectBuf,
                     VulkanFrameExecutor.indirectRasterLarrabeeCutoutOffset(vr.sizing().hiZMipCount()), zeroDispatch);

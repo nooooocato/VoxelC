@@ -7,6 +7,11 @@ import dev.voxelc.core.rendergraph.RenderGraph;
 import dev.voxelc.core.rendergraph.RenderGraphExecutor;
 import dev.voxelc.core.rendergraph.RenderResourceRegistry;
 import dev.voxelc.core.telemetry.TransferStatsLedger;
+import java.nio.ByteBuffer;
+import java.nio.LongBuffer;
+import java.util.EnumMap;
+import java.util.Map;
+import java.util.Objects;
 import org.lwjgl.PointerBuffer;
 import org.lwjgl.system.MemoryStack;
 import org.lwjgl.system.MemoryUtil;
@@ -20,20 +25,10 @@ import org.lwjgl.vulkan.VK12;
 import org.lwjgl.vulkan.VkBufferCreateInfo;
 import org.lwjgl.vulkan.VkCommandBuffer;
 import org.lwjgl.vulkan.VkDevice;
-import org.lwjgl.vulkan.VkImageCreateInfo;
-import org.lwjgl.vulkan.VkImageViewCreateInfo;
-import org.lwjgl.vulkan.VkSamplerCreateInfo;
-import org.lwjgl.vulkan.VkSamplerReductionModeCreateInfo;
-
-import java.nio.ByteBuffer;
-import java.nio.LongBuffer;
-import java.util.EnumMap;
-import java.util.Map;
-import java.util.Objects;
 
 /**
  * Real LWJGL Vulkan 1.2 + VMA GPU resource runtime implementing {@link ArenaPoolBackend}
- * and managing per-viewport SSBOs, Hi-Z pyramid, and overlay color/depth images.
+ * and managing per-viewport resources, RenderGraph execution state, and custom target retirement.
  */
 public final class VmaVulkanRuntime implements ArenaPoolBackend, AutoCloseable {
 
@@ -79,26 +74,18 @@ public final class VmaVulkanRuntime implements ArenaPoolBackend, AutoCloseable {
     private final ViewportResizePolicy resizePolicy = new ViewportResizePolicy();
     private final Phase2SkipPolicy phase2SkipPolicy = new Phase2SkipPolicy();
     private final DeferredCloseQueue<AutoCloseable> retiredViewportResources = new DeferredCloseQueue<>(3);
+    private final VmaFrameRingsAndStaging frameRingsAndStaging;
+    private final VulkanRenderGraphCommandSink commandSink = new VulkanRenderGraphCommandSink();
+
     private RenderResourceRegistry customTargetRegistry;
-    private RingStagingBelt stagingBelt;
-    private VkCommandBuffer activeFlushCmd;
-    private long stagingFlushFrameCounter;
     private ViewportResourceSet viewportResources;
     private RenderGraphExecutor renderGraphExecutor;
     private boolean renderGraphUsesStorageImage;
-    private final VulkanRenderGraphCommandSink commandSink = new VulkanRenderGraphCommandSink();
-    private long activeFrameIndex;
-    private int activeUniformSlot;
-    private int activeSectionOrderSlot;
     private boolean activeHiZSamplerMinmax;
     private boolean viewportImagesInitialized;
     private boolean closed;
 
-    /**
-     * Creates a {@link VmaVulkanRuntime} backed by the given LWJGL {@link VkDevice}.
-     *
-     * @param device active Vulkan 1.2+ logical device
-     */
+    /** Creates a {@link VmaVulkanRuntime} backed by the given LWJGL {@link VkDevice}. */
     public VmaVulkanRuntime(VkDevice device) {
         this.device = Objects.requireNonNull(device, "device");
         try (MemoryStack stack = MemoryStack.stackPush()) {
@@ -121,6 +108,7 @@ public final class VmaVulkanRuntime implements ArenaPoolBackend, AutoCloseable {
         this.activeHiZSamplerMinmax = this.samplerFilterMinmax;
         this.hostVisibleDeviceLocalBar =
                 VulkanPhysicalDeviceProber.hasHostVisibleDeviceLocalBar(device.getPhysicalDevice());
+        this.frameRingsAndStaging = new VmaFrameRingsAndStaging(this.allocator, this.transferStats);
     }
 
     /** @return whether a {@code DEVICE_LOCAL | HOST_VISIBLE} (BAR) memory type is available. */
@@ -128,14 +116,7 @@ public final class VmaVulkanRuntime implements ArenaPoolBackend, AutoCloseable {
         return hostVisibleDeviceLocalBar;
     }
 
-    /**
-     * Allocates a buffer preferring {@code DEVICE_LOCAL | HOST_VISIBLE} BAR memory when available,
-     * falling back to {@code VMA_MEMORY_USAGE_GPU_ONLY} on non-BAR / UMA devices.
-     *
-     * @param byteSize   requested size in bytes
-     * @param usageFlags Vulkan buffer usage flags
-     * @return allocated {@link GpuBuffer}
-     */
+    /** Allocates a buffer preferring {@code DEVICE_LOCAL | HOST_VISIBLE} BAR memory when available. */
     public GpuBuffer createBarPreferredBuffer(long byteSize, int usageFlags) {
         if (!hostVisibleDeviceLocalBar) {
             return createDeviceBuffer(byteSize, usageFlags);
@@ -161,19 +142,14 @@ public final class VmaVulkanRuntime implements ArenaPoolBackend, AutoCloseable {
         }
     }
 
-    /**
-     * Advances the per-frame uniform ring slot for ReBAR zero-copy writes without cross-frame races.
-     *
-     * @param frameIndex monotonically increasing frame index
-     */
+    /** Advances the per-frame uniform ring slot and stores the authoritative {@code frameIndex}. */
     public void beginFrameSlots(long frameIndex) {
-        this.activeFrameIndex = frameIndex;
-        this.activeUniformSlot = Math.floorMod(frameIndex, BAR_RING_SLOTS);
+        frameRingsAndStaging.beginFrameSlots(frameIndex);
     }
 
     /** @return monotonic frame index set by the most recent {@link #beginFrameSlots(long)} call. */
     public long activeFrameIndex() {
-        return activeFrameIndex;
+        return frameRingsAndStaging.activeFrameIndex();
     }
 
     RenderGraphExecutor renderGraphExecutor(int width, int height, boolean usesStorageImage) {
@@ -191,71 +167,44 @@ public final class VmaVulkanRuntime implements ArenaPoolBackend, AutoCloseable {
         return commandSink;
     }
 
-    /** @return active frame's {@code frameUniforms} buffer (triple-buffered on ReBAR). */
+    /** @return active frame's {@code frameUniforms} buffer. */
     public GpuBuffer activeFrameUniforms() {
-        return viewportResources.frameUniforms(activeUniformSlot);
+        return viewportResources.frameUniforms(frameRingsAndStaging.activeUniformSlot());
     }
 
-    /** @return active frame's {@code shadingUniforms} buffer (triple-buffered on ReBAR). */
+    /** @return active frame's {@code shadingUniforms} buffer. */
     public GpuBuffer activeShadingUniforms() {
-        return viewportResources.shadingUniforms(activeUniformSlot);
+        return viewportResources.shadingUniforms(frameRingsAndStaging.activeUniformSlot());
     }
 
-    /** @return active frame's {@code skyCloudUniforms} buffer (triple-buffered on ReBAR). */
+    /** @return active frame's {@code skyCloudUniforms} buffer. */
     public GpuBuffer activeSkyCloudUniforms() {
-        return viewportResources.skyCloudUniforms(activeUniformSlot);
+        return viewportResources.skyCloudUniforms(frameRingsAndStaging.activeUniformSlot());
     }
 
-    /** @return active frame's isolated {@code handFrameUniforms} buffer for First-Person Hand sub-frame. */
+    /** @return active frame's isolated {@code handFrameUniforms} buffer. */
     public GpuBuffer activeHandFrameUniforms() {
-        return viewportResources.handFrameUniforms(activeUniformSlot);
+        return viewportResources.handFrameUniforms(frameRingsAndStaging.activeUniformSlot());
     }
 
-    /** @return active frame's isolated {@code handShadingUniforms} buffer for First-Person Hand sub-frame. */
+    /** @return active frame's isolated {@code handShadingUniforms} buffer. */
     public GpuBuffer activeHandShadingUniforms() {
-        return viewportResources.handShadingUniforms(activeUniformSlot);
+        return viewportResources.handShadingUniforms(frameRingsAndStaging.activeUniformSlot());
     }
 
-    /** @return active {@code sectionOrder} buffer (triple-buffered on ReBAR, retaining last written slot on clean frames). */
+    /** @return active {@code sectionOrder} buffer. */
     public GpuBuffer activeSectionOrder() {
-        return viewportResources.sectionOrder(activeSectionOrderSlot);
+        return viewportResources.sectionOrder(frameRingsAndStaging.activeSectionOrderSlot());
     }
 
     /** Advances to the next {@code sectionOrder} ring slot before writing a new upload. */
     public GpuBuffer advanceSectionOrderSlot() {
-        this.activeSectionOrderSlot = (this.activeSectionOrderSlot + 1) % BAR_RING_SLOTS;
-        return activeSectionOrder();
+        return viewportResources.sectionOrder(frameRingsAndStaging.advanceSectionOrderSlot());
     }
 
-    /**
-     * Writes {@code src} into {@code dst} at {@code dstOffset} using persistent ReBAR direct-write
-     * ({@code memcpy + vmaFlushAllocation}, zero {@code vkCmdUpdateBuffer} commands) when available,
-     * falling back to {@code vkCmdUpdateBuffer} on non-BAR GPUs.
-     *
-     * @param cmd       active command buffer (used only on non-BAR fallback)
-     * @param dst       destination GPU buffer
-     * @param dstOffset destination byte offset
-     * @param src       source bytes (position..limit)
-     */
+    /** Writes {@code src} into {@code dst} via ReBAR direct-write or {@code vkCmdUpdateBuffer} fallback. */
     public void writeBufferOrUpdate(VkCommandBuffer cmd, GpuBuffer dst, long dstOffset, ByteBuffer src) {
-        int len = src.remaining();
-        if (len <= 0) {
-            return;
-        }
-        if (dst.isPersistentlyMapped() && dstOffset >= 0L && dstOffset + len <= dst.byteSize()) {
-            long dstAddr = dst.mappedPtr() + dstOffset;
-            if (src.isDirect()) {
-                MemoryUtil.memCopy(MemoryUtil.memAddress(src), dstAddr, len);
-            } else {
-                ByteBuffer dstView = MemoryUtil.memByteBuffer(dstAddr, len);
-                dstView.put(src.slice());
-            }
-            Vma.vmaFlushAllocation(allocator, dst.allocation(), dstOffset, len);
-            transferStats.recordUpload(len, 0);
-            return;
-        }
-        VK10.vkCmdUpdateBuffer(cmd, dst.buffer(), dstOffset, src.slice());
-        transferStats.recordUpload(len, 1);
+        frameRingsAndStaging.writeBufferOrUpdate(cmd, dst, dstOffset, src);
     }
 
     GpuBuffer[] createBarPreferredRing(long byteSize, int usageFlags) {
@@ -277,12 +226,7 @@ public final class VmaVulkanRuntime implements ArenaPoolBackend, AutoCloseable {
         return allocator;
     }
 
-    /**
-     * Returns the native {@code VkBuffer} handle for an allocated arena pool, or {@code 0L} if not allocated.
-     *
-     * @param pool arena pool ID
-     * @return {@code VkBuffer} handle
-     */
+    /** Returns the native {@code VkBuffer} handle for an allocated arena pool, or {@code 0L} if absent. */
     public long poolBufferHandle(ArenaPoolId pool) {
         GpuBuffer buf = arenaPools.get(pool);
         return buf != null ? buf.buffer() : 0L;
@@ -323,63 +267,22 @@ public final class VmaVulkanRuntime implements ArenaPoolBackend, AutoCloseable {
         if (src.remaining() == 0) {
             return;
         }
-        ensureStagingBelt().stage(target.buffer(), dstByteOffset, src);
+        frameRingsAndStaging.stagePoolWrite(target.buffer(), dstByteOffset, src);
     }
 
-    /**
-     * Records any queued {@link #writePool} staging copies onto {@code cmd} via the 3-frame
-     * {@link RingStagingBelt}.
-     *
-     * @param cmd active Vulkan command buffer
-     * @return {@code true} if one or more copy commands were recorded
-     */
+    /** Records queued {@link #writePool} staging copies onto {@code cmd}. */
     public boolean flushPendingUploads(VkCommandBuffer cmd) {
-        return flushPendingUploads(cmd, stagingFlushFrameCounter++);
+        ensureOpen();
+        return frameRingsAndStaging.flushPendingUploads(cmd);
     }
 
-    /**
-     * Records any queued {@link #writePool} staging copies onto {@code cmd} for {@code frameIndex}
-     * via the 3-frame {@link RingStagingBelt}, batching regions per destination buffer.
-     *
-     * @param cmd        active Vulkan command buffer
-     * @param frameIndex monotonic render frame index
-     * @return {@code true} if one or more copy commands were recorded
-     */
+    /** Records queued {@link #writePool} staging copies onto {@code cmd} for {@code frameIndex}. */
     public boolean flushPendingUploads(VkCommandBuffer cmd, long frameIndex) {
         ensureOpen();
-        if (stagingBelt == null) {
-            return false;
-        }
-        activeFlushCmd = Objects.requireNonNull(cmd, "cmd");
-        try {
-            int copyCommands = stagingBelt.flush(frameIndex);
-            long flushedBytes = stagingBelt.lastFlushedBytes();
-            if (flushedBytes > 0L || copyCommands > 0) {
-                transferStats.recordUpload(flushedBytes, copyCommands);
-            }
-            return copyCommands > 0;
-        } finally {
-            activeFlushCmd = null;
-        }
+        return frameRingsAndStaging.flushPendingUploads(cmd, frameIndex);
     }
 
-    private RingStagingBelt ensureStagingBelt() {
-        if (stagingBelt == null) {
-            stagingBelt = new RingStagingBelt(
-                    RingStagingBelt.DEFAULT_SLAB_BYTES,
-                    new VmaStagingSlabOps(allocator, () -> activeFlushCmd));
-        }
-        return stagingBelt;
-    }
-
-    /**
-     * Returns the per-frame PCIe transfer ledger owned by this runtime.
-     *
-     * <p>Upload bytes and copy counts are accumulated by {@link #writePool}/
-     * {@link #flushPendingUploads}; readback bytes are reported by the telemetry owner.
-     *
-     * @return transfer statistics ledger
-     */
+    /** Returns the per-frame PCIe transfer ledger owned by this runtime. */
     public TransferStatsLedger transferStats() {
         return transferStats;
     }
@@ -416,9 +319,9 @@ public final class VmaVulkanRuntime implements ArenaPoolBackend, AutoCloseable {
                     && activeHiZSamplerMinmax == effectiveMinmax) {
                 return current;
             }
-            GpuImage oldHiz = current.hizPyramid();
-            GpuImage oldColor = current.overlayColor();
-            GpuImage oldDepth = current.overlayDepth();
+            GpuImage oldHiz = current.images().hizPyramid();
+            GpuImage oldColor = current.images().overlayColor();
+            GpuImage oldDepth = current.images().overlayDepth();
             retiredViewportResources.retire(() -> {
                 destroyImage(oldHiz);
                 destroyImage(oldColor);
@@ -444,7 +347,7 @@ public final class VmaVulkanRuntime implements ArenaPoolBackend, AutoCloseable {
         viewportResources = ViewportResourceSet.allocate(
                 this, viewSizing, ssboSizing, width, height, effectiveMinmax, STORAGE_SSBO_FLAGS);
         activeHiZSamplerMinmax = effectiveMinmax;
-        activeSectionOrderSlot = 0;
+        frameRingsAndStaging.resetSectionOrderSlot();
         viewportImagesInitialized = false;
         if (renderGraphExecutor != null) {
             renderGraphExecutor.resetTracker();
@@ -452,10 +355,7 @@ public final class VmaVulkanRuntime implements ArenaPoolBackend, AutoCloseable {
         return viewportResources;
     }
 
-    /**
-     * Lazily allocates internal {@code overlayColor} and {@code overlayDepth} images when
-     * non-direct fallback mode (e.g. HDR) requires them (FR-2).
-     */
+    /** Lazily allocates internal {@code overlayColor} and {@code overlayDepth} images when needed. */
     public ViewportResourceSet ensureInternalOverlayTargets() {
         ensureOpen();
         ViewportResourceSet vr = viewportResources;
@@ -523,93 +423,24 @@ public final class VmaVulkanRuntime implements ArenaPoolBackend, AutoCloseable {
     }
 
     GpuImage createImageWithViews(int format, int width, int height, int mipLevels, boolean minReduction) {
-        try (MemoryStack stack = MemoryStack.stackPush()) {
-            VkImageCreateInfo imgInfo = VkImageCreateInfo.calloc(stack)
-                    .sType(VK10.VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO)
-                    .imageType(VK10.VK_IMAGE_TYPE_2D).format(format)
-                    .extent(e -> e.width(width).height(height).depth(1))
-                    .mipLevels(mipLevels).arrayLayers(1).samples(VK10.VK_SAMPLE_COUNT_1_BIT)
-                    .tiling(VK10.VK_IMAGE_TILING_OPTIMAL)
-                    .usage(VK10.VK_IMAGE_USAGE_STORAGE_BIT | VK10.VK_IMAGE_USAGE_SAMPLED_BIT
-                            | VK10.VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK10.VK_IMAGE_USAGE_TRANSFER_DST_BIT)
-                    .sharingMode(VK10.VK_SHARING_MODE_EXCLUSIVE).initialLayout(VK10.VK_IMAGE_LAYOUT_UNDEFINED);
-            VmaAllocationCreateInfo allocInfo = VmaAllocationCreateInfo.calloc(stack).usage(Vma.VMA_MEMORY_USAGE_GPU_ONLY);
-            LongBuffer pImg = stack.mallocLong(1);
-            PointerBuffer pAlloc = stack.mallocPointer(1);
-            int err = Vma.vmaCreateImage(allocator, imgInfo, allocInfo, pImg, pAlloc, null);
-            if (err != VK10.VK_SUCCESS) {
-                throw new IllegalStateException("vmaCreateImage failed with VkResult " + err);
-            }
-            long image = pImg.get(0);
-            long fullView = createImageView(stack, image, format, 0, mipLevels);
-            long[] mipViews = new long[mipLevels];
-            for (int m = 0; m < mipLevels; m++) {
-                mipViews[m] = mipLevels == 1 ? fullView : createImageView(stack, image, format, m, 1);
-            }
-            long sampler = createHiZOrNearestClampSampler(stack, minReduction);
-            return new GpuImage(image, pAlloc.get(0), fullView, mipViews, sampler, format, width, height, mipLevels);
-        }
-    }
-
-    private long createImageView(MemoryStack stack, long image, int format, int baseMip, int levelCount) {
-        VkImageViewCreateInfo viewInfo = VkImageViewCreateInfo.calloc(stack)
-                .sType(VK10.VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO)
-                .image(image).viewType(VK10.VK_IMAGE_VIEW_TYPE_2D).format(format)
-                .subresourceRange(r -> r.aspectMask(VK10.VK_IMAGE_ASPECT_COLOR_BIT)
-                        .baseMipLevel(baseMip).levelCount(levelCount).baseArrayLayer(0).layerCount(1));
-        LongBuffer pView = stack.mallocLong(1);
-        int err = VK10.vkCreateImageView(device, viewInfo, null, pView);
-        if (err != VK10.VK_SUCCESS) {
-            throw new IllegalStateException("vkCreateImageView failed with VkResult " + err);
-        }
-        return pView.get(0);
-    }
-
-    private long createHiZOrNearestClampSampler(MemoryStack stack, boolean minReduction) {
-        int filter = minReduction ? VK10.VK_FILTER_LINEAR : VK10.VK_FILTER_NEAREST;
-        VkSamplerCreateInfo samplerInfo = VkSamplerCreateInfo.calloc(stack)
-                .sType(VK10.VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO)
-                .magFilter(filter).minFilter(filter).mipmapMode(VK10.VK_SAMPLER_MIPMAP_MODE_NEAREST)
-                .addressModeU(VK10.VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE)
-                .addressModeV(VK10.VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE)
-                .addressModeW(VK10.VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE)
-                .minLod(0.0f).maxLod(16.0f);
-        if (minReduction) {
-            VkSamplerReductionModeCreateInfo reduction = VkSamplerReductionModeCreateInfo.calloc(stack)
-                    .sType(VK12.VK_STRUCTURE_TYPE_SAMPLER_REDUCTION_MODE_CREATE_INFO)
-                    .reductionMode(VK12.VK_SAMPLER_REDUCTION_MODE_MIN);
-            samplerInfo.pNext(reduction.address());
-        }
-        LongBuffer pSampler = stack.mallocLong(1);
-        int err = VK10.vkCreateSampler(device, samplerInfo, null, pSampler);
-        if (err != VK10.VK_SUCCESS) {
-            throw new IllegalStateException("vkCreateSampler failed with VkResult " + err);
-        }
-        return pSampler.get(0);
+        return VmaImageAndSamplerOps.createImageWithViews(
+                device, allocator, format, width, height, mipLevels, minReduction);
     }
 
     /** @return bytes staged in the active frame's ring staging slab so far. */
     public long stagingSlabUsedBytes() {
-        return stagingBelt != null ? stagingBelt.usedSlabBytes() : 0L;
+        return frameRingsAndStaging.stagingSlabUsedBytes();
     }
 
     /** @return per-frame ring staging slab capacity in bytes. */
     public long stagingSlabCapacityBytes() {
-        return stagingBelt != null ? stagingBelt.slabCapacityBytes() : RingStagingBelt.DEFAULT_SLAB_BYTES;
+        return frameRingsAndStaging.stagingSlabCapacityBytes();
     }
 
     void destroyBuffer(GpuBuffer buf) {
         if (buf != null) {
             Vma.vmaDestroyBuffer(allocator, buf.buffer(), buf.allocation());
         }
-    }
-
-    VkDevice vkDevice() {
-        return device;
-    }
-
-    long vmaAllocator() {
-        return allocator;
     }
 
     GpuBuffer createHostStagingBuffer(long byteSize) {
@@ -639,23 +470,12 @@ public final class VmaVulkanRuntime implements ArenaPoolBackend, AutoCloseable {
             return;
         }
         ByteBuffer dst = MemoryUtil.memByteBuffer(staging.mappedPtr(), len);
-        ByteBuffer slice = data.slice();
-        dst.put(slice);
+        dst.put(data.slice());
         Vma.vmaFlushAllocation(allocator, staging.allocation(), 0L, len);
     }
 
     void destroyImage(GpuImage img) {
-        if (img == null) {
-            return;
-        }
-        VK10.vkDestroySampler(device, img.sampler(), null);
-        if (img.mipLevels() > 1) {
-            for (long mv : img.mipViews()) {
-                VK10.vkDestroyImageView(device, mv, null);
-            }
-        }
-        VK10.vkDestroyImageView(device, img.fullView(), null);
-        Vma.vmaDestroyImage(allocator, img.image(), img.allocation());
+        VmaImageAndSamplerOps.destroyImage(device, allocator, img);
     }
 
     private void ensureOpen() {
@@ -676,10 +496,7 @@ public final class VmaVulkanRuntime implements ArenaPoolBackend, AutoCloseable {
             destroyBuffer(buf);
         }
         arenaPools.clear();
-        if (stagingBelt != null) {
-            stagingBelt.close();
-            stagingBelt = null;
-        }
+        frameRingsAndStaging.close();
     }
 
     @Override

@@ -125,7 +125,7 @@ public final class VulkanFrameExecutor {
                 runtime.activeShadingUniforms().buffer(),
                 req.dynamicQuadsBuffer() != 0L ? req.dynamicQuadsBuffer()
                         : VulkanFrameDescriptorBinder.poolOrFallback(
-                                runtime, ArenaPoolId.STATIC_GENERAL_QUAD, vr.visBuffer().buffer()),
+                                runtime, ArenaPoolId.STATIC_GENERAL_QUAD, vr.worldBuffers().visBuffer().buffer()),
                 req.blockAtlasView(), req.blockAtlasSampler(),
                 req.lightmapView(), req.lightmapSampler(),
                 req.bindlessDescriptorSet(), req.timestampSink());
@@ -271,10 +271,10 @@ public final class VulkanFrameExecutor {
             long dynBuf, long blockAtlasView, long blockAtlasSampler,
             long lightmapView, long lightmapSampler, long bindlessSet, PassTimestampSink tsSink
     ) {
-        long atlasView = blockAtlasView != 0L ? blockAtlasView : vr.hizPyramid().fullView();
-        long atlasSmp = blockAtlasSampler != 0L ? blockAtlasSampler : vr.hizPyramid().sampler();
-        long lmView = lightmapView != 0L ? lightmapView : vr.hizPyramid().fullView();
-        long lmSmp = lightmapSampler != 0L ? lightmapSampler : vr.hizPyramid().sampler();
+        long atlasView = blockAtlasView != 0L ? blockAtlasView : vr.images().hizPyramid().fullView();
+        long atlasSmp = blockAtlasSampler != 0L ? blockAtlasSampler : vr.images().hizPyramid().sampler();
+        long lmView = lightmapView != 0L ? lightmapView : vr.images().hizPyramid().fullView();
+        long lmSmp = lightmapSampler != 0L ? lightmapSampler : vr.images().hizPyramid().sampler();
         return new FrameRecordContext(
                 cmd, pipelines, runtime, vr, target, frameBuf, shadingBuf,
                 dynBuf, atlasView, atlasSmp, lmView, lmSmp, bindlessSet, tsSink);

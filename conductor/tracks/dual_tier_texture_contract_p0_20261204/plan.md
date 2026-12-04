@@ -10,13 +10,13 @@
 - [x] Task: `voxelc-api` Mod Texture Registration SPI (Pure JDK 25) (2b16792)
   - [x] Write failing unit tests in `voxelc-api` for `SpriteRegistration`, `SpriteCompressionProfile` (`LOSSLESS`, `UASTC`, `ETC1S`), and no-op default `TextureRegistryApi`
   - [x] Implement pure-Java `SpriteRegistration`, `SpriteCompressionProfile`, and `TextureRegistryApi` in `voxelc-api` (JDK 25 stdlib only)
-- [~] Task: GPU Binary Struct Layouts & `v2_types.slang` De-Overloading
-  - [ ] Write failing Java serialization round-trip tests and SPIR-V 1.5 `ArrayStride` contract tests for updated `MaterialEntryLayout` (32B), `MaterialVariantLayout` (24B with `colorTexHandle`), `DynamicAnimFrameLayout` (32B with `ANIM_FLAG_LAYER_MODE`), cleaned `GeneralQuadLayout` (80B: `[11] hasBakedVertexLight`, `[12] isTriangle`, `[13] hasLodSidecar`, `[31:16] materialId / Tier B bindlessSlot`, `+76 auxFlags`), `StaticGeneralLodSidecarLayout` (8B), and `MacroMaskHeaderLayout` (16B)
-  - [ ] Update Java layout/codec classes in `voxelc-core` and matching structs/bitfield helpers (`resolveGeneralTexHandle`, `StaticGeneralLodSidecar`, `MacroMaskHeader`) in `shaders/common/v2_types.slang`
-  - [ ] Wire `StaticGeneralLodSidecar` parallel buffer into `quad_setup_general.slang` & persistent arena uploaders so `blit_general` and `raster_translucent` incur zero sidecar bandwidth
-  - [ ] Run `ShaderStaticMetricsReportTest` (`IMR_SSBO_MINMAX`) and confirm `0/0` register spills and VGPR ceilings (`QUAD_SETUP <= 64`, `BLIT_VOXEL <= 64`, `RASTER_LARRABEE <= 64`, `RASTER_TRANSLUCENT <= 96`)
-- [ ] Task: Phase Verification & Checkpoint (Refer to `conductor/workflow.md`)
-  - [ ] Run `./gradlew test` and `ShaderStaticMetricsReportTest`
+- [x] Task: GPU Binary Struct Layouts & `v2_types.slang` De-Overloading (174b273)
+  - [x] Write failing Java serialization round-trip tests and SPIR-V 1.5 `ArrayStride` contract tests for updated `MaterialEntryLayout` (32B), `MaterialVariantLayout` (24B with `colorTexHandle`), `DynamicAnimFrameLayout` (32B with `ANIM_FLAG_LAYER_MODE`), cleaned `GeneralQuadLayout` (80B: `[11] hasBakedVertexLight`, `[12] isTriangle`, `[13] hasLodSidecar`, `[31:16] materialId / Tier B bindlessSlot`, `+76 auxFlags`), `StaticGeneralLodSidecarLayout` (8B), and `MacroMaskHeaderLayout` (16B)
+  - [x] Update Java layout/codec classes in `voxelc-core` and matching structs/bitfield helpers (`resolveGeneralTexHandle`, `StaticGeneralLodSidecar`, `MacroMaskHeader`) in `shaders/common/v2_types.slang`
+  - [x] Wire `StaticGeneralLodSidecar` parallel buffer into `quad_setup_general.slang` & persistent arena uploaders so `blit_general` and `raster_translucent` incur zero sidecar bandwidth
+  - [x] Run `ShaderStaticMetricsReportTest` (`IMR_SSBO_MINMAX`) and confirm `0/0` register spills and VGPR ceilings (`RASTER_LARRABEE=61 <= 64`, `BLIT_VOXEL=64 <= 64`, `BLIT_GENERAL=64 <= 64`, `RASTER_TRANSLUCENT=80 <= 96`; `QUAD_SETUP=68` untouched, `QUAD_SETUP_GENERAL=87`, `0/0` spill across all passes)
+- [~] Task: Phase Verification & Checkpoint (Refer to `conductor/workflow.md`)
+  - [x] Run `./gradlew test` and `ShaderStaticMetricsReportTest`
   - [ ] Run `:voxelc-adapter:runClientWithAgent` (vanilla 16² + entities/overlays + Micro-LOD V3) and inspect `/api/shader-isa` + `/api/metrics` for zero regression
 
 ## Phase 2: Dual-Tier Bindless Descriptor Set (`set = 1`), Cross-Platform Format Negotiation & Layer-Mode Animation

@@ -267,7 +267,7 @@ public float sampleTranslucentAlpha<TSampler : IGeneralAlbedoSampler>(
 }
 
 // Resolves a Stream 1 or Stream 2 GeneralQuad, its camera-relative origin, its LightGrid slot,
-// and on-demand StaticGeneralLodSidecar.lodMeta (triple-guarded for Stream 2 safety).
+// and on-demand StaticGeneralLodSidecar.lodMeta + stretched chainTileSpan (triple-guarded for Stream 2 safety).
 public GeneralQuad resolveGeneralQuadForPrim(
     uint primId,
     FrameUniforms frame,
@@ -278,10 +278,12 @@ public GeneralQuad resolveGeneralQuadForPrim(
     out bool isDynamic,
     out float3 originCamRel,
     out uint lightGridSlot,
-    out uint sidecarLodMeta)
+    out uint sidecarLodMeta,
+    out float2 chainTileSpan)
 {
     isDynamic = unpackPrimStreamType(primId) == PRIM_STREAM_DYNAMIC_GENERAL;
     sidecarLodMeta = 0u;
+    chainTileSpan = float2(1.0, 1.0);
     if (isDynamic)
     {
         let dynGq = dynamicGeneralQuads[unpackPrimDynamicIndex(primId)];
@@ -292,16 +294,46 @@ public GeneralQuad resolveGeneralQuadForPrim(
     let slot = unpackPrimOwnerSlot(primId);
     let meta = sectionMetas[slot];
     let globalIdx = meta.generalQuadOffset + unpackPrimLocalIndex(primId);
-    let gq = staticGeneralQuads[globalIdx];
+    var gq = staticGeneralQuads[globalIdx];
     lightGridSlot = (sectionHasUniformLight(meta) || meta.lightGridSlot == 0xFFFFFFFFu)
         ? encodeUniformLightState(meta)
         : meta.lightGridSlot;
     let secDelta = meta.sectionCoord - frame.camSectionAndSlots.xyz;
     let secOriginCamRel = float3(secDelta) * 16.0 - frame.camFracAndMaxDist.xyz;
-    originCamRel = secOriginCamRel + gq.origin;
+    let baseOriginCamRel = secOriginCamRel + gq.origin;
+    originCamRel = baseOriginCamRel;
     if (!isDynamic && hasGeneralLodSidecar(gq))
     {
-        sidecarLodMeta = staticGeneralLodSidecars[globalIdx].lodMeta;
+        let sidecar = staticGeneralLodSidecars[globalIdx];
+        sidecarLodMeta = sidecar.lodMeta;
+        let pid = getSidecarLodProfileIdFromMeta(sidecarLodMeta);
+        let lodFlags = decodeFrameCutoutLodFlags(frame);
+        let requiredFlags = CUTOUT_LOD_FLAG_ENABLED | CUTOUT_LOD_FLAG_DISTANCE_CULL;
+        if (pid != CUTOUT_LOD_PROTECTED
+            && isSidecarCanStretch(sidecar)
+            && (lodFlags & requiredFlags) == requiredFlags)
+        {
+            let profile = getLodProfile(pid);
+            if ((profile.actionAndDist.x & (LOD_ACTION_ENABLED | LOD_ACTION_CHAIN_STRETCH))
+                == (LOD_ACTION_ENABLED | LOD_ACTION_CHAIN_STRETCH))
+            {
+                let elevGain = evalSectionLodElevGain(secOriginCamRel);
+                var stretchedOriginCamRel = baseOriginCamRel;
+                var stretchedEdgeU = gq.edgeU;
+                var stretchedEdgeV = gq.edgeV;
+                uint2 spanU2 = uint2(1u, 1u);
+                if (evalChain1dLodStretch(
+                        profile, slot, gq, sidecar, elevGain, baseOriginCamRel,
+                        stretchedOriginCamRel, stretchedEdgeU, stretchedEdgeV, spanU2))
+                {
+                    gq.origin += (stretchedOriginCamRel - baseOriginCamRel);
+                    gq.edgeU = stretchedEdgeU;
+                    gq.edgeV = stretchedEdgeV;
+                    originCamRel = stretchedOriginCamRel;
+                    chainTileSpan = float2(float(spanU2.x), float(spanU2.y));
+                }
+            }
+        }
     }
     return gq;
 }
@@ -318,7 +350,8 @@ public GeneralQuad resolveGeneralQuadCoalesced(
     out bool isDynamic,
     out float3 originCamRel,
     out uint lightGridSlot,
-    out uint sidecarLodMeta)
+    out uint sidecarLodMeta,
+    out float2 chainTileSpan)
 {
     GeneralQuad gq;
     uint isDynU = 0u;
@@ -327,7 +360,7 @@ public GeneralQuad resolveGeneralQuadCoalesced(
     {
         gq = resolveGeneralQuadForPrim(
             primId, frame, sectionMetas, staticGeneralQuads, dynamicGeneralQuads, staticGeneralLodSidecars,
-            isDynamic, originCamRel, lightGridSlot, sidecarLodMeta);
+            isDynamic, originCamRel, lightGridSlot, sidecarLodMeta, chainTileSpan);
         isDynU = isDynamic ? 1u : 0u;
     }
     if (allEqual)
@@ -337,6 +370,7 @@ public GeneralQuad resolveGeneralQuadCoalesced(
         originCamRel = WaveReadLaneFirst(originCamRel);
         lightGridSlot = WaveReadLaneFirst(lightGridSlot);
         sidecarLodMeta = WaveReadLaneFirst(sidecarLodMeta);
+        chainTileSpan = WaveReadLaneFirst(chainTileSpan);
     }
     return gq;
 }
@@ -356,13 +390,14 @@ public GeneralQuad resolveGeneralQuadAndInvH(
     out float3 originCamRel,
     out uint lightGridSlot,
     out uint sidecarLodMeta,
+    out float2 chainTileSpan,
     out float3 invH0,
     out float3 invH1,
     out float3 invH2)
 {
     let gq = resolveGeneralQuadForPrim(
         primId, frame, sectionMetas, staticGeneralQuads, dynamicGeneralQuads, staticGeneralLodSidecars,
-        isDynamic, originCamRel, lightGridSlot, sidecarLodMeta);
+        isDynamic, originCamRel, lightGridSlot, sidecarLodMeta, chainTileSpan);
     computeInvScreenHomography(
         originCamRel, gq.edgeU, gq.edgeV, frame.camRelViewProj, viewportSize,
         invH0, invH1, invH2);
@@ -547,7 +582,8 @@ public float4 shadeGeneralQuadPixelCore<TSampler : IGeneralAlbedoSampler, TShadi
     Sampler2D<float4> lightmapSampler,
     uint cutoutLodFlags,
     TLayerPolicy policy,
-    uint sidecarLodMeta = 0u)
+    uint sidecarLodMeta = 0u,
+    float2 chainTileSpan = float2(1.0, 1.0))
 {
     let dirHint = getGeneralNormalDirHint(gq);
     let normal = dirHint < 6u
@@ -557,18 +593,17 @@ public float4 shadeGeneralQuadPixelCore<TSampler : IGeneralAlbedoSampler, TShadi
     var evalUv = uv;
     var evalDuvDx = duvDx;
     var evalDuvDy = duvDy;
-    let isStretchedChainSpan = !isDynamic && hasGeneralLodSidecar(gq)
-        && (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0);
-    if (!isDynamic && useGeneralSmoothLightGrid(gq) && (gq.bakedShadeOrAux & 0xFFFFu) != 0u)
+    let hasTileRepeat = !isDynamic && useGeneralSmoothLightGrid(gq) && (gq.bakedShadeOrAux & 0xFFFFu) != 0u;
+    let isStretchedChain = !isDynamic && (chainTileSpan.x > 1.0 || chainTileSpan.y > 1.0);
+    if (hasTileRepeat || isStretchedChain)
     {
-        let tileSpan = float2(float(gq.bakedShadeOrAux & 0xFFu), float((gq.bakedShadeOrAux >> 8u) & 0xFFu));
+        let baseSpan = hasTileRepeat
+            ? float2(float(gq.bakedShadeOrAux & 0xFFu), float((gq.bakedShadeOrAux >> 8u) & 0xFFu))
+            : float2(1.0, 1.0);
+        let tileSpan = baseSpan * (isStretchedChain ? chainTileSpan : float2(1.0, 1.0));
         evalUv = frac(uv * tileSpan);
         evalDuvDx = duvDx * tileSpan;
         evalDuvDy = duvDy * tileSpan;
-    }
-    else if (isStretchedChainSpan)
-    {
-        evalUv = frac(uv);
     }
 
     float2 texUv;
@@ -576,7 +611,7 @@ public float4 shadeGeneralQuadPixelCore<TSampler : IGeneralAlbedoSampler, TShadi
     float2 dtexDy;
     evalAffineUvAndDerivs(
         gq.uvOrigin, gq.uvAxisU, gq.uvAxisV, evalUv, evalDuvDx, evalDuvDy,
-        texUv, dtexDx, dtexDy, !isStretchedChainSpan);
+        texUv, dtexDx, dtexDy, !isStretchedChain);
 
     var texSample = albedoSampler.sampleGrad(
         evalUv, evalDuvDx, evalDuvDy, texUv, dtexDx, dtexDy);

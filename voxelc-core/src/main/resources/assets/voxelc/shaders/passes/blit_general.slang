@@ -108,6 +108,7 @@ void blitGeneralMain(uint3 tid : SV_DispatchThreadID)
     float3 originCamRel;
     uint lightGridSlot;
     uint sidecarLodMeta;
+    float2 chainTileSpan;
     float3 invH0;
     float3 invH1;
     float3 invH2;
@@ -118,7 +119,7 @@ void blitGeneralMain(uint3 tid : SV_DispatchThreadID)
         gq = resolveGeneralQuadAndInvH(
             primId, frame, uSectionMetas, uStaticGeneralQuads, uDynamicGeneralQuads,
             uStaticGeneralLodSidecars, viewportSize,
-            isDynamic, originCamRel, lightGridSlot, sidecarLodMeta, invH0, invH1, invH2);
+            isDynamic, originCamRel, lightGridSlot, sidecarLodMeta, chainTileSpan, invH0, invH1, invH2);
     }
     if (uniformPrim)
     {
@@ -137,6 +138,7 @@ void blitGeneralMain(uint3 tid : SV_DispatchThreadID)
         originCamRel = WaveReadLaneFirst(originCamRel);
         lightGridSlot = WaveReadLaneFirst(lightGridSlot);
         sidecarLodMeta = WaveReadLaneFirst(sidecarLodMeta);
+        chainTileSpan = WaveReadLaneFirst(chainTileSpan);
         invH0 = WaveReadLaneFirst(invH0);
         invH1 = WaveReadLaneFirst(invH1);
         invH2 = WaveReadLaneFirst(invH2);
@@ -156,7 +158,7 @@ void blitGeneralMain(uint3 tid : SV_DispatchThreadID)
         frame.binAndDebug.y, frame.timingAndClip.x,
         BufferShadingUniformSource(uShading), uLightGridWords,
         BlitGeneralAlbedoSampler(matBinding), uLightmap, cutoutLodFlags,
-        OpaqueAndCutoutLayerPolicy(), sidecarLodMeta);
+        OpaqueAndCutoutLayerPolicy(), sidecarLodMeta, chainTileSpan);
 
     uOutColor[tid.xy] = float4(shaded.rgb, 1.0);
     uOutDepth[tid.xy] = unpackVisRevZ(packed);

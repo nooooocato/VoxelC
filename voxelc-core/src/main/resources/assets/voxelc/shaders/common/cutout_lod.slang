@@ -14,6 +14,7 @@ public struct CutoutLodEvalCtx
     public bool hasCenterMetrics;
     public float3 centerCamRel;
     public float distSq;
+    public uint2 chainSpan;
 };
 
 public float smootherstep01(float t)
@@ -205,11 +206,13 @@ public bool evalChain1dLodStretch(
     float3 originCamRel,
     out float3 outOriginCamRel,
     out float3 outEdgeU,
-    out float3 outEdgeV)
+    out float3 outEdgeV,
+    out uint2 outChainSpan)
 {
     outOriginCamRel = originCamRel;
     outEdgeU = gq.edgeU;
     outEdgeV = gq.edgeV;
+    outChainSpan = uint2(1u, 1u);
 
     if (!isSidecarCanStretch(sidecar) || (getGeneralNormalDirHint(gq) >= 6u && !hasBakedVertexLight(gq)))
     {
@@ -288,62 +291,14 @@ public bool evalChain1dLodStretch(
     if (isAxisV)
     {
         stretchAxisEdge(outOriginCamRel, outEdgeV, axis, extraSpan);
+        outChainSpan = uint2(1u, span);
     }
     else
     {
         stretchAxisEdge(outOriginCamRel, outEdgeU, axis, extraSpan);
+        outChainSpan = uint2(span, 1u);
     }
     return true;
-}
-
-// Shared helper invoked by quad_setup_general and sidecar-aware passes so Visibility-Buffer
-// UV reconstruction matches stretched 1D chains bit-for-bit.
-public void applyStream1ChainStretchIfNeeded(
-    uint lodFlags,
-    uint slot,
-    float3 secOriginCamRel,
-    GeneralQuad gq,
-    StaticGeneralLodSidecar sidecar,
-    inout float3 originCamRel,
-    inout float3 edgeU,
-    inout float3 edgeV)
-{
-    if (!hasGeneralLodSidecar(gq))
-    {
-        return;
-    }
-    let pid = getSidecarLodProfileId(sidecar);
-    if (pid == CUTOUT_LOD_PROTECTED || !isSidecarCanStretch(sidecar))
-    {
-        return;
-    }
-    let requiredFlags = CUTOUT_LOD_FLAG_ENABLED | CUTOUT_LOD_FLAG_DISTANCE_CULL;
-    if ((lodFlags & requiredFlags) != requiredFlags)
-    {
-        return;
-    }
-    let profile = getLodProfile(pid);
-    if ((profile.actionAndDist.x & (LOD_ACTION_ENABLED | LOD_ACTION_CHAIN_STRETCH))
-        != (LOD_ACTION_ENABLED | LOD_ACTION_CHAIN_STRETCH))
-    {
-        return;
-    }
-    let elevGain = evalSectionLodElevGain(secOriginCamRel);
-    evalChain1dLodStretch(profile, slot, gq, sidecar, elevGain, originCamRel, originCamRel, edgeU, edgeV);
-}
-
-public void applyStream1ChainStretchIfNeeded(
-    FrameUniforms frame,
-    uint slot,
-    float3 secOriginCamRel,
-    GeneralQuad gq,
-    StaticGeneralLodSidecar sidecar,
-    inout float3 originCamRel,
-    inout float3 edgeU,
-    inout float3 edgeV)
-{
-    applyStream1ChainStretchIfNeeded(
-        decodeFrameCutoutLodFlags(frame), slot, secOriginCamRel, gq, sidecar, originCamRel, edgeU, edgeV);
 }
 
 // Orthogonal Primitive 2: Pre-baked planeRank + facingGroup multi-plane reduction.
@@ -459,15 +414,6 @@ public uint resolveActiveGeneralQuadCount(
     return min(activeCount, meta.generalQuadCount);
 }
 
-public uint resolveActiveGeneralQuadCount(
-    SectionMeta meta,
-    FrameUniforms frame,
-    float3 bmin,
-    float3 bmax)
-{
-    return resolveActiveGeneralQuadCount(meta, decodeFrameCutoutLodFlags(frame), bmin, bmax);
-}
-
 // Pre-clip Micro-LOD evaluation: !hasGeneralLodSidecar(gq) or pid == 0u short-circuits cleanly.
 public bool evalLodProfilePreClip(
     uint lodFlags,
@@ -485,6 +431,7 @@ public bool evalLodProfilePreClip(
     ctx.hasCenterMetrics = false;
     ctx.centerCamRel = float3(0.0, 0.0, 0.0);
     ctx.distSq = 0.0;
+    ctx.chainSpan = uint2(1u, 1u);
 
     if (!hasGeneralLodSidecar(gq))
     {
@@ -510,7 +457,7 @@ public bool evalLodProfilePreClip(
         : 0.0;
     if (isChainStretchQuad
         && !evalChain1dLodStretch(profile, slot, gq, sidecar, sectionElevGain, quadOriginCamRel,
-            quadOriginCamRel, quadEdgeU, quadEdgeV))
+            quadOriginCamRel, quadEdgeU, quadEdgeV, ctx.chainSpan))
     {
         return false;
     }

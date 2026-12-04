@@ -100,9 +100,11 @@ final class PhysicalCutoutLodShaderContractTest {
         assertTrue(cutoutLod.contains("evalSectionLodElevGain(")
                         && cutoutLod.contains("evalLodProfilePreClip(")
                         && cutoutLod.contains("evalLodProfilePostClip(")
-                        && cutoutLod.contains("applyStream1ChainStretchIfNeeded(")
+                        && cutoutLod.contains("evalChain1dLodStretch(")
                         && cutoutLod.contains("resolveActiveGeneralQuadCount("),
                 "cutout_lod.slang must expose V3 orthogonal primitives and shared helpers");
+        assertFalse(cutoutLod.contains("applyStream1ChainStretchIfNeeded("),
+                "cutout_lod.slang must delete dead applyStream1ChainStretchIfNeeded overloads");
         assertFalse(cutoutLod.contains("evalCutoutLodPreClip")
                         || cutoutLod.contains("evalCutoutLodPostClip")
                         || cutoutLod.contains("evalCropGridCollapse")
@@ -266,5 +268,76 @@ final class PhysicalCutoutLodShaderContractTest {
                 "raster_translucent.slang must bind uStaticGeneralLodSidecars");
         assertFalse(rasterTranslucent.contains("uHiZSampler"),
                 "raster_translucent.slang must remove dead uHiZSampler binding");
+    }
+
+    @Test
+    void chainStretchUnifiesSpanAcrossQuadSetupLarrabeeBlitAndDebugBlitWithZeroExtraBindings() throws IOException {
+        String v2Types = Files.readString(
+                Path.of("src/main/resources/assets/voxelc/shaders/common/v2_types.slang"),
+                StandardCharsets.UTF_8);
+        assertTrue(v2Types.contains("public float2 unpackRasterChainTileSpan("),
+                "v2_types.slang must decode 4-bit chain span from RasterQuad.rasterFlags[22:19]");
+        assertFalse(v2Types.contains("getRasterMaterialId("),
+                "v2_types.slang must retire 0-caller getRasterMaterialId");
+
+        String quadSetupCommon = Files.readString(
+                Path.of("src/main/resources/assets/voxelc/shaders/common/quad_setup_common.slang"),
+                StandardCharsets.UTF_8);
+        assertTrue(quadSetupCommon.contains("unpackRasterChainTileSpan(")
+                        && quadSetupCommon.contains("frac(rawQuadUv * chainTileSpan)"),
+                "quad_setup_common.slang micro-quad cutout must apply frac(rawQuadUv * chainTileSpan) and scaled derivatives");
+
+        String quadSetupGeneral = Files.readString(
+                Path.of("src/main/resources/assets/voxelc/shaders/passes/quad_setup_general.slang"),
+                StandardCharsets.UTF_8);
+        assertTrue(quadSetupGeneral.contains("lodCtx.chainSpan"),
+                "quad_setup_general.slang must forward lodCtx.chainSpan into finalizeClipQuadHomography");
+
+        String rasterLarrabee = Files.readString(
+                Path.of("src/main/resources/assets/voxelc/shaders/passes/raster_larrabee.slang"),
+                StandardCharsets.UTF_8);
+        assertTrue(rasterLarrabee.contains("unpackRasterChainTileSpan(")
+                        && rasterLarrabee.contains("frac(rawQuadUv * chainTileSpan)"),
+                "raster_larrabee.slang must decode chainTileSpan from LDS g_Batch[q].rasterFlags");
+        assertFalse(rasterLarrabee.contains("inUnitUv")
+                        || rasterLarrabee.contains("uStaticGeneralLodSidecars"),
+                "raster_larrabee.slang must drop dead !inUnitUv branch and bind zero extra sidecar SSBO");
+
+        String shadingCommon = Files.readString(
+                Path.of("src/main/resources/assets/voxelc/shaders/common/shading_common.slang"),
+                StandardCharsets.UTF_8);
+        assertFalse(shadingCommon.contains("uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0"),
+                "shading_common.slang must eliminate uv < 0 || uv > 1 heuristic guesses");
+        assertTrue(shadingCommon.contains("gq.origin += (stretchedOriginCamRel - baseOriginCamRel)")
+                        && shadingCommon.contains("gq.edgeU = stretchedEdgeU")
+                        && shadingCommon.contains("gq.edgeV = stretchedEdgeV")
+                        && shadingCommon.contains("frac(uv * tileSpan)"),
+                "resolveGeneralQuadForPrim must update gq.origin/edgeU/edgeV/originCamRel together and shade with frac(uv * tileSpan)");
+
+        String debugBlit = Files.readString(
+                Path.of("src/main/resources/assets/voxelc/shaders/passes/debug_blit.slang"),
+                StandardCharsets.UTF_8);
+        assertTrue(debugBlit.contains("resolveGeneralQuadAndInvH("),
+                "debug_blit.slang must resolve stretched Stream 1 quads via resolveGeneralQuadAndInvH");
+
+        String probeSource = """
+                module test_chain_span_probe;
+                import common.v2_types;
+                import common.quad_setup_common;
+
+                [[vk::binding(0, 0)]] RWStructuredBuffer<float2> uOut;
+
+                [shader("compute")]
+                [numthreads(1, 1, 1)]
+                void probeMain(uint3 tid : SV_DispatchThreadID)
+                {
+                    let flags = packRasterFlags(RENDER_LAYER_CUTOUT, false, 42u, uint2(4u, 2u));
+                    uOut[tid.x] = unpackRasterChainTileSpan(flags);
+                }
+                """;
+        CompiledArtifact probeSpirv = compiler.compile(CompileRequest.inline(
+                "test_chain_span_probe", probeSource, "probeMain",
+                ShaderStage.COMPUTE, ShaderCompileOptions.spirv15()));
+        SpirvTestAssertions.assertValidSpirv(probeSpirv.bytecode());
     }
 }

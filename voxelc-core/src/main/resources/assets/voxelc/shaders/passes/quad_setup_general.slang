@@ -166,7 +166,8 @@ void processStream1Quad(
         isTriangle,
         primId,
         renderLayer,
-        materialId);
+        materialId,
+        lodCtx.chainSpan);
 
     if (!setup.valid)
     {

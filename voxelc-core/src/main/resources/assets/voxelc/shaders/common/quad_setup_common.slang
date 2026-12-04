@@ -49,11 +49,18 @@ public uint packCornerBits(float a, float b)
     return (a > 0.0 ? 1u : 0u) | (b > 0.0 ? 2u : 0u);
 }
 
-public uint packRasterFlags(uint renderLayer, bool isTriangle, uint materialId)
+public uint packRasterFlags(
+    uint renderLayer,
+    bool isTriangle,
+    uint materialId,
+    uint2 chainSpan = uint2(1u, 1u))
 {
+    let spanBits = (((chainSpan.x - 1u) & 0x3u) << 19u)
+                 | (((chainSpan.y - 1u) & 0x3u) << 21u);
     return (renderLayer & 0x3u)
         | (isTriangle ? (1u << 2u) : 0u)
-        | ((materialId & 0x1FFFFFFFu) << 3u);
+        | ((materialId & 0xFFFFu) << 3u)
+        | spanBits;
 }
 
 public bool intersectsFrustumAabbFromFrame(StructuredBuffer<FrameUniforms> frameBuf, float3 bmin, float3 bmax)
@@ -296,7 +303,8 @@ public QuadHomography finalizeClipQuadHomography(
     bool isTriangle,
     uint primId,
     uint renderLayer,
-    uint materialId)
+    uint materialId,
+    uint2 chainSpan = uint2(1u, 1u))
 {
     QuadHomography h;
     h.valid = false;
@@ -308,7 +316,7 @@ public QuadHomography finalizeClipQuadHomography(
     h.pixelArea = 0u;
     h.maxNdcZ = pre.maxNdcZ;
     h.primId = primId;
-    h.rasterFlags = packRasterFlags(renderLayer, isTriangle, materialId);
+    h.rasterFlags = packRasterFlags(renderLayer, isTriangle, materialId, chainSpan);
     h.isTriangle = isTriangle;
     if (!pre.valid)
     {
@@ -1018,6 +1026,7 @@ bool testMicroQuadCutoutAlpha<TSampler : IGeneralAlbedoSampler>(
     float2 uvOrigin,
     float2 uvAxisU,
     float2 uvAxisV,
+    float2 chainTileSpan,
     uint cutoutMaskId,
     float alphaThreshold,
     StructuredBuffer<CutoutAlphaMask> cutoutAlphaMasks,
@@ -1027,10 +1036,14 @@ bool testMicroQuadCutoutAlpha<TSampler : IGeneralAlbedoSampler>(
     maskHitInc = 0u;
     float2 duvDx;
     float2 duvDy;
-    let quadUv = solveScreenToPlaneUv(invH0, invH1, invH2, pXY, duvDx, duvDy);
+    let rawQuadUv = solveScreenToPlaneUv(invH0, invH1, invH2, pXY, duvDx, duvDy);
+    let isStretched = chainTileSpan.x > 1.0 || chainTileSpan.y > 1.0;
+    let quadUv = isStretched ? frac(rawQuadUv * chainTileSpan) : rawQuadUv;
+    let evalDuvDx = duvDx * chainTileSpan;
+    let evalDuvDy = duvDy * chainTileSpan;
 
     var maskResult = CUTOUT_MASK_INDETERMINATE;
-    if (kEnableCutoutAlphaMask != 0u && isCutoutMaskMip0(duvDx, duvDy))
+    if (kEnableCutoutAlphaMask != 0u && isCutoutMaskMip0(evalDuvDx, evalDuvDy))
     {
         maskResult = testCutoutAlphaMask(cutoutAlphaMasks, cutoutMaskId, quadUv);
     }
@@ -1047,8 +1060,9 @@ bool testMicroQuadCutoutAlpha<TSampler : IGeneralAlbedoSampler>(
     float2 texUv;
     float2 dtexDx;
     float2 dtexDy;
-    evalAffineUvAndDerivs(uvOrigin, uvAxisU, uvAxisV, quadUv, duvDx, duvDy, texUv, dtexDx, dtexDy);
-    return albedoSampler.sampleGrad(quadUv, duvDx, duvDy, texUv, dtexDx, dtexDy).a >= alphaThreshold;
+    evalAffineUvAndDerivs(
+        uvOrigin, uvAxisU, uvAxisV, quadUv, evalDuvDx, evalDuvDy, texUv, dtexDx, dtexDy, !isStretched);
+    return albedoSampler.sampleGrad(quadUv, evalDuvDx, evalDuvDy, texUv, dtexDx, dtexDy).a >= alphaThreshold;
 }
 
 public bool rasterizeMicroQuadCutoutHomography<TSampler : IGeneralAlbedoSampler>(
@@ -1067,6 +1081,7 @@ public bool rasterizeMicroQuadCutoutHomography<TSampler : IGeneralAlbedoSampler>
 {
     let width = viewportAndTiles.x;
     let numTilesX = viewportAndTiles.z;
+    let chainTileSpan = unpackRasterChainTileSpan(h.rasterFlags);
     var wroteAny = false;
     var maskHits = 0u;
 
@@ -1088,7 +1103,7 @@ public bool rasterizeMicroQuadCutoutHomography<TSampler : IGeneralAlbedoSampler>
             uint maskInc = 0u;
             let passed = testMicroQuadCutoutAlpha(
                 h.invH0, h.invH1, h.invH2, p.xy,
-                uvOrigin, uvAxisU, uvAxisV, cutoutMaskId, alphaThreshold,
+                uvOrigin, uvAxisU, uvAxisV, chainTileSpan, cutoutMaskId, alphaThreshold,
                 cutoutAlphaMasks, albedoSampler, maskInc);
             maskHits += maskInc;
             if (!passed)
@@ -1136,6 +1151,7 @@ public bool rasterizeMicroQuadCutout<TSampler : IGeneralAlbedoSampler>(
 {
     let width = viewportAndTiles.x;
     let numTilesX = viewportAndTiles.z;
+    let chainTileSpan = unpackRasterChainTileSpan(rq.rasterFlags);
     var wroteAny = false;
     var maskHits = 0u;
 
@@ -1158,7 +1174,7 @@ public bool rasterizeMicroQuadCutout<TSampler : IGeneralAlbedoSampler>(
             uint maskInc = 0u;
             let passed = testMicroQuadCutoutAlpha(
                 rq.invH_row0, rq.invH_row1, rq.invH_row2, p.xy,
-                uvOrigin, uvAxisU, uvAxisV, cutoutMaskId, alphaThreshold,
+                uvOrigin, uvAxisU, uvAxisV, chainTileSpan, cutoutMaskId, alphaThreshold,
                 cutoutAlphaMasks, albedoSampler, maskInc);
             maskHits += maskInc;
             if (!passed)

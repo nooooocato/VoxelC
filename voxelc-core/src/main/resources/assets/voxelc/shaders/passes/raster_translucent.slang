@@ -143,9 +143,10 @@ float4 shadeKBufferQuad(
     float3 originCamRel;
     uint lightGridSlot;
     uint sidecarLodMeta;
+    float2 chainTileSpan;
     let gq = resolveGeneralQuadForPrim(
         primId, frame, uSectionMetas, uStaticGeneralQuads, uDynamicGeneralQuads,
-        uStaticGeneralLodSidecars, isDynamic, originCamRel, lightGridSlot, sidecarLodMeta);
+        uStaticGeneralLodSidecars, isDynamic, originCamRel, lightGridSlot, sidecarLodMeta, chainTileSpan);
 
     float2 duvDx;
     float2 duvDy;
@@ -168,7 +169,7 @@ float4 shadeKBufferQuad(
         mode, frame.timingAndClip.x,
         BufferShadingUniformSource(uShading), uLightGridWords,
         TranslucentAlbedoSampler(matBinding), g_Lightmap, cutoutLodFlags,
-        TranslucentOnlyLayerPolicy(), sidecarLodMeta);
+        TranslucentOnlyLayerPolicy(), sidecarLodMeta, chainTileSpan);
 
     let cutoffMode = getGeneralAlphaCutoffMode(gq);
     if (cutoffMode != ALPHA_CUTOFF_NONE)

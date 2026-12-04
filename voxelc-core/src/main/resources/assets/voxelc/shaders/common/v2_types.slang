@@ -645,9 +645,16 @@ public bool isRasterTriangle(RasterQuad rq)
     return ((rq.rasterFlags >> 2u) & 0x1u) != 0u;
 }
 
-public uint getRasterMaterialId(RasterQuad rq)
+public float2 unpackRasterChainTileSpan(uint rasterFlags)
 {
-    return (rq.rasterFlags >> 3u) & 0x1FFFFFFFu;
+    let spanU = ((rasterFlags >> 19u) & 0x3u) + 1u;
+    let spanV = ((rasterFlags >> 21u) & 0x3u) + 1u;
+    return float2(float(spanU), float(spanV));
+}
+
+public float2 unpackRasterChainTileSpan(RasterQuad rq)
+{
+    return unpackRasterChainTileSpan(rq.rasterFlags);
 }
 
 // --- 2.7 FrameUniforms (272 Bytes = 17 x vec4, std430 ArrayStride = 272) ---

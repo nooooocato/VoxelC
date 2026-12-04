@@ -84,6 +84,8 @@ final class VoxelCGpuBridge implements AutoCloseable {
     private boolean sectionSortDirty;
     private boolean hiZPyramidPrimed;
     private boolean loggedFirstDispatch;
+    private boolean loggedFirstSkyClouds;
+    private boolean loggedFirstHandDispatch;
     private boolean loggedSkippedFrameWarning;
     private boolean loggedMissingMainTargetWarning;
     private int lastDispatchedSectionSlots;
@@ -386,6 +388,17 @@ final class VoxelCGpuBridge implements AutoCloseable {
                     registrySync, skyState != null ? skyState.moonPhaseName() : null);
             SkyAndCloudUniformsLayout.SkyAndCloudUniforms skyUniforms =
                     SkyAndCloudExtractor.buildUniforms(camFrame, skyState, skyTex);
+            if (!loggedFirstSkyClouds && skyState != null) {
+                loggedFirstSkyClouds = true;
+                LOGGER.info(
+                        "VoxelC first ENV_SKY_CLOUDS frame: skyMode={}, flags=0x{}, cloudMode={}, cloudH={}, camY={}, cloudRange={}, cloudEnd={}, slots=[cel={}, end={}, cloud={} ({}x{})], cloudRgb=({}, {}, {}).",
+                        skyUniforms.skyMode(), Integer.toHexString(skyUniforms.flags()),
+                        skyState.cloudMode(), skyUniforms.cloudHeight(), skyUniforms.camPosY(),
+                        skyUniforms.cloudMaxDistBlocks(), camFrame.cloudEnd(),
+                        skyUniforms.celestialsSlot(), skyUniforms.endSkySlot(), skyUniforms.cloudsTexSlot(),
+                        skyUniforms.cloudTexW(), skyUniforms.cloudTexH(),
+                        skyUniforms.cloudR(), skyUniforms.cloudG(), skyUniforms.cloudB());
+            }
             skyCloudUniformsBuf.clear();
             SkyAndCloudUniformsLayout.writeTo(skyUniforms, skyCloudUniformsBuf, 0);
             skyCloudUniformsBuf.position(0).limit(SkyAndCloudUniformsLayout.BYTE_SIZE);
@@ -569,6 +582,12 @@ final class VoxelCGpuBridge implements AutoCloseable {
         resolveBridge.copyFromInternalOverlayIfNeeded(
                 cmd, internalColorImg, internalDepthImg, w, h, mode.writesDepth());
         resolveBridge.resolveToMainTarget(mode, mainTarget);
+        if (!loggedFirstHandDispatch) {
+            loggedFirstHandDispatch = true;
+            LOGGER.info(
+                    "VoxelC first FIRST_PERSON_HAND sub-frame resolved (offset={}, count={}, hasHudProj={}).",
+                    handQuadOffset, handQuadCount, hudProjection != null);
+        }
     }
 
     int residentSections() {

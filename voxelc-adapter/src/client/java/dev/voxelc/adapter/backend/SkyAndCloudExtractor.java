@@ -25,12 +25,16 @@ import net.minecraft.world.level.MoonPhase;
 import net.minecraft.world.level.material.FogType;
 import org.joml.Matrix4f;
 import org.joml.Vector3f;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 /**
  * Extracts per-frame Minecraft 26.3 {@link SkyRenderState}, cloud scrolling parameters, and
  * bindless celestial/cloud/End-sky texture slots into {@link SkyAndCloudUniformsLayout.SkyAndCloudUniforms}.
  */
 public final class SkyAndCloudExtractor {
+
+    private static final Logger LOGGER = LoggerFactory.getLogger("voxelc");
 
     private static final Identifier SUN_SPRITE = Identifier.withDefaultNamespace("sun");
     private static final Identifier END_FLASH_SPRITE = Identifier.withDefaultNamespace("end_flash");
@@ -108,6 +112,7 @@ public final class SkyAndCloudExtractor {
     }
 
     private static volatile CapturedSkyCloudState latestState;
+    private static volatile boolean loggedTextureFailure;
 
     private SkyAndCloudExtractor() {
     }
@@ -214,6 +219,7 @@ public final class SkyAndCloudExtractor {
             }
             BindlessTextureRegistry registry = sync.bindlessTextureRegistry();
             GpuSampler nearestClamp = RenderSystem.getSamplerCache().getClampToEdge(FilterMode.NEAREST);
+            GpuSampler nearestRepeat = RenderSystem.getSamplerCache().getRepeat(FilterMode.NEAREST);
             GpuSampler linearRepeat = RenderSystem.getSamplerCache().getRepeat(FilterMode.LINEAR);
 
             int celestialsSlot = SkyAndCloudUniformsLayout.NO_TEX_SLOT;
@@ -221,46 +227,60 @@ public final class SkyAndCloudExtractor {
             float moonU0 = 0.0f, moonV0 = 0.0f, moonU1 = 1.0f, moonV1 = 1.0f;
             float flashU0 = 0.0f, flashV0 = 0.0f, flashU1 = 1.0f, flashV1 = 1.0f;
 
-            if (mc.getAtlasManager() != null) {
-                TextureAtlas celestials = mc.getAtlasManager().getAtlasOrThrow(AtlasIds.CELESTIALS);
-                if (celestials != null) {
-                    celestialsSlot = registerBindlessTexture(
-                            registry, "voxelc:sky/celestials", celestials.getTextureView(), nearestClamp);
-                    TextureAtlasSprite sun = celestials.getSprite(SUN_SPRITE);
-                    if (sun != null) {
-                        sunU0 = sun.getU0(); sunV0 = sun.getV0();
-                        sunU1 = sun.getU1(); sunV1 = sun.getV1();
-                    }
-                    String phase = (moonPhaseName != null && !moonPhaseName.isBlank()) ? moonPhaseName : "full_moon";
-                    TextureAtlasSprite moon = celestials.getSprite(
-                            Identifier.withDefaultNamespace("moon/" + phase));
-                    if (moon != null) {
-                        moonU0 = moon.getU0(); moonV0 = moon.getV0();
-                        moonU1 = moon.getU1(); moonV1 = moon.getV1();
-                    }
-                    TextureAtlasSprite flash = celestials.getSprite(END_FLASH_SPRITE);
-                    if (flash != null) {
-                        flashU0 = flash.getU0(); flashV0 = flash.getV0();
-                        flashU1 = flash.getU1(); flashV1 = flash.getV1();
+            try {
+                if (mc.getAtlasManager() != null) {
+                    TextureAtlas celestials = mc.getAtlasManager().getAtlasOrThrow(AtlasIds.CELESTIALS);
+                    if (celestials != null) {
+                        celestialsSlot = registerBindlessTexture(
+                                registry, "voxelc:sky/celestials", celestials.getTextureView(), nearestClamp);
+                        TextureAtlasSprite sun = celestials.getSprite(SUN_SPRITE);
+                        if (sun != null) {
+                            sunU0 = sun.getU0(); sunV0 = sun.getV0();
+                            sunU1 = sun.getU1(); sunV1 = sun.getV1();
+                        }
+                        String phase = (moonPhaseName != null && !moonPhaseName.isBlank()) ? moonPhaseName : "full_moon";
+                        TextureAtlasSprite moon = celestials.getSprite(
+                                Identifier.withDefaultNamespace("moon/" + phase));
+                        if (moon != null) {
+                            moonU0 = moon.getU0(); moonV0 = moon.getV0();
+                            moonU1 = moon.getU1(); moonV1 = moon.getV1();
+                        }
+                        TextureAtlasSprite flash = celestials.getSprite(END_FLASH_SPRITE);
+                        if (flash != null) {
+                            flashU0 = flash.getU0(); flashV0 = flash.getV0();
+                            flashU1 = flash.getU1(); flashV1 = flash.getV1();
+                        }
                     }
                 }
+            } catch (Throwable ex) {
+                logResolveFailureOnce("celestials", ex);
             }
 
-            int endSkySlot = resolveSimpleTextureSlot(
-                    mc, registry, "voxelc:sky/end_sky", END_SKY_LOCATION, linearRepeat);
+            int endSkySlot = SkyAndCloudUniformsLayout.NO_TEX_SLOT;
+            try {
+                endSkySlot = resolveSimpleTextureSlot(
+                        mc, registry, "voxelc:sky/end_sky", END_SKY_LOCATION, linearRepeat);
+            } catch (Throwable ex) {
+                logResolveFailureOnce("end_sky", ex);
+            }
 
             int cloudsSlot = SkyAndCloudUniformsLayout.NO_TEX_SLOT;
             int cloudsW = 256;
             int cloudsH = 256;
-            AbstractTexture cloudsTex = mc.getTextureManager().getTexture(CLOUDS_LOCATION);
-            if (cloudsTex != null) {
-                cloudsSlot = registerBindlessTexture(
-                        registry, "voxelc:sky/clouds", cloudsTex.getTextureView(), nearestClamp);
-                GpuTexture gpuTex = cloudsTex.getTexture();
-                if (gpuTex != null) {
-                    cloudsW = Math.max(1, gpuTex.getWidth(0));
-                    cloudsH = Math.max(1, gpuTex.getHeight(0));
+            try {
+                AbstractTexture cloudsTex = mc.getTextureManager().getTexture(CLOUDS_LOCATION);
+                if (cloudsTex != null) {
+                    GpuSampler cloudSampler = cloudsTex.getSampler() != null ? cloudsTex.getSampler() : nearestRepeat;
+                    cloudsSlot = registerBindlessTexture(
+                            registry, "voxelc:sky/clouds", cloudsTex.getTextureView(), cloudSampler);
+                    GpuTexture gpuTex = cloudsTex.getTexture();
+                    if (gpuTex != null) {
+                        cloudsW = Math.max(1, gpuTex.getWidth(0));
+                        cloudsH = Math.max(1, gpuTex.getHeight(0));
+                    }
                 }
+            } catch (Throwable ex) {
+                logResolveFailureOnce("clouds", ex);
             }
 
             return new SkyTextureBindings(
@@ -268,8 +288,16 @@ public final class SkyAndCloudExtractor {
                     sunU0, sunV0, sunU1, sunV1,
                     moonU0, moonV0, moonU1, moonV1,
                     flashU0, flashV0, flashU1, flashV1);
-        } catch (Throwable _) {
+        } catch (Throwable ex) {
+            logResolveFailureOnce("resolveTextures", ex);
             return SkyTextureBindings.UNBOUND;
+        }
+    }
+
+    private static void logResolveFailureOnce(String stage, Throwable ex) {
+        if (!loggedTextureFailure) {
+            loggedTextureFailure = true;
+            LOGGER.warn("VoxelC sky/cloud texture bindless lookup failed at stage '{}'.", stage, ex);
         }
     }
 

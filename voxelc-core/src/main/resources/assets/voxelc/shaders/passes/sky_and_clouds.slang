@@ -33,8 +33,9 @@ bool sampleCloudCellSolid(uint slot, int2 cellCoord, int2 texDim)
     }
     int wx = ((cellCoord.x % texDim.x) + texDim.x) % texDim.x;
     int wz = ((cellCoord.y % texDim.y) + texDim.y) % texDim.y;
-    float alpha = g_Textures[NonUniformResourceIndex(slot)].Load(int3(wx, wz, 0)).a;
-    return alpha > 0.5;
+    float2 uv = (float2(wx, wz) + 0.5) / float2(texDim);
+    float alpha = g_Textures[NonUniformResourceIndex(slot)].SampleLevel(uv, 0.0).a;
+    return alpha > 0.04;
 }
 
 float3 reconstructViewRay(float4x4 invCamRelViewProj, float2 ndcXY, float revZ, out float3 hitCamRel)
@@ -229,7 +230,7 @@ float3 evaluateEndSky(float3 rd, SkyAndCloudUniforms sky)
     if (flash > 1e-5)
     {
         float4 flashSample = sampleCelestialBillboard(
-            rd, sky.endFlashDirAndSunAngle.xyz, float3(0.0, 1.0, 0.0), 0.35, sky.endFlashUvRect, sky.texSlots.x);
+            rd, sky.endFlashDirAndSunAngle.xyz, float3(0.0, 1.0, 0.0), 0.60, sky.endFlashUvRect, sky.texSlots.x);
         col += flashSample.rgb * (flashSample.a * flash);
     }
     return col;

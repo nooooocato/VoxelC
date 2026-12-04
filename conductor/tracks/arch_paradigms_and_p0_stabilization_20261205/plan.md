@@ -16,10 +16,10 @@
 ## Phase 2: 7 项 P0 正确性、GPU 崩溃与资源泄漏全量止血
 *Goal: 逐项 TDD 复现并修复全部 7 类 P0 缺陷及其衍生陷阱（悬空 `pendingCmd` 原生崩溃、`-1 & 0xFFFF` `DEVICE_LOST`、Tier A 子精灵 UV 裁剪丢失、两轴正交退化 NaN 等）。*
 
-- [~] Task: 修复 `Stream2FeatureCapture` 阶段错位、`GeneralQuadCodec` 掩码与 Bindless `-1` 越界炸弹
-  - [ ] 编写失败单测覆盖：① 非 `FIRST_PERSON_HAND` 阶段调用 `finishHandCaptureAndUpload()` 不重绘世界图元、本帧未执行 `beginFrame` 时 `beginHandFrame()` 安全拒绝、`captureParticles` 严限 `WORLD_3D`；② `GeneralQuadCodec.resolveCutoutMaskId` 对 `isCameraRelative` 返回 `0`；③ `BindlessTextureRegistry.registerOrUpdate` 与 `DynamicTextureResolver.resolveSampler0Slot` 在 `0L`/满槽时返回 `INVALID_SLOT = -1`，且 `DynamicVertexConsumer.configureBatch` 拦截 `< 0 || >= 4096`（消除 `-1 & 0xFFFF == 65535` `DEVICE_LOST`）
-  - [ ] 实现修复并清理 `Stream2FeatureCapture` / `SkyAndCloudExtractor` 中的 `contains("blocks")` / `== BLOCK_ATLAS_SLOT` 启发式特判，同步更新 `MaterialRegistriesTest` 与 `DynamicPipelineTest`
-- [ ] Task: 根治 `VulkanTierAArrayBackend`（悬空 `pendingCmd` / 提前销毁 `oldPool` / Sampler 泄漏）与 `TierATextureArrayPoolManager` 竞态
+- [x] Task: 修复 `Stream2FeatureCapture` 阶段错位、`GeneralQuadCodec` 掩码与 Bindless `-1` 越界炸弹 (5fe9b79)
+  - [x] 编写失败单测覆盖：① 非 `FIRST_PERSON_HAND` 阶段调用 `finishHandCaptureAndUpload()` 不重绘世界图元、本帧未执行 `beginFrame` 时 `beginHandFrame()` 安全拒绝、`captureParticles` 严限 `WORLD_3D`；② `GeneralQuadCodec.resolveCutoutMaskId` 对 `isCameraRelative` 返回 `0`；③ `BindlessTextureRegistry.registerOrUpdate` 与 `DynamicTextureResolver.resolveSampler0Slot` 在 `0L`/满槽时返回 `INVALID_SLOT = -1`，且 `DynamicVertexConsumer.configureBatch` 拦截 `< 0 || >= 4096`（消除 `-1 & 0xFFFF == 65535` `DEVICE_LOST`）
+  - [x] 实现修复并清理 `Stream2FeatureCapture` / `SkyAndCloudExtractor` 中的 `contains("blocks")` / `== BLOCK_ATLAS_SLOT` 启发式特判，同步更新 `MaterialRegistriesTest` 与 `DynamicPipelineTest`
+- [~] Task: 根治 `VulkanTierAArrayBackend`（悬空 `pendingCmd` / 提前销毁 `oldPool` / Sampler 泄漏）与 `TierATextureArrayPoolManager` 竞态
   - [ ] 编写失败单测复现：扩容 `VkSampler` 所有权丢失泄漏、帧外调用 `growAndCopyPool` 复用已提交悬空 `pendingCmd` 崩溃、无命令缓冲时静默丢层或提前 3 帧销毁尚未拷贝的 `oldPool`、逐层逐 mip 碎 staging/barrier 风暴、`setCurrentFrame` 未同步竞态
   - [ ] 实现修复：移除跨帧悬空 `pendingCmd` 改为显式延迟拷贝/上传队列并在实际录制到 `cmd` 时再将 `oldPool` 送入 3 帧延迟回收，活跃池固定 `ownsSampler = true`，合并批量 staging + barrier，并为 `setCurrentFrame` 加 `synchronized`
 - [ ] Task: 修复 Shader P0 缺陷（`DynamicAnimFrame` `uint2`、`sky_and_clouds` NaN/UB/带宽、Tier A/B UV 分离与 `sampleTieredAlpha*`）

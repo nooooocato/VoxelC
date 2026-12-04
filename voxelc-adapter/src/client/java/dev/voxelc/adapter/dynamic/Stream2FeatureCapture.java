@@ -18,13 +18,17 @@ import dev.voxelc.adapter.mixin.RenderSetupAccessor;
 import dev.voxelc.adapter.mixin.RenderTypeAccessor;
 import dev.voxelc.adapter.port.DynamicSubmissionPort;
 import dev.voxelc.adapter.render.VoxelCRegistrySync;
+import dev.voxelc.core.VoxelCCore;
 import dev.voxelc.core.layout.GeneralQuadLayout;
 import dev.voxelc.core.material.BindlessTextureRegistry;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.particle.SingleQuadParticle;
 import net.minecraft.client.renderer.feature.FeatureRenderer;
@@ -78,6 +82,7 @@ public final class Stream2FeatureCapture {
         public static final HandCaptureRange EMPTY = new HandCaptureRange(0, 0);
     }
 
+    private static final Logger LOGGER = LoggerFactory.getLogger(VoxelCCore.modId());
     private static volatile VoxelCRegistrySync activeSync;
     private static volatile CapturePhase capturePhase = CapturePhase.NONE;
     private static volatile boolean suppressVanillaDraws;
@@ -85,6 +90,7 @@ public final class Stream2FeatureCapture {
     private static final List<MinecraftDynamicVertexConsumer> consumerPool = new ArrayList<>();
     private static final Map<RenderType, MinecraftDynamicVertexConsumer> activeByRenderType = new IdentityHashMap<>();
     private static final Map<RenderType, BatchConfig> renderTypeConfigCache = new IdentityHashMap<>();
+    private static final Set<String> loggedPipelineDecisions = new HashSet<>();
     private static final BatchConfig UNSUPPORTED_RENDER_TYPE = new BatchConfig(-1, 0, false, false, false, -1, 0);
     private static long cachedBindlessGeneration = -1L;
     private static MinecraftDynamicVertexConsumer particleConsumer;
@@ -188,6 +194,7 @@ public final class Stream2FeatureCapture {
     /** Invalidates cached {@link RenderType} classifications (e.g. on world switch or resource reload). */
     public static void invalidateRenderTypeCache() {
         renderTypeConfigCache.clear();
+        loggedPipelineDecisions.clear();
         cachedBindlessGeneration = -1L;
     }
 
@@ -320,7 +327,7 @@ public final class Stream2FeatureCapture {
                 continue;
             }
             for (SingleQuadParticle.Layer layer : state.layers()) {
-                if (layer == null) {
+                if (layer == null || layer.translucent() != submit.translucent()) {
                     continue;
                 }
                 int texSlot = resolveTextureIdentifierSlot(mc, sync, layer.textureAtlasLocation());
@@ -386,10 +393,13 @@ public final class Stream2FeatureCapture {
     private static BatchConfig computeRenderTypeConfig(
             VoxelCRegistrySync sync, FeatureRenderer<?> renderer, RenderType renderType) {
         if (renderType.isOutline()) {
+            logPipelineDecisionOnce(renderer, renderType, "REJECTED(outline)", null);
             return null;
         }
         RenderPipeline pipeline = renderType.pipeline();
         if (pipeline == null || pipeline.getPrimitiveTopology() != PrimitiveTopology.QUADS) {
+            logPipelineDecisionOnce(renderer, renderType, "REJECTED(topology="
+                    + (pipeline != null ? pipeline.getPrimitiveTopology() : "null") + ")", null);
             return null;
         }
         List<VertexFormat> vertexFormats = pipeline.getVertexFormatBindings();
@@ -397,20 +407,24 @@ public final class Stream2FeatureCapture {
                 || vertexFormats.getFirst() == null
                 || !vertexFormats.getFirst().contains(DefaultVertexFormat.UV0_SEMANTIC_NAME)) {
             // Keep procedural / non-UV shaders (e.g. End Portal, End Gateway, untextured effects) on vanilla.
+            logPipelineDecisionOnce(renderer, renderType, "REJECTED(noUV0)", null);
             return null;
         }
         List<ColorTargetState> targets = pipeline.getColorTargetStates();
         if (targets == null || targets.isEmpty()) {
+            logPipelineDecisionOnce(renderer, renderType, "REJECTED(noColorTarget)", null);
             return null;
         }
         ColorTargetState primaryTarget = targets.getFirst();
         if (primaryTarget == null || primaryTarget.writeMask() == ColorTargetState.WRITE_NONE) {
+            logPipelineDecisionOnce(renderer, renderType, "REJECTED(writeNone)", null);
             return null;
         }
         BlendFunction blendFn = primaryTarget.blendFunction().orElse(null);
         boolean blended = renderType.hasBlending() || blendFn != null;
         if (blended && blendFn != null && !BlendFunction.TRANSLUCENT.equals(blendFn)) {
             // Keep additive / glint / lightning / custom blend pipelines on vanilla.
+            logPipelineDecisionOnce(renderer, renderType, "REJECTED(blend=" + blendFn + ")", null);
             return null;
         }
 
@@ -421,11 +435,13 @@ public final class Stream2FeatureCapture {
                 || defineFlags.contains("APPLY_TEXTURE_MATRIX")
                 || defineFlags.contains("GLINT")) {
             // Keep animated UV-matrix glint/swirl and multi-texture dissolve effects on vanilla.
+            logPipelineDecisionOnce(renderer, renderType, "REJECTED(defines=" + defineFlags + ")", null);
             return null;
         }
 
         int texSlot = resolveRenderTypeSampler0Slot(sync, renderType);
         if (texSlot < 0) {
+            logPipelineDecisionOnce(renderer, renderType, "REJECTED(sampler0=-1)", null);
             return null;
         }
 
@@ -452,7 +468,11 @@ public final class Stream2FeatureCapture {
         boolean emissive = (renderer instanceof FlameFeatureRenderer)
                 || defineFlags.contains("EMISSIVE")
                 || defineValues.containsKey("EMISSIVE");
-        boolean disableDirShade = emissive || defineFlags.contains("NO_CARDINAL_LIGHTING");
+        boolean hasNormalAttribute = vertexFormats.getFirst().contains(DefaultVertexFormat.NORMAL_SEMANTIC_NAME);
+        boolean hasLightingBindGroup = pipeline.getBindGroupLayouts()
+                .contains(net.minecraft.client.renderer.BindGroupLayouts.LIGHTING);
+        boolean disableDirShade = shouldDisableDirectionalShading(
+                emissive, defineFlags, hasNormalAttribute, hasLightingBindGroup);
         DepthStencilState depthState = pipeline.getDepthStencilState();
         RenderSetup setup = ((RenderTypeAccessor) (Object) renderType).voxelc$getState();
         LayeringTransform layering = setup != null
@@ -471,7 +491,7 @@ public final class Stream2FeatureCapture {
             depthBiasTier = 0;
         }
 
-        return new BatchConfig(
+        BatchConfig cfg = new BatchConfig(
                 renderLayer,
                 alphaCutoffMode,
                 doubleSided,
@@ -479,6 +499,41 @@ public final class Stream2FeatureCapture {
                 emissive,
                 texSlot,
                 depthBiasTier);
+        logPipelineDecisionOnce(renderer, renderType, "CAPTURED", cfg);
+        return cfg;
+    }
+
+    private static void logPipelineDecisionOnce(
+            FeatureRenderer<?> renderer, RenderType renderType, String decision, BatchConfig cfg) {
+        String rendererName = renderer != null ? renderer.getClass().getSimpleName() : "null";
+        RenderPipeline pipeline = renderType != null ? renderType.pipeline() : null;
+        String pipeLoc = pipeline != null && pipeline.getLocation() != null
+                ? pipeline.getLocation().toString() : "null";
+        String key = capturePhase.name() + "|" + rendererName + "|" + pipeLoc + "|" + decision;
+        if (loggedPipelineDecisions.add(key)) {
+            if (cfg != null) {
+                LOGGER.info(
+                        "VoxelC Stream 2 [{}] {} + {} -> CAPTURED (layer={}, cutoff={}, doubleSided={}, slot={}, bias={}).",
+                        capturePhase.name(), rendererName, pipeLoc,
+                        cfg.renderLayer(), cfg.alphaCutoffMode(), cfg.doubleSided(),
+                        cfg.textureSlot(), cfg.depthBiasTier());
+            } else {
+                LOGGER.info(
+                        "VoxelC Stream 2 [{}] {} + {} -> {}.",
+                        capturePhase.name(), rendererName, pipeLoc, decision);
+            }
+        }
+    }
+
+    static boolean shouldDisableDirectionalShading(
+            boolean emissive,
+            Set<String> defineFlags,
+            boolean hasNormalAttribute,
+            boolean hasLightingBindGroup) {
+        return emissive
+                || (defineFlags != null && defineFlags.contains("NO_CARDINAL_LIGHTING"))
+                || !hasNormalAttribute
+                || !hasLightingBindGroup;
     }
 
     private static int resolveAlphaCutoffMode(String cutoutValue) {
@@ -511,8 +566,8 @@ public final class Stream2FeatureCapture {
         List<PreparedRenderType.Texture> prepared = setup.prepareTextures(
                 mc.getTextureManager(),
                 samplerCache,
-                lightmapView,
-                overlayView);
+                overlayView,
+                lightmapView);
         if (prepared == null || prepared.isEmpty()) {
             return -1;
         }

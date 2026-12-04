@@ -135,4 +135,50 @@ final class DynamicPipelineTest {
         assertEquals(2, resolver.resolveSampler0Slot(validHandle),
                 "Previously rejected 0L key must register normally once valid handles arrive");
     }
+
+    @Test
+    void dynamicVertexConsumerAveragesPerVertexColorAndLightInsteadOfLockingToVertexZero() {
+        DynamicQuadRingBuffer ring = new DynamicQuadRingBuffer((_, _, _) -> { }, 16);
+        java.util.List<GeneralQuadLayout.GeneralQuad> emitted = new java.util.ArrayList<>();
+        DynamicVertexConsumer consumer = new DynamicVertexConsumer(ring, emitted::add, null);
+        consumer.configureBatch(
+                GeneralQuadLayout.LAYER_OPAQUE,
+                GeneralQuadLayout.ALPHA_CUTOFF_NONE,
+                false, true, 0, 0, 0);
+
+        // Vertex 0 is in a dark AO corner (80, 80, 80, light 0/0); vertices 1..3 are fully lit.
+        consumer.addVertex(0f, 0f, 0f, 80, 80, 80, 255, 0f, 0f, 0, 10, 0, 0)
+                .addVertex(1f, 0f, 0f, 240, 240, 240, 255, 1f, 0f, 0, 10, 12, 12)
+                .addVertex(1f, 1f, 0f, 240, 240, 240, 255, 1f, 1f, 0, 10, 12, 12)
+                .addVertex(0f, 1f, 0f, 240, 240, 240, 255, 0f, 1f, 0, 10, 12, 12);
+
+        assertEquals(1, ring.quadCount());
+        GeneralQuadLayout.GeneralQuad quad = emitted.getFirst();
+        int avgR = quad.packedColor() & 0xFF;
+        int avgG = (quad.packedColor() >>> 8) & 0xFF;
+        int avgB = (quad.packedColor() >>> 16) & 0xFF;
+        int avgA = (quad.packedColor() >>> 24) & 0xFF;
+        assertEquals(200, avgR);
+        assertEquals(200, avgG);
+        assertEquals(200, avgB);
+        assertEquals(255, avgA);
+        assertEquals(9, quad.packedLight() & 0xFF, "Average block light of (0,12,12,12) must be 9");
+        assertEquals(9, (quad.packedLight() >>> 8) & 0xFF, "Average sky light of (0,12,12,12) must be 9");
+    }
+
+    @Test
+    void directionalShadingFollowsVanillaRenderPipelineLightingContract() {
+        // core/entity (NORMAL + BindGroupLayouts.LIGHTING, no NO_CARDINAL_LIGHTING) -> entity dual light enabled
+        assertFalse(Stream2FeatureCapture.shouldDisableDirectionalShading(
+                false, java.util.Set.of("PER_FACE_LIGHTING"), true, true));
+        // core/block moving blocks (no NORMAL, no LIGHTING UBO; ModelBlockRenderer bakes cardinal shade) -> disabled
+        assertTrue(Stream2FeatureCapture.shouldDisableDirectionalShading(
+                false, java.util.Set.of(), false, false));
+        // core/entity with NO_CARDINAL_LIGHTING -> disabled
+        assertTrue(Stream2FeatureCapture.shouldDisableDirectionalShading(
+                false, java.util.Set.of("NO_CARDINAL_LIGHTING"), true, true));
+        // Emissive pipelines -> disabled
+        assertTrue(Stream2FeatureCapture.shouldDisableDirectionalShading(
+                true, java.util.Set.of(), true, true));
+    }
 }

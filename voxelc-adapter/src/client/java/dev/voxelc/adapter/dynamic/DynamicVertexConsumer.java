@@ -246,8 +246,11 @@ public final class DynamicVertexConsumer {
         int oct16 = encodeOct16(cx * invLen, cy * invLen, cz * invLen);
         int octX = oct16 & 0xFF;
         int octY = (oct16 >>> 8) & 0xFF;
+        int avgBlockLight = (blockLight[0] + blockLight[1] + blockLight[2] + blockLight[3] + 2) >>> 2;
+        int avgSkyLight = (skyLight[0] + skyLight[1] + skyLight[2] + skyLight[3] + 2) >>> 2;
         int packedLight = GeneralQuadLayout.packBlockSkyLightAndOct16(
-                blockLight[0], skyLight[0], octX, octY);
+                avgBlockLight, avgSkyLight, octX, octY);
+        int avgRgba = averageRgba4(rgba[0], rgba[1], rgba[2], rgba[3]);
 
         float duU = u[1] - u[0];
         float dvU = v[1] - v[0];
@@ -255,18 +258,29 @@ public final class DynamicVertexConsumer {
         float dvV = v[3] - v[0];
         int idx = ringBuffer.appendQuadRaw(
                 px[0], py[0], pz[0], packedMeta,
-                euX, euY, euZ, rgba[0],
+                euX, euY, euZ, avgRgba,
                 evX, evY, evZ, packedLight,
                 u[0], v[0], duU, dvU, duV, dvV,
                 0, animAndFlags);
         if (idx >= 0 && onEmitListener != null) {
             onEmitListener.accept(new GeneralQuadLayout.GeneralQuad(
                     px[0], py[0], pz[0], packedMeta,
-                    euX, euY, euZ, rgba[0],
+                    euX, euY, euZ, avgRgba,
                     evX, evY, evZ, packedLight,
                     u[0], v[0], duU, dvU, duV, dvV,
                     0, animAndFlags));
         }
+    }
+
+    private static int averageRgba4(int c0, int c1, int c2, int c3) {
+        if (c0 == c1 && c0 == c2 && c0 == c3) {
+            return c0;
+        }
+        int r = ((c0 & 0xFF) + (c1 & 0xFF) + (c2 & 0xFF) + (c3 & 0xFF) + 2) >>> 2;
+        int g = (((c0 >>> 8) & 0xFF) + ((c1 >>> 8) & 0xFF) + ((c2 >>> 8) & 0xFF) + ((c3 >>> 8) & 0xFF) + 2) >>> 2;
+        int b = (((c0 >>> 16) & 0xFF) + ((c1 >>> 16) & 0xFF) + ((c2 >>> 16) & 0xFF) + ((c3 >>> 16) & 0xFF) + 2) >>> 2;
+        int a = (((c0 >>> 24) & 0xFF) + ((c1 >>> 24) & 0xFF) + ((c2 >>> 24) & 0xFF) + ((c3 >>> 24) & 0xFF) + 2) >>> 2;
+        return GeneralQuadLayout.packRgba8(r, g, b, a);
     }
 
     private int computeOverlayFlags() {

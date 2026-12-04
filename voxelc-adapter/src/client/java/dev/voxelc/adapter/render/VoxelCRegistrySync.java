@@ -341,9 +341,7 @@ public final class VoxelCRegistrySync {
                 onRenderThread = mc != null && mc.isSameThread();
             } catch (Throwable _) {
             }
-            boolean highPriority = onRenderThread
-                    || terrainCoordinator.isWithinCameraRadius(sx, sy, sz, 2);
-            terrainCoordinator.enqueueSection(sx, sy, sz, highPriority, () -> {
+            java.util.function.Supplier<SubchunkExtractor.ExtractedSection> extractor = () -> {
                 BlockModelLighter.enableCaching();
                 try {
                     MinecraftSubchunkSource source =
@@ -353,7 +351,13 @@ public final class VoxelCRegistrySync {
                 } finally {
                     BlockModelLighter.clearCache();
                 }
-            });
+            };
+            if (onRenderThread) {
+                terrainCoordinator.enqueueSectionSync(sx, sy, sz, extractor);
+            } else {
+                boolean highPriority = terrainCoordinator.isWithinCameraRadius(sx, sy, sz, 2);
+                terrainCoordinator.enqueueSection(sx, sy, sz, highPriority, extractor);
+            }
         });
     }
 }

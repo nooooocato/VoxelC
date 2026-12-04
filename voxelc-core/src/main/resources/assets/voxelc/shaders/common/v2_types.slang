@@ -575,6 +575,10 @@ public uint getGeneralDepthBiasTier(GeneralQuad q)
 // Cutout Mask ID Resolution Contract (Spec 2.4).
 public uint getCutoutMaskId(GeneralQuad q, StructuredBuffer<MaterialEntry> materials)
 {
+    if (isGeneralCameraRelative(q))
+    {
+        return 0u;
+    }
     if (hasBakedVertexLight(q))
     {
         return q.packedLight & 0xFFFFu;

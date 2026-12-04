@@ -13,6 +13,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -233,6 +234,22 @@ final class TerrainCoordinatorTest {
             assertEquals(0L, coordinator.pendingUploadBytes());
             assertEquals(TerrainCoordinator.SubmitResult.ACCEPTED,
                     coordinator.submitSection(2, 0, 0, true, false, TerrainCoordinatorTest::dummyExtracted));
+        }
+    }
+
+    @Test
+    void enqueueSectionSyncPublishesImmediatelyToPriorityQueueWithoutAsyncLag() {
+        try (TerrainCoordinator coordinator = new TerrainCoordinator(1, TerrainCoordinator.MAX_PENDING_UPLOAD_BYTES, 128)) {
+            coordinator.enqueueSectionSync(3, 4, 5, TerrainCoordinatorTest::dummyExtracted);
+
+            assertTrue(coordinator.isSectionTracked(3, 4, 5));
+            TerrainCoordinator.CompletedSection ready = coordinator.pollPriorityUpload();
+            assertNotNull(ready, "Render-thread compileSync section must be immediately ready for same-frame GPU upload");
+            assertEquals(3, ready.sectionX());
+            assertEquals(4, ready.sectionY());
+            assertEquals(5, ready.sectionZ());
+            assertNotNull(ready.packed());
+            assertFalse(coordinator.isSectionTracked(3, 4, 5));
         }
     }
 }

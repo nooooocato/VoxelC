@@ -334,6 +334,31 @@ public final class TerrainCoordinator implements AutoCloseable {
         pumpQueuedSections();
     }
 
+    /**
+     * Synchronously extracts and packs an immediate render-thread section update (matching Vanilla's
+     * {@code RenderSection.compileSync} contract for player block edits, pistons, and falling blocks)
+     * directly into the priority upload queue so the GPU arena updates on the exact same frame.
+     */
+    public void enqueueSectionSync(
+            int sectionX,
+            int sectionY,
+            int sectionZ,
+            Supplier<SubchunkExtractor.ExtractedSection> task
+    ) {
+        Objects.requireNonNull(task, "task");
+        if (closed) {
+            return;
+        }
+        SectionCoordKey key = new SectionCoordKey(sectionX, sectionY, sectionZ);
+        QueuedSection removed = priorityQueue.remove(key);
+        if (removed != null) {
+            decrementTracked(sectionX, sectionY, sectionZ);
+        }
+        long capturedEpoch = worldEpoch.get();
+        incrementTracked(key);
+        runPriorityExtractAndPack(sectionX, sectionY, sectionZ, capturedEpoch, false, task);
+    }
+
     private void submitPrioritySection(
             int sectionX,
             int sectionY,
@@ -345,27 +370,42 @@ public final class TerrainCoordinator implements AutoCloseable {
         incrementTracked(key);
         priorityInFlightCount.incrementAndGet();
         CompletableFuture.runAsync(() -> {
-            boolean queuedForUpload = false;
             try {
-                if (capturedEpoch != worldEpoch.get() || closed || priorityQueue.isStaleSection(sectionX, sectionZ)) {
-                    return;
-                }
-                SubchunkExtractor.ExtractedSection extracted = task.get();
-                if (extracted == null || capturedEpoch != worldEpoch.get() || closed) {
-                    return;
-                }
-                BackgroundSectionPacker.PackedSectionPayload packed = BackgroundSectionPacker.pack(extracted);
-                priorityPendingUploadCount.incrementAndGet();
-                priorityPendingUploads.add(new CompletedSection(
-                        sectionX, sectionY, sectionZ, capturedEpoch, null, packed));
-                queuedForUpload = true;
+                runPriorityExtractAndPack(sectionX, sectionY, sectionZ, capturedEpoch, true, task);
             } finally {
-                if (!queuedForUpload) {
-                    decrementTracked(sectionX, sectionY, sectionZ);
-                }
                 priorityInFlightCount.decrementAndGet();
             }
         }, priorityPool);
+    }
+
+    private void runPriorityExtractAndPack(
+            int sectionX,
+            int sectionY,
+            int sectionZ,
+            long capturedEpoch,
+            boolean checkStaleDistance,
+            Supplier<SubchunkExtractor.ExtractedSection> task
+    ) {
+        boolean queuedForUpload = false;
+        try {
+            if (capturedEpoch != worldEpoch.get() || closed
+                    || (checkStaleDistance && priorityQueue.isStaleSection(sectionX, sectionZ))) {
+                return;
+            }
+            SubchunkExtractor.ExtractedSection extracted = task.get();
+            if (extracted == null || capturedEpoch != worldEpoch.get() || closed) {
+                return;
+            }
+            BackgroundSectionPacker.PackedSectionPayload packed = BackgroundSectionPacker.pack(extracted);
+            priorityPendingUploadCount.incrementAndGet();
+            priorityPendingUploads.add(new CompletedSection(
+                    sectionX, sectionY, sectionZ, capturedEpoch, null, packed));
+            queuedForUpload = true;
+        } finally {
+            if (!queuedForUpload) {
+                decrementTracked(sectionX, sectionY, sectionZ);
+            }
+        }
     }
 
     /**

@@ -3,11 +3,11 @@
 ## Phase 1: Tech-Stack Governance, `voxelc-api` SPI & GPU Binary Contract De-Overloading
 *Goal: Register `voxelc-texture` & `org.lwjgl:lwjgl-ktx` (`3.4.3`) in `tech-stack.md`, define pure-Java Mod sprite registration SPI in `voxelc-api`, and clean all `MaterialEntry` / `MaterialVariant` / `DynamicAnimFrame` / `GeneralQuad` / `StaticGeneralLodSidecar` / `MacroMaskHeader` layouts with zero visual regression on existing 16² pipelines.*
 
-- [ ] Task: Governance — Update `conductor/tech-stack.md`, `gradle/libs.versions.toml`, and `settings.gradle` for `voxelc-texture` & `lwjgl-ktx`
-  - [ ] Document `voxelc-texture` module and `org.lwjgl:lwjgl-ktx:3.4.3` (Khronos `libktx` KTX2 + Basis Universal UASTC/ETC1S encode & multi-platform BC7/BC4/ASTC/EAC/RGBA8 transcode) in `conductor/tech-stack.md`
-  - [ ] Add `voxelc-texture` module skeleton to `settings.gradle` and register `lwjgl-ktx` (+ platform natives) in `gradle/libs.versions.toml`
-  - [ ] Write Gradle module-boundary & compilation smoke test verifying `voxelc-texture` has zero Vulkan/MC/Fabric dependencies
-- [ ] Task: `voxelc-api` Mod Texture Registration SPI (Pure JDK 25)
+- [x] Task: Governance — Update `conductor/tech-stack.md`, `gradle/libs.versions.toml`, and `settings.gradle` for `voxelc-texture` & `lwjgl-ktx` (95c8078)
+  - [x] Document `voxelc-texture` module and `org.lwjgl:lwjgl-ktx:3.4.3` (Khronos `libktx` KTX2 + Basis Universal UASTC/ETC1S encode & multi-platform BC7/BC4/ASTC/EAC/RGBA8 transcode) in `conductor/tech-stack.md`
+  - [x] Add `voxelc-texture` module skeleton to `settings.gradle` and register `lwjgl-ktx` (+ platform natives) in `gradle/libs.versions.toml`
+  - [x] Write Gradle module-boundary & compilation smoke test verifying `voxelc-texture` has zero Vulkan/MC/Fabric dependencies
+- [~] Task: `voxelc-api` Mod Texture Registration SPI (Pure JDK 25)
   - [ ] Write failing unit tests in `voxelc-api` for `SpriteRegistration`, `SpriteCompressionProfile` (`LOSSLESS`, `UASTC`, `ETC1S`), and no-op default `TextureRegistryApi`
   - [ ] Implement pure-Java `SpriteRegistration`, `SpriteCompressionProfile`, and `TextureRegistryApi` in `voxelc-api` (JDK 25 stdlib only)
 - [ ] Task: GPU Binary Struct Layouts & `v2_types.slang` De-Overloading

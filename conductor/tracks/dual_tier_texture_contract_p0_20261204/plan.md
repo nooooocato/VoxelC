@@ -32,9 +32,9 @@
   - [x] Write failing shader compilation & SPIR-V inspection tests verifying single-helper Tier A/B dispatch (no double-inlining of shading functions) and `ANIM_FLAG_LAYER_MODE` interpolation
   - [x] Implement minimal `sampleTieredColor()` / `sampleTieredAlpha()` helpers in `shaders/common/material_eval.slang` and update `blit_voxel.slang`, `blit_general.slang`, and `raster_translucent.slang`
   - [x] Verify `ShaderStaticMetricsReportTest` stays at `0/0` spill and within VGPR ceilings
-- [~] Task: Phase Verification & Checkpoint (Refer to `conductor/workflow.md`)
+- [x] Task: Phase Verification & Checkpoint (Refer to `conductor/workflow.md`)
   - [x] Run `./gradlew test` and `ShaderStaticMetricsReportTest`
-  - [ ] Run `:voxelc-adapter:runClientWithAgent` verifying animated blocks (water/lava/prismarine/fire), random multi-texture variants, and entity Tier B fallback + pull `/api/shader-isa`
+  - [x] Run `:voxelc-adapter:runClientWithAgent` verifying animated blocks (water/lava/prismarine/fire), random multi-texture variants, and entity Tier B fallback + pull `/api/shader-isa` (GTX 1070 @ 1920x1009, 7521 resident sections: GPU 2.68ms / ~148 FPS, real SASS VGPRs: RASTER_LARRABEE=46, RASTER_CUTOUT=56, BLIT_VOXEL=40, BLIT_GENERAL=48, RASTER_TRANSLUCENT=64, 0/0 spill)
 
 ## Phase 3: Standalone `voxelc-texture` Module (JSON Rules, Mips, Macro-Blocks, KTX2 Basis Universal & Pack Cache)
 *Goal: Deliver the offline/async texture processing pipeline in `voxelc-texture` with 3-tier semantic JSON rules, coverage-preserving alpha mips, dynamic 2-bit macro-blocks, `lwjgl-ktx` Basis Universal (`UASTC`/`ETC1S`) encoding & multi-target transcoding, and GPU-agnostic pack-scoped persistent disk caching.*

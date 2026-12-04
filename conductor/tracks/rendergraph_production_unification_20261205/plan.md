@@ -12,7 +12,7 @@
 - [x] Task: Phase Verification & Checkpoint (Refer to `conductor/workflow.md`) (`7ac823b`)
   - [x] 运行 `./gradlew :voxelc-core:test` 验证 `RenderGraph` 编译、动态跳过屏障与零分配单测全绿
 
-## Phase 2: `VulkanFrameExecutor` 生产切换、死代码连根清剿与动态环修复
+## Phase 2: `VulkanFrameExecutor` 生产切换、死代码连根清剿与动态环修复 [checkpoint: da131c7]
 *Goal: 用 `RenderGraphExecutor` 全面接管 World / Hi-Z / Sky / Hand 生产执行，连根删除 `ComputeDispatchTemplate` 家族 5 个死类 + `StagingTransferBuffer`，并修复 `VulkanDynamicQuadRing` 全部 5 处缺陷。*
 
 - [x] Task: 切换 `VulkanFrameExecutor` 至 `FrameDispatchRequest` / `HandSubFrameRequest` 并更新契约单测 (`fcbeaf9`)
@@ -21,11 +21,11 @@
 - [x] Task: 连根删除 6 个零调用死类并收口 `RenderResourceRegistry` (`603a6cf`)
   - [x] 将 `ComputeDispatchAndDescriptorPlanTest` 中有效断言迁入 `RenderGraphProductionPlanTest`，彻底删除 `ComputeDispatchTemplate`、`ComputePassRecorder`、`ComputePipelineRegistry`、`ComputePipelineHandle`、重名的 `vulkan.compute.ShaderReloadState`（共 925 行）及 `StagingTransferBuffer`（127 行）
   - [x] 为 `RenderResourceRegistry` 补齐 3 帧延迟回收并接入运行时（若无需独立注册表则一并退役），确保 `rendergraph/` 内零悬空类
-- [~] Task: 修复 `VulkanDynamicQuadRing` 与 `DynamicQuadRingBuffer` 全部 5 处缺陷
-  - [~] 编写失败单测覆盖：同帧多次 `uploadSlotRange` 多区域拷贝队列不相互覆盖、外部 direct `ByteBuffer`（非映射槽地址）不漏拷贝、`DynamicQuadRingBuffer.rebindBackend()` 激活 `mapSlot` ReBAR 直写、以及 `beginFrame(frameIndex)` 在 0 图元帧推进 `activeSlot` 并清空陈旧拷贝项
-  - [ ] 实现上述修复并将 `appendQuadRaw` 过期参数名更正为 `bakedShadeOrAux` / `auxFlags`
-- [ ] Task: Phase Verification & Checkpoint (Refer to `conductor/workflow.md`)
-  - [ ] 运行 `./gradlew test` 确认全仓零回归
+- [x] Task: 修复 `VulkanDynamicQuadRing` 与 `DynamicQuadRingBuffer` 全部 5 处缺陷 (`da131c7`)
+  - [x] 编写失败单测覆盖：同帧多次 `uploadSlotRange` 多区域拷贝队列不相互覆盖、外部 direct `ByteBuffer`（非映射槽地址）不漏拷贝、`DynamicQuadRingBuffer.rebindBackend()` 激活 `mapSlot` ReBAR 直写、以及 `beginFrame(frameIndex)` 在 0 图元帧推进 `activeSlot` 并清空陈旧拷贝项
+  - [x] 实现上述修复并将 `appendQuadRaw` 过期参数名更正为 `bakedShadeOrAux` / `auxFlags`
+- [x] Task: Phase Verification & Checkpoint (Refer to `conductor/workflow.md`) (`da131c7`)
+  - [x] 运行 `./gradlew test` 确认全仓零回归
 
 ## Phase 3: Runtime / Viewport / Uniform / Arena 瘦身（严守并行写边界）
 *Goal: 将 `VmaVulkanRuntime` 与 `VmaRegionArena` 压回 `< 600` 行，消除 16~65 参构造器债，保持对 `voxelc-adapter` 零文件改动。*

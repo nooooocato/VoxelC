@@ -267,9 +267,8 @@ void blitVoxelMain(uint3 tid : SV_DispatchThreadID, uint gtid : SV_GroupIndex)
             let ovMat = uMaterials[mat.overlayMatId];
             let ovVar = uMaterialVariants[ovMat.variantOffset];
             let ovSpan = ovVar.uvMax - ovVar.uvMin;
-            let ovSample = sampleTieredColorGrad(
-                ovVar.colorTexHandle, getMaterialAnimSlot(ovMat), uDynamicAnimFrames,
-                uBlockAtlas, g_Textures, g_ColorArrays,
+            let ovSample = sampleTieredColorStaticGrad(
+                ovVar.colorTexHandle, uBlockAtlas, g_Textures, g_ColorArrays,
                 d4Uv, d4Dx, d4Dy,
                 ovVar.uvMin + d4Uv * ovSpan, d4Dx * ovSpan, d4Dy * ovSpan);
             albedo = lerp(albedo, ovSample.rgb * tint, ovSample.a);

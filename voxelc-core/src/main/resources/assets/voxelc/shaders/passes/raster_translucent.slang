@@ -39,7 +39,7 @@ import common.debug_shading;
 [[vk::binding(0, 1)]] Sampler2D<float4> g_Textures[];
 [[vk::binding(1, 1)]] Sampler2DArray<float4> g_ColorArrays[];
 
-struct TranslucentAlbedoSampler : IGeneralAlbedoSampler
+struct TranslucentAlbedoSampler : IGeneralAlbedoSampler, ITranslucentAlphaSampler
 {
     uint texHandle;
     uint animSlot;
@@ -65,6 +65,20 @@ struct TranslucentAlbedoSampler : IGeneralAlbedoSampler
         let localDx = useQuadLocal ? quadLocalDx : dtexDx;
         let localDy = useQuadLocal ? quadLocalDy : dtexDy;
         return sampleTieredColorGrad(
+            texHandle, animSlot, uDynamicAnimFrames,
+            uBlockAtlas, g_Textures, g_ColorArrays,
+            localUv, localDx, localDy, texUv, dtexDx, dtexDy);
+    }
+
+    float sampleAlphaGrad(
+        float2 quadLocalUv, float2 quadLocalDx, float2 quadLocalDy,
+        float2 texUv, float2 dtexDx, float2 dtexDy)
+    {
+        let useQuadLocal = isTierBHandle(texHandle);
+        let localUv = useQuadLocal ? quadLocalUv : texUv;
+        let localDx = useQuadLocal ? quadLocalDx : dtexDx;
+        let localDy = useQuadLocal ? quadLocalDy : dtexDy;
+        return sampleTieredColorAlphaGrad(
             texHandle, animSlot, uDynamicAnimFrames,
             uBlockAtlas, g_Textures, g_ColorArrays,
             localUv, localDx, localDy, texUv, dtexDx, dtexDy);
@@ -343,9 +357,10 @@ void rasterTranslucentMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
                                     g_TransBatch[q].invH_row2,
                                     p.xy, duvDx, duvDy);
                                 let alpha = sampleTranslucentAlpha(
-                                    alphaMeta, uv, duvDx, duvDy,
+                                    g_TransBatch[q].primId, alphaMeta, uv, duvDx, duvDy,
+                                    uSectionMetas, uStaticGeneralQuads, uDynamicGeneralQuads,
                                     TranslucentAlbedoSampler(alphaMeta.texHandle, alphaMeta.animSlot));
-                                passAlpha = alpha >= alphaMeta.minAlpha;
+                                passAlpha = alpha >= alphaMeta.effectiveMinAlpha;
                             }
                             if (passAlpha)
                             {

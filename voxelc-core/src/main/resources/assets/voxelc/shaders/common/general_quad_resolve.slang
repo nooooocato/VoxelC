@@ -17,6 +17,13 @@ public interface IGeneralAlbedoSampler
     float4 sampleLevel(float2 quadLocalUv, float2 texUv, float level);
 }
 
+public interface ITranslucentAlphaSampler
+{
+    float sampleAlphaGrad(
+        float2 quadLocalUv, float2 quadLocalDx, float2 quadLocalDy,
+        float2 texUv, float2 dtexDx, float2 dtexDy);
+}
+
 public struct SingleAlbedoSampler : IGeneralAlbedoSampler
 {
     public Sampler2D<float4> albedoSampler;
@@ -68,12 +75,7 @@ public GeneralQuad resolveRawGeneralQuadForPrim(
 
 public struct TranslucentAlphaMeta
 {
-    public float2 uvOrigin;
-    public float2 uvAxisU;
-    public float2 uvAxisV;
-    public float2 tileSpan;
-    public float vertAlpha;
-    public float minAlpha;
+    public float effectiveMinAlpha;
     public uint texHandle;
     public uint animSlot;
     public uint flags; // [0] tileRepeat, [1] needsAlphaPrune
@@ -93,31 +95,19 @@ public TranslucentAlphaMeta resolveTranslucentAlphaMetaWarp(
         let gq = resolveRawGeneralQuadForPrim(
             primId, sectionMetas, staticGeneralQuads, dynamicGeneralQuads, isDynamic);
         let tileRepeat = !isDynamic && useGeneralSmoothLightGrid(gq) && (gq.bakedShadeOrAux & 0xFFFFu) != 0u;
-        let tileSpan = tileRepeat
-            ? float2(float(gq.bakedShadeOrAux & 0xFFu), float((gq.bakedShadeOrAux >> 8u) & 0xFFu))
-            : float2(1.0, 1.0);
         let cutoffMode = getGeneralAlphaCutoffMode(gq);
         let minAlpha = cutoffMode == ALPHA_CUTOFF_NONE
             ? (1.0 / 255.0)
             : (cutoffMode == ALPHA_CUTOFF_0_1 ? 0.1 : 0.5);
+        let vertAlpha = float((gq.packedColor >> 24u) & 0xFFu) / 255.0;
         let matBinding = resolveGeneralMaterialBinding(gq, materials);
         let needsAlphaPrune = !isGeneralTranslucentOpaqueAlpha(gq);
-        metaOut.uvOrigin = gq.uvOrigin;
-        metaOut.uvAxisU = gq.uvAxisU;
-        metaOut.uvAxisV = gq.uvAxisV;
-        metaOut.tileSpan = tileSpan;
-        metaOut.vertAlpha = float((gq.packedColor >> 24u) & 0xFFu) / 255.0;
-        metaOut.minAlpha = minAlpha;
+        metaOut.effectiveMinAlpha = minAlpha / max(vertAlpha, 1e-6);
         metaOut.texHandle = matBinding.texHandle;
         metaOut.animSlot = matBinding.animSlot;
         metaOut.flags = (tileRepeat ? 1u : 0u) | (needsAlphaPrune ? 2u : 0u);
     }
-    metaOut.uvOrigin = WaveReadLaneFirst(metaOut.uvOrigin);
-    metaOut.uvAxisU = WaveReadLaneFirst(metaOut.uvAxisU);
-    metaOut.uvAxisV = WaveReadLaneFirst(metaOut.uvAxisV);
-    metaOut.tileSpan = WaveReadLaneFirst(metaOut.tileSpan);
-    metaOut.vertAlpha = WaveReadLaneFirst(metaOut.vertAlpha);
-    metaOut.minAlpha = WaveReadLaneFirst(metaOut.minAlpha);
+    metaOut.effectiveMinAlpha = WaveReadLaneFirst(metaOut.effectiveMinAlpha);
     metaOut.texHandle = WaveReadLaneFirst(metaOut.texHandle);
     metaOut.animSlot = WaveReadLaneFirst(metaOut.animSlot);
     metaOut.flags = WaveReadLaneFirst(metaOut.flags);
@@ -129,30 +119,40 @@ public bool isTranslucentAlphaPruneRequired(TranslucentAlphaMeta meta)
     return (meta.flags & 2u) != 0u;
 }
 
-public float sampleTranslucentAlpha<TSampler : IGeneralAlbedoSampler>(
+public float sampleTranslucentAlpha<TSampler : ITranslucentAlphaSampler>(
+    uint primId,
     TranslucentAlphaMeta meta,
     float2 uv,
     float2 duvDx,
     float2 duvDy,
-    TSampler albedoSampler)
+    StructuredBuffer<SectionMeta> sectionMetas,
+    StructuredBuffer<GeneralQuad> staticGeneralQuads,
+    StructuredBuffer<GeneralQuad> dynamicGeneralQuads,
+    TSampler alphaSampler)
 {
+    bool isDynamic = false;
+    let gq = resolveRawGeneralQuadForPrim(
+        primId, sectionMetas, staticGeneralQuads, dynamicGeneralQuads, isDynamic);
     var evalUv = uv;
     var evalDuvDx = duvDx;
     var evalDuvDy = duvDy;
     if ((meta.flags & 1u) != 0u)
     {
-        evalUv = frac(uv * meta.tileSpan);
-        evalDuvDx = duvDx * meta.tileSpan;
-        evalDuvDy = duvDy * meta.tileSpan;
+        let tileSpan = float2(
+            float(gq.bakedShadeOrAux & 0xFFu),
+            float((gq.bakedShadeOrAux >> 8u) & 0xFFu));
+        evalUv = frac(uv * tileSpan);
+        evalDuvDx = duvDx * tileSpan;
+        evalDuvDy = duvDy * tileSpan;
     }
     float2 texUv;
     float2 dtexDx;
     float2 dtexDy;
     evalAffineUvAndDerivs(
-        meta.uvOrigin, meta.uvAxisU, meta.uvAxisV, evalUv, evalDuvDx, evalDuvDy,
+        gq.uvOrigin, gq.uvAxisU, gq.uvAxisV, evalUv, evalDuvDx, evalDuvDy,
         texUv, dtexDx, dtexDy, true);
-    return albedoSampler.sampleGrad(
-        evalUv, evalDuvDx, evalDuvDy, texUv, dtexDx, dtexDy).a * meta.vertAlpha;
+    return alphaSampler.sampleAlphaGrad(
+        evalUv, evalDuvDx, evalDuvDy, texUv, dtexDx, dtexDy);
 }
 
 // Resolves a Stream 1 or Stream 2 GeneralQuad, its camera-relative origin, its LightGrid slot,

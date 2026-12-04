@@ -150,4 +150,42 @@ final class TranslucentShaderContractTest {
         assertTrue(typesSrc.contains("isGeneralTranslucentOpaqueAlpha("),
                 "v2_types.slang must define isGeneralTranslucentOpaqueAlpha for Stage 2 opaque-alpha skip");
     }
+
+    @Test
+    void hotBlitVoxelOverlayAndTranslucentAlphaPruneMinimizeLiveVgprsWithoutAlphaArrays() throws IOException {
+        String materialEval = Files.readString(
+                Path.of("src/main/resources/assets/voxelc/shaders/common/material_eval.slang"),
+                StandardCharsets.UTF_8);
+        assertTrue(materialEval.contains("public float4 sampleTieredColorStaticGrad("),
+                "material_eval.slang must expose static single-tap sampleTieredColorStaticGrad");
+        assertTrue(materialEval.contains("public float sampleTieredColorAlphaGrad("),
+                "material_eval.slang must expose scalar sampleTieredColorAlphaGrad");
+
+        String blitVoxel = Files.readString(
+                Path.of("src/main/resources/assets/voxelc/shaders/passes/blit_voxel.slang"),
+                StandardCharsets.UTF_8);
+        assertTrue(blitVoxel.contains("sampleTieredColorStaticGrad("),
+                "blit_voxel.slang grass-side overlay must use static single-tap sampleTieredColorStaticGrad");
+
+        String quadResolve = Files.readString(
+                Path.of("src/main/resources/assets/voxelc/shaders/common/general_quad_resolve.slang"),
+                StandardCharsets.UTF_8);
+        int metaStart = quadResolve.indexOf("public struct TranslucentAlphaMeta");
+        int metaEnd = quadResolve.indexOf("};", metaStart);
+        String metaBody = quadResolve.substring(metaStart, metaEnd);
+        assertTrue(metaBody.contains("effectiveMinAlpha"),
+                "TranslucentAlphaMeta must fold vertAlpha & minAlpha into effectiveMinAlpha");
+        assertFalse(metaBody.contains("uvOrigin") || metaBody.contains("vertAlpha"),
+                "TranslucentAlphaMeta must not carry uvOrigin/uvAxis or vertAlpha live across Stage 2 loop");
+
+        String rtSrc = Files.readString(
+                Path.of("src/main/resources/assets/voxelc/shaders/passes/raster_translucent.slang"),
+                StandardCharsets.UTF_8);
+        assertFalse(rtSrc.contains("g_AlphaArrays"),
+                "raster_translucent.slang must never bind Cutout-only g_AlphaArrays");
+        assertTrue(rtSrc.contains("sampleTieredColorAlphaGrad("),
+                "raster_translucent.slang Stage 2 alpha pruning must route through scalar sampleTieredColorAlphaGrad");
+        assertTrue(rtSrc.contains("alpha >= alphaMeta.effectiveMinAlpha"),
+                "raster_translucent.slang Stage 2 alpha pruning must compare against alphaMeta.effectiveMinAlpha");
+    }
 }

@@ -289,19 +289,60 @@ void resolveTierALayers(
     }
 }
 
-public float4 sampleTieredColorGrad(
-    uint texHandle,
-    uint animSlot,
-    StructuredBuffer<DynamicAnimFrame> animFrames,
-    Sampler2D<float4> blockAtlas,
-    Sampler2D<float4> g_Textures[],
-    Sampler2DArray<float4> g_ColorArrays[],
-    float2 localUv,
-    float2 localDx,
-    float2 localDy,
-    float2 atlasUv,
-    float2 atlasDx,
-    float2 atlasDy)
+interface IColorChannelTap<T>
+{
+    static T tapB(
+        uint slot, Sampler2D<float4> blockAtlas, Sampler2D<float4> g_Textures[],
+        float2 uv, float2 dx, float2 dy);
+    static T tapA(
+        uint poolId, Sampler2DArray<float4> g_ColorArrays[],
+        float2 uv, uint layer, float2 dx, float2 dy);
+    static T blendTap(T a, T b, float t);
+}
+
+struct RgbaColorTap : IColorChannelTap<float4>
+{
+    static float4 tapB(
+        uint slot, Sampler2D<float4> blockAtlas, Sampler2D<float4> g_Textures[],
+        float2 uv, float2 dx, float2 dy)
+    {
+        return sampleTierBColorGrad(slot, blockAtlas, g_Textures, uv, dx, dy);
+    }
+
+    static float4 tapA(
+        uint poolId, Sampler2DArray<float4> g_ColorArrays[],
+        float2 uv, uint layer, float2 dx, float2 dy)
+    {
+        return g_ColorArrays[NonUniformResourceIndex(poolId)].SampleGrad(float3(uv, float(layer)), dx, dy);
+    }
+
+    static float4 blendTap(float4 a, float4 b, float t) { return lerp(a, b, t); }
+}
+
+struct AlphaOnlyTap : IColorChannelTap<float>
+{
+    static float tapB(
+        uint slot, Sampler2D<float4> blockAtlas, Sampler2D<float4> g_Textures[],
+        float2 uv, float2 dx, float2 dy)
+    {
+        return sampleTierBColorGrad(slot, blockAtlas, g_Textures, uv, dx, dy).a;
+    }
+
+    static float tapA(
+        uint poolId, Sampler2DArray<float4> g_ColorArrays[],
+        float2 uv, uint layer, float2 dx, float2 dy)
+    {
+        return g_ColorArrays[NonUniformResourceIndex(poolId)].SampleGrad(float3(uv, float(layer)), dx, dy).a;
+    }
+
+    static float blendTap(float a, float b, float t) { return lerp(a, b, t); }
+}
+
+T sampleTieredGradCore<T, TTap : IColorChannelTap<T>>(
+    uint texHandle, uint animSlot, StructuredBuffer<DynamicAnimFrame> animFrames,
+    Sampler2D<float4> blockAtlas, Sampler2D<float4> g_Textures[], Sampler2DArray<float4> g_ColorArrays[],
+    float2 localUv, float2 localDx, float2 localDy,
+    float2 atlasUv, float2 atlasDx, float2 atlasDy)
 {
     if (isTierBHandle(texHandle))
     {
@@ -318,11 +359,10 @@ public float4 sampleTieredColorGrad(
             dx = localDx * anim.uvSize;
             dy = localDy * anim.uvSize;
         }
-        var cA = sampleTierBColorGrad(slot, blockAtlas, g_Textures, uvA, dx, dy);
+        var cA = TTap.tapB(slot, blockAtlas, g_Textures, uvA, dx, dy);
         if (blend > 0.001)
         {
-            let cB = sampleTierBColorGrad(slot, blockAtlas, g_Textures, uvB, dx, dy);
-            cA = lerp(cA, cB, blend);
+            cA = TTap.blendTap(cA, TTap.tapB(slot, blockAtlas, g_Textures, uvB, dx, dy), blend);
         }
         return cA;
     }
@@ -332,15 +372,51 @@ public float4 sampleTieredColorGrad(
     uint layerB;
     float blend;
     resolveTierALayers(texHandle, animSlot, animFrames, poolId, layerA, layerB, blend);
-    var cA = g_ColorArrays[NonUniformResourceIndex(poolId)].SampleGrad(
-        float3(localUv, float(layerA)), localDx, localDy);
+    var cA = TTap.tapA(poolId, g_ColorArrays, localUv, layerA, localDx, localDy);
     if (blend > 0.001)
     {
-        let cB = g_ColorArrays[NonUniformResourceIndex(poolId)].SampleGrad(
-            float3(localUv, float(layerB)), localDx, localDy);
-        cA = lerp(cA, cB, blend);
+        cA = TTap.blendTap(cA, TTap.tapA(poolId, g_ColorArrays, localUv, layerB, localDx, localDy), blend);
     }
     return cA;
+}
+
+public float4 sampleTieredColorStaticGrad(
+    uint texHandle,
+    Sampler2D<float4> blockAtlas, Sampler2D<float4> g_Textures[], Sampler2DArray<float4> g_ColorArrays[],
+    float2 localUv, float2 localDx, float2 localDy,
+    float2 atlasUv, float2 atlasDx, float2 atlasDy)
+{
+    if (isTierBHandle(texHandle))
+    {
+        return sampleTierBColorGrad(
+            getTierBBindlessSlot(texHandle), blockAtlas, g_Textures, atlasUv, atlasDx, atlasDy);
+    }
+    let poolId = getTierAPoolId(texHandle);
+    let baseLayer = getTierABaseLayer(texHandle);
+    return g_ColorArrays[NonUniformResourceIndex(poolId)].SampleGrad(
+        float3(localUv, float(baseLayer)), localDx, localDy);
+}
+
+public float4 sampleTieredColorGrad(
+    uint texHandle, uint animSlot, StructuredBuffer<DynamicAnimFrame> animFrames,
+    Sampler2D<float4> blockAtlas, Sampler2D<float4> g_Textures[], Sampler2DArray<float4> g_ColorArrays[],
+    float2 localUv, float2 localDx, float2 localDy,
+    float2 atlasUv, float2 atlasDx, float2 atlasDy)
+{
+    return sampleTieredGradCore<float4, RgbaColorTap>(
+        texHandle, animSlot, animFrames, blockAtlas, g_Textures, g_ColorArrays,
+        localUv, localDx, localDy, atlasUv, atlasDx, atlasDy);
+}
+
+public float sampleTieredColorAlphaGrad(
+    uint texHandle, uint animSlot, StructuredBuffer<DynamicAnimFrame> animFrames,
+    Sampler2D<float4> blockAtlas, Sampler2D<float4> g_Textures[], Sampler2DArray<float4> g_ColorArrays[],
+    float2 localUv, float2 localDx, float2 localDy,
+    float2 atlasUv, float2 atlasDx, float2 atlasDy)
+{
+    return sampleTieredGradCore<float, AlphaOnlyTap>(
+        texHandle, animSlot, animFrames, blockAtlas, g_Textures, g_ColorArrays,
+        localUv, localDx, localDy, atlasUv, atlasDx, atlasDy);
 }
 
 public float4 sampleTieredColorLevel(
@@ -425,10 +501,10 @@ public float sampleTieredAlphaGrad(
     }
 
     let fallbackHandle = alphaTexHandle != ALPHA_HANDLE_NONE ? alphaTexHandle : colorTexHandle;
-    return sampleTieredColorGrad(
+    return sampleTieredColorAlphaGrad(
         fallbackHandle, animSlot, animFrames,
         blockAtlas, g_Textures, g_ColorArrays,
-        localUv, localDx, localDy, atlasUv, atlasDx, atlasDy).a;
+        localUv, localDx, localDy, atlasUv, atlasDx, atlasDy);
 }
 
 public float sampleTieredAlphaLevel(

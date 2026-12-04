@@ -6,6 +6,8 @@ import dev.voxelc.compiler.api.ShaderCompileOptions;
 import dev.voxelc.compiler.api.ShaderCompilerBackend;
 import dev.voxelc.compiler.api.ShaderStage;
 import dev.voxelc.compiler.backend.refux.RefuxSlangBackend;
+import dev.voxelc.core.vulkan.compute.ComputePassId;
+import dev.voxelc.core.vulkan.compute.DescriptorPlan;
 import dev.voxelc.testutil.SpirvTestAssertions;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -15,6 +17,7 @@ import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -136,8 +139,8 @@ final class PhysicalCutoutLodShaderContractTest {
         String debugBlit = Files.readString(
                 Path.of("src/main/resources/assets/voxelc/shaders/passes/debug_blit.slang"),
                 StandardCharsets.UTF_8);
-        assertFalse(debugBlit.contains("uStaticGeneralLodSidecars"),
-                "debug_blit.slang must incur zero StaticGeneralLodSidecar bandwidth");
+        assertTrue(debugBlit.contains("uStaticGeneralLodSidecars"),
+                "debug_blit.slang must bind uStaticGeneralLodSidecars for on-demand sidecar reads");
         assertFalse(debugBlit.contains("evalVineLodStretch("),
                 "debug_blit.slang must not call legacy FrameUniforms-only evalVineLodStretch");
 
@@ -210,5 +213,58 @@ final class PhysicalCutoutLodShaderContractTest {
                 ShaderStage.COMPUTE, ShaderCompileOptions.spirv15()));
         SpirvTestAssertions.assertValidSpirv(probeSpirv.bytecode());
         SpirvTestAssertions.assertStructArrayStride(probeSpirv.bytecode(), "GeneralQuad", 80);
+    }
+
+    @Test
+    void onDemandSidecarRemovesFullTableScanDeadHiZAndRestoresExactPidAndCutoutGating() throws IOException {
+        for (ComputePassId pass : new ComputePassId[] {
+                ComputePassId.BLIT_GENERAL,
+                ComputePassId.DEBUG_BLIT,
+                ComputePassId.RASTER_TRANSLUCENT
+        }) {
+            assertTrue(pass.descriptorPlan().bindings().stream()
+                            .anyMatch(b -> "staticGeneralLodSidecars".equals(b.name())),
+                    pass + " must bind staticGeneralLodSidecars");
+        }
+        assertFalse(ComputePassId.DEBUG_BLIT.descriptorPlan().usesBindlessSet1(),
+                "DEBUG_BLIT must keep bindlessSet1(false)");
+        DescriptorPlan rtPlan = ComputePassId.RASTER_TRANSLUCENT.descriptorPlan();
+        assertTrue(rtPlan.totalBindings() <= 19,
+                "RASTER_TRANSLUCENT Set 0 bindings must stay <= 19 (indices < 19)");
+        assertFalse(rtPlan.bindings().stream().anyMatch(b -> "hiZSampler".equals(b.name())),
+                "RASTER_TRANSLUCENT must remove dead 0-reference hiZSampler binding");
+
+        String cutoutLod = Files.readString(
+                Path.of("src/main/resources/assets/voxelc/shaders/common/cutout_lod.slang"),
+                StandardCharsets.UTF_8);
+        assertFalse(cutoutLod.contains("for (uint pid = 1u; pid < 16u; ++pid)"),
+                "cutout_lod.slang must not scan profiles 1..15 in evalTranslucentSolidifyBlendT");
+        assertTrue(cutoutLod.contains("LOD_ACTION_TRANSLUCENT_TO_OPAQUE")
+                        && cutoutLod.contains("isSidecarSolidifyPreblendMeta("),
+                "evalTranslucentSolidifyBlendT must gate on isSidecarSolidifyPreblendMeta + LOD_ACTION_TRANSLUCENT_TO_OPAQUE");
+
+        String shadingCommon = Files.readString(
+                Path.of("src/main/resources/assets/voxelc/shaders/common/shading_common.slang"),
+                StandardCharsets.UTF_8);
+        assertTrue(shadingCommon.contains("LOD_ACTION_HOLE_RGB_FALLBACK")
+                        && shadingCommon.contains("ALPHA_CUTOFF_0_1"),
+                "shading_common.slang must gate cutout shell hole fallback on LOD_ACTION_HOLE_RGB_FALLBACK and ALPHA_CUTOFF_0_1");
+        assertTrue(shadingCommon.contains("staticGeneralLodSidecars")
+                        && shadingCommon.contains("!isDynamic && hasGeneralLodSidecar(gq)"),
+                "resolveGeneralQuadForPrim must read staticGeneralLodSidecars under !isDynamic && hasGeneralLodSidecar(gq)");
+
+        String blitGeneral = Files.readString(
+                Path.of("src/main/resources/assets/voxelc/shaders/passes/blit_general.slang"),
+                StandardCharsets.UTF_8);
+        assertTrue(blitGeneral.contains("uStaticGeneralLodSidecars"),
+                "blit_general.slang must bind uStaticGeneralLodSidecars");
+
+        String rasterTranslucent = Files.readString(
+                Path.of("src/main/resources/assets/voxelc/shaders/passes/raster_translucent.slang"),
+                StandardCharsets.UTF_8);
+        assertTrue(rasterTranslucent.contains("uStaticGeneralLodSidecars"),
+                "raster_translucent.slang must bind uStaticGeneralLodSidecars");
+        assertFalse(rasterTranslucent.contains("uHiZSampler"),
+                "raster_translucent.slang must remove dead uHiZSampler binding");
     }
 }

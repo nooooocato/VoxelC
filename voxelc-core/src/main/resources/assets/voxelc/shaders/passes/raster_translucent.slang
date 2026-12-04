@@ -30,9 +30,9 @@ import common.debug_shading;
 [[vk::binding(11, 0)]] RWStructuredBuffer<uint> uDiagCounters;
 [[vk::binding(12, 0)]] StructuredBuffer<MaterialEntry> uMaterials;
 [[vk::binding(13, 0)]] StructuredBuffer<DynamicAnimFrame> uDynamicAnimFrames;
-[[vk::binding(14, 0)]] Sampler2D<float4> uBlockAtlas;
-[[vk::binding(15, 0)]] Sampler2D<float4> g_Lightmap;
-[[vk::binding(16, 0)]] Sampler2D<float> uHiZSampler;
+[[vk::binding(14, 0)]] StructuredBuffer<StaticGeneralLodSidecar> uStaticGeneralLodSidecars;
+[[vk::binding(15, 0)]] Sampler2D<float4> uBlockAtlas;
+[[vk::binding(16, 0)]] Sampler2D<float4> g_Lightmap;
 [[vk::binding(17, 0)]] RWTexture2D<float> g_SceneDepth;
 [[vk::binding(18, 0)]] RWTexture2D<float4> g_SceneColor;
 
@@ -142,9 +142,10 @@ float4 shadeKBufferQuad(
     bool isDynamic;
     float3 originCamRel;
     uint lightGridSlot;
+    uint sidecarLodMeta;
     let gq = resolveGeneralQuadForPrim(
         primId, frame, uSectionMetas, uStaticGeneralQuads, uDynamicGeneralQuads,
-        isDynamic, originCamRel, lightGridSlot);
+        uStaticGeneralLodSidecars, isDynamic, originCamRel, lightGridSlot, sidecarLodMeta);
 
     float2 duvDx;
     float2 duvDy;
@@ -167,7 +168,7 @@ float4 shadeKBufferQuad(
         mode, frame.timingAndClip.x,
         BufferShadingUniformSource(uShading), uLightGridWords,
         TranslucentAlbedoSampler(matBinding), g_Lightmap, cutoutLodFlags,
-        TranslucentOnlyLayerPolicy());
+        TranslucentOnlyLayerPolicy(), sidecarLodMeta);
 
     let cutoffMode = getGeneralAlphaCutoffMode(gq);
     if (cutoffMode != ALPHA_CUTOFF_NONE)

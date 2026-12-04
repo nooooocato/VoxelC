@@ -20,10 +20,11 @@ import common.shading_common;
 [[vk::binding(7, 0)]] StructuredBuffer<GeneralQuad> uDynamicGeneralQuads;
 [[vk::binding(8, 0)]] StructuredBuffer<MaterialEntry> uMaterials;
 [[vk::binding(9, 0)]] StructuredBuffer<DynamicAnimFrame> uDynamicAnimFrames;
-[[vk::binding(10, 0)]] Sampler2D<float4> uBlockAtlas;
-[[vk::binding(11, 0)]] Sampler2D<float4> uLightmap;
-[[vk::binding(12, 0)]] RWTexture2D<float4> uOutColor;
-[[vk::binding(13, 0)]] RWTexture2D<float> uOutDepth;
+[[vk::binding(10, 0)]] StructuredBuffer<StaticGeneralLodSidecar> uStaticGeneralLodSidecars;
+[[vk::binding(11, 0)]] Sampler2D<float4> uBlockAtlas;
+[[vk::binding(12, 0)]] Sampler2D<float4> uLightmap;
+[[vk::binding(13, 0)]] RWTexture2D<float4> uOutColor;
+[[vk::binding(14, 0)]] RWTexture2D<float> uOutDepth;
 
 [[vk::binding(0, 1)]] Sampler2D<float4> g_Textures[];
 [[vk::binding(1, 1)]] Sampler2DArray<float4> g_ColorArrays[];
@@ -106,6 +107,7 @@ void blitGeneralMain(uint3 tid : SV_DispatchThreadID)
     bool isDynamic;
     float3 originCamRel;
     uint lightGridSlot;
+    uint sidecarLodMeta;
     float3 invH0;
     float3 invH1;
     float3 invH2;
@@ -115,8 +117,8 @@ void blitGeneralMain(uint3 tid : SV_DispatchThreadID)
     {
         gq = resolveGeneralQuadAndInvH(
             primId, frame, uSectionMetas, uStaticGeneralQuads, uDynamicGeneralQuads,
-            viewportSize,
-            isDynamic, originCamRel, lightGridSlot, invH0, invH1, invH2);
+            uStaticGeneralLodSidecars, viewportSize,
+            isDynamic, originCamRel, lightGridSlot, sidecarLodMeta, invH0, invH1, invH2);
     }
     if (uniformPrim)
     {
@@ -134,6 +136,7 @@ void blitGeneralMain(uint3 tid : SV_DispatchThreadID)
         isDynamic = WaveReadLaneFirst(isDynamic ? 1u : 0u) != 0u;
         originCamRel = WaveReadLaneFirst(originCamRel);
         lightGridSlot = WaveReadLaneFirst(lightGridSlot);
+        sidecarLodMeta = WaveReadLaneFirst(sidecarLodMeta);
         invH0 = WaveReadLaneFirst(invH0);
         invH1 = WaveReadLaneFirst(invH1);
         invH2 = WaveReadLaneFirst(invH2);
@@ -153,7 +156,7 @@ void blitGeneralMain(uint3 tid : SV_DispatchThreadID)
         frame.binAndDebug.y, frame.timingAndClip.x,
         BufferShadingUniformSource(uShading), uLightGridWords,
         BlitGeneralAlbedoSampler(matBinding), uLightmap, cutoutLodFlags,
-        OpaqueAndCutoutLayerPolicy());
+        OpaqueAndCutoutLayerPolicy(), sidecarLodMeta);
 
     uOutColor[tid.xy] = float4(shaded.rgb, 1.0);
     uOutDepth[tid.xy] = unpackVisRevZ(packed);

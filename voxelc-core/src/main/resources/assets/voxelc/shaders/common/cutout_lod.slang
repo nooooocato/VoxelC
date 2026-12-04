@@ -160,28 +160,31 @@ float evalChain1dAnchorDistSq(GeneralQuad gq, StaticGeneralLodSidecar sidecar, f
 // ramping progressively over [0.35 * solidifyDist, solidifyDist] so fluids and glass do not snap.
 public float evalTranslucentSolidifyBlendT(
     GeneralQuad gq,
+    uint sidecarLodMeta,
     float3 camRelPos,
     float sectionElevGain,
     uint cutoutLodFlags)
 {
     let requiredFlags = CUTOUT_LOD_FLAG_ENABLED | CUTOUT_LOD_FLAG_OPAQUE_PROMO;
-    if ((cutoutLodFlags & requiredFlags) != requiredFlags || !hasGeneralLodSidecar(gq))
+    if ((cutoutLodFlags & requiredFlags) != requiredFlags
+        || !hasGeneralLodSidecar(gq)
+        || !isSidecarSolidifyPreblendMeta(sidecarLodMeta))
     {
         return 0.0;
     }
-    var solidifyDist = 0.0;
-    [unroll]
-    for (uint pid = 1u; pid < 16u; ++pid)
+    let pid = getSidecarLodProfileIdFromMeta(sidecarLodMeta);
+    if (pid == CUTOUT_LOD_PROTECTED)
     {
-        let profile = getLodProfile(pid);
-        let actions = profile.actionAndDist.x;
-        if ((actions & (LOD_ACTION_ENABLED | LOD_ACTION_TRANSLUCENT_TO_OPAQUE))
-            == (LOD_ACTION_ENABLED | LOD_ACTION_TRANSLUCENT_TO_OPAQUE))
-        {
-            let d = float(profile.actionAndDist.z & 0xFFu);
-            solidifyDist = solidifyDist > 0.0 ? min(solidifyDist, d) : d;
-        }
+        return 0.0;
     }
+    let profile = getLodProfile(pid);
+    let actions = profile.actionAndDist.x;
+    if ((actions & (LOD_ACTION_ENABLED | LOD_ACTION_TRANSLUCENT_TO_OPAQUE))
+        != (LOD_ACTION_ENABLED | LOD_ACTION_TRANSLUCENT_TO_OPAQUE))
+    {
+        return 0.0;
+    }
+    let solidifyDist = float(profile.actionAndDist.z & 0xFFu);
     if (solidifyDist <= 0.0)
     {
         return 0.0;

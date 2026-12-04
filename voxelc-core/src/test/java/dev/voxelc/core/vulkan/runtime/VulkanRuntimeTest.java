@@ -65,8 +65,8 @@ class VulkanRuntimeTest {
         assertEquals(14, ComputePassId.RASTER_LARRABEE_CUTOUT.descriptorPlan().totalBindings());
         assertEquals(9, ComputePassId.HIZ_BUILD.descriptorPlan().totalBindings());
         assertEquals(15, ComputePassId.BLIT_VOXEL.descriptorPlan().totalBindings());
-        assertEquals(14, ComputePassId.BLIT_GENERAL.descriptorPlan().totalBindings());
-        assertEquals(10, ComputePassId.DEBUG_BLIT.descriptorPlan().totalBindings());
+        assertEquals(15, ComputePassId.BLIT_GENERAL.descriptorPlan().totalBindings());
+        assertEquals(11, ComputePassId.DEBUG_BLIT.descriptorPlan().totalBindings());
         assertEquals(19, ComputePassId.RASTER_TRANSLUCENT.descriptorPlan().totalBindings());
     }
 

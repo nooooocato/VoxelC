@@ -397,15 +397,29 @@ public struct MacroMaskHeader
 };
 
 // --- 2.4 StaticGeneralLodSidecar (8 Bytes, std430 ArrayStride = 8) ---
+public static const uint LOD_META_CAN_STRETCH = 1u << 17u;
+public static const uint LOD_META_SOLIDIFY_PREBLEND = 1u << 18u;
+public static const uint LOD_META_IS_OUTER_SHELL = 1u << 19u;
+
 public struct StaticGeneralLodSidecar
 {
     public uint lodMeta;   // [3:0] lodProfileId, [5:4] planeRank, [8:6] facingGroup, [16:9] coherentHash, [17] canStretch, [18] solidifyPreblend, [19] isOuterShell
     public uint chainMeta; // [3:0] rankFromStart, [7:4] remainingCount, [9:8] chainAxis, [15:10] strandHash6
 };
 
+public uint getSidecarLodProfileIdFromMeta(uint lodMeta)
+{
+    return lodMeta & 0xFu;
+}
+
+public bool isSidecarSolidifyPreblendMeta(uint lodMeta)
+{
+    return (lodMeta & LOD_META_SOLIDIFY_PREBLEND) != 0u;
+}
+
 public uint getSidecarLodProfileId(StaticGeneralLodSidecar s)
 {
-    return s.lodMeta & 0xFu;
+    return getSidecarLodProfileIdFromMeta(s.lodMeta);
 }
 
 public uint getSidecarPlaneRank(StaticGeneralLodSidecar s)

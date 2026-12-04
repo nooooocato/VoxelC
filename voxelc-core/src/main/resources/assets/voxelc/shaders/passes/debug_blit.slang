@@ -20,9 +20,10 @@ import common.debug_shading;
 [[vk::binding(4, 0)]] StructuredBuffer<uint> uTileTotalCounts;
 [[vk::binding(5, 0)]] StructuredBuffer<GeneralQuad> uStaticGeneralQuads;
 [[vk::binding(6, 0)]] StructuredBuffer<GeneralQuad> uDynamicGeneralQuads;
-[[vk::binding(7, 0)]] Sampler2D<float> uHiZSampler;
-[[vk::binding(8, 0)]] RWTexture2D<float4> uOutColor;
-[[vk::binding(9, 0)]] RWTexture2D<float> uOutDepth;
+[[vk::binding(7, 0)]] StructuredBuffer<StaticGeneralLodSidecar> uStaticGeneralLodSidecars;
+[[vk::binding(8, 0)]] Sampler2D<float> uHiZSampler;
+[[vk::binding(9, 0)]] RWTexture2D<float4> uOutColor;
+[[vk::binding(10, 0)]] RWTexture2D<float> uOutDepth;
 
 [shader("compute")]
 [numthreads(kRasterLocalX, kRasterLocalY, 1)]

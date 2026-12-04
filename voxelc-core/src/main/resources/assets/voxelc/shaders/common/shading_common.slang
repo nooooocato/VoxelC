@@ -266,33 +266,43 @@ public float sampleTranslucentAlpha<TSampler : IGeneralAlbedoSampler>(
         evalUv, evalDuvDx, evalDuvDy, texUv, dtexDx, dtexDy).a * meta.vertAlpha;
 }
 
-// Resolves a Stream 1 or Stream 2 GeneralQuad, its camera-relative origin, and its LightGrid slot.
+// Resolves a Stream 1 or Stream 2 GeneralQuad, its camera-relative origin, its LightGrid slot,
+// and on-demand StaticGeneralLodSidecar.lodMeta (triple-guarded for Stream 2 safety).
 public GeneralQuad resolveGeneralQuadForPrim(
     uint primId,
     FrameUniforms frame,
     StructuredBuffer<SectionMeta> sectionMetas,
     StructuredBuffer<GeneralQuad> staticGeneralQuads,
     StructuredBuffer<GeneralQuad> dynamicGeneralQuads,
+    StructuredBuffer<StaticGeneralLodSidecar> staticGeneralLodSidecars,
     out bool isDynamic,
     out float3 originCamRel,
-    out uint lightGridSlot)
+    out uint lightGridSlot,
+    out uint sidecarLodMeta)
 {
-    var gq = resolveRawGeneralQuadForPrim(
-        primId, sectionMetas, staticGeneralQuads, dynamicGeneralQuads, isDynamic);
+    isDynamic = unpackPrimStreamType(primId) == PRIM_STREAM_DYNAMIC_GENERAL;
+    sidecarLodMeta = 0u;
     if (isDynamic)
     {
-        originCamRel = gq.origin;
+        let dynGq = dynamicGeneralQuads[unpackPrimDynamicIndex(primId)];
+        originCamRel = dynGq.origin;
         lightGridSlot = 0u;
-        return gq;
+        return dynGq;
     }
     let slot = unpackPrimOwnerSlot(primId);
     let meta = sectionMetas[slot];
+    let globalIdx = meta.generalQuadOffset + unpackPrimLocalIndex(primId);
+    let gq = staticGeneralQuads[globalIdx];
     lightGridSlot = (sectionHasUniformLight(meta) || meta.lightGridSlot == 0xFFFFFFFFu)
         ? encodeUniformLightState(meta)
         : meta.lightGridSlot;
     let secDelta = meta.sectionCoord - frame.camSectionAndSlots.xyz;
     let secOriginCamRel = float3(secDelta) * 16.0 - frame.camFracAndMaxDist.xyz;
     originCamRel = secOriginCamRel + gq.origin;
+    if (!isDynamic && hasGeneralLodSidecar(gq))
+    {
+        sidecarLodMeta = staticGeneralLodSidecars[globalIdx].lodMeta;
+    }
     return gq;
 }
 
@@ -304,9 +314,11 @@ public GeneralQuad resolveGeneralQuadCoalesced(
     StructuredBuffer<SectionMeta> sectionMetas,
     StructuredBuffer<GeneralQuad> staticGeneralQuads,
     StructuredBuffer<GeneralQuad> dynamicGeneralQuads,
+    StructuredBuffer<StaticGeneralLodSidecar> staticGeneralLodSidecars,
     out bool isDynamic,
     out float3 originCamRel,
-    out uint lightGridSlot)
+    out uint lightGridSlot,
+    out uint sidecarLodMeta)
 {
     GeneralQuad gq;
     uint isDynU = 0u;
@@ -314,8 +326,8 @@ public GeneralQuad resolveGeneralQuadCoalesced(
     if (!allEqual || WaveIsFirstLane())
     {
         gq = resolveGeneralQuadForPrim(
-            primId, frame, sectionMetas, staticGeneralQuads, dynamicGeneralQuads,
-            isDynamic, originCamRel, lightGridSlot);
+            primId, frame, sectionMetas, staticGeneralQuads, dynamicGeneralQuads, staticGeneralLodSidecars,
+            isDynamic, originCamRel, lightGridSlot, sidecarLodMeta);
         isDynU = isDynamic ? 1u : 0u;
     }
     if (allEqual)
@@ -324,6 +336,7 @@ public GeneralQuad resolveGeneralQuadCoalesced(
         isDynamic = WaveReadLaneFirst(isDynU) != 0u;
         originCamRel = WaveReadLaneFirst(originCamRel);
         lightGridSlot = WaveReadLaneFirst(lightGridSlot);
+        sidecarLodMeta = WaveReadLaneFirst(sidecarLodMeta);
     }
     return gq;
 }
@@ -337,17 +350,19 @@ public GeneralQuad resolveGeneralQuadAndInvH(
     StructuredBuffer<SectionMeta> sectionMetas,
     StructuredBuffer<GeneralQuad> staticGeneralQuads,
     StructuredBuffer<GeneralQuad> dynamicGeneralQuads,
+    StructuredBuffer<StaticGeneralLodSidecar> staticGeneralLodSidecars,
     float2 viewportSize,
     out bool isDynamic,
     out float3 originCamRel,
     out uint lightGridSlot,
+    out uint sidecarLodMeta,
     out float3 invH0,
     out float3 invH1,
     out float3 invH2)
 {
     let gq = resolveGeneralQuadForPrim(
-        primId, frame, sectionMetas, staticGeneralQuads, dynamicGeneralQuads,
-        isDynamic, originCamRel, lightGridSlot);
+        primId, frame, sectionMetas, staticGeneralQuads, dynamicGeneralQuads, staticGeneralLodSidecars,
+        isDynamic, originCamRel, lightGridSlot, sidecarLodMeta);
     computeInvScreenHomography(
         originCamRel, gq.edgeU, gq.edgeV, frame.camRelViewProj, viewportSize,
         invH0, invH1, invH2);
@@ -410,7 +425,7 @@ public float4 sampleGeneralAlbedoLevel(
 // Averages only opaque (alpha >= 0.5) sprite-clamped mip-0 taps with a distance-ramped radius so
 // black transparent texels never bleed into and darken the foliage fill.
 float3 sampleCutoutShellHoleFallbackRgb<TSampler : IGeneralAlbedoSampler>(
-    GeneralQuad gq, float2 evalUv, float blurT, TSampler albedoSampler)
+    GeneralQuad gq, float2 evalUv, float blurT, float alphaThreshold, TSampler albedoSampler)
 {
     let safeUv = clamp(evalUv, float2(0.08, 0.08), float2(0.92, 0.92));
     let radius = lerp(0.12, 0.28, blurT);
@@ -427,7 +442,7 @@ float3 sampleCutoutShellHoleFallbackRgb<TSampler : IGeneralAlbedoSampler>(
         let tapUv = clamp(safeUv + offsets[i], float2(0.08, 0.08), float2(0.92, 0.92));
         let s = albedoSampler.sampleLevel(
             tapUv, gq.uvOrigin + tapUv.x * gq.uvAxisU + tapUv.y * gq.uvAxisV, 0.0);
-        if (s.a >= 0.5)
+        if (s.a >= alphaThreshold)
         {
             rgbSum += s.rgb;
             weightSum += 1.0;
@@ -439,7 +454,7 @@ float3 sampleCutoutShellHoleFallbackRgb<TSampler : IGeneralAlbedoSampler>(
     }
     let centerSample = albedoSampler.sampleLevel(
         float2(0.5, 0.5), gq.uvOrigin + 0.5 * (gq.uvAxisU + gq.uvAxisV), 0.0);
-    if (centerSample.a >= 0.5)
+    if (centerSample.a >= alphaThreshold)
     {
         return centerSample.rgb;
     }
@@ -531,7 +546,8 @@ public float4 shadeGeneralQuadPixelCore<TSampler : IGeneralAlbedoSampler, TShadi
     TSampler albedoSampler,
     Sampler2D<float4> lightmapSampler,
     uint cutoutLodFlags,
-    TLayerPolicy policy)
+    TLayerPolicy policy,
+    uint sidecarLodMeta = 0u)
 {
     let dirHint = getGeneralNormalDirHint(gq);
     let normal = dirHint < 6u
@@ -569,21 +585,34 @@ public float4 shadeGeneralQuadPixelCore<TSampler : IGeneralAlbedoSampler, TShadi
     var transSolidifyT = 0.0;
     if (!isDynamic && holeFallbackEnabled && hasGeneralLodSidecar(gq))
     {
+        let pid = getSidecarLodProfileIdFromMeta(sidecarLodMeta);
+        let profile = getLodProfile(pid);
+        let profileActions = (pid != CUTOUT_LOD_PROTECTED && (profile.actionAndDist.x & LOD_ACTION_ENABLED) != 0u)
+            ? profile.actionAndDist.x
+            : 0u;
+        let holeFallbackAllowed = ((profileActions & LOD_ACTION_HOLE_RGB_FALLBACK) != 0u)
+            || isSidecarSolidifyPreblendMeta(sidecarLodMeta);
+        let cutoutThreshold = (getGeneralAlphaCutoffMode(gq) == ALPHA_CUTOFF_0_1) ? 0.1 : 0.5;
         if (TLayerPolicy.kIncludeCutoutFallback
             && getGeneralRenderLayer(gq) == RENDER_LAYER_CUTOUT
-            && texSample.a < 0.5)
+            && holeFallbackAllowed
+            && texSample.a < cutoutThreshold)
         {
             let foliageBlurT = invDistSCurve(
                 dot(camRelPos, camRelPos),
                 kLodGlobalTuning.foliageHoleBlurNearDist,
                 kLodGlobalTuning.foliageHoleBlurFarDist);
-            texSample.rgb = sampleCutoutShellHoleFallbackRgb(gq, evalUv, foliageBlurT, albedoSampler);
+            texSample.rgb = sampleCutoutShellHoleFallbackRgb(
+                gq, evalUv, foliageBlurT, cutoutThreshold, albedoSampler);
         }
         else if (TLayerPolicy.kIncludeTranslucentSolidify
-            && getGeneralRenderLayer(gq) == RENDER_LAYER_TRANSLUCENT)
+            && getGeneralRenderLayer(gq) == RENDER_LAYER_TRANSLUCENT
+            && isSidecarSolidifyPreblendMeta(sidecarLodMeta)
+            && (profileActions & LOD_ACTION_TRANSLUCENT_TO_OPAQUE) != 0u)
         {
             let elevGain = evalCutoutLodVerticalGain(camRelPos, dot(camRelPos, camRelPos));
-            transSolidifyT = evalTranslucentSolidifyBlendT(gq, camRelPos, elevGain, cutoutLodFlags);
+            transSolidifyT = evalTranslucentSolidifyBlendT(
+                gq, sidecarLodMeta, camRelPos, elevGain, cutoutLodFlags);
             if (transSolidifyT > 0.0)
             {
                 let fogRgb = shadingSource.getFogColorRgb();
@@ -709,12 +738,13 @@ public float4 shadeGeneralQuadPixel<TSampler : IGeneralAlbedoSampler>(
     StructuredBuffer<uint> lightGridWords,
     TSampler albedoSampler,
     Sampler2D<float4> lightmapSampler,
-    uint cutoutLodFlags = 0u)
+    uint cutoutLodFlags = 0u,
+    uint sidecarLodMeta = 0u)
 {
     return shadeGeneralQuadPixelCore(
         gq, uv, duvDx, duvDy, camRelPos, sectionLocalPos, lightGridSlot, isDynamic,
         debugModeId, elapsedSeconds, BufferShadingUniformSource(shadingBuf), lightGridWords,
-        albedoSampler, lightmapSampler, cutoutLodFlags, AllLayersShadingPolicy());
+        albedoSampler, lightmapSampler, cutoutLodFlags, AllLayersShadingPolicy(), sidecarLodMeta);
 }
 
 public float4 shadeGeneralQuadPixel<TSampler : IGeneralAlbedoSampler>(
@@ -732,12 +762,13 @@ public float4 shadeGeneralQuadPixel<TSampler : IGeneralAlbedoSampler>(
     StructuredBuffer<uint> lightGridWords,
     TSampler albedoSampler,
     Sampler2D<float4> lightmapSampler,
-    uint cutoutLodFlags = 0u)
+    uint cutoutLodFlags = 0u,
+    uint sidecarLodMeta = 0u)
 {
     return shadeGeneralQuadPixelCore(
         gq, uv, duvDx, duvDy, camRelPos, sectionLocalPos, lightGridSlot, isDynamic,
         debugModeId, elapsedSeconds, ValueShadingUniformSource(uShading), lightGridWords,
-        albedoSampler, lightmapSampler, cutoutLodFlags, AllLayersShadingPolicy());
+        albedoSampler, lightmapSampler, cutoutLodFlags, AllLayersShadingPolicy(), sidecarLodMeta);
 }
 
 public float4 shadeGeneralQuadPixel(
@@ -755,10 +786,12 @@ public float4 shadeGeneralQuadPixel(
     StructuredBuffer<uint> lightGridWords,
     Sampler2D<float4> albedoSampler,
     Sampler2D<float4> lightmapSampler,
-    uint cutoutLodFlags = 0u)
+    uint cutoutLodFlags = 0u,
+    uint sidecarLodMeta = 0u)
 {
     return shadeGeneralQuadPixelCore(
         gq, uv, duvDx, duvDy, camRelPos, sectionLocalPos, lightGridSlot, isDynamic,
         debugModeId, elapsedSeconds, ValueShadingUniformSource(uShading), lightGridWords,
-        SingleAlbedoSampler(albedoSampler), lightmapSampler, cutoutLodFlags, AllLayersShadingPolicy());
+        SingleAlbedoSampler(albedoSampler), lightmapSampler, cutoutLodFlags, AllLayersShadingPolicy(),
+        sidecarLodMeta);
 }

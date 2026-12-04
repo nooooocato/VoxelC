@@ -43,8 +43,10 @@ struct BlitGeneralAlbedoSampler : IGeneralAlbedoSampler
 
     float4 sampleLevel(float2 texUv, float level)
     {
+        // Used exclusively by distant foliage hole-color fallback; static base-layer tap avoids
+        // inlining dual-frame animation blending into cold fallback taps.
         return sampleTieredColorLevel(
-            texHandle, animSlot, uDynamicAnimFrames,
+            texHandle, 0u, uDynamicAnimFrames,
             uBlockAtlas, g_Textures, g_ColorArrays,
             texUv, texUv, level);
     }

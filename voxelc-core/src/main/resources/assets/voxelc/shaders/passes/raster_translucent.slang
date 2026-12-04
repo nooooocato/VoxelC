@@ -291,8 +291,7 @@ void rasterTranslucentMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
             }
             let batchQuadIdx = g_TransBatchQuadIdx[q];
             let alphaMeta = resolveTranslucentAlphaMetaWarp(
-                g_TransBatch[q].primId, uSectionMetas, uStaticGeneralQuads, uDynamicGeneralQuads);
-            let alphaTexSlot = getTranslucentAlphaTexSlot(alphaMeta);
+                g_TransBatch[q].primId, uSectionMetas, uStaticGeneralQuads, uDynamicGeneralQuads, uMaterials);
             let pruneAlpha = isTranslucentAlphaPruneRequired(alphaMeta);
             while (sbMask != 0u)
             {
@@ -324,7 +323,8 @@ void rasterTranslucentMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
                                     g_TransBatch[q].invH_row2,
                                     p.xy, duvDx, duvDy);
                                 let alpha = sampleTranslucentAlpha(
-                                    alphaMeta, uv, duvDx, duvDy, TranslucentAlbedoSampler(alphaTexSlot));
+                                    alphaMeta, uv, duvDx, duvDy,
+                                    TranslucentAlbedoSampler(alphaMeta.texHandle, alphaMeta.animSlot));
                                 passAlpha = alpha >= alphaMeta.minAlpha;
                             }
                             if (passAlpha)

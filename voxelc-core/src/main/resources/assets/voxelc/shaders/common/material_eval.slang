@@ -190,8 +190,37 @@ public void evalAnimFrameUvs(
 }
 
 // Unified minimal Tier A (Sampler2DArray + zero-copy layer interpolation) / Tier B (Sampler2D)
-// color sampling helpers. Branching stays strictly inside these helpers to avoid double-inlining
-// heavy shading routines across compute passes.
+// color and alpha sampling helpers. Single primary-tap + optional blend-tap structure keeps
+// SPIR-V and SASS code footprint compact while avoiding double-inlining heavy shading routines.
+float4 sampleTierBColorGrad(
+    uint slot,
+    Sampler2D<float4> blockAtlas,
+    Sampler2D<float4> g_Textures[],
+    float2 uv,
+    float2 dx,
+    float2 dy)
+{
+    if (slot == 0u)
+    {
+        return blockAtlas.SampleGrad(uv, dx, dy);
+    }
+    return g_Textures[NonUniformResourceIndex(slot)].SampleGrad(uv, dx, dy);
+}
+
+float4 sampleTierBColorLevel(
+    uint slot,
+    Sampler2D<float4> blockAtlas,
+    Sampler2D<float4> g_Textures[],
+    float2 uv,
+    float level)
+{
+    if (slot == 0u)
+    {
+        return blockAtlas.SampleLevel(uv, level);
+    }
+    return g_Textures[NonUniformResourceIndex(slot)].SampleLevel(uv, level);
+}
+
 public float4 sampleTieredColorGrad(
     uint texHandle,
     uint animSlot,
@@ -209,57 +238,51 @@ public float4 sampleTieredColorGrad(
     if (isTierBHandle(texHandle))
     {
         let slot = getTierBBindlessSlot(texHandle);
+        var uvA = atlasUv;
+        var uvB = atlasUv;
+        var dx = atlasDx;
+        var dy = atlasDy;
+        var blend = 0.0;
         if (animSlot != 0u)
         {
             let anim = animFrames[animSlot - 1u];
-            float2 uvA;
-            float2 uvB;
-            float blend;
             evalAnimFrameUvs(anim, localUv, uvA, uvB, blend);
-            let dA = localDx * anim.uvSize;
-            let dB = localDy * anim.uvSize;
-            var cA = slot == 0u
-                ? blockAtlas.SampleGrad(uvA, dA, dB)
-                : g_Textures[NonUniformResourceIndex(slot)].SampleGrad(uvA, dA, dB);
-            if (blend > 0.001)
-            {
-                let cB = slot == 0u
-                    ? blockAtlas.SampleGrad(uvB, dA, dB)
-                    : g_Textures[NonUniformResourceIndex(slot)].SampleGrad(uvB, dA, dB);
-                cA = lerp(cA, cB, blend);
-            }
-            return cA;
+            dx = localDx * anim.uvSize;
+            dy = localDy * anim.uvSize;
         }
-        if (slot == 0u)
+        var cA = sampleTierBColorGrad(slot, blockAtlas, g_Textures, uvA, dx, dy);
+        if (blend > 0.001)
         {
-            return blockAtlas.SampleGrad(atlasUv, atlasDx, atlasDy);
+            let cB = sampleTierBColorGrad(slot, blockAtlas, g_Textures, uvB, dx, dy);
+            cA = lerp(cA, cB, blend);
         }
-        return g_Textures[NonUniformResourceIndex(slot)].SampleGrad(atlasUv, atlasDx, atlasDy);
+        return cA;
     }
 
     let poolId = getTierAPoolId(texHandle);
     let baseLayer = getTierABaseLayer(texHandle);
+    var layerA = baseLayer;
+    var layerB = baseLayer;
+    var blend = 0.0;
     if (animSlot != 0u)
     {
         let anim = animFrames[animSlot - 1u];
         if (isAnimLayerMode(anim))
         {
-            let layerA = float(baseLayer + getAnimLayerOffsetA(anim));
-            var cA = g_ColorArrays[NonUniformResourceIndex(poolId)].SampleGrad(
-                float3(localUv, layerA), localDx, localDy);
-            let blend = (anim.flags & ANIM_FLAG_INTERPOLATE_ENABLED) != 0u ? saturate(anim.blendFactor) : 0.0;
-            if (blend > 0.001)
-            {
-                let layerB = float(baseLayer + getAnimLayerOffsetB(anim));
-                let cB = g_ColorArrays[NonUniformResourceIndex(poolId)].SampleGrad(
-                    float3(localUv, layerB), localDx, localDy);
-                cA = lerp(cA, cB, blend);
-            }
-            return cA;
+            layerA = baseLayer + getAnimLayerOffsetA(anim);
+            layerB = baseLayer + getAnimLayerOffsetB(anim);
+            blend = (anim.flags & ANIM_FLAG_INTERPOLATE_ENABLED) != 0u ? saturate(anim.blendFactor) : 0.0;
         }
     }
-    return g_ColorArrays[NonUniformResourceIndex(poolId)].SampleGrad(
-        float3(localUv, float(baseLayer)), localDx, localDy);
+    var cA = g_ColorArrays[NonUniformResourceIndex(poolId)].SampleGrad(
+        float3(localUv, float(layerA)), localDx, localDy);
+    if (blend > 0.001)
+    {
+        let cB = g_ColorArrays[NonUniformResourceIndex(poolId)].SampleGrad(
+            float3(localUv, float(layerB)), localDx, localDy);
+        cA = lerp(cA, cB, blend);
+    }
+    return cA;
 }
 
 public float4 sampleTieredColorLevel(
@@ -276,55 +299,47 @@ public float4 sampleTieredColorLevel(
     if (isTierBHandle(texHandle))
     {
         let slot = getTierBBindlessSlot(texHandle);
+        var uvA = atlasUv;
+        var uvB = atlasUv;
+        var blend = 0.0;
         if (animSlot != 0u)
         {
             let anim = animFrames[animSlot - 1u];
-            float2 uvA;
-            float2 uvB;
-            float blend;
             evalAnimFrameUvs(anim, localUv, uvA, uvB, blend);
-            var cA = slot == 0u
-                ? blockAtlas.SampleLevel(uvA, level)
-                : g_Textures[NonUniformResourceIndex(slot)].SampleLevel(uvA, level);
-            if (blend > 0.001)
-            {
-                let cB = slot == 0u
-                    ? blockAtlas.SampleLevel(uvB, level)
-                    : g_Textures[NonUniformResourceIndex(slot)].SampleLevel(uvB, level);
-                cA = lerp(cA, cB, blend);
-            }
-            return cA;
         }
-        if (slot == 0u)
+        var cA = sampleTierBColorLevel(slot, blockAtlas, g_Textures, uvA, level);
+        if (blend > 0.001)
         {
-            return blockAtlas.SampleLevel(atlasUv, level);
+            let cB = sampleTierBColorLevel(slot, blockAtlas, g_Textures, uvB, level);
+            cA = lerp(cA, cB, blend);
         }
-        return g_Textures[NonUniformResourceIndex(slot)].SampleLevel(atlasUv, level);
+        return cA;
     }
 
     let poolId = getTierAPoolId(texHandle);
     let baseLayer = getTierABaseLayer(texHandle);
+    var layerA = baseLayer;
+    var layerB = baseLayer;
+    var blend = 0.0;
     if (animSlot != 0u)
     {
         let anim = animFrames[animSlot - 1u];
         if (isAnimLayerMode(anim))
         {
-            let layerA = float(baseLayer + getAnimLayerOffsetA(anim));
-            var cA = g_ColorArrays[NonUniformResourceIndex(poolId)].SampleLevel(
-                float3(localUv, layerA), level);
-            let blend = (anim.flags & ANIM_FLAG_INTERPOLATE_ENABLED) != 0u ? saturate(anim.blendFactor) : 0.0;
-            if (blend > 0.001)
-            {
-                let layerB = float(baseLayer + getAnimLayerOffsetB(anim));
-                let cB = g_ColorArrays[NonUniformResourceIndex(poolId)].SampleLevel(
-                    float3(localUv, layerB), level);
-                cA = lerp(cA, cB, blend);
-            }
-            return cA;
+            layerA = baseLayer + getAnimLayerOffsetA(anim);
+            layerB = baseLayer + getAnimLayerOffsetB(anim);
+            blend = (anim.flags & ANIM_FLAG_INTERPOLATE_ENABLED) != 0u ? saturate(anim.blendFactor) : 0.0;
         }
     }
-    return g_ColorArrays[NonUniformResourceIndex(poolId)].SampleLevel(
-        float3(localUv, float(baseLayer)), level);
+    var cA = g_ColorArrays[NonUniformResourceIndex(poolId)].SampleLevel(
+        float3(localUv, float(layerA)), level);
+    if (blend > 0.001)
+    {
+        let cB = g_ColorArrays[NonUniformResourceIndex(poolId)].SampleLevel(
+            float3(localUv, float(layerB)), level);
+        cA = lerp(cA, cB, blend);
+    }
+    return cA;
 }
 
 public float sampleTieredAlphaGrad(
@@ -346,36 +361,33 @@ public float sampleTieredAlphaGrad(
     {
         let poolId = getTierAPoolId(alphaTexHandle);
         let baseLayer = getTierABaseLayer(alphaTexHandle);
+        var layerA = baseLayer;
+        var layerB = baseLayer;
+        var blend = 0.0;
         if (animSlot != 0u)
         {
             let anim = animFrames[animSlot - 1u];
             if (isAnimLayerMode(anim))
             {
-                let layerA = float(baseLayer + getAnimLayerOffsetA(anim));
-                var aA = g_AlphaArrays[NonUniformResourceIndex(poolId)].SampleGrad(
-                    float3(localUv, layerA), localDx, localDy);
-                let blend = (anim.flags & ANIM_FLAG_INTERPOLATE_ENABLED) != 0u ? saturate(anim.blendFactor) : 0.0;
-                if (blend > 0.001)
-                {
-                    let layerB = float(baseLayer + getAnimLayerOffsetB(anim));
-                    let aB = g_AlphaArrays[NonUniformResourceIndex(poolId)].SampleGrad(
-                        float3(localUv, layerB), localDx, localDy);
-                    aA = lerp(aA, aB, blend);
-                }
-                return aA;
+                layerA = baseLayer + getAnimLayerOffsetA(anim);
+                layerB = baseLayer + getAnimLayerOffsetB(anim);
+                blend = (anim.flags & ANIM_FLAG_INTERPOLATE_ENABLED) != 0u ? saturate(anim.blendFactor) : 0.0;
             }
         }
-        return g_AlphaArrays[NonUniformResourceIndex(poolId)].SampleGrad(
-            float3(localUv, float(baseLayer)), localDx, localDy);
+        var aA = g_AlphaArrays[NonUniformResourceIndex(poolId)].SampleGrad(
+            float3(localUv, float(layerA)), localDx, localDy);
+        if (blend > 0.001)
+        {
+            let aB = g_AlphaArrays[NonUniformResourceIndex(poolId)].SampleGrad(
+                float3(localUv, float(layerB)), localDx, localDy);
+            aA = lerp(aA, aB, blend);
+        }
+        return aA;
     }
 
     let handle = alphaTexHandle != ALPHA_HANDLE_NONE ? alphaTexHandle : colorTexHandle;
     let slot = isTierBHandle(handle) ? getTierBBindlessSlot(handle) : 0u;
-    if (slot == 0u)
-    {
-        return blockAtlas.SampleGrad(atlasUv, atlasDx, atlasDy).a;
-    }
-    return g_Textures[NonUniformResourceIndex(slot)].SampleGrad(atlasUv, atlasDx, atlasDy).a;
+    return sampleTierBColorGrad(slot, blockAtlas, g_Textures, atlasUv, atlasDx, atlasDy).a;
 }
 
 public float sampleTieredAlphaLevel(
@@ -394,34 +406,31 @@ public float sampleTieredAlphaLevel(
     {
         let poolId = getTierAPoolId(alphaTexHandle);
         let baseLayer = getTierABaseLayer(alphaTexHandle);
+        var layerA = baseLayer;
+        var layerB = baseLayer;
+        var blend = 0.0;
         if (animSlot != 0u)
         {
             let anim = animFrames[animSlot - 1u];
             if (isAnimLayerMode(anim))
             {
-                let layerA = float(baseLayer + getAnimLayerOffsetA(anim));
-                var aA = g_AlphaArrays[NonUniformResourceIndex(poolId)].SampleLevel(
-                    float3(localUv, layerA), level);
-                let blend = (anim.flags & ANIM_FLAG_INTERPOLATE_ENABLED) != 0u ? saturate(anim.blendFactor) : 0.0;
-                if (blend > 0.001)
-                {
-                    let layerB = float(baseLayer + getAnimLayerOffsetB(anim));
-                    let aB = g_AlphaArrays[NonUniformResourceIndex(poolId)].SampleLevel(
-                        float3(localUv, layerB), level);
-                    aA = lerp(aA, aB, blend);
-                }
-                return aA;
+                layerA = baseLayer + getAnimLayerOffsetA(anim);
+                layerB = baseLayer + getAnimLayerOffsetB(anim);
+                blend = (anim.flags & ANIM_FLAG_INTERPOLATE_ENABLED) != 0u ? saturate(anim.blendFactor) : 0.0;
             }
         }
-        return g_AlphaArrays[NonUniformResourceIndex(poolId)].SampleLevel(
-            float3(localUv, float(baseLayer)), level);
+        var aA = g_AlphaArrays[NonUniformResourceIndex(poolId)].SampleLevel(
+            float3(localUv, float(layerA)), level);
+        if (blend > 0.001)
+        {
+            let aB = g_AlphaArrays[NonUniformResourceIndex(poolId)].SampleLevel(
+                float3(localUv, float(layerB)), level);
+            aA = lerp(aA, aB, blend);
+        }
+        return aA;
     }
 
     let handle = alphaTexHandle != ALPHA_HANDLE_NONE ? alphaTexHandle : colorTexHandle;
     let slot = isTierBHandle(handle) ? getTierBBindlessSlot(handle) : 0u;
-    if (slot == 0u)
-    {
-        return blockAtlas.SampleLevel(atlasUv, level).a;
-    }
-    return g_Textures[NonUniformResourceIndex(slot)].SampleLevel(atlasUv, level).a;
+    return sampleTierBColorLevel(slot, blockAtlas, g_Textures, atlasUv, level).a;
 }

@@ -182,14 +182,17 @@ public struct TranslucentAlphaMeta
     public float2 tileSpan;
     public float vertAlpha;
     public float minAlpha;
-    public uint flags; // [0] isDyn, [1] tileRepeat, [2] applyUvBounds, [18:3] texSlot, [19] needsAlphaPrune
+    public uint texHandle;
+    public uint animSlot;
+    public uint flags; // [0] isDyn, [1] tileRepeat, [2] applyUvBounds, [3] needsAlphaPrune
 };
 
 public TranslucentAlphaMeta resolveTranslucentAlphaMetaWarp(
     uint primId,
     StructuredBuffer<SectionMeta> sectionMetas,
     StructuredBuffer<GeneralQuad> staticGeneralQuads,
-    StructuredBuffer<GeneralQuad> dynamicGeneralQuads)
+    StructuredBuffer<GeneralQuad> dynamicGeneralQuads,
+    StructuredBuffer<MaterialEntry> materials)
 {
     TranslucentAlphaMeta metaOut;
     if (WaveIsFirstLane())
@@ -205,7 +208,8 @@ public TranslucentAlphaMeta resolveTranslucentAlphaMetaWarp(
         let minAlpha = cutoffMode == ALPHA_CUTOFF_NONE
             ? (1.0 / 255.0)
             : (cutoffMode == ALPHA_CUTOFF_0_1 ? 0.1 : 0.5);
-        let texSlot = getGeneralTextureSlot(gq);
+        let texHandle = resolveGeneralTexHandle(gq, materials);
+        let animSlot = !isDynamic ? getMaterialAnimSlot(materials[getGeneralMaterialId(gq)]) : 0u;
         let needsAlphaPrune = !isGeneralTranslucentOpaqueAlpha(gq);
         metaOut.uvOrigin = gq.uvOrigin;
         metaOut.uvAxisU = gq.uvAxisU;
@@ -213,11 +217,12 @@ public TranslucentAlphaMeta resolveTranslucentAlphaMetaWarp(
         metaOut.tileSpan = tileSpan;
         metaOut.vertAlpha = float((gq.packedColor >> 24u) & 0xFFu) / 255.0;
         metaOut.minAlpha = minAlpha;
+        metaOut.texHandle = texHandle;
+        metaOut.animSlot = animSlot;
         metaOut.flags = (isDynamic ? 1u : 0u)
             | (tileRepeat ? 2u : 0u)
             | 4u
-            | ((texSlot & 0xFFFFu) << 3u)
-            | (needsAlphaPrune ? (1u << 19u) : 0u);
+            | (needsAlphaPrune ? 8u : 0u);
     }
     metaOut.uvOrigin = WaveReadLaneFirst(metaOut.uvOrigin);
     metaOut.uvAxisU = WaveReadLaneFirst(metaOut.uvAxisU);
@@ -225,18 +230,15 @@ public TranslucentAlphaMeta resolveTranslucentAlphaMetaWarp(
     metaOut.tileSpan = WaveReadLaneFirst(metaOut.tileSpan);
     metaOut.vertAlpha = WaveReadLaneFirst(metaOut.vertAlpha);
     metaOut.minAlpha = WaveReadLaneFirst(metaOut.minAlpha);
+    metaOut.texHandle = WaveReadLaneFirst(metaOut.texHandle);
+    metaOut.animSlot = WaveReadLaneFirst(metaOut.animSlot);
     metaOut.flags = WaveReadLaneFirst(metaOut.flags);
     return metaOut;
 }
 
-public uint getTranslucentAlphaTexSlot(TranslucentAlphaMeta meta)
-{
-    return (meta.flags >> 3u) & 0xFFFFu;
-}
-
 public bool isTranslucentAlphaPruneRequired(TranslucentAlphaMeta meta)
 {
-    return (meta.flags & (1u << 19u)) != 0u;
+    return (meta.flags & 8u) != 0u;
 }
 
 public float sampleTranslucentAlpha<TSampler : IGeneralAlbedoSampler>(
@@ -416,7 +418,6 @@ float3 sampleCutoutShellHoleFallbackRgb<TSampler : IGeneralAlbedoSampler>(
         float2(0.0, -radius),
         float2(0.0, radius)
     };
-    [unroll]
     for (int i = 0; i < 4; ++i)
     {
         let tapUv = clamp(safeUv + offsets[i], float2(0.08, 0.08), float2(0.92, 0.92));

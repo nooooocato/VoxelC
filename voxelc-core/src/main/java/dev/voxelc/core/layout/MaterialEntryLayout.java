@@ -19,6 +19,8 @@ public final class MaterialEntryLayout {
     public static final int MAX_TIER_A_POOLS = 64;
     /** Bit 31 flag in {@code colorTexHandle} / {@code alphaTexHandle} selecting Tier B {@code g_Tex2D}. */
     public static final int TIER_B_FLAG = 0x80000000;
+    /** Compile-time constant Tier B handle targeting slot 0 ({@code uBlockAtlas}). */
+    public static final int TIER_B_BLOCK_ATLAS_HANDLE = TIER_B_FLAG;
     /** Sentinel {@code alphaTexHandle} indicating no standalone alpha texture. */
     public static final int ALPHA_HANDLE_NONE = 0xFFFFFFFF;
 

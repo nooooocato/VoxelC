@@ -139,6 +139,11 @@ final class TranslucentShaderContractTest {
                         && alphaSampleIdx > pruneBranchIdx,
                 "raster_translucent.slang must check g_KDepth[3][quarterIdx] and pruneAlpha BEFORE solveScreenToPlaneUv and sampleTranslucentAlpha");
 
+        assertTrue(rtSrc.contains("TranslucentAlbedoSampler(alphaMeta.texHandle, alphaMeta.animSlot)"),
+                "raster_translucent.slang Stage 2 alpha pruning must pass Dual-Tier texHandle and animSlot");
+        assertFalse(rtSrc.contains("TranslucentAlbedoSampler(alphaTexSlot)"),
+                "raster_translucent.slang must not pass raw Tier B slot without TIER_B_FLAG into TranslucentAlbedoSampler");
+
         String typesSrc = Files.readString(
                 Path.of("src/main/resources/assets/voxelc/shaders/common/v2_types.slang"),
                 StandardCharsets.UTF_8);

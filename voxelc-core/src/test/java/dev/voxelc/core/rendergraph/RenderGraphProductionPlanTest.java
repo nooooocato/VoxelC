@@ -1,11 +1,17 @@
 package dev.voxelc.core.rendergraph;
 
+import dev.voxelc.api.DebugViewMode;
 import dev.voxelc.api.RenderStageId;
 import dev.voxelc.core.arena.ArenaPoolId;
+import dev.voxelc.core.telemetry.VulkanTimestampProfiler;
 import dev.voxelc.core.vulkan.compute.ComputePassId;
+import dev.voxelc.core.vulkan.runtime.ComputeOutputTarget;
+import dev.voxelc.core.vulkan.runtime.PushDescriptorWriter;
 import dev.voxelc.core.vulkan.runtime.ViewportSizing;
+import dev.voxelc.testutil.RecordingRenderGraphCommandSink;
 import java.util.List;
 import org.junit.jupiter.api.Test;
+import org.lwjgl.vulkan.VK10;
 import org.lwjgl.vulkan.VK13;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -162,6 +168,115 @@ class RenderGraphProductionPlanTest {
                 "hand_raster_translucent"
         ), ids);
         assertEquals(RenderStageId.PREPARE, findPass(compiledHand, "hand_pre_transfer").stage());
+    }
+
+    @Test
+    void runtimeStateTrackerMaintainsExactBarriersAndLayoutsAcrossDynamicSkips() {
+        RenderGraphExecutor executor = new RenderGraphExecutor(1920, 1080, false);
+        RecordingRenderGraphCommandSink sink = new RecordingRenderGraphCommandSink();
+        ComputeOutputTarget target = ComputeOutputTarget.externalDirect(
+                1001L, 1002L, 1003L, 1004L,
+                VK10.VK_IMAGE_LAYOUT_UNDEFINED, VK10.VK_IMAGE_LAYOUT_UNDEFINED,
+                VK10.VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK10.VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                ComputeOutputTarget.ColorPrecision.LDR_RGBA8);
+
+        // 1. Full shaded World frame with Phase 2 + Sky/Clouds + StaticGeneral + Dynamic
+        RenderGraphExecutor.ExecutionParams fullWorld = new RenderGraphExecutor.ExecutionParams(
+                DebugViewMode.SHADED, 64, 128, 0, true, true, true, false, target);
+        executor.executeWorld(fullWorld, sink);
+
+        // Verify intentional 0-barrier chains: no barrier before quad_setup_general, quad_setup_dynamic,
+        // raster_larrabee_cutout, or blit_general
+        assertEquals(0, sink.barrierCountBefore("phase1_quad_setup_general"));
+        assertEquals(0, sink.barrierCountBefore("phase1_quad_setup_dynamic"));
+        assertEquals(0, sink.barrierCountBefore("phase1_raster_larrabee_cutout"));
+        assertEquals(0, sink.barrierCountBefore("blit_general"));
+
+        // Verify fast-clear happened and blit_voxel transitioned TRANSFER_DST_OPTIMAL -> GENERAL
+        assertTrue(sink.fastClearedOutput());
+        assertEquals(VK10.VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                sink.imageOldLayoutBefore("blit_voxel", EngineGraphResource.OUT_COLOR));
+        assertEquals(VK10.VK_IMAGE_LAYOUT_GENERAL,
+                sink.imageNewLayoutBefore("blit_voxel", EngineGraphResource.OUT_COLOR));
+
+        // Verify Hi-Z layout transitions across Phase 1 & Phase 2
+        assertEquals(VK10.VK_IMAGE_LAYOUT_UNDEFINED,
+                sink.imageOldLayoutBefore("phase1_quad_setup", EngineGraphResource.HIZ_PYRAMID));
+        assertEquals(VK10.VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                sink.imageNewLayoutBefore("phase1_quad_setup", EngineGraphResource.HIZ_PYRAMID));
+        assertEquals(VK10.VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                sink.imageOldLayoutBefore("phase1_hiz_build_a", EngineGraphResource.HIZ_PYRAMID));
+        assertEquals(VK10.VK_IMAGE_LAYOUT_GENERAL,
+                sink.imageNewLayoutBefore("phase1_hiz_build_a", EngineGraphResource.HIZ_PYRAMID));
+        assertEquals(VK10.VK_IMAGE_LAYOUT_GENERAL,
+                sink.imageOldLayoutBefore("phase2_quad_setup", EngineGraphResource.HIZ_PYRAMID));
+        assertEquals(VK10.VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                sink.imageNewLayoutBefore("phase2_quad_setup", EngineGraphResource.HIZ_PYRAMID));
+
+        // Verify ENV_SKY_CLOUDS timestamp was emitted
+        assertTrue(sink.recordedTimestampPasses().contains(VulkanTimestampProfiler.Pass.ENV_SKY_CLOUDS));
+
+        // 2. Skip QUAD_SETUP_GENERAL, QUAD_SETUP_DYNAMIC, Phase 2, BLIT_GENERAL, and ENV_SKY_CLOUDS
+        sink.reset();
+        RenderGraphExecutor.ExecutionParams minimalWorld = new RenderGraphExecutor.ExecutionParams(
+                DebugViewMode.SHADED, 32, 0, 0, false, false, false, true, target);
+        executor.executeWorld(minimalWorld, sink);
+
+        assertFalse(sink.executedPasses().contains("phase1_quad_setup_general"));
+        assertFalse(sink.executedPasses().contains("phase1_quad_setup_dynamic"));
+        assertFalse(sink.executedPasses().contains("phase2_transfer"));
+        assertFalse(sink.executedPasses().contains("blit_general"));
+        assertFalse(sink.executedPasses().contains("env_sky_clouds"));
+        // phase1_hiz_build_a always transitions HIZ_PYRAMID from SHADER_READ_ONLY_OPTIMAL -> GENERAL
+        assertEquals(VK10.VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                sink.imageOldLayoutBefore("phase1_hiz_build_a", EngineGraphResource.HIZ_PYRAMID));
+        assertEquals(VK10.VK_IMAGE_LAYOUT_GENERAL,
+                sink.imageNewLayoutBefore("phase1_hiz_build_a", EngineGraphResource.HIZ_PYRAMID));
+        // RASTER_TRANSLUCENT still gets barrier from BLIT_VOXEL even though BLIT_GENERAL and ENV_SKY_CLOUDS were skipped
+        assertTrue(sink.barrierCountBefore("raster_translucent") > 0);
+
+        // 3. DebugViewMode.TILE_HEATMAP (no fast-clear; DEBUG_BLIT transitions from initialColorLayout -> GENERAL)
+        sink.reset();
+        ComputeOutputTarget steadyTarget = ComputeOutputTarget.externalDirect(
+                1001L, 1002L, 1003L, 1004L,
+                VK10.VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK10.VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                VK10.VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK10.VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                ComputeOutputTarget.ColorPrecision.LDR_RGBA8);
+        RenderGraphExecutor.ExecutionParams debugWorld = new RenderGraphExecutor.ExecutionParams(
+                DebugViewMode.TILE_HEATMAP, 32, 0, 0, true, false, false, true, steadyTarget);
+        executor.executeWorld(debugWorld, sink);
+
+        assertFalse(sink.fastClearedOutput());
+        assertEquals(VK10.VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                sink.imageOldLayoutBefore("debug_blit", EngineGraphResource.OUT_COLOR));
+        assertEquals(VK10.VK_IMAGE_LAYOUT_GENERAL,
+                sink.imageNewLayoutBefore("debug_blit", EngineGraphResource.OUT_COLOR));
+        assertEquals(VK10.VK_IMAGE_LAYOUT_GENERAL,
+                sink.imageOldLayoutBefore("present_transition", EngineGraphResource.OUT_COLOR));
+        assertEquals(VK10.VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                sink.imageNewLayoutBefore("present_transition", EngineGraphResource.OUT_COLOR));
+
+        // 4. Hand sub-frame emits HAND_SUBFRAME timestamp and transitions hand outputs cleanly
+        sink.reset();
+        RenderGraphExecutor.ExecutionParams handParams = new RenderGraphExecutor.ExecutionParams(
+                DebugViewMode.SHADED, 0, 12, 4, false, false, false, true, steadyTarget);
+        executor.executeHand(handParams, sink);
+
+        assertTrue(sink.recordedTimestampPasses().contains(VulkanTimestampProfiler.Pass.HAND_SUBFRAME));
+        assertTrue(sink.fastClearedOutput());
+        assertEquals(VK10.VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                sink.imageOldLayoutBefore("hand_blit_general", EngineGraphResource.OUT_COLOR));
+        assertEquals(VK10.VK_IMAGE_LAYOUT_GENERAL,
+                sink.imageNewLayoutBefore("hand_blit_general", EngineGraphResource.OUT_COLOR));
+    }
+
+    @Test
+    void pushDescriptorScratchStoresPerBindingImageLayouts() {
+        PushDescriptorWriter.DescriptorScratch scratch = PushDescriptorWriter.scratch()
+                .sampler(11L, 21L, VK10.VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL)
+                .sampler(12L, 22L, VK10.VK_IMAGE_LAYOUT_GENERAL);
+        assertEquals(VK10.VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, scratch.samplerLayout(0));
+        assertEquals(VK10.VK_IMAGE_LAYOUT_GENERAL, scratch.samplerLayout(1));
     }
 
     private static void assertIndirectOffset(

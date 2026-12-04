@@ -3,9 +3,12 @@ package dev.voxelc.core.vulkan.runtime;
 import dev.voxelc.core.arena.ArenaPoolId;
 import dev.voxelc.core.vulkan.compute.ComputePassId;
 import dev.voxelc.core.vulkan.compute.DescriptorPlan;
+import org.lwjgl.vulkan.VK10;
 
 /**
- * Resolves and pushes descriptor bindings for {@link VulkanFrameExecutor} compute passes.
+ * Resolves and pushes descriptor bindings for {@link VulkanFrameExecutor} and
+ * {@link dev.voxelc.core.rendergraph.RenderGraphExecutor} compute passes, including
+ * two-stage merged SPD {@code HIZ_BUILD} multi-mip storage images and per-binding sampler layouts.
  */
 final class VulkanFrameDescriptorBinder {
 
@@ -16,18 +19,28 @@ final class VulkanFrameDescriptorBinder {
             VulkanFrameExecutor.FrameRecordContext ctx,
             ComputePassId passId,
             boolean imageSamplersAreReadOnly) {
+        int hiZLayout = imageSamplersAreReadOnly
+                ? VK10.VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL
+                : VK10.VK_IMAGE_LAYOUT_GENERAL;
+        pushPlanDescriptors(ctx, passId, -1, hiZLayout);
+    }
+
+    static void pushPlanDescriptors(
+            VulkanFrameExecutor.FrameRecordContext ctx,
+            ComputePassId passId,
+            int hiZStage,
+            int hiZSamplerLayout) {
         DescriptorPlan plan = passId.descriptorPlan();
         PushDescriptorWriter.DescriptorScratch scratch = PushDescriptorWriter.scratch();
         for (DescriptorPlan.DescriptorBinding binding : plan.bindings()) {
             switch (binding.type()) {
                 case STORAGE_BUFFER -> scratch.ssbo(resolveSsbo(binding.name(), ctx));
-                case COMBINED_IMAGE_SAMPLER -> resolveSampler(binding.name(), ctx, scratch);
-                case STORAGE_IMAGE -> scratch.storageImg(resolveStorageImage(binding.name(), ctx));
+                case COMBINED_IMAGE_SAMPLER -> resolveSampler(binding.name(), ctx, scratch, hiZSamplerLayout);
+                case STORAGE_IMAGE -> scratch.storageImg(resolveStorageImage(binding.name(), ctx, hiZStage));
             }
         }
         long bindlessSet = plan.usesBindlessSet1() ? ctx.bindlessDescriptorSet() : 0L;
-        PushDescriptorWriter.pushDescriptors(
-                ctx.cmd(), ctx.pipelines().get(passId), scratch, imageSamplersAreReadOnly, bindlessSet);
+        PushDescriptorWriter.pushDescriptors(ctx.cmd(), ctx.pipelines().get(passId), scratch, bindlessSet);
     }
 
     static boolean isKnownDescriptorBinding(DescriptorPlan.BindingType type, String name) {
@@ -87,21 +100,46 @@ final class VulkanFrameDescriptorBinder {
     private static void resolveSampler(
             String name,
             VulkanFrameExecutor.FrameRecordContext ctx,
-            PushDescriptorWriter.DescriptorScratch scratch) {
+            PushDescriptorWriter.DescriptorScratch scratch,
+            int hiZSamplerLayout) {
         switch (name) {
-            case "hiZSampler" -> scratch.sampler(ctx.vr().hizPyramid().fullView(), ctx.vr().hizPyramid().sampler());
-            case "uBlockAtlas" -> scratch.sampler(ctx.atlasView(), ctx.atlasSmp());
-            case "uLightmap", "g_Lightmap" -> scratch.sampler(ctx.lmView(), ctx.lmSmp());
+            case "hiZSampler" -> scratch.sampler(
+                    ctx.vr().hizPyramid().fullView(),
+                    ctx.vr().hizPyramid().sampler(),
+                    hiZSamplerLayout);
+            case "uBlockAtlas" -> scratch.sampler(
+                    ctx.atlasView(),
+                    ctx.atlasSmp(),
+                    VK10.VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+            case "uLightmap", "g_Lightmap" -> scratch.sampler(
+                    ctx.lmView(),
+                    ctx.lmSmp(),
+                    VK10.VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
             default -> throw new IllegalArgumentException("Unknown sampler descriptor binding: " + name);
         }
     }
 
-    private static long resolveStorageImage(String name, VulkanFrameExecutor.FrameRecordContext ctx) {
+    private static long resolveStorageImage(
+            String name, VulkanFrameExecutor.FrameRecordContext ctx, int hiZStage) {
         return switch (name) {
             case "uOutColor", "g_SceneColor" -> ctx.target().colorView();
             case "uOutDepth", "g_SceneDepth" -> ctx.target().depthView();
+            case "srcMip" -> hiZMipView(ctx, hiZStage == 1 ? 4 : 0);
+            case "dstMip0" -> hiZMipView(ctx, hiZStage == 1 ? 5 : 0);
+            case "dstMip1" -> hiZMipView(ctx, hiZStage == 1 ? 6 : 1);
+            case "dstMip2" -> hiZMipView(ctx, hiZStage == 1 ? 7 : 2);
+            case "dstMip3" -> hiZMipView(ctx, hiZStage == 1 ? 8 : 3);
+            case "dstMip4" -> hiZMipView(ctx, hiZStage == 1 ? 9 : 4);
+            case "dstMip5" -> hiZMipView(ctx, hiZStage == 1 ? 10 : 4);
+            case "dstMip6" -> hiZMipView(ctx, hiZStage == 1 ? 11 : 4);
             default -> throw new IllegalArgumentException("Unknown storage image descriptor binding: " + name);
         };
+    }
+
+    private static long hiZMipView(VulkanFrameExecutor.FrameRecordContext ctx, int mip) {
+        long[] mipViews = ctx.vr().hizPyramid().mipViews();
+        int lastMip = Math.max(0, mipViews.length - 1);
+        return mipViews[Math.min(mip, lastMip)];
     }
 
     static long poolOrFallback(VmaVulkanRuntime runtime, ArenaPoolId pool, long fallback) {

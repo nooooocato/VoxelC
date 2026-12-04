@@ -1,0 +1,216 @@
+package dev.voxelc.testutil;
+
+import dev.voxelc.core.rendergraph.EngineGraphResource;
+import dev.voxelc.core.rendergraph.RenderGraphCommandSink;
+import dev.voxelc.core.rendergraph.RuntimeResourceStateTracker;
+import dev.voxelc.core.telemetry.VulkanTimestampProfiler;
+import dev.voxelc.core.vulkan.compute.ComputePassId;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
+/**
+ * Headless {@link RenderGraphCommandSink} recording executed passes, Synchronization2 barriers,
+ * exact per-resource image layout transitions, dispatches, push constants, and timestamps for tests.
+ */
+public final class RecordingRenderGraphCommandSink implements RenderGraphCommandSink {
+
+    public record RecordedImageBarrier(
+            long imageHandle,
+            long srcStageMask,
+            long srcAccessMask,
+            long dstStageMask,
+            long dstAccessMask,
+            int oldLayout,
+            int newLayout
+    ) {
+    }
+
+    public record RecordedCommand(String type, String passId, ComputePassId computePassId, long arg0, long arg1) {
+    }
+
+    private final List<String> executedPasses = new ArrayList<>();
+    private final Map<String, Integer> barriersBeforePass = new LinkedHashMap<>();
+    private final Map<String, List<RecordedImageBarrier>> imageBarriersByPass = new LinkedHashMap<>();
+    private final List<VulkanTimestampProfiler.Pass> recordedTimestamps = new ArrayList<>();
+    private final List<RecordedCommand> commands = new ArrayList<>();
+    private String currentPassId;
+    private boolean fastCleared;
+    private boolean phase2Transferred;
+
+    private final RuntimeResourceStateTracker.ResourceHandleTable handleTable =
+            new RuntimeResourceStateTracker.ResourceHandleTable() {
+                @Override
+                public long handle(int resourceOrdinal) {
+                    return 0x10000L + resourceOrdinal;
+                }
+
+                @Override
+                public int mipLevels(int resourceOrdinal) {
+                    return EngineGraphResource.values()[resourceOrdinal].mipmapped() ? 11 : 1;
+                }
+
+                @Override
+                public int aspectMask(int resourceOrdinal) {
+                    return 1; // VK_IMAGE_ASPECT_COLOR_BIT
+                }
+            };
+
+    public void reset() {
+        executedPasses.clear();
+        barriersBeforePass.clear();
+        imageBarriersByPass.clear();
+        recordedTimestamps.clear();
+        commands.clear();
+        currentPassId = null;
+        fastCleared = false;
+        phase2Transferred = false;
+    }
+
+    @Override
+    public RuntimeResourceStateTracker.ResourceHandleTable handleTable() {
+        return handleTable;
+    }
+
+    @Override
+    public void emitSync2Barriers(
+            int bufCount,
+            long[] bufHandles,
+            long[] bufSrcStage,
+            long[] bufSrcAccess,
+            long[] bufDstStage,
+            long[] bufDstAccess,
+            int imgCount,
+            long[] imgHandles,
+            long[] imgSrcStage,
+            long[] imgSrcAccess,
+            long[] imgDstStage,
+            long[] imgDstAccess,
+            int[] imgOldLayout,
+            int[] imgNewLayout,
+            int[] imgMipLevels,
+            int[] imgAspectMasks
+    ) {
+        if (currentPassId == null) {
+            return;
+        }
+        barriersBeforePass.merge(currentPassId, bufCount + imgCount, Integer::sum);
+        if (imgCount > 0) {
+            List<RecordedImageBarrier> list = imageBarriersByPass.computeIfAbsent(
+                    currentPassId, _ -> new ArrayList<>());
+            for (int i = 0; i < imgCount; i++) {
+                list.add(new RecordedImageBarrier(
+                        imgHandles[i], imgSrcStage[i], imgSrcAccess[i],
+                        imgDstStage[i], imgDstAccess[i],
+                        imgOldLayout[i], imgNewLayout[i]));
+            }
+        }
+    }
+
+    @Override
+    public void onPassBoundary(String passId, boolean begin) {
+        if (begin) {
+            currentPassId = passId;
+            if (!"present_transition".equals(passId)) {
+                executedPasses.add(passId);
+            }
+            barriersBeforePass.putIfAbsent(passId, 0);
+        } else {
+            currentPassId = null;
+        }
+    }
+
+    @Override
+    public void timestamp(VulkanTimestampProfiler.Pass pass, boolean isStart) {
+        if (isStart) {
+            recordedTimestamps.add(pass);
+        }
+    }
+
+    @Override
+    public void performPreFrameTransfers(boolean isHand) {
+        commands.add(new RecordedCommand("PRE_TRANSFER", currentPassId, null, isHand ? 1L : 0L, 0L));
+    }
+
+    @Override
+    public void performPhase2Transfers() {
+        phase2Transferred = true;
+        commands.add(new RecordedCommand("PHASE2_TRANSFER", currentPassId, null, 0L, 0L));
+    }
+
+    @Override
+    public void fastClearColorAndDepth(long colorImage, long depthImage) {
+        fastCleared = true;
+        commands.add(new RecordedCommand("FAST_CLEAR", currentPassId, null, colorImage, depthImage));
+    }
+
+    @Override
+    public void pushDescriptors(ComputePassId passId, int hiZStage, int hiZSamplerLayout) {
+        commands.add(new RecordedCommand("PUSH_DESC", currentPassId, passId, hiZStage, hiZSamplerLayout));
+    }
+
+    @Override
+    public void pushConstants2i(ComputePassId passId, int p0, int p1) {
+        commands.add(new RecordedCommand("PUSH_CONST_2I", currentPassId, passId, p0, p1));
+    }
+
+    @Override
+    public void pushConstants6i(ComputePassId passId, int p0, int p1, int p2, int p3, int p4, int p5) {
+        commands.add(new RecordedCommand("PUSH_CONST_6I", currentPassId, passId, p0, p3));
+    }
+
+    @Override
+    public void dispatch(int x, int y, int z) {
+        commands.add(new RecordedCommand("DISPATCH", currentPassId, null, x, y));
+    }
+
+    @Override
+    public void dispatchIndirect(long indirectBuffer, long byteOffset) {
+        commands.add(new RecordedCommand("DISPATCH_INDIRECT", currentPassId, null, indirectBuffer, byteOffset));
+    }
+
+    public List<String> executedPasses() {
+        return List.copyOf(executedPasses);
+    }
+
+    public int barrierCountBefore(String passId) {
+        return barriersBeforePass.getOrDefault(passId, 0);
+    }
+
+    public boolean fastClearedOutput() {
+        return fastCleared;
+    }
+
+    public boolean phase2Transferred() {
+        return phase2Transferred;
+    }
+
+    public List<VulkanTimestampProfiler.Pass> recordedTimestampPasses() {
+        return List.copyOf(recordedTimestamps);
+    }
+
+    public List<RecordedCommand> commands() {
+        return List.copyOf(commands);
+    }
+
+    public int imageOldLayoutBefore(String passId, EngineGraphResource resource) {
+        return findImageBarrier(passId, resource).oldLayout();
+    }
+
+    public int imageNewLayoutBefore(String passId, EngineGraphResource resource) {
+        return findImageBarrier(passId, resource).newLayout();
+    }
+
+    private RecordedImageBarrier findImageBarrier(String passId, EngineGraphResource resource) {
+        long expectedHandle = handleTable.handle(resource.ordinal());
+        List<RecordedImageBarrier> list = imageBarriersByPass.getOrDefault(passId, List.of());
+        for (RecordedImageBarrier b : list) {
+            if (b.imageHandle() == expectedHandle) {
+                return b;
+            }
+        }
+        throw new AssertionError("No image barrier for " + resource + " before pass " + passId
+                + " (found: " + list + ")");
+    }
+}

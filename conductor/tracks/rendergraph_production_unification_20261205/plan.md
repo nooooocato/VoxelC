@@ -18,11 +18,11 @@
 - [x] Task: 切换 `VulkanFrameExecutor` 至 `FrameDispatchRequest` / `HandSubFrameRequest` 并更新契约单测 (`fcbeaf9`)
   - [x] 编写基于 `testFixtures` 命令录制器的失败单测验证 World 主帧（含 `mode.isShaded()` 硬件快清、Phase 1/2 双级 SPD Hi-Z、条件 `BLIT_GENERAL`、Sky/Clouds）与 Hand 子帧完整录制序列
   - [x] 重构 `VulkanFrameExecutor`（705 行 → `< 400` 行），删除 0 调用的 18/19 参重载，保留 20 参 `recordFrame` 与 17 参 `recordDynamicSubFrame` 5 行 `@Deprecated(forRemoval = true)` 转发壳供并行期的 `voxelc-adapter` 编译；将 5 个脆弱源码字符串匹配测试（`ShadingAndLightGridContractTest`、`Tier1MicroArchContractTest`、`PerQuadHiZCullingContractTest`、`Phase6ZeroContractPerfTest`、`Tier2HiZAndSamplerMinmaxContractTest`）升级为行为录制断言（行为录制断言已落入 `RenderGraphProductionPlanTest`，`core/shader/**` 按并行写隔离保留临时锚点待 Track E 收敛清理）
-- [~] Task: 连根删除 6 个零调用死类并收口 `RenderResourceRegistry`
-  - [~] 将 `ComputeDispatchAndDescriptorPlanTest` 中有效断言迁入 `RenderGraphProductionPlanTest`，彻底删除 `ComputeDispatchTemplate`、`ComputePassRecorder`、`ComputePipelineRegistry`、`ComputePipelineHandle`、重名的 `vulkan.compute.ShaderReloadState`（共 925 行）及 `StagingTransferBuffer`（127 行）
-  - [ ] 为 `RenderResourceRegistry` 补齐 3 帧延迟回收并接入运行时（若无需独立注册表则一并退役），确保 `rendergraph/` 内零悬空类
-- [ ] Task: 修复 `VulkanDynamicQuadRing` 与 `DynamicQuadRingBuffer` 全部 5 处缺陷
-  - [ ] 编写失败单测覆盖：同帧多次 `uploadSlotRange` 多区域拷贝队列不相互覆盖、外部 direct `ByteBuffer`（非映射槽地址）不漏拷贝、`DynamicQuadRingBuffer.rebindBackend()` 激活 `mapSlot` ReBAR 直写、以及 `beginFrame(frameIndex)` 在 0 图元帧推进 `activeSlot` 并清空陈旧拷贝项
+- [x] Task: 连根删除 6 个零调用死类并收口 `RenderResourceRegistry` (`603a6cf`)
+  - [x] 将 `ComputeDispatchAndDescriptorPlanTest` 中有效断言迁入 `RenderGraphProductionPlanTest`，彻底删除 `ComputeDispatchTemplate`、`ComputePassRecorder`、`ComputePipelineRegistry`、`ComputePipelineHandle`、重名的 `vulkan.compute.ShaderReloadState`（共 925 行）及 `StagingTransferBuffer`（127 行）
+  - [x] 为 `RenderResourceRegistry` 补齐 3 帧延迟回收并接入运行时（若无需独立注册表则一并退役），确保 `rendergraph/` 内零悬空类
+- [~] Task: 修复 `VulkanDynamicQuadRing` 与 `DynamicQuadRingBuffer` 全部 5 处缺陷
+  - [~] 编写失败单测覆盖：同帧多次 `uploadSlotRange` 多区域拷贝队列不相互覆盖、外部 direct `ByteBuffer`（非映射槽地址）不漏拷贝、`DynamicQuadRingBuffer.rebindBackend()` 激活 `mapSlot` ReBAR 直写、以及 `beginFrame(frameIndex)` 在 0 图元帧推进 `activeSlot` 并清空陈旧拷贝项
   - [ ] 实现上述修复并将 `appendQuadRaw` 过期参数名更正为 `bakedShadeOrAux` / `auxFlags`
 - [ ] Task: Phase Verification & Checkpoint (Refer to `conductor/workflow.md`)
   - [ ] 运行 `./gradlew test` 确认全仓零回归

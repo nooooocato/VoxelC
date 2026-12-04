@@ -3,11 +3,11 @@
 ## Phase 1: 按需 Sidecar（置换 `RASTER_TRANSLUCENT` 死绑定）与四 Pass 零额外绑定 1D 拉伸链统一
 *Goal: 删除 `cutout_lod.slang` 1..15 全表扫描与猜 UV 补丁，用 `RasterQuad` 4-bit `span` 实现 `raster_larrabee` 零额外绑定拉伸链平铺，保证 `blit_general` 光照/雾坐标与 mip 完全一致。*
 
-- [ ] Task: 绑定 `staticGeneralLodSidecars`、移除 `RASTER_TRANSLUCENT` 死 `uHiZSampler` 并恢复精确 `pid` 门控
-  - [ ] 编写失败 Shader 契约测试（升级 `ShaderDescriptorBindingParityTest` 校验 SPIR-V `OpName`）覆盖：清晰 `glass_inner` 不被错误实心化、水流与染色玻璃各自独立 `solidifyDist`、非树叶外壳 Cutout 不触发 4–6× 孔洞 RGB 回退、`RASTER_TRANSLUCENT` Set 0 保持 `< 19` 绑定
-  - [ ] 更新 `ComputePassId`（`BLIT_GENERAL`、`DEBUG_BLIT`、`RASTER_TRANSLUCENT` 加 `staticGeneralLodSidecars`，`RASTER_TRANSLUCENT` 删 0 引用的 `hiZSampler`），在 `resolveGeneralQuad*` 内以 `!isDynamic && hasGeneralLodSidecar(gq)`（配合 `WaveReadLaneFirst` 合并）单次读取并按值传递 `sidecarLodMeta`，删除 `cutout_lod.slang` 1..15 全表扫描并恢复 `isSidecarSolidifyPreblend` / `LOD_ACTION_HOLE_RGB_FALLBACK` / `ALPHA_CUTOFF_0_1` 门控
-- [ ] Task: 通过 `RasterQuad` 4-bit `span` 统一 `quad_setup_general` / `raster_larrabee` / `blit_general` / `debug_blit` 拉伸链
-  - [ ] 编写失败契约测试覆盖拉伸链（`span = 1..4`）在 `quad_setup_general` 微图元、`raster_larrabee` Cutout Alpha 测试、`blit_general` 着色（含跨 3 格的 `sectionLocalPos` 光照与 `camRelPos` 雾坐标精确性及统一 `capAniso = !isStretched`）与 `debug_blit` 线框的一致性
+- [x] Task: 绑定 `staticGeneralLodSidecars`、移除 `RASTER_TRANSLUCENT` 死 `uHiZSampler` 并恢复精确 `pid` 门控 (580aeb4)
+  - [x] 编写失败 Shader 契约测试（升级 `ShaderDescriptorBindingParityTest` 校验 SPIR-V `OpName`）覆盖：清晰 `glass_inner` 不被错误实心化、水流与染色玻璃各自独立 `solidifyDist`、非树叶外壳 Cutout 不触发 4–6× 孔洞 RGB 回退、`RASTER_TRANSLUCENT` Set 0 保持 `< 19` 绑定
+  - [x] 更新 `ComputePassId`（`BLIT_GENERAL`、`DEBUG_BLIT`、`RASTER_TRANSLUCENT` 加 `staticGeneralLodSidecars`，`RASTER_TRANSLUCENT` 删 0 引用的 `hiZSampler`），在 `resolveGeneralQuad*` 内以 `!isDynamic && hasGeneralLodSidecar(gq)`（配合 `WaveReadLaneFirst` 合并）单次读取并按值传递 `sidecarLodMeta`，删除 `cutout_lod.slang` 1..15 全表扫描并恢复 `isSidecarSolidifyPreblend` / `LOD_ACTION_HOLE_RGB_FALLBACK` / `ALPHA_CUTOFF_0_1` 门控
+- [~] Task: 通过 `RasterQuad` 4-bit `span` 统一 `quad_setup_general` / `raster_larrabee` / `blit_general` / `debug_blit` 拉伸链
+  - [~] 编写失败契约测试覆盖拉伸链（`span = 1..4`）在 `quad_setup_general` 微图元、`raster_larrabee` Cutout Alpha 测试、`blit_general` 着色（含跨 3 格的 `sectionLocalPos` 光照与 `camRelPos` 雾坐标精确性及统一 `capAniso = !isStretched`）与 `debug_blit` 线框的一致性
   - [ ] 在 `RasterQuad.rasterFlags[22:19]`（清理 0 调用 `getRasterMaterialId`）与 `QuadHomography` 编码 `(spanU - 1, spanV - 1)`，同步更新 `blit_general` / `debug_blit` 中拉伸后的 `(gq.origin, gq.edgeU, gq.edgeV, originCamRel)`，删除 `uv < 0 || uv > 1` 猜测补丁、死分支 `!inUnitUv` 与废弃 `applyStream1ChainStretchIfNeeded` / `resolveActiveGeneralQuadCount`
 - [ ] Task: Phase Verification & Checkpoint (Refer to `conductor/workflow.md`)
   - [ ] 运行 `ShaderDescriptorBindingParityTest` 与 `ShaderStaticMetricsReportTest`（确认 `BLIT_GENERAL <= 76`、`RASTER_TRANSLUCENT <= 96`、全 Pass `0/0` spill）

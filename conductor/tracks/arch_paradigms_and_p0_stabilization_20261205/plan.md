@@ -37,10 +37,10 @@
 - [x] Task: 冻结 `dev.voxelc.api.host` 4-Port 纯 JDK 25 契约与 `VulkanHostGraphicsPort` (60e8e12)
   - [x] 编写纯 JDK 25 单测验证 `HostWorldPort`、`HostModelPort`、`HostGraphicsPort`（含 `CUSTOM_STORAGE_IMAGE_USAGE_BIT`、`SamplerImageHandles`、`HostResolveTargetDesc`）与 `HostClientPort`（前向兼容 `world_streaming_lod_v4`）
   - [x] 在 `voxelc-api` 落地 4-Port 接口，并在 `voxelc-core` 定义 `VulkanHostGraphicsPort extends HostGraphicsPort`（保留完整 LWJGL `VkDevice` 扩展函数表能力）
-- [~] Task: 扩展 19-Pass 遥测契约并拆分 `DiagnosticsSpiBridge`（含真实跨 ClassLoader 测试）
-  - [ ] 将 `FrameTelemetryRecord.PASS_COUNT` 从 `17` 扩至 `19`（新增 `ENV_SKY_CLOUDS` 计入总耗时、`HAND_SUBFRAME` 设 `includedInGpuTotal = false`），同步更新 `VulkanTimestampProfiler`（`36` queries/frame）、`DetailedF7HudFormatter` 与 `charts.js`
-  - [ ] 将 5 个 `Foreign*` 代理类拆出 `DiagnosticsSpiBridge.java`（`< 300` 行），修复第 242 行 `getConstructors()[0]` 为 `findRecordConstructor`，并在 `DiagnosticsSpiTest` 新增真实 child-first `URLClassLoader` 隔离测试覆盖全部 5 个 `Foreign*` 代理
-- [ ] Task: 下沉 `Oct16NormalCodec` 与 `Stream1QuadList` 至 `voxelc-core`
+- [x] Task: 扩展 19-Pass 遥测契约并拆分 `DiagnosticsSpiBridge`（含真实跨 ClassLoader 测试） (045de30)
+  - [x] 将 `FrameTelemetryRecord.PASS_COUNT` 从 `17` 扩至 `19`（新增 `ENV_SKY_CLOUDS` 计入总耗时、`HAND_SUBFRAME` 设 `includedInGpuTotal = false`），同步更新 `VulkanTimestampProfiler`（`36` queries/frame）、`DetailedF7HudFormatter` 与 `charts.js`
+  - [x] 将 5 个 `Foreign*` 代理类拆出 `DiagnosticsSpiBridge.java`（`< 300` 行），修复第 242 行 `getConstructors()[0]` 为 `findRecordConstructor`，并在 `DiagnosticsSpiTest` 新增真实 child-first `URLClassLoader` 隔离测试覆盖全部 5 个 `Foreign*` 代理
+- [~] Task: 下沉 `Oct16NormalCodec` 与 `Stream1QuadList` 至 `voxelc-core`
   - [ ] 编写单测并在 `voxelc-core` 落地 `Oct16NormalCodec`（复用给 `GeneralQuadLodEncoder`）与 `Stream1QuadList`（接入 `QuadLodBaker`、`HorizontalChainLodBaker` 与 3 参 `SectionMetaLayout.computeSortedBounds`），为 Track C 锁定纯 `voxelc-adapter` 写边界
 - [ ] Task: Phase Verification & Checkpoint (Refer to `conductor/workflow.md`)
   - [ ] 运行全 6 模块 `./gradlew build`、`ShaderStaticMetricsReportTest` 与 6 模块 `npx jscpd`（`< 3%`）

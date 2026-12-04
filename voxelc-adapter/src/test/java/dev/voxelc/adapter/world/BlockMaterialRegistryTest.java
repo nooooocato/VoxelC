@@ -1,5 +1,6 @@
 package dev.voxelc.adapter.world;
 
+import dev.voxelc.api.contract.PackedTextureHandle;
 import dev.voxelc.core.layout.MaterialEntryLayout;
 import java.util.List;
 import net.minecraft.client.renderer.block.dispatch.BlockStateModelPart;
@@ -123,8 +124,8 @@ final class BlockMaterialRegistryTest {
         int sideId = registry.registerDirect(
                 MaterialEntryLayout.TINT_GRASS_SIDE,
                 overlayId,
-                java.util.List.of(new dev.voxelc.core.material.MaterialTable.WeightedVariantInput(
-                        0.25f, 0f, 0.5f, 0.25f, 0, MaterialEntryLayout.packTierBHandle(0), 1)));
+                java.util.List.of(dev.voxelc.core.material.MaterialTable.WeightedVariantInput.blockAtlas(
+                        0.25f, 0f, 0.5f, 0.25f, 0, 1)));
         assertEquals(2, sideId);
         assertEquals(overlayId, registry.entry(sideId).overlayMatId());
     }
@@ -133,7 +134,7 @@ final class BlockMaterialRegistryTest {
     void sharedSingletonSentinelEntryHasTierBBlockAtlasHandle() {
         MaterialEntryLayout.MaterialEntry sentinel = BlockMaterialRegistry.shared().entry(0);
         org.junit.jupiter.api.Assertions.assertNotNull(sentinel);
-        assertEquals(MaterialEntryLayout.TIER_B_BLOCK_ATLAS_HANDLE, sentinel.colorTexHandle(),
+        assertEquals(PackedTextureHandle.blockAtlas(), sentinel.colorTexHandle(),
                 "SHARED sentinel entry 0 must have Tier B block-atlas handle (guards static init order)");
     }
 
@@ -165,7 +166,7 @@ final class BlockMaterialRegistryTest {
         });
         org.junit.jupiter.api.Assertions.assertNotNull(captured[0]);
         org.junit.jupiter.api.Assertions.assertNotNull(captured[1]);
-        int expectedTierB = MaterialEntryLayout.packTierBHandle(0);
+        PackedTextureHandle expectedTierB = PackedTextureHandle.blockAtlas();
         for (int id : new int[]{0, matId}) {
             MaterialEntryLayout.MaterialEntry entry = MaterialEntryLayout.readFrom(
                     captured[0], id * MaterialEntryLayout.BYTE_SIZE);

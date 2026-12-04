@@ -1,5 +1,6 @@
 package dev.voxelc.core.material;
 
+import dev.voxelc.api.contract.PackedTextureHandle;
 import dev.voxelc.core.layout.MaterialEntryLayout;
 import dev.voxelc.core.layout.MaterialVariantLayout;
 
@@ -33,10 +34,11 @@ public final class MaterialTable {
     public record WeightedVariantInput(
             float uvMinU, float uvMinV,
             float uvMaxU, float uvMaxV,
-            int uvTransform, int colorTexHandle,
+            int uvTransform, PackedTextureHandle colorTexHandle,
             int weight
     ) {
         public WeightedVariantInput {
+            Objects.requireNonNull(colorTexHandle, "colorTexHandle").requireColorHandle();
             if (weight < 1) {
                 throw new IllegalArgumentException("weight must be >= 1, got " + weight);
             }
@@ -47,7 +49,7 @@ public final class MaterialTable {
                 float uvMinU, float uvMinV, float uvMaxU, float uvMaxV, int uvTransform, int weight) {
             return new WeightedVariantInput(
                     uvMinU, uvMinV, uvMaxU, uvMaxV, uvTransform,
-                    MaterialEntryLayout.TIER_B_BLOCK_ATLAS_HANDLE, weight);
+                    PackedTextureHandle.blockAtlas(), weight);
         }
 
         /** Creates a Tier B bindless {@code g_Tex2D} variant targeting {@code bindlessSlot}. */
@@ -56,7 +58,7 @@ public final class MaterialTable {
                 int uvTransform, int bindlessSlot, int weight) {
             return new WeightedVariantInput(
                     uvMinU, uvMinV, uvMaxU, uvMaxV, uvTransform,
-                    MaterialEntryLayout.packTierBHandle(bindlessSlot), weight);
+                    PackedTextureHandle.tierB(bindlessSlot), weight);
         }
 
         /** Creates a Tier A {@code Sampler2DArray} variant targeting {@code (arrayPoolId, baseLayer)}. */
@@ -65,7 +67,7 @@ public final class MaterialTable {
                 int uvTransform, int arrayPoolId, int baseLayer, int weight) {
             return new WeightedVariantInput(
                     uvMinU, uvMinV, uvMaxU, uvMaxV, uvTransform,
-                    MaterialEntryLayout.packTierAHandle(arrayPoolId, baseLayer), weight);
+                    PackedTextureHandle.tierA(arrayPoolId, baseLayer), weight);
         }
     }
 
@@ -79,7 +81,7 @@ public final class MaterialTable {
             int tintType,
             int flags,
             int overlayMatId,
-            int colorTexHandle,
+            PackedTextureHandle colorTexHandle,
             int animSlot,
             int macroMaskId,
             List<WeightedVariantInput> weighted
@@ -89,7 +91,7 @@ public final class MaterialTable {
                 flags,
                 overlayMatId,
                 colorTexHandle,
-                MaterialEntryLayout.ALPHA_HANDLE_NONE,
+                PackedTextureHandle.alphaNone(),
                 animSlot,
                 macroMaskId,
                 weighted
@@ -102,8 +104,8 @@ public final class MaterialTable {
      * @param tintType       tint type ({@code 0..6})
      * @param flags          packed {@code MaterialEntry.flags}
      * @param overlayMatId   overlay material ID ({@code 0 = none})
-     * @param colorTexHandle packed Tier A/B color texture handle
-     * @param alphaTexHandle packed Tier A/B alpha texture handle ({@link MaterialEntryLayout#ALPHA_HANDLE_NONE} if none)
+     * @param colorTexHandle strongly-typed Tier A/B color texture handle (rejects {@link PackedTextureHandle#alphaNone()})
+     * @param alphaTexHandle strongly-typed Tier A/B alpha texture handle ({@link PackedTextureHandle#alphaNone()} if none)
      * @param animSlot       1-based animation slot ({@code 0 = static})
      * @param macroMaskId    1-based macro-block mask ID ({@code 0 = none})
      * @param weighted       non-empty list of weighted variants
@@ -113,12 +115,14 @@ public final class MaterialTable {
             int tintType,
             int flags,
             int overlayMatId,
-            int colorTexHandle,
-            int alphaTexHandle,
+            PackedTextureHandle colorTexHandle,
+            PackedTextureHandle alphaTexHandle,
             int animSlot,
             int macroMaskId,
             List<WeightedVariantInput> weighted
     ) {
+        Objects.requireNonNull(colorTexHandle, "colorTexHandle").requireColorHandle();
+        Objects.requireNonNull(alphaTexHandle, "alphaTexHandle");
         Objects.requireNonNull(weighted, "weighted");
         if (weighted.isEmpty()) {
             throw new IllegalArgumentException("weighted variants must not be empty");

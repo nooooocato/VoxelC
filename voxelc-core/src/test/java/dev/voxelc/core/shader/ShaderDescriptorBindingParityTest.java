@@ -6,6 +6,7 @@ import dev.voxelc.compiler.api.ShaderCompileOptions;
 import dev.voxelc.compiler.api.ShaderCompilerBackend;
 import dev.voxelc.compiler.api.ShaderStage;
 import dev.voxelc.compiler.backend.refux.RefuxSlangBackend;
+import dev.voxelc.api.contract.PackedTextureHandle;
 import dev.voxelc.core.arena.ArenaPoolId;
 import dev.voxelc.core.layout.MaterialEntryLayout;
 import dev.voxelc.core.material.MaterialTable;
@@ -107,19 +108,19 @@ final class ShaderDescriptorBindingParityTest {
     void weightedVariantInputFactoriesProduceValidatedDualTierHandles() {
         MaterialTable.WeightedVariantInput atlas =
                 MaterialTable.WeightedVariantInput.blockAtlas(0f, 0f, 1f, 1f, 0, 1);
-        assertEquals(MaterialEntryLayout.TIER_B_BLOCK_ATLAS_HANDLE, atlas.colorTexHandle());
-        assertTrue(MaterialEntryLayout.isTierBHandle(atlas.colorTexHandle()));
-        assertEquals(0, MaterialEntryLayout.tierBBindlessSlot(atlas.colorTexHandle()));
+        assertEquals(PackedTextureHandle.blockAtlas(), atlas.colorTexHandle());
+        assertTrue(atlas.colorTexHandle().isTierB());
+        assertEquals(0, atlas.colorTexHandle().tierBBindlessSlot());
 
         MaterialTable.WeightedVariantInput tierB =
                 MaterialTable.WeightedVariantInput.tierB(0f, 0f, 1f, 1f, 0, 17, 2);
-        assertTrue(MaterialEntryLayout.isTierBHandle(tierB.colorTexHandle()));
-        assertEquals(17, MaterialEntryLayout.tierBBindlessSlot(tierB.colorTexHandle()));
+        assertTrue(tierB.colorTexHandle().isTierB());
+        assertEquals(17, tierB.colorTexHandle().tierBBindlessSlot());
 
         MaterialTable.WeightedVariantInput tierA =
                 MaterialTable.WeightedVariantInput.tierA(0f, 0f, 1f, 1f, 0, 3, 42, 4);
-        assertFalse(MaterialEntryLayout.isTierBHandle(tierA.colorTexHandle()));
-        assertEquals(3, MaterialEntryLayout.tierAPoolId(tierA.colorTexHandle()));
-        assertEquals(42, MaterialEntryLayout.tierABaseLayer(tierA.colorTexHandle()));
+        assertFalse(tierA.colorTexHandle().isTierB());
+        assertEquals(3, tierA.colorTexHandle().tierAPoolId());
+        assertEquals(42, tierA.colorTexHandle().tierABaseLayer());
     }
 }

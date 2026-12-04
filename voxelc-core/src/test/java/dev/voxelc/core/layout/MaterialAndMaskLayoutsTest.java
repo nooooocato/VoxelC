@@ -1,5 +1,7 @@
 package dev.voxelc.core.layout;
 
+import dev.voxelc.api.contract.PackedTextureHandle;
+
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 
@@ -37,14 +39,16 @@ class MaterialAndMaskLayoutsTest {
         assertEquals(9, MaterialEntryLayout.lightEmission(litFlags));
         assertEquals(0x12, MaterialEntryLayout.pbrMaterialClass(litFlags));
 
-        int colorHandle = MaterialEntryLayout.packTierAHandle(7, 1234);
-        assertFalse(MaterialEntryLayout.isTierBHandle(colorHandle));
-        assertEquals(7, MaterialEntryLayout.tierAPoolId(colorHandle));
-        assertEquals(1234, MaterialEntryLayout.tierABaseLayer(colorHandle));
+        PackedTextureHandle colorHandle = PackedTextureHandle.tierA(7, 1234);
+        assertFalse(colorHandle.isTierB());
+        assertEquals(7, colorHandle.tierAPoolId());
+        assertEquals(1234, colorHandle.tierABaseLayer());
+        assertEquals(colorHandle.wireBits(), MaterialEntryLayout.packTierAHandle(7, 1234));
 
-        int alphaHandle = MaterialEntryLayout.packTierBHandle(42);
-        assertTrue(MaterialEntryLayout.isTierBHandle(alphaHandle));
-        assertEquals(42, MaterialEntryLayout.tierBBindlessSlot(alphaHandle));
+        PackedTextureHandle alphaHandle = PackedTextureHandle.tierB(42);
+        assertTrue(alphaHandle.isTierB());
+        assertEquals(42, alphaHandle.tierBBindlessSlot());
+        assertEquals(alphaHandle.wireBits(), MaterialEntryLayout.packTierBHandle(42));
 
         int animAndMacro = MaterialEntryLayout.packAnimAndMacroId(5, 17);
         assertEquals(5, MaterialEntryLayout.animSlot(animAndMacro));
@@ -55,10 +59,13 @@ class MaterialAndMaskLayoutsTest {
         );
         ByteBuffer buf = ByteBuffer.allocate(MaterialEntryLayout.BYTE_SIZE).order(ByteOrder.LITTLE_ENDIAN);
         MaterialEntryLayout.writeTo(entry, buf, 0);
-        assertEquals(colorHandle, buf.getInt(20));
-        assertEquals(alphaHandle, buf.getInt(24));
+        assertEquals(colorHandle.wireBits(), buf.getInt(20));
+        assertEquals(alphaHandle.wireBits(), buf.getInt(24));
         assertEquals(animAndMacro, buf.getInt(28));
         assertEquals(entry, MaterialEntryLayout.readFrom(buf, 0));
+
+        assertThrows(IllegalArgumentException.class, () -> new MaterialEntryLayout.MaterialEntry(
+                0, 1, 0, 0, 0, PackedTextureHandle.alphaNone(), PackedTextureHandle.alphaNone(), 0));
     }
 
     @Test
@@ -76,15 +83,18 @@ class MaterialAndMaskLayoutsTest {
         assertTrue(MaterialVariantLayout.flipU(xform));
         assertTrue(MaterialVariantLayout.flipV(xform));
 
-        int variantHandle = MaterialEntryLayout.packTierAHandle(3, 99);
+        PackedTextureHandle variantHandle = PackedTextureHandle.tierA(3, 99);
         MaterialVariantLayout.MaterialVariant variant = new MaterialVariantLayout.MaterialVariant(
                 0.0625f, 0.125f, 0.125f, 0.1875f, xform, variantHandle
         );
         ByteBuffer buf = ByteBuffer.allocate(MaterialVariantLayout.BYTE_SIZE).order(ByteOrder.LITTLE_ENDIAN);
         MaterialVariantLayout.writeTo(variant, buf, 0);
         assertEquals(xform, buf.getInt(16));
-        assertEquals(variantHandle, buf.getInt(20));
+        assertEquals(variantHandle.wireBits(), buf.getInt(20));
         assertEquals(variant, MaterialVariantLayout.readFrom(buf, 0));
+
+        assertThrows(IllegalArgumentException.class, () -> new MaterialVariantLayout.MaterialVariant(
+                0f, 0f, 1f, 1f, 0, PackedTextureHandle.alphaNone()));
     }
 
     @Test

@@ -171,10 +171,10 @@ final class Phase2MaterialAndHookTest {
                 MaterialEntryLayout.TINT_GRASS_SIDE,
                 overlayId,
                 List.of(
-                        new dev.voxelc.core.material.MaterialTable.WeightedVariantInput(
-                                0.0f, 0.0f, 0.25f, 0.25f, MaterialVariantLayout.packUvTransform(0, false, false), 0, 1),
-                        new dev.voxelc.core.material.MaterialTable.WeightedVariantInput(
-                                0.0f, 0.0f, 0.25f, 0.25f, MaterialVariantLayout.packUvTransform(1, false, false), 0, 1)
+                        dev.voxelc.core.material.MaterialTable.WeightedVariantInput.blockAtlas(
+                                0.0f, 0.0f, 0.25f, 0.25f, MaterialVariantLayout.packUvTransform(0, false, false), 1),
+                        dev.voxelc.core.material.MaterialTable.WeightedVariantInput.blockAtlas(
+                                0.0f, 0.0f, 0.25f, 0.25f, MaterialVariantLayout.packUvTransform(1, false, false), 1)
                 ));
         assertEquals(1, overlayId);
         assertEquals(2, grassSideId);

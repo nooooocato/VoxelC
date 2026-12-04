@@ -3,6 +3,7 @@ package dev.voxelc.adapter.world;
 import dev.voxelc.adapter.registry.BlockProfileRegistry;
 import dev.voxelc.adapter.registry.BlockRenderProfile;
 import dev.voxelc.adapter.registry.VoxelCRenderWiring;
+import dev.voxelc.api.contract.PackedTextureHandle;
 import dev.voxelc.core.arena.ArenaPoolBackend;
 import dev.voxelc.core.arena.ArenaPoolId;
 import dev.voxelc.core.layout.GeneralQuadLayout;
@@ -42,7 +43,7 @@ import org.joml.Vector3fc;
  */
 public final class BlockMaterialRegistry {
 
-    private static final int DEFAULT_TIER_B_ATLAS_HANDLE = MaterialEntryLayout.TIER_B_BLOCK_ATLAS_HANDLE;
+    private static final PackedTextureHandle DEFAULT_TIER_B_ATLAS_HANDLE = PackedTextureHandle.blockAtlas();
     private static final Field WEIGHTED_LIST_FIELD = findWeightedListField();
     private static final BlockMaterialRegistry SHARED = new BlockMaterialRegistry();
 

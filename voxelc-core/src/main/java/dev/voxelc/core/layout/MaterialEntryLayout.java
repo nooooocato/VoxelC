@@ -1,5 +1,7 @@
 package dev.voxelc.core.layout;
 
+import dev.voxelc.api.contract.PackedTextureHandle;
+
 import java.nio.ByteBuffer;
 import java.util.Objects;
 
@@ -34,7 +36,7 @@ public final class MaterialEntryLayout {
     public static final int OFFSET_FLAGS = 12;
     /** Offset of {@code uint overlayMatId} (4B, {@code 0 = none}). */
     public static final int OFFSET_OVERLAY_MAT_ID = 16;
-    /** Offset of {@code uint colorTexHandle} (4B: {@code [31] isTierB, [30:24] poolId, [23:0] layer/slot}). */
+    /** Offset of {@code uint colorTexHandle} (4B: {@code [31] isTierB, [30] reserved(0), [29:24] poolId, [23:0] layer/slot}). */
     public static final int OFFSET_COLOR_TEX_HANDLE = 20;
     /** Offset of {@code uint alphaTexHandle} (4B: {@code 0xFFFFFFFF = none}, else same encoding). */
     public static final int OFFSET_ALPHA_TEX_HANDLE = 24;
@@ -85,34 +87,35 @@ public final class MaterialEntryLayout {
             int tintType,
             int flags,
             int overlayMatId,
-            int colorTexHandle,
-            int alphaTexHandle,
+            PackedTextureHandle colorTexHandle,
+            PackedTextureHandle alphaTexHandle,
             int animAndMacroId
     ) {
+        public MaterialEntry {
+            Objects.requireNonNull(colorTexHandle, "colorTexHandle").requireColorHandle();
+            Objects.requireNonNull(alphaTexHandle, "alphaTexHandle");
+        }
     }
 
     /**
-     * Packs a Tier A {@code Sampler2DArray} handle: {@code [31]=0, [30:24]=arrayPoolId, [23:0]=baseLayer}.
+     * Packs a Tier A {@code Sampler2DArray} handle: {@code [31]=0, [30]=0 (reserved), [29:24]=arrayPoolId, [23:0]=baseLayer}.
      *
      * @param arrayPoolId pool index in {@code [0, 63]}
      * @param baseLayer   base layer index in {@code [0, 16_777_215]}
      * @return packed 32-bit Tier A texture handle
      */
     public static int packTierAHandle(int arrayPoolId, int baseLayer) {
-        LayoutBuffers.requireRange("arrayPoolId", arrayPoolId, 0, MAX_TIER_A_POOLS - 1);
-        LayoutBuffers.requireRange("baseLayer", baseLayer, 0, 0x00FF_FFFF);
-        return ((arrayPoolId & 0x3F) << 24) | (baseLayer & 0x00FF_FFFF);
+        return PackedTextureHandle.tierA(arrayPoolId, baseLayer).wireBits();
     }
 
     /**
-     * Packs a Tier B {@code Sampler2D} handle: {@code [31]=1, [23:0]=bindlessSlot}.
+     * Packs a Tier B {@code Sampler2D} handle: {@code [31]=1, [30:24]=0, [23:0]=bindlessSlot}.
      *
      * @param bindlessSlot bindless slot index ({@code 0 = uBlockAtlas}, {@code 1..4095 = g_Tex2D})
      * @return packed 32-bit Tier B texture handle
      */
     public static int packTierBHandle(int bindlessSlot) {
-        LayoutBuffers.requireRange("bindlessSlot", bindlessSlot, 0, 0x00FF_FFFF);
-        return TIER_B_FLAG | (bindlessSlot & 0x00FF_FFFF);
+        return PackedTextureHandle.tierB(bindlessSlot).wireBits();
     }
 
     /** @param handle packed texture handle @return {@code true} if handle targets Tier B {@code g_Tex2D}. */
@@ -236,8 +239,8 @@ public final class MaterialEntryLayout {
         buf.putInt(byteOffset + OFFSET_TINT_TYPE, entry.tintType());
         buf.putInt(byteOffset + OFFSET_FLAGS, entry.flags());
         buf.putInt(byteOffset + OFFSET_OVERLAY_MAT_ID, entry.overlayMatId());
-        buf.putInt(byteOffset + OFFSET_COLOR_TEX_HANDLE, entry.colorTexHandle());
-        buf.putInt(byteOffset + OFFSET_ALPHA_TEX_HANDLE, entry.alphaTexHandle());
+        buf.putInt(byteOffset + OFFSET_COLOR_TEX_HANDLE, entry.colorTexHandle().wireBits());
+        buf.putInt(byteOffset + OFFSET_ALPHA_TEX_HANDLE, entry.alphaTexHandle().wireBits());
         buf.putInt(byteOffset + OFFSET_ANIM_AND_MACRO_ID, entry.animAndMacroId());
     }
 
@@ -256,8 +259,8 @@ public final class MaterialEntryLayout {
                 buf.getInt(byteOffset + OFFSET_TINT_TYPE),
                 buf.getInt(byteOffset + OFFSET_FLAGS),
                 buf.getInt(byteOffset + OFFSET_OVERLAY_MAT_ID),
-                buf.getInt(byteOffset + OFFSET_COLOR_TEX_HANDLE),
-                buf.getInt(byteOffset + OFFSET_ALPHA_TEX_HANDLE),
+                PackedTextureHandle.fromWireBits(buf.getInt(byteOffset + OFFSET_COLOR_TEX_HANDLE)),
+                PackedTextureHandle.fromWireBits(buf.getInt(byteOffset + OFFSET_ALPHA_TEX_HANDLE)),
                 buf.getInt(byteOffset + OFFSET_ANIM_AND_MACRO_ID)
         );
     }

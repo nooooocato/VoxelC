@@ -1,6 +1,6 @@
 package dev.voxelc.core.material;
 
-import dev.voxelc.core.layout.MaterialEntryLayout;
+import dev.voxelc.api.contract.PackedTextureHandle;
 
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -57,8 +57,11 @@ public final class TierATextureArrayPoolManager {
             int poolId,
             int baseLayer,
             int layerCount,
-            int packedTexHandle
+            PackedTextureHandle textureHandle
     ) {
+        public LayerAllocation {
+            Objects.requireNonNull(textureHandle, "textureHandle");
+        }
     }
 
     /** GPU resource backend port decoupled from LWJGL/Vulkan for pure-Java unit testing. */
@@ -192,8 +195,8 @@ public final class TierATextureArrayPoolManager {
             baseLayer = pool.highWaterLayer;
             pool.highWaterLayer += layerCount;
         }
-        int packedHandle = MaterialEntryLayout.packTierAHandle(pool.poolId, baseLayer);
-        return Optional.of(new LayerAllocation(pool.poolId, baseLayer, layerCount, packedHandle));
+        PackedTextureHandle handle = PackedTextureHandle.tierA(pool.poolId, baseLayer);
+        return Optional.of(new LayerAllocation(pool.poolId, baseLayer, layerCount, handle));
     }
 
     /** Releases a previously allocated contiguous layer span back into its pool's free list. */

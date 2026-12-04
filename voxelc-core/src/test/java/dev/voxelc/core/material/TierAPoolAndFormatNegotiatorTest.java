@@ -1,6 +1,7 @@
 package dev.voxelc.core.material;
 
 import dev.voxelc.api.SpriteCompressionProfile;
+import dev.voxelc.api.contract.PackedTextureHandle;
 import dev.voxelc.core.hardware.GpuArchitectureTier;
 import dev.voxelc.core.hardware.VulkanPhysicalDeviceInfo;
 import dev.voxelc.core.layout.MaterialEntryLayout;
@@ -113,8 +114,8 @@ final class TierAPoolAndFormatNegotiatorTest {
         assertEquals(0, water.poolId());
         assertEquals(1, water.baseLayer());
         assertEquals(3, water.layerCount());
-        assertEquals(MaterialEntryLayout.packTierAHandle(0, 1), water.packedTexHandle());
-        assertFalse(MaterialEntryLayout.isTierBHandle(water.packedTexHandle()));
+        assertEquals(PackedTextureHandle.tierA(0, 1), water.textureHandle());
+        assertFalse(water.textureHandle().isTierB());
         assertEquals(1, bindless.activeColorPoolCount());
         assertEquals(1, bindlessBackend.colorPoolUpdates().size());
 

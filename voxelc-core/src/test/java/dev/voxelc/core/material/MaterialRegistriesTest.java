@@ -1,5 +1,6 @@
 package dev.voxelc.core.material;
 
+import dev.voxelc.api.contract.PackedTextureHandle;
 import dev.voxelc.core.layout.CutoutAlphaMaskLayout;
 import dev.voxelc.core.layout.DynamicAnimFrameLayout;
 import dev.voxelc.core.layout.GeneralQuadLayout;
@@ -142,10 +143,10 @@ class MaterialRegistriesTest {
         int matId = table.registerMaterial(
                 MaterialEntryLayout.TINT_GRASS,
                 MaterialEntryLayout.packFlags(false, false, 0, 0),
-                0, 0, 0, 0,
+                0, PackedTextureHandle.blockAtlas(), 0, 0,
                 List.of(
-                        new MaterialTable.WeightedVariantInput(0f, 0f, 0.5f, 0.5f, 0, 0, 6),
-                        new MaterialTable.WeightedVariantInput(0.5f, 0f, 1f, 0.5f, 0, 0, 4)
+                        MaterialTable.WeightedVariantInput.blockAtlas(0f, 0f, 0.5f, 0.5f, 0, 6),
+                        MaterialTable.WeightedVariantInput.blockAtlas(0.5f, 0f, 1f, 0.5f, 0, 4)
                 )
         );
         assertEquals(0, matId);
@@ -154,13 +155,22 @@ class MaterialRegistriesTest {
 
         // Capped at <= 64 variants even with large weights
         int bigMat = table.registerMaterial(
-                0, 0, 0, 0, 0, 0,
+                0, 0, 0, PackedTextureHandle.blockAtlas(), 0, 0,
                 List.of(
-                        new MaterialTable.WeightedVariantInput(0f, 0f, 1f, 1f, 0, 0, 100),
-                        new MaterialTable.WeightedVariantInput(0f, 0f, 1f, 1f, 0, 0, 99)
+                        MaterialTable.WeightedVariantInput.blockAtlas(0f, 0f, 1f, 1f, 0, 100),
+                        MaterialTable.WeightedVariantInput.blockAtlas(0f, 0f, 1f, 1f, 0, 99)
                 )
         );
         assertTrue(table.entry(bigMat).variantCount() <= MaterialTable.MAX_EXPANDED_VARIANTS);
+
+        // Reject ALPHA_HANDLE_NONE as colorTexHandle on both WeightedVariantInput and registerMaterial
+        org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException.class,
+                () -> new MaterialTable.WeightedVariantInput(
+                        0f, 0f, 1f, 1f, 0, PackedTextureHandle.alphaNone(), 1));
+        org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException.class,
+                () -> table.registerMaterial(
+                        0, 0, 0, PackedTextureHandle.alphaNone(), 0, 0,
+                        List.of(MaterialTable.WeightedVariantInput.blockAtlas(0f, 0f, 1f, 1f, 0, 1))));
 
         // D4 Jacobian: mirrored UV (det < 0) sets flipU
         int identity = MaterialTable.classifyD4Transform(1f, 0f, 0f, 1f);

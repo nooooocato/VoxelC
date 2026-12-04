@@ -1,5 +1,7 @@
 package dev.voxelc.core.layout;
 
+import dev.voxelc.api.contract.PackedTextureHandle;
+
 import java.nio.ByteBuffer;
 import java.util.Objects;
 
@@ -49,8 +51,11 @@ public final class MaterialVariantLayout {
             float uvMaxU,
             float uvMaxV,
             int uvTransform,
-            int colorTexHandle
+            PackedTextureHandle colorTexHandle
     ) {
+        public MaterialVariant {
+            Objects.requireNonNull(colorTexHandle, "colorTexHandle").requireColorHandle();
+        }
     }
 
     /**
@@ -96,7 +101,7 @@ public final class MaterialVariantLayout {
         buf.putFloat(byteOffset + OFFSET_UV_MAX, variant.uvMaxU());
         buf.putFloat(byteOffset + OFFSET_UV_MAX + 4, variant.uvMaxV());
         buf.putInt(byteOffset + OFFSET_UV_TRANSFORM, variant.uvTransform());
-        buf.putInt(byteOffset + OFFSET_COLOR_TEX_HANDLE, variant.colorTexHandle());
+        buf.putInt(byteOffset + OFFSET_COLOR_TEX_HANDLE, variant.colorTexHandle().wireBits());
     }
 
     /**
@@ -114,7 +119,7 @@ public final class MaterialVariantLayout {
                 buf.getFloat(byteOffset + OFFSET_UV_MAX),
                 buf.getFloat(byteOffset + OFFSET_UV_MAX + 4),
                 buf.getInt(byteOffset + OFFSET_UV_TRANSFORM),
-                buf.getInt(byteOffset + OFFSET_COLOR_TEX_HANDLE)
+                PackedTextureHandle.fromWireBits(buf.getInt(byteOffset + OFFSET_COLOR_TEX_HANDLE))
         );
     }
 }

@@ -18,16 +18,16 @@
 - [x] Task: 净化 `v2_types.slang`（701 行 → `< 600` 行）、保护白闪强度并去重 `material_eval.slang` (7fab5c2)
   - [x] 编写契约测试验证 `getGeneralOverlayFlags` `[19:16]` 与新增 `getGeneralWhiteFlashIntensity` `[23:20]` 共同驱动 `applyDynamicOverlay`（确保苦力怕/TNT 引信白闪不归零）
   - [x] 将材质查表函数迁入 `material_eval.slang`、`DEBUG_MODE_*`/`DIAG_*` 迁入 `config.slang`、`SKY_*`/`SkyAndCloudUniforms` 迁入 `sky_types.slang`；在 `material_eval.slang` 抽取 `resolveTierALayers(...)` 消除 4× 重复并公开 `sampleTierBColor*` 删除 `sampleGeneralAlbedo*`
-- [~] Task: 拆分 `cutout_lod.slang`（679 行）、`shading_common.slang`（756 行）与 `quad_setup_common.slang`（1209 行）
-  - [~] 将 1D 拉伸链拆为 `common/chain_lod.slang`；将 `shading_common.slang` 拆为 `lighting_fog.slang`、`general_quad_resolve.slang`（公开 `waveBroadcastGeneralQuad` 消除 `blit_general` 手写重复）与 `general_shading.slang`，保留薄 `__exported import` 门面 `shading_common.slang` 兼容 `api/voxelc_api.slang`；将 `quad_setup_common.slang` 拆出 `micro_quad_raster.slang` 与 `quad_clip_homography.slang`，确保 `shaders/common/*.slang` 全员 `< 600` 行
-  - [ ] 清理 `TranslucentAlphaMeta.flags` 死位、`dynamicStableHash`、`resolveGeneralQuadCoalesced` 及过期注释，同步更新 5 个受影响的 Shader 契约测试
-- [ ] Task: Phase Verification & Checkpoint (Refer to `conductor/workflow.md`)
-  - [ ] 运行全量 Shader 契约测试与 6 模块 `npx jscpd < 3%`
+- [x] Task: 拆分 `cutout_lod.slang`（679 行）、`shading_common.slang`（756 行）与 `quad_setup_common.slang`（1209 行） (2c1fffd)
+  - [x] 将 1D 拉伸链拆为 `common/chain_lod.slang`；将 `shading_common.slang` 拆为 `lighting_fog.slang`、`general_quad_resolve.slang`（公开 `waveBroadcastGeneralQuad` 消除 `blit_general` 手写重复）与 `general_shading.slang`，保留薄 `__exported import` 门面 `shading_common.slang` 兼容 `api/voxelc_api.slang`；将 `quad_setup_common.slang` 拆出 `micro_quad_raster.slang` 与 `quad_clip_homography.slang`，确保 `shaders/common/*.slang` 全员 `< 600` 行
+  - [x] 清理 `TranslucentAlphaMeta.flags` 死位、`dynamicStableHash`、`resolveGeneralQuadCoalesced` 及过期注释，同步更新受影响的 Shader 契约测试
+- [x] Task: Phase Verification & Checkpoint (Refer to `conductor/workflow.md`) [checkpoint: 2c1fffd]
+  - [x] 运行全量 Shader 契约测试与 6 模块 `npx jscpd < 3%`
 
 ## Phase 3: 热路径 VGPR 压缩与 `sky_and_clouds.slang` 精炼（严守并行写边界）
 *Goal: 压降 `BLIT_VOXEL` 与 `RASTER_TRANSLUCENT` 寄存器占用，优化天空矩阵与 3D 云内部着色/远距 DDA，零改动 `SkyAndCloudUniformsLayout.java`。*
 
-- [ ] Task: 压缩 `blit_voxel.slang` 与 `raster_translucent.slang` VGPR 活变量范围
+- [~] Task: 压缩 `blit_voxel.slang` 与 `raster_translucent.slang` VGPR 活变量范围
   - [ ] 将 `blit_voxel.slang` 草地侧面叠加切换为单次静态 `sampleTieredColorStaticGrad`
   - [ ] 缩减 `raster_translucent.slang` Stage 2 循环内 `TranslucentAlphaMeta` 标量存活数（合并 `effectiveMinAlpha`、仅在 `pruneAlpha` 时懒加载 UV）并改用单通道 `.a` `sampleTieredColorAlphaGrad`（严禁引入 Cutout 专用 `g_AlphaArrays`）
 - [ ] Task: 精炼 `sky_and_clouds.slang`（冻结 320B 布局不改 Java Layout）

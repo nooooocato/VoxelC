@@ -243,7 +243,6 @@ void debugBlitMain(uint3 tid : SV_DispatchThreadID)
             let meta = uSectionMetas[slot];
             let secRel = float3((meta.sectionCoord - frame.camSectionAndSlots.xyz) * 16) - frame.camFracAndMaxDist.xyz;
             originCamRel = isGeneralCameraRelative(gq) ? gq.origin : (secRel + gq.origin);
-            applyStream1ChainStretchIfNeeded(frame, slot, secRel, gq, originCamRel, edgeU, edgeV);
         }
         float3 invH0, invH1, invH2;
         computeInvScreenHomography(

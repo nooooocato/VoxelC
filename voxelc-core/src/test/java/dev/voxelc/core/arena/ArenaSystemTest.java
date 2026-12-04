@@ -80,9 +80,10 @@ class ArenaSystemTest {
                 () -> new VmaRegionArena(backend, 1024, PrimId.MAX_RESIDENT_SECTIONS + 1));
 
         VmaRegionArena arena = new VmaRegionArena(backend, 64, 4);
-        assertEquals(9, backend.allocatedSizes().size());
+        assertEquals(10, backend.allocatedSizes().size());
         assertEquals(64L * 8L, backend.allocatedSizes().get(ArenaPoolId.QUAD_DATA));
         assertEquals(1024L * 80L, backend.allocatedSizes().get(ArenaPoolId.STATIC_GENERAL_QUAD));
+        assertEquals(1024L * 8L, backend.allocatedSizes().get(ArenaPoolId.STATIC_GENERAL_LOD_SIDECAR));
         assertEquals(4L * 64L, backend.allocatedSizes().get(ArenaPoolId.SECTION_META));
         assertEquals(4_096L * 64L, backend.allocatedSizes().get(ArenaPoolId.CUTOUT_ALPHA_MASK));
 

@@ -70,6 +70,7 @@ public enum ComputePassId {
                     .ssbo("materials")
                     .ssbo("cutoutAlphaMasks")
                     .ssbo("occludedQuads")
+                    .ssbo("staticGeneralLodSidecars")
                     .sampler("hiZSampler")
                     .sampler("uBlockAtlas")
                     .pushConstants(0)

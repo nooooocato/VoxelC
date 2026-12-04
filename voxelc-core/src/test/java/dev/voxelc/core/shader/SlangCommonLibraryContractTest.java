@@ -115,7 +115,7 @@ final class SlangCommonLibraryContractTest {
                     gq.origin, gq.edgeU, gq.edgeV,
                     frame.camRelViewProj, frame.viewportAndTiles.xy, frame.timingAndClip.y,
                     isGeneralDoubleSided(gq), isGeneralTriangle(gq),
-                    primId, getGeneralRenderLayer(gq), gq.materialId);
+                    primId, getGeneralRenderLayer(gq), getGeneralMaterialId(gq));
                 if (setup.valid)
                 {
                     var localRq = setup.rq;

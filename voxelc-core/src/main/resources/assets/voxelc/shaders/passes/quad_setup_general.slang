@@ -28,8 +28,9 @@ import common.shading_common;
 [[vk::binding(12, 0)]] StructuredBuffer<MaterialEntry> uMaterials;
 [[vk::binding(13, 0)]] StructuredBuffer<CutoutAlphaMask> uCutoutAlphaMasks;
 [[vk::binding(14, 0)]] RWStructuredBuffer<uint> uOccludedQuads;
-[[vk::binding(15, 0)]] Sampler2D<float> uHiZSampler;
-[[vk::binding(16, 0)]] Sampler2D<float4> uBlockAtlas;
+[[vk::binding(15, 0)]] StructuredBuffer<StaticGeneralLodSidecar> uStaticGeneralLodSidecars;
+[[vk::binding(16, 0)]] Sampler2D<float> uHiZSampler;
+[[vk::binding(17, 0)]] Sampler2D<float4> uBlockAtlas;
 
 [[vk::binding(0, 1)]] Sampler2D<float4> g_Textures[];
 
@@ -105,7 +106,8 @@ void processStream1Quad(
     uint slot, uint generalQuadOffset, uint localIdx, float3 secOrigin,
     float sectionElevGain, uint hiZMode, bool testHiZ, bool recordOccluded)
 {
-    let gq = uStaticGeneralQuads[generalQuadOffset + localIdx];
+    let globalIdx = generalQuadOffset + localIdx;
+    let gq = uStaticGeneralQuads[globalIdx];
     let renderLayer = getGeneralRenderLayer(gq);
     let baseOriginCamRel = secOrigin + gq.origin;
     var quadOriginCamRel = baseOriginCamRel;
@@ -121,9 +123,16 @@ void processStream1Quad(
 
     let primId = packStaticPrimId(PRIM_STREAM_STATIC_GENERAL, slot, localIdx);
     let lodFlags = decodeFrameCutoutLodFlags(uFrame[0]);
+    StaticGeneralLodSidecar sidecar;
+    sidecar.lodMeta = 0u;
+    sidecar.chainMeta = 0u;
+    if (hasGeneralLodSidecar(gq))
+    {
+        sidecar = uStaticGeneralLodSidecars[globalIdx];
+    }
     CutoutLodEvalCtx lodCtx;
     if (!evalLodProfilePreClip(
-            lodFlags, slot, primId, gq, secOrigin, sectionElevGain,
+            lodFlags, slot, primId, gq, sidecar, secOrigin, sectionElevGain,
             quadOriginCamRel, quadEdgeU, quadEdgeV, lodCtx))
     {
         return;
@@ -131,7 +140,7 @@ void processStream1Quad(
 
     let isTriangle = isGeneralTriangle(gq);
     let doubleSided = isGeneralDoubleSided(gq);
-    let materialId = gq.materialId;
+    let materialId = getGeneralMaterialId(gq);
     let viewportAndTiles = uFrame[0].viewportAndTiles;
     let pre = preSetupClipQuad(
         quadOriginCamRel,
@@ -163,9 +172,9 @@ void processStream1Quad(
     }
 
     var effectiveLayer = renderLayer;
-    let postClipGq = uStaticGeneralQuads[generalQuadOffset + localIdx];
+    let postClipGq = uStaticGeneralQuads[globalIdx];
     if (!evalLodProfilePostClip(
-            lodFlags, slot, postClipGq, secOrigin, sectionElevGain, lodCtx, setup.pixelArea, effectiveLayer, setup.rasterFlags))
+            lodFlags, slot, postClipGq, sidecar, secOrigin, sectionElevGain, lodCtx, setup.pixelArea, effectiveLayer, setup.rasterFlags))
     {
         return;
     }
@@ -178,7 +187,7 @@ void processStream1Quad(
     }
     else if (effectiveLayer == RENDER_LAYER_CUTOUT && shouldMicroRasterize(setup, decodeMicroCutoutMaxPixels(uFrame[0])))
     {
-        let maskId = isGeneralLodCanStretch(postClipGq) ? 0u : getCutoutMaskId(postClipGq, uMaterials);
+        let maskId = isSidecarCanStretch(sidecar) ? 0u : getCutoutMaskId(postClipGq, uMaterials);
         let cutoff = alphaCutoffFromMode(getGeneralAlphaCutoffMode(postClipGq));
         let texSlot = getGeneralTextureSlot(postClipGq);
         rasterizeMicroQuadCutoutHomography(

@@ -2,6 +2,7 @@ package dev.voxelc.core.lod;
 
 import dev.voxelc.core.layout.GeneralQuadLayout;
 import dev.voxelc.core.layout.LodProfileLayout;
+import dev.voxelc.core.layout.StaticGeneralLodSidecarLayout;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -14,7 +15,7 @@ import java.util.Set;
  *
  * <p>Identifies contiguous full-cell horizontal spans sharing identical {@code blockStateHashes},
  * normal, quantized plane height, color, and UVs, promoting eligible cells to chain-stretching
- * profiles while leaving blacklisted or partial-span quads unstretched.
+ * profiles inside the parallel {@link StaticGeneralLodSidecarLayout.StaticGeneralLodSidecar} buffer.
  */
 final class HorizontalChainLodBaker {
 
@@ -34,10 +35,11 @@ final class HorizontalChainLodBaker {
 
     static void bake(
             List<GeneralQuadLayout.GeneralQuad> stream1,
+            List<StaticGeneralLodSidecarLayout.StaticGeneralLodSidecar> sidecars,
             int[] blockStateHashes,
             CompiledLodTable table
     ) {
-        if (stream1 == null || stream1.size() < 2) {
+        if (stream1 == null || sidecars == null || stream1.size() < 2 || sidecars.size() != stream1.size()) {
             return;
         }
         int promotedChainSlot = table != null
@@ -47,7 +49,11 @@ final class HorizontalChainLodBaker {
         Map<ChainRunKey, List<ChainCandidate>> groups = new HashMap<>();
         for (int i = 0; i < stream1.size(); i++) {
             GeneralQuadLayout.GeneralQuad q = stream1.get(i);
-            int slot = GeneralQuadLayout.lodProfileId(q.packedMeta());
+            if (!GeneralQuadLayout.hasLodSidecar(q.packedMeta())) {
+                continue;
+            }
+            StaticGeneralLodSidecarLayout.StaticGeneralLodSidecar sc = sidecars.get(i);
+            int slot = StaticGeneralLodSidecarLayout.lodProfileId(sc.lodMeta());
             if (slot == GeneralQuadLayout.CUTOUT_LOD_PROTECTED) {
                 continue;
             }
@@ -66,7 +72,7 @@ final class HorizontalChainLodBaker {
                     continue;
                 }
             }
-            if (!isEligibleHorizontalChainQuad(q)) {
+            if (!isEligibleHorizontalChainQuad(q, sc)) {
                 continue;
             }
             int stateHash = (blockStateHashes != null && i < blockStateHashes.length)
@@ -102,20 +108,23 @@ final class HorizontalChainLodBaker {
             if (group.size() < 2) {
                 continue;
             }
-            tagHorizontalAxisRuns(stream1, group, claimed, GeneralQuadLayout.CHAIN_AXIS_X, table, promotedChainSlot);
-            tagHorizontalAxisRuns(stream1, group, claimed, GeneralQuadLayout.CHAIN_AXIS_Z, table, promotedChainSlot);
+            tagHorizontalAxisRuns(stream1, sidecars, group, claimed, GeneralQuadLayout.CHAIN_AXIS_X, table, promotedChainSlot);
+            tagHorizontalAxisRuns(stream1, sidecars, group, claimed, GeneralQuadLayout.CHAIN_AXIS_Z, table, promotedChainSlot);
         }
     }
 
-    private static boolean isEligibleHorizontalChainQuad(GeneralQuadLayout.GeneralQuad q) {
+    private static boolean isEligibleHorizontalChainQuad(
+            GeneralQuadLayout.GeneralQuad q,
+            StaticGeneralLodSidecarLayout.StaticGeneralLodSidecar sc
+    ) {
         if (GeneralQuadLayout.renderLayer(q.packedMeta()) != GeneralQuadLayout.LAYER_CUTOUT
                 || GeneralQuadLayout.isCameraRelative(q.packedMeta())
                 || GeneralQuadLayout.normalDirHint(q.packedMeta()) >= 6) {
             return false;
         }
         // Preserve pre-baked vertical Y-axis chains (e.g. hanging vine curtains) when columns sit side-by-side.
-        if (GeneralQuadLayout.lodCanStretch(q.packedMeta())
-                && GeneralQuadLayout.chain1dAxis(q.packedLight()) == GeneralQuadLayout.CHAIN_AXIS_Y) {
+        if (StaticGeneralLodSidecarLayout.canStretch(sc.lodMeta())
+                && StaticGeneralLodSidecarLayout.chainAxis(sc.chainMeta()) == GeneralQuadLayout.CHAIN_AXIS_Y) {
             return false;
         }
         float maxHorizX = Math.max(Math.abs(q.edgeUX()), Math.abs(q.edgeVX()));
@@ -125,6 +134,7 @@ final class HorizontalChainLodBaker {
 
     private static void tagHorizontalAxisRuns(
             List<GeneralQuadLayout.GeneralQuad> stream1,
+            List<StaticGeneralLodSidecarLayout.StaticGeneralLodSidecar> sidecars,
             List<ChainCandidate> group,
             boolean[] claimed,
             int axis,
@@ -163,49 +173,37 @@ final class HorizontalChainLodBaker {
                     ChainCandidate c = sorted.get(i + r);
                     claimed[c.listIdx()] = true;
                     GeneralQuadLayout.GeneralQuad q = stream1.get(c.listIdx());
+                    StaticGeneralLodSidecarLayout.StaticGeneralLodSidecar sc = sidecars.get(c.listIdx());
                     float axisSpan = axis == GeneralQuadLayout.CHAIN_AXIS_X
                             ? Math.max(Math.abs(q.edgeUX()), Math.abs(q.edgeVX()))
                             : Math.max(Math.abs(q.edgeUZ()), Math.abs(q.edgeVZ()));
                     boolean fullCell = axisSpan >= QuadLodBaker.FULL_CELL_CHAIN_MIN_SPAN;
-                    int curSlot = GeneralQuadLayout.lodProfileId(q.packedMeta());
+                    int curSlot = StaticGeneralLodSidecarLayout.lodProfileId(sc.lodMeta());
                     LodRuleSpec curSpec = table != null ? table.specForSlot(curSlot) : null;
                     boolean alreadyChain = curSpec != null
                             && (curSpec.actionFlags() & LodProfileLayout.ACTION_CHAIN_STRETCH) != 0;
                     int targetSlot = (fullCell && !alreadyChain && promotedChainSlot != 0)
                             ? promotedChainSlot
                             : curSlot;
-                    int baseMeta = replaceLodSlot(q.packedMeta(), targetSlot);
-                    int updatedMeta = GeneralQuadLayout.withStream1LodMeta(
-                            baseMeta,
-                            GeneralQuadLayout.lodPlaneRank(q.packedMeta()),
-                            GeneralQuadLayout.lodFacingGroup(q.packedMeta()),
-                            fullCell ? ((strandHash6 * 73) & 0xFF) : GeneralQuadLayout.lodCoherentHash(q.packedMeta()),
+                    int updatedLodMeta = StaticGeneralLodSidecarLayout.packLodMeta(
+                            targetSlot,
+                            StaticGeneralLodSidecarLayout.planeRank(sc.lodMeta()),
+                            StaticGeneralLodSidecarLayout.facingGroup(sc.lodMeta()),
+                            fullCell ? ((strandHash6 * 73) & 0xFF)
+                                    : StaticGeneralLodSidecarLayout.coherentHash(sc.lodMeta()),
                             fullCell,
-                            GeneralQuadLayout.lodSolidifyPreblend(q.packedMeta()),
-                            GeneralQuadLayout.lodIsOuterShell(q.packedMeta()));
-                    int updatedLight = fullCell
-                            ? GeneralQuadLayout.packChain1dLight(
-                                    q.packedLight() & 0xFFFF, r, runLen - 1 - r, axis, strandHash6)
-                            : q.packedLight();
-                    stream1.set(c.listIdx(), new GeneralQuadLayout.GeneralQuad(
-                            q.originX(), q.originY(), q.originZ(), updatedMeta,
-                            q.edgeUX(), q.edgeUY(), q.edgeUZ(), q.packedColor(),
-                            q.edgeVX(), q.edgeVY(), q.edgeVZ(), updatedLight,
-                            q.uvOriginU(), q.uvOriginV(),
-                            q.uvAxisUU(), q.uvAxisUV(), q.uvAxisVU(), q.uvAxisVV(),
-                            q.materialId(), q.animAndFlags()));
+                            StaticGeneralLodSidecarLayout.solidifyPreblend(sc.lodMeta()),
+                            StaticGeneralLodSidecarLayout.isOuterShell(sc.lodMeta()));
+                    int updatedChainMeta = fullCell
+                            ? StaticGeneralLodSidecarLayout.packChainMeta(r, runLen - 1 - r, axis, strandHash6)
+                            : sc.chainMeta();
+                    sidecars.set(c.listIdx(),
+                            new StaticGeneralLodSidecarLayout.StaticGeneralLodSidecar(
+                                    updatedLodMeta, updatedChainMeta));
                 }
             }
             i = j;
         }
-    }
-
-    private static int replaceLodSlot(int packedMeta, int targetSlot) {
-        int cleared = packedMeta & ~(GeneralQuadLayout.LOD_PROFILE_HIGH_BIT
-                | (GeneralQuadLayout.CUTOUT_LOD_MASK << GeneralQuadLayout.CUTOUT_LOD_SHIFT));
-        int highBit = (targetSlot & 0x8) != 0 ? GeneralQuadLayout.LOD_PROFILE_HIGH_BIT : 0;
-        return cleared | highBit
-                | ((targetSlot & GeneralQuadLayout.CUTOUT_LOD_MASK) << GeneralQuadLayout.CUTOUT_LOD_SHIFT);
     }
 
     private static boolean isNextHorizontalCell(ChainCandidate prev, ChainCandidate cur, int axis) {

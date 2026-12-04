@@ -135,10 +135,10 @@ float axisComponent(float3 v, uint axis)
 
 // Computes the chain-start distance squared used by 1D chain LOD so all segments in a strand
 // agree on plane-collapse and decimation distances cleanly.
-float evalChain1dAnchorDistSq(GeneralQuad gq, float3 baseOriginCamRel)
+float evalChain1dAnchorDistSq(GeneralQuad gq, StaticGeneralLodSidecar sidecar, float3 baseOriginCamRel)
 {
-    let rankFromStart = (gq.packedLight >> 16u) & 0xFu;
-    let axis = (gq.packedLight >> 24u) & 0x3u;
+    let rankFromStart = getSidecarChainRank(sidecar);
+    let axis = getSidecarChainAxis(sidecar);
     var anchorOffset = 0.5 * (gq.edgeU + gq.edgeV);
     if (axis == CHAIN_AXIS_Y)
     {
@@ -165,23 +165,23 @@ public float evalTranslucentSolidifyBlendT(
     uint cutoutLodFlags)
 {
     let requiredFlags = CUTOUT_LOD_FLAG_ENABLED | CUTOUT_LOD_FLAG_OPAQUE_PROMO;
-    if ((cutoutLodFlags & requiredFlags) != requiredFlags)
+    if ((cutoutLodFlags & requiredFlags) != requiredFlags || !hasGeneralLodSidecar(gq))
     {
         return 0.0;
     }
-    let pid = getGeneralLodProfileId(gq);
-    if (pid == CUTOUT_LOD_PROTECTED)
+    var solidifyDist = 0.0;
+    [unroll]
+    for (uint pid = 1u; pid < 16u; ++pid)
     {
-        return 0.0;
+        let profile = getLodProfile(pid);
+        let actions = profile.actionAndDist.x;
+        if ((actions & (LOD_ACTION_ENABLED | LOD_ACTION_TRANSLUCENT_TO_OPAQUE))
+            == (LOD_ACTION_ENABLED | LOD_ACTION_TRANSLUCENT_TO_OPAQUE))
+        {
+            let d = float(profile.actionAndDist.z & 0xFFu);
+            solidifyDist = solidifyDist > 0.0 ? min(solidifyDist, d) : d;
+        }
     }
-    let profile = getLodProfile(pid);
-    let actions = profile.actionAndDist.x;
-    if ((actions & (LOD_ACTION_ENABLED | LOD_ACTION_TRANSLUCENT_TO_OPAQUE))
-        != (LOD_ACTION_ENABLED | LOD_ACTION_TRANSLUCENT_TO_OPAQUE))
-    {
-        return 0.0;
-    }
-    let solidifyDist = float(profile.actionAndDist.z & 0xFFu);
     if (solidifyDist <= 0.0)
     {
         return 0.0;
@@ -192,11 +192,12 @@ public float evalTranslucentSolidifyBlendT(
 }
 
 // Orthogonal Primitive 1: X/Y/Z 1D continuous chain decimation + length-preserving stretch,
-// strictly gated by CPU pre-baked packedMeta[29] (canStretch).
+// strictly gated by CPU pre-baked StaticGeneralLodSidecar.lodMeta[17] (canStretch).
 public bool evalChain1dLodStretch(
     LodProfileGpu profile,
     uint slot,
     GeneralQuad gq,
+    StaticGeneralLodSidecar sidecar,
     float sectionElevGain,
     float3 originCamRel,
     out float3 outOriginCamRel,
@@ -207,15 +208,15 @@ public bool evalChain1dLodStretch(
     outEdgeU = gq.edgeU;
     outEdgeV = gq.edgeV;
 
-    if (!isGeneralLodCanStretch(gq) || (getGeneralNormalDirHint(gq) >= 6u && !hasBakedVertexLight(gq)))
+    if (!isSidecarCanStretch(sidecar) || (getGeneralNormalDirHint(gq) >= 6u && !hasBakedVertexLight(gq)))
     {
         return true;
     }
 
-    let rankFromStart = (gq.packedLight >> 16u) & 0xFu;
-    let remaining = (gq.packedLight >> 20u) & 0xFu;
-    let axis = (gq.packedLight >> 24u) & 0x3u;
-    let strandHash = (gq.packedLight >> 26u) & 0x3Fu;
+    let rankFromStart = getSidecarChainRank(sidecar);
+    let remaining = getSidecarChainRemaining(sidecar);
+    let axis = getSidecarChainAxis(sidecar);
+    let strandHash = getSidecarChainStrandHash(sidecar);
     if (axis > CHAIN_AXIS_Z)
     {
         return true;
@@ -292,19 +293,24 @@ public bool evalChain1dLodStretch(
     return true;
 }
 
-// Shared helper invoked by quad_setup_general, shading_common, and debug_blit so Visibility-Buffer
-// UV reconstruction and wireframes match stretched 1D chains bit-for-bit.
+// Shared helper invoked by quad_setup_general and sidecar-aware passes so Visibility-Buffer
+// UV reconstruction matches stretched 1D chains bit-for-bit.
 public void applyStream1ChainStretchIfNeeded(
     uint lodFlags,
     uint slot,
     float3 secOriginCamRel,
     GeneralQuad gq,
+    StaticGeneralLodSidecar sidecar,
     inout float3 originCamRel,
     inout float3 edgeU,
     inout float3 edgeV)
 {
-    let pid = getGeneralLodProfileId(gq);
-    if (pid == CUTOUT_LOD_PROTECTED || !isGeneralLodCanStretch(gq))
+    if (!hasGeneralLodSidecar(gq))
+    {
+        return;
+    }
+    let pid = getSidecarLodProfileId(sidecar);
+    if (pid == CUTOUT_LOD_PROTECTED || !isSidecarCanStretch(sidecar))
     {
         return;
     }
@@ -320,7 +326,7 @@ public void applyStream1ChainStretchIfNeeded(
         return;
     }
     let elevGain = evalSectionLodElevGain(secOriginCamRel);
-    evalChain1dLodStretch(profile, slot, gq, elevGain, originCamRel, originCamRel, edgeU, edgeV);
+    evalChain1dLodStretch(profile, slot, gq, sidecar, elevGain, originCamRel, originCamRel, edgeU, edgeV);
 }
 
 public void applyStream1ChainStretchIfNeeded(
@@ -328,17 +334,18 @@ public void applyStream1ChainStretchIfNeeded(
     uint slot,
     float3 secOriginCamRel,
     GeneralQuad gq,
+    StaticGeneralLodSidecar sidecar,
     inout float3 originCamRel,
     inout float3 edgeU,
     inout float3 edgeV)
 {
     applyStream1ChainStretchIfNeeded(
-        decodeFrameCutoutLodFlags(frame), slot, secOriginCamRel, gq, originCamRel, edgeU, edgeV);
+        decodeFrameCutoutLodFlags(frame), slot, secOriginCamRel, gq, sidecar, originCamRel, edgeU, edgeV);
 }
 
 // Orthogonal Primitive 2: Pre-baked planeRank + facingGroup multi-plane reduction.
 bool evalPlaneCollapse(
-    GeneralQuad gq,
+    StaticGeneralLodSidecar sidecar,
     float3 centerCamRel,
     float distSq,
     float elevGain,
@@ -347,9 +354,8 @@ bool evalPlaneCollapse(
     float dither,
     uint collapseMode)
 {
-    let planeRank = getGeneralLodPlaneRank(gq);
-    let facingGroup = getGeneralLodFacingGroup(gq);
-    let coherentHash = getGeneralLodCoherentHash(gq);
+    let planeRank = getSidecarPlaneRank(sidecar);
+    let coherentHash = getSidecarCoherentHash(sidecar);
     let hash01 = float(coherentHash) * (1.0 / 256.0);
     let altHash01 = cutoutLodHash01(coherentHash ^ (planeRank * 0x9E3779B9u) ^ 0x85EBCA6Bu);
 
@@ -393,9 +399,9 @@ bool evalPlaneCollapse(
     }
 
     // Default PLANE_COLLAPSE_CROSS (2->1): preserves same-plane front/back pairs atomically.
-    // Continuous 1D chains align via packedLight[31:26] strandHash so the whole column collapses
+    // Continuous 1D chains align via sidecar.chainMeta strandHash so the whole column collapses
     // onto one consistent plane without per-block checkerboard hashing.
-    let collapseHash = isGeneralLodCanStretch(gq) ? ((gq.packedLight >> 26u) & 0x3Fu) : coherentHash;
+    let collapseHash = isSidecarCanStretch(sidecar) ? getSidecarChainStrandHash(sidecar) : coherentHash;
     let collapseAltHash = cutoutLodHash01(collapseHash ^ (planeRank * 0x9E3779B9u) ^ 0x85EBCA6Bu);
     if (stage1Dist > 0.0 && (planeRank & 1u) != (collapseHash & 1u))
     {
@@ -459,12 +465,13 @@ public uint resolveActiveGeneralQuadCount(
     return resolveActiveGeneralQuadCount(meta, decodeFrameCutoutLodFlags(frame), bmin, bmax);
 }
 
-// Pre-clip Micro-LOD evaluation: pid == 0u short-circuits cleanly; active slots compose orthogonal primitives.
+// Pre-clip Micro-LOD evaluation: !hasGeneralLodSidecar(gq) or pid == 0u short-circuits cleanly.
 public bool evalLodProfilePreClip(
     uint lodFlags,
     uint slot,
     uint primId,
     GeneralQuad gq,
+    StaticGeneralLodSidecar sidecar,
     float3 secOrigin,
     float sectionElevGain,
     inout float3 quadOriginCamRel,
@@ -476,7 +483,11 @@ public bool evalLodProfilePreClip(
     ctx.centerCamRel = float3(0.0, 0.0, 0.0);
     ctx.distSq = 0.0;
 
-    let pid = getGeneralLodProfileId(gq);
+    if (!hasGeneralLodSidecar(gq))
+    {
+        return true;
+    }
+    let pid = getSidecarLodProfileId(sidecar);
     if (pid == CUTOUT_LOD_PROTECTED)
     {
         return true;
@@ -490,12 +501,12 @@ public bool evalLodProfilePreClip(
         return true;
     }
 
-    let isChainStretchQuad = (actions & LOD_ACTION_CHAIN_STRETCH) != 0u && isGeneralLodCanStretch(gq);
+    let isChainStretchQuad = (actions & LOD_ACTION_CHAIN_STRETCH) != 0u && isSidecarCanStretch(sidecar);
     let chainAnchorDistSq = isChainStretchQuad
-        ? evalChain1dAnchorDistSq(gq, quadOriginCamRel)
+        ? evalChain1dAnchorDistSq(gq, sidecar, quadOriginCamRel)
         : 0.0;
     if (isChainStretchQuad
-        && !evalChain1dLodStretch(profile, slot, gq, sectionElevGain, quadOriginCamRel,
+        && !evalChain1dLodStretch(profile, slot, gq, sidecar, sectionElevGain, quadOriginCamRel,
             quadOriginCamRel, quadEdgeU, quadEdgeV))
     {
         return false;
@@ -528,7 +539,7 @@ public bool evalLodProfilePreClip(
         if (!isChainStretchQuad && (actions & LOD_ACTION_FAR_CULL) != 0u && farDist > 0.0)
         {
             let farProb = evalLodTransitionProb(quadDistSq, sectionElevGain, farDist, dither);
-            let farHash01 = cutoutLodHash01(getGeneralLodCoherentHash(gq) ^ 0x517CC1B7u);
+            let farHash01 = cutoutLodHash01(getSidecarCoherentHash(sidecar) ^ 0x517CC1B7u);
             if (farHash01 < farProb)
             {
                 return false;
@@ -536,7 +547,7 @@ public bool evalLodProfilePreClip(
         }
 
         if ((actions & LOD_ACTION_PLANE_COLLAPSE) != 0u
-            && !evalPlaneCollapse(gq, quadCenter, quadDistSq, sectionElevGain, s1, s2, dither,
+            && !evalPlaneCollapse(sidecar, quadCenter, quadDistSq, sectionElevGain, s1, s2, dither,
                 profile.extraParams.x))
         {
             return false;
@@ -551,6 +562,7 @@ public bool evalLodProfilePreClip(
     uint slot,
     uint primId,
     GeneralQuad gq,
+    StaticGeneralLodSidecar sidecar,
     float3 secOrigin,
     float sectionElevGain,
     inout float3 quadOriginCamRel,
@@ -559,7 +571,7 @@ public bool evalLodProfilePreClip(
     out CutoutLodEvalCtx ctx)
 {
     return evalLodProfilePreClip(
-        decodeFrameCutoutLodFlags(frame), slot, primId, gq, secOrigin, sectionElevGain,
+        decodeFrameCutoutLodFlags(frame), slot, primId, gq, sidecar, secOrigin, sectionElevGain,
         quadOriginCamRel, quadEdgeU, quadEdgeV, ctx);
 }
 
@@ -568,6 +580,7 @@ public bool evalLodProfilePostClip(
     uint lodFlags,
     uint slot,
     GeneralQuad gq,
+    StaticGeneralLodSidecar sidecar,
     float3 secOrigin,
     float sectionElevGain,
     CutoutLodEvalCtx ctx,
@@ -575,7 +588,11 @@ public bool evalLodProfilePostClip(
     inout uint effectiveLayer,
     inout uint rasterFlags)
 {
-    let pid = getGeneralLodProfileId(gq);
+    if (!hasGeneralLodSidecar(gq))
+    {
+        return true;
+    }
+    let pid = getSidecarLodProfileId(sidecar);
     if (pid == CUTOUT_LOD_PROTECTED)
     {
         return true;
@@ -631,6 +648,7 @@ public bool evalLodProfilePostClip(
     uint lodFlags,
     uint slot,
     GeneralQuad gq,
+    StaticGeneralLodSidecar sidecar,
     float3 secOrigin,
     float sectionElevGain,
     CutoutLodEvalCtx ctx,
@@ -639,7 +657,7 @@ public bool evalLodProfilePostClip(
     inout RasterQuad rq)
 {
     return evalLodProfilePostClip(
-        lodFlags, slot, gq, secOrigin, sectionElevGain,
+        lodFlags, slot, gq, sidecar, secOrigin, sectionElevGain,
         ctx, pixelArea, effectiveLayer, rq.rasterFlags);
 }
 
@@ -647,6 +665,7 @@ public bool evalLodProfilePostClip(
     FrameUniforms frame,
     uint slot,
     GeneralQuad gq,
+    StaticGeneralLodSidecar sidecar,
     float3 secOrigin,
     float sectionElevGain,
     CutoutLodEvalCtx ctx,
@@ -655,6 +674,6 @@ public bool evalLodProfilePostClip(
     inout RasterQuad rq)
 {
     return evalLodProfilePostClip(
-        decodeFrameCutoutLodFlags(frame), slot, gq, secOrigin, sectionElevGain,
+        decodeFrameCutoutLodFlags(frame), slot, gq, sidecar, secOrigin, sectionElevGain,
         ctx, pixelArea, effectiveLayer, rq);
 }

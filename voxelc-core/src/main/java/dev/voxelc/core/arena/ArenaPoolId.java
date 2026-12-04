@@ -6,15 +6,18 @@ import dev.voxelc.core.layout.MaterialEntryLayout;
 import dev.voxelc.core.layout.MaterialVariantLayout;
 import dev.voxelc.core.layout.QuadData;
 import dev.voxelc.core.layout.SectionMetaLayout;
+import dev.voxelc.core.layout.StaticGeneralLodSidecarLayout;
 
 /**
- * The 9 persistent device-local VMA Arena GPU buffer pools defined in Spec Section 2.8.
+ * Persistent device-local VMA Arena GPU buffer pools (Spec Section 2.8 + Stream 1 LOD sidecar).
  */
 public enum ArenaPoolId {
     /** Stream 0 greedy-meshed voxel quads (8B each). */
     QUAD_DATA(QuadData.BYTE_SIZE),
     /** Stream 1 static general quads (80B each). */
     STATIC_GENERAL_QUAD(GeneralQuadLayout.BYTE_SIZE),
+    /** Stream 1 parallel Micro-LOD V3 sidecar metadata (8B each, aligned with {@link #STATIC_GENERAL_QUAD}). */
+    STATIC_GENERAL_LOD_SIDECAR(StaticGeneralLodSidecarLayout.BYTE_SIZE),
     /** Per-section metadata (64B each). */
     SECTION_META(SectionMetaLayout.BYTE_SIZE),
     /** Reserved per-section 4096-bit occupancy bitmap (512B each). */

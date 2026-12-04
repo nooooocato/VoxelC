@@ -4,7 +4,8 @@ import java.nio.ByteBuffer;
 import java.util.Objects;
 
 /**
- * {@code MaterialEntry} binary layout (32 bytes, 16-byte aligned, {@code std430}) matching Spec Section 2.6.
+ * {@code MaterialEntry} binary layout (32 bytes, 16-byte aligned, {@code std430}) with unified
+ * dual-tier texture handles and packed animation/macro-mask indirection.
  */
 public final class MaterialEntryLayout {
 
@@ -14,6 +15,12 @@ public final class MaterialEntryLayout {
     public static final int ALIGNMENT = 16;
     /** Maximum material table entries ({@code 65,536}, 2 MiB total). */
     public static final int MAX_ENTRIES = 65_536;
+    /** Maximum Tier A texture array pools per descriptor array ({@code 64}). */
+    public static final int MAX_TIER_A_POOLS = 64;
+    /** Bit 31 flag in {@code colorTexHandle} / {@code alphaTexHandle} selecting Tier B {@code g_Tex2D}. */
+    public static final int TIER_B_FLAG = 0x80000000;
+    /** Sentinel {@code alphaTexHandle} indicating no standalone alpha texture. */
+    public static final int ALPHA_HANDLE_NONE = 0xFFFFFFFF;
 
     /** Offset of {@code uint variantOffset} (4B). */
     public static final int OFFSET_VARIANT_OFFSET = 0;
@@ -25,12 +32,12 @@ public final class MaterialEntryLayout {
     public static final int OFFSET_FLAGS = 12;
     /** Offset of {@code uint overlayMatId} (4B, {@code 0 = none}). */
     public static final int OFFSET_OVERLAY_MAT_ID = 16;
-    /** Offset of {@code uint textureSlot} (4B, {@code 0 = uBlockAtlas}). */
-    public static final int OFFSET_TEXTURE_SLOT = 20;
-    /** Offset of {@code uint animSlot} (4B, {@code 0 = static}). */
-    public static final int OFFSET_ANIM_SLOT = 24;
-    /** Offset of {@code uint cutoutMaskId} (4B, {@code 0 = none}). */
-    public static final int OFFSET_CUTOUT_MASK_ID = 28;
+    /** Offset of {@code uint colorTexHandle} (4B: {@code [31] isTierB, [30:24] poolId, [23:0] layer/slot}). */
+    public static final int OFFSET_COLOR_TEX_HANDLE = 20;
+    /** Offset of {@code uint alphaTexHandle} (4B: {@code 0xFFFFFFFF = none}, else same encoding). */
+    public static final int OFFSET_ALPHA_TEX_HANDLE = 24;
+    /** Offset of {@code uint animAndMacroId} (4B: {@code [15:0] animSlot, [31:16] macroMaskId}). */
+    public static final int OFFSET_ANIM_AND_MACRO_ID = 28;
 
     /** Tint type 0: no biome tint. */
     public static final int TINT_NONE = 0;
@@ -58,16 +65,17 @@ public final class MaterialEntryLayout {
     /**
      * Immutable CPU mirror of the 32-byte {@code MaterialEntry} GPU struct.
      *
-     * @param variantOffset start index in {@code MaterialVariant[]}
-     * @param variantCount  number of variants
-     * @param tintType      tint classification ({@code 0..6})
-     * @param flags         packed flags ({@code [0]} emissive, {@code [1]} doubleSided,
-     *                      {@code [3:2]} alphaCutoffMode, {@code [7:4]} lightEmission,
-     *                      {@code [15:8]} pbrMaterialClass)
-     * @param overlayMatId  secondary overlay material ID ({@code 0 = none})
-     * @param textureSlot   bindless texture slot ({@code 0 = uBlockAtlas})
-     * @param animSlot      1-based dynamic animation slot ({@code 0 = static})
-     * @param cutoutMaskId  1-based {@code CutoutAlphaMask} ID ({@code 0 = none})
+     * @param variantOffset  start index in {@code MaterialVariant[]}
+     * @param variantCount   number of variants
+     * @param tintType       tint classification ({@code 0..6})
+     * @param flags          packed flags ({@code [0]} emissive, {@code [1]} doubleSided,
+     *                       {@code [3:2]} alphaCutoffMode, {@code [7:4]} lightEmission,
+     *                       {@code [15:8]} pbrMaterialClass)
+     * @param overlayMatId   secondary overlay material ID ({@code 0 = none})
+     * @param colorTexHandle packed Tier A/B color texture handle
+     * @param alphaTexHandle packed Tier A/B alpha texture handle ({@code 0xFFFFFFFF = none})
+     * @param animAndMacroId {@code [15:0]} 1-based {@code animSlot} ({@code 0 = static}),
+     *                       {@code [31:16]} 1-based {@code macroMaskId} ({@code 0 = none})
      */
     public record MaterialEntry(
             int variantOffset,
@@ -75,10 +83,77 @@ public final class MaterialEntryLayout {
             int tintType,
             int flags,
             int overlayMatId,
-            int textureSlot,
-            int animSlot,
-            int cutoutMaskId
+            int colorTexHandle,
+            int alphaTexHandle,
+            int animAndMacroId
     ) {
+    }
+
+    /**
+     * Packs a Tier A {@code Sampler2DArray} handle: {@code [31]=0, [30:24]=arrayPoolId, [23:0]=baseLayer}.
+     *
+     * @param arrayPoolId pool index in {@code [0, 63]}
+     * @param baseLayer   base layer index in {@code [0, 16_777_215]}
+     * @return packed 32-bit Tier A texture handle
+     */
+    public static int packTierAHandle(int arrayPoolId, int baseLayer) {
+        LayoutBuffers.requireRange("arrayPoolId", arrayPoolId, 0, MAX_TIER_A_POOLS - 1);
+        LayoutBuffers.requireRange("baseLayer", baseLayer, 0, 0x00FF_FFFF);
+        return ((arrayPoolId & 0x3F) << 24) | (baseLayer & 0x00FF_FFFF);
+    }
+
+    /**
+     * Packs a Tier B {@code Sampler2D} handle: {@code [31]=1, [23:0]=bindlessSlot}.
+     *
+     * @param bindlessSlot bindless slot index ({@code 0 = uBlockAtlas}, {@code 1..4095 = g_Tex2D})
+     * @return packed 32-bit Tier B texture handle
+     */
+    public static int packTierBHandle(int bindlessSlot) {
+        LayoutBuffers.requireRange("bindlessSlot", bindlessSlot, 0, 0x00FF_FFFF);
+        return TIER_B_FLAG | (bindlessSlot & 0x00FF_FFFF);
+    }
+
+    /** @param handle packed texture handle @return {@code true} if handle targets Tier B {@code g_Tex2D}. */
+    public static boolean isTierBHandle(int handle) {
+        return (handle & TIER_B_FLAG) != 0;
+    }
+
+    /** @param handle Tier A handle @return pool index in {@code [0, 63]}. */
+    public static int tierAPoolId(int handle) {
+        return (handle >>> 24) & 0x3F;
+    }
+
+    /** @param handle Tier A handle @return base layer index in {@code [0, 16_777_215]}. */
+    public static int tierABaseLayer(int handle) {
+        return handle & 0x00FF_FFFF;
+    }
+
+    /** @param handle Tier B handle @return bindless slot index in {@code [0, 16_777_215]}. */
+    public static int tierBBindlessSlot(int handle) {
+        return handle & 0x00FF_FFFF;
+    }
+
+    /**
+     * Packs {@code animAndMacroId}: {@code [15:0]=animSlot}, {@code [31:16]=macroMaskId}.
+     *
+     * @param animSlot    1-based animation slot ({@code 0 = static})
+     * @param macroMaskId 1-based macro-block mask ID ({@code 0 = none})
+     * @return packed 32-bit word
+     */
+    public static int packAnimAndMacroId(int animSlot, int macroMaskId) {
+        LayoutBuffers.requireRange("animSlot", animSlot, 0, 0xFFFF);
+        LayoutBuffers.requireRange("macroMaskId", macroMaskId, 0, 0xFFFF);
+        return (animSlot & 0xFFFF) | ((macroMaskId & 0xFFFF) << 16);
+    }
+
+    /** @param animAndMacroId packed word @return 1-based animation slot ({@code 0 = static}). */
+    public static int animSlot(int animAndMacroId) {
+        return animAndMacroId & 0xFFFF;
+    }
+
+    /** @param animAndMacroId packed word @return 1-based macro-block mask ID ({@code 0 = none}). */
+    public static int macroMaskId(int animAndMacroId) {
+        return (animAndMacroId >>> 16) & 0xFFFF;
     }
 
     /**
@@ -159,9 +234,9 @@ public final class MaterialEntryLayout {
         buf.putInt(byteOffset + OFFSET_TINT_TYPE, entry.tintType());
         buf.putInt(byteOffset + OFFSET_FLAGS, entry.flags());
         buf.putInt(byteOffset + OFFSET_OVERLAY_MAT_ID, entry.overlayMatId());
-        buf.putInt(byteOffset + OFFSET_TEXTURE_SLOT, entry.textureSlot());
-        buf.putInt(byteOffset + OFFSET_ANIM_SLOT, entry.animSlot());
-        buf.putInt(byteOffset + OFFSET_CUTOUT_MASK_ID, entry.cutoutMaskId());
+        buf.putInt(byteOffset + OFFSET_COLOR_TEX_HANDLE, entry.colorTexHandle());
+        buf.putInt(byteOffset + OFFSET_ALPHA_TEX_HANDLE, entry.alphaTexHandle());
+        buf.putInt(byteOffset + OFFSET_ANIM_AND_MACRO_ID, entry.animAndMacroId());
     }
 
     /**
@@ -179,9 +254,9 @@ public final class MaterialEntryLayout {
                 buf.getInt(byteOffset + OFFSET_TINT_TYPE),
                 buf.getInt(byteOffset + OFFSET_FLAGS),
                 buf.getInt(byteOffset + OFFSET_OVERLAY_MAT_ID),
-                buf.getInt(byteOffset + OFFSET_TEXTURE_SLOT),
-                buf.getInt(byteOffset + OFFSET_ANIM_SLOT),
-                buf.getInt(byteOffset + OFFSET_CUTOUT_MASK_ID)
+                buf.getInt(byteOffset + OFFSET_COLOR_TEX_HANDLE),
+                buf.getInt(byteOffset + OFFSET_ALPHA_TEX_HANDLE),
+                buf.getInt(byteOffset + OFFSET_ANIM_AND_MACRO_ID)
         );
     }
 }

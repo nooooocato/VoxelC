@@ -28,6 +28,8 @@ public final class DynamicAnimFrameLayout {
     public static final int FLAG_INTERPOLATE_ENABLED = 1 << 0;
     /** {@code flags[1]}: LabPBR normal/specular synchronization enabled. */
     public static final int FLAG_LAB_PBR_SYNC = 1 << 1;
+    /** {@code flags[2]}: Tier A layer-interpolation mode ({@code ANIM_FLAG_LAYER_MODE}). */
+    public static final int FLAG_LAYER_MODE = 1 << 2;
 
     private DynamicAnimFrameLayout() {
     }
@@ -57,6 +59,52 @@ public final class DynamicAnimFrameLayout {
             if (blendFactor < 0.0f || blendFactor > 1.0f) {
                 throw new IllegalArgumentException("blendFactor must be in [0, 1], got " + blendFactor);
             }
+        }
+
+        /**
+         * Creates a Tier A layer-interpolated {@link DynamicAnimFrame} ({@link #FLAG_LAYER_MODE} set).
+         *
+         * @param layerOffsetA       current frame layer offset relative to {@code baseLayer}
+         * @param layerOffsetB       next frame layer offset relative to {@code baseLayer}
+         * @param blendFactor        interpolation factor in {@code [0, 1]}
+         * @param interpolateEnabled whether cross-frame blending is active
+         * @param labPbrSync         whether LabPBR normal/specular textures animate in sync
+         * @return configured {@link DynamicAnimFrame}
+         */
+        public static DynamicAnimFrame ofLayerMode(
+                int layerOffsetA,
+                int layerOffsetB,
+                float blendFactor,
+                boolean interpolateEnabled,
+                boolean labPbrSync
+        ) {
+            LayoutBuffers.requireRange("layerOffsetA", layerOffsetA, 0, 0x00FF_FFFF);
+            LayoutBuffers.requireRange("layerOffsetB", layerOffsetB, 0, 0x00FF_FFFF);
+            int packedFlags = FLAG_LAYER_MODE
+                    | (interpolateEnabled ? FLAG_INTERPOLATE_ENABLED : 0)
+                    | (labPbrSync ? FLAG_LAB_PBR_SYNC : 0);
+            return new DynamicAnimFrame(
+                    Float.intBitsToFloat(layerOffsetA), 0.0f,
+                    Float.intBitsToFloat(layerOffsetB), 0.0f,
+                    1.0f, 1.0f,
+                    blendFactor,
+                    packedFlags
+            );
+        }
+
+        /** @return {@code true} if {@link #FLAG_LAYER_MODE} is set. */
+        public boolean isLayerMode() {
+            return (flags & FLAG_LAYER_MODE) != 0;
+        }
+
+        /** @return bit-decoded {@code layerOffsetA} when {@link #isLayerMode()} is {@code true}. */
+        public int layerOffsetA() {
+            return Float.floatToRawIntBits(uvOffsetAU);
+        }
+
+        /** @return bit-decoded {@code layerOffsetB} when {@link #isLayerMode()} is {@code true}. */
+        public int layerOffsetB() {
+            return Float.floatToRawIntBits(uvOffsetBU);
         }
     }
 

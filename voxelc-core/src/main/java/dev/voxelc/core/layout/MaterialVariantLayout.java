@@ -4,7 +4,8 @@ import java.nio.ByteBuffer;
 import java.util.Objects;
 
 /**
- * {@code MaterialVariant} binary layout (24 bytes, 8-byte aligned, {@code std430}) matching Spec Section 2.6.
+ * {@code MaterialVariant} binary layout (24 bytes, 8-byte aligned, {@code std430}) carrying per-variant
+ * {@code colorTexHandle} for branch-free Stream 0 sampling.
  */
 public final class MaterialVariantLayout {
 
@@ -21,8 +22,8 @@ public final class MaterialVariantLayout {
     public static final int OFFSET_UV_MAX = 8;
     /** Offset of {@code uint uvTransform} (4B: {@code [1:0]} rot90, {@code [2]} flipU, {@code [3]} flipV). */
     public static final int OFFSET_UV_TRANSFORM = 16;
-    /** Offset of {@code uint extraFlags} (4B). */
-    public static final int OFFSET_EXTRA_FLAGS = 20;
+    /** Offset of {@code uint colorTexHandle} (4B: Tier A/B texture handle matching {@code MaterialEntry}). */
+    public static final int OFFSET_COLOR_TEX_HANDLE = 20;
 
     /** {@code uvTransform} bit 2: flip U axis. */
     public static final int TRANSFORM_FLIP_U = 1 << 2;
@@ -35,12 +36,12 @@ public final class MaterialVariantLayout {
     /**
      * Immutable CPU mirror of the 24-byte {@code MaterialVariant} GPU struct.
      *
-     * @param uvMinU      minimum atlas U
-     * @param uvMinV      minimum atlas V
-     * @param uvMaxU      maximum atlas U
-     * @param uvMaxV      maximum atlas V
-     * @param uvTransform packed D4 transform ({@code [1:0]} rot90, {@code [2]} flipU, {@code [3]} flipV)
-     * @param extraFlags  additional variant flags
+     * @param uvMinU         minimum atlas/sprite U
+     * @param uvMinV         minimum atlas/sprite V
+     * @param uvMaxU         maximum atlas/sprite U
+     * @param uvMaxV         maximum atlas/sprite V
+     * @param uvTransform    packed D4 transform ({@code [1:0]} rot90, {@code [2]} flipU, {@code [3]} flipV)
+     * @param colorTexHandle packed Tier A/B color texture handle
      */
     public record MaterialVariant(
             float uvMinU,
@@ -48,7 +49,7 @@ public final class MaterialVariantLayout {
             float uvMaxU,
             float uvMaxV,
             int uvTransform,
-            int extraFlags
+            int colorTexHandle
     ) {
     }
 
@@ -95,7 +96,7 @@ public final class MaterialVariantLayout {
         buf.putFloat(byteOffset + OFFSET_UV_MAX, variant.uvMaxU());
         buf.putFloat(byteOffset + OFFSET_UV_MAX + 4, variant.uvMaxV());
         buf.putInt(byteOffset + OFFSET_UV_TRANSFORM, variant.uvTransform());
-        buf.putInt(byteOffset + OFFSET_EXTRA_FLAGS, variant.extraFlags());
+        buf.putInt(byteOffset + OFFSET_COLOR_TEX_HANDLE, variant.colorTexHandle());
     }
 
     /**
@@ -113,7 +114,7 @@ public final class MaterialVariantLayout {
                 buf.getFloat(byteOffset + OFFSET_UV_MAX),
                 buf.getFloat(byteOffset + OFFSET_UV_MAX + 4),
                 buf.getInt(byteOffset + OFFSET_UV_TRANSFORM),
-                buf.getInt(byteOffset + OFFSET_EXTRA_FLAGS)
+                buf.getInt(byteOffset + OFFSET_COLOR_TEX_HANDLE)
         );
     }
 }

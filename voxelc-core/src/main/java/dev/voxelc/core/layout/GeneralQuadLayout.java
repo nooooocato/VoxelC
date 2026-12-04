@@ -1,12 +1,14 @@
 package dev.voxelc.core.layout;
 
 import java.nio.ByteBuffer;
-import java.util.Objects;
 import java.util.function.IntUnaryOperator;
 
 /**
  * {@code GeneralQuad} binary layout (80 bytes = 5x {@code float4}, 16-byte aligned, {@code std430})
- * for Stream 1 static and Stream 2 dynamic primitives matching Spec Section 2.4.
+ * for Stream 1 static and Stream 2 dynamic primitives with zero bitfield overloading.
+ *
+ * <p>Micro-LOD V3 metadata resides in the parallel 8-byte {@link StaticGeneralLodSidecarLayout}
+ * buffer when {@link #META_HAS_LOD_SIDECAR} is set.
  */
 public final class GeneralQuadLayout {
 
@@ -33,10 +35,10 @@ public final class GeneralQuadLayout {
     public static final int OFFSET_UV_AXIS_U = 56;
     /** Offset of {@code float2 uvAxisV} (8B). */
     public static final int OFFSET_UV_AXIS_V = 64;
-    /** Offset of {@code uint materialId} (4B). */
-    public static final int OFFSET_MATERIAL_ID = 72;
-    /** Offset of {@code uint animAndFlags} (4B). */
-    public static final int OFFSET_ANIM_AND_FLAGS = 76;
+    /** Offset of {@code uint bakedShadeOrAux} (4B). */
+    public static final int OFFSET_BAKED_SHADE_OR_AUX = 72;
+    /** Offset of {@code uint auxFlags} (4B). */
+    public static final int OFFSET_AUX_FLAGS = 76;
 
     /** Render layer 0: opaque geometry. */
     public static final int LAYER_OPAQUE = 0;
@@ -70,49 +72,30 @@ public final class GeneralQuadLayout {
     public static final int META_USE_SMOOTH_LIGHT_GRID = 1 << 6;
     /** {@code packedMeta} bit 7: disable directional face shading. */
     public static final int META_DISABLE_DIR_SHADE = 1 << 7;
+    /** {@code packedMeta} bit 11: explicit Stream 1 {@code BlockModelLighter} baked vertex light/shade. */
+    public static final int META_HAS_BAKED_VERTEX_LIGHT = 1 << 11;
     /** {@code packedMeta} bit 12: native 3-vertex triangle primitive. */
     public static final int META_IS_TRIANGLE = 1 << 12;
+    /** {@code packedMeta} bit 13: Stream 1 quad has a non-empty {@code StaticGeneralLodSidecar} entry. */
+    public static final int META_HAS_LOD_SIDECAR = 1 << 13;
 
-    /** Bit shift of the low 3 bits of {@code lodProfileId} ({@code packedMeta[15:13]}). */
-    public static final int CUTOUT_LOD_SHIFT = 13;
-    /** Bit mask of the low 3 bits of {@code lodProfileId} ({@code packedMeta[15:13]}). */
-    public static final int CUTOUT_LOD_MASK = 0x7;
-    /** Reclaimed bit 11 carrying bit 3 of the 4-bit {@code lodProfileId} ({@code 0..15}). */
-    public static final int LOD_PROFILE_HIGH_BIT = 1 << 11;
+    /** Bit shift of {@code materialId} (Stream 1) or Tier B {@code bindlessSlot} (Stream 2) in {@code packedMeta[31:16]}. */
+    public static final int MATERIAL_OR_TEX_SLOT_SHIFT = 16;
+    /** Mask of {@code packedMeta[31:16]} after shifting right by {@link #MATERIAL_OR_TEX_SLOT_SHIFT}. */
+    public static final int MATERIAL_OR_TEX_SLOT_MASK = 0xFFFF;
+
     /** Maximum 4-bit {@code lodProfileId} value ({@code 15}). */
     public static final int LOD_PROFILE_MAX = 0xF;
-
-    /** {@code packedMeta} bit shift for Stream 1 pre-baked 2-bit {@code planeRank} ({@code [17:16]}). */
-    public static final int LOD_PLANE_RANK_SHIFT = 16;
-    /** Bit mask for Stream 1 2-bit {@code planeRank} ({@code 0..3}). */
-    public static final int LOD_PLANE_RANK_MASK = 0x3;
     /** Maximum value for Stream 1 {@code planeRank}. */
     public static final int LOD_PLANE_RANK_MAX = 3;
-
-    /** {@code packedMeta} bit shift for Stream 1 pre-baked 3-bit {@code facingGroup} ({@code [20:18]}). */
-    public static final int LOD_FACING_GROUP_SHIFT = 18;
-    /** Bit mask for Stream 1 3-bit {@code facingGroup} ({@code 0..7}). */
-    public static final int LOD_FACING_GROUP_MASK = 0x7;
     /** Maximum value for Stream 1 {@code facingGroup}. */
     public static final int LOD_FACING_GROUP_MAX = 7;
     /** Stream 1 {@code facingGroup} value 6: diagonal X/Z plane A ({@code dx * dz >= 0}). */
     public static final int LOD_FACING_DIAGONAL_A = 6;
     /** Stream 1 {@code facingGroup} value 7: diagonal X/Z plane B ({@code dx * dz < 0}). */
     public static final int LOD_FACING_DIAGONAL_B = 7;
-
-    /** {@code packedMeta} bit shift for Stream 1 pre-baked 8-bit {@code coherentHash} ({@code [28:21]}). */
-    public static final int LOD_COHERENT_HASH_SHIFT = 21;
-    /** Bit mask for Stream 1 8-bit {@code coherentHash} ({@code 0..255}). */
-    public static final int LOD_COHERENT_HASH_MASK = 0xFF;
     /** Maximum value for Stream 1 {@code coherentHash}. */
     public static final int LOD_COHERENT_HASH_MAX = 255;
-
-    /** {@code packedMeta} bit 29 (Stream 1 only): quad belongs to a stretchable full-cell 1D chain. */
-    public static final int META_LOD_CAN_STRETCH = 1 << 29;
-    /** {@code packedMeta} bit 30 (Stream 1 only): apply solidify fog pre-blend / hole RGB fallback. */
-    public static final int META_LOD_SOLIDIFY_PREBLEND = 1 << 30;
-    /** {@code packedMeta} bit 31 (Stream 1 only): quad is on the outer volumetric boundary shell. */
-    public static final int META_LOD_IS_OUTER_SHELL = 1 << 31;
 
     /** Cutout LOD tag 0: Protected / Default (glass, bars, colliding, dynamic, unknown). */
     public static final int CUTOUT_LOD_PROTECTED = 0;
@@ -169,26 +152,30 @@ public final class GeneralQuadLayout {
     /**
      * Immutable CPU mirror of the 80-byte {@code GeneralQuad} GPU struct.
      *
-     * @param originX      vertex {@code p0.x}
-     * @param originY      vertex {@code p0.y}
-     * @param originZ      vertex {@code p0.z}
-     * @param packedMeta   packed metadata bitfield
-     * @param edgeUX       vector {@code (p1 - p0).x}
-     * @param edgeUY       vector {@code (p1 - p0).y}
-     * @param edgeUZ       vector {@code (p1 - p0).z}
-     * @param packedColor  little-endian RGBA8 color
-     * @param edgeVX       vector {@code (p3 - p0).x} (or {@code p2 - p0} when triangle)
-     * @param edgeVY       vector {@code (p3 - p0).y}
-     * @param edgeVZ       vector {@code (p3 - p0).z}
-     * @param packedLight  light/cutoutMaskId in {@code [15:0]} and oct16 normal in {@code [31:16]}
-     * @param uvOriginU    atlas U at {@code (0, 0)}
-     * @param uvOriginV    atlas V at {@code (0, 0)}
-     * @param uvAxisUU     affine U delta along {@code edgeU}
-     * @param uvAxisUV     affine V delta along {@code edgeU}
-     * @param uvAxisVU     affine U delta along {@code edgeV}
-     * @param uvAxisVV     affine V delta along {@code edgeV}
-     * @param materialId   material ID or 4x uint8 baked vertex shade multipliers
-     * @param animAndFlags anim slot + overlay/AO flags or 4x uint8 baked vertex light
+     * @param originX         vertex {@code p0.x}
+     * @param originY         vertex {@code p0.y}
+     * @param originZ         vertex {@code p0.z}
+     * @param packedMeta      packed metadata bitfield ({@code [31:16]} holds Stream 1 {@code materialId}
+     *                        or Stream 2 Tier B {@code bindlessSlot})
+     * @param edgeUX          vector {@code (p1 - p0).x}
+     * @param edgeUY          vector {@code (p1 - p0).y}
+     * @param edgeUZ          vector {@code (p1 - p0).z}
+     * @param packedColor     little-endian RGBA8 color
+     * @param edgeVX          vector {@code (p3 - p0).x} (or {@code p2 - p0} when triangle)
+     * @param edgeVY          vector {@code (p3 - p0).y}
+     * @param edgeVZ          vector {@code (p3 - p0).z}
+     * @param packedLight     light/cutoutMaskId in {@code [15:0]} and oct16 normal in {@code [31:16]}
+     * @param uvOriginU       UV origin U (local {@code [0,1]} for Tier A; atlas/tex U for Tier B)
+     * @param uvOriginV       UV origin V
+     * @param uvAxisUU        affine U delta along {@code edgeU}
+     * @param uvAxisUV        affine V delta along {@code edgeU}
+     * @param uvAxisVU        affine U delta along {@code edgeV}
+     * @param uvAxisVV        affine V delta along {@code edgeV}
+     * @param bakedShadeOrAux 4x uint8 baked vertex shade multipliers when {@code hasBakedVertexLight},
+     *                        else fluid {@code tileSpan} / aux parameters
+     * @param auxFlags        4x uint8 baked vertex light when {@code hasBakedVertexLight},
+     *                        else {@code [19:16]} Stream 2 {@code overlayFlags},
+     *                        {@code [23:20]} white-flash intensity, {@code [27:24]} {@code depthBiasTier}
      */
     public record GeneralQuad(
             float originX, float originY, float originZ,
@@ -200,23 +187,25 @@ public final class GeneralQuadLayout {
             float uvOriginU, float uvOriginV,
             float uvAxisUU, float uvAxisUV,
             float uvAxisVU, float uvAxisVV,
-            int materialId,
-            int animAndFlags
+            int bakedShadeOrAux,
+            int auxFlags
     ) {
     }
 
     /**
-     * Packs {@code packedMeta} bitfields matching Spec Section 2.4.
+     * Packs {@code packedMeta} bitfields with explicit {@code hasBakedVertexLight} and {@code hasLodSidecar}.
      *
-     * @param renderLayer        {@code 0=OPAQUE, 1=CUTOUT, 2=TRANSLUCENT}
-     * @param alphaCutoffMode    {@code 0=NONE, 1=0.1, 2=0.5, 3=DITHER}
-     * @param doubleSided        double-sided flag
-     * @param isCameraRelative   camera-relative coordinate flag (Stream 2)
-     * @param useSmoothLightGrid smooth {@code LightGrid} sampling flag
-     * @param disableDirShade    disable directional shading flag
-     * @param normalDirHint      {@code 0..5} cardinal direction or {@code 6} for oct16
-     * @param isTriangle         native 3-vertex triangle flag
-     * @param textureSlot        bindless texture slot ({@code 0..65,535}, {@code 0 = uBlockAtlas})
+     * @param renderLayer         {@code 0=OPAQUE, 1=CUTOUT, 2=TRANSLUCENT}
+     * @param alphaCutoffMode     {@code 0=NONE, 1=0.1, 2=0.5, 3=DITHER}
+     * @param doubleSided         double-sided flag
+     * @param isCameraRelative    camera-relative coordinate flag (Stream 2)
+     * @param useSmoothLightGrid  smooth {@code LightGrid} sampling flag
+     * @param disableDirShade     disable directional shading flag
+     * @param normalDirHint       {@code 0..5} cardinal direction or {@code 6} for oct16
+     * @param hasBakedVertexLight explicit Stream 1 baked per-vertex light/shade flag ({@code [11]})
+     * @param isTriangle          native 3-vertex triangle flag ({@code [12]})
+     * @param hasLodSidecar       parallel {@code StaticGeneralLodSidecar} presence flag ({@code [13]})
+     * @param materialIdOrTexSlot 16-bit {@code materialId} (Stream 1) or Tier B {@code bindlessSlot} (Stream 2)
      * @return packed 32-bit {@code packedMeta}
      */
     public static int packMeta(
@@ -227,90 +216,48 @@ public final class GeneralQuadLayout {
             boolean useSmoothLightGrid,
             boolean disableDirShade,
             int normalDirHint,
+            boolean hasBakedVertexLight,
             boolean isTriangle,
-            int textureSlot
-    ) {
-        return packMeta(
-                renderLayer,
-                alphaCutoffMode,
-                doubleSided,
-                isCameraRelative,
-                useSmoothLightGrid,
-                disableDirShade,
-                normalDirHint,
-                isTriangle,
-                CUTOUT_LOD_PROTECTED,
-                textureSlot
-        );
-    }
-
-    /**
-     * Packs {@code packedMeta} bitfields including {@code cutoutLodTag} in {@code [15:13]}.
-     *
-     * @param renderLayer        {@code 0=OPAQUE, 1=CUTOUT, 2=TRANSLUCENT}
-     * @param alphaCutoffMode    {@code 0=NONE, 1=0.1, 2=0.5, 3=DITHER}
-     * @param doubleSided        double-sided flag
-     * @param isCameraRelative   camera-relative coordinate flag (Stream 2)
-     * @param useSmoothLightGrid smooth {@code LightGrid} sampling flag
-     * @param disableDirShade    disable directional shading flag
-     * @param normalDirHint      {@code 0..5} cardinal direction or {@code 6} for oct16
-     * @param isTriangle         native 3-vertex triangle flag
-     * @param cutoutLodTag       3-bit Cutout LOD tag ({@code 0..7})
-     * @param textureSlot        bindless texture slot ({@code 0..65,535}, {@code 0 = uBlockAtlas})
-     * @return packed 32-bit {@code packedMeta}
-     */
-    public static int packMeta(
-            int renderLayer,
-            int alphaCutoffMode,
-            boolean doubleSided,
-            boolean isCameraRelative,
-            boolean useSmoothLightGrid,
-            boolean disableDirShade,
-            int normalDirHint,
-            boolean isTriangle,
-            int cutoutLodTag,
-            int textureSlot
+            boolean hasLodSidecar,
+            int materialIdOrTexSlot
     ) {
         return GeneralQuadCodec.packMeta(
                 renderLayer, alphaCutoffMode, doubleSided, isCameraRelative,
-                useSmoothLightGrid, disableDirShade, normalDirHint, isTriangle,
-                cutoutLodTag, textureSlot);
+                useSmoothLightGrid, disableDirShade, normalDirHint,
+                hasBakedVertexLight, isTriangle, hasLodSidecar, materialIdOrTexSlot);
     }
 
     /**
-     * Packs {@code packedLight} for generalized X/Y/Z 1D continuous chain quads
-     * ({@link #CUTOUT_LOD_VINE}, strictly guarded by {@code dirHint < 6}):
-     * {@code [15:0]=cutoutMaskId, [19:16]=rank, [23:20]=remaining, [25:24]=axis, [31:26]=strandHash6}.
+     * Convenience {@code packMeta} for non-baked, non-LOD quads (e.g. Stream 2 dynamic quads or fluids).
      */
-    public static int packChain1dLight(
-            int cutoutMaskId, int rankFromStart, int remainingCount, int chainAxis, int strandHash6) {
-        return GeneralQuadCodec.packChain1dLight(
-                cutoutMaskId, rankFromStart, remainingCount, chainAxis, strandHash6);
+    public static int packMeta(
+            int renderLayer,
+            int alphaCutoffMode,
+            boolean doubleSided,
+            boolean isCameraRelative,
+            boolean useSmoothLightGrid,
+            boolean disableDirShade,
+            int normalDirHint,
+            boolean isTriangle,
+            int materialIdOrTexSlot
+    ) {
+        return packMeta(
+                renderLayer, alphaCutoffMode, doubleSided, isCameraRelative,
+                useSmoothLightGrid, disableDirShade, normalDirHint,
+                false, isTriangle, false, materialIdOrTexSlot);
     }
 
-    /** @return packed {@code packedLight} word for vertical Y-axis {@link #CUTOUT_LOD_VINE} quads. */
-    public static int packVineChainLight(int cutoutMaskId, int rankFromTop, int belowCount, int colId) {
-        return packChain1dLight(cutoutMaskId, rankFromTop, belowCount, CHAIN_AXIS_Y, colId & 0x3F);
+    /** Returns {@code packedMeta} with {@link #META_HAS_LOD_SIDECAR} updated. */
+    public static int withHasLodSidecar(int packedMeta, boolean hasLodSidecar) {
+        return hasLodSidecar
+                ? (packedMeta | META_HAS_LOD_SIDECAR)
+                : (packedMeta & ~META_HAS_LOD_SIDECAR);
     }
 
-    /** @param packedLight packed word @return 4-bit rank from chain start ({@code 0..15}). */
-    public static int chain1dRank(int packedLight) {
-        return (packedLight >>> 16) & 0xF;
-    }
-
-    /** @param packedLight packed word @return 4-bit remaining quads after this quad ({@code 0..15}). */
-    public static int chain1dRemaining(int packedLight) {
-        return (packedLight >>> 20) & 0xF;
-    }
-
-    /** @param packedLight packed word @return 2-bit chain axis ({@code 0=Y, 1=X, 2=Z}). */
-    public static int chain1dAxis(int packedLight) {
-        return (packedLight >>> 24) & 0x3;
-    }
-
-    /** @param packedLight packed word @return 6-bit per-strand hash ({@code 0..63}). */
-    public static int chain1dStrandHash(int packedLight) {
-        return (packedLight >>> 26) & 0x3F;
+    /** Returns {@code packedMeta} with {@code [31:16]} replaced by {@code materialIdOrTexSlot}. */
+    public static int withMaterialIdOrTexSlot(int packedMeta, int materialIdOrTexSlot) {
+        LayoutBuffers.requireRange("materialIdOrTexSlot", materialIdOrTexSlot, 0, 0xFFFF);
+        return (packedMeta & 0xFFFF) | ((materialIdOrTexSlot & 0xFFFF) << MATERIAL_OR_TEX_SLOT_SHIFT);
     }
 
     /** @param packedMeta packed word @return render layer ({@code 0..2}). */
@@ -348,117 +295,58 @@ public final class GeneralQuadLayout {
         return (packedMeta >>> 8) & 0x7;
     }
 
+    /** @param packedMeta packed word @return {@code true} if explicit baked vertex light/shade is active. */
+    public static boolean hasBakedVertexLight(int packedMeta) {
+        return !isCameraRelative(packedMeta) && (packedMeta & META_HAS_BAKED_VERTEX_LIGHT) != 0;
+    }
+
     /** @param packedMeta packed word @return {@code true} if primitive is a native triangle. */
     public static boolean isTriangle(int packedMeta) {
         return (packedMeta & META_IS_TRIANGLE) != 0;
     }
 
-    /** @param packedMeta packed word @return 4-bit Micro-LOD profile ID ({@code 0..15}). */
-    public static int lodProfileId(int packedMeta) {
-        int low = (packedMeta >>> CUTOUT_LOD_SHIFT) & CUTOUT_LOD_MASK;
-        int high = (packedMeta & LOD_PROFILE_HIGH_BIT) != 0 ? 0x8 : 0;
-        return low | high;
+    /** @param packedMeta packed word @return {@code true} if parallel {@code StaticGeneralLodSidecar} is present. */
+    public static boolean hasLodSidecar(int packedMeta) {
+        return !isCameraRelative(packedMeta) && (packedMeta & META_HAS_LOD_SIDECAR) != 0;
     }
 
-    /** @param packedMeta packed word @return 4-bit Cutout/Micro-LOD profile ID ({@code 0..15}). */
-    public static int cutoutLodTag(int packedMeta) {
-        return lodProfileId(packedMeta);
+    /** @param packedMeta packed word @return raw 16-bit {@code packedMeta[31:16]} value. */
+    public static int materialIdOrTexSlot(int packedMeta) {
+        return (packedMeta >>> MATERIAL_OR_TEX_SLOT_SHIFT) & MATERIAL_OR_TEX_SLOT_MASK;
     }
 
-    /** @param packedMeta packed word @return bindless texture slot ({@code 0..65,535}, Stream 2 only). */
+    /** @param packedMeta packed word @return 16-bit {@code materialId} (Stream 1), or {@code 0} for Stream 2. */
+    public static int materialId(int packedMeta) {
+        return !isCameraRelative(packedMeta) ? materialIdOrTexSlot(packedMeta) : 0;
+    }
+
+    /** @param packedMeta packed word @return Tier B bindless texture slot (Stream 2), or {@code 0} for Stream 1. */
     public static int textureSlot(int packedMeta) {
-        return (packedMeta >>> 16) & 0xFFFF;
+        return isCameraRelative(packedMeta) ? materialIdOrTexSlot(packedMeta) : 0;
     }
 
-    /**
-     * Packs the 16-bit Stream 1 CPU-prebaked LOD topology payload stored in {@code packedMeta[31:16]}
-     * (Stream 1 static world quads always use {@code uBlockAtlas} slot 0).
-     *
-     * @param planeRank        2-bit collapse priority rank ({@code 0..3})
-     * @param facingGroup      3-bit orientation group ({@code 0..5 = cardinal, 6/7 = diagonal A/B})
-     * @param coherentHash     8-bit block/strand-coherent deterministic hash ({@code 0..255})
-     * @param canStretch       {@code true} when quad is part of a full-cell continuous 1D chain
-     * @param solidifyPreblend {@code true} when solidify fog pre-blend / hole fallback applies
-     * @param isOuterShell     {@code true} for outer boundary shell faces
-     * @return unsigned 16-bit value for {@code packedMeta[31:16]}
-     */
-    public static int packStream1LodMeta(
-            int planeRank,
-            int facingGroup,
-            int coherentHash,
-            boolean canStretch,
-            boolean solidifyPreblend,
-            boolean isOuterShell
-    ) {
-        return GeneralQuadCodec.packStream1LodMeta(
-                planeRank, facingGroup, coherentHash, canStretch, solidifyPreblend, isOuterShell);
+    /** Packs {@code auxFlags} from {@code overlayFlags}, {@code whiteFlashIntensity}, and {@code depthBiasTier}. */
+    public static int packAuxFlags(int overlayFlags, int whiteFlashIntensity, int depthBiasTier) {
+        return GeneralQuadCodec.packAuxFlags(overlayFlags, whiteFlashIntensity, depthBiasTier);
     }
 
-    /**
-     * Replaces {@code packedMeta[31:16]} on a Stream 1 quad with the given CPU-prebaked LOD bits
-     * while preserving {@code packedMeta[15:0]}.
-     *
-     * @param packedMeta       existing low 16 bits of {@code packedMeta}
-     * @param planeRank        2-bit collapse priority rank ({@code 0..3})
-     * @param facingGroup      3-bit orientation group ({@code 0..7})
-     * @param coherentHash     8-bit block/strand-coherent hash ({@code 0..255})
-     * @param canStretch       stretch eligibility bit
-     * @param solidifyPreblend solidify pre-blend / hole fallback bit
-     * @param isOuterShell     outer shell bit
-     * @return updated 32-bit {@code packedMeta}
-     */
-    public static int withStream1LodMeta(
-            int packedMeta,
-            int planeRank,
-            int facingGroup,
-            int coherentHash,
-            boolean canStretch,
-            boolean solidifyPreblend,
-            boolean isOuterShell
-    ) {
-        int upper16 = packStream1LodMeta(
-                planeRank, facingGroup, coherentHash, canStretch, solidifyPreblend, isOuterShell);
-        return (packedMeta & 0xFFFF) | (upper16 << 16);
+    /** @param auxFlags packed {@code auxFlags} @return Stream 2 {@code overlayFlags} in {@code [0, 15]}. */
+    public static int overlayFlags(int auxFlags) {
+        return (auxFlags >>> 16) & 0xF;
     }
 
-    /** @param packedMeta Stream 1 packed word @return pre-baked 2-bit {@code planeRank} ({@code 0..3}). */
-    public static int lodPlaneRank(int packedMeta) {
-        return (packedMeta >>> LOD_PLANE_RANK_SHIFT) & LOD_PLANE_RANK_MASK;
+    /** @param auxFlags packed {@code auxFlags} @return white-flash intensity in {@code [0, 15]}. */
+    public static int whiteFlashIntensity(int auxFlags) {
+        return (auxFlags >>> 20) & 0xF;
     }
 
-    /** @param packedMeta Stream 1 packed word @return pre-baked 3-bit {@code facingGroup} ({@code 0..7}). */
-    public static int lodFacingGroup(int packedMeta) {
-        return (packedMeta >>> LOD_FACING_GROUP_SHIFT) & LOD_FACING_GROUP_MASK;
-    }
-
-    /** @param packedMeta Stream 1 packed word @return pre-baked 8-bit {@code coherentHash} ({@code 0..255}). */
-    public static int lodCoherentHash(int packedMeta) {
-        return (packedMeta >>> LOD_COHERENT_HASH_SHIFT) & LOD_COHERENT_HASH_MASK;
-    }
-
-    /** @param packedMeta Stream 1 packed word @return {@code true} if 1D chain stretching is permitted. */
-    public static boolean lodCanStretch(int packedMeta) {
-        return (packedMeta & META_LOD_CAN_STRETCH) != 0;
-    }
-
-    /** @param packedMeta Stream 1 packed word @return {@code true} if solidify pre-blend is active. */
-    public static boolean lodSolidifyPreblend(int packedMeta) {
-        return (packedMeta & META_LOD_SOLIDIFY_PREBLEND) != 0;
-    }
-
-    /** @param packedMeta Stream 1 packed word @return {@code true} if marked as outer shell face. */
-    public static boolean lodIsOuterShell(int packedMeta) {
-        return (packedMeta & META_LOD_IS_OUTER_SHELL) != 0;
+    /** @param auxFlags packed {@code auxFlags} @return 4-bit {@code depthBiasTier} in {@code [0, 15]}. */
+    public static int depthBiasTier(int auxFlags) {
+        return (auxFlags >>> 24) & 0xF;
     }
 
     /**
      * Packs RGBA8 color channels in little-endian order ({@code R[7:0], G[15:8], B[23:16], A[31:24]}).
-     *
-     * @param r red in {@code [0, 255]}
-     * @param g green in {@code [0, 255]}
-     * @param b blue in {@code [0, 255]}
-     * @param a alpha in {@code [0, 255]}
-     * @return packed RGBA8 word
      */
     public static int packRgba8(int r, int g, int b, int a) {
         return GeneralQuadCodec.packRgba8(r, g, b, a);
@@ -466,12 +354,6 @@ public final class GeneralQuadLayout {
 
     /**
      * Packs block light, sky light, and oct16 normal into {@code packedLight}.
-     *
-     * @param blockLight block light in {@code [0, 15]}
-     * @param skyLight   sky light in {@code [0, 15]}
-     * @param octX       octahedral normal X in {@code [0, 255]}
-     * @param octY       octahedral normal Y in {@code [0, 255]}
-     * @return packed {@code packedLight} word
      */
     public static int packBlockSkyLightAndOct16(int blockLight, int skyLight, int octX, int octY) {
         return GeneralQuadCodec.packBlockSkyLightAndOct16(blockLight, skyLight, octX, octY);
@@ -479,11 +361,6 @@ public final class GeneralQuadLayout {
 
     /**
      * Packs a 16-bit {@code cutoutMaskId} (for Stream 1 baked-vertex-light cutout quads) and oct16 normal.
-     *
-     * @param cutoutMaskId 16-bit {@code CutoutAlphaMask} ID ({@code 0 = none})
-     * @param octX         octahedral normal X in {@code [0, 255]}
-     * @param octY         octahedral normal Y in {@code [0, 255]}
-     * @return packed {@code packedLight} word
      */
     public static int packCutoutMaskAndOct16(int cutoutMaskId, int octX, int octY) {
         return GeneralQuadCodec.packCutoutMaskAndOct16(cutoutMaskId, octX, octY);
@@ -507,12 +384,6 @@ public final class GeneralQuadLayout {
     /**
      * Packs 4 per-vertex shade multipliers {@code (b0, b1, b2, b3)} in {@code [1, 255]} for Stream 1
      * {@code BlockModelLighter} quads.
-     *
-     * @param b0 corner 0 shade in {@code [1, 255]}
-     * @param b1 corner 1 shade in {@code [1, 255]}
-     * @param b2 corner 2 shade in {@code [1, 255]}
-     * @param b3 corner 3 shade in {@code [1, 255]}
-     * @return packed 32-bit shade word stored in {@code materialId}
      */
     public static int packBakedVertexShade(int b0, int b1, int b2, int b3) {
         return GeneralQuadCodec.packBakedVertexShade(b0, b1, b2, b3);
@@ -520,16 +391,6 @@ public final class GeneralQuadLayout {
 
     /**
      * Packs 4 per-vertex light pairs {@code (bl[3:0] | sl[7:4])} for Stream 1 {@code BlockModelLighter} quads.
-     *
-     * @param bl0 corner 0 block light {@code [0, 15]}
-     * @param sl0 corner 0 sky light {@code [0, 15]}
-     * @param bl1 corner 1 block light {@code [0, 15]}
-     * @param sl1 corner 1 sky light {@code [0, 15]}
-     * @param bl2 corner 2 block light {@code [0, 15]}
-     * @param sl2 corner 2 sky light {@code [0, 15]}
-     * @param bl3 corner 3 block light {@code [0, 15]}
-     * @param sl3 corner 3 sky light {@code [0, 15]}
-     * @return packed 32-bit vertex light word stored in {@code animAndFlags}
      */
     public static int packBakedVertexLight(
             int bl0, int sl0, int bl1, int sl1, int bl2, int sl2, int bl3, int sl3
@@ -538,23 +399,7 @@ public final class GeneralQuadLayout {
     }
 
     /**
-     * Returns {@code true} if the quad carries Stream 1 {@code BlockModelLighter} baked per-vertex light
-     * and shade multipliers.
-     *
-     * @param packedMeta {@code GeneralQuad.packedMeta}
-     * @param materialId {@code GeneralQuad.materialId}
-     * @return {@code true} when baked per-vertex light overload is active
-     */
-    public static boolean hasBakedVertexLight(int packedMeta, int materialId) {
-        return !isCameraRelative(packedMeta) && !useSmoothLightGrid(packedMeta) && materialId != 0;
-    }
-
-    /**
-     * Resolves the effective {@code cutoutMaskId} per Spec Section 2.4's Cutout Mask ID Resolution Contract.
-     *
-     * @param quad                     general quad
-     * @param materialCutoutMaskLookup lookup returning {@code materials[materialId].cutoutMaskId}
-     * @return resolved {@code cutoutMaskId} ({@code 0} = none)
+     * Resolves the effective {@code cutoutMaskId} using explicit {@link #hasBakedVertexLight(int)}.
      */
     public static int resolveCutoutMaskId(GeneralQuad quad, IntUnaryOperator materialCutoutMaskLookup) {
         return GeneralQuadCodec.resolveCutoutMaskId(quad, materialCutoutMaskLookup);
@@ -571,10 +416,6 @@ public final class GeneralQuadLayout {
 
     /**
      * Writes a {@link GeneralQuad} in little-endian {@code std430} layout at {@code byteOffset}.
-     *
-     * @param quad       quad to serialize
-     * @param buf        target little-endian buffer
-     * @param byteOffset starting byte offset
      */
     public static void writeTo(GeneralQuad quad, ByteBuffer buf, int byteOffset) {
         GeneralQuadCodec.writeTo(quad, buf, byteOffset);
@@ -582,10 +423,6 @@ public final class GeneralQuadLayout {
 
     /**
      * Reads a {@link GeneralQuad} from little-endian {@code std430} layout at {@code byteOffset}.
-     *
-     * @param buf        source little-endian buffer
-     * @param byteOffset starting byte offset
-     * @return decoded {@link GeneralQuad}
      */
     public static GeneralQuad readFrom(ByteBuffer buf, int byteOffset) {
         return GeneralQuadCodec.readFrom(buf, byteOffset);

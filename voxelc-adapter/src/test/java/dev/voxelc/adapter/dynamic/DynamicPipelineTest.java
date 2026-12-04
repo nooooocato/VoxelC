@@ -95,9 +95,9 @@ final class DynamicPipelineTest {
         assertFalse(GeneralQuadLayout.useSmoothLightGrid(q1.packedMeta()));
         assertEquals(GeneralQuadLayout.NORMAL_DIR_HINT_OCT16, GeneralQuadLayout.normalDirHint(q1.packedMeta()));
         assertEquals(12, GeneralQuadLayout.textureSlot(q1.packedMeta()));
-        int overlayFlags = (q1.animAndFlags() >>> 16) & 0xFFFF;
+        int overlayFlags = GeneralQuadLayout.overlayFlags(q1.auxFlags());
         assertTrue((overlayFlags & GeneralQuadLayout.OVERLAY_HURT_FLASH) != 0);
-        assertEquals(3, (overlayFlags >>> 8) & 0xF, "depthBiasTier must pack into overlayFlags[11:8]");
+        assertEquals(3, GeneralQuadLayout.depthBiasTier(q1.auxFlags()), "depthBiasTier must pack into auxFlags[27:24]");
 
         // 2. Degenerate collinear quad (crossLenSq == 0 <= 1e-12) must trigger rollback without harming q1.
         consumer.addVertex(0f, 0f, 0f, 255, 255, 255, 255, 0f, 0f, 0, 10, 0, 15)

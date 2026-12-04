@@ -4,6 +4,7 @@ import dev.voxelc.adapter.config.MicroLodGsonLoader;
 import dev.voxelc.core.layout.GeneralQuadLayout;
 import dev.voxelc.core.layout.QuadDirection;
 import dev.voxelc.core.layout.SectionMetaLayout;
+import dev.voxelc.core.layout.StaticGeneralLodSidecarLayout;
 import dev.voxelc.core.lod.CompiledLodTable;
 import dev.voxelc.core.lod.ModelPrototype;
 import dev.voxelc.core.lod.QuadLodBaker;
@@ -70,61 +71,64 @@ final class MicroLodV2ClassifierTest {
         int singleFaceSlot = table.ruleNameToSlot().get("single_face");
 
         List<GeneralQuadLayout.GeneralQuad> quads = new ArrayList<>();
-        quads.add(horizontalTrackQuad(2f, 4.0625f, 7f, 0xFF0000FF, 0.0f, singleFaceSlot));
-        quads.add(horizontalTrackQuad(3f, 4.0625f, 7f, 0xFF0000FF, 0.0f, singleFaceSlot));
-        quads.add(horizontalTrackQuad(4f, 4.0625f, 7f, 0xFF0000FF, 0.0f, singleFaceSlot));
-        quads.add(horizontalTrackQuad(5f, 4.0625f, 7f, 0xFF000080, 0.0f, singleFaceSlot)); // color break!
+        List<StaticGeneralLodSidecarLayout.StaticGeneralLodSidecar> sidecars = new ArrayList<>();
+        addTrack(quads, sidecars, 2f, 4.0625f, 7f, 0xFF0000FF, 0.0f, singleFaceSlot);
+        addTrack(quads, sidecars, 3f, 4.0625f, 7f, 0xFF0000FF, 0.0f, singleFaceSlot);
+        addTrack(quads, sidecars, 4f, 4.0625f, 7f, 0xFF0000FF, 0.0f, singleFaceSlot);
+        addTrack(quads, sidecars, 5f, 4.0625f, 7f, 0xFF000080, 0.0f, singleFaceSlot); // color break!
 
-        quads.add(horizontalTrackQuad(10f, 4.0625f, 1f, 0xFFFFFFFF, 0.25f, singleFaceSlot));
-        quads.add(horizontalTrackQuad(10f, 4.0625f, 2f, 0xFFFFFFFF, 0.25f, singleFaceSlot));
-        quads.add(horizontalTrackQuad(10f, 4.0625f, 3f, 0xFFFFFFFF, 0.50f, singleFaceSlot)); // UV break!
+        addTrack(quads, sidecars, 10f, 4.0625f, 1f, 0xFFFFFFFF, 0.25f, singleFaceSlot);
+        addTrack(quads, sidecars, 10f, 4.0625f, 2f, 0xFFFFFFFF, 0.25f, singleFaceSlot);
+        addTrack(quads, sidecars, 10f, 4.0625f, 3f, 0xFFFFFFFF, 0.50f, singleFaceSlot); // UV break!
 
         int[] sameStates = new int[] { 101, 101, 101, 101, 303, 303, 303 };
-        QuadLodBaker.bakeHorizontalChains(quads, sameStates, table);
+        QuadLodBaker.bakeHorizontalChains(quads, sidecars, sameStates, table);
 
         for (int i = 0; i < 3; i++) {
             GeneralQuadLayout.GeneralQuad q = quads.get(i);
-            assertEquals(chainSlot, GeneralQuadLayout.lodProfileId(q.packedMeta()));
-            assertTrue(GeneralQuadLayout.lodCanStretch(q.packedMeta()));
-            assertEquals(GeneralQuadLayout.CHAIN_AXIS_X, GeneralQuadLayout.chain1dAxis(q.packedLight()));
-            assertEquals(i, GeneralQuadLayout.chain1dRank(q.packedLight()));
-            assertEquals(2 - i, GeneralQuadLayout.chain1dRemaining(q.packedLight()));
+            StaticGeneralLodSidecarLayout.StaticGeneralLodSidecar s = sidecars.get(i);
+            assertTrue(GeneralQuadLayout.hasLodSidecar(q.packedMeta()));
+            assertEquals(chainSlot, StaticGeneralLodSidecarLayout.lodProfileId(s.lodMeta()));
+            assertTrue(StaticGeneralLodSidecarLayout.canStretch(s.lodMeta()));
+            assertEquals(GeneralQuadLayout.CHAIN_AXIS_X, StaticGeneralLodSidecarLayout.chainAxis(s.chainMeta()));
+            assertEquals(i, StaticGeneralLodSidecarLayout.chainRank(s.chainMeta()));
+            assertEquals(2 - i, StaticGeneralLodSidecarLayout.chainRemaining(s.chainMeta()));
         }
-        assertEquals(singleFaceSlot, GeneralQuadLayout.lodProfileId(quads.get(3).packedMeta()),
+        assertEquals(singleFaceSlot, StaticGeneralLodSidecarLayout.lodProfileId(sidecars.get(3).lodMeta()),
                 "Quad with different color must break the 1D chain");
 
-        assertEquals(chainSlot, GeneralQuadLayout.lodProfileId(quads.get(4).packedMeta()));
-        assertEquals(GeneralQuadLayout.CHAIN_AXIS_Z, GeneralQuadLayout.chain1dAxis(quads.get(4).packedLight()));
-        assertEquals(0, GeneralQuadLayout.chain1dRank(quads.get(4).packedLight()));
-        assertEquals(1, GeneralQuadLayout.chain1dRemaining(quads.get(4).packedLight()));
-        assertEquals(singleFaceSlot, GeneralQuadLayout.lodProfileId(quads.get(6).packedMeta()),
+        assertEquals(chainSlot, StaticGeneralLodSidecarLayout.lodProfileId(sidecars.get(4).lodMeta()));
+        assertEquals(GeneralQuadLayout.CHAIN_AXIS_Z, StaticGeneralLodSidecarLayout.chainAxis(sidecars.get(4).chainMeta()));
+        assertEquals(0, StaticGeneralLodSidecarLayout.chainRank(sidecars.get(4).chainMeta()));
+        assertEquals(1, StaticGeneralLodSidecarLayout.chainRemaining(sidecars.get(4).chainMeta()));
+        assertEquals(singleFaceSlot, StaticGeneralLodSidecarLayout.lodProfileId(sidecars.get(6).lodMeta()),
                 "Curved rail with different UV must break the 1D chain");
 
         // BlockState identity change breaks chains even with identical UV and color
-        List<GeneralQuadLayout.GeneralQuad> stateSplitQuads = new ArrayList<>(List.of(
-                horizontalTrackQuad(2f, 4.0625f, 7f, 0xFFFFFFFF, 0.0f, singleFaceSlot),
-                horizontalTrackQuad(3f, 4.0625f, 7f, 0xFFFFFFFF, 0.0f, singleFaceSlot),
-                horizontalTrackQuad(4f, 4.0625f, 7f, 0xFFFFFFFF, 0.0f, singleFaceSlot)
-        ));
-        QuadLodBaker.bakeHorizontalChains(stateSplitQuads, new int[] { 101, 101, 202 }, table);
-        assertEquals(chainSlot, GeneralQuadLayout.lodProfileId(stateSplitQuads.get(0).packedMeta()));
-        assertEquals(chainSlot, GeneralQuadLayout.lodProfileId(stateSplitQuads.get(1).packedMeta()));
-        assertEquals(1, GeneralQuadLayout.chain1dRemaining(stateSplitQuads.get(0).packedLight()));
-        assertEquals(singleFaceSlot, GeneralQuadLayout.lodProfileId(stateSplitQuads.get(2).packedMeta()),
+        List<GeneralQuadLayout.GeneralQuad> stateSplitQuads = new ArrayList<>();
+        List<StaticGeneralLodSidecarLayout.StaticGeneralLodSidecar> stateSplitSidecars = new ArrayList<>();
+        addTrack(stateSplitQuads, stateSplitSidecars, 2f, 4.0625f, 7f, 0xFFFFFFFF, 0.0f, singleFaceSlot);
+        addTrack(stateSplitQuads, stateSplitSidecars, 3f, 4.0625f, 7f, 0xFFFFFFFF, 0.0f, singleFaceSlot);
+        addTrack(stateSplitQuads, stateSplitSidecars, 4f, 4.0625f, 7f, 0xFFFFFFFF, 0.0f, singleFaceSlot);
+        QuadLodBaker.bakeHorizontalChains(stateSplitQuads, stateSplitSidecars, new int[] { 101, 101, 202 }, table);
+        assertEquals(chainSlot, StaticGeneralLodSidecarLayout.lodProfileId(stateSplitSidecars.get(0).lodMeta()));
+        assertEquals(chainSlot, StaticGeneralLodSidecarLayout.lodProfileId(stateSplitSidecars.get(1).lodMeta()));
+        assertEquals(1, StaticGeneralLodSidecarLayout.chainRemaining(stateSplitSidecars.get(0).chainMeta()));
+        assertEquals(singleFaceSlot, StaticGeneralLodSidecarLayout.lodProfileId(stateSplitSidecars.get(2).lodMeta()),
                 "Different BlockState hash must prevent merging across state boundaries");
 
         // Player-placed leaves wall (leaves_shell_0, identical persistent=true BlockState) must NEVER promote to chain_1d
         int leavesShell0Slot = table.ruleNameToSlot().get("leaves_shell_0");
-        List<GeneralQuadLayout.GeneralQuad> leavesWall = new ArrayList<>(List.of(
-                horizontalTrackQuad(2f, 5f, 7f, 0xFF00AA00, 0.0f, leavesShell0Slot),
-                horizontalTrackQuad(3f, 5f, 7f, 0xFF00AA00, 0.0f, leavesShell0Slot),
-                horizontalTrackQuad(4f, 5f, 7f, 0xFF00AA00, 0.0f, leavesShell0Slot)
-        ));
-        QuadLodBaker.bakeHorizontalChains(leavesWall, new int[] { 777, 777, 777 }, table);
-        for (GeneralQuadLayout.GeneralQuad leaf : leavesWall) {
-            assertEquals(leavesShell0Slot, GeneralQuadLayout.lodProfileId(leaf.packedMeta()),
+        List<GeneralQuadLayout.GeneralQuad> leavesWall = new ArrayList<>();
+        List<StaticGeneralLodSidecarLayout.StaticGeneralLodSidecar> leavesSidecars = new ArrayList<>();
+        addTrack(leavesWall, leavesSidecars, 2f, 5f, 7f, 0xFF00AA00, 0.0f, leavesShell0Slot);
+        addTrack(leavesWall, leavesSidecars, 3f, 5f, 7f, 0xFF00AA00, 0.0f, leavesShell0Slot);
+        addTrack(leavesWall, leavesSidecars, 4f, 5f, 7f, 0xFF00AA00, 0.0f, leavesShell0Slot);
+        QuadLodBaker.bakeHorizontalChains(leavesWall, leavesSidecars, new int[] { 777, 777, 777 }, table);
+        for (StaticGeneralLodSidecarLayout.StaticGeneralLodSidecar leafSidecar : leavesSidecars) {
+            assertEquals(leavesShell0Slot, StaticGeneralLodSidecarLayout.lodProfileId(leafSidecar.lodMeta()),
                     "leaves_shell_0 wall must never be promoted into chain_1d");
-            assertFalse(GeneralQuadLayout.lodCanStretch(leaf.packedMeta()));
+            assertFalse(StaticGeneralLodSidecarLayout.canStretch(leafSidecar.lodMeta()));
         }
     }
 
@@ -177,28 +181,30 @@ final class MicroLodV2ClassifierTest {
                 "Enclosed glass face abutting another glass block must classify as inner (depth 1)");
 
         List<GeneralQuadLayout.GeneralQuad> waterOut = new ArrayList<>();
+        List<StaticGeneralLodSidecarLayout.StaticGeneralLodSidecar> waterSidecars = new ArrayList<>();
         FluidQuadExtractor.extractCell(
                 (x, y, z) -> (x == 2 && y == 3 && z == 4)
                         ? new FluidQuadExtractor.FluidCell(FluidQuadExtractor.FluidKind.WATER, 0.875f, false, 0xFF3F76E4)
                         : FluidQuadExtractor.FluidCell.EMPTY,
                 (x, y, z, d) -> d == QuadDirection.UP,
                 2, 3, 4, 0f, 0f, 0.1f, 0.1f, 0f, 0f, 0.1f, 0.1f,
-                table, "minecraft:water", Set.of(), waterOut, 16);
+                table, "minecraft:water", Set.of(), waterOut, waterSidecars, 16);
         assertEquals(1, waterOut.size());
-        assertEquals(waterSlot, GeneralQuadLayout.lodProfileId(waterOut.get(0).packedMeta()));
-        assertTrue(GeneralQuadLayout.lodSolidifyPreblend(waterOut.get(0).packedMeta()));
+        assertEquals(waterSlot, StaticGeneralLodSidecarLayout.lodProfileId(waterSidecars.get(0).lodMeta()));
+        assertTrue(StaticGeneralLodSidecarLayout.solidifyPreblend(waterSidecars.get(0).lodMeta()));
 
         List<GeneralQuadLayout.GeneralQuad> lavaOut = new ArrayList<>();
+        List<StaticGeneralLodSidecarLayout.StaticGeneralLodSidecar> lavaSidecars = new ArrayList<>();
         FluidQuadExtractor.extractCell(
                 (x, y, z) -> (x == 2 && y == 3 && z == 4)
                         ? new FluidQuadExtractor.FluidCell(FluidQuadExtractor.FluidKind.LAVA, 0.875f, false, 0xFFFFFFFF)
                         : FluidQuadExtractor.FluidCell.EMPTY,
                 (x, y, z, d) -> d == QuadDirection.UP,
                 2, 3, 4, 0f, 0f, 0.1f, 0.1f, 0f, 0f, 0.1f, 0.1f,
-                table, "minecraft:lava", Set.of(), lavaOut, 16);
+                table, "minecraft:lava", Set.of(), lavaOut, lavaSidecars, 16);
         assertEquals(1, lavaOut.size());
         assertEquals(GeneralQuadLayout.CUTOUT_LOD_PROTECTED,
-                GeneralQuadLayout.lodProfileId(lavaOut.get(0).packedMeta()));
+                StaticGeneralLodSidecarLayout.lodProfileId(lavaSidecars.get(0).lodMeta()));
     }
 
     private static SubchunkExtractor.StaticModelQuad emissiveCutoutQuad(
@@ -223,16 +229,21 @@ final class MicroLodV2ClassifierTest {
                 0xFFFFFFFF, 1, 0f, 0f, 1f, 0f, 0f, 1f, 0xFFFFFFFF, 0xF0F0F0F0);
     }
 
-    private static GeneralQuadLayout.GeneralQuad horizontalTrackQuad(
+    private static void addTrack(
+            List<GeneralQuadLayout.GeneralQuad> quads,
+            List<StaticGeneralLodSidecarLayout.StaticGeneralLodSidecar> sidecars,
             float x, float y, float z, int packedColor, float uvU0, int slot) {
         int meta = GeneralQuadLayout.packMeta(
                 GeneralQuadLayout.LAYER_CUTOUT, GeneralQuadLayout.ALPHA_CUTOFF_0_5,
-                false, false, false, false, QuadDirection.UP.dir(), false, slot, 0);
-        return new GeneralQuadLayout.GeneralQuad(
+                false, false, false, false, QuadDirection.UP.dir(), true, false, slot != 0, 5);
+        quads.add(new GeneralQuadLayout.GeneralQuad(
                 x, y, z, meta,
                 1f, 0f, 0f, packedColor,
-                0f, 0f, 1f, GeneralQuadLayout.packCutoutMaskAndOct16(5, 128, 128),
+                0f, 0f, 1f, GeneralQuadLayout.packCutoutMaskAndOct16(0, 128, 128),
                 uvU0, 0f, 0.0625f, 0f, 0f, 0.0625f,
-                0xFFFFFFFF, 0xF0F0F0F0);
+                0xFFFFFFFF, 0xF0F0F0F0));
+        sidecars.add(new StaticGeneralLodSidecarLayout.StaticGeneralLodSidecar(
+                StaticGeneralLodSidecarLayout.packLodMeta(slot, 0, QuadDirection.UP.dir(), 0, false, false, false),
+                0));
     }
 }

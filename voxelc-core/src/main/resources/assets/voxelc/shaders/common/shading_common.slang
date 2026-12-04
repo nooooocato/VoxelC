@@ -153,8 +153,8 @@ void waveBroadcastGeneralQuad(inout GeneralQuad gq)
     gq.uvOrigin = WaveReadLaneFirst(gq.uvOrigin);
     gq.uvAxisU = WaveReadLaneFirst(gq.uvAxisU);
     gq.uvAxisV = WaveReadLaneFirst(gq.uvAxisV);
-    gq.materialId = WaveReadLaneFirst(gq.materialId);
-    gq.animAndFlags = WaveReadLaneFirst(gq.animAndFlags);
+    gq.bakedShadeOrAux = WaveReadLaneFirst(gq.bakedShadeOrAux);
+    gq.auxFlags = WaveReadLaneFirst(gq.auxFlags);
 }
 
 // Raw GeneralQuad metadata lookup without section origin or chain-stretch evaluation (used by alpha pruning).
@@ -197,9 +197,9 @@ public TranslucentAlphaMeta resolveTranslucentAlphaMetaWarp(
         bool isDynamic = false;
         let gq = resolveRawGeneralQuadForPrim(
             primId, sectionMetas, staticGeneralQuads, dynamicGeneralQuads, isDynamic);
-        let tileRepeat = !isDynamic && useGeneralSmoothLightGrid(gq) && gq.materialId != 0u;
+        let tileRepeat = !isDynamic && useGeneralSmoothLightGrid(gq) && (gq.bakedShadeOrAux & 0xFFFFu) != 0u;
         let tileSpan = tileRepeat
-            ? float2(float(gq.materialId & 0xFFu), float((gq.materialId >> 8u) & 0xFFu))
+            ? float2(float(gq.bakedShadeOrAux & 0xFFu), float((gq.bakedShadeOrAux >> 8u) & 0xFFu))
             : float2(1.0, 1.0);
         let cutoffMode = getGeneralAlphaCutoffMode(gq);
         let minAlpha = cutoffMode == ALPHA_CUTOFF_NONE
@@ -215,7 +215,7 @@ public TranslucentAlphaMeta resolveTranslucentAlphaMetaWarp(
         metaOut.minAlpha = minAlpha;
         metaOut.flags = (isDynamic ? 1u : 0u)
             | (tileRepeat ? 2u : 0u)
-            | (!isGeneralLodCanStretch(gq) ? 4u : 0u)
+            | 4u
             | ((texSlot & 0xFFFFu) << 3u)
             | (needsAlphaPrune ? (1u << 19u) : 0u);
     }
@@ -291,11 +291,6 @@ public GeneralQuad resolveGeneralQuadForPrim(
     let secDelta = meta.sectionCoord - frame.camSectionAndSlots.xyz;
     let secOriginCamRel = float3(secDelta) * 16.0 - frame.camFracAndMaxDist.xyz;
     originCamRel = secOriginCamRel + gq.origin;
-    var stretchedOriginCamRel = originCamRel;
-    applyStream1ChainStretchIfNeeded(
-        frame, slot, secOriginCamRel, gq, stretchedOriginCamRel, gq.edgeU, gq.edgeV);
-    gq.origin += (stretchedOriginCamRel - originCamRel);
-    originCamRel = stretchedOriginCamRel;
     return gq;
 }
 
@@ -539,12 +534,18 @@ public float4 shadeGeneralQuadPixelCore<TSampler : IGeneralAlbedoSampler, TShadi
     var evalUv = uv;
     var evalDuvDx = duvDx;
     var evalDuvDy = duvDy;
-    if (!isDynamic && useGeneralSmoothLightGrid(gq) && gq.materialId != 0u)
+    let isStretchedChainSpan = !isDynamic && hasGeneralLodSidecar(gq)
+        && (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0);
+    if (!isDynamic && useGeneralSmoothLightGrid(gq) && (gq.bakedShadeOrAux & 0xFFFFu) != 0u)
     {
-        let tileSpan = float2(float(gq.materialId & 0xFFu), float((gq.materialId >> 8u) & 0xFFu));
+        let tileSpan = float2(float(gq.bakedShadeOrAux & 0xFFu), float((gq.bakedShadeOrAux >> 8u) & 0xFFu));
         evalUv = frac(uv * tileSpan);
         evalDuvDx = duvDx * tileSpan;
         evalDuvDy = duvDy * tileSpan;
+    }
+    else if (isStretchedChainSpan)
+    {
+        evalUv = frac(uv);
     }
 
     float2 texUv;
@@ -552,22 +553,16 @@ public float4 shadeGeneralQuadPixelCore<TSampler : IGeneralAlbedoSampler, TShadi
     float2 dtexDy;
     evalAffineUvAndDerivs(
         gq.uvOrigin, gq.uvAxisU, gq.uvAxisV, evalUv, evalDuvDx, evalDuvDy,
-        texUv, dtexDx, dtexDy, !isGeneralLodCanStretch(gq));
+        texUv, dtexDx, dtexDy, !isStretchedChainSpan);
 
     var texSample = albedoSampler.sampleGrad(texUv, dtexDx, dtexDy);
     let holeFallbackEnabled = (cutoutLodFlags & (CUTOUT_LOD_FLAG_ENABLED | CUTOUT_LOD_FLAG_OPAQUE_PROMO))
         == (CUTOUT_LOD_FLAG_ENABLED | CUTOUT_LOD_FLAG_OPAQUE_PROMO);
-    let pid = getGeneralLodProfileId(gq);
-    let profile = getLodProfile(pid);
-    let profileActions = (pid != CUTOUT_LOD_PROTECTED && (profile.actionAndDist.x & LOD_ACTION_ENABLED) != 0u)
-        ? profile.actionAndDist.x
-        : 0u;
     var transSolidifyT = 0.0;
-    if (!isDynamic && holeFallbackEnabled && pid != CUTOUT_LOD_PROTECTED)
+    if (!isDynamic && holeFallbackEnabled && hasGeneralLodSidecar(gq))
     {
         if (TLayerPolicy.kIncludeCutoutFallback
             && getGeneralRenderLayer(gq) == RENDER_LAYER_CUTOUT
-            && ((profileActions & LOD_ACTION_HOLE_RGB_FALLBACK) != 0u || isGeneralLodSolidifyPreblend(gq))
             && texSample.a < 0.5)
         {
             let foliageBlurT = invDistSCurve(
@@ -577,8 +572,7 @@ public float4 shadeGeneralQuadPixelCore<TSampler : IGeneralAlbedoSampler, TShadi
             texSample.rgb = sampleCutoutShellHoleFallbackRgb(gq, evalUv, foliageBlurT, albedoSampler);
         }
         else if (TLayerPolicy.kIncludeTranslucentSolidify
-            && getGeneralRenderLayer(gq) == RENDER_LAYER_TRANSLUCENT
-            && ((profileActions & LOD_ACTION_TRANSLUCENT_TO_OPAQUE) != 0u || isGeneralLodSolidifyPreblend(gq)))
+            && getGeneralRenderLayer(gq) == RENDER_LAYER_TRANSLUCENT)
         {
             let elevGain = evalCutoutLodVerticalGain(camRelPos, dot(camRelPos, camRelPos));
             transSolidifyT = evalTranslucentSolidifyBlendT(gq, camRelPos, elevGain, cutoutLodFlags);
@@ -642,15 +636,15 @@ public float4 shadeGeneralQuadPixelCore<TSampler : IGeneralAlbedoSampler, TShadi
             // paired with SmoothBlockLighter's exact baked AO (emissive quads keep full-bright
             // even indoors/at night when skyLight < 15).
             bakedEmissive = isGeneralDirShadeDisabled(gq)
-                || gq.animAndFlags == 0xFFFFFFFFu
-                || ((gq.animAndFlags & 0x0F0F0F0Fu) == 0x0F0F0F0Fu);
+                || gq.auxFlags == 0xFFFFFFFFu
+                || ((gq.auxFlags & 0x0F0F0F0Fu) == 0x0F0F0F0Fu);
             if (bakedEmissive)
             {
-                litShadeRgb = evalBakedVertexLitColor(gq.animAndFlags, gq.materialId, uv, isTri, lightmapSampler);
+                litShadeRgb = evalBakedVertexLitColor(gq.auxFlags, gq.bakedShadeOrAux, uv, isTri, lightmapSampler);
             }
             else
             {
-                shadeFactor = evalBakedVertexShadeSmooth(gq.materialId, uv, isTri);
+                shadeFactor = evalBakedVertexShadeSmooth(gq.bakedShadeOrAux, uv, isTri);
                 let rawN = cross(gq.edgeU, gq.edgeV);
                 var surfN = dot(rawN, rawN) > 1e-12 ? normalize(rawN) : normal;
                 if (dot(surfN, camRelPos) > 0.0)

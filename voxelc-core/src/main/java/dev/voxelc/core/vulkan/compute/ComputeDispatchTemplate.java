@@ -70,6 +70,7 @@ public final class ComputeDispatchTemplate {
             long occludedQuads,
             long diagCounters,
             long staticGeneralQuads,
+            long staticGeneralLodSidecars,
             long dynamicGeneralQuads,
             long visBuffer,
             long tileTotalCounts,
@@ -81,6 +82,42 @@ public final class ComputeDispatchTemplate {
             long blockAtlasSampler,
             long bindlessSet1
     ) {
+        public BinAndRasterBindings(
+                long uFrame,
+                long sectionMetas,
+                long quads,
+                long sectionOrder,
+                long rasterQuads,
+                long quadTileRects,
+                long setupCountBuf,
+                long tileCounts,
+                long tileOffsets,
+                long tileCursors,
+                long tileQuadIndices,
+                long activeTileWorkList,
+                long indirectArgs,
+                long occludedList,
+                long occludedQuads,
+                long diagCounters,
+                long staticGeneralQuads,
+                long dynamicGeneralQuads,
+                long visBuffer,
+                long tileTotalCounts,
+                long materials,
+                long cutoutAlphaMasks,
+                long hiZImageView,
+                long hiZSampler,
+                long blockAtlasView,
+                long blockAtlasSampler,
+                long bindlessSet1
+        ) {
+            this(uFrame, sectionMetas, quads, sectionOrder, rasterQuads, quadTileRects, setupCountBuf,
+                    tileCounts, tileOffsets, tileCursors, tileQuadIndices, activeTileWorkList,
+                    indirectArgs, occludedList, occludedQuads, diagCounters,
+                    staticGeneralQuads, 0L, dynamicGeneralQuads, visBuffer, tileTotalCounts,
+                    materials, cutoutAlphaMasks, hiZImageView, hiZSampler,
+                    blockAtlasView, blockAtlasSampler, bindlessSet1);
+        }
     }
 
     /**
@@ -199,7 +236,7 @@ public final class ComputeDispatchTemplate {
             setup.dispatch(Math.max(1, activeSectionSlotCount), 1, 1);
         }
 
-        // 1b. quad_setup_general (Stream 1 General/Cutout: 15 SSBO + 2 Samplers + bindless Set 1, barrier-free after 1a)
+        // 1b. quad_setup_general (Stream 1 General/Cutout: 16 SSBO + 2 Samplers + bindless Set 1, barrier-free after 1a)
         ComputePassRecorder setupGeneral = pass(ComputePassId.QUAD_SETUP_GENERAL)
                 .ssbo(bindings.uFrame())
                 .ssbo(bindings.sectionMetas())
@@ -216,6 +253,7 @@ public final class ComputeDispatchTemplate {
                 .ssbo(bindings.materials())
                 .ssbo(bindings.cutoutAlphaMasks())
                 .ssbo(bindings.occludedQuads())
+                .ssbo(bindings.staticGeneralLodSidecars())
                 .sampler(bindings.hiZImageView(), bindings.hiZSampler())
                 .sampler(bindings.blockAtlasView(), bindings.blockAtlasSampler())
                 .bindlessSet1(bindings.bindlessSet1())

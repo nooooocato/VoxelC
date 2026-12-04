@@ -55,9 +55,9 @@ class MinecraftDynamicVertexConsumerTest {
         assertEquals(7, GeneralQuadLayout.textureSlot(q.packedMeta()));
         assertEquals(12, q.packedLight() & 0xFF);
         assertEquals(14, (q.packedLight() >>> 8) & 0xFF);
-        int overlayFlags = (q.animAndFlags() >>> 16) & 0xFFFF;
+        int overlayFlags = GeneralQuadLayout.overlayFlags(q.auxFlags());
         assertTrue((overlayFlags & GeneralQuadLayout.OVERLAY_HURT_FLASH) != 0);
-        assertEquals(2, (overlayFlags >>> 8) & 0xF);
+        assertEquals(2, GeneralQuadLayout.depthBiasTier(q.auxFlags()));
     }
 
     @Test

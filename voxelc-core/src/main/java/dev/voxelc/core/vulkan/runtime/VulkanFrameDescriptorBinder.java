@@ -36,7 +36,7 @@ final class VulkanFrameDescriptorBinder {
                 case "uFrame", "uShading", "visBuffer", "tileCounts", "diagCounters",
                      "setupCountBuf", "indirectArgs", "tileTotalCounts", "occludedQuads",
                      "sectionMetas", "quads", "sectionOrder", "rasterQuads", "quadTileRects",
-                     "occludedList", "staticGeneralQuads", "dynamicGeneralQuads", "materials",
+                     "occludedList", "staticGeneralQuads", "staticGeneralLodSidecars", "dynamicGeneralQuads", "materials",
                      "cutoutAlphaMasks", "tileOffsets", "tileCursors", "activeTileWorkList",
                      "tileQuadIndices", "biomePalettes", "lightGridWords", "materialVariants" -> true;
                 default -> false;
@@ -74,6 +74,7 @@ final class VulkanFrameDescriptorBinder {
             case "quadTileRects" -> vr.quadTileRects().buffer();
             case "occludedList" -> vr.occludedSectionList().buffer();
             case "staticGeneralQuads" -> poolOrFallback(runtime, ArenaPoolId.STATIC_GENERAL_QUAD, fallback);
+            case "staticGeneralLodSidecars" -> poolOrFallback(runtime, ArenaPoolId.STATIC_GENERAL_LOD_SIDECAR, fallback);
             case "dynamicGeneralQuads" -> ctx.dynBuf();
             case "materials" -> poolOrFallback(runtime, ArenaPoolId.MATERIAL_TABLE, fallback);
             case "cutoutAlphaMasks" -> poolOrFallback(runtime, ArenaPoolId.CUTOUT_ALPHA_MASK, fallback);

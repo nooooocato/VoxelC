@@ -11,6 +11,7 @@ import dev.voxelc.core.hardware.BackendProfile;
 import dev.voxelc.core.layout.GeneralQuadLayout;
 import dev.voxelc.core.layout.QuadDirection;
 import dev.voxelc.core.layout.SectionMetaLayout;
+import dev.voxelc.core.layout.StaticGeneralLodSidecarLayout;
 import dev.voxelc.core.lod.CompiledLodTable;
 import dev.voxelc.core.lod.LodSlangTableGenerator;
 import dev.voxelc.core.lod.ModelPrototype;
@@ -181,12 +182,17 @@ final class MicroLodEndToEndIntegrationTest {
 
         SubchunkExtractor.ExtractedSection extracted = SubchunkExtractor.extract(source, palette);
         List<GeneralQuadLayout.GeneralQuad> stream1 = extracted.stream1Quads();
+        List<StaticGeneralLodSidecarLayout.StaticGeneralLodSidecar> sidecars = extracted.stream1LodSidecars();
         assertEquals(6, stream1.size());
+        assertEquals(6, sidecars.size());
 
         int prevBucket = -1;
         boolean sawProtected = false;
-        for (GeneralQuadLayout.GeneralQuad q : stream1) {
-            int slot = GeneralQuadLayout.lodProfileId(q.packedMeta());
+        for (int i = 0; i < stream1.size(); i++) {
+            GeneralQuadLayout.GeneralQuad q = stream1.get(i);
+            int slot = GeneralQuadLayout.hasLodSidecar(q.packedMeta())
+                    ? StaticGeneralLodSidecarLayout.lodProfileId(sidecars.get(i).lodMeta())
+                    : GeneralQuadLayout.CUTOUT_LOD_PROTECTED;
             if (slot == GeneralQuadLayout.CUTOUT_LOD_PROTECTED) {
                 sawProtected = true;
             }
@@ -197,7 +203,7 @@ final class MicroLodEndToEndIntegrationTest {
         assertTrue(sawProtected, "Blacklisted minecraft:beacon must be encoded in slot 0");
 
         SectionMetaLayout.Stream1Bounds bounds = SectionMetaLayout.computeSortedBounds(
-                stream1, customTable::survivalBucket);
+                stream1, sidecars, customTable::survivalBucket);
         assertTrue(bounds.valid(), "Stream 1 bounds must validate as sorted");
         int end0 = bounds.boundsLow() & 0xFFFF;
         int end1 = (bounds.boundsLow() >>> 16) & 0xFFFF;

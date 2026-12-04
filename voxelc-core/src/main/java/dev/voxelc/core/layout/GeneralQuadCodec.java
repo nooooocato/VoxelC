@@ -21,15 +21,14 @@ final class GeneralQuadCodec {
             boolean useSmoothLightGrid,
             boolean disableDirShade,
             int normalDirHint,
+            boolean hasBakedVertexLight,
             boolean isTriangle,
-            int cutoutLodTag,
-            int textureSlot) {
+            boolean hasLodSidecar,
+            int materialIdOrTexSlot) {
         LayoutBuffers.requireRange("renderLayer", renderLayer, 0, 2);
         LayoutBuffers.requireRange("alphaCutoffMode", alphaCutoffMode, 0, 3);
         LayoutBuffers.requireRange("normalDirHint", normalDirHint, 0, 6);
-        LayoutBuffers.requireRange("cutoutLodTag", cutoutLodTag, 0, GeneralQuadLayout.LOD_PROFILE_MAX);
-        LayoutBuffers.requireRange("textureSlot", textureSlot, 0, 0xFFFF);
-        int highProfileBit = (cutoutLodTag & 0x8) != 0 ? GeneralQuadLayout.LOD_PROFILE_HIGH_BIT : 0;
+        LayoutBuffers.requireRange("materialIdOrTexSlot", materialIdOrTexSlot, 0, 0xFFFF);
         return renderLayer
                 | (alphaCutoffMode << 2)
                 | (doubleSided ? GeneralQuadLayout.META_DOUBLE_SIDED : 0)
@@ -37,40 +36,10 @@ final class GeneralQuadCodec {
                 | (useSmoothLightGrid ? GeneralQuadLayout.META_USE_SMOOTH_LIGHT_GRID : 0)
                 | (disableDirShade ? GeneralQuadLayout.META_DISABLE_DIR_SHADE : 0)
                 | ((normalDirHint & 0x7) << 8)
-                | highProfileBit
+                | (hasBakedVertexLight ? GeneralQuadLayout.META_HAS_BAKED_VERTEX_LIGHT : 0)
                 | (isTriangle ? GeneralQuadLayout.META_IS_TRIANGLE : 0)
-                | ((cutoutLodTag & GeneralQuadLayout.CUTOUT_LOD_MASK) << GeneralQuadLayout.CUTOUT_LOD_SHIFT)
-                | (textureSlot << 16);
-    }
-
-    static int packChain1dLight(
-            int cutoutMaskId, int rankFromStart, int remainingCount, int chainAxis, int strandHash6) {
-        LayoutBuffers.requireRange("chainAxis", chainAxis, 0, 3);
-        return (cutoutMaskId & 0xFFFF)
-                | ((rankFromStart & 0xF) << 16)
-                | ((remainingCount & 0xF) << 20)
-                | ((chainAxis & 0x3) << 24)
-                | ((strandHash6 & 0x3F) << 26);
-    }
-
-    static int packStream1LodMeta(
-            int planeRank,
-            int facingGroup,
-            int coherentHash,
-            boolean canStretch,
-            boolean solidifyPreblend,
-            boolean isOuterShell) {
-        LayoutBuffers.requireRange("planeRank", planeRank, 0, GeneralQuadLayout.LOD_PLANE_RANK_MAX);
-        LayoutBuffers.requireRange("facingGroup", facingGroup, 0, GeneralQuadLayout.LOD_FACING_GROUP_MAX);
-        LayoutBuffers.requireRange("coherentHash", coherentHash, 0, GeneralQuadLayout.LOD_COHERENT_HASH_MAX);
-        return (planeRank & GeneralQuadLayout.LOD_PLANE_RANK_MASK)
-                | ((facingGroup & GeneralQuadLayout.LOD_FACING_GROUP_MASK)
-                        << (GeneralQuadLayout.LOD_FACING_GROUP_SHIFT - GeneralQuadLayout.LOD_PLANE_RANK_SHIFT))
-                | ((coherentHash & GeneralQuadLayout.LOD_COHERENT_HASH_MASK)
-                        << (GeneralQuadLayout.LOD_COHERENT_HASH_SHIFT - GeneralQuadLayout.LOD_PLANE_RANK_SHIFT))
-                | (canStretch ? (1 << 13) : 0)
-                | (solidifyPreblend ? (1 << 14) : 0)
-                | (isOuterShell ? (1 << 15) : 0);
+                | (hasLodSidecar ? GeneralQuadLayout.META_HAS_LOD_SIDECAR : 0)
+                | ((materialIdOrTexSlot & 0xFFFF) << GeneralQuadLayout.MATERIAL_OR_TEX_SLOT_SHIFT);
     }
 
     static int packRgba8(int r, int g, int b, int a) {
@@ -119,15 +88,24 @@ final class GeneralQuadCodec {
         return blockLight | (skyLight << 4);
     }
 
+    static int packAuxFlags(int overlayFlags, int whiteFlashIntensity, int depthBiasTier) {
+        LayoutBuffers.requireRange("overlayFlags", overlayFlags, 0, 0xF);
+        LayoutBuffers.requireRange("whiteFlashIntensity", whiteFlashIntensity, 0, 0xF);
+        LayoutBuffers.requireRange("depthBiasTier", depthBiasTier, 0, 0xF);
+        return ((overlayFlags & 0xF) << 16)
+                | ((whiteFlashIntensity & 0xF) << 20)
+                | ((depthBiasTier & 0xF) << 24);
+    }
+
     static int resolveCutoutMaskId(
             GeneralQuadLayout.GeneralQuad quad,
             IntUnaryOperator materialCutoutMaskLookup) {
         Objects.requireNonNull(quad, "quad");
         Objects.requireNonNull(materialCutoutMaskLookup, "materialCutoutMaskLookup");
-        if (GeneralQuadLayout.hasBakedVertexLight(quad.packedMeta(), quad.materialId())) {
+        if (GeneralQuadLayout.hasBakedVertexLight(quad.packedMeta())) {
             return GeneralQuadLayout.packedCutoutMaskId(quad.packedLight());
         }
-        return materialCutoutMaskLookup.applyAsInt(quad.materialId());
+        return materialCutoutMaskLookup.applyAsInt(GeneralQuadLayout.materialId(quad.packedMeta()));
     }
 
     static boolean isTranslucentOpaqueAlpha(GeneralQuadLayout.GeneralQuad quad) {
@@ -137,7 +115,7 @@ final class GeneralQuadCodec {
                 && GeneralQuadLayout.renderLayer(meta) == GeneralQuadLayout.LAYER_TRANSLUCENT
                 && GeneralQuadLayout.alphaCutoffMode(meta) == GeneralQuadLayout.ALPHA_CUTOFF_NONE
                 && (GeneralQuadLayout.useSmoothLightGrid(meta)
-                        || GeneralQuadLayout.hasBakedVertexLight(meta, quad.materialId()))
+                        || GeneralQuadLayout.hasBakedVertexLight(meta))
                 && ((quad.packedColor() >>> 24) & 0xFF) != 0
                 && GeneralQuadLayout.packedCutoutMaskId(quad.packedLight()) != 0;
     }
@@ -163,8 +141,8 @@ final class GeneralQuadCodec {
         buf.putFloat(byteOffset + GeneralQuadLayout.OFFSET_UV_AXIS_U + 4, quad.uvAxisUV());
         buf.putFloat(byteOffset + GeneralQuadLayout.OFFSET_UV_AXIS_V, quad.uvAxisVU());
         buf.putFloat(byteOffset + GeneralQuadLayout.OFFSET_UV_AXIS_V + 4, quad.uvAxisVV());
-        buf.putInt(byteOffset + GeneralQuadLayout.OFFSET_MATERIAL_ID, quad.materialId());
-        buf.putInt(byteOffset + GeneralQuadLayout.OFFSET_ANIM_AND_FLAGS, quad.animAndFlags());
+        buf.putInt(byteOffset + GeneralQuadLayout.OFFSET_BAKED_SHADE_OR_AUX, quad.bakedShadeOrAux());
+        buf.putInt(byteOffset + GeneralQuadLayout.OFFSET_AUX_FLAGS, quad.auxFlags());
     }
 
     static GeneralQuadLayout.GeneralQuad readFrom(ByteBuffer buf, int byteOffset) {
@@ -188,8 +166,8 @@ final class GeneralQuadCodec {
                 buf.getFloat(byteOffset + GeneralQuadLayout.OFFSET_UV_AXIS_U + 4),
                 buf.getFloat(byteOffset + GeneralQuadLayout.OFFSET_UV_AXIS_V),
                 buf.getFloat(byteOffset + GeneralQuadLayout.OFFSET_UV_AXIS_V + 4),
-                buf.getInt(byteOffset + GeneralQuadLayout.OFFSET_MATERIAL_ID),
-                buf.getInt(byteOffset + GeneralQuadLayout.OFFSET_ANIM_AND_FLAGS)
+                buf.getInt(byteOffset + GeneralQuadLayout.OFFSET_BAKED_SHADE_OR_AUX),
+                buf.getInt(byteOffset + GeneralQuadLayout.OFFSET_AUX_FLAGS)
         );
     }
 }

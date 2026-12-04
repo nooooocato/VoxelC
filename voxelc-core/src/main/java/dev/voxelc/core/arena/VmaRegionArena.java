@@ -188,6 +188,33 @@ public final class VmaRegionArena implements SectionSortOrder.ResidentSectionSou
             SectionMetaLayout.Stream1Bounds stream1Bounds,
             SectionMetaLayout.Stream0LayoutHints stream0Hints
     ) {
+        return uploadSection(
+                key, voxelQuads, voxelQuadCount, generalQuads, null, generalQuadCount,
+                occupancy, lightGrid, biomePalette, hasTranslucent, frameIndex,
+                inFrustumFn, chebyshevDistFn, visibilityMask, stream1Bounds, stream0Hints);
+    }
+
+    /**
+     * Uploads or re-uploads a compiled section including parallel {@code StaticGeneralLodSidecar} metadata.
+     */
+    public ResidentSection uploadSection(
+            SectionKey key,
+            ByteBuffer voxelQuads,
+            int voxelQuadCount,
+            ByteBuffer generalQuads,
+            ByteBuffer generalLodSidecars,
+            int generalQuadCount,
+            ByteBuffer occupancy,
+            ByteBuffer lightGrid,
+            ByteBuffer biomePalette,
+            boolean hasTranslucent,
+            long frameIndex,
+            Predicate<SectionKey> inFrustumFn,
+            ToIntFunction<SectionKey> chebyshevDistFn,
+            short visibilityMask,
+            SectionMetaLayout.Stream1Bounds stream1Bounds,
+            SectionMetaLayout.Stream0LayoutHints stream0Hints
+    ) {
         Objects.requireNonNull(key, "key");
         if (voxelQuadCount > voxelQuadAllocator.capacity()
                 || generalQuadCount > generalQuadAllocator.capacity()) {
@@ -241,7 +268,7 @@ public final class VmaRegionArena implements SectionSortOrder.ResidentSectionSou
         poolWriter.writeSectionBuffersAndMeta(
                 key, sectionSlot,
                 voxelOffset, voxelQuadCount, voxelQuads,
-                generalOffset, generalQuadCount, generalQuads,
+                generalOffset, generalQuadCount, generalQuads, generalLodSidecars,
                 occupancyBitmapEnabled, occupancy, lightGrid, biomePalette,
                 hasTranslucent, stream1Bounds, stream0Hints);
 

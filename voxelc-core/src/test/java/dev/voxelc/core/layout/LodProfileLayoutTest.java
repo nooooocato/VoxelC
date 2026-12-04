@@ -15,7 +15,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 final class LodProfileLayoutTest {
 
     @Test
-    void generalQuadPackedMetaRoundTrips4BitLodProfileIdWithoutDisturbingNeighbors() {
+    void sidecarAndGeneralQuadPackedMetaRoundTripWithoutColliding() {
         for (int profileId = 0; profileId <= GeneralQuadLayout.LOD_PROFILE_MAX; profileId++) {
             for (int dirHint = 0; dirHint <= GeneralQuadLayout.NORMAL_DIR_HINT_OCT16; dirHint++) {
                 int meta = GeneralQuadLayout.packMeta(
@@ -27,39 +27,36 @@ final class LodProfileLayoutTest {
                         true,
                         dirHint,
                         true,
-                        profileId,
+                        true,
+                        profileId != 0,
                         0xBEEF
                 );
-                assertEquals(profileId, GeneralQuadLayout.lodProfileId(meta));
-                assertEquals(profileId, GeneralQuadLayout.cutoutLodTag(meta));
+                int lodMeta = StaticGeneralLodSidecarLayout.packLodMeta(
+                        profileId, 0, dirHint, 0, false, false, false);
+                assertEquals(profileId, StaticGeneralLodSidecarLayout.lodProfileId(lodMeta));
                 assertEquals(dirHint, GeneralQuadLayout.normalDirHint(meta));
                 assertTrue(GeneralQuadLayout.isTriangle(meta));
-                assertEquals(0xBEEF, GeneralQuadLayout.textureSlot(meta));
+                assertTrue(GeneralQuadLayout.hasBakedVertexLight(meta));
+                assertEquals(profileId != 0, GeneralQuadLayout.hasLodSidecar(meta));
+                assertEquals(0xBEEF, GeneralQuadLayout.materialId(meta));
             }
         }
         assertEquals(8, GeneralQuadLayout.LOD_PROFILE_CROP_GRID);
         assertEquals(9, GeneralQuadLayout.LOD_PROFILE_CLEAR_GLASS_INNER);
         assertEquals(10, GeneralQuadLayout.LOD_PROFILE_STAINED_GLASS_OUTER);
         assertEquals(11, GeneralQuadLayout.LOD_PROFILE_STAINED_GLASS_INNER);
-        assertThrows(IllegalArgumentException.class, () -> GeneralQuadLayout.packMeta(
-                0, 0, false, false, false, false, 0, false, 16, 0));
+        assertThrows(IllegalArgumentException.class, () -> StaticGeneralLodSidecarLayout.packLodMeta(
+                16, 0, 0, 0, false, false, false));
     }
 
     @Test
-    void packChain1dLightEncodesAxisRankRemainingAndStrandHash() {
-        int packed = GeneralQuadLayout.packChain1dLight(
-                0x1234, 7, 11, GeneralQuadLayout.CHAIN_AXIS_Z, 45);
-        assertEquals(0x1234, packed & 0xFFFF);
-        assertEquals(7, GeneralQuadLayout.chain1dRank(packed));
-        assertEquals(11, GeneralQuadLayout.chain1dRemaining(packed));
-        assertEquals(GeneralQuadLayout.CHAIN_AXIS_Z, GeneralQuadLayout.chain1dAxis(packed));
-        assertEquals(45, GeneralQuadLayout.chain1dStrandHash(packed));
-
-        // Legacy vine helper maps to CHAIN_AXIS_Y (0) with 6-bit strand hash compatibility.
-        int vinePacked = GeneralQuadLayout.packVineChainLight(9, 2, 5, 19);
-        assertEquals(GeneralQuadLayout.CHAIN_AXIS_Y, GeneralQuadLayout.chain1dAxis(vinePacked));
-        assertEquals(2, GeneralQuadLayout.chain1dRank(vinePacked));
-        assertEquals(5, GeneralQuadLayout.chain1dRemaining(vinePacked));
+    void sidecarChainMetaEncodesAxisRankRemainingAndStrandHash() {
+        int chainMeta = StaticGeneralLodSidecarLayout.packChainMeta(
+                7, 11, GeneralQuadLayout.CHAIN_AXIS_Z, 45);
+        assertEquals(7, StaticGeneralLodSidecarLayout.chainRank(chainMeta));
+        assertEquals(11, StaticGeneralLodSidecarLayout.chainRemaining(chainMeta));
+        assertEquals(GeneralQuadLayout.CHAIN_AXIS_Z, StaticGeneralLodSidecarLayout.chainAxis(chainMeta));
+        assertEquals(45, StaticGeneralLodSidecarLayout.chainStrandHash(chainMeta));
     }
 
     @Test

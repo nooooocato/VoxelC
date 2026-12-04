@@ -103,8 +103,8 @@ void blitGeneralMain(uint3 tid : SV_DispatchThreadID)
         gq.uvOrigin = WaveReadLaneFirst(gq.uvOrigin);
         gq.uvAxisU = WaveReadLaneFirst(gq.uvAxisU);
         gq.uvAxisV = WaveReadLaneFirst(gq.uvAxisV);
-        gq.materialId = WaveReadLaneFirst(gq.materialId);
-        gq.animAndFlags = WaveReadLaneFirst(gq.animAndFlags);
+        gq.bakedShadeOrAux = WaveReadLaneFirst(gq.bakedShadeOrAux);
+        gq.auxFlags = WaveReadLaneFirst(gq.auxFlags);
         isDynamic = WaveReadLaneFirst(isDynamic ? 1u : 0u) != 0u;
         originCamRel = WaveReadLaneFirst(originCamRel);
         lightGridSlot = WaveReadLaneFirst(lightGridSlot);

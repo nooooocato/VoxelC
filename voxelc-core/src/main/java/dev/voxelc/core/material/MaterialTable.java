@@ -21,18 +21,19 @@ public final class MaterialTable {
     /**
      * Input variant specification with positive selection weight.
      *
-     * @param uvMinU      minimum atlas U
-     * @param uvMinV      minimum atlas V
-     * @param uvMaxU      maximum atlas U
-     * @param uvMaxV      maximum atlas V
-     * @param uvTransform packed D4 UV transform
-     * @param extraFlags  additional flags
-     * @param weight      positive selection weight ({@code >= 1})
+     * @param uvMinU         minimum atlas/sprite U
+     * @param uvMinV         minimum atlas/sprite V
+     * @param uvMaxU         maximum atlas/sprite U
+     * @param uvMaxV         maximum atlas/sprite V
+     * @param uvTransform    packed D4 UV transform
+     * @param colorTexHandle packed Tier A/B color texture handle (use {@link MaterialEntryLayout#packTierBHandle}
+     *                       or {@link MaterialEntryLayout#packTierAHandle})
+     * @param weight         positive selection weight ({@code >= 1})
      */
     public record WeightedVariantInput(
             float uvMinU, float uvMinV,
             float uvMaxU, float uvMaxV,
-            int uvTransform, int extraFlags,
+            int uvTransform, int colorTexHandle,
             int weight
     ) {
         public WeightedVariantInput {
@@ -46,24 +47,50 @@ public final class MaterialTable {
     private final List<MaterialVariantLayout.MaterialVariant> variants = new ArrayList<>();
 
     /**
+     * Registers a material entry without a standalone alpha texture and expands its weighted variants.
+     */
+    public int registerMaterial(
+            int tintType,
+            int flags,
+            int overlayMatId,
+            int colorTexHandle,
+            int animSlot,
+            int macroMaskId,
+            List<WeightedVariantInput> weighted
+    ) {
+        return registerMaterial(
+                tintType,
+                flags,
+                overlayMatId,
+                colorTexHandle,
+                MaterialEntryLayout.ALPHA_HANDLE_NONE,
+                animSlot,
+                macroMaskId,
+                weighted
+        );
+    }
+
+    /**
      * Registers a material entry and expands its weighted variants via GCD normalization (capped at 64).
      *
-     * @param tintType     tint type ({@code 0..6})
-     * @param flags        packed {@code MaterialEntry.flags}
-     * @param overlayMatId overlay material ID ({@code 0 = none})
-     * @param textureSlot  bindless texture slot ({@code 0 = uBlockAtlas})
-     * @param animSlot     1-based animation slot ({@code 0 = static})
-     * @param cutoutMaskId 1-based cutout mask ID ({@code 0 = none})
-     * @param weighted     non-empty list of weighted variants
+     * @param tintType       tint type ({@code 0..6})
+     * @param flags          packed {@code MaterialEntry.flags}
+     * @param overlayMatId   overlay material ID ({@code 0 = none})
+     * @param colorTexHandle packed Tier A/B color texture handle
+     * @param alphaTexHandle packed Tier A/B alpha texture handle ({@link MaterialEntryLayout#ALPHA_HANDLE_NONE} if none)
+     * @param animSlot       1-based animation slot ({@code 0 = static})
+     * @param macroMaskId    1-based macro-block mask ID ({@code 0 = none})
+     * @param weighted       non-empty list of weighted variants
      * @return assigned material ID
      */
     public int registerMaterial(
             int tintType,
             int flags,
             int overlayMatId,
-            int textureSlot,
+            int colorTexHandle,
+            int alphaTexHandle,
             int animSlot,
-            int cutoutMaskId,
+            int macroMaskId,
             List<WeightedVariantInput> weighted
     ) {
         Objects.requireNonNull(weighted, "weighted");
@@ -87,16 +114,17 @@ public final class MaterialTable {
         for (int i = 0; i < weighted.size(); i++) {
             WeightedVariantInput w = weighted.get(i);
             MaterialVariantLayout.MaterialVariant v = new MaterialVariantLayout.MaterialVariant(
-                    w.uvMinU(), w.uvMinV(), w.uvMaxU(), w.uvMaxV(), w.uvTransform(), w.extraFlags());
+                    w.uvMinU(), w.uvMinV(), w.uvMaxU(), w.uvMaxV(), w.uvTransform(), w.colorTexHandle());
             for (int r = 0; r < counts[i]; r++) {
                 variants.add(v);
             }
         }
 
         int materialId = entries.size();
+        int animAndMacroId = MaterialEntryLayout.packAnimAndMacroId(animSlot, macroMaskId);
         entries.add(new MaterialEntryLayout.MaterialEntry(
                 variantOffset, totalExpanded, tintType, flags,
-                overlayMatId, textureSlot, animSlot, cutoutMaskId));
+                overlayMatId, colorTexHandle, alphaTexHandle, animAndMacroId));
         return materialId;
     }
 

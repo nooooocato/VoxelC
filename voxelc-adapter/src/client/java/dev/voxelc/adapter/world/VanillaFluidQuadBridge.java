@@ -3,6 +3,7 @@ package dev.voxelc.adapter.world;
 import com.mojang.blaze3d.vertex.VertexConsumer;
 import dev.voxelc.adapter.config.MicroLodGsonLoader;
 import dev.voxelc.core.layout.GeneralQuadLayout;
+import dev.voxelc.core.layout.StaticGeneralLodSidecarLayout;
 import dev.voxelc.core.lod.CompiledLodTable;
 import dev.voxelc.core.lod.ModelPrototype;
 import java.util.List;
@@ -39,6 +40,7 @@ final class VanillaFluidQuadBridge implements FluidRenderer.Output, VertexConsum
 
     private int activeLayer = GeneralQuadLayout.LAYER_TRANSLUCENT;
     private List<GeneralQuadLayout.GeneralQuad> targetOut;
+    private List<StaticGeneralLodSidecarLayout.StaticGeneralLodSidecar> targetSidecars;
     private int targetMaxQuads;
     private CompiledLodTable activeLodTable = MicroLodGsonLoader.shared().activeTable();
     private String activeBlockId = "";
@@ -58,6 +60,7 @@ final class VanillaFluidQuadBridge implements FluidRenderer.Output, VertexConsum
             String blockId,
             Set<String> blockTags,
             List<GeneralQuadLayout.GeneralQuad> out,
+            List<StaticGeneralLodSidecarLayout.StaticGeneralLodSidecar> outSidecars,
             int maxQuads
     ) {
         FluidRenderer renderer = resolveFluidRenderer();
@@ -65,6 +68,7 @@ final class VanillaFluidQuadBridge implements FluidRenderer.Output, VertexConsum
             return false;
         }
         this.targetOut = out;
+        this.targetSidecars = outSidecars;
         this.targetMaxQuads = maxQuads;
         this.activeLodTable = lodTable != null ? lodTable : MicroLodGsonLoader.shared().activeTable();
         this.activeBlockId = blockId != null ? blockId : "";
@@ -75,6 +79,7 @@ final class VanillaFluidQuadBridge implements FluidRenderer.Output, VertexConsum
         } finally {
             this.vertexCount = 0;
             this.targetOut = null;
+            this.targetSidecars = null;
         }
         return true;
     }
@@ -182,45 +187,57 @@ final class VanillaFluidQuadBridge implements FluidRenderer.Output, VertexConsum
                         "TRANSLUCENT", false, false, 0))
                 : GeneralQuadLayout.CUTOUT_LOD_PROTECTED;
         boolean solidifyPreblend = activeLodTable.isSolidifyPreblend(fluidLodSlot);
-        int upper16 = GeneralQuadLayout.packStream1LodMeta(
-                0, GeneralQuadLayout.NORMAL_DIR_HINT_OCT16, 0, false, solidifyPreblend, true);
+        boolean hasSidecar = fluidLodSlot != GeneralQuadLayout.CUTOUT_LOD_PROTECTED || solidifyPreblend;
+        int lodMeta = hasSidecar
+                ? StaticGeneralLodSidecarLayout.packLodMeta(
+                        fluidLodSlot, 0, GeneralQuadLayout.NORMAL_DIR_HINT_OCT16, 0, false, solidifyPreblend, true)
+                : 0;
         if (!nonPlanar && !nonAffineUv) {
             int meta = GeneralQuadLayout.packMeta(
                     activeLayer, GeneralQuadLayout.ALPHA_CUTOFF_NONE, false, false, useSmoothGrid,
-                    true, GeneralQuadLayout.NORMAL_DIR_HINT_OCT16, false, fluidLodSlot, upper16);
-            targetOut.add(new GeneralQuadLayout.GeneralQuad(
+                    true, GeneralQuadLayout.NORMAL_DIR_HINT_OCT16, isEmissiveFluid, false, hasSidecar, 0);
+            emitFluidQuad(new GeneralQuadLayout.GeneralQuad(
                     vx[0], vy[0], vz[0], meta,
                     euX, euY, euZ, packedColor,
                     evX, evY, evZ, packedLightOct,
                     vu[0], vv[0],
                     vu[1] - vu[0], vv[1] - vv[0],
                     vu[3] - vu[0], vv[3] - vv[0],
-                    shadeWord, quadLightWord));
+                    shadeWord, quadLightWord), lodMeta);
             return;
         }
 
         int triMeta = GeneralQuadLayout.packMeta(
                 activeLayer, GeneralQuadLayout.ALPHA_CUTOFF_NONE, false, false, useSmoothGrid,
-                true, GeneralQuadLayout.NORMAL_DIR_HINT_OCT16, true, fluidLodSlot, upper16);
+                true, GeneralQuadLayout.NORMAL_DIR_HINT_OCT16, isEmissiveFluid, true, hasSidecar, 0);
         // Triangle 1: (v0, v1, v2)
-        targetOut.add(new GeneralQuadLayout.GeneralQuad(
+        emitFluidQuad(new GeneralQuadLayout.GeneralQuad(
                 vx[0], vy[0], vz[0], triMeta,
                 vx[1] - vx[0], vy[1] - vy[0], vz[1] - vz[0], packedColor,
                 vx[2] - vx[0], vy[2] - vy[0], vz[2] - vz[0], packedLightOct,
                 vu[0], vv[0],
                 vu[1] - vu[0], vv[1] - vv[0],
                 vu[2] - vu[0], vv[2] - vv[0],
-                shadeWord, isEmissiveFluid ? packTriLights(vLight[0], vLight[1], vLight[2]) : 0));
+                shadeWord, isEmissiveFluid ? packTriLights(vLight[0], vLight[1], vLight[2]) : 0), lodMeta);
         if (targetOut.size() < targetMaxQuads) {
             // Triangle 2: (v0, v2, v3)
-            targetOut.add(new GeneralQuadLayout.GeneralQuad(
+            emitFluidQuad(new GeneralQuadLayout.GeneralQuad(
                     vx[0], vy[0], vz[0], triMeta,
                     vx[2] - vx[0], vy[2] - vy[0], vz[2] - vz[0], packedColor,
                     vx[3] - vx[0], vy[3] - vy[0], vz[3] - vz[0], packedLightOct,
                     vu[0], vv[0],
                     vu[2] - vu[0], vv[2] - vv[0],
                     vu[3] - vu[0], vv[3] - vv[0],
-                    shadeWord, isEmissiveFluid ? packTriLights(vLight[0], vLight[2], vLight[3]) : 0));
+                    shadeWord, isEmissiveFluid ? packTriLights(vLight[0], vLight[2], vLight[3]) : 0), lodMeta);
+        }
+    }
+
+    private void emitFluidQuad(GeneralQuadLayout.GeneralQuad quad, int lodMeta) {
+        targetOut.add(quad);
+        if (targetSidecars != null) {
+            targetSidecars.add(lodMeta != 0
+                    ? new StaticGeneralLodSidecarLayout.StaticGeneralLodSidecar(lodMeta, 0)
+                    : StaticGeneralLodSidecarLayout.EMPTY);
         }
     }
 

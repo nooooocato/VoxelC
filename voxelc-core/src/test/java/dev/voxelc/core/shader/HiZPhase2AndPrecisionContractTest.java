@@ -92,7 +92,7 @@ final class HiZPhase2AndPrecisionContractTest {
         SpirvTestAssertions.assertValidSpirv(spirvGeneral);
         SpirvTestAssertions.assertSpirvVersionAtLeast(spirvGeneral, 1, 5);
         Set<String> expectedGeneralBindings = java.util.stream.Stream.concat(
-                IntStream.rangeClosed(0, 16).mapToObj(b -> "0:" + b),
+                IntStream.rangeClosed(0, 17).mapToObj(b -> "0:" + b),
                 java.util.stream.Stream.of("1:0")
         ).collect(java.util.stream.Collectors.toUnmodifiableSet());
         assertEquals(expectedGeneralBindings, SpirvTestAssertions.extractDescriptorBindings(spirvGeneral));

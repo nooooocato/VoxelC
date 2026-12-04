@@ -2,23 +2,25 @@ package dev.voxelc.core.lod;
 
 import dev.voxelc.core.layout.GeneralQuadLayout;
 import dev.voxelc.core.layout.QuadDirection;
+import dev.voxelc.core.layout.StaticGeneralLodSidecarLayout;
 
 /**
- * Package-private static Stream 1 {@link GeneralQuadLayout.GeneralQuad} binary encoder for
- * {@link QuadLodBaker}.
+ * Package-private static Stream 1 {@link GeneralQuadLayout.GeneralQuad} and
+ * {@link StaticGeneralLodSidecarLayout.StaticGeneralLodSidecar} binary encoder for {@link QuadLodBaker}.
  *
  * <p>Handles outward-CCW corner canonicalization, vertical-chain direction hints, octahedral
- * normal encoding, and {@code packedMeta[31:16]} packing.
+ * normal encoding, explicit {@code hasBakedVertexLight}/{@code hasLodSidecar} flags, and parallel
+ * 8B Micro-LOD V3 sidecar construction.
  */
 final class GeneralQuadLodEncoder {
 
     private GeneralQuadLodEncoder() {
     }
 
-    static GeneralQuadLayout.GeneralQuad encodeStaticQuad(
+    static QuadLodBaker.BakedQuadEntry encodeStaticQuad(
             QuadLodBaker.InputQuad mq,
             int lodProfileId,
-            int stream1Upper16,
+            int lodMeta,
             int verticalRank,
             int verticalRemaining,
             int verticalStrandHash,
@@ -83,16 +85,14 @@ final class GeneralQuadLodEncoder {
         }
 
         int packedLight;
-        if (encodeVerticalChain) {
-            packedLight = GeneralQuadLayout.packChain1dLight(
-                    mq.cutoutMaskId(), verticalRank, verticalRemaining,
-                    GeneralQuadLayout.CHAIN_AXIS_Y, verticalStrandHash);
-        } else if (dirHint < GeneralQuadLayout.NORMAL_DIR_HINT_OCT16) {
+        if (dirHint < GeneralQuadLayout.NORMAL_DIR_HINT_OCT16) {
             packedLight = GeneralQuadLayout.packCutoutMaskAndOct16(mq.cutoutMaskId(), 128, 128);
         } else {
             packedLight = packOct16FromEdges(mq.cutoutMaskId(), euX, euY, euZ, evX, evY, evZ);
         }
 
+        boolean hasBakedVertexLight = bakedShadeWord != 0;
+        boolean hasLodSidecar = lodProfileId != GeneralQuadLayout.CUTOUT_LOD_PROTECTED;
         int packedMeta = GeneralQuadLayout.packMeta(
                 mq.renderLayer(),
                 mq.alphaCutoffMode(),
@@ -101,16 +101,26 @@ final class GeneralQuadLodEncoder {
                 false,
                 mq.emissive(),
                 dirHint,
+                hasBakedVertexLight,
                 false,
-                lodProfileId,
-                stream1Upper16);
+                hasLodSidecar,
+                mq.materialId());
 
-        return new GeneralQuadLayout.GeneralQuad(
+        GeneralQuadLayout.GeneralQuad quad = new GeneralQuadLayout.GeneralQuad(
                 ox, oy, oz, packedMeta,
                 euX, euY, euZ, mq.packedColor(),
                 evX, evY, evZ, packedLight,
                 uvOx, uvOy, uvUx, uvUy, uvVx, uvVy,
                 bakedShadeWord, bakedLightWord);
+
+        int chainMeta = (hasLodSidecar && encodeVerticalChain)
+                ? StaticGeneralLodSidecarLayout.packChainMeta(
+                        verticalRank, verticalRemaining, GeneralQuadLayout.CHAIN_AXIS_Y, verticalStrandHash)
+                : 0;
+        StaticGeneralLodSidecarLayout.StaticGeneralLodSidecar sidecar = hasLodSidecar
+                ? new StaticGeneralLodSidecarLayout.StaticGeneralLodSidecar(lodMeta, chainMeta)
+                : StaticGeneralLodSidecarLayout.EMPTY;
+        return new QuadLodBaker.BakedQuadEntry(quad, sidecar);
     }
 
     static QuadDirection resolveDominantVerticalDir(

@@ -12,6 +12,7 @@ import dev.voxelc.core.arena.VmaRegionArena;
 import dev.voxelc.core.layout.GeneralQuadLayout;
 import dev.voxelc.core.layout.QuadData;
 import dev.voxelc.core.layout.SectionMetaLayout;
+import dev.voxelc.core.layout.StaticGeneralLodSidecarLayout;
 import dev.voxelc.core.meshing.GreedyMesher;
 import dev.voxelc.core.meshing.SectionSnapshot;
 import dev.voxelc.core.meshing.VoxelCoords;
@@ -154,6 +155,7 @@ final class SectionUploadController {
         ByteBuffer voxelBuf;
         int voxelQuadCount;
         ByteBuffer generalBuf;
+        ByteBuffer sidecarBuf;
         int generalQuadCount;
         ByteBuffer occBuf;
         ByteBuffer lightBuf;
@@ -168,6 +170,7 @@ final class SectionUploadController {
             voxelBuf = ByteBuffer.wrap(packed.voxelQuads()).order(ByteOrder.LITTLE_ENDIAN);
             generalQuadCount = packed.generalQuadCount();
             generalBuf = ByteBuffer.wrap(packed.generalQuads()).order(ByteOrder.LITTLE_ENDIAN);
+            sidecarBuf = ByteBuffer.wrap(packed.generalLodSidecars()).order(ByteOrder.LITTLE_ENDIAN);
             occBuf = ByteBuffer.wrap(packed.occupancy()).order(ByteOrder.LITTLE_ENDIAN);
             lightBuf = ByteBuffer.wrap(packed.lightGrid()).order(ByteOrder.LITTLE_ENDIAN);
             biomeBuf = ByteBuffer.wrap(packed.biomePalette(), 0, packed.biomePaletteBytes())
@@ -182,10 +185,12 @@ final class SectionUploadController {
             GreedyMesher.MeshResult mesh = GreedyMesher.mesh(snap);
             List<QuadData> voxelQuads = mesh.quads();
             List<GeneralQuadLayout.GeneralQuad> generalQuads = ext.stream1Quads();
+            List<StaticGeneralLodSidecarLayout.StaticGeneralLodSidecar> generalSidecars = ext.stream1LodSidecars();
             voxelQuadCount = voxelQuads.size();
             voxelBuf = packVoxelQuads(voxelQuads);
             generalQuadCount = generalQuads.size();
             generalBuf = packGeneralQuads(generalQuads);
+            sidecarBuf = packGeneralLodSidecars(generalSidecars, generalQuadCount);
             occBuf = packOccupancy(mesh.occupancyBitmap());
             byte[] lightBytes = snap.lightGrid();
             lightBuf = packLightGrid(lightBytes);
@@ -194,7 +199,7 @@ final class SectionUploadController {
                     .anyMatch(q -> GeneralQuadLayout.renderLayer(q.packedMeta()) == GeneralQuadLayout.LAYER_TRANSLUCENT);
             visibilityMask = SectionVisibilityBuilder.build(snap.solidOpaque(), snap.solidVoxelCount());
             stream1Bounds = SectionMetaLayout.computeSortedBounds(
-                    generalQuads, MicroLodGsonLoader.shared().activeTable()::survivalBucket);
+                    generalQuads, generalSidecars, MicroLodGsonLoader.shared().activeTable()::survivalBucket);
             stream0Hints = SectionMetaLayout.Stream0LayoutHints.of(
                     mesh.dirEnds(),
                     SectionMetaLayout.detectUniformLight(lightBytes));
@@ -216,7 +221,7 @@ final class SectionUploadController {
         return arena.uploadSection(
                 sectionKey,
                 voxelBuf, voxelQuadCount,
-                generalBuf, generalQuadCount,
+                generalBuf, sidecarBuf, generalQuadCount,
                 occBuf,
                 lightBuf,
                 biomeBuf,
@@ -256,6 +261,27 @@ final class SectionUploadController {
             GeneralQuadLayout.writeTo(quads.get(i), buf, i * GeneralQuadLayout.BYTE_SIZE);
         }
         buf.position(0).limit(quads.size() * GeneralQuadLayout.BYTE_SIZE);
+        return buf;
+    }
+
+    static ByteBuffer packGeneralLodSidecars(
+            List<StaticGeneralLodSidecarLayout.StaticGeneralLodSidecar> sidecars,
+            int generalQuadCount
+    ) {
+        if (generalQuadCount <= 0) {
+            return ByteBuffer.allocate(0);
+        }
+        ByteBuffer buf = ByteBuffer.allocate(generalQuadCount * StaticGeneralLodSidecarLayout.BYTE_SIZE)
+                .order(ByteOrder.LITTLE_ENDIAN);
+        for (int i = 0; i < generalQuadCount; i++) {
+            StaticGeneralLodSidecarLayout.StaticGeneralLodSidecar sidecar =
+                    sidecars != null && i < sidecars.size()
+                            ? sidecars.get(i)
+                            : StaticGeneralLodSidecarLayout.EMPTY;
+            StaticGeneralLodSidecarLayout.writeTo(
+                    sidecar, buf, i * StaticGeneralLodSidecarLayout.BYTE_SIZE);
+        }
+        buf.position(0).limit(generalQuadCount * StaticGeneralLodSidecarLayout.BYTE_SIZE);
         return buf;
     }
 

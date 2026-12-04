@@ -8,6 +8,7 @@ import dev.voxelc.core.arena.ArenaPoolId;
 import dev.voxelc.core.layout.GeneralQuadLayout;
 import dev.voxelc.core.layout.MaterialEntryLayout;
 import dev.voxelc.core.layout.MaterialVariantLayout;
+import dev.voxelc.core.layout.MaterialEntryLayout;
 import dev.voxelc.core.layout.QuadDirection;
 import dev.voxelc.core.material.MaterialTable;
 import java.lang.reflect.Field;
@@ -83,8 +84,9 @@ public final class BlockMaterialRegistry {
         table.registerMaterial(
                 MaterialEntryLayout.TINT_NONE,
                 defaultFlags,
-                0, 0, 0, 0,
-                List.of(new MaterialTable.WeightedVariantInput(0.0f, 0.0f, 1.0f, 1.0f, 0, 0, 1)));
+                0, MaterialEntryLayout.packTierBHandle(0), 0, 0,
+                List.of(new MaterialTable.WeightedVariantInput(
+                        0.0f, 0.0f, 1.0f, 1.0f, 0, MaterialEntryLayout.packTierBHandle(0), 1)));
     }
 
     /** @return process-wide shared block material registry. */
@@ -191,7 +193,9 @@ public final class BlockMaterialRegistry {
         int clampedEmit = Math.clamp(lightEmission, 0, 15);
         int flags = MaterialEntryLayout.packFlags(
                 emissive, false, GeneralQuadLayout.ALPHA_CUTOFF_NONE, 0, clampedEmit);
-        int id = table.registerMaterial(tintType, flags, overlayMatId, 0, 0, 0, variants);
+        int tierBDefault = MaterialEntryLayout.packTierBHandle(0);
+        int id = table.registerMaterial(
+                tintType, flags, overlayMatId, tierBDefault, 0, 0, variants);
         version.incrementAndGet();
         return id;
     }
@@ -430,7 +434,8 @@ public final class BlockMaterialRegistry {
                 BakedQuad primary = findFirstQuad(parts, mcDir, tintType);
                 VariantKey vk = buildVariantKey(sub, primary, dir);
                 result.add(new MaterialTable.WeightedVariantInput(
-                        vk.u0(), vk.v0(), vk.u1(), vk.v1(), vk.uvTransform(), 0, Math.max(1, entry.weight())));
+                        vk.u0(), vk.v0(), vk.u1(), vk.v1(), vk.uvTransform(),
+                        MaterialEntryLayout.packTierBHandle(0), Math.max(1, entry.weight())));
             }
             return List.copyOf(result);
         } catch (Throwable ignored) {

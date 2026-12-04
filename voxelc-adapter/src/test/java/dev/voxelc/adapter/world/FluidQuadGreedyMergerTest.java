@@ -47,7 +47,7 @@ class FluidQuadGreedyMergerTest {
         assertEquals(16.0f, merged.edgeUZ(), 1e-5f);
         assertEquals(16.0f, merged.edgeVX(), 1e-5f);
         assertEquals(0.0f, merged.edgeVZ(), 1e-5f);
-        assertEquals(16 | (16 << 8), merged.materialId());
+        assertEquals(16 | (16 << 8), merged.bakedShadeOrAux());
     }
 
     @Test

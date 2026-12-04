@@ -76,7 +76,7 @@ void quadSetupDynamicMain(uint3 tid : SV_DispatchThreadID)
         isGeneralTriangle(gq),
         primId,
         renderLayer,
-        gq.materialId);
+        getGeneralMaterialId(gq));
 
     if (!setup.valid)
     {

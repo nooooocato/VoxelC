@@ -52,7 +52,7 @@ class ComputeDispatchAndDescriptorPlanTest {
         assertEquals(13, ComputePassId.values().length);
         assertPassSchema(ComputePassId.CLEAR, 8, 0, 0, 0, false);
         assertPassSchema(ComputePassId.QUAD_SETUP, 13, 1, 0, 0, false);
-        assertPassSchema(ComputePassId.QUAD_SETUP_GENERAL, 15, 2, 0, 0, true);
+        assertPassSchema(ComputePassId.QUAD_SETUP_GENERAL, 16, 2, 0, 0, true);
         assertPassSchema(ComputePassId.QUAD_SETUP_DYNAMIC, 11, 1, 0, 4, true);
         assertPassSchema(ComputePassId.TILE_PREFIX_SUM, 11, 0, 0, 0, false);
         assertPassSchema(ComputePassId.TILE_SCATTER, 5, 0, 0, 0, false);
@@ -108,7 +108,7 @@ class ComputeDispatchAndDescriptorPlanTest {
         ComputeDispatchTemplate template = new ComputeDispatchTemplate(registry, sink);
 
         ComputeDispatchTemplate.BinAndRasterBindings bindings = new ComputeDispatchTemplate.BinAndRasterBindings(
-                1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22,
+                1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 23L, 18, 19, 20, 21, 22,
                 101, 201, 102, 202, 5000L
         );
         ComputeDispatchTemplate.SubgraphTimestamps ts =
@@ -119,7 +119,7 @@ class ComputeDispatchAndDescriptorPlanTest {
         assertEquals(
                 List.of(
                         "ts:2", "bind:QUAD_SETUP", "push0:13/1/0", "dispatch:64,1,1",
-                        "bind:QUAD_SETUP_GENERAL", "push0:15/2/0", "bindless:5000", "dispatch:64,1,1", "ts:3", "barrier",
+                        "bind:QUAD_SETUP_GENERAL", "push0:16/2/0", "bindless:5000", "dispatch:64,1,1", "ts:3", "barrier",
                         "ts:4", "bind:TILE_PREFIX_SUM", "push0:11/0/0", "dispatch:2,1,1", "ts:5", "barrier",
                         "ts:6", "bind:TILE_SCATTER", "push0:5/0/0", "indirect:13@32", "ts:7", "barrier",
                         "ts:8", "bind:RASTER_LARRABEE", "push0:8/0/0", "indirect:13@0",
@@ -131,7 +131,7 @@ class ComputeDispatchAndDescriptorPlanTest {
                 List.of(1L, 2L, 3L, 4L, 5L, 6L, 7L, 8L, 14L, 16L, 19L, 20L, 15L),
                 sink.pushedSsbos.get(ComputePassId.QUAD_SETUP));
         assertEquals(
-                List.of(1L, 2L, 4L, 5L, 6L, 7L, 8L, 14L, 16L, 17L, 19L, 20L, 21L, 22L, 15L),
+                List.of(1L, 2L, 4L, 5L, 6L, 7L, 8L, 14L, 16L, 17L, 19L, 20L, 21L, 22L, 15L, 23L),
                 sink.pushedSsbos.get(ComputePassId.QUAD_SETUP_GENERAL));
         assertEquals(
                 List.of(1L, 5L, 9L, 8L, 11L, 12L, 19L, 16L),

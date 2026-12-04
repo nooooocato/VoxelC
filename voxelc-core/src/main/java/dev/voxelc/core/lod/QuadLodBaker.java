@@ -3,6 +3,7 @@ package dev.voxelc.core.lod;
 import dev.voxelc.core.layout.GeneralQuadLayout;
 import dev.voxelc.core.layout.LodProfileLayout;
 import dev.voxelc.core.layout.QuadDirection;
+import dev.voxelc.core.layout.StaticGeneralLodSidecarLayout;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
@@ -15,7 +16,8 @@ import java.util.function.Supplier;
  * <p>Resolves effective 4-bit GPU slots via {@link CompiledLodTable}, pairs thin-sheet front/back
  * faces under identical {@code planeRank}, derives camera-invariant {@code facingGroup} and
  * {@code coherentHash}, gates {@code canStretch} strictly on full-cell same-{@code BlockState}
- * 1D chains, packs {@code packedMeta[31:16]}, and partitions Stream 1 quads in O(N) survival order.
+ * 1D chains, populates parallel 8B {@link StaticGeneralLodSidecarLayout.StaticGeneralLodSidecar}
+ * entries, and partitions Stream 1 quads + sidecars in O(N) survival order.
  */
 public final class QuadLodBaker {
 
@@ -26,31 +28,20 @@ public final class QuadLodBaker {
     static final float FULL_CELL_CHAIN_MIN_SPAN = 0.95f;
 
     /**
-     * Immutable Stream 1 input quad descriptor agnostic of Minecraft classes.
+     * Pair of baked Stream 1 {@link GeneralQuadLayout.GeneralQuad} and its parallel
+     * {@link StaticGeneralLodSidecarLayout.StaticGeneralLodSidecar}.
      *
-     * @param p0x            corner 0 X
-     * @param p0y            corner 0 Y
-     * @param p0z            corner 0 Z
-     * @param p1x            corner 1 X
-     * @param p1y            corner 1 Y
-     * @param p1z            corner 1 Z
-     * @param p3x            corner 3 X
-     * @param p3y            corner 3 Y
-     * @param p3z            corner 3 Z
-     * @param renderLayer    {@code 0=OPAQUE, 1=CUTOUT, 2=TRANSLUCENT}
-     * @param alphaCutoffMode {@code GeneralQuadLayout.ALPHA_CUTOFF_*}
-     * @param emissive       emissive flag
-     * @param cardinalHint   explicit cardinal direction or {@code null}
-     * @param packedColor    little-endian RGBA8 tint
-     * @param cutoutMaskId   16-bit {@code CutoutAlphaMask} ID
-     * @param uvOriginU      UV origin U
-     * @param uvOriginV      UV origin V
-     * @param uvAxisUU       UV U delta along edgeU
-     * @param uvAxisUV       UV V delta along edgeU
-     * @param uvAxisVU       UV U delta along edgeV
-     * @param uvAxisVV       UV V delta along edgeV
-     * @param bakedShadeWord 4x uint8 baked vertex shade multipliers
-     * @param bakedLightWord 4x uint8 baked vertex light nibbles
+     * @param quad    cleaned 80B {@code GeneralQuad}
+     * @param sidecar 8B {@code StaticGeneralLodSidecar} ({@link StaticGeneralLodSidecarLayout#EMPTY} if unprotected/no LOD)
+     */
+    public record BakedQuadEntry(
+            GeneralQuadLayout.GeneralQuad quad,
+            StaticGeneralLodSidecarLayout.StaticGeneralLodSidecar sidecar
+    ) {
+    }
+
+    /**
+     * Immutable Stream 1 input quad descriptor agnostic of Minecraft classes.
      */
     public record InputQuad(
             float p0x, float p0y, float p0z,
@@ -66,8 +57,32 @@ public final class QuadLodBaker {
             float uvAxisUU, float uvAxisUV,
             float uvAxisVU, float uvAxisVV,
             int bakedShadeWord,
-            int bakedLightWord
+            int bakedLightWord,
+            int materialId
     ) {
+        /** Backward-compatible constructor defaulting {@code materialId} to {@code 0}. */
+        public InputQuad(
+                float p0x, float p0y, float p0z,
+                float p1x, float p1y, float p1z,
+                float p3x, float p3y, float p3z,
+                int renderLayer,
+                int alphaCutoffMode,
+                boolean emissive,
+                QuadDirection cardinalHint,
+                int packedColor,
+                int cutoutMaskId,
+                float uvOriginU, float uvOriginV,
+                float uvAxisUU, float uvAxisUV,
+                float uvAxisVU, float uvAxisVV,
+                int bakedShadeWord,
+                int bakedLightWord
+        ) {
+            this(p0x, p0y, p0z, p1x, p1y, p1z, p3x, p3y, p3z,
+                    renderLayer, alphaCutoffMode, emissive, cardinalHint,
+                    packedColor, cutoutMaskId,
+                    uvOriginU, uvOriginV, uvAxisUU, uvAxisUV, uvAxisVU, uvAxisVV,
+                    bakedShadeWord, bakedLightWord, 0);
+        }
     }
 
     private QuadLodBaker() {
@@ -76,12 +91,6 @@ public final class QuadLodBaker {
     /**
      * Short-circuits blacklisted blocks to {@code 0 (protected)} without running
      * {@code matchInputSupplier} geometry analysis.
-     *
-     * @param table              compiled LOD runtime table
-     * @param blockId            registry block ID
-     * @param blockTags          block tags
-     * @param matchInputSupplier lazy supplier invoked only if not blacklisted
-     * @return resolved 4-bit GPU profile ID ({@code 0..15})
      */
     public static int resolveOrShortCircuit(
             CompiledLodTable table,
@@ -99,7 +108,7 @@ public final class QuadLodBaker {
 
     /**
      * Infers a geometric fallback {@link ModelPrototype} from baked quads when JSON {@code parent}
-     * scanning yields {@link ModelPrototype#UNKNOWN} (e.g. code-generated mod block models).
+     * scanning yields {@link ModelPrototype#UNKNOWN}.
      */
     public static ModelPrototype inferBakedFallbackPrototype(
             List<InputQuad> quads,
@@ -176,9 +185,7 @@ public final class QuadLodBaker {
     }
 
     /**
-     * Bakes all Stream 1 {@link GeneralQuadLayout.GeneralQuad}s for one block cell, resolving the
-     * active GPU slot, pairing front/back thin sheets to identical {@code planeRank}, computing
-     * {@code facingGroup}, {@code coherentHash}, {@code isOuterShell}, and {@code solidifyPreblend}.
+     * Bakes all Stream 1 quads for one block cell returning only {@link GeneralQuadLayout.GeneralQuad}s.
      */
     public static List<GeneralQuadLayout.GeneralQuad> bakeCellQuads(
             CompiledLodTable table,
@@ -196,10 +203,55 @@ public final class QuadLodBaker {
     }
 
     /**
-     * Bakes all Stream 1 {@link GeneralQuadLayout.GeneralQuad}s for one block cell with explicit
-     * vertical 1D chain rank/remaining/strand metadata.
+     * Bakes all Stream 1 quads for one block cell returning only {@link GeneralQuadLayout.GeneralQuad}s.
      */
     public static List<GeneralQuadLayout.GeneralQuad> bakeCellQuads(
+            CompiledLodTable table,
+            CompiledLodTable.MatchInput matchInput,
+            int cellX,
+            int cellY,
+            int cellZ,
+            int verticalRankFromStart,
+            int verticalRemaining,
+            int verticalStrandHash,
+            boolean verticalFullChain,
+            List<InputQuad> inputs
+    ) {
+        List<BakedQuadEntry> entries = bakeCellQuadsWithSidecars(
+                table, matchInput, cellX, cellY, cellZ,
+                verticalRankFromStart, verticalRemaining, verticalStrandHash, verticalFullChain, inputs);
+        List<GeneralQuadLayout.GeneralQuad> quads = new ArrayList<>(entries.size());
+        for (BakedQuadEntry e : entries) {
+            quads.add(e.quad());
+        }
+        return quads;
+    }
+
+    /**
+     * Bakes all Stream 1 {@link GeneralQuadLayout.GeneralQuad}s and parallel
+     * {@link StaticGeneralLodSidecarLayout.StaticGeneralLodSidecar}s for one block cell.
+     */
+    public static List<BakedQuadEntry> bakeCellQuadsWithSidecars(
+            CompiledLodTable table,
+            CompiledLodTable.MatchInput matchInput,
+            int cellX,
+            int cellY,
+            int cellZ,
+            int verticalRankFromStart,
+            boolean verticalFullChain,
+            List<InputQuad> inputs
+    ) {
+        return bakeCellQuadsWithSidecars(
+                table, matchInput, cellX, cellY, cellZ,
+                verticalRankFromStart, 0, 0, verticalFullChain, inputs);
+    }
+
+    /**
+     * Bakes all Stream 1 {@link GeneralQuadLayout.GeneralQuad}s and parallel
+     * {@link StaticGeneralLodSidecarLayout.StaticGeneralLodSidecar}s for one block cell with
+     * explicit vertical 1D chain rank/remaining/strand metadata.
+     */
+    public static List<BakedQuadEntry> bakeCellQuadsWithSidecars(
             CompiledLodTable table,
             CompiledLodTable.MatchInput matchInput,
             int cellX,
@@ -266,7 +318,7 @@ public final class QuadLodBaker {
                 inputs, matchInput.prototype(), matchInput.shellDepth(),
                 cellX, cellZ, nx, ny, nz, cx, cy, cz, facingGroups);
 
-        List<GeneralQuadLayout.GeneralQuad> out = new ArrayList<>(n);
+        List<BakedQuadEntry> out = new ArrayList<>(n);
         for (int i = 0; i < n; i++) {
             InputQuad q = inputs.get(i);
             float euX = q.p1x() - q.p0x();
@@ -277,56 +329,69 @@ public final class QuadLodBaker {
             float evZ = q.p3z() - q.p0z();
             boolean fullVerticalSpan = Math.max(Math.abs(euY), Math.abs(evY)) >= FULL_CELL_CHAIN_MIN_SPAN;
             boolean canStretch = verticalFullChain && profileAllowsStretch && fullVerticalSpan;
-            int bakedUpper = GeneralQuadLayout.packStream1LodMeta(
-                    planeRanks[i], facingGroups[i], coherentHash,
-                    canStretch, solidifyPreblend, isOuterShell);
-            out.add(encodeStaticQuad(
-                    q, slot, bakedUpper,
+            int lodMeta = slot != GeneralQuadLayout.CUTOUT_LOD_PROTECTED
+                    ? StaticGeneralLodSidecarLayout.packLodMeta(
+                            slot, planeRanks[i], facingGroups[i], coherentHash,
+                            canStretch, solidifyPreblend, isOuterShell)
+                    : 0;
+            out.add(GeneralQuadLodEncoder.encodeStaticQuad(
+                    q, slot, lodMeta,
                     verticalRankFromStart, verticalRemaining, verticalStrandHash,
-                    verticalFullChain && profileAllowsStretch && fullVerticalSpan));
+                    canStretch));
         }
         return out;
     }
 
     /**
-     * Scans {@code stream1} in-place for contiguous straight horizontal (+X or +Z) runs of length
-     * {@code >= 2}, requiring identical {@code blockStateHashes}, normal, plane height, UVs, and
-     * color. Strictly sets {@code canStretch = true} ONLY for full-cell spans ({@code >= 0.95}),
-     * leaving blacklisted ({@code slot == 0}) and half-cell quads unstretched.
+     * Scans {@code stream1} and parallel {@code sidecars} in-place for contiguous horizontal
+     * (+X / +Z) 1D chain runs.
      */
     public static void bakeHorizontalChains(
             List<GeneralQuadLayout.GeneralQuad> stream1,
+            List<StaticGeneralLodSidecarLayout.StaticGeneralLodSidecar> sidecars,
             int[] blockStateHashes,
             CompiledLodTable table
     ) {
-        HorizontalChainLodBaker.bake(stream1, blockStateHashes, table);
+        HorizontalChainLodBaker.bake(stream1, sidecars, blockStateHashes, table);
     }
 
     /**
-     * Partitions Stream 1 quads in-place by {@link CompiledLodTable#survivalBucket(int)} in O(N)
-     * so GPU {@code quad_setup} skips distance-culled tail buckets without reading 80B structs.
+     * Partitions Stream 1 quads and parallel sidecars in-place by
+     * {@link CompiledLodTable#survivalBucket(int)} in O(N).
      */
     @SuppressWarnings("unchecked")
     public static void sortStream1BySurvivalOrder(
             List<GeneralQuadLayout.GeneralQuad> quads,
+            List<StaticGeneralLodSidecarLayout.StaticGeneralLodSidecar> sidecars,
             CompiledLodTable table
     ) {
         Objects.requireNonNull(table, "table");
         if (quads == null || quads.size() < 2) {
             return;
         }
-        List<GeneralQuadLayout.GeneralQuad>[] buckets = new List[5];
-        for (GeneralQuadLayout.GeneralQuad q : quads) {
-            int bucket = table.survivalBucket(GeneralQuadLayout.lodProfileId(q.packedMeta()));
-            List<GeneralQuadLayout.GeneralQuad> list = buckets[bucket];
-            if (list == null) {
-                list = new ArrayList<>();
-                buckets[bucket] = list;
+        boolean hasSidecars = sidecars != null && sidecars.size() == quads.size();
+        List<GeneralQuadLayout.GeneralQuad>[] quadBuckets = new List[5];
+        List<StaticGeneralLodSidecarLayout.StaticGeneralLodSidecar>[] sidecarBuckets =
+                hasSidecars ? new List[5] : null;
+        for (int i = 0; i < quads.size(); i++) {
+            GeneralQuadLayout.GeneralQuad q = quads.get(i);
+            int profileId = (GeneralQuadLayout.hasLodSidecar(q.packedMeta()) && hasSidecars)
+                    ? StaticGeneralLodSidecarLayout.lodProfileId(sidecars.get(i).lodMeta())
+                    : GeneralQuadLayout.CUTOUT_LOD_PROTECTED;
+            int bucket = table.survivalBucket(profileId);
+            if (quadBuckets[bucket] == null) {
+                quadBuckets[bucket] = new ArrayList<>();
+                if (hasSidecars) {
+                    sidecarBuckets[bucket] = new ArrayList<>();
+                }
             }
-            list.add(q);
+            quadBuckets[bucket].add(q);
+            if (hasSidecars) {
+                sidecarBuckets[bucket].add(sidecars.get(i));
+            }
         }
         int nonEmpty = 0;
-        for (List<GeneralQuadLayout.GeneralQuad> b : buckets) {
+        for (List<GeneralQuadLayout.GeneralQuad> b : quadBuckets) {
             if (b != null) {
                 nonEmpty++;
             }
@@ -335,9 +400,15 @@ public final class QuadLodBaker {
             return;
         }
         quads.clear();
-        for (List<GeneralQuadLayout.GeneralQuad> b : buckets) {
-            if (b != null) {
-                quads.addAll(b);
+        if (hasSidecars) {
+            sidecars.clear();
+        }
+        for (int b = 0; b < 5; b++) {
+            if (quadBuckets[b] != null) {
+                quads.addAll(quadBuckets[b]);
+                if (hasSidecars) {
+                    sidecars.addAll(sidecarBuckets[b]);
+                }
             }
         }
     }
@@ -360,7 +431,6 @@ public final class QuadLodBaker {
             return ranks;
         }
 
-        // Union/pair front & back coplanar quads into physical thin sheets.
         int[] groupOf = new int[n];
         int groupCount = 0;
         java.util.Arrays.fill(groupOf, -1);
@@ -478,20 +548,6 @@ public final class QuadLodBaker {
         h = ((h >>> 16) ^ h) * 0x45D9F3B;
         h = (h >>> 16) ^ h;
         return h & 0xFF;
-    }
-
-    private static GeneralQuadLayout.GeneralQuad encodeStaticQuad(
-            InputQuad mq,
-            int lodProfileId,
-            int stream1Upper16,
-            int verticalRank,
-            int verticalRemaining,
-            int verticalStrandHash,
-            boolean encodeVerticalChain
-    ) {
-        return GeneralQuadLodEncoder.encodeStaticQuad(
-                mq, lodProfileId, stream1Upper16,
-                verticalRank, verticalRemaining, verticalStrandHash, encodeVerticalChain);
     }
 
     /** Swaps byte lanes 1 and 3 in a 4-corner packed {@code shadeWord} or {@code lightWord}. */

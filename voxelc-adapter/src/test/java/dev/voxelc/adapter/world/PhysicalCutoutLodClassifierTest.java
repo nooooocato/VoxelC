@@ -4,6 +4,7 @@ import dev.voxelc.adapter.config.MicroLodGsonLoader;
 import dev.voxelc.core.layout.GeneralQuadLayout;
 import dev.voxelc.core.layout.QuadDirection;
 import dev.voxelc.core.layout.SectionMetaLayout;
+import dev.voxelc.core.layout.StaticGeneralLodSidecarLayout;
 import dev.voxelc.core.lod.CompiledLodTable;
 import dev.voxelc.core.lod.ModelPrototype;
 import dev.voxelc.core.lod.QuadLodBaker;
@@ -98,15 +99,16 @@ final class PhysicalCutoutLodClassifierTest {
 
         SubchunkExtractor.ExtractedSection res = SubchunkExtractor.extract(source, palette);
         List<GeneralQuadLayout.GeneralQuad> quads = res.stream1Quads();
+        List<StaticGeneralLodSidecarLayout.StaticGeneralLodSidecar> sidecars = res.stream1LodSidecars();
         assertEquals(7, quads.size(), "x=5 and x=6 interior faces (depth >= 4) must be statically culled");
-        assertEquals(shell1, GeneralQuadLayout.lodProfileId(quadAtX(quads, 3f).packedMeta()));
-        assertEquals(shell2, GeneralQuadLayout.lodProfileId(quadAtX(quads, 4f).packedMeta()));
-        assertEquals(shell3, GeneralQuadLayout.lodProfileId(quadAtX(quads, 5f).packedMeta()));
-        assertEquals(shell3, GeneralQuadLayout.lodProfileId(quadAtX(quads, 8f).packedMeta()));
-        assertEquals(shell2, GeneralQuadLayout.lodProfileId(quadAtX(quads, 9f).packedMeta()));
-        assertEquals(shell1, GeneralQuadLayout.lodProfileId(quadAtX(quads, 10f).packedMeta()));
-        assertEquals(shell0, GeneralQuadLayout.lodProfileId(quadAtX(quads, 11f).packedMeta()));
-        assertTrue(SectionMetaLayout.computeSortedBounds(quads, table::survivalBucket).valid());
+        assertEquals(shell1, profileAtX(quads, sidecars, 3f));
+        assertEquals(shell2, profileAtX(quads, sidecars, 4f));
+        assertEquals(shell3, profileAtX(quads, sidecars, 5f));
+        assertEquals(shell3, profileAtX(quads, sidecars, 8f));
+        assertEquals(shell2, profileAtX(quads, sidecars, 9f));
+        assertEquals(shell1, profileAtX(quads, sidecars, 10f));
+        assertEquals(shell0, profileAtX(quads, sidecars, 11f));
+        assertTrue(SectionMetaLayout.computeSortedBounds(quads, sidecars, table::survivalBucket).valid());
     }
 
     @Test
@@ -206,20 +208,19 @@ final class PhysicalCutoutLodClassifierTest {
 
         SubchunkExtractor.ExtractedSection res = SubchunkExtractor.extract(source, palette);
         List<GeneralQuadLayout.GeneralQuad> quads = res.stream1Quads();
+        List<StaticGeneralLodSidecarLayout.StaticGeneralLodSidecar> sidecars = res.stream1LodSidecars();
         assertEquals(4, quads.size());
 
         // (c) Solid-backed overlay at x=5.05 -> single_face
-        assertEquals(overlaySlot, GeneralQuadLayout.lodProfileId(quadAtX(quads, 5.05f).packedMeta()));
+        assertEquals(overlaySlot, profileAtX(quads, sidecars, 5.05f));
         // (d) Non-colliding foliage clutter at x=7.15 -> cross_plant
-        assertEquals(clutterSlot, GeneralQuadLayout.lodProfileId(quadAtX(quads, 7.15f).packedMeta()));
+        assertEquals(clutterSlot, profileAtX(quads, sidecars, 7.15f));
         // (b) Low-fill colliding glass at x=10 (EAST face of x=9) -> Protected (0)
-        assertEquals(GeneralQuadLayout.CUTOUT_LOD_PROTECTED,
-                GeneralQuadLayout.lodProfileId(quadAtX(quads, 10.0f).packedMeta()));
+        assertEquals(GeneralQuadLayout.CUTOUT_LOD_PROTECTED, profileAtX(quads, sidecars, 10.0f));
         // (e) Emissive cutout at x=11 -> Protected (0)
-        assertEquals(GeneralQuadLayout.CUTOUT_LOD_PROTECTED,
-                GeneralQuadLayout.lodProfileId(quadAtX(quads, 11.0f).packedMeta()));
+        assertEquals(GeneralQuadLayout.CUTOUT_LOD_PROTECTED, profileAtX(quads, sidecars, 11.0f));
         // Survival-order sort guarantees valid monotonic prefix bounds in SectionMeta.reserved.xy
-        assertTrue(SectionMetaLayout.computeSortedBounds(quads, table::survivalBucket).valid(),
+        assertTrue(SectionMetaLayout.computeSortedBounds(quads, sidecars, table::survivalBucket).valid(),
                 "SubchunkExtractor stream1Quads must be sorted by Cutout LOD survival order");
     }
 
@@ -277,20 +278,30 @@ final class PhysicalCutoutLodClassifierTest {
         int chainSlot = table.ruleNameToSlot().get("chain_1d");
         SubchunkExtractor.ExtractedSection res = SubchunkExtractor.extract(source, palette);
         List<GeneralQuadLayout.GeneralQuad> quads = res.stream1Quads();
+        List<StaticGeneralLodSidecarLayout.StaticGeneralLodSidecar> sidecars = res.stream1LodSidecars();
         assertEquals(6, quads.size());
 
-        GeneralQuadLayout.GeneralQuad topStrandA = quads.stream()
-                .filter(q -> Math.abs(q.originY() - 12.0f) < 1e-3f).findFirst().orElseThrow();
-        GeneralQuadLayout.GeneralQuad topStrandB = quads.stream()
-                .filter(q -> Math.abs(q.originY() - 4.0f) < 1e-3f).findFirst().orElseThrow();
+        int idxA = -1;
+        int idxB = -1;
+        for (int i = 0; i < quads.size(); i++) {
+            if (Math.abs(quads.get(i).originY() - 12.0f) < 1e-3f) {
+                idxA = i;
+            } else if (Math.abs(quads.get(i).originY() - 4.0f) < 1e-3f) {
+                idxB = i;
+            }
+        }
+        assertTrue(idxA >= 0 && idxB >= 0);
+        GeneralQuadLayout.GeneralQuad topStrandA = quads.get(idxA);
+        StaticGeneralLodSidecarLayout.StaticGeneralLodSidecar sideA = sidecars.get(idxA);
+        StaticGeneralLodSidecarLayout.StaticGeneralLodSidecar sideB = sidecars.get(idxB);
 
-        assertEquals(chainSlot, GeneralQuadLayout.lodProfileId(topStrandA.packedMeta()));
-        assertEquals(chainSlot, GeneralQuadLayout.lodProfileId(topStrandB.packedMeta()));
-        assertTrue(GeneralQuadLayout.lodCanStretch(topStrandA.packedMeta()));
+        assertEquals(chainSlot, StaticGeneralLodSidecarLayout.lodProfileId(sideA.lodMeta()));
+        assertEquals(chainSlot, StaticGeneralLodSidecarLayout.lodProfileId(sideB.lodMeta()));
+        assertTrue(StaticGeneralLodSidecarLayout.canStretch(sideA.lodMeta()));
         assertEquals(QuadDirection.EAST.dir(), GeneralQuadLayout.normalDirHint(topStrandA.packedMeta()),
                 "Axis-aligned hanging vine must receive cardinal dirHint so oct16 normal is never corrupted");
-        int colIdA = (topStrandA.packedLight() >>> 24) & 0xFF;
-        int colIdB = (topStrandB.packedLight() >>> 24) & 0xFF;
+        int colIdA = StaticGeneralLodSidecarLayout.chainStrandHash(sideA.chainMeta());
+        int colIdB = StaticGeneralLodSidecarLayout.chainStrandHash(sideB.chainMeta());
         assertTrue(colIdA != colIdB,
                 "Disconnected vine strands in the same (x, z) column must not collide in colId hash");
 
@@ -302,16 +313,18 @@ final class PhysicalCutoutLodClassifierTest {
                 3.15f, 6.0f, 4.15f,
                 GeneralQuadLayout.LAYER_CUTOUT, false, null,
                 0xFFFFFFFF, 7, 0f, 0f, 1f, 0f, 0f, 1f, 0xFFFFFFFF, 0xF0F0F0F0);
-        GeneralQuadLayout.GeneralQuad encodedDiag = QuadLodBaker.bakeCellQuads(
+        QuadLodBaker.BakedQuadEntry encodedDiagEntry = QuadLodBaker.bakeCellQuadsWithSidecars(
                 table,
                 new CompiledLodTable.MatchInput(
                         "", Set.of(), ModelPrototype.CROSS, "CUTOUT", false, true, 0),
                 3, 5, 4, 1, 2, 19, true, List.of(diagonalQuad.toBakerInput())).getFirst();
-        assertEquals(crossChainSlot, GeneralQuadLayout.lodProfileId(encodedDiag.packedMeta()));
+        GeneralQuadLayout.GeneralQuad encodedDiag = encodedDiagEntry.quad();
+        StaticGeneralLodSidecarLayout.StaticGeneralLodSidecar encodedDiagSidecar = encodedDiagEntry.sidecar();
+        assertEquals(crossChainSlot, StaticGeneralLodSidecarLayout.lodProfileId(encodedDiagSidecar.lodMeta()));
         assertEquals(GeneralQuadLayout.NORMAL_DIR_HINT_OCT16, GeneralQuadLayout.normalDirHint(encodedDiag.packedMeta()));
-        assertTrue(GeneralQuadLayout.lodCanStretch(encodedDiag.packedMeta()));
-        assertEquals(1, GeneralQuadLayout.chain1dRank(encodedDiag.packedLight()));
-        assertEquals(2, GeneralQuadLayout.chain1dRemaining(encodedDiag.packedLight()));
+        assertTrue(StaticGeneralLodSidecarLayout.canStretch(encodedDiagSidecar.lodMeta()));
+        assertEquals(1, StaticGeneralLodSidecarLayout.chainRank(encodedDiagSidecar.chainMeta()));
+        assertEquals(2, StaticGeneralLodSidecarLayout.chainRemaining(encodedDiagSidecar.chainMeta()));
     }
 
     @Test
@@ -428,53 +441,68 @@ final class PhysicalCutoutLodClassifierTest {
 
         SubchunkExtractor.ExtractedSection res = SubchunkExtractor.extract(source, palette);
         List<GeneralQuadLayout.GeneralQuad> quads = res.stream1Quads();
+        List<StaticGeneralLodSidecarLayout.StaticGeneralLodSidecar> sidecars = res.stream1LodSidecars();
 
-        GeneralQuadLayout.GeneralQuad dripY4 = quadAt(quads, 2.1f, 4.0f, 2.1f);
-        GeneralQuadLayout.GeneralQuad dripY5 = quadAt(quads, 2.1f, 5.0f, 2.1f);
-        assertEquals(crossSlot, GeneralQuadLayout.lodProfileId(dripY4.packedMeta()));
-        assertFalse(GeneralQuadLayout.lodCanStretch(dripY4.packedMeta()),
+        StaticGeneralLodSidecarLayout.StaticGeneralLodSidecar dripY4 = sidecarAt(quads, sidecars, 2.1f, 4.0f, 2.1f);
+        StaticGeneralLodSidecarLayout.StaticGeneralLodSidecar dripY5 = sidecarAt(quads, sidecars, 2.1f, 5.0f, 2.1f);
+        assertEquals(crossSlot, StaticGeneralLodSidecarLayout.lodProfileId(dripY4.lodMeta()));
+        assertFalse(StaticGeneralLodSidecarLayout.canStretch(dripY4.lodMeta()),
                 "Tapered pointed_dripstone cone must keep tip silhouette unstretched");
-        assertEquals(GeneralQuadLayout.lodCoherentHash(dripY4.packedMeta()),
-                GeneralQuadLayout.lodCoherentHash(dripY5.packedMeta()),
+        assertEquals(StaticGeneralLodSidecarLayout.coherentHash(dripY4.lodMeta()),
+                StaticGeneralLodSidecarLayout.coherentHash(dripY5.lodMeta()),
                 "Pointed dripstone segments in a column must share coherentHash without per-block checkerboard");
 
-        GeneralQuadLayout.GeneralQuad sulfurY4 = quadAt(quads, 4.1f, 4.0f, 2.1f);
-        assertEquals(crossSlot, GeneralQuadLayout.lodProfileId(sulfurY4.packedMeta()));
+        StaticGeneralLodSidecarLayout.StaticGeneralLodSidecar sulfurY4 = sidecarAt(quads, sidecars, 4.1f, 4.0f, 2.1f);
+        assertEquals(crossSlot, StaticGeneralLodSidecarLayout.lodProfileId(sulfurY4.lodMeta()));
 
-        GeneralQuadLayout.GeneralQuad bambooY4 = quadAt(quads, 6.4375f, 4.0f, 2.4375f);
-        assertEquals(chainSlot, GeneralQuadLayout.lodProfileId(bambooY4.packedMeta()));
-        assertTrue(GeneralQuadLayout.lodCanStretch(bambooY4.packedMeta()),
+        StaticGeneralLodSidecarLayout.StaticGeneralLodSidecar bambooY4 = sidecarAt(quads, sidecars, 6.4375f, 4.0f, 2.4375f);
+        assertEquals(chainSlot, StaticGeneralLodSidecarLayout.lodProfileId(bambooY4.lodMeta()));
+        assertTrue(StaticGeneralLodSidecarLayout.canStretch(bambooY4.lodMeta()),
                 "Bamboo stalk must simplify along Y growth direction");
 
-        GeneralQuadLayout.GeneralQuad railX2 = quadAt(quads, 2.0f, 4.0625f, 6.0f);
-        assertEquals(railWireSlot, GeneralQuadLayout.lodProfileId(railX2.packedMeta()));
-        assertTrue(GeneralQuadLayout.lodCanStretch(railX2.packedMeta()));
+        StaticGeneralLodSidecarLayout.StaticGeneralLodSidecar railX2 = sidecarAt(quads, sidecars, 2.0f, 4.0625f, 6.0f);
+        assertEquals(railWireSlot, StaticGeneralLodSidecarLayout.lodProfileId(railX2.lodMeta()));
+        assertTrue(StaticGeneralLodSidecarLayout.canStretch(railX2.lodMeta()));
         assertEquals(120, table.gpuProfiles()[railWireSlot].chainDistances() & 0xFF);
 
-        GeneralQuadLayout.GeneralQuad redX2 = quadAt(quads, 2.0f, 4.0625f, 8.0f);
-        GeneralQuadLayout.GeneralQuad redX3 = quadAt(quads, 3.0f, 4.0625f, 8.0f);
-        assertEquals(railWireSlot, GeneralQuadLayout.lodProfileId(redX2.packedMeta()));
-        assertFalse(GeneralQuadLayout.lodCanStretch(redX2.packedMeta()),
+        StaticGeneralLodSidecarLayout.StaticGeneralLodSidecar redX2 = sidecarAt(quads, sidecars, 2.0f, 4.0625f, 8.0f);
+        StaticGeneralLodSidecarLayout.StaticGeneralLodSidecar redX3 = sidecarAt(quads, sidecars, 3.0f, 4.0625f, 8.0f);
+        assertEquals(railWireSlot, StaticGeneralLodSidecarLayout.lodProfileId(redX2.lodMeta()));
+        assertFalse(StaticGeneralLodSidecarLayout.canStretch(redX2.lodMeta()),
                 "Differing-power energized redstone cells must NOT merge/stretch");
-        assertFalse(GeneralQuadLayout.lodCanStretch(redX3.packedMeta()));
+        assertFalse(StaticGeneralLodSidecarLayout.canStretch(redX3.lodMeta()));
     }
 
-    private static GeneralQuadLayout.GeneralQuad quadAt(
-            List<GeneralQuadLayout.GeneralQuad> quads, float ox, float oy, float oz) {
-        return quads.stream()
-                .filter(q -> Math.abs(q.originX() - ox) < 1e-3f
-                        && Math.abs(q.originY() - oy) < 1e-3f
-                        && Math.abs(q.originZ() - oz) < 1e-3f)
-                .findFirst()
-                .orElseThrow(() -> new AssertionError("No quad at (" + ox + ", " + oy + ", " + oz + ")"));
+    private static StaticGeneralLodSidecarLayout.StaticGeneralLodSidecar sidecarAt(
+            List<GeneralQuadLayout.GeneralQuad> quads,
+            List<StaticGeneralLodSidecarLayout.StaticGeneralLodSidecar> sidecars,
+            float ox, float oy, float oz) {
+        for (int i = 0; i < quads.size(); i++) {
+            GeneralQuadLayout.GeneralQuad q = quads.get(i);
+            if (Math.abs(q.originX() - ox) < 1e-3f
+                    && Math.abs(q.originY() - oy) < 1e-3f
+                    && Math.abs(q.originZ() - oz) < 1e-3f) {
+                return GeneralQuadLayout.hasLodSidecar(q.packedMeta())
+                        ? sidecars.get(i)
+                        : StaticGeneralLodSidecarLayout.EMPTY;
+            }
+        }
+        throw new AssertionError("No quad at (" + ox + ", " + oy + ", " + oz + ")");
     }
 
-    private static GeneralQuadLayout.GeneralQuad quadAtX(
-            List<GeneralQuadLayout.GeneralQuad> quads, float expectedOriginX) {
-        return quads.stream()
-                .filter(q -> Math.abs(q.originX() - expectedOriginX) < 1e-3f)
-                .findFirst()
-                .orElseThrow(() -> new AssertionError("No quad found at originX=" + expectedOriginX));
+    private static int profileAtX(
+            List<GeneralQuadLayout.GeneralQuad> quads,
+            List<StaticGeneralLodSidecarLayout.StaticGeneralLodSidecar> sidecars,
+            float expectedOriginX) {
+        for (int i = 0; i < quads.size(); i++) {
+            GeneralQuadLayout.GeneralQuad q = quads.get(i);
+            if (Math.abs(q.originX() - expectedOriginX) < 1e-3f) {
+                return GeneralQuadLayout.hasLodSidecar(q.packedMeta())
+                        ? StaticGeneralLodSidecarLayout.lodProfileId(sidecars.get(i).lodMeta())
+                        : GeneralQuadLayout.CUTOUT_LOD_PROTECTED;
+            }
+        }
+        throw new AssertionError("No quad found at originX=" + expectedOriginX);
     }
 
     private static SubchunkExtractor.StaticModelQuad unitQuad(

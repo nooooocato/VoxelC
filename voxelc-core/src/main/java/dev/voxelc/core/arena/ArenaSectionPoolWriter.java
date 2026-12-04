@@ -3,6 +3,7 @@ package dev.voxelc.core.arena;
 import dev.voxelc.core.layout.GeneralQuadLayout;
 import dev.voxelc.core.layout.QuadData;
 import dev.voxelc.core.layout.SectionMetaLayout;
+import dev.voxelc.core.layout.StaticGeneralLodSidecarLayout;
 
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
@@ -30,6 +31,7 @@ final class ArenaSectionPoolWriter {
             int generalOffset,
             int generalQuadCount,
             ByteBuffer generalQuads,
+            ByteBuffer generalLodSidecars,
             boolean occupancyBitmapEnabled,
             ByteBuffer occupancy,
             ByteBuffer lightGrid,
@@ -43,6 +45,10 @@ final class ArenaSectionPoolWriter {
         if (generalQuadCount > 0 && generalQuads != null && generalQuads.remaining() > 0) {
             backend.writePool(ArenaPoolId.STATIC_GENERAL_QUAD,
                     (long) generalOffset * GeneralQuadLayout.BYTE_SIZE, generalQuads);
+            if (generalLodSidecars != null && generalLodSidecars.remaining() > 0) {
+                backend.writePool(ArenaPoolId.STATIC_GENERAL_LOD_SIDECAR,
+                        (long) generalOffset * StaticGeneralLodSidecarLayout.BYTE_SIZE, generalLodSidecars);
+            }
         }
         if (occupancyBitmapEnabled) {
             writeSectionAux(ArenaPoolId.OCCUPANCY_BITMAP, sectionSlot, occupancy);

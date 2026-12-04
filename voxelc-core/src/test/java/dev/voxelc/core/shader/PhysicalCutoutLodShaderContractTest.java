@@ -40,21 +40,23 @@ final class PhysicalCutoutLodShaderContractTest {
     }
 
     @Test
-    void v2TypesExposesZeroBlockSemanticsAndPackedMeta31To16Decoders() throws IOException {
+    void v2TypesExposesZeroBlockSemanticsAndSidecarDecoders() throws IOException {
         String v2Types = Files.readString(
                 Path.of("src/main/resources/assets/voxelc/shaders/common/v2_types.slang"),
                 StandardCharsets.UTF_8);
-        assertTrue(v2Types.contains("public uint getGeneralLodProfileId(GeneralQuad q)"),
-                "v2_types.slang must expose 4-bit getGeneralLodProfileId");
-        assertTrue(v2Types.contains("public uint getGeneralLodPlaneRank(GeneralQuad q)")
-                        && v2Types.contains("public uint getGeneralLodFacingGroup(GeneralQuad q)")
-                        && v2Types.contains("public uint getGeneralLodCoherentHash(GeneralQuad q)")
-                        && v2Types.contains("public bool isGeneralLodCanStretch(GeneralQuad q)")
-                        && v2Types.contains("public bool isGeneralLodSolidifyPreblend(GeneralQuad q)")
-                        && v2Types.contains("public bool isGeneralLodOuterShell(GeneralQuad q)"),
-                "v2_types.slang must expose all packedMeta[31:16] CPU pre-bake decoders");
+        assertTrue(v2Types.contains("public uint getSidecarLodProfileId(StaticGeneralLodSidecar s)"),
+                "v2_types.slang must expose 4-bit getSidecarLodProfileId");
+        assertTrue(v2Types.contains("public uint getSidecarPlaneRank(StaticGeneralLodSidecar s)")
+                        && v2Types.contains("public uint getSidecarFacingGroup(StaticGeneralLodSidecar s)")
+                        && v2Types.contains("public uint getSidecarCoherentHash(StaticGeneralLodSidecar s)")
+                        && v2Types.contains("public bool isSidecarCanStretch(StaticGeneralLodSidecar s)")
+                        && v2Types.contains("public bool isSidecarSolidifyPreblend(StaticGeneralLodSidecar s)")
+                        && v2Types.contains("public bool isSidecarOuterShell(StaticGeneralLodSidecar s)"),
+                "v2_types.slang must expose all StaticGeneralLodSidecar CPU pre-bake decoders");
         assertTrue(v2Types.contains("isGeneralCameraRelative(q) ? ((q.packedMeta >> 16u) & 0xFFFFu) : 0u"),
-                "getGeneralTextureSlot must gate [31:16] on isGeneralCameraRelative so Stream 1 pre-bake bits never alias texture slots");
+                "getGeneralTextureSlot must gate [31:16] on isGeneralCameraRelative so Stream 1 materialId never aliases texture slots");
+        assertTrue(v2Types.contains("public uint resolveGeneralTexHandle(GeneralQuad q, StructuredBuffer<MaterialEntry> materials)"),
+                "v2_types.slang must expose resolveGeneralTexHandle");
         assertFalse(v2Types.contains("CUTOUT_LOD_SHELL_0")
                         || v2Types.contains("LOD_PROFILE_CROP_GRID")
                         || v2Types.contains("LOD_PROFILE_STAINED_GLASS_OUTER")
@@ -76,6 +78,7 @@ final class PhysicalCutoutLodShaderContractTest {
                 "passes/quad_setup_general", "quadSetupGeneralMain", ShaderStage.COMPUTE, ShaderCompileOptions.spirv15()));
         SpirvTestAssertions.assertValidSpirv(setupGeneralSpirv.bytecode());
         SpirvTestAssertions.assertStructArrayStride(setupGeneralSpirv.bytecode(), "GeneralQuad", 80);
+        SpirvTestAssertions.assertStructArrayStride(setupGeneralSpirv.bytecode(), "StaticGeneralLodSidecar", 8);
         SpirvTestAssertions.assertStructArrayStride(setupGeneralSpirv.bytecode(), "FrameUniforms", 272);
         SpirvTestAssertions.assertStructArrayStride(setupGeneralSpirv.bytecode(), "SectionMeta", 64);
     }
@@ -133,8 +136,8 @@ final class PhysicalCutoutLodShaderContractTest {
         String debugBlit = Files.readString(
                 Path.of("src/main/resources/assets/voxelc/shaders/passes/debug_blit.slang"),
                 StandardCharsets.UTF_8);
-        assertTrue(debugBlit.contains("applyStream1ChainStretchIfNeeded("),
-                "debug_blit.slang must apply profile-table-driven applyStream1ChainStretchIfNeeded");
+        assertFalse(debugBlit.contains("uStaticGeneralLodSidecars"),
+                "debug_blit.slang must incur zero StaticGeneralLodSidecar bandwidth");
         assertFalse(debugBlit.contains("evalVineLodStretch("),
                 "debug_blit.slang must not call legacy FrameUniforms-only evalVineLodStretch");
 
@@ -152,8 +155,8 @@ final class PhysicalCutoutLodShaderContractTest {
         String shadingCommon = Files.readString(
                 Path.of("src/main/resources/assets/voxelc/shaders/common/shading_common.slang"),
                 StandardCharsets.UTF_8);
-        assertTrue(shadingCommon.contains("applyStream1ChainStretchIfNeeded("),
-                "shading_common.slang must use shared applyStream1ChainStretchIfNeeded matching quad_setup");
+        assertTrue(shadingCommon.contains("hasGeneralLodSidecar("),
+                "shading_common.slang must gate cutout/translucent LOD fallback on hasGeneralLodSidecar");
         assertTrue(shadingCommon.contains("kLodGlobalTuning.solidifyFogWeight")
                         && shadingCommon.contains("kLodGlobalTuning.solidifyAlphaBoost")
                         && shadingCommon.contains("kLodGlobalTuning.foliageHoleBlurNearDist"),
@@ -178,25 +181,27 @@ final class PhysicalCutoutLodShaderContractTest {
 
                 [[vk::binding(0, 0)]] StructuredBuffer<FrameUniforms> uFrame;
                 [[vk::binding(1, 0)]] StructuredBuffer<GeneralQuad> uQuads;
-                [[vk::binding(2, 0)]] RWStructuredBuffer<uint> uOut;
+                [[vk::binding(2, 0)]] StructuredBuffer<StaticGeneralLodSidecar> uSidecars;
+                [[vk::binding(3, 0)]] RWStructuredBuffer<uint> uOut;
 
                 [shader("compute")]
                 [numthreads(1, 1, 1)]
                 void probeMain(uint3 tid : SV_DispatchThreadID)
                 {
                     let gq = uQuads[tid.x];
+                    let sidecar = uSidecars[tid.x];
                     var orig = gq.origin;
                     var eu = gq.edgeU;
                     var ev = gq.edgeV;
                     CutoutLodEvalCtx ctx;
                     let keep = evalLodProfilePreClip(
-                        uFrame[0], 0u, tid.x, gq, float3(0.0, 0.0, 0.0), 1.0, orig, eu, ev, ctx);
+                        uFrame[0], 0u, tid.x, gq, sidecar, float3(0.0, 0.0, 0.0), 1.0, orig, eu, ev, ctx);
                     var layer = getGeneralRenderLayer(gq);
                     RasterQuad rq;
                     rq.rasterFlags = layer;
                     let keepPost = keep && evalLodProfilePostClip(
-                        uFrame[0], 0u, gq, float3(0.0, 0.0, 0.0), 1.0, ctx, 2u, layer, rq);
-                    let pid = getGeneralLodProfileId(gq);
+                        uFrame[0], 0u, gq, sidecar, float3(0.0, 0.0, 0.0), 1.0, ctx, 2u, layer, rq);
+                    let pid = getSidecarLodProfileId(sidecar);
                     uOut[tid.x] = keepPost ? (layer | (pid << 4u)) : 0u;
                 }
                 """;

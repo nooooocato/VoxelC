@@ -162,7 +162,8 @@ public struct CutoutEnabledPolicy : IRasterCutoutPolicy
         let quadUv = solveScreenToPlaneUv(invH0, invH1, invH2, pixelCenter, duvDx, duvDy);
 
         var maskRes = CUTOUT_MASK_INDETERMINATE;
-        if (!isGeneralLodCanStretch(gq)
+        let inUnitUv = quadUv.x >= 0.0 && quadUv.x <= 1.0 && quadUv.y >= 0.0 && quadUv.y <= 1.0;
+        if (inUnitUv
             && kEnableCutoutAlphaMask != 0u
             && isCutoutMaskMip0(duvDx, duvDy))
         {
@@ -187,12 +188,13 @@ public struct CutoutEnabledPolicy : IRasterCutoutPolicy
             return true;
         }
 
+        let evalQuadUv = (!inUnitUv && hasGeneralLodSidecar(gq)) ? frac(quadUv) : quadUv;
         float2 texUv;
         float2 dtexDx;
         float2 dtexDy;
         evalAffineUvAndDerivs(
             gq.uvOrigin, gq.uvAxisU, gq.uvAxisV,
-            quadUv, duvDx, duvDy, texUv, dtexDx, dtexDy, !isGeneralLodCanStretch(gq));
+            evalQuadUv, duvDx, duvDy, texUv, dtexDx, dtexDy, inUnitUv);
         let texSlot = getGeneralTextureSlot(gq);
         let cutoffMode = getGeneralAlphaCutoffMode(gq);
         let threshold = cutoffMode == ALPHA_CUTOFF_0_1 ? 0.1 : 0.5;

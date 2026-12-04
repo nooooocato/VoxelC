@@ -3,6 +3,7 @@ package dev.voxelc.adapter.world;
 import dev.voxelc.adapter.config.MicroLodGsonLoader;
 import dev.voxelc.core.layout.GeneralQuadLayout;
 import dev.voxelc.core.layout.QuadDirection;
+import dev.voxelc.core.layout.StaticGeneralLodSidecarLayout;
 import dev.voxelc.core.lod.CompiledLodTable;
 import dev.voxelc.core.lod.ModelPrototype;
 import dev.voxelc.core.lod.QuadLodBaker;
@@ -254,6 +255,32 @@ public final class SubchunkExtractor {
             return false;
         }
 
+        /**
+         * Native fluid quad + {@code StaticGeneralLodSidecar} extraction hook.
+         */
+        default boolean extractNativeFluidQuads(
+                int x,
+                int y,
+                int z,
+                List<GeneralQuadLayout.GeneralQuad> out,
+                List<StaticGeneralLodSidecarLayout.StaticGeneralLodSidecar> outSidecars,
+                int maxQuads
+        ) {
+            int before = out.size();
+            boolean handled = extractNativeFluidQuads(x, y, z, out, maxQuads);
+            if (handled && outSidecars != null) {
+                while (outSidecars.size() < out.size()) {
+                    outSidecars.add(StaticGeneralLodSidecarLayout.EMPTY);
+                }
+            }
+            if (!handled && out.size() > before && outSidecars != null) {
+                while (outSidecars.size() < out.size()) {
+                    outSidecars.add(StaticGeneralLodSidecarLayout.EMPTY);
+                }
+            }
+            return handled;
+        }
+
         /** Returns {@code [u0, v0, u1, v1]} block-atlas UV bounds for still {@code fluidKind}. */
         default float[] resolveFluidSpriteUv(FluidQuadExtractor.FluidKind fluidKind) {
             return new float[]{0f, 0f, 1f, 1f};
@@ -298,9 +325,20 @@ public final class SubchunkExtractor {
             SectionSnapshot snapshot,
             long[] occupancyBitmap,
             List<GeneralQuadLayout.GeneralQuad> stream1Quads,
+            List<StaticGeneralLodSidecarLayout.StaticGeneralLodSidecar> stream1LodSidecars,
             int buriedSolidSkippedCount,
             int lightQueriesExecuted
     ) {
+        public ExtractedSection(
+                SectionSnapshot snapshot,
+                long[] occupancyBitmap,
+                List<GeneralQuadLayout.GeneralQuad> stream1Quads,
+                int buriedSolidSkippedCount,
+                int lightQueriesExecuted
+        ) {
+            this(snapshot, occupancyBitmap, stream1Quads, List.of(),
+                    buriedSolidSkippedCount, lightQueriesExecuted);
+        }
     }
 
     private static final class ExtractScratch {
@@ -437,6 +475,7 @@ public final class SubchunkExtractor {
         // Pass 3: Count buried 6-solid fast-skips & emit Stream 1 GeneralQuads (up to 65,535).
         int buriedSkipped = 0;
         List<GeneralQuadLayout.GeneralQuad> stream1 = new ArrayList<>();
+        List<StaticGeneralLodSidecarLayout.StaticGeneralLodSidecar> stream1Sidecars = new ArrayList<>();
         int[] stream1StateHashes = new int[256];
         FluidQuadExtractor.FluidFieldSource fluidSource = (fx, fy, fz) -> {
             if (fx < -1 || fx > 16 || fy < -1 || fy > 16 || fz < -1 || fz > 16) {
@@ -477,7 +516,7 @@ public final class SubchunkExtractor {
                                     source, lodTable, bc, x, y, z, pIdx,
                                     blockId, blockTags, modelQuads,
                                     volumetricCutout, glassFullCube, shellDepth, solidOpaque,
-                                    vineRankFromTop, vineBelowCount, stream1);
+                                    vineRankFromTop, vineBelowCount, stream1, stream1Sidecars);
                             int cellStateHash = source.blockStateHash(x, y, z);
                             for (int qi = before; qi < stream1.size(); qi++) {
                                 stream1StateHashes = setStateHash(stream1StateHashes, qi, cellStateHash);
@@ -487,7 +526,8 @@ public final class SubchunkExtractor {
                     if (bc.fluidKind() != FluidQuadExtractor.FluidKind.NONE
                             && stream1.size() < MAX_STREAM1_QUADS) {
                         int beforeFluid = stream1.size();
-                        if (!source.extractNativeFluidQuads(x, y, z, stream1, MAX_STREAM1_QUADS)) {
+                        if (!source.extractNativeFluidQuads(
+                                x, y, z, stream1, stream1Sidecars, MAX_STREAM1_QUADS)) {
                             float[] suv = source.resolveFluidSpriteUv(bc.fluidKind());
                             float[] fuv = source.resolveFluidFlowSpriteUv(bc.fluidKind());
                             FluidQuadExtractor.extractCell(
@@ -497,7 +537,7 @@ public final class SubchunkExtractor {
                                     suv[0], suv[1], suv[2] - suv[0], suv[3] - suv[1],
                                     fuv[0], fuv[1], fuv[2] - fuv[0], fuv[3] - fuv[1],
                                     lodTable, blockId, blockTags,
-                                    stream1, MAX_STREAM1_QUADS);
+                                    stream1, stream1Sidecars, MAX_STREAM1_QUADS);
                         }
                         for (int fi = beforeFluid; fi < stream1.size(); fi++) {
                             stream1StateHashes = setStateHash(stream1StateHashes, fi, 0);
@@ -507,9 +547,9 @@ public final class SubchunkExtractor {
             }
         }
 
-        QuadLodBaker.bakeHorizontalChains(stream1, stream1StateHashes, lodTable);
-        FluidQuadGreedyMerger.mergeInPlace(stream1);
-        QuadLodBaker.sortStream1BySurvivalOrder(stream1, lodTable);
+        QuadLodBaker.bakeHorizontalChains(stream1, stream1Sidecars, stream1StateHashes, lodTable);
+        FluidQuadGreedyMerger.mergeInPlace(stream1, stream1Sidecars);
+        QuadLodBaker.sortStream1BySurvivalOrder(stream1, stream1Sidecars, lodTable);
 
         SectionSnapshot snapshot = new SectionSnapshot(
                 solidOpaque,
@@ -520,7 +560,8 @@ public final class SubchunkExtractor {
                 solidVoxelCount,
                 source::resolveSolidFaceMaterial);
 
-        return new ExtractedSection(snapshot, occupancyBitmap, stream1, buriedSkipped, lightQueries);
+        return new ExtractedSection(
+                snapshot, occupancyBitmap, stream1, stream1Sidecars, buriedSkipped, lightQueries);
         } finally {
             java.util.Arrays.fill(cached, null);
         }

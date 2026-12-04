@@ -1,6 +1,7 @@
 package dev.voxelc.adapter.world;
 
 import dev.voxelc.core.layout.GeneralQuadLayout;
+import dev.voxelc.core.layout.StaticGeneralLodSidecarLayout;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -34,7 +35,15 @@ final class FluidQuadGreedyMerger {
             int uvAxisUUBits,
             int uvAxisUVBits,
             int uvAxisVUBits,
-            int uvAxisVVBits
+            int uvAxisVVBits,
+            int lodMeta,
+            int cutoutTintOrReserved
+    ) {
+    }
+
+    private record GridCell(
+            GeneralQuadLayout.GeneralQuad quad,
+            StaticGeneralLodSidecarLayout.StaticGeneralLodSidecar sidecar
     ) {
     }
 
@@ -49,15 +58,35 @@ final class FluidQuadGreedyMerger {
      * @return number of quads eliminated by merging
      */
     static int mergeInPlace(List<GeneralQuadLayout.GeneralQuad> quads) {
+        return mergeInPlace(quads, null);
+    }
+
+    /**
+     * Merges eligible flat horizontal fluid quads and their parallel {@code StaticGeneralLodSidecar}
+     * entries in-place.
+     *
+     * @param quads    mutable list of Stream 1 quads for a single 16x16x16 section
+     * @param sidecars parallel nullable sidecar list kept in lockstep with {@code quads}
+     * @return number of quads eliminated by merging
+     */
+    static int mergeInPlace(
+            List<GeneralQuadLayout.GeneralQuad> quads,
+            List<StaticGeneralLodSidecarLayout.StaticGeneralLodSidecar> sidecars
+    ) {
         if (quads == null || quads.size() < 2) {
             return 0;
         }
         int originalSize = quads.size();
-        Map<MergeBucketKey, GeneralQuadLayout.GeneralQuad[][]> buckets = null;
+        boolean hasSidecars = sidecars != null && sidecars.size() == originalSize;
+        Map<MergeBucketKey, GridCell[][]> buckets = null;
         List<GeneralQuadLayout.GeneralQuad> passthrough = null;
+        List<StaticGeneralLodSidecarLayout.StaticGeneralLodSidecar> passthroughSidecars = null;
 
         for (int i = 0; i < originalSize; i++) {
             GeneralQuadLayout.GeneralQuad q = quads.get(i);
+            StaticGeneralLodSidecarLayout.StaticGeneralLodSidecar sidecar = hasSidecars
+                    ? sidecars.get(i)
+                    : StaticGeneralLodSidecarLayout.EMPTY;
             int cellX = -1;
             int cellZ = -1;
             MergeBucketKey key = null;
@@ -90,7 +119,9 @@ final class FluidQuadGreedyMerger {
                                 Float.floatToRawIntBits(q.uvAxisUU()),
                                 Float.floatToRawIntBits(q.uvAxisUV()),
                                 Float.floatToRawIntBits(q.uvAxisVU()),
-                                Float.floatToRawIntBits(q.uvAxisVV()));
+                                Float.floatToRawIntBits(q.uvAxisVV()),
+                                sidecar.lodMeta(),
+                                sidecar.chainMeta());
                     }
                 }
             }
@@ -99,19 +130,30 @@ final class FluidQuadGreedyMerger {
                 if (buckets == null) {
                     buckets = new HashMap<>(4);
                     passthrough = new ArrayList<>(originalSize);
+                    if (hasSidecars) {
+                        passthroughSidecars = new ArrayList<>(originalSize);
+                    }
                     for (int p = 0; p < i; p++) {
                         passthrough.add(quads.get(p));
+                        if (hasSidecars) {
+                            passthroughSidecars.add(sidecars.get(p));
+                        }
                     }
                 }
-                GeneralQuadLayout.GeneralQuad[][] grid = buckets.computeIfAbsent(
-                        key, _ -> new GeneralQuadLayout.GeneralQuad[16][16]);
+                GridCell[][] grid = buckets.computeIfAbsent(key, _ -> new GridCell[16][16]);
                 if (grid[cellZ][cellX] == null) {
-                    grid[cellZ][cellX] = q;
+                    grid[cellZ][cellX] = new GridCell(q, sidecar);
                 } else {
                     passthrough.add(q);
+                    if (hasSidecars) {
+                        passthroughSidecars.add(sidecar);
+                    }
                 }
             } else if (passthrough != null) {
                 passthrough.add(q);
+                if (hasSidecars) {
+                    passthroughSidecars.add(sidecar);
+                }
             }
         }
 
@@ -121,8 +163,12 @@ final class FluidQuadGreedyMerger {
 
         quads.clear();
         quads.addAll(passthrough);
-        for (Map.Entry<MergeBucketKey, GeneralQuadLayout.GeneralQuad[][]> entry : buckets.entrySet()) {
-            emitMergedGrid(entry.getKey(), entry.getValue(), quads);
+        if (hasSidecars) {
+            sidecars.clear();
+            sidecars.addAll(passthroughSidecars);
+        }
+        for (Map.Entry<MergeBucketKey, GridCell[][]> entry : buckets.entrySet()) {
+            emitMergedGrid(entry.getKey(), entry.getValue(), quads, hasSidecars ? sidecars : null);
         }
         return originalSize - quads.size();
     }
@@ -132,8 +178,9 @@ final class FluidQuadGreedyMerger {
         return GeneralQuadLayout.useSmoothLightGrid(meta)
                 && !GeneralQuadLayout.isTriangle(meta)
                 && !GeneralQuadLayout.isCameraRelative(meta)
-                && q.materialId() == 0
-                && q.animAndFlags() == 0
+                && !GeneralQuadLayout.hasBakedVertexLight(meta)
+                && q.bakedShadeOrAux() == 0
+                && q.auxFlags() == 0
                 && Math.abs(q.edgeUY()) <= EPS
                 && Math.abs(q.edgeVY()) <= EPS;
     }
@@ -150,13 +197,14 @@ final class FluidQuadGreedyMerger {
 
     private static void emitMergedGrid(
             MergeBucketKey key,
-            GeneralQuadLayout.GeneralQuad[][] grid,
-            List<GeneralQuadLayout.GeneralQuad> out) {
+            GridCell[][] grid,
+            List<GeneralQuadLayout.GeneralQuad> out,
+            List<StaticGeneralLodSidecarLayout.StaticGeneralLodSidecar> outSidecars) {
         boolean uAlongX = key.euDirX() != 0;
         for (int z = 0; z < 16; z++) {
             for (int x = 0; x < 16; x++) {
-                GeneralQuadLayout.GeneralQuad seed = grid[z][x];
-                if (seed == null) {
+                GridCell seedCell = grid[z][x];
+                if (seedCell == null) {
                     continue;
                 }
                 int w = 1;
@@ -181,15 +229,19 @@ final class FluidQuadGreedyMerger {
                 }
 
                 if (w == 1 && h == 1) {
-                    out.add(seed);
+                    out.add(seedCell.quad());
+                    if (outSidecars != null) {
+                        outSidecars.add(seedCell.sidecar());
+                    }
                     continue;
                 }
 
+                GeneralQuadLayout.GeneralQuad seed = seedCell.quad();
                 int spanU = uAlongX ? w : h;
                 int spanV = uAlongX ? h : w;
                 float origX = (key.euDirX() < 0 || key.evDirX() < 0) ? (x + w) : x;
                 float origZ = (key.euDirZ() < 0 || key.evDirZ() < 0) ? (z + h) : z;
-                int tiledMatId = (spanU & 0xFF) | ((spanV & 0xFF) << 8);
+                int tiledAuxSpan = (spanU & 0xFF) | ((spanV & 0xFF) << 8);
 
                 out.add(new GeneralQuadLayout.GeneralQuad(
                         origX,
@@ -210,8 +262,11 @@ final class FluidQuadGreedyMerger {
                         seed.uvAxisUV(),
                         seed.uvAxisVU(),
                         seed.uvAxisVV(),
-                        tiledMatId,
+                        tiledAuxSpan,
                         0));
+                if (outSidecars != null) {
+                    outSidecars.add(seedCell.sidecar());
+                }
             }
         }
     }

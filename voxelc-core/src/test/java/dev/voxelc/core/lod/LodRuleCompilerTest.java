@@ -3,6 +3,7 @@ package dev.voxelc.core.lod;
 import dev.voxelc.core.layout.GeneralQuadLayout;
 import dev.voxelc.core.layout.LodProfileLayout;
 import dev.voxelc.core.layout.SectionMetaLayout;
+import dev.voxelc.core.layout.StaticGeneralLodSidecarLayout;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -216,16 +217,23 @@ final class LodRuleCompilerTest {
         assertTrue(cutoffs[cropBucket - 1] >= cropMinHardSq - 1e-2f,
                 "Bucket cutoff must conservatively enclose elevGainMax * octaveRatio without false culling");
 
-        // SectionMetaLayout.computeSortedBounds accepts compiled slot->bucket mapping
+        // SectionMetaLayout.computeSortedBounds accepts compiled slot->bucket mapping via StaticGeneralLodSidecar
         List<GeneralQuadLayout.GeneralQuad> sortedQuads = List.of(
-                dummyQuad(fireSlot),
-                dummyQuad(cropSlot),
-                dummyQuad(shell1Slot),
-                dummyQuad(shell2Slot),
-                dummyQuad(shell3Slot)
+                dummyQuad(),
+                dummyQuad(),
+                dummyQuad(),
+                dummyQuad(),
+                dummyQuad()
+        );
+        List<StaticGeneralLodSidecarLayout.StaticGeneralLodSidecar> sidecars = List.of(
+                dummySidecar(fireSlot),
+                dummySidecar(cropSlot),
+                dummySidecar(shell1Slot),
+                dummySidecar(shell2Slot),
+                dummySidecar(shell3Slot)
         );
         SectionMetaLayout.Stream1Bounds bounds = SectionMetaLayout.computeSortedBounds(
-                sortedQuads, compiled::survivalBucket);
+                sortedQuads, sidecars, compiled::survivalBucket);
         assertTrue(bounds.valid());
     }
 
@@ -272,15 +280,21 @@ final class LodRuleCompilerTest {
                 planeCollapseMode, solidifyPreblend, excludeBlocks);
     }
 
-    private static GeneralQuadLayout.GeneralQuad dummyQuad(int profileId) {
+    private static GeneralQuadLayout.GeneralQuad dummyQuad() {
         int meta = GeneralQuadLayout.packMeta(
                 GeneralQuadLayout.LAYER_CUTOUT, GeneralQuadLayout.ALPHA_CUTOFF_0_5,
-                false, false, false, false, 0, false, profileId, 0);
+                false, false, false, false, 0, false, false, true, 0);
         return new GeneralQuadLayout.GeneralQuad(
                 0f, 0f, 0f, meta,
                 1f, 0f, 0f, 0xFFFFFFFF,
                 0f, 1f, 0f, 0,
                 0f, 0f, 1f, 0f, 0f, 1f,
-                0xFFFFFFFF, 0xF0F0F0F0);
+                0xFFFFFFFF, 0);
+    }
+
+    private static StaticGeneralLodSidecarLayout.StaticGeneralLodSidecar dummySidecar(int profileId) {
+        return new StaticGeneralLodSidecarLayout.StaticGeneralLodSidecar(
+                StaticGeneralLodSidecarLayout.packLodMeta(profileId, 0, 0, 0, false, false, true),
+                0);
     }
 }

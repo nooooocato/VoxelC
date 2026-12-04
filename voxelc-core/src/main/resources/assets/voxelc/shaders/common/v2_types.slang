@@ -198,10 +198,13 @@ public struct MaterialVariant
     public float2 uvMin;
     public float2 uvMax;
     public uint uvTransform;
-    public uint extraFlags;
+    public uint colorTexHandle;
 };
 
 // --- 2.6 MaterialEntry (32 Bytes, std430 ArrayStride = 32) ---
+public static const uint TIER_B_FLAG = 0x80000000u;
+public static const uint ALPHA_HANDLE_NONE = 0xFFFFFFFFu;
+
 public struct MaterialEntry
 {
     public uint variantOffset;
@@ -209,10 +212,50 @@ public struct MaterialEntry
     public uint tintType;
     public uint flags;
     public uint overlayMatId;
-    public uint textureSlot;
-    public uint animSlot;
-    public uint cutoutMaskId;
+    public uint colorTexHandle;
+    public uint alphaTexHandle;
+    public uint animAndMacroId;
 };
+
+public uint packTierAHandle(uint arrayPoolId, uint baseLayer)
+{
+    return ((arrayPoolId & 0x3Fu) << 24u) | (baseLayer & 0x00FFFFFFu);
+}
+
+public uint packTierBHandle(uint bindlessSlot)
+{
+    return TIER_B_FLAG | (bindlessSlot & 0x00FFFFFFu);
+}
+
+public bool isTierBHandle(uint handle)
+{
+    return (handle & TIER_B_FLAG) != 0u;
+}
+
+public uint getTierAPoolId(uint handle)
+{
+    return (handle >> 24u) & 0x3Fu;
+}
+
+public uint getTierABaseLayer(uint handle)
+{
+    return handle & 0x00FFFFFFu;
+}
+
+public uint getTierBBindlessSlot(uint handle)
+{
+    return handle & 0x00FFFFFFu;
+}
+
+public uint getMaterialAnimSlot(MaterialEntry m)
+{
+    return m.animAndMacroId & 0xFFFFu;
+}
+
+public uint getMaterialMacroMaskId(MaterialEntry m)
+{
+    return (m.animAndMacroId >> 16u) & 0xFFFFu;
+}
 
 public bool isMaterialEmissive(MaterialEntry m)
 {
@@ -235,6 +278,10 @@ public uint getMaterialLightEmission(MaterialEntry m)
 }
 
 // --- 2.6 DynamicAnimFrame (32 Bytes, std430 ArrayStride = 32) ---
+public static const uint ANIM_FLAG_INTERPOLATE_ENABLED = 1u << 0u;
+public static const uint ANIM_FLAG_LAB_PBR_SYNC = 1u << 1u;
+public static const uint ANIM_FLAG_LAYER_MODE = 1u << 2u;
+
 public struct DynamicAnimFrame
 {
     public float2 uvOffsetA;
@@ -243,6 +290,21 @@ public struct DynamicAnimFrame
     public float blendFactor;
     public uint flags;
 };
+
+public bool isAnimLayerMode(DynamicAnimFrame anim)
+{
+    return (anim.flags & ANIM_FLAG_LAYER_MODE) != 0u;
+}
+
+public uint getAnimLayerOffsetA(DynamicAnimFrame anim)
+{
+    return asuint(anim.uvOffsetA.x);
+}
+
+public uint getAnimLayerOffsetB(DynamicAnimFrame anim)
+{
+    return asuint(anim.uvOffsetB.x);
+}
 
 // --- 2.3 SectionMeta (64 Bytes, std430 ArrayStride = 64) ---
 public struct SectionMeta
@@ -321,6 +383,81 @@ public struct CutoutAlphaMask
     public uint emptyBits[8];
 };
 
+// --- 2.6 MacroMaskHeader (16 Bytes, std430 ArrayStride = 16) ---
+public static const uint MACRO_STATE_EMPTY = 0u;
+public static const uint MACRO_STATE_SOLID = 1u;
+public static const uint MACRO_STATE_MIXED = 2u;
+
+public struct MacroMaskHeader
+{
+    public uint wordOffset;
+    public uint gridW;
+    public uint gridH;
+    public uint maxMipThreshold;
+};
+
+// --- 2.4 StaticGeneralLodSidecar (8 Bytes, std430 ArrayStride = 8) ---
+public struct StaticGeneralLodSidecar
+{
+    public uint lodMeta;   // [3:0] lodProfileId, [5:4] planeRank, [8:6] facingGroup, [16:9] coherentHash, [17] canStretch, [18] solidifyPreblend, [19] isOuterShell
+    public uint chainMeta; // [3:0] rankFromStart, [7:4] remainingCount, [9:8] chainAxis, [15:10] strandHash6
+};
+
+public uint getSidecarLodProfileId(StaticGeneralLodSidecar s)
+{
+    return s.lodMeta & 0xFu;
+}
+
+public uint getSidecarPlaneRank(StaticGeneralLodSidecar s)
+{
+    return (s.lodMeta >> 4u) & 0x3u;
+}
+
+public uint getSidecarFacingGroup(StaticGeneralLodSidecar s)
+{
+    return (s.lodMeta >> 6u) & 0x7u;
+}
+
+public uint getSidecarCoherentHash(StaticGeneralLodSidecar s)
+{
+    return (s.lodMeta >> 9u) & 0xFFu;
+}
+
+public bool isSidecarCanStretch(StaticGeneralLodSidecar s)
+{
+    return ((s.lodMeta >> 17u) & 0x1u) != 0u;
+}
+
+public bool isSidecarSolidifyPreblend(StaticGeneralLodSidecar s)
+{
+    return ((s.lodMeta >> 18u) & 0x1u) != 0u;
+}
+
+public bool isSidecarOuterShell(StaticGeneralLodSidecar s)
+{
+    return ((s.lodMeta >> 19u) & 0x1u) != 0u;
+}
+
+public uint getSidecarChainRank(StaticGeneralLodSidecar s)
+{
+    return s.chainMeta & 0xFu;
+}
+
+public uint getSidecarChainRemaining(StaticGeneralLodSidecar s)
+{
+    return (s.chainMeta >> 4u) & 0xFu;
+}
+
+public uint getSidecarChainAxis(StaticGeneralLodSidecar s)
+{
+    return (s.chainMeta >> 8u) & 0x3u;
+}
+
+public uint getSidecarChainStrandHash(StaticGeneralLodSidecar s)
+{
+    return (s.chainMeta >> 10u) & 0x3Fu;
+}
+
 // --- 2.4 GeneralQuad (80 Bytes = 5 x float4, std430 ArrayStride = 80) ---
 public struct GeneralQuad
 {
@@ -333,8 +470,8 @@ public struct GeneralQuad
     public float2 uvOrigin;
     public float2 uvAxisU;
     public float2 uvAxisV;
-    public uint materialId;
-    public uint animAndFlags;
+    public uint bakedShadeOrAux;
+    public uint auxFlags;
 };
 
 public uint getGeneralRenderLayer(GeneralQuad q)
@@ -372,21 +509,24 @@ public uint getGeneralNormalDirHint(GeneralQuad q)
     return (q.packedMeta >> 8u) & 0x7u;
 }
 
+public bool hasBakedVertexLight(GeneralQuad q)
+{
+    return !isGeneralCameraRelative(q) && ((q.packedMeta >> 11u) & 0x1u) != 0u;
+}
+
 public bool isGeneralTriangle(GeneralQuad q)
 {
     return ((q.packedMeta >> 12u) & 0x1u) != 0u;
 }
 
-public uint getGeneralLodProfileId(GeneralQuad q)
+public bool hasGeneralLodSidecar(GeneralQuad q)
 {
-    let low = (q.packedMeta >> 13u) & 0x7u;
-    let high = ((q.packedMeta >> 11u) & 0x1u) << 3u;
-    return low | high;
+    return !isGeneralCameraRelative(q) && ((q.packedMeta >> 13u) & 0x1u) != 0u;
 }
 
-public uint getGeneralCutoutLodTag(GeneralQuad q)
+public uint getGeneralMaterialId(GeneralQuad q)
 {
-    return getGeneralLodProfileId(q);
+    return !isGeneralCameraRelative(q) ? ((q.packedMeta >> 16u) & 0xFFFFu) : 0u;
 }
 
 public uint getGeneralTextureSlot(GeneralQuad q)
@@ -394,61 +534,23 @@ public uint getGeneralTextureSlot(GeneralQuad q)
     return isGeneralCameraRelative(q) ? ((q.packedMeta >> 16u) & 0xFFFFu) : 0u;
 }
 
-public uint getGeneralLodPlaneRank(GeneralQuad q)
+public uint resolveGeneralTexHandle(GeneralQuad q, StructuredBuffer<MaterialEntry> materials)
 {
-    return (q.packedMeta >> 16u) & 0x3u;
-}
-
-public uint getGeneralLodFacingGroup(GeneralQuad q)
-{
-    return (q.packedMeta >> 18u) & 0x7u;
-}
-
-public uint getGeneralLodCoherentHash(GeneralQuad q)
-{
-    return (q.packedMeta >> 21u) & 0xFFu;
-}
-
-public bool isGeneralLodCanStretch(GeneralQuad q)
-{
-    return ((q.packedMeta >> 29u) & 0x1u) != 0u;
-}
-
-public bool isGeneralLodSolidifyPreblend(GeneralQuad q)
-{
-    return ((q.packedMeta >> 30u) & 0x1u) != 0u;
-}
-
-public bool isGeneralLodOuterShell(GeneralQuad q)
-{
-    return ((q.packedMeta >> 31u) & 0x1u) != 0u;
-}
-
-// Stream 1 BlockModelLighter quads carry baked per-vertex light & shade when static,
-// non-smooth-light-grid, and materialId carries 4 x uint8 shade multipliers (> 0 in all bytes).
-public bool hasBakedVertexLight(GeneralQuad q)
-{
-    return !isGeneralCameraRelative(q)
-        && !useGeneralSmoothLightGrid(q)
-        && (q.materialId & 0xFFu) != 0u
-        && ((q.materialId >> 8u) & 0xFFu) != 0u
-        && ((q.materialId >> 16u) & 0xFFu) != 0u
-        && ((q.materialId >> 24u) & 0xFFu) != 0u;
-}
-
-public uint getGeneralAnimSlot(GeneralQuad q)
-{
-    return q.animAndFlags & 0xFFFFu;
+    if (isGeneralCameraRelative(q))
+    {
+        return packTierBHandle((q.packedMeta >> 16u) & 0xFFFFu);
+    }
+    return materials[(q.packedMeta >> 16u) & 0xFFFFu].colorTexHandle;
 }
 
 public uint getGeneralOverlayFlags(GeneralQuad q)
 {
-    return (q.animAndFlags >> 16u) & 0xFFFFu;
+    return (q.auxFlags >> 16u) & 0xFFFFu;
 }
 
 public uint getGeneralDepthBiasTier(GeneralQuad q)
 {
-    return (q.animAndFlags >> 24u) & 0xFu;
+    return (q.auxFlags >> 24u) & 0xFu;
 }
 
 // Cutout Mask ID Resolution Contract (Spec 2.4).
@@ -458,7 +560,7 @@ public uint getCutoutMaskId(GeneralQuad q, StructuredBuffer<MaterialEntry> mater
     {
         return q.packedLight & 0xFFFFu;
     }
-    return materials[q.materialId & 0xFFFFu].cutoutMaskId;
+    return getMaterialMacroMaskId(materials[getGeneralMaterialId(q)]);
 }
 
 // Translucent sprites with strictly non-zero alpha carry TRANSLUCENT_NO_ZERO_ALPHA_TAG (1u)

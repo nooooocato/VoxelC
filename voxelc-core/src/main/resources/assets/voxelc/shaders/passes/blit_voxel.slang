@@ -9,7 +9,7 @@ import common.quad_math;
 import common.material_eval;
 import common.shading_common;
 
-// Pass 4a: Shaded blit for Stream 0 (8B greedy voxel quads) with zero bindless bindings,
+// Pass 4a: Shaded blit for Stream 0 (8B greedy voxel quads) with Dual-Tier bindless set=1,
 // coalesced streaming row-by-row 3x3 LightGrid sampling, D4 variants, biome tint, smooth AO, and fog.
 
 [[vk::binding(0, 0)]] StructuredBuffer<FrameUniforms> uFrame;

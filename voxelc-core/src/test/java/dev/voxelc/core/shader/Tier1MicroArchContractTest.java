@@ -127,13 +127,13 @@ final class Tier1MicroArchContractTest {
         assertTrue(dynSrc.contains("addMicroQuadDiagWave(uDiagCounters)"),
                 "quad_setup_dynamic.slang must wave-aggregate DIAG_MICRO_RASTERIZED_QUADS via addMicroQuadDiagWave");
 
-        String commonSrc = Files.readString(
-                Path.of("src/main/resources/assets/voxelc/shaders/common/quad_setup_common.slang"),
+        String microSrc = Files.readString(
+                Path.of("src/main/resources/assets/voxelc/shaders/common/micro_quad_raster.slang"),
                 StandardCharsets.UTF_8);
-        assertTrue(commonSrc.contains("WaveActiveCountBits(true)"),
-                "quad_setup_common.slang addMicroQuadDiagWave must use WaveActiveCountBits(true)");
-        assertTrue(commonSrc.contains("rowIdx += width"),
-                "quad_setup_common.slang micro-quad loop must hoist row base and increment by width");
+        assertTrue(microSrc.contains("WaveActiveCountBits(true)"),
+                "micro_quad_raster.slang addMicroQuadDiagWave must use WaveActiveCountBits(true)");
+        assertTrue(microSrc.contains("commitMicroQuadPixel("),
+                "micro_quad_raster.slang micro-quad loop must commit pixels through commitMicroQuadPixel");
     }
 
     @Test

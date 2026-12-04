@@ -98,9 +98,9 @@ final class TranslucentSubblockEarlyZAndHeatmapContractTest {
                 "debug_blit.slang TILE_HEATMAP must render micro-only tiles using hasTileMicroFlag");
 
         String commonSrc = Files.readString(
-                Path.of("src/main/resources/assets/voxelc/shaders/common/quad_setup_common.slang"),
+                Path.of("src/main/resources/assets/voxelc/shaders/common/micro_quad_raster.slang"),
                 StandardCharsets.UTF_8);
         assertTrue(commonSrc.contains("kTileFlagHasMicro"),
-                "quad_setup_common.slang recordMicroQuadTiles must mark tiles with kTileFlagHasMicro");
+                "micro_quad_raster.slang recordMicroQuadTiles must mark tiles with kTileFlagHasMicro");
     }
 }

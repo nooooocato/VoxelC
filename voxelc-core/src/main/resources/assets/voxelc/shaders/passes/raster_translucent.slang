@@ -10,10 +10,10 @@ import common.shading_common;
 import common.debug_shading;
 
 // Pass 5: Deferred-Shading Batched 4-Layer K-Buffer for Bin 1 Translucent (Spec 3.4 & 4.4).
-// Splits each 32x32 tile into two 32x16 half-tile passes (512 px) within <= 19 KiB shared mem:
-//   g_TileDepth[512] (2K) + g_KDepth[4][512] (8K) + g_KPrimId[4][512] (8K).
-// Rasterization performs ZERO texture fetches and ZERO LightGrid sampling;
-// back-to-front flush shades at most 4 surviving primIds via shadeGeneralQuadPixel
+// Processes one 16x16 quarter-tile (256 px) per workgroup within ~9.5 KiB shared mem:
+//   g_TileDepth[256] (1K) + g_KDepth[4][256] (4K) + g_KPrimId[4][256] (4K, storing quadIdx).
+// Stage 2 performs warp-hoisted alpha pruning when required (zero LightGrid sampling);
+// back-to-front flush shades at most 4 surviving quads via shadeGeneralQuadPixelCore
 // and reads g_SceneColor lazily only for pixels with translucent hits.
 
 [[vk::binding(0, 0)]] StructuredBuffer<FrameUniforms> uFrame;

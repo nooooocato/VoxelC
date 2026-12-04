@@ -13,6 +13,7 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.stream.Stream;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -72,13 +73,13 @@ final class PhysicalCutoutLodShaderContractTest {
         assertTrue(v2Types.contains("public struct LodProfileGpu"),
                 "v2_types.slang must preserve 32-byte LodProfileGpu struct");
 
-        String common = Files.readString(
-                Path.of("src/main/resources/assets/voxelc/shaders/common/quad_setup_common.slang"),
+        String microQuadRaster = Files.readString(
+                Path.of("src/main/resources/assets/voxelc/shaders/common/micro_quad_raster.slang"),
                 StandardCharsets.UTF_8);
-        assertTrue(common.contains("WaveActiveSum(maskHits)"),
-                "rasterizeMicroQuadCutout must aggregate DIAG_CUTOUT_MASK_HITS with WaveActiveSum");
-        assertTrue(common.contains("isCutoutMaskMip0("),
-                "rasterizeMicroQuadCutout must use shared isCutoutMaskMip0 helper from material_eval.slang");
+        assertTrue(microQuadRaster.contains("WaveActiveSum(maskHits)"),
+                "micro_quad_raster.slang must aggregate DIAG_CUTOUT_MASK_HITS with WaveActiveSum");
+        assertTrue(microQuadRaster.contains("isCutoutMaskMip0("),
+                "micro_quad_raster.slang must use shared isCutoutMaskMip0 helper from material_eval.slang");
 
         CompiledArtifact setupGeneralSpirv = compiler.compile(CompileRequest.classpath(
                 "passes/quad_setup_general", "quadSetupGeneralMain", ShaderStage.COMPUTE, ShaderCompileOptions.spirv15()));
@@ -91,21 +92,26 @@ final class PhysicalCutoutLodShaderContractTest {
 
     @Test
     void cutoutLodAndQuadSetupUseCompileTimeConstantsWithZeroBlockSemanticsOrSsbo() throws IOException {
+        String chainLod = Files.readString(
+                Path.of("src/main/resources/assets/voxelc/shaders/common/chain_lod.slang"),
+                StandardCharsets.UTF_8);
         String cutoutLod = Files.readString(
                 Path.of("src/main/resources/assets/voxelc/shaders/common/cutout_lod.slang"),
                 StandardCharsets.UTF_8);
+        assertTrue(cutoutLod.contains("__exported import common.chain_lod;"),
+                "cutout_lod.slang must re-export common/chain_lod");
         assertTrue(cutoutLod.contains("import common.lod_profile_table;"),
                 "cutout_lod.slang must import compile-time common/lod_profile_table");
         assertTrue(cutoutLod.contains("kLodGlobalTuning")
                         && cutoutLod.contains("kLodBucketHardMaxDistSq")
                         && cutoutLod.contains("getLodProfile("),
                 "cutout_lod.slang must evaluate kLodGlobalTuning, kLodBucketHardMaxDistSq, and getLodProfile");
-        assertTrue(cutoutLod.contains("evalSectionLodElevGain(")
+        assertTrue(chainLod.contains("evalSectionLodElevGain(")
                         && cutoutLod.contains("evalLodProfilePreClip(")
                         && cutoutLod.contains("evalLodProfilePostClip(")
-                        && cutoutLod.contains("evalChain1dLodStretch(")
+                        && chainLod.contains("evalChain1dLodStretch(")
                         && cutoutLod.contains("resolveActiveGeneralQuadCount("),
-                "cutout_lod.slang must expose V3 orthogonal primitives and shared helpers");
+                "chain_lod.slang & cutout_lod.slang must expose V3 orthogonal primitives and shared helpers");
         assertFalse(cutoutLod.contains("applyStream1ChainStretchIfNeeded("),
                 "cutout_lod.slang must delete dead applyStream1ChainStretchIfNeeded overloads");
         assertFalse(cutoutLod.contains("evalCutoutLodPreClip")
@@ -160,19 +166,19 @@ final class PhysicalCutoutLodShaderContractTest {
 
     @Test
     void shadingCommonUsesGlobalTuningAndCompiledProfileTableWithoutHardcodedConstants() throws IOException {
-        String shadingCommon = Files.readString(
-                Path.of("src/main/resources/assets/voxelc/shaders/common/shading_common.slang"),
+        String generalShading = Files.readString(
+                Path.of("src/main/resources/assets/voxelc/shaders/common/general_shading.slang"),
                 StandardCharsets.UTF_8);
-        assertTrue(shadingCommon.contains("hasGeneralLodSidecar("),
-                "shading_common.slang must gate cutout/translucent LOD fallback on hasGeneralLodSidecar");
-        assertTrue(shadingCommon.contains("kLodGlobalTuning.solidifyFogWeight")
-                        && shadingCommon.contains("kLodGlobalTuning.solidifyAlphaBoost")
-                        && shadingCommon.contains("kLodGlobalTuning.foliageHoleBlurNearDist"),
-                "shading_common.slang must source solidify fog/alpha/blur tuning from kLodGlobalTuning");
-        assertFalse(shadingCommon.contains("CUTOUT_LOD_SHELL_0")
-                        || shadingCommon.contains("CUTOUT_LOD_VINE")
-                        || shadingCommon.contains("evalVineLodStretch"),
-                "shading_common.slang must contain zero hardcoded block-semantic profile IDs");
+        assertTrue(generalShading.contains("hasGeneralLodSidecar("),
+                "general_shading.slang must gate cutout/translucent LOD fallback on hasGeneralLodSidecar");
+        assertTrue(generalShading.contains("kLodGlobalTuning.solidifyFogWeight")
+                        && generalShading.contains("kLodGlobalTuning.solidifyAlphaBoost")
+                        && generalShading.contains("kLodGlobalTuning.foliageHoleBlurNearDist"),
+                "general_shading.slang must source solidify fog/alpha/blur tuning from kLodGlobalTuning");
+        assertFalse(generalShading.contains("CUTOUT_LOD_SHELL_0")
+                        || generalShading.contains("CUTOUT_LOD_VINE")
+                        || generalShading.contains("evalVineLodStretch"),
+                "general_shading.slang must contain zero hardcoded block-semantic profile IDs");
 
         CompiledArtifact blitSpirv = compiler.compile(CompileRequest.classpath(
                 "passes/blit_general", "blitGeneralMain", ShaderStage.COMPUTE, ShaderCompileOptions.spirv15()));
@@ -248,14 +254,17 @@ final class PhysicalCutoutLodShaderContractTest {
                         && cutoutLod.contains("isSidecarSolidifyPreblendMeta("),
                 "evalTranslucentSolidifyBlendT must gate on isSidecarSolidifyPreblendMeta + LOD_ACTION_TRANSLUCENT_TO_OPAQUE");
 
-        String shadingCommon = Files.readString(
-                Path.of("src/main/resources/assets/voxelc/shaders/common/shading_common.slang"),
+        String generalShading = Files.readString(
+                Path.of("src/main/resources/assets/voxelc/shaders/common/general_shading.slang"),
                 StandardCharsets.UTF_8);
-        assertTrue(shadingCommon.contains("LOD_ACTION_HOLE_RGB_FALLBACK")
-                        && shadingCommon.contains("ALPHA_CUTOFF_0_1"),
-                "shading_common.slang must gate cutout shell hole fallback on LOD_ACTION_HOLE_RGB_FALLBACK and ALPHA_CUTOFF_0_1");
-        assertTrue(shadingCommon.contains("staticGeneralLodSidecars")
-                        && shadingCommon.contains("!isDynamic && hasGeneralLodSidecar(gq)"),
+        assertTrue(generalShading.contains("LOD_ACTION_HOLE_RGB_FALLBACK")
+                        && generalShading.contains("ALPHA_CUTOFF_0_1"),
+                "general_shading.slang must gate cutout shell hole fallback on LOD_ACTION_HOLE_RGB_FALLBACK and ALPHA_CUTOFF_0_1");
+        String generalResolve = Files.readString(
+                Path.of("src/main/resources/assets/voxelc/shaders/common/general_quad_resolve.slang"),
+                StandardCharsets.UTF_8);
+        assertTrue(generalResolve.contains("staticGeneralLodSidecars")
+                        && generalResolve.contains("!isDynamic && hasGeneralLodSidecar(gq)"),
                 "resolveGeneralQuadForPrim must read staticGeneralLodSidecars under !isDynamic && hasGeneralLodSidecar(gq)");
 
         String blitGeneral = Files.readString(
@@ -283,12 +292,12 @@ final class PhysicalCutoutLodShaderContractTest {
         assertFalse(v2Types.contains("getRasterMaterialId("),
                 "v2_types.slang must retire 0-caller getRasterMaterialId");
 
-        String quadSetupCommon = Files.readString(
-                Path.of("src/main/resources/assets/voxelc/shaders/common/quad_setup_common.slang"),
+        String microQuadRaster = Files.readString(
+                Path.of("src/main/resources/assets/voxelc/shaders/common/micro_quad_raster.slang"),
                 StandardCharsets.UTF_8);
-        assertTrue(quadSetupCommon.contains("unpackRasterChainTileSpan(")
-                        && quadSetupCommon.contains("frac(rawQuadUv * chainTileSpan)"),
-                "quad_setup_common.slang micro-quad cutout must apply frac(rawQuadUv * chainTileSpan) and scaled derivatives");
+        assertTrue(microQuadRaster.contains("unpackRasterChainTileSpan(")
+                        && microQuadRaster.contains("frac(rawQuadUv * chainTileSpan)"),
+                "micro_quad_raster.slang micro-quad cutout must apply frac(rawQuadUv * chainTileSpan) and scaled derivatives");
 
         String quadSetupGeneral = Files.readString(
                 Path.of("src/main/resources/assets/voxelc/shaders/passes/quad_setup_general.slang"),
@@ -306,15 +315,18 @@ final class PhysicalCutoutLodShaderContractTest {
                         || rasterLarrabee.contains("uStaticGeneralLodSidecars"),
                 "raster_larrabee.slang must drop dead !inUnitUv branch and bind zero extra sidecar SSBO");
 
-        String shadingCommon = Files.readString(
-                Path.of("src/main/resources/assets/voxelc/shaders/common/shading_common.slang"),
+        String generalShading = Files.readString(
+                Path.of("src/main/resources/assets/voxelc/shaders/common/general_shading.slang"),
                 StandardCharsets.UTF_8);
-        assertFalse(shadingCommon.contains("uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0"),
-                "shading_common.slang must eliminate uv < 0 || uv > 1 heuristic guesses");
-        assertTrue(shadingCommon.contains("gq.origin += (stretchedOriginCamRel - baseOriginCamRel)")
-                        && shadingCommon.contains("gq.edgeU = stretchedEdgeU")
-                        && shadingCommon.contains("gq.edgeV = stretchedEdgeV")
-                        && shadingCommon.contains("frac(uv * tileSpan)"),
+        assertFalse(generalShading.contains("uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0"),
+                "general_shading.slang must eliminate uv < 0 || uv > 1 heuristic guesses");
+        String generalResolve = Files.readString(
+                Path.of("src/main/resources/assets/voxelc/shaders/common/general_quad_resolve.slang"),
+                StandardCharsets.UTF_8);
+        assertTrue(generalResolve.contains("gq.origin += (stretchedOriginCamRel - baseOriginCamRel)")
+                        && generalResolve.contains("gq.edgeU = stretchedEdgeU")
+                        && generalResolve.contains("gq.edgeV = stretchedEdgeV")
+                        && generalShading.contains("frac(uv * tileSpan)"),
                 "resolveGeneralQuadForPrim must update gq.origin/edgeU/edgeV/originCamRel together and shade with frac(uv * tileSpan)");
 
         String debugBlit = Files.readString(
@@ -412,5 +424,51 @@ final class PhysicalCutoutLodShaderContractTest {
                 "test_white_flash_probe", probeSource, "probeMain",
                 ShaderStage.COMPUTE, ShaderCompileOptions.spirv15()));
         SpirvTestAssertions.assertValidSpirv(probeSpirv.bytecode());
+    }
+
+    @Test
+    void everyCommonSlangModuleIsUnder600LinesWithOrthogonalSplitAndDeadCodeCleaned() throws IOException {
+        Path commonDir = Path.of("src/main/resources/assets/voxelc/shaders/common");
+        for (String expectedModule : new String[] {
+                "chain_lod.slang",
+                "lighting_fog.slang",
+                "general_quad_resolve.slang",
+                "general_shading.slang",
+                "micro_quad_raster.slang",
+                "quad_clip_homography.slang"
+        }) {
+            assertTrue(Files.exists(commonDir.resolve(expectedModule)),
+                    "Expected split common module " + expectedModule + " to exist");
+        }
+
+        try (Stream<Path> walk = Files.list(commonDir)) {
+            for (Path file : walk.filter(p -> p.toString().endsWith(".slang")).toList()) {
+                long lines = Files.readAllLines(file, StandardCharsets.UTF_8).size();
+                assertTrue(lines < 600,
+                        "Every common/*.slang must be < 600 lines, got " + lines + " in " + file.getFileName());
+            }
+        }
+
+        String shadingFacade = Files.readString(commonDir.resolve("shading_common.slang"), StandardCharsets.UTF_8);
+        assertTrue(shadingFacade.contains("__exported import common.lighting_fog;")
+                        && shadingFacade.contains("__exported import common.general_quad_resolve;")
+                        && shadingFacade.contains("__exported import common.general_shading;"),
+                "shading_common.slang must remain a thin __exported import facade for api/voxelc_api.slang");
+
+        String generalResolve = Files.readString(commonDir.resolve("general_quad_resolve.slang"), StandardCharsets.UTF_8);
+        assertTrue(generalResolve.contains("public void waveBroadcastGeneralQuad("),
+                "general_quad_resolve.slang must export waveBroadcastGeneralQuad");
+        assertFalse(generalResolve.contains("resolveGeneralQuadCoalesced("),
+                "Dead resolveGeneralQuadCoalesced must be removed");
+
+        String lightingFog = Files.readString(commonDir.resolve("lighting_fog.slang"), StandardCharsets.UTF_8);
+        assertFalse(lightingFog.contains("dynamicStableHash("),
+                "Dead dynamicStableHash must be removed");
+
+        String blitGeneral = Files.readString(
+                Path.of("src/main/resources/assets/voxelc/shaders/passes/blit_general.slang"),
+                StandardCharsets.UTF_8);
+        assertTrue(blitGeneral.contains("waveBroadcastGeneralQuad(gq);"),
+                "blit_general.slang must reuse waveBroadcastGeneralQuad(gq)");
     }
 }

@@ -123,17 +123,7 @@ void blitGeneralMain(uint3 tid : SV_DispatchThreadID)
     }
     if (uniformPrim)
     {
-        gq.origin = WaveReadLaneFirst(gq.origin);
-        gq.packedMeta = WaveReadLaneFirst(gq.packedMeta);
-        gq.edgeU = WaveReadLaneFirst(gq.edgeU);
-        gq.packedColor = WaveReadLaneFirst(gq.packedColor);
-        gq.edgeV = WaveReadLaneFirst(gq.edgeV);
-        gq.packedLight = WaveReadLaneFirst(gq.packedLight);
-        gq.uvOrigin = WaveReadLaneFirst(gq.uvOrigin);
-        gq.uvAxisU = WaveReadLaneFirst(gq.uvAxisU);
-        gq.uvAxisV = WaveReadLaneFirst(gq.uvAxisV);
-        gq.bakedShadeOrAux = WaveReadLaneFirst(gq.bakedShadeOrAux);
-        gq.auxFlags = WaveReadLaneFirst(gq.auxFlags);
+        waveBroadcastGeneralQuad(gq);
         isDynamic = WaveReadLaneFirst(isDynamic ? 1u : 0u) != 0u;
         originCamRel = WaveReadLaneFirst(originCamRel);
         lightGridSlot = WaveReadLaneFirst(lightGridSlot);

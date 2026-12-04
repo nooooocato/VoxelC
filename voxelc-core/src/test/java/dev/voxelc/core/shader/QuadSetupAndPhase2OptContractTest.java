@@ -94,18 +94,21 @@ final class QuadSetupAndPhase2OptContractTest {
 
     @Test
     void quadSetupRunsPreHomography2x2HiZAndWaveAggregation() throws IOException {
+        String clipSrc = Files.readString(
+                Path.of("src/main/resources/assets/voxelc/shaders/common/quad_clip_homography.slang"),
+                StandardCharsets.UTF_8);
         String commonSrc = Files.readString(
                 Path.of("src/main/resources/assets/voxelc/shaders/common/quad_setup_common.slang"),
                 StandardCharsets.UTF_8);
-        assertTrue(commonSrc.contains("public PreClipQuad preSetupClipQuad("),
-                "quad_setup_common.slang must export preSetupClipQuad");
-        assertTrue(commonSrc.contains("public ClipSetupResult finalizeClipQuad("),
-                "quad_setup_common.slang must export finalizeClipQuad");
+        assertTrue(clipSrc.contains("public PreClipQuad preSetupClipQuad("),
+                "quad_clip_homography.slang must export preSetupClipQuad");
+        assertTrue(clipSrc.contains("public ClipSetupResult finalizeClipQuad("),
+                "quad_clip_homography.slang must export finalizeClipQuad");
         assertTrue(commonSrc.contains("WaveActiveCountBits") && commonSrc.contains("WaveActiveSum"),
                 "quad_setup_common.slang must aggregate setup and diag counters via Wave intrinsics");
 
-        assertTrue(commonSrc.contains("isScreenRectOccludedByHiZ2x2"),
-                "quad_setup_common.slang must use isScreenRectOccludedByHiZ2x2 for shared per-quad Hi-Z culling");
+        assertTrue(clipSrc.contains("isScreenRectOccludedByHiZ2x2"),
+                "quad_clip_homography.slang must use isScreenRectOccludedByHiZ2x2 for shared per-quad Hi-Z culling");
         String quadSetupSrc = Files.readString(
                 Path.of("src/main/resources/assets/voxelc/shaders/passes/quad_setup.slang"),
                 StandardCharsets.UTF_8);
@@ -154,11 +157,11 @@ final class QuadSetupAndPhase2OptContractTest {
                         && configSrc.contains("kUseSectionBasisProjection"),
                 "config.slang must expose USE_SECTION_BASIS_PROJECTION / kUseSectionBasisProjection toggle");
 
-        String commonSrc = Files.readString(
-                Path.of("src/main/resources/assets/voxelc/shaders/common/quad_setup_common.slang"),
+        String clipSrc = Files.readString(
+                Path.of("src/main/resources/assets/voxelc/shaders/common/quad_clip_homography.slang"),
                 StandardCharsets.UTF_8);
-        assertTrue(commonSrc.contains("public PreClipQuad preSetupClipQuadFromBasis("),
-                "quad_setup_common.slang must export preSetupClipQuadFromBasis");
+        assertTrue(clipSrc.contains("public PreClipQuad preSetupClipQuadFromBasis("),
+                "quad_clip_homography.slang must export preSetupClipQuadFromBasis");
 
         String quadSetupSrc = Files.readString(
                 Path.of("src/main/resources/assets/voxelc/shaders/passes/quad_setup.slang"),

@@ -40,8 +40,8 @@
 - [x] Task: 扩展 19-Pass 遥测契约并拆分 `DiagnosticsSpiBridge`（含真实跨 ClassLoader 测试） (045de30)
   - [x] 将 `FrameTelemetryRecord.PASS_COUNT` 从 `17` 扩至 `19`（新增 `ENV_SKY_CLOUDS` 计入总耗时、`HAND_SUBFRAME` 设 `includedInGpuTotal = false`），同步更新 `VulkanTimestampProfiler`（`36` queries/frame）、`DetailedF7HudFormatter` 与 `charts.js`
   - [x] 将 5 个 `Foreign*` 代理类拆出 `DiagnosticsSpiBridge.java`（`< 300` 行），修复第 242 行 `getConstructors()[0]` 为 `findRecordConstructor`，并在 `DiagnosticsSpiTest` 新增真实 child-first `URLClassLoader` 隔离测试覆盖全部 5 个 `Foreign*` 代理
-- [~] Task: 下沉 `Oct16NormalCodec` 与 `Stream1QuadList` 至 `voxelc-core`
-  - [ ] 编写单测并在 `voxelc-core` 落地 `Oct16NormalCodec`（复用给 `GeneralQuadLodEncoder`）与 `Stream1QuadList`（接入 `QuadLodBaker`、`HorizontalChainLodBaker` 与 3 参 `SectionMetaLayout.computeSortedBounds`），为 Track C 锁定纯 `voxelc-adapter` 写边界
-- [ ] Task: Phase Verification & Checkpoint (Refer to `conductor/workflow.md`)
+- [x] Task: 下沉 `Oct16NormalCodec` 与 `Stream1QuadList` 至 `voxelc-core` (18d4ed7)
+  - [x] 编写单测并在 `voxelc-core` 落地 `Oct16NormalCodec`（复用给 `GeneralQuadLodEncoder`）与 `Stream1QuadList`（接入 `QuadLodBaker`、`HorizontalChainLodBaker` 与 3 参 `SectionMetaLayout.computeSortedBounds`），为 Track C 锁定纯 `voxelc-adapter` 写边界
+- [~] Task: Phase Verification & Checkpoint (Refer to `conductor/workflow.md`)
   - [ ] 运行全 6 模块 `./gradlew build`、`ShaderStaticMetricsReportTest` 与 6 模块 `npx jscpd`（`< 3%`）
   - [ ] 运行 `:voxelc-adapter:runClientWithAgent` 实机验证基础渲染、天空/手部、F8/F10 调试对比视图、楼梯/水流/实体采样，并拉取 `/api/shader-isa` + `/api/metrics`

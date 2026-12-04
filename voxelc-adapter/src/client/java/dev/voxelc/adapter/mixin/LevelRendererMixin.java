@@ -1,25 +1,35 @@
 package dev.voxelc.adapter.mixin;
 
+import com.mojang.blaze3d.framegraph.FrameGraphBuilder;
 import com.mojang.blaze3d.resource.GraphicsResourceAllocator;
 import com.mojang.renderpearl.api.buffers.GpuBufferSlice;
 import dev.voxelc.adapter.VoxelCClientMod;
 import dev.voxelc.adapter.backend.RenderpearlCameraExtractor;
+import dev.voxelc.adapter.backend.SkyAndCloudExtractor;
+import dev.voxelc.adapter.dynamic.Stream2FeatureCapture;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.LevelRenderer;
 import net.minecraft.client.renderer.chunk.ChunkSectionsToRender;
 import net.minecraft.client.renderer.feature.FeatureRenderDispatcher;
 import net.minecraft.client.renderer.state.level.CameraRenderState;
+import net.minecraft.client.renderer.state.level.LevelRenderState;
 import org.joml.Vector4f;
+import org.spongepowered.asm.mixin.Final;
 import org.spongepowered.asm.mixin.Mixin;
+import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 /**
- * Hooks {@link LevelRenderer} world rendering and resource teardown for VoxelC.
+ * Hooks {@link LevelRenderer} world rendering, sky suppression, and resource teardown for VoxelC.
  */
 @Mixin(LevelRenderer.class)
 public abstract class LevelRendererMixin {
+
+    @Shadow
+    @Final
+    private LevelRenderState levelRenderState;
 
     @Inject(method = "render", at = @At("HEAD"))
     private void voxelc$onBeforeLevelRender(
@@ -40,7 +50,20 @@ public abstract class LevelRendererMixin {
                 ? mc.gameRenderer.mainRenderTarget().height
                 : 1;
         RenderpearlCameraExtractor.captureFrameState(cameraRenderState, fogColor, width, height);
+        SkyAndCloudExtractor.captureFrameState(levelRenderState, cameraRenderState, renderSky, renderClouds);
         VoxelCClientMod.onBeforeLevelRenderFrame();
+    }
+
+    @Inject(method = "addSkyPass", at = @At("HEAD"), cancellable = true)
+    private void voxelc$onAddSkyPassHead(
+            FrameGraphBuilder builder,
+            CameraRenderState cameraState,
+            GpuBufferSlice fogBuffer,
+            CallbackInfo ci
+    ) {
+        if (VoxelCClientMod.isGpuSkyCloudsSuppressed()) {
+            ci.cancel();
+        }
     }
 
     @Inject(method = "lambda$addMainPass$0", at = @At("HEAD"))
@@ -54,6 +77,7 @@ public abstract class LevelRendererMixin {
             CallbackInfo ci
     ) {
         if (!VoxelCClientMod.isDiffCompareActive()) {
+            Stream2FeatureCapture.finishCaptureForFrame();
             VoxelCClientMod.onLevelRenderFrame();
         }
     }
@@ -77,6 +101,7 @@ public abstract class LevelRendererMixin {
             CallbackInfo ci
     ) {
         if (VoxelCClientMod.isDiffCompareActive()) {
+            Stream2FeatureCapture.finishCaptureForFrame();
             VoxelCClientMod.onLevelRenderFrame();
         }
     }

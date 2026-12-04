@@ -4,6 +4,7 @@ import dev.voxelc.api.DebugViewMode;
 import dev.voxelc.core.arena.ArenaPoolId;
 import dev.voxelc.core.layout.FrameUniformsLayout;
 import dev.voxelc.core.layout.ShadingUniformsLayout;
+import dev.voxelc.core.layout.SkyAndCloudUniformsLayout;
 import dev.voxelc.core.telemetry.VulkanTimestampProfiler;
 import dev.voxelc.core.vulkan.compute.ComputePassId;
 import dev.voxelc.core.vulkan.compute.DescriptorPlan;
@@ -94,7 +95,7 @@ public final class VulkanFrameExecutor {
     ) {
         recordFrame(
                 cmd, pipelines, runtime, mode, activeSectionSlots,
-                frameUniformsBytes, shadingUniformsBytes,
+                frameUniformsBytes, shadingUniformsBytes, null,
                 blockAtlasView, blockAtlasSampler, lightmapView, lightmapSampler,
                 dynamicQuadsBuffer, dynamicQuadCount, true,
                 bindlessDescriptorSet, outputTarget, strategies,
@@ -113,6 +114,41 @@ public final class VulkanFrameExecutor {
             int activeSectionSlots,
             ByteBuffer frameUniformsBytes,
             ByteBuffer shadingUniformsBytes,
+            long blockAtlasView,
+            long blockAtlasSampler,
+            long lightmapView,
+            long lightmapSampler,
+            long dynamicQuadsBuffer,
+            int dynamicQuadCount,
+            boolean hasStaticGeneralQuads,
+            long bindlessDescriptorSet,
+            ComputeOutputTarget outputTarget,
+            BackendStrategyBundle strategies,
+            Runnable preBarrierTransfers,
+            PassTimestampSink timestampSink
+    ) {
+        recordFrame(
+                cmd, pipelines, runtime, mode, activeSectionSlots,
+                frameUniformsBytes, shadingUniformsBytes, null,
+                blockAtlasView, blockAtlasSampler, lightmapView, lightmapSampler,
+                dynamicQuadsBuffer, dynamicQuadCount, hasStaticGeneralQuads,
+                bindlessDescriptorSet, outputTarget, strategies,
+                preBarrierTransfers, timestampSink);
+    }
+
+    /**
+     * Records the full VoxelC compute pipeline for one frame, including optional GPU skybox &amp;
+     * clouds raymarching ({@code ENV_SKY_CLOUDS}) when {@code skyCloudUniformsBytes != null}.
+     */
+    public static void recordFrame(
+            VkCommandBuffer cmd,
+            VulkanComputePipelineSet pipelines,
+            VmaVulkanRuntime runtime,
+            DebugViewMode mode,
+            int activeSectionSlots,
+            ByteBuffer frameUniformsBytes,
+            ByteBuffer shadingUniformsBytes,
+            ByteBuffer skyCloudUniformsBytes,
             long blockAtlasView,
             long blockAtlasSampler,
             long lightmapView,
@@ -152,6 +188,12 @@ public final class VulkanFrameExecutor {
         if (shadingUniformsBytes.remaining() != ShadingUniformsLayout.BYTE_SIZE) {
             throw new IllegalArgumentException("Expected 80B ShadingUniforms, got " + shadingUniformsBytes.remaining());
         }
+        boolean dispatchSkyClouds = skyCloudUniformsBytes != null
+                && pipelines.get(ComputePassId.ENV_SKY_CLOUDS) != null;
+        if (dispatchSkyClouds && skyCloudUniformsBytes.remaining() != SkyAndCloudUniformsLayout.BYTE_SIZE) {
+            throw new IllegalArgumentException("Expected " + SkyAndCloudUniformsLayout.BYTE_SIZE
+                    + "B SkyAndCloudUniforms, got " + skyCloudUniformsBytes.remaining());
+        }
 
         int hiZMode = frameUniformsBytes.getInt(frameUniformsBytes.position() + FrameUniformsLayout.OFFSET_HIZ_PARAMS);
 
@@ -165,6 +207,9 @@ public final class VulkanFrameExecutor {
         boolean hadPendingUploads = runtime.flushPendingUploads(cmd);
         markStagingUpdate(cmd, runtime, runtime.activeFrameUniforms(), frameUniformsBytes);
         markStagingUpdate(cmd, runtime, runtime.activeShadingUniforms(), shadingUniformsBytes);
+        if (dispatchSkyClouds) {
+            markStagingUpdate(cmd, runtime, runtime.activeSkyCloudUniforms(), skyCloudUniformsBytes);
+        }
         // vkCmdFillBuffer writes a GPU-side constant and moves no host data, so it is deliberately
         // not attributed to the PCIe ledger (FR-5 counts only vkCmdCopyBuffer/vkCmdUpdateBuffer).
         VK10.vkCmdFillBuffer(cmd, vr.occludedSectionList().buffer(), 0L, Integer.BYTES, 0);
@@ -180,8 +225,10 @@ public final class VulkanFrameExecutor {
         long lmView = lightmapView != 0L ? lightmapView : vr.hizPyramid().fullView();
         long lmSmp = lightmapSampler != 0L ? lightmapSampler : vr.hizPyramid().sampler();
         FrameRecordContext ctx = new FrameRecordContext(
-                cmd, pipelines, runtime, vr, target, dynBuf,
-                atlasView, atlasSmp, lmView, lmSmp, bindlessDescriptorSet, timestampSink);
+                cmd, pipelines, runtime, vr, target,
+                runtime.activeFrameUniforms().buffer(),
+                runtime.activeShadingUniforms().buffer(),
+                dynBuf, atlasView, atlasSmp, lmView, lmSmp, bindlessDescriptorSet, timestampSink);
 
         int w = vr.sizing().width();
         int h = vr.sizing().height();
@@ -211,7 +258,7 @@ public final class VulkanFrameExecutor {
         // No barrier needed between 1a and 1b: both share buffers only via atomics and disjoint setupIdx.
         if (dynamicQuadCount > 0 && dynamicQuadsBuffer != 0L) {
             markTs(timestampSink, VulkanTimestampProfiler.Pass.QUAD_SETUP_DYNAMIC, true);
-            recordQuadSetupDynamic(ctx, dynamicQuadCount);
+            recordQuadSetupDynamic(ctx, 0, dynamicQuadCount);
             markTs(timestampSink, VulkanTimestampProfiler.Pass.QUAD_SETUP_DYNAMIC, false);
         }
         VulkanSync2.emitComputeBarrier(cmd);
@@ -260,6 +307,10 @@ public final class VulkanFrameExecutor {
                 recordBlitGeneral(ctx);
                 markTs(timestampSink, VulkanTimestampProfiler.Pass.BLIT_GENERAL, false);
             }
+            if (dispatchSkyClouds) {
+                VulkanSync2.emitComputeBarrier(cmd);
+                recordSkyAndClouds(ctx);
+            }
         } else if (mode.isOverlay()) {
             markTs(timestampSink, VulkanTimestampProfiler.Pass.DEBUG_BLIT, true);
             recordDebugBlit(ctx);
@@ -276,6 +327,92 @@ public final class VulkanFrameExecutor {
 
         // Final transition of output color & depth to declared final layout (e.g. SHADER_READ_ONLY_OPTIMAL)
         VulkanSync2.emitOverlayToShaderReadBarrier(cmd, target);
+    }
+
+    /**
+     * Records an isolated Stream 2 compute sub-frame (used for First-Person Hand / held items in
+     * {@code GameRenderer.render3dHud}) using separate ReBAR-safe uniform buffers and clearing
+     * {@code outputTarget} to transparent {@code (0,0,0,0)} before rasterization.
+     */
+    public static void recordDynamicSubFrame(
+            VkCommandBuffer cmd,
+            VulkanComputePipelineSet pipelines,
+            VmaVulkanRuntime runtime,
+            DebugViewMode mode,
+            ByteBuffer handFrameUniformsBytes,
+            ByteBuffer handShadingUniformsBytes,
+            long blockAtlasView,
+            long blockAtlasSampler,
+            long lightmapView,
+            long lightmapSampler,
+            long dynamicQuadsBuffer,
+            int dynamicQuadOffset,
+            int dynamicQuadCount,
+            long bindlessDescriptorSet,
+            ComputeOutputTarget outputTarget,
+            BackendStrategyBundle strategies,
+            Runnable preBarrierTransfers
+    ) {
+        Objects.requireNonNull(cmd, "cmd");
+        Objects.requireNonNull(pipelines, "pipelines");
+        Objects.requireNonNull(runtime, "runtime");
+        Objects.requireNonNull(strategies, "strategies");
+        Objects.requireNonNull(outputTarget, "outputTarget");
+        if (dynamicQuadCount <= 0 || dynamicQuadsBuffer == 0L || !shouldRecordMode(mode)) {
+            return;
+        }
+        ViewportResourceSet vr = runtime.viewportResources();
+        if (vr == null) {
+            return;
+        }
+        if (preBarrierTransfers != null) {
+            preBarrierTransfers.run();
+        }
+        markStagingUpdate(cmd, runtime, runtime.activeHandFrameUniforms(), handFrameUniformsBytes);
+        markStagingUpdate(cmd, runtime, runtime.activeHandShadingUniforms(), handShadingUniformsBytes);
+        VulkanSync2.emitTransferToComputeBarrier(cmd, runtime, vr, outputTarget, true);
+
+        long atlasView = blockAtlasView != 0L ? blockAtlasView : vr.hizPyramid().fullView();
+        long atlasSmp = blockAtlasSampler != 0L ? blockAtlasSampler : vr.hizPyramid().sampler();
+        long lmView = lightmapView != 0L ? lightmapView : vr.hizPyramid().fullView();
+        long lmSmp = lightmapSampler != 0L ? lightmapSampler : vr.hizPyramid().sampler();
+        FrameRecordContext ctx = new FrameRecordContext(
+                cmd, pipelines, runtime, vr, outputTarget,
+                runtime.activeHandFrameUniforms().buffer(),
+                runtime.activeHandShadingUniforms().buffer(),
+                dynamicQuadsBuffer, atlasView, atlasSmp, lmView, lmSmp, bindlessDescriptorSet, null);
+
+        int w = vr.sizing().width();
+        int h = vr.sizing().height();
+        pushPlanDescriptors(ctx, ComputePassId.CLEAR, false);
+        VK10.vkCmdDispatch(
+                cmd, clearDispatchGroups(w, h, strategies.visBufferStrategy().usesStorageImage()), 1, 1);
+        VulkanSync2.emitComputeBarrier(cmd);
+
+        recordQuadSetupDynamic(ctx, dynamicQuadOffset, dynamicQuadCount);
+        VulkanSync2.emitComputeBarrier(cmd);
+
+        pushPlanDescriptors(ctx, ComputePassId.TILE_PREFIX_SUM, false);
+        VK10.vkCmdDispatch(cmd, 2, 1, 1);
+        VulkanSync2.emitComputeBarrier(cmd);
+
+        pushPlanDescriptors(ctx, ComputePassId.TILE_SCATTER, false);
+        VK10.vkCmdDispatchIndirect(cmd, vr.indirectDispatchArgs().buffer(), INDIRECT_TILE_SCATTER_OFFSET);
+        VulkanSync2.emitComputeBarrier(cmd);
+
+        recordRasterLarrabee(ctx);
+        VulkanSync2.emitComputeBarrier(cmd);
+
+        if (mode.isShaded()) {
+            recordBlitGeneral(ctx);
+        } else if (mode.isOverlay()) {
+            recordDebugBlit(ctx);
+        }
+        if (mode.dispatchesTranslucent()) {
+            VulkanSync2.emitComputeBarrier(cmd);
+            recordRasterTranslucent(ctx);
+        }
+        VulkanSync2.emitOverlayToShaderReadBarrier(cmd, outputTarget);
     }
 
     private static void markTs(PassTimestampSink sink, VulkanTimestampProfiler.Pass pass, boolean isStart) {
@@ -296,6 +433,8 @@ public final class VulkanFrameExecutor {
             VmaVulkanRuntime runtime,
             ViewportResourceSet vr,
             ComputeOutputTarget target,
+            long frameUniformsBuffer,
+            long shadingUniformsBuffer,
             long dynBuf,
             long atlasView,
             long atlasSmp,
@@ -316,14 +455,21 @@ public final class VulkanFrameExecutor {
         VK10.vkCmdDispatch(ctx.cmd(), Math.max(1, activeSectionSlots), 1, 1);
     }
 
-    private static void recordQuadSetupDynamic(FrameRecordContext ctx, int dynamicQuadCount) {
+    private static void recordQuadSetupDynamic(
+            FrameRecordContext ctx, int dynamicQuadOffset, int dynamicQuadCount) {
         VulkanComputePipelineSet.PassPipeline p = ctx.pipelines().get(ComputePassId.QUAD_SETUP_DYNAMIC);
         pushPlanDescriptors(ctx, ComputePassId.QUAD_SETUP_DYNAMIC, true);
         try (MemoryStack stack = MemoryStack.stackPush()) {
-            IntBuffer pc = stack.ints(dynamicQuadCount);
+            IntBuffer pc = stack.ints(dynamicQuadCount, dynamicQuadOffset);
             VK10.vkCmdPushConstants(ctx.cmd(), p.pipelineLayout(), VK10.VK_SHADER_STAGE_COMPUTE_BIT, 0, pc);
         }
         VK10.vkCmdDispatch(ctx.cmd(), Math.max(1, (dynamicQuadCount + 63) / 64), 1, 1);
+    }
+
+    private static void recordSkyAndClouds(FrameRecordContext ctx) {
+        pushPlanDescriptors(ctx, ComputePassId.ENV_SKY_CLOUDS, false);
+        VK10.vkCmdDispatch(ctx.cmd(), Math.max(1, (ctx.vr().sizing().width() + 7) / 8),
+                Math.max(1, (ctx.vr().sizing().height() + 7) / 8), 1);
     }
 
     private static void recordPhase2HiZResurrection(FrameRecordContext ctx, boolean hasStaticGeneralQuads) {

@@ -76,11 +76,40 @@ public final class RenderpearlCameraExtractor {
             float depthFar,
             float forwardX,
             float forwardY,
-            float forwardZ
+            float forwardZ,
+            Matrix4f viewRotation
     ) {
         public CapturedCameraFrame {
             Objects.requireNonNull(camRelViewProj, "camRelViewProj");
             camRelViewProj = new Matrix4f(camRelViewProj);
+            viewRotation = viewRotation != null ? new Matrix4f(viewRotation) : new Matrix4f();
+        }
+
+        public CapturedCameraFrame(
+                Matrix4f camRelViewProj,
+                double camPosX,
+                double camPosY,
+                double camPosZ,
+                int viewportWidth,
+                int viewportHeight,
+                float fogR,
+                float fogG,
+                float fogB,
+                float fogA,
+                float fogEnvStart,
+                float fogEnvEnd,
+                float fogRenderStart,
+                float fogRenderEnd,
+                float skyEnd,
+                float cloudEnd,
+                float depthFar,
+                float forwardX,
+                float forwardY,
+                float forwardZ
+        ) {
+            this(camRelViewProj, camPosX, camPosY, camPosZ, viewportWidth, viewportHeight,
+                    fogR, fogG, fogB, fogA, fogEnvStart, fogEnvEnd, fogRenderStart, fogRenderEnd,
+                    skyEnd, cloudEnd, depthFar, forwardX, forwardY, forwardZ, new Matrix4f());
         }
 
         public CapturedCameraFrame(
@@ -104,7 +133,7 @@ public final class RenderpearlCameraExtractor {
         ) {
             this(camRelViewProj, camPosX, camPosY, camPosZ, viewportWidth, viewportHeight,
                     fogR, fogG, fogB, fogA, fogEnvStart, fogEnvEnd, fogRenderStart, fogRenderEnd,
-                    skyEnd, cloudEnd, depthFar, 0.0f, 0.0f, 0.0f);
+                    skyEnd, cloudEnd, depthFar, 0.0f, 0.0f, 0.0f, new Matrix4f());
         }
     }
 
@@ -126,6 +155,7 @@ public final class RenderpearlCameraExtractor {
 
     private static volatile CapturedCameraFrame latestFrame;
     private static volatile Matrix4f capturedProjection;
+    private static volatile Matrix4f capturedHudProjection;
 
     private RenderpearlCameraExtractor() {
     }
@@ -139,6 +169,22 @@ public final class RenderpearlCameraExtractor {
         if (projection != null) {
             capturedProjection = new Matrix4f(projection);
         }
+    }
+
+    /**
+     * Captures the first-person 3D HUD projection matrix from {@code GameRenderer.render3dHud(...)}.
+     *
+     * @param projection HUD projection matrix
+     */
+    public static void captureHudProjectionMatrix(Matrix4f projection) {
+        if (projection != null) {
+            capturedHudProjection = new Matrix4f(projection);
+        }
+    }
+
+    /** Returns the most recently captured HUD projection matrix, or {@code null}. */
+    public static Matrix4f capturedHudProjection() {
+        return capturedHudProjection != null ? new Matrix4f(capturedHudProjection) : null;
     }
 
     /**
@@ -230,7 +276,8 @@ public final class RenderpearlCameraExtractor {
                 fr, fg, fb, fa,
                 envStart, envEnd, renderStart, renderEnd, skyEnd, cloudEnd,
                 depthFar,
-                forward.x(), forward.y(), forward.z()
+                forward.x(), forward.y(), forward.z(),
+                viewRot
         );
     }
 
@@ -360,6 +407,79 @@ public final class RenderpearlCameraExtractor {
                 microCutoutMaxPixels,
                 0,
                 config.packCutoutLodParams()
+        );
+    }
+
+    /**
+     * Builds a camera-relative {@link FrameUniformsLayout.FrameUniforms} using the HUD projection
+     * matrix ({@code GameRenderer.hudProjection}, {@code 0.05f} near plane) for the Stream 2 hand sub-frame.
+     */
+    public static FrameUniformsLayout.FrameUniforms buildHandFrameUniforms(
+            CapturedCameraFrame frame,
+            Matrix4f rawHudProjection,
+            TerrainConfig config,
+            int debugModeId,
+            int flags,
+            float elapsedSeconds,
+            float maxWorkItemsPerBin,
+            int microMaxPixels,
+            int microCutoutMaxPixels
+    ) {
+        Objects.requireNonNull(frame, "frame");
+        Objects.requireNonNull(config, "config");
+        Matrix4f hudProj = rawHudProjection != null
+                ? ensureReversedZProjection(rawHudProjection)
+                : new Matrix4f(frame.camRelViewProj());
+        Matrix4f combined = rawHudProjection != null
+                ? new Matrix4f(hudProj).mul(frame.viewRotation())
+                : hudProj;
+        float[] mat = new float[16];
+        combined.get(mat);
+        float[] planes = extractReversedZFrustumPlanes(combined);
+        int w = Math.max(1, frame.viewportWidth());
+        int h = Math.max(1, frame.viewportHeight());
+        return new FrameUniformsLayout.FrameUniforms(
+                mat,
+                planes,
+                0, 0, 0,
+                0,
+                0.0f, 0.0f, 0.0f, Math.max(64.0f, frame.depthFar()),
+                w, h, FrameUniformsLayout.tileCount(w), FrameUniformsLayout.tileCount(h),
+                2_097_152,
+                debugModeId,
+                flags,
+                config.maxSetupQuads(),
+                elapsedSeconds,
+                Math.min(config.nearEpsilon(), 0.02f),
+                config.bobMargin(),
+                maxWorkItemsPerBin,
+                0,
+                Math.max(1, 32 - Integer.numberOfLeadingZeros(Math.max(w, h))),
+                w,
+                h,
+                microMaxPixels,
+                microCutoutMaxPixels,
+                0,
+                config.packCutoutLodParams()
+        );
+    }
+
+    /**
+     * Builds an 80-byte {@link ShadingUniformsLayout.ShadingUniforms} for the first-person hand
+     * sub-frame (same cardinal directional lighting as world, with distance fog disabled).
+     */
+    public static ShadingUniformsLayout.ShadingUniforms buildHandShadingUniforms(CapturedCameraFrame frame) {
+        ShadingUniformsLayout.ShadingUniforms world = buildShadingUniforms(frame);
+        return new ShadingUniformsLayout.ShadingUniforms(
+                world.fogR(), world.fogG(), world.fogB(), 0.0f,
+                1_000_000.0f, 10_000_000.0f,
+                1_000_000.0f, 10_000_000.0f,
+                10_000_000.0f, 10_000_000.0f,
+                1.0f, 0.05f,
+                world.shadePosX(), world.shadeNegX(),
+                world.shadePosY(), world.shadeNegY(),
+                world.shadePosZ(), world.shadeNegZ(),
+                world.depthFar(), world.ambientMin()
         );
     }
 

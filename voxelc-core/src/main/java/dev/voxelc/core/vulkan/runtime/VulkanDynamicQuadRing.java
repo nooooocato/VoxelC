@@ -50,6 +50,7 @@ public final class VulkanDynamicQuadRing implements DynamicQuadRingBuffer.Dynami
 
     private int activeSlot;
     private int pendingCopySlot = -1;
+    private int pendingCopyOffset;
     private int pendingCopyBytes;
     private boolean closed;
 
@@ -94,33 +95,41 @@ public final class VulkanDynamicQuadRing implements DynamicQuadRingBuffer.Dynami
 
     @Override
     public void uploadSlot(int ringSlot, ByteBuffer src, int byteLength) {
+        uploadSlotRange(ringSlot, src, 0, byteLength);
+    }
+
+    @Override
+    public void uploadSlotRange(int ringSlot, ByteBuffer src, int byteOffset, int byteLength) {
         ensureOpen();
         validateSlot(ringSlot);
         Objects.requireNonNull(src, "src");
         if (byteLength <= 0) {
             return;
         }
-        if (byteLength > slotByteSize) {
+        if (byteOffset < 0 || (long) byteOffset + byteLength > slotByteSize) {
             throw new IllegalArgumentException(
-                    "byteLength " + byteLength + " exceeds ring slot byte size " + slotByteSize);
+                    "Range [" + byteOffset + ", " + ((long) byteOffset + byteLength)
+                            + ") exceeds ring slot byte size " + slotByteSize);
         }
         RingSlot slot = slots[ringSlot];
         if (!src.isDirect()) {
-            ByteBuffer dst = MemoryUtil.memByteBuffer(slot.mappedPtr(), byteLength);
+            ByteBuffer dst = MemoryUtil.memByteBuffer(slot.mappedPtr() + byteOffset, byteLength);
             ByteBuffer view = src.slice();
             view.limit(Math.min(view.limit(), byteLength));
             dst.put(view);
         }
         long flushAlloc = slot.directBar() ? slot.deviceAllocation() : slot.stagingAllocation();
-        Vma.vmaFlushAllocation(allocator, flushAlloc, 0L, byteLength);
+        Vma.vmaFlushAllocation(allocator, flushAlloc, byteOffset, byteLength);
         this.activeSlot = ringSlot;
         if (slot.directBar()) {
             // ReBAR/SAM direct-write: zero staging buffer, zero vkCmdCopyBuffer.
             transferStats.recordUpload(byteLength, 0);
             this.pendingCopySlot = -1;
+            this.pendingCopyOffset = 0;
             this.pendingCopyBytes = 0;
         } else {
             this.pendingCopySlot = ringSlot;
+            this.pendingCopyOffset = byteOffset;
             this.pendingCopyBytes = byteLength;
         }
     }
@@ -141,11 +150,12 @@ public final class VulkanDynamicQuadRing implements DynamicQuadRingBuffer.Dynami
         RingSlot slot = slots[pendingCopySlot];
         try (MemoryStack stack = MemoryStack.stackPush()) {
             VkBufferCopy.Buffer region = VkBufferCopy.calloc(1, stack);
-            region.get(0).set(0L, 0L, pendingCopyBytes);
+            region.get(0).set(pendingCopyOffset, pendingCopyOffset, pendingCopyBytes);
             VK10.vkCmdCopyBuffer(cmd, slot.stagingBuffer(), slot.deviceBuffer(), region);
         }
         transferStats.recordUpload(pendingCopyBytes, 1);
         pendingCopySlot = -1;
+        pendingCopyOffset = 0;
         pendingCopyBytes = 0;
         return true;
     }

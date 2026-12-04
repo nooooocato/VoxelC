@@ -4,6 +4,7 @@ import com.mojang.blaze3d.pipeline.RenderTarget;
 import dev.voxelc.adapter.VoxelCClientMod;
 import dev.voxelc.adapter.backend.RenderpearlCameraExtractor;
 import dev.voxelc.adapter.backend.RenderpearlVulkanBackendPort;
+import dev.voxelc.adapter.backend.SkyAndCloudExtractor;
 import dev.voxelc.adapter.control.VoxelCControlController;
 import dev.voxelc.adapter.dynamic.Stream2FeatureCapture;
 import dev.voxelc.adapter.hud.CompactF3HudFormatter;
@@ -354,6 +355,7 @@ public final class VoxelCLiveRenderer implements AutoCloseable {
     public void onWorldUnload() {
         Stream2FeatureCapture.finishCaptureForFrame();
         Stream2FeatureCapture.invalidateRenderTypeCache();
+        SkyAndCloudExtractor.reset();
         long nextEpoch = terrainCoordinator.onWorldSwitch();
         gpuBridge.resetWorld();
         gpuBridge.registrySync().clearOnResourceReload();
@@ -483,6 +485,48 @@ public final class VoxelCLiveRenderer implements AutoCloseable {
         gpuBridge.executeFrame(vkCmd, mc, mainTarget, diffCompare, frameIndex, mode, controller.config(),
                 camFrame, elapsedSeconds, viewportWidth, viewportHeight, dynamicChunkQuads,
                 cachedSolvedMicroMaxPixels, cachedSolvedMicroCutoutMaxPixels, terrainCoordinator::isSectionTracked);
+    }
+
+    /** Opens Stream 2 capture for First-Person Hand rendering inside {@code renderItemInHand}. */
+    public void beginFirstPersonHand(boolean suppressVanillaHand) {
+        if (closed || !suppressVanillaHand
+                || shaderManager.pipelineState() != ShaderPipelineManager.PipelineState.READY
+                || !controller.viewMode().isEnabled()) {
+            return;
+        }
+        Stream2FeatureCapture.beginHandFrame(gpuBridge.registrySync(), true);
+    }
+
+    /** Closes First-Person Hand Stream 2 capture and dispatches the isolated hand GPU sub-frame. */
+    public void endFirstPersonHand() {
+        Stream2FeatureCapture.HandCaptureRange range = Stream2FeatureCapture.finishHandCaptureAndUpload();
+        if (closed || range.quadCount() <= 0
+                || shaderManager.pipelineState() != ShaderPipelineManager.PipelineState.READY) {
+            return;
+        }
+        DebugViewMode mode = controller.viewMode();
+        if (!mode.isEnabled()) {
+            return;
+        }
+        VkCommandBuffer vkCmd = RenderpearlVulkanBackendPort.tryUnwrapCommandBuffer();
+        Minecraft mc = Minecraft.getInstance();
+        RenderTarget mainTarget =
+                (mc != null && mc.gameRenderer != null) ? mc.gameRenderer.mainRenderTarget() : null;
+        RenderpearlCameraExtractor.CapturedCameraFrame camFrame = RenderpearlCameraExtractor.latestFrame();
+        if (vkCmd == null || mainTarget == null || camFrame == null) {
+            return;
+        }
+        float elapsedSeconds = (float) Math.max(0.0, (nanoTimeSupplier.getAsLong() - startNanos) / 1_000_000_000.0);
+        int width = Math.max(1, lastViewportWidth > 0 ? lastViewportWidth : mainTarget.width);
+        int height = Math.max(1, lastViewportHeight > 0 ? lastViewportHeight : mainTarget.height);
+        int dynamicChunkQuads = AdaptiveParameterSolver.solveActiveHeavyTileChunkQuads(
+                lastHardwareSnapshot, width, height);
+        gpuBridge.executeHandSubFrame(
+                vkCmd, mainTarget, frameIndex, mode, controller.config(), camFrame,
+                RenderpearlCameraExtractor.capturedHudProjection(),
+                elapsedSeconds, width, height, dynamicChunkQuads,
+                cachedSolvedMicroMaxPixels, cachedSolvedMicroCutoutMaxPixels,
+                range.quadOffset(), range.quadCount());
     }
 
     private void syncMinecraftWorldState(boolean syncRenderDistance) {

@@ -1,0 +1,388 @@
+package dev.voxelc.adapter.backend;
+
+import com.mojang.blaze3d.systems.RenderSystem;
+import com.mojang.renderpearl.api.textures.FilterMode;
+import com.mojang.renderpearl.api.textures.GpuSampler;
+import com.mojang.renderpearl.api.textures.GpuTexture;
+import com.mojang.renderpearl.api.textures.GpuTextureView;
+import com.mojang.renderpearl.backend.vulkan.VulkanGpuSampler;
+import com.mojang.renderpearl.backend.vulkan.VulkanGpuTextureView;
+import dev.voxelc.adapter.render.VoxelCRegistrySync;
+import dev.voxelc.core.layout.SkyAndCloudUniformsLayout;
+import dev.voxelc.core.material.BindlessTextureRegistry;
+import java.util.Objects;
+import net.minecraft.client.CloudStatus;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.renderer.state.level.CameraRenderState;
+import net.minecraft.client.renderer.state.level.LevelRenderState;
+import net.minecraft.client.renderer.state.level.SkyRenderState;
+import net.minecraft.client.renderer.texture.AbstractTexture;
+import net.minecraft.client.renderer.texture.TextureAtlas;
+import net.minecraft.client.renderer.texture.TextureAtlasSprite;
+import net.minecraft.data.AtlasIds;
+import net.minecraft.resources.Identifier;
+import net.minecraft.world.level.MoonPhase;
+import net.minecraft.world.level.material.FogType;
+import org.joml.Matrix4f;
+import org.joml.Vector3f;
+
+/**
+ * Extracts per-frame Minecraft 26.3 {@link SkyRenderState}, cloud scrolling parameters, and
+ * bindless celestial/cloud/End-sky texture slots into {@link SkyAndCloudUniformsLayout.SkyAndCloudUniforms}.
+ */
+public final class SkyAndCloudExtractor {
+
+    private static final Identifier SUN_SPRITE = Identifier.withDefaultNamespace("sun");
+    private static final Identifier END_FLASH_SPRITE = Identifier.withDefaultNamespace("end_flash");
+    private static final Identifier END_SKY_LOCATION =
+            Identifier.withDefaultNamespace("textures/environment/end_sky.png");
+    private static final Identifier CLOUDS_LOCATION =
+            Identifier.withDefaultNamespace("textures/environment/clouds.png");
+
+    private static final float CLOUD_SCROLL_SPEED_X = 0.03f;
+    private static final float CLOUD_OFFSET_Z = 3.96f;
+
+    /**
+     * Immutable CPU snapshot of per-frame skybox and cloud rendering parameters.
+     */
+    public record CapturedSkyCloudState(
+            int skyMode,
+            boolean darkDisc,
+            float sunAngle,
+            float moonAngle,
+            float starAngle,
+            int moonPhaseIndex,
+            String moonPhaseName,
+            float rainBrightness,
+            float starBrightness,
+            float skyR,
+            float skyG,
+            float skyB,
+            float sunriseR,
+            float sunriseG,
+            float sunriseB,
+            float sunriseA,
+            float endFlashIntensity,
+            float endFlashXAngle,
+            float endFlashYAngle,
+            int cloudMode,
+            float cloudHeight,
+            float cloudRangeBlocks,
+            float cloudR,
+            float cloudG,
+            float cloudB,
+            long gameTime,
+            float partialTicks
+    ) {
+        /** Returns a default fog-only state suitable for unit tests or pre-world frames. */
+        public static CapturedSkyCloudState noneDefaults() {
+            return new CapturedSkyCloudState(
+                    SkyAndCloudUniformsLayout.SKY_MODE_NONE, false,
+                    0.0f, 0.0f, 0.0f, 0, "full_moon", 0.0f, 0.0f,
+                    0.5f, 0.7f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f,
+                    0.0f, 0.0f, 0.0f,
+                    0, 192.0f, 128.0f, 1.0f, 1.0f, 1.0f, 0L, 0.0f);
+        }
+    }
+
+    /** Resolved bindless slots and UV rects for celestial, End-sky, and cloud textures. */
+    public record SkyTextureBindings(
+            int celestialsSlot,
+            int endSkySlot,
+            int cloudsSlot,
+            int cloudsWidth,
+            int cloudsHeight,
+            float sunU0, float sunV0, float sunU1, float sunV1,
+            float moonU0, float moonV0, float moonU1, float moonV1,
+            float flashU0, float flashV0, float flashU1, float flashV1
+    ) {
+        /** Unbound fallback bindings. */
+        public static final SkyTextureBindings UNBOUND = new SkyTextureBindings(
+                SkyAndCloudUniformsLayout.NO_TEX_SLOT,
+                SkyAndCloudUniformsLayout.NO_TEX_SLOT,
+                SkyAndCloudUniformsLayout.NO_TEX_SLOT,
+                256, 256,
+                0.0f, 0.0f, 1.0f, 1.0f,
+                0.0f, 0.0f, 1.0f, 1.0f,
+                0.0f, 0.0f, 1.0f, 1.0f);
+    }
+
+    private static volatile CapturedSkyCloudState latestState;
+
+    private SkyAndCloudExtractor() {
+    }
+
+    /** Captures skybox and cloud state from {@code LevelRenderer.render(...)} on the render thread. */
+    public static void captureFrameState(
+            LevelRenderState levelRenderState,
+            CameraRenderState cameraState,
+            boolean renderSky,
+            boolean renderClouds
+    ) {
+        if (levelRenderState == null) {
+            return;
+        }
+        SkyRenderState sky = levelRenderState.skyRenderState;
+        boolean skyBlocked = !renderSky
+                || (cameraState != null && (cameraState.fogType == FogType.POWDER_SNOW
+                || cameraState.fogType == FogType.LAVA
+                || (cameraState.entityRenderState != null
+                && cameraState.entityRenderState.doesMobEffectBlockSky)));
+
+        int skyMode = SkyAndCloudUniformsLayout.SKY_MODE_NONE;
+        if (!skyBlocked && sky != null && sky.skybox != null) {
+            skyMode = switch (sky.skybox) {
+                case OVERWORLD -> SkyAndCloudUniformsLayout.SKY_MODE_OVERWORLD;
+                case END -> SkyAndCloudUniformsLayout.SKY_MODE_END;
+                case NONE -> SkyAndCloudUniformsLayout.SKY_MODE_NONE;
+            };
+        }
+
+        int cloudMode = 0;
+        float cloudRangeBlocks = 128.0f;
+        try {
+            Minecraft mc = Minecraft.getInstance();
+            if (mc != null && mc.options != null) {
+                CloudStatus status = mc.options.cloudStatus().get();
+                if (!skyBlocked && renderClouds && skyMode == SkyAndCloudUniformsLayout.SKY_MODE_OVERWORLD
+                        && status != null && status != CloudStatus.OFF) {
+                    cloudMode = status == CloudStatus.FANCY ? 2 : 1;
+                }
+                cloudRangeBlocks = Math.max(16, mc.options.cloudRange().get() * 16);
+            }
+        } catch (Throwable ignored) {
+            // Headless unit test without Minecraft options.
+        }
+
+        int argb = levelRenderState.cloudColor;
+        float cloudR = ((argb >>> 16) & 0xFF) / 255.0f;
+        float cloudG = ((argb >>> 8) & 0xFF) / 255.0f;
+        float cloudB = (argb & 0xFF) / 255.0f;
+
+        MoonPhase phase = sky != null && sky.moonPhase != null ? sky.moonPhase : MoonPhase.FULL_MOON;
+        var skyVec = sky != null && sky.skyColor != null ? sky.skyColor : null;
+        var sunriseVec = sky != null && sky.sunriseAndSunsetColor != null ? sky.sunriseAndSunsetColor : null;
+
+        latestState = new CapturedSkyCloudState(
+                skyMode,
+                sky != null && sky.shouldRenderDarkDisc,
+                sky != null ? sky.sunAngle : 0.0f,
+                sky != null ? sky.moonAngle : 0.0f,
+                sky != null ? sky.starAngle : 0.0f,
+                phase.index(),
+                phase.getSerializedName(),
+                sky != null ? sky.rainBrightness : 0.0f,
+                sky != null ? sky.starBrightness : 0.0f,
+                skyVec != null ? skyVec.x() : 0.0f,
+                skyVec != null ? skyVec.y() : 0.0f,
+                skyVec != null ? skyVec.z() : 0.0f,
+                sunriseVec != null ? sunriseVec.x() : 0.0f,
+                sunriseVec != null ? sunriseVec.y() : 0.0f,
+                sunriseVec != null ? sunriseVec.z() : 0.0f,
+                sunriseVec != null ? sunriseVec.w() : 0.0f,
+                sky != null ? sky.endFlashIntensity : 0.0f,
+                sky != null ? sky.endFlashXAngle : 0.0f,
+                sky != null ? sky.endFlashYAngle : 0.0f,
+                cloudMode,
+                levelRenderState.cloudHeight,
+                cloudRangeBlocks,
+                cloudR, cloudG, cloudB,
+                levelRenderState.gameTime,
+                levelRenderState.worldPartialTicks
+        );
+    }
+
+    /** Returns the most recently captured sky &amp; cloud state, or {@code null} before first world frame. */
+    public static CapturedSkyCloudState latestState() {
+        return latestState;
+    }
+
+    /** Clears captured sky &amp; cloud state on world unload. */
+    public static void reset() {
+        latestState = null;
+    }
+
+    /** Resolves celestial atlas, End sky, and cloud textures into live bindless {@code set=1} slots. */
+    public static SkyTextureBindings resolveTextures(VoxelCRegistrySync sync, String moonPhaseName) {
+        if (sync == null || !sync.isBindlessBackendAttached()) {
+            return SkyTextureBindings.UNBOUND;
+        }
+        try {
+            Minecraft mc = Minecraft.getInstance();
+            if (mc == null || mc.getTextureManager() == null) {
+                return SkyTextureBindings.UNBOUND;
+            }
+            BindlessTextureRegistry registry = sync.bindlessTextureRegistry();
+            GpuSampler nearestClamp = RenderSystem.getSamplerCache().getClampToEdge(FilterMode.NEAREST);
+            GpuSampler linearRepeat = RenderSystem.getSamplerCache().getRepeat(FilterMode.LINEAR);
+
+            int celestialsSlot = SkyAndCloudUniformsLayout.NO_TEX_SLOT;
+            float sunU0 = 0.0f, sunV0 = 0.0f, sunU1 = 1.0f, sunV1 = 1.0f;
+            float moonU0 = 0.0f, moonV0 = 0.0f, moonU1 = 1.0f, moonV1 = 1.0f;
+            float flashU0 = 0.0f, flashV0 = 0.0f, flashU1 = 1.0f, flashV1 = 1.0f;
+
+            if (mc.getAtlasManager() != null) {
+                TextureAtlas celestials = mc.getAtlasManager().getAtlasOrThrow(AtlasIds.CELESTIALS);
+                if (celestials != null) {
+                    celestialsSlot = registerBindlessTexture(
+                            registry, "voxelc:sky/celestials", celestials.getTextureView(), nearestClamp);
+                    TextureAtlasSprite sun = celestials.getSprite(SUN_SPRITE);
+                    if (sun != null) {
+                        sunU0 = sun.getU0(); sunV0 = sun.getV0();
+                        sunU1 = sun.getU1(); sunV1 = sun.getV1();
+                    }
+                    String phase = (moonPhaseName != null && !moonPhaseName.isBlank()) ? moonPhaseName : "full_moon";
+                    TextureAtlasSprite moon = celestials.getSprite(
+                            Identifier.withDefaultNamespace("moon/" + phase));
+                    if (moon != null) {
+                        moonU0 = moon.getU0(); moonV0 = moon.getV0();
+                        moonU1 = moon.getU1(); moonV1 = moon.getV1();
+                    }
+                    TextureAtlasSprite flash = celestials.getSprite(END_FLASH_SPRITE);
+                    if (flash != null) {
+                        flashU0 = flash.getU0(); flashV0 = flash.getV0();
+                        flashU1 = flash.getU1(); flashV1 = flash.getV1();
+                    }
+                }
+            }
+
+            int endSkySlot = resolveSimpleTextureSlot(
+                    mc, registry, "voxelc:sky/end_sky", END_SKY_LOCATION, linearRepeat);
+
+            int cloudsSlot = SkyAndCloudUniformsLayout.NO_TEX_SLOT;
+            int cloudsW = 256;
+            int cloudsH = 256;
+            AbstractTexture cloudsTex = mc.getTextureManager().getTexture(CLOUDS_LOCATION);
+            if (cloudsTex != null) {
+                cloudsSlot = registerBindlessTexture(
+                        registry, "voxelc:sky/clouds", cloudsTex.getTextureView(), nearestClamp);
+                GpuTexture gpuTex = cloudsTex.getTexture();
+                if (gpuTex != null) {
+                    cloudsW = Math.max(1, gpuTex.getWidth(0));
+                    cloudsH = Math.max(1, gpuTex.getHeight(0));
+                }
+            }
+
+            return new SkyTextureBindings(
+                    celestialsSlot, endSkySlot, cloudsSlot, cloudsW, cloudsH,
+                    sunU0, sunV0, sunU1, sunV1,
+                    moonU0, moonV0, moonU1, moonV1,
+                    flashU0, flashV0, flashU1, flashV1);
+        } catch (Throwable _) {
+            return SkyTextureBindings.UNBOUND;
+        }
+    }
+
+    /**
+     * Packs {@link SkyAndCloudUniformsLayout.SkyAndCloudUniforms} (320B) from camera + sky + bindless bindings.
+     */
+    public static SkyAndCloudUniformsLayout.SkyAndCloudUniforms buildUniforms(
+            RenderpearlCameraExtractor.CapturedCameraFrame camFrame,
+            CapturedSkyCloudState state,
+            SkyTextureBindings tex
+    ) {
+        Objects.requireNonNull(camFrame, "camFrame");
+        CapturedSkyCloudState sky = state != null ? state : CapturedSkyCloudState.noneDefaults();
+        SkyTextureBindings bindings = tex != null ? tex : SkyTextureBindings.UNBOUND;
+
+        Matrix4f invViewProj = new Matrix4f(camFrame.camRelViewProj()).invert();
+        float[] invMat = new float[16];
+        invViewProj.get(invMat);
+
+        Vector3f sunDir = celestialDirection(sky.sunAngle());
+        Vector3f moonDir = celestialDirection(sky.moonAngle());
+        Vector3f endFlashDir = endFlashDirection(sky.endFlashXAngle(), sky.endFlashYAngle());
+
+        Matrix4f starRot = new Matrix4f()
+                .rotateY((float) Math.toRadians(-90.0))
+                .rotateX(sky.starAngle());
+        Vector3f starRight = starRot.transformDirection(new Vector3f(1.0f, 0.0f, 0.0f)).normalize();
+        Vector3f starUp = starRot.transformDirection(new Vector3f(0.0f, 1.0f, 0.0f)).normalize();
+        Vector3f starFwd = starRot.transformDirection(new Vector3f(0.0f, 0.0f, 1.0f)).normalize();
+
+        int flags = 0;
+        if (sky.darkDisc()) {
+            flags |= SkyAndCloudUniformsLayout.FLAG_DARK_DISC;
+        }
+        if (sky.cloudMode() > 0 && bindings.cloudsSlot() != SkyAndCloudUniformsLayout.NO_TEX_SLOT) {
+            flags |= SkyAndCloudUniformsLayout.FLAG_CLOUDS_ENABLED;
+        }
+        if (sky.cloudMode() >= 2) {
+            flags |= SkyAndCloudUniformsLayout.FLAG_CLOUDS_FANCY;
+        }
+
+        int texW = Math.max(1, bindings.cloudsWidth());
+        int texH = Math.max(1, bindings.cloudsHeight());
+        double ticks = (sky.gameTime() % ((long) texW * 400L)) + sky.partialTicks();
+        double rawX = camFrame.camPosX() + ticks * CLOUD_SCROLL_SPEED_X;
+        double rawZ = camFrame.camPosZ() + CLOUD_OFFSET_Z;
+        float cloudWrapTexelX = (float) wrapPeriod(rawX / SkyAndCloudUniformsLayout.DEFAULT_CLOUD_CELL_SIZE, texW);
+        float cloudWrapTexelZ = (float) wrapPeriod(rawZ / SkyAndCloudUniformsLayout.DEFAULT_CLOUD_CELL_SIZE, texH);
+
+        return new SkyAndCloudUniformsLayout.SkyAndCloudUniforms(
+                invMat,
+                sky.skyR(), sky.skyG(), sky.skyB(), sky.skyMode(),
+                sky.sunriseR(), sky.sunriseG(), sky.sunriseB(), sky.sunriseA(),
+                sunDir.x(), sunDir.y(), sunDir.z(), sky.rainBrightness(),
+                moonDir.x(), moonDir.y(), moonDir.z(), sky.moonPhaseIndex(),
+                starRight.x(), starRight.y(), starRight.z(), sky.starBrightness(),
+                starUp.x(), starUp.y(), starUp.z(), 0.0f,
+                starFwd.x(), starFwd.y(), starFwd.z(), flags,
+                sky.cloudR(), sky.cloudG(), sky.cloudB(), 0.8f,
+                sky.cloudHeight(), (float) camFrame.camPosY(), cloudWrapTexelX, cloudWrapTexelZ,
+                (float) texW, (float) texH, sky.cloudRangeBlocks(), sky.endFlashIntensity(),
+                endFlashDir.x(), endFlashDir.y(), endFlashDir.z(), sky.sunAngle(),
+                bindings.sunU0(), bindings.sunV0(), bindings.sunU1(), bindings.sunV1(),
+                bindings.moonU0(), bindings.moonV0(), bindings.moonU1(), bindings.moonV1(),
+                bindings.flashU0(), bindings.flashV0(), bindings.flashU1(), bindings.flashV1(),
+                bindings.celestialsSlot(), bindings.endSkySlot(), bindings.cloudsSlot(), 0,
+                SkyAndCloudUniformsLayout.DEFAULT_CLOUD_CELL_SIZE,
+                SkyAndCloudUniformsLayout.DEFAULT_CLOUD_THICKNESS,
+                SkyAndCloudUniformsLayout.DEFAULT_SUN_HALF_EXTENT,
+                SkyAndCloudUniformsLayout.DEFAULT_MOON_HALF_EXTENT
+        );
+    }
+
+    /** Matches {@code SkyRenderer.renderSunMoonAndStars}: Y(-90 deg) then X(angleRad) on local +Y. */
+    static Vector3f celestialDirection(float angleRad) {
+        return new Matrix4f()
+                .rotateY((float) Math.toRadians(-90.0))
+                .rotateX(angleRad)
+                .transformDirection(new Vector3f(0.0f, 1.0f, 0.0f))
+                .normalize();
+    }
+
+    /** Matches {@code SkyRenderer.renderEndFlash}: Y(180 - yAngle) then X(-90 - xAngle) on local +Y. */
+    static Vector3f endFlashDirection(float xAngleDeg, float yAngleDeg) {
+        return new Matrix4f()
+                .rotateY((float) Math.toRadians(180.0f - yAngleDeg))
+                .rotateX((float) Math.toRadians(-90.0f - xAngleDeg))
+                .transformDirection(new Vector3f(0.0f, 1.0f, 0.0f))
+                .normalize();
+    }
+
+    private static double wrapPeriod(double value, double period) {
+        double m = value - Math.floor(value / period) * period;
+        return m >= period ? 0.0 : m;
+    }
+
+    private static int resolveSimpleTextureSlot(
+            Minecraft mc, BindlessTextureRegistry registry, String key, Identifier id, GpuSampler sampler) {
+        AbstractTexture tex = mc.getTextureManager().getTexture(id);
+        return tex != null ? registerBindlessTexture(registry, key, tex.getTextureView(), sampler)
+                : SkyAndCloudUniformsLayout.NO_TEX_SLOT;
+    }
+
+    private static int registerBindlessTexture(
+            BindlessTextureRegistry registry, String key, GpuTextureView view, GpuSampler sampler) {
+        long viewHandle = view instanceof VulkanGpuTextureView vkView ? vkView.vkImageView() : 0L;
+        long samplerHandle = sampler instanceof VulkanGpuSampler vkSampler ? vkSampler.vkSampler() : 0L;
+        if (viewHandle == 0L || samplerHandle == 0L) {
+            return SkyAndCloudUniformsLayout.NO_TEX_SLOT;
+        }
+        int slot = registry.registerOrUpdate(key, viewHandle, samplerHandle);
+        return slot == BindlessTextureRegistry.BLOCK_ATLAS_SLOT
+                ? SkyAndCloudUniformsLayout.NO_TEX_SLOT
+                : slot;
+    }
+}

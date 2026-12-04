@@ -33,7 +33,7 @@ final class VulkanFrameDescriptorBinder {
     static boolean isKnownDescriptorBinding(DescriptorPlan.BindingType type, String name) {
         return switch (type) {
             case STORAGE_BUFFER -> switch (name) {
-                case "uFrame", "uShading", "visBuffer", "tileCounts", "diagCounters",
+                case "uFrame", "uShading", "uSkyCloud", "visBuffer", "tileCounts", "diagCounters",
                      "setupCountBuf", "indirectArgs", "tileTotalCounts", "occludedQuads",
                      "sectionMetas", "quads", "sectionOrder", "rasterQuads", "quadTileRects",
                      "occludedList", "staticGeneralQuads", "staticGeneralLodSidecars", "dynamicGeneralQuads", "materials",
@@ -58,8 +58,9 @@ final class VulkanFrameDescriptorBinder {
         ViewportResourceSet vr = ctx.vr();
         long fallback = vr.visBuffer().buffer();
         return switch (name) {
-            case "uFrame" -> runtime.activeFrameUniforms().buffer();
-            case "uShading" -> runtime.activeShadingUniforms().buffer();
+            case "uFrame" -> ctx.frameUniformsBuffer();
+            case "uShading" -> ctx.shadingUniformsBuffer();
+            case "uSkyCloud" -> runtime.activeSkyCloudUniforms().buffer();
             case "visBuffer" -> fallback;
             case "tileCounts" -> vr.tileCounts().buffer();
             case "diagCounters" -> vr.diagCounters().buffer();

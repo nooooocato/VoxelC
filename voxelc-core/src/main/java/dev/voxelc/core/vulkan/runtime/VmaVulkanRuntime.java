@@ -172,6 +172,21 @@ public final class VmaVulkanRuntime implements ArenaPoolBackend, AutoCloseable {
         return viewportResources.shadingUniforms(activeUniformSlot);
     }
 
+    /** @return active frame's {@code skyCloudUniforms} buffer (triple-buffered on ReBAR). */
+    public GpuBuffer activeSkyCloudUniforms() {
+        return viewportResources.skyCloudUniforms(activeUniformSlot);
+    }
+
+    /** @return active frame's isolated {@code handFrameUniforms} buffer for First-Person Hand sub-frame. */
+    public GpuBuffer activeHandFrameUniforms() {
+        return viewportResources.handFrameUniforms(activeUniformSlot);
+    }
+
+    /** @return active frame's isolated {@code handShadingUniforms} buffer for First-Person Hand sub-frame. */
+    public GpuBuffer activeHandShadingUniforms() {
+        return viewportResources.handShadingUniforms(activeUniformSlot);
+    }
+
     /** @return active {@code sectionOrder} buffer (triple-buffered on ReBAR, retaining last written slot on clean frames). */
     public GpuBuffer activeSectionOrder() {
         return viewportResources.sectionOrder(activeSectionOrderSlot);

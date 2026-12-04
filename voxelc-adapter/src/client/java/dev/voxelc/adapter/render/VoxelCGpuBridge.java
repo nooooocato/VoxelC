@@ -3,6 +3,7 @@ package dev.voxelc.adapter.render;
 import com.mojang.blaze3d.pipeline.RenderTarget;
 import dev.voxelc.adapter.backend.RenderpearlCameraExtractor;
 import dev.voxelc.adapter.backend.RenderpearlResolveBridge;
+import dev.voxelc.adapter.backend.SkyAndCloudExtractor;
 import dev.voxelc.adapter.port.ResolveTargetPort;
 import dev.voxelc.adapter.world.BlockMaterialRegistry;
 import dev.voxelc.adapter.world.TerrainCoordinator;
@@ -14,6 +15,7 @@ import dev.voxelc.core.config.TerrainConfig;
 import dev.voxelc.core.layout.FrameUniformsLayout;
 import dev.voxelc.core.layout.PrimId;
 import dev.voxelc.core.layout.ShadingUniformsLayout;
+import dev.voxelc.core.layout.SkyAndCloudUniformsLayout;
 import dev.voxelc.compiler.cache.ShaderArtifactCache;
 import dev.voxelc.core.vulkan.compute.SectionFrustumCuller;
 import dev.voxelc.core.vulkan.compute.SectionSortOrder;
@@ -47,6 +49,12 @@ final class VoxelCGpuBridge implements AutoCloseable {
     private final ByteBuffer frameUniformsBuf =
             ByteBuffer.allocateDirect(FrameUniformsLayout.BYTE_SIZE).order(ByteOrder.LITTLE_ENDIAN);
     private final ByteBuffer shadingUniformsBuf =
+            ByteBuffer.allocateDirect(ShadingUniformsLayout.BYTE_SIZE).order(ByteOrder.LITTLE_ENDIAN);
+    private final ByteBuffer skyCloudUniformsBuf =
+            ByteBuffer.allocateDirect(SkyAndCloudUniformsLayout.BYTE_SIZE).order(ByteOrder.LITTLE_ENDIAN);
+    private final ByteBuffer handFrameUniformsBuf =
+            ByteBuffer.allocateDirect(FrameUniformsLayout.BYTE_SIZE).order(ByteOrder.LITTLE_ENDIAN);
+    private final ByteBuffer handShadingUniformsBuf =
             ByteBuffer.allocateDirect(ShadingUniformsLayout.BYTE_SIZE).order(ByteOrder.LITTLE_ENDIAN);
     private final SectionUploadController sectionUploadController = new SectionUploadController();
 
@@ -371,6 +379,18 @@ final class VoxelCGpuBridge implements AutoCloseable {
         renderpearlSyncMaterials();
         registrySync.syncBlockAtlasPin(atlas.imageViewHandle(), atlas.samplerHandle());
         registrySync.reclaimRetiredBindlessSlots(frameIndex);
+        ByteBuffer activeSkyCloudBuf = null;
+        if (mode.isShaded() && !diffCompare) {
+            SkyAndCloudExtractor.CapturedSkyCloudState skyState = SkyAndCloudExtractor.latestState();
+            SkyAndCloudExtractor.SkyTextureBindings skyTex = SkyAndCloudExtractor.resolveTextures(
+                    registrySync, skyState != null ? skyState.moonPhaseName() : null);
+            SkyAndCloudUniformsLayout.SkyAndCloudUniforms skyUniforms =
+                    SkyAndCloudExtractor.buildUniforms(camFrame, skyState, skyTex);
+            skyCloudUniformsBuf.clear();
+            SkyAndCloudUniformsLayout.writeTo(skyUniforms, skyCloudUniformsBuf, 0);
+            skyCloudUniformsBuf.position(0).limit(SkyAndCloudUniformsLayout.BYTE_SIZE);
+            activeSkyCloudBuf = skyCloudUniformsBuf;
+        }
         registrySync.endDynamicFrameAndUpload();
         final int dynamicQuadCount = registrySync.lastDynamicQuadCount();
         long dynamicBufHandle = dynamicQuadRing != null ? dynamicQuadRing.activeDeviceBufferHandle() : 0L;
@@ -392,6 +412,7 @@ final class VoxelCGpuBridge implements AutoCloseable {
                 dispatchedSections,
                 frameUniformsBuf,
                 shadingUniformsBuf,
+                activeSkyCloudBuf,
                 atlas.imageViewHandle(),
                 atlas.samplerHandle(),
                 lightmap.imageViewHandle(),
@@ -453,6 +474,101 @@ final class VoxelCGpuBridge implements AutoCloseable {
                     "VoxelC dispatched first live Vulkan compute + resolve frame ({}x{}, mode={}, residentSections={}).",
                     w, h, mode.name(), residentSections());
         }
+    }
+
+    /**
+     * Executes an isolated Stream 2 compute sub-frame for First-Person Hand rendering during
+     * {@code GameRenderer.render3dHud}, rasterizing {@code [handQuadOffset .. handQuadOffset + handQuadCount)}
+     * with {@code hudProjection} and resolving only non-transparent pixels onto {@code mainTarget}.
+     */
+    void executeHandSubFrame(
+            VkCommandBuffer cmd,
+            RenderTarget mainTarget,
+            long frameIndex,
+            DebugViewMode mode,
+            TerrainConfig config,
+            RenderpearlCameraExtractor.CapturedCameraFrame camFrame,
+            org.joml.Matrix4f hudProjection,
+            float elapsedSeconds,
+            int viewportWidth,
+            int viewportHeight,
+            int heavyTileChunkQuads,
+            int microMaxPixels,
+            int microCutoutMaxPixels,
+            int handQuadOffset,
+            int handQuadCount) {
+        if (handQuadCount <= 0
+                || runtime == null
+                || pipelines == null
+                || resolveBridge == null
+                || camFrame == null
+                || mainTarget == null
+                || closed
+                || !VulkanFrameExecutor.shouldRecordMode(mode)) {
+            return;
+        }
+        ViewportResourceSet vr = runtime.viewportResources();
+        if (vr == null) {
+            return;
+        }
+        if (!vr.hasInternalOverlayImages() && !resolveBridge.hasDirectLdrTarget()) {
+            vr = runtime.ensureInternalOverlayTargets();
+        }
+        int w = Math.max(1, viewportWidth);
+        int h = Math.max(1, viewportHeight);
+        int effectiveShaderModeId = mode.shaderModeId();
+        int frameFlags = FrameUniformsLayout.packFrameFlags(heavyTileChunkQuads);
+        float maxWorkItems = vr.sizing().maxWorkItemsPerBin();
+
+        FrameUniformsLayout.FrameUniforms handFrameUniforms = RenderpearlCameraExtractor.buildHandFrameUniforms(
+                camFrame, hudProjection, config, effectiveShaderModeId, frameFlags,
+                elapsedSeconds, maxWorkItems, microMaxPixels, microCutoutMaxPixels);
+        ShadingUniformsLayout.ShadingUniforms handShadingUniforms =
+                RenderpearlCameraExtractor.buildHandShadingUniforms(camFrame);
+
+        handFrameUniformsBuf.clear();
+        FrameUniformsLayout.writeTo(handFrameUniforms, handFrameUniformsBuf, 0);
+        handFrameUniformsBuf.position(0).limit(FrameUniformsLayout.BYTE_SIZE);
+
+        handShadingUniformsBuf.clear();
+        ShadingUniformsLayout.writeTo(handShadingUniforms, handShadingUniformsBuf, 0);
+        handShadingUniformsBuf.position(0).limit(ShadingUniformsLayout.BYTE_SIZE);
+
+        RenderpearlCameraExtractor.SamplerHandles atlas = RenderpearlCameraExtractor.unwrapBlockAtlas();
+        RenderpearlCameraExtractor.SamplerHandles lightmap = RenderpearlCameraExtractor.unwrapLightmap();
+        long dynamicBufHandle = dynamicQuadRing != null ? dynamicQuadRing.activeDeviceBufferHandle() : 0L;
+        long bindlessSetHandle = bindlessDescriptorSet != null ? bindlessDescriptorSet.descriptorSet() : 0L;
+        var outputTarget = resolveBridge.acquireComputeOutputTarget(
+                false, vr, runtime.viewportImagesInitialized());
+
+        VulkanFrameExecutor.recordDynamicSubFrame(
+                cmd,
+                pipelines,
+                runtime,
+                mode,
+                handFrameUniformsBuf,
+                handShadingUniformsBuf,
+                atlas.imageViewHandle(),
+                atlas.samplerHandle(),
+                lightmap.imageViewHandle(),
+                lightmap.samplerHandle(),
+                dynamicBufHandle,
+                handQuadOffset,
+                handQuadCount,
+                bindlessSetHandle,
+                outputTarget,
+                activeStrategies,
+                () -> {
+                    if (dynamicQuadRing != null) {
+                        dynamicQuadRing.flushPendingCopy(cmd);
+                    }
+                });
+
+        long internalColorImg = vr.overlayColor() != null ? vr.overlayColor().image() : 0L;
+        long internalDepthImg = vr.overlayDepth() != null ? vr.overlayDepth().image() : 0L;
+        resolveBridge.copyFromInternalOverlayIfNeeded(
+                cmd, internalColorImg, internalDepthImg, w, h, mode.writesDepth());
+        resolveBridge.resolveToMainTarget(mode, mainTarget);
     }
 
     int residentSections() {

@@ -48,12 +48,12 @@ class ComputeDispatchAndDescriptorPlanTest {
     }
 
     @Test
-    void definesAll13ComputePassesMatchingDualPsoPipeline() {
-        assertEquals(13, ComputePassId.values().length);
+    void definesAll14ComputePassesMatchingDualPsoPipeline() {
+        assertEquals(14, ComputePassId.values().length);
         assertPassSchema(ComputePassId.CLEAR, 8, 0, 0, 0, false);
         assertPassSchema(ComputePassId.QUAD_SETUP, 13, 1, 0, 0, false);
         assertPassSchema(ComputePassId.QUAD_SETUP_GENERAL, 16, 2, 0, 0, true);
-        assertPassSchema(ComputePassId.QUAD_SETUP_DYNAMIC, 11, 1, 0, 4, true);
+        assertPassSchema(ComputePassId.QUAD_SETUP_DYNAMIC, 11, 1, 0, 8, true);
         assertPassSchema(ComputePassId.TILE_PREFIX_SUM, 11, 0, 0, 0, false);
         assertPassSchema(ComputePassId.TILE_SCATTER, 5, 0, 0, 0, false);
         assertPassSchema(ComputePassId.RASTER_LARRABEE, 8, 0, 0, 0, false);
@@ -61,6 +61,7 @@ class ComputeDispatchAndDescriptorPlanTest {
         assertPassSchema(ComputePassId.HIZ_BUILD, 1, 0, 8, 24, false);
         assertPassSchema(ComputePassId.BLIT_VOXEL, 10, 2, 2, 0, false);
         assertPassSchema(ComputePassId.BLIT_GENERAL, 8, 2, 2, 0, true);
+        assertPassSchema(ComputePassId.ENV_SKY_CLOUDS, 3, 0, 2, 0, true);
         assertPassSchema(ComputePassId.DEBUG_BLIT, 7, 1, 2, 0, false);
         assertPassSchema(ComputePassId.RASTER_TRANSLUCENT, 12, 3, 2, 0, true);
 
@@ -93,7 +94,7 @@ class ComputeDispatchAndDescriptorPlanTest {
         assertEquals(List.of(oldClear), destroyed);
 
         registry.destroyAll();
-        assertEquals(14, destroyed.size());
+        assertEquals(15, destroyed.size());
     }
 
     @Test

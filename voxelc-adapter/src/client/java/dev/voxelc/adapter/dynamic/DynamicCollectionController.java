@@ -26,6 +26,7 @@ public final class DynamicCollectionController implements DynamicSubmissionPort 
     private volatile boolean particlesEnabled = true;
 
     private volatile boolean inWorld3D;
+    private volatile boolean inFirstPersonHand;
     private long activeFrameIndex = -1L;
 
     /**
@@ -48,6 +49,7 @@ public final class DynamicCollectionController implements DynamicSubmissionPort 
      */
     public void beginWorld3D(long frameIndex) {
         this.activeFrameIndex = frameIndex;
+        this.inFirstPersonHand = false;
         this.ringBuffer.beginFrame(frameIndex);
         this.inWorld3D = true;
     }
@@ -62,10 +64,36 @@ public final class DynamicCollectionController implements DynamicSubmissionPort 
         return this.ringBuffer.flushAndUpload();
     }
 
+    /**
+     * Opens the post-world first-person hand collection sub-window without resetting {@code ringBuffer}.
+     *
+     * @return starting quad index in the active ring slot where hand quads begin
+     */
+    public int beginFirstPersonHand() {
+        this.inFirstPersonHand = true;
+        return this.ringBuffer.quadCount();
+    }
+
+    /**
+     * Closes the first-person hand sub-window and uploads only {@code [startQuadIndex .. quadCount)}.
+     *
+     * @return number of hand bytes uploaded
+     */
+    public int endFirstPersonHandAndUpload(int startQuadIndex) {
+        this.inFirstPersonHand = false;
+        return this.ringBuffer.flushSubRangeAndUpload(startQuadIndex);
+    }
+
     @Override
     public boolean shouldIntercept(Category category) {
         Objects.requireNonNull(category, "category");
-        if (!inWorld3D || !dynamicStreamEnabled) {
+        if (!dynamicStreamEnabled) {
+            return false;
+        }
+        if (inFirstPersonHand) {
+            return category == Category.FIRST_PERSON_HAND && firstPersonHandEnabled;
+        }
+        if (!inWorld3D) {
             return false;
         }
         return switch (category) {

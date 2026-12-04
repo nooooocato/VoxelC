@@ -44,6 +44,23 @@ public final class DynamicQuadRingBuffer {
          * @param byteLength exact byte count ({@code quadCount * 80})
          */
         void uploadSlot(int ringSlot, ByteBuffer src, int byteLength);
+
+        /**
+         * Copies a contiguous sub-range ({@code byteOffset .. byteOffset + byteLength}) of an already-started
+         * ring slot into the device-local SSBO (used to append first-person hand quads after world flush).
+         *
+         * @param ringSlot   ring slot index {@code 0..2}
+         * @param src        little-endian staging slice for the sub-range
+         * @param byteOffset byte offset within {@code ringSlot}
+         * @param byteLength byte length of the sub-range
+         */
+        default void uploadSlotRange(int ringSlot, ByteBuffer src, int byteOffset, int byteLength) {
+            if (byteOffset == 0) {
+                uploadSlot(ringSlot, src, byteLength);
+                return;
+            }
+            throw new UnsupportedOperationException("uploadSlotRange with non-zero byteOffset requires override");
+        }
     }
 
     private final DynamicQuadRingBackend backend;
@@ -171,6 +188,32 @@ public final class DynamicQuadRingBuffer {
         }
         int bytes = quadCount * GeneralQuadLayout.BYTE_SIZE;
         backend.uploadSlot(currentSlot, ensureSlotBuffer(currentSlot).slice(0, bytes).order(ByteOrder.LITTLE_ENDIAN), bytes);
+        return bytes;
+    }
+
+    /**
+     * Uploads only the appended quad range {@code [startQuadIndex, quadCount)} without disturbing
+     * earlier quads already staged/dispatched earlier in the same frame.
+     *
+     * @param startQuadIndex starting quad index {@code >= 0}
+     * @return number of bytes uploaded ({@code 0} when empty)
+     */
+    public int flushSubRangeAndUpload(int startQuadIndex) {
+        if (startQuadIndex < 0 || startQuadIndex > quadCount) {
+            throw new IllegalArgumentException(
+                    "startQuadIndex must be in [0, " + quadCount + "], got " + startQuadIndex);
+        }
+        int subCount = quadCount - startQuadIndex;
+        if (subCount <= 0) {
+            return 0;
+        }
+        int byteOffset = startQuadIndex * GeneralQuadLayout.BYTE_SIZE;
+        int bytes = subCount * GeneralQuadLayout.BYTE_SIZE;
+        backend.uploadSlotRange(
+                currentSlot,
+                ensureSlotBuffer(currentSlot).slice(byteOffset, bytes).order(ByteOrder.LITTLE_ENDIAN),
+                byteOffset,
+                bytes);
         return bytes;
     }
 

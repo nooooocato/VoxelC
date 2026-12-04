@@ -1,5 +1,8 @@
 package dev.voxelc.core.vulkan.runtime;
 
+import dev.voxelc.core.layout.FrameUniformsLayout;
+import dev.voxelc.core.layout.ShadingUniformsLayout;
+import dev.voxelc.core.layout.SkyAndCloudUniformsLayout;
 import org.lwjgl.vulkan.VK10;
 
 /**
@@ -23,11 +26,44 @@ public record ViewportResourceSet(
         VmaVulkanRuntime.GpuBuffer indirectDispatchArgs,
         VmaVulkanRuntime.GpuBuffer[] frameUniformsRing,
         VmaVulkanRuntime.GpuBuffer[] shadingUniformsRing,
+        VmaVulkanRuntime.GpuBuffer[] skyCloudUniformsRing,
+        VmaVulkanRuntime.GpuBuffer[] handFrameUniformsRing,
+        VmaVulkanRuntime.GpuBuffer[] handShadingUniformsRing,
         VmaVulkanRuntime.GpuBuffer diagCounters,
         VmaVulkanRuntime.GpuImage hizPyramid,
         VmaVulkanRuntime.GpuImage overlayColor,
         VmaVulkanRuntime.GpuImage overlayDepth
 ) {
+    /** Backward-compatible 21-component constructor used by lazy-target unit tests. */
+    public ViewportResourceSet(
+            ViewportSizing sizing,
+            VmaVulkanRuntime.GpuBuffer visBuffer,
+            VmaVulkanRuntime.GpuBuffer tileCounts,
+            VmaVulkanRuntime.GpuBuffer tileOffsets,
+            VmaVulkanRuntime.GpuBuffer tileCursors,
+            VmaVulkanRuntime.GpuBuffer tileTotalCounts,
+            VmaVulkanRuntime.GpuBuffer tileQuadIndices,
+            VmaVulkanRuntime.GpuBuffer activeTileWorkList,
+            VmaVulkanRuntime.GpuBuffer rasterQuads,
+            VmaVulkanRuntime.GpuBuffer quadTileRects,
+            VmaVulkanRuntime.GpuBuffer setupCountBuf,
+            VmaVulkanRuntime.GpuBuffer occludedSectionList,
+            VmaVulkanRuntime.GpuBuffer occludedQuads,
+            VmaVulkanRuntime.GpuBuffer[] sectionOrderRing,
+            VmaVulkanRuntime.GpuBuffer indirectDispatchArgs,
+            VmaVulkanRuntime.GpuBuffer[] frameUniformsRing,
+            VmaVulkanRuntime.GpuBuffer[] shadingUniformsRing,
+            VmaVulkanRuntime.GpuBuffer diagCounters,
+            VmaVulkanRuntime.GpuImage hizPyramid,
+            VmaVulkanRuntime.GpuImage overlayColor,
+            VmaVulkanRuntime.GpuImage overlayDepth
+    ) {
+        this(sizing, visBuffer, tileCounts, tileOffsets, tileCursors, tileTotalCounts,
+                tileQuadIndices, activeTileWorkList, rasterQuads, quadTileRects, setupCountBuf,
+                occludedSectionList, occludedQuads, sectionOrderRing, indirectDispatchArgs,
+                frameUniformsRing, shadingUniformsRing, null, null, null,
+                diagCounters, hizPyramid, overlayColor, overlayDepth);
+    }
     /** Returns the default (slot 0) {@code sectionOrder} buffer. */
     public VmaVulkanRuntime.GpuBuffer sectionOrder() {
         return sectionOrderRing[0];
@@ -58,6 +94,21 @@ public record ViewportResourceSet(
         return shadingUniformsRing[Math.floorMod(slot, shadingUniformsRing.length)];
     }
 
+    /** Returns the {@code skyCloudUniforms} buffer for the given frame ring slot. */
+    public VmaVulkanRuntime.GpuBuffer skyCloudUniforms(int slot) {
+        return skyCloudUniformsRing[Math.floorMod(slot, skyCloudUniformsRing.length)];
+    }
+
+    /** Returns the {@code handFrameUniforms} buffer for the given frame ring slot. */
+    public VmaVulkanRuntime.GpuBuffer handFrameUniforms(int slot) {
+        return handFrameUniformsRing[Math.floorMod(slot, handFrameUniformsRing.length)];
+    }
+
+    /** Returns the {@code handShadingUniforms} buffer for the given frame ring slot. */
+    public VmaVulkanRuntime.GpuBuffer handShadingUniforms(int slot) {
+        return handShadingUniformsRing[Math.floorMod(slot, handShadingUniformsRing.length)];
+    }
+
     /** Returns whether both lazy internal overlay images have been allocated. */
     public boolean hasInternalOverlayImages() {
         return overlayColor != null && overlayDepth != null;
@@ -71,7 +122,8 @@ public record ViewportResourceSet(
                 sizing, visBuffer, tileCounts, tileOffsets, tileCursors, tileTotalCounts,
                 tileQuadIndices, activeTileWorkList, rasterQuads, quadTileRects, setupCountBuf,
                 occludedSectionList, occludedQuads, sectionOrderRing, indirectDispatchArgs,
-                frameUniformsRing, shadingUniformsRing, diagCounters, hizPyramid,
+                frameUniformsRing, shadingUniformsRing, skyCloudUniformsRing,
+                handFrameUniformsRing, handShadingUniformsRing, diagCounters, hizPyramid,
                 newOverlayColor, newOverlayDepth);
     }
 
@@ -80,7 +132,8 @@ public record ViewportResourceSet(
                 newSizing, visBuffer, tileCounts, tileOffsets, tileCursors, tileTotalCounts,
                 tileQuadIndices, activeTileWorkList, rasterQuads, quadTileRects, setupCountBuf,
                 occludedSectionList, occludedQuads, sectionOrderRing, indirectDispatchArgs,
-                frameUniformsRing, shadingUniformsRing, diagCounters, newHizPyramid,
+                frameUniformsRing, shadingUniformsRing, skyCloudUniformsRing,
+                handFrameUniformsRing, handShadingUniformsRing, diagCounters, newHizPyramid,
                 null, null);
     }
 
@@ -114,6 +167,9 @@ public record ViewportResourceSet(
                 runtime.createDeviceBuffer(ssboSizing.indirectDispatchArgsBytes(), indirectAndSsbo),
                 runtime.createBarPreferredRing(ssboSizing.frameUniformsBytes(), uniformAndSsbo),
                 runtime.createBarPreferredRing(ssboSizing.shadingUniformsBytes(), uniformAndSsbo),
+                runtime.createBarPreferredRing(SkyAndCloudUniformsLayout.BYTE_SIZE, uniformAndSsbo),
+                runtime.createBarPreferredRing(FrameUniformsLayout.BYTE_SIZE, uniformAndSsbo),
+                runtime.createBarPreferredRing(ShadingUniformsLayout.BYTE_SIZE, uniformAndSsbo),
                 runtime.createDeviceBuffer(ssboSizing.diagCountersBytes(), diagFlags),
                 runtime.createImageWithViews(
                         VK10.VK_FORMAT_R32_SFLOAT, width, height, viewSizing.hiZMipCount(), effectiveMinmax),
@@ -144,6 +200,9 @@ public record ViewportResourceSet(
         runtime.destroyBuffer(vr.indirectDispatchArgs());
         destroyBufferRing(runtime, vr.frameUniformsRing());
         destroyBufferRing(runtime, vr.shadingUniformsRing());
+        destroyBufferRing(runtime, vr.skyCloudUniformsRing());
+        destroyBufferRing(runtime, vr.handFrameUniformsRing());
+        destroyBufferRing(runtime, vr.handShadingUniformsRing());
         runtime.destroyBuffer(vr.diagCounters());
     }
 

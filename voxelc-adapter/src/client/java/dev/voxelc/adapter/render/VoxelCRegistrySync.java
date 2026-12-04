@@ -69,10 +69,23 @@ public final class VoxelCRegistrySync {
         Objects.requireNonNull(dynamicBackend, "dynamicBackend");
         this.liveDynamicBackend = dynamicBackend;
         this.dynamicQuadRing = new DynamicQuadRingBuffer(
-                (slot, src, len) -> {
-                    DynamicQuadRingBuffer.DynamicQuadRingBackend active = this.liveDynamicBackend;
-                    if (active != null) {
-                        active.uploadSlot(slot, src, len);
+                new DynamicQuadRingBuffer.DynamicQuadRingBackend() {
+                    @Override
+                    public void uploadSlot(int slot, ByteBuffer src, int len) {
+                        DynamicQuadRingBuffer.DynamicQuadRingBackend active =
+                                VoxelCRegistrySync.this.liveDynamicBackend;
+                        if (active != null) {
+                            active.uploadSlot(slot, src, len);
+                        }
+                    }
+
+                    @Override
+                    public void uploadSlotRange(int slot, ByteBuffer src, int byteOffset, int len) {
+                        DynamicQuadRingBuffer.DynamicQuadRingBackend active =
+                                VoxelCRegistrySync.this.liveDynamicBackend;
+                        if (active != null) {
+                            active.uploadSlotRange(slot, src, byteOffset, len);
+                        }
                     }
                 },
                 DEFAULT_DYNAMIC_CAPACITY_QUADS);
@@ -238,6 +251,16 @@ public final class VoxelCRegistrySync {
         this.lastDynamicQuadCount = count;
         this.lastDynamicUploadBytes = bytes;
         return bytes;
+    }
+
+    /** Opens the first-person hand Stream 2 sub-window and returns its starting quad offset. */
+    public int beginFirstPersonHand() {
+        return dynamicCollectionController.beginFirstPersonHand();
+    }
+
+    /** Closes the hand sub-window and uploads only the newly appended hand quads. */
+    public int endFirstPersonHandAndUpload(int startQuadIndex) {
+        return dynamicCollectionController.endFirstPersonHandAndUpload(startQuadIndex);
     }
 
     /** @return quad count uploaded during the most recent {@link #endDynamicFrameAndUpload()}. */

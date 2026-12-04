@@ -65,9 +65,23 @@ public final class Stream2FeatureCapture {
     ) {
     }
 
+    /** Active Stream 2 collection phase. */
+    private enum CapturePhase {
+        NONE,
+        WORLD_3D,
+        FIRST_PERSON_HAND
+    }
+
+    /** Sub-range of {@link dev.voxelc.core.arena.DynamicQuadRingBuffer} captured during hand rendering. */
+    public record HandCaptureRange(int quadOffset, int quadCount) {
+        /** Empty hand capture range. */
+        public static final HandCaptureRange EMPTY = new HandCaptureRange(0, 0);
+    }
+
     private static volatile VoxelCRegistrySync activeSync;
-    private static volatile boolean captureActive;
+    private static volatile CapturePhase capturePhase = CapturePhase.NONE;
     private static volatile boolean suppressVanillaDraws;
+    private static volatile int handStartQuadOffset;
     private static final List<MinecraftDynamicVertexConsumer> consumerPool = new ArrayList<>();
     private static final Map<RenderType, MinecraftDynamicVertexConsumer> activeByRenderType = new IdentityHashMap<>();
     private static final Map<RenderType, BatchConfig> renderTypeConfigCache = new IdentityHashMap<>();
@@ -88,10 +102,39 @@ public final class Stream2FeatureCapture {
      */
     public static void beginFrame(VoxelCRegistrySync sync, long frameIndex, boolean suppressVanilla) {
         if (sync == null || !sync.isBindlessBackendAttached()) {
-            captureActive = false;
+            capturePhase = CapturePhase.NONE;
             suppressVanillaDraws = false;
             return;
         }
+        syncCachesAndResetConsumers(sync);
+        suppressVanillaDraws = suppressVanilla;
+        activeByRenderType.clear();
+        usedConsumersThisFrame = 0;
+        handStartQuadOffset = 0;
+        sync.beginDynamicFrame(frameIndex);
+        capturePhase = CapturePhase.WORLD_3D;
+    }
+
+    /**
+     * Opens the post-world First-Person Hand capture sub-window in {@code GameRenderer.renderItemInHand}
+     * without clearing world Stream 2 quads recorded earlier in the same frame.
+     */
+    public static int beginHandFrame(VoxelCRegistrySync sync, boolean suppressVanilla) {
+        if (sync == null || !sync.isBindlessBackendAttached() || particleConsumer == null) {
+            capturePhase = CapturePhase.NONE;
+            suppressVanillaDraws = false;
+            return 0;
+        }
+        syncCachesAndResetConsumers(sync);
+        suppressVanillaDraws = suppressVanilla;
+        activeByRenderType.clear();
+        usedConsumersThisFrame = 0;
+        handStartQuadOffset = sync.beginFirstPersonHand();
+        capturePhase = CapturePhase.FIRST_PERSON_HAND;
+        return handStartQuadOffset;
+    }
+
+    private static void syncCachesAndResetConsumers(VoxelCRegistrySync sync) {
         if (activeSync != sync || sync.bindlessGeneration() != cachedBindlessGeneration) {
             if (activeSync != sync) {
                 consumerPool.clear();
@@ -101,21 +144,37 @@ public final class Stream2FeatureCapture {
             cachedBindlessGeneration = sync.bindlessGeneration();
         }
         activeSync = sync;
-        suppressVanillaDraws = suppressVanilla;
-        activeByRenderType.clear();
-        usedConsumersThisFrame = 0;
-        sync.beginDynamicFrame(frameIndex);
         if (particleConsumer == null) {
             particleConsumer = new MinecraftDynamicVertexConsumer(sync.dynamicQuadRing());
         }
-        captureActive = true;
     }
 
     /**
-     * Flushes any trailing buffered vertex and closes the per-frame capture window before GPU execution.
+     * Flushes trailing buffered vertices and closes the active capture window before GPU execution.
      */
     public static void finishCaptureForFrame() {
-        captureActive = false;
+        capturePhase = CapturePhase.NONE;
+        flushAndResetActiveConsumers();
+    }
+
+    /**
+     * Flushes trailing hand vertices, uploads {@code [offset .. offset + count)} to the GPU ring,
+     * and closes the hand capture window so {@code ScreenEffectRenderer} afterward runs untouched.
+     */
+    public static HandCaptureRange finishHandCaptureAndUpload() {
+        capturePhase = CapturePhase.NONE;
+        flushAndResetActiveConsumers();
+        VoxelCRegistrySync sync = activeSync;
+        if (sync == null) {
+            return HandCaptureRange.EMPTY;
+        }
+        int start = handStartQuadOffset;
+        sync.endFirstPersonHandAndUpload(start);
+        int count = Math.max(0, sync.dynamicQuadRing().quadCount() - start);
+        return new HandCaptureRange(start, count);
+    }
+
+    private static void flushAndResetActiveConsumers() {
         for (int i = 0; i < usedConsumersThisFrame && i < consumerPool.size(); i++) {
             consumerPool.get(i).endFrame();
         }
@@ -140,16 +199,17 @@ public final class Stream2FeatureCapture {
         invalidateRenderTypeCache();
         particleConsumer = null;
         suppressVanillaDraws = false;
+        handStartQuadOffset = 0;
     }
 
-    /** @return {@code true} if Stream 2 capture is currently active inside 3D world rendering. */
+    /** @return {@code true} if Stream 2 capture is currently active inside 3D world or hand rendering. */
     public static boolean isCaptureActive() {
-        return captureActive && activeSync != null && particleConsumer != null;
+        return capturePhase != CapturePhase.NONE && activeSync != null && particleConsumer != null;
     }
 
     /** @return {@code true} when captured Stream 2 draws should suppress vanilla rendering. */
     public static boolean shouldSuppressVanillaDraws() {
-        return captureActive && suppressVanillaDraws;
+        return capturePhase != CapturePhase.NONE && suppressVanillaDraws;
     }
 
     /**
@@ -300,7 +360,10 @@ public final class Stream2FeatureCapture {
             return null;
         }
         VoxelCRegistrySync sync = activeSync;
-        if (sync == null || !sync.dynamicCollectionController().shouldIntercept(DynamicSubmissionPort.Category.ENTITY)) {
+        DynamicSubmissionPort.Category category = capturePhase == CapturePhase.FIRST_PERSON_HAND
+                ? DynamicSubmissionPort.Category.FIRST_PERSON_HAND
+                : DynamicSubmissionPort.Category.ENTITY;
+        if (sync == null || !sync.dynamicCollectionController().shouldIntercept(category)) {
             return null;
         }
         if (sync.bindlessGeneration() != cachedBindlessGeneration) {

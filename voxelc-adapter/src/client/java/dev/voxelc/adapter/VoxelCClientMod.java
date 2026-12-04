@@ -261,6 +261,41 @@ public final class VoxelCClientMod implements ClientModInitializer {
         return ctrl.isVanillaSuppressionEffective();
     }
 
+    /**
+     * Returns whether Vanilla {@link net.minecraft.client.renderer.SkyRenderer} and
+     * {@link net.minecraft.client.renderer.CloudRenderer} should be suppressed in favor of VoxelC's
+     * {@code ENV_SKY_CLOUDS} compute pass.
+     */
+    public static boolean isGpuSkyCloudsSuppressed() {
+        VoxelCControlController ctrl = controller;
+        return ctrl != null && ctrl.viewMode().isShaded() && isVanillaTerrainRenderSuppressed();
+    }
+
+    /**
+     * Returns whether Vanilla First-Person Hand rendering should be intercepted and rendered by
+     * VoxelC's Stream 2 isolated hand sub-frame.
+     */
+    public static boolean isVanillaHandRenderSuppressed() {
+        VoxelCControlController ctrl = controller;
+        return ctrl != null && ctrl.viewMode().isEnabled() && isVanillaTerrainRenderSuppressed();
+    }
+
+    /** Called at {@code GameRenderer.renderItemInHand} HEAD. */
+    public static void onBeginFirstPersonHand() {
+        VoxelCLiveRenderer renderer = liveRenderer;
+        if (renderer != null) {
+            renderer.beginFirstPersonHand(isVanillaHandRenderSuppressed());
+        }
+    }
+
+    /** Called at {@code GameRenderer.renderItemInHand} RETURN. */
+    public static void onEndFirstPersonHand() {
+        VoxelCLiveRenderer renderer = liveRenderer;
+        if (renderer != null) {
+            renderer.endFirstPersonHand();
+        }
+    }
+
     /** Called at {@code LevelRenderer.render} HEAD right after camera state capture. */
     public static void onBeforeLevelRenderFrame() {
         VoxelCLiveRenderer renderer = liveRenderer;

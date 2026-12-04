@@ -12,6 +12,7 @@ import common.shading_common;
 struct DynamicSetupPushConstants
 {
     uint dynamicQuadCount;
+    uint dynamicQuadOffset;
 };
 
 [[vk::push_constant]] ConstantBuffer<DynamicSetupPushConstants> pc;
@@ -57,9 +58,10 @@ void quadSetupDynamicMain(uint3 tid : SV_DispatchThreadID)
     }
 
     let frame = uFrame[0];
-    let gq = uDynamicGeneralQuads[idx];
+    let quadIndex = pc.dynamicQuadOffset + idx;
+    let gq = uDynamicGeneralQuads[quadIndex];
     let renderLayer = getGeneralRenderLayer(gq);
-    let primId = packDynamicPrimId(idx);
+    let primId = packDynamicPrimId(quadIndex);
 
     let pre = preSetupClipQuad(
         gq.origin,

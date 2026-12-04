@@ -95,7 +95,7 @@ public enum ComputePassId {
                     .ssbo("materials")
                     .ssbo("cutoutAlphaMasks")
                     .sampler("uBlockAtlas")
-                    .pushConstants(4)
+                    .pushConstants(8)
                     .bindlessSet1(true)
                     .build()
     ),
@@ -236,6 +236,21 @@ public enum ComputePassId {
                     .ssbo("dynamicGeneralQuads")
                     .sampler("uBlockAtlas")
                     .sampler("uLightmap")
+                    .storageImage("uOutColor")
+                    .storageImage("uOutDepth")
+                    .pushConstants(0)
+                    .bindlessSet1(true)
+                    .build()
+    ),
+
+    ENV_SKY_CLOUDS(
+            "passes/sky_and_clouds.slang",
+            "skyAndCloudsMain",
+            false,
+            DescriptorPlan.builder()
+                    .ssbo("uFrame")
+                    .ssbo("uShading")
+                    .ssbo("uSkyCloud")
                     .storageImage("uOutColor")
                     .storageImage("uOutDepth")
                     .pushConstants(0)

@@ -7,10 +7,10 @@
   - [x] Document `voxelc-texture` module and `org.lwjgl:lwjgl-ktx:3.4.3` (Khronos `libktx` KTX2 + Basis Universal UASTC/ETC1S encode & multi-platform BC7/BC4/ASTC/EAC/RGBA8 transcode) in `conductor/tech-stack.md`
   - [x] Add `voxelc-texture` module skeleton to `settings.gradle` and register `lwjgl-ktx` (+ platform natives) in `gradle/libs.versions.toml`
   - [x] Write Gradle module-boundary & compilation smoke test verifying `voxelc-texture` has zero Vulkan/MC/Fabric dependencies
-- [~] Task: `voxelc-api` Mod Texture Registration SPI (Pure JDK 25)
-  - [ ] Write failing unit tests in `voxelc-api` for `SpriteRegistration`, `SpriteCompressionProfile` (`LOSSLESS`, `UASTC`, `ETC1S`), and no-op default `TextureRegistryApi`
-  - [ ] Implement pure-Java `SpriteRegistration`, `SpriteCompressionProfile`, and `TextureRegistryApi` in `voxelc-api` (JDK 25 stdlib only)
-- [ ] Task: GPU Binary Struct Layouts & `v2_types.slang` De-Overloading
+- [x] Task: `voxelc-api` Mod Texture Registration SPI (Pure JDK 25) (2b16792)
+  - [x] Write failing unit tests in `voxelc-api` for `SpriteRegistration`, `SpriteCompressionProfile` (`LOSSLESS`, `UASTC`, `ETC1S`), and no-op default `TextureRegistryApi`
+  - [x] Implement pure-Java `SpriteRegistration`, `SpriteCompressionProfile`, and `TextureRegistryApi` in `voxelc-api` (JDK 25 stdlib only)
+- [~] Task: GPU Binary Struct Layouts & `v2_types.slang` De-Overloading
   - [ ] Write failing Java serialization round-trip tests and SPIR-V 1.5 `ArrayStride` contract tests for updated `MaterialEntryLayout` (32B), `MaterialVariantLayout` (24B with `colorTexHandle`), `DynamicAnimFrameLayout` (32B with `ANIM_FLAG_LAYER_MODE`), cleaned `GeneralQuadLayout` (80B: `[11] hasBakedVertexLight`, `[12] isTriangle`, `[13] hasLodSidecar`, `[31:16] materialId / Tier B bindlessSlot`, `+76 auxFlags`), `StaticGeneralLodSidecarLayout` (8B), and `MacroMaskHeaderLayout` (16B)
   - [ ] Update Java layout/codec classes in `voxelc-core` and matching structs/bitfield helpers (`resolveGeneralTexHandle`, `StaticGeneralLodSidecar`, `MacroMaskHeader`) in `shaders/common/v2_types.slang`
   - [ ] Wire `StaticGeneralLodSidecar` parallel buffer into `quad_setup_general.slang` & persistent arena uploaders so `blit_general` and `raster_translucent` incur zero sidecar bandwidth

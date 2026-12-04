@@ -6,17 +6,17 @@
 - [x] Task: 绑定 `staticGeneralLodSidecars`、移除 `RASTER_TRANSLUCENT` 死 `uHiZSampler` 并恢复精确 `pid` 门控 (580aeb4)
   - [x] 编写失败 Shader 契约测试（升级 `ShaderDescriptorBindingParityTest` 校验 SPIR-V `OpName`）覆盖：清晰 `glass_inner` 不被错误实心化、水流与染色玻璃各自独立 `solidifyDist`、非树叶外壳 Cutout 不触发 4–6× 孔洞 RGB 回退、`RASTER_TRANSLUCENT` Set 0 保持 `< 19` 绑定
   - [x] 更新 `ComputePassId`（`BLIT_GENERAL`、`DEBUG_BLIT`、`RASTER_TRANSLUCENT` 加 `staticGeneralLodSidecars`，`RASTER_TRANSLUCENT` 删 0 引用的 `hiZSampler`），在 `resolveGeneralQuad*` 内以 `!isDynamic && hasGeneralLodSidecar(gq)`（配合 `WaveReadLaneFirst` 合并）单次读取并按值传递 `sidecarLodMeta`，删除 `cutout_lod.slang` 1..15 全表扫描并恢复 `isSidecarSolidifyPreblend` / `LOD_ACTION_HOLE_RGB_FALLBACK` / `ALPHA_CUTOFF_0_1` 门控
-- [~] Task: 通过 `RasterQuad` 4-bit `span` 统一 `quad_setup_general` / `raster_larrabee` / `blit_general` / `debug_blit` 拉伸链
-  - [~] 编写失败契约测试覆盖拉伸链（`span = 1..4`）在 `quad_setup_general` 微图元、`raster_larrabee` Cutout Alpha 测试、`blit_general` 着色（含跨 3 格的 `sectionLocalPos` 光照与 `camRelPos` 雾坐标精确性及统一 `capAniso = !isStretched`）与 `debug_blit` 线框的一致性
-  - [ ] 在 `RasterQuad.rasterFlags[22:19]`（清理 0 调用 `getRasterMaterialId`）与 `QuadHomography` 编码 `(spanU - 1, spanV - 1)`，同步更新 `blit_general` / `debug_blit` 中拉伸后的 `(gq.origin, gq.edgeU, gq.edgeV, originCamRel)`，删除 `uv < 0 || uv > 1` 猜测补丁、死分支 `!inUnitUv` 与废弃 `applyStream1ChainStretchIfNeeded` / `resolveActiveGeneralQuadCount`
-- [ ] Task: Phase Verification & Checkpoint (Refer to `conductor/workflow.md`)
-  - [ ] 运行 `ShaderDescriptorBindingParityTest` 与 `ShaderStaticMetricsReportTest`（确认 `BLIT_GENERAL <= 76`、`RASTER_TRANSLUCENT <= 96`、全 Pass `0/0` spill）
+- [x] Task: 通过 `RasterQuad` 4-bit `span` 统一 `quad_setup_general` / `raster_larrabee` / `blit_general` / `debug_blit` 拉伸链 (77fe82f)
+  - [x] 编写失败契约测试覆盖拉伸链（`span = 1..4`）在 `quad_setup_general` 微图元、`raster_larrabee` Cutout Alpha 测试、`blit_general` 着色（含跨 3 格的 `sectionLocalPos` 光照与 `camRelPos` 雾坐标精确性及统一 `capAniso = !isStretched`）与 `debug_blit` 线框的一致性
+  - [x] 在 `RasterQuad.rasterFlags[22:19]`（清理 0 调用 `getRasterMaterialId`）与 `QuadHomography` 编码 `(spanU - 1, spanV - 1)`，同步更新 `blit_general` / `debug_blit` 中拉伸后的 `(gq.origin, gq.edgeU, gq.edgeV, originCamRel)`，删除 `uv < 0 || uv > 1` 猜测补丁、死分支 `!inUnitUv` 与废弃 `applyStream1ChainStretchIfNeeded` / `resolveActiveGeneralQuadCount`
+- [x] Task: Phase Verification & Checkpoint (Refer to `conductor/workflow.md`) [checkpoint: 77fe82f]
+  - [x] 运行 `ShaderDescriptorBindingParityTest` 与 `ShaderStaticMetricsReportTest`（确认 `BLIT_GENERAL <= 76`、`RASTER_TRANSLUCENT <= 96`、全 Pass `0/0` spill）
 
 ## Phase 2: Slang `common/` 全员 `< 600` 行正交拆分、去重与苦力怕/TNT 白闪保护
 *Goal: 将 `v2_types`、`cutout_lod`、`shading_common`、`quad_setup_common` 全部正交拆至 `< 600` 行，保持 `api/voxelc_api.slang` 兼容且不丢失白闪动画强度。*
 
-- [ ] Task: 净化 `v2_types.slang`（701 行 → `< 600` 行）、保护白闪强度并去重 `material_eval.slang`
-  - [ ] 编写契约测试验证 `getGeneralOverlayFlags` `[19:16]` 与新增 `getGeneralWhiteFlashIntensity` `[23:20]` 共同驱动 `applyDynamicOverlay`（确保苦力怕/TNT 引信白闪不归零）
+- [~] Task: 净化 `v2_types.slang`（701 行 → `< 600` 行）、保护白闪强度并去重 `material_eval.slang`
+  - [~] 编写契约测试验证 `getGeneralOverlayFlags` `[19:16]` 与新增 `getGeneralWhiteFlashIntensity` `[23:20]` 共同驱动 `applyDynamicOverlay`（确保苦力怕/TNT 引信白闪不归零）
   - [ ] 将材质查表函数迁入 `material_eval.slang`、`DEBUG_MODE_*`/`DIAG_*` 迁入 `config.slang`、`SKY_*`/`SkyAndCloudUniforms` 迁入 `sky_types.slang`；在 `material_eval.slang` 抽取 `resolveTierALayers(...)` 消除 4× 重复并公开 `sampleTierBColor*` 删除 `sampleGeneralAlbedo*`
 - [ ] Task: 拆分 `cutout_lod.slang`（679 行）、`shading_common.slang`（756 行）与 `quad_setup_common.slang`（1209 行）
   - [ ] 将 1D 拉伸链拆为 `common/chain_lod.slang`；将 `shading_common.slang` 拆为 `lighting_fog.slang`、`general_quad_resolve.slang`（公开 `waveBroadcastGeneralQuad` 消除 `blit_general` 手写重复）与 `general_shading.slang`，保留薄 `__exported import` 门面 `shading_common.slang` 兼容 `api/voxelc_api.slang`；将 `quad_setup_common.slang` 拆出 `micro_quad_raster.slang` 与 `quad_clip_homography.slang`，确保 `shaders/common/*.slang` 全员 `< 600` 行

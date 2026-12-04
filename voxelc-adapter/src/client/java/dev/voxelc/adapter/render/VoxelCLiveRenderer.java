@@ -184,7 +184,8 @@ public final class VoxelCLiveRenderer implements AutoCloseable {
         this.startNanos = nanoTimeSupplier.getAsLong();
         this.shaderManager = new ShaderPipelineManager(compilerFactory, nanoTimeSupplier, artifactCache);
         this.gpuBridge = new VoxelCGpuBridge(sectionCompileHooks, skyAndCloudExtractor);
-        this.gpuBridge.registrySync().installSectionCompileHook(this.terrainCoordinator, this.sectionCompileHooks);
+        SectionCompileHooks.installCompileHook(
+                this.terrainCoordinator, this.sectionCompileHooks, this.gpuBridge.registrySync().cutoutAlphaMaskRegistry());
     }
 
     /** Returns the Stream 2 dynamic collection controller owned by the registry sync. */
@@ -424,6 +425,7 @@ public final class VoxelCLiveRenderer implements AutoCloseable {
      * @param chunkZ chunk Z
      */
     public void onChunkUnload(int chunkX, int chunkZ) {
+        terrainCoordinator.onChunkUnload(chunkX, chunkZ);
         gpuBridge.evictChunkColumn(chunkX, chunkZ);
         sectionCompileHooks.onChunkColumnUnload(chunkX, chunkZ);
         residentSections = gpuBridge.residentSections();

@@ -85,6 +85,7 @@ final class SectionUploadController {
         int camSecX = camFrame != null ? Math.floorDiv((int) Math.floor(camFrame.camPosX()), 16) : 0;
         int camSecZ = camFrame != null ? Math.floorDiv((int) Math.floor(camFrame.camPosZ()), 16) : 0;
         long stagingWatermarkBytes = (long) (runtime.stagingSlabCapacityBytes() * DEFAULT_STAGING_WATERMARK_RATIO);
+        long stagingCapacityBytes = runtime.stagingSlabCapacityBytes();
 
         boolean[] anyAdmitted = {false};
         int uploadedCount = drainWithDualBudget(
@@ -92,6 +93,7 @@ final class SectionUploadController {
                 maxUploads,
                 DEFAULT_UPLOAD_TIME_BUDGET_NANOS,
                 stagingWatermarkBytes,
+                stagingCapacityBytes,
                 runtime::stagingSlabUsedBytes,
                 System::nanoTime,
                 sec -> {
@@ -118,17 +120,45 @@ final class SectionUploadController {
             LongSupplier stagingUsedBytesSupplier,
             LongSupplier nanoTimeSupplier,
             Consumer<TerrainCoordinator.CompletedSection> uploader) {
+        return drainWithDualBudget(
+                coordinator, maxUploads, timeBudgetNanos, stagingWatermarkBytes,
+                0L, stagingUsedBytesSupplier, nanoTimeSupplier, uploader);
+    }
+
+    static int drainWithDualBudget(
+            TerrainCoordinator coordinator,
+            int maxUploads,
+            long timeBudgetNanos,
+            long stagingWatermarkBytes,
+            long hardStagingCapacityBytes,
+            LongSupplier stagingUsedBytesSupplier,
+            LongSupplier nanoTimeSupplier,
+            Consumer<TerrainCoordinator.CompletedSection> uploader) {
         long startNanos = nanoTimeSupplier.getAsLong();
         int uploaded = 0;
+
+        // Synchronous player edits / piston compileSync queue drains unconditionally per frame,
+        // bounded only by the hard 100% staging capacity guard (never split by 2ms budget).
+        TerrainCoordinator.CompletedSection syncItem;
+        while ((syncItem = coordinator.pollSyncUpload()) != null) {
+            if (hardStagingCapacityBytes > 0L
+                    && uploaded >= 1
+                    && stagingUsedBytesSupplier.getAsLong() >= hardStagingCapacityBytes) {
+                break;
+            }
+            uploader.accept(syncItem);
+            uploaded++;
+        }
+
         TerrainCoordinator.CompletedSection prio;
         while ((prio = coordinator.pollPriorityUpload()) != null) {
-            uploader.accept(prio);
-            uploaded++;
             if (uploaded >= 1
                     && ((nanoTimeSupplier.getAsLong() - startNanos) >= timeBudgetNanos
                     || stagingUsedBytesSupplier.getAsLong() >= stagingWatermarkBytes)) {
                 break;
             }
+            uploader.accept(prio);
+            uploaded++;
         }
         int bgUploaded = 0;
         while (bgUploaded < maxUploads) {

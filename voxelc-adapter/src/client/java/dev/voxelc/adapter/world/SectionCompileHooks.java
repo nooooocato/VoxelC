@@ -1,5 +1,7 @@
 package dev.voxelc.adapter.world;
 
+import dev.voxelc.core.VoxelCCore;
+import dev.voxelc.core.material.CutoutAlphaMaskRegistry;
 import it.unimi.dsi.fastutil.longs.LongIterator;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import java.util.Set;
@@ -7,6 +9,8 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.locks.StampedLock;
 import java.util.function.LongConsumer;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.renderer.block.BlockModelLighter;
 import net.minecraft.client.renderer.chunk.RenderSectionRegion;
 import net.minecraft.client.renderer.chunk.SectionCompiler;
 import net.minecraft.client.renderer.chunk.VisGraph;
@@ -14,6 +18,7 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.core.SectionPos;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
+import org.slf4j.LoggerFactory;
 
 /**
  * Instance-scoped bridge for {@link dev.voxelc.adapter.mixin.SectionCompilerMixin}, owned by
@@ -248,5 +253,46 @@ public final class SectionCompileHooks {
         }
         results.visibilitySet = visGraph.resolve();
         return results;
+    }
+
+    /** Installs the live {@link SectionCompiler} compile listener routing into {@link TerrainCoordinator}. */
+    public static void installCompileHook(
+            TerrainCoordinator terrainCoordinator,
+            SectionCompileHooks compileHooks,
+            CutoutAlphaMaskRegistry cutoutAlphaMaskRegistry) {
+        final boolean[] loggedFirst = { false };
+        compileHooks.setCompileListener((sectionPos, region) -> {
+            if (!loggedFirst[0]) {
+                loggedFirst[0] = true;
+                LoggerFactory.getLogger(VoxelCCore.modId())
+                        .info("VoxelC received first section compile hook at ({}, {}, {}).",
+                                sectionPos.x(), sectionPos.y(), sectionPos.z());
+            }
+            int sx = sectionPos.x();
+            int sy = sectionPos.y();
+            int sz = sectionPos.z();
+            boolean onRenderThread = false;
+            try {
+                Minecraft mc = Minecraft.getInstance();
+                onRenderThread = mc != null && mc.isSameThread();
+            } catch (Throwable _) {
+            }
+            java.util.function.Supplier<SubchunkExtractor.ExtractedSection> extractor = () -> {
+                BlockModelLighter.enableCaching();
+                try {
+                    MinecraftSubchunkSource source =
+                            new MinecraftSubchunkSource(sectionPos, region, cutoutAlphaMaskRegistry);
+                    return SubchunkExtractor.extract(source, source.biomePalette());
+                } finally {
+                    BlockModelLighter.clearCache();
+                }
+            };
+            if (onRenderThread) {
+                terrainCoordinator.enqueueSectionSync(sx, sy, sz, extractor);
+            } else {
+                boolean highPriority = terrainCoordinator.isWithinCameraRadius(sx, sy, sz, 2);
+                terrainCoordinator.enqueueSection(sx, sy, sz, highPriority, extractor);
+            }
+        });
     }
 }

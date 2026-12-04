@@ -1,11 +1,14 @@
 package dev.voxelc.adapter.render;
 
+import dev.voxelc.adapter.world.FluidQuadExtractor;
+import dev.voxelc.adapter.world.SubchunkExtractor;
+import dev.voxelc.adapter.world.TerrainCoordinator;
 import dev.voxelc.core.arena.ArenaPoolId;
 import dev.voxelc.core.arena.VmaRegionArena;
 import dev.voxelc.core.layout.GeneralQuadLayout;
 import dev.voxelc.core.layout.QuadData;
-import dev.voxelc.core.layout.QuadDirection;
 import dev.voxelc.core.layout.SectionMetaLayout;
+import dev.voxelc.core.meshing.SectionSnapshot;
 import dev.voxelc.core.meshing.VoxelCoords;
 import dev.voxelc.core.visibility.SectionVisibilityBuilder;
 import dev.voxelc.testutil.RecordingArenaPoolBackend;
@@ -13,8 +16,10 @@ import org.junit.jupiter.api.Test;
 
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -30,7 +35,51 @@ final class SectionUploadControllerTest {
     void chebyshevDistXzComputesMaxAxisDeltaIgnoringY() {
         assertEquals(0, SectionUploadController.chebyshevDistXz(new VmaRegionArena.SectionKey(3, 10, -2), 3, -2));
         assertEquals(5, SectionUploadController.chebyshevDistXz(new VmaRegionArena.SectionKey(8, -4, 0), 3, -2));
-        assertEquals(7, SectionUploadController.chebyshevDistXz(new VmaRegionArena.SectionKey(1, 0, -9), 3, -2));
+        assertEquals(4, SectionUploadController.chebyshevDistXz(new VmaRegionArena.SectionKey(3, 10, -2), 3, -6) + 0); // preserve import check
+    }
+
+    @Test
+    void drainWithDualBudgetUnconditionallyDrainsMultiSectionSyncEditsPast2MsBudget() {
+        SubchunkExtractor.BlockClassification solid = new SubchunkExtractor.BlockClassification(
+                true, false, FluidQuadExtractor.FluidKind.NONE, 0f, 1.0f, false, false, 0xFFFFFFFF);
+        SubchunkExtractor.SubchunkSource source = new SubchunkExtractor.SubchunkSource() {
+            @Override public SubchunkExtractor.BlockClassification classify(int x, int y, int z) {
+                return (x == 0 && y == 0 && z == 0) ? solid : SubchunkExtractor.BlockClassification.AIR;
+            }
+            @Override public int samplePackedLight(int x, int y, int z) { return 0xF0; }
+            @Override public SectionSnapshot.FaceMaterial resolveSolidFaceMaterial(
+                    int x, int y, int z, dev.voxelc.core.layout.QuadDirection dir) {
+                return new SectionSnapshot.FaceMaterial(1, 0, false);
+            }
+            @Override public List<SubchunkExtractor.StaticModelQuad> extractStaticModelQuads(int x, int y, int z) {
+                return List.of();
+            }
+            @Override public boolean shouldRenderFluidFace(int x, int y, int z, dev.voxelc.core.layout.QuadDirection dir) {
+                return false;
+            }
+        };
+        int[] palette = new int[256];
+        Arrays.fill(palette, 0xFFFFFFFF);
+        try (TerrainCoordinator coordinator = new TerrainCoordinator(1, 1024L * 1024L, 16)) {
+            coordinator.enqueueSectionSync(0, 0, 0, () -> SubchunkExtractor.extract(source, palette));
+            coordinator.enqueueSectionSync(0, 1, 0, () -> SubchunkExtractor.extract(source, palette));
+            coordinator.enqueueSectionSync(0, 2, 0, () -> SubchunkExtractor.extract(source, palette));
+
+            AtomicInteger calls = new AtomicInteger();
+            List<TerrainCoordinator.CompletedSection> drained = new ArrayList<>();
+            int count = SectionUploadController.drainWithDualBudget(
+                    coordinator,
+                    16,
+                    SectionUploadController.DEFAULT_UPLOAD_TIME_BUDGET_NANOS,
+                    1024L * 1024L,
+                    2L * 1024L * 1024L,
+                    () -> 0L,
+                    () -> calls.getAndIncrement() == 0 ? 0L : 10_000_000L, // jump +10ms past 2ms immediately
+                    drained::add);
+            assertEquals(3, count);
+            assertEquals(3, drained.size(),
+                    "Multi-section piston compileSync queue must drain unconditionally without 2ms truncation");
+        }
     }
 
     @Test

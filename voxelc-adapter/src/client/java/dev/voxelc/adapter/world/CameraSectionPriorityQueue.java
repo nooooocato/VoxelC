@@ -161,6 +161,32 @@ final class CameraSectionPriorityQueue {
         return queuedByCoord.remove(key);
     }
 
+    int removeChunkColumn(
+            int chunkX,
+            int chunkZ,
+            Consumer<TerrainCoordinator.SectionCoordKey> onRemoved) {
+        synchronized (lock) {
+            int removed = 0;
+            var it = queuedByCoord.entrySet().iterator();
+            while (it.hasNext()) {
+                var e = it.next();
+                TerrainCoordinator.SectionCoordKey k = e.getKey();
+                if (k.x() == chunkX && k.z() == chunkZ) {
+                    it.remove();
+                    removed++;
+                    if (onRemoved != null) {
+                        onRemoved.accept(k);
+                    }
+                }
+            }
+            if (removed > 0) {
+                backgroundHeap.removeIf(q -> q.sectionX() == chunkX && q.sectionZ() == chunkZ);
+                ingressQueue.removeIf(q -> q.sectionX() == chunkX && q.sectionZ() == chunkZ);
+            }
+            return removed;
+        }
+    }
+
     List<TerrainCoordinator.QueuedSection> popBatch(
             int budget,
             long currentEpoch,

@@ -30,8 +30,8 @@
 - [x] Task: 压缩 `blit_voxel.slang` 与 `raster_translucent.slang` VGPR 活变量范围 (2a4484d)
   - [x] 将 `blit_voxel.slang` 草地侧面叠加切换为单次静态 `sampleTieredColorStaticGrad`
   - [x] 缩减 `raster_translucent.slang` Stage 2 循环内 `TranslucentAlphaMeta` 标量存活数（合并 `effectiveMinAlpha`、仅在 `pruneAlpha` 时懒加载 UV）并改用单通道 `.a` `sampleTieredColorAlphaGrad`（严禁引入 Cutout 专用 `g_AlphaArrays`）
-- [x] Task: 精炼 `sky_and_clouds.slang`（冻结 320B 布局不改 Java Layout） (04e08b3)
+- [x] Task: 精炼 `sky_and_clouds.slang`（冻结 320B 布局不改 Java Layout） (04e08b3, 921aa10)
   - [x] 提取 `reconstructViewRay` 公共 `base + colZ * z` 省去 2/3 矩阵乘（保留 Track A 的 NaN 与懒写保护）、实现相机处于 3D 云块内部的出射面方向着色、将固定 `48` 步 DDA 改为按射线跨度有界步数（`<= 128` 消除对角线 `~407m` 截断）、常量具名化并接入 `starUpAndHorizon.w`（`horizonBias`）
-- [x] Task: Phase Verification & Checkpoint (Refer to `conductor/workflow.md`) [checkpoint: 04e08b3]
+- [x] Task: Phase Verification & Checkpoint (Refer to `conductor/workflow.md`) [checkpoint: 921aa10]
   - [x] 运行全 6 模块 `./gradlew build`、`ShaderStaticMetricsReportTest`（`sm_61` / `sm_86` 全 Pass `0/0` spill，热路径 `ptxas <= 76`）与 6 模块 `npx jscpd < 3%`
   - [x] 运行 `git status` 确认未触碰 `SkyAndCloudUniformsLayout.java`、`rendergraph/**` 或 `voxelc-adapter/**`

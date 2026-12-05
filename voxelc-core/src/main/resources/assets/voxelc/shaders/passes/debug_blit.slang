@@ -53,7 +53,7 @@ void debugBlitMain(uint3 tid : SV_DispatchThreadID)
         }
         let d = uHiZSampler.SampleLevel(sampleUv, mip);
         let vis = saturate(log2(1.0 + d * 64.0) / 6.0);
-        uOutColor[tid.xy] = float4(heatRamp(vis), 0.9);
+        uOutColor[tid.xy] = float4(heatRamp(vis) * 0.9, 0.9);
         uOutDepth[tid.xy] = d;
         return;
     }
@@ -76,11 +76,12 @@ void debugBlitMain(uint3 tid : SV_DispatchThreadID)
                     microCol = lerp(microCol, float3(1.0, 1.0, 1.0), 0.25);
                 }
                 let hit = !isSkyVis(readVisPixel(uVisBuffer, tid.xy, width));
-                uOutColor[tid.xy] = float4(microCol, hit ? 0.45 : 0.25);
+                let a = hit ? 0.45 : 0.25;
+                uOutColor[tid.xy] = float4(microCol * a, a);
                 uOutDepth[tid.xy] = 0.0;
                 return;
             }
-            uOutColor[tid.xy] = border ? float4(0.18, 0.22, 0.28, 0.25) : float4(0.0, 0.0, 0.0, 0.0);
+            uOutColor[tid.xy] = border ? float4(float3(0.18, 0.22, 0.28) * 0.25, 0.25) : float4(0.0, 0.0, 0.0, 0.0);
             uOutDepth[tid.xy] = 0.0;
             return;
         }
@@ -91,7 +92,8 @@ void debugBlitMain(uint3 tid : SV_DispatchThreadID)
             col = lerp(col, float3(1.0, 1.0, 1.0), 0.35);
         }
         let hit = !isSkyVis(readVisPixel(uVisBuffer, tid.xy, width));
-        uOutColor[tid.xy] = float4(col, hit ? 0.72 : 0.45);
+        let a = hit ? 0.72 : 0.45;
+        uOutColor[tid.xy] = float4(col * a, a);
         uOutDepth[tid.xy] = 0.0;
         return;
     }
@@ -253,6 +255,6 @@ void debugBlitMain(uint3 tid : SV_DispatchThreadID)
             mode, gq, primId, revZ, uvDebug, dUvDx, dUvDy, isDynamic, false).rgb;
     }
 
-    uOutColor[tid.xy] = float4(outRgb, 0.85);
+    uOutColor[tid.xy] = float4(outRgb * 0.85, 0.85);
     uOutDepth[tid.xy] = revZ;
 }

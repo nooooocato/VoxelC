@@ -73,6 +73,13 @@ final class ClientRuntimeAndMixinAclTest {
             assertSame(rtA, ClientFrameLifecycleBridge.activeRuntime());
             ClientFrameLifecycleBridge.onEndWorldRender();
             ClientFrameLifecycleBridge.onWorldUnload();
+
+            String cloudMixin = Files.readString(Path.of(
+                    "src/client/java/dev/voxelc/adapter/mixin/CloudRendererMixin.java"));
+            assertTrue(cloudMixin.contains("ClientFrameLifecycleBridge.isVanillaCloudsSuppressed()"));
+            assertFalse(rtA.isVanillaCloudsSuppressed());
+        } catch (Exception ex) {
+            throw new RuntimeException(ex);
         }
     }
 

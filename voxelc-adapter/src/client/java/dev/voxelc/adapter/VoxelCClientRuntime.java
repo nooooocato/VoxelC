@@ -483,6 +483,15 @@ public final class VoxelCClientRuntime implements AutoCloseable {
         return controller.viewMode().isShaded() && isVanillaTerrainRenderSuppressed();
     }
 
+    /**
+     * Returns whether Vanilla cloud rendering should be suppressed (shaded GPU sky or active Debug
+     * View overlay, which uses a depth-less overlay pass before Vanilla transparency/clouds).
+     */
+    public boolean isVanillaCloudsSuppressed() {
+        return isGpuSkyCloudsSuppressed()
+                || (!closed && controller.viewMode().isOverlay() && liveRenderer.isTerrainReadyForTakeover());
+    }
+
     /** Returns whether Vanilla first-person hand drawing should be suppressed. */
     public boolean isVanillaHandRenderSuppressed() {
         return controller.viewMode().isEnabled() && isVanillaTerrainRenderSuppressed();

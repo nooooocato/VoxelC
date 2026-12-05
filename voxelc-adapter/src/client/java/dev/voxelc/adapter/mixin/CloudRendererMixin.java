@@ -24,7 +24,7 @@ public abstract class CloudRendererMixin {
             RenderPass renderPass,
             CallbackInfo ci
     ) {
-        if (ClientFrameLifecycleBridge.isGpuSkyCloudsSuppressed()) {
+        if (ClientFrameLifecycleBridge.isVanillaCloudsSuppressed()) {
             ci.cancel();
         }
     }
@@ -37,7 +37,7 @@ public abstract class CloudRendererMixin {
             OitRenderPassProvider.Parameters params,
             CallbackInfo ci
     ) {
-        if (ClientFrameLifecycleBridge.isGpuSkyCloudsSuppressed()) {
+        if (ClientFrameLifecycleBridge.isVanillaCloudsSuppressed()) {
             ci.cancel();
         }
     }

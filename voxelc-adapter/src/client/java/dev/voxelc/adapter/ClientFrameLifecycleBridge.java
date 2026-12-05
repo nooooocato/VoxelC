@@ -57,6 +57,12 @@ public final class ClientFrameLifecycleBridge {
         return rt != null && rt.isGpuSkyCloudsSuppressed();
     }
 
+    /** Returns whether Vanilla cloud draws should be suppressed (shaded GPU sky or active Debug View). */
+    public static boolean isVanillaCloudsSuppressed() {
+        VoxelCClientRuntime rt = activeRuntime;
+        return rt != null && rt.isVanillaCloudsSuppressed();
+    }
+
     /** Executes VoxelC terrain/compute dispatch right before Vanilla's main render pass when not in Diff mode. */
     public static void onBeforeMainPassExecute() {
         VoxelCClientRuntime rt = activeRuntime;

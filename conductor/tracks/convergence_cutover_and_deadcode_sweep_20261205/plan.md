@@ -1,6 +1,6 @@
 # Implementation Plan: Cross-Module DTO Cutover, Shim Deletion, Zero-Orphan Audit & Live VVL Torture Gate (Track E)
 
-## Phase 1: 跨模块不可变 DTO 全面切换与过渡 `@Deprecated` 垫片清零
+## Phase 1: 跨模块不可变 DTO 全面切换与过渡 `@Deprecated` 垫片清零 [checkpoint: 6620805]
 *Goal: 将合并后的 `voxelc-adapter` 全面接入 Track B 的 `FrameDispatchRequest` / `SectionUploadPayload` / 嵌套 `ViewportResourceSet` / 分组 `SkyAndCloudUniforms`，彻底删除所有并行期兼容壳。*
 
 - [x] Task: 切换 `voxelc-adapter` 至新 DTO 并删除全部 `@Deprecated(forRemoval = true)` 垫片 a48e8c3
@@ -10,8 +10,8 @@
 - [x] Task: 对齐 `RenderGraph` × `ComputePassId` 并固化零悬空/零白名单自动化门禁 6620805
   - [x] 核验 `RenderGraphExecutor` 资源读状态机与 Track D 更新后的 `ComputePassId`（含 `staticGeneralLodSidecars` 与移除 `RASTER_TRANSLUCENT` `hiZSampler`）完全一致，收敛 `RenderGraphProductionPlanTest` 与 `VulkanRuntimeTest`
   - [x] 确认 `ArchitectureBoundaryGuardTest` 临时 Renderpearl 白名单为 `0`，新增零 `@Deprecated(forRemoval = true)` 残留、`< 600` 行上限与 ReBAR `mapSlot` 激活集成断言
-- [~] Task: Phase Verification & Checkpoint (Refer to `conductor/workflow.md`)
-  - [ ] 运行全 6 模块 `./gradlew build`、`ShaderStaticMetricsReportTest`（`sm_61` / `sm_86`）与 6 模块 `npx jscpd < 3%`
+- [x] Task: Phase Verification & Checkpoint (Refer to `conductor/workflow.md`) 6620805
+  - [x] 运行全 6 模块 `./gradlew build`、`ShaderStaticMetricsReportTest`（`sm_61` / `sm_86`）与 6 模块 `npx jscpd < 3%`
 
 ## Phase 2: 实机 Vulkan Validation Layer + 生命周期全场景高压验收
 *Goal: 在真实 GPU + Khronos Validation Layer 开启下跑通全部渲染、状态机、热重载、切维度、退主菜单、窗口最小化与材质边界场景，不留任何隐性暗伤。*

@@ -37,6 +37,18 @@ final class VanillaModelPrototypeScannerTest {
                 Map.entry("minecraft:block/red_stained_glass", """
                         {"parent": "minecraft:block/cube_all", "textures": {"all": "minecraft:block/red_stained_glass"}}
                         """),
+                Map.entry("minecraft:block/cube_all_inner_faces", """
+                        {"parent": "minecraft:block/cube_all", "elements": []}
+                        """),
+                Map.entry("minecraft:block/spawner", """
+                        {"parent": "minecraft:block/cube_all_inner_faces"}
+                        """),
+                Map.entry("minecraft:block/cube_bottom_top_inner_faces", """
+                        {"parent": "minecraft:block/cube_bottom_top", "elements": []}
+                        """),
+                Map.entry("minecraft:block/trial_spawner", """
+                        {"parent": "minecraft:block/cube_bottom_top_inner_faces"}
+                        """),
                 Map.entry("minecraft:block/vine_1", """
                         {"parent": "minecraft:block/vine"}
                         """),
@@ -77,6 +89,8 @@ final class VanillaModelPrototypeScannerTest {
         assertEquals(ModelPrototype.FIRE_MULTIPLANE, scanner.resolveModelPrototype("minecraft:block/fire_floor0"));
         assertEquals(ModelPrototype.CUBE_VOLUMETRIC, scanner.resolveModelPrototype("minecraft:block/oak_leaves"));
         assertEquals(ModelPrototype.CUBE_GLASS, scanner.resolveModelPrototype("minecraft:block/red_stained_glass"));
+        assertEquals(ModelPrototype.UNKNOWN, scanner.resolveModelPrototype("minecraft:block/spawner"));
+        assertEquals(ModelPrototype.UNKNOWN, scanner.resolveModelPrototype("minecraft:block/trial_spawner"));
         assertEquals(ModelPrototype.FLAT_SHEET, scanner.resolveModelPrototype("minecraft:block/vine_1"));
         assertEquals(ModelPrototype.FLAT_SHEET, scanner.resolveModelPrototype("minecraft:block/rail"));
         assertEquals(ModelPrototype.FLAT_SHEET, scanner.resolveModelPrototype("minecraft:block/redstone_dust_side0"));

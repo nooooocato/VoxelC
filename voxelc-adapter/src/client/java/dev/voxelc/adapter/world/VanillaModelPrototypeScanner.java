@@ -37,6 +37,8 @@ public final class VanillaModelPrototypeScanner {
 
     private static final Map<String, ModelPrototype> TERMINAL_PARENT_PROTOTYPES = Map.ofEntries(
             Map.entry("minecraft:block/leaves", ModelPrototype.CUBE_VOLUMETRIC),
+            Map.entry("minecraft:block/cube_all_inner_faces", ModelPrototype.UNKNOWN),
+            Map.entry("minecraft:block/cube_bottom_top_inner_faces", ModelPrototype.UNKNOWN),
             Map.entry("minecraft:block/cube_all", ModelPrototype.CUBE_GLASS),
             Map.entry("minecraft:block/cube", ModelPrototype.CUBE_GLASS),
             Map.entry("minecraft:block/cube_column", ModelPrototype.CUBE_GLASS),

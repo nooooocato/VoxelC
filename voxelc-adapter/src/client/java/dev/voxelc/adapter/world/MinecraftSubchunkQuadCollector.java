@@ -72,6 +72,31 @@ final class MinecraftSubchunkQuadCollector {
         });
     }
 
+    static boolean isBakedEmissiveQuad(
+            boolean profileEmissive, int stateLightEmission, int quadLightEmission) {
+        return profileEmissive || stateLightEmission > 0 || quadLightEmission > 0;
+    }
+
+    static QuadDirection resolveEffectiveCardinalHint(
+            QuadDirection cullFaceDir,
+            QuadDirection quadNormalDir,
+            float euX, float euY, float euZ,
+            float evX, float evY, float evZ) {
+        if (cullFaceDir == null) {
+            return null;
+        }
+        float nx = euY * evZ - euZ * evY;
+        float ny = euZ * evX - euX * evZ;
+        float nz = euX * evY - euY * evX;
+        float lenSq = nx * nx + ny * ny + nz * nz;
+        QuadDirection candidate = quadNormalDir != null ? quadNormalDir : cullFaceDir;
+        float dot = nx * candidate.normalX() + ny * candidate.normalY() + nz * candidate.normalZ();
+        if (lenSq > 1e-10f && (dot * dot) > 0.98f * lenSq) {
+            return candidate;
+        }
+        return null;
+    }
+
     void collectLitStaticQuads(
             List<BakedQuad> quads,
             BlockPos pos,
@@ -89,6 +114,7 @@ final class MinecraftSubchunkQuadCollector {
         for (BakedQuad q : quads) {
             int quadEmission = q.materialInfo().lightEmission();
             boolean fullBright = emissive || quadEmission >= 15;
+            boolean useBakedEmissive = isBakedEmissiveQuad(emissive, state.getLightEmission(), quadEmission);
             int shadeWord;
             int lightWord;
             if (useAo) {
@@ -141,20 +167,22 @@ final class MinecraftSubchunkQuadCollector {
             float p3x = p3.x();
             float p3y = p3.y();
             float p3z = p3.z();
+            float euX = p1x - p0x;
+            float euY = p1y - p0y;
+            float euZ = p1z - p0z;
+            float evX = p3x - p0x;
+            float evY = p3y - p0y;
+            float evZ = p3z - p0z;
+            QuadDirection quadNormalDir = q.direction() != null ? fromMcDirection(q.direction()) : null;
             // When cullface == null, orient axis-aligned BakedQuads outward using q.direction() so
             // solid-backed overlay detection and backface culling agree with Minecraft's face normal.
-            if (dirHint == null && q.direction() != null) {
-                QuadDirection qd = fromMcDirection(q.direction());
-                float euX = p1x - p0x;
-                float euY = p1y - p0y;
-                float euZ = p1z - p0z;
-                float evX = p3x - p0x;
-                float evY = p3y - p0y;
-                float evZ = p3z - p0z;
+            if (dirHint == null && quadNormalDir != null) {
                 float nx = euY * evZ - euZ * evY;
                 float ny = euZ * evX - euX * evZ;
                 float nz = euX * evY - euY * evX;
-                float dot = nx * qd.normalX() + ny * qd.normalY() + nz * qd.normalZ();
+                float dot = nx * quadNormalDir.normalX()
+                        + ny * quadNormalDir.normalY()
+                        + nz * quadNormalDir.normalZ();
                 float lenSq = nx * nx + ny * ny + nz * nz;
                 if (lenSq > 1e-10f && (dot * dot) > 0.81f * lenSq && dot < 0.0f) {
                     float tx = p1x;
@@ -166,6 +194,12 @@ final class MinecraftSubchunkQuadCollector {
                     p3x = tx;
                     p3y = ty;
                     p3z = tz;
+                    euX = p1x - p0x;
+                    euY = p1y - p0y;
+                    euZ = p1z - p0z;
+                    evX = p3x - p0x;
+                    evY = p3y - p0y;
+                    evZ = p3z - p0z;
                     float tu = duU;
                     float tv = dvU;
                     duU = duV;
@@ -176,6 +210,8 @@ final class MinecraftSubchunkQuadCollector {
                     lightWord = QuadLodBaker.swapCorners1And3(lightWord);
                 }
             }
+            QuadDirection effectiveDirHint = resolveEffectiveCardinalHint(
+                    dirHint, quadNormalDir, euX, euY, euZ, evX, evY, evZ);
 
             int packedColor = 0xFFFFFFFF;
             if (q.materialInfo().isTinted()) {
@@ -192,7 +228,7 @@ final class MinecraftSubchunkQuadCollector {
                     baseX + p0x, baseY + p0y, baseZ + p0z,
                     baseX + p1x, baseY + p1y, baseZ + p1z,
                     baseX + p3x, baseY + p3y, baseZ + p3z,
-                    quadLayer, fullBright, dirHint, packedColor, cutoutMaskId,
+                    quadLayer, useBakedEmissive, effectiveDirHint, packedColor, cutoutMaskId,
                     u0, v0, duU, dvU, duV, dvV,
                     shadeWord, lightWord));
         }

@@ -1,7 +1,11 @@
 package dev.voxelc.adapter.world;
 
+import dev.voxelc.adapter.config.MicroLodGsonLoader;
 import dev.voxelc.core.layout.GeneralQuadLayout;
 import dev.voxelc.core.layout.QuadDirection;
+import dev.voxelc.core.layout.StaticGeneralLodSidecarLayout;
+import dev.voxelc.core.lod.CompiledLodTable;
+import dev.voxelc.core.lod.ModelPrototype;
 import dev.voxelc.core.meshing.SectionSnapshot;
 import dev.voxelc.core.meshing.VoxelCoords;
 import org.junit.jupiter.api.Test;
@@ -349,5 +353,165 @@ final class SubchunkAndFluidExtractorTest {
         assertFalse(GeneralQuadLayout.isTriangle(list.quad(0).packedMeta()));
         assertTrue(GeneralQuadLayout.isTriangle(list.quad(1).packedMeta()));
         assertTrue(GeneralQuadLayout.isTriangle(list.quad(2).packedMeta()));
+    }
+
+    @Test
+    void preservesBakedEmissiveSoulFireLightAndProtectsSpawnerInnerFaces() {
+        assertTrue(MinecraftSubchunkQuadCollector.isBakedEmissiveQuad(false, 10, 0));
+        assertTrue(MinecraftSubchunkQuadCollector.isBakedEmissiveQuad(false, 0, 12));
+        assertFalse(MinecraftSubchunkQuadCollector.isBakedEmissiveQuad(false, 0, 0));
+
+        // Inner faces of cube_all_inner_faces retain their inward quadNormalDir even when cullFaceDir is opposite.
+        assertEquals(QuadDirection.EAST, MinecraftSubchunkQuadCollector.resolveEffectiveCardinalHint(
+                QuadDirection.WEST, QuadDirection.EAST, 0f, 0f, 1f, 0f, 1f, 0f));
+        assertEquals(QuadDirection.DOWN, MinecraftSubchunkQuadCollector.resolveEffectiveCardinalHint(
+                QuadDirection.UP, QuadDirection.DOWN, 1f, 0f, 0f, 0f, 0f, 1f));
+        assertEquals(null, MinecraftSubchunkQuadCollector.resolveEffectiveCardinalHint(
+                null, QuadDirection.SOUTH, 1f, 0f, 0f, 0f, 1f, 0f));
+
+        CompiledLodTable lodTable = MicroLodGsonLoader.shared().activeTable();
+        int fireSlot = lodTable.ruleNameToSlot().get("emissive_multiplane");
+
+        SubchunkExtractor.BlockClassification soulFireBc = new SubchunkExtractor.BlockClassification(
+                false, false, FluidQuadExtractor.FluidKind.NONE, 0f, 1.0f, true, true,
+                0xFFFFFFFF, 0f, 0f, false, 10, false, false, -1, false);
+        SubchunkExtractor.BlockClassification spawnerBc = new SubchunkExtractor.BlockClassification(
+                false, true, FluidQuadExtractor.FluidKind.NONE, 0f, 1.0f, true, true,
+                0xFFFFFFFF, 0f, 0f, false, 0, true, false, -1, false);
+
+        List<SubchunkExtractor.StaticModelQuad> soulFireQuads = List.of(
+                new SubchunkExtractor.StaticModelQuad(
+                        3f, 2f, 3.55f, 4f, 2f, 3.55f, 3f, 3.4f, 3.45f,
+                        GeneralQuadLayout.LAYER_CUTOUT, true, null, 0xFFFFFFFF, 1,
+                        0f, 0f, 1f, 0f, 0f, 1f, 0xFFFFFFFF, 0x0A0A0A0A),
+                new SubchunkExtractor.StaticModelQuad(
+                        3.45f, 2f, 3f, 3.45f, 2f, 4f, 3.55f, 3.4f, 3f,
+                        GeneralQuadLayout.LAYER_CUTOUT, true, null, 0xFFFFFFFF, 1,
+                        0f, 0f, 1f, 0f, 0f, 1f, 0xFFFFFFFF, 0x0A0A0A0A)
+        );
+
+        List<SubchunkExtractor.StaticModelQuad> spawnerQuads = new ArrayList<>(12);
+        for (QuadDirection dir : QuadDirection.values()) {
+            QuadDirection opp = QuadDirection.fromDir(dir.dir() ^ 1);
+            spawnerQuads.add(unitFaceQuad(5, 2, 5, dir, dir));
+            spawnerQuads.add(unitFaceQuad(5, 2, 5, opp, opp));
+        }
+
+        SubchunkExtractor.SubchunkSource source = new SubchunkExtractor.SubchunkSource() {
+            @Override
+            public SubchunkExtractor.BlockClassification classify(int x, int y, int z) {
+                if (x == 3 && y == 2 && z == 3) {
+                    return soulFireBc;
+                }
+                if (x == 5 && y == 2 && z == 5) {
+                    return spawnerBc;
+                }
+                return SubchunkExtractor.BlockClassification.AIR;
+            }
+
+            @Override
+            public int samplePackedLight(int x, int y, int z) {
+                return 0;
+            }
+
+            @Override
+            public SectionSnapshot.FaceMaterial resolveSolidFaceMaterial(int x, int y, int z, QuadDirection dir) {
+                return new SectionSnapshot.FaceMaterial(0, 0, false);
+            }
+
+            @Override
+            public List<SubchunkExtractor.StaticModelQuad> extractStaticModelQuads(int x, int y, int z) {
+                if (x == 3 && y == 2 && z == 3) {
+                    return soulFireQuads;
+                }
+                if (x == 5 && y == 2 && z == 5) {
+                    return spawnerQuads;
+                }
+                return List.of();
+            }
+
+            @Override
+            public boolean shouldRenderFluidFace(int x, int y, int z, QuadDirection dir) {
+                return false;
+            }
+
+            @Override
+            public CompiledLodTable compiledLodTable() {
+                return lodTable;
+            }
+
+            @Override
+            public ModelPrototype modelPrototype(int x, int y, int z) {
+                if (x == 3 && y == 2 && z == 3) {
+                    return ModelPrototype.FIRE_MULTIPLANE;
+                }
+                return ModelPrototype.UNKNOWN;
+            }
+
+            @Override
+            public String blockId(int x, int y, int z) {
+                if (x == 3 && y == 2 && z == 3) {
+                    return "minecraft:soul_fire";
+                }
+                if (x == 5 && y == 2 && z == 5) {
+                    return "minecraft:spawner";
+                }
+                return "minecraft:air";
+            }
+        };
+
+        SubchunkExtractor.ExtractedSection section = SubchunkExtractor.extract(source, new int[256]);
+        assertEquals(14, section.stream1().size(), "2 soul fire quads + all 12 spawner quads");
+
+        int spawnerCount = 0;
+        int fireCount = 0;
+        for (int i = 0; i < section.stream1().size(); i++) {
+            GeneralQuadLayout.GeneralQuad q = section.stream1().quad(i);
+            StaticGeneralLodSidecarLayout.StaticGeneralLodSidecar s = section.stream1().sidecar(i);
+            if (Math.floor(q.originX()) == 3.0) {
+                fireCount++;
+                assertTrue(GeneralQuadLayout.disableDirShade(q.packedMeta()));
+                assertTrue(GeneralQuadLayout.hasBakedVertexLight(q.packedMeta()));
+                assertEquals(0x0A0A0A0A, q.auxFlags());
+                assertEquals(fireSlot, StaticGeneralLodSidecarLayout.lodProfileId(s.lodMeta()));
+            } else {
+                spawnerCount++;
+                assertEquals(GeneralQuadLayout.CUTOUT_LOD_PROTECTED,
+                        StaticGeneralLodSidecarLayout.lodProfileId(s.lodMeta()),
+                        "Spawner outer and inner faces must never be CULLED by glass_inner");
+            }
+        }
+        assertEquals(2, fireCount);
+        assertEquals(12, spawnerCount);
+    }
+
+    private static SubchunkExtractor.StaticModelQuad unitFaceQuad(
+            int bx, int by, int bz, QuadDirection posFace, QuadDirection normalDir) {
+        return switch (posFace) {
+            case EAST -> new SubchunkExtractor.StaticModelQuad(
+                    bx + 1f, by, bz, bx + 1f, by, bz + 1f, bx + 1f, by + 1f, bz,
+                    GeneralQuadLayout.LAYER_CUTOUT, false, normalDir, 0xFFFFFFFF, 1,
+                    0f, 0f, 1f, 0f, 0f, 1f, 0xFFFFFFFF, 0xF0F0F0F0);
+            case WEST -> new SubchunkExtractor.StaticModelQuad(
+                    bx, by, bz, bx, by + 1f, bz, bx, by, bz + 1f,
+                    GeneralQuadLayout.LAYER_CUTOUT, false, normalDir, 0xFFFFFFFF, 1,
+                    0f, 0f, 1f, 0f, 0f, 1f, 0xFFFFFFFF, 0xF0F0F0F0);
+            case UP -> new SubchunkExtractor.StaticModelQuad(
+                    bx, by + 1f, bz, bx, by + 1f, bz + 1f, bx + 1f, by + 1f, bz,
+                    GeneralQuadLayout.LAYER_CUTOUT, false, normalDir, 0xFFFFFFFF, 1,
+                    0f, 0f, 1f, 0f, 0f, 1f, 0xFFFFFFFF, 0xF0F0F0F0);
+            case DOWN -> new SubchunkExtractor.StaticModelQuad(
+                    bx, by, bz, bx + 1f, by, bz, bx, by, bz + 1f,
+                    GeneralQuadLayout.LAYER_CUTOUT, false, normalDir, 0xFFFFFFFF, 1,
+                    0f, 0f, 1f, 0f, 0f, 1f, 0xFFFFFFFF, 0xF0F0F0F0);
+            case SOUTH -> new SubchunkExtractor.StaticModelQuad(
+                    bx, by, bz + 1f, bx + 1f, by, bz + 1f, bx, by + 1f, bz + 1f,
+                    GeneralQuadLayout.LAYER_CUTOUT, false, normalDir, 0xFFFFFFFF, 1,
+                    0f, 0f, 1f, 0f, 0f, 1f, 0xFFFFFFFF, 0xF0F0F0F0);
+            case NORTH -> new SubchunkExtractor.StaticModelQuad(
+                    bx, by, bz, bx, by + 1f, bz, bx + 1f, by, bz,
+                    GeneralQuadLayout.LAYER_CUTOUT, false, normalDir, 0xFFFFFFFF, 1,
+                    0f, 0f, 1f, 0f, 0f, 1f, 0xFFFFFFFF, 0xF0F0F0F0);
+        };
     }
 }

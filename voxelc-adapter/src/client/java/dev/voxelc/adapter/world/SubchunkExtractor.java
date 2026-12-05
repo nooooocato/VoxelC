@@ -598,7 +598,7 @@ public final class SubchunkExtractor {
                     boolean cellVolumetric = !isSolidOpaque && !isFluid
                             && (c.volumetricCutout() || cellProto == ModelPrototype.CUBE_VOLUMETRIC);
                     volumetricCutout[idx] = cellVolumetric;
-                    glassFullCube[idx] = !isSolidOpaque && !isFluid && !cellVolumetric
+                    glassFullCube[idx] = !isSolidOpaque && !isFluid && !cellVolumetric && !c.blockEntity()
                             && c.blocksMotion() && c.hasStaticModel()
                             && (cellProto == ModelPrototype.CUBE_GLASS || cellProto == ModelPrototype.UNKNOWN);
 

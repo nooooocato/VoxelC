@@ -82,6 +82,7 @@ final class SubchunkStream1Baker {
 
         List<QuadLodBaker.InputQuad> inputs = toBakerInputs(modelQuads);
         if (bc.blocksMotion()
+                && !bc.blockEntity()
                 && proto != ModelPrototype.CROSS
                 && proto != ModelPrototype.CROP_GRID
                 && proto != ModelPrototype.FLAT_SHEET
@@ -90,7 +91,7 @@ final class SubchunkStream1Baker {
                     ? QuadLodBaker.inferBakedFallbackPrototype(
                             inputs, x, y, z, true, false, bc.lightEmission() > 0)
                     : proto;
-            if (fallback == ModelPrototype.CUBE_GLASS || fallback == ModelPrototype.UNKNOWN) {
+            if (fallback == ModelPrototype.CUBE_GLASS) {
                 List<QuadLodBaker.InputQuad> outerInputs = null;
                 List<QuadLodBaker.InputQuad> innerInputs = null;
                 for (SubchunkExtractor.StaticModelQuad mq : modelQuads) {
@@ -123,7 +124,7 @@ final class SubchunkStream1Baker {
             proto = fallback;
         }
 
-        if (proto == ModelPrototype.UNKNOWN) {
+        if (proto == ModelPrototype.UNKNOWN && !bc.blocksMotion() && !bc.blockEntity()) {
             proto = QuadLodBaker.inferBakedFallbackPrototype(
                     inputs, x, y, z, false, false, bc.lightEmission() > 0);
         }
@@ -134,6 +135,8 @@ final class SubchunkStream1Baker {
         boolean inVerticalColumn = (vineRank > 0 || vineBelow > 0) && bc.lightEmission() == 0;
         boolean isChain1d = inVerticalColumn && !taperedCone;
         if ((proto == ModelPrototype.UNKNOWN || proto == ModelPrototype.FLAT_SHEET)
+                && !bc.blocksMotion()
+                && !bc.blockEntity()
                 && !inVerticalColumn
                 && PhysicalCutoutLodClassifier.isSolidBackedOverlay(modelQuads.getFirst(), x, y, z, solidOpaque)) {
             proto = ModelPrototype.PARTIAL_OVERLAY;

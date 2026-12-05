@@ -39,6 +39,17 @@ final class VanillaFluidQuadBridge implements FluidRenderer.Output, VertexConsum
     private final int[] vLight = new int[4];
     private int vertexCount;
 
+    private final float[] pvx = new float[4];
+    private final float[] pvy = new float[4];
+    private final float[] pvz = new float[4];
+    private final float[] pvu = new float[4];
+    private final float[] pvv = new float[4];
+    private final int[] pvColor = new int[4];
+    private final int[] pvLight = new int[4];
+    private int pendingLayer;
+    private boolean pendingEmissive;
+    private boolean hasPendingQuad;
+
     private int activeLayer = GeneralQuadLayout.LAYER_TRANSLUCENT;
     private boolean activeBlockEmissive;
     private Stream1QuadList.Builder targetOut;
@@ -60,7 +71,17 @@ final class VanillaFluidQuadBridge implements FluidRenderer.Output, VertexConsum
         this.activeLodTable = MicroLodGsonLoader.shared().activeTable();
         this.activeBlockId = "minecraft:water";
         this.activeBlockTags = Set.of("#minecraft:water");
+        this.activeLayer = GeneralQuadLayout.LAYER_TRANSLUCENT;
         this.vertexCount = 0;
+        this.hasPendingQuad = false;
+    }
+
+    /** Flushes any buffered pending quad cleanly at the end of test capture. */
+    void finishTestCapture() {
+        flushPendingQuad(false);
+        this.vertexCount = 0;
+        this.targetOut = null;
+        this.activeBlockEmissive = false;
     }
 
     /**
@@ -90,9 +111,12 @@ final class VanillaFluidQuadBridge implements FluidRenderer.Output, VertexConsum
         this.activeBlockId = blockId != null ? blockId : "";
         this.activeBlockTags = blockTags != null ? blockTags : Set.of();
         this.vertexCount = 0;
+        this.vertexCount = 0;
+        this.hasPendingQuad = false;
         try {
             renderer.tesselate(region, pos, this, blockState, fluidState);
         } finally {
+            flushPendingQuad(false);
             this.vertexCount = 0;
             this.targetOut = null;
             this.activeBlockEmissive = false;
@@ -118,6 +142,7 @@ final class VanillaFluidQuadBridge implements FluidRenderer.Output, VertexConsum
 
     @Override
     public VertexConsumer getBuilder(ChunkSectionLayer layer) {
+        flushPendingQuad(false);
         this.vertexCount = 0;
         if (layer == null) {
             this.activeLayer = GeneralQuadLayout.LAYER_TRANSLUCENT;
@@ -159,43 +184,93 @@ final class VanillaFluidQuadBridge implements FluidRenderer.Output, VertexConsum
         if (targetOut == null || targetOut.size() >= targetMaxQuads) {
             return;
         }
+        if (hasPendingQuad) {
+            if (isReversedPendingMatch()) {
+                flushPendingQuad(true);
+                return;
+            }
+            flushPendingQuad(false);
+        }
+        System.arraycopy(vx, 0, pvx, 0, 4);
+        System.arraycopy(vy, 0, pvy, 0, 4);
+        System.arraycopy(vz, 0, pvz, 0, 4);
+        System.arraycopy(vu, 0, pvu, 0, 4);
+        System.arraycopy(vv, 0, pvv, 0, 4);
+        System.arraycopy(vColor, 0, pvColor, 0, 4);
+        System.arraycopy(vLight, 0, pvLight, 0, 4);
+        this.pendingLayer = this.activeLayer;
+        this.pendingEmissive = this.activeBlockEmissive;
+        this.hasPendingQuad = true;
+    }
+
+    private boolean isReversedPendingMatch() {
+        if (pendingLayer != activeLayer || pendingEmissive != activeBlockEmissive) {
+            return false;
+        }
+        final float eps = 1.0e-4f;
+        for (int rot = 0; rot < 4; rot++) {
+            boolean allMatch = true;
+            for (int i = 0; i < 4; i++) {
+                int j = (rot - i) & 3;
+                if (Math.abs(vx[i] - pvx[j]) > eps
+                        || Math.abs(vy[i] - pvy[j]) > eps
+                        || Math.abs(vz[i] - pvz[j]) > eps) {
+                    allMatch = false;
+                    break;
+                }
+            }
+            if (allMatch) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private void flushPendingQuad(boolean doubleSided) {
+        if (!hasPendingQuad) {
+            return;
+        }
+        hasPendingQuad = false;
+        if (targetOut == null || targetOut.size() >= targetMaxQuads) {
+            return;
+        }
 
         // Convert MC ARGB (already scaled by CardinalLighting.byFace) into little-endian RGBA8.
-        int argb = vColor[0];
+        int argb = pvColor[0];
         int r = (argb >>> 16) & 0xFF;
         int g = (argb >>> 8) & 0xFF;
         int b = argb & 0xFF;
         int packedColor = 0xFF000000 | (b << 16) | (g << 8) | r;
 
-        int lightWord = pack4CornerLights(vLight[0], vLight[1], vLight[2], vLight[3]);
+        int lightWord = pack4CornerLights(pvLight[0], pvLight[1], pvLight[2], pvLight[3]);
         // Non-emissive fluids (e.g. water even next to torches/lava) use the GPU LightGrid smoother
         // so water light seams disappear and flat surfaces stay eligible for FluidQuadGreedyMerger.
-        boolean isEmissiveFluid = activeBlockEmissive;
+        boolean isEmissiveFluid = pendingEmissive;
         boolean useSmoothGrid = !isEmissiveFluid;
         int shadeWord = isEmissiveFluid ? 0xFFFFFFFF : 0;
         int quadLightWord = isEmissiveFluid ? lightWord : 0;
 
-        float euX = vx[1] - vx[0];
-        float euY = vy[1] - vy[0];
-        float euZ = vz[1] - vz[0];
-        float evX = vx[3] - vx[0];
-        float evY = vy[3] - vy[0];
-        float evZ = vz[3] - vz[0];
+        float euX = pvx[1] - pvx[0];
+        float euY = pvy[1] - pvy[0];
+        float euZ = pvz[1] - pvz[0];
+        float evX = pvx[3] - pvx[0];
+        float evY = pvy[3] - pvy[0];
+        float evZ = pvz[3] - pvz[0];
 
         int oct16 = Oct16NormalCodec.encodeOct16FromEdges(euX, euY, euZ, evX, evY, evZ);
         int packedLightOct = GeneralQuadLayout.packCutoutMaskAndOct16(
                 0, Oct16NormalCodec.octX(oct16), Oct16NormalCodec.octY(oct16));
-        if (activeLayer == GeneralQuadLayout.LAYER_TRANSLUCENT && ((packedColor >>> 24) & 0xFF) != 0) {
+        if (pendingLayer == GeneralQuadLayout.LAYER_TRANSLUCENT && ((packedColor >>> 24) & 0xFF) != 0) {
             packedLightOct |= GeneralQuadLayout.TRANSLUCENT_NO_ZERO_ALPHA_TAG;
         }
 
-        boolean nonPlanar = Math.abs((vx[0] + vx[2]) - (vx[1] + vx[3])) > SPLIT_EPSILON
-                || Math.abs((vy[0] + vy[2]) - (vy[1] + vy[3])) > SPLIT_EPSILON
-                || Math.abs((vz[0] + vz[2]) - (vz[1] + vz[3])) > SPLIT_EPSILON;
-        boolean nonAffineUv = Math.abs((vu[0] + vu[2]) - (vu[1] + vu[3])) > SPLIT_EPSILON
-                || Math.abs((vv[0] + vv[2]) - (vv[1] + vv[3])) > SPLIT_EPSILON;
+        boolean nonPlanar = Math.abs((pvx[0] + pvx[2]) - (pvx[1] + pvx[3])) > SPLIT_EPSILON
+                || Math.abs((pvy[0] + pvy[2]) - (pvy[1] + pvy[3])) > SPLIT_EPSILON
+                || Math.abs((pvz[0] + pvz[2]) - (pvz[1] + pvz[3])) > SPLIT_EPSILON;
+        boolean nonAffineUv = Math.abs((pvu[0] + pvu[2]) - (pvu[1] + pvu[3])) > SPLIT_EPSILON
+                || Math.abs((pvv[0] + pvv[2]) - (pvv[1] + pvv[3])) > SPLIT_EPSILON;
 
-        int fluidLodSlot = activeLayer == GeneralQuadLayout.LAYER_TRANSLUCENT
+        int fluidLodSlot = pendingLayer == GeneralQuadLayout.LAYER_TRANSLUCENT
                 ? activeLodTable.resolveSlot(new CompiledLodTable.MatchInput(
                         activeBlockId, activeBlockTags, ModelPrototype.FLUID_TRANSLUCENT,
                         "TRANSLUCENT", false, false, 0))
@@ -208,41 +283,41 @@ final class VanillaFluidQuadBridge implements FluidRenderer.Output, VertexConsum
                 : 0;
         if (!nonPlanar && !nonAffineUv) {
             int meta = GeneralQuadLayout.packMeta(
-                    activeLayer, GeneralQuadLayout.ALPHA_CUTOFF_NONE, false, false, useSmoothGrid,
+                    pendingLayer, GeneralQuadLayout.ALPHA_CUTOFF_NONE, doubleSided, false, useSmoothGrid,
                     true, GeneralQuadLayout.NORMAL_DIR_HINT_OCT16, isEmissiveFluid, false, hasSidecar, 0);
             emitFluidQuad(new GeneralQuadLayout.GeneralQuad(
-                    vx[0], vy[0], vz[0], meta,
+                    pvx[0], pvy[0], pvz[0], meta,
                     euX, euY, euZ, packedColor,
                     evX, evY, evZ, packedLightOct,
-                    vu[0], vv[0],
-                    vu[1] - vu[0], vv[1] - vv[0],
-                    vu[3] - vu[0], vv[3] - vv[0],
+                    pvu[0], pvv[0],
+                    pvu[1] - pvu[0], pvv[1] - pvv[0],
+                    pvu[3] - pvu[0], pvv[3] - pvv[0],
                     shadeWord, quadLightWord), lodMeta);
             return;
         }
 
         int triMeta = GeneralQuadLayout.packMeta(
-                activeLayer, GeneralQuadLayout.ALPHA_CUTOFF_NONE, false, false, useSmoothGrid,
+                pendingLayer, GeneralQuadLayout.ALPHA_CUTOFF_NONE, doubleSided, false, useSmoothGrid,
                 true, GeneralQuadLayout.NORMAL_DIR_HINT_OCT16, isEmissiveFluid, true, hasSidecar, 0);
         // Triangle 1: (v0, v1, v2)
         emitFluidQuad(new GeneralQuadLayout.GeneralQuad(
-                vx[0], vy[0], vz[0], triMeta,
-                vx[1] - vx[0], vy[1] - vy[0], vz[1] - vz[0], packedColor,
-                vx[2] - vx[0], vy[2] - vy[0], vz[2] - vz[0], packedLightOct,
-                vu[0], vv[0],
-                vu[1] - vu[0], vv[1] - vv[0],
-                vu[2] - vu[0], vv[2] - vv[0],
-                shadeWord, isEmissiveFluid ? packTriLights(vLight[0], vLight[1], vLight[2]) : 0), lodMeta);
+                pvx[0], pvy[0], pvz[0], triMeta,
+                pvx[1] - pvx[0], pvy[1] - pvy[0], pvz[1] - pvz[0], packedColor,
+                pvx[2] - pvx[0], pvy[2] - pvy[0], pvz[2] - pvz[0], packedLightOct,
+                pvu[0], pvv[0],
+                pvu[1] - pvu[0], pvv[1] - pvv[0],
+                pvu[2] - pvu[0], pvv[2] - pvv[0],
+                shadeWord, isEmissiveFluid ? packTriLights(pvLight[0], pvLight[1], pvLight[2]) : 0), lodMeta);
         if (targetOut.size() < targetMaxQuads) {
             // Triangle 2: (v0, v2, v3)
             emitFluidQuad(new GeneralQuadLayout.GeneralQuad(
-                    vx[0], vy[0], vz[0], triMeta,
-                    vx[2] - vx[0], vy[2] - vy[0], vz[2] - vz[0], packedColor,
-                    vx[3] - vx[0], vy[3] - vy[0], vz[3] - vz[0], packedLightOct,
-                    vu[0], vv[0],
-                    vu[2] - vu[0], vv[2] - vv[0],
-                    vu[3] - vu[0], vv[3] - vv[0],
-                    shadeWord, isEmissiveFluid ? packTriLights(vLight[0], vLight[2], vLight[3]) : 0), lodMeta);
+                    pvx[0], pvy[0], pvz[0], triMeta,
+                    pvx[2] - pvx[0], pvy[2] - pvy[0], pvz[2] - pvz[0], packedColor,
+                    pvx[3] - pvx[0], pvy[3] - pvy[0], pvz[3] - pvz[0], packedLightOct,
+                    pvu[0], pvv[0],
+                    pvu[2] - pvu[0], pvv[2] - pvv[0],
+                    pvu[3] - pvu[0], pvv[3] - pvv[0],
+                    shadeWord, isEmissiveFluid ? packTriLights(pvLight[0], pvLight[2], pvLight[3]) : 0), lodMeta);
         }
     }
 

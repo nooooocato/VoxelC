@@ -310,4 +310,44 @@ final class SubchunkAndFluidExtractorTest {
         assertTrue(waterQuads.stream().allMatch(GeneralQuadLayout::isTranslucentOpaqueAlpha),
                 "Water translucent quads must carry TRANSLUCENT_NO_ZERO_ALPHA_TAG");
     }
+
+    @Test
+    void vanillaFluidBridgeDeduplicatesBackToBackWaterTopPairsIntoDoubleSidedPrimitives() {
+        VanillaFluidQuadBridge bridge = new VanillaFluidQuadBridge();
+        dev.voxelc.core.lod.Stream1QuadList.Builder out = dev.voxelc.core.lod.Stream1QuadList.builder();
+        bridge.beginTestCapture(out, 64, 0);
+
+        // 1. Planar flat back-to-back pair: 2 submitted faces -> 1 doubleSided quad
+        bridge.addVertex(0f, 0.888f, 0f, 0xFF3F76E4, 0f, 0f, 0, 0xF000F0, 0f, 1f, 0f);
+        bridge.addVertex(0f, 0.888f, 1f, 0xFF3F76E4, 0f, 1f, 0, 0xF000F0, 0f, 1f, 0f);
+        bridge.addVertex(1f, 0.888f, 1f, 0xFF3F76E4, 1f, 1f, 0, 0xF000F0, 0f, 1f, 0f);
+        bridge.addVertex(1f, 0.888f, 0f, 0xFF3F76E4, 1f, 0f, 0, 0xF000F0, 0f, 1f, 0f);
+
+        bridge.addVertex(0f, 0.888f, 0f, 0xFF3F76E4, 0f, 0f, 0, 0xF000F0, 0f, 1f, 0f);
+        bridge.addVertex(1f, 0.888f, 0f, 0xFF3F76E4, 1f, 0f, 0, 0xF000F0, 0f, 1f, 0f);
+        bridge.addVertex(1f, 0.888f, 1f, 0xFF3F76E4, 1f, 1f, 0, 0xF000F0, 0f, 1f, 0f);
+        bridge.addVertex(0f, 0.888f, 1f, 0xFF3F76E4, 0f, 1f, 0, 0xF000F0, 0f, 1f, 0f);
+
+        // 2. Non-planar sloped back-to-back pair: 2 submitted faces -> 2 doubleSided triangles (not 4!)
+        bridge.addVertex(0f, 0.8f, 0f, 0xFF3F76E4, 0f, 0f, 0, 0xF000F0, 0f, 1f, 0f);
+        bridge.addVertex(0f, 0.4f, 1f, 0xFF3F76E4, 0f, 1f, 0, 0xF000F0, 0f, 1f, 0f);
+        bridge.addVertex(1f, 0.2f, 1f, 0xFF3F76E4, 1f, 1f, 0, 0xF000F0, 0f, 1f, 0f);
+        bridge.addVertex(1f, 0.5f, 0f, 0xFF3F76E4, 1f, 0f, 0, 0xF000F0, 0f, 1f, 0f);
+
+        bridge.addVertex(0f, 0.8f, 0f, 0xFF3F76E4, 0f, 0f, 0, 0xF000F0, 0f, 1f, 0f);
+        bridge.addVertex(1f, 0.5f, 0f, 0xFF3F76E4, 1f, 0f, 0, 0xF000F0, 0f, 1f, 0f);
+        bridge.addVertex(1f, 0.2f, 1f, 0xFF3F76E4, 1f, 1f, 0, 0xF000F0, 0f, 1f, 0f);
+        bridge.addVertex(0f, 0.4f, 1f, 0xFF3F76E4, 0f, 1f, 0, 0xF000F0, 0f, 1f, 0f);
+
+        bridge.finishTestCapture();
+        dev.voxelc.core.lod.Stream1QuadList list = out.build();
+        assertEquals(3, list.size(), "Planar pair -> 1 quad + non-planar pair -> 2 triangles");
+        for (int i = 0; i < list.size(); i++) {
+            assertTrue(GeneralQuadLayout.isDoubleSided(list.quad(i).packedMeta()),
+                    "Deduplicated pair #" + i + " must have doubleSided=true");
+        }
+        assertFalse(GeneralQuadLayout.isTriangle(list.quad(0).packedMeta()));
+        assertTrue(GeneralQuadLayout.isTriangle(list.quad(1).packedMeta()));
+        assertTrue(GeneralQuadLayout.isTriangle(list.quad(2).packedMeta()));
+    }
 }

@@ -105,6 +105,7 @@ final class SkyFluidAndStream1UnificationTest {
             bridge.addVertex(x + 1f, 0.875f, 1f, 0xCC3F76E4, 1f, 1f, 0, fullTorchLightCoords, 0f, 1f, 0f);
             bridge.addVertex(x + 1f, 0.875f, 0f, 0xCC3F76E4, 1f, 0f, 0, fullTorchLightCoords, 0f, 1f, 0f);
         }
+        bridge.finishTestCapture();
         Stream1QuadList bridgeList = twoQuads.build();
         assertEquals(2, bridgeList.size());
         assertTrue(GeneralQuadLayout.useSmoothLightGrid(bridgeList.quad(0).packedMeta()),

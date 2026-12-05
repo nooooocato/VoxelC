@@ -149,4 +149,81 @@ class ShaderIsaEndpointTest {
             assertEquals(405, postProf.statusCode());
         }
     }
+
+    @Test
+    void suppressesFalsePositivesAndFlagsRealRegressionsInPmuAdvisor() {
+        HardwareSnapshot gtx1070 = new HardwareSnapshot(
+                "NVIDIA GeForce GTX 1070", 0x10DE, "IMR_DISCRETE", "1.4.312",
+                15, 32, 49_152, 8L << 30, true, false, true, true,
+                16, 8, 256, 8, 4);
+        PipelineExecutableReport quadSetupOk = new PipelineExecutableReport(
+                "QUAD_SETUP", "main", "COMPUTE", 32,
+                List.of(
+                        new ExecutableStatistic("Register Count", "", "UINT64", "56"),
+                        new ExecutableStatistic("Local Memory Size", "", "UINT64", "68719476832"),
+                        new ExecutableStatistic("Shared Memory Size", "", "UINT64", "4992"),
+                        new ExecutableStatistic("Workgroup Threads", "", "UINT64", "64")
+                ), List.of());
+        PipelineExecutableReport hizOk = new PipelineExecutableReport(
+                "HIZ_BUILD", "main", "COMPUTE", 32,
+                List.of(
+                        new ExecutableStatistic("Register Count", "", "UINT64", "37"),
+                        new ExecutableStatistic("Local Memory Size", "", "UINT64", "68719476736"),
+                        new ExecutableStatistic("Shared Memory Size", "", "UINT64", "20480"),
+                        new ExecutableStatistic("Workgroup Threads", "", "UINT64", "256")
+                ), List.of());
+
+        double[] timings = new double[FrameTelemetryRecord.PASS_COUNT];
+        timings[4] = 1.20; // RASTER_LARRABEE
+        timings[8] = 1.50; // BLIT_GENERAL > BLIT_VOXEL
+        int[] counters = new int[FrameTelemetryRecord.DIAGNOSTIC_COUNTER_COUNT];
+        counters[5] = 128;
+        counters[6] = 100;
+        counters[7] = 1600;
+        counters[17] = 200; // 2.0 atomics/tile <= 64
+        FrameTelemetryRecord cleanTelemetry = new FrameTelemetryRecord(
+                10L, DebugViewMode.SHADED, 8.33, 2.7, (1 << 4) | (1 << 8), timings, counters,
+                2.7, 2.8, 1920, 1080, 40, 64, 0L, true, gtx1070);
+
+        GpuMicroarchAdvisor.ProfileSnapshot cleanSnap = GpuMicroarchAdvisor.analyze(
+                new WebInspectorServer.MetricsSnapshot(cleanTelemetry, List.of(cleanTelemetry), gtx1070),
+                List.of(quadSetupOk, hizOk));
+
+        assertEquals("OK", findSignal(cleanSnap, "lds_bank_conflict").severity());
+        assertEquals("RASTER_LARRABEE", findSignal(cleanSnap, "lds_bank_conflict").targetPass());
+        assertEquals("OK", findSignal(cleanSnap, "driver_isa_pressure").severity());
+        assertTrue(findSignal(cleanSnap, "driver_isa_pressure").measuredValue().contains("QUAD_SETUP(96B<=base)"));
+        assertEquals("BLIT_GENERAL", findSignal(cleanSnap, "coalescing_cache").targetPass());
+        assertTrue(findSignal(cleanSnap, "coalescing_cache").measuredValue().contains("est>="));
+
+        // Regressed local memory on RASTER_LARRABEE -> CRIT; high shared atomics -> WARN
+        PipelineExecutableReport larrabeeRegressed = new PipelineExecutableReport(
+                "RASTER_LARRABEE", "main", "COMPUTE", 32,
+                List.of(
+                        new ExecutableStatistic("Register Count", "", "UINT64", "41"),
+                        new ExecutableStatistic("Local Memory Size", "", "UINT64", "68719476752"),
+                        new ExecutableStatistic("Shared Memory Size", "", "UINT64", "8924"),
+                        new ExecutableStatistic("Workgroup Threads", "", "UINT64", "128")
+                ), List.of());
+        int[] highAtomicCounters = counters.clone();
+        highAtomicCounters[17] = 10_000; // 100 atomics/tile > 64
+        FrameTelemetryRecord highAtomicTelemetry = new FrameTelemetryRecord(
+                11L, DebugViewMode.SHADED, 8.33, 2.7, (1 << 4) | (1 << 8), timings, highAtomicCounters,
+                2.7, 2.8, 1920, 1080, 40, 64, 0L, true, gtx1070);
+
+        GpuMicroarchAdvisor.ProfileSnapshot warnSnap = GpuMicroarchAdvisor.analyze(
+                new WebInspectorServer.MetricsSnapshot(highAtomicTelemetry, List.of(highAtomicTelemetry), gtx1070),
+                List.of(larrabeeRegressed));
+
+        assertEquals("WARN", findSignal(warnSnap, "lds_bank_conflict").severity());
+        assertEquals("CRIT", findSignal(warnSnap, "driver_isa_pressure").severity());
+        assertTrue(findSignal(warnSnap, "driver_isa_pressure").measuredValue().contains("RASTER_LARRABEE(regressed)"));
+    }
+
+    private static GpuMicroarchAdvisor.PmuRiskSignal findSignal(GpuMicroarchAdvisor.ProfileSnapshot snap, String id) {
+        return snap.signals().stream()
+                .filter(s -> id.equals(s.id()))
+                .findFirst()
+                .orElseThrow();
+    }
 }

@@ -121,10 +121,18 @@ class GpuOccupancyAndIsaMetricsTest {
 
     @Test
     void handlesUnmodeledIntelXeBlackwellRdna4Wave64AndCrossVendorScratchBaselines() {
-        // Apple / Adreno / Mali -> honest UNMODELED instead of fake Pascal numbers
-        for (String gpu : List.of("Apple M3 Max", "Qualcomm Adreno 750", "ARM Mali-G715", "llvmpipe")) {
+        // Apple / Adreno / Mali / Datacenter NV / Intel Xe2 -> honest UNMODELED instead of fake occupancy
+        for (String gpu : List.of(
+                "Apple M3 Max",
+                "Qualcomm Adreno 750",
+                "ARM Mali-G715",
+                "llvmpipe",
+                "NVIDIA A100-SXM4-80GB",
+                "NVIDIA B200",
+                "Tesla P100",
+                "Intel(R) Arc(TM) B580 Graphics")) {
             GpuOccupancyModel.ArchProfile prof = GpuOccupancyModel.inferProfile(gpu, 0, 32, 32_768);
-            assertEquals(GpuOccupancyModel.ArchProfile.UNMODELED, prof);
+            assertEquals(GpuOccupancyModel.ArchProfile.UNMODELED, prof, "Expected UNMODELED for " + gpu);
             GpuOccupancyModel.OccupancyResult occ = GpuOccupancyModel.calculate(prof, 64, 32, 40, 0, 4096);
             assertEquals("Unmodeled", occ.limiter());
             assertEquals("N/A (unmodeled)", occ.formatCompact());

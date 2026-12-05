@@ -193,7 +193,8 @@ function renderIsaTable() {
             selArch, a.workgroupThreads || 64, r.subgroupSize || 0,
             a.vgprs || 0, a.sgprs || 0, a.sharedMemoryBytes || 0);
     const ms = getPassTimingMs(r.passName);
-    const msStr = ms !== null ? ms.toFixed(3) : '-';
+    const msStr = ms !== null ? ms.toFixed(3) :
+        (r.passName === 'RASTER_LARRABEE_CUTOUT' ? 'in RASTER' : '-');
     const base = pinnedBaseline && pinnedBaseline.passes[r.passName];
     let deltaHtml = '';
     if (base) {

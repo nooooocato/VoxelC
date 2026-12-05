@@ -580,7 +580,7 @@ final class ShaderStaticMetricsReportTest {
                     .append(" |\n");
         }
 
-        sb.append("\n## Theoretical Occupancy & Active Block Slots\n\n");
+        sb.append("\n## Theoretical Occupancy Proxy (CUDA PTX / Offline RGA — Trend Reference Only)\n\n");
         sb.append("| Pass | WG | Regs | LDS (B) | ").append(primaryNv.id())
                 .append(" Occ (Blk/SM, Limiter) | sm_86 Occ (Blk/SM, Limiter) | ")
                 .append(rgaAsic).append(" Occ (Blk/SM, Limiter) |\n");
@@ -610,6 +610,7 @@ final class ShaderStaticMetricsReportTest {
         }
 
         sb.append("\n### Notes & PMU Triage Reference\n\n");
+        sb.append("- **Proxy Caveat**: Offline `ptxas` compiles Slang's CUDA PTX target (not Vulkan SPIR-V) and SPIR-V reflection omits driver-internal shared memory; always use live Vulkan driver ISA (`gpu-smoke-report.md` / `/api/shader-isa`) and real-GPU pass timings for optimization decisions.\n");
         sb.append("- **SFU Ops**: Static count of SPIR-V `GLSL.std.450` opcodes `13..32` (`Sin`, `Cos`, `Tan`, `Asin`, `Acos`, `Atan`, hyperbolic inverses, `Atan2`, `Pow`, `Exp`, `Log`, `Exp2`, `Log2`, `Sqrt`, `InverseSqrt`).\n");
         sb.append("- **SGPR Policy**: Enforce `0` explicit spill/scratch across all targets; AMD RDNA target `SGPR <= 96` (hard cap `106`), GCN reference `<= 80`.\n");
         sb.append("- **Dynamic PMU Metrics**: Branch Divergence, Barrier Stall, Memory Coalescing, LDS Bank Conflicts, and L1/L2 Hit Rate are diagnosed at runtime via Web Inspector `/api/gpu-profile` + Nsight Graphics / AMD RGP.\n\n");

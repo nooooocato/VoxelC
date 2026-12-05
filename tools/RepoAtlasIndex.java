@@ -7,6 +7,8 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.LocalDateTime;
+import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
 import java.util.*;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -15,7 +17,10 @@ public final class RepoAtlasIndex {
     private static final List<String> MODULES = List.of(
             "voxelc-api", "voxelc-texture", "voxelc-shader-compiler",
             "voxelc-core", "voxelc-adapter", "voxelc-agent");
+    private static final Pattern COMPLEXITY_NUM = Pattern.compile("complexity of (\\d+)", Pattern.CASE_INSENSITIVE);
+    private static final Pattern PARAM_NUM = Pattern.compile("\\((\\d+)\\s+parameters", Pattern.CASE_INSENSITIVE);
     private static final Pattern NUM = Pattern.compile("(\\d+)");
+    private static final DateTimeFormatter TS_FMT = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
 
     record PmdFinding(long score, String rule, String file, String line, String method) {}
 
@@ -36,10 +41,31 @@ public final class RepoAtlasIndex {
         }
         md.append('\n').append(summarizeHeadlines(root, atlasDir)).append(summarizeJscpd(root));
 
-        md.append("\n## Top 15 Method Complexity Hotspots (PMD 7 — ").append(pmd.size()).append(" total)\n\n");
+        long cogCount = pmd.stream().filter(f -> "CognitiveComplexity".equals(f.rule())).count();
+        long cycCount = pmd.stream().filter(f -> "CyclomaticComplexity".equals(f.rule())).count();
+        long npathCount = pmd.stream().filter(f -> "NPathComplexity".equals(f.rule())).count();
+        long paramCount = pmd.stream().filter(f -> "ExcessiveParameterList".equals(f.rule())).count();
+        md.append("\n- **PMD 7 Rule Breakdown (`").append(pmd.size()).append("` total)**: Cognitive: `")
+                .append(cogCount).append("` | Cyclomatic: `").append(cycCount)
+                .append("` | NPath: `").append(npathCount)
+                .append("` | ExcessiveParameterList: `").append(paramCount).append("`\n");
+
+        md.append("\n## Top 15 Cognitive & Cyclomatic Complexity Hotspots (PMD 7)\n\n");
         md.append("| Score | Rule | File | Line | Method |\n| :---: | :--- | :--- | :---: | :--- |\n");
-        pmd.stream().sorted(Comparator.comparingLong(PmdFinding::score).reversed()).limit(15).forEach(f ->
-                md.append("| ").append(f.score()).append(" | `").append(f.rule()).append("` | `")
+        pmd.stream()
+                .filter(f -> "CognitiveComplexity".equals(f.rule()) || "CyclomaticComplexity".equals(f.rule()))
+                .sorted(Comparator.comparingLong(PmdFinding::score).reversed())
+                .limit(15)
+                .forEach(f -> md.append("| ").append(f.score()).append(" | `").append(f.rule()).append("` | `")
+                        .append(f.file()).append("` | ").append(f.line()).append(" | `").append(f.method()).append("` |\n"));
+
+        md.append("\n## Top 10 NPath Complexity Hotspots (PMD 7)\n\n");
+        md.append("| Score | Rule | File | Line | Method |\n| :---: | :--- | :--- | :---: | :--- |\n");
+        pmd.stream()
+                .filter(f -> "NPathComplexity".equals(f.rule()))
+                .sorted(Comparator.comparingLong(PmdFinding::score).reversed())
+                .limit(10)
+                .forEach(f -> md.append("| ").append(f.score()).append(" | `").append(f.rule()).append("` | `")
                         .append(f.file()).append("` | ").append(f.line()).append(" | `").append(f.method()).append("` |\n"));
 
         md.append("\n## Top 12 Git Churn Hotspots (Last 200 Non-Merge Commits)\n\n| Touches | File |\n| :---: | :--- |\n");
@@ -71,8 +97,8 @@ public final class RepoAtlasIndex {
                     NodeList vs = fEl.getElementsByTagName("violation");
                     for (int j = 0; j < vs.getLength(); j++) {
                         Element v = (Element) vs.item(j);
-                        Matcher m = NUM.matcher(v.getTextContent().trim());
-                        long score = m.find() ? Long.parseLong(m.group(1)) : 0L;
+                        String msg = v.getTextContent().trim();
+                        long score = extractPmdScore(msg);
                         out.add(new PmdFinding(score, v.getAttribute("rule"), rel,
                                 v.getAttribute("beginline"), v.getAttribute("method")));
                     }
@@ -120,15 +146,47 @@ public final class RepoAtlasIndex {
         appendFirstMatch(sb, atlasDir.resolve("rendergraph.md"), "World Live Passes", "RenderGraph");
         appendFirstMatch(sb, atlasDir.resolve("gpu-contracts.md"), "Total reflected", "GPU Struct ABI");
         appendFirstMatch(sb, atlasDir.resolve("slang-imports.md"), "Total `.slang`", "Slang modules");
-        appendFirstMatch(sb, root.resolve("voxelc-core/build/reports/gpu-smoke-report.md"), "VVL", "Last GPU Smoke");
+        Path smokeReport = root.resolve("voxelc-core/build/reports/gpu-smoke-report.md");
+        appendFirstMatch(sb, smokeReport, "VVL", "Last GPU Smoke", formatUpdatedSuffix(smokeReport));
         return sb.toString();
     }
 
+    private static long extractPmdScore(String msg) {
+        Matcher cm = COMPLEXITY_NUM.matcher(msg);
+        if (cm.find()) {
+            return Long.parseLong(cm.group(1));
+        }
+        Matcher pm = PARAM_NUM.matcher(msg);
+        if (pm.find()) {
+            return Long.parseLong(pm.group(1));
+        }
+        Matcher m = NUM.matcher(msg);
+        return m.find() ? Long.parseLong(m.group(1)) : 0L;
+    }
+
+    private static String formatUpdatedSuffix(Path file) {
+        if (!Files.isRegularFile(file)) {
+            return "";
+        }
+        try {
+            LocalDateTime ldt = LocalDateTime.ofInstant(
+                    Files.getLastModifiedTime(file).toInstant(), ZoneId.systemDefault());
+            return " (updated: " + TS_FMT.format(ldt) + ")";
+        } catch (Exception _) {
+            return "";
+        }
+    }
+
     private static void appendFirstMatch(StringBuilder sb, Path file, String needle, String label) throws Exception {
+        appendFirstMatch(sb, file, needle, label, "");
+    }
+
+    private static void appendFirstMatch(StringBuilder sb, Path file, String needle, String label, String suffix) throws Exception {
         if (!Files.isRegularFile(file)) return;
         for (String line : Files.readAllLines(file, StandardCharsets.UTF_8)) {
             if (line.contains(needle)) {
-                sb.append("- **").append(label).append("**: ").append(line.replaceFirst("^-\\s*", "")).append('\n');
+                sb.append("- **").append(label).append("**: ")
+                        .append(line.replaceFirst("^-\\s*", "")).append(suffix).append('\n');
                 return;
             }
         }
@@ -142,6 +200,7 @@ public final class RepoAtlasIndex {
         String json = Files.readString(report, StandardCharsets.UTF_8);
         Matcher m = Pattern.compile("\"percentage\"\\s*:\\s*([0-9.]+)").matcher(json);
         String pct = m.find() ? m.group(1) + "%" : "unknown";
-        return "- **Duplication (`jscpd`)**: `" + pct + "` across 6 modules (`build/reports/jscpd/jscpd-report.json`)\n";
+        return "- **Duplication (`jscpd`)**: `" + pct + "` across 6 modules (`build/reports/jscpd/jscpd-report.json`)"
+                + formatUpdatedSuffix(report) + "\n";
     }
 }

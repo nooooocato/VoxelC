@@ -28,6 +28,9 @@ public final class GpuOccupancyModel {
                 0, 0, 0, 1_024, 8, 2, 65_536, 256, true, 0, 0, 96, 106, true, false),
         RDNA3_GFX1100("gfx1100", "AMD RDNA 3 (gfx1100)", "AMD", 32, 32, 16,
                 0, 0, 0, 1_536, 24, 2, 65_536, 512, true, 0, 0, 96, 106, true, false),
+        /**
+         * Currently uses a static RDNA 3 baseline approximation pending live RDNA 4 dynamic-VGPR calibration.
+         */
         RDNA4_GFX1200("gfx1200", "AMD RDNA 4 (gfx1200)", "AMD", 32, 32, 16,
                 0, 0, 0, 1_536, 24, 2, 65_536, 512, true, 0, 0, 96, 106, true, false),
         GCN5_VEGA("gfx900", "AMD GCN 5 / Vega (gfx900)", "AMD", 64, 40, 16,
@@ -352,19 +355,25 @@ public final class GpuOccupancyModel {
         String lower = gpuName == null ? "" : gpuName.toLowerCase(Locale.ROOT);
         if (vendorId == 0x10DE || lower.contains("nvidia") || lower.contains("geforce")
                 || lower.contains("quadro") || lower.contains("rtx") || lower.contains("gtx")) {
-            if (lower.contains("rtx 50") || lower.contains("blackwell") || lower.contains("b200")) {
+            if (lower.contains("p100") || lower.contains("v100") || lower.contains("a100")
+                    || lower.contains("a30") || lower.contains("h100") || lower.contains("h200")
+                    || lower.contains("b100") || lower.contains("b200") || lower.contains("gb200")
+                    || lower.contains("hopper") || lower.contains("volta")) {
+                return ArchProfile.UNMODELED;
+            }
+            if (lower.contains("rtx 50") || lower.contains("blackwell")) {
                 return ArchProfile.BLACKWELL_SM120;
             }
             if (lower.contains("rtx 40") || lower.contains("ada") || lower.contains("l40")) {
                 return ArchProfile.ADA_SM89;
             }
-            if (lower.contains("rtx 30") || lower.contains("a100") || lower.contains("a40") || lower.contains("ampere")) {
+            if (lower.contains("rtx 30") || lower.contains("a40") || lower.contains("ampere")) {
                 return ArchProfile.AMPERE_SM86;
             }
             if (lower.contains("rtx 20") || lower.contains("gtx 16") || lower.contains("turing")) {
                 return ArchProfile.TURING_SM75;
             }
-            if (lower.contains("gtx 10") || lower.contains("titan x") || lower.contains("pascal") || lower.contains("p100")) {
+            if (lower.contains("gtx 10") || lower.contains("titan x") || lower.contains("pascal")) {
                 return ArchProfile.PASCAL_SM61;
             }
             return maxSharedMemoryBytes >= 100_000 ? ArchProfile.AMPERE_SM86 : ArchProfile.PASCAL_SM61;
@@ -389,10 +398,13 @@ public final class GpuOccupancyModel {
             return ArchProfile.RDNA3_GFX1100;
         }
         if (vendorId == 0x8086 || lower.contains("intel") || lower.contains("arc")) {
+            if (lower.contains("battlemage") || lower.contains("b580") || lower.contains("b570")
+                    || lower.contains("xe2") || lower.contains("lunar lake")) {
+                return ArchProfile.UNMODELED;
+            }
             if (lower.contains("arc") || lower.contains("xe") || lower.contains("alchemist")
-                    || lower.contains("battlemage") || lower.contains("a770")
-                    || lower.contains("a750") || lower.contains("a580")
-                    || lower.contains("a380") || lower.contains("b580")) {
+                    || lower.contains("a770") || lower.contains("a750")
+                    || lower.contains("a580") || lower.contains("a380")) {
                 return ArchProfile.INTEL_XE_HPG;
             }
             return ArchProfile.UNMODELED;

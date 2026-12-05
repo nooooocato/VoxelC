@@ -214,7 +214,7 @@ public final class GpuMicroarchAdvisor {
                 md.append("  - Counters: `").append(String.join("`, `",
                         countersForHotPass(snap.hardware(), hot.passName()))).append("`\n");
             }
-            md.append('\n');
+            md.append("\n> Note: `RASTER_LARRABEE_CUTOUT` shares hardware timestamp query `Pass.RASTER_LARRABEE` (Phase 1) / `Pass.PHASE2` (Phase 2).\n\n");
         }
 
         md.append("## Dynamic PMU Risk Signals\n\n");
@@ -310,8 +310,8 @@ public final class GpuMicroarchAdvisor {
                 ? Integer.toUnsignedLong(latest.diagnosticCounter(17))
                 : 0L;
         double atomicsPerTile = activeTiles > 0 ? (double) sharedAtomics / activeTiles : 0.0;
-        String sev = (atomicsPerTile > 64.0 || maxLds >= 20_480L) ? "WARN" : "OK";
-        String target = maxLds >= 20_480L ? "HIZ_BUILD" : "RASTER_LARRABEE";
+        String sev = atomicsPerTile > 64.0 ? "WARN" : "OK";
+        String target = "RASTER_LARRABEE";
         List<String> ctrs = isAmd
                 ? List.of("SQ_LDS_BANK_CONFLICT", "SQ_LDS_ADDR_CONFLICT")
                 : List.of("l1tex__data_bank_conflicts_pipe_lsu_mem_shared",
@@ -329,9 +329,11 @@ public final class GpuMicroarchAdvisor {
     private static PmuRiskSignal buildCoalescingSignal(FrameTelemetryRecord latest, boolean isAmd) {
         double bwGbps = BandwidthEstimator.estimate(latest).gbps();
         double gpuTotal = Double.isFinite(latest.gpuTotalMs()) ? latest.gpuTotalMs() : 0.0;
-        double blitMs = positiveOrZero(measuredPassMs(latest, "BLIT_VOXEL"))
-                + positiveOrZero(measuredPassMs(latest, "BLIT_GENERAL"));
+        double blitVoxelMs = positiveOrZero(measuredPassMs(latest, "BLIT_VOXEL"));
+        double blitGeneralMs = positiveOrZero(measuredPassMs(latest, "BLIT_GENERAL"));
+        double blitMs = blitVoxelMs + blitGeneralMs;
         double blitShare = gpuTotal > 0.01 ? (blitMs * 100.0) / gpuTotal : 0.0;
+        String targetPass = blitGeneralMs > blitVoxelMs ? "BLIT_GENERAL" : "BLIT_VOXEL";
         List<String> ctrs = isAmd
                 ? List.of("TCP_TOTAL_CACHE_ACCESSES_sum", "TCC_HIT_sum", "TCC_MISS_sum")
                 : List.of("l1tex__t_sector_hit_rate", "lts__t_sector_hit_rate",
@@ -341,8 +343,8 @@ public final class GpuMicroarchAdvisor {
                 "MEMORY_COALESCING_CACHE",
                 blitShare > 55.0 ? "WARN" : "OK",
                 "Blit/LightGrid memory coalescing & L1/L2 sector hit rate",
-                String.format(Locale.ROOT, "est=%.1f GB/s, blit=%.1f%% of GPU", bwGbps, blitShare),
-                "BLIT_VOXEL",
+                String.format(Locale.ROOT, "est>=%.1f GB/s (lower-bound), blit=%.1f%% of GPU", bwGbps, blitShare),
+                targetPass,
                 ctrs);
     }
 
@@ -403,11 +405,13 @@ public final class GpuMicroarchAdvisor {
             if (m.hasSpillOrScratchViolation(profile) || m.hasSgprHardViolation(profile)) {
                 isaSev = "CRIT";
                 lmemPasses.add(m.passName() + "(regressed)");
-            } else if (m.hasAnyLocalMemory() || m.hasSgprSoftWarning(profile)) {
-                if ("OK".equals(isaSev)) {
+            } else {
+                if (m.hasSgprSoftWarning(profile) && "OK".equals(isaSev)) {
                     isaSev = "WARN";
                 }
-                lmemPasses.add(m.passName() + "(" + (m.localMemoryBytes() + m.explicitSpillBytes()) + "B)");
+                if (m.hasAnyLocalMemory()) {
+                    lmemPasses.add(m.passName() + "(" + (m.localMemoryBytes() + m.explicitSpillBytes()) + "B<=base)");
+                }
             }
             if (row.occupancy().profile().modeled()
                     && Double.isFinite(row.occupancy().occupancyPct())

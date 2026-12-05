@@ -359,27 +359,6 @@ public final class SectionMetaLayout {
     }
 
     /**
-     * Verifies bucket monotonicity and computes 4 {@code uint16} prefix end bounds
-     * {@code [p0=end(bucket0), p1=end(bucket1), p2=end(bucket2), p3=end(bucket3)]}
-     * from parallel {@code StaticGeneralLodSidecar} metadata.
-     */
-    public static Stream1Bounds computeSortedBounds(List<GeneralQuadLayout.GeneralQuad> quads) {
-        return computeSortedBounds(quads, null, SectionMetaLayout::stream1SurvivalBucket);
-    }
-
-    /**
-     * Verifies bucket monotonicity and computes 4 {@code uint16} prefix end bounds
-     * using the supplied dynamic {@code profileId -> bucket (0..4)} lookup without sidecars
-     * (all quads resolve to {@link GeneralQuadLayout#CUTOUT_LOD_PROTECTED}).
-     */
-    public static Stream1Bounds computeSortedBounds(
-            List<GeneralQuadLayout.GeneralQuad> quads,
-            IntUnaryOperator profileIdToBucket
-    ) {
-        return computeSortedBounds(quads, null, profileIdToBucket);
-    }
-
-    /**
      * Verifies bucket monotonicity and computes 4 {@code uint16} prefix end bounds from a
      * lockstep {@link Stream1QuadList}.
      *

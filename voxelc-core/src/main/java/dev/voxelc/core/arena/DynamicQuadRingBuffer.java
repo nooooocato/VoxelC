@@ -92,6 +92,19 @@ public final class DynamicQuadRingBuffer {
         }
     }
 
+    /**
+     * Re-queries {@link DynamicQuadRingBackend#mapSlot(int, int)} for all ring slots after a live
+     * backend is attached post-construction, upgrading heap fallback buffers to zero-copy mapped slots.
+     */
+    public void rebindBackend() {
+        for (int i = 0; i < FRAMES_IN_FLIGHT; i++) {
+            ByteBuffer mapped = backend.mapSlot(i, slotBytes);
+            if (mapped != null) {
+                stagingSlots[i] = mapped.order(ByteOrder.LITTLE_ENDIAN);
+            }
+        }
+    }
+
     private ByteBuffer ensureSlotBuffer(int slot) {
         ByteBuffer buf = stagingSlots[slot];
         if (buf == null) {
@@ -137,7 +150,7 @@ public final class DynamicQuadRingBuffer {
             float ux, float uy, float uz, int packedColor,
             float vx, float vy, float vz, int packedLight,
             float u0, float v0, float duU, float dvU,
-            float duV, float dvV, int materialId, int animAndFlags) {
+            float duV, float dvV, int bakedShadeOrAux, int auxFlags) {
         if (quadCount >= capacityQuads) {
             return -1;
         }
@@ -162,8 +175,8 @@ public final class DynamicQuadRingBuffer {
         dst.putFloat(off + 60, dvU);
         dst.putFloat(off + 64, duV);
         dst.putFloat(off + 68, dvV);
-        dst.putInt(off + 72, materialId);
-        dst.putInt(off + 76, animAndFlags);
+        dst.putInt(off + 72, bakedShadeOrAux);
+        dst.putInt(off + 76, auxFlags);
         quadCount++;
         return idx;
     }

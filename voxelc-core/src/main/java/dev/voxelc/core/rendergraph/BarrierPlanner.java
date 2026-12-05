@@ -69,7 +69,13 @@ public final class BarrierPlanner {
         }
     }
 
-    private record ResourceState(long stageMask, long accessMask, int imageLayout, boolean wasWrite) {
+    private record ResourceState(
+            long stageMask,
+            long accessMask,
+            int imageLayout,
+            boolean wasWrite,
+            ResourceAccessMode concurrentWriteMode
+    ) {
     }
 
     private BarrierPlanner() {
@@ -161,9 +167,12 @@ public final class BarrierPlanner {
         if (prev == null) {
             return;
         }
-        boolean hazard = prev.wasWrite() || mode.isWrite();
-        if (!hazard) {
+        if (!prev.wasWrite() && !mode.isWrite()) {
             // RAR on buffer: zero barriers required.
+            return;
+        }
+        if (prev.concurrentWriteMode() != null && prev.concurrentWriteMode() == mode) {
+            // Intentional concurrent atomic / disjoint storage write chain: zero barriers required.
             return;
         }
         long srcAccess = prev.wasWrite() ? prev.accessMask() : 0L;
@@ -199,9 +208,12 @@ public final class BarrierPlanner {
         }
 
         boolean layoutChanged = prev.imageLayout() != targetLayout;
-        boolean hazard = prev.wasWrite() || mode.isWrite();
-        if (!layoutChanged && !hazard) {
+        if (!layoutChanged && !prev.wasWrite() && !mode.isWrite()) {
             // Same-layout RAR on image: zero barriers required.
+            return;
+        }
+        if (!layoutChanged && prev.concurrentWriteMode() != null && prev.concurrentWriteMode() == mode) {
+            // Same-layout intentional disjoint image write chain (e.g. BLIT_VOXEL -> BLIT_GENERAL).
             return;
         }
 
@@ -224,10 +236,26 @@ public final class BarrierPlanner {
                     prev.stageMask() | mode.stageMask(),
                     prev.accessMask() | mode.accessMask(),
                     VK10.VK_IMAGE_LAYOUT_UNDEFINED,
-                    false
+                    false,
+                    null
             );
         }
-        return new ResourceState(mode.stageMask(), mode.accessMask(), VK10.VK_IMAGE_LAYOUT_UNDEFINED, mode.isWrite());
+        if (prev != null && prev.concurrentWriteMode() != null && prev.concurrentWriteMode() == mode) {
+            return new ResourceState(
+                    prev.stageMask() | mode.stageMask(),
+                    prev.accessMask() | mode.accessMask(),
+                    VK10.VK_IMAGE_LAYOUT_UNDEFINED,
+                    true,
+                    mode
+            );
+        }
+        return new ResourceState(
+                mode.stageMask(),
+                mode.accessMask(),
+                VK10.VK_IMAGE_LAYOUT_UNDEFINED,
+                mode.isWrite(),
+                mode.isConcurrentWrite() ? mode : null
+        );
     }
 
     private static ResourceState nextImageState(ResourceState prev, ResourceAccessMode mode) {
@@ -236,10 +264,27 @@ public final class BarrierPlanner {
                     prev.stageMask() | mode.stageMask(),
                     prev.accessMask() | mode.accessMask(),
                     mode.imageLayout(),
-                    false
+                    false,
+                    null
             );
         }
-        return new ResourceState(mode.stageMask(), mode.accessMask(), mode.imageLayout(), mode.isWrite());
+        if (prev != null && prev.concurrentWriteMode() != null
+                && prev.concurrentWriteMode() == mode && prev.imageLayout() == mode.imageLayout()) {
+            return new ResourceState(
+                    prev.stageMask() | mode.stageMask(),
+                    prev.accessMask() | mode.accessMask(),
+                    mode.imageLayout(),
+                    true,
+                    mode
+            );
+        }
+        return new ResourceState(
+                mode.stageMask(),
+                mode.accessMask(),
+                mode.imageLayout(),
+                mode.isWrite(),
+                mode.isConcurrentWrite() ? mode : null
+        );
     }
 
     private static ResourceSpec resolveSpec(String name, Map<String, ResourceSpec> specs) {
@@ -249,6 +294,12 @@ public final class BarrierPlanner {
         }
         return CanonicalResource.fromName(name)
                 .map(c -> c.toSpec(1, 1))
-                .orElseThrow(() -> new IllegalArgumentException("Unknown RenderGraph resource: " + name));
+                .orElseGet(() -> {
+                    EngineGraphResource engineRes = EngineGraphResource.fromBindingName(name);
+                    if (engineRes != null) {
+                        return engineRes.toSpec(1, 1);
+                    }
+                    throw new IllegalArgumentException("Unknown RenderGraph resource: " + name);
+                });
     }
 }

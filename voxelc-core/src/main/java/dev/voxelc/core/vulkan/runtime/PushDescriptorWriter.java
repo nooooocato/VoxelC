@@ -10,9 +10,9 @@ import org.lwjgl.vulkan.VkWriteDescriptorSet;
 
 /**
  * Zero-allocation {@code VK_KHR_push_descriptor} Set 0 / Set 1 writer backed by a thread-local
- * scratch buffer.
+ * scratch buffer with per-binding sampler {@code VkImageLayout} tracking.
  */
-final class PushDescriptorWriter {
+public final class PushDescriptorWriter {
 
     private static final ThreadLocal<DescriptorScratch> DESCRIPTOR_SCRATCH =
             ThreadLocal.withInitial(DescriptorScratch::new);
@@ -20,14 +20,17 @@ final class PushDescriptorWriter {
     private PushDescriptorWriter() {
     }
 
-    static DescriptorScratch scratch() {
+    /** Returns the reset thread-local {@link DescriptorScratch} for zero-allocation descriptor building. */
+    public static DescriptorScratch scratch() {
         return DESCRIPTOR_SCRATCH.get().reset();
     }
 
-    static final class DescriptorScratch {
+    /** Thread-local scratch arrays for Set 0 descriptors and per-sampler layouts. */
+    public static final class DescriptorScratch {
         final long[] ssbos = new long[20];
         final long[] samplerViews = new long[4];
         final long[] samplers = new long[4];
+        final int[] samplerLayouts = new int[4];
         final long[] storageImages = new long[8];
         int ssboCount;
         int samplerCount;
@@ -40,28 +43,48 @@ final class PushDescriptorWriter {
             return this;
         }
 
-        DescriptorScratch ssbo(long h) {
+        /** Appends an SSBO handle to the Set 0 binding list. */
+        public DescriptorScratch ssbo(long h) {
             ssbos[ssboCount++] = h;
             return this;
         }
 
-        DescriptorScratch sampler(long view, long smp) {
+        /** Appends a combined image sampler using {@code VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}. */
+        public DescriptorScratch sampler(long view, long smp) {
+            return sampler(view, smp, VK10.VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+        }
+
+        /** Appends a combined image sampler with an explicit per-binding {@code VkImageLayout}. */
+        public DescriptorScratch sampler(long view, long smp, int imageLayout) {
             samplerViews[samplerCount] = view;
-            samplers[samplerCount++] = smp;
+            samplers[samplerCount] = smp;
+            samplerLayouts[samplerCount++] = imageLayout;
             return this;
         }
 
-        DescriptorScratch storageImg(long view) {
+        /** Appends a storage image view handle ({@code VK_IMAGE_LAYOUT_GENERAL}). */
+        public DescriptorScratch storageImg(long view) {
             storageImages[storageImgCount++] = view;
             return this;
         }
+
+        /** Returns the recorded {@code VkImageLayout} for sampler index {@code index}. */
+        public int samplerLayout(int index) {
+            if (index < 0 || index >= samplerCount) {
+                throw new IndexOutOfBoundsException("Sampler index " + index + " out of bounds " + samplerCount);
+            }
+            return samplerLayouts[index];
+        }
     }
 
-    static void pushDescriptors(
+    /**
+     * Pushes Set 0 (and optional bindless Set 1) descriptors using each sampler binding's recorded
+     * {@code VkImageLayout}.
+     */
+    public static void pushDescriptors(
             VkCommandBuffer cmd,
             VulkanComputePipelineSet.PassPipeline p,
             DescriptorScratch desc,
-            boolean imageSamplersAreReadOnly,
             long bindlessDescriptorSet) {
         VK10.vkCmdBindPipeline(cmd, VK10.VK_PIPELINE_BIND_POINT_COMPUTE, p.pipeline());
         int ssboCount = desc.ssboCount;
@@ -86,19 +109,14 @@ final class PushDescriptorWriter {
                 idx++;
             }
             int imgCursor = 0;
-            if (samplerCount > 0) {
-                int layout = imageSamplersAreReadOnly
-                        ? VK10.VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL
-                        : VK10.VK_IMAGE_LAYOUT_GENERAL;
-                for (int i = 0; i < samplerCount; i++) {
-                    imgInfos.get(imgCursor).set(desc.samplers[i], desc.samplerViews[i], layout);
-                    writes.get(idx).sType(VK10.VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET)
-                            .dstBinding(idx).descriptorCount(1)
-                            .descriptorType(VK10.VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER)
-                            .pImageInfo(imgInfos.slice(imgCursor, 1));
-                    imgCursor++;
-                    idx++;
-                }
+            for (int i = 0; i < samplerCount; i++) {
+                imgInfos.get(imgCursor).set(desc.samplers[i], desc.samplerViews[i], desc.samplerLayouts[i]);
+                writes.get(idx).sType(VK10.VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET)
+                        .dstBinding(idx).descriptorCount(1)
+                        .descriptorType(VK10.VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER)
+                        .pImageInfo(imgInfos.slice(imgCursor, 1));
+                imgCursor++;
+                idx++;
             }
             for (int i = 0; i < storageImgCount; i++) {
                 imgInfos.get(imgCursor).set(VK10.VK_NULL_HANDLE, desc.storageImages[i], VK10.VK_IMAGE_LAYOUT_GENERAL);
@@ -117,5 +135,21 @@ final class PushDescriptorWriter {
                         1, stack.longs(bindlessDescriptorSet), null);
             }
         }
+    }
+
+    static void pushDescriptors(
+            VkCommandBuffer cmd,
+            VulkanComputePipelineSet.PassPipeline p,
+            DescriptorScratch desc,
+            boolean imageSamplersAreReadOnly,
+            long bindlessDescriptorSet) {
+        if (!imageSamplersAreReadOnly) {
+            for (int i = 0; i < desc.samplerCount; i++) {
+                if (desc.samplerLayouts[i] == VK10.VK_IMAGE_LAYOUT_UNDEFINED) {
+                    desc.samplerLayouts[i] = VK10.VK_IMAGE_LAYOUT_GENERAL;
+                }
+            }
+        }
+        pushDescriptors(cmd, p, desc, bindlessDescriptorSet);
     }
 }

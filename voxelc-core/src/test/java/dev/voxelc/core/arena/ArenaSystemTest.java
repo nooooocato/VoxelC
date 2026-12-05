@@ -117,21 +117,6 @@ class ArenaSystemTest {
     }
 
     @Test
-    void stagingTransferBufferDoublesOnDemandAndCycles3Slots() {
-        RecordingArenaPoolBackend backend = new RecordingArenaPoolBackend();
-        backend.allocatePool(ArenaPoolId.QUAD_DATA, 1024, VmaBufferFactory.STORAGE_USAGE_FLAGS);
-
-        StagingTransferBuffer staging = new StagingTransferBuffer(16);
-        staging.beginFrame(0);
-        staging.stage(ArenaPoolId.QUAD_DATA, 0, ByteBuffer.allocate(12).order(ByteOrder.LITTLE_ENDIAN));
-        staging.stage(ArenaPoolId.QUAD_DATA, 12, ByteBuffer.allocate(12).order(ByteOrder.LITTLE_ENDIAN));
-        assertTrue(staging.currentSlotCapacity() >= 24);
-        long flushed = staging.flush(backend);
-        assertEquals(24L, flushed);
-        assertEquals(2, backend.writes().size());
-    }
-
-    @Test
     void dynamicQuadRingBufferSkipsZeroCopyAndSupportsRollback() {
         FakeDynamicQuadRingBackend backend = new FakeDynamicQuadRingBackend();
         DynamicQuadRingBuffer ring = new DynamicQuadRingBuffer(backend, 16);

@@ -1,0 +1,400 @@
+package dev.voxelc.core.rendergraph;
+
+import dev.voxelc.api.DebugViewMode;
+import dev.voxelc.core.telemetry.VulkanTimestampProfiler;
+import dev.voxelc.core.vulkan.compute.ComputePassId;
+import dev.voxelc.core.vulkan.runtime.ComputeOutputTarget;
+import dev.voxelc.core.vulkan.runtime.ViewportSizing;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import org.lwjgl.vulkan.VK10;
+import org.lwjgl.vulkan.VK13;
+
+/**
+ * Zero-allocation production executor for compiled World and First-Person Hand {@link RenderGraph}s.
+ *
+ * <p>All pass resource arrays are flattened at compile/resize time; steady-state frame execution
+ * performs zero heap allocations while computing exact Synchronization2 barriers against the
+ * actual executed pass history in {@link RuntimeResourceStateTracker}.
+ */
+public final class RenderGraphExecutor {
+
+    /** Immutable per-frame runtime predicates &amp; dynamic dispatch parameters. */
+    public record ExecutionParams(
+            DebugViewMode mode,
+            int activeSectionSlots,
+            int dynamicQuadCount,
+            int dynamicQuadOffset,
+            boolean hasStaticGeneralQuads,
+            boolean runPhase2,
+            boolean dispatchSkyClouds,
+            boolean preservePersistentHiZ,
+            ComputeOutputTarget outputTarget
+    ) {
+        public ExecutionParams {
+            Objects.requireNonNull(mode, "mode");
+            Objects.requireNonNull(outputTarget, "outputTarget");
+        }
+    }
+
+    private enum PassKind {
+        WORLD_PRE_TRANSFER,
+        HAND_PRE_TRANSFER,
+        PHASE2_TRANSFER,
+        CLEAR,
+        PHASE1_QUAD_SETUP,
+        PHASE1_QUAD_SETUP_GENERAL,
+        QUAD_SETUP_DYNAMIC,
+        PHASE1_TILE_PREFIX_SUM,
+        PHASE1_TILE_SCATTER,
+        PHASE1_RASTER_OPAQUE,
+        PHASE1_RASTER_CUTOUT,
+        PHASE1_HIZ_A,
+        PHASE1_HIZ_B,
+        PHASE2_QUAD_SETUP,
+        PHASE2_QUAD_SETUP_GENERAL,
+        PHASE2_TILE_PREFIX_SUM,
+        PHASE2_TILE_SCATTER,
+        PHASE2_RASTER_OPAQUE,
+        PHASE2_RASTER_CUTOUT,
+        PHASE2_HIZ_A,
+        PHASE2_HIZ_B,
+        BLIT_VOXEL,
+        BLIT_GENERAL,
+        DEBUG_BLIT,
+        ENV_SKY_CLOUDS,
+        RASTER_TRANSLUCENT
+    }
+
+    private static final class CompiledPass {
+        final RenderPassSpec spec;
+        final PassKind kind;
+        final int[] resOrdinals;
+        final ResourceAccessMode[] resModes;
+        final int usageCount;
+
+        CompiledPass(RenderPassSpec spec, PassKind kind) {
+            this.spec = spec;
+            this.kind = kind;
+            Map<String, ResourceAccessMode> coalesced = BarrierPlanner.coalescePassUsages(spec.usages());
+            this.usageCount = coalesced.size();
+            this.resOrdinals = new int[usageCount];
+            this.resModes = new ResourceAccessMode[usageCount];
+            int idx = 0;
+            for (Map.Entry<String, ResourceAccessMode> e : coalesced.entrySet()) {
+                EngineGraphResource res = EngineGraphResource.fromBindingName(e.getKey());
+                if (res == null) {
+                    throw new IllegalStateException("Unmapped RenderGraph resource: " + e.getKey());
+                }
+                this.resOrdinals[idx] = res.ordinal();
+                this.resModes[idx] = e.getValue();
+                idx++;
+            }
+        }
+    }
+
+    private final int width;
+    private final int height;
+    private final int hiZMipCount;
+    private final boolean usesStorageImage;
+    private final CompiledPass[] worldPasses;
+    private final CompiledPass[] handPasses;
+    private final RuntimeResourceStateTracker tracker = new RuntimeResourceStateTracker();
+
+    /** Creates a compiled production {@link RenderGraphExecutor} for the given viewport geometry. */
+    public RenderGraphExecutor(int width, int height, boolean usesStorageImage) {
+        if (width <= 0 || height <= 0) {
+            throw new IllegalArgumentException("Viewport must be positive, got " + width + "x" + height);
+        }
+        this.width = width;
+        this.height = height;
+        this.hiZMipCount = ViewportSizing.compute(width, height, 4096, 4096).hiZMipCount();
+        this.usesStorageImage = usesStorageImage;
+        this.worldPasses = flatten(ProductionRenderGraphBuilder.buildWorldGraph(width, height, usesStorageImage)
+                .compile(width, height).livePasses());
+        this.handPasses = flatten(ProductionRenderGraphBuilder.buildHandSubGraph(width, height, usesStorageImage)
+                .compile(width, height).livePasses());
+    }
+
+    /** @return compiled viewport width in pixels. */
+    public int width() {
+        return width;
+    }
+
+    /** @return compiled viewport height in pixels. */
+    public int height() {
+        return height;
+    }
+
+    /** @return active {@link RuntimeResourceStateTracker} instance. */
+    public RuntimeResourceStateTracker stateTracker() {
+        return tracker;
+    }
+
+    /** Resets all tracked GPU resource layouts (e.g. after viewport reallocation). */
+    public void resetTracker() {
+        tracker.resetAll();
+    }
+
+    /** Executes the compiled World {@link RenderGraph} with zero per-frame heap allocations. */
+    public void executeWorld(ExecutionParams params, RenderGraphCommandSink sink) {
+        Objects.requireNonNull(params, "params");
+        Objects.requireNonNull(sink, "sink");
+        if (!params.mode().isEnabled()) {
+            return;
+        }
+        tracker.beginFrame(params.preservePersistentHiZ());
+        executeCompiledPasses(worldPasses, params, sink, false);
+    }
+
+    /** Executes the compiled First-Person Hand {@link RenderGraph} enclosed in {@code HAND_SUBFRAME} timestamps. */
+    public void executeHand(ExecutionParams params, RenderGraphCommandSink sink) {
+        Objects.requireNonNull(params, "params");
+        Objects.requireNonNull(sink, "sink");
+        if (!params.mode().isEnabled() || params.dynamicQuadCount() <= 0) {
+            return;
+        }
+        tracker.beginFrame(true);
+        sink.timestamp(VulkanTimestampProfiler.Pass.HAND_SUBFRAME, true);
+        executeCompiledPasses(handPasses, params, sink, true);
+        sink.timestamp(VulkanTimestampProfiler.Pass.HAND_SUBFRAME, false);
+    }
+
+    private void executeCompiledPasses(
+            CompiledPass[] passes,
+            ExecutionParams params,
+            RenderGraphCommandSink sink,
+            boolean isHand
+    ) {
+        RuntimeResourceStateTracker.ResourceHandleTable handles = sink.handleTable();
+        ComputeOutputTarget target = params.outputTarget();
+
+        tracker.primeImage(EngineGraphResource.BLOCK_ATLAS,
+                VK13.VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+                VK13.VK_ACCESS_2_SHADER_SAMPLED_READ_BIT,
+                VK10.VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, false);
+        tracker.primeImage(EngineGraphResource.LIGHTMAP,
+                VK13.VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+                VK13.VK_ACCESS_2_SHADER_SAMPLED_READ_BIT,
+                VK10.VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, false);
+        tracker.primeImage(EngineGraphResource.OUT_COLOR,
+                VK13.VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
+                VK13.VK_ACCESS_2_MEMORY_WRITE_BIT,
+                target.initialColorLayout(), true);
+        tracker.primeImage(EngineGraphResource.OUT_DEPTH,
+                VK13.VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
+                VK13.VK_ACCESS_2_MEMORY_WRITE_BIT,
+                target.initialDepthLayout(), true);
+
+        boolean phase2TsOpen = false;
+        for (int i = 0; i < passes.length; i++) {
+            CompiledPass pass = passes[i];
+            if (!shouldExecutePass(pass.kind, params, isHand)) {
+                continue;
+            }
+            if (!phase2TsOpen && isPhase2Pass(pass.kind)) {
+                sink.timestamp(VulkanTimestampProfiler.Pass.PHASE2, true);
+                phase2TsOpen = true;
+            } else if (phase2TsOpen && !isPhase2Pass(pass.kind)) {
+                sink.timestamp(VulkanTimestampProfiler.Pass.PHASE2, false);
+                phase2TsOpen = false;
+            }
+
+            executePass(pass, params, sink, handles, isHand);
+        }
+        if (phase2TsOpen) {
+            sink.timestamp(VulkanTimestampProfiler.Pass.PHASE2, false);
+        }
+
+        // Final transition of OUT_COLOR and OUT_DEPTH to declared ComputeOutputTarget final layouts
+        sink.onPassBoundary("present_transition", true);
+        tracker.transitionImage(sink, handles, EngineGraphResource.OUT_COLOR,
+                VK13.VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK13.VK_ACCESS_2_SHADER_SAMPLED_READ_BIT,
+                target.finalColorLayout(), false);
+        tracker.transitionImage(sink, handles, EngineGraphResource.OUT_DEPTH,
+                VK13.VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK13.VK_ACCESS_2_SHADER_SAMPLED_READ_BIT,
+                target.finalDepthLayout(), false);
+        sink.onPassBoundary("present_transition", false);
+    }
+
+    private void executePass(
+            CompiledPass pass,
+            ExecutionParams params,
+            RenderGraphCommandSink sink,
+            RuntimeResourceStateTracker.ResourceHandleTable handles,
+            boolean isHand
+    ) {
+        RenderPassSpec spec = pass.spec;
+        VulkanTimestampProfiler.Pass ts = spec.timestampPass();
+        sink.onPassBoundary(spec.id(), true);
+        if (ts != null) {
+            sink.timestamp(ts, true);
+        }
+
+        switch (pass.kind) {
+            case WORLD_PRE_TRANSFER, HAND_PRE_TRANSFER -> {
+                sink.performPreFrameTransfers(isHand);
+                for (int i = 0; i < pass.usageCount; i++) {
+                    tracker.recordTransferBufferWrite(pass.resOrdinals[i]);
+                }
+                tracker.publishTransferBuffersToCompute(sink, handles);
+                if (isHand || params.mode().isShaded()) {
+                    tracker.transitionImage(sink, handles, EngineGraphResource.OUT_COLOR,
+                            VK13.VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK13.VK_ACCESS_2_TRANSFER_WRITE_BIT,
+                            VK10.VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, true);
+                    tracker.transitionImage(sink, handles, EngineGraphResource.OUT_DEPTH,
+                            VK13.VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK13.VK_ACCESS_2_TRANSFER_WRITE_BIT,
+                            VK10.VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, true);
+                    sink.fastClearColorAndDepth(
+                            handles.handle(EngineGraphResource.OUT_COLOR.ordinal()),
+                            handles.handle(EngineGraphResource.OUT_DEPTH.ordinal()));
+                }
+            }
+            case PHASE2_TRANSFER -> {
+                tracker.prepareAndEmit(sink, handles, pass.resOrdinals, pass.resModes, pass.usageCount);
+                sink.performPhase2Transfers();
+                // Leave TRANSFER writes pending so phase2_quad_setup emits exact
+                // TRANSFER -> DRAW_INDIRECT / COMPUTE Sync2 barriers.
+            }
+            default -> {
+                tracker.prepareAndEmit(sink, handles, pass.resOrdinals, pass.resModes, pass.usageCount);
+                dispatchComputePass(pass, params, sink, handles);
+            }
+        }
+
+        if (ts != null) {
+            sink.timestamp(ts, false);
+        }
+        sink.onPassBoundary(spec.id(), false);
+    }
+
+    private void dispatchComputePass(
+            CompiledPass pass,
+            ExecutionParams params,
+            RenderGraphCommandSink sink,
+            RuntimeResourceStateTracker.ResourceHandleTable handles
+    ) {
+        ComputePassId passId = pass.spec.computePassId();
+        int hiZStage = switch (pass.kind) {
+            case PHASE1_HIZ_A, PHASE2_HIZ_A -> 0;
+            case PHASE1_HIZ_B, PHASE2_HIZ_B -> 1;
+            default -> -1;
+        };
+        sink.pushDescriptors(passId, hiZStage, tracker.currentImageLayout(EngineGraphResource.HIZ_PYRAMID));
+
+        if (pass.kind == PassKind.QUAD_SETUP_DYNAMIC) {
+            sink.pushConstants2i(passId, params.dynamicQuadCount(), params.dynamicQuadOffset());
+        } else if (hiZStage == 0) {
+            int passAMips = Math.min(hiZMipCount, 5);
+            sink.pushConstants6i(passId, 0, width, height, passAMips, width, height);
+        } else if (hiZStage == 1) {
+            int passBMips = Math.min(hiZMipCount - 5, 7);
+            int mip4W = ViewportSizing.mipDim(width, 4);
+            int mip4H = ViewportSizing.mipDim(height, 4);
+            sink.pushConstants6i(passId, 1, mip4W, mip4H, passBMips, width, height);
+        }
+
+        long indirectBuf = handles.handle(EngineGraphResource.INDIRECT_ARGS.ordinal());
+        switch (pass.spec.dispatchRule()) {
+            case DispatchRule.VisBufferClear clear -> {
+                DispatchRule.WorkgroupDimensions d = clear.resolve(width, height);
+                sink.dispatch(d.x(), d.y(), d.z());
+            }
+            case DispatchRule.SectionSlots s -> {
+                DispatchRule.WorkgroupDimensions d = s.resolve(params.activeSectionSlots());
+                sink.dispatch(d.x(), d.y(), d.z());
+            }
+            case DispatchRule.DynamicQuads64 q -> {
+                DispatchRule.WorkgroupDimensions d = q.resolve(params.dynamicQuadCount());
+                sink.dispatch(d.x(), d.y(), d.z());
+            }
+            case DispatchRule.FullScreen8x8 f -> {
+                DispatchRule.WorkgroupDimensions d = f.resolve(width, height);
+                sink.dispatch(d.x(), d.y(), d.z());
+            }
+            case DispatchRule.HalfScreen8x8 h -> {
+                DispatchRule.WorkgroupDimensions d = h.resolve(width, height);
+                sink.dispatch(d.x(), d.y(), d.z());
+            }
+            case DispatchRule.Tile32 t -> {
+                DispatchRule.WorkgroupDimensions d = t.resolve(width, height);
+                sink.dispatch(d.x(), d.y(), d.z());
+            }
+            case DispatchRule.HiZStageA16x16 hiz -> {
+                DispatchRule.WorkgroupDimensions d = hiz.resolve(width, height);
+                sink.dispatch(d.x(), d.y(), d.z());
+            }
+            case DispatchRule.Custom c -> sink.dispatch(c.x(), c.y(), c.z());
+            case DispatchRule.Indirect ind -> sink.dispatchIndirect(indirectBuf, ind.byteOffset());
+            case DispatchRule.ViewportIndirect vind -> sink.dispatchIndirect(indirectBuf, vind.byteOffset(hiZMipCount));
+            case DispatchRule.Transfer _ -> { }
+        }
+    }
+
+    private static boolean shouldExecutePass(PassKind kind, ExecutionParams params, boolean isHand) {
+        return switch (kind) {
+            case PHASE1_QUAD_SETUP_GENERAL, PHASE2_QUAD_SETUP_GENERAL -> params.hasStaticGeneralQuads();
+            case QUAD_SETUP_DYNAMIC -> params.dynamicQuadCount() > 0;
+            case PHASE2_TRANSFER, PHASE2_QUAD_SETUP, PHASE2_TILE_PREFIX_SUM, PHASE2_TILE_SCATTER,
+                 PHASE2_RASTER_OPAQUE, PHASE2_RASTER_CUTOUT, PHASE2_HIZ_A, PHASE2_HIZ_B -> params.runPhase2();
+            case BLIT_VOXEL -> !isHand && params.mode().isShaded();
+            case BLIT_GENERAL -> params.mode().isShaded()
+                    && (isHand || params.hasStaticGeneralQuads() || params.dynamicQuadCount() > 0);
+            case ENV_SKY_CLOUDS -> !isHand && params.mode().isShaded() && params.dispatchSkyClouds();
+            case DEBUG_BLIT -> !params.mode().isShaded() && params.mode().isOverlay();
+            case RASTER_TRANSLUCENT -> params.mode().dispatchesTranslucent();
+            default -> true;
+        };
+    }
+
+    private static boolean isPhase2Pass(PassKind kind) {
+        return switch (kind) {
+            case PHASE2_TRANSFER, PHASE2_QUAD_SETUP, PHASE2_QUAD_SETUP_GENERAL,
+                 PHASE2_TILE_PREFIX_SUM, PHASE2_TILE_SCATTER, PHASE2_RASTER_OPAQUE,
+                 PHASE2_RASTER_CUTOUT, PHASE2_HIZ_A, PHASE2_HIZ_B -> true;
+            default -> false;
+        };
+    }
+
+    private static CompiledPass[] flatten(List<RenderPassSpec> specs) {
+        CompiledPass[] out = new CompiledPass[specs.size()];
+        for (int i = 0; i < specs.size(); i++) {
+            RenderPassSpec s = specs.get(i);
+            out[i] = new CompiledPass(s, classifyPassKind(s.id()));
+        }
+        return out;
+    }
+
+    private static PassKind classifyPassKind(String id) {
+        return switch (id) {
+            case "world_pre_transfer" -> PassKind.WORLD_PRE_TRANSFER;
+            case "hand_pre_transfer" -> PassKind.HAND_PRE_TRANSFER;
+            case "phase2_transfer" -> PassKind.PHASE2_TRANSFER;
+            case "world_clear", "hand_clear" -> PassKind.CLEAR;
+            case "phase1_quad_setup" -> PassKind.PHASE1_QUAD_SETUP;
+            case "phase1_quad_setup_general" -> PassKind.PHASE1_QUAD_SETUP_GENERAL;
+            case "phase1_quad_setup_dynamic", "hand_quad_setup_dynamic" -> PassKind.QUAD_SETUP_DYNAMIC;
+            case "phase1_tile_prefix_sum", "hand_tile_prefix_sum" -> PassKind.PHASE1_TILE_PREFIX_SUM;
+            case "phase1_tile_scatter", "hand_tile_scatter" -> PassKind.PHASE1_TILE_SCATTER;
+            case "phase1_raster_larrabee", "hand_raster_larrabee" -> PassKind.PHASE1_RASTER_OPAQUE;
+            case "phase1_raster_larrabee_cutout", "hand_raster_larrabee_cutout" -> PassKind.PHASE1_RASTER_CUTOUT;
+            case "phase1_hiz_build_a" -> PassKind.PHASE1_HIZ_A;
+            case "phase1_hiz_build_b" -> PassKind.PHASE1_HIZ_B;
+            case "phase2_quad_setup" -> PassKind.PHASE2_QUAD_SETUP;
+            case "phase2_quad_setup_general" -> PassKind.PHASE2_QUAD_SETUP_GENERAL;
+            case "phase2_tile_prefix_sum" -> PassKind.PHASE2_TILE_PREFIX_SUM;
+            case "phase2_tile_scatter" -> PassKind.PHASE2_TILE_SCATTER;
+            case "phase2_raster_larrabee" -> PassKind.PHASE2_RASTER_OPAQUE;
+            case "phase2_raster_larrabee_cutout" -> PassKind.PHASE2_RASTER_CUTOUT;
+            case "phase2_hiz_build_a" -> PassKind.PHASE2_HIZ_A;
+            case "phase2_hiz_build_b" -> PassKind.PHASE2_HIZ_B;
+            case "blit_voxel" -> PassKind.BLIT_VOXEL;
+            case "blit_general", "hand_blit_general" -> PassKind.BLIT_GENERAL;
+            case "debug_blit", "hand_debug_blit" -> PassKind.DEBUG_BLIT;
+            case "env_sky_clouds" -> PassKind.ENV_SKY_CLOUDS;
+            case "raster_translucent", "hand_raster_translucent" -> PassKind.RASTER_TRANSLUCENT;
+            default -> throw new IllegalArgumentException("Unclassified RenderGraph pass id: " + id);
+        };
+    }
+}

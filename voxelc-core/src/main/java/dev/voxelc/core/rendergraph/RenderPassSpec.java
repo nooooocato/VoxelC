@@ -1,6 +1,8 @@
 package dev.voxelc.core.rendergraph;
 
 import dev.voxelc.api.RenderStageId;
+import dev.voxelc.core.telemetry.VulkanTimestampProfiler;
+import dev.voxelc.core.vulkan.compute.ComputePassId;
 import java.util.List;
 import java.util.Objects;
 
@@ -15,6 +17,8 @@ import java.util.Objects;
  * @param hasSideEffect whether this pass anchors backward liveness pruning
  * @param dispatchRule  dispatch geometry rule
  * @param usages        declared resource reads and writes (may contain duplicate resource entries to be coalesced)
+ * @param computePassId optional backing {@link ComputePassId} ({@code null} for transfer or custom passes)
+ * @param timestampPass optional {@link VulkanTimestampProfiler.Pass} to bracket this pass ({@code null} if unmeasured)
  */
 public record RenderPassSpec(
         String id,
@@ -24,8 +28,27 @@ public record RenderPassSpec(
         boolean defaultPass,
         boolean hasSideEffect,
         DispatchRule dispatchRule,
-        List<ResourceUsage> usages
+        List<ResourceUsage> usages,
+        ComputePassId computePassId,
+        VulkanTimestampProfiler.Pass timestampPass
 ) {
+
+    /**
+     * Backward-compatible 8-argument constructor for synthetic or custom passes without a bound
+     * {@link ComputePassId} or {@link VulkanTimestampProfiler.Pass}.
+     */
+    public RenderPassSpec(
+            String id,
+            RenderStageId stage,
+            HookPoint hookPoint,
+            int priority,
+            boolean defaultPass,
+            boolean hasSideEffect,
+            DispatchRule dispatchRule,
+            List<ResourceUsage> usages
+    ) {
+        this(id, stage, hookPoint, priority, defaultPass, hasSideEffect, dispatchRule, usages, null, null);
+    }
 
     public RenderPassSpec {
         Objects.requireNonNull(id, "id");

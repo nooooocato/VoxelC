@@ -20,7 +20,7 @@ class RenderGraphAndRegistryTest {
     void definesAll17CanonicalResourcesWithSpecFormulas() {
         assertEquals(17, CanonicalResource.values().length);
         assertEquals(17, CanonicalResource.allByName().size());
-        assertEquals(1920L * 1080L * 8L, CanonicalResource.VIS_BUFFER.computeByteSize(1920, 1080));
+        assertEquals(2040L * 1024L * 8L, CanonicalResource.VIS_BUFFER.computeByteSize(1920, 1080));
         assertEquals(60L * 34L * 64L * 4L, CanonicalResource.TILE_LIGHT_LIST.computeByteSize(1920, 1080));
         assertTrue(CanonicalResource.HIZ_PYRAMID.mipmapped());
         assertTrue(CanonicalResource.HIZ_PYRAMID.persistent());
@@ -179,5 +179,28 @@ class RenderGraphAndRegistryTest {
             assertEquals(3L, allocator.allocationCountFor("custom_colortex0"));
             assertEquals(2L, allocator.allocationCountFor("scene_color"));
         }
+    }
+
+    @Test
+    void registryDefersDestructionForThreeFramesBeforeReleasing() {
+        RecordingResourceAllocator allocator = new RecordingResourceAllocator();
+        try (RenderResourceRegistry registry = new RenderResourceRegistry(allocator, 3)) {
+            RenderGraph graph = new RenderGraph()
+                    .addPass(TestRenderPassBuilder.pass("post")
+                            .stage(RenderStageId.POST_PROCESS)
+                            .writesStorage(CanonicalResource.CUSTOM_COLORTEX0)
+                            .sideEffect(true)
+                            .build());
+            assertTrue(registry.sync(graph.compile(1280, 720), 1280, 720, 10L));
+            assertTrue(registry.sync(graph.compile(1920, 1080), 1920, 1080, 11L));
+            assertEquals(0L, allocator.destructionCountFor("custom_colortex0"));
+
+            assertFalse(registry.sync(graph.compile(1920, 1080), 1920, 1080, 13L));
+            assertEquals(0L, allocator.destructionCountFor("custom_colortex0"));
+
+            assertFalse(registry.sync(graph.compile(1920, 1080), 1920, 1080, 14L));
+            assertEquals(1L, allocator.destructionCountFor("custom_colortex0"));
+        }
+        assertEquals(2L, allocator.destructionCountFor("custom_colortex0"));
     }
 }

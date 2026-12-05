@@ -1,6 +1,7 @@
 package dev.voxelc.core.rendergraph;
 
 import dev.voxelc.core.layout.FrameUniformsLayout;
+import dev.voxelc.core.layout.VisBuffer64;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -32,7 +33,7 @@ public enum CanonicalResource {
 
     /** Number of canonical resources defined by the specification. */
     public static final int CANONICAL_COUNT = 17;
-    private static final long VIS_BUFFER_BYTES_PER_PIXEL = 8L;
+    private static final long VIS_BUFFER_SUBBLOCK_PIXELS = 1024L;
     private static final long LIGHTS_PER_TILE = 64L;
     private static final long LIGHT_INDEX_BYTES = 4L;
 
@@ -143,7 +144,10 @@ public enum CanonicalResource {
             throw new IllegalArgumentException("Viewport must be positive, got " + width + "x" + height);
         }
         return switch (this) {
-            case VIS_BUFFER -> (long) width * height * VIS_BUFFER_BYTES_PER_PIXEL;
+            case VIS_BUFFER -> (long) FrameUniformsLayout.tileCount(width)
+                    * FrameUniformsLayout.tileCount(height)
+                    * VIS_BUFFER_SUBBLOCK_PIXELS
+                    * VisBuffer64.BYTE_SIZE;
             case TILE_LIGHT_LIST -> (long) FrameUniformsLayout.tileCount(width)
                     * FrameUniformsLayout.tileCount(height)
                     * LIGHTS_PER_TILE

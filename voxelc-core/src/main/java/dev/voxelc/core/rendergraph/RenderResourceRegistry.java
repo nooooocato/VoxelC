@@ -1,5 +1,6 @@
 package dev.voxelc.core.rendergraph;
 
+import dev.voxelc.core.vulkan.runtime.DeferredCloseQueue;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
@@ -9,34 +10,17 @@ import java.util.Objects;
 import java.util.Optional;
 
 /**
- * Manages live GPU handles for compiled RenderGraph resources, keying handle validity strictly on
- * {@code (width, height, format, mipmapped, byteSize)} so viewport resizes or Shader Pack format
- * overrides always trigger clean reallocation (Spec Section 5.2.3).
+ * Manages live GPU handles for compiled RenderGraph resources (including custom Shader Pack
+ * targets), keying validity strictly on {@code (width, height, format, mipmapped, byteSize)}
+ * and retiring replaced handles via a {@link DeferredCloseQueue}.
  */
 public final class RenderResourceRegistry implements AutoCloseable {
 
-    /**
-     * Validity key for a managed GPU resource handle (Spec Section 5.2.3).
-     *
-     * @param width     viewport width in pixels
-     * @param height    viewport height in pixels
-     * @param format    Vulkan {@code VkFormat}
-     * @param mipmapped whether full mip chain is allocated
-     * @param byteSize  buffer byte size ({@code 0L} for images)
-     */
+    /** Validity key for a managed GPU resource handle (Spec Section 5.2.3). */
     public record ResourceKey(int width, int height, int format, boolean mipmapped, long byteSize) {
     }
 
-    /**
-     * Allocated GPU resource handle paired with its specification and mip level count.
-     *
-     * @param name      resource name
-     * @param kind      buffer or image kind
-     * @param handle    native Vulkan handle ({@code VkBuffer} or {@code VkImage})
-     * @param view      native {@code VkImageView} handle ({@code 0L} for buffers)
-     * @param mipLevels mip level count ({@code 1} for buffers or non-mipmapped images)
-     * @param key       validity key under which this handle was allocated
-     */
+    /** Allocated GPU resource handle paired with its specification and mip level count. */
     public record AllocatedHandle(
             String name,
             CanonicalResource.ResourceKind kind,
@@ -52,55 +36,43 @@ public final class RenderResourceRegistry implements AutoCloseable {
         }
     }
 
-    /**
-     * Backend allocator interface decoupled from live Vulkan devices for GPU-free testing.
-     */
+    /** Backend allocator interface decoupled from live Vulkan devices for GPU-free testing. */
     public interface ResourceAllocator {
-        /**
-         * Allocates a GPU buffer or image matching {@code spec} and {@code key}.
-         *
-         * @param spec resource specification
-         * @param key  allocation key
-         * @return newly allocated handle
-         */
         AllocatedHandle allocate(ResourceSpec spec, ResourceKey key);
 
-        /**
-         * Destroys a previously allocated GPU handle.
-         *
-         * @param handle handle to destroy
-         */
         void destroy(AllocatedHandle handle);
     }
 
     private final ResourceAllocator allocator;
+    private final DeferredCloseQueue<AutoCloseable> retiredQueue;
     private final Map<String, AllocatedHandle> liveHandles = new LinkedHashMap<>();
 
-    /**
-     * Creates a registry backed by the given {@link ResourceAllocator}.
-     *
-     * @param allocator resource allocator backend
-     */
+    /** Creates a registry with immediate destruction ({@code framesInFlight = 0}). */
     public RenderResourceRegistry(ResourceAllocator allocator) {
+        this(allocator, 0);
+    }
+
+    /** Creates a registry retiring old handles after {@code framesInFlight} frames (typically 3). */
+    public RenderResourceRegistry(ResourceAllocator allocator, int framesInFlight) {
         this.allocator = Objects.requireNonNull(allocator, "allocator");
+        this.retiredQueue = new DeferredCloseQueue<>(framesInFlight);
+    }
+
+    /** Synchronizes allocated GPU resources using immediate retirement ({@code frameIndex = 0}). */
+    public boolean sync(RenderGraph.CompiledRenderGraph graph, int width, int height) {
+        return sync(graph, width, height, 0L);
     }
 
     /**
-     * Synchronizes allocated GPU resources with {@code graph} at viewport {@code width x height}.
-     * Destroys handles no longer in {@code liveResources} and reallocates any handle whose
-     * {@link ResourceKey} changed (e.g. resize or Shader Pack format override).
-     *
-     * @param graph  compiled RenderGraph
-     * @param width  viewport width in pixels ({@code > 0})
-     * @param height viewport height in pixels ({@code > 0})
-     * @return {@code true} if any resource was allocated, reallocated, or destroyed
+     * Synchronizes allocated GPU resources with {@code graph} at viewport {@code width x height},
+     * draining expired handles and deferring destroyed/reallocated handles at {@code frameIndex}.
      */
-    public boolean sync(RenderGraph.CompiledRenderGraph graph, int width, int height) {
+    public boolean sync(RenderGraph.CompiledRenderGraph graph, int width, int height, long frameIndex) {
         Objects.requireNonNull(graph, "graph");
         if (width <= 0 || height <= 0) {
             throw new IllegalArgumentException("Viewport must be positive, got " + width + "x" + height);
         }
-
+        retiredQueue.drainExpired(frameIndex);
         boolean changed = false;
 
         List<String> staleNames = new ArrayList<>();
@@ -112,7 +84,7 @@ public final class RenderResourceRegistry implements AutoCloseable {
         for (String staleName : staleNames) {
             AllocatedHandle removed = liveHandles.remove(staleName);
             if (removed != null) {
-                allocator.destroy(removed);
+                retireHandle(removed, frameIndex);
                 changed = true;
             }
         }
@@ -123,52 +95,38 @@ public final class RenderResourceRegistry implements AutoCloseable {
                 throw new IllegalStateException("Missing ResourceSpec for live resource: " + resName);
             }
             ResourceKey expectedKey = new ResourceKey(
-                    width,
-                    height,
-                    spec.format(),
-                    spec.mipmapped(),
-                    spec.byteSize()
-            );
+                    width, height, spec.format(), spec.mipmapped(), spec.byteSize());
             AllocatedHandle existing = liveHandles.get(resName);
             if (existing != null && existing.key().equals(expectedKey)) {
                 continue;
             }
             if (existing != null) {
-                allocator.destroy(existing);
+                retireHandle(existing, frameIndex);
             }
             AllocatedHandle allocated = allocator.allocate(spec, expectedKey);
             liveHandles.put(resName, Objects.requireNonNull(allocated, "allocated"));
             changed = true;
         }
-
+        retiredQueue.drainExpired(frameIndex);
         return changed;
     }
 
-    /**
-     * Looks up the currently live handle for a resource name.
-     *
-     * @param resourceName logical resource name
-     * @return live handle, or empty if not allocated
-     */
+    private void retireHandle(AllocatedHandle handle, long frameIndex) {
+        retiredQueue.retire(() -> allocator.destroy(handle), frameIndex);
+    }
+
+    /** Looks up the currently live handle for a resource name. */
     public Optional<AllocatedHandle> get(String resourceName) {
         Objects.requireNonNull(resourceName, "resourceName");
         return Optional.ofNullable(liveHandles.get(resourceName));
     }
 
-    /**
-     * Returns an unmodifiable view of all currently allocated handles.
-     *
-     * @return map of resource name to allocated handle
-     */
+    /** Returns an unmodifiable view of all currently allocated handles. */
     public Map<String, AllocatedHandle> liveHandles() {
         return Collections.unmodifiableMap(liveHandles);
     }
 
-    /**
-     * Creates a {@link Sync2BarrierEmitter.HandleResolver} backed by this registry.
-     *
-     * @return handle resolver
-     */
+    /** Creates a {@link Sync2BarrierEmitter.HandleResolver} backed by this registry. */
     public Sync2BarrierEmitter.HandleResolver asHandleResolver() {
         return new Sync2BarrierEmitter.HandleResolver() {
             @Override
@@ -204,14 +162,13 @@ public final class RenderResourceRegistry implements AutoCloseable {
         };
     }
 
-    /**
-     * Destroys all currently allocated resources.
-     */
+    /** Destroys all live and deferred-retired resources. */
     @Override
     public void close() {
         for (AllocatedHandle handle : liveHandles.values()) {
             allocator.destroy(handle);
         }
         liveHandles.clear();
+        retiredQueue.close();
     }
 }

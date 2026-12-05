@@ -37,8 +37,8 @@ final class LiveTierAVulkanOps implements VulkanTierAArrayBackend.VulkanOps {
 
     LiveTierAVulkanOps(VmaVulkanRuntime runtime) {
         this.runtime = runtime;
-        this.device = runtime.vkDevice();
-        this.allocator = runtime.vmaAllocator();
+        this.device = runtime.device();
+        this.allocator = runtime.allocatorHandle();
     }
 
     @Override

@@ -3,6 +3,11 @@ package dev.voxelc.core.vulkan.runtime;
 import dev.voxelc.core.arena.DynamicQuadRingBuffer;
 import dev.voxelc.core.layout.GeneralQuadLayout;
 import dev.voxelc.core.telemetry.TransferStatsLedger;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import java.nio.LongBuffer;
+import java.util.Arrays;
+import java.util.Objects;
 import org.lwjgl.PointerBuffer;
 import org.lwjgl.system.MemoryStack;
 import org.lwjgl.system.MemoryUtil;
@@ -14,22 +19,37 @@ import org.lwjgl.vulkan.VkBufferCopy;
 import org.lwjgl.vulkan.VkBufferCreateInfo;
 import org.lwjgl.vulkan.VkCommandBuffer;
 
-import java.nio.ByteBuffer;
-import java.nio.ByteOrder;
-import java.nio.LongBuffer;
-import java.util.Objects;
-
 /**
  * Triple-buffered Vulkan/VMA device-local SSBO ring ({@code 3 x capacityQuads x 80B}) implementing
  * {@link DynamicQuadRingBuffer.DynamicQuadRingBackend} for Stream 2 dynamic geometry (Spec 2.8 &amp; 4.3).
  *
- * <p>Each ring slot pairs a persistent host-visible mapped staging buffer with a device-local
- * storage buffer. Calling {@link #uploadSlot(int, ByteBuffer, int)} copies CPU quads into the
- * slot's mapped staging buffer and records the exact byte count for {@link #flushPendingCopy(VkCommandBuffer)}.
+ * <p>Supports multi-region {@code VkBufferCopy} queuing per slot (so World + Hand uploads in the same
+ * frame never clobber one another), exact native address verification for external direct buffers,
+ * and deterministic per-frame slot advance via {@link #beginFrame(long)}.
  */
 public final class VulkanDynamicQuadRing implements DynamicQuadRingBuffer.DynamicQuadRingBackend, AutoCloseable {
 
     private static final int FRAMES_IN_FLIGHT = DynamicQuadRingBuffer.FRAMES_IN_FLIGHT;
+    private static final int INITIAL_REGION_CAP = 8;
+
+    /** Headless test harness decoupling VMA/VkCommandBuffer calls for GPU-free unit testing. */
+    public interface SlotTestHarness {
+        long stagingBuffer(int slot);
+
+        long stagingAllocation(int slot);
+
+        long mappedPtr(int slot);
+
+        long deviceBuffer(int slot);
+
+        long deviceAllocation(int slot);
+
+        boolean isDirectBar(int slot);
+
+        void flushAllocation(long allocation, long offset, long size);
+
+        void recordCopyRegions(long srcBuf, long dstBuf, long[] offsets, long[] sizes, int count);
+    }
 
     private record RingSlot(
             long stagingBuffer,
@@ -44,33 +64,27 @@ public final class VulkanDynamicQuadRing implements DynamicQuadRingBuffer.Dynami
     private final long allocator;
     private final int capacityQuads;
     private final long slotByteSize;
-    private final boolean directBarMode;
     private final TransferStatsLedger transferStats;
+    private final SlotTestHarness testHarness;
     private final RingSlot[] slots = new RingSlot[FRAMES_IN_FLIGHT];
 
+    private final long[][] pendingOffsets = new long[FRAMES_IN_FLIGHT][INITIAL_REGION_CAP];
+    private final long[][] pendingSizes = new long[FRAMES_IN_FLIGHT][INITIAL_REGION_CAP];
+    private final int[] pendingCount = new int[FRAMES_IN_FLIGHT];
+
     private int activeSlot;
-    private int pendingCopySlot = -1;
-    private int pendingCopyOffset;
-    private int pendingCopyBytes;
     private boolean closed;
 
-    /**
-     * Allocates a triple-buffered Stream 2 dynamic quad ring on {@code runtime}'s VMA allocator.
-     *
-     * @param runtime       active {@link VmaVulkanRuntime}
-     * @param capacityQuads quads per ring slot in {@code [1, DynamicQuadRingBuffer.MAX_CAPACITY_QUADS]}
-     */
+    /** Allocates a triple-buffered Stream 2 dynamic quad ring on {@code runtime}'s VMA allocator. */
     public VulkanDynamicQuadRing(VmaVulkanRuntime runtime, int capacityQuads) {
         Objects.requireNonNull(runtime, "runtime");
-        if (capacityQuads < 1 || capacityQuads > DynamicQuadRingBuffer.MAX_CAPACITY_QUADS) {
-            throw new IllegalArgumentException(
-                    "capacityQuads must be in [1, " + DynamicQuadRingBuffer.MAX_CAPACITY_QUADS + "], got " + capacityQuads);
-        }
+        validateCapacity(capacityQuads);
         this.allocator = runtime.allocatorHandle();
         this.transferStats = runtime.transferStats();
         this.capacityQuads = capacityQuads;
         this.slotByteSize = (long) capacityQuads * GeneralQuadLayout.BYTE_SIZE;
-        this.directBarMode = runtime.hasHostVisibleDeviceLocalBar();
+        this.testHarness = null;
+        boolean directBarMode = runtime.hasHostVisibleDeviceLocalBar();
         try {
             for (int i = 0; i < FRAMES_IN_FLIGHT; i++) {
                 slots[i] = allocateSlot(allocator, slotByteSize, directBarMode);
@@ -79,6 +93,40 @@ public final class VulkanDynamicQuadRing implements DynamicQuadRingBuffer.Dynami
             close();
             throw ex;
         }
+    }
+
+    private VulkanDynamicQuadRing(int capacityQuads, TransferStatsLedger ledger, SlotTestHarness harness) {
+        validateCapacity(capacityQuads);
+        this.allocator = 0L;
+        this.transferStats = Objects.requireNonNull(ledger, "ledger");
+        this.capacityQuads = capacityQuads;
+        this.slotByteSize = (long) capacityQuads * GeneralQuadLayout.BYTE_SIZE;
+        this.testHarness = Objects.requireNonNull(harness, "harness");
+        for (int i = 0; i < FRAMES_IN_FLIGHT; i++) {
+            slots[i] = new RingSlot(
+                    harness.stagingBuffer(i),
+                    harness.stagingAllocation(i),
+                    harness.mappedPtr(i),
+                    harness.deviceBuffer(i),
+                    harness.deviceAllocation(i),
+                    harness.isDirectBar(i));
+        }
+    }
+
+    /** Creates a headless GPU-free {@link VulkanDynamicQuadRing} backed by {@code harness} for unit tests. */
+    public static VulkanDynamicQuadRing forTesting(
+            int capacityQuads, TransferStatsLedger ledger, SlotTestHarness harness) {
+        return new VulkanDynamicQuadRing(capacityQuads, ledger, harness);
+    }
+
+    /**
+     * Deterministically advances {@code activeSlot} for {@code frameIndex} and clears any stale
+     * un-flushed copy regions on that slot (preventing 0-quad frames from reusing stale handles).
+     */
+    public void beginFrame(long frameIndex) {
+        ensureOpen();
+        this.activeSlot = Math.floorMod(frameIndex, FRAMES_IN_FLIGHT);
+        this.pendingCount[activeSlot] = 0;
     }
 
     @Override
@@ -112,67 +160,107 @@ public final class VulkanDynamicQuadRing implements DynamicQuadRingBuffer.Dynami
                             + ") exceeds ring slot byte size " + slotByteSize);
         }
         RingSlot slot = slots[ringSlot];
-        if (!src.isDirect()) {
-            ByteBuffer dst = MemoryUtil.memByteBuffer(slot.mappedPtr() + byteOffset, byteLength);
-            ByteBuffer view = src.slice();
-            view.limit(Math.min(view.limit(), byteLength));
-            dst.put(view);
+        long dstAddr = slot.mappedPtr() + byteOffset;
+        boolean alreadyInMappedSlot = src.isDirect()
+                && slot.mappedPtr() != 0L
+                && MemoryUtil.memAddress(src) == dstAddr;
+        if (!alreadyInMappedSlot) {
+            if (src.isDirect()) {
+                MemoryUtil.memCopy(MemoryUtil.memAddress(src), dstAddr, byteLength);
+            } else {
+                ByteBuffer dst = MemoryUtil.memByteBuffer(dstAddr, byteLength);
+                ByteBuffer view = src.slice();
+                view.limit(Math.min(view.limit(), byteLength));
+                dst.put(view);
+            }
         }
         long flushAlloc = slot.directBar() ? slot.deviceAllocation() : slot.stagingAllocation();
-        Vma.vmaFlushAllocation(allocator, flushAlloc, byteOffset, byteLength);
+        if (testHarness != null) {
+            testHarness.flushAllocation(flushAlloc, byteOffset, byteLength);
+        } else {
+            Vma.vmaFlushAllocation(allocator, flushAlloc, byteOffset, byteLength);
+        }
         this.activeSlot = ringSlot;
         if (slot.directBar()) {
-            // ReBAR/SAM direct-write: zero staging buffer, zero vkCmdCopyBuffer.
             transferStats.recordUpload(byteLength, 0);
-            this.pendingCopySlot = -1;
-            this.pendingCopyOffset = 0;
-            this.pendingCopyBytes = 0;
         } else {
-            this.pendingCopySlot = ringSlot;
-            this.pendingCopyOffset = byteOffset;
-            this.pendingCopyBytes = byteLength;
+            enqueueCopyRegion(ringSlot, byteOffset, byteLength);
         }
     }
 
     /**
-     * Records a {@code vkCmdCopyBuffer} from the active staging slot to its device-local SSBO if
-     * an upload was staged for this frame.
+     * Records batched {@code vkCmdCopyBuffer} commands for all queued staging regions across slots.
      *
      * @param cmd active Vulkan command buffer
-     * @return {@code true} if a staging-to-device copy was recorded
+     * @return {@code true} if one or more staging-to-device copies were recorded
      */
     public boolean flushPendingCopy(VkCommandBuffer cmd) {
         ensureOpen();
         Objects.requireNonNull(cmd, "cmd");
-        if (pendingCopySlot < 0 || pendingCopyBytes <= 0) {
-            return false;
-        }
-        RingSlot slot = slots[pendingCopySlot];
-        try (MemoryStack stack = MemoryStack.stackPush()) {
-            VkBufferCopy.Buffer region = VkBufferCopy.calloc(1, stack);
-            region.get(0).set(pendingCopyOffset, pendingCopyOffset, pendingCopyBytes);
-            VK10.vkCmdCopyBuffer(cmd, slot.stagingBuffer(), slot.deviceBuffer(), region);
-        }
-        transferStats.recordUpload(pendingCopyBytes, 1);
-        pendingCopySlot = -1;
-        pendingCopyOffset = 0;
-        pendingCopyBytes = 0;
-        return true;
+        return flushPendingInternal(cmd);
     }
 
-    /**
-     * Returns the device-local {@code VkBuffer} handle for {@code ringSlot}.
-     *
-     * @param ringSlot ring slot index {@code 0..2}
-     * @return native {@code VkBuffer} handle
-     */
+    /** Flushes queued regions through {@link SlotTestHarness} in headless tests. */
+    public boolean flushPendingCopyForTesting() {
+        ensureOpen();
+        if (testHarness == null) {
+            throw new IllegalStateException("Test harness not configured");
+        }
+        return flushPendingInternal(null);
+    }
+
+    private boolean flushPendingInternal(VkCommandBuffer cmd) {
+        boolean anyCopied = false;
+        for (int s = 0; s < FRAMES_IN_FLIGHT; s++) {
+            int count = pendingCount[s];
+            if (count <= 0) {
+                continue;
+            }
+            RingSlot slot = slots[s];
+            long[] offsets = pendingOffsets[s];
+            long[] sizes = pendingSizes[s];
+            long totalBytes = 0L;
+            for (int i = 0; i < count; i++) {
+                totalBytes += sizes[i];
+            }
+            if (testHarness != null) {
+                testHarness.recordCopyRegions(slot.stagingBuffer(), slot.deviceBuffer(), offsets, sizes, count);
+            } else {
+                try (MemoryStack stack = MemoryStack.stackPush()) {
+                    VkBufferCopy.Buffer regions = VkBufferCopy.calloc(count, stack);
+                    for (int i = 0; i < count; i++) {
+                        regions.get(i).set(offsets[i], offsets[i], sizes[i]);
+                    }
+                    VK10.vkCmdCopyBuffer(cmd, slot.stagingBuffer(), slot.deviceBuffer(), regions);
+                }
+            }
+            transferStats.recordUpload(totalBytes, 1);
+            pendingCount[s] = 0;
+            anyCopied = true;
+        }
+        return anyCopied;
+    }
+
+    private void enqueueCopyRegion(int slotIndex, long byteOffset, long byteLength) {
+        int count = pendingCount[slotIndex];
+        if (count == pendingOffsets[slotIndex].length) {
+            int newCap = count * 2;
+            pendingOffsets[slotIndex] = Arrays.copyOf(pendingOffsets[slotIndex], newCap);
+            pendingSizes[slotIndex] = Arrays.copyOf(pendingSizes[slotIndex], newCap);
+        }
+        pendingOffsets[slotIndex][count] = byteOffset;
+        pendingSizes[slotIndex][count] = byteLength;
+        pendingCount[slotIndex] = count + 1;
+    }
+
+    /** Returns the device-local {@code VkBuffer} handle for {@code ringSlot}. */
     public long deviceBufferHandle(int ringSlot) {
         ensureOpen();
         validateSlot(ringSlot);
         return slots[ringSlot].deviceBuffer();
     }
 
-    /** @return device-local {@code VkBuffer} handle for the most recently uploaded ring slot. */
+    /** @return device-local {@code VkBuffer} handle for the active ring slot. */
     public long activeDeviceBufferHandle() {
         ensureOpen();
         return slots[activeSlot].deviceBuffer();
@@ -255,9 +343,17 @@ public final class VulkanDynamicQuadRing implements DynamicQuadRingBuffer.Dynami
         }
     }
 
+    private static void validateCapacity(int capacityQuads) {
+        if (capacityQuads < 1 || capacityQuads > DynamicQuadRingBuffer.MAX_CAPACITY_QUADS) {
+            throw new IllegalArgumentException(
+                    "capacityQuads must be in [1, " + DynamicQuadRingBuffer.MAX_CAPACITY_QUADS + "], got " + capacityQuads);
+        }
+    }
+
     private static void validateSlot(int ringSlot) {
         if (ringSlot < 0 || ringSlot >= FRAMES_IN_FLIGHT) {
-            throw new IllegalArgumentException("ringSlot must be in [0, " + (FRAMES_IN_FLIGHT - 1) + "], got " + ringSlot);
+            throw new IllegalArgumentException(
+                    "ringSlot must be in [0, " + (FRAMES_IN_FLIGHT - 1) + "], got " + ringSlot);
         }
     }
 
@@ -273,6 +369,10 @@ public final class VulkanDynamicQuadRing implements DynamicQuadRingBuffer.Dynami
             return;
         }
         closed = true;
+        if (testHarness != null) {
+            Arrays.fill(slots, null);
+            return;
+        }
         for (int i = 0; i < FRAMES_IN_FLIGHT; i++) {
             RingSlot slot = slots[i];
             if (slot != null) {

@@ -80,7 +80,7 @@ public final class VulkanSync2 {
             VkImageMemoryBarrier2.Buffer imgBarriers = VkImageMemoryBarrier2.calloc(3, stack);
             int hizOldLayout = runtime.viewportImagesInitialized()
                     ? VK10.VK_IMAGE_LAYOUT_GENERAL : VK10.VK_IMAGE_LAYOUT_UNDEFINED;
-            initImageBarrier(imgBarriers.get(0), vr.hizPyramid().image(), vr.sizing().hiZMipCount(),
+            initImageBarrier(imgBarriers.get(0), vr.images().hizPyramid().image(), vr.sizing().hiZMipCount(),
                     VK13.VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, VK13.VK_ACCESS_2_MEMORY_WRITE_BIT,
                     VK13.VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
                     VK13.VK_ACCESS_2_SHADER_READ_BIT | VK13.VK_ACCESS_2_SHADER_WRITE_BIT,

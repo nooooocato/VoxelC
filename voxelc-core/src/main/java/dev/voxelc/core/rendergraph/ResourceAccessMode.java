@@ -13,6 +13,35 @@ public enum ResourceAccessMode {
             VK13.VK_ACCESS_2_SHADER_STORAGE_READ_BIT,
             VK10.VK_IMAGE_LAYOUT_GENERAL,
             true,
+            false,
+            false
+    ),
+    READ_INDIRECT_ARGS(
+            VK13.VK_PIPELINE_STAGE_2_DRAW_INDIRECT_BIT,
+            VK13.VK_ACCESS_2_INDIRECT_COMMAND_READ_BIT,
+            VK10.VK_IMAGE_LAYOUT_UNDEFINED,
+            true,
+            false,
+            false
+    ),
+    /** Combined indirect command read and compute shader storage read. */
+    READ_INDIRECT_AND_STORAGE(
+            VK13.VK_PIPELINE_STAGE_2_DRAW_INDIRECT_BIT | VK13.VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+            VK13.VK_ACCESS_2_INDIRECT_COMMAND_READ_BIT | VK13.VK_ACCESS_2_SHADER_STORAGE_READ_BIT,
+            VK10.VK_IMAGE_LAYOUT_UNDEFINED,
+            true,
+            false,
+            false
+    ),
+    /** Combined indirect command read and compute shader storage read/write (e.g. {@code tile_prefix_sum}). */
+    READ_INDIRECT_WRITE_STORAGE(
+            VK13.VK_PIPELINE_STAGE_2_DRAW_INDIRECT_BIT | VK13.VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+            VK13.VK_ACCESS_2_INDIRECT_COMMAND_READ_BIT
+                    | VK13.VK_ACCESS_2_SHADER_STORAGE_READ_BIT
+                    | VK13.VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
+            VK10.VK_IMAGE_LAYOUT_UNDEFINED,
+            true,
+            true,
             false
     ),
     WRITE_STORAGE(
@@ -20,12 +49,32 @@ public enum ResourceAccessMode {
             VK13.VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
             VK10.VK_IMAGE_LAYOUT_GENERAL,
             false,
-            true
+            true,
+            false
     ),
     READ_WRITE_STORAGE(
             VK13.VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
             VK13.VK_ACCESS_2_SHADER_STORAGE_READ_BIT | VK13.VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
             VK10.VK_IMAGE_LAYOUT_GENERAL,
+            true,
+            true,
+            false
+    ),
+    /** Atomic read-modify-write across consecutive passes in the same concurrent group (zero intermediate barrier). */
+    CONCURRENT_ATOMIC_WRITE(
+            VK13.VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+            VK13.VK_ACCESS_2_SHADER_STORAGE_READ_BIT | VK13.VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
+            VK10.VK_IMAGE_LAYOUT_GENERAL,
+            true,
+            true,
+            true
+    ),
+    /** Non-overlapping storage writes across consecutive passes (e.g. Opaque->Cutout tiles, BlitVoxel->BlitGeneral). */
+    DISJOINT_STORAGE_WRITE(
+            VK13.VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+            VK13.VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
+            VK10.VK_IMAGE_LAYOUT_GENERAL,
+            false,
             true,
             true
     ),
@@ -34,6 +83,7 @@ public enum ResourceAccessMode {
             VK13.VK_ACCESS_2_SHADER_SAMPLED_READ_BIT,
             VK10.VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
             true,
+            false,
             false
     ),
     READ_TRANSFER(
@@ -41,6 +91,7 @@ public enum ResourceAccessMode {
             VK13.VK_ACCESS_2_TRANSFER_READ_BIT,
             VK10.VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
             true,
+            false,
             false
     ),
     WRITE_TRANSFER(
@@ -48,21 +99,33 @@ public enum ResourceAccessMode {
             VK13.VK_ACCESS_2_TRANSFER_WRITE_BIT,
             VK10.VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
             false,
-            true
+            true,
+            false
+    ),
+    /** Transfer copy reading and writing the same buffer within a pass (e.g. {@code phase2_transfer}). */
+    READ_WRITE_TRANSFER(
+            VK13.VK_PIPELINE_STAGE_2_TRANSFER_BIT,
+            VK13.VK_ACCESS_2_TRANSFER_READ_BIT | VK13.VK_ACCESS_2_TRANSFER_WRITE_BIT,
+            VK10.VK_IMAGE_LAYOUT_UNDEFINED,
+            true,
+            true,
+            false
     ),
     COLOR_ATTACHMENT_WRITE(
             VK13.VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
             VK13.VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
             VK10.VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
             false,
-            true
+            true,
+            false
     ),
     DEPTH_ATTACHMENT_WRITE(
             VK13.VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK13.VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT,
             VK13.VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT,
             VK10.VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL,
             false,
-            true
+            true,
+            false
     );
 
     private final long stageMask;
@@ -70,13 +133,22 @@ public enum ResourceAccessMode {
     private final int imageLayout;
     private final boolean reads;
     private final boolean writes;
+    private final boolean concurrentWrite;
 
-    ResourceAccessMode(long stageMask, long accessMask, int imageLayout, boolean reads, boolean writes) {
+    ResourceAccessMode(
+            long stageMask,
+            long accessMask,
+            int imageLayout,
+            boolean reads,
+            boolean writes,
+            boolean concurrentWrite
+    ) {
         this.stageMask = stageMask;
         this.accessMask = accessMask;
         this.imageLayout = imageLayout;
         this.reads = reads;
         this.writes = writes;
+        this.concurrentWrite = concurrentWrite;
     }
 
     /**
@@ -125,8 +197,20 @@ public enum ResourceAccessMode {
     }
 
     /**
+     * Returns whether consecutive passes using the same concurrent/disjoint write mode may execute
+     * without an intermediate barrier.
+     *
+     * @return {@code true} for {@link #CONCURRENT_ATOMIC_WRITE} and {@link #DISJOINT_STORAGE_WRITE}
+     */
+    public boolean isConcurrentWrite() {
+        return concurrentWrite;
+    }
+
+    /**
      * Coalesces two accesses to the same resource within a single pass per Spec Section 5.2.4.
-     * Any combination of distinct modes or any read+write combination promotes to {@link #READ_WRITE_STORAGE}.
+     * Transfer read+write promotes to {@link #READ_WRITE_TRANSFER}, indirect+storage combinations
+     * preserve {@code DRAW_INDIRECT_BIT} alongside compute shader access, and general read+write or
+     * incompatible write modes promote to {@link #READ_WRITE_STORAGE}.
      *
      * @param other second access mode for the same resource within the same pass
      * @return coalesced access mode
@@ -135,6 +219,36 @@ public enum ResourceAccessMode {
         if (this == other) {
             return this;
         }
+        if (isTransferMode(this) && isTransferMode(other)) {
+            return READ_WRITE_TRANSFER;
+        }
+        if ((hasIndirectRead(this) && hasComputeStorage(other))
+                || (hasIndirectRead(other) && hasComputeStorage(this))) {
+            return (this.writes || other.writes) ? READ_INDIRECT_WRITE_STORAGE : READ_INDIRECT_AND_STORAGE;
+        }
+        if (!this.writes && !other.writes && this.imageLayout == other.imageLayout) {
+            return this;
+        }
         return READ_WRITE_STORAGE;
+    }
+
+    private static boolean isTransferMode(ResourceAccessMode mode) {
+        return mode == READ_TRANSFER || mode == WRITE_TRANSFER || mode == READ_WRITE_TRANSFER;
+    }
+
+    private static boolean hasIndirectRead(ResourceAccessMode mode) {
+        return mode == READ_INDIRECT_ARGS
+                || mode == READ_INDIRECT_AND_STORAGE
+                || mode == READ_INDIRECT_WRITE_STORAGE;
+    }
+
+    private static boolean hasComputeStorage(ResourceAccessMode mode) {
+        return mode == READ_STORAGE
+                || mode == WRITE_STORAGE
+                || mode == READ_WRITE_STORAGE
+                || mode == CONCURRENT_ATOMIC_WRITE
+                || mode == DISJOINT_STORAGE_WRITE
+                || mode == READ_INDIRECT_AND_STORAGE
+                || mode == READ_INDIRECT_WRITE_STORAGE;
     }
 }

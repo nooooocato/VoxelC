@@ -93,7 +93,7 @@ public final class RepoAtlasIndex {
                 NodeList files = doc.getElementsByTagName("file");
                 for (int i = 0; i < files.getLength(); i++) {
                     Element fEl = (Element) files.item(i);
-                    String rel = root.relativize(Path.of(fEl.getAttribute("name"))).toString().replace('\\', '/');
+                    String rel = normalizeModulePath(root, mod, fEl.getAttribute("name"));
                     NodeList vs = fEl.getElementsByTagName("violation");
                     for (int j = 0; j < vs.getLength(); j++) {
                         Element v = (Element) vs.item(j);
@@ -106,6 +106,23 @@ public final class RepoAtlasIndex {
             }
         }
         return out;
+    }
+
+    private static String normalizeModulePath(Path root, String mod, String rawName) {
+        String norm = rawName.replace('\\', '/');
+        String marker = "/" + mod + "/";
+        int idx = norm.lastIndexOf(marker);
+        if (idx >= 0) {
+            return norm.substring(idx + 1);
+        }
+        if (norm.startsWith(mod + "/")) {
+            return norm;
+        }
+        Path p = Path.of(rawName).toAbsolutePath().normalize();
+        if (Objects.equals(root.getRoot(), p.getRoot())) {
+            return root.relativize(p).toString().replace('\\', '/');
+        }
+        return norm;
     }
 
     private static void collectGitStats(Path root, Map<String, Integer> hotspots, Map<String, Integer> pairs) throws Exception {

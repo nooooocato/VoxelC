@@ -92,4 +92,16 @@ final class RenderpearlResolveBridgeLazyDiffTest {
             assertFalse(bridge.hasDirectLdrTarget());
         }
     }
+
+    @Test
+    void directLdrTargetTransitionsToGeneralLayoutForRenderpearlResolveSamplers() {
+        ComputeOutputTarget direct = RenderpearlResolveBridge.createDirectLdrTarget(
+                0x11L, 0x22L, 0x33L, 0x44L);
+        assertTrue(direct.directWrite());
+        assertEquals(VK10.VK_IMAGE_LAYOUT_UNDEFINED, direct.initialColorLayout());
+        assertEquals(VK10.VK_IMAGE_LAYOUT_UNDEFINED, direct.initialDepthLayout());
+        assertEquals(VK10.VK_IMAGE_LAYOUT_GENERAL, direct.finalColorLayout());
+        assertEquals(VK10.VK_IMAGE_LAYOUT_GENERAL, direct.finalDepthLayout());
+        assertEquals(ComputeOutputTarget.ColorPrecision.LDR_RGBA8, direct.colorPrecision());
+    }
 }

@@ -148,6 +148,7 @@ final class VoxelCGpuBridge implements AutoCloseable {
                 }
             }
             uploadBaselineMaterialTable(runtime);
+            uploadedMaterialVersion = BlockMaterialRegistry.shared().version();
             gpuTelemetry.ensureReady(runtime);
             resolveBridge = new RenderpearlResolveBridge();
             LOGGER.info(

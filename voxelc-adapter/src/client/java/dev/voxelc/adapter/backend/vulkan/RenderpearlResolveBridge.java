@@ -90,6 +90,17 @@ public final class RenderpearlResolveBridge implements AutoCloseable {
         return !requiresHdrSceneColor && directDepthStorageSupported && cachedDirectLdrTarget != null;
     }
 
+    static ComputeOutputTarget createDirectLdrTarget(
+            long colorImg, long colorView, long depthImg, long depthView) {
+        return ComputeOutputTarget.externalDirect(
+                colorImg, colorView, depthImg, depthView,
+                VK10.VK_IMAGE_LAYOUT_UNDEFINED,
+                VK10.VK_IMAGE_LAYOUT_UNDEFINED,
+                VK10.VK_IMAGE_LAYOUT_GENERAL,
+                VK10.VK_IMAGE_LAYOUT_GENERAL,
+                ComputeOutputTarget.ColorPrecision.LDR_RGBA8);
+    }
+
     interface TargetAllocationOps {
         void createOverlayTargets(int width, int height);
 
@@ -169,13 +180,7 @@ public final class RenderpearlResolveBridge implements AutoCloseable {
             long depthImg = overlayDepthImageHandle();
             long depthView = overlayDepthViewHandle();
             cachedDirectLdrTarget = (depthStorage && colorImg != 0L && colorView != 0L && depthImg != 0L && depthView != 0L)
-                    ? ComputeOutputTarget.externalDirect(
-                            colorImg, colorView, depthImg, depthView,
-                            VK10.VK_IMAGE_LAYOUT_UNDEFINED,
-                            VK10.VK_IMAGE_LAYOUT_UNDEFINED,
-                            VK10.VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
-                            VK10.VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
-                            ComputeOutputTarget.ColorPrecision.LDR_RGBA8)
+                    ? createDirectLdrTarget(colorImg, colorView, depthImg, depthView)
                     : null;
             lastAcquiredDirectWrite = false;
         }

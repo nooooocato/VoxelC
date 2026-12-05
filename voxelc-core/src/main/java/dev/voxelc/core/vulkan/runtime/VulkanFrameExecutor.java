@@ -37,8 +37,10 @@ public final class VulkanFrameExecutor {
             long dynBuf,
             long atlasView,
             long atlasSmp,
+            boolean atlasUsesHiZFallback,
             long lmView,
             long lmSmp,
+            boolean lightmapUsesHiZFallback,
             long bindlessDescriptorSet,
             PassTimestampSink timestampSink
     ) {
@@ -227,12 +229,14 @@ public final class VulkanFrameExecutor {
             long dynBuf, long blockAtlasView, long blockAtlasSampler,
             long lightmapView, long lightmapSampler, long bindlessSet, PassTimestampSink tsSink
     ) {
-        long atlasView = blockAtlasView != 0L ? blockAtlasView : vr.images().hizPyramid().fullView();
+        boolean atlasFallback = blockAtlasView == 0L;
+        boolean lmFallback = lightmapView == 0L;
+        long atlasView = !atlasFallback ? blockAtlasView : vr.images().hizPyramid().fullView();
         long atlasSmp = blockAtlasSampler != 0L ? blockAtlasSampler : vr.images().hizPyramid().sampler();
-        long lmView = lightmapView != 0L ? lightmapView : vr.images().hizPyramid().fullView();
+        long lmView = !lmFallback ? lightmapView : vr.images().hizPyramid().fullView();
         long lmSmp = lightmapSampler != 0L ? lightmapSampler : vr.images().hizPyramid().sampler();
         return new FrameRecordContext(
                 cmd, pipelines, runtime, vr, target, frameBuf, shadingBuf,
-                dynBuf, atlasView, atlasSmp, lmView, lmSmp, bindlessSet, tsSink);
+                dynBuf, atlasView, atlasSmp, atlasFallback, lmView, lmSmp, lmFallback, bindlessSet, tsSink);
     }
 }

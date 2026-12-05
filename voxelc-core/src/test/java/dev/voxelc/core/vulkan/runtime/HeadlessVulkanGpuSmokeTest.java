@@ -258,6 +258,7 @@ final class HeadlessVulkanGpuSmokeTest {
                 ViewportResourceSet vr = runtime.allocateViewportResources(16, 16, 4096, 4096, 0L);
                 vr = runtime.ensureInternalOverlayTargets();
                 dummyAtlas = runtime.createImageWithViews(VK10.VK_FORMAT_R8G8B8A8_UNORM, 1, 1, 1, false);
+                bindless.updateDescriptorSlot(0, dummyAtlas.fullView(), dummyAtlas.sampler());
                 dynBuf = runtime.createDeviceBuffer(256,
                         VK10.VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK10.VK_BUFFER_USAGE_TRANSFER_DST_BIT);
 
@@ -399,6 +400,13 @@ final class HeadlessVulkanGpuSmokeTest {
         VK10.vkCmdFillBuffer(cmd, dynBuf.buffer(), 0L, 256L, 0);
         transitionDummyResourcesForCompute(cmd, dummyAtlas.image(), dynBuf.buffer(), stack);
 
+        runtime.allocatePool(
+                dev.voxelc.core.arena.ArenaPoolId.MATERIAL_TABLE,
+                256L,
+                VK10.VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK10.VK_BUFFER_USAGE_TRANSFER_DST_BIT);
+        runtime.writePool(dev.voxelc.core.arena.ArenaPoolId.MATERIAL_TABLE, 0L, ByteBuffer.allocate(32));
+        runtime.writePool(dev.voxelc.core.arena.ArenaPoolId.MATERIAL_TABLE, 0L, ByteBuffer.allocate(32));
+
         runtime.beginFrameSlots(0L);
         frameBytes.rewind();
         shadingBytes.rewind();
@@ -418,7 +426,7 @@ final class HeadlessVulkanGpuSmokeTest {
         assertEquals(VK10.VK_SUCCESS, VK10.vkEndCommandBuffer(cmd));
         submitAndWait(queue, cmd, fence, stack);
 
-        // Frame 1: steady-state World + First-Person Hand sub-frame
+        // Frame 1: steady-state World with Two-Phase Hi-Z active (exercises Phase-2 setupCountBuf transfer under VVL) + Hand sub-frame
         VK10.vkResetCommandBuffer(cmd, 0);
         VK10.vkResetFences(device, fence);
         assertEquals(VK10.VK_SUCCESS, VK10.vkBeginCommandBuffer(
@@ -432,6 +440,7 @@ final class HeadlessVulkanGpuSmokeTest {
                 VulkanTimestampProfiler.startQueryIndex(1L, VulkanTimestampProfiler.Pass.FRAME_SPAN));
 
         runtime.beginFrameSlots(1L);
+        frameBytes.putInt(FrameUniformsLayout.OFFSET_HIZ_PARAMS, 1);
         frameBytes.rewind();
         shadingBytes.rewind();
         skyBytes.rewind();
@@ -446,6 +455,7 @@ final class HeadlessVulkanGpuSmokeTest {
                 dynBuf.buffer(), 0, false, bindlessSet,
                 steadyTarget, strategies, null, ts1));
 
+        frameBytes.putInt(FrameUniformsLayout.OFFSET_HIZ_PARAMS, 0);
         frameBytes.rewind();
         shadingBytes.rewind();
         VulkanFrameExecutor.recordHandSubFrame(new HandSubFrameRequest(
@@ -475,9 +485,10 @@ final class HeadlessVulkanGpuSmokeTest {
         assertTimestampAvailable(f0Queries, VulkanTimestampProfiler.Pass.FRAME_SPAN, "frame 0");
         assertTimestampAvailable(f0Queries, VulkanTimestampProfiler.Pass.CLEAR, "frame 0");
         assertTimestampAvailable(f1Queries, VulkanTimestampProfiler.Pass.FRAME_SPAN, "frame 1");
+        assertTimestampAvailable(f1Queries, VulkanTimestampProfiler.Pass.PHASE2, "frame 1");
         assertTimestampAvailable(f1Queries, VulkanTimestampProfiler.Pass.HAND_SUBFRAME, "frame 1");
 
-        return "PASS (2x 16x16 World+Hand submits, Sync2 + timestamp readback verified)";
+        return "PASS (2x 16x16 World+Phase2+Hand submits, Sync2 + timestamp readback verified)";
     }
 
     private static void transitionDummyResourcesForCompute(
@@ -502,7 +513,7 @@ final class HeadlessVulkanGpuSmokeTest {
                 .dstStageMask(VK13.VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT)
                 .dstAccessMask(VK13.VK_ACCESS_2_SHADER_SAMPLED_READ_BIT)
                 .oldLayout(VK10.VK_IMAGE_LAYOUT_UNDEFINED)
-                .newLayout(VK10.VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL)
+                .newLayout(VK10.VK_IMAGE_LAYOUT_GENERAL)
                 .srcQueueFamilyIndex(VK10.VK_QUEUE_FAMILY_IGNORED)
                 .dstQueueFamilyIndex(VK10.VK_QUEUE_FAMILY_IGNORED)
                 .image(dummyImage);

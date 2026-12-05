@@ -98,6 +98,10 @@ final class VulkanFrameDescriptorBinder {
         };
     }
 
+    static int externalSamplerLayout(boolean usesHiZFallback, int hiZSamplerLayout) {
+        return usesHiZFallback ? hiZSamplerLayout : VK10.VK_IMAGE_LAYOUT_GENERAL;
+    }
+
     private static void resolveSampler(
             String name,
             VulkanFrameExecutor.FrameRecordContext ctx,
@@ -111,11 +115,11 @@ final class VulkanFrameDescriptorBinder {
             case "uBlockAtlas" -> scratch.sampler(
                     ctx.atlasView(),
                     ctx.atlasSmp(),
-                    VK10.VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+                    externalSamplerLayout(ctx.atlasUsesHiZFallback(), hiZSamplerLayout));
             case "uLightmap", "g_Lightmap" -> scratch.sampler(
                     ctx.lmView(),
                     ctx.lmSmp(),
-                    VK10.VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+                    externalSamplerLayout(ctx.lightmapUsesHiZFallback(), hiZSamplerLayout));
             default -> throw new IllegalArgumentException("Unknown sampler descriptor binding: " + name);
         }
     }

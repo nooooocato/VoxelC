@@ -198,7 +198,7 @@ public record ViewportResourceSet(
             int storageSsboFlags) {
         int uniformAndSsbo = storageSsboFlags | VK10.VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT;
         int indirectAndSsbo = storageSsboFlags | VK10.VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT;
-        int diagFlags = storageSsboFlags | VK10.VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
+        int transferSrcSsboFlags = storageSsboFlags | VK10.VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
 
         return new ViewportResourceSet(
                 viewSizing,
@@ -212,11 +212,11 @@ public record ViewportResourceSet(
                         runtime.createDeviceBuffer(ssboSizing.activeTileWorkListBytes(), storageSsboFlags),
                         runtime.createDeviceBuffer(ssboSizing.rasterQuadsBytes(), storageSsboFlags),
                         runtime.createDeviceBuffer(ssboSizing.quadTileRectsBytes(), storageSsboFlags),
-                        runtime.createDeviceBuffer(ssboSizing.setupCountBufBytes(), storageSsboFlags),
+                        runtime.createDeviceBuffer(ssboSizing.setupCountBufBytes(), transferSrcSsboFlags),
                         runtime.createDeviceBuffer(ssboSizing.occludedSectionListBytes(), storageSsboFlags),
                         runtime.createDeviceBuffer(ssboSizing.occludedQuadsBytes(), storageSsboFlags),
                         runtime.createDeviceBuffer(ssboSizing.indirectDispatchArgsBytes(), indirectAndSsbo),
-                        runtime.createDeviceBuffer(ssboSizing.diagCountersBytes(), diagFlags)),
+                        runtime.createDeviceBuffer(ssboSizing.diagCountersBytes(), transferSrcSsboFlags)),
                 new FrameRings(
                         runtime.createBarPreferredRing(ssboSizing.sectionOrderBytes(), storageSsboFlags),
                         runtime.createBarPreferredRing(ssboSizing.frameUniformsBytes(), uniformAndSsbo),

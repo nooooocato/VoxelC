@@ -164,6 +164,17 @@ public final class VulkanBindlessDescriptorSet implements BindlessTextureRegistr
         writeCombinedImageSampler(BindlessTextureRegistry.BINDING_ALPHA_ARRAYS, poolId, imageViewHandle, samplerHandle);
     }
 
+    /**
+     * Returns the Vulkan image layout matching descriptors bound to {@code binding} on {@code set=1}:
+     * Renderpearl-owned 2D textures ({@code g_Tex2D}) stay in {@code VK_IMAGE_LAYOUT_GENERAL},
+     * while VoxelC-owned Tier A texture arrays use {@code VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}.
+     */
+    public static int imageLayoutForBinding(int binding) {
+        return binding == BindlessTextureRegistry.BINDING_TEX_2D
+                ? VK10.VK_IMAGE_LAYOUT_GENERAL
+                : VK10.VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+    }
+
     private void writeCombinedImageSampler(int binding, int arrayElement, long imageViewHandle, long samplerHandle) {
         if (imageViewHandle == 0L || samplerHandle == 0L) {
             return;
@@ -172,7 +183,7 @@ public final class VulkanBindlessDescriptorSet implements BindlessTextureRegistr
             VkDescriptorImageInfo.Buffer imgInfo = VkDescriptorImageInfo.calloc(1, stack)
                     .imageView(imageViewHandle)
                     .sampler(samplerHandle)
-                    .imageLayout(VK10.VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+                    .imageLayout(imageLayoutForBinding(binding));
             VkWriteDescriptorSet.Buffer write = VkWriteDescriptorSet.calloc(1, stack)
                     .sType(VK10.VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET)
                     .dstSet(descriptorSet)

@@ -48,6 +48,13 @@ final class DualTierBindlessDescriptorTest {
 
         assertEquals(4_096 + 64 + 64,
                 VulkanBindlessDescriptorSet.totalPoolDescriptorCount(4_096, 64));
+
+        assertEquals(VK10.VK_IMAGE_LAYOUT_GENERAL,
+                VulkanBindlessDescriptorSet.imageLayoutForBinding(BindlessTextureRegistry.BINDING_TEX_2D));
+        assertEquals(VK10.VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                VulkanBindlessDescriptorSet.imageLayoutForBinding(BindlessTextureRegistry.BINDING_COLOR_ARRAYS));
+        assertEquals(VK10.VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                VulkanBindlessDescriptorSet.imageLayoutForBinding(BindlessTextureRegistry.BINDING_ALPHA_ARRAYS));
     }
 
     @Test

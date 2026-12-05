@@ -163,4 +163,175 @@ final class RingStagingBeltTest {
             assertEquals(1024L, belt.remainingSlabBytes());
         }
     }
+
+    @Test
+    void deduplicatesAndCarvesOverlappingDestinationRangesWithLastWriteWins() {
+        byte[] dstMem = new byte[256];
+        byte[] expected = new byte[256];
+        List<RingStagingBelt.CopyRegion> flushedRegions = new ArrayList<>();
+
+        RingStagingBelt.SlabOps ops = new RingStagingBelt.SlabOps() {
+            private ByteBuffer activeSlabMem;
+
+            @Override
+            public RingStagingBelt.SlabBuffer createSlab(long byteSize) {
+                ByteBuffer mem = ByteBuffer.allocate((int) byteSize).order(ByteOrder.LITTLE_ENDIAN);
+                return new RingStagingBelt.SlabBuffer(0x1000L, 0x2000L, mem, byteSize);
+            }
+
+            @Override
+            public RingStagingBelt.SlabBuffer createOverflowBuffer(ByteBuffer src) {
+                throw new AssertionError("unexpected overflow");
+            }
+
+            @Override
+            public void destroyBuffer(RingStagingBelt.SlabBuffer buffer) {
+            }
+
+            @Override
+            public void flushSlabRange(RingStagingBelt.SlabBuffer slab, long offset, long size) {
+                activeSlabMem = slab.mapped();
+            }
+
+            @Override
+            public void cmdCopyRegions(
+                    long srcBuffer, long dstBuffer, List<RingStagingBelt.CopyRegion> regions) {
+                flushedRegions.addAll(regions);
+                for (RingStagingBelt.CopyRegion r : regions) {
+                    for (int i = 0; i < r.size(); i++) {
+                        dstMem[(int) r.dstOffset() + i] = activeSlabMem.get((int) r.srcOffset() + i);
+                    }
+                }
+            }
+        };
+
+        try (RingStagingBelt belt = new RingStagingBelt(4096, ops)) {
+            // Exact duplicate overwrite [0, 32)
+            byte[] first32 = filledBytes(32, 1);
+            byte[] second32 = filledBytes(32, 2);
+            stageAndApplyExpected(belt, 0xAAL, 0, first32, expected);
+            stageAndApplyExpected(belt, 0xAAL, 0, second32, expected);
+
+            // Broad write [0, 128), then middle punch [32, 96), left trim [0, 16), right extend [112, 160)
+            stageAndApplyExpected(belt, 0xAAL, 0, sequentialBytes(128, 10), expected);
+            stageAndApplyExpected(belt, 0xAAL, 32, sequentialBytes(64, 90), expected);
+            stageAndApplyExpected(belt, 0xAAL, 0, filledBytes(16, 7), expected);
+            stageAndApplyExpected(belt, 0xAAL, 112, filledBytes(48, 8), expected);
+
+            int copyCommands = belt.flush(0L);
+            assertEquals(1, copyCommands);
+            assertRegionsDisjoint(flushedRegions);
+            org.junit.jupiter.api.Assertions.assertArrayEquals(expected, dstMem);
+        }
+    }
+
+    @Test
+    void resolvesOverlapsBetweenSlabAndOverflowAndRetiresShadowedOverflow() {
+        byte[] dstMem = new byte[512];
+        byte[] expected = new byte[512];
+        List<RingStagingBelt.CopyRegion> allRegions = new ArrayList<>();
+        AtomicInteger overflowCreated = new AtomicInteger();
+        AtomicInteger overflowDestroyed = new AtomicInteger();
+        java.util.Map<Long, ByteBuffer> buffers = new java.util.HashMap<>();
+
+        RingStagingBelt.SlabOps ops = new RingStagingBelt.SlabOps() {
+            private long nextOverflow = 0x8000L;
+
+            @Override
+            public RingStagingBelt.SlabBuffer createSlab(long byteSize) {
+                ByteBuffer mem = ByteBuffer.allocate((int) byteSize).order(ByteOrder.LITTLE_ENDIAN);
+                long h = 0x1000L;
+                buffers.put(h, mem);
+                return new RingStagingBelt.SlabBuffer(h, 0x2000L, mem, byteSize);
+            }
+
+            @Override
+            public RingStagingBelt.SlabBuffer createOverflowBuffer(ByteBuffer src) {
+                overflowCreated.incrementAndGet();
+                ByteBuffer copy = ByteBuffer.allocate(src.remaining());
+                copy.put(src.slice());
+                copy.flip();
+                long h = nextOverflow++;
+                buffers.put(h, copy);
+                return new RingStagingBelt.SlabBuffer(h, 0x2100L, copy, copy.remaining());
+            }
+
+            @Override
+            public void destroyBuffer(RingStagingBelt.SlabBuffer buffer) {
+                overflowDestroyed.incrementAndGet();
+            }
+
+            @Override
+            public void flushSlabRange(RingStagingBelt.SlabBuffer slab, long offset, long size) {
+                buffers.put(slab.buffer(), slab.mapped());
+            }
+
+            @Override
+            public void cmdCopyRegions(
+                    long srcBuffer, long dstBuffer, List<RingStagingBelt.CopyRegion> regions) {
+                ByteBuffer srcMem = buffers.get(srcBuffer);
+                allRegions.addAll(regions);
+                for (RingStagingBelt.CopyRegion r : regions) {
+                    for (int i = 0; i < r.size(); i++) {
+                        dstMem[(int) r.dstOffset() + i] = srcMem.get((int) r.srcOffset() + i);
+                    }
+                }
+            }
+        };
+
+        try (RingStagingBelt belt = new RingStagingBelt(256, ops)) {
+            // Overflow [0, 300) fully shadowed by subsequent overflow [0, 320), then partially overwritten by slab [64, 128)
+            stageAndApplyExpected(belt, 0xAAL, 0, sequentialBytes(300, 1), expected);
+            stageAndApplyExpected(belt, 0xAAL, 0, sequentialBytes(320, 40), expected);
+            stageAndApplyExpected(belt, 0xAAL, 64, filledBytes(64, 99), expected);
+            // Slab [350, 414) overwritten in middle by overflow [360, 660 -> clipped? keep within 512]: [200, 500)
+            stageAndApplyExpected(belt, 0xAAL, 350, filledBytes(64, 55), expected);
+            stageAndApplyExpected(belt, 0xAAL, 200, sequentialBytes(300, 120), expected);
+
+            belt.flush(10L);
+            assertRegionsDisjoint(allRegions);
+            org.junit.jupiter.api.Assertions.assertArrayEquals(expected, dstMem);
+            assertEquals(3, overflowCreated.get());
+            assertEquals(0, overflowDestroyed.get());
+
+            belt.flush(11L);
+            belt.flush(12L);
+            belt.flush(13L);
+            assertEquals(3, overflowDestroyed.get(),
+                    "all overflow buffers including fully shadowed ones must be retired and destroyed");
+        }
+    }
+
+    private static void stageAndApplyExpected(
+            RingStagingBelt belt, long dst, int offset, byte[] data, byte[] expected) {
+        System.arraycopy(data, 0, expected, offset, data.length);
+        belt.stage(dst, offset, ByteBuffer.wrap(data));
+    }
+
+    private static byte[] filledBytes(int len, int value) {
+        byte[] out = new byte[len];
+        java.util.Arrays.fill(out, (byte) value);
+        return out;
+    }
+
+    private static byte[] sequentialBytes(int len, int seed) {
+        byte[] out = new byte[len];
+        for (int i = 0; i < len; i++) {
+            out[i] = (byte) (seed + i * 7);
+        }
+        return out;
+    }
+
+    private static void assertRegionsDisjoint(List<RingStagingBelt.CopyRegion> regions) {
+        List<RingStagingBelt.CopyRegion> sorted = new ArrayList<>(regions);
+        sorted.sort(java.util.Comparator.comparingLong(RingStagingBelt.CopyRegion::dstOffset));
+        long prevEnd = 0L;
+        for (RingStagingBelt.CopyRegion r : sorted) {
+            org.junit.jupiter.api.Assertions.assertTrue(r.size() > 0L, "Region size must be > 0");
+            org.junit.jupiter.api.Assertions.assertTrue(
+                    r.dstOffset() >= prevEnd,
+                    "Overlapping destination regions detected: prevEnd=" + prevEnd + ", region=" + r);
+            prevEnd = r.dstOffset() + r.size();
+        }
+    }
 }

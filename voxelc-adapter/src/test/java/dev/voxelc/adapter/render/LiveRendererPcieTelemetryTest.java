@@ -11,12 +11,10 @@ import dev.voxelc.api.FrameTelemetryRecord;
 import dev.voxelc.api.GpuDiagnosticsReader;
 import dev.voxelc.api.TelemetrySink;
 import dev.voxelc.core.config.TerrainConfig;
-import dev.voxelc.compiler.api.ShaderCompilerBackend;
-import dev.voxelc.compiler.backend.refux.RefuxSlangBackend;
+import dev.voxelc.testutil.StubShaderCompilerBackend;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
-import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
@@ -29,7 +27,6 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * {@code 0L}, and {@code activeSectionSlotBound} must be the dispatched slot bound rather than
  * a duplicate of {@code residentSections}.
  */
-@Tag("integration")
 final class LiveRendererPcieTelemetryTest {
 
     private static final VoxelCControlController.ClientRuntimeHooks NOOP_HOOKS =
@@ -60,7 +57,7 @@ final class LiveRendererPcieTelemetryTest {
                 controller,
                 TestHostPorts.fakeGraphicsPort(true, true, 0x100L, 0x200L),
                 new TerrainCoordinator(),
-                RefuxSlangBackend::new,
+                StubShaderCompilerBackend::new,
                 System::nanoTime)) {
             FrameTelemetryRecord rec = renderer.buildTelemetryRecord(
                     DebugViewMode.SHADED, 16.5, 1.25, 1280, 720,
@@ -88,7 +85,7 @@ final class LiveRendererPcieTelemetryTest {
                 controller,
                 TestHostPorts.fakeGraphicsPort(true, true, 0x100L, 0x200L),
                 new TerrainCoordinator(),
-                RefuxSlangBackend::new,
+                StubShaderCompilerBackend::new,
                 System::nanoTime)) {
             FrameTelemetryRecord active = renderer.buildTelemetryRecord(
                     DebugViewMode.SHADED, 16.5, 1.25, 1280, 720, 300, 1024L, 3, 0, 0L);
@@ -118,7 +115,7 @@ final class LiveRendererPcieTelemetryTest {
                 controller,
                 TestHostPorts.fakeGraphicsPort(true, true, 0x100L, 0x200L),
                 new TerrainCoordinator(),
-                RefuxSlangBackend::new,
+                StubShaderCompilerBackend::new,
                 System::nanoTime)) {
             renderer.onLevelRenderFrame(1280, 720);
 
@@ -145,7 +142,7 @@ final class LiveRendererPcieTelemetryTest {
                 controller,
                 TestHostPorts.fakeGraphicsPort(true, true, 0x100L, 0x200L),
                 new TerrainCoordinator(),
-                RefuxSlangBackend::new,
+                StubShaderCompilerBackend::new,
                 System::nanoTime)) {
             renderer.onLevelRenderFrame(1280, 720);
 

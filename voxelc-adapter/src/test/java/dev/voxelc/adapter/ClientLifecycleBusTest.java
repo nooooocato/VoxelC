@@ -8,9 +8,9 @@ import dev.voxelc.adapter.render.VoxelCLiveRenderer;
 import dev.voxelc.adapter.render.VoxelCRegistrySync;
 import dev.voxelc.adapter.world.TerrainCoordinator;
 import dev.voxelc.api.DebugViewMode;
-import dev.voxelc.compiler.backend.refux.RefuxSlangBackend;
 import dev.voxelc.core.config.TerrainConfig;
 import dev.voxelc.core.material.BindlessTextureRegistry;
+import dev.voxelc.testutil.StubShaderCompilerBackend;
 import java.lang.reflect.Field;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -24,7 +24,6 @@ import net.minecraft.client.renderer.state.level.CameraRenderState;
 import net.minecraft.client.renderer.state.level.LevelRenderState;
 import net.minecraft.server.packs.resources.ResourceManager;
 import org.joml.Vector4f;
-import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -41,7 +40,6 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * non-bindless F3+T fallback, authoritative 3-frame bindless reclamation, Micro-LOD Slang reload
  * trigger, synchronous dimension switch without mid-frame clobber, and singleplayer quit cleanup.
  */
-@Tag("integration")
 final class ClientLifecycleBusTest {
 
     @Test
@@ -167,7 +165,7 @@ final class ClientLifecycleBusTest {
         try (VoxelCClientRuntime runtime = VoxelCClientRuntime.createForTesting(
                 config,
                 TestHostPorts.fakeGraphicsPort(true, true, 0x100L, 0x200L),
-                RefuxSlangBackend::new,
+                StubShaderCompilerBackend::new,
                 System::nanoTime)) {
             ClientFrameLifecycleBridge.bind(runtime);
             runtime.liveRenderer().triggerAsyncShaderCompile().get(15, TimeUnit.SECONDS);

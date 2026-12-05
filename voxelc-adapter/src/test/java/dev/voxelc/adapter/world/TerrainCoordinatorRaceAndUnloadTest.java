@@ -71,7 +71,7 @@ final class TerrainCoordinatorRaceAndUnloadTest {
             // Wait until background item sits in pendingUploads
             long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
             while (coordinator.pendingUploadCount() == 0 && System.nanoTime() < deadline) {
-                Thread.sleep(5);
+                Thread.sleep(1);
             }
             assertTrue(coordinator.pendingUploadCount() >= 1);
 
@@ -103,7 +103,7 @@ final class TerrainCoordinatorRaceAndUnloadTest {
             releaseBgWorker.countDown();
             deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
             while (coordinator.inFlightCount() > 0 && System.nanoTime() < deadline) {
-                Thread.sleep(5);
+                Thread.sleep(1);
             }
             assertNull(coordinator.pollBackgroundUpload(),
                     "Point 1 completion guard must drop stale in-flight background result before pendingUploads.add");
@@ -149,7 +149,7 @@ final class TerrainCoordinatorRaceAndUnloadTest {
             releaseInFlight.countDown();
             long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
             while (coordinator.inFlightCount() > 0 && System.nanoTime() < deadline) {
-                Thread.sleep(5);
+                Thread.sleep(1);
             }
 
             List<TerrainCoordinator.CompletedSection> remaining = coordinator.drainPendingUploads(64);

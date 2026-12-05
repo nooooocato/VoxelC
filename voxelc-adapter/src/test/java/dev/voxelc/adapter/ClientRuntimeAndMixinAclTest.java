@@ -4,7 +4,7 @@ import dev.voxelc.adapter.backend.RenderpearlCameraExtractor;
 import dev.voxelc.adapter.backend.SkyAndCloudExtractor;
 import dev.voxelc.adapter.world.SectionCompileHooks;
 import dev.voxelc.core.config.TerrainConfig;
-import dev.voxelc.compiler.backend.refux.RefuxSlangBackend;
+import dev.voxelc.testutil.StubShaderCompilerBackend;
 import java.lang.reflect.Field;
 import java.lang.reflect.Modifier;
 import java.nio.file.Files;
@@ -18,7 +18,6 @@ import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import net.minecraft.core.SectionPos;
 import org.joml.Matrix4f;
-import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
@@ -36,7 +35,6 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * thin Mixin ACL, {@code LevelRendererMixin} LVT parameter fixes, atomic {@code minTrackedSecY}/
  * {@code maxTrackedSecY}, and dead-code removal.
  */
-@Tag("contract")
 final class ClientRuntimeAndMixinAclTest {
 
     @AfterEach
@@ -49,12 +47,12 @@ final class ClientRuntimeAndMixinAclTest {
         try (VoxelCClientRuntime rtA = VoxelCClientRuntime.createForTesting(
                 new TerrainConfig(),
                 TestHostPorts.fakeGraphicsPort(true, true, 0x100L, 0x200L),
-                RefuxSlangBackend::new,
+                StubShaderCompilerBackend::new,
                 System::nanoTime);
              VoxelCClientRuntime rtB = VoxelCClientRuntime.createForTesting(
                      new TerrainConfig(),
                      TestHostPorts.fakeGraphicsPort(true, true, 0x100L, 0x200L),
-                     RefuxSlangBackend::new,
+                     StubShaderCompilerBackend::new,
                      System::nanoTime)) {
 
             assertNotSame(rtA.cameraExtractor(), rtB.cameraExtractor());

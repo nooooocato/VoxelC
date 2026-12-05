@@ -50,49 +50,53 @@ final class IntraModuleCycleRadarTest {
         md.append("| Module | Slice Pattern | Classes Scanned | Cycle Violations |\n");
         md.append("| :--- | :--- | :---: | :---: |\n");
 
+        record ModuleRadarResult(String module, String pattern, int classCount, List<String> details) {}
+
+        List<ModuleRadarResult> results = MODULE_SLICE_PATTERNS.entrySet().stream()
+                .parallel()
+                .map(entry -> {
+                    String module = entry.getKey();
+                    String pattern = entry.getValue();
+                    List<Path> classDirs = new ArrayList<>();
+                    Path mainClasses = repoRoot.resolve(module).resolve("build/classes/java/main");
+                    Path clientClasses = repoRoot.resolve(module).resolve("build/classes/java/client");
+                    if (Files.isDirectory(mainClasses)) {
+                        classDirs.add(mainClasses);
+                    }
+                    if (Files.isDirectory(clientClasses)) {
+                        classDirs.add(clientClasses);
+                    }
+                    if (classDirs.isEmpty()) {
+                        return new ModuleRadarResult(module, pattern, 0, List.of());
+                    }
+
+                    JavaClasses classes = new ClassFileImporter()
+                            .withImportOption(ImportOption.Predefined.DO_NOT_INCLUDE_TESTS)
+                            .importPaths(classDirs);
+
+                    EvaluationResult result = SlicesRuleDefinition.slices()
+                            .matching(pattern)
+                            .should().beFreeOfCycles()
+                            .allowEmptyShould(true)
+                            .evaluate(classes);
+
+                    List<String> details = result.hasViolation()
+                            ? result.getFailureReport().getDetails()
+                            : List.of();
+                    return new ModuleRadarResult(module, pattern, classes.size(), details);
+                })
+                .toList();
+
         List<String> detailsSections = new ArrayList<>();
         int totalViolations = 0;
-
-        for (Map.Entry<String, String> entry : MODULE_SLICE_PATTERNS.entrySet()) {
-            String module = entry.getKey();
-            String pattern = entry.getValue();
-            List<Path> classDirs = new ArrayList<>();
-            Path mainClasses = repoRoot.resolve(module).resolve("build/classes/java/main");
-            Path clientClasses = repoRoot.resolve(module).resolve("build/classes/java/client");
-            if (Files.isDirectory(mainClasses)) {
-                classDirs.add(mainClasses);
-            }
-            if (Files.isDirectory(clientClasses)) {
-                classDirs.add(clientClasses);
-            }
-
-            if (classDirs.isEmpty()) {
-                md.append("| `").append(module).append("` | `").append(pattern).append("` | 0 | 0 |\n");
-                continue;
-            }
-
-            JavaClasses classes = new ClassFileImporter()
-                    .withImportOption(ImportOption.Predefined.DO_NOT_INCLUDE_TESTS)
-                    .importPaths(classDirs);
-
-            EvaluationResult result = SlicesRuleDefinition.slices()
-                    .matching(pattern)
-                    .should().beFreeOfCycles()
-                    .allowEmptyShould(true)
-                    .evaluate(classes);
-
-            List<String> details = result.hasViolation()
-                    ? result.getFailureReport().getDetails()
-                    : List.of();
-            totalViolations += details.size();
-
-            md.append("| `").append(module).append("` | `").append(pattern).append("` | ")
-                    .append(classes.size()).append(" | ").append(details.size()).append(" |\n");
-
-            if (!details.isEmpty()) {
+        for (ModuleRadarResult r : results) {
+            totalViolations += r.details().size();
+            md.append("| `").append(r.module()).append("` | `").append(r.pattern()).append("` | ")
+                    .append(r.classCount()).append(" | ").append(r.details().size()).append(" |\n");
+            if (!r.details().isEmpty()) {
                 StringBuilder sec = new StringBuilder();
-                sec.append("## `").append(module).append("` (").append(details.size()).append(" cycle findings)\n\n");
-                for (String d : details) {
+                sec.append("## `").append(r.module()).append("` (").append(r.details().size()).append(" cycle findings)\n\n");
+                for (String d : r.details()) {
                     sec.append("- ").append(d.replace("\r", "").replace("\n", "\n  ")).append('\n');
                 }
                 sec.append('\n');

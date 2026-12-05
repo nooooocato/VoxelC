@@ -40,6 +40,18 @@ public final class LiveGpuCheck {
     );
 
     public static void main(String[] args) throws Exception {
+        int code = run(args);
+        if (code != 0) {
+            System.exit(code);
+        }
+    }
+
+    /**
+     * Executes the live GPU check against {@code voxelc-agent} Web Inspector and returns a process
+     * exit code ({@code 0} = pass or unreachable server, {@code 2} = ISA/SGPR violation,
+     * {@code 3} = live server reported 0 pipelines).
+     */
+    public static int run(String[] args) throws Exception {
         int port = 26_300;
         Path outFile = Path.of("build/reports/live-gpu-check.md");
         boolean allowEmptyIsa = false;
@@ -71,7 +83,7 @@ public final class LiveGpuCheck {
                     + port + "`.\nStart `./gradlew :voxelc-adapter:runClientWithAgent` or `runClientVvl` first.\n";
             Files.writeString(outFile, msg, StandardCharsets.UTF_8);
             System.out.println(msg);
-            return;
+            return 0;
         }
         String profileJson = getOptional(client, "http://127.0.0.1:" + port + "/api/gpu-profile");
 
@@ -104,9 +116,9 @@ public final class LiveGpuCheck {
             System.out.println(md);
             if (!allowEmptyIsa) {
                 System.err.println("ERROR: /api/shader-isa returned 0 pipeline reports on live server (pass --allow-empty-isa to override).");
-                System.exit(3);
+                return 3;
             }
-            return;
+            return 0;
         }
 
         md.append("| Pass | WG | Subg | VGPR/Regs | SGPR | LDS (B) | LocalMem/Spill (B) | Occ % (Blk/SM, Limiter) | Status |\n");
@@ -235,8 +247,9 @@ public final class LiveGpuCheck {
         System.out.println(md);
         if (!violations.isEmpty()) {
             System.err.println("ERROR: GPU pipeline ISA violations detected: " + violations);
-            System.exit(2);
+            return 2;
         }
+        return 0;
     }
 
     private static long baselineFor(String passName, String archProfile) {

@@ -142,7 +142,7 @@ final class TerrainCoordinatorTest {
                 List<TerrainCoordinator.CompletedSection> batch = coordinator.drainPendingUploads(16);
                 drainedTotal += batch.size();
                 if (batch.isEmpty()) {
-                    Thread.sleep(5L);
+                    Thread.sleep(1L);
                 }
             }
             assertEquals(total, drainedTotal, "enqueueSection must eventually drain all 64 sections");
@@ -175,7 +175,7 @@ final class TerrainCoordinatorTest {
                     }
                 }
                 if (!foundPriority) {
-                    Thread.sleep(10L);
+                    Thread.sleep(1L);
                 }
             }
             assertTrue(foundPriority, "High-priority edit must drain immediately ahead of distant backlog");

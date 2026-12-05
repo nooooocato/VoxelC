@@ -17,13 +17,12 @@ import dev.voxelc.core.arena.DynamicQuadRingBuffer;
 import dev.voxelc.core.config.TerrainConfig;
 import dev.voxelc.core.hardware.CapabilityEvaluator;
 import dev.voxelc.core.vulkan.runtime.VulkanHostGraphicsPort;
-import dev.voxelc.compiler.backend.refux.RefuxSlangBackend;
+import dev.voxelc.testutil.StubShaderCompilerBackend;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
-import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -38,7 +37,6 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * {@link VulkanHostGraphicsPort}, {@link HostClientPort}), {@code 0x0} minimized-window guard,
  * and Renderpearl package confinement in {@code dev.voxelc.adapter.backend.vulkan}.
  */
-@Tag("contract")
 final class HexagonalFourPortAndViewportTest {
 
     @Test
@@ -138,7 +136,7 @@ final class HexagonalFourPortAndViewportTest {
                 controller,
                 graphicsPort,
                 new TerrainCoordinator(),
-                RefuxSlangBackend::new,
+                StubShaderCompilerBackend::new,
                 System::nanoTime)) {
             renderer.onLevelRenderFrame(0, 0);
             assertEquals(CapabilityEvaluator.BackendStatus.ACTIVE, controller.backendStatus());

@@ -3,10 +3,13 @@ package dev.voxelc.api;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 
 /**
  * Vendor-agnostic decoded driver ISA statistics extracted from {@link PipelineExecutableReport},
- * including NVIDIA {@code Local Memory Size} low-32-bit decoding and cross-vendor SGPR/spill checks.
+ * supporting NVIDIA ({@code Register Count}, low-32-bit {@code Local Memory Size}), AMD
+ * ({@code VGPRs}, {@code SGPRs}, {@code Scratch}), and Intel ({@code GRF}, {@code SIMD/Dispatch width},
+ * {@code Spill/Fill count}).
  */
 public record DriverIsaMetrics(
         String passName,
@@ -16,6 +19,7 @@ public record DriverIsaMetrics(
         int sgprs,
         long sharedMemoryBytes,
         long explicitSpillBytes,
+        long spillInstructionCount,
         long localMemoryBytes,
         boolean localMemoryFlaggedHigh32,
         long stackSizeBytes,
@@ -23,11 +27,24 @@ public record DriverIsaMetrics(
 ) {
 
     /**
-     * Known NVIDIA Vulkan driver local-memory baselines for passes using small dynamically indexed
-     * local scratch arrays (low 32 bits of {@code Local Memory Size}; {@code ptxas} still reports
-     * {@code 0/0} register spills).
+     * Compute passes containing small dynamically indexed local arrays (e.g. {@code float4 outVerts[5]}
+     * in {@code clipPolygonNearW} or {@code float2 row[3]} in {@code blit_voxel}) which drivers may
+     * lower to bounded local/scratch storage without any register spilling.
      */
-    private static final Map<String, Long> ALLOWED_NVIDIA_LOCAL_MEMORY_BYTES = Map.of(
+    public static final Set<String> KNOWN_DYNAMIC_LOCAL_ARRAY_PASSES = Set.of(
+            "BLIT_VOXEL",
+            "QUAD_SETUP",
+            "QUAD_SETUP_DYNAMIC",
+            "QUAD_SETUP_GENERAL"
+    );
+
+    /** Cross-vendor scratch headroom (bytes) for the 4 known dynamic-local-array passes. */
+    public static final long CROSS_VENDOR_DYNAMIC_ARRAY_SCRATCH_CAP = 256L;
+
+    /**
+     * Calibrated tight NVIDIA Pascal ({@code sm_61}) low-32-bit {@code Local Memory Size} baselines.
+     */
+    private static final Map<String, Long> PASCAL_SM61_LOCAL_MEMORY_BYTES = Map.of(
             "BLIT_VOXEL", 16L,
             "QUAD_SETUP", 96L,
             "QUAD_SETUP_DYNAMIC", 144L,
@@ -39,7 +56,8 @@ public record DriverIsaMetrics(
     }
 
     /**
-     * Decodes a {@link PipelineExecutableReport} across NVIDIA, AMD RADV/AMDVLK, and Mesa/Intel drivers.
+     * Decodes a {@link PipelineExecutableReport} across NVIDIA, AMD RADV/AMDVLK, Intel ANV/Windows,
+     * and Mesa drivers.
      *
      * @param report pipeline executable report from {@code VK_KHR_pipeline_executable_properties}
      * @return decoded {@link DriverIsaMetrics}
@@ -48,10 +66,12 @@ public record DriverIsaMetrics(
         Objects.requireNonNull(report, "report");
         String passName = report.passName();
         int wgThreads = 0;
+        int subgroupWidth = report.subgroupSize();
         int vgprs = 0;
         int sgprs = 0;
         long sharedMem = 0L;
-        long explicitSpill = 0L;
+        long explicitSpillBytes = 0L;
+        long spillInstrCount = 0L;
         long localMem = 0L;
         boolean localFlaggedHigh32 = false;
         long stackSize = 0L;
@@ -62,14 +82,18 @@ public record DriverIsaMetrics(
             long rawVal = decodeUnsignedLong(stat.value());
             if (lower.contains("workgroup thread")) {
                 wgThreads = (int) Math.min(Integer.MAX_VALUE, rawVal);
+            } else if ((lower.contains("dispatch width") || lower.contains("simd width")) && subgroupWidth <= 0) {
+                subgroupWidth = (int) Math.min(Integer.MAX_VALUE, rawVal);
             } else if (lower.contains("sgpr")) {
                 sgprs = (int) Math.min(Integer.MAX_VALUE, rawVal);
-            } else if (lower.contains("vgpr") || lower.contains("register count")) {
+            } else if (lower.contains("vgpr") || lower.contains("register count") || lower.contains("grf")) {
                 vgprs = (int) Math.min(Integer.MAX_VALUE, rawVal);
             } else if (lower.contains("shared memory") || lower.contains("lds") || lower.contains("slm")) {
                 sharedMem = Math.max(sharedMem, rawVal);
+            } else if ((lower.contains("spill") || lower.contains("fill")) && lower.contains("count")) {
+                spillInstrCount += Math.max(0L, rawVal);
             } else if (lower.contains("spill") || lower.contains("scratch")) {
-                explicitSpill += Math.max(0L, rawVal);
+                explicitSpillBytes += Math.max(0L, rawVal);
             } else if (lower.contains("local memory")) {
                 localMem += (rawVal & 0xFFFFFFFFL);
                 if ((rawVal >>> 32) != 0L) {
@@ -88,12 +112,13 @@ public record DriverIsaMetrics(
 
         return new DriverIsaMetrics(
                 passName,
-                report.subgroupSize(),
+                subgroupWidth,
                 wgThreads,
                 vgprs,
                 sgprs,
                 sharedMem,
-                explicitSpill,
+                explicitSpillBytes,
+                spillInstrCount,
                 localMem,
                 localFlaggedHigh32,
                 stackSize,
@@ -101,13 +126,30 @@ public record DriverIsaMetrics(
     }
 
     /**
-     * Returns the calibrated low-32-bit NVIDIA {@code Local Memory Size} baseline in bytes for {@code passName}.
+     * Returns the calibrated Pascal {@code sm_61} local-memory baseline in bytes for {@code passName}.
      */
     public static long maxAllowedLocalMemoryBytes(String passName) {
+        return maxAllowedLocalScratchBytes(passName, GpuOccupancyModel.ArchProfile.PASCAL_SM61);
+    }
+
+    /**
+     * Returns the vendor-portable local/scratch byte limit for {@code passName} on {@code profile}:
+     * strictly {@code 0 B} for the 10 clean passes across all architectures; tight Pascal calibration
+     * on {@code sm_61}; bounded {@value #CROSS_VENDOR_DYNAMIC_ARRAY_SCRATCH_CAP} B headroom on other
+     * architectures/drivers for the 4 passes with small dynamic-indexed local arrays.
+     */
+    public static long maxAllowedLocalScratchBytes(String passName, GpuOccupancyModel.ArchProfile profile) {
         if (passName == null) {
             return 0L;
         }
-        return ALLOWED_NVIDIA_LOCAL_MEMORY_BYTES.getOrDefault(passName.toUpperCase(Locale.ROOT), 0L);
+        String upper = passName.toUpperCase(Locale.ROOT);
+        if (!KNOWN_DYNAMIC_LOCAL_ARRAY_PASSES.contains(upper)) {
+            return 0L;
+        }
+        if (profile == GpuOccupancyModel.ArchProfile.PASCAL_SM61) {
+            return PASCAL_SM61_LOCAL_MEMORY_BYTES.getOrDefault(upper, CROSS_VENDOR_DYNAMIC_ARRAY_SCRATCH_CAP);
+        }
+        return CROSS_VENDOR_DYNAMIC_ARRAY_SCRATCH_CAP;
     }
 
     /**
@@ -125,19 +167,35 @@ public record DriverIsaMetrics(
         };
     }
 
+    /** Returns {@code true} when any spill instruction count or excess spill/scratch bytes are detected. */
+    public boolean hasSpillOrScratchViolation(GpuOccupancyModel.ArchProfile profile) {
+        if (spillInstructionCount > 0L) {
+            return true;
+        }
+        if (profile == GpuOccupancyModel.ArchProfile.PASCAL_SM61 && explicitSpillBytes > 0L) {
+            return true;
+        }
+        return (explicitSpillBytes + localMemoryBytes) > maxAllowedLocalScratchBytes(passName, profile);
+    }
+
     /** Returns {@code true} when explicit driver spill/scratch bytes exceed {@code 0}. */
     public boolean hasExplicitSpillViolation() {
-        return explicitSpillBytes > 0L;
+        return explicitSpillBytes > 0L || spillInstructionCount > 0L;
     }
 
-    /** Returns {@code true} when decoded local memory exceeds the calibrated per-pass baseline. */
+    /** Returns {@code true} when decoded local/scratch memory exceeds {@code profile}'s baseline. */
+    public boolean hasLocalMemoryRegression(GpuOccupancyModel.ArchProfile profile) {
+        return localMemoryBytes > maxAllowedLocalScratchBytes(passName, profile);
+    }
+
+    /** Returns {@code true} when decoded local memory exceeds Pascal {@code sm_61}'s baseline. */
     public boolean hasLocalMemoryRegression() {
-        return localMemoryBytes > maxAllowedLocalMemoryBytes(passName);
+        return hasLocalMemoryRegression(GpuOccupancyModel.ArchProfile.PASCAL_SM61);
     }
 
-    /** Returns {@code true} when any decoded local memory bytes are present. */
+    /** Returns {@code true} when any decoded local or scratch memory bytes are present. */
     public boolean hasAnyLocalMemory() {
-        return localMemoryBytes > 0L;
+        return localMemoryBytes > 0L || explicitSpillBytes > 0L;
     }
 
     /** Returns {@code true} when SGPR count exceeds {@code profile}'s soft target. */
@@ -152,7 +210,7 @@ public record DriverIsaMetrics(
 
     /** Computes theoretical occupancy for these decoded driver stats on {@code profile}. */
     public GpuOccupancyModel.OccupancyResult computeOccupancy(GpuOccupancyModel.ArchProfile profile) {
-        return GpuOccupancyModel.calculate(profile, workgroupThreads, vgprs, sgprs, sharedMemoryBytes);
+        return GpuOccupancyModel.calculate(profile, workgroupThreads, subgroupSize, vgprs, sgprs, sharedMemoryBytes);
     }
 
     /** Decodes an unsigned long or numeric string into {@code long}, returning {@code 0L} when unparseable. */

@@ -87,7 +87,48 @@ class LiveGpuCheckScriptTest {
             Path failOut = tempDir.resolve("fail.md");
             int failCode = runScript(javaExe, script, port, failOut);
             assertEquals(2, failCode);
-            assertTrue(Files.readString(failOut).contains("localMemory=16 B > baseline 0 B"));
+            assertTrue(Files.readString(failOut).contains("RASTER_LARRABEE spill/scratch=16 B"));
+        }
+
+        // Case D: AMD RDNA3 dynamic-array scratch headroom (192B <= 256B OK) + Vega SGPR > 102 fail
+        ShaderIsaStore amdStore = new ShaderIsaStore();
+        HardwareSnapshot amdHw = new HardwareSnapshot(
+                "AMD Radeon RX 7900 XTX (RADV GFX1100)", 0x1002, "IMR_DISCRETE", "1.3.280",
+                96, 32, 65_536, 24L << 30, true, true, true, true,
+                16, 8, 256, 8, 4);
+        amdStore.publishReport(new PipelineExecutableReport(
+                "QUAD_SETUP_GENERAL", "main", "COMPUTE", 32,
+                List.of(
+                        new ExecutableStatistic("VGPRs", "", "UINT64", "64"),
+                        new ExecutableStatistic("SGPRs", "", "UINT64", "64"),
+                        new ExecutableStatistic("Scratch Memory Size", "", "UINT64", "192")
+                ), List.of()));
+        try (WebInspectorServer amdServer = new WebInspectorServer(
+                0, ControlHostBridge.NO_OP, () -> new WebInspectorServer.MetricsSnapshot(null, List.of(), amdHw),
+                Runnable::run, Duration.ofSeconds(5), amdStore)) {
+            amdServer.start();
+            Path amdOut = tempDir.resolve("amd-ok.md");
+            assertEquals(0, runScript(javaExe, script, amdServer.boundPort(), amdOut));
+        }
+
+        ShaderIsaStore vegaStore = new ShaderIsaStore();
+        HardwareSnapshot vegaHw = new HardwareSnapshot(
+                "AMD Radeon RX Vega 64", 0x1002, "IMR_DISCRETE", "1.3.250",
+                64, 64, 65_536, 8L << 30, true, false, true, false,
+                16, 8, 256, 8, 4);
+        vegaStore.publishReport(new PipelineExecutableReport(
+                "RASTER_TRANSLUCENT", "main", "COMPUTE", 64,
+                List.of(
+                        new ExecutableStatistic("VGPRs", "", "UINT64", "48"),
+                        new ExecutableStatistic("SGPRs", "", "UINT64", "104")
+                ), List.of()));
+        try (WebInspectorServer vegaServer = new WebInspectorServer(
+                0, ControlHostBridge.NO_OP, () -> new WebInspectorServer.MetricsSnapshot(null, List.of(), vegaHw),
+                Runnable::run, Duration.ofSeconds(5), vegaStore)) {
+            vegaServer.start();
+            Path vegaOut = tempDir.resolve("vega-fail.md");
+            assertEquals(2, runScript(javaExe, script, vegaServer.boundPort(), vegaOut));
+            assertTrue(Files.readString(vegaOut).contains("SGPR=104 > arch cap for gfx900"));
         }
     }
 

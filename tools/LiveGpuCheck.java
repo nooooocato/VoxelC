@@ -13,18 +13,26 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * L3 live GPU telemetry &amp; pipeline ISA verification script against {@code voxelc-agent}'s Web Inspector.
  *
- * <p>Uses a dependency-free recursive-descent JSON parser ({@link MiniJson}), decodes NVIDIA
- * {@code Local Memory Size} low-32-bit byte counts (ignoring the {@code 0x10_0000_0000} driver flag),
- * checks cross-vendor spills and SGPR caps, and fails non-zero if a live server reports 0 pipelines
- * unless {@code --allow-empty-isa} is specified.
+ * <p>Uses a dependency-free recursive-descent JSON parser ({@link MiniJson}), trusts server-side
+ * {@code analysis} when present (NVIDIA/AMD/Intel/UNMODELED) and applies cross-vendor fallbacks
+ * otherwise, and fails non-zero if a live server reports 0 pipelines unless {@code --allow-empty-isa}
+ * is specified.
  */
 public final class LiveGpuCheck {
 
-    private static final Map<String, Long> ALLOWED_NVIDIA_LOCAL_MEMORY = Map.of(
+    private static final Set<String> KNOWN_DYNAMIC_LOCAL_ARRAY_PASSES = Set.of(
+            "BLIT_VOXEL",
+            "QUAD_SETUP",
+            "QUAD_SETUP_DYNAMIC",
+            "QUAD_SETUP_GENERAL"
+    );
+
+    private static final Map<String, Long> PASCAL_SM61_LOCAL_MEMORY = Map.of(
             "BLIT_VOXEL", 16L,
             "QUAD_SETUP", 96L,
             "QUAD_SETUP_DYNAMIC", 144L,
@@ -105,6 +113,7 @@ public final class LiveGpuCheck {
         md.append("| :--- | ---: | :---: | ---: | ---: | ---: | ---: | :--- | :--- |\n");
 
         List<String> violations = new ArrayList<>();
+        String archProfile = strVal(isaRoot, "archProfile", "unmodeled");
         for (Object item : reports) {
             Map<String, Object> r = asObject(item, "report");
             String passName = strVal(r, "passName", "UNKNOWN");
@@ -116,6 +125,7 @@ public final class LiveGpuCheck {
             long sgpr = analysis != null ? asLong(analysis.get("sgprs"), 0L) : 0L;
             long lds = analysis != null ? asLong(analysis.get("sharedMemoryBytes"), 0L) : 0L;
             long spill = 0L;
+            long spillCount = 0L;
             long localMem = 0L;
             boolean hi32 = false;
 
@@ -128,15 +138,19 @@ public final class LiveGpuCheck {
                     if (analysis == null) {
                         if (sName.contains("workgroup thread")) {
                             wg = rawVal;
+                        } else if ((sName.contains("dispatch width") || sName.contains("simd width")) && subgroup <= 0) {
+                            subgroup = rawVal;
                         } else if (sName.contains("sgpr")) {
                             sgpr = rawVal;
-                        } else if (sName.contains("vgpr") || sName.contains("register count")) {
+                        } else if (sName.contains("vgpr") || sName.contains("register count") || sName.contains("grf")) {
                             vgpr = rawVal;
                         } else if (sName.contains("shared memory") || sName.contains("lds") || sName.contains("slm")) {
                             lds = Math.max(lds, rawVal);
                         }
                     }
-                    if (sName.contains("spill") || sName.contains("scratch")) {
+                    if ((sName.contains("spill") || sName.contains("fill")) && sName.contains("count")) {
+                        spillCount += Math.max(0L, rawVal);
+                    } else if (sName.contains("spill") || sName.contains("scratch")) {
                         spill += rawVal;
                     } else if (sName.contains("local memory")) {
                         localMem += (rawVal & 0xFFFFFFFFL);
@@ -144,37 +158,57 @@ public final class LiveGpuCheck {
                     }
                 }
             }
+
+            long allowedScratch;
+            boolean spillFail;
+            boolean lmemFail;
+            boolean sgprFail;
+            boolean sgprWarn;
             if (analysis != null) {
                 spill = Math.max(spill, asLong(analysis.get("explicitSpillBytes"), 0L));
+                spillCount = Math.max(spillCount, asLong(analysis.get("spillInstructionCount"), 0L));
                 localMem = Math.max(localMem, asLong(analysis.get("localMemoryBytes"), 0L));
                 hi32 |= Boolean.TRUE.equals(analysis.get("localMemoryFlaggedHigh32"));
+                allowedScratch = asLong(analysis.get("localMemoryBaselineBytes"), 0L);
+                spillFail = Boolean.TRUE.equals(analysis.get("spillViolation"));
+                lmemFail = Boolean.TRUE.equals(analysis.get("localMemoryRegression"));
+                sgprFail = Boolean.TRUE.equals(analysis.get("sgprViolation"));
+                sgprWarn = Boolean.TRUE.equals(analysis.get("sgprWarning"));
+            } else {
+                allowedScratch = baselineFor(passName, archProfile);
+                long cap = sgprCapFor(archProfile);
+                long soft = sgprSoftFor(archProfile);
+                spillFail = spillCount > 0L
+                        || ("sm_61".equalsIgnoreCase(archProfile) && spill > 0L)
+                        || ((spill + localMem) > allowedScratch);
+                lmemFail = localMem > allowedScratch;
+                sgprFail = cap > 0L && sgpr > cap;
+                sgprWarn = soft > 0L && sgpr > soft;
             }
 
-            long allowedLmem = ALLOWED_NVIDIA_LOCAL_MEMORY.getOrDefault(passName.toUpperCase(Locale.ROOT), 0L);
-            boolean spillFail = spill > 0L;
-            boolean lmemFail = localMem > allowedLmem;
-            boolean sgprFail = sgpr > 106L;
-            if (spillFail) {
-                violations.add(passName + " explicit spill/scratch=" + spill + " B");
-            }
-            if (lmemFail) {
-                violations.add(passName + " localMemory=" + localMem + " B > baseline " + allowedLmem + " B");
+            if (spillFail || lmemFail) {
+                violations.add(passName + " spill/scratch=" + (localMem + spill)
+                        + " B (instr=" + spillCount + ") > baseline " + allowedScratch + " B");
             }
             if (sgprFail) {
-                violations.add(passName + " SGPR=" + sgpr + " > hard cap 106");
+                violations.add(passName + " SGPR=" + sgpr + " > arch cap for " + archProfile);
             }
 
-            String occStr = "-";
-            if (analysis != null && analysis.get("occupancyPct") instanceof Number pctNum) {
+            String occStr = "N/A (unmodeled)";
+            if (analysis != null && Boolean.TRUE.equals(analysis.get("modeled"))
+                    && analysis.get("occupancyPct") instanceof Number pctNum) {
                 long blk = asLong(analysis.get("activeBlocksPerCu"), 0L);
                 String lim = strVal(analysis, "limiter", "-");
                 occStr = String.format(Locale.ROOT, "%.1f%% (%db, %s)", pctNum.doubleValue(), blk, lim);
+            } else if (analysis == null) {
+                occStr = "-";
             }
-            String status = spillFail ? "SPILL_FAIL"
+            String status = spillCount > 0L ? "SPILL(" + spillCount + "i)"
+                    : (spillFail ? "SPILL_FAIL"
                     : (lmemFail ? "LMEM_REGRESSION"
                     : (sgprFail ? "SGPR_CAP_FAIL"
-                    : (sgpr > 96L ? "SGPR_WARN(" + sgpr + ")"
-                    : (localMem > 0L ? "lmem<=" + allowedLmem + "B" + (hi32 ? " (NV hi32)" : "") : "OK"))));
+                    : (sgprWarn ? "SGPR_WARN(" + sgpr + ")"
+                    : ((localMem + spill) > 0L ? "scratch<=" + allowedScratch + "B" + (hi32 ? " (NV hi32)" : "") : "OK")))));
 
             md.append("| `").append(passName).append("` | ")
                     .append(wg > 0L ? wg : "-").append(" | ")
@@ -203,6 +237,33 @@ public final class LiveGpuCheck {
             System.err.println("ERROR: GPU pipeline ISA violations detected: " + violations);
             System.exit(2);
         }
+    }
+
+    private static long baselineFor(String passName, String archProfile) {
+        String upper = passName.toUpperCase(Locale.ROOT);
+        if (!KNOWN_DYNAMIC_LOCAL_ARRAY_PASSES.contains(upper)) {
+            return 0L;
+        }
+        if ("sm_61".equalsIgnoreCase(archProfile)) {
+            return PASCAL_SM61_LOCAL_MEMORY.getOrDefault(upper, 256L);
+        }
+        return 256L;
+    }
+
+    private static long sgprCapFor(String archProfile) {
+        return switch (archProfile.toLowerCase(Locale.ROOT)) {
+            case "gfx900" -> 102L;
+            case "gfx1030", "gfx1100", "gfx1200" -> 106L;
+            default -> 0L;
+        };
+    }
+
+    private static long sgprSoftFor(String archProfile) {
+        return switch (archProfile.toLowerCase(Locale.ROOT)) {
+            case "gfx900" -> 80L;
+            case "gfx1030", "gfx1100", "gfx1200" -> 96L;
+            default -> 0L;
+        };
     }
 
     private static void appendPmuTriageSummary(StringBuilder md, String profileJson) {

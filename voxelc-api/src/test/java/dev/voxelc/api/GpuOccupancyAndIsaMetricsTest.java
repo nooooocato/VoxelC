@@ -114,7 +114,73 @@ class GpuOccupancyAndIsaMetricsTest {
         assertEquals(256L, amd.explicitSpillBytes());
         assertEquals(9540L, amd.sharedMemoryBytes());
         assertTrue(amd.hasExplicitSpillViolation());
+        assertTrue(amd.hasSpillOrScratchViolation(GpuOccupancyModel.ArchProfile.RDNA3_GFX1100));
         assertTrue(amd.hasSgprSoftWarning(GpuOccupancyModel.ArchProfile.RDNA3_GFX1100));
         assertFalse(amd.hasSgprHardViolation(GpuOccupancyModel.ArchProfile.RDNA3_GFX1100));
+    }
+
+    @Test
+    void handlesUnmodeledIntelXeBlackwellRdna4Wave64AndCrossVendorScratchBaselines() {
+        // Apple / Adreno / Mali -> honest UNMODELED instead of fake Pascal numbers
+        for (String gpu : List.of("Apple M3 Max", "Qualcomm Adreno 750", "ARM Mali-G715", "llvmpipe")) {
+            GpuOccupancyModel.ArchProfile prof = GpuOccupancyModel.inferProfile(gpu, 0, 32, 32_768);
+            assertEquals(GpuOccupancyModel.ArchProfile.UNMODELED, prof);
+            GpuOccupancyModel.OccupancyResult occ = GpuOccupancyModel.calculate(prof, 64, 32, 40, 0, 4096);
+            assertEquals("Unmodeled", occ.limiter());
+            assertEquals("N/A (unmodeled)", occ.formatCompact());
+        }
+
+        // RTX 5090 -> BLACKWELL_SM120; RX 9070 XT -> RDNA4_GFX1200; Arc A770 -> INTEL_XE_HPG
+        assertEquals(GpuOccupancyModel.ArchProfile.BLACKWELL_SM120,
+                GpuOccupancyModel.inferProfile("NVIDIA GeForce RTX 5090", 0x10DE, 32, 102_400));
+        assertEquals(GpuOccupancyModel.ArchProfile.RDNA4_GFX1200,
+                GpuOccupancyModel.inferProfile("AMD Radeon RX 9070 XT (RADV GFX1201)", 0x1002, 32, 65_536));
+        GpuOccupancyModel.ArchProfile arc = GpuOccupancyModel.inferProfile("Intel(R) Arc(TM) A770 Graphics", 0x8086, 16, 65_536);
+        assertEquals(GpuOccupancyModel.ArchProfile.INTEL_XE_HPG, arc);
+
+        // Intel ANV statistics decoding (SIMD width, GRF, Spill count)
+        PipelineExecutableReport intelRep = new PipelineExecutableReport(
+                "QUAD_SETUP_GENERAL", "main", "COMPUTE", 0,
+                List.of(
+                        new ExecutableStatistic("Dispatch width", "", "UINT64", "16"),
+                        new ExecutableStatistic("GRF", "", "UINT64", "128"),
+                        new ExecutableStatistic("Spill count", "", "UINT64", "3"),
+                        new ExecutableStatistic("SLM Size", "", "UINT64", "4096")
+                ), List.of());
+        DriverIsaMetrics intelMetrics = DriverIsaMetrics.fromReport(intelRep);
+        assertEquals(16, intelMetrics.subgroupSize());
+        assertEquals(128, intelMetrics.vgprs());
+        assertEquals(3L, intelMetrics.spillInstructionCount());
+        assertEquals(4096L, intelMetrics.sharedMemoryBytes());
+        assertTrue(intelMetrics.hasSpillOrScratchViolation(arc));
+        // 4096 B SLM caps 65536 B Xe-core at 16 blocks * 4 SIMD16 warps = 64/128 = 50.0% (LDS)
+        GpuOccupancyModel.OccupancyResult intelOcc = intelMetrics.computeOccupancy(arc);
+        assertEquals(50.0, intelOcc.occupancyPct(), 0.01);
+        assertEquals("LDS", intelOcc.limiter());
+        // With 2048 B SLM: <=128 GRF achieves 100%, whereas large-GRF (256) halves to 50% Regs
+        assertEquals(100.0, GpuOccupancyModel.calculate(arc, 64, 16, 128, 0, 2048L).occupancyPct(), 0.01);
+        GpuOccupancyModel.OccupancyResult largeGrf = GpuOccupancyModel.calculate(arc, 64, 16, 256, 0, 2048L);
+        assertEquals(50.0, largeGrf.occupancyPct(), 0.01);
+        assertEquals("Regs", largeGrf.limiter());
+
+        // RDNA3 Wave64 halves VGPR wave capacity relative to Wave32 when VGPR=64
+        GpuOccupancyModel.OccupancyResult w32 = GpuOccupancyModel.calculate(
+                GpuOccupancyModel.ArchProfile.RDNA3_GFX1100, 128, 32, 64, 40, 0L);
+        GpuOccupancyModel.OccupancyResult w64 = GpuOccupancyModel.calculate(
+                GpuOccupancyModel.ArchProfile.RDNA3_GFX1100, 128, 64, 64, 40, 0L);
+        assertTrue(w32.occupancyPct() > w64.occupancyPct(), "Wave64 should have lower occupancy at 64 VGPRs");
+
+        // Cross-vendor scratch headroom (<= 256 B) for known dynamic-local-array passes, 0 B strict for clean passes
+        PipelineExecutableReport amdDynamicOk = new PipelineExecutableReport(
+                "QUAD_SETUP_GENERAL", "main", "COMPUTE", 32,
+                List.of(new ExecutableStatistic("Scratch Memory Size", "", "UINT64", "192")), List.of());
+        assertFalse(DriverIsaMetrics.fromReport(amdDynamicOk)
+                .hasSpillOrScratchViolation(GpuOccupancyModel.ArchProfile.RDNA3_GFX1100));
+
+        PipelineExecutableReport cleanPassFail = new PipelineExecutableReport(
+                "RASTER_LARRABEE", "main", "COMPUTE", 32,
+                List.of(new ExecutableStatistic("Scratch Memory Size", "", "UINT64", "16")), List.of());
+        assertTrue(DriverIsaMetrics.fromReport(cleanPassFail)
+                .hasSpillOrScratchViolation(GpuOccupancyModel.ArchProfile.RDNA3_GFX1100));
     }
 }

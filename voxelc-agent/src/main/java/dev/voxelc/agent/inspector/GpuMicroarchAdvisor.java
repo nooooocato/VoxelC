@@ -138,7 +138,8 @@ public final class GpuMicroarchAdvisor {
             sb.append("{\"passName\":\"").append(MetricsJsonSerializer.escapeJson(hot.passName())).append('"')
                     .append(",\"gpuMs\":").append(MetricsJsonSerializer.formatFloat(hot.gpuMs()))
                     .append(",\"vgprs\":").append(hot.isa().vgprs())
-                    .append(",\"occupancyPct\":").append(MetricsJsonSerializer.formatFloat(hot.occupancy().occupancyPct()))
+                    .append(",\"occupancyPct\":").append(hot.occupancy().profile().modeled()
+                            ? MetricsJsonSerializer.formatFloat(hot.occupancy().occupancyPct()) : "null")
                     .append(",\"limiter\":\"").append(MetricsJsonSerializer.escapeJson(hot.occupancy().limiter())).append('"')
                     .append(",\"recommendedCounters\":[");
             List<String> ctrs = countersForHotPass(snap.hardware(), hot.passName());
@@ -149,6 +150,18 @@ public final class GpuMicroarchAdvisor {
                 sb.append('"').append(MetricsJsonSerializer.escapeJson(ctrs.get(j))).append('"');
             }
             sb.append("]}");
+        }
+        sb.append("],\"archProfiles\":[");
+        boolean firstArch = true;
+        for (GpuOccupancyModel.ArchProfile ap : GpuOccupancyModel.ArchProfile.values()) {
+            if (!ap.modeled()) {
+                continue;
+            }
+            if (!firstArch) {
+                sb.append(',');
+            }
+            firstArch = false;
+            appendArchProfileJson(sb, ap);
         }
         sb.append("],\"signals\":[");
         for (int i = 0; i < snap.signals().size(); i++) {
@@ -353,6 +366,29 @@ public final class GpuMicroarchAdvisor {
                 ctrs);
     }
 
+    private static void appendArchProfileJson(StringBuilder sb, GpuOccupancyModel.ArchProfile ap) {
+        sb.append("{\"id\":\"").append(MetricsJsonSerializer.escapeJson(ap.id())).append('"')
+                .append(",\"displayName\":\"").append(MetricsJsonSerializer.escapeJson(ap.displayName())).append('"')
+                .append(",\"vendor\":\"").append(MetricsJsonSerializer.escapeJson(ap.vendor())).append('"')
+                .append(",\"wave\":").append(ap.waveSize())
+                .append(",\"maxW\":").append(ap.maxWarpsPerCu())
+                .append(",\"maxB\":").append(ap.maxBlocksPerCu())
+                .append(",\"regF\":").append(ap.regFilePerCu())
+                .append(",\"subP\":").append(ap.subPartitions())
+                .append(",\"rUnit\":").append(ap.regAllocUnit())
+                .append(",\"vSimd\":").append(ap.vgprsPerSimd())
+                .append(",\"vUnit\":").append(ap.vgprAllocUnit())
+                .append(",\"simds\":").append(ap.simdsPerCu())
+                .append(",\"ldsMax\":").append(ap.maxSharedBytesPerCu())
+                .append(",\"ldsU\":").append(ap.sharedAllocUnit())
+                .append(",\"hasSgpr\":").append(ap.hasSgpr())
+                .append(",\"sSimd\":").append(ap.sgprsPerSimd())
+                .append(",\"sUnit\":").append(ap.sgprAllocUnit())
+                .append(",\"sCap\":").append(ap.sgprArchCap())
+                .append(",\"isIntelXe\":").append(ap.isIntelXe())
+                .append('}');
+    }
+
     private static PmuRiskSignal buildIsaPressureSignal(
             GpuOccupancyModel.ArchProfile profile,
             List<PassProfileRow> rows,
@@ -364,20 +400,26 @@ public final class GpuMicroarchAdvisor {
         String isaSev = "OK";
         for (PassProfileRow row : rows) {
             DriverIsaMetrics m = row.isa();
-            if (m.hasExplicitSpillViolation() || m.hasLocalMemoryRegression() || m.hasSgprHardViolation(profile)) {
+            if (m.hasSpillOrScratchViolation(profile) || m.hasSgprHardViolation(profile)) {
                 isaSev = "CRIT";
                 lmemPasses.add(m.passName() + "(regressed)");
             } else if (m.hasAnyLocalMemory() || m.hasSgprSoftWarning(profile)) {
                 if ("OK".equals(isaSev)) {
                     isaSev = "WARN";
                 }
-                lmemPasses.add(m.passName() + "(" + m.localMemoryBytes() + "B)");
+                lmemPasses.add(m.passName() + "(" + (m.localMemoryBytes() + m.explicitSpillBytes()) + "B)");
             }
-            if (row.occupancy().occupancyPct() > 0.0 && row.occupancy().occupancyPct() < 50.0) {
+            if (row.occupancy().profile().modeled()
+                    && Double.isFinite(row.occupancy().occupancyPct())
+                    && row.occupancy().occupancyPct() > 0.0
+                    && row.occupancy().occupancyPct() < 50.0) {
                 lowOccPasses.add(String.format(Locale.ROOT, "%s=%.0f%%(%s)",
                         m.passName(), row.occupancy().occupancyPct(), row.occupancy().limiter()));
             }
         }
+        String occText = profile.modeled()
+                ? (lowOccPasses.isEmpty() ? "none" : String.join(", ", lowOccPasses))
+                : "unmodeled";
         String target = lowOccPasses.isEmpty() ? hottestPass : lowOccPasses.getFirst().split("=")[0];
         List<String> ctrs = isAmd
                 ? List.of("SQ_WAVES", "SPI_CS_NUM_THREADGROUPS", "ISA Scratch/VGPR/SGPR Audit")
@@ -388,7 +430,7 @@ public final class GpuMicroarchAdvisor {
                 isaSev,
                 "Driver local-memory scratch arrays, SGPR pressure & occupancy cliffs (<50%)",
                 "lmem=" + (lmemPasses.isEmpty() ? "0B" : String.join(", ", lmemPasses))
-                        + " | occ<50%: " + (lowOccPasses.isEmpty() ? "none" : String.join(", ", lowOccPasses)),
+                        + " | occ<50%: " + occText,
                 target,
                 ctrs);
     }

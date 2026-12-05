@@ -1,13 +1,3 @@
-const ARCH_SPECS = {
-  sm_61: {wave: 32, maxW: 64, maxB: 32, regF: 65536, subP: 4, rUnit: 256, ldsMax: 98304, ldsU: 256, amd: false},
-  sm_75: {wave: 32, maxW: 32, maxB: 16, regF: 65536, subP: 4, rUnit: 256, ldsMax: 65536, ldsU: 256, amd: false},
-  sm_86: {wave: 32, maxW: 48, maxB: 16, regF: 65536, subP: 4, rUnit: 256, ldsMax: 102400, ldsU: 128, amd: false},
-  sm_89: {wave: 32, maxW: 48, maxB: 24, regF: 65536, subP: 4, rUnit: 256, ldsMax: 102400, ldsU: 128, amd: false},
-  gfx1030: {wave: 32, maxW: 32, maxB: 16, vSimd: 1024, vUnit: 8, simds: 2, ldsMax: 65536, ldsU: 256, amd: true, sSimd: 0, sCap: 106},
-  gfx1100: {wave: 32, maxW: 32, maxB: 16, vSimd: 1536, vUnit: 24, simds: 2, ldsMax: 65536, ldsU: 512, amd: true, sSimd: 0, sCap: 106},
-  gfx900: {wave: 64, maxW: 40, maxB: 16, vSimd: 256, vUnit: 4, simds: 4, ldsMax: 65536, ldsU: 256, amd: true, sSimd: 800, sUnit: 16, sCap: 102},
-};
-
 const PASS_ORDINAL_MAP = {
   CLEAR: 0,
   QUAD_SETUP: 1,
@@ -24,6 +14,7 @@ const PASS_ORDINAL_MAP = {
   ENV_SKY_CLOUDS: 17,
 };
 
+let archSpecs = {};
 let lastIsaPayload = null;
 let lastProfilePayload = null;
 let lastMetricsSnapshot = null;
@@ -44,36 +35,73 @@ function ceilStep(val, step) {
 }
 
 /**
- * Computes client-side occupancy what-if for any selected GPU architecture.
+ * Updates archSpecs map and dropdown options from /api/gpu-profile.archProfiles.
+ * @param {!Array<!Object>} profiles
+ */
+function syncArchProfiles(profiles) {
+  if (!Array.isArray(profiles) || !profiles.length) {
+    return;
+  }
+  const nextMap = {};
+  for (const p of profiles) {
+    if (p && p.id) {
+      nextMap[p.id] = p;
+    }
+  }
+  archSpecs = nextMap;
+
+  const sel = document.getElementById('gpu-arch-select');
+  if (!sel || sel.options.length === profiles.length + 1) {
+    return;
+  }
+  const prev = sel.value || 'auto';
+  sel.innerHTML = '<option value="auto">Auto (Live GPU)</option>' +
+      profiles.map((p) =>
+          `<option value="${escHtml(p.id)}">${escHtml(p.displayName)}</option>`
+      ).join('');
+  sel.value = (prev === 'auto' || nextMap[prev]) ? prev : 'auto';
+}
+
+/**
+ * Computes client-side occupancy what-if matching GpuOccupancyModel.
  * @param {string} archId
  * @param {number} wg
+ * @param {number} actualWave
  * @param {number} vgprs
  * @param {number} sgprs
  * @param {number} lds
- * @return {{pct: number, blk: number, limiter: string}}
+ * @return {{pct: ?number, blk: number, limiter: string}}
  */
-function computeWhatIfOccupancy(archId, wg, vgprs, sgprs, lds) {
-  const s = ARCH_SPECS[archId] || ARCH_SPECS.sm_61;
-  if (wg <= 0) {
+function computeWhatIfOccupancy(archId, wg, actualWave, vgprs, sgprs, lds) {
+  const s = archSpecs[archId];
+  if (!s || archId === 'unmodeled') {
+    return {pct: null, blk: 0, limiter: 'Unmodeled'};
+  }
+  const wave = actualWave > 0 ? actualWave : s.wave;
+  if (wg <= 0 || wave <= 0) {
     return {pct: 0, blk: 0, limiter: 'Invalid'};
   }
-  const wpb = Math.ceil(wg / s.wave);
+  const wpb = Math.ceil(wg / wave);
   const byW = Math.floor(s.maxW / wpb);
   let byR = byW;
   let byS = byW;
   if (vgprs > 0) {
-    if (!s.amd) {
-      const rpw = ceilStep(vgprs * s.wave, s.rUnit);
+    if (s.isIntelXe) {
+      byR = Math.min(byW, Math.floor((vgprs > 128 ? 64 : 128) / wpb));
+    } else if (!s.hasSgpr) {
+      const rpw = ceilStep(vgprs * wave, s.rUnit);
       const wps = Math.floor((s.regF / s.subP) / rpw);
       byR = Math.floor(Math.min(s.maxW, wps * s.subP) / wpb);
     } else {
-      const av = ceilStep(vgprs, s.vUnit);
-      const wps = Math.min(Math.floor(s.maxW / s.simds), Math.floor(s.vSimd / av));
+      const vc = (s.sSimd === 0 && wave === 64) ?
+          ceilStep(vgprs, Math.max(1, Math.floor(s.vUnit / 2))) * 2 :
+          ceilStep(vgprs, s.vUnit);
+      const wps = Math.min(Math.floor(s.maxW / s.simds), Math.floor(s.vSimd / vc));
       byR = Math.floor((wps * s.simds) / wpb);
     }
   }
-  if (s.amd && sgprs > 0) {
-    if (sgprs > s.sCap) {
+  if (s.hasSgpr && sgprs > 0) {
+    if (s.sCap > 0 && sgprs > s.sCap) {
       byS = 0;
     } else if (s.sSimd > 0) {
       const asg = ceilStep(sgprs, s.sUnit);
@@ -143,7 +171,7 @@ function renderIsaTable() {
   }
   const reports = (lastIsaPayload && Array.isArray(lastIsaPayload.reports)) ?
       lastIsaPayload.reports : [];
-  const liveArch = (lastIsaPayload && lastIsaPayload.archProfile) || 'sm_61';
+  const liveArch = (lastIsaPayload && lastIsaPayload.archProfile) || 'unmodeled';
   const selArch = archSel && archSel.value !== 'auto' ? archSel.value : liveArch;
   if (meta) {
     const gpu = (lastIsaPayload && lastIsaPayload.gpuName) || 'unknown';
@@ -159,8 +187,11 @@ function renderIsaTable() {
   const rowsHtml = [];
   for (const r of reports) {
     const a = r.analysis || {};
-    const occ = computeWhatIfOccupancy(
-        selArch, a.workgroupThreads || 64, a.vgprs || 0, a.sgprs || 0, a.sharedMemoryBytes || 0);
+    const occ = selArch === liveArch && a.modeled === false ?
+        {pct: null, blk: 0, limiter: 'Unmodeled'} :
+        computeWhatIfOccupancy(
+            selArch, a.workgroupThreads || 64, r.subgroupSize || 0,
+            a.vgprs || 0, a.sgprs || 0, a.sharedMemoryBytes || 0);
     const ms = getPassTimingMs(r.passName);
     const msStr = ms !== null ? ms.toFixed(3) : '-';
     const base = pinnedBaseline && pinnedBaseline.passes[r.passName];
@@ -175,12 +206,17 @@ function renderIsaTable() {
     }
     const lmem = a.localMemoryBytes || 0;
     const spill = a.explicitSpillBytes || 0;
-    const lmemClass = (spill > 0 || a.localMemoryRegression) ? 'status-err' :
-        (lmem > 0 ? 'badge-warn-txt' : '');
+    const spillCnt = a.spillInstructionCount || 0;
+    const isFail = Boolean(a.spillViolation || a.localMemoryRegression || a.sgprViolation);
+    const lmemClass = isFail ? 'status-err' : (lmem + spill > 0 ? 'badge-warn-txt' : '');
     const sgprStr = a.sgprs > 0 ? String(a.sgprs) : '-';
-    const statusStr = spill > 0 ? 'SPILL' :
+    const occCell = occ.pct === null ?
+        'N/A (unmodeled)' : `${occ.pct.toFixed(1)}% (${occ.blk}b, ${occ.limiter})`;
+    const statusStr = spillCnt > 0 ? `SPILL(${spillCnt}i)` :
+        (a.spillViolation ? 'SPILL_FAIL' :
         (a.localMemoryRegression ? 'LMEM_REGR' :
-        (a.sgprViolation ? 'SGPR_CAP' : (lmem > 0 ? `lmem<=${a.localMemoryBaselineBytes}B` : 'OK')));
+        (a.sgprViolation ? 'SGPR_CAP' :
+        (lmem + spill > 0 ? `scratch<=${a.localMemoryBaselineBytes}B` : 'OK'))));
 
     rowsHtml.push(
         `<tr class="isa-row" data-pass="${escHtml(r.passName)}">` +
@@ -191,7 +227,7 @@ function renderIsaTable() {
         `<td class="num">${sgprStr}</td>` +
         `<td class="num">${a.sharedMemoryBytes || 0}</td>` +
         `<td class="num ${lmemClass}">${lmem} / ${spill}</td>` +
-        `<td>${occ.pct.toFixed(1)}% (${occ.blk}b, ${occ.limiter})</td>` +
+        `<td>${occCell}</td>` +
         `<td>${escHtml(statusStr)}</td></tr>`);
 
     if (expandedPassName === r.passName) {
@@ -221,11 +257,14 @@ function renderPmuSignals() {
       lastProfilePayload.signals : [];
   const hot = (lastProfilePayload && Array.isArray(lastProfilePayload.topHotPasses)) ?
       lastProfilePayload.topHotPasses : [];
-  const hotHtml = hot.map((h) =>
-      `<div class="pmu-hot"><strong>Hot: ${escHtml(h.passName)}</strong> ` +
-      `(${Number(h.gpuMs).toFixed(3)} ms, VGPR=${h.vgprs}, ${Number(h.occupancyPct).toFixed(1)}% ${escHtml(h.limiter)}) ` +
-      `<span class="muted">Counters: ${escHtml((h.recommendedCounters || []).join(', '))}</span></div>`
-  ).join('');
+  const hotHtml = hot.map((h) => {
+    const occTxt = typeof h.occupancyPct === 'number' ?
+        `${Number(h.occupancyPct).toFixed(1)}% ${escHtml(h.limiter)}` :
+        escHtml(h.limiter || 'unmodeled');
+    return `<div class="pmu-hot"><strong>Hot: ${escHtml(h.passName)}</strong> ` +
+        `(${Number(h.gpuMs).toFixed(3)} ms, VGPR=${h.vgprs}, ${occTxt}) ` +
+        `<span class="muted">Counters: ${escHtml((h.recommendedCounters || []).join(', '))}</span></div>`;
+  }).join('');
   const sigHtml = signals.map((s) => {
     const tone = s.severity === 'CRIT' ? 'badge-err' :
         (s.severity === 'WARN' ? 'badge-warn' : 'badge');
@@ -250,11 +289,12 @@ async function refreshGpuProfiler() {
       fetch('/api/shader-isa'),
       fetch('/api/gpu-profile'),
     ]);
-    if (isaRes.ok) {
-      lastIsaPayload = await isaRes.json();
-    }
     if (profRes.ok) {
       lastProfilePayload = await profRes.json();
+      syncArchProfiles(lastProfilePayload.archProfiles);
+    }
+    if (isaRes.ok) {
+      lastIsaPayload = await isaRes.json();
     }
     renderIsaTable();
     renderPmuSignals();
@@ -304,6 +344,7 @@ function updateGpuProfilerMetrics(metricsPayload) {
   fetch('/api/gpu-profile').then((r) => (r.ok ? r.json() : null)).then((d) => {
     if (d) {
       lastProfilePayload = d;
+      syncArchProfiles(d.archProfiles);
       renderPmuSignals();
     }
   }).catch(() => {});

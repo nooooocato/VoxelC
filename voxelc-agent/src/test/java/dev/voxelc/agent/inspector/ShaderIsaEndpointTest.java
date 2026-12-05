@@ -104,8 +104,22 @@ class ShaderIsaEndpointTest {
                     HttpResponse.BodyHandlers.ofString());
             assertEquals(200, profileResp.statusCode());
             assertTrue(profileResp.body().contains("\"recommendedTool\":\"NVIDIA Nsight Graphics"));
+            assertTrue(profileResp.body().contains("\"archProfiles\":["));
+            assertTrue(profileResp.body().contains("\"sm_120\""));
+            assertTrue(profileResp.body().contains("\"gfx1200\""));
+            assertTrue(profileResp.body().contains("\"xe_hpg\""));
             assertTrue(profileResp.body().contains("\"BARRIER_STALL\""));
             assertTrue(profileResp.body().contains("smsp__warp_issue_stalled_barrier_per_warp_active"));
+
+            // Unmodeled GPU (e.g. Apple M3 Max) must report archProfile=unmodeled & limiter=Unmodeled cleanly
+            HardwareSnapshot appleGpu = new HardwareSnapshot(
+                    "Apple M3 Max", 0x106B, "TBDR", "1.2.0",
+                    40, 32, 32_768, 32L << 30, true, false, true, false,
+                    16, 8, 256, 8, 4);
+            String appleIsaJson = store.toJson(appleGpu);
+            assertTrue(appleIsaJson.contains("\"archProfile\":\"unmodeled\""));
+            assertTrue(appleIsaJson.contains("\"limiter\":\"Unmodeled\""));
+            assertTrue(appleIsaJson.contains("\"occupancyPct\":null"));
 
             HttpResponse<String> profileMdResp = client.send(
                     HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/api/gpu-profile?format=markdown"))

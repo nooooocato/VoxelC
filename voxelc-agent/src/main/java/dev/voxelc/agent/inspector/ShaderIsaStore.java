@@ -127,26 +127,30 @@ public final class ShaderIsaStore implements ShaderInspectionSink {
         sb.append("{\"passName\":\"").append(MetricsJsonSerializer.escapeJson(r.passName())).append('"');
         sb.append(",\"executableName\":\"").append(MetricsJsonSerializer.escapeJson(r.executableName())).append('"');
         sb.append(",\"stages\":\"").append(MetricsJsonSerializer.escapeJson(r.stages())).append('"');
-        sb.append(",\"subgroupSize\":").append(r.subgroupSize());
+        sb.append(",\"subgroupSize\":").append(m.subgroupSize() > 0 ? m.subgroupSize() : r.subgroupSize());
 
         sb.append(",\"analysis\":{");
-        sb.append("\"workgroupThreads\":").append(m.workgroupThreads());
+        sb.append("\"modeled\":").append(profile.modeled());
+        sb.append(",\"workgroupThreads\":").append(m.workgroupThreads());
         sb.append(",\"vgprs\":").append(m.vgprs());
         sb.append(",\"sgprs\":").append(m.sgprs());
         sb.append(",\"sharedMemoryBytes\":").append(m.sharedMemoryBytes());
         sb.append(",\"explicitSpillBytes\":").append(m.explicitSpillBytes());
+        sb.append(",\"spillInstructionCount\":").append(m.spillInstructionCount());
         sb.append(",\"localMemoryBytes\":").append(m.localMemoryBytes());
-        sb.append(",\"localMemoryBaselineBytes\":").append(DriverIsaMetrics.maxAllowedLocalMemoryBytes(r.passName()));
+        sb.append(",\"localMemoryBaselineBytes\":")
+                .append(DriverIsaMetrics.maxAllowedLocalScratchBytes(r.passName(), profile));
         sb.append(",\"localMemoryFlaggedHigh32\":").append(m.localMemoryFlaggedHigh32());
         sb.append(",\"stackSizeBytes\":").append(m.stackSizeBytes());
         sb.append(",\"binarySizeBytes\":").append(m.binarySizeBytes());
-        sb.append(",\"occupancyPct\":").append(MetricsJsonSerializer.formatFloat(occ.occupancyPct()));
+        sb.append(",\"occupancyPct\":").append(profile.modeled()
+                ? MetricsJsonSerializer.formatFloat(occ.occupancyPct()) : "null");
         sb.append(",\"activeBlocksPerCu\":").append(occ.activeBlocksPerCu());
         sb.append(",\"activeWarpsPerCu\":").append(occ.activeWarpsPerCu());
         sb.append(",\"maxWarpsPerCu\":").append(occ.maxWarpsPerCu());
         sb.append(",\"limiter\":\"").append(MetricsJsonSerializer.escapeJson(occ.limiter())).append('"');
-        sb.append(",\"spillViolation\":").append(m.hasExplicitSpillViolation());
-        sb.append(",\"localMemoryRegression\":").append(m.hasLocalMemoryRegression());
+        sb.append(",\"spillViolation\":").append(m.hasSpillOrScratchViolation(profile));
+        sb.append(",\"localMemoryRegression\":").append(m.hasLocalMemoryRegression(profile));
         sb.append(",\"sgprWarning\":").append(m.hasSgprSoftWarning(profile));
         sb.append(",\"sgprViolation\":").append(m.hasSgprHardViolation(profile));
         sb.append('}');

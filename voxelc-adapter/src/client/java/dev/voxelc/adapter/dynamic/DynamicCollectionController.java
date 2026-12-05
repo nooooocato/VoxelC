@@ -67,6 +67,12 @@ public final class DynamicCollectionController {
         return this.ringBuffer.flushSubRangeAndUpload(startQuadIndex);
     }
 
+    /** Aborts any active world or hand collection window without uploading buffered quads. */
+    public void abortActiveWindow() {
+        this.inWorld3D = false;
+        this.inFirstPersonHand = false;
+    }
+
     /** Returns whether interception is currently enabled for {@code category}. */
     public boolean shouldIntercept(DynamicCategory category) {
         Objects.requireNonNull(category, "category");

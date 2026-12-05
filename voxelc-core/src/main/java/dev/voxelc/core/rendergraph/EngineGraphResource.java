@@ -4,7 +4,6 @@ import dev.voxelc.core.arena.ArenaPoolId;
 import dev.voxelc.core.layout.FrameUniformsLayout;
 import dev.voxelc.core.layout.ShadingUniformsLayout;
 import dev.voxelc.core.layout.SkyAndCloudUniformsLayout;
-import dev.voxelc.core.vulkan.runtime.ViewportSizing;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.Map;

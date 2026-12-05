@@ -24,7 +24,10 @@ import org.lwjgl.vulkan.VkImageSubresourceRange;
  */
 final class VulkanRenderGraphCommandSink implements RenderGraphCommandSink {
 
-    private final Sync2BarrierEmitter barrierEmitter = new Sync2BarrierEmitter();
+    private static final EngineGraphResource[] RESOURCES = EngineGraphResource.values();
+
+    private final Sync2BarrierEmitter barrierEmitter =
+            new Sync2BarrierEmitter(VulkanSync2::cmdPipelineBarrier2);
     private final ByteBuffer frameUniformsUploadScratch =
             ByteBuffer.allocateDirect(FrameUniformsLayout.BYTE_SIZE).order(ByteOrder.LITTLE_ENDIAN);
     private VulkanFrameExecutor.FrameRecordContext ctx;
@@ -39,7 +42,7 @@ final class VulkanRenderGraphCommandSink implements RenderGraphCommandSink {
             new RuntimeResourceStateTracker.ResourceHandleTable() {
                 @Override
                 public long handle(int ord) {
-                    EngineGraphResource res = EngineGraphResource.values()[ord];
+                    EngineGraphResource res = RESOURCES[ord];
                     ViewportResourceSet vr = ctx.vr();
                     ViewportResourceSet.WorldComputeBuffers wb = vr.worldBuffers();
                     return switch (res) {
@@ -83,7 +86,7 @@ final class VulkanRenderGraphCommandSink implements RenderGraphCommandSink {
 
                 @Override
                 public int mipLevels(int ord) {
-                    return EngineGraphResource.values()[ord] == EngineGraphResource.HIZ_PYRAMID
+                    return RESOURCES[ord] == EngineGraphResource.HIZ_PYRAMID
                             ? ctx.vr().sizing().hiZMipCount()
                             : 1;
                 }

@@ -63,7 +63,11 @@ final class SectionExtractionWorkers {
         }
     }
 
-    void runSyncExtractAndPack(
+    void releaseBackgroundSlot() {
+        inFlightCount.decrementAndGet();
+    }
+
+    void runSyncExtractAndPackTracked(
             int sectionX,
             int sectionY,
             int sectionZ,
@@ -75,7 +79,6 @@ final class SectionExtractionWorkers {
             BooleanSupplier closed,
             SectionUploadQueues uploadQueues
     ) {
-        uploadQueues.incrementTracked(new TerrainCoordinator.SectionCoordKey(sectionX, sectionY, sectionZ));
         executeAndPackIfCurrent(
                 sectionX, sectionY, sectionZ, capturedEpoch, capturedSeq, compileStartNanos, false, task,
                 worldEpoch, closed, uploadQueues, null, uploadQueues::addSyncUpload);
@@ -94,7 +97,9 @@ final class SectionExtractionWorkers {
             SectionUploadQueues uploadQueues,
             CameraSectionPriorityQueue priorityQueue
     ) {
-        uploadQueues.incrementTracked(new TerrainCoordinator.SectionCoordKey(sectionX, sectionY, sectionZ));
+        uploadQueues.incrementTracked(
+                capturedEpoch, new TerrainCoordinator.SectionCoordKey(sectionX, sectionY, sectionZ));
+        uploadQueues.incrementEpochInFlight(capturedEpoch);
         priorityInFlightCount.incrementAndGet();
         CompletableFuture.runAsync(() -> {
             try {
@@ -102,6 +107,7 @@ final class SectionExtractionWorkers {
                         sectionX, sectionY, sectionZ, capturedEpoch, capturedSeq, compileStartNanos, true, task,
                         worldEpoch, closed, uploadQueues, priorityQueue, uploadQueues::addPriorityUpload);
             } finally {
+                uploadQueues.decrementEpochInFlight(capturedEpoch);
                 priorityInFlightCount.decrementAndGet();
             }
         }, priorityPool);
@@ -121,13 +127,16 @@ final class SectionExtractionWorkers {
             CameraSectionPriorityQueue priorityQueue,
             Runnable onCompletePump
     ) {
-        uploadQueues.incrementTracked(new TerrainCoordinator.SectionCoordKey(sectionX, sectionY, sectionZ));
+        uploadQueues.incrementTracked(
+                capturedEpoch, new TerrainCoordinator.SectionCoordKey(sectionX, sectionY, sectionZ));
+        uploadQueues.incrementEpochInFlight(capturedEpoch);
         CompletableFuture.runAsync(() -> {
             try {
                 executeAndPackIfCurrent(
                         sectionX, sectionY, sectionZ, capturedEpoch, capturedSeq, compileStartNanos, true, task,
                         worldEpoch, closed, uploadQueues, priorityQueue, uploadQueues::addBackgroundUpload);
             } finally {
+                uploadQueues.decrementEpochInFlight(capturedEpoch);
                 inFlightCount.decrementAndGet();
                 onCompletePump.run();
             }
@@ -160,7 +169,7 @@ final class SectionExtractionWorkers {
         try {
             if (capturedEpoch != worldEpoch.getAsLong()
                     || closed.getAsBoolean()
-                    || !uploadQueues.isCurrentSectionSeq(key, capturedSeq)
+                    || !uploadQueues.isCurrentSectionSeq(capturedEpoch, key, capturedSeq)
                     || (checkStaleDistance
                             && priorityQueue != null
                             && priorityQueue.isStaleSection(sectionX, sectionZ))) {
@@ -170,11 +179,13 @@ final class SectionExtractionWorkers {
             if (extracted == null
                     || capturedEpoch != worldEpoch.getAsLong()
                     || closed.getAsBoolean()
-                    || !uploadQueues.isCurrentSectionSeq(key, capturedSeq)) {
+                    || !uploadQueues.isCurrentSectionSeq(capturedEpoch, key, capturedSeq)) {
                 return;
             }
             BackgroundSectionPacker.PackedSectionPayload packed = BackgroundSectionPacker.pack(extracted);
-            if (!uploadQueues.isCurrentSectionSeq(key, capturedSeq)) {
+            if (capturedEpoch != worldEpoch.getAsLong()
+                    || closed.getAsBoolean()
+                    || !uploadQueues.isCurrentSectionSeq(capturedEpoch, key, capturedSeq)) {
                 return;
             }
             uploadSink.accept(new TerrainCoordinator.CompletedSection(
@@ -182,7 +193,7 @@ final class SectionExtractionWorkers {
             queuedForUpload = true;
         } finally {
             if (!queuedForUpload) {
-                uploadQueues.decrementTracked(sectionX, sectionY, sectionZ);
+                uploadQueues.decrementTracked(capturedEpoch, sectionX, sectionY, sectionZ);
             }
         }
     }

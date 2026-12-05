@@ -24,8 +24,8 @@ import com.mojang.renderpearl.backend.vulkan.VulkanGpuTextureView;
 import dev.voxelc.api.DebugViewMode;
 import dev.voxelc.api.host.HostGraphicsPort;
 import dev.voxelc.core.VoxelCCore;
-import dev.voxelc.core.vulkan.runtime.ComputeOutputTarget;
-import dev.voxelc.core.vulkan.runtime.DeferredCloseQueue;
+import dev.voxelc.core.rendergraph.ComputeOutputTarget;
+import dev.voxelc.core.rendergraph.DeferredCloseQueue;
 import dev.voxelc.core.vulkan.runtime.ViewportResourceSet;
 import java.util.Objects;
 import java.util.Optional;
@@ -464,8 +464,7 @@ public final class RenderpearlResolveBridge implements AutoCloseable {
             return cachedDirectLdrTarget;
         }
         lastAcquiredDirectWrite = false;
-        return ComputeOutputTarget.fromViewportResources(
-                fallbackResources,
+        return fallbackResources.toComputeOutputTarget(
                 internalImagesInitialized,
                 requiresHdrSceneColor
                         ? ComputeOutputTarget.ColorPrecision.HDR_RGBA16F

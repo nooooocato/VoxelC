@@ -8,6 +8,7 @@ import dev.voxelc.core.layout.RasterQuadLayout;
 import dev.voxelc.core.layout.ShadingUniformsLayout;
 import dev.voxelc.core.layout.TileWorkItemLayout;
 import dev.voxelc.core.layout.VisBuffer64;
+import dev.voxelc.core.rendergraph.ViewportSizing;
 import dev.voxelc.core.vulkan.compute.ComputePassId;
 import org.junit.jupiter.api.Test;
 

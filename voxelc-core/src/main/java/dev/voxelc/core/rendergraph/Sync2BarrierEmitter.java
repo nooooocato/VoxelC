@@ -1,6 +1,5 @@
 package dev.voxelc.core.rendergraph;
 
-import dev.voxelc.core.vulkan.runtime.VulkanSync2;
 import java.util.List;
 import java.util.Objects;
 import org.lwjgl.system.MemoryStack;
@@ -13,7 +12,8 @@ import org.lwjgl.vulkan.VkImageMemoryBarrier2;
 
 /**
  * Translates {@link BarrierBatch}es or flat primitive barrier arrays into Vulkan Synchronization2
- * commands delegated to {@link VulkanSync2#cmdPipelineBarrier2} per Spec Section 6.2.
+ * commands delegated to a {@link Sync2CommandSink} (e.g. {@code VulkanSync2::cmdPipelineBarrier2})
+ * per Spec Section 6.2.
  */
 public final class Sync2BarrierEmitter {
 
@@ -40,17 +40,7 @@ public final class Sync2BarrierEmitter {
 
     private final Sync2CommandSink sink;
 
-    /** Creates an emitter backed by {@link VulkanSync2#cmdPipelineBarrier2}. */
-    public Sync2BarrierEmitter() {
-        this(VulkanSync2::cmdPipelineBarrier2);
-    }
-
-    /** Creates an emitter backed by {@link VulkanSync2#cmdPipelineBarrier2}. */
-    public Sync2BarrierEmitter(boolean ignoredUseCoreVk13) {
-        this(VulkanSync2::cmdPipelineBarrier2);
-    }
-
-    /** Creates an emitter with a custom {@link Sync2CommandSink} (useful for headless testing). */
+    /** Creates an emitter backed by {@code sink} (e.g. {@code VulkanSync2::cmdPipelineBarrier2}). */
     public Sync2BarrierEmitter(Sync2CommandSink sink) {
         this.sink = Objects.requireNonNull(sink, "sink");
     }

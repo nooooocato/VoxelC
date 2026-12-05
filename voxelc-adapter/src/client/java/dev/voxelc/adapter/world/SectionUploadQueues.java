@@ -11,6 +11,19 @@ import java.util.concurrent.atomic.AtomicLong;
  */
 final class SectionUploadQueues {
 
+    private static final class EpochTracker {
+        final long epoch;
+        final AtomicInteger inFlightCount = new AtomicInteger(0);
+        final ConcurrentHashMap<TerrainCoordinator.SectionCoordKey, AtomicInteger> trackedCounts =
+                new ConcurrentHashMap<>();
+        final ConcurrentHashMap<TerrainCoordinator.SectionCoordKey, Long> latestSeqBySection =
+                new ConcurrentHashMap<>();
+
+        EpochTracker(long epoch) {
+            this.epoch = epoch;
+        }
+    }
+
     private final AtomicLong enqueueSeq = new AtomicLong(0L);
     private final AtomicInteger pendingUploadCount = new AtomicInteger(0);
     private final AtomicLong pendingUploadBytes = new AtomicLong(0L);
@@ -22,46 +35,77 @@ final class SectionUploadQueues {
             new ConcurrentLinkedQueue<>();
     private final ConcurrentLinkedQueue<TerrainCoordinator.CompletedSection> syncPendingUploads =
             new ConcurrentLinkedQueue<>();
-    private final ConcurrentHashMap<TerrainCoordinator.SectionCoordKey, AtomicInteger> trackedCounts =
-            new ConcurrentHashMap<>();
-    private final ConcurrentHashMap<TerrainCoordinator.SectionCoordKey, Long> latestSeqBySection =
-            new ConcurrentHashMap<>();
+    private volatile EpochTracker currentTracker = new EpochTracker(0L);
 
     boolean isSectionTracked(int sectionX, int sectionY, int sectionZ) {
-        AtomicInteger count = trackedCounts.get(
+        AtomicInteger count = currentTracker.trackedCounts.get(
                 new TerrainCoordinator.SectionCoordKey(sectionX, sectionY, sectionZ));
         return count != null && count.get() > 0;
     }
 
-    void incrementTracked(TerrainCoordinator.SectionCoordKey key) {
-        trackedCounts.computeIfAbsent(key, _ -> new AtomicInteger(0)).incrementAndGet();
+    void incrementTracked(long epoch, TerrainCoordinator.SectionCoordKey key) {
+        EpochTracker tracker = currentTracker;
+        if (tracker.epoch != epoch) {
+            return;
+        }
+        tracker.trackedCounts.computeIfAbsent(key, _ -> new AtomicInteger(0)).incrementAndGet();
     }
 
-    void decrementTracked(int sectionX, int sectionY, int sectionZ) {
+    void decrementTracked(long epoch, int sectionX, int sectionY, int sectionZ) {
+        EpochTracker tracker = currentTracker;
+        if (tracker.epoch != epoch) {
+            return;
+        }
         TerrainCoordinator.SectionCoordKey key =
                 new TerrainCoordinator.SectionCoordKey(sectionX, sectionY, sectionZ);
-        AtomicInteger count = trackedCounts.get(key);
+        AtomicInteger count = tracker.trackedCounts.get(key);
         if (count != null && count.decrementAndGet() <= 0) {
-            trackedCounts.remove(key, count);
+            tracker.trackedCounts.remove(key, count);
         }
     }
 
-    long assignSectionSeq(TerrainCoordinator.SectionCoordKey key) {
+    long assignSectionSeq(long epoch, TerrainCoordinator.SectionCoordKey key) {
+        EpochTracker tracker = currentTracker;
+        if (tracker.epoch != epoch) {
+            return -1L;
+        }
         long[] assigned = new long[1];
-        latestSeqBySection.compute(key, (_, _) -> (assigned[0] = enqueueSeq.incrementAndGet()));
+        tracker.latestSeqBySection.compute(key, (_, _) -> (assigned[0] = enqueueSeq.incrementAndGet()));
         return assigned[0];
     }
 
-    boolean isCurrentSectionSeq(TerrainCoordinator.SectionCoordKey key, long seq) {
+    boolean isCurrentSectionSeq(long epoch, TerrainCoordinator.SectionCoordKey key, long seq) {
+        EpochTracker tracker = currentTracker;
+        if (tracker.epoch != epoch) {
+            return false;
+        }
         if (seq <= 0L) {
             return true;
         }
-        Long latest = latestSeqBySection.get(key);
+        Long latest = tracker.latestSeqBySection.get(key);
         return latest != null && latest.longValue() == seq;
     }
 
     int trackedSequenceMapSize() {
-        return latestSeqBySection.size();
+        return currentTracker.latestSeqBySection.size();
+    }
+
+    void incrementEpochInFlight(long epoch) {
+        EpochTracker tracker = currentTracker;
+        if (tracker.epoch == epoch) {
+            tracker.inFlightCount.incrementAndGet();
+        }
+    }
+
+    void decrementEpochInFlight(long epoch) {
+        EpochTracker tracker = currentTracker;
+        if (tracker.epoch == epoch) {
+            tracker.inFlightCount.decrementAndGet();
+        }
+    }
+
+    int currentEpochInFlightCount() {
+        return Math.max(0, currentTracker.inFlightCount.get());
     }
 
     void addSyncUpload(TerrainCoordinator.CompletedSection item) {
@@ -87,9 +131,10 @@ final class SectionUploadQueues {
                 return null;
             }
             syncPendingUploadCount.decrementAndGet();
-            decrementTracked(syncItem.sectionX(), syncItem.sectionY(), syncItem.sectionZ());
+            decrementTracked(syncItem.epoch(), syncItem.sectionX(), syncItem.sectionY(), syncItem.sectionZ());
             if (syncItem.epoch() == currentEpoch
                     && isCurrentSectionSeq(
+                            currentEpoch,
                             new TerrainCoordinator.SectionCoordKey(
                                     syncItem.sectionX(), syncItem.sectionY(), syncItem.sectionZ()),
                             syncItem.seq())) {
@@ -105,9 +150,10 @@ final class SectionUploadQueues {
                 return null;
             }
             priorityPendingUploadCount.decrementAndGet();
-            decrementTracked(prio.sectionX(), prio.sectionY(), prio.sectionZ());
+            decrementTracked(prio.epoch(), prio.sectionX(), prio.sectionY(), prio.sectionZ());
             if (prio.epoch() == currentEpoch
                     && isCurrentSectionSeq(
+                            currentEpoch,
                             new TerrainCoordinator.SectionCoordKey(
                                     prio.sectionX(), prio.sectionY(), prio.sectionZ()),
                             prio.seq())) {
@@ -127,10 +173,11 @@ final class SectionUploadQueues {
             }
             pendingUploadBytes.addAndGet(-payloadBytesOf(item.packed()));
             pendingUploadCount.decrementAndGet();
-            decrementTracked(item.sectionX(), item.sectionY(), item.sectionZ());
+            decrementTracked(item.epoch(), item.sectionX(), item.sectionY(), item.sectionZ());
             if (item.epoch() == currentEpoch
                     && !priorityQueue.isStaleSection(item.sectionX(), item.sectionZ())
                     && isCurrentSectionSeq(
+                            currentEpoch,
                             new TerrainCoordinator.SectionCoordKey(
                                     item.sectionX(), item.sectionY(), item.sectionZ()),
                             item.seq())) {
@@ -139,10 +186,9 @@ final class SectionUploadQueues {
         }
     }
 
-    void drainForWorldSwitch(CameraSectionPriorityQueue priorityQueue) {
+    void drainForWorldSwitch(long newEpoch, CameraSectionPriorityQueue priorityQueue) {
+        currentTracker = new EpochTracker(newEpoch);
         priorityQueue.clear();
-        trackedCounts.clear();
-        latestSeqBySection.clear();
         TerrainCoordinator.CompletedSection item;
         while ((item = pendingUploads.poll()) != null) {
             pendingUploadBytes.addAndGet(-payloadBytesOf(item.packed()));
@@ -157,21 +203,21 @@ final class SectionUploadQueues {
     }
 
     void purgeChunkColumn(int chunkX, int chunkZ, CameraSectionPriorityQueue priorityQueue) {
-        latestSeqBySection.keySet().removeIf(k -> k.x() == chunkX && k.z() == chunkZ);
+        EpochTracker tracker = currentTracker;
+        tracker.latestSeqBySection.keySet().removeIf(k -> k.x() == chunkX && k.z() == chunkZ);
         priorityQueue.removeChunkColumn(
-                chunkX, chunkZ, key -> decrementTracked(key.x(), key.y(), key.z()));
+                chunkX, chunkZ, q -> decrementTracked(q.epoch(), q.sectionX(), q.sectionY(), q.sectionZ()));
         purgeColumnFromQueue(syncPendingUploads, syncPendingUploadCount, null, chunkX, chunkZ);
         purgeColumnFromQueue(priorityPendingUploads, priorityPendingUploadCount, null, chunkX, chunkZ);
         purgeColumnFromQueue(pendingUploads, pendingUploadCount, pendingUploadBytes, chunkX, chunkZ);
     }
 
-    void clearAllOnClose(CameraSectionPriorityQueue priorityQueue) {
+    void clearAllOnClose(long closedEpoch, CameraSectionPriorityQueue priorityQueue) {
+        currentTracker = new EpochTracker(closedEpoch);
         pendingUploads.clear();
         priorityPendingUploads.clear();
         syncPendingUploads.clear();
         priorityQueue.clear();
-        trackedCounts.clear();
-        latestSeqBySection.clear();
         pendingUploadCount.set(0);
         pendingUploadBytes.set(0L);
         priorityPendingUploadCount.set(0);
@@ -206,7 +252,7 @@ final class SectionUploadQueues {
                 if (bytesCounter != null) {
                     bytesCounter.addAndGet(-payloadBytesOf(item.packed()));
                 }
-                decrementTracked(item.sectionX(), item.sectionY(), item.sectionZ());
+                decrementTracked(item.epoch(), item.sectionX(), item.sectionY(), item.sectionZ());
             }
         }
     }

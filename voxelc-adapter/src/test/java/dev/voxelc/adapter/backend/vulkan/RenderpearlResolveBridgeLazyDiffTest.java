@@ -2,7 +2,7 @@ package dev.voxelc.adapter.backend.vulkan;
 
 import com.mojang.renderpearl.api.textures.GpuTexture;
 import dev.voxelc.api.host.HostGraphicsPort;
-import dev.voxelc.core.vulkan.runtime.ComputeOutputTarget;
+import dev.voxelc.core.rendergraph.ComputeOutputTarget;
 import org.junit.jupiter.api.Test;
 import org.lwjgl.vulkan.VK10;
 

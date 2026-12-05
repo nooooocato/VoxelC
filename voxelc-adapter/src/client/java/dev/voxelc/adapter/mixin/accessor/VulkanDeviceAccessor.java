@@ -1,4 +1,4 @@
-package dev.voxelc.adapter.mixin;
+package dev.voxelc.adapter.mixin.accessor;
 
 import com.mojang.renderpearl.backend.vulkan.VulkanCommandEncoder;
 import com.mojang.renderpearl.backend.vulkan.VulkanDevice;

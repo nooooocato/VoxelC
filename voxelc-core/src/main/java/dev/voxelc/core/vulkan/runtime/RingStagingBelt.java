@@ -1,5 +1,6 @@
 package dev.voxelc.core.vulkan.runtime;
 
+import dev.voxelc.core.rendergraph.DeferredCloseQueue;
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;

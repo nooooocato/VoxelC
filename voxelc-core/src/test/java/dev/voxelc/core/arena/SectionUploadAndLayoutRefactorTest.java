@@ -101,10 +101,8 @@ final class SectionUploadAndLayoutRefactorTest {
         List<Method> overloads = Arrays.stream(SectionMetaLayout.class.getDeclaredMethods())
                 .filter(m -> "computeSortedBounds".equals(m.getName()))
                 .toList();
-        assertEquals(2, overloads.size(),
-                "Only the two sidecar-aware computeSortedBounds overloads may remain");
-        for (Method m : overloads) {
-            assertTrue(m.getParameterCount() >= 2);
-        }
+        assertEquals(1, overloads.size(),
+                "Only the single sidecar-aware computeSortedBounds overload may remain on SectionMetaLayout");
+        assertEquals(3, overloads.getFirst().getParameterCount());
     }
 }

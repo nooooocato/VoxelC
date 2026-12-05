@@ -7,7 +7,7 @@ import dev.voxelc.compiler.api.ShaderCompilerBackend;
 import dev.voxelc.testutil.SharedTestShaderCompiler;
 
 import dev.voxelc.core.vulkan.compute.ComputePassId;
-import dev.voxelc.core.vulkan.runtime.ViewportSizing;
+import dev.voxelc.core.rendergraph.ViewportSizing;
 import dev.voxelc.core.vulkan.runtime.VulkanFrameExecutor;
 import dev.voxelc.testutil.SpirvTestAssertions;
 import dev.voxelc.compiler.api.ShaderStage;

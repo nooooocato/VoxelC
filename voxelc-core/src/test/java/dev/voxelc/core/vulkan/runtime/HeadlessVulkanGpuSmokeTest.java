@@ -25,6 +25,7 @@ import dev.voxelc.core.hardware.OpenClDeviceProber;
 import dev.voxelc.core.hardware.VulkanOpenClDeviceMatcher;
 import dev.voxelc.core.hardware.VulkanPhysicalDeviceInfo;
 import dev.voxelc.core.hardware.VulkanPhysicalDeviceProber;
+import dev.voxelc.core.rendergraph.ComputeOutputTarget;
 import dev.voxelc.core.layout.FrameUniformsLayout;
 import dev.voxelc.core.layout.ShadingUniformsLayout;
 import dev.voxelc.core.layout.SkyAndCloudUniformsLayout;
@@ -487,7 +488,7 @@ final class HeadlessVulkanGpuSmokeTest {
                 dummyAtlas.fullView(), dummyAtlas.sampler(),
                 dummyAtlas.fullView(), dummyAtlas.sampler(),
                 dynBuf.buffer(), 0, false, bindlessSet,
-                ComputeOutputTarget.fromViewportResources(vr, false, ComputeOutputTarget.ColorPrecision.LDR_RGBA8),
+                vr.toComputeOutputTarget(false, ComputeOutputTarget.ColorPrecision.LDR_RGBA8),
                 strategies, null, ts0));
 
         VK10.vkCmdWriteTimestamp(cmd, VK10.VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, queryPool,
@@ -514,8 +515,8 @@ final class HeadlessVulkanGpuSmokeTest {
         shadingBytes.rewind();
         skyBytes.rewind();
         VulkanFrameExecutor.PassTimestampSink ts1 = (pass, isStart) -> writePassTimestamp(cmd, queryPool, 1L, pass, isStart);
-        ComputeOutputTarget steadyTarget = ComputeOutputTarget.fromViewportResources(
-                vr, true, ComputeOutputTarget.ColorPrecision.LDR_RGBA8);
+        ComputeOutputTarget steadyTarget = vr.toComputeOutputTarget(
+                true, ComputeOutputTarget.ColorPrecision.LDR_RGBA8);
         VulkanFrameExecutor.recordFrame(new FrameDispatchRequest(
                 cmd, pipelineSet, runtime, DebugViewMode.SHADED, 0,
                 frameBytes, shadingBytes, skyBytes,

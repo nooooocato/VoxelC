@@ -1,6 +1,6 @@
 package dev.voxelc.agent.inspector;
 
-import dev.voxelc.agent.BandwidthEstimator;
+import dev.voxelc.agent.analysis.BandwidthEstimator;
 import dev.voxelc.api.DriverIsaMetrics;
 import dev.voxelc.api.FrameTelemetryRecord;
 import dev.voxelc.api.GpuOccupancyModel;

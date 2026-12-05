@@ -1,7 +1,7 @@
 package dev.voxelc.agent.inspector;
 
-import dev.voxelc.agent.BandwidthEstimator;
-import dev.voxelc.agent.BottleneckClassifier;
+import dev.voxelc.agent.analysis.BandwidthEstimator;
+import dev.voxelc.agent.analysis.BottleneckClassifier;
 import dev.voxelc.api.FrameTelemetryRecord;
 import dev.voxelc.api.HardwareSnapshot;
 

@@ -258,8 +258,8 @@ public final class BackgroundSectionPacker {
         CompiledLodTable activeLodTable = extracted.lodTable() != null
                 ? extracted.lodTable()
                 : MicroLodGsonLoader.defaultTable();
-        SectionMetaLayout.Stream1Bounds stream1Bounds = SectionMetaLayout.computeSortedBounds(
-                stream1, activeLodTable::survivalBucket);
+        SectionMetaLayout.Stream1Bounds stream1Bounds = stream1.computeSortedBounds(
+                activeLodTable::survivalBucket);
         SectionMetaLayout.Stream0LayoutHints stream0Hints = SectionMetaLayout.Stream0LayoutHints.of(
                 mesh.dirEnds(),
                 SectionMetaLayout.detectUniformLight(lightBytes));

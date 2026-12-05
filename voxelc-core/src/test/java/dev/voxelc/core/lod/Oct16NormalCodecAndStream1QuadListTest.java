@@ -75,7 +75,7 @@ final class Oct16NormalCodecAndStream1QuadListTest {
                 .addWithoutSidecar(protectedQuad)
                 .build();
         assertEquals(2, unsorted.size());
-        assertFalse(SectionMetaLayout.computeSortedBounds(unsorted, SectionMetaLayout::stream1SurvivalBucket).valid());
+        assertFalse(unsorted.computeSortedBounds(SectionMetaLayout::stream1SurvivalBucket).valid());
 
         // Survival sort via QuadLodBaker reorders both quads AND sidecars in lockstep
         CompiledLodTable table = LodRuleCompiler.compile(
@@ -105,7 +105,7 @@ final class Oct16NormalCodecAndStream1QuadListTest {
         assertEquals(slotSidecar, sorted.sidecar(1));
 
         SectionMetaLayout.Stream1Bounds bounds =
-                SectionMetaLayout.computeSortedBounds(sorted, table::survivalBucket);
+                sorted.computeSortedBounds(table::survivalBucket);
         assertTrue(bounds.valid());
         assertEquals(1, bounds.boundsLow() & 0xFFFF);
         assertEquals(2, (bounds.boundsLow() >>> 16) & 0xFFFF);

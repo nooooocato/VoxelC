@@ -294,13 +294,10 @@ class ArchitectureBoundaryGuardTest {
         Path repoRoot = findRepoRoot();
         String syncSrc = stripCommentsAndLiterals(Files.readString(
                 repoRoot.resolve("voxelc-adapter/src/client/java/dev/voxelc/adapter/render/VoxelCRegistrySync.java")));
-        assertTrue(syncSrc.contains("active.mapSlot(") && syncSrc.contains("dynamicQuadRing.rebindBackend()"),
-                "VoxelCRegistrySync must forward mapSlot and call dynamicQuadRing.rebindBackend()");
-
-        String sessionSrc = stripCommentsAndLiterals(Files.readString(
-                repoRoot.resolve("voxelc-adapter/src/client/java/dev/voxelc/adapter/render/GpuRenderSession.java")));
-        assertTrue(sessionSrc.contains("dynamicQuadRing.beginFrame(frameIndex)"),
-                "GpuRenderSession must invoke dynamicQuadRing.beginFrame(frameIndex) every frame");
+        assertTrue(syncSrc.contains("active.mapSlot(")
+                        && syncSrc.contains("active.beginFrame(")
+                        && syncSrc.contains("dynamicQuadRing.rebindBackend()"),
+                "VoxelCRegistrySync must forward mapSlot/beginFrame and call dynamicQuadRing.rebindBackend()");
     }
 
     @Test

@@ -3,7 +3,6 @@ package dev.voxelc.core.rendergraph;
 import dev.voxelc.api.DebugViewMode;
 import dev.voxelc.core.telemetry.VulkanTimestampProfiler;
 import dev.voxelc.core.vulkan.compute.ComputePassId;
-import dev.voxelc.core.vulkan.runtime.ComputeOutputTarget;
 import dev.voxelc.testutil.AllocationAssertions;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;

@@ -1,4 +1,4 @@
-package dev.voxelc.core.vulkan.runtime;
+package dev.voxelc.core.rendergraph;
 
 import java.util.ArrayDeque;
 import java.util.Deque;
@@ -6,7 +6,7 @@ import java.util.Objects;
 
 /**
  * Triple-buffered (or N-frame) deferred destruction queue for native Vulkan resources such as
- * {@link VulkanComputePipelineSet} or resized viewport targets.
+ * {@code VulkanComputePipelineSet} or resized viewport targets.
  *
  * <p>Resources retired at {@code retiredAtFrame} are closed only once
  * {@code currentFrame - retiredAtFrame >= framesInFlight}, guaranteeing in-flight GPU command

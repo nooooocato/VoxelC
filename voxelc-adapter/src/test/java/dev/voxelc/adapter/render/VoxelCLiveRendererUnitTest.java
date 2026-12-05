@@ -188,6 +188,7 @@ final class VoxelCLiveRendererUnitTest {
             renderer.resetGpuAndVisibility(true);
             assertEquals(0, coordinator.queuedCount());
             assertEquals(0, coordinator.pendingUploadCount());
+            assertFalse(renderer.hasPendingSections());
             assertFalse(renderer.isTerrainReadyForTakeover());
         }
     }

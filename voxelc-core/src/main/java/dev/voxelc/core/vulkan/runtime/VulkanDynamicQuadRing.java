@@ -123,6 +123,7 @@ public final class VulkanDynamicQuadRing implements DynamicQuadRingBuffer.Dynami
      * Deterministically advances {@code activeSlot} for {@code frameIndex} and clears any stale
      * un-flushed copy regions on that slot (preventing 0-quad frames from reusing stale handles).
      */
+    @Override
     public void beginFrame(long frameIndex) {
         ensureOpen();
         this.activeSlot = Math.floorMod(frameIndex, FRAMES_IN_FLIGHT);

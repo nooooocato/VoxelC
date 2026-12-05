@@ -25,6 +25,15 @@ public final class DynamicQuadRingBuffer {
     /** Backend upload port for Stream 2 staging -> device-local SSBO copy. */
     public interface DynamicQuadRingBackend {
         /**
+         * Notifies the backend that dynamic collection is beginning for {@code frameIndex} so
+         * native rings can advance their active slot and clear stale pending copy regions.
+         *
+         * @param frameIndex monotonic frame index
+         */
+        default void beginFrame(long frameIndex) {
+        }
+
+        /**
          * Optionally returns a persistent natively-mapped {@link ByteBuffer} for {@code ringSlot}
          * so quads are written directly without a Java heap staging copy (FR-3).
          *
@@ -121,6 +130,12 @@ public final class DynamicQuadRingBuffer {
      */
     public void beginFrame(long frameIndex) {
         currentSlot = Math.floorMod(frameIndex, FRAMES_IN_FLIGHT);
+        quadCount = 0;
+        backend.beginFrame(frameIndex);
+    }
+
+    /** Resets the recorded quad count for the active slot without uploading stale quads. */
+    public void reset() {
         quadCount = 0;
     }
 

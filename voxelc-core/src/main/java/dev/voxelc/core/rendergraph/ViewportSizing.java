@@ -1,4 +1,4 @@
-package dev.voxelc.core.vulkan.runtime;
+package dev.voxelc.core.rendergraph;
 
 import dev.voxelc.core.layout.FrameUniformsLayout;
 import dev.voxelc.core.layout.GpuDiagnosticCountersLayout;

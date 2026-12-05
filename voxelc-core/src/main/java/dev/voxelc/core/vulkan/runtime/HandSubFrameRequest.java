@@ -1,6 +1,7 @@
 package dev.voxelc.core.vulkan.runtime;
 
 import dev.voxelc.api.DebugViewMode;
+import dev.voxelc.core.rendergraph.ComputeOutputTarget;
 import java.nio.ByteBuffer;
 import java.util.Objects;
 import org.lwjgl.vulkan.VkCommandBuffer;

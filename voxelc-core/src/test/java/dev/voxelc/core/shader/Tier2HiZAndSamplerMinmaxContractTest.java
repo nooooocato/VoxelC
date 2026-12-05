@@ -13,7 +13,7 @@ import dev.voxelc.core.hardware.CapabilityEvaluator;
 import dev.voxelc.core.hardware.VulkanPhysicalDeviceProber;
 import dev.voxelc.core.rendergraph.RenderGraphExecutor;
 import dev.voxelc.core.vulkan.compute.ComputePassId;
-import dev.voxelc.core.vulkan.runtime.ComputeOutputTarget;
+import dev.voxelc.core.rendergraph.ComputeOutputTarget;
 import dev.voxelc.core.vulkan.runtime.VulkanFrameExecutor;
 import dev.voxelc.testutil.RecordingRenderGraphCommandSink;
 import dev.voxelc.testutil.SpirvTestAssertions;

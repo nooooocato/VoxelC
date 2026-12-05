@@ -16,6 +16,7 @@ import dev.voxelc.compiler.cache.ShaderArtifactCache;
 import dev.voxelc.core.VoxelCCore;
 import dev.voxelc.core.arena.ArenaPoolBackend;
 import dev.voxelc.core.arena.ArenaPoolId;
+import dev.voxelc.core.arena.DynamicQuadRingBuffer;
 import dev.voxelc.core.arena.VmaRegionArena;
 import dev.voxelc.core.config.TerrainConfig;
 import dev.voxelc.core.layout.FrameUniformsLayout;
@@ -26,7 +27,7 @@ import dev.voxelc.core.telemetry.VulkanTimestampProfiler;
 import dev.voxelc.core.vulkan.compute.SectionFrustumCuller;
 import dev.voxelc.core.vulkan.compute.SectionSortOrder;
 import dev.voxelc.core.vulkan.runtime.BackendStrategyBundle;
-import dev.voxelc.core.vulkan.runtime.DeferredCloseQueue;
+import dev.voxelc.core.rendergraph.DeferredCloseQueue;
 import dev.voxelc.core.vulkan.runtime.FrameDispatchRequest;
 import dev.voxelc.core.vulkan.runtime.HandSubFrameRequest;
 import dev.voxelc.core.vulkan.runtime.ViewportResourceSet;
@@ -400,11 +401,7 @@ public final class GpuRenderSession implements AutoCloseable {
         registrySync.syncBlockAtlasPin(frameIndex, atlas.imageViewHandle(), atlas.samplerHandle());
         registrySync.reclaimRetiredBindlessSlots(frameIndex);
         ByteBuffer activeSkyCloudBuf = prepareSkyCloudUniforms(mode, frameIndex, camFrame, ctx.skyCloudState());
-        if (dynamicQuadRing != null) {
-            dynamicQuadRing.beginFrame(frameIndex);
-        }
-        registrySync.endDynamicFrameAndUpload();
-        final int dynamicQuadCount = registrySync.lastDynamicQuadCount();
+        final int dynamicQuadCount = prepareFrameDynamicQuads(frameIndex, registrySync, dynamicQuadRing);
         ctx.setDynamicQuadCount(dynamicQuadCount);
         long dynamicBufHandle = dynamicQuadRing != null
                 ? dynamicQuadRing.activeDeviceBufferHandle() : 0L;
@@ -653,6 +650,26 @@ public final class GpuRenderSession implements AutoCloseable {
 
     int allocatedQuadSlots() {
         return arena != null ? arena.allocatedVoxelQuadSlots() : allocatedQuadSlots;
+    }
+
+    /**
+     * Resolves the Stream 2 dynamic quad count for {@code frameIndex} without double-flushing or
+     * wiping pending copy regions when world capture already ran for {@code frameIndex}.
+     * When Stream 2 capture was skipped for {@code frameIndex} (e.g. post-world-unload frame 1 or
+     * disabled mode), advances the ring backend slot, clears stale quads, and returns {@code 0}.
+     */
+    static int prepareFrameDynamicQuads(
+            long frameIndex,
+            VoxelCRegistrySync registrySync,
+            DynamicQuadRingBuffer.DynamicQuadRingBackend dynamicQuadRing) {
+        if (registrySync.hasUploadedDynamicFrame(frameIndex)) {
+            return registrySync.lastDynamicQuadCount();
+        }
+        if (dynamicQuadRing != null) {
+            dynamicQuadRing.beginFrame(frameIndex);
+        }
+        registrySync.resetDynamicQuadRing();
+        return 0;
     }
 
     /** Evicts all GPU-resident sections in chunk column {@code (chunkX, chunkZ)}. */

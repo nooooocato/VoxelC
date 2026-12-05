@@ -3,10 +3,12 @@ package dev.voxelc.adapter;
 import dev.voxelc.adapter.config.MicroLodGsonLoader;
 import dev.voxelc.adapter.render.ClientFramePipeline;
 import dev.voxelc.adapter.render.VoxelCRegistrySync;
+import dev.voxelc.adapter.world.BlockMaterialRegistry;
 import dev.voxelc.adapter.world.ResourcePackAssetContext;
 import dev.voxelc.api.DebugViewMode;
 import dev.voxelc.api.host.HostGraphicsPort;
 import dev.voxelc.core.config.TerrainConfig;
+import dev.voxelc.core.layout.GeneralQuadLayout;
 import dev.voxelc.core.material.BindlessTextureRegistry;
 import dev.voxelc.testutil.StubShaderCompilerBackend;
 import java.nio.file.Path;
@@ -242,6 +244,117 @@ final class ClientLifecycleBusTest {
 
         assertNotNull(ResourceLoader.class);
         assertNotNull(ClientLevelEvents.AFTER_CLIENT_LEVEL_CHANGE);
+    }
+
+    @Test
+    void worldUnloadAdvancesEpochFirstPreservesResourcePackCachesAndCoalescesDuplicateTriggers() throws Exception {
+        TerrainConfig config = new TerrainConfig();
+        config.setViewMode(DebugViewMode.SHADED);
+        try (VoxelCClientRuntime runtime = VoxelCClientRuntime.createForTesting(
+                config,
+                TestHostPorts.fakeGraphicsPort(true, true, 0x100L, 0x200L),
+                StubShaderCompilerBackend::new,
+                System::nanoTime)) {
+            VoxelCRegistrySync sync = runtime.gpuSession().registrySync();
+            BlockMaterialRegistry blockMaterials = runtime.resourcePackAssets().blockMaterials();
+            AtomicInteger slot0Pins = new AtomicInteger();
+            sync.attachBindlessBackend((slot, view, sampler) -> {
+                if (slot == BindlessTextureRegistry.BLOCK_ATLAS_SLOT) {
+                    slot0Pins.incrementAndGet();
+                }
+            });
+
+            // 1. Verify Participant #1 advances worldEpoch BEFORE Participant #4 clears VoxelCRegistrySync
+            List<ClientLifecycleParticipant> participants = runtime.lifecycleBus().participants();
+            assertEquals(7, participants.size());
+            int dynSlotBeforeOrderCheck = sync.bindlessTextureRegistry()
+                    .registerOrUpdate("minecraft:entity/creeper", 0x5551L, 0x5552L);
+            assertTrue(dynSlotBeforeOrderCheck > 0);
+            long epochBeforeP1 = runtime.terrainCoordinator().worldEpoch();
+            participants.get(0).onWorldUnload();
+            assertEquals(epochBeforeP1 + 1L, runtime.terrainCoordinator().worldEpoch(),
+                    "Participant #1 must advance worldEpoch FIRST before VoxelCRegistrySync clears");
+            assertEquals(1, sync.bindlessTextureRegistry().activeDynamicCount(),
+                    "VoxelCRegistrySync must still be intact until Participant #4 runs");
+            participants.get(1).onWorldUnload();
+            participants.get(2).onWorldUnload();
+            participants.get(3).onWorldUnload();
+            assertEquals(0, sync.bindlessTextureRegistry().activeDynamicCount(),
+                    "Participant #4 must retire dynamic bindless slots on world unload");
+
+            // 2. Populate resource-pack caches (BlockMaterialRegistry + CutoutAlphaMaskRegistry),
+            //    world-scoped dynamic quads + dynamic bindless slot + pinned block atlas
+            int customMatId = blockMaterials.registerDirect(0, 0.0f, 0.0f, 0.5f, 0.5f);
+            int matCountBefore = blockMaterials.entryCount();
+            int matVersionBefore = blockMaterials.version();
+            assertTrue(customMatId > 0);
+
+            byte[] alphaBytes = new byte[16 * 16];
+            java.util.Arrays.fill(alphaBytes, (byte) 0xFF);
+            alphaBytes[0] = 0;
+            int maskId = sync.cutoutAlphaMaskRegistry().registerOrGet(
+                    "voxelc:test/leaves", GeneralQuadLayout.ALPHA_CUTOFF_0_5, 16, 16, alphaBytes, false);
+            assertTrue(maskId > 0);
+            int maskCountBefore = sync.cutoutAlphaMaskRegistry().size();
+
+            assertFalse(sync.syncBlockAtlasPin(10L, 0x100L, 0x200L));
+            int entitySlot = sync.bindlessTextureRegistry()
+                    .registerOrUpdate("minecraft:entity/zombie", 0x7771L, 0x7772L);
+            assertTrue(entitySlot > 0);
+            sync.beginDynamicFrame(11L);
+            sync.dynamicQuadRing().appendQuadRaw(
+                    1f, 0f, 0f, 0, 1f, 0f, 0f, -1, 0f, 1f, 0f, 0,
+                    0f, 0f, 1f, 0f, 0f, 1f, 0, 0);
+            sync.endDynamicFrameAndUpload();
+            assertEquals(1, sync.dynamicQuadRing().quadCount());
+            assertEquals(1, sync.lastDynamicQuadCount());
+
+            // 3. Calling runtime.onWorldUnload() 3x back-to-back must coalesce to EXACTLY ONE teardown!
+            long epochBeforeTriple = runtime.terrainCoordinator().worldEpoch();
+            long genBeforeTriple = sync.bindlessGeneration();
+            runtime.onWorldUnload();
+            runtime.onWorldUnload();
+            runtime.onWorldUnload();
+            assertEquals(epochBeforeTriple + 1L, runtime.terrainCoordinator().worldEpoch(),
+                    "3x consecutive onWorldUnload() must coalesce into a single world teardown");
+            assertEquals(genBeforeTriple + 1L, sync.bindlessGeneration(),
+                    "3x consecutive onWorldUnload() must bump bindlessGeneration exactly once");
+
+            // Resource-pack caches MUST survive world unload untouched!
+            assertEquals(matCountBefore, blockMaterials.entryCount(),
+                    "onWorldUnload must preserve BlockMaterialRegistry entries");
+            assertEquals(matVersionBefore, blockMaterials.version(),
+                    "onWorldUnload must not reset BlockMaterialRegistry version");
+            assertEquals(maskCountBefore, sync.cutoutAlphaMaskRegistry().size(),
+                    "onWorldUnload must preserve CutoutAlphaMaskRegistry entries");
+
+            // World-scoped dynamic quads and dynamic bindless slots MUST be cleared/retired
+            assertEquals(0, sync.dynamicQuadRing().quadCount(),
+                    "onWorldUnload must reset dynamicQuadRing quad count to 0");
+            assertEquals(0, sync.lastDynamicQuadCount());
+            assertEquals(0, sync.bindlessTextureRegistry().activeDynamicCount(),
+                    "onWorldUnload must retire world-scoped dynamic bindless slots");
+
+            // Next frame syncBlockAtlasPin must NOT trigger a spurious fallback resource reload
+            int pinsBeforeNextFrame = slot0Pins.get();
+            assertFalse(sync.syncBlockAtlasPin(12L, 0x100L, 0x200L),
+                    "Next frame after clearOnWorldUnload must NOT trigger spurious onFallbackAtlasChanged reload");
+            assertEquals(pinsBeforeNextFrame + 1, slot0Pins.get(),
+                    "Next frame after clearOnWorldUnload should cleanly re-pin block atlas slot 0");
+
+            // 4. Starting a new world frame resets the idempotent guard so the next unload executes again
+            runtime.onBeforeLevelRender(
+                    new LevelRenderState(), new CameraRenderState(), new Vector4f(0f, 0f, 0f, 1f), true);
+            long epochBeforeSecondUnload = runtime.terrainCoordinator().worldEpoch();
+            runtime.onWorldUnload();
+            assertEquals(epochBeforeSecondUnload + 1L, runtime.terrainCoordinator().worldEpoch(),
+                    "After a new active frame, the next onWorldUnload() must execute teardown");
+
+            // 5. Contrast: full onResourceReload() DOES clear CutoutAlphaMaskRegistry & reload ResourcePackAssetContext
+            runtime.lifecycleBus().onResourceManagerReload(null);
+            assertEquals(0, sync.cutoutAlphaMaskRegistry().size(),
+                    "onResourceReload must clear CutoutAlphaMaskRegistry");
+        }
     }
 
     private static ClientLifecycleParticipant participant(

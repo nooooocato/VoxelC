@@ -1,6 +1,7 @@
 package dev.voxelc.core.vulkan.runtime;
 
 import dev.voxelc.api.host.HostGraphicsPort;
+import dev.voxelc.core.rendergraph.ComputeOutputTarget;
 import org.lwjgl.vulkan.VkCommandBuffer;
 import org.lwjgl.vulkan.VkDevice;
 import org.lwjgl.vulkan.VkPhysicalDevice;

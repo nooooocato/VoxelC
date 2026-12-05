@@ -1,4 +1,4 @@
-package dev.voxelc.core.vulkan.runtime;
+package dev.voxelc.core.rendergraph;
 
 import org.junit.jupiter.api.Test;
 import org.lwjgl.vulkan.VK10;

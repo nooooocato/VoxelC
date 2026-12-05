@@ -1,12 +1,14 @@
 package dev.voxelc.core.lod;
 
 import dev.voxelc.core.layout.GeneralQuadLayout;
+import dev.voxelc.core.layout.SectionMetaLayout;
 import dev.voxelc.core.layout.StaticGeneralLodSidecarLayout;
 
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Objects;
+import java.util.function.IntUnaryOperator;
 
 /**
  * Immutable lockstep container of Stream 1 {@link GeneralQuadLayout.GeneralQuad}s and their
@@ -119,6 +121,25 @@ public final class Stream1QuadList {
     /** @return unmodifiable list of parallel LOD sidecars (same size as {@link #quads()}). */
     public List<StaticGeneralLodSidecarLayout.StaticGeneralLodSidecar> sidecars() {
         return sidecars;
+    }
+
+    /**
+     * Verifies bucket monotonicity and computes 4 {@code uint16} prefix end bounds from this
+     * lockstep quad/sidecar list.
+     *
+     * @param profileIdToBucket maps 4-bit {@code lodProfileId} ({@code 0..15}) to survival bucket ({@code 0..4})
+     * @return monotonic prefix bounds or {@link SectionMetaLayout.Stream1Bounds#EMPTY} if unsorted
+     */
+    public SectionMetaLayout.Stream1Bounds computeSortedBounds(IntUnaryOperator profileIdToBucket) {
+        return SectionMetaLayout.computeSortedBounds(quads, sidecars, profileIdToBucket);
+    }
+
+    /** Static helper delegating to {@link #computeSortedBounds(IntUnaryOperator)}. */
+    public static SectionMetaLayout.Stream1Bounds computeSortedBounds(
+            Stream1QuadList stream1,
+            IntUnaryOperator profileIdToBucket) {
+        Objects.requireNonNull(stream1, "stream1");
+        return stream1.computeSortedBounds(profileIdToBucket);
     }
 
     /** @return mutable {@link Builder} initialized with the contents of this list. */

@@ -237,7 +237,7 @@ public final class VoxelCClientRuntime implements AutoCloseable {
     private boolean hasPendingSections() {
         return terrainCoordinator.queuedCount() > 0
                 || terrainCoordinator.pendingUploadCount() > 0
-                || terrainCoordinator.inFlightCount() > 0;
+                || terrainCoordinator.currentEpochInFlightCount() > 0;
     }
 
     private void notifyConfigChanged(TerrainConfig updated) {
@@ -272,18 +272,20 @@ public final class VoxelCClientRuntime implements AutoCloseable {
                                 terrainCoordinator.onChunkUnload(chunkX, chunkZ);
                             }
                         },
-                        // Participant #2: Abort active Stream 2 capture and invalidate RenderType classification cache.
+                        // Participant #2: Abort active Stream 2 capture, reset DynamicQuadRing, and invalidate RenderType cache.
                         new ClientLifecycleParticipant() {
                             @Override
                             public void onResourceReload(ReloadContext ctx) {
                                 dynamicCaptureSession.endFrameOrAbort();
                                 dynamicCaptureSession.invalidateCache();
+                                gpuSession.registrySync().resetDynamicQuadRing();
                             }
 
                             @Override
                             public void onWorldUnload() {
                                 dynamicCaptureSession.endFrameOrAbort();
                                 dynamicCaptureSession.invalidateCache();
+                                gpuSession.registrySync().resetDynamicQuadRing();
                             }
                         },
                         // Participant #3: Reload ResourcePackAssetContext ONLY on onResourceReload (NEVER onWorldUnload!).
@@ -298,6 +300,7 @@ public final class VoxelCClientRuntime implements AutoCloseable {
                             }
                         },
                         // Participant #4: Clear GPU cutout-mask, animation, and bindless registries (3-frame deferred reclaim).
+                        // Strict split: resource reload resets pack caches; world unload preserves them and retires only dynamic slots.
                         new ClientLifecycleParticipant() {
                             @Override
                             public void onResourceReload(ReloadContext ctx) {
@@ -307,7 +310,12 @@ public final class VoxelCClientRuntime implements AutoCloseable {
 
                             @Override
                             public void onWorldUnload() {
-                                gpuSession.registrySync().clearOnWorldUnload(framePipeline.frameIndex());
+                                HostGraphicsPort.SamplerImageHandles atlas =
+                                        RenderpearlHandleUnwrapper.unwrapBlockAtlas();
+                                long atlasView = atlas != null ? atlas.imageViewHandle() : 0L;
+                                long atlasSampler = atlas != null ? atlas.samplerHandle() : 0L;
+                                gpuSession.registrySync().clearOnWorldUnload(
+                                        framePipeline.frameIndex(), atlasView, atlasSampler);
                             }
                         },
                         // Participant #5: Queue async Slang recompile if Micro-LOD GPU table changed.
@@ -557,7 +565,7 @@ public final class VoxelCClientRuntime implements AutoCloseable {
 
     /** Returns whether {@code F10} Diff View comparison mode is active. */
     public boolean isDiffCompareActive() {
-        return FrameContext.isDiffCompareActive(controller.viewMode(), config);
+        return VoxelCControlController.isDiffCompareActive(controller.viewMode(), config);
     }
 
     /** Returns whether Vanilla terrain rendering should currently be suppressed. */

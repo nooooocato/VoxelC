@@ -1,5 +1,6 @@
 package dev.voxelc.adapter.render;
 
+import dev.voxelc.adapter.dynamic.DynamicCaptureRegistry;
 import dev.voxelc.adapter.dynamic.DynamicCollectionController;
 import dev.voxelc.adapter.dynamic.DynamicTextureResolver;
 import dev.voxelc.core.arena.ArenaPoolBackend;
@@ -17,7 +18,7 @@ import java.util.Objects;
 
 /**
  * Coordinates Phase 3 auxiliary GPU registries and Stream 2 dynamic collection for
- * {@link VoxelCGpuBridge}:
+ * {@link GpuRenderSession}:
  * <ul>
  *   <li>{@link CutoutAlphaMaskRegistry} incremental 64B uploads to {@link ArenaPoolId#CUTOUT_ALPHA_MASK}</li>
  *   <li>{@link DynamicAnimRegistry} 32B per-frame animated sprite UV packing</li>
@@ -25,7 +26,7 @@ import java.util.Objects;
  *       {@link BindlessTextureRegistry} 3D-only Stream 2 lifecycle</li>
  * </ul>
  */
-public final class VoxelCRegistrySync {
+public final class VoxelCRegistrySync implements DynamicCaptureRegistry {
 
     /** Per-slot Stream 2 dynamic quad capacity (65,536 quads = 5 MiB/slot, 15 MiB triple-buffered). */
     public static final int DEFAULT_DYNAMIC_CAPACITY_QUADS = 65_536;
@@ -43,6 +44,7 @@ public final class VoxelCRegistrySync {
     private int uploadedCutoutMaskCount;
     private int lastDynamicUploadBytes;
     private int lastDynamicQuadCount;
+    private long lastUploadedFrameIndex = -1L;
     private long bindlessGeneration;
     private long pinnedAtlasView;
     private long pinnedAtlasSampler;
@@ -61,6 +63,15 @@ public final class VoxelCRegistrySync {
         Objects.requireNonNull(dynamicBackend, "dynamicBackend");
         this.liveDynamicBackend = dynamicBackend;
         this.dynamicRingBackendProxy = new DynamicQuadRingBuffer.DynamicQuadRingBackend() {
+            @Override
+            public void beginFrame(long frameIndex) {
+                DynamicQuadRingBuffer.DynamicQuadRingBackend active =
+                        VoxelCRegistrySync.this.liveDynamicBackend;
+                if (active != null) {
+                    active.beginFrame(frameIndex);
+                }
+            }
+
             @Override
             public ByteBuffer mapSlot(int ringSlot, int capacityBytes) {
                 DynamicQuadRingBuffer.DynamicQuadRingBackend active =
@@ -262,7 +273,9 @@ public final class VoxelCRegistrySync {
     }
 
     /** Opens the 3D world Stream 2 dynamic collection window for {@code frameIndex}. */
+    @Override
     public void beginDynamicFrame(long frameIndex) {
+        this.lastUploadedFrameIndex = -1L;
         dynamicCollectionController.beginWorld3D(frameIndex);
     }
 
@@ -272,20 +285,44 @@ public final class VoxelCRegistrySync {
     }
 
     /** Closes the 3D world Stream 2 collection window and flushes recorded quads to the ring backend. */
+    @Override
     public int endDynamicFrameAndUpload() {
         int count = dynamicQuadRing.quadCount();
         int bytes = dynamicCollectionController.endWorld3DAndUpload();
         this.lastDynamicQuadCount = count;
         this.lastDynamicUploadBytes = bytes;
+        this.lastUploadedFrameIndex = dynamicCollectionController.activeFrameIndex();
         return bytes;
     }
 
+    /**
+     * Returns whether Stream 2 world capture already flushed and uploaded quads for {@code frameIndex}.
+     *
+     * @param frameIndex authoritative monotonic frame index
+     * @return {@code true} if {@link #endDynamicFrameAndUpload()} already completed for {@code frameIndex}
+     */
+    public boolean hasUploadedDynamicFrame(long frameIndex) {
+        return frameIndex >= 0L && this.lastUploadedFrameIndex == frameIndex;
+    }
+
+    /** Resets buffered dynamic quads and upload counters so aborted/unloaded frames never leak stale quads. */
+    @Override
+    public void resetDynamicQuadRing() {
+        dynamicCollectionController.abortActiveWindow();
+        dynamicQuadRing.reset();
+        this.lastDynamicQuadCount = 0;
+        this.lastDynamicUploadBytes = 0;
+        this.lastUploadedFrameIndex = -1L;
+    }
+
     /** Opens the first-person hand Stream 2 sub-window and returns its starting quad offset. */
+    @Override
     public int beginFirstPersonHand() {
         return dynamicCollectionController.beginFirstPersonHand();
     }
 
     /** Closes the hand sub-window and uploads only the newly appended hand quads. */
+    @Override
     public int endFirstPersonHandAndUpload(int startQuadIndex) {
         return dynamicCollectionController.endFirstPersonHandAndUpload(startQuadIndex);
     }
@@ -319,6 +356,7 @@ public final class VoxelCRegistrySync {
             long currentFrame,
             long fallbackAtlasView,
             long fallbackAtlasSampler) {
+        resetDynamicQuadRing();
         cutoutAlphaMaskRegistry.clear();
         dynamicAnimRegistry.clear();
         bindlessTextureRegistry.beginResourceReload(Math.max(0L, currentFrame), fallbackAtlasView, fallbackAtlasSampler);
@@ -328,8 +366,25 @@ public final class VoxelCRegistrySync {
         pinnedAtlasSampler = 0L;
     }
 
-    /** Clears world-scoped GPU mask, animation, and bindless state on world unload / disconnect. */
+    /**
+     * Tears down world-scoped Stream 2 dynamic quads and dynamic bindless slots on dimension switch
+     * or world disconnect without discarding resource-pack-scoped material, cutout-mask, animation,
+     * Micro-LOD, or vanilla model prototype caches.
+     */
+    public synchronized void clearOnWorldUnload(
+            long currentFrame,
+            long fallbackAtlasView,
+            long fallbackAtlasSampler) {
+        resetDynamicQuadRing();
+        bindlessTextureRegistry.beginResourceReload(
+                Math.max(0L, currentFrame), fallbackAtlasView, fallbackAtlasSampler);
+        bindlessGeneration++;
+        pinnedAtlasView = 0L;
+        pinnedAtlasSampler = 0L;
+    }
+
+    /** Clears world-scoped dynamic quads and bindless slots on world unload / disconnect. */
     public synchronized void clearOnWorldUnload(long currentFrame) {
-        clearOnResourceReload(currentFrame, 0L, 0L);
+        clearOnWorldUnload(currentFrame, 0L, 0L);
     }
 }

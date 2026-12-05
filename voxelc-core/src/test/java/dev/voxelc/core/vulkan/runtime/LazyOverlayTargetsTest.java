@@ -1,5 +1,6 @@
 package dev.voxelc.core.vulkan.runtime;
 
+import dev.voxelc.core.rendergraph.ViewportSizing;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;

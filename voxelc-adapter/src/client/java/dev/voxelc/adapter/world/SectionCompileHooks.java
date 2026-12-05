@@ -6,6 +6,7 @@ import it.unimi.dsi.fastutil.longs.LongIterator;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.locks.StampedLock;
 import java.util.function.LongConsumer;
@@ -262,10 +263,9 @@ public final class SectionCompileHooks {
             CutoutAlphaMaskRegistry cutoutAlphaMaskRegistry,
             ResourcePackAssetContext assetContext) {
         java.util.Objects.requireNonNull(assetContext, "assetContext");
-        final boolean[] loggedFirst = { false };
+        final AtomicBoolean loggedFirst = new AtomicBoolean(false);
         compileHooks.setCompileListener((sectionPos, region) -> {
-            if (!loggedFirst[0]) {
-                loggedFirst[0] = true;
+            if (loggedFirst.compareAndSet(false, true)) {
                 LoggerFactory.getLogger(VoxelCCore.modId())
                         .info("VoxelC received first section compile hook at ({}, {}, {}).",
                                 sectionPos.x(), sectionPos.y(), sectionPos.z());

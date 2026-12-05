@@ -3,6 +3,8 @@ package dev.voxelc.core.vulkan.runtime;
 import dev.voxelc.core.layout.FrameUniformsLayout;
 import dev.voxelc.core.layout.ShadingUniformsLayout;
 import dev.voxelc.core.layout.SkyAndCloudUniformsLayout;
+import dev.voxelc.core.rendergraph.ComputeOutputTarget;
+import dev.voxelc.core.rendergraph.ViewportSizing;
 import java.util.Objects;
 import org.lwjgl.vulkan.VK10;
 
@@ -236,6 +238,19 @@ public record ViewportResourceSet(
                                 VK10.VK_FORMAT_R32G32_UINT, width, height, 1, false),
                         null,
                         null));
+    }
+
+    /** Creates an internal VMA fallback {@link ComputeOutputTarget} from this viewport resource set. */
+    public ComputeOutputTarget toComputeOutputTarget(
+            boolean imagesInitialized,
+            ComputeOutputTarget.ColorPrecision colorPrecision) {
+        return ComputeOutputTarget.internalFallback(
+                images.overlayColor().image(),
+                images.overlayColor().fullView(),
+                images.overlayDepth().image(),
+                images.overlayDepth().fullView(),
+                imagesInitialized,
+                colorPrecision);
     }
 
     static void destroy(VmaVulkanRuntime runtime, ViewportResourceSet vr) {

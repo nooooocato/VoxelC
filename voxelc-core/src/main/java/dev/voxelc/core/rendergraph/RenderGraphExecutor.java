@@ -3,8 +3,6 @@ package dev.voxelc.core.rendergraph;
 import dev.voxelc.api.DebugViewMode;
 import dev.voxelc.core.telemetry.VulkanTimestampProfiler;
 import dev.voxelc.core.vulkan.compute.ComputePassId;
-import dev.voxelc.core.vulkan.runtime.ComputeOutputTarget;
-import dev.voxelc.core.vulkan.runtime.ViewportSizing;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;

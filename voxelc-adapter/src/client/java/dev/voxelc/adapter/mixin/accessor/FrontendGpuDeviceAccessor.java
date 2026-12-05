@@ -1,4 +1,4 @@
-package dev.voxelc.adapter.mixin;
+package dev.voxelc.adapter.mixin.accessor;
 
 import com.mojang.renderpearl.backend.api.GpuDeviceBackend;
 import com.mojang.renderpearl.frontend.FrontendGpuDevice;

@@ -5,6 +5,8 @@ import dev.voxelc.core.arena.ArenaPoolId;
 import dev.voxelc.core.layout.FrameUniformsLayout;
 import dev.voxelc.core.layout.ShadingUniformsLayout;
 import dev.voxelc.core.layout.SkyAndCloudUniformsLayout;
+import dev.voxelc.core.rendergraph.ComputeOutputTarget;
+import dev.voxelc.core.rendergraph.DispatchRule;
 import dev.voxelc.core.rendergraph.RenderGraphCommandSink;
 import dev.voxelc.core.rendergraph.RenderGraphExecutor;
 import dev.voxelc.core.telemetry.VulkanTimestampProfiler;
@@ -61,12 +63,7 @@ public final class VulkanFrameExecutor {
 
     /** Computes the workgroup count for {@code clearMain} ({@code localX = 64}). */
     public static int clearDispatchGroups(int width, int height, boolean usesStorageImage) {
-        long count = usesStorageImage
-                ? (long) width * height
-                : (long) FrameUniformsLayout.tileCount(width)
-                        * FrameUniformsLayout.tileCount(height)
-                        * 1024L;
-        return Math.max(1, (int) ((count + 63L) / 64L));
+        return DispatchRule.clearDispatchGroups(width, height, usesStorageImage);
     }
 
     /** Records the full VoxelC compute pipeline for one World frame via {@link RenderGraphExecutor}. */
@@ -86,8 +83,8 @@ public final class VulkanFrameExecutor {
         }
         ComputeOutputTarget target = req.outputTarget() != null
                 ? req.outputTarget()
-                : ComputeOutputTarget.fromViewportResources(
-                        vr, runtime.viewportImagesInitialized(), ComputeOutputTarget.ColorPrecision.LDR_RGBA8);
+                : vr.toComputeOutputTarget(
+                        runtime.viewportImagesInitialized(), ComputeOutputTarget.ColorPrecision.LDR_RGBA8);
         validateUniformSizes(req.frameUniformsBytes(), req.shadingUniformsBytes());
         boolean dispatchSkyClouds = req.skyCloudUniformsBytes() != null
                 && req.pipelines().get(ComputePassId.ENV_SKY_CLOUDS) != null;
@@ -188,18 +185,12 @@ public final class VulkanFrameExecutor {
 
     /** Returns the byte offset into {@code indirectDispatchArgs} for {@link ComputePassId#RASTER_LARRABEE_CUTOUT}. */
     public static long indirectRasterLarrabeeCutoutOffset(int hiZMipCount) {
-        if (hiZMipCount < 0) {
-            throw new IllegalArgumentException("hiZMipCount must be >= 0: " + hiZMipCount);
-        }
-        return (4L + hiZMipCount) * 16L;
+        return DispatchRule.indirectRasterLarrabeeCutoutOffset(hiZMipCount);
     }
 
     /** Returns the byte offset into {@code indirectDispatchArgs} for Phase-2 indirect {@link ComputePassId#TILE_PREFIX_SUM}. */
     public static long indirectPhase2PrefixSumOffset(int hiZMipCount) {
-        if (hiZMipCount < 0) {
-            throw new IllegalArgumentException("hiZMipCount must be >= 0: " + hiZMipCount);
-        }
-        return (5L + hiZMipCount) * 16L;
+        return DispatchRule.indirectPhase2PrefixSumOffset(hiZMipCount);
     }
 
     /** Records a {@link VulkanTimestampProfiler.Pass#PHASE2} GPU timestamp boundary when a sink is present. */

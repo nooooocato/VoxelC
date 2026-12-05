@@ -2,7 +2,6 @@ package dev.voxelc.adapter.dynamic;
 
 import com.mojang.blaze3d.vertex.VertexConsumer;
 import dev.voxelc.adapter.backend.vulkan.RenderpearlHandleUnwrapper;
-import dev.voxelc.adapter.render.VoxelCRegistrySync;
 import dev.voxelc.api.host.HostModelPort.DynamicCategory;
 import dev.voxelc.core.layout.GeneralQuadLayout;
 import java.util.List;
@@ -36,7 +35,7 @@ public final class DynamicFrameCaptureSession {
     private final Stream2PipelineClassifier classifier = new Stream2PipelineClassifier();
     private final Stream2ConsumerPool consumerPool = new Stream2ConsumerPool();
 
-    private VoxelCRegistrySync activeSync;
+    private DynamicCaptureRegistry activeSync;
     private State state = State.IDLE;
     private boolean suppressVanillaDraws;
     private int handStartQuadOffset;
@@ -64,7 +63,7 @@ public final class DynamicFrameCaptureSession {
      * @throws IllegalStateException on true illegal re-entrancy from {@code WORLD_3D} or {@code FIRST_PERSON_HAND}
      */
     public boolean beginWorld3D(
-            VoxelCRegistrySync sync,
+            DynamicCaptureRegistry sync,
             long frameIndex,
             boolean suppressVanilla,
             boolean takeoverReady,
@@ -117,7 +116,7 @@ public final class DynamicFrameCaptureSession {
      * @throws IllegalStateException on true illegal re-entrancy from {@code WORLD_3D} or {@code FIRST_PERSON_HAND}
      */
     public boolean beginFirstPersonHand(
-            VoxelCRegistrySync sync,
+            DynamicCaptureRegistry sync,
             long currentFrameIndex,
             boolean suppressVanilla,
             boolean recordModeEnabled) {
@@ -151,7 +150,7 @@ public final class DynamicFrameCaptureSession {
         consumerPool.endFrame();
         state = State.IDLE;
         capturedFrameIndex = -1L;
-        VoxelCRegistrySync sync = activeSync;
+        DynamicCaptureRegistry sync = activeSync;
         if (sync == null) {
             return Stream2ConsumerPool.HandCaptureRange.EMPTY;
         }
@@ -169,6 +168,9 @@ public final class DynamicFrameCaptureSession {
     /** Unconditionally resets any active or flushed capture state back to {@link State#IDLE}. */
     public void endFrameOrAbort() {
         consumerPool.endFrame();
+        if (activeSync != null) {
+            activeSync.resetDynamicQuadRing();
+        }
         suppressVanillaDraws = false;
         handStartQuadOffset = 0;
         capturedFrameIndex = -1L;
@@ -227,7 +229,7 @@ public final class DynamicFrameCaptureSession {
         if (state != State.WORLD_3D || activeSync == null || submits == null || submits.isEmpty()) {
             return false;
         }
-        VoxelCRegistrySync sync = activeSync;
+        DynamicCaptureRegistry sync = activeSync;
         if (!sync.dynamicCollectionController().shouldIntercept(DynamicCategory.PARTICLE)) {
             return false;
         }
@@ -272,7 +274,7 @@ public final class DynamicFrameCaptureSession {
         return state == State.FIRST_PERSON_HAND ? DynamicCategory.FIRST_PERSON_HAND : DynamicCategory.ENTITY;
     }
 
-    private static int resolveTextureIdentifierSlot(Minecraft mc, VoxelCRegistrySync sync, Identifier location) {
+    private static int resolveTextureIdentifierSlot(Minecraft mc, DynamicCaptureRegistry sync, Identifier location) {
         if (location == null) {
             return -1;
         }

@@ -105,4 +105,8 @@ public final class ClientLifecycleBus implements ResourceManagerReloadListener {
             participant.onConfigChanged(config);
         }
     }
+
+    List<ClientLifecycleParticipant> participants() {
+        return participants;
+    }
 }

@@ -1,6 +1,6 @@
 package dev.voxelc.adapter.backend.vulkan;
 
-import dev.voxelc.core.vulkan.runtime.ComputeOutputTarget;
+import dev.voxelc.core.rendergraph.ComputeOutputTarget;
 import dev.voxelc.core.vulkan.runtime.ViewportResourceSet;
 import dev.voxelc.core.vulkan.runtime.VulkanHostGraphicsPort;
 import org.junit.jupiter.api.Test;

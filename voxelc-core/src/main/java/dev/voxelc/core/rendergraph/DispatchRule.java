@@ -1,7 +1,6 @@
 package dev.voxelc.core.rendergraph;
 
 import dev.voxelc.core.layout.FrameUniformsLayout;
-import dev.voxelc.core.vulkan.runtime.VulkanFrameExecutor;
 import java.util.Objects;
 
 /**
@@ -117,8 +116,8 @@ public sealed interface DispatchRule permits
         /** Resolves the byte offset in {@code indirectArgs} for {@code hiZMipCount}. */
         public long byteOffset(int hiZMipCount) {
             return switch (kind) {
-                case RASTER_LARRABEE_CUTOUT -> VulkanFrameExecutor.indirectRasterLarrabeeCutoutOffset(hiZMipCount);
-                case PHASE2_TILE_PREFIX_SUM -> VulkanFrameExecutor.indirectPhase2PrefixSumOffset(hiZMipCount);
+                case RASTER_LARRABEE_CUTOUT -> DispatchRule.indirectRasterLarrabeeCutoutOffset(hiZMipCount);
+                case PHASE2_TILE_PREFIX_SUM -> DispatchRule.indirectPhase2PrefixSumOffset(hiZMipCount);
             };
         }
     }
@@ -162,7 +161,7 @@ public sealed interface DispatchRule permits
         public WorkgroupDimensions resolve(int width, int height) {
             requirePositiveViewport(width, height);
             return new WorkgroupDimensions(
-                    VulkanFrameExecutor.clearDispatchGroups(width, height, usesStorageImage), 1, 1);
+                    DispatchRule.clearDispatchGroups(width, height, usesStorageImage), 1, 1);
         }
     }
 
@@ -195,6 +194,32 @@ public sealed interface DispatchRule permits
     /** GPU transfer / fill / update / hardware fast-clear pass (no compute shader dispatch). */
     record Transfer() implements DispatchRule {
         public static final Transfer INSTANCE = new Transfer();
+    }
+
+    /** Computes the workgroup count for {@code clearMain} ({@code localX = 64}). */
+    static int clearDispatchGroups(int width, int height, boolean usesStorageImage) {
+        long count = usesStorageImage
+                ? (long) width * height
+                : (long) FrameUniformsLayout.tileCount(width)
+                        * FrameUniformsLayout.tileCount(height)
+                        * 1024L;
+        return Math.max(1, (int) ((count + 63L) / 64L));
+    }
+
+    /** Returns the byte offset into {@code indirectDispatchArgs} for {@code RASTER_LARRABEE_CUTOUT}. */
+    static long indirectRasterLarrabeeCutoutOffset(int hiZMipCount) {
+        if (hiZMipCount < 0) {
+            throw new IllegalArgumentException("hiZMipCount must be >= 0: " + hiZMipCount);
+        }
+        return (4L + hiZMipCount) * 16L;
+    }
+
+    /** Returns the byte offset into {@code indirectDispatchArgs} for Phase-2 indirect {@code TILE_PREFIX_SUM}. */
+    static long indirectPhase2PrefixSumOffset(int hiZMipCount) {
+        if (hiZMipCount < 0) {
+            throw new IllegalArgumentException("hiZMipCount must be >= 0: " + hiZMipCount);
+        }
+        return (5L + hiZMipCount) * 16L;
     }
 
     private static void requirePositiveViewport(int width, int height) {

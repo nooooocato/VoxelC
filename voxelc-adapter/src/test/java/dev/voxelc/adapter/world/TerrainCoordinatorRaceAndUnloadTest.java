@@ -169,4 +169,77 @@ final class TerrainCoordinatorRaceAndUnloadTest {
                         "installSectionCompileHook", TerrainCoordinator.class, SectionCompileHooks.class));
         assertTrue(TerrainConfig.DEFAULT_MAX_FRUSTUM_DISTANCE > 0);
     }
+
+    @Test
+    void staleEpochWorkerAbortInFinallyNeverDecrementsNewEpochTrackedCount() throws Exception {
+        try (TerrainCoordinator coordinator = new TerrainCoordinator(1, 1024L * 1024L, 16)) {
+            CountDownLatch epoch0InWorker = new CountDownLatch(1);
+            CountDownLatch releaseEpoch0 = new CountDownLatch(1);
+
+            coordinator.submitSection(3, 2, 1, true, false, () -> {
+                epoch0InWorker.countDown();
+                try {
+                    releaseEpoch0.await(5, TimeUnit.SECONDS);
+                } catch (InterruptedException ignored) {
+                }
+                return dummySection(10);
+            });
+            assertTrue(epoch0InWorker.await(5, TimeUnit.SECONDS));
+
+            // World switch advances epoch 0 -> 1
+            long epoch1 = coordinator.onWorldSwitch();
+            assertEquals(1L, epoch1);
+            assertEquals(0, coordinator.currentEpochInFlightCount(),
+                    "Stale Epoch 0 in-flight worker must not count toward Epoch 1 currentEpochInFlightCount");
+            assertEquals(1, coordinator.inFlightCount(),
+                    "Physical worker pool still reports the draining Epoch 0 thread until it exits");
+
+            // Epoch 1 enqueues the SAME section coordinate (3, 2, 1) synchronously (tracked refcount == 1)
+            coordinator.enqueueSectionSync(3, 2, 1, () -> dummySection(20));
+            assertTrue(coordinator.isSectionTracked(3, 2, 1),
+                    "Epoch 1 section must be tracked before Epoch 0 worker unwinds");
+
+            // Release Epoch 0 worker -> aborts in finally block; must NOT decrement Epoch 1's tracked refcount!
+            releaseEpoch0.countDown();
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+            while (coordinator.inFlightCount() > 0 && System.nanoTime() < deadline) {
+                Thread.sleep(1);
+            }
+
+            assertTrue(coordinator.isSectionTracked(3, 2, 1),
+                    "Epoch 0 worker aborting in finally must NEVER corrupt Epoch 1 isSectionTracked");
+            TerrainCoordinator.CompletedSection drained = coordinator.pollSyncUpload();
+            assertNotNull(drained);
+            assertEquals(epoch1, drained.epoch());
+            assertFalse(coordinator.isSectionTracked(3, 2, 1),
+                    "Polling Epoch 1 item should cleanly release Epoch 1 tracking");
+        }
+    }
+
+    @Test
+    void pollingStaleEpochItemsAcrossAllThreeQueuesPreservesNewEpochTracking() {
+        SectionUploadQueues queues = new SectionUploadQueues();
+        CameraSectionPriorityQueue priorityQueue = new CameraSectionPriorityQueue(16);
+        TerrainCoordinator.SectionCoordKey key = new TerrainCoordinator.SectionCoordKey(4, 5, 6);
+
+        // Advance from epoch 0 to epoch 1
+        queues.drainForWorldSwitch(1L, priorityQueue);
+
+        // Epoch 1 marks (4, 5, 6) as tracked (simulating active meshing / queued upload in Epoch 1)
+        queues.incrementTracked(1L, key);
+        assertTrue(queues.isSectionTracked(4, 5, 6));
+
+        // Simulate stale Epoch 0 items slipping into all 3 queues after drainForWorldSwitch
+        SubchunkExtractor.ExtractedSection dummy = dummySection(99);
+        queues.addSyncUpload(new TerrainCoordinator.CompletedSection(4, 5, 6, 0L, 1L, dummy, null));
+        queues.addPriorityUpload(new TerrainCoordinator.CompletedSection(4, 5, 6, 0L, 2L, dummy, null));
+        queues.addBackgroundUpload(new TerrainCoordinator.CompletedSection(4, 5, 6, 0L, 3L, dummy, null));
+
+        // Polling all 3 queues under Epoch 1 discards every stale Epoch 0 item WITHOUT touching Epoch 1 refcount
+        assertNull(queues.pollSyncUpload(1L));
+        assertNull(queues.pollPriorityUpload(1L));
+        assertNull(queues.pollBackgroundUpload(1L, priorityQueue));
+        assertTrue(queues.isSectionTracked(4, 5, 6),
+                "Discarding stale Epoch 0 items must NEVER decrement Epoch 1 tracked count to false");
+    }
 }

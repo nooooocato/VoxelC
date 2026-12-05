@@ -233,4 +233,33 @@ final class DynamicQuadRingAndPoolTrimTest {
             assertTrue(recordedCopies.isEmpty());
         }
     }
+
+    @Test
+    void dynamicQuadRingForwardsBeginFrameToBackendBeforeUploadAndResetClearsQuadCount() {
+        List<String> events = new ArrayList<>();
+        DynamicQuadRingBuffer.DynamicQuadRingBackend backend = new DynamicQuadRingBuffer.DynamicQuadRingBackend() {
+            @Override
+            public void beginFrame(long frameIndex) {
+                events.add("beginFrame:" + frameIndex);
+            }
+
+            @Override
+            public void uploadSlot(int ringSlot, ByteBuffer src, int byteLength) {
+                events.add("uploadSlot:" + ringSlot + ":" + byteLength);
+            }
+        };
+
+        DynamicQuadRingBuffer ring = new DynamicQuadRingBuffer(backend, 8);
+        ring.beginFrame(4L);
+        ring.appendQuadRaw(1f, 2f, 3f, 0, 1f, 0f, 0f, -1, 0f, 1f, 0f, 0,
+                0f, 0f, 1f, 0f, 0f, 1f, 0, 0);
+        assertEquals(GeneralQuadLayout.BYTE_SIZE, ring.flushAndUpload());
+        assertEquals(List.of("beginFrame:4", "uploadSlot:1:80"), events);
+
+        events.clear();
+        ring.reset();
+        assertEquals(0, ring.quadCount());
+        assertEquals(0, ring.flushAndUpload());
+        assertTrue(events.isEmpty(), "reset() must prevent subsequent flushAndUpload from uploading stale quads");
+    }
 }

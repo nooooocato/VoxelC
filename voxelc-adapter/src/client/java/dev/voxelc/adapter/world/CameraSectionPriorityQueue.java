@@ -164,7 +164,7 @@ final class CameraSectionPriorityQueue {
     int removeChunkColumn(
             int chunkX,
             int chunkZ,
-            Consumer<TerrainCoordinator.SectionCoordKey> onRemoved) {
+            Consumer<TerrainCoordinator.QueuedSection> onRemoved) {
         synchronized (lock) {
             int removed = 0;
             var it = queuedByCoord.entrySet().iterator();
@@ -172,10 +172,11 @@ final class CameraSectionPriorityQueue {
                 var e = it.next();
                 TerrainCoordinator.SectionCoordKey k = e.getKey();
                 if (k.x() == chunkX && k.z() == chunkZ) {
+                    TerrainCoordinator.QueuedSection removedItem = e.getValue();
                     it.remove();
                     removed++;
                     if (onRemoved != null) {
-                        onRemoved.accept(k);
+                        onRemoved.accept(removedItem);
                     }
                 }
             }
@@ -191,13 +192,13 @@ final class CameraSectionPriorityQueue {
             int budget,
             long currentEpoch,
             BooleanSupplier closedSupplier,
-            Consumer<TerrainCoordinator.SectionCoordKey> onRemovedKey) {
+            Consumer<TerrainCoordinator.QueuedSection> onRemovedItem) {
         synchronized (lock) {
             drainIngressIntoHeap(currentEpoch);
             if (queuedByCoord.size() > maxQueuedSections) {
-                trimAndRebuildHeap(currentEpoch, onRemovedKey);
+                trimAndRebuildHeap(currentEpoch, onRemovedItem);
             } else if (heapNeedsResort && !backgroundHeap.isEmpty()) {
-                rebuildHeapFromLiveEntries(currentEpoch, onRemovedKey);
+                rebuildHeapFromLiveEntries(currentEpoch, onRemovedItem);
             }
             if (closedSupplier.getAsBoolean() || budget <= 0) {
                 return List.of();
@@ -217,8 +218,8 @@ final class CameraSectionPriorityQueue {
                 if (!queuedByCoord.remove(key, current)) {
                     continue;
                 }
-                if (onRemovedKey != null) {
-                    onRemovedKey.accept(key);
+                if (onRemovedItem != null) {
+                    onRemovedItem.accept(current);
                 }
                 if (isStaleSection(current.sectionX(), current.sectionZ())) {
                     continue;
@@ -241,8 +242,8 @@ final class CameraSectionPriorityQueue {
 
     private void rebuildHeapFromLiveEntries(
             long currentEpoch,
-            Consumer<TerrainCoordinator.SectionCoordKey> onRemovedKey) {
-        List<TerrainCoordinator.QueuedSection> live = collectLiveEntriesAndPruneStale(currentEpoch, onRemovedKey);
+            Consumer<TerrainCoordinator.QueuedSection> onRemovedItem) {
+        List<TerrainCoordinator.QueuedSection> live = collectLiveEntriesAndPruneStale(currentEpoch, onRemovedItem);
         backgroundHeap.clear();
         backgroundHeap.addAll(live);
         heapNeedsResort = false;
@@ -250,16 +251,16 @@ final class CameraSectionPriorityQueue {
 
     private void trimAndRebuildHeap(
             long currentEpoch,
-            Consumer<TerrainCoordinator.SectionCoordKey> onRemovedKey) {
-        List<TerrainCoordinator.QueuedSection> live = collectLiveEntriesAndPruneStale(currentEpoch, onRemovedKey);
+            Consumer<TerrainCoordinator.QueuedSection> onRemovedItem) {
+        List<TerrainCoordinator.QueuedSection> live = collectLiveEntriesAndPruneStale(currentEpoch, onRemovedItem);
         if (live.size() > maxQueuedSections) {
             live.sort(backgroundComparator());
             for (int i = maxQueuedSections, n = live.size(); i < n; i++) {
                 TerrainCoordinator.QueuedSection dropped = live.get(i);
                 TerrainCoordinator.SectionCoordKey key = new TerrainCoordinator.SectionCoordKey(
                         dropped.sectionX(), dropped.sectionY(), dropped.sectionZ());
-                if (queuedByCoord.remove(key, dropped) && onRemovedKey != null) {
-                    onRemovedKey.accept(key);
+                if (queuedByCoord.remove(key, dropped) && onRemovedItem != null) {
+                    onRemovedItem.accept(dropped);
                 }
             }
             live = live.subList(0, maxQueuedSections);
@@ -271,14 +272,14 @@ final class CameraSectionPriorityQueue {
 
     private List<TerrainCoordinator.QueuedSection> collectLiveEntriesAndPruneStale(
             long currentEpoch,
-            Consumer<TerrainCoordinator.SectionCoordKey> onRemovedKey) {
+            Consumer<TerrainCoordinator.QueuedSection> onRemovedItem) {
         List<TerrainCoordinator.QueuedSection> live = new ArrayList<>(queuedByCoord.size());
         for (TerrainCoordinator.QueuedSection item : queuedByCoord.values()) {
             if (item.epoch() != currentEpoch || isStaleSection(item.sectionX(), item.sectionZ())) {
                 TerrainCoordinator.SectionCoordKey key = new TerrainCoordinator.SectionCoordKey(
                         item.sectionX(), item.sectionY(), item.sectionZ());
-                if (queuedByCoord.remove(key, item) && onRemovedKey != null) {
-                    onRemovedKey.accept(key);
+                if (queuedByCoord.remove(key, item) && onRemovedItem != null) {
+                    onRemovedItem.accept(item);
                 }
             } else {
                 live.add(item);
@@ -292,7 +293,7 @@ final class CameraSectionPriorityQueue {
             int startIndex,
             LongSupplier epochSupplier,
             BooleanSupplier closedSupplier,
-            Consumer<TerrainCoordinator.SectionCoordKey> onNewKey) {
+            Consumer<TerrainCoordinator.QueuedSection> onNewItem) {
         synchronized (lock) {
             long currentEpoch = epochSupplier.getAsLong();
             for (int i = startIndex; i < batch.size(); i++) {
@@ -303,8 +304,8 @@ final class CameraSectionPriorityQueue {
                 TerrainCoordinator.SectionCoordKey key =
                         new TerrainCoordinator.SectionCoordKey(item.sectionX(), item.sectionY(), item.sectionZ());
                 if (queuedByCoord.putIfAbsent(key, item) == null) {
-                    if (onNewKey != null) {
-                        onNewKey.accept(key);
+                    if (onNewItem != null) {
+                        onNewItem.accept(item);
                     }
                     backgroundHeap.add(item);
                 }

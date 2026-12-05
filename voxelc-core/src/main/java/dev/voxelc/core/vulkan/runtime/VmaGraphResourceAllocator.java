@@ -3,6 +3,7 @@ package dev.voxelc.core.vulkan.runtime;
 import dev.voxelc.core.rendergraph.CanonicalResource;
 import dev.voxelc.core.rendergraph.RenderResourceRegistry;
 import dev.voxelc.core.rendergraph.ResourceSpec;
+import dev.voxelc.core.rendergraph.ViewportSizing;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import org.lwjgl.vulkan.VK10;

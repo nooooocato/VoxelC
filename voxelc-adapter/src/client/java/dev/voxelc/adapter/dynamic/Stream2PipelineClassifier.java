@@ -11,9 +11,8 @@ import com.mojang.renderpearl.api.pipeline.RenderPipeline;
 import com.mojang.renderpearl.api.textures.GpuTextureView;
 import com.mojang.renderpearl.api.vertex.VertexFormat;
 import dev.voxelc.adapter.backend.vulkan.RenderpearlHandleUnwrapper;
-import dev.voxelc.adapter.mixin.RenderSetupAccessor;
-import dev.voxelc.adapter.mixin.RenderTypeAccessor;
-import dev.voxelc.adapter.render.VoxelCRegistrySync;
+import dev.voxelc.adapter.mixin.accessor.RenderSetupAccessor;
+import dev.voxelc.adapter.mixin.accessor.RenderTypeAccessor;
 import dev.voxelc.api.host.HostModelPort.DynamicCategory;
 import dev.voxelc.core.VoxelCCore;
 import dev.voxelc.core.layout.GeneralQuadLayout;
@@ -102,7 +101,7 @@ public final class Stream2PipelineClassifier {
 
     /** Classifies {@code renderType} for {@code renderer}, hitting zero-alloc cache across frames. */
     public BatchConfig classify(
-            VoxelCRegistrySync sync,
+            DynamicCaptureRegistry sync,
             DynamicCategory category,
             FeatureRenderer<?> renderer,
             RenderType renderType,
@@ -161,7 +160,7 @@ public final class Stream2PipelineClassifier {
     }
 
     private BatchConfig computeRenderTypeConfig(
-            VoxelCRegistrySync sync, FeatureRenderer<?> renderer, RenderType renderType, String phaseName) {
+            DynamicCaptureRegistry sync, FeatureRenderer<?> renderer, RenderType renderType, String phaseName) {
         if (renderType.isOutline()) {
             logPipelineDecisionOnce(phaseName, renderer, renderType, "REJECTED(outline)", null);
             return null;
@@ -308,7 +307,7 @@ public final class Stream2PipelineClassifier {
         return GeneralQuadLayout.ALPHA_CUTOFF_0_1;
     }
 
-    private static int resolveRenderTypeSampler0Slot(VoxelCRegistrySync sync, RenderType renderType) {
+    private static int resolveRenderTypeSampler0Slot(DynamicCaptureRegistry sync, RenderType renderType) {
         Minecraft mc = Minecraft.getInstance();
         if (mc == null || mc.getTextureManager() == null || mc.gameRenderer == null) {
             return -1;

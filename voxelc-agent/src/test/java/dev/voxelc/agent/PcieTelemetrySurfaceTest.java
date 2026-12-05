@@ -1,9 +1,10 @@
 package dev.voxelc.agent;
 
+import dev.voxelc.agent.analysis.BandwidthEstimator;
+import dev.voxelc.agent.inspector.MetricsJsonSerializer;
 import dev.voxelc.api.DebugViewMode;
 import dev.voxelc.api.FrameTelemetryRecord;
 import dev.voxelc.api.HardwareSnapshot;
-import dev.voxelc.agent.inspector.MetricsJsonSerializer;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;

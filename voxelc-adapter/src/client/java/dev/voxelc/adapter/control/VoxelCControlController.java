@@ -391,6 +391,18 @@ public final class VoxelCControlController implements ControlHostBridge {
         throw new IllegalArgumentException("Expected integer for " + key);
     }
 
+    /**
+     * Returns whether the real-time Vanilla pixel-diff heatmap is active:
+     * active only in {@link DebugViewMode#SHADED} when F10 is toggled ON.
+     * {@link DebugViewMode#WHITE_AO} always renders pure VoxelC White AO.
+     */
+    public static boolean isDiffCompareActive(DebugViewMode mode, TerrainConfig config) {
+        if (mode == null || config == null) {
+            return false;
+        }
+        return mode == DebugViewMode.SHADED && config.suppressVanillaFullBlocks();
+    }
+
     private static float requireFloat(String key, Object value) {
         if (value instanceof Number n) {
             return n.floatValue();

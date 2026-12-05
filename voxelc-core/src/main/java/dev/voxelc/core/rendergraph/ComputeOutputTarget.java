@@ -1,4 +1,4 @@
-package dev.voxelc.core.vulkan.runtime;
+package dev.voxelc.core.rendergraph;
 
 import org.lwjgl.vulkan.VK10;
 
@@ -43,28 +43,6 @@ public record ComputeOutputTarget(
             throw new IllegalArgumentException("ComputeOutputTarget image and view handles must be non-zero");
         }
         Objects.requireNonNull(colorPrecision, "colorPrecision");
-    }
-
-    /**
-     * Creates an internal VMA fallback target from {@link ViewportResourceSet}.
-     *
-     * @param vr                allocated viewport resources
-     * @param imagesInitialized whether internal viewport images have already been initialized
-     * @param colorPrecision    color precision of the internal target
-     * @return internal fallback {@link ComputeOutputTarget}
-     */
-    public static ComputeOutputTarget fromViewportResources(
-            ViewportResourceSet vr,
-            boolean imagesInitialized,
-            ColorPrecision colorPrecision) {
-        Objects.requireNonNull(vr, "vr");
-        return internalFallback(
-                vr.images().overlayColor().image(),
-                vr.images().overlayColor().fullView(),
-                vr.images().overlayDepth().image(),
-                vr.images().overlayDepth().fullView(),
-                imagesInitialized,
-                colorPrecision);
     }
 
     /**

@@ -1,4 +1,4 @@
-package dev.voxelc.adapter.mixin;
+package dev.voxelc.adapter.mixin.accessor;
 
 import net.minecraft.client.renderer.rendertype.RenderSetup;
 import net.minecraft.client.renderer.rendertype.RenderType;

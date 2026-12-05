@@ -201,7 +201,7 @@ public final class ClientFramePipeline implements AutoCloseable {
     public boolean hasPendingSections() {
         return terrainCoordinator.queuedCount() > 0
                 || terrainCoordinator.pendingUploadCount() > 0
-                || terrainCoordinator.inFlightCount() > 0;
+                || terrainCoordinator.currentEpochInFlightCount() > 0;
     }
 
     public boolean isTerrainReadyForTakeover() {
@@ -665,6 +665,7 @@ public final class ClientFramePipeline implements AutoCloseable {
         long nextEpoch = terrainCoordinator.onWorldSwitch();
         dynamicCaptureSession.endFrameOrAbort();
         dynamicCaptureSession.invalidateCache();
+        gpuSession.registrySync().resetDynamicQuadRing();
         assetContext.reload(null, null, null);
         gpuSession.registrySync().clearOnResourceReload(frameIndex);
         skyAndCloudExtractor.invalidateTextureSlots();

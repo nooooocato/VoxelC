@@ -1,4 +1,4 @@
-package dev.voxelc.agent;
+package dev.voxelc.agent.analysis;
 
 import dev.voxelc.api.FrameTelemetryRecord;
 

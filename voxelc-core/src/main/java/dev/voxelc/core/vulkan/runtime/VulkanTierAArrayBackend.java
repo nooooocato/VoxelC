@@ -1,6 +1,7 @@
 package dev.voxelc.core.vulkan.runtime;
 
 import dev.voxelc.core.material.TierATextureArrayPoolManager;
+import dev.voxelc.core.rendergraph.DeferredCloseQueue;
 import org.lwjgl.vulkan.VkCommandBuffer;
 
 import java.nio.ByteBuffer;

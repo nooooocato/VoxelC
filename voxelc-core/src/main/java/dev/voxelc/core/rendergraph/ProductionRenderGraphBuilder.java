@@ -5,7 +5,6 @@ import dev.voxelc.core.arena.ArenaPoolId;
 import dev.voxelc.core.telemetry.VulkanTimestampProfiler;
 import dev.voxelc.core.vulkan.compute.ComputePassId;
 import dev.voxelc.core.vulkan.compute.DescriptorPlan;
-import dev.voxelc.core.vulkan.runtime.ViewportSizing;
 import java.util.ArrayList;
 import java.util.EnumMap;
 import java.util.List;

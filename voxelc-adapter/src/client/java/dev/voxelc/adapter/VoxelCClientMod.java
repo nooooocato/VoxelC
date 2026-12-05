@@ -1,9 +1,6 @@
 package dev.voxelc.adapter;
 
-import dev.voxelc.adapter.render.FrameContext;
-import dev.voxelc.api.DebugViewMode;
 import dev.voxelc.core.VoxelCCore;
-import dev.voxelc.core.config.TerrainConfig;
 import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientLevelEvents;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
@@ -33,14 +30,5 @@ public final class VoxelCClientMod implements ClientModInitializer {
         resourceLoader.registerReloadListener(reloadListenerId, runtime.lifecycleBus());
         resourceLoader.addListenerOrdering(ResourceReloaderKeys.Client.ATLAS, reloadListenerId);
         resourceLoader.addListenerOrdering(ResourceReloaderKeys.Client.MODELS, reloadListenerId);
-    }
-
-    /**
-     * Returns whether the real-time Vanilla pixel-diff heatmap is active:
-     * active only in {@link DebugViewMode#SHADED} when F10 is toggled ON.
-     * {@link DebugViewMode#WHITE_AO} always renders pure VoxelC White AO.
-     */
-    public static boolean isDiffCompareActive(DebugViewMode mode, TerrainConfig config) {
-        return FrameContext.isDiffCompareActive(mode, config);
     }
 }

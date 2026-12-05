@@ -53,7 +53,7 @@ class AdaptiveParameterSolverTest {
         assertEquals(8, solved.microCutoutMaxPixels());
         assertEquals(256, solved.heavyTileChunkQuads());
         assertEquals(12, solved.rasterBatchSize());
-        assertEquals(4, solved.translucentBatchSize());
+        assertEquals(8, solved.translucentBatchSize());
         assertFalse(solved.useSharedInt64Atomics());
     }
 

@@ -1,5 +1,6 @@
 module material_eval;
 
+import common.config;
 import common.v2_types;
 
 // Material UV evaluation, D4 symmetry transforms, 16x16 CutoutAlphaMask testing,
@@ -240,9 +241,10 @@ public float4 sampleTierBColorGrad(
     Sampler2D<float4> g_Textures[],
     float2 uv,
     float2 dx,
-    float2 dy)
+    float2 dy,
+    bool staticPass = false)
 {
-    if (slot == 0u)
+    if ((staticPass && kEnableStaticBindless == 0u) || slot == 0u)
     {
         return blockAtlas.SampleGrad(uv, dx, dy);
     }
@@ -254,9 +256,10 @@ public float4 sampleTierBColorLevel(
     Sampler2D<float4> blockAtlas,
     Sampler2D<float4> g_Textures[],
     float2 uv,
-    float level)
+    float level,
+    bool staticPass = false)
 {
-    if (slot == 0u)
+    if ((staticPass && kEnableStaticBindless == 0u) || slot == 0u)
     {
         return blockAtlas.SampleLevel(uv, level);
     }
@@ -319,6 +322,25 @@ struct RgbaColorTap : IColorChannelTap<float4>
     static float4 blendTap(float4 a, float4 b, float t) { return lerp(a, b, t); }
 }
 
+struct StaticRgbaColorTap : IColorChannelTap<float4>
+{
+    static float4 tapB(
+        uint slot, Sampler2D<float4> blockAtlas, Sampler2D<float4> g_Textures[],
+        float2 uv, float2 dx, float2 dy)
+    {
+        return sampleTierBColorGrad(slot, blockAtlas, g_Textures, uv, dx, dy, true);
+    }
+
+    static float4 tapA(
+        uint poolId, Sampler2DArray<float4> g_ColorArrays[],
+        float2 uv, uint layer, float2 dx, float2 dy)
+    {
+        return g_ColorArrays[NonUniformResourceIndex(poolId)].SampleGrad(float3(uv, float(layer)), dx, dy);
+    }
+
+    static float4 blendTap(float4 a, float4 b, float t) { return lerp(a, b, t); }
+}
+
 struct AlphaOnlyTap : IColorChannelTap<float>
 {
     static float tapB(
@@ -344,7 +366,7 @@ T sampleTieredGradCore<T, TTap : IColorChannelTap<T>>(
     float2 localUv, float2 localDx, float2 localDy,
     float2 atlasUv, float2 atlasDx, float2 atlasDy)
 {
-    if (isTierBHandle(texHandle))
+    if (kEnableTierATextures == 0u || isTierBHandle(texHandle))
     {
         let slot = getTierBBindlessSlot(texHandle);
         var uvA = atlasUv;
@@ -384,12 +406,13 @@ public float4 sampleTieredColorStaticGrad(
     uint texHandle,
     Sampler2D<float4> blockAtlas, Sampler2D<float4> g_Textures[], Sampler2DArray<float4> g_ColorArrays[],
     float2 localUv, float2 localDx, float2 localDy,
-    float2 atlasUv, float2 atlasDx, float2 atlasDy)
+    float2 atlasUv, float2 atlasDx, float2 atlasDy,
+    bool staticPass = false)
 {
-    if (isTierBHandle(texHandle))
+    if (kEnableTierATextures == 0u || isTierBHandle(texHandle))
     {
         return sampleTierBColorGrad(
-            getTierBBindlessSlot(texHandle), blockAtlas, g_Textures, atlasUv, atlasDx, atlasDy);
+            getTierBBindlessSlot(texHandle), blockAtlas, g_Textures, atlasUv, atlasDx, atlasDy, staticPass);
     }
     let poolId = getTierAPoolId(texHandle);
     let baseLayer = getTierABaseLayer(texHandle);
@@ -401,8 +424,15 @@ public float4 sampleTieredColorGrad(
     uint texHandle, uint animSlot, StructuredBuffer<DynamicAnimFrame> animFrames,
     Sampler2D<float4> blockAtlas, Sampler2D<float4> g_Textures[], Sampler2DArray<float4> g_ColorArrays[],
     float2 localUv, float2 localDx, float2 localDy,
-    float2 atlasUv, float2 atlasDx, float2 atlasDy)
+    float2 atlasUv, float2 atlasDx, float2 atlasDy,
+    bool staticPass = false)
 {
+    if (staticPass)
+    {
+        return sampleTieredGradCore<float4, StaticRgbaColorTap>(
+            texHandle, animSlot, animFrames, blockAtlas, g_Textures, g_ColorArrays,
+            localUv, localDx, localDy, atlasUv, atlasDx, atlasDy);
+    }
     return sampleTieredGradCore<float4, RgbaColorTap>(
         texHandle, animSlot, animFrames, blockAtlas, g_Textures, g_ColorArrays,
         localUv, localDx, localDy, atlasUv, atlasDx, atlasDy);
@@ -430,7 +460,7 @@ public float4 sampleTieredColorLevel(
     float2 atlasUv,
     float level)
 {
-    if (isTierBHandle(texHandle))
+    if (kEnableTierATextures == 0u || isTierBHandle(texHandle))
     {
         let slot = getTierBBindlessSlot(texHandle);
         var uvA = atlasUv;
@@ -482,7 +512,7 @@ public float sampleTieredAlphaGrad(
     float2 atlasDx,
     float2 atlasDy)
 {
-    if (alphaTexHandle != ALPHA_HANDLE_NONE && !isTierBHandle(alphaTexHandle))
+    if (kEnableTierATextures != 0u && alphaTexHandle != ALPHA_HANDLE_NONE && !isTierBHandle(alphaTexHandle))
     {
         uint poolId;
         uint layerA;
@@ -520,7 +550,7 @@ public float sampleTieredAlphaLevel(
     float2 atlasUv,
     float level)
 {
-    if (alphaTexHandle != ALPHA_HANDLE_NONE && !isTierBHandle(alphaTexHandle))
+    if (kEnableTierATextures != 0u && alphaTexHandle != ALPHA_HANDLE_NONE && !isTierBHandle(alphaTexHandle))
     {
         uint poolId;
         uint layerA;

@@ -473,6 +473,62 @@ final class PhysicalCutoutLodClassifierTest {
         assertFalse(StaticGeneralLodSidecarLayout.canStretch(redX3.lodMeta()));
     }
 
+    @Test
+    void computesShellDepthFromModelPrototypeCubeVolumetricEvenWhenClassificationFlagIsFalse() {
+        int[] palette = new int[256];
+        Arrays.fill(palette, 0xFFFFFFFF);
+        SubchunkExtractor.BlockClassification unflaggedLeaf = new SubchunkExtractor.BlockClassification(
+                false, false, FluidQuadExtractor.FluidKind.NONE, 0f, 1.0f, true, true,
+                0xFFFFFFFF, 0f, 0f, false, 0, true, false);
+        SubchunkExtractor.SubchunkSource source = new SubchunkExtractor.SubchunkSource() {
+            @Override
+            public SubchunkExtractor.BlockClassification classify(int x, int y, int z) {
+                if (x >= 2 && x <= 6 && y >= 2 && y <= 6 && z >= 2 && z <= 6) {
+                    return unflaggedLeaf;
+                }
+                return SubchunkExtractor.BlockClassification.AIR;
+            }
+
+            @Override
+            public ModelPrototype modelPrototype(int x, int y, int z) {
+                if (x >= 2 && x <= 6 && y >= 2 && y <= 6 && z >= 2 && z <= 6) {
+                    return ModelPrototype.CUBE_VOLUMETRIC;
+                }
+                return ModelPrototype.UNKNOWN;
+            }
+
+            @Override
+            public int samplePackedLight(int x, int y, int z) {
+                return 0xF0;
+            }
+
+            @Override
+            public dev.voxelc.core.meshing.SectionSnapshot.FaceMaterial resolveSolidFaceMaterial(
+                    int x, int y, int z, QuadDirection dir) {
+                return new dev.voxelc.core.meshing.SectionSnapshot.FaceMaterial(1, 0, false);
+            }
+
+            @Override
+            public List<SubchunkExtractor.StaticModelQuad> extractStaticModelQuads(int x, int y, int z) {
+                if (x == 4 && y == 4 && z == 4) {
+                    return List.of(unitQuad(x, y, z, QuadDirection.EAST, GeneralQuadLayout.LAYER_CUTOUT, false));
+                }
+                return List.of();
+            }
+
+            @Override
+            public boolean shouldRenderFluidFace(int x, int y, int z, QuadDirection dir) {
+                return false;
+            }
+        };
+
+        CompiledLodTable table = MicroLodGsonLoader.shared().activeTable();
+        int shell2 = table.ruleNameToSlot().get("leaves_shell_2");
+        SubchunkExtractor.ExtractedSection res = SubchunkExtractor.extract(source, palette);
+        assertEquals(1, res.stream1Quads().size());
+        assertEquals(shell2, StaticGeneralLodSidecarLayout.lodProfileId(res.stream1LodSidecars().getFirst().lodMeta()));
+    }
+
     private static StaticGeneralLodSidecarLayout.StaticGeneralLodSidecar sidecarAt(
             List<GeneralQuadLayout.GeneralQuad> quads,
             List<StaticGeneralLodSidecarLayout.StaticGeneralLodSidecar> sidecars,

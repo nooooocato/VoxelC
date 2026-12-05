@@ -43,12 +43,12 @@ struct SetupGeneralAlbedoSampler : IGeneralAlbedoSampler
         float2 quadLocalUv, float2 quadLocalDx, float2 quadLocalDy,
         float2 texUv, float2 dtexDx, float2 dtexDy)
     {
-        return sampleTierBColorGrad(texSlot, uBlockAtlas, g_Textures, texUv, dtexDx, dtexDy);
+        return sampleTierBColorGrad(texSlot, uBlockAtlas, g_Textures, texUv, dtexDx, dtexDy, true);
     }
 
     float4 sampleLevel(float2 quadLocalUv, float2 texUv, float level)
     {
-        return sampleTierBColorLevel(texSlot, uBlockAtlas, g_Textures, texUv, level);
+        return sampleTierBColorLevel(texSlot, uBlockAtlas, g_Textures, texUv, level, true);
     }
 }
 

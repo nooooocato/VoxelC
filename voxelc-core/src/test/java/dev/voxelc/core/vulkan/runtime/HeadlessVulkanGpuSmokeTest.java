@@ -201,20 +201,22 @@ final class HeadlessVulkanGpuSmokeTest {
 
             Map<ComputePassId, byte[]> spirvByPass = new EnumMap<>(ComputePassId.class);
             VirtualShaderOverlay overlay = BackendConfigGenerator.generateOverlay(activeProfile);
+            String liveTranslucentBatch = gpu.maxSharedMemoryBytes >= 49_152 ? "8" : "4";
             byte[] diagTranslucentSpirv;
             try (ShaderCompilerBackend compiler = SharedTestShaderCompiler.backend()) {
                 for (ComputePassId pass : ComputePassId.values()) {
                     String mod = pass.shaderPath().endsWith(".slang")
                             ? pass.shaderPath().substring(0, pass.shaderPath().length() - ".slang".length())
                             : pass.shaderPath();
+                    Map<String, String> macros = new java.util.HashMap<>(pass.compileMacros());
+                    macros.put("TRANSLUCENT_BATCH_SIZE", liveTranslucentBatch);
                     CompiledArtifact artifact = compiler.compile(CompileRequest.classpath(
                             mod, pass.entryPoint(), ShaderStage.COMPUTE,
-                            ShaderCompileOptions.spirv15(pass.compileMacros(), overlay)));
+                            ShaderCompileOptions.spirv15(macros, overlay)));
                     spirvByPass.put(pass, artifact.bytecode());
                 }
                 VirtualShaderOverlay diagOverlay = BackendConfigGenerator.generateOverlay(BackendProfile.BASELINE_SSBO);
-                Map<String, String> diagMacros = Map.of(
-                        "TRANSLUCENT_BATCH_SIZE", gpu.maxSharedMemoryBytes >= 65_536 ? "8" : "4");
+                Map<String, String> diagMacros = Map.of("TRANSLUCENT_BATCH_SIZE", liveTranslucentBatch);
                 diagTranslucentSpirv = compiler.compile(CompileRequest.classpath(
                         "passes/raster_translucent",
                         ComputePassId.RASTER_TRANSLUCENT.entryPoint(),

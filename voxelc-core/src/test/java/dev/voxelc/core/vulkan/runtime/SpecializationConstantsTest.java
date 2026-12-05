@@ -27,16 +27,20 @@ class SpecializationConstantsTest {
 
     @Test
     void buildsVkSpecializationInfoWithExpectedEntriesAndLittleEndianData() {
-        SpecializationConstants constants = new SpecializationConstants(512, true, false, true);
+        SpecializationConstants constants = new SpecializationConstants(512, true, false, true, true, true);
         assertEquals(512, constants.heavyTileChunkQuads());
         assertTrue(constants.enableCutoutAlphaMask());
         assertTrue(constants.enableDiagCounters());
+        assertTrue(constants.enableTierATextures());
+        assertTrue(constants.enableStaticBindless());
         assertFalse(SpecializationConstants.DEFAULT.enableDiagCounters());
+        assertFalse(SpecializationConstants.DEFAULT.enableTierATextures());
+        assertFalse(SpecializationConstants.DEFAULT.enableStaticBindless());
 
         try (MemoryStack stack = MemoryStack.stackPush()) {
             VkSpecializationInfo info = constants.toVkSpecializationInfo(stack);
-            assertEquals(4, info.mapEntryCount());
-            assertEquals(16, info.dataSize());
+            assertEquals(6, info.mapEntryCount());
+            assertEquals(24, info.dataSize());
 
             var entries = info.pMapEntries();
             assertEquals(SpecializationConstants.ID_HEAVY_TILE_CHUNK_QUADS, entries.get(0).constantID());
@@ -55,16 +59,28 @@ class SpecializationConstantsTest {
             assertEquals(12, entries.get(3).offset());
             assertEquals(4L, entries.get(3).size());
 
+            assertEquals(SpecializationConstants.ID_ENABLE_TIER_A_TEXTURES, entries.get(4).constantID());
+            assertEquals(16, entries.get(4).offset());
+            assertEquals(4L, entries.get(4).size());
+
+            assertEquals(SpecializationConstants.ID_ENABLE_STATIC_BINDLESS, entries.get(5).constantID());
+            assertEquals(20, entries.get(5).offset());
+            assertEquals(4L, entries.get(5).size());
+
             ByteBuffer data = info.pData().order(ByteOrder.LITTLE_ENDIAN);
             assertEquals(512, data.getInt(0));
             assertEquals(1, data.getInt(4));
             assertEquals(0, data.getInt(8));
             assertEquals(1, data.getInt(12));
+            assertEquals(1, data.getInt(16));
+            assertEquals(1, data.getInt(20));
         }
 
         assertThrows(IllegalArgumentException.class, () -> new SpecializationConstants(0, true, false));
         assertEquals(256, SpecializationConstants.from(HardwareSnapshot.UNKNOWN, true, false).heavyTileChunkQuads());
         assertTrue(SpecializationConstants.from(HardwareSnapshot.UNKNOWN, true, false, true).enableDiagCounters());
+        assertFalse(SpecializationConstants.from(HardwareSnapshot.UNKNOWN, true, false, true).enableTierATextures());
+        assertFalse(SpecializationConstants.from(HardwareSnapshot.UNKNOWN, true, false, true).enableStaticBindless());
     }
 
     @Test
@@ -91,6 +107,26 @@ class SpecializationConstantsTest {
             assertTrue(larrabeeCutoutSpecIds.contains(SpecializationConstants.ID_ENABLE_DIAG_COUNTERS),
                     "rasterLarrabeeCutoutMain must emit SpecId 3 for kEnableDiagCounters, found: "
                             + larrabeeCutoutSpecIds);
+
+            CompiledArtifact blitVoxel = backend.compile(CompileRequest.classpath(
+                    "passes/blit_voxel", "blitVoxelMain", ShaderCompileOptions.spirv15()));
+            Set<Integer> blitVoxelSpecIds = SpirvTestAssertions.extractSpecConstantIds(blitVoxel.bytecode());
+            assertTrue(blitVoxelSpecIds.contains(SpecializationConstants.ID_ENABLE_TIER_A_TEXTURES),
+                    "blitVoxelMain must emit SpecId 4 for kEnableTierATextures, found: " + blitVoxelSpecIds);
+            assertTrue(blitVoxelSpecIds.contains(SpecializationConstants.ID_ENABLE_STATIC_BINDLESS),
+                    "blitVoxelMain must emit SpecId 5 for kEnableStaticBindless, found: " + blitVoxelSpecIds);
+
+            CompiledArtifact quadSetupGeneral = backend.compile(CompileRequest.classpath(
+                    "passes/quad_setup_general", "quadSetupGeneralMain", ShaderCompileOptions.spirv15()));
+            Set<Integer> setupGeneralSpecIds = SpirvTestAssertions.extractSpecConstantIds(quadSetupGeneral.bytecode());
+            assertTrue(setupGeneralSpecIds.contains(SpecializationConstants.ID_ENABLE_STATIC_BINDLESS),
+                    "quadSetupGeneralMain must emit SpecId 5 for kEnableStaticBindless, found: " + setupGeneralSpecIds);
+
+            CompiledArtifact translucent = backend.compile(CompileRequest.classpath(
+                    "passes/raster_translucent", "rasterTranslucentMain", ShaderCompileOptions.spirv15()));
+            Set<Integer> translucentSpecIds = SpirvTestAssertions.extractSpecConstantIds(translucent.bytecode());
+            assertTrue(translucentSpecIds.contains(SpecializationConstants.ID_ENABLE_TIER_A_TEXTURES),
+                    "rasterTranslucentMain must emit SpecId 4 for kEnableTierATextures, found: " + translucentSpecIds);
 
             String diagProbeSource = """
                     module test_diag_spec_probe;

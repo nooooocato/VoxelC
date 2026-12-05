@@ -16,6 +16,7 @@ import dev.voxelc.api.HardwareSnapshot;
 import dev.voxelc.api.host.HostGraphicsPort;
 import dev.voxelc.core.hardware.AdaptiveParameterSolver;
 import dev.voxelc.core.hardware.CapabilityEvaluator;
+import dev.voxelc.core.hardware.GpuArchitectureTier;
 import dev.voxelc.core.hardware.OpenClDeviceInfo;
 import dev.voxelc.core.hardware.OpenClDeviceProber;
 import dev.voxelc.core.hardware.VulkanOpenClDeviceMatcher;
@@ -431,6 +432,9 @@ public final class RenderpearlVulkanBackendPort implements VulkanHostGraphicsPor
             boolean samplerFilterMinmax = false;
             boolean fastHalf = false;
             boolean r32SfloatStorageImage = true;
+            GpuArchitectureTier architectureTier = GpuArchitectureTier.OTHER;
+            boolean imageInt64Atomics = (fs.isPresent() && fs.get().contains(VoxelCFeatureSets.IMAGE_INT64_ATOMICS))
+                    || hasFeature(features, "VK_EXT_shader_image_atomic_int64");
             HardwareSnapshot hwSnapshot = HardwareSnapshot.UNKNOWN;
             Optional<AdaptiveParameterSolver.SolvedParameters> solvedOpt = Optional.empty();
             int minSubgroupSize = 32;
@@ -447,11 +451,14 @@ public final class RenderpearlVulkanBackendPort implements VulkanHostGraphicsPor
                     r32SfloatStorageImage = vkInfo.r32SfloatStorageImage();
                     minSubgroupSize = vkInfo.minSubgroupSize();
                     maxSubgroupSize = vkInfo.maxSubgroupSize();
+                    imageInt64Atomics = imageInt64Atomics
+                            || vkInfo.extensions().contains("VK_EXT_shader_image_atomic_int64");
                     List<OpenClDeviceInfo> clDevices = source.probeOpenClDevices();
                     VulkanOpenClDeviceMatcher.MatchResult match =
                             VulkanOpenClDeviceMatcher.match(vkInfo, clDevices);
                     AdaptiveParameterSolver.SolvedParameters solved =
                             AdaptiveParameterSolver.solve(vkInfo, match.matchedDevice());
+                    architectureTier = solved.architectureTier();
                     hwSnapshot = solved.toHardwareSnapshot(vkInfo);
                     solvedOpt = Optional.of(solved);
                 }
@@ -468,6 +475,8 @@ public final class RenderpearlVulkanBackendPort implements VulkanHostGraphicsPor
                             .subgroupSizeControl(subgroupControl)
                             .samplerFilterMinmax(samplerFilterMinmax)
                             .fastHalf(fastHalf)
+                            .architectureTier(architectureTier)
+                            .imageInt64Atomics(imageInt64Atomics)
                             .r32SfloatStorageImage(r32SfloatStorageImage)
                             .build()
             );

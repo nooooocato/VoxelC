@@ -10,8 +10,9 @@ import common.shading_common;
 import common.debug_shading;
 
 // Pass 5: Deferred-Shading Batched 4-Layer K-Buffer for Bin 1 Translucent (Spec 3.4 & 4.4).
-// Processes one 16x16 quarter-tile (256 px) per workgroup within ~9.5 KiB shared mem:
-//   g_TileDepth[256] (1K) + g_KDepth[4][256] (4K) + g_KPrimId[4][256] (4K, storing quadIdx).
+// Processes one 16x16 quarter-tile (256 px) per workgroup within ~8.5 KiB shared mem:
+//   g_KDepth[4][256] (4K) + g_KPrimId[4][256] (4K, storing quadIdx) + g_TransBatch[8] (~0.6K).
+// Background scene depth is cached thread-privately in registers (2 disjoint pixels/thread).
 // Stage 2 performs warp-hoisted alpha pruning when required (zero LightGrid sampling);
 // back-to-front flush shades at most 4 surviving quads via shadeGeneralQuadPixelCore
 // and reads g_SceneColor lazily only for pixels with translucent hits.
@@ -94,7 +95,6 @@ struct TranslucentAlbedoSampler : IGeneralAlbedoSampler, ITranslucentAlphaSample
     }
 }
 
-groupshared float g_TileDepth[256];
 groupshared float g_KDepth[4][256];
 groupshared uint g_KPrimId[4][256];
 groupshared uint g_QuarterSubblockMinDepth[8];
@@ -239,7 +239,10 @@ void rasterTranslucentMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
         GroupMemoryBarrierWithGroupSync();
     }
 
-    // 1. Preload 16x16 quarter-tile SceneDepth in 8x4 subblocks and clear 4-layer K-buffer (8 subblocks = 2 per warp).
+    var tileDepth0 = 0.0;
+    var tileDepth1 = 0.0;
+
+    // 1. Preload 16x16 quarter-tile SceneDepth into thread-private registers and clear 4-layer K-buffer (8 subblocks = 2 per warp).
     for (uint sbLocal = 0u; sbLocal < 2u; ++sbLocal)
     {
         let sb = sbLocal * 4u + warpId;
@@ -250,7 +253,14 @@ void rasterTranslucentMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
         let py = quarterOriginY + ly;
         let inBounds = px < width && py < height;
         let bgD = inBounds ? g_SceneDepth[uint2(px, py)] : 0.0;
-        g_TileDepth[quarterIdx] = bgD;
+        if (sbLocal == 0u)
+        {
+            tileDepth0 = bgD;
+        }
+        else
+        {
+            tileDepth1 = bgD;
+        }
         [unroll]
         for (int s = 0; s < 4; ++s)
         {
@@ -346,8 +356,9 @@ void rasterTranslucentMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
                     {
                         let fragDepth = clamp(dot(g_TransBatch[q].depthPlane, p), 0.0, 1.0);
                         let quarterIdx = sb * 32u + laneId;
+                        let bgDepth = (sb < 4u) ? tileDepth0 : tileDepth1;
                         let backD = g_KDepth[3][quarterIdx];
-                        if (fragDepth >= g_TileDepth[quarterIdx]
+                        if (fragDepth >= bgDepth
                             && (fragDepth > backD || (fragDepth == backD && isQuadInFrontOnTie(batchQuadIdx, g_KPrimId[3][quarterIdx]))))
                         {
                             var passAlpha = !pruneAlpha;
@@ -413,7 +424,8 @@ void rasterTranslucentMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
         }
 
         var accum = g_SceneColor[uint2(px, py)];
-        var frontDepth = g_TileDepth[quarterIdx];
+        let initDepth = (sbLocal == 0u) ? tileDepth0 : tileDepth1;
+        var frontDepth = initDepth;
         for (int s = 3; s >= 0; --s)
         {
             let quadIdx = g_KPrimId[s][quarterIdx];
@@ -432,7 +444,7 @@ void rasterTranslucentMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
             }
         }
         g_SceneColor[uint2(px, py)] = accum;
-        if (frontDepth > g_TileDepth[quarterIdx])
+        if (frontDepth > initDepth)
         {
             g_SceneDepth[uint2(px, py)] = frontDepth;
         }

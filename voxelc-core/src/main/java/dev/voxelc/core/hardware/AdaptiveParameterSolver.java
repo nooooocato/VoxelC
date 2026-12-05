@@ -280,9 +280,9 @@ public final class AdaptiveParameterSolver {
             rasterBatchSize = 12;
         }
 
-        // Keep batch=4 on <=48 KiB/WG GPUs (e.g. Pascal 96 KiB/SM) so RASTER_TRANSLUCENT stays <=12,288 B LDS
-        // (8 blocks/SM) and avoids NVIDIA evicting 16 B/thread from driver LDS spill to Local Memory.
-        int translucentBatchSize = sharedMem >= SHARED_MEM_64K ? 8 : 4;
+        // 48 KiB/WG GPUs (e.g. Pascal 96 KiB/SM) fit batch=8 cleanly within <=12,288 B driver LDS
+        // at 0 B LocalMem once g_TileDepth is register-cached and inactive Tier A arrays are DCE'd.
+        int translucentBatchSize = sharedMem >= SHARED_MEM_48K ? 8 : 4;
         boolean useSharedInt64Atomics = vkDevice.shaderSharedInt64Atomics();
 
         long vram = vkDevice.dedicatedVramBytes();

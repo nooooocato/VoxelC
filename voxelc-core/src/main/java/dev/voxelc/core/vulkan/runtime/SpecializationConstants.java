@@ -19,12 +19,16 @@ import java.nio.ByteOrder;
  * @param enableCutoutAlphaMask whether 16x16 cutout alpha bitmask fast-path is enabled ({@code constant_id = 1})
  * @param enableTileLights      whether tile-local light culling is enabled ({@code constant_id = 2})
  * @param enableDiagCounters    whether per-pixel/per-subblock hot-loop diagnostic counters are enabled ({@code constant_id = 3})
+ * @param enableTierATextures   whether Tier A {@code Sampler2DArray} sampling paths are active ({@code constant_id = 4})
+ * @param enableStaticBindless  whether static terrain bindless {@code g_Textures} fallback is active ({@code constant_id = 5})
  */
 public record SpecializationConstants(
         int heavyTileChunkQuads,
         boolean enableCutoutAlphaMask,
         boolean enableTileLights,
-        boolean enableDiagCounters
+        boolean enableDiagCounters,
+        boolean enableTierATextures,
+        boolean enableStaticBindless
 ) {
 
     /** {@code [[vk::constant_id(0)]]} for {@code kHeavyTileChunkQuads}. */
@@ -39,8 +43,15 @@ public record SpecializationConstants(
     /** {@code [[vk::constant_id(3)]]} for {@code kEnableDiagCounters}. */
     public static final int ID_ENABLE_DIAG_COUNTERS = 3;
 
+    /** {@code [[vk::constant_id(4)]]} for {@code kEnableTierATextures}. */
+    public static final int ID_ENABLE_TIER_A_TEXTURES = 4;
+
+    /** {@code [[vk::constant_id(5)]]} for {@code kEnableStaticBindless}. */
+    public static final int ID_ENABLE_STATIC_BINDLESS = 5;
+
     /** Default specialization constants matching {@code common/config.slang} defaults. */
-    public static final SpecializationConstants DEFAULT = new SpecializationConstants(256, true, false, false);
+    public static final SpecializationConstants DEFAULT =
+            new SpecializationConstants(256, true, false, false, false, false);
 
     public SpecializationConstants {
         if (heavyTileChunkQuads <= 0) {
@@ -49,53 +60,72 @@ public record SpecializationConstants(
     }
 
     /**
-     * Convenience constructor defaulting {@code enableDiagCounters} to {@code false}.
-     *
-     * @param heavyTileChunkQuads   fallback heavy-tile split threshold ({@code constant_id = 0})
-     * @param enableCutoutAlphaMask whether 16x16 cutout alpha bitmask fast-path is enabled ({@code constant_id = 1})
-     * @param enableTileLights      whether tile-local light culling is enabled ({@code constant_id = 2})
+     * Convenience constructor defaulting {@code enableDiagCounters}, {@code enableTierATextures},
+     * and {@code enableStaticBindless} to {@code false}.
      */
     public SpecializationConstants(
             int heavyTileChunkQuads,
             boolean enableCutoutAlphaMask,
             boolean enableTileLights) {
-        this(heavyTileChunkQuads, enableCutoutAlphaMask, enableTileLights, false);
+        this(heavyTileChunkQuads, enableCutoutAlphaMask, enableTileLights, false, false, false);
+    }
+
+    /**
+     * Convenience constructor defaulting {@code enableTierATextures} and {@code enableStaticBindless}
+     * to {@code false}.
+     */
+    public SpecializationConstants(
+            int heavyTileChunkQuads,
+            boolean enableCutoutAlphaMask,
+            boolean enableTileLights,
+            boolean enableDiagCounters) {
+        this(heavyTileChunkQuads, enableCutoutAlphaMask, enableTileLights, enableDiagCounters, false, false);
     }
 
     /**
      * Derives specialization constants from a {@link HardwareSnapshot} and runtime flags,
-     * defaulting {@code enableDiagCounters} to {@code false}.
-     *
-     * @param snapshot              active hardware snapshot (nullable)
-     * @param enableCutoutAlphaMask whether cutout alpha bitmask fast-path is enabled
-     * @param enableTileLights      whether tile lights are enabled
-     * @return immutable specialization constants
+     * defaulting {@code enableDiagCounters}, {@code enableTierATextures}, and {@code enableStaticBindless}
+     * to {@code false}.
      */
     public static SpecializationConstants from(
             HardwareSnapshot snapshot,
             boolean enableCutoutAlphaMask,
             boolean enableTileLights) {
-        return from(snapshot, enableCutoutAlphaMask, enableTileLights, false);
+        return from(snapshot, enableCutoutAlphaMask, enableTileLights, false, false, false);
     }
 
     /**
-     * Derives specialization constants from a {@link HardwareSnapshot} and runtime flags.
-     *
-     * @param snapshot              active hardware snapshot (nullable)
-     * @param enableCutoutAlphaMask whether cutout alpha bitmask fast-path is enabled
-     * @param enableTileLights      whether tile lights are enabled
-     * @param enableDiagCounters    whether hot-loop diagnostic counters are enabled
-     * @return immutable specialization constants
+     * Derives specialization constants from a {@link HardwareSnapshot} and runtime flags,
+     * defaulting {@code enableTierATextures} and {@code enableStaticBindless} to {@code false}.
      */
     public static SpecializationConstants from(
             HardwareSnapshot snapshot,
             boolean enableCutoutAlphaMask,
             boolean enableTileLights,
             boolean enableDiagCounters) {
+        return from(snapshot, enableCutoutAlphaMask, enableTileLights, enableDiagCounters, false, false);
+    }
+
+    /**
+     * Derives specialization constants from a {@link HardwareSnapshot} and full Tier B toggles.
+     */
+    public static SpecializationConstants from(
+            HardwareSnapshot snapshot,
+            boolean enableCutoutAlphaMask,
+            boolean enableTileLights,
+            boolean enableDiagCounters,
+            boolean enableTierATextures,
+            boolean enableStaticBindless) {
         int chunkQuads = snapshot != null && snapshot.heavyTileChunkQuads() > 0
                 ? snapshot.heavyTileChunkQuads()
                 : 256;
-        return new SpecializationConstants(chunkQuads, enableCutoutAlphaMask, enableTileLights, enableDiagCounters);
+        return new SpecializationConstants(
+                chunkQuads,
+                enableCutoutAlphaMask,
+                enableTileLights,
+                enableDiagCounters,
+                enableTierATextures,
+                enableStaticBindless);
     }
 
     /**
@@ -106,7 +136,7 @@ public record SpecializationConstants(
      * @return populated {@link VkSpecializationInfo}
      */
     public VkSpecializationInfo toVkSpecializationInfo(MemoryStack stack) {
-        VkSpecializationMapEntry.Buffer entries = VkSpecializationMapEntry.calloc(4, stack);
+        VkSpecializationMapEntry.Buffer entries = VkSpecializationMapEntry.calloc(6, stack);
         entries.get(0)
                 .constantID(ID_HEAVY_TILE_CHUNK_QUADS)
                 .offset(0)
@@ -123,12 +153,22 @@ public record SpecializationConstants(
                 .constantID(ID_ENABLE_DIAG_COUNTERS)
                 .offset(Integer.BYTES * 3)
                 .size(Integer.BYTES);
+        entries.get(4)
+                .constantID(ID_ENABLE_TIER_A_TEXTURES)
+                .offset(Integer.BYTES * 4)
+                .size(Integer.BYTES);
+        entries.get(5)
+                .constantID(ID_ENABLE_STATIC_BINDLESS)
+                .offset(Integer.BYTES * 5)
+                .size(Integer.BYTES);
 
-        ByteBuffer data = stack.malloc(Integer.BYTES * 4).order(ByteOrder.LITTLE_ENDIAN);
+        ByteBuffer data = stack.malloc(Integer.BYTES * 6).order(ByteOrder.LITTLE_ENDIAN);
         data.putInt(0, heavyTileChunkQuads);
         data.putInt(Integer.BYTES, enableCutoutAlphaMask ? 1 : 0);
         data.putInt(Integer.BYTES * 2, enableTileLights ? 1 : 0);
         data.putInt(Integer.BYTES * 3, enableDiagCounters ? 1 : 0);
+        data.putInt(Integer.BYTES * 4, enableTierATextures ? 1 : 0);
+        data.putInt(Integer.BYTES * 5, enableStaticBindless ? 1 : 0);
 
         return VkSpecializationInfo.calloc(stack)
                 .pMapEntries(entries)

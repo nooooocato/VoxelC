@@ -253,7 +253,7 @@ void blitVoxelMain(uint3 tid : SV_DispatchThreadID, uint gtid : SV_GroupIndex)
     var albedo = sampleTieredColorGrad(
         variant.colorTexHandle, matAnimSlot, uDynamicAnimFrames,
         uBlockAtlas, g_Textures, g_ColorArrays,
-        d4Uv, d4Dx, d4Dy, atlasUv, atlasDx, atlasDy).rgb;
+        d4Uv, d4Dx, d4Dy, atlasUv, atlasDx, atlasDy, true).rgb;
     if (frame.binAndDebug.y == DEBUG_MODE_WHITE_AO)
     {
         albedo = float3(1.0, 1.0, 1.0);
@@ -270,7 +270,7 @@ void blitVoxelMain(uint3 tid : SV_DispatchThreadID, uint gtid : SV_GroupIndex)
             let ovSample = sampleTieredColorStaticGrad(
                 ovVar.colorTexHandle, uBlockAtlas, g_Textures, g_ColorArrays,
                 d4Uv, d4Dx, d4Dy,
-                ovVar.uvMin + d4Uv * ovSpan, d4Dx * ovSpan, d4Dy * ovSpan);
+                ovVar.uvMin + d4Uv * ovSpan, d4Dx * ovSpan, d4Dy * ovSpan, true);
             albedo = lerp(albedo, ovSample.rgb * tint, ovSample.a);
         }
         else

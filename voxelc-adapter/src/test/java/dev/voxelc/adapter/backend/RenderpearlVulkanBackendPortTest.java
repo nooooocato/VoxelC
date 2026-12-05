@@ -100,6 +100,45 @@ class RenderpearlVulkanBackendPortTest {
         assertEquals("vkGetPhysicalDeviceProperties failed", result.decision().reason());
     }
 
+    @Test
+    void forwardsArchitectureTierSoDiscretePascalWithMinmaxSelectsImrSsboMinmax() {
+        VulkanPhysicalDeviceInfo pascalWithMinmax = VulkanPhysicalDeviceInfo.builder()
+                .deviceName("NVIDIA GeForce GTX 1070")
+                .vendorId(0x10DE)
+                .deviceId(0x1B81)
+                .deviceType(2)
+                .apiVersion((1 << 22) | (2 << 12))
+                .maxComputeSharedMemorySize(49_152)
+                .subgroupSize(32)
+                .minSubgroupSize(32)
+                .maxSubgroupSize(32)
+                .dedicatedVramBytes(8L << 30)
+                .shaderInt64(true)
+                .shaderBufferInt64Atomics(true)
+                .shaderSharedInt64Atomics(true)
+                .bindlessTextures(true)
+                .subgroupSizeControl(true)
+                .samplerFilterMinmax(true)
+                .shaderFloat16(false)
+                .build();
+
+        RenderpearlVulkanBackendPort port = new RenderpearlVulkanBackendPort(
+                new StubProbeSource(
+                        true, 1L, 2L, 3L,
+                        Set.of("shaderInt64", "shaderBufferInt64Atomics",
+                                "shaderSharedInt64Atomics", "descriptorIndexing", "subgroupSizeControl"),
+                        Optional.of(pascalWithMinmax),
+                        null));
+
+        RenderpearlVulkanBackendPort.ProbeResult res = port.probeIfNeeded(true);
+        assertEquals(CapabilityEvaluator.BackendStatus.ACTIVE, res.decision().status());
+        assertTrue(res.decision().samplerFilterMinmax());
+        assertFalse(res.decision().fastHalf());
+        assertEquals(dev.voxelc.core.hardware.BackendProfile.IMR_MODERN_FP16, res.decision().backendProfile());
+        assertEquals("IMR_DISCRETE", res.hardwareSnapshot().architectureTier());
+        assertEquals(8, res.hardwareSnapshot().translucentBatchSize());
+    }
+
     private record StubProbeSource(
             boolean vulkanActive,
             long physHandle,

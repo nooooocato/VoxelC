@@ -85,6 +85,14 @@ __exported import common.backend_config;
 #define ENABLE_DIAG_COUNTERS 0
 #endif
 
+#ifndef ENABLE_TIER_A_TEXTURES
+#define ENABLE_TIER_A_TEXTURES 1
+#endif
+
+#ifndef ENABLE_STATIC_BINDLESS
+#define ENABLE_STATIC_BINDLESS 1
+#endif
+
 #ifndef USE_SECTION_BASIS_PROJECTION
 #define USE_SECTION_BASIS_PROJECTION 1
 #endif
@@ -128,6 +136,10 @@ public static const uint kCutoutCompactCap = CUTOUT_COMPACT_CAP;
 public const uint kEnableCutoutAlphaMask = ENABLE_CUTOUT_ALPHA_MASK;
 [[vk::constant_id(3)]]
 public const uint kEnableDiagCounters = ENABLE_DIAG_COUNTERS;
+[[vk::constant_id(4)]]
+public const uint kEnableTierATextures = ENABLE_TIER_A_TEXTURES;
+[[vk::constant_id(5)]]
+public const uint kEnableStaticBindless = ENABLE_STATIC_BINDLESS;
 public static const uint kUseSectionBasisProjection =
     (USE_SECTION_BASIS_PROJECTION != 0) ? 1u : 0u;
 

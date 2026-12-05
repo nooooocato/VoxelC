@@ -146,6 +146,11 @@ final class LiveRendererCapabilitySession {
         BackendProfile resolvedProfile = lastCapabilityDecision != null
                 ? lastCapabilityDecision.backendProfile()
                 : BackendProfile.BASELINE_SSBO;
+        if (lastCapabilityDecision != null
+                && resolvedProfile.usesSamplerFilterMinmax()
+                && !lastCapabilityDecision.samplerFilterMinmax()) {
+            resolvedProfile = BackendProfile.BASELINE_SSBO;
+        }
         boolean subgroupControl = lastCapabilityDecision != null && lastCapabilityDecision.subgroupSizeControl();
         boolean bindlessTextures = lastCapabilityDecision != null && lastCapabilityDecision.bindlessTextures();
         return new ShaderPipelineManager.CompileRequestContext(

@@ -268,6 +268,65 @@ final class QuadLodBakerTest {
         assertTrue(SectionMetaLayout.computeSortedBounds(quads, sidecars, table::survivalBucket).valid());
     }
 
+    @Test
+    void protectsInnerFaceBoxesFromCubeGlassAndSinglePlaneWallFireFromMultiplaneCollapse() {
+        // 12-face inner+outer box (spawner) must infer UNKNOWN (never CUBE_GLASS), whereas 6-face glass remains CUBE_GLASS.
+        List<QuadLodBaker.InputQuad> spawnerBox = List.of(
+                quad(0f, 0f, 0f, 1f, 0f, 0f, 0f, 1f, 0f, GeneralQuadLayout.LAYER_CUTOUT, false, QuadDirection.NORTH),
+                quad(1f, 0f, 0.001f, 0f, 0f, 0.001f, 1f, 1f, 0.001f, GeneralQuadLayout.LAYER_CUTOUT, false, QuadDirection.SOUTH),
+                quad(0f, 0f, 1f, 0f, 1f, 1f, 1f, 0f, 1f, GeneralQuadLayout.LAYER_CUTOUT, false, QuadDirection.SOUTH),
+                quad(0f, 0f, 0.999f, 1f, 0f, 0.999f, 0f, 1f, 0.999f, GeneralQuadLayout.LAYER_CUTOUT, false, QuadDirection.NORTH),
+                quad(0f, 0f, 0f, 0f, 0f, 1f, 0f, 1f, 0f, GeneralQuadLayout.LAYER_CUTOUT, false, QuadDirection.WEST),
+                quad(0.001f, 0f, 1f, 0.001f, 0f, 0f, 0.001f, 1f, 1f, GeneralQuadLayout.LAYER_CUTOUT, false, QuadDirection.EAST),
+                quad(1f, 0f, 0f, 1f, 1f, 0f, 1f, 0f, 1f, GeneralQuadLayout.LAYER_CUTOUT, false, QuadDirection.EAST)
+        );
+        assertEquals(ModelPrototype.UNKNOWN,
+                QuadLodBaker.inferBakedFallbackPrototype(spawnerBox, 0, 0, 0, true, false, false));
+
+        List<QuadLodBaker.InputQuad> glassBox = List.of(
+                quad(0f, 0f, 0f, 1f, 0f, 0f, 0f, 1f, 0f, GeneralQuadLayout.LAYER_TRANSLUCENT, false, QuadDirection.NORTH),
+                quad(0f, 0f, 1f, 0f, 1f, 1f, 1f, 0f, 1f, GeneralQuadLayout.LAYER_TRANSLUCENT, false, QuadDirection.SOUTH),
+                quad(0f, 0f, 0f, 0f, 0f, 1f, 0f, 1f, 0f, GeneralQuadLayout.LAYER_TRANSLUCENT, false, QuadDirection.WEST),
+                quad(1f, 0f, 0f, 1f, 1f, 0f, 1f, 0f, 1f, GeneralQuadLayout.LAYER_TRANSLUCENT, false, QuadDirection.EAST),
+                quad(0f, 0f, 0f, 1f, 0f, 0f, 0f, 0f, 1f, GeneralQuadLayout.LAYER_TRANSLUCENT, false, QuadDirection.DOWN),
+                quad(0f, 1f, 0f, 0f, 1f, 1f, 1f, 1f, 0f, GeneralQuadLayout.LAYER_TRANSLUCENT, false, QuadDirection.UP)
+        );
+        assertEquals(ModelPrototype.CUBE_GLASS,
+                QuadLodBaker.inferBakedFallbackPrototype(glassBox, 0, 0, 0, true, false, false));
+
+        // Single-plane paired wall fire (2 opposing coplanar quads) gets CUTOUT_LOD_PROTECTED;
+        // multi-plane floor fire (4 intersecting planes) keeps emissive_multiplane.
+        CompiledLodTable table = LodRuleCompiler.compile(LodGlobalTuning.DEFAULTS, Set.of(), Map.of(), List.of(
+                new LodRuleSpec(
+                        "emissive_multiplane", true,
+                        LodRuleSpec.MatchCriteria.EMPTY.withModelPrototypes(Set.of(ModelPrototype.FIRE_MULTIPLANE)),
+                        LodProfileLayout.ACTION_PLANE_COLLAPSE,
+                        36, 68, 0, 0, 0, 0, null, 0, 0, 0,
+                        LodProfileLayout.PLANE_COLLAPSE_MULTIPLANE, false, Set.of())
+        ));
+        CompiledLodTable.MatchInput fireMatch = new CompiledLodTable.MatchInput(
+                "minecraft:fire", Set.of(), ModelPrototype.FIRE_MULTIPLANE, "CUTOUT", true, false, 0);
+        List<QuadLodBaker.BakedQuadEntry> singlePlaneWallFire = QuadLodBaker.bakeCellQuadsWithSidecars(
+                table, fireMatch, 1, 2, 3, 0, false, List.of(
+                        quad(1f, 2f, 3.01f, 2f, 2f, 3.01f, 1f, 3.4f, 3.01f, GeneralQuadLayout.LAYER_CUTOUT, true, null),
+                        quad(1f, 2f, 3.01f, 1f, 3.4f, 3.01f, 2f, 2f, 3.01f, GeneralQuadLayout.LAYER_CUTOUT, true, null)
+                ));
+        for (QuadLodBaker.BakedQuadEntry e : singlePlaneWallFire) {
+            assertEquals(GeneralQuadLayout.CUTOUT_LOD_PROTECTED,
+                    StaticGeneralLodSidecarLayout.lodProfileId(e.sidecar().lodMeta()));
+        }
+
+        List<QuadLodBaker.BakedQuadEntry> multiPlaneFloorFire = QuadLodBaker.bakeCellQuadsWithSidecars(
+                table, fireMatch, 1, 2, 3, 0, false, List.of(
+                        quad(1f, 2f, 3.55f, 2f, 2f, 3.55f, 1f, 3.4f, 3.45f, GeneralQuadLayout.LAYER_CUTOUT, true, null),
+                        quad(1.45f, 2f, 3f, 1.45f, 2f, 4f, 1.55f, 3.4f, 3f, GeneralQuadLayout.LAYER_CUTOUT, true, null)
+                ));
+        int expectedSlot = table.ruleNameToSlot().get("emissive_multiplane");
+        for (QuadLodBaker.BakedQuadEntry e : multiPlaneFloorFire) {
+            assertEquals(expectedSlot, StaticGeneralLodSidecarLayout.lodProfileId(e.sidecar().lodMeta()));
+        }
+    }
+
     private static QuadLodBaker.InputQuad quad(
             float p0x, float p0y, float p0z,
             float p1x, float p1y, float p1z,

@@ -472,6 +472,14 @@ final class PhysicalCutoutLodShaderContractTest {
         String lightingFog = Files.readString(commonDir.resolve("lighting_fog.slang"), StandardCharsets.UTF_8);
         assertFalse(lightingFog.contains("dynamicStableHash("),
                 "Dead dynamicStableHash must be removed");
+        assertTrue(lightingFog.contains("entityDualLightShade(float3 n, bool netherLight"),
+                "lighting_fog.slang must support Nether entity dual-light orientation");
+
+        String cutoutLod = Files.readString(commonDir.resolve("cutout_lod.slang"), StandardCharsets.UTF_8);
+        assertTrue(cutoutLod.contains("cross(quadEdgeU, quadEdgeV)") && cutoutLod.contains("let isPrimary ="),
+                "PLANE_COLLAPSE_MULTIPLANE must select surviving plane by camera view direction");
+        assertFalse(cutoutLod.contains("if (planeRank == 0u)"),
+                "PLANE_COLLAPSE_MULTIPLANE must not keep a view-blind static planeRank == 0u");
 
         String blitGeneral = Files.readString(
                 Path.of("src/main/resources/assets/voxelc/shaders/passes/blit_general.slang"),

@@ -123,7 +123,7 @@ public final class QuadLodBaker {
             return ModelPrototype.CUBE_VOLUMETRIC;
         }
         if (blocksMotion) {
-            return ModelPrototype.CUBE_GLASS;
+            return hasOpposingInnerFaces(quads) ? ModelPrototype.UNKNOWN : ModelPrototype.CUBE_GLASS;
         }
         if (quads == null || quads.isEmpty()) {
             return ModelPrototype.UNKNOWN;
@@ -314,9 +314,17 @@ public final class QuadLodBaker {
             facingGroups[i] = resolveFacingGroup(q.cardinalHint(), nx[i], ny[i], nz[i], euX, euZ, evX, evZ);
         }
 
-        int[] planeRanks = assignPairedPlaneRanks(
+        PlaneRankResult rankResult = assignPairedPlaneRanks(
                 inputs, matchInput.prototype(), matchInput.shellDepth(),
                 cellX, cellZ, nx, ny, nz, cx, cy, cz, facingGroups);
+        int[] planeRanks = rankResult.ranks();
+        if (matchInput.prototype() == ModelPrototype.FIRE_MULTIPLANE
+                && n >= 2
+                && rankResult.groupCount() <= 1
+                && spec != null
+                && (spec.actionFlags() & ~LodProfileLayout.ACTION_ENABLED) == LodProfileLayout.ACTION_PLANE_COLLAPSE) {
+            slot = GeneralQuadLayout.CUTOUT_LOD_PROTECTED;
+        }
 
         List<BakedQuadEntry> out = new ArrayList<>(n);
         for (int i = 0; i < n; i++) {
@@ -445,7 +453,52 @@ public final class QuadLodBaker {
         }
     }
 
-    private static int[] assignPairedPlaneRanks(
+    private record PlaneRankResult(int[] ranks, int groupCount) {
+    }
+
+    private static boolean hasOpposingInnerFaces(List<InputQuad> quads) {
+        if (quads == null || quads.size() <= 6) {
+            return false;
+        }
+        int count = quads.size();
+        float[] nx = new float[count];
+        float[] ny = new float[count];
+        float[] nz = new float[count];
+        float[] cx = new float[count];
+        float[] cy = new float[count];
+        float[] cz = new float[count];
+        for (int i = 0; i < count; i++) {
+            InputQuad q = quads.get(i);
+            float euX = q.p1x() - q.p0x();
+            float euY = q.p1y() - q.p0y();
+            float euZ = q.p1z() - q.p0z();
+            float evX = q.p3x() - q.p0x();
+            float evY = q.p3y() - q.p0y();
+            float evZ = q.p3z() - q.p0z();
+            float rx = euY * evZ - euZ * evY;
+            float ry = euZ * evX - euX * evZ;
+            float rz = euX * evY - euY * evX;
+            float len = (float) Math.sqrt(rx * rx + ry * ry + rz * rz);
+            if (len > 1e-6f) {
+                nx[i] = rx / len;
+                ny[i] = ry / len;
+                nz[i] = rz / len;
+            }
+            cx[i] = 0.5f * (q.p1x() + q.p3x());
+            cy[i] = 0.5f * (q.p1y() + q.p3y());
+            cz[i] = 0.5f * (q.p1z() + q.p3z());
+            for (int j = 0; j < i; j++) {
+                if (arePairedThinSheetFaces(
+                        nx[i], ny[i], nz[i], cx[i], cy[i], cz[i],
+                        nx[j], ny[j], nz[j], cx[j], cy[j], cz[j])) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    private static PlaneRankResult assignPairedPlaneRanks(
             List<InputQuad> inputs,
             ModelPrototype prototype,
             int shellDepth,
@@ -460,7 +513,7 @@ public final class QuadLodBaker {
         if (prototype == ModelPrototype.CUBE_VOLUMETRIC || prototype == ModelPrototype.CUBE_GLASS) {
             int clamped = Math.clamp(shellDepth, 0, GeneralQuadLayout.LOD_PLANE_RANK_MAX);
             java.util.Arrays.fill(ranks, clamped);
-            return ranks;
+            return new PlaneRankResult(ranks, n);
         }
 
         int[] groupOf = new int[n];
@@ -526,7 +579,7 @@ public final class QuadLodBaker {
         for (int i = 0; i < n; i++) {
             ranks[i] = groupRank[groupOf[i]] & 0x3;
         }
-        return ranks;
+        return new PlaneRankResult(ranks, groupCount);
     }
 
     private static boolean arePairedThinSheetFaces(

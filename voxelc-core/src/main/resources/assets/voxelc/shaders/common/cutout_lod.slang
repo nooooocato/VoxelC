@@ -68,10 +68,12 @@ public float evalTranslucentSolidifyBlendT(
     return invDistSCurve(dot(camRelPos, camRelPos), effStart, effEnd);
 }
 
-// Orthogonal Primitive 2: Pre-baked planeRank + facingGroup multi-plane reduction.
+// Orthogonal Primitive 2: Pre-baked planeRank + view-aware multi-plane reduction.
 bool evalPlaneCollapse(
     StaticGeneralLodSidecar sidecar,
     float3 centerCamRel,
+    float3 quadEdgeU,
+    float3 quadEdgeV,
     float distSq,
     float elevGain,
     float stage1Dist,
@@ -107,16 +109,29 @@ bool evalPlaneCollapse(
 
     if (collapseMode == PLANE_COLLAPSE_MULTIPLANE)
     {
-        if (planeRank == 0u)
+        let rawN = cross(quadEdgeU, quadEdgeV);
+        let nLenSq = dot(rawN, rawN);
+        let toCam = -centerCamRel * rsqrt(max(distSq, 1e-6));
+        let n = nLenSq > 1e-12 ? (rawN * rsqrt(nLenSq)) : float3(0.0, 1.0, 0.0);
+        let facing = dot(n, toCam);
+        let isXDom = abs(n.x) >= abs(n.z);
+        let horizAlign = isXDom ? (n.x * toCam.x) : (n.z * toCam.z);
+        let preferX = abs(toCam.x) >= abs(toCam.z);
+        let isCeiling = abs(n.y) > max(abs(n.x), abs(n.z));
+        let isPrimary = isCeiling
+            ? (horizAlign >= 0.0)
+            : (isXDom == preferX && horizAlign >= 0.0);
+        if (isPrimary)
         {
             return true;
         }
-        if (stage1Dist > 0.0 && (planeRank & 2u) != 0u
+        if (stage1Dist > 0.0 && (horizAlign <= 0.0 || facing < 0.25)
             && altHash01 < evalLodTransitionProb(distSq, elevGain, stage1Dist, dither))
         {
             return false;
         }
-        if (stage2Dist > 0.0 && hash01 < evalLodTransitionProb(distSq, elevGain, stage2Dist, dither))
+        if (stage2Dist > 0.0
+            && hash01 < evalLodTransitionProb(distSq, elevGain, stage2Dist, dither))
         {
             return false;
         }
@@ -266,8 +281,8 @@ public bool evalLodProfilePreClip(
         }
 
         if ((actions & LOD_ACTION_PLANE_COLLAPSE) != 0u
-            && !evalPlaneCollapse(sidecar, quadCenter, quadDistSq, sectionElevGain, s1, s2, dither,
-                profile.extraParams.x))
+            && !evalPlaneCollapse(sidecar, quadCenter, quadEdgeU, quadEdgeV,
+                quadDistSq, sectionElevGain, s1, s2, dither, profile.extraParams.x))
         {
             return false;
         }

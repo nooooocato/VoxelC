@@ -54,7 +54,7 @@ final class VanillaFluidQuadBridge implements FluidRenderer.Output, VertexConsum
     private boolean activeBlockEmissive;
     private Stream1QuadList.Builder targetOut;
     private int targetMaxQuads;
-    private CompiledLodTable activeLodTable = MicroLodGsonLoader.shared().activeTable();
+    private CompiledLodTable activeLodTable = MicroLodGsonLoader.defaultTable();
     private String activeBlockId = "";
     private Set<String> activeBlockTags = Set.of();
 
@@ -68,7 +68,7 @@ final class VanillaFluidQuadBridge implements FluidRenderer.Output, VertexConsum
         this.targetOut = out;
         this.targetMaxQuads = maxQuads;
         this.activeBlockEmissive = isFluidBlockEmissive(lightEmission);
-        this.activeLodTable = MicroLodGsonLoader.shared().activeTable();
+        this.activeLodTable = MicroLodGsonLoader.defaultTable();
         this.activeBlockId = "minecraft:water";
         this.activeBlockTags = Set.of("#minecraft:water");
         this.activeLayer = GeneralQuadLayout.LAYER_TRANSLUCENT;
@@ -107,7 +107,7 @@ final class VanillaFluidQuadBridge implements FluidRenderer.Output, VertexConsum
         this.targetOut = out;
         this.targetMaxQuads = maxQuads;
         this.activeBlockEmissive = isFluidBlockEmissive(blockState != null ? blockState.getLightEmission() : 0);
-        this.activeLodTable = lodTable != null ? lodTable : MicroLodGsonLoader.shared().activeTable();
+        this.activeLodTable = lodTable != null ? lodTable : MicroLodGsonLoader.defaultTable();
         this.activeBlockId = blockId != null ? blockId : "";
         this.activeBlockTags = blockTags != null ? blockTags : Set.of();
         this.vertexCount = 0;

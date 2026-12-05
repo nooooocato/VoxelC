@@ -198,7 +198,7 @@ public final class FluidQuadExtractor {
                 source, visibility, x, y, z,
                 stillU0, stillV0, stillSizeU, stillSizeV,
                 flowU0, flowV0, flowSizeU, flowSizeV,
-                MicroLodGsonLoader.shared().activeTable(), "", Set.of(),
+                MicroLodGsonLoader.defaultTable(), "", Set.of(),
                 out, maxQuads);
     }
 
@@ -280,7 +280,7 @@ public final class FluidQuadExtractor {
 
         boolean isLava = cell.kind() == FluidKind.LAVA;
         int renderLayer = isLava ? GeneralQuadLayout.LAYER_OPAQUE : GeneralQuadLayout.LAYER_TRANSLUCENT;
-        CompiledLodTable table = lodTable != null ? lodTable : MicroLodGsonLoader.shared().activeTable();
+        CompiledLodTable table = lodTable != null ? lodTable : MicroLodGsonLoader.defaultTable();
         int fluidLodSlot = isLava
                 ? GeneralQuadLayout.CUTOUT_LOD_PROTECTED
                 : table.resolveSlot(new CompiledLodTable.MatchInput(

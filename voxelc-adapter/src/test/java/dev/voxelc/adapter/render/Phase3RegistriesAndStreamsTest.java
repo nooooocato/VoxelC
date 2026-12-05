@@ -156,9 +156,9 @@ final class Phase3RegistriesAndStreamsTest {
     }
 
     @Test
-    void gpuBridgeExposesPhase3RegistrySync() {
-        try (VoxelCGpuBridge bridge = new VoxelCGpuBridge()) {
-            assertNotNull(bridge.registrySync(), "VoxelCGpuBridge must expose VoxelCRegistrySync");
+    void gpuSessionExposesPhase3RegistrySync() {
+        try (GpuRenderSession session = new GpuRenderSession()) {
+            assertNotNull(session.registrySync(), "GpuRenderSession must expose VoxelCRegistrySync");
         }
     }
 }

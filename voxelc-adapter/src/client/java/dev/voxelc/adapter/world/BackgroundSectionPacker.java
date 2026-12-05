@@ -5,6 +5,7 @@ import dev.voxelc.core.layout.GeneralQuadLayout;
 import dev.voxelc.core.layout.QuadData;
 import dev.voxelc.core.layout.SectionMetaLayout;
 import dev.voxelc.core.layout.StaticGeneralLodSidecarLayout;
+import dev.voxelc.core.lod.CompiledLodTable;
 import dev.voxelc.core.lod.Stream1QuadList;
 import dev.voxelc.core.meshing.GreedyMesher;
 import dev.voxelc.core.meshing.SectionSnapshot;
@@ -254,8 +255,11 @@ public final class BackgroundSectionPacker {
         }
 
         short visibilityMask = SectionVisibilityBuilder.build(snap.solidOpaque(), snap.solidVoxelCount());
+        CompiledLodTable activeLodTable = extracted.lodTable() != null
+                ? extracted.lodTable()
+                : MicroLodGsonLoader.defaultTable();
         SectionMetaLayout.Stream1Bounds stream1Bounds = SectionMetaLayout.computeSortedBounds(
-                stream1, MicroLodGsonLoader.shared().activeTable()::survivalBucket);
+                stream1, activeLodTable::survivalBucket);
         SectionMetaLayout.Stream0LayoutHints stream0Hints = SectionMetaLayout.Stream0LayoutHints.of(
                 mesh.dirEnds(),
                 SectionMetaLayout.detectUniformLight(lightBytes));

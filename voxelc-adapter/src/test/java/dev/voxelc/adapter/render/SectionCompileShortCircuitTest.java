@@ -62,7 +62,7 @@ final class SectionCompileShortCircuitTest {
 
         SectionCompileHooks compileHooks = new SectionCompileHooks();
         AtomicLong clock = new AtomicLong(1_000_000_000L);
-        try (VoxelCLiveRenderer renderer = new VoxelCLiveRenderer(
+        try (ClientFramePipeline renderer = new ClientFramePipeline(
                 controller,
                 TestHostPorts.fakeGraphicsPort(true, true, 0L, 0L),
                 new TerrainCoordinator(),
@@ -129,9 +129,9 @@ final class SectionCompileShortCircuitTest {
         assertFalse(compileHooks.isVanillaCompileShortCircuited());
     }
 
-    private static void forceTakeoverReady(VoxelCLiveRenderer renderer) throws Exception {
+    private static void forceTakeoverReady(ClientFramePipeline renderer) throws Exception {
         setField(renderer, "capabilityProbed", true);
-        Field managerField = VoxelCLiveRenderer.class.getDeclaredField("shaderManager");
+        Field managerField = ClientFramePipeline.class.getDeclaredField("shaderManager");
         managerField.setAccessible(true);
         ShaderPipelineManager manager = (ShaderPipelineManager) managerField.get(renderer);
         manager.markReadyForTest();

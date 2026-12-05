@@ -7,7 +7,6 @@ import dev.voxelc.core.layout.FrameUniformsLayout;
 import dev.voxelc.core.layout.ShadingUniformsLayout;
 import java.util.Objects;
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.renderer.Projection;
 import net.minecraft.client.renderer.fog.FogData;
 import net.minecraft.client.renderer.state.level.CameraRenderState;
 import net.minecraft.core.Direction;
@@ -212,63 +211,7 @@ public final class RenderpearlCameraExtractor {
         }
     }
 
-    private volatile CapturedCameraFrame latestFrame;
-    private volatile Matrix4f capturedProjection;
-    private volatile Matrix4f capturedHudProjection;
-    private final Matrix4f hudProjectionScratch = new Matrix4f();
-
     public RenderpearlCameraExtractor() {
-    }
-
-    /**
-     * Captures the final per-frame level projection matrix from {@code GameRenderer.renderLevel()}.
-     *
-     * @param projection level projection matrix
-     */
-    public void captureProjectionMatrix(Matrix4f projection) {
-        if (projection != null) {
-            capturedProjection = new Matrix4f(projection);
-        }
-    }
-
-    /** Returns the most recently captured level projection matrix, or {@code null}. */
-    public Matrix4f capturedProjection() {
-        return capturedProjection != null ? new Matrix4f(capturedProjection) : null;
-    }
-
-    /**
-     * Captures the first-person 3D HUD projection matrix from {@code GameRenderer.render3dHud(...)}
-     * reusing a pre-allocated scratch matrix (zero per-frame heap allocation).
-     *
-     * @param projection HUD projection provider
-     */
-    public void captureHudProjection(Projection projection) {
-        if (projection != null) {
-            captureHudProjectionMatrix(projection.getMatrix(hudProjectionScratch));
-        }
-    }
-
-    /**
-     * Captures the first-person 3D HUD projection matrix.
-     *
-     * @param projection HUD projection matrix
-     */
-    public void captureHudProjectionMatrix(Matrix4f projection) {
-        if (projection != null) {
-            capturedHudProjection = new Matrix4f(projection);
-        }
-    }
-
-    /** Returns the most recently captured HUD projection matrix, or {@code null}. */
-    public Matrix4f capturedHudProjection() {
-        return capturedHudProjection != null ? new Matrix4f(capturedHudProjection) : null;
-    }
-
-    /** Clears captured per-world camera and projection matrices on world unload. */
-    public void reset() {
-        latestFrame = null;
-        capturedProjection = null;
-        capturedHudProjection = null;
     }
 
     /**
@@ -309,24 +252,28 @@ public final class RenderpearlCameraExtractor {
     }
 
     /**
-     * Captures camera and fog state from {@code LevelRenderer.render(...)} on the client render thread.
+     * Purely extracts camera and fog state from {@code LevelRenderer.render(...)} without mutating
+     * per-frame mailbox fields on this extractor.
      *
-     * @param cameraState Minecraft 26.3 {@link CameraRenderState}
-     * @param fogColor    per-frame fog color vector
-     * @param width       viewport width in pixels
-     * @param height      viewport height in pixels
+     * @param cameraState     Minecraft 26.3 {@link CameraRenderState}
+     * @param fogColor        per-frame fog color vector
+     * @param levelProjection captured level projection matrix from {@code FrameContext} (nullable)
+     * @param width           viewport width in pixels
+     * @param height          viewport height in pixels
+     * @return extracted {@link CapturedCameraFrame}, or {@code null} when {@code cameraState} is {@code null}
      */
-    public void captureFrameState(
+    public CapturedCameraFrame extractFrameState(
             CameraRenderState cameraState,
             Vector4f fogColor,
+            Matrix4f levelProjection,
             int width,
             int height
     ) {
         if (cameraState == null) {
-            return;
+            return null;
         }
-        Matrix4f rawProj = capturedProjection != null
-                ? capturedProjection
+        Matrix4f rawProj = levelProjection != null
+                ? levelProjection
                 : (cameraState.projectionMatrix != null ? cameraState.projectionMatrix : new Matrix4f());
         Matrix4f proj = ensureReversedZProjection(rawProj);
         Matrix4f viewRot = cameraState.viewRotationMatrix != null ? cameraState.viewRotationMatrix : new Matrix4f();
@@ -355,7 +302,7 @@ public final class RenderpearlCameraExtractor {
         float projP11 = Math.abs(proj.m11());
         float lodFocalGain = FrameUniformsLayout.computeLodFocalGain(projP11);
         boolean netherEntityLight = resolveNetherEntityLight();
-        latestFrame = new CapturedCameraFrame(
+        return new CapturedCameraFrame(
                 combined,
                 px, py, pz,
                 Math.max(0, width),
@@ -385,15 +332,6 @@ public final class RenderpearlCameraExtractor {
                 Math.hypot(camRelViewProj.m01(), camRelViewProj.m11()),
                 camRelViewProj.m21());
         return FrameUniformsLayout.computeLodFocalGain((float) p11);
-    }
-
-    /**
-     * Returns the most recently captured {@link CapturedCameraFrame}, or {@code null} before first frame.
-     *
-     * @return latest captured frame or {@code null}
-     */
-    public CapturedCameraFrame latestFrame() {
-        return latestFrame;
     }
 
     /**
@@ -645,21 +583,30 @@ public final class RenderpearlCameraExtractor {
      * @return 24-float normalized plane array
      */
     public static float[] extractReversedZFrustumPlanes(Matrix4f m) {
-        Objects.requireNonNull(m, "m");
         float[] planes = new float[24];
-        // Left: row3 + row0
-        writeNormalizedPlane(planes, 0, m.m03() + m.m00(), m.m13() + m.m10(), m.m23() + m.m20(), m.m33() + m.m30());
-        // Right: row3 - row0
-        writeNormalizedPlane(planes, 4, m.m03() - m.m00(), m.m13() - m.m10(), m.m23() - m.m20(), m.m33() - m.m30());
-        // Bottom: row3 + row1
-        writeNormalizedPlane(planes, 8, m.m03() + m.m01(), m.m13() + m.m11(), m.m23() + m.m21(), m.m33() + m.m31());
-        // Top: row3 - row1
-        writeNormalizedPlane(planes, 12, m.m03() - m.m01(), m.m13() - m.m11(), m.m23() - m.m21(), m.m33() - m.m31());
-        // Near (Reversed-Z z <= w): row3 - row2
-        writeNormalizedPlane(planes, 16, m.m03() - m.m02(), m.m13() - m.m12(), m.m23() - m.m22(), m.m33() - m.m32());
-        // Far (Reversed-Z z >= 0): row2
-        writeNormalizedPlane(planes, 20, m.m02(), m.m12(), m.m22(), m.m32());
+        extractReversedZFrustumPlanes(m, planes);
         return planes;
+    }
+
+    /**
+     * Zero-allocation variant writing 6 normalized Vulkan Reversed-Z frustum planes directly into
+     * {@code outPlanes} (length {@code >= 24}).
+     */
+    public static void extractReversedZFrustumPlanes(Matrix4f m, float[] outPlanes) {
+        Objects.requireNonNull(m, "m");
+        Objects.requireNonNull(outPlanes, "outPlanes");
+        // Left: row3 + row0
+        writeNormalizedPlane(outPlanes, 0, m.m03() + m.m00(), m.m13() + m.m10(), m.m23() + m.m20(), m.m33() + m.m30());
+        // Right: row3 - row0
+        writeNormalizedPlane(outPlanes, 4, m.m03() - m.m00(), m.m13() - m.m10(), m.m23() - m.m20(), m.m33() - m.m30());
+        // Bottom: row3 + row1
+        writeNormalizedPlane(outPlanes, 8, m.m03() + m.m01(), m.m13() + m.m11(), m.m23() + m.m21(), m.m33() + m.m31());
+        // Top: row3 - row1
+        writeNormalizedPlane(outPlanes, 12, m.m03() - m.m01(), m.m13() - m.m11(), m.m23() - m.m21(), m.m33() - m.m31());
+        // Near (Reversed-Z z <= w): row3 - row2
+        writeNormalizedPlane(outPlanes, 16, m.m03() - m.m02(), m.m13() - m.m12(), m.m23() - m.m22(), m.m33() - m.m32());
+        // Far (Reversed-Z z >= 0): row2
+        writeNormalizedPlane(outPlanes, 20, m.m02(), m.m12(), m.m22(), m.m32());
     }
 
     private static void writeNormalizedPlane(float[] out, int offset, float nx, float ny, float nz, float d) {
@@ -698,10 +645,5 @@ public final class RenderpearlCameraExtractor {
     public static SamplerHandles unwrapLightmap() {
         HostGraphicsPort.SamplerImageHandles h = RenderpearlHandleUnwrapper.unwrapLightmap();
         return h.isValid() ? new SamplerHandles(h.imageViewHandle(), h.samplerHandle()) : SamplerHandles.NONE;
-    }
-
-    /** Invalidates cached bindless texture handles on resource reload without wiping camera pose. */
-    public void invalidateTextureSlots() {
-        // Camera pose and projection scratch remain valid across F3+T reloads.
     }
 }

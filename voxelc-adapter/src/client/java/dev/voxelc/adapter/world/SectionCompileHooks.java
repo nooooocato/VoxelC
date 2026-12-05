@@ -259,7 +259,9 @@ public final class SectionCompileHooks {
     public static void installCompileHook(
             TerrainCoordinator terrainCoordinator,
             SectionCompileHooks compileHooks,
-            CutoutAlphaMaskRegistry cutoutAlphaMaskRegistry) {
+            CutoutAlphaMaskRegistry cutoutAlphaMaskRegistry,
+            ResourcePackAssetContext assetContext) {
+        java.util.Objects.requireNonNull(assetContext, "assetContext");
         final boolean[] loggedFirst = { false };
         compileHooks.setCompileListener((sectionPos, region) -> {
             if (!loggedFirst[0]) {
@@ -282,7 +284,7 @@ public final class SectionCompileHooks {
                 BlockModelLighter.enableCaching();
                 try {
                     MinecraftSubchunkSource source =
-                            new MinecraftSubchunkSource(sectionPos, region, cutoutAlphaMaskRegistry);
+                            new MinecraftSubchunkSource(sectionPos, region, assetContext, cutoutAlphaMaskRegistry);
                     return SubchunkExtractor.extract(source, source.biomePalette());
                 } finally {
                     BlockModelLighter.clearCache();

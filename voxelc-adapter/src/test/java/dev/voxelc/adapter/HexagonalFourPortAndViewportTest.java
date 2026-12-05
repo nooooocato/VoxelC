@@ -4,7 +4,7 @@ import dev.voxelc.adapter.backend.vulkan.RenderpearlResolveBridge;
 import dev.voxelc.adapter.backend.vulkan.RenderpearlVulkanBackendPort;
 import dev.voxelc.adapter.control.VoxelCControlController;
 import dev.voxelc.adapter.dynamic.DynamicCollectionController;
-import dev.voxelc.adapter.render.VoxelCLiveRenderer;
+import dev.voxelc.adapter.render.ClientFramePipeline;
 import dev.voxelc.adapter.world.MinecraftHostWorldPort;
 import dev.voxelc.adapter.world.TerrainCoordinator;
 import dev.voxelc.adapter.dynamic.MinecraftHostModelPort;
@@ -132,7 +132,7 @@ final class HexagonalFourPortAndViewportTest {
         assertInstanceOf(VulkanHostGraphicsPort.class, graphicsPort);
         assertInstanceOf(HostGraphicsPort.class, graphicsPort);
 
-        try (VoxelCLiveRenderer renderer = new VoxelCLiveRenderer(
+        try (ClientFramePipeline renderer = new ClientFramePipeline(
                 controller,
                 graphicsPort,
                 new TerrainCoordinator(),

@@ -85,7 +85,7 @@ final class SkyFluidAndStream1UnificationTest {
                 0, 0, 0,
                 0f, 0f, 1f, 1f,
                 0f, 0f, 1f, 1f,
-                MicroLodGsonLoader.shared().activeTable(),
+                MicroLodGsonLoader.defaultTable(),
                 "minecraft:water", Set.of("#minecraft:water"),
                 builder, 64);
 

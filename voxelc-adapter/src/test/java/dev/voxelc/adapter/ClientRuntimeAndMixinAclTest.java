@@ -2,8 +2,19 @@ package dev.voxelc.adapter;
 
 import dev.voxelc.adapter.backend.RenderpearlCameraExtractor;
 import dev.voxelc.adapter.backend.SkyAndCloudExtractor;
+import dev.voxelc.adapter.backend.vulkan.RenderpearlResolveBridge;
+import dev.voxelc.adapter.backend.vulkan.RenderpearlVulkanBackendPort;
+import dev.voxelc.adapter.config.MicroLodGsonLoader;
+import dev.voxelc.adapter.render.ClientFramePipeline;
+import dev.voxelc.adapter.render.GpuRenderSession;
+import dev.voxelc.adapter.world.BlockMaterialRegistry;
+import dev.voxelc.adapter.world.CutoutSpriteMaskHelper;
+import dev.voxelc.adapter.world.MinecraftSubchunkSource;
+import dev.voxelc.adapter.world.ResourcePackAssetContext;
 import dev.voxelc.adapter.world.SectionCompileHooks;
+import dev.voxelc.adapter.world.VanillaModelPrototypeScanner;
 import dev.voxelc.core.config.TerrainConfig;
+import dev.voxelc.core.layout.MaterialEntryLayout;
 import dev.voxelc.testutil.StubShaderCompilerBackend;
 import java.lang.reflect.Field;
 import java.lang.reflect.Modifier;
@@ -58,16 +69,39 @@ final class ClientRuntimeAndMixinAclTest {
             assertNotSame(rtA.cameraExtractor(), rtB.cameraExtractor());
             assertNotSame(rtA.skyAndCloudExtractor(), rtB.skyAndCloudExtractor());
             assertNotSame(rtA.controller(), rtB.controller());
-            assertNotSame(rtA.liveRenderer(), rtB.liveRenderer());
+            assertNotSame(rtA.framePipeline(), rtB.framePipeline());
+            assertNotSame(rtA.gpuSession(), rtB.gpuSession());
+            assertNotSame(rtA.resourcePackAssets(), rtB.resourcePackAssets());
+            assertNotSame(rtA.resourcePackAssets().blockProfiles(), rtB.resourcePackAssets().blockProfiles());
+            assertNotSame(rtA.resourcePackAssets().blockMaterials(), rtB.resourcePackAssets().blockMaterials());
+            assertNotSame(rtA.resourcePackAssets().microLodLoader(), rtB.resourcePackAssets().microLodLoader());
+            assertNotSame(rtA.resourcePackAssets().modelPrototypeScanner(), rtB.resourcePackAssets().modelPrototypeScanner());
+            assertNotSame(rtA.resourcePackAssets().cutoutSpriteMasks(), rtB.resourcePackAssets().cutoutSpriteMasks());
+            assertNotSame(rtA.resourcePackAssets().blockStateLookups(), rtB.resourcePackAssets().blockStateLookups());
             assertNotSame(rtA.hostWorldPort(), rtB.hostWorldPort());
             assertNotSame(rtA.hostModelPort(), rtB.hostModelPort());
             assertNotSame(rtA.hostClientPort(), rtB.hostClientPort());
 
+            // Verify 100% isolated ResourcePackAssetContext mutations across two runtimes.
+            int matCountB = rtB.resourcePackAssets().blockMaterials().entryCount();
+            rtA.resourcePackAssets().blockMaterials().registerDirect(
+                    MaterialEntryLayout.TINT_GRASS, 0.0f, 0.0f, 0.5f, 0.5f);
+            assertEquals(matCountB, rtB.resourcePackAssets().blockMaterials().entryCount(),
+                    "BlockMaterialRegistry mutations on rtA must never leak into rtB");
+
+            // Verify reusable zero-alloc levelProjection inside FrameContext is isolated per runtime.
             Matrix4f projA = new Matrix4f().perspective((float) Math.toRadians(70.0), 16f / 9f, 0.05f, 256f, true);
-            rtA.cameraExtractor().captureProjectionMatrix(projA);
-            assertEquals(projA, rtA.cameraExtractor().capturedProjection());
-            assertNull(rtB.cameraExtractor().capturedProjection(),
-                    "Camera state must be instance-scoped inside VoxelCClientRuntime, never shared static");
+            rtA.captureLevelProjectionMatrix(projA);
+            Matrix4f capturedRef1 = rtA.framePipeline().frameContext().levelProjectionOrNull();
+            assertEquals(projA, capturedRef1);
+            assertNull(rtB.framePipeline().frameContext().levelProjectionOrNull(),
+                    "FrameContext projection state must be instance-scoped inside VoxelCClientRuntime");
+
+            Matrix4f projA2 = new Matrix4f().perspective((float) Math.toRadians(90.0), 16f / 9f, 0.05f, 512f, true);
+            rtA.captureLevelProjectionMatrix(projA2);
+            assertSame(capturedRef1, rtA.framePipeline().frameContext().levelProjectionOrNull(),
+                    "FrameContext must reuse its Matrix4f in-place with zero per-frame allocation");
+            assertEquals(projA2, rtA.framePipeline().frameContext().levelProjectionOrNull());
 
             ClientFrameLifecycleBridge.bind(rtA);
             assertSame(rtA, ClientFrameLifecycleBridge.activeRuntime());
@@ -137,26 +171,66 @@ final class ClientRuntimeAndMixinAclTest {
     }
 
     @Test
+    void runtimeSharesSingleRenderpearlResolveBridgeBetweenPortAndGpuSession() {
+        RenderpearlResolveBridge sharedBridge = new RenderpearlResolveBridge();
+        RenderpearlVulkanBackendPort port = new RenderpearlVulkanBackendPort(
+                new RenderpearlVulkanBackendPort.BackendProbeSource() {
+                    @Override public boolean isVulkanBackendActive() { return true; }
+                    @Override public long physicalDeviceHandle() { return 0x101L; }
+                    @Override public long deviceHandle() { return 0x100L; }
+                    @Override public long currentCommandBufferHandle() { return 0x200L; }
+                    @Override public java.util.Set<String> enabledFeatures() {
+                        return java.util.Set.of("shaderInt64", "shaderBufferInt64Atomics");
+                    }
+                    @Override public java.util.Optional<dev.voxelc.core.hardware.VulkanPhysicalDeviceInfo>
+                            probeVulkanPhysicalDevice(boolean a, boolean b, boolean c, boolean d, boolean e) {
+                        return java.util.Optional.empty();
+                    }
+                },
+                () -> null,
+                sharedBridge);
+        try (VoxelCClientRuntime rt = VoxelCClientRuntime.createForTesting(
+                new TerrainConfig(), port, StubShaderCompilerBackend::new, System::nanoTime)) {
+            assertSame(sharedBridge, port.resolveBridge(),
+                    "RenderpearlVulkanBackendPort must reuse injected RenderpearlResolveBridge");
+            assertSame(sharedBridge, rt.resolveBridge(),
+                    "VoxelCClientRuntime must expose the single shared RenderpearlResolveBridge");
+            assertSame(sharedBridge, rt.gpuSession().resolveBridge(),
+                    "GpuRenderSession must share the exact same RenderpearlResolveBridge (zero duplicate instances)");
+        }
+    }
+
+    @Test
     void deadFieldsAndMethodsAreRemovedAndMutableStaticFieldsPurged() {
         assertThrows(NoSuchFieldException.class, () -> VoxelCClientMod.class.getDeclaredField("inWorldRender"));
         assertThrows(NoSuchMethodException.class, () -> VoxelCClientMod.class.getDeclaredMethod("isInWorldRender"));
-        assertThrows(NoSuchFieldException.class,
-                () -> dev.voxelc.adapter.render.VoxelCLiveRenderer.class.getDeclaredField("initialCatchUpFrames"));
-        assertThrows(NoSuchFieldException.class,
-                () -> dev.voxelc.adapter.render.VoxelCLiveRenderer.class.getDeclaredField("consecutiveDrainedFrames"));
-        assertThrows(NoSuchMethodException.class,
-                () -> dev.voxelc.adapter.render.VoxelCLiveRenderer.class.getDeclaredMethod("prewarmShadersAsync"));
-        assertThrows(NoSuchMethodException.class,
-                () -> dev.voxelc.adapter.render.VoxelCLiveRenderer.class.getDeclaredMethod("reloadShadersImmediate"));
-        assertThrows(NoSuchMethodException.class,
-                () -> Class.forName("dev.voxelc.adapter.render.VoxelCGpuBridge").getDeclaredMethod(
-                        "isSectionResident", int.class, int.class, int.class));
+        assertThrows(ClassNotFoundException.class,
+                () -> Class.forName("dev.voxelc.adapter.render.VoxelCLiveRenderer"));
+        assertThrows(ClassNotFoundException.class,
+                () -> Class.forName("dev.voxelc.adapter.render.LiveRendererCapabilitySession"));
+        assertThrows(ClassNotFoundException.class,
+                () -> Class.forName("dev.voxelc.adapter.render.VoxelCGpuBridge"));
+        assertThrows(ClassNotFoundException.class,
+                () -> Class.forName("dev.voxelc.adapter.render.GpuHandAndSkyPassExecutor"));
+        assertThrows(ClassNotFoundException.class,
+                () -> Class.forName("dev.voxelc.adapter.registry.VoxelCRenderWiring"));
+        assertThrows(NoSuchMethodException.class, () -> BlockMaterialRegistry.class.getDeclaredMethod("shared"));
+        assertThrows(NoSuchMethodException.class, () -> MicroLodGsonLoader.class.getDeclaredMethod("shared"));
+        assertThrows(NoSuchMethodException.class, () -> VanillaModelPrototypeScanner.class.getDeclaredMethod("shared"));
+        assertThrows(NoSuchFieldException.class, () -> GpuRenderSession.class.getDeclaredField("lastFrustumPlanes"));
+        assertThrows(NoSuchFieldException.class, () -> GpuRenderSession.class.getDeclaredField("lastTwoPhaseHiZEnabled"));
+        assertThrows(NoSuchFieldException.class, () -> ClientFramePipeline.class.getDeclaredField("lastObservedLevel"));
 
         for (Class<?> cls : List.of(
                 VoxelCClientMod.class,
                 RenderpearlCameraExtractor.class,
                 SkyAndCloudExtractor.class,
-                SectionCompileHooks.class)) {
+                SectionCompileHooks.class,
+                CutoutSpriteMaskHelper.class,
+                MinecraftSubchunkSource.class,
+                BlockMaterialRegistry.class,
+                MicroLodGsonLoader.class,
+                VanillaModelPrototypeScanner.class)) {
             for (Field f : cls.getDeclaredFields()) {
                 if (Modifier.isStatic(f.getModifiers())) {
                     assertTrue(Modifier.isFinal(f.getModifiers()),

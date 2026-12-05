@@ -1,5 +1,6 @@
 package dev.voxelc.adapter;
 
+import dev.voxelc.adapter.render.FrameContext;
 import dev.voxelc.api.DebugViewMode;
 import dev.voxelc.core.VoxelCCore;
 import dev.voxelc.core.config.TerrainConfig;
@@ -29,7 +30,7 @@ public final class VoxelCClientMod implements ClientModInitializer {
         Identifier reloadListenerId = Identifier.fromNamespaceAndPath(
                 VoxelCCore.modId(), "client_resource_reload");
         ResourceLoader resourceLoader = ResourceLoader.get(PackType.CLIENT_RESOURCES);
-        resourceLoader.registerReloadListener(reloadListenerId, runtime.reloadCoordinator());
+        resourceLoader.registerReloadListener(reloadListenerId, runtime.lifecycleBus());
         resourceLoader.addListenerOrdering(ResourceReloaderKeys.Client.ATLAS, reloadListenerId);
         resourceLoader.addListenerOrdering(ResourceReloaderKeys.Client.MODELS, reloadListenerId);
     }
@@ -40,9 +41,6 @@ public final class VoxelCClientMod implements ClientModInitializer {
      * {@link DebugViewMode#WHITE_AO} always renders pure VoxelC White AO.
      */
     public static boolean isDiffCompareActive(DebugViewMode mode, TerrainConfig config) {
-        if (mode == null || config == null) {
-            return false;
-        }
-        return mode == DebugViewMode.SHADED && config.suppressVanillaFullBlocks();
+        return FrameContext.isDiffCompareActive(mode, config);
     }
 }

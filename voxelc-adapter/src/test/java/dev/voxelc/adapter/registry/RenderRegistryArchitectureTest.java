@@ -91,8 +91,8 @@ final class RenderRegistryArchitectureTest {
             }
         };
 
-        VoxelCRenderWiring wiring = VoxelCRenderWiring.create(List.of(customModule));
+        BlockProfileRegistry registry = BlockProfileRegistry.create(List.of(customModule));
         assertEquals(List.of("blockRules"), registered);
-        assertSame(wiring.blockProfiles(), wiring.blockProfiles());
+        assertEquals(0, registry.cachedCount());
     }
 }

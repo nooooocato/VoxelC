@@ -165,12 +165,17 @@ public final class RenderpearlVulkanBackendPort implements VulkanHostGraphicsPor
 
     /** Creates a live backend port backed by Minecraft 26.3's active RenderSystem device. */
     public RenderpearlVulkanBackendPort() {
-        this(new LiveRenderpearlProbeSource(), RenderpearlVulkanBackendPort::defaultMainRenderTarget);
+        this(new LiveRenderpearlProbeSource(), RenderpearlVulkanBackendPort::defaultMainRenderTarget, null);
+    }
+
+    /** Creates a live backend port sharing an explicit {@link RenderpearlResolveBridge} instance. */
+    public RenderpearlVulkanBackendPort(RenderpearlResolveBridge sharedResolveBridge) {
+        this(new LiveRenderpearlProbeSource(), RenderpearlVulkanBackendPort::defaultMainRenderTarget, sharedResolveBridge);
     }
 
     /** Creates a backend port backed by a custom {@link BackendProbeSource} (for unit testing). */
     public RenderpearlVulkanBackendPort(BackendProbeSource source) {
-        this(source, () -> null);
+        this(source, () -> null, null);
     }
 
     /** Creates a backend port with an injected probe source and main render-target supplier. */
@@ -178,8 +183,18 @@ public final class RenderpearlVulkanBackendPort implements VulkanHostGraphicsPor
             BackendProbeSource source,
             Supplier<RenderTarget> mainTargetSupplier
     ) {
+        this(source, mainTargetSupplier, null);
+    }
+
+    /** Creates a backend port with an injected probe source, target supplier, and shared resolve bridge. */
+    public RenderpearlVulkanBackendPort(
+            BackendProbeSource source,
+            Supplier<RenderTarget> mainTargetSupplier,
+            RenderpearlResolveBridge sharedResolveBridge
+    ) {
         this.source = Objects.requireNonNull(source, "source");
         this.mainTargetSupplier = Objects.requireNonNull(mainTargetSupplier, "mainTargetSupplier");
+        this.resolveBridge = sharedResolveBridge;
     }
 
     private static RenderTarget defaultMainRenderTarget() {

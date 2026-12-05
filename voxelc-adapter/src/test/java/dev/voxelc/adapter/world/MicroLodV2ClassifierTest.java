@@ -66,7 +66,7 @@ final class MicroLodV2ClassifierTest {
 
     @Test
     void detectsHorizontalXAndZ1dChainsAndBreaksOnColorUvOrBlockStateMismatch() {
-        CompiledLodTable table = MicroLodGsonLoader.shared().activeTable();
+        CompiledLodTable table = MicroLodGsonLoader.defaultTable();
         int chainSlot = table.ruleNameToSlot().get("chain_1d");
         int singleFaceSlot = table.ruleNameToSlot().get("single_face");
 

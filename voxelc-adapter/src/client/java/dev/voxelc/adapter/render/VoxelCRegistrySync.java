@@ -2,7 +2,6 @@ package dev.voxelc.adapter.render;
 
 import dev.voxelc.adapter.dynamic.DynamicCollectionController;
 import dev.voxelc.adapter.dynamic.DynamicTextureResolver;
-import dev.voxelc.adapter.registry.VoxelCRenderWiring;
 import dev.voxelc.core.arena.ArenaPoolBackend;
 import dev.voxelc.core.arena.ArenaPoolId;
 import dev.voxelc.core.arena.DynamicQuadRingBuffer;
@@ -301,41 +300,36 @@ public final class VoxelCRegistrySync {
         return lastDynamicUploadBytes;
     }
 
-    /** Clears mask, animation, bindless, and flat block-profile caches on resource-pack reload. */
+    /** Clears GPU mask, animation, and bindless descriptor caches on resource reload. */
     public synchronized void clearOnResourceReload() {
         clearOnResourceReload(dynamicCollectionController.activeFrameIndex() + 1L);
     }
 
-    /** Clears mask, animation, bindless (with 3-frame deferred reclaim), and profile caches. */
+    /** Clears GPU mask, animation, and bindless descriptor caches (with 3-frame deferred reclaim). */
     public synchronized void clearOnResourceReload(long currentFrame) {
-        clearOnResourceReload(currentFrame, 0L, 0L, true);
+        clearOnResourceReload(currentFrame, 0L, 0L);
     }
 
-    /** Clears caches on resource-pack reload and overwrites retired slots with the safe atlas handle. */
-    public synchronized void clearOnResourceReload(long currentFrame, long fallbackAtlasView, long fallbackAtlasSampler) {
-        clearOnResourceReload(currentFrame, fallbackAtlasView, fallbackAtlasSampler, true);
-    }
-
-    /** Clears caches on resource reload, skipping duplicate Micro-LOD parsing when coordinated upstream. */
+    /**
+     * Clears GPU mask, animation, and bindless descriptor caches on resource-pack reload and
+     * overwrites retired slots with the safe atlas handle. Resource-pack lookup tables live in
+     * {@code ResourcePackAssetContext} and are reloaded by their own lifecycle bus participant.
+     */
     public synchronized void clearOnResourceReload(
             long currentFrame,
             long fallbackAtlasView,
-            long fallbackAtlasSampler,
-            boolean reloadMicroLod) {
+            long fallbackAtlasSampler) {
         cutoutAlphaMaskRegistry.clear();
-        dev.voxelc.adapter.world.CutoutSpriteMaskHelper.clearCache();
-        dev.voxelc.adapter.world.MinecraftSubchunkSource.clearCache();
         dynamicAnimRegistry.clear();
         bindlessTextureRegistry.beginResourceReload(Math.max(0L, currentFrame), fallbackAtlasView, fallbackAtlasSampler);
         bindlessGeneration++;
-        VoxelCRenderWiring.shared().blockProfiles().clearCache();
-        dev.voxelc.adapter.world.BlockMaterialRegistry.shared().reset();
-        if (reloadMicroLod) {
-            dev.voxelc.adapter.config.MicroLodGsonLoader.shared().reloadFromClient();
-        }
-        dev.voxelc.adapter.world.VanillaModelPrototypeScanner.shared().reloadFromClient();
         uploadedCutoutMaskCount = 0;
         pinnedAtlasView = 0L;
         pinnedAtlasSampler = 0L;
+    }
+
+    /** Clears world-scoped GPU mask, animation, and bindless state on world unload / disconnect. */
+    public synchronized void clearOnWorldUnload(long currentFrame) {
+        clearOnResourceReload(currentFrame, 0L, 0L);
     }
 }

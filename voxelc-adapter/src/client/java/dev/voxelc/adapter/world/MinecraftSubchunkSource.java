@@ -1,23 +1,18 @@
 package dev.voxelc.adapter.world;
 
-import dev.voxelc.adapter.config.MicroLodGsonLoader;
 import dev.voxelc.adapter.registry.BlockProfileRegistry;
 import dev.voxelc.adapter.registry.BlockRenderProfile;
-import dev.voxelc.adapter.registry.VoxelCRenderWiring;
 import dev.voxelc.core.layout.GeneralQuadLayout;
 import dev.voxelc.core.layout.QuadDirection;
-import dev.voxelc.core.layout.StaticGeneralLodSidecarLayout;
 import dev.voxelc.core.lod.CompiledLodTable;
 import dev.voxelc.core.lod.ModelPrototype;
 import dev.voxelc.core.material.CutoutAlphaMaskRegistry;
 import dev.voxelc.core.meshing.SectionSnapshot;
 import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Objects;
 import java.util.Set;
-import java.util.concurrent.ConcurrentHashMap;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.block.BlockStateModelSet;
 import net.minecraft.client.renderer.block.dispatch.BlockStateModel;
@@ -27,7 +22,6 @@ import net.minecraft.client.resources.model.geometry.BakedQuad;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.SectionPos;
-import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.util.RandomSource;
 import net.minecraft.world.level.LightLayer;
 import net.minecraft.world.level.block.Block;
@@ -44,6 +38,7 @@ public final class MinecraftSubchunkSource implements SubchunkExtractor.Subchunk
 
     private final SectionPos sectionPos;
     private final RenderSectionRegion region;
+    private final ResourcePackAssetContext assetContext;
     private final BlockProfileRegistry blockProfiles;
     private final CutoutAlphaMaskRegistry cutoutAlphaMaskRegistry;
     private final BlockPos.MutableBlockPos mutablePos = new BlockPos.MutableBlockPos();
@@ -77,52 +72,22 @@ public final class MinecraftSubchunkSource implements SubchunkExtractor.Subchunk
     }
 
     /**
-     * Creates a section source backed by {@code region} at {@code sectionPos}.
-     *
-     * @param sectionPos section coordinates
-     * @param region     immutable 3x3x3 section region snapshot
-     */
-    public MinecraftSubchunkSource(SectionPos sectionPos, RenderSectionRegion region) {
-        this(sectionPos, region, VoxelCRenderWiring.shared().blockProfiles(), null);
-    }
-
-    /**
-     * Creates a section source backed by {@code region} with an explicit {@link CutoutAlphaMaskRegistry}.
+     * Creates a section source backed by {@code region} at {@code sectionPos} with explicit
+     * {@link ResourcePackAssetContext} and {@link CutoutAlphaMaskRegistry} (Pure DI).
      */
     public MinecraftSubchunkSource(
             SectionPos sectionPos,
             RenderSectionRegion region,
-            CutoutAlphaMaskRegistry cutoutAlphaMaskRegistry
-    ) {
-        this(sectionPos, region, VoxelCRenderWiring.shared().blockProfiles(), cutoutAlphaMaskRegistry);
-    }
-
-    /**
-     * Creates a section source with an explicit {@link BlockProfileRegistry} (Pure DI).
-     */
-    public MinecraftSubchunkSource(
-            SectionPos sectionPos,
-            RenderSectionRegion region,
-            BlockProfileRegistry blockProfiles
-    ) {
-        this(sectionPos, region, blockProfiles, null);
-    }
-
-    /**
-     * Creates a section source with explicit registries (Pure DI).
-     */
-    public MinecraftSubchunkSource(
-            SectionPos sectionPos,
-            RenderSectionRegion region,
-            BlockProfileRegistry blockProfiles,
+            ResourcePackAssetContext assetContext,
             CutoutAlphaMaskRegistry cutoutAlphaMaskRegistry
     ) {
         this.sectionPos = Objects.requireNonNull(sectionPos, "sectionPos");
         this.region = Objects.requireNonNull(region, "region");
-        this.blockProfiles = Objects.requireNonNull(blockProfiles, "blockProfiles");
+        this.assetContext = Objects.requireNonNull(assetContext, "assetContext");
+        this.blockProfiles = assetContext.blockProfiles();
         this.cutoutAlphaMaskRegistry = cutoutAlphaMaskRegistry;
         this.quadCollector = new MinecraftSubchunkQuadCollector(
-                this.sectionPos, this.region, this.cutoutAlphaMaskRegistry);
+                this.sectionPos, this.region, this.cutoutAlphaMaskRegistry, this.assetContext.cutoutSpriteMasks());
         Arrays.fill(this.biomePalette, 0xFFFFFFFF);
     }
 
@@ -180,7 +145,7 @@ public final class MinecraftSubchunkSource implements SubchunkExtractor.Subchunk
         int lightEmission = state.getLightEmission() & 0xF;
         boolean blocksMotion = fullSolid || !state.getCollisionShape(region, mutablePos).isEmpty();
         BlockStateModelSet modelSet = resolveModelSet();
-        boolean volumetricCutout = CutoutSpriteMaskHelper.isVolumetricHighFillCutout(
+        boolean volumetricCutout = assetContext.cutoutSpriteMasks().isVolumetricHighFillCutout(
                 state, profile, region, mutablePos, modelSet,
                 cutoutAlphaMaskRegistry, blockSeedRandom, reusableParts);
         int lodOverride = profile.cutoutLodTagOverride();
@@ -240,8 +205,8 @@ public final class MinecraftSubchunkSource implements SubchunkExtractor.Subchunk
         if (profile.streamRoute() == BlockRenderProfile.StreamRoute.AIR) {
             return new SectionSnapshot.FaceMaterial(0, 0, false);
         }
-        int materialId = BlockMaterialRegistry.shared().resolveMaterialId(state, dir);
-        int tintIndex = BlockMaterialRegistry.shared().resolveFaceTintIndex(state, dir);
+        int materialId = assetContext.blockMaterials().resolveMaterialId(state, dir);
+        int tintIndex = assetContext.blockMaterials().resolveFaceTintIndex(state, dir);
         boolean tinted = tintIndex >= 0;
         int biomeIdx = 0;
         if (tinted) {
@@ -363,7 +328,7 @@ public final class MinecraftSubchunkSource implements SubchunkExtractor.Subchunk
         }
         return fluidQuadBridge.extractFluidQuads(
                 region, mutablePos, blockState, fluidState,
-                MicroLodGsonLoader.shared().activeTable(),
+                assetContext.activeLodTable(),
                 blockId(x, y, z), blockTags(x, y, z),
                 out, maxQuads);
     }
@@ -387,42 +352,27 @@ public final class MinecraftSubchunkSource implements SubchunkExtractor.Subchunk
         return !neighborState.isSolidRender();
     }
 
-    private static final ConcurrentHashMap<Block, String> BLOCK_ID_CACHE = new ConcurrentHashMap<>();
-    private static final ConcurrentHashMap<Block, Set<String>> BLOCK_TAGS_CACHE = new ConcurrentHashMap<>();
-
-    /** Clears cached block IDs and block tags on resource/datapack reloads. */
-    public static void clearCache() {
-        BLOCK_ID_CACHE.clear();
-        BLOCK_TAGS_CACHE.clear();
-    }
-
     @Override
     public CompiledLodTable compiledLodTable() {
-        return MicroLodGsonLoader.shared().activeTable();
+        return assetContext.activeLodTable();
     }
 
     @Override
     public ModelPrototype modelPrototype(int x, int y, int z) {
         mutablePos.set(sectionPos.minBlockX() + x, sectionPos.minBlockY() + y, sectionPos.minBlockZ() + z);
-        return VanillaModelPrototypeScanner.shared().resolveBlockState(region.getBlockState(mutablePos));
+        return assetContext.modelPrototypeScanner().resolveBlockState(region.getBlockState(mutablePos));
     }
 
     @Override
     public String blockId(int x, int y, int z) {
         mutablePos.set(sectionPos.minBlockX() + x, sectionPos.minBlockY() + y, sectionPos.minBlockZ() + z);
-        Block block = region.getBlockState(mutablePos).getBlock();
-        return BLOCK_ID_CACHE.computeIfAbsent(block, b -> BuiltInRegistries.BLOCK.getKey(b).toString());
+        return assetContext.blockStateLookups().resolveBlockId(region.getBlockState(mutablePos).getBlock());
     }
 
     @Override
     public Set<String> blockTags(int x, int y, int z) {
         mutablePos.set(sectionPos.minBlockX() + x, sectionPos.minBlockY() + y, sectionPos.minBlockZ() + z);
-        BlockState state = region.getBlockState(mutablePos);
-        return BLOCK_TAGS_CACHE.computeIfAbsent(state.getBlock(), _ -> {
-            Set<String> tags = new LinkedHashSet<>();
-            state.tags().forEach(t -> tags.add("#" + t.location()));
-            return tags.isEmpty() ? Set.of() : Set.copyOf(tags);
-        });
+        return assetContext.blockStateLookups().resolveBlockTags(region.getBlockState(mutablePos));
     }
 
     @Override

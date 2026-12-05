@@ -7,6 +7,12 @@ import java.util.function.IntSupplier;
 /**
  * Hexagonal {@link HostModelPort} implementation delegating Stream 2 dynamic interception,
  * material registry versioning, and resource-reload notifications.
+ *
+ * <p><b>Unwired multi-host reservation slot</b>: retained intact to preserve the 4-Port
+ * hexagonal contract ({@link HostModelPort}) for future non-Minecraft / multi-loader hosts.
+ * On Minecraft 26.3, live Stream 2 dynamic interception and resource reloads route directly
+ * through {@code DynamicFrameCaptureSession}, {@code ResourcePackAssetContext}, and
+ * {@code ClientLifecycleBus}.
  */
 public final class MinecraftHostModelPort implements HostModelPort {
 

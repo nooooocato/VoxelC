@@ -1,8 +1,10 @@
 package dev.voxelc.adapter.registry;
 
 import dev.voxelc.core.layout.GeneralQuadLayout;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
+import java.util.ServiceLoader;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.Supplier;
@@ -32,6 +34,26 @@ public final class BlockProfileRegistry {
 
     private final List<BlockProfileRule> customRules = new CopyOnWriteArrayList<>();
     private final ConcurrentHashMap<Object, BlockRenderProfile> cache = new ConcurrentHashMap<>();
+
+    /** Creates a fresh registry discovering {@link VoxelCRenderModule} extensions via {@link ServiceLoader}. */
+    public static BlockProfileRegistry createWithServiceLoader() {
+        List<VoxelCRenderModule> discovered = new ArrayList<>();
+        ServiceLoader.load(VoxelCRenderModule.class, BlockProfileRegistry.class.getClassLoader())
+                .forEach(discovered::add);
+        return create(discovered);
+    }
+
+    /** Creates a fresh registry applying explicit startup {@link VoxelCRenderModule} extensions. */
+    public static BlockProfileRegistry create(List<VoxelCRenderModule> modules) {
+        Objects.requireNonNull(modules, "modules");
+        BlockProfileRegistry registry = new BlockProfileRegistry();
+        for (VoxelCRenderModule module : modules) {
+            if (module != null) {
+                module.registerBlockRules(registry);
+            }
+        }
+        return registry;
+    }
 
     /** Registers a custom block classification rule (evaluated before built-in defaults). */
     public void registerRule(BlockProfileRule rule) {

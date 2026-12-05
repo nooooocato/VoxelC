@@ -7,9 +7,9 @@ import com.google.gson.JsonParser;
 import dev.voxelc.adapter.backend.RenderpearlCameraExtractor;
 import dev.voxelc.adapter.backend.SkyAndCloudExtractor;
 import dev.voxelc.adapter.control.VoxelCControlController;
+import dev.voxelc.adapter.render.ClientFramePipeline;
 import dev.voxelc.adapter.render.CompiledPipelineBundle;
 import dev.voxelc.adapter.render.ShaderPipelineManager;
-import dev.voxelc.adapter.render.VoxelCLiveRenderer;
 import dev.voxelc.adapter.world.FluidQuadExtractor;
 import dev.voxelc.adapter.world.SectionCompileHooks;
 import dev.voxelc.adapter.world.SubchunkExtractor;
@@ -205,7 +205,7 @@ final class WiringVerificationTest {
         SectionCompileHooks compileHooks = new SectionCompileHooks();
         TerrainConfig config = new TerrainConfig();
         VoxelCControlController controller = new VoxelCControlController(config, NOOP_HOOKS);
-        try (VoxelCLiveRenderer renderer = new VoxelCLiveRenderer(
+        try (ClientFramePipeline renderer = new ClientFramePipeline(
                 controller,
                 TestHostPorts.fakeGraphicsPort(true, true, 0x100L, 0x200L),
                 new TerrainCoordinator(),
@@ -215,10 +215,10 @@ final class WiringVerificationTest {
                 StubShaderCompilerBackend::new,
                 System::nanoTime)) {
             assertNotNull(compileHooks.compileListener(),
-                    "VoxelCLiveRenderer must register a SectionCompileListener on construction");
+                    "ClientFramePipeline must register a SectionCompileListener on construction");
         }
         assertNull(compileHooks.compileListener(),
-                "VoxelCLiveRenderer.close() must clear the registered SectionCompileListener");
+                "ClientFramePipeline.close() must clear the registered SectionCompileListener");
     }
 
     @Test
@@ -278,7 +278,7 @@ final class WiringVerificationTest {
     void reloadShadersImmediatePublishesCompiledBundleIntoHotReloadBridge() throws Exception {
         TerrainConfig config = new TerrainConfig();
         VoxelCControlController controller = new VoxelCControlController(config, NOOP_HOOKS);
-        try (VoxelCLiveRenderer renderer = new VoxelCLiveRenderer(
+        try (ClientFramePipeline renderer = new ClientFramePipeline(
                 controller,
                 TestHostPorts.fakeGraphicsPort(true, true, 0x100L, 0x200L),
                 new TerrainCoordinator(),
@@ -288,7 +288,7 @@ final class WiringVerificationTest {
             renderer.onLevelRenderFrame(1280, 720);
             assertEquals(ShaderPipelineManager.PipelineState.READY, renderer.pipelineState());
 
-            Field managerField = VoxelCLiveRenderer.class.getDeclaredField("shaderManager");
+            Field managerField = ClientFramePipeline.class.getDeclaredField("shaderManager");
             managerField.setAccessible(true);
             ShaderPipelineManager manager = (ShaderPipelineManager) managerField.get(renderer);
             Field bridgeField = ShaderPipelineManager.class.getDeclaredField("hotReloadBridge");

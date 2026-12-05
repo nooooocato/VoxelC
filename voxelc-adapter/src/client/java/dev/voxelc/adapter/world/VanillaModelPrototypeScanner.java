@@ -20,6 +20,7 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.Identifier;
 import net.minecraft.server.packs.resources.Resource;
+import net.minecraft.server.packs.resources.ResourceManager;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.state.BlockState;
 import org.slf4j.Logger;
@@ -33,7 +34,6 @@ import org.slf4j.LoggerFactory;
 public final class VanillaModelPrototypeScanner {
 
     private static final Logger LOG = LoggerFactory.getLogger(VanillaModelPrototypeScanner.class);
-    private static final VanillaModelPrototypeScanner SHARED = new VanillaModelPrototypeScanner();
 
     private static final Map<String, ModelPrototype> TERMINAL_PARENT_PROTOTYPES = Map.ofEntries(
             Map.entry("minecraft:block/leaves", ModelPrototype.CUBE_VOLUMETRIC),
@@ -87,11 +87,6 @@ public final class VanillaModelPrototypeScanner {
         static final Snapshot EMPTY = new Snapshot(Map.of(), Map.of(), Map.of());
     }
 
-    /** Returns the process-wide shared scanner refreshed on resource reloads. */
-    public static VanillaModelPrototypeScanner shared() {
-        return SHARED;
-    }
-
     /**
      * Builds an immutable {@link VanillaModelPrototypeScanner} directly from model JSON sources
      * (useful in headless unit tests).
@@ -110,14 +105,30 @@ public final class VanillaModelPrototypeScanner {
      * Minecraft client's resource manager. Safe to invoke in headless tests.
      */
     public void reloadFromClient() {
-        blockStateCache.clear();
+        ResourceManager rm = null;
         try {
             Minecraft mc = Minecraft.getInstance();
-            if (mc == null || mc.getResourceManager() == null) {
-                return;
+            if (mc != null) {
+                rm = mc.getResourceManager();
             }
+        } catch (Throwable _) {
+            // Headless unit test or early bootstrap.
+        }
+        reloadFromResourceManager(rm);
+    }
+
+    /**
+     * Reloads {@code models/block/*.json} and {@code blockstates/*.json} from {@code resourceManager}.
+     * Clears the block-state cache even when {@code resourceManager} is {@code null}.
+     */
+    public void reloadFromResourceManager(ResourceManager resourceManager) {
+        blockStateCache.clear();
+        if (resourceManager == null) {
+            return;
+        }
+        try {
             Map<String, String> modelJsons = new HashMap<>();
-            Map<Identifier, Resource> modelResources = mc.getResourceManager().listResources(
+            Map<Identifier, Resource> modelResources = resourceManager.listResources(
                     "models/block", id -> id.getPath().endsWith(".json"));
             for (Map.Entry<Identifier, Resource> entry : modelResources.entrySet()) {
                 Identifier id = entry.getKey();
@@ -133,7 +144,7 @@ public final class VanillaModelPrototypeScanner {
             }
 
             Map<String, String> stateJsons = new HashMap<>();
-            Map<Identifier, Resource> stateResources = mc.getResourceManager().listResources(
+            Map<Identifier, Resource> stateResources = resourceManager.listResources(
                     "blockstates", id -> id.getPath().endsWith(".json"));
             for (Map.Entry<Identifier, Resource> entry : stateResources.entrySet()) {
                 Identifier id = entry.getKey();

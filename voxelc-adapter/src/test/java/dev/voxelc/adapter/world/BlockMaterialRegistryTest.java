@@ -131,11 +131,12 @@ final class BlockMaterialRegistryTest {
     }
 
     @Test
-    void sharedSingletonSentinelEntryHasTierBBlockAtlasHandle() {
-        MaterialEntryLayout.MaterialEntry sentinel = BlockMaterialRegistry.shared().entry(0);
+    void freshRegistrySentinelEntryHasTierBBlockAtlasHandle() {
+        BlockMaterialRegistry registry = new BlockMaterialRegistry();
+        MaterialEntryLayout.MaterialEntry sentinel = registry.entry(0);
         org.junit.jupiter.api.Assertions.assertNotNull(sentinel);
         assertEquals(PackedTextureHandle.blockAtlas(), sentinel.colorTexHandle(),
-                "SHARED sentinel entry 0 must have Tier B block-atlas handle (guards static init order)");
+                "Sentinel entry 0 must have Tier B block-atlas handle");
     }
 
     @Test

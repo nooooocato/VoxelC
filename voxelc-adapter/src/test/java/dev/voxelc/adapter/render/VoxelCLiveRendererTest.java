@@ -59,7 +59,7 @@ final class VoxelCLiveRendererTest {
         VoxelCControlController controller = new VoxelCControlController(config, NOOP_HOOKS);
         AtomicLong clockNanos = new AtomicLong(1_000_000_000L);
 
-        try (VoxelCLiveRenderer renderer = new VoxelCLiveRenderer(
+        try (ClientFramePipeline renderer = new ClientFramePipeline(
                 controller,
                 TestHostPorts.fakeGraphicsPort(true, true, 0x100L, 0x200L),
                 new TerrainCoordinator(),
@@ -99,7 +99,7 @@ final class VoxelCLiveRendererTest {
         VoxelCControlController controller = new VoxelCControlController(config, NOOP_HOOKS);
         AtomicLong clockNanos = new AtomicLong(1_000_000_000L);
 
-        try (VoxelCLiveRenderer renderer = new VoxelCLiveRenderer(
+        try (ClientFramePipeline renderer = new ClientFramePipeline(
                 controller,
                 TestHostPorts.fakeGraphicsPort(true, true, 0x100L, 0x200L),
                 new TerrainCoordinator(),

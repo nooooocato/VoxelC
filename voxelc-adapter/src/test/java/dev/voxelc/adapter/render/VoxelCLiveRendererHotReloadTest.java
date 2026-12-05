@@ -51,7 +51,7 @@ final class VoxelCLiveRendererHotReloadTest {
         CountDownLatch reloadStarted = new CountDownLatch(1);
         CountDownLatch allowReloadFinish = new CountDownLatch(1);
 
-        try (VoxelCLiveRenderer renderer = new VoxelCLiveRenderer(
+        try (ClientFramePipeline renderer = new ClientFramePipeline(
                 controller,
                 TestHostPorts.fakeGraphicsPort(true, true, 0L, 0L),
                 new TerrainCoordinator(),

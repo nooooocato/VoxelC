@@ -125,7 +125,7 @@ final class Phase3TelemetryAndCountersTest {
         TerrainConfig config = new TerrainConfig();
         config.setViewMode(DebugViewMode.SHADED);
         VoxelCControlController controller = new VoxelCControlController(config, NOOP_HOOKS);
-        try (VoxelCLiveRenderer renderer = new VoxelCLiveRenderer(
+        try (ClientFramePipeline renderer = new ClientFramePipeline(
                 controller,
                 TestHostPorts.fakeGraphicsPort(true, true, 0x100L, 0x200L),
                 new TerrainCoordinator(),

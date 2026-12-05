@@ -91,7 +91,7 @@ final class PhysicalCutoutLodClassifierTest {
             }
         };
 
-        CompiledLodTable table = MicroLodGsonLoader.shared().activeTable();
+        CompiledLodTable table = MicroLodGsonLoader.defaultTable();
         int shell0 = table.ruleNameToSlot().get("leaves_shell_0");
         int shell1 = table.ruleNameToSlot().get("leaves_shell_1");
         int shell2 = table.ruleNameToSlot().get("leaves_shell_2");
@@ -202,7 +202,7 @@ final class PhysicalCutoutLodClassifierTest {
             }
         };
 
-        CompiledLodTable table = MicroLodGsonLoader.shared().activeTable();
+        CompiledLodTable table = MicroLodGsonLoader.defaultTable();
         int overlaySlot = table.ruleNameToSlot().get("single_face");
         int clutterSlot = table.ruleNameToSlot().get("cross_plant");
 
@@ -274,7 +274,7 @@ final class PhysicalCutoutLodClassifierTest {
             }
         };
 
-        CompiledLodTable table = MicroLodGsonLoader.shared().activeTable();
+        CompiledLodTable table = MicroLodGsonLoader.defaultTable();
         int chainSlot = table.ruleNameToSlot().get("chain_1d");
         SubchunkExtractor.ExtractedSection res = SubchunkExtractor.extract(source, palette);
         List<GeneralQuadLayout.GeneralQuad> quads = res.stream1Quads();
@@ -434,7 +434,7 @@ final class PhysicalCutoutLodClassifierTest {
             }
         };
 
-        CompiledLodTable table = MicroLodGsonLoader.shared().activeTable();
+        CompiledLodTable table = MicroLodGsonLoader.defaultTable();
         int crossSlot = table.ruleNameToSlot().get("cross_plant");
         int chainSlot = table.ruleNameToSlot().get("chain_1d");
         int railWireSlot = table.ruleNameToSlot().get("rail_and_wire");
@@ -522,7 +522,7 @@ final class PhysicalCutoutLodClassifierTest {
             }
         };
 
-        CompiledLodTable table = MicroLodGsonLoader.shared().activeTable();
+        CompiledLodTable table = MicroLodGsonLoader.defaultTable();
         int shell2 = table.ruleNameToSlot().get("leaves_shell_2");
         SubchunkExtractor.ExtractedSection res = SubchunkExtractor.extract(source, palette);
         assertEquals(1, res.stream1Quads().size());

@@ -2,7 +2,6 @@ package dev.voxelc.adapter.world;
 
 import dev.voxelc.adapter.registry.BlockProfileRegistry;
 import dev.voxelc.adapter.registry.BlockRenderProfile;
-import dev.voxelc.adapter.registry.VoxelCRenderWiring;
 import dev.voxelc.api.contract.PackedTextureHandle;
 import dev.voxelc.core.arena.ArenaPoolBackend;
 import dev.voxelc.core.arena.ArenaPoolId;
@@ -45,7 +44,6 @@ public final class BlockMaterialRegistry {
 
     private static final PackedTextureHandle DEFAULT_TIER_B_ATLAS_HANDLE = PackedTextureHandle.blockAtlas();
     private static final Field WEIGHTED_LIST_FIELD = findWeightedListField();
-    private static final BlockMaterialRegistry SHARED = new BlockMaterialRegistry();
 
     private static Field findWeightedListField() {
         try {
@@ -71,7 +69,7 @@ public final class BlockMaterialRegistry {
     private final AtomicInteger resetEpoch = new AtomicInteger(0);
 
     public BlockMaterialRegistry() {
-        this(VoxelCRenderWiring.shared().blockProfiles());
+        this(new BlockProfileRegistry());
     }
 
     public BlockMaterialRegistry(BlockProfileRegistry blockProfiles) {
@@ -87,11 +85,6 @@ public final class BlockMaterialRegistry {
                 defaultFlags,
                 0, DEFAULT_TIER_B_ATLAS_HANDLE, 0, 0,
                 List.of(MaterialTable.WeightedVariantInput.blockAtlas(0.0f, 0.0f, 1.0f, 1.0f, 0, 1)));
-    }
-
-    /** @return process-wide shared block material registry. */
-    public static BlockMaterialRegistry shared() {
-        return SHARED;
     }
 
     /**

@@ -44,6 +44,10 @@ public final class VoxelCControlController implements ControlHostBridge {
         default String inspectCrosshair() {
             return "";
         }
+
+        /** Notifies lifecycle participants whenever runtime {@link TerrainConfig} changes. */
+        default void onConfigChanged(TerrainConfig config) {
+        }
     }
 
     private final TerrainConfig config;
@@ -118,6 +122,7 @@ public final class VoxelCControlController implements ControlHostBridge {
     public boolean toggleDetailedF3() {
         boolean next = !config.detailedF3Mode();
         config.setDetailedF3Mode(next);
+        hooks.onConfigChanged(config);
         boolean attached = DiagnosticsSpi.isAgentAttached();
         LOGGER.info("[VoxelC] F7 detailed F3: {} (agentAttached={})", next ? "ON" : "OFF", attached);
         if (next && !attached) {
@@ -149,6 +154,7 @@ public final class VoxelCControlController implements ControlHostBridge {
         boolean wasSuppressed = isVanillaSuppressionEffective();
         boolean next = !config.suppressVanillaFullBlocks();
         config.setSuppressVanillaFullBlocks(next);
+        hooks.onConfigChanged(config);
         boolean effective = isVanillaSuppressionEffective();
         LOGGER.info(
                 "[VoxelC] F10 manual vanilla suppression: {} (viewMode={}, effective={})",
@@ -176,6 +182,7 @@ public final class VoxelCControlController implements ControlHostBridge {
         this.backendStatus = CapabilityEvaluator.BackendStatus.INIT_FAILED;
         this.failureReason = msg;
         config.setViewMode(DebugViewMode.OFF);
+        hooks.onConfigChanged(config);
         LOGGER.error("VoxelC frame execution failed; falling back to vanilla rendering: {}", msg, error);
         if (wasSuppressed) {
             hooks.rebuildSections();
@@ -194,6 +201,7 @@ public final class VoxelCControlController implements ControlHostBridge {
         DebugViewMode previous = config.viewMode();
         boolean wasSuppressed = isVanillaSuppressionEffective();
         config.setViewMode(mode);
+        hooks.onConfigChanged(config);
         boolean nowSuppressed = isVanillaSuppressionEffective();
         LOGGER.info(
                 "[VoxelC] ViewMode: {} -> {} (backend={}, suppression={})",
@@ -244,6 +252,7 @@ public final class VoxelCControlController implements ControlHostBridge {
     public boolean resetDefaults() {
         boolean wasSuppressed = isVanillaSuppressionEffective();
         config.resetDefaults();
+        hooks.onConfigChanged(config);
         boolean nowSuppressed = isVanillaSuppressionEffective();
         if (wasSuppressed != nowSuppressed) {
             hooks.rebuildSections();
@@ -305,6 +314,7 @@ public final class VoxelCControlController implements ControlHostBridge {
         for (Map.Entry<String, Object> entry : patch.entrySet()) {
             applySingleKey(config, entry.getKey(), entry.getValue());
         }
+        hooks.onConfigChanged(config);
         boolean nowSuppressed = isVanillaSuppressionEffective();
         if (wasSuppressed != nowSuppressed) {
             hooks.rebuildSections();

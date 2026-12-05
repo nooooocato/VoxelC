@@ -6,7 +6,6 @@ import com.mojang.renderpearl.api.textures.GpuSampler;
 import com.mojang.renderpearl.api.textures.GpuTexture;
 import com.mojang.renderpearl.api.textures.GpuTextureView;
 import dev.voxelc.adapter.backend.vulkan.RenderpearlHandleUnwrapper;
-import dev.voxelc.adapter.render.VoxelCRegistrySync;
 import dev.voxelc.core.layout.SkyAndCloudUniformsLayout;
 import dev.voxelc.core.material.BindlessTextureRegistry;
 import java.util.Objects;
@@ -129,7 +128,6 @@ public final class SkyAndCloudExtractor {
                 0.0f, 0.0f, 1.0f, 1.0f);
     }
 
-    private volatile CapturedSkyCloudState latestState;
     private volatile SkyTextureBindings cachedTextureBindings;
     private volatile long cachedBindlessGeneration = -1L;
     private volatile String cachedMoonPhase = "";
@@ -144,14 +142,17 @@ public final class SkyAndCloudExtractor {
     public SkyAndCloudExtractor() {
     }
 
-    /** Captures skybox and cloud state from {@code LevelRenderer.render(...)} on the render thread. */
-    public void captureFrameState(
+    /**
+     * Purely extracts skybox and cloud state from {@code LevelRenderer.render(...)} without storing
+     * per-frame mailbox fields on this extractor.
+     */
+    public CapturedSkyCloudState extractFrameState(
             LevelRenderState levelRenderState,
             CameraRenderState cameraState,
             boolean renderSky
     ) {
         if (levelRenderState == null) {
-            return;
+            return null;
         }
         SkyRenderState sky = levelRenderState.skyRenderState;
         boolean skyBlocked = !renderSky
@@ -197,7 +198,7 @@ public final class SkyAndCloudExtractor {
         var skyVec = sky != null && sky.skyColor != null ? sky.skyColor : null;
         var sunriseVec = sky != null && sky.sunriseAndSunsetColor != null ? sky.sunriseAndSunsetColor : null;
 
-        latestState = new CapturedSkyCloudState(
+        return new CapturedSkyCloudState(
                 skyMode,
                 sky != null && sky.shouldRenderDarkDisc,
                 sky != null ? sky.sunAngle : 0.0f,
@@ -226,20 +227,14 @@ public final class SkyAndCloudExtractor {
         );
     }
 
-    /** Returns the most recently captured sky &amp; cloud state, or {@code null} before first world frame. */
-    public CapturedSkyCloudState latestState() {
-        return latestState;
-    }
-
-    /** Clears captured sky &amp; cloud state, cached bindless slots, and log flags on world unload. */
-    public void reset() {
-        latestState = null;
-        invalidateTextureSlots();
-    }
-
     /** Resolves celestial atlas, End sky, and cloud textures into cached live bindless {@code set=1} slots. */
-    public SkyTextureBindings resolveTextures(VoxelCRegistrySync sync, String moonPhaseName) {
-        if (sync == null || !sync.isBindlessBackendAttached()) {
+    public SkyTextureBindings resolveTextures(
+            boolean bindlessBackendAttached,
+            long bindlessGeneration,
+            BindlessTextureRegistry registry,
+            String moonPhaseName
+    ) {
+        if (!bindlessBackendAttached || registry == null) {
             return SkyTextureBindings.UNBOUND;
         }
         try {
@@ -248,7 +243,7 @@ public final class SkyAndCloudExtractor {
                 return SkyTextureBindings.UNBOUND;
             }
             String phase = (moonPhaseName != null && !moonPhaseName.isBlank()) ? moonPhaseName : "full_moon";
-            long gen = sync.bindlessGeneration();
+            long gen = bindlessGeneration;
             TextureAtlas celestials = mc.getAtlasManager() != null
                     ? mc.getAtlasManager().getAtlasOrThrow(AtlasIds.CELESTIALS) : null;
             AbstractTexture endSkyTex = mc.getTextureManager().getTexture(END_SKY_LOCATION);
@@ -266,7 +261,6 @@ public final class SkyAndCloudExtractor {
                 return cached;
             }
 
-            BindlessTextureRegistry registry = sync.bindlessTextureRegistry();
             GpuSampler nearestClamp = RenderSystem.getSamplerCache().getClampToEdge(FilterMode.NEAREST);
             GpuSampler nearestRepeat = RenderSystem.getSamplerCache().getRepeat(FilterMode.NEAREST);
             GpuSampler linearRepeat = RenderSystem.getSamplerCache().getRepeat(FilterMode.LINEAR);

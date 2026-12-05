@@ -92,7 +92,7 @@ final class VoxelCLiveRendererUnitTest {
         VoxelCControlController controller = new VoxelCControlController(config, NOOP_HOOKS);
         AtomicLong clockNanos = new AtomicLong(1_000_000_000L);
 
-        try (VoxelCLiveRenderer renderer = new VoxelCLiveRenderer(
+        try (ClientFramePipeline renderer = new ClientFramePipeline(
                 controller,
                 TestHostPorts.fakeGraphicsPort(true, true, 0x100L, 0x200L),
                 new TerrainCoordinator(),
@@ -126,7 +126,7 @@ final class VoxelCLiveRendererUnitTest {
         config.setViewMode(DebugViewMode.SHADED);
         VoxelCControlController controller = new VoxelCControlController(config, NOOP_HOOKS);
 
-        try (VoxelCLiveRenderer renderer = new VoxelCLiveRenderer(
+        try (ClientFramePipeline renderer = new ClientFramePipeline(
                 controller,
                 TestHostPorts.fakeGraphicsPort(true, true, 0x100L, 0x200L),
                 new TerrainCoordinator(),
@@ -150,7 +150,7 @@ final class VoxelCLiveRendererUnitTest {
         config.setViewMode(DebugViewMode.SHADED);
         VoxelCControlController controller = new VoxelCControlController(config, NOOP_HOOKS);
 
-        try (VoxelCLiveRenderer renderer = new VoxelCLiveRenderer(
+        try (ClientFramePipeline renderer = new ClientFramePipeline(
                 controller,
                 TestHostPorts.fakeGraphicsPort(false, false, 0L, 0L),
                 new TerrainCoordinator(),
@@ -172,7 +172,7 @@ final class VoxelCLiveRendererUnitTest {
         VoxelCControlController controller = new VoxelCControlController(config, NOOP_HOOKS);
         TerrainCoordinator coordinator = new TerrainCoordinator();
 
-        try (VoxelCLiveRenderer renderer = new VoxelCLiveRenderer(
+        try (ClientFramePipeline renderer = new ClientFramePipeline(
                 controller,
                 TestHostPorts.fakeGraphicsPort(true, true, 0x100L, 0x200L),
                 coordinator,
@@ -183,9 +183,11 @@ final class VoxelCLiveRendererUnitTest {
             assertFalse(renderer.isTerrainReadyForTakeover());
 
             coordinator.enqueueSection(0, 4, 0, () -> null);
-            // World unload must clear backlog and keep takeover disabled.
-            renderer.onWorldUnload();
-            assertFalse(renderer.hasPendingSections());
+            // World unload via epoch advance + GPU reset clears backlog and keeps takeover disabled.
+            coordinator.onWorldSwitch();
+            renderer.resetGpuAndVisibility(true);
+            assertEquals(0, coordinator.queuedCount());
+            assertEquals(0, coordinator.pendingUploadCount());
             assertFalse(renderer.isTerrainReadyForTakeover());
         }
     }
@@ -215,7 +217,7 @@ final class VoxelCLiveRendererUnitTest {
         VoxelCControlController controller = new VoxelCControlController(config, hooks);
         TerrainCoordinator coordinator = new TerrainCoordinator();
 
-        try (VoxelCLiveRenderer renderer = new VoxelCLiveRenderer(
+        try (ClientFramePipeline renderer = new ClientFramePipeline(
                 controller,
                 TestHostPorts.fakeGraphicsPort(true, true, 0x100L, 0x200L),
                 coordinator,
@@ -224,11 +226,13 @@ final class VoxelCLiveRendererUnitTest {
 
             long epochBefore = coordinator.worldEpoch();
             coordinator.enqueueSection(2, 3, 4, () -> null);
-            renderer.onResourceReload();
+            coordinator.onWorldSwitch();
+            renderer.resetGpuAndVisibility(false);
 
             assertTrue(coordinator.worldEpoch() > epochBefore,
                     "Resource/mipmap reload must advance worldEpoch so pre-reload mesher jobs are dropped");
-            assertFalse(renderer.hasPendingSections());
+            assertEquals(0, coordinator.queuedCount());
+            assertEquals(0, coordinator.pendingUploadCount());
             assertEquals(0, renderer.residentSections());
             assertEquals(1, rebuildCalls.get(),
                     "Resource/mipmap reload must request a full section rebuild against the new atlas");

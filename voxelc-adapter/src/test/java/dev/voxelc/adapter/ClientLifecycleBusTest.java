@@ -1,17 +1,14 @@
 package dev.voxelc.adapter;
 
-import dev.voxelc.adapter.backend.RenderpearlCameraExtractor;
-import dev.voxelc.adapter.backend.SkyAndCloudExtractor;
 import dev.voxelc.adapter.config.MicroLodGsonLoader;
-import dev.voxelc.adapter.control.VoxelCControlController;
-import dev.voxelc.adapter.render.VoxelCLiveRenderer;
+import dev.voxelc.adapter.render.ClientFramePipeline;
 import dev.voxelc.adapter.render.VoxelCRegistrySync;
-import dev.voxelc.adapter.world.TerrainCoordinator;
+import dev.voxelc.adapter.world.ResourcePackAssetContext;
 import dev.voxelc.api.DebugViewMode;
+import dev.voxelc.api.host.HostGraphicsPort;
 import dev.voxelc.core.config.TerrainConfig;
 import dev.voxelc.core.material.BindlessTextureRegistry;
 import dev.voxelc.testutil.StubShaderCompilerBackend;
-import java.lang.reflect.Field;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
@@ -22,7 +19,6 @@ import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientLevelEvents;
 import net.fabricmc.fabric.api.resource.v1.ResourceLoader;
 import net.minecraft.client.renderer.state.level.CameraRenderState;
 import net.minecraft.client.renderer.state.level.LevelRenderState;
-import net.minecraft.server.packs.resources.ResourceManager;
 import org.joml.Vector4f;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -35,10 +31,10 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * Red/Green TDD tests for Phase 2 Task 2 (FR-C3):
- * Fabric {@code v1} resource reload coordinator, ordered {@link ClientLifecycleParticipant} bus,
- * non-bindless F3+T fallback, authoritative 3-frame bindless reclamation, Micro-LOD Slang reload
- * trigger, synchronous dimension switch without mid-frame clobber, and singleplayer quit cleanup.
+ * Unit tests for {@link ClientLifecycleBus}, ordered {@link ClientLifecycleParticipant} dispatch
+ * across all 4 cold-path events ({@code ResourceReload}, idempotent {@code WorldUnload},
+ * {@code ChunkUnload}, {@code ConfigChanged}), 3-frame deferred bindless reclaim, and Stage 0
+ * frame-boundary atlas diff safety.
  */
 final class ClientLifecycleBusTest {
 
@@ -47,11 +43,8 @@ final class ClientLifecycleBusTest {
         VoxelCRegistrySync sync = new VoxelCRegistrySync();
         assertFalse(sync.isBindlessBackendAttached());
 
-        // First non-zero atlas observation seeds pinned handles without flagging reload
         assertFalse(sync.syncBlockAtlasPin(1L, 0x100L, 0x200L));
-        // Repeated identical handles return false
         assertFalse(sync.syncBlockAtlasPin(2L, 0x100L, 0x200L));
-        // Even with liveBindlessBackend == null, changing atlas image view (F3+T) MUST trigger true
         long genBefore = sync.bindlessGeneration();
         assertTrue(sync.syncBlockAtlasPin(3L, 0x300L, 0x200L),
                 "Non-bindless mode must detect F3+T atlas view changes");
@@ -76,26 +69,23 @@ final class ClientLifecycleBusTest {
             public void updateAlphaArrayPool(int poolId, long imageViewHandle, long samplerHandle) { }
         });
 
-        // Register a pre-reload dynamic texture on slot > 0 at frame 42
         int slot = sync.bindlessTextureRegistry().registerOrUpdate("minecraft:entity/pig", 0xABC1L, 0xABC2L);
         assertTrue(slot > 0);
         assertEquals(1, sync.bindlessTextureRegistry().activeDynamicCount());
 
         AtomicLong liveFrame = new AtomicLong(42L);
-        ClientResourceReloadCoordinator coordinator = new ClientResourceReloadCoordinator(
+        ClientLifecycleBus bus = new ClientLifecycleBus(
                 liveFrame::get,
-                () -> new RenderpearlCameraExtractor.SamplerHandles(0x9001L, 0x9002L),
-                new MicroLodGsonLoader(),
+                () -> new HostGraphicsPort.SamplerImageHandles(0x9001L, 0x9002L),
                 List.of(new ClientLifecycleParticipant() {
                     @Override
                     public void onResourceReload(ClientLifecycleParticipant.ReloadContext ctx) {
                         assertEquals(42L, ctx.frameIndex());
-                        sync.clearOnResourceReload(ctx.frameIndex(), ctx.atlasViewHandle(), ctx.atlasSamplerHandle(), false);
+                        sync.clearOnResourceReload(ctx.frameIndex(), ctx.atlasViewHandle(), ctx.atlasSamplerHandle());
                     }
                 }));
 
-        coordinator.onResourceManagerReload(null);
-        // Active slot count cleared; pre-reload slot is retired at frame 42 + 3 = 45
+        bus.onResourceManagerReload(null);
         assertEquals(0, sync.bindlessTextureRegistry().activeDynamicCount());
         assertEquals(1, sync.bindlessTextureRegistry().pendingReclamationCount());
 
@@ -112,7 +102,7 @@ final class ClientLifecycleBusTest {
 
     @Test
     void microLodChangesDuringResourceReloadQueueShaderRecompileAndPreserveParticipantOrder() {
-        MicroLodGsonLoader loader = new MicroLodGsonLoader();
+        ResourcePackAssetContext assets = ResourcePackAssetContext.createDefault();
         List<String> order = new ArrayList<>();
         boolean[] shaderReloadQueued = { false };
 
@@ -127,18 +117,24 @@ final class ClientLifecycleBusTest {
                   ]
                 }
                 """;
-        // Toggle resource pack list on second reload so requiresRemesh flips true
         List<List<String>> packFeed = new ArrayList<>();
         packFeed.add(List.of(baseJson, modifiedOverlay));
 
-        ClientResourceReloadCoordinator coordinator = new ClientResourceReloadCoordinator(
+        ClientLifecycleBus bus = new ClientLifecycleBus(
                 () -> 100L,
-                () -> RenderpearlCameraExtractor.SamplerHandles.NONE,
-                loader,
-                overlays -> packFeed.isEmpty() ? List.of(baseJson) : packFeed.removeFirst(),
-                null,
+                () -> new HostGraphicsPort.SamplerImageHandles(0L, 0L),
                 List.of(
+                        participant("epoch", order, _ -> {}),
                         participant("session", order, _ -> {}),
+                        participant("assets", order, ctx -> {
+                            MicroLodGsonLoader.ReloadResult res = assets.reload(
+                                    ctx.resourceManager(),
+                                    _ -> packFeed.isEmpty() ? List.of(baseJson) : packFeed.removeFirst(),
+                                    null);
+                            if (res.requiresRemesh()) {
+                                ctx.markMicroLodRequiresRemesh();
+                            }
+                        }),
                         participant("registry", order, _ -> {}),
                         participant("shaders", order, ctx -> {
                             if (ctx.microLodRequiresRemesh()) {
@@ -148,17 +144,49 @@ final class ClientLifecycleBusTest {
                         participant("extractors", order, _ -> {}),
                         participant("terrain", order, _ -> {})));
 
-        coordinator.onResourceManagerReload(null);
-        assertEquals(List.of("session", "registry", "shaders", "extractors", "terrain"), order);
+        bus.onResourceManagerReload(null);
+        assertEquals(
+                List.of("epoch", "session", "assets", "registry", "shaders", "extractors", "terrain"),
+                order);
         assertTrue(shaderReloadQueued[0],
                 "MicroLodGsonLoader table change during F3+T reload must queue ShaderPipelineManager reload");
     }
 
     @Test
-    void resourceReloadPreservesSkyStateWhileWorldUnloadResetsAndAvoidsMidFrameReset() throws Exception {
-        // Verify VoxelCLiveRenderer has removed dead mid-frame level-polling field lastObservedLevel
+    void worldUnloadIsIdempotentAcrossThreeConsecutiveDisconnectsAndNeverReloadsResourcePackAssets() {
+        List<String> events = new ArrayList<>();
+        ClientLifecycleBus bus = new ClientLifecycleBus(
+                () -> 10L,
+                () -> new HostGraphicsPort.SamplerImageHandles(0L, 0L),
+                List.of(new ClientLifecycleParticipant() {
+                    @Override public void onWorldUnload() { events.add("unload"); }
+                    @Override public void onChunkUnload(int cx, int cz) { events.add("chunk:" + cx + "," + cz); }
+                    @Override public void onConfigChanged(TerrainConfig cfg) { events.add("cfg:" + cfg.twoPhaseHiZEnabled()); }
+                }));
+
+        // Simulate 3x consecutive Minecraft disconnect / resetData / AFTER_CLIENT_LEVEL_CHANGE(null)
+        assertTrue(bus.onWorldUnload());
+        assertFalse(bus.onWorldUnload(), "2nd consecutive disconnect must be an idempotent no-op");
+        assertFalse(bus.onWorldUnload(), "3rd consecutive disconnect must be an idempotent no-op");
+        assertEquals(List.of("unload"), events);
+
+        // Entering a new world resets idempotency guard
+        bus.markWorldActive();
+        assertTrue(bus.onWorldUnload());
+        assertEquals(List.of("unload", "unload"), events);
+
+        // Chunk unload & config change fan out synchronously
+        bus.onChunkUnload(3, -7);
+        TerrainConfig cfg = new TerrainConfig();
+        cfg.setTwoPhaseHiZEnabled(false);
+        bus.onConfigChanged(cfg);
+        assertEquals(List.of("unload", "unload", "chunk:3,-7", "cfg:false"), events);
+    }
+
+    @Test
+    void resourceReloadPreservesSkyStateWhileWorldUnloadResetsWithoutReloadingPackAssets() throws Exception {
         assertThrows(NoSuchFieldException.class,
-                () -> VoxelCLiveRenderer.class.getDeclaredField("lastObservedLevel"));
+                () -> ClientFramePipeline.class.getDeclaredField("lastObservedLevel"));
 
         TerrainConfig config = new TerrainConfig();
         config.setViewMode(DebugViewMode.SHADED);
@@ -168,39 +196,50 @@ final class ClientLifecycleBusTest {
                 StubShaderCompilerBackend::new,
                 System::nanoTime)) {
             ClientFrameLifecycleBridge.bind(runtime);
-            runtime.liveRenderer().triggerAsyncShaderCompile().get(15, TimeUnit.SECONDS);
-            runtime.liveRenderer().onLevelRenderFrame(1280, 720);
+            runtime.framePipeline().triggerAsyncShaderCompile().get(15, TimeUnit.SECONDS);
+            runtime.framePipeline().onLevelRenderFrame(1280, 720);
 
-            // Capture sky & camera before resource reload
             LevelRenderState lrs = new LevelRenderState();
             CameraRenderState crs = new CameraRenderState();
             runtime.onBeforeLevelRender(lrs, crs, new Vector4f(0.1f, 0.2f, 0.3f, 1.0f), true);
-            assertNotNull(runtime.skyAndCloudExtractor().latestState());
-            assertNotNull(runtime.cameraExtractor().latestFrame());
+            assertNotNull(runtime.framePipeline().frameContext().skyCloudState());
+            assertNotNull(runtime.framePipeline().frameContext().cameraFrame());
 
-            // Resource reload preserves sky & camera state while rebuilding sections cleanly
-            runtime.reloadCoordinator().onResourceManagerReload(null);
-            assertNotNull(runtime.skyAndCloudExtractor().latestState(),
+            long packGenBeforeReload = runtime.resourcePackAssets().reloadGeneration();
+            long epochBeforeReload = runtime.terrainCoordinator().worldEpoch();
+            runtime.lifecycleBus().onResourceManagerReload(null);
+            assertEquals(packGenBeforeReload + 1L, runtime.resourcePackAssets().reloadGeneration(),
+                    "onResourceReload must reload ResourcePackAssetContext exactly once");
+            assertTrue(runtime.terrainCoordinator().worldEpoch() > epochBeforeReload,
+                    "onResourceReload must advance TerrainCoordinator.worldEpoch");
+            assertNotNull(runtime.framePipeline().frameContext().skyCloudState(),
                     "onResourceReload must preserve same-frame sky state (only invalidate bindless texture slots)");
-            assertNotNull(runtime.cameraExtractor().latestFrame(),
+            assertNotNull(runtime.framePipeline().frameContext().cameraFrame(),
                     "onResourceReload must preserve same-frame camera state");
 
-            // Synchronous Save & Quit to Title / Dimension change clears world & frees arena state
+            long packGenBeforeQuit = runtime.resourcePackAssets().reloadGeneration();
             long epochBeforeQuit = runtime.terrainCoordinator().worldEpoch();
             runtime.terrainCoordinator().enqueueSection(1, 2, 3, () -> null);
+
+            // 3x consecutive quit hooks must execute world unload ONCE and NEVER reload ResourcePackAssetContext.
             ClientFrameLifecycleBridge.onWorldUnload();
-            assertNull(runtime.skyAndCloudExtractor().latestState(),
+            ClientFrameLifecycleBridge.onWorldUnload();
+            ClientFrameLifecycleBridge.onClientLevelChanged(null);
+
+            assertEquals(packGenBeforeQuit, runtime.resourcePackAssets().reloadGeneration(),
+                    "onWorldUnload must NEVER reload ResourcePackAssetContext / Micro-LOD / vanilla models");
+            assertEquals(epochBeforeQuit + 1L, runtime.terrainCoordinator().worldEpoch(),
+                    "Idempotent 3x onWorldUnload must advance worldEpoch exactly once");
+            assertNull(runtime.framePipeline().frameContext().skyCloudState(),
                     "onWorldUnload must clear sky state cleanly on Title Screen / dimension transition");
-            assertNull(runtime.cameraExtractor().latestFrame(),
+            assertNull(runtime.framePipeline().frameContext().cameraFrame(),
                     "onWorldUnload must clear camera state cleanly on Title Screen / dimension transition");
-            assertEquals(0, runtime.liveRenderer().residentSections());
-            assertFalse(runtime.liveRenderer().isTerrainReadyForTakeover());
-            assertTrue(runtime.terrainCoordinator().worldEpoch() > epochBeforeQuit);
+            assertEquals(0, runtime.framePipeline().residentSections());
+            assertFalse(runtime.framePipeline().isTerrainReadyForTakeover());
         } finally {
             ClientFrameLifecycleBridge.bind(null);
         }
 
-        // Verify Fabric v1 API types referenced by VoxelCClientMod & coordinator resolve cleanly
         assertNotNull(ResourceLoader.class);
         assertNotNull(ClientLevelEvents.AFTER_CLIENT_LEVEL_CHANGE);
     }

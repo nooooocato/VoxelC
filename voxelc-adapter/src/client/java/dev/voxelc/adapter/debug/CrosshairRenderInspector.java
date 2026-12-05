@@ -2,14 +2,15 @@ package dev.voxelc.adapter.debug;
 
 import com.mojang.blaze3d.vertex.QuadInstance;
 import dev.voxelc.adapter.registry.BlockRenderProfile;
-import dev.voxelc.adapter.registry.VoxelCRenderWiring;
 import dev.voxelc.adapter.world.BlockMaterialRegistry;
+import dev.voxelc.adapter.world.ResourcePackAssetContext;
 import dev.voxelc.core.VoxelCCore;
 import dev.voxelc.core.layout.MaterialEntryLayout;
 import dev.voxelc.core.layout.QuadDirection;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.Objects;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.color.block.BlockTintSource;
 import net.minecraft.client.multiplayer.ClientLevel;
@@ -49,7 +50,10 @@ public final class CrosshairRenderInspector {
     private static final Logger LOGGER = LoggerFactory.getLogger(VoxelCCore.modId());
     private static final Direction[] ALL_DIRS = Direction.values();
 
-    private CrosshairRenderInspector() {
+    private final ResourcePackAssetContext assetContext;
+
+    public CrosshairRenderInspector(ResourcePackAssetContext assetContext) {
+        this.assetContext = Objects.requireNonNull(assetContext, "assetContext");
     }
 
     /**
@@ -58,7 +62,7 @@ public final class CrosshairRenderInspector {
      *
      * @return formatted diagnostic report
      */
-    public static String inspectAndPublish() {
+    public String inspectAndPublish() {
         Minecraft mc = Minecraft.getInstance();
         if (mc == null) {
             return "[VoxelC Inspect] No active Minecraft client.";
@@ -74,7 +78,7 @@ public final class CrosshairRenderInspector {
         return inspectAndPublishOnRenderThread(mc);
     }
 
-    private static String inspectAndPublishOnRenderThread(Minecraft mc) {
+    private String inspectAndPublishOnRenderThread(Minecraft mc) {
         if (mc.level == null) {
             return "[VoxelC Inspect] No active client level.";
         }
@@ -112,7 +116,7 @@ public final class CrosshairRenderInspector {
         return report;
     }
 
-    private static String inspectBlock(
+    private String inspectBlock(
             Minecraft mc,
             ClientLevel level,
             BlockPos pos,
@@ -120,7 +124,7 @@ public final class CrosshairRenderInspector {
             BlockState state
     ) {
         StringBuilder sb = new StringBuilder(1024);
-        BlockRenderProfile profile = VoxelCRenderWiring.shared().blockProfiles().resolve(state);
+        BlockRenderProfile profile = assetContext.blockProfiles().resolve(state);
         FluidState fluid = state.getFluidState();
         LevelLightEngine light = level.getLightEngine();
         int selfSky = light.getLayerListener(LightLayer.SKY).getLightValue(pos);
@@ -237,8 +241,8 @@ public final class CrosshairRenderInspector {
         return sb.toString();
     }
 
-    private static void appendVoxelCMaterialInfo(StringBuilder sb, BlockState state, Direction hitFace) {
-        BlockMaterialRegistry matReg = BlockMaterialRegistry.shared();
+    private void appendVoxelCMaterialInfo(StringBuilder sb, BlockState state, Direction hitFace) {
+        BlockMaterialRegistry matReg = assetContext.blockMaterials();
         QuadDirection hitQDir = toQuadDirection(hitFace);
         int cachedId = matReg.resolveExistingMaterialId(state, hitQDir);
         int matId = cachedId >= 0 ? cachedId : matReg.resolveMaterialId(state, hitQDir);

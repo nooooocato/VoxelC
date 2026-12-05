@@ -32,6 +32,7 @@ final class MinecraftSubchunkQuadCollector {
     private final SectionPos sectionPos;
     private final RenderSectionRegion region;
     private final CutoutAlphaMaskRegistry cutoutAlphaMaskRegistry;
+    private final CutoutSpriteMaskCache cutoutSpriteMasks;
     private final BlockModelLighter modelLighter = new BlockModelLighter();
     private final SmoothBlockLighter smoothLighter = new SmoothBlockLighter();
     private final QuadInstance quadInstance = new QuadInstance();
@@ -40,10 +41,12 @@ final class MinecraftSubchunkQuadCollector {
     MinecraftSubchunkQuadCollector(
             SectionPos sectionPos,
             RenderSectionRegion region,
-            CutoutAlphaMaskRegistry cutoutAlphaMaskRegistry) {
+            CutoutAlphaMaskRegistry cutoutAlphaMaskRegistry,
+            CutoutSpriteMaskCache cutoutSpriteMasks) {
         this.sectionPos = sectionPos;
         this.region = region;
         this.cutoutAlphaMaskRegistry = cutoutAlphaMaskRegistry;
+        this.cutoutSpriteMasks = cutoutSpriteMasks;
     }
 
     void prepareBlockAo(BlockState state, int wx, int wy, int wz) {
@@ -222,7 +225,7 @@ final class MinecraftSubchunkQuadCollector {
                 packedColor = 0xFF000000 | (b << 16) | (g << 8) | r;
             }
             int quadLayer = resolveQuadRenderLayer(q, layer);
-            int cutoutMaskId = CutoutSpriteMaskHelper.resolveCutoutMaskId(
+            int cutoutMaskId = cutoutSpriteMasks.resolveCutoutMaskId(
                     q, quadLayer, fullBright, u0, v0, duU, dvU, duV, dvV, cutoutAlphaMaskRegistry);
             out.add(new SubchunkExtractor.StaticModelQuad(
                     baseX + p0x, baseY + p0y, baseZ + p0z,

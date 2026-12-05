@@ -70,6 +70,7 @@ public final class ShaderPipelineManager implements AutoCloseable {
     private final Supplier<ShaderCompilerBackend> compilerFactory;
     private final LongSupplier nanoTimeSupplier;
     private final ShaderArtifactCache artifactCache;
+    private final Supplier<CompiledLodTable> lodTableSupplier;
     private final ShaderPackHotReloadBridge<CompiledPipelineBundle> hotReloadBridge;
 
     private volatile PipelineState pipelineState = PipelineState.UNINITIALIZED;
@@ -81,13 +82,22 @@ public final class ShaderPipelineManager implements AutoCloseable {
     private volatile int shaderRecompileCount;
     private volatile boolean closed;
 
-    ShaderPipelineManager(
+    public ShaderPipelineManager(
             Supplier<ShaderCompilerBackend> compilerFactory,
             LongSupplier nanoTimeSupplier,
             ShaderArtifactCache artifactCache) {
+        this(compilerFactory, nanoTimeSupplier, artifactCache, MicroLodGsonLoader::defaultTable);
+    }
+
+    public ShaderPipelineManager(
+            Supplier<ShaderCompilerBackend> compilerFactory,
+            LongSupplier nanoTimeSupplier,
+            ShaderArtifactCache artifactCache,
+            Supplier<CompiledLodTable> lodTableSupplier) {
         this.compilerFactory = Objects.requireNonNull(compilerFactory, "compilerFactory");
         this.nanoTimeSupplier = Objects.requireNonNull(nanoTimeSupplier, "nanoTimeSupplier");
         this.artifactCache = artifactCache;
+        this.lodTableSupplier = Objects.requireNonNull(lodTableSupplier, "lodTableSupplier");
         this.hotReloadBridge = new ShaderPackHotReloadBridge<>(
                 CompiledPipelineBundle.EMPTY, () -> CompiledPipelineBundle.EMPTY);
     }
@@ -96,7 +106,7 @@ public final class ShaderPipelineManager implements AutoCloseable {
      * Builds an on-disk shader artifact cache under {@code <gameDirectory>/.voxelc-cache/}.
      * Degrades to {@code null} (uncached) if the directory cannot be created.
      */
-    static ShaderArtifactCache openArtifactCache(Path gameDirectory) {
+    public static ShaderArtifactCache openArtifactCache(Path gameDirectory) {
         if (gameDirectory == null) {
             return null;
         }
@@ -109,7 +119,7 @@ public final class ShaderPipelineManager implements AutoCloseable {
         }
     }
 
-    static Supplier<ShaderCompilerBackend> diskCachingCompilerFactory(ShaderArtifactCache cache) {
+    public static Supplier<ShaderCompilerBackend> diskCachingCompilerFactory(ShaderArtifactCache cache) {
         return () -> new RefuxSlangBackend(
                 ShaderPipelineManager.class.getClassLoader(),
                 "assets/voxelc/shaders/",
@@ -199,7 +209,7 @@ public final class ShaderPipelineManager implements AutoCloseable {
                 useSharedInt64Atomics,
                 enableCutoutAlphaMask,
                 requestedProfile,
-                MicroLodGsonLoader.shared().activeTable());
+                MicroLodGsonLoader.defaultTable());
     }
 
     static CompiledPipelineBundle compileAllShaders(
@@ -222,7 +232,7 @@ public final class ShaderPipelineManager implements AutoCloseable {
         Map<String, String> computeMacros = plan.computeMacros();
         CompiledLodTable effectiveLodTable = lodTable != null
                 ? lodTable
-                : MicroLodGsonLoader.shared().activeTable();
+                : MicroLodGsonLoader.defaultTable();
         VirtualShaderOverlay profileOverlay = plan.backendOverlay()
                 .merge(LodSlangTableGenerator.generateOverlay(effectiveLodTable));
         SpecializationConstants specConstants = plan.specializationConstants();
@@ -322,7 +332,7 @@ public final class ShaderPipelineManager implements AutoCloseable {
                 keepReadyDuringReload);
     }
 
-    boolean queueShaderReload() {
+    public boolean queueShaderReload() {
         if (closed) {
             return false;
         }
@@ -393,7 +403,8 @@ public final class ShaderPipelineManager implements AutoCloseable {
                 ctx.hardwareSnapshot(),
                 useSharedInt64Atomics,
                 true,
-                ctx.backendProfile());
+                ctx.backendProfile(),
+                lodTableSupplier.get());
         return prebuildComputePipelinesIfDeviceReady(bundle, ctx);
     }
 

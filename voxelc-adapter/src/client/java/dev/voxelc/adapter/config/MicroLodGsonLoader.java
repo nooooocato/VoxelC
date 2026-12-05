@@ -48,7 +48,7 @@ public final class MicroLodGsonLoader {
     /** Default user override config path relative to the game directory. */
     public static final String USER_CONFIG_RELATIVE_PATH = "config/voxelc_micro_lod.json";
 
-    private static final MicroLodGsonLoader SHARED = createDefaultInstance();
+    private static final CompiledLodTable IMMUTABLE_DEFAULT_TABLE = compileDefaultTable();
 
     private final AtomicReference<CompiledLodTable> activeTable;
 
@@ -58,16 +58,12 @@ public final class MicroLodGsonLoader {
 
     /** Creates an isolated loader initialized from the classpath {@code default.json}. */
     public MicroLodGsonLoader() {
-        this.activeTable = new AtomicReference<>(compileDefaultTable());
+        this.activeTable = new AtomicReference<>(IMMUTABLE_DEFAULT_TABLE);
     }
 
-    private static MicroLodGsonLoader createDefaultInstance() {
-        return new MicroLodGsonLoader();
-    }
-
-    /** Returns the process-wide shared Micro-LOD V3 configuration loader. */
-    public static MicroLodGsonLoader shared() {
-        return SHARED;
+    /** Returns the immutable classpath default {@link CompiledLodTable} for stateless fallbacks and tests. */
+    public static CompiledLodTable defaultTable() {
+        return IMMUTABLE_DEFAULT_TABLE;
     }
 
     /** Returns the currently active compiled {@link CompiledLodTable}. */

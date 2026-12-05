@@ -369,7 +369,7 @@ final class SubchunkAndFluidExtractorTest {
         assertEquals(null, MinecraftSubchunkQuadCollector.resolveEffectiveCardinalHint(
                 null, QuadDirection.SOUTH, 1f, 0f, 0f, 0f, 1f, 0f));
 
-        CompiledLodTable lodTable = MicroLodGsonLoader.shared().activeTable();
+        CompiledLodTable lodTable = MicroLodGsonLoader.defaultTable();
         int fireSlot = lodTable.ruleNameToSlot().get("emissive_multiplane");
 
         SubchunkExtractor.BlockClassification soulFireBc = new SubchunkExtractor.BlockClassification(

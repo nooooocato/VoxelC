@@ -17,7 +17,7 @@ final class Stream1AxialGreedyMergerTest {
 
     @Test
     void mergesShell0AndShell1LeavesDespiteDistinctCoherentHashesOnPositiveAndNegativeAxes() {
-        CompiledLodTable table = MicroLodGsonLoader.shared().activeTable();
+        CompiledLodTable table = MicroLodGsonLoader.defaultTable();
         int shell0 = table.ruleNameToSlot().get("leaves_shell_0");
         int shell1 = table.ruleNameToSlot().get("leaves_shell_1");
         int octUp = Oct16NormalCodec.encodeOct16FromEdges(1f, 0f, 0f, 0f, 0f, 1f);
@@ -84,7 +84,7 @@ final class Stream1AxialGreedyMergerTest {
 
     @Test
     void mergesProtectedTranslucentGlassAndEnablesLodSidecarFlag() {
-        CompiledLodTable table = MicroLodGsonLoader.shared().activeTable();
+        CompiledLodTable table = MicroLodGsonLoader.defaultTable();
         Stream1QuadList.Builder builder = Stream1QuadList.builder();
         int meta = GeneralQuadLayout.packMeta(
                 GeneralQuadLayout.LAYER_TRANSLUCENT, GeneralQuadLayout.ALPHA_CUTOFF_NONE,
@@ -113,7 +113,7 @@ final class Stream1AxialGreedyMergerTest {
 
     @Test
     void skipsNonUniformBakedAoFarCullAndFluidQuads() {
-        CompiledLodTable table = MicroLodGsonLoader.shared().activeTable();
+        CompiledLodTable table = MicroLodGsonLoader.defaultTable();
         int plantSlot = table.ruleNameToSlot().get("cross_plant");
         Stream1QuadList.Builder builder = Stream1QuadList.builder();
 

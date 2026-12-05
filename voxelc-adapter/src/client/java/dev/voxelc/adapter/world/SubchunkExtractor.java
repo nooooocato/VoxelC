@@ -305,9 +305,9 @@ public final class SubchunkExtractor {
             return resolveFluidSpriteUv(fluidKind);
         }
 
-        /** Active compiled V3 Micro-LOD runtime table (defaults to classpath {@code default.json}). */
+        /** Active compiled V3 Micro-LOD runtime table (defaults to immutable classpath {@code default.json}). */
         default CompiledLodTable compiledLodTable() {
-            return MicroLodGsonLoader.shared().activeTable();
+            return MicroLodGsonLoader.defaultTable();
         }
 
         /** Structural {@link ModelPrototype} scanned from {@code models/block/*.json} ({@code UNKNOWN} if synthetic). */
@@ -340,10 +340,23 @@ public final class SubchunkExtractor {
             long[] occupancyBitmap,
             Stream1QuadList stream1,
             int buriedSolidSkippedCount,
-            int lightQueriesExecuted
+            int lightQueriesExecuted,
+            CompiledLodTable lodTable
     ) {
         public ExtractedSection {
             stream1 = stream1 != null ? stream1 : Stream1QuadList.EMPTY;
+            lodTable = lodTable != null ? lodTable : MicroLodGsonLoader.defaultTable();
+        }
+
+        public ExtractedSection(
+                SectionSnapshot snapshot,
+                long[] occupancyBitmap,
+                Stream1QuadList stream1,
+                int buriedSolidSkippedCount,
+                int lightQueriesExecuted
+        ) {
+            this(snapshot, occupancyBitmap, stream1, buriedSolidSkippedCount, lightQueriesExecuted,
+                    MicroLodGsonLoader.defaultTable());
         }
 
         public ExtractedSection(
@@ -458,7 +471,7 @@ public final class SubchunkExtractor {
         };
 
         CompiledLodTable lodTable = Objects.requireNonNullElseGet(
-                source.compiledLodTable(), () -> MicroLodGsonLoader.shared().activeTable());
+                source.compiledLodTable(), MicroLodGsonLoader::defaultTable);
 
         for (int y = 0; y < 16; y++) {
             for (int z = 0; z < 16; z++) {
@@ -533,7 +546,7 @@ public final class SubchunkExtractor {
                 source::resolveSolidFaceMaterial);
 
         return new ExtractedSection(
-                snapshot, occupancyBitmap, stream1, buriedSkipped, lightQueries);
+                snapshot, occupancyBitmap, stream1, buriedSkipped, lightQueries, lodTable);
         } finally {
             scratch.clearReferences();
         }

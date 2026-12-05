@@ -8,6 +8,11 @@ import java.util.function.Supplier;
 /**
  * Hexagonal {@link HostWorldPort} implementation bridging Minecraft client world/chunk events
  * to VoxelC's section compilation, unloading, and world-switch lifecycle.
+ *
+ * <p><b>Unwired multi-host reservation slot</b>: retained intact to preserve the 4-Port
+ * hexagonal contract ({@link HostWorldPort}) for future non-Minecraft / multi-loader hosts.
+ * On Minecraft 26.3, live frame orchestration routes directly through {@code VoxelCClientRuntime},
+ * {@code ClientLifecycleBus}, and {@code ClientFramePipeline}.
  */
 public final class MinecraftHostWorldPort implements HostWorldPort {
 

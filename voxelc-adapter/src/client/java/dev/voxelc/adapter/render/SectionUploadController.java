@@ -73,7 +73,8 @@ final class SectionUploadController {
 
     /**
      * Drains synchronous edits unconditionally plus priority/background uploads under a dual budget
-     * ({@code 2.0 ms} frame time + {@code 75%} staging slab watermark) into {@link VmaRegionArena}.
+     * ({@code 2.0 ms} frame time + {@code 75%} staging slab watermark) into {@link VmaRegionArena}
+     * using the current frame's camera and frustum planes from {@code ctx}.
      *
      * @return {@code true} if at least one section was uploaded
      */
@@ -82,18 +83,19 @@ final class SectionUploadController {
             VmaVulkanRuntime runtime,
             TerrainCoordinator coordinator,
             int maxUploads,
-            long frameIndex,
-            RenderpearlCameraExtractor.CapturedCameraFrame camFrame,
-            boolean hasLastCamera,
-            float[] lastFrustumPlanes,
-            double lastCamX,
-            double lastCamY,
-            double lastCamZ) {
-        if (arena == null || runtime == null) {
+            FrameContext ctx) {
+        if (arena == null || runtime == null || ctx == null) {
             return false;
         }
-        int camSecX = camFrame != null ? Math.floorDiv((int) Math.floor(camFrame.camPosX()), 16) : 0;
-        int camSecZ = camFrame != null ? Math.floorDiv((int) Math.floor(camFrame.camPosZ()), 16) : 0;
+        RenderpearlCameraExtractor.CapturedCameraFrame camFrame = ctx.cameraFrame();
+        boolean hasFrustum = camFrame != null && ctx.hasFrustumPlanes();
+        float[] frustumPlanes = ctx.frustumPlanes();
+        double camX = camFrame != null ? camFrame.camPosX() : 0.0;
+        double camY = camFrame != null ? camFrame.camPosY() : 0.0;
+        double camZ = camFrame != null ? camFrame.camPosZ() : 0.0;
+        int camSecX = camFrame != null ? Math.floorDiv((int) Math.floor(camX), 16) : 0;
+        int camSecZ = camFrame != null ? Math.floorDiv((int) Math.floor(camZ), 16) : 0;
+        long frameIndex = ctx.frameIndex();
         long stagingWatermarkBytes = (long) (runtime.stagingSlabCapacityBytes() * DEFAULT_STAGING_WATERMARK_RATIO);
         long stagingCapacityBytes = runtime.stagingSlabCapacityBytes();
 
@@ -109,7 +111,7 @@ final class SectionUploadController {
                 sec -> {
                     if (uploadCompletedSection(
                             arena, sec, camSecX, camSecZ, frameIndex,
-                            hasLastCamera, lastFrustumPlanes, lastCamX, lastCamY, lastCamZ)) {
+                            hasFrustum, frustumPlanes, camX, camY, camZ)) {
                         anyAdmitted[0] = true;
                     }
                 });

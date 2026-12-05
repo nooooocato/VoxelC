@@ -96,10 +96,10 @@ final class Tier3FastHalfProfileContractTest {
         assertTrue(configSrc.contains("ActivePrecision.Scalar"),
                 "config.slang must bind fast_half through ActivePrecision.Scalar");
 
-        String shadingSrc = Files.readString(
-                Path.of("src/main/resources/assets/voxelc/shaders/common/shading_common.slang"),
+        String lightingFogSrc = Files.readString(
+                Path.of("src/main/resources/assets/voxelc/shaders/common/lighting_fog.slang"),
                 StandardCharsets.UTF_8);
-        assertTrue(shadingSrc.contains("fast_half"),
-                "shading_common.slang must use fast_half for safe color/AO/fog paths");
+        assertTrue(lightingFogSrc.contains("fast_half"),
+                "lighting_fog.slang must use fast_half for safe color/AO/fog paths");
     }
 }

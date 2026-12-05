@@ -9,7 +9,7 @@ import common.quad_math;
 import common.material_eval;
 import common.shading_common;
 
-// Pass 4a: Shaded blit for Stream 0 (8B greedy voxel quads) with zero bindless bindings,
+// Pass 4a: Shaded blit for Stream 0 (8B greedy voxel quads) with Dual-Tier bindless set=1,
 // coalesced streaming row-by-row 3x3 LightGrid sampling, D4 variants, biome tint, smooth AO, and fog.
 
 [[vk::binding(0, 0)]] StructuredBuffer<FrameUniforms> uFrame;
@@ -267,9 +267,8 @@ void blitVoxelMain(uint3 tid : SV_DispatchThreadID, uint gtid : SV_GroupIndex)
             let ovMat = uMaterials[mat.overlayMatId];
             let ovVar = uMaterialVariants[ovMat.variantOffset];
             let ovSpan = ovVar.uvMax - ovVar.uvMin;
-            let ovSample = sampleTieredColorGrad(
-                ovVar.colorTexHandle, getMaterialAnimSlot(ovMat), uDynamicAnimFrames,
-                uBlockAtlas, g_Textures, g_ColorArrays,
+            let ovSample = sampleTieredColorStaticGrad(
+                ovVar.colorTexHandle, uBlockAtlas, g_Textures, g_ColorArrays,
                 d4Uv, d4Dx, d4Dy,
                 ovVar.uvMin + d4Uv * ovSpan, d4Dx * ovSpan, d4Dy * ovSpan);
             albedo = lerp(albedo, ovSample.rgb * tint, ovSample.a);

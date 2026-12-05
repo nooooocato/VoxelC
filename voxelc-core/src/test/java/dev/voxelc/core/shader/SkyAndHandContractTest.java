@@ -13,11 +13,17 @@ import dev.voxelc.core.vulkan.compute.ComputePassId;
 import dev.voxelc.testutil.SpirvTestAssertions;
 import org.junit.jupiter.api.Test;
 
+import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * Contract tests for GPU Sky &amp; Clouds uniforms and First-Person Hand dynamic sub-range contracts.
@@ -124,5 +130,41 @@ final class SkyAndHandContractTest {
         assertEquals(GeneralQuadLayout.BYTE_SIZE, uploadedHandBytes);
         assertEquals(2 * GeneralQuadLayout.BYTE_SIZE, lastUpload[0]);
         assertEquals(GeneralQuadLayout.BYTE_SIZE, lastUpload[1]);
+    }
+
+    @Test
+    void skyAndCloudsUsesSingleMatrixMulRayReconstructionExitFaceShadingAndBoundedDda() throws IOException {
+        String skySrc = Files.readString(
+                Path.of("src/main/resources/assets/voxelc/shaders/passes/sky_and_clouds.slang"),
+                StandardCharsets.UTF_8);
+
+        int rayStart = skySrc.indexOf("float3 reconstructViewRay(");
+        int rayEnd = skySrc.indexOf("uint hashUint3(", rayStart);
+        String rayFn = skySrc.substring(rayStart, rayEnd);
+        int mulCount = rayFn.split("mul\\(invCamRelViewProj").length - 1;
+        assertEquals(1, mulCount,
+                "reconstructViewRay must perform invCamRelViewProj matrix multiply only once via base + colZ * z");
+        assertTrue(rayFn.contains("colZ"),
+                "reconstructViewRay must offset base by Z column vector colZ");
+        assertTrue(skySrc.contains("max(abs(h.w), kInvProjMinAbsW)"),
+                "reconstructViewRay must preserve perspective divide NaN guard");
+
+        assertTrue(skySrc.contains("starUpAndHorizon.w"),
+                "evaluateOverworldSky must apply starUpAndHorizon.w (horizonBias)");
+        assertTrue(skySrc.contains("WaveActiveAnyTrue(isSky)")
+                        && skySrc.contains("if (!isSky && !cloudsEnabled)"),
+                "skyAndCloudsMain must preserve lazy uOutColor write guards");
+
+        assertTrue(skySrc.contains("kCloudMaxDdaSteps = 128"),
+                "marchCloudLayer must define kCloudMaxDdaSteps = 128");
+        assertFalse(skySrc.contains("stepIdx < 48"),
+                "marchCloudLayer must not cap 3D DDA at hardcoded 48 steps");
+        assertTrue(skySrc.contains("kCloudShadeTop")
+                        && skySrc.contains("kCloudShadeBottom")
+                        && skySrc.contains("kCloudShadeSideX")
+                        && skySrc.contains("kCloudShadeSideZ"),
+                "marchCloudLayer must use named cloud exit-face directional shade constants");
+        assertTrue(skySrc.contains("tY <="),
+                "marchCloudLayer interior branch must compare vertical vs horizontal exit distance for face shading");
     }
 }

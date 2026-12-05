@@ -74,6 +74,7 @@ public interface IRasterCutoutPolicy
     static void recordCutoutQuad(RasterQuad rq, uint quadIdx);
     static bool testPixelCutoutAlpha(
         uint primId,
+        uint rasterFlags,
         float3 invH0,
         float3 invH1,
         float3 invH2,
@@ -98,6 +99,7 @@ public struct OpaqueOnlyPolicy : IRasterCutoutPolicy
 
     public static bool testPixelCutoutAlpha(
         uint primId,
+        uint rasterFlags,
         float3 invH0,
         float3 invH1,
         float3 invH2,
@@ -150,6 +152,7 @@ public struct CutoutEnabledPolicy : IRasterCutoutPolicy
 
     public static bool testPixelCutoutAlpha(
         uint primId,
+        uint rasterFlags,
         float3 invH0,
         float3 invH1,
         float3 invH2,
@@ -159,13 +162,15 @@ public struct CutoutEnabledPolicy : IRasterCutoutPolicy
         let gq = loadGeneralQuadForPrim(primId);
         float2 duvDx;
         float2 duvDy;
-        let quadUv = solveScreenToPlaneUv(invH0, invH1, invH2, pixelCenter, duvDx, duvDy);
+        let rawQuadUv = solveScreenToPlaneUv(invH0, invH1, invH2, pixelCenter, duvDx, duvDy);
+        let chainTileSpan = unpackRasterChainTileSpan(rasterFlags);
+        let isStretched = chainTileSpan.x > 1.0 || chainTileSpan.y > 1.0;
+        let quadUv = isStretched ? frac(rawQuadUv * chainTileSpan) : rawQuadUv;
+        let evalDuvDx = duvDx * chainTileSpan;
+        let evalDuvDy = duvDy * chainTileSpan;
 
         var maskRes = CUTOUT_MASK_INDETERMINATE;
-        let inUnitUv = quadUv.x >= 0.0 && quadUv.x <= 1.0 && quadUv.y >= 0.0 && quadUv.y <= 1.0;
-        if (inUnitUv
-            && kEnableCutoutAlphaMask != 0u
-            && isCutoutMaskMip0(duvDx, duvDy))
+        if (kEnableCutoutAlphaMask != 0u && isCutoutMaskMip0(evalDuvDx, evalDuvDy))
         {
             let maskId = getCutoutMaskId(gq, uMaterials);
             maskRes = testCutoutAlphaMask(uCutoutAlphaMasks, maskId, quadUv);
@@ -188,17 +193,16 @@ public struct CutoutEnabledPolicy : IRasterCutoutPolicy
             return true;
         }
 
-        let evalQuadUv = (!inUnitUv && hasGeneralLodSidecar(gq)) ? frac(quadUv) : quadUv;
         float2 texUv;
         float2 dtexDx;
         float2 dtexDy;
         evalAffineUvAndDerivs(
             gq.uvOrigin, gq.uvAxisU, gq.uvAxisV,
-            evalQuadUv, duvDx, duvDy, texUv, dtexDx, dtexDy, inUnitUv);
+            quadUv, evalDuvDx, evalDuvDy, texUv, dtexDx, dtexDy, !isStretched);
         let texSlot = getGeneralTextureSlot(gq);
         let cutoffMode = getGeneralAlphaCutoffMode(gq);
         let threshold = cutoffMode == ALPHA_CUTOFF_0_1 ? 0.1 : 0.5;
-        let alpha = sampleGeneralAlbedoGrad(
+        let alpha = sampleTierBColorGrad(
             texSlot, uBlockAtlas, g_Textures, texUv, dtexDx, dtexDy).a;
         return alpha >= threshold;
     }
@@ -423,6 +427,7 @@ void rasterizeBatch<TCutout : IRasterCutoutPolicy>(
                         {
                             passesAlpha = TCutout.testPixelCutoutAlpha(
                                 primId,
+                                g_Batch[q].rasterFlags,
                                 g_Batch[q].invH_row0,
                                 g_Batch[q].invH_row1,
                                 g_Batch[q].invH_row2,

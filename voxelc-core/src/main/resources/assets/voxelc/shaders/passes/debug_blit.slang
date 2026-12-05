@@ -20,9 +20,10 @@ import common.debug_shading;
 [[vk::binding(4, 0)]] StructuredBuffer<uint> uTileTotalCounts;
 [[vk::binding(5, 0)]] StructuredBuffer<GeneralQuad> uStaticGeneralQuads;
 [[vk::binding(6, 0)]] StructuredBuffer<GeneralQuad> uDynamicGeneralQuads;
-[[vk::binding(7, 0)]] Sampler2D<float> uHiZSampler;
-[[vk::binding(8, 0)]] RWTexture2D<float4> uOutColor;
-[[vk::binding(9, 0)]] RWTexture2D<float> uOutDepth;
+[[vk::binding(7, 0)]] StructuredBuffer<StaticGeneralLodSidecar> uStaticGeneralLodSidecars;
+[[vk::binding(8, 0)]] Sampler2D<float> uHiZSampler;
+[[vk::binding(9, 0)]] RWTexture2D<float4> uOutColor;
+[[vk::binding(10, 0)]] RWTexture2D<float> uOutDepth;
 
 [shader("compute")]
 [numthreads(kRasterLocalX, kRasterLocalY, 1)]
@@ -230,31 +231,26 @@ void debugBlitMain(uint3 tid : SV_DispatchThreadID)
     }
     else
     {
-        let isDynamic = streamType == PRIM_STREAM_DYNAMIC_GENERAL;
-        var gq = isDynamic
-            ? uDynamicGeneralQuads[unpackPrimDynamicIndex(primId)]
-            : uStaticGeneralQuads[uSectionMetas[unpackPrimOwnerSlot(primId)].generalQuadOffset + unpackPrimLocalIndex(primId)];
-        var originCamRel = gq.origin;
-        var edgeU = gq.edgeU;
-        var edgeV = gq.edgeV;
-        if (!isDynamic)
-        {
-            let slot = unpackPrimOwnerSlot(primId);
-            let meta = uSectionMetas[slot];
-            let secRel = float3((meta.sectionCoord - frame.camSectionAndSlots.xyz) * 16) - frame.camFracAndMaxDist.xyz;
-            originCamRel = isGeneralCameraRelative(gq) ? gq.origin : (secRel + gq.origin);
-        }
+        bool isDynamic;
+        float3 originCamRel;
+        uint lightGridSlot;
+        uint sidecarLodMeta;
+        float2 chainTileSpan;
         float3 invH0, invH1, invH2;
-        computeInvScreenHomography(
-            originCamRel, edgeU, edgeV,
-            frame.camRelViewProj, float2(float(width), float(height)),
+        let gq = resolveGeneralQuadAndInvH(
+            primId, frame, uSectionMetas, uStaticGeneralQuads, uDynamicGeneralQuads,
+            uStaticGeneralLodSidecars, float2(float(width), float(height)),
+            isDynamic, originCamRel, lightGridSlot, sidecarLodMeta, chainTileSpan,
             invH0, invH1, invH2);
         float2 dUvDx, dUvDy;
         let uvC = clamp(
             solveScreenToPlaneUv(invH0, invH1, invH2, float2(tid.xy) + float2(0.5, 0.5), dUvDx, dUvDy),
             float2(0.0, 0.0), float2(1.0, 1.0));
+        let uvDebug = (mode == DEBUG_MODE_UV_AO && (chainTileSpan.x > 1.0 || chainTileSpan.y > 1.0))
+            ? frac(uvC * chainTileSpan)
+            : uvC;
         outRgb = evalGeneralQuadDebugColor(
-            mode, gq, primId, revZ, uvC, dUvDx, dUvDy, isDynamic, false).rgb;
+            mode, gq, primId, revZ, uvDebug, dUvDx, dUvDy, isDynamic, false).rgb;
     }
 
     uOutColor[tid.xy] = float4(outRgb, 0.85);

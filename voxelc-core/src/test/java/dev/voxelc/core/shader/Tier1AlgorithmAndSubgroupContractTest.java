@@ -52,10 +52,10 @@ final class Tier1AlgorithmAndSubgroupContractTest {
         SpirvTestAssertions.assertNoWorkgroupAtomicUMax(compiled.bytecode());
 
         String commonSrc = Files.readString(
-                Path.of("src/main/resources/assets/voxelc/shaders/common/quad_setup_common.slang"),
+                Path.of("src/main/resources/assets/voxelc/shaders/common/quad_clip_homography.slang"),
                 StandardCharsets.UTF_8);
         assertTrue(commonSrc.contains("testSubblockEdges8x4WithTrivial"),
-                "quad_setup_common.slang must expose testSubblockEdges8x4WithTrivial");
+                "quad_clip_homography.slang must expose testSubblockEdges8x4WithTrivial");
 
         String larrabeeSrc = Files.readString(
                 Path.of("src/main/resources/assets/voxelc/shaders/passes/raster_larrabee.slang"),

@@ -1,0 +1,438 @@
+module micro_quad_raster;
+
+import common.config;
+import common.v2_types;
+import common.visibility;
+import common.quad_math;
+import common.material_eval;
+import common.shading_common;
+import common.quad_clip_homography;
+
+// Nanite-style micro-quad direct scatter rasterization (opaque & alpha-tested cutout)
+// for sub-threshold Stream 0, Stream 1, and Stream 2 quads (Spec 4.4 & 5.1 #6).
+
+// Wave-aggregated micro-quad diagnostic counter update shared by static and dynamic setup.
+public void addMicroQuadDiagWave(RWStructuredBuffer<uint> diagCounters)
+{
+    let microCount = WaveActiveCountBits(true);
+    if (microCount > 0u && WaveIsFirstLane())
+    {
+        InterlockedAdd(diagCounters[DIAG_MICRO_RASTERIZED_QUADS], microCount);
+    }
+}
+
+// Tracks micro-quad diagnostics and flags Phase-2 micro-quad resurrection in setupCountBuf[3].
+public void addMicroQuadDiagWaveWithPhase2(
+    uint hiZMode,
+    RWStructuredBuffer<uint> setupCountBuf,
+    RWStructuredBuffer<uint> diagCounters)
+{
+    addMicroQuadDiagWave(diagCounters);
+    if (hiZMode == 2u && WaveIsFirstLane())
+    {
+        setupCountBuf[3] = 1u;
+    }
+}
+
+bool evalMicroQuadHomographyPixel(
+    QuadHomography h,
+    int px,
+    int py,
+    out float3 p,
+    out uint64_t packed)
+{
+    p = float3(float(px) + 0.5, float(py) + 0.5, 1.0);
+    packed = EMPTY_VIS_ENTRY;
+    let uw = dot(h.invH0, p);
+    let vw = dot(h.invH1, p);
+    let wi = dot(h.invH2, p);
+    if (uw < 0.0 || vw < 0.0)
+    {
+        return false;
+    }
+    let e2 = h.isTriangle ? (wi - uw - vw) : min(wi - uw, wi - vw);
+    if (e2 < 0.0)
+    {
+        return false;
+    }
+    let revZ = dot(h.depthPlane, p);
+    if (revZ <= 0.0 || revZ > 1.0)
+    {
+        return false;
+    }
+    packed = packVis64(revZ, h.primId);
+    return true;
+}
+
+bool evalMicroQuadPixel(
+    RasterQuad rq,
+    int px,
+    int py,
+    out float3 p,
+    out uint64_t packed)
+{
+    p = float3(float(px) + 0.5, float(py) + 0.5, 1.0);
+    packed = EMPTY_VIS_ENTRY;
+    if (!testFiveEdges(rq, p))
+    {
+        return false;
+    }
+    let revZ = clamp(dot(rq.depthPlane, p), 0.0, 1.0);
+    if (revZ <= 0.0)
+    {
+        return false;
+    }
+    packed = packVis64(revZ, rq.primId);
+    return true;
+}
+
+bool commitMicroQuadPixel(
+    uint2 coord,
+    uint width,
+    uint64_t packed,
+    VisBufferRW visBuffer)
+{
+    if (packed <= readVisPixelRW(visBuffer, coord, width))
+    {
+        return false;
+    }
+    let packedCoord = (coord.x & 0xFFFFu) | (coord.y << 16u);
+    if (WaveActiveAllEqual(packedCoord))
+    {
+        let depth32 = uint(packed >> 32ULL);
+        let maxDepth = WaveActiveMax(depth32);
+        let candLow = (depth32 == maxDepth) ? uint(packed & 0xFFFFFFFFULL) : 0u;
+        let winLow = WaveActiveMax(candLow);
+        let winPacked = (uint64_t(maxDepth) << 32ULL) | uint64_t(winLow);
+        if (WaveIsFirstLane())
+        {
+            writeVisMaxPrecheckedNoReturn(visBuffer, coord, width, winPacked);
+        }
+        return packed == winPacked;
+    }
+    writeVisMaxPrecheckedNoReturn(visBuffer, coord, width, packed);
+    return true;
+}
+
+void recordMicroQuadTiles(
+    int4 pixelRect,
+    uint numTilesX,
+    bool markGeneral,
+    RWStructuredBuffer<uint> tileTotalCounts)
+{
+    let tx0 = uint(pixelRect.x) >> kTileWShift;
+    let ty0 = uint(pixelRect.y) >> kTileHShift;
+    let tx1 = uint(pixelRect.z) >> kTileWShift;
+    let ty1 = uint(pixelRect.w) >> kTileHShift;
+    let flags = kTileFlagHasMicro | (markGeneral ? kTileFlagHasGeneral : 0u);
+    let isSingleTile = (tx0 == tx1) && (ty0 == ty1);
+    let singleTileIdx = ty0 * numTilesX + tx0;
+    if (WaveActiveAllTrue(isSingleTile) && WaveActiveAllEqual(singleTileIdx))
+    {
+        let combinedFlags = WaveActiveBitOr(flags);
+        if (WaveIsFirstLane() && (tileTotalCounts[singleTileIdx] & combinedFlags) != combinedFlags)
+        {
+            InterlockedOr(tileTotalCounts[singleTileIdx], combinedFlags);
+        }
+        return;
+    }
+    for (uint ty = ty0; ty <= ty1; ++ty)
+    {
+        for (uint tx = tx0; tx <= tx1; ++tx)
+        {
+            let tileIdx = ty * numTilesX + tx;
+            if ((tileTotalCounts[tileIdx] & flags) != flags)
+            {
+                InterlockedOr(tileTotalCounts[tileIdx], flags);
+            }
+        }
+    }
+}
+
+public bool rasterizeMicroQuadOpaqueHomography(
+    QuadHomography h,
+    uint4 viewportAndTiles,
+    VisBufferRW visBuffer,
+    RWStructuredBuffer<uint> tileTotalCounts)
+{
+    let width = viewportAndTiles.x;
+    let numTilesX = viewportAndTiles.z;
+    var wroteAny = false;
+
+    for (int py = h.pixelRect.y; py <= h.pixelRect.w; ++py)
+    {
+        for (int px = h.pixelRect.x; px <= h.pixelRect.z; ++px)
+        {
+            float3 p;
+            uint64_t packed;
+            if (!evalMicroQuadHomographyPixel(h, px, py, p, packed))
+            {
+                continue;
+            }
+            if (commitMicroQuadPixel(uint2(uint(px), uint(py)), width, packed, visBuffer))
+            {
+                wroteAny = true;
+            }
+        }
+    }
+    if (wroteAny)
+    {
+        recordMicroQuadTiles(
+            h.pixelRect, numTilesX,
+            unpackPrimStreamType(h.primId) != PRIM_STREAM_STATIC_VOXEL,
+            tileTotalCounts);
+    }
+    return wroteAny;
+}
+
+// Nanite Micro-Quad Direct Scatter (Opaque) (Spec 4.4 & 5.1 #6).
+// Returns true if at least one pixel was written to visBuffer.
+public bool rasterizeMicroQuadOpaque(
+    RasterQuad rq,
+    int4 pixelRect,
+    uint4 viewportAndTiles,
+    VisBufferRW visBuffer,
+    RWStructuredBuffer<uint> tileTotalCounts)
+{
+    let width = viewportAndTiles.x;
+    let numTilesX = viewportAndTiles.z;
+    var wroteAny = false;
+
+    for (int py = pixelRect.y; py <= pixelRect.w; ++py)
+    {
+        for (int px = pixelRect.x; px <= pixelRect.z; ++px)
+        {
+            float3 p;
+            uint64_t packed;
+            if (!evalMicroQuadPixel(rq, px, py, p, packed))
+            {
+                continue;
+            }
+            if (commitMicroQuadPixel(uint2(uint(px), uint(py)), width, packed, visBuffer))
+            {
+                wroteAny = true;
+            }
+        }
+    }
+    if (wroteAny)
+    {
+        recordMicroQuadTiles(
+            pixelRect, numTilesX,
+            unpackPrimStreamType(rq.primId) != PRIM_STREAM_STATIC_VOXEL,
+            tileTotalCounts);
+    }
+    return wroteAny;
+}
+
+// Shared alpha cutoff decoder for Stream 1 & Stream 2 cutout quads.
+public float alphaCutoffFromMode(uint mode)
+{
+    if (mode == ALPHA_CUTOFF_0_1)
+    {
+        return 0.1;
+    }
+    if (mode == ALPHA_CUTOFF_0_5 || mode == ALPHA_CUTOFF_DITHER)
+    {
+        return 0.5;
+    }
+    return 0.0;
+}
+
+bool testMicroQuadCutoutAlpha<TSampler : IGeneralAlbedoSampler>(
+    float3 invH0,
+    float3 invH1,
+    float3 invH2,
+    float2 pXY,
+    float2 uvOrigin,
+    float2 uvAxisU,
+    float2 uvAxisV,
+    float2 chainTileSpan,
+    uint cutoutMaskId,
+    float alphaThreshold,
+    StructuredBuffer<CutoutAlphaMask> cutoutAlphaMasks,
+    TSampler albedoSampler,
+    out uint maskHitInc)
+{
+    maskHitInc = 0u;
+    float2 duvDx;
+    float2 duvDy;
+    let rawQuadUv = solveScreenToPlaneUv(invH0, invH1, invH2, pXY, duvDx, duvDy);
+    let isStretched = chainTileSpan.x > 1.0 || chainTileSpan.y > 1.0;
+    let quadUv = isStretched ? frac(rawQuadUv * chainTileSpan) : rawQuadUv;
+    let evalDuvDx = duvDx * chainTileSpan;
+    let evalDuvDy = duvDy * chainTileSpan;
+
+    var maskResult = CUTOUT_MASK_INDETERMINATE;
+    if (kEnableCutoutAlphaMask != 0u && isCutoutMaskMip0(evalDuvDx, evalDuvDy))
+    {
+        maskResult = testCutoutAlphaMask(cutoutAlphaMasks, cutoutMaskId, quadUv);
+    }
+    if (maskResult == CUTOUT_MASK_EMPTY)
+    {
+        maskHitInc = 1u;
+        return false;
+    }
+    if (maskResult == CUTOUT_MASK_OPAQUE)
+    {
+        maskHitInc = 1u;
+        return true;
+    }
+    float2 texUv;
+    float2 dtexDx;
+    float2 dtexDy;
+    evalAffineUvAndDerivs(
+        uvOrigin, uvAxisU, uvAxisV, quadUv, evalDuvDx, evalDuvDy, texUv, dtexDx, dtexDy, !isStretched);
+    return albedoSampler.sampleGrad(quadUv, evalDuvDx, evalDuvDy, texUv, dtexDx, dtexDy).a >= alphaThreshold;
+}
+
+void flushMicroCutoutMaskHits(uint maskHits, RWStructuredBuffer<uint> diagCounters)
+{
+    let waveMaskHits = WaveActiveSum(maskHits);
+    if (waveMaskHits > 0u && WaveIsFirstLane())
+    {
+        InterlockedAdd(diagCounters[DIAG_CUTOUT_MASK_HITS], waveMaskHits);
+    }
+}
+
+public bool rasterizeMicroQuadCutoutHomography<TSampler : IGeneralAlbedoSampler>(
+    QuadHomography h,
+    uint4 viewportAndTiles,
+    float2 uvOrigin,
+    float2 uvAxisU,
+    float2 uvAxisV,
+    uint cutoutMaskId,
+    float alphaThreshold,
+    StructuredBuffer<CutoutAlphaMask> cutoutAlphaMasks,
+    TSampler albedoSampler,
+    VisBufferRW visBuffer,
+    RWStructuredBuffer<uint> tileTotalCounts,
+    RWStructuredBuffer<uint> diagCounters)
+{
+    let width = viewportAndTiles.x;
+    let numTilesX = viewportAndTiles.z;
+    let chainTileSpan = unpackRasterChainTileSpan(h.rasterFlags);
+    var wroteAny = false;
+    var maskHits = 0u;
+
+    for (int py = h.pixelRect.y; py <= h.pixelRect.w; ++py)
+    {
+        for (int px = h.pixelRect.x; px <= h.pixelRect.z; ++px)
+        {
+            float3 p;
+            uint64_t packed;
+            if (!evalMicroQuadHomographyPixel(h, px, py, p, packed))
+            {
+                continue;
+            }
+            let coord = uint2(uint(px), uint(py));
+            if (packed <= readVisPixelRW(visBuffer, coord, width))
+            {
+                continue;
+            }
+            uint maskInc = 0u;
+            let passed = testMicroQuadCutoutAlpha(
+                h.invH0, h.invH1, h.invH2, p.xy,
+                uvOrigin, uvAxisU, uvAxisV, chainTileSpan, cutoutMaskId, alphaThreshold,
+                cutoutAlphaMasks, albedoSampler, maskInc);
+            maskHits += maskInc;
+            if (passed && commitMicroQuadPixel(coord, width, packed, visBuffer))
+            {
+                wroteAny = true;
+            }
+        }
+    }
+
+    if (wroteAny)
+    {
+        recordMicroQuadTiles(
+            h.pixelRect, numTilesX,
+            unpackPrimStreamType(h.primId) != PRIM_STREAM_STATIC_VOXEL,
+            tileTotalCounts);
+    }
+    flushMicroCutoutMaskHits(maskHits, diagCounters);
+    return wroteAny;
+}
+
+// Nanite Micro-Quad Direct Scatter (Cutout with 16x16 CutoutAlphaMask fast path) (Spec 4.4 & 5.1 #6).
+// Generic over IGeneralAlbedoSampler so bindless set=1 vs uBlockAtlas branches only at the SampleGrad call.
+public bool rasterizeMicroQuadCutout<TSampler : IGeneralAlbedoSampler>(
+    RasterQuad rq,
+    int4 pixelRect,
+    uint4 viewportAndTiles,
+    float2 uvOrigin,
+    float2 uvAxisU,
+    float2 uvAxisV,
+    uint cutoutMaskId,
+    float alphaThreshold,
+    StructuredBuffer<CutoutAlphaMask> cutoutAlphaMasks,
+    TSampler albedoSampler,
+    VisBufferRW visBuffer,
+    RWStructuredBuffer<uint> tileTotalCounts,
+    RWStructuredBuffer<uint> diagCounters)
+{
+    let width = viewportAndTiles.x;
+    let numTilesX = viewportAndTiles.z;
+    let chainTileSpan = unpackRasterChainTileSpan(rq.rasterFlags);
+    var wroteAny = false;
+    var maskHits = 0u;
+
+    for (int py = pixelRect.y; py <= pixelRect.w; ++py)
+    {
+        for (int px = pixelRect.x; px <= pixelRect.z; ++px)
+        {
+            float3 p;
+            uint64_t packed;
+            if (!evalMicroQuadPixel(rq, px, py, p, packed))
+            {
+                continue;
+            }
+            let coord = uint2(uint(px), uint(py));
+            // Read-Before-Atomic Early-Z BEFORE alpha test (Spec 4.4).
+            if (packed <= readVisPixelRW(visBuffer, coord, width))
+            {
+                continue;
+            }
+            uint maskInc = 0u;
+            let passed = testMicroQuadCutoutAlpha(
+                rq.invH_row0, rq.invH_row1, rq.invH_row2, p.xy,
+                uvOrigin, uvAxisU, uvAxisV, chainTileSpan, cutoutMaskId, alphaThreshold,
+                cutoutAlphaMasks, albedoSampler, maskInc);
+            maskHits += maskInc;
+            if (passed && commitMicroQuadPixel(coord, width, packed, visBuffer))
+            {
+                wroteAny = true;
+            }
+        }
+    }
+
+    if (wroteAny)
+    {
+        recordMicroQuadTiles(
+            pixelRect, numTilesX,
+            unpackPrimStreamType(rq.primId) != PRIM_STREAM_STATIC_VOXEL,
+            tileTotalCounts);
+    }
+    flushMicroCutoutMaskHits(maskHits, diagCounters);
+    return wroteAny;
+}
+
+public bool rasterizeMicroQuadCutout(
+    RasterQuad rq,
+    int4 pixelRect,
+    uint4 viewportAndTiles,
+    float2 uvOrigin,
+    float2 uvAxisU,
+    float2 uvAxisV,
+    uint cutoutMaskId,
+    float alphaThreshold,
+    StructuredBuffer<CutoutAlphaMask> cutoutAlphaMasks,
+    Sampler2D<float4> albedoSampler,
+    VisBufferRW visBuffer,
+    RWStructuredBuffer<uint> tileTotalCounts,
+    RWStructuredBuffer<uint> diagCounters)
+{
+    return rasterizeMicroQuadCutout(
+        rq, pixelRect, viewportAndTiles, uvOrigin, uvAxisU, uvAxisV,
+        cutoutMaskId, alphaThreshold, cutoutAlphaMasks,
+        SingleAlbedoSampler(albedoSampler), visBuffer, tileTotalCounts, diagCounters);
+}

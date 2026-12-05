@@ -52,10 +52,12 @@ final class WaveAtomicCoalescingContractTest {
     void binningAndMicroScatterUsePortableWaveCoalescingWithoutWaveMatchOrUnboundedLoops() throws IOException {
         String setupCommon = Files.readString(SHADERS_ROOT.resolve("common/quad_setup_common.slang"),
                 StandardCharsets.UTF_8);
+        String microRaster = Files.readString(SHADERS_ROOT.resolve("common/micro_quad_raster.slang"),
+                StandardCharsets.UTF_8);
         String tileScatter = Files.readString(SHADERS_ROOT.resolve("passes/tile_scatter.slang"),
                 StandardCharsets.UTF_8);
 
-        for (String src : new String[]{setupCommon, tileScatter}) {
+        for (String src : new String[]{setupCommon, microRaster, tileScatter}) {
             assertFalse(src.contains("WaveMatch"), "Portable Vulkan 1.2 wave coalescing must not use WaveMatch");
             assertFalse(src.contains("while ("), "Wave coalescing must not use unbounded while loops");
             assertFalse(src.contains("while("), "Wave coalescing must not use unbounded while loops");
@@ -75,9 +77,9 @@ final class WaveAtomicCoalescingContractTest {
         assertTrue(recordBinsBody.contains("WaveIsFirstLane()"),
                 "recordTileBins must emit single atomic on WaveIsFirstLane()");
 
-        int commitStart = setupCommon.indexOf("bool commitMicroQuadPixel(");
-        int commitEnd = setupCommon.indexOf("void recordMicroQuadTiles(", commitStart);
-        String commitBody = setupCommon.substring(commitStart, commitEnd);
+        int commitStart = microRaster.indexOf("bool commitMicroQuadPixel(");
+        int commitEnd = microRaster.indexOf("void recordMicroQuadTiles(", commitStart);
+        String commitBody = microRaster.substring(commitStart, commitEnd);
         assertTrue(commitBody.contains("WaveActiveAllEqual("),
                 "commitMicroQuadPixel must detect uniform pixel coordinates via WaveActiveAllEqual");
         assertTrue(commitBody.contains("WaveActiveMax("),
@@ -86,8 +88,8 @@ final class WaveAtomicCoalescingContractTest {
                 "commitMicroQuadPixel must commit uniform pixel on WaveIsFirstLane()");
 
         int microTilesStart = commitEnd;
-        int microTilesEnd = setupCommon.indexOf("public bool rasterizeMicroQuadOpaqueHomography(", microTilesStart);
-        String microTilesBody = setupCommon.substring(microTilesStart, microTilesEnd);
+        int microTilesEnd = microRaster.indexOf("public bool rasterizeMicroQuadOpaqueHomography(", microTilesStart);
+        String microTilesBody = microRaster.substring(microTilesStart, microTilesEnd);
         assertTrue(microTilesBody.contains("WaveActiveAllEqual("),
                 "recordMicroQuadTiles must coalesce single-tile micro flags via WaveActiveAllEqual");
         assertTrue(microTilesBody.contains("WaveActiveBitOr("),

@@ -4,8 +4,10 @@ import dev.voxelc.compiler.api.CompileRequest;
 import dev.voxelc.compiler.api.CompiledArtifact;
 import dev.voxelc.compiler.api.ShaderCompileOptions;
 import dev.voxelc.compiler.api.ShaderCompilerBackend;
+import dev.voxelc.compiler.api.ShaderReflection;
 import dev.voxelc.compiler.api.ShaderStage;
 import dev.voxelc.compiler.backend.refux.RefuxSlangBackend;
+import dev.voxelc.compiler.inspect.SpirvInspector;
 import dev.voxelc.api.contract.PackedTextureHandle;
 import dev.voxelc.core.arena.ArenaPoolId;
 import dev.voxelc.core.layout.MaterialEntryLayout;
@@ -17,6 +19,8 @@ import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
+import java.util.HashMap;
+import java.util.Locale;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -64,6 +68,11 @@ final class ShaderDescriptorBindingParityTest {
             DescriptorPlan plan = passId.descriptorPlan();
             Map<String, SpirvTestAssertions.SpirvDescriptorKind> reflected =
                     SpirvTestAssertions.extractDescriptorBindingKinds(spirv);
+            ShaderReflection reflection = SpirvInspector.inspect(spirv);
+            Map<String, String> opNamesBySetBinding = new HashMap<>();
+            for (ShaderReflection.DescriptorBinding b : reflection.bindings()) {
+                opNamesBySetBinding.put(b.set() + ":" + b.binding(), b.name());
+            }
 
             boolean spirvUsesSet1 = false;
             for (Map.Entry<String, SpirvTestAssertions.SpirvDescriptorKind> entry : reflected.entrySet()) {
@@ -86,11 +95,27 @@ final class ShaderDescriptorBindingParityTest {
                 assertEquals(declared.type().name(), entry.getValue().name(),
                         passId + " set=0 binding " + binding + " (" + declared.name()
                                 + ") type mismatch: plan=" + declared.type() + ", spirv=" + entry.getValue());
+                String opName = opNamesBySetBinding.getOrDefault(entry.getKey(), "");
+                assertFalse(opName.isBlank(),
+                        passId + " set=0 binding " + binding + " missing SPIR-V OpName");
+                assertEquals(canonicalBindingName(declared.name()), canonicalBindingName(opName),
+                        passId + " set=0 binding " + binding + " OpName mismatch: plan="
+                                + declared.name() + ", spirv=" + opName);
             }
             assertEquals(plan.usesBindlessSet1(), spirvUsesSet1,
                     passId + " DescriptorPlan.usesBindlessSet1=" + plan.usesBindlessSet1()
                             + " disagrees with reflected SPIR-V set=1 presence=" + spirvUsesSet1);
         }
+    }
+
+    private static String canonicalBindingName(String name) {
+        if (name.startsWith("g_")) {
+            return name.substring(2).toLowerCase(Locale.ROOT);
+        }
+        if (name.length() >= 2 && name.charAt(0) == 'u' && Character.isUpperCase(name.charAt(1))) {
+            return name.substring(1).toLowerCase(Locale.ROOT);
+        }
+        return name.toLowerCase(Locale.ROOT);
     }
 
     @Test

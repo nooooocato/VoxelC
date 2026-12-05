@@ -37,6 +37,7 @@ final class BinaryContractDeOverloadingTest {
         String probeSource = """
                 module test_deoverloaded_contracts;
                 import common.v2_types;
+                import common.material_eval;
 
                 [[vk::binding(0, 0)]] StructuredBuffer<MaterialEntry> uMaterials;
                 [[vk::binding(1, 0)]] StructuredBuffer<MaterialVariant> uVariants;

@@ -131,11 +131,11 @@ final class BlitWaveOptContractTest {
         assertFalse(voxelSrc.contains("sampleLightGrid(uLightGridWords, lightGridSlot, localVoxel)"),
                 "blit_voxel.slang must not sample LightGrid for solid selfEmit");
 
-        String shadingSrc = Files.readString(
-                Path.of("src/main/resources/assets/voxelc/shaders/common/shading_common.slang"),
+        String resolveSrc = Files.readString(
+                Path.of("src/main/resources/assets/voxelc/shaders/common/general_quad_resolve.slang"),
                 StandardCharsets.UTF_8);
-        assertTrue(shadingSrc.contains("sectionHasUniformLight(")
-                        && shadingSrc.contains("0xFFFFFFFFu"),
-                "shading_common.slang (blit_general / raster_translucent) must bypass LightGrid on uniform light or fallback slot");
+        assertTrue(resolveSrc.contains("sectionHasUniformLight(")
+                        && resolveSrc.contains("0xFFFFFFFFu"),
+                "general_quad_resolve.slang (blit_general / raster_translucent) must bypass LightGrid on uniform light or fallback slot");
     }
 }

@@ -94,11 +94,11 @@ final class MicroThresholdRuntimeContractTest {
 
     @Test
     void runtimeFlagAccessorsExistInQuadSetupCommonForBothPasses() {
-        String common = readResource("assets/voxelc/shaders/common/quad_setup_common.slang");
+        String common = readResource("assets/voxelc/shaders/common/quad_clip_homography.slang");
         assertTrue(common.contains("decodeMicroMaxPixels"),
-                "quad_setup_common.slang must expose a runtime microMaxPixels accessor");
+                "quad_clip_homography.slang must expose a runtime microMaxPixels accessor");
         assertTrue(common.contains("decodeMicroCutoutMaxPixels"),
-                "quad_setup_common.slang must expose a runtime microCutoutMaxPixels accessor");
+                "quad_clip_homography.slang must expose a runtime microCutoutMaxPixels accessor");
         assertTrue(common.contains("tuningParams"),
                 "the accessors must read FrameUniforms.tuningParams");
 

@@ -10,10 +10,10 @@ import common.shading_common;
 import common.debug_shading;
 
 // Pass 5: Deferred-Shading Batched 4-Layer K-Buffer for Bin 1 Translucent (Spec 3.4 & 4.4).
-// Splits each 32x32 tile into two 32x16 half-tile passes (512 px) within <= 19 KiB shared mem:
-//   g_TileDepth[512] (2K) + g_KDepth[4][512] (8K) + g_KPrimId[4][512] (8K).
-// Rasterization performs ZERO texture fetches and ZERO LightGrid sampling;
-// back-to-front flush shades at most 4 surviving primIds via shadeGeneralQuadPixel
+// Processes one 16x16 quarter-tile (256 px) per workgroup within ~9.5 KiB shared mem:
+//   g_TileDepth[256] (1K) + g_KDepth[4][256] (4K) + g_KPrimId[4][256] (4K, storing quadIdx).
+// Stage 2 performs warp-hoisted alpha pruning when required (zero LightGrid sampling);
+// back-to-front flush shades at most 4 surviving quads via shadeGeneralQuadPixelCore
 // and reads g_SceneColor lazily only for pixels with translucent hits.
 
 [[vk::binding(0, 0)]] StructuredBuffer<FrameUniforms> uFrame;
@@ -30,16 +30,16 @@ import common.debug_shading;
 [[vk::binding(11, 0)]] RWStructuredBuffer<uint> uDiagCounters;
 [[vk::binding(12, 0)]] StructuredBuffer<MaterialEntry> uMaterials;
 [[vk::binding(13, 0)]] StructuredBuffer<DynamicAnimFrame> uDynamicAnimFrames;
-[[vk::binding(14, 0)]] Sampler2D<float4> uBlockAtlas;
-[[vk::binding(15, 0)]] Sampler2D<float4> g_Lightmap;
-[[vk::binding(16, 0)]] Sampler2D<float> uHiZSampler;
+[[vk::binding(14, 0)]] StructuredBuffer<StaticGeneralLodSidecar> uStaticGeneralLodSidecars;
+[[vk::binding(15, 0)]] Sampler2D<float4> uBlockAtlas;
+[[vk::binding(16, 0)]] Sampler2D<float4> g_Lightmap;
 [[vk::binding(17, 0)]] RWTexture2D<float> g_SceneDepth;
 [[vk::binding(18, 0)]] RWTexture2D<float4> g_SceneColor;
 
 [[vk::binding(0, 1)]] Sampler2D<float4> g_Textures[];
 [[vk::binding(1, 1)]] Sampler2DArray<float4> g_ColorArrays[];
 
-struct TranslucentAlbedoSampler : IGeneralAlbedoSampler
+struct TranslucentAlbedoSampler : IGeneralAlbedoSampler, ITranslucentAlphaSampler
 {
     uint texHandle;
     uint animSlot;
@@ -65,6 +65,20 @@ struct TranslucentAlbedoSampler : IGeneralAlbedoSampler
         let localDx = useQuadLocal ? quadLocalDx : dtexDx;
         let localDy = useQuadLocal ? quadLocalDy : dtexDy;
         return sampleTieredColorGrad(
+            texHandle, animSlot, uDynamicAnimFrames,
+            uBlockAtlas, g_Textures, g_ColorArrays,
+            localUv, localDx, localDy, texUv, dtexDx, dtexDy);
+    }
+
+    float sampleAlphaGrad(
+        float2 quadLocalUv, float2 quadLocalDx, float2 quadLocalDy,
+        float2 texUv, float2 dtexDx, float2 dtexDy)
+    {
+        let useQuadLocal = isTierBHandle(texHandle);
+        let localUv = useQuadLocal ? quadLocalUv : texUv;
+        let localDx = useQuadLocal ? quadLocalDx : dtexDx;
+        let localDy = useQuadLocal ? quadLocalDy : dtexDy;
+        return sampleTieredColorAlphaGrad(
             texHandle, animSlot, uDynamicAnimFrames,
             uBlockAtlas, g_Textures, g_ColorArrays,
             localUv, localDx, localDy, texUv, dtexDx, dtexDy);
@@ -142,9 +156,11 @@ float4 shadeKBufferQuad(
     bool isDynamic;
     float3 originCamRel;
     uint lightGridSlot;
+    uint sidecarLodMeta;
+    float2 chainTileSpan;
     let gq = resolveGeneralQuadForPrim(
         primId, frame, uSectionMetas, uStaticGeneralQuads, uDynamicGeneralQuads,
-        isDynamic, originCamRel, lightGridSlot);
+        uStaticGeneralLodSidecars, isDynamic, originCamRel, lightGridSlot, sidecarLodMeta, chainTileSpan);
 
     float2 duvDx;
     float2 duvDy;
@@ -167,7 +183,7 @@ float4 shadeKBufferQuad(
         mode, frame.timingAndClip.x,
         BufferShadingUniformSource(uShading), uLightGridWords,
         TranslucentAlbedoSampler(matBinding), g_Lightmap, cutoutLodFlags,
-        TranslucentOnlyLayerPolicy());
+        TranslucentOnlyLayerPolicy(), sidecarLodMeta, chainTileSpan);
 
     let cutoffMode = getGeneralAlphaCutoffMode(gq);
     if (cutoffMode != ALPHA_CUTOFF_NONE)
@@ -341,9 +357,10 @@ void rasterTranslucentMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
                                     g_TransBatch[q].invH_row2,
                                     p.xy, duvDx, duvDy);
                                 let alpha = sampleTranslucentAlpha(
-                                    alphaMeta, uv, duvDx, duvDy,
+                                    g_TransBatch[q].primId, alphaMeta, uv, duvDx, duvDy,
+                                    uSectionMetas, uStaticGeneralQuads, uDynamicGeneralQuads,
                                     TranslucentAlbedoSampler(alphaMeta.texHandle, alphaMeta.animSlot));
-                                passAlpha = alpha >= alphaMeta.minAlpha;
+                                passAlpha = alpha >= alphaMeta.effectiveMinAlpha;
                             }
                             if (passAlpha)
                             {

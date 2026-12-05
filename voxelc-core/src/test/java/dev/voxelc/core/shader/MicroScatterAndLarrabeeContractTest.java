@@ -62,10 +62,10 @@ final class MicroScatterAndLarrabeeContractTest {
         SpirvTestAssertions.assertSpirvVersionAtLeast(quadSetupDyn.bytecode(), 1, 5);
 
         String commonSrc = Files.readString(
-                Path.of("src/main/resources/assets/voxelc/shaders/common/quad_setup_common.slang"),
+                Path.of("src/main/resources/assets/voxelc/shaders/common/quad_clip_homography.slang"),
                 StandardCharsets.UTF_8);
         assertTrue(commonSrc.contains("shouldMicroRasterize"),
-                "quad_setup_common.slang must expose shouldMicroRasterize for real-area + thin-strip routing");
+                "quad_clip_homography.slang must expose shouldMicroRasterize for real-area + thin-strip routing");
         assertTrue(commonSrc.contains("min(rectW, rectH) <= 2u"),
                 "shouldMicroRasterize must detect thin strips with min(rectW, rectH) <= 2u");
         assertTrue(commonSrc.contains("min(maxPixels * 2u, 48u)"),

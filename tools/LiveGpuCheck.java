@@ -9,27 +9,55 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
+import java.util.Locale;
+import java.util.Map;
 
+/**
+ * L3 live GPU telemetry &amp; pipeline ISA verification script against {@code voxelc-agent}'s Web Inspector.
+ *
+ * <p>Uses a dependency-free recursive-descent JSON parser ({@link MiniJson}), decodes NVIDIA
+ * {@code Local Memory Size} low-32-bit byte counts (ignoring the {@code 0x10_0000_0000} driver flag),
+ * checks cross-vendor spills and SGPR caps, and fails non-zero if a live server reports 0 pipelines
+ * unless {@code --allow-empty-isa} is specified.
+ */
 public final class LiveGpuCheck {
-    private static final Pattern REPORT_OBJ = Pattern.compile(
-            "\\{\"passName\":\"([^\"]+)\",\"executableName\":\"([^\"]*)\",\"stages\":\"([^\"]*)\",\"subgroupSize\":(\\d+),\"statistics\":\\[(.*?)\\]");
-    private static final Pattern STAT_OBJ = Pattern.compile(
-            "\\{\"name\":\"([^\"]+)\",\"description\":\"[^\"]*\",\"format\":\"[^\"]*\",\"value\":\"([^\"]*)\"\\}");
+
+    private static final Map<String, Long> ALLOWED_NVIDIA_LOCAL_MEMORY = Map.of(
+            "BLIT_VOXEL", 16L,
+            "QUAD_SETUP", 96L,
+            "QUAD_SETUP_DYNAMIC", 144L,
+            "QUAD_SETUP_GENERAL", 160L
+    );
 
     public static void main(String[] args) throws Exception {
-        int port = args.length > 0 ? Integer.parseInt(args[0]) : 26300;
-        Path outFile = args.length > 1 ? Path.of(args[1]) : Path.of("build/reports/live-gpu-check.md");
+        int port = 26_300;
+        Path outFile = Path.of("build/reports/live-gpu-check.md");
+        boolean allowEmptyIsa = false;
+
+        List<String> positional = new ArrayList<>();
+        for (String arg : args) {
+            if ("--allow-empty-isa".equals(arg)) {
+                allowEmptyIsa = true;
+            } else {
+                positional.add(arg);
+            }
+        }
+        if (!positional.isEmpty()) {
+            port = Integer.parseInt(positional.get(0));
+        }
+        if (positional.size() > 1) {
+            outFile = Path.of(positional.get(1));
+        }
         Files.createDirectories(outFile.getParent());
 
         HttpClient client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(3)).build();
         String metricsJson;
         String isaJson;
         try {
-            metricsJson = get(client, "http://127.0.0.1:" + port + "/api/metrics");
-            isaJson = get(client, "http://127.0.0.1:" + port + "/api/shader-isa");
+            metricsJson = getRequired(client, "http://127.0.0.1:" + port + "/api/metrics");
+            isaJson = getRequired(client, "http://127.0.0.1:" + port + "/api/shader-isa");
         } catch (ConnectException ex) {
             String msg = "# Live GPU Check\n\nNo running VoxelC Web Inspector found at `http://127.0.0.1:"
                     + port + "`.\nStart `./gradlew :voxelc-adapter:runClientWithAgent` or `runClientVvl` first.\n";
@@ -37,71 +65,169 @@ public final class LiveGpuCheck {
             System.out.println(msg);
             return;
         }
+        String profileJson = getOptional(client, "http://127.0.0.1:" + port + "/api/gpu-profile");
 
-        if (!metricsJson.contains("\"latest\"") || !isaJson.contains("\"reports\"")) {
-            throw new IllegalStateException("Malformed Web Inspector JSON payload on port " + port);
-        }
+        Map<String, Object> metricsRoot = asObject(MiniJson.parse(metricsJson), "/api/metrics");
+        Map<String, Object> isaRoot = asObject(MiniJson.parse(isaJson), "/api/shader-isa");
+        Map<String, Object> latest = optObject(metricsRoot.get("latest"));
+        Map<String, Object> hardware = optObject(metricsRoot.get("hardware"));
+        List<Object> reports = optArray(isaRoot.get("reports"));
 
-        StringBuilder md = new StringBuilder();
+        StringBuilder md = new StringBuilder(2048);
         md.append("# Live GPU Check (`127.0.0.1:").append(port).append("`)\n\n");
         md.append("## Telemetry Snapshot (`/api/metrics`)\n\n");
-        md.append("- **viewMode**: `").append(extractJsonField(metricsJson, "viewMode", "null")).append("`\n");
-        md.append("- **viewport**: `").append(extractJsonField(metricsJson, "viewportWidth", "?"))
-                .append('x').append(extractJsonField(metricsJson, "viewportHeight", "?")).append("`\n");
-        md.append("- **cpuTotalMs**: `").append(extractJsonField(metricsJson, "cpuTotalMs", "null")).append("`\n");
-        md.append("- **gpuTotalMs**: `").append(extractJsonField(metricsJson, "gpuTotalMs", "null")).append("`\n");
-        md.append("- **bottleneck**: `").append(extractJsonField(metricsJson, "bottleneck", "null")).append("`\n\n");
+        md.append("- **gpuName**: `").append(strVal(hardware, "gpuName", "unknown")).append("` (`")
+                .append(strVal(isaRoot, "archProfile", "auto")).append("`)\n");
+        md.append("- **viewMode**: `").append(strVal(latest, "viewMode", "null")).append("`\n");
+        md.append("- **viewport**: `").append(numOrStr(latest, "viewportWidth", "?"))
+                .append('x').append(numOrStr(latest, "viewportHeight", "?")).append("`\n");
+        md.append("- **cpuTotalMs**: `").append(numOrStr(latest, "cpuTotalMs", "null")).append("`\n");
+        md.append("- **gpuTotalMs**: `").append(numOrStr(latest, "gpuTotalMs", "null")).append("`\n");
+        md.append("- **bottleneck**: `").append(strVal(latest, "bottleneck", "null")).append("`\n\n");
 
         md.append("## Pipeline ISA & Register Audit (`/api/shader-isa`)\n\n");
-        md.append("| Pass | Subgroup | Key Driver Statistics |\n");
-        md.append("| :--- | :---: | :--- |\n");
+        if (reports == null || reports.isEmpty()) {
+            md.append("> **WARNING**: Web Inspector is reachable on port `").append(port)
+                    .append("`, but `/api/shader-isa` returned **0 pipeline reports**.\n\n");
+            md.append("| Pass | WG | Subg | VGPR/Regs | SGPR | LDS (B) | LocalMem/Spill (B) | Occ % (Blk/SM, Limiter) | Status |\n");
+            md.append("| :--- | ---: | :---: | ---: | ---: | ---: | ---: | :--- | :--- |\n");
+            md.append("| *(none)* | - | - | - | - | - | - | - | EMPTY_REPORTS |\n\n");
+            Files.writeString(outFile, md.toString(), StandardCharsets.UTF_8);
+            System.out.println(md);
+            if (!allowEmptyIsa) {
+                System.err.println("ERROR: /api/shader-isa returned 0 pipeline reports on live server (pass --allow-empty-isa to override).");
+                System.exit(3);
+            }
+            return;
+        }
 
-        List<String> spillViolations = new ArrayList<>();
-        Matcher rm = REPORT_OBJ.matcher(isaJson);
-        int reportCount = 0;
-        while (rm.find()) {
-            reportCount++;
-            String passName = rm.group(1);
-            String subgroup = rm.group(4);
-            String statsBody = rm.group(5);
-            List<String> highlights = new ArrayList<>();
-            Matcher sm = STAT_OBJ.matcher(statsBody);
-            while (sm.find()) {
-                String statName = sm.group(1);
-                String statVal = sm.group(2);
-                String lower = statName.toLowerCase();
-                if (lower.contains("register") || lower.contains("vgpr") || lower.contains("sgpr")
-                        || lower.contains("spill") || lower.contains("scratch") || lower.contains("shared")
-                        || lower.contains("occupancy") || lower.contains("local") || lower.contains("instruction")) {
-                    highlights.add(statName + "=" + statVal);
-                }
-                if ((lower.contains("spill") || lower.contains("scratch")) && isNonZeroNumeric(statVal)) {
-                    spillViolations.add(passName + " -> " + statName + "=" + statVal);
+        md.append("| Pass | WG | Subg | VGPR/Regs | SGPR | LDS (B) | LocalMem/Spill (B) | Occ % (Blk/SM, Limiter) | Status |\n");
+        md.append("| :--- | ---: | :---: | ---: | ---: | ---: | ---: | :--- | :--- |\n");
+
+        List<String> violations = new ArrayList<>();
+        for (Object item : reports) {
+            Map<String, Object> r = asObject(item, "report");
+            String passName = strVal(r, "passName", "UNKNOWN");
+            long subgroup = asLong(r.get("subgroupSize"), 32L);
+            Map<String, Object> analysis = optObject(r.get("analysis"));
+
+            long wg = analysis != null ? asLong(analysis.get("workgroupThreads"), 0L) : 0L;
+            long vgpr = analysis != null ? asLong(analysis.get("vgprs"), 0L) : 0L;
+            long sgpr = analysis != null ? asLong(analysis.get("sgprs"), 0L) : 0L;
+            long lds = analysis != null ? asLong(analysis.get("sharedMemoryBytes"), 0L) : 0L;
+            long spill = 0L;
+            long localMem = 0L;
+            boolean hi32 = false;
+
+            List<Object> stats = optArray(r.get("statistics"));
+            if (stats != null) {
+                for (Object sObj : stats) {
+                    Map<String, Object> s = asObject(sObj, "statistic");
+                    String sName = strVal(s, "name", "").toLowerCase(Locale.ROOT);
+                    long rawVal = parseUnsignedLongOrZero(strVal(s, "value", "0"));
+                    if (analysis == null) {
+                        if (sName.contains("workgroup thread")) {
+                            wg = rawVal;
+                        } else if (sName.contains("sgpr")) {
+                            sgpr = rawVal;
+                        } else if (sName.contains("vgpr") || sName.contains("register count")) {
+                            vgpr = rawVal;
+                        } else if (sName.contains("shared memory") || sName.contains("lds") || sName.contains("slm")) {
+                            lds = Math.max(lds, rawVal);
+                        }
+                    }
+                    if (sName.contains("spill") || sName.contains("scratch")) {
+                        spill += rawVal;
+                    } else if (sName.contains("local memory")) {
+                        localMem += (rawVal & 0xFFFFFFFFL);
+                        hi32 |= (rawVal >>> 32) != 0L;
+                    }
                 }
             }
-            md.append("| `").append(passName).append("` | ").append(subgroup).append(" | ")
-                    .append(highlights.isEmpty() ? "(no driver stats)" : String.join(", ", highlights))
-                    .append(" |\n");
-        }
-        if (reportCount == 0) {
-            md.append("| *(none)* | - | No pipeline executable reports captured yet |\n");
+            if (analysis != null) {
+                spill = Math.max(spill, asLong(analysis.get("explicitSpillBytes"), 0L));
+                localMem = Math.max(localMem, asLong(analysis.get("localMemoryBytes"), 0L));
+                hi32 |= Boolean.TRUE.equals(analysis.get("localMemoryFlaggedHigh32"));
+            }
+
+            long allowedLmem = ALLOWED_NVIDIA_LOCAL_MEMORY.getOrDefault(passName.toUpperCase(Locale.ROOT), 0L);
+            boolean spillFail = spill > 0L;
+            boolean lmemFail = localMem > allowedLmem;
+            boolean sgprFail = sgpr > 106L;
+            if (spillFail) {
+                violations.add(passName + " explicit spill/scratch=" + spill + " B");
+            }
+            if (lmemFail) {
+                violations.add(passName + " localMemory=" + localMem + " B > baseline " + allowedLmem + " B");
+            }
+            if (sgprFail) {
+                violations.add(passName + " SGPR=" + sgpr + " > hard cap 106");
+            }
+
+            String occStr = "-";
+            if (analysis != null && analysis.get("occupancyPct") instanceof Number pctNum) {
+                long blk = asLong(analysis.get("activeBlocksPerCu"), 0L);
+                String lim = strVal(analysis, "limiter", "-");
+                occStr = String.format(Locale.ROOT, "%.1f%% (%db, %s)", pctNum.doubleValue(), blk, lim);
+            }
+            String status = spillFail ? "SPILL_FAIL"
+                    : (lmemFail ? "LMEM_REGRESSION"
+                    : (sgprFail ? "SGPR_CAP_FAIL"
+                    : (sgpr > 96L ? "SGPR_WARN(" + sgpr + ")"
+                    : (localMem > 0L ? "lmem<=" + allowedLmem + "B" + (hi32 ? " (NV hi32)" : "") : "OK"))));
+
+            md.append("| `").append(passName).append("` | ")
+                    .append(wg > 0L ? wg : "-").append(" | ")
+                    .append(subgroup).append(" | ")
+                    .append(vgpr).append(" | ")
+                    .append(sgpr > 0L ? sgpr : "-").append(" | ")
+                    .append(lds).append(" | ")
+                    .append(localMem).append(" / ").append(spill).append(" | ")
+                    .append(occStr).append(" | ")
+                    .append(status).append(" |\n");
         }
         md.append('\n');
 
-        if (!spillViolations.isEmpty()) {
-            md.append("## Spill Violations\n\n");
-            spillViolations.forEach(v -> md.append("- `").append(v).append("`\n"));
+        if (profileJson != null) {
+            appendPmuTriageSummary(md, profileJson);
+        }
+
+        if (!violations.isEmpty()) {
+            md.append("## Guardrail Violations\n\n");
+            violations.forEach(v -> md.append("- `").append(v).append("`\n"));
         }
 
         Files.writeString(outFile, md.toString(), StandardCharsets.UTF_8);
         System.out.println(md);
-        if (!spillViolations.isEmpty()) {
-            System.err.println("ERROR: Non-zero driver spill/scratch detected: " + spillViolations);
+        if (!violations.isEmpty()) {
+            System.err.println("ERROR: GPU pipeline ISA violations detected: " + violations);
             System.exit(2);
         }
     }
 
-    private static String get(HttpClient client, String url) throws IOException, InterruptedException {
+    private static void appendPmuTriageSummary(StringBuilder md, String profileJson) {
+        Map<String, Object> prof = optObject(MiniJson.parse(profileJson));
+        if (prof == null) {
+            return;
+        }
+        md.append("## Dynamic PMU Triage Summary (`/api/gpu-profile`)\n\n");
+        md.append("- **Recommended Capture Tool**: ").append(strVal(prof, "recommendedTool", "-")).append('\n');
+        List<Object> signals = optArray(prof.get("signals"));
+        if (signals != null) {
+            for (Object sObj : signals) {
+                Map<String, Object> s = optObject(sObj);
+                if (s != null) {
+                    md.append("- [`").append(strVal(s, "severity", "OK")).append("`] **")
+                            .append(strVal(s, "category", "")).append("**: ")
+                            .append(strVal(s, "measuredValue", "")).append(" (`")
+                            .append(strVal(s, "targetPass", "")).append("`)\n");
+                }
+            }
+        }
+        md.append('\n');
+    }
+
+    private static String getRequired(HttpClient client, String url) throws IOException, InterruptedException {
         HttpRequest req = HttpRequest.newBuilder(URI.create(url)).timeout(Duration.ofSeconds(5)).GET().build();
         HttpResponse<String> resp = client.send(req, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
         if (resp.statusCode() != 200) {
@@ -110,19 +236,240 @@ public final class LiveGpuCheck {
         return resp.body();
     }
 
-    private static String extractJsonField(String json, String key, String fallback) {
-        Matcher m = Pattern.compile("\"" + key + "\":(?:\"([^\"]*)\"|([0-9eE.+\\-]+|null|true|false))").matcher(json);
-        if (!m.find()) {
-            return fallback;
+    private static String getOptional(HttpClient client, String url) {
+        try {
+            HttpRequest req = HttpRequest.newBuilder(URI.create(url)).timeout(Duration.ofSeconds(3)).GET().build();
+            HttpResponse<String> resp = client.send(req, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+            return resp.statusCode() == 200 ? resp.body() : null;
+        } catch (Exception _) {
+            return null;
         }
-        return m.group(1) != null ? m.group(1) : m.group(2);
     }
 
-    private static boolean isNonZeroNumeric(String raw) {
+    @SuppressWarnings("unchecked")
+    private static Map<String, Object> asObject(Object val, String label) {
+        if (val instanceof Map<?, ?> map) {
+            return (Map<String, Object>) map;
+        }
+        throw new IllegalStateException("Expected JSON object for " + label);
+    }
+
+    @SuppressWarnings("unchecked")
+    private static Map<String, Object> optObject(Object val) {
+        return val instanceof Map<?, ?> map ? (Map<String, Object>) map : null;
+    }
+
+    @SuppressWarnings("unchecked")
+    private static List<Object> optArray(Object val) {
+        return val instanceof List<?> list ? (List<Object>) list : null;
+    }
+
+    private static String strVal(Map<String, Object> obj, String key, String fallback) {
+        if (obj == null) {
+            return fallback;
+        }
+        Object v = obj.get(key);
+        return v == null ? fallback : v.toString();
+    }
+
+    private static String numOrStr(Map<String, Object> obj, String key, String fallback) {
+        if (obj == null) {
+            return fallback;
+        }
+        Object v = obj.get(key);
+        return v == null ? fallback : v.toString();
+    }
+
+    private static long asLong(Object v, long fallback) {
+        if (v instanceof Number n) {
+            return n.longValue();
+        }
+        return v == null ? fallback : parseUnsignedLongOrZero(v.toString());
+    }
+
+    private static long parseUnsignedLongOrZero(String raw) {
         try {
-            return Double.parseDouble(raw.trim()) > 0.0;
-        } catch (NumberFormatException ignored) {
-            return false;
+            return Long.parseUnsignedLong(raw.trim());
+        } catch (NumberFormatException _) {
+            try {
+                return (long) Double.parseDouble(raw.trim());
+            } catch (NumberFormatException _) {
+                return 0L;
+            }
+        }
+    }
+
+    /**
+     * Minimal zero-dependency recursive-descent RFC 8259 JSON parser.
+     */
+    private static final class MiniJson {
+        private final String src;
+        private int pos;
+
+        private MiniJson(String src) {
+            this.src = src;
+        }
+
+        static Object parse(String json) {
+            if (json == null) {
+                throw new IllegalArgumentException("Null JSON input");
+            }
+            MiniJson p = new MiniJson(json);
+            Object val = p.readValue();
+            p.skipWs();
+            if (p.pos != p.src.length()) {
+                throw new IllegalStateException("Trailing JSON content at offset " + p.pos);
+            }
+            return val;
+        }
+
+        private Object readValue() {
+            skipWs();
+            if (pos >= src.length()) {
+                throw new IllegalStateException("Unexpected end of JSON");
+            }
+            char c = src.charAt(pos);
+            return switch (c) {
+                case '{' -> readObject();
+                case '[' -> readArray();
+                case '"' -> readString();
+                case 't' -> readLiteral("true", Boolean.TRUE);
+                case 'f' -> readLiteral("false", Boolean.FALSE);
+                case 'n' -> readLiteral("null", null);
+                default -> readNumber();
+            };
+        }
+
+        private Map<String, Object> readObject() {
+            expect('{');
+            Map<String, Object> map = new LinkedHashMap<>();
+            skipWs();
+            if (peek('}')) {
+                pos++;
+                return map;
+            }
+            while (true) {
+                skipWs();
+                String key = readString();
+                skipWs();
+                expect(':');
+                Object val = readValue();
+                map.put(key, val);
+                skipWs();
+                if (peek(',')) {
+                    pos++;
+                } else {
+                    expect('}');
+                    return map;
+                }
+            }
+        }
+
+        private List<Object> readArray() {
+            expect('[');
+            List<Object> list = new ArrayList<>();
+            skipWs();
+            if (peek(']')) {
+                pos++;
+                return list;
+            }
+            while (true) {
+                list.add(readValue());
+                skipWs();
+                if (peek(',')) {
+                    pos++;
+                } else {
+                    expect(']');
+                    return list;
+                }
+            }
+        }
+
+        private String readString() {
+            expect('"');
+            StringBuilder sb = new StringBuilder();
+            while (pos < src.length()) {
+                char c = src.charAt(pos++);
+                if (c == '"') {
+                    return sb.toString();
+                }
+                if (c == '\\') {
+                    if (pos >= src.length()) {
+                        throw new IllegalStateException("Unterminated escape");
+                    }
+                    char esc = src.charAt(pos++);
+                    switch (esc) {
+                        case '"', '\\', '/' -> sb.append(esc);
+                        case 'b' -> sb.append('\b');
+                        case 'f' -> sb.append('\f');
+                        case 'n' -> sb.append('\n');
+                        case 'r' -> sb.append('\r');
+                        case 't' -> sb.append('\t');
+                        case 'u' -> {
+                            if (pos + 4 > src.length()) {
+                                throw new IllegalStateException("Incomplete unicode escape");
+                            }
+                            sb.append((char) Integer.parseInt(src.substring(pos, pos + 4), 16));
+                            pos += 4;
+                        }
+                        default -> throw new IllegalStateException("Invalid escape \\" + esc);
+                    }
+                } else {
+                    sb.append(c);
+                }
+            }
+            throw new IllegalStateException("Unterminated string literal");
+        }
+
+        private Object readLiteral(String lit, Object val) {
+            if (!src.startsWith(lit, pos)) {
+                throw new IllegalStateException("Expected '" + lit + "' at " + pos);
+            }
+            pos += lit.length();
+            return val;
+        }
+
+        private Number readNumber() {
+            int start = pos;
+            if (peek('-')) {
+                pos++;
+            }
+            boolean isFloat = false;
+            while (pos < src.length()) {
+                char c = src.charAt(pos);
+                if (c >= '0' && c <= '9') {
+                    pos++;
+                } else if (c == '.' || c == 'e' || c == 'E' || c == '+' || c == '-') {
+                    if (pos == start && (c == '+' || c == '.')) {
+                        break;
+                    }
+                    if (c == '.' || c == 'e' || c == 'E') {
+                        isFloat = true;
+                    }
+                    pos++;
+                } else {
+                    break;
+                }
+            }
+            String token = src.substring(start, pos);
+            return isFloat ? Double.valueOf(token) : Long.valueOf(token);
+        }
+
+        private void skipWs() {
+            while (pos < src.length() && Character.isWhitespace(src.charAt(pos))) {
+                pos++;
+            }
+        }
+
+        private boolean peek(char c) {
+            return pos < src.length() && src.charAt(pos) == c;
+        }
+
+        private void expect(char c) {
+            if (pos >= src.length() || src.charAt(pos) != c) {
+                throw new IllegalStateException("Expected '" + c + "' at offset " + pos);
+            }
+            pos++;
         }
     }
 }

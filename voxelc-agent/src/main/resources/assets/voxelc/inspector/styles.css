@@ -465,3 +465,97 @@ button:hover {
   font-size: 11px;
   font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
 }
+
+.pmu-hot-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+
+.pmu-hot {
+  padding: 6px 10px;
+  border-radius: 6px;
+  background: var(--panel-alt);
+  border: 1px solid var(--border);
+  font-size: 12px;
+}
+
+.pmu-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 10px;
+  margin-bottom: 12px;
+}
+
+.pmu-card {
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.pmu-card-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.pmu-val,
+.pmu-ctrs {
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-size: 11px;
+}
+
+.isa-table-wrap {
+  width: 100%;
+  overflow-x: auto;
+}
+
+.isa-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+
+.isa-table th,
+.isa-table td {
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--border);
+  text-align: left;
+  white-space: nowrap;
+}
+
+.isa-table th {
+  color: var(--muted);
+  font-weight: 600;
+}
+
+.isa-table .num {
+  text-align: right;
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+}
+
+.isa-row {
+  cursor: pointer;
+}
+
+.isa-row:hover {
+  background: var(--panel-alt);
+}
+
+.badge-warn-txt {
+  color: var(--amber);
+}
+
+.delta-good {
+  color: var(--accent);
+}
+
+.delta-bad {
+  color: var(--red);
+}

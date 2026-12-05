@@ -76,6 +76,14 @@ class ArchitectureBoundaryGuardTest {
             Pattern.compile("(?<![A-Za-z0-9_$])vkCmdPipelineBarrier2(?:KHR)?(?![A-Za-z0-9_$])");
     private static final Pattern MIXIN_ANNOTATION_PATTERN =
             Pattern.compile("@(?:org\\.spongepowered\\.asm\\.mixin\\.)?(?:Mixin|Accessor)(?![A-Za-z0-9_$])");
+    private static final Pattern HEAVY_TEST_TIER_TAG_PATTERN =
+            Pattern.compile("@Tag\\s*\\(\\s*\"(?:contract|integration|gpu|atlas)\"\\s*\\)");
+    private static final List<String> HEAVY_TEST_TOKENS = List.of(
+            "RefuxSlangBackend",
+            "ShaderCompilerBackend",
+            "vkCreateInstance",
+            "vkCreateDevice"
+    );
 
     private static Map<String, List<String>> createModuleRules() {
         Map<String, List<String>> rules = new LinkedHashMap<>();
@@ -361,6 +369,45 @@ class ArchitectureBoundaryGuardTest {
 
         assertTrue(violations.isEmpty(),
                 "Vulkan pipeline barrier guardrail violations detected:\n  " + String.join("\n  ", violations));
+    }
+
+    @Test
+    void enforceHeavyTestsCarryExplicitTierTag() throws IOException {
+        Path repoRoot = findRepoRoot();
+        List<String> violations = new ArrayList<>();
+
+        for (String module : ALL_MODULES) {
+            Path testDir = repoRoot.resolve(module).resolve("src/test/java");
+            if (!Files.isDirectory(testDir)) {
+                continue;
+            }
+            List<Path> files;
+            try (Stream<Path> walk = Files.walk(testDir)) {
+                files = walk.filter(Files::isRegularFile)
+                        .filter(p -> p.getFileName().toString().endsWith("Test.java"))
+                        .toList();
+            }
+            for (Path file : files) {
+                String rel = toUnixRelative(repoRoot, file);
+                if (rel.endsWith("/ArchitectureBoundaryGuardTest.java")) {
+                    continue;
+                }
+                String raw = Files.readString(file);
+                String stripped = stripCommentsAndLiterals(raw);
+                for (String token : HEAVY_TEST_TOKENS) {
+                    if (containsWholeWord(stripped, token)
+                            && !HEAVY_TEST_TIER_TAG_PATTERN.matcher(raw).find()) {
+                        violations.add(rel + " uses '" + token
+                                + "' without @Tag(\"contract\"|\"integration\"|\"gpu\"|\"atlas\")");
+                        break;
+                    }
+                }
+            }
+        }
+
+        assertTrue(violations.isEmpty(),
+                "Heavy shader-compiling / Vulkan-device tests must carry an explicit non-L0 @Tag:\n  "
+                        + String.join("\n  ", violations));
     }
 
     static boolean containsPackagePrefix(String strippedSource, String packagePrefix) {

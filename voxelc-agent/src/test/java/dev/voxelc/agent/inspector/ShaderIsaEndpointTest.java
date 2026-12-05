@@ -3,8 +3,10 @@ package dev.voxelc.agent.inspector;
 import dev.voxelc.agent.AgentDiagnosticsProvider;
 import dev.voxelc.agent.FrameTelemetryRing;
 import dev.voxelc.api.ControlHostBridge;
+import dev.voxelc.api.DebugViewMode;
 import dev.voxelc.api.DiagnosticsSpi;
 import dev.voxelc.api.ExecutableStatistic;
+import dev.voxelc.api.FrameTelemetryRecord;
 import dev.voxelc.api.HardwareSnapshot;
 import dev.voxelc.api.InternalRepresentation;
 import dev.voxelc.api.PipelineExecutableReport;
@@ -30,7 +32,7 @@ class ShaderIsaEndpointTest {
     }
 
     @Test
-    void agentProviderEnablesShaderIsaAndWebInspectorServesJsonAndTextDump() throws Exception {
+    void agentProviderEnablesShaderIsaAndWebInspectorServesAnalysisProfileAndAssets() throws Exception {
         ShaderIsaStore store = new ShaderIsaStore();
         AgentDiagnosticsProvider provider = new AgentDiagnosticsProvider(new FrameTelemetryRing(), store);
         DiagnosticsSpi.registerProvider(provider);
@@ -38,19 +40,38 @@ class ShaderIsaEndpointTest {
         assertTrue(DiagnosticsSpi.isShaderIsaInspectionEnabled());
 
         DiagnosticsSpi.shaderInspectionSink().publishReport(new PipelineExecutableReport(
-                "RASTER_LARRABEE",
+                "QUAD_SETUP",
                 "main",
                 "COMPUTE",
                 32,
-                List.of(new ExecutableStatistic("VGPRs", "Vector GPRs", "UINT64", "40")),
+                List.of(
+                        new ExecutableStatistic("Register Count", "NV regs", "UINT64", "56"),
+                        new ExecutableStatistic("Local Memory Size", "NV lmem", "UINT64", "68719476832"),
+                        new ExecutableStatistic("Shared Memory Size", "NV smem", "UINT64", "4992"),
+                        new ExecutableStatistic("Workgroup Threads", "SPIR-V", "UINT64", "64")
+                ),
                 List.of(new InternalRepresentation("ISA", "Driver assembly", true,
                         "s_mov_b32 s0, 0\ns_endpgm",
                         "s_mov_b32 s0, 0\ns_endpgm".getBytes(StandardCharsets.UTF_8)))));
 
+        HardwareSnapshot gtx1070 = new HardwareSnapshot(
+                "NVIDIA GeForce GTX 1070", 0x10DE, "IMR_DISCRETE", "1.4.312",
+                15, 32, 49_152, 8L << 30, true, false, true, true,
+                16, 8, 256, 8, 4);
+        double[] timings = new double[FrameTelemetryRecord.PASS_COUNT];
+        timings[1] = 0.85;
+        int[] counters = new int[FrameTelemetryRecord.DIAGNOSTIC_COUNTER_COUNT];
+        counters[5] = 128;
+        counters[6] = 100;
+        counters[7] = 1600;
+        FrameTelemetryRecord telemetry = new FrameTelemetryRecord(
+                10L, DebugViewMode.SHADED, 8.33, 0.9, 1 << 1, timings, counters,
+                0.85, 1.0, 1920, 1080, 40, 64, 0L, true, gtx1070);
+
         WebInspectorServer server = new WebInspectorServer(
                 0,
                 ControlHostBridge.NO_OP,
-                () -> new WebInspectorServer.MetricsSnapshot(null, List.of(), HardwareSnapshot.UNKNOWN),
+                () -> new WebInspectorServer.MetricsSnapshot(telemetry, List.of(telemetry), gtx1070),
                 Runnable::run,
                 Duration.ofSeconds(5),
                 store);
@@ -61,29 +82,57 @@ class ShaderIsaEndpointTest {
 
             HttpResponse<String> jsonResp = client.send(
                     HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/api/shader-isa"))
-                            .GET()
-                            .build(),
+                            .GET().build(),
                     HttpResponse.BodyHandlers.ofString());
             assertEquals(200, jsonResp.statusCode());
-            assertTrue(jsonResp.body().contains("RASTER_LARRABEE"));
-            assertTrue(jsonResp.body().contains("VGPRs"));
-            assertTrue(jsonResp.body().contains("40"));
+            assertTrue(jsonResp.body().contains("\"archProfile\":\"sm_61\""));
+            assertTrue(jsonResp.body().contains("\"localMemoryBytes\":96"));
+            assertTrue(jsonResp.body().contains("\"localMemoryFlaggedHigh32\":true"));
+            assertTrue(jsonResp.body().contains("\"localMemoryRegression\":false"));
 
             HttpResponse<String> textResp = client.send(
                     HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/api/shader-isa?format=text"))
-                            .GET()
-                            .build(),
+                            .GET().build(),
                     HttpResponse.BodyHandlers.ofString());
             assertEquals(200, textResp.statusCode());
-            assertTrue(textResp.body().contains("=== RASTER_LARRABEE"));
+            assertTrue(textResp.body().contains("=== QUAD_SETUP"));
             assertTrue(textResp.body().contains("s_endpgm"));
 
-            HttpResponse<String> postResp = client.send(
-                    HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/api/shader-isa"))
-                            .POST(HttpRequest.BodyPublishers.noBody())
-                            .build(),
+            HttpResponse<String> profileResp = client.send(
+                    HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/api/gpu-profile"))
+                            .GET().build(),
                     HttpResponse.BodyHandlers.ofString());
-            assertEquals(405, postResp.statusCode());
+            assertEquals(200, profileResp.statusCode());
+            assertTrue(profileResp.body().contains("\"recommendedTool\":\"NVIDIA Nsight Graphics"));
+            assertTrue(profileResp.body().contains("\"BARRIER_STALL\""));
+            assertTrue(profileResp.body().contains("smsp__warp_issue_stalled_barrier_per_warp_active"));
+
+            HttpResponse<String> profileMdResp = client.send(
+                    HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/api/gpu-profile?format=markdown"))
+                            .GET().build(),
+                    HttpResponse.BodyHandlers.ofString());
+            assertEquals(200, profileMdResp.statusCode());
+            assertTrue(profileMdResp.body().contains("# VoxelC Runtime GPU Microarchitecture & PMU Triage Report"));
+
+            HttpResponse<String> jsResp = client.send(
+                    HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/gpu_profiler.js"))
+                            .GET().build(),
+                    HttpResponse.BodyHandlers.ofString());
+            assertEquals(200, jsResp.statusCode());
+            assertTrue(jsResp.headers().firstValue("content-type").orElse("").contains("text/javascript"));
+            assertTrue(jsResp.body().contains("computeWhatIfOccupancy"));
+
+            HttpResponse<String> postIsa = client.send(
+                    HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/api/shader-isa"))
+                            .POST(HttpRequest.BodyPublishers.noBody()).build(),
+                    HttpResponse.BodyHandlers.ofString());
+            assertEquals(405, postIsa.statusCode());
+
+            HttpResponse<String> postProf = client.send(
+                    HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/api/gpu-profile"))
+                            .POST(HttpRequest.BodyPublishers.noBody()).build(),
+                    HttpResponse.BodyHandlers.ofString());
+            assertEquals(405, postProf.statusCode());
         }
     }
 }

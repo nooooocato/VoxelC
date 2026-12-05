@@ -1,6 +1,9 @@
 package dev.voxelc.agent.inspector;
 
+import dev.voxelc.api.DriverIsaMetrics;
 import dev.voxelc.api.ExecutableStatistic;
+import dev.voxelc.api.GpuOccupancyModel;
+import dev.voxelc.api.HardwareSnapshot;
 import dev.voxelc.api.InternalRepresentation;
 import dev.voxelc.api.PipelineExecutableReport;
 import dev.voxelc.api.ShaderInspectionSink;
@@ -42,19 +45,36 @@ public final class ShaderIsaStore implements ShaderInspectionSink {
     }
 
     /**
-     * Serializes all captured reports as JSON for {@code GET /api/shader-isa}.
+     * Serializes all captured reports as JSON for {@code GET /api/shader-isa} using {@link HardwareSnapshot#UNKNOWN}.
      *
      * @return JSON string
      */
     public String toJson() {
-        StringBuilder sb = new StringBuilder(512);
-        sb.append("{\"reports\":[");
+        return toJson(HardwareSnapshot.UNKNOWN);
+    }
+
+    /**
+     * Serializes all captured reports as JSON for {@code GET /api/shader-isa}, including decoded
+     * registers, NVIDIA local-memory decoding, SGPR guards, and occupancy analysis for {@code hardware}.
+     *
+     * @param hardware active hardware snapshot (nullable, falls back to {@link HardwareSnapshot#UNKNOWN})
+     * @return JSON string
+     */
+    public String toJson(HardwareSnapshot hardware) {
+        HardwareSnapshot hw = hardware == null ? HardwareSnapshot.UNKNOWN : hardware;
+        GpuOccupancyModel.ArchProfile profile = GpuOccupancyModel.inferProfile(
+                hw.gpuName(), hw.vendorId(), hw.subgroupSize(), hw.maxSharedMemoryBytes());
+
+        StringBuilder sb = new StringBuilder(1024);
+        sb.append("{\"archProfile\":\"").append(MetricsJsonSerializer.escapeJson(profile.id())).append('"');
+        sb.append(",\"gpuName\":\"").append(MetricsJsonSerializer.escapeJson(hw.gpuName())).append('"');
+        sb.append(",\"reports\":[");
         List<PipelineExecutableReport> snap = snapshot();
         for (int i = 0; i < snap.size(); i++) {
             if (i > 0) {
                 sb.append(',');
             }
-            appendReportJson(sb, snap.get(i));
+            appendReportJson(sb, snap.get(i), profile);
         }
         sb.append("]}");
         return sb.toString();
@@ -96,11 +116,40 @@ public final class ShaderIsaStore implements ShaderInspectionSink {
         return sb.toString();
     }
 
-    private static void appendReportJson(StringBuilder sb, PipelineExecutableReport r) {
+    private static void appendReportJson(
+            StringBuilder sb,
+            PipelineExecutableReport r,
+            GpuOccupancyModel.ArchProfile profile
+    ) {
+        DriverIsaMetrics m = DriverIsaMetrics.fromReport(r);
+        GpuOccupancyModel.OccupancyResult occ = m.computeOccupancy(profile);
+
         sb.append("{\"passName\":\"").append(MetricsJsonSerializer.escapeJson(r.passName())).append('"');
         sb.append(",\"executableName\":\"").append(MetricsJsonSerializer.escapeJson(r.executableName())).append('"');
         sb.append(",\"stages\":\"").append(MetricsJsonSerializer.escapeJson(r.stages())).append('"');
         sb.append(",\"subgroupSize\":").append(r.subgroupSize());
+
+        sb.append(",\"analysis\":{");
+        sb.append("\"workgroupThreads\":").append(m.workgroupThreads());
+        sb.append(",\"vgprs\":").append(m.vgprs());
+        sb.append(",\"sgprs\":").append(m.sgprs());
+        sb.append(",\"sharedMemoryBytes\":").append(m.sharedMemoryBytes());
+        sb.append(",\"explicitSpillBytes\":").append(m.explicitSpillBytes());
+        sb.append(",\"localMemoryBytes\":").append(m.localMemoryBytes());
+        sb.append(",\"localMemoryBaselineBytes\":").append(DriverIsaMetrics.maxAllowedLocalMemoryBytes(r.passName()));
+        sb.append(",\"localMemoryFlaggedHigh32\":").append(m.localMemoryFlaggedHigh32());
+        sb.append(",\"stackSizeBytes\":").append(m.stackSizeBytes());
+        sb.append(",\"binarySizeBytes\":").append(m.binarySizeBytes());
+        sb.append(",\"occupancyPct\":").append(MetricsJsonSerializer.formatFloat(occ.occupancyPct()));
+        sb.append(",\"activeBlocksPerCu\":").append(occ.activeBlocksPerCu());
+        sb.append(",\"activeWarpsPerCu\":").append(occ.activeWarpsPerCu());
+        sb.append(",\"maxWarpsPerCu\":").append(occ.maxWarpsPerCu());
+        sb.append(",\"limiter\":\"").append(MetricsJsonSerializer.escapeJson(occ.limiter())).append('"');
+        sb.append(",\"spillViolation\":").append(m.hasExplicitSpillViolation());
+        sb.append(",\"localMemoryRegression\":").append(m.hasLocalMemoryRegression());
+        sb.append(",\"sgprWarning\":").append(m.hasSgprSoftWarning(profile));
+        sb.append(",\"sgprViolation\":").append(m.hasSgprHardViolation(profile));
+        sb.append('}');
 
         sb.append(",\"statistics\":[");
         List<ExecutableStatistic> stats = r.statistics();

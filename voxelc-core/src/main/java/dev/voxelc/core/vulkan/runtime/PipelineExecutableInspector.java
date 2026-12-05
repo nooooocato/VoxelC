@@ -129,7 +129,25 @@ public final class PipelineExecutableInspector {
                         .pipeline(pipeline)
                         .executableIndex(i);
 
-                List<ExecutableStatistic> stats = queryStatistics(device, execInfo, stack);
+                List<ExecutableStatistic> stats = new ArrayList<>(queryStatistics(device, execInfo, stack));
+                if (spirv != null && spirv.length > 0) {
+                    try {
+                        List<Integer> wgSize = SpirvInspector.inspect(spirv).workgroupSize();
+                        int wgThreads = 1;
+                        for (int dim : wgSize) {
+                            wgThreads *= dim;
+                        }
+                        if (!wgSize.isEmpty() && wgThreads > 0) {
+                            stats.add(new ExecutableStatistic(
+                                    "Workgroup Threads",
+                                    "SPIR-V LocalSize X*Y*Z",
+                                    "UINT64",
+                                    Integer.toString(wgThreads)));
+                        }
+                    } catch (RuntimeException ignored) {
+                        // Preserve driver statistics even if optional SPIR-V inspection fails.
+                    }
+                }
                 List<InternalRepresentation> irs = new ArrayList<>(queryInternalRepresentations(device, execInfo, stack));
                 if (irs.isEmpty() && spirv != null && spirv.length > 0) {
                     String spirvAsm = SpirvInspector.disassemble(spirv);

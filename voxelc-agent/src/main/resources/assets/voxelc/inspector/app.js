@@ -1,4 +1,5 @@
 import {drawTimelineChart, renderPassBreakdown} from './charts.js';
+import {initGpuProfiler, refreshGpuProfiler, updateGpuProfilerMetrics} from './gpu_profiler.js';
 
 let pollTimerId = null;
 let pollIntervalMs = 500;
@@ -201,6 +202,7 @@ function renderMetrics(payload) {
 
   drawTimelineChart(document.getElementById('timeline-canvas'), history);
   renderHardware(payload.hardware, payload.latest);
+  updateGpuProfilerMetrics(payload);
 
   if (!list || !badge) {
     return;
@@ -600,6 +602,9 @@ function initInspector() {
         formDirty = false;
         await loadConfig(true);
       }
+      if (action === 'reloadShaders' && res.ok) {
+        setTimeout(refreshGpuProfiler, 250);
+      }
     });
   }
 
@@ -650,6 +655,7 @@ function initInspector() {
     });
   }
 
+  initGpuProfiler();
   loadConfig();
   pollMetrics();
   restartPollTimer();

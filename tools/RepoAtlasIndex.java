@@ -17,7 +17,7 @@ public final class RepoAtlasIndex {
             "voxelc-core", "voxelc-adapter", "voxelc-agent");
     private static final Pattern NUM = Pattern.compile("(\\d+)");
 
-    record PmdFinding(int score, String rule, String file, String line, String method) {}
+    record PmdFinding(long score, String rule, String file, String line, String method) {}
 
     public static void main(String[] args) throws Exception {
         Path root = Path.of(args.length > 0 ? args[0] : ".").toAbsolutePath().normalize();
@@ -38,7 +38,7 @@ public final class RepoAtlasIndex {
 
         md.append("\n## Top 15 Method Complexity Hotspots (PMD 7 — ").append(pmd.size()).append(" total)\n\n");
         md.append("| Score | Rule | File | Line | Method |\n| :---: | :--- | :--- | :---: | :--- |\n");
-        pmd.stream().sorted(Comparator.comparingInt(PmdFinding::score).reversed()).limit(15).forEach(f ->
+        pmd.stream().sorted(Comparator.comparingLong(PmdFinding::score).reversed()).limit(15).forEach(f ->
                 md.append("| ").append(f.score()).append(" | `").append(f.rule()).append("` | `")
                         .append(f.file()).append("` | ").append(f.line()).append(" | `").append(f.method()).append("` |\n"));
 
@@ -72,7 +72,7 @@ public final class RepoAtlasIndex {
                     for (int j = 0; j < vs.getLength(); j++) {
                         Element v = (Element) vs.item(j);
                         Matcher m = NUM.matcher(v.getTextContent().trim());
-                        int score = m.find() ? Integer.parseInt(m.group(1)) : 0;
+                        long score = m.find() ? Long.parseLong(m.group(1)) : 0L;
                         out.add(new PmdFinding(score, v.getAttribute("rule"), rel,
                                 v.getAttribute("beginline"), v.getAttribute("method")));
                     }

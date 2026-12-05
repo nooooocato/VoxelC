@@ -1,9 +1,11 @@
 package dev.voxelc.core.vulkan.runtime;
 
 import dev.voxelc.api.ControlHostBridge;
+import dev.voxelc.api.DebugViewMode;
 import dev.voxelc.api.DiagnosticsProvider;
 import dev.voxelc.api.DiagnosticsSpi;
-import dev.voxelc.api.ExecutableStatistic;
+import dev.voxelc.api.DriverIsaMetrics;
+import dev.voxelc.api.GpuOccupancyModel;
 import dev.voxelc.api.PipelineExecutableReport;
 import dev.voxelc.api.ShaderInspectionSink;
 import dev.voxelc.compiler.api.CompileRequest;
@@ -16,16 +18,17 @@ import dev.voxelc.compiler.backend.refux.RefuxSlangBackend;
 import dev.voxelc.core.hardware.BackendConfigGenerator;
 import dev.voxelc.core.hardware.BackendProfile;
 import dev.voxelc.core.hardware.VulkanPhysicalDeviceProber;
+import dev.voxelc.core.layout.FrameUniformsLayout;
+import dev.voxelc.core.layout.ShadingUniformsLayout;
+import dev.voxelc.core.layout.SkyAndCloudUniformsLayout;
+import dev.voxelc.core.telemetry.VulkanTimestampProfiler;
 import dev.voxelc.core.vulkan.compute.ComputePassId;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.lwjgl.PointerBuffer;
 import org.lwjgl.system.MemoryStack;
 import org.lwjgl.util.vma.Vma;
-import org.lwjgl.util.vma.VmaAllocationCreateInfo;
-import org.lwjgl.util.vma.VmaAllocatorCreateInfo;
 import org.lwjgl.util.vma.VmaTotalStatistics;
-import org.lwjgl.util.vma.VmaVulkanFunctions;
 import org.lwjgl.vulkan.EXTDebugUtils;
 import org.lwjgl.vulkan.EXTSubgroupSizeControl;
 import org.lwjgl.vulkan.KHRPipelineExecutableProperties;
@@ -36,14 +39,21 @@ import org.lwjgl.vulkan.VK11;
 import org.lwjgl.vulkan.VK12;
 import org.lwjgl.vulkan.VK13;
 import org.lwjgl.vulkan.VkApplicationInfo;
-import org.lwjgl.vulkan.VkBufferCreateInfo;
+import org.lwjgl.vulkan.VkBufferMemoryBarrier2;
+import org.lwjgl.vulkan.VkCommandBuffer;
+import org.lwjgl.vulkan.VkCommandBufferAllocateInfo;
+import org.lwjgl.vulkan.VkCommandBufferBeginInfo;
+import org.lwjgl.vulkan.VkCommandPoolCreateInfo;
 import org.lwjgl.vulkan.VkDebugUtilsMessengerCallbackDataEXT;
 import org.lwjgl.vulkan.VkDebugUtilsMessengerCallbackEXT;
 import org.lwjgl.vulkan.VkDebugUtilsMessengerCreateInfoEXT;
+import org.lwjgl.vulkan.VkDependencyInfo;
 import org.lwjgl.vulkan.VkDevice;
 import org.lwjgl.vulkan.VkDeviceCreateInfo;
 import org.lwjgl.vulkan.VkDeviceQueueCreateInfo;
 import org.lwjgl.vulkan.VkExtensionProperties;
+import org.lwjgl.vulkan.VkFenceCreateInfo;
+import org.lwjgl.vulkan.VkImageMemoryBarrier2;
 import org.lwjgl.vulkan.VkInstance;
 import org.lwjgl.vulkan.VkInstanceCreateInfo;
 import org.lwjgl.vulkan.VkLayerProperties;
@@ -55,8 +65,13 @@ import org.lwjgl.vulkan.VkPhysicalDeviceSubgroupSizeControlFeatures;
 import org.lwjgl.vulkan.VkPhysicalDeviceSubgroupSizeControlProperties;
 import org.lwjgl.vulkan.VkPhysicalDeviceSynchronization2FeaturesKHR;
 import org.lwjgl.vulkan.VkPhysicalDeviceVulkan12Features;
+import org.lwjgl.vulkan.VkQueryPoolCreateInfo;
+import org.lwjgl.vulkan.VkQueue;
 import org.lwjgl.vulkan.VkQueueFamilyProperties;
+import org.lwjgl.vulkan.VkSubmitInfo;
 
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.nio.IntBuffer;
 import java.nio.LongBuffer;
 import java.nio.charset.StandardCharsets;
@@ -66,6 +81,7 @@ import java.util.ArrayList;
 import java.util.EnumMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -77,10 +93,11 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 /**
- * L3 real-GPU headless Vulkan smoke test: creates a Vulkan 1.2+ compute device (auto-enabling
- * {@code VK_LAYER_KHRONOS_validation} when available), compiles and creates all 14 compute PSOs,
- * captures live driver ISA/register stats, verifies VMA zero-leak cleanup, and writes
- * {@code voxelc-core/build/reports/gpu-smoke-report.md}.
+ * L3 real-GPU headless Vulkan smoke test: creates a Vulkan 1.2+ device (auto-enabling
+ * {@code VK_LAYER_KHRONOS_validation} when available), creates all 14 compute PSOs, decodes
+ * driver ISA/local-memory/SGPR/occupancy stats, executes a real 2-frame {@code 16x16} World + Hand
+ * CommandBuffer submission through {@link VulkanFrameExecutor}, verifies timestamp queries and VMA
+ * zero-leak cleanup, and writes {@code voxelc-core/build/reports/gpu-smoke-report.md}.
  */
 @Tag("gpu")
 final class HeadlessVulkanGpuSmokeTest {
@@ -88,16 +105,21 @@ final class HeadlessVulkanGpuSmokeTest {
     private static final String VVL_LAYER = "VK_LAYER_KHRONOS_validation";
 
     @Test
-    void createsAllComputePipelinesCapturesLiveIsaAndPassesVvlAndVmaZeroLeak() throws Exception {
+    void createsAllComputePipelinesSubmitsVirtualFramesAndPassesVvlAndVmaZeroLeak() throws Exception {
         List<String> vvlErrors = new CopyOnWriteArrayList<>();
         List<PipelineExecutableReport> isaReports = new CopyOnWriteArrayList<>();
         VkInstance instance = null;
         long debugMessenger = VK10.VK_NULL_HANDLE;
         VkDebugUtilsMessengerCallbackEXT debugCallback = null;
         VkDevice device = null;
-        long allocator = 0L;
         VulkanBindlessDescriptorSet bindless = null;
         VulkanComputePipelineSet pipelineSet = null;
+        VmaVulkanRuntime runtime = null;
+        long commandPool = VK10.VK_NULL_HANDLE;
+        long fence = VK10.VK_NULL_HANDLE;
+        long queryPool = VK10.VK_NULL_HANDLE;
+        VmaVulkanRuntime.GpuImage dummyAtlas = null;
+        VmaVulkanRuntime.GpuBuffer dynBuf = null;
 
         try (MemoryStack stack = MemoryStack.stackPush()) {
             boolean hasVvl = hasInstanceLayer(stack, VVL_LAYER);
@@ -157,6 +179,8 @@ final class HeadlessVulkanGpuSmokeTest {
             assumeTrue(gpu != null, "No Vulkan 1.2+ physical device with compute queue found");
 
             device = createLogicalDevice(gpu, stack);
+            GpuOccupancyModel.ArchProfile archProfile = GpuOccupancyModel.inferProfile(
+                    gpu.name, gpu.vendorId, gpu.minSubgroupSize, gpu.maxSharedMemoryBytes);
 
             DiagnosticsSpi.registerProvider(new SmokeDiagnosticsProvider(isaReports));
 
@@ -189,61 +213,112 @@ final class HeadlessVulkanGpuSmokeTest {
                 assertNotEquals(0L, pp.pipelineLayout(), "Null VkPipelineLayout for " + pass);
             }
 
+            List<IsaRow> decodedIsa = new ArrayList<>();
             if (gpu.pipelineExecutableProps) {
                 assertFalse(isaReports.isEmpty(),
                         "Expected PipelineExecutableReport captures when VK_KHR_pipeline_executable_properties is enabled");
                 for (PipelineExecutableReport report : isaReports) {
-                    for (ExecutableStatistic stat : report.statistics()) {
-                        String lower = stat.name().toLowerCase();
-                        if (lower.contains("spill") || lower.contains("scratch")) {
-                            assertEquals(0.0, parseNumericOrZero(stat.value()), 0.0,
-                                    "Non-zero driver spill/scratch for " + report.passName() + ": " + stat.name());
-                        }
-                    }
+                    DriverIsaMetrics m = DriverIsaMetrics.fromReport(report);
+                    GpuOccupancyModel.OccupancyResult occ = m.computeOccupancy(archProfile);
+                    assertEquals(0L, m.explicitSpillBytes(),
+                            "Non-zero driver spill/scratch for " + m.passName() + ": " + m.explicitSpillBytes() + " B");
+                    assertFalse(m.hasLocalMemoryRegression(),
+                            "Driver Local Memory Size regression for " + m.passName() + ": decoded="
+                                    + m.localMemoryBytes() + " B > baseline "
+                                    + DriverIsaMetrics.maxAllowedLocalMemoryBytes(m.passName()) + " B");
+                    assertFalse(m.hasSgprHardViolation(archProfile),
+                            "Driver SGPR hard cap violation for " + m.passName() + ": sgprs=" + m.sgprs());
+                    decodedIsa.add(new IsaRow(m, occ));
                 }
             }
 
-            // VMA create -> allocate -> destroy -> assert 0 leaked allocations
-            VmaVulkanFunctions funcs = VmaVulkanFunctions.calloc(stack).set(instance, device);
-            VmaAllocatorCreateInfo allocCreateInfo = VmaAllocatorCreateInfo.calloc(stack)
-                    .physicalDevice(gpu.device)
-                    .device(device)
-                    .instance(instance)
-                    .pVulkanFunctions(funcs)
-                    .vulkanApiVersion(VK12.VK_API_VERSION_1_2);
-            PointerBuffer pAlloc = stack.mallocPointer(1);
-            assertEquals(VK10.VK_SUCCESS, Vma.vmaCreateAllocator(allocCreateInfo, pAlloc));
-            allocator = pAlloc.get(0);
+            runtime = new VmaVulkanRuntime(device);
+            ViewportResourceSet vr = runtime.allocateViewportResources(16, 16, 4096, 4096, 0L);
+            vr = runtime.ensureInternalOverlayTargets();
+            dummyAtlas = runtime.createImageWithViews(VK10.VK_FORMAT_R8G8B8A8_UNORM, 1, 1, 1, false);
+            dynBuf = runtime.createDeviceBuffer(256,
+                    VK10.VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK10.VK_BUFFER_USAGE_TRANSFER_DST_BIT);
 
-            VkBufferCreateInfo bufInfo = VkBufferCreateInfo.calloc(stack)
-                    .sType(VK10.VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO)
-                    .size(256)
-                    .usage(VK10.VK_BUFFER_USAGE_STORAGE_BUFFER_BIT)
-                    .sharingMode(VK10.VK_SHARING_MODE_EXCLUSIVE);
-            VmaAllocationCreateInfo vmaAllocInfo = VmaAllocationCreateInfo.calloc(stack)
-                    .usage(Vma.VMA_MEMORY_USAGE_AUTO);
-            LongBuffer pBuf = stack.mallocLong(1);
-            PointerBuffer pBufAlloc = stack.mallocPointer(1);
-            assertEquals(VK10.VK_SUCCESS, Vma.vmaCreateBuffer(allocator, bufInfo, vmaAllocInfo, pBuf, pBufAlloc, null));
-            Vma.vmaDestroyBuffer(allocator, pBuf.get(0), pBufAlloc.get(0));
+            PointerBuffer pQueue = stack.mallocPointer(1);
+            VK10.vkGetDeviceQueue(device, gpu.queueFamily, 0, pQueue);
+            VkQueue queue = new VkQueue(pQueue.get(0), device);
 
-            VmaTotalStatistics stats = VmaTotalStatistics.calloc(stack);
-            Vma.vmaCalculateStatistics(allocator, stats);
-            assertEquals(0, stats.total().statistics().allocationCount(), "Leaked VMA allocations");
-            assertEquals(0L, stats.total().statistics().allocationBytes(), "Leaked VMA bytes");
+            LongBuffer pHandle = stack.mallocLong(1);
+            assertEquals(VK10.VK_SUCCESS, VK10.vkCreateCommandPool(
+                    device,
+                    VkCommandPoolCreateInfo.calloc(stack)
+                            .sType(VK10.VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO)
+                            .flags(VK10.VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT)
+                            .queueFamilyIndex(gpu.queueFamily),
+                    null, pHandle));
+            commandPool = pHandle.get(0);
 
-            writeSmokeReport(gpu, hasVvl, vvlErrors, isaReports, stats);
+            PointerBuffer pCmd = stack.mallocPointer(1);
+            assertEquals(VK10.VK_SUCCESS, VK10.vkAllocateCommandBuffers(
+                    device,
+                    VkCommandBufferAllocateInfo.calloc(stack)
+                            .sType(VK10.VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO)
+                            .commandPool(commandPool)
+                            .level(VK10.VK_COMMAND_BUFFER_LEVEL_PRIMARY)
+                            .commandBufferCount(1),
+                    pCmd));
+            VkCommandBuffer cmd = new VkCommandBuffer(pCmd.get(0), device);
+
+            assertEquals(VK10.VK_SUCCESS, VK10.vkCreateFence(
+                    device,
+                    VkFenceCreateInfo.calloc(stack).sType(VK10.VK_STRUCTURE_TYPE_FENCE_CREATE_INFO),
+                    null, pHandle));
+            fence = pHandle.get(0);
+
+            assertEquals(VK10.VK_SUCCESS, VK10.vkCreateQueryPool(
+                    device,
+                    VkQueryPoolCreateInfo.calloc(stack)
+                            .sType(VK10.VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO)
+                            .queryType(VK10.VK_QUERY_TYPE_TIMESTAMP)
+                            .queryCount(VulkanTimestampProfiler.TOTAL_QUERIES),
+                    null, pHandle));
+            queryPool = pHandle.get(0);
+
+            String submitStatus = runTwoVirtualFrames(
+                    device, queue, cmd, fence, queryPool, runtime, vr,
+                    pipelineSet, bindless.descriptorSet(), dummyAtlas, dynBuf, stack);
+
+            runtime.destroyImage(dummyAtlas);
+            dummyAtlas = null;
+            runtime.destroyBuffer(dynBuf);
+            dynBuf = null;
+            runtime.destroyAll();
+
+            VmaTotalStatistics vmaStats = VmaTotalStatistics.calloc(stack);
+            Vma.vmaCalculateStatistics(runtime.allocatorHandle(), vmaStats);
+            assertEquals(0, vmaStats.total().statistics().allocationCount(), "Leaked VMA allocations");
+            assertEquals(0L, vmaStats.total().statistics().allocationBytes(), "Leaked VMA bytes");
+
+            writeSmokeReport(gpu, archProfile, hasVvl, vvlErrors, submitStatus, decodedIsa, vmaStats);
             assertTrue(vvlErrors.isEmpty(), "Vulkan Validation Layer errors:\n  " + String.join("\n  ", vvlErrors));
         } finally {
             DiagnosticsSpi.reset();
+            if (runtime != null) {
+                runtime.destroyImage(dummyAtlas);
+                runtime.destroyBuffer(dynBuf);
+                runtime.close();
+            }
+            if (device != null) {
+                if (queryPool != VK10.VK_NULL_HANDLE) {
+                    VK10.vkDestroyQueryPool(device, queryPool, null);
+                }
+                if (fence != VK10.VK_NULL_HANDLE) {
+                    VK10.vkDestroyFence(device, fence, null);
+                }
+                if (commandPool != VK10.VK_NULL_HANDLE) {
+                    VK10.vkDestroyCommandPool(device, commandPool, null);
+                }
+            }
             if (pipelineSet != null) {
                 pipelineSet.close();
             }
             if (bindless != null) {
                 bindless.close();
-            }
-            if (allocator != 0L) {
-                Vma.vmaDestroyAllocator(allocator);
             }
             if (device != null) {
                 VK10.vkDestroyDevice(device, null);
@@ -260,34 +335,269 @@ final class HeadlessVulkanGpuSmokeTest {
         }
     }
 
+    private static String runTwoVirtualFrames(
+            VkDevice device,
+            VkQueue queue,
+            VkCommandBuffer cmd,
+            long fence,
+            long queryPool,
+            VmaVulkanRuntime runtime,
+            ViewportResourceSet vr,
+            VulkanComputePipelineSet pipelineSet,
+            long bindlessSet,
+            VmaVulkanRuntime.GpuImage dummyAtlas,
+            VmaVulkanRuntime.GpuBuffer dynBuf,
+            MemoryStack stack
+    ) {
+        ByteBuffer frameBytes = createTestFrameUniforms(vr.sizing().hiZMipCount());
+        ByteBuffer shadingBytes = createTestShadingUniforms();
+        ByteBuffer skyBytes = createTestSkyUniforms();
+        BackendStrategyBundle strategies = BackendStrategyBundle.assemble(BackendProfile.IMR_SSBO_MINMAX);
+
+        // Frame 0: UNDEFINED images, initializes dummy atlas and dynBuf, runs full World RenderGraph
+        VK10.vkResetCommandBuffer(cmd, 0);
+        VK10.vkResetFences(device, fence);
+        assertEquals(VK10.VK_SUCCESS, VK10.vkBeginCommandBuffer(
+                cmd, VkCommandBufferBeginInfo.calloc(stack)
+                        .sType(VK10.VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO)
+                        .flags(VK10.VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT)));
+
+        VK10.vkCmdResetQueryPool(cmd, queryPool, VulkanTimestampProfiler.baseQueryIndex(0L),
+                VulkanTimestampProfiler.QUERIES_PER_FRAME);
+        VK10.vkCmdWriteTimestamp(cmd, VK10.VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, queryPool,
+                VulkanTimestampProfiler.startQueryIndex(0L, VulkanTimestampProfiler.Pass.FRAME_SPAN));
+
+        VK10.vkCmdFillBuffer(cmd, dynBuf.buffer(), 0L, 256L, 0);
+        transitionDummyResourcesForCompute(cmd, dummyAtlas.image(), dynBuf.buffer(), stack);
+
+        runtime.beginFrameSlots(0L);
+        frameBytes.rewind();
+        shadingBytes.rewind();
+        skyBytes.rewind();
+        VulkanFrameExecutor.PassTimestampSink ts0 = (pass, isStart) -> writePassTimestamp(cmd, queryPool, 0L, pass, isStart);
+        VulkanFrameExecutor.recordFrame(new FrameDispatchRequest(
+                cmd, pipelineSet, runtime, DebugViewMode.SHADED, 0,
+                frameBytes, shadingBytes, skyBytes,
+                dummyAtlas.fullView(), dummyAtlas.sampler(),
+                dummyAtlas.fullView(), dummyAtlas.sampler(),
+                dynBuf.buffer(), 0, false, bindlessSet,
+                ComputeOutputTarget.fromViewportResources(vr, false, ComputeOutputTarget.ColorPrecision.LDR_RGBA8),
+                strategies, null, ts0));
+
+        VK10.vkCmdWriteTimestamp(cmd, VK10.VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, queryPool,
+                VulkanTimestampProfiler.endQueryIndex(0L, VulkanTimestampProfiler.Pass.FRAME_SPAN));
+        assertEquals(VK10.VK_SUCCESS, VK10.vkEndCommandBuffer(cmd));
+        submitAndWait(queue, cmd, fence, stack);
+
+        // Frame 1: steady-state World + First-Person Hand sub-frame
+        VK10.vkResetCommandBuffer(cmd, 0);
+        VK10.vkResetFences(device, fence);
+        assertEquals(VK10.VK_SUCCESS, VK10.vkBeginCommandBuffer(
+                cmd, VkCommandBufferBeginInfo.calloc(stack)
+                        .sType(VK10.VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO)
+                        .flags(VK10.VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT)));
+
+        VK10.vkCmdResetQueryPool(cmd, queryPool, VulkanTimestampProfiler.baseQueryIndex(1L),
+                VulkanTimestampProfiler.QUERIES_PER_FRAME);
+        VK10.vkCmdWriteTimestamp(cmd, VK10.VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, queryPool,
+                VulkanTimestampProfiler.startQueryIndex(1L, VulkanTimestampProfiler.Pass.FRAME_SPAN));
+
+        runtime.beginFrameSlots(1L);
+        frameBytes.rewind();
+        shadingBytes.rewind();
+        skyBytes.rewind();
+        VulkanFrameExecutor.PassTimestampSink ts1 = (pass, isStart) -> writePassTimestamp(cmd, queryPool, 1L, pass, isStart);
+        ComputeOutputTarget steadyTarget = ComputeOutputTarget.fromViewportResources(
+                vr, true, ComputeOutputTarget.ColorPrecision.LDR_RGBA8);
+        VulkanFrameExecutor.recordFrame(new FrameDispatchRequest(
+                cmd, pipelineSet, runtime, DebugViewMode.SHADED, 0,
+                frameBytes, shadingBytes, skyBytes,
+                dummyAtlas.fullView(), dummyAtlas.sampler(),
+                dummyAtlas.fullView(), dummyAtlas.sampler(),
+                dynBuf.buffer(), 0, false, bindlessSet,
+                steadyTarget, strategies, null, ts1));
+
+        frameBytes.rewind();
+        shadingBytes.rewind();
+        VulkanFrameExecutor.recordHandSubFrame(new HandSubFrameRequest(
+                cmd, pipelineSet, runtime, DebugViewMode.SHADED,
+                frameBytes, shadingBytes,
+                dummyAtlas.fullView(), dummyAtlas.sampler(),
+                dummyAtlas.fullView(), dummyAtlas.sampler(),
+                dynBuf.buffer(), 0, 1, bindlessSet,
+                steadyTarget, strategies, null, ts1));
+
+        VK10.vkCmdWriteTimestamp(cmd, VK10.VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, queryPool,
+                VulkanTimestampProfiler.endQueryIndex(1L, VulkanTimestampProfiler.Pass.FRAME_SPAN));
+        assertEquals(VK10.VK_SUCCESS, VK10.vkEndCommandBuffer(cmd));
+        submitAndWait(queue, cmd, fence, stack);
+
+        long[] f0Queries = new long[VulkanTimestampProfiler.QUERIES_PER_FRAME * 2];
+        long[] f1Queries = new long[VulkanTimestampProfiler.QUERIES_PER_FRAME * 2];
+        int res0 = VK10.vkGetQueryPoolResults(
+                device, queryPool, VulkanTimestampProfiler.baseQueryIndex(0L), VulkanTimestampProfiler.QUERIES_PER_FRAME,
+                f0Queries, Long.BYTES * 2L, VulkanTimestampProfiler.READBACK_FLAGS);
+        int res1 = VK10.vkGetQueryPoolResults(
+                device, queryPool, VulkanTimestampProfiler.baseQueryIndex(1L), VulkanTimestampProfiler.QUERIES_PER_FRAME,
+                f1Queries, Long.BYTES * 2L, VulkanTimestampProfiler.READBACK_FLAGS);
+        assertTrue(res0 == VK10.VK_SUCCESS || res0 == VK10.VK_NOT_READY, "Unexpected queryPool res0=" + res0);
+        assertTrue(res1 == VK10.VK_SUCCESS || res1 == VK10.VK_NOT_READY, "Unexpected queryPool res1=" + res1);
+
+        assertTimestampAvailable(f0Queries, VulkanTimestampProfiler.Pass.FRAME_SPAN, "frame 0");
+        assertTimestampAvailable(f0Queries, VulkanTimestampProfiler.Pass.CLEAR, "frame 0");
+        assertTimestampAvailable(f1Queries, VulkanTimestampProfiler.Pass.FRAME_SPAN, "frame 1");
+        assertTimestampAvailable(f1Queries, VulkanTimestampProfiler.Pass.HAND_SUBFRAME, "frame 1");
+
+        return "PASS (2x 16x16 World+Hand submits, Sync2 + timestamp readback verified)";
+    }
+
+    private static void transitionDummyResourcesForCompute(
+            VkCommandBuffer cmd,
+            long dummyImage,
+            long dynBuf,
+            MemoryStack stack
+    ) {
+        VkBufferMemoryBarrier2.Buffer bufBarrier = VkBufferMemoryBarrier2.calloc(1, stack)
+                .sType(VK13.VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER_2)
+                .srcStageMask(VK13.VK_PIPELINE_STAGE_2_TRANSFER_BIT)
+                .srcAccessMask(VK13.VK_ACCESS_2_TRANSFER_WRITE_BIT)
+                .dstStageMask(VK13.VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT)
+                .dstAccessMask(VK13.VK_ACCESS_2_SHADER_READ_BIT)
+                .srcQueueFamilyIndex(VK10.VK_QUEUE_FAMILY_IGNORED)
+                .dstQueueFamilyIndex(VK10.VK_QUEUE_FAMILY_IGNORED)
+                .buffer(dynBuf).offset(0L).size(256L);
+        VkImageMemoryBarrier2.Buffer imgBarrier = VkImageMemoryBarrier2.calloc(1, stack)
+                .sType(VK13.VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2)
+                .srcStageMask(VK13.VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT)
+                .srcAccessMask(0L)
+                .dstStageMask(VK13.VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT)
+                .dstAccessMask(VK13.VK_ACCESS_2_SHADER_SAMPLED_READ_BIT)
+                .oldLayout(VK10.VK_IMAGE_LAYOUT_UNDEFINED)
+                .newLayout(VK10.VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL)
+                .srcQueueFamilyIndex(VK10.VK_QUEUE_FAMILY_IGNORED)
+                .dstQueueFamilyIndex(VK10.VK_QUEUE_FAMILY_IGNORED)
+                .image(dummyImage);
+        imgBarrier.get(0).subresourceRange()
+                .aspectMask(VK10.VK_IMAGE_ASPECT_COLOR_BIT)
+                .baseMipLevel(0).levelCount(1).baseArrayLayer(0).layerCount(1);
+        VkDependencyInfo dep = VkDependencyInfo.calloc(stack)
+                .sType(VK13.VK_STRUCTURE_TYPE_DEPENDENCY_INFO)
+                .pBufferMemoryBarriers(bufBarrier)
+                .pImageMemoryBarriers(imgBarrier);
+        VulkanSync2.cmdPipelineBarrier2(cmd, dep);
+    }
+
+    private static void writePassTimestamp(
+            VkCommandBuffer cmd, long queryPool, long frameIndex, VulkanTimestampProfiler.Pass pass, boolean isStart) {
+        if (pass == null || !pass.hasHardwareQueries()) {
+            return;
+        }
+        int stage = isStart ? VK10.VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT : VK10.VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT;
+        int idx = isStart
+                ? VulkanTimestampProfiler.startQueryIndex(frameIndex, pass)
+                : VulkanTimestampProfiler.endQueryIndex(frameIndex, pass);
+        VK10.vkCmdWriteTimestamp(cmd, stage, queryPool, idx);
+    }
+
+    private static void submitAndWait(VkQueue queue, VkCommandBuffer cmd, long fence, MemoryStack stack) {
+        PointerBuffer pCmd = stack.pointers(cmd);
+        VkSubmitInfo submit = VkSubmitInfo.calloc(stack)
+                .sType(VK10.VK_STRUCTURE_TYPE_SUBMIT_INFO)
+                .pCommandBuffers(pCmd);
+        assertEquals(VK10.VK_SUCCESS, VK10.vkQueueSubmit(queue, submit, fence), "vkQueueSubmit failed");
+        assertEquals(VK10.VK_SUCCESS, VK10.vkWaitForFences(deviceFromQueue(queue), fence, true, 10_000_000_000L));
+    }
+
+    private static VkDevice deviceFromQueue(VkQueue queue) {
+        return queue.getDevice();
+    }
+
+    private static void assertTimestampAvailable(long[] results, VulkanTimestampProfiler.Pass pass, String label) {
+        assertTrue(results[pass.startQueryOffset() * 2 + 1] != 0L,
+                "Missing start timestamp availability for " + pass + " on " + label);
+        assertTrue(results[pass.endQueryOffset() * 2 + 1] != 0L,
+                "Missing end timestamp availability for " + pass + " on " + label);
+    }
+
+    private static ByteBuffer createTestFrameUniforms(int hiZMipCount) {
+        float[] mat = {1f, 0f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 0f, 1f};
+        float[] planes = new float[24];
+        for (int i = 0; i < 6; i++) {
+            planes[i * 4 + 2] = 1.0f;
+            planes[i * 4 + 3] = 100.0f;
+        }
+        FrameUniformsLayout.FrameUniforms u = new FrameUniformsLayout.FrameUniforms(
+                mat, planes, 0, 0, 0, 0,
+                0f, 0f, 0f, 64f,
+                16, 16, 1, 1,
+                4096, DebugViewMode.SHADED.shaderModeId(), 0, 4096,
+                0.5f, 0.05f, FrameUniformsLayout.DEFAULT_BOB_MARGIN, 4096f,
+                0, hiZMipCount, 16, 16,
+                16, 8);
+        ByteBuffer buf = ByteBuffer.allocate(FrameUniformsLayout.BYTE_SIZE).order(ByteOrder.LITTLE_ENDIAN);
+        FrameUniformsLayout.writeTo(u, buf, 0);
+        return buf;
+    }
+
+    private static ByteBuffer createTestShadingUniforms() {
+        ByteBuffer buf = ByteBuffer.allocate(ShadingUniformsLayout.BYTE_SIZE).order(ByteOrder.LITTLE_ENDIAN);
+        ShadingUniformsLayout.writeTo(ShadingUniformsLayout.vanillaOverworldDefaults(), buf, 0);
+        return buf;
+    }
+
+    private static ByteBuffer createTestSkyUniforms() {
+        ByteBuffer buf = ByteBuffer.allocate(SkyAndCloudUniformsLayout.BYTE_SIZE).order(ByteOrder.LITTLE_ENDIAN);
+        buf.putInt(SkyAndCloudUniformsLayout.OFFSET_SKY_COLOR_AND_MODE + 12, SkyAndCloudUniformsLayout.SKY_MODE_NONE);
+        buf.putInt(SkyAndCloudUniformsLayout.OFFSET_TEX_SLOTS, SkyAndCloudUniformsLayout.NO_TEX_SLOT);
+        buf.putInt(SkyAndCloudUniformsLayout.OFFSET_TEX_SLOTS + 4, SkyAndCloudUniformsLayout.NO_TEX_SLOT);
+        buf.putInt(SkyAndCloudUniformsLayout.OFFSET_TEX_SLOTS + 8, SkyAndCloudUniformsLayout.NO_TEX_SLOT);
+        buf.putInt(SkyAndCloudUniformsLayout.OFFSET_TEX_SLOTS + 12, SkyAndCloudUniformsLayout.NO_TEX_SLOT);
+        return buf;
+    }
+
     private static void writeSmokeReport(
             SelectedGpu gpu,
+            GpuOccupancyModel.ArchProfile archProfile,
             boolean hasVvl,
             List<String> vvlErrors,
-            List<PipelineExecutableReport> isaReports,
-            VmaTotalStatistics vmaStats) throws Exception {
+            String submitStatus,
+            List<IsaRow> rows,
+            VmaTotalStatistics vmaStats
+    ) throws Exception {
         StringBuilder md = new StringBuilder();
         md.append("# Headless Vulkan GPU Smoke Report\n\n");
-        md.append("- **GPU**: `").append(gpu.name).append("`\n");
+        md.append("- **GPU**: `").append(gpu.name).append("` (Profile: `").append(archProfile.id()).append("`)\n");
         md.append("- **Vulkan API**: `").append(VK10.VK_API_VERSION_MAJOR(gpu.apiVersion))
                 .append('.').append(VK10.VK_API_VERSION_MINOR(gpu.apiVersion))
                 .append('.').append(VK10.VK_API_VERSION_PATCH(gpu.apiVersion)).append("`\n");
         md.append("- **VVL (`VK_LAYER_KHRONOS_validation`)**: ")
                 .append(hasVvl ? "ACTIVE (errors=" + vvlErrors.size() + ")" : "NOT INSTALLED").append('\n');
+        md.append("- **CommandBuffer Virtual Frame**: ").append(submitStatus).append('\n');
         md.append("- **SubgroupSizeControl**: ").append(gpu.subgroupSizeControl)
                 .append(" (min=").append(gpu.minSubgroupSize).append(", max=").append(gpu.maxSubgroupSize).append(")\n");
         md.append("- **VMA Residual Allocations**: count=").append(vmaStats.total().statistics().allocationCount())
                 .append(", bytes=").append(vmaStats.total().statistics().allocationBytes()).append("\n\n");
         md.append("## Live Driver Pipeline ISA Stats (`VK_KHR_pipeline_executable_properties`)\n\n");
-        md.append("| Pass | Subgroup | Driver Statistics |\n");
-        md.append("| :--- | :---: | :--- |\n");
-        for (PipelineExecutableReport r : isaReports) {
-            List<String> stats = new ArrayList<>();
-            for (ExecutableStatistic s : r.statistics()) {
-                stats.add(s.name() + "=" + s.value());
-            }
-            md.append("| `").append(r.passName()).append("` | ").append(r.subgroupSize())
-                    .append(" | ").append(stats.isEmpty() ? "(none)" : String.join(", ", stats)).append(" |\n");
+        md.append("| Pass | WG | Subg | VGPR/Regs | SGPR | LDS (B) | LocalMem/Spill (B) | Stack (B) | Occ % (Blk/SM, Limiter) | Notes |\n");
+        md.append("| :--- | ---: | :---: | ---: | ---: | ---: | ---: | ---: | :--- | :--- |\n");
+        for (IsaRow r : rows) {
+            DriverIsaMetrics m = r.metrics;
+            String lmem = m.localMemoryBytes() + " / " + m.explicitSpillBytes();
+            String note = m.localMemoryBytes() > 0L
+                    ? String.format(Locale.ROOT, "lmem within %d B baseline%s",
+                    DriverIsaMetrics.maxAllowedLocalMemoryBytes(m.passName()),
+                    m.localMemoryFlaggedHigh32() ? " (NV hi32)" : "")
+                    : (m.hasSgprSoftWarning(archProfile) ? "SGPR > " + archProfile.sgprSoftTarget() : "OK");
+            md.append("| `").append(m.passName()).append("` | ")
+                    .append(m.workgroupThreads()).append(" | ")
+                    .append(m.subgroupSize()).append(" | ")
+                    .append(m.vgprs()).append(" | ")
+                    .append(m.sgprs() > 0 ? m.sgprs() : "-").append(" | ")
+                    .append(m.sharedMemoryBytes()).append(" | ")
+                    .append(lmem).append(" | ")
+                    .append(m.stackSizeBytes()).append(" | ")
+                    .append(r.occupancy.formatCompact()).append(" | ")
+                    .append(note).append(" |\n");
         }
         Path out = Path.of("build/reports/gpu-smoke-report.md");
         Files.createDirectories(out.getParent());
@@ -323,6 +633,7 @@ final class HeadlessVulkanGpuSmokeTest {
             boolean hasSync2Ext = exts.contains(KHRSynchronization2.VK_KHR_SYNCHRONIZATION_2_EXTENSION_NAME);
             boolean hasSubgroupCtrl = exts.contains(EXTSubgroupSizeControl.VK_EXT_SUBGROUP_SIZE_CONTROL_EXTENSION_NAME);
             boolean hasIsaExt = exts.contains(KHRPipelineExecutableProperties.VK_KHR_PIPELINE_EXECUTABLE_PROPERTIES_EXTENSION_NAME);
+            boolean hasSamplerMinmax = VulkanPhysicalDeviceProber.probeSamplerFilterMinmax(pd);
 
             int minSg = 32;
             int maxSg = 32;
@@ -340,8 +651,9 @@ final class HeadlessVulkanGpuSmokeTest {
             }
 
             SelectedGpu candidate = new SelectedGpu(
-                    pd, props.deviceNameString(), props.apiVersion(), props.deviceType(),
-                    queueFamily, hasSync2Ext, hasSubgroupCtrl, hasIsaExt, minSg, maxSg);
+                    pd, props.deviceNameString(), props.vendorID(), props.apiVersion(), props.deviceType(),
+                    props.limits().maxComputeSharedMemorySize(), queueFamily, hasSync2Ext, hasSubgroupCtrl,
+                    hasIsaExt, hasSamplerMinmax, minSg, maxSg);
             if (best == null || props.deviceType() == VK10.VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU) {
                 best = candidate;
                 if (props.deviceType() == VK10.VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU) {
@@ -387,7 +699,8 @@ final class HeadlessVulkanGpuSmokeTest {
                 .descriptorBindingPartiallyBound(true)
                 .descriptorBindingSampledImageUpdateAfterBind(true)
                 .runtimeDescriptorArray(true)
-                .shaderSampledImageArrayNonUniformIndexing(true);
+                .shaderSampledImageArrayNonUniformIndexing(true)
+                .samplerFilterMinmax(gpu.samplerFilterMinmax);
         long pNextChain = vk12.address();
 
         if (gpu.sync2Ext) {
@@ -432,12 +745,18 @@ final class HeadlessVulkanGpuSmokeTest {
         VK10.vkGetPhysicalDeviceQueueFamilyProperties(pd, count, null);
         VkQueueFamilyProperties.Buffer props = VkQueueFamilyProperties.calloc(count.get(0), stack);
         VK10.vkGetPhysicalDeviceQueueFamilyProperties(pd, count, props);
+        int computeOnly = -1;
         for (int i = 0; i < props.capacity(); i++) {
-            if ((props.get(i).queueFlags() & VK10.VK_QUEUE_COMPUTE_BIT) != 0) {
+            int flags = props.get(i).queueFlags();
+            if ((flags & (VK10.VK_QUEUE_COMPUTE_BIT | VK10.VK_QUEUE_GRAPHICS_BIT))
+                    == (VK10.VK_QUEUE_COMPUTE_BIT | VK10.VK_QUEUE_GRAPHICS_BIT)) {
                 return i;
             }
+            if (computeOnly < 0 && (flags & VK10.VK_QUEUE_COMPUTE_BIT) != 0) {
+                computeOnly = i;
+            }
         }
-        return -1;
+        return computeOnly;
     }
 
     private static Set<String> enumerateDeviceExtensions(VkPhysicalDevice pd, MemoryStack stack) {
@@ -481,23 +800,21 @@ final class HeadlessVulkanGpuSmokeTest {
         return false;
     }
 
-    private static double parseNumericOrZero(String raw) {
-        try {
-            return Double.parseDouble(raw.trim());
-        } catch (NumberFormatException ignored) {
-            return 0.0;
-        }
+    private record IsaRow(DriverIsaMetrics metrics, GpuOccupancyModel.OccupancyResult occupancy) {
     }
 
     private record SelectedGpu(
             VkPhysicalDevice device,
             String name,
+            int vendorId,
             int apiVersion,
             int deviceType,
+            int maxSharedMemoryBytes,
             int queueFamily,
             boolean sync2Ext,
             boolean subgroupSizeControl,
             boolean pipelineExecutableProps,
+            boolean samplerFilterMinmax,
             int minSubgroupSize,
             int maxSubgroupSize
     ) {

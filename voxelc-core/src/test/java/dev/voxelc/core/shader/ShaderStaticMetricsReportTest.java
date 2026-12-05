@@ -1,5 +1,6 @@
 package dev.voxelc.core.shader;
 
+import dev.voxelc.api.GpuOccupancyModel;
 import dev.voxelc.compiler.api.CompileRequest;
 import dev.voxelc.compiler.api.CompiledArtifact;
 import dev.voxelc.compiler.api.ShaderCompilationException;
@@ -26,10 +27,12 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -58,6 +61,8 @@ final class ShaderStaticMetricsReportTest {
     private static final Pattern PTX_TARGET_PATTERN = Pattern.compile("^\\s*\\.target\\s+(sm_\\d+)", Pattern.MULTILINE);
 
     // Selected SPIR-V opcodes for static complexity profiling.
+    private static final int OP_EXT_INST_IMPORT = 11;
+    private static final int OP_EXT_INST = 12;
     private static final int OP_BRANCH_CONDITIONAL = 250;
     private static final int OP_SWITCH = 251;
     private static final int OP_CONTROL_BARRIER = 224;
@@ -68,6 +73,8 @@ final class ShaderStaticMetricsReportTest {
     private static final int OP_IMAGE_WRITE = 99;
     private static final int OP_ATOMIC_FIRST = 227;
     private static final int OP_ATOMIC_LAST = 244;
+    private static final int GLSL_STD_450_SFU_FIRST = 13; // Sin..InverseSqrt
+    private static final int GLSL_STD_450_SFU_LAST = 32;
 
     private static final Map<String, PassBudget> STRICT_BUDGETS = Map.ofEntries(
             Map.entry("CLEAR", new PassBudget(300, 15, 76)),
@@ -104,9 +111,11 @@ final class ShaderStaticMetricsReportTest {
         BackendProfile profile = BackendProfile.valueOf(
                 System.getProperty("voxelc.metrics.profile", BackendProfile.IMR_SSBO_MINMAX.name()));
         String ptxArch = System.getProperty("voxelc.ptxas.arch", "sm_61");
+        String rgaAsic = System.getProperty("voxelc.rga.asic", "gfx1100");
         boolean enforceBudgets = Boolean.parseBoolean(System.getProperty("voxelc.metrics.enforce", "true"));
         VirtualShaderOverlay overlay = BackendConfigGenerator.generateOverlay(profile);
-        boolean ptxasAvailable = isPtxasAvailable();
+        boolean ptxasAvailable = isToolAvailable("ptxas", "--version");
+        boolean rgaAvailable = isToolAvailable("rga", "--version");
 
         List<PassMetrics> rows = new ArrayList<>();
         for (ComputePassId pass : ComputePassId.values()) {
@@ -119,24 +128,52 @@ final class ShaderStaticMetricsReportTest {
 
             SpirvStats spirvStats = analyzeSpirv(spirv.bytecode());
             PtxStats ptxStats = compileAndAnalyzePtx(moduleName, pass, overlay, ptxasAvailable, ptxArch);
-            rows.add(new PassMetrics(pass, spirvStats, ptxStats));
+            RgaStats rgaStats = analyzeWithRga(pass.name(), spirv.bytecode(), rgaAvailable, rgaAsic);
+            rows.add(new PassMetrics(pass, spirvStats, ptxStats, rgaStats));
         }
 
         assertEquals(ComputePassId.values().length, rows.size());
 
-        String report = formatMarkdownReport(profile, ptxArch, ptxasAvailable, rows);
+        String report = formatMarkdownReport(profile, ptxArch, ptxasAvailable, rgaAsic, rgaAvailable, rows);
         Path reportPath = Path.of("build/reports/shader-static-metrics.md");
         Files.createDirectories(reportPath.getParent());
         Files.writeString(reportPath, report, StandardCharsets.UTF_8);
         System.out.println(report);
 
-        assertBaselineMetrics(rows, ptxasAvailable);
+        assertBaselineMetrics(rows, ptxasAvailable, rgaAvailable, rgaAsic);
         if (enforceBudgets) {
-            assertStrictBudgets(rows, profile, ptxArch, ptxasAvailable);
+            assertStrictBudgets(rows, profile, ptxasAvailable);
         }
     }
 
-    private static void assertBaselineMetrics(List<PassMetrics> rows, boolean ptxasAvailable) {
+    @Test
+    void parsesRgaCsvAndCountsSpirvSfuOps() {
+        String sampleCsv = """
+                DEVICE,SOURCE_FILE,STAGE,USED_VGPRs,USED_SGPRs,SCRATCH_REGS,LDS_SIZE_USED
+                gfx1100,clear.spv,CS,18,34,0,0
+                """;
+        RgaStats parsed = parseRgaCsv(sampleCsv);
+        assertEquals("OK", parsed.status());
+        assertEquals(18, parsed.vgprs());
+        assertEquals(34, parsed.sgprs());
+        assertEquals(0, parsed.scratchBytes());
+        assertEquals(0, parsed.ldsBytes());
+
+        CompiledArtifact sky = compiler.compile(CompileRequest.classpath(
+                "passes/sky_and_clouds",
+                "skyAndCloudsMain",
+                ShaderStage.COMPUTE,
+                ShaderCompileOptions.spirv15()));
+        SpirvStats stats = analyzeSpirv(sky.bytecode());
+        assertTrue(stats.sfuOps() > 0, "Expected transcendental SFU ops in sky_and_clouds SPIR-V");
+    }
+
+    private static void assertBaselineMetrics(
+            List<PassMetrics> rows,
+            boolean ptxasAvailable,
+            boolean rgaAvailable,
+            String rgaAsic) {
+        GpuOccupancyModel.ArchProfile rgaProfile = GpuOccupancyModel.fromId(rgaAsic);
         for (PassMetrics row : rows) {
             ComputePassId pass = row.pass();
             SpirvStats spirv = row.spirv();
@@ -147,6 +184,7 @@ final class ShaderStaticMetricsReportTest {
             assertTrue(spirv.wgThreads() > 0, "Expected positive workgroup thread count for " + pass);
             assertTrue(spirv.bindings() > 0, "Expected reflected descriptor bindings for " + pass);
             assertTrue(spirv.branches() >= 0, "Expected non-negative branch count for " + pass);
+            assertTrue(spirv.sfuOps() >= 0, "Expected non-negative SFU op count for " + pass);
 
             if (ptxasAvailable) {
                 PtxStats ptx = row.ptx();
@@ -155,13 +193,20 @@ final class ShaderStaticMetricsReportTest {
                 assertEquals(0, ptx.spillStores(), "Non-zero spill stores for " + pass);
                 assertEquals(0, ptx.spillLoads(), "Non-zero spill loads for " + pass);
             }
+            if (rgaAvailable && "OK".equals(row.rga().status())) {
+                RgaStats rga = row.rga();
+                assertEquals(0, rga.scratchBytes(), "Non-zero AMD RGA scratch for " + pass);
+                if (rgaProfile.sgprArchCap() > 0) {
+                    assertTrue(rga.sgprs() <= rgaProfile.sgprArchCap(),
+                            "AMD RGA SGPRs=" + rga.sgprs() + " > cap " + rgaProfile.sgprArchCap() + " for " + pass);
+                }
+            }
         }
     }
 
     private static void assertStrictBudgets(
             List<PassMetrics> rows,
             BackendProfile profile,
-            String ptxArch,
             boolean ptxasAvailable) {
         List<String> violations = new ArrayList<>();
         boolean checkPtxRegs = ptxasAvailable
@@ -271,9 +316,127 @@ final class ShaderStaticMetricsReportTest {
         return (requestedSm > 0 && emittedSm > requestedSm) ? emittedArch : requestedArch;
     }
 
-    private static boolean isPtxasAvailable() {
+    private static RgaStats analyzeWithRga(String passName, byte[] spirv, boolean rgaAvailable, String asic) {
+        if (!rgaAvailable) {
+            return RgaStats.unavailable("no rga");
+        }
+        Path tempDir = null;
         try {
-            Process p = new ProcessBuilder("ptxas", "--version")
+            tempDir = Files.createTempDirectory("voxelc-rga-");
+            Path spvFile = tempDir.resolve(passName + ".spv");
+            Path statsFile = tempDir.resolve(passName + "_stats.csv");
+            Files.write(spvFile, spirv);
+            Process process = new ProcessBuilder(
+                    "rga", "-s", "vk-spv-offline", "-c", asic,
+                    "--comp", spvFile.toAbsolutePath().toString(),
+                    "-a", statsFile.toAbsolutePath().toString())
+                    .redirectErrorStream(true)
+                    .start();
+            String output = new String(process.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+            boolean finished = process.waitFor(30, TimeUnit.SECONDS);
+            if (!finished) {
+                process.destroyForcibly();
+                return RgaStats.unavailable("rga timeout");
+            }
+            if (process.exitValue() != 0) {
+                return RgaStats.unavailable("rga err: " + firstMeaningfulLine(output, "exit=" + process.exitValue()));
+            }
+            Path csvPath = findFirstCsv(tempDir);
+            if (csvPath == null) {
+                return RgaStats.unavailable("no csv output");
+            }
+            return parseRgaCsv(Files.readString(csvPath, StandardCharsets.UTF_8));
+        } catch (Exception ex) {
+            return RgaStats.unavailable("rga io: " + ex.getMessage());
+        } finally {
+            deleteTempDir(tempDir);
+        }
+    }
+
+    private static Path findFirstCsv(Path dir) throws IOException {
+        try (Stream<Path> walk = Files.list(dir)) {
+            return walk.filter(Files::isRegularFile)
+                    .filter(p -> p.getFileName().toString().toLowerCase(Locale.ROOT).endsWith(".csv"))
+                    .findFirst()
+                    .orElse(null);
+        }
+    }
+
+    static RgaStats parseRgaCsv(String csv) {
+        if (csv == null || csv.isBlank()) {
+            return RgaStats.unavailable("empty csv");
+        }
+        String[] lines = csv.split("\\R");
+        int headerIdx = -1;
+        String[] headers = null;
+        for (int i = 0; i < lines.length; i++) {
+            String trimmed = lines[i].trim();
+            if (!trimmed.isEmpty() && trimmed.toLowerCase(Locale.ROOT).contains("vgpr")) {
+                headerIdx = i;
+                headers = trimmed.split(",");
+                break;
+            }
+        }
+        if (headerIdx < 0 || headerIdx + 1 >= lines.length) {
+            return RgaStats.unavailable("unrecognized csv");
+        }
+        for (int i = headerIdx + 1; i < lines.length; i++) {
+            String rowLine = lines[i].trim();
+            if (rowLine.isEmpty()) {
+                continue;
+            }
+            String[] cols = rowLine.split(",");
+            int vgpr = -1;
+            int sgpr = -1;
+            int scratch = 0;
+            int lds = 0;
+            for (int c = 0; c < Math.min(headers.length, cols.length); c++) {
+                String h = headers[c].trim().toLowerCase(Locale.ROOT);
+                int val = parseIntOrFallback(cols[c], -1);
+                if (val < 0) {
+                    continue;
+                }
+                if (h.contains("vgpr")) {
+                    vgpr = val;
+                } else if (h.contains("sgpr")) {
+                    sgpr = val;
+                } else if (h.contains("scratch") || h.contains("spill")) {
+                    scratch = val;
+                } else if (h.contains("lds") || h.contains("shared")) {
+                    lds = val;
+                }
+            }
+            if (vgpr >= 0 || sgpr >= 0) {
+                return new RgaStats("OK", Math.max(0, vgpr), Math.max(0, sgpr), scratch, lds, "");
+            }
+        }
+        return RgaStats.unavailable("no data row");
+    }
+
+    private static int parseIntOrFallback(String raw, int fallback) {
+        try {
+            return Integer.parseInt(raw.trim());
+        } catch (NumberFormatException _) {
+            return fallback;
+        }
+    }
+
+    private static void deleteTempDir(Path tempDir) {
+        if (tempDir != null) {
+            try (Stream<Path> stream = Files.list(tempDir)) {
+                for (Path p : stream.toList()) {
+                    Files.deleteIfExists(p);
+                }
+                Files.deleteIfExists(tempDir);
+            } catch (IOException _) {
+                // Best-effort temp cleanup.
+            }
+        }
+    }
+
+    private static boolean isToolAvailable(String tool, String flag) {
+        try {
+            Process p = new ProcessBuilder(tool, flag)
                     .redirectErrorStream(true)
                     .start();
             boolean finished = p.waitFor(5, TimeUnit.SECONDS);
@@ -298,6 +461,8 @@ final class ShaderStaticMetricsReportTest {
         int texOps = 0;
         int atomics = 0;
         int barriers = 0;
+        int sfuOps = 0;
+        int glslExtId = -1;
 
         int idx = 5;
         while (idx < wordCount) {
@@ -305,7 +470,18 @@ final class ShaderStaticMetricsReportTest {
             int wc = word0 >>> 16;
             int opcode = word0 & 0xFFFF;
             instructions++;
-            if (opcode == OP_BRANCH_CONDITIONAL || opcode == OP_SWITCH) {
+            if (opcode == OP_EXT_INST_IMPORT && wc >= 3) {
+                String name = readSpirvLiteral(buf, idx + 2, idx + wc);
+                if ("GLSL.std.450".equals(name)) {
+                    glslExtId = buf.getInt((idx + 1) * Integer.BYTES);
+                }
+            } else if (opcode == OP_EXT_INST && wc >= 5) {
+                int setId = buf.getInt((idx + 3) * Integer.BYTES);
+                int extOp = buf.getInt((idx + 4) * Integer.BYTES);
+                if (setId == glslExtId && extOp >= GLSL_STD_450_SFU_FIRST && extOp <= GLSL_STD_450_SFU_LAST) {
+                    sfuOps++;
+                }
+            } else if (opcode == OP_BRANCH_CONDITIONAL || opcode == OP_SWITCH) {
                 branches++;
             } else if (opcode == OP_CONTROL_BARRIER) {
                 barriers++;
@@ -332,28 +508,58 @@ final class ShaderStaticMetricsReportTest {
                 texOps,
                 atomics,
                 barriers,
+                sfuOps,
                 wgThreads,
                 reflection.sharedMemoryBytes(),
                 reflection.bindings().size(),
                 reflection.specConstants().size());
     }
 
+    private static String readSpirvLiteral(ByteBuffer buf, int startWord, int endWord) {
+        byte[] raw = new byte[(endWord - startWord) * Integer.BYTES];
+        int len = 0;
+        outer:
+        for (int w = startWord; w < endWord; w++) {
+            int val = buf.getInt(w * Integer.BYTES);
+            for (int b = 0; b < 4; b++) {
+                byte ch = (byte) ((val >>> (b * 8)) & 0xFF);
+                if (ch == 0) {
+                    break outer;
+                }
+                raw[len++] = ch;
+            }
+        }
+        return new String(raw, 0, len, StandardCharsets.UTF_8);
+    }
+
     private static String formatMarkdownReport(
             BackendProfile profile,
             String ptxArch,
             boolean ptxasAvailable,
+            String rgaAsic,
+            boolean rgaAvailable,
             List<PassMetrics> rows) {
-        StringBuilder sb = new StringBuilder(2048);
+        GpuOccupancyModel.ArchProfile primaryNv = GpuOccupancyModel.fromId(ptxArch);
+        GpuOccupancyModel.ArchProfile ampere = GpuOccupancyModel.ArchProfile.AMPERE_SM86;
+        GpuOccupancyModel.ArchProfile amdProfile = GpuOccupancyModel.fromId(rgaAsic);
+
+        StringBuilder sb = new StringBuilder(4096);
         sb.append("\n# VoxelC Compute Shader Static Metrics Report\n\n");
         sb.append("- Profile: `").append(profile.name()).append("`\n");
         sb.append("- `ptxas`: ").append(ptxasAvailable ? ("available (`" + ptxArch + "`)") : "not found on PATH").append('\n');
-        sb.append("\n| Pass | WG | Bind | SpecC | SPIR-V Inst | SSA Bound | Branches | Tex/Img | Atomics | Barriers | LDS (B) | PTX/ptxas Regs | Spill (S/L B) | PTX Status |\n");
-        sb.append("| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |\n");
+        sb.append("- `rga` (AMD Radeon GPU Analyzer): ")
+                .append(rgaAvailable ? ("available (`" + rgaAsic + "`)") : "not found on PATH (columns show `-`)")
+                .append('\n');
+        sb.append("\n## SPIR-V & Offline Compiler Static Metrics\n\n");
+        sb.append("| Pass | WG | Bind | SpecC | Inst | SSA | Branch | Tex | Atom | Bar | SFU | LDS (B) | ptxas Regs | Spill (S/L) | RGA V/S/Scr | Status |\n");
+        sb.append("| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |\n");
         for (PassMetrics row : rows) {
             SpirvStats s = row.spirv();
             PtxStats p = row.ptx();
+            RgaStats r = row.rga();
             String regsCol = p.regs() >= 0 ? Integer.toString(p.regs()) : "-";
             String spillCol = p.regs() >= 0 ? (p.spillStores() + "/" + p.spillLoads()) : "-";
+            String rgaCol = "OK".equals(r.status()) ? (r.vgprs() + "/" + r.sgprs() + "/" + r.scratchBytes()) : "-";
             String statusCol = p.note().isEmpty() ? p.status() : (p.status() + ": " + p.note());
             sb.append("| ").append(row.pass().name())
                     .append(" | ").append(s.wgThreads())
@@ -365,13 +571,48 @@ final class ShaderStaticMetricsReportTest {
                     .append(" | ").append(s.texOps())
                     .append(" | ").append(s.atomics())
                     .append(" | ").append(s.barriers())
+                    .append(" | ").append(s.sfuOps())
                     .append(" | ").append(s.sharedMemBytes())
                     .append(" | ").append(regsCol)
                     .append(" | ").append(spillCol)
+                    .append(" | ").append(rgaCol)
                     .append(" | ").append(statusCol.replace("|", "/"))
                     .append(" |\n");
         }
-        sb.append('\n');
+
+        sb.append("\n## Theoretical Occupancy & Active Block Slots\n\n");
+        sb.append("| Pass | WG | Regs | LDS (B) | ").append(primaryNv.id())
+                .append(" Occ (Blk/SM, Limiter) | sm_86 Occ (Blk/SM, Limiter) | ")
+                .append(rgaAsic).append(" Occ (Blk/SM, Limiter) |\n");
+        sb.append("| --- | ---: | ---: | ---: | --- | --- | --- |\n");
+        for (PassMetrics row : rows) {
+            SpirvStats s = row.spirv();
+            PtxStats p = row.ptx();
+            RgaStats r = row.rga();
+            long effectiveLds = Math.max(s.sharedMemBytes(), Math.max(0, p.smemBytes()));
+            String nvOcc1 = p.regs() >= 0
+                    ? GpuOccupancyModel.calculate(primaryNv, s.wgThreads(), p.regs(), 0, effectiveLds).formatCompact()
+                    : "-";
+            String nvOcc2 = p.regs() >= 0
+                    ? GpuOccupancyModel.calculate(ampere, s.wgThreads(), p.regs(), 0, effectiveLds).formatCompact()
+                    : "-";
+            String amdOcc = "OK".equals(r.status())
+                    ? GpuOccupancyModel.calculate(amdProfile, s.wgThreads(), r.vgprs(), r.sgprs(), Math.max(s.sharedMemBytes(), r.ldsBytes())).formatCompact()
+                    : "-";
+            sb.append("| ").append(row.pass().name())
+                    .append(" | ").append(s.wgThreads())
+                    .append(" | ").append(p.regs() >= 0 ? p.regs() : "-")
+                    .append(" | ").append(effectiveLds)
+                    .append(" | ").append(nvOcc1)
+                    .append(" | ").append(nvOcc2)
+                    .append(" | ").append(amdOcc)
+                    .append(" |\n");
+        }
+
+        sb.append("\n### Notes & PMU Triage Reference\n\n");
+        sb.append("- **SFU Ops**: Static count of SPIR-V `GLSL.std.450` opcodes `13..32` (`Sin`, `Cos`, `Tan`, `Asin`, `Acos`, `Atan`, hyperbolic inverses, `Atan2`, `Pow`, `Exp`, `Log`, `Exp2`, `Log2`, `Sqrt`, `InverseSqrt`).\n");
+        sb.append("- **SGPR Policy**: Enforce `0` explicit spill/scratch across all targets; AMD RDNA target `SGPR <= 96` (hard cap `106`), GCN reference `<= 80`.\n");
+        sb.append("- **Dynamic PMU Metrics**: Branch Divergence, Barrier Stall, Memory Coalescing, LDS Bank Conflicts, and L1/L2 Hit Rate are diagnosed at runtime via Web Inspector `/api/gpu-profile` + Nsight Graphics / AMD RGP.\n\n");
         return sb.toString();
     }
 
@@ -403,6 +644,7 @@ final class ShaderStaticMetricsReportTest {
             int texOps,
             int atomics,
             int barriers,
+            int sfuOps,
             int wgThreads,
             int sharedMemBytes,
             int bindings,
@@ -427,7 +669,20 @@ final class ShaderStaticMetricsReportTest {
         }
     }
 
-    private record PassMetrics(ComputePassId pass, SpirvStats spirv, PtxStats ptx) {
+    private record RgaStats(
+            String status,
+            int vgprs,
+            int sgprs,
+            int scratchBytes,
+            int ldsBytes,
+            String note) {
+
+        static RgaStats unavailable(String reason) {
+            return new RgaStats("N/A", -1, -1, 0, 0, reason);
+        }
+    }
+
+    private record PassMetrics(ComputePassId pass, SpirvStats spirv, PtxStats ptx, RgaStats rga) {
     }
 
     private record PassBudget(int maxInstructions, int maxBranches, int maxPtxRegs) {

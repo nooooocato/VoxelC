@@ -168,11 +168,13 @@ public final class WebInspectorServer implements AutoCloseable {
                 case "/styles.css" -> serveAsset(ex, method, "styles.css", "text/css; charset=utf-8");
                 case "/app.js" -> serveAsset(ex, method, "app.js", "text/javascript; charset=utf-8");
                 case "/charts.js" -> serveAsset(ex, method, "charts.js", "text/javascript; charset=utf-8");
+                case "/gpu_profiler.js" -> serveAsset(ex, method, "gpu_profiler.js", "text/javascript; charset=utf-8");
                 case "/api/metrics" -> handleMetrics(ex, method);
                 case "/api/config" -> handleConfig(ex, method);
                 case "/api/actions" -> handleActions(ex, method);
                 case "/api/inspect/crosshair" -> handleCrosshairInspect(ex, method);
                 case "/api/shader-isa" -> handleShaderIsa(ex, method);
+                case "/api/gpu-profile" -> handleGpuProfile(ex, method);
                 default -> sendJson(ex, 404, "{\"error\":\"not_found\",\"message\":\"Unknown route\"}");
             }
         } catch (RuntimeConfigSchema.ValidationException ve) {
@@ -349,7 +351,31 @@ public final class WebInspectorServer implements AutoCloseable {
             }
             return;
         }
-        sendJson(ex, 200, shaderIsaStore.toJson());
+        MetricsSnapshot snap = metricsSupplier.get();
+        HardwareSnapshot hw = snap == null || snap.hardware() == null ? HardwareSnapshot.UNKNOWN : snap.hardware();
+        sendJson(ex, 200, shaderIsaStore.toJson(hw));
+    }
+
+    private void handleGpuProfile(HttpExchange ex, String method) throws IOException {
+        if (!"GET".equals(method)) {
+            sendJson(ex, 405, errorJson("method_not_allowed", "Expected GET"));
+            return;
+        }
+        MetricsSnapshot snap = metricsSupplier.get();
+        String query = ex.getRequestURI().getRawQuery();
+        if (query != null && query.contains("format=markdown")) {
+            byte[] bytes = GpuMicroarchAdvisor.toMarkdownReport(snap, shaderIsaStore.snapshot())
+                    .getBytes(StandardCharsets.UTF_8);
+            ex.getResponseHeaders().set("Content-Type", "text/markdown; charset=utf-8");
+            ex.getResponseHeaders().set("Content-Disposition", "attachment; filename=\"voxelc-gpu-triage.md\"");
+            ex.getResponseHeaders().set("Cache-Control", "no-store");
+            ex.sendResponseHeaders(200, bytes.length);
+            try (OutputStream out = ex.getResponseBody()) {
+                out.write(bytes);
+            }
+            return;
+        }
+        sendJson(ex, 200, GpuMicroarchAdvisor.toJson(snap, shaderIsaStore.snapshot()));
     }
 
     private static void sendJson(HttpExchange ex, int status, String json) throws IOException {

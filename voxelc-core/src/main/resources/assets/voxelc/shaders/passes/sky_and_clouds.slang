@@ -228,7 +228,7 @@ float3 evaluateOverworldSky(float3 rd, SkyAndCloudUniforms sky, ShadingUniforms 
                 float2 rdH = rd.xz * rsqrt(rdHorizLenSq);
                 float azim = saturate(dot(rdH, sunH.xz * rcp(sunLen)));
                 float elev = saturate(1.0 - abs(horizonRdY) * kTwilightElevScale);
-                if (azim > kCloudAxisEps && elev > kCloudAxisEps)
+                if (azim > 1e-5 && elev > 1e-5)
                 {
                     float fan = pow(azim, kTwilightAzimPow) * pow(elev, kTwilightElevPow) * sky.sunriseColor.a;
                     col = lerp(col, sky.sunriseColor.rgb, fan);

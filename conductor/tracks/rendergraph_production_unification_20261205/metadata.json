@@ -1,8 +1,8 @@
 {
   "track_id": "rendergraph_production_unification_20261205",
   "type": "refactor",
-  "status": "new",
+  "status": "completed",
   "created_at": "2026-12-05T01:15:00+08:00",
-  "updated_at": "2026-12-05T01:52:00+08:00",
+  "updated_at": "2026-12-05T08:30:00+08:00",
   "description": "Create zero-allocation RenderGraphExecutor with flat RuntimeResourceStateTracker to drive all production World, Two-Stage SPD Hi-Z, Phase-2 Transfer, Sky/Clouds, and Hand sub-frame passes; fix VIS_BUFFER byte sizing, DRAW_INDIRECT barriers, per-sampler layouts, and all 5 VulkanDynamicQuadRing/DynamicQuadRingBuffer bugs; delete ComputeDispatchTemplate + 5 sibling dead classes; and slim VmaVulkanRuntime, ViewportResourceSet, VmaRegionArena, and SkyAndCloudUniformsLayout within strict voxelc-core parallel file boundaries."
 }

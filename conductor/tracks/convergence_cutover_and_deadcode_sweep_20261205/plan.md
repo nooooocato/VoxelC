@@ -3,11 +3,11 @@
 ## Phase 1: 跨模块不可变 DTO 全面切换与过渡 `@Deprecated` 垫片清零
 *Goal: 将合并后的 `voxelc-adapter` 全面接入 Track B 的 `FrameDispatchRequest` / `SectionUploadPayload` / 嵌套 `ViewportResourceSet` / 分组 `SkyAndCloudUniforms`，彻底删除所有并行期兼容壳。*
 
-- [ ] Task: 切换 `voxelc-adapter` 至新 DTO 并删除全部 `@Deprecated(forRemoval = true)` 垫片
-  - [ ] 将拆分后的 `VoxelCGpuBridge` / 帧调度组件切换至 `FrameDispatchRequest`、`HandSubFrameRequest`（每帧调用 `dynamicQuadRing.beginFrame(frameIndex)`）与嵌套 `ViewportResourceSet`
-  - [ ] 将 `SectionUploadController`、`SkyAndCloudExtractor` 及 `voxelc-adapter/src/test` 相关测试切换至 `SectionUploadPayload` 与分组 `SkyAndCloudUniforms`
-  - [ ] 删除 `VulkanFrameExecutor`、`VmaRegionArena`、`ViewportResourceSet`、`VmaVulkanRuntime`、`SkyAndCloudUniformsLayout` 中全部 `@Deprecated(forRemoval = true)` 过渡方法与构造器
-- [ ] Task: 对齐 `RenderGraph` × `ComputePassId` 并固化零悬空/零白名单自动化门禁
+- [x] Task: 切换 `voxelc-adapter` 至新 DTO 并删除全部 `@Deprecated(forRemoval = true)` 垫片 a48e8c3
+  - [x] 将拆分后的 `VoxelCGpuBridge` / 帧调度组件切换至 `FrameDispatchRequest`、`HandSubFrameRequest`（每帧调用 `dynamicQuadRing.beginFrame(frameIndex)`）与嵌套 `ViewportResourceSet`
+  - [x] 将 `SectionUploadController`、`SkyAndCloudExtractor` 及 `voxelc-adapter/src/test` 相关测试切换至 `SectionUploadPayload` 与分组 `SkyAndCloudUniforms`
+  - [x] 删除 `VulkanFrameExecutor`、`VmaRegionArena`、`ViewportResourceSet`、`VmaVulkanRuntime`、`SkyAndCloudUniformsLayout` 中全部 `@Deprecated(forRemoval = true)` 过渡方法与构造器
+- [~] Task: 对齐 `RenderGraph` × `ComputePassId` 并固化零悬空/零白名单自动化门禁
   - [ ] 核验 `RenderGraphExecutor` 资源读状态机与 Track D 更新后的 `ComputePassId`（含 `staticGeneralLodSidecars` 与移除 `RASTER_TRANSLUCENT` `hiZSampler`）完全一致，收敛 `RenderGraphProductionPlanTest` 与 `VulkanRuntimeTest`
   - [ ] 确认 `ArchitectureBoundaryGuardTest` 临时 Renderpearl 白名单为 `0`，新增零 `@Deprecated(forRemoval = true)` 残留、`< 600` 行上限与 ReBAR `mapSlot` 激活集成断言
 - [ ] Task: Phase Verification & Checkpoint (Refer to `conductor/workflow.md`)

@@ -5,7 +5,16 @@ import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.renderpearl.api.GpuFormat;
 import com.mojang.renderpearl.api.commands.RenderPass;
 import com.mojang.renderpearl.api.device.GpuDevice;
+import com.mojang.renderpearl.api.pipeline.BindGroupLayout;
+import com.mojang.renderpearl.api.pipeline.BlendFunction;
+import com.mojang.renderpearl.api.pipeline.ColorTargetState;
+import com.mojang.renderpearl.api.pipeline.CompareOp;
 import com.mojang.renderpearl.api.pipeline.CompiledRenderPipeline;
+import com.mojang.renderpearl.api.pipeline.DepthStencilState;
+import com.mojang.renderpearl.api.pipeline.PrimitiveTopology;
+import com.mojang.renderpearl.api.pipeline.RenderPipeline;
+import com.mojang.renderpearl.api.pipeline.ShaderSource;
+import com.mojang.renderpearl.api.pipeline.UniformType;
 import com.mojang.renderpearl.api.textures.FilterMode;
 import com.mojang.renderpearl.api.textures.GpuSampler;
 import com.mojang.renderpearl.api.textures.GpuTexture;
@@ -21,6 +30,7 @@ import dev.voxelc.core.vulkan.runtime.ViewportResourceSet;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.OptionalDouble;
+import net.minecraft.resources.Identifier;
 import org.lwjgl.vulkan.VK10;
 import org.lwjgl.vulkan.VkCommandBuffer;
 import org.slf4j.Logger;
@@ -35,10 +45,22 @@ import org.slf4j.LoggerFactory;
 public final class RenderpearlResolveBridge implements AutoCloseable {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(VoxelCCore.modId());
+    private static final Identifier VERTEX_ID = Identifier.fromNamespaceAndPath("voxelc", "resolve_vertex");
+    private static final Identifier FRAG_OVERLAY_ID = Identifier.fromNamespaceAndPath("voxelc", "resolve_frag_overlay");
+    private static final Identifier FRAG_DEPTH_ID = Identifier.fromNamespaceAndPath("voxelc", "resolve_frag_depth");
+    private static final Identifier FRAG_DIFF_ID = Identifier.fromNamespaceAndPath("voxelc", "resolve_frag_diff");
 
-    private final RenderpearlResolvePipelines resolvePipelines = new RenderpearlResolvePipelines();
     private final DeferredCloseQueue<AutoCloseable> retiredTargets = new DeferredCloseQueue<>(3);
     private final TargetState targetState = new TargetState();
+
+    private CompiledRenderPipeline debugOverlayPipeline;
+    private CompiledRenderPipeline shadedWriteDepthPipeline;
+    private CompiledRenderPipeline diffComparePipeline;
+    private CompiledRenderPipeline handDiffComparePipeline;
+    private String compiledVertexGlsl;
+    private String compiledOverlayFragGlsl;
+    private String compiledDepthFragGlsl;
+    private String compiledDiffFragGlsl;
 
     private int currentWidth;
     private int currentHeight;
@@ -232,17 +254,102 @@ public final class RenderpearlResolveBridge implements AutoCloseable {
     /** Compiles or updates the cached Renderpearl resolve graphics pipelines including diff-compare. */
     public void ensurePipelines(
             String vertexGlsl, String overlayFragGlsl, String depthFragGlsl, String diffFragGlsl) {
-        resolvePipelines.ensurePipelines(vertexGlsl, overlayFragGlsl, depthFragGlsl, diffFragGlsl);
+        Objects.requireNonNull(vertexGlsl, "vertexGlsl");
+        Objects.requireNonNull(overlayFragGlsl, "overlayFragGlsl");
+        Objects.requireNonNull(depthFragGlsl, "depthFragGlsl");
+        String safeDiff = diffFragGlsl != null ? diffFragGlsl : "";
+
+        if (debugOverlayPipeline != null
+                && shadedWriteDepthPipeline != null
+                && (safeDiff.isEmpty() || (diffComparePipeline != null && handDiffComparePipeline != null))
+                && vertexGlsl.equals(compiledVertexGlsl)
+                && overlayFragGlsl.equals(compiledOverlayFragGlsl)
+                && depthFragGlsl.equals(compiledDepthFragGlsl)
+                && safeDiff.equals(compiledDiffFragGlsl)) {
+            return;
+        }
+
+        closePipelines();
+        GpuDevice device = RenderSystem.getDevice();
+        ShaderSource source = new RenderpearlResolveShaderSource(
+                VERTEX_ID, FRAG_OVERLAY_ID, FRAG_DEPTH_ID, FRAG_DIFF_ID,
+                vertexGlsl, overlayFragGlsl, depthFragGlsl, safeDiff);
+
+        RenderPipeline overlaySpec = RenderPipeline.builder()
+                .withLocation("voxelc/resolve_overlay")
+                .withVertexShader(VERTEX_ID)
+                .withFragmentShader(FRAG_OVERLAY_ID)
+                .withBindGroupLayout(BindGroupLayout.builder()
+                        .withUniform("InColorSampler", UniformType.COMBINED_IMAGE_SAMPLER)
+                        .build())
+                .withColorTargetState(new ColorTargetState(BlendFunction.TRANSLUCENT_PREMULTIPLIED_ALPHA))
+                .withDepthStencilState(new DepthStencilState(CompareOp.ALWAYS_PASS, false))
+                .withPrimitiveTopology(PrimitiveTopology.TRIANGLES)
+                .withCull(false)
+                .build();
+
+        RenderPipeline depthSpec = RenderPipeline.builder()
+                .withLocation("voxelc/resolve_shaded")
+                .withVertexShader(VERTEX_ID)
+                .withFragmentShader(FRAG_DEPTH_ID)
+                .withBindGroupLayout(BindGroupLayout.builder()
+                        .withUniform("InColorSampler", UniformType.COMBINED_IMAGE_SAMPLER)
+                        .withUniform("InDepthSampler", UniformType.COMBINED_IMAGE_SAMPLER)
+                        .build())
+                .withColorTargetState(new ColorTargetState(
+                        Optional.of(BlendFunction.TRANSLUCENT_PREMULTIPLIED_ALPHA),
+                        GpuFormat.RGBA8_UNORM,
+                        ColorTargetState.WRITE_ALL))
+                .withDepthStencilState(new DepthStencilState(CompareOp.GREATER_THAN_OR_EQUAL, true))
+                .withPrimitiveTopology(PrimitiveTopology.TRIANGLES)
+                .withCull(false)
+                .build();
+
+        this.debugOverlayPipeline = device.compilePipeline(overlaySpec, source, Runnable::run).join().finishCompile();
+        this.shadedWriteDepthPipeline = device.compilePipeline(depthSpec, source, Runnable::run).join().finishCompile();
+
+        if (!safeDiff.isEmpty()) {
+            BindGroupLayout diffLayout = BindGroupLayout.builder()
+                    .withUniform("InColorSampler", UniformType.COMBINED_IMAGE_SAMPLER)
+                    .withUniform("VanillaColorSampler", UniformType.COMBINED_IMAGE_SAMPLER)
+                    .build();
+            RenderPipeline diffSpec = buildDiffPipeline("voxelc/resolve_diff", diffLayout, Optional.empty());
+            RenderPipeline handDiffSpec = buildDiffPipeline(
+                    "voxelc/resolve_diff_hand", diffLayout, Optional.of(BlendFunction.TRANSLUCENT));
+            this.diffComparePipeline = device.compilePipeline(diffSpec, source, Runnable::run).join().finishCompile();
+            this.handDiffComparePipeline = device.compilePipeline(handDiffSpec, source, Runnable::run).join().finishCompile();
+        }
+        this.compiledVertexGlsl = vertexGlsl;
+        this.compiledOverlayFragGlsl = overlayFragGlsl;
+        this.compiledDepthFragGlsl = depthFragGlsl;
+        this.compiledDiffFragGlsl = safeDiff;
+    }
+
+    private static RenderPipeline buildDiffPipeline(
+            String location,
+            BindGroupLayout diffLayout,
+            Optional<BlendFunction> blend
+    ) {
+        return RenderPipeline.builder()
+                .withLocation(location)
+                .withVertexShader(VERTEX_ID)
+                .withFragmentShader(FRAG_DIFF_ID)
+                .withBindGroupLayout(diffLayout)
+                .withColorTargetState(new ColorTargetState(blend, GpuFormat.RGBA8_UNORM, ColorTargetState.WRITE_COLOR))
+                .withDepthStencilState(new DepthStencilState(CompareOp.ALWAYS_PASS, false))
+                .withPrimitiveTopology(PrimitiveTopology.TRIANGLES)
+                .withCull(false)
+                .build();
     }
 
     /** Copies {@code mainTarget}'s Vanilla color buffer and runs the pixel-diff heatmap resolve pass. */
     public void resolveDiffToMainTarget(RenderTarget mainTarget) {
-        resolveDiffInternal(mainTarget, resolvePipelines.diffComparePipeline(), "VoxelC Diff Compare");
+        resolveDiffInternal(mainTarget, diffComparePipeline, "VoxelC Diff Compare");
     }
 
     /** Runs the F10 vanilla diff-compare heatmap for First-Person Hand pixels only. */
     public void resolveHandDiffToMainTarget(RenderTarget mainTarget) {
-        resolveDiffInternal(mainTarget, resolvePipelines.handDiffComparePipeline(), "VoxelC Hand Diff Compare");
+        resolveDiffInternal(mainTarget, handDiffComparePipeline, "VoxelC Hand Diff Compare");
     }
 
     private void resolveDiffInternal(RenderTarget mainTarget, CompiledRenderPipeline pipeline, String passName) {
@@ -275,7 +382,7 @@ public final class RenderpearlResolveBridge implements AutoCloseable {
     public void resolveHandToMainTarget(DebugViewMode viewMode, RenderTarget mainTarget) {
         Objects.requireNonNull(viewMode, "viewMode");
         Objects.requireNonNull(mainTarget, "mainTarget");
-        CompiledRenderPipeline debugPipeline = resolvePipelines.debugOverlayPipeline();
+        CompiledRenderPipeline debugPipeline = debugOverlayPipeline;
         if (!viewMode.isEnabled() || overlayColorView == null
                 || debugPipeline == null || debugPipeline.isClosed()) {
             return;
@@ -303,8 +410,8 @@ public final class RenderpearlResolveBridge implements AutoCloseable {
         }
         boolean writeDepth = viewMode.writesDepth();
         CompiledRenderPipeline pipeline = writeDepth
-                ? resolvePipelines.shadedWriteDepthPipeline()
-                : resolvePipelines.debugOverlayPipeline();
+                ? shadedWriteDepthPipeline
+                : debugOverlayPipeline;
         if (pipeline == null || pipeline.isClosed()) {
             return;
         }
@@ -426,8 +533,19 @@ public final class RenderpearlResolveBridge implements AutoCloseable {
 
     @Override
     public void close() {
-        resolvePipelines.close();
+        closePipelines();
         destroyTargets();
+    }
+
+    private void closePipelines() {
+        closeQuietly(debugOverlayPipeline);
+        debugOverlayPipeline = null;
+        closeQuietly(shadedWriteDepthPipeline);
+        shadedWriteDepthPipeline = null;
+        closeQuietly(diffComparePipeline);
+        diffComparePipeline = null;
+        closeQuietly(handDiffComparePipeline);
+        handDiffComparePipeline = null;
     }
 
     private void destroyTargets() {

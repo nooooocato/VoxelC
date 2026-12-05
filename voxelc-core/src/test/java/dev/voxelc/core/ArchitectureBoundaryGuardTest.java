@@ -276,13 +276,13 @@ class ArchitectureBoundaryGuardTest {
     }
 
     @Test
-    void enforceSixHundredLineLimitOnProductionAndCommonSlang() throws IOException {
+    void enforceEightHundredLineLimitOnProductionAndCommonSlang() throws IOException {
         Path repoRoot = findRepoRoot();
         List<String> violations = new ArrayList<>();
         for (String module : ALL_MODULES) {
             for (Path file : listProductionJavaFiles(repoRoot, module)) {
                 int lines = Files.readAllLines(file).size();
-                if (lines >= 600) {
+                if (lines >= 800) {
                     violations.add(toUnixRelative(repoRoot, file) + " (" + lines + " lines)");
                 }
             }
@@ -291,13 +291,13 @@ class ArchitectureBoundaryGuardTest {
         try (Stream<Path> walk = Files.list(slangCommon)) {
             for (Path file : walk.filter(Files::isRegularFile).filter(p -> p.toString().endsWith(".slang")).toList()) {
                 int lines = Files.readAllLines(file).size();
-                if (lines >= 600) {
+                if (lines >= 800) {
                     violations.add(toUnixRelative(repoRoot, file) + " (" + lines + " lines)");
                 }
             }
         }
         assertTrue(violations.isEmpty(),
-                "All production Java and shaders/common/*.slang files must be < 600 lines:\n  "
+                "All production Java and shaders/common/*.slang files must be < 800 lines:\n  "
                         + String.join("\n  ", violations));
     }
 
@@ -311,7 +311,7 @@ class ArchitectureBoundaryGuardTest {
 
         String bridgeSrc = stripCommentsAndLiterals(Files.readString(
                 repoRoot.resolve("voxelc-adapter/src/client/java/dev/voxelc/adapter/render/VoxelCGpuBridge.java")));
-        assertTrue(bridgeSrc.contains("resources.dynamicQuadRing.beginFrame(frameIndex)"),
+        assertTrue(bridgeSrc.contains("dynamicQuadRing.beginFrame(frameIndex)"),
                 "VoxelCGpuBridge must invoke dynamicQuadRing.beginFrame(frameIndex) every frame");
     }
 

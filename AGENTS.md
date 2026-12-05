@@ -18,7 +18,7 @@ Read [conductor/index.md](conductor/index.md) and [conductor/architecture-paradi
 ## Binary Contract & Shared Layer Rules
 - Do not modify frozen `std430` GPU struct layouts (`shaders/common/v2_types.slang` and Java counterparts) or `shaders/common/` utilities without updating matching SPIR-V `ArrayStride` and Java serialization tests.
 - Avoid duplicating shader helpers, Vulkan compute dispatch boilerplate, or test doubles; place shared shader logic in `shaders/common/` and shared test doubles in `voxelc-core` `testFixtures` (`dev.voxelc.testutil.*`).
-- Refactor source files that exceed ~600 lines with multiple classes/responsibilities into cohesive packages.
+- Maintain a **hard CI limit of `< 800` lines** per production Java and `shaders/common/*.slang` file (enforced by `ArchitectureBoundaryGuardTest`) and a **Code Review soft warning at `> 600` lines**; refactor multi-responsibility files exceeding 600 lines into cohesive classes/packages rather than artificially splitting single-purpose collaborators.
 
 ## Shader & Language Conventions
 - Java code follows [conductor/code_styleguides/java.md](conductor/code_styleguides/java.md) (JDK 25).

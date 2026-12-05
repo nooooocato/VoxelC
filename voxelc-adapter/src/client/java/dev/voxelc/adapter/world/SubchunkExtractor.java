@@ -12,6 +12,7 @@ import dev.voxelc.core.meshing.SectionSnapshot;
 import dev.voxelc.core.meshing.VoxelCoords;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Objects;
 import java.util.Set;
@@ -383,8 +384,27 @@ public final class SubchunkExtractor {
         }
     }
 
-    private static final ThreadLocal<SubchunkExtractionPrepass.Scratch> SCRATCH =
-            ThreadLocal.withInitial(SubchunkExtractionPrepass.Scratch::new);
+    private static final class Scratch {
+        final BlockClassification[] cached = new BlockClassification[VoxelCoords.PADDED_VOLUME];
+        final boolean[] generalCandidate = new boolean[VoxelCoords.CORE_VOLUME];
+        final boolean[] volumetricCutout = new boolean[VoxelCoords.PADDED_VOLUME];
+        final boolean[] glassFullCube = new boolean[VoxelCoords.PADDED_VOLUME];
+        final byte[] shellDepth = new byte[VoxelCoords.PADDED_VOLUME];
+        final boolean[] vineCore = new boolean[VoxelCoords.CORE_VOLUME];
+        final byte[] vineRankFromTop = new byte[VoxelCoords.CORE_VOLUME];
+        final byte[] vineBelowCount = new byte[VoxelCoords.CORE_VOLUME];
+
+        void reset() {
+            Arrays.fill(generalCandidate, false);
+            Arrays.fill(vineCore, false);
+        }
+
+        void clearReferences() {
+            Arrays.fill(cached, null);
+        }
+    }
+
+    private static final ThreadLocal<Scratch> SCRATCH = ThreadLocal.withInitial(Scratch::new);
 
     private SubchunkExtractor() {
     }
@@ -408,7 +428,7 @@ public final class SubchunkExtractor {
         byte[] lightGrid = new byte[VoxelCoords.PADDED_VOLUME];
         long[] occupancyBitmap = new long[VoxelCoords.OCCUPANCY_WORDS];
 
-        SubchunkExtractionPrepass.Scratch scratch = SCRATCH.get();
+        Scratch scratch = SCRATCH.get();
         scratch.reset();
         BlockClassification[] cached = scratch.cached;
         boolean[] generalCandidate = scratch.generalCandidate;
@@ -418,9 +438,9 @@ public final class SubchunkExtractor {
         byte[] vineRankFromTop = scratch.vineRankFromTop;
         byte[] vineBelowCount = scratch.vineBelowCount;
         try {
-        int solidVoxelCount = SubchunkExtractionPrepass.runPass1Classify(
+        int solidVoxelCount = runPass1Classify(
                 source, scratch, solidOpaque, aoSolid, lightBlocking, occupancyBitmap);
-        int lightQueries = SubchunkExtractionPrepass.runPass2LightGrid(
+        int lightQueries = runPass2LightGrid(
                 source, cached, solidOpaque, lightGrid);
 
         // Pass 3: Count buried 6-solid fast-skips & emit Stream 1 GeneralQuads (up to 65,535).
@@ -532,6 +552,114 @@ public final class SubchunkExtractor {
         }
         arr[index] = value;
         return arr;
+    }
+
+    private static int runPass1Classify(
+            SubchunkSource source,
+            Scratch scratch,
+            boolean[] solidOpaque,
+            boolean[] aoSolid,
+            boolean[] lightBlocking,
+            long[] occupancyBitmap
+    ) {
+        BlockClassification[] cached = scratch.cached;
+        boolean[] generalCandidate = scratch.generalCandidate;
+        boolean[] volumetricCutout = scratch.volumetricCutout;
+        boolean[] glassFullCube = scratch.glassFullCube;
+        boolean[] vineCore = scratch.vineCore;
+        int solidVoxelCount = 0;
+
+        for (int y = -1; y <= 16; y++) {
+            for (int z = -1; z <= 16; z++) {
+                for (int x = -1; x <= 16; x++) {
+                    int idx = VoxelCoords.paddedIndex(x, y, z);
+                    BlockClassification c = Objects.requireNonNull(source.classify(x, y, z));
+                    cached[idx] = c;
+
+                    boolean isFluid = c.fluidKind() != FluidQuadExtractor.FluidKind.NONE;
+                    boolean isSolidOpaque = c.fullSolidCube() && !c.blockEntity() && !isFluid;
+                    // Solid luminous cubes still cast AO onto neighbors (while disabling AO on themselves).
+                    boolean isAoSolid = isSolidOpaque
+                            || (c.fullSolidCube() && c.blockEntity())
+                            || c.shadeBrightness() < 0.8f;
+                    // Translucent AO-casters (ice, slime_block) have shadeBrightness < 0.8 but lightPermeable = true,
+                    // so they cast AO without blocking diagonal corner light visibility.
+                    boolean isLightBlocking = isSolidOpaque
+                            || (c.fullSolidCube() && c.blockEntity())
+                            || !c.lightPermeable();
+
+                    solidOpaque[idx] = isSolidOpaque;
+                    aoSolid[idx] = isAoSolid;
+                    lightBlocking[idx] = isLightBlocking;
+                    boolean cellVolumetric = c.volumetricCutout() && !isSolidOpaque && !isFluid;
+                    volumetricCutout[idx] = cellVolumetric;
+                    ModelPrototype cellProto = (!isSolidOpaque && !isFluid && !cellVolumetric && c.hasStaticModel())
+                            ? source.modelPrototype(x, y, z)
+                            : ModelPrototype.UNKNOWN;
+                    glassFullCube[idx] = !isSolidOpaque && !isFluid && !cellVolumetric
+                            && c.blocksMotion() && c.hasStaticModel()
+                            && (cellProto == ModelPrototype.CUBE_GLASS || cellProto == ModelPrototype.UNKNOWN);
+
+                    if (x >= 0 && x < 16 && y >= 0 && y < 16 && z >= 0 && z < 16) {
+                        if (isSolidOpaque) {
+                            solidVoxelCount++;
+                            occupancyBitmap[VoxelCoords.occupancyWord(x, y, z)] |=
+                                    VoxelCoords.occupancyBitMask(x, y, z);
+                        } else if (c.hasStaticModel() || isFluid) {
+                            int coreIdx = VoxelCoords.coreIndex(x, y, z);
+                            generalCandidate[coreIdx] = true;
+                            boolean verticalChainCandidate = !c.blocksMotion()
+                                    || cellProto == ModelPrototype.CROSS
+                                    || cellProto == ModelPrototype.FLAT_SHEET;
+                            if (!isFluid
+                                    && !c.volumetricCutout()
+                                    && c.lightEmission() == 0
+                                    && cellProto != ModelPrototype.CUBE_GLASS
+                                    && cellProto != ModelPrototype.PARTIAL_OVERLAY
+                                    && verticalChainCandidate) {
+                                vineCore[coreIdx] = true;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        PhysicalCutoutLodClassifier.computeShellDepthField(volumetricCutout, scratch.shellDepth);
+        PhysicalCutoutLodClassifier.computeVineChainMetrics(
+                vineCore, scratch.vineRankFromTop, scratch.vineBelowCount);
+        return solidVoxelCount;
+    }
+
+    private static int runPass2LightGrid(
+            SubchunkSource source,
+            BlockClassification[] cached,
+            boolean[] solidOpaque,
+            byte[] lightGrid
+    ) {
+        int lightQueries = 0;
+        for (int y = -1; y <= 16; y++) {
+            for (int z = -1; z <= 16; z++) {
+                for (int x = -1; x <= 16; x++) {
+                    int idx = VoxelCoords.paddedIndex(x, y, z);
+                    if (solidOpaque[idx]) {
+                        // Match MC 26.3 LightCoordsUtil.getLightCoords: emissiveRendering() blocks
+                        // (e.g. magma_block) supply FULL_BRIGHT (0xFF) to adjacent smooth-light stencils,
+                        // whereas non-emissive solid blocks remain 0x00 so fixZeroLightNeighbor protects seams.
+                        if (cached[idx].emissiveRendering()) {
+                            lightGrid[idx] = (byte) 0xFF;
+                        }
+                        continue;
+                    }
+                    int sampled = source.samplePackedLight(x, y, z);
+                    lightQueries++;
+                    lightGrid[idx] = sampled < 0
+                            ? DEFAULT_MISSING_LIGHT
+                            : (byte) (sampled & 0xFF);
+                }
+            }
+        }
+        return lightQueries;
     }
 
     private static boolean isBuriedBySixSolids(boolean[] solidOpaque, int x, int y, int z) {

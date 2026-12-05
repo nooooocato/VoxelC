@@ -38,9 +38,9 @@
      - Comment- and string/text-block-stripped AST/token import isolation across all 6 modules (`src/main`, `src/client`, `src/test`, `src/testFixtures`).
      - `com.mojang.renderpearl.backend.vulkan.*` confined strictly to `dev.voxelc.adapter.backend.vulkan` (`HostGraphicsPort` impl + tests) and `@Mixin`/`@Accessor` types in `dev.voxelc.adapter.mixin` (required by SpongePowered Mixin).
      - Direct `vkCmdPipelineBarrier2` / `vkCmdPipelineBarrier2KHR` / `VK10.vkCmdPipelineBarrier` calls prohibited anywhere outside `VulkanSync2` (and `Sync2BarrierEmitter`).
-     - SPIR-V descriptor & `OpName` parity (`ShaderDescriptorBindingParityTest`), static shader budgets (`ShaderStaticMetricsReportTest`: `0/0` register spills, offline `ptxas <= 76` for hot passes), and 6-module duplication (`npx jscpd < 3%`).
+     - SPIR-V descriptor & `OpName` parity (`ShaderDescriptorBindingParityTest`), static shader budgets (`ShaderStaticMetricsReportTest`: `0/0` register spills, offline `ptxas <= 76` for hot passes), production Java and `shaders/common/*.slang` file size `< 800` lines (`ArchitectureBoundaryGuardTest`), and 6-module duplication (`npx jscpd < 3%`).
    - **Code Review Guardrails (Soft Rules)**:
-     - Keep Java and Slang common source files focused and `< 600` lines; split god classes into cohesive packages.
+     - Treat `> 600` lines on Java and Slang common source files as a soft Code Review warning; split god classes into cohesive packages without over-fragmenting single-purpose helpers.
      - Prohibit mutable `static` global state in business/render classes and copy-pasted multi-pass executors.
      - Target live Vulkan driver ISA (`/api/shader-isa`) `<= 64` VGPRs where practical without spilling.
 
@@ -50,7 +50,7 @@
 
 | Module | Primary Paradigm | Package Layout & Key Boundaries | Forbidden Anti-Patterns |
 | :--- | :--- | :--- | :--- |
-| **`voxelc-api`** | Pure JDK 25 Shared Contract Foundation (SPI + Value Objects + Zero-Alloc `NO_OP`) | `dev.voxelc.api` (external Mod/ShaderPack/Agent SPIs); `dev.voxelc.api.host` (internal cross-loader 4-Port); `dev.voxelc.api.contract` (`PackedTextureHandle`) | Importing LWJGL/Vulkan/JOML/SLF4J/MC/Fabric; public raw-`int` constructors on bit-packed handles; >600-line bridge files |
+| **`voxelc-api`** | Pure JDK 25 Shared Contract Foundation (SPI + Value Objects + Zero-Alloc `NO_OP`) | `dev.voxelc.api` (external Mod/ShaderPack/Agent SPIs); `dev.voxelc.api.host` (internal cross-loader 4-Port); `dev.voxelc.api.contract` (`PackedTextureHandle`) | Importing LWJGL/Vulkan/JOML/SLF4J/MC/Fabric; public raw-`int` constructors on bit-packed handles; `>600` soft review / `>=800` hard CI bridge files |
 | **`voxelc-texture`** | Stateless Offline Processing Pipeline (Pure Stages + Immutable Artifacts + Cache Port) | Depends only on `voxelc-api` + `lwjgl-ktx`/`lwjgl-core` + SLF4J; pure batch/progressive stages | Depending on Vulkan, VMA, JOML, Minecraft, Fabric, or `voxelc-core`; coupling to live GPU runtime state |
 | **`voxelc-shader-compiler`** | Compiler Frontend/Backend Adapter + Virtual Overlay + Immutable Artifacts | `io.github.refux.slang` strictly confined to `dev.voxelc.compiler.backend.refux` | Depending on Vulkan, LWJGL, JOML, Minecraft, `voxelc-api`, `voxelc-core`, `voxelc-texture`, or `voxelc-adapter` |
 | **`voxelc-core` (Java)** | Declarative `RenderGraph` + DOD Layouts/Arenas + Immutable Request DTOs | Programs against `dev.voxelc.api.host` (`VulkanHostGraphicsPort`); unifies World/Sky/Hand execution via `RenderGraphExecutor`; centralizes Sync2 barriers in `VulkanSync2` | Importing MC/Fabric/Renderpearl/`voxelc-adapter`/`voxelc-texture`/`voxelc-agent`/`refux.slang`; bypassing `VulkanSync2`; telescoping 15–65 arg constructors; 0-caller dead abstractions |

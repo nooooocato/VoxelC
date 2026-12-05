@@ -4,6 +4,7 @@ import dev.voxelc.core.layout.PrimId;
 import dev.voxelc.core.layout.SectionMetaLayout;
 import dev.voxelc.core.vulkan.compute.SectionSortOrder;
 import java.nio.ByteBuffer;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -33,6 +34,13 @@ public final class VmaRegionArena implements SectionSortOrder.ResidentSectionSou
     ) {
     }
 
+    private enum EvictionPoolKind {
+        SECTION_SLOT,
+        VOXEL_QUADS,
+        GENERAL_QUADS
+    }
+
+    private static final int MAX_EVICTIONS_PER_ALLOC = 128;
     private static final long HIGH_WATER_PERCENT = 92L;
 
     private final ArenaPoolBackend backend;
@@ -81,7 +89,7 @@ public final class VmaRegionArena implements SectionSortOrder.ResidentSectionSou
                 return null;
             }
             sectionSlot = allocatePoolWithEviction(
-                    ArenaPoolEvictionSupport.EvictionPoolKind.SECTION_SLOT, 1, key,
+                    EvictionPoolKind.SECTION_SLOT, 1, key,
                     incomingInFrustum, incomingDist, payload.inFrustumFn(), payload.chebyshevDistFn());
             if (sectionSlot < 0 || sectionSlot >= PrimId.MAX_RESIDENT_SECTIONS) {
                 return null;
@@ -89,7 +97,7 @@ public final class VmaRegionArena implements SectionSortOrder.ResidentSectionSou
         }
 
         int voxelOffset = allocatePoolWithEviction(
-                ArenaPoolEvictionSupport.EvictionPoolKind.VOXEL_QUADS, payload.voxelQuadCount(), key,
+                EvictionPoolKind.VOXEL_QUADS, payload.voxelQuadCount(), key,
                 incomingInFrustum, incomingDist, payload.inFrustumFn(), payload.chebyshevDistFn());
         if (voxelOffset < 0) {
             rollbackSlotOnFailure(existing, key, sectionSlot);
@@ -97,7 +105,7 @@ public final class VmaRegionArena implements SectionSortOrder.ResidentSectionSou
         }
 
         int generalOffset = allocatePoolWithEviction(
-                ArenaPoolEvictionSupport.EvictionPoolKind.GENERAL_QUADS, payload.generalQuadCount(), key,
+                EvictionPoolKind.GENERAL_QUADS, payload.generalQuadCount(), key,
                 incomingInFrustum, incomingDist, payload.inFrustumFn(), payload.chebyshevDistFn());
         if (generalOffset < 0) {
             voxelQuadAllocator.free(voxelOffset, payload.voxelQuadCount());
@@ -168,7 +176,7 @@ public final class VmaRegionArena implements SectionSortOrder.ResidentSectionSou
     }
 
     private int allocatePoolWithEviction(
-            ArenaPoolEvictionSupport.EvictionPoolKind poolKind,
+            EvictionPoolKind poolKind,
             int requestedCount,
             SectionKey protectedKey,
             boolean incomingInFrustum,
@@ -176,17 +184,70 @@ public final class VmaRegionArena implements SectionSortOrder.ResidentSectionSou
             Predicate<SectionKey> inFrustumFn,
             ToIntFunction<SectionKey> chebyshevDistFn
     ) {
-        return ArenaPoolEvictionSupport.allocatePoolWithEviction(
-                poolKind, requestedCount, protectedKey, incomingInFrustum, incomingDist,
-                inFrustumFn, chebyshevDistFn, sectionSlotAllocator, voxelQuadAllocator,
-                generalQuadAllocator, tracker, poolWriter);
+        RegionArenaAllocator allocator = switch (poolKind) {
+            case SECTION_SLOT -> sectionSlotAllocator;
+            case VOXEL_QUADS -> voxelQuadAllocator;
+            case GENERAL_QUADS -> generalQuadAllocator;
+        };
+        int offset = allocator.allocate(requestedCount);
+        if (offset >= 0 || requestedCount > allocator.capacity()) {
+            return offset;
+        }
+
+        List<ArenaEvictionHelper.ResidentCandidate<SectionKey>> candidates =
+                new ArrayList<>(Math.min(tracker.size(), 1024));
+        ToIntFunction<ResidentSection> contributionFn = switch (poolKind) {
+            case SECTION_SLOT -> _ -> 1;
+            case VOXEL_QUADS -> ResidentSection::voxelQuadCount;
+            case GENERAL_QUADS -> ResidentSection::generalQuadCount;
+        };
+        long totalEvictableSlots = tracker.collectEvictionCandidates(
+                contributionFn, protectedKey, incomingInFrustum, incomingDist,
+                inFrustumFn, chebyshevDistFn, candidates);
+
+        if (candidates.isEmpty() || (long) allocator.freeSlots() + totalEvictableSlots < requestedCount) {
+            return -1;
+        }
+
+        candidates.sort(ArenaEvictionHelper.evictionOrder());
+        int limit = Math.min(candidates.size(), MAX_EVICTIONS_PER_ALLOC);
+        for (int i = 0; i < limit; i++) {
+            int mergedSpan = evictSectionAndMeasurePool(candidates.get(i).key(), poolKind);
+            if (mergedSpan >= requestedCount) {
+                offset = allocator.allocate(requestedCount);
+                if (offset >= 0) {
+                    return offset;
+                }
+            }
+        }
+        return -1;
     }
 
     /** Evicts a resident section, freeing its quad and section slots and zeroing its 64B {@code SectionMeta}. */
     public boolean evictSection(SectionKey key) {
-        return ArenaPoolEvictionSupport.evictSectionAndMeasurePool(
-                key, null, sectionSlotAllocator, voxelQuadAllocator,
-                generalQuadAllocator, tracker, poolWriter) >= 0;
+        return evictSectionAndMeasurePool(key, null) >= 0;
+    }
+
+    private int evictSectionAndMeasurePool(SectionKey key, EvictionPoolKind measuredPool) {
+        ResidentSection removed = tracker.removeResident(key);
+        if (removed == null) {
+            return -1;
+        }
+        int voxelMerged = voxelQuadAllocator.freeAndMergedLength(
+                removed.voxelQuadOffset(), removed.voxelQuadCount());
+        int generalMerged = generalQuadAllocator.freeAndMergedLength(
+                removed.generalQuadOffset(), removed.generalQuadCount());
+        int slotMerged = sectionSlotAllocator.freeAndMergedLength(removed.sectionSlot(), 1);
+        poolWriter.zeroSectionMetaSlot(removed.sectionSlot());
+
+        if (measuredPool == null) {
+            return 0;
+        }
+        return switch (measuredPool) {
+            case SECTION_SLOT -> slotMerged;
+            case VOXEL_QUADS -> voxelMerged;
+            case GENERAL_QUADS -> generalMerged;
+        };
     }
 
     /** Evicts all resident sections failing the Spec 4.2 retention policy. */

@@ -386,6 +386,7 @@ public final class ProductionRenderGraphBuilder {
         Map<EngineGraphResource, ResourceAccessMode> overrides = new EnumMap<>(EngineGraphResource.class);
         overrides.put(EngineGraphResource.OUT_COLOR, ResourceAccessMode.READ_WRITE_STORAGE);
         overrides.put(EngineGraphResource.OUT_DEPTH, ResourceAccessMode.READ_WRITE_STORAGE);
+        overrides.put(EngineGraphResource.CLOUD_LAYER, ResourceAccessMode.WRITE_STORAGE);
         return fromComputePass(id, RenderStageId.DEFERRED_LIGHTING, HookPoint.REPLACE, 10, true,
                 DispatchRule.FullScreen8x8.INSTANCE, ComputePassId.ENV_SKY_CLOUDS,
                 VulkanTimestampProfiler.Pass.ENV_SKY_CLOUDS, overrides, List.of());

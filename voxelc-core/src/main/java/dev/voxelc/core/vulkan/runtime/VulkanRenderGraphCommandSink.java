@@ -9,6 +9,7 @@ import dev.voxelc.core.rendergraph.Sync2BarrierEmitter;
 import dev.voxelc.core.telemetry.VulkanTimestampProfiler;
 import dev.voxelc.core.vulkan.compute.ComputePassId;
 import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.nio.IntBuffer;
 import org.lwjgl.system.MemoryStack;
 import org.lwjgl.vulkan.VK10;
@@ -24,6 +25,8 @@ import org.lwjgl.vulkan.VkImageSubresourceRange;
 final class VulkanRenderGraphCommandSink implements RenderGraphCommandSink {
 
     private final Sync2BarrierEmitter barrierEmitter = new Sync2BarrierEmitter();
+    private final ByteBuffer frameUniformsUploadScratch =
+            ByteBuffer.allocateDirect(FrameUniformsLayout.BYTE_SIZE).order(ByteOrder.LITTLE_ENDIAN);
     private VulkanFrameExecutor.FrameRecordContext ctx;
     private ByteBuffer frameUniformsBytes;
     private ByteBuffer shadingUniformsBytes;
@@ -71,6 +74,7 @@ final class VulkanRenderGraphCommandSink implements RenderGraphCommandSink {
                         case CUTOUT_ALPHA_MASKS -> ctx.runtime().poolBufferHandle(ArenaPoolId.CUTOUT_ALPHA_MASK);
                         case DYNAMIC_ANIM_FRAMES -> ctx.runtime().poolBufferHandle(ArenaPoolId.DYNAMIC_ANIM_FRAME);
                         case HIZ_PYRAMID -> vr.images().hizPyramid().image();
+                        case CLOUD_LAYER -> vr.images().cloudLayer() != null ? vr.images().cloudLayer().image() : 0L;
                         case OUT_COLOR -> ctx.target().colorImage();
                         case OUT_DEPTH -> ctx.target().depthImage();
                         case BLOCK_ATLAS, LIGHTMAP -> 0L;
@@ -145,7 +149,8 @@ final class VulkanRenderGraphCommandSink implements RenderGraphCommandSink {
         VmaVulkanRuntime runtime = ctx.runtime();
         if (!isHand) {
             hadPendingUploads = runtime.flushPendingUploads(ctx.cmd(), runtime.activeFrameIndex());
-            runtime.writeBufferOrUpdate(ctx.cmd(), runtime.activeFrameUniforms(), 0L, frameUniformsBytes);
+            ByteBuffer patchedFrame = patchCloudLayerFlag(frameUniformsBytes, dispatchSkyClouds);
+            runtime.writeBufferOrUpdate(ctx.cmd(), runtime.activeFrameUniforms(), 0L, patchedFrame);
             runtime.writeBufferOrUpdate(ctx.cmd(), runtime.activeShadingUniforms(), 0L, shadingUniformsBytes);
             if (dispatchSkyClouds) {
                 runtime.writeBufferOrUpdate(ctx.cmd(), runtime.activeSkyCloudUniforms(), 0L, skyCloudUniformsBytes);
@@ -156,6 +161,19 @@ final class VulkanRenderGraphCommandSink implements RenderGraphCommandSink {
             runtime.writeBufferOrUpdate(ctx.cmd(), runtime.activeHandShadingUniforms(), 0L, shadingUniformsBytes);
         }
         runtime.markViewportImagesInitialized();
+    }
+
+    private ByteBuffer patchCloudLayerFlag(ByteBuffer src, boolean cloudLayerActive) {
+        frameUniformsUploadScratch.clear();
+        frameUniformsUploadScratch.put(src.duplicate());
+        int flagOff = FrameUniformsLayout.OFFSET_BIN_AND_DEBUG + 8;
+        int rawFlags = frameUniformsUploadScratch.getInt(flagOff);
+        int patchedFlags = cloudLayerActive
+                ? (rawFlags | FrameUniformsLayout.FRAME_FLAG_CLOUD_LAYER_ACTIVE)
+                : (rawFlags & ~FrameUniformsLayout.FRAME_FLAG_CLOUD_LAYER_ACTIVE);
+        frameUniformsUploadScratch.putInt(flagOff, patchedFlags);
+        frameUniformsUploadScratch.flip();
+        return frameUniformsUploadScratch;
     }
 
     @Override

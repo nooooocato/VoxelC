@@ -368,17 +368,21 @@ public final class VmaVulkanRuntime implements ArenaPoolBackend, AutoCloseable {
                 return current;
             }
             GpuImage oldHiz = current.images().hizPyramid();
+            GpuImage oldCloud = current.images().cloudLayer();
             GpuImage oldColor = current.images().overlayColor();
             GpuImage oldDepth = current.images().overlayDepth();
             retiredViewportResources.retire(() -> {
                 destroyImage(oldHiz);
+                destroyImage(oldCloud);
                 destroyImage(oldColor);
                 destroyImage(oldDepth);
             }, frameIndex);
             GpuImage newHiz = createImageWithViews(
                     VK10.VK_FORMAT_R32_SFLOAT, width, height, viewSizing.hiZMipCount(), effectiveMinmax);
+            GpuImage newCloud = createImageWithViews(
+                    VK10.VK_FORMAT_R32G32_UINT, width, height, 1, false);
             activeHiZSamplerMinmax = effectiveMinmax;
-            viewportResources = current.withResizedView(viewSizing, newHiz);
+            viewportResources = current.withResizedView(viewSizing, newHiz, newCloud);
             viewportImagesInitialized = false;
             if (renderGraphExecutor != null) {
                 renderGraphExecutor.resetTracker();

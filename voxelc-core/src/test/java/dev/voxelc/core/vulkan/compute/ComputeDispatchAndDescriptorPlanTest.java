@@ -56,9 +56,9 @@ class ComputeDispatchAndDescriptorPlanTest {
         assertPassSchema(ComputePassId.HIZ_BUILD, 1, 0, 8, 24, false);
         assertPassSchema(ComputePassId.BLIT_VOXEL, 11, 2, 2, 0, true);
         assertPassSchema(ComputePassId.BLIT_GENERAL, 11, 2, 2, 0, true);
-        assertPassSchema(ComputePassId.ENV_SKY_CLOUDS, 3, 0, 2, 0, true);
+        assertPassSchema(ComputePassId.ENV_SKY_CLOUDS, 4, 0, 3, 0, true);
         assertPassSchema(ComputePassId.DEBUG_BLIT, 8, 1, 2, 0, false);
-        assertPassSchema(ComputePassId.RASTER_TRANSLUCENT, 15, 2, 2, 0, true);
+        assertPassSchema(ComputePassId.RASTER_TRANSLUCENT, 15, 2, 3, 0, true);
 
         assertTrue(ComputePassId.RASTER_LARRABEE.requireSubgroupSize32());
         assertTrue(ComputePassId.RASTER_LARRABEE_CUTOUT.requireSubgroupSize32());

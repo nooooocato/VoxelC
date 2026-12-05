@@ -58,7 +58,7 @@ final class VulkanFrameDescriptorBinder {
                 default -> false;
             };
             case STORAGE_IMAGE -> switch (name) {
-                case "uOutColor", "g_SceneColor", "uOutDepth", "g_SceneDepth",
+                case "uOutColor", "g_SceneColor", "uOutDepth", "g_SceneDepth", "uCloudLayer", "g_CloudLayer",
                      "srcMip", "dstMip0", "dstMip1", "dstMip2", "dstMip3", "dstMip4", "dstMip5", "dstMip6" -> true;
                 default -> false;
             };
@@ -129,6 +129,7 @@ final class VulkanFrameDescriptorBinder {
         return switch (name) {
             case "uOutColor", "g_SceneColor" -> ctx.target().colorView();
             case "uOutDepth", "g_SceneDepth" -> ctx.target().depthView();
+            case "uCloudLayer", "g_CloudLayer" -> ctx.vr().images().cloudLayer().fullView();
             case "srcMip" -> hiZMipView(ctx, hiZStage == 1 ? 4 : 0);
             case "dstMip0" -> hiZMipView(ctx, hiZStage == 1 ? 5 : 0);
             case "dstMip1" -> hiZMipView(ctx, hiZStage == 1 ? 6 : 1);

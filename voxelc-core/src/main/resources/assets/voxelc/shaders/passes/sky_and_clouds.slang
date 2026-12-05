@@ -12,8 +12,10 @@ import common.shading_common;
 [[vk::binding(0, 0)]] StructuredBuffer<FrameUniforms> uFrame;
 [[vk::binding(1, 0)]] StructuredBuffer<ShadingUniforms> uShading;
 [[vk::binding(2, 0)]] StructuredBuffer<SkyAndCloudUniforms> uSkyCloud;
-[[vk::binding(3, 0)]] RWTexture2D<float4> uOutColor;
-[[vk::binding(4, 0)]] RWTexture2D<float> uOutDepth;
+[[vk::binding(3, 0)]] StructuredBuffer<uint> uTileCounts;
+[[vk::binding(4, 0)]] RWTexture2D<float4> uOutColor;
+[[vk::binding(5, 0)]] RWTexture2D<float> uOutDepth;
+[[vk::binding(6, 0)]] RWTexture2D<uint2> uCloudLayer;
 
 [[vk::binding(0, 1)]] Sampler2D<float4> g_Textures[];
 
@@ -286,8 +288,9 @@ float3 evaluateEndSky(float3 rd, SkyAndCloudUniforms sky)
     return col;
 }
 
-float4 marchCloudLayer(float3 rd, float opaqueDist, SkyAndCloudUniforms sky, ShadingUniforms shading)
+float4 marchCloudLayer(float3 rd, float opaqueDist, SkyAndCloudUniforms sky, ShadingUniforms shading, out float cloudHitT)
 {
+    cloudHitT = 0.0;
     uint flags = asuint(sky.starFwdAndFlags.w);
     if ((flags & SKY_FLAG_CLOUDS_ENABLED) == 0u || sky.cloudColor.a <= 0.001 || sky.texSlots.z == SKY_NO_TEX_SLOT)
     {
@@ -336,6 +339,7 @@ float4 marchCloudLayer(float3 rd, float opaqueDist, SkyAndCloudUniforms sky, Sha
             return float4(0.0, 0.0, 0.0, 0.0);
         }
         float fogVal = saturate(tMin * rcp(max(shading.fogAndSky.y, 1.0)));
+        cloudHitT = tMin;
         return float4(sky.cloudColor.rgb, sky.cloudColor.a * (1.0 - fogVal));
     }
 
@@ -428,6 +432,7 @@ float4 marchCloudLayer(float3 rd, float opaqueDist, SkyAndCloudUniforms sky, Sha
     {
         return float4(0.0, 0.0, 0.0, 0.0);
     }
+    cloudHitT = hitT;
     float fogVal = saturate(hitT * rcp(max(shading.fogAndSky.y, 1.0)));
     return float4(sky.cloudColor.rgb * shade, sky.cloudColor.a * (1.0 - fogVal));
 }
@@ -442,9 +447,20 @@ void skyAndCloudsMain(uint3 tid : SV_DispatchThreadID)
 
     let width = frame.viewportAndTiles.x;
     let height = frame.viewportAndTiles.y;
-    let skyMode = asuint(sky.skyColorAndMode.w);
-    if (skyMode == SKY_MODE_DISABLED || tid.x >= width || tid.y >= height)
+    if (tid.x >= width || tid.y >= height)
     {
+        return;
+    }
+    let tileId = (tid.y >> 5u) * frame.viewportAndTiles.z + (tid.x >> 5u);
+    let totalTiles = frame.viewportAndTiles.z * frame.viewportAndTiles.w;
+    let hasTranslucentTile = uTileCounts[totalTiles + tileId] != 0u;
+    let skyMode = asuint(sky.skyColorAndMode.w);
+    if (skyMode == SKY_MODE_DISABLED)
+    {
+        if (hasTranslucentTile)
+        {
+            uCloudLayer[tid.xy] = uint2(0u, 0u);
+        }
         return;
     }
 
@@ -461,6 +477,10 @@ void skyAndCloudsMain(uint3 tid : SV_DispatchThreadID)
     let needsPixelWork = isSky || (cloudsEnabled && !opaqueCloserThanClouds);
     if (!WaveActiveAnyTrue(needsPixelWork) || !needsPixelWork)
     {
+        if (hasTranslucentTile)
+        {
+            uCloudLayer[tid.xy] = uint2(0u, 0u);
+        }
         return;
     }
 
@@ -469,15 +489,16 @@ void skyAndCloudsMain(uint3 tid : SV_DispatchThreadID)
     let rd = reconstructViewRay(sky.invCamRelViewProj, ndcXY, opaqueRevZ, hitCamRel);
     let opaqueDist = isSky ? kOpaqueSkyFallbackDist : length(hitCamRel);
 
+    var cloudHitT = 0.0;
     var cloud = float4(0.0, 0.0, 0.0, 0.0);
     if (cloudsEnabled)
     {
-        cloud = marchCloudLayer(rd, opaqueDist, sky, shading);
+        cloud = marchCloudLayer(rd, opaqueDist, sky, shading, cloudHitT);
     }
 
+    var skyRgb = shading.fogColor.rgb;
     if (isSky)
     {
-        var skyRgb = shading.fogColor.rgb;
         if (skyMode == SKY_MODE_OVERWORLD)
         {
             skyRgb = evaluateOverworldSky(rd, sky, shading);
@@ -486,14 +507,33 @@ void skyAndCloudsMain(uint3 tid : SV_DispatchThreadID)
         {
             skyRgb = evaluateEndSky(rd, sky);
         }
+    }
+
+    let cloudVisible = cloud.a > kMinAlphaVisible;
+    if (hasTranslucentTile)
+    {
+        if (isSky)
+        {
+            uOutColor[tid.xy] = float4(skyRgb, 1.0);
+        }
+        let cClip = mul(frame.camRelViewProj, float4(rd * cloudHitT, 1.0));
+        let cloudRevZ = clamp(cClip.z * rcp(max(cClip.w, kInvProjMinAbsW)), 0.0, 1.0);
+        uCloudLayer[tid.xy] = cloudVisible
+            ? uint2(asuint(cloudRevZ), packUnorm4x8Bits(cloud))
+            : uint2(0u, 0u);
+        return;
+    }
+
+    if (isSky)
+    {
         var bgColor = float4(skyRgb, 1.0);
-        if (cloud.a > kMinAlphaVisible)
+        if (cloudVisible)
         {
             bgColor.rgb = lerp(bgColor.rgb, cloud.rgb, cloud.a);
         }
         uOutColor[tid.xy] = bgColor;
     }
-    else if (cloud.a > kMinAlphaVisible)
+    else if (cloudVisible)
     {
         var prev = uOutColor[tid.xy];
         prev.rgb = lerp(prev.rgb, cloud.rgb, cloud.a);

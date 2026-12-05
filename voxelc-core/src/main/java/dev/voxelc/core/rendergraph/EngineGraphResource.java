@@ -57,6 +57,7 @@ public enum EngineGraphResource {
 
     // Images (persistent Hi-Z pyramid + external/imported targets & samplers)
     HIZ_PYRAMID("hiz_pyramid", CanonicalResource.ResourceKind.IMAGE, VK10.VK_FORMAT_R32_SFLOAT, true, true, false),
+    CLOUD_LAYER("uCloudLayer", CanonicalResource.ResourceKind.IMAGE, VK10.VK_FORMAT_R32G32_UINT, false, false, false),
     OUT_COLOR("uOutColor", CanonicalResource.ResourceKind.IMAGE, VK10.VK_FORMAT_R8G8B8A8_UNORM, false, false, true),
     OUT_DEPTH("uOutDepth", CanonicalResource.ResourceKind.IMAGE, VK10.VK_FORMAT_R32_SFLOAT, false, false, true),
     BLOCK_ATLAS("uBlockAtlas", CanonicalResource.ResourceKind.IMAGE, VK10.VK_FORMAT_R8G8B8A8_UNORM, true, true, true),
@@ -197,6 +198,7 @@ public enum EngineGraphResource {
         }
         map.put("g_SceneColor", OUT_COLOR);
         map.put("g_SceneDepth", OUT_DEPTH);
+        map.put("g_CloudLayer", CLOUD_LAYER);
         map.put("g_Lightmap", LIGHTMAP);
         return Collections.unmodifiableMap(map);
     }

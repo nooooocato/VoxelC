@@ -103,16 +103,17 @@ final class TranslucentShaderContractTest {
                 "passes/raster_translucent", "rasterTranslucentMain", ShaderStage.COMPUTE, ShaderCompileOptions.spirv15()));
         byte[] spirv = compiled.bytecode();
         var bindings = SpirvTestAssertions.extractDescriptorBindings(spirv);
-        assertTrue(bindings.size() <= 21
+        assertTrue(bindings.size() <= 22
                         && bindings.contains("0:17")
                         && bindings.contains("0:18")
+                        && bindings.contains("0:19")
                         && bindings.contains("1:0")
                         && bindings.contains("1:1")
                         && bindings.stream().noneMatch(b -> {
                             String[] parts = b.split(":");
-                            return "0".equals(parts[0]) && Integer.parseInt(parts[1]) >= 19;
+                            return "0".equals(parts[0]) && Integer.parseInt(parts[1]) >= 20;
                         }),
-                "raster_translucent must keep Dual-Tier descriptor bindings (<= 21 active from 0:0..0:18 + 1:0..1:1) without extra VRAM K-buffer bindings, got " + bindings);
+                "raster_translucent must keep Dual-Tier descriptor bindings (<= 22 active from 0:0..0:19 + 1:0..1:1) without extra VRAM K-buffer bindings, got " + bindings);
         assertTrue(SpirvTestAssertions.extractSpecConstantIds(spirv).contains(3),
                 "raster_translucent must emit SpecId 3 for kEnableDiagCounters");
     }

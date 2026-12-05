@@ -101,6 +101,7 @@ public record ViewportResourceSet(
      */
     public record ViewportImages(
             VmaVulkanRuntime.GpuImage hizPyramid,
+            VmaVulkanRuntime.GpuImage cloudLayer,
             VmaVulkanRuntime.GpuImage overlayColor,
             VmaVulkanRuntime.GpuImage overlayDepth
     ) {
@@ -179,13 +180,16 @@ public record ViewportResourceSet(
             VmaVulkanRuntime.GpuImage newOverlayDepth) {
         return new ViewportResourceSet(
                 sizing, worldBuffers, frameRings, skyAndHandRings,
-                new ViewportImages(images.hizPyramid(), newOverlayColor, newOverlayDepth));
+                new ViewportImages(images.hizPyramid(), images.cloudLayer(), newOverlayColor, newOverlayDepth));
     }
 
-    ViewportResourceSet withResizedView(ViewportSizing newSizing, VmaVulkanRuntime.GpuImage newHizPyramid) {
+    ViewportResourceSet withResizedView(
+            ViewportSizing newSizing,
+            VmaVulkanRuntime.GpuImage newHizPyramid,
+            VmaVulkanRuntime.GpuImage newCloudLayer) {
         return new ViewportResourceSet(
                 newSizing, worldBuffers, frameRings, skyAndHandRings,
-                new ViewportImages(newHizPyramid, null, null));
+                new ViewportImages(newHizPyramid, newCloudLayer, null, null));
     }
 
     static ViewportResourceSet allocate(
@@ -228,6 +232,8 @@ public record ViewportResourceSet(
                 new ViewportImages(
                         runtime.createImageWithViews(
                                 VK10.VK_FORMAT_R32_SFLOAT, width, height, viewSizing.hiZMipCount(), effectiveMinmax),
+                        runtime.createImageWithViews(
+                                VK10.VK_FORMAT_R32G32_UINT, width, height, 1, false),
                         null,
                         null));
     }
@@ -238,6 +244,7 @@ public record ViewportResourceSet(
         }
         ViewportImages imgs = vr.images();
         runtime.destroyImage(imgs.hizPyramid());
+        runtime.destroyImage(imgs.cloudLayer());
         runtime.destroyImage(imgs.overlayColor());
         runtime.destroyImage(imgs.overlayDepth());
         WorldComputeBuffers wb = vr.worldBuffers();

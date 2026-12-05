@@ -39,3 +39,7 @@
 - [x] Task: Phase Verification & Checkpoint (Refer to `conductor/workflow.md`) (`c9305f8`)
   - [x] 运行全 6 模块 `./gradlew build` 与 6 模块 `npx jscpd < 3%`
   - [x] 运行 `git status` 核验未触碰任何 `voxelc-adapter`、`*.slang` 或 `ComputePassId.java` 文件
+
+## Phase: Review Fixes
+
+- [x] Task: Apply review suggestions 2123e3e

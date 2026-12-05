@@ -292,10 +292,9 @@ public final class DynamicVertexConsumer {
 
     private int computeOverlayFlags() {
         int flags = extraOverlayFlags;
-        if (currentOverlayV == HURT_OVERLAY_V) {
+        if (currentOverlayV < 8) {
             flags |= GeneralQuadLayout.OVERLAY_HURT_FLASH;
-        }
-        if (currentOverlayU > 0) {
+        } else if (currentOverlayU > 0) {
             int intensity = Math.clamp(currentOverlayU, 0, 15);
             flags |= GeneralQuadLayout.OVERLAY_WHITE_FLASH | (intensity << 4);
         }

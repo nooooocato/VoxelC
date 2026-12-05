@@ -163,4 +163,49 @@ class MinecraftDynamicVertexConsumerTest {
         assertEquals(1, sync.lastDynamicQuadCount());
         assertEquals(GeneralQuadLayout.BYTE_SIZE, uploadedBytes.get());
     }
+
+    @Test
+    void encodesExactVanillaOverlayFlagsWithMutualExclusion() {
+        List<GeneralQuadLayout.GeneralQuad> emitted = new ArrayList<>();
+        DynamicQuadRingBuffer ring = new DynamicQuadRingBuffer((slot, src, len) -> { }, 64);
+        ring.beginFrame(3L);
+        MinecraftDynamicVertexConsumer consumer = new MinecraftDynamicVertexConsumer(
+                new DynamicVertexConsumer(ring, emitted::add, null));
+
+        // 1. Hurt flash row (v < 8) must set OVERLAY_HURT_FLASH only, ignoring U (mutual exclusion).
+        emitUnitQuadWithOverlay(consumer, 15, 3);
+        int flags1 = GeneralQuadLayout.overlayFlags(emitted.getLast().auxFlags());
+        assertTrue((flags1 & GeneralQuadLayout.OVERLAY_HURT_FLASH) != 0);
+        assertEquals(0, flags1 & GeneralQuadLayout.OVERLAY_WHITE_FLASH);
+        assertEquals(0, GeneralQuadLayout.whiteFlashIntensity(emitted.getLast().auxFlags()));
+
+        // 2. Any row v < 8 (e.g. v = 0, u = 0) must set OVERLAY_HURT_FLASH.
+        emitUnitQuadWithOverlay(consumer, 0, 0);
+        int flags2 = GeneralQuadLayout.overlayFlags(emitted.getLast().auxFlags());
+        assertTrue((flags2 & GeneralQuadLayout.OVERLAY_HURT_FLASH) != 0);
+        assertEquals(0, flags2 & GeneralQuadLayout.OVERLAY_WHITE_FLASH);
+
+        // 3. TNT white flash (u = 15, v = 10) must set OVERLAY_WHITE_FLASH with intensity 15.
+        emitUnitQuadWithOverlay(consumer, 15, 10);
+        int flags3 = GeneralQuadLayout.overlayFlags(emitted.getLast().auxFlags());
+        assertEquals(0, flags3 & GeneralQuadLayout.OVERLAY_HURT_FLASH);
+        assertTrue((flags3 & GeneralQuadLayout.OVERLAY_WHITE_FLASH) != 0);
+        assertEquals(15, GeneralQuadLayout.whiteFlashIntensity(emitted.getLast().auxFlags()));
+
+        // 4. NO_OVERLAY (0, 10) must set neither flag.
+        emitUnitQuadWithOverlay(consumer, 0, 10);
+        int flags4 = GeneralQuadLayout.overlayFlags(emitted.getLast().auxFlags());
+        assertEquals(0, flags4 & (GeneralQuadLayout.OVERLAY_HURT_FLASH | GeneralQuadLayout.OVERLAY_WHITE_FLASH));
+    }
+
+    private static void emitUnitQuadWithOverlay(MinecraftDynamicVertexConsumer consumer, int u, int v) {
+        consumer.beginBatch(
+                GeneralQuadLayout.LAYER_OPAQUE, GeneralQuadLayout.ALPHA_CUTOFF_NONE,
+                false, false, 0, 0, 0, null);
+        consumer.addVertex(0f, 0f, 0f).setUv1(u, v).setUv2(15 << 4, 15 << 4);
+        consumer.addVertex(1f, 0f, 0f).setUv1(u, v).setUv2(15 << 4, 15 << 4);
+        consumer.addVertex(1f, 1f, 0f).setUv1(u, v).setUv2(15 << 4, 15 << 4);
+        consumer.addVertex(0f, 1f, 0f).setUv1(u, v).setUv2(15 << 4, 15 << 4);
+        consumer.flushPendingVertex();
+    }
 }

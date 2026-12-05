@@ -95,12 +95,15 @@ public float3 applyDynamicOverlay(
     var result = color;
     if ((overlayFlags & 0x1u) != 0u)
     {
-        result = lerp(result, float3(1.0, 0.0, 0.0), 0.45);
+        // Exact MC 26.3 OverlayTexture hurt flash (v < 8): ARGB 0xB2FF0000 (a = 178/255 -> 77/255 toward red).
+        result = lerp(result, float3(1.0, 0.0, 0.0), 77.0 / 255.0);
     }
-    if ((overlayFlags & 0x2u) != 0u)
+    else if ((overlayFlags & 0x2u) != 0u)
     {
-        let intensity = float(whiteFlashIntensity & 0xFu) * (1.0 / 15.0);
-        result = lerp(result, float3(1.0, 1.0, 1.0), intensity);
+        // Exact MC 26.3 OverlayTexture white flash (v >= 8): aByte = floor((1 - (u/15)*0.75) * 255).
+        let u = float(whiteFlashIntensity & 0xFu);
+        let overlayAlpha = floor((1.0 - u * (0.75 / 15.0)) * 255.0) * (1.0 / 255.0);
+        result = lerp(float3(1.0, 1.0, 1.0), result, overlayAlpha);
     }
     if ((overlayFlags & 0x4u) != 0u)
     {

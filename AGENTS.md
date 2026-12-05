@@ -18,21 +18,26 @@ Read [conductor/index.md](conductor/index.md) and [conductor/architecture-paradi
 ## Binary Contract & Shared Layer Rules
 - Do not modify frozen `std430` GPU struct layouts (`shaders/common/v2_types.slang` and Java counterparts) or `shaders/common/` utilities without updating matching SPIR-V `ArrayStride` and Java serialization tests.
 - Avoid duplicating shader helpers, Vulkan compute dispatch boilerplate, or test doubles; place shared shader logic in `shaders/common/` and shared test doubles in `voxelc-core` `testFixtures` (`dev.voxelc.testutil.*`).
-- Maintain a **hard CI limit of `< 800` lines** per production Java and `shaders/common/*.slang` file (enforced by `ArchitectureBoundaryGuardTest`) and a **Code Review soft warning at `> 600` lines**; refactor multi-responsibility files exceeding 600 lines into cohesive classes/packages rather than artificially splitting single-purpose collaborators.
+- Do **not** enforce a hard CI file line-count limit and do **not** split cohesive single-purpose classes/shaders into companion helper files just to hit a line cap. Files `>= 800` lines (and `600–799` watchlist) are surfaced automatically in `build/reports/atlas/large-files.md` as a **soft review warning** for `conductor-review`.
 
 ## Shader & Language Conventions
 - Java code follows [conductor/code_styleguides/java.md](conductor/code_styleguides/java.md) (JDK 25).
 - Slang shaders (`.slang`) follow the `slang-shader-engineer` skill conventions.
 - Web Inspector assets follow [conductor/code_styleguides/javascript.md](conductor/code_styleguides/javascript.md).
 
-## Verification & Quality Gates
-- Run `./gradlew test` (or `./gradlew build`) before committing; all GPU-free tests must pass.
-- Keep Java + Slang duplication below 3%:
-  ```bash
-  npx jscpd voxelc-api voxelc-texture voxelc-shader-compiler voxelc-core voxelc-adapter voxelc-agent --format java,hlsl --formats-exts "java:java;hlsl:slang,hlsl" --min-lines 10 --min-tokens 50 --threshold 3
-  ```
+## Dynamic Global Context & 5-Tier Verification
+- **Dynamic Repo Atlas (`L4`)**: Before starting a feature, refactor, or review, run `./gradlew repoAtlas` and inspect `build/reports/atlas/index.md` (RenderGraph DAG, 15-struct GPU ABI table, Slang imports, ArchUnit intra-module cycle radar, PMD 7 complexity hotspots, Git churn/co-change pairs, and `>= 800`-line soft review watchlist).
+- **5-Tier Testing Cadence** (details in [conductor/workflow.md](conductor/workflow.md)):
+  - `L0`: `./gradlew fastTest` — fast pure-Java unit loop (excludes Slang compile & GPU).
+  - `L1`: `./gradlew contractTest` — SPIR-V 1.5, Binding + field-level `OpMemberDecorate Offset` parity (`ShaderStructLayoutParityTest`), `ShaderStaticMetricsReportTest`, and `ArchitectureBoundaryGuardTest`.
+  - `L2`: `./gradlew integrationTest` — multi-component integration, `ThreadMXBean` zero-alloc audits, and `-Dorg.lwjgl.util.DebugAllocator=true`.
+  - `L3`: `./gradlew gpuSmoke` (headless Vulkan + `VK_LAYER_KHRONOS_validation` + live ISA + VMA zero-leak) and `./gradlew :voxelc-adapter:runClientVvl` + `./gradlew liveGpuCheck`.
+  - Full GPU-free pre-commit gate: `./gradlew build repoAtlas` + 6-module `jscpd` `< 3%`:
+    ```bash
+    npx jscpd voxelc-api voxelc-texture voxelc-shader-compiler voxelc-core voxelc-adapter voxelc-agent --format java,hlsl --formats-exts "java:java;hlsl:slang,hlsl" --min-lines 10 --min-tokens 50 --threshold 3 --reporters console,json --output build/reports/jscpd
+    ```
 - Never commit machine-local paths (such as local `JAVA_HOME`), secrets, or Minecraft proprietary assets.
-- Use `DebugViewMode` / real-GPU `./gradlew :voxelc-adapter:runClient` (and Nsight Graphics where available) for local rendering validation.
+- Use `DebugViewMode` / real-GPU `./gradlew :voxelc-adapter:runClientWithAgent` (or `runClientVvl`, and Nsight Graphics where available) for local rendering validation.
 
 ## Shader Static Analysis, Regression Prevention, and Optimization Principles
 - **Three-Tier Analysis & Regression Prevention Workflow (Capture-Free First)**:

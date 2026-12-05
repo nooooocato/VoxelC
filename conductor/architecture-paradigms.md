@@ -33,16 +33,16 @@
 5. **Vertical Slice Evolution Discipline (Zero "Architectural Bonsai")**
    - Every newly introduced abstraction MUST be wired into the live production path and retire the legacy path it replaces within the same campaign. Zero-caller production abstractions and permanent `@Deprecated` compatibility shims are forbidden (except explicitly documented paused-track staging classes listed in Section 5).
 
-6. **Automated CI Fitness Functions vs. Code Review Discipline**
-   - **Hard CI Gate (`ArchitectureBoundaryGuardTest` & Quality Gates)**:
+6. **Automated CI Fitness Functions vs. Observational Repo Atlas & Code Review Discipline**
+   - **Hard CI Gates (`build` / `contractTest` / `integrationTest` & Quality Gates)**:
      - Comment- and string/text-block-stripped AST/token import isolation across all 6 modules (`src/main`, `src/client`, `src/test`, `src/testFixtures`).
      - `com.mojang.renderpearl.backend.vulkan.*` confined strictly to `dev.voxelc.adapter.backend.vulkan` (`HostGraphicsPort` impl + tests) and `@Mixin`/`@Accessor` types in `dev.voxelc.adapter.mixin` (required by SpongePowered Mixin).
      - Direct `vkCmdPipelineBarrier2` / `vkCmdPipelineBarrier2KHR` / `VK10.vkCmdPipelineBarrier` calls prohibited anywhere outside `VulkanSync2` (and `Sync2BarrierEmitter`).
-     - SPIR-V descriptor & `OpName` parity (`ShaderDescriptorBindingParityTest`), static shader budgets (`ShaderStaticMetricsReportTest`: `0/0` register spills, offline `ptxas <= 76` for hot passes), production Java and `shaders/common/*.slang` file size `< 800` lines (`ArchitectureBoundaryGuardTest`), and 6-module duplication (`npx jscpd < 3%`).
-   - **Code Review Guardrails (Soft Rules)**:
-     - Treat `> 600` lines on Java and Slang common source files as a soft Code Review warning; split god classes into cohesive packages without over-fragmenting single-purpose helpers.
-     - Prohibit mutable `static` global state in business/render classes and copy-pasted multi-pass executors.
-     - Target live Vulkan driver ISA (`/api/shader-isa`) `<= 64` VGPRs where practical without spilling.
+     - SPIR-V descriptor & `OpName` parity (`ShaderDescriptorBindingParityTest`), field-level `OpMemberDecorate Offset` + `ArrayStride` parity (`ShaderStructLayoutParityTest`), static shader budgets (`ShaderStaticMetricsReportTest`: `0/0` register spills, offline `ptxas <= 76` for hot passes), `ThreadMXBean` `0 B` hot-path allocation & `DebugAllocator` zero-leak checks (`integrationTest`), and 6-module duplication (`npx jscpd < 3%`).
+   - **Observational Repo Atlas & Code Review Radar (`./gradlew repoAtlas`, Non-Blocking)**:
+     - Files `>= 800` lines (plus `600–799` watchlist) are surfaced in `build/reports/atlas/large-files.md` as a **soft review warning** for `conductor-review` (never a hard CI failure, preventing artificial companion-class splitting).
+     - PMD 7 design complexity hotspots (`CognitiveComplexity`, `CyclomaticComplexity`, `ExcessiveParameterList`, `NPathComplexity`) and ArchUnit 1.4.1 intra-module package cycle radar (`arch-cycles.md`) run in observational mode to guide refactoring without blocking commits.
+     - Prohibit mutable `static` global state in business/render classes and copy-pasted multi-pass executors; target live Vulkan driver ISA (`/api/shader-isa` & `gpuSmoke`) `<= 64` VGPRs where practical without spilling.
 
 ---
 

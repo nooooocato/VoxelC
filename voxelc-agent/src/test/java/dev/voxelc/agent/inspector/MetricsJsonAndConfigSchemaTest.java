@@ -31,7 +31,7 @@ class MetricsJsonAndConfigSchemaTest {
         FrameTelemetryRecord offFrame = new FrameTelemetryRecord(
                 10L, DebugViewMode.OFF, 16.6667, 1.25,
                 0xFFFF, timings, counters, 2.5, 3.0,
-                1920, 1080, 100, 128, 0L, true, HardwareSnapshot.UNKNOWN
+                1920, 1080, 100, 128, 0L, 0, 0, 0L, true, HardwareSnapshot.UNKNOWN, 99, 22
         );
         String offJson = MetricsJsonSerializer.serializeMetricsPayload(
                 offFrame, List.of(offFrame), HardwareSnapshot.UNKNOWN);
@@ -40,16 +40,24 @@ class MetricsJsonAndConfigSchemaTest {
         assertTrue(offJson.contains("\"gpuSpanMs\":null"));
         assertTrue(offJson.contains("\"unattributedGpuMs\":null"));
         assertTrue(offJson.contains("\"heaviestTileId\":null"));
+        assertTrue(offJson.contains("\"dynamicQuadCount\":0"));
+        assertTrue(offJson.contains("\"handQuadCount\":0"));
+        assertTrue(offJson.contains("\"samplerFilterMinmax\":false"));
 
         // Active mode with partial measurements: unmeasured pass & unset [15]/[16] -> null; tile 0 preserved
         timings[0] = 0.25;
         counters[16] = 0; // tile 0 is valid!
+        HardwareSnapshot minmaxHw = new HardwareSnapshot(
+                "NVIDIA GeForce RTX 4090", 0x10DE, "IMR_DISCRETE", "1.3.280",
+                128, 32, 49_152, 24L << 30, true, true, true, true, true,
+                16, 8, 256, 16, 8);
         FrameTelemetryRecord activeFrame = new FrameTelemetryRecord(
                 11L, DebugViewMode.SHADED, 0.0, 1.5,
                 1 << 0, timings, counters, 0.25, Double.NaN,
-                1920, 1080, 100, 128, 4096L, true, HardwareSnapshot.UNKNOWN
+                1920, 1080, 100, 128, 4096L, 0, 0, 0L, true, minmaxHw, 321, 64
         );
-        String activeJson = MetricsJsonSerializer.serializeSample(activeFrame);
+        String activeJson = MetricsJsonSerializer.serializeMetricsPayload(
+                activeFrame, List.of(activeFrame), minmaxHw);
         assertTrue(activeJson.contains("\"frameIntervalMs\":null"));
         assertTrue(activeJson.contains("\"gpuTotalMs\":0.25"));
         assertTrue(activeJson.contains("\"gpuSpanMs\":null"));
@@ -57,6 +65,9 @@ class MetricsJsonAndConfigSchemaTest {
         assertTrue(activeJson.contains("\"minActiveTileQuads\":null"));
         assertTrue(activeJson.contains("\"heaviestTileId\":0"));
         assertTrue(activeJson.contains("\"passTimingsMs\":[0.25,null,"));
+        assertTrue(activeJson.contains("\"dynamicQuadCount\":321"));
+        assertTrue(activeJson.contains("\"handQuadCount\":64"));
+        assertTrue(activeJson.contains("\"samplerFilterMinmax\":true"));
 
         // Unmeasured occupancy counters [15..19] when rasterCountersAvailable == false
         FrameTelemetryRecord noOccupancy = new FrameTelemetryRecord(

@@ -5,10 +5,13 @@ import dev.voxelc.api.ExecutableStatistic;
 import dev.voxelc.api.GpuOccupancyModel;
 import dev.voxelc.api.HardwareSnapshot;
 import dev.voxelc.api.InternalRepresentation;
+import dev.voxelc.api.PipelineCompileConfig;
 import dev.voxelc.api.PipelineExecutableReport;
 import dev.voxelc.api.ShaderInspectionSink;
 
 import java.util.List;
+import java.util.Map;
+import java.util.TreeMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 
 /**
@@ -18,6 +21,7 @@ import java.util.concurrent.CopyOnWriteArrayList;
 public final class ShaderIsaStore implements ShaderInspectionSink {
 
     private final CopyOnWriteArrayList<PipelineExecutableReport> reports = new CopyOnWriteArrayList<>();
+    private volatile PipelineCompileConfig compileConfig = PipelineCompileConfig.EMPTY;
 
     @Override
     public void publishReport(PipelineExecutableReport report) {
@@ -33,6 +37,20 @@ public final class ShaderIsaStore implements ShaderInspectionSink {
     @Override
     public void clearReports() {
         reports.clear();
+    }
+
+    @Override
+    public void publishCompileConfig(PipelineCompileConfig config) {
+        this.compileConfig = config != null ? config : PipelineCompileConfig.EMPTY;
+    }
+
+    /**
+     * Returns the most recently published {@link PipelineCompileConfig}.
+     *
+     * @return effective compile config, or {@link PipelineCompileConfig#EMPTY}
+     */
+    public PipelineCompileConfig compileConfig() {
+        return compileConfig;
     }
 
     /**
@@ -68,6 +86,8 @@ public final class ShaderIsaStore implements ShaderInspectionSink {
         StringBuilder sb = new StringBuilder(1024);
         sb.append("{\"archProfile\":\"").append(MetricsJsonSerializer.escapeJson(profile.id())).append('"');
         sb.append(",\"gpuName\":\"").append(MetricsJsonSerializer.escapeJson(hw.gpuName())).append('"');
+        sb.append(",\"compileConfig\":");
+        appendCompileConfigJson(sb, compileConfig);
         sb.append(",\"reports\":[");
         List<PipelineExecutableReport> snap = snapshot();
         for (int i = 0; i < snap.size(); i++) {
@@ -87,10 +107,21 @@ public final class ShaderIsaStore implements ShaderInspectionSink {
      */
     public String toTextDump() {
         List<PipelineExecutableReport> snap = snapshot();
-        if (snap.isEmpty()) {
+        PipelineCompileConfig cfg = compileConfig;
+        boolean hasConfig = cfg != null && !PipelineCompileConfig.EMPTY.equals(cfg);
+        if (snap.isEmpty() && !hasConfig) {
             return "; No pipeline executable reports captured yet.\n";
         }
         StringBuilder sb = new StringBuilder(1024);
+        if (cfg != null) {
+            sb.append("; CompileConfig: backendProfile=").append(cfg.backendProfile()).append('\n');
+            sb.append(";   compileMacros=").append(new TreeMap<>(cfg.compileMacros())).append('\n');
+            sb.append(";   specConstants=").append(new TreeMap<>(cfg.specConstants())).append("\n\n");
+        }
+        if (snap.isEmpty()) {
+            sb.append("; No pipeline executable reports captured yet.\n");
+            return sb.toString();
+        }
         for (PipelineExecutableReport r : snap) {
             sb.append("=== ").append(r.passName())
                     .append(" (").append(r.executableName())
@@ -183,5 +214,31 @@ public final class ShaderIsaStore implements ShaderInspectionSink {
                     .append(",\"byteLength\":").append(ir.data().length).append('}');
         }
         sb.append("]}");
+    }
+
+    static void appendCompileConfigJson(StringBuilder sb, PipelineCompileConfig cfg) {
+        PipelineCompileConfig resolved = cfg != null ? cfg : PipelineCompileConfig.EMPTY;
+        sb.append("{\"backendProfile\":\"").append(MetricsJsonSerializer.escapeJson(resolved.backendProfile())).append('"');
+        sb.append(",\"compileMacros\":");
+        appendStringMapJson(sb, resolved.compileMacros());
+        sb.append(",\"specConstants\":");
+        appendStringMapJson(sb, resolved.specConstants());
+        sb.append('}');
+    }
+
+    private static void appendStringMapJson(StringBuilder sb, Map<String, String> map) {
+        sb.append('{');
+        if (map != null && !map.isEmpty()) {
+            boolean first = true;
+            for (Map.Entry<String, String> e : new TreeMap<>(map).entrySet()) {
+                if (!first) {
+                    sb.append(',');
+                }
+                first = false;
+                sb.append('"').append(MetricsJsonSerializer.escapeJson(e.getKey())).append("\":\"")
+                        .append(MetricsJsonSerializer.escapeJson(e.getValue())).append('"');
+            }
+        }
+        sb.append('}');
     }
 }

@@ -95,7 +95,7 @@ public final class BottleneckClassifier {
     public static BottleneckKind classify(FrameTelemetryRecord record) {
         Objects.requireNonNull(record, "record");
         double clearMs = passOrZero(record, 0);
-        double quadSetupMs = passOrZero(record, 1) + passOrZero(record, 15);
+        double quadSetupMs = passOrZero(record, 1) + passOrZero(record, 13) + passOrZero(record, 15);
         double prefixSumMs = passOrZero(record, 2);
         double scatterMs = passOrZero(record, 3);
         double rasterLarrabeeMs = passOrZero(record, 4);
@@ -105,10 +105,12 @@ public final class BottleneckClassifier {
         double translucentMs = passOrZero(record, 9);
         double resolveMs = passOrZero(record, 10);
         double debugBlitMs = passOrZero(record, 11);
+        double transferMs = passOrZero(record, 14);
+        double envSkyCloudsMs = passOrZero(record, 17);
 
         double tileBinningMs = prefixSumMs + scatterMs;
-        double shadingMs = blitVoxelMs + blitGeneralMs + debugBlitMs;
-        double bandwidthMs = clearMs + shadingMs + resolveMs;
+        double shadingMs = blitVoxelMs + blitGeneralMs + debugBlitMs + envSkyCloudsMs;
+        double bandwidthMs = clearMs + shadingMs + resolveMs + transferMs;
         double rasterMs = quadSetupMs + rasterLarrabeeMs + phase2Ms + translucentMs;
 
         return classify(

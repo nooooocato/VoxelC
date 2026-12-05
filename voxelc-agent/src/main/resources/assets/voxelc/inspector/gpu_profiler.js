@@ -159,6 +159,43 @@ function getPassTimingMs(passName) {
   return typeof v === 'number' && Number.isFinite(v) ? v : null;
 }
 
+function formatCompileMap(obj) {
+  if (!obj || typeof obj !== 'object') {
+    return '-';
+  }
+  const entries = Object.entries(obj).sort(([a], [b]) => a.localeCompare(b));
+  return entries.length ? entries.map(([k, v]) => `${k}=${v}`).join(', ') : '-';
+}
+
+/**
+ * Returns the latest compileConfig object from /api/shader-isa or /api/gpu-profile.
+ * @return {?Object}
+ */
+function getLastCompileConfig() {
+  return (lastIsaPayload && lastIsaPayload.compileConfig) ||
+      (lastProfilePayload && lastProfilePayload.compileConfig) ||
+      null;
+}
+
+/**
+ * Renders effective BackendProfile, compile macros, and spec constants in the Hardware card.
+ */
+function renderCompileConfigSummary() {
+  const el = document.getElementById('hw-compile-config');
+  if (!el) {
+    return;
+  }
+  const cfg = getLastCompileConfig();
+  if (!cfg || !cfg.backendProfile || cfg.backendProfile === 'UNKNOWN') {
+    el.textContent = 'CompileConfig: waiting for compute pipeline build...';
+    return;
+  }
+  el.textContent =
+      `BackendProfile=${cfg.backendProfile} | ` +
+      `Macros[${formatCompileMap(cfg.compileMacros)}] | ` +
+      `Spec[${formatCompileMap(cfg.specConstants)}]`;
+}
+
 /**
  * Renders the combined ISA, occupancy, local-memory, and baseline diff table.
  */
@@ -166,6 +203,7 @@ function renderIsaTable() {
   const tbody = document.getElementById('gpu-isa-tbody');
   const meta = document.getElementById('gpu-prof-meta');
   const archSel = document.getElementById('gpu-arch-select');
+  renderCompileConfigSummary();
   if (!tbody) {
     return;
   }
@@ -176,7 +214,9 @@ function renderIsaTable() {
   if (meta) {
     const gpu = (lastIsaPayload && lastIsaPayload.gpuName) || 'unknown';
     const tool = (lastProfilePayload && lastProfilePayload.recommendedTool) || '';
-    meta.textContent = `${gpu} | active=${liveArch} | what-if=${selArch}` +
+    const cfg = getLastCompileConfig();
+    const profPart = cfg && cfg.backendProfile ? ` | profile=${cfg.backendProfile}` : '';
+    meta.textContent = `${gpu} | active=${liveArch} | what-if=${selArch}${profPart}` +
         (tool ? ` | ${tool}` : '');
   }
   if (!reports.length) {
@@ -388,4 +428,10 @@ function initGpuProfiler() {
   refreshGpuProfiler();
 }
 
-export {initGpuProfiler, refreshGpuProfiler, updateGpuProfilerMetrics};
+export {
+  getLastCompileConfig,
+  initGpuProfiler,
+  refreshGpuProfiler,
+  renderCompileConfigSummary,
+  updateGpuProfilerMetrics,
+};

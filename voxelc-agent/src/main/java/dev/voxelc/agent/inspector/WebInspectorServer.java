@@ -364,7 +364,8 @@ public final class WebInspectorServer implements AutoCloseable {
         MetricsSnapshot snap = metricsSupplier.get();
         String query = ex.getRequestURI().getRawQuery();
         if (query != null && query.contains("format=markdown")) {
-            byte[] bytes = GpuMicroarchAdvisor.toMarkdownReport(snap, shaderIsaStore.snapshot())
+            byte[] bytes = GpuMicroarchAdvisor.toMarkdownReport(
+                    snap, shaderIsaStore.snapshot(), shaderIsaStore.compileConfig())
                     .getBytes(StandardCharsets.UTF_8);
             ex.getResponseHeaders().set("Content-Type", "text/markdown; charset=utf-8");
             ex.getResponseHeaders().set("Content-Disposition", "attachment; filename=\"voxelc-gpu-triage.md\"");
@@ -375,7 +376,8 @@ public final class WebInspectorServer implements AutoCloseable {
             }
             return;
         }
-        sendJson(ex, 200, GpuMicroarchAdvisor.toJson(snap, shaderIsaStore.snapshot()));
+        sendJson(ex, 200, GpuMicroarchAdvisor.toJson(
+                snap, shaderIsaStore.snapshot(), shaderIsaStore.compileConfig()));
     }
 
     private static void sendJson(HttpExchange ex, int status, String json) throws IOException {

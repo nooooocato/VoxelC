@@ -1,8 +1,11 @@
 package dev.voxelc.agent.inspector;
 
 import dev.voxelc.api.ControlHostBridge;
+import dev.voxelc.api.DebugViewMode;
 import dev.voxelc.api.ExecutableStatistic;
+import dev.voxelc.api.FrameTelemetryRecord;
 import dev.voxelc.api.HardwareSnapshot;
+import dev.voxelc.api.PipelineCompileConfig;
 import dev.voxelc.api.PipelineExecutableReport;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
@@ -15,6 +18,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.TimeUnit;
 import javax.tools.JavaCompiler;
 import javax.tools.ToolProvider;
@@ -49,15 +53,36 @@ class LiveGpuCheckScriptTest {
             Method runMethod = scriptClass.getMethod("run", String[].class);
 
             ShaderIsaStore store = new ShaderIsaStore();
+            store.publishCompileConfig(new PipelineCompileConfig(
+                    "IMR_SSBO_MINMAX",
+                    Map.of("RASTER_BATCH_SIZE", "12", "TRANSLUCENT_BATCH_SIZE", "4"),
+                    Map.of("kHeavyTileChunkQuads", "256", "kEnableDiagCounters", "1")));
             HardwareSnapshot hw = new HardwareSnapshot(
                     "NVIDIA GeForce GTX 1070", 0x10DE, "IMR_DISCRETE", "1.4.312",
-                    15, 32, 49_152, 8L << 30, true, false, true, true,
-                    16, 8, 256, 8, 4);
+                    15, 32, 49_152, 8L << 30, true, false, true, true, true,
+                    16, 8, 256, 12, 4);
+            double[] timings = new double[FrameTelemetryRecord.PASS_COUNT];
+            timings[6] = 0.35;  // PHASE2
+            timings[7] = 0.80;  // BLIT_VOXEL
+            timings[9] = 0.45;  // TRANSLUCENT
+            timings[10] = 0.20; // RESOLVE
+            timings[13] = 0.12; // QUAD_SETUP_DYNAMIC
+            timings[14] = 0.08; // TRANSFER
+            timings[15] = 0.25; // QUAD_SETUP_GENERAL
+            timings[17] = 0.30; // ENV_SKY_CLOUDS
+            timings[18] = 0.15; // HAND_SUBFRAME
+            int measuredMask = (1 << 6) | (1 << 7) | (1 << 9) | (1 << 10)
+                    | (1 << 13) | (1 << 14) | (1 << 15) | (1 << 17) | (1 << 18);
+            FrameTelemetryRecord liveRecord = new FrameTelemetryRecord(
+                    42L, DebugViewMode.SHADED, 8.3333, 1.1, measuredMask, timings,
+                    new int[FrameTelemetryRecord.DIAGNOSTIC_COUNTER_COUNT],
+                    2.55, 2.95, 1920, 1080, 128, 128, 4096L, 2, 1, 80L,
+                    true, hw, 150, 32);
 
             try (WebInspectorServer server = new WebInspectorServer(
                     0,
                     ControlHostBridge.NO_OP,
-                    () -> new WebInspectorServer.MetricsSnapshot(null, List.of(), hw),
+                    () -> new WebInspectorServer.MetricsSnapshot(liveRecord, List.of(liveRecord), hw),
                     Runnable::run,
                     Duration.ofSeconds(5),
                     store)) {
@@ -92,6 +117,22 @@ class LiveGpuCheckScriptTest {
                 String okMd = Files.readString(okOut);
                 assertTrue(okMd.contains("96 / 0"));
                 assertTrue(okMd.contains("Dynamic PMU Triage Summary"));
+                assertTrue(okMd.contains("BackendProfile=IMR_SSBO_MINMAX"));
+                assertTrue(okMd.contains("samplerFilterMinmax=true"));
+                assertTrue(okMd.contains("**FPS**: `120.0 fps"));
+                assertTrue(okMd.contains("**gpuSpanMs**: `2.95`"));
+                assertTrue(okMd.contains("**unattributedGpuMs**: `0.4`"));
+                assertTrue(okMd.contains("**dynamicQuadCount**: `150` | **handQuadCount**: `32`"));
+                assertTrue(okMd.contains("## Per-Pass GPU Timings"));
+                assertTrue(okMd.contains("`BLIT_VOXEL`"));
+                assertTrue(okMd.contains("`TRANSLUCENT`"));
+                assertTrue(okMd.contains("`QUAD_SETUP_GENERAL`"));
+                assertTrue(okMd.contains("`QUAD_SETUP_DYNAMIC`"));
+                assertTrue(okMd.contains("`ENV_SKY_CLOUDS`"));
+                assertTrue(okMd.contains("`PHASE2`"));
+                assertTrue(okMd.contains("`RESOLVE`"));
+                assertTrue(okMd.contains("`TRANSFER`"));
+                assertTrue(okMd.contains("`HAND_SUBFRAME`"));
 
                 // Case B: Regression (RASTER_LARRABEE baseline 0B receives 16B -> 68719476752) -> exit 2
                 store.publishReport(new PipelineExecutableReport(

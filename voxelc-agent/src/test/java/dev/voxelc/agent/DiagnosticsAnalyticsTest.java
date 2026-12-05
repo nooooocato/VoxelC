@@ -76,6 +76,31 @@ class DiagnosticsAnalyticsTest {
     }
 
     @Test
+    void bottleneckClassifierAccountsForDynamicSetupTransferAndSkyCloudsPasses() {
+        double[] dynTimings = new double[FrameTelemetryRecord.PASS_COUNT];
+        dynTimings[13] = 5.0; // QUAD_SETUP_DYNAMIC -> rasterMs -> GPU_COMPUTE (> 0.40 * 10)
+        int[] counters = new int[FrameTelemetryRecord.DIAGNOSTIC_COUNTER_COUNT];
+        FrameTelemetryRecord dynFrame = new FrameTelemetryRecord(
+                1L, DebugViewMode.SHADED, 16.0, 1.0, 1 << 13, dynTimings, counters,
+                10.0, 10.5, 1920, 1080, 10, 10, 0L, true, HardwareSnapshot.UNKNOWN);
+        assertEquals(BottleneckClassifier.BottleneckKind.GPU_COMPUTE, BottleneckClassifier.classify(dynFrame));
+
+        double[] transferTimings = new double[FrameTelemetryRecord.PASS_COUNT];
+        transferTimings[14] = 6.0; // TRANSFER -> bandwidthMs (> 0.55 * 10 && > rasterMs + shadingMs)
+        FrameTelemetryRecord transferFrame = new FrameTelemetryRecord(
+                2L, DebugViewMode.SHADED, 16.0, 1.0, 1 << 14, transferTimings, counters,
+                10.0, 10.5, 1920, 1080, 10, 10, 0L, true, HardwareSnapshot.UNKNOWN);
+        assertEquals(BottleneckClassifier.BottleneckKind.MEMORY_BANDWIDTH, BottleneckClassifier.classify(transferFrame));
+
+        double[] skyTimings = new double[FrameTelemetryRecord.PASS_COUNT];
+        skyTimings[17] = 5.0; // ENV_SKY_CLOUDS -> shadingMs -> GPU_COMPUTE (since bandwidthMs=5.0 <= 5.5)
+        FrameTelemetryRecord skyFrame = new FrameTelemetryRecord(
+                3L, DebugViewMode.SHADED, 16.0, 1.0, 1 << 17, skyTimings, counters,
+                10.0, 10.5, 1920, 1080, 10, 10, 0L, true, HardwareSnapshot.UNKNOWN);
+        assertEquals(BottleneckClassifier.BottleneckKind.GPU_COMPUTE, BottleneckClassifier.classify(skyFrame));
+    }
+
+    @Test
     void bandwidthEstimatorMatchesActiveInactiveFormulasAnd50UsFloor() {
         FrameTelemetryRecord active = sampleFrame(1, DebugViewMode.SHADED, 16.0, 1.0, 2.0, 2.0, 0, true);
         BandwidthEstimator.BandwidthEstimate est = BandwidthEstimator.estimate(active);

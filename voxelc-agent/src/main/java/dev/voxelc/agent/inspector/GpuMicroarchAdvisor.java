@@ -5,13 +5,17 @@ import dev.voxelc.api.DriverIsaMetrics;
 import dev.voxelc.api.FrameTelemetryRecord;
 import dev.voxelc.api.GpuOccupancyModel;
 import dev.voxelc.api.HardwareSnapshot;
+import dev.voxelc.api.PipelineCompileConfig;
 import dev.voxelc.api.PipelineExecutableReport;
 
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
+import java.util.TreeMap;
 
 /**
  * Runtime GPU microarchitecture &amp; dynamic PMU triage advisor combining live telemetry
@@ -21,6 +25,15 @@ import java.util.Map;
  */
 public final class GpuMicroarchAdvisor {
 
+    private static final String TIMESTAMP_ONLY_LIMITER = "Timestamp-Only";
+
+    private static final List<String> NON_ISA_TIMED_PASSES = List.of(
+            "PHASE2",
+            "RESOLVE",
+            "TRANSFER",
+            "HAND_SUBFRAME"
+    );
+
     private static final Map<String, Integer> PASS_TIMING_ORDINAL = Map.ofEntries(
             Map.entry("CLEAR", 0),
             Map.entry("QUAD_SETUP", 1),
@@ -28,13 +41,17 @@ public final class GpuMicroarchAdvisor {
             Map.entry("TILE_SCATTER", 3),
             Map.entry("RASTER_LARRABEE", 4),
             Map.entry("HIZ_BUILD", 5),
+            Map.entry("PHASE2", 6),
             Map.entry("BLIT_VOXEL", 7),
             Map.entry("BLIT_GENERAL", 8),
             Map.entry("RASTER_TRANSLUCENT", 9),
+            Map.entry("RESOLVE", 10),
             Map.entry("DEBUG_BLIT", 11),
             Map.entry("QUAD_SETUP_DYNAMIC", 13),
+            Map.entry("TRANSFER", 14),
             Map.entry("QUAD_SETUP_GENERAL", 15),
-            Map.entry("ENV_SKY_CLOUDS", 17)
+            Map.entry("ENV_SKY_CLOUDS", 17),
+            Map.entry("HAND_SUBFRAME", 18)
     );
 
     /**
@@ -72,8 +89,23 @@ public final class GpuMicroarchAdvisor {
             String recommendedTool,
             List<PassProfileRow> passes,
             List<PassProfileRow> topHotPasses,
-            List<PmuRiskSignal> signals
+            List<PmuRiskSignal> signals,
+            PipelineCompileConfig compileConfig
     ) {
+        public ProfileSnapshot {
+            compileConfig = compileConfig != null ? compileConfig : PipelineCompileConfig.EMPTY;
+        }
+
+        public ProfileSnapshot(
+                HardwareSnapshot hardware,
+                GpuOccupancyModel.ArchProfile archProfile,
+                String recommendedTool,
+                List<PassProfileRow> passes,
+                List<PassProfileRow> topHotPasses,
+                List<PmuRiskSignal> signals
+        ) {
+            this(hardware, archProfile, recommendedTool, passes, topHotPasses, signals, PipelineCompileConfig.EMPTY);
+        }
     }
 
     private GpuMicroarchAdvisor() {
@@ -86,6 +118,18 @@ public final class GpuMicroarchAdvisor {
             WebInspectorServer.MetricsSnapshot metrics,
             List<PipelineExecutableReport> reports
     ) {
+        return analyze(metrics, reports, PipelineCompileConfig.EMPTY);
+    }
+
+    /**
+     * Evaluates the current runtime snapshot, captured pipeline executable reports, and compile config
+     * into a structured profile.
+     */
+    public static ProfileSnapshot analyze(
+            WebInspectorServer.MetricsSnapshot metrics,
+            List<PipelineExecutableReport> reports,
+            PipelineCompileConfig compileConfig
+    ) {
         HardwareSnapshot hw = (metrics != null && metrics.hardware() != null)
                 ? metrics.hardware()
                 : HardwareSnapshot.UNKNOWN;
@@ -95,23 +139,37 @@ public final class GpuMicroarchAdvisor {
         String tool = recommendProfilerTool(hw);
 
         List<PassProfileRow> rows = new ArrayList<>();
+        Set<String> seenPasses = new HashSet<>();
         if (reports != null) {
             for (PipelineExecutableReport r : reports) {
                 DriverIsaMetrics m = DriverIsaMetrics.fromReport(r);
                 GpuOccupancyModel.OccupancyResult occ = m.computeOccupancy(profile);
                 double ms = measuredPassMs(latest, m.passName());
                 rows.add(new PassProfileRow(m.passName(), ms, m, occ));
+                seenPasses.add(m.passName().toUpperCase(Locale.ROOT));
             }
         }
 
-        List<PassProfileRow> hotPasses = rows.stream()
+        List<PassProfileRow> hotCandidates = new ArrayList<>(rows);
+        for (String timedPass : NON_ISA_TIMED_PASSES) {
+            if (!seenPasses.contains(timedPass)) {
+                double ms = measuredPassMs(latest, timedPass);
+                if (Double.isFinite(ms) && ms > 0.0) {
+                    hotCandidates.add(timestampOnlyRow(timedPass, ms));
+                }
+            }
+        }
+
+        List<PassProfileRow> hotPasses = hotCandidates.stream()
                 .filter(p -> Double.isFinite(p.gpuMs()) && p.gpuMs() > 0.0)
                 .sorted(Comparator.comparingDouble(PassProfileRow::gpuMs).reversed())
                 .limit(2)
                 .toList();
 
         List<PmuRiskSignal> signals = buildSignals(latest, hw, profile, rows, hotPasses);
-        return new ProfileSnapshot(hw, profile, tool, List.copyOf(rows), List.copyOf(hotPasses), List.copyOf(signals));
+        return new ProfileSnapshot(
+                hw, profile, tool, List.copyOf(rows), List.copyOf(hotPasses), List.copyOf(signals),
+                compileConfig != null ? compileConfig : PipelineCompileConfig.EMPTY);
     }
 
     /**
@@ -121,13 +179,26 @@ public final class GpuMicroarchAdvisor {
             WebInspectorServer.MetricsSnapshot metrics,
             List<PipelineExecutableReport> reports
     ) {
-        ProfileSnapshot snap = analyze(metrics, reports);
+        return toJson(metrics, reports, PipelineCompileConfig.EMPTY);
+    }
+
+    /**
+     * Serializes the triage snapshot and effective compile config as JSON for {@code GET /api/gpu-profile}.
+     */
+    public static String toJson(
+            WebInspectorServer.MetricsSnapshot metrics,
+            List<PipelineExecutableReport> reports,
+            PipelineCompileConfig compileConfig
+    ) {
+        ProfileSnapshot snap = analyze(metrics, reports, compileConfig);
         StringBuilder sb = new StringBuilder(2048);
         sb.append("{\"gpuName\":\"").append(MetricsJsonSerializer.escapeJson(snap.hardware().gpuName())).append('"');
         sb.append(",\"vendorId\":").append(snap.hardware().vendorId());
         sb.append(",\"archProfile\":\"").append(MetricsJsonSerializer.escapeJson(snap.archProfile().id())).append('"');
         sb.append(",\"archDisplayName\":\"").append(MetricsJsonSerializer.escapeJson(snap.archProfile().displayName())).append('"');
         sb.append(",\"recommendedTool\":\"").append(MetricsJsonSerializer.escapeJson(snap.recommendedTool())).append('"');
+        sb.append(",\"compileConfig\":");
+        ShaderIsaStore.appendCompileConfigJson(sb, snap.compileConfig());
 
         sb.append(",\"topHotPasses\":[");
         for (int i = 0; i < snap.topHotPasses().size(); i++) {
@@ -135,10 +206,11 @@ public final class GpuMicroarchAdvisor {
                 sb.append(',');
             }
             PassProfileRow hot = snap.topHotPasses().get(i);
+            boolean timestampOnly = TIMESTAMP_ONLY_LIMITER.equals(hot.occupancy().limiter());
             sb.append("{\"passName\":\"").append(MetricsJsonSerializer.escapeJson(hot.passName())).append('"')
                     .append(",\"gpuMs\":").append(MetricsJsonSerializer.formatFloat(hot.gpuMs()))
-                    .append(",\"vgprs\":").append(hot.isa().vgprs())
-                    .append(",\"occupancyPct\":").append(hot.occupancy().profile().modeled()
+                    .append(",\"vgprs\":").append(timestampOnly ? 0 : hot.isa().vgprs())
+                    .append(",\"occupancyPct\":").append(!timestampOnly && hot.occupancy().profile().modeled()
                             ? MetricsJsonSerializer.formatFloat(hot.occupancy().occupancyPct()) : "null")
                     .append(",\"limiter\":\"").append(MetricsJsonSerializer.escapeJson(hot.occupancy().limiter())).append('"')
                     .append(",\"recommendedCounters\":[");
@@ -195,22 +267,39 @@ public final class GpuMicroarchAdvisor {
             WebInspectorServer.MetricsSnapshot metrics,
             List<PipelineExecutableReport> reports
     ) {
-        ProfileSnapshot snap = analyze(metrics, reports);
+        return toMarkdownReport(metrics, reports, PipelineCompileConfig.EMPTY);
+    }
+
+    /**
+     * Formats an actionable Markdown PMU capture checklist including effective compile config.
+     */
+    public static String toMarkdownReport(
+            WebInspectorServer.MetricsSnapshot metrics,
+            List<PipelineExecutableReport> reports,
+            PipelineCompileConfig compileConfig
+    ) {
+        ProfileSnapshot snap = analyze(metrics, reports, compileConfig);
+        PipelineCompileConfig cfg = snap.compileConfig();
         StringBuilder md = new StringBuilder(2048);
         md.append("# VoxelC Runtime GPU Microarchitecture & PMU Triage Report\n\n");
         md.append("- **GPU**: `").append(snap.hardware().gpuName())
                 .append("` (Inferred Profile: `").append(snap.archProfile().id()).append("`)\n");
+        md.append("- **Compile Config**: `BackendProfile=").append(cfg.backendProfile())
+                .append("`, `compileMacros=").append(new TreeMap<>(cfg.compileMacros()))
+                .append("`, `specConstants=").append(new TreeMap<>(cfg.specConstants())).append("`\n");
         md.append("- **Recommended Capture Tool**: ").append(snap.recommendedTool()).append('\n');
         md.append("- **Captured Pipelines**: ").append(snap.passes().size()).append("\n\n");
 
         if (!snap.topHotPasses().isEmpty()) {
             md.append("## Top-2 Hottest Passes & Recommended PMU Counters\n\n");
             for (PassProfileRow hot : snap.topHotPasses()) {
+                boolean timestampOnly = TIMESTAMP_ONLY_LIMITER.equals(hot.occupancy().limiter());
+                String occText = timestampOnly ? TIMESTAMP_ONLY_LIMITER : hot.occupancy().formatCompact();
                 md.append(String.format(Locale.ROOT,
                         "- **`%s`** (%.3f ms, VGPR=%d, SGPR=%s, LDS=%d B, Occ=%s)\n",
-                        hot.passName(), hot.gpuMs(), hot.isa().vgprs(),
-                        hot.isa().sgprs() > 0 ? Integer.toString(hot.isa().sgprs()) : "-",
-                        hot.isa().sharedMemoryBytes(), hot.occupancy().formatCompact()));
+                        hot.passName(), hot.gpuMs(), timestampOnly ? 0 : hot.isa().vgprs(),
+                        (!timestampOnly && hot.isa().sgprs() > 0) ? Integer.toString(hot.isa().sgprs()) : "-",
+                        timestampOnly ? 0L : hot.isa().sharedMemoryBytes(), occText));
                 md.append("  - Counters: `").append(String.join("`, `",
                         countersForHotPass(snap.hardware(), hot.passName()))).append("`\n");
             }
@@ -445,7 +534,8 @@ public final class GpuMicroarchAdvisor {
     private static List<String> countersForHotPass(HardwareSnapshot hw, String passName) {
         boolean isAmd = isAmdVendor(hw);
         String upper = passName.toUpperCase(Locale.ROOT);
-        if (upper.contains("BLIT") || upper.contains("SKY")) {
+        if (upper.contains("BLIT") || upper.contains("SKY")
+                || upper.contains("RESOLVE") || upper.contains("TRANSFER")) {
             return isAmd
                     ? List.of("TCC_HIT_sum", "TCP_TOTAL_CACHE_ACCESSES_sum", "SQ_INSTS_TEX", "SQ_WAVES")
                     : List.of("l1tex__t_sector_hit_rate", "lts__t_sector_hit_rate",
@@ -488,6 +578,15 @@ public final class GpuMicroarchAdvisor {
 
     private static boolean containsIgnoreCase(String s, String needle) {
         return s != null && s.toLowerCase(Locale.ROOT).contains(needle);
+    }
+
+    private static PassProfileRow timestampOnlyRow(String passName, double gpuMs) {
+        DriverIsaMetrics emptyIsa = new DriverIsaMetrics(
+                passName, 0, 0, 0, 0, 0L, 0L, 0L, 0L, false, 0L, 0L);
+        GpuOccupancyModel.OccupancyResult tsOnlyOcc = new GpuOccupancyModel.OccupancyResult(
+                GpuOccupancyModel.ArchProfile.UNMODELED, 0, 0, 0, Double.NaN, TIMESTAMP_ONLY_LIMITER,
+                0, 0, 0, 0, 0);
+        return new PassProfileRow(passName, gpuMs, emptyIsa, tsOnlyOcc);
     }
 
     private static double measuredPassMs(FrameTelemetryRecord latest, String passName) {

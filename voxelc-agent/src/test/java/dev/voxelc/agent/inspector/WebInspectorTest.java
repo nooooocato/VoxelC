@@ -121,6 +121,8 @@ class WebInspectorTest {
             assertTrue(html.headers().getOrDefault("content-type", "").contains("text/html"));
             assertEquals("no-store", html.headers().get("cache-control"));
             assertTrue(html.body().contains("VoxelC"));
+            assertTrue(html.body().contains("hw-compile-config"));
+            assertTrue(html.body().contains("raster-avail-label"));
 
             RawResponse css = sendRaw(port, "GET", "/styles.css", validHost, null, null, "");
             assertEquals(200, css.status());
@@ -129,6 +131,10 @@ class WebInspectorTest {
             RawResponse js = sendRaw(port, "GET", "/app.js", validHost, null, null, "");
             assertEquals(200, js.status());
             assertTrue(js.headers().getOrDefault("content-type", "").contains("text/javascript"));
+            assertTrue(js.body().contains("Sampler Filter Minmax"));
+            assertTrue(js.body().contains("Dynamic / Hand Quads"));
+            assertTrue(js.body().contains("Raster Counters: OK"));
+            assertTrue(js.body().contains("HandSub:"));
 
             // Security checks: bad Host -> 403, bad Origin -> 403
             assertEquals(403, sendRaw(port, "GET", "/api/metrics", "evil.example:" + port, null, null, "").status());

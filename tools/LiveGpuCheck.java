@@ -14,6 +14,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeMap;
 
 /**
  * L3 live GPU telemetry &amp; pipeline ISA verification script against {@code voxelc-agent}'s Web Inspector.
@@ -24,6 +25,28 @@ import java.util.Set;
  * is specified.
  */
 public final class LiveGpuCheck {
+
+    private static final String[] PASS_NAMES = {
+            "CLEAR",
+            "QUAD_SETUP",
+            "TILE_PREFIX_SUM",
+            "TILE_SCATTER",
+            "RASTER_LARRABEE",
+            "HIZ_BUILD",
+            "PHASE2",
+            "BLIT_VOXEL",
+            "BLIT_GENERAL",
+            "TRANSLUCENT",
+            "RESOLVE",
+            "DEBUG_BLIT",
+            "FRAME_SPAN",
+            "QUAD_SETUP_DYNAMIC",
+            "TRANSFER",
+            "QUAD_SETUP_GENERAL",
+            "POST_PROCESS",
+            "ENV_SKY_CLOUDS",
+            "HAND_SUBFRAME"
+    };
 
     private static final Set<String> KNOWN_DYNAMIC_LOCAL_ARRAY_PASSES = Set.of(
             "BLIT_VOXEL",
@@ -91,19 +114,36 @@ public final class LiveGpuCheck {
         Map<String, Object> isaRoot = asObject(MiniJson.parse(isaJson), "/api/shader-isa");
         Map<String, Object> latest = optObject(metricsRoot.get("latest"));
         Map<String, Object> hardware = optObject(metricsRoot.get("hardware"));
+        Map<String, Object> compileConfig = optObject(isaRoot.get("compileConfig"));
         List<Object> reports = optArray(isaRoot.get("reports"));
 
         StringBuilder md = new StringBuilder(2048);
         md.append("# Live GPU Check (`127.0.0.1:").append(port).append("`)\n\n");
         md.append("## Telemetry Snapshot (`/api/metrics`)\n\n");
+        String backendProfile = strVal(compileConfig, "backendProfile", "UNKNOWN");
+        String samplerMinmax = numOrStr(hardware, "samplerFilterMinmax", "false");
+        Map<String, Object> compileMacros = optObject(compileConfig != null ? compileConfig.get("compileMacros") : null);
+        Map<String, Object> specConstants = optObject(compileConfig != null ? compileConfig.get("specConstants") : null);
         md.append("- **gpuName**: `").append(strVal(hardware, "gpuName", "unknown")).append("` (`")
-                .append(strVal(isaRoot, "archProfile", "auto")).append("`)\n");
+                .append(strVal(isaRoot, "archProfile", "auto"))
+                .append("`, BackendProfile: `").append(backendProfile).append("`)\n");
+        md.append("- **Effective Compile Config**: `BackendProfile=").append(backendProfile)
+                .append("`, `samplerFilterMinmax=").append(samplerMinmax)
+                .append("`, `compileMacros=").append(formatSortedMap(compileMacros))
+                .append("`, `specConstants=").append(formatSortedMap(specConstants)).append("`\n");
         md.append("- **viewMode**: `").append(strVal(latest, "viewMode", "null")).append("`\n");
+        md.append("- **FPS**: `").append(formatFps(latest)).append("`\n");
         md.append("- **viewport**: `").append(numOrStr(latest, "viewportWidth", "?"))
                 .append('x').append(numOrStr(latest, "viewportHeight", "?")).append("`\n");
         md.append("- **cpuTotalMs**: `").append(numOrStr(latest, "cpuTotalMs", "null")).append("`\n");
         md.append("- **gpuTotalMs**: `").append(numOrStr(latest, "gpuTotalMs", "null")).append("`\n");
+        md.append("- **gpuSpanMs**: `").append(numOrStr(latest, "gpuSpanMs", "null")).append("`\n");
+        md.append("- **unattributedGpuMs**: `").append(numOrStr(latest, "unattributedGpuMs", "null")).append("`\n");
+        md.append("- **dynamicQuadCount**: `").append(numOrStr(latest, "dynamicQuadCount", "0"))
+                .append("` | **handQuadCount**: `").append(numOrStr(latest, "handQuadCount", "0")).append("`\n");
         md.append("- **bottleneck**: `").append(strVal(latest, "bottleneck", "null")).append("`\n\n");
+
+        appendPerPassTimings(md, latest);
 
         md.append("## Pipeline ISA & Register Audit (`/api/shader-isa`)\n\n");
         if (reports == null || reports.isEmpty()) {
@@ -299,6 +339,52 @@ public final class LiveGpuCheck {
             }
         }
         md.append('\n');
+    }
+
+    private static void appendPerPassTimings(StringBuilder md, Map<String, Object> latest) {
+        md.append("## Per-Pass GPU Timings\n\n");
+        List<Object> passTimings = latest != null ? optArray(latest.get("passTimingsMs")) : null;
+        if (passTimings == null || passTimings.isEmpty()) {
+            md.append("*(no measured GPU passes)*\n\n");
+            return;
+        }
+        StringBuilder rows = new StringBuilder();
+        int count = Math.min(PASS_NAMES.length, passTimings.size());
+        for (int i = 0; i < count; i++) {
+            Object val = passTimings.get(i);
+            if (val instanceof Number n) {
+                rows.append("| ").append(i).append(" | `").append(PASS_NAMES[i]).append("` | ")
+                        .append(String.format(Locale.ROOT, "%.4f", n.doubleValue())).append(" |\n");
+            }
+        }
+        if (rows.isEmpty()) {
+            md.append("*(no measured GPU passes)*\n\n");
+            return;
+        }
+        md.append("| Ordinal | Pass | GPU Time (ms) |\n");
+        md.append("| ---: | :--- | ---: |\n");
+        md.append(rows).append('\n');
+    }
+
+    private static String formatFps(Map<String, Object> latest) {
+        if (latest == null) {
+            return "n/a";
+        }
+        Object raw = latest.get("frameIntervalMs");
+        if (raw instanceof Number n) {
+            double ms = n.doubleValue();
+            if (Double.isFinite(ms) && ms > 0.0) {
+                return String.format(Locale.ROOT, "%.1f fps (%.2f ms)", 1000.0 / ms, ms);
+            }
+        }
+        return "n/a";
+    }
+
+    private static String formatSortedMap(Map<String, Object> map) {
+        if (map == null || map.isEmpty()) {
+            return "{}";
+        }
+        return new TreeMap<>(map).toString();
     }
 
     private static String getRequired(HttpClient client, String url) throws IOException, InterruptedException {
@@ -526,7 +612,10 @@ public final class LiveGpuCheck {
                 }
             }
             String token = src.substring(start, pos);
-            return isFloat ? Double.valueOf(token) : Long.valueOf(token);
+            if (isFloat) {
+                return Double.valueOf(token);
+            }
+            return Long.valueOf(token);
         }
 
         private void skipWs() {

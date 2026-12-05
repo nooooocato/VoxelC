@@ -101,6 +101,8 @@ public final class MetricsJsonSerializer {
         sb.append(",\"pcieReadbackCopyCount\":").append(r.pcieReadbackCopyCount());
         sb.append(",\"pcieTotalCopyCount\":").append(r.totalPcieCopyCount());
         sb.append(",\"pcieReadbackBytes\":").append(r.pcieReadbackBytes());
+        sb.append(",\"dynamicQuadCount\":").append(active ? r.dynamicQuadCount() : 0);
+        sb.append(",\"handQuadCount\":").append(active ? r.handQuadCount() : 0);
         BottleneckClassifier.BottleneckKind bottleneck = BottleneckClassifier.classify(r);
         BandwidthEstimator.BandwidthEstimate bw = BandwidthEstimator.estimate(r);
         sb.append(",\"bottleneck\":\"").append(escapeJson(bottleneck.name())).append('"');
@@ -193,6 +195,7 @@ public final class MetricsJsonSerializer {
         sb.append(",\"shaderSharedInt64Atomics\":").append(hw.shaderSharedInt64Atomics());
         sb.append(",\"bindlessTextures\":").append(hw.bindlessTextures());
         sb.append(",\"subgroupSizeControl\":").append(hw.subgroupSizeControl());
+        sb.append(",\"samplerFilterMinmax\":").append(hw.samplerFilterMinmax());
         sb.append(",\"microMaxPixels\":").append(hw.microMaxPixels());
         sb.append(",\"microCutoutMaxPixels\":").append(hw.microCutoutMaxPixels());
         sb.append(",\"heavyTileChunkQuads\":").append(hw.heavyTileChunkQuads());

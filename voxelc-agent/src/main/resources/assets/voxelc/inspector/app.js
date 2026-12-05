@@ -1,5 +1,10 @@
 import {drawTimelineChart, renderPassBreakdown} from './charts.js';
-import {initGpuProfiler, refreshGpuProfiler, updateGpuProfilerMetrics} from './gpu_profiler.js';
+import {
+  initGpuProfiler,
+  refreshGpuProfiler,
+  renderCompileConfigSummary,
+  updateGpuProfilerMetrics,
+} from './gpu_profiler.js';
 
 let pollTimerId = null;
 let pollIntervalMs = 500;
@@ -112,8 +117,12 @@ function renderKpis(latest, history) {
 
   setText('kpi-gpu', `${formatFixed(latest.gpuTotalMs, 2, ' ms')} / ` +
       `${formatFixed(latest.gpuSpanMs, 2, ' ms')}`);
+  const timings = Array.isArray(latest.passTimingsMs) ? latest.passTimingsMs : null;
+  const handMs = timings && typeof timings[18] === 'number' &&
+      Number.isFinite(timings[18]) ? timings[18] : null;
+  const handSuffix = handMs !== null ? ` | HandSub: ${handMs.toFixed(2)} ms` : '';
   setText('kpi-unattr',
-      `Unattributed: ${formatFixed(latest.unattributedGpuMs, 2, ' ms')}`);
+      `Unattributed: ${formatFixed(latest.unattributedGpuMs, 2, ' ms')}${handSuffix}`);
 
   setText('kpi-cpu', formatFixed(latest.cpuTotalMs, 2, ' ms'));
   const pcieCopies = typeof latest.pcieCopyCount === 'number' ? latest.pcieCopyCount : 0;
@@ -160,11 +169,13 @@ function renderHardware(hw, latest) {
       ['Int64 Shared Atomics', hw.shaderSharedInt64Atomics],
       ['Bindless Set=1', hw.bindlessTextures],
       ['Subgroup Size Ctrl', hw.subgroupSizeControl],
+      ['Sampler Filter Minmax', hw.samplerFilterMinmax],
     ];
     pills.innerHTML = feats.map(([name, on]) =>
       `<span class="pill ${on ? 'pill-on' : 'pill-off'}">${name}</span>`
     ).join('');
   }
+  renderCompileConfigSummary();
   let tileGridStr = 'n/a';
   if (latest && latest.viewportWidth > 0 && latest.viewportHeight > 0) {
     const tx = Math.ceil(latest.viewportWidth / 32);
@@ -211,10 +222,19 @@ function renderMetrics(payload) {
   if (!latest) {
     badge.textContent = 'Idle';
     badge.className = 'badge badge-muted';
+    setText('raster-avail-label', 'Idle');
     list.innerHTML = '<dt>Status</dt><dd>n/a</dd>';
     renderPassBreakdown(document.getElementById('pass-bars'),
         document.getElementById('pass-total-label'), null);
     return;
+  }
+
+  if (latest.viewMode === 'OFF') {
+    setText('raster-avail-label', 'Idle');
+  } else {
+    const availOk = Boolean(latest.rasterCountersAvailable);
+    setText('raster-avail-label',
+        availOk ? 'Raster Counters: OK' : 'Raster Counters: Unavailable');
   }
 
   badge.textContent = `${latest.viewMode} | #${latest.frameIndex}`;
@@ -262,6 +282,8 @@ function renderMetrics(payload) {
     ['Hi-Z Culled / Resurrected',
         `${formatMetric(hizCulled)} / ${formatMetric(hizResurrect)}`],
     ['Raster Quads', formatMetric(rasterQuads)],
+    ['Dynamic / Hand Quads',
+        `${formatMetric(latest.dynamicQuadCount)} / ${formatMetric(latest.handQuadCount)}`],
     ['Micro-Rasterized Quads', formatMetric(microQuads)],
     ['Split Heavy Tiles', formatMetric(splitTiles)],
     ['Cutout Alpha-Mask Hits', formatMetric(cutoutHits)],

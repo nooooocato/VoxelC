@@ -9,6 +9,7 @@ import dev.voxelc.api.ExecutableStatistic;
 import dev.voxelc.api.FrameTelemetryRecord;
 import dev.voxelc.api.HardwareSnapshot;
 import dev.voxelc.api.InternalRepresentation;
+import dev.voxelc.api.PipelineCompileConfig;
 import dev.voxelc.api.PipelineExecutableReport;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -20,6 +21,7 @@ import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.List;
+import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -38,6 +40,11 @@ class ShaderIsaEndpointTest {
         DiagnosticsSpi.registerProvider(provider);
 
         assertTrue(DiagnosticsSpi.isShaderIsaInspectionEnabled());
+
+        DiagnosticsSpi.shaderInspectionSink().publishCompileConfig(new PipelineCompileConfig(
+                "IMR_SSBO_MINMAX",
+                Map.of("RASTER_BATCH_SIZE", "12", "TRANSLUCENT_BATCH_SIZE", "4"),
+                Map.of("kHeavyTileChunkQuads", "256", "kEnableDiagCounters", "1")));
 
         DiagnosticsSpi.shaderInspectionSink().publishReport(new PipelineExecutableReport(
                 "QUAD_SETUP",
@@ -89,12 +96,14 @@ class ShaderIsaEndpointTest {
             assertTrue(jsonResp.body().contains("\"localMemoryBytes\":96"));
             assertTrue(jsonResp.body().contains("\"localMemoryFlaggedHigh32\":true"));
             assertTrue(jsonResp.body().contains("\"localMemoryRegression\":false"));
+            assertTrue(jsonResp.body().contains("\"compileConfig\":{\"backendProfile\":\"IMR_SSBO_MINMAX\""));
 
             HttpResponse<String> textResp = client.send(
                     HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/api/shader-isa?format=text"))
                             .GET().build(),
                     HttpResponse.BodyHandlers.ofString());
             assertEquals(200, textResp.statusCode());
+            assertTrue(textResp.body().contains("; CompileConfig: backendProfile=IMR_SSBO_MINMAX"));
             assertTrue(textResp.body().contains("=== QUAD_SETUP"));
             assertTrue(textResp.body().contains("s_endpgm"));
 
@@ -104,6 +113,7 @@ class ShaderIsaEndpointTest {
                     HttpResponse.BodyHandlers.ofString());
             assertEquals(200, profileResp.statusCode());
             assertTrue(profileResp.body().contains("\"recommendedTool\":\"NVIDIA Nsight Graphics"));
+            assertTrue(profileResp.body().contains("\"compileConfig\":{\"backendProfile\":\"IMR_SSBO_MINMAX\""));
             assertTrue(profileResp.body().contains("\"archProfiles\":["));
             assertTrue(profileResp.body().contains("\"sm_120\""));
             assertTrue(profileResp.body().contains("\"gfx1200\""));
@@ -127,6 +137,7 @@ class ShaderIsaEndpointTest {
                     HttpResponse.BodyHandlers.ofString());
             assertEquals(200, profileMdResp.statusCode());
             assertTrue(profileMdResp.body().contains("# VoxelC Runtime GPU Microarchitecture & PMU Triage Report"));
+            assertTrue(profileMdResp.body().contains("BackendProfile=IMR_SSBO_MINMAX"));
 
             HttpResponse<String> jsResp = client.send(
                     HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/gpu_profiler.js"))
@@ -218,6 +229,50 @@ class ShaderIsaEndpointTest {
         assertEquals("WARN", findSignal(warnSnap, "lds_bank_conflict").severity());
         assertEquals("CRIT", findSignal(warnSnap, "driver_isa_pressure").severity());
         assertTrue(findSignal(warnSnap, "driver_isa_pressure").measuredValue().contains("RASTER_LARRABEE(regressed)"));
+    }
+
+    @Test
+    void surfacesNonIsaTimedPassesInTopHotPassesWithTimestampOnlyLimiter() {
+        HardwareSnapshot gtx1070 = new HardwareSnapshot(
+                "NVIDIA GeForce GTX 1070", 0x10DE, "IMR_DISCRETE", "1.4.312",
+                15, 32, 49_152, 8L << 30, true, false, true, true, true,
+                16, 8, 256, 12, 4);
+        PipelineExecutableReport clearReport = new PipelineExecutableReport(
+                "CLEAR", "main", "COMPUTE", 32,
+                List.of(
+                        new ExecutableStatistic("Register Count", "", "UINT64", "14"),
+                        new ExecutableStatistic("Workgroup Threads", "", "UINT64", "64")
+                ), List.of());
+
+        double[] timings = new double[FrameTelemetryRecord.PASS_COUNT];
+        timings[0] = 0.05;  // CLEAR (ISA)
+        timings[6] = 1.90;  // PHASE2 (non-ISA)
+        timings[10] = 2.40; // RESOLVE (non-ISA)
+        timings[14] = 0.80; // TRANSFER (non-ISA)
+        timings[18] = 1.10; // HAND_SUBFRAME (non-ISA)
+        int mask = (1 << 0) | (1 << 6) | (1 << 10) | (1 << 14) | (1 << 18);
+        FrameTelemetryRecord telemetry = new FrameTelemetryRecord(
+                20L, DebugViewMode.SHADED, 8.33, 1.0, mask, timings,
+                new int[FrameTelemetryRecord.DIAGNOSTIC_COUNTER_COUNT],
+                5.15, 5.5, 1920, 1080, 40, 64, 0L, true, gtx1070);
+
+        PipelineCompileConfig cfg = new PipelineCompileConfig(
+                "IMR_SSBO_MINMAX", Map.of("RASTER_BATCH_SIZE", "12"), Map.of("kHeavyTileChunkQuads", "256"));
+        WebInspectorServer.MetricsSnapshot snapshot =
+                new WebInspectorServer.MetricsSnapshot(telemetry, List.of(telemetry), gtx1070);
+
+        GpuMicroarchAdvisor.ProfileSnapshot profile = GpuMicroarchAdvisor.analyze(snapshot, List.of(clearReport), cfg);
+        assertEquals(2, profile.topHotPasses().size());
+        assertEquals("RESOLVE", profile.topHotPasses().get(0).passName());
+        assertEquals("PHASE2", profile.topHotPasses().get(1).passName());
+        assertEquals("Timestamp-Only", profile.topHotPasses().get(0).occupancy().limiter());
+
+        String json = GpuMicroarchAdvisor.toJson(snapshot, List.of(clearReport), cfg);
+        assertTrue(json.contains("\"passName\":\"RESOLVE\",\"gpuMs\":2.4,\"vgprs\":0,\"occupancyPct\":null,\"limiter\":\"Timestamp-Only\""));
+        assertTrue(json.contains("\"compileConfig\":{\"backendProfile\":\"IMR_SSBO_MINMAX\""));
+
+        String md = GpuMicroarchAdvisor.toMarkdownReport(snapshot, List.of(clearReport), cfg);
+        assertTrue(md.contains("**`RESOLVE`** (2.400 ms, VGPR=0, SGPR=-, LDS=0 B, Occ=Timestamp-Only)"));
     }
 
     private static GpuMicroarchAdvisor.PmuRiskSignal findSignal(GpuMicroarchAdvisor.ProfileSnapshot snap, String id) {

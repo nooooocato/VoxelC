@@ -1,5 +1,6 @@
 package dev.voxelc.core.shader;
 
+import dev.voxelc.api.DebugViewMode;
 import dev.voxelc.compiler.api.CompileRequest;
 import dev.voxelc.compiler.api.CompiledArtifact;
 import dev.voxelc.compiler.api.ShaderCompileOptions;
@@ -10,6 +11,11 @@ import dev.voxelc.core.hardware.BackendConfigGenerator;
 import dev.voxelc.core.hardware.BackendProfile;
 import dev.voxelc.core.hardware.CapabilityEvaluator;
 import dev.voxelc.core.hardware.VulkanPhysicalDeviceProber;
+import dev.voxelc.core.rendergraph.RenderGraphExecutor;
+import dev.voxelc.core.vulkan.compute.ComputePassId;
+import dev.voxelc.core.vulkan.runtime.ComputeOutputTarget;
+import dev.voxelc.core.vulkan.runtime.VulkanFrameExecutor;
+import dev.voxelc.testutil.RecordingRenderGraphCommandSink;
 import dev.voxelc.testutil.SpirvTestAssertions;
 import dev.voxelc.compiler.api.ShaderStage;
 import org.junit.jupiter.api.AfterAll;
@@ -22,9 +28,11 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -123,10 +131,29 @@ final class Tier2HiZAndSamplerMinmaxContractTest {
         assertTrue(hizSrc.contains("uDstMip0") && hizSrc.contains("uDstMip4"),
                 "hiz_build.slang must expose multi-mip storage image outputs uDstMip0..uDstMip6");
 
-        String execSrc = Files.readString(
-                Path.of("src/main/java/dev/voxelc/core/vulkan/runtime/VulkanFrameExecutor.java"),
-                StandardCharsets.UTF_8);
-        assertFalse(execSrc.contains("for (int m = 0; m < mips; m++)"),
-                "VulkanFrameExecutor must replace per-mip Hi-Z loop with two-stage merged dispatch");
+        RenderGraphExecutor executor = new RenderGraphExecutor(1920, 1080, false);
+        RecordingRenderGraphCommandSink sink = new RecordingRenderGraphCommandSink();
+        ComputeOutputTarget target = ComputeOutputTarget.externalDirect(
+                1001L, 1002L, 1003L, 1004L,
+                VK10.VK_IMAGE_LAYOUT_UNDEFINED, VK10.VK_IMAGE_LAYOUT_UNDEFINED,
+                VK10.VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK10.VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                ComputeOutputTarget.ColorPrecision.LDR_RGBA8);
+        VulkanFrameExecutor.executeWorldWithSink(
+                executor,
+                new RenderGraphExecutor.ExecutionParams(
+                        DebugViewMode.SHADED, 64, 0, 0, true, true, false, false, target),
+                sink);
+
+        List<RecordingRenderGraphCommandSink.RecordedCommand> hizPushConsts = sink.commands().stream()
+                .filter(c -> "PUSH_CONST_6I".equals(c.type()) && c.computePassId() == ComputePassId.HIZ_BUILD)
+                .toList();
+        assertEquals(4, hizPushConsts.size(),
+                "1920x1080 world frame with Phase 2 must record exactly 4 merged SPD HIZ_BUILD passes (Phase 1 A+B, Phase 2 A+B)");
+        assertEquals(List.of("phase1_hiz_build_a", "phase1_hiz_build_b", "phase2_hiz_build_a", "phase2_hiz_build_b"),
+                hizPushConsts.stream().map(RecordingRenderGraphCommandSink.RecordedCommand::passId).toList());
+        assertEquals(0L, hizPushConsts.get(0).arg0());
+        assertEquals(1L, hizPushConsts.get(1).arg0());
+        assertEquals(0L, hizPushConsts.get(2).arg0());
+        assertEquals(1L, hizPushConsts.get(3).arg0());
     }
 }

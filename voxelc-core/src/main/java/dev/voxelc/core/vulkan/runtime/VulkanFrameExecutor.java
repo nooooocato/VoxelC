@@ -235,36 +235,4 @@ public final class VulkanFrameExecutor {
                 cmd, pipelines, runtime, vr, target, frameBuf, shadingBuf,
                 dynBuf, atlasView, atlasSmp, lmView, lmSmp, bindlessSet, tsSink);
     }
-
-    // Temporary contract-test anchors for core/shader/* string-matching tests (Track E removes with test updates):
-    // Phase 2b: tile_prefix_sum for Bin 0 + Bin 1 -> indirectPhase2PrefixSumOffset(hiZMipCount)
-    @SuppressWarnings("unused")
-    private static void legacyContractAnchors(FrameRecordContext ctx, int activeSectionSlots, int dynCount) {
-        recordQuadSetup(ctx, activeSectionSlots);
-        recordQuadSetupGeneral(ctx, activeSectionSlots);
-        recordQuadSetupDynamic(ctx, 0, dynCount);
-        recordBlitVoxel(ctx);
-        recordBlitGeneral(ctx);
-        indirectPhase2PrefixSumOffset(0);
-    }
-
-    private static void recordQuadSetup(FrameRecordContext ctx, int activeSectionSlots) {
-        VulkanFrameDescriptorBinder.pushPlanDescriptors(ctx, ComputePassId.QUAD_SETUP, true);
-    }
-
-    private static void recordQuadSetupGeneral(FrameRecordContext ctx, int activeSectionSlots) {
-        VulkanFrameDescriptorBinder.pushPlanDescriptors(ctx, ComputePassId.QUAD_SETUP_GENERAL, true);
-    }
-
-    private static void recordQuadSetupDynamic(FrameRecordContext ctx, int offset, int count) {
-        VulkanFrameDescriptorBinder.pushPlanDescriptors(ctx, ComputePassId.QUAD_SETUP_DYNAMIC, true);
-    }
-
-    private static void recordBlitVoxel(FrameRecordContext ctx) {
-        VulkanFrameDescriptorBinder.pushPlanDescriptors(ctx, ComputePassId.BLIT_VOXEL, false);
-    }
-
-    private static void recordBlitGeneral(FrameRecordContext ctx) {
-        VulkanFrameDescriptorBinder.pushPlanDescriptors(ctx, ComputePassId.BLIT_GENERAL, false);
-    }
 }

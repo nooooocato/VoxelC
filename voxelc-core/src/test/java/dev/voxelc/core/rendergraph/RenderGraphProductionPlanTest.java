@@ -417,6 +417,39 @@ class RenderGraphProductionPlanTest {
         assertEquals(VK13.VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, setupPostTransfer.dstStageMask());
     }
 
+    @Test
+    void worldGraphReflectsTrackDComputePassIdSidecarsAndRemovesDeadTranslucentHiZ() {
+        RenderGraph world = ProductionRenderGraphBuilder.buildWorldGraph(1920, 1080, false);
+        RenderGraph.CompiledRenderGraph compiled = world.compile(1920, 1080);
+
+        for (String passId : List.of("blit_general", "debug_blit", "raster_translucent")) {
+            RenderPassSpec pass = findPass(compiled, passId);
+            assertEquals(ResourceAccessMode.READ_STORAGE,
+                    BarrierPlanner.coalescePassUsages(pass.usages())
+                            .get(EngineGraphResource.STATIC_GENERAL_LOD_SIDECARS.resourceName()),
+                    passId + " must read staticGeneralLodSidecars");
+        }
+
+        RenderPassSpec translucent = findPass(compiled, "raster_translucent");
+        assertFalse(BarrierPlanner.coalescePassUsages(translucent.usages())
+                        .containsKey(EngineGraphResource.HIZ_PYRAMID.resourceName()),
+                "raster_translucent must not declare dead hiZSampler / hizPyramid dependency");
+
+        RenderGraph hand = ProductionRenderGraphBuilder.buildHandSubGraph(1920, 1080, false);
+        RenderGraph.CompiledRenderGraph compiledHand = hand.compile(1920, 1080);
+        for (String passId : List.of("hand_blit_general", "hand_debug_blit", "hand_raster_translucent")) {
+            RenderPassSpec pass = findPass(compiledHand, passId);
+            assertEquals(ResourceAccessMode.READ_STORAGE,
+                    BarrierPlanner.coalescePassUsages(pass.usages())
+                            .get(EngineGraphResource.STATIC_GENERAL_LOD_SIDECARS.resourceName()),
+                    passId + " must read staticGeneralLodSidecars");
+        }
+        RenderPassSpec handTranslucent = findPass(compiledHand, "hand_raster_translucent");
+        assertFalse(BarrierPlanner.coalescePassUsages(handTranslucent.usages())
+                        .containsKey(EngineGraphResource.HIZ_PYRAMID.resourceName()),
+                "hand_raster_translucent must not declare dead hiZSampler / hizPyramid dependency");
+    }
+
     private static void assertIndirectOffset(
             RenderGraph.CompiledRenderGraph compiled, String passId, int hiZMipCount, long expectedOffset) {
         RenderPassSpec pass = findPass(compiled, passId);

@@ -76,7 +76,7 @@ final class TranslucentShaderContractTest {
         byte[] spirv = compiled.bytecode();
         SpirvTestAssertions.assertValidSpirv(spirv);
         var bindings = SpirvTestAssertions.extractDescriptorBindings(spirv);
-        assertTrue(bindings.contains("0:14"), "raster_translucent must preserve uBlockAtlas binding 0:14");
+        assertTrue(bindings.contains("0:15"), "raster_translucent must preserve uBlockAtlas binding 0:15");
         assertTrue(bindings.contains("1:0"), "raster_translucent must preserve bindless g_Textures binding 1:0");
         assertTrue(bindings.contains("1:1"), "raster_translucent must expose bindless Tier A g_ColorArrays binding 1:1");
 

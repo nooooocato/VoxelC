@@ -11,6 +11,7 @@ import dev.voxelc.core.vulkan.runtime.ViewportSizing;
 import dev.voxelc.core.vulkan.runtime.VulkanFrameExecutor;
 import dev.voxelc.testutil.SpirvTestAssertions;
 import dev.voxelc.compiler.api.ShaderStage;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -38,6 +39,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  *   <li>{@link ComputePassId#RASTER_LARRABEE_CUTOUT} and {@link VulkanFrameExecutor#indirectRasterLarrabeeCutoutOffset(int)}</li>
  * </ul>
  */
+@Tag("contract")
 final class LarrabeeDualPsoAndSoaContractTest {
 
     private static ShaderCompilerBackend compiler;

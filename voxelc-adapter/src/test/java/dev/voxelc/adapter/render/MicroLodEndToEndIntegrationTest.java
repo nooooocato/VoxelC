@@ -24,6 +24,7 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -37,6 +38,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * JSON config reload -> {@link CompiledLodTable} -> Slang {@code VirtualShaderOverlay} ->
  * full compute pipeline SPIR-V compilation -> model prototype scan & Stream 1 extraction/sorting.
  */
+@Tag("integration")
 final class MicroLodEndToEndIntegrationTest {
 
     @Test

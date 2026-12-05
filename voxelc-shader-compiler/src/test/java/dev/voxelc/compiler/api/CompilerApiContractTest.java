@@ -1,5 +1,6 @@
 package dev.voxelc.compiler.api;
 
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 import java.nio.charset.StandardCharsets;
@@ -13,6 +14,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+@Tag("contract")
 class CompilerApiContractTest {
 
     @Test
@@ -90,6 +92,13 @@ class CompilerApiContractTest {
         byte[] raw = "hello".getBytes(StandardCharsets.UTF_8);
         CompiledArtifact artifact = new CompiledArtifact(
                 "test_mod", "main", ShaderTarget.GLSL, raw, List.of("warn"), ShaderReflection.empty());
+        assertTrue(ShaderReflection.empty().structs().isEmpty());
+        ShaderReflection.StructLayout sampleLayout = new ShaderReflection.StructLayout(
+                "Sample", 32, 20, List.of(new ShaderReflection.StructField(0, "a", 0, 20)));
+        assertEquals(12, sampleLayout.paddingBytes());
+        assertEquals(12.0 / 32.0, sampleLayout.paddingWasteRatio(), 1e-6);
+        ShaderReflection fourArg = new ShaderReflection(List.of(), List.of(), List.of(8, 8, 1), 0);
+        assertTrue(fourArg.structs().isEmpty());
         raw[0] = 'X';
 
         assertEquals("hello", artifact.asUtf8Text());

@@ -8,6 +8,7 @@ import dev.voxelc.core.material.BindlessTextureRegistry;
 import dev.voxelc.testutil.FakeDynamicQuadRingBackend;
 import dev.voxelc.testutil.RecordingBindlessBackend;
 import dev.voxelc.testutil.RecordingSubmitNodeCollector;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
@@ -23,6 +24,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * Headless unit tests for {@link DynamicCollectionController}, {@link DynamicVertexConsumer},
  * and {@link DynamicTextureResolver} (Spec Sections 4.3 & 5.3).
  */
+@Tag("integration")
 final class DynamicPipelineTest {
 
     @Test

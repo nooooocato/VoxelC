@@ -18,6 +18,7 @@ import dev.voxelc.core.vulkan.runtime.VulkanFrameExecutor;
 import dev.voxelc.testutil.RecordingRenderGraphCommandSink;
 import dev.voxelc.testutil.SpirvTestAssertions;
 import dev.voxelc.compiler.api.ShaderStage;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -44,6 +45,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  *   <li>Two-stage merged {@code hiz_build.slang} and {@code VulkanFrameExecutor} dispatch</li>
  * </ul>
  */
+@Tag("contract")
 final class Tier2HiZAndSamplerMinmaxContractTest {
 
     private static ShaderCompilerBackend compiler;

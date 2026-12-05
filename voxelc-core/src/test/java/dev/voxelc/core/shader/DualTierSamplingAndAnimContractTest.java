@@ -7,6 +7,7 @@ import dev.voxelc.compiler.api.ShaderCompilerBackend;
 import dev.voxelc.compiler.api.ShaderStage;
 import dev.voxelc.compiler.backend.refux.RefuxSlangBackend;
 import dev.voxelc.testutil.SpirvTestAssertions;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -28,6 +29,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * {@code sampleTieredAlpha*}), {@code ANIM_FLAG_LAYER_MODE} interpolation, {@code Sampler2DArray}
  * SPIR-V 1.5 image emission, and single-call shading (zero double-inlining).
  */
+@Tag("contract")
 final class DualTierSamplingAndAnimContractTest {
 
     private static final int OP_TYPE_IMAGE = 25;

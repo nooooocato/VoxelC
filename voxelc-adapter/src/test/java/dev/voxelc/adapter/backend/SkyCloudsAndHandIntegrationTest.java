@@ -13,6 +13,7 @@ import java.util.ArrayList;
 import java.util.List;
 import org.joml.Matrix4f;
 import org.joml.Vector3f;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
@@ -24,6 +25,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * Verifies CPU-side Skybox/Cloud uniform extraction, First-Person Hand HUD projection packing,
  * and 3-phase Stream 2 world/hand isolation.
  */
+@Tag("integration")
 final class SkyCloudsAndHandIntegrationTest {
 
     @Test

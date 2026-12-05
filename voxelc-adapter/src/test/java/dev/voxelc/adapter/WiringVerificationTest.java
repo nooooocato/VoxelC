@@ -45,6 +45,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
@@ -61,6 +62,7 @@ import static org.junit.jupiter.api.Assertions.fail;
  * Mixin visibility rules, cross-ClassLoader {@link DiagnosticsSpi} sharing, section ingestion,
  * and synchronous shader hot-reload swap (Track {@code m3_integration_wiring_20261127}).
  */
+@Tag("contract")
 final class WiringVerificationTest {
 
     private static final VoxelCControlController.ClientRuntimeHooks NOOP_HOOKS =

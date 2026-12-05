@@ -14,6 +14,7 @@ import java.lang.reflect.Field;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -24,6 +25,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * Unit tests for FR-1: vanilla {@code SectionCompiler} short-circuiting during VoxelC takeover
  * and debounced {@code allChanged()} section rebuild when leaving short-circuit state.
  */
+@Tag("contract")
 final class SectionCompileShortCircuitTest {
 
     @Test

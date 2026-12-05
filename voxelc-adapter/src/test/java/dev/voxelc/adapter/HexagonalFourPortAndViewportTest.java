@@ -23,6 +23,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -37,6 +38,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * {@link VulkanHostGraphicsPort}, {@link HostClientPort}), {@code 0x0} minimized-window guard,
  * and Renderpearl package confinement in {@code dev.voxelc.adapter.backend.vulkan}.
  */
+@Tag("contract")
 final class HexagonalFourPortAndViewportTest {
 
     @Test

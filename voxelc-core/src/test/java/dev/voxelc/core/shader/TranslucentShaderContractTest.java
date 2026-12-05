@@ -8,6 +8,7 @@ import dev.voxelc.compiler.backend.refux.RefuxSlangBackend;
 
 import dev.voxelc.testutil.SpirvTestAssertions;
 import dev.voxelc.compiler.api.ShaderStage;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -28,6 +29,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * on-demand {@code g_SceneColor} reads, uniform-warp homography coalescing, and
  * {@code TRANSLUCENT_BATCH_SIZE} specialization.
  */
+@Tag("contract")
 final class TranslucentShaderContractTest {
 
     private static ShaderCompilerBackend compiler;

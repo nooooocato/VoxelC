@@ -16,6 +16,7 @@ import dev.voxelc.compiler.backend.refux.RefuxSlangBackend;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
@@ -28,6 +29,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * {@code 0L}, and {@code activeSectionSlotBound} must be the dispatched slot bound rather than
  * a duplicate of {@code residentSections}.
  */
+@Tag("integration")
 final class LiveRendererPcieTelemetryTest {
 
     private static final VoxelCControlController.ClientRuntimeHooks NOOP_HOOKS =

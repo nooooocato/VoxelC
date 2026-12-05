@@ -10,6 +10,7 @@ import dev.voxelc.core.hardware.BackendConfigGenerator;
 import dev.voxelc.core.hardware.BackendProfile;
 import dev.voxelc.core.vulkan.compute.ComputePassId;
 import dev.voxelc.testutil.SpirvTestAssertions;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 import java.io.IOException;
@@ -26,6 +27,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * Verifies Slang {@code interface} abstractions and multi-profile compilation across all
  * discrete {@link BackendProfile}s without hardware {@code #if} branching in compute passes.
  */
+@Tag("contract")
 class MultiProfileInterfaceContractTest {
 
     private static final List<String> FORBIDDEN_MACROS = List.of(

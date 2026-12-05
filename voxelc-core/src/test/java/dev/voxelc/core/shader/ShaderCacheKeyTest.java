@@ -5,6 +5,7 @@ import dev.voxelc.compiler.cache.ShaderCacheKey;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -18,6 +19,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * <p>The key is the only thing standing between "reuse yesterday's SPIR-V" and "load a stage the
  * driver never produced", so every input that can change the output is checked individually here.
  */
+@Tag("contract")
 final class ShaderCacheKeyTest {
 
     private static ShaderCacheKey key(Map<String, String> defines) {

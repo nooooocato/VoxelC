@@ -9,12 +9,14 @@ import dev.voxelc.compiler.backend.refux.RefuxSlangBackend;
 import dev.voxelc.core.hardware.BackendConfigGenerator;
 import dev.voxelc.core.hardware.BackendProfile;
 import dev.voxelc.testutil.SpirvTestAssertions;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+@Tag("contract")
 class ShaderPackSdkContractTest {
 
     @Test

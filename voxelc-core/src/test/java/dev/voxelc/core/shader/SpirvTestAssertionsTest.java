@@ -1,6 +1,7 @@
 package dev.voxelc.core.shader;
 
 import dev.voxelc.testutil.SpirvTestAssertions;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.opentest4j.AssertionFailedError;
 
@@ -16,6 +17,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 /**
  * Unit tests for {@link SpirvTestAssertions} binary instruction parsing.
  */
+@Tag("contract")
 final class SpirvTestAssertionsTest {
 
     @Test

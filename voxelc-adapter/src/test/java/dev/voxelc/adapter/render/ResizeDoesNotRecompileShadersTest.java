@@ -11,6 +11,7 @@ import dev.voxelc.compiler.backend.refux.RefuxSlangBackend;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -23,6 +24,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
  * they differed. Moving the thresholds into {@code FrameUniforms.flags} removes that trigger, so
  * the pre-warmed pipeline stays READY across arbitrary resizes.
  */
+@Tag("contract")
 final class ResizeDoesNotRecompileShadersTest {
 
     private static final VoxelCControlController.ClientRuntimeHooks NOOP_HOOKS =

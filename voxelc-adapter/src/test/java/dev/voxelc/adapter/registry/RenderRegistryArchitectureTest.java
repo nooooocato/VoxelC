@@ -6,6 +6,7 @@ import dev.voxelc.core.layout.QuadDirection;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -18,6 +19,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * {@link BlockRenderProfile}, {@link BlockProfileRegistry},
  * and {@link VoxelCRenderWiring} Composition Root.
  */
+@Tag("contract")
 final class RenderRegistryArchitectureTest {
 
     @Test

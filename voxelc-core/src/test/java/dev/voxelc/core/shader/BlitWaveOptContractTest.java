@@ -8,6 +8,7 @@ import dev.voxelc.compiler.backend.refux.RefuxSlangBackend;
 
 import dev.voxelc.testutil.SpirvTestAssertions;
 import dev.voxelc.compiler.api.ShaderStage;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -31,6 +32,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  *   <li>{@code blit_general.slang} {@code WaveActiveAllEqual(primId)} + {@code WaveReadLaneFirst} aggregation</li>
  * </ul>
  */
+@Tag("contract")
 final class BlitWaveOptContractTest {
 
     private static ShaderCompilerBackend compiler;

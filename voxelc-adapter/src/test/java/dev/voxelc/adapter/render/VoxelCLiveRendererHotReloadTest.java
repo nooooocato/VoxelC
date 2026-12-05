@@ -7,6 +7,7 @@ import dev.voxelc.api.DebugViewMode;
 import dev.voxelc.core.config.TerrainConfig;
 import dev.voxelc.compiler.api.ShaderCompilerBackend;
 import dev.voxelc.compiler.backend.refux.RefuxSlangBackend;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 import java.util.Set;
@@ -26,6 +27,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  *   <li>If a hot-reload fails, {@code READY} is preserved and the previous working bundle stays active.</li>
  * </ul>
  */
+@Tag("integration")
 final class VoxelCLiveRendererHotReloadTest {
 
     private static final VoxelCControlController.ClientRuntimeHooks NOOP_HOOKS =

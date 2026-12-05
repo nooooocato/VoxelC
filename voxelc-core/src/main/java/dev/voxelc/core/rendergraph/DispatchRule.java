@@ -170,8 +170,12 @@ public sealed interface DispatchRule permits
     record SectionSlots() implements DispatchRule {
         public static final SectionSlots INSTANCE = new SectionSlots();
 
+        public int resolveX(int activeSectionSlots) {
+            return Math.max(1, activeSectionSlots);
+        }
+
         public WorkgroupDimensions resolve(int activeSectionSlots) {
-            return new WorkgroupDimensions(Math.max(1, activeSectionSlots), 1, 1);
+            return new WorkgroupDimensions(resolveX(activeSectionSlots), 1, 1);
         }
     }
 
@@ -179,8 +183,12 @@ public sealed interface DispatchRule permits
     record DynamicQuads64() implements DispatchRule {
         public static final DynamicQuads64 INSTANCE = new DynamicQuads64();
 
+        public int resolveX(int dynamicQuadCount) {
+            return Math.max(1, ceilDiv(dynamicQuadCount, 64));
+        }
+
         public WorkgroupDimensions resolve(int dynamicQuadCount) {
-            return new WorkgroupDimensions(Math.max(1, ceilDiv(dynamicQuadCount, 64)), 1, 1);
+            return new WorkgroupDimensions(resolveX(dynamicQuadCount), 1, 1);
         }
     }
 

@@ -11,6 +11,7 @@ import dev.voxelc.core.hardware.BackendProfile;
 import dev.voxelc.core.layout.VisBuffer64;
 import dev.voxelc.core.vulkan.runtime.ViewportSizing;
 import dev.voxelc.testutil.SpirvTestAssertions;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -34,6 +35,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * {@code ViewportSizing} padded allocation, coalesced {@code clear.slang}, and zero
  * raw linear {@code visBuffer} indexing outside {@code backend_interfaces.slang}.
  */
+@Tag("contract")
 final class VisBufferTileSubblockContractTest {
 
     private static final Path SHADERS_ROOT = Path.of("src/main/resources/assets/voxelc/shaders");

@@ -8,6 +8,7 @@ import dev.voxelc.compiler.backend.refux.RefuxSlangBackend;
 
 import dev.voxelc.testutil.SpirvTestAssertions;
 import dev.voxelc.compiler.api.ShaderStage;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -27,6 +28,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  *   <li>Subgroup-accelerated {@code tile_prefix_sum.slang} using {@code WavePrefixSum} and wave-aggregated work item allocation</li>
  * </ul>
  */
+@Tag("contract")
 final class Tier1AlgorithmAndSubgroupContractTest {
 
     private static ShaderCompilerBackend compiler;

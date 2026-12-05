@@ -8,16 +8,19 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 
 /**
  * GPU-free offline SPIR-V binary inspector and disassembler.
  *
  * <p>Extracts {@link ShaderReflection} (descriptor bindings, specialization constant IDs, compute
- * workgroup dimensions, and estimated static {@code Workgroup} shared memory) and produces
- * human-readable SPIR-V disassembly text without requiring a Vulkan device or external tools.
+ * workgroup dimensions, estimated static {@code Workgroup} shared memory, and buffer-backed
+ * {@link ShaderReflection.StructLayout}s with member {@code Offset} and {@code ArrayStride}) and
+ * produces human-readable SPIR-V disassembly text without requiring a Vulkan device or external tools.
  */
 public final class SpirvInspector {
 
@@ -25,6 +28,7 @@ public final class SpirvInspector {
     private static final int HEADER_WORDS = 5;
 
     private static final int OP_NAME = 5;
+    private static final int OP_MEMBER_NAME = 6;
     private static final int OP_ENTRY_POINT = 15;
     private static final int OP_EXECUTION_MODE = 16;
     private static final int OP_CAPABILITY = 17;
@@ -45,13 +49,17 @@ public final class SpirvInspector {
     private static final int OP_SPEC_CONSTANT = 50;
     private static final int OP_VARIABLE = 59;
     private static final int OP_DECORATE = 71;
+    private static final int OP_MEMBER_DECORATE = 72;
 
     private static final int EXEC_MODE_LOCAL_SIZE = 17;
     private static final int STORAGE_CLASS_WORKGROUP = 4;
 
     private static final int DECORATION_SPEC_ID = 1;
+    private static final int DECORATION_ARRAY_STRIDE = 6;
+    private static final int DECORATION_MATRIX_STRIDE = 7;
     private static final int DECORATION_BINDING = 33;
     private static final int DECORATION_DESCRIPTOR_SET = 34;
+    private static final int DECORATION_OFFSET = 35;
 
     private SpirvInspector() {
     }
@@ -66,10 +74,20 @@ public final class SpirvInspector {
     public static ShaderReflection inspect(byte[] spirv) {
         int[] words = validateAndToWords(spirv);
         Map<Integer, String> names = new HashMap<>();
+        Map<Integer, Map<Integer, String>> memberNames = new HashMap<>();
         Map<Integer, Integer> specIds = new HashMap<>();
         Map<Integer, Integer> bindings = new HashMap<>();
         Map<Integer, Integer> descriptorSets = new HashMap<>();
+        Map<Integer, Integer> arrayStrides = new HashMap<>();
+        Map<Integer, Map<Integer, Integer>> memberOffsets = new HashMap<>();
+        Map<Integer, Map<Integer, Integer>> memberMatrixStrides = new HashMap<>();
         Map<Integer, Integer> typeSizes = new HashMap<>();
+        Map<Integer, int[]> vectorDefs = new HashMap<>();
+        Map<Integer, int[]> matrixDefs = new HashMap<>();
+        Map<Integer, int[]> arrayDefs = new HashMap<>();
+        Set<Integer> runtimeArrayIds = new HashSet<>();
+        Map<Integer, Integer> runtimeArrayElemTypes = new HashMap<>();
+        Map<Integer, int[]> structMembers = new HashMap<>();
         Map<Integer, Integer> intConstants = new HashMap<>();
         Map<Integer, Integer> pointerPointee = new HashMap<>();
         Map<Integer, Integer> variableTypes = new HashMap<>();
@@ -88,6 +106,12 @@ public final class SpirvInspector {
                         names.put(words[idx + 1], readSpirvString(words, idx + 2, idx + wc));
                     }
                 }
+                case OP_MEMBER_NAME -> {
+                    if (wc >= 4) {
+                        memberNames.computeIfAbsent(words[idx + 1], _ -> new HashMap<>())
+                                .put(words[idx + 2], readSpirvString(words, idx + 3, idx + wc));
+                    }
+                }
                 case OP_EXECUTION_MODE -> {
                     if (wc >= 6 && words[idx + 2] == EXEC_MODE_LOCAL_SIZE) {
                         workgroupSize = List.of(words[idx + 3], words[idx + 4], words[idx + 5]);
@@ -100,30 +124,32 @@ public final class SpirvInspector {
                 }
                 case OP_TYPE_VECTOR -> {
                     if (wc >= 4) {
-                        int elemSize = typeSizes.getOrDefault(words[idx + 2], 4);
-                        typeSizes.put(words[idx + 1], elemSize * words[idx + 3]);
+                        vectorDefs.put(words[idx + 1], new int[]{words[idx + 2], words[idx + 3]});
                     }
                 }
                 case OP_TYPE_MATRIX -> {
                     if (wc >= 4) {
-                        int colSize = typeSizes.getOrDefault(words[idx + 2], 16);
-                        typeSizes.put(words[idx + 1], colSize * words[idx + 3]);
+                        matrixDefs.put(words[idx + 1], new int[]{words[idx + 2], words[idx + 3]});
                     }
                 }
                 case OP_TYPE_ARRAY -> {
                     if (wc >= 4) {
-                        int elemSize = typeSizes.getOrDefault(words[idx + 2], 4);
-                        int len = intConstants.getOrDefault(words[idx + 3], 1);
-                        typeSizes.put(words[idx + 1], elemSize * len);
+                        arrayDefs.put(words[idx + 1], new int[]{words[idx + 2], words[idx + 3]});
+                    }
+                }
+                case OP_TYPE_RUNTIME_ARRAY -> {
+                    if (wc >= 3) {
+                        runtimeArrayIds.add(words[idx + 1]);
+                        runtimeArrayElemTypes.put(words[idx + 1], words[idx + 2]);
                     }
                 }
                 case OP_TYPE_STRUCT -> {
                     if (wc >= 2) {
-                        int total = 0;
+                        int[] members = new int[wc - 2];
                         for (int m = 2; m < wc; m++) {
-                            total += typeSizes.getOrDefault(words[idx + m], 4);
+                            members[m - 2] = words[idx + m];
                         }
-                        typeSizes.put(words[idx + 1], Math.max(4, total));
+                        structMembers.put(words[idx + 1], members);
                     }
                 }
                 case OP_TYPE_POINTER -> {
@@ -159,10 +185,25 @@ public final class SpirvInspector {
                         int val = words[idx + 3];
                         if (dec == DECORATION_SPEC_ID) {
                             specIds.put(target, val);
+                        } else if (dec == DECORATION_ARRAY_STRIDE) {
+                            arrayStrides.put(target, val);
                         } else if (dec == DECORATION_BINDING) {
                             bindings.put(target, val);
                         } else if (dec == DECORATION_DESCRIPTOR_SET) {
                             descriptorSets.put(target, val);
+                        }
+                    }
+                }
+                case OP_MEMBER_DECORATE -> {
+                    if (wc >= 5) {
+                        int target = words[idx + 1];
+                        int memberIdx = words[idx + 2];
+                        int dec = words[idx + 3];
+                        int val = words[idx + 4];
+                        if (dec == DECORATION_OFFSET) {
+                            memberOffsets.computeIfAbsent(target, _ -> new HashMap<>()).put(memberIdx, val);
+                        } else if (dec == DECORATION_MATRIX_STRIDE) {
+                            memberMatrixStrides.computeIfAbsent(target, _ -> new HashMap<>()).put(memberIdx, val);
                         }
                     }
                 }
@@ -171,6 +212,9 @@ public final class SpirvInspector {
             }
             idx += wc;
         }
+
+        TypeSizer sizer = new TypeSizer(typeSizes, vectorDefs, matrixDefs, arrayDefs,
+                arrayStrides, intConstants, structMembers);
 
         List<ShaderReflection.DescriptorBinding> bindingList = new ArrayList<>();
         for (Map.Entry<Integer, Integer> entry : bindings.entrySet()) {
@@ -196,11 +240,146 @@ public final class SpirvInspector {
             Integer ptrType = variableTypes.get(varId);
             Integer pointee = ptrType != null ? pointerPointee.get(ptrType) : null;
             if (pointee != null) {
-                sharedBytes += typeSizes.getOrDefault(pointee, 0);
+                sharedBytes += sizer.resolveSize(pointee);
             }
         }
 
-        return new ShaderReflection(bindingList, specList, workgroupSize, sharedBytes);
+        Map<Integer, Integer> structArrayStrides = new HashMap<>();
+        for (Map.Entry<Integer, Integer> entry : arrayStrides.entrySet()) {
+            int arrayId = entry.getKey();
+            int stride = entry.getValue();
+            Integer elemType = runtimeArrayElemTypes.get(arrayId);
+            if (elemType == null) {
+                int[] arrDef = arrayDefs.get(arrayId);
+                if (arrDef != null) {
+                    elemType = arrDef[0];
+                }
+            }
+            if (elemType != null && structMembers.containsKey(elemType)) {
+                structArrayStrides.merge(elemType, stride, Math::max);
+            }
+        }
+
+        List<ShaderReflection.StructLayout> structList = new ArrayList<>();
+        for (Map.Entry<Integer, int[]> entry : structMembers.entrySet()) {
+            int structId = entry.getKey();
+            int[] members = entry.getValue();
+            String structName = names.getOrDefault(structId, "");
+            Map<Integer, Integer> offsets = memberOffsets.get(structId);
+            if (structName.isEmpty() || offsets == null || offsets.isEmpty() || containsRuntimeArray(members, runtimeArrayIds)) {
+                continue;
+            }
+            Map<Integer, String> fieldNames = memberNames.getOrDefault(structId, Map.of());
+            Map<Integer, Integer> mStrides = memberMatrixStrides.getOrDefault(structId, Map.of());
+            List<ShaderReflection.StructField> fields = new ArrayList<>(members.length);
+            int memberSum = 0;
+            for (int m = 0; m < members.length; m++) {
+                Integer offset = offsets.get(m);
+                if (offset == null) {
+                    continue;
+                }
+                int fieldSize = sizer.resolveMemberSize(members[m], mStrides.get(m));
+                String fieldName = fieldNames.getOrDefault(m, "field_" + m);
+                fields.add(new ShaderReflection.StructField(m, fieldName, offset, fieldSize));
+                memberSum += fieldSize;
+            }
+            if (!fields.isEmpty()) {
+                int stride = structArrayStrides.getOrDefault(structId, 0);
+                structList.add(new ShaderReflection.StructLayout(structName, stride, memberSum, fields));
+            }
+        }
+        structList.sort(Comparator.comparing(ShaderReflection.StructLayout::name));
+
+        return new ShaderReflection(bindingList, specList, workgroupSize, sharedBytes, structList);
+    }
+
+    private static boolean containsRuntimeArray(int[] members, Set<Integer> runtimeArrayIds) {
+        for (int memberTypeId : members) {
+            if (runtimeArrayIds.contains(memberTypeId)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static final class TypeSizer {
+        private final Map<Integer, Integer> scalarSizes;
+        private final Map<Integer, int[]> vectorDefs;
+        private final Map<Integer, int[]> matrixDefs;
+        private final Map<Integer, int[]> arrayDefs;
+        private final Map<Integer, Integer> arrayStrides;
+        private final Map<Integer, Integer> intConstants;
+        private final Map<Integer, int[]> structMembers;
+        private final Map<Integer, Integer> cache = new HashMap<>();
+
+        TypeSizer(
+                Map<Integer, Integer> scalarSizes,
+                Map<Integer, int[]> vectorDefs,
+                Map<Integer, int[]> matrixDefs,
+                Map<Integer, int[]> arrayDefs,
+                Map<Integer, Integer> arrayStrides,
+                Map<Integer, Integer> intConstants,
+                Map<Integer, int[]> structMembers) {
+            this.scalarSizes = scalarSizes;
+            this.vectorDefs = vectorDefs;
+            this.matrixDefs = matrixDefs;
+            this.arrayDefs = arrayDefs;
+            this.arrayStrides = arrayStrides;
+            this.intConstants = intConstants;
+            this.structMembers = structMembers;
+        }
+
+        int resolveMemberSize(int typeId, Integer matrixStride) {
+            int[] mat = matrixDefs.get(typeId);
+            if (mat != null && matrixStride != null && matrixStride > 0) {
+                return matrixStride * mat[1];
+            }
+            return resolveSize(typeId);
+        }
+
+        int resolveSize(int typeId) {
+            Integer cached = cache.get(typeId);
+            if (cached != null) {
+                return cached;
+            }
+            Integer scalar = scalarSizes.get(typeId);
+            if (scalar != null) {
+                cache.put(typeId, scalar);
+                return scalar;
+            }
+            int[] vec = vectorDefs.get(typeId);
+            if (vec != null) {
+                int size = resolveSize(vec[0]) * vec[1];
+                cache.put(typeId, size);
+                return size;
+            }
+            int[] mat = matrixDefs.get(typeId);
+            if (mat != null) {
+                int size = resolveSize(mat[0]) * mat[1];
+                cache.put(typeId, size);
+                return size;
+            }
+            int[] arr = arrayDefs.get(typeId);
+            if (arr != null) {
+                int len = intConstants.getOrDefault(arr[1], 1);
+                Integer stride = arrayStrides.get(typeId);
+                int elemBytes = stride != null && stride > 0 ? stride : resolveSize(arr[0]);
+                int size = elemBytes * len;
+                cache.put(typeId, size);
+                return size;
+            }
+            int[] members = structMembers.get(typeId);
+            if (members != null) {
+                int total = 0;
+                for (int m : members) {
+                    total += resolveSize(m);
+                }
+                int size = Math.max(4, total);
+                cache.put(typeId, size);
+                return size;
+            }
+            return 4;
+        }
     }
 
     /**
@@ -237,6 +416,8 @@ public final class SpirvInspector {
     private static String formatInstruction(int[] words, int idx, int wc, int opcode) {
         return switch (opcode) {
             case OP_NAME -> "OpName %" + words[idx + 1] + " \"" + readSpirvString(words, idx + 2, idx + wc) + "\"";
+            case OP_MEMBER_NAME -> "OpMemberName %" + words[idx + 1] + " " + words[idx + 2]
+                    + " \"" + readSpirvString(words, idx + 3, idx + wc) + "\"";
             case OP_ENTRY_POINT -> "OpEntryPoint " + words[idx + 1] + " %" + words[idx + 2]
                     + " \"" + readSpirvString(words, idx + 3, idx + wc) + "\"";
             case OP_EXECUTION_MODE -> {
@@ -251,6 +432,9 @@ public final class SpirvInspector {
                 if (wc >= 4 && words[idx + 2] == DECORATION_SPEC_ID) {
                     yield "OpDecorate %" + words[idx + 1] + " SpecId " + words[idx + 3];
                 }
+                if (wc >= 4 && words[idx + 2] == DECORATION_ARRAY_STRIDE) {
+                    yield "OpDecorate %" + words[idx + 1] + " ArrayStride " + words[idx + 3];
+                }
                 if (wc >= 4 && words[idx + 2] == DECORATION_BINDING) {
                     yield "OpDecorate %" + words[idx + 1] + " Binding " + words[idx + 3];
                 }
@@ -258,6 +442,12 @@ public final class SpirvInspector {
                     yield "OpDecorate %" + words[idx + 1] + " DescriptorSet " + words[idx + 3];
                 }
                 yield "OpDecorate %" + words[idx + 1] + " " + words[idx + 2];
+            }
+            case OP_MEMBER_DECORATE -> {
+                if (wc >= 5 && words[idx + 3] == DECORATION_OFFSET) {
+                    yield "OpMemberDecorate %" + words[idx + 1] + " " + words[idx + 2] + " Offset " + words[idx + 4];
+                }
+                yield "OpMemberDecorate %" + words[idx + 1] + " " + words[idx + 2] + " " + words[idx + 3];
             }
             case OP_TYPE_INT -> "%" + words[idx + 1] + " = OpTypeInt " + words[idx + 2] + " " + words[idx + 3];
             case OP_TYPE_FLOAT -> "%" + words[idx + 1] + " = OpTypeFloat " + words[idx + 2];

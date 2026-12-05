@@ -13,6 +13,7 @@ import dev.voxelc.core.vulkan.runtime.ViewportSizing;
 import dev.voxelc.core.vulkan.runtime.VulkanFrameExecutor;
 import dev.voxelc.testutil.RecordingRenderGraphCommandSink;
 import java.util.List;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.lwjgl.vulkan.VK10;
 import org.lwjgl.vulkan.VK13;
@@ -27,6 +28,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * two-stage merged SPD {@code HIZ_BUILD}, indirect dispatch slots, Phase-2 {@code TRANSFER} ordering,
  * and Hand SubGraph reuse.
  */
+@Tag("integration")
 class RenderGraphProductionPlanTest {
 
     @Test

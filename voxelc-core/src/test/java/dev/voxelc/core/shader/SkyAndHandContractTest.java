@@ -11,6 +11,7 @@ import dev.voxelc.core.layout.GeneralQuadLayout;
 import dev.voxelc.core.layout.SkyAndCloudUniformsLayout;
 import dev.voxelc.core.vulkan.compute.ComputePassId;
 import dev.voxelc.testutil.SpirvTestAssertions;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 import java.io.IOException;
@@ -28,6 +29,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 /**
  * Contract tests for GPU Sky &amp; Clouds uniforms and First-Person Hand dynamic sub-range contracts.
  */
+@Tag("contract")
 final class SkyAndHandContractTest {
 
     @Test

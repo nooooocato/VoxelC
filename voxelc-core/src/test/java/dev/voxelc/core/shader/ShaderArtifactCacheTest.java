@@ -9,6 +9,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -24,6 +25,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * invalidation input produces a miss, and every corruption mode degrades to "recompile" rather than
  * to an exception or a truncated binary handed to the driver.
  */
+@Tag("contract")
 final class ShaderArtifactCacheTest {
 
     private static ShaderCacheKey key(String digest) {

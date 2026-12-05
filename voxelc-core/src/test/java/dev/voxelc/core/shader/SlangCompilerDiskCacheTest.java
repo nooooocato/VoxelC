@@ -11,6 +11,7 @@ import java.io.IOException;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -26,6 +27,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * process launch returns the same bytes without invoking Slang, and a changed driver identity
  * forces a genuine recompile rather than serving a stale binary.
  */
+@Tag("contract")
 final class SlangCompilerDiskCacheTest {
 
     private static final String GPU_A = "vendor=0x10de;device=0x1b81;driver=0x0005210a;uuid=aaaa";

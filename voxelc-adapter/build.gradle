@@ -27,6 +27,14 @@ loom {
                     '--enable-native-access=ALL-UNNAMED', '--add-modules=jdk.incubator.vector',
                     "-Xbootclasspath/a:${bootApiJar}", "-javaagent:${agentJarPath}"
         }
+        clientVvl {
+            inherit clientWithAgent
+            environmentVariable 'VK_INSTANCE_LAYERS', 'VK_LAYER_KHRONOS_validation'
+            vmArgs '-Xmx8G', '-XX:+IgnoreUnrecognizedVMOptions', '-XX:+AllowEnhancedClassRedefinition',
+                    '--enable-native-access=ALL-UNNAMED', '--add-modules=jdk.incubator.vector',
+                    '-Dorg.lwjgl.util.DebugAllocator=true',
+                    "-Xbootclasspath/a:${bootApiJar}", "-javaagent:${agentJarPath}"
+        }
     }
 
     mods {
@@ -58,6 +66,7 @@ dependencies {
 
     testImplementation testFixtures(project(':voxelc-core'))
     testImplementation libs.junit.jupiter
+    testImplementation libs.archunit.junit5
     testRuntimeOnly libs.junit.platform.launcher
 }
 
@@ -74,6 +83,16 @@ tasks.withType(Test).configureEach {
     jvmArgs '--add-modules=jdk.incubator.vector'
 }
 
-tasks.matching { it.name == 'runClientWithAgent' || (it.name == 'runClient' && withAgent) }.configureEach {
+tasks.matching { it.name == 'runClientWithAgent' || it.name == 'runClientVvl' || (it.name == 'runClient' && withAgent) }.configureEach {
     dependsOn ':voxelc-api:jar', ':voxelc-agent:jar'
+}
+
+tasks.named('exportAtlas').configure {
+    dependsOn ':voxelc-api:classes',
+            ':voxelc-texture:classes',
+            ':voxelc-shader-compiler:classes',
+            ':voxelc-core:classes',
+            ':voxelc-agent:classes',
+            ':voxelc-adapter:classes',
+            ':voxelc-adapter:clientClasses'
 }

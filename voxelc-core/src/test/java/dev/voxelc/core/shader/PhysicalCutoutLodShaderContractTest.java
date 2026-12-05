@@ -14,6 +14,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.stream.Stream;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -27,6 +28,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * compile-time {@code kLodProfiles} + {@code kLodGlobalTuning}, reverted {@code 16 SSBO + 2 Sampler}
  * {@code quad_setup} bindings, section-level elevation gain, and shared shading/debug chain stretch.
  */
+@Tag("contract")
 final class PhysicalCutoutLodShaderContractTest {
 
     private static ShaderCompilerBackend compiler;

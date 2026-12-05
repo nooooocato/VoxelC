@@ -9,6 +9,7 @@ import dev.voxelc.compiler.backend.refux.RefuxSlangBackend;
 
 import dev.voxelc.testutil.SpirvTestAssertions;
 import dev.voxelc.compiler.api.ShaderStage;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -27,6 +28,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * {@code std430} {@code ArrayStride} layouts under both {@code USE_SHARED_INT64_ATOMICS=1}
  * and {@code USE_SHARED_INT64_ATOMICS=0}.
  */
+@Tag("contract")
 final class SlangCommonLibraryContractTest {
 
     private static final String COMMON_PROBE_SOURCE = """

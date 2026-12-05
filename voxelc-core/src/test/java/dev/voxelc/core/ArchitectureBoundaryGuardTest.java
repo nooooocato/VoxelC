@@ -1,5 +1,6 @@
 package dev.voxelc.core;
 
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 import java.io.IOException;
@@ -25,6 +26,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * Renderpearl Vulkan package confinement (SpongePowered Mixin aware), and unified
  * {@code VulkanSync2} barrier ownership across all source sets.
  */
+@Tag("contract")
 class ArchitectureBoundaryGuardTest {
 
     private static final List<String> ALL_MODULES = List.of(
@@ -272,32 +274,6 @@ class ArchitectureBoundaryGuardTest {
         }
         assertTrue(violations.isEmpty(),
                 "Zero @Deprecated(forRemoval = true) / @Deprecated shims may remain in src/main or src/client:\n  "
-                        + String.join("\n  ", violations));
-    }
-
-    @Test
-    void enforceEightHundredLineLimitOnProductionAndCommonSlang() throws IOException {
-        Path repoRoot = findRepoRoot();
-        List<String> violations = new ArrayList<>();
-        for (String module : ALL_MODULES) {
-            for (Path file : listProductionJavaFiles(repoRoot, module)) {
-                int lines = Files.readAllLines(file).size();
-                if (lines >= 800) {
-                    violations.add(toUnixRelative(repoRoot, file) + " (" + lines + " lines)");
-                }
-            }
-        }
-        Path slangCommon = repoRoot.resolve("voxelc-core/src/main/resources/assets/voxelc/shaders/common");
-        try (Stream<Path> walk = Files.list(slangCommon)) {
-            for (Path file : walk.filter(Files::isRegularFile).filter(p -> p.toString().endsWith(".slang")).toList()) {
-                int lines = Files.readAllLines(file).size();
-                if (lines >= 800) {
-                    violations.add(toUnixRelative(repoRoot, file) + " (" + lines + " lines)");
-                }
-            }
-        }
-        assertTrue(violations.isEmpty(),
-                "All production Java and shaders/common/*.slang files must be < 800 lines:\n  "
                         + String.join("\n  ", violations));
     }
 

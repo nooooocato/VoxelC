@@ -9,6 +9,7 @@ import dev.voxelc.compiler.cache.GlslPostProcessor;
 
 import dev.voxelc.testutil.SpirvTestAssertions;
 import dev.voxelc.compiler.api.ShaderStage;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -32,6 +33,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * {@code 0}, {@code resolve.slang} compiles to GLSL 460 with {@code _0} sampler suffixes stripped,
  * and no deleted V1 {@code phase1_test.slang} references exist (Spec 3.4, 5.3, 7).
  */
+@Tag("contract")
 final class AllPassesSpirvContractTest {
 
     private static ShaderCompilerBackend compiler;

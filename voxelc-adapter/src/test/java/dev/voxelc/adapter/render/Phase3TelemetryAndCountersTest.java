@@ -21,6 +21,7 @@ import java.nio.ByteOrder;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
@@ -33,6 +34,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * {@link VoxelCGpuTelemetry} integration into {@link FrameTelemetryRecord} and
  * {@link CompactF3HudFormatter}, and {@code F7} detached-agent handling.
  */
+@Tag("contract")
 final class Phase3TelemetryAndCountersTest {
 
     private static final VoxelCControlController.ClientRuntimeHooks NOOP_HOOKS =

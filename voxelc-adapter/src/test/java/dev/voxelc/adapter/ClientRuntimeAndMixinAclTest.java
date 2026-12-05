@@ -18,6 +18,7 @@ import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import net.minecraft.core.SectionPos;
 import org.joml.Matrix4f;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
@@ -35,6 +36,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * thin Mixin ACL, {@code LevelRendererMixin} LVT parameter fixes, atomic {@code minTrackedSecY}/
  * {@code maxTrackedSecY}, and dead-code removal.
  */
+@Tag("contract")
 final class ClientRuntimeAndMixinAclTest {
 
     @AfterEach

@@ -82,13 +82,25 @@ public final class RenderGraphExecutor {
     private static final class CompiledPass {
         final RenderPassSpec spec;
         final PassKind kind;
+        final DispatchRule.WorkgroupDimensions staticDims;
         final int[] resOrdinals;
         final ResourceAccessMode[] resModes;
         final int usageCount;
 
-        CompiledPass(RenderPassSpec spec, PassKind kind) {
+        CompiledPass(RenderPassSpec spec, PassKind kind, int width, int height) {
             this.spec = spec;
             this.kind = kind;
+            this.staticDims = switch (spec.dispatchRule()) {
+                case DispatchRule.VisBufferClear clear -> clear.resolve(width, height);
+                case DispatchRule.FullScreen8x8 f -> f.resolve(width, height);
+                case DispatchRule.HalfScreen8x8 h -> h.resolve(width, height);
+                case DispatchRule.Tile32 t -> t.resolve(width, height);
+                case DispatchRule.HiZStageA16x16 hiz -> hiz.resolve(width, height);
+                case DispatchRule.Custom c -> c.toDimensions();
+                case DispatchRule.SectionSlots _, DispatchRule.DynamicQuads64 _,
+                     DispatchRule.Indirect _, DispatchRule.ViewportIndirect _,
+                     DispatchRule.Transfer _ -> null;
+            };
             Map<String, ResourceAccessMode> coalesced = BarrierPlanner.coalescePassUsages(spec.usages());
             this.usageCount = coalesced.size();
             this.resOrdinals = new int[usageCount];
@@ -124,9 +136,9 @@ public final class RenderGraphExecutor {
         this.hiZMipCount = ViewportSizing.compute(width, height, 4096, 4096).hiZMipCount();
         this.usesStorageImage = usesStorageImage;
         this.worldPasses = flatten(ProductionRenderGraphBuilder.buildWorldGraph(width, height, usesStorageImage)
-                .compile(width, height).livePasses());
+                .compile(width, height).livePasses(), width, height);
         this.handPasses = flatten(ProductionRenderGraphBuilder.buildHandSubGraph(width, height, usesStorageImage)
-                .compile(width, height).livePasses());
+                .compile(width, height).livePasses(), width, height);
     }
 
     /** @return compiled viewport width in pixels. */
@@ -309,39 +321,20 @@ public final class RenderGraphExecutor {
         }
 
         long indirectBuf = handles.handle(EngineGraphResource.INDIRECT_ARGS.ordinal());
+        if (pass.staticDims != null) {
+            sink.dispatch(pass.staticDims.x(), pass.staticDims.y(), pass.staticDims.z());
+            return;
+        }
         switch (pass.spec.dispatchRule()) {
-            case DispatchRule.VisBufferClear clear -> {
-                DispatchRule.WorkgroupDimensions d = clear.resolve(width, height);
-                sink.dispatch(d.x(), d.y(), d.z());
-            }
-            case DispatchRule.SectionSlots s -> {
-                DispatchRule.WorkgroupDimensions d = s.resolve(params.activeSectionSlots());
-                sink.dispatch(d.x(), d.y(), d.z());
-            }
-            case DispatchRule.DynamicQuads64 q -> {
-                DispatchRule.WorkgroupDimensions d = q.resolve(params.dynamicQuadCount());
-                sink.dispatch(d.x(), d.y(), d.z());
-            }
-            case DispatchRule.FullScreen8x8 f -> {
-                DispatchRule.WorkgroupDimensions d = f.resolve(width, height);
-                sink.dispatch(d.x(), d.y(), d.z());
-            }
-            case DispatchRule.HalfScreen8x8 h -> {
-                DispatchRule.WorkgroupDimensions d = h.resolve(width, height);
-                sink.dispatch(d.x(), d.y(), d.z());
-            }
-            case DispatchRule.Tile32 t -> {
-                DispatchRule.WorkgroupDimensions d = t.resolve(width, height);
-                sink.dispatch(d.x(), d.y(), d.z());
-            }
-            case DispatchRule.HiZStageA16x16 hiz -> {
-                DispatchRule.WorkgroupDimensions d = hiz.resolve(width, height);
-                sink.dispatch(d.x(), d.y(), d.z());
-            }
-            case DispatchRule.Custom c -> sink.dispatch(c.x(), c.y(), c.z());
+            case DispatchRule.SectionSlots s -> sink.dispatch(s.resolveX(params.activeSectionSlots()), 1, 1);
+            case DispatchRule.DynamicQuads64 q -> sink.dispatch(q.resolveX(params.dynamicQuadCount()), 1, 1);
             case DispatchRule.Indirect ind -> sink.dispatchIndirect(indirectBuf, ind.byteOffset());
             case DispatchRule.ViewportIndirect vind -> sink.dispatchIndirect(indirectBuf, vind.byteOffset(hiZMipCount));
             case DispatchRule.Transfer _ -> { }
+            case DispatchRule.VisBufferClear _, DispatchRule.FullScreen8x8 _,
+                 DispatchRule.HalfScreen8x8 _, DispatchRule.Tile32 _,
+                 DispatchRule.HiZStageA16x16 _, DispatchRule.Custom _ ->
+                    throw new IllegalStateException("Expected pre-resolved staticDims for " + pass.spec.id());
         }
     }
 
@@ -376,11 +369,11 @@ public final class RenderGraphExecutor {
         };
     }
 
-    private static CompiledPass[] flatten(List<RenderPassSpec> specs) {
+    private static CompiledPass[] flatten(List<RenderPassSpec> specs, int width, int height) {
         CompiledPass[] out = new CompiledPass[specs.size()];
         for (int i = 0; i < specs.size(); i++) {
             RenderPassSpec s = specs.get(i);
-            out[i] = new CompiledPass(s, classifyPassKind(s.id()));
+            out[i] = new CompiledPass(s, classifyPassKind(s.id()), width, height);
         }
         return out;
     }

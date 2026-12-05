@@ -13,6 +13,7 @@ import dev.voxelc.core.hardware.AdaptiveParameterSolver;
 import dev.voxelc.testutil.HardwareProbeFixtures;
 import dev.voxelc.testutil.SpirvTestAssertions;
 import dev.voxelc.compiler.api.ShaderStage;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -36,6 +37,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  *   <li>Shading passes compiling cleanly under both {@code USE_FAST_HALF=0} and {@code 1}</li>
  * </ul>
  */
+@Tag("contract")
 final class Tier3FastHalfProfileContractTest {
 
     private static ShaderCompilerBackend compiler;

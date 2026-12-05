@@ -13,6 +13,7 @@ import dev.voxelc.testutil.SpirvTestAssertions;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -24,6 +25,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * {@code common/lod_profile_table.slang}, {@link VirtualShaderOverlay} injection into
  * SPIR-V 1.5 compilation, and {@link ShaderCacheKey#overlayDigest()} invalidation.
  */
+@Tag("contract")
 final class LodSlangTableGeneratorTest {
 
     @Test

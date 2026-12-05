@@ -8,6 +8,7 @@ import dev.voxelc.compiler.backend.refux.RefuxSlangBackend;
 
 import dev.voxelc.testutil.SpirvTestAssertions;
 import java.util.Map;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -24,6 +25,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * full 12-pass recompile on every window resize. Once they are runtime reads, the same SPIR-V is
  * valid for every resolution and the startup pre-warm is a 100% cache hit.
  */
+@Tag("contract")
 final class MicroThresholdRuntimeContractTest {
 
     private static ShaderCompilerBackend compiler;

@@ -15,6 +15,7 @@ import dev.voxelc.core.material.MaterialTable;
 import dev.voxelc.core.vulkan.compute.ComputePassId;
 import dev.voxelc.core.vulkan.compute.DescriptorPlan;
 import dev.voxelc.testutil.SpirvTestAssertions;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -35,6 +36,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * type, and Set 1 bindless usage, alongside single-source {@link ArenaPoolId} binding lookup and
  * type-safe {@link MaterialTable.WeightedVariantInput} handle factories.
  */
+@Tag("contract")
 final class ShaderDescriptorBindingParityTest {
 
     private static ShaderCompilerBackend compiler;

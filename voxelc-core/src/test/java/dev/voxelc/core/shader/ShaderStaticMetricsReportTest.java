@@ -13,6 +13,7 @@ import dev.voxelc.compiler.inspect.SpirvInspector;
 import dev.voxelc.core.hardware.BackendConfigGenerator;
 import dev.voxelc.core.hardware.BackendProfile;
 import dev.voxelc.core.vulkan.compute.ComputePassId;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -46,6 +47,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * ./gradlew :voxelc-core:test --tests dev.voxelc.core.shader.ShaderStaticMetricsReportTest --info
  * </pre>
  */
+@Tag("contract")
 final class ShaderStaticMetricsReportTest {
 
     private static final Pattern REGS_PATTERN = Pattern.compile("Used\\s+(\\d+)\\s+registers");

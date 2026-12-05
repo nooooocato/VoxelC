@@ -9,6 +9,7 @@ import dev.voxelc.compiler.backend.refux.RefuxSlangBackend;
 import dev.voxelc.core.hardware.BackendConfigGenerator;
 import dev.voxelc.core.hardware.BackendProfile;
 import dev.voxelc.testutil.SpirvTestAssertions;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -30,6 +31,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * {@code recordMicroQuadTiles}) and {@code tile_scatter.slang}, forbidding {@code WaveMatch}
  * and unbounded {@code while} loops.
  */
+@Tag("contract")
 final class WaveAtomicCoalescingContractTest {
 
     private static final Path SHADERS_ROOT = Path.of("src/main/resources/assets/voxelc/shaders");

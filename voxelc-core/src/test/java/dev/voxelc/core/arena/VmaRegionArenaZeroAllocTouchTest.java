@@ -1,6 +1,8 @@
 package dev.voxelc.core.arena;
 
+import dev.voxelc.testutil.AllocationAssertions;
 import dev.voxelc.testutil.RecordingArenaPoolBackend;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 import java.nio.ByteBuffer;
@@ -9,13 +11,14 @@ import java.nio.ByteOrder;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
 /**
- * Red-phase tests for FR-4: {@link VmaRegionArena#touchSectionSlots} updates
- * {@code long[] slotLastUsedFrame} in place without reallocating {@link VmaRegionArena.ResidentSection}.
+ * Verifies that {@link VmaRegionArena#touchSectionSlots} updates {@code long[] slotLastUsedFrame}
+ * in place with zero steady-state heap allocations.
  */
+@Tag("integration")
 final class VmaRegionArenaZeroAllocTouchTest {
 
     @Test
-    void touchSectionSlotsUpdatesPrimitiveFrameArrayInPlace() {
+    void touchSectionSlotsUpdatesPrimitiveFrameArrayInPlaceWithZeroAllocations() {
         RecordingArenaPoolBackend backend = new RecordingArenaPoolBackend();
         VmaRegionArena arena = new VmaRegionArena(backend, 64, 16);
 
@@ -31,12 +34,20 @@ final class VmaRegionArenaZeroAllocTouchTest {
         int slot = uploaded.sectionSlot();
         assertEquals(10L, arena.slotLastUsedFrame(slot));
 
-        arena.touchSectionSlots(new int[] {slot}, 1, 42L);
+        arena.touchSectionSlots(new int[]{slot}, 1, 42L);
         assertEquals(42L, arena.slotLastUsedFrame(slot),
                 "touchSectionSlots must update primitive slotLastUsedFrame in place");
 
         // Touching with an older frame must not regress the timestamp.
-        arena.touchSectionSlots(new int[] {slot}, 1, 20L);
+        arena.touchSectionSlots(new int[]{slot}, 1, 20L);
         assertEquals(42L, arena.slotLastUsedFrame(slot));
+
+        int[] slotIds = new int[]{slot};
+        long[] frame = new long[]{42L};
+        AllocationAssertions.assertZeroAllocations(
+                500,
+                1_000,
+                () -> arena.touchSectionSlots(slotIds, 1, ++frame[0]),
+                "VmaRegionArena.touchSectionSlots");
     }
 }

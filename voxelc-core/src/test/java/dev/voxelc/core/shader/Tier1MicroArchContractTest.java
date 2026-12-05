@@ -13,6 +13,7 @@ import dev.voxelc.core.vulkan.runtime.VulkanFrameExecutor;
 import dev.voxelc.testutil.RecordingRenderGraphCommandSink;
 import dev.voxelc.testutil.SpirvTestAssertions;
 import dev.voxelc.compiler.api.ShaderStage;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -39,6 +40,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  *   <li>No redundant compute barrier between {@code QUAD_SETUP} and {@code QUAD_SETUP_DYNAMIC}</li>
  * </ul>
  */
+@Tag("contract")
 final class Tier1MicroArchContractTest {
 
     private static ShaderCompilerBackend compiler;

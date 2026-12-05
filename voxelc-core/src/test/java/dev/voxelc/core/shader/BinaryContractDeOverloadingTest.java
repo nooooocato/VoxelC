@@ -7,6 +7,7 @@ import dev.voxelc.compiler.api.ShaderCompilerBackend;
 import dev.voxelc.compiler.api.ShaderStage;
 import dev.voxelc.compiler.backend.refux.RefuxSlangBackend;
 import dev.voxelc.testutil.SpirvTestAssertions;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -16,6 +17,7 @@ import org.junit.jupiter.api.Test;
  * {@code MaterialEntry} (32B), {@code MaterialVariant} (24B), {@code DynamicAnimFrame} (32B),
  * {@code GeneralQuad} (80B), {@code StaticGeneralLodSidecar} (8B), and {@code MacroMaskHeader} (16B).
  */
+@Tag("contract")
 final class BinaryContractDeOverloadingTest {
 
     private static ShaderCompilerBackend compiler;

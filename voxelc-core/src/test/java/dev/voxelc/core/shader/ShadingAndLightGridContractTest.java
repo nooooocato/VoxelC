@@ -13,6 +13,7 @@ import dev.voxelc.core.vulkan.runtime.VulkanFrameExecutor;
 import dev.voxelc.testutil.RecordingRenderGraphCommandSink;
 import dev.voxelc.testutil.SpirvTestAssertions;
 import dev.voxelc.compiler.api.ShaderStage;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -33,6 +34,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * {@code blit_general} early-out, {@code debug_blit} count masking, and removal of the
  * redundant compute barrier between {@code BlitVoxel} and {@code BlitGeneral}.
  */
+@Tag("contract")
 final class ShadingAndLightGridContractTest {
 
     private static ShaderCompilerBackend compiler;

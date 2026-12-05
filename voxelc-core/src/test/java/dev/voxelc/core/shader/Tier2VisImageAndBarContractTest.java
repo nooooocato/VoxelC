@@ -12,6 +12,7 @@ import dev.voxelc.core.hardware.GpuArchitectureTier;
 import dev.voxelc.core.hardware.VulkanPhysicalDeviceProber;
 import dev.voxelc.testutil.SpirvTestAssertions;
 import dev.voxelc.compiler.api.ShaderStage;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -36,6 +37,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  *   <li>{@code voxelc_api.slang} and core compute passes compiling under both {@code USE_VIS_R64_IMAGE=0} (SSBO) and {@code 1} ({@code r64ui} Storage Image)</li>
  * </ul>
  */
+@Tag("contract")
 final class Tier2VisImageAndBarContractTest {
 
     private static ShaderCompilerBackend compiler;

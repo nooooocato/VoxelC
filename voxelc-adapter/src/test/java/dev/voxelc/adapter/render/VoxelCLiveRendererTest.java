@@ -20,6 +20,7 @@ import java.util.List;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
@@ -32,6 +33,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * shader compilation, compile-error fail-safe surfacing, {@code OFF}-mode frame interval sampling,
  * telemetry publishing to {@link DiagnosticsSpi}, and clean reload/close lifecycle.
  */
+@Tag("integration")
 final class VoxelCLiveRendererTest {
 
     private static final VoxelCControlController.ClientRuntimeHooks NOOP_HOOKS =

@@ -24,6 +24,7 @@ import net.minecraft.client.renderer.state.level.CameraRenderState;
 import net.minecraft.client.renderer.state.level.LevelRenderState;
 import net.minecraft.server.packs.resources.ResourceManager;
 import org.joml.Vector4f;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -40,6 +41,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * non-bindless F3+T fallback, authoritative 3-frame bindless reclamation, Micro-LOD Slang reload
  * trigger, synchronous dimension switch without mid-frame clobber, and singleplayer quit cleanup.
  */
+@Tag("integration")
 final class ClientLifecycleBusTest {
 
     @Test

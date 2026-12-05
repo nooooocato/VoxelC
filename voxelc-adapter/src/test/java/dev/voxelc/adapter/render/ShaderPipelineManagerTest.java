@@ -3,6 +3,7 @@ package dev.voxelc.adapter.render;
 import dev.voxelc.api.HardwareSnapshot;
 import dev.voxelc.core.hardware.BackendProfile;
 import dev.voxelc.core.vulkan.compute.ComputePassId;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 import java.util.EnumMap;
@@ -21,6 +22,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * ({@code UNINITIALIZED -> COMPILING_SHADERS -> READY / FALLBACK_ERROR}),
  * seamless hot-reload preservation, and compile macro construction.
  */
+@Tag("integration")
 final class ShaderPipelineManagerTest {
 
     @Test

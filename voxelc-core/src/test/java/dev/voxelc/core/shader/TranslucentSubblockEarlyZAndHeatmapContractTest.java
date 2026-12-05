@@ -8,6 +8,7 @@ import dev.voxelc.compiler.backend.refux.RefuxSlangBackend;
 
 import dev.voxelc.testutil.SpirvTestAssertions;
 import dev.voxelc.compiler.api.ShaderStage;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -28,6 +29,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  *   <li>{@code blit_voxel.slang}, {@code debug_blit.slang}, and {@code quad_setup_common.slang} compile cleanly to SPIR-V 1.5</li>
  * </ul>
  */
+@Tag("contract")
 final class TranslucentSubblockEarlyZAndHeatmapContractTest {
 
     private static ShaderCompilerBackend compiler;

@@ -2,6 +2,7 @@ package dev.voxelc.core.shader;
 
 import dev.voxelc.compiler.api.ShaderCompilationException;
 
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;
@@ -19,6 +20,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 /**
  * Unit tests for {@link ShaderReloadState} and {@link ShaderPackHotReloadBridge} (Spec 4.5).
  */
+@Tag("integration")
 final class ShaderHotReloadTest {
 
     private static final Executor DIRECT_EXECUTOR = Runnable::run;

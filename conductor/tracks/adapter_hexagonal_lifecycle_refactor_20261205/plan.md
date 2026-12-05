@@ -37,3 +37,5 @@
 - [x] Task: Phase Verification & Checkpoint (Refer to `conductor/workflow.md`) [checkpoint: b51629a]
   - [x] 运行全 6 模块 `./gradlew build`、6 模块 `npx jscpd < 3%`
   - [x] 运行 `git status` 确认未越界修改 `voxelc-core` 业务/Layout 文件或 `*.slang`
+- [x] Task: Review Fixes (`@review-c`) (f2ff56e)
+  - [x] 补全 `ClientFrameLifecycleBridge`、`VoxelCClientRuntime`、`MinecraftHostWorldPort`、`MinecraftHostModelPort`、`RenderpearlVulkanBackendPort`（含 `ProbeResult` `@param`）、`Stream2PipelineClassifier.BatchConfig` 与 `Stream2ConsumerPool.HandCaptureRange` 的 Javadoc，并清理冗余标签与测试 `+ 0` 表达式

@@ -21,14 +21,17 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class VoxelCFeatureSetsTest {
 
     @Test
-    void definesAllFiveFeatureSetsWithExpectedFeaturesAndExtensions() {
-        Set<FeatureSet> all = VoxelCFeatureSets.allOptionalFeatureSets();
-        assertEquals(5, all.size());
+    void definesAllOptionalFeatureSetsWithExpectedFeaturesAndExtensions() {
+        Set<FeatureSet> all = VoxelCFeatureSets.allOptionalFeatureSets(false);
+        assertEquals(8, all.size());
         assertTrue(all.contains(VoxelCFeatureSets.INT64_ATOMICS));
         assertTrue(all.contains(VoxelCFeatureSets.SHARED_INT64_ATOMICS));
         assertTrue(all.contains(VoxelCFeatureSets.BINDLESS_TEXTURES));
         assertTrue(all.contains(VoxelCFeatureSets.SUBGROUP_SIZE_CONTROL));
         assertTrue(all.contains(VoxelCFeatureSets.IMAGE_INT64_ATOMICS));
+        assertTrue(all.contains(VoxelCFeatureSets.FORMATLESS_STORAGE_IMAGES));
+        assertTrue(all.contains(VoxelCFeatureSets.SAMPLER_FILTER_MINMAX));
+        assertTrue(all.contains(VoxelCFeatureSets.SHADER_FLOAT16));
 
         List<String> int64Names = VoxelCFeatureSets.INT64_ATOMICS.features().stream()
                 .map(VulkanFeature::name)
@@ -60,6 +63,34 @@ class VoxelCFeatureSetsTest {
                         .findFirst()
                         .orElseThrow()
                         .struct());
+
+        List<VulkanFeature> formatlessFeatures = List.copyOf(VoxelCFeatureSets.FORMATLESS_STORAGE_IMAGES.features());
+        assertEquals(2, formatlessFeatures.size());
+        assertEquals(
+                Set.of("shaderStorageImageReadWithoutFormat", "shaderStorageImageWriteWithoutFormat"),
+                formatlessFeatures.stream().map(VulkanFeature::name).collect(java.util.stream.Collectors.toSet()));
+        for (VulkanFeature f : formatlessFeatures) {
+            assertEquals(VulkanFeatureSets.VK10_FEATURES_STRUCT, f.struct());
+            assertTrue(f.offset() >= 0L, "Expected resolved VK10 offset for " + f.name());
+        }
+
+        VulkanFeature minmaxFeature = VoxelCFeatureSets.SAMPLER_FILTER_MINMAX.features().stream()
+                .findFirst()
+                .orElseThrow();
+        assertEquals("samplerFilterMinmax", minmaxFeature.name());
+        assertEquals(VulkanFeatureSets.VK12_FEATURES_STRUCT, minmaxFeature.struct());
+        assertTrue(minmaxFeature.offset() >= 0L, "Expected resolved VK12 offset for samplerFilterMinmax");
+
+        VulkanFeature fp16Feature = VoxelCFeatureSets.SHADER_FLOAT16.features().stream()
+                .findFirst()
+                .orElseThrow();
+        assertEquals("shaderFloat16", fp16Feature.name());
+        assertEquals(VulkanFeatureSets.VK12_FEATURES_STRUCT, fp16Feature.struct());
+        assertTrue(fp16Feature.offset() >= 0L, "Expected resolved VK12 offset for shaderFloat16");
+
+        Set<FeatureSet> withIsa = VoxelCFeatureSets.allOptionalFeatureSets(true);
+        assertEquals(9, withIsa.size());
+        assertTrue(withIsa.contains(VoxelCFeatureSets.PIPELINE_EXECUTABLE_PROPERTIES));
     }
 
     @Test

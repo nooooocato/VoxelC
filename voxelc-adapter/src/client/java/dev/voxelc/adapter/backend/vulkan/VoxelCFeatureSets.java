@@ -77,6 +77,30 @@ public final class VoxelCFeatureSets {
             Set.of(new VulkanFeature(IMAGE_INT64_ATOMICS_FEATURES_STRUCT, "shaderImageInt64Atomics"))
     );
 
+    /** Storage image read/write without format required by Vulkan 1.2 VVL for formatless {@code RWTexture2D}. */
+    public static final FeatureSet FORMATLESS_STORAGE_IMAGES = new FeatureSet(
+            "VoxelC Formatless Storage Images",
+            Set.of(),
+            Set.of(
+                    new VulkanFeature(VulkanFeatureSets.VK10_FEATURES_STRUCT, "shaderStorageImageReadWithoutFormat"),
+                    new VulkanFeature(VulkanFeatureSets.VK10_FEATURES_STRUCT, "shaderStorageImageWriteWithoutFormat")
+            )
+    );
+
+    /** Optional Vulkan 1.2 hardware MIN/MAX sampler reduction for single-tap Hi-Z culling. */
+    public static final FeatureSet SAMPLER_FILTER_MINMAX = new FeatureSet(
+            "VoxelC Sampler Filter Minmax",
+            Set.of(),
+            Set.of(new VulkanFeature(VulkanFeatureSets.VK12_FEATURES_STRUCT, "samplerFilterMinmax"))
+    );
+
+    /** Optional Vulkan 1.2 16-bit floating-point shader arithmetic ({@code OpCapability Float16}). */
+    public static final FeatureSet SHADER_FLOAT16 = new FeatureSet(
+            "VoxelC Shader Float16",
+            Set.of(),
+            Set.of(new VulkanFeature(VulkanFeatureSets.VK12_FEATURES_STRUCT, "shaderFloat16"))
+    );
+
     /** Agent-gated {@code VK_KHR_pipeline_executable_properties} for runtime ISA/statistics capture. */
     public static final FeatureSet PIPELINE_EXECUTABLE_PROPERTIES = new FeatureSet(
             "VoxelC Pipeline Executable Properties",
@@ -88,12 +112,15 @@ public final class VoxelCFeatureSets {
     private static final Set<FeatureSet> ALL_OPTIONAL_WITH_ISA;
 
     static {
-        Set<FeatureSet> sets = new LinkedHashSet<>(5);
+        Set<FeatureSet> sets = new LinkedHashSet<>(8);
         sets.add(INT64_ATOMICS);
         sets.add(SHARED_INT64_ATOMICS);
         sets.add(BINDLESS_TEXTURES);
         sets.add(SUBGROUP_SIZE_CONTROL);
         sets.add(IMAGE_INT64_ATOMICS);
+        sets.add(FORMATLESS_STORAGE_IMAGES);
+        sets.add(SAMPLER_FILTER_MINMAX);
+        sets.add(SHADER_FLOAT16);
         ALL_OPTIONAL = Collections.unmodifiableSet(sets);
 
         Set<FeatureSet> withIsa = new LinkedHashSet<>(sets);

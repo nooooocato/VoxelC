@@ -378,6 +378,22 @@ void rasterTranslucentMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
         GroupMemoryBarrierWithGroupSync();
     }
 
+    if (kEnableDiagCounters != 0u)
+    {
+        let wPruned = WaveActiveSum(localPruned);
+        if (WaveIsFirstLane())
+        {
+            uint dummy = 0u;
+            InterlockedAdd(g_WgPruned, wPruned, dummy);
+        }
+        GroupMemoryBarrierWithGroupSync();
+        if (gtid == 0u && g_WgPruned > 0u)
+        {
+            uint dummy = 0u;
+            InterlockedAdd(uDiagCounters[DIAG_SUBBLOCK_EARLYZ_PRUNED], g_WgPruned, dummy);
+        }
+    }
+
     // 3. Deferred Back-to-Front Flush in 8x4 2D subblocks (slot 3 -> 0): O(4) shading cap per pixel (Spec 4.4).
     for (uint sbLocal = 0u; sbLocal < 2u; ++sbLocal)
     {
@@ -419,22 +435,6 @@ void rasterTranslucentMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
         if (frontDepth > g_TileDepth[quarterIdx])
         {
             g_SceneDepth[uint2(px, py)] = frontDepth;
-        }
-    }
-
-    if (kEnableDiagCounters != 0u)
-    {
-        let wPruned = WaveActiveSum(localPruned);
-        if (WaveIsFirstLane())
-        {
-            uint dummy = 0u;
-            InterlockedAdd(g_WgPruned, wPruned, dummy);
-        }
-        GroupMemoryBarrierWithGroupSync();
-        if (gtid == 0u && g_WgPruned > 0u)
-        {
-            uint dummy = 0u;
-            InterlockedAdd(uDiagCounters[DIAG_SUBBLOCK_EARLYZ_PRUNED], g_WgPruned, dummy);
         }
     }
 }

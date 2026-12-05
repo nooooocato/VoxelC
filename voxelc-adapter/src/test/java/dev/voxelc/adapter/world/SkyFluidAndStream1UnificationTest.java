@@ -11,6 +11,7 @@ import dev.voxelc.core.meshing.SectionSnapshot;
 import java.util.List;
 import java.util.Set;
 import org.joml.Matrix4f;
+import org.joml.Vector4f;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -144,5 +145,60 @@ final class SkyFluidAndStream1UnificationTest {
         assertSame(Stream1QuadList.EMPTY, stream1);
         assertEquals(stream1.quads(), ext.stream1Quads());
         assertEquals(stream1.sidecars(), ext.stream1LodSidecars());
+    }
+
+    @Test
+    void cloudEarlyOutComputesFrustumDisjointAndConservativeRevZBounds() {
+        Matrix4f proj = RenderpearlCameraExtractor.ensureReversedZProjection(
+                new Matrix4f().perspective((float) Math.toRadians(70.0), 16.0f / 9.0f, 0.05f, 1000.0f));
+
+        // 1. Below clouds (y=64, cloud=192) looking down (+80 deg pitch) -> frustum disjoint (-1.0f)
+        Matrix4f viewDown = new Matrix4f().rotateX((float) Math.toRadians(80.0));
+        Matrix4f vpDown = new Matrix4f(proj).mul(viewDown);
+        int bitsDown = SkyAndCloudExtractor.computeCloudEarlyOutRevZBits(
+                vpDown, new Matrix4f(vpDown).invert(), true, true, 192.0f, 64.0f, 4.0f);
+        assertEquals(Float.floatToRawIntBits(-1.0f), bitsDown);
+
+        // 2. Below clouds looking horizontally (pitch=0) -> 0 < bound, closer block > bound > far mountain
+        Matrix4f vpHoriz = new Matrix4f(proj);
+        int bitsHoriz = SkyAndCloudExtractor.computeCloudEarlyOutRevZBits(
+                vpHoriz, new Matrix4f(vpHoriz).invert(), true, true, 192.0f, 64.0f, 4.0f);
+        float boundHoriz = Float.intBitsToFloat(bitsHoriz);
+        assertTrue(boundHoriz > 0.0f && boundHoriz < 1.0f);
+        float nearBlockRevZ = projRevZ(vpHoriz, 0.0f, 0.0f, -5.0f);
+        float farMountainRevZ = projRevZ(vpHoriz, 0.0f, 0.0f, -300.0f);
+        assertTrue(nearBlockRevZ > boundHoriz, "5-block near surface must early-out against clouds at y+128");
+        assertTrue(boundHoriz > farMountainRevZ, "300-block mountain behind cloud layer must NOT early-out");
+
+        // 3. Above clouds (y=260, cloud=192, thick=4) looking up (-80 deg pitch) -> frustum disjoint (-1.0f)
+        Matrix4f viewUp = new Matrix4f().rotateX((float) Math.toRadians(-80.0));
+        Matrix4f vpUp = new Matrix4f(proj).mul(viewUp);
+        int bitsUp = SkyAndCloudExtractor.computeCloudEarlyOutRevZBits(
+                vpUp, new Matrix4f(vpUp).invert(), true, true, 192.0f, 260.0f, 4.0f);
+        assertEquals(Float.floatToRawIntBits(-1.0f), bitsUp);
+
+        // 4. Above clouds looking down -> 0 < bound, close block > bound > distant ground
+        int bitsAboveDown = SkyAndCloudExtractor.computeCloudEarlyOutRevZBits(
+                vpDown, new Matrix4f(vpDown).invert(), true, true, 192.0f, 260.0f, 4.0f);
+        float boundAboveDown = Float.intBitsToFloat(bitsAboveDown);
+        assertTrue(boundAboveDown > 0.0f && boundAboveDown < 1.0f);
+        Vector4f nearPt = new Vector4f(0.0f, -10.0f, 0.0f, 1.0f).mul(vpDown);
+        Vector4f farPt = new Vector4f(0.0f, -150.0f, 0.0f, 1.0f).mul(vpDown);
+        assertTrue((nearPt.z / nearPt.w) > boundAboveDown);
+        assertTrue(boundAboveDown > (farPt.z / farPt.w));
+
+        // 5. Camera inside cloud slab (y=193 in [192, 196]) -> 0 (indeterminate / march normally)
+        int bitsInside = SkyAndCloudExtractor.computeCloudEarlyOutRevZBits(
+                vpHoriz, new Matrix4f(vpHoriz).invert(), true, true, 192.0f, 193.0f, 4.0f);
+        assertEquals(0, bitsInside);
+
+        // 6. Identity / non-Reversed-Z matrix -> 0
+        assertEquals(0, SkyAndCloudExtractor.computeCloudEarlyOutRevZBits(
+                new Matrix4f().identity(), new Matrix4f().identity(), true, true, 192.0f, 64.0f, 4.0f));
+    }
+
+    private static float projRevZ(Matrix4f vp, float x, float y, float z) {
+        Vector4f p = new Vector4f(x, y, z, 1.0f).mul(vp);
+        return p.z / p.w;
     }
 }

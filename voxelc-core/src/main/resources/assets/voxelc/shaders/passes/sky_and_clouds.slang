@@ -451,15 +451,15 @@ void skyAndCloudsMain(uint3 tid : SV_DispatchThreadID)
     let opaqueRevZ = uOutDepth[tid.xy];
     let isSky = opaqueRevZ <= 0.0;
     let flags = asuint(sky.starFwdAndFlags.w);
+    let cloudEarlyOutRevZ = asfloat(sky.texSlots.w);
     let cloudsEnabled = (flags & SKY_FLAG_CLOUDS_ENABLED) != 0u
         && sky.cloudColor.a > kMinAlphaVisible
-        && sky.texSlots.z != SKY_NO_TEX_SLOT;
+        && sky.texSlots.z != SKY_NO_TEX_SLOT
+        && cloudEarlyOutRevZ >= 0.0;
 
-    if (!cloudsEnabled && !WaveActiveAnyTrue(isSky))
-    {
-        return;
-    }
-    if (!isSky && !cloudsEnabled)
+    let opaqueCloserThanClouds = !isSky && cloudEarlyOutRevZ > 0.0 && opaqueRevZ > cloudEarlyOutRevZ;
+    let needsPixelWork = isSky || (cloudsEnabled && !opaqueCloserThanClouds);
+    if (!WaveActiveAnyTrue(needsPixelWork) || !needsPixelWork)
     {
         return;
     }

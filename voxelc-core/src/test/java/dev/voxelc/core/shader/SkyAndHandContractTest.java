@@ -161,9 +161,10 @@ final class SkyAndHandContractTest {
 
         assertTrue(skySrc.contains("starUpAndHorizon.w"),
                 "evaluateOverworldSky must apply starUpAndHorizon.w (horizonBias)");
-        assertTrue(skySrc.contains("WaveActiveAnyTrue(isSky)")
-                        && skySrc.contains("if (!isSky && !cloudsEnabled)"),
-                "skyAndCloudsMain must preserve lazy uOutColor write guards");
+        assertTrue(skySrc.contains("sky.texSlots.w")
+                        && skySrc.contains("opaqueCloserThanClouds")
+                        && skySrc.contains("WaveActiveAnyTrue(needsPixelWork)"),
+                "skyAndCloudsMain must use sky.texSlots.w for conservative cloud early-out and lazy uOutColor write guards");
 
         assertTrue(skySrc.contains("kCloudMaxDdaSteps = 128"),
                 "marchCloudLayer must define kCloudMaxDdaSteps = 128");

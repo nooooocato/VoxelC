@@ -28,6 +28,6 @@ public struct SkyAndCloudUniforms
     public float4 sunUvRect;               // (u0, v0, u1, v1) in celestials atlas
     public float4 moonUvRect;              // (u0, v0, u1, v1) for current moon phase
     public float4 endFlashUvRect;          // (u0, v0, u1, v1) in celestials atlas
-    public uint4 texSlots;                 // x = celestialsSlot, y = endSkySlot, z = cloudsTexSlot, w = reserved0
+    public uint4 texSlots;                 // x = celestialsSlot, y = endSkySlot, z = cloudsTexSlot, w = cloudEarlyOutRevZBits (asfloat: 0=off, <0=frustum disjoint, >0=max revZ)
     public float4 cloudGeomParams;         // x = cellSize, y = thickness, z = sunHalfExtent, w = moonHalfExtent
 };

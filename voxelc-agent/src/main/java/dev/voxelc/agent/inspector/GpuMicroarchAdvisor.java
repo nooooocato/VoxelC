@@ -306,11 +306,13 @@ public final class GpuMicroarchAdvisor {
 
     private static PmuRiskSignal buildLdsSignal(FrameTelemetryRecord latest, long maxLds, boolean isAmd) {
         long activeTiles = Integer.toUnsignedLong(latest.diagnosticCounter(6));
-        long sharedAtomics = latest.rasterCountersAvailable()
+        long splitTiles = Integer.toUnsignedLong(latest.diagnosticCounter(12));
+        long ldsDepthWrites = latest.rasterCountersAvailable()
                 ? Integer.toUnsignedLong(latest.diagnosticCounter(17))
                 : 0L;
-        double atomicsPerTile = activeTiles > 0 ? (double) sharedAtomics / activeTiles : 0.0;
-        String sev = atomicsPerTile > 64.0 ? "WARN" : "OK";
+        double writesPerTile = activeTiles > 0 ? (double) ldsDepthWrites / activeTiles : 0.0;
+        double writesPerPixel = writesPerTile / 1024.0;
+        String sev = (writesPerTile > 3072.0 || (splitTiles > 0 && writesPerTile > 2048.0)) ? "WARN" : "OK";
         String target = "RASTER_LARRABEE";
         List<String> ctrs = isAmd
                 ? List.of("SQ_LDS_BANK_CONFLICT", "SQ_LDS_ADDR_CONFLICT")
@@ -320,8 +322,9 @@ public final class GpuMicroarchAdvisor {
                 "lds_bank_conflict",
                 "LDS_BANK_CONFLICT",
                 sev,
-                "Shared memory atomic contention & LDS bank conflict pressure",
-                String.format(Locale.ROOT, "%.1f atomics/tile, maxLDS=%d B", atomicsPerTile, maxLds),
+                "LDS depth-write overdraw & bank-conflict pressure (2x2 checkerboard SoA)",
+                String.format(Locale.ROOT, "%.1f writes/tile (%.2f/px), split=%d, maxLDS=%d B",
+                        writesPerTile, writesPerPixel, splitTiles, maxLds),
                 target,
                 ctrs);
     }

@@ -24,6 +24,7 @@ import net.minecraft.world.level.MoonPhase;
 import net.minecraft.world.level.material.FogType;
 import org.joml.Matrix4f;
 import org.joml.Vector3f;
+import org.joml.Vector4f;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -424,6 +425,14 @@ public final class SkyAndCloudExtractor {
         double rawZ = camFrame.camPosZ() + CLOUD_OFFSET_Z;
         float cloudWrapTexelX = (float) wrapPeriod(rawX / SkyAndCloudUniformsLayout.DEFAULT_CLOUD_CELL_SIZE, texW);
         float cloudWrapTexelZ = (float) wrapPeriod(rawZ / SkyAndCloudUniformsLayout.DEFAULT_CLOUD_CELL_SIZE, texH);
+        int cloudEarlyOutRevZBits = computeCloudEarlyOutRevZBits(
+                camFrame.camRelViewProj(),
+                invViewProj,
+                (flags & SkyAndCloudUniformsLayout.FLAG_CLOUDS_ENABLED) != 0,
+                (flags & SkyAndCloudUniformsLayout.FLAG_CLOUDS_FANCY) != 0,
+                sky.cloudHeight(),
+                (float) camFrame.camPosY(),
+                SkyAndCloudUniformsLayout.DEFAULT_CLOUD_THICKNESS);
 
         return SkyAndCloudUniformsLayout.builder()
                 .invCamRelViewProj(invMat)
@@ -450,10 +459,98 @@ public final class SkyAndCloudExtractor {
                         bindings.sunU0(), bindings.sunV0(), bindings.sunU1(), bindings.sunV1(),
                         bindings.moonU0(), bindings.moonV0(), bindings.moonU1(), bindings.moonV1(),
                         bindings.flashU0(), bindings.flashV0(), bindings.flashU1(), bindings.flashV1(),
-                        bindings.celestialsSlot(), bindings.endSkySlot(), bindings.cloudsSlot(), 0,
+                        bindings.celestialsSlot(), bindings.endSkySlot(), bindings.cloudsSlot(),
+                        cloudEarlyOutRevZBits,
                         SkyAndCloudUniformsLayout.DEFAULT_SUN_HALF_EXTENT,
                         SkyAndCloudUniformsLayout.DEFAULT_MOON_HALF_EXTENT))
                 .build();
+    }
+
+    /**
+     * Computes a conservative cloud early-out Reversed-Z bound packed into {@code texSlots.w}:
+     * {@code 0} when disabled or indeterminate, {@code -1.0f} bits when the frustum is strictly
+     * disjoint from the cloud slab, or {@code > 0} bits giving a conservative upper-bound Reversed-Z
+     * closer than any possible cloud hit so opaque pixels with {@code revZ > bound} can skip marching.
+     */
+    public static int computeCloudEarlyOutRevZBits(
+            Matrix4f camRelViewProj,
+            Matrix4f invViewProj,
+            boolean cloudsEnabled,
+            boolean cloudsFancy,
+            float cloudHeight,
+            float camPosY,
+            float cloudThickness
+    ) {
+        if (!cloudsEnabled || camRelViewProj == null || invViewProj == null) {
+            return 0;
+        }
+        float yBot = cloudHeight - camPosY;
+        float thickness = cloudsFancy ? Math.max(cloudThickness, 0.1f) : 0.05f;
+        float yTop = yBot + thickness;
+        float minCloudDist = Math.max(0.0f, Math.max(yBot, -yTop));
+        if (!(minCloudDist > 0.0f) || !Float.isFinite(minCloudDist)) {
+            return 0;
+        }
+
+        final float[][] sampleNdc = {
+                {-1.0f, -1.0f},
+                {1.0f, -1.0f},
+                {-1.0f, 1.0f},
+                {1.0f, 1.0f},
+                {0.0f, 0.0f}
+        };
+        Vector4f nearH = new Vector4f();
+        Vector4f farH = new Vector4f();
+        Vector4f clipCheck = new Vector4f();
+        Vector3f near = new Vector3f();
+        Vector3f far = new Vector3f();
+        Vector3f dir = new Vector3f();
+        float minCornerDirY = Float.POSITIVE_INFINITY;
+        float maxCornerDirY = Float.NEGATIVE_INFINITY;
+        float maxCloudRevZ = 0.0f;
+
+        for (int i = 0; i < sampleNdc.length; i++) {
+            float nx = sampleNdc[i][0];
+            float ny = sampleNdc[i][1];
+            nearH.set(nx, ny, 1.0f, 1.0f).mul(invViewProj);
+            farH.set(nx, ny, 0.001f, 1.0f).mul(invViewProj);
+            if (Math.abs(nearH.w) <= 1e-6f || Math.abs(farH.w) <= 1e-6f) {
+                return 0;
+            }
+            near.set(nearH.x / nearH.w, nearH.y / nearH.w, nearH.z / nearH.w);
+            far.set(farH.x / farH.w, farH.y / farH.w, farH.z / farH.w);
+            if (far.lengthSquared() <= near.lengthSquared()) {
+                return 0;
+            }
+            dir.set(far).sub(near);
+            float lenSq = dir.lengthSquared();
+            if (!(lenSq > 1e-12f) || !Float.isFinite(lenSq)) {
+                return 0;
+            }
+            dir.mul((float) (1.0 / Math.sqrt(lenSq)));
+            if (i < 4) {
+                minCornerDirY = Math.min(minCornerDirY, dir.y);
+                maxCornerDirY = Math.max(maxCornerDirY, dir.y);
+            }
+            clipCheck.set(dir.x * minCloudDist, dir.y * minCloudDist, dir.z * minCloudDist, 1.0f).mul(camRelViewProj);
+            if (clipCheck.w <= 1e-6f) {
+                return 0;
+            }
+            float revZ = clipCheck.z / clipCheck.w;
+            if (!Float.isFinite(revZ)) {
+                return 0;
+            }
+            maxCloudRevZ = Math.max(maxCloudRevZ, revZ);
+        }
+
+        if ((yBot > 0.0f && maxCornerDirY <= -1e-4f) || (yTop < 0.0f && minCornerDirY >= 1e-4f)) {
+            return Float.floatToRawIntBits(-1.0f);
+        }
+        float conservativeRevZ = maxCloudRevZ + 1e-4f;
+        if (!(conservativeRevZ > 0.0f) || conservativeRevZ >= 1.0f) {
+            return 0;
+        }
+        return Float.floatToRawIntBits(conservativeRevZ);
     }
 
     /** Matches {@code SkyRenderer.renderSunMoonAndStars}: Y(-90 deg) then X(angleRad) on local +Y. */

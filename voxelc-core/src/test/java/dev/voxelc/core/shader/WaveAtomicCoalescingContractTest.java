@@ -105,6 +105,11 @@ final class WaveAtomicCoalescingContractTest {
                 "tile_scatter.slang must broadcast base slot via WaveReadLaneFirst");
         assertTrue(tileScatter.contains("WavePrefixCountBits("),
                 "tile_scatter.slang must distribute slots via WavePrefixCountBits");
+        assertTrue(tileScatter.contains("kCoopBinTileThreshold")
+                        && tileScatter.contains("WaveActiveMin(")
+                        && tileScatter.contains("WavePrefixCountBits(")
+                        && tileScatter.contains("wrapStep"),
+                "tile_scatter.slang must perform bounded wave-cooperative scattering without inner-loop division");
     }
 
     @ParameterizedTest

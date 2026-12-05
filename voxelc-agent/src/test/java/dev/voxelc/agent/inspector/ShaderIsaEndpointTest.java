@@ -180,7 +180,7 @@ class ShaderIsaEndpointTest {
         counters[5] = 128;
         counters[6] = 100;
         counters[7] = 1600;
-        counters[17] = 200; // 2.0 atomics/tile <= 64
+        counters[17] = 105_000; // 1050 writes/tile (1.03/px <= 3.0/px)
         FrameTelemetryRecord cleanTelemetry = new FrameTelemetryRecord(
                 10L, DebugViewMode.SHADED, 8.33, 2.7, (1 << 4) | (1 << 8), timings, counters,
                 2.7, 2.8, 1920, 1080, 40, 64, 0L, true, gtx1070);
@@ -206,7 +206,7 @@ class ShaderIsaEndpointTest {
                         new ExecutableStatistic("Workgroup Threads", "", "UINT64", "128")
                 ), List.of());
         int[] highAtomicCounters = counters.clone();
-        highAtomicCounters[17] = 10_000; // 100 atomics/tile > 64
+        highAtomicCounters[17] = 400_000; // 4000 writes/tile (3.91/px > 3.0/px)
         FrameTelemetryRecord highAtomicTelemetry = new FrameTelemetryRecord(
                 11L, DebugViewMode.SHADED, 8.33, 2.7, (1 << 4) | (1 << 8), timings, highAtomicCounters,
                 2.7, 2.8, 1920, 1080, 40, 64, 0L, true, gtx1070);

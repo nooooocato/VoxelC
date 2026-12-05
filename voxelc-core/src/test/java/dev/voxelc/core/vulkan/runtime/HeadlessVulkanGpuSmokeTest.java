@@ -201,6 +201,7 @@ final class HeadlessVulkanGpuSmokeTest {
 
             Map<ComputePassId, byte[]> spirvByPass = new EnumMap<>(ComputePassId.class);
             VirtualShaderOverlay overlay = BackendConfigGenerator.generateOverlay(activeProfile);
+            byte[] diagTranslucentSpirv;
             try (ShaderCompilerBackend compiler = SharedTestShaderCompiler.backend()) {
                 for (ComputePassId pass : ComputePassId.values()) {
                     String mod = pass.shaderPath().endsWith(".slang")
@@ -211,6 +212,14 @@ final class HeadlessVulkanGpuSmokeTest {
                             ShaderCompileOptions.spirv15(pass.compileMacros(), overlay)));
                     spirvByPass.put(pass, artifact.bytecode());
                 }
+                VirtualShaderOverlay diagOverlay = BackendConfigGenerator.generateOverlay(BackendProfile.BASELINE_SSBO);
+                Map<String, String> diagMacros = Map.of(
+                        "TRANSLUCENT_BATCH_SIZE", gpu.maxSharedMemoryBytes >= 65_536 ? "8" : "4");
+                diagTranslucentSpirv = compiler.compile(CompileRequest.classpath(
+                        "passes/raster_translucent",
+                        ComputePassId.RASTER_TRANSLUCENT.entryPoint(),
+                        ShaderStage.COMPUTE,
+                        ShaderCompileOptions.spirv15(diagMacros, diagOverlay))).bytecode();
             }
 
             bindless = new VulkanBindlessDescriptorSet(device);
@@ -243,6 +252,33 @@ final class HeadlessVulkanGpuSmokeTest {
                     assertFalse(m.hasSgprHardViolation(archProfile),
                             "Driver SGPR hard cap violation for " + m.passName() + ": sgprs=" + m.sgprs());
                     decodedIsa.add(new IsaRow(m, occ));
+                }
+
+                // Verify live-client BASELINE_SSBO + kEnableDiagCounters=1 ISA (mirrors runClientVvl/runClientWithAgent).
+                Map<ComputePassId, byte[]> diagSpirvByPass = new EnumMap<>(spirvByPass);
+                diagSpirvByPass.put(ComputePassId.RASTER_TRANSLUCENT, diagTranslucentSpirv);
+                isaReports.clear();
+                try (VulkanComputePipelineSet diagCheckSet = new VulkanComputePipelineSet(
+                        device,
+                        diagSpirvByPass,
+                        bindless.descriptorSetLayout(),
+                        gpu.subgroupSizeControl,
+                        gpu.minSubgroupSize,
+                        gpu.maxSubgroupSize,
+                        null,
+                        null,
+                        new SpecializationConstants(256, true, false, true))) {
+                    assertNotEquals(0L, diagCheckSet.get(ComputePassId.RASTER_TRANSLUCENT).pipeline());
+                }
+                for (PipelineExecutableReport report : isaReports) {
+                    DriverIsaMetrics m = DriverIsaMetrics.fromReport(report);
+                    assertFalse(m.hasSpillOrScratchViolation(archProfile),
+                            "Diag-profile driver spill/scratch violation for " + m.passName()
+                                    + ": lmem=" + m.localMemoryBytes() + " B, spill=" + m.explicitSpillBytes()
+                                    + " B, spillInstr=" + m.spillInstructionCount()
+                                    + ", baseline=" + DriverIsaMetrics.maxAllowedLocalScratchBytes(m.passName(), archProfile) + " B");
+                    assertFalse(m.hasSgprHardViolation(archProfile),
+                            "Diag-profile driver SGPR hard cap violation for " + m.passName() + ": sgprs=" + m.sgprs());
                 }
             }
 

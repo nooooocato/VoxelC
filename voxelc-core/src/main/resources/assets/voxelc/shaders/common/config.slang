@@ -136,6 +136,7 @@ public static const uint kMaxResidentSections = 16384u;
 public static const uint kMaxOccludedQuads = 262143u;
 public static const uint kMaxRasterQuads = 4194304u;
 public static const uint kNoTileSentinel = 0xFFFFFFFFu;
+public static const uint kCoopBinTileThreshold = 32u;
 
 // Bit 31 of uTileTotalCounts[tileIdx] marks tiles containing at least one opaque/cutout
 // Stream 1 or Stream 2 general quad, allowing blit_general to skip pure-voxel tiles.

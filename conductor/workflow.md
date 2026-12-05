@@ -11,12 +11,12 @@
 5.  **User Experience First:** Every decision should prioritize user experience
 6.  **Non-Interactive & CI-Aware:** Prefer non-interactive commands. Use
     `CI=true` for watch-mode tools (tests, linters) to ensure single execution.
-7.  **Dynamic Global Context & Invariants Over Line Caps:** Before starting new
-    work or reviews, refresh `./gradlew repoAtlas` and consult
-    `build/reports/atlas/index.md`. Do not split cohesive classes or shaders
-    solely to shrink file length; files `>= 800` lines are surfaced in
-    `build/reports/atlas/large-files.md` as a soft warning for
-    `conductor-review`.
+7.  **Dynamic Global Context & Invariants Over Line Caps:** Before starting a
+    new track, major refactor, or `conductor-review`, refresh `./gradlew repoAtlas`
+    (incremental; `UP-TO-DATE` when unchanged) and consult `build/reports/atlas/index.md`.
+    Do not split cohesive classes or shaders solely to shrink file length; files
+    `>= 800` lines are surfaced in `build/reports/atlas/large-files.md` as a soft
+    warning for `conductor-review`.
 
 ## Task Workflow
 
@@ -59,11 +59,12 @@ All tasks follow a strict lifecycle:
         performance without changing the external behavior.
     -   Rerun tests to ensure they still pass after refactoring.
 
-6.  **Verify Tiered Gates & Duplication:** Run the appropriate verification
-    tiers before committing: `./gradlew fastTest` (L0), `./gradlew contractTest`
-    (L1, whenever `.slang`/layouts/boundaries change), `./gradlew integrationTest`
-    (L2, zero-alloc + LWJGL `DebugAllocator`), and 6-module `npx jscpd` (`< 3%`).
-    Target: >80% coverage for new domain/core logic.
+6.  **Verify Tiered Gates & Duplication:** Run change-scoped verification during
+    daily iteration (`./gradlew :<affected-module>:fastTest` for pure Java edits)
+    and full tiered gates before committing: `./gradlew build` (runs L0 `fastTest`,
+    L1 `contractTest`, and L2 `integrationTest` without double-running `test` or
+    observational PMD) + 6-module `npx jscpd` (`< 3%`). Target: >80% coverage for
+    new domain/core logic.
 
 7.  **Document Deviations:** If implementation differs from tech stack:
 
@@ -160,8 +161,9 @@ that also concludes a phase in `plan.md`.
     -   Before execution, you **must** announce the exact shell command you will
         use to run the tests.
     -   **Example Announcement:** "I will now run the automated test suite to
-        verify the phase. **Command:** `./gradlew build repoAtlas` (plus
-        `./gradlew gpuSmoke` for Vulkan/shader phases)"
+        verify the phase. **Command:** `./gradlew build` (plus `./gradlew repoAtlas`
+        on phase checkpoints / `conductor-review`, and `./gradlew gpuSmoke` for
+        Vulkan/shader phases)"
     -   Execute the announced command.
     -   If tests fail, you **must** inform the user and begin debugging. You may
         attempt to propose a fix a **maximum of two times**. If the tests still
@@ -270,10 +272,14 @@ Before marking any task complete, verify:
 ### Daily Development (5-Tier Verification `L0`–`L4`)
 
 ```powershell
-# L0: Fast pure-Java unit loop (excludes Slang compile, integration, gpu, atlas)
+# Daily pure-Java edit loop (2-5s)
+.\gradlew :<affected-module>:fastTest
+
+# L0: Fast pure-Java unit loop across all modules (excludes Slang compile, integration, gpu, atlas)
 .\gradlew fastTest
 
 # L1: Cross-boundary SPIR-V 1.5, Binding + field Offset ABI, static metrics & module guard
+# (uses shared L1/L2 test shader cache under .gradle/voxelc-test-shader-cache; pass -Dvoxelc.test.shaderCache=false to force cold compile)
 .\gradlew contractTest
 
 # L2: Integration tests + ThreadMXBean 0 B heap alloc + LWJGL DebugAllocator
@@ -286,7 +292,7 @@ Before marking any task complete, verify:
 .\gradlew :voxelc-adapter:runClientVvl
 .\gradlew liveGpuCheck
 
-# L4: Refresh Dynamic Repo Atlas (PMD 7, ArchUnit cycles, RenderGraph, GPU ABI, Slang, Git hotspots)
+# L4: Refresh incremental Dynamic Repo Atlas (new tracks, major refactors, conductor-review)
 .\gradlew repoAtlas
 ```
 
@@ -296,8 +302,8 @@ Before marking any task complete, verify:
 # 1. Six-module code duplication gate across Java & Slang (< 3%; feeds Repo Atlas)
 npx jscpd voxelc-api voxelc-texture voxelc-shader-compiler voxelc-core voxelc-adapter voxelc-agent --format java,hlsl --formats-exts "java:java;hlsl:slang,hlsl" --min-lines 10 --min-tokens 50 --threshold 3 --reporters console,json --output build/reports/jscpd
 
-# 2. Full GPU-free build + L0/L1/L2 tests + L4 Atlas refresh
-.\gradlew build repoAtlas
+# 2. Full GPU-free build (aggregates L0 fastTest + L1 contractTest + L2 integrationTest; no double-run)
+.\gradlew build
 ```
 
 ## Testing Requirements
@@ -306,7 +312,8 @@ npx jscpd voxelc-api voxelc-texture voxelc-shader-compiler voxelc-core voxelc-ad
 
 -   Every module must have corresponding tests.
 -   Untagged tests default to `L0` (`.\gradlew fastTest`); keep them fast and
-    shader-compile-free.
+    shader-compile-free (use `StubShaderCompilerBackend` for pure-Java pipeline
+    state-machine or telemetry tests).
 -   Use appropriate test setup/teardown mechanisms (e.g., fixtures,
     beforeEach/afterEach).
 -   Mock external dependencies.
@@ -316,6 +323,9 @@ npx jscpd voxelc-api voxelc-texture voxelc-shader-compiler voxelc-core voxelc-ad
 
 -   Tag Slang → SPIR-V, descriptor/field-offset parity, static shader budget,
     and module-boundary tests with `@Tag("contract")`.
+-   Use `SharedTestShaderCompiler.backend()` (never direct `new RefuxSlangBackend()`
+    outside `voxelc-shader-compiler` or `SlangCompilerDiskCacheTest`) so tests share
+    the L1/L2 cache under `.gradle/voxelc-test-shader-cache`.
 -   Verify `OpMemberDecorate Offset` + `ArrayStride` parity
     (`ShaderStructLayoutParityTest`) and `0/0` register spills
     (`ShaderStaticMetricsReportTest`).
@@ -416,7 +426,7 @@ A task is complete when:
 3.  Code coverage meets project requirements
 4.  Documentation complete (if applicable)
 5.  Code passes all configured linting and static analysis checks
-6.  Passes `build` + `repoAtlas` + 6-module `jscpd < 3%` (and `gpuSmoke` /
+6.  Passes `build` + 6-module `jscpd < 3%` (plus `repoAtlas` for track/review checkpoints, and `gpuSmoke` /
     `liveGpuCheck` when GPU/shader code changed)
 7.  Implementation notes added to `plan.md`
 8.  Changes committed with proper message
@@ -466,7 +476,7 @@ A task is complete when:
 1.  Merge feature branch to main
 2.  Tag release with version
 3.  Push to deployment service
-4.  Verify `.\gradlew build repoAtlas` (and `gpuSmoke` / `liveGpuCheck`) pass
+4.  Verify `.\gradlew build` and `.\gradlew repoAtlas` (plus `gpuSmoke` / `liveGpuCheck`) pass
 5.  Verify deployment
 6.  Test critical paths
 7.  Monitor for errors

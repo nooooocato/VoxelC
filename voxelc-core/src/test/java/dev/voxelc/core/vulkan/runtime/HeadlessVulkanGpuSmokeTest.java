@@ -65,7 +65,6 @@ import org.lwjgl.vulkan.VkPhysicalDeviceSubgroupSizeControlFeatures;
 import org.lwjgl.vulkan.VkPhysicalDeviceSubgroupSizeControlProperties;
 import org.lwjgl.vulkan.VkPhysicalDeviceSynchronization2FeaturesKHR;
 import org.lwjgl.vulkan.VkPhysicalDeviceVulkan12Features;
-import org.lwjgl.vulkan.VkPhysicalDeviceVulkan13Features;
 import org.lwjgl.vulkan.VkQueryPoolCreateInfo;
 import org.lwjgl.vulkan.VkQueue;
 import org.lwjgl.vulkan.VkQueueFamilyProperties;
@@ -94,7 +93,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 /**
- * L3 real-GPU headless Vulkan smoke test: creates a Vulkan 1.2+ device (auto-enabling
+ * L3 real-GPU headless Vulkan smoke test: creates a strict Vulkan 1.2 baseline instance and device
+ * ({@code VK_API_VERSION_1_2} + {@code VK_KHR_synchronization2} + optional
+ * {@code VK_EXT_subgroup_size_control}, matching Renderpearl and {@link VmaVulkanRuntime}, auto-enabling
  * {@code VK_LAYER_KHRONOS_validation} when available), creates all 14 compute PSOs, decodes
  * driver ISA/local-memory/SGPR/occupancy stats, executes a real 2-frame {@code 16x16} World + Hand
  * CommandBuffer submission through {@link VulkanFrameExecutor}, verifies timestamp queries and VMA
@@ -128,11 +129,8 @@ final class HeadlessVulkanGpuSmokeTest {
 
             IntBuffer instVer = stack.ints(0);
             int supportedInstApi = VK11.vkEnumerateInstanceVersion(instVer) == VK10.VK_SUCCESS
-                    ? instVer.get(0) : VK12.VK_API_VERSION_1_2;
-            int targetInstApi = (VK10.VK_VERSION_MAJOR(supportedInstApi) > 1
-                    || VK10.VK_VERSION_MINOR(supportedInstApi) >= 3)
-                    ? VK13.VK_API_VERSION_1_3
-                    : VK12.VK_API_VERSION_1_2;
+                    ? instVer.get(0) : VK10.VK_API_VERSION_1_0;
+            assumeTrue(supportedInstApi >= VK12.VK_API_VERSION_1_2, "Vulkan 1.2+ loader unavailable");
 
             VkApplicationInfo appInfo = VkApplicationInfo.calloc(stack)
                     .sType(VK10.VK_STRUCTURE_TYPE_APPLICATION_INFO)
@@ -140,7 +138,7 @@ final class HeadlessVulkanGpuSmokeTest {
                     .applicationVersion(1)
                     .pEngineName(stack.UTF8("VoxelC"))
                     .engineVersion(1)
-                    .apiVersion(targetInstApi);
+                    .apiVersion(VK12.VK_API_VERSION_1_2);
 
             VkInstanceCreateInfo instInfo = VkInstanceCreateInfo.calloc(stack)
                     .sType(VK10.VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO)
@@ -250,7 +248,13 @@ final class HeadlessVulkanGpuSmokeTest {
 
             runtime = new VmaVulkanRuntime(device);
             String submitStatus;
-            if (gpu.hasGraphicsQueue && (gpu.sync2Ext || gpu.vk13Sync2)) {
+            if (gpu.hasGraphicsQueue && gpu.sync2Ext) {
+                assertTrue(device.getCapabilities().Vulkan12,
+                        "Expected Vulkan 1.2 device capabilities");
+                assertFalse(device.getCapabilities().Vulkan13,
+                        "Vulkan 1.2 baseline instance must not bind Vulkan 1.3 core capabilities");
+                assertTrue(device.getCapabilities().VK_KHR_synchronization2,
+                        "Expected VK_KHR_synchronization2 extension capabilities");
                 ViewportResourceSet vr = runtime.allocateViewportResources(16, 16, 4096, 4096, 0L);
                 vr = runtime.ensureInternalOverlayTargets();
                 dummyAtlas = runtime.createImageWithViews(VK10.VK_FORMAT_R8G8B8A8_UNORM, 1, 1, 1, false);
@@ -594,9 +598,13 @@ final class HeadlessVulkanGpuSmokeTest {
         md.append("# Headless Vulkan GPU Smoke Report\n\n");
         md.append("- **GPU**: `").append(gpu.name).append("` (Arch: `").append(archProfile.id())
                 .append("`, BackendProfile: `").append(activeProfile.name()).append("`)\n");
-        md.append("- **Vulkan API**: `").append(VK10.VK_API_VERSION_MAJOR(gpu.apiVersion))
+        md.append("- **Vulkan API**: Instance `1.2` baseline (Device driver `")
+                .append(VK10.VK_API_VERSION_MAJOR(gpu.apiVersion))
                 .append('.').append(VK10.VK_API_VERSION_MINOR(gpu.apiVersion))
-                .append('.').append(VK10.VK_API_VERSION_PATCH(gpu.apiVersion)).append("`\n");
+                .append('.').append(VK10.VK_API_VERSION_PATCH(gpu.apiVersion))
+                .append("`, Sync2: `")
+                .append(gpu.sync2Ext ? "VK_KHR_synchronization2" : "unavailable")
+                .append("`)\n");
         md.append("- **VVL (`VK_LAYER_KHRONOS_validation`)**: ")
                 .append(hasVvl ? "ACTIVE (errors=" + vvlErrors.size() + ")" : "NOT INSTALLED").append('\n');
         md.append("- **CommandBuffer Virtual Frame**: ").append(submitStatus).append('\n');
@@ -658,8 +666,6 @@ final class HeadlessVulkanGpuSmokeTest {
                 continue;
             }
 
-            boolean hasVk13 = VK10.VK_API_VERSION_MAJOR(props.apiVersion()) > 1
-                    || VK10.VK_API_VERSION_MINOR(props.apiVersion()) >= 3;
             boolean hasSync2Ext = exts.contains(KHRSynchronization2.VK_KHR_SYNCHRONIZATION_2_EXTENSION_NAME);
             boolean hasSubgroupExt = exts.contains(EXTSubgroupSizeControl.VK_EXT_SUBGROUP_SIZE_CONTROL_EXTENSION_NAME);
             boolean hasIsaExt = exts.contains(KHRPipelineExecutableProperties.VK_KHR_PIPELINE_EXECUTABLE_PROPERTIES_EXTENSION_NAME);
@@ -670,24 +676,17 @@ final class HeadlessVulkanGpuSmokeTest {
                     .sType(VK12.VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES);
             long pNext = vk12F.address();
 
-            VkPhysicalDeviceVulkan13Features vk13F = null;
-            if (hasVk13) {
-                vk13F = VkPhysicalDeviceVulkan13Features.calloc(stack)
-                        .sType(VK13.VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES)
-                        .pNext(pNext);
-                pNext = vk13F.address();
-            }
             VkPhysicalDeviceSynchronization2FeaturesKHR sync2F = null;
-            if (!hasVk13 && hasSync2Ext) {
+            if (hasSync2Ext) {
                 sync2F = VkPhysicalDeviceSynchronization2FeaturesKHR.calloc(stack)
                         .sType(KHRSynchronization2.VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SYNCHRONIZATION_2_FEATURES_KHR)
                         .pNext(pNext);
                 pNext = sync2F.address();
             }
             VkPhysicalDeviceSubgroupSizeControlFeatures sgF = null;
-            if (!hasVk13 && hasSubgroupExt) {
+            if (hasSubgroupExt) {
                 sgF = VkPhysicalDeviceSubgroupSizeControlFeatures.calloc(stack)
-                        .sType(VK13.VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SUBGROUP_SIZE_CONTROL_FEATURES)
+                        .sType(EXTSubgroupSizeControl.VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SUBGROUP_SIZE_CONTROL_FEATURES_EXT)
                         .pNext(pNext);
                 pNext = sgF.address();
             }
@@ -710,21 +709,19 @@ final class HeadlessVulkanGpuSmokeTest {
                     && vk12F.descriptorBindingSampledImageUpdateAfterBind()
                     && vk12F.runtimeDescriptorArray()
                     && vk12F.shaderSampledImageArrayNonUniformIndexing();
-            boolean sync2ExtOk = !hasVk13 && hasSync2Ext && sync2F != null && sync2F.synchronization2();
-            boolean vk13Sync2Ok = hasVk13 && vk13F != null && vk13F.synchronization2();
-            boolean subgroupOk = hasVk13
-                    ? (vk13F != null && vk13F.subgroupSizeControl())
-                    : (hasSubgroupExt && sgF != null && sgF.subgroupSizeControl());
+            boolean sync2ExtOk = hasSync2Ext && sync2F != null && sync2F.synchronization2();
+            boolean subgroupOk = hasSubgroupExt && sgF != null && sgF.subgroupSizeControl();
             boolean isaOk = hasIsaExt && isaF != null && isaF.pipelineExecutableInfo();
             boolean samplerMinmaxOk = VulkanPhysicalDeviceProber.supportsSamplerFilterMinmax(
                     props.apiVersion(), exts, vk12F.samplerFilterMinmax());
 
             int minSg = 32;
             int maxSg = 32;
-            if (VulkanPhysicalDeviceProber.shouldQuerySubgroupSizeControl(props.apiVersion(), exts)) {
+            if (hasSubgroupExt) {
                 VkPhysicalDeviceSubgroupSizeControlProperties sgProps =
                         VkPhysicalDeviceSubgroupSizeControlProperties.calloc(stack)
-                                .sType(VK13.VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SUBGROUP_SIZE_CONTROL_PROPERTIES);
+                                .sType(EXTSubgroupSizeControl
+                                        .VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SUBGROUP_SIZE_CONTROL_PROPERTIES_EXT);
                 org.lwjgl.vulkan.VkPhysicalDeviceProperties2 p2 =
                         org.lwjgl.vulkan.VkPhysicalDeviceProperties2.calloc(stack)
                                 .sType(VK11.VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2)
@@ -737,7 +734,7 @@ final class HeadlessVulkanGpuSmokeTest {
             SelectedGpu candidate = new SelectedGpu(
                     pd, props.deviceNameString(), props.vendorID(), props.apiVersion(), props.deviceType(),
                     props.limits().maxComputeSharedMemorySize(), qChoice.familyIndex, qChoice.hasGraphics,
-                    coreOk, sync2ExtOk, vk13Sync2Ok, subgroupOk, isaOk, samplerMinmaxOk, minSg, maxSg);
+                    coreOk, sync2ExtOk, subgroupOk, isaOk, samplerMinmaxOk, minSg, maxSg);
             boolean discrete = props.deviceType() == VK10.VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU;
             if (best == null
                     || (candidate.supportsCoreVoxelCFeatures && !best.supportsCoreVoxelCFeatures)
@@ -787,28 +784,19 @@ final class HeadlessVulkanGpuSmokeTest {
                 .samplerFilterMinmax(gpu.samplerFilterMinmax);
         long pNextChain = vk12.address();
 
-        if (gpu.vk13Sync2) {
-            VkPhysicalDeviceVulkan13Features vk13 = VkPhysicalDeviceVulkan13Features.calloc(stack)
-                    .sType(VK13.VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES)
+        if (gpu.sync2Ext) {
+            VkPhysicalDeviceSynchronization2FeaturesKHR sync2 = VkPhysicalDeviceSynchronization2FeaturesKHR.calloc(stack)
+                    .sType(KHRSynchronization2.VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SYNCHRONIZATION_2_FEATURES_KHR)
                     .synchronization2(true)
-                    .subgroupSizeControl(gpu.subgroupSizeControl)
                     .pNext(pNextChain);
-            pNextChain = vk13.address();
-        } else {
-            if (gpu.sync2Ext) {
-                VkPhysicalDeviceSynchronization2FeaturesKHR sync2 = VkPhysicalDeviceSynchronization2FeaturesKHR.calloc(stack)
-                        .sType(KHRSynchronization2.VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SYNCHRONIZATION_2_FEATURES_KHR)
-                        .synchronization2(true)
-                        .pNext(pNextChain);
-                pNextChain = sync2.address();
-            }
-            if (gpu.subgroupSizeControl) {
-                VkPhysicalDeviceSubgroupSizeControlFeatures sg = VkPhysicalDeviceSubgroupSizeControlFeatures.calloc(stack)
-                        .sType(VK13.VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SUBGROUP_SIZE_CONTROL_FEATURES)
-                        .subgroupSizeControl(true)
-                        .pNext(pNextChain);
-                pNextChain = sg.address();
-            }
+            pNextChain = sync2.address();
+        }
+        if (gpu.subgroupSizeControl) {
+            VkPhysicalDeviceSubgroupSizeControlFeatures sg = VkPhysicalDeviceSubgroupSizeControlFeatures.calloc(stack)
+                    .sType(EXTSubgroupSizeControl.VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SUBGROUP_SIZE_CONTROL_FEATURES_EXT)
+                    .subgroupSizeControl(true)
+                    .pNext(pNextChain);
+            pNextChain = sg.address();
         }
         if (gpu.pipelineExecutableProps) {
             VkPhysicalDevicePipelineExecutablePropertiesFeaturesKHR isa =
@@ -910,7 +898,6 @@ final class HeadlessVulkanGpuSmokeTest {
             boolean hasGraphicsQueue,
             boolean supportsCoreVoxelCFeatures,
             boolean sync2Ext,
-            boolean vk13Sync2,
             boolean subgroupSizeControl,
             boolean pipelineExecutableProps,
             boolean samplerFilterMinmax,

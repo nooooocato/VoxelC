@@ -7,10 +7,10 @@
   - [x] 将拆分后的 `VoxelCGpuBridge` / 帧调度组件切换至 `FrameDispatchRequest`、`HandSubFrameRequest`（每帧调用 `dynamicQuadRing.beginFrame(frameIndex)`）与嵌套 `ViewportResourceSet`
   - [x] 将 `SectionUploadController`、`SkyAndCloudExtractor` 及 `voxelc-adapter/src/test` 相关测试切换至 `SectionUploadPayload` 与分组 `SkyAndCloudUniforms`
   - [x] 删除 `VulkanFrameExecutor`、`VmaRegionArena`、`ViewportResourceSet`、`VmaVulkanRuntime`、`SkyAndCloudUniformsLayout` 中全部 `@Deprecated(forRemoval = true)` 过渡方法与构造器
-- [~] Task: 对齐 `RenderGraph` × `ComputePassId` 并固化零悬空/零白名单自动化门禁
-  - [ ] 核验 `RenderGraphExecutor` 资源读状态机与 Track D 更新后的 `ComputePassId`（含 `staticGeneralLodSidecars` 与移除 `RASTER_TRANSLUCENT` `hiZSampler`）完全一致，收敛 `RenderGraphProductionPlanTest` 与 `VulkanRuntimeTest`
-  - [ ] 确认 `ArchitectureBoundaryGuardTest` 临时 Renderpearl 白名单为 `0`，新增零 `@Deprecated(forRemoval = true)` 残留、`< 600` 行上限与 ReBAR `mapSlot` 激活集成断言
-- [ ] Task: Phase Verification & Checkpoint (Refer to `conductor/workflow.md`)
+- [x] Task: 对齐 `RenderGraph` × `ComputePassId` 并固化零悬空/零白名单自动化门禁 6620805
+  - [x] 核验 `RenderGraphExecutor` 资源读状态机与 Track D 更新后的 `ComputePassId`（含 `staticGeneralLodSidecars` 与移除 `RASTER_TRANSLUCENT` `hiZSampler`）完全一致，收敛 `RenderGraphProductionPlanTest` 与 `VulkanRuntimeTest`
+  - [x] 确认 `ArchitectureBoundaryGuardTest` 临时 Renderpearl 白名单为 `0`，新增零 `@Deprecated(forRemoval = true)` 残留、`< 600` 行上限与 ReBAR `mapSlot` 激活集成断言
+- [~] Task: Phase Verification & Checkpoint (Refer to `conductor/workflow.md`)
   - [ ] 运行全 6 模块 `./gradlew build`、`ShaderStaticMetricsReportTest`（`sm_61` / `sm_86`）与 6 模块 `npx jscpd < 3%`
 
 ## Phase 2: 实机 Vulkan Validation Layer + 生命周期全场景高压验收

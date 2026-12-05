@@ -211,6 +211,7 @@ public GeneralQuad resolveGeneralQuadForPrim<TChainPolicy : IChainStretchResolve
     {
         let sidecar = staticGeneralLodSidecars[globalIdx];
         sidecarLodMeta = sidecar.lodMeta;
+        chainTileSpan = float2(getSidecarGreedySpanFromMeta(sidecarLodMeta));
         if (TChainPolicy.kEnableChainStretch)
         {
             let pid = getSidecarLodProfileIdFromMeta(sidecarLodMeta);
@@ -224,7 +225,7 @@ public GeneralQuad resolveGeneralQuadForPrim<TChainPolicy : IChainStretchResolve
                 if ((profile.actionAndDist.x & (LOD_ACTION_ENABLED | LOD_ACTION_CHAIN_STRETCH))
                     == (LOD_ACTION_ENABLED | LOD_ACTION_CHAIN_STRETCH))
                 {
-                    let elevGain = evalSectionLodElevGain(secOriginCamRel);
+                    let elevGain = evalSectionLodElevGain(secOriginCamRel) * decodeFrameLodFocalGain(frame);
                     var stretchedOriginCamRel = baseOriginCamRel;
                     var stretchedEdgeU = gq.edgeU;
                     var stretchedEdgeV = gq.edgeV;
@@ -237,7 +238,7 @@ public GeneralQuad resolveGeneralQuadForPrim<TChainPolicy : IChainStretchResolve
                         gq.edgeU = stretchedEdgeU;
                         gq.edgeV = stretchedEdgeV;
                         originCamRel = stretchedOriginCamRel;
-                        chainTileSpan = float2(float(spanU2.x), float(spanU2.y));
+                        chainTileSpan *= float2(float(spanU2.x), float(spanU2.y));
                     }
                 }
             }

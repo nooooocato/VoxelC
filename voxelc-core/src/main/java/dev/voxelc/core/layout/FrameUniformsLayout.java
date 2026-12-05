@@ -28,6 +28,12 @@ public final class FrameUniformsLayout {
     public static final int TILE_SIZE = 32;
     /** Default axial backface-cull margin for view bobbing. */
     public static final float DEFAULT_BOB_MARGIN = 0.15f;
+    /** Reference Y-axis focal length {@code P[1][1] = 1 / tan(70 deg / 2)} at vanilla 70° FOV. */
+    public static final float REFERENCE_FOCAL_P11 = (float) (1.0 / Math.tan(Math.toRadians(35.0)));
+    /** Minimum FOV focal-length gain clamp (prevents foot-level clutter culling at wide FOV). */
+    public static final float MIN_LOD_FOCAL_GAIN = 0.75f;
+    /** Maximum FOV focal-length gain clamp (covers spyglass ~10x-16x zoom cleanly). */
+    public static final float MAX_LOD_FOCAL_GAIN = 16.0f;
 
     /** Offset of column-major {@code float4x4 camRelViewProj} (64B). */
     public static final int OFFSET_CAM_REL_VIEW_PROJ = 0;
@@ -69,6 +75,8 @@ public final class FrameUniformsLayout {
             | CUTOUT_LOD_FLAG_OPAQUE_PROMO
             | CUTOUT_LOD_FLAG_OVERLAY_CULL;
 
+    /** {@code FrameUniforms.flags} ({@code binAndDebug.z}) bit 0: tile-gated {@code uCloudLayer} active. */
+    public static final int FRAME_FLAG_CLOUD_LAYER_ACTIVE = 1 << 0;
     /** Default distance dither half-band width in meters. */
     public static final int DEFAULT_DITHER_HALF_BAND_METERS = 4;
 
@@ -262,8 +270,21 @@ public final class FrameUniformsLayout {
      * @return packed flags word with a zeroed low half
      */
     public static int packFrameFlags(int heavyTileChunkQuads) {
+        return packFrameFlags(heavyTileChunkQuads, false);
+    }
+
+    /**
+     * Packs {@code heavyTileChunkQuads} ({@code [31:16]}) and {@link #FRAME_FLAG_CLOUD_LAYER_ACTIVE} ({@code [0]})
+     * into {@code binAndDebug.z}.
+     */
+    public static int packFrameFlags(int heavyTileChunkQuads, boolean cloudLayerActive) {
         requireField("heavyTileChunkQuads", heavyTileChunkQuads, HEAVY_TILE_CHUNK_MAX);
-        return heavyTileChunkQuads << 16;
+        return (heavyTileChunkQuads << 16) | (cloudLayerActive ? FRAME_FLAG_CLOUD_LAYER_ACTIVE : 0);
+    }
+
+    /** @param flags packed {@code binAndDebug.z} @return {@code true} if {@code uCloudLayer} is active. */
+    public static boolean isCloudLayerActive(int flags) {
+        return (flags & FRAME_FLAG_CLOUD_LAYER_ACTIVE) != 0;
     }
 
     /**
@@ -274,6 +295,35 @@ public final class FrameUniformsLayout {
      */
     public static int decodeHeavyTileChunkQuads(int flags) {
         return (flags >>> 16) & HEAVY_TILE_CHUNK_MAX;
+    }
+
+    /**
+     * Computes focal-length normalized LOD gain from projection matrix element {@code |P[1][1]|}.
+     * At 70° FOV this returns {@code 1.0}; when zoomed with a Spyglass it scales distances up
+     * proportionally to projected screen-space size so distant detail sharpens cleanly.
+     */
+    public static float computeLodFocalGain(float projM11) {
+        if (!Float.isFinite(projM11) || Math.abs(projM11) <= 1e-4f) {
+            return 1.0f;
+        }
+        return Math.clamp(Math.abs(projM11) / REFERENCE_FOCAL_P11, MIN_LOD_FOCAL_GAIN, MAX_LOD_FOCAL_GAIN);
+    }
+
+    /** Packs float {@code lodFocalGain} bits into {@code tuningParams.z} ({@code cutoutLodDistances}). */
+    public static int packLodFocalGain(float gain) {
+        if (!Float.isFinite(gain) || gain <= 0.0f) {
+            return Float.floatToRawIntBits(1.0f);
+        }
+        return Float.floatToRawIntBits(Math.clamp(gain, MIN_LOD_FOCAL_GAIN, MAX_LOD_FOCAL_GAIN));
+    }
+
+    /** Decodes float {@code lodFocalGain} from {@code tuningParams.z} (defaults to {@code 1.0f} when 0). */
+    public static float decodeLodFocalGain(int packed) {
+        if (packed == 0) {
+            return 1.0f;
+        }
+        float v = Float.intBitsToFloat(packed);
+        return (Float.isFinite(v) && v > 0.0f) ? Math.clamp(v, MIN_LOD_FOCAL_GAIN, MAX_LOD_FOCAL_GAIN) : 1.0f;
     }
 
     /**

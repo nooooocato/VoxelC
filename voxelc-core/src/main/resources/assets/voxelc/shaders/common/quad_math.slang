@@ -272,3 +272,19 @@ public bool isSectionOccludedByHiZ(
 
     return isScreenRectOccludedByHiZ(hiZSampler, hiZParams, minPx, maxPx, maxRevZ);
 }
+
+// Pairwise branchless top-left edge margin (keeps SPIR-V compact and halves live edge VGPRs).
+public float2 edgeMarginsTopLeft2(float2 gx, float2 gy)
+{
+    let dir = select(gx != 0.0, gx, gy);
+    return max(abs(gx), abs(gy)) * select(dir > 0.0, float2(-1.1e-4), float2(0.9e-4));
+}
+
+// LUT-in-registers 4x4 ordered Bayer index [0..15] packed into two uint32 nibbles.
+[ForceInline]
+public uint bayer4x4Index(uint2 px)
+{
+    let word = (px.y & 2u) != 0u ? 0x5D7F91B3u : 0x6E4CA280u;
+    let shift = ((px.y & 1u) << 4u) | ((px.x & 3u) << 2u);
+    return (word >> shift) & 0xFu;
+}

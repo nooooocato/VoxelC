@@ -242,8 +242,8 @@ final class PhysicalCutoutLodShaderContractTest {
         assertFalse(ComputePassId.DEBUG_BLIT.descriptorPlan().usesBindlessSet1(),
                 "DEBUG_BLIT must keep bindlessSet1(false)");
         DescriptorPlan rtPlan = ComputePassId.RASTER_TRANSLUCENT.descriptorPlan();
-        assertTrue(rtPlan.totalBindings() <= 19,
-                "RASTER_TRANSLUCENT Set 0 bindings must stay <= 19 (indices < 19)");
+        assertTrue(rtPlan.totalBindings() <= 20,
+                "RASTER_TRANSLUCENT Set 0 bindings must stay <= 20 (indices < 20 including g_CloudLayer@19)");
         assertFalse(rtPlan.bindings().stream().anyMatch(b -> "hiZSampler".equals(b.name())),
                 "RASTER_TRANSLUCENT must remove dead 0-reference hiZSampler binding");
 

@@ -374,7 +374,13 @@ public struct StaticGeneralLodSidecar
 };
 
 public uint getSidecarLodProfileIdFromMeta(uint lodMeta) { return lodMeta & 0xFu; }
+public bool isSidecarCanStretchMeta(uint lodMeta) { return (lodMeta & LOD_META_CAN_STRETCH) != 0u; }
 public bool isSidecarSolidifyPreblendMeta(uint lodMeta) { return (lodMeta & LOD_META_SOLIDIFY_PREBLEND) != 0u; }
+public uint2 getSidecarGreedySpanFromMeta(uint lodMeta)
+{
+    return uint2(((lodMeta >> 20u) & 0xFu) + 1u, ((lodMeta >> 24u) & 0xFu) + 1u);
+}
+public uint2 getSidecarGreedySpan(StaticGeneralLodSidecar s) { return getSidecarGreedySpanFromMeta(s.lodMeta); }
 public uint getSidecarLodProfileId(StaticGeneralLodSidecar s) { return getSidecarLodProfileIdFromMeta(s.lodMeta); }
 public uint getSidecarPlaneRank(StaticGeneralLodSidecar s) { return (s.lodMeta >> 4u) & 0x3u; }
 public uint getSidecarFacingGroup(StaticGeneralLodSidecar s) { return (s.lodMeta >> 6u) & 0x7u; }
@@ -466,9 +472,14 @@ public bool isRasterTriangle(RasterQuad rq)
 
 public float2 unpackRasterChainTileSpan(uint rasterFlags)
 {
-    let spanU = ((rasterFlags >> 19u) & 0x3u) + 1u;
-    let spanV = ((rasterFlags >> 21u) & 0x3u) + 1u;
+    let spanU = ((rasterFlags >> 19u) & 0xFu) + 1u;
+    let spanV = ((rasterFlags >> 23u) & 0xFu) + 1u;
     return float2(float(spanU), float(spanV));
+}
+
+public uint unpackRasterCutoutHoleFill4(uint rasterFlags)
+{
+    return (rasterFlags >> 27u) & 0xFu;
 }
 
 public float2 unpackRasterChainTileSpan(RasterQuad rq)
@@ -502,8 +513,31 @@ public struct LodProfileGpu
     public uint4 extraParams;   // x=planeCollapseMode, y=extraFlags, z/w=reserved
 };
 
+// Canonical FrameUniforms.flags (binAndDebug.z) cloud layer active bit.
+public static const uint FRAME_FLAG_CLOUD_LAYER_ACTIVE = 1u << 0u;
+
+[ForceInline]
+public uint packUnorm4x8Bits(float4 c)
+{
+    let q = uint4(saturate(c) * 255.0 + 0.5);
+    return q.x | (q.y << 8u) | (q.z << 16u) | (q.w << 24u);
+}
+
+[ForceInline]
+public float4 unpackUnorm4x8Bits(uint p)
+{
+    return float4(float(p & 0xFFu), float((p >> 8u) & 0xFFu), float((p >> 16u) & 0xFFu), float((p >> 24u) & 0xFFu)) * (1.0 / 255.0);
+}
+
 // Canonical FrameUniforms.tuningParams.w Micro-LOD master flags decoder.
 public uint decodeFrameCutoutLodFlags(FrameUniforms frame)
 {
     return (frame.tuningParams.w >> 24u) & 0xFFu;
+}
+
+// Canonical FrameUniforms.tuningParams.z FOV/Spyglass focal-length LOD gain (1.0 at 70 deg FOV).
+public float decodeFrameLodFocalGain(FrameUniforms frame)
+{
+    let raw = asfloat(frame.tuningParams.z);
+    return (frame.tuningParams.z != 0u && raw > 0.0) ? clamp(raw, 0.75, 16.0) : 1.0;
 }

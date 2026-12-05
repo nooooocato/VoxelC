@@ -520,6 +520,7 @@ public final class SubchunkExtractor {
         Stream1QuadList stream1 = stream1Builder.build();
         stream1 = QuadLodBaker.bakeHorizontalChains(stream1, stream1StateHashes, lodTable);
         stream1 = FluidQuadGreedyMerger.merge(stream1);
+        stream1 = Stream1AxialGreedyMerger.merge(stream1, lodTable);
         stream1 = QuadLodBaker.sortStream1BySurvivalOrder(stream1, lodTable);
 
         SectionSnapshot snapshot = new SectionSnapshot(

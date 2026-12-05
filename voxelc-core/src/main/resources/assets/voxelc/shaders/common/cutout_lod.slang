@@ -141,7 +141,8 @@ public uint resolveActiveGeneralQuadCount(
     SectionMeta meta,
     uint lodFlags,
     float3 bmin,
-    float3 bmax)
+    float3 bmax,
+    float lodFocalGain = 1.0)
 {
     if (!sectionHasStream1Bounds(meta) || meta.generalQuadCount == 0u)
     {
@@ -154,7 +155,8 @@ public uint resolveActiveGeneralQuadCount(
     }
 
     let closestToCam = clamp(float3(0.0, 0.0, 0.0), bmin, bmax);
-    let secMinDistSq = dot(closestToCam, closestToCam);
+    let safeGain = max(lodFocalGain, 1e-2);
+    let secMinDistSq = dot(closestToCam, closestToCam) * rcp(safeGain * safeGain);
 
     let p0 = meta.reserved.x & 0xFFFFu;
     let p1 = (meta.reserved.x >> 16u) & 0xFFFFu;
@@ -337,9 +339,42 @@ public bool evalLodProfilePostClip(
         && (actions & LOD_ACTION_SOLIDIFY_OPAQUE) != 0u;
     let canPromoteTranslucent = promoAllowed && effectiveLayer == RENDER_LAYER_TRANSLUCENT
         && (actions & LOD_ACTION_TRANSLUCENT_TO_OPAQUE) != 0u;
-    if (canPromoteCutout || canPromoteTranslucent)
+    if (canPromoteCutout)
     {
-        var promote = subpixelMaxPx > 0u && pixelArea <= subpixelMaxPx;
+        let gSpan = getSidecarGreedySpan(sidecar);
+        let perCellArea = float(pixelArea) * rcp(float(max(gSpan.x * gSpan.y, 1u)));
+        var holeFillT = subpixelMaxPx > 0u
+            ? saturate((4.0 * float(subpixelMaxPx) - perCellArea) * rcp(max(3.0 * float(subpixelMaxPx), 1.0)))
+            : 0.0;
+        if (solidifyDist > 0.0)
+        {
+            var center = ctx.centerCamRel;
+            var distSq = ctx.distSq;
+            if (!ctx.hasCenterMetrics)
+            {
+                evalCoherentBlockCoord(gq, secOrigin, center);
+                distSq = dot(center, center);
+            }
+            let eff = solidifyDist * sectionElevGain;
+            let dist = sqrt(max(distSq, 0.0));
+            holeFillT = max(holeFillT, smoothstep(eff * 0.45, eff, dist));
+        }
+        let holeFill4 = uint(clamp(round(holeFillT * 15.0), 0.0, 15.0));
+        if (holeFill4 >= 15u)
+        {
+            effectiveLayer = RENDER_LAYER_OPAQUE;
+            rasterFlags = (RENDER_LAYER_OPAQUE & 0x3u) | (rasterFlags & ~0x3u);
+        }
+        else if (holeFill4 > 0u)
+        {
+            rasterFlags = (rasterFlags & ~(0xFu << 27u)) | (holeFill4 << 27u);
+        }
+    }
+    else if (canPromoteTranslucent)
+    {
+        let gSpan = getSidecarGreedySpan(sidecar);
+        let perCellArea = float(pixelArea) * rcp(float(max(gSpan.x * gSpan.y, 1u)));
+        var promote = subpixelMaxPx > 0u && perCellArea <= float(subpixelMaxPx);
         if (!promote && solidifyDist > 0.0)
         {
             var center = ctx.centerCamRel;

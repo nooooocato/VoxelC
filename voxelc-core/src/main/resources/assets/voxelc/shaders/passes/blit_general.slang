@@ -148,7 +148,8 @@ void blitGeneralMain(uint3 tid : SV_DispatchThreadID)
         frame.binAndDebug.y, frame.timingAndClip.x,
         BufferShadingUniformSource(uShading), uLightGridWords,
         BlitGeneralAlbedoSampler(matBinding), uLightmap, cutoutLodFlags,
-        OpaqueAndCutoutLayerPolicy(), sidecarLodMeta, chainTileSpan);
+        OpaqueAndCutoutLayerPolicy(), sidecarLodMeta, chainTileSpan,
+        decodeFrameLodFocalGain(frame));
 
     uOutColor[tid.xy] = float4(shaded.rgb, 1.0);
     uOutDepth[tid.xy] = unpackVisRevZ(packed);

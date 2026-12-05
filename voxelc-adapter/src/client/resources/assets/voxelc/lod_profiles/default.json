@@ -23,8 +23,8 @@
         "maxShellDepth": 0
       },
       "actions": ["solidify_opaque", "hole_rgb_fallback"],
-      "solidifyDist": 108,
-      "subpixelMaxPx": 16,
+      "solidifyDist": 84,
+      "subpixelMaxPx": 8,
       "solidifyPreblend": true
     },
     {
@@ -38,8 +38,8 @@
       },
       "actions": ["shell_cull", "solidify_opaque", "hole_rgb_fallback"],
       "stage1Dist": 112,
-      "solidifyDist": 40,
-      "subpixelMaxPx": 16,
+      "solidifyDist": 44,
+      "subpixelMaxPx": 8,
       "solidifyPreblend": true
     },
     {

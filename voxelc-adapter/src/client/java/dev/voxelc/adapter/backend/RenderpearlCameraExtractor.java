@@ -71,12 +71,45 @@ public final class RenderpearlCameraExtractor {
             float forwardX,
             float forwardY,
             float forwardZ,
-            Matrix4f viewRotation
+            Matrix4f viewRotation,
+            float lodFocalGain
     ) {
         public CapturedCameraFrame {
             Objects.requireNonNull(camRelViewProj, "camRelViewProj");
             camRelViewProj = new Matrix4f(camRelViewProj);
             viewRotation = viewRotation != null ? new Matrix4f(viewRotation) : new Matrix4f();
+            lodFocalGain = (Float.isFinite(lodFocalGain) && lodFocalGain > 0.0f)
+                    ? Math.clamp(lodFocalGain, FrameUniformsLayout.MIN_LOD_FOCAL_GAIN, FrameUniformsLayout.MAX_LOD_FOCAL_GAIN)
+                    : 1.0f;
+        }
+
+        public CapturedCameraFrame(
+                Matrix4f camRelViewProj,
+                double camPosX,
+                double camPosY,
+                double camPosZ,
+                int viewportWidth,
+                int viewportHeight,
+                float fogR,
+                float fogG,
+                float fogB,
+                float fogA,
+                float fogEnvStart,
+                float fogEnvEnd,
+                float fogRenderStart,
+                float fogRenderEnd,
+                float skyEnd,
+                float cloudEnd,
+                float depthFar,
+                float forwardX,
+                float forwardY,
+                float forwardZ,
+                Matrix4f viewRotation
+        ) {
+            this(camRelViewProj, camPosX, camPosY, camPosZ, viewportWidth, viewportHeight,
+                    fogR, fogG, fogB, fogA, fogEnvStart, fogEnvEnd, fogRenderStart, fogRenderEnd,
+                    skyEnd, cloudEnd, depthFar, forwardX, forwardY, forwardZ, viewRotation,
+                    extractFocalGainFromCombined(camRelViewProj));
         }
 
         public CapturedCameraFrame(
@@ -103,7 +136,8 @@ public final class RenderpearlCameraExtractor {
         ) {
             this(camRelViewProj, camPosX, camPosY, camPosZ, viewportWidth, viewportHeight,
                     fogR, fogG, fogB, fogA, fogEnvStart, fogEnvEnd, fogRenderStart, fogRenderEnd,
-                    skyEnd, cloudEnd, depthFar, forwardX, forwardY, forwardZ, new Matrix4f());
+                    skyEnd, cloudEnd, depthFar, forwardX, forwardY, forwardZ, new Matrix4f(),
+                    extractFocalGainFromCombined(camRelViewProj));
         }
 
         public CapturedCameraFrame(
@@ -127,7 +161,8 @@ public final class RenderpearlCameraExtractor {
         ) {
             this(camRelViewProj, camPosX, camPosY, camPosZ, viewportWidth, viewportHeight,
                     fogR, fogG, fogB, fogA, fogEnvStart, fogEnvEnd, fogRenderStart, fogRenderEnd,
-                    skyEnd, cloudEnd, depthFar, 0.0f, 0.0f, 0.0f, new Matrix4f());
+                    skyEnd, cloudEnd, depthFar, 0.0f, 0.0f, 0.0f, new Matrix4f(),
+                    extractFocalGainFromCombined(camRelViewProj));
         }
     }
 
@@ -287,6 +322,8 @@ public final class RenderpearlCameraExtractor {
         float depthFar = cameraState.depthFar > 0.0f ? cameraState.depthFar : defaults.depthFar();
         org.joml.Vector3f forward = viewRot.positiveZ(new org.joml.Vector3f()).negate();
 
+        float projP11 = Math.abs(proj.m11());
+        float lodFocalGain = FrameUniformsLayout.computeLodFocalGain(projP11);
         latestFrame = new CapturedCameraFrame(
                 combined,
                 px, py, pz,
@@ -296,8 +333,16 @@ public final class RenderpearlCameraExtractor {
                 envStart, envEnd, renderStart, renderEnd, skyEnd, cloudEnd,
                 depthFar,
                 forward.x(), forward.y(), forward.z(),
-                viewRot
+                viewRot,
+                lodFocalGain
         );
+    }
+
+    private static float extractFocalGainFromCombined(Matrix4f camRelViewProj) {
+        double p11 = Math.hypot(
+                Math.hypot(camRelViewProj.m01(), camRelViewProj.m11()),
+                camRelViewProj.m21());
+        return FrameUniformsLayout.computeLodFocalGain((float) p11);
     }
 
     /**
@@ -424,7 +469,7 @@ public final class RenderpearlCameraExtractor {
                 h,
                 microMaxPixels,
                 microCutoutMaxPixels,
-                0,
+                FrameUniformsLayout.packLodFocalGain(frame.lodFocalGain()),
                 config.packCutoutLodParams()
         );
     }
@@ -478,7 +523,7 @@ public final class RenderpearlCameraExtractor {
                 h,
                 microMaxPixels,
                 microCutoutMaxPixels,
-                0,
+                FrameUniformsLayout.packLodFocalGain(frame.lodFocalGain()),
                 config.packCutoutLodParams()
         );
     }

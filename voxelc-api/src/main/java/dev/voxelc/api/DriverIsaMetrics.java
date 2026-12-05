@@ -47,7 +47,7 @@ public record DriverIsaMetrics(
     private static final Map<String, Long> PASCAL_SM61_LOCAL_MEMORY_BYTES = Map.of(
             "BLIT_VOXEL", 16L,
             "QUAD_SETUP", 96L,
-            "QUAD_SETUP_DYNAMIC", 144L,
+            "QUAD_SETUP_DYNAMIC", 160L,
             "QUAD_SETUP_GENERAL", 160L
     );
 

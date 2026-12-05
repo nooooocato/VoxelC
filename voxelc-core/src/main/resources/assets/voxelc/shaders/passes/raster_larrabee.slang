@@ -79,6 +79,7 @@ public interface IRasterCutoutPolicy
         float3 invH1,
         float3 invH2,
         float2 pixelCenter,
+        uint2 pixelCoord,
         inout uint localMaskHits);
     static void flushCutoutMaskHits(uint localMaskHits);
     static void flushGlobalCutoutMaskHits();
@@ -104,6 +105,7 @@ public struct OpaqueOnlyPolicy : IRasterCutoutPolicy
         float3 invH1,
         float3 invH2,
         float2 pixelCenter,
+        uint2 pixelCoord,
         inout uint localMaskHits)
     {
         return true;
@@ -157,8 +159,14 @@ public struct CutoutEnabledPolicy : IRasterCutoutPolicy
         float3 invH1,
         float3 invH2,
         float2 pixelCenter,
+        uint2 pixelCoord,
         inout uint localMaskHits)
     {
+        let holeFill4 = unpackRasterCutoutHoleFill4(rasterFlags);
+        if (holeFill4 > 0u && bayer4x4Index(pixelCoord) < holeFill4)
+        {
+            return true;
+        }
         let gq = loadGeneralQuadForPrim(primId);
         float2 duvDx;
         float2 duvDy;
@@ -432,6 +440,7 @@ void rasterizeBatch<TCutout : IRasterCutoutPolicy>(
                                 g_Batch[q].invH_row1,
                                 g_Batch[q].invH_row2,
                                 p.xy,
+                                uint2(px, py),
                                 localMaskHits);
                         }
 

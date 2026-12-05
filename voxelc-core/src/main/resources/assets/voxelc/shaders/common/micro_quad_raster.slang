@@ -43,15 +43,12 @@ bool evalMicroQuadHomographyPixel(
 {
     p = float3(float(px) + 0.5, float(py) + 0.5, 1.0);
     packed = EMPTY_VIS_ENTRY;
-    let uw = dot(h.invH0, p);
-    let vw = dot(h.invH1, p);
-    let wi = dot(h.invH2, p);
-    if (uw < 0.0 || vw < 0.0)
-    {
-        return false;
-    }
-    let e2 = h.isTriangle ? (wi - uw - vw) : min(wi - uw, wi - vw);
-    if (e2 < 0.0)
+    let u = dot(h.invH0, p);
+    let v = dot(h.invH1, p);
+    let w = dot(h.invH2, p);
+    let eps = -1.0e-4 * abs(w);
+    let e2 = h.isTriangle ? (w - u - v) : min(w - u, w - v);
+    if (min(min(u, v), e2) < eps)
     {
         return false;
     }
@@ -294,7 +291,22 @@ void flushMicroCutoutMaskHits(uint maskHits, RWStructuredBuffer<uint> diagCounte
     }
 }
 
-public bool rasterizeMicroQuadCutoutHomography<TSampler : IGeneralAlbedoSampler>(
+public interface IMicroCutoutFillPolicy
+{
+    static const bool kAllowHoleFill;
+}
+
+public struct NoMicroHoleFillPolicy : IMicroCutoutFillPolicy
+{
+    public static const bool kAllowHoleFill = false;
+}
+
+public struct AllowMicroHoleFillPolicy : IMicroCutoutFillPolicy
+{
+    public static const bool kAllowHoleFill = true;
+}
+
+public bool rasterizeMicroQuadCutoutHomography<TSampler : IGeneralAlbedoSampler, TFill : IMicroCutoutFillPolicy>(
     QuadHomography h,
     uint4 viewportAndTiles,
     float2 uvOrigin,
@@ -306,11 +318,13 @@ public bool rasterizeMicroQuadCutoutHomography<TSampler : IGeneralAlbedoSampler>
     TSampler albedoSampler,
     VisBufferRW visBuffer,
     RWStructuredBuffer<uint> tileTotalCounts,
-    RWStructuredBuffer<uint> diagCounters)
+    RWStructuredBuffer<uint> diagCounters,
+    TFill fillPolicy)
 {
     let width = viewportAndTiles.x;
     let numTilesX = viewportAndTiles.z;
     let chainTileSpan = unpackRasterChainTileSpan(h.rasterFlags);
+    let holeFill4 = TFill.kAllowHoleFill ? unpackRasterCutoutHoleFill4(h.rasterFlags) : 0u;
     var wroteAny = false;
     var maskHits = 0u;
 
@@ -330,7 +344,8 @@ public bool rasterizeMicroQuadCutoutHomography<TSampler : IGeneralAlbedoSampler>
                 continue;
             }
             uint maskInc = 0u;
-            let passed = testMicroQuadCutoutAlpha(
+            let bayerFill = TFill.kAllowHoleFill && holeFill4 > 0u && bayer4x4Index(coord) < holeFill4;
+            let passed = bayerFill || testMicroQuadCutoutAlpha(
                 h.invH0, h.invH1, h.invH2, p.xy,
                 uvOrigin, uvAxisU, uvAxisV, chainTileSpan, cutoutMaskId, alphaThreshold,
                 cutoutAlphaMasks, albedoSampler, maskInc);
@@ -353,6 +368,25 @@ public bool rasterizeMicroQuadCutoutHomography<TSampler : IGeneralAlbedoSampler>
     return wroteAny;
 }
 
+public bool rasterizeMicroQuadCutoutHomography<TSampler : IGeneralAlbedoSampler>(
+    QuadHomography h,
+    uint4 viewportAndTiles,
+    float2 uvOrigin,
+    float2 uvAxisU,
+    float2 uvAxisV,
+    uint cutoutMaskId,
+    float alphaThreshold,
+    StructuredBuffer<CutoutAlphaMask> cutoutAlphaMasks,
+    TSampler albedoSampler,
+    VisBufferRW visBuffer,
+    RWStructuredBuffer<uint> tileTotalCounts,
+    RWStructuredBuffer<uint> diagCounters)
+{
+    return rasterizeMicroQuadCutoutHomography(
+        h, viewportAndTiles, uvOrigin, uvAxisU, uvAxisV, cutoutMaskId, alphaThreshold,
+        cutoutAlphaMasks, albedoSampler, visBuffer, tileTotalCounts, diagCounters, NoMicroHoleFillPolicy());
+}
+
 // Nanite Micro-Quad Direct Scatter (Cutout with 16x16 CutoutAlphaMask fast path) (Spec 4.4 & 5.1 #6).
 // Generic over IGeneralAlbedoSampler so bindless set=1 vs uBlockAtlas branches only at the SampleGrad call.
 public bool rasterizeMicroQuadCutout<TSampler : IGeneralAlbedoSampler>(
@@ -373,6 +407,7 @@ public bool rasterizeMicroQuadCutout<TSampler : IGeneralAlbedoSampler>(
     let width = viewportAndTiles.x;
     let numTilesX = viewportAndTiles.z;
     let chainTileSpan = unpackRasterChainTileSpan(rq.rasterFlags);
+    let holeFill4 = unpackRasterCutoutHoleFill4(rq.rasterFlags);
     var wroteAny = false;
     var maskHits = 0u;
 
@@ -393,7 +428,8 @@ public bool rasterizeMicroQuadCutout<TSampler : IGeneralAlbedoSampler>(
                 continue;
             }
             uint maskInc = 0u;
-            let passed = testMicroQuadCutoutAlpha(
+            let bayerFill = holeFill4 > 0u && bayer4x4Index(coord) < holeFill4;
+            let passed = bayerFill || testMicroQuadCutoutAlpha(
                 rq.invH_row0, rq.invH_row1, rq.invH_row2, p.xy,
                 uvOrigin, uvAxisU, uvAxisV, chainTileSpan, cutoutMaskId, alphaThreshold,
                 cutoutAlphaMasks, albedoSampler, maskInc);

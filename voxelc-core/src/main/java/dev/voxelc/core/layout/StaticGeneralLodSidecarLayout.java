@@ -42,6 +42,14 @@ public final class StaticGeneralLodSidecarLayout {
     public static final int LOD_META_SOLIDIFY_PREBLEND = 1 << 18;
     /** {@code lodMeta} bit 19: outer volumetric boundary shell face. */
     public static final int LOD_META_IS_OUTER_SHELL = 1 << 19;
+    /** {@code lodMeta} bit shift for 4-bit {@code greedySpanU} ({@code [23:20]}, stores {@code spanU - 1}). */
+    public static final int GREEDY_SPAN_U_SHIFT = 20;
+    /** {@code lodMeta} bit shift for 4-bit {@code greedySpanV} ({@code [27:24]}, stores {@code spanV - 1}). */
+    public static final int GREEDY_SPAN_V_SHIFT = 24;
+    /** {@code lodMeta} 4-bit mask for encoded greedy span ({@code 0..15} -> {@code 1..16}). */
+    public static final int GREEDY_SPAN_MASK = 0xF;
+    /** Maximum greedy quad span along U or V ({@code 16}). */
+    public static final int GREEDY_SPAN_MAX = 16;
 
     /** Empty sidecar entry ({@code lodMeta = 0, chainMeta = 0}). */
     public static final StaticGeneralLodSidecar EMPTY = new StaticGeneralLodSidecar(0, 0);
@@ -150,6 +158,27 @@ public final class StaticGeneralLodSidecarLayout {
     /** @param lodMeta packed word @return {@code true} if marked as outer shell face. */
     public static boolean isOuterShell(int lodMeta) {
         return (lodMeta & LOD_META_IS_OUTER_SHELL) != 0;
+    }
+
+    /** @param lodMeta packed word @return greedy tile span along U ({@code 1..16}). */
+    public static int greedySpanU(int lodMeta) {
+        return ((lodMeta >>> GREEDY_SPAN_U_SHIFT) & GREEDY_SPAN_MASK) + 1;
+    }
+
+    /** @param lodMeta packed word @return greedy tile span along V ({@code 1..16}). */
+    public static int greedySpanV(int lodMeta) {
+        return ((lodMeta >>> GREEDY_SPAN_V_SHIFT) & GREEDY_SPAN_MASK) + 1;
+    }
+
+    /**
+     * Returns {@code lodMeta} with 4-bit greedy spans {@code spanU} and {@code spanV} ({@code 1..16})
+     * encoded in bits {@code [27:20]}.
+     */
+    public static int withGreedySpan(int lodMeta, int spanU, int spanV) {
+        LayoutBuffers.requireRange("spanU", spanU, 1, GREEDY_SPAN_MAX);
+        LayoutBuffers.requireRange("spanV", spanV, 1, GREEDY_SPAN_MAX);
+        int cleared = lodMeta & ~((GREEDY_SPAN_MASK << GREEDY_SPAN_U_SHIFT) | (GREEDY_SPAN_MASK << GREEDY_SPAN_V_SHIFT));
+        return cleared | ((spanU - 1) << GREEDY_SPAN_U_SHIFT) | ((spanV - 1) << GREEDY_SPAN_V_SHIFT);
     }
 
     /** @param chainMeta packed word @return 4-bit rank from chain start ({@code 0..15}). */

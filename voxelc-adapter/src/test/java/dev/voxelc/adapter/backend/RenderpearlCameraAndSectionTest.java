@@ -72,11 +72,27 @@ class RenderpearlCameraAndSectionTest {
         assertEquals(200.0f, su.fogEnvEnd(), 1e-6f);
         assertEquals(1.0f, su.targetIsReversedZ(), 1e-6f);
 
-        // Cutout LOD master toggle flows into FrameUniforms.tuningParams.w and respects disable (0)
-        assertEquals(0, fu.cutoutLodDistances());
+        // Cutout LOD master toggle flows into FrameUniforms.tuningParams.w and focal gain flows into tuningParams.z
+        assertEquals(1.0f, FrameUniformsLayout.decodeLodFocalGain(fu.cutoutLodDistances()), 1e-4f);
         assertEquals(config.packCutoutLodParams(), fu.cutoutLodParams());
         assertEquals(FrameUniformsLayout.CUTOUT_LOD_FLAG_ENABLE_ALL,
                 FrameUniformsLayout.decodeCutoutLodFlags(fu.cutoutLodParams()));
+
+        Matrix4f spyglassProj = new Matrix4f().perspective(
+                (float) Math.toRadians(7.0),
+                16.0f / 9.0f,
+                0.05f,
+                256.0f,
+                true
+        );
+        RenderpearlCameraExtractor.CapturedCameraFrame spyglassFrame =
+                new RenderpearlCameraExtractor.CapturedCameraFrame(
+                        spyglassProj, 0, 64, 0, 1920, 1080,
+                        0.7f, 0.8f, 0.9f, 1.0f,
+                        100.0f, 200.0f, 120.0f, 220.0f, 256.0f, 384.0f, 256.0f);
+        FrameUniformsLayout.FrameUniforms spyFu = RenderpearlCameraExtractor.buildFrameUniforms(
+                spyglassFrame, config, 42, 5, 0, 12.5f, 4096.0f);
+        assertTrue(FrameUniformsLayout.decodeLodFocalGain(spyFu.cutoutLodDistances()) > 10.0f);
 
         config.setCutoutLodEnabled(false);
         FrameUniformsLayout.FrameUniforms disabledFu = RenderpearlCameraExtractor.buildFrameUniforms(

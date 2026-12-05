@@ -46,18 +46,10 @@ public uint packCornerBits(float a, float b)
     return (a > 0.0 ? 1u : 0u) | (b > 0.0 ? 2u : 0u);
 }
 
-public uint packRasterFlags(
-    uint renderLayer,
-    bool isTriangle,
-    uint materialId,
-    uint2 chainSpan = uint2(1u, 1u))
+public uint packRasterFlags(uint renderLayer, bool isTriangle, uint materialId, uint2 chainSpan = uint2(1u, 1u), uint cutoutHoleFill4 = 0u)
 {
-    let spanBits = (((chainSpan.x - 1u) & 0x3u) << 19u)
-                 | (((chainSpan.y - 1u) & 0x3u) << 21u);
-    return (renderLayer & 0x3u)
-        | (isTriangle ? (1u << 2u) : 0u)
-        | ((materialId & 0xFFFFu) << 3u)
-        | spanBits;
+    let spanBits = (((chainSpan.x - 1u) & 0xFu) << 19u) | (((chainSpan.y - 1u) & 0xFu) << 23u) | ((cutoutHoleFill4 & 0xFu) << 27u);
+    return (renderLayer & 0x3u) | (isTriangle ? (1u << 2u) : 0u) | ((materialId & 0xFFFFu) << 3u) | spanBits;
 }
 
 public bool intersectsFrustumAabbFromFrame(StructuredBuffer<FrameUniforms> frameBuf, float3 bmin, float3 bmax)
@@ -435,14 +427,21 @@ public bool shouldMicroRasterize(QuadHomography h, uint maxPixels)
     return shouldMicroRasterizeRectArea(h.pixelRect, h.pixelArea, maxPixels);
 }
 
-[ForceInline]
 public bool testFiveEdges(RasterQuad rq, float3 p)
 {
     let u = dot(rq.invH_row0, p);
     let v = dot(rq.invH_row1, p);
+    let e01 = float2(u, v) - edgeMarginsTopLeft2(
+        float2(rq.invH_row0.x, rq.invH_row1.x), float2(rq.invH_row0.y, rq.invH_row1.y));
+    let m01 = min(e01.x, e01.y);
     let w = dot(rq.invH_row2, p);
-    let e2 = isRasterTriangle(rq) ? (w - u - v) : min(w - u, w - v);
-    return min(min(u, v), e2) >= 0.0 && dot(rq.depthPlane, p) <= 1.0;
+    let tri = isRasterTriangle(rq);
+    let e2 = (w - u) - (tri ? v : 0.0);
+    let e3 = (w - v) - (tri ? u : 0.0);
+    let ge2 = (rq.invH_row2.xy - rq.invH_row0.xy) - (tri ? rq.invH_row1.xy : float2(0.0));
+    let ge3 = (rq.invH_row2.xy - rq.invH_row1.xy) - (tri ? rq.invH_row0.xy : float2(0.0));
+    let e23 = float2(e2, e3) - edgeMarginsTopLeft2(float2(ge2.x, ge3.x), float2(ge2.y, ge3.y));
+    return min(m01, min(e23.x, e23.y)) >= 0.0 && dot(rq.depthPlane, p) <= 1.0;
 }
 
 [ForceInline]

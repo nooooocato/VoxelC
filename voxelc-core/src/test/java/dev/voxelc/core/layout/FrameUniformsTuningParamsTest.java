@@ -76,6 +76,20 @@ class FrameUniformsTuningParamsTest {
         assertThrows(IllegalArgumentException.class, () -> sample(-1, 8, 256));
     }
 
+    @Test
+    void lodFocalGainComputesAndRoundTripsThroughTuningParamsZ() {
+        assertEquals(1.0f, FrameUniformsLayout.computeLodFocalGain(FrameUniformsLayout.REFERENCE_FOCAL_P11), 1e-4f);
+        float spyglassP11 = (float) (1.0 / Math.tan(Math.toRadians(3.5)));
+        assertEquals(11.44f, FrameUniformsLayout.computeLodFocalGain(spyglassP11), 0.1f);
+        assertEquals(FrameUniformsLayout.MIN_LOD_FOCAL_GAIN, FrameUniformsLayout.computeLodFocalGain(0.5f), 1e-5f);
+        assertEquals(FrameUniformsLayout.MAX_LOD_FOCAL_GAIN, FrameUniformsLayout.computeLodFocalGain(50.0f), 1e-5f);
+        assertEquals(1.0f, FrameUniformsLayout.computeLodFocalGain(Float.NaN), 1e-5f);
+        assertEquals(1.0f, FrameUniformsLayout.decodeLodFocalGain(0), 1e-5f);
+
+        int packed = FrameUniformsLayout.packLodFocalGain(9.25f);
+        assertEquals(9.25f, FrameUniformsLayout.decodeLodFocalGain(packed), 1e-5f);
+    }
+
     private static FrameUniformsLayout.FrameUniforms sample(
             int microMaxPixels, int microCutoutMaxPixels, int heavyTileChunkQuads) {
         return new FrameUniformsLayout.FrameUniforms(

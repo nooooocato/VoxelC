@@ -40,21 +40,22 @@ float3 sampleCutoutShellHoleFallbackRgb<TSampler : IGeneralAlbedoSampler>(
             weightSum += 1.0;
         }
     }
+    let interiorScale = lerp(0.74, 0.90, blurT);
     if (weightSum > 0.0)
     {
-        return rgbSum / weightSum;
+        return (rgbSum / weightSum) * interiorScale;
     }
     let centerSample = albedoSampler.sampleLevel(
         float2(0.5, 0.5), gq.uvOrigin + 0.5 * (gq.uvAxisU + gq.uvAxisV), 0.0);
     if (centerSample.a >= alphaThreshold)
     {
-        return centerSample.rgb;
+        return centerSample.rgb * interiorScale;
     }
     let mipScale = lerp(0.14, 0.26, blurT);
     let localTexUv = gq.uvOrigin + safeUv.x * gq.uvAxisU + safeUv.y * gq.uvAxisV;
     return albedoSampler.sampleGrad(
         safeUv, float2(mipScale, 0.0), float2(0.0, mipScale),
-        localTexUv, mipScale * gq.uvAxisU, mipScale * gq.uvAxisV).rgb;
+        localTexUv, mipScale * gq.uvAxisU, mipScale * gq.uvAxisV).rgb * interiorScale;
 }
 
 // Abstraction letting hot passes read ShadingUniforms lazily from StructuredBuffer without pinning 80B live in registers.
@@ -144,7 +145,8 @@ public float4 shadeGeneralQuadPixelCore<TSampler : IGeneralAlbedoSampler, TShadi
     uint cutoutLodFlags,
     TLayerPolicy policy,
     uint sidecarLodMeta = 0u,
-    float2 chainTileSpan = float2(1.0, 1.0))
+    float2 chainTileSpan = float2(1.0, 1.0),
+    float lodFocalGain = 1.0)
 {
     let dirHint = getGeneralNormalDirHint(gq);
     let normal = dirHint < 6u
@@ -155,15 +157,16 @@ public float4 shadeGeneralQuadPixelCore<TSampler : IGeneralAlbedoSampler, TShadi
     var evalDuvDx = duvDx;
     var evalDuvDy = duvDy;
     let hasTileRepeat = !isDynamic && useGeneralSmoothLightGrid(gq) && (gq.bakedShadeOrAux & 0xFFFFu) != 0u;
-    let isStretchedChain = TLayerPolicy.kIncludeChainStretch
-        && !isDynamic
-        && (chainTileSpan.x > 1.0 || chainTileSpan.y > 1.0);
-    if (hasTileRepeat || isStretchedChain)
+    let hasTileSpan = !isDynamic && (chainTileSpan.x > 1.0 || chainTileSpan.y > 1.0);
+    let is1dChainStretch = TLayerPolicy.kIncludeChainStretch
+        && hasTileSpan
+        && isSidecarCanStretchMeta(sidecarLodMeta);
+    if (hasTileRepeat || hasTileSpan)
     {
         let baseSpan = hasTileRepeat
             ? float2(float(gq.bakedShadeOrAux & 0xFFu), float((gq.bakedShadeOrAux >> 8u) & 0xFFu))
             : float2(1.0, 1.0);
-        let tileSpan = baseSpan * (isStretchedChain ? chainTileSpan : float2(1.0, 1.0));
+        let tileSpan = baseSpan * (hasTileSpan ? chainTileSpan : float2(1.0, 1.0));
         evalUv = frac(uv * tileSpan);
         evalDuvDx = duvDx * tileSpan;
         evalDuvDy = duvDy * tileSpan;
@@ -174,7 +177,7 @@ public float4 shadeGeneralQuadPixelCore<TSampler : IGeneralAlbedoSampler, TShadi
     float2 dtexDy;
     evalAffineUvAndDerivs(
         gq.uvOrigin, gq.uvAxisU, gq.uvAxisV, evalUv, evalDuvDx, evalDuvDy,
-        texUv, dtexDx, dtexDy, !isStretchedChain);
+        texUv, dtexDx, dtexDy, !is1dChainStretch);
 
     var texSample = albedoSampler.sampleGrad(
         evalUv, evalDuvDx, evalDuvDy, texUv, dtexDx, dtexDy);
@@ -198,8 +201,8 @@ public float4 shadeGeneralQuadPixelCore<TSampler : IGeneralAlbedoSampler, TShadi
         {
             let foliageBlurT = invDistSCurve(
                 dot(camRelPos, camRelPos),
-                kLodGlobalTuning.foliageHoleBlurNearDist,
-                kLodGlobalTuning.foliageHoleBlurFarDist);
+                kLodGlobalTuning.foliageHoleBlurNearDist * lodFocalGain,
+                kLodGlobalTuning.foliageHoleBlurFarDist * lodFocalGain);
             texSample.rgb = sampleCutoutShellHoleFallbackRgb(
                 gq, evalUv, foliageBlurT, cutoutThreshold, albedoSampler);
         }
@@ -208,7 +211,7 @@ public float4 shadeGeneralQuadPixelCore<TSampler : IGeneralAlbedoSampler, TShadi
             && isSidecarSolidifyPreblendMeta(sidecarLodMeta)
             && (profileActions & LOD_ACTION_TRANSLUCENT_TO_OPAQUE) != 0u)
         {
-            let elevGain = evalCutoutLodVerticalGain(camRelPos, dot(camRelPos, camRelPos));
+            let elevGain = evalCutoutLodVerticalGain(camRelPos, dot(camRelPos, camRelPos)) * lodFocalGain;
             transSolidifyT = evalTranslucentSolidifyBlendT(
                 gq, sidecarLodMeta, camRelPos, elevGain, cutoutLodFlags);
             if (transSolidifyT > 0.0)

@@ -98,9 +98,10 @@ void cullSectionReadOnly(uint groupIdX, uint hiZMode)
         if (!occluded)
         {
             g_SectionVisible = 1u;
-            g_SectionElevGain = evalSectionLodElevGain(originCamRel);
+            let lodFocalGain = decodeFrameLodFocalGain(frame);
+            g_SectionElevGain = evalSectionLodElevGain(originCamRel) * lodFocalGain;
             g_ActiveGeneralQuadCount = resolveActiveGeneralQuadCount(
-                meta, decodeFrameCutoutLodFlags(frame), bmin, bmax);
+                meta, decodeFrameCutoutLodFlags(frame), bmin, bmax, lodFocalGain);
         }
     }
 }
@@ -160,6 +161,8 @@ void processStream1Quad(
         return;
     }
 
+    let greedySpan = hasGeneralLodSidecar(gq) ? getSidecarGreedySpan(sidecar) : uint2(1u, 1u);
+    let totalSpan = clamp(lodCtx.chainSpan * greedySpan, uint2(1u, 1u), uint2(16u, 16u));
     var setup = finalizeClipQuadHomography(
         pre,
         viewportAndTiles.xy,
@@ -168,7 +171,7 @@ void processStream1Quad(
         primId,
         renderLayer,
         materialId,
-        lodCtx.chainSpan);
+        totalSpan);
 
     if (!setup.valid)
     {
@@ -198,7 +201,7 @@ void processStream1Quad(
             setup, viewportAndTiles,
             postClipGq.uvOrigin, postClipGq.uvAxisU, postClipGq.uvAxisV, maskId, cutoff,
             uCutoutAlphaMasks, SetupGeneralAlbedoSampler(texSlot),
-            uVisBuffer, uTileTotalCounts, uDiagCounters);
+            uVisBuffer, uTileTotalCounts, uDiagCounters, AllowMicroHoleFillPolicy());
         addMicroQuadDiagWaveWithPhase2(hiZMode, uSetupCountBuf, uDiagCounters);
     }
     else
@@ -263,7 +266,7 @@ void quadSetupGeneralMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
                     slot = occSlot;
                     generalOffset = occMeta.generalQuadOffset;
                     secOrigin = float3(secDelta) * 16.0 - uFrame[0].camFracAndMaxDist.xyz;
-                    sectionElevGain = evalSectionLodElevGain(secOrigin);
+                    sectionElevGain = evalSectionLodElevGain(secOrigin) * decodeFrameLodFocalGain(uFrame[0]);
                     loopStart = unpackPrimLocalIndex(primId);
                     loopEnd = loopStart + 1u;
                     testPerQuadHiZ = true;

@@ -66,12 +66,14 @@ final class DynamicQuadRingAndPoolTrimTest {
         ByteBuffer lightGrid = ByteBuffer.allocate(2048).order(ByteOrder.LITTLE_ENDIAN);
         ByteBuffer biome = ByteBuffer.allocate(16).order(ByteOrder.LITTLE_ENDIAN);
 
-        arena.uploadSection(
-                new VmaRegionArena.SectionKey(0, 0, 0),
-                ByteBuffer.allocate(0), 0,
-                ByteBuffer.allocate(0), 0,
-                occupancy, lightGrid, biome,
-                false, 1L, _ -> true, _ -> 0);
+        arena.uploadSection(SectionUploadPayload.builder(
+                        new VmaRegionArena.SectionKey(0, 0, 0), 1L, _ -> true, _ -> 0)
+                .voxelQuads(ByteBuffer.allocate(0), 0)
+                .generalQuads(ByteBuffer.allocate(0), null, 0)
+                .occupancy(occupancy)
+                .lightGrid(lightGrid)
+                .biomePalette(biome)
+                .build());
 
         boolean wroteOccupancyWhenOff = backend.writes().stream()
                 .anyMatch(w -> w.pool() == ArenaPoolId.OCCUPANCY_BITMAP);
@@ -79,12 +81,14 @@ final class DynamicQuadRingAndPoolTrimTest {
 
         arena.setOccupancyBitmapEnabled(true);
         assertTrue(arena.isOccupancyBitmapEnabled());
-        arena.uploadSection(
-                new VmaRegionArena.SectionKey(1, 0, 0),
-                ByteBuffer.allocate(0), 0,
-                ByteBuffer.allocate(0), 0,
-                occupancy.duplicate(), lightGrid.duplicate(), biome.duplicate(),
-                false, 2L, _ -> true, _ -> 0);
+        arena.uploadSection(SectionUploadPayload.builder(
+                        new VmaRegionArena.SectionKey(1, 0, 0), 2L, _ -> true, _ -> 0)
+                .voxelQuads(ByteBuffer.allocate(0), 0)
+                .generalQuads(ByteBuffer.allocate(0), null, 0)
+                .occupancy(occupancy.duplicate())
+                .lightGrid(lightGrid.duplicate())
+                .biomePalette(biome.duplicate())
+                .build());
 
         boolean wroteOccupancyWhenOn = backend.writes().stream()
                 .anyMatch(w -> w.pool() == ArenaPoolId.OCCUPANCY_BITMAP);

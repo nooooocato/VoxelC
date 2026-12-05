@@ -5,6 +5,7 @@ import dev.voxelc.adapter.world.BackgroundSectionPacker;
 import dev.voxelc.adapter.world.SectionCompileHooks;
 import dev.voxelc.adapter.world.TerrainCoordinator;
 import dev.voxelc.core.VoxelCCore;
+import dev.voxelc.core.arena.SectionUploadPayload;
 import dev.voxelc.core.arena.VmaRegionArena;
 import dev.voxelc.core.vulkan.compute.SectionFrustumCuller;
 import dev.voxelc.core.vulkan.runtime.VmaVulkanRuntime;
@@ -206,7 +207,7 @@ final class SectionUploadController {
             return false;
         }
 
-        return arena.uploadSection(
+        return arena.uploadSection(new SectionUploadPayload(
                 sectionKey,
                 voxelBuf, voxelQuadCount,
                 generalBuf, sidecarBuf, generalQuadCount,
@@ -221,7 +222,7 @@ final class SectionUploadController {
                 visibilityMask,
                 packed.stream1Bounds(),
                 packed.stream0Hints()
-        ) != null;
+        )) != null;
     }
 
     static int chebyshevDistXz(VmaRegionArena.SectionKey key, int camSecX, int camSecZ) {

@@ -5,14 +5,18 @@ import org.junit.jupiter.api.Test;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Queue;
 import java.util.Set;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -38,17 +42,25 @@ class ArchitectureBoundaryGuardTest {
     private static final String REFUX_SLANG_PREFIX = "io.github.refux.slang.";
 
     /**
-     * Explicit temporary allowlist of the 7 pre-existing non-Mixin adapter files that reference
-     * {@code com.mojang.renderpearl.backend.vulkan.*}. Track C shrinks this list to zero.
+     * Explicit temporary allowlist of non-Mixin adapter files referencing
+     * {@code com.mojang.renderpearl.backend.vulkan.*}. Converged to zero entries in Track E.
      */
-    private static final Set<String> TEMPORARY_RENDERPEARL_ALLOWLIST = Set.of(
-            "voxelc-adapter/src/client/java/dev/voxelc/adapter/backend/RenderpearlCameraExtractor.java",
-            "voxelc-adapter/src/client/java/dev/voxelc/adapter/backend/RenderpearlResolveBridge.java",
-            "voxelc-adapter/src/client/java/dev/voxelc/adapter/backend/SkyAndCloudExtractor.java",
-            "voxelc-adapter/src/client/java/dev/voxelc/adapter/dynamic/Stream2FeatureCapture.java",
-            "voxelc-adapter/src/client/java/dev/voxelc/adapter/backend/RenderpearlVulkanBackendPort.java",
-            "voxelc-adapter/src/client/java/dev/voxelc/adapter/backend/VoxelCFeatureSets.java",
-            "voxelc-adapter/src/test/java/dev/voxelc/adapter/backend/VoxelCFeatureSetsTest.java"
+    private static final Set<String> TEMPORARY_RENDERPEARL_ALLOWLIST = Set.of();
+
+    /**
+     * Authoritative 5 staged classes reserved exclusively for {@code dual_tier_texture_contract_p0_20261204}
+     * Phase 3/4 (see {@code conductor/architecture-paradigms.md} Section 5).
+     */
+    private static final Set<String> PAUSED_DUAL_TIER_ALLOWLIST = Set.of(
+            "VulkanTierAArrayBackend",
+            "TierATextureArrayPoolManager",
+            "GpuTextureFormatNegotiator",
+            "MacroMaskHeaderLayout",
+            "DynamicAnimRegistry"
+    );
+
+    private static final Set<String> PAUSED_DUAL_TIER_INTERNAL_HELPERS = Set.of(
+            "LiveTierAVulkanOps"
     );
 
     private static final Set<String> ALLOWED_SYNC2_BARRIER_FILES = Set.of(
@@ -219,6 +231,8 @@ class ArchitectureBoundaryGuardTest {
 
     @Test
     void enforceRenderpearlVulkanPackageConfinement() throws IOException {
+        assertTrue(TEMPORARY_RENDERPEARL_ALLOWLIST.isEmpty(),
+                "TEMPORARY_RENDERPEARL_ALLOWLIST must remain empty after Track C/E convergence");
         Path repoRoot = findRepoRoot();
         List<String> violations = new ArrayList<>();
 
@@ -235,9 +249,6 @@ class ArchitectureBoundaryGuardTest {
                     && MIXIN_ANNOTATION_PATTERN.matcher(stripped).find()) {
                 continue;
             }
-            if (TEMPORARY_RENDERPEARL_ALLOWLIST.contains(rel)) {
-                continue;
-            }
             violations.add(rel);
         }
 
@@ -245,6 +256,109 @@ class ArchitectureBoundaryGuardTest {
                 "Forbidden com.mojang.renderpearl.backend.vulkan.* usage outside dev.voxelc.adapter.backend.vulkan "
                         + "and @Mixin/@Accessor types in dev.voxelc.adapter.mixin:\n  "
                         + String.join("\n  ", violations));
+    }
+
+    @Test
+    void enforceZeroDeprecatedForRemovalInProduction() throws IOException {
+        Path repoRoot = findRepoRoot();
+        List<String> violations = new ArrayList<>();
+        for (String module : ALL_MODULES) {
+            for (Path file : listProductionJavaFiles(repoRoot, module)) {
+                String stripped = stripCommentsAndLiterals(Files.readString(file));
+                if (stripped.contains("@Deprecated")) {
+                    violations.add(toUnixRelative(repoRoot, file));
+                }
+            }
+        }
+        assertTrue(violations.isEmpty(),
+                "Zero @Deprecated(forRemoval = true) / @Deprecated shims may remain in src/main or src/client:\n  "
+                        + String.join("\n  ", violations));
+    }
+
+    @Test
+    void enforceSixHundredLineLimitOnProductionAndCommonSlang() throws IOException {
+        Path repoRoot = findRepoRoot();
+        List<String> violations = new ArrayList<>();
+        for (String module : ALL_MODULES) {
+            for (Path file : listProductionJavaFiles(repoRoot, module)) {
+                int lines = Files.readAllLines(file).size();
+                if (lines >= 600) {
+                    violations.add(toUnixRelative(repoRoot, file) + " (" + lines + " lines)");
+                }
+            }
+        }
+        Path slangCommon = repoRoot.resolve("voxelc-core/src/main/resources/assets/voxelc/shaders/common");
+        try (Stream<Path> walk = Files.list(slangCommon)) {
+            for (Path file : walk.filter(Files::isRegularFile).filter(p -> p.toString().endsWith(".slang")).toList()) {
+                int lines = Files.readAllLines(file).size();
+                if (lines >= 600) {
+                    violations.add(toUnixRelative(repoRoot, file) + " (" + lines + " lines)");
+                }
+            }
+        }
+        assertTrue(violations.isEmpty(),
+                "All production Java and shaders/common/*.slang files must be < 600 lines:\n  "
+                        + String.join("\n  ", violations));
+    }
+
+    @Test
+    void enforceReBarDynamicQuadRingActiveIntegration() throws IOException {
+        Path repoRoot = findRepoRoot();
+        String syncSrc = stripCommentsAndLiterals(Files.readString(
+                repoRoot.resolve("voxelc-adapter/src/client/java/dev/voxelc/adapter/render/VoxelCRegistrySync.java")));
+        assertTrue(syncSrc.contains("active.mapSlot(") && syncSrc.contains("dynamicQuadRing.rebindBackend()"),
+                "VoxelCRegistrySync must forward mapSlot and call dynamicQuadRing.rebindBackend()");
+
+        String bridgeSrc = stripCommentsAndLiterals(Files.readString(
+                repoRoot.resolve("voxelc-adapter/src/client/java/dev/voxelc/adapter/render/VoxelCGpuBridge.java")));
+        assertTrue(bridgeSrc.contains("resources.dynamicQuadRing.beginFrame(frameIndex)"),
+                "VoxelCGpuBridge must invoke dynamicQuadRing.beginFrame(frameIndex) every frame");
+    }
+
+    @Test
+    void enforceOnlyPausedDualTierClassesUnwiredInCore() throws IOException {
+        assertEquals(5, PAUSED_DUAL_TIER_ALLOWLIST.size());
+        Path repoRoot = findRepoRoot();
+        Map<String, String> coreSources = new LinkedHashMap<>();
+        for (Path file : listProductionJavaFiles(repoRoot, "voxelc-core")) {
+            String name = file.getFileName().toString().replace(".java", "");
+            coreSources.put(name, stripCommentsAndLiterals(Files.readString(file)));
+        }
+        for (String paused : PAUSED_DUAL_TIER_ALLOWLIST) {
+            assertTrue(coreSources.containsKey(paused), "Paused-track staged class missing: " + paused);
+        }
+
+        Set<String> reachable = new HashSet<>();
+        Queue<String> queue = new ArrayDeque<>();
+        for (Path adapterFile : listProductionJavaFiles(repoRoot, "voxelc-adapter")) {
+            String stripped = stripCommentsAndLiterals(Files.readString(adapterFile));
+            for (String coreType : coreSources.keySet()) {
+                if (containsWholeWord(stripped, coreType) && reachable.add(coreType)) {
+                    queue.add(coreType);
+                }
+            }
+        }
+        while (!queue.isEmpty()) {
+            String cur = queue.poll();
+            String src = coreSources.get(cur);
+            for (String coreType : coreSources.keySet()) {
+                if (containsWholeWord(src, coreType) && reachable.add(coreType)) {
+                    queue.add(coreType);
+                }
+            }
+        }
+
+        List<String> unexpectedOrphans = new ArrayList<>();
+        for (String coreType : coreSources.keySet()) {
+            if (!reachable.contains(coreType)
+                    && !PAUSED_DUAL_TIER_ALLOWLIST.contains(coreType)
+                    && !PAUSED_DUAL_TIER_INTERNAL_HELPERS.contains(coreType)) {
+                unexpectedOrphans.add(coreType);
+            }
+        }
+        assertTrue(unexpectedOrphans.isEmpty(),
+                "Unexpected un-wired production classes in voxelc-core outside the 5 paused dual_tier_texture_contract_p0 classes: "
+                        + unexpectedOrphans);
     }
 
     @Test
@@ -381,6 +495,36 @@ class ArchitectureBoundaryGuardTest {
             i++;
         }
         return out.toString();
+    }
+
+    private static boolean containsWholeWord(String text, String word) {
+        int idx = text.indexOf(word);
+        while (idx >= 0) {
+            boolean leftOk = idx == 0 || !isJavaIdentPart(text.charAt(idx - 1));
+            int end = idx + word.length();
+            boolean rightOk = end == text.length() || !isJavaIdentPart(text.charAt(end));
+            if (leftOk && rightOk) {
+                return true;
+            }
+            idx = text.indexOf(word, idx + 1);
+        }
+        return false;
+    }
+
+    private static List<Path> listProductionJavaFiles(Path repoRoot, String module) throws IOException {
+        List<Path> out = new ArrayList<>();
+        for (String sourceSet : List.of("main", "client")) {
+            Path dir = repoRoot.resolve(module).resolve("src").resolve(sourceSet).resolve("java");
+            if (!Files.isDirectory(dir)) {
+                continue;
+            }
+            try (Stream<Path> walk = Files.walk(dir)) {
+                walk.filter(Files::isRegularFile)
+                        .filter(p -> p.getFileName().toString().endsWith(".java"))
+                        .forEach(out::add);
+            }
+        }
+        return out;
     }
 
     private static List<Path> listModuleJavaFiles(Path repoRoot, String module) throws IOException {

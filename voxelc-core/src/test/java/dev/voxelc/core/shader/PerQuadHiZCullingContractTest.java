@@ -1,19 +1,25 @@
 package dev.voxelc.core.shader;
 
+import dev.voxelc.api.DebugViewMode;
 import dev.voxelc.compiler.api.CompileRequest;
 import dev.voxelc.compiler.api.CompiledArtifact;
 import dev.voxelc.compiler.api.ShaderCompileOptions;
 import dev.voxelc.compiler.api.ShaderCompilerBackend;
 import dev.voxelc.compiler.backend.refux.RefuxSlangBackend;
 
+import dev.voxelc.core.rendergraph.RenderGraphExecutor;
 import dev.voxelc.core.vulkan.compute.ComputePassId;
+import dev.voxelc.core.vulkan.runtime.ComputeOutputTarget;
 import dev.voxelc.core.vulkan.runtime.ViewportSizing;
 import dev.voxelc.core.vulkan.runtime.ViewportResourceSet;
+import dev.voxelc.core.vulkan.runtime.VulkanFrameExecutor;
+import dev.voxelc.testutil.RecordingRenderGraphCommandSink;
 import dev.voxelc.testutil.SpirvTestAssertions;
 import dev.voxelc.compiler.api.ShaderStage;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import org.lwjgl.vulkan.VK10;
 
 import java.io.IOException;
 import java.lang.reflect.RecordComponent;
@@ -59,11 +65,11 @@ final class PerQuadHiZCullingContractTest {
         ViewportSizing sizing = ViewportSizing.compute(1920, 1009, 2_097_152, 2_097_152);
         assertEquals(262_144L * 4L, sizing.occludedQuadsBytes());
 
-        Set<String> components = Arrays.stream(ViewportResourceSet.class.getRecordComponents())
+        Set<String> components = Arrays.stream(ViewportResourceSet.WorldComputeBuffers.class.getRecordComponents())
                 .map(RecordComponent::getName)
                 .collect(Collectors.toUnmodifiableSet());
         assertTrue(components.contains("occludedQuads"),
-                "ViewportResources must expose occludedQuads buffer");
+                "ViewportResourceSet.WorldComputeBuffers must expose occludedQuads buffer");
     }
 
     @Test
@@ -127,18 +133,35 @@ final class PerQuadHiZCullingContractTest {
 
     @Test
     void frameExecutorDispatchesBothBinsInPhase2PrefixSum() throws IOException {
-        String executorSrc = Files.readString(
-                Path.of("src/main/java/dev/voxelc/core/vulkan/runtime/VulkanFrameExecutor.java"),
-                StandardCharsets.UTF_8);
+        RenderGraphExecutor executor = new RenderGraphExecutor(1920, 1080, false);
+        RecordingRenderGraphCommandSink sink = new RecordingRenderGraphCommandSink();
+        ComputeOutputTarget target = ComputeOutputTarget.externalDirect(
+                1001L, 1002L, 1003L, 1004L,
+                VK10.VK_IMAGE_LAYOUT_UNDEFINED, VK10.VK_IMAGE_LAYOUT_UNDEFINED,
+                VK10.VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK10.VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                ComputeOutputTarget.ColorPrecision.LDR_RGBA8);
+        VulkanFrameExecutor.executeWorldWithSink(
+                executor,
+                new RenderGraphExecutor.ExecutionParams(
+                        DebugViewMode.SHADED, 64, 0, 0, true, true, false, false, target),
+                sink);
+
+        assertTrue(sink.executedPasses().contains("phase2_tile_prefix_sum"),
+                "RenderGraphExecutor Phase 2 must execute phase2_tile_prefix_sum for Bin 0 + Bin 1");
+        long expectedOffset = VulkanFrameExecutor.indirectPhase2PrefixSumOffset(
+                ViewportSizing.compute(1920, 1080, 4096, 4096).hiZMipCount());
+        boolean hasIndirectPhase2PrefixSum = sink.commands().stream()
+                .anyMatch(c -> "DISPATCH_INDIRECT".equals(c.type())
+                        && "phase2_tile_prefix_sum".equals(c.passId())
+                        && c.arg1() == expectedOffset);
+        assertTrue(hasIndirectPhase2PrefixSum,
+                "Phase 2 tile_prefix_sum must use vkCmdDispatchIndirect at indirectPhase2PrefixSumOffset(hiZMipCount)");
+
         String binderSrc = Files.readString(
                 Path.of("src/main/java/dev/voxelc/core/vulkan/runtime/VulkanFrameDescriptorBinder.java"),
                 StandardCharsets.UTF_8);
-        assertTrue(binderSrc.contains("vr.occludedQuads().buffer()"),
-                "VulkanFrameDescriptorBinder must bind vr.occludedQuads().buffer()");
-        assertTrue(executorSrc.contains("Phase 2b: tile_prefix_sum for Bin 0 + Bin 1"),
-                "VulkanFrameExecutor Phase 2 must dispatch tile_prefix_sum for both Bin 0 and Bin 1");
-        assertTrue(executorSrc.contains("indirectPhase2PrefixSumOffset("),
-                "VulkanFrameExecutor Phase 2 tile_prefix_sum must use vkCmdDispatchIndirect for zero-resurrection skip");
+        assertTrue(binderSrc.contains("wb.occludedQuads().buffer()"),
+                "VulkanFrameDescriptorBinder must bind wb.occludedQuads().buffer()");
 
         String prefixSumSrc = Files.readString(
                 Path.of("src/main/resources/assets/voxelc/shaders/passes/tile_prefix_sum.slang"),

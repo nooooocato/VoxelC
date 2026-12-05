@@ -17,16 +17,14 @@ class VmaRegionArenaGraceEvictionTest {
     }
 
     private static void uploadDummySection(VmaRegionArena arena, SectionKey key, long frameIndex) {
-        arena.uploadSection(
-                key,
-                ByteBuffer.allocate(0), 0,
-                ByteBuffer.allocate(0), 0,
-                null, null, null,
-                false,
-                frameIndex,
-                _ -> true,
-                k -> Math.max(Math.abs(k.sx()), Math.abs(k.sz()))
-        );
+        arena.uploadSection(SectionUploadPayload.builder(
+                        key,
+                        frameIndex,
+                        _ -> true,
+                        k -> Math.max(Math.abs(k.sx()), Math.abs(k.sz())))
+                .voxelQuads(ByteBuffer.allocate(0), 0)
+                .generalQuads(ByteBuffer.allocate(0), null, 0)
+                .build());
     }
 
     @Test

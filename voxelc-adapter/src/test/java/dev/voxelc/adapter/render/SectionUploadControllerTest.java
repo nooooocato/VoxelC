@@ -4,6 +4,7 @@ import dev.voxelc.adapter.world.FluidQuadExtractor;
 import dev.voxelc.adapter.world.SubchunkExtractor;
 import dev.voxelc.adapter.world.TerrainCoordinator;
 import dev.voxelc.core.arena.ArenaPoolId;
+import dev.voxelc.core.arena.SectionUploadPayload;
 import dev.voxelc.core.arena.VmaRegionArena;
 import dev.voxelc.core.layout.GeneralQuadLayout;
 import dev.voxelc.core.layout.QuadData;
@@ -154,15 +155,17 @@ final class SectionUploadControllerTest {
         ByteBuffer empty = ByteBuffer.allocate(0).order(ByteOrder.LITTLE_ENDIAN);
         ByteBuffer lightBuf = ByteBuffer.wrap(uniformLight).order(ByteOrder.LITTLE_ENDIAN);
 
-        var sec = arena.uploadSection(
-                new VmaRegionArena.SectionKey(0, 1, 2),
-                quads, 9,
-                empty, 0,
-                empty, lightBuf, empty,
-                false, 1L, _ -> true, _ -> 0,
-                SectionVisibilityBuilder.ALL_VISIBLE,
-                SectionMetaLayout.Stream1Bounds.EMPTY,
-                hints);
+        var sec = arena.uploadSection(SectionUploadPayload.builder(
+                        new VmaRegionArena.SectionKey(0, 1, 2), 1L, _ -> true, _ -> 0)
+                .voxelQuads(quads, 9)
+                .generalQuads(empty, null, 0)
+                .occupancy(empty)
+                .lightGrid(lightBuf)
+                .biomePalette(empty)
+                .visibilityMask(SectionVisibilityBuilder.ALL_VISIBLE)
+                .stream1Bounds(SectionMetaLayout.Stream1Bounds.EMPTY)
+                .stream0Hints(hints)
+                .build());
 
         ByteBuffer metaBuf = backend.poolBuffer(ArenaPoolId.SECTION_META);
         SectionMetaLayout.SectionMeta written = SectionMetaLayout.readFrom(
@@ -179,15 +182,17 @@ final class SectionUploadControllerTest {
         assertFalse(varied.uniform());
         SectionMetaLayout.Stream0LayoutHints variedHints =
                 SectionMetaLayout.Stream0LayoutHints.of(dirEnds, varied);
-        arena.uploadSection(
-                new VmaRegionArena.SectionKey(1, 1, 2),
-                quads, 9,
-                empty, 0,
-                empty, ByteBuffer.wrap(uniformLight).order(ByteOrder.LITTLE_ENDIAN), empty,
-                false, 2L, _ -> true, _ -> 0,
-                SectionVisibilityBuilder.ALL_VISIBLE,
-                SectionMetaLayout.Stream1Bounds.EMPTY,
-                variedHints);
+        arena.uploadSection(SectionUploadPayload.builder(
+                        new VmaRegionArena.SectionKey(1, 1, 2), 2L, _ -> true, _ -> 0)
+                .voxelQuads(quads, 9)
+                .generalQuads(empty, null, 0)
+                .occupancy(empty)
+                .lightGrid(ByteBuffer.wrap(uniformLight).order(ByteOrder.LITTLE_ENDIAN))
+                .biomePalette(empty)
+                .visibilityMask(SectionVisibilityBuilder.ALL_VISIBLE)
+                .stream1Bounds(SectionMetaLayout.Stream1Bounds.EMPTY)
+                .stream0Hints(variedHints)
+                .build());
         SectionMetaLayout.SectionMeta variedMeta = SectionMetaLayout.readFrom(
                 metaBuf, SectionMetaLayout.BYTE_SIZE);
         assertFalse(SectionMetaLayout.hasUniformLight(variedMeta.lodAndFlags()));

@@ -258,8 +258,8 @@ final class DynamicFrameCaptureSessionTest {
 
         assertEquals(DynamicQuadRingBuffer.FRAMES_IN_FLIGHT, mapSlotCalls.get(),
                 "attachDynamicBackend must forward mapSlot for all 3 ring slots");
-        assertNotSame(preAttachRing, sync.dynamicQuadRing(),
-                "attachDynamicBackend must reconstruct DynamicQuadRingBuffer with ReBAR mapped slots");
+        assertSame(preAttachRing, sync.dynamicQuadRing(),
+                "attachDynamicBackend must rebind DynamicQuadRingBuffer in place via rebindBackend()");
 
         sync.beginDynamicFrame(0L);
         appendDummyQuad(sync);

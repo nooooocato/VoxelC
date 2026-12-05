@@ -18,6 +18,7 @@ import dev.voxelc.core.layout.PrimId;
 import dev.voxelc.core.layout.ShadingUniformsLayout;
 import dev.voxelc.core.vulkan.compute.SectionFrustumCuller;
 import dev.voxelc.core.vulkan.compute.SectionSortOrder;
+import dev.voxelc.core.vulkan.runtime.FrameDispatchRequest;
 import dev.voxelc.core.vulkan.runtime.ViewportResourceSet;
 import dev.voxelc.core.vulkan.runtime.VmaVulkanRuntime;
 import dev.voxelc.core.vulkan.runtime.VulkanFrameExecutor;
@@ -277,6 +278,9 @@ final class VoxelCGpuBridge implements AutoCloseable {
         registrySync.reclaimRetiredBindlessSlots(frameIndex);
         ByteBuffer activeSkyCloudBuf = handAndSkyExecutor.prepareSkyCloudUniforms(
                 mode, frameIndex, camFrame, registrySync);
+        if (resources.dynamicQuadRing != null) {
+            resources.dynamicQuadRing.beginFrame(frameIndex);
+        }
         registrySync.endDynamicFrameAndUpload();
         final int dynamicQuadCount = registrySync.lastDynamicQuadCount();
         long dynamicBufHandle = resources.dynamicQuadRing != null
@@ -292,7 +296,7 @@ final class VoxelCGpuBridge implements AutoCloseable {
         final int finalDispatchedSections = dispatchedSections;
         var outputTarget = resources.resolveBridge.acquireComputeOutputTarget(
                 false, activeVr, resources.runtime.viewportImagesInitialized());
-        VulkanFrameExecutor.recordFrame(
+        VulkanFrameExecutor.recordFrame(new FrameDispatchRequest(
                 cmd,
                 resources.pipelines,
                 resources.runtime,
@@ -332,11 +336,11 @@ final class VoxelCGpuBridge implements AutoCloseable {
                     }
                 },
                 (pass, isStart) -> gpuTelemetry.recordPassTimestamp(cmd, frameIndex, pass, isStart)
-        );
+        ));
 
         gpuTelemetry.recordPassTimestamp(cmd, frameIndex, dev.voxelc.core.telemetry.VulkanTimestampProfiler.Pass.RESOLVE, true);
-        long internalColorImg = vr.overlayColor() != null ? vr.overlayColor().image() : 0L;
-        long internalDepthImg = vr.overlayDepth() != null ? vr.overlayDepth().image() : 0L;
+        long internalColorImg = vr.images().overlayColor() != null ? vr.images().overlayColor().image() : 0L;
+        long internalDepthImg = vr.images().overlayDepth() != null ? vr.images().overlayDepth().image() : 0L;
         resources.resolveBridge.copyFromInternalOverlayIfNeeded(
                 cmd, internalColorImg, internalDepthImg, w, h, !diffCompare && mode.writesDepth());
 
@@ -353,7 +357,7 @@ final class VoxelCGpuBridge implements AutoCloseable {
                     w, h, mode.name());
         }
         gpuTelemetry.recordPassTimestamp(cmd, frameIndex, dev.voxelc.core.telemetry.VulkanTimestampProfiler.Pass.RESOLVE, false);
-        gpuTelemetry.recordEndAndCounterCopy(cmd, frameIndex, vr.diagCounters().buffer(), mode);
+        gpuTelemetry.recordEndAndCounterCopy(cmd, frameIndex, vr.worldBuffers().diagCounters().buffer(), mode);
         hiZPyramidPrimed = true;
 
         if (!loggedFirstDispatch) {
@@ -394,7 +398,8 @@ final class VoxelCGpuBridge implements AutoCloseable {
                 resources.dynamicQuadRing, resources.bindlessDescriptorSet,
                 resources.activeStrategies, mainTarget, diffCompare, frameIndex, mode, config, camFrame,
                 hudProjection, elapsedSeconds, viewportWidth, viewportHeight, heavyTileChunkQuads,
-                microMaxPixels, microCutoutMaxPixels, handQuadOffset, handQuadCount);
+                microMaxPixels, microCutoutMaxPixels, handQuadOffset, handQuadCount,
+                (pass, isStart) -> gpuTelemetry.recordPassTimestamp(cmd, frameIndex, pass, isStart));
     }
 
     int residentSections() {

@@ -92,14 +92,27 @@ class ArenaSystemTest {
         ByteBuffer quads = ByteBuffer.allocate(16).order(ByteOrder.LITTLE_ENDIAN);
         ByteBuffer empty = ByteBuffer.allocate(0).order(ByteOrder.LITTLE_ENDIAN);
 
-        var first = arena.uploadSection(key, quads, 2, empty, 0, empty, empty, empty, false, 1L, _ -> true, _ -> 1);
+        var first = arena.uploadSection(SectionUploadPayload.builder(key, 1L, _ -> true, _ -> 1)
+                .voxelQuads(quads, 2)
+                .generalQuads(empty, null, 0)
+                .occupancy(empty)
+                .lightGrid(empty)
+                .biomePalette(empty)
+                .build());
         assertEquals(0, first.sectionSlot());
         assertEquals(2, first.voxelQuadCount());
         assertEquals(0, first.generalQuadOffset());
         assertEquals(0, first.generalQuadCount());
 
         // Re-upload reuses existing sectionSlot and handles 0-quad section cleanly
-        var second = arena.uploadSection(key, empty, 0, empty, 0, empty, empty, empty, true, 2L, _ -> true, _ -> 1);
+        var second = arena.uploadSection(SectionUploadPayload.builder(key, 2L, _ -> true, _ -> 1)
+                .voxelQuads(empty, 0)
+                .generalQuads(empty, null, 0)
+                .occupancy(empty)
+                .lightGrid(empty)
+                .biomePalette(empty)
+                .hasTranslucent(true)
+                .build());
         assertEquals(first.sectionSlot(), second.sectionSlot());
         assertEquals(0, second.voxelQuadOffset());
         assertEquals(0, second.voxelQuadCount());

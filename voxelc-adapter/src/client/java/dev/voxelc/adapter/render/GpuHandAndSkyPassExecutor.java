@@ -13,6 +13,7 @@ import dev.voxelc.core.layout.FrameUniformsLayout;
 import dev.voxelc.core.layout.ShadingUniformsLayout;
 import dev.voxelc.core.layout.SkyAndCloudUniformsLayout;
 import dev.voxelc.core.vulkan.runtime.BackendStrategyBundle;
+import dev.voxelc.core.vulkan.runtime.HandSubFrameRequest;
 import dev.voxelc.core.vulkan.runtime.ViewportResourceSet;
 import dev.voxelc.core.vulkan.runtime.VmaVulkanRuntime;
 import dev.voxelc.core.vulkan.runtime.VulkanBindlessDescriptorSet;
@@ -64,17 +65,20 @@ final class GpuHandAndSkyPassExecutor {
                 registrySync, skyState != null ? skyState.moonPhaseName() : null);
         SkyAndCloudUniformsLayout.SkyAndCloudUniforms skyUniforms =
                 SkyAndCloudExtractor.buildUniforms(camFrame, skyState, skyTex);
+        SkyAndCloudUniformsLayout.SkyAtmosphere atmos = skyUniforms.atmosphere();
+        SkyAndCloudUniformsLayout.CloudConfig clouds = skyUniforms.clouds();
+        SkyAndCloudUniformsLayout.CelestialSprites sprites = skyUniforms.sprites();
         if (!loggedFirstSkyClouds && skyState != null
-                && (skyUniforms.skyMode() != SkyAndCloudUniformsLayout.SKY_MODE_NONE || frameIndex >= 5L)) {
+                && (atmos.skyMode() != SkyAndCloudUniformsLayout.SKY_MODE_NONE || frameIndex >= 5L)) {
             loggedFirstSkyClouds = true;
             LOGGER.info(
                     "VoxelC first ENV_SKY_CLOUDS frame: skyMode={}, flags=0x{}, cloudMode={}, cloudH={}, camY={}, cloudRange={}, cloudEnd={}, slots=[cel={}, end={}, cloud={} ({}x{})], cloudRgb=({}, {}, {}).",
-                    skyUniforms.skyMode(), Integer.toHexString(skyUniforms.flags()),
-                    skyState.cloudMode(), skyUniforms.cloudHeight(), skyUniforms.camPosY(),
-                    skyUniforms.cloudMaxDistBlocks(), camFrame.cloudEnd(),
-                    skyUniforms.celestialsSlot(), skyUniforms.endSkySlot(), skyUniforms.cloudsTexSlot(),
-                    skyUniforms.cloudTexW(), skyUniforms.cloudTexH(),
-                    skyUniforms.cloudR(), skyUniforms.cloudG(), skyUniforms.cloudB());
+                    atmos.skyMode(), Integer.toHexString(atmos.flags()),
+                    skyState.cloudMode(), clouds.height(), clouds.camPosY(),
+                    clouds.maxDistBlocks(), camFrame.cloudEnd(),
+                    sprites.celestialsSlot(), sprites.endSkySlot(), sprites.cloudsTexSlot(),
+                    clouds.texW(), clouds.texH(),
+                    clouds.r(), clouds.g(), clouds.b());
         }
         skyCloudUniformsBuf.clear();
         SkyAndCloudUniformsLayout.writeTo(skyUniforms, skyCloudUniformsBuf, 0);
@@ -104,7 +108,8 @@ final class GpuHandAndSkyPassExecutor {
             int microMaxPixels,
             int microCutoutMaxPixels,
             int handQuadOffset,
-            int handQuadCount
+            int handQuadCount,
+            VulkanFrameExecutor.PassTimestampSink timestampSink
     ) {
         if (handQuadCount <= 0
                 || runtime == null
@@ -150,7 +155,7 @@ final class GpuHandAndSkyPassExecutor {
         var outputTarget = resolveBridge.acquireComputeOutputTarget(
                 false, vr, runtime.viewportImagesInitialized());
 
-        VulkanFrameExecutor.recordDynamicSubFrame(
+        VulkanFrameExecutor.recordHandSubFrame(new HandSubFrameRequest(
                 cmd,
                 pipelines,
                 runtime,
@@ -171,10 +176,11 @@ final class GpuHandAndSkyPassExecutor {
                     if (dynamicQuadRing != null) {
                         dynamicQuadRing.flushPendingCopy(cmd);
                     }
-                });
+                },
+                timestampSink));
 
-        long internalColorImg = vr.overlayColor() != null ? vr.overlayColor().image() : 0L;
-        long internalDepthImg = vr.overlayDepth() != null ? vr.overlayDepth().image() : 0L;
+        long internalColorImg = vr.images().overlayColor() != null ? vr.images().overlayColor().image() : 0L;
+        long internalDepthImg = vr.images().overlayDepth() != null ? vr.images().overlayDepth().image() : 0L;
         resolveBridge.copyFromInternalOverlayIfNeeded(
                 cmd, internalColorImg, internalDepthImg, w, h, false);
         if (diffCompare) {

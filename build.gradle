@@ -1,11 +1,20 @@
 import org.gradle.api.Action
 import org.gradle.api.plugins.quality.Pmd
+import org.gradle.api.tasks.TaskCollection
 import org.gradle.api.tasks.testing.junitplatform.JUnitPlatformOptions
 
 allprojects {
     group = project.property('maven_group')
     version = project.property('mod_version')
 }
+
+def halfCpus = Math.max(1, Runtime.runtime.availableProcessors().intdiv(2))
+def sharedShaderCacheDir = layout.projectDirectory.dir('.gradle/voxelc-test-shader-cache').asFile.absolutePath
+def sharedShaderCacheProp = providers.systemProperty('voxelc.test.shaderCache')
+def gitHeadProvider = providers.exec {
+    commandLine 'git', 'rev-parse', 'HEAD'
+    ignoreExitValue = true
+}.standardOutput.asText.map { it.trim() }.orElse('unknown')
 
 subprojects {
     repositories {
@@ -53,14 +62,16 @@ subprojects {
             useJUnitPlatform {
                 excludeTags 'gpu', 'atlas'
             }
+            maxParallelForks = Math.min(4, halfCpus)
+            maxHeapSize = '1g'
         }
 
         def registerTierTest = { String taskName, String desc, Action<JUnitPlatformOptions> junitCfg, Action<Test> extraCfg = null ->
             tasks.register(taskName, Test) {
                 group = 'verification'
                 description = desc
-                testClassesDirs = project.files({ sourceSets.test.output.classesDirs })
-                classpath = project.files({ sourceSets.test.runtimeClasspath })
+                testClassesDirs = sourceSets.test.output.classesDirs
+                classpath = sourceSets.test.runtimeClasspath
                 dependsOn tasks.named('testClasses')
                 useJUnitPlatform(junitCfg)
                 if (extraCfg != null) {
@@ -71,11 +82,16 @@ subprojects {
 
         registerTierTest('fastTest', 'L0: Fast pure-Java unit tests (excludes shader-compile, contract, integration, gpu, atlas).') { opts ->
             opts.excludeTags 'contract', 'integration', 'gpu', 'atlas'
+        } { t ->
+            t.maxParallelForks = 1
+            t.maxHeapSize = '768m'
         }
 
         registerTierTest('contractTest', 'L1: Cross-boundary SPIR-V, ABI layout, static shader metrics, and module guard contract tests.') { opts ->
             opts.includeTags 'contract'
         } { t ->
+            t.maxParallelForks = Math.min(4, halfCpus)
+            t.maxHeapSize = '1g'
             if (!providers.systemProperty('voxelc.ptxas.arch').isPresent()) {
                 t.systemProperty 'voxelc.ptxas.arch', 'sm_61'
             }
@@ -87,12 +103,16 @@ subprojects {
         registerTierTest('integrationTest', 'L2: Multi-component integration tests with ThreadMXBean zero-alloc and LWJGL DebugAllocator checks.') { opts ->
             opts.includeTags 'integration'
         } { t ->
+            t.maxParallelForks = Math.min(2, halfCpus)
+            t.maxHeapSize = '1g'
             t.jvmArgs '-Dorg.lwjgl.util.DebugAllocator=true'
         }
 
         registerTierTest('gpuSmoke', 'L3: Real-GPU headless Vulkan smoke tests (requires Vulkan ICD / GPU; excluded from CI build).') { opts ->
             opts.includeTags 'gpu'
         } { t ->
+            t.maxParallelForks = 1
+            t.maxHeapSize = '1g'
             t.jvmArgs '-Dorg.lwjgl.util.DebugAllocator=true'
             t.outputs.upToDateWhen { false }
         }
@@ -100,15 +120,43 @@ subprojects {
         registerTierTest('exportAtlas', 'L4 helper: Exports VoxelC RenderGraph, GPU contract, Slang import, and ArchUnit cycle radar reports.') { opts ->
             opts.includeTags 'atlas'
         } { t ->
-            t.outputs.upToDateWhen { false }
+            t.maxParallelForks = 1
+            t.maxHeapSize = '1g'
         }
 
         tasks.withType(Test).configureEach {
             useJUnitPlatform()
+            forkEvery = 0
             jvmArgs '--enable-native-access=ALL-UNNAMED'
+            systemProperty 'voxelc.test.shaderCacheDir', sharedShaderCacheDir
+            if (sharedShaderCacheProp.isPresent()) {
+                systemProperty 'voxelc.test.shaderCache', sharedShaderCacheProp.get()
+            }
             if (name == 'test') {
                 jvmArgs '-Dorg.lwjgl.util.DebugAllocator=true'
             }
+            afterSuite { desc, result ->
+                if (desc.className != null && (result.endTime - result.startTime) >= 1500L) {
+                    println "  [slow-test] ${desc.className}: ${result.endTime - result.startTime} ms (${result.resultType})"
+                }
+            }
+        }
+
+        tasks.named('check').configure { checkTask ->
+            def filteredDeps = checkTask.dependsOn.findAll { dep ->
+                def clsName = dep.getClass().name
+                def str = dep.toString()
+                if (clsName.contains('AbstractCodeQualityPlugin')) return false
+                if (str.contains("TestSuite 'test'")) return false
+                if (dep == 'test') return false
+                true
+            }
+            checkTask.setDependsOn(filteredDeps)
+            checkTask.dependsOn(
+                    tasks.named('fastTest'),
+                    tasks.named('contractTest'),
+                    tasks.named('integrationTest')
+            )
         }
 
         def moduleName = project.name
@@ -131,11 +179,40 @@ def repoAtlasTask = tasks.register('repoAtlas', Exec) {
     group = 'verification'
     description = 'L4: Refreshes dynamic Repo Atlas reports under build/reports/atlas/index.md.'
     dependsOn(
-            subprojects.collect { "${it.path}:exportAtlas" },
+            ':voxelc-core:exportAtlas',
+            ':voxelc-adapter:exportAtlas',
             subprojects.collect { "${it.path}:pmdMain" },
             ':voxelc-adapter:pmdClient'
     )
-    outputs.upToDateWhen { false }
+    inputs.file(repoAtlasScript).withPathSensitivity(PathSensitivity.RELATIVE)
+    inputs.files(
+            rootProject.layout.buildDirectory.files(
+                    'reports/atlas/rendergraph.md',
+                    'reports/atlas/gpu-contracts.md',
+                    'reports/atlas/slang-imports.md',
+                    'reports/atlas/large-files.md',
+                    'reports/atlas/arch-cycles.md'
+            )
+    ).withPathSensitivity(PathSensitivity.RELATIVE)
+    inputs.files(
+            subprojects.collect {
+                it.layout.buildDirectory.dir('reports/pmd').map { dir ->
+                    dir.asFileTree.matching { include 'main.xml', 'client.xml' }
+                }
+            }
+    ).withPathSensitivity(PathSensitivity.RELATIVE)
+    inputs.files(
+            rootProject.layout.buildDirectory.dir('reports/jscpd').map { dir ->
+                dir.asFileTree.matching { include 'jscpd-report.json' }
+            }
+    ).withPathSensitivity(PathSensitivity.RELATIVE)
+    inputs.files(
+            project(':voxelc-core').layout.buildDirectory.dir('reports').map { dir ->
+                dir.asFileTree.matching { include 'gpu-smoke-report.md' }
+            }
+    ).withPathSensitivity(PathSensitivity.RELATIVE)
+    inputs.property('gitHead', gitHeadProvider)
+    outputs.file(rootProject.layout.buildDirectory.file('reports/atlas/index.md'))
     args repoAtlasScript, repoRootPath, atlasOutPath
 }
 

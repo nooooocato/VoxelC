@@ -210,4 +210,39 @@ final class SlangCompilerDiskCacheTest {
         assertNotEquals(before.artifactId(), after.artifactId(),
                 "a source edit must produce a different artifact id");
     }
+
+    @Test
+    void unrelatedPassEditDoesNotInvalidateTargetPassDigestWhileTargetAndCommonEditsDo() {
+        byte[] clearV1 = "import common.v2_types; // clear v1".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        byte[] clearV2 = "import common.v2_types; // clear v2".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        byte[] otherV1 = "// other pass v1".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        byte[] otherV2 = "// other pass v2".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        byte[] commonV1 = "struct S { uint a; };".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        byte[] commonV2 = "struct S { uint b; };".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+
+        Map<String, byte[]> base = Map.of(
+                "passes/clear.slang", clearV1,
+                "passes/other.slang", otherV1,
+                "common/v2_types.slang", commonV1);
+        Map<String, byte[]> otherEdited = Map.of(
+                "passes/clear.slang", clearV1,
+                "passes/other.slang", otherV2,
+                "common/v2_types.slang", commonV1);
+        Map<String, byte[]> clearEdited = Map.of(
+                "passes/clear.slang", clearV2,
+                "passes/other.slang", otherV1,
+                "common/v2_types.slang", commonV1);
+        Map<String, byte[]> commonEdited = Map.of(
+                "passes/clear.slang", clearV1,
+                "passes/other.slang", otherV1,
+                "common/v2_types.slang", commonV2);
+
+        String dBase = RefuxSlangBackend.computeModuleSourceDigest("passes/clear", base);
+        assertEquals(dBase, RefuxSlangBackend.computeModuleSourceDigest("passes/clear", otherEdited),
+                "editing an unrelated pass must not invalidate passes/clear");
+        assertNotEquals(dBase, RefuxSlangBackend.computeModuleSourceDigest("passes/clear", clearEdited),
+                "editing passes/clear itself must invalidate its digest");
+        assertNotEquals(dBase, RefuxSlangBackend.computeModuleSourceDigest("passes/clear", commonEdited),
+                "editing a shared common module must invalidate passes/clear");
+    }
 }

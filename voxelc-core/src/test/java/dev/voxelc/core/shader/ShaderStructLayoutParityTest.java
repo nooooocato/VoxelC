@@ -6,7 +6,7 @@ import dev.voxelc.compiler.api.ShaderCompileOptions;
 import dev.voxelc.compiler.api.ShaderCompilerBackend;
 import dev.voxelc.compiler.api.ShaderReflection;
 import dev.voxelc.compiler.api.ShaderStage;
-import dev.voxelc.compiler.backend.refux.RefuxSlangBackend;
+import dev.voxelc.testutil.SharedTestShaderCompiler;
 import dev.voxelc.compiler.inspect.SpirvInspector;
 import dev.voxelc.core.layout.CutoutAlphaMaskLayout;
 import dev.voxelc.core.layout.DynamicAnimFrameLayout;
@@ -49,7 +49,7 @@ final class ShaderStructLayoutParityTest {
 
     @BeforeAll
     static void setUp() {
-        compiler = new RefuxSlangBackend();
+        compiler = SharedTestShaderCompiler.backend();
         reflectedStructs = new LinkedHashMap<>();
 
         for (ComputePassId pass : new ComputePassId[]{

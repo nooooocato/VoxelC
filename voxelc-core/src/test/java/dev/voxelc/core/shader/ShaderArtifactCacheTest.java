@@ -151,4 +151,62 @@ final class ShaderArtifactCacheTest {
         assertTrue(Files.isDirectory(cache.root().resolve("pipelines")));
         assertFalse(Files.exists(cache.root().resolve("shaders").resolve("missing.bin")));
     }
+
+    @Test
+    void metadataStores64CharSha256InsteadOfRawBytecodeHex(@TempDir Path dir) throws IOException {
+        Path root = dir.resolve("cache");
+        ShaderArtifactCache cache = new ShaderArtifactCache(root);
+        byte[] payload = new byte[512];
+        for (int i = 0; i < payload.length; i++) {
+            payload[i] = (byte) (i * 31 + 7);
+        }
+        ShaderCacheKey k = key("src-hash-check");
+        cache.storeShader(k, payload, List.of());
+
+        Path metaPath = root.resolve("shaders").resolve(k.artifactId() + ".meta");
+        java.util.Properties props = new java.util.Properties();
+        try (var in = Files.newInputStream(metaPath)) {
+            props.load(in);
+        }
+        String digest = props.getProperty("payloadSha256");
+        assertEquals(64, digest.length(), "payloadSha256 must be a 64-char SHA-256 hex digest");
+        assertEquals(java.util.HexFormat.of().formatHex(ShaderCacheKey.sha256Bytes(payload)), digest);
+        assertArrayEquals(payload, cache.loadShader(k).orElseThrow());
+    }
+
+    @Test
+    void concurrentStoresAndLoadsOnSameKeyLeaveZeroTempFiles(@TempDir Path dir) throws Exception {
+        Path root = dir.resolve("concurrent-cache");
+        ShaderArtifactCache cache = new ShaderArtifactCache(root);
+        ShaderCacheKey k = key("src-concurrent");
+        byte[] payload = {0x03, 0x02, 0x23, 0x07, 0x10, 0x20, 0x30, 0x40};
+
+        int threads = 8;
+        var pool = java.util.concurrent.Executors.newFixedThreadPool(threads);
+        var start = new java.util.concurrent.CountDownLatch(1);
+        var futures = new java.util.ArrayList<java.util.concurrent.Future<?>>();
+        try {
+            for (int i = 0; i < threads; i++) {
+                futures.add(pool.submit(() -> {
+                    start.await();
+                    for (int iter = 0; iter < 5; iter++) {
+                        cache.storeShader(k, payload, List.of());
+                        assertArrayEquals(payload, cache.loadShader(k).orElseThrow());
+                    }
+                    return null;
+                }));
+            }
+            start.countDown();
+            for (var f : futures) {
+                f.get(15, java.util.concurrent.TimeUnit.SECONDS);
+            }
+        } finally {
+            pool.shutdownNow();
+        }
+
+        try (var stream = Files.walk(root)) {
+            long temps = stream.filter(p -> p.getFileName().toString().endsWith(".tmp")).count();
+            assertEquals(0L, temps, "concurrent atomic writes must not leave .tmp files behind");
+        }
+    }
 }

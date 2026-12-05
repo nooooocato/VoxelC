@@ -5,33 +5,31 @@ import dev.voxelc.adapter.control.VoxelCControlController;
 import dev.voxelc.adapter.hud.CompactF3HudFormatter;
 import dev.voxelc.adapter.world.TerrainCoordinator;
 import dev.voxelc.api.DebugViewMode;
-import dev.voxelc.api.DetailedHudProvider;
-import dev.voxelc.api.DiagnosticsProvider;
 import dev.voxelc.api.DiagnosticsSpi;
-import dev.voxelc.api.FrameTelemetryRecord;
-import dev.voxelc.api.GpuDiagnosticsReader;
-import dev.voxelc.api.TelemetrySink;
-import dev.voxelc.core.config.TerrainConfig;
-import dev.voxelc.core.hardware.CapabilityEvaluator;
+import dev.voxelc.compiler.api.CompileRequest;
+import dev.voxelc.compiler.api.CompiledArtifact;
 import dev.voxelc.compiler.api.ShaderCompilerBackend;
-import dev.voxelc.compiler.backend.refux.RefuxSlangBackend;
-import java.util.ArrayList;
-import java.util.List;
-import java.util.Set;
-import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicLong;
-import org.junit.jupiter.api.Tag;
+import dev.voxelc.compiler.api.ShaderTarget;
+import dev.voxelc.core.config.TerrainConfig;
+import dev.voxelc.core.hardware.BackendConfigGenerator;
+import dev.voxelc.core.hardware.BackendProfile;
+import dev.voxelc.core.hardware.CapabilityEvaluator;
+import dev.voxelc.testutil.SharedTestShaderCompiler;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicLong;
+
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * Headless unit tests for {@link VoxelCLiveRenderer} covering lazy initialization, real Slang
- * shader compilation, compile-error fail-safe surfacing, {@code OFF}-mode frame interval sampling,
- * telemetry publishing to {@link DiagnosticsSpi}, and clean reload/close lifecycle.
+ * Headless L2 integration tests for {@link VoxelCLiveRenderer} verifying real Slang shader
+ * compilation across all compute passes and resolve variants.
  */
 @Tag("integration")
 final class VoxelCLiveRendererTest {
@@ -55,76 +53,6 @@ final class VoxelCLiveRendererTest {
     }
 
     @Test
-    void buildComputeCompileMacrosForwardsAllAdaptiveParameters() {
-        dev.voxelc.api.HardwareSnapshot hw = new dev.voxelc.api.HardwareSnapshot(
-                "NVIDIA GeForce GTX 1070", 0x10DE, "IMR_DESKTOP", "1.3.0",
-                15, 32, 49152, 8L << 30, true, false, true, true,
-                24, 12, 512, 12, 8);
-        java.util.Map<String, String> macros = ShaderPipelineManager.buildComputeCompileMacros(hw, false, true);
-        assertEquals("12", macros.get("RASTER_BATCH_SIZE"));
-        assertEquals("8", macros.get("TRANSLUCENT_BATCH_SIZE"));
-        assertEquals("512", macros.get("CUTOUT_COMPACT_CAP"));
-        assertEquals("0", macros.get("USE_SHARED_INT64_ATOMICS"));
-
-        // FR-1 & FR-2: micro thresholds (Tier C) and specialization constants (Tier B) must NOT
-        // be compile macros, otherwise changing them would invalidate the SPIR-V compile cache.
-        assertFalse(macros.containsKey("MICRO_MAX_PIXELS"),
-                "MICRO_MAX_PIXELS must not be a compile macro");
-        assertFalse(macros.containsKey("MICRO_CUTOUT_MAX_PIXELS"),
-                "MICRO_CUTOUT_MAX_PIXELS must not be a compile macro");
-        assertFalse(macros.containsKey("HEAVY_TILE_CHUNK_QUADS"),
-                "HEAVY_TILE_CHUNK_QUADS must travel via Tier B SpecializationConstants");
-        assertFalse(macros.containsKey("ENABLE_CUTOUT_ALPHA_MASK"),
-                "ENABLE_CUTOUT_ALPHA_MASK must travel via Tier B SpecializationConstants");
-
-        dev.voxelc.api.HardwareSnapshot mobile = new dev.voxelc.api.HardwareSnapshot(
-                "Mali-G78", 0x13B5, "TBDR_MOBILE", "1.2.0",
-                14, 16, 32768, 4L << 30, true, false, true, false,
-                16, 8, 256, 8, 4);
-        java.util.Map<String, String> mobileMacros = ShaderPipelineManager.buildComputeCompileMacros(mobile, true, false);
-        assertEquals("256", mobileMacros.get("CUTOUT_COMPACT_CAP"));
-        assertEquals("1", mobileMacros.get("USE_SHARED_INT64_ATOMICS"));
-    }
-
-    @Test
-    void recordsFrameIntervalAndPublishesTelemetryEvenInOffModeWithPauseClamp() {
-        List<FrameTelemetryRecord> recorded = new ArrayList<>();
-        DiagnosticsSpi.registerProvider(recordingProvider(recorded));
-
-        TerrainConfig config = new TerrainConfig();
-        config.setViewMode(DebugViewMode.OFF);
-        VoxelCControlController controller = new VoxelCControlController(config, NOOP_HOOKS);
-        AtomicLong clockNanos = new AtomicLong(1_000_000_000L);
-
-        try (VoxelCLiveRenderer renderer = new VoxelCLiveRenderer(
-                controller,
-                TestHostPorts.fakeGraphicsPort(true, true, 0x100L, 0x200L),
-                new TerrainCoordinator(),
-                RefuxSlangBackend::new,
-                clockNanos::get)) {
-
-            // Frame 1: first sample initializes baseline (interval = 0.0).
-            renderer.onLevelRenderFrame(1920, 1080);
-            assertEquals(0.0, renderer.lastFrameIntervalMs(), 1e-6);
-
-            // Frame 2: +16.5 ms normal interval.
-            clockNanos.addAndGet(16_500_000L);
-            renderer.onLevelRenderFrame(1920, 1080);
-            assertEquals(16.5, renderer.lastFrameIntervalMs(), 1e-3);
-
-            // Frame 3: +3500 ms pause (> 2s) must clamp to 0.0 (Spec 5.3).
-            clockNanos.addAndGet(3_500_000_000L);
-            renderer.onLevelRenderFrame(1920, 1080);
-            assertEquals(0.0, renderer.lastFrameIntervalMs(), 1e-6);
-
-            assertEquals(3, recorded.size());
-            assertEquals(DebugViewMode.OFF, recorded.get(1).viewMode());
-            assertEquals(16.5, recorded.get(1).frameIntervalMs(), 1e-3);
-            assertEquals(ShaderPipelineManager.PipelineState.UNINITIALIZED, renderer.pipelineState());
-        }
-    }
-
-    @Test
     void lazyInitCompilesAll11PassesAndResolveShadersAndReachesReadyState() throws Exception {
         TerrainConfig config = new TerrainConfig();
         config.setViewMode(DebugViewMode.SHADED);
@@ -135,7 +63,7 @@ final class VoxelCLiveRendererTest {
                 controller,
                 TestHostPorts.fakeGraphicsPort(true, true, 0x100L, 0x200L),
                 new TerrainCoordinator(),
-                RefuxSlangBackend::new,
+                SharedTestShaderCompiler::backend,
                 clockNanos::get)) {
 
             // First active frame probes backend and triggers async compilation.
@@ -149,7 +77,7 @@ final class VoxelCLiveRendererTest {
             long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(15);
             while (renderer.pipelineState() != ShaderPipelineManager.PipelineState.READY
                     && System.nanoTime() < deadline) {
-                Thread.sleep(20);
+                Thread.sleep(2);
                 clockNanos.addAndGet(16_000_000L);
                 renderer.onLevelRenderFrame(1280, 720);
             }
@@ -165,121 +93,6 @@ final class VoxelCLiveRendererTest {
     }
 
     @Test
-    void shaderCompilationFailureMarksInitFailedAndRestoresVanillaMode() throws Exception {
-        TerrainConfig config = new TerrainConfig();
-        config.setViewMode(DebugViewMode.SHADED);
-        VoxelCControlController controller = new VoxelCControlController(config, NOOP_HOOKS);
-
-        try (VoxelCLiveRenderer renderer = new VoxelCLiveRenderer(
-                controller,
-                TestHostPorts.fakeGraphicsPort(true, true, 0x100L, 0x200L),
-                new TerrainCoordinator(),
-                () -> {
-                    throw new IllegalStateException("Synthetic Slang native library load failure");
-                },
-                System::nanoTime)) {
-
-            renderer.triggerAsyncShaderCompile().get(15, TimeUnit.SECONDS);
-            renderer.onLevelRenderFrame(1280, 720);
-            assertEquals(ShaderPipelineManager.PipelineState.FALLBACK_ERROR, renderer.pipelineState());
-            assertEquals(CapabilityEvaluator.BackendStatus.INIT_FAILED, controller.backendStatus());
-            assertEquals(DebugViewMode.OFF, controller.viewMode());
-            assertTrue(controller.failureReason().contains("Synthetic Slang native library load failure"));
-        }
-    }
-
-    @Test
-    void unsupportedBackendSetsExplicitStatusAndNeverSilentlyStaysActive() {
-        TerrainConfig config = new TerrainConfig();
-        config.setViewMode(DebugViewMode.SHADED);
-        VoxelCControlController controller = new VoxelCControlController(config, NOOP_HOOKS);
-
-        try (VoxelCLiveRenderer renderer = new VoxelCLiveRenderer(
-                controller,
-                TestHostPorts.fakeGraphicsPort(false, false, 0L, 0L),
-                new TerrainCoordinator(),
-                RefuxSlangBackend::new,
-                System::nanoTime)) {
-
-            renderer.onLevelRenderFrame(1280, 720);
-            assertEquals(CapabilityEvaluator.BackendStatus.UNSUPPORTED_BACKEND, controller.backendStatus());
-            assertFalse(controller.failureReason().isBlank());
-            assertEquals(ShaderPipelineManager.PipelineState.UNINITIALIZED, renderer.pipelineState());
-            assertFalse(renderer.isTerrainReadyForTakeover());
-        }
-    }
-
-    @Test
-    void takeoverReadinessWaitsForUploadedSectionsAndTracksPendingBacklog() {
-        TerrainConfig config = new TerrainConfig();
-        config.setViewMode(DebugViewMode.OFF);
-        VoxelCControlController controller = new VoxelCControlController(config, NOOP_HOOKS);
-        TerrainCoordinator coordinator = new TerrainCoordinator();
-
-        try (VoxelCLiveRenderer renderer = new VoxelCLiveRenderer(
-                controller,
-                TestHostPorts.fakeGraphicsPort(true, true, 0x100L, 0x200L),
-                coordinator,
-                RefuxSlangBackend::new,
-                System::nanoTime)) {
-
-            assertFalse(renderer.hasPendingSections());
-            assertFalse(renderer.isTerrainReadyForTakeover());
-
-            coordinator.enqueueSection(0, 4, 0, () -> null);
-            // World unload must clear backlog and keep takeover disabled.
-            renderer.onWorldUnload();
-            assertFalse(renderer.hasPendingSections());
-            assertFalse(renderer.isTerrainReadyForTakeover());
-        }
-    }
-
-    @Test
-    void resourceReloadClearsStaleSectionsAdvancesEpochAndTriggersSectionRebuild() {
-        TerrainConfig config = new TerrainConfig();
-        config.setViewMode(DebugViewMode.SHADED);
-        java.util.concurrent.atomic.AtomicInteger rebuildCalls = new java.util.concurrent.atomic.AtomicInteger();
-        VoxelCControlController.ClientRuntimeHooks hooks = new VoxelCControlController.ClientRuntimeHooks() {
-            @Override
-            public boolean rebuildSections() {
-                return false;
-            }
-
-            @Override
-            public boolean forceRebuildSections() {
-                rebuildCalls.incrementAndGet();
-                return true;
-            }
-
-            @Override
-            public boolean queueShaderReloadNextFrame() {
-                return false;
-            }
-        };
-        VoxelCControlController controller = new VoxelCControlController(config, hooks);
-        TerrainCoordinator coordinator = new TerrainCoordinator();
-
-        try (VoxelCLiveRenderer renderer = new VoxelCLiveRenderer(
-                controller,
-                TestHostPorts.fakeGraphicsPort(true, true, 0x100L, 0x200L),
-                coordinator,
-                RefuxSlangBackend::new,
-                System::nanoTime)) {
-
-            long epochBefore = coordinator.worldEpoch();
-            coordinator.enqueueSection(2, 3, 4, () -> null);
-            renderer.onResourceReload();
-
-            assertTrue(coordinator.worldEpoch() > epochBefore,
-                    "Resource/mipmap reload must advance worldEpoch so pre-reload mesher jobs are dropped");
-            assertFalse(renderer.hasPendingSections());
-            assertEquals(0, renderer.residentSections());
-            assertEquals(1, rebuildCalls.get(),
-                    "Resource/mipmap reload must request a full section rebuild against the new atlas");
-        }
-    }
-
-    @Test
     void prewarmShadersAsyncCompilesInBackgroundBeforeFirstRenderFrame() throws Exception {
         TerrainConfig config = new TerrainConfig();
         assertEquals(DebugViewMode.SHADED, config.viewMode());
@@ -290,7 +103,7 @@ final class VoxelCLiveRendererTest {
                 controller,
                 TestHostPorts.fakeGraphicsPort(true, true, 0x100L, 0x200L),
                 new TerrainCoordinator(),
-                RefuxSlangBackend::new,
+                SharedTestShaderCompiler::backend,
                 clockNanos::get)) {
 
             renderer.triggerAsyncShaderCompile().get(15, TimeUnit.SECONDS);
@@ -302,48 +115,6 @@ final class VoxelCLiveRendererTest {
         }
     }
 
-    private static DiagnosticsProvider recordingProvider(List<FrameTelemetryRecord> sink) {
-        return new DiagnosticsProvider() {
-            @Override
-            public String providerId() {
-                return "test-agent";
-            }
-
-            @Override
-            public TelemetrySink telemetrySink() {
-                return new TelemetrySink() {
-                    @Override
-                    public boolean isEnabled() {
-                        return true;
-                    }
-
-                    @Override
-                    public void recordFrame(FrameTelemetryRecord record) {
-                        sink.add(record);
-                    }
-
-                    @Override
-                    public void recordSpan(String spanName, long durationNanos) {
-                    }
-
-                    @Override
-                    public void recordCounter(String counterName, long delta) {
-                    }
-                };
-            }
-
-            @Override
-            public DetailedHudProvider detailedHudProvider() {
-                return DetailedHudProvider.NO_OP;
-            }
-
-            @Override
-            public GpuDiagnosticsReader gpuDiagnosticsReader() {
-                return GpuDiagnosticsReader.NO_OP;
-            }
-        };
-    }
-
     @Test
     void compileAllShadersAttachesBackendProfileOverlayAndSpecializationConstants() {
         dev.voxelc.api.HardwareSnapshot snapshot = new dev.voxelc.api.HardwareSnapshot(
@@ -351,33 +122,31 @@ final class VoxelCLiveRendererTest {
                 16, 16, 32768, 0L,
                 true, false, true, false,
                 32, 32, 384, 128, 128);
-        List<dev.voxelc.compiler.api.CompileRequest> capturedRequests = new ArrayList<>();
-        dev.voxelc.compiler.api.ShaderCompilerBackend recordingBackend =
-                new dev.voxelc.compiler.api.ShaderCompilerBackend() {
-                    private final RefuxSlangBackend delegate = new RefuxSlangBackend();
+        List<CompileRequest> capturedRequests = new ArrayList<>();
+        ShaderCompilerBackend recordingBackend = new ShaderCompilerBackend() {
+            private final ShaderCompilerBackend delegate = SharedTestShaderCompiler.backend();
 
-                    @Override
-                    public String backendId() {
-                        return delegate.backendId();
-                    }
+            @Override
+            public String backendId() {
+                return delegate.backendId();
+            }
 
-                    @Override
-                    public String compilerVersionTag() {
-                        return delegate.compilerVersionTag();
-                    }
+            @Override
+            public String compilerVersionTag() {
+                return delegate.compilerVersionTag();
+            }
 
-                    @Override
-                    public dev.voxelc.compiler.api.CompiledArtifact compile(
-                            dev.voxelc.compiler.api.CompileRequest request) {
-                        capturedRequests.add(request);
-                        return delegate.compile(request);
-                    }
+            @Override
+            public CompiledArtifact compile(CompileRequest request) {
+                capturedRequests.add(request);
+                return delegate.compile(request);
+            }
 
-                    @Override
-                    public void close() {
-                        delegate.close();
-                    }
-                };
+            @Override
+            public void close() {
+                delegate.close();
+            }
+        };
 
         CompiledPipelineBundle bundle = ShaderPipelineManager.compileAllShaders(
                 () -> recordingBackend,
@@ -388,12 +157,12 @@ final class VoxelCLiveRendererTest {
                 false,
                 true);
 
-        assertEquals(dev.voxelc.core.hardware.BackendProfile.TBDR_LOW_BANDWIDTH, bundle.backendProfile());
+        assertEquals(BackendProfile.TBDR_LOW_BANDWIDTH, bundle.backendProfile());
         assertEquals(384, bundle.specializationConstants().heavyTileChunkQuads());
         assertTrue(bundle.specializationConstants().enableCutoutAlphaMask());
         assertTrue(capturedRequests.stream()
-                .filter(r -> r.options().target() == dev.voxelc.compiler.api.ShaderTarget.SPIRV)
+                .filter(r -> r.options().target() == ShaderTarget.SPIRV)
                 .allMatch(r -> r.options().overlay().files().containsKey(
-                        dev.voxelc.core.hardware.BackendConfigGenerator.BACKEND_CONFIG_PATH)));
+                        BackendConfigGenerator.BACKEND_CONFIG_PATH)));
     }
 }

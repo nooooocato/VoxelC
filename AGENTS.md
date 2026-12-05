@@ -26,13 +26,14 @@ Read [conductor/index.md](conductor/index.md) and [conductor/architecture-paradi
 - Web Inspector assets follow [conductor/code_styleguides/javascript.md](conductor/code_styleguides/javascript.md).
 
 ## Dynamic Global Context & 5-Tier Verification
-- **Dynamic Repo Atlas (`L4`)**: Before starting a feature, refactor, or review, run `./gradlew repoAtlas` and inspect `build/reports/atlas/index.md` (RenderGraph DAG, 15-struct GPU ABI table, Slang imports, ArchUnit intra-module cycle radar, PMD 7 complexity hotspots, Git churn/co-change pairs, and `>= 800`-line soft review watchlist).
-- **5-Tier Testing Cadence** (details in [conductor/workflow.md](conductor/workflow.md)):
-  - `L0`: `./gradlew fastTest` — fast pure-Java unit loop (excludes Slang compile & GPU).
-  - `L1`: `./gradlew contractTest` — SPIR-V 1.5, Binding + field-level `OpMemberDecorate Offset` parity (`ShaderStructLayoutParityTest`), `ShaderStaticMetricsReportTest`, and `ArchitectureBoundaryGuardTest`.
+- **Dynamic Repo Atlas (`L4`)**: Incremental (`UP-TO-DATE` when unchanged; runs `:voxelc-core:exportAtlas`, `:voxelc-adapter:exportAtlas`, and PMD). Run `./gradlew repoAtlas` and inspect `build/reports/atlas/index.md` **before starting a new track / major refactor and during `conductor-review`** (not required on every minor fix).
+- **Change-Scoped Verification & 5-Tier Cadence** (details in [conductor/workflow.md](conductor/workflow.md)):
+  - **Daily pure-Java edits**: `./gradlew :<affected-module>:fastTest` (2–5s loop).
+  - `L0`: `./gradlew fastTest` — fast pure-Java unit loop across all modules (excludes Slang compile & GPU). Use `StubShaderCompilerBackend` for pure-Java state-machine/telemetry tests.
+  - `L1`: `./gradlew contractTest` — SPIR-V 1.5, Binding + field-level `OpMemberDecorate Offset` parity (`ShaderStructLayoutParityTest`), `ShaderStaticMetricsReportTest`, and `ArchitectureBoundaryGuardTest` (run whenever `.slang`, GPU ABI layouts, or module boundaries change). Uses shared two-level test cache under `.gradle/voxelc-test-shader-cache` (pass `-Dvoxelc.test.shaderCache=false` to force cold Slang + `ptxas` compilation).
   - `L2`: `./gradlew integrationTest` — multi-component integration, `ThreadMXBean` zero-alloc audits, and `-Dorg.lwjgl.util.DebugAllocator=true`.
   - `L3`: `./gradlew gpuSmoke` (headless Vulkan + `VK_LAYER_KHRONOS_validation` + live ISA + VMA zero-leak) and `./gradlew :voxelc-adapter:runClientVvl` + `./gradlew liveGpuCheck`.
-  - Full GPU-free pre-commit gate: `./gradlew build repoAtlas` + 6-module `jscpd` `< 3%`:
+  - Full GPU-free pre-commit gate: `./gradlew build` (aggregates `fastTest` + `contractTest` + `integrationTest` with zero double-run; `test` is reserved for ad-hoc `--tests` single runs; observational PMD runs via `repoAtlas`) + 6-module `jscpd` `< 3%`:
     ```bash
     npx jscpd voxelc-api voxelc-texture voxelc-shader-compiler voxelc-core voxelc-adapter voxelc-agent --format java,hlsl --formats-exts "java:java;hlsl:slang,hlsl" --min-lines 10 --min-tokens 50 --threshold 3 --reporters console,json --output build/reports/jscpd
     ```

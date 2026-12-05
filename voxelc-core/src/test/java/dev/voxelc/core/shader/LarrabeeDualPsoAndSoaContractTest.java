@@ -4,7 +4,7 @@ import dev.voxelc.compiler.api.CompileRequest;
 import dev.voxelc.compiler.api.CompiledArtifact;
 import dev.voxelc.compiler.api.ShaderCompileOptions;
 import dev.voxelc.compiler.api.ShaderCompilerBackend;
-import dev.voxelc.compiler.backend.refux.RefuxSlangBackend;
+import dev.voxelc.testutil.SharedTestShaderCompiler;
 
 import dev.voxelc.core.vulkan.compute.ComputePassId;
 import dev.voxelc.core.vulkan.runtime.ViewportSizing;
@@ -46,7 +46,7 @@ final class LarrabeeDualPsoAndSoaContractTest {
 
     @BeforeAll
     static void setUp() {
-        compiler = new RefuxSlangBackend();
+        compiler = SharedTestShaderCompiler.backend();
     }
 
     @AfterAll

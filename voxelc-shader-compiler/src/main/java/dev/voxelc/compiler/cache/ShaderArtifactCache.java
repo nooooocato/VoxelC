@@ -87,7 +87,7 @@ public final class ShaderArtifactCache {
             }
             byte[] bytes = Files.readAllBytes(data);
             String expectedDigest = recorded.getProperty("payloadSha256");
-            if (expectedDigest != null && !expectedDigest.equals(Hex.ofBytes(bytes))) {
+            if (expectedDigest != null && !expectedDigest.equals(Hex.ofBytes(ShaderCacheKey.sha256Bytes(bytes)))) {
                 missCount.incrementAndGet();
                 return Optional.empty();
             }
@@ -113,7 +113,7 @@ public final class ShaderArtifactCache {
         String id = key.artifactId();
         Properties meta = new Properties();
         meta.setProperty("canonical", key.canonicalForm());
-        meta.setProperty("payloadSha256", Hex.ofBytes(bytecode));
+        meta.setProperty("payloadSha256", Hex.ofBytes(ShaderCacheKey.sha256Bytes(bytecode)));
         StringBuilder joined = new StringBuilder();
         if (diagnostics != null) {
             for (String line : diagnostics) {
@@ -126,11 +126,15 @@ public final class ShaderArtifactCache {
         meta.setProperty("diagnostics", joined.toString());
         writeAtomically(shaderDir.resolve(id + ".bin"), bytecode);
         Path metaPath = shaderDir.resolve(id + ".meta");
-        Path tmpMeta = shaderDir.resolve(id + ".meta.tmp");
-        try (OutputStream out = Files.newOutputStream(tmpMeta)) {
-            meta.store(out, "VoxelC shader cache entry");
+        Path tmpMeta = Files.createTempFile(shaderDir, id + ".meta.", ".tmp");
+        try {
+            try (OutputStream out = Files.newOutputStream(tmpMeta)) {
+                meta.store(out, "VoxelC shader cache entry");
+            }
+            moveIntoPlace(tmpMeta, metaPath);
+        } finally {
+            Files.deleteIfExists(tmpMeta);
         }
-        moveIntoPlace(tmpMeta, metaPath);
     }
 
     /**
@@ -174,16 +178,34 @@ public final class ShaderArtifactCache {
     }
 
     private void writeAtomically(Path target, byte[] bytes) throws IOException {
-        Path tmp = target.resolveSibling(target.getFileName() + ".tmp");
-        Files.write(tmp, bytes);
-        moveIntoPlace(tmp, target);
+        Path tmp = Files.createTempFile(target.getParent(), target.getFileName().toString() + ".", ".tmp");
+        try {
+            Files.write(tmp, bytes);
+            moveIntoPlace(tmp, target);
+        } finally {
+            Files.deleteIfExists(tmp);
+        }
     }
 
     private static void moveIntoPlace(Path tmp, Path target) throws IOException {
         try {
             Files.move(tmp, target, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
         } catch (AtomicMoveNotSupportedException _) {
-            Files.move(tmp, target, StandardCopyOption.REPLACE_EXISTING);
+            try {
+                Files.move(tmp, target, StandardCopyOption.REPLACE_EXISTING);
+            } catch (java.nio.file.FileSystemException ex) {
+                if (Files.isRegularFile(target)) {
+                    Files.deleteIfExists(tmp);
+                    return;
+                }
+                throw ex;
+            }
+        } catch (java.nio.file.FileSystemException ex) {
+            if (Files.isRegularFile(target)) {
+                Files.deleteIfExists(tmp);
+                return;
+            }
+            throw ex;
         }
     }
 

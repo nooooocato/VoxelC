@@ -4,11 +4,10 @@ import dev.voxelc.compiler.api.CompileRequest;
 import dev.voxelc.compiler.api.CompiledArtifact;
 import dev.voxelc.compiler.api.ShaderCompileOptions;
 import dev.voxelc.compiler.api.ShaderCompilerBackend;
-import dev.voxelc.compiler.backend.refux.RefuxSlangBackend;
-import dev.voxelc.compiler.cache.GlslPostProcessor;
-
-import dev.voxelc.testutil.SpirvTestAssertions;
 import dev.voxelc.compiler.api.ShaderStage;
+import dev.voxelc.compiler.cache.GlslPostProcessor;
+import dev.voxelc.testutil.SharedTestShaderCompiler;
+import dev.voxelc.testutil.SpirvTestAssertions;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
@@ -37,10 +36,18 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 final class AllPassesSpirvContractTest {
 
     private static ShaderCompilerBackend compiler;
+    private static byte[] baselineRasterSpirv;
 
     @BeforeAll
     static void setUp() {
-        compiler = new RefuxSlangBackend();
+        compiler = SharedTestShaderCompiler.backend();
+        ShaderCompileOptions baselineOptions = ShaderCompileOptions.spirv15(Map.of(
+                "USE_SHARED_INT64_ATOMICS", "0",
+                "RASTER_BATCH_SIZE", "8",
+                "HEAVY_TILE_CHUNK_QUADS", "256"
+        ));
+        baselineRasterSpirv = compiler.compile(CompileRequest.classpath(
+                "passes/raster_larrabee", "rasterLarrabeeCutoutMain", ShaderStage.COMPUTE, baselineOptions)).bytecode();
     }
 
     @AfterAll
@@ -116,13 +123,7 @@ final class AllPassesSpirvContractTest {
             String enableCutoutAlphaMask,
             String useSharedInt64Atomics
     ) {
-        ShaderCompileOptions baselineOptions = ShaderCompileOptions.spirv15(Map.of(
-                "USE_SHARED_INT64_ATOMICS", "0",
-                "RASTER_BATCH_SIZE", "8",
-                "HEAVY_TILE_CHUNK_QUADS", "256"
-        ));
-        byte[] baselineSpirv = compiler.compile(CompileRequest.classpath(
-                "passes/raster_larrabee", "rasterLarrabeeCutoutMain", ShaderStage.COMPUTE, baselineOptions)).bytecode();
+        byte[] baselineSpirv = baselineRasterSpirv;
 
         ShaderCompileOptions variantOptions = ShaderCompileOptions.spirv15(Map.of(
                 "RASTER_BATCH_SIZE", rasterBatchSize,

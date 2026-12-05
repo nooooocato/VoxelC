@@ -6,7 +6,6 @@ import dev.voxelc.adapter.world.SubchunkExtractor;
 import dev.voxelc.adapter.world.VanillaModelPrototypeScanner;
 import dev.voxelc.api.HardwareSnapshot;
 import dev.voxelc.compiler.api.VirtualShaderOverlay;
-import dev.voxelc.compiler.backend.refux.RefuxSlangBackend;
 import dev.voxelc.core.hardware.BackendProfile;
 import dev.voxelc.core.layout.GeneralQuadLayout;
 import dev.voxelc.core.layout.QuadDirection;
@@ -17,6 +16,7 @@ import dev.voxelc.core.lod.LodSlangTableGenerator;
 import dev.voxelc.core.lod.ModelPrototype;
 import dev.voxelc.core.meshing.SectionSnapshot;
 import dev.voxelc.core.vulkan.compute.ComputePassId;
+import dev.voxelc.testutil.SharedTestShaderCompiler;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -82,7 +82,7 @@ final class MicroLodEndToEndIntegrationTest {
         assertTrue(slangSrc.contains("0.82"), "Generated Slang must carry updated elevGainMin");
 
         CompiledPipelineBundle bundle = ShaderPipelineManager.compileAllShaders(
-                RefuxSlangBackend::new,
+                SharedTestShaderCompiler::backend,
                 System::nanoTime,
                 HardwareSnapshot.UNKNOWN,
                 true,

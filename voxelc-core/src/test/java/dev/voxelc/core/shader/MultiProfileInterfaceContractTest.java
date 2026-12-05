@@ -5,13 +5,15 @@ import dev.voxelc.compiler.api.CompiledArtifact;
 import dev.voxelc.compiler.api.ShaderCompileOptions;
 import dev.voxelc.compiler.api.ShaderCompilerBackend;
 import dev.voxelc.compiler.api.VirtualShaderOverlay;
-import dev.voxelc.compiler.backend.refux.RefuxSlangBackend;
 import dev.voxelc.core.hardware.BackendConfigGenerator;
 import dev.voxelc.core.hardware.BackendProfile;
 import dev.voxelc.core.vulkan.compute.ComputePassId;
+import dev.voxelc.testutil.SharedTestShaderCompiler;
 import dev.voxelc.testutil.SpirvTestAssertions;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -68,7 +70,7 @@ class MultiProfileInterfaceContractTest {
 
     @Test
     void wave32ProfilePrunesNonWave32FallbackInstructionsInSpirv() {
-        try (ShaderCompilerBackend backend = new RefuxSlangBackend()) {
+        try (ShaderCompilerBackend backend = SharedTestShaderCompiler.backend()) {
             VirtualShaderOverlay wave32Overlay = BackendConfigGenerator.generateOverlay(BackendProfile.IMR_SSBO_MINMAX);
             for (ComputePassId pass : List.of(
                     ComputePassId.RASTER_LARRABEE,
@@ -89,26 +91,22 @@ class MultiProfileInterfaceContractTest {
         }
     }
 
-    @Test
-    void allComputePassesCompileAcrossAllDiscreteBackendProfiles() {
-        try (ShaderCompilerBackend backend = new RefuxSlangBackend()) {
-            for (BackendProfile profile : BackendProfile.values()) {
-                VirtualShaderOverlay overlay = BackendConfigGenerator.generateOverlay(profile);
-                for (ComputePassId pass : ComputePassId.values()) {
-                    if (profile.usesImage64VisBuffer() && pass == ComputePassId.CLEAR) {
-                        // Clear pass compiles for both SSBO and Image64 when interface-abstracted
-                    }
-                    String path = pass.shaderPath();
-                    String moduleName = path.endsWith(".slang")
-                            ? path.substring(0, path.length() - ".slang".length())
-                            : path;
-                    ShaderCompileOptions options = ShaderCompileOptions.spirv15(
-                            pass.compileMacros(), overlay);
-                    CompiledArtifact artifact = backend.compile(
-                            CompileRequest.classpath(moduleName, pass.entryPoint(), options));
-                    assertTrue(artifact.bytecode().length > 16,
-                            "Empty SPIR-V for " + pass + " under profile " + profile);
-                }
+    @ParameterizedTest
+    @EnumSource(BackendProfile.class)
+    void allComputePassesCompileAcrossDiscreteBackendProfile(BackendProfile profile) {
+        try (ShaderCompilerBackend backend = SharedTestShaderCompiler.backend()) {
+            VirtualShaderOverlay overlay = BackendConfigGenerator.generateOverlay(profile);
+            for (ComputePassId pass : ComputePassId.values()) {
+                String path = pass.shaderPath();
+                String moduleName = path.endsWith(".slang")
+                        ? path.substring(0, path.length() - ".slang".length())
+                        : path;
+                ShaderCompileOptions options = ShaderCompileOptions.spirv15(
+                        pass.compileMacros(), overlay);
+                CompiledArtifact artifact = backend.compile(
+                        CompileRequest.classpath(moduleName, pass.entryPoint(), options));
+                assertTrue(artifact.bytecode().length > 16,
+                        "Empty SPIR-V for " + pass + " under profile " + profile);
             }
         }
     }

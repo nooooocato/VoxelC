@@ -6,7 +6,7 @@ import dev.voxelc.compiler.api.ShaderCompileOptions;
 import dev.voxelc.compiler.api.ShaderCompilerBackend;
 import dev.voxelc.compiler.api.ShaderReflection;
 import dev.voxelc.compiler.api.ShaderStage;
-import dev.voxelc.compiler.backend.refux.RefuxSlangBackend;
+import dev.voxelc.testutil.SharedTestShaderCompiler;
 import dev.voxelc.compiler.inspect.SpirvInspector;
 import dev.voxelc.api.contract.PackedTextureHandle;
 import dev.voxelc.core.arena.ArenaPoolId;
@@ -43,7 +43,7 @@ final class ShaderDescriptorBindingParityTest {
 
     @BeforeAll
     static void setUp() {
-        compiler = new RefuxSlangBackend();
+        compiler = SharedTestShaderCompiler.backend();
     }
 
     @AfterAll

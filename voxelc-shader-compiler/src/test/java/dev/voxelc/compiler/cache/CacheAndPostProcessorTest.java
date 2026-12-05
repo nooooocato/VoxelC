@@ -47,7 +47,7 @@ class CacheAndPostProcessorTest {
 
         assertNotEquals(keyA.artifactId(), keyB.artifactId());
         assertNotEquals(keyA.artifactId(), keyCapDiff.artifactId());
-        assertEquals(ShaderCacheKey.SCHEMA_VERSION, 3);
+        assertEquals(4, ShaderCacheKey.SCHEMA_VERSION);
     }
 
     @Test

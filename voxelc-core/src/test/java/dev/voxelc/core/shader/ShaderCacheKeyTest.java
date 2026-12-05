@@ -75,6 +75,16 @@ final class ShaderCacheKeyTest {
                 "abc123", "vendor=0x10de", "passes/clear", "otherMain"), "entry point");
         assertNotEquals(baseline, variant("1.0.0-build", "SPIRV", "spirv_1_5", Map.of("A", "1"),
                 "abc123", "vendor=0x10de", "passes/other", "clearMain"), "module name");
+        assertNotEquals(baseline, ShaderCacheKey.forArtifact("1.0.0-build", "SPIRV", "spirv_1_5",
+                java.util.List.of(), Map.of("A", "1"), "abc123",
+                dev.voxelc.compiler.api.VirtualShaderOverlay.empty().contentDigest(),
+                "vendor=0x10de", "passes/clear", "clearMain", "MAXIMAL", "COLUMN_MAJOR").artifactId(),
+                "optimization level");
+        assertNotEquals(baseline, ShaderCacheKey.forArtifact("1.0.0-build", "SPIRV", "spirv_1_5",
+                java.util.List.of(), Map.of("A", "1"), "abc123",
+                dev.voxelc.compiler.api.VirtualShaderOverlay.empty().contentDigest(),
+                "vendor=0x10de", "passes/clear", "clearMain", "DEFAULT", "ROW_MAJOR").artifactId(),
+                "matrix layout");
     }
 
     /**
@@ -104,8 +114,8 @@ final class ShaderCacheKeyTest {
     }
 
     @Test
-    void schemaVersionIsAtLeastThreeForOverlayAndCapabilities() {
-        assertEquals(3, ShaderCacheKey.SCHEMA_VERSION);
+    void schemaVersionIsAtLeastFourForOptimizationLevelAndMatrixLayout() {
+        assertEquals(4, ShaderCacheKey.SCHEMA_VERSION);
     }
 
     @Test

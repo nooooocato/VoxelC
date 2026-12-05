@@ -13,15 +13,13 @@ import dev.voxelc.api.GpuDiagnosticsReader;
 import dev.voxelc.api.TelemetrySink;
 import dev.voxelc.core.config.TerrainConfig;
 import dev.voxelc.core.layout.GpuDiagnosticCountersLayout;
-import dev.voxelc.compiler.api.ShaderCompilerBackend;
-import dev.voxelc.compiler.backend.refux.RefuxSlangBackend;
 import dev.voxelc.core.telemetry.CounterReadbackLedger;
+import dev.voxelc.testutil.StubShaderCompilerBackend;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
-import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
@@ -34,7 +32,6 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * {@link VoxelCGpuTelemetry} integration into {@link FrameTelemetryRecord} and
  * {@link CompactF3HudFormatter}, and {@code F7} detached-agent handling.
  */
-@Tag("contract")
 final class Phase3TelemetryAndCountersTest {
 
     private static final VoxelCControlController.ClientRuntimeHooks NOOP_HOOKS =
@@ -132,7 +129,7 @@ final class Phase3TelemetryAndCountersTest {
                 controller,
                 TestHostPorts.fakeGraphicsPort(true, true, 0x100L, 0x200L),
                 new TerrainCoordinator(),
-                RefuxSlangBackend::new,
+                StubShaderCompilerBackend::new,
                 System::nanoTime)) {
             renderer.onLevelRenderFrame(1280, 720);
             assertEquals(1, records.size());

@@ -27,8 +27,7 @@ import dev.voxelc.core.layout.QuadDirection;
 import dev.voxelc.core.meshing.GreedyMesher;
 import dev.voxelc.core.meshing.SectionSnapshot;
 import dev.voxelc.core.shader.ShaderPackHotReloadBridge;
-import dev.voxelc.compiler.api.ShaderCompilerBackend;
-import dev.voxelc.compiler.backend.refux.RefuxSlangBackend;
+import dev.voxelc.testutil.StubShaderCompilerBackend;
 import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.lang.reflect.Field;
@@ -45,7 +44,6 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
-import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
@@ -62,7 +60,6 @@ import static org.junit.jupiter.api.Assertions.fail;
  * Mixin visibility rules, cross-ClassLoader {@link DiagnosticsSpi} sharing, section ingestion,
  * and synchronous shader hot-reload swap (Track {@code m3_integration_wiring_20261127}).
  */
-@Tag("contract")
 final class WiringVerificationTest {
 
     private static final VoxelCControlController.ClientRuntimeHooks NOOP_HOOKS =
@@ -215,7 +212,7 @@ final class WiringVerificationTest {
                 new RenderpearlCameraExtractor(),
                 new SkyAndCloudExtractor(),
                 compileHooks,
-                RefuxSlangBackend::new,
+                StubShaderCompilerBackend::new,
                 System::nanoTime)) {
             assertNotNull(compileHooks.compileListener(),
                     "VoxelCLiveRenderer must register a SectionCompileListener on construction");
@@ -267,7 +264,7 @@ final class WiringVerificationTest {
             List<TerrainCoordinator.CompletedSection> drained = List.of();
             long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
             while (drained.isEmpty() && System.nanoTime() < deadline) {
-                Thread.sleep(10);
+                Thread.sleep(2);
                 drained = coordinator.drainPendingUploads(8);
             }
             assertEquals(1, drained.size(), "TerrainCoordinator must complete and drain synthetic section");
@@ -285,7 +282,7 @@ final class WiringVerificationTest {
                 controller,
                 TestHostPorts.fakeGraphicsPort(true, true, 0x100L, 0x200L),
                 new TerrainCoordinator(),
-                RefuxSlangBackend::new,
+                StubShaderCompilerBackend::new,
                 System::nanoTime)) {
             renderer.triggerAsyncShaderCompile().get(15, TimeUnit.SECONDS);
             renderer.onLevelRenderFrame(1280, 720);

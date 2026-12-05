@@ -9,12 +9,11 @@ import dev.voxelc.adapter.world.TerrainCoordinator;
 import dev.voxelc.api.DebugViewMode;
 import dev.voxelc.core.config.TerrainConfig;
 import dev.voxelc.core.hardware.CapabilityEvaluator;
-import dev.voxelc.compiler.backend.refux.RefuxSlangBackend;
+import dev.voxelc.testutil.StubShaderCompilerBackend;
 import java.lang.reflect.Field;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
-import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -25,7 +24,6 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * Unit tests for FR-1: vanilla {@code SectionCompiler} short-circuiting during VoxelC takeover
  * and debounced {@code allChanged()} section rebuild when leaving short-circuit state.
  */
-@Tag("contract")
 final class SectionCompileShortCircuitTest {
 
     @Test
@@ -71,7 +69,7 @@ final class SectionCompileShortCircuitTest {
                 new RenderpearlCameraExtractor(),
                 new SkyAndCloudExtractor(),
                 compileHooks,
-                RefuxSlangBackend::new,
+                StubShaderCompilerBackend::new,
                 clock::get)) {
 
             forceTakeoverReady(renderer);

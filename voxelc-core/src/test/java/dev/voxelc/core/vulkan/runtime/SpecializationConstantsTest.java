@@ -6,7 +6,7 @@ import dev.voxelc.compiler.api.CompiledArtifact;
 import dev.voxelc.compiler.api.ShaderCompileOptions;
 import dev.voxelc.compiler.api.ShaderCompilerBackend;
 import dev.voxelc.compiler.api.ShaderStage;
-import dev.voxelc.compiler.backend.refux.RefuxSlangBackend;
+import dev.voxelc.testutil.SharedTestShaderCompiler;
 import dev.voxelc.testutil.SpirvTestAssertions;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
@@ -69,7 +69,7 @@ class SpecializationConstantsTest {
 
     @Test
     void spirvEmitsSpecConstantDecorationsForScalarTuningKnobs() {
-        try (ShaderCompilerBackend backend = new RefuxSlangBackend()) {
+        try (ShaderCompilerBackend backend = SharedTestShaderCompiler.backend()) {
             CompiledArtifact prefixSum = backend.compile(CompileRequest.classpath(
                     "passes/tile_prefix_sum", "tilePrefixSumMain", ShaderCompileOptions.spirv15()));
             Set<Integer> specIds = SpirvTestAssertions.extractSpecConstantIds(prefixSum.bytecode());

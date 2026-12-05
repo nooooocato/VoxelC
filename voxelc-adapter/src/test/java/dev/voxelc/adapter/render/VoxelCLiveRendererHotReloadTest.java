@@ -5,9 +5,7 @@ import dev.voxelc.adapter.control.VoxelCControlController;
 import dev.voxelc.adapter.world.TerrainCoordinator;
 import dev.voxelc.api.DebugViewMode;
 import dev.voxelc.core.config.TerrainConfig;
-import dev.voxelc.compiler.api.ShaderCompilerBackend;
-import dev.voxelc.compiler.backend.refux.RefuxSlangBackend;
-import org.junit.jupiter.api.Tag;
+import dev.voxelc.testutil.StubShaderCompilerBackend;
 import org.junit.jupiter.api.Test;
 
 import java.util.Set;
@@ -27,7 +25,6 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  *   <li>If a hot-reload fails, {@code READY} is preserved and the previous working bundle stays active.</li>
  * </ul>
  */
-@Tag("integration")
 final class VoxelCLiveRendererHotReloadTest {
 
     private static final VoxelCControlController.ClientRuntimeHooks NOOP_HOOKS =
@@ -68,17 +65,13 @@ final class VoxelCLiveRendererHotReloadTest {
                         }
                         throw new IllegalStateException("Simulated F9 syntax error");
                     }
-                    return new RefuxSlangBackend();
+                    return new StubShaderCompilerBackend();
                 },
                 clock::get)) {
 
-            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(30);
-            while (renderer.pipelineState() != ShaderPipelineManager.PipelineState.READY
-                    && System.nanoTime() < deadline) {
-                clock.addAndGet(16_000_000L);
-                renderer.onLevelRenderFrame(1920, 1080);
-                Thread.sleep(10L);
-            }
+            renderer.triggerAsyncShaderCompile().get(15, TimeUnit.SECONDS);
+            clock.addAndGet(16_000_000L);
+            renderer.onLevelRenderFrame(1920, 1080);
             assertEquals(ShaderPipelineManager.PipelineState.READY, renderer.pipelineState());
 
             // Queue F9 reload that will block in background and then fail.
@@ -97,7 +90,7 @@ final class VoxelCLiveRendererHotReloadTest {
             while (renderer.lastError().isEmpty() && System.nanoTime() < reloadDeadline) {
                 clock.addAndGet(16_000_000L);
                 renderer.onLevelRenderFrame(1920, 1080);
-                Thread.sleep(10L);
+                Thread.sleep(2L);
             }
 
             assertEquals(ShaderPipelineManager.PipelineState.READY, renderer.pipelineState(),

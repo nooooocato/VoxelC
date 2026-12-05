@@ -80,9 +80,13 @@ class ArchitectureBoundaryGuardTest {
             Pattern.compile("@Tag\\s*\\(\\s*\"(?:contract|integration|gpu|atlas)\"\\s*\\)");
     private static final List<String> HEAVY_TEST_TOKENS = List.of(
             "RefuxSlangBackend",
-            "ShaderCompilerBackend",
+            "createGlobalSession",
             "vkCreateInstance",
             "vkCreateDevice"
+    );
+    private static final Set<String> DIRECT_SLANG_TEST_ALLOWLIST = Set.of(
+            "voxelc-core/src/test/java/dev/voxelc/core/shader/SlangCompilerDiskCacheTest.java",
+            "voxelc-core/src/test/java/dev/voxelc/core/ArchitectureBoundaryGuardTest.java"
     );
 
     private static Map<String, List<String>> createModuleRules() {
@@ -407,6 +411,43 @@ class ArchitectureBoundaryGuardTest {
 
         assertTrue(violations.isEmpty(),
                 "Heavy shader-compiling / Vulkan-device tests must carry an explicit non-L0 @Tag:\n  "
+                        + String.join("\n  ", violations));
+    }
+
+    @Test
+    void enforceTestsUseSharedShaderCompilerCache() throws IOException {
+        Path repoRoot = findRepoRoot();
+        List<String> violations = new ArrayList<>();
+
+        for (String module : ALL_MODULES) {
+            if ("voxelc-shader-compiler".equals(module)) {
+                continue;
+            }
+            Path testDir = repoRoot.resolve(module).resolve("src/test/java");
+            if (!Files.isDirectory(testDir)) {
+                continue;
+            }
+            List<Path> files;
+            try (Stream<Path> walk = Files.walk(testDir)) {
+                files = walk.filter(Files::isRegularFile)
+                        .filter(p -> p.getFileName().toString().endsWith("Test.java"))
+                        .toList();
+            }
+            for (Path file : files) {
+                String rel = toUnixRelative(repoRoot, file);
+                if (DIRECT_SLANG_TEST_ALLOWLIST.contains(rel)) {
+                    continue;
+                }
+                String stripped = stripCommentsAndLiterals(Files.readString(file));
+                if (containsWholeWord(stripped, "RefuxSlangBackend")) {
+                    violations.add(rel + " references RefuxSlangBackend directly; use SharedTestShaderCompiler.backend() "
+                            + "(or StubShaderCompilerBackend for pure Java tests)");
+                }
+            }
+        }
+
+        assertTrue(violations.isEmpty(),
+                "Tests outside voxelc-shader-compiler must not bypass SharedTestShaderCompiler:\n  "
                         + String.join("\n  ", violations));
     }
 

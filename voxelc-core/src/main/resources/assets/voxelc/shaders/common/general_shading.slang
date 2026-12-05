@@ -100,24 +100,28 @@ public interface IGeneralLayerShadingPolicy
 {
     static const bool kIncludeCutoutFallback;
     static const bool kIncludeTranslucentSolidify;
+    static const bool kIncludeChainStretch;
 }
 
 public struct OpaqueAndCutoutLayerPolicy : IGeneralLayerShadingPolicy
 {
     public static const bool kIncludeCutoutFallback = true;
     public static const bool kIncludeTranslucentSolidify = false;
+    public static const bool kIncludeChainStretch = true;
 }
 
 public struct TranslucentOnlyLayerPolicy : IGeneralLayerShadingPolicy
 {
     public static const bool kIncludeCutoutFallback = false;
     public static const bool kIncludeTranslucentSolidify = true;
+    public static const bool kIncludeChainStretch = false;
 }
 
 public struct AllLayersShadingPolicy : IGeneralLayerShadingPolicy
 {
     public static const bool kIncludeCutoutFallback = true;
     public static const bool kIncludeTranslucentSolidify = true;
+    public static const bool kIncludeChainStretch = true;
 }
 
 // Shared pixel shading routine for Stream 1 & Stream 2 GeneralQuads (Spec 4.4 & 6.1).
@@ -151,7 +155,9 @@ public float4 shadeGeneralQuadPixelCore<TSampler : IGeneralAlbedoSampler, TShadi
     var evalDuvDx = duvDx;
     var evalDuvDy = duvDy;
     let hasTileRepeat = !isDynamic && useGeneralSmoothLightGrid(gq) && (gq.bakedShadeOrAux & 0xFFFFu) != 0u;
-    let isStretchedChain = !isDynamic && (chainTileSpan.x > 1.0 || chainTileSpan.y > 1.0);
+    let isStretchedChain = TLayerPolicy.kIncludeChainStretch
+        && !isDynamic
+        && (chainTileSpan.x > 1.0 || chainTileSpan.y > 1.0);
     if (hasTileRepeat || isStretchedChain)
     {
         let baseSpan = hasTileRepeat

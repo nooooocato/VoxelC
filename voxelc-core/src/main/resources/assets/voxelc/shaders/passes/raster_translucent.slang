@@ -145,13 +145,15 @@ void insertKBufferLayer(uint halfIdx, float fragDepth, uint quadIdx)
 
 float4 shadeKBufferQuad(
     uint quadIdx,
-    float fragDepth,
-    float2 pixelCenter,
-    out uint primId)
+    uint quarterIdx,
+    int layerSlot,
+    uint2 pixelCoord,
+    out bool isDynamicOut)
 {
-    let frame = uFrame[0];
-    let rq = uRasterQuads[quadIdx];
-    primId = rq.primId;
+    let primId = uRasterQuads[quadIdx].primId;
+    let invH0 = uRasterQuads[quadIdx].invH_row0;
+    let invH1 = uRasterQuads[quadIdx].invH_row1;
+    let invH2 = uRasterQuads[quadIdx].invH_row2;
 
     bool isDynamic;
     float3 originCamRel;
@@ -159,40 +161,42 @@ float4 shadeKBufferQuad(
     uint sidecarLodMeta;
     float2 chainTileSpan;
     let gq = resolveGeneralQuadForPrim(
-        primId, frame, uSectionMetas, uStaticGeneralQuads, uDynamicGeneralQuads,
-        uStaticGeneralLodSidecars, isDynamic, originCamRel, lightGridSlot, sidecarLodMeta, chainTileSpan);
+        primId, uFrame[0], uSectionMetas, uStaticGeneralQuads, uDynamicGeneralQuads,
+        uStaticGeneralLodSidecars, NoChainStretchPolicy(),
+        isDynamic, originCamRel, lightGridSlot, sidecarLodMeta, chainTileSpan);
+    isDynamicOut = isDynamic;
 
     float2 duvDx;
     float2 duvDy;
-    let uv = solveScreenToPlaneUv(rq.invH_row0, rq.invH_row1, rq.invH_row2, pixelCenter, duvDx, duvDy);
+    let pixelCenter = float2(float(pixelCoord.x) + 0.5, float(pixelCoord.y) + 0.5);
+    let uv = solveScreenToPlaneUv(invH0, invH1, invH2, pixelCenter, duvDx, duvDy);
 
-    let mode = frame.binAndDebug.y;
+    let mode = uFrame[0].binAndDebug.y;
     if (mode != DEBUG_MODE_SHADED && mode != DEBUG_MODE_WHITE_AO)
     {
         let uvC = clamp(uv, float2(0.0, 0.0), float2(1.0, 1.0));
         return evalGeneralQuadDebugColor(
-            mode, gq, primId, fragDepth, uvC, duvDx, duvDy, isDynamic, true);
+            mode, gq, primId, g_KDepth[layerSlot][quarterIdx], uvC, duvDx, duvDy, isDynamic, true);
     }
 
+    let cutoffMode = getGeneralAlphaCutoffMode(gq);
+    let alphaCutoff = cutoffMode == ALPHA_CUTOFF_NONE
+        ? 0.0
+        : (cutoffMode == ALPHA_CUTOFF_0_1 ? 0.1 : 0.5);
     let camRelPos = originCamRel + gq.edgeU * uv.x + gq.edgeV * uv.y;
     let sectionLocalPos = gq.origin + gq.edgeU * uv.x + gq.edgeV * uv.y;
     let matBinding = resolveGeneralMaterialBinding(gq, uMaterials);
-    let cutoutLodFlags = decodeFrameCutoutLodFlags(frame);
+    let cutoutLodFlags = decodeFrameCutoutLodFlags(uFrame[0]);
     var shaded = shadeGeneralQuadPixelCore(
         gq, uv, duvDx, duvDy, camRelPos, sectionLocalPos, lightGridSlot, isDynamic,
-        mode, frame.timingAndClip.x,
+        mode, uFrame[0].timingAndClip.x,
         BufferShadingUniformSource(uShading), uLightGridWords,
         TranslucentAlbedoSampler(matBinding), g_Lightmap, cutoutLodFlags,
         TranslucentOnlyLayerPolicy(), sidecarLodMeta, chainTileSpan);
 
-    let cutoffMode = getGeneralAlphaCutoffMode(gq);
-    if (cutoffMode != ALPHA_CUTOFF_NONE)
+    if (alphaCutoff > 0.0 && shaded.a < alphaCutoff)
     {
-        let threshold = cutoffMode == ALPHA_CUTOFF_0_1 ? 0.1 : 0.5;
-        if (shaded.a < threshold)
-        {
-            shaded.a = 0.0;
-        }
+        shaded.a = 0.0;
     }
     return shaded;
 }
@@ -394,7 +398,6 @@ void rasterTranslucentMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
 
         var accum = g_SceneColor[uint2(px, py)];
         var frontDepth = g_TileDepth[quarterIdx];
-        let pixelCenter = float2(float(px) + 0.5, float(py) + 0.5);
         for (int s = 3; s >= 0; --s)
         {
             let quadIdx = g_KPrimId[s][quarterIdx];
@@ -402,15 +405,14 @@ void rasterTranslucentMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
             {
                 continue;
             }
-            let layerDepth = g_KDepth[s][quarterIdx];
-            uint pid = 0u;
-            let src = shadeKBufferQuad(quadIdx, layerDepth, pixelCenter, pid);
+            bool isDynamicLayer = false;
+            let src = shadeKBufferQuad(quadIdx, quarterIdx, s, uint2(px, py), isDynamicLayer);
             let outA = src.a + accum.a * (1.0 - src.a);
             let outRgb = src.rgb * src.a + accum.rgb * (1.0 - src.a);
             accum = float4(outRgb, outA);
-            if (src.a >= 0.5 && unpackPrimStreamType(pid) == PRIM_STREAM_DYNAMIC_GENERAL)
+            if (src.a >= 0.5 && isDynamicLayer)
             {
-                frontDepth = max(frontDepth, layerDepth);
+                frontDepth = max(frontDepth, g_KDepth[s][quarterIdx]);
             }
         }
         g_SceneColor[uint2(px, py)] = accum;

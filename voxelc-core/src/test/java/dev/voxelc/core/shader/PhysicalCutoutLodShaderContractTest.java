@@ -260,6 +260,10 @@ final class PhysicalCutoutLodShaderContractTest {
         assertTrue(generalShading.contains("LOD_ACTION_HOLE_RGB_FALLBACK")
                         && generalShading.contains("ALPHA_CUTOFF_0_1"),
                 "general_shading.slang must gate cutout shell hole fallback on LOD_ACTION_HOLE_RGB_FALLBACK and ALPHA_CUTOFF_0_1");
+        int translucentPolicyIdx = generalShading.indexOf("struct TranslucentOnlyLayerPolicy");
+        assertTrue(translucentPolicyIdx >= 0
+                        && generalShading.indexOf("public static const bool kIncludeChainStretch = false;", translucentPolicyIdx) > translucentPolicyIdx,
+                "TranslucentOnlyLayerPolicy must set kIncludeChainStretch = false");
         String generalResolve = Files.readString(
                 Path.of("src/main/resources/assets/voxelc/shaders/common/general_quad_resolve.slang"),
                 StandardCharsets.UTF_8);
@@ -278,6 +282,8 @@ final class PhysicalCutoutLodShaderContractTest {
                 StandardCharsets.UTF_8);
         assertTrue(rasterTranslucent.contains("uStaticGeneralLodSidecars"),
                 "raster_translucent.slang must bind uStaticGeneralLodSidecars");
+        assertTrue(rasterTranslucent.contains("NoChainStretchPolicy()"),
+                "raster_translucent.slang must specialize resolveGeneralQuadForPrim with NoChainStretchPolicy()");
         assertFalse(rasterTranslucent.contains("uHiZSampler"),
                 "raster_translucent.slang must remove dead uHiZSampler binding");
     }

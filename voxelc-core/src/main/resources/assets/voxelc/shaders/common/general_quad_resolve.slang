@@ -155,15 +155,31 @@ public float sampleTranslucentAlpha<TSampler : ITranslucentAlphaSampler>(
         evalUv, evalDuvDx, evalDuvDy, texUv, dtexDx, dtexDy);
 }
 
+public interface IChainStretchResolvePolicy
+{
+    static const bool kEnableChainStretch;
+}
+
+public struct EnableChainStretchPolicy : IChainStretchResolvePolicy
+{
+    public static const bool kEnableChainStretch = true;
+}
+
+public struct NoChainStretchPolicy : IChainStretchResolvePolicy
+{
+    public static const bool kEnableChainStretch = false;
+}
+
 // Resolves a Stream 1 or Stream 2 GeneralQuad, its camera-relative origin, its LightGrid slot,
 // and on-demand StaticGeneralLodSidecar.lodMeta + stretched chainTileSpan (triple-guarded for Stream 2 safety).
-public GeneralQuad resolveGeneralQuadForPrim(
+public GeneralQuad resolveGeneralQuadForPrim<TChainPolicy : IChainStretchResolvePolicy>(
     uint primId,
     FrameUniforms frame,
     StructuredBuffer<SectionMeta> sectionMetas,
     StructuredBuffer<GeneralQuad> staticGeneralQuads,
     StructuredBuffer<GeneralQuad> dynamicGeneralQuads,
     StructuredBuffer<StaticGeneralLodSidecar> staticGeneralLodSidecars,
+    TChainPolicy chainPolicy,
     out bool isDynamic,
     out float3 originCamRel,
     out uint lightGridSlot,
@@ -195,36 +211,60 @@ public GeneralQuad resolveGeneralQuadForPrim(
     {
         let sidecar = staticGeneralLodSidecars[globalIdx];
         sidecarLodMeta = sidecar.lodMeta;
-        let pid = getSidecarLodProfileIdFromMeta(sidecarLodMeta);
-        let lodFlags = decodeFrameCutoutLodFlags(frame);
-        let requiredFlags = CUTOUT_LOD_FLAG_ENABLED | CUTOUT_LOD_FLAG_DISTANCE_CULL;
-        if (pid != CUTOUT_LOD_PROTECTED
-            && isSidecarCanStretch(sidecar)
-            && (lodFlags & requiredFlags) == requiredFlags)
+        if (TChainPolicy.kEnableChainStretch)
         {
-            let profile = getLodProfile(pid);
-            if ((profile.actionAndDist.x & (LOD_ACTION_ENABLED | LOD_ACTION_CHAIN_STRETCH))
-                == (LOD_ACTION_ENABLED | LOD_ACTION_CHAIN_STRETCH))
+            let pid = getSidecarLodProfileIdFromMeta(sidecarLodMeta);
+            let lodFlags = decodeFrameCutoutLodFlags(frame);
+            let requiredFlags = CUTOUT_LOD_FLAG_ENABLED | CUTOUT_LOD_FLAG_DISTANCE_CULL;
+            if (pid != CUTOUT_LOD_PROTECTED
+                && isSidecarCanStretch(sidecar)
+                && (lodFlags & requiredFlags) == requiredFlags)
             {
-                let elevGain = evalSectionLodElevGain(secOriginCamRel);
-                var stretchedOriginCamRel = baseOriginCamRel;
-                var stretchedEdgeU = gq.edgeU;
-                var stretchedEdgeV = gq.edgeV;
-                uint2 spanU2 = uint2(1u, 1u);
-                if (evalChain1dLodStretch(
-                        profile, slot, gq, sidecar, elevGain, baseOriginCamRel,
-                        stretchedOriginCamRel, stretchedEdgeU, stretchedEdgeV, spanU2))
+                let profile = getLodProfile(pid);
+                if ((profile.actionAndDist.x & (LOD_ACTION_ENABLED | LOD_ACTION_CHAIN_STRETCH))
+                    == (LOD_ACTION_ENABLED | LOD_ACTION_CHAIN_STRETCH))
                 {
-                    gq.origin += (stretchedOriginCamRel - baseOriginCamRel);
-                    gq.edgeU = stretchedEdgeU;
-                    gq.edgeV = stretchedEdgeV;
-                    originCamRel = stretchedOriginCamRel;
-                    chainTileSpan = float2(float(spanU2.x), float(spanU2.y));
+                    let elevGain = evalSectionLodElevGain(secOriginCamRel);
+                    var stretchedOriginCamRel = baseOriginCamRel;
+                    var stretchedEdgeU = gq.edgeU;
+                    var stretchedEdgeV = gq.edgeV;
+                    uint2 spanU2 = uint2(1u, 1u);
+                    if (evalChain1dLodStretch(
+                            profile, slot, gq, sidecar, elevGain, baseOriginCamRel,
+                            stretchedOriginCamRel, stretchedEdgeU, stretchedEdgeV, spanU2))
+                    {
+                        gq.origin += (stretchedOriginCamRel - baseOriginCamRel);
+                        gq.edgeU = stretchedEdgeU;
+                        gq.edgeV = stretchedEdgeV;
+                        originCamRel = stretchedOriginCamRel;
+                        chainTileSpan = float2(float(spanU2.x), float(spanU2.y));
+                    }
                 }
             }
         }
     }
     return gq;
+}
+
+// Resolves a Stream 1 or Stream 2 GeneralQuad, its camera-relative origin, its LightGrid slot,
+// and on-demand StaticGeneralLodSidecar.lodMeta + stretched chainTileSpan (triple-guarded for Stream 2 safety).
+public GeneralQuad resolveGeneralQuadForPrim(
+    uint primId,
+    FrameUniforms frame,
+    StructuredBuffer<SectionMeta> sectionMetas,
+    StructuredBuffer<GeneralQuad> staticGeneralQuads,
+    StructuredBuffer<GeneralQuad> dynamicGeneralQuads,
+    StructuredBuffer<StaticGeneralLodSidecar> staticGeneralLodSidecars,
+    out bool isDynamic,
+    out float3 originCamRel,
+    out uint lightGridSlot,
+    out uint sidecarLodMeta,
+    out float2 chainTileSpan)
+{
+    return resolveGeneralQuadForPrim(
+        primId, frame, sectionMetas, staticGeneralQuads, dynamicGeneralQuads,
+        staticGeneralLodSidecars, EnableChainStretchPolicy(),
+        isDynamic, originCamRel, lightGridSlot, sidecarLodMeta, chainTileSpan);
 }
 
 // Single-instance GeneralQuad metadata + inverse screen homography resolution.

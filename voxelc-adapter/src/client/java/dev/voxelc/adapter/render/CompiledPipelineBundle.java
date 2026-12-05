@@ -1,11 +1,13 @@
 package dev.voxelc.adapter.render;
 
+import dev.voxelc.api.PipelineCompileConfig;
 import dev.voxelc.core.hardware.BackendProfile;
 import dev.voxelc.core.vulkan.compute.ComputePassId;
 import dev.voxelc.core.vulkan.runtime.SpecializationConstants;
 import dev.voxelc.core.vulkan.runtime.VulkanComputePipelineSet;
 
 import java.util.EnumMap;
+import java.util.Map;
 
 /**
  * Immutable bundle of all compiled VoxelC shaders produced by {@code ShaderPipelineManager}.
@@ -18,6 +20,7 @@ import java.util.EnumMap;
  * @param compileElapsedMs        total compilation wall time in milliseconds
  * @param backendProfile          resolved {@link BackendProfile}
  * @param specializationConstants Tier B Vulkan specialization constants
+ * @param compileConfig           effective API compile configuration snapshot
  * @param prebuiltCompute         optional background-built Vulkan compute pipelines
  */
 public record CompiledPipelineBundle(
@@ -29,6 +32,7 @@ public record CompiledPipelineBundle(
         long compileElapsedMs,
         BackendProfile backendProfile,
         SpecializationConstants specializationConstants,
+        PipelineCompileConfig compileConfig,
         PrebuiltComputeHolder prebuiltCompute
 ) {
 
@@ -87,6 +91,25 @@ public record CompiledPipelineBundle(
         specializationConstants = specializationConstants != null
                 ? specializationConstants
                 : SpecializationConstants.DEFAULT;
+        compileConfig = compileConfig != null
+                ? compileConfig
+                : new PipelineCompileConfig(backendProfile.name(), Map.of(), specializationConstants.toMetadataMap());
+    }
+
+    public CompiledPipelineBundle(
+            EnumMap<ComputePassId, byte[]> computeSpirv,
+            String resolveVertGlsl,
+            String resolveFragNoDepthGlsl,
+            String resolveFragDepthGlsl,
+            String resolveFragDiffGlsl,
+            long compileElapsedMs,
+            BackendProfile backendProfile,
+            SpecializationConstants specializationConstants,
+            PrebuiltComputeHolder prebuiltCompute
+    ) {
+        this(computeSpirv, resolveVertGlsl, resolveFragNoDepthGlsl,
+                resolveFragDepthGlsl, resolveFragDiffGlsl, compileElapsedMs,
+                backendProfile, specializationConstants, null, prebuiltCompute);
     }
 
     public CompiledPipelineBundle(
@@ -100,7 +123,7 @@ public record CompiledPipelineBundle(
     ) {
         this(computeSpirv, resolveVertGlsl, resolveFragNoDepthGlsl,
                 resolveFragDepthGlsl, resolveFragDiffGlsl, compileElapsedMs,
-                BackendProfile.BASELINE_SSBO, SpecializationConstants.DEFAULT, prebuiltCompute);
+                BackendProfile.BASELINE_SSBO, SpecializationConstants.DEFAULT, null, prebuiltCompute);
     }
 
     public CompiledPipelineBundle(
@@ -113,7 +136,7 @@ public record CompiledPipelineBundle(
     ) {
         this(computeSpirv, resolveVertGlsl, resolveFragNoDepthGlsl,
                 resolveFragDepthGlsl, resolveFragDiffGlsl, compileElapsedMs,
-                BackendProfile.BASELINE_SSBO, SpecializationConstants.DEFAULT, null);
+                BackendProfile.BASELINE_SSBO, SpecializationConstants.DEFAULT, null, null);
     }
 
     public CompiledPipelineBundle(
@@ -124,12 +147,12 @@ public record CompiledPipelineBundle(
             long compileElapsedMs
     ) {
         this(computeSpirv, resolveVertGlsl, resolveFragNoDepthGlsl, resolveFragDepthGlsl, "",
-                compileElapsedMs, BackendProfile.BASELINE_SSBO, SpecializationConstants.DEFAULT, null);
+                compileElapsedMs, BackendProfile.BASELINE_SSBO, SpecializationConstants.DEFAULT, null, null);
     }
 
     public static final CompiledPipelineBundle EMPTY = new CompiledPipelineBundle(
             new EnumMap<>(ComputePassId.class), "", "", "", "", 0L,
-            BackendProfile.BASELINE_SSBO, SpecializationConstants.DEFAULT, null);
+            BackendProfile.BASELINE_SSBO, SpecializationConstants.DEFAULT, PipelineCompileConfig.EMPTY, null);
 
     public boolean isCompiled() {
         return computeSpirv.size() == ComputePassId.PASS_COUNT
@@ -142,7 +165,7 @@ public record CompiledPipelineBundle(
         return new CompiledPipelineBundle(
                 computeSpirv, resolveVertGlsl, resolveFragNoDepthGlsl,
                 resolveFragDepthGlsl, resolveFragDiffGlsl, compileElapsedMs,
-                backendProfile, specializationConstants, holder);
+                backendProfile, specializationConstants, compileConfig, holder);
     }
 
     VulkanComputePipelineSet takePrebuiltCompute(

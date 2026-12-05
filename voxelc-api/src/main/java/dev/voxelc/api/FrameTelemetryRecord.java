@@ -24,6 +24,8 @@ import java.util.Objects;
  * @param pcieReadbackBytes       bytes read back from GPU to host this frame
  * @param rasterCountersAvailable whether occupancy diagnostic counters {@code [15..19]} are valid
  * @param hardwareSnapshot        probed hardware and adaptive solver snapshot (defaults to {@link HardwareSnapshot#UNKNOWN})
+ * @param dynamicQuadCount        number of Stream 2 world dynamic quads uploaded this frame
+ * @param handQuadCount           number of Stream 2 first-person hand quads rasterized in the hand sub-frame
  */
 public record FrameTelemetryRecord(
         long frameIndex,
@@ -44,7 +46,9 @@ public record FrameTelemetryRecord(
         int pcieReadbackCopyCount,
         long pcieReadbackBytes,
         boolean rasterCountersAvailable,
-        HardwareSnapshot hardwareSnapshot
+        HardwareSnapshot hardwareSnapshot,
+        int dynamicQuadCount,
+        int handQuadCount
 ) {
 
     /**
@@ -94,6 +98,44 @@ public record FrameTelemetryRecord(
         if (stagingUploadBytes < 0L) {
             throw new IllegalArgumentException("stagingUploadBytes must be >= 0, got " + stagingUploadBytes);
         }
+        if (dynamicQuadCount < 0) {
+            throw new IllegalArgumentException("dynamicQuadCount must be >= 0, got " + dynamicQuadCount);
+        }
+        if (handQuadCount < 0) {
+            throw new IllegalArgumentException("handQuadCount must be >= 0, got " + handQuadCount);
+        }
+    }
+
+    /**
+     * Backward-compatible 19-argument constructor defaulting {@code dynamicQuadCount} and
+     * {@code handQuadCount} to {@code 0}.
+     */
+    public FrameTelemetryRecord(
+            long frameIndex,
+            DebugViewMode viewMode,
+            double frameIntervalMs,
+            double cpuTotalMs,
+            int measuredPassesMask,
+            double[] passTimingsMs,
+            int[] diagnosticCounters,
+            double gpuTotalMs,
+            double gpuSpanMs,
+            int viewportWidth,
+            int viewportHeight,
+            int residentSections,
+            int activeSectionSlotBound,
+            long stagingUploadBytes,
+            int pcieCopyCount,
+            int pcieReadbackCopyCount,
+            long pcieReadbackBytes,
+            boolean rasterCountersAvailable,
+            HardwareSnapshot hardwareSnapshot
+    ) {
+        this(frameIndex, viewMode, frameIntervalMs, cpuTotalMs, measuredPassesMask, passTimingsMs,
+                diagnosticCounters, gpuTotalMs, gpuSpanMs, viewportWidth, viewportHeight,
+                residentSections, activeSectionSlotBound, stagingUploadBytes, pcieCopyCount,
+                pcieReadbackCopyCount, pcieReadbackBytes, rasterCountersAvailable, hardwareSnapshot,
+                0, 0);
     }
 
     /**

@@ -235,20 +235,21 @@ final class DiagnosticsSpiBridge {
 
         Object foreignMode = convertEnumByName(rec.viewMode(), targetModeEnum);
         HardwareSnapshot hw = rec.hardwareSnapshot();
-        Object foreignHw = findRecordConstructor(targetHwClass, 17).newInstance(
+        Object foreignHw = findRecordConstructor(targetHwClass, 18).newInstance(
                 hw.gpuName(), hw.vendorId(), hw.architectureTier(), hw.vulkanApiVersion(),
                 hw.computeUnits(), hw.subgroupSize(), hw.maxSharedMemoryBytes(), hw.dedicatedVramBytes(),
                 hw.shaderBufferInt64Atomics(), hw.shaderSharedInt64Atomics(), hw.bindlessTextures(),
-                hw.subgroupSizeControl(), hw.microMaxPixels(), hw.microCutoutMaxPixels(),
+                hw.subgroupSizeControl(), hw.samplerFilterMinmax(), hw.microMaxPixels(), hw.microCutoutMaxPixels(),
                 hw.heavyTileChunkQuads(), hw.rasterBatchSize(), hw.translucentBatchSize());
 
-        return findRecordConstructor(targetRecordClass, 19).newInstance(
+        return findRecordConstructor(targetRecordClass, 21).newInstance(
                 rec.frameIndex(), foreignMode, rec.frameIntervalMs(), rec.cpuTotalMs(),
                 rec.measuredPassesMask(), rec.passTimingsMs(), rec.diagnosticCounters(),
                 rec.gpuTotalMs(), rec.gpuSpanMs(), rec.viewportWidth(), rec.viewportHeight(),
                 rec.residentSections(), rec.activeSectionSlotBound(), rec.stagingUploadBytes(),
                 rec.pcieCopyCount(), rec.pcieReadbackCopyCount(), rec.pcieReadbackBytes(),
-                rec.rasterCountersAvailable(), foreignHw);
+                rec.rasterCountersAvailable(), foreignHw,
+                rec.dynamicQuadCount(), rec.handQuadCount());
     }
 
     /**

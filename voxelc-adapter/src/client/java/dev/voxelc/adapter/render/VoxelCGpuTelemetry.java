@@ -397,13 +397,31 @@ final class VoxelCGpuTelemetry implements AutoCloseable {
             int residentSectionsValue,
             int dispatchedSlotBound,
             HardwareSnapshot liveHw) {
+        publishIfAttached(
+                frameIndex, mode, frameIntervalMs, cpuMs, viewportWidth, viewportHeight,
+                residentSectionsValue, dispatchedSlotBound, liveHw, 0, 0);
+    }
+
+    void publishIfAttached(
+            long frameIndex,
+            DebugViewMode mode,
+            double frameIntervalMs,
+            double cpuMs,
+            int viewportWidth,
+            int viewportHeight,
+            int residentSectionsValue,
+            int dispatchedSlotBound,
+            HardwareSnapshot liveHw,
+            int dynamicQuadCount,
+            int handQuadCount) {
         if (!DiagnosticsSpi.isAgentAttached()) {
             return;
         }
         DiagnosticsSpi.telemetrySink().recordFrame(buildTelemetryRecord(
                 frameIndex, mode, frameIntervalMs, cpuMs, viewportWidth, viewportHeight,
                 residentSectionsValue, dispatchedSlotBound, stagingUploadBytes(),
-                pcieCopyCount(), pcieReadbackCopyCount(), pcieReadbackBytes(), liveHw));
+                pcieCopyCount(), pcieReadbackCopyCount(), pcieReadbackBytes(), liveHw,
+                dynamicQuadCount, handQuadCount));
     }
 
     FrameTelemetryRecord buildTelemetryRecord(
@@ -420,6 +438,28 @@ final class VoxelCGpuTelemetry implements AutoCloseable {
             int pcieReadbackCopyCount,
             long pcieReadbackBytes,
             HardwareSnapshot liveHw) {
+        return buildTelemetryRecord(
+                frameIndex, mode, frameIntervalMs, cpuMs, viewportWidth, viewportHeight,
+                residentSectionsValue, dispatchedSlotBound, stagingUploadBytes,
+                pcieCopyCount, pcieReadbackCopyCount, pcieReadbackBytes, liveHw, 0, 0);
+    }
+
+    FrameTelemetryRecord buildTelemetryRecord(
+            long frameIndex,
+            DebugViewMode mode,
+            double frameIntervalMs,
+            double cpuMs,
+            int viewportWidth,
+            int viewportHeight,
+            int residentSectionsValue,
+            int dispatchedSlotBound,
+            long stagingUploadBytes,
+            int pcieCopyCount,
+            int pcieReadbackCopyCount,
+            long pcieReadbackBytes,
+            HardwareSnapshot liveHw,
+            int dynamicQuadCount,
+            int handQuadCount) {
         return new FrameTelemetryRecord(
                 frameIndex,
                 mode,
@@ -439,7 +479,9 @@ final class VoxelCGpuTelemetry implements AutoCloseable {
                 pcieReadbackCopyCount,
                 pcieReadbackBytes,
                 rasterCountersAvailable(),
-                liveHw
+                liveHw,
+                Math.max(0, dynamicQuadCount),
+                Math.max(0, handQuadCount)
         );
     }
 

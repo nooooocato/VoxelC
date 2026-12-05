@@ -380,7 +380,9 @@ final class LiveRendererCapabilitySession {
             long stagingUploadBytes,
             int pcieCopyCount,
             int pcieReadbackCopyCount,
-            long pcieReadbackBytes
+            long pcieReadbackBytes,
+            int dynamicQuadCount,
+            int handQuadCount
     ) {
         HardwareSnapshot liveHw = AdaptiveParameterSolver.resolveSnapshotForViewport(
                 lastHardwareSnapshot, viewportWidth, viewportHeight);
@@ -388,7 +390,8 @@ final class LiveRendererCapabilitySession {
         return gpuTelemetry.buildTelemetryRecord(
                 frameIndex, mode, frameIntervalMs, cpuMs, viewportWidth, viewportHeight,
                 residentSectionsValue, dispatchedSlotBound, stagingUploadBytes,
-                pcieCopyCount, pcieReadbackCopyCount, pcieReadbackBytes, liveHw);
+                pcieCopyCount, pcieReadbackCopyCount, pcieReadbackBytes, liveHw,
+                dynamicQuadCount, handQuadCount);
     }
 
     static void syncMinecraftRenderDistance(VoxelCControlController controller) {

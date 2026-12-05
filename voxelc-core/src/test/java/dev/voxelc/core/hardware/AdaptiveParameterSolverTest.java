@@ -39,6 +39,9 @@ class AdaptiveParameterSolverTest {
         assertEquals(128, snapshot.computeUnits());
         assertEquals(16, snapshot.rasterBatchSize());
         assertEquals(8, snapshot.translucentBatchSize());
+        assertEquals(vk.samplerFilterMinmax(), snapshot.samplerFilterMinmax());
+        HardwareSnapshot resized = AdaptiveParameterSolver.resolveSnapshotForViewport(snapshot, 1280, 720);
+        assertEquals(snapshot.samplerFilterMinmax(), resized.samplerFilterMinmax());
     }
 
     @Test

@@ -9,6 +9,7 @@ import dev.voxelc.adapter.world.BlockMaterialRegistry;
 import dev.voxelc.adapter.world.SectionCompileHooks;
 import dev.voxelc.adapter.world.TerrainCoordinator;
 import dev.voxelc.api.DebugViewMode;
+import dev.voxelc.api.DiagnosticsSpi;
 import dev.voxelc.api.host.HostGraphicsPort;
 import dev.voxelc.compiler.cache.ShaderArtifactCache;
 import dev.voxelc.core.VoxelCCore;
@@ -85,6 +86,8 @@ final class VoxelCGpuBridge implements AutoCloseable {
     private boolean loggedSkippedFrameWarning;
     private boolean loggedMissingMainTargetWarning;
     private int lastDispatchedSectionSlots;
+    private int lastDynamicQuadCount;
+    private int lastHandQuadCount;
 
     VoxelCGpuBridge() {
         this(new SectionCompileHooks(), new SkyAndCloudExtractor());
@@ -190,6 +193,7 @@ final class VoxelCGpuBridge implements AutoCloseable {
                     bundle.resolveFragDiffGlsl());
             activeBundle = bundle;
             activeStrategies = BackendStrategyBundle.assemble(bundle.backendProfile());
+            DiagnosticsSpi.shaderInspectionSink().publishCompileConfig(bundle.compileConfig());
             LOGGER.info("VoxelC {} VulkanComputePipelineSet (11 passes, bindlessSet1={}) & Renderpearl resolve pipelines.",
                     prebuilt != null ? "swapped pre-built" : "built",
                     bindlessLayout != 0L);
@@ -378,6 +382,7 @@ final class VoxelCGpuBridge implements AutoCloseable {
         }
         registrySync.endDynamicFrameAndUpload();
         final int dynamicQuadCount = registrySync.lastDynamicQuadCount();
+        this.lastDynamicQuadCount = dynamicQuadCount;
         long dynamicBufHandle = dynamicQuadRing != null
                 ? dynamicQuadRing.activeDeviceBufferHandle() : 0L;
         long bindlessSetHandle = bindlessDescriptorSet != null
@@ -488,13 +493,28 @@ final class VoxelCGpuBridge implements AutoCloseable {
         if (closed) {
             return;
         }
-        handAndSkyExecutor.executeHandSubFrame(
+        if (handAndSkyExecutor.executeHandSubFrame(
                 cmd, runtime, pipelines, resolveBridge,
                 dynamicQuadRing, bindlessDescriptorSet,
                 activeStrategies, mainTarget, diffCompare, frameIndex, mode, config, camFrame,
                 hudProjection, elapsedSeconds, viewportWidth, viewportHeight, heavyTileChunkQuads,
                 microMaxPixels, microCutoutMaxPixels, handQuadOffset, handQuadCount,
-                (pass, isStart) -> gpuTelemetry.recordPassTimestamp(cmd, frameIndex, pass, isStart));
+                (pass, isStart) -> gpuTelemetry.recordPassTimestamp(cmd, frameIndex, pass, isStart))) {
+            this.lastHandQuadCount = handQuadCount;
+        }
+    }
+
+    int lastDynamicQuadCount() {
+        return lastDynamicQuadCount;
+    }
+
+    int lastHandQuadCount() {
+        return lastHandQuadCount;
+    }
+
+    void resetPerFrameQuadCounts() {
+        lastDynamicQuadCount = 0;
+        lastHandQuadCount = 0;
     }
 
     int residentSections() {
@@ -553,6 +573,8 @@ final class VoxelCGpuBridge implements AutoCloseable {
         sectionSortOrder.reset();
         allocatedQuadSlots = 0;
         lastDispatchedSectionSlots = 0;
+        lastDynamicQuadCount = 0;
+        lastHandQuadCount = 0;
         uploadedMaterialVersion = -1;
         hiZPyramidPrimed = false;
         sectionUploadController.resetFirstUploadLog();
@@ -591,6 +613,8 @@ final class VoxelCGpuBridge implements AutoCloseable {
     public void close() {
         if (!closed) {
             closed = true;
+            lastDynamicQuadCount = 0;
+            lastHandQuadCount = 0;
             gpuTelemetry.close();
             if (resolveBridge != null) {
                 resolveBridge.close();

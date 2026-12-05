@@ -17,6 +17,7 @@ import java.util.Objects;
  * @param shaderSharedInt64Atomics whether optional 64-bit shared-memory atomics are enabled
  * @param bindlessTextures         whether Vulkan 1.2 bindless descriptor indexing is enabled
  * @param subgroupSizeControl      whether subgroup size control is enabled
+ * @param samplerFilterMinmax      whether Vulkan 1.2 {@code samplerFilterMinmax} reduction is enabled
  * @param microMaxPixels           adaptive opaque Nanite micro-quad pixel area threshold
  * @param microCutoutMaxPixels     adaptive cutout Nanite micro-quad pixel area threshold
  * @param heavyTileChunkQuads      adaptive heavy-tile split chunk size
@@ -36,6 +37,7 @@ public record HardwareSnapshot(
         boolean shaderSharedInt64Atomics,
         boolean bindlessTextures,
         boolean subgroupSizeControl,
+        boolean samplerFilterMinmax,
         int microMaxPixels,
         int microCutoutMaxPixels,
         int heavyTileChunkQuads,
@@ -59,6 +61,7 @@ public record HardwareSnapshot(
             false,
             false,
             false,
+            false,
             16,
             8,
             256,
@@ -70,5 +73,49 @@ public record HardwareSnapshot(
         Objects.requireNonNull(gpuName, "gpuName");
         Objects.requireNonNull(architectureTier, "architectureTier");
         Objects.requireNonNull(vulkanApiVersion, "vulkanApiVersion");
+    }
+
+    /**
+     * Backward-compatible 17-argument constructor defaulting {@code samplerFilterMinmax} to {@code false}.
+     */
+    public HardwareSnapshot(
+            String gpuName,
+            int vendorId,
+            String architectureTier,
+            String vulkanApiVersion,
+            int computeUnits,
+            int subgroupSize,
+            int maxSharedMemoryBytes,
+            long dedicatedVramBytes,
+            boolean shaderBufferInt64Atomics,
+            boolean shaderSharedInt64Atomics,
+            boolean bindlessTextures,
+            boolean subgroupSizeControl,
+            int microMaxPixels,
+            int microCutoutMaxPixels,
+            int heavyTileChunkQuads,
+            int rasterBatchSize,
+            int translucentBatchSize
+    ) {
+        this(
+                gpuName,
+                vendorId,
+                architectureTier,
+                vulkanApiVersion,
+                computeUnits,
+                subgroupSize,
+                maxSharedMemoryBytes,
+                dedicatedVramBytes,
+                shaderBufferInt64Atomics,
+                shaderSharedInt64Atomics,
+                bindlessTextures,
+                subgroupSizeControl,
+                false,
+                microMaxPixels,
+                microCutoutMaxPixels,
+                heavyTileChunkQuads,
+                rasterBatchSize,
+                translucentBatchSize
+        );
     }
 }

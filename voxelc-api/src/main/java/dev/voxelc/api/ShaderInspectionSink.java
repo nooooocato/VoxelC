@@ -29,4 +29,12 @@ public interface ShaderInspectionSink {
      */
     default void clearReports() {
     }
+
+    /**
+     * Publishes the effective compute pipeline compile configuration for observability parity.
+     *
+     * @param config resolved compile configuration
+     */
+    default void publishCompileConfig(PipelineCompileConfig config) {
+    }
 }

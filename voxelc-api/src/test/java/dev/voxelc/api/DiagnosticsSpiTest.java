@@ -288,6 +288,7 @@ class DiagnosticsSpiTest {
                     Enum.valueOf(fModeEnum.asSubclass(Enum.class), DebugViewMode.SHADED.name()));
             List<Object> publishedReports = new ArrayList<>();
             AtomicBoolean reportsCleared = new AtomicBoolean();
+            AtomicReference<Object> publishedCompileConfig = new AtomicReference<>();
 
             Object fSink = Proxy.newProxyInstance(childCl, new Class<?>[]{fSinkIface}, (_, m, args) -> switch (m.getName()) {
                 case "isEnabled" -> true;
@@ -324,6 +325,7 @@ class DiagnosticsSpiTest {
             Object fShaderSink = Proxy.newProxyInstance(childCl, new Class<?>[]{fShaderSinkIface}, (_, m, args) -> switch (m.getName()) {
                 case "publishReport" -> { publishedReports.add(args[0]); yield null; }
                 case "clearReports" -> { reportsCleared.set(true); yield null; }
+                case "publishCompileConfig" -> { publishedCompileConfig.set(args[0]); yield null; }
                 default -> null;
             });
 
@@ -372,7 +374,7 @@ class DiagnosticsSpiTest {
             assertEquals(Optional.of("isolated-child-agent"), DiagnosticsSpi.activeProviderId());
             assertTrue(providerAttached.get());
 
-            // 1. ForeignTelemetrySink (with 19-pass FrameTelemetryRecord + 17-component HardwareSnapshot)
+            // 1. ForeignTelemetrySink (with 19-pass, 21-component FrameTelemetryRecord + 18-component HardwareSnapshot)
             TelemetrySink sink = DiagnosticsSpi.telemetrySink();
             assertTrue(sink instanceof ForeignTelemetrySink);
             assertTrue(sink.isEnabled());
@@ -381,10 +383,14 @@ class DiagnosticsSpiTest {
             timings[18] = 0.19;
             int[] counters = new int[FrameTelemetryRecord.DIAGNOSTIC_COUNTER_COUNT];
             counters[4] = 9876;
+            HardwareSnapshot hwWithMinmax = new HardwareSnapshot(
+                    "NVIDIA GeForce RTX 4090", 0x10DE, "IMR_DISCRETE", "1.3.280",
+                    128, 32, 49152, 24L << 30, true, true, true, true, true,
+                    16, 8, 256, 16, 8);
             FrameTelemetryRecord rec = new FrameTelemetryRecord(
                     42L, DebugViewMode.SHADED, 8.33, 1.1, (1 << 17) | (1 << 18),
                     timings, counters, 2.2, 2.5, 1920, 1080, 64, 128,
-                    8192L, 3, 1, 80L, true, HardwareSnapshot.UNKNOWN);
+                    8192L, 3, 1, 80L, true, hwWithMinmax, 123, 45);
             sink.recordFrame(rec);
             sink.recordSpan("sky", 1234L);
             sink.recordCounter("uploads", 5L);
@@ -394,6 +400,10 @@ class DiagnosticsSpiTest {
             assertSame(childCl, foreignRec.getClass().getClassLoader());
             assertEquals(42L, foreignRec.getClass().getMethod("frameIndex").invoke(foreignRec));
             assertEquals(3, foreignRec.getClass().getMethod("pcieCopyCount").invoke(foreignRec));
+            assertEquals(123, foreignRec.getClass().getMethod("dynamicQuadCount").invoke(foreignRec));
+            assertEquals(45, foreignRec.getClass().getMethod("handQuadCount").invoke(foreignRec));
+            Object foreignHw = foreignRec.getClass().getMethod("hardwareSnapshot").invoke(foreignRec);
+            assertEquals(true, foreignHw.getClass().getMethod("samplerFilterMinmax").invoke(foreignHw));
             double[] foreignTimings = (double[]) foreignRec.getClass().getMethod("passTimingsMs").invoke(foreignRec);
             assertEquals(19, foreignTimings.length);
             assertEquals(0.42, foreignTimings[17], 1e-9);
@@ -454,9 +464,43 @@ class DiagnosticsSpiTest {
             shaderSink.clearReports();
             assertTrue(reportsCleared.get());
 
+            PipelineCompileConfig cfg = new PipelineCompileConfig(
+                    "IMR_SSBO_MINMAX",
+                    Map.of("RASTER_BATCH_SIZE", "12", "TRANSLUCENT_BATCH_SIZE", "4"),
+                    Map.of("kHeavyTileChunkQuads", "256"));
+            shaderSink.publishCompileConfig(cfg);
+            Object foreignCfg = publishedCompileConfig.get();
+            assertNotNull(foreignCfg);
+            assertSame(childCl, foreignCfg.getClass().getClassLoader());
+            assertEquals("IMR_SSBO_MINMAX", foreignCfg.getClass().getMethod("backendProfile").invoke(foreignCfg));
+            assertEquals(Map.of("RASTER_BATCH_SIZE", "12", "TRANSLUCENT_BATCH_SIZE", "4"),
+                    foreignCfg.getClass().getMethod("compileMacros").invoke(foreignCfg));
+            assertEquals(Map.of("kHeavyTileChunkQuads", "256"),
+                    foreignCfg.getClass().getMethod("specConstants").invoke(foreignCfg));
+
             // Detach crosses back cleanly
             DiagnosticsSpi.reset();
             assertTrue(providerDetached.get());
+        }
+    }
+
+    @Test
+    void foreignShaderInspectionSinkHandlesMissingPublishCompileConfigGracefully() {
+        Object legacySink = new LegacyForeignShaderSink();
+        ShaderInspectionSink adapted = new ForeignShaderInspectionSink(legacySink);
+        adapted.publishCompileConfig(new PipelineCompileConfig("BASELINE_SSBO", Map.of("A", "1"), Map.of()));
+        adapted.clearReports();
+        assertTrue(((LegacyForeignShaderSink) legacySink).cleared);
+    }
+
+    public static final class LegacyForeignShaderSink {
+        boolean cleared;
+
+        public void publishReport(PipelineExecutableReport report) {
+        }
+
+        public void clearReports() {
+            cleared = true;
         }
     }
 

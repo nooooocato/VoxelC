@@ -324,10 +324,14 @@ public final class VoxelCLiveRenderer implements AutoCloseable {
                 VoxelCClientMod.isDiffCompareActive(controller.viewMode(), controller.config()),
                 isTerrainReadyForTakeover(), wasVanillaCompileShortCircuited, controller::rebuildSections);
         int dispatchedSlotBound = activeMode.isEnabled() ? gpuBridge.lastDispatchedSectionSlots() : residentSections;
+        int dynamicQuadCount = activeMode.isEnabled() ? gpuBridge.lastDynamicQuadCount() : 0;
+        int handQuadCount = activeMode.isEnabled() ? gpuBridge.lastHandQuadCount() : 0;
         gpuBridge.telemetry().publishIfAttached(frameIndex, activeMode, frameIntervalMs, cpuMs,
                 viewportWidth, viewportHeight, residentSections, dispatchedSlotBound,
                 AdaptiveParameterSolver.resolveSnapshotForViewport(
-                        capabilitySession.lastHardwareSnapshot(), viewportWidth, viewportHeight));
+                        capabilitySession.lastHardwareSnapshot(), viewportWidth, viewportHeight),
+                dynamicQuadCount, handQuadCount);
+        gpuBridge.resetPerFrameQuadCounts();
     }
 
     /**
@@ -574,7 +578,8 @@ public final class VoxelCLiveRenderer implements AutoCloseable {
         return capabilitySession.buildTelemetryRecord(
                 frameIndex, gpuBridge.telemetry(), mode, frameIntervalMs, cpuMs,
                 viewportWidth, viewportHeight, residentSectionsValue, gpuBridge.lastDispatchedSectionSlots(),
-                stagingUploadBytes, pcieCopyCount, pcieReadbackCopyCount, pcieReadbackBytes);
+                stagingUploadBytes, pcieCopyCount, pcieReadbackCopyCount, pcieReadbackBytes,
+                gpuBridge.lastDynamicQuadCount(), gpuBridge.lastHandQuadCount());
     }
 
     @Override

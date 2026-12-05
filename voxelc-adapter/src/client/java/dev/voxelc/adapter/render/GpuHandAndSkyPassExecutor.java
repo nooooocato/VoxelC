@@ -86,7 +86,7 @@ final class GpuHandAndSkyPassExecutor {
         return skyCloudUniformsBuf;
     }
 
-    void executeHandSubFrame(
+    boolean executeHandSubFrame(
             VkCommandBuffer cmd,
             VmaVulkanRuntime runtime,
             VulkanComputePipelineSet pipelines,
@@ -118,11 +118,11 @@ final class GpuHandAndSkyPassExecutor {
                 || camFrame == null
                 || mainTarget == null
                 || !VulkanFrameExecutor.shouldRecordMode(mode)) {
-            return;
+            return false;
         }
         ViewportResourceSet vr = runtime.viewportResources();
         if (vr == null) {
-            return;
+            return false;
         }
         if (!vr.hasInternalOverlayImages() && !resolveBridge.hasDirectLdrTarget()) {
             vr = runtime.ensureInternalOverlayTargets();
@@ -194,5 +194,6 @@ final class GpuHandAndSkyPassExecutor {
                     "VoxelC first FIRST_PERSON_HAND sub-frame resolved (offset={}, count={}, hasHudProj={}, diffCompare={}).",
                     handQuadOffset, handQuadCount, hudProjection != null, diffCompare);
         }
+        return true;
     }
 }

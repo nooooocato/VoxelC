@@ -106,5 +106,9 @@ final class ShaderPipelineManagerTest {
         assertEquals("0", macros.get("USE_SHARED_INT64_ATOMICS"));
         assertFalse(macros.containsKey("MICRO_MAX_PIXELS"));
         assertFalse(macros.containsKey("HEAVY_TILE_CHUNK_QUADS"));
+        assertEquals(BackendProfile.IMR_SSBO_MINMAX,
+                ShaderPipelineManager.clampToSupportedLiveProfile(BackendProfile.IMR_MODERN_FP16));
+        assertEquals(BackendProfile.TBDR_LOW_BANDWIDTH,
+                ShaderPipelineManager.clampToSupportedLiveProfile(BackendProfile.TBDR_LOW_BANDWIDTH));
     }
 }

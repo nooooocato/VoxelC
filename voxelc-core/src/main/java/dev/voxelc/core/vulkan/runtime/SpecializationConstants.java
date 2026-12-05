@@ -7,6 +7,9 @@ import org.lwjgl.vulkan.VkSpecializationMapEntry;
 
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
+import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.Map;
 
 /**
  * Tier B Vulkan Specialization Constants for scalar compute-pipeline tuning knobs
@@ -173,5 +176,21 @@ public record SpecializationConstants(
         return VkSpecializationInfo.calloc(stack)
                 .pMapEntries(entries)
                 .pData(data);
+    }
+
+    /**
+     * Returns an immutable key-value metadata map reflecting all Tier B specialization constants.
+     *
+     * @return immutable metadata map
+     */
+    public Map<String, String> toMetadataMap() {
+        Map<String, String> meta = new LinkedHashMap<>(6);
+        meta.put("kHeavyTileChunkQuads", Integer.toString(heavyTileChunkQuads));
+        meta.put("kEnableCutoutAlphaMask", enableCutoutAlphaMask ? "1" : "0");
+        meta.put("kEnableTileLights", enableTileLights ? "1" : "0");
+        meta.put("kEnableDiagCounters", enableDiagCounters ? "1" : "0");
+        meta.put("kEnableTierATextures", enableTierATextures ? "1" : "0");
+        meta.put("kEnableStaticBindless", enableStaticBindless ? "1" : "0");
+        return Collections.unmodifiableMap(meta);
     }
 }

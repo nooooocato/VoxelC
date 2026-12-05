@@ -81,6 +81,15 @@ class SpecializationConstantsTest {
         assertTrue(SpecializationConstants.from(HardwareSnapshot.UNKNOWN, true, false, true).enableDiagCounters());
         assertFalse(SpecializationConstants.from(HardwareSnapshot.UNKNOWN, true, false, true).enableTierATextures());
         assertFalse(SpecializationConstants.from(HardwareSnapshot.UNKNOWN, true, false, true).enableStaticBindless());
+        assertEquals(
+                java.util.Map.of(
+                        "kHeavyTileChunkQuads", "512",
+                        "kEnableCutoutAlphaMask", "1",
+                        "kEnableTileLights", "0",
+                        "kEnableDiagCounters", "1",
+                        "kEnableTierATextures", "1",
+                        "kEnableStaticBindless", "1"),
+                constants.toMetadataMap());
     }
 
     @Test

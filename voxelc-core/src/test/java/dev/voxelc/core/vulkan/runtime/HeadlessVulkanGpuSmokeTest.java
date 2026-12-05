@@ -6,17 +6,24 @@ import dev.voxelc.api.DiagnosticsProvider;
 import dev.voxelc.api.DiagnosticsSpi;
 import dev.voxelc.api.DriverIsaMetrics;
 import dev.voxelc.api.GpuOccupancyModel;
+import dev.voxelc.api.HardwareSnapshot;
+import dev.voxelc.api.PipelineCompileConfig;
 import dev.voxelc.api.PipelineExecutableReport;
 import dev.voxelc.api.ShaderInspectionSink;
 import dev.voxelc.compiler.api.CompileRequest;
-import dev.voxelc.compiler.api.CompiledArtifact;
 import dev.voxelc.compiler.api.ShaderCompileOptions;
 import dev.voxelc.compiler.api.ShaderCompilerBackend;
 import dev.voxelc.compiler.api.ShaderStage;
 import dev.voxelc.compiler.api.VirtualShaderOverlay;
 import dev.voxelc.testutil.SharedTestShaderCompiler;
-import dev.voxelc.core.hardware.BackendConfigGenerator;
+import dev.voxelc.core.hardware.AdaptiveParameterSolver;
 import dev.voxelc.core.hardware.BackendProfile;
+import dev.voxelc.core.hardware.CapabilityEvaluator;
+import dev.voxelc.core.hardware.GpuArchitectureTier;
+import dev.voxelc.core.hardware.OpenClDeviceInfo;
+import dev.voxelc.core.hardware.OpenClDeviceProber;
+import dev.voxelc.core.hardware.VulkanOpenClDeviceMatcher;
+import dev.voxelc.core.hardware.VulkanPhysicalDeviceInfo;
 import dev.voxelc.core.hardware.VulkanPhysicalDeviceProber;
 import dev.voxelc.core.layout.FrameUniformsLayout;
 import dev.voxelc.core.layout.ShadingUniformsLayout;
@@ -83,8 +90,11 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -188,40 +198,75 @@ final class HeadlessVulkanGpuSmokeTest {
                     "Physical device " + gpu.name + " lacks required Vulkan 1.2 VoxelC features");
 
             device = createLogicalDevice(gpu, stack);
+            VulkanPhysicalDeviceInfo vkInfo = VulkanPhysicalDeviceProber.probe(
+                    gpu.device,
+                    true,
+                    true,
+                    gpu.shaderSharedInt64Atomics,
+                    true,
+                    gpu.subgroupSizeControl);
+            List<OpenClDeviceInfo> clDevices = OpenClDeviceProber.probeGpuDevices();
+            VulkanOpenClDeviceMatcher.MatchResult clMatch = VulkanOpenClDeviceMatcher.match(vkInfo, clDevices);
+            AdaptiveParameterSolver.SolvedParameters solved =
+                    AdaptiveParameterSolver.solve(vkInfo, clMatch.matchedDevice());
+            HardwareSnapshot hwSnapshot = solved.toHardwareSnapshot(vkInfo);
+            GpuArchitectureTier archTier = GpuArchitectureTier.classify(
+                    vkInfo.vendorId(), vkInfo.deviceType(), vkInfo.deviceName());
+            boolean fastHalf = AdaptiveParameterSolver.supportsFastHalf(vkInfo, vkInfo.shaderFloat16());
+            boolean imageInt64Atomics = VulkanPhysicalDeviceProber.supportsShaderImageInt64Atomics(
+                    vkInfo.extensions(), false, archTier);
+            CapabilityEvaluator.CapabilityDecision decision = CapabilityEvaluator.evaluate(
+                    CapabilityEvaluator.CapabilityInput.builder()
+                            .enabledByUser(true)
+                            .vulkanBackendAvailable(true)
+                            .shaderInt64(true)
+                            .shaderBufferInt64Atomics(true)
+                            .shaderSharedInt64Atomics(vkInfo.shaderSharedInt64Atomics())
+                            .bindlessTextures(vkInfo.bindlessTextures())
+                            .subgroupSizeControl(vkInfo.subgroupSizeControl())
+                            .samplerFilterMinmax(vkInfo.samplerFilterMinmax())
+                            .fastHalf(fastHalf)
+                            .architectureTier(archTier)
+                            .imageInt64Atomics(imageInt64Atomics)
+                            .r32SfloatStorageImage(vkInfo.r32SfloatStorageImage())
+                            .build());
+            assertTrue(decision.isActive(), "Expected ACTIVE capability decision, got: " + decision.reason());
+
+            ComputePipelineCompilePlan primaryPlan = ComputePipelineCompilePlan.resolve(
+                    hwSnapshot,
+                    decision.backendProfile(),
+                    decision.shaderSharedInt64Atomics(),
+                    true,
+                    false,
+                    false);
+            BackendProfile activeProfile = primaryPlan.backendProfile();
             GpuOccupancyModel.ArchProfile archProfile = GpuOccupancyModel.inferProfile(
-                    gpu.name, gpu.vendorId, gpu.minSubgroupSize, gpu.maxSharedMemoryBytes);
+                    hwSnapshot.gpuName(),
+                    hwSnapshot.vendorId(),
+                    vkInfo.minSubgroupSize() > 0 ? vkInfo.minSubgroupSize() : vkInfo.subgroupSize(),
+                    hwSnapshot.maxSharedMemoryBytes());
 
-            boolean wave32Ok = VulkanPhysicalDeviceProber.supportsSubgroupSize32(
-                    gpu.minSubgroupSize, gpu.maxSubgroupSize, gpu.subgroupSizeControl);
-            BackendProfile activeProfile = (gpu.samplerFilterMinmax && wave32Ok)
-                    ? BackendProfile.IMR_SSBO_MINMAX
-                    : BackendProfile.BASELINE_SSBO;
+            AtomicReference<PipelineCompileConfig> publishedCompileConfig = new AtomicReference<>();
+            DiagnosticsSpi.registerProvider(new SmokeDiagnosticsProvider(isaReports, publishedCompileConfig));
+            PipelineCompileConfig expectedApiConfig = primaryPlan.toApiConfig();
+            DiagnosticsSpi.shaderInspectionSink().publishCompileConfig(expectedApiConfig);
+            assertEquals(expectedApiConfig, publishedCompileConfig.get());
 
-            DiagnosticsSpi.registerProvider(new SmokeDiagnosticsProvider(isaReports));
-
-            Map<ComputePassId, byte[]> spirvByPass = new EnumMap<>(ComputePassId.class);
-            VirtualShaderOverlay overlay = BackendConfigGenerator.generateOverlay(activeProfile);
-            String liveTranslucentBatch = gpu.maxSharedMemoryBytes >= 49_152 ? "8" : "4";
-            byte[] diagTranslucentSpirv;
+            Map<ComputePassId, byte[]> spirvByPass;
+            Map<ComputePassId, byte[]> baselineDiagSpirvByPass;
+            ComputePipelineCompilePlan baselineDiagPlan = ComputePipelineCompilePlan.resolve(
+                    hwSnapshot,
+                    BackendProfile.BASELINE_SSBO,
+                    decision.shaderSharedInt64Atomics(),
+                    true,
+                    false,
+                    true);
             try (ShaderCompilerBackend compiler = SharedTestShaderCompiler.backend()) {
-                for (ComputePassId pass : ComputePassId.values()) {
-                    String mod = pass.shaderPath().endsWith(".slang")
-                            ? pass.shaderPath().substring(0, pass.shaderPath().length() - ".slang".length())
-                            : pass.shaderPath();
-                    Map<String, String> macros = new java.util.HashMap<>(pass.compileMacros());
-                    macros.put("TRANSLUCENT_BATCH_SIZE", liveTranslucentBatch);
-                    CompiledArtifact artifact = compiler.compile(CompileRequest.classpath(
-                            mod, pass.entryPoint(), ShaderStage.COMPUTE,
-                            ShaderCompileOptions.spirv15(macros, overlay)));
-                    spirvByPass.put(pass, artifact.bytecode());
-                }
-                VirtualShaderOverlay diagOverlay = BackendConfigGenerator.generateOverlay(BackendProfile.BASELINE_SSBO);
-                Map<String, String> diagMacros = Map.of("TRANSLUCENT_BATCH_SIZE", liveTranslucentBatch);
-                diagTranslucentSpirv = compiler.compile(CompileRequest.classpath(
-                        "passes/raster_translucent",
-                        ComputePassId.RASTER_TRANSLUCENT.entryPoint(),
-                        ShaderStage.COMPUTE,
-                        ShaderCompileOptions.spirv15(diagMacros, diagOverlay))).bytecode();
+                spirvByPass = compileAllComputePasses(compiler, primaryPlan);
+                baselineDiagSpirvByPass = baselineDiagPlan.backendProfile() == primaryPlan.backendProfile()
+                        && baselineDiagPlan.computeMacros().equals(primaryPlan.computeMacros())
+                        ? spirvByPass
+                        : compileAllComputePasses(compiler, baselineDiagPlan);
             }
 
             bindless = new VulkanBindlessDescriptorSet(device);
@@ -231,7 +276,10 @@ final class HeadlessVulkanGpuSmokeTest {
                     bindless.descriptorSetLayout(),
                     gpu.subgroupSizeControl,
                     gpu.minSubgroupSize,
-                    gpu.maxSubgroupSize);
+                    gpu.maxSubgroupSize,
+                    null,
+                    null,
+                    primaryPlan.specializationConstants());
 
             for (ComputePassId pass : ComputePassId.values()) {
                 VulkanComputePipelineSet.PassPipeline pp = pipelineSet.get(pass);
@@ -256,32 +304,14 @@ final class HeadlessVulkanGpuSmokeTest {
                     decodedIsa.add(new IsaRow(m, occ));
                 }
 
-                // Verify live-client BASELINE_SSBO + kEnableDiagCounters=1 ISA (mirrors runClientVvl/runClientWithAgent).
-                Map<ComputePassId, byte[]> diagSpirvByPass = new EnumMap<>(spirvByPass);
-                diagSpirvByPass.put(ComputePassId.RASTER_TRANSLUCENT, diagTranslucentSpirv);
-                isaReports.clear();
-                try (VulkanComputePipelineSet diagCheckSet = new VulkanComputePipelineSet(
-                        device,
-                        diagSpirvByPass,
-                        bindless.descriptorSetLayout(),
-                        gpu.subgroupSizeControl,
-                        gpu.minSubgroupSize,
-                        gpu.maxSubgroupSize,
-                        null,
-                        null,
-                        new SpecializationConstants(256, true, false, true))) {
-                    assertNotEquals(0L, diagCheckSet.get(ComputePassId.RASTER_TRANSLUCENT).pipeline());
-                }
-                for (PipelineExecutableReport report : isaReports) {
-                    DriverIsaMetrics m = DriverIsaMetrics.fromReport(report);
-                    assertFalse(m.hasSpillOrScratchViolation(archProfile),
-                            "Diag-profile driver spill/scratch violation for " + m.passName()
-                                    + ": lmem=" + m.localMemoryBytes() + " B, spill=" + m.explicitSpillBytes()
-                                    + " B, spillInstr=" + m.spillInstructionCount()
-                                    + ", baseline=" + DriverIsaMetrics.maxAllowedLocalScratchBytes(m.passName(), archProfile) + " B");
-                    assertFalse(m.hasSgprHardViolation(archProfile),
-                            "Diag-profile driver SGPR hard cap violation for " + m.passName() + ": sgprs=" + m.sgprs());
-                }
+                // Verify live-profile + kEnableDiagCounters=1 ISA across all passes.
+                ComputePipelineCompilePlan liveDiagPlan = primaryPlan.withDiagCounters(true);
+                verifyDiagIsaSet(device, spirvByPass, bindless.descriptorSetLayout(), gpu,
+                        archProfile, liveDiagPlan, isaReports, "LiveDiag(" + liveDiagPlan.backendProfile() + ")");
+
+                // Verify golden BASELINE_SSBO + kEnableDiagCounters=1 ISA across all passes.
+                verifyDiagIsaSet(device, baselineDiagSpirvByPass, bindless.descriptorSetLayout(), gpu,
+                        archProfile, baselineDiagPlan, isaReports, "BaselineDiag(BASELINE_SSBO)");
             }
 
             runtime = new VmaVulkanRuntime(device);
@@ -361,7 +391,8 @@ final class HeadlessVulkanGpuSmokeTest {
             assertEquals(0, vmaStats.total().statistics().allocationCount(), "Leaked VMA allocations");
             assertEquals(0L, vmaStats.total().statistics().allocationBytes(), "Leaked VMA bytes");
 
-            writeSmokeReport(gpu, archProfile, activeProfile, hasVvl, vvlErrors, submitStatus, decodedIsa, vmaStats);
+            writeSmokeReport(gpu, vkInfo, hwSnapshot, archProfile, primaryPlan,
+                    hasVvl, vvlErrors, submitStatus, decodedIsa, vmaStats);
             assertTrue(vvlErrors.isEmpty(), "Vulkan Validation Layer errors:\n  " + String.join("\n  ", vvlErrors));
         } finally {
             DiagnosticsSpi.reset();
@@ -633,20 +664,86 @@ final class HeadlessVulkanGpuSmokeTest {
         return buf;
     }
 
-    private static void writeSmokeReport(
+    private static Map<ComputePassId, byte[]> compileAllComputePasses(
+            ShaderCompilerBackend compiler,
+            ComputePipelineCompilePlan plan
+    ) {
+        Map<ComputePassId, byte[]> spirvByPass = new EnumMap<>(ComputePassId.class);
+        VirtualShaderOverlay overlay = plan.backendOverlay();
+        for (ComputePassId pass : ComputePassId.values()) {
+            String mod = pass.shaderPath().endsWith(".slang")
+                    ? pass.shaderPath().substring(0, pass.shaderPath().length() - ".slang".length())
+                    : pass.shaderPath();
+            byte[] spirv = compiler.compile(CompileRequest.classpath(
+                    mod,
+                    pass.entryPoint(),
+                    ShaderStage.COMPUTE,
+                    ShaderCompileOptions.spirv15(plan.macrosForPass(pass), overlay))).bytecode();
+            spirvByPass.put(pass, spirv);
+        }
+        return spirvByPass;
+    }
+
+    private static void verifyDiagIsaSet(
+            VkDevice device,
+            Map<ComputePassId, byte[]> spirvByPass,
+            long bindlessLayout,
             SelectedGpu gpu,
             GpuOccupancyModel.ArchProfile archProfile,
-            BackendProfile activeProfile,
+            ComputePipelineCompilePlan diagPlan,
+            List<PipelineExecutableReport> isaReports,
+            String label
+    ) {
+        isaReports.clear();
+        try (VulkanComputePipelineSet diagCheckSet = new VulkanComputePipelineSet(
+                device,
+                spirvByPass,
+                bindlessLayout,
+                gpu.subgroupSizeControl,
+                gpu.minSubgroupSize,
+                gpu.maxSubgroupSize,
+                null,
+                null,
+                diagPlan.specializationConstants())) {
+            for (ComputePassId pass : ComputePassId.values()) {
+                assertNotEquals(0L, diagCheckSet.get(pass).pipeline(),
+                        label + " null VkPipeline for " + pass);
+            }
+        }
+        assertFalse(isaReports.isEmpty(), label + " expected ISA reports");
+        for (PipelineExecutableReport report : isaReports) {
+            DriverIsaMetrics m = DriverIsaMetrics.fromReport(report);
+            assertFalse(m.hasSpillOrScratchViolation(archProfile),
+                    label + " driver spill/scratch violation for " + m.passName()
+                            + ": lmem=" + m.localMemoryBytes() + " B, spill=" + m.explicitSpillBytes()
+                            + " B, spillInstr=" + m.spillInstructionCount()
+                            + ", baseline=" + DriverIsaMetrics.maxAllowedLocalScratchBytes(m.passName(), archProfile) + " B");
+            assertFalse(m.hasSgprHardViolation(archProfile),
+                    label + " driver SGPR hard cap violation for " + m.passName() + ": sgprs=" + m.sgprs());
+        }
+    }
+
+    private static void writeSmokeReport(
+            SelectedGpu gpu,
+            VulkanPhysicalDeviceInfo vkInfo,
+            HardwareSnapshot hwSnapshot,
+            GpuOccupancyModel.ArchProfile archProfile,
+            ComputePipelineCompilePlan compilePlan,
             boolean hasVvl,
             List<String> vvlErrors,
             String submitStatus,
             List<IsaRow> rows,
             VmaTotalStatistics vmaStats
     ) throws Exception {
+        PipelineCompileConfig compileConfig = compilePlan.toApiConfig();
         StringBuilder md = new StringBuilder();
         md.append("# Headless Vulkan GPU Smoke Report\n\n");
-        md.append("- **GPU**: `").append(gpu.name).append("` (Arch: `").append(archProfile.id())
-                .append("`, BackendProfile: `").append(activeProfile.name()).append("`)\n");
+        md.append("- **GPU**: `").append(vkInfo.deviceName()).append("` (Arch: `").append(archProfile.id())
+                .append("`, BackendProfile: `").append(compileConfig.backendProfile()).append("`)\n");
+        md.append("- **Effective Compile Config**: `BackendProfile=").append(compileConfig.backendProfile())
+                .append("`, `samplerFilterMinmax=").append(hwSnapshot.samplerFilterMinmax())
+                .append("`, `compileMacros=").append(new TreeMap<>(compileConfig.compileMacros()))
+                .append("`, `specConstants=").append(new TreeMap<>(compileConfig.specConstants())).append("`\n");
         md.append("- **Vulkan API**: Instance `1.2` baseline (Device driver `")
                 .append(VK10.VK_API_VERSION_MAJOR(gpu.apiVersion))
                 .append('.').append(VK10.VK_API_VERSION_MINOR(gpu.apiVersion))
@@ -763,6 +860,7 @@ final class HeadlessVulkanGpuSmokeTest {
             boolean isaOk = hasIsaExt && isaF != null && isaF.pipelineExecutableInfo();
             boolean samplerMinmaxOk = VulkanPhysicalDeviceProber.supportsSamplerFilterMinmax(
                     props.apiVersion(), exts, vk12F.samplerFilterMinmax());
+            boolean sharedInt64Ok = vk12F.shaderSharedInt64Atomics();
 
             int minSg = 32;
             int maxSg = 32;
@@ -783,7 +881,7 @@ final class HeadlessVulkanGpuSmokeTest {
             SelectedGpu candidate = new SelectedGpu(
                     pd, props.deviceNameString(), props.vendorID(), props.apiVersion(), props.deviceType(),
                     props.limits().maxComputeSharedMemorySize(), qChoice.familyIndex, qChoice.hasGraphics,
-                    coreOk, sync2ExtOk, subgroupOk, isaOk, samplerMinmaxOk, minSg, maxSg);
+                    coreOk, sync2ExtOk, subgroupOk, isaOk, samplerMinmaxOk, sharedInt64Ok, minSg, maxSg);
             boolean discrete = props.deviceType() == VK10.VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU;
             if (best == null
                     || (candidate.supportsCoreVoxelCFeatures && !best.supportsCoreVoxelCFeatures)
@@ -826,6 +924,7 @@ final class HeadlessVulkanGpuSmokeTest {
         VkPhysicalDeviceVulkan12Features vk12 = VkPhysicalDeviceVulkan12Features.calloc(stack)
                 .sType(VK12.VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES)
                 .shaderBufferInt64Atomics(true)
+                .shaderSharedInt64Atomics(gpu.shaderSharedInt64Atomics)
                 .descriptorBindingPartiallyBound(true)
                 .descriptorBindingSampledImageUpdateAfterBind(true)
                 .runtimeDescriptorArray(true)
@@ -950,6 +1049,7 @@ final class HeadlessVulkanGpuSmokeTest {
             boolean subgroupSizeControl,
             boolean pipelineExecutableProps,
             boolean samplerFilterMinmax,
+            boolean shaderSharedInt64Atomics,
             int minSubgroupSize,
             int maxSubgroupSize
     ) {
@@ -957,9 +1057,13 @@ final class HeadlessVulkanGpuSmokeTest {
 
     private static final class SmokeDiagnosticsProvider implements DiagnosticsProvider {
         private final List<PipelineExecutableReport> sink;
+        private final AtomicReference<PipelineCompileConfig> compileConfigRef;
 
-        private SmokeDiagnosticsProvider(List<PipelineExecutableReport> sink) {
+        private SmokeDiagnosticsProvider(
+                List<PipelineExecutableReport> sink,
+                AtomicReference<PipelineCompileConfig> compileConfigRef) {
             this.sink = sink;
+            this.compileConfigRef = compileConfigRef;
         }
 
         @Override
@@ -985,6 +1089,11 @@ final class HeadlessVulkanGpuSmokeTest {
                 @Override
                 public void clearReports() {
                     sink.clear();
+                }
+
+                @Override
+                public void publishCompileConfig(PipelineCompileConfig config) {
+                    compileConfigRef.set(config);
                 }
             };
         }

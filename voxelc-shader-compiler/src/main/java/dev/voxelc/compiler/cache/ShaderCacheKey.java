@@ -16,18 +16,20 @@ import java.util.TreeMap;
  *
  * <p>Includes {@code compilerBuildTag}, {@code target}, {@code profile}, {@code capabilities},
  * {@code defines}, {@code sourceDigest}, {@code overlayDigest}, {@code gpuIdentity},
- * {@code moduleName}, and {@code entryPoint}.
+ * {@code moduleName}, {@code entryPoint}, {@code optimizationLevel}, and {@code matrixLayout}.
  *
- * @param compilerBuildTag compiler build tag
- * @param target           compilation target name (e.g. {@code SPIRV})
- * @param profile          target profile (e.g. {@code spirv_1_5})
- * @param capabilities     compiler capability atoms in canonical order
- * @param defines          preprocessor defines, normalized to sorted-key order
- * @param sourceDigest     lowercase hex SHA-256 over the base shader sources
- * @param overlayDigest    lowercase hex SHA-256 over any virtual overlay sources
- * @param gpuIdentity      stable GPU/driver identity string
- * @param moduleName       classpath-relative module name (e.g. {@code "resolve"})
- * @param entryPoint       entry point function the artifact was built from
+ * @param compilerBuildTag  compiler build tag
+ * @param target            compilation target name (e.g. {@code SPIRV})
+ * @param profile           target profile (e.g. {@code spirv_1_5})
+ * @param capabilities      compiler capability atoms in canonical order
+ * @param defines           preprocessor defines, normalized to sorted-key order
+ * @param sourceDigest      lowercase hex SHA-256 over the base shader sources
+ * @param overlayDigest     lowercase hex SHA-256 over any virtual overlay sources
+ * @param gpuIdentity       stable GPU/driver identity string
+ * @param moduleName        classpath-relative module name (e.g. {@code "resolve"})
+ * @param entryPoint        entry point function the artifact was built from
+ * @param optimizationLevel compiler optimization level (e.g. {@code DEFAULT})
+ * @param matrixLayout      compiler matrix layout (e.g. {@code COLUMN_MAJOR})
  */
 public record ShaderCacheKey(
         String compilerBuildTag,
@@ -39,10 +41,12 @@ public record ShaderCacheKey(
         String overlayDigest,
         String gpuIdentity,
         String moduleName,
-        String entryPoint) {
+        String entryPoint,
+        String optimizationLevel,
+        String matrixLayout) {
 
-    /** Version of the on-disk artifact format; bumped to 3 for capabilities + virtual overlay digest. */
-    public static final int SCHEMA_VERSION = 3;
+    /** Version of the on-disk artifact format; bumped to 4 for optimization level + matrix layout + SHA-256 payload digest. */
+    public static final int SCHEMA_VERSION = 4;
 
     public ShaderCacheKey {
         compilerBuildTag = requireText("compilerBuildTag", compilerBuildTag);
@@ -56,10 +60,57 @@ public record ShaderCacheKey(
         gpuIdentity = requireText("gpuIdentity", gpuIdentity);
         moduleName = requireText("moduleName", moduleName);
         entryPoint = requireText("entryPoint", entryPoint);
+        optimizationLevel = requireText("optimizationLevel", optimizationLevel);
+        matrixLayout = requireText("matrixLayout", matrixLayout);
     }
 
     /**
-     * Builds a key for one compiled artifact.
+     * Builds a key for one compiled artifact including optimization level and matrix layout.
+     *
+     * @param compilerBuildTag  compiler build tag
+     * @param target            compilation target name
+     * @param profile           target profile
+     * @param capabilities      compiler capability atoms
+     * @param defines           preprocessor defines
+     * @param sourceDigest      lowercase hex SHA-256 over base shader sources
+     * @param overlayDigest     lowercase hex SHA-256 over virtual overlay sources
+     * @param gpuIdentity       stable GPU/driver identity string
+     * @param moduleName        classpath-relative module name
+     * @param entryPoint        entry point function name
+     * @param optimizationLevel compiler optimization level name
+     * @param matrixLayout      compiler matrix layout name
+     * @return immutable cache key
+     */
+    public static ShaderCacheKey forArtifact(
+            String compilerBuildTag,
+            String target,
+            String profile,
+            List<String> capabilities,
+            Map<String, String> defines,
+            String sourceDigest,
+            String overlayDigest,
+            String gpuIdentity,
+            String moduleName,
+            String entryPoint,
+            String optimizationLevel,
+            String matrixLayout) {
+        return new ShaderCacheKey(
+                compilerBuildTag,
+                target,
+                profile,
+                capabilities,
+                defines,
+                sourceDigest,
+                overlayDigest,
+                gpuIdentity,
+                moduleName,
+                entryPoint,
+                optimizationLevel,
+                matrixLayout);
+    }
+
+    /**
+     * Builds a key for one compiled artifact with default optimization level and matrix layout.
      *
      * @param compilerBuildTag compiler build tag
      * @param target           compilation target name
@@ -84,7 +135,7 @@ public record ShaderCacheKey(
             String gpuIdentity,
             String moduleName,
             String entryPoint) {
-        return new ShaderCacheKey(
+        return forArtifact(
                 compilerBuildTag,
                 target,
                 profile,
@@ -94,7 +145,9 @@ public record ShaderCacheKey(
                 overlayDigest,
                 gpuIdentity,
                 moduleName,
-                entryPoint);
+                entryPoint,
+                "DEFAULT",
+                "COLUMN_MAJOR");
     }
 
     /**
@@ -149,6 +202,8 @@ public record ShaderCacheKey(
         sb.append("|overlay=").append(overlayDigest);
         sb.append("|module=").append(moduleName);
         sb.append("|entry=").append(entryPoint);
+        sb.append("|opt=").append(optimizationLevel);
+        sb.append("|matrix=").append(matrixLayout);
         sb.append("|defines=");
         boolean first = true;
         for (Map.Entry<String, String> entry : defines.entrySet()) {

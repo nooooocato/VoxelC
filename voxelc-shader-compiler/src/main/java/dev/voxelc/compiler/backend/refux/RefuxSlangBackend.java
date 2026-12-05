@@ -21,15 +21,22 @@ import io.github.refux.slang.Stage;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Queue;
+import java.util.Set;
 import java.util.TreeMap;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * {@link ShaderCompilerBackend} implementation backed by {@code io.github.refux:slang-java}.
@@ -41,6 +48,11 @@ public final class RefuxSlangBackend implements ShaderCompilerBackend {
     /** Name of the single compilation worker thread (upstream native thread-safety limit). */
     public static final String COMPILER_THREAD_NAME = "VoxelC-Slang-Parallel";
 
+    private static final Pattern SLANG_IMPORT_PATTERN =
+            Pattern.compile("(?m)^\\s*import\\s+([A-Za-z0-9_./]+)\\s*;");
+    private static final Pattern SLANG_INCLUDE_PATTERN =
+            Pattern.compile("(?m)^\\s*#include\\s+\"([^\"]+)\"");
+
     private final GlobalSession globalSession;
     private final ClassLoader classLoader;
     private final String resourceRoot;
@@ -48,7 +60,8 @@ public final class RefuxSlangBackend implements ShaderCompilerBackend {
     private final ShaderArtifactCache artifactCache;
     private final String gpuIdentity;
     private final ExecutorService compileExecutor;
-    private volatile String cachedBaseSourceDigest;
+    private volatile Map<String, byte[]> cachedBaseSources;
+    private final ConcurrentHashMap<String, String> moduleDigestCache = new ConcurrentHashMap<>();
     private boolean closed;
 
     /**
@@ -301,7 +314,7 @@ public final class RefuxSlangBackend implements ShaderCompilerBackend {
             String moduleName,
             String entryPoint,
             ShaderCompileOptions options) {
-        String digest = baseSourceDigest();
+        String digest = sourceDigestForModule(moduleName);
         if (digest == null) {
             return null;
         }
@@ -315,11 +328,122 @@ public final class RefuxSlangBackend implements ShaderCompilerBackend {
                 options.overlay().contentDigest(),
                 gpuIdentity,
                 moduleName,
-                entryPoint);
+                entryPoint,
+                options.optimizationLevel().name(),
+                options.matrixLayout().name());
     }
 
-    private String baseSourceDigest() {
-        String cached = cachedBaseSourceDigest;
+    /**
+     * Computes a fine-grained SHA-256 digest of all base shader sources relevant to {@code moduleName}:
+     * the target module itself (if present), all shared non-{@code passes/} modules, and any
+     * transitive {@code import}/{@code #include} targets. Falls back to hashing all sources when
+     * {@code moduleName} is not a base source (e.g. overlay-only module).
+     *
+     * @param moduleName module name (e.g. {@code "passes/clear"} or {@code "passes/clear.slang"})
+     * @param allSources map of relative {@code .slang} paths to raw source bytes
+     * @return lowercase hex SHA-256 digest, or {@code null} if {@code allSources} is empty
+     */
+    public static String computeModuleSourceDigest(String moduleName, Map<String, byte[]> allSources) {
+        if (allSources == null || allSources.isEmpty()) {
+            return null;
+        }
+        TreeMap<String, byte[]> sortedAll = new TreeMap<>(allSources);
+        String normalized = normalizeModulePath(moduleName);
+        Set<String> relevant;
+        if (normalized != null && sortedAll.containsKey(normalized)) {
+            relevant = new LinkedHashSet<>();
+            Queue<String> queue = new ArrayDeque<>();
+            relevant.add(normalized);
+            queue.add(normalized);
+            for (String path : sortedAll.keySet()) {
+                if (!path.startsWith("passes/") && relevant.add(path)) {
+                    queue.add(path);
+                }
+            }
+            while (!queue.isEmpty()) {
+                String current = queue.poll();
+                byte[] raw = sortedAll.get(current);
+                if (raw == null) {
+                    continue;
+                }
+                String text = new String(raw, StandardCharsets.UTF_8);
+                enqueueReferencedModules(SLANG_IMPORT_PATTERN.matcher(text), true, sortedAll, relevant, queue);
+                enqueueReferencedModules(SLANG_INCLUDE_PATTERN.matcher(text), false, sortedAll, relevant, queue);
+            }
+        } else {
+            relevant = sortedAll.keySet();
+        }
+
+        StringBuilder sb = new StringBuilder();
+        for (String path : sortedAll.keySet()) {
+            if (!relevant.contains(path)) {
+                continue;
+            }
+            sb.append(path).append(':')
+                    .append(ShaderCacheKey.sha256Hex(new String(sortedAll.get(path), StandardCharsets.ISO_8859_1)))
+                    .append('\n');
+        }
+        return ShaderCacheKey.sha256Hex(sb.toString());
+    }
+
+    private static void enqueueReferencedModules(
+            Matcher matcher,
+            boolean dottedImport,
+            Map<String, byte[]> allSources,
+            Set<String> relevant,
+            Queue<String> queue) {
+        while (matcher.find()) {
+            String ref = matcher.group(1);
+            String candidate = dottedImport ? ref.replace('.', '/') : ref;
+            String normalized = normalizeModulePath(candidate);
+            if (normalized != null && allSources.containsKey(normalized) && relevant.add(normalized)) {
+                queue.add(normalized);
+            }
+        }
+    }
+
+    private static String normalizeModulePath(String moduleName) {
+        if (moduleName == null || moduleName.isBlank()) {
+            return null;
+        }
+        String cleaned = moduleName.replace('\\', '/');
+        while (cleaned.startsWith("./")) {
+            cleaned = cleaned.substring(2);
+        }
+        while (cleaned.startsWith("/")) {
+            cleaned = cleaned.substring(1);
+        }
+        return cleaned.endsWith(".slang") ? cleaned : cleaned + ".slang";
+    }
+
+    /**
+     * Returns the SHA-256 digest across all discovered base shader sources.
+     *
+     * @return hex digest, or {@code null} if no base sources were found
+     */
+    public String baseSourceDigest() {
+        return sourceDigestForModule("*");
+    }
+
+    private String sourceDigestForModule(String moduleName) {
+        String key = moduleName == null ? "*" : moduleName;
+        String cached = moduleDigestCache.get(key);
+        if (cached != null) {
+            return cached;
+        }
+        Map<String, byte[]> sources = loadBaseSources();
+        if (sources == null || sources.isEmpty()) {
+            return null;
+        }
+        String digest = computeModuleSourceDigest(key, sources);
+        if (digest != null) {
+            moduleDigestCache.putIfAbsent(key, digest);
+        }
+        return digest;
+    }
+
+    private Map<String, byte[]> loadBaseSources() {
+        Map<String, byte[]> cached = cachedBaseSources;
         if (cached != null) {
             return cached;
         }
@@ -330,15 +454,9 @@ public final class RefuxSlangBackend implements ShaderCompilerBackend {
             if (sources.isEmpty()) {
                 return null;
             }
-            StringBuilder sb = new StringBuilder();
-            for (Map.Entry<String, byte[]> entry : new TreeMap<>(sources).entrySet()) {
-                sb.append(entry.getKey()).append(':')
-                        .append(ShaderCacheKey.sha256Hex(new String(entry.getValue(), StandardCharsets.ISO_8859_1)))
-                        .append('\n');
-            }
-            String digest = ShaderCacheKey.sha256Hex(sb.toString());
-            cachedBaseSourceDigest = digest;
-            return digest;
+            Map<String, byte[]> immutable = Map.copyOf(sources);
+            cachedBaseSources = immutable;
+            return immutable;
         } catch (IOException | RuntimeException _) {
             return null;
         }

@@ -4,6 +4,7 @@ import dev.voxelc.compiler.api.ShaderCompileOptions;
 import io.github.refux.slang.GlobalSession;
 import io.github.refux.slang.Slang;
 import java.util.Map;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -65,6 +66,7 @@ final class SlangSessionPoolTest {
     }
 
     @Test
+    @Tag("contract")
     void borrowedSessionsAreReusedNotAccumulated() {
         try (GlobalSession global = Slang.createGlobalSession()) {
             SlangSessionPool pool = new SlangSessionPool(
@@ -91,6 +93,7 @@ final class SlangSessionPoolTest {
     }
 
     @Test
+    @Tag("contract")
     void distinctConfigurationsStillGetDistinctBuckets() {
         try (GlobalSession global = Slang.createGlobalSession()) {
             SlangSessionPool pool = new SlangSessionPool(
@@ -114,6 +117,7 @@ final class SlangSessionPoolTest {
     }
 
     @Test
+    @Tag("contract")
     void borrowAfterCloseThrows() {
         try (GlobalSession global = Slang.createGlobalSession()) {
             SlangSessionPool pool = new SlangSessionPool(
@@ -131,6 +135,7 @@ final class SlangSessionPoolTest {
     }
 
     @Test
+    @Tag("contract")
     void leaseCloseIsIdempotent() {
         try (GlobalSession global = Slang.createGlobalSession()) {
             SlangSessionPool pool = new SlangSessionPool(

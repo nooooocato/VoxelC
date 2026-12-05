@@ -1,48 +1,487 @@
-# VoxelC Engineering Workflow & 5-Tier Verification Matrix
+# Project Workflow
 
 ## Guiding Principles
 
-1. **Plan & Contract Truth**: Active track work is tracked in `conductor/tracks/<track>/plan.md` alongside architectural invariants in [architecture-paradigms.md](./architecture-paradigms.md).
-2. **Dynamic Global Context First**: Before starting a feature, refactor, or review, refresh and inspect `./gradlew repoAtlas` (`build/reports/atlas/index.md`) instead of relying solely on static prose.
-3. **Process & Invariants Over Arbitrary Line Caps**: Never artificially split cohesive render/compute passes or domain logic solely to reduce line count. Files `>= 800` lines are surfaced in `build/reports/atlas/large-files.md` as a **soft review warning** for `conductor-review`, not a CI build failure.
-4. **Test-Driven Verification Across 5 Tiers (`L0`–`L4`)**: Match test cost to change scope, escalating from millisecond unit checks to real-GPU validation.
+1.  **The Plan is the Source of Truth:** All work must be tracked in `plan.md`
+2.  **The Tech Stack is Deliberate:** Changes to the tech stack must be
+    documented in `tech-stack.md` *before* implementation
+3.  **Test-Driven Development:** Write unit tests before implementing
+    functionality
+4.  **High Code Coverage:** Aim for >80% code coverage for all modules
+5.  **User Experience First:** Every decision should prioritize user experience
+6.  **Non-Interactive & CI-Aware:** Prefer non-interactive commands. Use
+    `CI=true` for watch-mode tools (tests, linters) to ensure single execution.
+7.  **Dynamic Global Context & Invariants Over Line Caps:** Before starting new
+    work or reviews, refresh `./gradlew repoAtlas` and consult
+    `build/reports/atlas/index.md`. Do not split cohesive classes or shaders
+    solely to shrink file length; files `>= 800` lines are surfaced in
+    `build/reports/atlas/large-files.md` as a soft warning for
+    `conductor-review`.
 
----
+## Task Workflow
 
-## 5-Tier Testing & Audit Cadence (`L0`–`L4`)
+All tasks follow a strict lifecycle:
 
-| Tier | Command | Scope & What It Enforces | When to Run |
-| :--- | :--- | :--- | :--- |
-| **L0: Fast Unit** | `./gradlew fastTest` | Pure-Java unit tests across all 6 modules (codecs, layouts, RenderGraph planner, arenas, FSM, agent ring). Excludes shader compilation and GPU tests. | Continuously during inner-loop TDD (`red -> green -> refactor`). |
-| **L1: Contract & ABI** | `./gradlew contractTest` | Slang → SPIR-V 1.5 compilation (`40+` shader contracts), `ShaderDescriptorBindingParityTest`, field-level `ShaderStructLayoutParityTest` (`OpMemberDecorate Offset`), `ShaderStaticMetricsReportTest` (`0/0` spills + `ptxas` budgets), and `ArchitectureBoundaryGuardTest` (6-module isolation & `VulkanSync2`). | Whenever modifying `.slang` shaders, `core/layout/*`, `DescriptorPlan`, or cross-module boundaries. |
-| **L2: Integration & Memory** | `./gradlew integrationTest` | Headless multi-component integration & smoke tests, `ThreadMXBean` steady-state `0 B` heap allocation audits (`RenderGraphExecutor`, `VmaRegionArena`, `FrameTelemetryRing`), and LWJGL `-Dorg.lwjgl.util.DebugAllocator=true` native leak detection. | Before committing a task or opening a PR. |
-| **L3: Real-GPU & VVL** | `./gradlew gpuSmoke`<br>`./gradlew :voxelc-adapter:runClientVvl`<br>`./gradlew liveGpuCheck` | `gpuSmoke`: headless Vulkan 1.2+ device creating all 14 compute PSOs with `VK_LAYER_KHRONOS_validation`, live driver ISA capture, and VMA zero-leak check (`voxelc-core/build/reports/gpu-smoke-report.md`).<br>`runClientVvl` + `liveGpuCheck`: full Minecraft 26.3 Vulkan client with validation layers + Web Inspector `/api/metrics` & `/api/shader-isa` audit. | When modifying Vulkan runtime, `VulkanSync2`, shaders/VGPR budgets, Adapter lifecycle, or at Phase Checkpoints. |
-| **L4: Dynamic Repo Atlas** | `./gradlew repoAtlas` | Refreshes `build/reports/atlas/index.md` aggregating PMD 7 complexity hotspots, ArchUnit 1.4.1 intra-module package cycle radar, `jscpd` duplication, Git churn/co-change pairs, RenderGraph Mermaid DAG, GPU struct ABI table, Slang import graph, and `>= 800`-line soft review watchlist. | Before starting new work, during large refactors, and during `conductor-review`. |
+### Standard Task Workflow
 
-### Full GPU-Free CI Gate (Before Commit / PR)
+1.  **Select Task:** Choose the next available task from `plan.md` in sequential
+    order (for cross-module or unfamiliar areas, consult
+    `build/reports/atlas/index.md` for hotspots, co-change pairs, and GPU ABI
+    mappings).
+
+2.  **Mark In Progress:** Before beginning work, edit `plan.md` and change the
+    task from `[ ]` to `[~]`
+
+3.  **Write Failing Tests (Red Phase):**
+
+    -   Create a new test file for the feature or bug fix (untagged tests default
+        to L0 `fastTest`; tag shader/ABI/boundary tests `@Tag("contract")` and
+        multi-component/zero-alloc tests `@Tag("integration")`).
+    -   Write one or more unit tests that clearly define the expected behavior
+        and acceptance criteria for the task.
+    -   **CRITICAL:** Run the matching test tier (`./gradlew fastTest` for pure
+        Java, or `./gradlew contractTest` / `integrationTest`) and confirm that
+        they fail as expected. This is the "Red" phase of TDD. Do not proceed
+        until you have failing tests.
+
+4.  **Implement to Pass Tests (Green Phase):**
+
+    -   Write the minimum amount of application code necessary to make the
+        failing tests pass.
+    -   Run the matching test tier (`./gradlew fastTest`, `contractTest`, or
+        `integrationTest`) and confirm that all tests now pass. This is the
+        "Green" phase.
+
+5.  **Refactor (Optional but Recommended):**
+
+    -   With the safety of passing tests, refactor the implementation code and
+        the test code to improve clarity, remove duplication, and enhance
+        performance without changing the external behavior.
+    -   Rerun tests to ensure they still pass after refactoring.
+
+6.  **Verify Tiered Gates & Duplication:** Run the appropriate verification
+    tiers before committing: `./gradlew fastTest` (L0), `./gradlew contractTest`
+    (L1, whenever `.slang`/layouts/boundaries change), `./gradlew integrationTest`
+    (L2, zero-alloc + LWJGL `DebugAllocator`), and 6-module `npx jscpd` (`< 3%`).
+    Target: >80% coverage for new domain/core logic.
+
+7.  **Document Deviations:** If implementation differs from tech stack:
+
+    -   **STOP** implementation
+    -   Update `tech-stack.md` with new design
+    -   Add dated note explaining the change
+    -   Resume implementation
+
+8.  **Commit Code Changes:**
+
+    -   Stage all code changes related to the task.
+    -   Propose a clear, concise commit message e.g, `feat(ui): Create basic
+        HTML structure for calculator`.
+    -   Perform the commit.
+
+9.  **Attach Task Summary with Git Notes:**
+
+    -   **Step 9.1: Get Commit Hash:** Obtain the hash of the *just-completed
+        commit* (`git log -1 --format="%H"`).
+    -   **Step 9.2: Draft Note Content:** Create a detailed summary for the
+        completed task. This should include the task name, a summary of changes,
+        a list of all created/modified files, and the core "why" for the change.
+    -   **Step 9.3: Attach Note:** Use the `git notes` command to attach the
+        summary to the commit. `bash # The note content from the previous step
+        is passed via the -m flag. git notes add -m "<note content>"
+        <commit_hash>`
+
+10. **Get and Record Task Commit SHA:**
+
+    -   **Step 10.1: Update Plan:** Read `plan.md`, find the line for the
+        completed task, update its status from `[~]` to `[x]`, and append the
+        first 7 characters of the *just-completed commit's* commit hash.
+    -   **Step 10.2: Write Plan:** Write the updated content back to `plan.md`.
+
+11. **Commit Plan Update:**
+
+    -   **Action:** Stage the modified `plan.md` file.
+    -   **Action:** Commit this change with a descriptive message (e.g.,
+        `conductor(plan): Mark task 'Create user model' as complete`).
+
+### Task Correction & Plan Amendment Workflows
+
+When an implemented task or phase requires corrections, amendments, or additions, follow these standard workflows to maintain plan integrity and avoid untracked code drift:
+
+1.  **In-Flight Refinements:** If minor gaps are found while a task is actively
+    in-progress (`[~]`), make the adjustments directly in the active
+    implementation stream and ensure passing tests before committing.
+2.  **Code Review Corrections (`conductor-review`):** If issues are identified
+    during or after a code review, instruct the agent to review your changes
+    (e.g., *"run a review"* or triggering the action manually in compatible
+    clients). During review, refresh `./gradlew repoAtlas` and inspect
+    `build/reports/atlas/large-files.md` (`>= 800` lines soft review flag),
+    `arch-cycles.md`, and PMD 7 complexity hotspots. The review agent will
+    automatically append a `Review Fixes` phase to `plan.md` so that
+    correction tasks are formally tracked and checkpointed.
+3.  **Logical State Reversions (`conductor-revert`):** If a task implementation
+    is fundamentally flawed or needs to be redone, instruct the agent to revert
+    the changes (e.g., *"revert the last task"* or triggering the action
+    manually in compatible clients). This safely rolls back associated git
+    commits and resets the task state in `plan.md` back to pending `[ ]` to
+    allow a clean restart.
+
+### Phase Completion Verification and Checkpointing Protocol
+
+**Trigger:** This protocol is executed immediately after a task is completed
+that also concludes a phase in `plan.md`.
+
+1.  **Announce Protocol Start:** Inform the user that the phase is complete and
+    the verification and checkpointing protocol has begun.
+
+2.  **Ensure Test Coverage for Phase Changes:**
+
+    -   **Step 2.1: Determine Phase Scope:** To identify the files changed in
+        this phase, you must first find the starting point. Read `plan.md` to
+        find the Git commit SHA of the *previous* phase's checkpoint. If no
+        previous checkpoint exists, the scope is all changes since the first
+        commit.
+    -   **Step 2.2: List Changed Files:** Execute `git diff --name-only
+        <previous_checkpoint_sha> HEAD` to get a precise list of all files
+        modified during this phase.
+    -   **Step 2.3: Verify and Create Tests:** For each file in the list:
+        -   **CRITICAL:** First, check its extension. Exclude non-code files
+            (e.g., `.json`, `.md`, `.yaml`).
+        -   For each remaining code file, verify a corresponding test file
+            exists.
+        -   If a test file is missing, you **must** create one. Before writing
+            the test, **first, analyze other test files in the repository to
+            determine the correct naming convention and testing style.** The new
+            tests **must** validate the functionality described in this phase's
+            tasks (`plan.md`).
+
+3.  **Execute Automated Tests with Proactive Debugging:**
+
+    -   Before execution, you **must** announce the exact shell command you will
+        use to run the tests.
+    -   **Example Announcement:** "I will now run the automated test suite to
+        verify the phase. **Command:** `./gradlew build repoAtlas` (plus
+        `./gradlew gpuSmoke` for Vulkan/shader phases)"
+    -   Execute the announced command.
+    -   If tests fail, you **must** inform the user and begin debugging. You may
+        attempt to propose a fix a **maximum of two times**. If the tests still
+        fail after your second proposed fix, you **must stop**, report the
+        persistent failure, and ask the user for guidance.
+
+4.  **Propose a Detailed, Actionable Manual Verification Plan:**
+
+    -   **CRITICAL:** To generate the plan, first analyze `product.md`,
+        `product-guidelines.md`, and `plan.md` to determine the user-facing
+        goals of the completed phase.
+    -   You **must** generate a step-by-step plan that walks the user through
+        the verification process, including any necessary commands and specific,
+        expected outcomes.
+    -   The plan you present to the user **must** follow this format:
+
+        **For a Live Rendering / Vulkan Change:** ``` The automated tests have
+        passed. For manual verification, please follow these steps:
+
+        **Manual Verification Steps:** 1. **Launch the client with agent & VVL:**
+        `.\gradlew :voxelc-adapter:runClientVvl` (or `runClientWithAgent`) 2.
+        **Pull live telemetry & driver ISA:** `.\gradlew liveGpuCheck` (or open
+        `http://127.0.0.1:26300`) 3. **Confirm that you see:** Zero VVL errors,
+        `0` register spills across passes in `build/reports/live-gpu-check.md`,
+        and expected in-world rendering. ```
+
+        **For a Headless GPU / Compiler / Core Change:** ``` The automated tests
+        have passed. For manual verification, please follow these steps:
+
+        **Manual Verification Steps:** 1. **Run headless Vulkan smoke (if GPU
+        code changed):** `.\gradlew gpuSmoke` 2. **Inspect the generated smoke &
+        atlas reports:** `voxelc-core/build/reports/gpu-smoke-report.md` and
+        `build/reports/atlas/index.md` 3. **Confirm that you see:** `VVL: ACTIVE
+        (errors=0)`, VMA residual allocations `0`, and `0/0` shader spills. ```
+
+5.  **Await Explicit User Feedback:**
+
+    -   After presenting the detailed plan, ask the user for confirmation:
+        "**Does this meet your expectations? Please confirm with yes or provide
+        feedback on what needs to be changed.**"
+    -   **PAUSE** and await the user's response. Do not proceed without an
+        explicit yes or confirmation.
+
+6.  **Identify Target Commit for Report:**
+
+    -   Do NOT create a new empty commit for checkpointing.
+    -   Identify the hash of the last functional commit made during this phase. This will be the target for the verification report.
+
+7.  **Attach Auditable Verification Report using Git Notes:**
+
+    -   **Step 7.1: Draft Note Content:** Create a detailed verification report
+        including the automated test command, the manual verification steps, and
+        the user's confirmation.
+    -   **Step 7.2: Attach Note:** Use the `git notes` command to attach the full report to the target commit identified in step 6.
+
+8.  **Get and Record Phase Checkpoint SHA:**
+
+    -   **Step 8.1: Get Commit Hash:** Obtain the hash of the *just-created
+        checkpoint commit* (`git log -1 --format="%H"`).
+    -   **Step 8.2: Update Plan:** Read `plan.md`, find the heading for the
+        completed phase, and append the first 7 characters of the commit hash in
+        the format `[checkpoint: <sha>]`.
+    -   **Step 8.3: Write Plan:** Write the updated content back to `plan.md`.
+
+9.  **Commit Plan Update:**
+
+    -   **Action:** Stage the modified `plan.md` file.
+    -   **Action:** Commit this change with a descriptive message following the
+        format `conductor(plan): Mark phase '<PHASE NAME>' as complete`.
+
+10. **Announce Completion:** Inform the user that the phase is complete and the
+    checkpoint has been created, with the detailed verification report attached
+    as a git note.
+
+### Quality Gates
+
+Before marking any task complete, verify:
+
+-   [ ] All tests pass
+-   [ ] Code coverage meets requirements (>80%)
+-   [ ] Code follows project's code style guidelines (as defined in
+    `code_styleguides/`)
+-   [ ] All public functions/methods are documented (e.g., docstrings, JSDoc,
+    GoDoc)
+-   [ ] Type safety is enforced (e.g., type hints, TypeScript types, Go types)
+-   [ ] No linting or static analysis errors (`ArchitectureBoundaryGuardTest`,
+        `ShaderStaticMetricsReportTest`, 6-module `jscpd < 3%`)
+-   [ ] Dynamic Repo Atlas (`.\gradlew repoAtlas`) reviewed for `>= 800`-line
+        soft warnings (`large-files.md`), package cycles, and complexity hotspots
+-   [ ] Real-GPU L3 smoke (`.\gradlew gpuSmoke`) and/or `runClientVvl` +
+        `liveGpuCheck` passed when Vulkan/shader/lifecycle code changed
+-   [ ] Documentation updated if needed
+-   [ ] No security vulnerabilities introduced
+
+## Development Commands
+
+> **Note:** Slang shaders (`.slang`) follow the `slang-shader-engineer` skill conventions. CI runs GPU-free headless tests; real-GPU rendering validation is performed locally via `runClient`.
+
+### Setup
 
 ```powershell
-# 1. Six-module code duplication gate (< 3%, also feeds Repo Atlas)
-npx jscpd voxelc-api voxelc-texture voxelc-shader-compiler voxelc-core voxelc-adapter voxelc-agent --format java,hlsl --formats-exts "java:java;hlsl:slang,hlsl" --min-lines 10 --min-tokens 50 --threshold 3 --reporters console,json --output build/reports/jscpd
-
-# 2. Full GPU-free build + L0/L1/L2 test suite + L4 Atlas refresh
-./gradlew build repoAtlas
+# Verify Gradle wrapper and toolchain (Java 25 auto-provisioned via foojay)
+.\gradlew --version
 ```
 
----
+### Daily Development (5-Tier Verification `L0`–`L4`)
 
-## Conductor Task & Checkpoint Lifecycle
+```powershell
+# L0: Fast pure-Java unit loop (excludes Slang compile, integration, gpu, atlas)
+.\gradlew fastTest
 
-1. **Select & Mark Task**: Pick the next `[ ]` task in `plan.md`, mark it `[~]`, and check `build/reports/atlas/index.md` for affected coupling/hotspots.
-2. **Red → Green → Refactor**:
-   - Write failing L0 (`fastTest`), L1 (`contractTest`), or L2 (`integrationTest`) tests first.
-   - Implement cleanly respecting module boundaries and zero-allocation hot-path contracts.
-   - Run the matching tier (`fastTest` → `contractTest` → `integrationTest`) and `gpuSmoke` if Vulkan/shader runtime paths changed.
-3. **Commit & Annotate**:
-   - Format commit messages as `<type>(<scope>): <description>` (`feat`, `fix`, `refactor`, `test`, `perf`, `docs`, `chore`).
-   - Attach task summary via `git notes add -m "<summary>" <sha>` when working on a tracked Conductor plan, mark `[x] <short-sha>` in `plan.md`, and commit the plan update.
-4. **Phase Completion & `conductor-review`**:
-   - Run full `./gradlew build repoAtlas` + `npx jscpd ...` (and L3 `gpuSmoke` / `runClientVvl` + `liveGpuCheck` for GPU/adapter phases).
-   - Inspect `build/reports/atlas/large-files.md` (`>= 800` lines soft review flag), `arch-cycles.md`, and PMD complexity hotspots during `conductor-review`.
-   - Record `[checkpoint: <sha>]` on the phase heading after verification passes.
-5. **Reversion (`conductor-revert`)**: If a task or phase must be rolled back, revert associated Git commits safely and reset `[x]`/`[~]` back to `[ ]` in `plan.md`.
+# L1: Cross-boundary SPIR-V 1.5, Binding + field Offset ABI, static metrics & module guard
+.\gradlew contractTest
+
+# L2: Integration tests + ThreadMXBean 0 B heap alloc + LWJGL DebugAllocator
+.\gradlew integrationTest
+
+# L3: Headless real-GPU Vulkan smoke (VVL + live driver ISA + VMA zero-leak)
+.\gradlew gpuSmoke
+
+# L3 (Live): Launch Minecraft 26.3 Vulkan client with agent + VVL, then pull Web Inspector check
+.\gradlew :voxelc-adapter:runClientVvl
+.\gradlew liveGpuCheck
+
+# L4: Refresh Dynamic Repo Atlas (PMD 7, ArchUnit cycles, RenderGraph, GPU ABI, Slang, Git hotspots)
+.\gradlew repoAtlas
+```
+
+### Before Committing
+
+```powershell
+# 1. Six-module code duplication gate across Java & Slang (< 3%; feeds Repo Atlas)
+npx jscpd voxelc-api voxelc-texture voxelc-shader-compiler voxelc-core voxelc-adapter voxelc-agent --format java,hlsl --formats-exts "java:java;hlsl:slang,hlsl" --min-lines 10 --min-tokens 50 --threshold 3 --reporters console,json --output build/reports/jscpd
+
+# 2. Full GPU-free build + L0/L1/L2 tests + L4 Atlas refresh
+.\gradlew build repoAtlas
+```
+
+## Testing Requirements
+
+### Unit Testing (`L0: fastTest`)
+
+-   Every module must have corresponding tests.
+-   Untagged tests default to `L0` (`.\gradlew fastTest`); keep them fast and
+    shader-compile-free.
+-   Use appropriate test setup/teardown mechanisms (e.g., fixtures,
+    beforeEach/afterEach).
+-   Mock external dependencies.
+-   Test both success and failure cases.
+
+### Contract & ABI Testing (`L1: contractTest`)
+
+-   Tag Slang → SPIR-V, descriptor/field-offset parity, static shader budget,
+    and module-boundary tests with `@Tag("contract")`.
+-   Verify `OpMemberDecorate Offset` + `ArrayStride` parity
+    (`ShaderStructLayoutParityTest`) and `0/0` register spills
+    (`ShaderStaticMetricsReportTest`).
+
+### Integration & Memory Testing (`L2: integrationTest`)
+
+-   Tag multi-component pipelines, smoke suites, and allocation audits with
+    `@Tag("integration")`.
+-   Enforce steady-state `0 B` heap allocation via `AllocationAssertions`
+    (`ThreadMXBean`) on hot paths (`RenderGraphExecutor`, `VmaRegionArena`,
+    `FrameTelemetryRing`).
+-   Run under `-Dorg.lwjgl.util.DebugAllocator=true` to catch native off-heap
+    leaks.
+
+### Real-GPU & Dynamic Atlas (`L3: gpuSmoke` / `L4: repoAtlas`)
+
+-   Tag local headless Vulkan device tests with `@Tag("gpu")` (`.\gradlew gpuSmoke`,
+    excluded from CI `build`) and verify `VK_LAYER_KHRONOS_validation` `0` errors
+    and `0` VMA residual allocations.
+-   Use `@Tag("atlas")` only for `.\gradlew repoAtlas` observational exporters.
+
+## Code Review Process
+
+### Self-Review Checklist
+
+Before requesting review:
+
+1.  **Functionality**
+
+    -   Feature works as specified
+    -   Edge cases handled
+    -   Error messages are user-friendly
+
+2.  **Code Quality**
+
+    -   Follows style guide
+    -   DRY principle applied (`jscpd < 3%`)
+    -   Clear variable/function names
+    -   Appropriate comments
+    -   Inspected `build/reports/atlas/index.md` (`large-files.md` `>= 800` soft
+        flag, `arch-cycles.md`, PMD 7 complexity hotspots)
+
+3.  **Testing**
+
+    -   Unit tests comprehensive (`fastTest`)
+    -   Contract & integration tests pass (`contractTest`, `integrationTest`)
+    -   Coverage adequate (>80%)
+
+4.  **Security & Boundary Integrity**
+
+    -   No hardcoded secrets or machine-local paths (`JAVA_HOME`, etc.)
+    -   Input validation / buffer bounds present on FFM & binary codecs
+    -   6-module isolation and `VulkanSync2` ownership intact
+
+5.  **Performance & Memory**
+
+    -   Zero-allocation steady-state hot paths verified (`ThreadMXBean`)
+    -   Native off-heap & VMA zero-leak verified (`DebugAllocator`, `gpuSmoke`)
+    -   Shader `0/0` register spills and VGPR budgets respected
+
+## Commit Guidelines
+
+### Message Format
+
+```
+<type>(<scope>): <description>
+
+[optional body]
+
+[optional footer]
+```
+
+### Types
+
+-   `feat`: New feature
+-   `fix`: Bug fix
+-   `docs`: Documentation only
+-   `style`: Formatting, missing semicolons, etc.
+-   `refactor`: Code change that neither fixes a bug nor adds a feature
+-   `test`: Adding missing tests
+-   `chore`: Maintenance tasks
+
+### Examples
+
+```bash
+git commit -m "feat(core): add RenderGraph pass hook"
+git commit -m "fix(shader): resolve SPIR-V std430 stride alignment"
+git commit -m "test(core): add zero-alloc RenderGraph audit"
+git commit -m "refactor(adapter): extract HostWorldPort boundary"
+```
+
+## Definition of Done
+
+A task is complete when:
+
+1.  All code implemented to specification
+2.  Unit tests written and passing
+3.  Code coverage meets project requirements
+4.  Documentation complete (if applicable)
+5.  Code passes all configured linting and static analysis checks
+6.  Passes `build` + `repoAtlas` + 6-module `jscpd < 3%` (and `gpuSmoke` /
+    `liveGpuCheck` when GPU/shader code changed)
+7.  Implementation notes added to `plan.md`
+8.  Changes committed with proper message
+9.  Git note with task summary attached to the commit
+
+## Emergency Procedures
+
+### Critical Bug in Production
+
+1.  Create hotfix branch from main
+2.  Write failing test for bug
+3.  Implement minimal fix
+4.  Verify with `fastTest` / `contractTest` / `gpuSmoke` as appropriate
+5.  Deploy immediately
+6.  Document in plan.md
+
+### Data Loss
+
+1.  Stop all write operations
+2.  Restore from latest backup
+3.  Verify data integrity
+4.  Document incident
+5.  Update backup procedures
+
+### Security Breach
+
+1.  Rotate all secrets immediately
+2.  Review access logs
+3.  Patch vulnerability
+4.  Notify affected users (if any)
+5.  Document and update security procedures
+
+## Deployment Workflow
+
+### Pre-Deployment Checklist
+
+-   [ ] All tests passing
+-   [ ] Coverage >80%
+-   [ ] No linting errors
+-   [ ] Native & VMA zero-leak checks (`DebugAllocator` / `gpuSmoke`) pass
+-   [ ] Environment / toolchain properties verified
+-   [ ] Binary GPU struct ABI parity (`ShaderStructLayoutParityTest`) green
+-   [ ] Backup created
+
+### Deployment Steps
+
+1.  Merge feature branch to main
+2.  Tag release with version
+3.  Push to deployment service
+4.  Verify `.\gradlew build repoAtlas` (and `gpuSmoke` / `liveGpuCheck`) pass
+5.  Verify deployment
+6.  Test critical paths
+7.  Monitor for errors
+
+### Post-Deployment
+
+1.  Monitor analytics
+2.  Check error logs
+3.  Gather user feedback
+4.  Plan next iteration
+
+## Continuous Improvement
+
+-   Review workflow weekly
+-   Update based on pain points
+-   Document lessons learned
+-   Optimize for user happiness
+-   Keep things simple and maintainable

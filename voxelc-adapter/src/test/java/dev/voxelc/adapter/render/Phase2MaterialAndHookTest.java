@@ -5,6 +5,7 @@ import dev.voxelc.adapter.mixin.LevelRendererMixin;
 import dev.voxelc.adapter.world.BlockMaterialRegistry;
 import dev.voxelc.core.arena.ArenaPoolBackend;
 import dev.voxelc.core.arena.ArenaPoolId;
+import dev.voxelc.core.arena.SectionUploadPayload;
 import dev.voxelc.core.arena.VmaRegionArena;
 import dev.voxelc.core.layout.MaterialEntryLayout;
 import dev.voxelc.core.layout.MaterialVariantLayout;
@@ -129,11 +130,11 @@ final class Phase2MaterialAndHookTest {
             }
         };
         try (VmaRegionArena arena = new VmaRegionArena(noop, 1024, 16)) {
-            arena.uploadSection(
-                    new VmaRegionArena.SectionKey(1, 4, -2),
-                    ByteBuffer.allocate(8), 1,
-                    ByteBuffer.allocate(0), 0,
-                    null, null, null, false, 1L, _ -> true, _ -> 0);
+            arena.uploadSection(SectionUploadPayload.builder(
+                            new VmaRegionArena.SectionKey(1, 4, -2), 1L, _ -> true, _ -> 0)
+                    .voxelQuads(ByteBuffer.allocate(8), 1)
+                    .generalQuads(ByteBuffer.allocate(0), null, 0)
+                    .build());
 
             assertTrue(arena.isActive(0));
             assertEquals(1, arena.sectionX(0));

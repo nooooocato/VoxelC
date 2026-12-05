@@ -72,26 +72,26 @@ final class SkyCloudsAndHandIntegrationTest {
         SkyAndCloudUniformsLayout.SkyAndCloudUniforms uniforms =
                 SkyAndCloudExtractor.buildUniforms(camFrame, state, tex);
 
-        assertEquals(SkyAndCloudUniformsLayout.SKY_MODE_OVERWORLD, uniforms.skyMode());
+        assertEquals(SkyAndCloudUniformsLayout.SKY_MODE_OVERWORLD, uniforms.atmosphere().skyMode());
         assertEquals(
                 SkyAndCloudUniformsLayout.FLAG_DARK_DISC
                         | SkyAndCloudUniformsLayout.FLAG_CLOUDS_ENABLED
                         | SkyAndCloudUniformsLayout.FLAG_CLOUDS_FANCY,
-                uniforms.flags());
-        assertEquals(7, uniforms.celestialsSlot());
-        assertEquals(8, uniforms.endSkySlot());
-        assertEquals(9, uniforms.cloudsTexSlot());
-        assertTrue(uniforms.cloudWrapX() >= 0.0f && uniforms.cloudWrapX() < 256.0f);
-        assertTrue(uniforms.cloudWrapZ() >= 0.0f && uniforms.cloudWrapZ() < 256.0f);
+                uniforms.atmosphere().flags());
+        assertEquals(7, uniforms.sprites().celestialsSlot());
+        assertEquals(8, uniforms.sprites().endSkySlot());
+        assertEquals(9, uniforms.sprites().cloudsTexSlot());
+        assertTrue(uniforms.clouds().wrapX() >= 0.0f && uniforms.clouds().wrapX() < 256.0f);
+        assertTrue(uniforms.clouds().wrapZ() >= 0.0f && uniforms.clouds().wrapZ() < 256.0f);
 
         ByteBuffer buf = ByteBuffer.allocate(SkyAndCloudUniformsLayout.BYTE_SIZE).order(ByteOrder.LITTLE_ENDIAN);
         SkyAndCloudUniformsLayout.writeTo(uniforms, buf, 0);
         SkyAndCloudUniformsLayout.SkyAndCloudUniforms decoded = SkyAndCloudUniformsLayout.readFrom(buf, 0);
-        assertEquals(uniforms.skyMode(), decoded.skyMode());
-        assertEquals(uniforms.flags(), decoded.flags());
-        assertEquals(uniforms.cloudWrapX(), decoded.cloudWrapX(), 1e-5f);
-        assertEquals(uniforms.cloudWrapZ(), decoded.cloudWrapZ(), 1e-5f);
-        assertEquals(uniforms.cloudsTexSlot(), decoded.cloudsTexSlot());
+        assertEquals(uniforms.atmosphere().skyMode(), decoded.atmosphere().skyMode());
+        assertEquals(uniforms.atmosphere().flags(), decoded.atmosphere().flags());
+        assertEquals(uniforms.clouds().wrapX(), decoded.clouds().wrapX(), 1e-5f);
+        assertEquals(uniforms.clouds().wrapZ(), decoded.clouds().wrapZ(), 1e-5f);
+        assertEquals(uniforms.sprites().cloudsTexSlot(), decoded.sprites().cloudsTexSlot());
 
         // Sun at angle=0 (noon) points straight up (+Y).
         Vector3f noon = SkyAndCloudExtractor.celestialDirection(0.0f);

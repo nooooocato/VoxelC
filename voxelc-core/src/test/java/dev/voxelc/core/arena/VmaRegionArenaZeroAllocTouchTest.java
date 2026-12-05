@@ -19,14 +19,14 @@ final class VmaRegionArenaZeroAllocTouchTest {
         RecordingArenaPoolBackend backend = new RecordingArenaPoolBackend();
         VmaRegionArena arena = new VmaRegionArena(backend, 64, 16);
 
-        VmaRegionArena.ResidentSection uploaded = arena.uploadSection(
-                new VmaRegionArena.SectionKey(0, 0, 0),
-                ByteBuffer.allocate(0), 0,
-                ByteBuffer.allocate(0), 0,
-                ByteBuffer.allocate(64).order(ByteOrder.LITTLE_ENDIAN),
-                ByteBuffer.allocate(2048).order(ByteOrder.LITTLE_ENDIAN),
-                ByteBuffer.allocate(16).order(ByteOrder.LITTLE_ENDIAN),
-                false, 10L, _ -> true, _ -> 0);
+        VmaRegionArena.ResidentSection uploaded = arena.uploadSection(SectionUploadPayload.builder(
+                        new VmaRegionArena.SectionKey(0, 0, 0), 10L, _ -> true, _ -> 0)
+                .voxelQuads(ByteBuffer.allocate(0), 0)
+                .generalQuads(ByteBuffer.allocate(0), null, 0)
+                .occupancy(ByteBuffer.allocate(64).order(ByteOrder.LITTLE_ENDIAN))
+                .lightGrid(ByteBuffer.allocate(2048).order(ByteOrder.LITTLE_ENDIAN))
+                .biomePalette(ByteBuffer.allocate(16).order(ByteOrder.LITTLE_ENDIAN))
+                .build());
 
         int slot = uploaded.sectionSlot();
         assertEquals(10L, arena.slotLastUsedFrame(slot));

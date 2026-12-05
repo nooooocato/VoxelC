@@ -10,6 +10,23 @@ import java.util.function.ToIntFunction;
 /**
  * Immutable request DTO encapsulating all compiled section buffers, auxiliary pools, and eviction
  * predicates for {@link VmaRegionArena#uploadSection(SectionUploadPayload)}.
+ *
+ * @param key                world section coordinate key
+ * @param voxelQuads         Stream 0 packed {@code QuadData} buffer
+ * @param voxelQuadCount     number of Stream 0 voxel quads
+ * @param generalQuads       Stream 1 packed {@code GeneralQuad} buffer
+ * @param generalLodSidecars optional Stream 1 packed {@code StaticGeneralLodSidecar} buffer
+ * @param generalQuadCount   number of Stream 1 static general quads
+ * @param occupancy          optional 64B section occupancy bitmap
+ * @param lightGrid          optional 2048B packed section light grid
+ * @param biomePalette       optional biome palette words
+ * @param hasTranslucent     whether this section contains translucent Stream 1 quads
+ * @param frameIndex         authoritative upload frame index
+ * @param inFrustumFn        frustum visibility predicate used for high-water eviction decisions
+ * @param chebyshevDistFn    Chebyshev distance metric used for eviction priority ordering
+ * @param visibilityMask     15-bit 6-face inter-section visibility mask
+ * @param stream1Bounds      Stream 1 static general quad bounds metadata
+ * @param stream0Hints       Stream 0 directional face-end offsets and uniform-light hints
  */
 public record SectionUploadPayload(
         VmaRegionArena.SectionKey key,

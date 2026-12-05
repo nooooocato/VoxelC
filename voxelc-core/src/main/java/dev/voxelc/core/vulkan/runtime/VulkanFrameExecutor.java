@@ -67,29 +67,6 @@ public final class VulkanFrameExecutor {
         return Math.max(1, (int) ((count + 63L) / 64L));
     }
 
-    /**
-     * Transitional compatibility shim for {@code voxelc-adapter} (removed in Track E).
-     *
-     * @deprecated Use {@link #recordFrame(FrameDispatchRequest)}.
-     */
-    @Deprecated(forRemoval = true)
-    public static void recordFrame(
-            VkCommandBuffer cmd, VulkanComputePipelineSet pipelines, VmaVulkanRuntime runtime,
-            DebugViewMode mode, int activeSectionSlots, ByteBuffer frameUniformsBytes,
-            ByteBuffer shadingUniformsBytes, ByteBuffer skyCloudUniformsBytes,
-            long blockAtlasView, long blockAtlasSampler, long lightmapView, long lightmapSampler,
-            long dynamicQuadsBuffer, int dynamicQuadCount, boolean hasStaticGeneralQuads,
-            long bindlessDescriptorSet, ComputeOutputTarget outputTarget, BackendStrategyBundle strategies,
-            Runnable preBarrierTransfers, PassTimestampSink timestampSink
-    ) {
-        recordFrame(new FrameDispatchRequest(
-                cmd, pipelines, runtime, mode, activeSectionSlots,
-                frameUniformsBytes, shadingUniformsBytes, skyCloudUniformsBytes,
-                blockAtlasView, blockAtlasSampler, lightmapView, lightmapSampler,
-                dynamicQuadsBuffer, dynamicQuadCount, hasStaticGeneralQuads,
-                bindlessDescriptorSet, outputTarget, strategies, preBarrierTransfers, timestampSink));
-    }
-
     /** Records the full VoxelC compute pipeline for one World frame via {@link RenderGraphExecutor}. */
     public static void recordFrame(FrameDispatchRequest req) {
         Objects.requireNonNull(req, "req");
@@ -151,29 +128,8 @@ public final class VulkanFrameExecutor {
                 runtime.viewportImagesInitialized(), target), sink);
     }
 
-    /**
-     * Transitional compatibility shim for {@code voxelc-adapter} (removed in Track E).
-     *
-     * @deprecated Use {@link #recordDynamicSubFrame(HandSubFrameRequest)}.
-     */
-    @Deprecated(forRemoval = true)
-    public static void recordDynamicSubFrame(
-            VkCommandBuffer cmd, VulkanComputePipelineSet pipelines, VmaVulkanRuntime runtime,
-            DebugViewMode mode, ByteBuffer handFrameUniformsBytes, ByteBuffer handShadingUniformsBytes,
-            long blockAtlasView, long blockAtlasSampler, long lightmapView, long lightmapSampler,
-            long dynamicQuadsBuffer, int dynamicQuadOffset, int dynamicQuadCount,
-            long bindlessDescriptorSet, ComputeOutputTarget outputTarget, BackendStrategyBundle strategies,
-            Runnable preBarrierTransfers
-    ) {
-        recordDynamicSubFrame(new HandSubFrameRequest(
-                cmd, pipelines, runtime, mode, handFrameUniformsBytes, handShadingUniformsBytes,
-                blockAtlasView, blockAtlasSampler, lightmapView, lightmapSampler,
-                dynamicQuadsBuffer, dynamicQuadOffset, dynamicQuadCount,
-                bindlessDescriptorSet, outputTarget, strategies, preBarrierTransfers, null));
-    }
-
     /** Records an isolated Stream 2 First-Person Hand compute sub-frame via {@link RenderGraphExecutor}. */
-    public static void recordDynamicSubFrame(HandSubFrameRequest req) {
+    public static void recordHandSubFrame(HandSubFrameRequest req) {
         Objects.requireNonNull(req, "req");
         if (req.dynamicQuadCount() <= 0 || req.dynamicQuadsBuffer() == 0L || !shouldRecordMode(req.mode())) {
             return;

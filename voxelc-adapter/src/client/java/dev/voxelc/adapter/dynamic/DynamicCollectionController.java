@@ -15,7 +15,7 @@ import java.util.function.BiFunction;
  */
 public final class DynamicCollectionController {
 
-    private volatile DynamicQuadRingBuffer ringBuffer;
+    private final DynamicQuadRingBuffer ringBuffer;
     private final BiFunction<DynamicCategory, Object, Object> collectorWrapper;
 
     private volatile boolean dynamicStreamEnabled = true;
@@ -39,11 +39,6 @@ public final class DynamicCollectionController {
             BiFunction<DynamicCategory, Object, Object> collectorWrapper) {
         this.ringBuffer = Objects.requireNonNull(ringBuffer, "ringBuffer");
         this.collectorWrapper = Objects.requireNonNull(collectorWrapper, "collectorWrapper");
-    }
-
-    /** Rebinds the underlying ring buffer (used when ReBAR persistent mapping attaches). */
-    public void rebindRingBuffer(DynamicQuadRingBuffer nextRingBuffer) {
-        this.ringBuffer = Objects.requireNonNull(nextRingBuffer, "nextRingBuffer");
     }
 
     /** Opens the 3D world collection window for {@code frameIndex}. */

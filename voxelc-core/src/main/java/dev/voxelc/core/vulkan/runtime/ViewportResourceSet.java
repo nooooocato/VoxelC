@@ -9,19 +9,38 @@ import org.lwjgl.vulkan.VK10;
 /**
  * Complete per-viewport Vulkan buffer and image set organized into cohesive sub-records.
  *
- * <p>Note: {@code occludedQuads} remains a transitional top-level record component until Track E
- * updates {@code PerQuadHiZCullingContractTest} beyond record-component reflection.
+ * @param sizing          per-viewport resolution, tile, and buffer byte-size specification
+ * @param worldBuffers    intermediate world compute SSBOs and indirect dispatch buffers
+ * @param frameRings      triple-buffered world section-order and uniform rings
+ * @param skyAndHandRings triple-buffered sky/cloud and first-person hand uniform rings
+ * @param images          persistent Hi-Z pyramid and optional internal fallback overlay images
  */
 public record ViewportResourceSet(
         ViewportSizing sizing,
         WorldComputeBuffers worldBuffers,
         FrameRings frameRings,
         SkyAndHandRings skyAndHandRings,
-        ViewportImages images,
-        @Deprecated(forRemoval = true) VmaVulkanRuntime.GpuBuffer occludedQuads
+        ViewportImages images
 ) {
 
-    /** Intermediate world compute SSBOs and indirect dispatch buffers. */
+    /**
+     * Intermediate world compute SSBOs and indirect dispatch buffers.
+     *
+     * @param visBuffer           tile-subblock-major 64-bit visibility buffer
+     * @param tileCounts          per-tile, per-bin quad counts
+     * @param tileOffsets         exclusive prefix-sum offsets per tile/bin
+     * @param tileCursors         atomic scatter cursors per tile/bin
+     * @param tileTotalCounts     packed per-tile total quad counts and general-quad flag
+     * @param tileQuadIndices     scattered quad work-item indices
+     * @param activeTileWorkList  compacted active tile work items
+     * @param rasterQuads         projected 64B raster quads
+     * @param quadTileRects       per-quad tile bounding rects
+     * @param setupCountBuf       setup counters (voxel, phase-1/2, micro-quad diagnostics)
+     * @param occludedSectionList Phase-1 occluded section slot list
+     * @param occludedQuads       Phase-1 occluded quad index list for Phase-2 resurrection
+     * @param indirectDispatchArgs indirect compute dispatch argument slots
+     * @param diagCounters        80-byte GPU diagnostic counters buffer
+     */
     public record WorldComputeBuffers(
             VmaVulkanRuntime.GpuBuffer visBuffer,
             VmaVulkanRuntime.GpuBuffer tileCounts,
@@ -43,7 +62,13 @@ public record ViewportResourceSet(
                 null, null, null, null, null, null, null);
     }
 
-    /** Triple-buffered world per-frame rings (section order, frame &amp; shading uniforms). */
+    /**
+     * Triple-buffered world per-frame rings (section order, frame &amp; shading uniforms).
+     *
+     * @param sectionOrderRing    triple-buffered section-order SSBOs
+     * @param frameUniformsRing   triple-buffered {@code FrameUniforms} buffers
+     * @param shadingUniformsRing triple-buffered {@code ShadingUniforms} buffers
+     */
     public record FrameRings(
             VmaVulkanRuntime.GpuBuffer[] sectionOrderRing,
             VmaVulkanRuntime.GpuBuffer[] frameUniformsRing,
@@ -52,7 +77,13 @@ public record ViewportResourceSet(
         public static final FrameRings EMPTY = new FrameRings(null, null, null);
     }
 
-    /** Triple-buffered Sky/Clouds and isolated First-Person Hand uniform rings. */
+    /**
+     * Triple-buffered Sky/Clouds and isolated First-Person Hand uniform rings.
+     *
+     * @param skyCloudUniformsRing    triple-buffered {@code SkyAndCloudUniforms} buffers
+     * @param handFrameUniformsRing   triple-buffered hand {@code FrameUniforms} buffers
+     * @param handShadingUniformsRing triple-buffered hand {@code ShadingUniforms} buffers
+     */
     public record SkyAndHandRings(
             VmaVulkanRuntime.GpuBuffer[] skyCloudUniformsRing,
             VmaVulkanRuntime.GpuBuffer[] handFrameUniformsRing,
@@ -61,7 +92,13 @@ public record ViewportResourceSet(
         public static final SkyAndHandRings EMPTY = new SkyAndHandRings(null, null, null);
     }
 
-    /** Per-viewport images (persistent Hi-Z pyramid and optional internal fallback overlay targets). */
+    /**
+     * Per-viewport images (persistent Hi-Z pyramid and optional internal fallback overlay targets).
+     *
+     * @param hizPyramid   persistent mipmapped {@code R32_SFLOAT} Hi-Z depth pyramid
+     * @param overlayColor optional internal fallback {@code RGBA8_UNORM} color image
+     * @param overlayDepth optional internal fallback {@code R32_SFLOAT} depth image
+     */
     public record ViewportImages(
             VmaVulkanRuntime.GpuImage hizPyramid,
             VmaVulkanRuntime.GpuImage overlayColor,
@@ -70,18 +107,6 @@ public record ViewportResourceSet(
         public boolean hasInternalOverlayImages() {
             return overlayColor != null && overlayDepth != null;
         }
-    }
-
-    /** Primary 5-component constructor grouping all 24 viewport resources into nested sub-records. */
-    public ViewportResourceSet(
-            ViewportSizing sizing,
-            WorldComputeBuffers worldBuffers,
-            FrameRings frameRings,
-            SkyAndHandRings skyAndHandRings,
-            ViewportImages images
-    ) {
-        this(sizing, worldBuffers, frameRings, skyAndHandRings, images,
-                Objects.requireNonNull(worldBuffers, "worldBuffers").occludedQuads());
     }
 
     public ViewportResourceSet {
@@ -161,88 +186,6 @@ public record ViewportResourceSet(
         return new ViewportResourceSet(
                 newSizing, worldBuffers, frameRings, skyAndHandRings,
                 new ViewportImages(newHizPyramid, null, null));
-    }
-
-    // ---- Transitional @Deprecated(forRemoval = true) delegating getters for voxelc-adapter until Track E ----
-
-    @Deprecated(forRemoval = true)
-    public VmaVulkanRuntime.GpuBuffer visBuffer() {
-        return worldBuffers.visBuffer();
-    }
-
-    @Deprecated(forRemoval = true)
-    public VmaVulkanRuntime.GpuBuffer tileCounts() {
-        return worldBuffers.tileCounts();
-    }
-
-    @Deprecated(forRemoval = true)
-    public VmaVulkanRuntime.GpuBuffer tileOffsets() {
-        return worldBuffers.tileOffsets();
-    }
-
-    @Deprecated(forRemoval = true)
-    public VmaVulkanRuntime.GpuBuffer tileCursors() {
-        return worldBuffers.tileCursors();
-    }
-
-    @Deprecated(forRemoval = true)
-    public VmaVulkanRuntime.GpuBuffer tileTotalCounts() {
-        return worldBuffers.tileTotalCounts();
-    }
-
-    @Deprecated(forRemoval = true)
-    public VmaVulkanRuntime.GpuBuffer tileQuadIndices() {
-        return worldBuffers.tileQuadIndices();
-    }
-
-    @Deprecated(forRemoval = true)
-    public VmaVulkanRuntime.GpuBuffer activeTileWorkList() {
-        return worldBuffers.activeTileWorkList();
-    }
-
-    @Deprecated(forRemoval = true)
-    public VmaVulkanRuntime.GpuBuffer rasterQuads() {
-        return worldBuffers.rasterQuads();
-    }
-
-    @Deprecated(forRemoval = true)
-    public VmaVulkanRuntime.GpuBuffer quadTileRects() {
-        return worldBuffers.quadTileRects();
-    }
-
-    @Deprecated(forRemoval = true)
-    public VmaVulkanRuntime.GpuBuffer setupCountBuf() {
-        return worldBuffers.setupCountBuf();
-    }
-
-    @Deprecated(forRemoval = true)
-    public VmaVulkanRuntime.GpuBuffer occludedSectionList() {
-        return worldBuffers.occludedSectionList();
-    }
-
-    @Deprecated(forRemoval = true)
-    public VmaVulkanRuntime.GpuBuffer indirectDispatchArgs() {
-        return worldBuffers.indirectDispatchArgs();
-    }
-
-    @Deprecated(forRemoval = true)
-    public VmaVulkanRuntime.GpuBuffer diagCounters() {
-        return worldBuffers.diagCounters();
-    }
-
-    @Deprecated(forRemoval = true)
-    public VmaVulkanRuntime.GpuImage hizPyramid() {
-        return images.hizPyramid();
-    }
-
-    @Deprecated(forRemoval = true)
-    public VmaVulkanRuntime.GpuImage overlayColor() {
-        return images.overlayColor();
-    }
-
-    @Deprecated(forRemoval = true)
-    public VmaVulkanRuntime.GpuImage overlayDepth() {
-        return images.overlayDepth();
     }
 
     static ViewportResourceSet allocate(

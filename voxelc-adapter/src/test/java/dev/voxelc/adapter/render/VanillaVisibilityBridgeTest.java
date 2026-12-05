@@ -1,5 +1,6 @@
 package dev.voxelc.adapter.render;
 
+import dev.voxelc.core.arena.SectionUploadPayload;
 import dev.voxelc.core.arena.VmaRegionArena;
 import dev.voxelc.core.arena.VmaRegionArena.SectionKey;
 import dev.voxelc.core.visibility.SectionVisibilityBuilder;
@@ -29,16 +30,12 @@ class VanillaVisibilityBridgeTest {
     }
 
     private static int uploadSection(VmaRegionArena arena, SectionKey key, short visMask) {
-        return arena.uploadSection(
-                key,
-                ByteBuffer.allocate(0), 0,
-                ByteBuffer.allocate(0), 0,
-                null, null, null,
-                false,
-                1L,
-                _ -> true,
-                k -> Math.max(Math.abs(k.sx()), Math.abs(k.sz())),
-                visMask
+        return arena.uploadSection(SectionUploadPayload.builder(
+                        key, 1L, _ -> true, k -> Math.max(Math.abs(k.sx()), Math.abs(k.sz())))
+                .voxelQuads(ByteBuffer.allocate(0), 0)
+                .generalQuads(ByteBuffer.allocate(0), null, 0)
+                .visibilityMask(visMask)
+                .build()
         ).sectionSlot();
     }
 

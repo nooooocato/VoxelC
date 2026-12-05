@@ -36,7 +36,7 @@ public final class VoxelCRegistrySync {
     private volatile DynamicQuadRingBuffer.DynamicQuadRingBackend liveDynamicBackend;
     private volatile BindlessTextureRegistry.BindlessBackend liveBindlessBackend;
     private final DynamicQuadRingBuffer.DynamicQuadRingBackend dynamicRingBackendProxy;
-    private volatile DynamicQuadRingBuffer dynamicQuadRing;
+    private final DynamicQuadRingBuffer dynamicQuadRing;
     private final DynamicCollectionController dynamicCollectionController;
     private final BindlessTextureRegistry bindlessTextureRegistry;
     private final DynamicTextureResolver dynamicTextureResolver;
@@ -125,15 +125,12 @@ public final class VoxelCRegistrySync {
 
     /**
      * Attaches the live Vulkan Stream 2 ring backend once GPU resources are initialized and
-     * reconstructs {@link DynamicQuadRingBuffer} so {@code mapSlot(int, int)} activates ReBAR
-     * zero-copy mapped slots.
+     * invokes {@link DynamicQuadRingBuffer#rebindBackend()} so {@code mapSlot(int, int)} activates
+     * ReBAR zero-copy mapped slots without allocating 5 MiB heap fallback buffers.
      */
     public void attachDynamicBackend(DynamicQuadRingBuffer.DynamicQuadRingBackend backend) {
         this.liveDynamicBackend = Objects.requireNonNull(backend, "backend");
-        DynamicQuadRingBuffer rebound = new DynamicQuadRingBuffer(
-                this.dynamicRingBackendProxy, DEFAULT_DYNAMIC_CAPACITY_QUADS);
-        this.dynamicQuadRing = rebound;
-        this.dynamicCollectionController.rebindRingBuffer(rebound);
+        this.dynamicQuadRing.rebindBackend();
     }
 
     /** Attaches (or detaches when {@code null}) the live Vulkan bindless descriptor backend. */

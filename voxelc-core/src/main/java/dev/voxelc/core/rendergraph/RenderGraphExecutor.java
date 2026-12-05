@@ -20,7 +20,19 @@ import org.lwjgl.vulkan.VK13;
  */
 public final class RenderGraphExecutor {
 
-    /** Immutable per-frame runtime predicates &amp; dynamic dispatch parameters. */
+    /**
+     * Immutable per-frame runtime predicates &amp; dynamic dispatch parameters.
+     *
+     * @param mode                  active debug/shading view mode
+     * @param activeSectionSlots    number of active section slots to dispatch
+     * @param dynamicQuadCount      number of Stream 2 dynamic quads
+     * @param dynamicQuadOffset     starting quad index in {@code dynamicGeneralQuads}
+     * @param hasStaticGeneralQuads whether static Stream 1 general quads are resident
+     * @param runPhase2             whether Phase-2 Hi-Z resurrection passes must run
+     * @param dispatchSkyClouds     whether {@code ENV_SKY_CLOUDS} must run
+     * @param preservePersistentHiZ whether persistent Hi-Z contents from prior frame are preserved
+     * @param outputTarget          compute output color/depth target contract
+     */
     public record ExecutionParams(
             DebugViewMode mode,
             int activeSectionSlots,

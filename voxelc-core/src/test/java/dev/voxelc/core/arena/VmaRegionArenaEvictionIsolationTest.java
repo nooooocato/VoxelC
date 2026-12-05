@@ -28,20 +28,14 @@ class VmaRegionArenaEvictionIsolationTest {
             int generalQuadCount,
             long frameIndex
     ) {
-        return arena.uploadSection(
-                key,
-                ByteBuffer.allocate(voxelQuadCount * QuadData.BYTE_SIZE),
-                voxelQuadCount,
-                ByteBuffer.allocate(generalQuadCount * GeneralQuadLayout.BYTE_SIZE),
-                generalQuadCount,
-                null,
-                null,
-                null,
-                false,
-                frameIndex,
-                _ -> true,
-                k -> Math.max(Math.abs(k.sx()), Math.abs(k.sz()))
-        );
+        return arena.uploadSection(SectionUploadPayload.builder(
+                        key,
+                        frameIndex,
+                        _ -> true,
+                        k -> Math.max(Math.abs(k.sx()), Math.abs(k.sz())))
+                .voxelQuads(ByteBuffer.allocate(voxelQuadCount * QuadData.BYTE_SIZE), voxelQuadCount)
+                .generalQuads(ByteBuffer.allocate(generalQuadCount * GeneralQuadLayout.BYTE_SIZE), null, generalQuadCount)
+                .build());
     }
 
     @Test

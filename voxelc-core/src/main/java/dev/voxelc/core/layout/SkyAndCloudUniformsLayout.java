@@ -71,7 +71,20 @@ public final class SkyAndCloudUniformsLayout {
     private SkyAndCloudUniformsLayout() {
     }
 
-    /** Sky gradient, sunrise, horizon bias, mode, and feature flags. */
+    /**
+     * Sky gradient, sunrise, horizon bias, mode, and feature flags.
+     *
+     * @param skyR        sky red channel
+     * @param skyG        sky green channel
+     * @param skyB        sky blue channel
+     * @param skyMode     sky mode ({@code SKY_MODE_*})
+     * @param sunriseR    sunrise glow red channel
+     * @param sunriseG    sunrise glow green channel
+     * @param sunriseB    sunrise glow blue channel
+     * @param sunriseA    sunrise glow alpha
+     * @param horizonBias horizon gradient bias
+     * @param flags       packed sky/cloud feature flags ({@code FLAG_*})
+     */
     public record SkyAtmosphere(
             float skyR, float skyG, float skyB, int skyMode,
             float sunriseR, float sunriseG, float sunriseB, float sunriseA,
@@ -81,7 +94,23 @@ public final class SkyAndCloudUniformsLayout {
                 0f, 0f, 0f, SKY_MODE_DISABLED, 0f, 0f, 0f, 0f, 0f, 0);
     }
 
-    /** Sun, moon, rain brightness, and End flash lighting directions. */
+    /**
+     * Sun, moon, rain brightness, and End flash lighting directions.
+     *
+     * @param sunDirX           sun direction X
+     * @param sunDirY           sun direction Y
+     * @param sunDirZ           sun direction Z
+     * @param rainBrightness    rain attenuation factor
+     * @param moonDirX          moon direction X
+     * @param moonDirY          moon direction Y
+     * @param moonDirZ          moon direction Z
+     * @param moonPhase         lunar phase index {@code 0..7}
+     * @param sunAngleRad       sun angle in radians
+     * @param endFlashIntensity End flash intensity scalar
+     * @param endFlashDirX      End flash direction X
+     * @param endFlashDirY      End flash direction Y
+     * @param endFlashDirZ      End flash direction Z
+     */
     public record CelestialLighting(
             float sunDirX, float sunDirY, float sunDirZ, float rainBrightness,
             float moonDirX, float moonDirY, float moonDirZ, int moonPhase,
@@ -92,7 +121,20 @@ public final class SkyAndCloudUniformsLayout {
                 0f, 1f, 0f, 0f, 0f, -1f, 0f, 0, 0f, 0f, 0f, 0f, 1f);
     }
 
-    /** Orthonormal starfield basis and brightness scalar. */
+    /**
+     * Orthonormal starfield basis and brightness scalar.
+     *
+     * @param rightX     starfield right vector X
+     * @param rightY     starfield right vector Y
+     * @param rightZ     starfield right vector Z
+     * @param brightness starfield brightness scalar
+     * @param upX        starfield up vector X
+     * @param upY        starfield up vector Y
+     * @param upZ        starfield up vector Z
+     * @param fwdX       starfield forward vector X
+     * @param fwdY       starfield forward vector Y
+     * @param fwdZ       starfield forward vector Z
+     */
     public record StarBasis(
             float rightX, float rightY, float rightZ, float brightness,
             float upX, float upY, float upZ,
@@ -102,7 +144,23 @@ public final class SkyAndCloudUniformsLayout {
                 1f, 0f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 1f);
     }
 
-    /** Cloud color, height, scrolling wrap, grid dimensions, distance, and 3D DDA geometry. */
+    /**
+     * Cloud color, height, scrolling wrap, grid dimensions, distance, and 3D DDA geometry.
+     *
+     * @param r             cloud tint red channel
+     * @param g             cloud tint green channel
+     * @param b             cloud tint blue channel
+     * @param a             cloud opacity alpha
+     * @param height        cloud layer base world Y
+     * @param camPosY       camera world Y coordinate
+     * @param wrapX         wrapped horizontal cloud texture scroll in texels
+     * @param wrapZ         wrapped depth cloud texture scroll in texels
+     * @param texW          cloud texture width in texels
+     * @param texH          cloud texture height in texels
+     * @param maxDistBlocks maximum cloud raymarch distance in blocks
+     * @param cellSize      cloud cell width in world blocks
+     * @param thickness     3D extruded cloud thickness in world blocks
+     */
     public record CloudConfig(
             float r, float g, float b, float a,
             float height, float camPosY, float wrapX, float wrapZ,
@@ -114,7 +172,28 @@ public final class SkyAndCloudUniformsLayout {
                 DEFAULT_CLOUD_CELL_SIZE, DEFAULT_CLOUD_THICKNESS);
     }
 
-    /** Celestial sprite UV rectangles, bindless texture slots, and celestial half-extents. */
+    /**
+     * Celestial sprite UV rectangles, bindless texture slots, and celestial half-extents.
+     *
+     * @param sunU0          sun sprite min U
+     * @param sunV0          sun sprite min V
+     * @param sunU1          sun sprite max U
+     * @param sunV1          sun sprite max V
+     * @param moonU0         moon sprite min U
+     * @param moonV0         moon sprite min V
+     * @param moonU1         moon sprite max U
+     * @param moonV1         moon sprite max V
+     * @param endFlashU0     End flash sprite min U
+     * @param endFlashV0     End flash sprite min V
+     * @param endFlashU1     End flash sprite max U
+     * @param endFlashV1     End flash sprite max V
+     * @param celestialsSlot bindless {@code set=1} slot for celestials atlas
+     * @param endSkySlot     bindless {@code set=1} slot for End sky texture
+     * @param cloudsTexSlot  bindless {@code set=1} slot for clouds texture
+     * @param reserved0      reserved alignment word
+     * @param sunHalfExtent  sun quad half-extent at unit celestial distance
+     * @param moonHalfExtent moon quad half-extent at unit celestial distance
+     */
     public record CelestialSprites(
             float sunU0, float sunV0, float sunU1, float sunV1,
             float moonU0, float moonV0, float moonU1, float moonV1,
@@ -131,6 +210,13 @@ public final class SkyAndCloudUniformsLayout {
     /**
      * Immutable CPU mirror of the 320-byte {@code SkyAndCloudUniforms} GPU uniform block,
      * decomposed into 5 cohesive domain sub-records.
+     *
+     * @param invCamRelViewProj inverse camera-relative view-projection 4x4 matrix
+     * @param atmosphere        sky gradient, sunrise, horizon bias, mode, and feature flags
+     * @param lighting          sun, moon, rain brightness, and End flash lighting directions
+     * @param stars             orthonormal starfield basis and brightness scalar
+     * @param clouds            cloud color, height, scroll wrap, grid dimensions, and geometry
+     * @param sprites           celestial UV rectangles, bindless texture slots, and half-extents
      */
     public record SkyAndCloudUniforms(
             float[] invCamRelViewProj,
@@ -157,143 +243,6 @@ public final class SkyAndCloudUniformsLayout {
         public float[] invCamRelViewProj() {
             return Arrays.copyOf(invCamRelViewProj, 16);
         }
-
-        /** @deprecated Use {@link SkyAndCloudUniformsLayout#builder()} or grouped sub-record constructor. */
-        @Deprecated(forRemoval = true)
-        public SkyAndCloudUniforms(
-                float[] invCamRelViewProj,
-                float skyR, float skyG, float skyB, int skyMode,
-                float sunriseR, float sunriseG, float sunriseB, float sunriseA,
-                float sunDirX, float sunDirY, float sunDirZ, float rainBrightness,
-                float moonDirX, float moonDirY, float moonDirZ, int moonPhase,
-                float starRightX, float starRightY, float starRightZ, float starBrightness,
-                float starUpX, float starUpY, float starUpZ, float horizonBias,
-                float starFwdX, float starFwdY, float starFwdZ, int flags,
-                float cloudR, float cloudG, float cloudB, float cloudA,
-                float cloudHeight, float camPosY, float cloudWrapX, float cloudWrapZ,
-                float cloudTexW, float cloudTexH, float cloudMaxDistBlocks, float endFlashIntensity,
-                float endFlashDirX, float endFlashDirY, float endFlashDirZ, float sunAngleRad,
-                float sunU0, float sunV0, float sunU1, float sunV1,
-                float moonU0, float moonV0, float moonU1, float moonV1,
-                float endFlashU0, float endFlashV0, float endFlashU1, float endFlashV1,
-                int celestialsSlot, int endSkySlot, int cloudsTexSlot, int reserved0
-        ) {
-            this(invCamRelViewProj,
-                    skyR, skyG, skyB, skyMode, sunriseR, sunriseG, sunriseB, sunriseA,
-                    sunDirX, sunDirY, sunDirZ, rainBrightness, moonDirX, moonDirY, moonDirZ, moonPhase,
-                    starRightX, starRightY, starRightZ, starBrightness, starUpX, starUpY, starUpZ, horizonBias,
-                    starFwdX, starFwdY, starFwdZ, flags, cloudR, cloudG, cloudB, cloudA,
-                    cloudHeight, camPosY, cloudWrapX, cloudWrapZ, cloudTexW, cloudTexH, cloudMaxDistBlocks,
-                    endFlashIntensity, endFlashDirX, endFlashDirY, endFlashDirZ, sunAngleRad,
-                    sunU0, sunV0, sunU1, sunV1, moonU0, moonV0, moonU1, moonV1,
-                    endFlashU0, endFlashV0, endFlashU1, endFlashV1,
-                    celestialsSlot, endSkySlot, cloudsTexSlot, reserved0,
-                    DEFAULT_CLOUD_CELL_SIZE, DEFAULT_CLOUD_THICKNESS,
-                    DEFAULT_SUN_HALF_EXTENT, DEFAULT_MOON_HALF_EXTENT);
-        }
-
-        /** @deprecated Use {@link SkyAndCloudUniformsLayout#builder()} or grouped sub-record constructor. */
-        @Deprecated(forRemoval = true)
-        public SkyAndCloudUniforms(
-                float[] invCamRelViewProj,
-                float skyR, float skyG, float skyB, int skyMode,
-                float sunriseR, float sunriseG, float sunriseB, float sunriseA,
-                float sunDirX, float sunDirY, float sunDirZ, float rainBrightness,
-                float moonDirX, float moonDirY, float moonDirZ, int moonPhase,
-                float starRightX, float starRightY, float starRightZ, float starBrightness,
-                float starUpX, float starUpY, float starUpZ, float horizonBias,
-                float starFwdX, float starFwdY, float starFwdZ, int flags,
-                float cloudR, float cloudG, float cloudB, float cloudA,
-                float cloudHeight, float camPosY, float cloudWrapX, float cloudWrapZ,
-                float cloudTexW, float cloudTexH, float cloudMaxDistBlocks, float endFlashIntensity,
-                float endFlashDirX, float endFlashDirY, float endFlashDirZ, float sunAngleRad,
-                float sunU0, float sunV0, float sunU1, float sunV1,
-                float moonU0, float moonV0, float moonU1, float moonV1,
-                float endFlashU0, float endFlashV0, float endFlashU1, float endFlashV1,
-                int celestialsSlot, int endSkySlot, int cloudsTexSlot, int reserved0,
-                float cloudCellSize, float cloudThickness, float sunHalfExtent, float moonHalfExtent
-        ) {
-            this(invCamRelViewProj,
-                    new SkyAtmosphere(skyR, skyG, skyB, skyMode, sunriseR, sunriseG, sunriseB, sunriseA, horizonBias, flags),
-                    new CelestialLighting(sunDirX, sunDirY, sunDirZ, rainBrightness,
-                            moonDirX, moonDirY, moonDirZ, moonPhase, sunAngleRad,
-                            endFlashIntensity, endFlashDirX, endFlashDirY, endFlashDirZ),
-                    new StarBasis(starRightX, starRightY, starRightZ, starBrightness,
-                            starUpX, starUpY, starUpZ, starFwdX, starFwdY, starFwdZ),
-                    new CloudConfig(cloudR, cloudG, cloudB, cloudA, cloudHeight, camPosY,
-                            cloudWrapX, cloudWrapZ, cloudTexW, cloudTexH, cloudMaxDistBlocks,
-                            cloudCellSize, cloudThickness),
-                    new CelestialSprites(sunU0, sunV0, sunU1, sunV1, moonU0, moonV0, moonU1, moonV1,
-                            endFlashU0, endFlashV0, endFlashU1, endFlashV1,
-                            celestialsSlot, endSkySlot, cloudsTexSlot, reserved0,
-                            sunHalfExtent, moonHalfExtent));
-        }
-
-        // ---- Transitional @Deprecated(forRemoval = true) flat getters until Track E ----
-        @Deprecated(forRemoval = true) public float skyR() { return atmosphere.skyR(); }
-        @Deprecated(forRemoval = true) public float skyG() { return atmosphere.skyG(); }
-        @Deprecated(forRemoval = true) public float skyB() { return atmosphere.skyB(); }
-        @Deprecated(forRemoval = true) public int skyMode() { return atmosphere.skyMode(); }
-        @Deprecated(forRemoval = true) public float sunriseR() { return atmosphere.sunriseR(); }
-        @Deprecated(forRemoval = true) public float sunriseG() { return atmosphere.sunriseG(); }
-        @Deprecated(forRemoval = true) public float sunriseB() { return atmosphere.sunriseB(); }
-        @Deprecated(forRemoval = true) public float sunriseA() { return atmosphere.sunriseA(); }
-        @Deprecated(forRemoval = true) public float horizonBias() { return atmosphere.horizonBias(); }
-        @Deprecated(forRemoval = true) public int flags() { return atmosphere.flags(); }
-        @Deprecated(forRemoval = true) public float sunDirX() { return lighting.sunDirX(); }
-        @Deprecated(forRemoval = true) public float sunDirY() { return lighting.sunDirY(); }
-        @Deprecated(forRemoval = true) public float sunDirZ() { return lighting.sunDirZ(); }
-        @Deprecated(forRemoval = true) public float rainBrightness() { return lighting.rainBrightness(); }
-        @Deprecated(forRemoval = true) public float moonDirX() { return lighting.moonDirX(); }
-        @Deprecated(forRemoval = true) public float moonDirY() { return lighting.moonDirY(); }
-        @Deprecated(forRemoval = true) public float moonDirZ() { return lighting.moonDirZ(); }
-        @Deprecated(forRemoval = true) public int moonPhase() { return lighting.moonPhase(); }
-        @Deprecated(forRemoval = true) public float sunAngleRad() { return lighting.sunAngleRad(); }
-        @Deprecated(forRemoval = true) public float endFlashIntensity() { return lighting.endFlashIntensity(); }
-        @Deprecated(forRemoval = true) public float endFlashDirX() { return lighting.endFlashDirX(); }
-        @Deprecated(forRemoval = true) public float endFlashDirY() { return lighting.endFlashDirY(); }
-        @Deprecated(forRemoval = true) public float endFlashDirZ() { return lighting.endFlashDirZ(); }
-        @Deprecated(forRemoval = true) public float starRightX() { return stars.rightX(); }
-        @Deprecated(forRemoval = true) public float starRightY() { return stars.rightY(); }
-        @Deprecated(forRemoval = true) public float starRightZ() { return stars.rightZ(); }
-        @Deprecated(forRemoval = true) public float starBrightness() { return stars.brightness(); }
-        @Deprecated(forRemoval = true) public float starUpX() { return stars.upX(); }
-        @Deprecated(forRemoval = true) public float starUpY() { return stars.upY(); }
-        @Deprecated(forRemoval = true) public float starUpZ() { return stars.upZ(); }
-        @Deprecated(forRemoval = true) public float starFwdX() { return stars.fwdX(); }
-        @Deprecated(forRemoval = true) public float starFwdY() { return stars.fwdY(); }
-        @Deprecated(forRemoval = true) public float starFwdZ() { return stars.fwdZ(); }
-        @Deprecated(forRemoval = true) public float cloudR() { return clouds.r(); }
-        @Deprecated(forRemoval = true) public float cloudG() { return clouds.g(); }
-        @Deprecated(forRemoval = true) public float cloudB() { return clouds.b(); }
-        @Deprecated(forRemoval = true) public float cloudA() { return clouds.a(); }
-        @Deprecated(forRemoval = true) public float cloudHeight() { return clouds.height(); }
-        @Deprecated(forRemoval = true) public float camPosY() { return clouds.camPosY(); }
-        @Deprecated(forRemoval = true) public float cloudWrapX() { return clouds.wrapX(); }
-        @Deprecated(forRemoval = true) public float cloudWrapZ() { return clouds.wrapZ(); }
-        @Deprecated(forRemoval = true) public float cloudTexW() { return clouds.texW(); }
-        @Deprecated(forRemoval = true) public float cloudTexH() { return clouds.texH(); }
-        @Deprecated(forRemoval = true) public float cloudMaxDistBlocks() { return clouds.maxDistBlocks(); }
-        @Deprecated(forRemoval = true) public float cloudCellSize() { return clouds.cellSize(); }
-        @Deprecated(forRemoval = true) public float cloudThickness() { return clouds.thickness(); }
-        @Deprecated(forRemoval = true) public float sunU0() { return sprites.sunU0(); }
-        @Deprecated(forRemoval = true) public float sunV0() { return sprites.sunV0(); }
-        @Deprecated(forRemoval = true) public float sunU1() { return sprites.sunU1(); }
-        @Deprecated(forRemoval = true) public float sunV1() { return sprites.sunV1(); }
-        @Deprecated(forRemoval = true) public float moonU0() { return sprites.moonU0(); }
-        @Deprecated(forRemoval = true) public float moonV0() { return sprites.moonV0(); }
-        @Deprecated(forRemoval = true) public float moonU1() { return sprites.moonU1(); }
-        @Deprecated(forRemoval = true) public float moonV1() { return sprites.moonV1(); }
-        @Deprecated(forRemoval = true) public float endFlashU0() { return sprites.endFlashU0(); }
-        @Deprecated(forRemoval = true) public float endFlashV0() { return sprites.endFlashV0(); }
-        @Deprecated(forRemoval = true) public float endFlashU1() { return sprites.endFlashU1(); }
-        @Deprecated(forRemoval = true) public float endFlashV1() { return sprites.endFlashV1(); }
-        @Deprecated(forRemoval = true) public int celestialsSlot() { return sprites.celestialsSlot(); }
-        @Deprecated(forRemoval = true) public int endSkySlot() { return sprites.endSkySlot(); }
-        @Deprecated(forRemoval = true) public int cloudsTexSlot() { return sprites.cloudsTexSlot(); }
-        @Deprecated(forRemoval = true) public int reserved0() { return sprites.reserved0(); }
-        @Deprecated(forRemoval = true) public float sunHalfExtent() { return sprites.sunHalfExtent(); }
-        @Deprecated(forRemoval = true) public float moonHalfExtent() { return sprites.moonHalfExtent(); }
     }
 
     /** Creates a fluent {@link Builder} initialized to {@link #disabledDefaults()}. */

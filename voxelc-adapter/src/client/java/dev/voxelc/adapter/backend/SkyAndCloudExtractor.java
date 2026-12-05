@@ -425,28 +425,35 @@ public final class SkyAndCloudExtractor {
         float cloudWrapTexelX = (float) wrapPeriod(rawX / SkyAndCloudUniformsLayout.DEFAULT_CLOUD_CELL_SIZE, texW);
         float cloudWrapTexelZ = (float) wrapPeriod(rawZ / SkyAndCloudUniformsLayout.DEFAULT_CLOUD_CELL_SIZE, texH);
 
-        return new SkyAndCloudUniformsLayout.SkyAndCloudUniforms(
-                invMat,
-                sky.skyR(), sky.skyG(), sky.skyB(), sky.skyMode(),
-                sky.sunriseR(), sky.sunriseG(), sky.sunriseB(), sky.sunriseA(),
-                sunDir.x(), sunDir.y(), sunDir.z(), sky.rainBrightness(),
-                moonDir.x(), moonDir.y(), moonDir.z(), sky.moonPhaseIndex(),
-                starRight.x(), starRight.y(), starRight.z(), sky.starBrightness(),
-                starUp.x(), starUp.y(), starUp.z(), 0.0f,
-                starFwd.x(), starFwd.y(), starFwd.z(), flags,
-                sky.cloudR(), sky.cloudG(), sky.cloudB(), sky.cloudAlpha(),
-                sky.cloudHeight(), (float) camFrame.camPosY(), cloudWrapTexelX, cloudWrapTexelZ,
-                (float) texW, (float) texH, sky.cloudRangeBlocks(), sky.endFlashIntensity(),
-                endFlashDir.x(), endFlashDir.y(), endFlashDir.z(), sky.sunAngle(),
-                bindings.sunU0(), bindings.sunV0(), bindings.sunU1(), bindings.sunV1(),
-                bindings.moonU0(), bindings.moonV0(), bindings.moonU1(), bindings.moonV1(),
-                bindings.flashU0(), bindings.flashV0(), bindings.flashU1(), bindings.flashV1(),
-                bindings.celestialsSlot(), bindings.endSkySlot(), bindings.cloudsSlot(), 0,
-                SkyAndCloudUniformsLayout.DEFAULT_CLOUD_CELL_SIZE,
-                SkyAndCloudUniformsLayout.DEFAULT_CLOUD_THICKNESS,
-                SkyAndCloudUniformsLayout.DEFAULT_SUN_HALF_EXTENT,
-                SkyAndCloudUniformsLayout.DEFAULT_MOON_HALF_EXTENT
-        );
+        return SkyAndCloudUniformsLayout.builder()
+                .invCamRelViewProj(invMat)
+                .atmosphere(new SkyAndCloudUniformsLayout.SkyAtmosphere(
+                        sky.skyR(), sky.skyG(), sky.skyB(), sky.skyMode(),
+                        sky.sunriseR(), sky.sunriseG(), sky.sunriseB(), sky.sunriseA(),
+                        0.0f, flags))
+                .lighting(new SkyAndCloudUniformsLayout.CelestialLighting(
+                        sunDir.x(), sunDir.y(), sunDir.z(), sky.rainBrightness(),
+                        moonDir.x(), moonDir.y(), moonDir.z(), sky.moonPhaseIndex(),
+                        sky.sunAngle(), sky.endFlashIntensity(),
+                        endFlashDir.x(), endFlashDir.y(), endFlashDir.z()))
+                .stars(new SkyAndCloudUniformsLayout.StarBasis(
+                        starRight.x(), starRight.y(), starRight.z(), sky.starBrightness(),
+                        starUp.x(), starUp.y(), starUp.z(),
+                        starFwd.x(), starFwd.y(), starFwd.z()))
+                .clouds(new SkyAndCloudUniformsLayout.CloudConfig(
+                        sky.cloudR(), sky.cloudG(), sky.cloudB(), sky.cloudAlpha(),
+                        sky.cloudHeight(), (float) camFrame.camPosY(), cloudWrapTexelX, cloudWrapTexelZ,
+                        (float) texW, (float) texH, sky.cloudRangeBlocks(),
+                        SkyAndCloudUniformsLayout.DEFAULT_CLOUD_CELL_SIZE,
+                        SkyAndCloudUniformsLayout.DEFAULT_CLOUD_THICKNESS))
+                .sprites(new SkyAndCloudUniformsLayout.CelestialSprites(
+                        bindings.sunU0(), bindings.sunV0(), bindings.sunU1(), bindings.sunV1(),
+                        bindings.moonU0(), bindings.moonV0(), bindings.moonU1(), bindings.moonV1(),
+                        bindings.flashU0(), bindings.flashV0(), bindings.flashU1(), bindings.flashV1(),
+                        bindings.celestialsSlot(), bindings.endSkySlot(), bindings.cloudsSlot(), 0,
+                        SkyAndCloudUniformsLayout.DEFAULT_SUN_HALF_EXTENT,
+                        SkyAndCloudUniformsLayout.DEFAULT_MOON_HALF_EXTENT))
+                .build();
     }
 
     /** Matches {@code SkyRenderer.renderSunMoonAndStars}: Y(-90 deg) then X(angleRad) on local +Y. */

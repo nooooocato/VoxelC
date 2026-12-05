@@ -45,7 +45,7 @@ final class SkyFluidAndStream1UnificationTest {
 
         SkyAndCloudUniformsLayout.SkyAndCloudUniforms uniforms =
                 SkyAndCloudExtractor.buildUniforms(cam, state, SkyAndCloudExtractor.SkyTextureBindings.UNBOUND);
-        assertEquals(customAlpha, uniforms.cloudA(), 1e-6f,
+        assertEquals(customAlpha, uniforms.clouds().a(), 1e-6f,
                 "cloudAlpha must come from cloudAlphaByte / 255f rather than hardcoded 0.8f");
 
         SkyAndCloudExtractor extractor = new SkyAndCloudExtractor();

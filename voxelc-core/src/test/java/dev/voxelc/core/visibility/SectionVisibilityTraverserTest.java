@@ -1,5 +1,6 @@
 package dev.voxelc.core.visibility;
 
+import dev.voxelc.core.arena.SectionUploadPayload;
 import dev.voxelc.core.arena.VmaRegionArena;
 import dev.voxelc.core.arena.VmaRegionArena.SectionKey;
 import dev.voxelc.core.vulkan.compute.SectionFrustumCuller;
@@ -44,12 +45,12 @@ class SectionVisibilityTraverserTest {
     }
 
     private static int uploadSection(VmaRegionArena arena, int sx, int sy, int sz, short visMask) {
-        return arena.uploadSection(
-                new SectionKey(sx, sy, sz),
-                ByteBuffer.allocate(0), 0,
-                ByteBuffer.allocate(0), 0,
-                null, null, null, false, 1L,
-                _ -> true, _ -> 0, visMask
+        return arena.uploadSection(SectionUploadPayload.builder(
+                        new SectionKey(sx, sy, sz), 1L, _ -> true, _ -> 0)
+                .voxelQuads(ByteBuffer.allocate(0), 0)
+                .generalQuads(ByteBuffer.allocate(0), null, 0)
+                .visibilityMask(visMask)
+                .build()
         ).sectionSlot();
     }
 

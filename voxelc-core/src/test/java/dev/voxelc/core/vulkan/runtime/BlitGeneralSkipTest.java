@@ -1,5 +1,6 @@
 package dev.voxelc.core.vulkan.runtime;
 
+import dev.voxelc.core.arena.SectionUploadPayload;
 import dev.voxelc.core.arena.VmaRegionArena;
 import dev.voxelc.core.arena.VmaRegionArena.SectionKey;
 import dev.voxelc.core.layout.GeneralQuadLayout;
@@ -34,19 +35,17 @@ class BlitGeneralSkipTest {
             assertEquals(0, arena.allocatedGeneralQuadSlots());
 
             SectionKey voxelOnly = new SectionKey(0, 0, 0);
-            arena.uploadSection(
-                    voxelOnly,
-                    ByteBuffer.allocate(QuadData.BYTE_SIZE), 1,
-                    ByteBuffer.allocate(0), 0,
-                    null, null, null, false, 1L, _ -> true, _ -> 0);
+            arena.uploadSection(SectionUploadPayload.builder(voxelOnly, 1L, _ -> true, _ -> 0)
+                    .voxelQuads(ByteBuffer.allocate(QuadData.BYTE_SIZE), 1)
+                    .generalQuads(ByteBuffer.allocate(0), null, 0)
+                    .build());
             assertFalse(arena.hasActiveStaticGeneralQuads());
 
             SectionKey withGeneral = new SectionKey(1, 0, 0);
-            arena.uploadSection(
-                    withGeneral,
-                    ByteBuffer.allocate(0), 0,
-                    ByteBuffer.allocate(3 * GeneralQuadLayout.BYTE_SIZE), 3,
-                    null, null, null, false, 2L, _ -> true, _ -> 1);
+            arena.uploadSection(SectionUploadPayload.builder(withGeneral, 2L, _ -> true, _ -> 1)
+                    .voxelQuads(ByteBuffer.allocate(0), 0)
+                    .generalQuads(ByteBuffer.allocate(3 * GeneralQuadLayout.BYTE_SIZE), null, 3)
+                    .build());
             assertTrue(arena.hasActiveStaticGeneralQuads());
             assertEquals(3, arena.allocatedGeneralQuadSlots());
 
@@ -54,11 +53,10 @@ class BlitGeneralSkipTest {
             assertFalse(arena.hasActiveStaticGeneralQuads());
             assertEquals(0, arena.allocatedGeneralQuadSlots());
 
-            arena.uploadSection(
-                    withGeneral,
-                    ByteBuffer.allocate(0), 0,
-                    ByteBuffer.allocate(2 * GeneralQuadLayout.BYTE_SIZE), 2,
-                    null, null, null, false, 3L, _ -> true, _ -> 1);
+            arena.uploadSection(SectionUploadPayload.builder(withGeneral, 3L, _ -> true, _ -> 1)
+                    .voxelQuads(ByteBuffer.allocate(0), 0)
+                    .generalQuads(ByteBuffer.allocate(2 * GeneralQuadLayout.BYTE_SIZE), null, 2)
+                    .build());
             assertTrue(arena.hasActiveStaticGeneralQuads());
 
             arena.reset();

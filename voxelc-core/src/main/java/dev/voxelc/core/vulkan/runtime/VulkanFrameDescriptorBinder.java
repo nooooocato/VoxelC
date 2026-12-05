@@ -84,7 +84,7 @@ final class VulkanFrameDescriptorBinder {
             case "setupCountBuf" -> wb.setupCountBuf().buffer();
             case "indirectArgs" -> wb.indirectDispatchArgs().buffer();
             case "tileTotalCounts" -> wb.tileTotalCounts().buffer();
-            case "occludedQuads" -> vr.occludedQuads().buffer();
+            case "occludedQuads" -> wb.occludedQuads().buffer();
             case "sectionOrder" -> runtime.activeSectionOrder().buffer();
             case "rasterQuads" -> wb.rasterQuads().buffer();
             case "quadTileRects" -> wb.quadTileRects().buffer();

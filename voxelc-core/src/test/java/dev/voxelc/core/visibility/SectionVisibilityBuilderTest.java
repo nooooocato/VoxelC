@@ -1,5 +1,6 @@
 package dev.voxelc.core.visibility;
 
+import dev.voxelc.core.arena.SectionUploadPayload;
 import dev.voxelc.core.arena.VmaRegionArena;
 import dev.voxelc.core.arena.VmaRegionArena.SectionKey;
 import dev.voxelc.core.layout.QuadDirection;
@@ -106,12 +107,11 @@ class SectionVisibilityBuilderTest {
         try (VmaRegionArena arena = new VmaRegionArena(backend, 1024, 16)) {
             SectionKey key = new SectionKey(1, 2, 3);
             short customMask = 0x1234;
-            var sec = arena.uploadSection(
-                    key,
-                    ByteBuffer.allocate(0), 0,
-                    ByteBuffer.allocate(0), 0,
-                    null, null, null, false, 1L,
-                    _ -> true, _ -> 1, customMask);
+            var sec = arena.uploadSection(SectionUploadPayload.builder(key, 1L, _ -> true, _ -> 1)
+                    .voxelQuads(ByteBuffer.allocate(0), 0)
+                    .generalQuads(ByteBuffer.allocate(0), null, 0)
+                    .visibilityMask(customMask)
+                    .build());
             assertEquals(customMask, arena.visibilityMask(sec.sectionSlot()));
 
             arena.evictSection(key);

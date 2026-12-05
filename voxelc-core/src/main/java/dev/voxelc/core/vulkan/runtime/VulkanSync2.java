@@ -43,12 +43,6 @@ public final class VulkanSync2 {
         }
     }
 
-    static void emitTransferToComputeBarrier(
-            VkCommandBuffer cmd, VmaVulkanRuntime runtime,
-            ViewportResourceSet vr, ComputeOutputTarget target) {
-        emitTransferToComputeBarrier(cmd, runtime, vr, target, false);
-    }
-
     record OutputBarrierTransition(int layout, long stageMask, long accessMask) {
     }
 

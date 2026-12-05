@@ -41,36 +41,44 @@ final class SkyAndHandContractTest {
                 0f, 0f, -1f, 0.5f,
                 0f, 0f, 0f, 1f
         };
-        SkyAndCloudUniformsLayout.SkyAndCloudUniforms src =
-                new SkyAndCloudUniformsLayout.SkyAndCloudUniforms(
-                        invVp,
+        SkyAndCloudUniformsLayout.SkyAndCloudUniforms src = SkyAndCloudUniformsLayout.builder()
+                .invCamRelViewProj(invVp)
+                .atmosphere(new SkyAndCloudUniformsLayout.SkyAtmosphere(
                         0.48f, 0.66f, 1.0f, SkyAndCloudUniformsLayout.SKY_MODE_OVERWORLD,
-                        0.9f, 0.35f, 0.1f, 0.7f,
-                        0.0f, 0.866f, 0.5f, 0.25f,
-                        0.0f, -0.866f, -0.5f, 3,
-                        1.0f, 0.0f, 0.0f, 0.85f,
-                        0.0f, 0.5f, 0.866f, 1.0f,
-                        0.0f, -0.866f, 0.5f,
+                        0.9f, 0.35f, 0.1f, 0.7f, 1.0f,
                         SkyAndCloudUniformsLayout.FLAG_DARK_DISC
                                 | SkyAndCloudUniformsLayout.FLAG_CLOUDS_ENABLED
-                                | SkyAndCloudUniformsLayout.FLAG_CLOUDS_FANCY,
+                                | SkyAndCloudUniformsLayout.FLAG_CLOUDS_FANCY))
+                .lighting(new SkyAndCloudUniformsLayout.CelestialLighting(
+                        0.0f, 0.866f, 0.5f, 0.25f,
+                        0.0f, -0.866f, -0.5f, 3, 0.785f,
+                        0.4f, 0.2f, 0.9f, 0.3f))
+                .stars(new SkyAndCloudUniformsLayout.StarBasis(
+                        1.0f, 0.0f, 0.0f, 0.85f,
+                        0.0f, 0.5f, 0.866f,
+                        0.0f, -0.866f, 0.5f))
+                .clouds(new SkyAndCloudUniformsLayout.CloudConfig(
                         0.95f, 0.97f, 1.0f, 0.8f,
                         192.0f, 70.0f, 14.25f, 118.75f,
-                        256.0f, 256.0f, 384.0f, 0.4f,
-                        0.2f, 0.9f, 0.3f, 0.785f,
+                        256.0f, 256.0f, 384.0f,
+                        SkyAndCloudUniformsLayout.DEFAULT_CLOUD_CELL_SIZE,
+                        SkyAndCloudUniformsLayout.DEFAULT_CLOUD_THICKNESS))
+                .sprites(new SkyAndCloudUniformsLayout.CelestialSprites(
                         0.0f, 0.0f, 0.25f, 0.25f,
                         0.25f, 0.0f, 0.5f, 0.25f,
                         0.5f, 0.0f, 0.75f, 0.25f,
-                        12, 13, 14, 0
-                );
+                        12, 13, 14, 0,
+                        SkyAndCloudUniformsLayout.DEFAULT_SUN_HALF_EXTENT,
+                        SkyAndCloudUniformsLayout.DEFAULT_MOON_HALF_EXTENT))
+                .build();
         ByteBuffer buf = ByteBuffer.allocate(SkyAndCloudUniformsLayout.BYTE_SIZE).order(ByteOrder.LITTLE_ENDIAN);
         SkyAndCloudUniformsLayout.writeTo(src, buf, 0);
         SkyAndCloudUniformsLayout.SkyAndCloudUniforms read = SkyAndCloudUniformsLayout.readFrom(buf, 0);
         assertArrayEquals(src.invCamRelViewProj(), read.invCamRelViewProj(), 1e-6f);
-        assertEquals(src.skyMode(), read.skyMode());
-        assertEquals(src.moonPhase(), read.moonPhase());
-        assertEquals(src.flags(), read.flags());
-        assertEquals(src.cloudsTexSlot(), read.cloudsTexSlot());
+        assertEquals(src.atmosphere().skyMode(), read.atmosphere().skyMode());
+        assertEquals(src.lighting().moonPhase(), read.lighting().moonPhase());
+        assertEquals(src.atmosphere().flags(), read.atmosphere().flags());
+        assertEquals(src.sprites().cloudsTexSlot(), read.sprites().cloudsTexSlot());
     }
 
     @Test

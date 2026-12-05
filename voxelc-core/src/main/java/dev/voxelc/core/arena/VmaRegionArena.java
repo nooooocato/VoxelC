@@ -2,7 +2,6 @@ package dev.voxelc.core.arena;
 
 import dev.voxelc.core.layout.PrimId;
 import dev.voxelc.core.layout.SectionMetaLayout;
-import dev.voxelc.core.visibility.SectionVisibilityBuilder;
 import dev.voxelc.core.vulkan.compute.SectionSortOrder;
 import java.nio.ByteBuffer;
 import java.util.List;
@@ -128,78 +127,6 @@ public final class VmaRegionArena implements SectionSortOrder.ResidentSectionSou
             sectionSlotAllocator.free(sectionSlot, 1);
             poolWriter.zeroSectionMetaSlot(sectionSlot);
         }
-    }
-
-    // ---- Transitional @Deprecated(forRemoval = true) forwarding shims for voxelc-adapter until Track E ----
-
-    /** @deprecated Use {@link #uploadSection(SectionUploadPayload)}. */
-    @Deprecated(forRemoval = true)
-    public ResidentSection uploadSection(
-            SectionKey key, ByteBuffer voxelQuads, int voxelQuadCount, ByteBuffer generalQuads,
-            int generalQuadCount, ByteBuffer occupancy, ByteBuffer lightGrid, ByteBuffer biomePalette,
-            boolean hasTranslucent, long frameIndex, Predicate<SectionKey> inFrustumFn,
-            ToIntFunction<SectionKey> chebyshevDistFn) {
-        return uploadSection(new SectionUploadPayload(
-                key, voxelQuads, voxelQuadCount, generalQuads, null, generalQuadCount,
-                occupancy, lightGrid, biomePalette, hasTranslucent, frameIndex, inFrustumFn, chebyshevDistFn,
-                SectionVisibilityBuilder.ALL_VISIBLE, SectionMetaLayout.Stream1Bounds.EMPTY,
-                SectionMetaLayout.Stream0LayoutHints.EMPTY));
-    }
-
-    /** @deprecated Use {@link #uploadSection(SectionUploadPayload)}. */
-    @Deprecated(forRemoval = true)
-    public ResidentSection uploadSection(
-            SectionKey key, ByteBuffer voxelQuads, int voxelQuadCount, ByteBuffer generalQuads,
-            int generalQuadCount, ByteBuffer occupancy, ByteBuffer lightGrid, ByteBuffer biomePalette,
-            boolean hasTranslucent, long frameIndex, Predicate<SectionKey> inFrustumFn,
-            ToIntFunction<SectionKey> chebyshevDistFn, short visibilityMask) {
-        return uploadSection(new SectionUploadPayload(
-                key, voxelQuads, voxelQuadCount, generalQuads, null, generalQuadCount,
-                occupancy, lightGrid, biomePalette, hasTranslucent, frameIndex, inFrustumFn, chebyshevDistFn,
-                visibilityMask, SectionMetaLayout.Stream1Bounds.EMPTY,
-                SectionMetaLayout.Stream0LayoutHints.EMPTY));
-    }
-
-    /** @deprecated Use {@link #uploadSection(SectionUploadPayload)}. */
-    @Deprecated(forRemoval = true)
-    public ResidentSection uploadSection(
-            SectionKey key, ByteBuffer voxelQuads, int voxelQuadCount, ByteBuffer generalQuads,
-            int generalQuadCount, ByteBuffer occupancy, ByteBuffer lightGrid, ByteBuffer biomePalette,
-            boolean hasTranslucent, long frameIndex, Predicate<SectionKey> inFrustumFn,
-            ToIntFunction<SectionKey> chebyshevDistFn, short visibilityMask,
-            SectionMetaLayout.Stream1Bounds stream1Bounds) {
-        return uploadSection(new SectionUploadPayload(
-                key, voxelQuads, voxelQuadCount, generalQuads, null, generalQuadCount,
-                occupancy, lightGrid, biomePalette, hasTranslucent, frameIndex, inFrustumFn, chebyshevDistFn,
-                visibilityMask, stream1Bounds, SectionMetaLayout.Stream0LayoutHints.EMPTY));
-    }
-
-    /** @deprecated Use {@link #uploadSection(SectionUploadPayload)}. */
-    @Deprecated(forRemoval = true)
-    public ResidentSection uploadSection(
-            SectionKey key, ByteBuffer voxelQuads, int voxelQuadCount, ByteBuffer generalQuads,
-            int generalQuadCount, ByteBuffer occupancy, ByteBuffer lightGrid, ByteBuffer biomePalette,
-            boolean hasTranslucent, long frameIndex, Predicate<SectionKey> inFrustumFn,
-            ToIntFunction<SectionKey> chebyshevDistFn, short visibilityMask,
-            SectionMetaLayout.Stream1Bounds stream1Bounds, SectionMetaLayout.Stream0LayoutHints stream0Hints) {
-        return uploadSection(new SectionUploadPayload(
-                key, voxelQuads, voxelQuadCount, generalQuads, null, generalQuadCount,
-                occupancy, lightGrid, biomePalette, hasTranslucent, frameIndex, inFrustumFn, chebyshevDistFn,
-                visibilityMask, stream1Bounds, stream0Hints));
-    }
-
-    /** @deprecated Use {@link #uploadSection(SectionUploadPayload)}. */
-    @Deprecated(forRemoval = true)
-    public ResidentSection uploadSection(
-            SectionKey key, ByteBuffer voxelQuads, int voxelQuadCount, ByteBuffer generalQuads,
-            ByteBuffer generalLodSidecars, int generalQuadCount, ByteBuffer occupancy, ByteBuffer lightGrid,
-            ByteBuffer biomePalette, boolean hasTranslucent, long frameIndex, Predicate<SectionKey> inFrustumFn,
-            ToIntFunction<SectionKey> chebyshevDistFn, short visibilityMask,
-            SectionMetaLayout.Stream1Bounds stream1Bounds, SectionMetaLayout.Stream0LayoutHints stream0Hints) {
-        return uploadSection(new SectionUploadPayload(
-                key, voxelQuads, voxelQuadCount, generalQuads, generalLodSidecars, generalQuadCount,
-                occupancy, lightGrid, biomePalette, hasTranslucent, frameIndex, inFrustumFn, chebyshevDistFn,
-                visibilityMask, stream1Bounds, stream0Hints));
     }
 
     /** Records a 0-quad section without consuming any GPU {@code sectionSlot} or PCIe upload bandwidth. */

@@ -26,20 +26,14 @@ class VmaRegionArenaHighWaterTest {
             int voxelQuadCount,
             long frameIndex
     ) {
-        return arena.uploadSection(
-                key,
-                ByteBuffer.allocate(voxelQuadCount * QuadData.BYTE_SIZE),
-                voxelQuadCount,
-                ByteBuffer.allocate(0),
-                0,
-                null,
-                null,
-                null,
-                false,
-                frameIndex,
-                k -> k.sz() <= 0,
-                k -> Math.max(Math.abs(k.sx()), Math.abs(k.sz()))
-        );
+        return arena.uploadSection(SectionUploadPayload.builder(
+                        key,
+                        frameIndex,
+                        k -> k.sz() <= 0,
+                        k -> Math.max(Math.abs(k.sx()), Math.abs(k.sz())))
+                .voxelQuads(ByteBuffer.allocate(voxelQuadCount * QuadData.BYTE_SIZE), voxelQuadCount)
+                .generalQuads(ByteBuffer.allocate(0), null, 0)
+                .build());
     }
 
     @Test

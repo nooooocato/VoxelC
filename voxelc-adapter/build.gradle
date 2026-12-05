@@ -95,4 +95,14 @@ tasks.named('exportAtlas').configure {
             ':voxelc-agent:classes',
             ':voxelc-adapter:classes',
             ':voxelc-adapter:clientClasses'
+    for (String mod : [
+            ':voxelc-api', ':voxelc-texture', ':voxelc-shader-compiler',
+            ':voxelc-core', ':voxelc-agent', ':voxelc-adapter'
+    ]) {
+        inputs.files(rootProject.project(mod).layout.buildDirectory.dir('classes/java/main').map { it.asFileTree })
+                .withPathSensitivity(PathSensitivity.RELATIVE)
+    }
+    inputs.files(layout.buildDirectory.dir('classes/java/client').map { it.asFileTree })
+            .withPathSensitivity(PathSensitivity.RELATIVE)
+    outputs.file(rootProject.layout.buildDirectory.file('reports/atlas/arch-cycles.md'))
 }

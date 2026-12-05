@@ -44,3 +44,26 @@ tasks.withType(Test).configureEach {
         }
     }
 }
+
+tasks.named('exportAtlas').configure {
+    def atlasModules = [
+            'voxelc-api', 'voxelc-texture', 'voxelc-shader-compiler',
+            'voxelc-core', 'voxelc-adapter', 'voxelc-agent'
+    ]
+    for (String mod : atlasModules) {
+        inputs.files(rootProject.layout.projectDirectory.dir("${mod}/src/main/java").asFileTree)
+                .withPathSensitivity(PathSensitivity.RELATIVE)
+        inputs.files(rootProject.layout.projectDirectory.dir("${mod}/src/client/java").asFileTree)
+                .withPathSensitivity(PathSensitivity.RELATIVE)
+    }
+    inputs.dir(layout.projectDirectory.dir('src/main/resources/assets/voxelc/shaders'))
+            .withPathSensitivity(PathSensitivity.RELATIVE)
+    outputs.files(
+            rootProject.layout.buildDirectory.files(
+                    'reports/atlas/rendergraph.md',
+                    'reports/atlas/gpu-contracts.md',
+                    'reports/atlas/slang-imports.md',
+                    'reports/atlas/large-files.md'
+            )
+    )
+}

@@ -242,29 +242,73 @@ public final class RuntimeResourceStateTracker {
             int dstLayout,
             boolean dstWrites
     ) {
+        int imgCount = appendImageTransition(handles, res, dstStage, dstAccess, dstLayout, dstWrites, 0);
+        if (imgCount == 0) {
+            return false;
+        }
+        sink.emitSync2Barriers(
+                0, bufHandles, bufSrcStage, bufSrcAccess, bufDstStage, bufDstAccess,
+                imgCount, imgHandles, imgSrcStage, imgSrcAccess, imgDstStage, imgDstAccess,
+                imgOldLayout, imgNewLayout, imgMipLevels, imgAspectMasks
+        );
+        return true;
+    }
+
+    /**
+     * Explicitly transitions two image resources in a single batched {@code vkCmdPipelineBarrier2} call.
+     */
+    public boolean transitionImages2(
+            RenderGraphCommandSink sink,
+            ResourceHandleTable handles,
+            EngineGraphResource resA,
+            int dstLayoutA,
+            EngineGraphResource resB,
+            int dstLayoutB,
+            long dstStage,
+            long dstAccess,
+            boolean dstWrites
+    ) {
+        int imgCount = appendImageTransition(handles, resA, dstStage, dstAccess, dstLayoutA, dstWrites, 0);
+        imgCount = appendImageTransition(handles, resB, dstStage, dstAccess, dstLayoutB, dstWrites, imgCount);
+        if (imgCount == 0) {
+            return false;
+        }
+        sink.emitSync2Barriers(
+                0, bufHandles, bufSrcStage, bufSrcAccess, bufDstStage, bufDstAccess,
+                imgCount, imgHandles, imgSrcStage, imgSrcAccess, imgDstStage, imgDstAccess,
+                imgOldLayout, imgNewLayout, imgMipLevels, imgAspectMasks
+        );
+        return true;
+    }
+
+    private int appendImageTransition(
+            ResourceHandleTable handles,
+            EngineGraphResource res,
+            long dstStage,
+            long dstAccess,
+            int dstLayout,
+            boolean dstWrites,
+            int imgCount
+    ) {
         int ord = res.ordinal();
         long handle = handles.handle(ord);
         int oldLayout = known[ord] ? imageLayout[ord] : VK10.VK_IMAGE_LAYOUT_UNDEFINED;
         if (known[ord] && oldLayout == dstLayout && !wasWrite[ord] && !dstWrites) {
             stageMask[ord] |= dstStage;
             accessMask[ord] |= dstAccess;
-            return false;
+            return imgCount;
         }
         if (handle != 0L) {
-            imgHandles[0] = handle;
-            imgSrcStage[0] = known[ord] ? stageMask[ord] : VK13.VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT;
-            imgSrcAccess[0] = (known[ord] && wasWrite[ord]) ? accessMask[ord] : 0L;
-            imgDstStage[0] = dstStage;
-            imgDstAccess[0] = dstAccess;
-            imgOldLayout[0] = oldLayout;
-            imgNewLayout[0] = dstLayout;
-            imgMipLevels[0] = handles.mipLevels(ord);
-            imgAspectMasks[0] = handles.aspectMask(ord);
-            sink.emitSync2Barriers(
-                    0, bufHandles, bufSrcStage, bufSrcAccess, bufDstStage, bufDstAccess,
-                    1, imgHandles, imgSrcStage, imgSrcAccess, imgDstStage, imgDstAccess,
-                    imgOldLayout, imgNewLayout, imgMipLevels, imgAspectMasks
-            );
+            imgHandles[imgCount] = handle;
+            imgSrcStage[imgCount] = known[ord] ? stageMask[ord] : VK13.VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT;
+            imgSrcAccess[imgCount] = (known[ord] && wasWrite[ord]) ? accessMask[ord] : 0L;
+            imgDstStage[imgCount] = dstStage;
+            imgDstAccess[imgCount] = dstAccess;
+            imgOldLayout[imgCount] = oldLayout;
+            imgNewLayout[imgCount] = dstLayout;
+            imgMipLevels[imgCount] = handles.mipLevels(ord);
+            imgAspectMasks[imgCount] = handles.aspectMask(ord);
+            imgCount++;
         }
         stageMask[ord] = dstStage;
         accessMask[ord] = dstAccess;
@@ -272,7 +316,7 @@ public final class RuntimeResourceStateTracker {
         wasWrite[ord] = dstWrites;
         known[ord] = true;
         concurrentMode[ord] = null;
-        return handle != 0L;
+        return imgCount;
     }
 
     private void updateBufferState(int ord, ResourceAccessMode mode) {

@@ -450,6 +450,56 @@ class RenderGraphProductionPlanTest {
                 "hand_raster_translucent must not declare dead hiZSampler / hizPyramid dependency");
     }
 
+    @Test
+    void handSubFrameEmitsOnlyHandSubframeTimestampAndGuardsPhase2QuadSetupAndBatchesOutputBarriers() {
+        RenderGraphExecutor executor = new RenderGraphExecutor(1920, 1080, false);
+        RecordingRenderGraphCommandSink sink = new RecordingRenderGraphCommandSink();
+        ComputeOutputTarget target = ComputeOutputTarget.externalDirect(
+                1001L, 1002L, 1003L, 1004L,
+                VK10.VK_IMAGE_LAYOUT_UNDEFINED, VK10.VK_IMAGE_LAYOUT_UNDEFINED,
+                VK10.VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK10.VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                ComputeOutputTarget.ColorPrecision.LDR_RGBA8);
+
+        // 1. Hand sub-frame must only emit HAND_SUBFRAME timestamps (never overwrite TRANSFER/CLEAR/TRANSLUCENT)
+        executor.executeHand(new RenderGraphExecutor.ExecutionParams(
+                DebugViewMode.SHADED, 0, 8, 0, false, false, false, true, target), sink);
+        assertEquals(List.of(VulkanTimestampProfiler.Pass.HAND_SUBFRAME), sink.recordedTimestampPasses());
+        assertEquals(1, sink.barrierCallCountBefore("present_transition"));
+
+        // 2. runPhase2=false with hasStaticGeneralQuads=true must NOT run phase2_quad_setup_general or emit PHASE2
+        sink.reset();
+        executor.executeWorld(new RenderGraphExecutor.ExecutionParams(
+                DebugViewMode.SHADED, 64, 0, 0, true, false, false, false, target), sink);
+        assertFalse(sink.executedPasses().contains("phase2_quad_setup_general"),
+                "phase2_quad_setup_general must be skipped when runPhase2 == false");
+        assertFalse(sink.recordedTimestampPasses().contains(VulkanTimestampProfiler.Pass.PHASE2),
+                "Pass.PHASE2 must not be emitted when runPhase2 == false");
+
+        // 3. Multi-pass RASTER_LARRABEE and HIZ_BUILD spans wrap opaque+cutout and Hi-Z stage A+B cleanly
+        List<String> timeline = sink.timestampTimeline();
+        int rasterBegin = timeline.indexOf("TS_BEGIN:RASTER_LARRABEE");
+        int p1Opaque = timeline.indexOf("PASS:phase1_raster_larrabee");
+        int p1Cutout = timeline.indexOf("PASS:phase1_raster_larrabee_cutout");
+        int rasterEnd = timeline.indexOf("TS_END:RASTER_LARRABEE");
+        assertTrue(rasterBegin >= 0 && rasterBegin < p1Opaque && p1Opaque < p1Cutout && p1Cutout < rasterEnd,
+                "RASTER_LARRABEE span must wrap both phase1_raster_larrabee and phase1_raster_larrabee_cutout: " + timeline);
+
+        int hizBegin = timeline.indexOf("TS_BEGIN:HIZ_BUILD");
+        int hizA = timeline.indexOf("PASS:phase1_hiz_build_a");
+        int hizB = timeline.indexOf("PASS:phase1_hiz_build_b");
+        int hizEnd = timeline.indexOf("TS_END:HIZ_BUILD");
+        assertTrue(hizBegin > rasterEnd && hizBegin < hizA && hizA < hizB && hizB < hizEnd,
+                "HIZ_BUILD span must wrap both phase1_hiz_build_a and phase1_hiz_build_b: " + timeline);
+
+        // 4. world_pre_transfer (1 buffer publish + 1 batched 2-image transition = 2 calls) and present_transition (1 batched 2-image call)
+        assertEquals(2, sink.barrierCallCountBefore("world_pre_transfer"),
+                "world_pre_transfer must batch OUT_COLOR+OUT_DEPTH fast-clear transition into a single barrier call");
+        assertEquals(1, sink.barrierCallCountBefore("present_transition"),
+                "present_transition must batch OUT_COLOR+OUT_DEPTH final transition into a single barrier call");
+        assertEquals(2, sink.barrierCountBefore("present_transition"),
+                "present_transition must emit 2 image barriers inside the single call");
+    }
+
     private static void assertIndirectOffset(
             RenderGraph.CompiledRenderGraph compiled, String passId, int hiZMipCount, long expectedOffset) {
         RenderPassSpec pass = findPass(compiled, passId);

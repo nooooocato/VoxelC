@@ -46,15 +46,15 @@ public final class ProductionRenderGraphBuilder {
         RenderGraph graph = registerEngineResourceSpecs(new RenderGraph(), sizing);
         int hiZMips = sizing.hiZMipCount();
 
-        graph.addPass(preTransferPass("world_pre_transfer"));
-        graph.addPass(clearPass("world_clear", usesStorageImage));
+        graph.addPass(preTransferPass("world_pre_transfer", VulkanTimestampProfiler.Pass.TRANSFER));
+        graph.addPass(clearPass("world_clear", usesStorageImage, VulkanTimestampProfiler.Pass.CLEAR));
 
         addSetupAndBinPasses(graph, RenderStageId.GEOMETRY_SETUP_BIN, "phase1_", 10, true, true);
 
         graph.addPass(rasterPass("phase1_raster_larrabee", RenderStageId.LARRABEE_VBUFFER,
                 HookPoint.REPLACE, 10, ComputePassId.RASTER_LARRABEE,
                 new DispatchRule.Indirect(INDIRECT_SLOT_RASTER_LARRABEE),
-                VulkanTimestampProfiler.Pass.RASTER_LARRABEE));
+                null));
         graph.addPass(rasterPass("phase1_raster_larrabee_cutout", RenderStageId.LARRABEE_VBUFFER,
                 HookPoint.REPLACE, 20, ComputePassId.RASTER_LARRABEE_CUTOUT,
                 new DispatchRule.ViewportIndirect(DispatchRule.ViewportIndirect.Kind.RASTER_LARRABEE_CUTOUT),
@@ -87,7 +87,7 @@ public final class ProductionRenderGraphBuilder {
                 ResourceAccessMode.WRITE_STORAGE, VulkanTimestampProfiler.Pass.DEBUG_BLIT));
 
         graph.addPass(skyCloudsPass("env_sky_clouds"));
-        graph.addPass(translucentPass("raster_translucent"));
+        graph.addPass(translucentPass("raster_translucent", VulkanTimestampProfiler.Pass.TRANSLUCENT));
         return graph;
     }
 
@@ -99,8 +99,8 @@ public final class ProductionRenderGraphBuilder {
         ViewportSizing sizing = ViewportSizing.compute(width, height, 4096, 4096);
         RenderGraph graph = registerEngineResourceSpecs(new RenderGraph(), sizing);
 
-        graph.addPass(preTransferPass("hand_pre_transfer"));
-        graph.addPass(clearPass("hand_clear", usesStorageImage));
+        graph.addPass(preTransferPass("hand_pre_transfer", null));
+        graph.addPass(clearPass("hand_clear", usesStorageImage, null));
 
         graph.addPass(quadSetupDynamicPass("hand_quad_setup_dynamic", RenderStageId.GEOMETRY_SETUP_BIN, 10, null));
         graph.addPass(tilePrefixSumPass("hand_tile_prefix_sum", RenderStageId.GEOMETRY_SETUP_BIN, HookPoint.REPLACE, 20,
@@ -118,7 +118,7 @@ public final class ProductionRenderGraphBuilder {
                 ResourceAccessMode.DISJOINT_STORAGE_WRITE, null));
         graph.addPass(blitPass("hand_debug_blit", RenderStageId.GBUFFER_RESOLVE, 20, ComputePassId.DEBUG_BLIT,
                 ResourceAccessMode.WRITE_STORAGE, null));
-        graph.addPass(translucentPass("hand_raster_translucent"));
+        graph.addPass(translucentPass("hand_raster_translucent", null));
         return graph;
     }
 
@@ -191,7 +191,7 @@ public final class ProductionRenderGraphBuilder {
                 stageARule,
                 stageAUsages,
                 ComputePassId.HIZ_BUILD,
-                indirect ? null : VulkanTimestampProfiler.Pass.HIZ_BUILD
+                null
         ));
 
         if (hiZMips > 5) {
@@ -222,7 +222,7 @@ public final class ProductionRenderGraphBuilder {
         }
     }
 
-    private static RenderPassSpec preTransferPass(String id) {
+    private static RenderPassSpec preTransferPass(String id, VulkanTimestampProfiler.Pass tsPass) {
         List<ResourceUsage> usages = new ArrayList<>();
         usages.add(new ResourceUsage(EngineGraphResource.U_FRAME.resourceName(), ResourceAccessMode.WRITE_TRANSFER));
         usages.add(new ResourceUsage(EngineGraphResource.U_SHADING.resourceName(), ResourceAccessMode.WRITE_TRANSFER));
@@ -245,7 +245,7 @@ public final class ProductionRenderGraphBuilder {
                 DispatchRule.Transfer.INSTANCE,
                 usages,
                 null,
-                VulkanTimestampProfiler.Pass.TRANSFER
+                tsPass
         );
     }
 
@@ -263,7 +263,7 @@ public final class ProductionRenderGraphBuilder {
         );
     }
 
-    private static RenderPassSpec clearPass(String id, boolean usesStorageImage) {
+    private static RenderPassSpec clearPass(String id, boolean usesStorageImage, VulkanTimestampProfiler.Pass tsPass) {
         Map<EngineGraphResource, ResourceAccessMode> overrides = new EnumMap<>(EngineGraphResource.class);
         overrides.put(EngineGraphResource.VIS_BUFFER, ResourceAccessMode.WRITE_STORAGE);
         overrides.put(EngineGraphResource.TILE_COUNTS, ResourceAccessMode.WRITE_STORAGE);
@@ -275,7 +275,7 @@ public final class ProductionRenderGraphBuilder {
         return fromComputePass(
                 id, RenderStageId.PREPARE, HookPoint.REPLACE, 10, false,
                 new DispatchRule.VisBufferClear(usesStorageImage), ComputePassId.CLEAR,
-                VulkanTimestampProfiler.Pass.CLEAR, overrides, List.of());
+                tsPass, overrides, List.of());
     }
 
     private static RenderPassSpec quadSetupPass(
@@ -391,7 +391,7 @@ public final class ProductionRenderGraphBuilder {
                 VulkanTimestampProfiler.Pass.ENV_SKY_CLOUDS, overrides, List.of());
     }
 
-    private static RenderPassSpec translucentPass(String id) {
+    private static RenderPassSpec translucentPass(String id, VulkanTimestampProfiler.Pass tsPass) {
         Map<EngineGraphResource, ResourceAccessMode> overrides = new EnumMap<>(EngineGraphResource.class);
         overrides.put(EngineGraphResource.OUT_COLOR, ResourceAccessMode.READ_WRITE_STORAGE);
         overrides.put(EngineGraphResource.OUT_DEPTH, ResourceAccessMode.READ_WRITE_STORAGE);
@@ -400,7 +400,7 @@ public final class ProductionRenderGraphBuilder {
                 new ResourceUsage(EngineGraphResource.INDIRECT_ARGS.resourceName(), ResourceAccessMode.READ_INDIRECT_ARGS));
         return fromComputePass(id, RenderStageId.TRANSLUCENT, HookPoint.REPLACE, 10, true,
                 new DispatchRule.Indirect(INDIRECT_SLOT_RASTER_TRANSLUCENT), ComputePassId.RASTER_TRANSLUCENT,
-                VulkanTimestampProfiler.Pass.TRANSLUCENT, overrides, extra);
+                tsPass, overrides, extra);
     }
 
     /**

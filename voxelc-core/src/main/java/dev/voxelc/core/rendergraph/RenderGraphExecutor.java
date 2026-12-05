@@ -199,34 +199,36 @@ public final class RenderGraphExecutor {
                 VK13.VK_ACCESS_2_MEMORY_WRITE_BIT,
                 target.initialDepthLayout(), true);
 
-        boolean phase2TsOpen = false;
+        VulkanTimestampProfiler.Pass openGroupTs = null;
         for (int i = 0; i < passes.length; i++) {
             CompiledPass pass = passes[i];
             if (!shouldExecutePass(pass.kind, params, isHand)) {
                 continue;
             }
-            if (!phase2TsOpen && isPhase2Pass(pass.kind)) {
-                sink.timestamp(VulkanTimestampProfiler.Pass.PHASE2, true);
-                phase2TsOpen = true;
-            } else if (phase2TsOpen && !isPhase2Pass(pass.kind)) {
-                sink.timestamp(VulkanTimestampProfiler.Pass.PHASE2, false);
-                phase2TsOpen = false;
+            VulkanTimestampProfiler.Pass groupTs = groupTimestampPass(pass.kind, isHand);
+            if (groupTs != openGroupTs) {
+                if (openGroupTs != null) {
+                    sink.timestamp(openGroupTs, false);
+                }
+                if (groupTs != null) {
+                    sink.timestamp(groupTs, true);
+                }
+                openGroupTs = groupTs;
             }
 
             executePass(pass, params, sink, handles, isHand);
         }
-        if (phase2TsOpen) {
-            sink.timestamp(VulkanTimestampProfiler.Pass.PHASE2, false);
+        if (openGroupTs != null) {
+            sink.timestamp(openGroupTs, false);
         }
 
         // Final transition of OUT_COLOR and OUT_DEPTH to declared ComputeOutputTarget final layouts
         sink.onPassBoundary("present_transition", true);
-        tracker.transitionImage(sink, handles, EngineGraphResource.OUT_COLOR,
+        tracker.transitionImages2(sink, handles,
+                EngineGraphResource.OUT_COLOR, target.finalColorLayout(),
+                EngineGraphResource.OUT_DEPTH, target.finalDepthLayout(),
                 VK13.VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK13.VK_ACCESS_2_SHADER_SAMPLED_READ_BIT,
-                target.finalColorLayout(), false);
-        tracker.transitionImage(sink, handles, EngineGraphResource.OUT_DEPTH,
-                VK13.VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK13.VK_ACCESS_2_SHADER_SAMPLED_READ_BIT,
-                target.finalDepthLayout(), false);
+                false);
         sink.onPassBoundary("present_transition", false);
     }
 
@@ -252,12 +254,11 @@ public final class RenderGraphExecutor {
                 }
                 tracker.publishTransferBuffersToCompute(sink, handles);
                 if (isHand || params.mode().isShaded()) {
-                    tracker.transitionImage(sink, handles, EngineGraphResource.OUT_COLOR,
+                    tracker.transitionImages2(sink, handles,
+                            EngineGraphResource.OUT_COLOR, VK10.VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                            EngineGraphResource.OUT_DEPTH, VK10.VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
                             VK13.VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK13.VK_ACCESS_2_TRANSFER_WRITE_BIT,
-                            VK10.VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, true);
-                    tracker.transitionImage(sink, handles, EngineGraphResource.OUT_DEPTH,
-                            VK13.VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK13.VK_ACCESS_2_TRANSFER_WRITE_BIT,
-                            VK10.VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, true);
+                            true);
                     sink.fastClearColorAndDepth(
                             handles.handle(EngineGraphResource.OUT_COLOR.ordinal()),
                             handles.handle(EngineGraphResource.OUT_DEPTH.ordinal()));
@@ -346,7 +347,8 @@ public final class RenderGraphExecutor {
 
     private static boolean shouldExecutePass(PassKind kind, ExecutionParams params, boolean isHand) {
         return switch (kind) {
-            case PHASE1_QUAD_SETUP_GENERAL, PHASE2_QUAD_SETUP_GENERAL -> params.hasStaticGeneralQuads();
+            case PHASE1_QUAD_SETUP_GENERAL -> params.hasStaticGeneralQuads();
+            case PHASE2_QUAD_SETUP_GENERAL -> params.runPhase2() && params.hasStaticGeneralQuads();
             case QUAD_SETUP_DYNAMIC -> params.dynamicQuadCount() > 0;
             case PHASE2_TRANSFER, PHASE2_QUAD_SETUP, PHASE2_TILE_PREFIX_SUM, PHASE2_TILE_SCATTER,
                  PHASE2_RASTER_OPAQUE, PHASE2_RASTER_CUTOUT, PHASE2_HIZ_A, PHASE2_HIZ_B -> params.runPhase2();
@@ -360,12 +362,17 @@ public final class RenderGraphExecutor {
         };
     }
 
-    private static boolean isPhase2Pass(PassKind kind) {
+    private static VulkanTimestampProfiler.Pass groupTimestampPass(PassKind kind, boolean isHand) {
+        if (isHand) {
+            return null;
+        }
         return switch (kind) {
+            case PHASE1_RASTER_OPAQUE, PHASE1_RASTER_CUTOUT -> VulkanTimestampProfiler.Pass.RASTER_LARRABEE;
+            case PHASE1_HIZ_A, PHASE1_HIZ_B -> VulkanTimestampProfiler.Pass.HIZ_BUILD;
             case PHASE2_TRANSFER, PHASE2_QUAD_SETUP, PHASE2_QUAD_SETUP_GENERAL,
                  PHASE2_TILE_PREFIX_SUM, PHASE2_TILE_SCATTER, PHASE2_RASTER_OPAQUE,
-                 PHASE2_RASTER_CUTOUT, PHASE2_HIZ_A, PHASE2_HIZ_B -> true;
-            default -> false;
+                 PHASE2_RASTER_CUTOUT, PHASE2_HIZ_A, PHASE2_HIZ_B -> VulkanTimestampProfiler.Pass.PHASE2;
+            default -> null;
         };
     }
 

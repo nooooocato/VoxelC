@@ -50,9 +50,11 @@ public final class RecordingRenderGraphCommandSink implements RenderGraphCommand
 
     private final List<String> executedPasses = new ArrayList<>();
     private final Map<String, Integer> barriersBeforePass = new LinkedHashMap<>();
+    private final Map<String, Integer> barrierCallsBeforePass = new LinkedHashMap<>();
     private final Map<String, List<RecordedBufferBarrier>> bufferBarriersByPass = new LinkedHashMap<>();
     private final Map<String, List<RecordedImageBarrier>> imageBarriersByPass = new LinkedHashMap<>();
     private final List<VulkanTimestampProfiler.Pass> recordedTimestamps = new ArrayList<>();
+    private final List<String> timestampTimeline = new ArrayList<>();
     private final List<RecordedCommand> commands = new ArrayList<>();
     private String currentPassId;
     private boolean fastCleared;
@@ -79,9 +81,11 @@ public final class RecordingRenderGraphCommandSink implements RenderGraphCommand
     public void reset() {
         executedPasses.clear();
         barriersBeforePass.clear();
+        barrierCallsBeforePass.clear();
         bufferBarriersByPass.clear();
         imageBarriersByPass.clear();
         recordedTimestamps.clear();
+        timestampTimeline.clear();
         commands.clear();
         currentPassId = null;
         fastCleared = false;
@@ -115,6 +119,7 @@ public final class RecordingRenderGraphCommandSink implements RenderGraphCommand
         if (currentPassId == null) {
             return;
         }
+        barrierCallsBeforePass.merge(currentPassId, 1, Integer::sum);
         barriersBeforePass.merge(currentPassId, bufCount + imgCount, Integer::sum);
         if (bufCount > 0) {
             List<RecordedBufferBarrier> list = bufferBarriersByPass.computeIfAbsent(
@@ -144,7 +149,9 @@ public final class RecordingRenderGraphCommandSink implements RenderGraphCommand
             if (!"present_transition".equals(passId)) {
                 executedPasses.add(passId);
             }
+            timestampTimeline.add("PASS:" + passId);
             barriersBeforePass.putIfAbsent(passId, 0);
+            barrierCallsBeforePass.putIfAbsent(passId, 0);
         } else {
             currentPassId = null;
         }
@@ -152,6 +159,7 @@ public final class RecordingRenderGraphCommandSink implements RenderGraphCommand
 
     @Override
     public void timestamp(VulkanTimestampProfiler.Pass pass, boolean isStart) {
+        timestampTimeline.add((isStart ? "TS_BEGIN:" : "TS_END:") + pass.name());
         if (isStart) {
             recordedTimestamps.add(pass);
         }
@@ -205,6 +213,14 @@ public final class RecordingRenderGraphCommandSink implements RenderGraphCommand
 
     public int barrierCountBefore(String passId) {
         return barriersBeforePass.getOrDefault(passId, 0);
+    }
+
+    public int barrierCallCountBefore(String passId) {
+        return barrierCallsBeforePass.getOrDefault(passId, 0);
+    }
+
+    public List<String> timestampTimeline() {
+        return List.copyOf(timestampTimeline);
     }
 
     public boolean fastClearedOutput() {

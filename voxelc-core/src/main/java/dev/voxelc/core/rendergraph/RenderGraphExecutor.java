@@ -254,7 +254,8 @@ public final class RenderGraphExecutor {
             case PHASE2_TRANSFER -> {
                 tracker.prepareAndEmit(sink, handles, pass.resOrdinals, pass.resModes, pass.usageCount);
                 sink.performPhase2Transfers();
-                tracker.publishTransferBuffersToCompute(sink, handles);
+                // Leave TRANSFER writes pending so phase2_quad_setup emits exact
+                // TRANSFER -> DRAW_INDIRECT / COMPUTE Sync2 barriers.
             }
             default -> {
                 tracker.prepareAndEmit(sink, handles, pass.resOrdinals, pass.resModes, pass.usageCount);

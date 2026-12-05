@@ -192,18 +192,29 @@ public final class RuntimeResourceStateTracker {
                     && known[ord]
                     && wasWrite[ord]
                     && (stageMask[ord] & VK13.VK_PIPELINE_STAGE_2_TRANSFER_BIT) != 0L) {
+                boolean isIndirect = RESOURCES[ord] == EngineGraphResource.INDIRECT_ARGS;
+                long dstStage = isIndirect
+                        ? VK13.VK_PIPELINE_STAGE_2_DRAW_INDIRECT_BIT | VK13.VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT
+                        : VK13.VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
+                long dstAccess = isIndirect
+                        ? VK13.VK_ACCESS_2_INDIRECT_COMMAND_READ_BIT
+                                | VK13.VK_ACCESS_2_SHADER_STORAGE_READ_BIT
+                                | VK13.VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT
+                        : VK13.VK_ACCESS_2_SHADER_STORAGE_READ_BIT
+                                | VK13.VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT;
                 long handle = handles.handle(ord);
                 if (handle != 0L) {
                     bufHandles[bufCount] = handle;
-                    bufSrcStage[bufCount] = VK13.VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT;
-                    bufSrcAccess[bufCount] = VK13.VK_ACCESS_2_TRANSFER_WRITE_BIT;
-                    bufDstStage[bufCount] = VK13.VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
-                    bufDstAccess[bufCount] = VK13.VK_ACCESS_2_SHADER_STORAGE_READ_BIT
-                            | VK13.VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT;
+                    bufSrcStage[bufCount] = stageMask[ord];
+                    bufSrcAccess[bufCount] = accessMask[ord];
+                    bufDstStage[bufCount] = dstStage;
+                    bufDstAccess[bufCount] = dstAccess;
                     bufCount++;
                 }
-                stageMask[ord] = VK13.VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
-                accessMask[ord] = VK13.VK_ACCESS_2_SHADER_STORAGE_READ_BIT;
+                stageMask[ord] = dstStage;
+                accessMask[ord] = isIndirect
+                        ? VK13.VK_ACCESS_2_INDIRECT_COMMAND_READ_BIT | VK13.VK_ACCESS_2_SHADER_STORAGE_READ_BIT
+                        : VK13.VK_ACCESS_2_SHADER_STORAGE_READ_BIT;
                 wasWrite[ord] = false;
                 concurrentMode[ord] = null;
             }

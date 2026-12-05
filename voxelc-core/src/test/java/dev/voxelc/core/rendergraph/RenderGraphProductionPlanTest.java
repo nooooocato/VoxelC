@@ -366,6 +366,57 @@ class RenderGraphProductionPlanTest {
         assertTrue(indirectOffsets.contains(144L)); // raster_larrabee_cutout (4 + 5) * 16
     }
 
+    @Test
+    void phase2TransferAndQuadSetupEmitExactTransferAndDrawIndirectSync2Barriers() {
+        RenderGraph graph = ProductionRenderGraphBuilder.buildWorldGraph(1920, 1080, false);
+        RenderGraph.CompiledRenderGraph compiled = graph.compile(1920, 1080);
+
+        // Coalesced intra-pass modes must preserve TRANSFER for SETUP_COUNT_BUF and DRAW_INDIRECT for INDIRECT_ARGS
+        RenderPassSpec phase2Transfer = findPass(compiled, "phase2_transfer");
+        assertEquals(ResourceAccessMode.READ_WRITE_TRANSFER,
+                BarrierPlanner.coalescePassUsages(phase2Transfer.usages())
+                        .get(EngineGraphResource.SETUP_COUNT_BUF.resourceName()));
+
+        RenderPassSpec phase2PrefixSum = findPass(compiled, "phase2_tile_prefix_sum");
+        ResourceAccessMode prefixIndirectMode = BarrierPlanner.coalescePassUsages(phase2PrefixSum.usages())
+                .get(EngineGraphResource.INDIRECT_ARGS.resourceName());
+        assertEquals(ResourceAccessMode.READ_INDIRECT_WRITE_STORAGE, prefixIndirectMode);
+        assertTrue((prefixIndirectMode.stageMask() & VK13.VK_PIPELINE_STAGE_2_DRAW_INDIRECT_BIT) != 0L);
+        assertTrue((prefixIndirectMode.accessMask() & VK13.VK_ACCESS_2_INDIRECT_COMMAND_READ_BIT) != 0L);
+
+        // Runtime execution emits TRANSFER -> DRAW_INDIRECT on INDIRECT_ARGS and
+        // TRANSFER -> COMPUTE on SETUP_COUNT_BUF before phase2_quad_setup.
+        RenderGraphExecutor executor = new RenderGraphExecutor(1920, 1080, false);
+        RecordingRenderGraphCommandSink sink = new RecordingRenderGraphCommandSink();
+        ComputeOutputTarget target = ComputeOutputTarget.externalDirect(
+                1001L, 1002L, 1003L, 1004L,
+                VK10.VK_IMAGE_LAYOUT_UNDEFINED, VK10.VK_IMAGE_LAYOUT_UNDEFINED,
+                VK10.VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK10.VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                ComputeOutputTarget.ColorPrecision.LDR_RGBA8);
+        executor.executeWorld(new RenderGraphExecutor.ExecutionParams(
+                DebugViewMode.SHADED, 64, 16, 0, true, true, true, false, target), sink);
+
+        RecordingRenderGraphCommandSink.RecordedBufferBarrier setupPreTransfer =
+                sink.findBufferBarrier("phase2_transfer", EngineGraphResource.SETUP_COUNT_BUF);
+        assertEquals(VK13.VK_PIPELINE_STAGE_2_TRANSFER_BIT, setupPreTransfer.dstStageMask());
+        assertEquals(VK13.VK_ACCESS_2_TRANSFER_READ_BIT | VK13.VK_ACCESS_2_TRANSFER_WRITE_BIT,
+                setupPreTransfer.dstAccessMask());
+
+        RecordingRenderGraphCommandSink.RecordedBufferBarrier indirectPostTransfer =
+                sink.findBufferBarrier("phase2_quad_setup", EngineGraphResource.INDIRECT_ARGS);
+        assertEquals(VK13.VK_PIPELINE_STAGE_2_TRANSFER_BIT, indirectPostTransfer.srcStageMask());
+        assertEquals(VK13.VK_ACCESS_2_TRANSFER_WRITE_BIT, indirectPostTransfer.srcAccessMask());
+        assertEquals(VK13.VK_PIPELINE_STAGE_2_DRAW_INDIRECT_BIT, indirectPostTransfer.dstStageMask());
+        assertEquals(VK13.VK_ACCESS_2_INDIRECT_COMMAND_READ_BIT, indirectPostTransfer.dstAccessMask());
+
+        RecordingRenderGraphCommandSink.RecordedBufferBarrier setupPostTransfer =
+                sink.findBufferBarrier("phase2_quad_setup", EngineGraphResource.SETUP_COUNT_BUF);
+        assertEquals(VK13.VK_PIPELINE_STAGE_2_TRANSFER_BIT, setupPostTransfer.srcStageMask());
+        assertEquals(VK13.VK_ACCESS_2_TRANSFER_READ_BIT | VK13.VK_ACCESS_2_TRANSFER_WRITE_BIT,
+                setupPostTransfer.srcAccessMask());
+        assertEquals(VK13.VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, setupPostTransfer.dstStageMask());
+    }
+
     private static void assertIndirectOffset(
             RenderGraph.CompiledRenderGraph compiled, String passId, int hiZMipCount, long expectedOffset) {
         RenderPassSpec pass = findPass(compiled, passId);

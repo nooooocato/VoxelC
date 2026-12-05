@@ -16,6 +16,24 @@ import java.util.Map;
  */
 public final class RecordingRenderGraphCommandSink implements RenderGraphCommandSink {
 
+    /**
+     * Recorded Vulkan Synchronization2 buffer barrier emitted before a RenderGraph pass.
+     *
+     * @param bufferHandle  target buffer handle
+     * @param srcStageMask  source {@code VkPipelineStageFlags2}
+     * @param srcAccessMask source {@code VkAccessFlags2}
+     * @param dstStageMask  destination {@code VkPipelineStageFlags2}
+     * @param dstAccessMask destination {@code VkAccessFlags2}
+     */
+    public record RecordedBufferBarrier(
+            long bufferHandle,
+            long srcStageMask,
+            long srcAccessMask,
+            long dstStageMask,
+            long dstAccessMask
+    ) {
+    }
+
     public record RecordedImageBarrier(
             long imageHandle,
             long srcStageMask,
@@ -32,6 +50,7 @@ public final class RecordingRenderGraphCommandSink implements RenderGraphCommand
 
     private final List<String> executedPasses = new ArrayList<>();
     private final Map<String, Integer> barriersBeforePass = new LinkedHashMap<>();
+    private final Map<String, List<RecordedBufferBarrier>> bufferBarriersByPass = new LinkedHashMap<>();
     private final Map<String, List<RecordedImageBarrier>> imageBarriersByPass = new LinkedHashMap<>();
     private final List<VulkanTimestampProfiler.Pass> recordedTimestamps = new ArrayList<>();
     private final List<RecordedCommand> commands = new ArrayList<>();
@@ -60,6 +79,7 @@ public final class RecordingRenderGraphCommandSink implements RenderGraphCommand
     public void reset() {
         executedPasses.clear();
         barriersBeforePass.clear();
+        bufferBarriersByPass.clear();
         imageBarriersByPass.clear();
         recordedTimestamps.clear();
         commands.clear();
@@ -96,6 +116,15 @@ public final class RecordingRenderGraphCommandSink implements RenderGraphCommand
             return;
         }
         barriersBeforePass.merge(currentPassId, bufCount + imgCount, Integer::sum);
+        if (bufCount > 0) {
+            List<RecordedBufferBarrier> list = bufferBarriersByPass.computeIfAbsent(
+                    currentPassId, _ -> new ArrayList<>());
+            for (int i = 0; i < bufCount; i++) {
+                list.add(new RecordedBufferBarrier(
+                        bufHandles[i], bufSrcStage[i], bufSrcAccess[i],
+                        bufDstStage[i], bufDstAccess[i]));
+            }
+        }
         if (imgCount > 0) {
             List<RecordedImageBarrier> list = imageBarriersByPass.computeIfAbsent(
                     currentPassId, _ -> new ArrayList<>());
@@ -200,6 +229,25 @@ public final class RecordingRenderGraphCommandSink implements RenderGraphCommand
 
     public int imageNewLayoutBefore(String passId, EngineGraphResource resource) {
         return findImageBarrier(passId, resource).newLayout();
+    }
+
+    /**
+     * Returns the first recorded buffer barrier for {@code resource} emitted before {@code passId}.
+     *
+     * @param passId   pass identifier
+     * @param resource target graph resource
+     * @return recorded buffer barrier
+     */
+    public RecordedBufferBarrier findBufferBarrier(String passId, EngineGraphResource resource) {
+        long expectedHandle = handleTable.handle(resource.ordinal());
+        List<RecordedBufferBarrier> list = bufferBarriersByPass.getOrDefault(passId, List.of());
+        for (RecordedBufferBarrier b : list) {
+            if (b.bufferHandle() == expectedHandle) {
+                return b;
+            }
+        }
+        throw new AssertionError("No buffer barrier for " + resource + " before pass " + passId
+                + " (found: " + list + ")");
     }
 
     private RecordedImageBarrier findImageBarrier(String passId, EngineGraphResource resource) {

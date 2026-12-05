@@ -5,13 +5,7 @@ import dev.voxelc.adapter.config.VoxelCOptions;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
-import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.ConcurrentLinkedQueue;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Supplier;
 
@@ -124,24 +118,11 @@ public final class TerrainCoordinator implements AutoCloseable {
     ) {
     }
 
-    private final ExecutorService mesherPool;
-    private final ExecutorService priorityPool;
-    private final int maxInFlight;
     private final long maxPendingUploadBytes;
     private final int maxPendingUploads;
     private final AtomicLong worldEpoch = new AtomicLong(0L);
-    private final AtomicLong enqueueSeq = new AtomicLong(0L);
-    private final AtomicInteger inFlightCount = new AtomicInteger(0);
-    private final AtomicInteger priorityInFlightCount = new AtomicInteger(0);
-    private final AtomicInteger pendingUploadCount = new AtomicInteger(0);
-    private final AtomicLong pendingUploadBytes = new AtomicLong(0L);
-    private final AtomicInteger priorityPendingUploadCount = new AtomicInteger(0);
-    private final AtomicInteger syncPendingUploadCount = new AtomicInteger(0);
-    private final ConcurrentLinkedQueue<CompletedSection> pendingUploads = new ConcurrentLinkedQueue<>();
-    private final ConcurrentLinkedQueue<CompletedSection> priorityPendingUploads = new ConcurrentLinkedQueue<>();
-    private final ConcurrentLinkedQueue<CompletedSection> syncPendingUploads = new ConcurrentLinkedQueue<>();
-    private final ConcurrentHashMap<SectionCoordKey, AtomicInteger> trackedCounts = new ConcurrentHashMap<>();
-    private final ConcurrentHashMap<SectionCoordKey, Long> latestSeqBySection = new ConcurrentHashMap<>();
+    private final SectionExtractionWorkers workers;
+    private final SectionUploadQueues uploadQueues = new SectionUploadQueues();
     private final CameraSectionPriorityQueue priorityQueue;
     private final AtomicBoolean pumping = new AtomicBoolean(false);
     private final int backgroundThreadCount;
@@ -199,24 +180,10 @@ public final class TerrainCoordinator implements AutoCloseable {
         int prioThreads = Math.max(1, priorityThreads);
         this.backgroundThreadCount = bgThreads;
         this.priorityThreadCount = prioThreads;
-        this.maxInFlight = bgThreads * 2;
         this.maxPendingUploadBytes = Math.max(1L, maxPendingUploadBytes);
         this.maxPendingUploads = Math.max(1, maxPendingUploads);
         this.priorityQueue = new CameraSectionPriorityQueue(maxQueuedSections);
-        AtomicInteger threadIndex = new AtomicInteger(1);
-        this.mesherPool = Executors.newFixedThreadPool(bgThreads, runnable -> {
-            Thread thread = new Thread(runnable, "voxelc-mesher-" + threadIndex.getAndIncrement());
-            thread.setDaemon(true);
-            thread.setPriority(Math.max(Thread.MIN_PRIORITY, Thread.NORM_PRIORITY - 1));
-            return thread;
-        });
-        AtomicInteger priorityIndex = new AtomicInteger(1);
-        this.priorityPool = Executors.newFixedThreadPool(prioThreads, runnable -> {
-            Thread thread = new Thread(runnable, "voxelc-priority-mesher-" + priorityIndex.getAndIncrement());
-            thread.setDaemon(true);
-            thread.setPriority(Thread.NORM_PRIORITY);
-            return thread;
-        });
+        this.workers = new SectionExtractionWorkers(bgThreads, prioThreads);
     }
 
     /** Returns the configured background mesher thread count. */
@@ -261,34 +228,7 @@ public final class TerrainCoordinator implements AutoCloseable {
 
     /** @return {@code true} if the section is currently queued, meshing, or waiting for GPU upload. */
     public boolean isSectionTracked(int sectionX, int sectionY, int sectionZ) {
-        AtomicInteger count = trackedCounts.get(new SectionCoordKey(sectionX, sectionY, sectionZ));
-        return count != null && count.get() > 0;
-    }
-
-    private void incrementTracked(SectionCoordKey key) {
-        trackedCounts.computeIfAbsent(key, _ -> new AtomicInteger(0)).incrementAndGet();
-    }
-
-    private long assignSectionSeq(SectionCoordKey key) {
-        long[] assigned = new long[1];
-        latestSeqBySection.compute(key, (_, _) -> (assigned[0] = enqueueSeq.incrementAndGet()));
-        return assigned[0];
-    }
-
-    private boolean isCurrentSectionSeq(SectionCoordKey key, long seq) {
-        if (seq <= 0L) {
-            return true;
-        }
-        Long latest = latestSeqBySection.get(key);
-        return latest != null && latest.longValue() == seq;
-    }
-
-    private void decrementTracked(int sectionX, int sectionY, int sectionZ) {
-        SectionCoordKey key = new SectionCoordKey(sectionX, sectionY, sectionZ);
-        AtomicInteger count = trackedCounts.get(key);
-        if (count != null && count.decrementAndGet() <= 0) {
-            trackedCounts.remove(key, count);
-        }
+        return uploadQueues.isSectionTracked(sectionX, sectionY, sectionZ);
     }
 
     /**
@@ -306,20 +246,7 @@ public final class TerrainCoordinator implements AutoCloseable {
      */
     public synchronized long onWorldSwitch() {
         long nextEpoch = worldEpoch.incrementAndGet();
-        priorityQueue.clear();
-        trackedCounts.clear();
-        latestSeqBySection.clear();
-        CompletedSection item;
-        while ((item = pendingUploads.poll()) != null) {
-            pendingUploadBytes.addAndGet(-payloadBytesOf(item.packed()));
-            pendingUploadCount.decrementAndGet();
-        }
-        while (priorityPendingUploads.poll() != null) {
-            priorityPendingUploadCount.decrementAndGet();
-        }
-        while (syncPendingUploads.poll() != null) {
-            syncPendingUploadCount.decrementAndGet();
-        }
+        uploadQueues.drainForWorldSwitch(priorityQueue);
         return nextEpoch;
     }
 
@@ -328,36 +255,12 @@ public final class TerrainCoordinator implements AutoCloseable {
      * and removes per-section sequence map entries so stale workers neither resurrect chunks nor leak memory.
      */
     public synchronized void onChunkUnload(int chunkX, int chunkZ) {
-        latestSeqBySection.keySet().removeIf(k -> k.x() == chunkX && k.z() == chunkZ);
-        priorityQueue.removeChunkColumn(chunkX, chunkZ, key -> decrementTracked(key.x(), key.y(), key.z()));
-        purgeColumnFromQueue(syncPendingUploads, syncPendingUploadCount, null, chunkX, chunkZ);
-        purgeColumnFromQueue(priorityPendingUploads, priorityPendingUploadCount, null, chunkX, chunkZ);
-        purgeColumnFromQueue(pendingUploads, pendingUploadCount, pendingUploadBytes, chunkX, chunkZ);
-    }
-
-    private void purgeColumnFromQueue(
-            ConcurrentLinkedQueue<CompletedSection> queue,
-            AtomicInteger countCounter,
-            AtomicLong bytesCounter,
-            int chunkX,
-            int chunkZ) {
-        var it = queue.iterator();
-        while (it.hasNext()) {
-            CompletedSection item = it.next();
-            if (item.sectionX() == chunkX && item.sectionZ() == chunkZ) {
-                it.remove();
-                countCounter.decrementAndGet();
-                if (bytesCounter != null) {
-                    bytesCounter.addAndGet(-payloadBytesOf(item.packed()));
-                }
-                decrementTracked(item.sectionX(), item.sectionY(), item.sectionZ());
-            }
-        }
+        uploadQueues.purgeChunkColumn(chunkX, chunkZ, priorityQueue);
     }
 
     /** Returns current entry count of the per-section sequence table (for memory leak testing). */
     public int trackedSequenceMapSize() {
-        return latestSeqBySection.size();
+        return uploadQueues.trackedSequenceMapSize();
     }
 
     /**
@@ -393,15 +296,17 @@ public final class TerrainCoordinator implements AutoCloseable {
         if (highPriority) {
             QueuedSection removed = priorityQueue.remove(key);
             if (removed != null) {
-                decrementTracked(sectionX, sectionY, sectionZ);
+                uploadQueues.decrementTracked(sectionX, sectionY, sectionZ);
             }
-            long seq = assignSectionSeq(key);
-            submitPrioritySection(sectionX, sectionY, sectionZ, epoch, seq, task);
+            long seq = uploadQueues.assignSectionSeq(key);
+            workers.submitPrioritySection(
+                    sectionX, sectionY, sectionZ, epoch, seq, task,
+                    worldEpoch::get, () -> closed, uploadQueues, priorityQueue);
             return;
         }
-        long seq = assignSectionSeq(key);
+        long seq = uploadQueues.assignSectionSeq(key);
         QueuedSection entry = new QueuedSection(sectionX, sectionY, sectionZ, epoch, seq, task);
-        priorityQueue.enqueue(entry, this::incrementTracked);
+        priorityQueue.enqueue(entry, uploadQueues::incrementTracked);
         pumpQueuedSections();
     }
 
@@ -423,102 +328,13 @@ public final class TerrainCoordinator implements AutoCloseable {
         SectionCoordKey key = new SectionCoordKey(sectionX, sectionY, sectionZ);
         QueuedSection removed = priorityQueue.remove(key);
         if (removed != null) {
-            decrementTracked(sectionX, sectionY, sectionZ);
+            uploadQueues.decrementTracked(sectionX, sectionY, sectionZ);
         }
         long capturedEpoch = worldEpoch.get();
-        long capturedSeq = assignSectionSeq(key);
-        incrementTracked(key);
-        runSyncExtractAndPack(sectionX, sectionY, sectionZ, capturedEpoch, capturedSeq, task);
-    }
-
-    private void runSyncExtractAndPack(
-            int sectionX,
-            int sectionY,
-            int sectionZ,
-            long capturedEpoch,
-            long capturedSeq,
-            Supplier<SubchunkExtractor.ExtractedSection> task) {
-        SectionCoordKey key = new SectionCoordKey(sectionX, sectionY, sectionZ);
-        boolean queuedForUpload = false;
-        try {
-            if (capturedEpoch != worldEpoch.get() || closed || !isCurrentSectionSeq(key, capturedSeq)) {
-                return;
-            }
-            SubchunkExtractor.ExtractedSection extracted = task.get();
-            if (extracted == null || capturedEpoch != worldEpoch.get()
-                    || closed || !isCurrentSectionSeq(key, capturedSeq)) {
-                return;
-            }
-            BackgroundSectionPacker.PackedSectionPayload packed = BackgroundSectionPacker.pack(extracted);
-            if (!isCurrentSectionSeq(key, capturedSeq)) {
-                return;
-            }
-            syncPendingUploadCount.incrementAndGet();
-            syncPendingUploads.add(new CompletedSection(
-                    sectionX, sectionY, sectionZ, capturedEpoch, capturedSeq, null, packed));
-            queuedForUpload = true;
-        } finally {
-            if (!queuedForUpload) {
-                decrementTracked(sectionX, sectionY, sectionZ);
-            }
-        }
-    }
-
-    private void submitPrioritySection(
-            int sectionX,
-            int sectionY,
-            int sectionZ,
-            long capturedEpoch,
-            long capturedSeq,
-            Supplier<SubchunkExtractor.ExtractedSection> task
-    ) {
-        SectionCoordKey key = new SectionCoordKey(sectionX, sectionY, sectionZ);
-        incrementTracked(key);
-        priorityInFlightCount.incrementAndGet();
-        CompletableFuture.runAsync(() -> {
-            try {
-                runPriorityExtractAndPack(sectionX, sectionY, sectionZ, capturedEpoch, capturedSeq, true, task);
-            } finally {
-                priorityInFlightCount.decrementAndGet();
-            }
-        }, priorityPool);
-    }
-
-    private void runPriorityExtractAndPack(
-            int sectionX,
-            int sectionY,
-            int sectionZ,
-            long capturedEpoch,
-            long capturedSeq,
-            boolean checkStaleDistance,
-            Supplier<SubchunkExtractor.ExtractedSection> task
-    ) {
-        SectionCoordKey key = new SectionCoordKey(sectionX, sectionY, sectionZ);
-        boolean queuedForUpload = false;
-        try {
-            if (capturedEpoch != worldEpoch.get() || closed
-                    || !isCurrentSectionSeq(key, capturedSeq)
-                    || (checkStaleDistance && priorityQueue.isStaleSection(sectionX, sectionZ))) {
-                return;
-            }
-            SubchunkExtractor.ExtractedSection extracted = task.get();
-            if (extracted == null || capturedEpoch != worldEpoch.get()
-                    || closed || !isCurrentSectionSeq(key, capturedSeq)) {
-                return;
-            }
-            BackgroundSectionPacker.PackedSectionPayload packed = BackgroundSectionPacker.pack(extracted);
-            if (!isCurrentSectionSeq(key, capturedSeq)) {
-                return;
-            }
-            priorityPendingUploadCount.incrementAndGet();
-            priorityPendingUploads.add(new CompletedSection(
-                    sectionX, sectionY, sectionZ, capturedEpoch, capturedSeq, null, packed));
-            queuedForUpload = true;
-        } finally {
-            if (!queuedForUpload) {
-                decrementTracked(sectionX, sectionY, sectionZ);
-            }
-        }
+        long capturedSeq = uploadQueues.assignSectionSeq(key);
+        workers.runSyncExtractAndPack(
+                sectionX, sectionY, sectionZ, capturedEpoch, capturedSeq, task,
+                worldEpoch::get, () -> closed, uploadQueues);
     }
 
     /**
@@ -530,26 +346,28 @@ public final class TerrainCoordinator implements AutoCloseable {
     public int pumpQueuedSections() {
         if (closed
                 || priorityQueue.isEmpty()
-                || inFlightCount.get() >= maxInFlight
-                || (inFlightCount.get() + pendingUploadCount.get()) >= maxPendingUploads
-                || pendingUploadBytes.get() >= maxPendingUploadBytes) {
+                || workers.backgroundInFlightCount() >= workers.maxInFlight()
+                || (workers.backgroundInFlightCount() + uploadQueues.backgroundPendingUploadCount()) >= maxPendingUploads
+                || uploadQueues.pendingUploadBytes() >= maxPendingUploadBytes) {
             return 0;
         }
         if (!pumping.compareAndSet(false, true)) {
             return 0;
         }
         try {
-            int availInFlight = maxInFlight - inFlightCount.get();
-            int availPending = maxPendingUploads - (inFlightCount.get() + pendingUploadCount.get());
+            int inFlight = workers.backgroundInFlightCount();
+            int availInFlight = workers.maxInFlight() - inFlight;
+            int availPending = maxPendingUploads
+                    - (inFlight + uploadQueues.backgroundPendingUploadCount());
             int budget = Math.min(availInFlight, availPending);
-            if (budget <= 0 || pendingUploadBytes.get() >= maxPendingUploadBytes) {
+            if (budget <= 0 || uploadQueues.pendingUploadBytes() >= maxPendingUploadBytes) {
                 return 0;
             }
             List<QueuedSection> batch = priorityQueue.popBatch(
                     budget,
                     worldEpoch.get(),
                     () -> closed,
-                    key -> decrementTracked(key.x(), key.y(), key.z()));
+                    key -> uploadQueues.decrementTracked(key.x(), key.y(), key.z()));
             if (batch.isEmpty()) {
                 return 0;
             }
@@ -563,7 +381,8 @@ public final class TerrainCoordinator implements AutoCloseable {
                     dispatched++;
                 } else if (res == SubmitResult.REJECTED_IN_FLIGHT_CAP
                         || res == SubmitResult.REJECTED_PENDING_UPLOAD_CAP) {
-                    priorityQueue.requeueTail(batch, i, worldEpoch::get, () -> closed, this::incrementTracked);
+                    priorityQueue.requeueTail(
+                            batch, i, worldEpoch::get, () -> closed, uploadQueues::incrementTracked);
                     break;
                 }
             }
@@ -618,11 +437,11 @@ public final class TerrainCoordinator implements AutoCloseable {
         if (!inFrustum && outOfFrustumThisFrame >= MAX_OUT_OF_FRUSTUM_PER_FRAME) {
             return SubmitResult.REJECTED_OUT_OF_FRUSTUM_BUDGET;
         }
-        if (pendingUploadCount.get() >= maxPendingUploads
-                || pendingUploadBytes.get() >= maxPendingUploadBytes) {
+        if (uploadQueues.backgroundPendingUploadCount() >= maxPendingUploads
+                || uploadQueues.pendingUploadBytes() >= maxPendingUploadBytes) {
             return SubmitResult.REJECTED_PENDING_UPLOAD_CAP;
         }
-        if (!tryAcquireInFlightSlot()) {
+        if (!workers.tryAcquireBackgroundSlot()) {
             return SubmitResult.REJECTED_IN_FLIGHT_CAP;
         }
         if (!inFrustum) {
@@ -631,38 +450,10 @@ public final class TerrainCoordinator implements AutoCloseable {
 
         SectionCoordKey key = new SectionCoordKey(sectionX, sectionY, sectionZ);
         long capturedEpoch = worldEpoch.get();
-        long capturedSeq = preAssignedSeq > 0L ? preAssignedSeq : assignSectionSeq(key);
-        incrementTracked(key);
-        CompletableFuture.runAsync(() -> {
-            boolean queuedForUpload = false;
-            try {
-                if (capturedEpoch != worldEpoch.get() || closed
-                        || !isCurrentSectionSeq(key, capturedSeq)
-                        || priorityQueue.isStaleSection(sectionX, sectionZ)) {
-                    return;
-                }
-                SubchunkExtractor.ExtractedSection extracted = task.get();
-                if (extracted == null || capturedEpoch != worldEpoch.get()
-                        || closed || !isCurrentSectionSeq(key, capturedSeq)) {
-                    return;
-                }
-                BackgroundSectionPacker.PackedSectionPayload packed = BackgroundSectionPacker.pack(extracted);
-                if (!isCurrentSectionSeq(key, capturedSeq)) {
-                    return;
-                }
-                pendingUploadBytes.addAndGet(payloadBytesOf(packed));
-                pendingUploadCount.incrementAndGet();
-                pendingUploads.add(new CompletedSection(
-                        sectionX, sectionY, sectionZ, capturedEpoch, capturedSeq, null, packed));
-                queuedForUpload = true;
-            } finally {
-                if (!queuedForUpload) {
-                    decrementTracked(sectionX, sectionY, sectionZ);
-                }
-                inFlightCount.decrementAndGet();
-                pumpQueuedSections();
-            }
-        }, mesherPool);
+        long capturedSeq = preAssignedSeq > 0L ? preAssignedSeq : uploadQueues.assignSectionSeq(key);
+        workers.submitBackgroundSection(
+                sectionX, sectionY, sectionZ, capturedEpoch, capturedSeq, task,
+                worldEpoch::get, () -> closed, uploadQueues, priorityQueue, this::pumpQueuedSections);
 
         return SubmitResult.ACCEPTED;
     }
@@ -678,16 +469,16 @@ public final class TerrainCoordinator implements AutoCloseable {
         long currentEpoch = worldEpoch.get();
         List<CompletedSection> drained = new ArrayList<>(Math.max(4, Math.min(Math.max(maxUploads, 0), MAX_PENDING_UPLOADS)));
         CompletedSection syncItem;
-        while ((syncItem = pollSyncUpload(currentEpoch)) != null) {
+        while ((syncItem = uploadQueues.pollSyncUpload(currentEpoch)) != null) {
             drained.add(syncItem);
         }
         CompletedSection prio;
-        while ((prio = pollPriorityUpload(currentEpoch)) != null) {
+        while ((prio = uploadQueues.pollPriorityUpload(currentEpoch)) != null) {
             drained.add(prio);
         }
         int bgDrained = 0;
         while (bgDrained < maxUploads) {
-            CompletedSection item = pollBackgroundUpload(currentEpoch);
+            CompletedSection item = uploadQueues.pollBackgroundUpload(currentEpoch, priorityQueue);
             if (item == null) {
                 break;
             }
@@ -700,24 +491,7 @@ public final class TerrainCoordinator implements AutoCloseable {
 
     /** Polls the next valid synchronous edit ({@code syncPendingUploads}) verifying epoch and sequence. */
     public CompletedSection pollSyncUpload() {
-        return pollSyncUpload(worldEpoch.get());
-    }
-
-    private CompletedSection pollSyncUpload(long currentEpoch) {
-        while (true) {
-            CompletedSection syncItem = syncPendingUploads.poll();
-            if (syncItem == null) {
-                return null;
-            }
-            syncPendingUploadCount.decrementAndGet();
-            decrementTracked(syncItem.sectionX(), syncItem.sectionY(), syncItem.sectionZ());
-            if (syncItem.epoch() == currentEpoch
-                    && isCurrentSectionSeq(
-                            new SectionCoordKey(syncItem.sectionX(), syncItem.sectionY(), syncItem.sectionZ()),
-                            syncItem.seq())) {
-                return syncItem;
-            }
-        }
+        return uploadQueues.pollSyncUpload(worldEpoch.get());
     }
 
     /**
@@ -726,24 +500,7 @@ public final class TerrainCoordinator implements AutoCloseable {
      * @return next priority section, or {@code null} if none available
      */
     public CompletedSection pollPriorityUpload() {
-        return pollPriorityUpload(worldEpoch.get());
-    }
-
-    private CompletedSection pollPriorityUpload(long currentEpoch) {
-        while (true) {
-            CompletedSection prio = priorityPendingUploads.poll();
-            if (prio == null) {
-                return null;
-            }
-            priorityPendingUploadCount.decrementAndGet();
-            decrementTracked(prio.sectionX(), prio.sectionY(), prio.sectionZ());
-            if (prio.epoch() == currentEpoch
-                    && isCurrentSectionSeq(
-                            new SectionCoordKey(prio.sectionX(), prio.sectionY(), prio.sectionZ()),
-                            prio.seq())) {
-                return prio;
-            }
-        }
+        return uploadQueues.pollPriorityUpload(worldEpoch.get());
     }
 
     /**
@@ -753,26 +510,7 @@ public final class TerrainCoordinator implements AutoCloseable {
      * @return next background section, or {@code null} if none available
      */
     public CompletedSection pollBackgroundUpload() {
-        return pollBackgroundUpload(worldEpoch.get());
-    }
-
-    private CompletedSection pollBackgroundUpload(long currentEpoch) {
-        while (true) {
-            CompletedSection item = pendingUploads.poll();
-            if (item == null) {
-                return null;
-            }
-            pendingUploadBytes.addAndGet(-payloadBytesOf(item.packed()));
-            pendingUploadCount.decrementAndGet();
-            decrementTracked(item.sectionX(), item.sectionY(), item.sectionZ());
-            if (item.epoch() == currentEpoch
-                    && !priorityQueue.isStaleSection(item.sectionX(), item.sectionZ())
-                    && isCurrentSectionSeq(
-                            new SectionCoordKey(item.sectionX(), item.sectionY(), item.sectionZ()),
-                            item.seq())) {
-                return item;
-            }
-        }
+        return uploadQueues.pollBackgroundUpload(worldEpoch.get(), priorityQueue);
     }
 
     /** @return current monotonic {@code worldEpoch}. */
@@ -782,33 +520,17 @@ public final class TerrainCoordinator implements AutoCloseable {
 
     /** @return current number of in-flight extraction jobs. */
     public int inFlightCount() {
-        return inFlightCount.get() + priorityInFlightCount.get();
+        return workers.totalInFlightCount();
     }
 
     /** @return current number of completed uploads queued for staging. */
     public int pendingUploadCount() {
-        return pendingUploadCount.get() + priorityPendingUploadCount.get() + syncPendingUploadCount.get();
+        return uploadQueues.totalPendingUploadCount();
     }
 
     /** @return current byte size of completed background uploads queued for staging. */
     public long pendingUploadBytes() {
-        return Math.max(0L, pendingUploadBytes.get());
-    }
-
-    private static long payloadBytesOf(BackgroundSectionPacker.PackedSectionPayload packed) {
-        return packed != null ? packed.totalBytes() : 0L;
-    }
-
-    private boolean tryAcquireInFlightSlot() {
-        while (true) {
-            int current = inFlightCount.get();
-            if (current >= maxInFlight) {
-                return false;
-            }
-            if (inFlightCount.compareAndSet(current, current + 1)) {
-                return true;
-            }
-        }
+        return uploadQueues.pendingUploadBytes();
     }
 
     @Override
@@ -816,18 +538,8 @@ public final class TerrainCoordinator implements AutoCloseable {
         if (!closed) {
             closed = true;
             worldEpoch.incrementAndGet();
-            mesherPool.shutdownNow();
-            priorityPool.shutdownNow();
-            pendingUploads.clear();
-            priorityPendingUploads.clear();
-            syncPendingUploads.clear();
-            priorityQueue.clear();
-            trackedCounts.clear();
-            latestSeqBySection.clear();
-            pendingUploadCount.set(0);
-            pendingUploadBytes.set(0L);
-            priorityPendingUploadCount.set(0);
-            syncPendingUploadCount.set(0);
+            workers.shutdownNow();
+            uploadQueues.clearAllOnClose(priorityQueue);
         }
     }
 }

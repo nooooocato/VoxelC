@@ -1,10 +1,8 @@
 package dev.voxelc.adapter.render;
 
-import com.mojang.blaze3d.pipeline.RenderTarget;
 import dev.voxelc.adapter.VoxelCClientMod;
 import dev.voxelc.adapter.backend.RenderpearlCameraExtractor;
 import dev.voxelc.adapter.backend.SkyAndCloudExtractor;
-import dev.voxelc.adapter.backend.vulkan.RenderpearlVulkanBackendPort;
 import dev.voxelc.adapter.control.VoxelCControlController;
 import dev.voxelc.adapter.dynamic.DynamicCollectionController;
 import dev.voxelc.adapter.dynamic.DynamicFrameCaptureSession;
@@ -14,13 +12,10 @@ import dev.voxelc.adapter.world.SectionCompileHooks;
 import dev.voxelc.adapter.world.TerrainCoordinator;
 import dev.voxelc.api.DebugViewMode;
 import dev.voxelc.api.FrameTelemetryRecord;
-import dev.voxelc.api.HardwareSnapshot;
 import dev.voxelc.api.host.HostGraphicsPort;
 import dev.voxelc.core.VoxelCCore;
 import dev.voxelc.core.hardware.AdaptiveParameterSolver;
-import dev.voxelc.core.hardware.BackendProfile;
 import dev.voxelc.core.hardware.CapabilityEvaluator;
-import dev.voxelc.core.vulkan.runtime.VulkanHostGraphicsPort;
 import dev.voxelc.compiler.api.ShaderCompilerBackend;
 import dev.voxelc.compiler.cache.ShaderArtifactCache;
 import java.nio.file.Path;
@@ -28,7 +23,6 @@ import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
 import java.util.function.LongSupplier;
 import java.util.function.Supplier;
-import net.minecraft.client.Minecraft;
 import org.lwjgl.vulkan.VkCommandBuffer;
 import org.lwjgl.vulkan.VkDevice;
 import org.slf4j.Logger;
@@ -58,12 +52,9 @@ public final class VoxelCLiveRenderer implements AutoCloseable {
     private final LongSupplier nanoTimeSupplier;
     private final ShaderPipelineManager shaderManager;
     private final VoxelCGpuBridge gpuBridge;
+    private final LiveRendererCapabilitySession capabilitySession = new LiveRendererCapabilitySession();
     private final long startNanos;
 
-    private volatile CapabilityEvaluator.CapabilityDecision lastCapabilityDecision;
-    private volatile HardwareSnapshot lastHardwareSnapshot = HardwareSnapshot.UNKNOWN;
-    private volatile int lastMinSubgroupSize = 32;
-    private volatile int lastMaxSubgroupSize = 32;
     private volatile double lastFrameIntervalMs;
     private volatile double lastCpuTotalMs = Double.NaN;
     private volatile int residentSections;
@@ -72,19 +63,10 @@ public final class VoxelCLiveRenderer implements AutoCloseable {
     private boolean wasVanillaCompileShortCircuited;
     private volatile int lastViewportWidth;
     private volatile int lastViewportHeight;
-    private int cachedSolvedViewportWidth = -1;
-    private int cachedSolvedViewportHeight = -1;
-    private HardwareSnapshot cachedSolvedHardware;
-    private int cachedSolvedMicroMaxPixels = 16;
-    private int cachedSolvedMicroCutoutMaxPixels = 8;
 
     private long frameIndex;
-    private long lastFrameNanos = -1L;
     private volatile Runnable fallbackReloadHandler;
     private boolean capabilityProbed;
-    private boolean loggedInactiveWarning;
-    private boolean loggedDispatchUnavailableWarning;
-    private boolean loggedUncompiledBundleWarning;
     private boolean closed;
 
     /** Creates a live renderer using the default Refux Slang backend and on-disk shader cache. */
@@ -257,7 +239,7 @@ public final class VoxelCLiveRenderer implements AutoCloseable {
             return;
         }
         long frameStartNanos = nanoTimeSupplier.getAsLong();
-        double frameIntervalMs = sampleWallIntervalMs(frameStartNanos);
+        double frameIntervalMs = capabilitySession.sampleWallIntervalMs(frameStartNanos);
         lastFrameIntervalMs = frameIntervalMs;
         frameIndex++;
 
@@ -279,35 +261,25 @@ public final class VoxelCLiveRenderer implements AutoCloseable {
 
                 CapabilityEvaluator.BackendStatus status = controller.backendStatus();
                 if (status != CapabilityEvaluator.BackendStatus.ACTIVE) {
-                    if (!loggedInactiveWarning) {
-                        loggedInactiveWarning = true;
-                        LOGGER.warn(
-                                "VoxelC viewMode={} cannot render because backend status is {} ({}).",
-                                activeMode.name(),
-                                status.name(),
-                                controller.failureReason()
-                        );
-                    }
+                    capabilitySession.logInactiveStatusIfNeeded(activeMode, status, controller.failureReason());
                 } else if (viewportWidth <= 0 || viewportHeight <= 0) {
                     // Minimized / 0x0 viewport: short-circuit cleanly without clamping to 1x1.
-                    loggedInactiveWarning = false;
+                    capabilitySession.clearInactiveWarning();
                 } else {
-                    loggedInactiveWarning = false;
+                    capabilitySession.clearInactiveWarning();
                     lastViewportWidth = viewportWidth;
                     lastViewportHeight = viewportHeight;
-                    ensureSolvedMicroThresholdsCached(viewportWidth, viewportHeight);
+                    capabilitySession.ensureSolvedMicroThresholdsCached(viewportWidth, viewportHeight);
                     if (shaderManager.pipelineState() == ShaderPipelineManager.PipelineState.UNINITIALIZED) {
                         triggerAsyncShaderCompile();
-                    } else if (lastCapabilityDecision != null
-                            && lastCapabilityDecision.shaderSharedInt64Atomics()
-                                    != shaderManager.compiledWithSharedInt64Atomics()) {
+                    } else if (capabilitySession.shouldRecompileForSharedInt64(shaderManager)) {
                         LOGGER.info(
                                 "VoxelC re-compiling shaders with probed USE_SHARED_INT64_ATOMICS={}.",
-                                lastCapabilityDecision.shaderSharedInt64Atomics() ? 1 : 0);
+                                capabilitySession.isSharedInt64AtomicsEnabled() ? 1 : 0);
                         triggerAsyncShaderCompile();
                     }
                     // FR-1: viewport-driven micro thresholds are runtime values in FrameUniforms.tuningParams.
-                    syncMinecraftRenderDistance();
+                    LiveRendererCapabilitySession.syncMinecraftRenderDistance(controller);
                     executeActiveFrameStep(activeMode, viewportWidth, viewportHeight);
                     cpuMs = (nanoTimeSupplier.getAsLong() - frameStartNanos) / 1_000_000.0;
                 }
@@ -315,8 +287,7 @@ public final class VoxelCLiveRenderer implements AutoCloseable {
                 recordFailure(t);
             }
         } else {
-            loggedInactiveWarning = false;
-            loggedDispatchUnavailableWarning = false;
+            capabilitySession.clearInactiveAndDispatchWarnings();
             gpuBridge.telemetry().recordInactiveFrame(frameIndex);
         }
 
@@ -330,7 +301,8 @@ public final class VoxelCLiveRenderer implements AutoCloseable {
         int dispatchedSlotBound = activeMode.isEnabled() ? gpuBridge.lastDispatchedSectionSlots() : residentSections;
         gpuBridge.telemetry().publishIfAttached(frameIndex, activeMode, frameIntervalMs, cpuMs,
                 viewportWidth, viewportHeight, residentSections, dispatchedSlotBound,
-                AdaptiveParameterSolver.resolveSnapshotForViewport(lastHardwareSnapshot, viewportWidth, viewportHeight));
+                AdaptiveParameterSolver.resolveSnapshotForViewport(
+                        capabilitySession.lastHardwareSnapshot(), viewportWidth, viewportHeight));
     }
 
     /**
@@ -340,32 +312,7 @@ public final class VoxelCLiveRenderer implements AutoCloseable {
      */
     public CapabilityEvaluator.CapabilityDecision probeBackendCapabilities() {
         capabilityProbed = true;
-        CapabilityEvaluator.CapabilityDecision decision;
-        if (backendPort instanceof RenderpearlVulkanBackendPort renderpearlPort) {
-            RenderpearlVulkanBackendPort.ProbeResult probe = renderpearlPort.probeIfNeeded(true);
-            decision = probe.decision();
-            lastHardwareSnapshot = probe.hardwareSnapshot();
-            lastMinSubgroupSize = probe.minSubgroupSize();
-            lastMaxSubgroupSize = probe.maxSubgroupSize();
-        } else {
-            decision = RenderpearlVulkanBackendPort.evaluateFallbackCapabilities(backendPort);
-            lastHardwareSnapshot = HardwareSnapshot.UNKNOWN;
-            lastMinSubgroupSize = 32;
-            lastMaxSubgroupSize = 32;
-        }
-        lastCapabilityDecision = decision;
-        controller.setBackendStatus(decision.status(), decision.reason());
-
-        if (decision.isActive()) {
-            LOGGER.info("VoxelC Vulkan backend ACTIVE (device=0x{}, sharedInt64Atomics={}, bindless={}, subgroupSizeControl={}).",
-                    Long.toHexString(backendPort.deviceHandle()), decision.shaderSharedInt64Atomics(),
-                    decision.bindlessTextures(), decision.subgroupSizeControl());
-        } else {
-            LOGGER.error("VoxelC backend unavailable: status={} reason='{}' (vulkanActive={}, int64Atomics={}).",
-                    decision.status().name(), decision.reason(),
-                    backendPort.isVulkanBackendActive(), backendPort.isBufferInt64AtomicsEnabled());
-        }
-        return decision;
+        return capabilitySession.probeBackendCapabilities(backendPort, controller);
     }
 
     /**
@@ -397,15 +344,16 @@ public final class VoxelCLiveRenderer implements AutoCloseable {
      * @return future completing when compilation finishes
      */
     public CompletableFuture<Void> triggerAsyncShaderCompile() {
-        boolean useSharedInt64 = lastCapabilityDecision != null
-                && lastCapabilityDecision.shaderSharedInt64Atomics();
-        return triggerAsyncShaderCompile(useSharedInt64);
+        return triggerAsyncShaderCompile(capabilitySession.isSharedInt64AtomicsEnabled());
     }
 
     private CompletableFuture<Void> triggerAsyncShaderCompile(boolean useSharedInt64) {
         return closed
                 ? CompletableFuture.completedFuture(null)
-                : shaderManager.triggerAsyncShaderCompile(useSharedInt64, this::buildCompileRequestContext);
+                : shaderManager.triggerAsyncShaderCompile(
+                        useSharedInt64,
+                        () -> capabilitySession.buildCompileRequestContext(
+                                backendPort, gpuBridge::bindlessLayoutHandle, lastViewportWidth, lastViewportHeight));
     }
 
     /** Returns how many times a working shader pipeline was rebuilt after reaching {@code READY}. */
@@ -492,13 +440,9 @@ public final class VoxelCLiveRenderer implements AutoCloseable {
 
     /** Builds a live {@link CompactF3HudFormatter.CompactHudSnapshot}. */
     public CompactF3HudFormatter.CompactHudSnapshot buildCompactHudSnapshot() {
-        String effectiveError = !shaderManager.lastError().isBlank()
-                ? shaderManager.lastError() : controller.failureReason();
-        return new CompactF3HudFormatter.CompactHudSnapshot(
-                controller.backendStatus(), controller.viewMode(), controller.isVanillaSuppressionEffective(),
-                lastFrameIntervalMs, gpuBridge.telemetry().gpuTotalMs(), lastCpuTotalMs, residentSections,
-                controller.config().maxResidentSections(), allocatedQuadSlots,
-                shaderManager.pipelineState().name(), effectiveError);
+        return capabilitySession.buildCompactHudSnapshot(
+                controller, shaderManager, gpuBridge.telemetry().gpuTotalMs(),
+                lastFrameIntervalMs, lastCpuTotalMs, residentSections, allocatedQuadSlots);
     }
 
     public ShaderPipelineManager.PipelineState pipelineState() { return shaderManager.pipelineState(); }
@@ -528,69 +472,25 @@ public final class VoxelCLiveRenderer implements AutoCloseable {
             return;
         }
 
-        long device = backendPort.deviceHandle();
-        long cmdBuf = backendPort.currentCommandBufferHandle();
-        if (device == 0L || cmdBuf == 0L) {
-            if (!loggedDispatchUnavailableWarning) {
-                loggedDispatchUnavailableWarning = true;
-                LOGGER.warn("VoxelC shaders READY (mode={}, {}x{}), but native handles unavailable (VkDevice=0x{}, VkCommandBuffer=0x{}).",
-                        mode.name(), viewportWidth, viewportHeight, Long.toHexString(device), Long.toHexString(cmdBuf));
-            }
-            return;
-        }
-        VkDevice vkDevice = backendPort instanceof VulkanHostGraphicsPort vkPort
-                ? vkPort.vkDevice() : RenderpearlVulkanBackendPort.tryUnwrapVkDevice();
+        VkDevice vkDevice = capabilitySession.resolveVkDeviceOrLog(
+                backendPort, mode, viewportWidth, viewportHeight);
         if (vkDevice == null) {
-            vkDevice = RenderpearlVulkanBackendPort.tryUnwrapVkDevice();
-        }
-        VkCommandBuffer vkCmd = backendPort instanceof VulkanHostGraphicsPort vkPort
-                ? vkPort.currentVkCommandBuffer() : RenderpearlVulkanBackendPort.tryUnwrapCommandBuffer();
-        if (vkCmd == null) {
-            vkCmd = RenderpearlVulkanBackendPort.tryUnwrapCommandBuffer();
-        }
-        if (vkDevice == null || vkCmd == null) {
-            if (!loggedDispatchUnavailableWarning) {
-                loggedDispatchUnavailableWarning = true;
-                LOGGER.warn("VoxelC skipping active frame (mode={}): unwrapped VkDevice={} or VkCommandBuffer={} null.",
-                        mode.name(), vkDevice != null, vkCmd != null);
-            }
             return;
         }
-        loggedDispatchUnavailableWarning = false;
+        VkCommandBuffer vkCmd = capabilitySession.resolveVkCommandBufferOrLog(backendPort, mode);
+        if (vkCmd == null) {
+            return;
+        }
 
         CompiledPipelineBundle bundle = shaderManager.activeBundle();
-        if (!bundle.isCompiled()) {
-            if (!loggedUncompiledBundleWarning) {
-                loggedUncompiledBundleWarning = true;
-                LOGGER.warn("VoxelC skipping active frame (mode={}): bundle not compiled (passes={}).",
-                        mode.name(), bundle.computeSpirv().size());
-            }
+        if (!capabilitySession.checkBundleCompiledOrLog(bundle, mode)) {
             return;
         }
-        loggedUncompiledBundleWarning = false;
 
-        boolean subgroupControl = lastCapabilityDecision != null && lastCapabilityDecision.subgroupSizeControl();
-        boolean bindlessTextures = lastCapabilityDecision != null && lastCapabilityDecision.bindlessTextures();
-        boolean r32SfloatStorage = lastCapabilityDecision == null || lastCapabilityDecision.r32SfloatStorageImage();
-        gpuBridge.ensureReady(vkDevice, bundle, controller.config(), subgroupControl,
-                lastMinSubgroupSize, lastMaxSubgroupSize, bindlessTextures, frameIndex,
-                shaderManager.artifactCache(), shaderManager.resolvePipelineCacheKey(vkDevice));
-        gpuBridge.setDirectDepthStorageSupported(r32SfloatStorage);
-
-        RenderpearlCameraExtractor.CapturedCameraFrame camFrame = cameraExtractor.latestFrame();
-        if (camFrame != null) {
-            terrainCoordinator.updateCameraState(
-                    Math.floorDiv((int) Math.floor(camFrame.camPosX()), 16),
-                    Math.floorDiv((int) Math.floor(camFrame.camPosY()), 16),
-                    Math.floorDiv((int) Math.floor(camFrame.camPosZ()), 16),
-                    camFrame.forwardX(), camFrame.forwardY(), camFrame.forwardZ(),
-                    controller.config().maxFrustumDistance());
-        }
-        syncBlockAtlasAndHandleReload();
-        int uploadBudget = initialTakeoverReady
-                ? Math.max(controller.config().maxUploadsPerFrame(), 64)
-                : TerrainCoordinator.MAX_PENDING_UPLOADS;
-        gpuBridge.drainAndUploadSections(terrainCoordinator, uploadBudget, frameIndex, camFrame);
+        capabilitySession.dispatchActiveFrame(
+                vkDevice, vkCmd, bundle, shaderManager, gpuBridge, controller, terrainCoordinator,
+                cameraExtractor, this::syncBlockAtlasAndHandleReload, frameIndex, startNanos,
+                nanoTimeSupplier, mode, viewportWidth, viewportHeight, initialTakeoverReady);
         residentSections = gpuBridge.residentSections();
         allocatedQuadSlots = gpuBridge.allocatedQuadSlots();
 
@@ -602,17 +502,6 @@ public final class VoxelCLiveRenderer implements AutoCloseable {
             LOGGER.info("VoxelC immediate native takeover enabled on frame {} (resident={}).",
                     frameIndex, residentSections);
         }
-
-        float elapsedSeconds = (float) Math.max(0.0, (nanoTimeSupplier.getAsLong() - startNanos) / 1_000_000_000.0);
-        int dynamicChunkQuads = AdaptiveParameterSolver.solveActiveHeavyTileChunkQuads(
-                lastHardwareSnapshot, viewportWidth, viewportHeight);
-        Minecraft mc = Minecraft.getInstance();
-        RenderTarget mainTarget =
-                (mc != null && mc.gameRenderer != null) ? mc.gameRenderer.mainRenderTarget() : null;
-        boolean diffCompare = VoxelCClientMod.isDiffCompareActive(mode, controller.config());
-        gpuBridge.executeFrame(vkCmd, mc, mainTarget, diffCompare, frameIndex, mode, controller.config(),
-                camFrame, elapsedSeconds, viewportWidth, viewportHeight, dynamicChunkQuads,
-                cachedSolvedMicroMaxPixels, cachedSolvedMicroCutoutMaxPixels, terrainCoordinator::isSectionTracked);
     }
 
     /** Opens Stream 2 capture for First-Person Hand rendering inside {@code renderItemInHand}. */
@@ -642,73 +531,9 @@ public final class VoxelCLiveRenderer implements AutoCloseable {
                 || lastViewportWidth <= 0 || lastViewportHeight <= 0) {
             return;
         }
-        DebugViewMode mode = controller.viewMode();
-        if (!mode.isEnabled()) {
-            return;
-        }
-        VkCommandBuffer vkCmd = backendPort instanceof VulkanHostGraphicsPort vkPort
-                ? vkPort.currentVkCommandBuffer() : RenderpearlVulkanBackendPort.tryUnwrapCommandBuffer();
-        if (vkCmd == null) {
-            vkCmd = RenderpearlVulkanBackendPort.tryUnwrapCommandBuffer();
-        }
-        Minecraft mc = Minecraft.getInstance();
-        RenderTarget mainTarget =
-                (mc != null && mc.gameRenderer != null) ? mc.gameRenderer.mainRenderTarget() : null;
-        RenderpearlCameraExtractor.CapturedCameraFrame camFrame = cameraExtractor.latestFrame();
-        if (vkCmd == null || mainTarget == null || camFrame == null) {
-            return;
-        }
-        float elapsedSeconds = (float) Math.max(0.0, (nanoTimeSupplier.getAsLong() - startNanos) / 1_000_000_000.0);
-        int width = mainTarget.width;
-        int height = mainTarget.height;
-        if (width <= 0 || height <= 0) {
-            return;
-        }
-        int dynamicChunkQuads = AdaptiveParameterSolver.solveActiveHeavyTileChunkQuads(
-                lastHardwareSnapshot, width, height);
-        boolean diffCompare = VoxelCClientMod.isDiffCompareActive(mode, controller.config());
-        gpuBridge.executeHandSubFrame(
-                vkCmd, mainTarget, diffCompare, frameIndex, mode, controller.config(), camFrame,
-                cameraExtractor.capturedHudProjection(),
-                elapsedSeconds, width, height, dynamicChunkQuads,
-                cachedSolvedMicroMaxPixels, cachedSolvedMicroCutoutMaxPixels,
-                range.quadOffset(), range.quadCount());
-    }
-
-    private void syncMinecraftRenderDistance() {
-        try {
-            Minecraft mc = Minecraft.getInstance();
-            if (mc != null && mc.options != null) {
-                controller.config().applyAutoRenderDistance(mc.options.renderDistance().get());
-            }
-        } catch (Throwable _) {
-        }
-    }
-
-    private ShaderPipelineManager.CompileRequestContext buildCompileRequestContext() {
-        HardwareSnapshot compileSnapshot = AdaptiveParameterSolver.resolveSnapshotForViewport(
-                lastHardwareSnapshot, lastViewportWidth, lastViewportHeight);
-        BackendProfile resolvedProfile = lastCapabilityDecision != null
-                ? lastCapabilityDecision.backendProfile() : BackendProfile.BASELINE_SSBO;
-        boolean subgroupControl = lastCapabilityDecision != null && lastCapabilityDecision.subgroupSizeControl();
-        boolean bindlessTextures = lastCapabilityDecision != null && lastCapabilityDecision.bindlessTextures();
-        return new ShaderPipelineManager.CompileRequestContext(
-                compileSnapshot, resolvedProfile, backendPort.deviceHandle(), gpuBridge::bindlessLayoutHandle,
-                subgroupControl, bindlessTextures, lastMinSubgroupSize, lastMaxSubgroupSize);
-    }
-
-    private void ensureSolvedMicroThresholdsCached(int viewportWidth, int viewportHeight) {
-        HardwareSnapshot hw = lastHardwareSnapshot;
-        if (viewportWidth == cachedSolvedViewportWidth
-                && viewportHeight == cachedSolvedViewportHeight && hw == cachedSolvedHardware) {
-            return;
-        }
-        int[] solved = AdaptiveParameterSolver.solveActiveMicroThresholds(hw, viewportWidth, viewportHeight);
-        cachedSolvedViewportWidth = viewportWidth;
-        cachedSolvedViewportHeight = viewportHeight;
-        cachedSolvedHardware = hw;
-        cachedSolvedMicroMaxPixels = solved[0];
-        cachedSolvedMicroCutoutMaxPixels = solved[1];
+        capabilitySession.executeHandSubFrame(
+                backendPort, gpuBridge, controller, cameraExtractor, frameIndex, startNanos,
+                nanoTimeSupplier, range.quadOffset(), range.quadCount());
     }
 
     private void recordFailure(Throwable error) {
@@ -716,29 +541,15 @@ public final class VoxelCLiveRenderer implements AutoCloseable {
         shaderManager.recordFailure(error, controller::onFrameThrowable);
     }
 
-    private double sampleWallIntervalMs(long nowNanos) {
-        if (lastFrameNanos < 0L) {
-            lastFrameNanos = nowNanos;
-            return 0.0;
-        }
-        double intervalMs = (nowNanos - lastFrameNanos) / 1_000_000.0;
-        lastFrameNanos = nowNanos;
-        return (!Double.isFinite(intervalMs) || intervalMs <= 0.0 || intervalMs > MAX_FRAME_INTERVAL_MS)
-                ? 0.0 : intervalMs;
-    }
-
     /** Builds a {@link FrameTelemetryRecord} for one frame (exposed for unit tests). */
     FrameTelemetryRecord buildTelemetryRecord(
             DebugViewMode mode, double frameIntervalMs, double cpuMs, int viewportWidth, int viewportHeight,
             int residentSectionsValue, long stagingUploadBytes, int pcieCopyCount,
             int pcieReadbackCopyCount, long pcieReadbackBytes) {
-        HardwareSnapshot liveHw = AdaptiveParameterSolver.resolveSnapshotForViewport(
-                lastHardwareSnapshot, viewportWidth, viewportHeight);
-        int dispatchedSlotBound = mode.isEnabled() ? gpuBridge.lastDispatchedSectionSlots() : residentSectionsValue;
-        return gpuBridge.telemetry().buildTelemetryRecord(
-                frameIndex, mode, frameIntervalMs, cpuMs, viewportWidth, viewportHeight,
-                residentSectionsValue, dispatchedSlotBound, stagingUploadBytes,
-                pcieCopyCount, pcieReadbackCopyCount, pcieReadbackBytes, liveHw);
+        return capabilitySession.buildTelemetryRecord(
+                frameIndex, gpuBridge.telemetry(), mode, frameIntervalMs, cpuMs,
+                viewportWidth, viewportHeight, residentSectionsValue, gpuBridge.lastDispatchedSectionSlots(),
+                stagingUploadBytes, pcieCopyCount, pcieReadbackCopyCount, pcieReadbackBytes);
     }
 
     @Override

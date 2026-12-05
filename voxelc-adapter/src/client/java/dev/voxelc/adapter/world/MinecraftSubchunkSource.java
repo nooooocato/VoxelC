@@ -346,17 +346,10 @@ public final class MinecraftSubchunkSource implements SubchunkExtractor.Subchunk
 
     @Override
     public boolean extractNativeFluidQuads(
-            int x, int y, int z, List<GeneralQuadLayout.GeneralQuad> out, int maxQuads) {
-        return extractNativeFluidQuads(x, y, z, out, null, maxQuads);
-    }
-
-    @Override
-    public boolean extractNativeFluidQuads(
             int x,
             int y,
             int z,
-            List<GeneralQuadLayout.GeneralQuad> out,
-            List<StaticGeneralLodSidecarLayout.StaticGeneralLodSidecar> outSidecars,
+            dev.voxelc.core.lod.Stream1QuadList.Builder out,
             int maxQuads
     ) {
         int wx = sectionPos.minBlockX() + x;
@@ -372,7 +365,7 @@ public final class MinecraftSubchunkSource implements SubchunkExtractor.Subchunk
                 region, mutablePos, blockState, fluidState,
                 MicroLodGsonLoader.shared().activeTable(),
                 blockId(x, y, z), blockTags(x, y, z),
-                out, outSidecars, maxQuads);
+                out, maxQuads);
     }
 
     @Override

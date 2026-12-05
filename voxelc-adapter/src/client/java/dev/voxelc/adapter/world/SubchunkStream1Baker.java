@@ -1,12 +1,12 @@
 package dev.voxelc.adapter.world;
 
 import dev.voxelc.core.layout.GeneralQuadLayout;
-import dev.voxelc.core.layout.StaticGeneralLodSidecarLayout;
 import dev.voxelc.core.lod.CompiledLodTable;
 import dev.voxelc.core.lod.LodGlobalTuning;
 import dev.voxelc.core.lod.LodRuleCompiler;
 import dev.voxelc.core.lod.ModelPrototype;
 import dev.voxelc.core.lod.QuadLodBaker;
+import dev.voxelc.core.lod.Stream1QuadList;
 import dev.voxelc.core.meshing.VoxelCoords;
 
 import java.util.ArrayList;
@@ -45,12 +45,11 @@ final class SubchunkStream1Baker {
             boolean[] solidOpaque,
             byte[] vineRankFromTop,
             byte[] vineBelowCount,
-            List<GeneralQuadLayout.GeneralQuad> stream1,
-            List<StaticGeneralLodSidecarLayout.StaticGeneralLodSidecar> stream1Sidecars
+            Stream1QuadList.Builder stream1Builder
     ) {
         if (lodTable.isDisabledBlock(blockId, blockTags)) {
             List<QuadLodBaker.InputQuad> disabledInputs = toBakerInputs(modelQuads);
-            emitCapped(stream1, stream1Sidecars, QuadLodBaker.bakeCellQuadsWithSidecars(
+            emitCapped(stream1Builder, QuadLodBaker.bakeCellQuadsWithSidecars(
                     lodTable,
                     new CompiledLodTable.MatchInput(blockId, blockTags, ModelPrototype.UNKNOWN, "CUTOUT", false, false, 0),
                     x, y, z, 0, false, disabledInputs));
@@ -75,7 +74,7 @@ final class SubchunkStream1Baker {
                 if (depthInputs != null) {
                     emitLayerGroups(
                             lodTable, blockId, blockTags, ModelPrototype.CUBE_VOLUMETRIC,
-                            depth, 0, 0, 0, false, x, y, z, depthInputs, stream1, stream1Sidecars);
+                            depth, 0, 0, 0, false, x, y, z, depthInputs, stream1Builder);
                 }
             }
             return;
@@ -112,12 +111,12 @@ final class SubchunkStream1Baker {
                 if (outerInputs != null) {
                     emitLayerGroups(
                             lodTable, blockId, blockTags, ModelPrototype.CUBE_GLASS,
-                            0, 0, 0, 0, false, x, y, z, outerInputs, stream1, stream1Sidecars);
+                            0, 0, 0, 0, false, x, y, z, outerInputs, stream1Builder);
                 }
                 if (innerInputs != null) {
                     emitLayerGroups(
                             lodTable, blockId, blockTags, ModelPrototype.CUBE_GLASS,
-                            1, 0, 0, 0, false, x, y, z, innerInputs, stream1, stream1Sidecars);
+                            1, 0, 0, 0, false, x, y, z, innerInputs, stream1Builder);
                 }
                 return;
             }
@@ -143,7 +142,7 @@ final class SubchunkStream1Baker {
         int strandHash = ((((x & 0xF) << 4) | (z & 0xF)) ^ (topY * 31)) & 0x3F;
         emitLayerGroups(
                 lodTable, blockId, blockTags, proto,
-                0, vineRank, vineBelow, strandHash, isChain1d, x, y, z, inputs, stream1, stream1Sidecars);
+                0, vineRank, vineBelow, strandHash, isChain1d, x, y, z, inputs, stream1Builder);
     }
 
     private static boolean isTaperedVerticalCone(String blockId) {
@@ -183,8 +182,7 @@ final class SubchunkStream1Baker {
             int y,
             int z,
             List<QuadLodBaker.InputQuad> inputs,
-            List<GeneralQuadLayout.GeneralQuad> stream1,
-            List<StaticGeneralLodSidecarLayout.StaticGeneralLodSidecar> stream1Sidecars
+            Stream1QuadList.Builder stream1Builder
     ) {
         if (inputs.isEmpty()) {
             return;
@@ -202,7 +200,7 @@ final class SubchunkStream1Baker {
         if (homogeneous) {
             CompiledLodTable.MatchInput match = new CompiledLodTable.MatchInput(
                     blockId, blockTags, prototype, renderLayerName(firstLayer), firstEmissive, isChain1d, shellDepth);
-            emitCapped(stream1, stream1Sidecars, QuadLodBaker.bakeCellQuadsWithSidecars(
+            emitCapped(stream1Builder, QuadLodBaker.bakeCellQuadsWithSidecars(
                     lodTable, match, x, y, z,
                     verticalRank, verticalRemaining, verticalStrandHash, isChain1d, inputs));
             return;
@@ -222,7 +220,7 @@ final class SubchunkStream1Baker {
                 if (group != null) {
                     CompiledLodTable.MatchInput match = new CompiledLodTable.MatchInput(
                             blockId, blockTags, prototype, renderLayerName(layer), emissive, isChain1d, shellDepth);
-                    emitCapped(stream1, stream1Sidecars, QuadLodBaker.bakeCellQuadsWithSidecars(
+                    emitCapped(stream1Builder, QuadLodBaker.bakeCellQuadsWithSidecars(
                             lodTable, match, x, y, z,
                             verticalRank, verticalRemaining, verticalStrandHash, isChain1d, group));
                 }
@@ -231,18 +229,14 @@ final class SubchunkStream1Baker {
     }
 
     private static void emitCapped(
-            List<GeneralQuadLayout.GeneralQuad> stream1,
-            List<StaticGeneralLodSidecarLayout.StaticGeneralLodSidecar> stream1Sidecars,
+            Stream1QuadList.Builder stream1Builder,
             List<QuadLodBaker.BakedQuadEntry> baked
     ) {
         for (QuadLodBaker.BakedQuadEntry entry : baked) {
-            if (stream1.size() >= SubchunkExtractor.MAX_STREAM1_QUADS) {
+            if (stream1Builder.size() >= SubchunkExtractor.MAX_STREAM1_QUADS) {
                 break;
             }
-            stream1.add(entry.quad());
-            if (stream1Sidecars != null) {
-                stream1Sidecars.add(entry.sidecar());
-            }
+            stream1Builder.addEntry(entry);
         }
     }
 

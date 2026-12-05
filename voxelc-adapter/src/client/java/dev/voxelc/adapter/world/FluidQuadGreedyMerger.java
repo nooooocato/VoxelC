@@ -2,20 +2,15 @@ package dev.voxelc.adapter.world;
 
 import dev.voxelc.core.layout.GeneralQuadLayout;
 import dev.voxelc.core.layout.StaticGeneralLodSidecarLayout;
+import dev.voxelc.core.lod.Stream1QuadList;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
 /**
- * 2D greedy merger for flat, axis-aligned, non-emissive fluid {@link GeneralQuadLayout.GeneralQuad}s
- * inside a 16x16x16 section (e.g. still ocean/river water tops and bottoms).
- *
- * <p>Collapses up to 256 identical 1x1 fluid quads in a flat plane into a single tiled quad with
- * {@code materialId = (spanU & 0xFF) | ((spanV & 0xFF) << 8)}. The shader wraps texture UVs with
- * {@code frac(uv * float2(spanU, spanV))} while evaluating per-pixel B-Spline light at exact
- * {@code sectionLocalPos}, preserving 100% visual fidelity while cutting ocean/river Bin 1
- * translucent quad count by up to 256x.
+ * 2D greedy merger for flat, axis-aligned, non-emissive fluid quads inside a 16x16x16 section
+ * operating directly on lockstep {@link Stream1QuadList} containers.
  */
 final class FluidQuadGreedyMerger {
 
@@ -37,7 +32,7 @@ final class FluidQuadGreedyMerger {
             int uvAxisVUBits,
             int uvAxisVVBits,
             int lodMeta,
-            int cutoutTintOrReserved
+            int chainMeta
     ) {
     }
 
@@ -50,43 +45,18 @@ final class FluidQuadGreedyMerger {
     private FluidQuadGreedyMerger() {
     }
 
-    /**
-     * Merges eligible flat horizontal fluid quads in-place inside {@code quads}.
-     * Non-fluid, sloped, emissive, or non-unit quads are preserved untouched.
-     *
-     * @param quads mutable list of Stream 1 quads for a single 16x16x16 section
-     * @return number of quads eliminated by merging
-     */
-    static int mergeInPlace(List<GeneralQuadLayout.GeneralQuad> quads) {
-        return mergeInPlace(quads, null);
-    }
-
-    /**
-     * Merges eligible flat horizontal fluid quads and their parallel {@code StaticGeneralLodSidecar}
-     * entries in-place.
-     *
-     * @param quads    mutable list of Stream 1 quads for a single 16x16x16 section
-     * @param sidecars parallel nullable sidecar list kept in lockstep with {@code quads}
-     * @return number of quads eliminated by merging
-     */
-    static int mergeInPlace(
-            List<GeneralQuadLayout.GeneralQuad> quads,
-            List<StaticGeneralLodSidecarLayout.StaticGeneralLodSidecar> sidecars
-    ) {
-        if (quads == null || quads.size() < 2) {
-            return 0;
+    /** Merges eligible flat horizontal fluid quads preserving lockstep {@link Stream1QuadList} pairing. */
+    static Stream1QuadList merge(Stream1QuadList stream1) {
+        if (stream1 == null || stream1.size() < 2) {
+            return stream1 != null ? stream1 : Stream1QuadList.EMPTY;
         }
-        int originalSize = quads.size();
-        boolean hasSidecars = sidecars != null && sidecars.size() == originalSize;
+        int originalSize = stream1.size();
         Map<MergeBucketKey, GridCell[][]> buckets = null;
-        List<GeneralQuadLayout.GeneralQuad> passthrough = null;
-        List<StaticGeneralLodSidecarLayout.StaticGeneralLodSidecar> passthroughSidecars = null;
+        Stream1QuadList.Builder result = null;
 
         for (int i = 0; i < originalSize; i++) {
-            GeneralQuadLayout.GeneralQuad q = quads.get(i);
-            StaticGeneralLodSidecarLayout.StaticGeneralLodSidecar sidecar = hasSidecars
-                    ? sidecars.get(i)
-                    : StaticGeneralLodSidecarLayout.EMPTY;
+            GeneralQuadLayout.GeneralQuad q = stream1.quad(i);
+            StaticGeneralLodSidecarLayout.StaticGeneralLodSidecar sidecar = stream1.sidecar(i);
             int cellX = -1;
             int cellZ = -1;
             MergeBucketKey key = null;
@@ -129,48 +99,60 @@ final class FluidQuadGreedyMerger {
             if (key != null) {
                 if (buckets == null) {
                     buckets = new HashMap<>(4);
-                    passthrough = new ArrayList<>(originalSize);
-                    if (hasSidecars) {
-                        passthroughSidecars = new ArrayList<>(originalSize);
-                    }
+                    result = Stream1QuadList.builder(originalSize);
                     for (int p = 0; p < i; p++) {
-                        passthrough.add(quads.get(p));
-                        if (hasSidecars) {
-                            passthroughSidecars.add(sidecars.get(p));
-                        }
+                        result.add(stream1.quad(p), stream1.sidecar(p));
                     }
                 }
                 GridCell[][] grid = buckets.computeIfAbsent(key, _ -> new GridCell[16][16]);
                 if (grid[cellZ][cellX] == null) {
                     grid[cellZ][cellX] = new GridCell(q, sidecar);
                 } else {
-                    passthrough.add(q);
-                    if (hasSidecars) {
-                        passthroughSidecars.add(sidecar);
-                    }
+                    result.add(q, sidecar);
                 }
-            } else if (passthrough != null) {
-                passthrough.add(q);
-                if (hasSidecars) {
-                    passthroughSidecars.add(sidecar);
-                }
+            } else if (result != null) {
+                result.add(q, sidecar);
             }
         }
 
         if (buckets == null) {
-            return 0;
-        }
-
-        quads.clear();
-        quads.addAll(passthrough);
-        if (hasSidecars) {
-            sidecars.clear();
-            sidecars.addAll(passthroughSidecars);
+            return stream1;
         }
         for (Map.Entry<MergeBucketKey, GridCell[][]> entry : buckets.entrySet()) {
-            emitMergedGrid(entry.getKey(), entry.getValue(), quads, hasSidecars ? sidecars : null);
+            emitMergedGrid(entry.getKey(), entry.getValue(), result);
         }
-        return originalSize - quads.size();
+        return result.build();
+    }
+
+    /** Convenience mutating wrapper kept for list-based unit tests; delegates to {@link #merge(Stream1QuadList)}. */
+    static int mergeInPlace(List<GeneralQuadLayout.GeneralQuad> quads) {
+        return mergeInPlace(quads, null);
+    }
+
+    /** Convenience mutating wrapper delegating to {@link #merge(Stream1QuadList)}. */
+    static int mergeInPlace(
+            List<GeneralQuadLayout.GeneralQuad> quads,
+            List<StaticGeneralLodSidecarLayout.StaticGeneralLodSidecar> sidecars
+    ) {
+        if (quads == null || quads.size() < 2) {
+            return 0;
+        }
+        int originalSize = quads.size();
+        boolean hasSidecars = sidecars != null && sidecars.size() == originalSize;
+        Stream1QuadList input = hasSidecars
+                ? Stream1QuadList.of(quads, sidecars)
+                : Stream1QuadList.ofQuadsWithoutSidecars(quads);
+        Stream1QuadList merged = merge(input);
+        if (merged.size() == originalSize) {
+            return 0;
+        }
+        quads.clear();
+        quads.addAll(merged.quads());
+        if (hasSidecars) {
+            sidecars.clear();
+            sidecars.addAll(merged.sidecars());
+        }
+        return originalSize - merged.size();
     }
 
     private static boolean isMergeCandidate(GeneralQuadLayout.GeneralQuad q) {
@@ -198,8 +180,7 @@ final class FluidQuadGreedyMerger {
     private static void emitMergedGrid(
             MergeBucketKey key,
             GridCell[][] grid,
-            List<GeneralQuadLayout.GeneralQuad> out,
-            List<StaticGeneralLodSidecarLayout.StaticGeneralLodSidecar> outSidecars) {
+            Stream1QuadList.Builder out) {
         boolean uAlongX = key.euDirX() != 0;
         for (int z = 0; z < 16; z++) {
             for (int x = 0; x < 16; x++) {
@@ -229,10 +210,7 @@ final class FluidQuadGreedyMerger {
                 }
 
                 if (w == 1 && h == 1) {
-                    out.add(seedCell.quad());
-                    if (outSidecars != null) {
-                        outSidecars.add(seedCell.sidecar());
-                    }
+                    out.add(seedCell.quad(), seedCell.sidecar());
                     continue;
                 }
 
@@ -263,10 +241,7 @@ final class FluidQuadGreedyMerger {
                         seed.uvAxisVU(),
                         seed.uvAxisVV(),
                         tiledAuxSpan,
-                        0));
-                if (outSidecars != null) {
-                    outSidecars.add(seedCell.sidecar());
-                }
+                        0), seedCell.sidecar());
             }
         }
     }

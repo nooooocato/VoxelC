@@ -46,11 +46,14 @@ public float directionalShadeFromNormal(float3 n, ShadingUniforms uShading)
     return clamp(n2.x * sx + n2.y * sy + n2.z * sz, uShading.shadeZAndDepth.w, 1.0);
 }
 
-// Exact Minecraft 26.3 light.glsl minecraft_mix_light formula for dynamic entities.
-public float entityDualLightShade(float3 n)
+// Exact Minecraft 26.3 light.glsl minecraft_mix_light formula for dynamic entities
+// (Overworld light1.y = +1.0; Nether light1.y = -1.0 from below).
+public float entityDualLightShade(float3 n, bool netherLight = false)
 {
     let light0 = normalize(float3(0.2, 1.0, -0.7));
-    let light1 = normalize(float3(-0.2, 1.0, 0.7));
+    let light1 = netherLight
+        ? normalize(float3(-0.2, -1.0, 0.7))
+        : normalize(float3(-0.2, 1.0, 0.7));
     let d0 = max(0.0, dot(n, light0));
     let d1 = max(0.0, dot(n, light1));
     return min(1.0, (d0 + d1) * 0.6 + 0.4);

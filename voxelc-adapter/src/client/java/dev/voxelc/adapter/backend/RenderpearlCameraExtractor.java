@@ -72,7 +72,8 @@ public final class RenderpearlCameraExtractor {
             float forwardY,
             float forwardZ,
             Matrix4f viewRotation,
-            float lodFocalGain
+            float lodFocalGain,
+            boolean netherEntityLight
     ) {
         public CapturedCameraFrame {
             Objects.requireNonNull(camRelViewProj, "camRelViewProj");
@@ -81,6 +82,35 @@ public final class RenderpearlCameraExtractor {
             lodFocalGain = (Float.isFinite(lodFocalGain) && lodFocalGain > 0.0f)
                     ? Math.clamp(lodFocalGain, FrameUniformsLayout.MIN_LOD_FOCAL_GAIN, FrameUniformsLayout.MAX_LOD_FOCAL_GAIN)
                     : 1.0f;
+        }
+
+        public CapturedCameraFrame(
+                Matrix4f camRelViewProj,
+                double camPosX,
+                double camPosY,
+                double camPosZ,
+                int viewportWidth,
+                int viewportHeight,
+                float fogR,
+                float fogG,
+                float fogB,
+                float fogA,
+                float fogEnvStart,
+                float fogEnvEnd,
+                float fogRenderStart,
+                float fogRenderEnd,
+                float skyEnd,
+                float cloudEnd,
+                float depthFar,
+                float forwardX,
+                float forwardY,
+                float forwardZ,
+                Matrix4f viewRotation,
+                float lodFocalGain
+        ) {
+            this(camRelViewProj, camPosX, camPosY, camPosZ, viewportWidth, viewportHeight,
+                    fogR, fogG, fogB, fogA, fogEnvStart, fogEnvEnd, fogRenderStart, fogRenderEnd,
+                    skyEnd, cloudEnd, depthFar, forwardX, forwardY, forwardZ, viewRotation, lodFocalGain, false);
         }
 
         public CapturedCameraFrame(
@@ -324,6 +354,7 @@ public final class RenderpearlCameraExtractor {
 
         float projP11 = Math.abs(proj.m11());
         float lodFocalGain = FrameUniformsLayout.computeLodFocalGain(projP11);
+        boolean netherEntityLight = resolveNetherEntityLight();
         latestFrame = new CapturedCameraFrame(
                 combined,
                 px, py, pz,
@@ -334,8 +365,19 @@ public final class RenderpearlCameraExtractor {
                 depthFar,
                 forward.x(), forward.y(), forward.z(),
                 viewRot,
-                lodFocalGain
+                lodFocalGain,
+                netherEntityLight
         );
+    }
+
+    private static boolean resolveNetherEntityLight() {
+        try {
+            Minecraft mc = Minecraft.getInstance();
+            return mc != null && mc.level != null && mc.level.dimensionType() != null
+                    && mc.level.dimensionType().cardinalLightType() == CardinalLighting.Type.NETHER;
+        } catch (Throwable ignored) {
+            return false;
+        }
     }
 
     private static float extractFocalGainFromCombined(Matrix4f camRelViewProj) {
@@ -448,6 +490,10 @@ public final class RenderpearlCameraExtractor {
         int hiZMipCount = Math.max(1, 32 - Integer.numberOfLeadingZeros(Math.max(w, h)));
         float maxDistBlocks = Math.max(16.0f, config.maxFrustumDistance() * 16.0f);
 
+        int effectiveFlags = frame.netherEntityLight()
+                ? (flags | FrameUniformsLayout.FRAME_FLAG_NETHER_ENTITY_LIGHT)
+                : flags;
+
         return new FrameUniformsLayout.FrameUniforms(
                 mat,
                 planes,
@@ -457,7 +503,7 @@ public final class RenderpearlCameraExtractor {
                 w, h, tilesX, tilesY,
                 2_097_152,
                 debugModeId,
-                flags,
+                effectiveFlags,
                 config.maxSetupQuads(),
                 elapsedSeconds,
                 config.nearEpsilon(),
@@ -502,6 +548,9 @@ public final class RenderpearlCameraExtractor {
         float[] planes = extractReversedZFrustumPlanes(combined);
         int w = Math.max(1, frame.viewportWidth());
         int h = Math.max(1, frame.viewportHeight());
+        int effectiveFlags = frame.netherEntityLight()
+                ? (flags | FrameUniformsLayout.FRAME_FLAG_NETHER_ENTITY_LIGHT)
+                : flags;
         return new FrameUniformsLayout.FrameUniforms(
                 mat,
                 planes,
@@ -511,7 +560,7 @@ public final class RenderpearlCameraExtractor {
                 w, h, FrameUniformsLayout.tileCount(w), FrameUniformsLayout.tileCount(h),
                 2_097_152,
                 debugModeId,
-                flags,
+                effectiveFlags,
                 config.maxSetupQuads(),
                 elapsedSeconds,
                 Math.min(config.nearEpsilon(), 0.02f),

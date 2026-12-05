@@ -7,6 +7,7 @@ import org.joml.Matrix4f;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class RenderpearlCameraAndSectionTest {
@@ -99,5 +100,20 @@ class RenderpearlCameraAndSectionTest {
                 frame, config, 42, 5, 0, 12.5f, 4096.0f
         );
         assertEquals(0, FrameUniformsLayout.decodeCutoutLodFlags(disabledFu.cutoutLodParams()));
+        assertFalse(FrameUniformsLayout.isNetherEntityLight(disabledFu.flags()));
+
+        RenderpearlCameraExtractor.CapturedCameraFrame netherFrame =
+                new RenderpearlCameraExtractor.CapturedCameraFrame(
+                        reversedZProj, 0, 64, 0, 1920, 1080,
+                        0.2f, 0.03f, 0.03f, 1.0f,
+                        10.0f, 96.0f, 120.0f, 220.0f, 256.0f, 384.0f, 256.0f,
+                        0.0f, 0.0f, -1.0f, new Matrix4f(), 1.0f, true);
+        FrameUniformsLayout.FrameUniforms netherWorldFu = RenderpearlCameraExtractor.buildFrameUniforms(
+                netherFrame, config, 42, 0, FrameUniformsLayout.packFrameFlags(512), 1.0f, 4096.0f);
+        FrameUniformsLayout.FrameUniforms netherHandFu = RenderpearlCameraExtractor.buildHandFrameUniforms(
+                netherFrame, reversedZProj, config, 0, FrameUniformsLayout.packFrameFlags(512), 1.0f, 4096.0f, 16, 8);
+        assertTrue(FrameUniformsLayout.isNetherEntityLight(netherWorldFu.flags()));
+        assertTrue(FrameUniformsLayout.isNetherEntityLight(netherHandFu.flags()));
+        assertEquals(512, FrameUniformsLayout.decodeHeavyTileChunkQuads(netherWorldFu.flags()));
     }
 }

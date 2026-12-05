@@ -77,6 +77,8 @@ public final class FrameUniformsLayout {
 
     /** {@code FrameUniforms.flags} ({@code binAndDebug.z}) bit 0: tile-gated {@code uCloudLayer} active. */
     public static final int FRAME_FLAG_CLOUD_LAYER_ACTIVE = 1 << 0;
+    /** {@code FrameUniforms.flags} ({@code binAndDebug.z}) bit 1: Nether dynamic entity dual-light orientation. */
+    public static final int FRAME_FLAG_NETHER_ENTITY_LIGHT = 1 << 1;
     /** Default distance dither half-band width in meters. */
     public static final int DEFAULT_DITHER_HALF_BAND_METERS = 4;
 
@@ -278,13 +280,28 @@ public final class FrameUniformsLayout {
      * into {@code binAndDebug.z}.
      */
     public static int packFrameFlags(int heavyTileChunkQuads, boolean cloudLayerActive) {
+        return packFrameFlags(heavyTileChunkQuads, cloudLayerActive, false);
+    }
+
+    /**
+     * Packs {@code heavyTileChunkQuads} ({@code [31:16]}), {@link #FRAME_FLAG_CLOUD_LAYER_ACTIVE} ({@code [0]}),
+     * and {@link #FRAME_FLAG_NETHER_ENTITY_LIGHT} ({@code [1]}) into {@code binAndDebug.z}.
+     */
+    public static int packFrameFlags(int heavyTileChunkQuads, boolean cloudLayerActive, boolean netherEntityLight) {
         requireField("heavyTileChunkQuads", heavyTileChunkQuads, HEAVY_TILE_CHUNK_MAX);
-        return (heavyTileChunkQuads << 16) | (cloudLayerActive ? FRAME_FLAG_CLOUD_LAYER_ACTIVE : 0);
+        return (heavyTileChunkQuads << 16)
+                | (cloudLayerActive ? FRAME_FLAG_CLOUD_LAYER_ACTIVE : 0)
+                | (netherEntityLight ? FRAME_FLAG_NETHER_ENTITY_LIGHT : 0);
     }
 
     /** @param flags packed {@code binAndDebug.z} @return {@code true} if {@code uCloudLayer} is active. */
     public static boolean isCloudLayerActive(int flags) {
         return (flags & FRAME_FLAG_CLOUD_LAYER_ACTIVE) != 0;
+    }
+
+    /** @param flags packed {@code binAndDebug.z} @return {@code true} if Nether entity dual-lighting is active. */
+    public static boolean isNetherEntityLight(int flags) {
+        return (flags & FRAME_FLAG_NETHER_ENTITY_LIGHT) != 0;
     }
 
     /**

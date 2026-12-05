@@ -90,6 +90,19 @@ class FrameUniformsTuningParamsTest {
         assertEquals(9.25f, FrameUniformsLayout.decodeLodFocalGain(packed), 1e-5f);
     }
 
+    @Test
+    void netherEntityLightFlagPacksAndUnpacksAlongsideCloudLayerFlag() {
+        int both = FrameUniformsLayout.packFrameFlags(320, true, true);
+        assertEquals(320, FrameUniformsLayout.decodeHeavyTileChunkQuads(both));
+        assertEquals(true, FrameUniformsLayout.isCloudLayerActive(both));
+        assertEquals(true, FrameUniformsLayout.isNetherEntityLight(both));
+
+        int netherOnly = FrameUniformsLayout.packFrameFlags(128, false, true);
+        assertEquals(128, FrameUniformsLayout.decodeHeavyTileChunkQuads(netherOnly));
+        assertEquals(false, FrameUniformsLayout.isCloudLayerActive(netherOnly));
+        assertEquals(true, FrameUniformsLayout.isNetherEntityLight(netherOnly));
+    }
+
     private static FrameUniformsLayout.FrameUniforms sample(
             int microMaxPixels, int microCutoutMaxPixels, int heavyTileChunkQuads) {
         return new FrameUniformsLayout.FrameUniforms(

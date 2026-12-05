@@ -513,8 +513,9 @@ public struct LodProfileGpu
     public uint4 extraParams;   // x=planeCollapseMode, y=extraFlags, z/w=reserved
 };
 
-// Canonical FrameUniforms.flags (binAndDebug.z) cloud layer active bit.
+// Canonical FrameUniforms.flags (binAndDebug.z) bitfield flags.
 public static const uint FRAME_FLAG_CLOUD_LAYER_ACTIVE = 1u << 0u;
+public static const uint FRAME_FLAG_NETHER_ENTITY_LIGHT = 1u << 1u;
 
 [ForceInline]
 public uint packUnorm4x8Bits(float4 c)

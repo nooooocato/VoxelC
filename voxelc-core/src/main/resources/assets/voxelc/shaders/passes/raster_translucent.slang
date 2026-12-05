@@ -194,7 +194,8 @@ float4 shadeKBufferQuad(
         BufferShadingUniformSource(uShading), uLightGridWords,
         TranslucentAlbedoSampler(matBinding), g_Lightmap, cutoutLodFlags,
         TranslucentOnlyLayerPolicy(), sidecarLodMeta, chainTileSpan,
-        decodeFrameLodFocalGain(uFrame[0]));
+        decodeFrameLodFocalGain(uFrame[0]),
+        (uFrame[0].binAndDebug.z & FRAME_FLAG_NETHER_ENTITY_LIGHT) != 0u);
 
     if (alphaCutoff > 0.0 && shaded.a < alphaCutoff)
     {

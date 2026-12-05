@@ -146,7 +146,8 @@ public float4 shadeGeneralQuadPixelCore<TSampler : IGeneralAlbedoSampler, TShadi
     TLayerPolicy policy,
     uint sidecarLodMeta = 0u,
     float2 chainTileSpan = float2(1.0, 1.0),
-    float lodFocalGain = 1.0)
+    float lodFocalGain = 1.0,
+    bool netherEntityLight = false)
 {
     let dirHint = getGeneralNormalDirHint(gq);
     let normal = dirHint < 6u
@@ -258,7 +259,7 @@ public float4 shadeGeneralQuadPixelCore<TSampler : IGeneralAlbedoSampler, TShadi
         {
             dynN = -dynN;
         }
-        let shadeFactor = isGeneralDirShadeDisabled(gq) ? 1.0 : entityDualLightShade(dynN);
+        let shadeFactor = isGeneralDirShadeDisabled(gq) ? 1.0 : entityDualLightShade(dynN, netherEntityLight);
         // Match MC 26.3 entity.fsh calculateFinalColor: apply overlay BEFORE lightmap.
         shadedRgb = applyDynamicOverlay(
             albedo.rgb * shadeFactor,

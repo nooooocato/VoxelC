@@ -4,7 +4,7 @@ import dev.voxelc.compiler.api.CompileRequest;
 import dev.voxelc.compiler.api.CompiledArtifact;
 import dev.voxelc.compiler.api.ShaderCompileOptions;
 import dev.voxelc.compiler.api.ShaderCompilerBackend;
-import dev.voxelc.compiler.backend.refux.RefuxSlangBackend;
+import dev.voxelc.testutil.SharedTestShaderCompiler;
 
 import dev.voxelc.core.hardware.BackendConfigGenerator;
 import dev.voxelc.core.hardware.BackendProfile;
@@ -44,7 +44,7 @@ final class Tier2VisImageAndBarContractTest {
 
     @BeforeAll
     static void setUp() {
-        compiler = new RefuxSlangBackend();
+        compiler = SharedTestShaderCompiler.backend();
     }
 
     @AfterAll

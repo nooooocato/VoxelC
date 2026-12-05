@@ -6,7 +6,7 @@ import dev.voxelc.compiler.api.ShaderCompileOptions;
 import dev.voxelc.compiler.api.ShaderCompilerBackend;
 import dev.voxelc.compiler.api.ShaderStage;
 import dev.voxelc.compiler.api.VirtualShaderOverlay;
-import dev.voxelc.compiler.backend.refux.RefuxSlangBackend;
+import dev.voxelc.testutil.SharedTestShaderCompiler;
 import dev.voxelc.compiler.cache.ShaderCacheKey;
 import dev.voxelc.core.layout.LodProfileLayout;
 import dev.voxelc.testutil.SpirvTestAssertions;
@@ -98,7 +98,7 @@ final class LodSlangTableGeneratorTest {
                         }
                         """);
 
-        try (ShaderCompilerBackend backend = new RefuxSlangBackend()) {
+        try (ShaderCompilerBackend backend = SharedTestShaderCompiler.backend()) {
             ShaderCompileOptions options = ShaderCompileOptions.spirv15(Map.of(), overlay);
             CompiledArtifact artifact = backend.compile(
                     CompileRequest.classpath("tests/lod_table_probe", "probeMain", options));

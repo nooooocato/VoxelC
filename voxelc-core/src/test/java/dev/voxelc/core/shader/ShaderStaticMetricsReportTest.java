@@ -9,26 +9,36 @@ import dev.voxelc.compiler.api.ShaderCompilerBackend;
 import dev.voxelc.compiler.api.ShaderReflection;
 import dev.voxelc.compiler.api.ShaderStage;
 import dev.voxelc.compiler.api.VirtualShaderOverlay;
-import dev.voxelc.compiler.backend.refux.RefuxSlangBackend;
+import dev.voxelc.compiler.cache.ShaderCacheKey;
 import dev.voxelc.compiler.inspect.SpirvInspector;
 import dev.voxelc.core.hardware.BackendConfigGenerator;
 import dev.voxelc.core.hardware.BackendProfile;
 import dev.voxelc.core.vulkan.compute.ComputePassId;
+import dev.voxelc.testutil.SharedTestShaderCompiler;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
 import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.AtomicMoveNotSupportedException;
+import java.nio.file.FileSystemException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Properties;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -96,7 +106,7 @@ final class ShaderStaticMetricsReportTest {
 
     @BeforeAll
     static void setUp() {
-        compiler = new RefuxSlangBackend();
+        compiler = SharedTestShaderCompiler.backend();
     }
 
     @AfterAll
@@ -114,11 +124,27 @@ final class ShaderStaticMetricsReportTest {
         String rgaAsic = System.getProperty("voxelc.rga.asic", "gfx1100");
         boolean enforceBudgets = Boolean.parseBoolean(System.getProperty("voxelc.metrics.enforce", "true"));
         VirtualShaderOverlay overlay = BackendConfigGenerator.generateOverlay(profile);
-        boolean ptxasAvailable = isToolAvailable("ptxas", "--version");
-        boolean rgaAvailable = isToolAvailable("rga", "--version");
+        String ptxasVersion = probeToolVersion("ptxas", "--version");
+        String rgaVersion = probeToolVersion("rga", "--version");
+        boolean ptxasAvailable = ptxasVersion != null;
+        boolean rgaAvailable = rgaVersion != null;
+        Path isaCacheDir = SharedTestShaderCompiler.isCacheEnabled()
+                ? SharedTestShaderCompiler.cacheRoot().resolve("offline-isa")
+                : null;
+        if (isaCacheDir != null) {
+            Files.createDirectories(isaCacheDir);
+        }
 
-        List<PassMetrics> rows = new ArrayList<>();
-        for (ComputePassId pass : ComputePassId.values()) {
+        record CompiledPassInputs(
+                ComputePassId pass,
+                SpirvStats spirvStats,
+                byte[] spirvBytes,
+                String ptxText,
+                PtxStats precompiledPtxError) {}
+
+        ComputePassId[] allPasses = ComputePassId.values();
+        List<CompiledPassInputs> compiledInputs = new ArrayList<>(allPasses.length);
+        for (ComputePassId pass : allPasses) {
             String moduleName = stripSlangSuffix(pass.shaderPath());
             CompiledArtifact spirv = compiler.compile(CompileRequest.classpath(
                     moduleName,
@@ -127,9 +153,42 @@ final class ShaderStaticMetricsReportTest {
                     ShaderCompileOptions.spirv15(pass.compileMacros(), overlay)));
 
             SpirvStats spirvStats = analyzeSpirv(spirv.bytecode());
-            PtxStats ptxStats = compileAndAnalyzePtx(moduleName, pass, overlay, ptxasAvailable, ptxArch);
-            RgaStats rgaStats = analyzeWithRga(pass.name(), spirv.bytecode(), rgaAvailable, rgaAsic);
-            rows.add(new PassMetrics(pass, spirvStats, ptxStats, rgaStats));
+            String ptxText = null;
+            PtxStats ptxError = null;
+            try {
+                CompiledArtifact ptx = compiler.compile(CompileRequest.classpath(
+                        moduleName,
+                        pass.entryPoint(),
+                        ShaderStage.COMPUTE,
+                        ShaderCompileOptions.ptx(pass.compileMacros(), overlay)));
+                ptxText = ptx.asUtf8Text();
+                if (!ptxasAvailable) {
+                    ptxError = PtxStats.ptxOnly(ptxText.length());
+                }
+            } catch (ShaderCompilationException ex) {
+                ptxError = PtxStats.unsupported(firstMeaningfulLine(ex.diagnostics(), ex.getMessage()));
+            } catch (Exception ex) {
+                ptxError = PtxStats.unsupported(firstMeaningfulLine("", ex.getMessage()));
+            }
+            compiledInputs.add(new CompiledPassInputs(pass, spirvStats, spirv.bytecode(), ptxText, ptxError));
+        }
+
+        int workers = Math.max(1, Math.min(8, Runtime.getRuntime().availableProcessors()));
+        List<PassMetrics> rows = new ArrayList<>(compiledInputs.size());
+        try (ExecutorService pool = Executors.newFixedThreadPool(workers)) {
+            List<CompletableFuture<PassMetrics>> futures = compiledInputs.stream()
+                    .map(item -> CompletableFuture.supplyAsync(() -> {
+                        PtxStats ptxStats = item.precompiledPtxError() != null
+                                ? item.precompiledPtxError()
+                                : analyzePtxCached(item.pass().name(), item.ptxText(), ptxArch, ptxasVersion, isaCacheDir);
+                        RgaStats rgaStats = analyzeWithRgaCached(
+                                item.pass().name(), item.spirvBytes(), rgaAvailable, rgaAsic, rgaVersion, isaCacheDir);
+                        return new PassMetrics(item.pass(), item.spirvStats(), ptxStats, rgaStats);
+                    }, pool))
+                    .toList();
+            for (CompletableFuture<PassMetrics> future : futures) {
+                rows.add(future.join());
+            }
         }
 
         assertEquals(ComputePassId.values().length, rows.size());
@@ -236,28 +295,65 @@ final class ShaderStaticMetricsReportTest {
                 "Strict shader static metrics budget violations:\n - " + String.join("\n - ", violations));
     }
 
-    private static PtxStats compileAndAnalyzePtx(
-            String moduleName,
-            ComputePassId pass,
-            VirtualShaderOverlay overlay,
-            boolean ptxasAvailable,
-            String ptxArch) {
-        try {
-            CompiledArtifact ptx = compiler.compile(CompileRequest.classpath(
-                    moduleName,
-                    pass.entryPoint(),
-                    ShaderStage.COMPUTE,
-                    ShaderCompileOptions.ptx(pass.compileMacros(), overlay)));
-            String ptxText = ptx.asUtf8Text();
-            if (!ptxasAvailable) {
-                return PtxStats.ptxOnly(ptxText.length());
+    private static PtxStats analyzePtxCached(
+            String passName,
+            String ptxText,
+            String ptxArch,
+            String ptxasVersion,
+            Path isaCacheDir) {
+        String effectiveArch = resolveEffectivePtxArch(ptxText, ptxArch);
+        Path cacheFile = null;
+        if (isaCacheDir != null) {
+            String ptxHash = ShaderCacheKey.sha256Hex(ptxText);
+            String key = ShaderCacheKey.sha256Hex("ptxas|" + ptxasVersion + "|" + effectiveArch + "|" + ptxHash);
+            cacheFile = isaCacheDir.resolve("ptxas-" + key + ".properties");
+            PtxStats cached = loadCachedPtx(cacheFile, ptxText.length());
+            if (cached != null) {
+                return cached;
             }
-            return runPtxas(pass.name(), ptxText, ptxArch);
-        } catch (ShaderCompilationException ex) {
-            return PtxStats.unsupported(firstMeaningfulLine(ex.diagnostics(), ex.getMessage()));
-        } catch (Exception ex) {
-            return PtxStats.unsupported(firstMeaningfulLine("", ex.getMessage()));
         }
+        PtxStats fresh = runPtxas(passName, ptxText, ptxArch);
+        if (cacheFile != null) {
+            storeCachedPtx(cacheFile, fresh);
+        }
+        return fresh;
+    }
+
+    private static PtxStats loadCachedPtx(Path cacheFile, int ptxBytes) {
+        if (!Files.isRegularFile(cacheFile)) {
+            return null;
+        }
+        try {
+            Properties props = new Properties();
+            try (InputStream in = Files.newInputStream(cacheFile)) {
+                props.load(in);
+            }
+            String status = props.getProperty("status");
+            if (status == null) {
+                return null;
+            }
+            return new PtxStats(
+                    status,
+                    Integer.parseInt(props.getProperty("regs", "-1")),
+                    Integer.parseInt(props.getProperty("spillStores", "0")),
+                    Integer.parseInt(props.getProperty("spillLoads", "0")),
+                    Integer.parseInt(props.getProperty("smemBytes", "0")),
+                    ptxBytes,
+                    props.getProperty("note", ""));
+        } catch (IOException | RuntimeException _) {
+            return null;
+        }
+    }
+
+    private static void storeCachedPtx(Path cacheFile, PtxStats stats) {
+        Properties props = new Properties();
+        props.setProperty("status", stats.status());
+        props.setProperty("regs", Integer.toString(stats.regs()));
+        props.setProperty("spillStores", Integer.toString(stats.spillStores()));
+        props.setProperty("spillLoads", Integer.toString(stats.spillLoads()));
+        props.setProperty("smemBytes", Integer.toString(stats.smemBytes()));
+        props.setProperty("note", stats.note());
+        writePropertiesAtomically(cacheFile, props);
     }
 
     private static PtxStats runPtxas(String passName, String ptxText, String ptxArch) {
@@ -314,6 +410,99 @@ final class ShaderStaticMetricsReportTest {
         int requestedSm = matchInt(SM_NUMBER_PATTERN, requestedArch, -1);
         int emittedSm = matchInt(SM_NUMBER_PATTERN, emittedArch, -1);
         return (requestedSm > 0 && emittedSm > requestedSm) ? emittedArch : requestedArch;
+    }
+
+    private static RgaStats analyzeWithRgaCached(
+            String passName,
+            byte[] spirv,
+            boolean rgaAvailable,
+            String asic,
+            String rgaVersion,
+            Path isaCacheDir) {
+        if (!rgaAvailable) {
+            return RgaStats.unavailable("no rga");
+        }
+        Path cacheFile = null;
+        if (isaCacheDir != null) {
+            String spvHash = ShaderCacheKey.sha256Hex(new String(spirv, StandardCharsets.ISO_8859_1));
+            String key = ShaderCacheKey.sha256Hex("rga|" + rgaVersion + "|" + asic + "|" + spvHash);
+            cacheFile = isaCacheDir.resolve("rga-" + key + ".properties");
+            RgaStats cached = loadCachedRga(cacheFile);
+            if (cached != null) {
+                return cached;
+            }
+        }
+        RgaStats fresh = analyzeWithRga(passName, spirv, true, asic);
+        if (cacheFile != null) {
+            storeCachedRga(cacheFile, fresh);
+        }
+        return fresh;
+    }
+
+    private static RgaStats loadCachedRga(Path cacheFile) {
+        if (!Files.isRegularFile(cacheFile)) {
+            return null;
+        }
+        try {
+            Properties props = new Properties();
+            try (InputStream in = Files.newInputStream(cacheFile)) {
+                props.load(in);
+            }
+            String status = props.getProperty("status");
+            if (status == null) {
+                return null;
+            }
+            return new RgaStats(
+                    status,
+                    Integer.parseInt(props.getProperty("vgprs", "-1")),
+                    Integer.parseInt(props.getProperty("sgprs", "-1")),
+                    Integer.parseInt(props.getProperty("scratchBytes", "0")),
+                    Integer.parseInt(props.getProperty("ldsBytes", "0")),
+                    props.getProperty("note", ""));
+        } catch (IOException | RuntimeException _) {
+            return null;
+        }
+    }
+
+    private static void storeCachedRga(Path cacheFile, RgaStats stats) {
+        Properties props = new Properties();
+        props.setProperty("status", stats.status());
+        props.setProperty("vgprs", Integer.toString(stats.vgprs()));
+        props.setProperty("sgprs", Integer.toString(stats.sgprs()));
+        props.setProperty("scratchBytes", Integer.toString(stats.scratchBytes()));
+        props.setProperty("ldsBytes", Integer.toString(stats.ldsBytes()));
+        props.setProperty("note", stats.note());
+        writePropertiesAtomically(cacheFile, props);
+    }
+
+    private static void writePropertiesAtomically(Path target, Properties props) {
+        Path tmp = null;
+        try {
+            Files.createDirectories(target.getParent());
+            tmp = Files.createTempFile(target.getParent(), target.getFileName().toString() + ".", ".tmp");
+            try (OutputStream out = Files.newOutputStream(tmp)) {
+                props.store(out, "VoxelC offline ISA cache");
+            }
+            try {
+                Files.move(tmp, target, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+            } catch (AtomicMoveNotSupportedException _) {
+                Files.move(tmp, target, StandardCopyOption.REPLACE_EXISTING);
+            } catch (FileSystemException ex) {
+                if (!Files.isRegularFile(target)) {
+                    throw ex;
+                }
+            }
+        } catch (IOException _) {
+            // Best-effort offline ISA cache write.
+        } finally {
+            if (tmp != null) {
+                try {
+                    Files.deleteIfExists(tmp);
+                } catch (IOException _) {
+                    // Best-effort temp cleanup.
+                }
+            }
+        }
     }
 
     private static RgaStats analyzeWithRga(String passName, byte[] spirv, boolean rgaAvailable, String asic) {
@@ -434,19 +623,23 @@ final class ShaderStaticMetricsReportTest {
         }
     }
 
-    private static boolean isToolAvailable(String tool, String flag) {
+    private static String probeToolVersion(String tool, String flag) {
         try {
             Process p = new ProcessBuilder(tool, flag)
                     .redirectErrorStream(true)
                     .start();
+            String output = new String(p.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
             boolean finished = p.waitFor(5, TimeUnit.SECONDS);
             if (!finished) {
                 p.destroyForcibly();
-                return false;
+                return null;
             }
-            return p.exitValue() == 0;
+            if (p.exitValue() != 0) {
+                return null;
+            }
+            return firstMeaningfulLine(output, tool);
         } catch (Exception _) {
-            return false;
+            return null;
         }
     }
 

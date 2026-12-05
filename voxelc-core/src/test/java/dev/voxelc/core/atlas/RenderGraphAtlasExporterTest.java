@@ -6,7 +6,7 @@ import dev.voxelc.compiler.api.ShaderCompileOptions;
 import dev.voxelc.compiler.api.ShaderCompilerBackend;
 import dev.voxelc.compiler.api.ShaderReflection;
 import dev.voxelc.compiler.api.ShaderStage;
-import dev.voxelc.compiler.backend.refux.RefuxSlangBackend;
+import dev.voxelc.testutil.SharedTestShaderCompiler;
 import dev.voxelc.compiler.inspect.SpirvInspector;
 import dev.voxelc.core.rendergraph.BarrierBatch;
 import dev.voxelc.core.rendergraph.ProductionRenderGraphBuilder;
@@ -147,7 +147,7 @@ final class RenderGraphAtlasExporterTest {
         Map<String, ShaderReflection.StructLayout> layouts = new TreeMap<>();
         Map<String, Set<String>> usedByPasses = new LinkedHashMap<>();
 
-        try (ShaderCompilerBackend compiler = new RefuxSlangBackend()) {
+        try (ShaderCompilerBackend compiler = SharedTestShaderCompiler.backend()) {
             for (ComputePassId pass : ComputePassId.values()) {
                 String mod = pass.shaderPath().endsWith(".slang")
                         ? pass.shaderPath().substring(0, pass.shaderPath().length() - ".slang".length())

@@ -5,7 +5,7 @@ import dev.voxelc.compiler.api.CompiledArtifact;
 import dev.voxelc.compiler.api.ShaderCompileOptions;
 import dev.voxelc.compiler.api.ShaderCompilerBackend;
 import dev.voxelc.compiler.api.ShaderStage;
-import dev.voxelc.compiler.backend.refux.RefuxSlangBackend;
+import dev.voxelc.testutil.SharedTestShaderCompiler;
 import dev.voxelc.core.arena.DynamicQuadRingBuffer;
 import dev.voxelc.core.layout.GeneralQuadLayout;
 import dev.voxelc.core.layout.SkyAndCloudUniformsLayout;
@@ -87,7 +87,7 @@ final class SkyAndHandContractTest {
     void quadSetupDynamicAndEnvSkyCloudsCompileToSpirvWithMatchingStrides() {
         assertEquals(8, ComputePassId.QUAD_SETUP_DYNAMIC.descriptorPlan().pushConstantBytes());
 
-        try (ShaderCompilerBackend compiler = new RefuxSlangBackend()) {
+        try (ShaderCompilerBackend compiler = SharedTestShaderCompiler.backend()) {
             CompiledArtifact dynArt = compiler.compile(CompileRequest.classpath(
                     "passes/quad_setup_dynamic", "quadSetupDynamicMain",
                     ShaderStage.COMPUTE, ShaderCompileOptions.spirv15()));

@@ -5,7 +5,7 @@ import dev.voxelc.compiler.api.CompiledArtifact;
 import dev.voxelc.compiler.api.ShaderCompileOptions;
 import dev.voxelc.compiler.api.ShaderCompilerBackend;
 import dev.voxelc.compiler.api.ShaderStage;
-import dev.voxelc.compiler.backend.refux.RefuxSlangBackend;
+import dev.voxelc.testutil.SharedTestShaderCompiler;
 import dev.voxelc.core.hardware.BackendConfigGenerator;
 import dev.voxelc.core.hardware.BackendProfile;
 import dev.voxelc.testutil.SpirvTestAssertions;
@@ -43,7 +43,7 @@ class ShaderPackSdkContractTest {
                 }
                 """;
 
-        try (ShaderCompilerBackend backend = new RefuxSlangBackend()) {
+        try (ShaderCompilerBackend backend = SharedTestShaderCompiler.backend()) {
             for (BackendProfile profile : new BackendProfile[] {
                     BackendProfile.BASELINE_SSBO,
                     BackendProfile.IMR_IMAGE64_MINMAX

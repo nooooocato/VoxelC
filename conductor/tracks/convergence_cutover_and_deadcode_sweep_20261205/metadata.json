@@ -1,8 +1,8 @@
 {
   "track_id": "convergence_cutover_and_deadcode_sweep_20261205",
   "type": "refactor",
-  "status": "in_progress",
+  "status": "completed",
   "created_at": "2026-12-05T01:57:00+08:00",
-  "updated_at": "2026-12-05T08:30:30+08:00",
+  "updated_at": "2026-12-06T01:41:00+08:00",
   "description": "Serial convergence gate after parallel Tracks B/C/D: cut voxelc-adapter over to FrameDispatchRequest, HandSubFrameRequest, SectionUploadPayload, nested ViewportResourceSet, and grouped SkyAndCloudUniforms; delete every @Deprecated(forRemoval = true) transitional shim; enforce automated zero-orphan / <600-line / Renderpearl-zero guardrails; and pass the full real-GPU Vulkan Validation Layer + /api/shader-isa + lifecycle torture suite."
 }

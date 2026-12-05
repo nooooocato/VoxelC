@@ -27,13 +27,13 @@
 ## Phase 3: 双点区块序列号、`onChunkUnload` 防复活、打包去重与上帝类拆分
 *Goal: 根治 `compileSync` 乱序覆盖、活塞跨帧撕裂、卸载区块复活与水体火把光照接缝，将 `voxelc-adapter` 全部 Java 类压回 `< 600` 行。*
 
-- [ ] Task: `TerrainCoordinator` 双点序列号校验、独立 `sync` 队列与 `onChunkUnload` 清理
-  - [ ] 编写失败单测复现：① 后台任务比 `compileSync` 早 0.1ms 入 `pendingUploads` 但在同帧排空时后执行导致旧几何反盖新编辑；② 双区块活塞 `compileSync` 被 2ms 预算拆成两帧；③ 已卸载区块的在途任务下一帧重新上传复活并导致序列号表无限膨胀
-  - [ ] 在任务完成入队与 `SectionUploadController` 出队上传**两处**均校验递增序列号，拆出不受 2ms 截断的 `syncPendingUploads`，接入 `TerrainCoordinator.onChunkUnload(chunkX, chunkZ)` 清理队列与序列号表，并将 `installSectionCompileHook` 移出 `VoxelCRegistrySync`
-- [ ] Task: 接入 `Stream1QuadList` / `Oct16NormalCodec`、修复天空/水体缺陷并拆分全部超标大类
-  - [ ] 在 8 个世界提取/上传类全面接入 Track A 的 `Stream1QuadList` 与 `Oct16NormalCodec`，让 `SectionUploadController` 在 `packed == null` 时复用 `BackgroundSectionPacker.pack`（同步更新 `SectionUploadControllerTest` 与 `BiomePaletteTrimTest`）
-  - [ ] 修复 `SkyAndCloudExtractor` 4 处问题（`cloudAlphaByte / 255f`、`CLOUD_WRAP_TICKS`、天体槽跨帧缓存、分阶段日志开关）与 `VanillaFluidQuadBridge` 火把旁水体误判自发光 Bug（改用 `blockState.getLightEmission() > 0`）
-  - [ ] 拆分 `VoxelCGpuBridge`（730 行）、`TerrainCoordinator`（665 行）、`VoxelCLiveRenderer`（653 行）、`RenderpearlCameraExtractor`（612 行）确保 `voxelc-adapter` 全员 `< 600` 行（且 `SubchunkExtractor` `< 600` 行）
-- [ ] Task: Phase Verification & Checkpoint (Refer to `conductor/workflow.md`)
-  - [ ] 运行全 6 模块 `./gradlew build`、6 模块 `npx jscpd < 3%`
-  - [ ] 运行 `git status` 确认未越界修改 `voxelc-core` 业务/Layout 文件或 `*.slang`
+- [x] Task: `TerrainCoordinator` 双点序列号校验、独立 `sync` 队列与 `onChunkUnload` 清理 (308bf80)
+  - [x] 编写失败单测复现：① 后台任务比 `compileSync` 早 0.1ms 入 `pendingUploads` 但在同帧排空时后执行导致旧几何反盖新编辑；② 双区块活塞 `compileSync` 被 2ms 预算拆成两帧；③ 已卸载区块的在途任务下一帧重新上传复活并导致序列号表无限膨胀
+  - [x] 在任务完成入队与 `SectionUploadController` 出队上传**两处**均校验递增序列号，拆出不受 2ms 截断的 `syncPendingUploads`，接入 `TerrainCoordinator.onChunkUnload(chunkX, chunkZ)` 清理队列与序列号表，并将 `installSectionCompileHook` 移出 `VoxelCRegistrySync`
+- [x] Task: 接入 `Stream1QuadList` / `Oct16NormalCodec`、修复天空/水体缺陷并拆分全部超标大类 (b51629a)
+  - [x] 在 8 个世界提取/上传类全面接入 Track A 的 `Stream1QuadList` 与 `Oct16NormalCodec`，让 `SectionUploadController` 在 `packed == null` 时复用 `BackgroundSectionPacker.pack`（同步更新 `SectionUploadControllerTest` 与 `BiomePaletteTrimTest`）
+  - [x] 修复 `SkyAndCloudExtractor` 4 处问题（`cloudAlphaByte / 255f`、`CLOUD_WRAP_TICKS`、天体槽跨帧缓存、分阶段日志开关）与 `VanillaFluidQuadBridge` 火把旁水体误判自发光 Bug（改用 `blockState.getLightEmission() > 0`）
+  - [x] 拆分 `VoxelCGpuBridge`（730 行）、`TerrainCoordinator`（665 行）、`VoxelCLiveRenderer`（653 行）、`RenderpearlCameraExtractor`（612 行）确保 `voxelc-adapter` 全员 `< 600` 行（且 `SubchunkExtractor` `< 600` 行）
+- [x] Task: Phase Verification & Checkpoint (Refer to `conductor/workflow.md`) [checkpoint: b51629a]
+  - [x] 运行全 6 模块 `./gradlew build`、6 模块 `npx jscpd < 3%`
+  - [x] 运行 `git status` 确认未越界修改 `voxelc-core` 业务/Layout 文件或 `*.slang`

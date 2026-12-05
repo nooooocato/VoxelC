@@ -1,11 +1,14 @@
 package dev.voxelc.adapter.render;
 
+import dev.voxelc.adapter.world.FluidQuadExtractor;
+import dev.voxelc.adapter.world.SubchunkExtractor;
+import dev.voxelc.adapter.world.TerrainCoordinator;
 import dev.voxelc.core.arena.ArenaPoolId;
 import dev.voxelc.core.arena.VmaRegionArena;
 import dev.voxelc.core.layout.GeneralQuadLayout;
 import dev.voxelc.core.layout.QuadData;
-import dev.voxelc.core.layout.QuadDirection;
 import dev.voxelc.core.layout.SectionMetaLayout;
+import dev.voxelc.core.meshing.SectionSnapshot;
 import dev.voxelc.core.meshing.VoxelCoords;
 import dev.voxelc.core.visibility.SectionVisibilityBuilder;
 import dev.voxelc.testutil.RecordingArenaPoolBackend;
@@ -13,8 +16,10 @@ import org.junit.jupiter.api.Test;
 
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -30,53 +35,104 @@ final class SectionUploadControllerTest {
     void chebyshevDistXzComputesMaxAxisDeltaIgnoringY() {
         assertEquals(0, SectionUploadController.chebyshevDistXz(new VmaRegionArena.SectionKey(3, 10, -2), 3, -2));
         assertEquals(5, SectionUploadController.chebyshevDistXz(new VmaRegionArena.SectionKey(8, -4, 0), 3, -2));
-        assertEquals(7, SectionUploadController.chebyshevDistXz(new VmaRegionArena.SectionKey(1, 0, -9), 3, -2));
+        assertEquals(4, SectionUploadController.chebyshevDistXz(new VmaRegionArena.SectionKey(3, 10, -2), 3, -6));
     }
 
     @Test
-    void packsVoxelAndGeneralQuadsAndSectionMetadataBuffers() {
+    void drainWithDualBudgetUnconditionallyDrainsMultiSectionSyncEditsPast2MsBudget() {
+        SubchunkExtractor.BlockClassification solid = new SubchunkExtractor.BlockClassification(
+                true, false, FluidQuadExtractor.FluidKind.NONE, 0f, 1.0f, false, false, 0xFFFFFFFF);
+        SubchunkExtractor.SubchunkSource source = new SubchunkExtractor.SubchunkSource() {
+            @Override public SubchunkExtractor.BlockClassification classify(int x, int y, int z) {
+                return (x == 0 && y == 0 && z == 0) ? solid : SubchunkExtractor.BlockClassification.AIR;
+            }
+            @Override public int samplePackedLight(int x, int y, int z) { return 0xF0; }
+            @Override public SectionSnapshot.FaceMaterial resolveSolidFaceMaterial(
+                    int x, int y, int z, dev.voxelc.core.layout.QuadDirection dir) {
+                return new SectionSnapshot.FaceMaterial(1, 0, false);
+            }
+            @Override public List<SubchunkExtractor.StaticModelQuad> extractStaticModelQuads(int x, int y, int z) {
+                return List.of();
+            }
+            @Override public boolean shouldRenderFluidFace(int x, int y, int z, dev.voxelc.core.layout.QuadDirection dir) {
+                return false;
+            }
+        };
+        int[] palette = new int[256];
+        Arrays.fill(palette, 0xFFFFFFFF);
+        try (TerrainCoordinator coordinator = new TerrainCoordinator(1, 1024L * 1024L, 16)) {
+            coordinator.enqueueSectionSync(0, 0, 0, () -> SubchunkExtractor.extract(source, palette));
+            coordinator.enqueueSectionSync(0, 1, 0, () -> SubchunkExtractor.extract(source, palette));
+            coordinator.enqueueSectionSync(0, 2, 0, () -> SubchunkExtractor.extract(source, palette));
+
+            AtomicInteger calls = new AtomicInteger();
+            List<TerrainCoordinator.CompletedSection> drained = new ArrayList<>();
+            int count = SectionUploadController.drainWithDualBudget(
+                    coordinator,
+                    16,
+                    SectionUploadController.DEFAULT_UPLOAD_TIME_BUDGET_NANOS,
+                    1024L * 1024L,
+                    2L * 1024L * 1024L,
+                    () -> 0L,
+                    () -> calls.getAndIncrement() == 0 ? 0L : 10_000_000L, // jump +10ms past 2ms immediately
+                    drained::add);
+            assertEquals(3, count);
+            assertEquals(3, drained.size(),
+                    "Multi-section piston compileSync queue must drain unconditionally without 2ms truncation");
+        }
+    }
+
+    @Test
+    void packsVoxelAndGeneralQuadsAndSectionMetadataBuffersViaBackgroundPacker() {
         SectionUploadController controller = new SectionUploadController();
-
-        ByteBuffer emptyVoxel = SectionUploadController.packVoxelQuads(List.of());
-        assertEquals(0, emptyVoxel.remaining());
-
-        QuadData q = new QuadData(
-                0, 0, 0, 1, 1, dev.voxelc.core.layout.QuadDirection.values()[0], 3, 3, 3, 3, false, 1, false, 0);
-        ByteBuffer voxelBuf = SectionUploadController.packVoxelQuads(List.of(q));
-        assertEquals(QuadData.BYTE_SIZE, voxelBuf.remaining());
-
-        ByteBuffer emptyGeneral = SectionUploadController.packGeneralQuads(List.of());
-        assertEquals(0, emptyGeneral.remaining());
-
+        boolean[] solid = new boolean[VoxelCoords.PADDED_VOLUME];
+        solid[VoxelCoords.paddedIndex(0, 0, 0)] = true;
+        boolean[] aoSolid = new boolean[VoxelCoords.PADDED_VOLUME];
+        boolean[] lightBlocking = new boolean[VoxelCoords.PADDED_VOLUME];
+        byte[] light = new byte[VoxelCoords.PADDED_VOLUME];
+        light[5] = (byte) 0xAB;
+        int[] palette = new int[256];
+        Arrays.fill(palette, 0xFFFFFFFF);
+        palette[0] = 0x11223344;
+        palette[2] = 0x55667788;
+        SectionSnapshot snap = new SectionSnapshot(
+                solid, aoSolid, lightBlocking, light, palette, 1,
+                (_, _, _, _) -> new SectionSnapshot.FaceMaterial(1, 0, false));
         GeneralQuadLayout.GeneralQuad gq = new GeneralQuadLayout.GeneralQuad(
                 0f, 0f, 0f, 0,
                 1f, 0f, 0f, 0xFFFFFFFF,
                 0f, 1f, 0f, 0,
                 0f, 0f, 1f, 0f, 0f, 1f,
                 0, 0);
-        ByteBuffer generalBuf = SectionUploadController.packGeneralQuads(List.of(gq));
-        assertEquals(GeneralQuadLayout.BYTE_SIZE, generalBuf.remaining());
+        SubchunkExtractor.ExtractedSection ext = new SubchunkExtractor.ExtractedSection(
+                snap,
+                new long[VoxelCoords.OCCUPANCY_WORDS],
+                dev.voxelc.core.lod.Stream1QuadList.ofQuadsWithoutSidecars(List.of(gq)),
+                0, 0);
 
-        long[] words = new long[VoxelCoords.OCCUPANCY_WORDS];
-        words[0] = 0x1234_5678_9ABC_DEF0L;
-        ByteBuffer occ = controller.packOccupancy(words);
-        assertEquals(VoxelCoords.OCCUPANCY_WORDS * Long.BYTES, occ.remaining());
-        assertEquals(0x1234_5678_9ABC_DEF0L, occ.getLong(0));
-
-        byte[] light = new byte[VoxelCoords.PADDED_VOLUME];
-        light[5] = (byte) 0xAB;
-        ByteBuffer lightBuf = controller.packLightGrid(light);
-        assertEquals(VoxelCoords.PADDED_VOLUME, lightBuf.remaining());
-        assertEquals((byte) 0xAB, lightBuf.get(5));
-
-        int[] palette = new int[256];
-        java.util.Arrays.fill(palette, 0xFFFFFFFF);
-        palette[0] = 0x11223344;
-        palette[2] = 0x55667788;
-        ByteBuffer paletteBuf = controller.packBiomePalette(palette);
-        assertEquals(3 * Integer.BYTES, paletteBuf.remaining());
+        dev.voxelc.adapter.world.BackgroundSectionPacker.PackedSectionPayload packed =
+                dev.voxelc.adapter.world.BackgroundSectionPacker.pack(ext);
+        assertEquals(6 * QuadData.BYTE_SIZE, packed.voxelQuads().length);
+        assertEquals(GeneralQuadLayout.BYTE_SIZE, packed.generalQuads().length);
+        assertEquals(VoxelCoords.OCCUPANCY_WORDS * Long.BYTES, packed.occupancy().length);
+        assertEquals((byte) 0xAB, packed.lightGrid()[5]);
+        assertEquals(3 * Integer.BYTES, packed.biomePaletteBytes());
+        ByteBuffer paletteBuf = ByteBuffer.wrap(packed.biomePalette()).order(ByteOrder.LITTLE_ENDIAN);
         assertEquals(0x11223344, paletteBuf.getInt(0));
         assertEquals(0x55667788, paletteBuf.getInt(2 * Integer.BYTES));
+
+        // Verify SectionUploadController reuses BackgroundSectionPacker when packed == null
+        RecordingArenaPoolBackend backend = new RecordingArenaPoolBackend();
+        try (VmaRegionArena arena = new VmaRegionArena(backend, 64, 4);
+                TerrainCoordinator coordinator = new TerrainCoordinator(1, 1024L * 1024L, 16)) {
+            TerrainCoordinator.CompletedSection unpacked =
+                    new TerrainCoordinator.CompletedSection(0, 1, 2, coordinator.worldEpoch(), ext);
+            coordinator.drainPendingUploads(1);
+            boolean uploaded = controller.uploadCompletedSectionForTest(
+                    arena, unpacked, 0, 0, 1L);
+            assertTrue(uploaded);
+            assertEquals(1, arena.residentCount());
+        }
     }
 
     @Test

@@ -4,12 +4,14 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
+import dev.voxelc.adapter.backend.RenderpearlCameraExtractor;
+import dev.voxelc.adapter.backend.SkyAndCloudExtractor;
 import dev.voxelc.adapter.control.VoxelCControlController;
-import dev.voxelc.adapter.port.VulkanBackendPort;
 import dev.voxelc.adapter.render.CompiledPipelineBundle;
 import dev.voxelc.adapter.render.ShaderPipelineManager;
 import dev.voxelc.adapter.render.VoxelCLiveRenderer;
 import dev.voxelc.adapter.world.FluidQuadExtractor;
+import dev.voxelc.adapter.world.SectionCompileHooks;
 import dev.voxelc.adapter.world.SubchunkExtractor;
 import dev.voxelc.adapter.world.TerrainCoordinator;
 import dev.voxelc.api.ControlHostBridge;
@@ -65,11 +67,6 @@ final class WiringVerificationTest {
             new VoxelCControlController.ClientRuntimeHooks() {
                 @Override
                 public boolean rebuildSections() {
-                    return true;
-                }
-
-                @Override
-                public boolean reloadShadersImmediate() {
                     return true;
                 }
 
@@ -206,27 +203,22 @@ final class WiringVerificationTest {
 
     @Test
     void liveRendererRegistersSectionCompileListenerOnInitAndClearsOnClose() throws Exception {
-        Class<?> hooksClass;
-        try {
-            hooksClass = Class.forName("dev.voxelc.adapter.world.SectionCompileHooks");
-        } catch (ClassNotFoundException e) {
-            fail("SectionCompileHooks bridge class does not exist yet", e);
-            return;
-        }
-        Method getter = hooksClass.getMethod("compileListener");
-
+        SectionCompileHooks compileHooks = new SectionCompileHooks();
         TerrainConfig config = new TerrainConfig();
         VoxelCControlController controller = new VoxelCControlController(config, NOOP_HOOKS);
         try (VoxelCLiveRenderer renderer = new VoxelCLiveRenderer(
                 controller,
-                fakeBackendPort(),
+                TestHostPorts.fakeGraphicsPort(true, true, 0x100L, 0x200L),
                 new TerrainCoordinator(),
+                new RenderpearlCameraExtractor(),
+                new SkyAndCloudExtractor(),
+                compileHooks,
                 RefuxSlangBackend::new,
                 System::nanoTime)) {
-            assertNotNull(getter.invoke(null),
+            assertNotNull(compileHooks.compileListener(),
                     "VoxelCLiveRenderer must register a SectionCompileListener on construction");
         }
-        assertNull(getter.invoke(null),
+        assertNull(compileHooks.compileListener(),
                 "VoxelCLiveRenderer.close() must clear the registered SectionCompileListener");
     }
 
@@ -289,11 +281,12 @@ final class WiringVerificationTest {
         VoxelCControlController controller = new VoxelCControlController(config, NOOP_HOOKS);
         try (VoxelCLiveRenderer renderer = new VoxelCLiveRenderer(
                 controller,
-                fakeBackendPort(),
+                TestHostPorts.fakeGraphicsPort(true, true, 0x100L, 0x200L),
                 new TerrainCoordinator(),
                 RefuxSlangBackend::new,
                 System::nanoTime)) {
-            assertTrue(renderer.reloadShadersImmediate(), "reloadShadersImmediate() should succeed");
+            renderer.triggerAsyncShaderCompile().get(15, TimeUnit.SECONDS);
+            renderer.onLevelRenderFrame(1280, 720);
             assertEquals(ShaderPipelineManager.PipelineState.READY, renderer.pipelineState());
 
             Field managerField = VoxelCLiveRenderer.class.getDeclaredField("shaderManager");
@@ -308,55 +301,6 @@ final class WiringVerificationTest {
             assertTrue(active.isCompiled(),
                     "reloadShadersImmediate() must swap the compiled bundle into hotReloadBridge");
         }
-    }
-
-    private static VulkanBackendPort fakeBackendPort() {
-        return new VulkanBackendPort() {
-            @Override
-            public boolean isVulkanBackendActive() {
-                return true;
-            }
-
-            @Override
-            public long physicalDeviceHandle() {
-                return 0x101L;
-            }
-
-            @Override
-            public long deviceHandle() {
-                return 0x100L;
-            }
-
-            @Override
-            public long currentCommandBufferHandle() {
-                return 0x200L;
-            }
-
-            @Override
-            public Set<String> enabledFeatures() {
-                return Set.of("INT64_ATOMICS");
-            }
-
-            @Override
-            public boolean isBufferInt64AtomicsEnabled() {
-                return true;
-            }
-
-            @Override
-            public boolean isSharedInt64AtomicsEnabled() {
-                return false;
-            }
-
-            @Override
-            public boolean isBindlessTexturesEnabled() {
-                return false;
-            }
-
-            @Override
-            public boolean isSubgroupSizeControlEnabled() {
-                return false;
-            }
-        };
     }
 
     /**

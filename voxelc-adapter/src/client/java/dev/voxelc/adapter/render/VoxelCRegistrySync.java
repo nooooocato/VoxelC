@@ -3,11 +3,6 @@ package dev.voxelc.adapter.render;
 import dev.voxelc.adapter.dynamic.DynamicCollectionController;
 import dev.voxelc.adapter.dynamic.DynamicTextureResolver;
 import dev.voxelc.adapter.registry.VoxelCRenderWiring;
-import dev.voxelc.adapter.world.MinecraftSubchunkSource;
-import dev.voxelc.adapter.world.SectionCompileHooks;
-import dev.voxelc.adapter.world.SubchunkExtractor;
-import dev.voxelc.adapter.world.TerrainCoordinator;
-import dev.voxelc.core.VoxelCCore;
 import dev.voxelc.core.arena.ArenaPoolBackend;
 import dev.voxelc.core.arena.ArenaPoolId;
 import dev.voxelc.core.arena.DynamicQuadRingBuffer;
@@ -17,9 +12,6 @@ import dev.voxelc.core.layout.GeneralQuadLayout;
 import dev.voxelc.core.material.BindlessTextureRegistry;
 import dev.voxelc.core.material.CutoutAlphaMaskRegistry;
 import dev.voxelc.core.material.DynamicAnimRegistry;
-import net.minecraft.client.Minecraft;
-import net.minecraft.client.renderer.block.BlockModelLighter;
-import org.slf4j.LoggerFactory;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.Objects;
@@ -43,7 +35,8 @@ public final class VoxelCRegistrySync {
     private final DynamicAnimRegistry dynamicAnimRegistry = new DynamicAnimRegistry();
     private volatile DynamicQuadRingBuffer.DynamicQuadRingBackend liveDynamicBackend;
     private volatile BindlessTextureRegistry.BindlessBackend liveBindlessBackend;
-    private final DynamicQuadRingBuffer dynamicQuadRing;
+    private final DynamicQuadRingBuffer.DynamicQuadRingBackend dynamicRingBackendProxy;
+    private volatile DynamicQuadRingBuffer dynamicQuadRing;
     private final DynamicCollectionController dynamicCollectionController;
     private final BindlessTextureRegistry bindlessTextureRegistry;
     private final DynamicTextureResolver dynamicTextureResolver;
@@ -68,27 +61,34 @@ public final class VoxelCRegistrySync {
     public VoxelCRegistrySync(DynamicQuadRingBuffer.DynamicQuadRingBackend dynamicBackend) {
         Objects.requireNonNull(dynamicBackend, "dynamicBackend");
         this.liveDynamicBackend = dynamicBackend;
-        this.dynamicQuadRing = new DynamicQuadRingBuffer(
-                new DynamicQuadRingBuffer.DynamicQuadRingBackend() {
-                    @Override
-                    public void uploadSlot(int slot, ByteBuffer src, int len) {
-                        DynamicQuadRingBuffer.DynamicQuadRingBackend active =
-                                VoxelCRegistrySync.this.liveDynamicBackend;
-                        if (active != null) {
-                            active.uploadSlot(slot, src, len);
-                        }
-                    }
+        this.dynamicRingBackendProxy = new DynamicQuadRingBuffer.DynamicQuadRingBackend() {
+            @Override
+            public ByteBuffer mapSlot(int ringSlot, int capacityBytes) {
+                DynamicQuadRingBuffer.DynamicQuadRingBackend active =
+                        VoxelCRegistrySync.this.liveDynamicBackend;
+                return active != null ? active.mapSlot(ringSlot, capacityBytes) : null;
+            }
 
-                    @Override
-                    public void uploadSlotRange(int slot, ByteBuffer src, int byteOffset, int len) {
-                        DynamicQuadRingBuffer.DynamicQuadRingBackend active =
-                                VoxelCRegistrySync.this.liveDynamicBackend;
-                        if (active != null) {
-                            active.uploadSlotRange(slot, src, byteOffset, len);
-                        }
-                    }
-                },
-                DEFAULT_DYNAMIC_CAPACITY_QUADS);
+            @Override
+            public void uploadSlot(int slot, ByteBuffer src, int len) {
+                DynamicQuadRingBuffer.DynamicQuadRingBackend active =
+                        VoxelCRegistrySync.this.liveDynamicBackend;
+                if (active != null) {
+                    active.uploadSlot(slot, src, len);
+                }
+            }
+
+            @Override
+            public void uploadSlotRange(int slot, ByteBuffer src, int byteOffset, int len) {
+                DynamicQuadRingBuffer.DynamicQuadRingBackend active =
+                        VoxelCRegistrySync.this.liveDynamicBackend;
+                if (active != null) {
+                    active.uploadSlotRange(slot, src, byteOffset, len);
+                }
+            }
+        };
+        this.dynamicQuadRing = new DynamicQuadRingBuffer(
+                this.dynamicRingBackendProxy, DEFAULT_DYNAMIC_CAPACITY_QUADS);
         this.dynamicCollectionController = new DynamicCollectionController(
                 dynamicQuadRing, (_, delegate) -> delegate);
         this.bindlessTextureRegistry = new BindlessTextureRegistry(
@@ -123,9 +123,17 @@ public final class VoxelCRegistrySync {
         this.dynamicTextureResolver = new DynamicTextureResolver(this.bindlessTextureRegistry);
     }
 
-    /** Attaches the live Vulkan Stream 2 ring backend once GPU resources are initialized. */
+    /**
+     * Attaches the live Vulkan Stream 2 ring backend once GPU resources are initialized and
+     * reconstructs {@link DynamicQuadRingBuffer} so {@code mapSlot(int, int)} activates ReBAR
+     * zero-copy mapped slots.
+     */
     public void attachDynamicBackend(DynamicQuadRingBuffer.DynamicQuadRingBackend backend) {
         this.liveDynamicBackend = Objects.requireNonNull(backend, "backend");
+        DynamicQuadRingBuffer rebound = new DynamicQuadRingBuffer(
+                this.dynamicRingBackendProxy, DEFAULT_DYNAMIC_CAPACITY_QUADS);
+        this.dynamicQuadRing = rebound;
+        this.dynamicCollectionController.rebindRingBuffer(rebound);
     }
 
     /** Attaches (or detaches when {@code null}) the live Vulkan bindless descriptor backend. */
@@ -162,28 +170,28 @@ public final class VoxelCRegistrySync {
     }
 
     /**
-     * Pins block atlas to bindless slot 0 whenever handles change.
+     * Pure descriptor sync pinning block atlas to bindless slot 0 whenever handles change.
+     * Tracks atlas handles even in non-bindless mode so fallback {@code F3+T} reload detection works
+     * uniformly without triggering {@link #clearOnResourceReload} inside the descriptor sync.
      *
-     * <p>When a previously pinned atlas {@code VkImageView} changes (e.g. after {@code F3+T}
-     * resource-pack reload), automatically invokes {@link #clearOnResourceReload()} so all
-     * pre-reload dynamic texture slots and {@code Stream2FeatureCapture} caches are invalidated
-     * before any destroyed {@code VkImageView} can be sampled by the GPU.
+     * @param frameIndex   authoritative frame index
+     * @param atlasView    block atlas {@code VkImageView} handle
+     * @param atlasSampler block atlas {@code VkSampler} handle
+     * @return {@code true} if a previously observed non-zero atlas {@code VkImageView} changed
      */
-    public boolean syncBlockAtlasPin(long atlasView, long atlasSampler) {
-        if (liveBindlessBackend == null || atlasView == 0L || atlasSampler == 0L) {
+    public boolean syncBlockAtlasPin(long frameIndex, long atlasView, long atlasSampler) {
+        if (atlasView == 0L || atlasSampler == 0L) {
             return false;
         }
+        boolean reloaded = pinnedAtlasView != 0L && atlasView != pinnedAtlasView;
         if (atlasView != pinnedAtlasView || atlasSampler != pinnedAtlasSampler) {
-            boolean reloaded = pinnedAtlasView != 0L && atlasView != pinnedAtlasView;
-            if (reloaded) {
-                clearOnResourceReload(dynamicCollectionController.activeFrameIndex() + 1L, atlasView, atlasSampler);
-            }
-            bindlessTextureRegistry.pinBlockAtlas(atlasView, atlasSampler);
             pinnedAtlasView = atlasView;
             pinnedAtlasSampler = atlasSampler;
-            return reloaded;
+            if (liveBindlessBackend != null) {
+                bindlessTextureRegistry.pinBlockAtlas(atlasView, atlasSampler);
+            }
         }
-        return false;
+        return reloaded;
     }
 
     /** Reclaims retired bindless slots whose 3-frame fence window has elapsed. */
@@ -303,11 +311,20 @@ public final class VoxelCRegistrySync {
 
     /** Clears mask, animation, bindless (with 3-frame deferred reclaim), and profile caches. */
     public synchronized void clearOnResourceReload(long currentFrame) {
-        clearOnResourceReload(currentFrame, 0L, 0L);
+        clearOnResourceReload(currentFrame, 0L, 0L, true);
     }
 
     /** Clears caches on resource-pack reload and overwrites retired slots with the safe atlas handle. */
     public synchronized void clearOnResourceReload(long currentFrame, long fallbackAtlasView, long fallbackAtlasSampler) {
+        clearOnResourceReload(currentFrame, fallbackAtlasView, fallbackAtlasSampler, true);
+    }
+
+    /** Clears caches on resource reload, skipping duplicate Micro-LOD parsing when coordinated upstream. */
+    public synchronized void clearOnResourceReload(
+            long currentFrame,
+            long fallbackAtlasView,
+            long fallbackAtlasSampler,
+            boolean reloadMicroLod) {
         cutoutAlphaMaskRegistry.clear();
         dev.voxelc.adapter.world.CutoutSpriteMaskHelper.clearCache();
         dev.voxelc.adapter.world.MinecraftSubchunkSource.clearCache();
@@ -316,48 +333,12 @@ public final class VoxelCRegistrySync {
         bindlessGeneration++;
         VoxelCRenderWiring.shared().blockProfiles().clearCache();
         dev.voxelc.adapter.world.BlockMaterialRegistry.shared().reset();
-        dev.voxelc.adapter.config.MicroLodGsonLoader.shared().reloadFromClient();
+        if (reloadMicroLod) {
+            dev.voxelc.adapter.config.MicroLodGsonLoader.shared().reloadFromClient();
+        }
         dev.voxelc.adapter.world.VanillaModelPrototypeScanner.shared().reloadFromClient();
         uploadedCutoutMaskCount = 0;
         pinnedAtlasView = 0L;
         pinnedAtlasSampler = 0L;
-    }
-
-    void installSectionCompileHook(TerrainCoordinator terrainCoordinator) {
-        final boolean[] loggedFirst = { false };
-        SectionCompileHooks.setCompileListener((sectionPos, region) -> {
-            if (!loggedFirst[0]) {
-                loggedFirst[0] = true;
-                LoggerFactory.getLogger(VoxelCCore.modId())
-                        .info("VoxelC received first section compile hook at ({}, {}, {}).",
-                                sectionPos.x(), sectionPos.y(), sectionPos.z());
-            }
-            int sx = sectionPos.x();
-            int sy = sectionPos.y();
-            int sz = sectionPos.z();
-            boolean onRenderThread = false;
-            try {
-                Minecraft mc = Minecraft.getInstance();
-                onRenderThread = mc != null && mc.isSameThread();
-            } catch (Throwable _) {
-            }
-            java.util.function.Supplier<SubchunkExtractor.ExtractedSection> extractor = () -> {
-                BlockModelLighter.enableCaching();
-                try {
-                    MinecraftSubchunkSource source =
-                            new MinecraftSubchunkSource(
-                                    sectionPos, region, cutoutAlphaMaskRegistry());
-                    return SubchunkExtractor.extract(source, source.biomePalette());
-                } finally {
-                    BlockModelLighter.clearCache();
-                }
-            };
-            if (onRenderThread) {
-                terrainCoordinator.enqueueSectionSync(sx, sy, sz, extractor);
-            } else {
-                boolean highPriority = terrainCoordinator.isWithinCameraRadius(sx, sy, sz, 2);
-                terrainCoordinator.enqueueSection(sx, sy, sz, highPriority, extractor);
-            }
-        });
     }
 }

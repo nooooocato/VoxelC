@@ -1,29 +1,25 @@
-package dev.voxelc.adapter.backend;
+package dev.voxelc.adapter.backend.vulkan;
 
-import com.mojang.blaze3d.systems.RenderSystem;
-import com.mojang.renderpearl.api.device.GpuDevice;
-import com.mojang.renderpearl.backend.api.GpuDeviceBackend;
-import com.mojang.renderpearl.backend.vulkan.VulkanCommandEncoder;
-import com.mojang.renderpearl.backend.vulkan.VulkanDevice;
+import com.mojang.blaze3d.pipeline.RenderTarget;
 import com.mojang.renderpearl.backend.vulkan.init.FeatureSet;
-import com.mojang.renderpearl.backend.vulkan.init.VulkanFeature;
-import dev.voxelc.adapter.mixin.FrontendGpuDeviceAccessor;
-import dev.voxelc.adapter.mixin.VulkanCommandEncoderAccessor;
-import dev.voxelc.adapter.mixin.VulkanDeviceAccessor;
-import dev.voxelc.adapter.port.VulkanBackendPort;
+import dev.voxelc.api.DebugViewMode;
 import dev.voxelc.api.HardwareSnapshot;
+import dev.voxelc.api.host.HostGraphicsPort;
 import dev.voxelc.core.hardware.AdaptiveParameterSolver;
 import dev.voxelc.core.hardware.CapabilityEvaluator;
 import dev.voxelc.core.hardware.OpenClDeviceInfo;
 import dev.voxelc.core.hardware.OpenClDeviceProber;
 import dev.voxelc.core.hardware.VulkanOpenClDeviceMatcher;
 import dev.voxelc.core.hardware.VulkanPhysicalDeviceInfo;
-import dev.voxelc.core.hardware.VulkanPhysicalDeviceProber;
-import java.util.LinkedHashSet;
+import dev.voxelc.core.vulkan.runtime.ComputeOutputTarget;
+import dev.voxelc.core.vulkan.runtime.ViewportResourceSet;
+import dev.voxelc.core.vulkan.runtime.VulkanHostGraphicsPort;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
+import java.util.function.Supplier;
+import net.minecraft.client.Minecraft;
 import org.lwjgl.vulkan.VkCommandBuffer;
 import org.lwjgl.vulkan.VkDevice;
 import org.lwjgl.vulkan.VkPhysicalDevice;
@@ -31,21 +27,23 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 /**
- * Live Renderpearl {@link VulkanBackendPort} implementation that unwraps Minecraft 26.3's active
- * {@link VulkanDevice}, runs hardware probing and {@link CapabilityEvaluator} /
- * {@link AdaptiveParameterSolver} lazily on first frame, and emits explicit INFO/WARN/ERROR
- * diagnostics (Spec Sections 3.7 &amp; 4.1).
+ * Live Renderpearl {@link VulkanHostGraphicsPort} implementation that unwraps Minecraft 26.3's active
+ * Vulkan device, runs hardware probing and {@link CapabilityEvaluator} /
+ * {@link AdaptiveParameterSolver} lazily on first frame, and coordinates resolve target lifecycle
+ * (Spec Sections 3.7 &amp; 4.1).
  */
-public final class RenderpearlVulkanBackendPort implements VulkanBackendPort {
+public final class RenderpearlVulkanBackendPort implements VulkanHostGraphicsPort {
 
     private static final Logger LOGGER = LoggerFactory.getLogger("voxelc");
 
     /**
      * Immutable outcome of lazy hardware probing and capability evaluation.
      *
-     * @param decision         evaluated capability decision
-     * @param hardwareSnapshot API hardware snapshot (defaults to {@link HardwareSnapshot#UNKNOWN})
-     * @param solvedParameters solved adaptive parameters, if Vulkan hardware was probed
+     * @param decision         evaluated backend capability decision
+     * @param hardwareSnapshot probed GPU hardware snapshot
+     * @param solvedParameters solved adaptive parameters when probing succeeded
+     * @param minSubgroupSize  minimum Vulkan subgroup size reported by the physical device
+     * @param maxSubgroupSize  maximum Vulkan subgroup size reported by the physical device
      */
     public record ProbeResult(
             CapabilityEvaluator.CapabilityDecision decision,
@@ -54,12 +52,14 @@ public final class RenderpearlVulkanBackendPort implements VulkanBackendPort {
             int minSubgroupSize,
             int maxSubgroupSize
     ) {
+        /** Validates non-null components on {@link ProbeResult}. */
         public ProbeResult {
             Objects.requireNonNull(decision, "decision");
             Objects.requireNonNull(hardwareSnapshot, "hardwareSnapshot");
             Objects.requireNonNull(solvedParameters, "solvedParameters");
         }
 
+        /** Constructs a {@link ProbeResult} defaulting subgroup size bounds to {@code 32}. */
         public ProbeResult(
                 CapabilityEvaluator.CapabilityDecision decision,
                 HardwareSnapshot hardwareSnapshot,
@@ -69,31 +69,44 @@ public final class RenderpearlVulkanBackendPort implements VulkanBackendPort {
         }
     }
 
-    /**
-     * Low-level backend probe source decoupled from live RenderSystem singletons for headless tests.
-     */
+    /** Low-level backend probe source decoupled from live RenderSystem singletons for headless tests. */
     public interface BackendProbeSource {
-        /** Returns whether Renderpearl's active backend is Vulkan. */
+        /** Returns whether a Vulkan device backend is currently active. */
         boolean isVulkanBackendActive();
 
-        /** Returns native {@code VkPhysicalDevice} handle, or {@code 0L}. */
+        /** Returns the native {@code VkPhysicalDevice} handle, or {@code 0L}. */
         long physicalDeviceHandle();
 
-        /** Returns native {@code VkDevice} handle, or {@code 0L}. */
+        /** Returns the native {@code VkDevice} handle, or {@code 0L}. */
         long deviceHandle();
 
-        /** Returns active {@code VkCommandBuffer} handle, or {@code 0L}. */
+        /** Returns the active frame {@code VkCommandBuffer} handle, or {@code 0L}. */
         long currentCommandBufferHandle();
 
-        /** Returns enabled Renderpearl feature/extension names. */
+        /** Returns the set of enabled Vulkan extension and feature names. */
         Set<String> enabledFeatures();
 
-        /** Returns the composite Renderpearl {@link FeatureSet} if available from the live device. */
+        /** Returns the parsed Renderpearl {@link FeatureSet}, if available. */
         default Optional<FeatureSet> enabledFeatureSet() {
             return Optional.empty();
         }
 
-        /** Probes physical device properties (may return empty if non-Vulkan or unavailable). */
+        /** Returns the live LWJGL {@link VkPhysicalDevice}, or {@code null}. */
+        default VkPhysicalDevice vkPhysicalDevice() {
+            return null;
+        }
+
+        /** Returns the live LWJGL {@link VkDevice}, or {@code null}. */
+        default VkDevice vkDevice() {
+            return null;
+        }
+
+        /** Returns the live LWJGL {@link VkCommandBuffer}, or {@code null}. */
+        default VkCommandBuffer currentVkCommandBuffer() {
+            return null;
+        }
+
+        /** Probes physical device properties and limits for capability evaluation. */
         Optional<VulkanPhysicalDeviceInfo> probeVulkanPhysicalDevice(
                 boolean shaderInt64,
                 boolean shaderBufferInt64Atomics,
@@ -102,7 +115,7 @@ public final class RenderpearlVulkanBackendPort implements VulkanBackendPort {
                 boolean subgroupSizeControl
         );
 
-        /** Probes available OpenCL GPU devices (must never throw). */
+        /** Probes available OpenCL GPU devices for secondary hardware matching. */
         default List<OpenClDeviceInfo> probeOpenClDevices() {
             return OpenClDeviceProber.probeGpuDevices();
         }
@@ -115,16 +128,11 @@ public final class RenderpearlVulkanBackendPort implements VulkanBackendPort {
 
     /** Returns the active Renderpearl {@link VkCommandBuffer}, or {@code null} if unavailable. */
     public static VkCommandBuffer tryUnwrapCommandBuffer() {
-        VulkanDevice vd = LiveRenderpearlProbeSource.unwrapVulkanDevice();
-        if (vd == null) {
-            return null;
-        }
-        VulkanCommandEncoder encoder = ((VulkanDeviceAccessor) (Object) vd).voxelc$getCommandEncoder();
-        return encoder != null ? ((VulkanCommandEncoderAccessor) (Object) encoder).voxelc$getCurrentCommandBuffer() : null;
+        return LiveRenderpearlProbeSource.unwrapCommandBuffer();
     }
 
-    /** Evaluates capability decision for a non-Renderpearl {@link VulkanBackendPort} (used in headless tests). */
-    public static CapabilityEvaluator.CapabilityDecision evaluateFallbackCapabilities(VulkanBackendPort port) {
+    /** Evaluates capability decision for a {@link HostGraphicsPort} (used in headless tests). */
+    public static CapabilityEvaluator.CapabilityDecision evaluateFallbackCapabilities(HostGraphicsPort port) {
         boolean vulkanActive = port.isVulkanBackendActive();
         boolean int64Atomics = port.isBufferInt64AtomicsEnabled();
         return CapabilityEvaluator.evaluate(CapabilityEvaluator.CapabilityInput.builder()
@@ -139,31 +147,39 @@ public final class RenderpearlVulkanBackendPort implements VulkanBackendPort {
     }
 
     private final BackendProbeSource source;
+    private final Supplier<RenderTarget> mainTargetSupplier;
+    private volatile RenderpearlResolveBridge resolveBridge;
     private volatile ProbeResult cachedProbeResult;
 
-    /**
-     * Creates a live backend port backed by Minecraft 26.3's {@link RenderSystem#tryGetDevice()}.
-     */
+    /** Creates a live backend port backed by Minecraft 26.3's active RenderSystem device. */
     public RenderpearlVulkanBackendPort() {
-        this(new LiveRenderpearlProbeSource());
+        this(new LiveRenderpearlProbeSource(), RenderpearlVulkanBackendPort::defaultMainRenderTarget);
     }
 
-    /**
-     * Creates a backend port backed by a custom {@link BackendProbeSource} (for unit testing).
-     *
-     * @param source backend probe source
-     */
+    /** Creates a backend port backed by a custom {@link BackendProbeSource} (for unit testing). */
     public RenderpearlVulkanBackendPort(BackendProbeSource source) {
-        this.source = Objects.requireNonNull(source, "source");
+        this(source, () -> null);
     }
 
-    /**
-     * Lazily probes the Vulkan/OpenCL hardware, evaluates {@link CapabilityEvaluator}, solves
-     * adaptive parameters, and logs a clear diagnostic summary once.
-     *
-     * @param enabledByUser whether VoxelC is enabled by user config
-     * @return cached or newly computed {@link ProbeResult}
-     */
+    /** Creates a backend port with an injected probe source and main render-target supplier. */
+    public RenderpearlVulkanBackendPort(
+            BackendProbeSource source,
+            Supplier<RenderTarget> mainTargetSupplier
+    ) {
+        this.source = Objects.requireNonNull(source, "source");
+        this.mainTargetSupplier = Objects.requireNonNull(mainTargetSupplier, "mainTargetSupplier");
+    }
+
+    private static RenderTarget defaultMainRenderTarget() {
+        try {
+            Minecraft mc = Minecraft.getInstance();
+            return (mc != null && mc.gameRenderer != null) ? mc.gameRenderer.mainRenderTarget() : null;
+        } catch (Throwable _) {
+            return null;
+        }
+    }
+
+    /** Lazily probes the Vulkan/OpenCL hardware and solves adaptive parameters once. */
     public ProbeResult probeIfNeeded(boolean enabledByUser) {
         ProbeResult existing = cachedProbeResult;
         if (existing != null) {
@@ -179,11 +195,7 @@ public final class RenderpearlVulkanBackendPort implements VulkanBackendPort {
         }
     }
 
-    /**
-     * Returns the last cached {@link ProbeResult}, if {@link #probeIfNeeded(boolean)} has run.
-     *
-     * @return optional probe result
-     */
+    /** Returns the last cached {@link ProbeResult}, if {@link #probeIfNeeded(boolean)} has run. */
     public Optional<ProbeResult> lastProbeResult() {
         return Optional.ofNullable(cachedProbeResult);
     }
@@ -195,24 +207,56 @@ public final class RenderpearlVulkanBackendPort implements VulkanBackendPort {
         }
     }
 
+    /** Returns the active {@link RenderpearlResolveBridge}, creating it lazily if needed. */
+    public RenderpearlResolveBridge resolveBridge() {
+        RenderpearlResolveBridge existing = resolveBridge;
+        if (existing != null) {
+            return existing;
+        }
+        synchronized (this) {
+            if (resolveBridge == null) {
+                resolveBridge = new RenderpearlResolveBridge();
+            }
+            return resolveBridge;
+        }
+    }
+
     @Override
     public boolean isVulkanBackendActive() {
         return source.isVulkanBackendActive();
     }
 
     @Override
+    public VkPhysicalDevice vkPhysicalDevice() {
+        return source.vkPhysicalDevice();
+    }
+
+    @Override
+    public VkDevice vkDevice() {
+        return source.vkDevice();
+    }
+
+    @Override
+    public VkCommandBuffer currentVkCommandBuffer() {
+        return source.currentVkCommandBuffer();
+    }
+
+    @Override
     public long physicalDeviceHandle() {
-        return source.physicalDeviceHandle();
+        VkPhysicalDevice pd = vkPhysicalDevice();
+        return pd != null ? pd.address() : source.physicalDeviceHandle();
     }
 
     @Override
     public long deviceHandle() {
-        return source.deviceHandle();
+        VkDevice dev = vkDevice();
+        return dev != null ? dev.address() : source.deviceHandle();
     }
 
     @Override
     public long currentCommandBufferHandle() {
-        return source.currentCommandBufferHandle();
+        VkCommandBuffer cmd = currentVkCommandBuffer();
+        return cmd != null ? cmd.address() : source.currentCommandBufferHandle();
     }
 
     @Override
@@ -261,6 +305,97 @@ public final class RenderpearlVulkanBackendPort implements VulkanBackendPort {
         Set<String> features = enabledFeatures();
         return hasFeature(features, "subgroupSizeControl")
                 || hasFeature(features, "VK_EXT_subgroup_size_control");
+    }
+
+    @Override
+    public SamplerImageHandles blockAtlasHandles() {
+        return RenderpearlHandleUnwrapper.unwrapBlockAtlas();
+    }
+
+    @Override
+    public SamplerImageHandles lightmapHandles() {
+        return RenderpearlHandleUnwrapper.unwrapLightmap();
+    }
+
+    @Override
+    public HostResolveTargetDesc activeResolveTarget() {
+        RenderpearlResolveBridge bridge = resolveBridge;
+        return bridge != null ? bridge.activeResolveTarget() : HostResolveTargetDesc.EMPTY;
+    }
+
+    @Override
+    public void ensureResolveTargets(int width, int height, boolean diffCompareActive, long frameIndex) {
+        if (width <= 0 || height <= 0) {
+            return;
+        }
+        resolveBridge().ensureTargets(width, height, diffCompareActive, frameIndex);
+    }
+
+    @Override
+    public void ensureResolvePipelines(
+            String vertexGlsl, String overlayFragGlsl, String depthFragGlsl, String diffFragGlsl) {
+        resolveBridge().ensurePipelines(vertexGlsl, overlayFragGlsl, depthFragGlsl, diffFragGlsl);
+    }
+
+    @Override
+    public ComputeOutputTarget acquireComputeOutputTarget(
+            boolean requiresHdrSceneColor,
+            ViewportResourceSet fallbackResources,
+            boolean internalImagesInitialized) {
+        return resolveBridge().acquireComputeOutputTarget(
+                requiresHdrSceneColor, fallbackResources, internalImagesInitialized);
+    }
+
+    @Override
+    public void copyFromInternalOverlayIfNeeded(
+            VkCommandBuffer cmd,
+            long internalColorImage,
+            long internalDepthImage,
+            int width,
+            int height,
+            boolean copyDepth) {
+        RenderpearlResolveBridge bridge = resolveBridge;
+        if (bridge != null) {
+            bridge.copyFromInternalOverlayIfNeeded(
+                    cmd, internalColorImage, internalDepthImage, width, height, copyDepth);
+        }
+    }
+
+    @Override
+    public void resolveWorldToMainTarget(DebugViewMode mode, boolean diffCompare) {
+        RenderTarget target = mainTargetSupplier.get();
+        RenderpearlResolveBridge bridge = resolveBridge;
+        if (target == null || bridge == null) {
+            return;
+        }
+        if (diffCompare) {
+            bridge.resolveDiffToMainTarget(target);
+        } else {
+            bridge.resolveToMainTarget(mode, target);
+        }
+    }
+
+    @Override
+    public void resolveHandToMainTarget(DebugViewMode mode, boolean diffCompare) {
+        RenderTarget target = mainTargetSupplier.get();
+        RenderpearlResolveBridge bridge = resolveBridge;
+        if (target == null || bridge == null) {
+            return;
+        }
+        if (diffCompare) {
+            bridge.resolveHandDiffToMainTarget(target);
+        } else {
+            bridge.resolveHandToMainTarget(mode, target);
+        }
+    }
+
+    @Override
+    public void close() {
+        RenderpearlResolveBridge bridge = resolveBridge;
+        if (bridge != null) {
+            resolveBridge = null;
+            bridge.close();
+        }
     }
 
     private ProbeResult executeProbe(boolean enabledByUser) {
@@ -378,108 +513,5 @@ public final class RenderpearlVulkanBackendPort implements VulkanBackendPort {
             }
         }
         return false;
-    }
-
-    private static final class LiveRenderpearlProbeSource implements BackendProbeSource {
-
-        @Override
-        public boolean isVulkanBackendActive() {
-            return unwrapVulkanDevice() != null;
-        }
-
-        @Override
-        public long physicalDeviceHandle() {
-            VkDevice device = unwrapVkDevice();
-            if (device == null) {
-                return 0L;
-            }
-            VkPhysicalDevice phys = device.getPhysicalDevice();
-            return phys != null ? phys.address() : 0L;
-        }
-
-        @Override
-        public long deviceHandle() {
-            VkDevice device = unwrapVkDevice();
-            return device != null ? device.address() : 0L;
-        }
-
-        @Override
-        public long currentCommandBufferHandle() {
-            VulkanDevice vd = unwrapVulkanDevice();
-            if (vd == null) {
-                return 0L;
-            }
-            VulkanCommandEncoder encoder = ((VulkanDeviceAccessor) (Object) vd).voxelc$getCommandEncoder();
-            if (encoder == null) {
-                return 0L;
-            }
-            VkCommandBuffer cmd = ((VulkanCommandEncoderAccessor) (Object) encoder).voxelc$getCurrentCommandBuffer();
-            return cmd != null ? cmd.address() : 0L;
-        }
-
-        @Override
-        public Optional<FeatureSet> enabledFeatureSet() {
-            VulkanDevice vd = unwrapVulkanDevice();
-            if (vd == null) {
-                return Optional.empty();
-            }
-            return Optional.ofNullable(((VulkanDeviceAccessor) (Object) vd).voxelc$getEnabledFeatures());
-        }
-
-        @Override
-        public Set<String> enabledFeatures() {
-            FeatureSet fs = enabledFeatureSet().orElse(null);
-            if (fs == null) {
-                return Set.of();
-            }
-            Set<String> names = new LinkedHashSet<>(fs.extensions());
-            for (VulkanFeature f : fs.features()) {
-                if (f != null && f.name() != null) {
-                    names.add(f.name());
-                }
-            }
-            return Set.copyOf(names);
-        }
-
-        @Override
-        public Optional<VulkanPhysicalDeviceInfo> probeVulkanPhysicalDevice(
-                boolean shaderInt64,
-                boolean shaderBufferInt64Atomics,
-                boolean shaderSharedInt64Atomics,
-                boolean bindlessTextures,
-                boolean subgroupSizeControl
-        ) {
-            VkDevice device = unwrapVkDevice();
-            if (device == null || device.getPhysicalDevice() == null) {
-                return Optional.empty();
-            }
-            return Optional.of(VulkanPhysicalDeviceProber.probe(
-                    device.getPhysicalDevice(),
-                    shaderInt64,
-                    shaderBufferInt64Atomics,
-                    shaderSharedInt64Atomics,
-                    bindlessTextures,
-                    subgroupSizeControl
-            ));
-        }
-
-        private static VulkanDevice unwrapVulkanDevice() {
-            GpuDevice frontend = RenderSystem.tryGetDevice();
-            if (frontend instanceof FrontendGpuDeviceAccessor accessor) {
-                GpuDeviceBackend backend = accessor.voxelc$getBackend();
-                if (backend instanceof VulkanDevice vd) {
-                    return vd;
-                }
-            }
-            return null;
-        }
-
-        private static VkDevice unwrapVkDevice() {
-            VulkanDevice vd = unwrapVulkanDevice();
-            if (vd == null) {
-                return null;
-            }
-            return ((VulkanDeviceAccessor) (Object) vd).voxelc$getVkDevice();
-        }
     }
 }

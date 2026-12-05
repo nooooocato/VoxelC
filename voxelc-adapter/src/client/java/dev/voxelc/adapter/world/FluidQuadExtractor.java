@@ -6,6 +6,7 @@ import dev.voxelc.core.layout.QuadDirection;
 import dev.voxelc.core.layout.StaticGeneralLodSidecarLayout;
 import dev.voxelc.core.lod.CompiledLodTable;
 import dev.voxelc.core.lod.ModelPrototype;
+import dev.voxelc.core.lod.Stream1QuadList;
 import java.util.List;
 import java.util.Objects;
 import java.util.Set;
@@ -225,9 +226,9 @@ public final class FluidQuadExtractor {
     }
 
     /**
-     * Extracts all visible fluid faces for voxel {@code (x, y, z)} resolving dynamic Micro-LOD slots
-     * from {@code lodTable} and appending parallel {@link StaticGeneralLodSidecarLayout.StaticGeneralLodSidecar}
-     * entries when {@code outSidecars != null}.
+     * Convenience overload delegating to {@link #extractCell(FluidFieldSource, FaceVisibilityPredicate,
+     * int, int, int, float, float, float, float, float, float, float, float, CompiledLodTable,
+     * String, Set, Stream1QuadList.Builder, int)}.
      */
     public static void extractCell(
             FluidFieldSource source,
@@ -240,6 +241,37 @@ public final class FluidQuadExtractor {
             Set<String> blockTags,
             List<GeneralQuadLayout.GeneralQuad> out,
             List<StaticGeneralLodSidecarLayout.StaticGeneralLodSidecar> outSidecars,
+            int maxQuads) {
+        if (out.size() >= maxQuads) {
+            return;
+        }
+        Stream1QuadList.Builder builder = Stream1QuadList.builder(6);
+        extractCell(
+                source, visibility, x, y, z,
+                stillU0, stillV0, stillSizeU, stillSizeV,
+                flowU0, flowV0, flowSizeU, flowSizeV,
+                lodTable, blockId, blockTags, builder, maxQuads - out.size());
+        Stream1QuadList extracted = builder.build();
+        out.addAll(extracted.quads());
+        if (outSidecars != null) {
+            outSidecars.addAll(extracted.sidecars());
+        }
+    }
+
+    /**
+     * Extracts all visible fluid faces for voxel {@code (x, y, z)} directly into a lockstep
+     * {@link Stream1QuadList.Builder}.
+     */
+    public static void extractCell(
+            FluidFieldSource source,
+            FaceVisibilityPredicate visibility,
+            int x, int y, int z,
+            float stillU0, float stillV0, float stillSizeU, float stillSizeV,
+            float flowU0, float flowV0, float flowSizeU, float flowSizeV,
+            CompiledLodTable lodTable,
+            String blockId,
+            Set<String> blockTags,
+            Stream1QuadList.Builder out,
             int maxQuads) {
         FluidCell cell = source.sample(x, y, z);
         if (cell.kind() == FluidKind.NONE || out.size() >= maxQuads) {
@@ -272,7 +304,7 @@ public final class FluidQuadExtractor {
                     fluidLodSlot, solidifyPreblend,
                     stillU0, stillV0, stillSizeU, stillSizeV,
                     flowU0, flowV0, flowSizeU, flowSizeV,
-                    cell.flowX(), cell.flowZ(), nonCoplanar, out, outSidecars, maxQuads);
+                    cell.flowX(), cell.flowZ(), nonCoplanar, out, maxQuads);
         }
 
         // Bottom face (-Y): inset inward by FACE_INSET (0.001f).
@@ -283,7 +315,7 @@ public final class FluidQuadExtractor {
             int meta = packFluidMeta(
                     renderLayer, false, disableDirShade, QuadDirection.DOWN.dir(),
                     false, hasFluidSidecar(fluidLodSlot, solidifyPreblend));
-            emitQuad(out, outSidecars, new GeneralQuadLayout.GeneralQuad(
+            emitQuad(out, new GeneralQuadLayout.GeneralQuad(
                     x, y + FACE_INSET, z, meta,
                     1f, 0f, 0f, color,
                     0f, 0f, 1f, opaqueAlphaTag,
@@ -296,19 +328,19 @@ public final class FluidQuadExtractor {
         emitSideFace(visibility, x, y, z, QuadDirection.NORTH,
                 x + 1f, z + FACE_INSET, -1f, 0f, h10, h00,
                 renderLayer, false, disableDirShade, color, fluidLodSlot, solidifyPreblend,
-                flowU0, flowV0, flowSizeU, flowSizeV, out, outSidecars, maxQuads);
+                flowU0, flowV0, flowSizeU, flowSizeV, out, maxQuads);
         emitSideFace(visibility, x, y, z, QuadDirection.SOUTH,
                 x, z + 1f - FACE_INSET, 1f, 0f, h01, h11,
                 renderLayer, false, disableDirShade, color, fluidLodSlot, solidifyPreblend,
-                flowU0, flowV0, flowSizeU, flowSizeV, out, outSidecars, maxQuads);
+                flowU0, flowV0, flowSizeU, flowSizeV, out, maxQuads);
         emitSideFace(visibility, x, y, z, QuadDirection.WEST,
                 x + FACE_INSET, z, 0f, 1f, h00, h01,
                 renderLayer, false, disableDirShade, color, fluidLodSlot, solidifyPreblend,
-                flowU0, flowV0, flowSizeU, flowSizeV, out, outSidecars, maxQuads);
+                flowU0, flowV0, flowSizeU, flowSizeV, out, maxQuads);
         emitSideFace(visibility, x, y, z, QuadDirection.EAST,
                 x + 1f - FACE_INSET, z + 1f, 0f, -1f, h11, h10,
                 renderLayer, false, disableDirShade, color, fluidLodSlot, solidifyPreblend,
-                flowU0, flowV0, flowSizeU, flowSizeV, out, outSidecars, maxQuads);
+                flowU0, flowV0, flowSizeU, flowSizeV, out, maxQuads);
     }
 
     private static boolean hasFluidSidecar(int fluidLodSlot, boolean solidifyPreblend) {
@@ -316,19 +348,15 @@ public final class FluidQuadExtractor {
     }
 
     private static void emitQuad(
-            List<GeneralQuadLayout.GeneralQuad> out,
-            List<StaticGeneralLodSidecarLayout.StaticGeneralLodSidecar> outSidecars,
+            Stream1QuadList.Builder out,
             GeneralQuadLayout.GeneralQuad quad,
             int facingGroup,
             int fluidLodSlot,
             boolean solidifyPreblend
     ) {
-        out.add(quad);
-        if (outSidecars != null) {
-            int lodMeta = StaticGeneralLodSidecarLayout.packLodMeta(
-                    fluidLodSlot, 0, facingGroup, 0, false, solidifyPreblend, true);
-            outSidecars.add(new StaticGeneralLodSidecarLayout.StaticGeneralLodSidecar(lodMeta, 0));
-        }
+        int lodMeta = StaticGeneralLodSidecarLayout.packLodMeta(
+                fluidLodSlot, 0, facingGroup, 0, false, solidifyPreblend, true);
+        out.add(quad, new StaticGeneralLodSidecarLayout.StaticGeneralLodSidecar(lodMeta, 0));
     }
 
     private static int packFluidMeta(
@@ -353,8 +381,7 @@ public final class FluidQuadExtractor {
             float flowU0, float flowV0, float flowSizeU, float flowSizeV,
             float flowX, float flowZ,
             boolean nonCoplanar,
-            List<GeneralQuadLayout.GeneralQuad> out,
-            List<StaticGeneralLodSidecarLayout.StaticGeneralLodSidecar> outSidecars,
+            Stream1QuadList.Builder out,
             int maxQuads) {
         boolean flowing = Math.abs(flowX) > 1e-5f || Math.abs(flowZ) > 1e-5f;
         float u00;
@@ -396,7 +423,7 @@ public final class FluidQuadExtractor {
                     renderLayer, doubleSided, disableDirShade, QuadDirection.UP.dir(),
                     false, hasSidecar);
             // Outward +Y CCW: edgeU along +Z, edgeV along +X -> cross(+Z, +X) = +Y.
-            emitQuad(out, outSidecars, new GeneralQuadLayout.GeneralQuad(
+            emitQuad(out, new GeneralQuadLayout.GeneralQuad(
                     x, y + h00, z, meta,
                     0f, h01 - h00, 1f, color,
                     1f, h10 - h00, 0f, opaqueAlphaTag,
@@ -410,7 +437,7 @@ public final class FluidQuadExtractor {
                 true, hasSidecar);
         // Triangle 1 (+Y CCW): (0,h00,0) -> (0,h01,1) -> (1,h10,0)
         if (out.size() < maxQuads) {
-            emitQuad(out, outSidecars, new GeneralQuadLayout.GeneralQuad(
+            emitQuad(out, new GeneralQuadLayout.GeneralQuad(
                     x, y + h00, z, triMeta,
                     0f, h01 - h00, 1f, color,
                     1f, h10 - h00, 0f, opaqueAlphaTag,
@@ -419,7 +446,7 @@ public final class FluidQuadExtractor {
         }
         // Triangle 2 (+Y CCW): (1,h11,1) -> (1,h10,0) -> (0,h01,1)
         if (out.size() < maxQuads) {
-            emitQuad(out, outSidecars, new GeneralQuadLayout.GeneralQuad(
+            emitQuad(out, new GeneralQuadLayout.GeneralQuad(
                     x + 1f, y + h11, z + 1f, triMeta,
                     0f, h10 - h11, -1f, color,
                     -1f, h01 - h11, 0f, opaqueAlphaTag,
@@ -438,8 +465,7 @@ public final class FluidQuadExtractor {
             int renderLayer, boolean doubleSided, boolean disableDirShade, int color,
             int fluidLodSlot, boolean solidifyPreblend,
             float uvMinU, float uvMinV, float uvSizeU, float uvSizeV,
-            List<GeneralQuadLayout.GeneralQuad> out,
-            List<StaticGeneralLodSidecarLayout.StaticGeneralLodSidecar> outSidecars,
+            Stream1QuadList.Builder out,
             int maxQuads) {
         if ((hA <= 0f && hB <= 0f) || !visibility.shouldRenderFace(x, y, z, dir)) {
             return;
@@ -458,7 +484,7 @@ public final class FluidQuadExtractor {
             int meta = packFluidMeta(
                     renderLayer, doubleSided, disableDirShade, dir.dir(),
                     false, hasSidecar);
-            emitQuad(out, outSidecars, new GeneralQuadLayout.GeneralQuad(
+            emitQuad(out, new GeneralQuadLayout.GeneralQuad(
                     baseX, y, baseZ, meta,
                     dx, 0f, dz, color,
                     0f, hA, 0f, opaqueAlphaTag,
@@ -472,7 +498,7 @@ public final class FluidQuadExtractor {
                 true, hasSidecar);
         // Triangle 1: bottom-A -> bottom-B -> top-A
         if (out.size() < maxQuads && hA > 0f) {
-            emitQuad(out, outSidecars, new GeneralQuadLayout.GeneralQuad(
+            emitQuad(out, new GeneralQuadLayout.GeneralQuad(
                     baseX, y, baseZ, triMeta,
                     dx, 0f, dz, color,
                     0f, hA, 0f, opaqueAlphaTag,
@@ -481,7 +507,7 @@ public final class FluidQuadExtractor {
         }
         // Triangle 2: top-B -> top-A -> bottom-B
         if (out.size() < maxQuads && hB > 0f) {
-            emitQuad(out, outSidecars, new GeneralQuadLayout.GeneralQuad(
+            emitQuad(out, new GeneralQuadLayout.GeneralQuad(
                     baseX + dx, y + hB, baseZ + dz, triMeta,
                     -dx, hA - hB, -dz, color,
                     0f, -hB, 0f, opaqueAlphaTag,

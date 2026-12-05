@@ -1,10 +1,8 @@
 package dev.voxelc.adapter.backend;
 
-import dev.voxelc.adapter.world.SectionCompileHooks;
 import dev.voxelc.core.config.TerrainConfig;
 import dev.voxelc.core.layout.FrameUniformsLayout;
 import dev.voxelc.core.layout.ShadingUniformsLayout;
-import net.minecraft.world.level.block.RenderShape;
 import org.joml.Matrix4f;
 import org.junit.jupiter.api.Test;
 
@@ -85,29 +83,5 @@ class RenderpearlCameraAndSectionTest {
                 frame, config, 42, 5, 0, 12.5f, 4096.0f
         );
         assertEquals(0, FrameUniformsLayout.decodeCutoutLodFlags(disabledFu.cutoutLodParams()));
-    }
-
-    @Test
-    void sectionCompilerSuppressionPredicateHidesModelBlocksWithoutBlockEntities() {
-        // Suppression OFF -> preserves MODEL
-        assertEquals(
-                RenderShape.MODEL,
-                SectionCompileHooks.resolveSuppressedRenderShape(false, RenderShape.MODEL, false)
-        );
-        // Suppression ON + MODEL + no BlockEntity -> INVISIBLE
-        assertEquals(
-                RenderShape.INVISIBLE,
-                SectionCompileHooks.resolveSuppressedRenderShape(true, RenderShape.MODEL, false)
-        );
-        // Suppression ON + BlockEntity -> preserves MODEL
-        assertEquals(
-                RenderShape.MODEL,
-                SectionCompileHooks.resolveSuppressedRenderShape(true, RenderShape.MODEL, true)
-        );
-        // Suppression ON + already INVISIBLE -> INVISIBLE
-        assertEquals(
-                RenderShape.INVISIBLE,
-                SectionCompileHooks.resolveSuppressedRenderShape(true, RenderShape.INVISIBLE, false)
-        );
     }
 }

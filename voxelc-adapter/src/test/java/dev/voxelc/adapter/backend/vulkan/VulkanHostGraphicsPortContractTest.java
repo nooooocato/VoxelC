@@ -1,12 +1,15 @@
-package dev.voxelc.adapter.port;
+package dev.voxelc.adapter.backend.vulkan;
 
-import com.mojang.blaze3d.pipeline.RenderTarget;
-import dev.voxelc.api.DebugViewMode;
 import dev.voxelc.core.vulkan.runtime.ComputeOutputTarget;
 import dev.voxelc.core.vulkan.runtime.ViewportResourceSet;
+import dev.voxelc.core.vulkan.runtime.VulkanHostGraphicsPort;
 import org.junit.jupiter.api.Test;
 import org.lwjgl.vulkan.VK10;
 import org.lwjgl.vulkan.VkCommandBuffer;
+import org.lwjgl.vulkan.VkDevice;
+import org.lwjgl.vulkan.VkPhysicalDevice;
+
+import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -14,15 +17,15 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * Contract tests for {@link ResolveTargetPort} covering zero-copy direct-write LDR,
+ * Contract tests for {@link VulkanHostGraphicsPort} covering zero-copy direct-write LDR,
  * HDR-safe fallback routing, and cached target reuse without per-frame allocation.
  */
-final class ResolveTargetPortTest {
+final class VulkanHostGraphicsPortContractTest {
 
     @Test
     void directWriteLdrCachesTargetAndSkipsCopyFallback() {
-        FakeResolveTargetPort port = new FakeResolveTargetPort(true);
-        port.ensureTargets(1920, 1080);
+        FakeVulkanHostGraphicsPort port = new FakeVulkanHostGraphicsPort(true);
+        port.ensureResolveTargets(1920, 1080, false, 1L);
 
         ComputeOutputTarget first = port.acquireComputeOutputTarget(false, null, false);
         ComputeOutputTarget second = port.acquireComputeOutputTarget(false, null, false);
@@ -37,8 +40,8 @@ final class ResolveTargetPortTest {
 
     @Test
     void hdrSceneColorBypassesLdrDirectWriteAndUsesCopyFallback() {
-        FakeResolveTargetPort port = new FakeResolveTargetPort(true);
-        port.ensureTargets(1920, 1080);
+        FakeVulkanHostGraphicsPort port = new FakeVulkanHostGraphicsPort(true);
+        port.ensureResolveTargets(1920, 1080, false, 1L);
 
         ComputeOutputTarget hdrTarget = port.acquireComputeOutputTarget(true, null, false);
         assertFalse(hdrTarget.directWrite(),
@@ -49,33 +52,37 @@ final class ResolveTargetPortTest {
         assertEquals(1, port.copyCalls, "Fallback copy must run when directWrite is false");
     }
 
-    private static final class FakeResolveTargetPort implements ResolveTargetPort {
+    private static final class FakeVulkanHostGraphicsPort implements VulkanHostGraphicsPort {
         private final boolean hostSupportsDirectWrite;
         private ComputeOutputTarget cachedDirectLdr;
         private ComputeOutputTarget cachedFallbackHdr;
         private boolean lastWasDirectWrite;
         int copyCalls;
 
-        FakeResolveTargetPort(boolean hostSupportsDirectWrite) {
+        FakeVulkanHostGraphicsPort(boolean hostSupportsDirectWrite) {
             this.hostSupportsDirectWrite = hostSupportsDirectWrite;
         }
 
+        @Override public boolean isVulkanBackendActive() { return true; }
+        @Override public VkPhysicalDevice vkPhysicalDevice() { return null; }
+        @Override public VkDevice vkDevice() { return null; }
+        @Override public VkCommandBuffer currentVkCommandBuffer() { return null; }
+        @Override public Set<String> enabledFeatures() { return Set.of(); }
+        @Override public boolean isBufferInt64AtomicsEnabled() { return true; }
+        @Override public boolean isSharedInt64AtomicsEnabled() { return false; }
+        @Override public boolean isBindlessTexturesEnabled() { return false; }
+        @Override public boolean isSubgroupSizeControlEnabled() { return false; }
+
         @Override
-        public void ensureTargets(int width, int height) {
+        public void ensureResolveTargets(int width, int height, boolean diffCompareActive, long frameIndex) {
             cachedDirectLdr = ComputeOutputTarget.externalDirect(
                     0x10L, 0x20L, 0x30L, 0x40L,
                     VK10.VK_IMAGE_LAYOUT_UNDEFINED, VK10.VK_IMAGE_LAYOUT_UNDEFINED,
                     VK10.VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK10.VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
-                    ComputeOutputTarget.ColorPrecision.LDR_RGBA8
-            );
+                    ComputeOutputTarget.ColorPrecision.LDR_RGBA8);
             cachedFallbackHdr = ComputeOutputTarget.internalFallback(
                     0x110L, 0x120L, 0x130L, 0x140L,
-                    false, ComputeOutputTarget.ColorPrecision.HDR_RGBA16F
-            );
-        }
-
-        @Override
-        public void ensurePipelines(String vertexGlsl, String overlayFragGlsl, String depthFragGlsl, String diffFragGlsl) {
+                    false, ComputeOutputTarget.ColorPrecision.HDR_RGBA16F);
         }
 
         @Override
@@ -98,18 +105,6 @@ final class ResolveTargetPortTest {
             if (!lastWasDirectWrite) {
                 copyCalls++;
             }
-        }
-
-        @Override
-        public void resolveToMainTarget(DebugViewMode mode, RenderTarget mainTarget) {
-        }
-
-        @Override
-        public void resolveDiffToMainTarget(RenderTarget mainTarget) {
-        }
-
-        @Override
-        public void close() {
         }
     }
 }

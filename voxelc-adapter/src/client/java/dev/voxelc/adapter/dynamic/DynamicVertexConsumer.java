@@ -2,6 +2,7 @@ package dev.voxelc.adapter.dynamic;
 
 import dev.voxelc.core.arena.DynamicQuadRingBuffer;
 import dev.voxelc.core.layout.GeneralQuadLayout;
+import dev.voxelc.core.layout.Oct16NormalCodec;
 import dev.voxelc.core.material.BindlessTextureRegistry;
 
 import java.util.Objects;
@@ -249,9 +250,9 @@ public final class DynamicVertexConsumer {
         }
 
         float invLen = (float) (1.0 / Math.sqrt(lenSq));
-        int oct16 = encodeOct16(cx * invLen, cy * invLen, cz * invLen);
-        int octX = oct16 & 0xFF;
-        int octY = (oct16 >>> 8) & 0xFF;
+        int oct16 = Oct16NormalCodec.encodeOct16(cx * invLen, cy * invLen, cz * invLen);
+        int octX = Oct16NormalCodec.octX(oct16);
+        int octY = Oct16NormalCodec.octY(oct16);
         int avgBlockLight = (blockLight[0] + blockLight[1] + blockLight[2] + blockLight[3] + 2) >>> 2;
         int avgSkyLight = (skyLight[0] + skyLight[1] + skyLight[2] + skyLight[3] + 2) >>> 2;
         int packedLight = GeneralQuadLayout.packBlockSkyLightAndOct16(
@@ -300,21 +301,5 @@ public final class DynamicVertexConsumer {
         }
         flags |= (depthBiasTier & 0xF) << 8;
         return flags;
-    }
-
-    /** Matches {@code common/packing.slang#encodeOct16Normal}. */
-    static int encodeOct16(float nx, float ny, float nz) {
-        float l1 = Math.abs(nx) + Math.abs(ny) + Math.abs(nz);
-        float ox = l1 > 1e-6f ? nx / l1 : 0f;
-        float oy = l1 > 1e-6f ? ny / l1 : 0f;
-        if (nz < 0f) {
-            float wrappedX = (1f - Math.abs(oy)) * (ox >= 0f ? 1f : -1f);
-            float wrappedY = (1f - Math.abs(ox)) * (oy >= 0f ? 1f : -1f);
-            ox = wrappedX;
-            oy = wrappedY;
-        }
-        int qx = Math.clamp(Math.round((ox * 0.5f + 0.5f) * 255f), 0, 255);
-        int qy = Math.clamp(Math.round((oy * 0.5f + 0.5f) * 255f), 0, 255);
-        return qx | (qy << 8);
     }
 }

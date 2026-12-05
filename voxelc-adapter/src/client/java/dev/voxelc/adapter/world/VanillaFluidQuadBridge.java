@@ -3,10 +3,11 @@ package dev.voxelc.adapter.world;
 import com.mojang.blaze3d.vertex.VertexConsumer;
 import dev.voxelc.adapter.config.MicroLodGsonLoader;
 import dev.voxelc.core.layout.GeneralQuadLayout;
+import dev.voxelc.core.layout.Oct16NormalCodec;
 import dev.voxelc.core.layout.StaticGeneralLodSidecarLayout;
 import dev.voxelc.core.lod.CompiledLodTable;
 import dev.voxelc.core.lod.ModelPrototype;
-import java.util.List;
+import dev.voxelc.core.lod.Stream1QuadList;
 import java.util.Set;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.block.FluidRenderer;
@@ -39,12 +40,28 @@ final class VanillaFluidQuadBridge implements FluidRenderer.Output, VertexConsum
     private int vertexCount;
 
     private int activeLayer = GeneralQuadLayout.LAYER_TRANSLUCENT;
-    private List<GeneralQuadLayout.GeneralQuad> targetOut;
-    private List<StaticGeneralLodSidecarLayout.StaticGeneralLodSidecar> targetSidecars;
+    private boolean activeBlockEmissive;
+    private Stream1QuadList.Builder targetOut;
     private int targetMaxQuads;
     private CompiledLodTable activeLodTable = MicroLodGsonLoader.shared().activeTable();
     private String activeBlockId = "";
     private Set<String> activeBlockTags = Set.of();
+
+    /** Returns whether a fluid block itself emits light (preventing torch-lit water false positives). */
+    static boolean isFluidBlockEmissive(int lightEmission) {
+        return lightEmission > 0;
+    }
+
+    /** Configures test-only fluid quad capture into {@code out} with explicit block light emission. */
+    void beginTestCapture(Stream1QuadList.Builder out, int maxQuads, int lightEmission) {
+        this.targetOut = out;
+        this.targetMaxQuads = maxQuads;
+        this.activeBlockEmissive = isFluidBlockEmissive(lightEmission);
+        this.activeLodTable = MicroLodGsonLoader.shared().activeTable();
+        this.activeBlockId = "minecraft:water";
+        this.activeBlockTags = Set.of("#minecraft:water");
+        this.vertexCount = 0;
+    }
 
     /**
      * Tesselates {@code fluidState} at {@code pos} using Minecraft's {@link FluidRenderer}.
@@ -59,8 +76,7 @@ final class VanillaFluidQuadBridge implements FluidRenderer.Output, VertexConsum
             CompiledLodTable lodTable,
             String blockId,
             Set<String> blockTags,
-            List<GeneralQuadLayout.GeneralQuad> out,
-            List<StaticGeneralLodSidecarLayout.StaticGeneralLodSidecar> outSidecars,
+            Stream1QuadList.Builder out,
             int maxQuads
     ) {
         FluidRenderer renderer = resolveFluidRenderer();
@@ -68,8 +84,8 @@ final class VanillaFluidQuadBridge implements FluidRenderer.Output, VertexConsum
             return false;
         }
         this.targetOut = out;
-        this.targetSidecars = outSidecars;
         this.targetMaxQuads = maxQuads;
+        this.activeBlockEmissive = isFluidBlockEmissive(blockState != null ? blockState.getLightEmission() : 0);
         this.activeLodTable = lodTable != null ? lodTable : MicroLodGsonLoader.shared().activeTable();
         this.activeBlockId = blockId != null ? blockId : "";
         this.activeBlockTags = blockTags != null ? blockTags : Set.of();
@@ -79,7 +95,7 @@ final class VanillaFluidQuadBridge implements FluidRenderer.Output, VertexConsum
         } finally {
             this.vertexCount = 0;
             this.targetOut = null;
-            this.targetSidecars = null;
+            this.activeBlockEmissive = false;
         }
         return true;
     }
@@ -152,10 +168,9 @@ final class VanillaFluidQuadBridge implements FluidRenderer.Output, VertexConsum
         int packedColor = 0xFF000000 | (b << 16) | (g << 8) | r;
 
         int lightWord = pack4CornerLights(vLight[0], vLight[1], vLight[2], vLight[3]);
-        // Non-emissive fluids (e.g. water) route to the GPU 3x3 Quadratic B-Spline LightGrid
-        // smoother instead of FluidRenderer's flat per-cell light, eliminating water light seams.
-        // Emissive fluids (e.g. lava, block light == 15) keep full-bright baked vertex light.
-        boolean isEmissiveFluid = ((vLight[0] >>> 4) & 0xF) >= 15;
+        // Non-emissive fluids (e.g. water even next to torches/lava) use the GPU LightGrid smoother
+        // so water light seams disappear and flat surfaces stay eligible for FluidQuadGreedyMerger.
+        boolean isEmissiveFluid = activeBlockEmissive;
         boolean useSmoothGrid = !isEmissiveFluid;
         int shadeWord = isEmissiveFluid ? 0xFFFFFFFF : 0;
         int quadLightWord = isEmissiveFluid ? lightWord : 0;
@@ -167,10 +182,9 @@ final class VanillaFluidQuadBridge implements FluidRenderer.Output, VertexConsum
         float evY = vy[3] - vy[0];
         float evZ = vz[3] - vz[0];
 
-        int packedLightOct = encodeOct16Normal(
-                euY * evZ - euZ * evY,
-                euZ * evX - euX * evZ,
-                euX * evY - euY * evX);
+        int oct16 = Oct16NormalCodec.encodeOct16FromEdges(euX, euY, euZ, evX, evY, evZ);
+        int packedLightOct = GeneralQuadLayout.packCutoutMaskAndOct16(
+                0, Oct16NormalCodec.octX(oct16), Oct16NormalCodec.octY(oct16));
         if (activeLayer == GeneralQuadLayout.LAYER_TRANSLUCENT && ((packedColor >>> 24) & 0xFF) != 0) {
             packedLightOct |= GeneralQuadLayout.TRANSLUCENT_NO_ZERO_ALPHA_TAG;
         }
@@ -233,12 +247,11 @@ final class VanillaFluidQuadBridge implements FluidRenderer.Output, VertexConsum
     }
 
     private void emitFluidQuad(GeneralQuadLayout.GeneralQuad quad, int lodMeta) {
-        targetOut.add(quad);
-        if (targetSidecars != null) {
-            targetSidecars.add(lodMeta != 0
-                    ? new StaticGeneralLodSidecarLayout.StaticGeneralLodSidecar(lodMeta, 0)
-                    : StaticGeneralLodSidecarLayout.EMPTY);
-        }
+        targetOut.add(
+                quad,
+                lodMeta != 0
+                        ? new StaticGeneralLodSidecarLayout.StaticGeneralLodSidecar(lodMeta, 0)
+                        : StaticGeneralLodSidecarLayout.EMPTY);
     }
 
     private static int packLightByte(int mcLightCoords) {
@@ -257,24 +270,6 @@ final class VanillaFluidQuadBridge implements FluidRenderer.Output, VertexConsum
     private static int packTriLights(int l0, int l1, int l2) {
         int b2 = packLightByte(l2);
         return packLightByte(l0) | (packLightByte(l1) << 8) | (b2 << 16) | (b2 << 24);
-    }
-
-    private static int encodeOct16Normal(float nx, float ny, float nz) {
-        float l1 = Math.abs(nx) + Math.abs(ny) + Math.abs(nz);
-        if (l1 < 1e-6f) {
-            return GeneralQuadLayout.packCutoutMaskAndOct16(0, 128, 128);
-        }
-        float ox = nx / l1;
-        float oy = ny / l1;
-        if (nz < 0.0f) {
-            float tx = (1.0f - Math.abs(oy)) * (ox >= 0.0f ? 1.0f : -1.0f);
-            float ty = (1.0f - Math.abs(ox)) * (oy >= 0.0f ? 1.0f : -1.0f);
-            ox = tx;
-            oy = ty;
-        }
-        int octX = Math.max(0, Math.min(255, Math.round((ox * 0.5f + 0.5f) * 255.0f)));
-        int octY = Math.max(0, Math.min(255, Math.round((oy * 0.5f + 0.5f) * 255.0f)));
-        return GeneralQuadLayout.packCutoutMaskAndOct16(0, octX, octY);
     }
 
     // --- Unused VertexConsumer builder methods (FluidRenderer only calls 11-arg addVertex) ---

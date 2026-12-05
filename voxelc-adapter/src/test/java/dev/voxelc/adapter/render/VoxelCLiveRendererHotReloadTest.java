@@ -1,7 +1,7 @@
 package dev.voxelc.adapter.render;
 
+import dev.voxelc.adapter.TestHostPorts;
 import dev.voxelc.adapter.control.VoxelCControlController;
-import dev.voxelc.adapter.port.VulkanBackendPort;
 import dev.voxelc.adapter.world.TerrainCoordinator;
 import dev.voxelc.api.DebugViewMode;
 import dev.voxelc.core.config.TerrainConfig;
@@ -36,11 +36,6 @@ final class VoxelCLiveRendererHotReloadTest {
                 }
 
                 @Override
-                public boolean reloadShadersImmediate() {
-                    return true;
-                }
-
-                @Override
                 public boolean queueShaderReloadNextFrame() {
                     return true;
                 }
@@ -59,7 +54,7 @@ final class VoxelCLiveRendererHotReloadTest {
 
         try (VoxelCLiveRenderer renderer = new VoxelCLiveRenderer(
                 controller,
-                activeBackendPort(),
+                TestHostPorts.fakeGraphicsPort(true, true, 0L, 0L),
                 new TerrainCoordinator(),
                 () -> {
                     if (factoryCalls.getAndIncrement() >= 1) {
@@ -108,54 +103,5 @@ final class VoxelCLiveRendererHotReloadTest {
             assertTrue(renderer.lastError().contains("Simulated F9 syntax error"),
                     "lastError should surface the hot-reload failure reason");
         }
-    }
-
-    private static VulkanBackendPort activeBackendPort() {
-        return new VulkanBackendPort() {
-            @Override
-            public boolean isVulkanBackendActive() {
-                return true;
-            }
-
-            @Override
-            public long physicalDeviceHandle() {
-                return 0L;
-            }
-
-            @Override
-            public long deviceHandle() {
-                return 0L;
-            }
-
-            @Override
-            public long currentCommandBufferHandle() {
-                return 0L;
-            }
-
-            @Override
-            public Set<String> enabledFeatures() {
-                return Set.of("shaderInt64", "shaderBufferInt64Atomics");
-            }
-
-            @Override
-            public boolean isBufferInt64AtomicsEnabled() {
-                return true;
-            }
-
-            @Override
-            public boolean isSharedInt64AtomicsEnabled() {
-                return false;
-            }
-
-            @Override
-            public boolean isBindlessTexturesEnabled() {
-                return false;
-            }
-
-            @Override
-            public boolean isSubgroupSizeControlEnabled() {
-                return false;
-            }
-        };
     }
 }

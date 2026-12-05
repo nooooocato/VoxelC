@@ -15,16 +15,10 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * TDD tests for the compact data-driven rendering architecture:
- * {@link BlockRenderProfile}, {@link BlockProfileRegistry}, {@link DynamicExtractorRegistry},
+ * {@link BlockRenderProfile}, {@link BlockProfileRegistry},
  * and {@link VoxelCRenderWiring} Composition Root.
  */
 final class RenderRegistryArchitectureTest {
-
-    private record DummyEntity(float x, float y, float z) {
-    }
-
-    private record UnregisteredEntity(int id) {
-    }
 
     @Test
     void blockRenderProfileEncapsulatesPerFaceTintWithoutScatteredConditionals() {
@@ -66,7 +60,6 @@ final class RenderRegistryArchitectureTest {
             return customProfile;
         });
 
-        // Using null-safe direct key test via resolveKey helper for headless unit testing
         BlockRenderProfile first = registry.resolveOrCompute("minecraft:beacon", () -> {
             evaluations.incrementAndGet();
             return customProfile;
@@ -87,29 +80,6 @@ final class RenderRegistryArchitectureTest {
     }
 
     @Test
-    void dynamicExtractorRegistryDispatchesByExactClassInFlatIdentityMap() {
-        DynamicExtractorRegistry registry = new DynamicExtractorRegistry();
-        registry.register(DummyEntity.class, (entity, partialTick, sink) -> sink.accept(
-                new GeneralQuadLayout.GeneralQuad(
-                        entity.x(), entity.y() + partialTick, entity.z(),
-                        GeneralQuadLayout.packMeta(
-                                GeneralQuadLayout.LAYER_OPAQUE, GeneralQuadLayout.ALPHA_CUTOFF_NONE,
-                                false, true, false, false, 2, false, 0),
-                        1f, 0f, 0f, 0xFFFFFFFF,
-                        0f, 1f, 0f, 0x00F0,
-                        0f, 0f, 1f, 0f, 0f, 1f,
-                        0, 0)));
-
-        List<GeneralQuadLayout.GeneralQuad> emitted = new ArrayList<>();
-        assertTrue(registry.extract(new DummyEntity(1f, 2f, 3f), 0.5f, emitted::add));
-        assertEquals(1, emitted.size());
-        assertEquals(2.5f, emitted.getFirst().originY(), 1e-6f);
-
-        assertFalse(registry.extract(new UnregisteredEntity(7), 0.5f, emitted::add));
-        assertEquals(1, emitted.size());
-    }
-
-    @Test
     void renderWiringCompositionRootAppliesCustomModulesCleanly() {
         List<String> registered = new ArrayList<>();
         VoxelCRenderModule customModule = new VoxelCRenderModule() {
@@ -117,16 +87,10 @@ final class RenderRegistryArchitectureTest {
             public void registerBlockRules(BlockProfileRegistry blockProfiles) {
                 registered.add("blockRules");
             }
-
-            @Override
-            public void registerDynamicExtractors(DynamicExtractorRegistry dynamicExtractors) {
-                registered.add("dynamicExtractors");
-                dynamicExtractors.register(DummyEntity.class, (_, _, _) -> { });
-            }
         };
 
         VoxelCRenderWiring wiring = VoxelCRenderWiring.create(List.of(customModule));
-        assertEquals(List.of("blockRules", "dynamicExtractors"), registered);
-        assertTrue(wiring.dynamicExtractors().hasExtractor(DummyEntity.class));
+        assertEquals(List.of("blockRules"), registered);
+        assertSame(wiring.blockProfiles(), wiring.blockProfiles());
     }
 }

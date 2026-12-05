@@ -1,7 +1,7 @@
 package dev.voxelc.adapter.mixin;
 
 import com.mojang.blaze3d.vertex.VertexConsumer;
-import dev.voxelc.adapter.dynamic.Stream2FeatureCapture;
+import dev.voxelc.adapter.ClientFrameLifecycleBridge;
 import java.util.List;
 import net.minecraft.client.renderer.feature.FeatureFrameContext;
 import net.minecraft.client.renderer.feature.FeatureRenderer;
@@ -26,7 +26,7 @@ public abstract class RenderTypeFeatureRendererMixin<Submit extends SubmitNode> 
     private void voxelc$onGetVertexBuilderHead(
             RenderType renderType,
             CallbackInfoReturnable<VertexConsumer> cir) {
-        VertexConsumer captured = Stream2FeatureCapture.tryCaptureSuppressed(
+        VertexConsumer captured = ClientFrameLifecycleBridge.tryCaptureSuppressed(
                 (FeatureRenderer<?>) (Object) this, renderType);
         if (captured != null) {
             cir.setReturnValue(captured);
@@ -38,7 +38,7 @@ public abstract class RenderTypeFeatureRendererMixin<Submit extends SubmitNode> 
             RenderType renderType,
             CallbackInfoReturnable<VertexConsumer> cir) {
         VertexConsumer original = cir.getReturnValue();
-        VertexConsumer wrapped = Stream2FeatureCapture.wrapTeeIfActive(
+        VertexConsumer wrapped = ClientFrameLifecycleBridge.wrapTeeIfActive(
                 (FeatureRenderer<?>) (Object) this, renderType, original);
         if (wrapped != original) {
             cir.setReturnValue(wrapped);
@@ -51,6 +51,6 @@ public abstract class RenderTypeFeatureRendererMixin<Submit extends SubmitNode> 
             List<Submit> submits,
             boolean strictlyOrdered,
             CallbackInfo ci) {
-        Stream2FeatureCapture.flushCurrentBatch();
+        ClientFrameLifecycleBridge.flushDynamicBatch();
     }
 }

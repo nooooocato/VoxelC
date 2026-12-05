@@ -1,4 +1,4 @@
-package dev.voxelc.adapter.backend;
+package dev.voxelc.adapter.backend.vulkan;
 
 import dev.voxelc.core.vulkan.runtime.VulkanSync2;
 import org.lwjgl.system.MemoryStack;

@@ -33,9 +33,6 @@ public final class VoxelCControlController implements ControlHostBridge {
             return rebuildSections();
         }
 
-        /** Executes an immediate shader reload (used when {@link DebugViewMode#OFF}). */
-        boolean reloadShadersImmediate();
-
         /** Queues an asynchronous shader reload for the next active frame. */
         boolean queueShaderReloadNextFrame();
 

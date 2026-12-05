@@ -5,8 +5,7 @@ import com.mojang.renderpearl.api.textures.FilterMode;
 import com.mojang.renderpearl.api.textures.GpuSampler;
 import com.mojang.renderpearl.api.textures.GpuTexture;
 import com.mojang.renderpearl.api.textures.GpuTextureView;
-import com.mojang.renderpearl.backend.vulkan.VulkanGpuSampler;
-import com.mojang.renderpearl.backend.vulkan.VulkanGpuTextureView;
+import dev.voxelc.adapter.backend.vulkan.RenderpearlHandleUnwrapper;
 import dev.voxelc.adapter.render.VoxelCRegistrySync;
 import dev.voxelc.core.layout.SkyAndCloudUniformsLayout;
 import dev.voxelc.core.material.BindlessTextureRegistry;
@@ -45,6 +44,8 @@ public final class SkyAndCloudExtractor {
 
     private static final float CLOUD_SCROLL_SPEED_X = 0.03f;
     private static final float CLOUD_OFFSET_Z = 3.96f;
+    /** Period in game ticks over which cloud scrolling repeats against texture width. */
+    public static final long CLOUD_WRAP_TICKS = 400L;
 
     /**
      * Immutable CPU snapshot of per-frame skybox and cloud rendering parameters.
@@ -75,9 +76,25 @@ public final class SkyAndCloudExtractor {
             float cloudR,
             float cloudG,
             float cloudB,
+            float cloudAlpha,
             long gameTime,
             float partialTicks
     ) {
+        /** Backward-compatible constructor defaulting {@code cloudAlpha} to {@code 0.8f}. */
+        public CapturedSkyCloudState(
+                int skyMode, boolean darkDisc, float sunAngle, float moonAngle, float starAngle,
+                int moonPhaseIndex, String moonPhaseName, float rainBrightness, float starBrightness,
+                float skyR, float skyG, float skyB, float sunriseR, float sunriseG, float sunriseB,
+                float sunriseA, float endFlashIntensity, float endFlashXAngle, float endFlashYAngle,
+                int cloudMode, float cloudHeight, float cloudRangeBlocks,
+                float cloudR, float cloudG, float cloudB, long gameTime, float partialTicks
+        ) {
+            this(skyMode, darkDisc, sunAngle, moonAngle, starAngle, moonPhaseIndex, moonPhaseName,
+                    rainBrightness, starBrightness, skyR, skyG, skyB, sunriseR, sunriseG, sunriseB,
+                    sunriseA, endFlashIntensity, endFlashXAngle, endFlashYAngle, cloudMode, cloudHeight,
+                    cloudRangeBlocks, cloudR, cloudG, cloudB, 0.8f, gameTime, partialTicks);
+        }
+
         /** Returns a default fog-only state suitable for unit tests or pre-world frames. */
         public static CapturedSkyCloudState noneDefaults() {
             return new CapturedSkyCloudState(
@@ -85,7 +102,7 @@ public final class SkyAndCloudExtractor {
                     0.0f, 0.0f, 0.0f, 0, "full_moon", 0.0f, 0.0f,
                     0.5f, 0.7f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f,
                     0.0f, 0.0f, 0.0f,
-                    0, 192.0f, 128.0f, 1.0f, 1.0f, 1.0f, 0L, 0.0f);
+                    0, 192.0f, 128.0f, 1.0f, 1.0f, 1.0f, 0.8f, 0L, 0.0f);
         }
     }
 
@@ -111,14 +128,23 @@ public final class SkyAndCloudExtractor {
                 0.0f, 0.0f, 1.0f, 1.0f);
     }
 
-    private static volatile CapturedSkyCloudState latestState;
-    private static volatile boolean loggedTextureFailure;
+    private volatile CapturedSkyCloudState latestState;
+    private volatile SkyTextureBindings cachedTextureBindings;
+    private volatile long cachedBindlessGeneration = -1L;
+    private volatile String cachedMoonPhase = "";
+    private volatile long cachedCelestialView;
+    private volatile long cachedEndSkyView;
+    private volatile long cachedCloudsView;
+    private boolean loggedCelestialsFailure;
+    private boolean loggedEndSkyFailure;
+    private boolean loggedCloudsFailure;
+    private boolean loggedResolveFailure;
 
-    private SkyAndCloudExtractor() {
+    public SkyAndCloudExtractor() {
     }
 
     /** Captures skybox and cloud state from {@code LevelRenderer.render(...)} on the render thread. */
-    public static void captureFrameState(
+    public void captureFrameState(
             LevelRenderState levelRenderState,
             CameraRenderState cameraState,
             boolean renderSky
@@ -144,6 +170,7 @@ public final class SkyAndCloudExtractor {
 
         int argb = levelRenderState.cloudColor;
         int cloudAlphaByte = (argb >>> 24) & 0xFF;
+        float cloudAlpha = cloudAlphaByte / 255.0f;
         float cloudR = ((argb >>> 16) & 0xFF) / 255.0f;
         float cloudG = ((argb >>> 8) & 0xFF) / 255.0f;
         float cloudB = (argb & 0xFF) / 255.0f;
@@ -192,24 +219,25 @@ public final class SkyAndCloudExtractor {
                 cloudMode,
                 levelRenderState.cloudHeight,
                 cloudRangeBlocks,
-                cloudR, cloudG, cloudB,
+                cloudR, cloudG, cloudB, cloudAlpha,
                 levelRenderState.gameTime,
                 levelRenderState.worldPartialTicks
         );
     }
 
     /** Returns the most recently captured sky &amp; cloud state, or {@code null} before first world frame. */
-    public static CapturedSkyCloudState latestState() {
+    public CapturedSkyCloudState latestState() {
         return latestState;
     }
 
-    /** Clears captured sky &amp; cloud state on world unload. */
-    public static void reset() {
+    /** Clears captured sky &amp; cloud state, cached bindless slots, and log flags on world unload. */
+    public void reset() {
         latestState = null;
+        invalidateTextureSlots();
     }
 
-    /** Resolves celestial atlas, End sky, and cloud textures into live bindless {@code set=1} slots. */
-    public static SkyTextureBindings resolveTextures(VoxelCRegistrySync sync, String moonPhaseName) {
+    /** Resolves celestial atlas, End sky, and cloud textures into cached live bindless {@code set=1} slots. */
+    public SkyTextureBindings resolveTextures(VoxelCRegistrySync sync, String moonPhaseName) {
         if (sync == null || !sync.isBindlessBackendAttached()) {
             return SkyTextureBindings.UNBOUND;
         }
@@ -218,6 +246,25 @@ public final class SkyAndCloudExtractor {
             if (mc == null || mc.getTextureManager() == null) {
                 return SkyTextureBindings.UNBOUND;
             }
+            String phase = (moonPhaseName != null && !moonPhaseName.isBlank()) ? moonPhaseName : "full_moon";
+            long gen = sync.bindlessGeneration();
+            TextureAtlas celestials = mc.getAtlasManager() != null
+                    ? mc.getAtlasManager().getAtlasOrThrow(AtlasIds.CELESTIALS) : null;
+            AbstractTexture endSkyTex = mc.getTextureManager().getTexture(END_SKY_LOCATION);
+            AbstractTexture cloudsTex = mc.getTextureManager().getTexture(CLOUDS_LOCATION);
+
+            long celView = celestials != null ? RenderpearlHandleUnwrapper.unwrapView(celestials.getTextureView()) : 0L;
+            long endView = endSkyTex != null ? RenderpearlHandleUnwrapper.unwrapView(endSkyTex.getTextureView()) : 0L;
+            long cloudView = cloudsTex != null ? RenderpearlHandleUnwrapper.unwrapView(cloudsTex.getTextureView()) : 0L;
+
+            SkyTextureBindings cached = cachedTextureBindings;
+            if (cached != null && cachedBindlessGeneration == gen
+                    && phase.equals(cachedMoonPhase)
+                    && celView == cachedCelestialView && endView == cachedEndSkyView
+                    && cloudView == cachedCloudsView) {
+                return cached;
+            }
+
             BindlessTextureRegistry registry = sync.bindlessTextureRegistry();
             GpuSampler nearestClamp = RenderSystem.getSamplerCache().getClampToEdge(FilterMode.NEAREST);
             GpuSampler nearestRepeat = RenderSystem.getSamplerCache().getRepeat(FilterMode.NEAREST);
@@ -229,28 +276,24 @@ public final class SkyAndCloudExtractor {
             float flashU0 = 0.0f, flashV0 = 0.0f, flashU1 = 1.0f, flashV1 = 1.0f;
 
             try {
-                if (mc.getAtlasManager() != null) {
-                    TextureAtlas celestials = mc.getAtlasManager().getAtlasOrThrow(AtlasIds.CELESTIALS);
-                    if (celestials != null) {
-                        celestialsSlot = registerBindlessTexture(
-                                registry, "voxelc:sky/celestials", celestials.getTextureView(), nearestClamp);
-                        TextureAtlasSprite sun = celestials.getSprite(SUN_SPRITE);
-                        if (sun != null) {
-                            sunU0 = sun.getU0(); sunV0 = sun.getV0();
-                            sunU1 = sun.getU1(); sunV1 = sun.getV1();
-                        }
-                        String phase = (moonPhaseName != null && !moonPhaseName.isBlank()) ? moonPhaseName : "full_moon";
-                        TextureAtlasSprite moon = celestials.getSprite(
-                                Identifier.withDefaultNamespace("moon/" + phase));
-                        if (moon != null) {
-                            moonU0 = moon.getU0(); moonV0 = moon.getV0();
-                            moonU1 = moon.getU1(); moonV1 = moon.getV1();
-                        }
-                        TextureAtlasSprite flash = celestials.getSprite(END_FLASH_SPRITE);
-                        if (flash != null) {
-                            flashU0 = flash.getU0(); flashV0 = flash.getV0();
-                            flashU1 = flash.getU1(); flashV1 = flash.getV1();
-                        }
+                if (celestials != null) {
+                    celestialsSlot = registerBindlessTexture(
+                            registry, "voxelc:sky/celestials", celestials.getTextureView(), nearestClamp);
+                    TextureAtlasSprite sun = celestials.getSprite(SUN_SPRITE);
+                    if (sun != null) {
+                        sunU0 = sun.getU0(); sunV0 = sun.getV0();
+                        sunU1 = sun.getU1(); sunV1 = sun.getV1();
+                    }
+                    TextureAtlasSprite moon = celestials.getSprite(
+                            Identifier.withDefaultNamespace("moon/" + phase));
+                    if (moon != null) {
+                        moonU0 = moon.getU0(); moonV0 = moon.getV0();
+                        moonU1 = moon.getU1(); moonV1 = moon.getV1();
+                    }
+                    TextureAtlasSprite flash = celestials.getSprite(END_FLASH_SPRITE);
+                    if (flash != null) {
+                        flashU0 = flash.getU0(); flashV0 = flash.getV0();
+                        flashU1 = flash.getU1(); flashV1 = flash.getV1();
                     }
                 }
             } catch (Throwable ex) {
@@ -269,7 +312,6 @@ public final class SkyAndCloudExtractor {
             int cloudsW = 256;
             int cloudsH = 256;
             try {
-                AbstractTexture cloudsTex = mc.getTextureManager().getTexture(CLOUDS_LOCATION);
                 if (cloudsTex != null) {
                     GpuSampler cloudSampler = cloudsTex.getSampler() != null ? cloudsTex.getSampler() : nearestRepeat;
                     cloudsSlot = registerBindlessTexture(
@@ -284,22 +326,57 @@ public final class SkyAndCloudExtractor {
                 logResolveFailureOnce("clouds", ex);
             }
 
-            return new SkyTextureBindings(
+            SkyTextureBindings resolved = new SkyTextureBindings(
                     celestialsSlot, endSkySlot, cloudsSlot, cloudsW, cloudsH,
                     sunU0, sunV0, sunU1, sunV1,
                     moonU0, moonV0, moonU1, moonV1,
                     flashU0, flashV0, flashU1, flashV1);
+            cachedBindlessGeneration = gen;
+            cachedMoonPhase = phase;
+            cachedCelestialView = celView;
+            cachedEndSkyView = endView;
+            cachedCloudsView = cloudView;
+            cachedTextureBindings = resolved;
+            return resolved;
         } catch (Throwable ex) {
             logResolveFailureOnce("resolveTextures", ex);
             return SkyTextureBindings.UNBOUND;
         }
     }
 
-    private static void logResolveFailureOnce(String stage, Throwable ex) {
-        if (!loggedTextureFailure) {
-            loggedTextureFailure = true;
+    private void logResolveFailureOnce(String stage, Throwable ex) {
+        if (markStageFailureLoggedForTest(stage)) {
             LOGGER.warn("VoxelC sky/cloud texture bindless lookup failed at stage '{}'.", stage, ex);
         }
+    }
+
+    /** Marks a lookup stage failure as logged, returning {@code true} on first failure per reload. */
+    public boolean markStageFailureLoggedForTest(String stage) {
+        return switch (stage) {
+            case "celestials" -> !loggedCelestialsFailure && (loggedCelestialsFailure = true);
+            case "end_sky" -> !loggedEndSkyFailure && (loggedEndSkyFailure = true);
+            case "clouds" -> !loggedCloudsFailure && (loggedCloudsFailure = true);
+            default -> !loggedResolveFailure && (loggedResolveFailure = true);
+        };
+    }
+
+    /** Returns the currently cached texture bindings, or {@code null} when invalidated. */
+    public SkyTextureBindings cachedTextureBindings() {
+        return cachedTextureBindings;
+    }
+
+    /** Invalidates cached bindless texture slots and per-stage failure flags without clearing sky state. */
+    public void invalidateTextureSlots() {
+        cachedTextureBindings = null;
+        cachedBindlessGeneration = -1L;
+        cachedMoonPhase = "";
+        cachedCelestialView = 0L;
+        cachedEndSkyView = 0L;
+        cachedCloudsView = 0L;
+        loggedCelestialsFailure = false;
+        loggedEndSkyFailure = false;
+        loggedCloudsFailure = false;
+        loggedResolveFailure = false;
     }
 
     /**
@@ -342,7 +419,7 @@ public final class SkyAndCloudExtractor {
 
         int texW = Math.max(1, bindings.cloudsWidth());
         int texH = Math.max(1, bindings.cloudsHeight());
-        double ticks = (sky.gameTime() % ((long) texW * 400L)) + sky.partialTicks();
+        double ticks = (sky.gameTime() % ((long) texW * CLOUD_WRAP_TICKS)) + sky.partialTicks();
         double rawX = camFrame.camPosX() + ticks * CLOUD_SCROLL_SPEED_X;
         double rawZ = camFrame.camPosZ() + CLOUD_OFFSET_Z;
         float cloudWrapTexelX = (float) wrapPeriod(rawX / SkyAndCloudUniformsLayout.DEFAULT_CLOUD_CELL_SIZE, texW);
@@ -357,7 +434,7 @@ public final class SkyAndCloudExtractor {
                 starRight.x(), starRight.y(), starRight.z(), sky.starBrightness(),
                 starUp.x(), starUp.y(), starUp.z(), 0.0f,
                 starFwd.x(), starFwd.y(), starFwd.z(), flags,
-                sky.cloudR(), sky.cloudG(), sky.cloudB(), 0.8f,
+                sky.cloudR(), sky.cloudG(), sky.cloudB(), sky.cloudAlpha(),
                 sky.cloudHeight(), (float) camFrame.camPosY(), cloudWrapTexelX, cloudWrapTexelZ,
                 (float) texW, (float) texH, sky.cloudRangeBlocks(), sky.endFlashIntensity(),
                 endFlashDir.x(), endFlashDir.y(), endFlashDir.z(), sky.sunAngle(),
@@ -404,8 +481,8 @@ public final class SkyAndCloudExtractor {
 
     private static int registerBindlessTexture(
             BindlessTextureRegistry registry, String key, GpuTextureView view, GpuSampler sampler) {
-        long viewHandle = view instanceof VulkanGpuTextureView vkView ? vkView.vkImageView() : 0L;
-        long samplerHandle = sampler instanceof VulkanGpuSampler vkSampler ? vkSampler.vkSampler() : 0L;
+        long viewHandle = RenderpearlHandleUnwrapper.unwrapView(view);
+        long samplerHandle = RenderpearlHandleUnwrapper.unwrapSampler(sampler);
         if (viewHandle == 0L || samplerHandle == 0L) {
             return SkyAndCloudUniformsLayout.NO_TEX_SLOT;
         }

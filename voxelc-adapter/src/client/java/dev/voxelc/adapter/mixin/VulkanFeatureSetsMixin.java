@@ -2,7 +2,7 @@ package dev.voxelc.adapter.mixin;
 
 import com.mojang.renderpearl.backend.vulkan.VulkanFeatureSets;
 import com.mojang.renderpearl.backend.vulkan.init.FeatureSet;
-import dev.voxelc.adapter.backend.VoxelCFeatureSets;
+import dev.voxelc.adapter.backend.vulkan.VoxelCFeatureSets;
 import java.util.Collections;
 import java.util.LinkedHashSet;
 import java.util.Set;

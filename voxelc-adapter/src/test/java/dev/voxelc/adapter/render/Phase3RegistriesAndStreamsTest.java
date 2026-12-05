@@ -1,9 +1,9 @@
 package dev.voxelc.adapter.render;
 
 import dev.voxelc.adapter.dynamic.DynamicCollectionController;
-import dev.voxelc.adapter.port.DynamicSubmissionPort;
 import dev.voxelc.adapter.world.FluidQuadExtractor;
 import dev.voxelc.adapter.world.SubchunkExtractor;
+import dev.voxelc.api.host.HostModelPort.DynamicCategory;
 import dev.voxelc.core.arena.ArenaPoolBackend;
 import dev.voxelc.core.arena.ArenaPoolId;
 import dev.voxelc.core.layout.CutoutAlphaMaskLayout;
@@ -136,10 +136,10 @@ final class Phase3RegistriesAndStreamsTest {
         assertEquals(0.5f, decoded.blendFactor(), 1e-6f);
 
         DynamicCollectionController ctrl = sync.dynamicCollectionController();
-        assertFalse(ctrl.shouldIntercept(DynamicSubmissionPort.Category.ENTITY));
+        assertFalse(ctrl.shouldIntercept(DynamicCategory.ENTITY));
 
         sync.beginDynamicFrame(10L);
-        assertTrue(ctrl.shouldIntercept(DynamicSubmissionPort.Category.ENTITY));
+        assertTrue(ctrl.shouldIntercept(DynamicCategory.ENTITY));
         sync.recordDynamicQuad(new GeneralQuadLayout.GeneralQuad(
                 0f, 1f, 0f,
                 GeneralQuadLayout.packMeta(
@@ -152,7 +152,7 @@ final class Phase3RegistriesAndStreamsTest {
         int uploadedBytes = sync.endDynamicFrameAndUpload();
         assertEquals(GeneralQuadLayout.BYTE_SIZE, uploadedBytes);
         assertEquals(GeneralQuadLayout.BYTE_SIZE, sync.lastDynamicUploadBytes());
-        assertFalse(ctrl.shouldIntercept(DynamicSubmissionPort.Category.ENTITY));
+        assertFalse(ctrl.shouldIntercept(DynamicCategory.ENTITY));
     }
 
     @Test

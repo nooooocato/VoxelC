@@ -1,6 +1,6 @@
 package dev.voxelc.adapter.dynamic;
 
-import dev.voxelc.adapter.port.DynamicSubmissionPort;
+import dev.voxelc.api.host.HostModelPort.DynamicCategory;
 import dev.voxelc.adapter.render.VoxelCRegistrySync;
 import dev.voxelc.core.arena.DynamicQuadRingBuffer;
 import dev.voxelc.core.layout.GeneralQuadLayout;
@@ -36,24 +36,24 @@ final class DynamicPipelineTest {
         // Outside 3D world window: 2D GUI/HUD is never intercepted.
         assertFalse(controller.isInWorld3D());
         assertSame(vanillaDelegate,
-                controller.interceptCollector(DynamicSubmissionPort.Category.ENTITY, vanillaDelegate));
+                controller.interceptCollector(DynamicCategory.ENTITY, vanillaDelegate));
 
         controller.beginWorld3D(7L);
         assertTrue(controller.isInWorld3D());
-        Object wrapped = controller.interceptCollector(DynamicSubmissionPort.Category.ENTITY, vanillaDelegate);
+        Object wrapped = controller.interceptCollector(DynamicCategory.ENTITY, vanillaDelegate);
         assertNotSame(vanillaDelegate, wrapped);
         assertEquals("wrapped:ENTITY:gui-collector", wrapped);
 
         // Per-category volatile A/B toggle restores vanilla immediately.
         controller.setEntitiesEnabled(false);
         assertSame(vanillaDelegate,
-                controller.interceptCollector(DynamicSubmissionPort.Category.ENTITY, vanillaDelegate));
+                controller.interceptCollector(DynamicCategory.ENTITY, vanillaDelegate));
         assertNotSame(vanillaDelegate,
-                controller.interceptCollector(DynamicSubmissionPort.Category.PARTICLE, vanillaDelegate));
+                controller.interceptCollector(DynamicCategory.PARTICLE, vanillaDelegate));
 
         controller.setDynamicStreamEnabled(false);
         assertSame(vanillaDelegate,
-                controller.interceptCollector(DynamicSubmissionPort.Category.PARTICLE, vanillaDelegate));
+                controller.interceptCollector(DynamicCategory.PARTICLE, vanillaDelegate));
 
         // 0 quads recorded -> upload skipped (0 bytes).
         assertEquals(0, controller.endWorld3DAndUpload());
@@ -157,52 +157,51 @@ final class DynamicPipelineTest {
         FakeDynamicQuadRingBackend dynamicBackend = new FakeDynamicQuadRingBackend();
         VoxelCRegistrySync sync = new VoxelCRegistrySync(dynamicBackend);
         sync.attachBindlessBackend(new RecordingBindlessBackend());
+        DynamicFrameCaptureSession session = new DynamicFrameCaptureSession();
         try {
-            Stream2FeatureCapture.reset();
+            session.reset();
 
             // Simulate world 3D capture recording 1 quad and closing before GPU execution.
-            Stream2FeatureCapture.beginFrame(sync, 10L, true);
-            assertTrue(Stream2FeatureCapture.isCaptureActive());
+            session.beginWorld3D(sync, 10L, true, true, true, false);
+            assertTrue(session.isCaptureActive());
             sync.dynamicQuadRing().appendQuadRaw(
                     0f, 0f, 0f, 0, 1f, 0f, 0f, -1, 0f, 1f, 0f, 0,
                     0f, 0f, 1f, 0f, 0f, 1f, 0, 0);
-            Stream2FeatureCapture.finishCaptureForFrame();
-            assertFalse(Stream2FeatureCapture.isCaptureActive());
+            session.finishWorld3DAndUpload();
+            assertFalse(session.isCaptureActive());
 
-            // Non-suppressed debug view skips beginHandFrame(): finishHandCaptureAndUpload() MUST be a no-op
+            // Non-suppressed debug view skips beginFirstPersonHand(): finishHandIfActive() MUST be a no-op
             // and must NOT re-upload world quads [0..1) as hand geometry.
             int uploadsBefore = dynamicBackend.uploads().size();
-            Stream2FeatureCapture.HandCaptureRange skipped = Stream2FeatureCapture.finishHandCaptureAndUpload();
-            assertEquals(Stream2FeatureCapture.HandCaptureRange.EMPTY, skipped);
+            Stream2ConsumerPool.HandCaptureRange skipped = session.finishHandIfActive();
+            assertEquals(Stream2ConsumerPool.HandCaptureRange.EMPTY, skipped);
             assertEquals(uploadsBefore, dynamicBackend.uploads().size());
 
-            // Calling finishHandCaptureAndUpload() during WORLD_3D must also be a no-op without mutating phase.
-            Stream2FeatureCapture.beginFrame(sync, 11L, true);
-            assertEquals(Stream2FeatureCapture.HandCaptureRange.EMPTY,
-                    Stream2FeatureCapture.finishHandCaptureAndUpload());
-            assertTrue(Stream2FeatureCapture.isCaptureActive(),
-                    "WORLD_3D capturePhase must not be cleared by a stray finishHandCaptureAndUpload() call");
-            Stream2FeatureCapture.finishCaptureForFrame();
+            // Calling finishHandIfActive() during WORLD_3D must also be a no-op without mutating phase.
+            session.beginWorld3D(sync, 11L, true, true, true, false);
+            assertEquals(Stream2ConsumerPool.HandCaptureRange.EMPTY, session.finishHandIfActive());
+            assertTrue(session.isCaptureActive(),
+                    "WORLD_3D capture state must not be cleared by a stray finishHandIfActive() call");
+            session.finishWorld3DAndUpload();
 
-            // beginHandFrame() MUST refuse to open when frameIndex does not match last beginFrame() (frame-1/reload guard).
-            assertEquals(0, Stream2FeatureCapture.beginHandFrame(sync, 12L, true));
-            assertFalse(Stream2FeatureCapture.isCaptureActive());
+            // beginFirstPersonHand() MUST refuse to open when frameIndex does not match last beginWorld3D()
+            assertFalse(session.beginFirstPersonHand(sync, 12L, true, true));
+            assertFalse(session.isCaptureActive());
 
             // Matching frameIndex opens FIRST_PERSON_HAND, and captureParticles() MUST reject FIRST_PERSON_HAND.
             sync.dynamicQuadRing().appendQuadRaw(
                     0f, 0f, 0f, 0, 1f, 0f, 0f, -1, 0f, 1f, 0f, 0,
                     0f, 0f, 1f, 0f, 0f, 1f, 0, 0);
-            int handOffset = Stream2FeatureCapture.beginHandFrame(sync, 11L, true);
-            assertEquals(1, handOffset);
-            assertTrue(Stream2FeatureCapture.isCaptureActive());
-            assertFalse(Stream2FeatureCapture.captureParticles(
+            assertTrue(session.beginFirstPersonHand(sync, 11L, true, true));
+            assertTrue(session.isCaptureActive());
+            assertFalse(session.captureParticles(
                     List.of(new net.minecraft.client.renderer.feature.QuadParticleFeatureRenderer.Submit(
                             null, false))));
-            Stream2FeatureCapture.HandCaptureRange handRange = Stream2FeatureCapture.finishHandCaptureAndUpload();
-            assertEquals(new Stream2FeatureCapture.HandCaptureRange(1, 0), handRange);
-            assertFalse(Stream2FeatureCapture.isCaptureActive());
+            Stream2ConsumerPool.HandCaptureRange handRange = session.finishHandAndUpload();
+            assertEquals(new Stream2ConsumerPool.HandCaptureRange(1, 0), handRange);
+            assertFalse(session.isCaptureActive());
         } finally {
-            Stream2FeatureCapture.reset();
+            session.reset();
         }
     }
 
@@ -239,16 +238,16 @@ final class DynamicPipelineTest {
     @Test
     void directionalShadingFollowsVanillaRenderPipelineLightingContract() {
         // core/entity (NORMAL + BindGroupLayouts.LIGHTING, no NO_CARDINAL_LIGHTING) -> entity dual light enabled
-        assertFalse(Stream2FeatureCapture.shouldDisableDirectionalShading(
+        assertFalse(Stream2PipelineClassifier.shouldDisableDirectionalShading(
                 false, java.util.Set.of("PER_FACE_LIGHTING"), true, true));
         // core/block moving blocks (no NORMAL, no LIGHTING UBO; ModelBlockRenderer bakes cardinal shade) -> disabled
-        assertTrue(Stream2FeatureCapture.shouldDisableDirectionalShading(
+        assertTrue(Stream2PipelineClassifier.shouldDisableDirectionalShading(
                 false, java.util.Set.of(), false, false));
         // core/entity with NO_CARDINAL_LIGHTING -> disabled
-        assertTrue(Stream2FeatureCapture.shouldDisableDirectionalShading(
+        assertTrue(Stream2PipelineClassifier.shouldDisableDirectionalShading(
                 false, java.util.Set.of("NO_CARDINAL_LIGHTING"), true, true));
         // Emissive pipelines -> disabled
-        assertTrue(Stream2FeatureCapture.shouldDisableDirectionalShading(
+        assertTrue(Stream2PipelineClassifier.shouldDisableDirectionalShading(
                 true, java.util.Set.of(), true, true));
     }
 }

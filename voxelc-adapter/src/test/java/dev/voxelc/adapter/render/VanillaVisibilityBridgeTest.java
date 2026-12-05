@@ -84,26 +84,19 @@ class VanillaVisibilityBridgeTest {
     }
 
     @Test
-    void visibleCoverageRequiresZeroNearMissingAndTargetPercentage() {
-        assertFalse(new VanillaVisibilityBridge.VisibleCoverage(0, 0, 0).isNearReadyAndCovered(90));
-        assertFalse(new VanillaVisibilityBridge.VisibleCoverage(100, 95, 1).isNearReadyAndCovered(90));
-        assertFalse(new VanillaVisibilityBridge.VisibleCoverage(100, 89, 0).isNearReadyAndCovered(90));
-        assertTrue(new VanillaVisibilityBridge.VisibleCoverage(100, 90, 0).isNearReadyAndCovered(90));
-    }
-
-    @Test
     void recoversAbsentKnownNonEmptyFrustumSectionsWithinPerFrameBudgetAndCooldown() {
-        dev.voxelc.adapter.world.SectionCompileHooks.clearKnownNonEmptySections();
+        dev.voxelc.adapter.world.SectionCompileHooks compileHooks =
+                new dev.voxelc.adapter.world.SectionCompileHooks();
         RecordingArenaPoolBackend backend = new RecordingArenaPoolBackend();
         try (VmaRegionArena arena = new VmaRegionArena(backend, 1024, 64)) {
             uploadSection(arena, new SectionKey(0, 0, 0), SectionVisibilityBuilder.ALL_VISIBLE);
             // Mark 14 absent in-frustum sections as known non-empty (e.g. previously evicted).
             for (int z = -1; z >= -14; z--) {
-                dev.voxelc.adapter.world.SectionCompileHooks.markSectionNonEmpty(
+                compileHooks.markSectionNonEmpty(
                         net.minecraft.core.SectionPos.asLong(0, 0, z), true);
             }
 
-            VanillaVisibilityBridge bridge = new VanillaVisibilityBridge();
+            VanillaVisibilityBridge bridge = new VanillaVisibilityBridge(compileHooks);
             int[] outSlots = new int[64];
             float[] planes = wideForwardFrustumPlanes();
             java.util.List<int[]> recovered = new java.util.ArrayList<>();
@@ -131,7 +124,7 @@ class VanillaVisibilityBridgeTest {
             assertEquals(-14, recovered.get(12)[2]);
 
             // Bypass mode (camera inside solid) also recovers newly evicted known-non-empty underground sections.
-            dev.voxelc.adapter.world.SectionCompileHooks.markSectionNonEmpty(
+            compileHooks.markSectionNonEmpty(
                     net.minecraft.core.SectionPos.asLong(0, -2, -3), true);
             java.util.List<int[]> bypassRecovered = new java.util.ArrayList<>();
             bridge.preparePrimaryCameraDispatch(
@@ -143,7 +136,7 @@ class VanillaVisibilityBridgeTest {
             assertTrue(bypassRecovered.stream().anyMatch(c -> c[0] == 0 && c[1] == -2 && c[2] == -3),
                     "Bypass mode must still recover absent known-non-empty underground sections");
         } finally {
-            dev.voxelc.adapter.world.SectionCompileHooks.clearKnownNonEmptySections();
+            compileHooks.clearKnownNonEmptySections();
         }
     }
 

@@ -158,7 +158,7 @@ final class Phase2MaterialAndHookTest {
     @Test
     void renderpearlResolveBridgeDraws3Vertices1InstanceAtOffset0() throws Exception {
         String src = Files.readString(Path.of(
-                "src/client/java/dev/voxelc/adapter/backend/RenderpearlResolveBridge.java"));
+                "src/client/java/dev/voxelc/adapter/backend/vulkan/RenderpearlResolveBridge.java"));
         assertTrue(src.contains("pass.draw(3, 1, 0, 0);"),
                 "RenderPass.draw forwards (vertexCount, instanceCount, firstVertex, firstInstance) to vkCmdDraw; must be (3, 1, 0, 0)");
     }

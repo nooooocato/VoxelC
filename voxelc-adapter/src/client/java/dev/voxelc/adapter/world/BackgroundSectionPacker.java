@@ -5,6 +5,7 @@ import dev.voxelc.core.layout.GeneralQuadLayout;
 import dev.voxelc.core.layout.QuadData;
 import dev.voxelc.core.layout.SectionMetaLayout;
 import dev.voxelc.core.layout.StaticGeneralLodSidecarLayout;
+import dev.voxelc.core.lod.Stream1QuadList;
 import dev.voxelc.core.meshing.GreedyMesher;
 import dev.voxelc.core.meshing.SectionSnapshot;
 import dev.voxelc.core.meshing.VoxelCoords;
@@ -178,8 +179,9 @@ public final class BackgroundSectionPacker {
         SectionSnapshot snap = extracted.snapshot();
         GreedyMesher.MeshResult mesh = GreedyMesher.mesh(snap);
         List<QuadData> voxelQuads = mesh.quads();
-        List<GeneralQuadLayout.GeneralQuad> generalQuads = extracted.stream1Quads();
-        List<StaticGeneralLodSidecarLayout.StaticGeneralLodSidecar> generalSidecars = extracted.stream1LodSidecars();
+        Stream1QuadList stream1 = extracted.stream1();
+        List<GeneralQuadLayout.GeneralQuad> generalQuads = stream1.quads();
+        List<StaticGeneralLodSidecarLayout.StaticGeneralLodSidecar> generalSidecars = stream1.sidecars();
         ThreadScratch scratch = SCRATCH.get();
 
         byte[] voxelBytes = EMPTY_BYTES;
@@ -253,7 +255,7 @@ public final class BackgroundSectionPacker {
 
         short visibilityMask = SectionVisibilityBuilder.build(snap.solidOpaque(), snap.solidVoxelCount());
         SectionMetaLayout.Stream1Bounds stream1Bounds = SectionMetaLayout.computeSortedBounds(
-                generalQuads, generalSidecars, MicroLodGsonLoader.shared().activeTable()::survivalBucket);
+                stream1, MicroLodGsonLoader.shared().activeTable()::survivalBucket);
         SectionMetaLayout.Stream0LayoutHints stream0Hints = SectionMetaLayout.Stream0LayoutHints.of(
                 mesh.dirEnds(),
                 SectionMetaLayout.detectUniformLight(lightBytes));

@@ -3,11 +3,7 @@ package dev.voxelc.adapter.mixin;
 import com.mojang.blaze3d.framegraph.FrameGraphBuilder;
 import com.mojang.blaze3d.resource.GraphicsResourceAllocator;
 import com.mojang.renderpearl.api.buffers.GpuBufferSlice;
-import dev.voxelc.adapter.VoxelCClientMod;
-import dev.voxelc.adapter.backend.RenderpearlCameraExtractor;
-import dev.voxelc.adapter.backend.SkyAndCloudExtractor;
-import dev.voxelc.adapter.dynamic.Stream2FeatureCapture;
-import net.minecraft.client.Minecraft;
+import dev.voxelc.adapter.ClientFrameLifecycleBridge;
 import net.minecraft.client.renderer.LevelRenderer;
 import net.minecraft.client.renderer.chunk.ChunkSectionsToRender;
 import net.minecraft.client.renderer.feature.FeatureRenderDispatcher;
@@ -42,16 +38,8 @@ public abstract class LevelRendererMixin {
             boolean hasPostEffects,
             CallbackInfo ci
     ) {
-        Minecraft mc = Minecraft.getInstance();
-        int width = mc != null && mc.gameRenderer != null && mc.gameRenderer.mainRenderTarget() != null
-                ? mc.gameRenderer.mainRenderTarget().width
-                : 1;
-        int height = mc != null && mc.gameRenderer != null && mc.gameRenderer.mainRenderTarget() != null
-                ? mc.gameRenderer.mainRenderTarget().height
-                : 1;
-        RenderpearlCameraExtractor.captureFrameState(cameraRenderState, fogColor, width, height);
-        SkyAndCloudExtractor.captureFrameState(levelRenderState, cameraRenderState, renderSky);
-        VoxelCClientMod.onBeforeLevelRenderFrame();
+        ClientFrameLifecycleBridge.onBeforeLevelRender(
+                levelRenderState, cameraRenderState, fogColor, renderSky);
     }
 
     @Inject(method = "addSkyPass", at = @At("HEAD"), cancellable = true)
@@ -61,7 +49,7 @@ public abstract class LevelRendererMixin {
             GpuBufferSlice fogBuffer,
             CallbackInfo ci
     ) {
-        if (VoxelCClientMod.isGpuSkyCloudsSuppressed()) {
+        if (ClientFrameLifecycleBridge.isGpuSkyCloudsSuppressed()) {
             ci.cancel();
         }
     }
@@ -69,17 +57,14 @@ public abstract class LevelRendererMixin {
     @Inject(method = "lambda$addMainPass$0", at = @At("HEAD"))
     private void voxelc$onBeforeMainPassExecute(
             GpuBufferSlice fogBuffer,
-            boolean renderBlockOutline,
+            boolean useImprovedTransparency,
             ChunkSectionsToRender sectionsToRender,
             FeatureRenderDispatcher.PreparedFrame preparedFrame,
-            boolean hasOit,
-            boolean renderClouds,
+            boolean hasAlwaysOnTopGizmos,
+            boolean consistentDepthRequired,
             CallbackInfo ci
     ) {
-        if (!VoxelCClientMod.isDiffCompareActive()) {
-            Stream2FeatureCapture.finishCaptureForFrame();
-            VoxelCClientMod.onLevelRenderFrame();
-        }
+        ClientFrameLifecycleBridge.onBeforeMainPassExecute();
     }
 
     @Inject(
@@ -97,17 +82,14 @@ public abstract class LevelRendererMixin {
             GpuBufferSlice fogBuffer,
             Vector4f fogColor,
             boolean renderSky,
-            boolean renderClouds,
+            boolean hasPostEffects,
             CallbackInfo ci
     ) {
-        if (VoxelCClientMod.isDiffCompareActive()) {
-            Stream2FeatureCapture.finishCaptureForFrame();
-            VoxelCClientMod.onLevelRenderFrame();
-        }
+        ClientFrameLifecycleBridge.onAfterFrameGraphExecute();
     }
 
     @Inject(method = "close", at = @At("HEAD"))
     private void voxelc$onLevelRendererClose(CallbackInfo ci) {
-        VoxelCClientMod.onRendererClose();
+        ClientFrameLifecycleBridge.onRendererClose();
     }
 }

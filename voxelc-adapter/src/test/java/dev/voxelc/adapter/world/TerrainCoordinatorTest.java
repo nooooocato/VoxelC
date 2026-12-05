@@ -243,7 +243,7 @@ final class TerrainCoordinatorTest {
             coordinator.enqueueSectionSync(3, 4, 5, TerrainCoordinatorTest::dummyExtracted);
 
             assertTrue(coordinator.isSectionTracked(3, 4, 5));
-            TerrainCoordinator.CompletedSection ready = coordinator.pollPriorityUpload();
+            TerrainCoordinator.CompletedSection ready = coordinator.pollSyncUpload();
             assertNotNull(ready, "Render-thread compileSync section must be immediately ready for same-frame GPU upload");
             assertEquals(3, ready.sectionX());
             assertEquals(4, ready.sectionY());

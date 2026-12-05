@@ -14,18 +14,21 @@ public final class MinecraftHostWorldPort implements HostWorldPort {
     /** Callback notified when a section is marked dirty. */
     @FunctionalInterface
     public interface SectionDirtyListener {
+        /** Handles a dirty section notification at section coordinates {@code (sectionX, sectionY, sectionZ)}. */
         void onSectionDirty(int sectionX, int sectionY, int sectionZ, boolean inFrustum);
     }
 
     /** Callback notified when a resident section is touched for LRU tracking. */
     @FunctionalInterface
     public interface SectionTouchListener {
+        /** Marks resident section {@code (sectionX, sectionY, sectionZ)} as touched this frame. */
         void touchVisibleSection(int sectionX, int sectionY, int sectionZ);
     }
 
     /** Callback notified when a chunk column unloads. */
     @FunctionalInterface
     public interface ChunkUnloadListener {
+        /** Handles chunk column unload at chunk coordinates {@code (chunkX, chunkZ)}. */
         void onChunkUnload(int chunkX, int chunkZ);
     }
 
@@ -38,6 +41,7 @@ public final class MinecraftHostWorldPort implements HostWorldPort {
     private final BooleanSupplier vanillaSuppressionSupplier;
     private final Runnable rebuildAction;
 
+    /** Creates a {@link HostWorldPort} wiring Minecraft world callbacks to VoxelC handlers. */
     public MinecraftHostWorldPort(
             SectionDirtyListener dirtyListener,
             SectionTouchListener touchListener,

@@ -35,7 +35,7 @@ final class SectionUploadControllerTest {
     void chebyshevDistXzComputesMaxAxisDeltaIgnoringY() {
         assertEquals(0, SectionUploadController.chebyshevDistXz(new VmaRegionArena.SectionKey(3, 10, -2), 3, -2));
         assertEquals(5, SectionUploadController.chebyshevDistXz(new VmaRegionArena.SectionKey(8, -4, 0), 3, -2));
-        assertEquals(4, SectionUploadController.chebyshevDistXz(new VmaRegionArena.SectionKey(3, 10, -2), 3, -6) + 0); // preserve import check
+        assertEquals(4, SectionUploadController.chebyshevDistXz(new VmaRegionArena.SectionKey(3, 10, -2), 3, -6));
     }
 
     @Test

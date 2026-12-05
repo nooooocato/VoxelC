@@ -16,7 +16,12 @@ import net.minecraft.client.renderer.rendertype.RenderType;
  */
 public final class Stream2ConsumerPool {
 
-    /** Sub-range of {@link DynamicQuadRingBuffer} captured during first-person hand rendering. */
+    /**
+     * Sub-range of {@link DynamicQuadRingBuffer} captured during first-person hand rendering.
+     *
+     * @param quadOffset starting quad slot index inside {@link DynamicQuadRingBuffer}
+     * @param quadCount  number of captured quads belonging to the hand sub-frame
+     */
     public record HandCaptureRange(int quadOffset, int quadCount) {
         /** Empty hand capture range. */
         public static final HandCaptureRange EMPTY = new HandCaptureRange(0, 0);

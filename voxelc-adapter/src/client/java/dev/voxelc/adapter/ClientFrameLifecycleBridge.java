@@ -38,6 +38,7 @@ public final class ClientFrameLifecycleBridge {
         return activeRuntime;
     }
 
+    /** Forwards {@code LevelRenderer.render} pre-pass camera/sky/world-3D capture setup. */
     public static void onBeforeLevelRender(
             LevelRenderState levelRenderState,
             CameraRenderState cameraRenderState,
@@ -50,11 +51,13 @@ public final class ClientFrameLifecycleBridge {
         }
     }
 
+    /** Returns whether VoxelC GPU sky/cloud rendering currently suppresses Vanilla sky passes. */
     public static boolean isGpuSkyCloudsSuppressed() {
         VoxelCClientRuntime rt = activeRuntime;
         return rt != null && rt.isGpuSkyCloudsSuppressed();
     }
 
+    /** Executes VoxelC terrain/compute dispatch right before Vanilla's main render pass when not in Diff mode. */
     public static void onBeforeMainPassExecute() {
         VoxelCClientRuntime rt = activeRuntime;
         if (rt != null) {
@@ -62,6 +65,7 @@ public final class ClientFrameLifecycleBridge {
         }
     }
 
+    /** Executes VoxelC compute dispatch after Vanilla framegraph completion during {@code F10} Diff View. */
     public static void onAfterFrameGraphExecute() {
         VoxelCClientRuntime rt = activeRuntime;
         if (rt != null) {
@@ -69,6 +73,7 @@ public final class ClientFrameLifecycleBridge {
         }
     }
 
+    /** Unbinds the active runtime and tears down GPU resources when {@code LevelRenderer} closes. */
     public static void onRendererClose() {
         VoxelCClientRuntime rt = activeRuntime;
         if (rt != null) {
@@ -77,6 +82,7 @@ public final class ClientFrameLifecycleBridge {
         }
     }
 
+    /** Forwards entry into {@code GameRenderer.renderLevel}. */
     public static void onBeginWorldRender() {
         VoxelCClientRuntime rt = activeRuntime;
         if (rt != null) {
@@ -84,6 +90,7 @@ public final class ClientFrameLifecycleBridge {
         }
     }
 
+    /** Ensures fail-safe teardown of any active Stream 2 dynamic capture at world-render exit. */
     public static void onEndWorldRender() {
         VoxelCClientRuntime rt = activeRuntime;
         if (rt != null) {
@@ -91,6 +98,7 @@ public final class ClientFrameLifecycleBridge {
         }
     }
 
+    /** Captures and returns the active level projection matrix without allocating inside the Mixin. */
     public static Matrix4f captureLevelProjectionMatrix(Matrix4f projection) {
         VoxelCClientRuntime rt = activeRuntime;
         if (rt != null) {
@@ -99,6 +107,7 @@ public final class ClientFrameLifecycleBridge {
         return projection;
     }
 
+    /** Captures and returns the first-person 3D HUD projection provider. */
     public static Projection captureHudProjection(Projection projection) {
         VoxelCClientRuntime rt = activeRuntime;
         if (rt != null) {
@@ -107,6 +116,7 @@ public final class ClientFrameLifecycleBridge {
         return projection;
     }
 
+    /** Opens Stream 2 dynamic capture before {@code GameRenderer.renderItemInHand} draws items. */
     public static void onBeginFirstPersonHand() {
         VoxelCClientRuntime rt = activeRuntime;
         if (rt != null) {
@@ -114,6 +124,7 @@ public final class ClientFrameLifecycleBridge {
         }
     }
 
+    /** Flushes Stream 2 hand capture and executes the isolated hand compute sub-frame. */
     public static void onEndFirstPersonHand() {
         VoxelCClientRuntime rt = activeRuntime;
         if (rt != null) {
@@ -121,11 +132,13 @@ public final class ClientFrameLifecycleBridge {
         }
     }
 
+    /** Returns whether Vanilla world terrain rendering is currently suppressed by VoxelC takeover. */
     public static boolean isVanillaTerrainRenderSuppressed() {
         VoxelCClientRuntime rt = activeRuntime;
         return rt != null && rt.isVanillaTerrainRenderSuppressed();
     }
 
+    /** Evicts unloaded chunk column entries from VoxelC's mesher queues and GPU arena. */
     public static void onChunkUnload(LevelChunk chunk) {
         VoxelCClientRuntime rt = activeRuntime;
         if (rt != null && chunk != null) {
@@ -133,6 +146,7 @@ public final class ClientFrameLifecycleBridge {
         }
     }
 
+    /** Resets VoxelC world/GPU state on client world teardown or disconnect. */
     public static void onWorldUnload() {
         VoxelCClientRuntime rt = activeRuntime;
         if (rt != null) {
@@ -140,6 +154,7 @@ public final class ClientFrameLifecycleBridge {
         }
     }
 
+    /** Synchronously resets VoxelC GPU state upon {@code GameRenderer.resetData} or level change. */
     public static void onClientLevelChanged(net.minecraft.client.multiplayer.ClientLevel level) {
         VoxelCClientRuntime rt = activeRuntime;
         if (rt != null) {
@@ -147,6 +162,7 @@ public final class ClientFrameLifecycleBridge {
         }
     }
 
+    /** Appends VoxelC telemetry lines to the right-hand F3 debug overlay column. */
     public static void appendRightF3Lines(List<String> lines, boolean left, ToIntFunction<String> fontWidth) {
         VoxelCClientRuntime rt = activeRuntime;
         if (rt != null && !left && lines != null) {
@@ -154,6 +170,7 @@ public final class ClientFrameLifecycleBridge {
         }
     }
 
+    /** Intercepts Vanilla particle submissions into Stream 2 and inserts a placeholder group when captured. */
     public static boolean captureParticles(
             List<QuadParticleFeatureRenderer.Submit> submits,
             List<?> groups
@@ -168,21 +185,25 @@ public final class ClientFrameLifecycleBridge {
         return false;
     }
 
+    /** Returns {@code true} when a particle group slot was replaced by a Stream 2 capture sentinel. */
     public static boolean shouldSkipParticleGroup(List<?> groups, int groupIndex) {
         return groupIndex < 0 || groupIndex >= groups.size() || groups.get(groupIndex) == null;
     }
 
+    /** Returns a Stream 2 capturing consumer when Vanilla feature rendering is suppressed, else {@code null}. */
     public static VertexConsumer tryCaptureSuppressed(FeatureRenderer<?> renderer, RenderType renderType) {
         VoxelCClientRuntime rt = activeRuntime;
         return rt != null ? rt.tryCaptureSuppressed(renderer, renderType) : null;
     }
 
+    /** Wraps {@code original} in a Stream 2 tee consumer when active (used during {@code F10} Diff View). */
     public static VertexConsumer wrapTeeIfActive(
             FeatureRenderer<?> renderer, RenderType renderType, VertexConsumer original) {
         VoxelCClientRuntime rt = activeRuntime;
         return rt != null ? rt.wrapTeeIfActive(renderer, renderType, original) : original;
     }
 
+    /** Finalizes and resets the current Stream 2 dynamic capture batch at batch-submission exit. */
     public static void flushDynamicBatch() {
         VoxelCClientRuntime rt = activeRuntime;
         if (rt != null) {
@@ -190,6 +211,7 @@ public final class ClientFrameLifecycleBridge {
         }
     }
 
+    /** Enqueues a Vanilla section compile into VoxelC and optionally short-circuits Vanilla mesh output. */
     public static void onSectionCompile(
             SectionPos sectionPos,
             RenderSectionRegion region,

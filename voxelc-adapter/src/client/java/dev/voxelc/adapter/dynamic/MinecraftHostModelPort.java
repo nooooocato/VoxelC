@@ -14,6 +14,7 @@ public final class MinecraftHostModelPort implements HostModelPort {
     private final IntSupplier materialVersionSupplier;
     private final Runnable resourceReloadAction;
 
+    /** Creates a {@link HostModelPort} delegating dynamic Stream 2 capture and reload events. */
     public MinecraftHostModelPort(
             DynamicCollectionController collectionController,
             IntSupplier materialVersionSupplier,

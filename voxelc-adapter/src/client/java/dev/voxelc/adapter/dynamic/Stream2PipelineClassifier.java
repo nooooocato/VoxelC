@@ -47,6 +47,14 @@ public final class Stream2PipelineClassifier {
     /**
      * Pure classification of a dynamic batch's shading &amp; rasterization parameters derived
      * directly from {@link RenderPipeline} and {@link PreparedRenderType} texture bindings.
+     *
+     * @param renderLayer     target Stream 2 render layer ({@code LAYER_OPAQUE / CUTOUT / TRANSLUCENT})
+     * @param alphaCutoffMode encoded alpha test cutoff mode
+     * @param doubleSided     whether back-face culling is disabled
+     * @param disableDirShade whether cardinal directional lighting is bypassed
+     * @param forceFullBright whether lightmap sampling is overridden to full brightness
+     * @param textureSlot     bound bindless {@code Sampler0} texture slot
+     * @param depthBiasTier   layering / polygon-offset depth bias tier
      */
     public record BatchConfig(
             int renderLayer,
@@ -308,38 +316,36 @@ public final class Stream2PipelineClassifier {
         RenderSetup setup = ((RenderTypeAccessor) (Object) renderType).voxelc$getState();
         SamplerCache samplerCache = RenderSystem.getSamplerCache();
         GpuTextureView lightmapView = mc.gameRenderer.levelLightmap();
-        OverlayTextureWrapper: {
-            var overlayTex = mc.gameRenderer.overlayTexture();
-            GpuTextureView overlayView = overlayTex != null ? overlayTex.getTextureView() : null;
-            if (setup == null || samplerCache == null || lightmapView == null || overlayView == null) {
-                return -1;
-            }
-            List<PreparedRenderType.Texture> prepared = setup.prepareTextures(
-                    mc.getTextureManager(), samplerCache, overlayView, lightmapView);
-            if (prepared == null || prepared.isEmpty()) {
-                return -1;
-            }
-            List<DynamicTextureResolver.SamplerBinding> bindings = new ArrayList<>(prepared.size());
-            boolean foundSampler0 = false;
-            for (PreparedRenderType.Texture tex : prepared) {
-                if (tex == null || tex.name() == null) {
-                    continue;
-                }
-                long viewHandle = RenderpearlHandleUnwrapper.unwrapView(tex.textureView());
-                long samplerHandle = RenderpearlHandleUnwrapper.unwrapSampler(tex.sampler());
-                if (DynamicTextureResolver.SAMPLER_0_NAME.equals(tex.name())) {
-                    if (viewHandle == 0L || samplerHandle == 0L) {
-                        return -1;
-                    }
-                    foundSampler0 = true;
-                }
-                String key = tex.name() + "@" + Long.toHexString(viewHandle) + ":" + Long.toHexString(samplerHandle);
-                bindings.add(new DynamicTextureResolver.SamplerBinding(tex.name(), key, viewHandle, samplerHandle));
-            }
-            if (!foundSampler0) {
-                return -1;
-            }
-            return sync.dynamicTextureResolver().resolveSampler0Slot(bindings);
+        var overlayTex = mc.gameRenderer.overlayTexture();
+        GpuTextureView overlayView = overlayTex != null ? overlayTex.getTextureView() : null;
+        if (setup == null || samplerCache == null || lightmapView == null || overlayView == null) {
+            return -1;
         }
+        List<PreparedRenderType.Texture> prepared = setup.prepareTextures(
+                mc.getTextureManager(), samplerCache, overlayView, lightmapView);
+        if (prepared == null || prepared.isEmpty()) {
+            return -1;
+        }
+        List<DynamicTextureResolver.SamplerBinding> bindings = new ArrayList<>(prepared.size());
+        boolean foundSampler0 = false;
+        for (PreparedRenderType.Texture tex : prepared) {
+            if (tex == null || tex.name() == null) {
+                continue;
+            }
+            long viewHandle = RenderpearlHandleUnwrapper.unwrapView(tex.textureView());
+            long samplerHandle = RenderpearlHandleUnwrapper.unwrapSampler(tex.sampler());
+            if (DynamicTextureResolver.SAMPLER_0_NAME.equals(tex.name())) {
+                if (viewHandle == 0L || samplerHandle == 0L) {
+                    return -1;
+                }
+                foundSampler0 = true;
+            }
+            String key = tex.name() + "@" + Long.toHexString(viewHandle) + ":" + Long.toHexString(samplerHandle);
+            bindings.add(new DynamicTextureResolver.SamplerBinding(tex.name(), key, viewHandle, samplerHandle));
+        }
+        if (!foundSampler0) {
+            return -1;
+        }
+        return sync.dynamicTextureResolver().resolveSampler0Slot(bindings);
     }
 }

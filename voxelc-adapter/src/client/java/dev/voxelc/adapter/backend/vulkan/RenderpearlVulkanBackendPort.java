@@ -36,7 +36,15 @@ public final class RenderpearlVulkanBackendPort implements VulkanHostGraphicsPor
 
     private static final Logger LOGGER = LoggerFactory.getLogger("voxelc");
 
-    /** Immutable outcome of lazy hardware probing and capability evaluation. */
+    /**
+     * Immutable outcome of lazy hardware probing and capability evaluation.
+     *
+     * @param decision         evaluated backend capability decision
+     * @param hardwareSnapshot probed GPU hardware snapshot
+     * @param solvedParameters solved adaptive parameters when probing succeeded
+     * @param minSubgroupSize  minimum Vulkan subgroup size reported by the physical device
+     * @param maxSubgroupSize  maximum Vulkan subgroup size reported by the physical device
+     */
     public record ProbeResult(
             CapabilityEvaluator.CapabilityDecision decision,
             HardwareSnapshot hardwareSnapshot,
@@ -44,12 +52,14 @@ public final class RenderpearlVulkanBackendPort implements VulkanHostGraphicsPor
             int minSubgroupSize,
             int maxSubgroupSize
     ) {
+        /** Validates non-null components on {@link ProbeResult}. */
         public ProbeResult {
             Objects.requireNonNull(decision, "decision");
             Objects.requireNonNull(hardwareSnapshot, "hardwareSnapshot");
             Objects.requireNonNull(solvedParameters, "solvedParameters");
         }
 
+        /** Constructs a {@link ProbeResult} defaulting subgroup size bounds to {@code 32}. */
         public ProbeResult(
                 CapabilityEvaluator.CapabilityDecision decision,
                 HardwareSnapshot hardwareSnapshot,
@@ -61,32 +71,42 @@ public final class RenderpearlVulkanBackendPort implements VulkanHostGraphicsPor
 
     /** Low-level backend probe source decoupled from live RenderSystem singletons for headless tests. */
     public interface BackendProbeSource {
+        /** Returns whether a Vulkan device backend is currently active. */
         boolean isVulkanBackendActive();
 
+        /** Returns the native {@code VkPhysicalDevice} handle, or {@code 0L}. */
         long physicalDeviceHandle();
 
+        /** Returns the native {@code VkDevice} handle, or {@code 0L}. */
         long deviceHandle();
 
+        /** Returns the active frame {@code VkCommandBuffer} handle, or {@code 0L}. */
         long currentCommandBufferHandle();
 
+        /** Returns the set of enabled Vulkan extension and feature names. */
         Set<String> enabledFeatures();
 
+        /** Returns the parsed Renderpearl {@link FeatureSet}, if available. */
         default Optional<FeatureSet> enabledFeatureSet() {
             return Optional.empty();
         }
 
+        /** Returns the live LWJGL {@link VkPhysicalDevice}, or {@code null}. */
         default VkPhysicalDevice vkPhysicalDevice() {
             return null;
         }
 
+        /** Returns the live LWJGL {@link VkDevice}, or {@code null}. */
         default VkDevice vkDevice() {
             return null;
         }
 
+        /** Returns the live LWJGL {@link VkCommandBuffer}, or {@code null}. */
         default VkCommandBuffer currentVkCommandBuffer() {
             return null;
         }
 
+        /** Probes physical device properties and limits for capability evaluation. */
         Optional<VulkanPhysicalDeviceInfo> probeVulkanPhysicalDevice(
                 boolean shaderInt64,
                 boolean shaderBufferInt64Atomics,
@@ -95,6 +115,7 @@ public final class RenderpearlVulkanBackendPort implements VulkanHostGraphicsPor
                 boolean subgroupSizeControl
         );
 
+        /** Probes available OpenCL GPU devices for secondary hardware matching. */
         default List<OpenClDeviceInfo> probeOpenClDevices() {
             return OpenClDeviceProber.probeGpuDevices();
         }
@@ -140,6 +161,7 @@ public final class RenderpearlVulkanBackendPort implements VulkanHostGraphicsPor
         this(source, () -> null);
     }
 
+    /** Creates a backend port with an injected probe source and main render-target supplier. */
     public RenderpearlVulkanBackendPort(
             BackendProbeSource source,
             Supplier<RenderTarget> mainTargetSupplier

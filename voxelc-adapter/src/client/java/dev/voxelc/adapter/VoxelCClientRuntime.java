@@ -328,20 +328,34 @@ public final class VoxelCClientRuntime implements AutoCloseable {
         }
     }
 
+    /** Returns the active terrain configuration. */
     public TerrainConfig config() { return config; }
+    /** Returns the client debug mode and toggle controller. */
     public VoxelCControlController controller() { return controller; }
+    /** Returns the host graphics port. */
     public HostGraphicsPort graphicsPort() { return graphicsPort; }
+    /** Returns the Minecraft {@link dev.voxelc.api.host.HostClientPort} implementation. */
     public MinecraftHostClientPort hostClientPort() { return hostClientPort; }
+    /** Returns the Minecraft {@link dev.voxelc.api.host.HostWorldPort} implementation. */
     public MinecraftHostWorldPort hostWorldPort() { return hostWorldPort; }
+    /** Returns the Minecraft {@link dev.voxelc.api.host.HostModelPort} implementation. */
     public MinecraftHostModelPort hostModelPort() { return hostModelPort; }
+    /** Returns the dual-lane background terrain coordinator. */
     public TerrainCoordinator terrainCoordinator() { return terrainCoordinator; }
+    /** Returns the per-frame camera/projection extractor. */
     public RenderpearlCameraExtractor cameraExtractor() { return cameraExtractor; }
+    /** Returns the per-frame sky and cloud extractor. */
     public SkyAndCloudExtractor skyAndCloudExtractor() { return skyAndCloudExtractor; }
+    /** Returns the Vanilla section-compile hook tracker. */
     public SectionCompileHooks sectionCompileHooks() { return sectionCompileHooks; }
+    /** Returns the Stream 2 dynamic capture FSM session. */
     public DynamicFrameCaptureSession dynamicCaptureSession() { return dynamicCaptureSession; }
+    /** Returns the live compute frame renderer. */
     public VoxelCLiveRenderer liveRenderer() { return liveRenderer; }
+    /** Returns the ordered Fabric lifecycle and resource reload coordinator. */
     public ClientResourceReloadCoordinator reloadCoordinator() { return reloadCoordinator; }
 
+    /** Pre-warms shaders once the Vulkan backend becomes active and polls hotkeys on client tick. */
     public void onClientTick(Minecraft client) {
         if (closed) {
             return;
@@ -352,6 +366,7 @@ public final class VoxelCClientRuntime implements AutoCloseable {
         }
     }
 
+    /** Captures camera/sky state and opens Stream 2 dynamic world-3D capture before level rendering. */
     public void onBeforeLevelRender(
             LevelRenderState levelRenderState,
             CameraRenderState cameraRenderState,
@@ -369,6 +384,7 @@ public final class VoxelCClientRuntime implements AutoCloseable {
                 isVanillaTerrainRenderSuppressed(), hostClientPort.isWindowIconified());
     }
 
+    /** Flushes Stream 2 capture and dispatches VoxelC world rendering before Vanilla's main pass. */
     public void onBeforeMainPassExecute() {
         if (!closed && !isDiffCompareActive()) {
             liveRenderer.finishDynamicWorld3DCapture();
@@ -376,6 +392,7 @@ public final class VoxelCClientRuntime implements AutoCloseable {
         }
     }
 
+    /** Flushes Stream 2 capture and executes VoxelC after Vanilla's framegraph during Diff View. */
     public void onAfterFrameGraphExecute() {
         if (!closed && isDiffCompareActive()) {
             liveRenderer.finishDynamicWorld3DCapture();
@@ -387,58 +404,70 @@ public final class VoxelCClientRuntime implements AutoCloseable {
         liveRenderer.onLevelRenderFrame(hostClientPort.viewportWidth(), hostClientPort.viewportHeight());
     }
 
+    /** Handles world render pass entry. */
     public void onBeginWorldRender() {
         // World render entry hook (paired with onEndWorldRender teardown).
     }
 
+    /** Aborts any unclosed Stream 2 capture when world rendering exits. */
     public void onEndWorldRender() {
         liveRenderer.endDynamicFrameOrAbort();
     }
 
+    /** Records the latest level projection matrix for Reversed-Z camera extraction. */
     public void captureLevelProjectionMatrix(Matrix4f projection) {
         cameraExtractor.captureProjectionMatrix(projection);
     }
 
+    /** Records the latest 3D HUD projection matrix for first-person hand rendering. */
     public void captureHudProjection(Projection projection) {
         cameraExtractor.captureHudProjection(projection);
     }
 
+    /** Opens Stream 2 capture for first-person hand rendering. */
     public void onBeginFirstPersonHand() {
         if (!closed) {
             liveRenderer.beginFirstPersonHand(isVanillaHandRenderSuppressed(), isDiffCompareActive());
         }
     }
 
+    /** Finishes Stream 2 hand capture and executes the isolated hand compute sub-frame. */
     public void onEndFirstPersonHand() {
         if (!closed) {
             liveRenderer.endFirstPersonHand();
         }
     }
 
+    /** Evicts an unloaded chunk column from VoxelC's queues, arena, and compile tracking. */
     public void onChunkUnload(int chunkX, int chunkZ) {
         if (!closed) {
             liveRenderer.onChunkUnload(chunkX, chunkZ);
         }
     }
 
+    /** Tears down per-world GPU/sky/camera state when leaving or resetting a world. */
     public void onWorldUnload() {
         if (!closed) {
             reloadCoordinator.onWorldUnload();
         }
     }
 
+    /** Synchronously resets GPU state when Minecraft switches or clears the client level. */
     public void onClientLevelChanged(net.minecraft.client.multiplayer.ClientLevel level) {
         onWorldUnload();
     }
 
+    /** Closes runtime resources when Vanilla's level renderer closes. */
     public void onRendererClose() {
         close();
     }
 
+    /** Returns whether {@code F10} Diff View comparison mode is active. */
     public boolean isDiffCompareActive() {
         return VoxelCClientMod.isDiffCompareActive(controller.viewMode(), config);
     }
 
+    /** Returns whether Vanilla terrain rendering should currently be suppressed. */
     public boolean isVanillaTerrainRenderSuppressed() {
         if (closed || !liveRenderer.isTerrainReadyForTakeover()) {
             return false;
@@ -449,14 +478,17 @@ public final class VoxelCClientRuntime implements AutoCloseable {
         return controller.isVanillaSuppressionEffective();
     }
 
+    /** Returns whether Vanilla sky/cloud passes should be suppressed in shaded modes. */
     public boolean isGpuSkyCloudsSuppressed() {
         return controller.viewMode().isShaded() && isVanillaTerrainRenderSuppressed();
     }
 
+    /** Returns whether Vanilla first-person hand drawing should be suppressed. */
     public boolean isVanillaHandRenderSuppressed() {
         return controller.viewMode().isEnabled() && isVanillaTerrainRenderSuppressed();
     }
 
+    /** Formats and appends VoxelC compact F3 lines to the right-hand debug column. */
     public void appendRightF3Lines(List<String> rightColumnLines, ToIntFunction<String> fontWidth) {
         Objects.requireNonNull(rightColumnLines, "rightColumnLines");
         Objects.requireNonNull(fontWidth, "fontWidth");
@@ -473,31 +505,38 @@ public final class VoxelCClientRuntime implements AutoCloseable {
         return CompactF3HudFormatter.buildHudLines(snapshot, config.detailedF3Mode());
     }
 
+    /** Records a Vanilla section compile event and schedules extraction on VoxelC workers. */
     public void onSectionCompile(SectionPos sectionPos, RenderSectionRegion region) {
         sectionCompileHooks.onSectionCompile(sectionPos, region);
     }
 
+    /** Returns whether Vanilla section mesh compilation should return empty results. */
     public boolean isVanillaCompileShortCircuited() {
         return sectionCompileHooks.isVanillaCompileShortCircuited();
     }
 
+    /** Builds empty Vanilla section compile results while still tracking visibility for occlusion recovery. */
     public SectionCompiler.Results compileLightweightResults(SectionPos sectionPos, RenderSectionRegion region) {
         return sectionCompileHooks.compileLightweightResults(sectionPos, region);
     }
 
+    /** Captures quad particle submissions into Stream 2 if active. */
     public boolean captureParticles(List<QuadParticleFeatureRenderer.Submit> submits) {
         return dynamicCaptureSession.captureParticles(submits);
     }
 
+    /** Returns a Stream 2 suppressing consumer for {@code renderer}/{@code renderType}, or {@code null}. */
     public VertexConsumer tryCaptureSuppressed(FeatureRenderer<?> renderer, RenderType renderType) {
         return dynamicCaptureSession.tryCaptureSuppressed(renderer, renderType);
     }
 
+    /** Wraps {@code original} in a Stream 2 tee consumer when tee capture is active. */
     public VertexConsumer wrapTeeIfActive(
             FeatureRenderer<?> renderer, RenderType renderType, VertexConsumer original) {
         return dynamicCaptureSession.wrapTeeIfActive(renderer, renderType, original);
     }
 
+    /** Flushes the active Stream 2 dynamic batch consumer. */
     public void flushDynamicBatch() {
         dynamicCaptureSession.flushCurrentBatch();
     }

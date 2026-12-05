@@ -69,6 +69,7 @@ final class SectionExtractionWorkers {
             int sectionZ,
             long capturedEpoch,
             long capturedSeq,
+            long compileStartNanos,
             Supplier<SubchunkExtractor.ExtractedSection> task,
             LongSupplier worldEpoch,
             BooleanSupplier closed,
@@ -76,7 +77,7 @@ final class SectionExtractionWorkers {
     ) {
         uploadQueues.incrementTracked(new TerrainCoordinator.SectionCoordKey(sectionX, sectionY, sectionZ));
         executeAndPackIfCurrent(
-                sectionX, sectionY, sectionZ, capturedEpoch, capturedSeq, false, task,
+                sectionX, sectionY, sectionZ, capturedEpoch, capturedSeq, compileStartNanos, false, task,
                 worldEpoch, closed, uploadQueues, null, uploadQueues::addSyncUpload);
     }
 
@@ -86,6 +87,7 @@ final class SectionExtractionWorkers {
             int sectionZ,
             long capturedEpoch,
             long capturedSeq,
+            long compileStartNanos,
             Supplier<SubchunkExtractor.ExtractedSection> task,
             LongSupplier worldEpoch,
             BooleanSupplier closed,
@@ -97,7 +99,7 @@ final class SectionExtractionWorkers {
         CompletableFuture.runAsync(() -> {
             try {
                 executeAndPackIfCurrent(
-                        sectionX, sectionY, sectionZ, capturedEpoch, capturedSeq, true, task,
+                        sectionX, sectionY, sectionZ, capturedEpoch, capturedSeq, compileStartNanos, true, task,
                         worldEpoch, closed, uploadQueues, priorityQueue, uploadQueues::addPriorityUpload);
             } finally {
                 priorityInFlightCount.decrementAndGet();
@@ -111,6 +113,7 @@ final class SectionExtractionWorkers {
             int sectionZ,
             long capturedEpoch,
             long capturedSeq,
+            long compileStartNanos,
             Supplier<SubchunkExtractor.ExtractedSection> task,
             LongSupplier worldEpoch,
             BooleanSupplier closed,
@@ -122,7 +125,7 @@ final class SectionExtractionWorkers {
         CompletableFuture.runAsync(() -> {
             try {
                 executeAndPackIfCurrent(
-                        sectionX, sectionY, sectionZ, capturedEpoch, capturedSeq, true, task,
+                        sectionX, sectionY, sectionZ, capturedEpoch, capturedSeq, compileStartNanos, true, task,
                         worldEpoch, closed, uploadQueues, priorityQueue, uploadQueues::addBackgroundUpload);
             } finally {
                 inFlightCount.decrementAndGet();
@@ -142,6 +145,7 @@ final class SectionExtractionWorkers {
             int sectionZ,
             long capturedEpoch,
             long capturedSeq,
+            long compileStartNanos,
             boolean checkStaleDistance,
             Supplier<SubchunkExtractor.ExtractedSection> task,
             LongSupplier worldEpoch,
@@ -174,7 +178,7 @@ final class SectionExtractionWorkers {
                 return;
             }
             uploadSink.accept(new TerrainCoordinator.CompletedSection(
-                    sectionX, sectionY, sectionZ, capturedEpoch, capturedSeq, null, packed));
+                    sectionX, sectionY, sectionZ, capturedEpoch, capturedSeq, compileStartNanos, null, packed));
             queuedForUpload = true;
         } finally {
             if (!queuedForUpload) {

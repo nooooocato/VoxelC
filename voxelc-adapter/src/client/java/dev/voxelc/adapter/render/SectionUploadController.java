@@ -11,8 +11,10 @@ import dev.voxelc.core.vulkan.compute.SectionFrustumCuller;
 import dev.voxelc.core.vulkan.runtime.VmaVulkanRuntime;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
+import java.util.Objects;
 import java.util.function.Consumer;
 import java.util.function.LongSupplier;
+import net.minecraft.client.Minecraft;
 import net.minecraft.core.SectionPos;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -28,15 +30,41 @@ final class SectionUploadController {
     static final long DEFAULT_UPLOAD_TIME_BUDGET_NANOS = 2_000_000L;
     static final double DEFAULT_STAGING_WATERMARK_RATIO = 0.75;
 
+    /** Callback notifying Minecraft's renderer to retire {@code TransientBlock}s replaced by a compiled section. */
+    @FunctionalInterface
+    interface TransientBlockRemovalNotifier {
+        void removeTransientBlocksInSection(long sectionNode, long compileStartNanos);
+    }
+
     private final SectionCompileHooks sectionCompileHooks;
+    private final TransientBlockRemovalNotifier transientBlockRemovalNotifier;
     private boolean loggedFirstSectionUpload;
 
     SectionUploadController() {
-        this(new SectionCompileHooks());
+        this(new SectionCompileHooks(), SectionUploadController::removeLiveTransientBlocks);
     }
 
     SectionUploadController(SectionCompileHooks sectionCompileHooks) {
+        this(sectionCompileHooks, SectionUploadController::removeLiveTransientBlocks);
+    }
+
+    SectionUploadController(
+            SectionCompileHooks sectionCompileHooks,
+            TransientBlockRemovalNotifier transientBlockRemovalNotifier) {
         this.sectionCompileHooks = sectionCompileHooks;
+        this.transientBlockRemovalNotifier = Objects.requireNonNull(
+                transientBlockRemovalNotifier, "transientBlockRemovalNotifier");
+    }
+
+    private static void removeLiveTransientBlocks(long sectionNode, long compileStartNanos) {
+        try {
+            Minecraft mc = Minecraft.getInstance();
+            if (mc != null && mc.levelRenderer != null) {
+                mc.levelRenderer.removeTransientBlocksInSection(sectionNode, compileStartNanos);
+            }
+        } catch (Throwable _) {
+            // Headless unit test without live Minecraft client/LevelRenderer.
+        }
     }
 
     void resetFirstUploadLog() {
@@ -196,18 +224,21 @@ final class SectionUploadController {
 
         VmaRegionArena.SectionKey sectionKey =
                 new VmaRegionArena.SectionKey(sec.sectionX(), sec.sectionY(), sec.sectionZ());
+        long sectionNode = SectionPos.asLong(sec.sectionX(), sec.sectionY(), sec.sectionZ());
+        long compileStartNanos = sec.compileStartNanos();
         boolean hasRenderableQuads = voxelQuadCount > 0 || generalQuadCount > 0;
         if (sectionCompileHooks != null) {
-            sectionCompileHooks.markSectionNonEmpty(
-                    SectionPos.asLong(sec.sectionX(), sec.sectionY(), sec.sectionZ()),
-                    hasRenderableQuads);
+            sectionCompileHooks.markSectionNonEmpty(sectionNode, hasRenderableQuads);
         }
         if (!hasRenderableQuads) {
             arena.recordEmptySection(sectionKey, visibilityMask);
+            if (compileStartNanos > 0L) {
+                transientBlockRemovalNotifier.removeTransientBlocksInSection(sectionNode, compileStartNanos);
+            }
             return false;
         }
 
-        return arena.uploadSection(new SectionUploadPayload(
+        boolean uploaded = arena.uploadSection(new SectionUploadPayload(
                 sectionKey,
                 voxelBuf, voxelQuadCount,
                 generalBuf, sidecarBuf, generalQuadCount,
@@ -223,6 +254,10 @@ final class SectionUploadController {
                 packed.stream1Bounds(),
                 packed.stream0Hints()
         )) != null;
+        if (uploaded && compileStartNanos > 0L) {
+            transientBlockRemovalNotifier.removeTransientBlocksInSection(sectionNode, compileStartNanos);
+        }
+        return uploaded;
     }
 
     static int chebyshevDistXz(VmaRegionArena.SectionKey key, int camSecX, int camSecZ) {

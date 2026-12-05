@@ -197,6 +197,10 @@ final class VoxelCGpuBridge implements AutoCloseable {
         retiredPipelines.drainExpired(frameIndex);
     }
 
+    boolean isArenaReady() {
+        return arena != null && runtime != null && !closed;
+    }
+
     /**
      * Drains up to {@code maxUploads} completed section extractions from {@code coordinator} using
      * a dual budget ({@code 2.0 ms} frame time + {@code 75%} staging slab watermark, with at least

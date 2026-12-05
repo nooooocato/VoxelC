@@ -64,6 +64,7 @@ public final class TerrainCoordinator implements AutoCloseable {
             int sectionZ,
             long epoch,
             long seq,
+            long compileStartNanos,
             SubchunkExtractor.ExtractedSection extracted,
             BackgroundSectionPacker.PackedSectionPayload packed
     ) {
@@ -78,10 +79,22 @@ public final class TerrainCoordinator implements AutoCloseable {
                 int sectionY,
                 int sectionZ,
                 long epoch,
+                long seq,
                 SubchunkExtractor.ExtractedSection extracted,
                 BackgroundSectionPacker.PackedSectionPayload packed
         ) {
-            this(sectionX, sectionY, sectionZ, epoch, 0L, extracted, packed);
+            this(sectionX, sectionY, sectionZ, epoch, seq, 0L, extracted, packed);
+        }
+
+        public CompletedSection(
+                int sectionX,
+                int sectionY,
+                int sectionZ,
+                long epoch,
+                SubchunkExtractor.ExtractedSection extracted,
+                BackgroundSectionPacker.PackedSectionPayload packed
+        ) {
+            this(sectionX, sectionY, sectionZ, epoch, 0L, 0L, extracted, packed);
         }
 
         public CompletedSection(
@@ -91,7 +104,7 @@ public final class TerrainCoordinator implements AutoCloseable {
                 long epoch,
                 SubchunkExtractor.ExtractedSection extracted
         ) {
-            this(sectionX, sectionY, sectionZ, epoch, 0L, extracted, null);
+            this(sectionX, sectionY, sectionZ, epoch, 0L, 0L, extracted, null);
         }
     }
 
@@ -114,8 +127,19 @@ public final class TerrainCoordinator implements AutoCloseable {
             int sectionZ,
             long epoch,
             long seq,
+            long compileStartNanos,
             Supplier<SubchunkExtractor.ExtractedSection> task
     ) {
+        QueuedSection(
+                int sectionX,
+                int sectionY,
+                int sectionZ,
+                long epoch,
+                long seq,
+                Supplier<SubchunkExtractor.ExtractedSection> task
+        ) {
+            this(sectionX, sectionY, sectionZ, epoch, seq, 0L, task);
+        }
     }
 
     private final long maxPendingUploadBytes;
@@ -287,6 +311,21 @@ public final class TerrainCoordinator implements AutoCloseable {
             boolean highPriority,
             Supplier<SubchunkExtractor.ExtractedSection> task
     ) {
+        enqueueSection(sectionX, sectionY, sectionZ, highPriority, 0L, task);
+    }
+
+    /**
+     * Enqueues a section extraction job with the captured Vanilla compile start timestamp ({@code Util.getNanos()})
+     * for {@code TransientBlock} eviction once uploaded to GPU.
+     */
+    public void enqueueSection(
+            int sectionX,
+            int sectionY,
+            int sectionZ,
+            boolean highPriority,
+            long compileStartNanos,
+            Supplier<SubchunkExtractor.ExtractedSection> task
+    ) {
         Objects.requireNonNull(task, "task");
         if (closed) {
             return;
@@ -300,12 +339,12 @@ public final class TerrainCoordinator implements AutoCloseable {
             }
             long seq = uploadQueues.assignSectionSeq(key);
             workers.submitPrioritySection(
-                    sectionX, sectionY, sectionZ, epoch, seq, task,
+                    sectionX, sectionY, sectionZ, epoch, seq, compileStartNanos, task,
                     worldEpoch::get, () -> closed, uploadQueues, priorityQueue);
             return;
         }
         long seq = uploadQueues.assignSectionSeq(key);
-        QueuedSection entry = new QueuedSection(sectionX, sectionY, sectionZ, epoch, seq, task);
+        QueuedSection entry = new QueuedSection(sectionX, sectionY, sectionZ, epoch, seq, compileStartNanos, task);
         priorityQueue.enqueue(entry, uploadQueues::incrementTracked);
         pumpQueuedSections();
     }
@@ -321,6 +360,20 @@ public final class TerrainCoordinator implements AutoCloseable {
             int sectionZ,
             Supplier<SubchunkExtractor.ExtractedSection> task
     ) {
+        enqueueSectionSync(sectionX, sectionY, sectionZ, 0L, task);
+    }
+
+    /**
+     * Synchronously extracts and packs an immediate render-thread section update carrying the
+     * captured {@code compileStartNanos} timestamp for {@code TransientBlock} eviction.
+     */
+    public void enqueueSectionSync(
+            int sectionX,
+            int sectionY,
+            int sectionZ,
+            long compileStartNanos,
+            Supplier<SubchunkExtractor.ExtractedSection> task
+    ) {
         Objects.requireNonNull(task, "task");
         if (closed) {
             return;
@@ -333,7 +386,7 @@ public final class TerrainCoordinator implements AutoCloseable {
         long capturedEpoch = worldEpoch.get();
         long capturedSeq = uploadQueues.assignSectionSeq(key);
         workers.runSyncExtractAndPack(
-                sectionX, sectionY, sectionZ, capturedEpoch, capturedSeq, task,
+                sectionX, sectionY, sectionZ, capturedEpoch, capturedSeq, compileStartNanos, task,
                 worldEpoch::get, () -> closed, uploadQueues);
     }
 
@@ -376,7 +429,7 @@ public final class TerrainCoordinator implements AutoCloseable {
                 QueuedSection current = batch.get(i);
                 SubmitResult res = submitSectionWithSeq(
                         current.sectionX(), current.sectionY(), current.sectionZ(),
-                        true, false, current.task(), current.seq());
+                        true, false, current.task(), current.compileStartNanos(), current.seq());
                 if (res == SubmitResult.ACCEPTED) {
                     dispatched++;
                 } else if (res == SubmitResult.REJECTED_IN_FLIGHT_CAP
@@ -416,7 +469,7 @@ public final class TerrainCoordinator implements AutoCloseable {
             boolean inFrustum,
             boolean airOnly,
             Supplier<SubchunkExtractor.ExtractedSection> task) {
-        return submitSectionWithSeq(sectionX, sectionY, sectionZ, inFrustum, airOnly, task, 0L);
+        return submitSectionWithSeq(sectionX, sectionY, sectionZ, inFrustum, airOnly, task, 0L, 0L);
     }
 
     private SubmitResult submitSectionWithSeq(
@@ -426,6 +479,7 @@ public final class TerrainCoordinator implements AutoCloseable {
             boolean inFrustum,
             boolean airOnly,
             Supplier<SubchunkExtractor.ExtractedSection> task,
+            long compileStartNanos,
             long preAssignedSeq) {
         Objects.requireNonNull(task, "task");
         if (closed) {
@@ -452,7 +506,7 @@ public final class TerrainCoordinator implements AutoCloseable {
         long capturedEpoch = worldEpoch.get();
         long capturedSeq = preAssignedSeq > 0L ? preAssignedSeq : uploadQueues.assignSectionSeq(key);
         workers.submitBackgroundSection(
-                sectionX, sectionY, sectionZ, capturedEpoch, capturedSeq, task,
+                sectionX, sectionY, sectionZ, capturedEpoch, capturedSeq, compileStartNanos, task,
                 worldEpoch::get, () -> closed, uploadQueues, priorityQueue, this::pumpQueuedSections);
 
         return SubmitResult.ACCEPTED;

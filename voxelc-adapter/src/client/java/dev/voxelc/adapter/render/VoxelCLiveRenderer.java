@@ -191,6 +191,31 @@ public final class VoxelCLiveRenderer implements AutoCloseable {
     }
 
     /**
+     * Drains ready section uploads and retires matching {@code TransientBlock}s before
+     * {@code LevelRenderer.submitFeatures -> submitTransientBlocks} runs on the current frame.
+     */
+    public void drainPendingSectionsBeforeSubmit() {
+        if (closed || !controller.viewMode().isEnabled() || !gpuBridge.isArenaReady()) {
+            return;
+        }
+        RenderpearlCameraExtractor.CapturedCameraFrame camFrame = cameraExtractor.latestFrame();
+        if (camFrame != null) {
+            terrainCoordinator.updateCameraState(
+                    Math.floorDiv((int) Math.floor(camFrame.camPosX()), 16),
+                    Math.floorDiv((int) Math.floor(camFrame.camPosY()), 16),
+                    Math.floorDiv((int) Math.floor(camFrame.camPosZ()), 16),
+                    camFrame.forwardX(), camFrame.forwardY(), camFrame.forwardZ(),
+                    controller.config().maxFrustumDistance());
+        }
+        int uploadBudget = initialTakeoverReady
+                ? Math.max(controller.config().maxUploadsPerFrame(), 64)
+                : TerrainCoordinator.MAX_PENDING_UPLOADS;
+        gpuBridge.drainAndUploadSections(terrainCoordinator, uploadBudget, frameIndex + 1L, camFrame);
+        residentSections = gpuBridge.residentSections();
+        allocatedQuadSlots = gpuBridge.allocatedQuadSlots();
+    }
+
+    /**
      * Opens the Stream 2 3D world dynamic capture window before Minecraft submits entities,
      * block entities, and particles for the current frame.
      */

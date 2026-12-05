@@ -380,6 +380,7 @@ public final class VoxelCClientRuntime implements AutoCloseable {
         int height = hostClientPort.viewportHeight();
         cameraExtractor.captureFrameState(cameraRenderState, fogColor, width, height);
         skyAndCloudExtractor.captureFrameState(levelRenderState, cameraRenderState, renderSky);
+        liveRenderer.drainPendingSectionsBeforeSubmit();
         liveRenderer.beginDynamicWorld3DCapture(
                 isVanillaTerrainRenderSuppressed(), hostClientPort.isWindowIconified());
     }

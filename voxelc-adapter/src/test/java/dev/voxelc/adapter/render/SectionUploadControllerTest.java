@@ -198,4 +198,86 @@ final class SectionUploadControllerTest {
         assertFalse(SectionMetaLayout.hasUniformLight(variedMeta.lodAndFlags()));
         assertEquals(0, variedMeta.uniformLightAndReserved());
     }
+
+    @Test
+    void notifiesTransientBlockRemovalForBothNonEmptyAndEmptyUploadsWithTimestamp() throws Exception {
+        SubchunkExtractor.BlockClassification solid = new SubchunkExtractor.BlockClassification(
+                true, false, FluidQuadExtractor.FluidKind.NONE, 0f, 1.0f, false, false, 0xFFFFFFFF);
+        SubchunkExtractor.SubchunkSource solidSource = new SubchunkExtractor.SubchunkSource() {
+            @Override public SubchunkExtractor.BlockClassification classify(int x, int y, int z) {
+                return (x == 1 && y == 1 && z == 1) ? solid : SubchunkExtractor.BlockClassification.AIR;
+            }
+            @Override public int samplePackedLight(int x, int y, int z) { return 0xF0; }
+            @Override public SectionSnapshot.FaceMaterial resolveSolidFaceMaterial(
+                    int x, int y, int z, dev.voxelc.core.layout.QuadDirection dir) {
+                return new SectionSnapshot.FaceMaterial(1, 0, false);
+            }
+            @Override public List<SubchunkExtractor.StaticModelQuad> extractStaticModelQuads(int x, int y, int z) {
+                return List.of();
+            }
+            @Override public boolean shouldRenderFluidFace(int x, int y, int z, dev.voxelc.core.layout.QuadDirection dir) {
+                return false;
+            }
+        };
+        SubchunkExtractor.SubchunkSource emptySource = new SubchunkExtractor.SubchunkSource() {
+            @Override public SubchunkExtractor.BlockClassification classify(int x, int y, int z) {
+                return SubchunkExtractor.BlockClassification.AIR;
+            }
+            @Override public int samplePackedLight(int x, int y, int z) { return 0xF0; }
+            @Override public SectionSnapshot.FaceMaterial resolveSolidFaceMaterial(
+                    int x, int y, int z, dev.voxelc.core.layout.QuadDirection dir) {
+                return new SectionSnapshot.FaceMaterial(0, 0, false);
+            }
+            @Override public List<SubchunkExtractor.StaticModelQuad> extractStaticModelQuads(int x, int y, int z) {
+                return List.of();
+            }
+            @Override public boolean shouldRenderFluidFace(int x, int y, int z, dev.voxelc.core.layout.QuadDirection dir) {
+                return false;
+            }
+        };
+        int[] palette = new int[256];
+        Arrays.fill(palette, 0xFFFFFFFF);
+
+        List<long[]> removals = new ArrayList<>();
+        SectionUploadController controller = new SectionUploadController(
+                new dev.voxelc.adapter.world.SectionCompileHooks(),
+                (sectionNode, compileStartNanos) -> removals.add(new long[]{sectionNode, compileStartNanos}));
+
+        RecordingArenaPoolBackend backend = new RecordingArenaPoolBackend();
+        try (VmaRegionArena arena = new VmaRegionArena(backend, 64, 8);
+             TerrainCoordinator coordinator = new TerrainCoordinator(1, 1024L * 1024L, 16)) {
+            long syncStartNs = 123_456_789L;
+            long asyncStartNs = 987_654_321L;
+
+            // 1. Sync non-empty section upload (e.g. falling block landed) -> notifies removal.
+            coordinator.enqueueSectionSync(2, 4, -3, syncStartNs, () -> SubchunkExtractor.extract(solidSource, palette));
+            TerrainCoordinator.CompletedSection syncSec = coordinator.pollSyncUpload();
+            assertEquals(syncStartNs, syncSec.compileStartNanos());
+            assertTrue(controller.uploadCompletedSectionForTest(arena, syncSec, 0, 0, 1L));
+            assertEquals(1, removals.size());
+            assertEquals(net.minecraft.core.SectionPos.asLong(2, 4, -3), removals.get(0)[0]);
+            assertEquals(syncStartNs, removals.get(0)[1]);
+
+            // 2. Async priority empty-section upload (e.g. creative-mode break of sole block) -> still notifies removal!
+            coordinator.enqueueSection(2, 4, -3, true, asyncStartNs, () -> SubchunkExtractor.extract(emptySource, palette));
+            TerrainCoordinator.CompletedSection asyncSec = null;
+            for (int i = 0; i < 100 && asyncSec == null; i++) {
+                asyncSec = coordinator.pollPriorityUpload();
+                if (asyncSec == null) {
+                    Thread.sleep(5);
+                }
+            }
+            assertEquals(asyncStartNs, asyncSec.compileStartNanos());
+            assertFalse(controller.uploadCompletedSectionForTest(arena, asyncSec, 0, 0, 2L));
+            assertEquals(2, removals.size());
+            assertEquals(net.minecraft.core.SectionPos.asLong(2, 4, -3), removals.get(1)[0]);
+            assertEquals(asyncStartNs, removals.get(1)[1]);
+
+            // 3. Zero compileStartNanos must skip transient removal notification.
+            coordinator.enqueueSectionSync(5, 0, 5, 0L, () -> SubchunkExtractor.extract(solidSource, palette));
+            TerrainCoordinator.CompletedSection zeroTsSec = coordinator.pollSyncUpload();
+            assertTrue(controller.uploadCompletedSectionForTest(arena, zeroTsSec, 0, 0, 3L));
+            assertEquals(2, removals.size());
+        }
+    }
 }

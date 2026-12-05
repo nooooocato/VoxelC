@@ -271,6 +271,7 @@ public final class SectionCompileHooks {
             int sx = sectionPos.x();
             int sy = sectionPos.y();
             int sz = sectionPos.z();
+            long compileStartNanos = net.minecraft.util.Util.getNanos();
             boolean onRenderThread = false;
             try {
                 Minecraft mc = Minecraft.getInstance();
@@ -288,10 +289,10 @@ public final class SectionCompileHooks {
                 }
             };
             if (onRenderThread) {
-                terrainCoordinator.enqueueSectionSync(sx, sy, sz, extractor);
+                terrainCoordinator.enqueueSectionSync(sx, sy, sz, compileStartNanos, extractor);
             } else {
                 boolean highPriority = terrainCoordinator.isWithinCameraRadius(sx, sy, sz, 2);
-                terrainCoordinator.enqueueSection(sx, sy, sz, highPriority, extractor);
+                terrainCoordinator.enqueueSection(sx, sy, sz, highPriority, compileStartNanos, extractor);
             }
         });
     }

@@ -18,10 +18,10 @@
 ## Phase 2: 服务端权威世界操控、全状态无损回滚引擎、确定性帧锁、5 展台靶场与三端书签/单步轨迹
 *Goal: 在 `dev.voxelc.adapter.automation` 落地不抖动的确定性相机姿态锁、`IntegratedServer` level-4 权威世界操控（硬禁联机）、覆盖方块/实体/玩家/环境/配置的全状态无损 `UndoSnapshotJournal`、5 展台标准靶场，以及三端互通的书签与单步轨迹回放。*
 
-- [~] Task: 实现确定性 Pose Lock、`WorldPuppetController` 与全状态 `UndoSnapshotJournal`
-  - [ ] 编写失败单测（`UndoSnapshotJournalTest`、`WorldPuppetAuthorityAndLockTest`）：覆盖方块状态 + BlockEntity NBT（重复修改仅留原始态）、测试实体 UUID、玩家位姿/模式/飞行/快捷栏/视角/FOV、世界时间/天气/tick-freeze 与临时 `VoxelCConfig` 覆写的完整逆序幂等回滚；断言联机环境（`singleplayerServer == null`）硬拒绝世界写入；断言 Pose Lock 冻结 `bobView`、`fovEffectScale`、`partialTick` 残余速度与动画 `elapsedSeconds`
-  - [ ] 在 `dev.voxelc.adapter.automation` 实现基于 `IntegratedServer` level-4 权限的 `WorldPuppetController`、客户端渲染侧 Pose/时间确定性锁与全状态 `UndoSnapshotJournal`
-- [ ] Task: 实现确定性 5 展台渲染靶场生成器（`RenderTestbenchBuilder`）与预设书签
+- [x] Task: 实现确定性 Pose Lock、`WorldPuppetController` 与全状态 `UndoSnapshotJournal` 621bd7a
+  - [x] 编写失败单测（`UndoSnapshotJournalTest`、`WorldPuppetAuthorityAndLockTest`）：覆盖方块状态 + BlockEntity NBT（重复修改仅留原始态）、测试实体 UUID、玩家位姿/模式/飞行/快捷栏/视角/FOV、世界时间/天气/tick-freeze 与临时 `VoxelCConfig` 覆写的完整逆序幂等回滚；断言联机环境（`singleplayerServer == null`）硬拒绝世界写入；断言 Pose Lock 冻结 `bobView`、`fovEffectScale`、`partialTick` 残余速度与动画 `elapsedSeconds`
+  - [x] 在 `dev.voxelc.adapter.automation` 实现基于 `IntegratedServer` level-4 权限的 `WorldPuppetController`、客户端渲染侧 Pose/时间确定性锁与全状态 `UndoSnapshotJournal`
+- [~] Task: 实现确定性 5 展台渲染靶场生成器（`RenderTestbenchBuilder`）与预设书签
   - [ ] 编写失败单测（`RenderTestbenchBlueprintTest`）：校验 5 展台确定性相对坐标蓝图（含 Station 1 封闭暗室顶棚、Station 3 冻结态无邻接更新流体防逃逸、回滚前先清流体顺序）、无越界重叠、目标区块强制加载逻辑、全量纳入 `UndoSnapshotJournal` 与 5 个预设书签
   - [ ] 实现数据驱动 `RenderTestbenchBuilder`，支持在 `voxelc_autotest` 或任意单人存档一键生成与一键无损回滚拆除
 - [ ] Task: 实现场景书签库（`BookmarkStore`）、Tick 级轨迹录制/单步回放（`TickTracePlayer`）及 `/voxelc` 命令 + `F6`/`Shift+F6` 绑定

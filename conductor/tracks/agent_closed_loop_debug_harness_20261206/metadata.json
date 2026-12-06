@@ -1,0 +1,8 @@
+{
+  "track_id": "agent_closed_loop_debug_harness_20261206",
+  "type": "feature",
+  "status": "new",
+  "created_at": "2026-12-06T20:07:30+08:00",
+  "updated_at": "2026-12-06T20:07:30+08:00",
+  "description": "Priority 0 AI-Native Closed-Loop Rendering Debug & Headless Reproduction Harness: zero-focus world boot & live .slang source-tree hot-reload, semantic puppet API with Undo Snapshot Journal & 5-station Render Testbench, bookmarks & frame-stepped tick traces, dual-baseline Visual Diff Oracle (Vanilla & Golden), cold-path pass/buffer capture, zero-intrusion arbitrary-pixel X-Ray inspector, smart-compacted/scrubbed .voxelc-repro gpuSmoke replay, and tools/VoxelCDebugCli.java."
+}

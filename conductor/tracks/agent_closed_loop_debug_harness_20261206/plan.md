@@ -21,10 +21,10 @@
 - [x] Task: 实现确定性 Pose Lock、`WorldPuppetController` 与全状态 `UndoSnapshotJournal` 621bd7a
   - [x] 编写失败单测（`UndoSnapshotJournalTest`、`WorldPuppetAuthorityAndLockTest`）：覆盖方块状态 + BlockEntity NBT（重复修改仅留原始态）、测试实体 UUID、玩家位姿/模式/飞行/快捷栏/视角/FOV、世界时间/天气/tick-freeze 与临时 `VoxelCConfig` 覆写的完整逆序幂等回滚；断言联机环境（`singleplayerServer == null`）硬拒绝世界写入；断言 Pose Lock 冻结 `bobView`、`fovEffectScale`、`partialTick` 残余速度与动画 `elapsedSeconds`
   - [x] 在 `dev.voxelc.adapter.automation` 实现基于 `IntegratedServer` level-4 权限的 `WorldPuppetController`、客户端渲染侧 Pose/时间确定性锁与全状态 `UndoSnapshotJournal`
-- [~] Task: 实现确定性 5 展台渲染靶场生成器（`RenderTestbenchBuilder`）与预设书签
-  - [ ] 编写失败单测（`RenderTestbenchBlueprintTest`）：校验 5 展台确定性相对坐标蓝图（含 Station 1 封闭暗室顶棚、Station 3 冻结态无邻接更新流体防逃逸、回滚前先清流体顺序）、无越界重叠、目标区块强制加载逻辑、全量纳入 `UndoSnapshotJournal` 与 5 个预设书签
-  - [ ] 实现数据驱动 `RenderTestbenchBuilder`，支持在 `voxelc_autotest` 或任意单人存档一键生成与一键无损回滚拆除
-- [ ] Task: 实现场景书签库（`BookmarkStore`）、Tick 级轨迹录制/单步回放（`TickTracePlayer`）及 `/voxelc` 命令 + `F6`/`Shift+F6` 绑定
+- [x] Task: 实现确定性 5 展台渲染靶场生成器（`RenderTestbenchBuilder`）与预设书签 6ceefbd
+  - [x] 编写失败单测（`RenderTestbenchBlueprintTest`）：校验 5 展台确定性相对坐标蓝图（含 Station 1 封闭暗室顶棚、Station 3 冻结态无邻接更新流体防逃逸、回滚前先清流体顺序）、无越界重叠、目标区块强制加载逻辑、全量纳入 `UndoSnapshotJournal` 与 5 个预设书签
+  - [x] 实现数据驱动 `RenderTestbenchBuilder`，支持在 `voxelc_autotest` 或任意单人存档一键生成与一键无损回滚拆除
+- [~] Task: 实现场景书签库（`BookmarkStore`）、Tick 级轨迹录制/单步回放（`TickTracePlayer`）及 `/voxelc` 命令 + `F6`/`Shift+F6` 绑定
   - [ ] 编写失败单测（`BookmarkStoreJsonTest`、`TickTraceSerializationAndStepTest`）：校验 `bookmarks.json` 与 `<trace>.jsonl`（含完整 Undo 头 + 逐 Tick 姿态/手持物/世界事件）读写往返、回放前自动全状态回滚复位、原速播放与 `stepFrames(n)` 单步停帧状态机
   - [ ] 实现 `BookmarkStore`、`TickTraceRecorder` / `TickTracePlayer`，在 `VoxelCKeybinds` 注册 `F6` / `Shift+F6`，并注册 Fabric 客户端命令 `/voxelc bookmark|trace|testbench|rollback`
 - [ ] Task: Phase Verification & Checkpoint (Refer to `conductor/workflow.md`)

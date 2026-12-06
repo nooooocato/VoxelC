@@ -1,5 +1,6 @@
 package dev.voxelc.debug.fabric;
 
+import java.util.List;
 import java.util.Objects;
 
 /**
@@ -34,11 +35,43 @@ public final class PoseLockState {
             Long timeOfDay,
             String weather,
             Boolean tickFreeze,
-            Float frozenElapsedSeconds
+            Float frozenElapsedSeconds,
+            String dimension,
+            String biome,
+            String immersion,
+            List<String> statusEffects
     ) {
+        /** Normalizes {@code statusEffects} to an immutable list. */
+        public PoseSpec {
+            statusEffects = statusEffects != null ? List.copyOf(statusEffects) : List.of();
+        }
+
+        /** Backwards-compatible 11-arg constructor without dimension/biome/immersion/effect overrides. */
+        public PoseSpec(
+                double x,
+                double y,
+                double z,
+                float yaw,
+                float pitch,
+                Integer fov,
+                String cameraType,
+                Long timeOfDay,
+                String weather,
+                Boolean tickFreeze,
+                Float frozenElapsedSeconds
+        ) {
+            this(x, y, z, yaw, pitch, fov, cameraType, timeOfDay, weather, tickFreeze,
+                    frozenElapsedSeconds, null, null, null, List.of());
+        }
+
         /** Convenience factory for simple position/angle pose locks with default noon/clear freeze. */
         public static PoseSpec simple(double x, double y, double z, float yaw, float pitch) {
             return new PoseSpec(x, y, z, yaw, pitch, 70, "FIRST_PERSON", 6_000L, "clear", true, 0.0f);
+        }
+
+        /** @return {@code true} when this pose specifies underwater fluid immersion. */
+        public boolean isUnderwaterImmersion() {
+            return immersion != null && "water".equalsIgnoreCase(immersion.trim());
         }
     }
 
@@ -70,6 +103,12 @@ public final class PoseLockState {
     /** @return {@code true} when deterministic Pose Lock is currently engaged. */
     public boolean isLocked() {
         return locked;
+    }
+
+    /** @return {@code true} when Pose Lock is engaged with underwater fluid immersion. */
+    public boolean isUnderwaterLocked() {
+        PoseSpec p = activePose;
+        return locked && p != null && p.isUnderwaterImmersion();
     }
 
     /** @return currently locked {@link PoseSpec}, or {@code null} when unlocked. */

@@ -185,6 +185,20 @@ public final class ClientAutomationController implements AutomationHostBridge, A
         return "Locked pose to bookmark '" + bm.id() + "'";
     }
 
+    /** Applies a built-in multi-scenario environment preset by {@code presetId}. */
+    public String applyScenarioPreset(String presetId) {
+        var found = ScenarioPresetCatalog.get(presetId);
+        if (found.isEmpty()) {
+            return "Unknown scenario preset: " + presetId + " (available: " + ScenarioPresetCatalog.listIds() + ")";
+        }
+        ScenarioPresetCatalog.ScenarioPreset preset = found.get();
+        steadyCoordinator.markWorldMutated();
+        WorldPuppetController.ActionOutcome res = puppetController.applyPoseLock(preset.pose());
+        return res.ok()
+                ? "Applied scenario '" + preset.id() + "' (" + preset.description() + ")"
+                : "Failed scenario '" + preset.id() + "': " + res.message();
+    }
+
     /** Starts recording a named tick trace. */
     public String startTraceRecording(Minecraft mc, String name) {
         if (traceRecorder == null || mc == null || mc.player == null) {

@@ -22,6 +22,8 @@ public interface AutomationHostBridge {
     String ACTION_RELOAD_SHADERS = "reloadShaders";
     /** Action name for camera pose and determinism lock control. */
     String ACTION_POSE = "pose";
+    /** Action name for built-in multi-scenario environment presets (list / apply). */
+    String ACTION_SCENARIO = "scenario";
     /** Action name for server-authoritative singleplayer command execution. */
     String ACTION_COMMAND = "command";
     /** Action name for semantic world/entity/hand actions. */

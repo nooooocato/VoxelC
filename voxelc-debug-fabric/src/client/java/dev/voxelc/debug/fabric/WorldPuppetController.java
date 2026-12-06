@@ -1,5 +1,6 @@
 package dev.voxelc.debug.fabric;
 
+import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
 
@@ -83,7 +84,39 @@ public final class WorldPuppetController {
         void applyClientPoseLock(PoseLockState.PoseSpec pose);
 
         /** Teleports the player authoritatively on the integrated server and zeroes client motion. */
-        void teleportPlayerAuthoritative(double x, double y, double z, float yaw, float pitch);
+        default void teleportPlayerAuthoritative(double x, double y, double z, float yaw, float pitch) {
+            teleportPlayerAuthoritative(null, x, y, z, yaw, pitch);
+        }
+
+        /** Teleports the player authoritatively, optionally switching dimension ({@code minecraft:overworld|the_nether|the_end}). */
+        default void teleportPlayerAuthoritative(
+                String dimension, double x, double y, double z, float yaw, float pitch) {
+            teleportPlayerAuthoritative(x, y, z, yaw, pitch);
+        }
+
+        /** Returns the active player dimension ID (e.g. {@code "minecraft:overworld"}). */
+        default String activeDimensionId() {
+            return "minecraft:overworld";
+        }
+
+        /** Captures the biome identifier at {@code (x, y, z)}. */
+        default String captureBiomeAt(int x, int y, int z) {
+            return "minecraft:plains";
+        }
+
+        /** Applies a level-4 {@code /fillbiome} override across the inclusive box and refreshes chunk colors. */
+        default void applyBiomeOverride(
+                int minX, int minY, int minZ, int maxX, int maxY, int maxZ, String biomeId) {
+        }
+
+        /** Captures currently active player status effect IDs. */
+        default List<String> captureStatusEffects() {
+            return List.of();
+        }
+
+        /** Replaces player status effects with infinite particle-hidden effects for deterministic rendering. */
+        default void applyStatusEffects(List<String> effectIds) {
+        }
 
         /** Applies optional world time, weather, and {@code /tick freeze} overrides on the integrated server. */
         void applyWorldTimeWeatherAndFreeze(Long timeOfDay, String weather, Boolean freeze);
@@ -153,10 +186,63 @@ public final class WorldPuppetController {
         undoJournal.captureWorldEnvIfAbsent(authority.captureWorldEnvSnapshot());
 
         authority.applyWorldTimeWeatherAndFreeze(pose.timeOfDay(), pose.weather(), pose.tickFreeze());
-        authority.teleportPlayerAuthoritative(pose.x(), pose.y(), pose.z(), pose.yaw(), pose.pitch());
+        if (pose.dimension() != null && !pose.dimension().isBlank()) {
+            authority.teleportPlayerAuthoritative(pose.dimension(), pose.x(), pose.y(), pose.z(), pose.yaw(), pose.pitch());
+        } else {
+            authority.teleportPlayerAuthoritative(pose.x(), pose.y(), pose.z(), pose.yaw(), pose.pitch());
+        }
+        if (pose.biome() != null && !pose.biome().isBlank()) {
+            int cx = (int) Math.floor(pose.x());
+            int cy = (int) Math.floor(pose.y());
+            int cz = (int) Math.floor(pose.z());
+            int minX = cx - 24;
+            int minY = Math.max(-64, cy - 16);
+            int minZ = cz - 24;
+            int maxX = cx + 24;
+            int maxY = Math.min(319, cy + 16);
+            int maxZ = cz + 24;
+            String origDim = (pose.dimension() != null && !pose.dimension().isBlank())
+                    ? pose.dimension()
+                    : authority.activeDimensionId();
+            String origBiome = authority.captureBiomeAt(cx, cy, cz);
+            undoJournal.recordBiomeOverride(new UndoSnapshotJournal.BiomeSnapshot(
+                    origDim, minX, minY, minZ, maxX, maxY, maxZ, origBiome));
+            authority.applyBiomeOverride(minX, minY, minZ, maxX, maxY, maxZ, pose.biome().trim());
+        }
+        if (pose.immersion() != null && !pose.immersion().isBlank() && !"none".equalsIgnoreCase(pose.immersion().trim())) {
+            applyImmersionPocket(pose.x(), pose.y(), pose.z(), pose.immersion().trim());
+        }
+        if (pose.statusEffects() != null && !pose.statusEffects().isEmpty()) {
+            undoJournal.captureStatusEffectsIfAbsent(authority.captureStatusEffects());
+            authority.applyStatusEffects(pose.statusEffects());
+        }
         poseLockState.lock(pose, pose.frozenElapsedSeconds() != null ? pose.frozenElapsedSeconds() : 0.0f);
         authority.applyClientPoseLock(pose);
         return ActionOutcome.success("Pose locked");
+    }
+
+    private void applyImmersionPocket(double x, double y, double z, String immersion) {
+        String blockSpec = switch (immersion.toLowerCase()) {
+            case "water" -> "minecraft:water[level=0]";
+            case "lava" -> "minecraft:lava[level=0]";
+            case "powder_snow" -> "minecraft:powder_snow";
+            default -> null;
+        };
+        if (blockSpec == null) {
+            return;
+        }
+        // Freeze ticks first so non-spreading fluid pocket stays strictly contained
+        authority.applyWorldTimeWeatherAndFreeze(null, null, true);
+        int cx = (int) Math.floor(x);
+        int eyeY = (int) Math.floor(y + 1.62);
+        int cz = (int) Math.floor(z);
+        for (int dy = -1; dy <= 1; dy++) {
+            for (int dz = -1; dz <= 1; dz++) {
+                for (int dx = -1; dx <= 1; dx++) {
+                    placeBlock(cx + dx, eyeY + dy, cz + dz, blockSpec, false);
+                }
+            }
+        }
     }
 
     /** Releases Pose Lock without rolling back world blocks. */

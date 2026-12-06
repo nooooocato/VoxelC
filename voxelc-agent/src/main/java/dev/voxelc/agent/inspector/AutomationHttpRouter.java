@@ -46,6 +46,10 @@ final class AutomationHttpRouter {
                 handleAsyncPost(ex, method, AutomationHostBridge.ACTION_POSE, DEFAULT_AUTOMATION_TIMEOUT_MS);
                 yield true;
             }
+            case "/api/automation/scenario" -> {
+                handleAsyncPost(ex, method, AutomationHostBridge.ACTION_SCENARIO, DEFAULT_AUTOMATION_TIMEOUT_MS);
+                yield true;
+            }
             case "/api/automation/command" -> {
                 handleAsyncPost(ex, method, AutomationHostBridge.ACTION_COMMAND, DEFAULT_AUTOMATION_TIMEOUT_MS);
                 yield true;

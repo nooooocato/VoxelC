@@ -206,6 +206,22 @@ public final class BookmarkStore {
         if (p.frozenElapsedSeconds() != null) {
             poseObj.addProperty("frozenElapsedSeconds", p.frozenElapsedSeconds());
         }
+        if (p.dimension() != null) {
+            poseObj.addProperty("dimension", p.dimension());
+        }
+        if (p.biome() != null) {
+            poseObj.addProperty("biome", p.biome());
+        }
+        if (p.immersion() != null) {
+            poseObj.addProperty("immersion", p.immersion());
+        }
+        if (!p.statusEffects().isEmpty()) {
+            JsonArray effects = new JsonArray();
+            for (String effect : p.statusEffects()) {
+                effects.add(effect);
+            }
+            poseObj.add("statusEffects", effects);
+        }
         obj.add("pose", poseObj);
         return obj;
     }
@@ -217,6 +233,14 @@ public final class BookmarkStore {
         String held = obj.has("heldItemSpec") && !obj.get("heldItemSpec").isJsonNull()
                 ? obj.get("heldItemSpec").getAsString() : "";
         JsonObject p = obj.getAsJsonObject("pose");
+        List<String> effects = new ArrayList<>();
+        if (p.has("statusEffects") && p.get("statusEffects").isJsonArray()) {
+            for (JsonElement elem : p.getAsJsonArray("statusEffects")) {
+                if (elem != null && !elem.isJsonNull()) {
+                    effects.add(elem.getAsString());
+                }
+            }
+        }
         PoseLockState.PoseSpec pose = new PoseLockState.PoseSpec(
                 p.get("x").getAsDouble(),
                 p.get("y").getAsDouble(),
@@ -229,7 +253,11 @@ public final class BookmarkStore {
                 p.has("weather") && !p.get("weather").isJsonNull() ? p.get("weather").getAsString() : null,
                 p.has("tickFreeze") && !p.get("tickFreeze").isJsonNull() ? p.get("tickFreeze").getAsBoolean() : null,
                 p.has("frozenElapsedSeconds") && !p.get("frozenElapsedSeconds").isJsonNull()
-                        ? p.get("frozenElapsedSeconds").getAsFloat() : null);
+                        ? p.get("frozenElapsedSeconds").getAsFloat() : null,
+                p.has("dimension") && !p.get("dimension").isJsonNull() ? p.get("dimension").getAsString() : null,
+                p.has("biome") && !p.get("biome").isJsonNull() ? p.get("biome").getAsString() : null,
+                p.has("immersion") && !p.get("immersion").isJsonNull() ? p.get("immersion").getAsString() : null,
+                effects);
         return new SceneBookmark(id, desc, pose, held);
     }
 

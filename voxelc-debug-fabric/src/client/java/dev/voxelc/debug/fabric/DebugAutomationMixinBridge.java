@@ -65,6 +65,12 @@ public final class DebugAutomationMixinBridge {
         return ctrl != null && ctrl.puppetController().poseLockState().isLocked();
     }
 
+    /** Returns whether deterministic Pose Lock is active with underwater immersion. */
+    public static boolean isUnderwaterPoseLocked() {
+        ClientAutomationController ctrl = activeController;
+        return ctrl != null && ctrl.puppetController().poseLockState().isUnderwaterLocked();
+    }
+
     /** Auto-creates {@code voxelc_autotest} if missing when QuickPlay boots in automation auto-world mode. */
     public static boolean tryCreateAutoTestWorldIfMissing(Minecraft mc, String worldId) {
         ClientAutomationController ctrl = activeController;

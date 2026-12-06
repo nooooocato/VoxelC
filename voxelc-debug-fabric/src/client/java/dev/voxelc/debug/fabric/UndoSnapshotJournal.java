@@ -85,8 +85,40 @@ public final class UndoSnapshotJournal {
             String cameraType,
             int fov,
             boolean bobView,
-            double fovEffectScale
+            double fovEffectScale,
+            String dimension
     ) {
+        /** Normalizes nullable {@code dimension} to {@code minecraft:overworld}. */
+        public PlayerSnapshot {
+            dimension = (dimension == null || dimension.isBlank()) ? "minecraft:overworld" : dimension;
+        }
+
+        /** Backwards-compatible 14-arg constructor defaulting to {@code minecraft:overworld}. */
+        public PlayerSnapshot(
+                double x, double y, double z, float yaw, float pitch, String gameMode,
+                boolean mayfly, boolean flying, boolean invulnerable, int selectedHotbarSlot,
+                String cameraType, int fov, boolean bobView, double fovEffectScale) {
+            this(x, y, z, yaw, pitch, gameMode, mayfly, flying, invulnerable, selectedHotbarSlot,
+                    cameraType, fov, bobView, fovEffectScale, "minecraft:overworld");
+        }
+    }
+
+    /** Captured pre-override biome region for {@code /fillbiome} restoration. */
+    public record BiomeSnapshot(
+            String dimension,
+            int minX,
+            int minY,
+            int minZ,
+            int maxX,
+            int maxY,
+            int maxZ,
+            String originalBiomeId
+    ) {
+        public BiomeSnapshot {
+            dimension = (dimension == null || dimension.isBlank()) ? "minecraft:overworld" : dimension;
+            originalBiomeId = (originalBiomeId == null || originalBiomeId.isBlank())
+                    ? "minecraft:plains" : originalBiomeId;
+        }
     }
 
     /**
@@ -135,8 +167,17 @@ public final class UndoSnapshotJournal {
             int restoredConfigKeys,
             int unforcedChunks,
             boolean restoredPlayer,
-            boolean restoredWorldEnv
+            boolean restoredWorldEnv,
+            int restoredBiomes,
+            boolean restoredStatusEffects
     ) {
+        /** Backwards-compatible 7-arg constructor. */
+        public RollbackSummary(
+                int restoredBlocks, int removedEntities, int restoredInventorySlots,
+                int restoredConfigKeys, int unforcedChunks, boolean restoredPlayer, boolean restoredWorldEnv) {
+            this(restoredBlocks, removedEntities, restoredInventorySlots, restoredConfigKeys,
+                    unforcedChunks, restoredPlayer, restoredWorldEnv, 0, false);
+        }
     }
 
     /** Backend applier executing rollback operations against live Minecraft or a test double. */
@@ -164,6 +205,14 @@ public final class UndoSnapshotJournal {
 
         /** Releases a forced-loaded chunk. */
         void unforceChunk(int chunkX, int chunkZ);
+
+        /** Restores a previously overridden biome region via {@code /fillbiome}. */
+        default void restoreBiome(BiomeSnapshot biome) {
+        }
+
+        /** Restores previously active player status effects. */
+        default void restoreStatusEffects(List<String> originalEffects) {
+        }
     }
 
     private record BlockCoord(int x, int y, int z) {
@@ -178,6 +227,8 @@ public final class UndoSnapshotJournal {
     private final Map<Integer, String> originalInventorySlots = new LinkedHashMap<>();
     private final Map<String, Object> originalConfigOverrides = new LinkedHashMap<>();
     private final Set<ChunkCoord> forcedChunks = new LinkedHashSet<>();
+    private final List<BiomeSnapshot> originalBiomes = new ArrayList<>();
+    private List<String> originalStatusEffects;
     private PlayerSnapshot originalPlayer;
     private WorldEnvSnapshot originalWorldEnv;
 
@@ -238,6 +289,20 @@ public final class UndoSnapshotJournal {
         }
     }
 
+    /** Records a biome region override for reverse-order restoration on rollback. */
+    public synchronized void recordBiomeOverride(BiomeSnapshot snapshot) {
+        if (snapshot != null) {
+            originalBiomes.add(snapshot);
+        }
+    }
+
+    /** Records pre-session active player status effects if not yet captured. */
+    public synchronized void captureStatusEffectsIfAbsent(List<String> effects) {
+        if (this.originalStatusEffects == null && effects != null) {
+            this.originalStatusEffects = List.copyOf(effects);
+        }
+    }
+
     /** @return {@code true} if any state is recorded and awaiting rollback. */
     public synchronized boolean hasPendingUndo() {
         return !originalBlocks.isEmpty()
@@ -245,6 +310,8 @@ public final class UndoSnapshotJournal {
                 || !originalInventorySlots.isEmpty()
                 || !originalConfigOverrides.isEmpty()
                 || !forcedChunks.isEmpty()
+                || !originalBiomes.isEmpty()
+                || originalStatusEffects != null
                 || originalPlayer != null
                 || originalWorldEnv != null;
     }
@@ -264,7 +331,7 @@ public final class UndoSnapshotJournal {
     public synchronized RollbackSummary rollback(RollbackApplier applier) {
         Objects.requireNonNull(applier, "applier");
         if (!hasPendingUndo()) {
-            return new RollbackSummary(0, 0, 0, 0, 0, false, false);
+            return new RollbackSummary(0, 0, 0, 0, 0, false, false, 0, false);
         }
 
         // 1. Clear fluids FIRST so removing surrounding containment blocks never causes water spread.
@@ -306,7 +373,19 @@ public final class UndoSnapshotJournal {
             applier.restoreConfigOverrides(Map.copyOf(originalConfigOverrides));
         }
 
-        // 8. Unforce chunks.
+        // 8. Restore biome overrides in reverse order.
+        int biomeCount = originalBiomes.size();
+        for (int i = biomeCount - 1; i >= 0; i--) {
+            applier.restoreBiome(originalBiomes.get(i));
+        }
+
+        // 9. Restore status effects.
+        boolean restoredEffects = originalStatusEffects != null;
+        if (restoredEffects) {
+            applier.restoreStatusEffects(originalStatusEffects);
+        }
+
+        // 10. Unforce chunks.
         int chunkCount = forcedChunks.size();
         for (ChunkCoord chunk : forcedChunks) {
             applier.unforceChunk(chunk.cx(), chunk.cz());
@@ -319,7 +398,9 @@ public final class UndoSnapshotJournal {
                 configCount,
                 chunkCount,
                 restoredPlayer,
-                restoredEnv);
+                restoredEnv,
+                biomeCount,
+                restoredEffects);
 
         originalBlocks.clear();
         fluidClearPositions.clear();
@@ -327,6 +408,8 @@ public final class UndoSnapshotJournal {
         originalInventorySlots.clear();
         originalConfigOverrides.clear();
         forcedChunks.clear();
+        originalBiomes.clear();
+        originalStatusEffects = null;
         originalPlayer = null;
         originalWorldEnv = null;
         return summary;

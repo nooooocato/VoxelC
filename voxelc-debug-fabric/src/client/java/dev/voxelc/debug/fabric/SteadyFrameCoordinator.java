@@ -136,7 +136,8 @@ public final class SteadyFrameCoordinator {
             return;
         }
 
-        boolean voxelcSteady = sample.pipelineState() == ShaderPipelineManager.PipelineState.READY
+        boolean voxelcSteady = !isTransientLoadingScreen(sample.currentScreenClass())
+                && sample.pipelineState() == ShaderPipelineManager.PipelineState.READY
                 && !sample.shaderReloadBusy()
                 && sample.terrainPendingCount() == 0
                 && !sample.uploadedThisFrame();
@@ -216,8 +217,18 @@ public final class SteadyFrameCoordinator {
             return "Cannot await steady frame: client window is iconified/minimized (0x0 viewport)";
         }
         if (currentScreenClass != null && !currentScreenClass.isBlank()) {
+            if (isTransientLoadingScreen(currentScreenClass)) {
+                return null;
+            }
             return "Cannot await steady frame while blocking screen is open: " + currentScreenClass;
         }
         return null;
+    }
+
+    /** Returns {@code true} for transient dimension/world transition screens that resolve automatically. */
+    static boolean isTransientLoadingScreen(String screenClass) {
+        return screenClass != null
+                && (screenClass.endsWith("ReceivingLevelScreen")
+                        || screenClass.endsWith("LevelLoadingScreen"));
     }
 }

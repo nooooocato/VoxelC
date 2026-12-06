@@ -1,12 +1,14 @@
 package dev.voxelc.debug.fabric;
 
 import com.google.gson.JsonArray;
+import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import dev.voxelc.adapter.render.ShaderReloadPrecheck;
 import dev.voxelc.api.automation.AutomationHostBridge;
 import net.minecraft.client.Minecraft;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
@@ -31,6 +33,7 @@ final class AutomationActionDispatcher {
             case AutomationHostBridge.ACTION_AWAIT_STEADY_FRAME -> handleAwaitSteadyFrame(req);
             case AutomationHostBridge.ACTION_RELOAD_SHADERS -> handleReloadShaders();
             case AutomationHostBridge.ACTION_POSE -> handlePose(req);
+            case AutomationHostBridge.ACTION_SCENARIO -> handleScenario(req);
             case AutomationHostBridge.ACTION_COMMAND -> handleCommand(req);
             case AutomationHostBridge.ACTION_WORLD_ACTION -> handleWorldAction(req);
             case AutomationHostBridge.ACTION_BOOKMARKS -> handleBookmarks(req);
@@ -109,6 +112,14 @@ final class AutomationActionDispatcher {
         if (req.has("unlock") && req.get("unlock").getAsBoolean()) {
             return CompletableFuture.completedFuture(actionOutcomeJson(host.puppetController().unlockPose()));
         }
+        List<String> statusEffects = new ArrayList<>();
+        if (req.has("statusEffects") && req.get("statusEffects").isJsonArray()) {
+            for (JsonElement elem : req.getAsJsonArray("statusEffects")) {
+                if (elem != null && !elem.isJsonNull()) {
+                    statusEffects.add(elem.getAsString());
+                }
+            }
+        }
         PoseLockState.PoseSpec pose = new PoseLockState.PoseSpec(
                 req.has("x") ? req.get("x").getAsDouble() : 0.0,
                 req.has("y") ? req.get("y").getAsDouble() : 64.0,
@@ -122,9 +133,60 @@ final class AutomationActionDispatcher {
                 req.has("weather") && !req.get("weather").isJsonNull() ? req.get("weather").getAsString() : null,
                 req.has("tickFreeze") && !req.get("tickFreeze").isJsonNull() ? req.get("tickFreeze").getAsBoolean() : null,
                 req.has("frozenElapsedSeconds") && !req.get("frozenElapsedSeconds").isJsonNull()
-                        ? req.get("frozenElapsedSeconds").getAsFloat() : 0.0f);
+                        ? req.get("frozenElapsedSeconds").getAsFloat() : 0.0f,
+                req.has("dimension") && !req.get("dimension").isJsonNull() ? req.get("dimension").getAsString() : null,
+                req.has("biome") && !req.get("biome").isJsonNull() ? req.get("biome").getAsString() : null,
+                req.has("immersion") && !req.get("immersion").isJsonNull() ? req.get("immersion").getAsString() : null,
+                statusEffects);
         host.steadyCoordinator().markWorldMutated();
         return CompletableFuture.completedFuture(actionOutcomeJson(host.puppetController().applyPoseLock(pose)));
+    }
+
+    private CompletableFuture<String> handleScenario(JsonObject req) {
+        String op = req.has("action") && !req.get("action").isJsonNull()
+                ? req.get("action").getAsString()
+                : (req.has("preset") || req.has("id") ? "apply" : "list");
+        if ("list".equalsIgnoreCase(op)) {
+            JsonObject out = new JsonObject();
+            out.addProperty("ok", true);
+            JsonArray arr = new JsonArray();
+            for (String id : ScenarioPresetCatalog.listIds()) {
+                ScenarioPresetCatalog.ScenarioPreset preset = ScenarioPresetCatalog.get(id).orElseThrow();
+                JsonObject item = new JsonObject();
+                item.addProperty("id", preset.id());
+                item.addProperty("description", preset.description());
+                item.addProperty("dimension", preset.pose().dimension());
+                item.addProperty("biome", preset.pose().biome());
+                item.addProperty("weather", preset.pose().weather());
+                item.addProperty("timeOfDay", preset.pose().timeOfDay());
+                item.addProperty("immersion", preset.pose().immersion());
+                arr.add(item);
+            }
+            out.add("scenarios", arr);
+            return CompletableFuture.completedFuture(out.toString());
+        }
+        String presetId = req.has("preset") && !req.get("preset").isJsonNull()
+                ? req.get("preset").getAsString()
+                : (req.has("id") && !req.get("id").isJsonNull() ? req.get("id").getAsString() : "");
+        var found = ScenarioPresetCatalog.get(presetId);
+        if (found.isEmpty()) {
+            return CompletableFuture.completedFuture(errorResponse(
+                    "UNKNOWN_SCENARIO", "Unknown scenario preset: " + presetId));
+        }
+        ScenarioPresetCatalog.ScenarioPreset preset = found.get();
+        PoseLockState.PoseSpec base = preset.pose();
+        PoseLockState.PoseSpec target = (req.has("x") || req.has("y") || req.has("z")
+                || req.has("yaw") || req.has("pitch"))
+                ? ScenarioPresetCatalog.withCoordinates(
+                        preset,
+                        req.has("x") ? req.get("x").getAsDouble() : base.x(),
+                        req.has("y") ? req.get("y").getAsDouble() : base.y(),
+                        req.has("z") ? req.get("z").getAsDouble() : base.z(),
+                        req.has("yaw") ? req.get("yaw").getAsFloat() : base.yaw(),
+                        req.has("pitch") ? req.get("pitch").getAsFloat() : base.pitch())
+                : base;
+        host.steadyCoordinator().markWorldMutated();
+        return CompletableFuture.completedFuture(actionOutcomeJson(host.puppetController().applyPoseLock(target)));
     }
 
     private CompletableFuture<String> handleCommand(JsonObject req) {
@@ -286,6 +348,8 @@ final class AutomationActionDispatcher {
         out.addProperty("restoredConfigKeys", res.summary().restoredConfigKeys());
         out.addProperty("restoredPlayer", res.summary().restoredPlayer());
         out.addProperty("restoredWorldEnv", res.summary().restoredWorldEnv());
+        out.addProperty("restoredBiomes", res.summary().restoredBiomes());
+        out.addProperty("restoredStatusEffects", res.summary().restoredStatusEffects());
         return CompletableFuture.completedFuture(out.toString());
     }
 

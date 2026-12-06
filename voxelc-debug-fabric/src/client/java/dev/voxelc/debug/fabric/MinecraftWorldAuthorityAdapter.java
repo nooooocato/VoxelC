@@ -16,7 +16,6 @@ import net.minecraft.resources.Identifier;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.permissions.LevelBasedPermissionSet;
-import net.minecraft.util.ProblemReporter;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntitySpawnReason;
 import net.minecraft.world.entity.EntityType;
@@ -31,10 +30,9 @@ import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.gamerules.GameRules;
 import net.minecraft.world.level.saveddata.WeatherData;
-import net.minecraft.world.level.storage.TagValueInput;
 import net.minecraft.world.phys.Vec3;
 
-import java.util.Map;
+import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
@@ -93,6 +91,7 @@ public final class MinecraftWorldAuthorityAdapter implements WorldPuppetControll
                 selectedSlot = sp.getInventory().getSelectedSlot();
             }
         }
+        String dim = (mc.level != null) ? mc.level.dimension().identifier().toString() : "minecraft:overworld";
         return new UndoSnapshotJournal.PlayerSnapshot(
                 clientPlayer.getX(),
                 clientPlayer.getY(),
@@ -107,7 +106,8 @@ public final class MinecraftWorldAuthorityAdapter implements WorldPuppetControll
                 mc.options.getCameraType().name(),
                 mc.options.fov().get(),
                 mc.options.bobView().get(),
-                mc.options.fovEffectScale().get());
+                mc.options.fovEffectScale().get(),
+                dim);
     }
 
     @Override
@@ -117,7 +117,7 @@ public final class MinecraftWorldAuthorityAdapter implements WorldPuppetControll
             ServerLevel level = activeServerLevel(server);
             WeatherData weather = level.getWeatherData();
             GameRules rules = server.getGameRules();
-            long dayTime = level.getLevelData().getGameTime();
+            long dayTime = level.getDefaultClockTime();
             return new UndoSnapshotJournal.WorldEnvSnapshot(
                     dayTime,
                     weather.isRaining(),
@@ -216,12 +216,14 @@ public final class MinecraftWorldAuthorityAdapter implements WorldPuppetControll
     }
 
     @Override
-    public void teleportPlayerAuthoritative(double x, double y, double z, float yaw, float pitch) {
+    public void teleportPlayerAuthoritative(
+            String dimension, double x, double y, double z, float yaw, float pitch) {
         IntegratedServer server = requireServer();
         runOnServerSync(server, () -> {
             ServerPlayer sp = primaryServerPlayer(server);
             if (sp != null) {
-                ServerLevel level = activeServerLevel(server);
+                ServerLevel level = MinecraftScenarioHelper.resolveDimensionLevel(
+                        server, dimension, activeServerLevel(server));
                 sp.teleportTo(level, x, y, z, Set.of(), yaw, pitch, true);
                 sp.setDeltaMovement(Vec3.ZERO);
                 sp.getAbilities().mayfly = true;
@@ -233,10 +235,50 @@ public final class MinecraftWorldAuthorityAdapter implements WorldPuppetControll
     }
 
     @Override
+    public String activeDimensionId() {
+        IntegratedServer server = requireServer();
+        return runOnServerSync(server, () -> activeServerLevel(server).dimension().identifier().toString());
+    }
+
+    @Override
+    public String captureBiomeAt(int x, int y, int z) {
+        IntegratedServer server = requireServer();
+        return runOnServerSync(server, () -> MinecraftScenarioHelper.captureBiomeAt(activeServerLevel(server), x, y, z));
+    }
+
+    @Override
+    public void applyBiomeOverride(int minX, int minY, int minZ, int maxX, int maxY, int maxZ, String biomeId) {
+        IntegratedServer server = requireServer();
+        runOnServerSync(server, () -> {
+            String dim = activeServerLevel(server).dimension().identifier().toString();
+            MinecraftScenarioHelper.applyBiomeFillAndRefresh(
+                    server, ownerCommandStack(server), dim, minX, minY, minZ, maxX, maxY, maxZ,
+                    biomeId, safeMinecraft(), controlController);
+            return null;
+        });
+    }
+
+    @Override
+    public List<String> captureStatusEffects() {
+        IntegratedServer server = requireServer();
+        return runOnServerSync(server, () -> MinecraftScenarioHelper.captureActiveEffectIds(primaryServerPlayer(server)));
+    }
+
+    @Override
+    public void applyStatusEffects(List<String> effectIds) {
+        IntegratedServer server = requireServer();
+        runOnServerSync(server, () -> {
+            MinecraftScenarioHelper.replaceStatusEffects(primaryServerPlayer(server), effectIds);
+            return null;
+        });
+    }
+
+    @Override
     public void applyWorldTimeWeatherAndFreeze(Long timeOfDay, String weather, Boolean freeze) {
         IntegratedServer server = requireServer();
         runOnServerSync(server, () -> {
             CommandSourceStack stack = ownerCommandStack(server);
+            ServerLevel level = activeServerLevel(server);
             if (timeOfDay != null) {
                 server.getGameRules().set(GameRules.ADVANCE_TIME, false, server);
                 server.getCommands().performPrefixedCommand(stack, "time set " + Math.max(0L, timeOfDay));
@@ -246,6 +288,8 @@ public final class MinecraftWorldAuthorityAdapter implements WorldPuppetControll
                 String w = weather.trim().toLowerCase();
                 if ("clear".equals(w) || "rain".equals(w) || "thunder".equals(w)) {
                     server.getCommands().performPrefixedCommand(stack, "weather " + w + " 1000000");
+                    MinecraftScenarioHelper.syncWeatherLevelsImmediately(
+                            level, safeMinecraft(), !"clear".equals(w), "thunder".equals(w));
                 }
             }
             if (freeze != null) {
@@ -375,134 +419,16 @@ public final class MinecraftWorldAuthorityAdapter implements WorldPuppetControll
 
     @Override
     public UndoSnapshotJournal.RollbackApplier rollbackApplier() {
-        return new UndoSnapshotJournal.RollbackApplier() {
-            @Override
-            public void clearFluidBlock(int x, int y, int z) {
-                IntegratedServer server = requireServer();
-                runOnServerSync(server, () -> {
-                    ServerLevel level = activeServerLevel(server);
-                    level.setBlock(new BlockPos(x, y, z), Blocks.AIR.defaultBlockState(),
-                            Block.UPDATE_CLIENTS | Block.UPDATE_KNOWN_SHAPE);
-                    return null;
-                });
-            }
-
-            @Override
-            public void restoreBlock(UndoSnapshotJournal.BlockSnapshot snapshot) {
-                IntegratedServer server = requireServer();
-                runOnServerSync(server, () -> {
-                    ServerLevel level = activeServerLevel(server);
-                    BlockPos pos = new BlockPos(snapshot.x(), snapshot.y(), snapshot.z());
-                    BlockState state = snapshot.nativeState() instanceof BlockState bs
-                            ? bs
-                            : parseBlockState(level, snapshot.blockStateId());
-                    level.setBlock(pos, state, Block.UPDATE_CLIENTS | Block.UPDATE_KNOWN_SHAPE);
-                    if (snapshot.nativeNbt() instanceof CompoundTag tag) {
-                        BlockEntity be = level.getBlockEntity(pos);
-                        if (be != null) {
-                            be.loadWithComponents(TagValueInput.create(
-                                    ProblemReporter.DISCARDING, level.registryAccess(), tag));
-                            be.setChanged();
-                        }
-                    }
-                    return null;
-                });
-            }
-
-            @Override
-            public void removeSpawnedEntity(UUID entityUuid) {
-                IntegratedServer server = requireServer();
-                runOnServerSync(server, () -> {
-                    Entity entity = activeServerLevel(server).getEntityInAnyDimension(entityUuid);
-                    if (entity != null) {
-                        entity.discard();
-                    }
-                    return null;
-                });
-            }
-
-            @Override
-            public void restoreInventorySlot(int slot, String itemSpec) {
-                setInventorySlotAuthoritative(slot, itemSpec);
-            }
-
-            @Override
-            public void restorePlayer(UndoSnapshotJournal.PlayerSnapshot p) {
-                IntegratedServer server = requireServer();
-                runOnServerSync(server, () -> {
-                    ServerPlayer sp = primaryServerPlayer(server);
-                    if (sp != null) {
-                        try {
-                            sp.setGameMode(GameType.valueOf(p.gameMode()));
-                        } catch (IllegalArgumentException _) {
-                            // Keep current mode
-                        }
-                        sp.getAbilities().mayfly = p.mayfly();
-                        sp.getAbilities().flying = p.flying();
-                        sp.getAbilities().invulnerable = p.invulnerable();
-                        sp.onUpdateAbilities();
-                        sp.teleportTo(activeServerLevel(server), p.x(), p.y(), p.z(), Set.of(), p.yaw(), p.pitch(), true);
-                        sp.getInventory().setSelectedSlot(Math.max(0, Math.min(8, p.selectedHotbarSlot())));
-                    }
-                    return null;
-                });
-                Minecraft mc = safeMinecraft();
-                if (mc != null) {
-                    mc.execute(() -> {
-                        mc.options.fov().set(p.fov());
-                        mc.options.bobView().set(p.bobView());
-                        mc.options.fovEffectScale().set(p.fovEffectScale());
-                        try {
-                            mc.options.setCameraType(CameraType.valueOf(p.cameraType()));
-                        } catch (IllegalArgumentException _) {
-                            // Ignore
-                        }
-                        if (mc.player != null) {
-                            mc.player.getInventory().setSelectedSlot(Math.max(0, Math.min(8, p.selectedHotbarSlot())));
-                        }
-                    });
-                }
-            }
-
-            @Override
-            public void restoreWorldEnv(UndoSnapshotJournal.WorldEnvSnapshot env) {
-                IntegratedServer server = requireServer();
-                runOnServerSync(server, () -> {
-                    ServerLevel level = activeServerLevel(server);
-                    WeatherData weather = level.getWeatherData();
-                    weather.setClearWeatherTime(env.clearWeatherTime());
-                    weather.setRainTime(env.rainTime());
-                    weather.setThunderTime(env.thunderTime());
-                    weather.setRaining(env.raining());
-                    weather.setThundering(env.thundering());
-                    GameRules rules = server.getGameRules();
-                    rules.set(GameRules.ADVANCE_TIME, env.advanceTimeRule(), server);
-                    rules.set(GameRules.ADVANCE_WEATHER, env.advanceWeatherRule(), server);
-                    rules.set(GameRules.SPAWN_MOBS, env.spawnMobsRule(), server);
-                    server.tickRateManager().setFrozen(env.tickFrozen());
-                    return null;
-                });
-            }
-
-            @Override
-            public void restoreConfigOverrides(Map<String, Object> originals) {
-                controlController.applyConfigPatch(originals);
-            }
-
-            @Override
-            public void unforceChunk(int chunkX, int chunkZ) {
-                setChunkForced(chunkX, chunkZ, false);
-            }
-        };
+        return new MinecraftRollbackApplier(this, controlController);
     }
 
-    private static CommandSourceStack ownerCommandStack(IntegratedServer server) {
+    static CommandSourceStack ownerCommandStack(IntegratedServer server) {
         return server.createCommandSourceStack()
                 .withPermission(LevelBasedPermissionSet.OWNER)
                 .withSuppressedOutput();
     }
 
-    private static BlockState parseBlockState(ServerLevel level, String spec) {
+    static BlockState parseBlockState(ServerLevel level, String spec) {
         if (spec == null || spec.isBlank()) {
             return Blocks.AIR.defaultBlockState();
         }
@@ -544,7 +470,7 @@ public final class MinecraftWorldAuthorityAdapter implements WorldPuppetControll
         return opt.map(item -> new ItemStack(item, finalCount)).orElse(ItemStack.EMPTY);
     }
 
-    private static ServerLevel activeServerLevel(IntegratedServer server) {
+    static ServerLevel activeServerLevel(IntegratedServer server) {
         ServerPlayer sp = primaryServerPlayer(server);
         if (sp != null && sp.level() instanceof ServerLevel sl) {
             return sl;
@@ -552,12 +478,12 @@ public final class MinecraftWorldAuthorityAdapter implements WorldPuppetControll
         return server.overworld();
     }
 
-    private static ServerPlayer primaryServerPlayer(IntegratedServer server) {
+    static ServerPlayer primaryServerPlayer(IntegratedServer server) {
         var players = server.getPlayerList().getPlayers();
         return players.isEmpty() ? null : players.getFirst();
     }
 
-    private static IntegratedServer requireServer() {
+    static IntegratedServer requireServer() {
         Minecraft mc = safeMinecraft();
         IntegratedServer server = mc != null ? mc.getSingleplayerServer() : null;
         if (server == null) {
@@ -566,7 +492,7 @@ public final class MinecraftWorldAuthorityAdapter implements WorldPuppetControll
         return server;
     }
 
-    private static <T> T runOnServerSync(IntegratedServer server, Supplier<T> task) {
+    static <T> T runOnServerSync(IntegratedServer server, Supplier<T> task) {
         if (server.isSameThread()) {
             return task.get();
         }
@@ -585,7 +511,7 @@ public final class MinecraftWorldAuthorityAdapter implements WorldPuppetControll
         }
     }
 
-    private static Minecraft safeMinecraft() {
+    static Minecraft safeMinecraft() {
         try {
             return Minecraft.getInstance();
         } catch (Throwable _) {

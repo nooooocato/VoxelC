@@ -46,6 +46,9 @@ class WebInspectorAutomationRoutesTest {
                     shutdownCalled.set(true);
                     return CompletableFuture.completedFuture("{\"ok\":true,\"shuttingDown\":true}");
                 }
+                if (ACTION_SCENARIO.equals(action)) {
+                    return CompletableFuture.completedFuture("{\"ok\":true,\"scenarios\":[\"overworld_noon\"]}");
+                }
                 return CompletableFuture.completedFuture("{\"ok\":false}");
             }
         });
@@ -74,6 +77,14 @@ class WebInspectorAutomationRoutesTest {
             assertEquals(200, shutdownResp.statusCode());
             assertTrue(shutdownCalled.get());
             assertTrue(shutdownResp.body().contains("\"shuttingDown\":true"));
+
+            HttpResponse<String> scenarioResp = client.send(
+                    HttpRequest.newBuilder(URI.create(base + "/api/automation/scenario"))
+                            .POST(HttpRequest.BodyPublishers.ofString("{\"action\":\"list\"}"))
+                            .build(),
+                    HttpResponse.BodyHandlers.ofString());
+            assertEquals(200, scenarioResp.statusCode());
+            assertTrue(scenarioResp.body().contains("\"overworld_noon\""));
         }
     }
 }

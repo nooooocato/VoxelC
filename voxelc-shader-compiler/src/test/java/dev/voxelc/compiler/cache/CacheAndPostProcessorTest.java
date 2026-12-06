@@ -12,10 +12,14 @@ import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import java.io.InputStream;
+import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
+import java.util.Properties;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -67,6 +71,31 @@ class CacheAndPostProcessorTest {
         assertTrue(loaded.isPresent());
         assertArrayEquals(spirv, loaded.get());
         assertEquals(1L, cache.hitCount());
+    }
+
+    @Test
+    void missingPayloadSha256InMetaReturnsCacheMiss(@TempDir Path tempDir) throws Exception {
+        ShaderArtifactCache cache = new ShaderArtifactCache(tempDir);
+        ShaderCacheKey key = ShaderCacheKey.forArtifact(
+                "slang-1", "SPIRV", "spirv_1_5", List.of(), Map.of(),
+                "src", VirtualShaderOverlay.empty().contentDigest(), "gpu", "passes/clear", "main");
+        byte[] spirv = new byte[]{0x03, 0x02, 0x23, 0x07};
+        cache.storeShader(key, spirv, List.of());
+
+        Path metaFile = tempDir.resolve("shaders").resolve(key.artifactId() + ".meta");
+        Properties props = new Properties();
+        try (InputStream in = Files.newInputStream(metaFile)) {
+            props.load(in);
+        }
+        props.remove("payloadSha256");
+        try (OutputStream out = Files.newOutputStream(metaFile)) {
+            props.store(out, "stripped digest");
+        }
+
+        assertTrue(cache.loadShader(key).isEmpty(),
+                "Meta file missing payloadSha256 must be treated as a cache miss");
+        assertEquals(0L, cache.hitCount());
+        assertEquals(1L, cache.missCount());
     }
 
     @Test

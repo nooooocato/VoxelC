@@ -11,13 +11,17 @@ import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 @Tag("contract")
@@ -59,7 +63,7 @@ class RefuxSlangBackendTest {
             assertEquals(ShaderTarget.SPIRV, a.target());
             assertTrue(a.bytecode().length > 16);
             assertTrue(b.bytecode().length > 16);
-            assertNotEquals(java.util.Arrays.hashCode(a.bytecode()), java.util.Arrays.hashCode(b.bytecode()));
+            assertNotEquals(Arrays.hashCode(a.bytecode()), Arrays.hashCode(b.bytecode()));
         }
     }
 
@@ -83,7 +87,7 @@ class RefuxSlangBackendTest {
                 overlay,
                 null);
         byte[] bytes = fs.loadFile("common/backend_config.slang");
-        assertArrayEquals("// virtual".getBytes(java.nio.charset.StandardCharsets.UTF_8), bytes);
+        assertArrayEquals("// virtual".getBytes(StandardCharsets.UTF_8), bytes);
     }
 
     @Test
@@ -110,5 +114,104 @@ class RefuxSlangBackendTest {
                         "Unexpected PTX compilation failure: " + ex.getMessage());
             }
         }
+    }
+
+    @Test
+    void pooledCompileFailureCapturesDiagnosticsBeforeLeaseReleaseAndAllowsSubsequentCompiles() {
+        VirtualShaderOverlay overlay = VirtualShaderOverlay.of(Map.of(
+                "passes/broken_diag_probe.slang",
+                """
+                module broken_diag_probe;
+                [shader("compute")]
+                [numthreads(1, 1, 1)]
+                void computeMain(uint3 tid : SV_DispatchThreadID) {
+                    undefined_symbol_for_diag_test = tid.x;
+                }
+                """,
+                "passes/valid_diag_probe.slang",
+                """
+                module valid_diag_probe;
+                RWStructuredBuffer<uint> g_Out;
+                [shader("compute")]
+                [numthreads(1, 1, 1)]
+                void computeMain(uint3 tid : SV_DispatchThreadID) {
+                    g_Out[tid.x] = tid.x;
+                }
+                """));
+        ShaderCompileOptions opts = ShaderCompileOptions.spirv15(Map.of(), overlay);
+
+        try (RefuxSlangBackend backend = new RefuxSlangBackend()) {
+            ShaderCompilationException ex = assertThrows(ShaderCompilationException.class, () ->
+                    backend.compile(CompileRequest.classpath(
+                            "passes/broken_diag_probe", "computeMain", ShaderStage.COMPUTE, opts)));
+            assertEquals("passes/broken_diag_probe", ex.moduleName());
+            String errorText = ex.getMessage() + "\n" + ex.diagnostics();
+            assertFalse(errorText.isBlank(),
+                    "Expected error details to be captured on pooled compilation failure");
+            assertTrue(errorText.contains("undefined_symbol_for_diag_test"),
+                    "Expected failing identifier in captured error details: " + errorText);
+
+            CompiledArtifact ok = backend.compile(CompileRequest.classpath(
+                    "passes/valid_diag_probe", "computeMain", ShaderStage.COMPUTE, opts));
+            assertEquals(ShaderTarget.SPIRV, ok.target());
+            assertTrue(ok.bytecode().length > 16);
+            assertEquals(1, backend.pooledSessionCount(),
+                    "Failed compile must still release its pooled session cleanly for reuse");
+        }
+    }
+
+    @Test
+    void closeIsIdempotentAndRejectsSubsequentOperations() {
+        RefuxSlangBackend backend = new RefuxSlangBackend();
+        backend.close();
+        backend.close();
+
+        assertThrows(IllegalStateException.class, backend::compilerVersionTag);
+        assertThrows(IllegalStateException.class, () -> backend.compile(CompileRequest.inline(
+                "after_close",
+                """
+                [shader("compute")]
+                [numthreads(1, 1, 1)]
+                void computeMain() {}
+                """,
+                "computeMain",
+                ShaderStage.COMPUTE,
+                ShaderCompileOptions.spirv15())));
+    }
+
+    @Test
+    void computeModuleSourceDigestTracksExportedAndPublicImports() {
+        Map<String, byte[]> sourcesV1 = Map.of(
+                "passes/consumer.slang",
+                """
+                __exported import passes.dep_exported;
+                public import passes.dep_public;
+                """.getBytes(StandardCharsets.UTF_8),
+                "passes/dep_exported.slang", "static const int A = 1;".getBytes(StandardCharsets.UTF_8),
+                "passes/dep_public.slang", "static const int B = 1;".getBytes(StandardCharsets.UTF_8),
+                "passes/unrelated.slang", "static const int C = 1;".getBytes(StandardCharsets.UTF_8));
+        Map<String, byte[]> sourcesExportedChanged = Map.of(
+                "passes/consumer.slang", sourcesV1.get("passes/consumer.slang"),
+                "passes/dep_exported.slang", "static const int A = 2;".getBytes(StandardCharsets.UTF_8),
+                "passes/dep_public.slang", sourcesV1.get("passes/dep_public.slang"),
+                "passes/unrelated.slang", sourcesV1.get("passes/unrelated.slang"));
+        Map<String, byte[]> sourcesPublicChanged = Map.of(
+                "passes/consumer.slang", sourcesV1.get("passes/consumer.slang"),
+                "passes/dep_exported.slang", sourcesV1.get("passes/dep_exported.slang"),
+                "passes/dep_public.slang", "static const int B = 2;".getBytes(StandardCharsets.UTF_8),
+                "passes/unrelated.slang", sourcesV1.get("passes/unrelated.slang"));
+        Map<String, byte[]> sourcesUnrelatedChanged = Map.of(
+                "passes/consumer.slang", sourcesV1.get("passes/consumer.slang"),
+                "passes/dep_exported.slang", sourcesV1.get("passes/dep_exported.slang"),
+                "passes/dep_public.slang", sourcesV1.get("passes/dep_public.slang"),
+                "passes/unrelated.slang", "static const int C = 2;".getBytes(StandardCharsets.UTF_8));
+
+        String base = RefuxSlangBackend.computeModuleSourceDigest("passes/consumer", sourcesV1);
+        assertNotEquals(base,
+                RefuxSlangBackend.computeModuleSourceDigest("passes/consumer", sourcesExportedChanged));
+        assertNotEquals(base,
+                RefuxSlangBackend.computeModuleSourceDigest("passes/consumer", sourcesPublicChanged));
+        assertEquals(base,
+                RefuxSlangBackend.computeModuleSourceDigest("passes/consumer", sourcesUnrelatedChanged));
     }
 }

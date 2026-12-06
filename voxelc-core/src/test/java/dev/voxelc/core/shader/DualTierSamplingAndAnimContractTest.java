@@ -4,7 +4,9 @@ import dev.voxelc.compiler.api.CompileRequest;
 import dev.voxelc.compiler.api.CompiledArtifact;
 import dev.voxelc.compiler.api.ShaderCompileOptions;
 import dev.voxelc.compiler.api.ShaderCompilerBackend;
+import dev.voxelc.compiler.api.ShaderReflection;
 import dev.voxelc.compiler.api.ShaderStage;
+import dev.voxelc.compiler.inspect.SpirvInspector;
 import dev.voxelc.testutil.SharedTestShaderCompiler;
 import dev.voxelc.testutil.SpirvTestAssertions;
 import org.junit.jupiter.api.Tag;
@@ -151,6 +153,51 @@ final class DualTierSamplingAndAnimContractTest {
                 "passes/sky_and_clouds", "skyAndCloudsMain",
                 ShaderStage.COMPUTE, ShaderCompileOptions.spirv15(Map.of())));
         SpirvTestAssertions.assertValidSpirv(compiled.bytecode());
+    }
+
+    @Test
+    void cutoutPassesResolveStaticTierBBindlessSlotViaMaterialsWithStaticBindlessEnabled() throws IOException {
+        ShaderCompileOptions staticBindlessOn = ShaderCompileOptions.spirv15(Map.of(
+                "ENABLE_STATIC_BINDLESS", "1",
+                "ENABLE_CUTOUT_ALPHA_MASK", "0"));
+        ShaderCompileOptions staticBindlessDefault = ShaderCompileOptions.spirv15(Map.of(
+                "ENABLE_STATIC_BINDLESS", "1"));
+
+        String[][] passes = {
+                {"passes/quad_setup_general", "quadSetupGeneralMain"},
+                {"passes/raster_larrabee", "rasterLarrabeeCutoutMain"}
+        };
+        for (String[] pass : passes) {
+            for (ShaderCompileOptions opts : new ShaderCompileOptions[]{staticBindlessDefault, staticBindlessOn}) {
+                CompiledArtifact compiled = compiler.compile(CompileRequest.classpath(
+                        pass[0], pass[1], ShaderStage.COMPUTE, opts));
+                byte[] spirv = compiled.bytecode();
+                SpirvTestAssertions.assertValidSpirv(spirv);
+                SpirvTestAssertions.assertSpirvVersionAtLeast(spirv, 1, 5);
+                ShaderReflection reflection = SpirvInspector.inspect(spirv);
+                boolean hasMaterials = reflection.bindings().stream()
+                        .anyMatch(b -> b.set() == 0 && b.binding() == 12 && "uMaterials".equals(b.name()));
+                boolean hasBindlessTextures = reflection.bindings().stream()
+                        .anyMatch(b -> b.set() == 2 && b.binding() == 0 && "g_Textures".equals(b.name()));
+                assertTrue(hasMaterials,
+                        pass[0] + " with ENABLE_STATIC_BINDLESS=1 must reference uMaterials (0:12) for Tier B cutout slot resolution");
+                assertTrue(hasBindlessTextures,
+                        pass[0] + " with ENABLE_STATIC_BINDLESS=1 must reference g_Textures (2:0)");
+            }
+        }
+
+        String quadSetupGeneral = Files.readString(
+                Path.of("src/main/resources/assets/voxelc/shaders/passes/quad_setup_general.slang"),
+                StandardCharsets.UTF_8);
+        String rasterLarrabee = Files.readString(
+                Path.of("src/main/resources/assets/voxelc/shaders/passes/raster_larrabee.slang"),
+                StandardCharsets.UTF_8);
+        assertTrue(quadSetupGeneral.contains("kEnableStaticBindless != 0u")
+                        && quadSetupGeneral.contains("getTierBBindlessSlot(resolveGeneralTexHandle(postClipGq, uMaterials))"),
+                "quad_setup_general.slang must resolve static Tier B cutout texture slot via uMaterials when kEnableStaticBindless != 0u");
+        assertTrue(rasterLarrabee.contains("isGeneralCameraRelative(gq) || kEnableStaticBindless == 0u")
+                        && rasterLarrabee.contains("getTierBBindlessSlot(resolveGeneralTexHandle(gq, uMaterials))"),
+                "raster_larrabee.slang must resolve static Tier B cutout texture slot via uMaterials when !cameraRelative && kEnableStaticBindless != 0u");
     }
 
     @Test

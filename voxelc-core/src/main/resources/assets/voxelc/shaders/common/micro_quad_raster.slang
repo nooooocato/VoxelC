@@ -388,7 +388,7 @@ public bool rasterizeMicroQuadCutoutHomography<TSampler : IGeneralAlbedoSampler>
 }
 
 // Nanite Micro-Quad Direct Scatter (Cutout with 16x16 CutoutAlphaMask fast path) (Spec 4.4 & 5.1 #6).
-// Generic over IGeneralAlbedoSampler so bindless set=1 vs uBlockAtlas branches only at the SampleGrad call.
+// Generic over IGeneralAlbedoSampler so bindless set=2 vs uBlockAtlas branches only at the SampleGrad call.
 public bool rasterizeMicroQuadCutout<TSampler : IGeneralAlbedoSampler>(
     RasterQuad rq,
     int4 pixelRect,

@@ -21,9 +21,9 @@ import common.bindless_bindings;
 [numthreads(kRasterLocalX, kRasterLocalY, 1)]
 void blitGeneralMain(uint3 tid : SV_DispatchThreadID)
 {
-    let frame = uFrame[0];
-    let width = frame.viewportAndTiles.x;
-    let height = frame.viewportAndTiles.y;
+    let viewportAndTiles = uFrame[0].viewportAndTiles;
+    let width = viewportAndTiles.x;
+    let height = viewportAndTiles.y;
     let inBounds = (tid.x < width && tid.y < height);
 
     var isGeneralPixel = false;
@@ -31,7 +31,7 @@ void blitGeneralMain(uint3 tid : SV_DispatchThreadID)
     uint primId = 0u;
     if (inBounds)
     {
-        let tileIdx = (tid.y >> kTileHShift) * frame.viewportAndTiles.z + (tid.x >> kTileWShift);
+        let tileIdx = (tid.y >> kTileHShift) * viewportAndTiles.z + (tid.x >> kTileWShift);
         if (hasTileGeneralFlag(uTileTotalCounts[tileIdx]))
         {
             packed = readVisPixel(uVisBuffer, tid.xy, width);
@@ -41,7 +41,7 @@ void blitGeneralMain(uint3 tid : SV_DispatchThreadID)
                 let streamType = unpackPrimStreamType(primId);
                 isGeneralPixel = (streamType == PRIM_STREAM_STATIC_GENERAL || streamType == PRIM_STREAM_DYNAMIC_GENERAL);
                 if (isGeneralPixel
-                    && (frame.binAndDebug.z & FRAME_FLAG_VANILLA_SOLID_FALLBACK) != 0u
+                    && (uFrame[0].binAndDebug.z & FRAME_FLAG_VANILLA_SOLID_FALLBACK) != 0u
                     && unpackVisRevZ(packed) < uOutDepth[tid.xy])
                 {
                     isGeneralPixel = false;
@@ -66,7 +66,7 @@ void blitGeneralMain(uint3 tid : SV_DispatchThreadID)
     let uniformPrim = WaveActiveAllEqual(primId);
     if (!uniformPrim || WaveIsFirstLane())
     {
-        resolved = resolveGeneralQuadAndInvH(primId, frame, viewportSize, invH);
+        resolved = resolveGeneralQuadAndInvH(primId, viewportSize, invH);
     }
     if (uniformPrim)
     {

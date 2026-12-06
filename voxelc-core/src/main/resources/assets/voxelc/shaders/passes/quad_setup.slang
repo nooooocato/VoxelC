@@ -9,7 +9,7 @@ import common.frame_bindings;
 
 // Pass 1a: Stream 0 (8B greedy voxel quads) culling, Nanite micro-quad direct scatter,
 // section frustum/Hi-Z occlusion list population, and Phase-2 Stream 0 resurrection.
-// Pure voxel-only pipeline with zero bindless set=1 or Stream 1 dependencies.
+// Pure voxel-only pipeline with zero bindless set=2 or Stream 1 dependencies.
 
 [[vk::binding(0, 1)]] RWStructuredBuffer<RasterQuad> uRasterQuads;
 [[vk::binding(1, 1)]] RWStructuredBuffer<uint4> uQuadTileRects;

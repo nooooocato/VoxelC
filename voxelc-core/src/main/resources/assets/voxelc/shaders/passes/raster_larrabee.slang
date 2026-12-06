@@ -14,7 +14,7 @@ import common.bindless_bindings;
 //   - Preloaded global visBuffer into uint32 SoA (g_TileDepth + g_TilePrim)
 //   - 2x2 checkerboard static warp-to-subblock ownership (zero shared atomics, zero per-quad barriers)
 //   - Dual-PSO specialization via IRasterCutoutPolicy (OpaqueOnlyPolicy vs CutoutEnabledPolicy)
-//     with identical Set 2 bindings 0..6 (zero binding slot drift)
+//     with identical Set 1 bindings 0..6 (zero binding slot drift)
 //   - Tier-B kEnableDiagCounters Specialization Constant gating hot-loop diagnostic accumulators
 //   - Dual-mode writeout: plain store for normal tiles (isSplit==0),
 //     Read-Before-Atomic 64-bit InterlockedMax for split heavy-tile chunks (isSplit==1)
@@ -188,7 +188,9 @@ public struct CutoutEnabledPolicy : IRasterCutoutPolicy
         evalAffineUvAndDerivs(
             gq.uvOrigin, gq.uvAxisU, gq.uvAxisV,
             quadUv, evalDuvDx, evalDuvDy, texUv, dtexDx, dtexDy, !isStretched);
-        let texSlot = getGeneralTextureSlot(gq);
+        let texSlot = (isGeneralCameraRelative(gq) || kEnableStaticBindless == 0u)
+            ? getGeneralTextureSlot(gq)
+            : getTierBBindlessSlot(resolveGeneralTexHandle(gq, uMaterials));
         let cutoffMode = getGeneralAlphaCutoffMode(gq);
         let threshold = cutoffMode == ALPHA_CUTOFF_0_1 ? 0.1 : 0.5;
         let alpha = sampleTierBColorGrad(

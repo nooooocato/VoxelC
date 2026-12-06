@@ -4,9 +4,11 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.file.AtomicMoveNotSupportedException;
+import java.nio.file.FileSystemException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.util.HexFormat;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Properties;
@@ -87,7 +89,8 @@ public final class ShaderArtifactCache {
             }
             byte[] bytes = Files.readAllBytes(data);
             String expectedDigest = recorded.getProperty("payloadSha256");
-            if (expectedDigest != null && !expectedDigest.equals(Hex.ofBytes(ShaderCacheKey.sha256Bytes(bytes)))) {
+            if (expectedDigest == null
+                    || !expectedDigest.equals(HexFormat.of().formatHex(ShaderCacheKey.sha256Bytes(bytes)))) {
                 missCount.incrementAndGet();
                 return Optional.empty();
             }
@@ -113,7 +116,7 @@ public final class ShaderArtifactCache {
         String id = key.artifactId();
         Properties meta = new Properties();
         meta.setProperty("canonical", key.canonicalForm());
-        meta.setProperty("payloadSha256", Hex.ofBytes(ShaderCacheKey.sha256Bytes(bytecode)));
+        meta.setProperty("payloadSha256", HexFormat.of().formatHex(ShaderCacheKey.sha256Bytes(bytecode)));
         StringBuilder joined = new StringBuilder();
         if (diagnostics != null) {
             for (String line : diagnostics) {
@@ -193,14 +196,14 @@ public final class ShaderArtifactCache {
         } catch (AtomicMoveNotSupportedException _) {
             try {
                 Files.move(tmp, target, StandardCopyOption.REPLACE_EXISTING);
-            } catch (java.nio.file.FileSystemException ex) {
+            } catch (FileSystemException ex) {
                 if (Files.isRegularFile(target)) {
                     Files.deleteIfExists(tmp);
                     return;
                 }
                 throw ex;
             }
-        } catch (java.nio.file.FileSystemException ex) {
+        } catch (FileSystemException ex) {
             if (Files.isRegularFile(target)) {
                 Files.deleteIfExists(tmp);
                 return;
@@ -216,19 +219,5 @@ public final class ShaderArtifactCache {
             sb.append(Character.isLetterOrDigit(c) || c == '-' || c == '_' ? c : '_');
         }
         return sb.toString();
-    }
-
-    private static final class Hex {
-        private static final char[] DIGITS = "0123456789abcdef".toCharArray();
-
-        static String ofBytes(byte[] bytes) {
-            char[] out = new char[bytes.length * 2];
-            for (int i = 0; i < bytes.length; i++) {
-                int v = bytes[i] & 0xFF;
-                out[i * 2] = DIGITS[v >>> 4];
-                out[i * 2 + 1] = DIGITS[v & 0x0F];
-            }
-            return new String(out);
-        }
     }
 }

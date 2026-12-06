@@ -23,6 +23,7 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.HexFormat;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -35,6 +36,8 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -49,7 +52,7 @@ public final class RefuxSlangBackend implements ShaderCompilerBackend {
     public static final String COMPILER_THREAD_NAME = "VoxelC-Slang-Parallel";
 
     private static final Pattern SLANG_IMPORT_PATTERN =
-            Pattern.compile("(?m)^\\s*import\\s+([A-Za-z0-9_./]+)\\s*;");
+            Pattern.compile("(?m)^\\s*(?:(?:__exported|public)\\s+)?import\\s+([A-Za-z0-9_./]+)\\s*;");
     private static final Pattern SLANG_INCLUDE_PATTERN =
             Pattern.compile("(?m)^\\s*#include\\s+\"([^\"]+)\"");
 
@@ -62,7 +65,7 @@ public final class RefuxSlangBackend implements ShaderCompilerBackend {
     private final ExecutorService compileExecutor;
     private volatile Map<String, byte[]> cachedBaseSources;
     private final ConcurrentHashMap<String, String> moduleDigestCache = new ConcurrentHashMap<>();
-    private boolean closed;
+    private final AtomicBoolean closed = new AtomicBoolean();
 
     /**
      * Creates a backend using the default classpath shader root with no on-disk cache.
@@ -225,9 +228,13 @@ public final class RefuxSlangBackend implements ShaderCompilerBackend {
 
     @Override
     public void close() {
-        if (!closed) {
-            closed = true;
+        if (closed.compareAndSet(false, true)) {
             compileExecutor.shutdownNow();
+            try {
+                compileExecutor.awaitTermination(5, TimeUnit.SECONDS);
+            } catch (InterruptedException _) {
+                Thread.currentThread().interrupt();
+            }
             sessionPool.close();
             globalSession.close();
         }
@@ -242,20 +249,19 @@ public final class RefuxSlangBackend implements ShaderCompilerBackend {
         SlangSessionPool.Lease lease = sessionPool.borrow(options);
         try (lease) {
             List<String> sessionDiagnostics = lease.diagnostics();
-            Module module = lease.session().loadModule(moduleName);
-            try (module) {
+            try (Module module = lease.session().loadModule(moduleName)) {
                 CompiledArtifact compiled = linkAndEmit(
                         lease.session(), module, moduleName, entryPoint, stage, options, sessionDiagnostics);
                 diagnostics.addAll(sessionDiagnostics);
                 return compiled;
+            } catch (ShaderCompilationException e) {
+                diagnostics.addAll(sessionDiagnostics);
+                throw e;
+            } catch (SlangException e) {
+                diagnostics.addAll(sessionDiagnostics);
+                throw new ShaderCompilationException(
+                        moduleName, e.getMessage(), String.join("\n", diagnostics), e);
             }
-        } catch (ShaderCompilationException e) {
-            diagnostics.addAll(lease.diagnostics());
-            throw e;
-        } catch (SlangException e) {
-            diagnostics.addAll(lease.diagnostics());
-            throw new ShaderCompilationException(
-                    moduleName, e.getMessage(), String.join("\n", diagnostics), e);
         }
     }
 
@@ -380,7 +386,7 @@ public final class RefuxSlangBackend implements ShaderCompilerBackend {
                 continue;
             }
             sb.append(path).append(':')
-                    .append(ShaderCacheKey.sha256Hex(new String(sortedAll.get(path), StandardCharsets.ISO_8859_1)))
+                    .append(HexFormat.of().formatHex(ShaderCacheKey.sha256Bytes(sortedAll.get(path))))
                     .append('\n');
         }
         return ShaderCacheKey.sha256Hex(sb.toString());
@@ -483,7 +489,7 @@ public final class RefuxSlangBackend implements ShaderCompilerBackend {
     }
 
     private void ensureOpen() {
-        if (closed) {
+        if (closed.get()) {
             throw new IllegalStateException("RefuxSlangBackend has been closed");
         }
     }

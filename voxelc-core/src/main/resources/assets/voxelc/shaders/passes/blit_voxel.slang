@@ -22,7 +22,6 @@ import common.bindless_bindings;
 void loadVoxelQuadAndInvH(
     uint primId,
     uint slot,
-    FrameUniforms frame,
     float2 viewportSize,
     out int3 sectionCoord,
     out uint lightGridSlot,
@@ -42,13 +41,13 @@ void loadVoxelQuadAndInvH(
         : meta.lightGridSlot;
     q = uQuads[meta.voxelQuadOffset + localIdx];
     let basis = buildPlaneBasis(unpackQuadDir(q));
-    let secOrigin = float3(sectionCoord - frame.camSectionAndSlots.xyz) * 16.0 - frame.camFracAndMaxDist.xyz;
+    let secOrigin = float3(sectionCoord - uFrame[0].camSectionAndSlots.xyz) * 16.0 - uFrame[0].camFracAndMaxDist.xyz;
     quadOrigin = secOrigin + float3(unpackQuadPos(q)) + basis.originOffset;
     let size = float2(unpackQuadSize(q));
     edgeU = basis.tU * size.x;
     edgeV = basis.tV * size.y;
     computeInvScreenHomography(
-        quadOrigin, edgeU, edgeV, frame.camRelViewProj, viewportSize,
+        quadOrigin, edgeU, edgeV, uFrame[0].camRelViewProj, viewportSize,
         invH0, invH1, invH2);
 }
 
@@ -131,10 +130,10 @@ groupshared uint g_TileTotal;
 [numthreads(kRasterLocalX, kRasterLocalY, 1)]
 void blitVoxelMain(uint3 tid : SV_DispatchThreadID, uint gtid : SV_GroupIndex)
 {
-    let frame = uFrame[0];
-    let width = frame.viewportAndTiles.x;
-    let height = frame.viewportAndTiles.y;
-    let tileIdx = (min(tid.y, max(height, 1u) - 1u) >> kTileHShift) * frame.viewportAndTiles.z
+    let viewportAndTiles = uFrame[0].viewportAndTiles;
+    let width = viewportAndTiles.x;
+    let height = viewportAndTiles.y;
+    let tileIdx = (min(tid.y, max(height, 1u) - 1u) >> kTileHShift) * viewportAndTiles.z
         + (min(tid.x, max(width, 1u) - 1u) >> kTileWShift);
     if (gtid == 0u)
     {
@@ -165,7 +164,7 @@ void blitVoxelMain(uint3 tid : SV_DispatchThreadID, uint gtid : SV_GroupIndex)
     }
 
     let revZ = unpackVisRevZ(packed);
-    if ((frame.binAndDebug.z & FRAME_FLAG_VANILLA_SOLID_FALLBACK) != 0u
+    if ((uFrame[0].binAndDebug.z & FRAME_FLAG_VANILLA_SOLID_FALLBACK) != 0u
         && revZ < uOutDepth[tid.xy])
     {
         return;
@@ -187,7 +186,7 @@ void blitVoxelMain(uint3 tid : SV_DispatchThreadID, uint gtid : SV_GroupIndex)
     if (!waveUniformPrim || WaveIsFirstLane())
     {
         loadVoxelQuadAndInvH(
-            primId, slot, frame, viewportSize,
+            primId, slot, viewportSize,
             sectionCoord, lightGridSlot, q, quadOrigin, edgeU, edgeV, invH0, invH1, invH2);
     }
     if (waveUniformPrim)
@@ -247,7 +246,7 @@ void blitVoxelMain(uint3 tid : SV_DispatchThreadID, uint gtid : SV_GroupIndex)
         variant.colorTexHandle, matAnimSlot, uDynamicAnimFrames,
         uBlockAtlas, g_Textures, g_ColorArrays,
         d4Uv, d4Dx, d4Dy, atlasUv, atlasDx, atlasDy, true).rgb;
-    if (frame.binAndDebug.y == DEBUG_MODE_WHITE_AO)
+    if (uFrame[0].binAndDebug.y == DEBUG_MODE_WHITE_AO)
     {
         albedo = float3(1.0, 1.0, 1.0);
     }

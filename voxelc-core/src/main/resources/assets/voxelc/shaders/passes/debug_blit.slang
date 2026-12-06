@@ -24,15 +24,15 @@ import common.frame_bindings;
 [numthreads(kRasterLocalX, kRasterLocalY, 1)]
 void debugBlitMain(uint3 tid : SV_DispatchThreadID)
 {
-    let frame = uFrame[0];
-    let width = frame.viewportAndTiles.x;
-    let height = frame.viewportAndTiles.y;
+    let viewportAndTiles = uFrame[0].viewportAndTiles;
+    let width = viewportAndTiles.x;
+    let height = viewportAndTiles.y;
     if (tid.x >= width || tid.y >= height)
     {
         return;
     }
 
-    let mode = frame.binAndDebug.y;
+    let mode = uFrame[0].binAndDebug.y;
     let uvScreen = (float2(tid.xy) + float2(0.5, 0.5)) / float2(float(width), float(height));
 
     // Mode 8: HIZ_PYRAMID (Mip 0 main + right 20% 4-band inset for Mips 1..4).
@@ -43,7 +43,7 @@ void debugBlitMain(uint3 tid : SV_DispatchThreadID)
         if (uvScreen.x >= 0.8)
         {
             let band = min(3u, uint(uvScreen.y * 4.0));
-            mip = min(float(band + 1u), float(max(frame.hiZParams.y, 1u) - 1u));
+            mip = min(float(band + 1u), float(max(uFrame[0].hiZParams.y, 1u) - 1u));
             sampleUv = float2((uvScreen.x - 0.8) * 5.0, frac(uvScreen.y * 4.0));
         }
         let d = uHiZSampler.SampleLevel(sampleUv, mip);
@@ -54,7 +54,7 @@ void debugBlitMain(uint3 tid : SV_DispatchThreadID)
     }
 
     // Mode 3: TILE_HEATMAP (32x32 tile quad count ramp with non-linear sensitivity).
-    let tileIdx = (tid.y >> kTileHShift) * frame.viewportAndTiles.z + (tid.x >> kTileWShift);
+    let tileIdx = (tid.y >> kTileHShift) * viewportAndTiles.z + (tid.x >> kTileWShift);
     if (mode == DEBUG_MODE_TILE_HEATMAP)
     {
         let rawTileTotal = uTileTotalCounts[tileIdx];
@@ -128,7 +128,7 @@ void debugBlitMain(uint3 tid : SV_DispatchThreadID)
                     ^ uint(meta.sectionCoord.z * 83492791)
                     ^ (slot * 2654435761u);
             let secCol = hashMaterialColor(secHash);
-            let secRel = float3((meta.sectionCoord - frame.camSectionAndSlots.xyz) * 16) - frame.camFracAndMaxDist.xyz;
+            let secRel = float3((meta.sectionCoord - uFrame[0].camSectionAndSlots.xyz) * 16) - uFrame[0].camFracAndMaxDist.xyz;
             var onBoundary = false;
             var shade = 0.85;
             if (streamType == PRIM_STREAM_STATIC_VOXEL)
@@ -141,7 +141,7 @@ void debugBlitMain(uint3 tid : SV_DispatchThreadID)
                 float3 invH0, invH1, invH2;
                 computeInvScreenHomography(
                     secRel + localOrigin + basis.originOffset, basis.tU, basis.tV,
-                    frame.camRelViewProj, float2(float(width), float(height)),
+                    uFrame[0].camRelViewProj, float2(float(width), float(height)),
                     invH0, invH1, invH2);
                 float2 dUvDx, dUvDy;
                 let uvPlane = clamp(
@@ -176,14 +176,14 @@ void debugBlitMain(uint3 tid : SV_DispatchThreadID)
         }
         else if (mode == DEBUG_MODE_UV_AO)
         {
-            let secRel = float3((meta.sectionCoord - frame.camSectionAndSlots.xyz) * 16) - frame.camFracAndMaxDist.xyz;
+            let secRel = float3((meta.sectionCoord - uFrame[0].camSectionAndSlots.xyz) * 16) - uFrame[0].camFracAndMaxDist.xyz;
             let pos = float3(unpackQuadPos(q));
             let size = float2(unpackQuadSize(q));
             let quadOrigin = secRel + pos + basis.originOffset;
             float3 invH0, invH1, invH2;
             computeInvScreenHomography(
                 quadOrigin, basis.tU * size.x, basis.tV * size.y,
-                frame.camRelViewProj, float2(float(width), float(height)),
+                uFrame[0].camRelViewProj, float2(float(width), float(height)),
                 invH0, invH1, invH2);
             float2 dUvDx, dUvDy;
             let quadUv = clamp(
@@ -202,14 +202,14 @@ void debugBlitMain(uint3 tid : SV_DispatchThreadID)
         else
         {
             // Mode 9: WIREFRAME (perspective-correct edge distance in pixels).
-            let secRel = float3((meta.sectionCoord - frame.camSectionAndSlots.xyz) * 16) - frame.camFracAndMaxDist.xyz;
+            let secRel = float3((meta.sectionCoord - uFrame[0].camSectionAndSlots.xyz) * 16) - uFrame[0].camFracAndMaxDist.xyz;
             let pos = float3(unpackQuadPos(q));
             let size = float2(unpackQuadSize(q));
             let quadOrigin = secRel + pos + basis.originOffset;
             float3 invH0, invH1, invH2;
             computeInvScreenHomography(
                 quadOrigin, basis.tU, basis.tV,
-                frame.camRelViewProj, float2(float(width), float(height)),
+                uFrame[0].camRelViewProj, float2(float(width), float(height)),
                 invH0, invH1, invH2);
             float2 dUvDx, dUvDy;
             let uvPlane = solveScreenToPlaneUv(invH0, invH1, invH2, float2(tid.xy) + float2(0.5, 0.5), dUvDx, dUvDy);
@@ -230,7 +230,7 @@ void debugBlitMain(uint3 tid : SV_DispatchThreadID)
     {
         ScreenInvHomography invH;
         let resolved = resolveGeneralQuadAndInvH(
-            primId, frame, float2(float(width), float(height)), invH);
+            primId, float2(float(width), float(height)), invH);
         float2 dUvDx, dUvDy;
         let uvC = clamp(
             solveScreenToPlaneUv(

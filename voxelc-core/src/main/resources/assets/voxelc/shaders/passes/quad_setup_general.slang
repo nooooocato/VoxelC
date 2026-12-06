@@ -171,7 +171,9 @@ void processStream1Quad(
     {
         let maskId = isSidecarCanStretch(sidecar) ? 0u : getCutoutMaskId(postClipGq, uMaterials);
         let cutoff = alphaCutoffFromMode(getGeneralAlphaCutoffMode(postClipGq));
-        let texSlot = getGeneralTextureSlot(postClipGq);
+        let texSlot = (kEnableStaticBindless != 0u)
+            ? getTierBBindlessSlot(resolveGeneralTexHandle(postClipGq, uMaterials))
+            : 0u;
         rasterizeMicroQuadCutoutHomography(
             setup, viewportAndTiles,
             postClipGq.uvOrigin, postClipGq.uvAxisU, postClipGq.uvAxisV, maskId, cutoff,

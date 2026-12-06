@@ -3,7 +3,9 @@ package dev.voxelc.compiler.backend.refux;
 import dev.voxelc.compiler.api.ShaderCompileOptions;
 import io.github.refux.slang.GlobalSession;
 import io.github.refux.slang.Slang;
+import java.time.Duration;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -11,6 +13,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 
 /**
  * Unit tests for {@link SlangSessionPool} (Spec FR-1 shared sessions, cross-config parallelism).
@@ -155,6 +158,51 @@ final class SlangSessionPoolTest {
                             "a double close must not duplicate the pooled session");
                     assertEquals(1, pool.bucketCount());
                 }
+            }
+        }
+    }
+
+    @Test
+    @Tag("contract")
+    void transientCreationFailureDoesNotDeadlockSubsequentBorrow() {
+        try (GlobalSession global = Slang.createGlobalSession()) {
+            AtomicInteger fsAttempts = new AtomicInteger();
+            AtomicInteger sessionAttempts = new AtomicInteger();
+            SlangSessionPool pool = new SlangSessionPool(
+                    (options, fileSystem, diagnostics) -> {
+                        if (sessionAttempts.incrementAndGet() == 1) {
+                            throw new IllegalStateException("transient session creation failure");
+                        }
+                        return SlangSessionPool.defaultSessionFactory(
+                                global, options, fileSystem, diagnostics);
+                    },
+                    overlay -> {
+                        if (fsAttempts.incrementAndGet() == 1) {
+                            throw new IllegalStateException("transient filesystem creation failure");
+                        }
+                        return new ClasspathSlangFileSystem(
+                                SlangSessionPoolTest.class.getClassLoader(),
+                                ClasspathSlangFileSystem.DEFAULT_SHADER_ROOT,
+                                overlay);
+                    });
+            try (pool) {
+                var options = ShaderCompileOptions.spirv15(Map.of("PROBE", "transient"));
+
+                assertThrows(IllegalStateException.class, () -> pool.borrow(options));
+                assertEquals(0, pool.sessionsCreated(),
+                        "failed fileSystemFactory must not increment created session counter");
+
+                assertThrows(IllegalStateException.class, () -> pool.borrow(options));
+                assertEquals(0, pool.sessionsCreated(),
+                        "failed sessionFactory must not increment created session counter");
+
+                assertTimeoutPreemptively(Duration.ofSeconds(5), () -> {
+                    try (var lease = pool.borrow(options)) {
+                        assertNotNull(lease.session());
+                    }
+                });
+                assertEquals(1, pool.sessionsCreated(),
+                        "subsequent borrow after transient failures must succeed and create one session");
             }
         }
     }

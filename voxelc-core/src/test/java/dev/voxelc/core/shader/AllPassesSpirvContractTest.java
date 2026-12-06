@@ -4,8 +4,10 @@ import dev.voxelc.compiler.api.CompileRequest;
 import dev.voxelc.compiler.api.CompiledArtifact;
 import dev.voxelc.compiler.api.ShaderCompileOptions;
 import dev.voxelc.compiler.api.ShaderCompilerBackend;
+import dev.voxelc.compiler.api.ShaderReflection;
 import dev.voxelc.compiler.api.ShaderStage;
 import dev.voxelc.compiler.cache.GlslPostProcessor;
+import dev.voxelc.compiler.inspect.SpirvInspector;
 import dev.voxelc.testutil.SharedTestShaderCompiler;
 import dev.voxelc.testutil.SpirvTestAssertions;
 import org.junit.jupiter.api.Tag;
@@ -21,6 +23,8 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Map;
+import java.util.Set;
+import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -61,10 +65,12 @@ final class AllPassesSpirvContractTest {
     @CsvSource({
             "passes/clear, clearMain",
             "passes/quad_setup, quadSetupMain",
+            "passes/quad_setup_general, quadSetupGeneralMain",
             "passes/quad_setup_dynamic, quadSetupDynamicMain",
             "passes/tile_prefix_sum, tilePrefixSumMain",
             "passes/tile_scatter, tileScatterMain",
             "passes/hiz_build, hiZBuildMain",
+            "passes/seed_vanilla_solid, seedVanillaSolidMain",
             "passes/blit_voxel, blitVoxelMain",
             "passes/blit_general, blitGeneralMain",
             "passes/debug_blit, debugBlitMain",
@@ -174,6 +180,45 @@ final class AllPassesSpirvContractTest {
         assertTrue(fragWithDepth.contains("gl_FragDepth"), "Expected gl_FragDepth write when depth enabled");
         assertFalse(fragWithDepth.contains("InColorSampler_0"), "Slang _0 suffix must be stripped");
         assertFalse(fragWithDepth.contains("InDepthSampler_0"), "Slang _0 suffix must be stripped");
+    }
+
+    @Test
+    void seedVanillaSolidCompilesAndBlitPassesGateOnVanillaSolidFallbackFlag() throws IOException {
+        CompiledArtifact seedArtifact = compiler.compile(CompileRequest.classpath(
+                "passes/seed_vanilla_solid", "seedVanillaSolidMain",
+                ShaderStage.COMPUTE, ShaderCompileOptions.spirv15()));
+        byte[] seedSpirv = seedArtifact.bytecode();
+        SpirvTestAssertions.assertValidSpirv(seedSpirv);
+        SpirvTestAssertions.assertSpirvVersionAtLeast(seedSpirv, 1, 5);
+        assertFalse(SpirvTestAssertions.extractEntryPointNames(seedSpirv).isEmpty(),
+                "Expected SPIR-V OpEntryPoint in seed_vanilla_solid SPIR-V");
+
+        ShaderReflection seedReflection = SpirvInspector.inspect(seedSpirv);
+        Set<String> seedBindings = seedReflection.bindings().stream()
+                .map(b -> b.set() + ":" + b.binding() + ":" + b.name())
+                .collect(Collectors.toSet());
+        assertTrue(seedBindings.contains("0:0:uFrame"), "seed_vanilla_solid must bind uFrame at 0:0");
+        assertTrue(seedBindings.contains("1:0:uVanillaSolidColor"), "seed_vanilla_solid must bind uVanillaSolidColor at 1:0");
+        assertTrue(seedBindings.contains("1:1:uVanillaSolidDepth"), "seed_vanilla_solid must bind uVanillaSolidDepth at 1:1");
+        assertTrue(seedBindings.contains("1:2:uOutColor"), "seed_vanilla_solid must bind uOutColor at 1:2");
+        assertTrue(seedBindings.contains("1:3:uOutDepth"), "seed_vanilla_solid must bind uOutDepth at 1:3");
+
+        Path shadersRoot = Path.of("src/main/resources/assets/voxelc/shaders/passes");
+        String blitVoxelSrc = Files.readString(shadersRoot.resolve("blit_voxel.slang"), StandardCharsets.UTF_8);
+        String blitGeneralSrc = Files.readString(shadersRoot.resolve("blit_general.slang"), StandardCharsets.UTF_8);
+        assertTrue(blitVoxelSrc.contains("FRAME_FLAG_VANILLA_SOLID_FALLBACK")
+                        && blitVoxelSrc.contains("uOutDepth[tid.xy]"),
+                "blit_voxel.slang must gate writes on FRAME_FLAG_VANILLA_SOLID_FALLBACK against uOutDepth");
+        assertTrue(blitGeneralSrc.contains("FRAME_FLAG_VANILLA_SOLID_FALLBACK")
+                        && blitGeneralSrc.contains("uOutDepth[tid.xy]"),
+                "blit_general.slang must gate writes on FRAME_FLAG_VANILLA_SOLID_FALLBACK against uOutDepth");
+
+        CompiledArtifact blitVoxelSpirv = compiler.compile(CompileRequest.classpath(
+                "passes/blit_voxel", "blitVoxelMain", ShaderStage.COMPUTE, ShaderCompileOptions.spirv15()));
+        CompiledArtifact blitGeneralSpirv = compiler.compile(CompileRequest.classpath(
+                "passes/blit_general", "blitGeneralMain", ShaderStage.COMPUTE, ShaderCompileOptions.spirv15()));
+        SpirvTestAssertions.assertValidSpirv(blitVoxelSpirv.bytecode());
+        SpirvTestAssertions.assertValidSpirv(blitGeneralSpirv.bytecode());
     }
 
     @Test

@@ -114,11 +114,11 @@ final class SlangSessionPool implements AutoCloseable {
                 throw new IllegalStateException("SlangSessionPool is closed");
             }
             if (counter.get() < MAX_SESSIONS_PER_CONFIG) {
-                counter.incrementAndGet();
                 List<String> diagnostics = Collections.synchronizedList(new ArrayList<>());
                 SlangFileSystem fs = fileSystemFactory.apply(options.overlay());
                 PooledSession fresh = new PooledSession(
                         sessionFactory.create(options, fs, diagnostics), diagnostics);
+                counter.incrementAndGet();
                 return new Lease(key, fresh);
             }
         }

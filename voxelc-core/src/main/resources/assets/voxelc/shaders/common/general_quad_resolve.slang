@@ -255,7 +255,9 @@ ResolvedGeneralQuad resolveGeneralQuadCore<TChainPolicy : IChainStretchResolvePo
                         gq.edgeU = stretchedEdgeU;
                         gq.edgeV = stretchedEdgeV;
                         outRes.originCamRel = stretchedOriginCamRel;
-                        outRes.chainTileSpan *= float2(float(spanU2.x), float(spanU2.y));
+                        outRes.chainTileSpan = min(
+                            outRes.chainTileSpan * float2(float(spanU2.x), float(spanU2.y)),
+                            float2(16.0, 16.0));
                     }
                 }
             }
@@ -300,6 +302,21 @@ public ResolvedGeneralQuad resolveGeneralQuadForPrim<TChainPolicy : IChainStretc
 public ResolvedGeneralQuad resolveGeneralQuadForPrim(uint primId, FrameUniforms frame)
 {
     return resolveGeneralQuadForPrim(primId, frame, EnableChainStretchPolicy());
+}
+
+// Single-instance GeneralQuad metadata + inverse screen homography resolution reading uFrame[0]
+// directly so callers avoid materializing the full 272B FrameUniforms struct before early-outs.
+public ResolvedGeneralQuad resolveGeneralQuadAndInvH(
+    uint primId,
+    float2 viewportSize,
+    out ScreenInvHomography outInvH)
+{
+    let resolved = resolveGeneralQuadForPrim(primId, EnableChainStretchPolicy());
+    computeInvScreenHomography(
+        resolved.originCamRel, resolved.gq.edgeU, resolved.gq.edgeV,
+        uFrame[0].camRelViewProj, viewportSize,
+        outInvH.row0, outInvH.row1, outInvH.row2);
+    return resolved;
 }
 
 // Single-instance GeneralQuad metadata + inverse screen homography resolution.

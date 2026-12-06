@@ -284,6 +284,11 @@ public final class RingStagingBelt implements AutoCloseable {
         return headOffset;
     }
 
+    /** @return {@code true} if any slab or elastic overflow writes are staged and awaiting {@link #flush(long)}. */
+    public boolean hasPendingWrites() {
+        return pendingBytes > 0L;
+    }
+
     /** @return remaining byte capacity in the active frame's ring slab before overflow. */
     public long remainingSlabBytes() {
         return Math.max(0L, slabBytes - headOffset);

@@ -39,10 +39,8 @@ public final class VulkanFrameExecutor {
             long dynBuf,
             long atlasView,
             long atlasSmp,
-            boolean atlasUsesHiZFallback,
             long lmView,
             long lmSmp,
-            boolean lightmapUsesHiZFallback,
             long bindlessDescriptorSet,
             long vanillaSolidColorView,
             long vanillaSolidDepthView,
@@ -117,7 +115,7 @@ public final class VulkanFrameExecutor {
 
         DebugViewMode mode = req.mode();
         boolean runPhase2 = runtime.phase2SkipPolicy().shouldExecutePhase2(
-                hiZMode, req.frameUniformsBytes(), runtime.stagingSlabUsedBytes() > 0L, req.dynamicQuadCount());
+                hiZMode, req.frameUniformsBytes(), runtime.hasPendingUploads(), req.dynamicQuadCount());
         if (mode.isShaded() && target.initialColorLayout() < 0) {
             throw new IllegalArgumentException("Invalid target layout");
         }
@@ -133,6 +131,10 @@ public final class VulkanFrameExecutor {
     /** Records an isolated Stream 2 First-Person Hand compute sub-frame via {@link RenderGraphExecutor}. */
     public static void recordHandSubFrame(HandSubFrameRequest req) {
         Objects.requireNonNull(req, "req");
+        if (req.strategies().visBufferStrategy().usesStorageImage()) {
+            throw new UnsupportedOperationException(
+                    "R64_UINT storage image visBuffer is not yet allocated in ViewportResourceSet");
+        }
         if (req.dynamicQuadCount() <= 0 || req.dynamicQuadsBuffer() == 0L || !shouldRecordMode(req.mode())) {
             return;
         }
@@ -141,6 +143,7 @@ public final class VulkanFrameExecutor {
         if (vr == null) {
             return;
         }
+        validateUniformSizes(req.handFrameUniformsBytes(), req.handShadingUniformsBytes());
         FrameRecordContext ctx = buildContext(
                 req.cmd(), req.pipelines(), runtime, vr, req.outputTarget(),
                 runtime.activeHandFrameUniforms().buffer(),
@@ -221,19 +224,24 @@ public final class VulkanFrameExecutor {
             long dynBuf, FrameDispatchRequest.ExternalTextures textures,
             FrameDispatchRequest.VanillaSolidSeedInput vanillaSeed, PassTimestampSink tsSink
     ) {
-        boolean atlasFallback = textures.blockAtlasView() == 0L;
-        boolean lmFallback = textures.lightmapView() == 0L;
-        VmaVulkanRuntime.GpuImage hiz = vr.hizPyramid();
-        long atlasView = !atlasFallback ? textures.blockAtlasView() : hiz.fullView();
-        long atlasSmp = textures.blockAtlasSampler() != 0L ? textures.blockAtlasSampler() : hiz.sampler();
-        long lmView = !lmFallback ? textures.lightmapView() : hiz.fullView();
-        long lmSmp = textures.lightmapSampler() != 0L ? textures.lightmapSampler() : hiz.sampler();
-        long vsColor = vanillaSeed.colorView() != 0L ? vanillaSeed.colorView() : hiz.fullView();
-        long vsDepth = vanillaSeed.depthView() != 0L ? vanillaSeed.depthView() : hiz.fullView();
-        long vsSmp = vanillaSeed.sampler() != 0L ? vanillaSeed.sampler() : hiz.sampler();
+        boolean needsFallback = textures.blockAtlasView() == 0L
+                || textures.blockAtlasSampler() == 0L
+                || textures.lightmapView() == 0L
+                || textures.lightmapSampler() == 0L
+                || vanillaSeed.colorView() == 0L
+                || vanillaSeed.depthView() == 0L
+                || vanillaSeed.sampler() == 0L;
+        VmaVulkanRuntime.GpuImage fallbackTex = needsFallback ? runtime.fallbackSampledImage() : null;
+        long atlasView = textures.blockAtlasView() != 0L ? textures.blockAtlasView() : fallbackTex.fullView();
+        long atlasSmp = textures.blockAtlasSampler() != 0L ? textures.blockAtlasSampler() : fallbackTex.sampler();
+        long lmView = textures.lightmapView() != 0L ? textures.lightmapView() : fallbackTex.fullView();
+        long lmSmp = textures.lightmapSampler() != 0L ? textures.lightmapSampler() : fallbackTex.sampler();
+        long vsColor = vanillaSeed.colorView() != 0L ? vanillaSeed.colorView() : fallbackTex.fullView();
+        long vsDepth = vanillaSeed.depthView() != 0L ? vanillaSeed.depthView() : fallbackTex.fullView();
+        long vsSmp = vanillaSeed.sampler() != 0L ? vanillaSeed.sampler() : fallbackTex.sampler();
         return new FrameRecordContext(
                 cmd, pipelines, runtime, vr, target, frameBuf, shadingBuf,
-                dynBuf, atlasView, atlasSmp, atlasFallback, lmView, lmSmp, lmFallback,
+                dynBuf, atlasView, atlasSmp, lmView, lmSmp,
                 textures.bindlessDescriptorSet(), vsColor, vsDepth, vsSmp, tsSink);
     }
 }

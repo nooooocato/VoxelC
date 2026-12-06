@@ -56,6 +56,14 @@ public final class VulkanTimestampProfiler {
 
     /**
      * Immutable readback snapshot for one completed frame slot.
+     *
+     * @param readbackFrameIndex monotonic frame index whose GPU timestamps were read back ({@code -1L} when empty)
+     * @param measuredPassesMask bitmask of {@link GpuPassId#bit()} values with available start/end timestamps
+     * @param passTimingsMs      per-pass durations in milliseconds indexed by {@link GpuPassId#ordinal()} ({@code NaN} if unmeasured)
+     * @param gpuTotalMs         sum of disjoint GPU pass timings in milliseconds ({@code NaN} if none measured)
+     * @param gpuSpanMs          total World {@link GpuPassId#FRAME_SPAN} duration in milliseconds ({@code NaN} if unmeasured)
+     * @param hiZBuildMs         nested {@link GpuPassId#HIZ_BUILD} duration in milliseconds ({@code NaN} if unmeasured)
+     * @param unattributedGpuMs  non-negative difference {@code max(0, gpuSpanMs - gpuTotalMs)} ({@code NaN} if unavailable)
      */
     public record Snapshot(
             long readbackFrameIndex,

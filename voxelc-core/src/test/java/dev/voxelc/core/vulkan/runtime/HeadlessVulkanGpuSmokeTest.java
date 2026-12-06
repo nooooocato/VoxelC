@@ -108,10 +108,11 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
  * L3 real-GPU headless Vulkan smoke test: creates a strict Vulkan 1.2 baseline instance and device
  * ({@code VK_API_VERSION_1_2} + {@code VK_KHR_synchronization2} + optional
  * {@code VK_EXT_subgroup_size_control}, matching Renderpearl and {@link VmaVulkanRuntime}, auto-enabling
- * {@code VK_LAYER_KHRONOS_validation} when available), creates all 14 compute PSOs, decodes
- * driver ISA/local-memory/SGPR/occupancy stats, executes a real 2-frame {@code 16x16} World + Hand
- * CommandBuffer submission through {@link VulkanFrameExecutor}, verifies timestamp queries and VMA
- * zero-leak cleanup, and writes {@code voxelc-core/build/reports/gpu-smoke-report.md}.
+ * {@code VK_LAYER_KHRONOS_validation} when available), creates all 15 compute PSOs, decodes
+ * driver ISA/local-memory/SGPR/occupancy stats, executes a real 4-frame {@code 16x16} World + Hand +
+ * VanillaSolidSeed + fallback-texture CommandBuffer submission through {@link VulkanFrameExecutor},
+ * verifies timestamp queries and VMA zero-leak cleanup, and writes
+ * {@code voxelc-core/build/reports/gpu-smoke-report.md}.
  */
 @Tag("gpu")
 final class HeadlessVulkanGpuSmokeTest {
@@ -552,24 +553,115 @@ final class HeadlessVulkanGpuSmokeTest {
         assertEquals(VK10.VK_SUCCESS, VK10.vkEndCommandBuffer(cmd));
         submitAndWait(queue, cmd, fence, stack);
 
+        // Frame 2: active VanillaSolidSeedInput (hasVanillaSolidSeed = true) exercising SEED_VANILLA_SOLID under VVL
+        VK10.vkResetCommandBuffer(cmd, 0);
+        VK10.vkResetFences(device, fence);
+        assertEquals(VK10.VK_SUCCESS, VK10.vkBeginCommandBuffer(
+                cmd, VkCommandBufferBeginInfo.calloc(stack)
+                        .sType(VK10.VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO)
+                        .flags(VK10.VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT)));
+
+        VK10.vkCmdResetQueryPool(cmd, queryPool, VulkanTimestampProfiler.baseQueryIndex(2L),
+                VulkanTimestampProfiler.QUERIES_PER_FRAME);
+        VK10.vkCmdWriteTimestamp(cmd, VK10.VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, queryPool,
+                VulkanTimestampProfiler.startQueryIndex(2L, GpuPassId.FRAME_SPAN));
+
+        runtime.beginFrameSlots(2L);
+        frameBytes.putInt(FrameUniformsLayout.OFFSET_HIZ_PARAMS, 0);
+        frameBytes.rewind();
+        shadingBytes.rewind();
+        skyBytes.rewind();
+        VulkanFrameExecutor.PassTimestampSink ts2 = (pass, isStart) -> writePassTimestamp(cmd, queryPool, 2L, pass, isStart);
+        FrameDispatchRequest.VanillaSolidSeedInput activeSeed = new FrameDispatchRequest.VanillaSolidSeedInput(
+                dummyAtlas.fullView(), dummyAtlas.fullView(), dummyAtlas.sampler());
+        VulkanFrameExecutor.recordFrame(FrameDispatchRequest.builder()
+                .cmd(cmd).pipelines(pipelineSet).runtime(runtime).mode(DebugViewMode.SHADED)
+                .activeSectionSlots(0)
+                .uniforms(frameBytes, shadingBytes, skyBytes)
+                .externalTextures(dummyExt)
+                .vanillaSolidSeed(activeSeed)
+                .dynamicStream(new FrameDispatchRequest.DynamicStreamInput(dynBuf.buffer(), 0, 0, false))
+                .outputTarget(steadyTarget)
+                .strategies(strategies)
+                .timestampSink(ts2)
+                .build());
+
+        VK10.vkCmdWriteTimestamp(cmd, VK10.VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, queryPool,
+                VulkanTimestampProfiler.endQueryIndex(2L, GpuPassId.FRAME_SPAN));
+        assertEquals(VK10.VK_SUCCESS, VK10.vkEndCommandBuffer(cmd));
+        submitAndWait(queue, cmd, fence, stack);
+
         long[] f0Queries = new long[VulkanTimestampProfiler.QUERIES_PER_FRAME * 2];
         long[] f1Queries = new long[VulkanTimestampProfiler.QUERIES_PER_FRAME * 2];
+        long[] f2Queries = new long[VulkanTimestampProfiler.QUERIES_PER_FRAME * 2];
         int res0 = VK10.vkGetQueryPoolResults(
                 device, queryPool, VulkanTimestampProfiler.baseQueryIndex(0L), VulkanTimestampProfiler.QUERIES_PER_FRAME,
                 f0Queries, Long.BYTES * 2L, VulkanTimestampProfiler.READBACK_FLAGS);
         int res1 = VK10.vkGetQueryPoolResults(
                 device, queryPool, VulkanTimestampProfiler.baseQueryIndex(1L), VulkanTimestampProfiler.QUERIES_PER_FRAME,
                 f1Queries, Long.BYTES * 2L, VulkanTimestampProfiler.READBACK_FLAGS);
+        int res2 = VK10.vkGetQueryPoolResults(
+                device, queryPool, VulkanTimestampProfiler.baseQueryIndex(2L), VulkanTimestampProfiler.QUERIES_PER_FRAME,
+                f2Queries, Long.BYTES * 2L, VulkanTimestampProfiler.READBACK_FLAGS);
         assertTrue(res0 == VK10.VK_SUCCESS || res0 == VK10.VK_NOT_READY, "Unexpected queryPool res0=" + res0);
         assertTrue(res1 == VK10.VK_SUCCESS || res1 == VK10.VK_NOT_READY, "Unexpected queryPool res1=" + res1);
+        assertTrue(res2 == VK10.VK_SUCCESS || res2 == VK10.VK_NOT_READY, "Unexpected queryPool res2=" + res2);
 
         assertTimestampAvailable(f0Queries, GpuPassId.FRAME_SPAN, "frame 0");
         assertTimestampAvailable(f0Queries, GpuPassId.CLEAR, "frame 0");
         assertTimestampAvailable(f1Queries, GpuPassId.FRAME_SPAN, "frame 1");
         assertTimestampAvailable(f1Queries, GpuPassId.PHASE2, "frame 1");
         assertTimestampAvailable(f1Queries, GpuPassId.HAND_SUBFRAME, "frame 1");
+        assertTimestampAvailable(f2Queries, GpuPassId.FRAME_SPAN, "frame 2");
+        assertTimestampAvailable(f2Queries, GpuPassId.SEED_VANILLA_SOLID, "frame 2");
 
-        return "PASS (2x 16x16 World+Phase2+Hand submits, Sync2 + timestamp readback verified)";
+        // Frame 3: SHADED fallback frame with zero atlas/lightmap views (binding fallbackSampledImage in GENERAL
+        // layout on Set 0 while keeping Set 2 bindless bound for bindless BLIT_VOXEL/ENV_SKY_CLOUDS passes)
+        VK10.vkResetCommandBuffer(cmd, 0);
+        VK10.vkResetFences(device, fence);
+        assertEquals(VK10.VK_SUCCESS, VK10.vkBeginCommandBuffer(
+                cmd, VkCommandBufferBeginInfo.calloc(stack)
+                        .sType(VK10.VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO)
+                        .flags(VK10.VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT)));
+
+        VK10.vkCmdResetQueryPool(cmd, queryPool, VulkanTimestampProfiler.baseQueryIndex(3L),
+                VulkanTimestampProfiler.QUERIES_PER_FRAME);
+        VK10.vkCmdWriteTimestamp(cmd, VK10.VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, queryPool,
+                VulkanTimestampProfiler.startQueryIndex(3L, GpuPassId.FRAME_SPAN));
+
+        runtime.beginFrameSlots(3L);
+        frameBytes.putInt(FrameUniformsLayout.OFFSET_HIZ_PARAMS, 0);
+        frameBytes.rewind();
+        shadingBytes.rewind();
+        skyBytes.rewind();
+        VulkanFrameExecutor.PassTimestampSink ts3 = (pass, isStart) -> writePassTimestamp(cmd, queryPool, 3L, pass, isStart);
+        FrameDispatchRequest.ExternalTextures fallbackAtlasAndLightmap =
+                new FrameDispatchRequest.ExternalTextures(0L, 0L, 0L, 0L, bindlessSet);
+        VulkanFrameExecutor.recordFrame(FrameDispatchRequest.builder()
+                .cmd(cmd).pipelines(pipelineSet).runtime(runtime).mode(DebugViewMode.SHADED)
+                .activeSectionSlots(0)
+                .uniforms(frameBytes, shadingBytes, skyBytes)
+                .externalTextures(fallbackAtlasAndLightmap)
+                .dynamicStream(new FrameDispatchRequest.DynamicStreamInput(dynBuf.buffer(), 0, 0, false))
+                .outputTarget(steadyTarget)
+                .strategies(strategies)
+                .timestampSink(ts3)
+                .build());
+
+        VK10.vkCmdWriteTimestamp(cmd, VK10.VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, queryPool,
+                VulkanTimestampProfiler.endQueryIndex(3L, GpuPassId.FRAME_SPAN));
+        assertEquals(VK10.VK_SUCCESS, VK10.vkEndCommandBuffer(cmd));
+        submitAndWait(queue, cmd, fence, stack);
+
+        long[] f3Queries = new long[VulkanTimestampProfiler.QUERIES_PER_FRAME * 2];
+        int res3 = VK10.vkGetQueryPoolResults(
+                device, queryPool, VulkanTimestampProfiler.baseQueryIndex(3L), VulkanTimestampProfiler.QUERIES_PER_FRAME,
+                f3Queries, Long.BYTES * 2L, VulkanTimestampProfiler.READBACK_FLAGS);
+        assertTrue(res3 == VK10.VK_SUCCESS || res3 == VK10.VK_NOT_READY, "Unexpected queryPool res3=" + res3);
+        assertTimestampAvailable(f3Queries, GpuPassId.FRAME_SPAN, "frame 3");
+        assertTimestampAvailable(f3Queries, GpuPassId.BLIT_VOXEL, "frame 3");
+
+        return "PASS (4x 16x16 World+Phase2+Hand+VanillaSolidSeed+FallbackTex submits, Sync2 + timestamp readback verified)";
     }
 
     private static void transitionDummyResourcesForCompute(

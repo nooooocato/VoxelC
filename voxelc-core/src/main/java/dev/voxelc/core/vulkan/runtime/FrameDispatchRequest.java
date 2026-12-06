@@ -16,12 +16,13 @@ import org.lwjgl.vulkan.VkCommandBuffer;
  * @param mode                debug/shading view mode
  * @param activeSectionSlots  number of active section slots to dispatch
  * @param uniforms            serialized 272-byte {@code FrameUniforms}, 80-byte {@code ShadingUniforms}, and optional 320-byte {@code SkyAndCloudUniforms}
- * @param externalTextures    block atlas, lightmap, and bindless Set 1 descriptor handles
+ * @param externalTextures    block atlas, lightmap, and bindless Set 2 descriptor handles
  * @param dynamicStream       Stream 2 dynamic quad buffer/count and Stream 1 static general quad residency flag
  * @param outputTarget        color/depth compute output target and layout contract (nullable -> internal fallback)
  * @param strategies          backend execution strategies
  * @param preBarrierTransfers optional callback recording pre-barrier transfer commands
  * @param timestampSink       optional GPU pass timestamp callback
+ * @param vanillaSolidSeed    optional Vanilla {@code executeSolid} fallback color/depth seed views and sampler
  */
 public record FrameDispatchRequest(
         VkCommandBuffer cmd,
@@ -39,7 +40,13 @@ public record FrameDispatchRequest(
         VanillaSolidSeedInput vanillaSolidSeed
 ) {
 
-    /** Serialized little-endian uniform payloads (272B Frame, 80B Shading, optional 320B Sky/Cloud). */
+    /**
+     * Serialized little-endian uniform payloads (272B Frame, 80B Shading, optional 320B Sky/Cloud).
+     *
+     * @param frameUniformsBytes    272-byte serialized {@code FrameUniforms}
+     * @param shadingUniformsBytes  80-byte serialized {@code ShadingUniforms}
+     * @param skyCloudUniformsBytes optional 320-byte serialized {@code SkyAndCloudUniforms} ({@code null} when inactive)
+     */
     public record UniformPayloads(
             ByteBuffer frameUniformsBytes,
             ByteBuffer shadingUniformsBytes,
@@ -55,7 +62,15 @@ public record FrameDispatchRequest(
         }
     }
 
-    /** External host texture handles (block atlas, lightmap) and bindless Set 1 descriptor set. */
+    /**
+     * External host texture handles (block atlas, lightmap) and bindless Set 2 descriptor set.
+     *
+     * @param blockAtlasView        native {@code VkImageView} handle for the block texture atlas ({@code 0L} -> fallback)
+     * @param blockAtlasSampler     native {@code VkSampler} handle for the block texture atlas ({@code 0L} -> fallback)
+     * @param lightmapView          native {@code VkImageView} handle for the lightmap texture ({@code 0L} -> fallback)
+     * @param lightmapSampler       native {@code VkSampler} handle for the lightmap texture ({@code 0L} -> fallback)
+     * @param bindlessDescriptorSet native Set 2 bindless {@code VkDescriptorSet} handle ({@code 0L} if unused)
+     */
     public record ExternalTextures(
             long blockAtlasView,
             long blockAtlasSampler,
@@ -66,7 +81,14 @@ public record FrameDispatchRequest(
         public static final ExternalTextures NONE = new ExternalTextures(0L, 0L, 0L, 0L, 0L);
     }
 
-    /** Stream 1/2 general and dynamic quad dispatch inputs. */
+    /**
+     * Stream 1/2 general and dynamic quad dispatch inputs.
+     *
+     * @param dynamicQuadsBuffer    native {@code VkBuffer} handle backing Stream 2 dynamic quads ({@code 0L} if absent)
+     * @param dynamicQuadOffset     starting element offset within {@code dynamicQuadsBuffer}
+     * @param dynamicQuadCount      number of Stream 2 dynamic quads to dispatch
+     * @param hasStaticGeneralQuads whether any resident section contains Stream 1 static general quads
+     */
     public record DynamicStreamInput(
             long dynamicQuadsBuffer,
             int dynamicQuadOffset,
@@ -76,7 +98,13 @@ public record FrameDispatchRequest(
         public static final DynamicStreamInput EMPTY = new DynamicStreamInput(0L, 0, 0, false);
     }
 
-    /** Optional host color/depth image views seeded from Vanilla {@code executeSolid} fallback prepass. */
+    /**
+     * Optional host color/depth image views seeded from Vanilla {@code executeSolid} fallback prepass.
+     *
+     * @param colorView native {@code VkImageView} handle for Vanilla solid color ({@code 0L} if inactive)
+     * @param depthView native {@code VkImageView} handle for Vanilla solid depth ({@code 0L} if inactive)
+     * @param sampler   native {@code VkSampler} handle used to sample the seed views ({@code 0L} if inactive)
+     */
     public record VanillaSolidSeedInput(
             long colorView,
             long depthView,

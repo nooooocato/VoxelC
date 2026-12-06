@@ -12,8 +12,12 @@ import java.nio.ByteOrder;
 import java.nio.IntBuffer;
 import org.lwjgl.system.MemoryStack;
 import org.lwjgl.vulkan.VK10;
+import org.lwjgl.vulkan.VK13;
 import org.lwjgl.vulkan.VkBufferCopy;
 import org.lwjgl.vulkan.VkClearColorValue;
+import org.lwjgl.vulkan.VkCommandBuffer;
+import org.lwjgl.vulkan.VkDependencyInfo;
+import org.lwjgl.vulkan.VkImageMemoryBarrier2;
 import org.lwjgl.vulkan.VkImageSubresourceRange;
 
 /**
@@ -36,7 +40,6 @@ final class VulkanRenderGraphCommandSink implements RenderGraphCommandSink {
     private boolean dispatchSkyClouds;
     private boolean hasVanillaSolidSeed;
     private Runnable preBarrierTransfers;
-    private boolean hadPendingUploads;
 
     private final RuntimeResourceStateTracker.ResourceHandleTable handleTable =
             new RuntimeResourceStateTracker.ResourceHandleTable() {
@@ -72,11 +75,6 @@ final class VulkanRenderGraphCommandSink implements RenderGraphCommandSink {
         this.dispatchSkyClouds = dispatchSkyClouds;
         this.hasVanillaSolidSeed = hasVanillaSolidSeed;
         this.preBarrierTransfers = preBarrierTransfers;
-        this.hadPendingUploads = false;
-    }
-
-    boolean hadPendingUploads() {
-        return hadPendingUploads;
     }
 
     @Override
@@ -111,8 +109,12 @@ final class VulkanRenderGraphCommandSink implements RenderGraphCommandSink {
             preBarrierTransfers.run();
         }
         VmaVulkanRuntime runtime = ctx.runtime();
+        long fallbackImageToInit = runtime.consumeFallbackImageNeedsInit();
+        if (fallbackImageToInit != 0L) {
+            emitFallbackImageInitBarrier(ctx.cmd(), fallbackImageToInit);
+        }
         if (!isHand) {
-            hadPendingUploads = runtime.flushPendingUploads(ctx.cmd(), runtime.activeFrameIndex());
+            runtime.flushPendingUploads(ctx.cmd(), runtime.activeFrameIndex());
             ByteBuffer patchedFrame = patchFrameFlags(frameUniformsBytes, dispatchSkyClouds, hasVanillaSolidSeed);
             runtime.writeBufferOrUpdate(ctx.cmd(), runtime.activeFrameUniforms(), 0L, patchedFrame);
             runtime.writeBufferOrUpdate(ctx.cmd(), runtime.activeShadingUniforms(), 0L, shadingUniformsBytes);
@@ -122,7 +124,8 @@ final class VulkanRenderGraphCommandSink implements RenderGraphCommandSink {
             VK10.vkCmdFillBuffer(
                     ctx.cmd(), ctx.vr().buffer(EngineGraphResource.OCCLUDED_LIST).buffer(), 0L, Integer.BYTES, 0);
         } else {
-            runtime.writeBufferOrUpdate(ctx.cmd(), runtime.activeHandFrameUniforms(), 0L, frameUniformsBytes);
+            ByteBuffer patchedHandFrame = patchFrameFlags(frameUniformsBytes, false, false);
+            runtime.writeBufferOrUpdate(ctx.cmd(), runtime.activeHandFrameUniforms(), 0L, patchedHandFrame);
             runtime.writeBufferOrUpdate(ctx.cmd(), runtime.activeHandShadingUniforms(), 0L, shadingUniformsBytes);
         }
         runtime.markViewportImagesInitialized();
@@ -148,6 +151,32 @@ final class VulkanRenderGraphCommandSink implements RenderGraphCommandSink {
         frameUniformsUploadScratch.putInt(flagOff, patchedFlags);
         frameUniformsUploadScratch.flip();
         return frameUniformsUploadScratch;
+    }
+
+    private static void emitFallbackImageInitBarrier(VkCommandBuffer cmd, long image) {
+        try (MemoryStack stack = MemoryStack.stackPush()) {
+            VkImageMemoryBarrier2.Buffer imgBarrier = VkImageMemoryBarrier2.calloc(1, stack)
+                    .sType(VK13.VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2)
+                    .srcStageMask(VK13.VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT)
+                    .srcAccessMask(0L)
+                    .dstStageMask(VK13.VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT)
+                    .dstAccessMask(VK13.VK_ACCESS_2_SHADER_SAMPLED_READ_BIT)
+                    .oldLayout(VK10.VK_IMAGE_LAYOUT_UNDEFINED)
+                    .newLayout(VK10.VK_IMAGE_LAYOUT_GENERAL)
+                    .srcQueueFamilyIndex(VK10.VK_QUEUE_FAMILY_IGNORED)
+                    .dstQueueFamilyIndex(VK10.VK_QUEUE_FAMILY_IGNORED)
+                    .image(image);
+            imgBarrier.get(0).subresourceRange()
+                    .aspectMask(VK10.VK_IMAGE_ASPECT_COLOR_BIT)
+                    .baseMipLevel(0)
+                    .levelCount(1)
+                    .baseArrayLayer(0)
+                    .layerCount(1);
+            VkDependencyInfo dep = VkDependencyInfo.calloc(stack)
+                    .sType(VK13.VK_STRUCTURE_TYPE_DEPENDENCY_INFO)
+                    .pImageMemoryBarriers(imgBarrier);
+            VulkanSync2.cmdPipelineBarrier2(cmd, dep);
+        }
     }
 
     @Override

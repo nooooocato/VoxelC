@@ -20,7 +20,7 @@ import java.util.List;
 import java.util.Objects;
 
 /**
- * Owns the Vulkan 1.2 Dual-Tier bindless descriptor set ({@code set=1}) with
+ * Owns the Vulkan 1.2 Dual-Tier bindless descriptor set ({@code set=2}) with
  * {@code UPDATE_AFTER_BIND} and {@code PARTIALLY_BOUND} flags across three compute bindings:
  * <ul>
  *   <li>{@code binding=0}: {@code Sampler2D<float4> g_Tex2D[4096]} (Tier B fallback)</li>
@@ -30,7 +30,15 @@ import java.util.Objects;
  */
 public final class VulkanBindlessDescriptorSet implements BindlessTextureRegistry.BindlessBackend, AutoCloseable {
 
-    /** Pure-Java descriptor binding specification for headless contract verification. */
+    /**
+     * Pure-Java descriptor binding specification for headless contract verification.
+     *
+     * @param binding         zero-based binding index within {@code set=2}
+     * @param descriptorType  Vulkan {@code VkDescriptorType} constant
+     * @param descriptorCount descriptor array element count
+     * @param stageFlags      Vulkan {@code VkShaderStageFlags} mask
+     * @param bindingFlags    Vulkan {@code VkDescriptorBindingFlags} mask
+     */
     public record BindingSpec(int binding, int descriptorType, int descriptorCount, int stageFlags, int bindingFlags) {
     }
 
@@ -104,7 +112,7 @@ public final class VulkanBindlessDescriptorSet implements BindlessTextureRegistr
     }
 
     /**
-     * Returns the declarative 3-binding layout for {@code set=1} ({@code g_Tex2D}, {@code g_ColorArrays},
+     * Returns the declarative 3-binding layout for {@code set=2} ({@code g_Tex2D}, {@code g_ColorArrays},
      * {@code g_AlphaArrays}).
      */
     public static List<BindingSpec> describeBindings(int maxTex2DSlots, int maxTierAPools) {
@@ -165,7 +173,7 @@ public final class VulkanBindlessDescriptorSet implements BindlessTextureRegistr
     }
 
     /**
-     * Returns the Vulkan image layout matching descriptors bound to {@code binding} on {@code set=1}:
+     * Returns the Vulkan image layout matching descriptors bound to {@code binding} on {@code set=2}:
      * Renderpearl-owned 2D textures ({@code g_Tex2D}) stay in {@code VK_IMAGE_LAYOUT_GENERAL},
      * while VoxelC-owned Tier A texture arrays use {@code VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}.
      */
@@ -196,13 +204,13 @@ public final class VulkanBindlessDescriptorSet implements BindlessTextureRegistr
         }
     }
 
-    /** @return native {@code VkDescriptorSetLayout} handle for {@code set=1}. */
+    /** @return native {@code VkDescriptorSetLayout} handle for {@code set=2}. */
     public long descriptorSetLayout() {
         ensureOpen();
         return descriptorSetLayout;
     }
 
-    /** @return native {@code VkDescriptorSet} handle for {@code set=1}. */
+    /** @return native {@code VkDescriptorSet} handle for {@code set=2}. */
     public long descriptorSet() {
         ensureOpen();
         return descriptorSet;
@@ -248,7 +256,7 @@ public final class VulkanBindlessDescriptorSet implements BindlessTextureRegistr
             LongBuffer pLayout = stack.mallocLong(1);
             int err = VK10.vkCreateDescriptorSetLayout(device, info, null, pLayout);
             if (err != VK10.VK_SUCCESS) {
-                throw new IllegalStateException("vkCreateDescriptorSetLayout (bindless set=1) failed with VkResult " + err);
+                throw new IllegalStateException("vkCreateDescriptorSetLayout (bindless set=2) failed with VkResult " + err);
             }
             return pLayout.get(0);
         }
@@ -268,7 +276,7 @@ public final class VulkanBindlessDescriptorSet implements BindlessTextureRegistr
             LongBuffer pPool = stack.mallocLong(1);
             int err = VK10.vkCreateDescriptorPool(device, info, null, pPool);
             if (err != VK10.VK_SUCCESS) {
-                throw new IllegalStateException("vkCreateDescriptorPool (bindless set=1) failed with VkResult " + err);
+                throw new IllegalStateException("vkCreateDescriptorPool (bindless set=2) failed with VkResult " + err);
             }
             return pPool.get(0);
         }
@@ -283,7 +291,7 @@ public final class VulkanBindlessDescriptorSet implements BindlessTextureRegistr
             LongBuffer pSet = stack.mallocLong(1);
             int err = VK10.vkAllocateDescriptorSets(device, info, pSet);
             if (err != VK10.VK_SUCCESS) {
-                throw new IllegalStateException("vkAllocateDescriptorSets (bindless set=1) failed with VkResult " + err);
+                throw new IllegalStateException("vkAllocateDescriptorSets (bindless set=2) failed with VkResult " + err);
             }
             return pSet.get(0);
         }

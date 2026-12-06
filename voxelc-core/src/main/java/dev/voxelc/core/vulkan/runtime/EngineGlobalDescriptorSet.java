@@ -43,7 +43,14 @@ public final class EngineGlobalDescriptorSet implements AutoCloseable {
     /** Total pre-allocated sets: 3 world ring slots + 3 hand ring slots. */
     public static final int TOTAL_SET_SLOTS = VmaVulkanRuntime.BAR_RING_SLOTS * 2;
 
-    /** Pure-Java Set 0 binding specification for headless contract verification. */
+    /**
+     * Pure-Java Set 0 binding specification for headless contract verification.
+     *
+     * @param binding        zero-based Set 0 binding index in {@code [0, 17]}
+     * @param descriptorType Vulkan {@code VkDescriptorType} constant
+     * @param stageFlags     Vulkan {@code VkShaderStageFlags} mask
+     * @param resource       canonical {@link EngineGraphResource} bound at this slot
+     */
     public record BindingSpec(
             int binding,
             int descriptorType,
@@ -52,7 +59,29 @@ public final class EngineGlobalDescriptorSet implements AutoCloseable {
     ) {
     }
 
-    private final VkDevice device;
+    /** Abstraction over native Set 0 Vulkan operations for GPU-free unit testing. */
+    interface DescriptorOps {
+        long createLayout();
+
+        long createPool();
+
+        long[] allocateSets(long pool, long layout);
+
+        void updateDescriptors(
+                long dstSet,
+                int dirtyMask,
+                int dirtyBufCount,
+                int dirtyImgCount,
+                long[] handles,
+                long[] samplers,
+                int[] layouts);
+
+        void bindSet0(VkCommandBuffer cmd, long pipelineLayout, long set0);
+
+        void destroy(long pool, long layout);
+    }
+
+    private final DescriptorOps ops;
     private final long descriptorSetLayout;
     private final long descriptorPool;
     private final long[] sets;
@@ -66,21 +95,20 @@ public final class EngineGlobalDescriptorSet implements AutoCloseable {
 
     /** Creates the Set 0 layout, dedicated descriptor pool, and 6 triple-buffered sets (world + hand). */
     public EngineGlobalDescriptorSet(VkDevice device) {
-        this.device = Objects.requireNonNull(device, "device");
+        this(new LwjglDescriptorOps(Objects.requireNonNull(device, "device")));
+    }
+
+    EngineGlobalDescriptorSet(DescriptorOps ops) {
+        this.ops = Objects.requireNonNull(ops, "ops");
         long layoutHandle = 0L;
         long poolHandle = 0L;
         long[] allocatedSets;
         try {
-            layoutHandle = createLayout(device);
-            poolHandle = createPool(device);
-            allocatedSets = allocateSets(device, poolHandle, layoutHandle);
+            layoutHandle = ops.createLayout();
+            poolHandle = ops.createPool();
+            allocatedSets = ops.allocateSets(poolHandle, layoutHandle);
         } catch (RuntimeException ex) {
-            if (poolHandle != 0L) {
-                VK10.vkDestroyDescriptorPool(device, poolHandle, null);
-            }
-            if (layoutHandle != 0L) {
-                VK10.vkDestroyDescriptorSetLayout(device, layoutHandle, null);
-            }
+            ops.destroy(poolHandle, layoutHandle);
             throw ex;
         }
         this.descriptorSetLayout = layoutHandle;
@@ -143,7 +171,7 @@ public final class EngineGlobalDescriptorSet implements AutoCloseable {
     /**
      * Performs zero-allocation dirty checking against the cached descriptors for {@code (isHand, slot)},
      * issues a single batched {@code vkUpdateDescriptorSets} if any binding changed, and binds
-     * {@code set=0} once for the frame (remaining undisturbed across all 14 compute pipelines per
+     * {@code set=0} once for the frame (remaining undisturbed across all 15 compute pipelines per
      * Vulkan Spec 14.2.2).
      */
     void updateAndBind(
@@ -152,6 +180,36 @@ public final class EngineGlobalDescriptorSet implements AutoCloseable {
             int uniformSlot,
             boolean isHand,
             VulkanFrameExecutor.FrameRecordContext ctx
+    ) {
+        ensureOpen();
+        for (int b = 0; b < BINDING_COUNT; b++) {
+            EngineGraphResource res = EngineGraphResource.bySet0Binding(b);
+            if (res.kind() == ResourceKind.BUFFER) {
+                scratchHandles[b] = VulkanFrameDescriptorBinder.resolveBufferHandle(res, ctx, true);
+                scratchSamplers[b] = 0L;
+                scratchLayouts[b] = 0;
+            } else if (res == EngineGraphResource.BLOCK_ATLAS) {
+                scratchHandles[b] = ctx.atlasView();
+                scratchSamplers[b] = ctx.atlasSmp();
+                scratchLayouts[b] = VK10.VK_IMAGE_LAYOUT_GENERAL;
+            } else {
+                scratchHandles[b] = ctx.lmView();
+                scratchSamplers[b] = ctx.lmSmp();
+                scratchLayouts[b] = VK10.VK_IMAGE_LAYOUT_GENERAL;
+            }
+        }
+        applyDirtyTrackingAndBind(
+                cmd, pipelineLayout, uniformSlot, isHand, scratchHandles, scratchSamplers, scratchLayouts);
+    }
+
+    int applyDirtyTrackingAndBind(
+            VkCommandBuffer cmd,
+            long pipelineLayout,
+            int uniformSlot,
+            boolean isHand,
+            long[] handles,
+            long[] samplers,
+            int[] layouts
     ) {
         ensureOpen();
         int slotIdx = (isHand ? VmaVulkanRuntime.BAR_RING_SLOTS : 0)
@@ -165,26 +223,7 @@ public final class EngineGlobalDescriptorSet implements AutoCloseable {
         int dirtyImgCount = 0;
         for (int b = 0; b < BINDING_COUNT; b++) {
             EngineGraphResource res = EngineGraphResource.bySet0Binding(b);
-            long handle;
-            long sampler = 0L;
-            int layout = 0;
-            if (res.kind() == ResourceKind.BUFFER) {
-                handle = VulkanFrameDescriptorBinder.resolveBufferHandle(res, ctx, true);
-            } else if (res == EngineGraphResource.BLOCK_ATLAS) {
-                handle = ctx.atlasView();
-                sampler = ctx.atlasSmp();
-                layout = VulkanFrameDescriptorBinder.externalSamplerLayout(
-                        ctx.atlasUsesHiZFallback(), VK10.VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
-            } else {
-                handle = ctx.lmView();
-                sampler = ctx.lmSmp();
-                layout = VulkanFrameDescriptorBinder.externalSamplerLayout(
-                        ctx.lightmapUsesHiZFallback(), VK10.VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
-            }
-            scratchHandles[b] = handle;
-            scratchSamplers[b] = sampler;
-            scratchLayouts[b] = layout;
-            if (prevHandles[b] != handle || prevSamplers[b] != sampler || prevLayouts[b] != layout) {
+            if (prevHandles[b] != handles[b] || prevSamplers[b] != samplers[b] || prevLayouts[b] != layouts[b]) {
                 dirtyMask |= (1 << b);
                 if (res.kind() == ResourceKind.BUFFER) {
                     dirtyBufCount++;
@@ -195,58 +234,18 @@ public final class EngineGlobalDescriptorSet implements AutoCloseable {
         }
 
         long set0 = sets[slotIdx];
-        try (MemoryStack stack = MemoryStack.stackPush()) {
-            if (dirtyMask != 0) {
-                int totalDirty = dirtyBufCount + dirtyImgCount;
-                VkWriteDescriptorSet.Buffer writes = VkWriteDescriptorSet.calloc(totalDirty, stack);
-                VkDescriptorBufferInfo.Buffer bufInfos = dirtyBufCount > 0
-                        ? VkDescriptorBufferInfo.calloc(dirtyBufCount, stack) : null;
-                VkDescriptorImageInfo.Buffer imgInfos = dirtyImgCount > 0
-                        ? VkDescriptorImageInfo.calloc(dirtyImgCount, stack) : null;
-
-                int wIdx = 0;
-                int bufCursor = 0;
-                int imgCursor = 0;
-                for (int b = 0; b < BINDING_COUNT; b++) {
-                    if ((dirtyMask & (1 << b)) == 0) {
-                        continue;
-                    }
-                    EngineGraphResource res = EngineGraphResource.bySet0Binding(b);
-                    long h = scratchHandles[b];
-                    long smp = scratchSamplers[b];
-                    int lay = scratchLayouts[b];
-                    if (res.kind() == ResourceKind.BUFFER) {
-                        bufInfos.get(bufCursor).set(h, 0L, VK10.VK_WHOLE_SIZE);
-                        writes.get(wIdx)
-                                .sType(VK10.VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET)
-                                .dstSet(set0)
-                                .dstBinding(b)
-                                .descriptorCount(1)
-                                .descriptorType(VK10.VK_DESCRIPTOR_TYPE_STORAGE_BUFFER)
-                                .pBufferInfo(bufInfos.slice(bufCursor, 1));
-                        bufCursor++;
-                    } else {
-                        imgInfos.get(imgCursor).set(smp, h, lay);
-                        writes.get(wIdx)
-                                .sType(VK10.VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET)
-                                .dstSet(set0)
-                                .dstBinding(b)
-                                .descriptorCount(1)
-                                .descriptorType(VK10.VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER)
-                                .pImageInfo(imgInfos.slice(imgCursor, 1));
-                        imgCursor++;
-                    }
-                    prevHandles[b] = h;
-                    prevSamplers[b] = smp;
-                    prevLayouts[b] = lay;
-                    wIdx++;
+        if (dirtyMask != 0) {
+            ops.updateDescriptors(set0, dirtyMask, dirtyBufCount, dirtyImgCount, handles, samplers, layouts);
+            for (int b = 0; b < BINDING_COUNT; b++) {
+                if ((dirtyMask & (1 << b)) != 0) {
+                    prevHandles[b] = handles[b];
+                    prevSamplers[b] = samplers[b];
+                    prevLayouts[b] = layouts[b];
                 }
-                VK10.vkUpdateDescriptorSets(device, writes, null);
             }
-
-            VK10.vkCmdBindDescriptorSets(
-                    cmd, VK10.VK_PIPELINE_BIND_POINT_COMPUTE, pipelineLayout, 0, stack.longs(set0), null);
         }
+        ops.bindSet0(cmd, pipelineLayout, set0);
+        return dirtyMask;
     }
 
     private static long createPool(VkDevice device) {
@@ -306,6 +305,100 @@ public final class EngineGlobalDescriptorSet implements AutoCloseable {
         }
     }
 
+    private static final class LwjglDescriptorOps implements DescriptorOps {
+        private final VkDevice device;
+
+        private LwjglDescriptorOps(VkDevice device) {
+            this.device = device;
+        }
+
+        @Override
+        public long createLayout() {
+            return EngineGlobalDescriptorSet.createLayout(device);
+        }
+
+        @Override
+        public long createPool() {
+            return EngineGlobalDescriptorSet.createPool(device);
+        }
+
+        @Override
+        public long[] allocateSets(long pool, long layout) {
+            return EngineGlobalDescriptorSet.allocateSets(device, pool, layout);
+        }
+
+        @Override
+        public void updateDescriptors(
+                long dstSet,
+                int dirtyMask,
+                int dirtyBufCount,
+                int dirtyImgCount,
+                long[] handles,
+                long[] samplers,
+                int[] layouts
+        ) {
+            try (MemoryStack stack = MemoryStack.stackPush()) {
+                int totalDirty = dirtyBufCount + dirtyImgCount;
+                VkWriteDescriptorSet.Buffer writes = VkWriteDescriptorSet.calloc(totalDirty, stack);
+                VkDescriptorBufferInfo.Buffer bufInfos = dirtyBufCount > 0
+                        ? VkDescriptorBufferInfo.calloc(dirtyBufCount, stack) : null;
+                VkDescriptorImageInfo.Buffer imgInfos = dirtyImgCount > 0
+                        ? VkDescriptorImageInfo.calloc(dirtyImgCount, stack) : null;
+
+                int wIdx = 0;
+                int bufCursor = 0;
+                int imgCursor = 0;
+                for (int b = 0; b < BINDING_COUNT; b++) {
+                    if ((dirtyMask & (1 << b)) == 0) {
+                        continue;
+                    }
+                    EngineGraphResource res = EngineGraphResource.bySet0Binding(b);
+                    if (res.kind() == ResourceKind.BUFFER) {
+                        bufInfos.get(bufCursor).set(handles[b], 0L, VK10.VK_WHOLE_SIZE);
+                        writes.get(wIdx)
+                                .sType(VK10.VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET)
+                                .dstSet(dstSet)
+                                .dstBinding(b)
+                                .descriptorCount(1)
+                                .descriptorType(VK10.VK_DESCRIPTOR_TYPE_STORAGE_BUFFER)
+                                .pBufferInfo(bufInfos.slice(bufCursor, 1));
+                        bufCursor++;
+                    } else {
+                        imgInfos.get(imgCursor).set(samplers[b], handles[b], layouts[b]);
+                        writes.get(wIdx)
+                                .sType(VK10.VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET)
+                                .dstSet(dstSet)
+                                .dstBinding(b)
+                                .descriptorCount(1)
+                                .descriptorType(VK10.VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER)
+                                .pImageInfo(imgInfos.slice(imgCursor, 1));
+                        imgCursor++;
+                    }
+                    wIdx++;
+                }
+                VK10.vkUpdateDescriptorSets(device, writes, null);
+            }
+        }
+
+        @Override
+        public void bindSet0(VkCommandBuffer cmd, long pipelineLayout, long set0) {
+            try (MemoryStack stack = MemoryStack.stackPush()) {
+                VK10.vkCmdBindDescriptorSets(
+                        cmd, VK10.VK_PIPELINE_BIND_POINT_COMPUTE, pipelineLayout, 0, stack.longs(set0), null);
+            }
+        }
+
+        @Override
+        public void destroy(long pool, long layout) {
+            if (pool != 0L) {
+                VK10.vkDestroyDescriptorPool(device, pool, null);
+            }
+            if (layout != 0L) {
+                VK10.vkDestroyDescriptorSetLayout(device, layout, null);
+            }
+        }
+    }
+
     private void ensureOpen() {
         if (closed) {
             throw new IllegalStateException("EngineGlobalDescriptorSet is closed");
@@ -318,11 +411,6 @@ public final class EngineGlobalDescriptorSet implements AutoCloseable {
             return;
         }
         closed = true;
-        if (descriptorPool != 0L) {
-            VK10.vkDestroyDescriptorPool(device, descriptorPool, null);
-        }
-        if (descriptorSetLayout != 0L) {
-            VK10.vkDestroyDescriptorSetLayout(device, descriptorSetLayout, null);
-        }
+        ops.destroy(descriptorPool, descriptorSetLayout);
     }
 }

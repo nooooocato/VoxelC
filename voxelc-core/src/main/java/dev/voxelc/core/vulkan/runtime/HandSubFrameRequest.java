@@ -15,7 +15,7 @@ import org.lwjgl.vulkan.VkCommandBuffer;
  * @param runtime             active VMA Vulkan runtime
  * @param mode                debug/shading view mode
  * @param uniforms            serialized 272-byte hand {@code FrameUniforms} and 80-byte hand {@code ShadingUniforms}
- * @param externalTextures    block atlas, lightmap, and bindless Set 1 descriptor handles
+ * @param externalTextures    block atlas, lightmap, and bindless Set 2 descriptor handles
  * @param dynamicStream       Stream 2 dynamic hand quad buffer, offset, and count
  * @param outputTarget        color/depth compute output target and layout contract
  * @param strategies          backend execution strategies

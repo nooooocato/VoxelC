@@ -36,6 +36,25 @@ class RenderGraphAndRegistryTest {
     }
 
     @Test
+    void clampsHiZMipCountForUltraWideAnd4KViewportsAndValidatesExecutionParams() {
+        assertEquals(11, ViewportSizing.compute(1920, 1080, 4096, 4096).hiZMipCount());
+        assertEquals(12, ViewportSizing.compute(2048, 1080, 4096, 4096).hiZMipCount());
+        assertEquals(ViewportSizing.MAX_HIZ_MIP_COUNT, ViewportSizing.compute(4096, 2160, 4096, 4096).hiZMipCount());
+        assertEquals(ViewportSizing.MAX_HIZ_MIP_COUNT, ViewportSizing.compute(5120, 1440, 4096, 4096).hiZMipCount());
+
+        ComputeOutputTarget target = ComputeOutputTarget.externalDirect(
+                1L, 2L, 3L, 4L, VK10.VK_IMAGE_LAYOUT_GENERAL, VK10.VK_IMAGE_LAYOUT_GENERAL,
+                VK10.VK_IMAGE_LAYOUT_GENERAL, VK10.VK_IMAGE_LAYOUT_GENERAL,
+                ComputeOutputTarget.ColorPrecision.LDR_RGBA8);
+        assertThrows(IllegalArgumentException.class, () -> new RenderGraphExecutor.ExecutionParams(
+                dev.voxelc.api.DebugViewMode.SHADED, -1, 0, 0, false, false, false, false, target));
+        assertThrows(IllegalArgumentException.class, () -> new RenderGraphExecutor.ExecutionParams(
+                dev.voxelc.api.DebugViewMode.SHADED, 0, -1, 0, false, false, false, false, target));
+        assertThrows(IllegalArgumentException.class, () -> new RenderGraphExecutor.ExecutionParams(
+                dev.voxelc.api.DebugViewMode.SHADED, 0, 0, -1, false, false, false, false, target));
+    }
+
+    @Test
     void dispatchRuleVariantsComputeExpectedDimensions() {
         assertEquals(
                 new DispatchRule.WorkgroupDimensions(240, 135, 1),

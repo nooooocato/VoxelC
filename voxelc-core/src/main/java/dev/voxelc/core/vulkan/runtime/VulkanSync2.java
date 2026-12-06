@@ -2,7 +2,6 @@ package dev.voxelc.core.vulkan.runtime;
 
 import java.util.Objects;
 import org.lwjgl.vulkan.KHRSynchronization2;
-import org.lwjgl.vulkan.VK10;
 import org.lwjgl.vulkan.VK13;
 import org.lwjgl.vulkan.VkCommandBuffer;
 import org.lwjgl.vulkan.VkDependencyInfo;
@@ -36,20 +35,5 @@ public final class VulkanSync2 {
             throw new IllegalStateException(
                     "Neither VK13 vkCmdPipelineBarrier2 nor KHR_synchronization2 vkCmdPipelineBarrier2KHR is available");
         }
-    }
-
-    record OutputBarrierTransition(int layout, long stageMask, long accessMask) {
-    }
-
-    static OutputBarrierTransition resolveOutputInitTransition(boolean fastClearOutputs) {
-        return fastClearOutputs
-                ? new OutputBarrierTransition(
-                        VK10.VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-                        VK13.VK_PIPELINE_STAGE_2_TRANSFER_BIT,
-                        VK13.VK_ACCESS_2_TRANSFER_WRITE_BIT)
-                : new OutputBarrierTransition(
-                        VK10.VK_IMAGE_LAYOUT_GENERAL,
-                        VK13.VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
-                        VK13.VK_ACCESS_2_SHADER_READ_BIT | VK13.VK_ACCESS_2_SHADER_WRITE_BIT);
     }
 }

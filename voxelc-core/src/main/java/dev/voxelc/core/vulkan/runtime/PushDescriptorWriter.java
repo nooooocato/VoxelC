@@ -13,7 +13,7 @@ import org.lwjgl.vulkan.VkWriteDescriptorSet;
  * scratch buffer with per-binding sampler {@code VkImageLayout} tracking.
  *
  * <p>Set 0 ({@link EngineGlobalDescriptorSet}) is bound once per frame and stays undisturbed across
- * all 14 compute pipelines; this writer binds each compute pipeline, pushes its minimal transient
+ * all 15 compute pipelines; this writer binds each compute pipeline, pushes its minimal transient
  * Set 1 descriptors, and binds Set 2 ({@link VulkanBindlessDescriptorSet}) only on bindless passes.
  */
 public final class PushDescriptorWriter {
@@ -35,7 +35,7 @@ public final class PushDescriptorWriter {
         return DESCRIPTOR_SCRATCH.get().reset();
     }
 
-    /** Thread-local scratch arrays for Set 0 descriptors and per-sampler layouts. */
+    /** Thread-local scratch arrays for Set 1 push descriptors and per-sampler layouts. */
     public static final class DescriptorScratch {
         final long[] ssbos = new long[20];
         final long[] samplerViews = new long[4];
@@ -53,7 +53,7 @@ public final class PushDescriptorWriter {
             return this;
         }
 
-        /** Appends an SSBO handle to the Set 0 binding list. */
+        /** Appends an SSBO handle to the Set 1 push-descriptor binding list. */
         public DescriptorScratch ssbo(long h) {
             ssbos[ssboCount++] = h;
             return this;

@@ -40,6 +40,8 @@ public record ViewportSizing(
         long diagCountersBytes
 ) {
 
+    /** Maximum Hi-Z mip levels supported by merged 2-stage SPD ({@code 5 + 7 = 12}). */
+    public static final int MAX_HIZ_MIP_COUNT = 12;
     /** Default heavy-tile chunk threshold used for work-item capacity estimation. */
     public static final int DEFAULT_HEAVY_TILE_CHUNK_QUADS = 256;
     /** Total 32-bit words in {@code occludedQuads} ({@code [0]} = counter, {@code [1..262143]} = primIds). */
@@ -64,7 +66,7 @@ public record ViewportSizing(
         int numTilesY = FrameUniformsLayout.tileCount(height);
         int totalTiles = numTilesX * numTilesY;
         int maxDim = Math.max(width, height);
-        int hiZMipCount = Math.max(1, 32 - Integer.numberOfLeadingZeros(maxDim));
+        int hiZMipCount = Math.clamp(32 - Integer.numberOfLeadingZeros(maxDim), 1, MAX_HIZ_MIP_COUNT);
         int maxWorkItemsPerBin = 4 * totalTiles + (maxIndicesPerBin + DEFAULT_HEAVY_TILE_CHUNK_QUADS - 1)
                 / DEFAULT_HEAVY_TILE_CHUNK_QUADS;
 

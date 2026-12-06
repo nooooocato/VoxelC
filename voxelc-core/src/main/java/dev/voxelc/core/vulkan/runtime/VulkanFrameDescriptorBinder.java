@@ -100,10 +100,6 @@ final class VulkanFrameDescriptorBinder {
         };
     }
 
-    static int externalSamplerLayout(boolean usesHiZFallback, int hiZSamplerLayout) {
-        return usesHiZFallback ? hiZSamplerLayout : VK10.VK_IMAGE_LAYOUT_GENERAL;
-    }
-
     static long poolOrFallback(VmaVulkanRuntime runtime, ArenaPoolId pool, long fallback) {
         long h = runtime.poolBufferHandle(pool);
         return h != 0L ? h : fallback;

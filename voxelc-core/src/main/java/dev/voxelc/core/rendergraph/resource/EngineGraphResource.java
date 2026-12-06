@@ -25,7 +25,7 @@ import org.lwjgl.vulkan.VK10;
 public enum EngineGraphResource {
 
     // -------------------------------------------------------------------------
-    // Viewport intermediate compute buffers (14 entries, Set 2 transient)
+    // Viewport intermediate compute buffers (14 entries, Set 1 transient)
     // -------------------------------------------------------------------------
     VIS_BUFFER("vis_buffer", "uVisBuffer", StorageClass.VIEWPORT_BUFFER,
             ViewportSizing::visBufferBytes, Flag.STORAGE_SSBO),
@@ -91,7 +91,7 @@ public enum EngineGraphResource {
     DYNAMIC_ANIM_FRAMES(ArenaPoolId.DYNAMIC_ANIM_FRAME, "uDynamicAnimFrames", 15),
 
     // -------------------------------------------------------------------------
-    // Viewport images (Set 2 transient)
+    // Viewport images (Set 1 transient)
     // -------------------------------------------------------------------------
     HIZ_PYRAMID("hiz_pyramid", "uHiZSampler", StorageClass.VIEWPORT_IMAGE,
             ResourceKind.IMAGE, VK10.VK_FORMAT_R32_SFLOAT, true, true, false, -1,
@@ -101,7 +101,7 @@ public enum EngineGraphResource {
             null, null, 0, _ -> 1, false, true),
 
     // -------------------------------------------------------------------------
-    // Output color/depth targets (Set 2 transient)
+    // Output color/depth targets (Set 1 transient)
     // -------------------------------------------------------------------------
     OUT_COLOR("uOutColor", "uOutColor", StorageClass.OUTPUT_TARGET,
             ResourceKind.IMAGE, VK10.VK_FORMAT_R8G8B8A8_UNORM, false, false, true, -1,
@@ -280,7 +280,7 @@ public enum EngineGraphResource {
         return external;
     }
 
-    /** @return canonical Set 0 binding index in {@code [0, 17]}, or {@code -1} for Set 2 transient resources. */
+    /** @return canonical Set 0 binding index in {@code [0, 17]}, or {@code -1} for Set 1 transient resources. */
     public int set0Binding() {
         return set0Binding;
     }

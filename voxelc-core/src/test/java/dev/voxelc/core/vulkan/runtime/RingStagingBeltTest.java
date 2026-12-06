@@ -165,6 +165,52 @@ final class RingStagingBeltTest {
     }
 
     @Test
+    void reportsPendingWritesForOversizedEightMiBOverflowOnlyUploadWhileSlabRemainsUnused() {
+        AtomicInteger overflowCreated = new AtomicInteger();
+        RingStagingBelt.SlabOps ops = new RingStagingBelt.SlabOps() {
+            @Override
+            public RingStagingBelt.SlabBuffer createSlab(long byteSize) {
+                return new RingStagingBelt.SlabBuffer(
+                        0x1000L, 0x2000L, ByteBuffer.allocate(16).order(ByteOrder.LITTLE_ENDIAN), byteSize);
+            }
+
+            @Override
+            public RingStagingBelt.SlabBuffer createOverflowBuffer(ByteBuffer src) {
+                overflowCreated.incrementAndGet();
+                return new RingStagingBelt.SlabBuffer(0x9000L, 0x9001L, src, src.remaining());
+            }
+
+            @Override
+            public void destroyBuffer(RingStagingBelt.SlabBuffer buffer) {
+            }
+
+            @Override
+            public void flushSlabRange(RingStagingBelt.SlabBuffer slab, long offset, long size) {
+            }
+
+            @Override
+            public void cmdCopyRegions(long srcBuffer, long dstBuffer, List<RingStagingBelt.CopyRegion> regions) {
+            }
+        };
+
+        int overflowSize = (int) RingStagingBelt.DEFAULT_SLAB_BYTES + 16;
+        try (RingStagingBelt belt = new RingStagingBelt(RingStagingBelt.DEFAULT_SLAB_BYTES, ops)) {
+            org.junit.jupiter.api.Assertions.assertFalse(belt.hasPendingWrites());
+            belt.stage(0xAAL, 0L, ByteBuffer.allocate(overflowSize));
+
+            assertEquals(1, overflowCreated.get());
+            assertEquals(0L, belt.usedSlabBytes(), "overflow-only write must not advance ring slab head");
+            org.junit.jupiter.api.Assertions.assertTrue(
+                    belt.hasPendingWrites(),
+                    "hasPendingWrites() must detect >8 MiB overflow-only writes for Phase2SkipPolicy");
+
+            assertEquals(1, belt.flush(0L));
+            org.junit.jupiter.api.Assertions.assertFalse(belt.hasPendingWrites());
+            assertEquals(overflowSize, belt.lastFlushedBytes());
+        }
+    }
+
+    @Test
     void deduplicatesAndCarvesOverlappingDestinationRangesWithLastWriteWins() {
         byte[] dstMem = new byte[256];
         byte[] expected = new byte[256];

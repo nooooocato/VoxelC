@@ -24,6 +24,17 @@ public final class RenderGraphExecutor {
 
     /**
      * Immutable per-frame runtime predicates &amp; dynamic dispatch parameters.
+     *
+     * @param mode                  active debug/shading view mode
+     * @param activeSectionSlots    number of active resident section slots ({@code >= 0})
+     * @param dynamicQuadCount      number of Stream 2 dynamic quads ({@code >= 0})
+     * @param dynamicQuadOffset     starting element offset in the dynamic quad buffer ({@code >= 0})
+     * @param hasStaticGeneralQuads whether any resident section contains Stream 1 static general quads
+     * @param runPhase2             whether Two-Phase Hi-Z Phase 2 dispatches execute this frame
+     * @param dispatchSkyClouds     whether the dedicated sky &amp; clouds pass executes this frame
+     * @param preservePersistentHiZ whether the prior frame's Hi-Z pyramid layout is preserved across frames
+     * @param outputTarget          compute output color/depth target and layout transition contract
+     * @param hasVanillaSolidSeed   whether {@code SEED_VANILLA_SOLID} seeds output targets instead of fast-clear
      */
     public record ExecutionParams(
             DebugViewMode mode,
@@ -40,6 +51,15 @@ public final class RenderGraphExecutor {
         public ExecutionParams {
             Objects.requireNonNull(mode, "mode");
             Objects.requireNonNull(outputTarget, "outputTarget");
+            if (activeSectionSlots < 0) {
+                throw new IllegalArgumentException("activeSectionSlots must be >= 0, got " + activeSectionSlots);
+            }
+            if (dynamicQuadCount < 0) {
+                throw new IllegalArgumentException("dynamicQuadCount must be >= 0, got " + dynamicQuadCount);
+            }
+            if (dynamicQuadOffset < 0) {
+                throw new IllegalArgumentException("dynamicQuadOffset must be >= 0, got " + dynamicQuadOffset);
+            }
         }
 
         public ExecutionParams(

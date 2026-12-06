@@ -85,7 +85,20 @@ public final class FrameUniformsLayout {
     private FrameUniformsLayout() {
     }
 
-    /** Camera projection, frustum planes, section origin, fractional offset, and frustum range. */
+    /**
+     * Camera projection, frustum planes, section origin, fractional offset, and frustum range.
+     *
+     * @param camRelViewProj       column-major 4x4 camera-relative view-projection matrix (16 floats)
+     * @param frustumPlanes        six camera-relative frustum planes as {@code float4[6]} (24 floats)
+     * @param camSecX              camera section X coordinate
+     * @param camSecY              camera section Y coordinate
+     * @param camSecZ              camera section Z coordinate
+     * @param activeSectionSlots   active resident section slot count in {@code [0, MAX_RESIDENT_SECTIONS]}
+     * @param camFracX             camera fractional X position within section in {@code [0, 16)}
+     * @param camFracY             camera fractional Y position within section in {@code [0, 16)}
+     * @param camFracZ             camera fractional Z position within section in {@code [0, 16)}
+     * @param maxFrustumDistBlocks maximum frustum culling distance in blocks ({@code > 0})
+     */
     public record CameraBlock(
             float[] camRelViewProj,
             float[] frustumPlanes,
@@ -161,14 +174,32 @@ public final class FrameUniformsLayout {
         }
     }
 
-    /** Viewport pixel dimensions and derived 32x32 tile dimensions. */
+    /**
+     * Viewport pixel dimensions and derived 32x32 tile dimensions.
+     *
+     * @param viewportWidth  viewport width in pixels
+     * @param viewportHeight viewport height in pixels
+     * @param numTilesX      horizontal 32-pixel tile count
+     * @param numTilesY      vertical 32-pixel tile count
+     */
     public record ViewportBlock(int viewportWidth, int viewportHeight, int numTilesX, int numTilesY) {
         public static ViewportBlock ofDimensions(int width, int height) {
             return new ViewportBlock(width, height, tileCount(width), tileCount(height));
         }
     }
 
-    /** Per-frame binning capacities, debug mode, flags, animation time, and clip margins. */
+    /**
+     * Per-frame binning capacities, debug mode, flags, animation time, and clip margins.
+     *
+     * @param maxTileQuadIndicesPerBin maximum quad indices per tile bin
+     * @param debugModeId              active shader debug mode identifier
+     * @param flags                    packed frame flags and heavy-tile chunk threshold
+     * @param maxSetupQuads            maximum setup quads in {@code [1, MAX_RASTER_QUADS]}
+     * @param elapsedSeconds           monotonic animation/elapsed time in seconds
+     * @param nearEpsilon              near-plane clip epsilon ({@code > 0})
+     * @param bobMargin                axial backface-cull margin for view bobbing ({@code >= 0})
+     * @param maxWorkItemsPerBin       maximum active tile work-list items per bin
+     */
     public record FrameControls(
             int maxTileQuadIndicesPerBin,
             int debugModeId,
@@ -190,7 +221,14 @@ public final class FrameUniformsLayout {
         }
     }
 
-    /** Two-Phase Hi-Z culling phase mode, mip count, and base pyramid dimensions. */
+    /**
+     * Two-Phase Hi-Z culling phase mode, mip count, and base pyramid dimensions.
+     *
+     * @param hiZPhaseMode Hi-Z phase mode ({@code 0}=disabled, {@code 1}=Phase 1, {@code 2}=Phase 2)
+     * @param hiZMipCount  number of Hi-Z mip levels ({@code >= 1})
+     * @param hiZWidth     base Hi-Z mip 0 width in pixels
+     * @param hiZHeight    base Hi-Z mip 0 height in pixels
+     */
     public record HiZBlock(int hiZPhaseMode, int hiZMipCount, int hiZWidth, int hiZHeight) {
         public HiZBlock {
             LayoutBuffers.requireRange("hiZPhaseMode", hiZPhaseMode, 0, 2);
@@ -200,7 +238,14 @@ public final class FrameUniformsLayout {
         }
     }
 
-    /** Runtime device-adaptive micro-quad thresholds and packed Cutout LOD parameters. */
+    /**
+     * Runtime device-adaptive micro-quad thresholds and packed Cutout LOD parameters.
+     *
+     * @param microMaxPixels       micro-quad fast-path threshold for opaque quads in {@code [0, 255]}
+     * @param microCutoutMaxPixels micro-quad fast-path threshold for cutout quads in {@code [0, 255]}
+     * @param cutoutLodDistances   packed {@code uint8x4} shell/clutter Cutout LOD distances
+     * @param cutoutLodParams      packed {@code uint8x4} Cutout LOD promo/overlay/dither/flags parameters
+     */
     public record LodTuning(
             int microMaxPixels,
             int microCutoutMaxPixels,
@@ -216,6 +261,12 @@ public final class FrameUniformsLayout {
     /**
      * Immutable CPU mirror of the 272-byte {@code FrameUniforms} GPU uniform block grouped into
      * five cohesive semantic sub-records.
+     *
+     * @param camera    camera projection, frustum, section origin, and range parameters
+     * @param viewport  viewport pixel and 32x32 tile dimensions
+     * @param controls  binning capacities, debug mode, flags, and clip margins
+     * @param hiZ       Two-Phase Hi-Z culling mode and pyramid dimensions
+     * @param lodTuning device-adaptive micro-quad and Cutout LOD parameters
      */
     public record FrameUniforms(
             CameraBlock camera,

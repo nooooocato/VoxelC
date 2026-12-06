@@ -94,6 +94,8 @@ public final class VmaVulkanRuntime implements ArenaPoolBackend, AutoCloseable {
     private boolean renderGraphUsesStorageImage;
     private boolean activeHiZSamplerMinmax;
     private boolean viewportImagesInitialized;
+    private GpuImage fallbackSampledImage;
+    private boolean fallbackSampledImageInitialized;
     private boolean closed;
 
     /** Creates a {@link VmaVulkanRuntime} backed by the given LWJGL {@link VkDevice}. */
@@ -291,6 +293,28 @@ public final class VmaVulkanRuntime implements ArenaPoolBackend, AutoCloseable {
     /** Marks viewport image layouts as initialized to {@code GENERAL}. */
     public void markViewportImagesInitialized() {
         this.viewportImagesInitialized = true;
+    }
+
+    /** Lazily allocates a 1x1 {@code VK_FORMAT_R8G8B8A8_UNORM} fallback sampled image for missing external textures. */
+    GpuImage fallbackSampledImage() {
+        ensureOpen();
+        if (fallbackSampledImage == null) {
+            fallbackSampledImage = createImageWithViews(VK10.VK_FORMAT_R8G8B8A8_UNORM, 1, 1, 1, false);
+            fallbackSampledImageInitialized = false;
+        }
+        return fallbackSampledImage;
+    }
+
+    /**
+     * Returns the fallback image handle if allocated and not yet transitioned from
+     * {@code VK_IMAGE_LAYOUT_UNDEFINED} to {@code VK_IMAGE_LAYOUT_GENERAL}, marking it initialized.
+     */
+    long consumeFallbackImageNeedsInit() {
+        if (fallbackSampledImage != null && !fallbackSampledImageInitialized) {
+            fallbackSampledImageInitialized = true;
+            return fallbackSampledImage.image();
+        }
+        return 0L;
     }
 
     @Override
@@ -511,14 +535,36 @@ public final class VmaVulkanRuntime implements ArenaPoolBackend, AutoCloseable {
                 throw new IllegalStateException("vmaCreateImage failed with VkResult " + err);
             }
             long image = pImg.get(0);
-            long fullView = createImageView(stack, image, format, 0, mipLevels);
+            long allocation = pAlloc.get(0);
+            long fullView = 0L;
             long[] mipViews = new long[mipLevels];
-            for (int m = 0; m < mipLevels; m++) {
-                mipViews[m] = mipLevels == 1 ? fullView : createImageView(stack, image, format, m, 1);
+            try {
+                fullView = createImageView(stack, image, format, 0, mipLevels);
+                for (int m = 0; m < mipLevels; m++) {
+                    mipViews[m] = mipLevels == 1 ? fullView : createImageView(stack, image, format, m, 1);
+                }
+                long sampler = createHiZOrNearestClampSampler(stack, minReduction);
+                return new GpuImage(image, allocation, fullView, mipViews, sampler, format, width, height, mipLevels);
+            } catch (RuntimeException ex) {
+                if (mipLevels > 1) {
+                    for (long mv : mipViews) {
+                        if (mv != 0L) {
+                            VK10.vkDestroyImageView(device, mv, null);
+                        }
+                    }
+                }
+                if (fullView != 0L) {
+                    VK10.vkDestroyImageView(device, fullView, null);
+                }
+                Vma.vmaDestroyImage(allocator, image, allocation);
+                throw ex;
             }
-            long sampler = createHiZOrNearestClampSampler(stack, minReduction);
-            return new GpuImage(image, pAlloc.get(0), fullView, mipViews, sampler, format, width, height, mipLevels);
         }
+    }
+
+    /** @return {@code true} if any staged slab or overflow writes are queued for flush. */
+    public boolean hasPendingUploads() {
+        return stagingBelt != null && stagingBelt.hasPendingWrites();
     }
 
     /** @return bytes staged in the active frame's ring staging slab so far. */
@@ -640,6 +686,11 @@ public final class VmaVulkanRuntime implements ArenaPoolBackend, AutoCloseable {
         if (stagingBelt != null) {
             stagingBelt.close();
             stagingBelt = null;
+        }
+        if (fallbackSampledImage != null) {
+            destroyImage(fallbackSampledImage);
+            fallbackSampledImage = null;
+            fallbackSampledImageInitialized = false;
         }
     }
 

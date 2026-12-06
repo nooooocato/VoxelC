@@ -15,7 +15,7 @@
 - [x] Task: Phase Verification & Checkpoint (Refer to `conductor/workflow.md`) c23898f
   - [x] 运行 `./gradlew fastTest contractTest` 验证 L0/L1 门禁全绿，核查 `ClientFramePipeline.java`、`GpuRenderSession.java`、`VoxelCClientRuntime.java` 零显著膨胀
 
-## Phase 2: 服务端权威世界操控、全状态无损回滚引擎、确定性帧锁、5 展台靶场与三端书签/单步轨迹
+## Phase 2: 服务端权威世界操控、全状态无损回滚引擎、确定性帧锁、5 展台靶场与三端书签/单步轨迹 [checkpoint: 8d7168d]
 *Goal: 在 `dev.voxelc.adapter.automation` 落地不抖动的确定性相机姿态锁、`IntegratedServer` level-4 权威世界操控（硬禁联机）、覆盖方块/实体/玩家/环境/配置的全状态无损 `UndoSnapshotJournal`、5 展台标准靶场，以及三端互通的书签与单步轨迹回放。*
 
 - [x] Task: 实现确定性 Pose Lock、`WorldPuppetController` 与全状态 `UndoSnapshotJournal` 621bd7a
@@ -27,13 +27,13 @@
 - [x] Task: 实现场景书签库（`BookmarkStore`）、Tick 级轨迹录制/单步回放（`TickTracePlayer`）及 `/voxelc` 命令 + `F6`/`Shift+F6` 绑定 8d7168d
   - [x] 编写失败单测（`BookmarkStoreJsonTest`、`TickTraceSerializationAndStepTest`）：校验 `bookmarks.json` 与 `<trace>.jsonl`（含完整 Undo 头 + 逐 Tick 姿态/手持物/世界事件）读写往返、回放前自动全状态回滚复位、原速播放与 `stepFrames(n)` 单步停帧状态机
   - [x] 实现 `BookmarkStore`、`TickTraceRecorder` / `TickTracePlayer`，在 `VoxelCKeybinds` 注册 `F6` / `Shift+F6`，并注册 Fabric 客户端命令 `/voxelc bookmark|trace|testbench|rollback`
-- [~] Task: Phase Verification & Checkpoint (Refer to `conductor/workflow.md`)
-  - [ ] 运行 `./gradlew build` 验证 L0–L2 全绿，确保操控与全状态回滚单元测试覆盖率 > 80%
+- [x] Task: Phase Verification & Checkpoint (Refer to `conductor/workflow.md`) 8d7168d
+  - [x] 运行 `./gradlew build` 验证 L0–L2 全绿，确保操控与全状态回滚单元测试覆盖率 > 80%
 
 ## Phase 3: `RuntimeResourceStateTracker` 安全冷路径读回、World+Hand 跨阶段抓帧、Phase 1/2 独立采样与双基准多模态 Diff Oracle
 *Goal: 在 `dev.voxelc.core.capture` 落地常态零分配、零 `.slang` 改动、基于 N+3 异步帧完成同步的冷路径抓帧体系，补齐全部缺失 `TRANSFER_SRC` 位，并实现支持安全深度转存与 `2x2` + `8x` 异常特写图的双基准视觉对比 Oracle。*
 
-- [ ] Task: 补齐全部 `TRANSFER_SRC` 标志并实现接入 `RuntimeResourceStateTracker` 的 `FrameCaptureCommandSink` 与 N+3 异步 `CaptureSession`
+- [~] Task: 补齐全部 `TRANSFER_SRC` 标志并实现接入 `RuntimeResourceStateTracker` 的 `FrameCaptureCommandSink` 与 N+3 异步 `CaptureSession`
   - [ ] 编写失败单测与集成测试（`FrameCaptureCommandSinkTest`、`HotPathZeroAllocIntegrationTest`、`ArchitectureBoundaryGuardTest`）：验证未挂起抓帧时热路径严格 `0 B` 堆分配；验证挂起抓帧时通过 `RuntimeResourceStateTracker` 精确读取原 layout/stage/access 并仅经 `VulkanSync2` 发射屏障与恢复；验证 Phase 1 缓冲在 `phase1_tile_scatter` 后、`phase2_transfer` 清零前独立采样；验证跨 `executeWorldFrame` + `executeHandSubFrame` 共享同一 `CaptureSession` 且在 `frameIndex + 3` 安全完成解码并经 `DeferredCloseQueue` 回收 Staging
   - [ ] 补齐 `EngineGraphResource`、`VmaBufferFactory.STORAGE_USAGE_FLAGS`、`VulkanDynamicQuadRing` 的 `VK_BUFFER_USAGE_TRANSFER_SRC_BIT` 以及 `RenderpearlResolveBridge` 直写 `overlayColorTex`/`overlayDepthTex` 的 `GpuTexture.USAGE_COPY_SRC`；扩展 `RenderGraphCommandSink.onPassBoundary`（或冷路径 capture hook）接入 `RuntimeResourceStateTracker`；在 `dev.voxelc.core.capture` 实现 `FrameCaptureCommandSink`、`CaptureSession` 与按需 Host-Cached Staging 池
 - [ ] Task: 实现三级抓帧产物解码器（`SUMMARY` / `STAGE_STRIP` / `RAW_SLICE`）与 `agent-captures` 环形清理

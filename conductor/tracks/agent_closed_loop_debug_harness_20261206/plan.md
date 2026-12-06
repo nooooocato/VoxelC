@@ -30,7 +30,7 @@
 - [x] Task: Phase Verification & Checkpoint (Refer to `conductor/workflow.md`) 8d7168d
   - [x] 运行 `./gradlew build` 验证 L0–L2 全绿，确保操控与全状态回滚单元测试覆盖率 > 80%
 
-## Phase 3: `RuntimeResourceStateTracker` 安全冷路径读回、World+Hand 跨阶段抓帧、Phase 1/2 独立采样与双基准多模态 Diff Oracle
+## Phase 3: `RuntimeResourceStateTracker` 安全冷路径读回、World+Hand 跨阶段抓帧、Phase 1/2 独立采样与双基准多模态 Diff Oracle [checkpoint: 31acd4e]
 *Goal: 在 `dev.voxelc.core.capture` 落地常态零分配、零 `.slang` 改动、基于 N+3 异步帧完成同步的冷路径抓帧体系，补齐全部缺失 `TRANSFER_SRC` 位，并实现支持安全深度转存与 `2x2` + `8x` 异常特写图的双基准视觉对比 Oracle。*
 
 - [x] Task: 补齐全部 `TRANSFER_SRC` 标志并实现接入 `RuntimeResourceStateTracker` 的 `FrameCaptureCommandSink` 与 N+3 异步 `CaptureSession` 40a6478
@@ -42,31 +42,46 @@
 - [x] Task: 实现双基准视觉与深度对比 Oracle（`Vanilla` & `Golden`）、安全深度转存与 `2x2` + `8x` 局部特写聚类 31acd4e
   - [x] 编写失败单测（`VisualDiffOracleAndClusteringTest`）：注入人工色差块、1 像素裂缝与深度反转样本，验证左上角 `(0, 0)` 坐标系下的 PSNR/MAE、`2x2` 拼图、`256x256` `8x` 最近邻放大异常特写裁切图（带坐标标注）、Top-K 簇 `(x, y)` 与包围盒、以及 `depthDiffAvailable=false` 降级分支
   - [x] 实现 `VisualDiffOracle`、冷路径 Vanilla 深度采样转存 `R32_SFLOAT` 桥（复用 `RenderpearlResolveOverlayCopier` 屏障契约）与黄金基线存取器，对接 `awaitSteadyFrame` 双区块队列收敛
-- [~] Task: Phase Verification & Checkpoint (Refer to `conductor/workflow.md`)
-  - [ ] 运行 `./gradlew build`、`ShaderStaticMetricsReportTest`（确认生产 `.slang` 零变更、`0/0` spill）与 `./gradlew gpuSmoke`（确认 VVL 0 错误、VMA 0 泄漏）
+- [x] Task: Phase Verification & Checkpoint (Refer to `conductor/workflow.md`) 31acd4e
+  - [x] 运行 `./gradlew build`、`ShaderStaticMetricsReportTest`（确认生产 `.slang` 零变更、`0/0` spill）与 `./gradlew gpuSmoke`（确认 VVL 0 错误、VMA 0 泄漏）
+
+## Phase 3.5: Dev-Only 双模块抽离（`voxelc-debug-core` + `voxelc-debug-fabric`）与一等多情景矩阵（Scenario Matrix）
+*Goal: 将全部调试/自动化/抓帧/Diff 套件抽离到两个 dev-only Gradle 子模块，保证正式发布的 `voxelc.jar` 0 字节携带调试代码与 Mixin；`voxelc-debug-fabric` 严格消费 `voxelc-adapter` / `voxelc-api` 现有基础设施；并补齐维度、生物群系、水下/流体浸没、天气瞬时稳态、状态效果与 `dayTime` 完整回滚的多情景系统。*
+
+- [~] Task: 建立纯 Java/Vulkan 模块 `voxelc-debug-core` 并迁移冷路径抓帧、解码器、环形清理、Diff Oracle 与无头抓帧 `gpuSmoke`
+  - [ ] 编写失败架构守卫与单测（`ArchitectureBoundaryGuardTest` 扩展 8 模块边界、`voxelc-debug-core` 零 Minecraft/Fabric 依赖、`voxelc-core` 不再包含 `dev.voxelc.core.capture.*`）
+  - [ ] 在 `settings.gradle` 新增 `voxelc-debug-core`，将 `dev.voxelc.core.capture.*` 迁移至 `dev.voxelc.debug.core.capture.*` 并保留 `voxelc-core` 极简零开销 `PassBoundaryCaptureHook` + Sync2 读回辅助，在 `voxelc-debug-core` 运行独立的冷路径抓帧 `gpuSmoke` 验证 VVL 0 错 / VMA 0 泄漏
+- [ ] Task: 建立开发期伴生 Mod `voxelc-debug-fabric`，在 `voxelc-adapter` 留极简基础设施 SPI 接缝并确保正式发布 JAR 0 携带
+  - [ ] 编写失败守卫与单测（`ReleaseJarPurityTest` / `ArchitectureBoundaryGuardTest`）：校验 `voxelc-adapter` 产出 JAR 不含 `dev.voxelc.debug.*` 与 4 个自动化 Mixin；校验 `voxelc-debug-fabric` 零 `com.mojang.renderpearl.backend.vulkan.*` 依赖（严格消费 `adapter` 基础设施）；校验未挂载调试模块时 `RenderpearlResolveBridge` 不强加 `USAGE_COPY_SRC` 且热路径 `0 B` 分配
+  - [ ] 在 `voxelc-adapter` 暴露极简 `VoxelCDebugExtension` + `VoxelCDebugRuntimeContext`（复用 `ShaderPipelineManager`、`VanillaDepthTransferBridge`、`CrosshairRenderInspector`、`ClientFrameLifecycleBridge`），在 `voxelc-debug-fabric` 落地独立 `fabric.mod.json` + `voxelc-debug.mixins.json` 并迁移全部自动化控制器、操控、靶场、书签、轨迹、`/voxelc` 命令与 `F6` 绑定；配置 `runClientWithAgent` / `runClientVvl` 自动加载 `voxelc-debug-fabric` 而正式打包 0 携带
+- [ ] Task: 落地一等多情景系统（维度、生物群系、水下/流体浸没、天气瞬时稳态、状态效果与 `dayTime` 无损回滚）及 8 套标准情景预设
+  - [ ] 编写失败单测（`MultiScenarioAndRollbackTest`、`UndoSnapshotJournalTest`）：验证 `dayTime` 精确捕获与回滚、`/tick freeze` 下 `rainLevel`/`thunderLevel` 立即同步、跨维度（Overworld/Nether/End）传送与切回回滚及 `ReceivingLevelScreen` 等待、`/fillbiome` 生物群系覆写与还原、水下/熔岩/细雪受控流体浸没与 `waterVisionTime` 锁及状态效果（`night_vision`/`darkness` 等）完整回滚、以及 8 套预设情景蓝图
+  - [ ] 升级 `PoseLockState`、`UndoSnapshotJournal`、`WorldPuppetController`、`MinecraftWorldAuthorityAdapter`、`BookmarkStore`、`ScenarioPresetCatalog` 与 `/voxelc scenario <preset>` + `/api/automation/scenario` 路由
+- [ ] Task: Phase Verification & Checkpoint (Refer to `conductor/workflow.md`)
+  - [ ] 运行 `./gradlew repoAtlas build gpuSmoke`、8 模块 `npx jscpd < 3%` 与正式发布 `voxelc.jar` 纯净度核查
 
 ## Phase 4: 零侵入任意像素 / Tile 全链路 X 光探针（`/api/inspect/pixel`）
-*Goal: 将近距离准星检查升级为统一左上角 `(0, 0)` 坐标的任意屏幕像素 GPU 正向解包（含 GPU 同公式 UV 反算）+ 长距离 CPU `ModelBlockRenderer` 射线对账 + Phase 1/2 逆向追凶器。*
+*Goal: 在 `voxelc-debug-core` 与 `voxelc-debug-fabric`（复用 `voxelc-adapter` `CrosshairRenderInspector` 公共格式化底座）落地统一左上角 `(0, 0)` 坐标的任意屏幕像素 GPU 正向解包（含 GPU 同公式 UV 反算）+ 长距离 CPU `ModelBlockRenderer` 射线对账 + Phase 1/2 逆向追凶器。*
 
 - [ ] Task: 实现任意屏幕像素 GPU 正向解包、GPU-CPU UV 数值对齐与长距离 CPU 射线对账
   - [ ] 编写失败单测（`PixelXRayForwardDecoderTest`、`PixelXRayUvParityTest`）：给定回读 `VIS_BUFFER` `1x1`/`3x3` 窗口、Arena/Dynamic 几何切片（Stream 0 `QuadData`、Stream 1 `StaticGeneralQuad` + Sidecar、Stream 2 `DynamicQuad`）、`MaterialEntry`/`MaterialVariant`、`CutoutAlphaMask` 与 `LightGrid`，验证 `invViewProj` + `(x + 0.5, y + 0.5)` 射线-面片求交反算出的世界坐标、UV 与 `CutoutAlphaMask` 比特位和 GPU 着色器公式严格数值一致，且校验 `expectedViewport` 尺寸匹配
-  - [ ] 在 `dev.voxelc.core.capture` 与 `dev.voxelc.adapter.debug` 实现 `PixelXRayAnalyzer` 与任意 `(x, y)` 长距离 `ClientLevel` / `ModelBlockRenderer` / 实体射线对账器（复用 `CrosshairRenderInspector` 公共格式化代码以保持 `jscpd < 3%`）
+  - [ ] 在 `dev.voxelc.debug.core.xray` 与 `dev.voxelc.debug.fabric.xray` 实现 `PixelXRayAnalyzer` 与任意 `(x, y)` 长距离 `ClientLevel` / `ModelBlockRenderer` / 实体射线对账器（复用 `voxelc-adapter` `CrosshairRenderInspector` 公共格式化底座以保持 `jscpd < 3%`）
 - [ ] Task: 实现 Phase 1/2 感知的“漏像素 / 误剔除”逆向因果追凶器（`MissingGeometryTracer`）
   - [ ] 编写失败单测（`MissingGeometryTracerTest`）：构造 (a) Section 未驻留 Arena、(b) 落入 `OCCLUDED_LIST` 被 Hi-Z 剔除、(c) Phase 1/2 Setup 未写入目标 `32x32` Tile `TILE_QUAD_INDICES`、(d) 进入半透明桶或因 `CutoutAlphaMask` `bit=0` 丢弃共 4 类故障，断言追凶报告精准命中对应断案结论
   - [ ] 实现 `MissingGeometryTracer` 并整合进 `/api/inspect/pixel` 结构化 JSON 与精简因果 Markdown 报告
 - [ ] Task: Phase Verification & Checkpoint (Refer to `conductor/workflow.md`)
-  - [ ] 运行 `./gradlew build` 与 6 模块 `npx jscpd` 重复率检查（确保 `< 3%`）
+  - [ ] 运行 `./gradlew build` 与 8 模块 `npx jscpd` 重复率检查（确保 `< 3%`）
 
 ## Phase 5: 智能裁剪/脱敏 `.voxelc-repro` 无头复现包、Web Inspector 路由、开箱即用 `VoxelCDebugCli` 与项目调试 Skill
-*Goal: 打通 2 秒级 `gpuSmoke` 确定性无头复现包导出与回放，挂载放开超时/体积限制的异步 Web Inspector 路由，交付具备 `wait-ready`/`restart`/`shutdown`/VVL 断言/Java 脏检测的一行命令 `tools/VoxelCDebugCli.java` 与 `.agents/skills/voxelc-render-debug/SKILL.md`，完成真机全链路验收。*
+*Goal: 在 `voxelc-debug-core` + `voxelc-debug-fabric` 打通 2 秒级 `gpuSmoke` 确定性无头复现包导出与回放，挂载放开超时/体积限制的异步 Web Inspector 路由，交付具备 `wait-ready`/`restart`/`shutdown`/`scenario`/VVL 断言/Java 脏检测的一行命令 `tools/VoxelCDebugCli.java` 与 `.agents/skills/voxelc-render-debug/SKILL.md`，完成真机全链路验收。*
 
 - [ ] Task: 实现 `.voxelc-repro` 紧凑重映射打包器（`SCRUBBED_CI` 主路径 + 安全 `LOCAL_EXACT` 可选路径）与 `HeadlessReproRunner`
   - [ ] 编写失败单测与 `@Tag("gpu")` 集成测试（`ReproBundlePackagerAndScrubberTest`、`HeadlessReproRunnerGpuTest`）：验证活跃 `ownerSlot` / 材质 / 变体 / 掩码紧凑重映射索引一致性、Hi-Z 初始态确定性（`hiZMode=0` 或 2 帧预热/快照）、`SCRUBBED_CI` 100% 擦除专有纹素并保留 1-bit `CutoutAlphaMask` 与半透明 alpha、禁止对非 `TRANSFER_SRC` Renderpearl 贴图做非法直拷、并在真 GPU + VVL 下 `< 2s` 完成无头回放与断言
-  - [ ] 在 `dev.voxelc.core.capture.repro` 实现 `ReproBundleWriter`、`ProprietaryTextureScrubber`、`SafeLocalTextureExporter`（CPU 资产/采样中转）与 `HeadlessReproRunner`
+  - [ ] 在 `dev.voxelc.debug.core.repro` 与 `dev.voxelc.debug.fabric` 实现 `ReproBundleWriter`、`ProprietaryTextureScrubber`、`SafeLocalTextureExporter`（CPU 资产/采样中转）与 `HeadlessReproRunner`
 - [ ] Task: 模块化挂载异步 `WebInspectorServer` 自动化路由并实现开箱即用 CLI `tools/VoxelCDebugCli.java`
-  - [ ] 编写失败集成测试（`AutomationHttpEndpointsTest`、`VoxelCDebugCliScriptTest`）：验证全部 `/api/automation/*`、`/api/capture/*`、`/api/inspect/pixel` 路由的 `Host`/`Origin` 守卫、256 KiB 请求体与 30–60s 异步超时策略（不阻塞渲染线程）；测试 `VoxelCDebugCli.java` 自动读取 `instance.json` 端口、`[STALE_JAVA_RUNTIME]` 脏源码警告、增量 VVL 日志断言非零退出、以及 `wait-ready`、`status`、`shutdown`、`restart`、`reload`、`goto`、`testbench`、`compare`、`capture`、`xray`、`trace`、`export-repro`、`--help` 全子命令
-  - [ ] 在 `dev.voxelc.agent.inspector.automation` 实现模块化路由处理器挂载至 `WebInspectorServer`（同步在 Web 面板补充轻量抓帧/书签操控入口），编写 `tools/VoxelCDebugCli.java`（支持直接 `java` / 缓存 class 秒级运行，避免每次走 Gradle 配置开销）并在根 `build.gradle` 注册便捷包装任务
+  - [ ] 编写失败集成测试（`AutomationHttpEndpointsTest`、`VoxelCDebugCliScriptTest`）：验证全部 `/api/automation/*`、`/api/capture/*`、`/api/inspect/pixel` 路由的 `Host`/`Origin` 守卫、256 KiB 请求体与 30–60s 异步超时策略（不阻塞渲染线程）；测试 `VoxelCDebugCli.java` 自动读取 `instance.json` 端口、`[STALE_JAVA_RUNTIME]` 脏源码警告、增量 VVL 日志断言非零退出、以及 `wait-ready`、`status`、`shutdown`、`restart`、`reload`、`goto`、`scenario`、`testbench`、`compare`、`capture`、`xray`、`trace`、`export-repro`、`--help` 全子命令
+  - [ ] 在 `dev.voxelc.agent.inspector.automation` 实现模块化路由处理器挂载至 `WebInspectorServer`（同步在 Web 面板补充轻量抓帧/书签/情景操控入口），编写 `tools/VoxelCDebugCli.java`（支持直接 `java` / 缓存 class 秒级运行，避免每次走 Gradle 配置开销）并在根 `build.gradle` 注册便捷包装任务
 - [ ] Task: 交付项目调试 Skill、更新 `.gitignore` 与极简 `AGENTS.md` 入口，完成全量门禁与真机无人值守闭环验收
-  - [ ] 创建 `.agents/skills/voxelc-render-debug/SKILL.md`（封装完整排障 SOP 与 CLI 速查），在 `AGENTS.md` 仅增补 ~5 行触发入口，并更新 `.gitignore`（忽略 `build/reports/agent-captures/`、`build/repro-bundles/`、`voxelc-adapter/run/voxelc-automation/`）
-  - [ ] 运行 `./gradlew repoAtlas`、`./gradlew build`、6 模块 `npx jscpd < 3%`、`./gradlew gpuSmoke`，以及实机无人值守全链路演练（后台拉起 `runClientVvl -Dvoxelc.automation=true` 自动建进 `voxelc_autotest` 且不抢焦点/不锁鼠标/静音 → `VoxelCDebugCli wait-ready` → 生成 5 展台靶场 → 改 `.slang` 秒级热重载验证 ISA 刷新 + VVL 0 错 → Vanilla & Golden `2x2` + `8x` 特写 Diff → `STAGE_STRIP` 跨 World+Hand 抓帧 → `xray` 精确 UV 断案 → 导出 `.voxelc-repro` 无头 `< 2s` 回放 → `rollback` 还原 → `shutdown` 优雅退出）
+  - [ ] 创建 `.agents/skills/voxelc-render-debug/SKILL.md`（封装完整排障 SOP、多情景矩阵与 CLI 速查），在 `AGENTS.md` 仅增补 ~5 行触发入口与 dev-only 双模块说明，并更新 `.gitignore`（忽略 `build/reports/agent-captures/`、`build/repro-bundles/`、`voxelc-adapter/run/voxelc-automation/`）
+  - [ ] 运行 `./gradlew repoAtlas`、`./gradlew build`、8 模块 `npx jscpd < 3%`、`./gradlew gpuSmoke`，以及实机无人值守全链路演练（后台拉起 `runClientVvl -Dvoxelc.automation=true` 自动建进 `voxelc_autotest` 且不抢焦点/不锁鼠标/静音 → `VoxelCDebugCli wait-ready` → 生成 5 展台靶场 + 切换水下/群系/雨雪/维度情景 → 改 `.slang` 秒级热重载验证 ISA 刷新 + VVL 0 错 → Vanilla & Golden `2x2` + `8x` 特写 Diff → `STAGE_STRIP` 跨 World+Hand 抓帧 → `xray` 精确 UV 断案 → 导出 `.voxelc-repro` 无头 `< 2s` 回放 → `rollback` 还原 → `shutdown` 优雅退出）
 - [ ] Task: Phase Verification & Checkpoint (Refer to `conductor/workflow.md`)

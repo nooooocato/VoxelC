@@ -139,6 +139,26 @@ This track establishes VoxelC's end-to-end, **out-of-the-box AI-Native Closed-Lo
 - **On-Demand Antigravity Skill (`.agents/skills/voxelc-render-debug/SKILL.md`)**:
   - Keep `AGENTS.md` concise (~5 trigger lines pointing to the skill) and package the complete Agent closed-loop SOP (`launch/wait-ready -> testbench -> compare (2x2 + 8x crops) -> capture (stage_strip) -> xray -> edit .slang/.java -> reload/restart -> export-repro`) in `.agents/skills/voxelc-render-debug/SKILL.md` so any new Agent session is immediately productive out of the box with zero context bloat.
 
+### FR-8: Dev-Only Dual-Module Separation (`voxelc-debug-core` + `voxelc-debug-fabric`) & Zero-Bloat Production Release
+- **Zero Release Artifact Contamination**:
+  - Production `voxelc.jar` (built from `voxelc-adapter` bundling `voxelc-api`, `voxelc-shader-compiler`, `voxelc-core`) MUST contain **0 bytes** of the debug/automation/capture/X-ray/repro harness (`dev.voxelc.debug.*`, `java.awt`/`ImageIO` decoders, level-4 world puppetry, testbench builders, or automation Mixins).
+- **Minimal Zero-Overhead Infrastructure Seams (Consume, Never Reinvent)**:
+  - `voxelc-api`: Retains only pure `java.base` `AutomationHostBridge` (`NO_OP` zero-alloc default) and `DiagnosticsSpi` port/host hooks.
+  - `voxelc-core`: Retains only minimal zero-alloc hooks (`PassBoundaryCaptureHook`, `RuntimeResourceStateTracker` readback Sync2 barrier helpers, and buffer `TRANSFER_SRC` flags). Moves all `capture` / `VisualDiffOracle` / `PixelXRayAnalyzer` / `MissingGeometryTracer` / `ReproBundleWriter` / `HeadlessReproRunner` into **`voxelc-debug-core`** (pure JDK 25 + LWJGL Vulkan/VMA, zero Minecraft/Fabric/Loom dependency).
+  - `voxelc-adapter`: Retains reusable engine/host infrastructure (`ShaderReloadPrecheck`/`ShaderReloadOutcome`/`ShaderHotReloadTracker`, `VanillaDepthTransferBridge` confined to `dev.voxelc.adapter.backend.vulkan`, `CrosshairRenderInspector` shared formatting, `ClientFramePipeline.setElapsedSecondsFilter`, and a minimal `VoxelCDebugExtension` / `VoxelCDebugRuntimeContext` SPI discovered via Fabric custom entrypoint `voxelc-debug`, defaulting to zero-alloc `NO_OP` when absent; `RenderpearlResolveBridge` `USAGE_COPY_SRC` enabled only when debug harness is active). Moves all automation controllers, puppetry, testbench, bookmarks, traces, `/voxelc` commands, `F6` keybinds, and the 4 automation Mixins into **`voxelc-debug-fabric`** (dev-only Fabric Companion Mod with its own `fabric.mod.json` + `voxelc-debug.mixins.json`, loaded only by `runClientWithAgent` / `runClientVvl` or `-PwithDebugHarness=true`).
+  - `voxelc-debug-fabric` MUST strictly consume `voxelc-adapter` and `voxelc-api` infrastructure (zero `com.mojang.renderpearl.backend.vulkan.*` imports, zero duplicate Renderpearl wrappers or parallel shader reloaders).
+
+### FR-9: First-Class Multi-Scenario Environment Matrix (Dimension, Biome, Time, Weather, Immersion, Effects)
+- **Full-Dimension & Environment Coverage**:
+  - Extend `PoseSpec`, `BookmarkStore`, `WorldPuppetController`, and `UndoSnapshotJournal` with optional, backward-compatible scenario fields:
+    1. **`dimension`**: `minecraft:overworld`, `minecraft:the_nether`, `minecraft:the_end` — cross-dimension authoritative teleport, waiting out `ReceivingLevelScreen` & `GpuRenderSession.resetWorld()` in `SteadyFrameCoordinator`, and full dimension restoration on `rollback`.
+    2. **`biome`**: level-4 `/fillbiome` override around camera chunks (e.g. `minecraft:swamp`, `minecraft:snowy_taiga`, `minecraft:cherry_grove`, `minecraft:warm_ocean`, `minecraft:pale_garden`) + client chunk-color refresh, capturing & restoring original biomes in `UndoSnapshotJournal`.
+    3. **`timeOfDay`**: fix `dayTime` capture (`level.getDayTime()`) and exact restoration on `rollback`.
+    4. **`weather`**: `clear` / `rain` / `thunder` with immediate client/server `rainLevel` / `thunderLevel` synchronization so rain/thunder fog & sky darkening are deterministic even under `/tick freeze`.
+    5. **`immersion` & `statusEffects`**: `none` / `water` / `lava` / `powder_snow` (controlled non-spreading fluid pocket around camera eye position journaled in Undo, plus deterministic underwater `waterVisionTime` lock) and optional status effects (`night_vision`, `conduit_power`, `blindness`, `darkness`) restored cleanly on `rollback`.
+- **Built-in Standard Scenario Presets**:
+  - Ship 8 one-command deterministic scenario presets (`overworld_noon`, `overworld_sunset_rain`, `overworld_midnight_thunder`, `underwater_ocean`, `swamp_tint`, `snowy_taiga`, `nether_fog`, `end_sky`) accessible via `/voxelc scenario <preset>`, HTTP `/api/automation/pose` & `/api/automation/scenario`, and `VoxelCDebugCli`.
+
 ---
 
 ## 3. Non-Functional Requirements & Guardrails

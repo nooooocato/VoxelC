@@ -1,0 +1,8 @@
+{
+  "track_id": "stage3_shader_operator_fusion_20261207",
+  "type": "feature",
+  "status": "new",
+  "created_at": "2026-12-07T07:26:30+08:00",
+  "updated_at": "2026-12-07T07:26:30+08:00",
+  "description": "Stage 3 composable Slang shader operator and hardware-adaptive pass fusion substrate: introduce typed Slang operator interfaces, standard payloads with extensible IPayloadCodec<T>, and deterministic ~25-line glue entry-point synthesis across both Pack-0 built-in shading and the public Shader Pack SDK; add RenderGraph fusion planning across Tile-Classified Indirect Shading and FullScreen8x8 Post-Process domains with automatic intermediate VRAM elision; govern split-vs-fuse decisions via a two-stage DriverIsaMetrics hard gate + steady-state Gray-Zone GPU Timestamp A/B calibration cache; and integrate on-demand cold-path unfusing for F8/P0 debug inspection plus Web Inspector fusion topology telemetry."
+}

@@ -34,6 +34,7 @@ final class VulkanRenderGraphCommandSink implements RenderGraphCommandSink {
     private ByteBuffer shadingUniformsBytes;
     private ByteBuffer skyCloudUniformsBytes;
     private boolean dispatchSkyClouds;
+    private boolean hasVanillaSolidSeed;
     private Runnable preBarrierTransfers;
     private boolean hadPendingUploads;
 
@@ -61,6 +62,7 @@ final class VulkanRenderGraphCommandSink implements RenderGraphCommandSink {
             ByteBuffer shadingUniformsBytes,
             ByteBuffer skyCloudUniformsBytes,
             boolean dispatchSkyClouds,
+            boolean hasVanillaSolidSeed,
             Runnable preBarrierTransfers
     ) {
         this.ctx = ctx;
@@ -68,6 +70,7 @@ final class VulkanRenderGraphCommandSink implements RenderGraphCommandSink {
         this.shadingUniformsBytes = shadingUniformsBytes;
         this.skyCloudUniformsBytes = skyCloudUniformsBytes;
         this.dispatchSkyClouds = dispatchSkyClouds;
+        this.hasVanillaSolidSeed = hasVanillaSolidSeed;
         this.preBarrierTransfers = preBarrierTransfers;
         this.hadPendingUploads = false;
     }
@@ -110,7 +113,7 @@ final class VulkanRenderGraphCommandSink implements RenderGraphCommandSink {
         VmaVulkanRuntime runtime = ctx.runtime();
         if (!isHand) {
             hadPendingUploads = runtime.flushPendingUploads(ctx.cmd(), runtime.activeFrameIndex());
-            ByteBuffer patchedFrame = patchCloudLayerFlag(frameUniformsBytes, dispatchSkyClouds);
+            ByteBuffer patchedFrame = patchFrameFlags(frameUniformsBytes, dispatchSkyClouds, hasVanillaSolidSeed);
             runtime.writeBufferOrUpdate(ctx.cmd(), runtime.activeFrameUniforms(), 0L, patchedFrame);
             runtime.writeBufferOrUpdate(ctx.cmd(), runtime.activeShadingUniforms(), 0L, shadingUniformsBytes);
             if (dispatchSkyClouds) {
@@ -131,7 +134,7 @@ final class VulkanRenderGraphCommandSink implements RenderGraphCommandSink {
                 ctx);
     }
 
-    private ByteBuffer patchCloudLayerFlag(ByteBuffer src, boolean cloudLayerActive) {
+    private ByteBuffer patchFrameFlags(ByteBuffer src, boolean cloudLayerActive, boolean vanillaSolidFallback) {
         frameUniformsUploadScratch.clear();
         frameUniformsUploadScratch.put(src.duplicate());
         int flagOff = FrameUniformsLayout.OFFSET_BIN_AND_DEBUG + 8;
@@ -139,6 +142,9 @@ final class VulkanRenderGraphCommandSink implements RenderGraphCommandSink {
         int patchedFlags = cloudLayerActive
                 ? (rawFlags | FrameUniformsLayout.FRAME_FLAG_CLOUD_LAYER_ACTIVE)
                 : (rawFlags & ~FrameUniformsLayout.FRAME_FLAG_CLOUD_LAYER_ACTIVE);
+        patchedFlags = vanillaSolidFallback
+                ? (patchedFlags | FrameUniformsLayout.FRAME_FLAG_VANILLA_SOLID_FALLBACK)
+                : (patchedFlags & ~FrameUniformsLayout.FRAME_FLAG_VANILLA_SOLID_FALLBACK);
         frameUniformsUploadScratch.putInt(flagOff, patchedFlags);
         frameUniformsUploadScratch.flip();
         return frameUniformsUploadScratch;

@@ -42,6 +42,8 @@ public final class ProductionRenderGraphBuilder {
             (p, _) -> p.runPhase2() && p.hasStaticGeneralQuads();
     private static final RenderPassSpec.PassCondition IF_WORLD_SHADED =
             (p, isHand) -> !isHand && p.mode().isShaded();
+    private static final RenderPassSpec.PassCondition IF_VANILLA_SOLID_SEED =
+            (p, isHand) -> !isHand && p.mode().isShaded() && p.hasVanillaSolidSeed();
     private static final RenderPassSpec.PassCondition IF_BLIT_GENERAL =
             (p, isHand) -> p.mode().isShaded()
                     && (isHand || p.hasStaticGeneralQuads() || p.dynamicQuadCount() > 0);
@@ -139,6 +141,10 @@ public final class ProductionRenderGraphBuilder {
                 true, hiZMips, IF_PHASE2, GpuPassId.PHASE2);
 
         // Shading, Sky/Clouds, and Translucent
+        graph.addPass(fromComputePass("seed_vanilla_solid", RenderStageId.GBUFFER_RESOLVE, HookPoint.REPLACE, 5,
+                true, DispatchRule.FullScreen8x8.INSTANCE, ComputePassId.SEED_VANILLA_SOLID,
+                IF_VANILLA_SOLID_SEED, RenderPassSpec.PushConstantBinding.NONE,
+                null, null, List.of()));
         graph.addPass(fromComputePass("blit_voxel", RenderStageId.GBUFFER_RESOLVE, HookPoint.REPLACE, 10,
                 true, DispatchRule.FullScreen8x8.INSTANCE, ComputePassId.BLIT_VOXEL,
                 IF_WORLD_SHADED, RenderPassSpec.PushConstantBinding.NONE,

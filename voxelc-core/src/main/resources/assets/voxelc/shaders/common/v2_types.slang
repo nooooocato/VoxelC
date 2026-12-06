@@ -516,6 +516,7 @@ public struct LodProfileGpu
 // Canonical FrameUniforms.flags (binAndDebug.z) bitfield flags.
 public static const uint FRAME_FLAG_CLOUD_LAYER_ACTIVE = 1u << 0u;
 public static const uint FRAME_FLAG_NETHER_ENTITY_LIGHT = 1u << 1u;
+public static const uint FRAME_FLAG_VANILLA_SOLID_FALLBACK = 1u << 2u;
 
 [ForceInline]
 public uint packUnorm4x8Bits(float4 c)

@@ -1,6 +1,7 @@
 package dev.voxelc.adapter.render;
 
 import com.mojang.blaze3d.pipeline.RenderTarget;
+import com.mojang.renderpearl.api.commands.RenderPass;
 import dev.voxelc.adapter.backend.RenderpearlCameraExtractor;
 import dev.voxelc.adapter.backend.SkyAndCloudExtractor;
 import dev.voxelc.adapter.backend.vulkan.RenderpearlHandleUnwrapper;
@@ -28,10 +29,12 @@ import dev.voxelc.core.vulkan.runtime.VulkanHostGraphicsPort;
 import java.nio.file.Path;
 import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
+import java.util.function.Consumer;
 import java.util.function.LongSupplier;
 import java.util.function.Supplier;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.Projection;
+import net.minecraft.client.renderer.feature.FeatureRenderDispatcher;
 import net.minecraft.client.renderer.state.level.CameraRenderState;
 import net.minecraft.client.renderer.state.level.LevelRenderState;
 import org.joml.Matrix4f;
@@ -316,6 +319,18 @@ public final class ClientFramePipeline implements AutoCloseable {
      * runs Stage 4 telemetry publication and per-frame cleanup so single-call tests stay self-contained.
      */
     public void onLevelRenderFrame(int viewportWidth, int viewportHeight) {
+        onLevelRenderFrame(viewportWidth, viewportHeight, null);
+    }
+
+    /**
+     * Executes Stage 2 of the frame pipeline with an optional Vanilla {@link FeatureRenderDispatcher.PreparedFrame}
+     * so un-captured solid fallback features (End Portal, End Gateway, custom mod solid BlockEntities)
+     * execute before VoxelC's compute blit/translucent passes and blend cleanly.
+     */
+    public void onLevelRenderFrame(
+            int viewportWidth,
+            int viewportHeight,
+            FeatureRenderDispatcher.PreparedFrame preparedFrame) {
         dynamicCaptureSession.finishWorld3DIfActive();
         if (closed) {
             return;
@@ -385,7 +400,7 @@ public final class ClientFramePipeline implements AutoCloseable {
                         triggerAsyncShaderCompile();
                     }
 
-                    executeWorldGpuStep(activeMode, viewportWidth, viewportHeight);
+                    executeWorldGpuStep(activeMode, viewportWidth, viewportHeight, preparedFrame);
                     cpuMs = (nanoTimeSupplier.getAsLong() - frameStartNanos) / 1_000_000.0;
                 }
             } catch (Throwable t) {
@@ -414,7 +429,11 @@ public final class ClientFramePipeline implements AutoCloseable {
         }
     }
 
-    private void executeWorldGpuStep(DebugViewMode mode, int viewportWidth, int viewportHeight) {
+    private void executeWorldGpuStep(
+            DebugViewMode mode,
+            int viewportWidth,
+            int viewportHeight,
+            FeatureRenderDispatcher.PreparedFrame preparedFrame) {
         terrainCoordinator.beginFrame();
         if (shaderManager.pipelineState() != ShaderPipelineManager.PipelineState.READY) {
             return;
@@ -464,9 +483,13 @@ public final class ClientFramePipeline implements AutoCloseable {
         Minecraft mc = safeMinecraft();
         RenderTarget mainTarget =
                 (mc != null && mc.gameRenderer != null) ? mc.gameRenderer.mainRenderTarget() : null;
+        Consumer<RenderPass> vanillaSolidPrepassDrawer =
+                shouldRunVanillaSolidPrepass(mode, frameContext.diffCompare(), preparedFrame)
+                        ? preparedFrame::executeSolid
+                        : null;
         gpuSession.executeWorldFrame(
                 vkCmd, mc, mainTarget, controller.config(), frameContext,
-                terrainCoordinator::isSectionTracked);
+                terrainCoordinator::isSectionTracked, vanillaSolidPrepassDrawer);
         residentSections = gpuSession.residentSections();
         allocatedQuadSlots = gpuSession.allocatedQuadSlots();
 
@@ -475,6 +498,24 @@ public final class ClientFramePipeline implements AutoCloseable {
             LOGGER.info("VoxelC immediate native takeover enabled on frame {} (resident={}).",
                     frameIndex, residentSections);
         }
+    }
+
+    /** Consumes the per-frame flag indicating Vanilla {@code executeSolid} already ran in VoxelC's prepass. */
+    public boolean consumeVanillaSolidPrepassed() {
+        return frameContext.consumeVanillaSolidPrepassed();
+    }
+
+    private boolean shouldRunVanillaSolidPrepass(
+            DebugViewMode mode,
+            boolean diffCompare,
+            FeatureRenderDispatcher.PreparedFrame preparedFrame) {
+        if (diffCompare || !mode.isShaded() || preparedFrame == null
+                || !isTerrainReadyForTakeover() || !controller.isVanillaSuppressionEffective()) {
+            return false;
+        }
+        return dynamicCaptureSession.wasWorld3DCapturedThisFrame()
+                ? dynamicCaptureSession.hasVanillaSolidFallback()
+                : !preparedFrame.isEmpty();
     }
 
     // -------------------------------------------------------------------------

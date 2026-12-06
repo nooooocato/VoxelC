@@ -172,6 +172,20 @@ public enum ComputePassId {
                     .build()
     ),
 
+    SEED_VANILLA_SOLID(
+            "passes/seed_vanilla_solid.slang",
+            "seedVanillaSolidMain",
+            false,
+            DescriptorPlan.builder()
+                    .sampler(EngineGraphResource.VANILLA_SOLID_COLOR, ResourceAccessMode.READ_SAMPLED_GENERAL)
+                    .sampler(EngineGraphResource.VANILLA_SOLID_DEPTH, ResourceAccessMode.READ_SAMPLED_GENERAL)
+                    .storageImage(EngineGraphResource.OUT_COLOR, ResourceAccessMode.WRITE_STORAGE)
+                    .storageImage(EngineGraphResource.OUT_DEPTH, ResourceAccessMode.WRITE_STORAGE)
+                    .pushConstants(0)
+                    .bindless(false)
+                    .build()
+    ),
+
     BLIT_VOXEL(
             "passes/blit_voxel.slang",
             "blitVoxelMain",
@@ -180,7 +194,7 @@ public enum ComputePassId {
                     .ssbo(EngineGraphResource.VIS_BUFFER)
                     .ssbo(EngineGraphResource.TILE_TOTAL_COUNTS)
                     .storageImage(EngineGraphResource.OUT_COLOR, ResourceAccessMode.DISJOINT_STORAGE_WRITE)
-                    .storageImage(EngineGraphResource.OUT_DEPTH, ResourceAccessMode.DISJOINT_STORAGE_WRITE)
+                    .storageImage(EngineGraphResource.OUT_DEPTH, ResourceAccessMode.DISJOINT_STORAGE_READ_WRITE)
                     .pushConstants(0)
                     .bindless(true)
                     .build()
@@ -194,7 +208,7 @@ public enum ComputePassId {
                     .ssbo(EngineGraphResource.VIS_BUFFER)
                     .ssbo(EngineGraphResource.TILE_TOTAL_COUNTS)
                     .storageImage(EngineGraphResource.OUT_COLOR, ResourceAccessMode.DISJOINT_STORAGE_WRITE)
-                    .storageImage(EngineGraphResource.OUT_DEPTH, ResourceAccessMode.DISJOINT_STORAGE_WRITE)
+                    .storageImage(EngineGraphResource.OUT_DEPTH, ResourceAccessMode.DISJOINT_STORAGE_READ_WRITE)
                     .pushConstants(0)
                     .bindless(true)
                     .build()

@@ -96,6 +96,7 @@ final class ShaderStaticMetricsReportTest {
             Map.entry("RASTER_LARRABEE", new PassBudget(1500, 80, 76)),
             Map.entry("RASTER_LARRABEE_CUTOUT", new PassBudget(2820, 160, 96)),
             Map.entry("HIZ_BUILD", new PassBudget(1900, 100, 76)),
+            Map.entry("SEED_VANILLA_SOLID", new PassBudget(300, 15, 32)),
             Map.entry("BLIT_VOXEL", new PassBudget(3500, 150, 76)),
             Map.entry("ENV_SKY_CLOUDS", new PassBudget(2200, 120, 64)),
             Map.entry("BLIT_GENERAL", new PassBudget(6797, 450, 76)),

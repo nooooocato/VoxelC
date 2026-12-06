@@ -111,13 +111,19 @@ public enum EngineGraphResource {
             null, null, 0, _ -> 1, false, true),
 
     // -------------------------------------------------------------------------
-    // Global external sampled images (Set 0 bindings 16..17)
+    // Global external sampled images (Set 0 bindings 16..17 & Set 1 transient)
     // -------------------------------------------------------------------------
     BLOCK_ATLAS("uBlockAtlas", "uBlockAtlas", StorageClass.GLOBAL_EXTERNAL,
             ResourceKind.IMAGE, VK10.VK_FORMAT_R8G8B8A8_UNORM, true, true, true, 16,
             null, null, 0, _ -> 1, false, false),
     LIGHTMAP("uLightmap", "uLightmap", StorageClass.GLOBAL_EXTERNAL,
             ResourceKind.IMAGE, VK10.VK_FORMAT_R8G8B8A8_UNORM, false, true, true, 17,
+            null, null, 0, _ -> 1, false, false),
+    VANILLA_SOLID_COLOR("uVanillaSolidColor", "uVanillaSolidColor", StorageClass.GLOBAL_EXTERNAL,
+            ResourceKind.IMAGE, VK10.VK_FORMAT_R8G8B8A8_UNORM, false, false, true, -1,
+            null, null, 0, _ -> 1, false, false),
+    VANILLA_SOLID_DEPTH("uVanillaSolidDepth", "uVanillaSolidDepth", StorageClass.GLOBAL_EXTERNAL,
+            ResourceKind.IMAGE, VK10.VK_FORMAT_D32_SFLOAT, false, false, true, -1,
             null, null, 0, _ -> 1, false, false);
 
     /** Storage lifetime and ownership category of a cataloged GPU resource. */

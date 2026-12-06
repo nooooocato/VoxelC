@@ -3,6 +3,7 @@ package dev.voxelc.adapter.mixin;
 import com.mojang.blaze3d.framegraph.FrameGraphBuilder;
 import com.mojang.blaze3d.resource.GraphicsResourceAllocator;
 import com.mojang.renderpearl.api.buffers.GpuBufferSlice;
+import com.mojang.renderpearl.api.commands.RenderPass;
 import dev.voxelc.adapter.ClientFrameLifecycleBridge;
 import net.minecraft.client.renderer.LevelRenderer;
 import net.minecraft.client.renderer.chunk.ChunkSectionsToRender;
@@ -54,7 +55,14 @@ public abstract class LevelRendererMixin {
         }
     }
 
-    @Inject(method = "lambda$addMainPass$0", at = @At("HEAD"))
+    @Inject(
+            method = "lambda$addMainPass$0",
+            at = @At(
+                    value = "INVOKE",
+                    target = "Lcom/mojang/blaze3d/platform/Lighting;setupFor(Lcom/mojang/blaze3d/platform/Lighting$Entry;)V",
+                    shift = At.Shift.AFTER
+            )
+    )
     private void voxelc$onBeforeMainPassExecute(
             GpuBufferSlice fogBuffer,
             boolean useImprovedTransparency,
@@ -64,7 +72,19 @@ public abstract class LevelRendererMixin {
             boolean consistentDepthRequired,
             CallbackInfo ci
     ) {
-        ClientFrameLifecycleBridge.onBeforeMainPassExecute();
+        ClientFrameLifecycleBridge.onBeforeMainPassExecute(preparedFrame);
+    }
+
+    @Inject(method = "executeSolid", at = @At("HEAD"), cancellable = true)
+    private void voxelc$onExecuteSolidHead(
+            ChunkSectionsToRender sectionsToRender,
+            FeatureRenderDispatcher.PreparedFrame preparedFrame,
+            RenderPass renderPass,
+            CallbackInfo ci
+    ) {
+        if (ClientFrameLifecycleBridge.consumeVanillaSolidPrepassed()) {
+            ci.cancel();
+        }
     }
 
     @Inject(

@@ -183,4 +183,25 @@ final class ClientFramePipelineAndContextTest {
                     "Enabling twoPhaseHiZ (false -> true) must reset hiZPyramidPrimed for a clean Phase-1 prime frame");
         }
     }
+
+    @Test
+    void frameContextVanillaSolidPrepassedFlagConsumesOnceAndResetsOnFrameBoundaries() {
+        FrameContext ctx = new FrameContext();
+        assertFalse(ctx.isVanillaSolidPrepassed());
+        assertFalse(ctx.consumeVanillaSolidPrepassed());
+
+        ctx.markVanillaSolidPrepassed();
+        assertTrue(ctx.isVanillaSolidPrepassed());
+        assertTrue(ctx.consumeVanillaSolidPrepassed());
+        assertFalse(ctx.isVanillaSolidPrepassed());
+        assertFalse(ctx.consumeVanillaSolidPrepassed());
+
+        ctx.markVanillaSolidPrepassed();
+        ctx.endFrame();
+        assertFalse(ctx.isVanillaSolidPrepassed());
+
+        ctx.markVanillaSolidPrepassed();
+        ctx.beginFrame(2L, 1280, 720, false, DebugViewMode.SHADED, false, 1.0f);
+        assertFalse(ctx.isVanillaSolidPrepassed());
+    }
 }

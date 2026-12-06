@@ -80,6 +80,13 @@ class RenderGraphProductionPlanTest {
         assertFalse(ResourceAccessMode.DISJOINT_STORAGE_WRITE.isRead());
         assertTrue(ResourceAccessMode.DISJOINT_STORAGE_WRITE.isWrite());
         assertTrue(ResourceAccessMode.DISJOINT_STORAGE_WRITE.isConcurrentWrite());
+
+        assertTrue(ResourceAccessMode.DISJOINT_STORAGE_READ_WRITE.isRead());
+        assertTrue(ResourceAccessMode.DISJOINT_STORAGE_READ_WRITE.isWrite());
+        assertTrue(ResourceAccessMode.DISJOINT_STORAGE_READ_WRITE.isConcurrentWrite());
+        assertTrue(ResourceAccessMode.READ_SAMPLED_GENERAL.isRead());
+        assertFalse(ResourceAccessMode.READ_SAMPLED_GENERAL.isWrite());
+        assertEquals(VK10.VK_IMAGE_LAYOUT_GENERAL, ResourceAccessMode.READ_SAMPLED_GENERAL.imageLayout());
     }
 
     @Test
@@ -501,6 +508,53 @@ class RenderGraphProductionPlanTest {
                 "present_transition must batch OUT_COLOR+OUT_DEPTH final transition into a single barrier call");
         assertEquals(2, sink.barrierCountBefore("present_transition"),
                 "present_transition must emit 2 image barriers inside the single call");
+    }
+
+    @Test
+    void vanillaSolidSeedSkipsFastClearSeedsBeforeBlitAndPreservesZeroBarrierBlitChain() {
+        RenderGraphExecutor executor = new RenderGraphExecutor(1920, 1080, false);
+        RecordingRenderGraphCommandSink sink = new RecordingRenderGraphCommandSink();
+        ComputeOutputTarget target = ComputeOutputTarget.externalDirect(
+                1001L, 1002L, 1003L, 1004L,
+                VK10.VK_IMAGE_LAYOUT_UNDEFINED, VK10.VK_IMAGE_LAYOUT_UNDEFINED,
+                VK10.VK_IMAGE_LAYOUT_GENERAL, VK10.VK_IMAGE_LAYOUT_GENERAL,
+                ComputeOutputTarget.ColorPrecision.LDR_RGBA8);
+
+        // 1. Fast path (hasVanillaSolidSeed=false): seed_vanilla_solid skipped, fastClear runs.
+        executor.executeWorld(new RenderGraphExecutor.ExecutionParams(
+                DebugViewMode.SHADED, 64, 16, 0, true, false, true, false, target, false), sink);
+        assertFalse(sink.executedPasses().contains("seed_vanilla_solid"));
+        assertTrue(sink.fastClearedOutput());
+        assertEquals(0, sink.barrierCountBefore("blit_general"));
+
+        // 2. Vanilla solid fallback active (End Portal / Gateway / custom solid BlockEntity):
+        //    fastClear skipped, seed_vanilla_solid initializes OUT_COLOR & OUT_DEPTH right before blit_voxel,
+        //    and blit_voxel -> blit_general still executes with zero intermediate barrier.
+        sink.reset();
+        executor.executeWorld(new RenderGraphExecutor.ExecutionParams(
+                DebugViewMode.SHADED, 64, 16, 0, true, false, true, true, target, true), sink);
+        assertFalse(sink.fastClearedOutput(), "seed_vanilla_solid writes every pixel so fastClear must be skipped");
+        int idxSeed = sink.executedPasses().indexOf("seed_vanilla_solid");
+        int idxBlitVoxel = sink.executedPasses().indexOf("blit_voxel");
+        int idxBlitGeneral = sink.executedPasses().indexOf("blit_general");
+        int idxSky = sink.executedPasses().indexOf("env_sky_clouds");
+        int idxTrans = sink.executedPasses().indexOf("raster_translucent");
+        assertTrue(idxSeed > 0, "seed_vanilla_solid must execute when hasVanillaSolidSeed=true");
+        assertEquals(idxSeed + 1, idxBlitVoxel, "seed_vanilla_solid must immediately precede blit_voxel");
+        assertEquals(idxBlitVoxel + 1, idxBlitGeneral);
+        assertTrue(idxSky > idxBlitGeneral && idxTrans > idxSky);
+        assertEquals(VK10.VK_IMAGE_LAYOUT_UNDEFINED,
+                sink.imageOldLayoutBefore("seed_vanilla_solid", EngineGraphResource.OUT_COLOR));
+        assertEquals(VK10.VK_IMAGE_LAYOUT_GENERAL,
+                sink.imageNewLayoutBefore("seed_vanilla_solid", EngineGraphResource.OUT_COLOR));
+        assertEquals(VK10.VK_IMAGE_LAYOUT_UNDEFINED,
+                sink.imageOldLayoutBefore("seed_vanilla_solid", EngineGraphResource.OUT_DEPTH));
+        assertEquals(VK10.VK_IMAGE_LAYOUT_GENERAL,
+                sink.imageNewLayoutBefore("seed_vanilla_solid", EngineGraphResource.OUT_DEPTH));
+        assertTrue(sink.barrierCountBefore("blit_voxel") > 0,
+                "blit_voxel must wait for seed_vanilla_solid writes to OUT_COLOR and OUT_DEPTH");
+        assertEquals(0, sink.barrierCountBefore("blit_general"),
+                "blit_voxel and blit_general must stay barrier-free concurrent via DISJOINT_STORAGE_READ_WRITE");
     }
 
     private static void assertIndirectOffset(

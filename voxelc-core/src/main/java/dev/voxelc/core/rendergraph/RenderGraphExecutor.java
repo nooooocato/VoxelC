@@ -34,11 +34,28 @@ public final class RenderGraphExecutor {
             boolean runPhase2,
             boolean dispatchSkyClouds,
             boolean preservePersistentHiZ,
-            ComputeOutputTarget outputTarget
+            ComputeOutputTarget outputTarget,
+            boolean hasVanillaSolidSeed
     ) {
         public ExecutionParams {
             Objects.requireNonNull(mode, "mode");
             Objects.requireNonNull(outputTarget, "outputTarget");
+        }
+
+        public ExecutionParams(
+                DebugViewMode mode,
+                int activeSectionSlots,
+                int dynamicQuadCount,
+                int dynamicQuadOffset,
+                boolean hasStaticGeneralQuads,
+                boolean runPhase2,
+                boolean dispatchSkyClouds,
+                boolean preservePersistentHiZ,
+                ComputeOutputTarget outputTarget
+        ) {
+            this(mode, activeSectionSlots, dynamicQuadCount, dynamicQuadOffset,
+                    hasStaticGeneralQuads, runPhase2, dispatchSkyClouds, preservePersistentHiZ,
+                    outputTarget, false);
         }
     }
 
@@ -161,6 +178,14 @@ public final class RenderGraphExecutor {
                 VK13.VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
                 VK13.VK_ACCESS_2_SHADER_SAMPLED_READ_BIT,
                 VK10.VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, false);
+        tracker.primeImage(EngineGraphResource.VANILLA_SOLID_COLOR,
+                VK13.VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+                VK13.VK_ACCESS_2_SHADER_SAMPLED_READ_BIT,
+                VK10.VK_IMAGE_LAYOUT_GENERAL, false);
+        tracker.primeImage(EngineGraphResource.VANILLA_SOLID_DEPTH,
+                VK13.VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+                VK13.VK_ACCESS_2_SHADER_SAMPLED_READ_BIT,
+                VK10.VK_IMAGE_LAYOUT_GENERAL, false);
         tracker.primeImage(EngineGraphResource.OUT_COLOR,
                 VK13.VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
                 VK13.VK_ACCESS_2_MEMORY_WRITE_BIT,
@@ -224,7 +249,7 @@ public final class RenderGraphExecutor {
                     tracker.recordTransferBufferWrite(pass.resOrdinals[i]);
                 }
                 tracker.publishTransferBuffersToCompute(sink, handles);
-                if (isHand || params.mode().isShaded()) {
+                if ((isHand || params.mode().isShaded()) && (isHand || !params.hasVanillaSolidSeed())) {
                     tracker.transitionImages2(sink, handles,
                             EngineGraphResource.OUT_COLOR, VK10.VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
                             EngineGraphResource.OUT_DEPTH, VK10.VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,

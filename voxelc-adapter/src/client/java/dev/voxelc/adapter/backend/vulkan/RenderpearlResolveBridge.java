@@ -26,10 +26,12 @@ import dev.voxelc.api.host.HostGraphicsPort;
 import dev.voxelc.core.VoxelCCore;
 import dev.voxelc.core.rendergraph.ComputeOutputTarget;
 import dev.voxelc.core.rendergraph.DeferredCloseQueue;
+import dev.voxelc.core.vulkan.runtime.FrameDispatchRequest;
 import dev.voxelc.core.vulkan.runtime.ViewportResourceSet;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.OptionalDouble;
+import java.util.function.Consumer;
 import net.minecraft.resources.Identifier;
 import org.lwjgl.vulkan.VK10;
 import org.lwjgl.vulkan.VkCommandBuffer;
@@ -442,6 +444,83 @@ public final class RenderpearlResolveBridge implements AutoCloseable {
                         currentWidth, currentHeight, viewMode.name(), writeDepth);
             }
         }
+    }
+
+    /**
+     * Executes Vanilla's un-captured {@code executeSolid} fallback features (e.g., End Portal,
+     * End Gateway, custom mod solid BlockEntities) into {@code mainTarget} before VoxelC compute
+     * dispatch, then synchronizes {@code mainTarget} color/depth for compute sampling by
+     * {@code SEED_VANILLA_SOLID}.
+     *
+     * @return unwrapped {@link FrameDispatchRequest.VanillaSolidSeedInput}, or
+     *         {@link FrameDispatchRequest.VanillaSolidSeedInput#NONE} if {@code mainTarget} handles
+     *         are unavailable
+     */
+    public FrameDispatchRequest.VanillaSolidSeedInput executeVanillaSolidPrepass(
+            VkCommandBuffer cmd,
+            RenderTarget mainTarget,
+            Consumer<RenderPass> solidDrawer) {
+        Objects.requireNonNull(cmd, "cmd");
+        Objects.requireNonNull(solidDrawer, "solidDrawer");
+        if (mainTarget == null
+                || mainTarget.getColorTexture() == null
+                || mainTarget.getColorTextureView() == null
+                || mainTarget.getDepthTexture() == null
+                || mainTarget.getDepthTextureView() == null) {
+            return FrameDispatchRequest.VanillaSolidSeedInput.NONE;
+        }
+        long mainColorImg = RenderpearlHandleUnwrapper.unwrapImage(mainTarget.getColorTexture());
+        long mainColorView = RenderpearlHandleUnwrapper.unwrapView(mainTarget.getColorTextureView());
+        long mainDepthImg = RenderpearlHandleUnwrapper.unwrapImage(mainTarget.getDepthTexture());
+        long mainDepthView = RenderpearlHandleUnwrapper.unwrapView(mainTarget.getDepthTextureView());
+        GpuSampler nearest = RenderSystem.getSamplerCache().getClampToEdge(FilterMode.NEAREST);
+        long samplerHandle = RenderpearlHandleUnwrapper.unwrapSampler(nearest);
+        if (mainColorImg == 0L || mainColorView == 0L
+                || mainDepthImg == 0L || mainDepthView == 0L || samplerHandle == 0L) {
+            return FrameDispatchRequest.VanillaSolidSeedInput.NONE;
+        }
+
+        try (RenderPass pass = RenderSystem.getDevice().createCommandEncoder().createRenderPass(
+                () -> "VoxelC Vanilla Solid Prepass",
+                mainTarget.getColorTextureView(),
+                Optional.empty(),
+                mainTarget.getDepthTextureView(),
+                OptionalDouble.empty()
+        )) {
+            RenderSystem.bindDefaultUniforms(pass);
+            solidDrawer.accept(pass);
+        }
+
+        RenderpearlResolveOverlayCopier.emitVanillaSolidToComputeBarriers(
+                cmd, mainColorImg, mainDepthImg, resolveDepthAspectMask(mainTarget.getDepthTexture()));
+        return new FrameDispatchRequest.VanillaSolidSeedInput(mainColorView, mainDepthView, samplerHandle);
+    }
+
+    /**
+     * Emits the WAR Synchronization2 barrier after {@code SEED_VANILLA_SOLID} finishes reading
+     * {@code mainTarget} color/depth and before VoxelC's fullscreen resolve pass writes back to
+     * {@code mainTarget}.
+     */
+    public void emitPostVanillaSolidReadBarrier(VkCommandBuffer cmd, RenderTarget mainTarget) {
+        if (cmd == null || mainTarget == null
+                || mainTarget.getColorTexture() == null
+                || mainTarget.getDepthTexture() == null) {
+            return;
+        }
+        long mainColorImg = RenderpearlHandleUnwrapper.unwrapImage(mainTarget.getColorTexture());
+        long mainDepthImg = RenderpearlHandleUnwrapper.unwrapImage(mainTarget.getDepthTexture());
+        if (mainColorImg == 0L || mainDepthImg == 0L) {
+            return;
+        }
+        RenderpearlResolveOverlayCopier.emitComputeToMainTargetBarriers(
+                cmd, mainColorImg, mainDepthImg, resolveDepthAspectMask(mainTarget.getDepthTexture()));
+    }
+
+    private static int resolveDepthAspectMask(GpuTexture depthTexture) {
+        return VK10.VK_IMAGE_ASPECT_DEPTH_BIT
+                | (depthTexture != null && depthTexture.getFormat() != null
+                        && depthTexture.getFormat().hasStencilAspect()
+                        ? VK10.VK_IMAGE_ASPECT_STENCIL_BIT : 0);
     }
 
     /** @return {@code true} when a direct-write LDR target is cached and ready. */

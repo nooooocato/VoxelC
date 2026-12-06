@@ -78,10 +78,28 @@ public enum ResourceAccessMode {
             true,
             true
     ),
+    /** Non-overlapping storage reads+writes across consecutive passes (e.g. BlitVoxel->BlitGeneral depth test). */
+    DISJOINT_STORAGE_READ_WRITE(
+            VK13.VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+            VK13.VK_ACCESS_2_SHADER_STORAGE_READ_BIT | VK13.VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
+            VK10.VK_IMAGE_LAYOUT_GENERAL,
+            true,
+            true,
+            true
+    ),
     READ_SAMPLED(
             VK13.VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT | VK13.VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT,
             VK13.VK_ACCESS_2_SHADER_SAMPLED_READ_BIT,
             VK10.VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+            true,
+            false,
+            false
+    ),
+    /** Compute sampled read of an externally managed image kept in {@code VK_IMAGE_LAYOUT_GENERAL}. */
+    READ_SAMPLED_GENERAL(
+            VK13.VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+            VK13.VK_ACCESS_2_SHADER_SAMPLED_READ_BIT,
+            VK10.VK_IMAGE_LAYOUT_GENERAL,
             true,
             false,
             false
@@ -220,6 +238,7 @@ public enum ResourceAccessMode {
                 || mode == READ_WRITE_STORAGE
                 || mode == CONCURRENT_ATOMIC_WRITE
                 || mode == DISJOINT_STORAGE_WRITE
+                || mode == DISJOINT_STORAGE_READ_WRITE
                 || mode == READ_INDIRECT_AND_STORAGE
                 || mode == READ_INDIRECT_WRITE_STORAGE;
     }

@@ -165,6 +165,11 @@ void blitVoxelMain(uint3 tid : SV_DispatchThreadID, uint gtid : SV_GroupIndex)
     }
 
     let revZ = unpackVisRevZ(packed);
+    if ((frame.binAndDebug.z & FRAME_FLAG_VANILLA_SOLID_FALLBACK) != 0u
+        && revZ < uOutDepth[tid.xy])
+    {
+        return;
+    }
     let slot = unpackPrimOwnerSlot(primId);
 
     int3 sectionCoord;

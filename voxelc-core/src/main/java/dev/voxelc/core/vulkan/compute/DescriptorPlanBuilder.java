@@ -64,7 +64,13 @@ public final class DescriptorPlanBuilder {
 
     /** Appends a {@link DescriptorPlan.BindingType#COMBINED_IMAGE_SAMPLER} binding ({@code READ_SAMPLED}). */
     public DescriptorPlanBuilder sampler(EngineGraphResource resource) {
+        return sampler(resource, ResourceAccessMode.READ_SAMPLED);
+    }
+
+    /** Appends a {@link DescriptorPlan.BindingType#COMBINED_IMAGE_SAMPLER} binding with explicit access mode. */
+    public DescriptorPlanBuilder sampler(EngineGraphResource resource, ResourceAccessMode accessMode) {
         Objects.requireNonNull(resource, "resource");
+        Objects.requireNonNull(accessMode, "accessMode");
         if (resource.kind() != ResourceKind.IMAGE) {
             throw new IllegalArgumentException("Sampler binding requires an IMAGE resource, got " + resource);
         }
@@ -81,7 +87,7 @@ public final class DescriptorPlanBuilder {
         String name = resource.slangName();
         registerName(name);
         samplers.add(new PendingEntry(
-                name, resource, ResourceAccessMode.READ_SAMPLED, DescriptorPlan.SubresourceSlot.FULL));
+                name, resource, accessMode, DescriptorPlan.SubresourceSlot.FULL));
         return this;
     }
 

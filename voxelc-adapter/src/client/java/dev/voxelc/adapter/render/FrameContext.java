@@ -44,6 +44,7 @@ public final class FrameContext {
     private boolean stage1Prepared;
     private boolean stage2Executed;
     private boolean sectionsDrainedThisFrame;
+    private boolean vanillaSolidPrepassed;
     private int dynamicQuadCount;
     private int handQuadOffset;
     private int handQuadCount;
@@ -128,6 +129,7 @@ public final class FrameContext {
         this.stage1Prepared = false;
         this.stage2Executed = false;
         this.sectionsDrainedThisFrame = false;
+        this.vanillaSolidPrepassed = false;
         this.dynamicQuadCount = 0;
         this.handQuadOffset = 0;
         this.handQuadCount = 0;
@@ -201,6 +203,20 @@ public final class FrameContext {
         return sectionsDrainedThisFrame;
     }
 
+    public void markVanillaSolidPrepassed() {
+        this.vanillaSolidPrepassed = true;
+    }
+
+    public boolean consumeVanillaSolidPrepassed() {
+        boolean was = this.vanillaSolidPrepassed;
+        this.vanillaSolidPrepassed = false;
+        return was;
+    }
+
+    public boolean isVanillaSolidPrepassed() {
+        return vanillaSolidPrepassed;
+    }
+
     public void setDynamicQuadCount(int dynamicQuadCount) {
         this.dynamicQuadCount = Math.max(0, dynamicQuadCount);
     }
@@ -215,6 +231,7 @@ public final class FrameContext {
         this.stage1Prepared = false;
         this.stage2Executed = false;
         this.sectionsDrainedThisFrame = false;
+        this.vanillaSolidPrepassed = false;
         this.dynamicQuadCount = 0;
         this.handQuadOffset = 0;
         this.handQuadCount = 0;

@@ -38,8 +38,20 @@ public final class DynamicFrameCaptureSession {
     private DynamicCaptureRegistry activeSync;
     private State state = State.IDLE;
     private boolean suppressVanillaDraws;
+    private boolean vanillaSolidFallbackSeen;
+    private boolean world3DCapturedThisFrame;
     private int handStartQuadOffset;
     private long capturedFrameIndex = -1L;
+
+    /** Returns whether an un-captured non-blended Vanilla solid feature was observed during {@code WORLD_3D}. */
+    public boolean hasVanillaSolidFallback() {
+        return vanillaSolidFallbackSeen;
+    }
+
+    /** Returns whether {@code WORLD_3D} capture was active for the current frame. */
+    public boolean wasWorld3DCapturedThisFrame() {
+        return world3DCapturedThisFrame;
+    }
 
     /** Returns the current FSM {@link State}. */
     public State state() {
@@ -76,6 +88,8 @@ public final class DynamicFrameCaptureSession {
                 || sync == null || !sync.isBindlessBackendAttached()) {
             state = State.IDLE;
             suppressVanillaDraws = false;
+            vanillaSolidFallbackSeen = false;
+            world3DCapturedThisFrame = false;
             capturedFrameIndex = -1L;
             return false;
         }
@@ -86,6 +100,8 @@ public final class DynamicFrameCaptureSession {
         }
         consumerPool.ensureRingBound(sync.dynamicQuadRing());
         suppressVanillaDraws = suppressVanilla;
+        vanillaSolidFallbackSeen = false;
+        world3DCapturedThisFrame = true;
         handStartQuadOffset = 0;
         capturedFrameIndex = frameIndex;
         sync.beginDynamicFrame(frameIndex);
@@ -172,6 +188,8 @@ public final class DynamicFrameCaptureSession {
             activeSync.resetDynamicQuadRing();
         }
         suppressVanillaDraws = false;
+        vanillaSolidFallbackSeen = false;
+        world3DCapturedThisFrame = false;
         handStartQuadOffset = 0;
         capturedFrameIndex = -1L;
         state = State.IDLE;
@@ -198,6 +216,10 @@ public final class DynamicFrameCaptureSession {
         Stream2PipelineClassifier.BatchConfig config = classifier.classify(
                 activeSync, activeCategory(), renderer, renderType, state.name());
         if (config == null) {
+            if (state == State.WORLD_3D && renderType != null
+                    && !renderType.isOutline() && !renderType.hasBlending()) {
+                vanillaSolidFallbackSeen = true;
+            }
             return null;
         }
         return consumerPool.acquire(renderType, config, null, activeSync.dynamicQuadRing());
@@ -267,7 +289,17 @@ public final class DynamicFrameCaptureSession {
                 capturedAny = true;
             }
         }
-        return capturedAny && !missedAnyLayer && suppressVanillaDraws;
+        boolean suppressed = capturedAny && !missedAnyLayer && suppressVanillaDraws;
+        if (!suppressed && suppressVanillaDraws) {
+            for (QuadParticleFeatureRenderer.Submit submit : submits) {
+                if (submit != null && !submit.translucent()
+                        && submit.particles() != null && !submit.particles().isEmpty()) {
+                    vanillaSolidFallbackSeen = true;
+                    break;
+                }
+            }
+        }
+        return suppressed;
     }
 
     private DynamicCategory activeCategory() {

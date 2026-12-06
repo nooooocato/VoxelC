@@ -43,6 +43,7 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.Projection;
 import net.minecraft.client.renderer.chunk.RenderSectionRegion;
 import net.minecraft.client.renderer.chunk.SectionCompiler;
+import net.minecraft.client.renderer.feature.FeatureRenderDispatcher;
 import net.minecraft.client.renderer.feature.FeatureRenderer;
 import net.minecraft.client.renderer.feature.QuadParticleFeatureRenderer;
 import net.minecraft.client.renderer.rendertype.RenderType;
@@ -487,9 +488,20 @@ public final class VoxelCClientRuntime implements AutoCloseable {
 
     /** Stage 2 (Normal): Flushes Stream 2 capture and dispatches VoxelC before Vanilla's main pass. */
     public void onBeforeMainPassExecute() {
+        onBeforeMainPassExecute(null);
+    }
+
+    /** Stage 2 (Normal): Flushes Stream 2 capture and dispatches VoxelC with optional Vanilla solid prepass. */
+    public void onBeforeMainPassExecute(FeatureRenderDispatcher.PreparedFrame preparedFrame) {
         if (!closed && !isDiffCompareActive()) {
-            framePipeline.onLevelRenderFrame(hostClientPort.viewportWidth(), hostClientPort.viewportHeight());
+            framePipeline.onLevelRenderFrame(
+                    hostClientPort.viewportWidth(), hostClientPort.viewportHeight(), preparedFrame);
         }
+    }
+
+    /** Returns and clears whether Vanilla {@code executeSolid} was already executed in VoxelC's prepass. */
+    public boolean consumeVanillaSolidPrepassed() {
+        return !closed && framePipeline.consumeVanillaSolidPrepassed();
     }
 
     /** Stage 2 (Diff View): Flushes Stream 2 capture and dispatches VoxelC after Vanilla's framegraph. */

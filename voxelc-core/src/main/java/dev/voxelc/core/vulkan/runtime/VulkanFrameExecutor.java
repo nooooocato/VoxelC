@@ -44,6 +44,9 @@ public final class VulkanFrameExecutor {
             long lmSmp,
             boolean lightmapUsesHiZFallback,
             long bindlessDescriptorSet,
+            long vanillaSolidColorView,
+            long vanillaSolidDepthView,
+            long vanillaSolidSampler,
             PassTimestampSink timestampSink
     ) {
     }
@@ -95,6 +98,10 @@ public final class VulkanFrameExecutor {
 
         int hiZMode = req.frameUniformsBytes().getInt(
                 req.frameUniformsBytes().position() + FrameUniformsLayout.OFFSET_HIZ_PARAMS);
+        FrameDispatchRequest.VanillaSolidSeedInput vanillaSeed = req.vanillaSolidSeed();
+        boolean hasVanillaSolidSeed = req.mode().isShaded()
+                && vanillaSeed.isActive()
+                && req.pipelines().get(ComputePassId.SEED_VANILLA_SOLID) != null;
         FrameRecordContext ctx = buildContext(
                 req.cmd(), req.pipelines(), runtime, vr, target,
                 runtime.activeFrameUniforms().buffer(),
@@ -102,11 +109,11 @@ public final class VulkanFrameExecutor {
                 req.dynamicQuadsBuffer() != 0L ? req.dynamicQuadsBuffer()
                         : VulkanFrameDescriptorBinder.poolOrFallback(
                                 runtime, ArenaPoolId.STATIC_GENERAL_QUAD, vr.visBuffer().buffer()),
-                req.externalTextures(), req.timestampSink());
+                req.externalTextures(), vanillaSeed, req.timestampSink());
 
         VulkanRenderGraphCommandSink sink = runtime.commandSink();
         sink.bind(ctx, req.frameUniformsBytes(), req.shadingUniformsBytes(),
-                req.skyCloudUniformsBytes(), dispatchSkyClouds, req.preBarrierTransfers());
+                req.skyCloudUniformsBytes(), dispatchSkyClouds, hasVanillaSolidSeed, req.preBarrierTransfers());
 
         DebugViewMode mode = req.mode();
         boolean runPhase2 = runtime.phase2SkipPolicy().shouldExecutePhase2(
@@ -120,7 +127,7 @@ public final class VulkanFrameExecutor {
         executeWorldWithSink(executor, new RenderGraphExecutor.ExecutionParams(
                 mode, req.activeSectionSlots(), req.dynamicQuadCount(), 0,
                 req.hasStaticGeneralQuads(), runPhase2, dispatchSkyClouds,
-                runtime.viewportImagesInitialized(), target), sink);
+                runtime.viewportImagesInitialized(), target, hasVanillaSolidSeed), sink);
     }
 
     /** Records an isolated Stream 2 First-Person Hand compute sub-frame via {@link RenderGraphExecutor}. */
@@ -139,10 +146,10 @@ public final class VulkanFrameExecutor {
                 runtime.activeHandFrameUniforms().buffer(),
                 runtime.activeHandShadingUniforms().buffer(),
                 req.dynamicQuadsBuffer(),
-                req.externalTextures(), req.timestampSink());
+                req.externalTextures(), FrameDispatchRequest.VanillaSolidSeedInput.NONE, req.timestampSink());
         VulkanRenderGraphCommandSink sink = runtime.commandSink();
         sink.bind(ctx, req.handFrameUniformsBytes(), req.handShadingUniformsBytes(),
-                null, false, req.preBarrierTransfers());
+                null, false, false, req.preBarrierTransfers());
 
         RenderGraphExecutor executor = runtime.renderGraphExecutor(
                 vr.sizing().width(), vr.sizing().height(), req.strategies().visBufferStrategy().usesStorageImage());
@@ -211,7 +218,8 @@ public final class VulkanFrameExecutor {
     private static FrameRecordContext buildContext(
             VkCommandBuffer cmd, VulkanComputePipelineSet pipelines, VmaVulkanRuntime runtime,
             ViewportResourceSet vr, ComputeOutputTarget target, long frameBuf, long shadingBuf,
-            long dynBuf, FrameDispatchRequest.ExternalTextures textures, PassTimestampSink tsSink
+            long dynBuf, FrameDispatchRequest.ExternalTextures textures,
+            FrameDispatchRequest.VanillaSolidSeedInput vanillaSeed, PassTimestampSink tsSink
     ) {
         boolean atlasFallback = textures.blockAtlasView() == 0L;
         boolean lmFallback = textures.lightmapView() == 0L;
@@ -220,9 +228,12 @@ public final class VulkanFrameExecutor {
         long atlasSmp = textures.blockAtlasSampler() != 0L ? textures.blockAtlasSampler() : hiz.sampler();
         long lmView = !lmFallback ? textures.lightmapView() : hiz.fullView();
         long lmSmp = textures.lightmapSampler() != 0L ? textures.lightmapSampler() : hiz.sampler();
+        long vsColor = vanillaSeed.colorView() != 0L ? vanillaSeed.colorView() : hiz.fullView();
+        long vsDepth = vanillaSeed.depthView() != 0L ? vanillaSeed.depthView() : hiz.fullView();
+        long vsSmp = vanillaSeed.sampler() != 0L ? vanillaSeed.sampler() : hiz.sampler();
         return new FrameRecordContext(
                 cmd, pipelines, runtime, vr, target, frameBuf, shadingBuf,
                 dynBuf, atlasView, atlasSmp, atlasFallback, lmView, lmSmp, lmFallback,
-                textures.bindlessDescriptorSet(), tsSink);
+                textures.bindlessDescriptorSet(), vsColor, vsDepth, vsSmp, tsSink);
     }
 }

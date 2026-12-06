@@ -1,6 +1,7 @@
 package dev.voxelc.adapter.render;
 
 import com.mojang.blaze3d.pipeline.RenderTarget;
+import com.mojang.renderpearl.api.commands.RenderPass;
 import dev.voxelc.adapter.backend.RenderpearlCameraExtractor;
 import dev.voxelc.adapter.backend.SkyAndCloudExtractor;
 import dev.voxelc.adapter.backend.vulkan.RenderpearlHandleUnwrapper;
@@ -40,6 +41,7 @@ import dev.voxelc.core.vulkan.runtime.VulkanFrameExecutor;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.Objects;
+import java.util.function.Consumer;
 import net.minecraft.client.Minecraft;
 import org.joml.Matrix4f;
 import org.lwjgl.vulkan.VkCommandBuffer;
@@ -284,6 +286,23 @@ public final class GpuRenderSession implements AutoCloseable {
             TerrainConfig config,
             FrameContext ctx,
             VanillaVisibilityBridge.SectionCoordPredicate trackedPredicate) {
+        executeWorldFrame(cmd, mc, mainTarget, config, ctx, trackedPredicate, null);
+    }
+
+    /**
+     * Executes the full compute pipeline (optionally pre-executing Vanilla {@code executeSolid}
+     * fallback features and seeding {@code uOutColor}/{@code uOutDepth} from {@code mainTarget}
+     * so translucent and cutout geometry depth-test and blend cleanly against End Portal / Gateway
+     * and custom mod solid BlockEntities), then resolves onto {@code mainTarget}.
+     */
+    void executeWorldFrame(
+            VkCommandBuffer cmd,
+            Minecraft mc,
+            RenderTarget mainTarget,
+            TerrainConfig config,
+            FrameContext ctx,
+            VanillaVisibilityBridge.SectionCoordPredicate trackedPredicate,
+            Consumer<RenderPass> vanillaSolidPrepassDrawer) {
         RenderpearlCameraExtractor.CapturedCameraFrame camFrame = ctx.cameraFrame();
         if (runtime == null || pipelines == null || camFrame == null || closed) {
             if (!closed && !loggedSkippedFrameWarning) {
@@ -418,6 +437,13 @@ public final class GpuRenderSession implements AutoCloseable {
         final int finalDispatchedSections = dispatchedSections;
         var outputTarget = resolveBridge.acquireComputeOutputTarget(
                 false, activeVr, runtime.viewportImagesInitialized());
+        FrameDispatchRequest.VanillaSolidSeedInput vanillaSeed = FrameDispatchRequest.VanillaSolidSeedInput.NONE;
+        if (!diffCompare && mode.isShaded() && vanillaSolidPrepassDrawer != null && mainTarget != null) {
+            vanillaSeed = resolveBridge.executeVanillaSolidPrepass(cmd, mainTarget, vanillaSolidPrepassDrawer);
+            if (vanillaSeed.isActive()) {
+                ctx.markVanillaSolidPrepassed();
+            }
+        }
         VulkanFrameExecutor.recordFrame(FrameDispatchRequest.builder()
                 .cmd(cmd)
                 .pipelines(pipelines)
@@ -433,6 +459,7 @@ public final class GpuRenderSession implements AutoCloseable {
                         dynamicBufHandle, 0, dynamicQuadCount,
                         arena != null && arena.hasActiveStaticGeneralQuads()))
                 .outputTarget(outputTarget)
+                .vanillaSolidSeed(vanillaSeed)
                 .strategies(activeStrategies)
                 .preBarrierTransfers(() -> {
                     if (uploadHybridSlots) {
@@ -465,6 +492,9 @@ public final class GpuRenderSession implements AutoCloseable {
 
         if (mainTarget != null) {
             loggedMissingMainTargetWarning = false;
+            if (vanillaSeed.isActive()) {
+                resolveBridge.emitPostVanillaSolidReadBarrier(cmd, mainTarget);
+            }
             if (diffCompare) {
                 resolveBridge.resolveDiffToMainTarget(mainTarget);
             } else {

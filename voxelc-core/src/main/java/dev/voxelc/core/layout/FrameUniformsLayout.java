@@ -74,6 +74,8 @@ public final class FrameUniformsLayout {
     public static final int FRAME_FLAG_CLOUD_LAYER_ACTIVE = 1 << 0;
     /** {@code FrameUniforms.flags} ({@code binAndDebug.z}) bit 1: Nether dynamic entity dual-light orientation. */
     public static final int FRAME_FLAG_NETHER_ENTITY_LIGHT = 1 << 1;
+    /** {@code FrameUniforms.flags} ({@code binAndDebug.z}) bit 2: Vanilla solid fallback prepass depth seeded in {@code uOutDepth}. */
+    public static final int FRAME_FLAG_VANILLA_SOLID_FALLBACK = 1 << 2;
     /** Default distance dither half-band width in meters. */
     public static final int DEFAULT_DITHER_HALF_BAND_METERS = 4;
 
@@ -420,6 +422,10 @@ public final class FrameUniformsLayout {
 
     public static boolean isNetherEntityLight(int flags) {
         return (flags & FRAME_FLAG_NETHER_ENTITY_LIGHT) != 0;
+    }
+
+    public static boolean isVanillaSolidFallback(int flags) {
+        return (flags & FRAME_FLAG_VANILLA_SOLID_FALLBACK) != 0;
     }
 
     public static int decodeHeavyTileChunkQuads(int flags) {

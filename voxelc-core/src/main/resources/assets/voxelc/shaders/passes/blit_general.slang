@@ -40,6 +40,12 @@ void blitGeneralMain(uint3 tid : SV_DispatchThreadID)
                 primId = unpackVisPrimId(packed);
                 let streamType = unpackPrimStreamType(primId);
                 isGeneralPixel = (streamType == PRIM_STREAM_STATIC_GENERAL || streamType == PRIM_STREAM_DYNAMIC_GENERAL);
+                if (isGeneralPixel
+                    && (frame.binAndDebug.z & FRAME_FLAG_VANILLA_SOLID_FALLBACK) != 0u
+                    && unpackVisRevZ(packed) < uOutDepth[tid.xy])
+                {
+                    isGeneralPixel = false;
+                }
             }
         }
     }

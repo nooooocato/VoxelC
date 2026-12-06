@@ -88,10 +88,81 @@ final class RenderpearlResolveOverlayCopier {
         }
     }
 
+    /**
+     * Synchronizes Vanilla {@code executeSolid} attachment writes on {@code mainTarget} before
+     * VoxelC's {@code SEED_VANILLA_SOLID} compute pass samples them in {@code VK_IMAGE_LAYOUT_GENERAL}.
+     */
+    static void emitVanillaSolidToComputeBarriers(
+            VkCommandBuffer cmd,
+            long mainColorImage,
+            long mainDepthImage,
+            int depthAspectMask) {
+        try (MemoryStack stack = MemoryStack.stackPush()) {
+            VkImageMemoryBarrier2.Buffer barriers = VkImageMemoryBarrier2.calloc(2, stack);
+            fillBarrier(barriers.get(0), mainColorImage,
+                    VK13.VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
+                    VK13.VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
+                    VK13.VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+                    VK13.VK_ACCESS_2_SHADER_SAMPLED_READ_BIT,
+                    VK10.VK_IMAGE_LAYOUT_GENERAL, VK10.VK_IMAGE_LAYOUT_GENERAL,
+                    VK10.VK_IMAGE_ASPECT_COLOR_BIT);
+            fillBarrier(barriers.get(1), mainDepthImage,
+                    VK13.VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT
+                            | VK13.VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT,
+                    VK13.VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT,
+                    VK13.VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+                    VK13.VK_ACCESS_2_SHADER_SAMPLED_READ_BIT,
+                    VK10.VK_IMAGE_LAYOUT_GENERAL, VK10.VK_IMAGE_LAYOUT_GENERAL,
+                    depthAspectMask);
+            VulkanSync2.cmdPipelineBarrier2(
+                    cmd, VkDependencyInfo.calloc(stack).sType$Default().pImageMemoryBarriers(barriers));
+        }
+    }
+
+    /**
+     * Synchronizes {@code SEED_VANILLA_SOLID} compute reads on {@code mainTarget} before VoxelC's
+     * fullscreen resolve graphics pass writes back to {@code mainTarget} color and depth attachments.
+     */
+    static void emitComputeToMainTargetBarriers(
+            VkCommandBuffer cmd,
+            long mainColorImage,
+            long mainDepthImage,
+            int depthAspectMask) {
+        try (MemoryStack stack = MemoryStack.stackPush()) {
+            VkImageMemoryBarrier2.Buffer barriers = VkImageMemoryBarrier2.calloc(2, stack);
+            fillBarrier(barriers.get(0), mainColorImage,
+                    VK13.VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+                    0L,
+                    VK13.VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
+                    VK13.VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT | VK13.VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
+                    VK10.VK_IMAGE_LAYOUT_GENERAL, VK10.VK_IMAGE_LAYOUT_GENERAL,
+                    VK10.VK_IMAGE_ASPECT_COLOR_BIT);
+            fillBarrier(barriers.get(1), mainDepthImage,
+                    VK13.VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+                    0L,
+                    VK13.VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT
+                            | VK13.VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT,
+                    VK13.VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_READ_BIT
+                            | VK13.VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT,
+                    VK10.VK_IMAGE_LAYOUT_GENERAL, VK10.VK_IMAGE_LAYOUT_GENERAL,
+                    depthAspectMask);
+            VulkanSync2.cmdPipelineBarrier2(
+                    cmd, VkDependencyInfo.calloc(stack).sType$Default().pImageMemoryBarriers(barriers));
+        }
+    }
+
     private static void fillBarrier(
             VkImageMemoryBarrier2 b, long image,
             long srcStage, long srcAccess, long dstStage, long dstAccess,
             int oldLayout, int newLayout) {
+        fillBarrier(b, image, srcStage, srcAccess, dstStage, dstAccess,
+                oldLayout, newLayout, VK10.VK_IMAGE_ASPECT_COLOR_BIT);
+    }
+
+    private static void fillBarrier(
+            VkImageMemoryBarrier2 b, long image,
+            long srcStage, long srcAccess, long dstStage, long dstAccess,
+            int oldLayout, int newLayout, int aspectMask) {
         b.sType$Default()
                 .srcStageMask(srcStage).srcAccessMask(srcAccess)
                 .dstStageMask(dstStage).dstAccessMask(dstAccess)
@@ -99,6 +170,6 @@ final class RenderpearlResolveOverlayCopier {
                 .srcQueueFamilyIndex(VK10.VK_QUEUE_FAMILY_IGNORED)
                 .dstQueueFamilyIndex(VK10.VK_QUEUE_FAMILY_IGNORED)
                 .image(image)
-                .subresourceRange(r -> r.aspectMask(VK10.VK_IMAGE_ASPECT_COLOR_BIT).levelCount(1).layerCount(1));
+                .subresourceRange(r -> r.aspectMask(aspectMask).levelCount(1).layerCount(1));
     }
 }

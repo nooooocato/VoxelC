@@ -42,7 +42,9 @@ final class VulkanFrameDescriptorBinder {
         EngineGraphResource res = binding.resource();
         return switch (binding.type()) {
             case STORAGE_BUFFER -> res.kind() == ResourceKind.BUFFER;
-            case COMBINED_IMAGE_SAMPLER -> res == EngineGraphResource.HIZ_PYRAMID;
+            case COMBINED_IMAGE_SAMPLER -> res == EngineGraphResource.HIZ_PYRAMID
+                    || res == EngineGraphResource.VANILLA_SOLID_COLOR
+                    || res == EngineGraphResource.VANILLA_SOLID_DEPTH;
             case STORAGE_IMAGE -> binding.subresourceSlot().isHiZMip()
                     ? res == EngineGraphResource.HIZ_PYRAMID
                     : (res == EngineGraphResource.OUT_COLOR
@@ -112,11 +114,17 @@ final class VulkanFrameDescriptorBinder {
             VulkanFrameExecutor.FrameRecordContext ctx,
             PushDescriptorWriter.DescriptorScratch scratch,
             int hiZSamplerLayout) {
-        if (res != EngineGraphResource.HIZ_PYRAMID) {
-            throw new IllegalArgumentException("Unexpected Set 1 sampler resource: " + res);
+        switch (res) {
+            case HIZ_PYRAMID -> {
+                VmaVulkanRuntime.GpuImage hiz = ctx.vr().hizPyramid();
+                scratch.sampler(hiz.fullView(), hiz.sampler(), hiZSamplerLayout);
+            }
+            case VANILLA_SOLID_COLOR -> scratch.sampler(
+                    ctx.vanillaSolidColorView(), ctx.vanillaSolidSampler(), VK10.VK_IMAGE_LAYOUT_GENERAL);
+            case VANILLA_SOLID_DEPTH -> scratch.sampler(
+                    ctx.vanillaSolidDepthView(), ctx.vanillaSolidSampler(), VK10.VK_IMAGE_LAYOUT_GENERAL);
+            default -> throw new IllegalArgumentException("Unexpected Set 1 sampler resource: " + res);
         }
-        VmaVulkanRuntime.GpuImage hiz = ctx.vr().hizPyramid();
-        scratch.sampler(hiz.fullView(), hiz.sampler(), hiZSamplerLayout);
     }
 
     private static long resolveStorageImageView(

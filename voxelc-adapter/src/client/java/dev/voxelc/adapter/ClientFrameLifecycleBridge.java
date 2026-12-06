@@ -6,6 +6,7 @@ import java.util.function.ToIntFunction;
 import net.minecraft.client.renderer.Projection;
 import net.minecraft.client.renderer.chunk.RenderSectionRegion;
 import net.minecraft.client.renderer.chunk.SectionCompiler;
+import net.minecraft.client.renderer.feature.FeatureRenderDispatcher;
 import net.minecraft.client.renderer.feature.FeatureRenderer;
 import net.minecraft.client.renderer.feature.QuadParticleFeatureRenderer;
 import net.minecraft.client.renderer.rendertype.RenderType;
@@ -65,10 +66,21 @@ public final class ClientFrameLifecycleBridge {
 
     /** Executes VoxelC terrain/compute dispatch right before Vanilla's main render pass when not in Diff mode. */
     public static void onBeforeMainPassExecute() {
+        onBeforeMainPassExecute(null);
+    }
+
+    /** Executes VoxelC terrain/compute dispatch with optional Vanilla solid prepass before Vanilla's main pass. */
+    public static void onBeforeMainPassExecute(FeatureRenderDispatcher.PreparedFrame preparedFrame) {
         VoxelCClientRuntime rt = activeRuntime;
         if (rt != null) {
-            rt.onBeforeMainPassExecute();
+            rt.onBeforeMainPassExecute(preparedFrame);
         }
+    }
+
+    /** Returns and clears whether Vanilla {@code executeSolid} already ran in VoxelC's prepass this frame. */
+    public static boolean consumeVanillaSolidPrepassed() {
+        VoxelCClientRuntime rt = activeRuntime;
+        return rt != null && rt.consumeVanillaSolidPrepassed();
     }
 
     /** Executes VoxelC compute dispatch after Vanilla framegraph completion during {@code F10} Diff View. */

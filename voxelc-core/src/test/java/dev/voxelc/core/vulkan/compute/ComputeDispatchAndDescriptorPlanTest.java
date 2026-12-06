@@ -55,8 +55,8 @@ class ComputeDispatchAndDescriptorPlanTest {
     }
 
     @Test
-    void definesAll14ComputePassesWithMinimalSet1PushDescriptors() {
-        assertEquals(14, ComputePassId.values().length);
+    void definesAll15ComputePassesWithMinimalSet1PushDescriptors() {
+        assertEquals(15, ComputePassId.values().length);
         assertPassSchema(ComputePassId.CLEAR, 7, 0, 0, 0, false);
         assertPassSchema(ComputePassId.QUAD_SETUP, 9, 1, 0, 0, false);
         assertPassSchema(ComputePassId.QUAD_SETUP_GENERAL, 9, 1, 0, 0, true);
@@ -66,16 +66,43 @@ class ComputeDispatchAndDescriptorPlanTest {
         assertPassSchema(ComputePassId.RASTER_LARRABEE, 7, 0, 0, 0, false);
         assertPassSchema(ComputePassId.RASTER_LARRABEE_CUTOUT, 7, 0, 0, 0, true);
         assertPassSchema(ComputePassId.HIZ_BUILD, 1, 0, 8, 24, false);
+        assertPassSchema(ComputePassId.SEED_VANILLA_SOLID, 0, 2, 2, 0, false);
         assertPassSchema(ComputePassId.BLIT_VOXEL, 2, 0, 2, 0, true);
         assertPassSchema(ComputePassId.BLIT_GENERAL, 2, 0, 2, 0, true);
         assertPassSchema(ComputePassId.ENV_SKY_CLOUDS, 1, 0, 3, 0, true);
         assertPassSchema(ComputePassId.DEBUG_BLIT, 2, 1, 2, 0, false);
         assertPassSchema(ComputePassId.RASTER_TRANSLUCENT, 6, 0, 3, 0, true);
 
+        assertEquals(
+                ResourceAccessMode.DISJOINT_STORAGE_READ_WRITE,
+                accessModeOf(ComputePassId.BLIT_VOXEL, EngineGraphResource.OUT_DEPTH)
+        );
+        assertEquals(
+                ResourceAccessMode.DISJOINT_STORAGE_READ_WRITE,
+                accessModeOf(ComputePassId.BLIT_GENERAL, EngineGraphResource.OUT_DEPTH)
+        );
+        assertEquals(
+                ResourceAccessMode.READ_SAMPLED_GENERAL,
+                accessModeOf(ComputePassId.SEED_VANILLA_SOLID, EngineGraphResource.VANILLA_SOLID_COLOR)
+        );
+        assertEquals(
+                ResourceAccessMode.READ_SAMPLED_GENERAL,
+                accessModeOf(ComputePassId.SEED_VANILLA_SOLID, EngineGraphResource.VANILLA_SOLID_DEPTH)
+        );
+
         assertTrue(ComputePassId.RASTER_LARRABEE.requireSubgroupSize32());
         assertTrue(ComputePassId.RASTER_LARRABEE_CUTOUT.requireSubgroupSize32());
         assertTrue(ComputePassId.RASTER_TRANSLUCENT.requireSubgroupSize32());
         assertFalse(ComputePassId.CLEAR.requireSubgroupSize32());
+        assertFalse(ComputePassId.SEED_VANILLA_SOLID.requireSubgroupSize32());
+    }
+
+    private static ResourceAccessMode accessModeOf(ComputePassId passId, EngineGraphResource resource) {
+        return passId.descriptorPlan().bindings().stream()
+                .filter(b -> b.resource() == resource)
+                .findFirst()
+                .orElseThrow(() -> new AssertionError(passId + " missing resource " + resource))
+                .accessMode();
     }
 
     private static void assertPassSchema(

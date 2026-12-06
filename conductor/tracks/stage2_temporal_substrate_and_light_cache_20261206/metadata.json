@@ -1,0 +1,8 @@
+{
+  "track_id": "stage2_temporal_substrate_and_light_cache_20261206",
+  "type": "feature",
+  "status": "new",
+  "created_at": "2026-12-06T17:18:00+08:00",
+  "updated_at": "2026-12-06T17:18:00+08:00",
+  "description": "Stage 2 temporal reprojection and cross-frame caching substrate: add Set 0 binding 18 uTemporal (176B, Far-Lands-safe camera delta + reserved worldSeedSalt) and SectionMeta.+28 dual 16-bit modify frame stamps, implement declarative RenderGraph prev_ Ping-Pong history allocation and public voxelc_api.slang reprojection SDK, wire 4B/px R16G16_UNORM smooth light history in BLIT_VOXEL/BLIT_GENERAL, fix Phase-1 Hi-Z prev-camera projection with zero-hole rotational Phase-2 skip, and add TILE_CLASSIFY disocclusion queue + F8 TEMPORAL_REUSE observability."
+}

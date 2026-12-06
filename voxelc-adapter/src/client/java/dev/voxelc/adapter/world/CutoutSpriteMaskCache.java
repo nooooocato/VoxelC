@@ -52,7 +52,7 @@ public final class CutoutSpriteMaskCache {
             Field f = SpriteContents.class.getDeclaredField("originalImage");
             f.setAccessible(true);
             return f;
-        } catch (ReflectiveOperationException ignored) {
+        } catch (ReflectiveOperationException _) {
             LoggerFactory.getLogger(CutoutSpriteMaskCache.class)
                     .warn("SpriteContents.originalImage unavailable; cutout alpha mask fast path disabled.");
             return null;
@@ -223,7 +223,7 @@ public final class CutoutSpriteMaskCache {
                 }
             }
             return true;
-        } catch (ReflectiveOperationException ignored) {
+        } catch (ReflectiveOperationException _) {
             return false;
         }
     }
@@ -352,7 +352,7 @@ public final class CutoutSpriteMaskCache {
                 }
             }
             return alpha;
-        } catch (ReflectiveOperationException ignored) {
+        } catch (ReflectiveOperationException _) {
             return NO_ALPHA;
         }
     }

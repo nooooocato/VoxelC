@@ -104,14 +104,14 @@ public final class CrosshairRenderInspector {
             if (mc.keyboardHandler != null) {
                 mc.keyboardHandler.setClipboard(report);
             }
-        } catch (Throwable ignored) {
+        } catch (Throwable _) {
         }
         try {
             if (mc.gui != null && mc.gui.chatListener() != null) {
                 mc.gui.chatListener().handleSystemMessage(
                         Component.literal("[VoxelC] Shift+F10 copied render debug: " + summary), false);
             }
-        } catch (Throwable ignored) {
+        } catch (Throwable _) {
         }
         return report;
     }

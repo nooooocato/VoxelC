@@ -149,22 +149,28 @@ final class SectionUploadController {
         long startNanos = nanoTimeSupplier.getAsLong();
         int uploaded = 0;
 
-        TerrainCoordinator.CompletedSection syncItem;
-        while ((syncItem = coordinator.pollSyncUpload()) != null) {
+        while (true) {
             if (hardStagingCapacityBytes > 0L
                     && uploaded >= 1
                     && stagingUsedBytesSupplier.getAsLong() >= hardStagingCapacityBytes) {
+                break;
+            }
+            TerrainCoordinator.CompletedSection syncItem = coordinator.pollSyncUpload();
+            if (syncItem == null) {
                 break;
             }
             uploader.accept(syncItem);
             uploaded++;
         }
 
-        TerrainCoordinator.CompletedSection prio;
-        while ((prio = coordinator.pollPriorityUpload()) != null) {
+        while (true) {
             if (uploaded >= 1
                     && ((nanoTimeSupplier.getAsLong() - startNanos) >= timeBudgetNanos
                     || stagingUsedBytesSupplier.getAsLong() >= stagingWatermarkBytes)) {
+                break;
+            }
+            TerrainCoordinator.CompletedSection prio = coordinator.pollPriorityUpload();
+            if (prio == null) {
                 break;
             }
             uploader.accept(prio);

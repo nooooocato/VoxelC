@@ -284,7 +284,7 @@ final class MinecraftSubchunkQuadCollector {
                     }
                 }
             }
-        } catch (Throwable ignored) {
+        } catch (Throwable _) {
         }
         return new float[]{0f, 0f, 1f, 1f};
     }

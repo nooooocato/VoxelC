@@ -68,7 +68,7 @@ public final class VoxelCPerfLogWriter implements AutoCloseable {
             writer.write(line);
             writer.newLine();
             writer.flush();
-        } catch (IOException ignored) {
+        } catch (IOException _) {
             // Telemetry file I/O must never interrupt rendering.
         }
     }
@@ -129,7 +129,7 @@ public final class VoxelCPerfLogWriter implements AutoCloseable {
         if (writer != null) {
             try {
                 writer.close();
-            } catch (IOException ignored) {
+            } catch (IOException _) {
             } finally {
                 writer = null;
             }

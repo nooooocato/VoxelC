@@ -380,7 +380,7 @@ final class VanillaVisibilityBridge {
                         }
                         dirtiedTargeted = true;
                     }
-                } catch (Throwable ignored) {
+                } catch (Throwable _) {
                 }
             }
             if (wasShortCircuited && !dirtiedTargeted && fallbackRebuild != null) {

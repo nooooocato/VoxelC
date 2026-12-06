@@ -281,6 +281,29 @@ public final class Stream2PipelineClassifier {
         }
     }
 
+    /**
+     * Returns whether {@code renderType}'s primary color target writes any color channels
+     * (excluding depth-only masks such as boat {@code WATER_MASK} with {@link ColorTargetState#WRITE_NONE}).
+     *
+     * @param renderType render type to inspect
+     * @return {@code true} if the pipeline defines a primary color target with a non-zero write mask
+     */
+    public static boolean writesColor(RenderType renderType) {
+        if (renderType == null) {
+            return false;
+        }
+        RenderPipeline pipeline = renderType.pipeline();
+        if (pipeline == null) {
+            return false;
+        }
+        List<ColorTargetState> targets = pipeline.getColorTargetStates();
+        if (targets == null || targets.isEmpty()) {
+            return false;
+        }
+        ColorTargetState primaryTarget = targets.getFirst();
+        return primaryTarget != null && primaryTarget.writeMask() != ColorTargetState.WRITE_NONE;
+    }
+
     /** Returns whether directional shading should be bypassed based on pipeline attributes and defines. */
     public static boolean shouldDisableDirectionalShading(
             boolean emissive,
@@ -300,7 +323,7 @@ public final class Stream2PipelineClassifier {
                 if (threshold >= 0.45f) {
                     return GeneralQuadLayout.ALPHA_CUTOFF_0_5;
                 }
-            } catch (NumberFormatException ignored) {
+            } catch (NumberFormatException _) {
                 // Fall back to standard entity cutout threshold 0.1.
             }
         }

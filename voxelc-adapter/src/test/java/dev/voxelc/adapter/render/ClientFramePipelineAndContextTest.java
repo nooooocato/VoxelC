@@ -1,6 +1,12 @@
 package dev.voxelc.adapter.render;
 
+import com.mojang.blaze3d.vertex.DefaultVertexFormat;
+import com.mojang.renderpearl.api.GpuFormat;
+import com.mojang.renderpearl.api.pipeline.ColorTargetState;
+import com.mojang.renderpearl.api.pipeline.PrimitiveTopology;
+import com.mojang.renderpearl.api.pipeline.RenderPipeline;
 import dev.voxelc.adapter.TestHostPorts;
+import dev.voxelc.adapter.VoxelCClientRuntime;
 import dev.voxelc.adapter.backend.RenderpearlCameraExtractor;
 import dev.voxelc.adapter.backend.SkyAndCloudExtractor;
 import dev.voxelc.adapter.backend.vulkan.RenderpearlResolveBridge;
@@ -12,22 +18,33 @@ import dev.voxelc.adapter.world.TerrainCoordinator;
 import dev.voxelc.api.DebugViewMode;
 import dev.voxelc.api.host.HostGraphicsPort;
 import dev.voxelc.core.config.TerrainConfig;
+import dev.voxelc.core.hardware.CapabilityEvaluator;
+import dev.voxelc.core.material.BindlessTextureRegistry;
 import dev.voxelc.testutil.StubShaderCompilerBackend;
+import java.lang.reflect.Field;
+import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
+import net.minecraft.client.renderer.feature.FeatureRenderDispatcher;
+import net.minecraft.client.renderer.rendertype.RenderSetup;
+import net.minecraft.client.renderer.rendertype.RenderType;
 import net.minecraft.client.renderer.state.level.CameraRenderState;
 import net.minecraft.client.renderer.state.level.LevelRenderState;
 import org.joml.Matrix4f;
 import org.joml.Vector4f;
 import org.junit.jupiter.api.Test;
+import sun.misc.Unsafe;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -203,5 +220,256 @@ final class ClientFramePipelineAndContextTest {
         ctx.markVanillaSolidPrepassed();
         ctx.beginFrame(2L, 1280, 720, false, DebugViewMode.SHADED, false, 1.0f);
         assertFalse(ctx.isVanillaSolidPrepassed());
+    }
+
+    @Test
+    void recordFailureClearsVanillaSolidPrepassedAndFallsBackToOff() {
+        TerrainConfig config = new TerrainConfig();
+        config.setViewMode(DebugViewMode.SHADED);
+        VoxelCControlController controller = new VoxelCControlController(config, TestHostPorts.noopHooks());
+        HostGraphicsPort throwingPort = new HostGraphicsPort() {
+            @Override public boolean isVulkanBackendActive() { throw new IllegalStateException("simulated mid-frame failure"); }
+            @Override public long physicalDeviceHandle() { return 0x100L; }
+            @Override public long deviceHandle() { return 0x200L; }
+            @Override public long currentCommandBufferHandle() { return 0x300L; }
+            @Override public Set<String> enabledFeatures() { return Set.of(); }
+            @Override public boolean isBufferInt64AtomicsEnabled() { return true; }
+            @Override public boolean isSharedInt64AtomicsEnabled() { return false; }
+            @Override public boolean isBindlessTexturesEnabled() { return false; }
+            @Override public boolean isSubgroupSizeControlEnabled() { return false; }
+        };
+
+        try (ClientFramePipeline pipeline = new ClientFramePipeline(
+                controller,
+                throwingPort,
+                new TerrainCoordinator(),
+                StubShaderCompilerBackend::new,
+                System::nanoTime)) {
+            pipeline.onBeforeLevelRender(
+                    new LevelRenderState(), new CameraRenderState(), new Vector4f(),
+                    true, 1280, 720, false, false);
+            // Simulate Vanilla solid prepass having run before an exception aborts Stage 2.
+            pipeline.frameContext().markVanillaSolidPrepassed();
+            assertTrue(pipeline.frameContext().isVanillaSolidPrepassed());
+
+            pipeline.onLevelRenderFrame(1280, 720);
+
+            assertEquals(DebugViewMode.OFF, controller.viewMode(),
+                    "Mid-frame exception must fall back viewMode to OFF");
+            assertFalse(pipeline.frameContext().isVanillaSolidPrepassed(),
+                    "recordFailure must clear vanillaSolidPrepassed so fallback frame never cancels Vanilla executeSolid");
+            assertFalse(pipeline.consumeVanillaSolidPrepassed());
+        }
+    }
+
+    @Test
+    void onBeginWorldRenderRecoversWedgedDynamicCaptureSessionAcrossFrames() {
+        TerrainConfig config = new TerrainConfig();
+        config.setViewMode(DebugViewMode.SHADED);
+        try (VoxelCClientRuntime runtime = VoxelCClientRuntime.createForTesting(
+                config,
+                TestHostPorts.fakeGraphicsPort(true, true, 0x100L, 0x200L),
+                StubShaderCompilerBackend::new,
+                System::nanoTime)) {
+            DynamicFrameCaptureSession capture = runtime.dynamicCaptureSession();
+            VoxelCRegistrySync sync = runtime.gpuSession().registrySync();
+            sync.attachBindlessBackend(noopBindlessBackend());
+
+            // Simulate frame N entering WORLD_3D and throwing uncaught before @At("RETURN") onEndWorldRender().
+            assertTrue(capture.beginWorld3D(sync, 1L, true, true, true, false));
+            runtime.framePipeline().frameContext().markStage1Prepared();
+            assertEquals(DynamicFrameCaptureSession.State.WORLD_3D, capture.state());
+
+            // Mid-frame re-entrancy inside the same renderLevel still throws IllegalStateException.
+            assertThrows(IllegalStateException.class,
+                    () -> capture.beginWorld3D(sync, 1L, true, true, true, false));
+
+            // Next frame's GameRenderer.renderLevel HEAD hook recovers the wedged FSM and FrameContext cleanly.
+            runtime.onBeginWorldRender();
+            assertEquals(DynamicFrameCaptureSession.State.IDLE, capture.state(),
+                    "onBeginWorldRender must abort any stale unclosed DynamicFrameCaptureSession");
+            assertFalse(runtime.framePipeline().frameContext().isStage1Prepared(),
+                    "onBeginWorldRender must reset stale FrameContext per-frame flags");
+
+            // Frame N+1 can enter WORLD_3D normally without wedging.
+            assertTrue(capture.beginWorld3D(sync, 2L, true, true, true, false));
+            assertEquals(DynamicFrameCaptureSession.State.WORLD_3D, capture.state());
+
+            // Also verify recovery from wedged FIRST_PERSON_HAND state.
+            capture.finishWorld3DAndUpload();
+            assertTrue(capture.beginFirstPersonHand(sync, 2L, true, true));
+            assertEquals(DynamicFrameCaptureSession.State.FIRST_PERSON_HAND, capture.state());
+            runtime.onBeginWorldRender();
+            assertEquals(DynamicFrameCaptureSession.State.IDLE, capture.state());
+        }
+    }
+
+    @Test
+    void shouldRunVanillaSolidPrepassGatesOnModeTakeoverSuppressionFallbackAndPreparedFrame() {
+        TerrainConfig config = new TerrainConfig();
+        config.setViewMode(DebugViewMode.SHADED);
+        VoxelCControlController controller = new VoxelCControlController(config, TestHostPorts.noopHooks());
+        ResourcePackAssetContext assets = ResourcePackAssetContext.createDefault();
+        SectionCompileHooks hooks = new SectionCompileHooks();
+        SkyAndCloudExtractor skyExtractor = new SkyAndCloudExtractor();
+        DynamicFrameCaptureSession capture = new DynamicFrameCaptureSession();
+        ShaderPipelineManager shaderMgr = new ShaderPipelineManager(
+                StubShaderCompilerBackend::new, System::nanoTime, null, assets::activeLodTable);
+        GpuRenderSession gpuSession = new GpuRenderSession(
+                hooks, skyExtractor, assets, new RenderpearlResolveBridge());
+        gpuSession.registrySync().attachBindlessBackend(noopBindlessBackend());
+
+        FeatureRenderDispatcher.PreparedFrame emptyPrepared = newPreparedFrame(true);
+        FeatureRenderDispatcher.PreparedFrame nonEmptyPrepared = newPreparedFrame(false);
+        RenderType waterMaskWriteNone = createTestRenderType(
+                "prepass_water_mask",
+                new ColorTargetState(Optional.empty(), GpuFormat.RGBA8_UNORM, ColorTargetState.WRITE_NONE));
+        RenderType solidNoUv0 = createTestRenderType(
+                "prepass_solid_no_uv0",
+                new ColorTargetState(Optional.empty(), GpuFormat.RGBA8_UNORM, ColorTargetState.WRITE_ALL));
+
+        try (ClientFramePipeline pipeline = new ClientFramePipeline(
+                controller,
+                TestHostPorts.fakeGraphicsPort(true, true, 0x100L, 0x200L),
+                new TerrainCoordinator(),
+                new RenderpearlCameraExtractor(),
+                skyExtractor,
+                hooks,
+                capture,
+                assets,
+                shaderMgr,
+                gpuSession,
+                System::nanoTime,
+                () -> new HostGraphicsPort.SamplerImageHandles(0L, 0L))) {
+
+            // Not ready for takeover yet -> false
+            assertFalse(pipeline.shouldRunVanillaSolidPrepass(DebugViewMode.SHADED, false, nonEmptyPrepared));
+
+            shaderMgr.markReadyForTest();
+            pipeline.setTakeoverReadyForTest(8, true);
+            assertTrue(pipeline.isTerrainReadyForTakeover());
+
+            // Preconditions: diffCompare, non-shaded, null preparedFrame, or suppression disabled -> false
+            assertFalse(pipeline.shouldRunVanillaSolidPrepass(DebugViewMode.SHADED, true, nonEmptyPrepared));
+            assertFalse(pipeline.shouldRunVanillaSolidPrepass(DebugViewMode.WIREFRAME, false, nonEmptyPrepared));
+            assertFalse(pipeline.shouldRunVanillaSolidPrepass(DebugViewMode.SHADED, false, null));
+
+            // When WORLD_3D was NOT captured this frame, gate falls back to !preparedFrame.isEmpty().
+            assertFalse(capture.wasWorld3DCapturedThisFrame());
+            assertFalse(pipeline.shouldRunVanillaSolidPrepass(DebugViewMode.SHADED, false, emptyPrepared));
+            assertTrue(pipeline.shouldRunVanillaSolidPrepass(DebugViewMode.SHADED, false, nonEmptyPrepared));
+
+            // When WORLD_3D WAS captured this frame, gate requires hasVanillaSolidFallback().
+            assertTrue(capture.beginWorld3D(gpuSession.registrySync(), 10L, true, true, true, false));
+            capture.tryCaptureSuppressed(null, waterMaskWriteNone);
+            capture.finishWorld3DAndUpload();
+            assertTrue(capture.wasWorld3DCapturedThisFrame());
+            assertFalse(pipeline.shouldRunVanillaSolidPrepass(DebugViewMode.SHADED, false, nonEmptyPrepared),
+                    "WATER_MASK (WRITE_NONE) alone must not trigger Vanilla solid prepass");
+
+            // Color-writing solid no-UV0 fallback -> true!
+            capture.endFrameOrAbort();
+            assertTrue(capture.beginWorld3D(gpuSession.registrySync(), 11L, true, true, true, false));
+            capture.tryCaptureSuppressed(null, solidNoUv0);
+            capture.finishWorld3DAndUpload();
+            assertTrue(pipeline.shouldRunVanillaSolidPrepass(DebugViewMode.SHADED, false, nonEmptyPrepared));
+
+            // Vanilla suppression inactive (e.g. backend no longer ACTIVE) -> false
+            controller.setBackendStatus(CapabilityEvaluator.BackendStatus.INIT_FAILED, "test");
+            assertFalse(controller.isVanillaSuppressionEffective());
+            assertFalse(pipeline.shouldRunVanillaSolidPrepass(DebugViewMode.SHADED, false, nonEmptyPrepared));
+        }
+    }
+
+    @Test
+    void endFirstPersonHandShortCircuitsWhenWindowIconified() {
+        TerrainConfig config = new TerrainConfig();
+        config.setViewMode(DebugViewMode.SHADED);
+        VoxelCControlController controller = new VoxelCControlController(config, TestHostPorts.noopHooks());
+        ResourcePackAssetContext assets = ResourcePackAssetContext.createDefault();
+        SectionCompileHooks hooks = new SectionCompileHooks();
+        SkyAndCloudExtractor skyExtractor = new SkyAndCloudExtractor();
+        DynamicFrameCaptureSession capture = new DynamicFrameCaptureSession();
+        ShaderPipelineManager shaderMgr = new ShaderPipelineManager(
+                StubShaderCompilerBackend::new, System::nanoTime, null, assets::activeLodTable);
+        GpuRenderSession gpuSession = new GpuRenderSession(
+                hooks, skyExtractor, assets, new RenderpearlResolveBridge());
+        gpuSession.registrySync().attachBindlessBackend(noopBindlessBackend());
+        shaderMgr.markReadyForTest();
+
+        try (ClientFramePipeline pipeline = new ClientFramePipeline(
+                controller,
+                TestHostPorts.fakeGraphicsPort(true, true, 0x100L, 0x200L),
+                new TerrainCoordinator(),
+                new RenderpearlCameraExtractor(),
+                skyExtractor,
+                hooks,
+                capture,
+                assets,
+                shaderMgr,
+                gpuSession,
+                System::nanoTime,
+                () -> new HostGraphicsPort.SamplerImageHandles(0L, 0L))) {
+            pipeline.frameContext().beginFrame(1L, 0, 0, true, DebugViewMode.SHADED, false, 1.0f);
+            assertTrue(pipeline.frameContext().windowIconified());
+            assertTrue(capture.beginWorld3D(gpuSession.registrySync(), 1L, true, true, true, false));
+            capture.finishWorld3DAndUpload();
+            assertTrue(capture.beginFirstPersonHand(gpuSession.registrySync(), 1L, true, true));
+            gpuSession.registrySync().dynamicQuadRing().appendQuadRaw(
+                    1f, 0f, 0f, 0, 1f, 0f, 0f, -1, 0f, 1f, 0f, 0,
+                    0f, 0f, 1f, 0f, 0f, 1f, 0, 0);
+
+            pipeline.endFirstPersonHand();
+
+            assertEquals(DynamicFrameCaptureSession.State.IDLE, capture.state(),
+                    "endFirstPersonHand must still close FSM back to IDLE when iconified");
+            assertEquals(0, pipeline.frameContext().handQuadCount(),
+                    "Iconified window must short-circuit hand sub-frame dispatch cleanly");
+        }
+    }
+
+    private static BindlessTextureRegistry.BindlessBackend noopBindlessBackend() {
+        return new BindlessTextureRegistry.BindlessBackend() {
+            @Override public void updateDescriptorSlot(int slot, long imageViewHandle, long samplerHandle) { }
+            @Override public void updateColorArrayPool(int poolId, long imageViewHandle, long samplerHandle) { }
+            @Override public void updateAlphaArrayPool(int poolId, long imageViewHandle, long samplerHandle) { }
+        };
+    }
+
+    private static FeatureRenderDispatcher.PreparedFrame newPreparedFrame(boolean empty) {
+        try {
+            Field f = Unsafe.class.getDeclaredField("theUnsafe");
+            f.setAccessible(true);
+            Unsafe unsafe = (Unsafe) f.get(null);
+            FeatureRenderDispatcher dispatcher =
+                    (FeatureRenderDispatcher) unsafe.allocateInstance(FeatureRenderDispatcher.class);
+            return dispatcher.new PreparedFrame() {
+                @Override
+                public boolean isEmpty() {
+                    return empty;
+                }
+            };
+        } catch (ReflectiveOperationException e) {
+            throw new IllegalStateException("Failed to allocate PreparedFrame stub", e);
+        }
+    }
+
+    private static RenderType createTestRenderType(String name, ColorTargetState colorTargetState) {
+        RenderPipeline pipeline = RenderPipeline.builder()
+                .withLocation("voxelc/test_" + name)
+                .withVertexShader("voxelc/test_vert")
+                .withFragmentShader("voxelc/test_frag")
+                .withVertexBinding(0, DefaultVertexFormat.POSITION)
+                .withPrimitiveTopology(PrimitiveTopology.QUADS)
+                .withColorTargetState(colorTargetState)
+                .build();
+        RenderSetup setup = RenderSetup.builder(pipeline).createRenderSetup();
+        try {
+            Method create = RenderType.class.getDeclaredMethod("create", String.class, RenderSetup.class);
+            create.setAccessible(true);
+            return (RenderType) create.invoke(null, name, setup);
+        } catch (ReflectiveOperationException e) {
+            throw new IllegalStateException("Failed to create test RenderType " + name, e);
+        }
     }
 }

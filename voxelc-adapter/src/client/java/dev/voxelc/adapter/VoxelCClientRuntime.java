@@ -428,21 +428,52 @@ public final class VoxelCClientRuntime implements AutoCloseable {
         }
     }
 
+    /** Returns the active {@link TerrainConfig}. */
     public TerrainConfig config() { return config; }
+
+    /** Returns the resource-pack-scoped {@link ResourcePackAssetContext}. */
     public ResourcePackAssetContext resourcePackAssets() { return resourcePackAssets; }
+
+    /** Returns the shared {@link RenderpearlResolveBridge}. */
     public RenderpearlResolveBridge resolveBridge() { return resolveBridge; }
+
+    /** Returns the {@link VoxelCControlController} managing modes, config, and diagnostics. */
     public VoxelCControlController controller() { return controller; }
+
+    /** Returns the {@link HostGraphicsPort} wrapping Renderpearl's Vulkan backend. */
     public HostGraphicsPort graphicsPort() { return graphicsPort; }
+
+    /** Returns the {@link MinecraftHostClientPort} providing viewport and HUD hooks. */
     public MinecraftHostClientPort hostClientPort() { return hostClientPort; }
+
+    /** Returns the {@link MinecraftHostWorldPort} implementing {@link HostWorldPort}. */
     public MinecraftHostWorldPort hostWorldPort() { return hostWorldPort; }
+
+    /** Returns the {@link MinecraftHostModelPort} implementing {@link HostModelPort}. */
     public MinecraftHostModelPort hostModelPort() { return hostModelPort; }
+
+    /** Returns the two-lane {@link TerrainCoordinator}. */
     public TerrainCoordinator terrainCoordinator() { return terrainCoordinator; }
+
+    /** Returns the stateless {@link RenderpearlCameraExtractor}. */
     public RenderpearlCameraExtractor cameraExtractor() { return cameraExtractor; }
+
+    /** Returns the {@link SkyAndCloudExtractor}. */
     public SkyAndCloudExtractor skyAndCloudExtractor() { return skyAndCloudExtractor; }
+
+    /** Returns the {@link SectionCompileHooks} tracking section compilation and visibility. */
     public SectionCompileHooks sectionCompileHooks() { return sectionCompileHooks; }
+
+    /** Returns the Stream 2 {@link DynamicFrameCaptureSession} FSM. */
     public DynamicFrameCaptureSession dynamicCaptureSession() { return dynamicCaptureSession; }
+
+    /** Returns the 4-stage {@link ClientFramePipeline}. */
     public ClientFramePipeline framePipeline() { return framePipeline; }
+
+    /** Returns the live {@link GpuRenderSession}. */
     public GpuRenderSession gpuSession() { return gpuSession; }
+
+    /** Returns the synchronous {@link ClientLifecycleBus}. */
     public ClientLifecycleBus lifecycleBus() { return lifecycleBus; }
 
     /** Pre-warms shaders, syncs Minecraft render distance changes via cold bus, and polls hotkeys. */
@@ -511,9 +542,11 @@ public final class VoxelCClientRuntime implements AutoCloseable {
         }
     }
 
-    /** Handles world render pass entry. */
+    /** Handles world render pass entry, recovering any unclosed dynamic capture state from prior aborts. */
     public void onBeginWorldRender() {
-        // World render entry hook (paired with Stage 4 onEndWorldRender teardown).
+        if (!closed) {
+            framePipeline.onBeginWorldRender();
+        }
     }
 
     /** Stage 4: Publishes telemetry, aborts any unclosed Stream 2 capture, and resets FrameContext flags. */

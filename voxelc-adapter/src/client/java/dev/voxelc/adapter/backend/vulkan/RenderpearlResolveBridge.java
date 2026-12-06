@@ -248,7 +248,7 @@ public final class RenderpearlResolveBridge implements AutoCloseable {
         if (res != null) {
             try {
                 res.close();
-            } catch (Exception ignored) {
+            } catch (Exception _) {
             }
         }
     }
@@ -516,7 +516,7 @@ public final class RenderpearlResolveBridge implements AutoCloseable {
                 cmd, mainColorImg, mainDepthImg, resolveDepthAspectMask(mainTarget.getDepthTexture()));
     }
 
-    private static int resolveDepthAspectMask(GpuTexture depthTexture) {
+    static int resolveDepthAspectMask(GpuTexture depthTexture) {
         return VK10.VK_IMAGE_ASPECT_DEPTH_BIT
                 | (depthTexture != null && depthTexture.getFormat() != null
                         && depthTexture.getFormat().hasStencilAspect()

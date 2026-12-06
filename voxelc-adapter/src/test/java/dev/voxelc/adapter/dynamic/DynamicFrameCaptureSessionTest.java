@@ -1,15 +1,24 @@
 package dev.voxelc.adapter.dynamic;
 
+import com.mojang.blaze3d.vertex.DefaultVertexFormat;
+import com.mojang.renderpearl.api.GpuFormat;
+import com.mojang.renderpearl.api.pipeline.BlendFunction;
+import com.mojang.renderpearl.api.pipeline.ColorTargetState;
+import com.mojang.renderpearl.api.pipeline.PrimitiveTopology;
+import com.mojang.renderpearl.api.pipeline.RenderPipeline;
 import dev.voxelc.adapter.render.VoxelCRegistrySync;
 import dev.voxelc.core.arena.DynamicQuadRingBuffer;
 import dev.voxelc.core.layout.GeneralQuadLayout;
 import dev.voxelc.core.material.BindlessTextureRegistry;
 import java.lang.reflect.Field;
+import java.lang.reflect.Method;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 import java.util.concurrent.atomic.AtomicInteger;
+import net.minecraft.client.renderer.rendertype.RenderSetup;
 import net.minecraft.client.renderer.rendertype.RenderType;
 import org.junit.jupiter.api.Test;
 import sun.misc.Unsafe;
@@ -17,6 +26,7 @@ import sun.misc.Unsafe;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -49,6 +59,30 @@ final class DynamicFrameCaptureSessionTest {
             return (RenderType) UNSAFE.allocateInstance(RenderType.class);
         } catch (InstantiationException e) {
             throw new IllegalStateException(e);
+        }
+    }
+
+    private static RenderType createTestRenderType(
+            String name,
+            ColorTargetState colorTargetState,
+            RenderSetup.OutlineProperty outlineProperty) {
+        RenderPipeline pipeline = RenderPipeline.builder()
+                .withLocation("voxelc/test_" + name)
+                .withVertexShader("voxelc/test_vert")
+                .withFragmentShader("voxelc/test_frag")
+                .withVertexBinding(0, DefaultVertexFormat.POSITION)
+                .withPrimitiveTopology(PrimitiveTopology.QUADS)
+                .withColorTargetState(colorTargetState)
+                .build();
+        RenderSetup setup = RenderSetup.builder(pipeline)
+                .setOutline(outlineProperty)
+                .createRenderSetup();
+        try {
+            Method create = RenderType.class.getDeclaredMethod("create", String.class, RenderSetup.class);
+            create.setAccessible(true);
+            return (RenderType) create.invoke(null, name, setup);
+        } catch (ReflectiveOperationException e) {
+            throw new IllegalStateException("Failed to create test RenderType " + name, e);
         }
     }
 
@@ -268,6 +302,60 @@ final class DynamicFrameCaptureSessionTest {
         assertEquals(1, uploadSlotCalls.get());
         assertEquals(Float.floatToRawIntBits(1.0f), mappedSlices[0].getInt(0),
                 "DynamicQuadRingBuffer must write quads directly into ReBAR mapped buffer slice");
+    }
+
+    @Test
+    void vanillaSolidFallbackTriggersOnlyForColorWritingNonBlendedNonOutlineTypes() {
+        RenderType solidNoUv0 = createTestRenderType(
+                "solid_no_uv0",
+                new ColorTargetState(Optional.empty(), GpuFormat.RGBA8_UNORM, ColorTargetState.WRITE_ALL),
+                RenderSetup.OutlineProperty.NONE);
+        RenderType waterMaskWriteNone = createTestRenderType(
+                "water_mask",
+                new ColorTargetState(Optional.empty(), GpuFormat.RGBA8_UNORM, ColorTargetState.WRITE_NONE),
+                RenderSetup.OutlineProperty.NONE);
+        RenderType blendedNoUv0 = createTestRenderType(
+                "blended_no_uv0",
+                new ColorTargetState(Optional.of(BlendFunction.TRANSLUCENT), GpuFormat.RGBA8_UNORM, ColorTargetState.WRITE_ALL),
+                RenderSetup.OutlineProperty.NONE);
+        RenderType outlineNoUv0 = createTestRenderType(
+                "outline_no_uv0",
+                new ColorTargetState(Optional.empty(), GpuFormat.RGBA8_UNORM, ColorTargetState.WRITE_ALL),
+                RenderSetup.OutlineProperty.IS_OUTLINE);
+
+        assertFalse(Stream2PipelineClassifier.writesColor(null));
+        assertTrue(Stream2PipelineClassifier.writesColor(solidNoUv0));
+        assertFalse(Stream2PipelineClassifier.writesColor(waterMaskWriteNone));
+        assertTrue(Stream2PipelineClassifier.writesColor(blendedNoUv0));
+
+        FakeHeapRingBackend backend = new FakeHeapRingBackend();
+        VoxelCRegistrySync sync = new VoxelCRegistrySync(backend);
+        sync.attachBindlessBackend(new RecordingBindlessBackend());
+        DynamicFrameCaptureSession session = new DynamicFrameCaptureSession();
+
+        // 1. Boat WATER_MASK (WRITE_NONE) must NOT trigger vanillaSolidFallbackSeen.
+        assertTrue(session.beginWorld3D(sync, 1L, true, true, true, false));
+        assertNull(session.tryCaptureSuppressed(null, waterMaskWriteNone));
+        assertFalse(session.hasVanillaSolidFallback(),
+                "Depth-only WRITE_NONE WATER_MASK must not trigger vanilla solid prepass fallback");
+
+        // 2. Blended RenderType must NOT trigger vanillaSolidFallbackSeen.
+        assertNull(session.tryCaptureSuppressed(null, blendedNoUv0));
+        assertFalse(session.hasVanillaSolidFallback(),
+                "Blended RenderType must not trigger vanilla solid prepass fallback");
+
+        // 3. Outline RenderType must NOT trigger vanillaSolidFallbackSeen.
+        assertNull(session.tryCaptureSuppressed(null, outlineNoUv0));
+        assertFalse(session.hasVanillaSolidFallback(),
+                "Outline RenderType must not trigger vanilla solid prepass fallback");
+
+        // 4. Color-writing solid no-UV0 RenderType (e.g. End Portal / Gateway) MUST trigger fallback.
+        assertNull(session.tryCaptureSuppressed(null, solidNoUv0));
+        assertTrue(session.hasVanillaSolidFallback(),
+                "Color-writing non-blended non-outline RenderType without UV0 must trigger vanilla solid fallback");
+
+        session.endFrameOrAbort();
+        assertFalse(session.hasVanillaSolidFallback());
     }
 
     private static void appendDummyQuad(VoxelCRegistrySync sync) {

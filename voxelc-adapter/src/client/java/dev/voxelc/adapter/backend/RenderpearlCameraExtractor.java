@@ -45,9 +45,15 @@ public final class RenderpearlCameraExtractor {
      * @param fogEnvEnd       environmental fog end distance
      * @param fogRenderStart  render-distance fog start
      * @param fogRenderEnd    render-distance fog end
-     * @param skyEnd          sky fog end distance
-     * @param cloudEnd        cloud fog end distance
-     * @param depthFar        far clip distance
+     * @param skyEnd             sky fog end distance
+     * @param cloudEnd           cloud fog end distance
+     * @param depthFar           far clip distance
+     * @param forwardX           camera forward direction X component
+     * @param forwardY           camera forward direction Y component
+     * @param forwardZ           camera forward direction Z component
+     * @param viewRotation       camera view rotation matrix
+     * @param lodFocalGain       clamped vertical focal gain for LOD projection scaling
+     * @param netherEntityLight  whether the active dimension uses Nether cardinal entity lighting
      */
     public record CapturedCameraFrame(
             Matrix4f camRelViewProj,
@@ -211,6 +217,7 @@ public final class RenderpearlCameraExtractor {
         }
     }
 
+    /** Creates a stateless {@link RenderpearlCameraExtractor}. */
     public RenderpearlCameraExtractor() {
     }
 
@@ -322,7 +329,7 @@ public final class RenderpearlCameraExtractor {
             Minecraft mc = Minecraft.getInstance();
             return mc != null && mc.level != null && mc.level.dimensionType() != null
                     && mc.level.dimensionType().cardinalLightType() == CardinalLighting.Type.NETHER;
-        } catch (Throwable ignored) {
+        } catch (Throwable _) {
             return false;
         }
     }
@@ -541,7 +548,7 @@ public final class RenderpearlCameraExtractor {
                     shadeNegZ = cl.byFace(Direction.NORTH);
                 }
             }
-        } catch (Throwable ignored) {
+        } catch (Throwable _) {
             // Headless unit test without Minecraft client singleton.
         }
         return new ShadingUniformsLayout.ShadingUniforms(

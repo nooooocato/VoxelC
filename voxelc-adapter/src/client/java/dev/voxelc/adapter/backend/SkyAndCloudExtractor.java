@@ -49,6 +49,35 @@ public final class SkyAndCloudExtractor {
 
     /**
      * Immutable CPU snapshot of per-frame skybox and cloud rendering parameters.
+     *
+     * @param skyMode            active skybox mode ({@code SKY_MODE_NONE / OVERWORLD / END})
+     * @param darkDisc           whether the lower dark horizon disc is enabled
+     * @param sunAngle           celestial sun angle in radians
+     * @param moonAngle          celestial moon angle in radians
+     * @param starAngle          starfield rotation angle in radians
+     * @param moonPhaseIndex     moon phase index in {@code [0, 7]}
+     * @param moonPhaseName      serialized moon phase sprite name
+     * @param rainBrightness     rain/weather sky dimming factor
+     * @param starBrightness     starfield visibility intensity
+     * @param skyR               sky color red in {@code [0, 1]}
+     * @param skyG               sky color green in {@code [0, 1]}
+     * @param skyB               sky color blue in {@code [0, 1]}
+     * @param sunriseR           sunrise/sunset glow red in {@code [0, 1]}
+     * @param sunriseG           sunrise/sunset glow green in {@code [0, 1]}
+     * @param sunriseB           sunrise/sunset glow blue in {@code [0, 1]}
+     * @param sunriseA           sunrise/sunset glow alpha in {@code [0, 1]}
+     * @param endFlashIntensity  End dimension flash intensity
+     * @param endFlashXAngle     End flash elevation angle in degrees
+     * @param endFlashYAngle     End flash azimuth angle in degrees
+     * @param cloudMode          cloud render mode ({@code 0 = off, 1 = fast, 2 = fancy})
+     * @param cloudHeight        cloud layer Y height in world blocks
+     * @param cloudRangeBlocks   maximum cloud render distance in blocks
+     * @param cloudR             cloud color red in {@code [0, 1]}
+     * @param cloudG             cloud color green in {@code [0, 1]}
+     * @param cloudB             cloud color blue in {@code [0, 1]}
+     * @param cloudAlpha         cloud opacity in {@code [0, 1]}
+     * @param gameTime           level tick time for cloud scrolling
+     * @param partialTicks       sub-tick interpolation fraction
      */
     public record CapturedSkyCloudState(
             int skyMode,
@@ -106,7 +135,27 @@ public final class SkyAndCloudExtractor {
         }
     }
 
-    /** Resolved bindless slots and UV rects for celestial, End-sky, and cloud textures. */
+    /**
+     * Resolved bindless slots and UV rects for celestial, End-sky, and cloud textures.
+     *
+     * @param celestialsSlot bindless slot for the celestials atlas (or {@code NO_TEX_SLOT})
+     * @param endSkySlot     bindless slot for the End sky texture (or {@code NO_TEX_SLOT})
+     * @param cloudsSlot     bindless slot for the clouds texture (or {@code NO_TEX_SLOT})
+     * @param cloudsWidth    clouds texture width in texels
+     * @param cloudsHeight   clouds texture height in texels
+     * @param sunU0          sun sprite minimum U coordinate
+     * @param sunV0          sun sprite minimum V coordinate
+     * @param sunU1          sun sprite maximum U coordinate
+     * @param sunV1          sun sprite maximum V coordinate
+     * @param moonU0         moon sprite minimum U coordinate
+     * @param moonV0         moon sprite minimum V coordinate
+     * @param moonU1         moon sprite maximum U coordinate
+     * @param moonV1         moon sprite maximum V coordinate
+     * @param flashU0        End flash sprite minimum U coordinate
+     * @param flashV0        End flash sprite minimum V coordinate
+     * @param flashU1        End flash sprite maximum U coordinate
+     * @param flashV1        End flash sprite maximum V coordinate
+     */
     public record SkyTextureBindings(
             int celestialsSlot,
             int endSkySlot,
@@ -139,6 +188,7 @@ public final class SkyAndCloudExtractor {
     private boolean loggedCloudsFailure;
     private boolean loggedResolveFailure;
 
+    /** Creates a {@link SkyAndCloudExtractor} with empty cross-frame bindless texture caches. */
     public SkyAndCloudExtractor() {
     }
 
@@ -190,7 +240,7 @@ public final class SkyAndCloudExtractor {
                 }
                 cloudRangeBlocks = Math.max(16, mc.options.cloudRange().get() * 16);
             }
-        } catch (Throwable ignored) {
+        } catch (Throwable _) {
             // Headless unit test without Minecraft options.
         }
 

@@ -177,50 +177,81 @@ public final class FrameContext {
         this.microCutoutMaxPixels = microCutoutMaxPixels;
     }
 
+    /**
+     * Marks Stage 1 frame preparation complete for the active frame.
+     */
     public void markStage1Prepared() {
         this.stage1Prepared = true;
     }
 
+    /** Returns whether Stage 1 ({@code onBeforeLevelRender}) prepared the active frame. */
     public boolean isStage1Prepared() {
         return stage1Prepared;
     }
 
+    /**
+     * Marks Stage 2 execution complete and stores frame wall/CPU timing metrics for Stage 4 telemetry.
+     *
+     * @param frameIntervalMs wall-clock interval since previous frame in milliseconds
+     * @param cpuTotalMs      CPU frame execution time in milliseconds (or {@link Double#NaN} when inactive)
+     */
     public void markStage2Executed(double frameIntervalMs, double cpuTotalMs) {
         this.stage2Executed = true;
         this.frameIntervalMs = frameIntervalMs;
         this.cpuTotalMs = cpuTotalMs;
     }
 
+    /** Returns whether Stage 2 executed for the active frame. */
     public boolean isStage2Executed() {
         return stage2Executed;
     }
 
+    /** Records that section uploads were already drained once during the active frame. */
     public void markSectionsDrained() {
         this.sectionsDrainedThisFrame = true;
     }
 
+    /** Returns whether section uploads were already drained during the active frame. */
     public boolean sectionsDrainedThisFrame() {
         return sectionsDrainedThisFrame;
     }
 
+    /** Records that Vanilla {@code executeSolid} already ran inside VoxelC's solid prepass this frame. */
     public void markVanillaSolidPrepassed() {
         this.vanillaSolidPrepassed = true;
     }
 
+    /**
+     * Returns and clears whether Vanilla {@code executeSolid} already ran in VoxelC's solid prepass.
+     *
+     * @return {@code true} if the prepass ran and had not yet been consumed
+     */
     public boolean consumeVanillaSolidPrepassed() {
         boolean was = this.vanillaSolidPrepassed;
         this.vanillaSolidPrepassed = false;
         return was;
     }
 
+    /** Returns whether Vanilla {@code executeSolid} is currently marked as prepassed for this frame. */
     public boolean isVanillaSolidPrepassed() {
         return vanillaSolidPrepassed;
     }
 
+    /**
+     * Sets the uploaded Stream 2 world dynamic quad count for the active frame.
+     *
+     * @param dynamicQuadCount uploaded world dynamic quad count (clamped to {@code >= 0})
+     */
     public void setDynamicQuadCount(int dynamicQuadCount) {
         this.dynamicQuadCount = Math.max(0, dynamicQuadCount);
     }
 
+    /**
+     * Sets the uploaded Stream 2 first-person hand quad sub-range for the active frame.
+     *
+     * @param handQuadOffset starting quad index in the dynamic ring buffer
+     * @param handQuadCount  number of hand quads to rasterize
+     */
     public void setHandQuadRange(int handQuadOffset, int handQuadCount) {
         this.handQuadOffset = Math.max(0, handQuadOffset);
         this.handQuadCount = Math.max(0, handQuadCount);
@@ -248,23 +279,60 @@ public final class FrameContext {
         Arrays.fill(this.frustumPlanes, 0.0f);
     }
 
+    /** Returns the reusable 24-float normalized Reversed-Z frustum planes array. */
     public float[] frustumPlanes() { return frustumPlanes; }
+
+    /** Returns whether {@link #frustumPlanes()} holds valid planes for the active camera. */
     public boolean hasFrustumPlanes() { return hasFrustumPlanes; }
+
+    /** Returns the authoritative viewport width in pixels. */
     public int viewportWidth() { return viewportWidth; }
+
+    /** Returns the authoritative viewport height in pixels. */
     public int viewportHeight() { return viewportHeight; }
+
+    /** Returns whether the client window is currently iconified ({@code 0x0} viewport). */
     public boolean windowIconified() { return windowIconified; }
+
+    /** Returns the monotonic client frame index. */
     public long frameIndex() { return frameIndex; }
+
+    /** Returns elapsed render time since pipeline startup in seconds. */
     public float elapsedSeconds() { return elapsedSeconds; }
+
+    /** Returns wall-clock frame interval sampled during Stage 2 in milliseconds. */
     public double frameIntervalMs() { return frameIntervalMs; }
+
+    /** Returns Stage 2 CPU execution time in milliseconds, or {@link Double#NaN} when inactive. */
     public double cpuTotalMs() { return cpuTotalMs; }
+
+    /** Returns the active {@link DebugViewMode} for this frame. */
     public DebugViewMode activeMode() { return activeMode; }
+
+    /** Returns whether F10 Vanilla pixel-diff comparison is active this frame. */
     public boolean diffCompare() { return diffCompare; }
+
+    /** Returns the current frame's {@link RenderpearlCameraExtractor.CapturedCameraFrame}, or {@code null}. */
     public RenderpearlCameraExtractor.CapturedCameraFrame cameraFrame() { return cameraFrame; }
+
+    /** Returns the current frame's {@link SkyAndCloudExtractor.CapturedSkyCloudState}, or {@code null}. */
     public SkyAndCloudExtractor.CapturedSkyCloudState skyCloudState() { return skyCloudState; }
+
+    /** Returns the Stream 2 world dynamic quad count uploaded this frame. */
     public int dynamicQuadCount() { return dynamicQuadCount; }
+
+    /** Returns the starting quad offset of the first-person hand sub-frame. */
     public int handQuadOffset() { return handQuadOffset; }
+
+    /** Returns the quad count of the first-person hand sub-frame. */
     public int handQuadCount() { return handQuadCount; }
+
+    /** Returns the solved adaptive heavy-tile chunk quad threshold. */
     public int heavyTileChunkQuads() { return heavyTileChunkQuads; }
+
+    /** Returns the solved adaptive opaque micro-quad pixel threshold. */
     public int microMaxPixels() { return microMaxPixels; }
+
+    /** Returns the solved adaptive cutout micro-quad pixel threshold. */
     public int microCutoutMaxPixels() { return microCutoutMaxPixels; }
 }

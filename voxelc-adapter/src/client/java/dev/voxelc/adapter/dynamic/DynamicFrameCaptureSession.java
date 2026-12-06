@@ -217,7 +217,8 @@ public final class DynamicFrameCaptureSession {
                 activeSync, activeCategory(), renderer, renderType, state.name());
         if (config == null) {
             if (state == State.WORLD_3D && renderType != null
-                    && !renderType.isOutline() && !renderType.hasBlending()) {
+                    && !renderType.isOutline() && !renderType.hasBlending()
+                    && Stream2PipelineClassifier.writesColor(renderType)) {
                 vanillaSolidFallbackSeen = true;
             }
             return null;

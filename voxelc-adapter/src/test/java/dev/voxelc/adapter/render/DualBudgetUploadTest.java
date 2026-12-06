@@ -123,4 +123,124 @@ final class DualBudgetUploadTest {
             assertTrue(coordinator.pendingUploadCount() == 4);
         }
     }
+
+    @Test
+    void syncUploadsNeverDropOnHardStagingCapacityCutoffAndDeliverNextFrame() {
+        try (TerrainCoordinator coordinator = new TerrainCoordinator()) {
+            for (int sx = 0; sx < 4; sx++) {
+                int x = sx;
+                coordinator.enqueueSectionSync(x, 0, 0, () -> dummyCompleted(x, 0, 0, 0L).extracted());
+            }
+            assertEquals(4, coordinator.pendingUploadCount());
+
+            AtomicLong stagingUsed = new AtomicLong(0L);
+            long hardCap = 4L << 20;
+            List<Integer> frame1Uploaded = new ArrayList<>();
+            int uploadedFrame1 = SectionUploadController.drainWithDualBudget(
+                    coordinator,
+                    64,
+                    SectionUploadController.DEFAULT_UPLOAD_TIME_BUDGET_NANOS,
+                    3L << 20,
+                    hardCap,
+                    stagingUsed::get,
+                    () -> 1_000_000L,
+                    sec -> {
+                        frame1Uploaded.add(sec.sectionX());
+                        // Push staging usage over hardCap after the first upload.
+                        stagingUsed.addAndGet(hardCap);
+                    });
+
+            assertEquals(1, uploadedFrame1, "Should stop after hitting hard staging capacity");
+            assertEquals(List.of(0), frame1Uploaded);
+            assertEquals(3, coordinator.pendingUploadCount(),
+                    "Remaining sync uploads must stay queued rather than being polled and dropped");
+
+            // Next frame resets staging slab usage; all remaining 3 sync edits must arrive intact.
+            stagingUsed.set(0L);
+            List<Integer> frame2Uploaded = new ArrayList<>();
+            int uploadedFrame2 = SectionUploadController.drainWithDualBudget(
+                    coordinator,
+                    64,
+                    SectionUploadController.DEFAULT_UPLOAD_TIME_BUDGET_NANOS,
+                    3L << 20,
+                    hardCap,
+                    stagingUsed::get,
+                    () -> 2_000_000L,
+                    sec -> frame2Uploaded.add(sec.sectionX()));
+
+            assertEquals(3, uploadedFrame2);
+            assertEquals(List.of(1, 2, 3), frame2Uploaded);
+            assertEquals(0, coordinator.pendingUploadCount());
+        }
+    }
+
+    @Test
+    void priorityUploadsNeverDropOnTimeOrWatermarkCutoffAndDeliverNextFrame() throws Exception {
+        try (TerrainCoordinator coordinator = new TerrainCoordinator()) {
+            for (int sx = 10; sx < 14; sx++) {
+                int x = sx;
+                coordinator.enqueueSection(x, 0, 0, true, () -> dummyCompleted(x, 0, 0, 0L).extracted());
+            }
+            long deadline = System.nanoTime() + 5_000_000_000L;
+            while (coordinator.pendingUploadCount() < 4 && System.nanoTime() < deadline) {
+                Thread.sleep(2);
+            }
+            assertEquals(4, coordinator.pendingUploadCount());
+
+            // Frame 1 hits time budget after uploading 1 priority section.
+            AtomicLong clockNanos = new AtomicLong(0L);
+            List<Integer> allUploaded = new ArrayList<>();
+            int uploadedFrame1 = SectionUploadController.drainWithDualBudget(
+                    coordinator,
+                    64,
+                    500_000L,
+                    6L << 20,
+                    8L << 20,
+                    () -> 0L,
+                    clockNanos::get,
+                    sec -> {
+                        allUploaded.add(sec.sectionX());
+                        clockNanos.addAndGet(1_000_000L);
+                    });
+
+            assertEquals(1, uploadedFrame1);
+            assertEquals(3, coordinator.pendingUploadCount(),
+                    "Remaining priority uploads must stay queued after time-budget cutoff");
+
+            // Frame 2 hits staging watermark after uploading 1 more priority section.
+            AtomicLong stagingUsed = new AtomicLong(6L << 20);
+            int uploadedFrame2 = SectionUploadController.drainWithDualBudget(
+                    coordinator,
+                    64,
+                    SectionUploadController.DEFAULT_UPLOAD_TIME_BUDGET_NANOS,
+                    6L << 20,
+                    8L << 20,
+                    stagingUsed::get,
+                    () -> 5_000_000L,
+                    sec -> {
+                        allUploaded.add(sec.sectionX());
+                        stagingUsed.addAndGet(1L << 20);
+                    });
+
+            assertEquals(1, uploadedFrame2);
+            assertEquals(2, coordinator.pendingUploadCount(),
+                    "Remaining priority uploads must stay queued after watermark cutoff");
+
+            // Frame 3 drains the remaining 2 priority sections with zero loss.
+            int uploadedFrame3 = SectionUploadController.drainWithDualBudget(
+                    coordinator,
+                    64,
+                    SectionUploadController.DEFAULT_UPLOAD_TIME_BUDGET_NANOS,
+                    6L << 20,
+                    8L << 20,
+                    () -> 0L,
+                    () -> 10_000_000L,
+                    sec -> allUploaded.add(sec.sectionX()));
+
+            assertEquals(2, uploadedFrame3);
+            assertEquals(0, coordinator.pendingUploadCount());
+            assertEquals(4, allUploaded.size(), "All 4 priority sections must be delivered across frames");
+            assertTrue(allUploaded.containsAll(List.of(10, 11, 12, 13)));
+        }
+    }
 }

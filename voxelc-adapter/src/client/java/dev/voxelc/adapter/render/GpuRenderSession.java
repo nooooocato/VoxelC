@@ -444,57 +444,60 @@ public final class GpuRenderSession implements AutoCloseable {
                 ctx.markVanillaSolidPrepassed();
             }
         }
-        VulkanFrameExecutor.recordFrame(FrameDispatchRequest.builder()
-                .cmd(cmd)
-                .pipelines(pipelines)
-                .runtime(runtime)
-                .mode(mode)
-                .activeSectionSlots(dispatchedSections)
-                .uniforms(frameUniformsBuf, shadingUniformsBuf, activeSkyCloudBuf)
-                .externalTextures(new FrameDispatchRequest.ExternalTextures(
-                        atlas.imageViewHandle(), atlas.samplerHandle(),
-                        lightmap.imageViewHandle(), lightmap.samplerHandle(),
-                        bindlessSetHandle))
-                .dynamicStream(new FrameDispatchRequest.DynamicStreamInput(
-                        dynamicBufHandle, 0, dynamicQuadCount,
-                        arena != null && arena.hasActiveStaticGeneralQuads()))
-                .outputTarget(outputTarget)
-                .vanillaSolidSeed(vanillaSeed)
-                .strategies(activeStrategies)
-                .preBarrierTransfers(() -> {
-                    if (uploadHybridSlots) {
-                        sectionSortOrder.uploadFilteredSlots(
-                                runtime.activeSectionOrder().buffer(), compactDispatchSlots,
-                                finalDispatchedSections, pciRecordingSink(cmd));
-                    } else if (uploadFallbackSort) {
-                        sectionSortOrder.updateAndUpload(
-                                runtime.activeSectionOrder().buffer(),
-                                camX,
-                                camY,
-                                camZ,
-                                finalDispatchedSections,
-                                arena,
-                                prevSortDirty,
-                                pciRecordingSink(cmd));
-                    }
-                    if (dynamicQuadRing != null && dynamicQuadCount > 0) {
-                        dynamicQuadRing.flushPendingCopy(cmd);
-                    }
-                })
-                .timestampSink((pass, isStart) -> gpuTelemetry.recordPassTimestamp(cmd, frameIndex, pass, isStart))
-                .build());
+        try {
+            VulkanFrameExecutor.recordFrame(FrameDispatchRequest.builder()
+                    .cmd(cmd)
+                    .pipelines(pipelines)
+                    .runtime(runtime)
+                    .mode(mode)
+                    .activeSectionSlots(dispatchedSections)
+                    .uniforms(frameUniformsBuf, shadingUniformsBuf, activeSkyCloudBuf)
+                    .externalTextures(new FrameDispatchRequest.ExternalTextures(
+                            atlas.imageViewHandle(), atlas.samplerHandle(),
+                            lightmap.imageViewHandle(), lightmap.samplerHandle(),
+                            bindlessSetHandle))
+                    .dynamicStream(new FrameDispatchRequest.DynamicStreamInput(
+                            dynamicBufHandle, 0, dynamicQuadCount,
+                            arena != null && arena.hasActiveStaticGeneralQuads()))
+                    .outputTarget(outputTarget)
+                    .vanillaSolidSeed(vanillaSeed)
+                    .strategies(activeStrategies)
+                    .preBarrierTransfers(() -> {
+                        if (uploadHybridSlots) {
+                            sectionSortOrder.uploadFilteredSlots(
+                                    runtime.activeSectionOrder().buffer(), compactDispatchSlots,
+                                    finalDispatchedSections, pciRecordingSink(cmd));
+                        } else if (uploadFallbackSort) {
+                            sectionSortOrder.updateAndUpload(
+                                    runtime.activeSectionOrder().buffer(),
+                                    camX,
+                                    camY,
+                                    camZ,
+                                    finalDispatchedSections,
+                                    arena,
+                                    prevSortDirty,
+                                    pciRecordingSink(cmd));
+                        }
+                        if (dynamicQuadRing != null && dynamicQuadCount > 0) {
+                            dynamicQuadRing.flushPendingCopy(cmd);
+                        }
+                    })
+                    .timestampSink((pass, isStart) -> gpuTelemetry.recordPassTimestamp(cmd, frameIndex, pass, isStart))
+                    .build());
 
-        gpuTelemetry.recordPassTimestamp(cmd, frameIndex, GpuPassId.RESOLVE, true);
-        long internalColorImg = vr.overlayColor() != null ? vr.overlayColor().image() : 0L;
-        long internalDepthImg = vr.overlayDepth() != null ? vr.overlayDepth().image() : 0L;
-        resolveBridge.copyFromInternalOverlayIfNeeded(
-                cmd, internalColorImg, internalDepthImg, w, h, !diffCompare && mode.writesDepth());
+            gpuTelemetry.recordPassTimestamp(cmd, frameIndex, GpuPassId.RESOLVE, true);
+            long internalColorImg = vr.overlayColor() != null ? vr.overlayColor().image() : 0L;
+            long internalDepthImg = vr.overlayDepth() != null ? vr.overlayDepth().image() : 0L;
+            resolveBridge.copyFromInternalOverlayIfNeeded(
+                    cmd, internalColorImg, internalDepthImg, w, h, !diffCompare && mode.writesDepth());
+        } finally {
+            if (vanillaSeed.isActive() && mainTarget != null) {
+                resolveBridge.emitPostVanillaSolidReadBarrier(cmd, mainTarget);
+            }
+        }
 
         if (mainTarget != null) {
             loggedMissingMainTargetWarning = false;
-            if (vanillaSeed.isActive()) {
-                resolveBridge.emitPostVanillaSolidReadBarrier(cmd, mainTarget);
-            }
             if (diffCompare) {
                 resolveBridge.resolveDiffToMainTarget(mainTarget);
             } else {

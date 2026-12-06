@@ -53,7 +53,7 @@ public final class BlockMaterialRegistry {
                     return f;
                 }
             }
-        } catch (Throwable ignored) {
+        } catch (Throwable _) {
         }
         return null;
     }
@@ -338,7 +338,7 @@ public final class BlockMaterialRegistry {
             }
             return new ResolvedFaceMaterial(
                     tintType, tintIndex, emissive, lightEmission, List.copyOf(variants), overlayUv);
-        } catch (Throwable ignored) {
+        } catch (Throwable _) {
             return new ResolvedFaceMaterial(
                     fallbackTintType, fallbackTintIndex, emissive, lightEmission, fallback, null);
         }
@@ -429,7 +429,7 @@ public final class BlockMaterialRegistry {
                         vk.u0(), vk.v0(), vk.u1(), vk.v1(), vk.uvTransform(), Math.max(1, entry.weight())));
             }
             return List.copyOf(result);
-        } catch (Throwable ignored) {
+        } catch (Throwable _) {
             return List.of();
         }
     }

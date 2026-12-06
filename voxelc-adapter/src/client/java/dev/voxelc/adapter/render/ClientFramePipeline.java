@@ -7,6 +7,7 @@ import dev.voxelc.adapter.backend.SkyAndCloudExtractor;
 import dev.voxelc.adapter.backend.vulkan.RenderpearlHandleUnwrapper;
 import dev.voxelc.adapter.backend.vulkan.RenderpearlResolveBridge;
 import dev.voxelc.adapter.backend.vulkan.RenderpearlVulkanBackendPort;
+import dev.voxelc.adapter.config.MicroLodGsonLoader;
 import dev.voxelc.adapter.control.VoxelCControlController;
 import dev.voxelc.adapter.dynamic.DynamicCollectionController;
 import dev.voxelc.adapter.dynamic.DynamicFrameCaptureSession;
@@ -189,34 +190,106 @@ public final class ClientFramePipeline implements AutoCloseable {
                 assetContext::activeLodTable);
     }
 
+    /** Returns the reusable per-frame {@link FrameContext}. */
     public FrameContext frameContext() { return frameContext; }
+
+    /** Returns the live {@link GpuRenderSession}. */
     public GpuRenderSession gpuSession() { return gpuSession; }
+
+    /** Returns the Stream 2 {@link DynamicCollectionController}. */
     public DynamicCollectionController dynamicCollectionController() { return gpuSession.registrySync().dynamicCollectionController(); }
+
+    /** Returns the auxiliary GPU {@link VoxelCRegistrySync}. */
     public VoxelCRegistrySync registrySync() { return gpuSession.registrySync(); }
+
+    /** Returns the async {@link ShaderPipelineManager}. */
     public ShaderPipelineManager shaderPipelineManager() { return shaderManager; }
+
+    /** Returns the current {@link ShaderPipelineManager.PipelineState}. */
     public ShaderPipelineManager.PipelineState pipelineState() { return shaderManager.pipelineState(); }
+
+    /** Returns the latest shader or frame error message, or empty string if healthy. */
     public String lastError() { return shaderManager.lastError(); }
+
+    /** Returns the latest wall-clock frame interval in milliseconds. */
     public double lastFrameIntervalMs() { return lastFrameIntervalMs; }
+
+    /** Returns the monotonic client frame index. */
     public long frameIndex() { return frameIndex; }
+
+    /** Returns the cached GPU-resident section count. */
     public int residentSections() { return residentSections; }
+
+    /** Returns the number of seamless shader hot-recompiles completed in this session. */
     public int shaderRecompileCount() { return shaderManager.shaderRecompileCount(); }
 
+    /**
+     * Returns whether any sections are currently queued, meshing, or waiting for GPU upload.
+     *
+     * @return {@code true} if terrain work is still pending
+     */
     public boolean hasPendingSections() {
         return terrainCoordinator.queuedCount() > 0
                 || terrainCoordinator.pendingUploadCount() > 0
                 || terrainCoordinator.currentEpochInFlightCount() > 0;
     }
 
+    /**
+     * Returns whether VoxelC's shader pipeline and GPU section arena are ready to suppress Vanilla terrain.
+     *
+     * @return {@code true} when pipelines are ready, at least one section is resident, and takeover is armed
+     */
     public boolean isTerrainReadyForTakeover() {
         return shaderManager.pipelineState() == ShaderPipelineManager.PipelineState.READY
                 && residentSections > 0 && initialTakeoverReady;
     }
 
-    /** Registers the fallback resource reload handler triggered strictly at Stage 0 frame boundary. */
+    /**
+     * Registers the fallback resource reload handler triggered strictly at Stage 0 frame boundary.
+     *
+     * @param handler callback executed when the block atlas handle changes
+     */
     public void setFallbackReloadHandler(Runnable handler) { this.fallbackReloadHandler = Objects.requireNonNull(handler, "handler"); }
+
+    /**
+     * Copies {@code projection} into {@link FrameContext}'s reusable level projection matrix.
+     *
+     * @param projection Minecraft level projection matrix
+     */
     public void captureLevelProjectionMatrix(Matrix4f projection) { frameContext.captureLevelProjection(projection); }
+
+    /**
+     * Copies {@code projection} into {@link FrameContext}'s reusable 3D HUD projection matrix.
+     *
+     * @param projection Minecraft 3D HUD projection wrapper
+     */
     public void captureHudProjection(Projection projection) { frameContext.captureHudProjection(projection); }
+
+    /**
+     * Copies {@code projection} into {@link FrameContext}'s reusable 3D HUD projection matrix.
+     *
+     * @param projection raw 3D HUD projection matrix
+     */
     public void captureHudProjectionMatrix(Matrix4f projection) { frameContext.captureHudProjectionMatrix(projection); }
+
+    /**
+     * World render entry guard at {@code GameRenderer.renderLevel} HEAD: recovers cleanly if an
+     * uncaught exception on the previous frame bypassed {@code @At("RETURN")} and left
+     * {@link DynamicFrameCaptureSession} outside {@link DynamicFrameCaptureSession.State#IDLE}.
+     */
+    public void onBeginWorldRender() {
+        if (closed) {
+            return;
+        }
+        DynamicFrameCaptureSession.State state = dynamicCaptureSession.state();
+        if (state != DynamicFrameCaptureSession.State.IDLE) {
+            LOGGER.warn(
+                    "VoxelC detected unclosed DynamicFrameCaptureSession state {} at renderLevel entry; aborting stale frame.",
+                    state);
+            dynamicCaptureSession.endFrameOrAbort();
+            frameContext.endFrame();
+        }
+    }
 
     // -------------------------------------------------------------------------
     // Stage 0 (Frame Boundary Guard) & Stage 1 (Ingest & Prepare)
@@ -298,7 +371,7 @@ public final class ClientFramePipeline implements AutoCloseable {
             if (handler != null) {
                 handler.run();
             } else {
-                onResourceReloadFallback();
+                onResourceReloadFallback(atlas.imageViewHandle(), atlas.samplerHandle());
             }
             return true;
         }
@@ -500,12 +573,16 @@ public final class ClientFramePipeline implements AutoCloseable {
         }
     }
 
-    /** Consumes the per-frame flag indicating Vanilla {@code executeSolid} already ran in VoxelC's prepass. */
+    /**
+     * Consumes the per-frame flag indicating Vanilla {@code executeSolid} already ran in VoxelC's prepass.
+     *
+     * @return {@code true} if Vanilla solid features were already executed in the prepass this frame
+     */
     public boolean consumeVanillaSolidPrepassed() {
         return frameContext.consumeVanillaSolidPrepassed();
     }
 
-    private boolean shouldRunVanillaSolidPrepass(
+    boolean shouldRunVanillaSolidPrepass(
             DebugViewMode mode,
             boolean diffCompare,
             FeatureRenderDispatcher.PreparedFrame preparedFrame) {
@@ -516,6 +593,11 @@ public final class ClientFramePipeline implements AutoCloseable {
         return dynamicCaptureSession.wasWorld3DCapturedThisFrame()
                 ? dynamicCaptureSession.hasVanillaSolidFallback()
                 : !preparedFrame.isEmpty();
+    }
+
+    void setTakeoverReadyForTest(int residentSectionsCount, boolean takeoverReady) {
+        this.residentSections = Math.max(0, residentSectionsCount);
+        this.initialTakeoverReady = takeoverReady;
     }
 
     // -------------------------------------------------------------------------
@@ -538,6 +620,7 @@ public final class ClientFramePipeline implements AutoCloseable {
         Stream2ConsumerPool.HandCaptureRange range = dynamicCaptureSession.finishHandIfActive();
         if (closed || range.quadCount() <= 0
                 || shaderManager.pipelineState() != ShaderPipelineManager.PipelineState.READY
+                || frameContext.windowIconified()
                 || lastViewportWidth <= 0 || lastViewportHeight <= 0) {
             return;
         }
@@ -702,13 +785,16 @@ public final class ClientFramePipeline implements AutoCloseable {
         }
     }
 
-    private void onResourceReloadFallback() {
+    private void onResourceReloadFallback(long atlasViewHandle, long atlasSamplerHandle) {
         long nextEpoch = terrainCoordinator.onWorldSwitch();
         dynamicCaptureSession.endFrameOrAbort();
         dynamicCaptureSession.invalidateCache();
         gpuSession.registrySync().resetDynamicQuadRing();
-        assetContext.reload(null, null, null);
-        gpuSession.registrySync().clearOnResourceReload(frameIndex);
+        MicroLodGsonLoader.ReloadResult lodResult = assetContext.reload(null, null, null);
+        gpuSession.registrySync().clearOnResourceReload(frameIndex, atlasViewHandle, atlasSamplerHandle);
+        if (lodResult.requiresRemesh()) {
+            shaderManager.queueShaderReload();
+        }
         skyAndCloudExtractor.invalidateTextureSlots();
         resetGpuAndVisibility(false);
         LOGGER.info(
@@ -846,6 +932,7 @@ public final class ClientFramePipeline implements AutoCloseable {
 
     private void recordFailure(Throwable error) {
         dynamicCaptureSession.endFrameOrAbort();
+        frameContext.consumeVanillaSolidPrepassed();
         shaderManager.recordFailure(error, controller::onFrameThrowable);
     }
 

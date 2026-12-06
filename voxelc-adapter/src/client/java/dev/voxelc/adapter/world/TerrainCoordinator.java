@@ -52,12 +52,14 @@ public final class TerrainCoordinator implements AutoCloseable {
     /**
      * Section extraction result queued for GPU upload.
      *
-     * @param sectionX  world section X
-     * @param sectionY  world section Y
-     * @param sectionZ  world section Z
-     * @param epoch     {@code worldEpoch} at submission time
-     * @param extracted extracted section payload
-     * @param packed    pre-meshed and pre-packed binary payload (built on background mesher thread)
+     * @param sectionX          world section X
+     * @param sectionY          world section Y
+     * @param sectionZ          world section Z
+     * @param epoch             {@code worldEpoch} at submission time
+     * @param seq               per-section monotonic sequence number for stale-worker deduplication
+     * @param compileStartNanos captured Vanilla compile start timestamp ({@code Util.getNanos()}) for transient block eviction
+     * @param extracted         extracted section payload
+     * @param packed            pre-meshed and pre-packed binary payload (built on background mesher thread)
      */
     public record CompletedSection(
             int sectionX,

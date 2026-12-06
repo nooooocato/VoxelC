@@ -1,5 +1,8 @@
 package dev.voxelc.api;
 
+import dev.voxelc.api.automation.AutomationHostBridge;
+import dev.voxelc.api.automation.ForeignAutomationHostBridge;
+
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Method;
 import java.lang.reflect.Proxy;
@@ -23,6 +26,8 @@ final class DiagnosticsSpiBridge {
     static final String KEY_SHADER_ISA_ENABLED = "shaderIsaInspectionEnabled";
     static final String KEY_SHADER_INSPECTION_SINK = "shaderInspectionSink";
     static final String KEY_CONTROL_HOST = "controlHostBridge";
+    static final String KEY_AUTOMATION_HOST = "automationHostBridge";
+    static final String KEY_INSPECTOR_PORT = "inspectorBoundPort";
 
     private record CachedAdapter<T>(Object source, T proxy) {
     }
@@ -32,6 +37,7 @@ final class DiagnosticsSpiBridge {
     private static volatile CachedAdapter<GpuDiagnosticsReader> cachedReader;
     private static volatile CachedAdapter<ControlHostBridge> cachedHost;
     private static volatile CachedAdapter<ShaderInspectionSink> cachedShaderSink;
+    private static volatile CachedAdapter<AutomationHostBridge> cachedAutomationHost;
 
     private DiagnosticsSpiBridge() {
     }
@@ -42,6 +48,7 @@ final class DiagnosticsSpiBridge {
         cachedReader = null;
         cachedHost = null;
         cachedShaderSink = null;
+        cachedAutomationHost = null;
     }
 
     @SuppressWarnings("unchecked")
@@ -139,6 +146,22 @@ final class DiagnosticsSpiBridge {
         }
         ShaderInspectionSink proxy = new ForeignShaderInspectionSink(raw);
         cachedShaderSink = new CachedAdapter<>(raw, proxy);
+        return proxy;
+    }
+
+    static AutomationHostBridge adaptAutomationHost(Object raw) {
+        if (raw == null) {
+            return AutomationHostBridge.NO_OP;
+        }
+        if (raw instanceof AutomationHostBridge local) {
+            return local;
+        }
+        CachedAdapter<AutomationHostBridge> cached = cachedAutomationHost;
+        if (cached != null && cached.source() == raw) {
+            return cached.proxy();
+        }
+        AutomationHostBridge proxy = new ForeignAutomationHostBridge(raw);
+        cachedAutomationHost = new CachedAdapter<>(raw, proxy);
         return proxy;
     }
 

@@ -448,6 +448,31 @@ class ArchitectureBoundaryGuardTest {
                         + String.join("\n  ", violations));
     }
 
+    @Test
+    void enforceAutomationSpiPureJavaBaseAndCompactBridge() throws IOException {
+        Path repoRoot = findRepoRoot();
+        Path hostBridge = repoRoot.resolve(
+                "voxelc-api/src/main/java/dev/voxelc/api/automation/AutomationHostBridge.java");
+        Path foreignBridge = repoRoot.resolve(
+                "voxelc-api/src/main/java/dev/voxelc/api/automation/ForeignAutomationHostBridge.java");
+        assertTrue(Files.isRegularFile(hostBridge), "AutomationHostBridge.java must exist in dev.voxelc.api.automation");
+        assertTrue(Files.isRegularFile(foreignBridge),
+                "ForeignAutomationHostBridge.java must exist in dev.voxelc.api.automation");
+
+        long foreignLines = Files.readAllLines(foreignBridge).size();
+        assertTrue(foreignLines < 100,
+                "ForeignAutomationHostBridge.java must remain < 100 lines, got " + foreignLines);
+
+        for (Path file : List.of(hostBridge, foreignBridge)) {
+            String stripped = stripCommentsAndLiterals(Files.readString(file));
+            assertFalse(containsPackagePrefix(stripped, "java.sql.")
+                            || containsPackagePrefix(stripped, "java.desktop.")
+                            || containsPackagePrefix(stripped, "javax.")
+                            || containsPackagePrefix(stripped, "com.sun."),
+                    toUnixRelative(repoRoot, file) + " must depend exclusively on java.base types");
+        }
+    }
+
     static boolean containsPackagePrefix(String strippedSource, String packagePrefix) {
         int idx = strippedSource.indexOf(packagePrefix);
         while (idx >= 0) {

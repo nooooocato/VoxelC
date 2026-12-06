@@ -1,5 +1,7 @@
 package dev.voxelc.api;
 
+import dev.voxelc.api.automation.AutomationHostBridge;
+
 import java.util.Objects;
 import java.util.Optional;
 import java.util.ServiceLoader;
@@ -110,6 +112,65 @@ public final class DiagnosticsSpi {
     }
 
     /**
+     * Registers the active client {@link AutomationHostBridge} and immediately notifies it if a
+     * Web Inspector port is already bound.
+     *
+     * @param hostBridge non-null automation host bridge
+     */
+    public static void registerAutomationHost(AutomationHostBridge hostBridge) {
+        Objects.requireNonNull(hostBridge, "hostBridge");
+        int currentPort = -1;
+        ConcurrentHashMap<String, Object> state = DiagnosticsSpiBridge.sharedState();
+        synchronized (state) {
+            state.put(DiagnosticsSpiBridge.KEY_AUTOMATION_HOST, hostBridge);
+            if (hostBridge != AutomationHostBridge.NO_OP
+                    && state.get(DiagnosticsSpiBridge.KEY_INSPECTOR_PORT) instanceof Integer p
+                    && p > 0) {
+                currentPort = p;
+            }
+        }
+        if (currentPort > 0) {
+            hostBridge.onInspectorPortChanged(currentPort);
+        }
+    }
+
+    /**
+     * Publishes the active {@code voxelc-agent} Web Inspector TCP port (or {@code -1} when unbound)
+     * and notifies any registered {@link AutomationHostBridge}.
+     *
+     * @param boundPort bound TCP port, or {@code <= 0} to clear
+     */
+    public static void publishInspectorPort(int boundPort) {
+        AutomationHostBridge toNotify = null;
+        int normalized = boundPort > 0 ? boundPort : -1;
+        ConcurrentHashMap<String, Object> state = DiagnosticsSpiBridge.sharedState();
+        synchronized (state) {
+            if (normalized > 0) {
+                state.put(DiagnosticsSpiBridge.KEY_INSPECTOR_PORT, normalized);
+            } else {
+                state.remove(DiagnosticsSpiBridge.KEY_INSPECTOR_PORT);
+            }
+            Object rawHost = state.get(DiagnosticsSpiBridge.KEY_AUTOMATION_HOST);
+            if (rawHost != null && rawHost != AutomationHostBridge.NO_OP) {
+                toNotify = DiagnosticsSpiBridge.adaptAutomationHost(rawHost);
+            }
+        }
+        if (toNotify != null) {
+            toNotify.onInspectorPortChanged(normalized);
+        }
+    }
+
+    /**
+     * Returns the bound {@code voxelc-agent} Web Inspector TCP port, or {@code -1} if unbound.
+     *
+     * @return bound TCP port or {@code -1}
+     */
+    public static int inspectorBoundPort() {
+        Object val = DiagnosticsSpiBridge.sharedState().get(DiagnosticsSpiBridge.KEY_INSPECTOR_PORT);
+        return val instanceof Integer p && p > 0 ? p : -1;
+    }
+
+    /**
      * Returns whether a {@link DiagnosticsProvider} is currently attached.
      *
      * @return {@code true} if an agent provider is registered
@@ -159,6 +220,16 @@ public final class DiagnosticsSpi {
     }
 
     /**
+     * Returns the active {@link AutomationHostBridge}, defaulting to {@link AutomationHostBridge#NO_OP}.
+     *
+     * @return automation host bridge
+     */
+    public static AutomationHostBridge automationHostBridge() {
+        return DiagnosticsSpiBridge.adaptAutomationHost(
+                DiagnosticsSpiBridge.sharedState().get(DiagnosticsSpiBridge.KEY_AUTOMATION_HOST));
+    }
+
+    /**
      * Returns the active {@link GpuDiagnosticsReader}, defaulting to {@link GpuDiagnosticsReader#NO_OP}.
      *
      * @return GPU diagnostics reader
@@ -202,6 +273,8 @@ public final class DiagnosticsSpi {
             state.remove(DiagnosticsSpiBridge.KEY_SHADER_ISA_ENABLED);
             state.remove(DiagnosticsSpiBridge.KEY_SHADER_INSPECTION_SINK);
             state.remove(DiagnosticsSpiBridge.KEY_CONTROL_HOST);
+            state.remove(DiagnosticsSpiBridge.KEY_AUTOMATION_HOST);
+            state.remove(DiagnosticsSpiBridge.KEY_INSPECTOR_PORT);
             DiagnosticsSpiBridge.clearCaches();
             if (previous != null) {
                 DiagnosticsSpiBridge.invokeLifecycleDetach(previous);

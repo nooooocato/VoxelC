@@ -6,10 +6,10 @@
 - [x] Task: 建立 `voxelc-api` 极简 JSON 过桥 `AutomationHostBridge` SPI 与 `ForeignAutomationHostBridge` 583a8d1
   - [x] 编写失败单测（`AutomationSpiBridgeTest`、`ArchitectureBoundaryGuardTest`）：校验 `voxelc-api` 纯 JDK 25 零第三方依赖、跨隔离 `URLClassLoader` 仅凭 `java.base`（JSON `String` / 基本类型）零反射 DTO 膨胀完成全部自动化调用、以及未挂载时 `AutomationHostBridge.NO_OP` 零分配兜底
   - [x] 在 `dev.voxelc.api.automation` 实现 `AutomationHostBridge` 与紧凑版 `ForeignAutomationHostBridge`（`< 100` 行），并在 `DiagnosticsSpi` 注册入口
-- [~] Task: 统一 `-Dvoxelc.shaderDir` 热重载、修复重编计数语义并等到 `GpuRenderSession` PSO swap + ISA 刷新完成
-  - [ ] 编写失败单测与契约测试（`LocalSourceOverlaySlangTest`、`ShaderHotReloadAwaitTest`）：验证复用现有 `-Dvoxelc.shaderDir` 与新增 `RefuxSlangBackend.invalidateSourceCaches()` 能即时重编磁盘 `.slang`；断言 `reloadShadersAndAwait` 仅在 `GpuRenderSession` 完成真实 PSO swap 且发布刷新后的 ISA 报告后才完成，编译失败时保持旧管线且不误增成功计数，主菜单或 `0x0` 最小化状态下立即快败返回明确诊断
-  - [ ] 扩展 `RefuxSlangBackend`（`invalidateSourceCaches()`）、`ShaderPipelineManager` 与 `GpuRenderSession` 轻量回调钩子（不膨胀大文件），并在 `voxelc-adapter/build.gradle` 为 `clientWithAgent` / `clientVvl` 显式注入 `-Dvoxelc.shaderDir`
-- [ ] Task: 实现真·无感后台客户端、内置 `voxelc_autotest` 自动存档、`instance.json` 防串台、VVL 捕获与双管线 `awaitSteadyFrame`
+- [x] Task: 统一 `-Dvoxelc.shaderDir` 热重载、修复重编计数语义并等到 `GpuRenderSession` PSO swap + ISA 刷新完成 ab9a62a
+  - [x] 编写失败单测与契约测试（`LocalSourceOverlaySlangTest`、`ShaderHotReloadAwaitTest`）：验证复用现有 `-Dvoxelc.shaderDir` 与新增 `RefuxSlangBackend.invalidateSourceCaches()` 能即时重编磁盘 `.slang`；断言 `reloadShadersAndAwait` 仅在 `GpuRenderSession` 完成真实 PSO swap 且发布刷新后的 ISA 报告后才完成，编译失败时保持旧管线且不误增成功计数，主菜单或 `0x0` 最小化状态下立即快败返回明确诊断
+  - [x] 扩展 `RefuxSlangBackend`（`invalidateSourceCaches()`）、`ShaderPipelineManager` 与 `GpuRenderSession` 轻量回调钩子（不膨胀大文件），并在 `voxelc-adapter/build.gradle` 为 `clientWithAgent` / `clientVvl` 显式注入 `-Dvoxelc.shaderDir`
+- [~] Task: 实现真·无感后台客户端、内置 `voxelc_autotest` 自动存档、`instance.json` 防串台、VVL 捕获与双管线 `awaitSteadyFrame`
   - [ ] 编写失败单测（`SteadyFrameBarrierTest`、`AutomationBootConfigTest`、`InstanceDiscoveryAndVvlCaptureTest`）：覆盖 VoxelC `TerrainCoordinator` 队列 + 原版区块编译队列双收敛、`minSteadyFrames` 稳定帧计数、主菜单/弹窗/最小化状态暴露（`currentScreenClass`/`worldLoaded`/`windowIconified`）、`instance.json` 读写与 PID 失效清理、以及 VVL 错误计数与 `javaBuildStamp` 脏检测
   - [ ] 在 `voxelc-adapter/build.gradle` 支持 `-Pvoxelc.world=<saveName>`、`-Pvoxelc.autoWorld=true`、`-Dvoxelc.automation=true`、`-Dvoxelc.automationSize=1280x720`；在 `dev.voxelc.adapter.automation` 实现纯内存态无感覆盖（GLFW `GLFW_FOCUSED=false` / `GLFW_FOCUS_ON_SHOW=false`、Mixin 拦截 `MouseHandler.grabMouse()` 禁锁物理鼠标、内存静音不改 `options.txt`、`pauseOnLostFocus=false`）、`voxelc_autotest` 纯 ASCII 超平坦 Creative 自动建档器、`instance.json` 写入器、VVL DebugMessenger/日志错误捕获、`/api/automation/shutdown` 优雅退出与 `SteadyFrameCoordinator`
 - [ ] Task: Phase Verification & Checkpoint (Refer to `conductor/workflow.md`)

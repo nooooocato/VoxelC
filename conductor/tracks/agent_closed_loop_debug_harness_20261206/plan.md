@@ -48,10 +48,10 @@
 ## Phase 3.5: Dev-Only 双模块抽离（`voxelc-debug-core` + `voxelc-debug-fabric`）与一等多情景矩阵（Scenario Matrix）
 *Goal: 将全部调试/自动化/抓帧/Diff 套件抽离到两个 dev-only Gradle 子模块，保证正式发布的 `voxelc.jar` 0 字节携带调试代码与 Mixin；`voxelc-debug-fabric` 严格消费 `voxelc-adapter` / `voxelc-api` 现有基础设施；并补齐维度、生物群系、水下/流体浸没、天气瞬时稳态、状态效果与 `dayTime` 完整回滚的多情景系统。*
 
-- [~] Task: 建立纯 Java/Vulkan 模块 `voxelc-debug-core` 并迁移冷路径抓帧、解码器、环形清理、Diff Oracle 与无头抓帧 `gpuSmoke`
-  - [ ] 编写失败架构守卫与单测（`ArchitectureBoundaryGuardTest` 扩展 8 模块边界、`voxelc-debug-core` 零 Minecraft/Fabric 依赖、`voxelc-core` 不再包含 `dev.voxelc.core.capture.*`）
-  - [ ] 在 `settings.gradle` 新增 `voxelc-debug-core`，将 `dev.voxelc.core.capture.*` 迁移至 `dev.voxelc.debug.core.capture.*` 并保留 `voxelc-core` 极简零开销 `PassBoundaryCaptureHook` + Sync2 读回辅助，在 `voxelc-debug-core` 运行独立的冷路径抓帧 `gpuSmoke` 验证 VVL 0 错 / VMA 0 泄漏
-- [ ] Task: 建立开发期伴生 Mod `voxelc-debug-fabric`，在 `voxelc-adapter` 留极简基础设施 SPI 接缝并确保正式发布 JAR 0 携带
+- [x] Task: 建立纯 Java/Vulkan 模块 `voxelc-debug-core` 并迁移冷路径抓帧、解码器、环形清理、Diff Oracle 与无头抓帧 `gpuSmoke` 5e482d5
+  - [x] 编写失败架构守卫与单测（`ArchitectureBoundaryGuardTest` 扩展 8 模块边界、`voxelc-debug-core` 零 Minecraft/Fabric 依赖、`voxelc-core` 不再包含 `dev.voxelc.core.capture.*`）
+  - [x] 在 `settings.gradle` 新增 `voxelc-debug-core`，将 `dev.voxelc.core.capture.*` 迁移至 `dev.voxelc.debug.core.capture.*` 并保留 `voxelc-core` 极简零开销 `PassBoundaryCaptureHook` + Sync2 读回辅助，在 `voxelc-debug-core` 运行独立的冷路径抓帧 `gpuSmoke` 验证 VVL 0 错 / VMA 0 泄漏
+- [~] Task: 建立开发期伴生 Mod `voxelc-debug-fabric`，在 `voxelc-adapter` 留极简基础设施 SPI 接缝并确保正式发布 JAR 0 携带
   - [ ] 编写失败守卫与单测（`ReleaseJarPurityTest` / `ArchitectureBoundaryGuardTest`）：校验 `voxelc-adapter` 产出 JAR 不含 `dev.voxelc.debug.*` 与 4 个自动化 Mixin；校验 `voxelc-debug-fabric` 零 `com.mojang.renderpearl.backend.vulkan.*` 依赖（严格消费 `adapter` 基础设施）；校验未挂载调试模块时 `RenderpearlResolveBridge` 不强加 `USAGE_COPY_SRC` 且热路径 `0 B` 分配
   - [ ] 在 `voxelc-adapter` 暴露极简 `VoxelCDebugExtension` + `VoxelCDebugRuntimeContext`（复用 `ShaderPipelineManager`、`VanillaDepthTransferBridge`、`CrosshairRenderInspector`、`ClientFrameLifecycleBridge`），在 `voxelc-debug-fabric` 落地独立 `fabric.mod.json` + `voxelc-debug.mixins.json` 并迁移全部自动化控制器、操控、靶场、书签、轨迹、`/voxelc` 命令与 `F6` 绑定；配置 `runClientWithAgent` / `runClientVvl` 自动加载 `voxelc-debug-fabric` 而正式打包 0 携带
 - [ ] Task: 落地一等多情景系统（维度、生物群系、水下/流体浸没、天气瞬时稳态、状态效果与 `dayTime` 无损回滚）及 8 套标准情景预设

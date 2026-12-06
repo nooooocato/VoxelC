@@ -1,0 +1,175 @@
+package dev.voxelc.core.capture;
+
+import dev.voxelc.core.rendergraph.ComputeOutputTarget;
+import dev.voxelc.core.rendergraph.resource.EngineGraphResource;
+import java.util.Collections;
+import java.util.EnumMap;
+import java.util.Map;
+import java.util.Objects;
+
+/**
+ * Immutable CPU-side snapshot materialized from host-cached VMA staging buffers once
+ * {@code currentFrameIndex >= captureFrameIndex + completionDelayFrames} (default N+3).
+ */
+public final class CaptureSnapshot {
+
+    private final String label;
+    private final CapturePreset preset;
+    private final long captureFrameIndex;
+    private final int width;
+    private final int height;
+    private final ComputeOutputTarget.ColorPrecision colorPrecision;
+    private final int hiZMipCount;
+    private final boolean phase2Executed;
+    private final boolean handCaptured;
+    private final Map<CaptureStage, byte[]> stageColors;
+    private final Map<CaptureStage, byte[]> stageDepths;
+    private final byte[] visBufferBytes;
+    private final byte[] hiZMipBytes;
+    private final Map<EngineGraphResource, byte[]> phase1Buffers;
+    private final Map<EngineGraphResource, byte[]> phase2Buffers;
+    private final String rawSlicePassId;
+    private final EngineGraphResource rawSliceResource;
+    private final long rawSliceByteOffset;
+    private final byte[] rawSliceBytes;
+
+    public CaptureSnapshot(
+            String label,
+            CapturePreset preset,
+            long captureFrameIndex,
+            int width,
+            int height,
+            ComputeOutputTarget.ColorPrecision colorPrecision,
+            int hiZMipCount,
+            boolean phase2Executed,
+            boolean handCaptured,
+            Map<CaptureStage, byte[]> stageColors,
+            Map<CaptureStage, byte[]> stageDepths,
+            byte[] visBufferBytes,
+            byte[] hiZMipBytes,
+            Map<EngineGraphResource, byte[]> phase1Buffers,
+            Map<EngineGraphResource, byte[]> phase2Buffers,
+            String rawSlicePassId,
+            EngineGraphResource rawSliceResource,
+            long rawSliceByteOffset,
+            byte[] rawSliceBytes
+    ) {
+        this.label = Objects.requireNonNull(label, "label");
+        this.preset = Objects.requireNonNull(preset, "preset");
+        this.captureFrameIndex = captureFrameIndex;
+        this.width = width;
+        this.height = height;
+        this.colorPrecision = Objects.requireNonNull(colorPrecision, "colorPrecision");
+        this.hiZMipCount = hiZMipCount;
+        this.phase2Executed = phase2Executed;
+        this.handCaptured = handCaptured;
+        this.stageColors = copyStageMap(stageColors);
+        this.stageDepths = copyStageMap(stageDepths);
+        this.visBufferBytes = visBufferBytes;
+        this.hiZMipBytes = hiZMipBytes;
+        this.phase1Buffers = copyResourceMap(phase1Buffers);
+        this.phase2Buffers = copyResourceMap(phase2Buffers);
+        this.rawSlicePassId = rawSlicePassId;
+        this.rawSliceResource = rawSliceResource;
+        this.rawSliceByteOffset = rawSliceByteOffset;
+        this.rawSliceBytes = rawSliceBytes;
+    }
+
+    public String label() {
+        return label;
+    }
+
+    public CapturePreset preset() {
+        return preset;
+    }
+
+    public long captureFrameIndex() {
+        return captureFrameIndex;
+    }
+
+    public int width() {
+        return width;
+    }
+
+    public int height() {
+        return height;
+    }
+
+    public ComputeOutputTarget.ColorPrecision colorPrecision() {
+        return colorPrecision;
+    }
+
+    public int hiZMipCount() {
+        return hiZMipCount;
+    }
+
+    public boolean phase2Executed() {
+        return phase2Executed;
+    }
+
+    public boolean handCaptured() {
+        return handCaptured;
+    }
+
+    public byte[] stageColor(CaptureStage stage) {
+        return stageColors.get(stage);
+    }
+
+    public byte[] stageDepth(CaptureStage stage) {
+        return stageDepths.get(stage);
+    }
+
+    public Map<CaptureStage, byte[]> stageColors() {
+        return stageColors;
+    }
+
+    public Map<CaptureStage, byte[]> stageDepths() {
+        return stageDepths;
+    }
+
+    public byte[] visBufferBytes() {
+        return visBufferBytes;
+    }
+
+    public byte[] hiZMipBytes() {
+        return hiZMipBytes;
+    }
+
+    public Map<EngineGraphResource, byte[]> phase1Buffers() {
+        return phase1Buffers;
+    }
+
+    public Map<EngineGraphResource, byte[]> phase2Buffers() {
+        return phase2Buffers;
+    }
+
+    public String rawSlicePassId() {
+        return rawSlicePassId;
+    }
+
+    public EngineGraphResource rawSliceResource() {
+        return rawSliceResource;
+    }
+
+    public long rawSliceByteOffset() {
+        return rawSliceByteOffset;
+    }
+
+    public byte[] rawSliceBytes() {
+        return rawSliceBytes;
+    }
+
+    private static Map<CaptureStage, byte[]> copyStageMap(Map<CaptureStage, byte[]> src) {
+        if (src == null || src.isEmpty()) {
+            return Collections.emptyMap();
+        }
+        return Collections.unmodifiableMap(new EnumMap<>(src));
+    }
+
+    private static Map<EngineGraphResource, byte[]> copyResourceMap(Map<EngineGraphResource, byte[]> src) {
+        if (src == null || src.isEmpty()) {
+            return Collections.emptyMap();
+        }
+        return Collections.unmodifiableMap(new EnumMap<>(src));
+    }
+}

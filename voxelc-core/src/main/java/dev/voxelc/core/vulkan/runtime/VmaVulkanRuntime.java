@@ -4,6 +4,7 @@ import dev.voxelc.core.arena.ArenaPoolBackend;
 import dev.voxelc.core.arena.ArenaPoolId;
 import dev.voxelc.core.hardware.VulkanPhysicalDeviceProber;
 import dev.voxelc.core.rendergraph.DeferredCloseQueue;
+import dev.voxelc.core.rendergraph.PassBoundaryCaptureHook;
 import dev.voxelc.core.rendergraph.RenderGraph;
 import dev.voxelc.core.rendergraph.RenderGraphExecutor;
 import dev.voxelc.core.rendergraph.RenderResourceRegistry;
@@ -91,6 +92,7 @@ public final class VmaVulkanRuntime implements ArenaPoolBackend, AutoCloseable {
     private RenderResourceRegistry customTargetRegistry;
     private ViewportResourceSet viewportResources;
     private RenderGraphExecutor renderGraphExecutor;
+    private PassBoundaryCaptureHook passBoundaryCaptureHook;
     private boolean renderGraphUsesStorageImage;
     private boolean activeHiZSamplerMinmax;
     private boolean viewportImagesInitialized;
@@ -189,8 +191,17 @@ public final class VmaVulkanRuntime implements ArenaPoolBackend, AutoCloseable {
                 || renderGraphUsesStorageImage != usesStorageImage) {
             renderGraphExecutor = new RenderGraphExecutor(width, height, usesStorageImage);
             renderGraphUsesStorageImage = usesStorageImage;
+            renderGraphExecutor.setCaptureHook(passBoundaryCaptureHook);
         }
         return renderGraphExecutor;
+    }
+
+    /** Installs or clears the cold-path pass-boundary capture hook on the runtime's executor. */
+    public void setPassBoundaryCaptureHook(PassBoundaryCaptureHook hook) {
+        this.passBoundaryCaptureHook = hook;
+        if (renderGraphExecutor != null) {
+            renderGraphExecutor.setCaptureHook(hook);
+        }
     }
 
     VulkanRenderGraphCommandSink commandSink() {

@@ -1,0 +1,377 @@
+package dev.voxelc.core.capture;
+
+import dev.voxelc.core.rendergraph.ComputeOutputTarget;
+import dev.voxelc.core.rendergraph.PassBoundaryCaptureHook;
+import dev.voxelc.core.rendergraph.RenderGraphCommandSink;
+import dev.voxelc.core.rendergraph.RuntimeResourceStateTracker;
+import dev.voxelc.core.rendergraph.resource.EngineGraphResource;
+import dev.voxelc.core.rendergraph.resource.ResourceKind;
+import dev.voxelc.core.rendergraph.resource.ViewportSizing;
+import java.util.Objects;
+import org.lwjgl.system.MemoryStack;
+import org.lwjgl.vulkan.VK10;
+import org.lwjgl.vulkan.VkBufferCopy;
+import org.lwjgl.vulkan.VkBufferImageCopy;
+import org.lwjgl.vulkan.VkCommandBuffer;
+
+/**
+ * Cold-path {@link PassBoundaryCaptureHook} implementation that queries live layouts/stages from
+ * {@link RuntimeResourceStateTracker}, emits all {@code TRANSFER_READ} and restore barriers
+ * strictly via {@link RenderGraphCommandSink#emitSync2Barriers} ({@code -> VulkanSync2}), and
+ * records buffer/image staging copies for World + Hand stages and Phase 1/2 snapshots.
+ */
+public final class FrameCaptureCommandSink implements PassBoundaryCaptureHook {
+
+    private static final EngineGraphResource[] PHASE_COUNTER_BUFFERS = {
+            EngineGraphResource.SETUP_COUNT_BUF,
+            EngineGraphResource.INDIRECT_ARGS,
+            EngineGraphResource.TILE_COUNTS,
+            EngineGraphResource.TILE_TOTAL_COUNTS,
+            EngineGraphResource.OCCLUDED_LIST,
+            EngineGraphResource.DIAG_COUNTERS
+    };
+
+    /** Pluggable copy command recorder decoupling Vulkan command buffers for L0 unit testing. */
+    public interface CopyRecorder {
+        void copyBuffer(long srcBuffer, long srcOffset, long dstBuffer, long dstOffset, long size);
+
+        void copyImageMipsToBuffer(
+                long srcImage,
+                int srcLayout,
+                long dstBuffer,
+                int width,
+                int height,
+                int mipLevels,
+                int bytesPerTexel,
+                int aspectMask
+        );
+    }
+
+    /** Production LWJGL Vulkan {@link CopyRecorder} issuing {@code vkCmdCopyBuffer} / {@code vkCmdCopyImageToBuffer}. */
+    public static final class VulkanCopyRecorder implements CopyRecorder {
+        private VkCommandBuffer cmd;
+
+        public void bind(VkCommandBuffer cmd) {
+            this.cmd = Objects.requireNonNull(cmd, "cmd");
+        }
+
+        public void unbind() {
+            this.cmd = null;
+        }
+
+        @Override
+        public void copyBuffer(long srcBuffer, long srcOffset, long dstBuffer, long dstOffset, long size) {
+            if (cmd == null || srcBuffer == 0L || dstBuffer == 0L || size <= 0L) {
+                return;
+            }
+            try (MemoryStack stack = MemoryStack.stackPush()) {
+                VkBufferCopy.Buffer region = VkBufferCopy.calloc(1, stack);
+                region.get(0).set(srcOffset, dstOffset, size);
+                VK10.vkCmdCopyBuffer(cmd, srcBuffer, dstBuffer, region);
+            }
+        }
+
+        @Override
+        public void copyImageMipsToBuffer(
+                long srcImage,
+                int srcLayout,
+                long dstBuffer,
+                int width,
+                int height,
+                int mipLevels,
+                int bytesPerTexel,
+                int aspectMask
+        ) {
+            if (cmd == null || srcImage == 0L || dstBuffer == 0L || width <= 0 || height <= 0 || mipLevels <= 0) {
+                return;
+            }
+            try (MemoryStack stack = MemoryStack.stackPush()) {
+                VkBufferImageCopy.Buffer regions = VkBufferImageCopy.calloc(mipLevels, stack);
+                long offset = 0L;
+                for (int mip = 0; mip < mipLevels; mip++) {
+                    int mipW = ViewportSizing.mipDim(width, mip);
+                    int mipH = ViewportSizing.mipDim(height, mip);
+                    VkBufferImageCopy r = regions.get(mip);
+                    r.bufferOffset(offset).bufferRowLength(0).bufferImageHeight(0);
+                    r.imageSubresource()
+                            .aspectMask(aspectMask)
+                            .mipLevel(mip)
+                            .baseArrayLayer(0)
+                            .layerCount(1);
+                    r.imageOffset().set(0, 0, 0);
+                    r.imageExtent().set(mipW, mipH, 1);
+                    offset += (long) mipW * mipH * bytesPerTexel;
+                }
+                VK10.vkCmdCopyImageToBuffer(cmd, srcImage, srcLayout, dstBuffer, regions);
+            }
+        }
+    }
+
+    private final CaptureStagingPool stagingPool;
+    private CaptureSession session;
+    private ViewportSizing sizing;
+    private ComputeOutputTarget target;
+    private CopyRecorder copyRecorder;
+
+    public FrameCaptureCommandSink(CaptureStagingPool stagingPool) {
+        this.stagingPool = Objects.requireNonNull(stagingPool, "stagingPool");
+    }
+
+    void bind(
+            CaptureSession session,
+            ViewportSizing sizing,
+            ComputeOutputTarget target,
+            CopyRecorder copyRecorder
+    ) {
+        this.session = Objects.requireNonNull(session, "session");
+        this.sizing = Objects.requireNonNull(sizing, "sizing");
+        this.target = Objects.requireNonNull(target, "target");
+        this.copyRecorder = Objects.requireNonNull(copyRecorder, "copyRecorder");
+    }
+
+    void unbind() {
+        this.session = null;
+        this.sizing = null;
+        this.target = null;
+        this.copyRecorder = null;
+    }
+
+    @Override
+    public void onPassBoundary(
+            String passId,
+            boolean begin,
+            boolean isHand,
+            RuntimeResourceStateTracker tracker,
+            RenderGraphCommandSink sink
+    ) {
+        if (session == null || copyRecorder == null || sizing == null || target == null) {
+            return;
+        }
+        CaptureRequest req = session.request();
+        if (req.preset() == CapturePreset.RAW_SLICE) {
+            if (!begin && !session.hasRawSlice() && passId.equals(req.rawSlicePassId())) {
+                captureRawSlice(req, tracker, sink);
+            }
+            return;
+        }
+
+        if (isHand) {
+            if (req.includeHand() && begin && "present_transition".equals(passId)) {
+                session.markHandCaptured();
+                captureColorAndDepthStage(CaptureStage.AFTER_HAND, tracker, sink);
+            }
+            return;
+        }
+
+        boolean stageStrip = req.preset() == CapturePreset.STAGE_STRIP;
+        if (begin) {
+            if (stageStrip && "blit_voxel".equals(passId) && !session.hasStageColor(CaptureStage.AFTER_SEED)) {
+                captureColorAndDepthStage(CaptureStage.AFTER_SEED, tracker, sink);
+            } else if ("present_transition".equals(passId)) {
+                if (!session.hasStageColor(CaptureStage.AFTER_TRANSLUCENT)) {
+                    captureColorAndDepthStage(CaptureStage.AFTER_TRANSLUCENT, tracker, sink);
+                }
+                if (stageStrip && !session.hasVisBuffer()) {
+                    captureVisBuffer(tracker, sink);
+                }
+                if (stageStrip && !session.hasHiZ()) {
+                    captureHiZPyramid(tracker, sink);
+                }
+            }
+            return;
+        }
+
+        switch (passId) {
+            case "phase1_tile_scatter" -> capturePhaseBuffers(true, tracker, sink);
+            case "phase2_tile_scatter" -> {
+                session.markPhase2Executed();
+                capturePhaseBuffers(false, tracker, sink);
+            }
+            case "seed_vanilla_solid" -> {
+                if (stageStrip) {
+                    captureColorAndDepthStage(CaptureStage.AFTER_SEED, tracker, sink);
+                }
+            }
+            case "blit_voxel" -> {
+                if (stageStrip) {
+                    captureColorAndDepthStage(CaptureStage.AFTER_BLIT_OPAQUE, tracker, sink);
+                    captureVisBuffer(tracker, sink);
+                }
+            }
+            case "blit_general" -> {
+                if (stageStrip) {
+                    captureColorAndDepthStage(CaptureStage.AFTER_BLIT_OPAQUE, tracker, sink);
+                    if (!session.hasVisBuffer()) {
+                        captureVisBuffer(tracker, sink);
+                    }
+                }
+            }
+            case "env_sky_clouds" -> {
+                if (stageStrip) {
+                    captureColorAndDepthStage(CaptureStage.AFTER_SKY_CLOUDS, tracker, sink);
+                }
+            }
+            case "raster_translucent" -> {
+                captureColorAndDepthStage(CaptureStage.AFTER_TRANSLUCENT, tracker, sink);
+                if (stageStrip && !session.hasVisBuffer()) {
+                    captureVisBuffer(tracker, sink);
+                }
+                if (stageStrip && !session.hasHiZ()) {
+                    captureHiZPyramid(tracker, sink);
+                }
+            }
+            default -> { }
+        }
+    }
+
+    private void capturePhaseBuffers(
+            boolean isPhase1,
+            RuntimeResourceStateTracker tracker,
+            RenderGraphCommandSink sink
+    ) {
+        RuntimeResourceStateTracker.ResourceHandleTable handles = sink.handleTable();
+        for (EngineGraphResource res : PHASE_COUNTER_BUFFERS) {
+            long byteSize = res.computeByteSize(sizing);
+            long srcHandle = handles.handle(res.ordinal());
+            if (byteSize <= 0L || srcHandle == 0L) {
+                continue;
+            }
+            CaptureStagingPool.StagingBuffer staging = isPhase1
+                    ? session.acquirePhase1BufferStaging(res, byteSize, stagingPool)
+                    : session.acquirePhase2BufferStaging(res, byteSize, stagingPool);
+            tracker.emitBufferReadbackPreBarrier(sink, handles, res);
+            copyRecorder.copyBuffer(srcHandle, 0L, staging.bufferHandle(), 0L, byteSize);
+        }
+    }
+
+    private void captureColorAndDepthStage(
+            CaptureStage stage,
+            RuntimeResourceStateTracker tracker,
+            RenderGraphCommandSink sink
+    ) {
+        int colorBpp = target.colorPrecision() == ComputeOutputTarget.ColorPrecision.HDR_RGBA16F ? 8 : 4;
+        long colorBytes = (long) sizing.width() * sizing.height() * colorBpp;
+        long depthBytes = (long) sizing.width() * sizing.height() * Float.BYTES;
+
+        captureImageResource(
+                EngineGraphResource.OUT_COLOR,
+                1,
+                colorBpp,
+                colorBytes,
+                () -> session.acquireStageColorStaging(stage, colorBytes, stagingPool),
+                tracker,
+                sink);
+        captureImageResource(
+                EngineGraphResource.OUT_DEPTH,
+                1,
+                Float.BYTES,
+                depthBytes,
+                () -> session.acquireStageDepthStaging(stage, depthBytes, stagingPool),
+                tracker,
+                sink);
+    }
+
+    private void captureVisBuffer(RuntimeResourceStateTracker tracker, RenderGraphCommandSink sink) {
+        RuntimeResourceStateTracker.ResourceHandleTable handles = sink.handleTable();
+        long srcHandle = handles.handle(EngineGraphResource.VIS_BUFFER.ordinal());
+        long byteSize = sizing.visBufferBytes();
+        if (srcHandle == 0L || byteSize <= 0L) {
+            return;
+        }
+        CaptureStagingPool.StagingBuffer staging = session.acquireVisBufferStaging(byteSize, stagingPool);
+        tracker.emitBufferReadbackPreBarrier(sink, handles, EngineGraphResource.VIS_BUFFER);
+        copyRecorder.copyBuffer(srcHandle, 0L, staging.bufferHandle(), 0L, byteSize);
+    }
+
+    private void captureHiZPyramid(RuntimeResourceStateTracker tracker, RenderGraphCommandSink sink) {
+        int mips = sizing.hiZMipCount();
+        long totalBytes = computeMipChainBytes(sizing.width(), sizing.height(), mips, Float.BYTES);
+        captureImageResource(
+                EngineGraphResource.HIZ_PYRAMID,
+                mips,
+                Float.BYTES,
+                totalBytes,
+                () -> session.acquireHiZStaging(totalBytes, stagingPool),
+                tracker,
+                sink);
+    }
+
+    private void captureRawSlice(
+            CaptureRequest req,
+            RuntimeResourceStateTracker tracker,
+            RenderGraphCommandSink sink
+    ) {
+        EngineGraphResource res = req.rawSliceResource();
+        RuntimeResourceStateTracker.ResourceHandleTable handles = sink.handleTable();
+        long srcHandle = handles.handle(res.ordinal());
+        if (srcHandle == 0L) {
+            return;
+        }
+        if (res.kind() == ResourceKind.BUFFER) {
+            long fullSize = res.computeByteSize(sizing);
+            long len = req.rawSliceByteLength() > 0L ? req.rawSliceByteLength() : fullSize;
+            if (fullSize > 0L && req.rawSliceByteOffset() + len > fullSize) {
+                len = Math.max(0L, fullSize - req.rawSliceByteOffset());
+            }
+            if (len <= 0L) {
+                return;
+            }
+            CaptureStagingPool.StagingBuffer staging = session.acquireRawSliceStaging(len, stagingPool);
+            tracker.emitBufferReadbackPreBarrier(sink, handles, res);
+            copyRecorder.copyBuffer(srcHandle, req.rawSliceByteOffset(), staging.bufferHandle(), 0L, len);
+        } else {
+            int mips = res.computeMipCount(sizing);
+            int bpp = res == EngineGraphResource.OUT_COLOR
+                    && target.colorPrecision() == ComputeOutputTarget.ColorPrecision.HDR_RGBA16F ? 8 : 4;
+            long totalBytes = computeMipChainBytes(sizing.width(), sizing.height(), mips, bpp);
+            captureImageResource(
+                    res, mips, bpp, totalBytes,
+                    () -> session.acquireRawSliceStaging(totalBytes, stagingPool),
+                    tracker, sink);
+        }
+    }
+
+    private void captureImageResource(
+            EngineGraphResource res,
+            int mipLevels,
+            int bytesPerTexel,
+            long totalBytes,
+            java.util.function.Supplier<CaptureStagingPool.StagingBuffer> stagingSupplier,
+            RuntimeResourceStateTracker tracker,
+            RenderGraphCommandSink sink
+    ) {
+        RuntimeResourceStateTracker.ResourceHandleTable handles = sink.handleTable();
+        int ord = res.ordinal();
+        long srcHandle = handles.handle(ord);
+        if (srcHandle == 0L || totalBytes <= 0L) {
+            return;
+        }
+        long prevStage = tracker.currentStageMask(res);
+        long prevAccess = tracker.currentAccessMask(res);
+        boolean prevWasWrite = tracker.wasWrite(res);
+        int prevLayout = tracker.emitImageReadbackPreBarrier(sink, handles, res);
+        if (prevLayout == VK10.VK_IMAGE_LAYOUT_UNDEFINED) {
+            return;
+        }
+        CaptureStagingPool.StagingBuffer staging = stagingSupplier.get();
+        copyRecorder.copyImageMipsToBuffer(
+                srcHandle,
+                VK10.VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                staging.bufferHandle(),
+                sizing.width(),
+                sizing.height(),
+                mipLevels,
+                bytesPerTexel,
+                handles.aspectMask(ord));
+        tracker.restoreImageAfterReadback(sink, handles, res, prevLayout, prevStage, prevAccess, prevWasWrite);
+    }
+
+    /** Computes tightly-packed byte count across {@code mipLevels} of a 2D image. */
+    public static long computeMipChainBytes(int width, int height, int mipLevels, int bytesPerTexel) {
+        long total = 0L;
+        for (int m = 0; m < mipLevels; m++) {
+            total += (long) ViewportSizing.mipDim(width, m) * ViewportSizing.mipDim(height, m) * bytesPerTexel;
+        }
+        return total;
+    }
+}

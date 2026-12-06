@@ -20,6 +20,7 @@ import dev.voxelc.core.arena.ArenaPoolBackend;
 import dev.voxelc.core.arena.ArenaPoolId;
 import dev.voxelc.core.arena.DynamicQuadRingBuffer;
 import dev.voxelc.core.arena.VmaRegionArena;
+import dev.voxelc.core.capture.FrameCaptureCoordinator;
 import dev.voxelc.core.config.TerrainConfig;
 import dev.voxelc.core.layout.FrameUniformsLayout;
 import dev.voxelc.core.layout.PrimId;
@@ -88,6 +89,7 @@ public final class GpuRenderSession implements AutoCloseable {
     private VulkanDynamicQuadRing dynamicQuadRing;
     private VulkanBindlessDescriptorSet bindlessDescriptorSet;
     private VulkanComputePipelineSet pipelines;
+    private FrameCaptureCoordinator captureCoordinator;
     private CompiledPipelineBundle activeBundle;
     private BackendStrategyBundle activeStrategies = BackendStrategyBundle.BASELINE;
     private BiConsumer<CompiledPipelineBundle, Integer> pipelineSwapObserver;
@@ -127,6 +129,11 @@ public final class GpuRenderSession implements AutoCloseable {
     /** Returns the single shared {@link RenderpearlResolveBridge} used by this GPU session. */
     public RenderpearlResolveBridge resolveBridge() {
         return resolveBridge;
+    }
+
+    /** Returns the cold-path {@link FrameCaptureCoordinator}, or {@code null} before GPU init. */
+    public FrameCaptureCoordinator captureCoordinator() {
+        return captureCoordinator;
     }
 
     /** Configures whether direct-write host {@code R32_SFLOAT} storage images are supported. */
@@ -209,6 +216,7 @@ public final class GpuRenderSession implements AutoCloseable {
             uploadBaselineMaterialTable(runtime, assetContext.blockMaterials());
             uploadedMaterialVersion = assetContext.blockMaterials().version();
             gpuTelemetry.ensureReady(runtime);
+            captureCoordinator = FrameCaptureCoordinator.forVmaAllocator(runtime.allocatorHandle());
             LOGGER.info(
                     "VoxelC initialized VmaVulkanRuntime, 9-pool VmaRegionArena (quadCap={}, maxSections={}), Stream 2 ring ({} quads), bindless={}.",
                     config.quadArenaCapacitySlots(),
@@ -454,6 +462,10 @@ public final class GpuRenderSession implements AutoCloseable {
                 ctx.markVanillaSolidPrepassed();
             }
         }
+        if (captureCoordinator != null) {
+            captureCoordinator.pollCompleted(frameIndex);
+            captureCoordinator.beginWorldFrame(frameIndex, cmd, runtime, vr.sizing(), outputTarget);
+        }
         try {
             VulkanFrameExecutor.recordFrame(FrameDispatchRequest.builder()
                     .cmd(cmd)
@@ -494,6 +506,9 @@ public final class GpuRenderSession implements AutoCloseable {
                     })
                     .timestampSink((pass, isStart) -> gpuTelemetry.recordPassTimestamp(cmd, frameIndex, pass, isStart))
                     .build());
+            if (captureCoordinator != null) {
+                captureCoordinator.endWorldFrame(frameIndex, runtime);
+            }
 
             gpuTelemetry.recordPassTimestamp(cmd, frameIndex, GpuPassId.RESOLVE, true);
             long internalColorImg = vr.overlayColor() != null ? vr.overlayColor().image() : 0L;
@@ -594,26 +609,35 @@ public final class GpuRenderSession implements AutoCloseable {
         var outputTarget = resolveBridge.acquireComputeOutputTarget(
                 false, vr, runtime.viewportImagesInitialized());
 
-        VulkanFrameExecutor.recordHandSubFrame(HandSubFrameRequest.builder()
-                .cmd(cmd)
-                .pipelines(pipelines)
-                .runtime(runtime)
-                .mode(mode)
-                .uniforms(handFrameUniformsBuf, handShadingUniformsBuf)
-                .externalTextures(new FrameDispatchRequest.ExternalTextures(
-                        atlas.imageViewHandle(), atlas.samplerHandle(),
-                        lightmap.imageViewHandle(), lightmap.samplerHandle(),
-                        bindlessSetHandle))
-                .dynamicStream(dynamicBufHandle, handQuadOffset, handQuadCount)
-                .outputTarget(outputTarget)
-                .strategies(activeStrategies)
-                .preBarrierTransfers(() -> {
-                    if (dynamicQuadRing != null) {
-                        dynamicQuadRing.flushPendingCopy(cmd);
-                    }
-                })
-                .timestampSink((pass, isStart) -> gpuTelemetry.recordPassTimestamp(cmd, frameIndex, pass, isStart))
-                .build());
+        if (captureCoordinator != null) {
+            captureCoordinator.beginHandSubFrame(frameIndex, cmd, runtime, vr.sizing(), outputTarget);
+        }
+        try {
+            VulkanFrameExecutor.recordHandSubFrame(HandSubFrameRequest.builder()
+                    .cmd(cmd)
+                    .pipelines(pipelines)
+                    .runtime(runtime)
+                    .mode(mode)
+                    .uniforms(handFrameUniformsBuf, handShadingUniformsBuf)
+                    .externalTextures(new FrameDispatchRequest.ExternalTextures(
+                            atlas.imageViewHandle(), atlas.samplerHandle(),
+                            lightmap.imageViewHandle(), lightmap.samplerHandle(),
+                            bindlessSetHandle))
+                    .dynamicStream(dynamicBufHandle, handQuadOffset, handQuadCount)
+                    .outputTarget(outputTarget)
+                    .strategies(activeStrategies)
+                    .preBarrierTransfers(() -> {
+                        if (dynamicQuadRing != null) {
+                            dynamicQuadRing.flushPendingCopy(cmd);
+                        }
+                    })
+                    .timestampSink((pass, isStart) -> gpuTelemetry.recordPassTimestamp(cmd, frameIndex, pass, isStart))
+                    .build());
+        } finally {
+            if (captureCoordinator != null) {
+                captureCoordinator.endHandSubFrame(frameIndex, runtime);
+            }
+        }
 
         long internalColorImg = vr.overlayColor() != null ? vr.overlayColor().image() : 0L;
         long internalDepthImg = vr.overlayDepth() != null ? vr.overlayDepth().image() : 0L;
@@ -779,6 +803,10 @@ public final class GpuRenderSession implements AutoCloseable {
     public void close() {
         if (!closed) {
             closed = true;
+            if (captureCoordinator != null) {
+                captureCoordinator.close();
+                captureCoordinator = null;
+            }
             gpuTelemetry.close();
             resolveBridge.close();
             if (pipelines != null) {

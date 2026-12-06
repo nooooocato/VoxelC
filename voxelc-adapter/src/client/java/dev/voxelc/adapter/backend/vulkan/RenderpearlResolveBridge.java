@@ -82,6 +82,7 @@ public final class RenderpearlResolveBridge implements AutoCloseable {
     static int resolveOverlayDepthUsage(boolean storageSupported) {
         return GpuTexture.USAGE_TEXTURE_BINDING
                 | GpuTexture.USAGE_COPY_DST
+                | GpuTexture.USAGE_COPY_SRC
                 | (storageSupported ? HostGraphicsPort.CUSTOM_STORAGE_IMAGE_USAGE_BIT : 0);
     }
 

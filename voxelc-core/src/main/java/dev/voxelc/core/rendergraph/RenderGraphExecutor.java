@@ -122,6 +122,7 @@ public final class RenderGraphExecutor {
     private final CompiledPass[] worldPasses;
     private final CompiledPass[] handPasses;
     private final RuntimeResourceStateTracker tracker = new RuntimeResourceStateTracker();
+    private PassBoundaryCaptureHook captureHook;
 
     /** Creates a compiled production {@link RenderGraphExecutor} for the given viewport geometry. */
     public RenderGraphExecutor(int width, int height, boolean usesStorageImage) {
@@ -155,6 +156,11 @@ public final class RenderGraphExecutor {
     /** Resets all tracked GPU resource layouts (e.g. after viewport reallocation). */
     public void resetTracker() {
         tracker.resetAll();
+    }
+
+    /** Installs or clears the cold-path pass-boundary capture hook ({@code null} on normal frames). */
+    public void setCaptureHook(PassBoundaryCaptureHook hook) {
+        this.captureHook = hook;
     }
 
     /** Executes the compiled World {@link RenderGraph} with zero per-frame heap allocations. */
@@ -240,12 +246,18 @@ public final class RenderGraphExecutor {
         }
 
         sink.onPassBoundary("present_transition", true);
+        if (captureHook != null) {
+            captureHook.onPassBoundary("present_transition", true, isHand, tracker, sink);
+        }
         tracker.transitionImages2(sink, handles,
                 EngineGraphResource.OUT_COLOR, target.finalColorLayout(),
                 EngineGraphResource.OUT_DEPTH, target.finalDepthLayout(),
                 VK13.VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK13.VK_ACCESS_2_SHADER_SAMPLED_READ_BIT,
                 false);
         sink.onPassBoundary("present_transition", false);
+        if (captureHook != null) {
+            captureHook.onPassBoundary("present_transition", false, isHand, tracker, sink);
+        }
     }
 
     private void executePass(
@@ -258,6 +270,9 @@ public final class RenderGraphExecutor {
         RenderPassSpec spec = pass.spec;
         GpuPassId ts = spec.timestampPass();
         sink.onPassBoundary(spec.id(), true);
+        if (captureHook != null) {
+            captureHook.onPassBoundary(spec.id(), true, isHand, tracker, sink);
+        }
         if (ts != null) {
             sink.timestamp(ts, true);
         }
@@ -294,6 +309,9 @@ public final class RenderGraphExecutor {
             sink.timestamp(ts, false);
         }
         sink.onPassBoundary(spec.id(), false);
+        if (captureHook != null) {
+            captureHook.onPassBoundary(spec.id(), false, isHand, tracker, sink);
+        }
     }
 
     private void dispatchComputePass(

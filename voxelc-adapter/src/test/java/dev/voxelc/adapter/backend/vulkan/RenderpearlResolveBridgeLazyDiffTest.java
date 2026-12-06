@@ -80,6 +80,10 @@ final class RenderpearlResolveBridgeLazyDiffTest {
         assertTrue((supportedUsage & HostGraphicsPort.CUSTOM_STORAGE_IMAGE_USAGE_BIT) != 0);
         assertEquals(0, fallbackUsage & HostGraphicsPort.CUSTOM_STORAGE_IMAGE_USAGE_BIT);
         assertTrue((fallbackUsage & GpuTexture.USAGE_COPY_DST) != 0);
+        assertTrue((supportedUsage & GpuTexture.USAGE_COPY_SRC) != 0,
+                "Direct-write overlay targets must include USAGE_COPY_SRC for cold-path capture readback");
+        assertTrue((fallbackUsage & GpuTexture.USAGE_COPY_SRC) != 0,
+                "Fallback overlay targets must include USAGE_COPY_SRC for cold-path capture readback");
 
         ComputeOutputTarget dummyDirect = ComputeOutputTarget.externalDirect(
                 0x1L, 0x2L, 0x3L, 0x4L,

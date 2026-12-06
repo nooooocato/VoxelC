@@ -144,10 +144,12 @@ public enum EngineGraphResource {
 
     private static final class Flag {
         static final int STORAGE_SSBO =
-                VK10.VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK10.VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+                VK10.VK_BUFFER_USAGE_STORAGE_BUFFER_BIT
+                        | VK10.VK_BUFFER_USAGE_TRANSFER_DST_BIT
+                        | VK10.VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
         static final int UNIFORM_AND_SSBO = STORAGE_SSBO | VK10.VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT;
         static final int INDIRECT_SSBO = STORAGE_SSBO | VK10.VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT;
-        static final int TRANSFER_SRC_SSBO = STORAGE_SSBO | VK10.VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
+        static final int TRANSFER_SRC_SSBO = STORAGE_SSBO;
     }
 
     /** Total number of engine graph resources in the flat ordinal space. */

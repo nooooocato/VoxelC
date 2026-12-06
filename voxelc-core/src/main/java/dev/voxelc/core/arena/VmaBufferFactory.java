@@ -20,9 +20,11 @@ import java.util.Map;
  */
 public final class VmaBufferFactory {
 
-    /** Device-local storage + transfer destination usage flags for arena pools. */
+    /** Device-local storage + transfer destination/source usage flags for arena pools. */
     public static final int STORAGE_USAGE_FLAGS =
-            VK10.VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK10.VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+            VK10.VK_BUFFER_USAGE_STORAGE_BUFFER_BIT
+                    | VK10.VK_BUFFER_USAGE_TRANSFER_DST_BIT
+                    | VK10.VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
 
     /** Host-visible transfer source usage flags for staging rings. */
     public static final int STAGING_USAGE_FLAGS = VK10.VK_BUFFER_USAGE_TRANSFER_SRC_BIT;

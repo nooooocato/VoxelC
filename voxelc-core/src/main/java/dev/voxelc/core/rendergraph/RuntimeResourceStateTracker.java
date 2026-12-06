@@ -101,6 +101,137 @@ public final class RuntimeResourceStateTracker {
         return imageLayout[res.ordinal()];
     }
 
+    /** Returns {@code true} if {@code res} has a known tracked GPU state in the current frame. */
+    public boolean isKnown(EngineGraphResource res) {
+        return known[res.ordinal()];
+    }
+
+    /** Returns the current tracked Sync2 pipeline stage mask of {@code res}. */
+    public long currentStageMask(EngineGraphResource res) {
+        return stageMask[res.ordinal()];
+    }
+
+    /** Returns the current tracked Sync2 access mask of {@code res}. */
+    public long currentAccessMask(EngineGraphResource res) {
+        return accessMask[res.ordinal()];
+    }
+
+    /** Returns {@code true} if the last tracked operation on {@code res} was a write. */
+    public boolean wasWrite(EngineGraphResource res) {
+        return wasWrite[res.ordinal()];
+    }
+
+    /**
+     * Emits a cold-path Sync2 buffer barrier via {@code sink} making prior writes visible to
+     * {@code TRANSFER_READ} while preserving write-visibility tracking for subsequent compute readers
+     * and recording {@code TRANSFER_BIT} in {@code stageMask} so future writers synchronize WAR.
+     */
+    public boolean emitBufferReadbackPreBarrier(
+            RenderGraphCommandSink sink,
+            ResourceHandleTable handles,
+            EngineGraphResource res
+    ) {
+        int ord = res.ordinal();
+        long handle = handles.handle(ord);
+        if (handle == 0L) {
+            return false;
+        }
+        if (known[ord] && wasWrite[ord]) {
+            bufHandles[0] = handle;
+            bufSrcStage[0] = stageMask[ord] != 0L ? stageMask[ord] : VK13.VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
+            bufSrcAccess[0] = accessMask[ord];
+            bufDstStage[0] = VK13.VK_PIPELINE_STAGE_2_TRANSFER_BIT;
+            bufDstAccess[0] = VK13.VK_ACCESS_2_TRANSFER_READ_BIT;
+            sink.emitSync2Barriers(
+                    1, bufHandles, bufSrcStage, bufSrcAccess, bufDstStage, bufDstAccess,
+                    0, imgHandles, imgSrcStage, imgSrcAccess, imgDstStage, imgDstAccess,
+                    imgOldLayout, imgNewLayout, imgMipLevels, imgAspectMasks);
+            stageMask[ord] |= VK13.VK_PIPELINE_STAGE_2_TRANSFER_BIT;
+            return true;
+        }
+        stageMask[ord] |= VK13.VK_PIPELINE_STAGE_2_TRANSFER_BIT;
+        accessMask[ord] |= VK13.VK_ACCESS_2_TRANSFER_READ_BIT;
+        known[ord] = true;
+        return false;
+    }
+
+    /**
+     * Transitions a known image from its live tracked layout to {@code VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL}
+     * via {@code sink} for cold-path readback. Returns the original layout (or
+     * {@code VK_IMAGE_LAYOUT_UNDEFINED} if the image is not yet initialized and must be skipped).
+     */
+    public int emitImageReadbackPreBarrier(
+            RenderGraphCommandSink sink,
+            ResourceHandleTable handles,
+            EngineGraphResource res
+    ) {
+        int ord = res.ordinal();
+        long handle = handles.handle(ord);
+        int prevLayout = known[ord] ? imageLayout[ord] : VK10.VK_IMAGE_LAYOUT_UNDEFINED;
+        if (handle == 0L || prevLayout == VK10.VK_IMAGE_LAYOUT_UNDEFINED) {
+            return VK10.VK_IMAGE_LAYOUT_UNDEFINED;
+        }
+        imgHandles[0] = handle;
+        imgSrcStage[0] = stageMask[ord] != 0L ? stageMask[ord] : VK13.VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
+        imgSrcAccess[0] = wasWrite[ord] ? accessMask[ord] : 0L;
+        imgDstStage[0] = VK13.VK_PIPELINE_STAGE_2_TRANSFER_BIT;
+        imgDstAccess[0] = VK13.VK_ACCESS_2_TRANSFER_READ_BIT;
+        imgOldLayout[0] = prevLayout;
+        imgNewLayout[0] = VK10.VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+        imgMipLevels[0] = handles.mipLevels(ord);
+        imgAspectMasks[0] = handles.aspectMask(ord);
+        sink.emitSync2Barriers(
+                0, bufHandles, bufSrcStage, bufSrcAccess, bufDstStage, bufDstAccess,
+                1, imgHandles, imgSrcStage, imgSrcAccess, imgDstStage, imgDstAccess,
+                imgOldLayout, imgNewLayout, imgMipLevels, imgAspectMasks);
+        imageLayout[ord] = VK10.VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+        return prevLayout;
+    }
+
+    /**
+     * Restores an image from {@code VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL} back to {@code prevLayout}
+     * strictly via {@code sink} and restores its tracked stage/access/write state.
+     */
+    public void restoreImageAfterReadback(
+            RenderGraphCommandSink sink,
+            ResourceHandleTable handles,
+            EngineGraphResource res,
+            int prevLayout,
+            long prevStage,
+            long prevAccess,
+            boolean prevWasWrite
+    ) {
+        int ord = res.ordinal();
+        long handle = handles.handle(ord);
+        if (handle == 0L || prevLayout == VK10.VK_IMAGE_LAYOUT_UNDEFINED) {
+            return;
+        }
+        long safeDstStage = (prevStage != 0L && prevStage != VK13.VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT)
+                ? prevStage
+                : VK13.VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
+        long safeDstAccess = prevWasWrite
+                ? (prevAccess | VK13.VK_ACCESS_2_MEMORY_READ_BIT)
+                : (prevAccess != 0L ? prevAccess : VK13.VK_ACCESS_2_MEMORY_READ_BIT);
+        imgHandles[0] = handle;
+        imgSrcStage[0] = VK13.VK_PIPELINE_STAGE_2_TRANSFER_BIT;
+        imgSrcAccess[0] = 0L;
+        imgDstStage[0] = safeDstStage;
+        imgDstAccess[0] = safeDstAccess;
+        imgOldLayout[0] = VK10.VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+        imgNewLayout[0] = prevLayout;
+        imgMipLevels[0] = handles.mipLevels(ord);
+        imgAspectMasks[0] = handles.aspectMask(ord);
+        sink.emitSync2Barriers(
+                0, bufHandles, bufSrcStage, bufSrcAccess, bufDstStage, bufDstAccess,
+                1, imgHandles, imgSrcStage, imgSrcAccess, imgDstStage, imgDstAccess,
+                imgOldLayout, imgNewLayout, imgMipLevels, imgAspectMasks);
+        imageLayout[ord] = prevLayout;
+        stageMask[ord] = safeDstStage;
+        accessMask[ord] = prevAccess;
+        wasWrite[ord] = prevWasWrite;
+        known[ord] = true;
+    }
+
     /**
      * Evaluates barriers required before a pass with flat pre-coalesced usages and emits them via
      * {@code sink} using zero heap allocations.

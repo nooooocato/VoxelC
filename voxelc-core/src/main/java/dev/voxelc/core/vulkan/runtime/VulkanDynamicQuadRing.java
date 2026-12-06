@@ -283,7 +283,9 @@ public final class VulkanDynamicQuadRing implements DynamicQuadRingBuffer.Dynami
                 VkBufferCreateInfo barInfo = VkBufferCreateInfo.calloc(stack)
                         .sType(VK10.VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO)
                         .size(byteSize)
-                        .usage(VK10.VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK10.VK_BUFFER_USAGE_TRANSFER_DST_BIT)
+                        .usage(VK10.VK_BUFFER_USAGE_STORAGE_BUFFER_BIT
+                                | VK10.VK_BUFFER_USAGE_TRANSFER_DST_BIT
+                                | VK10.VK_BUFFER_USAGE_TRANSFER_SRC_BIT)
                         .sharingMode(VK10.VK_SHARING_MODE_EXCLUSIVE);
                 VmaAllocationCreateInfo barAllocInfo = VmaAllocationCreateInfo.calloc(stack)
                         .usage(Vma.VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE)
@@ -322,7 +324,9 @@ public final class VulkanDynamicQuadRing implements DynamicQuadRingBuffer.Dynami
             VkBufferCreateInfo deviceInfo = VkBufferCreateInfo.calloc(stack)
                     .sType(VK10.VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO)
                     .size(byteSize)
-                    .usage(VK10.VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK10.VK_BUFFER_USAGE_TRANSFER_DST_BIT)
+                    .usage(VK10.VK_BUFFER_USAGE_STORAGE_BUFFER_BIT
+                            | VK10.VK_BUFFER_USAGE_TRANSFER_DST_BIT
+                            | VK10.VK_BUFFER_USAGE_TRANSFER_SRC_BIT)
                     .sharingMode(VK10.VK_SHARING_MODE_EXCLUSIVE);
             VmaAllocationCreateInfo deviceAllocInfo = VmaAllocationCreateInfo.calloc(stack)
                     .usage(Vma.VMA_MEMORY_USAGE_GPU_ONLY);

@@ -1,10 +1,5 @@
 import {drawTimelineChart, renderPassBreakdown} from './charts.js';
-import {
-  initGpuProfiler,
-  refreshGpuProfiler,
-  renderCompileConfigSummary,
-  updateGpuProfilerMetrics,
-} from './gpu_profiler.js';
+import {escHtml, initGpuProfiler, refreshGpuProfiler, renderCompileConfigSummary, updateGpuProfilerMetrics} from './gpu_profiler.js';
 
 let pollTimerId = null;
 let pollIntervalMs = 500;
@@ -152,6 +147,7 @@ function renderKpis(latest, history) {
 /**
  * Renders hardware snapshot capabilities and adaptive thresholds.
  * @param {?Object} hw
+ * @param {?Object} latest
  */
 function renderHardware(hw, latest) {
   const list = document.getElementById('hardware-list');
@@ -167,7 +163,7 @@ function renderHardware(hw, latest) {
     const feats = [
       ['Int64 Buffer Atomics', hw.shaderBufferInt64Atomics],
       ['Int64 Shared Atomics', hw.shaderSharedInt64Atomics],
-      ['Bindless Set=1', hw.bindlessTextures],
+      ['Bindless Set=2', hw.bindlessTextures],
       ['Subgroup Size Ctrl', hw.subgroupSizeControl],
       ['Sampler Filter Minmax', hw.samplerFilterMinmax],
     ];
@@ -197,7 +193,9 @@ function renderHardware(hw, latest) {
     ['Raster / Translucent Batch',
         `${formatMetric(hw.rasterBatchSize)} / ${formatMetric(hw.translucentBatchSize)}`],
   ];
-  list.innerHTML = rows.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('');
+  list.innerHTML = rows
+      .map(([k, v]) => `<dt>${escHtml(k)}</dt><dd>${escHtml(v)}</dd>`)
+      .join('');
 }
 
 /**
@@ -295,7 +293,9 @@ function renderMetrics(payload) {
     ['Subblock Accept Rate', formatMetric(acceptRate)],
     ['Shared 64-bit Atomics', formatMetric(latest.rasterSharedAtomics)],
   ];
-  list.innerHTML = rows.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('');
+  list.innerHTML = rows
+      .map(([k, v]) => `<dt>${escHtml(k)}</dt><dd>${escHtml(v)}</dd>`)
+      .join('');
 }
 
 const NUMERIC_FIELDS = [

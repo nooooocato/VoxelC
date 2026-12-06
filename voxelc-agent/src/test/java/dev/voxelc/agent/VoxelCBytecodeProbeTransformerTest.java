@@ -5,6 +5,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
+import java.net.URL;
 import java.lang.classfile.ClassFile;
 import java.lang.constant.ClassDesc;
 import java.lang.constant.ConstantDescs;
@@ -15,6 +16,7 @@ import java.lang.reflect.Method;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -71,7 +73,41 @@ class VoxelCBytecodeProbeTransformerTest {
         byte[] original = buildSyntheticClassBytes();
         VoxelCBytecodeProbeTransformer transformer = VoxelCBytecodeProbeTransformer.defaultTransformer();
         byte[] result = transformer.transformClassBytes("com.example.Unrelated", original);
-        assertEquals(null, result);
+        assertNull(result);
+    }
+
+    @Test
+    void transformChecksProbeHooksVisibilityOnClassLoader() {
+        byte[] original = buildSyntheticClassBytes();
+        String internalName = SYNTHETIC_CLASS_NAME.replace('.', '/');
+        VoxelCBytecodeProbeTransformer transformer = new VoxelCBytecodeProbeTransformer(
+                name -> name.startsWith("dev.voxelc.core.synthetic."),
+                methodName -> methodName.equals("computeSum")
+        );
+
+        ClassLoader probeHooksOnlyLoader = new ClassLoader(getClass().getClassLoader()) {
+            @Override
+            public URL getResource(String name) {
+                if ("dev/voxelc/agent/ProbeRuntime.class".equals(name)) {
+                    return null;
+                }
+                return super.getResource(name);
+            }
+        };
+        byte[] transformed = transformer.transform(probeHooksOnlyLoader, internalName, null, null, original);
+        assertNotNull(transformed, "transform must instrument when dev/voxelc/api/ProbeHooks.class is visible");
+
+        ClassLoader missingProbeHooksLoader = new ClassLoader(getClass().getClassLoader()) {
+            @Override
+            public URL getResource(String name) {
+                if ("dev/voxelc/api/ProbeHooks.class".equals(name)) {
+                    return null;
+                }
+                return super.getResource(name);
+            }
+        };
+        byte[] skipped = transformer.transform(missingProbeHooksLoader, internalName, null, null, original);
+        assertNull(skipped, "transform must skip instrumentation when dev/voxelc/api/ProbeHooks.class is absent");
     }
 
     private static byte[] buildSyntheticClassBytes() {

@@ -1,5 +1,6 @@
 package dev.voxelc.agent.inspector;
 
+import com.sun.net.httpserver.HttpServer;
 import dev.voxelc.api.ControlHostBridge;
 import dev.voxelc.api.DebugViewMode;
 import dev.voxelc.api.ExecutableStatistic;
@@ -11,15 +12,19 @@ import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import java.io.OutputStream;
 import java.lang.reflect.Method;
+import java.net.InetSocketAddress;
 import java.net.URL;
 import java.net.URLClassLoader;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 import javax.tools.JavaCompiler;
 import javax.tools.ToolProvider;
 
@@ -190,6 +195,79 @@ class LiveGpuCheckScriptTest {
                 assertEquals(2, runInProcess(runMethod, vegaServer.boundPort(), vegaOut));
                 assertTrue(Files.readString(vegaOut).contains("SGPR=104 > arch cap for gfx900"));
             }
+
+            // Case E: analysis == null fallback with 160 B QUAD_SETUP_DYNAMIC (0x hex) + bare filename output
+            AtomicReference<String> isaPayload = new AtomicReference<>("""
+                    {
+                      "archProfile": "sm_61",
+                      "reports": [
+                        {
+                          "passName": "QUAD_SETUP_DYNAMIC",
+                          "subgroupSize": 32,
+                          "statistics": [
+                            {"name": "Workgroup Threads", "value": "64"},
+                            {"name": "Register Count", "value": "58"},
+                            {"name": "Local Memory Size", "value": "0x10000000A0"},
+                            {"name": "Shared Memory Size", "value": "4992"}
+                          ]
+                        }
+                      ]
+                    }
+                    """);
+            HttpServer rawServer = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+            try {
+                rawServer.createContext("/api/metrics", ex -> {
+                    byte[] body = "{\"latest\":null,\"history\":[],\"hardware\":{\"gpuName\":\"NVIDIA GTX 1070\"}}"
+                            .getBytes(StandardCharsets.UTF_8);
+                    ex.getResponseHeaders().set("Content-Type", "application/json");
+                    ex.sendResponseHeaders(200, body.length);
+                    try (OutputStream out = ex.getResponseBody()) {
+                        out.write(body);
+                    }
+                });
+                rawServer.createContext("/api/shader-isa", ex -> {
+                    byte[] body = isaPayload.get().getBytes(StandardCharsets.UTF_8);
+                    ex.getResponseHeaders().set("Content-Type", "application/json");
+                    ex.sendResponseHeaders(200, body.length);
+                    try (OutputStream out = ex.getResponseBody()) {
+                        out.write(body);
+                    }
+                });
+                rawServer.start();
+                int rawPort = rawServer.getAddress().getPort();
+
+                // Bare filename (outFile.getParent() == null) in tempDir working directory
+                int bareOk = runScriptInDir(javaExe, script, tempDir, rawPort, "live-gpu-bare.md");
+                assertEquals(0, bareOk);
+                Path bareOut = tempDir.resolve("live-gpu-bare.md");
+                assertTrue(Files.isRegularFile(bareOut));
+                String bareMd = Files.readString(bareOut);
+                assertTrue(bareMd.contains("160 / 0"));
+                assertTrue(bareMd.contains("scratch<=160B (NV hi32)"));
+
+                // Exceeding 160 B fallback baseline (0x10000000B0 -> 176 B) must fail with exit 2
+                isaPayload.set("""
+                        {
+                          "archProfile": "sm_61",
+                          "reports": [
+                            {
+                              "passName": "QUAD_SETUP_DYNAMIC",
+                              "subgroupSize": 32,
+                              "statistics": [
+                                {"name": "Register Count", "value": "58"},
+                                {"name": "Local Memory Size", "value": "0x10000000B0"}
+                              ]
+                            }
+                          ]
+                        }
+                        """);
+                Path fallbackFailOut = tempDir.resolve("fallback-fail.md");
+                assertEquals(2, runInProcess(runMethod, rawPort, fallbackFailOut));
+                assertTrue(Files.readString(fallbackFailOut)
+                        .contains("QUAD_SETUP_DYNAMIC spill/scratch=176 B (instr=0) > baseline 160 B"));
+            } finally {
+                rawServer.stop(0);
+            }
         }
     }
 
@@ -201,6 +279,18 @@ class LiveGpuCheckScriptTest {
     private static int runScript(String javaExe, Path script, int port, Path outFile) throws Exception {
         Process p = new ProcessBuilder(
                 javaExe, script.toAbsolutePath().toString(), Integer.toString(port), outFile.toAbsolutePath().toString())
+                .redirectErrorStream(true)
+                .start();
+        p.getInputStream().readAllBytes();
+        assertTrue(p.waitFor(30, TimeUnit.SECONDS), "LiveGpuCheck timed out");
+        return p.exitValue();
+    }
+
+    private static int runScriptInDir(
+            String javaExe, Path script, Path workingDir, int port, String outArg) throws Exception {
+        Process p = new ProcessBuilder(
+                javaExe, script.toAbsolutePath().toString(), Integer.toString(port), outArg)
+                .directory(workingDir.toFile())
                 .redirectErrorStream(true)
                 .start();
         p.getInputStream().readAllBytes();

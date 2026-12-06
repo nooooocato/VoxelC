@@ -195,6 +195,20 @@ public final class GpuOccupancyModel {
 
     /**
      * Computed occupancy breakdown for one kernel configuration on one {@link ArchProfile}.
+     *
+     * @param profile           evaluated GPU architecture profile
+     * @param activeBlocksPerCu resident workgroups (blocks) per SM/CU/subslice
+     * @param activeWarpsPerCu  resident warps/wavefronts per SM/CU/subslice
+     * @param maxWarpsPerCu     hardware maximum warps/wavefronts per SM/CU/subslice
+     * @param occupancyPct      theoretical occupancy percentage ({@code 0..100}, or {@code NaN} if unmodeled)
+     * @param limiter           dominant occupancy limiter ({@code "MaxWarps"}, {@code "LDS"}, {@code "Regs"},
+     *                          {@code "SGPR"}, {@code "MaxBlocks"}, {@code "OverLimit"}, {@code "Unmodeled"},
+     *                          or {@code "Invalid"})
+     * @param blocksByRegs      maximum resident blocks allowed by vector register / GRF usage
+     * @param blocksBySgpr      maximum resident blocks allowed by scalar register usage
+     * @param blocksByLds       maximum resident blocks allowed by shared memory / LDS usage
+     * @param blocksByMaxBlocks hardware maximum resident blocks per SM/CU/subslice
+     * @param blocksByWarps     maximum resident blocks allowed by warp/wavefront slot capacity
      */
     public record OccupancyResult(
             ArchProfile profile,
@@ -330,8 +344,9 @@ public final class GpuOccupancyModel {
 
     /**
      * Resolves an {@link ArchProfile} by architecture id (e.g. {@code "sm_61"}, {@code "gfx1100"},
-     * {@code "xe_hpg"}, {@code "unmodeled"}) or enum name. Blank ids default to {@link #PASCAL_SM61};
-     * unrecognized non-blank ids map to {@link #UNMODELED}.
+     * {@code "xe_hpg"}, {@code "unmodeled"}) or enum name. Blank ids default to
+     * {@link ArchProfile#PASCAL_SM61}; unrecognized non-blank ids map to
+     * {@link ArchProfile#UNMODELED}.
      */
     public static ArchProfile fromId(String id) {
         if (id == null || id.isBlank()) {

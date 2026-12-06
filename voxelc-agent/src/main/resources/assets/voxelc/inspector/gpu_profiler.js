@@ -123,7 +123,9 @@ function escHtml(raw) {
   return String(raw ?? '')
       .replace(/&/g, '&amp;')
       .replace(/</g, '&lt;')
-      .replace(/>/g, '&gt;');
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
 }
 
 /**
@@ -154,12 +156,18 @@ function getPassTimingMs(passName) {
   return typeof v === 'number' && Number.isFinite(v) ? v : null;
 }
 
+/**
+ * Formats a compile-config key-value map as a sorted comma-separated list.
+ * @param {?Object<string, string>} obj
+ * @return {string}
+ */
 function formatCompileMap(obj) {
   if (!obj || typeof obj !== 'object') {
     return '-';
   }
   const entries = Object.entries(obj).sort(([a], [b]) => a.localeCompare(b));
-  return entries.length ? entries.map(([k, v]) => `${k}=${v}`).join(', ') : '-';
+  return entries.length ?
+      entries.map(([k, v]) => `${k}=${v}`).join(', ') : '-';
 }
 
 /**
@@ -429,6 +437,7 @@ function initGpuProfiler() {
 }
 
 export {
+  escHtml,
   getLastCompileConfig,
   initGpuProfiler,
   refreshGpuProfiler,

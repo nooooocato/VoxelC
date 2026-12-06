@@ -9,7 +9,14 @@ import java.nio.file.Path;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
-import java.util.*;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -88,7 +95,9 @@ public final class RepoAtlasIndex {
         for (String mod : MODULES) {
             for (String reportName : List.of("main.xml", "client.xml")) {
                 Path xml = root.resolve(mod).resolve("build/reports/pmd").resolve(reportName);
-                if (!Files.isRegularFile(xml)) continue;
+                if (!Files.isRegularFile(xml)) {
+                    continue;
+                }
                 var doc = dbf.newDocumentBuilder().parse(xml.toFile());
                 NodeList files = doc.getElementsByTagName("file");
                 for (int i = 0; i < files.getLength(); i++) {
@@ -147,11 +156,17 @@ public final class RepoAtlasIndex {
 
     private static void recordCommit(List<String> files, Map<String, Integer> hotspots, Map<String, Integer> pairs) {
         Set<String> uniq = new LinkedHashSet<>(files);
-        for (String f : uniq) hotspots.merge(f, 1, Integer::sum);
-        if (uniq.size() < 2 || uniq.size() > 15) return;
+        for (String f : uniq) {
+            hotspots.merge(f, 1, Integer::sum);
+        }
+        if (uniq.size() < 2 || uniq.size() > 15) {
+            return;
+        }
         List<String> sorted = uniq.stream().sorted().toList();
         for (int i = 0; i < sorted.size(); i++) {
-            for (int j = i + 1; j < sorted.size(); j++) pairs.merge(sorted.get(i) + "||" + sorted.get(j), 1, Integer::sum);
+            for (int j = i + 1; j < sorted.size(); j++) {
+                pairs.merge(sorted.get(i) + "||" + sorted.get(j), 1, Integer::sum);
+            }
         }
     }
 
@@ -199,7 +214,9 @@ public final class RepoAtlasIndex {
     }
 
     private static void appendFirstMatch(StringBuilder sb, Path file, String needle, String label, String suffix) throws Exception {
-        if (!Files.isRegularFile(file)) return;
+        if (!Files.isRegularFile(file)) {
+            return;
+        }
         for (String line : Files.readAllLines(file, StandardCharsets.UTF_8)) {
             if (line.contains(needle)) {
                 sb.append("- **").append(label).append("**: ")

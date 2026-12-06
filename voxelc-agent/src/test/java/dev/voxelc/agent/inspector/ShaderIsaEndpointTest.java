@@ -277,6 +277,42 @@ class ShaderIsaEndpointTest {
         assertTrue(md.contains("**`RESOLVE`** (2.400 ms, VGPR=0, SGPR=-, LDS=0 B, Occ=Timestamp-Only)"));
     }
 
+    @Test
+    void recommendsBandwidthAndCacheCountersForSeedVanillaSolidHotPass() {
+        HardwareSnapshot gtx1070 = new HardwareSnapshot(
+                "NVIDIA GeForce GTX 1070", 0x10DE, "IMR_DISCRETE", "1.4.312",
+                15, 32, 49_152, 8L << 30, true, false, true, true, true,
+                16, 8, 256, 12, 4);
+        PipelineExecutableReport seedReport = new PipelineExecutableReport(
+                "SEED_VANILLA_SOLID", "main", "COMPUTE", 32,
+                List.of(
+                        new ExecutableStatistic("Register Count", "", "UINT64", "28"),
+                        new ExecutableStatistic("Workgroup Threads", "", "UINT64", "64")
+                ), List.of());
+
+        double[] timings = new double[FrameTelemetryRecord.PASS_COUNT];
+        timings[19] = 1.75; // SEED_VANILLA_SOLID
+        FrameTelemetryRecord telemetry = new FrameTelemetryRecord(
+                21L, DebugViewMode.SHADED, 8.33, 1.0, 1 << 19, timings,
+                new int[FrameTelemetryRecord.DIAGNOSTIC_COUNTER_COUNT],
+                1.75, 1.9, 1920, 1080, 40, 64, 0L, true, gtx1070);
+
+        String nvJson = GpuMicroarchAdvisor.toJson(
+                new WebInspectorServer.MetricsSnapshot(telemetry, List.of(telemetry), gtx1070),
+                List.of(seedReport));
+        assertTrue(nvJson.contains("\"passName\":\"SEED_VANILLA_SOLID\""));
+        assertTrue(nvJson.contains("\"recommendedCounters\":[\"l1tex__t_sector_hit_rate\",\"lts__t_sector_hit_rate\""));
+
+        HardwareSnapshot rdna3 = new HardwareSnapshot(
+                "AMD Radeon RX 7900 XTX", 0x1002, "IMR_DISCRETE", "1.3.280",
+                96, 32, 65_536, 24L << 30, true, true, true, true, true,
+                16, 8, 256, 12, 4);
+        String amdJson = GpuMicroarchAdvisor.toJson(
+                new WebInspectorServer.MetricsSnapshot(telemetry, List.of(telemetry), rdna3),
+                List.of(seedReport));
+        assertTrue(amdJson.contains("\"recommendedCounters\":[\"TCC_HIT_sum\",\"TCP_TOTAL_CACHE_ACCESSES_sum\""));
+    }
+
     private static GpuMicroarchAdvisor.PmuRiskSignal findSignal(GpuMicroarchAdvisor.ProfileSnapshot snap, String id) {
         return snap.signals().stream()
                 .filter(s -> id.equals(s.id()))

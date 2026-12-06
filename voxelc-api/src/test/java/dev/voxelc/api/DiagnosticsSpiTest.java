@@ -31,6 +31,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -493,6 +494,126 @@ class DiagnosticsSpiTest {
         adapted.publishCompileConfig(new PipelineCompileConfig("BASELINE_SSBO", Map.of("A", "1"), Map.of()));
         adapted.clearReports();
         assertTrue(((LegacyForeignShaderSink) legacySink).cleared);
+    }
+
+    @Test
+    void foreignAdapterCacheReplacesOnProviderSwapAndClearsOnReset() throws Exception {
+        URL apiCodeLocation = DiagnosticsSpi.class.getProtectionDomain().getCodeSource().getLocation();
+        try (ChildFirstApiClassLoader childCl = new ChildFirstApiClassLoader(
+                new URL[]{apiCodeLocation}, getClass().getClassLoader())) {
+
+            Class<?> fSpi = Class.forName(DiagnosticsSpi.class.getName(), true, childCl);
+            Class<?> fProviderIface = Class.forName(DiagnosticsProvider.class.getName(), true, childCl);
+            Class<?> fSinkIface = Class.forName(TelemetrySink.class.getName(), true, childCl);
+            Class<?> fHudIface = Class.forName(DetailedHudProvider.class.getName(), true, childCl);
+            Class<?> fReaderIface = Class.forName(GpuDiagnosticsReader.class.getName(), true, childCl);
+            Class<?> fHostIface = Class.forName(ControlHostBridge.class.getName(), true, childCl);
+            Class<?> fShaderSinkIface = Class.forName(ShaderInspectionSink.class.getName(), true, childCl);
+            Class<?> fModeEnum = Class.forName(DebugViewMode.class.getName(), true, childCl);
+
+            Object fSink1 = Proxy.newProxyInstance(childCl, new Class<?>[]{fSinkIface}, (_, m, _) ->
+                    "isEnabled".equals(m.getName()) ? true : null);
+            Object fSink2 = Proxy.newProxyInstance(childCl, new Class<?>[]{fSinkIface}, (_, m, _) ->
+                    "isEnabled".equals(m.getName()) ? true : null);
+            Object fHud1 = Proxy.newProxyInstance(childCl, new Class<?>[]{fHudIface}, (_, m, _) -> switch (m.getName()) {
+                case "isAvailable" -> true;
+                case "buildDetailedLines" -> List.of("hud-1");
+                default -> null;
+            });
+            Object fHud2 = Proxy.newProxyInstance(childCl, new Class<?>[]{fHudIface}, (_, m, _) -> switch (m.getName()) {
+                case "isAvailable" -> true;
+                case "buildDetailedLines" -> List.of("hud-2");
+                default -> null;
+            });
+            Object fReader1 = Proxy.newProxyInstance(childCl, new Class<?>[]{fReaderIface}, (_, m, _) ->
+                    "isAvailable".equals(m.getName()) ? true : 0);
+            Object fReader2 = Proxy.newProxyInstance(childCl, new Class<?>[]{fReaderIface}, (_, m, _) ->
+                    "isAvailable".equals(m.getName()) ? true : 0);
+            Object fShader1 = Proxy.newProxyInstance(childCl, new Class<?>[]{fShaderSinkIface}, (_, _, _) -> null);
+            Object fShader2 = Proxy.newProxyInstance(childCl, new Class<?>[]{fShaderSinkIface}, (_, _, _) -> null);
+            Object fHost1 = Proxy.newProxyInstance(childCl, new Class<?>[]{fHostIface}, (_, m, _) ->
+                    "viewMode".equals(m.getName())
+                            ? Enum.valueOf(fModeEnum.asSubclass(Enum.class), DebugViewMode.SHADED.name())
+                            : null);
+            Object fHost2 = Proxy.newProxyInstance(childCl, new Class<?>[]{fHostIface}, (_, m, _) ->
+                    "viewMode".equals(m.getName())
+                            ? Enum.valueOf(fModeEnum.asSubclass(Enum.class), DebugViewMode.WIREFRAME.name())
+                            : null);
+
+            Object fProvider1 = Proxy.newProxyInstance(childCl, new Class<?>[]{fProviderIface}, (_, m, _) -> switch (m.getName()) {
+                case "providerId" -> "provider-1";
+                case "telemetrySink" -> fSink1;
+                case "detailedHudProvider" -> fHud1;
+                case "gpuDiagnosticsReader" -> fReader1;
+                case "shaderInspectionSink" -> fShader1;
+                case "shaderIsaInspectionEnabled" -> true;
+                default -> null;
+            });
+            Object fProvider2 = Proxy.newProxyInstance(childCl, new Class<?>[]{fProviderIface}, (_, m, _) -> switch (m.getName()) {
+                case "providerId" -> "provider-2";
+                case "telemetrySink" -> fSink2;
+                case "detailedHudProvider" -> fHud2;
+                case "gpuDiagnosticsReader" -> fReader2;
+                case "shaderInspectionSink" -> fShader2;
+                case "shaderIsaInspectionEnabled" -> true;
+                default -> null;
+            });
+
+            Method regHost = fSpi.getMethod("registerControlHost", fHostIface);
+            Method regProv = fSpi.getMethod("registerProvider", fProviderIface);
+
+            regHost.invoke(null, fHost1);
+            regProv.invoke(null, fProvider1);
+
+            TelemetrySink sink1 = DiagnosticsSpi.telemetrySink();
+            DetailedHudProvider hud1 = DiagnosticsSpi.detailedHudProvider();
+            GpuDiagnosticsReader reader1 = DiagnosticsSpi.gpuDiagnosticsReader();
+            ControlHostBridge host1 = DiagnosticsSpi.controlHostBridge();
+            ShaderInspectionSink shader1 = DiagnosticsSpi.shaderInspectionSink();
+
+            assertSame(sink1, DiagnosticsSpi.telemetrySink());
+            assertSame(hud1, DiagnosticsSpi.detailedHudProvider());
+            assertSame(reader1, DiagnosticsSpi.gpuDiagnosticsReader());
+            assertSame(host1, DiagnosticsSpi.controlHostBridge());
+            assertSame(shader1, DiagnosticsSpi.shaderInspectionSink());
+            assertEquals(List.of("hud-1"), hud1.buildDetailedLines());
+            assertEquals(DebugViewMode.SHADED, host1.viewMode());
+
+            // Replacing foreign adapters must immediately return fresh proxies bound to the new sources
+            regHost.invoke(null, fHost2);
+            regProv.invoke(null, fProvider2);
+
+            TelemetrySink sink2 = DiagnosticsSpi.telemetrySink();
+            DetailedHudProvider hud2 = DiagnosticsSpi.detailedHudProvider();
+            GpuDiagnosticsReader reader2 = DiagnosticsSpi.gpuDiagnosticsReader();
+            ControlHostBridge host2 = DiagnosticsSpi.controlHostBridge();
+            ShaderInspectionSink shader2 = DiagnosticsSpi.shaderInspectionSink();
+
+            assertNotSame(sink1, sink2);
+            assertNotSame(hud1, hud2);
+            assertNotSame(reader1, reader2);
+            assertNotSame(host1, host2);
+            assertNotSame(shader1, shader2);
+            assertEquals(List.of("hud-2"), hud2.buildDetailedLines());
+            assertEquals(DebugViewMode.WIREFRAME, host2.viewMode());
+
+            // Reset must clear cached proxies so re-registering fProvider2/fHost2 creates new proxies
+            DiagnosticsSpi.reset();
+            assertSame(TelemetrySink.NO_OP, DiagnosticsSpi.telemetrySink());
+            assertSame(DetailedHudProvider.NO_OP, DiagnosticsSpi.detailedHudProvider());
+            assertSame(GpuDiagnosticsReader.NO_OP, DiagnosticsSpi.gpuDiagnosticsReader());
+            assertSame(ControlHostBridge.NO_OP, DiagnosticsSpi.controlHostBridge());
+            assertSame(ShaderInspectionSink.NO_OP, DiagnosticsSpi.shaderInspectionSink());
+
+            regHost.invoke(null, fHost2);
+            regProv.invoke(null, fProvider2);
+
+            assertNotSame(sink2, DiagnosticsSpi.telemetrySink());
+            assertNotSame(hud2, DiagnosticsSpi.detailedHudProvider());
+            assertNotSame(reader2, DiagnosticsSpi.gpuDiagnosticsReader());
+            assertNotSame(host2, DiagnosticsSpi.controlHostBridge());
+            assertNotSame(shader2, DiagnosticsSpi.shaderInspectionSink());
+        }
     }
 
     public static final class LegacyForeignShaderSink {

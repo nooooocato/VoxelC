@@ -7,11 +7,13 @@
 ## Highlights
 
 - **Hybrid Nanite + Larrabee Software Rasterizer**: Unified 64-bit `visBuffer`, in-place micro-quad direct scatter with Read-Before-Atomic Early-Z, 32×32 compute tile rasterization with automatic **Split Heavy Tiles**, 16×16 **`CutoutAlphaMask`** zero-texture-fetch cutout testing, and **Deferred-Shading 4-Layer K-Buffer** translucency with current-frame exact Hi-Z culling.
-- **Shader Pack Extensibility**: Programmable 9-stage **RenderGraph** supporting Path A (V-Buffer Direct), Path B (on-demand G-Buffer Deferred), Path C (Tiled Forward+), custom pass hooks, `custom_colortex0..7`, Vulkan 1.2 bindless textures, and atomic hot-reload (`F9`).
-- **Modular 4-Module Architecture**:
-  - `voxelc-api` — Public SPI contracts and zero-allocation no-op defaults (JDK 25 only).
+- **Shader Pack Extensibility**: Programmable 10-stage **RenderGraph** (including `HIZ_PHASE2`) supporting Path A (V-Buffer Direct), Path B (on-demand G-Buffer Deferred), Path C (Tiled Forward+), custom pass hooks, `custom_colortex0..7`, Vulkan 1.2 bindless textures (`set=2`, with Set 1 push descriptors), and atomic hot-reload (`F9`).
+- **Modular 6-Module Architecture**:
+  - `voxelc-api` — Public SPI contracts, internal 4-Port interfaces, immutable value contracts, and zero-allocation no-op defaults (JDK 25 only).
+  - `voxelc-texture` — Stateless offline KTX2 + Basis Universal (`lwjgl-ktx`) texture encoding, coverage-preserving mipmap/macro-block baking, and persistent pack-scoped disk cache.
+  - `voxelc-shader-compiler` — Pure Vulkan-free Slang compilation (`io.github.refux:slang-java`), virtual overlays, disk cache, and offline SPIR-V inspection.
   - `voxelc-core` — Pure Vulkan + Slang compute rendering engine with zero Minecraft imports.
-  - `voxelc-adapter` — Fabric mod entrypoint, consolidated Mixin adapter ports, F7–F10 controls, compact F3 HUD, and vanilla fallback.
+  - `voxelc-adapter` — Fabric mod entrypoint, consolidated Mixin adapter behind `ClientFrameLifecycleBridge` and the 4-Port boundary (`HostGraphicsPort` / `VulkanHostGraphicsPort`), F7–F10 controls, compact F3 HUD, and vanilla fallback.
   - `voxelc-agent` — Optional standalone `-javaagent` JAR providing Java 25 Class-File API probes, `ScopedValue` sampling, FFM GPU diagnostics, and an embedded Web Inspector (`127.0.0.1:26300`) with zero overhead when detached.
 
 ## Requirements

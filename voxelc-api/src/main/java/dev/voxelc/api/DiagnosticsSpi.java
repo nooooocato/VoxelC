@@ -202,6 +202,7 @@ public final class DiagnosticsSpi {
             state.remove(DiagnosticsSpiBridge.KEY_SHADER_ISA_ENABLED);
             state.remove(DiagnosticsSpiBridge.KEY_SHADER_INSPECTION_SINK);
             state.remove(DiagnosticsSpiBridge.KEY_CONTROL_HOST);
+            DiagnosticsSpiBridge.clearCaches();
             if (previous != null) {
                 DiagnosticsSpiBridge.invokeLifecycleDetach(previous);
             }

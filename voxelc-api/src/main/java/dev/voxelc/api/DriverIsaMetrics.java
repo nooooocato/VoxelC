@@ -10,6 +10,19 @@ import java.util.Set;
  * supporting NVIDIA ({@code Register Count}, low-32-bit {@code Local Memory Size}), AMD
  * ({@code VGPRs}, {@code SGPRs}, {@code Scratch}), and Intel ({@code GRF}, {@code SIMD/Dispatch width},
  * {@code Spill/Fill count}).
+ *
+ * @param passName                 canonical compute pass name
+ * @param subgroupSize             driver-reported subgroup/wave/SIMD width ({@code 0} if unknown)
+ * @param workgroupThreads         workgroup thread count (falls back to pass defaults if omitted)
+ * @param vgprs                    vector registers or GRFs allocated per thread/lane
+ * @param sgprs                    scalar registers allocated per wavefront (AMD; {@code 0} otherwise)
+ * @param sharedMemoryBytes        workgroup shared memory / LDS / SLM usage in bytes
+ * @param explicitSpillBytes       explicit driver-reported spill or scratch bytes
+ * @param spillInstructionCount    explicit driver-reported spill/fill instruction count
+ * @param localMemoryBytes         decoded low-32-bit local memory size in bytes
+ * @param localMemoryFlaggedHigh32 whether NVIDIA driver set high-32-bit metadata flags on local memory
+ * @param stackSizeBytes           driver-reported per-thread stack size in bytes
+ * @param binarySizeBytes          compiled executable ISA binary/code size in bytes
  */
 public record DriverIsaMetrics(
         String passName,

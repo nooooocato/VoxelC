@@ -21,7 +21,6 @@ public final class VoxelCAgent {
 
     private static final String EMBEDDED_API_JAR_RESOURCE = "/META-INF/voxelc/voxelc-api.jar";
     private static final String DIAGNOSTICS_SPI_CLASS = "dev.voxelc.api.DiagnosticsSpi";
-    private static final String PROBE_RUNTIME_CLASS = "dev.voxelc.agent.ProbeRuntime";
 
     private VoxelCAgent() {
     }
@@ -60,20 +59,6 @@ public final class VoxelCAgent {
             instrumentation.appendToBootstrapClassLoaderSearch(new JarFile(tempJar.toFile()));
         } catch (IOException e) {
             System.err.println("[VoxelC-Agent] Failed to append voxelc-api to bootstrap classloader: " + e);
-        }
-    }
-
-    private static void ensureAgentOnBootstrapClassLoader(Instrumentation instrumentation) {
-        if (instrumentation == null || isClassOnBootstrap(PROBE_RUNTIME_CLASS)) {
-            return;
-        }
-        try {
-            var codeSource = VoxelCAgent.class.getProtectionDomain().getCodeSource();
-            if (codeSource != null && codeSource.getLocation() != null) {
-                appendJarToBootstrap(instrumentation, Path.of(codeSource.getLocation().toURI()));
-            }
-        } catch (Exception e) {
-            System.err.println("[VoxelC-Agent] Failed to append voxelc-agent to bootstrap classloader: " + e);
         }
     }
 

@@ -28,7 +28,7 @@ import java.util.function.Predicate;
  */
 public final class VoxelCBytecodeProbeTransformer implements ClassFileTransformer {
 
-    private static final ClassDesc CD_ProbeRuntime = ClassDesc.of("dev.voxelc.api", "ProbeHooks");
+    private static final ClassDesc CD_ProbeHooks = ClassDesc.of("dev.voxelc.api", "ProbeHooks");
     private static final MethodTypeDesc MTD_OnMethodEnter =
             MethodTypeDesc.of(ConstantDescs.CD_long, ConstantDescs.CD_String);
     private static final MethodTypeDesc MTD_OnMethodExit =
@@ -98,7 +98,7 @@ public final class VoxelCBytecodeProbeTransformer implements ClassFileTransforme
         if (className == null || classfileBuffer == null) {
             return null;
         }
-        if (loader != null && loader.getResource("dev/voxelc/agent/ProbeRuntime.class") == null) {
+        if (loader != null && loader.getResource("dev/voxelc/api/ProbeHooks.class") == null) {
             return null;
         }
         String binaryName = className.replace('/', '.');
@@ -154,7 +154,7 @@ public final class VoxelCBytecodeProbeTransformer implements ClassFileTransforme
             public void atStart(CodeBuilder builder) {
                 startNanosSlot = builder.allocateLocal(TypeKind.LONG);
                 builder.ldc(probeId);
-                builder.invokestatic(CD_ProbeRuntime, "onMethodEnter", MTD_OnMethodEnter);
+                builder.invokestatic(CD_ProbeHooks, "onMethodEnter", MTD_OnMethodEnter);
                 builder.lstore(startNanosSlot);
             }
 
@@ -163,7 +163,7 @@ public final class VoxelCBytecodeProbeTransformer implements ClassFileTransforme
                 if (element instanceof ReturnInstruction || element instanceof ThrowInstruction) {
                     builder.ldc(probeId);
                     builder.lload(startNanosSlot);
-                    builder.invokestatic(CD_ProbeRuntime, "onMethodExit", MTD_OnMethodExit);
+                    builder.invokestatic(CD_ProbeHooks, "onMethodExit", MTD_OnMethodExit);
                 }
                 builder.with(element);
             }

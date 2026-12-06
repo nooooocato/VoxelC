@@ -532,7 +532,8 @@ public final class GpuMicroarchAdvisor {
         boolean isAmd = isAmdVendor(hw);
         String upper = passName.toUpperCase(Locale.ROOT);
         if (upper.contains("BLIT") || upper.contains("SKY")
-                || upper.contains("RESOLVE") || upper.contains("TRANSFER")) {
+                || upper.contains("RESOLVE") || upper.contains("TRANSFER")
+                || upper.contains("SEED")) {
             return isAmd
                     ? List.of("TCC_HIT_sum", "TCP_TOTAL_CACHE_ACCESSES_sum", "SQ_INSTS_TEX", "SQ_WAVES")
                     : List.of("l1tex__t_sector_hit_rate", "lts__t_sector_hit_rate",

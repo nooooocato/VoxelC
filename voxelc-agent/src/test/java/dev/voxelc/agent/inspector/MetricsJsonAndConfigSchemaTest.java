@@ -82,6 +82,19 @@ class MetricsJsonAndConfigSchemaTest {
         assertTrue(noOccJson.contains("\"heaviestTileId\":null"));
         assertTrue(noOccJson.contains("\"rasterSharedAtomics\":null"));
         assertTrue(noOccJson.contains("\"subblockSlotsTested\":null"));
+
+        // Non-finite measured pass timings (NaN / Inf) must serialize as null rather than 0
+        double[] nonFiniteTimings = new double[FrameTelemetryRecord.PASS_COUNT];
+        nonFiniteTimings[0] = Double.NaN;
+        nonFiniteTimings[1] = Double.POSITIVE_INFINITY;
+        nonFiniteTimings[2] = 0.75;
+        FrameTelemetryRecord nanMeasuredFrame = new FrameTelemetryRecord(
+                13L, DebugViewMode.SHADED, 8.33, 1.0,
+                (1 << 0) | (1 << 1) | (1 << 2), nonFiniteTimings, counters, 0.75, 1.0,
+                1920, 1080, 100, 128, 0L, true, HardwareSnapshot.UNKNOWN
+        );
+        String nanJson = MetricsJsonSerializer.serializeSample(nanMeasuredFrame);
+        assertTrue(nanJson.contains("\"passTimingsMs\":[null,null,0.75,null,"));
     }
 
     @Test

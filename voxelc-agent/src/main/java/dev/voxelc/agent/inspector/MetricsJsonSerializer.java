@@ -156,7 +156,8 @@ public final class MetricsJsonSerializer {
             if (i > 0) {
                 sb.append(',');
             }
-            sb.append(r.isPassMeasured(i) ? formatFloat(r.passTimingMs(i)) : "null");
+            double timing = r.passTimingMs(i);
+            sb.append(r.isPassMeasured(i) && Double.isFinite(timing) ? formatFloat(timing) : "null");
         }
         sb.append(']');
 

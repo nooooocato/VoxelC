@@ -24,18 +24,24 @@ final class DiagnosticsSpiBridge {
     static final String KEY_SHADER_INSPECTION_SINK = "shaderInspectionSink";
     static final String KEY_CONTROL_HOST = "controlHostBridge";
 
-    private static volatile Object cachedSinkSource;
-    private static volatile TelemetrySink cachedSinkProxy;
-    private static volatile Object cachedHudSource;
-    private static volatile DetailedHudProvider cachedHudProxy;
-    private static volatile Object cachedReaderSource;
-    private static volatile GpuDiagnosticsReader cachedReaderProxy;
-    private static volatile Object cachedHostSource;
-    private static volatile ControlHostBridge cachedHostProxy;
-    private static volatile Object cachedShaderSinkSource;
-    private static volatile ShaderInspectionSink cachedShaderSinkProxy;
+    private record CachedAdapter<T>(Object source, T proxy) {
+    }
+
+    private static volatile CachedAdapter<TelemetrySink> cachedSink;
+    private static volatile CachedAdapter<DetailedHudProvider> cachedHud;
+    private static volatile CachedAdapter<GpuDiagnosticsReader> cachedReader;
+    private static volatile CachedAdapter<ControlHostBridge> cachedHost;
+    private static volatile CachedAdapter<ShaderInspectionSink> cachedShaderSink;
 
     private DiagnosticsSpiBridge() {
+    }
+
+    static void clearCaches() {
+        cachedSink = null;
+        cachedHud = null;
+        cachedReader = null;
+        cachedHost = null;
+        cachedShaderSink = null;
     }
 
     @SuppressWarnings("unchecked")
@@ -63,12 +69,12 @@ final class DiagnosticsSpiBridge {
         if (raw instanceof TelemetrySink local) {
             return local;
         }
-        if (raw == cachedSinkSource && cachedSinkProxy != null) {
-            return cachedSinkProxy;
+        CachedAdapter<TelemetrySink> cached = cachedSink;
+        if (cached != null && cached.source() == raw) {
+            return cached.proxy();
         }
         TelemetrySink proxy = new ForeignTelemetrySink(raw);
-        cachedSinkSource = raw;
-        cachedSinkProxy = proxy;
+        cachedSink = new CachedAdapter<>(raw, proxy);
         return proxy;
     }
 
@@ -79,12 +85,12 @@ final class DiagnosticsSpiBridge {
         if (raw instanceof DetailedHudProvider local) {
             return local;
         }
-        if (raw == cachedHudSource && cachedHudProxy != null) {
-            return cachedHudProxy;
+        CachedAdapter<DetailedHudProvider> cached = cachedHud;
+        if (cached != null && cached.source() == raw) {
+            return cached.proxy();
         }
         DetailedHudProvider proxy = new ForeignDetailedHudProvider(raw);
-        cachedHudSource = raw;
-        cachedHudProxy = proxy;
+        cachedHud = new CachedAdapter<>(raw, proxy);
         return proxy;
     }
 
@@ -95,12 +101,12 @@ final class DiagnosticsSpiBridge {
         if (raw instanceof GpuDiagnosticsReader local) {
             return local;
         }
-        if (raw == cachedReaderSource && cachedReaderProxy != null) {
-            return cachedReaderProxy;
+        CachedAdapter<GpuDiagnosticsReader> cached = cachedReader;
+        if (cached != null && cached.source() == raw) {
+            return cached.proxy();
         }
         GpuDiagnosticsReader proxy = new ForeignGpuReader(raw);
-        cachedReaderSource = raw;
-        cachedReaderProxy = proxy;
+        cachedReader = new CachedAdapter<>(raw, proxy);
         return proxy;
     }
 
@@ -111,12 +117,12 @@ final class DiagnosticsSpiBridge {
         if (raw instanceof ControlHostBridge local) {
             return local;
         }
-        if (raw == cachedHostSource && cachedHostProxy != null) {
-            return cachedHostProxy;
+        CachedAdapter<ControlHostBridge> cached = cachedHost;
+        if (cached != null && cached.source() == raw) {
+            return cached.proxy();
         }
         ControlHostBridge proxy = new ForeignControlHostBridge(raw);
-        cachedHostSource = raw;
-        cachedHostProxy = proxy;
+        cachedHost = new CachedAdapter<>(raw, proxy);
         return proxy;
     }
 
@@ -127,12 +133,12 @@ final class DiagnosticsSpiBridge {
         if (raw instanceof ShaderInspectionSink local) {
             return local;
         }
-        if (raw == cachedShaderSinkSource && cachedShaderSinkProxy != null) {
-            return cachedShaderSinkProxy;
+        CachedAdapter<ShaderInspectionSink> cached = cachedShaderSink;
+        if (cached != null && cached.source() == raw) {
+            return cached.proxy();
         }
         ShaderInspectionSink proxy = new ForeignShaderInspectionSink(raw);
-        cachedShaderSinkSource = raw;
-        cachedShaderSinkProxy = proxy;
+        cachedShaderSink = new CachedAdapter<>(raw, proxy);
         return proxy;
     }
 

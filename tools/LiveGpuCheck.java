@@ -59,7 +59,7 @@ public final class LiveGpuCheck {
     private static final Map<String, Long> PASCAL_SM61_LOCAL_MEMORY = Map.of(
             "BLIT_VOXEL", 16L,
             "QUAD_SETUP", 96L,
-            "QUAD_SETUP_DYNAMIC", 144L,
+            "QUAD_SETUP_DYNAMIC", 160L,
             "QUAD_SETUP_GENERAL", 160L
     );
 
@@ -94,7 +94,9 @@ public final class LiveGpuCheck {
         if (positional.size() > 1) {
             outFile = Path.of(positional.get(1));
         }
-        Files.createDirectories(outFile.getParent());
+        if (outFile.getParent() != null) {
+            Files.createDirectories(outFile.getParent());
+        }
 
         HttpClient client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(3)).build();
         String metricsJson;
@@ -449,11 +451,21 @@ public final class LiveGpuCheck {
     }
 
     private static long parseUnsignedLongOrZero(String raw) {
+        if (raw == null) {
+            return 0L;
+        }
+        String trimmed = raw.trim();
+        if (trimmed.isEmpty()) {
+            return 0L;
+        }
         try {
-            return Long.parseUnsignedLong(raw.trim());
+            if (trimmed.startsWith("0x") || trimmed.startsWith("0X")) {
+                return Long.parseUnsignedLong(trimmed.substring(2), 16);
+            }
+            return Long.parseUnsignedLong(trimmed);
         } catch (NumberFormatException _) {
             try {
-                return (long) Double.parseDouble(raw.trim());
+                return (long) Double.parseDouble(trimmed);
             } catch (NumberFormatException _) {
                 return 0L;
             }

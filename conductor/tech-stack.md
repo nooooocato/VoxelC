@@ -17,14 +17,22 @@
 - **Mod Loader**: Fabric Loader `0.20.1`
 - **Build Plugin**: Fabric Loom `1.19-SNAPSHOT` (`splitEnvironmentSourceSets()`)
 - **Fabric API**: `0.166.2+26.3`
-- **Vulkan Integration**: Renderpearl backend (unwrapped via consolidated `VulkanBackendPort` Mixins)
+- **Vulkan Integration**: Renderpearl backend (unwrapped via consolidated `ClientFrameLifecycleBridge` Mixins and `HostGraphicsPort` / `VulkanHostGraphicsPort` in `dev.voxelc.adapter.backend.vulkan`)
+
+## Texture Pipeline (`voxelc-texture`)
+- **Compression & Container**: KTX2 + Basis Universal via `org.lwjgl:lwjgl-ktx:3.4.3` (wrapping Khronos `libktx` for `UASTC`/`ETC1S` encode and multi-platform BC7/BC4/ASTC/EAC/RGBA8 transcode) + `org.lwjgl:lwjgl:3.4.3`
+- **Logging**: SLF4J (zero Vulkan, VMA, JOML, Minecraft, or Fabric dependencies)
+
+## Shader Compiler (`voxelc-shader-compiler`)
+- **Shader Language & Compiler**: Slang runtime compilation via `io.github.refux:slang-java:0.0.12` (natives per platform, including `windows-x86_64`, strictly confined to `dev.voxelc.compiler.backend.refux`) targeting SPIR-V `1.5` (compute passes) and GLSL `460` (fullscreen hardware resolve)
+- **Logging**: SLF4J (zero Vulkan, LWJGL, JOML, Minecraft, or Fabric dependencies)
 
 ## Graphics & Compute Pipeline (`voxelc-core`)
 - **Graphics API**: Vulkan `1.2+`
   - Mandatory features: `shaderInt64`, `shaderBufferInt64Atomics`
-  - Optional features: `shaderSharedInt64Atomics`, `VK_EXT_descriptor_indexing` (bindless `set=1`), `VK_EXT_subgroup_size_control` (or VK 1.3), `VK_KHR_synchronization2` (or VK 1.3), `VK_EXT_memory_budget`
-- **Native Bindings & Math**: LWJGL `3.4.3` (Vulkan, VMA, OpenCL `org.lwjgl:lwjgl-opencl:3.4.3`, KTX2/Basis Universal `org.lwjgl:lwjgl-ktx:3.4.3` wrapping Khronos `libktx` for UASTC/ETC1S encode and multi-platform BC7/BC4/ASTC/EAC/RGBA8 transcode), JOML
-- **Shader Language & Compiler**: Slang runtime compilation via `io.github.refux:slang-java:0.0.12` (natives per platform, including `windows-x86_64`) targeting SPIR-V `1.5` (compute passes) and GLSL `460` (fullscreen hardware resolve)
+  - Optional features: `shaderSharedInt64Atomics`, `VK_EXT_descriptor_indexing` (bindless `set=2`, paired with Set 1 push descriptors), `VK_EXT_subgroup_size_control` (or VK 1.3), `VK_KHR_synchronization2` (or VK 1.3), `VK_EXT_memory_budget`
+- **RenderGraph**: 10 ordered stages (`PREPARE` → `PRESENT_RESOLVE`, including `HIZ_PHASE2`)
+- **Native Bindings & Math**: LWJGL `3.4.3` (Vulkan, VMA, OpenCL `org.lwjgl:lwjgl-opencl:3.4.3`), JOML
 - **Logging**: SLF4J
 
 ## Diagnostics Agent (`voxelc-agent`)

@@ -47,6 +47,7 @@ public final class ClientAutomationController implements AutomationHostBridge, A
     private final BookmarkStore bookmarkStore;
     private final TickTraceRecorder traceRecorder;
     private final TickTracePlayer tracePlayer;
+    private final ClientCaptureService captureService;
     private final AutomationActionDispatcher actionDispatcher;
 
     private IntegratedServer lastStabilizedAutoTestServer;
@@ -109,6 +110,8 @@ public final class ClientAutomationController implements AutomationHostBridge, A
                 steadyCoordinator.markWorldMutated();
             }
         });
+        this.captureService = new ClientCaptureService(
+                gameDir, this.controlController, this.framePipeline, this.steadyCoordinator, this.vvlTracker);
         this.actionDispatcher = new AutomationActionDispatcher(this);
     }
 
@@ -135,6 +138,11 @@ public final class ClientAutomationController implements AutomationHostBridge, A
     /** @return deterministic 5-station render testbench builder. */
     public RenderTestbenchBuilder testbenchBuilder() {
         return testbenchBuilder;
+    }
+
+    /** @return cold-path capture and visual diff service. */
+    public ClientCaptureService captureService() {
+        return captureService;
     }
 
     /** @return persistent scene bookmark store. */

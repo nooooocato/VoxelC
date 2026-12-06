@@ -37,6 +37,7 @@ final class AutomationActionDispatcher {
             case AutomationHostBridge.ACTION_TRACES -> handleTraces(req);
             case AutomationHostBridge.ACTION_TESTBENCH -> handleTestbench(req);
             case AutomationHostBridge.ACTION_ROLLBACK -> handleRollback();
+            case AutomationHostBridge.ACTION_CAPTURE_RUN -> host.captureService().handleCaptureRun(req);
             default -> CompletableFuture.completedFuture(
                     errorResponse("UNSUPPORTED_ACTION", "Unknown automation action: " + action));
         };

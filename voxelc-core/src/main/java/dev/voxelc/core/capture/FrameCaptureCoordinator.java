@@ -4,6 +4,8 @@ import dev.voxelc.core.rendergraph.ComputeOutputTarget;
 import dev.voxelc.core.rendergraph.RenderGraphExecutor;
 import dev.voxelc.core.rendergraph.resource.ViewportSizing;
 import dev.voxelc.core.vulkan.runtime.VmaVulkanRuntime;
+import java.io.IOException;
+import java.nio.file.Path;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.List;
@@ -234,6 +236,17 @@ public final class FrameCaptureCoordinator implements AutoCloseable {
             inFlightSessions.add(session);
             hasInFlight = true;
         }
+    }
+
+    /** Allocates a bounded scratch directory under {@code directoryManager} and decodes {@code snapshot} into it. */
+    public static PassArtifactDecoder.ArtifactManifest writeArtifactsToDirectory(
+            CaptureSnapshot snapshot,
+            CaptureDirectoryManager directoryManager
+    ) throws IOException {
+        Objects.requireNonNull(snapshot, "snapshot");
+        Objects.requireNonNull(directoryManager, "directoryManager");
+        Path dir = directoryManager.allocateCaptureDirectory(snapshot.label());
+        return PassArtifactDecoder.writeArtifacts(snapshot, dir);
     }
 
     @Override

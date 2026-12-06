@@ -17,6 +17,11 @@ import dev.voxelc.compiler.api.ShaderCompilerBackend;
 import dev.voxelc.compiler.api.ShaderStage;
 import dev.voxelc.compiler.api.VirtualShaderOverlay;
 import dev.voxelc.testutil.SharedTestShaderCompiler;
+import dev.voxelc.core.capture.CaptureRequest;
+import dev.voxelc.core.capture.CaptureSnapshot;
+import dev.voxelc.core.capture.CaptureStage;
+import dev.voxelc.core.capture.FrameCaptureCoordinator;
+import dev.voxelc.core.capture.PassArtifactDecoder;
 import dev.voxelc.core.hardware.AdaptiveParameterSolver;
 import dev.voxelc.core.hardware.BackendProfile;
 import dev.voxelc.core.hardware.CapabilityEvaluator;
@@ -524,34 +529,58 @@ final class HeadlessVulkanGpuSmokeTest {
         VulkanFrameExecutor.PassTimestampSink ts1 = (pass, isStart) -> writePassTimestamp(cmd, queryPool, 1L, pass, isStart);
         ComputeOutputTarget steadyTarget = vr.toComputeOutputTarget(
                 true, ComputeOutputTarget.ColorPrecision.LDR_RGBA8);
-        VulkanFrameExecutor.recordFrame(FrameDispatchRequest.builder()
-                .cmd(cmd).pipelines(pipelineSet).runtime(runtime).mode(DebugViewMode.SHADED)
-                .activeSectionSlots(0)
-                .uniforms(frameBytes, shadingBytes, skyBytes)
-                .externalTextures(dummyExt)
-                .dynamicStream(new FrameDispatchRequest.DynamicStreamInput(dynBuf.buffer(), 0, 0, false))
-                .outputTarget(steadyTarget)
-                .strategies(strategies)
-                .timestampSink(ts1)
-                .build());
 
-        frameBytes.putInt(FrameUniformsLayout.OFFSET_HIZ_PARAMS, 0);
-        frameBytes.rewind();
-        shadingBytes.rewind();
-        VulkanFrameExecutor.recordHandSubFrame(HandSubFrameRequest.builder()
-                .cmd(cmd).pipelines(pipelineSet).runtime(runtime).mode(DebugViewMode.SHADED)
-                .uniforms(frameBytes, shadingBytes)
-                .externalTextures(dummyExt)
-                .dynamicStream(dynBuf.buffer(), 0, 1)
-                .outputTarget(steadyTarget)
-                .strategies(strategies)
-                .timestampSink(ts1)
-                .build());
+        // Cold-path STAGE_STRIP World+Hand capture on Frame 1 under VVL + VMA zero-leak audit
+        try (FrameCaptureCoordinator captureCoord = FrameCaptureCoordinator.forVmaAllocator(runtime.allocatorHandle())) {
+            var captureFuture = captureCoord.armCapture(CaptureRequest.stageStrip("gpu-smoke-frame1", true));
+            captureCoord.beginWorldFrame(1L, cmd, runtime, vr.sizing(), steadyTarget);
+            VulkanFrameExecutor.recordFrame(FrameDispatchRequest.builder()
+                    .cmd(cmd).pipelines(pipelineSet).runtime(runtime).mode(DebugViewMode.SHADED)
+                    .activeSectionSlots(0)
+                    .uniforms(frameBytes, shadingBytes, skyBytes)
+                    .externalTextures(dummyExt)
+                    .dynamicStream(new FrameDispatchRequest.DynamicStreamInput(dynBuf.buffer(), 0, 0, false))
+                    .outputTarget(steadyTarget)
+                    .strategies(strategies)
+                    .timestampSink(ts1)
+                    .build());
+            captureCoord.endWorldFrame(1L, runtime);
 
-        VK10.vkCmdWriteTimestamp(cmd, VK10.VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, queryPool,
-                VulkanTimestampProfiler.endQueryIndex(1L, GpuPassId.FRAME_SPAN));
-        assertEquals(VK10.VK_SUCCESS, VK10.vkEndCommandBuffer(cmd));
-        submitAndWait(queue, cmd, fence, stack);
+            frameBytes.putInt(FrameUniformsLayout.OFFSET_HIZ_PARAMS, 0);
+            frameBytes.rewind();
+            shadingBytes.rewind();
+            captureCoord.beginHandSubFrame(1L, cmd, runtime, vr.sizing(), steadyTarget);
+            VulkanFrameExecutor.recordHandSubFrame(HandSubFrameRequest.builder()
+                    .cmd(cmd).pipelines(pipelineSet).runtime(runtime).mode(DebugViewMode.SHADED)
+                    .uniforms(frameBytes, shadingBytes)
+                    .externalTextures(dummyExt)
+                    .dynamicStream(dynBuf.buffer(), 0, 1)
+                    .outputTarget(steadyTarget)
+                    .strategies(strategies)
+                    .timestampSink(ts1)
+                    .build());
+            captureCoord.endHandSubFrame(1L, runtime);
+
+            VK10.vkCmdWriteTimestamp(cmd, VK10.VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, queryPool,
+                    VulkanTimestampProfiler.endQueryIndex(1L, GpuPassId.FRAME_SPAN));
+            assertEquals(VK10.VK_SUCCESS, VK10.vkEndCommandBuffer(cmd));
+            submitAndWait(queue, cmd, fence, stack);
+
+            // Fence has completed GPU execution of Frame 1; advance poll to N+3 and verify readback + decode
+            assertFalse(captureFuture.isDone(), "Capture future must remain pending before N+3");
+            captureCoord.pollCompleted(4L);
+            assertTrue(captureFuture.isDone(), "Capture future must complete at N+3");
+            CaptureSnapshot captured = captureFuture.join();
+            assertTrue(captured.stageColor(CaptureStage.AFTER_TRANSLUCENT) != null
+                    && captured.stageColor(CaptureStage.AFTER_HAND) != null
+                    && captured.visBufferBytes() != null
+                    && captured.hiZMipBytes() != null
+                    && captured.phase1Buffers().containsKey(dev.voxelc.core.rendergraph.resource.EngineGraphResource.SETUP_COUNT_BUF),
+                    "Live GPU STAGE_STRIP capture must materialize World+Hand images, VisBuffer, Hi-Z, and Phase 1 counters");
+            String decodedCounters = PassArtifactDecoder.formatCountersJson(captured);
+            assertTrue(decodedCounters.contains("\"gpu-smoke-frame1\"") && decodedCounters.contains("\"phase1\""));
+            captureCoord.pollCompleted(7L);
+        }
 
         // Frame 2: active VanillaSolidSeedInput (hasVanillaSolidSeed = true) exercising SEED_VANILLA_SOLID under VVL
         VK10.vkResetCommandBuffer(cmd, 0);

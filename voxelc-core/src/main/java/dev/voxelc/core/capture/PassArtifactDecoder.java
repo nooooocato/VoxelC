@@ -1,0 +1,461 @@
+package dev.voxelc.core.capture;
+
+import dev.voxelc.core.layout.GpuDiagnosticCountersLayout;
+import dev.voxelc.core.layout.PrimId;
+import dev.voxelc.core.layout.VisBuffer64;
+import dev.voxelc.core.rendergraph.ComputeOutputTarget;
+import dev.voxelc.core.rendergraph.resource.EngineGraphResource;
+import dev.voxelc.core.rendergraph.resource.ViewportSizing;
+import java.awt.image.BufferedImage;
+import java.io.IOException;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Comparator;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Objects;
+import javax.imageio.ImageIO;
+
+/**
+ * Decodes raw GPU staging snapshots ({@link CaptureSnapshot}) into PNG visualizations and
+ * structured JSON reports using JDK {@link ImageIO} with zero external dependencies.
+ */
+public final class PassArtifactDecoder {
+
+    /** Bright magenta sentinel highlighting {@code depth == 0.0} or non-finite ({@code NaN}/Inf) pixels. */
+    public static final int MAGENTA_ARGB = 0xFFFF00FF;
+    private static final int SKY_VIS_ARGB = 0xFF10141C;
+    private static final int SHEET_BG_ARGB = 0xFF1E222A;
+
+    /** Summary manifest of artifacts written for one {@link CaptureSnapshot}. */
+    public record ArtifactManifest(
+            Path outputDir,
+            List<Path> writtenFiles,
+            String countersJson
+    ) {
+    }
+
+    private PassArtifactDecoder() {
+    }
+
+    /** Writes all PNG, binary, and JSON artifacts for {@code snapshot} into {@code outputDir}. */
+    public static ArtifactManifest writeArtifacts(CaptureSnapshot snapshot, Path outputDir) throws IOException {
+        Objects.requireNonNull(snapshot, "snapshot");
+        Objects.requireNonNull(outputDir, "outputDir");
+        Files.createDirectories(outputDir);
+        List<Path> written = new ArrayList<>();
+
+        for (CaptureStage stage : CaptureStage.values()) {
+            byte[] colorBytes = snapshot.stageColor(stage);
+            if (colorBytes != null && colorBytes.length > 0) {
+                BufferedImage img = decodeColorImage(
+                        colorBytes, snapshot.width(), snapshot.height(), snapshot.colorPrecision());
+                Path p = outputDir.resolve(stage.fileStem() + ".png");
+                ImageIO.write(img, "png", p.toFile());
+                written.add(p);
+            }
+            byte[] depthBytes = snapshot.stageDepth(stage);
+            if (depthBytes != null && depthBytes.length > 0) {
+                BufferedImage img = decodeFloatDepthImage(depthBytes, snapshot.width(), snapshot.height());
+                Path p = outputDir.resolve(stage.fileStem() + "_depth.png");
+                ImageIO.write(img, "png", p.toFile());
+                written.add(p);
+            }
+        }
+
+        if (snapshot.visBufferBytes() != null && snapshot.visBufferBytes().length > 0) {
+            BufferedImage visPrim = decodeVisPrimImage(snapshot.visBufferBytes(), snapshot.width(), snapshot.height());
+            Path primPath = outputDir.resolve("vis_prim.png");
+            ImageIO.write(visPrim, "png", primPath.toFile());
+            written.add(primPath);
+
+            BufferedImage visDepth = decodeVisDepthImage(snapshot.visBufferBytes(), snapshot.width(), snapshot.height());
+            Path depthPath = outputDir.resolve("vis_depth.png");
+            ImageIO.write(visDepth, "png", depthPath.toFile());
+            written.add(depthPath);
+        }
+
+        if (snapshot.hiZMipBytes() != null && snapshot.hiZMipBytes().length > 0) {
+            BufferedImage hiZSheet = decodeHiZMipContactSheet(
+                    snapshot.hiZMipBytes(), snapshot.width(), snapshot.height(), snapshot.hiZMipCount());
+            Path hiZPath = outputDir.resolve("hiz_mips.png");
+            ImageIO.write(hiZSheet, "png", hiZPath.toFile());
+            written.add(hiZPath);
+        }
+
+        if (snapshot.rawSliceBytes() != null) {
+            Path binPath = outputDir.resolve("raw_slice.bin");
+            Files.write(binPath, snapshot.rawSliceBytes());
+            written.add(binPath);
+
+            Path rawJsonPath = outputDir.resolve("raw_slice.json");
+            Files.writeString(rawJsonPath, formatRawSliceJson(snapshot), StandardCharsets.UTF_8);
+            written.add(rawJsonPath);
+        }
+
+        String countersJson = formatCountersJson(snapshot);
+        Path countersPath = outputDir.resolve("counters.json");
+        Files.writeString(countersPath, countersJson, StandardCharsets.UTF_8);
+        written.add(countersPath);
+
+        return new ArtifactManifest(outputDir, List.copyOf(written), countersJson);
+    }
+
+    /** Decodes {@code RGBA8_UNORM} or {@code RGBA16F} raw staging bytes into an ARGB {@link BufferedImage}. */
+    public static BufferedImage decodeColorImage(
+            byte[] raw, int width, int height, ComputeOutputTarget.ColorPrecision precision) {
+        BufferedImage img = new BufferedImage(width, height, BufferedImage.TYPE_INT_ARGB);
+        if (precision == ComputeOutputTarget.ColorPrecision.HDR_RGBA16F) {
+            ByteBuffer bb = ByteBuffer.wrap(raw).order(ByteOrder.LITTLE_ENDIAN);
+            int maxPixels = raw.length / 8;
+            for (int i = 0; i < width * height && i < maxPixels; i++) {
+                int off = i * 8;
+                float r = toneMapHalf(bb.getShort(off));
+                float g = toneMapHalf(bb.getShort(off + 2));
+                float b = toneMapHalf(bb.getShort(off + 4));
+                float a = clamp01(Float.float16ToFloat(bb.getShort(off + 6)));
+                int argb = (toByte(a) << 24) | (toByte(r) << 16) | (toByte(g) << 8) | toByte(b);
+                img.setRGB(i % width, i / width, argb);
+            }
+        } else {
+            int maxPixels = raw.length / 4;
+            for (int i = 0; i < width * height && i < maxPixels; i++) {
+                int off = i * 4;
+                int r = raw[off] & 0xFF;
+                int g = raw[off + 1] & 0xFF;
+                int b = raw[off + 2] & 0xFF;
+                int a = raw[off + 3] & 0xFF;
+                img.setRGB(i % width, i / width, (a << 24) | (r << 16) | (g << 8) | b);
+            }
+        }
+        return img;
+    }
+
+    /** Decodes {@code R32_SFLOAT} depth bytes; highlights {@code depth <= 0} and NaN/Inf in magenta. */
+    public static BufferedImage decodeFloatDepthImage(byte[] raw, int width, int height) {
+        BufferedImage img = new BufferedImage(width, height, BufferedImage.TYPE_INT_ARGB);
+        ByteBuffer bb = ByteBuffer.wrap(raw).order(ByteOrder.LITTLE_ENDIAN);
+        int maxPixels = raw.length / Float.BYTES;
+        for (int i = 0; i < width * height && i < maxPixels; i++) {
+            float d = bb.getFloat(i * Float.BYTES);
+            img.setRGB(i % width, i / width, depthToArgb(d));
+        }
+        return img;
+    }
+
+    /** Decodes {@link VisBuffer64} primitive IDs into deterministic pseudo-color pixels. */
+    public static BufferedImage decodeVisPrimImage(byte[] visBytes, int width, int height) {
+        BufferedImage img = new BufferedImage(width, height, BufferedImage.TYPE_INT_ARGB);
+        ByteBuffer bb = ByteBuffer.wrap(visBytes).order(ByteOrder.LITTLE_ENDIAN);
+        int maxPixels = visBytes.length / VisBuffer64.BYTE_SIZE;
+        for (int i = 0; i < width * height && i < maxPixels; i++) {
+            long packed = bb.getLong(i * VisBuffer64.BYTE_SIZE);
+            if (VisBuffer64.isSkyVis(packed)) {
+                img.setRGB(i % width, i / width, SKY_VIS_ARGB);
+                continue;
+            }
+            int primId = VisBuffer64.unpackPrimId(packed);
+            img.setRGB(i % width, i / width, hashPrimIdToArgb(primId));
+        }
+        return img;
+    }
+
+    /** Decodes {@link VisBuffer64} Reversed-Z depths; highlights {@code 0.0} and NaN/Inf in magenta. */
+    public static BufferedImage decodeVisDepthImage(byte[] visBytes, int width, int height) {
+        BufferedImage img = new BufferedImage(width, height, BufferedImage.TYPE_INT_ARGB);
+        ByteBuffer bb = ByteBuffer.wrap(visBytes).order(ByteOrder.LITTLE_ENDIAN);
+        int maxPixels = visBytes.length / VisBuffer64.BYTE_SIZE;
+        for (int i = 0; i < width * height && i < maxPixels; i++) {
+            long packed = bb.getLong(i * VisBuffer64.BYTE_SIZE);
+            float revZ = VisBuffer64.unpackRevZ(packed);
+            img.setRGB(i % width, i / width, depthToArgb(revZ));
+        }
+        return img;
+    }
+
+    /** Packs all {@code R32_SFLOAT} Hi-Z mip levels into a single contact sheet image. */
+    public static BufferedImage decodeHiZMipContactSheet(byte[] raw, int width, int height, int mipLevels) {
+        int safeMips = Math.max(1, mipLevels);
+        int rightWidth = safeMips > 1 ? ViewportSizing.mipDim(width, 1) : 0;
+        int sheetW = width + (rightWidth > 0 ? 2 + rightWidth : 0);
+        int rightHeight = 0;
+        for (int m = 1; m < safeMips; m++) {
+            rightHeight += ViewportSizing.mipDim(height, m) + 1;
+        }
+        int sheetH = Math.max(height, rightHeight);
+
+        BufferedImage sheet = new BufferedImage(sheetW, sheetH, BufferedImage.TYPE_INT_ARGB);
+        for (int y = 0; y < sheetH; y++) {
+            for (int x = 0; x < sheetW; x++) {
+                sheet.setRGB(x, y, SHEET_BG_ARGB);
+            }
+        }
+
+        ByteBuffer bb = ByteBuffer.wrap(raw).order(ByteOrder.LITTLE_ENDIAN);
+        int byteOffset = 0;
+        int curRightY = 0;
+        for (int m = 0; m < safeMips; m++) {
+            int mw = ViewportSizing.mipDim(width, m);
+            int mh = ViewportSizing.mipDim(height, m);
+            int dstX = (m == 0) ? 0 : (width + 2);
+            int dstY = (m == 0) ? 0 : curRightY;
+            for (int y = 0; y < mh; y++) {
+                for (int x = 0; x < mw; x++) {
+                    if (byteOffset + Float.BYTES <= raw.length) {
+                        float d = bb.getFloat(byteOffset);
+                        sheet.setRGB(dstX + x, dstY + y, depthToArgb(d));
+                    }
+                    byteOffset += Float.BYTES;
+                }
+            }
+            if (m > 0) {
+                curRightY += mh + 1;
+            }
+        }
+        return sheet;
+    }
+
+    /** Formats separated Phase 1 &amp; Phase 2 counters, indirect args, and tile percentiles as JSON. */
+    public static String formatCountersJson(CaptureSnapshot snap) {
+        int tilesX = Math.max(1, (snap.width() + 31) / 32);
+        StringBuilder sb = new StringBuilder(2048);
+        sb.append("{\n");
+        sb.append("  \"label\": ").append(jsonString(snap.label())).append(",\n");
+        sb.append("  \"preset\": ").append(jsonString(snap.preset().name())).append(",\n");
+        sb.append("  \"captureFrameIndex\": ").append(snap.captureFrameIndex()).append(",\n");
+        sb.append("  \"viewport\": {\"width\": ").append(snap.width())
+                .append(", \"height\": ").append(snap.height()).append("},\n");
+        sb.append("  \"colorPrecision\": ").append(jsonString(snap.colorPrecision().name())).append(",\n");
+        sb.append("  \"hiZMipCount\": ").append(snap.hiZMipCount()).append(",\n");
+        sb.append("  \"phase2Executed\": ").append(snap.phase2Executed()).append(",\n");
+        sb.append("  \"handCaptured\": ").append(snap.handCaptured()).append(",\n");
+        sb.append("  \"phase1\": ");
+        appendPhaseStatsJson(sb, snap.phase1Buffers(), tilesX);
+        sb.append(",\n");
+        sb.append("  \"phase2\": ");
+        appendPhaseStatsJson(sb, snap.phase2Buffers(), tilesX);
+        sb.append("\n}\n");
+        return sb.toString();
+    }
+
+    private static void appendPhaseStatsJson(
+            StringBuilder sb, Map<EngineGraphResource, byte[]> buffers, int tilesX) {
+        if (buffers == null || buffers.isEmpty()) {
+            sb.append("null");
+            return;
+        }
+        sb.append("{\n");
+        byte[] setupBytes = buffers.get(EngineGraphResource.SETUP_COUNT_BUF);
+        int setupTotal = readIntLE(setupBytes, 0, 0);
+        int phase1Watermark = readIntLE(setupBytes, 4, 0);
+        sb.append("    \"setupTotalQuads\": ").append(Integer.toUnsignedLong(setupTotal)).append(",\n");
+        sb.append("    \"phase1Watermark\": ").append(Integer.toUnsignedLong(phase1Watermark)).append(",\n");
+
+        byte[] occludedBytes = buffers.get(EngineGraphResource.OCCLUDED_LIST);
+        int occludedCount = readIntLE(occludedBytes, 0, 0);
+        sb.append("    \"occludedSectionCount\": ").append(Integer.toUnsignedLong(occludedCount)).append(",\n");
+
+        sb.append("    \"indirectArgs\": ");
+        appendIndirectArgsJson(sb, buffers.get(EngineGraphResource.INDIRECT_ARGS));
+        sb.append(",\n");
+
+        sb.append("    \"diagCounters\": ");
+        appendDiagCountersJson(sb, buffers.get(EngineGraphResource.DIAG_COUNTERS));
+        sb.append(",\n");
+
+        sb.append("    \"tileTotalCounts\": ");
+        appendTileStatsJson(sb, buffers.get(EngineGraphResource.TILE_TOTAL_COUNTS), tilesX);
+        sb.append("\n  }");
+    }
+
+    private static void appendIndirectArgsJson(StringBuilder sb, byte[] bytes) {
+        if (bytes == null || bytes.length < 16) {
+            sb.append("[]");
+            return;
+        }
+        ByteBuffer bb = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN);
+        int slots = Math.min(16, bytes.length / 16);
+        sb.append("[");
+        for (int s = 0; s < slots; s++) {
+            if (s > 0) {
+                sb.append(", ");
+            }
+            int off = s * 16;
+            sb.append("{\"slot\": ").append(s)
+                    .append(", \"gx\": ").append(Integer.toUnsignedLong(bb.getInt(off)))
+                    .append(", \"gy\": ").append(Integer.toUnsignedLong(bb.getInt(off + 4)))
+                    .append(", \"gz\": ").append(Integer.toUnsignedLong(bb.getInt(off + 8)))
+                    .append("}");
+        }
+        sb.append("]");
+    }
+
+    private static void appendDiagCountersJson(StringBuilder sb, byte[] bytes) {
+        if (bytes == null || bytes.length < GpuDiagnosticCountersLayout.BYTE_SIZE) {
+            sb.append("null");
+            return;
+        }
+        ByteBuffer bb = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN);
+        GpuDiagnosticCountersLayout.GpuDiagnosticCounters c = GpuDiagnosticCountersLayout.readFrom(bb, 0);
+        sb.append("{")
+                .append("\"visibleSections\": ").append(c.visibleSections())
+                .append(", \"culledSections\": ").append(c.culledSections())
+                .append(", \"hiZCulledSections\": ").append(c.hiZCulledSections())
+                .append(", \"hiZResurrectedSections\": ").append(c.hiZResurrectedSections())
+                .append(", \"binnedQuads\": ").append(c.binnedQuads())
+                .append(", \"rasterizedQuads\": ").append(c.rasterizedQuads())
+                .append(", \"microRasterizedQuads\": ").append(c.microRasterizedQuads())
+                .append(", \"cutoutMaskHits\": ").append(c.cutoutMaskHits())
+                .append(", \"activeTiles\": ").append(c.activeTiles())
+                .append(", \"maxTileQuads\": ").append(c.maxTileQuads())
+                .append(", \"heaviestTileId\": ").append(c.heaviestTileId())
+                .append(", \"setupOverflows\": ").append(c.setupOverflows())
+                .append(", \"binIndexOverflows\": ").append(c.binIndexOverflows())
+                .append("}");
+    }
+
+    private static void appendTileStatsJson(StringBuilder sb, byte[] bytes, int tilesX) {
+        if (bytes == null || bytes.length < 4) {
+            sb.append("null");
+            return;
+        }
+        ByteBuffer bb = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN);
+        int count = bytes.length / 4;
+        int[] nonZero = new int[count];
+        int nzCount = 0;
+        long sum = 0L;
+        List<int[]> topTiles = new ArrayList<>();
+        for (int i = 0; i < count; i++) {
+            int v = bb.getInt(i * 4);
+            if (v > 0) {
+                nonZero[nzCount++] = v;
+                sum += v;
+                topTiles.add(new int[]{i, v});
+            }
+        }
+        Arrays.sort(nonZero, 0, nzCount);
+        topTiles.sort(Comparator.comparingInt((int[] a) -> a[1]).reversed());
+        int min = nzCount > 0 ? nonZero[0] : 0;
+        int p50 = percentile(nonZero, nzCount, 0.50);
+        int p90 = percentile(nonZero, nzCount, 0.90);
+        int p99 = percentile(nonZero, nzCount, 0.99);
+        int max = nzCount > 0 ? nonZero[nzCount - 1] : 0;
+
+        sb.append("{\"totalTiles\": ").append(count)
+                .append(", \"nonZeroTiles\": ").append(nzCount)
+                .append(", \"sum\": ").append(sum)
+                .append(", \"min\": ").append(min)
+                .append(", \"p50\": ").append(p50)
+                .append(", \"p90\": ").append(p90)
+                .append(", \"p99\": ").append(p99)
+                .append(", \"max\": ").append(max)
+                .append(", \"heaviestTiles\": [");
+        int limit = Math.min(5, topTiles.size());
+        for (int i = 0; i < limit; i++) {
+            if (i > 0) {
+                sb.append(", ");
+            }
+            int tileId = topTiles.get(i)[0];
+            int quads = topTiles.get(i)[1];
+            sb.append("{\"tileId\": ").append(tileId)
+                    .append(", \"tx\": ").append(tileId % tilesX)
+                    .append(", \"ty\": ").append(tileId / tilesX)
+                    .append(", \"quadCount\": ").append(quads).append("}");
+        }
+        sb.append("]}");
+    }
+
+    private static String formatRawSliceJson(CaptureSnapshot snap) {
+        byte[] raw = snap.rawSliceBytes();
+        ByteBuffer bb = ByteBuffer.wrap(raw).order(ByteOrder.LITTLE_ENDIAN);
+        int previewInts = Math.min(64, raw.length / 4);
+        StringBuilder sb = new StringBuilder(512);
+        sb.append("{\n");
+        sb.append("  \"passId\": ").append(jsonString(snap.rawSlicePassId())).append(",\n");
+        sb.append("  \"resource\": ").append(jsonString(
+                snap.rawSliceResource() != null ? snap.rawSliceResource().name() : "")).append(",\n");
+        sb.append("  \"byteOffset\": ").append(snap.rawSliceByteOffset()).append(",\n");
+        sb.append("  \"byteLength\": ").append(raw.length).append(",\n");
+        sb.append("  \"uint32Preview\": [");
+        for (int i = 0; i < previewInts; i++) {
+            if (i > 0) {
+                sb.append(", ");
+            }
+            sb.append(Integer.toUnsignedLong(bb.getInt(i * 4)));
+        }
+        sb.append("]\n}\n");
+        return sb.toString();
+    }
+
+    private static int depthToArgb(float depth) {
+        if (!Float.isFinite(depth) || depth <= 0.0f) {
+            return MAGENTA_ARGB;
+        }
+        float clamped = Math.min(1.0f, depth);
+        int g = Math.clamp((int) Math.round(16.0 + Math.pow(clamped, 0.25) * 239.0), 16, 255);
+        return 0xFF000000 | (g << 16) | (g << 8) | g;
+    }
+
+    private static int hashPrimIdToArgb(int primId) {
+        int stream = PrimId.streamType(primId);
+        int h = primId * 0x45D9F3B;
+        h = (h ^ (h >>> 16)) * 0x45D9F3B;
+        h ^= (h >>> 16);
+        int r = 64 + ((h) & 0xBF);
+        int g = 64 + ((h >>> 8) & 0xBF);
+        int b = 64 + ((h >>> 16) & 0xBF);
+        if (stream == PrimId.STREAM_STATIC_GENERAL_80B) {
+            g = Math.min(255, g + 32);
+        } else if (stream == PrimId.STREAM_DYNAMIC_GENERAL_80B) {
+            r = Math.min(255, r + 32);
+        }
+        return 0xFF000000 | (r << 16) | (g << 8) | b;
+    }
+
+    private static int percentile(int[] sorted, int count, double p) {
+        if (count <= 0) {
+            return 0;
+        }
+        int idx = Math.clamp((int) Math.floor((count - 1) * p), 0, count - 1);
+        return sorted[idx];
+    }
+
+    private static float toneMapHalf(short halfBits) {
+        float v = Float.float16ToFloat(halfBits);
+        if (!Float.isFinite(v) || v <= 0.0f) {
+            return 0.0f;
+        }
+        return v / (1.0f + v);
+    }
+
+    private static float clamp01(float v) {
+        if (!Float.isFinite(v)) {
+            return 0.0f;
+        }
+        return Math.clamp(v, 0.0f, 1.0f);
+    }
+
+    private static int toByte(float v) {
+        return Math.clamp(Math.round(v * 255.0f), 0, 255);
+    }
+
+    private static int readIntLE(byte[] bytes, int offset, int fallback) {
+        if (bytes == null || offset + 4 > bytes.length) {
+            return fallback;
+        }
+        return ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).getInt(offset);
+    }
+
+    private static String jsonString(String s) {
+        if (s == null) {
+            return "\"\"";
+        }
+        return "\"" + s.replace("\\", "\\\\").replace("\"", "\\\"") + "\"";
+    }
+}

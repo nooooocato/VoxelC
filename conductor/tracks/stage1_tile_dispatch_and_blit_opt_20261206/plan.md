@@ -34,8 +34,8 @@
 *Goal: 拆除 `BLIT_VOXEL` 逐像素 `3x3` 逆单应矩阵重算（释放 ~9 个 VGPR）与中远景无效的 9 点离散 SSBO 光照读取，直接击穿 51.3% 头号 GPU 热点。*
 
 - [ ] Task: 用相机射线-轴对齐平面直接解析求交替换 `BLIT_VOXEL` 的 `computeInvScreenHomography`
-  - [ ] 编写失败单测与 Shader 契约测试：在 `±X/±Y/±Z` 六个朝向、不同 FOV / 望远镜倍率及掠射角下，校验轴对齐直接求交输出的 `(quadUv, duvDx, duvDy, camRelPos, revZ)` 与 `solveScreenToPlaneUv` 亚 ULP 等价，且 `UNIFORM_VOXEL_PRIM` 块解析 `revZ` 与光栅深度一致
-  - [ ] 在 `common/quad_math.slang` 实现轴对齐平面快速射线求交（不改动 `272B FrameUniforms` 步长），重构 `passes/blit_voxel.slang` 移除 `loadVoxelQuadAndInvH` 与 `invH0..2`
+  - [ ] 编写失败单测与 Shader 契约测试：在 `±X/±Y/±Z` 六个朝向、不同 FOV / 望远镜倍率及掠射角下，校验轴对齐直接求交输出的 `(quadUv, duvDx, duvDy, camRelPos, revZ)` 与 `solveScreenToPlaneUv` 亚 ULP 等价，覆盖 `float(1u << getSectionLod(meta))` LOD 缩放因子（`lod = 0` 恒等 `1.0` 与 `lod = 1..5` 宏体素尺度），且 `UNIFORM_VOXEL_PRIM` 块解析 `revZ` 与光栅深度一致
+  - [ ] 在 `common/quad_math.slang` 实现带 `float(1u << getSectionLod(meta))` 缩放参数的轴对齐平面快速射线求交（不改动 `272B FrameUniforms` 步长，面向 `world_streaming_lod_v4` 零返工衔接），重构 `passes/blit_voxel.slang`（正常路径与 `UNIFORM_VOXEL_PRIM` 快路径同步生效）移除 `loadVoxelQuadAndInvH` 与 `invH0..2`
 - [ ] Task: 实现 `BLIT_VOXEL` 像素足迹自适应光滑光照 LOD（完整保留近景防渗黑 B-Spline 与远近 4 角 AO）
   - [ ] 编写失败契约测试：验证 `voxelFootprint < 0.30` 完整走 9 点二次 B-Spline、`[0.30, 0.55]` `smoothstep` 无缝过渡、`>= 0.55` Wave 一致快路径跳过 8 个邻格 `uLightGridWords` 读取但保留寄存器内 4 角 `smoothAo` 与 `centerOccluded` 偏移兜底
   - [ ] 在 `passes/blit_voxel.slang` 基于 `max(length(dstDx), length(dstDy))` 落地足迹自适应光照 LOD

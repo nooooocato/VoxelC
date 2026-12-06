@@ -35,12 +35,13 @@ This track establishes VoxelC's Stage-1 performance and tile-scheduling substrat
   - Emit `uTileMetas` and compacted `uint32` `(tx8 | (ty8 << 16))` worklists + `uIndirectArgs` counts for `voxelShadeTiles`, `generalShadeTiles`, and `skyCloudTiles`.
 - **Downstream Shading Cutover**:
   - Switch World `blit_voxel`, `blit_general`, and `env_sky_clouds` to `vkCmdDispatchIndirect` (`DEBUG_BLIT` remains `FullScreen8x8` gated by `IF_DEBUG_OVERLAY`).
-  - In `blit_voxel.slang`: when `UNIFORM_VOXEL_PRIM` is set, bypass `uVisBuffer` reads (`512 B` saved per `8x8` block) and evaluate `meta.uniformPrimId` + analytic plane `revZ` directly.
+  - In `blit_voxel.slang`: when `UNIFORM_VOXEL_PRIM` is set, bypass `uVisBuffer` reads (`512 B` saved per `8x8` block) and evaluate `meta.uniformPrimId` + analytic plane `revZ` directly, scaling section-local quad origin and size by `float(1u << getSectionLod(meta))` (`1.0` at `LOD 0`) for zero-rework `Clipmap LOD 1..5` compatibility.
   - In `sky_and_clouds.slang` & `raster_translucent.slang`: gate `uCloudLayer` reads in `raster_translucent` on `HAS_CLOUD_CANDIDATE`, removing full-screen `uCloudLayer = uint2(0, 0)` zero-writes on close/non-cloud tiles.
 
 ### FR-3: `BLIT_VOXEL` Direct Axis-Aligned Ray-Plane Solver & Adaptive Smooth Light LOD
 - **Direct Axis-Aligned Ray-Plane Intersection (`common/quad_math.slang` & `passes/blit_voxel.slang`)**:
   - Solve perspective-correct `quadUv`, `(duvDx, duvDy)`, `camRelPos`, and analytic `revZ` directly by intersecting camera view rays with the constant axis plane (`+X/-X/+Y/-Y/+Z/-Z`) of `QuadData` without breaking `FrameUniforms` `272B` stride, retiring `computeInvScreenHomography` from `blit_voxel.slang`.
+  - **Forward-Compatible `LOD 0..7` Scale Parameterization (`world_streaming_lod_v4` Handoff #1)**: Scale `QuadData` local position, `basis.originOffset`, quad `size` (and integer `worldVoxel` scale step relative to `sectionCoord * 16`) by `let lodScale = float(1u << getSectionLod(meta))` (`1.0` at `LOD 0`, zero extra VGPRs) across both the normal per-pixel path and the `UNIFORM_VOXEL_PRIM` fast path so `world_streaming_lod_v4_20261203` (`Clipmap LOD 1..5`, `2m..32m` macro-voxels) inherits the solver with zero rework.
 - **Footprint-Adaptive Smooth Light LOD (`passes/blit_voxel.slang`)**:
   - Measure voxel-space pixel footprint `voxelFootprint = max(length(dstDx), length(dstDy))` (FOV/Spyglass-invariant):
     - `< 0.30`: full 9-tap C1 quadratic B-Spline (`sampleLightGrid3x3` with zero-bleed neighbor protection).
@@ -54,7 +55,7 @@ This track establishes VoxelC's Stage-1 performance and tile-scheduling substrat
 ## 4. Acceptance Criteria
 1. `IMR_SSBO_MODERN_FP16` activates `PrecisionFastHalf` on supported modern IMR GPUs while keeping Pascal `sm_61` on FP32; World `Curr` `visBuffer` remains untouched after `recordHandSubFrame`; Hand clears/shades only `HandTileRoi` tiles.
 2. `TILE_CLASSIFY` emits exact `16B TileMeta` and indirect queues (`0` `env_sky_clouds` workgroups in enclosed caves; `0` `blit_general` workgroups in pure-Stream-0 views; `UNIFORM_VOXEL_PRIM` bypasses `uVisBuffer` loads identically to per-pixel path).
-3. `BLIT_VOXEL` direct axis-aligned solver matches `solveScreenToPlaneUv` within sub-ULP tolerance across all 6 directions, FOVs, and grazing angles; adaptive light LOD exhibits zero popping and preserves 4-corner AO.
+3. `BLIT_VOXEL` direct axis-aligned solver matches `solveScreenToPlaneUv` within sub-ULP tolerance across all 6 directions, FOVs, and grazing angles, and accurately applies `float(1u << getSectionLod(meta))` scaling (`lod = 0` identity `1.0` and `lod = 1..5` macro-voxel scales) for `(quadUv, duvDx, duvDy, camRelPos, revZ)` across both per-pixel and `UNIFORM_VOXEL_PRIM` paths; adaptive light LOD exhibits zero popping and preserves 4-corner AO.
 4. `./gradlew build`, `ShaderStaticMetricsReportTest`, `npx jscpd < 3%`, `gpuSmoke`, `F10` Vanilla Diff View, and per-slice `liveGpuCheck` before/after telemetry reports pass cleanly.
 
 ## 5. Out of Scope

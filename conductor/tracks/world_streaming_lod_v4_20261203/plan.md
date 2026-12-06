@@ -1,16 +1,16 @@
 # Implementation Plan: Unified World Streaming, Size-Class Slab Arena V3, Clipmap Voxel LOD (with Micro-LOD V3 Continuity) & 4-Port Cross-Loader Decoupling (`v4`)
 
-> **Prerequisite:** Execute after `gpu_bandwidth_geometry_opt_20261203` lands its 64B `SectionMeta` / `RasterQuad` binary contract, `SectionBasis` 3-FMA projection, `FLAG_UNIFORM_LIGHT`, and `ShaderStaticMetricsReportTest` baseline.
+> **Prerequisite:** Execute as Priority 4 after Tracks A–E (`convergence_cutover_and_deadcode_sweep_20261205`), `stage1_tile_dispatch_and_blit_opt_20261206` (Dual `visBufferRing`, `8x8 TILE_CLASSIFY`, LOD-scaled direct axis-aligned `BLIT_VOXEL` solver), `stage2_temporal_substrate_and_light_cache_20261206` (`176B TemporalUniforms`, `SectionMeta.+28 packedModifyStamps`, `uLightHistory` Ping-Pong cache), and `dual_tier_texture_contract_p0_20261204` (Phase 3/4 `voxelc-texture` KTX2 & `MacroBlockMaskBaker`).
 
 ## Phase 1: GPU Binary Contract Evolution on 64B `SectionMeta` & Dual-PSO LOD Scaling (FR-1)
 
-- [ ] Task: Rebalance `PrimId` (17b slot / 13b local) and wire 64B `SectionMeta` V4 fields (`biomePaletteSlot`, `LOD 0..7`) in `voxelc-core`
-  - [ ] Write failing unit tests in `voxelc-core` (`GeometryLayoutsTest`, `PrimIdTest`, `ViewportSizingTest`) validating `PrimId` (`2b streamType | 17b ownerSlot [0..131,071] | 13b localIndex [0..8,191]`), Stream 2 unchanged 30-bit `dynamicIndex`, `FrameUniformsLayout.MAX_RESIDENT_SECTIONS = 131_072`, and 64B `SectionMetaLayout` (`LOD_MASK = 0x7` for `0..7`, `INVALID_LIGHT_SLOT = -1`, `uniformLightAndReserved[31:8]` 24-bit `biomePaletteSlot` with `INVALID_BIOME_SLOT_24 = 0xFFFFFF`)
-  - [ ] Implement updated `PrimId`, `SectionMetaLayout` 24-bit `biomePaletteSlot` pack/unpack helpers, `FrameUniformsLayout`, and `TerrainConfig` LOD/streaming settings in `voxelc-core`
+- [ ] Task: Rebalance `PrimId` (17b slot / 13b local) and wire 64B `SectionMeta` V4 fields (`biomePaletteSlot`, `LOD 0..7`) in `voxelc-core` while preserving Stage-2 `+28 packedModifyStamps`
+  - [ ] Write failing unit tests in `voxelc-core` (`GeometryLayoutsTest`, `PrimIdTest`, `ViewportSizingTest`) validating `PrimId` (`2b streamType | 17b ownerSlot [0..131,071] | 13b localIndex [0..8,191]`), Stream 2 unchanged 30-bit `dynamicIndex`, `FrameUniformsLayout.MAX_RESIDENT_SECTIONS = 131_072`, and 64B `SectionMetaLayout` (`LOD_MASK = 0x7` for `0..7`, preserved `+28 packedModifyStamps`, `INVALID_LIGHT_SLOT = -1`, `uniformLightAndReserved[31:8]` 24-bit `biomePaletteSlot` with `INVALID_BIOME_SLOT_24 = 0xFFFFFF`)
+  - [ ] Implement updated `PrimId`, `SectionMetaLayout` 24-bit `biomePaletteSlot` pack/unpack helpers (preserving `+28 packedModifyStamps`), `FrameUniformsLayout`, and `TerrainConfig` LOD/streaming settings in `voxelc-core`
   - [ ] Run `./gradlew :voxelc-core:test` to verify Java binary layout tests pass
 
-- [ ] Task: Update `v2_types.slang`, `quad_setup.slang`, `quad_setup_general.slang`, and `blit_voxel.slang` for LOD scaling, pooled biome sentinel, and dither cross-fade
-  - [ ] Write failing SPIR-V contract tests (`AllPassesSpirvContractTest`, `SlangCommonLibraryContractTest`) verifying 17b/13b `PrimId` bitmasks, 64B `SectionMeta` (`ArrayStride = 64`), `stepX/Y/Z * float(1u << lod)` scaling in `quad_setup.slang`, LOD AABB scaling in `quad_setup_general.slang`, `biomePaletteSlot == 0xFFFFFFu` fallback, and blue-noise LOD cross-fade dither in `blit_voxel.slang` (preserving `api/voxelc_api.slang`)
+- [ ] Task: Update `v2_types.slang`, `quad_setup.slang`, `quad_setup_general.slang`, and `blit_voxel.slang` for LOD scaling, pooled biome sentinel, and dither cross-fade (preserving Stage-1 solver & Stage-2 temporal reprojection)
+  - [ ] Write failing SPIR-V contract tests (`AllPassesSpirvContractTest`, `SlangCommonLibraryContractTest`, `TemporalReprojectShaderContractTest`) verifying 17b/13b `PrimId` bitmasks (with `temporal_reproject.slang` inheriting `v2_types.slang` helpers cleanly), 64B `SectionMeta` (`ArrayStride = 64`, `+28 packedModifyStamps`), `stepX/Y/Z * float(1u << lod)` scaling in `quad_setup.slang`, LOD AABB scaling in `quad_setup_general.slang`, `biomePaletteSlot == 0xFFFFFFu` fallback, and blue-noise LOD cross-fade dither in `blit_voxel.slang` (preserving Stage-1 `getSectionLod(meta)` ray-plane solver, Stage-2 `uPrevLightHistory`, and `api/voxelc_api.slang`)
   - [ ] Implement shader updates across `common/v2_types.slang`, `common/quad_setup_common.slang`, `passes/quad_setup.slang`, `passes/quad_setup_general.slang`, and `passes/blit_voxel.slang`
   - [ ] Run `./gradlew :voxelc-core:test` and `ShaderStaticMetricsReportTest` (`IMR_SSBO_MINMAX`, `sm_86`) to verify SPIR-V contracts, `0/0` spill, and VGPR ceilings (`QUAD_SETUP <= 64`, `BLIT_VOXEL <= 64`)
 
@@ -20,7 +20,7 @@
 
 - [ ] Task: Implement `BlockStateDescriptorTable` in `voxelc-core` and unify `voxelc-adapter` block/Micro-LOD V3 baking
   - [ ] Write failing unit tests in `voxelc-core` and `voxelc-adapter` covering dense palette ID indexing, unified physical/render/Micro-LOD V3 properties (`ModelPrototype`, `lodProfileId`, `opaqueRatio`, `solidOpaque`, `aoSolid`, `lightBlocking`, `blocksMotion`, fluid/tint flags), and precomputed `lodProxyMaterialId` (matching `solidifyPreblend` / `TINT_WATER` fallback colors)
-  - [ ] Implement `BlockStateDescriptor` & `BlockStateDescriptorTable` in `voxelc-core`, wire single-pass resource-reload baking in `voxelc-adapter` (unifying `BlockMaterialRegistry`, `VanillaModelPrototypeScanner`, `MicroLodGsonLoader`, `CutoutAlphaMask`), and retire duplicated classification helpers across `SubchunkExtractor` / `PhysicalCutoutLodClassifier`
+  - [ ] Implement `BlockStateDescriptor` & `BlockStateDescriptorTable` in `voxelc-core`, wire single-pass resource-reload baking in `voxelc-adapter` (unifying `BlockMaterialRegistry`, `VanillaModelPrototypeScanner`, `MicroLodGsonLoader`, and opaque coverage metadata from `dual_tier_texture_contract_p0` Phase 3/4 `MacroBlockMaskBaker` / sprite alpha analysis), and retire duplicated classification helpers across `SubchunkExtractor` / `PhysicalCutoutLodClassifier`
   - [ ] Run `./gradlew :voxelc-core:test :voxelc-adapter:test` to verify descriptor table and extraction equivalence tests pass
 
 - [ ] Task: Implement `SizeClassSlabAllocator` (`2^n` bucketing) and adaptive decoupled pool sizing
@@ -28,9 +28,9 @@
   - [ ] Implement `SizeClassSlabAllocator` and update `VmaBufferFactory` / `AdaptiveParameterSolver` in `voxelc-core`
   - [ ] Run `./gradlew :voxelc-core:test` to verify allocator and pool-sizing tests pass
 
-- [ ] Task: Upgrade `VmaRegionArena` to V3 (multi-slot splitting, pooled auxiliaries, LOD-weighted high-water eviction)
-  - [ ] Write failing unit tests in `voxelc-core` and `voxelc-adapter` covering transparent multi-slot splitting when Stream 0 or Stream 1 exceeds `8,192` quads, optional `LIGHT_GRID` / `BIOME_PALETTE` slot allocation (`LOD 0` near-field vs `LOD >= 1` / `FLAG_UNIFORM_LIGHT` / `INVALID_BIOME_SLOT_24` fallback), and LOD-weighted high-water guards protecting near/in-frustum `LOD 0` sections
-  - [ ] Refactor `VmaRegionArena`, `SectionUploadController`, and `BackgroundSectionPacker` integration to support multi-slot descriptors, pooled auxiliary slots, 64B `SectionMeta` packing, and clean non-throwing rejection
+- [ ] Task: Upgrade `VmaRegionArena` to V3 (multi-slot splitting, pooled auxiliaries, LOD-weighted high-water eviction & Stage-2 `packedModifyStamps` invariance)
+  - [ ] Write failing unit tests in `voxelc-core` and `voxelc-adapter` covering transparent multi-slot splitting when Stream 0 or Stream 1 exceeds `8,192` quads, optional `LIGHT_GRID` / `BIOME_PALETTE` slot allocation (`LOD 0` near-field vs `LOD >= 1` / `FLAG_UNIFORM_LIGHT` / `INVALID_BIOME_SLOT_24` fallback), LOD-weighted high-water guards protecting near/in-frustum `LOD 0` sections, and exact `SectionMeta.+28 packedModifyStamps` (`geoModifyFrame16` / `lightModifyFrame16`) stamping across multi-slot splits, `17b ownerSlot` recycling, light-only updates, and Clipmap `LOD 0 <-> LOD 1..5` swaps so `uPrevLightHistory` never ghosts
+  - [ ] Refactor `VmaRegionArena`, `SectionUploadController`, and `BackgroundSectionPacker` integration to support multi-slot descriptors, pooled auxiliary slots, 64B `SectionMeta` packing (stamping `packedModifyStamps` on every geometry/slot-reuse/LOD upload and light-only refresh), and clean non-throwing rejection
   - [ ] Run `./gradlew :voxelc-core:test :voxelc-adapter:test` to verify Arena V3 tests pass
 
 - [ ] Task: Phase Verification & Checkpoint (Refer to `workflow.md`)
@@ -47,10 +47,10 @@
   - [ ] Implement `ChunkResidencyTable`, `WorldStreamingScheduler`, `VelocityPredictor`, and `VoxelSectionSnapshot` (referencing `BlockStateDescriptorTable` IDs) in `voxelc-core`
   - [ ] Run `./gradlew :voxelc-core:test` to verify scheduler and residency tests pass
 
-- [ ] Task: Consolidate `voxelc-adapter` into 4 pure-Java ports (`HostWorldPort`, `HostModelPort`, `HostGraphicsPort`, `HostClientPort`) & retire `SectionCompilerMixin` parasitic ingestion
+- [ ] Task: Wire COW streaming & descriptor baking onto the 4 pure-Java ports (`HostWorldPort`, `HostModelPort`, `HostGraphicsPort`, `HostClientPort`) & retire `SectionCompilerMixin` parasitic ingestion
   - [ ] Write failing adapter unit tests covering loader chunk load/unload & block/light dirty events, main-thread budgeted COW `PalettedContainer.copy()` snapshot slicing, `SectionRenderDispatcher` compile silencing / `F10` Diff restoration, and the 4-port contracts
-  - [ ] Consolidate existing 5 ports (`TerrainWorldPort`, `FrameRenderPort`, `DynamicSubmissionPort`, `ResolveTargetPort`, `VulkanBackendPort`) + model/config hooks into the 4 pure-Java ports, remove `SectionCompilerMixin` parasitic extraction, `KNOWN_NON_EMPTY_SECTIONS`, and `MissingSectionVisitor` dirty-recovery loops, and wire `WorldStreamingScheduler` while retaining `VoxelCoptions.txt` thread budgeting & 2D column biome tint caching
-  - [ ] Run `./gradlew test` across all 5 modules to verify green tests and `AGENTS.md` boundary compliance
+  - [ ] Build on the 4 pure-Java ports (`dev.voxelc.api.host.*`) already established in Tracks A & C (whose 5 legacy ports were already retired), wiring COW `VoxelSectionSnapshot` extraction and `BlockStateDescriptorTable` baking, removing `SectionCompilerMixin` parasitic extraction, `KNOWN_NON_EMPTY_SECTIONS`, and `MissingSectionVisitor` dirty-recovery loops, and wiring `WorldStreamingScheduler` while retaining `VoxelCoptions.txt` thread budgeting & 2D column biome tint caching
+  - [ ] Run `./gradlew test` across all 6 modules to verify green tests and `AGENTS.md` boundary compliance
 
 - [ ] Task: Phase Verification & Checkpoint (Refer to `workflow.md`)
 
@@ -80,9 +80,9 @@
   - [ ] Run `./gradlew :voxelc-core:test :voxelc-adapter:test` to verify disk cache tests pass
 
 - [ ] Task: Full Quality Gate, Static Shader Metrics, Duplication Audit & Real-GPU Ultra-Far Flight Verification
-  - [ ] Run `./gradlew build` across all 5 modules (`voxelc-api`, `voxelc-shader-compiler`, `voxelc-core`, `voxelc-adapter`, `voxelc-agent`)
-  - [ ] Run `./gradlew :voxelc-core:test --tests dev.voxelc.core.shader.ShaderStaticMetricsReportTest -Dvoxelc.ptxas.arch=sm_61 -Dvoxelc.metrics.profile=IMR_SSBO_MINMAX --rerun-tasks --info` and verify `0/0` spill and VGPR ceilings
-  - [ ] Run `npx jscpd voxelc-api voxelc-shader-compiler voxelc-core voxelc-adapter voxelc-agent --format java,hlsl --formats-exts "java:java;hlsl:slang,hlsl" --min-lines 10 --min-tokens 50 --threshold 3` (`< 3%`) and audit all new/modified Java files remain `< 600` lines
-  - [ ] Run `./gradlew :voxelc-adapter:runClient` (with `voxelc-agent` attached) for real-GPU verification: 64–256 chunk render distance, high-speed elytra/creative flight with zero horizon holes or lost sections, dense jungle `LOD 0 <-> LOD 1..5` Micro-LOD continuity, underground caves, `.vclod` persistence across reconnect, `F8`/`F10` mode switching, and `/api/shader-isa` occupancy checks
+  - [ ] Run `./gradlew repoAtlas` and `./gradlew build` across all 6 modules (`voxelc-api`, `voxelc-texture`, `voxelc-shader-compiler`, `voxelc-core`, `voxelc-adapter`, `voxelc-agent`)
+  - [ ] Run `./gradlew :voxelc-core:contractTest --tests dev.voxelc.core.shader.ShaderStaticMetricsReportTest --rerun-tasks --info` and verify `0/0` spill and VGPR ceilings
+  - [ ] Run `npx jscpd voxelc-api voxelc-texture voxelc-shader-compiler voxelc-core voxelc-adapter voxelc-agent --format java,hlsl --formats-exts "java:java;hlsl:slang,hlsl" --min-lines 10 --min-tokens 50 --threshold 3` (`< 3%`) and inspect `build/reports/atlas/large-files.md`
+  - [ ] Run `./gradlew gpuSmoke` and real-GPU `./gradlew :voxelc-adapter:runClientVvl` / `runClientWithAgent` + `./gradlew liveGpuCheck` for real-GPU verification: 64–256 chunk render distance, high-speed elytra/creative flight with zero horizon holes or lost sections, dense jungle `LOD 0 <-> LOD 1..5` Micro-LOD continuity, underground caves, `.vclod` persistence across reconnect, `F8 TEMPORAL_REUSE` zero ghosting across LOD transitions, `F10` mode switching, and `/api/shader-isa` occupancy checks
 
 - [ ] Task: Phase Verification & Checkpoint (Refer to `workflow.md`)

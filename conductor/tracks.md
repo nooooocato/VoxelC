@@ -4,6 +4,7 @@ Active and completed development tracks for VoxelC.
 
 | Track ID | Title | Status | Link |
 |---|---|---|---|
+| `stage1_tile_dispatch_and_blit_opt_20261206` | **Stage 1 (Priority 1):** VisBuffer Ping-Pong & Hand ROI, 8x8 Tile Classification & Indirect Shading, `BLIT_VOXEL` De-Hotspotting & FP16 Unlock | [ ] New (Priority 1) | [stage1_tile_dispatch_and_blit_opt_20261206](./tracks/stage1_tile_dispatch_and_blit_opt_20261206/index.md) |
 | `rendergraph_production_unification_20261205` | **Track B (Parallel 1, after Track A):** RenderGraph Production Unification, Dead-Code Purge & Core Runtime Slimming | [x] Complete | [rendergraph_production_unification_20261205](./tracks/rendergraph_production_unification_20261205/index.md) |
 | `adapter_hexagonal_lifecycle_refactor_20261205` | **Track C (Parallel 2, after Track A):** Adapter Hexagonal 4-Port Boundary, Root Runtime & Complete Lifecycle FSM | [x] Complete | [adapter_hexagonal_lifecycle_refactor_20261205](./tracks/adapter_hexagonal_lifecycle_refactor_20261205/index.md) |
 | `shader_modularization_and_sidecar_cleanup_20261205` | **Track D (Parallel 3, after Track A):** Slang Orthogonal Modularization, On-Demand Sidecar, Zero-Binding Chain Stretch & VGPR Guard | [x] Complete | [shader_modularization_and_sidecar_cleanup_20261205](./tracks/shader_modularization_and_sidecar_cleanup_20261205/index.md) |

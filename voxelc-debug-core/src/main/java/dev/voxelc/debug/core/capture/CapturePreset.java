@@ -1,4 +1,4 @@
-package dev.voxelc.core.capture;
+package dev.voxelc.debug.core.capture;
 
 /**
  * Cold-path frame capture detail preset matching FR-4.

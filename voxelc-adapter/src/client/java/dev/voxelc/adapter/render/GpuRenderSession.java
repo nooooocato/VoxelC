@@ -20,7 +20,6 @@ import dev.voxelc.core.arena.ArenaPoolBackend;
 import dev.voxelc.core.arena.ArenaPoolId;
 import dev.voxelc.core.arena.DynamicQuadRingBuffer;
 import dev.voxelc.core.arena.VmaRegionArena;
-import dev.voxelc.core.capture.FrameCaptureCoordinator;
 import dev.voxelc.core.config.TerrainConfig;
 import dev.voxelc.core.layout.FrameUniformsLayout;
 import dev.voxelc.core.layout.PrimId;
@@ -89,7 +88,7 @@ public final class GpuRenderSession implements AutoCloseable {
     private VulkanDynamicQuadRing dynamicQuadRing;
     private VulkanBindlessDescriptorSet bindlessDescriptorSet;
     private VulkanComputePipelineSet pipelines;
-    private FrameCaptureCoordinator captureCoordinator;
+    private GpuFrameLifecycleHook frameLifecycleHook;
     private CompiledPipelineBundle activeBundle;
     private BackendStrategyBundle activeStrategies = BackendStrategyBundle.BASELINE;
     private BiConsumer<CompiledPipelineBundle, Integer> pipelineSwapObserver;
@@ -131,9 +130,17 @@ public final class GpuRenderSession implements AutoCloseable {
         return resolveBridge;
     }
 
-    /** Returns the cold-path {@link FrameCaptureCoordinator}, or {@code null} before GPU init. */
-    public FrameCaptureCoordinator captureCoordinator() {
-        return captureCoordinator;
+    /** Installs an optional cold-path {@link GpuFrameLifecycleHook} ({@code null} in release builds). */
+    public void setFrameLifecycleHook(GpuFrameLifecycleHook hook) {
+        this.frameLifecycleHook = hook;
+        if (hook != null && runtime != null) {
+            hook.onGpuInitialized(runtime);
+        }
+    }
+
+    /** Returns the active {@link VmaVulkanRuntime}, or {@code null} before GPU init. */
+    public VmaVulkanRuntime runtime() {
+        return runtime;
     }
 
     /** Configures whether direct-write host {@code R32_SFLOAT} storage images are supported. */
@@ -216,7 +223,9 @@ public final class GpuRenderSession implements AutoCloseable {
             uploadBaselineMaterialTable(runtime, assetContext.blockMaterials());
             uploadedMaterialVersion = assetContext.blockMaterials().version();
             gpuTelemetry.ensureReady(runtime);
-            captureCoordinator = FrameCaptureCoordinator.forVmaAllocator(runtime.allocatorHandle());
+            if (frameLifecycleHook != null) {
+                frameLifecycleHook.onGpuInitialized(runtime);
+            }
             LOGGER.info(
                     "VoxelC initialized VmaVulkanRuntime, 9-pool VmaRegionArena (quadCap={}, maxSections={}), Stream 2 ring ({} quads), bindless={}.",
                     config.quadArenaCapacitySlots(),
@@ -462,9 +471,8 @@ public final class GpuRenderSession implements AutoCloseable {
                 ctx.markVanillaSolidPrepassed();
             }
         }
-        if (captureCoordinator != null) {
-            captureCoordinator.pollCompleted(frameIndex);
-            captureCoordinator.beginWorldFrame(frameIndex, cmd, runtime, vr.sizing(), outputTarget);
+        if (frameLifecycleHook != null) {
+            frameLifecycleHook.onBeforeWorldFrame(frameIndex, cmd, runtime, vr.sizing(), outputTarget);
         }
         try {
             VulkanFrameExecutor.recordFrame(FrameDispatchRequest.builder()
@@ -506,8 +514,8 @@ public final class GpuRenderSession implements AutoCloseable {
                     })
                     .timestampSink((pass, isStart) -> gpuTelemetry.recordPassTimestamp(cmd, frameIndex, pass, isStart))
                     .build());
-            if (captureCoordinator != null) {
-                captureCoordinator.endWorldFrame(frameIndex, runtime);
+            if (frameLifecycleHook != null) {
+                frameLifecycleHook.onAfterWorldFrame(frameIndex, runtime);
             }
 
             gpuTelemetry.recordPassTimestamp(cmd, frameIndex, GpuPassId.RESOLVE, true);
@@ -609,8 +617,8 @@ public final class GpuRenderSession implements AutoCloseable {
         var outputTarget = resolveBridge.acquireComputeOutputTarget(
                 false, vr, runtime.viewportImagesInitialized());
 
-        if (captureCoordinator != null) {
-            captureCoordinator.beginHandSubFrame(frameIndex, cmd, runtime, vr.sizing(), outputTarget);
+        if (frameLifecycleHook != null) {
+            frameLifecycleHook.onBeforeHandSubFrame(frameIndex, cmd, runtime, vr.sizing(), outputTarget);
         }
         try {
             VulkanFrameExecutor.recordHandSubFrame(HandSubFrameRequest.builder()
@@ -634,8 +642,8 @@ public final class GpuRenderSession implements AutoCloseable {
                     .timestampSink((pass, isStart) -> gpuTelemetry.recordPassTimestamp(cmd, frameIndex, pass, isStart))
                     .build());
         } finally {
-            if (captureCoordinator != null) {
-                captureCoordinator.endHandSubFrame(frameIndex, runtime);
+            if (frameLifecycleHook != null) {
+                frameLifecycleHook.onAfterHandSubFrame(frameIndex, runtime);
             }
         }
 
@@ -803,9 +811,9 @@ public final class GpuRenderSession implements AutoCloseable {
     public void close() {
         if (!closed) {
             closed = true;
-            if (captureCoordinator != null) {
-                captureCoordinator.close();
-                captureCoordinator = null;
+            if (frameLifecycleHook != null) {
+                frameLifecycleHook.close();
+                frameLifecycleHook = null;
             }
             gpuTelemetry.close();
             resolveBridge.close();

@@ -35,7 +35,8 @@ class ArchitectureBoundaryGuardTest {
             "voxelc-shader-compiler",
             "voxelc-core",
             "voxelc-adapter",
-            "voxelc-agent"
+            "voxelc-agent",
+            "voxelc-debug-core"
     );
 
     private static final Map<String, List<String>> FORBIDDEN_PREFIXES_BY_MODULE = createModuleRules();
@@ -103,6 +104,7 @@ class ArchitectureBoundaryGuardTest {
                 "dev.voxelc.texture.",
                 "dev.voxelc.adapter.",
                 "dev.voxelc.agent.",
+                "dev.voxelc.debug.",
                 REFUX_SLANG_PREFIX
         ));
         rules.put("voxelc-texture", List.of(
@@ -117,6 +119,7 @@ class ArchitectureBoundaryGuardTest {
                 "dev.voxelc.compiler.",
                 "dev.voxelc.adapter.",
                 "dev.voxelc.agent.",
+                "dev.voxelc.debug.",
                 REFUX_SLANG_PREFIX
         ));
         rules.put("voxelc-shader-compiler", List.of(
@@ -129,7 +132,8 @@ class ArchitectureBoundaryGuardTest {
                 "dev.voxelc.core.",
                 "dev.voxelc.texture.",
                 "dev.voxelc.adapter.",
-                "dev.voxelc.agent."
+                "dev.voxelc.agent.",
+                "dev.voxelc.debug."
         ));
         rules.put("voxelc-core", List.of(
                 "net.minecraft.",
@@ -138,6 +142,7 @@ class ArchitectureBoundaryGuardTest {
                 "dev.voxelc.adapter.",
                 "dev.voxelc.texture.",
                 "dev.voxelc.agent.",
+                "dev.voxelc.debug.",
                 REFUX_SLANG_PREFIX
         ));
         rules.put("voxelc-adapter", List.of(
@@ -156,6 +161,16 @@ class ArchitectureBoundaryGuardTest {
                 "dev.voxelc.compiler.",
                 "dev.voxelc.texture.",
                 "dev.voxelc.adapter.",
+                "dev.voxelc.debug.",
+                REFUX_SLANG_PREFIX
+        ));
+        rules.put("voxelc-debug-core", List.of(
+                "net.minecraft.",
+                "com.mojang.",
+                "net.fabricmc.",
+                "dev.voxelc.adapter.",
+                "dev.voxelc.texture.",
+                "dev.voxelc.agent.",
                 REFUX_SLANG_PREFIX
         ));
         return Map.copyOf(rules);
@@ -270,6 +285,16 @@ class ArchitectureBoundaryGuardTest {
                 "Forbidden com.mojang.renderpearl.backend.vulkan.* usage outside dev.voxelc.adapter.backend.vulkan "
                         + "and @Mixin/@Accessor types in dev.voxelc.adapter.mixin:\n  "
                         + String.join("\n  ", violations));
+    }
+
+    @Test
+    void enforceCoreHasNoDebugCapturePackage() {
+        Path repoRoot = findRepoRoot();
+        Path legacyCaptureDir = repoRoot.resolve("voxelc-core/src/main/java/dev/voxelc/core/capture");
+        assertFalse(Files.exists(legacyCaptureDir),
+                "Cold-path capture/decoder/diff classes must live in dev-only voxelc-debug-core, not voxelc-core");
+        assertTrue(Files.isDirectory(repoRoot.resolve("voxelc-debug-core/src/main/java/dev/voxelc/debug/core/capture")),
+                "voxelc-debug-core must house dev.voxelc.debug.core.capture");
     }
 
     @Test

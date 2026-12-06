@@ -1,4 +1,4 @@
-package dev.voxelc.core.capture;
+package dev.voxelc.debug.core.capture;
 
 /**
  * Canonical pre-composite color/depth capture stages across World + Hand execution.

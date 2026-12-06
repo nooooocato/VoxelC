@@ -1,4 +1,4 @@
-package dev.voxelc.core.capture;
+package dev.voxelc.debug.core.capture;
 
 import dev.voxelc.core.rendergraph.ComputeOutputTarget;
 import dev.voxelc.core.rendergraph.RenderGraphExecutor;

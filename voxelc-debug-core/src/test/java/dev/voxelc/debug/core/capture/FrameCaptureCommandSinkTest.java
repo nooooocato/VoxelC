@@ -1,4 +1,4 @@
-package dev.voxelc.core.capture;
+package dev.voxelc.debug.core.capture;
 
 import dev.voxelc.api.DebugViewMode;
 import dev.voxelc.api.GpuPassId;

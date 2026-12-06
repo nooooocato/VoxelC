@@ -125,6 +125,7 @@ dependencies {
     implementation project(':voxelc-api')
     implementation project(':voxelc-shader-compiler')
     implementation project(':voxelc-core')
+    implementation project(':voxelc-debug-core')
     include project(':voxelc-api')
     include project(':voxelc-shader-compiler')
     include project(':voxelc-core')
@@ -158,11 +159,12 @@ def configureCrossModuleClassInputs = { Task task ->
             ':voxelc-shader-compiler:classes',
             ':voxelc-core:classes',
             ':voxelc-agent:classes',
+            ':voxelc-debug-core:classes',
             ':voxelc-adapter:classes',
             ':voxelc-adapter:clientClasses'
     for (String mod : [
             ':voxelc-api', ':voxelc-texture', ':voxelc-shader-compiler',
-            ':voxelc-core', ':voxelc-agent', ':voxelc-adapter'
+            ':voxelc-core', ':voxelc-agent', ':voxelc-debug-core', ':voxelc-adapter'
     ]) {
         task.inputs.files(rootProject.project(mod).layout.buildDirectory.dir('classes/java/main').map { it.asFileTree })
                 .withPathSensitivity(PathSensitivity.RELATIVE)

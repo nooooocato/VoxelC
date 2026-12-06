@@ -1,4 +1,4 @@
-package dev.voxelc.core.capture;
+package dev.voxelc.debug.core.capture;
 
 import dev.voxelc.core.layout.GpuDiagnosticCountersLayout;
 import dev.voxelc.core.layout.PrimId;

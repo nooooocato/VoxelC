@@ -43,7 +43,7 @@ final class RenderGraphAtlasExporterTest {
 
     private static final List<String> MODULES = List.of(
             "voxelc-api", "voxelc-texture", "voxelc-shader-compiler",
-            "voxelc-core", "voxelc-adapter", "voxelc-agent");
+            "voxelc-core", "voxelc-adapter", "voxelc-agent", "voxelc-debug-core");
 
     private static final Map<String, String> JAVA_LAYOUT_BY_SLANG = Map.ofEntries(
             Map.entry("QuadData", "QuadData"),

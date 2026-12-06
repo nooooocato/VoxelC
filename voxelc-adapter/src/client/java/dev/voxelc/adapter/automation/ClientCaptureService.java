@@ -6,16 +6,21 @@ import com.mojang.blaze3d.pipeline.RenderTarget;
 import dev.voxelc.adapter.backend.vulkan.VanillaDepthTransferBridge;
 import dev.voxelc.adapter.control.VoxelCControlController;
 import dev.voxelc.adapter.render.ClientFramePipeline;
+import dev.voxelc.adapter.render.GpuFrameLifecycleHook;
 import dev.voxelc.api.DebugViewMode;
-import dev.voxelc.core.capture.CaptureDirectoryManager;
-import dev.voxelc.core.capture.CapturePreset;
-import dev.voxelc.core.capture.CaptureRequest;
-import dev.voxelc.core.capture.CaptureSnapshot;
-import dev.voxelc.core.capture.CaptureStage;
-import dev.voxelc.core.capture.FrameCaptureCoordinator;
-import dev.voxelc.core.capture.PassArtifactDecoder;
-import dev.voxelc.core.capture.VisualDiffOracle;
+import dev.voxelc.core.rendergraph.ComputeOutputTarget;
 import dev.voxelc.core.rendergraph.resource.EngineGraphResource;
+import dev.voxelc.core.rendergraph.resource.ViewportSizing;
+import dev.voxelc.core.vulkan.runtime.VmaVulkanRuntime;
+import dev.voxelc.debug.core.capture.CaptureDirectoryManager;
+import dev.voxelc.debug.core.capture.CapturePreset;
+import dev.voxelc.debug.core.capture.CaptureRequest;
+import dev.voxelc.debug.core.capture.CaptureSnapshot;
+import dev.voxelc.debug.core.capture.CaptureStage;
+import dev.voxelc.debug.core.capture.FrameCaptureCoordinator;
+import dev.voxelc.debug.core.capture.PassArtifactDecoder;
+import dev.voxelc.debug.core.capture.VisualDiffOracle;
+import org.lwjgl.vulkan.VkCommandBuffer;
 import java.awt.image.BufferedImage;
 import java.io.IOException;
 import java.nio.ByteBuffer;
@@ -41,6 +46,7 @@ public final class ClientCaptureService {
     private final CaptureDirectoryManager captureDirectoryManager;
     private final GoldenBaselineStore goldenStore;
     private final Path capturesRoot;
+    private volatile FrameCaptureCoordinator captureCoordinator;
 
     public ClientCaptureService(
             Path gameDir,
@@ -56,6 +62,58 @@ public final class ClientCaptureService {
         this.capturesRoot = resolveCapturesRoot(base);
         this.captureDirectoryManager = new CaptureDirectoryManager(this.capturesRoot);
         this.goldenStore = new GoldenBaselineStore(base.resolve("voxelc-automation").resolve("goldens"));
+        this.framePipeline.gpuSession().setFrameLifecycleHook(new GpuFrameLifecycleHook() {
+            @Override
+            public void onGpuInitialized(VmaVulkanRuntime runtime) {
+                if (captureCoordinator == null && runtime != null) {
+                    captureCoordinator = FrameCaptureCoordinator.forVmaAllocator(runtime.allocatorHandle());
+                }
+            }
+
+            @Override
+            public void onBeforeWorldFrame(long frameIndex, VkCommandBuffer cmd, VmaVulkanRuntime runtime,
+                    ViewportSizing sizing, ComputeOutputTarget target) {
+                FrameCaptureCoordinator c = captureCoordinator;
+                if (c != null) {
+                    c.pollCompleted(frameIndex);
+                    c.beginWorldFrame(frameIndex, cmd, runtime, sizing, target);
+                }
+            }
+
+            @Override
+            public void onAfterWorldFrame(long frameIndex, VmaVulkanRuntime runtime) {
+                FrameCaptureCoordinator c = captureCoordinator;
+                if (c != null) {
+                    c.endWorldFrame(frameIndex, runtime);
+                }
+            }
+
+            @Override
+            public void onBeforeHandSubFrame(long frameIndex, VkCommandBuffer cmd, VmaVulkanRuntime runtime,
+                    ViewportSizing sizing, ComputeOutputTarget target) {
+                FrameCaptureCoordinator c = captureCoordinator;
+                if (c != null) {
+                    c.beginHandSubFrame(frameIndex, cmd, runtime, sizing, target);
+                }
+            }
+
+            @Override
+            public void onAfterHandSubFrame(long frameIndex, VmaVulkanRuntime runtime) {
+                FrameCaptureCoordinator c = captureCoordinator;
+                if (c != null) {
+                    c.endHandSubFrame(frameIndex, runtime);
+                }
+            }
+
+            @Override
+            public void close() {
+                FrameCaptureCoordinator c = captureCoordinator;
+                captureCoordinator = null;
+                if (c != null) {
+                    c.close();
+                }
+            }
+        });
     }
 
     public CaptureDirectoryManager directoryManager() {
@@ -77,7 +135,7 @@ public final class ClientCaptureService {
 
     /** Executes an async N+3 pass capture and writes decoded PNG/JSON artifacts off the render thread. */
     public CompletableFuture<String> runPassCapture(JsonObject req) {
-        FrameCaptureCoordinator coordinator = framePipeline.gpuSession().captureCoordinator();
+        FrameCaptureCoordinator coordinator = this.captureCoordinator;
         if (coordinator == null) {
             return CompletableFuture.completedFuture(errorJson("GPU_SESSION_NOT_READY",
                     "GpuRenderSession is not initialized yet"));
@@ -112,7 +170,7 @@ public final class ClientCaptureService {
 
     /** Executes a {@code golden}, {@code save-golden}, or {@code vanilla} visual/depth diff comparison. */
     public CompletableFuture<String> runCompare(JsonObject req) {
-        FrameCaptureCoordinator coordinator = framePipeline.gpuSession().captureCoordinator();
+        FrameCaptureCoordinator coordinator = this.captureCoordinator;
         if (coordinator == null) {
             return CompletableFuture.completedFuture(errorJson("GPU_SESSION_NOT_READY",
                     "GpuRenderSession is not initialized yet"));

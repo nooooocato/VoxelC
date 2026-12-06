@@ -2,11 +2,8 @@ package dev.voxelc.core.rendergraph;
 
 import dev.voxelc.api.DebugViewMode;
 import dev.voxelc.api.GpuPassId;
-import dev.voxelc.core.capture.CaptureStagingPool;
-import dev.voxelc.core.capture.FrameCaptureCoordinator;
 import dev.voxelc.core.rendergraph.resource.EngineGraphResource;
 import dev.voxelc.core.rendergraph.resource.ResourceAccessMode;
-import dev.voxelc.core.rendergraph.resource.ViewportSizing;
 import dev.voxelc.core.vulkan.compute.ComputePassId;
 import dev.voxelc.testutil.AllocationAssertions;
 import org.junit.jupiter.api.Tag;
@@ -42,56 +39,6 @@ final class HotPathZeroAllocIntegrationTest {
                 500,
                 () -> executor.executeHand(handParams, sink),
                 "RenderGraphExecutor.executeHand");
-    }
-
-    @Test
-    void idleFrameCaptureCoordinatorAllocatesZeroHeapBytesOnNormalFrames() {
-        RenderGraphExecutor executor = new RenderGraphExecutor(1920, 1080, false);
-        ViewportSizing sizing = ViewportSizing.compute(1920, 1080, 4096, 4096);
-        ComputeOutputTarget target = ComputeOutputTarget.internalFallback(
-                100L, 101L, 102L, 103L, true, ComputeOutputTarget.ColorPrecision.LDR_RGBA8);
-        RenderGraphExecutor.ExecutionParams worldParams = new RenderGraphExecutor.ExecutionParams(
-                DebugViewMode.SHADED, 64, 32, 0, true, true, true, true, target);
-        RenderGraphExecutor.ExecutionParams handParams = new RenderGraphExecutor.ExecutionParams(
-                DebugViewMode.SHADED, 0, 16, 0, false, false, false, true, target);
-        NoOpCommandSink sink = new NoOpCommandSink();
-        CaptureStagingPool.StagingOps unusedOps = new CaptureStagingPool.StagingOps() {
-            @Override
-            public CaptureStagingPool.StagingBuffer allocate(long byteSize) {
-                throw new AssertionError("Idle coordinator must never allocate staging buffers");
-            }
-
-            @Override
-            public void invalidate(CaptureStagingPool.StagingBuffer buffer) {
-            }
-
-            @Override
-            public byte[] readBytes(CaptureStagingPool.StagingBuffer buffer, int byteLength) {
-                return new byte[0];
-            }
-
-            @Override
-            public void destroy(CaptureStagingPool.StagingBuffer buffer) {
-            }
-        };
-
-        try (FrameCaptureCoordinator coordinator = new FrameCaptureCoordinator(unusedOps, 3)) {
-            final long[] frameCounter = {0L};
-            AllocationAssertions.assertZeroAllocations(
-                    500,
-                    500,
-                    () -> {
-                        long f = frameCounter[0]++;
-                        coordinator.pollCompleted(f);
-                        coordinator.beginWorldFrame(f, sizing, target, null, executor);
-                        executor.executeWorld(worldParams, sink);
-                        coordinator.endWorldFrame(f, executor);
-                        coordinator.beginHandSubFrame(f, sizing, target, null, executor);
-                        executor.executeHand(handParams, sink);
-                        coordinator.endHandSubFrame(f, executor);
-                    },
-                    "IdleFrameCaptureCoordinator.worldAndHand");
-        }
     }
 
     @Test

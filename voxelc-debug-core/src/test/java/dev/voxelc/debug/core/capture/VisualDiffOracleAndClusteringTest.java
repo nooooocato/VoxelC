@@ -1,4 +1,4 @@
-package dev.voxelc.core.capture;
+package dev.voxelc.debug.core.capture;
 
 import java.awt.image.BufferedImage;
 import java.nio.file.Files;

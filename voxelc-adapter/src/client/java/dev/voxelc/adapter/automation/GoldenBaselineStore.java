@@ -2,7 +2,7 @@ package dev.voxelc.adapter.automation;
 
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
-import dev.voxelc.core.capture.CaptureDirectoryManager;
+import dev.voxelc.debug.core.capture.CaptureDirectoryManager;
 import java.awt.image.BufferedImage;
 import java.io.IOException;
 import java.nio.ByteBuffer;

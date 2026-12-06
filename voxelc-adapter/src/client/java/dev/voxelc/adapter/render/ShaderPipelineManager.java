@@ -549,7 +549,8 @@ public final class ShaderPipelineManager implements AutoCloseable {
         return compiledWithSharedInt64Atomics;
     }
 
-    boolean isReloadInFlight() {
+    /** Returns whether an asynchronous shader compilation or hot-reload is currently in flight. */
+    public boolean isReloadInFlight() {
         return reloadInFlight;
     }
 

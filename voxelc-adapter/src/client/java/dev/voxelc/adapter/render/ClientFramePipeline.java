@@ -344,7 +344,8 @@ public final class ClientFramePipeline implements AutoCloseable {
 
         if (activeMode.isEnabled() && gpuSession.isArenaReady()) {
             updateCoordinatorCameraState(camFrame);
-            gpuSession.drainAndUploadSections(terrainCoordinator, currentUploadBudget(), frameContext);
+            boolean uploaded = gpuSession.drainAndUploadSections(terrainCoordinator, currentUploadBudget(), frameContext);
+            frameContext.markSectionsUploaded(uploaded);
             frameContext.markSectionsDrained();
             residentSections = gpuSession.residentSections();
             allocatedQuadSlots = gpuSession.allocatedQuadSlots();
@@ -553,7 +554,8 @@ public final class ClientFramePipeline implements AutoCloseable {
         // Fallback drain ONLY if Stage 1 skipped because arena wasn't initialized yet (Frame 0).
         if (!frameContext.sectionsDrainedThisFrame()) {
             updateCoordinatorCameraState(frameContext.cameraFrame());
-            gpuSession.drainAndUploadSections(terrainCoordinator, currentUploadBudget(), frameContext);
+            boolean uploaded = gpuSession.drainAndUploadSections(terrainCoordinator, currentUploadBudget(), frameContext);
+            frameContext.markSectionsUploaded(uploaded);
             frameContext.markSectionsDrained();
         }
 

@@ -12,6 +12,57 @@ def agentJarPath = rootProject.file("voxelc-agent/build/libs/voxelc-agent-${proj
 def liveShaderDir = System.getProperty('voxelc.shaderDir')
         ?: rootProject.file('voxelc-core/src/main/resources/assets/voxelc/shaders').absolutePath
 
+def automationEnabled = Boolean.parseBoolean(
+        System.getProperty('voxelc.automation',
+                providers.gradleProperty('voxelc.automation').getOrElse('false')))
+def explicitWorldName = (System.getProperty('voxelc.world')
+        ?: providers.gradleProperty('voxelc.world').getOrElse('')).trim()
+def autoWorldPropRaw = System.getProperty('voxelc.autoWorld')
+        ?: providers.gradleProperty('voxelc.autoWorld').orNull
+def autoWorldEnabled = explicitWorldName.isEmpty() && (autoWorldPropRaw != null
+        ? Boolean.parseBoolean(autoWorldPropRaw.toString())
+        : automationEnabled)
+def automationSizeRaw = (System.getProperty('voxelc.automationSize')
+        ?: providers.gradleProperty('voxelc.automationSize').getOrElse('1280x720')).trim()
+def sizeParts = automationSizeRaw.toLowerCase().split('x')
+def autoWidth = (sizeParts.length == 2 && sizeParts[0].isInteger()) ? sizeParts[0] : '1280'
+def autoHeight = (sizeParts.length == 2 && sizeParts[1].isInteger()) ? sizeParts[1] : '720'
+def targetQuickPlayWorld = !explicitWorldName.isEmpty()
+        ? explicitWorldName
+        : (autoWorldEnabled ? 'voxelc_autotest' : '')
+
+def computeMaxJavaSourceMtime = { ->
+    long maxMtime = 0L
+    for (String mod : ['voxelc-api', 'voxelc-texture', 'voxelc-shader-compiler', 'voxelc-core', 'voxelc-adapter', 'voxelc-agent']) {
+        File srcDir = rootProject.file("${mod}/src")
+        if (srcDir.isDirectory()) {
+            srcDir.eachFileRecurse(groovy.io.FileType.FILES) { File f ->
+                if (f.name.endsWith('.java') && f.lastModified() > maxMtime) {
+                    maxMtime = f.lastModified()
+                }
+            }
+        }
+    }
+    return maxMtime
+}
+def javaBuildStamp = computeMaxJavaSourceMtime()
+
+def applyAutomationRunConfig = { runCfg ->
+    runCfg.vmArgs "-Dvoxelc.javaBuildStamp=${javaBuildStamp}"
+    if (automationEnabled) {
+        runCfg.vmArgs '-Dvoxelc.automation=true', "-Dvoxelc.automationSize=${autoWidth}x${autoHeight}"
+        runCfg.programArgs '--width', autoWidth, '--height', autoHeight
+    }
+    if (!explicitWorldName.isEmpty()) {
+        runCfg.vmArgs "-Dvoxelc.world=${explicitWorldName}", '-Dvoxelc.autoWorld=false'
+    } else if (autoWorldEnabled) {
+        runCfg.vmArgs '-Dvoxelc.autoWorld=true'
+    }
+    if (!targetQuickPlayWorld.isEmpty()) {
+        runCfg.programArgs '--quickPlaySingleplayer', targetQuickPlayWorld
+    }
+}
+
 loom {
     splitEnvironmentSourceSets()
 
@@ -23,6 +74,7 @@ loom {
                 vmArgs "-Dvoxelc.shaderDir=${liveShaderDir}",
                         "-Xbootclasspath/a:${bootApiJar}", "-javaagent:${agentJarPath}"
             }
+            applyAutomationRunConfig(delegate)
         }
         clientWithAgent {
             inherit client
@@ -30,6 +82,7 @@ loom {
                     '--enable-native-access=ALL-UNNAMED', '--add-modules=jdk.incubator.vector',
                     "-Dvoxelc.shaderDir=${liveShaderDir}",
                     "-Xbootclasspath/a:${bootApiJar}", "-javaagent:${agentJarPath}"
+            applyAutomationRunConfig(delegate)
         }
         clientVvl {
             inherit clientWithAgent
@@ -39,6 +92,7 @@ loom {
                     '-Dorg.lwjgl.util.DebugAllocator=true',
                     "-Dvoxelc.shaderDir=${liveShaderDir}",
                     "-Xbootclasspath/a:${bootApiJar}", "-javaagent:${agentJarPath}"
+            applyAutomationRunConfig(delegate)
         }
     }
 

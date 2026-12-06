@@ -3,6 +3,7 @@ package dev.voxelc.agent.inspector;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 import dev.voxelc.api.ControlHostBridge;
+import dev.voxelc.api.DiagnosticsSpi;
 import dev.voxelc.api.FrameTelemetryRecord;
 import dev.voxelc.api.HardwareSnapshot;
 
@@ -147,6 +148,7 @@ public final class WebInspectorServer implements AutoCloseable {
         server.createContext("/", this::handleRequest);
         server.setExecutor(Executors.newVirtualThreadPerTaskExecutor());
         server.start();
+        DiagnosticsSpi.publishInspectorPort(boundPort);
     }
 
     /** @return actual bound loopback port, or {@code -1} if not started. */
@@ -399,6 +401,8 @@ public final class WebInspectorServer implements AutoCloseable {
         if (server != null) {
             server.stop(0);
             server = null;
+            boundPort = -1;
+            DiagnosticsSpi.publishInspectorPort(-1);
         }
     }
 }

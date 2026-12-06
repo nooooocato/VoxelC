@@ -1,8 +1,11 @@
 package dev.voxelc.adapter;
 
 import com.mojang.blaze3d.vertex.VertexConsumer;
+import dev.voxelc.adapter.automation.AutoTestWorldCreator;
+import dev.voxelc.adapter.automation.AutomationBootConfig;
 import java.util.List;
 import java.util.function.ToIntFunction;
+import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.Projection;
 import net.minecraft.client.renderer.chunk.RenderSectionRegion;
 import net.minecraft.client.renderer.chunk.SectionCompiler;
@@ -243,5 +246,44 @@ public final class ClientFrameLifecycleBridge {
         if (rt.isVanillaCompileShortCircuited()) {
             cir.setReturnValue(rt.compileLightweightResults(sectionPos, region));
         }
+    }
+
+    /** Applies SDL3 unobtrusive window hints prior to native window creation when automation is active. */
+    public static void onBeforeCreateWindow() {
+        AutomationBootConfig.fromSystemProperties().applyNativeWindowHints();
+    }
+
+    /** Adjusts native SDL3 window flags (non-focusable, non-minimized) when automation is active. */
+    public static long adjustWindowCreateFlags(long baseFlags) {
+        VoxelCClientRuntime rt = activeRuntime;
+        AutomationBootConfig cfg = rt != null
+                ? rt.automationController().bootConfig()
+                : AutomationBootConfig.fromSystemProperties();
+        return cfg.applyWindowFlags(baseFlags);
+    }
+
+    /** Returns whether physical OS mouse grabbing should be suppressed in automation mode. */
+    public static boolean shouldSuppressMouseGrab() {
+        VoxelCClientRuntime rt = activeRuntime;
+        return rt != null
+                ? rt.automationController().bootConfig().shouldSuppressMouseGrab()
+                : AutomationBootConfig.fromSystemProperties().shouldSuppressMouseGrab();
+    }
+
+    /** Returns whether pause-on-lost-focus should be suppressed in memory in automation mode. */
+    public static boolean shouldSuppressFocusLossPause() {
+        VoxelCClientRuntime rt = activeRuntime;
+        return rt != null
+                ? rt.automationController().bootConfig().shouldSuppressFocusLossPause()
+                : AutomationBootConfig.fromSystemProperties().shouldSuppressFocusLossPause();
+    }
+
+    /** Auto-creates {@code voxelc_autotest} if missing when QuickPlay boots in automation auto-world mode. */
+    public static boolean tryCreateAutoTestWorldIfMissing(Minecraft mc, String worldId) {
+        VoxelCClientRuntime rt = activeRuntime;
+        AutomationBootConfig cfg = rt != null
+                ? rt.automationController().bootConfig()
+                : AutomationBootConfig.fromSystemProperties();
+        return AutoTestWorldCreator.tryCreateIfMissing(mc, cfg, worldId);
     }
 }

@@ -1,6 +1,8 @@
 package dev.voxelc.adapter;
 
 import com.mojang.blaze3d.vertex.VertexConsumer;
+import dev.voxelc.adapter.automation.AutomationBootConfig;
+import dev.voxelc.adapter.automation.ClientAutomationController;
 import dev.voxelc.adapter.backend.RenderpearlCameraExtractor;
 import dev.voxelc.adapter.backend.SkyAndCloudExtractor;
 import dev.voxelc.adapter.backend.vulkan.RenderpearlHandleUnwrapper;
@@ -96,6 +98,7 @@ public final class VoxelCClientRuntime implements AutoCloseable {
     private final VoxelCControlController controller;
     private final ClientFramePipeline framePipeline;
     private final ClientLifecycleBus lifecycleBus;
+    private final ClientAutomationController automationController;
     private final VoxelCKeybinds keybinds;
     private int lastSyncedRenderDistance = -1;
     private volatile boolean closed;
@@ -182,9 +185,19 @@ public final class VoxelCClientRuntime implements AutoCloseable {
                 this.resourcePackAssets.blockMaterials()::version,
                 this.dynamicCaptureSession::invalidateCache);
 
+        this.automationController = new ClientAutomationController(
+                AutomationBootConfig.fromSystemProperties(),
+                gameDir,
+                this.controller,
+                this.terrainCoordinator,
+                this.shaderManager,
+                this.framePipeline,
+                this.hostClientPort);
+
         this.keybinds = registerLiveKeybinds ? VoxelCKeybinds.register() : null;
         if (registerLiveKeybinds) {
             DiagnosticsSpi.registerControlHost(this.controller);
+            DiagnosticsSpi.registerAutomationHost(this.automationController);
             DiagnosticsSpi.discoverFromServiceLoader();
         }
     }
@@ -493,6 +506,7 @@ public final class VoxelCClientRuntime implements AutoCloseable {
         if (keybinds != null && client != null) {
             keybinds.poll(controller, client.hasShiftDown());
         }
+        automationController.onClientTick(client);
     }
 
     /** Stage 0 &amp; Stage 1: Frame-boundary atlas check, ingest/prepare, single drain, and Stream 2 open. */
@@ -551,7 +565,12 @@ public final class VoxelCClientRuntime implements AutoCloseable {
 
     /** Stage 4: Publishes telemetry, aborts any unclosed Stream 2 capture, and resets FrameContext flags. */
     public void onEndWorldRender() {
+        boolean uploaded = framePipeline.frameContext().sectionsUploadedThisFrame();
         framePipeline.onEndWorldRender();
+        automationController.onWorldFrameCompleted(
+                safeMinecraft(),
+                graphicsPort.deviceHandle() != 0L ? RenderpearlVulkanBackendPort.tryUnwrapVkDevice() : null,
+                uploaded);
     }
 
     /** Records the latest level projection matrix into reusable {@link FrameContext} (zero alloc). */
@@ -696,10 +715,16 @@ public final class VoxelCClientRuntime implements AutoCloseable {
         dynamicCaptureSession.flushCurrentBatch();
     }
 
+    /** Returns the instance-scoped {@link ClientAutomationController}. */
+    public ClientAutomationController automationController() {
+        return automationController;
+    }
+
     @Override
     public void close() {
         if (!closed) {
             closed = true;
+            automationController.close();
             framePipeline.close();
             graphicsPort.close();
         }

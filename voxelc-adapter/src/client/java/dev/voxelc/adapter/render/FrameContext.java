@@ -44,6 +44,7 @@ public final class FrameContext {
     private boolean stage1Prepared;
     private boolean stage2Executed;
     private boolean sectionsDrainedThisFrame;
+    private boolean sectionsUploadedThisFrame;
     private boolean vanillaSolidPrepassed;
     private int dynamicQuadCount;
     private int handQuadOffset;
@@ -129,6 +130,7 @@ public final class FrameContext {
         this.stage1Prepared = false;
         this.stage2Executed = false;
         this.sectionsDrainedThisFrame = false;
+        this.sectionsUploadedThisFrame = false;
         this.vanillaSolidPrepassed = false;
         this.dynamicQuadCount = 0;
         this.handQuadOffset = 0;
@@ -216,6 +218,18 @@ public final class FrameContext {
         return sectionsDrainedThisFrame;
     }
 
+    /** Records whether at least one section upload occurred during the active frame. */
+    public void markSectionsUploaded(boolean uploaded) {
+        if (uploaded) {
+            this.sectionsUploadedThisFrame = true;
+        }
+    }
+
+    /** Returns whether any sections were uploaded to the GPU arena during the active frame. */
+    public boolean sectionsUploadedThisFrame() {
+        return sectionsUploadedThisFrame;
+    }
+
     /** Records that Vanilla {@code executeSolid} already ran inside VoxelC's solid prepass this frame. */
     public void markVanillaSolidPrepassed() {
         this.vanillaSolidPrepassed = true;
@@ -262,6 +276,7 @@ public final class FrameContext {
         this.stage1Prepared = false;
         this.stage2Executed = false;
         this.sectionsDrainedThisFrame = false;
+        this.sectionsUploadedThisFrame = false;
         this.vanillaSolidPrepassed = false;
         this.dynamicQuadCount = 0;
         this.handQuadOffset = 0;

@@ -95,6 +95,53 @@ final class MultiScenarioAndRollbackTest {
     }
 
     @Test
+    void switchingFromUnderwaterScenarioToSwampTintClearsFluidPocketAndEffectsImmediately() {
+        RecordingScenarioAuthority authority = new RecordingScenarioAuthority();
+        WorldPuppetController puppet = new WorldPuppetController(authority);
+
+        ScenarioPresetCatalog.ScenarioPreset underwater = ScenarioPresetCatalog.get("underwater_ocean").orElseThrow();
+        ScenarioPresetCatalog.ScenarioPreset swamp = ScenarioPresetCatalog.get("swamp_tint").orElseThrow();
+
+        assertTrue(puppet.applyScenario(underwater).ok());
+        assertTrue(puppet.poseLockState().isUnderwaterLocked());
+        assertEquals(27, authority.placedWaterBlocks);
+        assertFalse(authority.events.contains("clearFluid"),
+                "Fluid pocket should remain active during underwater_ocean");
+
+        // Switch directly to swamp_tint WITHOUT calling rollbackAll() first
+        assertTrue(puppet.applyScenario(swamp).ok());
+        assertFalse(puppet.poseLockState().isUnderwaterLocked(),
+                "Pose lock must no longer report underwater after switching to swamp_tint");
+        assertTrue(authority.events.contains("clearFluid"),
+                "Switching away from underwater_ocean must immediately clear the temporary water pocket");
+        assertTrue(authority.events.contains("restoreBlock"),
+                "Switching away from underwater_ocean must immediately restore pre-water blocks");
+        assertTrue(authority.events.contains("effects:[minecraft:speed]"),
+                "Switching to a scenario without statusEffects must restore pre-session status effects");
+        assertTrue(authority.events.contains("biome:minecraft:swamp"));
+    }
+
+    @Test
+    void applyScenarioUsesSafeOpenVantageResolverAndCrossDimensionBlockRestore() {
+        RecordingScenarioAuthority authority = new RecordingScenarioAuthority();
+        authority.safeNetherVantage = new PoseLockState.PoseSpec(
+                12.5, 66.0, -8.5, -90.0f, 0.0f, 70, "FIRST_PERSON",
+                6_000L, "clear", true, 0.0f,
+                "minecraft:the_nether", "minecraft:nether_wastes", "none", List.of());
+        WorldPuppetController puppet = new WorldPuppetController(authority);
+
+        ScenarioPresetCatalog.ScenarioPreset underwater = ScenarioPresetCatalog.get("underwater_ocean").orElseThrow();
+        ScenarioPresetCatalog.ScenarioPreset nether = ScenarioPresetCatalog.get("nether_fog").orElseThrow();
+
+        assertTrue(puppet.applyScenario(underwater).ok());
+        assertTrue(puppet.applyScenario(nether).ok());
+        assertTrue(authority.events.contains("teleport:minecraft:the_nether:12.5,66.0,-8.5"),
+                "nether_fog must teleport to safe open-air cavern vantage instead of hardcoded solid rock");
+        assertTrue(authority.clearedFluidDimensions.contains("minecraft:overworld"),
+                "Immersion fluid clear must target the exact dimension where water was placed");
+    }
+
+    @Test
     void steadyFrameCoordinatorWaitsOutTransientReceivingLevelScreenDuringDimensionSwitch() {
         SteadyFrameCoordinator coord = new SteadyFrameCoordinator();
         CompletableFuture<SteadyFrameCoordinator.SteadyFrameOutcome> future = coord.awaitSteadyFrame(2, false);
@@ -135,7 +182,10 @@ final class MultiScenarioAndRollbackTest {
 
     private static final class RecordingScenarioAuthority implements WorldPuppetController.WorldAuthorityAdapter {
         final List<String> events = new ArrayList<>();
+        final List<String> clearedFluidDimensions = new ArrayList<>();
         int placedWaterBlocks;
+        String currentDimension = "minecraft:overworld";
+        PoseLockState.PoseSpec safeNetherVantage;
 
         @Override public boolean hasSingleplayerServer() { return true; }
 
@@ -163,7 +213,19 @@ final class MultiScenarioAndRollbackTest {
 
         @Override
         public void teleportPlayerAuthoritative(String dimension, double x, double y, double z, float yaw, float pitch) {
+            if (dimension != null && !dimension.isBlank()) {
+                currentDimension = dimension;
+            }
             events.add("teleport:" + (dimension != null ? dimension : "current") + ":" + x + "," + y + "," + z);
+        }
+
+        @Override
+        public PoseLockState.PoseSpec resolveScenarioPose(
+                PoseLockState.PoseSpec presetPose, UndoSnapshotJournal.PlayerSnapshot originalPlayer) {
+            if ("minecraft:the_nether".equals(presetPose.dimension()) && safeNetherVantage != null) {
+                return safeNetherVantage;
+            }
+            return presetPose;
         }
 
         @Override
@@ -181,7 +243,7 @@ final class MultiScenarioAndRollbackTest {
         }
 
         @Override public String captureBiomeAt(int x, int y, int z) { return "minecraft:plains"; }
-        @Override public String activeDimensionId() { return "minecraft:overworld"; }
+        @Override public String activeDimensionId() { return currentDimension; }
 
         @Override
         public void applyBiomeOverride(int minX, int minY, int minZ, int maxX, int maxY, int maxZ, String biomeId) {
@@ -204,6 +266,10 @@ final class MultiScenarioAndRollbackTest {
         @Override
         public UndoSnapshotJournal.RollbackApplier rollbackApplier() {
             return new UndoSnapshotJournal.RollbackApplier() {
+                @Override public void clearFluidBlock(String dimension, int x, int y, int z) {
+                    clearedFluidDimensions.add(dimension);
+                    clearFluidBlock(x, y, z);
+                }
                 @Override public void clearFluidBlock(int x, int y, int z) { events.add("clearFluid"); }
                 @Override public void restoreBlock(UndoSnapshotJournal.BlockSnapshot snapshot) { events.add("restoreBlock"); }
                 @Override public void removeSpawnedEntity(UUID entityUuid) {}

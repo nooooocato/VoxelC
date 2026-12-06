@@ -39,17 +39,26 @@ public final class UndoSnapshotJournal {
             String blockEntityNbt,
             boolean replacedByFluid,
             Object nativeState,
-            Object nativeNbt
+            Object nativeNbt,
+            String dimension
     ) {
         /** Convenience constructor for pure-Java tests and string-serialized snapshots. */
         public BlockSnapshot(
                 int x, int y, int z, String blockStateId, String blockEntityNbt, boolean replacedByFluid) {
-            this(x, y, z, blockStateId, blockEntityNbt, replacedByFluid, null, null);
+            this(x, y, z, blockStateId, blockEntityNbt, replacedByFluid, null, null, "minecraft:overworld");
         }
 
-        /** Normalizes {@code blockStateId}. */
+        /** Backwards-compatible 8-arg constructor defaulting to {@code minecraft:overworld}. */
+        public BlockSnapshot(
+                int x, int y, int z, String blockStateId, String blockEntityNbt, boolean replacedByFluid,
+                Object nativeState, Object nativeNbt) {
+            this(x, y, z, blockStateId, blockEntityNbt, replacedByFluid, nativeState, nativeNbt, "minecraft:overworld");
+        }
+
+        /** Normalizes {@code blockStateId} and {@code dimension}. */
         public BlockSnapshot {
             blockStateId = Objects.requireNonNullElse(blockStateId, "minecraft:air");
+            dimension = (dimension == null || dimension.isBlank()) ? "minecraft:overworld" : dimension;
         }
     }
 
@@ -185,6 +194,11 @@ public final class UndoSnapshotJournal {
         /** Clears a fluid block to air without neighbor updates prior to solid block restoration. */
         void clearFluidBlock(int x, int y, int z);
 
+        /** Clears a fluid block in a specific {@code dimension} (defaults to {@link #clearFluidBlock(int, int, int)}). */
+        default void clearFluidBlock(String dimension, int x, int y, int z) {
+            clearFluidBlock(x, y, z);
+        }
+
         /** Restores a previously captured block state and optional BlockEntity NBT. */
         void restoreBlock(BlockSnapshot snapshot);
 
@@ -215,7 +229,7 @@ public final class UndoSnapshotJournal {
         }
     }
 
-    private record BlockCoord(int x, int y, int z) {
+    private record BlockCoord(String dimension, int x, int y, int z) {
     }
 
     private record ChunkCoord(int cx, int cz) {
@@ -244,7 +258,7 @@ public final class UndoSnapshotJournal {
     /** Records a pre-mutation {@link BlockSnapshot}, keeping the earliest original per coordinate. */
     public synchronized void captureBlockIfAbsent(BlockSnapshot snapshot) {
         Objects.requireNonNull(snapshot, "snapshot");
-        BlockCoord key = new BlockCoord(snapshot.x(), snapshot.y(), snapshot.z());
+        BlockCoord key = new BlockCoord(snapshot.dimension(), snapshot.x(), snapshot.y(), snapshot.z());
         originalBlocks.putIfAbsent(key, snapshot);
         if (snapshot.replacedByFluid()) {
             fluidClearPositions.add(key);
@@ -316,6 +330,34 @@ public final class UndoSnapshotJournal {
                 || originalWorldEnv != null;
     }
 
+    /** @return earliest captured pre-session player snapshot, or {@code null}. */
+    public synchronized PlayerSnapshot originalPlayer() {
+        return originalPlayer;
+    }
+
+    /** @return earliest captured pre-session status effects, or {@code null}. */
+    public synchronized List<String> originalStatusEffects() {
+        return originalStatusEffects;
+    }
+
+    /**
+     * Immediately clears fluid and restores a temporary subset of blocks (such as a previous
+     * scenario's fluid immersion pocket) without clearing the rest of the session undo journal.
+     */
+    public synchronized void restoreTemporaryFluidPocket(List<BlockSnapshot> prePocketSnapshots, RollbackApplier applier) {
+        if (prePocketSnapshots == null || prePocketSnapshots.isEmpty()) {
+            return;
+        }
+        Objects.requireNonNull(applier, "applier");
+        for (BlockSnapshot snap : prePocketSnapshots) {
+            applier.clearFluidBlock(snap.dimension(), snap.x(), snap.y(), snap.z());
+            fluidClearPositions.remove(new BlockCoord(snap.dimension(), snap.x(), snap.y(), snap.z()));
+        }
+        for (int i = prePocketSnapshots.size() - 1; i >= 0; i--) {
+            applier.restoreBlock(prePocketSnapshots.get(i));
+        }
+    }
+
     /** @return number of distinct block coordinates tracked for rollback. */
     public synchronized int trackedBlockCount() {
         return originalBlocks.size();
@@ -336,7 +378,7 @@ public final class UndoSnapshotJournal {
 
         // 1. Clear fluids FIRST so removing surrounding containment blocks never causes water spread.
         for (BlockCoord fluidPos : fluidClearPositions) {
-            applier.clearFluidBlock(fluidPos.x(), fluidPos.y(), fluidPos.z());
+            applier.clearFluidBlock(fluidPos.dimension(), fluidPos.x(), fluidPos.y(), fluidPos.z());
         }
 
         // 2. Restore blocks + BlockEntity NBT in reverse insertion order.

@@ -147,7 +147,8 @@ public final class MinecraftWorldAuthorityAdapter implements WorldPuppetControll
                     nbt != null ? nbt.toString() : null,
                     willBeFluid,
                     state,
-                    nbt);
+                    nbt,
+                    level.dimension().identifier().toString());
         });
     }
 
@@ -228,10 +229,19 @@ public final class MinecraftWorldAuthorityAdapter implements WorldPuppetControll
                 sp.setDeltaMovement(Vec3.ZERO);
                 sp.getAbilities().mayfly = true;
                 sp.getAbilities().flying = true;
+                sp.getAbilities().invulnerable = true;
                 sp.onUpdateAbilities();
             }
             return null;
         });
+    }
+
+    @Override
+    public PoseLockState.PoseSpec resolveScenarioPose(
+            PoseLockState.PoseSpec presetPose, UndoSnapshotJournal.PlayerSnapshot originalPlayer) {
+        IntegratedServer server = requireServer();
+        return runOnServerSync(server, () -> MinecraftScenarioHelper.findSafeOpenAirPose(
+                server, primaryServerPlayer(server), presetPose, originalPlayer));
     }
 
     @Override
@@ -253,7 +263,7 @@ public final class MinecraftWorldAuthorityAdapter implements WorldPuppetControll
             String dim = activeServerLevel(server).dimension().identifier().toString();
             MinecraftScenarioHelper.applyBiomeFillAndRefresh(
                     server, ownerCommandStack(server), dim, minX, minY, minZ, maxX, maxY, maxZ,
-                    biomeId, safeMinecraft(), controlController);
+                    biomeId, safeMinecraft());
             return null;
         });
     }

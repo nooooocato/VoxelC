@@ -1,5 +1,6 @@
 package dev.voxelc.debug.fabric;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
@@ -118,6 +119,17 @@ public final class WorldPuppetController {
         default void applyStatusEffects(List<String> effectIds) {
         }
 
+        /**
+         * Resolves a safe open-air camera vantage for a scenario preset when the caller did not
+         * specify explicit world coordinates (avoids burying the player inside Netherrack or
+         * deep underground stone).
+         */
+        default PoseLockState.PoseSpec resolveScenarioPose(
+                PoseLockState.PoseSpec presetPose,
+                UndoSnapshotJournal.PlayerSnapshot originalPlayer) {
+            return presetPose;
+        }
+
         /** Applies optional world time, weather, and {@code /tick freeze} overrides on the integrated server. */
         void applyWorldTimeWeatherAndFreeze(Long timeOfDay, String weather, Boolean freeze);
 
@@ -149,6 +161,8 @@ public final class WorldPuppetController {
     private final WorldAuthorityAdapter authority;
     private final UndoSnapshotJournal undoJournal = new UndoSnapshotJournal();
     private final PoseLockState poseLockState = new PoseLockState();
+    private final List<UndoSnapshotJournal.BlockSnapshot> activeImmersionOriginals = new ArrayList<>();
+    private boolean scenarioEffectsOverridden;
 
     /**
      * Creates a puppet controller backed by {@code authority}.
@@ -170,6 +184,24 @@ public final class WorldPuppetController {
     }
 
     /**
+     * Applies a built-in {@link ScenarioPresetCatalog.ScenarioPreset} using a safe open-air vantage
+     * (keeping the current open-air vantage in the same dimension or finding an open cavern/surface
+     * in another dimension), clearing any previous temporary immersion pocket first.
+     */
+    public ActionOutcome applyScenario(ScenarioPresetCatalog.ScenarioPreset preset) {
+        Objects.requireNonNull(preset, "preset");
+        ActionOutcome guard = requireSingleplayer();
+        if (guard != null) {
+            return guard;
+        }
+        undoJournal.capturePlayerIfAbsent(authority.capturePlayerSnapshot());
+        undoJournal.captureWorldEnvIfAbsent(authority.captureWorldEnvSnapshot());
+        clearActiveImmersionPocket();
+        PoseLockState.PoseSpec resolved = authority.resolveScenarioPose(preset.pose(), undoJournal.originalPlayer());
+        return applyPoseLock(resolved != null ? resolved : preset.pose());
+    }
+
+    /**
      * Engages deterministic Pose Lock, captures pre-session player &amp; environment snapshots,
      * teleports the player authoritatively, and freezes jitter/time/weather/ticks.
      *
@@ -184,6 +216,7 @@ public final class WorldPuppetController {
         }
         undoJournal.capturePlayerIfAbsent(authority.capturePlayerSnapshot());
         undoJournal.captureWorldEnvIfAbsent(authority.captureWorldEnvSnapshot());
+        clearActiveImmersionPocket();
 
         authority.applyWorldTimeWeatherAndFreeze(pose.timeOfDay(), pose.weather(), pose.tickFreeze());
         if (pose.dimension() != null && !pose.dimension().isBlank()) {
@@ -215,10 +248,23 @@ public final class WorldPuppetController {
         if (pose.statusEffects() != null && !pose.statusEffects().isEmpty()) {
             undoJournal.captureStatusEffectsIfAbsent(authority.captureStatusEffects());
             authority.applyStatusEffects(pose.statusEffects());
+            scenarioEffectsOverridden = true;
+        } else if (scenarioEffectsOverridden) {
+            List<String> origEffects = undoJournal.originalStatusEffects();
+            authority.applyStatusEffects(origEffects != null ? origEffects : List.of());
+            scenarioEffectsOverridden = false;
         }
         poseLockState.lock(pose, pose.frozenElapsedSeconds() != null ? pose.frozenElapsedSeconds() : 0.0f);
         authority.applyClientPoseLock(pose);
         return ActionOutcome.success("Pose locked");
+    }
+
+    private void clearActiveImmersionPocket() {
+        if (activeImmersionOriginals.isEmpty()) {
+            return;
+        }
+        undoJournal.restoreTemporaryFluidPocket(List.copyOf(activeImmersionOriginals), authority.rollbackApplier());
+        activeImmersionOriginals.clear();
     }
 
     private void applyImmersionPocket(double x, double y, double z, String immersion) {
@@ -236,10 +282,17 @@ public final class WorldPuppetController {
         int cx = (int) Math.floor(x);
         int eyeY = (int) Math.floor(y + 1.62);
         int cz = (int) Math.floor(z);
+        boolean isFluid = isFluidSpec(blockSpec);
         for (int dy = -1; dy <= 1; dy++) {
             for (int dz = -1; dz <= 1; dz++) {
                 for (int dx = -1; dx <= 1; dx++) {
-                    placeBlock(cx + dx, eyeY + dy, cz + dz, blockSpec, false);
+                    int bx = cx + dx;
+                    int by = eyeY + dy;
+                    int bz = cz + dz;
+                    UndoSnapshotJournal.BlockSnapshot pre = authority.captureBlockSnapshot(bx, by, bz, isFluid);
+                    activeImmersionOriginals.add(pre);
+                    undoJournal.captureBlockIfAbsent(pre);
+                    authority.setBlockAuthoritative(bx, by, bz, blockSpec, false);
                 }
             }
         }
@@ -394,6 +447,8 @@ public final class WorldPuppetController {
      */
     public RollbackOutcome rollbackAll() {
         poseLockState.unlock();
+        activeImmersionOriginals.clear();
+        scenarioEffectsOverridden = false;
         if (!authority.hasSingleplayerServer()) {
             return new RollbackOutcome(
                     false,

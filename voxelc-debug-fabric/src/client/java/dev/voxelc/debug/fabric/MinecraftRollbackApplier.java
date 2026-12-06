@@ -44,9 +44,15 @@ final class MinecraftRollbackApplier implements UndoSnapshotJournal.RollbackAppl
 
     @Override
     public void clearFluidBlock(int x, int y, int z) {
+        clearFluidBlock(null, x, y, z);
+    }
+
+    @Override
+    public void clearFluidBlock(String dimension, int x, int y, int z) {
         IntegratedServer server = MinecraftWorldAuthorityAdapter.requireServer();
         MinecraftWorldAuthorityAdapter.runOnServerSync(server, () -> {
-            ServerLevel level = MinecraftWorldAuthorityAdapter.activeServerLevel(server);
+            ServerLevel level = MinecraftScenarioHelper.resolveDimensionLevel(
+                    server, dimension, MinecraftWorldAuthorityAdapter.activeServerLevel(server));
             level.setBlock(new BlockPos(x, y, z), Blocks.AIR.defaultBlockState(),
                     Block.UPDATE_CLIENTS | Block.UPDATE_KNOWN_SHAPE);
             return null;
@@ -57,7 +63,8 @@ final class MinecraftRollbackApplier implements UndoSnapshotJournal.RollbackAppl
     public void restoreBlock(UndoSnapshotJournal.BlockSnapshot snapshot) {
         IntegratedServer server = MinecraftWorldAuthorityAdapter.requireServer();
         MinecraftWorldAuthorityAdapter.runOnServerSync(server, () -> {
-            ServerLevel level = MinecraftWorldAuthorityAdapter.activeServerLevel(server);
+            ServerLevel level = MinecraftScenarioHelper.resolveDimensionLevel(
+                    server, snapshot.dimension(), MinecraftWorldAuthorityAdapter.activeServerLevel(server));
             BlockPos pos = new BlockPos(snapshot.x(), snapshot.y(), snapshot.z());
             BlockState state = snapshot.nativeState() instanceof BlockState bs
                     ? bs
@@ -176,7 +183,7 @@ final class MinecraftRollbackApplier implements UndoSnapshotJournal.RollbackAppl
                     server, MinecraftWorldAuthorityAdapter.ownerCommandStack(server), biome.dimension(),
                     biome.minX(), biome.minY(), biome.minZ(),
                     biome.maxX(), biome.maxY(), biome.maxZ(),
-                    biome.originalBiomeId(), MinecraftWorldAuthorityAdapter.safeMinecraft(), controlController);
+                    biome.originalBiomeId(), MinecraftWorldAuthorityAdapter.safeMinecraft());
             return null;
         });
     }

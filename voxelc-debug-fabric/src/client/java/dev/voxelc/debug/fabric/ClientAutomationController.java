@@ -193,7 +193,7 @@ public final class ClientAutomationController implements AutomationHostBridge, A
         }
         ScenarioPresetCatalog.ScenarioPreset preset = found.get();
         steadyCoordinator.markWorldMutated();
-        WorldPuppetController.ActionOutcome res = puppetController.applyPoseLock(preset.pose());
+        WorldPuppetController.ActionOutcome res = puppetController.applyScenario(preset);
         return res.ok()
                 ? "Applied scenario '" + preset.id() + "' (" + preset.description() + ")"
                 : "Failed scenario '" + preset.id() + "': " + res.message();

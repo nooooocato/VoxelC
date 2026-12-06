@@ -175,18 +175,18 @@ final class AutomationActionDispatcher {
         }
         ScenarioPresetCatalog.ScenarioPreset preset = found.get();
         PoseLockState.PoseSpec base = preset.pose();
-        PoseLockState.PoseSpec target = (req.has("x") || req.has("y") || req.has("z")
+        host.steadyCoordinator().markWorldMutated();
+        WorldPuppetController.ActionOutcome outcome = (req.has("x") || req.has("y") || req.has("z")
                 || req.has("yaw") || req.has("pitch"))
-                ? ScenarioPresetCatalog.withCoordinates(
+                ? host.puppetController().applyPoseLock(ScenarioPresetCatalog.withCoordinates(
                         preset,
                         req.has("x") ? req.get("x").getAsDouble() : base.x(),
                         req.has("y") ? req.get("y").getAsDouble() : base.y(),
                         req.has("z") ? req.get("z").getAsDouble() : base.z(),
                         req.has("yaw") ? req.get("yaw").getAsFloat() : base.yaw(),
-                        req.has("pitch") ? req.get("pitch").getAsFloat() : base.pitch())
-                : base;
-        host.steadyCoordinator().markWorldMutated();
-        return CompletableFuture.completedFuture(actionOutcomeJson(host.puppetController().applyPoseLock(target)));
+                        req.has("pitch") ? req.get("pitch").getAsFloat() : base.pitch()))
+                : host.puppetController().applyScenario(preset);
+        return CompletableFuture.completedFuture(actionOutcomeJson(outcome));
     }
 
     private CompletableFuture<String> handleCommand(JsonObject req) {

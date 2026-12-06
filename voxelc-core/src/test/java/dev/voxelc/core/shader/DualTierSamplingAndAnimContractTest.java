@@ -116,14 +116,19 @@ final class DualTierSamplingAndAnimContractTest {
         String translucent = Files.readString(
                 Path.of("src/main/resources/assets/voxelc/shaders/passes/raster_translucent.slang"),
                 StandardCharsets.UTF_8);
+        String bindlessBindings = Files.readString(
+                Path.of("src/main/resources/assets/voxelc/shaders/common/bindless_bindings.slang"),
+                StandardCharsets.UTF_8);
         assertEquals(1, countOccurrences(blitGeneral, "shadeGeneralQuadPixelCore("),
                 "blit_general.slang must invoke shadeGeneralQuadPixelCore exactly once");
         assertEquals(1, countOccurrences(translucent, "shadeGeneralQuadPixelCore("),
                 "raster_translucent.slang must invoke shadeGeneralQuadPixelCore exactly once");
-        assertTrue(blitGeneral.contains("isTierBHandle(texHandle)"),
-                "blit_general.slang must separate Tier B quadLocalUv from Tier A cropped texUv");
-        assertTrue(translucent.contains("isTierBHandle(texHandle)"),
-                "raster_translucent.slang must separate Tier B quadLocalUv from Tier A cropped texUv");
+        assertTrue(bindlessBindings.contains("isTierBHandle(texHandleOrSlot)"),
+                "BindlessAlbedoSampler must separate Tier B quadLocalUv from Tier A cropped texUv");
+        assertTrue(blitGeneral.contains("BindlessAlbedoSampler<TieredBindlessMode>"),
+                "blit_general.slang must use shared BindlessAlbedoSampler<TieredBindlessMode>");
+        assertTrue(translucent.contains("BindlessAlbedoSampler<TieredBindlessMode>"),
+                "raster_translucent.slang must use shared BindlessAlbedoSampler<TieredBindlessMode>");
     }
 
     @Test

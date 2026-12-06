@@ -33,11 +33,19 @@ import java.util.Objects;
 import java.util.function.LongConsumer;
 
 /**
- * Builds and owns native Vulkan compute pipelines ({@code VkShaderModule}, push-descriptor
- * {@code VkDescriptorSetLayout}, {@code VkPipelineLayout}, and {@code VkPipeline}) for all 11
+ * Builds and owns native Vulkan compute pipelines ({@code VkShaderModule}, Set 2 push-descriptor
+ * {@code VkDescriptorSetLayout}, 3-Set {@code VkPipelineLayout}, and {@code VkPipeline}) for all 14
  * {@link ComputePassId}s from compiled SPIR-V 1.5 bytecode.
+ *
+ * <p>All 14 pipeline layouts share identically defined Set 0 ({@link EngineGlobalDescriptorSet}),
+ * Set 1 (bindless or shared 0-binding placeholder), and a uniform {@value #CANONICAL_PUSH_CONSTANT_BYTES}-byte
+ * {@code VkPushConstantRange} so binding Set 0 and Set 1 once per frame remains valid across all
+ * compute pipeline switches per Vulkan Spec 14.2.2.
  */
 public final class VulkanComputePipelineSet implements AutoCloseable {
+
+    /** Canonical push constant range size shared by all compute pipeline layouts for Set 0/1 compatibility. */
+    public static final int CANONICAL_PUSH_CONSTANT_BYTES = 24;
 
     private static final Logger LOGGER = LoggerFactory.getLogger("voxelc");
 
@@ -62,6 +70,8 @@ public final class VulkanComputePipelineSet implements AutoCloseable {
 
     private final VkDevice device;
     private final Map<ComputePassId, PassPipeline> pipelines = new EnumMap<>(ComputePassId.class);
+    private final long ownedSet0Layout;
+    private final long ownedEmptySet1Layout;
     private boolean closed;
 
     /**
@@ -158,11 +168,56 @@ public final class VulkanComputePipelineSet implements AutoCloseable {
             String pipelineCacheKey,
             SpecializationConstants specializationConstants
     ) {
+        this(device, spirvByPass, 0L, bindlessSet1Layout, subgroupSizeControlEnabled,
+                minSubgroupSize, maxSubgroupSize, artifactCache, pipelineCacheKey, specializationConstants);
+    }
+
+    /**
+     * Compiles native Vulkan compute pipelines for all 14 {@link ComputePassId}s using the 3-Set
+     * descriptor layout {@code [set0GlobalLayout, effectiveSet1Layout, set2PushLayout]}.
+     *
+     * @param set0GlobalLayout optional shared Set 0 layout ({@code 0L} creates an owned layout-compatible copy)
+     */
+    public VulkanComputePipelineSet(
+            VkDevice device,
+            Map<ComputePassId, byte[]> spirvByPass,
+            long set0GlobalLayout,
+            long bindlessSet1Layout,
+            boolean subgroupSizeControlEnabled,
+            int minSubgroupSize,
+            int maxSubgroupSize,
+            ShaderArtifactCache artifactCache,
+            String pipelineCacheKey,
+            SpecializationConstants specializationConstants
+    ) {
         this.device = Objects.requireNonNull(device, "device");
         Objects.requireNonNull(spirvByPass, "spirvByPass");
         SpecializationConstants resolvedSpec = specializationConstants != null
                 ? specializationConstants
                 : SpecializationConstants.DEFAULT;
+
+        long createdSet0 = 0L;
+        long createdEmptySet1 = 0L;
+        try {
+            if (set0GlobalLayout == 0L) {
+                createdSet0 = EngineGlobalDescriptorSet.createLayout(device);
+            }
+            if (bindlessSet1Layout == 0L) {
+                createdEmptySet1 = createEmptyDescriptorSetLayout(device);
+            }
+        } catch (RuntimeException ex) {
+            if (createdEmptySet1 != 0L) {
+                VK10.vkDestroyDescriptorSetLayout(device, createdEmptySet1, null);
+            }
+            if (createdSet0 != 0L) {
+                VK10.vkDestroyDescriptorSetLayout(device, createdSet0, null);
+            }
+            throw ex;
+        }
+        this.ownedSet0Layout = createdSet0;
+        this.ownedEmptySet1Layout = createdEmptySet1;
+        final long finalSet0 = set0GlobalLayout != 0L ? set0GlobalLayout : createdSet0;
+        final long finalSet1 = bindlessSet1Layout != 0L ? bindlessSet1Layout : createdEmptySet1;
 
         try {
             withPipelineCache(artifactCache, pipelineCacheKey, new LwjglPipelineCacheOps(device), pipelineCache -> {
@@ -176,7 +231,8 @@ public final class VulkanComputePipelineSet implements AutoCloseable {
                             createPassPipeline(
                                     passId,
                                     spirv,
-                                    bindlessSet1Layout,
+                                    finalSet0,
+                                    finalSet1,
                                     subgroupSizeControlEnabled,
                                     minSubgroupSize,
                                     maxSubgroupSize,
@@ -188,6 +244,14 @@ public final class VulkanComputePipelineSet implements AutoCloseable {
             close();
             throw ex;
         }
+    }
+
+    /**
+     * Returns a {@code VkPipelineLayout} compatible with all 14 compute passes for Sets 0 and 1,
+     * used for binding Set 0 and Set 1 once per frame.
+     */
+    public long globalPipelineLayout() {
+        return get(ComputePassId.CLEAR).pipelineLayout();
     }
 
     /**
@@ -210,7 +274,8 @@ public final class VulkanComputePipelineSet implements AutoCloseable {
     private PassPipeline createPassPipeline(
             ComputePassId passId,
             byte[] spirv,
-            long bindlessSet1Layout,
+            long set0GlobalLayout,
+            long effectiveSet1Layout,
             boolean subgroupSizeControlEnabled,
             int minSubgroupSize,
             int maxSubgroupSize,
@@ -219,8 +284,8 @@ public final class VulkanComputePipelineSet implements AutoCloseable {
     ) {
         String spirvEntryPoint = extractSpirvEntryPointName(spirv, passId.entryPoint());
         long shaderModule = createShaderModule(spirv);
-        long set0Layout = createPushDescriptorSetLayout(passId.descriptorPlan());
-        long pipelineLayout = createPipelineLayout(passId.descriptorPlan(), set0Layout, bindlessSet1Layout);
+        long set2PushLayout = createPushDescriptorSetLayout(passId.descriptorPlan());
+        long pipelineLayout = createPipelineLayout(set0GlobalLayout, effectiveSet1Layout, set2PushLayout);
         long pipeline = createComputePipeline(
                 passId,
                 spirvEntryPoint,
@@ -232,7 +297,7 @@ public final class VulkanComputePipelineSet implements AutoCloseable {
                 maxSubgroupSize,
                 pipelineCache,
                 specializationConstants);
-        return new PassPipeline(passId, shaderModule, set0Layout, pipelineLayout, pipeline);
+        return new PassPipeline(passId, shaderModule, set2PushLayout, pipelineLayout, pipeline);
     }
 
     private long createShaderModule(byte[] spirv) {
@@ -279,20 +344,26 @@ public final class VulkanComputePipelineSet implements AutoCloseable {
         }
     }
 
-    private long createPipelineLayout(DescriptorPlan plan, long set0Layout, long bindlessSet1Layout) {
+    private static long createEmptyDescriptorSetLayout(VkDevice device) {
         try (MemoryStack stack = MemoryStack.stackPush()) {
-            boolean attachSet1 = plan.usesBindlessSet1() && bindlessSet1Layout != 0L;
-            LongBuffer pSetLayouts = attachSet1
-                    ? stack.longs(set0Layout, bindlessSet1Layout)
-                    : stack.longs(set0Layout);
-
-            VkPushConstantRange.Buffer pushRanges = null;
-            if (plan.pushConstantBytes() > 0) {
-                pushRanges = VkPushConstantRange.calloc(1, stack)
-                        .stageFlags(VK10.VK_SHADER_STAGE_COMPUTE_BIT)
-                        .offset(0)
-                        .size(plan.pushConstantBytes());
+            VkDescriptorSetLayoutCreateInfo info = VkDescriptorSetLayoutCreateInfo.calloc(stack)
+                    .sType(VK10.VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO);
+            LongBuffer pLayout = stack.mallocLong(1);
+            int err = VK10.vkCreateDescriptorSetLayout(device, info, null, pLayout);
+            if (err != VK10.VK_SUCCESS) {
+                throw new IllegalStateException("vkCreateDescriptorSetLayout (empty set=1) failed with VkResult " + err);
             }
+            return pLayout.get(0);
+        }
+    }
+
+    private long createPipelineLayout(long set0GlobalLayout, long effectiveSet1Layout, long set2PushLayout) {
+        try (MemoryStack stack = MemoryStack.stackPush()) {
+            LongBuffer pSetLayouts = stack.longs(set0GlobalLayout, effectiveSet1Layout, set2PushLayout);
+            VkPushConstantRange.Buffer pushRanges = VkPushConstantRange.calloc(1, stack)
+                    .stageFlags(VK10.VK_SHADER_STAGE_COMPUTE_BIT)
+                    .offset(0)
+                    .size(CANONICAL_PUSH_CONSTANT_BYTES);
 
             VkPipelineLayoutCreateInfo info = VkPipelineLayoutCreateInfo.calloc(stack)
                     .sType(VK10.VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO)
@@ -551,5 +622,11 @@ public final class VulkanComputePipelineSet implements AutoCloseable {
             }
         }
         pipelines.clear();
+        if (ownedEmptySet1Layout != 0L) {
+            VK10.vkDestroyDescriptorSetLayout(device, ownedEmptySet1Layout, null);
+        }
+        if (ownedSet0Layout != 0L) {
+            VK10.vkDestroyDescriptorSetLayout(device, ownedSet0Layout, null);
+        }
     }
 }

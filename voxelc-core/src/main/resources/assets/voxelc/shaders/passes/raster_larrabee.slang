@@ -7,33 +7,26 @@ import common.quad_math;
 import common.quad_setup_common;
 import common.material_eval;
 import common.shading_common;
+import common.frame_bindings;
+import common.bindless_bindings;
 
 // Pass 3: Larrabee 32x32 compute rasterizer (128 threads = 4 x Wave32) with:
 //   - Preloaded global visBuffer into uint32 SoA (g_TileDepth + g_TilePrim)
 //   - 2x2 checkerboard static warp-to-subblock ownership (zero shared atomics, zero per-quad barriers)
 //   - Dual-PSO specialization via IRasterCutoutPolicy (OpaqueOnlyPolicy vs CutoutEnabledPolicy)
-//     with unified bindings 0..7 (zero binding slot drift)
+//     with identical Set 2 bindings 0..6 (zero binding slot drift)
 //   - Tier-B kEnableDiagCounters Specialization Constant gating hot-loop diagnostic accumulators
 //   - Dual-mode writeout: plain store for normal tiles (isSplit==0),
 //     Read-Before-Atomic 64-bit InterlockedMax for split heavy-tile chunks (isSplit==1)
 // (Spec 3.4, 4.4, 5.3).
 
-[[vk::binding(0, 0)]] StructuredBuffer<FrameUniforms> uFrame;
-[[vk::binding(1, 0)]] StructuredBuffer<RasterQuad> uRasterQuads;
-[[vk::binding(2, 0)]] StructuredBuffer<uint> uTileOffsets;
-[[vk::binding(3, 0)]] StructuredBuffer<uint> uTileCounts;
-[[vk::binding(4, 0)]] StructuredBuffer<uint> uTileQuadIndices;
-[[vk::binding(5, 0)]] StructuredBuffer<TileWorkItem> uActiveTileWorkList;
-[[vk::binding(6, 0)]] VisBufferRW uVisBuffer;
-[[vk::binding(7, 0)]] RWStructuredBuffer<uint> uDiagCounters;
-[[vk::binding(8, 0)]] StructuredBuffer<SectionMeta> uSectionMetas;
-[[vk::binding(9, 0)]] StructuredBuffer<GeneralQuad> uStaticGeneralQuads;
-[[vk::binding(10, 0)]] StructuredBuffer<GeneralQuad> uDynamicGeneralQuads;
-[[vk::binding(11, 0)]] StructuredBuffer<MaterialEntry> uMaterials;
-[[vk::binding(12, 0)]] StructuredBuffer<CutoutAlphaMask> uCutoutAlphaMasks;
-[[vk::binding(13, 0)]] Sampler2D<float4> uBlockAtlas;
-
-[[vk::binding(0, 1)]] Sampler2D<float4> g_Textures[];
+[[vk::binding(0, 2)]] StructuredBuffer<RasterQuad> uRasterQuads;
+[[vk::binding(1, 2)]] StructuredBuffer<uint> uTileOffsets;
+[[vk::binding(2, 2)]] StructuredBuffer<uint> uTileCounts;
+[[vk::binding(3, 2)]] StructuredBuffer<uint> uTileQuadIndices;
+[[vk::binding(4, 2)]] StructuredBuffer<TileWorkItem> uActiveTileWorkList;
+[[vk::binding(5, 2)]] VisBufferRW uVisBuffer;
+[[vk::binding(6, 2)]] RWStructuredBuffer<uint> uDiagCounters;
 
 groupshared uint g_TileDepth[1024];
 groupshared uint g_TilePrim[1024];
@@ -52,19 +45,6 @@ groupshared uint g_WgEarlyZPruned;
 groupshared uint g_WgSlotsTested;
 groupshared uint g_WgSlotsAccepted;
 groupshared uint g_DirtySbMask;
-
-GeneralQuad loadGeneralQuadForPrim(uint primId)
-{
-    let streamType = unpackPrimStreamType(primId);
-    if (streamType == PRIM_STREAM_DYNAMIC_GENERAL)
-    {
-        return uDynamicGeneralQuads[unpackPrimDynamicIndex(primId)];
-    }
-    let slot = unpackPrimOwnerSlot(primId);
-    let localIdx = unpackPrimLocalIndex(primId);
-    let meta = uSectionMetas[slot];
-    return uStaticGeneralQuads[meta.generalQuadOffset + localIdx];
-}
 
 public interface IRasterCutoutPolicy
 {
@@ -167,7 +147,8 @@ public struct CutoutEnabledPolicy : IRasterCutoutPolicy
         {
             return true;
         }
-        let gq = loadGeneralQuadForPrim(primId);
+        bool unusedDynamic = false;
+        let gq = resolveRawGeneralQuadForPrim(primId, unusedDynamic);
         float2 duvDx;
         float2 duvDy;
         let rawQuadUv = solveScreenToPlaneUv(invH0, invH1, invH2, pixelCenter, duvDx, duvDy);

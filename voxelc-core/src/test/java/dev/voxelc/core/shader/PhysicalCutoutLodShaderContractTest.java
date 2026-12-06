@@ -153,8 +153,8 @@ final class PhysicalCutoutLodShaderContractTest {
         String debugBlit = Files.readString(
                 Path.of("src/main/resources/assets/voxelc/shaders/passes/debug_blit.slang"),
                 StandardCharsets.UTF_8);
-        assertTrue(debugBlit.contains("uStaticGeneralLodSidecars"),
-                "debug_blit.slang must bind uStaticGeneralLodSidecars for on-demand sidecar reads");
+        assertTrue(debugBlit.contains("import common.frame_bindings;"),
+                "debug_blit.slang must import Set 0 common.frame_bindings for on-demand sidecar reads");
         assertFalse(debugBlit.contains("evalVineLodStretch("),
                 "debug_blit.slang must not call legacy FrameUniforms-only evalVineLodStretch");
 
@@ -231,20 +231,13 @@ final class PhysicalCutoutLodShaderContractTest {
 
     @Test
     void onDemandSidecarRemovesFullTableScanDeadHiZAndRestoresExactPidAndCutoutGating() throws IOException {
-        for (ComputePassId pass : new ComputePassId[] {
-                ComputePassId.BLIT_GENERAL,
-                ComputePassId.DEBUG_BLIT,
-                ComputePassId.RASTER_TRANSLUCENT
-        }) {
-            assertTrue(pass.descriptorPlan().bindings().stream()
-                            .anyMatch(b -> b.resource() == EngineGraphResource.STATIC_GENERAL_LOD_SIDECARS),
-                    pass + " must bind STATIC_GENERAL_LOD_SIDECARS");
-        }
+        assertEquals(7, EngineGraphResource.STATIC_GENERAL_LOD_SIDECARS.set0Binding(),
+                "STATIC_GENERAL_LOD_SIDECARS must live at fixed Set 0 binding 7");
         assertFalse(ComputePassId.DEBUG_BLIT.descriptorPlan().usesBindlessSet1(),
                 "DEBUG_BLIT must keep bindlessSet1(false)");
         DescriptorPlan rtPlan = ComputePassId.RASTER_TRANSLUCENT.descriptorPlan();
-        assertTrue(rtPlan.totalBindings() <= 20,
-                "RASTER_TRANSLUCENT Set 0 bindings must stay <= 20 (indices < 20 including uCloudLayer@19)");
+        assertTrue(rtPlan.totalBindings() <= 10,
+                "RASTER_TRANSLUCENT Set 2 push bindings must stay <= 10 (got " + rtPlan.totalBindings() + ")");
         assertFalse(rtPlan.bindings().stream().anyMatch(b -> b.resource() == EngineGraphResource.HIZ_PYRAMID),
                 "RASTER_TRANSLUCENT must remove dead 0-reference HIZ_PYRAMID binding");
 
@@ -270,21 +263,21 @@ final class PhysicalCutoutLodShaderContractTest {
         String generalResolve = Files.readString(
                 Path.of("src/main/resources/assets/voxelc/shaders/common/general_quad_resolve.slang"),
                 StandardCharsets.UTF_8);
-        assertTrue(generalResolve.contains("staticGeneralLodSidecars")
+        assertTrue(generalResolve.contains("uStaticGeneralLodSidecars")
                         && generalResolve.contains("!isDynamic && hasGeneralLodSidecar(gq)"),
-                "resolveGeneralQuadForPrim must read staticGeneralLodSidecars under !isDynamic && hasGeneralLodSidecar(gq)");
+                "resolveGeneralQuadForPrim must read uStaticGeneralLodSidecars under !isDynamic && hasGeneralLodSidecar(gq)");
 
         String blitGeneral = Files.readString(
                 Path.of("src/main/resources/assets/voxelc/shaders/passes/blit_general.slang"),
                 StandardCharsets.UTF_8);
-        assertTrue(blitGeneral.contains("uStaticGeneralLodSidecars"),
-                "blit_general.slang must bind uStaticGeneralLodSidecars");
+        assertTrue(blitGeneral.contains("import common.frame_bindings;"),
+                "blit_general.slang must import Set 0 common.frame_bindings");
 
         String rasterTranslucent = Files.readString(
                 Path.of("src/main/resources/assets/voxelc/shaders/passes/raster_translucent.slang"),
                 StandardCharsets.UTF_8);
-        assertTrue(rasterTranslucent.contains("uStaticGeneralLodSidecars"),
-                "raster_translucent.slang must bind uStaticGeneralLodSidecars");
+        assertTrue(rasterTranslucent.contains("import common.frame_bindings;"),
+                "raster_translucent.slang must import Set 0 common.frame_bindings");
         assertTrue(rasterTranslucent.contains("NoChainStretchPolicy()"),
                 "raster_translucent.slang must specialize resolveGeneralQuadForPrim with NoChainStretchPolicy()");
         assertFalse(rasterTranslucent.contains("uHiZSampler"),
@@ -485,7 +478,9 @@ final class PhysicalCutoutLodShaderContractTest {
         String blitGeneral = Files.readString(
                 Path.of("src/main/resources/assets/voxelc/shaders/passes/blit_general.slang"),
                 StandardCharsets.UTF_8);
-        assertTrue(blitGeneral.contains("waveBroadcastGeneralQuad(gq);"),
-                "blit_general.slang must reuse waveBroadcastGeneralQuad(gq)");
+        assertTrue(blitGeneral.contains("waveBroadcastResolvedQuad(resolved, invH);"),
+                "blit_general.slang must reuse waveBroadcastResolvedQuad(resolved, invH)");
+        assertTrue(generalResolve.contains("waveBroadcastGeneralQuad(resolved.gq);"),
+                "waveBroadcastResolvedQuad must delegate to waveBroadcastGeneralQuad");
     }
 }

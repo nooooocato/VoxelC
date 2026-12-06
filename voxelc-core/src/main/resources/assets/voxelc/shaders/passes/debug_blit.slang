@@ -8,22 +8,17 @@ import common.quad_math;
 import common.cutout_lod;
 import common.shading_common;
 import common.debug_shading;
+import common.frame_bindings;
 
 // Pass 4c: Debug view blit covering Modes 1, 2, 3, 6 (SECTION_BOUNDARY),
 // 7 (UV_AO with fixed CCW unpackCornerAo), 8 (HIZ_PYRAMID), and 9 (WIREFRAME)
 // (Spec 3.2, 3.4, 5.1 #3).
 
-[[vk::binding(0, 0)]] StructuredBuffer<FrameUniforms> uFrame;
-[[vk::binding(1, 0)]] StructuredBuffer<SectionMeta> uSectionMetas;
-[[vk::binding(2, 0)]] StructuredBuffer<QuadData> uQuads;
-[[vk::binding(3, 0)]] VisBufferRO uVisBuffer;
-[[vk::binding(4, 0)]] StructuredBuffer<uint> uTileTotalCounts;
-[[vk::binding(5, 0)]] StructuredBuffer<GeneralQuad> uStaticGeneralQuads;
-[[vk::binding(6, 0)]] StructuredBuffer<GeneralQuad> uDynamicGeneralQuads;
-[[vk::binding(7, 0)]] StructuredBuffer<StaticGeneralLodSidecar> uStaticGeneralLodSidecars;
-[[vk::binding(8, 0)]] Sampler2D<float> uHiZSampler;
-[[vk::binding(9, 0)]] RWTexture2D<float4> uOutColor;
-[[vk::binding(10, 0)]] RWTexture2D<float> uOutDepth;
+[[vk::binding(0, 2)]] VisBufferRO uVisBuffer;
+[[vk::binding(1, 2)]] StructuredBuffer<uint> uTileTotalCounts;
+[[vk::binding(2, 2)]] Sampler2D<float> uHiZSampler;
+[[vk::binding(3, 2)]] RWTexture2D<float4> uOutColor;
+[[vk::binding(4, 2)]] RWTexture2D<float> uOutDepth;
 
 [shader("compute")]
 [numthreads(kRasterLocalX, kRasterLocalY, 1)]
@@ -233,26 +228,20 @@ void debugBlitMain(uint3 tid : SV_DispatchThreadID)
     }
     else
     {
-        bool isDynamic;
-        float3 originCamRel;
-        uint lightGridSlot;
-        uint sidecarLodMeta;
-        float2 chainTileSpan;
-        float3 invH0, invH1, invH2;
-        let gq = resolveGeneralQuadAndInvH(
-            primId, frame, uSectionMetas, uStaticGeneralQuads, uDynamicGeneralQuads,
-            uStaticGeneralLodSidecars, float2(float(width), float(height)),
-            isDynamic, originCamRel, lightGridSlot, sidecarLodMeta, chainTileSpan,
-            invH0, invH1, invH2);
+        ScreenInvHomography invH;
+        let resolved = resolveGeneralQuadAndInvH(
+            primId, frame, float2(float(width), float(height)), invH);
         float2 dUvDx, dUvDy;
         let uvC = clamp(
-            solveScreenToPlaneUv(invH0, invH1, invH2, float2(tid.xy) + float2(0.5, 0.5), dUvDx, dUvDy),
+            solveScreenToPlaneUv(
+                invH.row0, invH.row1, invH.row2, float2(tid.xy) + float2(0.5, 0.5), dUvDx, dUvDy),
             float2(0.0, 0.0), float2(1.0, 1.0));
-        let uvDebug = (mode == DEBUG_MODE_UV_AO && (chainTileSpan.x > 1.0 || chainTileSpan.y > 1.0))
-            ? frac(uvC * chainTileSpan)
+        let uvDebug = (mode == DEBUG_MODE_UV_AO
+            && (resolved.chainTileSpan.x > 1.0 || resolved.chainTileSpan.y > 1.0))
+            ? frac(uvC * resolved.chainTileSpan)
             : uvC;
         outRgb = evalGeneralQuadDebugColor(
-            mode, gq, primId, revZ, uvDebug, dUvDx, dUvDy, isDynamic, false).rgb;
+            mode, resolved.gq, primId, revZ, uvDebug, dUvDx, dUvDy, resolved.isDynamic, false).rgb;
     }
 
     uOutColor[tid.xy] = float4(outRgb * 0.85, 0.85);

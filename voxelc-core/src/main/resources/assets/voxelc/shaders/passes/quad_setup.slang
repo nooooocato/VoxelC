@@ -5,25 +5,22 @@ import common.v2_types;
 import common.visibility;
 import common.quad_math;
 import common.quad_setup_common;
+import common.frame_bindings;
 
 // Pass 1a: Stream 0 (8B greedy voxel quads) culling, Nanite micro-quad direct scatter,
 // section frustum/Hi-Z occlusion list population, and Phase-2 Stream 0 resurrection.
 // Pure voxel-only pipeline with zero bindless set=1 or Stream 1 dependencies.
 
-[[vk::binding(0, 0)]] StructuredBuffer<FrameUniforms> uFrame;
-[[vk::binding(1, 0)]] StructuredBuffer<SectionMeta> uSectionMetas;
-[[vk::binding(2, 0)]] StructuredBuffer<QuadData> uQuads;
-[[vk::binding(3, 0)]] StructuredBuffer<uint> uSectionOrder;
-[[vk::binding(4, 0)]] RWStructuredBuffer<RasterQuad> uRasterQuads;
-[[vk::binding(5, 0)]] RWStructuredBuffer<uint4> uQuadTileRects;
-[[vk::binding(6, 0)]] RWStructuredBuffer<uint> uSetupCountBuf;
-[[vk::binding(7, 0)]] RWStructuredBuffer<uint> uTileCounts;
-[[vk::binding(8, 0)]] RWStructuredBuffer<uint> uOccludedList;
-[[vk::binding(9, 0)]] RWStructuredBuffer<uint> uDiagCounters;
-[[vk::binding(10, 0)]] VisBufferRW uVisBuffer;
-[[vk::binding(11, 0)]] RWStructuredBuffer<uint> uTileTotalCounts;
-[[vk::binding(12, 0)]] RWStructuredBuffer<uint> uOccludedQuads;
-[[vk::binding(13, 0)]] Sampler2D<float> uHiZSampler;
+[[vk::binding(0, 2)]] RWStructuredBuffer<RasterQuad> uRasterQuads;
+[[vk::binding(1, 2)]] RWStructuredBuffer<uint4> uQuadTileRects;
+[[vk::binding(2, 2)]] RWStructuredBuffer<uint> uSetupCountBuf;
+[[vk::binding(3, 2)]] RWStructuredBuffer<uint> uTileCounts;
+[[vk::binding(4, 2)]] RWStructuredBuffer<uint> uOccludedList;
+[[vk::binding(5, 2)]] RWStructuredBuffer<uint> uDiagCounters;
+[[vk::binding(6, 2)]] VisBufferRW uVisBuffer;
+[[vk::binding(7, 2)]] RWStructuredBuffer<uint> uTileTotalCounts;
+[[vk::binding(8, 2)]] RWStructuredBuffer<uint> uOccludedQuads;
+[[vk::binding(9, 2)]] Sampler2D<float> uHiZSampler;
 
 groupshared uint g_SectionSlot;
 groupshared uint g_SectionVisible;

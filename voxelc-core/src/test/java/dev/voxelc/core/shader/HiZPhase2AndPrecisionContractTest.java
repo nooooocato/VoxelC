@@ -57,9 +57,10 @@ final class HiZPhase2AndPrecisionContractTest {
         byte[] spirv = compiled.bytecode();
         SpirvTestAssertions.assertValidSpirv(spirv);
         SpirvTestAssertions.assertSpirvVersionAtLeast(spirv, 1, 5);
-        Set<String> expectedBindings = IntStream.rangeClosed(0, 10)
-                .mapToObj(b -> "0:" + b)
-                .collect(java.util.stream.Collectors.toUnmodifiableSet());
+        Set<String> expectedBindings = java.util.stream.Stream.concat(
+                java.util.stream.Stream.of("0:0"),
+                IntStream.rangeClosed(0, 9).mapToObj(b -> "2:" + b)
+        ).collect(java.util.stream.Collectors.toUnmodifiableSet());
         assertEquals(expectedBindings, SpirvTestAssertions.extractDescriptorBindings(spirv));
 
         String src = Files.readString(
@@ -82,9 +83,10 @@ final class HiZPhase2AndPrecisionContractTest {
         byte[] spirvVoxel = compiledVoxel.bytecode();
         SpirvTestAssertions.assertValidSpirv(spirvVoxel);
         SpirvTestAssertions.assertSpirvVersionAtLeast(spirvVoxel, 1, 5);
-        Set<String> expectedVoxelBindings = IntStream.rangeClosed(0, 13)
-                .mapToObj(b -> "0:" + b)
-                .collect(java.util.stream.Collectors.toUnmodifiableSet());
+        Set<String> expectedVoxelBindings = java.util.stream.Stream.concat(
+                java.util.stream.Stream.of("0:0", "0:3", "0:5", "0:8"),
+                IntStream.rangeClosed(0, 9).mapToObj(b -> "2:" + b)
+        ).collect(java.util.stream.Collectors.toUnmodifiableSet());
         assertEquals(expectedVoxelBindings, SpirvTestAssertions.extractDescriptorBindings(spirvVoxel));
 
         CompiledArtifact compiledGeneral = compiler.compile(CompileRequest.classpath(
@@ -93,10 +95,10 @@ final class HiZPhase2AndPrecisionContractTest {
         byte[] spirvGeneral = compiledGeneral.bytecode();
         SpirvTestAssertions.assertValidSpirv(spirvGeneral);
         SpirvTestAssertions.assertSpirvVersionAtLeast(spirvGeneral, 1, 5);
-        Set<String> expectedGeneralBindings = java.util.stream.Stream.concat(
-                IntStream.rangeClosed(0, 17).mapToObj(b -> "0:" + b),
-                java.util.stream.Stream.of("1:0")
-        ).collect(java.util.stream.Collectors.toUnmodifiableSet());
+        Set<String> expectedGeneralBindings = java.util.stream.Stream.of(
+                java.util.stream.Stream.of("0:0", "0:3", "0:6", "0:7", "0:8", "0:12", "0:14", "0:16", "1:0"),
+                IntStream.rangeClosed(0, 9).mapToObj(b -> "2:" + b)
+        ).flatMap(s -> s).collect(java.util.stream.Collectors.toUnmodifiableSet());
         assertEquals(expectedGeneralBindings, SpirvTestAssertions.extractDescriptorBindings(spirvGeneral));
 
         String backendIfacesSrc = Files.readString(

@@ -5,9 +5,11 @@ import common.material_eval;
 import common.quad_math;
 import common.lod_profile_table;
 import common.chain_lod;
+import common.frame_bindings;
 
 // Shared GeneralQuad lookup, wave broadcast, translucent Stage-2 alpha metadata resolution,
 // on-demand StaticGeneralLodSidecar loading, and screen-to-plane homography inversion.
+// Reads persistent Set 0 arena buffers directly from common.frame_bindings.
 
 public interface IGeneralAlbedoSampler
 {
@@ -41,6 +43,23 @@ public struct SingleAlbedoSampler : IGeneralAlbedoSampler
     }
 }
 
+public struct ResolvedGeneralQuad
+{
+    public GeneralQuad gq;
+    public float3 originCamRel;
+    public uint lightGridSlot;
+    public uint sidecarLodMeta;
+    public float2 chainTileSpan;
+    public bool isDynamic;
+};
+
+public struct ScreenInvHomography
+{
+    public float3 row0;
+    public float3 row1;
+    public float3 row2;
+};
+
 public void waveBroadcastGeneralQuad(inout GeneralQuad gq)
 {
     gq.origin = WaveReadLaneFirst(gq.origin);
@@ -56,21 +75,32 @@ public void waveBroadcastGeneralQuad(inout GeneralQuad gq)
     gq.auxFlags = WaveReadLaneFirst(gq.auxFlags);
 }
 
-// Raw GeneralQuad metadata lookup without section origin or chain-stretch evaluation (used by alpha pruning).
-public GeneralQuad resolveRawGeneralQuadForPrim(
-    uint primId,
-    StructuredBuffer<SectionMeta> sectionMetas,
-    StructuredBuffer<GeneralQuad> staticGeneralQuads,
-    StructuredBuffer<GeneralQuad> dynamicGeneralQuads,
-    out bool isDynamic)
+public void waveBroadcastResolvedQuad(
+    inout ResolvedGeneralQuad resolved,
+    inout ScreenInvHomography invH)
+{
+    waveBroadcastGeneralQuad(resolved.gq);
+    resolved.isDynamic = WaveReadLaneFirst(resolved.isDynamic ? 1u : 0u) != 0u;
+    resolved.originCamRel = WaveReadLaneFirst(resolved.originCamRel);
+    resolved.lightGridSlot = WaveReadLaneFirst(resolved.lightGridSlot);
+    resolved.sidecarLodMeta = WaveReadLaneFirst(resolved.sidecarLodMeta);
+    resolved.chainTileSpan = WaveReadLaneFirst(resolved.chainTileSpan);
+    invH.row0 = WaveReadLaneFirst(invH.row0);
+    invH.row1 = WaveReadLaneFirst(invH.row1);
+    invH.row2 = WaveReadLaneFirst(invH.row2);
+}
+
+// Raw GeneralQuad metadata lookup without section origin or chain-stretch evaluation
+// (shared by raster_larrabee cutout and raster_translucent alpha pruning).
+public GeneralQuad resolveRawGeneralQuadForPrim(uint primId, out bool isDynamic)
 {
     isDynamic = unpackPrimStreamType(primId) == PRIM_STREAM_DYNAMIC_GENERAL;
     if (isDynamic)
     {
-        return dynamicGeneralQuads[unpackPrimDynamicIndex(primId)];
+        return uDynamicGeneralQuads[unpackPrimDynamicIndex(primId)];
     }
-    let meta = sectionMetas[unpackPrimOwnerSlot(primId)];
-    return staticGeneralQuads[meta.generalQuadOffset + unpackPrimLocalIndex(primId)];
+    let meta = uSectionMetas[unpackPrimOwnerSlot(primId)];
+    return uStaticGeneralQuads[meta.generalQuadOffset + unpackPrimLocalIndex(primId)];
 }
 
 public struct TranslucentAlphaMeta
@@ -81,26 +111,20 @@ public struct TranslucentAlphaMeta
     public uint flags; // [0] tileRepeat, [1] needsAlphaPrune
 };
 
-public TranslucentAlphaMeta resolveTranslucentAlphaMetaWarp(
-    uint primId,
-    StructuredBuffer<SectionMeta> sectionMetas,
-    StructuredBuffer<GeneralQuad> staticGeneralQuads,
-    StructuredBuffer<GeneralQuad> dynamicGeneralQuads,
-    StructuredBuffer<MaterialEntry> materials)
+public TranslucentAlphaMeta resolveTranslucentAlphaMetaWarp(uint primId)
 {
     TranslucentAlphaMeta metaOut;
     if (WaveIsFirstLane())
     {
         bool isDynamic = false;
-        let gq = resolveRawGeneralQuadForPrim(
-            primId, sectionMetas, staticGeneralQuads, dynamicGeneralQuads, isDynamic);
+        let gq = resolveRawGeneralQuadForPrim(primId, isDynamic);
         let tileRepeat = !isDynamic && useGeneralSmoothLightGrid(gq) && (gq.bakedShadeOrAux & 0xFFFFu) != 0u;
         let cutoffMode = getGeneralAlphaCutoffMode(gq);
         let minAlpha = cutoffMode == ALPHA_CUTOFF_NONE
             ? (1.0 / 255.0)
             : (cutoffMode == ALPHA_CUTOFF_0_1 ? 0.1 : 0.5);
         let vertAlpha = float((gq.packedColor >> 24u) & 0xFFu) / 255.0;
-        let matBinding = resolveGeneralMaterialBinding(gq, materials);
+        let matBinding = resolveGeneralMaterialBinding(gq, uMaterials);
         let needsAlphaPrune = !isGeneralTranslucentOpaqueAlpha(gq);
         metaOut.effectiveMinAlpha = minAlpha / max(vertAlpha, 1e-6);
         metaOut.texHandle = matBinding.texHandle;
@@ -125,14 +149,10 @@ public float sampleTranslucentAlpha<TSampler : ITranslucentAlphaSampler>(
     float2 uv,
     float2 duvDx,
     float2 duvDy,
-    StructuredBuffer<SectionMeta> sectionMetas,
-    StructuredBuffer<GeneralQuad> staticGeneralQuads,
-    StructuredBuffer<GeneralQuad> dynamicGeneralQuads,
     TSampler alphaSampler)
 {
     bool isDynamic = false;
-    let gq = resolveRawGeneralQuadForPrim(
-        primId, sectionMetas, staticGeneralQuads, dynamicGeneralQuads, isDynamic);
+    let gq = resolveRawGeneralQuadForPrim(primId, isDynamic);
     var evalUv = uv;
     var evalDuvDx = duvDx;
     var evalDuvDy = duvDy;
@@ -172,49 +192,43 @@ public struct NoChainStretchPolicy : IChainStretchResolvePolicy
 
 // Resolves a Stream 1 or Stream 2 GeneralQuad, its camera-relative origin, its LightGrid slot,
 // and on-demand StaticGeneralLodSidecar.lodMeta + stretched chainTileSpan (triple-guarded for Stream 2 safety).
-public GeneralQuad resolveGeneralQuadForPrim<TChainPolicy : IChainStretchResolvePolicy>(
+public ResolvedGeneralQuad resolveGeneralQuadForPrim<TChainPolicy : IChainStretchResolvePolicy>(
     uint primId,
     FrameUniforms frame,
-    StructuredBuffer<SectionMeta> sectionMetas,
-    StructuredBuffer<GeneralQuad> staticGeneralQuads,
-    StructuredBuffer<GeneralQuad> dynamicGeneralQuads,
-    StructuredBuffer<StaticGeneralLodSidecar> staticGeneralLodSidecars,
-    TChainPolicy chainPolicy,
-    out bool isDynamic,
-    out float3 originCamRel,
-    out uint lightGridSlot,
-    out uint sidecarLodMeta,
-    out float2 chainTileSpan)
+    TChainPolicy chainPolicy)
 {
-    isDynamic = unpackPrimStreamType(primId) == PRIM_STREAM_DYNAMIC_GENERAL;
-    sidecarLodMeta = 0u;
-    chainTileSpan = float2(1.0, 1.0);
+    ResolvedGeneralQuad outRes;
+    let isDynamic = unpackPrimStreamType(primId) == PRIM_STREAM_DYNAMIC_GENERAL;
+    outRes.isDynamic = isDynamic;
+    outRes.sidecarLodMeta = 0u;
+    outRes.chainTileSpan = float2(1.0, 1.0);
     if (isDynamic)
     {
-        let dynGq = dynamicGeneralQuads[unpackPrimDynamicIndex(primId)];
-        originCamRel = dynGq.origin;
-        lightGridSlot = 0u;
-        return dynGq;
+        let dynGq = uDynamicGeneralQuads[unpackPrimDynamicIndex(primId)];
+        outRes.gq = dynGq;
+        outRes.originCamRel = dynGq.origin;
+        outRes.lightGridSlot = 0u;
+        return outRes;
     }
     let slot = unpackPrimOwnerSlot(primId);
-    let meta = sectionMetas[slot];
+    let meta = uSectionMetas[slot];
     let globalIdx = meta.generalQuadOffset + unpackPrimLocalIndex(primId);
-    var gq = staticGeneralQuads[globalIdx];
-    lightGridSlot = (sectionHasUniformLight(meta) || meta.lightGridSlot == 0xFFFFFFFFu)
+    var gq = uStaticGeneralQuads[globalIdx];
+    outRes.lightGridSlot = (sectionHasUniformLight(meta) || meta.lightGridSlot == 0xFFFFFFFFu)
         ? encodeUniformLightState(meta)
         : meta.lightGridSlot;
     let secDelta = meta.sectionCoord - frame.camSectionAndSlots.xyz;
     let secOriginCamRel = float3(secDelta) * 16.0 - frame.camFracAndMaxDist.xyz;
     let baseOriginCamRel = secOriginCamRel + gq.origin;
-    originCamRel = baseOriginCamRel;
+    outRes.originCamRel = baseOriginCamRel;
     if (!isDynamic && hasGeneralLodSidecar(gq))
     {
-        let sidecar = staticGeneralLodSidecars[globalIdx];
-        sidecarLodMeta = sidecar.lodMeta;
-        chainTileSpan = float2(getSidecarGreedySpanFromMeta(sidecarLodMeta));
+        let sidecar = uStaticGeneralLodSidecars[globalIdx];
+        outRes.sidecarLodMeta = sidecar.lodMeta;
+        outRes.chainTileSpan = float2(getSidecarGreedySpanFromMeta(outRes.sidecarLodMeta));
         if (TChainPolicy.kEnableChainStretch)
         {
-            let pid = getSidecarLodProfileIdFromMeta(sidecarLodMeta);
+            let pid = getSidecarLodProfileIdFromMeta(outRes.sidecarLodMeta);
             let lodFlags = decodeFrameCutoutLodFlags(frame);
             let requiredFlags = CUTOUT_LOD_FLAG_ENABLED | CUTOUT_LOD_FLAG_DISTANCE_CULL;
             if (pid != CUTOUT_LOD_PROTECTED
@@ -237,62 +251,35 @@ public GeneralQuad resolveGeneralQuadForPrim<TChainPolicy : IChainStretchResolve
                         gq.origin += (stretchedOriginCamRel - baseOriginCamRel);
                         gq.edgeU = stretchedEdgeU;
                         gq.edgeV = stretchedEdgeV;
-                        originCamRel = stretchedOriginCamRel;
-                        chainTileSpan *= float2(float(spanU2.x), float(spanU2.y));
+                        outRes.originCamRel = stretchedOriginCamRel;
+                        outRes.chainTileSpan *= float2(float(spanU2.x), float(spanU2.y));
                     }
                 }
             }
         }
     }
-    return gq;
+    outRes.gq = gq;
+    return outRes;
 }
 
-// Resolves a Stream 1 or Stream 2 GeneralQuad, its camera-relative origin, its LightGrid slot,
-// and on-demand StaticGeneralLodSidecar.lodMeta + stretched chainTileSpan (triple-guarded for Stream 2 safety).
-public GeneralQuad resolveGeneralQuadForPrim(
-    uint primId,
-    FrameUniforms frame,
-    StructuredBuffer<SectionMeta> sectionMetas,
-    StructuredBuffer<GeneralQuad> staticGeneralQuads,
-    StructuredBuffer<GeneralQuad> dynamicGeneralQuads,
-    StructuredBuffer<StaticGeneralLodSidecar> staticGeneralLodSidecars,
-    out bool isDynamic,
-    out float3 originCamRel,
-    out uint lightGridSlot,
-    out uint sidecarLodMeta,
-    out float2 chainTileSpan)
+public ResolvedGeneralQuad resolveGeneralQuadForPrim(uint primId, FrameUniforms frame)
 {
-    return resolveGeneralQuadForPrim(
-        primId, frame, sectionMetas, staticGeneralQuads, dynamicGeneralQuads,
-        staticGeneralLodSidecars, EnableChainStretchPolicy(),
-        isDynamic, originCamRel, lightGridSlot, sidecarLodMeta, chainTileSpan);
+    return resolveGeneralQuadForPrim(primId, frame, EnableChainStretchPolicy());
 }
 
 // Single-instance GeneralQuad metadata + inverse screen homography resolution.
 // Callers (e.g. blit_general) handle wave-uniform WaveActiveAllEqual(primId) + WaveReadLaneFirst
 // around this call so resolveGeneralQuadForPrim and computeInvScreenHomography are instantiated once.
-public GeneralQuad resolveGeneralQuadAndInvH(
+public ResolvedGeneralQuad resolveGeneralQuadAndInvH(
     uint primId,
     FrameUniforms frame,
-    StructuredBuffer<SectionMeta> sectionMetas,
-    StructuredBuffer<GeneralQuad> staticGeneralQuads,
-    StructuredBuffer<GeneralQuad> dynamicGeneralQuads,
-    StructuredBuffer<StaticGeneralLodSidecar> staticGeneralLodSidecars,
     float2 viewportSize,
-    out bool isDynamic,
-    out float3 originCamRel,
-    out uint lightGridSlot,
-    out uint sidecarLodMeta,
-    out float2 chainTileSpan,
-    out float3 invH0,
-    out float3 invH1,
-    out float3 invH2)
+    out ScreenInvHomography invH)
 {
-    let gq = resolveGeneralQuadForPrim(
-        primId, frame, sectionMetas, staticGeneralQuads, dynamicGeneralQuads, staticGeneralLodSidecars,
-        isDynamic, originCamRel, lightGridSlot, sidecarLodMeta, chainTileSpan);
+    let resolved = resolveGeneralQuadForPrim(primId, frame, EnableChainStretchPolicy());
     computeInvScreenHomography(
-        originCamRel, gq.edgeU, gq.edgeV, frame.camRelViewProj, viewportSize,
-        invH0, invH1, invH2);
-    return gq;
+        resolved.originCamRel, resolved.gq.edgeU, resolved.gq.edgeV,
+        frame.camRelViewProj, viewportSize,
+        invH.row0, invH.row1, invH.row2);
+    return resolved;
 }

@@ -309,8 +309,10 @@ public final class ProductionRenderGraphBuilder {
     }
 
     /**
-     * Auto-derives BOTH read and write {@link ResourceUsage}s directly from
-     * {@link ComputePassId#descriptorPlan()}, appending any indirect dispatch argument reads.
+     * Auto-derives Set 2 read and write {@link ResourceUsage}s directly from
+     * {@link ComputePassId#descriptorPlan()}, plus Set 0 {@link EngineGraphResource#U_FRAME} read
+     * tracking (so {@code phase2_transfer -> phase2_quad_setup} emits the exact Sync2 barrier) and
+     * any indirect dispatch argument reads.
      */
     public static RenderPassSpec fromComputePass(
             String id,
@@ -328,7 +330,12 @@ public final class ProductionRenderGraphBuilder {
     ) {
         Objects.requireNonNull(passId, "passId");
         DescriptorPlan plan = passId.descriptorPlan();
-        List<ResourceUsage> usages = new ArrayList<>(plan.totalBindings() + extraUsages.size());
+        boolean readsFrameUniforms = passId != ComputePassId.HIZ_BUILD;
+        List<ResourceUsage> usages = new ArrayList<>(
+                plan.totalBindings() + extraUsages.size() + (readsFrameUniforms ? 1 : 0));
+        if (readsFrameUniforms) {
+            usages.add(ResourceUsage.of(EngineGraphResource.U_FRAME, ResourceAccessMode.READ_STORAGE));
+        }
         usages.addAll(extraUsages);
         for (DescriptorPlan.DescriptorBinding binding : plan.bindings()) {
             usages.add(ResourceUsage.of(binding.resource(), binding.accessMode()));

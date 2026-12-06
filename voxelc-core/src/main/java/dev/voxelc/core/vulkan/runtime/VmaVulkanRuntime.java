@@ -80,6 +80,7 @@ public final class VmaVulkanRuntime implements ArenaPoolBackend, AutoCloseable {
     private final Phase2SkipPolicy phase2SkipPolicy = new Phase2SkipPolicy();
     private final DeferredCloseQueue<AutoCloseable> retiredViewportResources = new DeferredCloseQueue<>(3);
     private final VulkanRenderGraphCommandSink commandSink = new VulkanRenderGraphCommandSink();
+    private final EngineGlobalDescriptorSet globalDescriptorSet;
 
     private RingStagingBelt stagingBelt;
     private VkCommandBuffer activeFlushCmd;
@@ -118,6 +119,12 @@ public final class VmaVulkanRuntime implements ArenaPoolBackend, AutoCloseable {
         this.activeHiZSamplerMinmax = this.samplerFilterMinmax;
         this.hostVisibleDeviceLocalBar =
                 VulkanPhysicalDeviceProber.hasHostVisibleDeviceLocalBar(device.getPhysicalDevice());
+        try {
+            this.globalDescriptorSet = new EngineGlobalDescriptorSet(device);
+        } catch (RuntimeException ex) {
+            Vma.vmaDestroyAllocator(this.allocator);
+            throw ex;
+        }
     }
 
     /** @return whether a {@code DEVICE_LOCAL | HOST_VISIBLE} (BAR) memory type is available. */
@@ -160,6 +167,17 @@ public final class VmaVulkanRuntime implements ArenaPoolBackend, AutoCloseable {
     /** @return monotonic frame index set by the most recent {@link #beginFrameSlots(long)} call. */
     public long activeFrameIndex() {
         return activeFrameIndex;
+    }
+
+    /** @return active triple-buffered uniform ring slot index in {@code [0, BAR_RING_SLOTS)}. */
+    int activeUniformSlot() {
+        return activeUniformSlot;
+    }
+
+    /** @return persistent read-only global descriptor set ({@code set=0}) owned by this runtime. */
+    public EngineGlobalDescriptorSet globalDescriptorSet() {
+        ensureOpen();
+        return globalDescriptorSet;
     }
 
     RenderGraphExecutor renderGraphExecutor(int width, int height, boolean usesStorageImage) {
@@ -632,6 +650,7 @@ public final class VmaVulkanRuntime implements ArenaPoolBackend, AutoCloseable {
         }
         closed = true;
         destroyAll();
+        globalDescriptorSet.close();
         Vma.vmaDestroyAllocator(allocator);
     }
 }

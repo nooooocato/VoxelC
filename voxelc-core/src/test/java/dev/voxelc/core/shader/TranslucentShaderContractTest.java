@@ -78,7 +78,7 @@ final class TranslucentShaderContractTest {
         byte[] spirv = compiled.bytecode();
         SpirvTestAssertions.assertValidSpirv(spirv);
         var bindings = SpirvTestAssertions.extractDescriptorBindings(spirv);
-        assertTrue(bindings.contains("0:15"), "raster_translucent must preserve uBlockAtlas binding 0:15");
+        assertTrue(bindings.contains("0:16"), "raster_translucent must preserve Set 0 uBlockAtlas binding 0:16");
         assertTrue(bindings.contains("1:0"), "raster_translucent must preserve bindless g_Textures binding 1:0");
         assertTrue(bindings.contains("1:1"), "raster_translucent must expose bindless Tier A g_ColorArrays binding 1:1");
 
@@ -104,16 +104,18 @@ final class TranslucentShaderContractTest {
         byte[] spirv = compiled.bytecode();
         var bindings = SpirvTestAssertions.extractDescriptorBindings(spirv);
         assertTrue(bindings.size() <= 22
-                        && bindings.contains("0:17")
-                        && bindings.contains("0:18")
-                        && bindings.contains("0:19")
+                        && bindings.contains("2:6")
+                        && bindings.contains("2:7")
+                        && bindings.contains("2:8")
                         && bindings.contains("1:0")
                         && bindings.contains("1:1")
                         && bindings.stream().noneMatch(b -> {
                             String[] parts = b.split(":");
-                            return "0".equals(parts[0]) && Integer.parseInt(parts[1]) >= 20;
+                            int set = Integer.parseInt(parts[0]);
+                            int idx = Integer.parseInt(parts[1]);
+                            return set >= 3 || (set == 2 && idx >= 9);
                         }),
-                "raster_translucent must keep Dual-Tier descriptor bindings (<= 22 active from 0:0..0:19 + 1:0..1:1) without extra VRAM K-buffer bindings, got " + bindings);
+                "raster_translucent must keep 3-Set bindings (Set 0 globals + Set 1 bindless + Set 2 0..8) without extra VRAM K-buffer bindings, got " + bindings);
         assertTrue(SpirvTestAssertions.extractSpecConstantIds(spirv).contains(3),
                 "raster_translucent must emit SpecId 3 for kEnableDiagCounters");
     }
@@ -142,10 +144,10 @@ final class TranslucentShaderContractTest {
                         && alphaSampleIdx > pruneBranchIdx,
                 "raster_translucent.slang must check g_KDepth[3][quarterIdx] and pruneAlpha BEFORE solveScreenToPlaneUv and sampleTranslucentAlpha");
 
-        assertTrue(rtSrc.contains("TranslucentAlbedoSampler(alphaMeta.texHandle, alphaMeta.animSlot)"),
-                "raster_translucent.slang Stage 2 alpha pruning must pass Dual-Tier texHandle and animSlot");
-        assertFalse(rtSrc.contains("TranslucentAlbedoSampler(alphaTexSlot)"),
-                "raster_translucent.slang must not pass raw Tier B slot without TIER_B_FLAG into TranslucentAlbedoSampler");
+        assertTrue(rtSrc.contains("BindlessAlbedoSampler<TieredBindlessMode>(alphaMeta.texHandle, alphaMeta.animSlot)"),
+                "raster_translucent.slang Stage 2 alpha pruning must pass Dual-Tier texHandle and animSlot via shared BindlessAlbedoSampler");
+        assertFalse(rtSrc.contains("TranslucentAlbedoSampler("),
+                "raster_translucent.slang must not duplicate TranslucentAlbedoSampler");
 
         String typesSrc = Files.readString(
                 Path.of("src/main/resources/assets/voxelc/shaders/common/v2_types.slang"),
@@ -184,10 +186,13 @@ final class TranslucentShaderContractTest {
         String rtSrc = Files.readString(
                 Path.of("src/main/resources/assets/voxelc/shaders/passes/raster_translucent.slang"),
                 StandardCharsets.UTF_8);
+        String bindlessSrc = Files.readString(
+                Path.of("src/main/resources/assets/voxelc/shaders/common/bindless_bindings.slang"),
+                StandardCharsets.UTF_8);
         assertFalse(rtSrc.contains("g_AlphaArrays"),
                 "raster_translucent.slang must never bind Cutout-only g_AlphaArrays");
-        assertTrue(rtSrc.contains("sampleTieredColorAlphaGrad("),
-                "raster_translucent.slang Stage 2 alpha pruning must route through scalar sampleTieredColorAlphaGrad");
+        assertTrue(bindlessSrc.contains("sampleTieredColorAlphaGrad("),
+                "shared BindlessAlbedoSampler.sampleAlphaGrad must route through scalar sampleTieredColorAlphaGrad");
         assertTrue(rtSrc.contains("alpha >= alphaMeta.effectiveMinAlpha"),
                 "raster_translucent.slang Stage 2 alpha pruning must compare against alphaMeta.effectiveMinAlpha");
     }

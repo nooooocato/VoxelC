@@ -89,13 +89,18 @@ final class BlitWaveOptContractTest {
         String src = Files.readString(
                 Path.of("src/main/resources/assets/voxelc/shaders/passes/blit_general.slang"),
                 StandardCharsets.UTF_8);
+        String resolveSrc = Files.readString(
+                Path.of("src/main/resources/assets/voxelc/shaders/common/general_quad_resolve.slang"),
+                StandardCharsets.UTF_8);
         int waveAllEqIdx = src.indexOf("WaveActiveAllEqual(primId)");
-        int waveReadIdx = src.indexOf("WaveReadLaneFirst(");
+        int waveBroadcastIdx = src.indexOf("waveBroadcastResolvedQuad(");
         int resolveIdx = src.indexOf("resolveGeneralQuadAndInvH(");
         assertTrue(waveAllEqIdx >= 0,
                 "blit_general.slang must aggregate uniform-primId waves via WaveActiveAllEqual(primId)");
-        assertTrue(waveReadIdx > waveAllEqIdx,
-                "blit_general.slang must broadcast resolved GeneralQuad/invH via WaveReadLaneFirst(...)");
+        assertTrue(waveBroadcastIdx > waveAllEqIdx,
+                "blit_general.slang must broadcast resolved GeneralQuad/invH via waveBroadcastResolvedQuad(...)");
+        assertTrue(resolveSrc.contains("waveBroadcastResolvedQuad") && resolveSrc.contains("WaveReadLaneFirst("),
+                "general_quad_resolve.slang must implement waveBroadcastResolvedQuad via WaveReadLaneFirst(...)");
         assertTrue(resolveIdx > waveAllEqIdx,
                 "resolveGeneralQuadAndInvH(...) must be guarded by WaveActiveAllEqual(primId)");
     }

@@ -3,19 +3,19 @@ module clear;
 import common.config;
 import common.v2_types;
 import common.visibility;
+import common.frame_bindings;
 
 // Pass 0: Clear unified 64-bit visBuffer, tile counters, setup counts, indirect args,
 // and diagnostic counters (seeding [15] minActiveTileQuads and [16] heaviestTileId to 0xFFFFFFFF)
 // (Spec 3.3, 3.4, 4.4, 5.3).
 
-[[vk::binding(0, 0)]] StructuredBuffer<FrameUniforms> uFrame;
-[[vk::binding(1, 0)]] VisBufferRW uVisBuffer;
-[[vk::binding(2, 0)]] RWStructuredBuffer<uint> uTileCounts;
-[[vk::binding(3, 0)]] RWStructuredBuffer<uint> uDiagCounters;
-[[vk::binding(4, 0)]] RWStructuredBuffer<uint> uSetupCountBuf;
-[[vk::binding(5, 0)]] RWStructuredBuffer<uint4> uIndirectArgs;
-[[vk::binding(6, 0)]] RWStructuredBuffer<uint> uTileTotalCounts;
-[[vk::binding(7, 0)]] RWStructuredBuffer<uint> uOccludedQuads;
+[[vk::binding(0, 2)]] VisBufferRW uVisBuffer;
+[[vk::binding(1, 2)]] RWStructuredBuffer<uint> uTileCounts;
+[[vk::binding(2, 2)]] RWStructuredBuffer<uint> uDiagCounters;
+[[vk::binding(3, 2)]] RWStructuredBuffer<uint> uSetupCountBuf;
+[[vk::binding(4, 2)]] RWStructuredBuffer<uint4> uIndirectArgs;
+[[vk::binding(5, 2)]] RWStructuredBuffer<uint> uTileTotalCounts;
+[[vk::binding(6, 2)]] RWStructuredBuffer<uint> uOccludedQuads;
 
 [shader("compute")]
 [numthreads(kClearLocalX, 1, 1)]

@@ -76,12 +76,12 @@ final class PerQuadHiZCullingContractTest {
 
     @Test
     void clearAndQuadSetupAndPrefixSumDeclareOccludedQuadsBindings() {
-        assertEquals(8, ComputePassId.CLEAR.descriptorPlan().ssboCount());
-        assertEquals(13, ComputePassId.QUAD_SETUP.descriptorPlan().ssboCount());
+        assertEquals(7, ComputePassId.CLEAR.descriptorPlan().ssboCount());
+        assertEquals(9, ComputePassId.QUAD_SETUP.descriptorPlan().ssboCount());
         assertEquals(1, ComputePassId.QUAD_SETUP.descriptorPlan().samplerCount());
-        assertEquals(16, ComputePassId.QUAD_SETUP_GENERAL.descriptorPlan().ssboCount());
-        assertEquals(2, ComputePassId.QUAD_SETUP_GENERAL.descriptorPlan().samplerCount());
-        assertEquals(11, ComputePassId.TILE_PREFIX_SUM.descriptorPlan().ssboCount());
+        assertEquals(9, ComputePassId.QUAD_SETUP_GENERAL.descriptorPlan().ssboCount());
+        assertEquals(1, ComputePassId.QUAD_SETUP_GENERAL.descriptorPlan().samplerCount());
+        assertEquals(10, ComputePassId.TILE_PREFIX_SUM.descriptorPlan().ssboCount());
     }
 
     @Test
@@ -89,34 +89,39 @@ final class PerQuadHiZCullingContractTest {
         CompiledArtifact clear = compiler.compile(CompileRequest.classpath(
                 "passes/clear", "clearMain", ShaderStage.COMPUTE, ShaderCompileOptions.spirv15()));
         SpirvTestAssertions.assertValidSpirv(clear.bytecode());
-        assertEquals(
-                IntStream.rangeClosed(0, 7).mapToObj(b -> "0:" + b).collect(Collectors.toUnmodifiableSet()),
-                SpirvTestAssertions.extractDescriptorBindings(clear.bytecode()));
+        Set<String> expectedClear = Stream.concat(
+                Stream.of("0:0"),
+                IntStream.rangeClosed(0, 6).mapToObj(b -> "2:" + b)
+        ).collect(Collectors.toUnmodifiableSet());
+        assertEquals(expectedClear, SpirvTestAssertions.extractDescriptorBindings(clear.bytecode()));
 
         CompiledArtifact quadSetup = compiler.compile(CompileRequest.classpath(
                 "passes/quad_setup", "quadSetupMain", ShaderStage.COMPUTE, ShaderCompileOptions.spirv15()));
         SpirvTestAssertions.assertValidSpirv(quadSetup.bytecode());
-        Set<String> expectedQuadSetupBindings = IntStream.rangeClosed(0, 13)
-                .mapToObj(b -> "0:" + b)
-                .collect(Collectors.toUnmodifiableSet());
+        Set<String> expectedQuadSetupBindings = Stream.concat(
+                Stream.of("0:0", "0:3", "0:5", "0:8"),
+                IntStream.rangeClosed(0, 9).mapToObj(b -> "2:" + b)
+        ).collect(Collectors.toUnmodifiableSet());
         assertEquals(expectedQuadSetupBindings, SpirvTestAssertions.extractDescriptorBindings(quadSetup.bytecode()));
 
         CompiledArtifact quadSetupGeneral = compiler.compile(CompileRequest.classpath(
                 "passes/quad_setup_general", "quadSetupGeneralMain", ShaderStage.COMPUTE, ShaderCompileOptions.spirv15()));
         SpirvTestAssertions.assertValidSpirv(quadSetupGeneral.bytecode());
-        Set<String> expectedQuadSetupGeneralBindings = Stream.concat(
-                IntStream.rangeClosed(0, 17).mapToObj(b -> "0:" + b),
-                Stream.of("1:0")
-        ).collect(Collectors.toUnmodifiableSet());
+        Set<String> expectedQuadSetupGeneralBindings = Stream.of(
+                Stream.of("0:0", "0:3", "0:6", "0:7", "0:8", "0:12", "0:14", "0:16", "1:0"),
+                IntStream.rangeClosed(0, 9).mapToObj(b -> "2:" + b)
+        ).flatMap(s -> s).collect(Collectors.toUnmodifiableSet());
         assertEquals(expectedQuadSetupGeneralBindings,
                 SpirvTestAssertions.extractDescriptorBindings(quadSetupGeneral.bytecode()));
 
         CompiledArtifact prefixSum = compiler.compile(CompileRequest.classpath(
                 "passes/tile_prefix_sum", "tilePrefixSumMain", ShaderStage.COMPUTE, ShaderCompileOptions.spirv15()));
         SpirvTestAssertions.assertValidSpirv(prefixSum.bytecode());
-        assertEquals(
-                IntStream.rangeClosed(0, 10).mapToObj(b -> "0:" + b).collect(Collectors.toUnmodifiableSet()),
-                SpirvTestAssertions.extractDescriptorBindings(prefixSum.bytecode()));
+        Set<String> expectedPrefixSum = Stream.concat(
+                Stream.of("0:0"),
+                IntStream.rangeClosed(0, 9).mapToObj(b -> "2:" + b)
+        ).collect(Collectors.toUnmodifiableSet());
+        assertEquals(expectedPrefixSum, SpirvTestAssertions.extractDescriptorBindings(prefixSum.bytecode()));
 
         String quadSetupSrc = Files.readString(
                 Path.of("src/main/resources/assets/voxelc/shaders/passes/quad_setup.slang"),

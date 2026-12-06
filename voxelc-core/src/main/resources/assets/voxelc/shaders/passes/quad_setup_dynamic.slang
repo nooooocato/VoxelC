@@ -6,6 +6,8 @@ import common.visibility;
 import common.material_eval;
 import common.quad_setup_common;
 import common.shading_common;
+import common.frame_bindings;
+import common.bindless_bindings;
 
 // Pass 1b: Stream 2 dynamic entities, block entities, hand, particles setup
 // with depthBiasTier scaling and Nanite micro-quad direct scatter (Spec 3.4 & 4.4).
@@ -18,37 +20,13 @@ struct DynamicSetupPushConstants
 
 [[vk::push_constant]] ConstantBuffer<DynamicSetupPushConstants> pc;
 
-[[vk::binding(0, 0)]] StructuredBuffer<FrameUniforms> uFrame;
-[[vk::binding(1, 0)]] StructuredBuffer<GeneralQuad> uDynamicGeneralQuads;
-[[vk::binding(2, 0)]] RWStructuredBuffer<RasterQuad> uRasterQuads;
-[[vk::binding(3, 0)]] RWStructuredBuffer<uint4> uQuadTileRects;
-[[vk::binding(4, 0)]] RWStructuredBuffer<uint> uSetupCountBuf;
-[[vk::binding(5, 0)]] RWStructuredBuffer<uint> uTileCounts;
-[[vk::binding(6, 0)]] RWStructuredBuffer<uint> uDiagCounters;
-[[vk::binding(7, 0)]] VisBufferRW uVisBuffer;
-[[vk::binding(8, 0)]] RWStructuredBuffer<uint> uTileTotalCounts;
-[[vk::binding(9, 0)]] StructuredBuffer<MaterialEntry> uMaterials;
-[[vk::binding(10, 0)]] StructuredBuffer<CutoutAlphaMask> uCutoutAlphaMasks;
-[[vk::binding(11, 0)]] Sampler2D<float4> uBlockAtlas;
-
-[[vk::binding(0, 1)]] Sampler2D<float4> g_Textures[];
-
-struct SetupDynamicAlbedoSampler : IGeneralAlbedoSampler
-{
-    uint texSlot;
-
-    float4 sampleGrad(
-        float2 quadLocalUv, float2 quadLocalDx, float2 quadLocalDy,
-        float2 texUv, float2 dtexDx, float2 dtexDy)
-    {
-        return sampleTierBColorGrad(texSlot, uBlockAtlas, g_Textures, texUv, dtexDx, dtexDy);
-    }
-
-    float4 sampleLevel(float2 quadLocalUv, float2 texUv, float level)
-    {
-        return sampleTierBColorLevel(texSlot, uBlockAtlas, g_Textures, texUv, level);
-    }
-}
+[[vk::binding(0, 2)]] RWStructuredBuffer<RasterQuad> uRasterQuads;
+[[vk::binding(1, 2)]] RWStructuredBuffer<uint4> uQuadTileRects;
+[[vk::binding(2, 2)]] RWStructuredBuffer<uint> uSetupCountBuf;
+[[vk::binding(3, 2)]] RWStructuredBuffer<uint> uTileCounts;
+[[vk::binding(4, 2)]] RWStructuredBuffer<uint> uDiagCounters;
+[[vk::binding(5, 2)]] VisBufferRW uVisBuffer;
+[[vk::binding(6, 2)]] RWStructuredBuffer<uint> uTileTotalCounts;
 
 [shader("compute")]
 [numthreads(64, 1, 1)]
@@ -106,7 +84,7 @@ void quadSetupDynamicMain(uint3 tid : SV_DispatchThreadID)
         rasterizeMicroQuadCutoutHomography(
             setup, frame.viewportAndTiles,
             gq.uvOrigin, gq.uvAxisU, gq.uvAxisV, maskId, cutoff,
-            uCutoutAlphaMasks, SetupDynamicAlbedoSampler(texSlot),
+            uCutoutAlphaMasks, BindlessAlbedoSampler<DynamicTierBMode>(texSlot),
             uVisBuffer, uTileTotalCounts, uDiagCounters);
         addMicroQuadDiagWave(uDiagCounters);
         return;

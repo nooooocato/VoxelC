@@ -1,27 +1,30 @@
 package dev.voxelc.core.shader;
 
+import dev.voxelc.api.contract.PackedTextureHandle;
 import dev.voxelc.compiler.api.CompileRequest;
 import dev.voxelc.compiler.api.CompiledArtifact;
 import dev.voxelc.compiler.api.ShaderCompileOptions;
 import dev.voxelc.compiler.api.ShaderCompilerBackend;
 import dev.voxelc.compiler.api.ShaderReflection;
 import dev.voxelc.compiler.api.ShaderStage;
-import dev.voxelc.testutil.SharedTestShaderCompiler;
 import dev.voxelc.compiler.inspect.SpirvInspector;
-import dev.voxelc.api.contract.PackedTextureHandle;
 import dev.voxelc.core.arena.ArenaPoolId;
-import dev.voxelc.core.layout.MaterialEntryLayout;
 import dev.voxelc.core.material.MaterialTable;
+import dev.voxelc.core.rendergraph.resource.EngineGraphResource;
+import dev.voxelc.core.rendergraph.resource.ResourceKind;
 import dev.voxelc.core.vulkan.compute.ComputePassId;
 import dev.voxelc.core.vulkan.compute.DescriptorPlan;
+import dev.voxelc.core.vulkan.runtime.EngineGlobalDescriptorSet;
+import dev.voxelc.testutil.SharedTestShaderCompiler;
 import dev.voxelc.testutil.SpirvTestAssertions;
-import org.junit.jupiter.api.Tag;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
-
-import java.util.HashMap;
-import java.util.Map;
+import org.lwjgl.vulkan.VK10;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -30,10 +33,14 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * Automated SPIR-V reflection parity gate verifying that every {@link ComputePassId}'s compiled
- * {@code .slang} shader matches its declarative {@link DescriptorPlan} in binding index, descriptor
- * type, and Set 1 bindless usage, alongside single-source {@link ArenaPoolId} binding lookup and
- * type-safe {@link MaterialTable.WeightedVariantInput} handle factories.
+ * Automated full 3-Set SPIR-V reflection parity gate verifying every {@link ComputePassId}'s
+ * compiled {@code .slang} shader against:
+ * <ul>
+ *   <li>{@code set=0}: {@link EngineGraphResource#bySet0Binding(int)} (bindings {@code 0..17}, exact type &amp; {@code OpName})</li>
+ *   <li>{@code set=1}: {@link DescriptorPlan#usesBindlessSet1()} ({@code g_Textures} @ 0, {@code g_ColorArrays} @ 1)</li>
+ *   <li>{@code set=2}: {@link ComputePassId#descriptorPlan()} transient push bindings (exact index, type &amp; {@code OpName})</li>
+ *   <li>{@code set>=3}: strictly rejected (reserved for Shader Packs)</li>
+ * </ul>
  */
 @Tag("contract")
 final class ShaderDescriptorBindingParityTest {
@@ -53,7 +60,7 @@ final class ShaderDescriptorBindingParityTest {
     }
 
     @Test
-    void everyComputePassSpirvDescriptorsMatchComputePassIdDescriptorPlan() {
+    void everyComputePassSpirvDescriptorsMatchThreeSetDescriptorContract() {
         for (ComputePassId passId : ComputePassId.values()) {
             String modulePath = passId.shaderPath().endsWith(".slang")
                     ? passId.shaderPath().substring(0, passId.shaderPath().length() - ".slang".length())
@@ -76,36 +83,84 @@ final class ShaderDescriptorBindingParityTest {
             }
 
             boolean spirvUsesSet1 = false;
+            int reflectedSet2Count = 0;
             for (Map.Entry<String, SpirvTestAssertions.SpirvDescriptorKind> entry : reflected.entrySet()) {
                 String[] parts = entry.getKey().split(":");
                 int set = Integer.parseInt(parts[0]);
                 int binding = Integer.parseInt(parts[1]);
-                if (set == 1) {
-                    spirvUsesSet1 = true;
-                    assertTrue(plan.usesBindlessSet1(),
-                            passId + " emits set=1 binding " + binding + " but DescriptorPlan.usesBindlessSet1=false");
-                    assertEquals(SpirvTestAssertions.SpirvDescriptorKind.COMBINED_IMAGE_SAMPLER, entry.getValue(),
-                            passId + " set=1 binding " + binding + " must be COMBINED_IMAGE_SAMPLER");
-                    continue;
-                }
-                assertEquals(0, set, passId + " emitted unexpected descriptor set " + set);
-                assertTrue(binding >= 0 && binding < plan.totalBindings(),
-                        passId + " emitted set=0 binding " + binding
-                                + " outside DescriptorPlan totalBindings=" + plan.totalBindings());
-                DescriptorPlan.DescriptorBinding declared = plan.bindings().get(binding);
-                assertEquals(declared.type().name(), entry.getValue().name(),
-                        passId + " set=0 binding " + binding + " (" + declared.name()
-                                + ") type mismatch: plan=" + declared.type() + ", spirv=" + entry.getValue());
                 String opName = opNamesBySetBinding.getOrDefault(entry.getKey(), "");
                 assertFalse(opName.isBlank(),
-                        passId + " set=0 binding " + binding + " missing SPIR-V OpName");
-                assertEquals(declared.name(), opName,
-                        passId + " set=0 binding " + binding + " exact OpName mismatch: plan="
-                                + declared.name() + ", spirv=" + opName);
+                        passId + " set=" + set + " binding=" + binding + " missing SPIR-V OpName");
+
+                switch (set) {
+                    case 0 -> {
+                        assertTrue(binding >= 0 && binding < EngineGraphResource.SET0_BINDING_COUNT,
+                                passId + " emitted set=0 binding " + binding + " outside [0, 17]");
+                        EngineGraphResource globalRes = EngineGraphResource.bySet0Binding(binding);
+                        SpirvTestAssertions.SpirvDescriptorKind expectedKind = globalRes.kind() == ResourceKind.BUFFER
+                                ? SpirvTestAssertions.SpirvDescriptorKind.STORAGE_BUFFER
+                                : SpirvTestAssertions.SpirvDescriptorKind.COMBINED_IMAGE_SAMPLER;
+                        assertEquals(expectedKind, entry.getValue(),
+                                passId + " set=0 binding " + binding + " (" + globalRes.slangName()
+                                        + ") type mismatch: catalog=" + expectedKind + ", spirv=" + entry.getValue());
+                        assertEquals(globalRes.slangName(), opName,
+                                passId + " set=0 binding " + binding + " exact OpName mismatch");
+                    }
+                    case 1 -> {
+                        spirvUsesSet1 = true;
+                        assertTrue(plan.usesBindlessSet1(),
+                                passId + " emits set=1 binding " + binding + " but DescriptorPlan.usesBindlessSet1=false");
+                        assertEquals(SpirvTestAssertions.SpirvDescriptorKind.COMBINED_IMAGE_SAMPLER, entry.getValue(),
+                                passId + " set=1 binding " + binding + " must be COMBINED_IMAGE_SAMPLER");
+                        String expectedName = switch (binding) {
+                            case 0 -> "g_Textures";
+                            case 1 -> "g_ColorArrays";
+                            default -> throw new AssertionError(
+                                    passId + " emitted unexpected set=1 binding " + binding);
+                        };
+                        assertEquals(expectedName, opName,
+                                passId + " set=1 binding " + binding + " exact OpName mismatch");
+                    }
+                    case 2 -> {
+                        reflectedSet2Count++;
+                        assertTrue(binding >= 0 && binding < plan.totalBindings(),
+                                passId + " emitted set=2 binding " + binding
+                                        + " outside Set 2 DescriptorPlan totalBindings=" + plan.totalBindings());
+                        DescriptorPlan.DescriptorBinding declared = plan.bindings().get(binding);
+                        assertFalse(declared.resource().isSet0Global(),
+                                passId + " set=2 binding " + binding + " must not reference Set 0 resource");
+                        assertEquals(declared.type().name(), entry.getValue().name(),
+                                passId + " set=2 binding " + binding + " (" + declared.name()
+                                        + ") type mismatch: plan=" + declared.type() + ", spirv=" + entry.getValue());
+                        assertEquals(declared.name(), opName,
+                                passId + " set=2 binding " + binding + " exact OpName mismatch: plan="
+                                        + declared.name() + ", spirv=" + opName);
+                    }
+                    default -> throw new AssertionError(
+                            passId + " emitted forbidden descriptor set=" + set + " (set>=3 reserved for Shader Packs)");
+                }
             }
             assertEquals(plan.usesBindlessSet1(), spirvUsesSet1,
                     passId + " DescriptorPlan.usesBindlessSet1=" + plan.usesBindlessSet1()
                             + " disagrees with reflected SPIR-V set=1 presence=" + spirvUsesSet1);
+            assertTrue(reflectedSet2Count > 0 && reflectedSet2Count <= plan.totalBindings(),
+                    passId + " unexpected reflected set=2 count=" + reflectedSet2Count
+                            + " for totalBindings=" + plan.totalBindings());
+        }
+    }
+
+    @Test
+    void engineGlobalDescriptorSetMatches18BindingCatalog() {
+        List<EngineGlobalDescriptorSet.BindingSpec> specs = EngineGlobalDescriptorSet.describeBindings();
+        assertEquals(18, specs.size());
+        for (int i = 0; i < 18; i++) {
+            EngineGlobalDescriptorSet.BindingSpec spec = specs.get(i);
+            assertEquals(i, spec.binding());
+            assertEquals(EngineGraphResource.bySet0Binding(i), spec.resource());
+            int expectedType = i < 16
+                    ? VK10.VK_DESCRIPTOR_TYPE_STORAGE_BUFFER
+                    : VK10.VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+            assertEquals(expectedType, spec.descriptorType());
         }
     }
 

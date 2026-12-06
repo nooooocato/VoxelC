@@ -8,28 +8,16 @@ import common.light_sampling;
 import common.quad_math;
 import common.material_eval;
 import common.shading_common;
+import common.frame_bindings;
+import common.bindless_bindings;
 
 // Pass 4a: Shaded blit for Stream 0 (8B greedy voxel quads) with Dual-Tier bindless set=1,
 // coalesced streaming row-by-row 3x3 LightGrid sampling, D4 variants, biome tint, smooth AO, and fog.
 
-[[vk::binding(0, 0)]] StructuredBuffer<FrameUniforms> uFrame;
-[[vk::binding(1, 0)]] StructuredBuffer<ShadingUniforms> uShading;
-[[vk::binding(2, 0)]] StructuredBuffer<SectionMeta> uSectionMetas;
-[[vk::binding(3, 0)]] StructuredBuffer<QuadData> uQuads;
-[[vk::binding(4, 0)]] StructuredBuffer<MaterialEntry> uMaterials;
-[[vk::binding(5, 0)]] StructuredBuffer<uint> uBiomePalettes;
-[[vk::binding(6, 0)]] VisBufferRO uVisBuffer;
-[[vk::binding(7, 0)]] StructuredBuffer<uint> uLightGridWords;
-[[vk::binding(8, 0)]] StructuredBuffer<uint> uTileTotalCounts;
-[[vk::binding(9, 0)]] StructuredBuffer<MaterialVariant> uMaterialVariants;
-[[vk::binding(10, 0)]] StructuredBuffer<DynamicAnimFrame> uDynamicAnimFrames;
-[[vk::binding(11, 0)]] Sampler2D<float4> uBlockAtlas;
-[[vk::binding(12, 0)]] Sampler2D<float4> uLightmap;
-[[vk::binding(13, 0)]] RWTexture2D<float4> uOutColor;
-[[vk::binding(14, 0)]] RWTexture2D<float> uOutDepth;
-
-[[vk::binding(0, 1)]] Sampler2D<float4> g_Textures[];
-[[vk::binding(1, 1)]] Sampler2DArray<float4> g_ColorArrays[];
+[[vk::binding(0, 2)]] VisBufferRO uVisBuffer;
+[[vk::binding(1, 2)]] StructuredBuffer<uint> uTileTotalCounts;
+[[vk::binding(2, 2)]] RWTexture2D<float4> uOutColor;
+[[vk::binding(3, 2)]] RWTexture2D<float> uOutDepth;
 
 void loadVoxelQuadAndInvH(
     uint primId,

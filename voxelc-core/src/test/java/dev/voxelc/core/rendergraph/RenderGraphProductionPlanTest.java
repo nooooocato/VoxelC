@@ -424,20 +424,21 @@ class RenderGraphProductionPlanTest {
         assertEquals(VK13.VK_ACCESS_2_TRANSFER_READ_BIT | VK13.VK_ACCESS_2_TRANSFER_WRITE_BIT,
                 setupPostTransfer.srcAccessMask());
         assertEquals(VK13.VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, setupPostTransfer.dstStageMask());
+
+        RecordingRenderGraphCommandSink.RecordedBufferBarrier uFramePostTransfer =
+                sink.findBufferBarrier("phase2_quad_setup", EngineGraphResource.U_FRAME);
+        assertEquals(VK13.VK_PIPELINE_STAGE_2_TRANSFER_BIT, uFramePostTransfer.srcStageMask());
+        assertEquals(VK13.VK_ACCESS_2_TRANSFER_WRITE_BIT, uFramePostTransfer.srcAccessMask());
+        assertEquals(VK13.VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, uFramePostTransfer.dstStageMask());
     }
 
     @Test
-    void worldGraphReflectsTrackDComputePassIdSidecarsAndRemovesDeadTranslucentHiZ() {
+    void worldGraphReflectsThreeSetSidecarsInSet0AndRemovesDeadTranslucentHiZ() {
+        assertEquals(7, EngineGraphResource.STATIC_GENERAL_LOD_SIDECARS.set0Binding());
+        assertEquals(EngineGraphResource.STATIC_GENERAL_LOD_SIDECARS, EngineGraphResource.bySet0Binding(7));
+
         RenderGraph world = ProductionRenderGraphBuilder.buildWorldGraph(1920, 1080, false);
         RenderGraph.CompiledRenderGraph compiled = world.compile(1920, 1080);
-
-        for (String passId : List.of("blit_general", "debug_blit", "raster_translucent")) {
-            RenderPassSpec pass = findPass(compiled, passId);
-            assertEquals(ResourceAccessMode.READ_STORAGE,
-                    BarrierPlanner.coalescePassUsages(pass.usages())
-                            .get(EngineGraphResource.STATIC_GENERAL_LOD_SIDECARS.resourceName()),
-                    passId + " must read staticGeneralLodSidecars");
-        }
 
         RenderPassSpec translucent = findPass(compiled, "raster_translucent");
         assertFalse(BarrierPlanner.coalescePassUsages(translucent.usages())
@@ -446,13 +447,6 @@ class RenderGraphProductionPlanTest {
 
         RenderGraph hand = ProductionRenderGraphBuilder.buildHandSubGraph(1920, 1080, false);
         RenderGraph.CompiledRenderGraph compiledHand = hand.compile(1920, 1080);
-        for (String passId : List.of("hand_blit_general", "hand_debug_blit", "hand_raster_translucent")) {
-            RenderPassSpec pass = findPass(compiledHand, passId);
-            assertEquals(ResourceAccessMode.READ_STORAGE,
-                    BarrierPlanner.coalescePassUsages(pass.usages())
-                            .get(EngineGraphResource.STATIC_GENERAL_LOD_SIDECARS.resourceName()),
-                    passId + " must read staticGeneralLodSidecars");
-        }
         RenderPassSpec handTranslucent = findPass(compiledHand, "hand_raster_translucent");
         assertFalse(BarrierPlanner.coalescePassUsages(handTranslucent.usages())
                         .containsKey(EngineGraphResource.HIZ_PYRAMID.resourceName()),

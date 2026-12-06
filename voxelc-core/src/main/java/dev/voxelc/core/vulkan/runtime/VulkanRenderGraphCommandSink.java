@@ -123,6 +123,12 @@ final class VulkanRenderGraphCommandSink implements RenderGraphCommandSink {
             runtime.writeBufferOrUpdate(ctx.cmd(), runtime.activeHandShadingUniforms(), 0L, shadingUniformsBytes);
         }
         runtime.markViewportImagesInitialized();
+        runtime.globalDescriptorSet().updateAndBind(
+                ctx.cmd(),
+                ctx.pipelines().globalPipelineLayout(),
+                runtime.activeUniformSlot(),
+                isHand,
+                ctx);
     }
 
     private ByteBuffer patchCloudLayerFlag(ByteBuffer src, boolean cloudLayerActive) {

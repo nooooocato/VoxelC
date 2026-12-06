@@ -9,10 +9,17 @@ import org.lwjgl.vulkan.VkDescriptorImageInfo;
 import org.lwjgl.vulkan.VkWriteDescriptorSet;
 
 /**
- * Zero-allocation {@code VK_KHR_push_descriptor} Set 0 / Set 1 writer backed by a thread-local
+ * Zero-allocation {@code VK_KHR_push_descriptor} Set 2 writer backed by a thread-local
  * scratch buffer with per-binding sampler {@code VkImageLayout} tracking.
+ *
+ * <p>Set 0 ({@link EngineGlobalDescriptorSet}) and Set 1 ({@link VulkanBindlessDescriptorSet})
+ * are bound once per frame; this writer binds each compute pipeline and pushes only its minimal
+ * transient Set 2 descriptors.
  */
 public final class PushDescriptorWriter {
+
+    /** Descriptor set index targeted by {@code vkCmdPushDescriptorSetKHR}. */
+    public static final int PUSH_DESCRIPTOR_SET_INDEX = 2;
 
     private static final ThreadLocal<DescriptorScratch> DESCRIPTOR_SCRATCH =
             ThreadLocal.withInitial(DescriptorScratch::new);
@@ -78,19 +85,21 @@ public final class PushDescriptorWriter {
     }
 
     /**
-     * Pushes Set 0 (and optional bindless Set 1) descriptors using each sampler binding's recorded
-     * {@code VkImageLayout}.
+     * Binds the compute pipeline and pushes its transient Set 2 descriptors using each sampler
+     * binding's recorded {@code VkImageLayout}.
      */
     public static void pushDescriptors(
             VkCommandBuffer cmd,
             VulkanComputePipelineSet.PassPipeline p,
-            DescriptorScratch desc,
-            long bindlessDescriptorSet) {
+            DescriptorScratch desc) {
         VK10.vkCmdBindPipeline(cmd, VK10.VK_PIPELINE_BIND_POINT_COMPUTE, p.pipeline());
         int ssboCount = desc.ssboCount;
         int samplerCount = desc.samplerCount;
         int storageImgCount = desc.storageImgCount;
         int total = ssboCount + samplerCount + storageImgCount;
+        if (total == 0) {
+            return;
+        }
         try (MemoryStack stack = MemoryStack.stackPush()) {
             VkWriteDescriptorSet.Buffer writes = VkWriteDescriptorSet.calloc(total, stack);
             VkDescriptorBufferInfo.Buffer bufInfos = ssboCount > 0
@@ -128,28 +137,8 @@ public final class PushDescriptorWriter {
                 idx++;
             }
             KHRPushDescriptor.vkCmdPushDescriptorSetKHR(
-                    cmd, VK10.VK_PIPELINE_BIND_POINT_COMPUTE, p.pipelineLayout(), 0, writes);
-            if (bindlessDescriptorSet != 0L && p.passId().descriptorPlan().usesBindlessSet1()) {
-                VK10.vkCmdBindDescriptorSets(
-                        cmd, VK10.VK_PIPELINE_BIND_POINT_COMPUTE, p.pipelineLayout(),
-                        1, stack.longs(bindlessDescriptorSet), null);
-            }
+                    cmd, VK10.VK_PIPELINE_BIND_POINT_COMPUTE, p.pipelineLayout(),
+                    PUSH_DESCRIPTOR_SET_INDEX, writes);
         }
-    }
-
-    static void pushDescriptors(
-            VkCommandBuffer cmd,
-            VulkanComputePipelineSet.PassPipeline p,
-            DescriptorScratch desc,
-            boolean imageSamplersAreReadOnly,
-            long bindlessDescriptorSet) {
-        if (!imageSamplersAreReadOnly) {
-            for (int i = 0; i < desc.samplerCount; i++) {
-                if (desc.samplerLayouts[i] == VK10.VK_IMAGE_LAYOUT_UNDEFINED) {
-                    desc.samplerLayouts[i] = VK10.VK_IMAGE_LAYOUT_GENERAL;
-                }
-            }
-        }
-        pushDescriptors(cmd, p, desc, bindlessDescriptorSet);
     }
 }

@@ -8,6 +8,8 @@ import common.quad_setup_common;
 import common.material_eval;
 import common.shading_common;
 import common.debug_shading;
+import common.frame_bindings;
+import common.bindless_bindings;
 
 // Pass 5: Deferred-Shading Batched 4-Layer K-Buffer for Bin 1 Translucent (Spec 3.4 & 4.4).
 // Processes one 16x16 quarter-tile (256 px) per workgroup within ~8.5 KiB shared mem:
@@ -17,84 +19,15 @@ import common.debug_shading;
 // back-to-front flush shades at most 4 surviving quads via shadeGeneralQuadPixelCore
 // and reads uOutColor lazily only for pixels with translucent hits.
 
-[[vk::binding(0, 0)]] StructuredBuffer<FrameUniforms> uFrame;
-[[vk::binding(1, 0)]] StructuredBuffer<ShadingUniforms> uShading;
-[[vk::binding(2, 0)]] StructuredBuffer<RasterQuad> uRasterQuads;
-[[vk::binding(3, 0)]] StructuredBuffer<uint> uTileOffsets;
-[[vk::binding(4, 0)]] StructuredBuffer<uint> uTileCounts;
-[[vk::binding(5, 0)]] StructuredBuffer<uint> uTileQuadIndices;
-[[vk::binding(6, 0)]] StructuredBuffer<TileWorkItem> uActiveTileWorkList;
-[[vk::binding(7, 0)]] StructuredBuffer<SectionMeta> uSectionMetas;
-[[vk::binding(8, 0)]] StructuredBuffer<GeneralQuad> uStaticGeneralQuads;
-[[vk::binding(9, 0)]] StructuredBuffer<GeneralQuad> uDynamicGeneralQuads;
-[[vk::binding(10, 0)]] StructuredBuffer<uint> uLightGridWords;
-[[vk::binding(11, 0)]] RWStructuredBuffer<uint> uDiagCounters;
-[[vk::binding(12, 0)]] StructuredBuffer<MaterialEntry> uMaterials;
-[[vk::binding(13, 0)]] StructuredBuffer<DynamicAnimFrame> uDynamicAnimFrames;
-[[vk::binding(14, 0)]] StructuredBuffer<StaticGeneralLodSidecar> uStaticGeneralLodSidecars;
-[[vk::binding(15, 0)]] Sampler2D<float4> uBlockAtlas;
-[[vk::binding(16, 0)]] Sampler2D<float4> uLightmap;
-[[vk::binding(17, 0)]] RWTexture2D<float> uOutDepth;
-[[vk::binding(18, 0)]] RWTexture2D<float4> uOutColor;
-[[vk::binding(19, 0)]] RWTexture2D<uint2> uCloudLayer;
-
-[[vk::binding(0, 1)]] Sampler2D<float4> g_Textures[];
-[[vk::binding(1, 1)]] Sampler2DArray<float4> g_ColorArrays[];
-
-struct TranslucentAlbedoSampler : IGeneralAlbedoSampler, ITranslucentAlphaSampler
-{
-    uint texHandle;
-    uint animSlot;
-
-    __init(uint texHandleIn, uint animSlotIn)
-    {
-        texHandle = texHandleIn;
-        animSlot = animSlotIn;
-    }
-
-    __init(GeneralMaterialBinding binding)
-    {
-        texHandle = binding.texHandle;
-        animSlot = binding.animSlot;
-    }
-
-    float4 sampleGrad(
-        float2 quadLocalUv, float2 quadLocalDx, float2 quadLocalDy,
-        float2 texUv, float2 dtexDx, float2 dtexDy)
-    {
-        let useQuadLocal = isTierBHandle(texHandle);
-        let localUv = useQuadLocal ? quadLocalUv : texUv;
-        let localDx = useQuadLocal ? quadLocalDx : dtexDx;
-        let localDy = useQuadLocal ? quadLocalDy : dtexDy;
-        return sampleTieredColorGrad(
-            texHandle, animSlot, uDynamicAnimFrames,
-            uBlockAtlas, g_Textures, g_ColorArrays,
-            localUv, localDx, localDy, texUv, dtexDx, dtexDy);
-    }
-
-    float sampleAlphaGrad(
-        float2 quadLocalUv, float2 quadLocalDx, float2 quadLocalDy,
-        float2 texUv, float2 dtexDx, float2 dtexDy)
-    {
-        let useQuadLocal = isTierBHandle(texHandle);
-        let localUv = useQuadLocal ? quadLocalUv : texUv;
-        let localDx = useQuadLocal ? quadLocalDx : dtexDx;
-        let localDy = useQuadLocal ? quadLocalDy : dtexDy;
-        return sampleTieredColorAlphaGrad(
-            texHandle, animSlot, uDynamicAnimFrames,
-            uBlockAtlas, g_Textures, g_ColorArrays,
-            localUv, localDx, localDy, texUv, dtexDx, dtexDy);
-    }
-
-    float4 sampleLevel(float2 quadLocalUv, float2 texUv, float level)
-    {
-        let localUv = isTierBHandle(texHandle) ? quadLocalUv : texUv;
-        return sampleTieredColorLevel(
-            texHandle, animSlot, uDynamicAnimFrames,
-            uBlockAtlas, g_Textures, g_ColorArrays,
-            localUv, texUv, level);
-    }
-}
+[[vk::binding(0, 2)]] StructuredBuffer<RasterQuad> uRasterQuads;
+[[vk::binding(1, 2)]] StructuredBuffer<uint> uTileOffsets;
+[[vk::binding(2, 2)]] StructuredBuffer<uint> uTileCounts;
+[[vk::binding(3, 2)]] StructuredBuffer<uint> uTileQuadIndices;
+[[vk::binding(4, 2)]] StructuredBuffer<TileWorkItem> uActiveTileWorkList;
+[[vk::binding(5, 2)]] RWStructuredBuffer<uint> uDiagCounters;
+[[vk::binding(6, 2)]] RWTexture2D<float> uOutDepth;
+[[vk::binding(7, 2)]] RWTexture2D<float4> uOutColor;
+[[vk::binding(8, 2)]] RWTexture2D<uint2> uCloudLayer;
 
 groupshared float g_KDepth[4][256];
 groupshared uint g_KPrimId[4][256];
@@ -156,16 +89,9 @@ float4 shadeKBufferQuad(
     let invH1 = uRasterQuads[quadIdx].invH_row1;
     let invH2 = uRasterQuads[quadIdx].invH_row2;
 
-    bool isDynamic;
-    float3 originCamRel;
-    uint lightGridSlot;
-    uint sidecarLodMeta;
-    float2 chainTileSpan;
-    let gq = resolveGeneralQuadForPrim(
-        primId, uFrame[0], uSectionMetas, uStaticGeneralQuads, uDynamicGeneralQuads,
-        uStaticGeneralLodSidecars, NoChainStretchPolicy(),
-        isDynamic, originCamRel, lightGridSlot, sidecarLodMeta, chainTileSpan);
-    isDynamicOut = isDynamic;
+    let resolved = resolveGeneralQuadForPrim(primId, uFrame[0], NoChainStretchPolicy());
+    let gq = resolved.gq;
+    isDynamicOut = resolved.isDynamic;
 
     float2 duvDx;
     float2 duvDy;
@@ -177,25 +103,27 @@ float4 shadeKBufferQuad(
     {
         let uvC = clamp(uv, float2(0.0, 0.0), float2(1.0, 1.0));
         return evalGeneralQuadDebugColor(
-            mode, gq, primId, g_KDepth[layerSlot][quarterIdx], uvC, duvDx, duvDy, isDynamic, true);
+            mode, gq, primId, g_KDepth[layerSlot][quarterIdx], uvC, duvDx, duvDy, resolved.isDynamic, true);
     }
 
     let cutoffMode = getGeneralAlphaCutoffMode(gq);
     let alphaCutoff = cutoffMode == ALPHA_CUTOFF_NONE
         ? 0.0
         : (cutoffMode == ALPHA_CUTOFF_0_1 ? 0.1 : 0.5);
-    let camRelPos = originCamRel + gq.edgeU * uv.x + gq.edgeV * uv.y;
-    let sectionLocalPos = gq.origin + gq.edgeU * uv.x + gq.edgeV * uv.y;
+    GeneralQuadPixelInput pixel = {
+        uv,
+        duvDx,
+        duvDy,
+        resolved.originCamRel + gq.edgeU * uv.x + gq.edgeV * uv.y,
+        gq.origin + gq.edgeU * uv.x + gq.edgeV * uv.y
+    };
     let matBinding = resolveGeneralMaterialBinding(gq, uMaterials);
-    let cutoutLodFlags = decodeFrameCutoutLodFlags(uFrame[0]);
     var shaded = shadeGeneralQuadPixelCore(
-        gq, uv, duvDx, duvDy, camRelPos, sectionLocalPos, lightGridSlot, isDynamic,
-        mode, uFrame[0].timingAndClip.x,
-        BufferShadingUniformSource(uShading), uLightGridWords,
-        TranslucentAlbedoSampler(matBinding), uLightmap, cutoutLodFlags,
-        TranslucentOnlyLayerPolicy(), sidecarLodMeta, chainTileSpan,
-        decodeFrameLodFocalGain(uFrame[0]),
-        (uFrame[0].binAndDebug.z & FRAME_FLAG_NETHER_ENTITY_LIGHT) != 0u);
+        resolved,
+        pixel,
+        EngineFrameShadingEnv(),
+        BindlessAlbedoSampler<TieredBindlessMode>(matBinding),
+        TranslucentOnlyLayerPolicy());
 
     if (alphaCutoff > 0.0 && shaded.a < alphaCutoff)
     {
@@ -347,8 +275,7 @@ void rasterTranslucentMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
                 continue;
             }
             let batchQuadIdx = g_TransBatchQuadIdx[q];
-            let alphaMeta = resolveTranslucentAlphaMetaWarp(
-                g_TransBatch[q].primId, uSectionMetas, uStaticGeneralQuads, uDynamicGeneralQuads, uMaterials);
+            let alphaMeta = resolveTranslucentAlphaMetaWarp(g_TransBatch[q].primId);
             let pruneAlpha = isTranslucentAlphaPruneRequired(alphaMeta);
             while (sbMask != 0u)
             {
@@ -385,8 +312,7 @@ void rasterTranslucentMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
                                 let alphaUv = hasAlphaSpan ? frac(uv * alphaSpan) : uv;
                                 let alpha = sampleTranslucentAlpha(
                                     g_TransBatch[q].primId, alphaMeta, alphaUv, duvDx * alphaSpan, duvDy * alphaSpan,
-                                    uSectionMetas, uStaticGeneralQuads, uDynamicGeneralQuads,
-                                    TranslucentAlbedoSampler(alphaMeta.texHandle, alphaMeta.animSlot));
+                                    BindlessAlbedoSampler<TieredBindlessMode>(alphaMeta.texHandle, alphaMeta.animSlot));
                                 passAlpha = alpha >= alphaMeta.effectiveMinAlpha;
                             }
                             if (passAlpha)

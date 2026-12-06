@@ -31,20 +31,17 @@ final class VulkanFrameDescriptorBinder {
                 case STORAGE_IMAGE -> scratch.storageImg(resolveStorageImageView(binding, ctx, hiZStage));
             }
         }
-        long bindlessSet = plan.usesBindlessSet1() ? ctx.bindlessDescriptorSet() : 0L;
-        PushDescriptorWriter.pushDescriptors(ctx.cmd(), ctx.pipelines().get(passId), scratch, bindlessSet);
+        PushDescriptorWriter.pushDescriptors(ctx.cmd(), ctx.pipelines().get(passId), scratch);
     }
 
     static boolean isKnownDescriptorBinding(DescriptorPlan.DescriptorBinding binding) {
-        if (binding == null || binding.resource() == null) {
+        if (binding == null || binding.resource() == null || binding.resource().isSet0Global()) {
             return false;
         }
         EngineGraphResource res = binding.resource();
         return switch (binding.type()) {
             case STORAGE_BUFFER -> res.kind() == ResourceKind.BUFFER;
-            case COMBINED_IMAGE_SAMPLER -> res == EngineGraphResource.HIZ_PYRAMID
-                    || res == EngineGraphResource.BLOCK_ATLAS
-                    || res == EngineGraphResource.LIGHTMAP;
+            case COMBINED_IMAGE_SAMPLER -> res == EngineGraphResource.HIZ_PYRAMID;
             case STORAGE_IMAGE -> binding.subresourceSlot().isHiZMip()
                     ? res == EngineGraphResource.HIZ_PYRAMID
                     : (res == EngineGraphResource.OUT_COLOR
@@ -114,21 +111,11 @@ final class VulkanFrameDescriptorBinder {
             VulkanFrameExecutor.FrameRecordContext ctx,
             PushDescriptorWriter.DescriptorScratch scratch,
             int hiZSamplerLayout) {
-        switch (res) {
-            case HIZ_PYRAMID -> {
-                VmaVulkanRuntime.GpuImage hiz = ctx.vr().hizPyramid();
-                scratch.sampler(hiz.fullView(), hiz.sampler(), hiZSamplerLayout);
-            }
-            case BLOCK_ATLAS -> scratch.sampler(
-                    ctx.atlasView(),
-                    ctx.atlasSmp(),
-                    externalSamplerLayout(ctx.atlasUsesHiZFallback(), hiZSamplerLayout));
-            case LIGHTMAP -> scratch.sampler(
-                    ctx.lmView(),
-                    ctx.lmSmp(),
-                    externalSamplerLayout(ctx.lightmapUsesHiZFallback(), hiZSamplerLayout));
-            default -> throw new IllegalArgumentException("Unexpected sampler resource: " + res);
+        if (res != EngineGraphResource.HIZ_PYRAMID) {
+            throw new IllegalArgumentException("Unexpected Set 2 sampler resource: " + res);
         }
+        VmaVulkanRuntime.GpuImage hiz = ctx.vr().hizPyramid();
+        scratch.sampler(hiz.fullView(), hiz.sampler(), hiZSamplerLayout);
     }
 
     private static long resolveStorageImageView(

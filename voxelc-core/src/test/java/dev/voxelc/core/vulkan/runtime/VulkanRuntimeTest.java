@@ -55,21 +55,21 @@ class VulkanRuntimeTest {
     }
 
     @Test
-    void descriptorBindingCountsMatchSpec34AcrossAllPasses() {
-        assertEquals(8, ComputePassId.CLEAR.descriptorPlan().totalBindings());
-        assertEquals(14, ComputePassId.QUAD_SETUP.descriptorPlan().totalBindings());
-        assertEquals(18, ComputePassId.QUAD_SETUP_GENERAL.descriptorPlan().totalBindings());
-        assertEquals(12, ComputePassId.QUAD_SETUP_DYNAMIC.descriptorPlan().totalBindings());
-        assertEquals(11, ComputePassId.TILE_PREFIX_SUM.descriptorPlan().totalBindings());
-        assertEquals(5, ComputePassId.TILE_SCATTER.descriptorPlan().totalBindings());
-        assertEquals(8, ComputePassId.RASTER_LARRABEE.descriptorPlan().totalBindings());
-        assertEquals(14, ComputePassId.RASTER_LARRABEE_CUTOUT.descriptorPlan().totalBindings());
+    void descriptorBindingCountsMatchSet2PushContractAcrossAllPasses() {
+        assertEquals(7, ComputePassId.CLEAR.descriptorPlan().totalBindings());
+        assertEquals(10, ComputePassId.QUAD_SETUP.descriptorPlan().totalBindings());
+        assertEquals(10, ComputePassId.QUAD_SETUP_GENERAL.descriptorPlan().totalBindings());
+        assertEquals(7, ComputePassId.QUAD_SETUP_DYNAMIC.descriptorPlan().totalBindings());
+        assertEquals(10, ComputePassId.TILE_PREFIX_SUM.descriptorPlan().totalBindings());
+        assertEquals(4, ComputePassId.TILE_SCATTER.descriptorPlan().totalBindings());
+        assertEquals(7, ComputePassId.RASTER_LARRABEE.descriptorPlan().totalBindings());
+        assertEquals(7, ComputePassId.RASTER_LARRABEE_CUTOUT.descriptorPlan().totalBindings());
         assertEquals(9, ComputePassId.HIZ_BUILD.descriptorPlan().totalBindings());
-        assertEquals(15, ComputePassId.BLIT_VOXEL.descriptorPlan().totalBindings());
-        assertEquals(15, ComputePassId.BLIT_GENERAL.descriptorPlan().totalBindings());
-        assertEquals(7, ComputePassId.ENV_SKY_CLOUDS.descriptorPlan().totalBindings());
-        assertEquals(11, ComputePassId.DEBUG_BLIT.descriptorPlan().totalBindings());
-        assertEquals(20, ComputePassId.RASTER_TRANSLUCENT.descriptorPlan().totalBindings());
+        assertEquals(4, ComputePassId.BLIT_VOXEL.descriptorPlan().totalBindings());
+        assertEquals(4, ComputePassId.BLIT_GENERAL.descriptorPlan().totalBindings());
+        assertEquals(4, ComputePassId.ENV_SKY_CLOUDS.descriptorPlan().totalBindings());
+        assertEquals(5, ComputePassId.DEBUG_BLIT.descriptorPlan().totalBindings());
+        assertEquals(9, ComputePassId.RASTER_TRANSLUCENT.descriptorPlan().totalBindings());
     }
 
     @Test

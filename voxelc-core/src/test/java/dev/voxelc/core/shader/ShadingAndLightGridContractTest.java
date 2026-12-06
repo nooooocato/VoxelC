@@ -155,7 +155,7 @@ final class ShadingAndLightGridContractTest {
         byte[] spirv = compiled.bytecode();
         SpirvTestAssertions.assertValidSpirv(spirv);
         var bindings = SpirvTestAssertions.extractDescriptorBindings(spirv);
-        assertTrue(bindings.contains("0:8"), "blit_general must preserve uBlockAtlas binding 0:8");
+        assertTrue(bindings.contains("0:16"), "blit_general must preserve Set 0 uBlockAtlas binding 0:16");
         assertTrue(bindings.contains("1:0"), "blit_general must preserve bindless g_Textures binding 1:0");
 
         int instCount = SpirvTestAssertions.countInstructions(spirv);

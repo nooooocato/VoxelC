@@ -9,13 +9,12 @@ import common.lod_profile_table;
 import common.cutout_lod;
 import common.lighting_fog;
 import common.general_quad_resolve;
+import common.frame_bindings;
 
 // Shared GeneralQuad pixel shading routine for Stream 1 & Stream 2 (Spec 4.4 & 6.1),
-// specialized by IShadingUniformSource and IGeneralLayerShadingPolicy.
+// specialized by IShadingEnvironment and IGeneralLayerShadingPolicy.
 
 // Alpha-safe local blur fallback for promoted Shell 0 (tag 1) leaves hitting transparent holes.
-// Averages only opaque sprite-clamped mip-0 taps with a distance-ramped radius so
-// black transparent texels never bleed into and darken the foliage fill.
 float3 sampleCutoutShellHoleFallbackRgb<TSampler : IGeneralAlbedoSampler>(
     GeneralQuad gq, float2 evalUv, float blurT, float alphaThreshold, TSampler albedoSampler)
 {
@@ -58,40 +57,102 @@ float3 sampleCutoutShellHoleFallbackRgb<TSampler : IGeneralAlbedoSampler>(
         localTexUv, mipScale * gq.uvAxisU, mipScale * gq.uvAxisV).rgb * interiorScale;
 }
 
-// Abstraction letting hot passes read ShadingUniforms lazily from StructuredBuffer without pinning 80B live in registers.
-public interface IShadingUniformSource
+// Cohesive per-pixel geometric inputs for GeneralQuad shading.
+public struct GeneralQuadPixelInput
 {
-    ShadingUniforms load();
+    public float2 uv;
+    public float2 duvDx;
+    public float2 duvDy;
+    public float3 camRelPos;
+    public float3 sectionLocalPos;
+};
+
+// Compile-time shading environment letting engine passes read Set 0 buffers lazily
+// (without pinning FrameUniforms/ShadingUniforms in VGPRs) while external Shader Pack
+// callers bind their own explicit resources with zero Set 0 binding collisions.
+public interface IShadingEnvironment
+{
+    ShadingUniforms loadShading();
     float3 getFogColorRgb();
+    uint debugModeId();
+    float elapsedSeconds();
+    uint cutoutLodFlags();
+    float lodFocalGain();
+    bool netherEntityLight();
+    float2 sampleLightGridSurfaceBSpline(uint lightGridSlot, float3 sectionLocalPos, float3 surfN);
+    float2 sampleLightGridGeneralSmooth(uint lightGridSlot, float3 sectionLocalPos, float3 normal);
+    float3 sampleLightmapRgb(float2 uv);
+    float3 evalBakedVertexLitRgb(uint auxFlags, uint bakedShadeOrAux, float2 uv, bool isTri);
 }
 
-public struct ValueShadingUniformSource : IShadingUniformSource
+public struct EngineFrameShadingEnv : IShadingEnvironment
 {
-    public ShadingUniforms value;
+    public ShadingUniforms loadShading() { return uShading[0]; }
+    public float3 getFogColorRgb() { return uShading[0].fogColor.rgb; }
+    public uint debugModeId() { return uFrame[0].binAndDebug.y; }
+    public float elapsedSeconds() { return uFrame[0].timingAndClip.x; }
+    public uint cutoutLodFlags() { return decodeFrameCutoutLodFlags(uFrame[0]); }
+    public float lodFocalGain() { return decodeFrameLodFocalGain(uFrame[0]); }
+    public bool netherEntityLight() { return (uFrame[0].binAndDebug.z & FRAME_FLAG_NETHER_ENTITY_LIGHT) != 0u; }
 
-    public ShadingUniforms load()
+    public float2 sampleLightGridSurfaceBSpline(uint lightGridSlot, float3 sectionLocalPos, float3 surfN)
     {
-        return value;
+        return sampleSurfaceBSpline3x3Light(uLightGridWords, lightGridSlot, sectionLocalPos, surfN, 0.0);
     }
 
-    public float3 getFogColorRgb()
+    public float2 sampleLightGridGeneralSmooth(uint lightGridSlot, float3 sectionLocalPos, float3 normal)
     {
-        return value.fogColor.rgb;
+        return sampleGeneralQuadSmoothLight(uLightGridWords, lightGridSlot, sectionLocalPos, normal);
+    }
+
+    public float3 sampleLightmapRgb(float2 uv)
+    {
+        return uLightmap.SampleLevel(uv, 0.0).rgb;
+    }
+
+    public float3 evalBakedVertexLitRgb(uint auxFlags, uint bakedShadeOrAux, float2 uv, bool isTri)
+    {
+        return evalBakedVertexLitColor(auxFlags, bakedShadeOrAux, uv, isTri, uLightmap);
     }
 }
 
-public struct BufferShadingUniformSource : IShadingUniformSource
+public struct ExplicitShadingEnv : IShadingEnvironment
 {
-    public StructuredBuffer<ShadingUniforms> buf;
+    public ShadingUniforms shading;
+    public StructuredBuffer<uint> lightGridWords;
+    public Sampler2D<float4> lightmapSampler;
+    public uint debugMode;
+    public float elapsed;
+    public uint lodFlags;
+    public float focalGain;
+    public bool netherLight;
 
-    public ShadingUniforms load()
+    public ShadingUniforms loadShading() { return shading; }
+    public float3 getFogColorRgb() { return shading.fogColor.rgb; }
+    public uint debugModeId() { return debugMode; }
+    public float elapsedSeconds() { return elapsed; }
+    public uint cutoutLodFlags() { return lodFlags; }
+    public float lodFocalGain() { return focalGain; }
+    public bool netherEntityLight() { return netherLight; }
+
+    public float2 sampleLightGridSurfaceBSpline(uint lightGridSlot, float3 sectionLocalPos, float3 surfN)
     {
-        return buf[0];
+        return sampleSurfaceBSpline3x3Light(lightGridWords, lightGridSlot, sectionLocalPos, surfN, 0.0);
     }
 
-    public float3 getFogColorRgb()
+    public float2 sampleLightGridGeneralSmooth(uint lightGridSlot, float3 sectionLocalPos, float3 normal)
     {
-        return buf[0].fogColor.rgb;
+        return sampleGeneralQuadSmoothLight(lightGridWords, lightGridSlot, sectionLocalPos, normal);
+    }
+
+    public float3 sampleLightmapRgb(float2 uv)
+    {
+        return lightmapSampler.SampleLevel(uv, 0.0).rgb;
+    }
+
+    public float3 evalBakedVertexLitRgb(uint auxFlags, uint bakedShadeOrAux, float2 uv, bool isTri)
+    {
+        return evalBakedVertexLitColor(auxFlags, bakedShadeOrAux, uv, isTri, lightmapSampler);
     }
 }
 
@@ -127,28 +188,28 @@ public struct AllLayersShadingPolicy : IGeneralLayerShadingPolicy
 
 // Shared pixel shading routine for Stream 1 & Stream 2 GeneralQuads (Spec 4.4 & 6.1).
 // Used by both blit_general and raster_translucent deferred K-buffer flush.
-public float4 shadeGeneralQuadPixelCore<TSampler : IGeneralAlbedoSampler, TShading : IShadingUniformSource, TLayerPolicy : IGeneralLayerShadingPolicy>(
-    GeneralQuad gq,
-    float2 uv,
-    float2 duvDx,
-    float2 duvDy,
-    float3 camRelPos,
-    float3 sectionLocalPos,
-    uint lightGridSlot,
-    bool isDynamic,
-    uint debugModeId,
-    float elapsedSeconds,
-    TShading shadingSource,
-    StructuredBuffer<uint> lightGridWords,
+public float4 shadeGeneralQuadPixelCore<
+    TSampler : IGeneralAlbedoSampler,
+    TEnv : IShadingEnvironment,
+    TLayerPolicy : IGeneralLayerShadingPolicy>(
+    ResolvedGeneralQuad resolved,
+    GeneralQuadPixelInput pixel,
+    TEnv env,
     TSampler albedoSampler,
-    Sampler2D<float4> lightmapSampler,
-    uint cutoutLodFlags,
-    TLayerPolicy policy,
-    uint sidecarLodMeta = 0u,
-    float2 chainTileSpan = float2(1.0, 1.0),
-    float lodFocalGain = 1.0,
-    bool netherEntityLight = false)
+    TLayerPolicy policy)
 {
+    let gq = resolved.gq;
+    let isDynamic = resolved.isDynamic;
+    let lightGridSlot = resolved.lightGridSlot;
+    let sidecarLodMeta = resolved.sidecarLodMeta;
+    let chainTileSpan = resolved.chainTileSpan;
+    let uv = pixel.uv;
+    let duvDx = pixel.duvDx;
+    let duvDy = pixel.duvDy;
+    let camRelPos = pixel.camRelPos;
+    let sectionLocalPos = pixel.sectionLocalPos;
+    let debugModeId = env.debugModeId();
+
     let dirHint = getGeneralNormalDirHint(gq);
     let normal = dirHint < 6u
         ? faceDirNormal(dirHint)
@@ -182,6 +243,7 @@ public float4 shadeGeneralQuadPixelCore<TSampler : IGeneralAlbedoSampler, TShadi
 
     var texSample = albedoSampler.sampleGrad(
         evalUv, evalDuvDx, evalDuvDy, texUv, dtexDx, dtexDy);
+    let cutoutLodFlags = env.cutoutLodFlags();
     let holeFallbackEnabled = (cutoutLodFlags & (CUTOUT_LOD_FLAG_ENABLED | CUTOUT_LOD_FLAG_OPAQUE_PROMO))
         == (CUTOUT_LOD_FLAG_ENABLED | CUTOUT_LOD_FLAG_OPAQUE_PROMO);
     var transSolidifyT = 0.0;
@@ -195,6 +257,7 @@ public float4 shadeGeneralQuadPixelCore<TSampler : IGeneralAlbedoSampler, TShadi
         let holeFallbackAllowed = ((profileActions & LOD_ACTION_HOLE_RGB_FALLBACK) != 0u)
             || isSidecarSolidifyPreblendMeta(sidecarLodMeta);
         let cutoutThreshold = (getGeneralAlphaCutoffMode(gq) == ALPHA_CUTOFF_0_1) ? 0.1 : 0.5;
+        let lodFocalGain = env.lodFocalGain();
         if (TLayerPolicy.kIncludeCutoutFallback
             && getGeneralRenderLayer(gq) == RENDER_LAYER_CUTOUT
             && holeFallbackAllowed
@@ -217,7 +280,7 @@ public float4 shadeGeneralQuadPixelCore<TSampler : IGeneralAlbedoSampler, TShadi
                 gq, sidecarLodMeta, camRelPos, elevGain, cutoutLodFlags);
             if (transSolidifyT > 0.0)
             {
-                let fogRgb = shadingSource.getFogColorRgb();
+                let fogRgb = env.getFogColorRgb();
                 let brightSkyBase = lerp(
                     float3(0.90, 0.94, 0.98),
                     max(fogRgb, float3(0.60, 0.66, 0.75)),
@@ -259,14 +322,14 @@ public float4 shadeGeneralQuadPixelCore<TSampler : IGeneralAlbedoSampler, TShadi
         {
             dynN = -dynN;
         }
-        let shadeFactor = isGeneralDirShadeDisabled(gq) ? 1.0 : entityDualLightShade(dynN, netherEntityLight);
+        let shadeFactor = isGeneralDirShadeDisabled(gq) ? 1.0 : entityDualLightShade(dynN, env.netherEntityLight());
         // Match MC 26.3 entity.fsh calculateFinalColor: apply overlay BEFORE lightmap.
         shadedRgb = applyDynamicOverlay(
             albedo.rgb * shadeFactor,
             getGeneralOverlayFlags(gq),
             getGeneralWhiteFlashIntensity(gq),
-            elapsedSeconds);
-        shadedRgb *= lightmapSampler.SampleLevel(lightCoordsToLightmapUv(blockSkyLight), 0.0).rgb;
+            env.elapsedSeconds());
+        shadedRgb *= env.sampleLightmapRgb(lightCoordsToLightmapUv(blockSkyLight));
     }
     else
     {
@@ -275,15 +338,12 @@ public float4 shadeGeneralQuadPixelCore<TSampler : IGeneralAlbedoSampler, TShadi
         float shadeFactor = 1.0;
         if (hasBakedVertexLight(gq))
         {
-            // Unified GPU 3x3 Quadratic B-Spline light field for non-emissive Stream 1 models,
-            // paired with SmoothBlockLighter's exact baked AO (emissive quads keep full-bright
-            // even indoors/at night when skyLight < 15).
             bakedEmissive = isGeneralDirShadeDisabled(gq)
                 || gq.auxFlags == 0xFFFFFFFFu
                 || ((gq.auxFlags & 0x0F0F0F0Fu) == 0x0F0F0F0Fu);
             if (bakedEmissive)
             {
-                litShadeRgb = evalBakedVertexLitColor(gq.auxFlags, gq.bakedShadeOrAux, uv, isTri, lightmapSampler);
+                litShadeRgb = env.evalBakedVertexLitRgb(gq.auxFlags, gq.bakedShadeOrAux, uv, isTri);
             }
             else
             {
@@ -296,18 +356,17 @@ public float4 shadeGeneralQuadPixelCore<TSampler : IGeneralAlbedoSampler, TShadi
                 }
                 blockSkyLight = isUniformLightState(lightGridSlot)
                     ? unpackUniformLightCoords(lightGridSlot)
-                    : sampleSurfaceBSpline3x3Light(
-                        lightGridWords, lightGridSlot, sectionLocalPos, surfN, 0.0);
+                    : env.sampleLightGridSurfaceBSpline(lightGridSlot, sectionLocalPos, surfN);
             }
         }
         else
         {
-            shadeFactor = isGeneralDirShadeDisabled(gq) ? 1.0 : directionalShadeFromNormal(normal, shadingSource.load());
+            shadeFactor = isGeneralDirShadeDisabled(gq) ? 1.0 : directionalShadeFromNormal(normal, env.loadShading());
             if (useGeneralSmoothLightGrid(gq))
             {
                 blockSkyLight = isUniformLightState(lightGridSlot)
                     ? unpackUniformLightCoords(lightGridSlot)
-                    : sampleGeneralQuadSmoothLight(lightGridWords, lightGridSlot, sectionLocalPos, normal);
+                    : env.sampleLightGridGeneralSmooth(lightGridSlot, sectionLocalPos, normal);
             }
             else
             {
@@ -319,68 +378,17 @@ public float4 shadeGeneralQuadPixelCore<TSampler : IGeneralAlbedoSampler, TShadi
         }
         if (!bakedEmissive)
         {
-            litShadeRgb = lightmapSampler.SampleLevel(lightCoordsToLightmapUv(blockSkyLight), 0.0).rgb * shadeFactor;
+            litShadeRgb = env.sampleLightmapRgb(lightCoordsToLightmapUv(blockSkyLight)) * shadeFactor;
         }
         shadedRgb = albedo.rgb * litShadeRgb;
     }
 
-    shadedRgb = applyVanillaFog(shadedRgb, camRelPos, shadingSource.load());
+    shadedRgb = applyVanillaFog(shadedRgb, camRelPos, env.loadShading());
 
     return float4(shadedRgb, albedo.a);
 }
 
-public float4 shadeGeneralQuadPixel<TSampler : IGeneralAlbedoSampler>(
-    GeneralQuad gq,
-    float2 uv,
-    float2 duvDx,
-    float2 duvDy,
-    float3 camRelPos,
-    float3 sectionLocalPos,
-    uint lightGridSlot,
-    bool isDynamic,
-    uint debugModeId,
-    float elapsedSeconds,
-    StructuredBuffer<ShadingUniforms> shadingBuf,
-    StructuredBuffer<uint> lightGridWords,
-    TSampler albedoSampler,
-    Sampler2D<float4> lightmapSampler,
-    uint cutoutLodFlags = 0u,
-    uint sidecarLodMeta = 0u,
-    float2 chainTileSpan = float2(1.0, 1.0))
-{
-    return shadeGeneralQuadPixelCore(
-        gq, uv, duvDx, duvDy, camRelPos, sectionLocalPos, lightGridSlot, isDynamic,
-        debugModeId, elapsedSeconds, BufferShadingUniformSource(shadingBuf), lightGridWords,
-        albedoSampler, lightmapSampler, cutoutLodFlags, AllLayersShadingPolicy(),
-        sidecarLodMeta, chainTileSpan);
-}
-
-public float4 shadeGeneralQuadPixel<TSampler : IGeneralAlbedoSampler>(
-    GeneralQuad gq,
-    float2 uv,
-    float2 duvDx,
-    float2 duvDy,
-    float3 camRelPos,
-    float3 sectionLocalPos,
-    uint lightGridSlot,
-    bool isDynamic,
-    uint debugModeId,
-    float elapsedSeconds,
-    ShadingUniforms uShading,
-    StructuredBuffer<uint> lightGridWords,
-    TSampler albedoSampler,
-    Sampler2D<float4> lightmapSampler,
-    uint cutoutLodFlags = 0u,
-    uint sidecarLodMeta = 0u,
-    float2 chainTileSpan = float2(1.0, 1.0))
-{
-    return shadeGeneralQuadPixelCore(
-        gq, uv, duvDx, duvDy, camRelPos, sectionLocalPos, lightGridSlot, isDynamic,
-        debugModeId, elapsedSeconds, ValueShadingUniformSource(uShading), lightGridWords,
-        albedoSampler, lightmapSampler, cutoutLodFlags, AllLayersShadingPolicy(),
-        sidecarLodMeta, chainTileSpan);
-}
-
+// Public Shader Pack compatible convenience overload with explicit resource parameters.
 public float4 shadeGeneralQuadPixel(
     GeneralQuad gq,
     float2 uv,
@@ -400,9 +408,13 @@ public float4 shadeGeneralQuadPixel(
     uint sidecarLodMeta = 0u,
     float2 chainTileSpan = float2(1.0, 1.0))
 {
+    ResolvedGeneralQuad resolved = {
+        gq, camRelPos, lightGridSlot, sidecarLodMeta, chainTileSpan, isDynamic
+    };
+    GeneralQuadPixelInput pixel = { uv, duvDx, duvDy, camRelPos, sectionLocalPos };
+    ExplicitShadingEnv env = {
+        uShading, lightGridWords, lightmapSampler, debugModeId, elapsedSeconds, cutoutLodFlags, 1.0, false
+    };
     return shadeGeneralQuadPixelCore(
-        gq, uv, duvDx, duvDy, camRelPos, sectionLocalPos, lightGridSlot, isDynamic,
-        debugModeId, elapsedSeconds, ValueShadingUniformSource(uShading), lightGridWords,
-        SingleAlbedoSampler(albedoSampler), lightmapSampler, cutoutLodFlags, AllLayersShadingPolicy(),
-        sidecarLodMeta, chainTileSpan);
+        resolved, pixel, env, SingleAlbedoSampler(albedoSampler), AllLayersShadingPolicy());
 }

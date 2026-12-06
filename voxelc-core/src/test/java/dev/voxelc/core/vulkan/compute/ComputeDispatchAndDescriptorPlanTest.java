@@ -12,9 +12,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class ComputeDispatchAndDescriptorPlanTest {
 
     @Test
-    void enforcesStrictSet0OrderingInBuilderAndPlan() {
+    void enforcesStrictSet2OrderingAndRejectsSet0GlobalsInBuilder() {
         DescriptorPlan plan = DescriptorPlan.builder()
-                .ssbo(EngineGraphResource.U_FRAME)
+                .ssbo(EngineGraphResource.TILE_COUNTS)
                 .ssbo(EngineGraphResource.VIS_BUFFER, ResourceAccessMode.WRITE_STORAGE)
                 .sampler(EngineGraphResource.HIZ_PYRAMID)
                 .storageImage(EngineGraphResource.OUT_COLOR, ResourceAccessMode.WRITE_STORAGE)
@@ -29,9 +29,17 @@ class ComputeDispatchAndDescriptorPlanTest {
         assertEquals(16, plan.pushConstantBytes());
         assertTrue(plan.usesBindlessSet1());
 
+        // Builder rejects Set 0 global resources in Set 2 push plans
+        assertThrows(IllegalArgumentException.class, () ->
+                DescriptorPlan.builder().ssbo(EngineGraphResource.U_FRAME)
+        );
+        assertThrows(IllegalArgumentException.class, () ->
+                DescriptorPlan.builder().sampler(EngineGraphResource.BLOCK_ATLAS)
+        );
+
         // Builder rejects out-of-order declarations
         assertThrows(IllegalStateException.class, () ->
-                DescriptorPlan.builder().sampler(EngineGraphResource.HIZ_PYRAMID).ssbo(EngineGraphResource.U_FRAME)
+                DescriptorPlan.builder().sampler(EngineGraphResource.HIZ_PYRAMID).ssbo(EngineGraphResource.VIS_BUFFER)
         );
         assertThrows(IllegalStateException.class, () ->
                 DescriptorPlan.builder()
@@ -39,7 +47,7 @@ class ComputeDispatchAndDescriptorPlanTest {
                         .sampler(EngineGraphResource.HIZ_PYRAMID)
         );
         assertThrows(IllegalArgumentException.class, () ->
-                DescriptorPlan.builder().ssbo(EngineGraphResource.U_FRAME).ssbo(EngineGraphResource.U_FRAME)
+                DescriptorPlan.builder().ssbo(EngineGraphResource.VIS_BUFFER).ssbo(EngineGraphResource.VIS_BUFFER)
         );
         assertThrows(IllegalArgumentException.class, () ->
                 DescriptorPlan.builder().pushConstants(6)
@@ -47,22 +55,22 @@ class ComputeDispatchAndDescriptorPlanTest {
     }
 
     @Test
-    void definesAll14ComputePassesMatchingDualPsoPipeline() {
+    void definesAll14ComputePassesWithMinimalSet2PushDescriptors() {
         assertEquals(14, ComputePassId.values().length);
-        assertPassSchema(ComputePassId.CLEAR, 8, 0, 0, 0, false);
-        assertPassSchema(ComputePassId.QUAD_SETUP, 13, 1, 0, 0, false);
-        assertPassSchema(ComputePassId.QUAD_SETUP_GENERAL, 16, 2, 0, 0, true);
-        assertPassSchema(ComputePassId.QUAD_SETUP_DYNAMIC, 11, 1, 0, 8, true);
-        assertPassSchema(ComputePassId.TILE_PREFIX_SUM, 11, 0, 0, 0, false);
-        assertPassSchema(ComputePassId.TILE_SCATTER, 5, 0, 0, 0, false);
-        assertPassSchema(ComputePassId.RASTER_LARRABEE, 8, 0, 0, 0, false);
-        assertPassSchema(ComputePassId.RASTER_LARRABEE_CUTOUT, 13, 1, 0, 0, true);
+        assertPassSchema(ComputePassId.CLEAR, 7, 0, 0, 0, false);
+        assertPassSchema(ComputePassId.QUAD_SETUP, 9, 1, 0, 0, false);
+        assertPassSchema(ComputePassId.QUAD_SETUP_GENERAL, 9, 1, 0, 0, true);
+        assertPassSchema(ComputePassId.QUAD_SETUP_DYNAMIC, 7, 0, 0, 8, true);
+        assertPassSchema(ComputePassId.TILE_PREFIX_SUM, 10, 0, 0, 0, false);
+        assertPassSchema(ComputePassId.TILE_SCATTER, 4, 0, 0, 0, false);
+        assertPassSchema(ComputePassId.RASTER_LARRABEE, 7, 0, 0, 0, false);
+        assertPassSchema(ComputePassId.RASTER_LARRABEE_CUTOUT, 7, 0, 0, 0, true);
         assertPassSchema(ComputePassId.HIZ_BUILD, 1, 0, 8, 24, false);
-        assertPassSchema(ComputePassId.BLIT_VOXEL, 11, 2, 2, 0, true);
-        assertPassSchema(ComputePassId.BLIT_GENERAL, 11, 2, 2, 0, true);
-        assertPassSchema(ComputePassId.ENV_SKY_CLOUDS, 4, 0, 3, 0, true);
-        assertPassSchema(ComputePassId.DEBUG_BLIT, 8, 1, 2, 0, false);
-        assertPassSchema(ComputePassId.RASTER_TRANSLUCENT, 15, 2, 3, 0, true);
+        assertPassSchema(ComputePassId.BLIT_VOXEL, 2, 0, 2, 0, true);
+        assertPassSchema(ComputePassId.BLIT_GENERAL, 2, 0, 2, 0, true);
+        assertPassSchema(ComputePassId.ENV_SKY_CLOUDS, 1, 0, 3, 0, true);
+        assertPassSchema(ComputePassId.DEBUG_BLIT, 2, 1, 2, 0, false);
+        assertPassSchema(ComputePassId.RASTER_TRANSLUCENT, 6, 0, 3, 0, true);
 
         assertTrue(ComputePassId.RASTER_LARRABEE.requireSubgroupSize32());
         assertTrue(ComputePassId.RASTER_LARRABEE_CUTOUT.requireSubgroupSize32());

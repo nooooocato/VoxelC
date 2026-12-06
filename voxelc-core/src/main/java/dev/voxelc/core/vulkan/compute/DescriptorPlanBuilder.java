@@ -10,9 +10,12 @@ import java.util.Objects;
 import java.util.Set;
 
 /**
- * Fluent builder for {@link DescriptorPlan} enforcing Spec Section 3.4's strict binding ordering:
- * {@code [0..S-1] STORAGE_BUFFER}, {@code [S..S+T-1] COMBINED_IMAGE_SAMPLER},
+ * Fluent builder for Set 2 per-pass push {@link DescriptorPlan} contracts enforcing Spec Section 3.4's
+ * strict binding ordering: {@code [0..S-1] STORAGE_BUFFER}, {@code [S..S+T-1] COMBINED_IMAGE_SAMPLER},
  * {@code [S+T..S+T+I-1] STORAGE_IMAGE}.
+ *
+ * <p>Read-only Set 0 global resources ({@link EngineGraphResource#isSet0Global()}) are rejected so
+ * Set 2 push descriptors hold strictly transient pass-local SSBOs and dynamic-layout images.
  */
 public final class DescriptorPlanBuilder {
 
@@ -43,6 +46,10 @@ public final class DescriptorPlanBuilder {
         if (resource.kind() != ResourceKind.BUFFER) {
             throw new IllegalArgumentException("SSBO binding requires a BUFFER resource, got " + resource);
         }
+        if (resource.isSet0Global()) {
+            throw new IllegalArgumentException(
+                    "Set 0 global resource must not be declared in Set 2 push DescriptorPlan: " + resource);
+        }
         if (!samplers.isEmpty() || !storageImages.isEmpty()) {
             throw new IllegalStateException(
                     "Strict descriptor order violation: SSBO '" + resource.slangName()
@@ -60,6 +67,10 @@ public final class DescriptorPlanBuilder {
         Objects.requireNonNull(resource, "resource");
         if (resource.kind() != ResourceKind.IMAGE) {
             throw new IllegalArgumentException("Sampler binding requires an IMAGE resource, got " + resource);
+        }
+        if (resource.isSet0Global()) {
+            throw new IllegalArgumentException(
+                    "Set 0 global resource must not be declared in Set 2 push DescriptorPlan: " + resource);
         }
         if (!storageImages.isEmpty()) {
             throw new IllegalStateException(
@@ -80,6 +91,10 @@ public final class DescriptorPlanBuilder {
         Objects.requireNonNull(accessMode, "accessMode");
         if (resource.kind() != ResourceKind.IMAGE) {
             throw new IllegalArgumentException("Storage image binding requires an IMAGE resource, got " + resource);
+        }
+        if (resource.isSet0Global()) {
+            throw new IllegalArgumentException(
+                    "Set 0 global resource must not be declared in Set 2 push DescriptorPlan: " + resource);
         }
         String name = resource.slangName();
         registerName(name);

@@ -5,9 +5,9 @@ import dev.voxelc.core.rendergraph.resource.ResourceAccessMode;
 import java.util.Map;
 
 /**
- * Declarative table of all VoxelC compute passes and their authoritative Set 2 push
+ * Declarative table of all VoxelC compute passes and their authoritative Set 1 push
  * {@link DescriptorPlan} contracts (read-only global resources live in fixed Set 0 via
- * {@link EngineGraphResource#bySet0Binding(int)}; bindless arrays live in Set 1).
+ * {@link EngineGraphResource#bySet0Binding(int)}; selective bindless arrays live in Set 2).
  */
 public enum ComputePassId {
 
@@ -24,7 +24,7 @@ public enum ComputePassId {
                     .ssbo(EngineGraphResource.TILE_TOTAL_COUNTS, ResourceAccessMode.WRITE_STORAGE)
                     .ssbo(EngineGraphResource.OCCLUDED_QUADS, ResourceAccessMode.WRITE_STORAGE)
                     .pushConstants(0)
-                    .bindlessSet1(false)
+                    .bindless(false)
                     .build()
     ),
 
@@ -44,7 +44,7 @@ public enum ComputePassId {
                     .ssbo(EngineGraphResource.OCCLUDED_QUADS, ResourceAccessMode.CONCURRENT_ATOMIC_WRITE)
                     .sampler(EngineGraphResource.HIZ_PYRAMID)
                     .pushConstants(0)
-                    .bindlessSet1(false)
+                    .bindless(false)
                     .build()
     ),
 
@@ -64,7 +64,7 @@ public enum ComputePassId {
                     .ssbo(EngineGraphResource.OCCLUDED_QUADS, ResourceAccessMode.CONCURRENT_ATOMIC_WRITE)
                     .sampler(EngineGraphResource.HIZ_PYRAMID)
                     .pushConstants(0)
-                    .bindlessSet1(true)
+                    .bindless(true)
                     .build()
     ),
 
@@ -81,7 +81,7 @@ public enum ComputePassId {
                     .ssbo(EngineGraphResource.VIS_BUFFER, ResourceAccessMode.CONCURRENT_ATOMIC_WRITE)
                     .ssbo(EngineGraphResource.TILE_TOTAL_COUNTS, ResourceAccessMode.CONCURRENT_ATOMIC_WRITE)
                     .pushConstants(8)
-                    .bindlessSet1(true)
+                    .bindless(true)
                     .build()
     ),
 
@@ -101,7 +101,7 @@ public enum ComputePassId {
                     .ssbo(EngineGraphResource.TILE_TOTAL_COUNTS)
                     .ssbo(EngineGraphResource.OCCLUDED_QUADS)
                     .pushConstants(0)
-                    .bindlessSet1(false)
+                    .bindless(false)
                     .build()
     ),
 
@@ -115,7 +115,7 @@ public enum ComputePassId {
                     .ssbo(EngineGraphResource.TILE_CURSORS, ResourceAccessMode.READ_WRITE_STORAGE)
                     .ssbo(EngineGraphResource.TILE_QUAD_INDICES, ResourceAccessMode.WRITE_STORAGE)
                     .pushConstants(0)
-                    .bindlessSet1(false)
+                    .bindless(false)
                     .build()
     ),
 
@@ -132,7 +132,7 @@ public enum ComputePassId {
                     .ssbo(EngineGraphResource.VIS_BUFFER, ResourceAccessMode.DISJOINT_STORAGE_WRITE)
                     .ssbo(EngineGraphResource.DIAG_COUNTERS, ResourceAccessMode.CONCURRENT_ATOMIC_WRITE)
                     .pushConstants(0)
-                    .bindlessSet1(false)
+                    .bindless(false)
                     .build()
     ),
 
@@ -149,7 +149,7 @@ public enum ComputePassId {
                     .ssbo(EngineGraphResource.VIS_BUFFER, ResourceAccessMode.DISJOINT_STORAGE_WRITE)
                     .ssbo(EngineGraphResource.DIAG_COUNTERS, ResourceAccessMode.CONCURRENT_ATOMIC_WRITE)
                     .pushConstants(0)
-                    .bindlessSet1(true)
+                    .bindless(true)
                     .build()
     ),
 
@@ -168,7 +168,7 @@ public enum ComputePassId {
                     .hiZMipStorageImage(DescriptorPlan.SubresourceSlot.HIZ_DST_MIP_5, ResourceAccessMode.WRITE_STORAGE)
                     .hiZMipStorageImage(DescriptorPlan.SubresourceSlot.HIZ_DST_MIP_6, ResourceAccessMode.WRITE_STORAGE)
                     .pushConstants(24)
-                    .bindlessSet1(false)
+                    .bindless(false)
                     .build()
     ),
 
@@ -182,7 +182,7 @@ public enum ComputePassId {
                     .storageImage(EngineGraphResource.OUT_COLOR, ResourceAccessMode.DISJOINT_STORAGE_WRITE)
                     .storageImage(EngineGraphResource.OUT_DEPTH, ResourceAccessMode.DISJOINT_STORAGE_WRITE)
                     .pushConstants(0)
-                    .bindlessSet1(true)
+                    .bindless(true)
                     .build()
     ),
 
@@ -196,7 +196,7 @@ public enum ComputePassId {
                     .storageImage(EngineGraphResource.OUT_COLOR, ResourceAccessMode.DISJOINT_STORAGE_WRITE)
                     .storageImage(EngineGraphResource.OUT_DEPTH, ResourceAccessMode.DISJOINT_STORAGE_WRITE)
                     .pushConstants(0)
-                    .bindlessSet1(true)
+                    .bindless(true)
                     .build()
     ),
 
@@ -210,7 +210,7 @@ public enum ComputePassId {
                     .storageImage(EngineGraphResource.OUT_DEPTH, ResourceAccessMode.READ_WRITE_STORAGE)
                     .storageImage(EngineGraphResource.CLOUD_LAYER, ResourceAccessMode.WRITE_STORAGE)
                     .pushConstants(0)
-                    .bindlessSet1(true)
+                    .bindless(true)
                     .build()
     ),
 
@@ -225,7 +225,7 @@ public enum ComputePassId {
                     .storageImage(EngineGraphResource.OUT_COLOR, ResourceAccessMode.WRITE_STORAGE)
                     .storageImage(EngineGraphResource.OUT_DEPTH, ResourceAccessMode.WRITE_STORAGE)
                     .pushConstants(0)
-                    .bindlessSet1(false)
+                    .bindless(false)
                     .build()
     ),
 
@@ -244,7 +244,7 @@ public enum ComputePassId {
                     .storageImage(EngineGraphResource.OUT_COLOR, ResourceAccessMode.READ_WRITE_STORAGE)
                     .storageImage(EngineGraphResource.CLOUD_LAYER, ResourceAccessMode.READ_STORAGE)
                     .pushConstants(0)
-                    .bindlessSet1(true)
+                    .bindless(true)
                     .build()
     );
 
@@ -295,7 +295,7 @@ public enum ComputePassId {
         return requireSubgroupSize32;
     }
 
-    /** Returns the authoritative Set 2 push {@link DescriptorPlan} for this compute pass. */
+    /** Returns the authoritative Set 1 push {@link DescriptorPlan} for this compute pass. */
     public DescriptorPlan descriptorPlan() {
         return descriptorPlan;
     }

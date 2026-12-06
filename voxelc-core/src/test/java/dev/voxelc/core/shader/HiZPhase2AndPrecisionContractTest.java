@@ -59,7 +59,7 @@ final class HiZPhase2AndPrecisionContractTest {
         SpirvTestAssertions.assertSpirvVersionAtLeast(spirv, 1, 5);
         Set<String> expectedBindings = java.util.stream.Stream.concat(
                 java.util.stream.Stream.of("0:0"),
-                IntStream.rangeClosed(0, 9).mapToObj(b -> "2:" + b)
+                IntStream.rangeClosed(0, 9).mapToObj(b -> "1:" + b)
         ).collect(java.util.stream.Collectors.toUnmodifiableSet());
         assertEquals(expectedBindings, SpirvTestAssertions.extractDescriptorBindings(spirv));
 
@@ -85,7 +85,7 @@ final class HiZPhase2AndPrecisionContractTest {
         SpirvTestAssertions.assertSpirvVersionAtLeast(spirvVoxel, 1, 5);
         Set<String> expectedVoxelBindings = java.util.stream.Stream.concat(
                 java.util.stream.Stream.of("0:0", "0:3", "0:5", "0:8"),
-                IntStream.rangeClosed(0, 9).mapToObj(b -> "2:" + b)
+                IntStream.rangeClosed(0, 9).mapToObj(b -> "1:" + b)
         ).collect(java.util.stream.Collectors.toUnmodifiableSet());
         assertEquals(expectedVoxelBindings, SpirvTestAssertions.extractDescriptorBindings(spirvVoxel));
 
@@ -96,8 +96,8 @@ final class HiZPhase2AndPrecisionContractTest {
         SpirvTestAssertions.assertValidSpirv(spirvGeneral);
         SpirvTestAssertions.assertSpirvVersionAtLeast(spirvGeneral, 1, 5);
         Set<String> expectedGeneralBindings = java.util.stream.Stream.of(
-                java.util.stream.Stream.of("0:0", "0:3", "0:6", "0:7", "0:8", "0:12", "0:14", "0:16", "1:0"),
-                IntStream.rangeClosed(0, 9).mapToObj(b -> "2:" + b)
+                java.util.stream.Stream.of("0:0", "0:3", "0:6", "0:7", "0:8", "0:12", "0:14", "0:16", "2:0"),
+                IntStream.rangeClosed(0, 9).mapToObj(b -> "1:" + b)
         ).flatMap(s -> s).collect(java.util.stream.Collectors.toUnmodifiableSet());
         assertEquals(expectedGeneralBindings, SpirvTestAssertions.extractDescriptorBindings(spirvGeneral));
 

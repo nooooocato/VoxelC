@@ -19,15 +19,15 @@ import common.bindless_bindings;
 // back-to-front flush shades at most 4 surviving quads via shadeGeneralQuadPixelCore
 // and reads uOutColor lazily only for pixels with translucent hits.
 
-[[vk::binding(0, 2)]] StructuredBuffer<RasterQuad> uRasterQuads;
-[[vk::binding(1, 2)]] StructuredBuffer<uint> uTileOffsets;
-[[vk::binding(2, 2)]] StructuredBuffer<uint> uTileCounts;
-[[vk::binding(3, 2)]] StructuredBuffer<uint> uTileQuadIndices;
-[[vk::binding(4, 2)]] StructuredBuffer<TileWorkItem> uActiveTileWorkList;
-[[vk::binding(5, 2)]] RWStructuredBuffer<uint> uDiagCounters;
-[[vk::binding(6, 2)]] RWTexture2D<float> uOutDepth;
-[[vk::binding(7, 2)]] RWTexture2D<float4> uOutColor;
-[[vk::binding(8, 2)]] RWTexture2D<uint2> uCloudLayer;
+[[vk::binding(0, 1)]] StructuredBuffer<RasterQuad> uRasterQuads;
+[[vk::binding(1, 1)]] StructuredBuffer<uint> uTileOffsets;
+[[vk::binding(2, 1)]] StructuredBuffer<uint> uTileCounts;
+[[vk::binding(3, 1)]] StructuredBuffer<uint> uTileQuadIndices;
+[[vk::binding(4, 1)]] StructuredBuffer<TileWorkItem> uActiveTileWorkList;
+[[vk::binding(5, 1)]] RWStructuredBuffer<uint> uDiagCounters;
+[[vk::binding(6, 1)]] RWTexture2D<float> uOutDepth;
+[[vk::binding(7, 1)]] RWTexture2D<float4> uOutColor;
+[[vk::binding(8, 1)]] RWTexture2D<uint2> uCloudLayer;
 
 groupshared float g_KDepth[4][256];
 groupshared uint g_KPrimId[4][256];
@@ -89,7 +89,7 @@ float4 shadeKBufferQuad(
     let invH1 = uRasterQuads[quadIdx].invH_row1;
     let invH2 = uRasterQuads[quadIdx].invH_row2;
 
-    let resolved = resolveGeneralQuadForPrim(primId, uFrame[0], NoChainStretchPolicy());
+    let resolved = resolveGeneralQuadForPrim(primId, NoChainStretchPolicy());
     let gq = resolved.gq;
     isDynamicOut = resolved.isDynamic;
 

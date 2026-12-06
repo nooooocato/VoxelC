@@ -12,14 +12,14 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class ComputeDispatchAndDescriptorPlanTest {
 
     @Test
-    void enforcesStrictSet2OrderingAndRejectsSet0GlobalsInBuilder() {
+    void enforcesStrictSet1OrderingAndRejectsSet0GlobalsInBuilder() {
         DescriptorPlan plan = DescriptorPlan.builder()
                 .ssbo(EngineGraphResource.TILE_COUNTS)
                 .ssbo(EngineGraphResource.VIS_BUFFER, ResourceAccessMode.WRITE_STORAGE)
                 .sampler(EngineGraphResource.HIZ_PYRAMID)
                 .storageImage(EngineGraphResource.OUT_COLOR, ResourceAccessMode.WRITE_STORAGE)
                 .pushConstants(16)
-                .bindlessSet1(true)
+                .bindless(true)
                 .build();
 
         assertEquals(2, plan.ssboCount());
@@ -27,9 +27,9 @@ class ComputeDispatchAndDescriptorPlanTest {
         assertEquals(1, plan.storageImageCount());
         assertEquals(4, plan.totalBindings());
         assertEquals(16, plan.pushConstantBytes());
-        assertTrue(plan.usesBindlessSet1());
+        assertTrue(plan.usesBindless());
 
-        // Builder rejects Set 0 global resources in Set 2 push plans
+        // Builder rejects Set 0 global resources in Set 1 push plans
         assertThrows(IllegalArgumentException.class, () ->
                 DescriptorPlan.builder().ssbo(EngineGraphResource.U_FRAME)
         );
@@ -55,7 +55,7 @@ class ComputeDispatchAndDescriptorPlanTest {
     }
 
     @Test
-    void definesAll14ComputePassesWithMinimalSet2PushDescriptors() {
+    void definesAll14ComputePassesWithMinimalSet1PushDescriptors() {
         assertEquals(14, ComputePassId.values().length);
         assertPassSchema(ComputePassId.CLEAR, 7, 0, 0, 0, false);
         assertPassSchema(ComputePassId.QUAD_SETUP, 9, 1, 0, 0, false);
@@ -91,6 +91,6 @@ class ComputeDispatchAndDescriptorPlanTest {
         assertEquals(samplers, plan.samplerCount(), passId + " samplerCount");
         assertEquals(images, plan.storageImageCount(), passId + " storageImageCount");
         assertEquals(pushBytes, plan.pushConstantBytes(), passId + " pushConstantBytes");
-        assertEquals(bindless, plan.usesBindlessSet1(), passId + " usesBindlessSet1");
+        assertEquals(bindless, plan.usesBindless(), passId + " usesBindless");
     }
 }

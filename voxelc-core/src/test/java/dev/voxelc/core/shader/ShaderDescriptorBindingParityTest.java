@@ -37,8 +37,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * compiled {@code .slang} shader against:
  * <ul>
  *   <li>{@code set=0}: {@link EngineGraphResource#bySet0Binding(int)} (bindings {@code 0..17}, exact type &amp; {@code OpName})</li>
- *   <li>{@code set=1}: {@link DescriptorPlan#usesBindlessSet1()} ({@code g_Textures} @ 0, {@code g_ColorArrays} @ 1)</li>
- *   <li>{@code set=2}: {@link ComputePassId#descriptorPlan()} transient push bindings (exact index, type &amp; {@code OpName})</li>
+ *   <li>{@code set=1}: {@link ComputePassId#descriptorPlan()} transient push bindings (exact index, type &amp; {@code OpName})</li>
+ *   <li>{@code set=2}: {@link DescriptorPlan#usesBindless()} selective bindless ({@code g_Textures} @ 0, {@code g_ColorArrays} @ 1)</li>
  *   <li>{@code set>=3}: strictly rejected (reserved for Shader Packs)</li>
  * </ul>
  */
@@ -82,8 +82,8 @@ final class ShaderDescriptorBindingParityTest {
                 opNamesBySetBinding.put(b.set() + ":" + b.binding(), b.name());
             }
 
-            boolean spirvUsesSet1 = false;
-            int reflectedSet2Count = 0;
+            boolean spirvUsesSet2 = false;
+            int reflectedSet1Count = 0;
             for (Map.Entry<String, SpirvTestAssertions.SpirvDescriptorKind> entry : reflected.entrySet()) {
                 String[] parts = entry.getKey().split(":");
                 int set = Integer.parseInt(parts[0]);
@@ -107,44 +107,44 @@ final class ShaderDescriptorBindingParityTest {
                                 passId + " set=0 binding " + binding + " exact OpName mismatch");
                     }
                     case 1 -> {
-                        spirvUsesSet1 = true;
-                        assertTrue(plan.usesBindlessSet1(),
-                                passId + " emits set=1 binding " + binding + " but DescriptorPlan.usesBindlessSet1=false");
+                        reflectedSet1Count++;
+                        assertTrue(binding >= 0 && binding < plan.totalBindings(),
+                                passId + " emitted set=1 binding " + binding
+                                        + " outside Set 1 DescriptorPlan totalBindings=" + plan.totalBindings());
+                        DescriptorPlan.DescriptorBinding declared = plan.bindings().get(binding);
+                        assertFalse(declared.resource().isSet0Global(),
+                                passId + " set=1 binding " + binding + " must not reference Set 0 resource");
+                        assertEquals(declared.type().name(), entry.getValue().name(),
+                                passId + " set=1 binding " + binding + " (" + declared.name()
+                                        + ") type mismatch: plan=" + declared.type() + ", spirv=" + entry.getValue());
+                        assertEquals(declared.name(), opName,
+                                passId + " set=1 binding " + binding + " exact OpName mismatch: plan="
+                                        + declared.name() + ", spirv=" + opName);
+                    }
+                    case 2 -> {
+                        spirvUsesSet2 = true;
+                        assertTrue(plan.usesBindless(),
+                                passId + " emits set=2 binding " + binding + " but DescriptorPlan.usesBindless=false");
                         assertEquals(SpirvTestAssertions.SpirvDescriptorKind.COMBINED_IMAGE_SAMPLER, entry.getValue(),
-                                passId + " set=1 binding " + binding + " must be COMBINED_IMAGE_SAMPLER");
+                                passId + " set=2 binding " + binding + " must be COMBINED_IMAGE_SAMPLER");
                         String expectedName = switch (binding) {
                             case 0 -> "g_Textures";
                             case 1 -> "g_ColorArrays";
                             default -> throw new AssertionError(
-                                    passId + " emitted unexpected set=1 binding " + binding);
+                                    passId + " emitted unexpected set=2 binding " + binding);
                         };
                         assertEquals(expectedName, opName,
-                                passId + " set=1 binding " + binding + " exact OpName mismatch");
-                    }
-                    case 2 -> {
-                        reflectedSet2Count++;
-                        assertTrue(binding >= 0 && binding < plan.totalBindings(),
-                                passId + " emitted set=2 binding " + binding
-                                        + " outside Set 2 DescriptorPlan totalBindings=" + plan.totalBindings());
-                        DescriptorPlan.DescriptorBinding declared = plan.bindings().get(binding);
-                        assertFalse(declared.resource().isSet0Global(),
-                                passId + " set=2 binding " + binding + " must not reference Set 0 resource");
-                        assertEquals(declared.type().name(), entry.getValue().name(),
-                                passId + " set=2 binding " + binding + " (" + declared.name()
-                                        + ") type mismatch: plan=" + declared.type() + ", spirv=" + entry.getValue());
-                        assertEquals(declared.name(), opName,
-                                passId + " set=2 binding " + binding + " exact OpName mismatch: plan="
-                                        + declared.name() + ", spirv=" + opName);
+                                passId + " set=2 binding " + binding + " exact OpName mismatch");
                     }
                     default -> throw new AssertionError(
                             passId + " emitted forbidden descriptor set=" + set + " (set>=3 reserved for Shader Packs)");
                 }
             }
-            assertEquals(plan.usesBindlessSet1(), spirvUsesSet1,
-                    passId + " DescriptorPlan.usesBindlessSet1=" + plan.usesBindlessSet1()
-                            + " disagrees with reflected SPIR-V set=1 presence=" + spirvUsesSet1);
-            assertTrue(reflectedSet2Count > 0 && reflectedSet2Count <= plan.totalBindings(),
-                    passId + " unexpected reflected set=2 count=" + reflectedSet2Count
+            assertEquals(plan.usesBindless(), spirvUsesSet2,
+                    passId + " DescriptorPlan.usesBindless=" + plan.usesBindless()
+                            + " disagrees with reflected SPIR-V set=2 presence=" + spirvUsesSet2);
+            assertTrue(reflectedSet1Count > 0 && reflectedSet1Count <= plan.totalBindings(),
+                    passId + " unexpected reflected set=1 count=" + reflectedSet1Count
                             + " for totalBindings=" + plan.totalBindings());
         }
     }

@@ -7,16 +7,16 @@ import common.frame_bindings;
 // Pass 2a: Dual-bin exclusive prefix sum, heavy-tile splitting into TileWorkItems,
 // uniform-flow occupancy stats, and indirect dispatch argument emission (Spec 3.3, 3.4, 4.4, 5.3).
 
-[[vk::binding(0, 2)]] StructuredBuffer<uint> uTileCounts;
-[[vk::binding(1, 2)]] RWStructuredBuffer<uint> uTileOffsets;
-[[vk::binding(2, 2)]] RWStructuredBuffer<uint> uTileCursors;
-[[vk::binding(3, 2)]] RWStructuredBuffer<TileWorkItem> uActiveTileWorkList;
-[[vk::binding(4, 2)]] RWStructuredBuffer<uint4> uIndirectArgs;
-[[vk::binding(5, 2)]] RWStructuredBuffer<uint> uDiagCounters;
-[[vk::binding(6, 2)]] RWStructuredBuffer<uint> uSetupCountBuf;
-[[vk::binding(7, 2)]] StructuredBuffer<uint> uOccludedList;
-[[vk::binding(8, 2)]] RWStructuredBuffer<uint> uTileTotalCounts;
-[[vk::binding(9, 2)]] StructuredBuffer<uint> uOccludedQuads;
+[[vk::binding(0, 1)]] StructuredBuffer<uint> uTileCounts;
+[[vk::binding(1, 1)]] RWStructuredBuffer<uint> uTileOffsets;
+[[vk::binding(2, 1)]] RWStructuredBuffer<uint> uTileCursors;
+[[vk::binding(3, 1)]] RWStructuredBuffer<TileWorkItem> uActiveTileWorkList;
+[[vk::binding(4, 1)]] RWStructuredBuffer<uint4> uIndirectArgs;
+[[vk::binding(5, 1)]] RWStructuredBuffer<uint> uDiagCounters;
+[[vk::binding(6, 1)]] RWStructuredBuffer<uint> uSetupCountBuf;
+[[vk::binding(7, 1)]] StructuredBuffer<uint> uOccludedList;
+[[vk::binding(8, 1)]] RWStructuredBuffer<uint> uTileTotalCounts;
+[[vk::binding(9, 1)]] StructuredBuffer<uint> uOccludedQuads;
 
 groupshared uint g_WarpSums[32];
 groupshared uint g_BlockTotal;

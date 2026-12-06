@@ -309,7 +309,7 @@ public final class ProductionRenderGraphBuilder {
     }
 
     /**
-     * Auto-derives Set 2 read and write {@link ResourceUsage}s directly from
+     * Auto-derives Set 1 read and write {@link ResourceUsage}s directly from
      * {@link ComputePassId#descriptorPlan()}, plus Set 0 {@link EngineGraphResource#U_FRAME} read
      * tracking (so {@code phase2_transfer -> phase2_quad_setup} emits the exact Sync2 barrier) and
      * any indirect dispatch argument reads.

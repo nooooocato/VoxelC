@@ -20,13 +20,13 @@ struct DynamicSetupPushConstants
 
 [[vk::push_constant]] ConstantBuffer<DynamicSetupPushConstants> pc;
 
-[[vk::binding(0, 2)]] RWStructuredBuffer<RasterQuad> uRasterQuads;
-[[vk::binding(1, 2)]] RWStructuredBuffer<uint4> uQuadTileRects;
-[[vk::binding(2, 2)]] RWStructuredBuffer<uint> uSetupCountBuf;
-[[vk::binding(3, 2)]] RWStructuredBuffer<uint> uTileCounts;
-[[vk::binding(4, 2)]] RWStructuredBuffer<uint> uDiagCounters;
-[[vk::binding(5, 2)]] VisBufferRW uVisBuffer;
-[[vk::binding(6, 2)]] RWStructuredBuffer<uint> uTileTotalCounts;
+[[vk::binding(0, 1)]] RWStructuredBuffer<RasterQuad> uRasterQuads;
+[[vk::binding(1, 1)]] RWStructuredBuffer<uint4> uQuadTileRects;
+[[vk::binding(2, 1)]] RWStructuredBuffer<uint> uSetupCountBuf;
+[[vk::binding(3, 1)]] RWStructuredBuffer<uint> uTileCounts;
+[[vk::binding(4, 1)]] RWStructuredBuffer<uint> uDiagCounters;
+[[vk::binding(5, 1)]] VisBufferRW uVisBuffer;
+[[vk::binding(6, 1)]] RWStructuredBuffer<uint> uTileTotalCounts;
 
 [shader("compute")]
 [numthreads(64, 1, 1)]

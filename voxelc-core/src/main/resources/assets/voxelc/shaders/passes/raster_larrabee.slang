@@ -20,13 +20,13 @@ import common.bindless_bindings;
 //     Read-Before-Atomic 64-bit InterlockedMax for split heavy-tile chunks (isSplit==1)
 // (Spec 3.4, 4.4, 5.3).
 
-[[vk::binding(0, 2)]] StructuredBuffer<RasterQuad> uRasterQuads;
-[[vk::binding(1, 2)]] StructuredBuffer<uint> uTileOffsets;
-[[vk::binding(2, 2)]] StructuredBuffer<uint> uTileCounts;
-[[vk::binding(3, 2)]] StructuredBuffer<uint> uTileQuadIndices;
-[[vk::binding(4, 2)]] StructuredBuffer<TileWorkItem> uActiveTileWorkList;
-[[vk::binding(5, 2)]] VisBufferRW uVisBuffer;
-[[vk::binding(6, 2)]] RWStructuredBuffer<uint> uDiagCounters;
+[[vk::binding(0, 1)]] StructuredBuffer<RasterQuad> uRasterQuads;
+[[vk::binding(1, 1)]] StructuredBuffer<uint> uTileOffsets;
+[[vk::binding(2, 1)]] StructuredBuffer<uint> uTileCounts;
+[[vk::binding(3, 1)]] StructuredBuffer<uint> uTileQuadIndices;
+[[vk::binding(4, 1)]] StructuredBuffer<TileWorkItem> uActiveTileWorkList;
+[[vk::binding(5, 1)]] VisBufferRW uVisBuffer;
+[[vk::binding(6, 1)]] RWStructuredBuffer<uint> uDiagCounters;
 
 groupshared uint g_TileDepth[1024];
 groupshared uint g_TilePrim[1024];

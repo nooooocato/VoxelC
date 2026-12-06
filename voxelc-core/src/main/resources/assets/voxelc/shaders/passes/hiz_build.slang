@@ -20,15 +20,15 @@ struct HiZBuildPushConstants
 
 [[vk::push_constant]] ConstantBuffer<HiZBuildPushConstants> pc;
 
-[[vk::binding(0, 2)]] VisBufferRO uVisBuffer;
-[[vk::binding(1, 2)]] RWTexture2D<float> uSrcMip;
-[[vk::binding(2, 2)]] RWTexture2D<float> uDstMip0;
-[[vk::binding(3, 2)]] RWTexture2D<float> uDstMip1;
-[[vk::binding(4, 2)]] RWTexture2D<float> uDstMip2;
-[[vk::binding(5, 2)]] RWTexture2D<float> uDstMip3;
-[[vk::binding(6, 2)]] RWTexture2D<float> uDstMip4;
-[[vk::binding(7, 2)]] RWTexture2D<float> uDstMip5;
-[[vk::binding(8, 2)]] RWTexture2D<float> uDstMip6;
+[[vk::binding(0, 1)]] VisBufferRO uVisBuffer;
+[[vk::binding(1, 1)]] RWTexture2D<float> uSrcMip;
+[[vk::binding(2, 1)]] RWTexture2D<float> uDstMip0;
+[[vk::binding(3, 1)]] RWTexture2D<float> uDstMip1;
+[[vk::binding(4, 1)]] RWTexture2D<float> uDstMip2;
+[[vk::binding(5, 1)]] RWTexture2D<float> uDstMip3;
+[[vk::binding(6, 1)]] RWTexture2D<float> uDstMip4;
+[[vk::binding(7, 1)]] RWTexture2D<float> uDstMip5;
+[[vk::binding(8, 1)]] RWTexture2D<float> uDstMip6;
 
 groupshared float s_MipA[4096];
 groupshared float s_MipB[1024];

@@ -91,7 +91,7 @@ final class PerQuadHiZCullingContractTest {
         SpirvTestAssertions.assertValidSpirv(clear.bytecode());
         Set<String> expectedClear = Stream.concat(
                 Stream.of("0:0"),
-                IntStream.rangeClosed(0, 6).mapToObj(b -> "2:" + b)
+                IntStream.rangeClosed(0, 6).mapToObj(b -> "1:" + b)
         ).collect(Collectors.toUnmodifiableSet());
         assertEquals(expectedClear, SpirvTestAssertions.extractDescriptorBindings(clear.bytecode()));
 
@@ -100,7 +100,7 @@ final class PerQuadHiZCullingContractTest {
         SpirvTestAssertions.assertValidSpirv(quadSetup.bytecode());
         Set<String> expectedQuadSetupBindings = Stream.concat(
                 Stream.of("0:0", "0:3", "0:5", "0:8"),
-                IntStream.rangeClosed(0, 9).mapToObj(b -> "2:" + b)
+                IntStream.rangeClosed(0, 9).mapToObj(b -> "1:" + b)
         ).collect(Collectors.toUnmodifiableSet());
         assertEquals(expectedQuadSetupBindings, SpirvTestAssertions.extractDescriptorBindings(quadSetup.bytecode()));
 
@@ -108,8 +108,8 @@ final class PerQuadHiZCullingContractTest {
                 "passes/quad_setup_general", "quadSetupGeneralMain", ShaderStage.COMPUTE, ShaderCompileOptions.spirv15()));
         SpirvTestAssertions.assertValidSpirv(quadSetupGeneral.bytecode());
         Set<String> expectedQuadSetupGeneralBindings = Stream.of(
-                Stream.of("0:0", "0:3", "0:6", "0:7", "0:8", "0:12", "0:14", "0:16", "1:0"),
-                IntStream.rangeClosed(0, 9).mapToObj(b -> "2:" + b)
+                Stream.of("0:0", "0:3", "0:6", "0:7", "0:8", "0:12", "0:14", "0:16", "2:0"),
+                IntStream.rangeClosed(0, 9).mapToObj(b -> "1:" + b)
         ).flatMap(s -> s).collect(Collectors.toUnmodifiableSet());
         assertEquals(expectedQuadSetupGeneralBindings,
                 SpirvTestAssertions.extractDescriptorBindings(quadSetupGeneral.bytecode()));
@@ -119,7 +119,7 @@ final class PerQuadHiZCullingContractTest {
         SpirvTestAssertions.assertValidSpirv(prefixSum.bytecode());
         Set<String> expectedPrefixSum = Stream.concat(
                 Stream.of("0:0"),
-                IntStream.rangeClosed(0, 9).mapToObj(b -> "2:" + b)
+                IntStream.rangeClosed(0, 9).mapToObj(b -> "1:" + b)
         ).collect(Collectors.toUnmodifiableSet());
         assertEquals(expectedPrefixSum, SpirvTestAssertions.extractDescriptorBindings(prefixSum.bytecode()));
 

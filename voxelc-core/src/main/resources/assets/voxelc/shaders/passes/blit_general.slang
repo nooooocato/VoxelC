@@ -10,12 +10,12 @@ import common.frame_bindings;
 import common.bindless_bindings;
 
 // Pass 4b: Shaded blit for Stream 1 (static general) & Stream 2 (dynamic general)
-// using persistent Set 0 globals, Dual-Tier bindless Set 1, and minimal Set 2 push bindings.
+// using persistent Set 0 globals, minimal Set 1 push bindings, and Dual-Tier bindless Set 2.
 
-[[vk::binding(0, 2)]] VisBufferRO uVisBuffer;
-[[vk::binding(1, 2)]] StructuredBuffer<uint> uTileTotalCounts;
-[[vk::binding(2, 2)]] RWTexture2D<float4> uOutColor;
-[[vk::binding(3, 2)]] RWTexture2D<float> uOutDepth;
+[[vk::binding(0, 1)]] VisBufferRO uVisBuffer;
+[[vk::binding(1, 1)]] StructuredBuffer<uint> uTileTotalCounts;
+[[vk::binding(2, 1)]] RWTexture2D<float4> uOutColor;
+[[vk::binding(3, 1)]] RWTexture2D<float> uOutDepth;
 
 [shader("compute")]
 [numthreads(kRasterLocalX, kRasterLocalY, 1)]

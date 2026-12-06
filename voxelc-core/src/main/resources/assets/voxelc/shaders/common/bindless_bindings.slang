@@ -5,11 +5,11 @@ import common.material_eval;
 import common.general_quad_resolve;
 import common.frame_bindings;
 
-// Vulkan 1.2 Dual-Tier bindless descriptor set (Set 1, bound once per frame).
-// Only passes with DescriptorPlan.usesBindlessSet1() == true import this module.
+// Vulkan 1.2 Dual-Tier bindless descriptor set (Set 2, bound selectively on bindless passes).
+// Only passes with DescriptorPlan.usesBindless() == true import this module.
 
-[[vk::binding(0, 1)]] public Sampler2D<float4> g_Textures[];
-[[vk::binding(1, 1)]] public Sampler2DArray<float4> g_ColorArrays[];
+[[vk::binding(0, 2)]] public Sampler2D<float4> g_Textures[];
+[[vk::binding(1, 2)]] public Sampler2DArray<float4> g_ColorArrays[];
 
 // Compile-time mode policy specializing BindlessAlbedoSampler across all 4 consumer passes
 // without pulling Tier A g_ColorArrays[] or uDynamicAnimFrames into Tier B setup passes.

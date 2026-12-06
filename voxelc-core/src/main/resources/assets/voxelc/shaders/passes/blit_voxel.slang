@@ -11,13 +11,13 @@ import common.shading_common;
 import common.frame_bindings;
 import common.bindless_bindings;
 
-// Pass 4a: Shaded blit for Stream 0 (8B greedy voxel quads) with Dual-Tier bindless set=1,
+// Pass 4a: Shaded blit for Stream 0 (8B greedy voxel quads) with Dual-Tier bindless set=2,
 // coalesced streaming row-by-row 3x3 LightGrid sampling, D4 variants, biome tint, smooth AO, and fog.
 
-[[vk::binding(0, 2)]] VisBufferRO uVisBuffer;
-[[vk::binding(1, 2)]] StructuredBuffer<uint> uTileTotalCounts;
-[[vk::binding(2, 2)]] RWTexture2D<float4> uOutColor;
-[[vk::binding(3, 2)]] RWTexture2D<float> uOutDepth;
+[[vk::binding(0, 1)]] VisBufferRO uVisBuffer;
+[[vk::binding(1, 1)]] StructuredBuffer<uint> uTileTotalCounts;
+[[vk::binding(2, 1)]] RWTexture2D<float4> uOutColor;
+[[vk::binding(3, 1)]] RWTexture2D<float> uOutDepth;
 
 void loadVoxelQuadAndInvH(
     uint primId,

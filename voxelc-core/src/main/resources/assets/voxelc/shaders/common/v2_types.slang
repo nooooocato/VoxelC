@@ -530,15 +530,28 @@ public float4 unpackUnorm4x8Bits(uint p)
     return float4(float(p & 0xFFu), float((p >> 8u) & 0xFFu), float((p >> 16u) & 0xFFu), float((p >> 24u) & 0xFFu)) * (1.0 / 255.0);
 }
 
+// Scalar-word decoders avoiding 272B FrameUniforms full-struct loads inside hot loops.
+[ForceInline]
+public uint decodeCutoutLodFlagsWord(uint tuningParamsW)
+{
+    return (tuningParamsW >> 24u) & 0xFFu;
+}
+
+[ForceInline]
+public float decodeLodFocalGainWord(uint tuningParamsZ)
+{
+    let raw = asfloat(tuningParamsZ);
+    return (tuningParamsZ != 0u && raw > 0.0) ? clamp(raw, 0.75, 16.0) : 1.0;
+}
+
 // Canonical FrameUniforms.tuningParams.w Micro-LOD master flags decoder.
 public uint decodeFrameCutoutLodFlags(FrameUniforms frame)
 {
-    return (frame.tuningParams.w >> 24u) & 0xFFu;
+    return decodeCutoutLodFlagsWord(frame.tuningParams.w);
 }
 
 // Canonical FrameUniforms.tuningParams.z FOV/Spyglass focal-length LOD gain (1.0 at 70 deg FOV).
 public float decodeFrameLodFocalGain(FrameUniforms frame)
 {
-    let raw = asfloat(frame.tuningParams.z);
-    return (frame.tuningParams.z != 0u && raw > 0.0) ? clamp(raw, 0.75, 16.0) : 1.0;
+    return decodeLodFocalGainWord(frame.tuningParams.z);
 }

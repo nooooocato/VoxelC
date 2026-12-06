@@ -91,8 +91,8 @@ public struct EngineFrameShadingEnv : IShadingEnvironment
     public float3 getFogColorRgb() { return uShading[0].fogColor.rgb; }
     public uint debugModeId() { return uFrame[0].binAndDebug.y; }
     public float elapsedSeconds() { return uFrame[0].timingAndClip.x; }
-    public uint cutoutLodFlags() { return decodeFrameCutoutLodFlags(uFrame[0]); }
-    public float lodFocalGain() { return decodeFrameLodFocalGain(uFrame[0]); }
+    public uint cutoutLodFlags() { return decodeCutoutLodFlagsWord(uFrame[0].tuningParams.w); }
+    public float lodFocalGain() { return decodeLodFocalGainWord(uFrame[0].tuningParams.z); }
     public bool netherEntityLight() { return (uFrame[0].binAndDebug.z & FRAME_FLAG_NETHER_ENTITY_LIGHT) != 0u; }
 
     public float2 sampleLightGridSurfaceBSpline(uint lightGridSlot, float3 sectionLocalPos, float3 surfN)

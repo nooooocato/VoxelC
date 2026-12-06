@@ -11,10 +11,10 @@ import common.bindless_bindings;
 // Executes after blit_voxel + blit_general and before raster_translucent so clouds occlude
 // behind closer mountains while water and stained glass blend cleanly over both sky and clouds.
 
-[[vk::binding(0, 2)]] StructuredBuffer<uint> uTileCounts;
-[[vk::binding(1, 2)]] RWTexture2D<float4> uOutColor;
-[[vk::binding(2, 2)]] RWTexture2D<float> uOutDepth;
-[[vk::binding(3, 2)]] RWTexture2D<uint2> uCloudLayer;
+[[vk::binding(0, 1)]] StructuredBuffer<uint> uTileCounts;
+[[vk::binding(1, 1)]] RWTexture2D<float4> uOutColor;
+[[vk::binding(2, 1)]] RWTexture2D<float> uOutDepth;
+[[vk::binding(3, 1)]] RWTexture2D<uint2> uCloudLayer;
 
 static const float kCloudAlphaThreshold = 0.04;
 static const float kInvProjMinAbsW = 1e-6;

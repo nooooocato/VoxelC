@@ -79,8 +79,8 @@ final class TranslucentShaderContractTest {
         SpirvTestAssertions.assertValidSpirv(spirv);
         var bindings = SpirvTestAssertions.extractDescriptorBindings(spirv);
         assertTrue(bindings.contains("0:16"), "raster_translucent must preserve Set 0 uBlockAtlas binding 0:16");
-        assertTrue(bindings.contains("1:0"), "raster_translucent must preserve bindless g_Textures binding 1:0");
-        assertTrue(bindings.contains("1:1"), "raster_translucent must expose bindless Tier A g_ColorArrays binding 1:1");
+        assertTrue(bindings.contains("2:0"), "raster_translucent must preserve bindless g_Textures binding 2:0");
+        assertTrue(bindings.contains("2:1"), "raster_translucent must expose bindless Tier A g_ColorArrays binding 2:1");
 
         int instCount = SpirvTestAssertions.countInstructions(spirv);
         // Baseline with double-inlining was 12,565 instructions; >= 40% reduction requires <= 7,539.
@@ -104,18 +104,18 @@ final class TranslucentShaderContractTest {
         byte[] spirv = compiled.bytecode();
         var bindings = SpirvTestAssertions.extractDescriptorBindings(spirv);
         assertTrue(bindings.size() <= 22
-                        && bindings.contains("2:6")
-                        && bindings.contains("2:7")
-                        && bindings.contains("2:8")
-                        && bindings.contains("1:0")
-                        && bindings.contains("1:1")
+                        && bindings.contains("1:6")
+                        && bindings.contains("1:7")
+                        && bindings.contains("1:8")
+                        && bindings.contains("2:0")
+                        && bindings.contains("2:1")
                         && bindings.stream().noneMatch(b -> {
                             String[] parts = b.split(":");
                             int set = Integer.parseInt(parts[0]);
                             int idx = Integer.parseInt(parts[1]);
-                            return set >= 3 || (set == 2 && idx >= 9);
+                            return set >= 3 || (set == 1 && idx >= 9);
                         }),
-                "raster_translucent must keep 3-Set bindings (Set 0 globals + Set 1 bindless + Set 2 0..8) without extra VRAM K-buffer bindings, got " + bindings);
+                "raster_translucent must keep 3-Set bindings (Set 0 globals + Set 1 0..8 push + Set 2 bindless) without extra VRAM K-buffer bindings, got " + bindings);
         assertTrue(SpirvTestAssertions.extractSpecConstantIds(spirv).contains(3),
                 "raster_translucent must emit SpecId 3 for kEnableDiagCounters");
     }

@@ -9,13 +9,13 @@ import common.frame_bindings;
 // and diagnostic counters (seeding [15] minActiveTileQuads and [16] heaviestTileId to 0xFFFFFFFF)
 // (Spec 3.3, 3.4, 4.4, 5.3).
 
-[[vk::binding(0, 2)]] VisBufferRW uVisBuffer;
-[[vk::binding(1, 2)]] RWStructuredBuffer<uint> uTileCounts;
-[[vk::binding(2, 2)]] RWStructuredBuffer<uint> uDiagCounters;
-[[vk::binding(3, 2)]] RWStructuredBuffer<uint> uSetupCountBuf;
-[[vk::binding(4, 2)]] RWStructuredBuffer<uint4> uIndirectArgs;
-[[vk::binding(5, 2)]] RWStructuredBuffer<uint> uTileTotalCounts;
-[[vk::binding(6, 2)]] RWStructuredBuffer<uint> uOccludedQuads;
+[[vk::binding(0, 1)]] VisBufferRW uVisBuffer;
+[[vk::binding(1, 1)]] RWStructuredBuffer<uint> uTileCounts;
+[[vk::binding(2, 1)]] RWStructuredBuffer<uint> uDiagCounters;
+[[vk::binding(3, 1)]] RWStructuredBuffer<uint> uSetupCountBuf;
+[[vk::binding(4, 1)]] RWStructuredBuffer<uint4> uIndirectArgs;
+[[vk::binding(5, 1)]] RWStructuredBuffer<uint> uTileTotalCounts;
+[[vk::binding(6, 1)]] RWStructuredBuffer<uint> uOccludedQuads;
 
 [shader("compute")]
 [numthreads(kClearLocalX, 1, 1)]

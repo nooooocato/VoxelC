@@ -31,7 +31,8 @@ final class VulkanFrameDescriptorBinder {
                 case STORAGE_IMAGE -> scratch.storageImg(resolveStorageImageView(binding, ctx, hiZStage));
             }
         }
-        PushDescriptorWriter.pushDescriptors(ctx.cmd(), ctx.pipelines().get(passId), scratch);
+        long bindlessSet = plan.usesBindless() ? ctx.bindlessDescriptorSet() : 0L;
+        PushDescriptorWriter.pushDescriptors(ctx.cmd(), ctx.pipelines().get(passId), scratch, bindlessSet);
     }
 
     static boolean isKnownDescriptorBinding(DescriptorPlan.DescriptorBinding binding) {
@@ -112,7 +113,7 @@ final class VulkanFrameDescriptorBinder {
             PushDescriptorWriter.DescriptorScratch scratch,
             int hiZSamplerLayout) {
         if (res != EngineGraphResource.HIZ_PYRAMID) {
-            throw new IllegalArgumentException("Unexpected Set 2 sampler resource: " + res);
+            throw new IllegalArgumentException("Unexpected Set 1 sampler resource: " + res);
         }
         VmaVulkanRuntime.GpuImage hiz = ctx.vr().hizPyramid();
         scratch.sampler(hiz.fullView(), hiz.sampler(), hiZSamplerLayout);

@@ -190,11 +190,14 @@ public struct NoChainStretchPolicy : IChainStretchResolvePolicy
     public static const bool kEnableChainStretch = false;
 }
 
-// Resolves a Stream 1 or Stream 2 GeneralQuad, its camera-relative origin, its LightGrid slot,
-// and on-demand StaticGeneralLodSidecar.lodMeta + stretched chainTileSpan (triple-guarded for Stream 2 safety).
-public ResolvedGeneralQuad resolveGeneralQuadForPrim<TChainPolicy : IChainStretchResolvePolicy>(
+// Core GeneralQuad resolver taking explicit camera-origin vectors and scalar LOD words so
+// hot-loop callers (e.g. raster_translucent) never materialize the full 272B FrameUniforms struct.
+ResolvedGeneralQuad resolveGeneralQuadCore<TChainPolicy : IChainStretchResolvePolicy>(
     uint primId,
-    FrameUniforms frame,
+    int3 camSection,
+    float3 camFrac,
+    uint tuningParamsZ,
+    uint tuningParamsW,
     TChainPolicy chainPolicy)
 {
     ResolvedGeneralQuad outRes;
@@ -217,8 +220,8 @@ public ResolvedGeneralQuad resolveGeneralQuadForPrim<TChainPolicy : IChainStretc
     outRes.lightGridSlot = (sectionHasUniformLight(meta) || meta.lightGridSlot == 0xFFFFFFFFu)
         ? encodeUniformLightState(meta)
         : meta.lightGridSlot;
-    let secDelta = meta.sectionCoord - frame.camSectionAndSlots.xyz;
-    let secOriginCamRel = float3(secDelta) * 16.0 - frame.camFracAndMaxDist.xyz;
+    let secDelta = meta.sectionCoord - camSection;
+    let secOriginCamRel = float3(secDelta) * 16.0 - camFrac;
     let baseOriginCamRel = secOriginCamRel + gq.origin;
     outRes.originCamRel = baseOriginCamRel;
     if (!isDynamic && hasGeneralLodSidecar(gq))
@@ -229,7 +232,7 @@ public ResolvedGeneralQuad resolveGeneralQuadForPrim<TChainPolicy : IChainStretc
         if (TChainPolicy.kEnableChainStretch)
         {
             let pid = getSidecarLodProfileIdFromMeta(outRes.sidecarLodMeta);
-            let lodFlags = decodeFrameCutoutLodFlags(frame);
+            let lodFlags = decodeCutoutLodFlagsWord(tuningParamsW);
             let requiredFlags = CUTOUT_LOD_FLAG_ENABLED | CUTOUT_LOD_FLAG_DISTANCE_CULL;
             if (pid != CUTOUT_LOD_PROTECTED
                 && isSidecarCanStretch(sidecar)
@@ -239,7 +242,7 @@ public ResolvedGeneralQuad resolveGeneralQuadForPrim<TChainPolicy : IChainStretc
                 if ((profile.actionAndDist.x & (LOD_ACTION_ENABLED | LOD_ACTION_CHAIN_STRETCH))
                     == (LOD_ACTION_ENABLED | LOD_ACTION_CHAIN_STRETCH))
                 {
-                    let elevGain = evalSectionLodElevGain(secOriginCamRel) * decodeFrameLodFocalGain(frame);
+                    let elevGain = evalSectionLodElevGain(secOriginCamRel) * decodeLodFocalGainWord(tuningParamsZ);
                     var stretchedOriginCamRel = baseOriginCamRel;
                     var stretchedEdgeU = gq.edgeU;
                     var stretchedEdgeV = gq.edgeV;
@@ -260,6 +263,38 @@ public ResolvedGeneralQuad resolveGeneralQuadForPrim<TChainPolicy : IChainStretc
     }
     outRes.gq = gq;
     return outRes;
+}
+
+// Resolves a Stream 1 or Stream 2 GeneralQuad reading only minimal scalar/vec3 fields from Set 0 uFrame[0].
+public ResolvedGeneralQuad resolveGeneralQuadForPrim<TChainPolicy : IChainStretchResolvePolicy>(
+    uint primId,
+    TChainPolicy chainPolicy)
+{
+    uint tz = TChainPolicy.kEnableChainStretch ? uFrame[0].tuningParams.z : 0u;
+    uint tw = TChainPolicy.kEnableChainStretch ? uFrame[0].tuningParams.w : 0u;
+    return resolveGeneralQuadCore(
+        primId,
+        uFrame[0].camSectionAndSlots.xyz,
+        uFrame[0].camFracAndMaxDist.xyz,
+        tz,
+        tw,
+        chainPolicy);
+}
+
+// Resolves a Stream 1 or Stream 2 GeneralQuad, its camera-relative origin, its LightGrid slot,
+// and on-demand StaticGeneralLodSidecar.lodMeta + stretched chainTileSpan (triple-guarded for Stream 2 safety).
+public ResolvedGeneralQuad resolveGeneralQuadForPrim<TChainPolicy : IChainStretchResolvePolicy>(
+    uint primId,
+    FrameUniforms frame,
+    TChainPolicy chainPolicy)
+{
+    return resolveGeneralQuadCore(
+        primId,
+        frame.camSectionAndSlots.xyz,
+        frame.camFracAndMaxDist.xyz,
+        frame.tuningParams.z,
+        frame.tuningParams.w,
+        chainPolicy);
 }
 
 public ResolvedGeneralQuad resolveGeneralQuadForPrim(uint primId, FrameUniforms frame)

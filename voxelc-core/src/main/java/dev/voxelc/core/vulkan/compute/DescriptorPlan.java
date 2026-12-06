@@ -19,7 +19,7 @@ import org.lwjgl.vulkan.VK10;
  * @param samplerCount      number of {@link BindingType#COMBINED_IMAGE_SAMPLER} bindings ({@code T})
  * @param storageImageCount number of {@link BindingType#STORAGE_IMAGE} bindings ({@code I})
  * @param pushConstantBytes push constant block size in bytes ({@code >= 0}, multiple of 4)
- * @param usesBindlessSet1  whether this pass binds the Vulkan 1.2 bindless texture array at {@code set=1}
+ * @param usesBindless      whether this pass binds the Vulkan 1.2 bindless texture array at {@code set=2}
  */
 public record DescriptorPlan(
         List<DescriptorBinding> bindings,
@@ -27,7 +27,7 @@ public record DescriptorPlan(
         int samplerCount,
         int storageImageCount,
         int pushConstantBytes,
-        boolean usesBindlessSet1
+        boolean usesBindless
 ) {
 
     /**

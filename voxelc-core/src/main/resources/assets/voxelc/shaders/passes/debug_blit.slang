@@ -14,11 +14,11 @@ import common.frame_bindings;
 // 7 (UV_AO with fixed CCW unpackCornerAo), 8 (HIZ_PYRAMID), and 9 (WIREFRAME)
 // (Spec 3.2, 3.4, 5.1 #3).
 
-[[vk::binding(0, 2)]] VisBufferRO uVisBuffer;
-[[vk::binding(1, 2)]] StructuredBuffer<uint> uTileTotalCounts;
-[[vk::binding(2, 2)]] Sampler2D<float> uHiZSampler;
-[[vk::binding(3, 2)]] RWTexture2D<float4> uOutColor;
-[[vk::binding(4, 2)]] RWTexture2D<float> uOutDepth;
+[[vk::binding(0, 1)]] VisBufferRO uVisBuffer;
+[[vk::binding(1, 1)]] StructuredBuffer<uint> uTileTotalCounts;
+[[vk::binding(2, 1)]] Sampler2D<float> uHiZSampler;
+[[vk::binding(3, 1)]] RWTexture2D<float4> uOutColor;
+[[vk::binding(4, 1)]] RWTexture2D<float> uOutDepth;
 
 [shader("compute")]
 [numthreads(kRasterLocalX, kRasterLocalY, 1)]

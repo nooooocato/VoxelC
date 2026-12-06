@@ -10,12 +10,12 @@ import java.util.Objects;
 import java.util.Set;
 
 /**
- * Fluent builder for Set 2 per-pass push {@link DescriptorPlan} contracts enforcing Spec Section 3.4's
+ * Fluent builder for Set 1 per-pass push {@link DescriptorPlan} contracts enforcing Spec Section 3.4's
  * strict binding ordering: {@code [0..S-1] STORAGE_BUFFER}, {@code [S..S+T-1] COMBINED_IMAGE_SAMPLER},
  * {@code [S+T..S+T+I-1] STORAGE_IMAGE}.
  *
  * <p>Read-only Set 0 global resources ({@link EngineGraphResource#isSet0Global()}) are rejected so
- * Set 2 push descriptors hold strictly transient pass-local SSBOs and dynamic-layout images.
+ * Set 1 push descriptors hold strictly transient pass-local SSBOs and dynamic-layout images.
  */
 public final class DescriptorPlanBuilder {
 
@@ -32,7 +32,7 @@ public final class DescriptorPlanBuilder {
     private final List<PendingEntry> storageImages = new ArrayList<>();
     private final Set<String> seenNames = new HashSet<>();
     private int pushConstantBytes;
-    private boolean usesBindlessSet1;
+    private boolean usesBindless;
 
     /** Appends a read-only {@link DescriptorPlan.BindingType#STORAGE_BUFFER} binding. */
     public DescriptorPlanBuilder ssbo(EngineGraphResource resource) {
@@ -48,7 +48,7 @@ public final class DescriptorPlanBuilder {
         }
         if (resource.isSet0Global()) {
             throw new IllegalArgumentException(
-                    "Set 0 global resource must not be declared in Set 2 push DescriptorPlan: " + resource);
+                    "Set 0 global resource must not be declared in Set 1 push DescriptorPlan: " + resource);
         }
         if (!samplers.isEmpty() || !storageImages.isEmpty()) {
             throw new IllegalStateException(
@@ -70,7 +70,7 @@ public final class DescriptorPlanBuilder {
         }
         if (resource.isSet0Global()) {
             throw new IllegalArgumentException(
-                    "Set 0 global resource must not be declared in Set 2 push DescriptorPlan: " + resource);
+                    "Set 0 global resource must not be declared in Set 1 push DescriptorPlan: " + resource);
         }
         if (!storageImages.isEmpty()) {
             throw new IllegalStateException(
@@ -94,7 +94,7 @@ public final class DescriptorPlanBuilder {
         }
         if (resource.isSet0Global()) {
             throw new IllegalArgumentException(
-                    "Set 0 global resource must not be declared in Set 2 push DescriptorPlan: " + resource);
+                    "Set 0 global resource must not be declared in Set 1 push DescriptorPlan: " + resource);
         }
         String name = resource.slangName();
         registerName(name);
@@ -125,9 +125,9 @@ public final class DescriptorPlanBuilder {
         return this;
     }
 
-    /** Enables or disables the Vulkan 1.2 bindless texture descriptor set at {@code set=1}. */
-    public DescriptorPlanBuilder bindlessSet1(boolean usesBindlessSet1) {
-        this.usesBindlessSet1 = usesBindlessSet1;
+    /** Enables or disables the Vulkan 1.2 bindless texture descriptor set at {@code set=2}. */
+    public DescriptorPlanBuilder bindless(boolean usesBindless) {
+        this.usesBindless = usesBindless;
         return this;
     }
 
@@ -154,7 +154,7 @@ public final class DescriptorPlanBuilder {
                 samplers.size(),
                 storageImages.size(),
                 pushConstantBytes,
-                usesBindlessSet1
+                usesBindless
         );
     }
 

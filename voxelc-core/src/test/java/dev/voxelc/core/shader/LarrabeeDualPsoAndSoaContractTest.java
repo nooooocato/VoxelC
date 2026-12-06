@@ -108,19 +108,19 @@ final class LarrabeeDualPsoAndSoaContractTest {
         var opaquePlan = ComputePassId.RASTER_LARRABEE.descriptorPlan();
         var cutoutPlan = ComputePassId.RASTER_LARRABEE_CUTOUT.descriptorPlan();
         assertEquals(EngineGraphResource.DIAG_COUNTERS, opaquePlan.bindings().get(6).resource(),
-                "RASTER_LARRABEE must bind DIAG_COUNTERS at Set 2 slot 6");
+                "RASTER_LARRABEE must bind DIAG_COUNTERS at Set 1 slot 6");
         assertEquals("uDiagCounters", opaquePlan.bindings().get(6).name(),
-                "RASTER_LARRABEE Set 2 slot 6 must match exact Slang name uDiagCounters");
+                "RASTER_LARRABEE Set 1 slot 6 must match exact Slang name uDiagCounters");
         assertEquals(EngineGraphResource.DIAG_COUNTERS, cutoutPlan.bindings().get(6).resource(),
-                "RASTER_LARRABEE_CUTOUT must bind DIAG_COUNTERS at Set 2 slot 6 without binding drift");
+                "RASTER_LARRABEE_CUTOUT must bind DIAG_COUNTERS at Set 1 slot 6 without binding drift");
         assertEquals("uDiagCounters", cutoutPlan.bindings().get(6).name(),
-                "RASTER_LARRABEE_CUTOUT Set 2 slot 6 must match exact Slang name uDiagCounters");
+                "RASTER_LARRABEE_CUTOUT Set 1 slot 6 must match exact Slang name uDiagCounters");
 
         CompiledArtifact opaqueSpirv = compiler.compile(CompileRequest.classpath(
                 "passes/raster_larrabee", "rasterLarrabeeMain", ShaderStage.COMPUTE, ShaderCompileOptions.spirv15()));
         var opaqueBindings = SpirvTestAssertions.extractDescriptorBindings(opaqueSpirv.bytecode());
-        assertFalse(opaqueBindings.contains("1:0"),
-                "rasterLarrabeeMain (OpaqueOnlyPolicy) must strip bindless set=1");
+        assertFalse(opaqueBindings.contains("2:0"),
+                "rasterLarrabeeMain (OpaqueOnlyPolicy) must strip bindless set=2");
         assertFalse(opaqueBindings.contains("0:16"),
                 "rasterLarrabeeMain (OpaqueOnlyPolicy) must strip Set 0 uBlockAtlas sampler");
     }
@@ -150,13 +150,13 @@ final class LarrabeeDualPsoAndSoaContractTest {
     void computePassIdAndVulkanFrameExecutorSupportDualLarrabeePso() {
         ComputePassId cutoutPass = ComputePassId.valueOf("RASTER_LARRABEE_CUTOUT");
         assertNotNull(cutoutPass);
-        assertFalse(ComputePassId.RASTER_LARRABEE.descriptorPlan().usesBindlessSet1(),
-                "RASTER_LARRABEE (OpaqueOnly) must strip bindless set=1");
+        assertFalse(ComputePassId.RASTER_LARRABEE.descriptorPlan().usesBindless(),
+                "RASTER_LARRABEE (OpaqueOnly) must strip bindless set=2");
         assertEquals(ComputePassId.RASTER_LARRABEE.descriptorPlan().bindings(),
                 cutoutPass.descriptorPlan().bindings(),
-                "RASTER_LARRABEE and RASTER_LARRABEE_CUTOUT must share identical Set 2 push bindings");
-        assertTrue(cutoutPass.descriptorPlan().usesBindlessSet1(),
-                "RASTER_LARRABEE_CUTOUT must retain bindless set=1");
+                "RASTER_LARRABEE and RASTER_LARRABEE_CUTOUT must share identical Set 1 push bindings");
+        assertTrue(cutoutPass.descriptorPlan().usesBindless(),
+                "RASTER_LARRABEE_CUTOUT must retain bindless set=2");
 
         ViewportSizing sizing = ViewportSizing.compute(1920, 1009, 1024, 4096);
         long cutoutOffset = VulkanFrameExecutor.indirectRasterLarrabeeCutoutOffset(sizing.hiZMipCount());

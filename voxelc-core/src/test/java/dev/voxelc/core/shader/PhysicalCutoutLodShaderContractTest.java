@@ -233,11 +233,11 @@ final class PhysicalCutoutLodShaderContractTest {
     void onDemandSidecarRemovesFullTableScanDeadHiZAndRestoresExactPidAndCutoutGating() throws IOException {
         assertEquals(7, EngineGraphResource.STATIC_GENERAL_LOD_SIDECARS.set0Binding(),
                 "STATIC_GENERAL_LOD_SIDECARS must live at fixed Set 0 binding 7");
-        assertFalse(ComputePassId.DEBUG_BLIT.descriptorPlan().usesBindlessSet1(),
-                "DEBUG_BLIT must keep bindlessSet1(false)");
+        assertFalse(ComputePassId.DEBUG_BLIT.descriptorPlan().usesBindless(),
+                "DEBUG_BLIT must keep bindless(false)");
         DescriptorPlan rtPlan = ComputePassId.RASTER_TRANSLUCENT.descriptorPlan();
         assertTrue(rtPlan.totalBindings() <= 10,
-                "RASTER_TRANSLUCENT Set 2 push bindings must stay <= 10 (got " + rtPlan.totalBindings() + ")");
+                "RASTER_TRANSLUCENT Set 1 push bindings must stay <= 10 (got " + rtPlan.totalBindings() + ")");
         assertFalse(rtPlan.bindings().stream().anyMatch(b -> b.resource() == EngineGraphResource.HIZ_PYRAMID),
                 "RASTER_TRANSLUCENT must remove dead 0-reference HIZ_PYRAMID binding");
 

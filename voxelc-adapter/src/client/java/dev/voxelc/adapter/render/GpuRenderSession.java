@@ -24,6 +24,7 @@ import dev.voxelc.core.layout.FrameUniformsLayout;
 import dev.voxelc.core.layout.PrimId;
 import dev.voxelc.core.layout.ShadingUniformsLayout;
 import dev.voxelc.core.layout.SkyAndCloudUniformsLayout;
+import dev.voxelc.core.vulkan.compute.ComputePassId;
 import dev.voxelc.core.vulkan.compute.SectionFrustumCuller;
 import dev.voxelc.core.vulkan.compute.SectionSortOrder;
 import dev.voxelc.core.vulkan.runtime.BackendStrategyBundle;
@@ -129,7 +130,7 @@ public final class GpuRenderSession implements AutoCloseable {
         resolveBridge.setDirectDepthStorageSupported(supported);
     }
 
-    /** Returns the active bindless {@code set=1} descriptor set layout handle, or {@code 0L}. */
+    /** Returns the active bindless {@code set=2} descriptor set layout handle, or {@code 0L}. */
     long bindlessLayoutHandle() {
         return bindlessDescriptorSet != null ? bindlessDescriptorSet.descriptorSetLayout() : 0L;
     }
@@ -239,8 +240,9 @@ public final class GpuRenderSession implements AutoCloseable {
             activeBundle = bundle;
             activeStrategies = BackendStrategyBundle.assemble(bundle.backendProfile());
             DiagnosticsSpi.shaderInspectionSink().publishCompileConfig(bundle.compileConfig());
-            LOGGER.info("VoxelC {} VulkanComputePipelineSet (11 passes, bindlessSet1={}) & Renderpearl resolve pipelines.",
+            LOGGER.info("VoxelC {} VulkanComputePipelineSet ({} passes, bindlessSet2={}) & Renderpearl resolve pipelines.",
                     prebuilt != null ? "swapped pre-built" : "built",
+                    ComputePassId.PASS_COUNT,
                     bindlessLayout != 0L);
         }
         retiredPipelines.drainExpired(frameIndex);

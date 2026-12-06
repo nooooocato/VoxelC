@@ -16,16 +16,16 @@ import common.bindless_bindings;
 // Runs barrier-free after quad_setup (Stream 0); section-level uOccludedList & DIAG_* counters
 // are owned exclusively by quad_setup to avoid duplicate entries.
 
-[[vk::binding(0, 2)]] RWStructuredBuffer<RasterQuad> uRasterQuads;
-[[vk::binding(1, 2)]] RWStructuredBuffer<uint4> uQuadTileRects;
-[[vk::binding(2, 2)]] RWStructuredBuffer<uint> uSetupCountBuf;
-[[vk::binding(3, 2)]] RWStructuredBuffer<uint> uTileCounts;
-[[vk::binding(4, 2)]] StructuredBuffer<uint> uOccludedList;
-[[vk::binding(5, 2)]] RWStructuredBuffer<uint> uDiagCounters;
-[[vk::binding(6, 2)]] VisBufferRW uVisBuffer;
-[[vk::binding(7, 2)]] RWStructuredBuffer<uint> uTileTotalCounts;
-[[vk::binding(8, 2)]] RWStructuredBuffer<uint> uOccludedQuads;
-[[vk::binding(9, 2)]] Sampler2D<float> uHiZSampler;
+[[vk::binding(0, 1)]] RWStructuredBuffer<RasterQuad> uRasterQuads;
+[[vk::binding(1, 1)]] RWStructuredBuffer<uint4> uQuadTileRects;
+[[vk::binding(2, 1)]] RWStructuredBuffer<uint> uSetupCountBuf;
+[[vk::binding(3, 1)]] RWStructuredBuffer<uint> uTileCounts;
+[[vk::binding(4, 1)]] StructuredBuffer<uint> uOccludedList;
+[[vk::binding(5, 1)]] RWStructuredBuffer<uint> uDiagCounters;
+[[vk::binding(6, 1)]] VisBufferRW uVisBuffer;
+[[vk::binding(7, 1)]] RWStructuredBuffer<uint> uTileTotalCounts;
+[[vk::binding(8, 1)]] RWStructuredBuffer<uint> uOccludedQuads;
+[[vk::binding(9, 1)]] Sampler2D<float> uHiZSampler;
 
 groupshared uint g_SectionSlot;
 groupshared uint g_SectionVisible;
@@ -101,7 +101,7 @@ void processStream1Quad(
     }
 
     let primId = packStaticPrimId(PRIM_STREAM_STATIC_GENERAL, slot, localIdx);
-    let lodFlags = decodeFrameCutoutLodFlags(uFrame[0]);
+    let lodFlags = decodeCutoutLodFlagsWord(uFrame[0].tuningParams.w);
     StaticGeneralLodSidecar sidecar;
     sidecar.lodMeta = 0u;
     sidecar.chainMeta = 0u;

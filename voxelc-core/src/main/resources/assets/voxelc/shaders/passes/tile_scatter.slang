@@ -7,10 +7,10 @@ import common.frame_bindings;
 // Pass 2b: Scatters RasterQuad indices into per-tile contiguous bins (Spec 3.4 & 4.4).
 // In Phase 2 (hiZParams.x == 2), skips Bin 0 quads with quadIdx < setupCountBuf[1].
 
-[[vk::binding(0, 2)]] StructuredBuffer<uint4> uQuadTileRects;
-[[vk::binding(1, 2)]] StructuredBuffer<uint> uSetupCountBuf;
-[[vk::binding(2, 2)]] RWStructuredBuffer<uint> uTileCursors;
-[[vk::binding(3, 2)]] RWStructuredBuffer<uint> uTileQuadIndices;
+[[vk::binding(0, 1)]] StructuredBuffer<uint4> uQuadTileRects;
+[[vk::binding(1, 1)]] StructuredBuffer<uint> uSetupCountBuf;
+[[vk::binding(2, 1)]] RWStructuredBuffer<uint> uTileCursors;
+[[vk::binding(3, 1)]] RWStructuredBuffer<uint> uTileQuadIndices;
 
 [shader("compute")]
 [numthreads(64, 1, 1)]

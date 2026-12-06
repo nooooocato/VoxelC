@@ -9,17 +9,20 @@ import org.lwjgl.vulkan.VkDescriptorImageInfo;
 import org.lwjgl.vulkan.VkWriteDescriptorSet;
 
 /**
- * Zero-allocation {@code VK_KHR_push_descriptor} Set 2 writer backed by a thread-local
+ * Zero-allocation {@code VK_KHR_push_descriptor} Set 1 writer backed by a thread-local
  * scratch buffer with per-binding sampler {@code VkImageLayout} tracking.
  *
- * <p>Set 0 ({@link EngineGlobalDescriptorSet}) and Set 1 ({@link VulkanBindlessDescriptorSet})
- * are bound once per frame; this writer binds each compute pipeline and pushes only its minimal
- * transient Set 2 descriptors.
+ * <p>Set 0 ({@link EngineGlobalDescriptorSet}) is bound once per frame and stays undisturbed across
+ * all 14 compute pipelines; this writer binds each compute pipeline, pushes its minimal transient
+ * Set 1 descriptors, and binds Set 2 ({@link VulkanBindlessDescriptorSet}) only on bindless passes.
  */
 public final class PushDescriptorWriter {
 
     /** Descriptor set index targeted by {@code vkCmdPushDescriptorSetKHR}. */
-    public static final int PUSH_DESCRIPTOR_SET_INDEX = 2;
+    public static final int PUSH_DESCRIPTOR_SET_INDEX = 1;
+
+    /** Descriptor set index targeted by selective bindless {@code vkCmdBindDescriptorSets}. */
+    public static final int BINDLESS_DESCRIPTOR_SET_INDEX = 2;
 
     private static final ThreadLocal<DescriptorScratch> DESCRIPTOR_SCRATCH =
             ThreadLocal.withInitial(DescriptorScratch::new);
@@ -85,60 +88,79 @@ public final class PushDescriptorWriter {
     }
 
     /**
-     * Binds the compute pipeline and pushes its transient Set 2 descriptors using each sampler
+     * Binds the compute pipeline and pushes its transient Set 1 descriptors using each sampler
      * binding's recorded {@code VkImageLayout}.
      */
     public static void pushDescriptors(
             VkCommandBuffer cmd,
             VulkanComputePipelineSet.PassPipeline p,
             DescriptorScratch desc) {
+        pushDescriptors(cmd, p, desc, 0L);
+    }
+
+    /**
+     * Binds the compute pipeline, pushes its transient Set 1 descriptors, and optionally binds the
+     * Set 2 bindless descriptor set when {@code bindlessSet != 0L}.
+     */
+    public static void pushDescriptors(
+            VkCommandBuffer cmd,
+            VulkanComputePipelineSet.PassPipeline p,
+            DescriptorScratch desc,
+            long bindlessSet) {
         VK10.vkCmdBindPipeline(cmd, VK10.VK_PIPELINE_BIND_POINT_COMPUTE, p.pipeline());
         int ssboCount = desc.ssboCount;
         int samplerCount = desc.samplerCount;
         int storageImgCount = desc.storageImgCount;
         int total = ssboCount + samplerCount + storageImgCount;
-        if (total == 0) {
+        if (total == 0 && bindlessSet == 0L) {
             return;
         }
         try (MemoryStack stack = MemoryStack.stackPush()) {
-            VkWriteDescriptorSet.Buffer writes = VkWriteDescriptorSet.calloc(total, stack);
-            VkDescriptorBufferInfo.Buffer bufInfos = ssboCount > 0
-                    ? VkDescriptorBufferInfo.calloc(ssboCount, stack) : null;
-            int totalImgInfos = samplerCount + storageImgCount;
-            VkDescriptorImageInfo.Buffer imgInfos = totalImgInfos > 0
-                    ? VkDescriptorImageInfo.calloc(totalImgInfos, stack) : null;
+            if (total > 0) {
+                VkWriteDescriptorSet.Buffer writes = VkWriteDescriptorSet.calloc(total, stack);
+                VkDescriptorBufferInfo.Buffer bufInfos = ssboCount > 0
+                        ? VkDescriptorBufferInfo.calloc(ssboCount, stack) : null;
+                int totalImgInfos = samplerCount + storageImgCount;
+                VkDescriptorImageInfo.Buffer imgInfos = totalImgInfos > 0
+                        ? VkDescriptorImageInfo.calloc(totalImgInfos, stack) : null;
 
-            int idx = 0;
-            for (int i = 0; i < ssboCount; i++) {
-                bufInfos.get(i).set(desc.ssbos[i], 0L, VK10.VK_WHOLE_SIZE);
-                writes.get(idx).sType(VK10.VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET)
-                        .dstBinding(idx).descriptorCount(1)
-                        .descriptorType(VK10.VK_DESCRIPTOR_TYPE_STORAGE_BUFFER)
-                        .pBufferInfo(bufInfos.slice(i, 1));
-                idx++;
+                int idx = 0;
+                for (int i = 0; i < ssboCount; i++) {
+                    bufInfos.get(i).set(desc.ssbos[i], 0L, VK10.VK_WHOLE_SIZE);
+                    writes.get(idx).sType(VK10.VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET)
+                            .dstBinding(idx).descriptorCount(1)
+                            .descriptorType(VK10.VK_DESCRIPTOR_TYPE_STORAGE_BUFFER)
+                            .pBufferInfo(bufInfos.slice(i, 1));
+                    idx++;
+                }
+                int imgCursor = 0;
+                for (int i = 0; i < samplerCount; i++) {
+                    imgInfos.get(imgCursor).set(desc.samplers[i], desc.samplerViews[i], desc.samplerLayouts[i]);
+                    writes.get(idx).sType(VK10.VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET)
+                            .dstBinding(idx).descriptorCount(1)
+                            .descriptorType(VK10.VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER)
+                            .pImageInfo(imgInfos.slice(imgCursor, 1));
+                    imgCursor++;
+                    idx++;
+                }
+                for (int i = 0; i < storageImgCount; i++) {
+                    imgInfos.get(imgCursor).set(VK10.VK_NULL_HANDLE, desc.storageImages[i], VK10.VK_IMAGE_LAYOUT_GENERAL);
+                    writes.get(idx).sType(VK10.VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET)
+                            .dstBinding(idx).descriptorCount(1)
+                            .descriptorType(VK10.VK_DESCRIPTOR_TYPE_STORAGE_IMAGE)
+                            .pImageInfo(imgInfos.slice(imgCursor, 1));
+                    imgCursor++;
+                    idx++;
+                }
+                KHRPushDescriptor.vkCmdPushDescriptorSetKHR(
+                        cmd, VK10.VK_PIPELINE_BIND_POINT_COMPUTE, p.pipelineLayout(),
+                        PUSH_DESCRIPTOR_SET_INDEX, writes);
             }
-            int imgCursor = 0;
-            for (int i = 0; i < samplerCount; i++) {
-                imgInfos.get(imgCursor).set(desc.samplers[i], desc.samplerViews[i], desc.samplerLayouts[i]);
-                writes.get(idx).sType(VK10.VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET)
-                        .dstBinding(idx).descriptorCount(1)
-                        .descriptorType(VK10.VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER)
-                        .pImageInfo(imgInfos.slice(imgCursor, 1));
-                imgCursor++;
-                idx++;
+            if (bindlessSet != 0L) {
+                VK10.vkCmdBindDescriptorSets(
+                        cmd, VK10.VK_PIPELINE_BIND_POINT_COMPUTE, p.pipelineLayout(),
+                        BINDLESS_DESCRIPTOR_SET_INDEX, stack.longs(bindlessSet), null);
             }
-            for (int i = 0; i < storageImgCount; i++) {
-                imgInfos.get(imgCursor).set(VK10.VK_NULL_HANDLE, desc.storageImages[i], VK10.VK_IMAGE_LAYOUT_GENERAL);
-                writes.get(idx).sType(VK10.VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET)
-                        .dstBinding(idx).descriptorCount(1)
-                        .descriptorType(VK10.VK_DESCRIPTOR_TYPE_STORAGE_IMAGE)
-                        .pImageInfo(imgInfos.slice(imgCursor, 1));
-                imgCursor++;
-                idx++;
-            }
-            KHRPushDescriptor.vkCmdPushDescriptorSetKHR(
-                    cmd, VK10.VK_PIPELINE_BIND_POINT_COMPUTE, p.pipelineLayout(),
-                    PUSH_DESCRIPTOR_SET_INDEX, writes);
         }
     }
 }

@@ -143,7 +143,8 @@ public final class EngineGlobalDescriptorSet implements AutoCloseable {
     /**
      * Performs zero-allocation dirty checking against the cached descriptors for {@code (isHand, slot)},
      * issues a single batched {@code vkUpdateDescriptorSets} if any binding changed, and binds
-     * {@code set=0} (plus bindless {@code set=1} when non-zero) once for the frame.
+     * {@code set=0} once for the frame (remaining undisturbed across all 14 compute pipelines per
+     * Vulkan Spec 14.2.2).
      */
     void updateAndBind(
             VkCommandBuffer cmd,
@@ -172,11 +173,13 @@ public final class EngineGlobalDescriptorSet implements AutoCloseable {
             } else if (res == EngineGraphResource.BLOCK_ATLAS) {
                 handle = ctx.atlasView();
                 sampler = ctx.atlasSmp();
-                layout = VK10.VK_IMAGE_LAYOUT_GENERAL;
+                layout = VulkanFrameDescriptorBinder.externalSamplerLayout(
+                        ctx.atlasUsesHiZFallback(), VK10.VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
             } else {
                 handle = ctx.lmView();
                 sampler = ctx.lmSmp();
-                layout = VK10.VK_IMAGE_LAYOUT_GENERAL;
+                layout = VulkanFrameDescriptorBinder.externalSamplerLayout(
+                        ctx.lightmapUsesHiZFallback(), VK10.VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
             }
             scratchHandles[b] = handle;
             scratchSamplers[b] = sampler;
@@ -192,7 +195,6 @@ public final class EngineGlobalDescriptorSet implements AutoCloseable {
         }
 
         long set0 = sets[slotIdx];
-        long bindlessSet1 = ctx.bindlessDescriptorSet();
         try (MemoryStack stack = MemoryStack.stackPush()) {
             if (dirtyMask != 0) {
                 int totalDirty = dirtyBufCount + dirtyImgCount;
@@ -242,11 +244,8 @@ public final class EngineGlobalDescriptorSet implements AutoCloseable {
                 VK10.vkUpdateDescriptorSets(device, writes, null);
             }
 
-            LongBuffer pSets = bindlessSet1 != 0L
-                    ? stack.longs(set0, bindlessSet1)
-                    : stack.longs(set0);
             VK10.vkCmdBindDescriptorSets(
-                    cmd, VK10.VK_PIPELINE_BIND_POINT_COMPUTE, pipelineLayout, 0, pSets, null);
+                    cmd, VK10.VK_PIPELINE_BIND_POINT_COMPUTE, pipelineLayout, 0, stack.longs(set0), null);
         }
     }
 

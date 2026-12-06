@@ -40,6 +40,7 @@ public final class ClientAutomationController implements AutomationHostBridge, A
     private final AutomationInstanceLock instanceLock;
     private final VvlErrorTracker vvlTracker;
     private final SteadyFrameCoordinator steadyCoordinator = new SteadyFrameCoordinator();
+    private final WorldPuppetController puppetController;
 
     private IntegratedServer lastStabilizedAutoTestServer;
     private volatile boolean closed;
@@ -78,6 +79,8 @@ public final class ClientAutomationController implements AutomationHostBridge, A
                 bootConfig.javaBuildStamp(), bootConfig.automationEnabled());
         this.vvlTracker = new VvlErrorTracker(
                 gameDir != null ? gameDir.resolve("logs").resolve("latest.log") : null);
+        this.puppetController = new WorldPuppetController(
+                new MinecraftWorldAuthorityAdapter(this.controlController));
     }
 
     /** @return immutable automation boot configuration. */
@@ -93,6 +96,18 @@ public final class ClientAutomationController implements AutomationHostBridge, A
     /** @return VVL and render error tracker. */
     public VvlErrorTracker vvlTracker() {
         return vvlTracker;
+    }
+
+    /** @return singleplayer world puppet &amp; undo rollback controller. */
+    public WorldPuppetController puppetController() {
+        return puppetController;
+    }
+
+    /** Re-asserts zero residual {@code partialTick} motion at world-render entry while Pose Lock is engaged. */
+    public void onBeginWorldRender() {
+        if (!closed) {
+            puppetController.maintainPoseLockTick();
+        }
     }
 
     @Override
@@ -141,6 +156,7 @@ public final class ClientAutomationController implements AutomationHostBridge, A
                 mc.level != null,
                 resolveBlockingScreenClass(mc),
                 hostClientPort.isWindowIconified());
+        puppetController.maintainPoseLockTick();
     }
 
     /**
@@ -232,9 +248,86 @@ public final class ClientAutomationController implements AutomationHostBridge, A
             case ACTION_SHUTDOWN -> handleShutdown();
             case ACTION_AWAIT_STEADY_FRAME -> handleAwaitSteadyFrame(req);
             case ACTION_RELOAD_SHADERS -> handleReloadShaders();
+            case ACTION_POSE -> handlePose(req);
+            case ACTION_COMMAND -> handleCommand(req);
+            case ACTION_WORLD_ACTION -> handleWorldAction(req);
+            case ACTION_ROLLBACK -> handleRollback();
             default -> CompletableFuture.completedFuture(
                     errorResponse("UNSUPPORTED_ACTION", "Unknown automation action: " + action));
         };
+    }
+
+    private CompletableFuture<String> handlePose(JsonObject req) {
+        if (req.has("unlock") && req.get("unlock").getAsBoolean()) {
+            return CompletableFuture.completedFuture(actionOutcomeJson(puppetController.unlockPose()));
+        }
+        PoseLockState.PoseSpec pose = new PoseLockState.PoseSpec(
+                req.has("x") ? req.get("x").getAsDouble() : 0.0,
+                req.has("y") ? req.get("y").getAsDouble() : 64.0,
+                req.has("z") ? req.get("z").getAsDouble() : 0.0,
+                req.has("yaw") ? req.get("yaw").getAsFloat() : 0.0f,
+                req.has("pitch") ? req.get("pitch").getAsFloat() : 0.0f,
+                req.has("fov") && !req.get("fov").isJsonNull() ? req.get("fov").getAsInt() : 70,
+                req.has("cameraType") && !req.get("cameraType").isJsonNull()
+                        ? req.get("cameraType").getAsString() : "FIRST_PERSON",
+                req.has("timeOfDay") && !req.get("timeOfDay").isJsonNull() ? req.get("timeOfDay").getAsLong() : null,
+                req.has("weather") && !req.get("weather").isJsonNull() ? req.get("weather").getAsString() : null,
+                req.has("tickFreeze") && !req.get("tickFreeze").isJsonNull() ? req.get("tickFreeze").getAsBoolean() : null,
+                req.has("frozenElapsedSeconds") && !req.get("frozenElapsedSeconds").isJsonNull()
+                        ? req.get("frozenElapsedSeconds").getAsFloat() : 0.0f);
+        steadyCoordinator.markWorldMutated();
+        return CompletableFuture.completedFuture(actionOutcomeJson(puppetController.applyPoseLock(pose)));
+    }
+
+    private CompletableFuture<String> handleCommand(JsonObject req) {
+        String command = req.has("command") ? req.get("command").getAsString() : "";
+        steadyCoordinator.markWorldMutated();
+        return CompletableFuture.completedFuture(actionOutcomeJson(puppetController.executeServerCommand(command)));
+    }
+
+    private CompletableFuture<String> handleWorldAction(JsonObject req) {
+        String type = req.has("type") ? req.get("type").getAsString() : "";
+        steadyCoordinator.markWorldMutated();
+        WorldPuppetController.ActionOutcome outcome = switch (type) {
+            case "placeBlock" -> puppetController.placeBlock(
+                    req.get("x").getAsInt(), req.get("y").getAsInt(), req.get("z").getAsInt(),
+                    req.get("block").getAsString(),
+                    !req.has("updateNeighbors") || req.get("updateNeighbors").getAsBoolean());
+            case "breakBlock" -> puppetController.breakBlock(
+                    req.get("x").getAsInt(), req.get("y").getAsInt(), req.get("z").getAsInt());
+            case "equipItem" -> puppetController.equipItem(req.get("item").getAsString());
+            case "spawnTestEntity" -> puppetController.spawnTestEntity(
+                    req.get("entity").getAsString(),
+                    req.get("x").getAsDouble(), req.get("y").getAsDouble(), req.get("z").getAsDouble(),
+                    !req.has("noAi") || req.get("noAi").getAsBoolean());
+            case "attackEntity" -> puppetController.attackEntity(req.get("entity").getAsString());
+            default -> WorldPuppetController.ActionOutcome.error(
+                    "UNKNOWN_WORLD_ACTION", "Unsupported worldAction type: " + type);
+        };
+        return CompletableFuture.completedFuture(actionOutcomeJson(outcome));
+    }
+
+    private CompletableFuture<String> handleRollback() {
+        steadyCoordinator.markWorldMutated();
+        WorldPuppetController.RollbackOutcome res = puppetController.rollbackAll();
+        JsonObject out = new JsonObject();
+        out.addProperty("ok", res.ok());
+        out.addProperty("error", res.error());
+        out.addProperty("restoredBlocks", res.summary().restoredBlocks());
+        out.addProperty("removedEntities", res.summary().removedEntities());
+        out.addProperty("restoredInventorySlots", res.summary().restoredInventorySlots());
+        out.addProperty("restoredConfigKeys", res.summary().restoredConfigKeys());
+        out.addProperty("restoredPlayer", res.summary().restoredPlayer());
+        out.addProperty("restoredWorldEnv", res.summary().restoredWorldEnv());
+        return CompletableFuture.completedFuture(out.toString());
+    }
+
+    private static String actionOutcomeJson(WorldPuppetController.ActionOutcome outcome) {
+        JsonObject out = new JsonObject();
+        out.addProperty("ok", outcome.ok());
+        out.addProperty("errorCode", outcome.errorCode());
+        out.addProperty("message", outcome.message());
+        return out.toString();
     }
 
     private CompletableFuture<String> handleShutdown() {

@@ -287,6 +287,12 @@ public final class ClientFrameLifecycleBridge {
                 : AutomationBootConfig.fromSystemProperties().shouldSuppressFocusLossPause();
     }
 
+    /** Returns whether deterministic Pose Lock is currently active (suppressing bobView &amp; mouse deltas). */
+    public static boolean isPoseLockActive() {
+        VoxelCClientRuntime rt = activeRuntime;
+        return rt != null && rt.automationController().puppetController().poseLockState().isLocked();
+    }
+
     /** Auto-creates {@code voxelc_autotest} if missing when QuickPlay boots in automation auto-world mode. */
     public static boolean tryCreateAutoTestWorldIfMissing(Minecraft mc, String worldId) {
         VoxelCClientRuntime rt = activeRuntime;

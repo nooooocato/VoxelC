@@ -193,6 +193,8 @@ public final class VoxelCClientRuntime implements AutoCloseable {
                 this.shaderManager,
                 this.framePipeline,
                 this.hostClientPort);
+        this.framePipeline.setElapsedSecondsFilter(
+                live -> this.automationController.puppetController().poseLockState().resolveElapsedSeconds((float) live));
 
         this.keybinds = registerLiveKeybinds ? VoxelCKeybinds.register() : null;
         if (registerLiveKeybinds) {
@@ -559,6 +561,7 @@ public final class VoxelCClientRuntime implements AutoCloseable {
     /** Handles world render pass entry, recovering any unclosed dynamic capture state from prior aborts. */
     public void onBeginWorldRender() {
         if (!closed) {
+            automationController.onBeginWorldRender();
             framePipeline.onBeginWorldRender();
         }
     }

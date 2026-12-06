@@ -20,4 +20,11 @@ public abstract class MouseHandlerAutomationMixin {
             ci.cancel();
         }
     }
+
+    @Inject(method = "turnPlayer", at = @At("HEAD"), cancellable = true)
+    private void voxelc$suppressMouseRotationDuringPoseLock(double movementTime, CallbackInfo ci) {
+        if (ClientFrameLifecycleBridge.isPoseLockActive()) {
+            ci.cancel();
+        }
+    }
 }

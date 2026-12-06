@@ -113,6 +113,7 @@ public final class ClientFramePipeline implements AutoCloseable {
 
     private long frameIndex;
     private volatile Runnable fallbackReloadHandler;
+    private volatile java.util.function.DoubleUnaryOperator elapsedSecondsFilter;
     private boolean capabilityProbed;
     private boolean closed;
 
@@ -254,6 +255,9 @@ public final class ClientFramePipeline implements AutoCloseable {
      * @param handler callback executed when the block atlas handle changes
      */
     public void setFallbackReloadHandler(Runnable handler) { this.fallbackReloadHandler = Objects.requireNonNull(handler, "handler"); }
+
+    /** Registers an optional filter overriding {@code elapsedSeconds} (used by deterministic Pose Lock). */
+    public void setElapsedSecondsFilter(java.util.function.DoubleUnaryOperator filter) { this.elapsedSecondsFilter = filter; }
 
     /**
      * Copies {@code projection} into {@link FrameContext}'s reusable level projection matrix.
@@ -861,7 +865,9 @@ public final class ClientFramePipeline implements AutoCloseable {
     }
 
     private float computeElapsedSeconds() {
-        return (float) Math.max(0.0, (nanoTimeSupplier.getAsLong() - startNanos) / 1_000_000_000.0);
+        double live = Math.max(0.0, (nanoTimeSupplier.getAsLong() - startNanos) / 1_000_000_000.0);
+        java.util.function.DoubleUnaryOperator filter = elapsedSecondsFilter;
+        return (float) (filter != null ? filter.applyAsDouble(live) : live);
     }
 
     private boolean isSharedInt64AtomicsEnabled() {

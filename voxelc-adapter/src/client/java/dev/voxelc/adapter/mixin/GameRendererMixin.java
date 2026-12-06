@@ -72,6 +72,13 @@ public abstract class GameRendererMixin {
         ClientFrameLifecycleBridge.onEndFirstPersonHand();
     }
 
+    @Inject(method = "bobView", at = @At("HEAD"), cancellable = true)
+    private void voxelc$suppressBobViewDuringPoseLock(CallbackInfo ci) {
+        if (ClientFrameLifecycleBridge.isPoseLockActive()) {
+            ci.cancel();
+        }
+    }
+
     @Inject(method = "resetData", at = @At("HEAD"))
     private void voxelc$onResetData(CallbackInfo ci) {
         ClientFrameLifecycleBridge.onWorldUnload();

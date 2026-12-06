@@ -54,11 +54,11 @@
 - [x] Task: 建立开发期伴生 Mod `voxelc-debug-fabric`，在 `voxelc-adapter` 留极简基础设施 SPI 接缝并确保正式发布 JAR 0 携带 50f1c16
   - [x] 编写失败守卫与单测（`ReleaseJarPurityTest` / `ArchitectureBoundaryGuardTest`）：校验 `voxelc-adapter` 产出 JAR 不含 `dev.voxelc.debug.*` 与 4 个自动化 Mixin；校验 `voxelc-debug-fabric` 零 `com.mojang.renderpearl.backend.vulkan.*` 依赖（严格消费 `adapter` 基础设施）；校验未挂载调试模块时 `RenderpearlResolveBridge` 不强加 `USAGE_COPY_SRC` 且热路径 `0 B` 分配
   - [x] 在 `voxelc-adapter` 暴露极简 `VoxelCDebugExtension` + `VoxelCDebugRuntimeContext`（复用 `ShaderPipelineManager`、`VanillaDepthTransferBridge`、`CrosshairRenderInspector`、`ClientFrameLifecycleBridge`），在 `voxelc-debug-fabric` 落地独立 `fabric.mod.json` + `voxelc-debug.mixins.json` 并迁移全部自动化控制器、操控、靶场、书签、轨迹、`/voxelc` 命令与 `F6` 绑定；配置 `runClientWithAgent` / `runClientVvl` 自动加载 `voxelc-debug-fabric` 而正式打包 0 携带
-- [~] Task: 落地一等多情景系统（维度、生物群系、水下/流体浸没、天气瞬时稳态、状态效果与 `dayTime` 无损回滚）及 8 套标准情景预设
-  - [ ] 编写失败单测（`MultiScenarioAndRollbackTest`、`UndoSnapshotJournalTest`）：验证 `dayTime` 精确捕获与回滚、`/tick freeze` 下 `rainLevel`/`thunderLevel` 立即同步、跨维度（Overworld/Nether/End）传送与切回回滚及 `ReceivingLevelScreen` 等待、`/fillbiome` 生物群系覆写与还原、水下/熔岩/细雪受控流体浸没与 `waterVisionTime` 锁及状态效果（`night_vision`/`darkness` 等）完整回滚、以及 8 套预设情景蓝图
-  - [ ] 升级 `PoseLockState`、`UndoSnapshotJournal`、`WorldPuppetController`、`MinecraftWorldAuthorityAdapter`、`BookmarkStore`、`ScenarioPresetCatalog` 与 `/voxelc scenario <preset>` + `/api/automation/scenario` 路由
-- [ ] Task: Phase Verification & Checkpoint (Refer to `conductor/workflow.md`)
-  - [ ] 运行 `./gradlew repoAtlas build gpuSmoke`、8 模块 `npx jscpd < 3%` 与正式发布 `voxelc.jar` 纯净度核查
+- [x] Task: 落地一等多情景系统（维度、生物群系、水下/流体浸没、天气瞬时稳态、状态效果与 `dayTime` 无损回滚）及 8 套标准情景预设 eced213
+  - [x] 编写失败单测（`MultiScenarioAndRollbackTest`、`UndoSnapshotJournalTest`）：验证 `dayTime` 精确捕获与回滚、`/tick freeze` 下 `rainLevel`/`thunderLevel` 立即同步、跨维度（Overworld/Nether/End）传送与切回回滚及 `ReceivingLevelScreen` 等待、`/fillbiome` 生物群系覆写与还原、水下/熔岩/细雪受控流体浸没与 `waterVisionTime` 锁及状态效果（`night_vision`/`darkness` 等）完整回滚、以及 8 套预设情景蓝图
+  - [x] 升级 `PoseLockState`、`UndoSnapshotJournal`、`WorldPuppetController`、`MinecraftWorldAuthorityAdapter`、`BookmarkStore`、`ScenarioPresetCatalog` 与 `/voxelc scenario <preset>` + `/api/automation/scenario` 路由
+- [~] Task: Phase Verification & Checkpoint (Refer to `conductor/workflow.md`)
+  - [x] 运行 `./gradlew repoAtlas build gpuSmoke`、8 模块 `npx jscpd < 3%` 与正式发布 `voxelc.jar` 纯净度核查
 
 ## Phase 4: 零侵入任意像素 / Tile 全链路 X 光探针（`/api/inspect/pixel`）
 *Goal: 在 `voxelc-debug-core` 与 `voxelc-debug-fabric`（复用 `voxelc-adapter` `CrosshairRenderInspector` 公共格式化底座）落地统一左上角 `(0, 0)` 坐标的任意屏幕像素 GPU 正向解包（含 GPU 同公式 UV 反算）+ 长距离 CPU `ModelBlockRenderer` 射线对账 + Phase 1/2 逆向追凶器。*

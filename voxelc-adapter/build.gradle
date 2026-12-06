@@ -10,9 +10,8 @@ def withAgent = providers.gradleProperty('withAgent').isPresent()
 def withDebugHarness = providers.gradleProperty('withDebugHarness').isPresent()
 def bootApiJar = rootProject.file("voxelc-api/build/libs/voxelc-api-${project.version}.jar").absolutePath
 def agentJarPath = rootProject.file("voxelc-agent/build/libs/voxelc-agent-${project.version}.jar").absolutePath
-def debugCoreJarPath = rootProject.file("voxelc-debug-core/build/libs/voxelc-debug-core-${project.version}.jar").absolutePath
 def debugFabricJarPath = rootProject.file("voxelc-debug-fabric/build/libs/voxelc-debug-fabric-${project.version}.jar").absolutePath
-def addModsDevHarness = "${debugFabricJarPath}${File.pathSeparator}${debugCoreJarPath}"
+def addModsDevHarness = debugFabricJarPath
 def propOrSys = { String dotted, String shortAlias, String fallback ->
     providers.systemProperty(dotted)
             .orElse(providers.gradleProperty(dotted))

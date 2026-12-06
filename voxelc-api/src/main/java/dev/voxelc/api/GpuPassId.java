@@ -3,13 +3,13 @@ package dev.voxelc.api;
 import java.util.List;
 
 /**
- * Single-source cross-module catalog of all 19 GPU profiler pass ordinals shared across
+ * Single-source cross-module catalog of all 20 GPU profiler pass ordinals shared across
  * {@code voxelc-api}, {@code voxelc-core}, {@code voxelc-adapter}, {@code voxelc-agent},
  * and the Web Inspector UI.
  *
- * <p>Ordinals {@code 0..18} match {@link FrameTelemetryRecord#passTimingsMs()} and
+ * <p>Ordinals {@code 0..19} match {@link FrameTelemetryRecord#passTimingsMs()} and
  * {@link FrameTelemetryRecord#measuredPassesMask()} bit positions ({@code 1 << ordinal()}).
- * Sixteen disjoint passes sum into {@code gpuTotalMs}; {@link #HIZ_BUILD} (nested inside Phase 1),
+ * Seventeen disjoint passes sum into {@code gpuTotalMs}; {@link #HIZ_BUILD} (nested inside Phase 1),
  * {@link #FRAME_SPAN} (enclosing World frame), and {@link #HAND_SUBFRAME} (post-span HUD render)
  * are excluded from {@code gpuTotalMs}.
  */
@@ -32,9 +32,10 @@ public enum GpuPassId {
     QUAD_SETUP_GENERAL(true, true, "QsGen", "QUAD_SETUP_GENERAL"),
     POST_PROCESS(false, true, "PostProcess"),
     ENV_SKY_CLOUDS(true, true, "Sky", "ENV_SKY_CLOUDS"),
-    HAND_SUBFRAME(true, false, "Hand", "HAND_SUBFRAME");
+    HAND_SUBFRAME(true, false, "Hand", "HAND_SUBFRAME"),
+    SEED_VANILLA_SOLID(true, true, "SeedVanilla", "SEED_VANILLA_SOLID");
 
-    /** Total number of tracked GPU profiler pass ordinals ({@code 19}). */
+    /** Total number of tracked GPU profiler pass ordinals ({@code 20}). */
     public static final int COUNT = values().length;
 
     private final boolean hasHardwareQueries;

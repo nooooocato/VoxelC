@@ -71,8 +71,9 @@ class LiveGpuCheckScriptTest {
             timings[15] = 0.25; // QUAD_SETUP_GENERAL
             timings[17] = 0.30; // ENV_SKY_CLOUDS
             timings[18] = 0.15; // HAND_SUBFRAME
+            timings[19] = 0.05; // SEED_VANILLA_SOLID
             int measuredMask = (1 << 6) | (1 << 7) | (1 << 9) | (1 << 10)
-                    | (1 << 13) | (1 << 14) | (1 << 15) | (1 << 17) | (1 << 18);
+                    | (1 << 13) | (1 << 14) | (1 << 15) | (1 << 17) | (1 << 18) | (1 << 19);
             FrameTelemetryRecord liveRecord = new FrameTelemetryRecord(
                     42L, DebugViewMode.SHADED, 8.3333, 1.1, measuredMask, timings,
                     new int[FrameTelemetryRecord.DIAGNOSTIC_COUNTER_COUNT],
@@ -133,6 +134,7 @@ class LiveGpuCheckScriptTest {
                 assertTrue(okMd.contains("`RESOLVE`"));
                 assertTrue(okMd.contains("`TRANSFER`"));
                 assertTrue(okMd.contains("`HAND_SUBFRAME`"));
+                assertTrue(okMd.contains("`SEED_VANILLA_SOLID`"));
 
                 // Case B: Regression (RASTER_LARRABEE baseline 0B receives 16B -> 68719476752) -> exit 2
                 store.publishReport(new PipelineExecutableReport(

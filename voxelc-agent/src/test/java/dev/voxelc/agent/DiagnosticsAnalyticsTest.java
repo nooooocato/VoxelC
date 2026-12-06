@@ -100,6 +100,13 @@ class DiagnosticsAnalyticsTest {
                 3L, DebugViewMode.SHADED, 16.0, 1.0, 1 << 17, skyTimings, counters,
                 10.0, 10.5, 1920, 1080, 10, 10, 0L, true, HardwareSnapshot.UNKNOWN);
         assertEquals(BottleneckClassifier.BottleneckKind.GPU_COMPUTE, BottleneckClassifier.classify(skyFrame));
+
+        double[] seedTimings = new double[FrameTelemetryRecord.PASS_COUNT];
+        seedTimings[19] = 6.0; // SEED_VANILLA_SOLID -> bandwidthMs (> 0.55 * 10 && > rasterMs + shadingMs)
+        FrameTelemetryRecord seedFrame = new FrameTelemetryRecord(
+                4L, DebugViewMode.SHADED, 16.0, 1.0, 1 << 19, seedTimings, counters,
+                10.0, 10.5, 1920, 1080, 10, 10, 0L, true, HardwareSnapshot.UNKNOWN);
+        assertEquals(BottleneckClassifier.BottleneckKind.MEMORY_BANDWIDTH, BottleneckClassifier.classify(seedFrame));
     }
 
     @Test

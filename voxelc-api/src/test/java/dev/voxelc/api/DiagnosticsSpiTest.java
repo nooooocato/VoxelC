@@ -374,13 +374,14 @@ class DiagnosticsSpiTest {
             assertEquals(Optional.of("isolated-child-agent"), DiagnosticsSpi.activeProviderId());
             assertTrue(providerAttached.get());
 
-            // 1. ForeignTelemetrySink (with 19-pass, 21-component FrameTelemetryRecord + 18-component HardwareSnapshot)
+            // 1. ForeignTelemetrySink (with 20-pass, 21-component FrameTelemetryRecord + 18-component HardwareSnapshot)
             TelemetrySink sink = DiagnosticsSpi.telemetrySink();
             assertTrue(sink instanceof ForeignTelemetrySink);
             assertTrue(sink.isEnabled());
             double[] timings = new double[FrameTelemetryRecord.PASS_COUNT];
             timings[17] = 0.42;
             timings[18] = 0.19;
+            timings[19] = 0.07;
             int[] counters = new int[FrameTelemetryRecord.DIAGNOSTIC_COUNTER_COUNT];
             counters[4] = 9876;
             HardwareSnapshot hwWithMinmax = new HardwareSnapshot(
@@ -388,7 +389,7 @@ class DiagnosticsSpiTest {
                     128, 32, 49152, 24L << 30, true, true, true, true, true,
                     16, 8, 256, 16, 8);
             FrameTelemetryRecord rec = new FrameTelemetryRecord(
-                    42L, DebugViewMode.SHADED, 8.33, 1.1, (1 << 17) | (1 << 18),
+                    42L, DebugViewMode.SHADED, 8.33, 1.1, (1 << 17) | (1 << 18) | (1 << 19),
                     timings, counters, 2.2, 2.5, 1920, 1080, 64, 128,
                     8192L, 3, 1, 80L, true, hwWithMinmax, 123, 45);
             sink.recordFrame(rec);
@@ -405,9 +406,10 @@ class DiagnosticsSpiTest {
             Object foreignHw = foreignRec.getClass().getMethod("hardwareSnapshot").invoke(foreignRec);
             assertEquals(true, foreignHw.getClass().getMethod("samplerFilterMinmax").invoke(foreignHw));
             double[] foreignTimings = (double[]) foreignRec.getClass().getMethod("passTimingsMs").invoke(foreignRec);
-            assertEquals(19, foreignTimings.length);
+            assertEquals(FrameTelemetryRecord.PASS_COUNT, foreignTimings.length);
             assertEquals(0.42, foreignTimings[17], 1e-9);
             assertEquals(0.19, foreignTimings[18], 1e-9);
+            assertEquals(0.07, foreignTimings[19], 1e-9);
             assertEquals(List.of("sky:1234"), capturedSpans);
             assertEquals(5, capturedCounterDelta.get());
 

@@ -45,7 +45,8 @@ public final class LiveGpuCheck {
             "QUAD_SETUP_GENERAL",
             "POST_PROCESS",
             "ENV_SKY_CLOUDS",
-            "HAND_SUBFRAME"
+            "HAND_SUBFRAME",
+            "SEED_VANILLA_SOLID"
     };
 
     private static final Set<String> KNOWN_DYNAMIC_LOCAL_ARRAY_PASSES = Set.of(

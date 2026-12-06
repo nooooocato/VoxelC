@@ -144,7 +144,7 @@ public final class ProductionRenderGraphBuilder {
         graph.addPass(fromComputePass("seed_vanilla_solid", RenderStageId.GBUFFER_RESOLVE, HookPoint.REPLACE, 5,
                 true, DispatchRule.FullScreen8x8.INSTANCE, ComputePassId.SEED_VANILLA_SOLID,
                 IF_VANILLA_SOLID_SEED, RenderPassSpec.PushConstantBinding.NONE,
-                null, null, List.of()));
+                GpuPassId.SEED_VANILLA_SOLID, null, List.of()));
         graph.addPass(fromComputePass("blit_voxel", RenderStageId.GBUFFER_RESOLVE, HookPoint.REPLACE, 10,
                 true, DispatchRule.FullScreen8x8.INSTANCE, ComputePassId.BLIT_VOXEL,
                 IF_WORLD_SHADED, RenderPassSpec.PushConstantBinding.NONE,

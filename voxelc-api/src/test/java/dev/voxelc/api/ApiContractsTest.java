@@ -45,19 +45,23 @@ class ApiContractsTest {
     }
 
     @Test
-    void gpuPassIdDefinesExactNineteenCanonicalPassesAndTelemetryHelpers() {
-        assertEquals(19, GpuPassId.COUNT);
+    void gpuPassIdDefinesExactTwentyCanonicalPassesAndTelemetryHelpers() {
+        assertEquals(20, GpuPassId.COUNT);
         assertEquals(GpuPassId.COUNT, FrameTelemetryRecord.PASS_COUNT);
         assertEquals(0, GpuPassId.CLEAR.ordinal());
         assertEquals(14, GpuPassId.TRANSFER.ordinal());
         assertEquals(18, GpuPassId.HAND_SUBFRAME.ordinal());
+        assertEquals(19, GpuPassId.SEED_VANILLA_SOLID.ordinal());
         assertFalse(GpuPassId.POST_PROCESS.hasHardwareQueries());
         assertTrue(GpuPassId.TRANSFER.hasHardwareQueries());
+        assertTrue(GpuPassId.SEED_VANILLA_SOLID.hasHardwareQueries());
         assertFalse(GpuPassId.HIZ_BUILD.includedInGpuTotal());
         assertFalse(GpuPassId.FRAME_SPAN.includedInGpuTotal());
         assertFalse(GpuPassId.HAND_SUBFRAME.includedInGpuTotal());
         assertTrue(GpuPassId.ENV_SKY_CLOUDS.includedInGpuTotal());
+        assertTrue(GpuPassId.SEED_VANILLA_SOLID.includedInGpuTotal());
         assertEquals(List.of("RASTER_TRANSLUCENT"), GpuPassId.TRANSLUCENT.shaderPassNames());
+        assertEquals(List.of("SEED_VANILLA_SOLID"), GpuPassId.SEED_VANILLA_SOLID.shaderPassNames());
         for (GpuPassId pass : GpuPassId.values()) {
             assertEquals(1 << pass.ordinal(), pass.bit());
         }

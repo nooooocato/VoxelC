@@ -99,7 +99,8 @@ public final class DetailedF7HudFormatter implements DetailedHudProvider {
                 "[VoxelC|Pass3] Larrabee=" + passStr(r, GpuPassId.RASTER_LARRABEE, active)
                         + " HiZ=" + passStr(r, GpuPassId.HIZ_BUILD, active)
                         + " Phase2=" + passStr(r, GpuPassId.PHASE2, active),
-                "[VoxelC|Pass4] BlitVoxel=" + passStr(r, GpuPassId.BLIT_VOXEL, active)
+                "[VoxelC|Pass4] SeedVanilla=" + passStr(r, GpuPassId.SEED_VANILLA_SOLID, active)
+                        + " BlitVoxel=" + passStr(r, GpuPassId.BLIT_VOXEL, active)
                         + " BlitGeneral=" + passStr(r, GpuPassId.BLIT_GENERAL, active)
                         + " Sky=" + passStr(r, GpuPassId.ENV_SKY_CLOUDS, active)
                         + " DebugBlit=" + passStr(r, GpuPassId.DEBUG_BLIT, active),
@@ -144,7 +145,7 @@ public final class DetailedF7HudFormatter implements DetailedHudProvider {
                 "[VoxelC|Pass0] Clear=n/a QuadSetup=n/a QsGen=n/a QsDyn=n/a",
                 "[VoxelC|Pass2] PrefixSum=n/a Scatter=n/a",
                 "[VoxelC|Pass3] Larrabee=n/a HiZ=n/a Phase2=n/a",
-                "[VoxelC|Pass4] BlitVoxel=n/a BlitGeneral=n/a Sky=n/a DebugBlit=n/a",
+                "[VoxelC|Pass4] SeedVanilla=n/a BlitVoxel=n/a BlitGeneral=n/a Sky=n/a DebugBlit=n/a",
                 "[VoxelC|Pass5] Translucent=n/a Resolve=n/a Hand=n/a",
                 "[VoxelC|Culling] VisSec=n/a Culled=n/a HiZRate=n/a",
                 "[VoxelC|HiZ] Culled=n/a Resurrected=n/a",

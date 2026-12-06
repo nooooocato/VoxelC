@@ -70,6 +70,7 @@ class MetricsJsonAndConfigSchemaTest {
         assertTrue(activeJson.contains("\"samplerFilterMinmax\":true"));
         assertTrue(activeJson.contains("\"passOrdinals\":{\"CLEAR\":0,"));
         assertTrue(activeJson.contains("\"HAND_SUBFRAME\":18"));
+        assertTrue(activeJson.contains("\"SEED_VANILLA_SOLID\":19"));
 
         // Unmeasured occupancy counters [15..19] when rasterCountersAvailable == false
         FrameTelemetryRecord noOccupancy = new FrameTelemetryRecord(

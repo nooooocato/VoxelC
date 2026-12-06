@@ -520,10 +520,11 @@ class RenderGraphProductionPlanTest {
                 VK10.VK_IMAGE_LAYOUT_GENERAL, VK10.VK_IMAGE_LAYOUT_GENERAL,
                 ComputeOutputTarget.ColorPrecision.LDR_RGBA8);
 
-        // 1. Fast path (hasVanillaSolidSeed=false): seed_vanilla_solid skipped, fastClear runs.
+        // 1. Fast path (hasVanillaSolidSeed=false): seed_vanilla_solid skipped (zero timestamp overhead), fastClear runs.
         executor.executeWorld(new RenderGraphExecutor.ExecutionParams(
                 DebugViewMode.SHADED, 64, 16, 0, true, false, true, false, target, false), sink);
         assertFalse(sink.executedPasses().contains("seed_vanilla_solid"));
+        assertFalse(sink.recordedTimestampPasses().contains(GpuPassId.SEED_VANILLA_SOLID));
         assertTrue(sink.fastClearedOutput());
         assertEquals(0, sink.barrierCountBefore("blit_general"));
 
@@ -551,6 +552,8 @@ class RenderGraphProductionPlanTest {
                 sink.imageOldLayoutBefore("seed_vanilla_solid", EngineGraphResource.OUT_DEPTH));
         assertEquals(VK10.VK_IMAGE_LAYOUT_GENERAL,
                 sink.imageNewLayoutBefore("seed_vanilla_solid", EngineGraphResource.OUT_DEPTH));
+        assertTrue(sink.recordedTimestampPasses().contains(GpuPassId.SEED_VANILLA_SOLID),
+                "seed_vanilla_solid must emit GpuPassId.SEED_VANILLA_SOLID timestamps when active");
         assertTrue(sink.barrierCountBefore("blit_voxel") > 0,
                 "blit_voxel must wait for seed_vanilla_solid writes to OUT_COLOR and OUT_DEPTH");
         assertEquals(0, sink.barrierCountBefore("blit_general"),

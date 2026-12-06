@@ -14,6 +14,7 @@ const PASS_SPECS = [
   {index: 4, label: 'Larrabee', color: '#3fb950'},
   {index: 5, label: 'HiZ Build', color: '#d29922'},
   {index: 6, label: 'Phase2 HiZ', color: '#e3b341'},
+  {index: 19, label: 'SeedVanilla', color: '#a371f7'},
   {index: 7, label: 'BlitVoxel', color: '#bc8cff'},
   {index: 8, label: 'BlitGeneral', color: '#d2a8ff'},
   {index: 17, label: 'SkyClouds', color: '#58d1eb'},

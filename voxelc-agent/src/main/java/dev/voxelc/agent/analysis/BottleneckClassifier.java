@@ -2,6 +2,7 @@ package dev.voxelc.agent.analysis;
 
 import dev.voxelc.api.DebugViewMode;
 import dev.voxelc.api.FrameTelemetryRecord;
+import dev.voxelc.api.GpuPassId;
 
 import java.util.Objects;
 
@@ -107,10 +108,11 @@ public final class BottleneckClassifier {
         double debugBlitMs = passOrZero(record, 11);
         double transferMs = passOrZero(record, 14);
         double envSkyCloudsMs = passOrZero(record, 17);
+        double seedVanillaSolidMs = passOrZero(record, GpuPassId.SEED_VANILLA_SOLID.ordinal());
 
         double tileBinningMs = prefixSumMs + scatterMs;
         double shadingMs = blitVoxelMs + blitGeneralMs + debugBlitMs + envSkyCloudsMs;
-        double bandwidthMs = clearMs + shadingMs + resolveMs + transferMs;
+        double bandwidthMs = clearMs + seedVanillaSolidMs + shadingMs + resolveMs + transferMs;
         double rasterMs = quadSetupMs + rasterLarrabeeMs + phase2Ms + translucentMs;
 
         return classify(

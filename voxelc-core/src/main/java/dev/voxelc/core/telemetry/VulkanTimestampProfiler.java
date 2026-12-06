@@ -7,7 +7,7 @@ import java.util.Objects;
 import org.lwjgl.vulkan.VK10;
 
 /**
- * Triple-buffered Vulkan GPU timestamp profiler ({@code 3 frames x 36 queries = 108 queries})
+ * Triple-buffered Vulkan GPU timestamp profiler ({@code 3 frames x 38 queries = 114 queries})
  * driven directly from {@link GpuPassId}, tracking {@code measuredPassesMask} and excluding
  * nested {@link GpuPassId#HIZ_BUILD}, enclosing {@link GpuPassId#FRAME_SPAN}, and post-span
  * {@link GpuPassId#HAND_SUBFRAME} from {@code gpuTotalMs} (Spec Sections 3.3 &amp; 5.3).

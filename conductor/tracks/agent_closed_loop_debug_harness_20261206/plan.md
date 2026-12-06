@@ -33,10 +33,10 @@
 ## Phase 3: `RuntimeResourceStateTracker` 安全冷路径读回、World+Hand 跨阶段抓帧、Phase 1/2 独立采样与双基准多模态 Diff Oracle
 *Goal: 在 `dev.voxelc.core.capture` 落地常态零分配、零 `.slang` 改动、基于 N+3 异步帧完成同步的冷路径抓帧体系，补齐全部缺失 `TRANSFER_SRC` 位，并实现支持安全深度转存与 `2x2` + `8x` 异常特写图的双基准视觉对比 Oracle。*
 
-- [~] Task: 补齐全部 `TRANSFER_SRC` 标志并实现接入 `RuntimeResourceStateTracker` 的 `FrameCaptureCommandSink` 与 N+3 异步 `CaptureSession`
-  - [ ] 编写失败单测与集成测试（`FrameCaptureCommandSinkTest`、`HotPathZeroAllocIntegrationTest`、`ArchitectureBoundaryGuardTest`）：验证未挂起抓帧时热路径严格 `0 B` 堆分配；验证挂起抓帧时通过 `RuntimeResourceStateTracker` 精确读取原 layout/stage/access 并仅经 `VulkanSync2` 发射屏障与恢复；验证 Phase 1 缓冲在 `phase1_tile_scatter` 后、`phase2_transfer` 清零前独立采样；验证跨 `executeWorldFrame` + `executeHandSubFrame` 共享同一 `CaptureSession` 且在 `frameIndex + 3` 安全完成解码并经 `DeferredCloseQueue` 回收 Staging
-  - [ ] 补齐 `EngineGraphResource`、`VmaBufferFactory.STORAGE_USAGE_FLAGS`、`VulkanDynamicQuadRing` 的 `VK_BUFFER_USAGE_TRANSFER_SRC_BIT` 以及 `RenderpearlResolveBridge` 直写 `overlayColorTex`/`overlayDepthTex` 的 `GpuTexture.USAGE_COPY_SRC`；扩展 `RenderGraphCommandSink.onPassBoundary`（或冷路径 capture hook）接入 `RuntimeResourceStateTracker`；在 `dev.voxelc.core.capture` 实现 `FrameCaptureCommandSink`、`CaptureSession` 与按需 Host-Cached Staging 池
-- [ ] Task: 实现三级抓帧产物解码器（`SUMMARY` / `STAGE_STRIP` / `RAW_SLICE`）与 `agent-captures` 环形清理
+- [x] Task: 补齐全部 `TRANSFER_SRC` 标志并实现接入 `RuntimeResourceStateTracker` 的 `FrameCaptureCommandSink` 与 N+3 异步 `CaptureSession` 40a6478
+  - [x] 编写失败单测与集成测试（`FrameCaptureCommandSinkTest`、`HotPathZeroAllocIntegrationTest`、`ArchitectureBoundaryGuardTest`）：验证未挂起抓帧时热路径严格 `0 B` 堆分配；验证挂起抓帧时通过 `RuntimeResourceStateTracker` 精确读取原 layout/stage/access 并仅经 `VulkanSync2` 发射屏障与恢复；验证 Phase 1 缓冲在 `phase1_tile_scatter` 后、`phase2_transfer` 清零前独立采样；验证跨 `executeWorldFrame` + `executeHandSubFrame` 共享同一 `CaptureSession` 且在 `frameIndex + 3` 安全完成解码并经 `DeferredCloseQueue` 回收 Staging
+  - [x] 补齐 `EngineGraphResource`、`VmaBufferFactory.STORAGE_USAGE_FLAGS`、`VulkanDynamicQuadRing` 的 `VK_BUFFER_USAGE_TRANSFER_SRC_BIT` 以及 `RenderpearlResolveBridge` 直写 `overlayColorTex`/`overlayDepthTex` 的 `GpuTexture.USAGE_COPY_SRC`；扩展 `RenderGraphCommandSink.onPassBoundary`（或冷路径 capture hook）接入 `RuntimeResourceStateTracker`；在 `dev.voxelc.core.capture` 实现 `FrameCaptureCommandSink`、`CaptureSession` 与按需 Host-Cached Staging 池
+- [~] Task: 实现三级抓帧产物解码器（`SUMMARY` / `STAGE_STRIP` / `RAW_SLICE`）与 `agent-captures` 环形清理
   - [ ] 编写失败单测与无头 GPU 测试（`VisBufferAndHiZImageDecoderTest`、`CaptureRingRetentionTest`）：验证 `VisBuffer64` 伪彩图与 `depth==0`/NaN 品红深度图、`Hi-Z` 全 Mip 拼图、Phase 1 & Phase 2 分离的 `INDIRECT_ARGS`/`SETUP_COUNT_BUF`/`TILE_TOTAL_COUNTS` 统计 JSON、以及超上限自动清理最旧临时目录（保留黄金基线）
   - [ ] 实现 `PassArtifactDecoder`（JDK `ImageIO`）与 `CaptureDirectoryManager`，并在 `HeadlessVulkanGpuSmokeTest` 增加冷路径抓帧与 N+3 读回 VVL 0 错误验证
 - [ ] Task: 实现双基准视觉与深度对比 Oracle（`Vanilla` & `Golden`）、安全深度转存与 `2x2` + `8x` 局部特写聚类

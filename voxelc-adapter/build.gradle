@@ -9,21 +9,27 @@ base {
 def withAgent = providers.gradleProperty('withAgent').isPresent()
 def bootApiJar = rootProject.file("voxelc-api/build/libs/voxelc-api-${project.version}.jar").absolutePath
 def agentJarPath = rootProject.file("voxelc-agent/build/libs/voxelc-agent-${project.version}.jar").absolutePath
-def liveShaderDir = System.getProperty('voxelc.shaderDir')
-        ?: rootProject.file('voxelc-core/src/main/resources/assets/voxelc/shaders').absolutePath
+def propOrSys = { String dotted, String shortAlias, String fallback ->
+    providers.systemProperty(dotted)
+            .orElse(providers.gradleProperty(dotted))
+            .orElse(providers.gradleProperty(shortAlias))
+            .getOrElse(fallback)
+}
 
-def automationEnabled = Boolean.parseBoolean(
-        System.getProperty('voxelc.automation',
-                providers.gradleProperty('voxelc.automation').getOrElse('false')))
-def explicitWorldName = (System.getProperty('voxelc.world')
-        ?: providers.gradleProperty('voxelc.world').getOrElse('')).trim()
-def autoWorldPropRaw = System.getProperty('voxelc.autoWorld')
-        ?: providers.gradleProperty('voxelc.autoWorld').orNull
+def liveShaderDir = providers.systemProperty('voxelc.shaderDir')
+        .orElse(providers.gradleProperty('voxelc.shaderDir'))
+        .getOrElse(rootProject.file('voxelc-core/src/main/resources/assets/voxelc/shaders').absolutePath)
+
+def automationEnabled = Boolean.parseBoolean(propOrSys('voxelc.automation', 'automation', 'false').trim())
+def explicitWorldName = propOrSys('voxelc.world', 'world', '').trim()
+def autoWorldPropRaw = providers.systemProperty('voxelc.autoWorld')
+        .orElse(providers.gradleProperty('voxelc.autoWorld'))
+        .orElse(providers.gradleProperty('autoWorld'))
+        .orNull
 def autoWorldEnabled = explicitWorldName.isEmpty() && (autoWorldPropRaw != null
-        ? Boolean.parseBoolean(autoWorldPropRaw.toString())
+        ? Boolean.parseBoolean(autoWorldPropRaw.toString().trim())
         : automationEnabled)
-def automationSizeRaw = (System.getProperty('voxelc.automationSize')
-        ?: providers.gradleProperty('voxelc.automationSize').getOrElse('1280x720')).trim()
+def automationSizeRaw = propOrSys('voxelc.automationSize', 'automationSize', '1280x720').trim()
 def sizeParts = automationSizeRaw.toLowerCase().split('x')
 def autoWidth = (sizeParts.length == 2 && sizeParts[0].isInteger()) ? sizeParts[0] : '1280'
 def autoHeight = (sizeParts.length == 2 && sizeParts[1].isInteger()) ? sizeParts[1] : '720'
@@ -48,15 +54,17 @@ def computeMaxJavaSourceMtime = { ->
 def javaBuildStamp = computeMaxJavaSourceMtime()
 
 def applyAutomationRunConfig = { runCfg ->
-    runCfg.vmArgs "-Dvoxelc.javaBuildStamp=${javaBuildStamp}"
+    runCfg.property('voxelc.javaBuildStamp', javaBuildStamp.toString())
     if (automationEnabled) {
-        runCfg.vmArgs '-Dvoxelc.automation=true', "-Dvoxelc.automationSize=${autoWidth}x${autoHeight}"
+        runCfg.property('voxelc.automation', 'true')
+        runCfg.property('voxelc.automationSize', "${autoWidth}x${autoHeight}")
         runCfg.programArgs '--width', autoWidth, '--height', autoHeight
     }
     if (!explicitWorldName.isEmpty()) {
-        runCfg.vmArgs "-Dvoxelc.world=${explicitWorldName}", '-Dvoxelc.autoWorld=false'
+        runCfg.property('voxelc.world', explicitWorldName)
+        runCfg.property('voxelc.autoWorld', 'false')
     } else if (autoWorldEnabled) {
-        runCfg.vmArgs '-Dvoxelc.autoWorld=true'
+        runCfg.property('voxelc.autoWorld', 'true')
     }
     if (!targetQuickPlayWorld.isEmpty()) {
         runCfg.programArgs '--quickPlaySingleplayer', targetQuickPlayWorld
@@ -71,28 +79,26 @@ loom {
             vmArgs '-Xmx8G', '-XX:+IgnoreUnrecognizedVMOptions', '-XX:+AllowEnhancedClassRedefinition',
                     '--enable-native-access=ALL-UNNAMED', '--add-modules=jdk.incubator.vector'
             if (withAgent) {
-                vmArgs "-Dvoxelc.shaderDir=${liveShaderDir}",
-                        "-Xbootclasspath/a:${bootApiJar}", "-javaagent:${agentJarPath}"
+                property('voxelc.shaderDir', liveShaderDir)
+                vmArgs "-Xbootclasspath/a:${bootApiJar}", "-javaagent:${agentJarPath}"
             }
             applyAutomationRunConfig(delegate)
         }
         clientWithAgent {
             inherit client
+            property('voxelc.shaderDir', liveShaderDir)
             vmArgs '-Xmx8G', '-XX:+IgnoreUnrecognizedVMOptions', '-XX:+AllowEnhancedClassRedefinition',
                     '--enable-native-access=ALL-UNNAMED', '--add-modules=jdk.incubator.vector',
-                    "-Dvoxelc.shaderDir=${liveShaderDir}",
                     "-Xbootclasspath/a:${bootApiJar}", "-javaagent:${agentJarPath}"
-            applyAutomationRunConfig(delegate)
         }
         clientVvl {
             inherit clientWithAgent
             environmentVariable 'VK_INSTANCE_LAYERS', 'VK_LAYER_KHRONOS_validation'
+            property('voxelc.shaderDir', liveShaderDir)
+            property('org.lwjgl.util.DebugAllocator', 'true')
             vmArgs '-Xmx8G', '-XX:+IgnoreUnrecognizedVMOptions', '-XX:+AllowEnhancedClassRedefinition',
                     '--enable-native-access=ALL-UNNAMED', '--add-modules=jdk.incubator.vector',
-                    '-Dorg.lwjgl.util.DebugAllocator=true',
-                    "-Dvoxelc.shaderDir=${liveShaderDir}",
                     "-Xbootclasspath/a:${bootApiJar}", "-javaagent:${agentJarPath}"
-            applyAutomationRunConfig(delegate)
         }
     }
 

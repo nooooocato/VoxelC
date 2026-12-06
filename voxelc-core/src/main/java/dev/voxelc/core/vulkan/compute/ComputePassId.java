@@ -1,10 +1,12 @@
 package dev.voxelc.core.vulkan.compute;
 
+import dev.voxelc.core.rendergraph.resource.EngineGraphResource;
+import dev.voxelc.core.rendergraph.resource.ResourceAccessMode;
 import java.util.Map;
 
 /**
- * Declarative table of all VoxelC compute passes and their authoritative Set 0 / Set 1
- * descriptor contracts matching Spec Section 3.4.
+ * Declarative table of all VoxelC compute passes and their authoritative typed
+ * {@link DescriptorPlan} contracts matching Spec Section 3.4.
  */
 public enum ComputePassId {
 
@@ -13,14 +15,14 @@ public enum ComputePassId {
             "clearMain",
             false,
             DescriptorPlan.builder()
-                    .ssbo("uFrame")
-                    .ssbo("visBuffer")
-                    .ssbo("tileCounts")
-                    .ssbo("diagCounters")
-                    .ssbo("setupCountBuf")
-                    .ssbo("indirectArgs")
-                    .ssbo("tileTotalCounts")
-                    .ssbo("occludedQuads")
+                    .ssbo(EngineGraphResource.U_FRAME)
+                    .ssbo(EngineGraphResource.VIS_BUFFER, ResourceAccessMode.WRITE_STORAGE)
+                    .ssbo(EngineGraphResource.TILE_COUNTS, ResourceAccessMode.WRITE_STORAGE)
+                    .ssbo(EngineGraphResource.DIAG_COUNTERS, ResourceAccessMode.WRITE_STORAGE)
+                    .ssbo(EngineGraphResource.SETUP_COUNT_BUF, ResourceAccessMode.WRITE_STORAGE)
+                    .ssbo(EngineGraphResource.INDIRECT_ARGS, ResourceAccessMode.WRITE_STORAGE)
+                    .ssbo(EngineGraphResource.TILE_TOTAL_COUNTS, ResourceAccessMode.WRITE_STORAGE)
+                    .ssbo(EngineGraphResource.OCCLUDED_QUADS, ResourceAccessMode.WRITE_STORAGE)
                     .pushConstants(0)
                     .bindlessSet1(false)
                     .build()
@@ -31,20 +33,20 @@ public enum ComputePassId {
             "quadSetupMain",
             false,
             DescriptorPlan.builder()
-                    .ssbo("uFrame")
-                    .ssbo("sectionMetas")
-                    .ssbo("quads")
-                    .ssbo("sectionOrder")
-                    .ssbo("rasterQuads")
-                    .ssbo("quadTileRects")
-                    .ssbo("setupCountBuf")
-                    .ssbo("tileCounts")
-                    .ssbo("occludedList")
-                    .ssbo("diagCounters")
-                    .ssbo("visBuffer")
-                    .ssbo("tileTotalCounts")
-                    .ssbo("occludedQuads")
-                    .sampler("hiZSampler")
+                    .ssbo(EngineGraphResource.U_FRAME)
+                    .ssbo(EngineGraphResource.SECTION_METAS)
+                    .ssbo(EngineGraphResource.QUADS)
+                    .ssbo(EngineGraphResource.SECTION_ORDER)
+                    .ssbo(EngineGraphResource.RASTER_QUADS, ResourceAccessMode.CONCURRENT_ATOMIC_WRITE)
+                    .ssbo(EngineGraphResource.QUAD_TILE_RECTS, ResourceAccessMode.CONCURRENT_ATOMIC_WRITE)
+                    .ssbo(EngineGraphResource.SETUP_COUNT_BUF, ResourceAccessMode.CONCURRENT_ATOMIC_WRITE)
+                    .ssbo(EngineGraphResource.TILE_COUNTS, ResourceAccessMode.CONCURRENT_ATOMIC_WRITE)
+                    .ssbo(EngineGraphResource.OCCLUDED_LIST, ResourceAccessMode.CONCURRENT_ATOMIC_WRITE)
+                    .ssbo(EngineGraphResource.DIAG_COUNTERS, ResourceAccessMode.CONCURRENT_ATOMIC_WRITE)
+                    .ssbo(EngineGraphResource.VIS_BUFFER, ResourceAccessMode.CONCURRENT_ATOMIC_WRITE)
+                    .ssbo(EngineGraphResource.TILE_TOTAL_COUNTS, ResourceAccessMode.CONCURRENT_ATOMIC_WRITE)
+                    .ssbo(EngineGraphResource.OCCLUDED_QUADS, ResourceAccessMode.CONCURRENT_ATOMIC_WRITE)
+                    .sampler(EngineGraphResource.HIZ_PYRAMID)
                     .pushConstants(0)
                     .bindlessSet1(false)
                     .build()
@@ -55,24 +57,24 @@ public enum ComputePassId {
             "quadSetupGeneralMain",
             false,
             DescriptorPlan.builder()
-                    .ssbo("uFrame")
-                    .ssbo("sectionMetas")
-                    .ssbo("sectionOrder")
-                    .ssbo("rasterQuads")
-                    .ssbo("quadTileRects")
-                    .ssbo("setupCountBuf")
-                    .ssbo("tileCounts")
-                    .ssbo("occludedList")
-                    .ssbo("diagCounters")
-                    .ssbo("staticGeneralQuads")
-                    .ssbo("visBuffer")
-                    .ssbo("tileTotalCounts")
-                    .ssbo("materials")
-                    .ssbo("cutoutAlphaMasks")
-                    .ssbo("occludedQuads")
-                    .ssbo("staticGeneralLodSidecars")
-                    .sampler("hiZSampler")
-                    .sampler("uBlockAtlas")
+                    .ssbo(EngineGraphResource.U_FRAME)
+                    .ssbo(EngineGraphResource.SECTION_METAS)
+                    .ssbo(EngineGraphResource.SECTION_ORDER)
+                    .ssbo(EngineGraphResource.RASTER_QUADS, ResourceAccessMode.CONCURRENT_ATOMIC_WRITE)
+                    .ssbo(EngineGraphResource.QUAD_TILE_RECTS, ResourceAccessMode.CONCURRENT_ATOMIC_WRITE)
+                    .ssbo(EngineGraphResource.SETUP_COUNT_BUF, ResourceAccessMode.CONCURRENT_ATOMIC_WRITE)
+                    .ssbo(EngineGraphResource.TILE_COUNTS, ResourceAccessMode.CONCURRENT_ATOMIC_WRITE)
+                    .ssbo(EngineGraphResource.OCCLUDED_LIST, ResourceAccessMode.CONCURRENT_ATOMIC_WRITE)
+                    .ssbo(EngineGraphResource.DIAG_COUNTERS, ResourceAccessMode.CONCURRENT_ATOMIC_WRITE)
+                    .ssbo(EngineGraphResource.STATIC_GENERAL_QUADS)
+                    .ssbo(EngineGraphResource.VIS_BUFFER, ResourceAccessMode.CONCURRENT_ATOMIC_WRITE)
+                    .ssbo(EngineGraphResource.TILE_TOTAL_COUNTS, ResourceAccessMode.CONCURRENT_ATOMIC_WRITE)
+                    .ssbo(EngineGraphResource.MATERIALS)
+                    .ssbo(EngineGraphResource.CUTOUT_ALPHA_MASKS)
+                    .ssbo(EngineGraphResource.OCCLUDED_QUADS, ResourceAccessMode.CONCURRENT_ATOMIC_WRITE)
+                    .ssbo(EngineGraphResource.STATIC_GENERAL_LOD_SIDECARS)
+                    .sampler(EngineGraphResource.HIZ_PYRAMID)
+                    .sampler(EngineGraphResource.BLOCK_ATLAS)
                     .pushConstants(0)
                     .bindlessSet1(true)
                     .build()
@@ -83,18 +85,18 @@ public enum ComputePassId {
             "quadSetupDynamicMain",
             false,
             DescriptorPlan.builder()
-                    .ssbo("uFrame")
-                    .ssbo("dynamicGeneralQuads")
-                    .ssbo("rasterQuads")
-                    .ssbo("quadTileRects")
-                    .ssbo("setupCountBuf")
-                    .ssbo("tileCounts")
-                    .ssbo("diagCounters")
-                    .ssbo("visBuffer")
-                    .ssbo("tileTotalCounts")
-                    .ssbo("materials")
-                    .ssbo("cutoutAlphaMasks")
-                    .sampler("uBlockAtlas")
+                    .ssbo(EngineGraphResource.U_FRAME)
+                    .ssbo(EngineGraphResource.DYNAMIC_GENERAL_QUADS)
+                    .ssbo(EngineGraphResource.RASTER_QUADS, ResourceAccessMode.CONCURRENT_ATOMIC_WRITE)
+                    .ssbo(EngineGraphResource.QUAD_TILE_RECTS, ResourceAccessMode.CONCURRENT_ATOMIC_WRITE)
+                    .ssbo(EngineGraphResource.SETUP_COUNT_BUF, ResourceAccessMode.CONCURRENT_ATOMIC_WRITE)
+                    .ssbo(EngineGraphResource.TILE_COUNTS, ResourceAccessMode.CONCURRENT_ATOMIC_WRITE)
+                    .ssbo(EngineGraphResource.DIAG_COUNTERS, ResourceAccessMode.CONCURRENT_ATOMIC_WRITE)
+                    .ssbo(EngineGraphResource.VIS_BUFFER, ResourceAccessMode.CONCURRENT_ATOMIC_WRITE)
+                    .ssbo(EngineGraphResource.TILE_TOTAL_COUNTS, ResourceAccessMode.CONCURRENT_ATOMIC_WRITE)
+                    .ssbo(EngineGraphResource.MATERIALS)
+                    .ssbo(EngineGraphResource.CUTOUT_ALPHA_MASKS)
+                    .sampler(EngineGraphResource.BLOCK_ATLAS)
                     .pushConstants(8)
                     .bindlessSet1(true)
                     .build()
@@ -105,17 +107,17 @@ public enum ComputePassId {
             "tilePrefixSumMain",
             false,
             DescriptorPlan.builder()
-                    .ssbo("uFrame")
-                    .ssbo("tileCounts")
-                    .ssbo("tileOffsets")
-                    .ssbo("tileCursors")
-                    .ssbo("activeTileWorkList")
-                    .ssbo("indirectArgs")
-                    .ssbo("diagCounters")
-                    .ssbo("setupCountBuf")
-                    .ssbo("occludedList")
-                    .ssbo("tileTotalCounts")
-                    .ssbo("occludedQuads")
+                    .ssbo(EngineGraphResource.U_FRAME)
+                    .ssbo(EngineGraphResource.TILE_COUNTS)
+                    .ssbo(EngineGraphResource.TILE_OFFSETS, ResourceAccessMode.WRITE_STORAGE)
+                    .ssbo(EngineGraphResource.TILE_CURSORS, ResourceAccessMode.WRITE_STORAGE)
+                    .ssbo(EngineGraphResource.ACTIVE_TILE_WORK_LIST, ResourceAccessMode.WRITE_STORAGE)
+                    .ssbo(EngineGraphResource.INDIRECT_ARGS, ResourceAccessMode.WRITE_STORAGE)
+                    .ssbo(EngineGraphResource.DIAG_COUNTERS, ResourceAccessMode.WRITE_STORAGE)
+                    .ssbo(EngineGraphResource.SETUP_COUNT_BUF)
+                    .ssbo(EngineGraphResource.OCCLUDED_LIST, ResourceAccessMode.READ_WRITE_STORAGE)
+                    .ssbo(EngineGraphResource.TILE_TOTAL_COUNTS)
+                    .ssbo(EngineGraphResource.OCCLUDED_QUADS)
                     .pushConstants(0)
                     .bindlessSet1(false)
                     .build()
@@ -126,11 +128,11 @@ public enum ComputePassId {
             "tileScatterMain",
             false,
             DescriptorPlan.builder()
-                    .ssbo("uFrame")
-                    .ssbo("quadTileRects")
-                    .ssbo("setupCountBuf")
-                    .ssbo("tileCursors")
-                    .ssbo("tileQuadIndices")
+                    .ssbo(EngineGraphResource.U_FRAME)
+                    .ssbo(EngineGraphResource.QUAD_TILE_RECTS)
+                    .ssbo(EngineGraphResource.SETUP_COUNT_BUF)
+                    .ssbo(EngineGraphResource.TILE_CURSORS, ResourceAccessMode.READ_WRITE_STORAGE)
+                    .ssbo(EngineGraphResource.TILE_QUAD_INDICES, ResourceAccessMode.WRITE_STORAGE)
                     .pushConstants(0)
                     .bindlessSet1(false)
                     .build()
@@ -141,14 +143,14 @@ public enum ComputePassId {
             "rasterLarrabeeMain",
             true,
             DescriptorPlan.builder()
-                    .ssbo("uFrame")
-                    .ssbo("rasterQuads")
-                    .ssbo("tileOffsets")
-                    .ssbo("tileCounts")
-                    .ssbo("tileQuadIndices")
-                    .ssbo("activeTileWorkList")
-                    .ssbo("visBuffer")
-                    .ssbo("diagCounters")
+                    .ssbo(EngineGraphResource.U_FRAME)
+                    .ssbo(EngineGraphResource.RASTER_QUADS)
+                    .ssbo(EngineGraphResource.TILE_OFFSETS)
+                    .ssbo(EngineGraphResource.TILE_COUNTS)
+                    .ssbo(EngineGraphResource.TILE_QUAD_INDICES)
+                    .ssbo(EngineGraphResource.ACTIVE_TILE_WORK_LIST)
+                    .ssbo(EngineGraphResource.VIS_BUFFER, ResourceAccessMode.DISJOINT_STORAGE_WRITE)
+                    .ssbo(EngineGraphResource.DIAG_COUNTERS, ResourceAccessMode.CONCURRENT_ATOMIC_WRITE)
                     .pushConstants(0)
                     .bindlessSet1(false)
                     .build()
@@ -159,20 +161,20 @@ public enum ComputePassId {
             "rasterLarrabeeCutoutMain",
             true,
             DescriptorPlan.builder()
-                    .ssbo("uFrame")
-                    .ssbo("rasterQuads")
-                    .ssbo("tileOffsets")
-                    .ssbo("tileCounts")
-                    .ssbo("tileQuadIndices")
-                    .ssbo("activeTileWorkList")
-                    .ssbo("visBuffer")
-                    .ssbo("diagCounters")
-                    .ssbo("sectionMetas")
-                    .ssbo("staticGeneralQuads")
-                    .ssbo("dynamicGeneralQuads")
-                    .ssbo("materials")
-                    .ssbo("cutoutAlphaMasks")
-                    .sampler("uBlockAtlas")
+                    .ssbo(EngineGraphResource.U_FRAME)
+                    .ssbo(EngineGraphResource.RASTER_QUADS)
+                    .ssbo(EngineGraphResource.TILE_OFFSETS)
+                    .ssbo(EngineGraphResource.TILE_COUNTS)
+                    .ssbo(EngineGraphResource.TILE_QUAD_INDICES)
+                    .ssbo(EngineGraphResource.ACTIVE_TILE_WORK_LIST)
+                    .ssbo(EngineGraphResource.VIS_BUFFER, ResourceAccessMode.DISJOINT_STORAGE_WRITE)
+                    .ssbo(EngineGraphResource.DIAG_COUNTERS, ResourceAccessMode.CONCURRENT_ATOMIC_WRITE)
+                    .ssbo(EngineGraphResource.SECTION_METAS)
+                    .ssbo(EngineGraphResource.STATIC_GENERAL_QUADS)
+                    .ssbo(EngineGraphResource.DYNAMIC_GENERAL_QUADS)
+                    .ssbo(EngineGraphResource.MATERIALS)
+                    .ssbo(EngineGraphResource.CUTOUT_ALPHA_MASKS)
+                    .sampler(EngineGraphResource.BLOCK_ATLAS)
                     .pushConstants(0)
                     .bindlessSet1(true)
                     .build()
@@ -183,15 +185,15 @@ public enum ComputePassId {
             "hiZBuildMain",
             false,
             DescriptorPlan.builder()
-                    .ssbo("visBuffer")
-                    .storageImage("srcMip")
-                    .storageImage("dstMip0")
-                    .storageImage("dstMip1")
-                    .storageImage("dstMip2")
-                    .storageImage("dstMip3")
-                    .storageImage("dstMip4")
-                    .storageImage("dstMip5")
-                    .storageImage("dstMip6")
+                    .ssbo(EngineGraphResource.VIS_BUFFER)
+                    .hiZMipStorageImage(DescriptorPlan.SubresourceSlot.HIZ_SRC_MIP, ResourceAccessMode.READ_STORAGE)
+                    .hiZMipStorageImage(DescriptorPlan.SubresourceSlot.HIZ_DST_MIP_0, ResourceAccessMode.WRITE_STORAGE)
+                    .hiZMipStorageImage(DescriptorPlan.SubresourceSlot.HIZ_DST_MIP_1, ResourceAccessMode.WRITE_STORAGE)
+                    .hiZMipStorageImage(DescriptorPlan.SubresourceSlot.HIZ_DST_MIP_2, ResourceAccessMode.WRITE_STORAGE)
+                    .hiZMipStorageImage(DescriptorPlan.SubresourceSlot.HIZ_DST_MIP_3, ResourceAccessMode.WRITE_STORAGE)
+                    .hiZMipStorageImage(DescriptorPlan.SubresourceSlot.HIZ_DST_MIP_4, ResourceAccessMode.WRITE_STORAGE)
+                    .hiZMipStorageImage(DescriptorPlan.SubresourceSlot.HIZ_DST_MIP_5, ResourceAccessMode.WRITE_STORAGE)
+                    .hiZMipStorageImage(DescriptorPlan.SubresourceSlot.HIZ_DST_MIP_6, ResourceAccessMode.WRITE_STORAGE)
                     .pushConstants(24)
                     .bindlessSet1(false)
                     .build()
@@ -202,21 +204,21 @@ public enum ComputePassId {
             "blitVoxelMain",
             false,
             DescriptorPlan.builder()
-                    .ssbo("uFrame")
-                    .ssbo("uShading")
-                    .ssbo("sectionMetas")
-                    .ssbo("quads")
-                    .ssbo("materials")
-                    .ssbo("biomePalettes")
-                    .ssbo("visBuffer")
-                    .ssbo("lightGridWords")
-                    .ssbo("tileTotalCounts")
-                    .ssbo("materialVariants")
-                    .ssbo("dynamicAnimFrames")
-                    .sampler("uBlockAtlas")
-                    .sampler("uLightmap")
-                    .storageImage("uOutColor")
-                    .storageImage("uOutDepth")
+                    .ssbo(EngineGraphResource.U_FRAME)
+                    .ssbo(EngineGraphResource.U_SHADING)
+                    .ssbo(EngineGraphResource.SECTION_METAS)
+                    .ssbo(EngineGraphResource.QUADS)
+                    .ssbo(EngineGraphResource.MATERIALS)
+                    .ssbo(EngineGraphResource.BIOME_PALETTES)
+                    .ssbo(EngineGraphResource.VIS_BUFFER)
+                    .ssbo(EngineGraphResource.LIGHT_GRID_WORDS)
+                    .ssbo(EngineGraphResource.TILE_TOTAL_COUNTS)
+                    .ssbo(EngineGraphResource.MATERIAL_VARIANTS)
+                    .ssbo(EngineGraphResource.DYNAMIC_ANIM_FRAMES)
+                    .sampler(EngineGraphResource.BLOCK_ATLAS)
+                    .sampler(EngineGraphResource.LIGHTMAP)
+                    .storageImage(EngineGraphResource.OUT_COLOR, ResourceAccessMode.DISJOINT_STORAGE_WRITE)
+                    .storageImage(EngineGraphResource.OUT_DEPTH, ResourceAccessMode.DISJOINT_STORAGE_WRITE)
                     .pushConstants(0)
                     .bindlessSet1(true)
                     .build()
@@ -227,21 +229,21 @@ public enum ComputePassId {
             "blitGeneralMain",
             false,
             DescriptorPlan.builder()
-                    .ssbo("uFrame")
-                    .ssbo("uShading")
-                    .ssbo("sectionMetas")
-                    .ssbo("visBuffer")
-                    .ssbo("lightGridWords")
-                    .ssbo("tileTotalCounts")
-                    .ssbo("staticGeneralQuads")
-                    .ssbo("dynamicGeneralQuads")
-                    .ssbo("materials")
-                    .ssbo("dynamicAnimFrames")
-                    .ssbo("staticGeneralLodSidecars")
-                    .sampler("uBlockAtlas")
-                    .sampler("uLightmap")
-                    .storageImage("uOutColor")
-                    .storageImage("uOutDepth")
+                    .ssbo(EngineGraphResource.U_FRAME)
+                    .ssbo(EngineGraphResource.U_SHADING)
+                    .ssbo(EngineGraphResource.SECTION_METAS)
+                    .ssbo(EngineGraphResource.VIS_BUFFER)
+                    .ssbo(EngineGraphResource.LIGHT_GRID_WORDS)
+                    .ssbo(EngineGraphResource.TILE_TOTAL_COUNTS)
+                    .ssbo(EngineGraphResource.STATIC_GENERAL_QUADS)
+                    .ssbo(EngineGraphResource.DYNAMIC_GENERAL_QUADS)
+                    .ssbo(EngineGraphResource.MATERIALS)
+                    .ssbo(EngineGraphResource.DYNAMIC_ANIM_FRAMES)
+                    .ssbo(EngineGraphResource.STATIC_GENERAL_LOD_SIDECARS)
+                    .sampler(EngineGraphResource.BLOCK_ATLAS)
+                    .sampler(EngineGraphResource.LIGHTMAP)
+                    .storageImage(EngineGraphResource.OUT_COLOR, ResourceAccessMode.DISJOINT_STORAGE_WRITE)
+                    .storageImage(EngineGraphResource.OUT_DEPTH, ResourceAccessMode.DISJOINT_STORAGE_WRITE)
                     .pushConstants(0)
                     .bindlessSet1(true)
                     .build()
@@ -252,13 +254,13 @@ public enum ComputePassId {
             "skyAndCloudsMain",
             false,
             DescriptorPlan.builder()
-                    .ssbo("uFrame")
-                    .ssbo("uShading")
-                    .ssbo("uSkyCloud")
-                    .ssbo("tileCounts")
-                    .storageImage("uOutColor")
-                    .storageImage("uOutDepth")
-                    .storageImage("uCloudLayer")
+                    .ssbo(EngineGraphResource.U_FRAME)
+                    .ssbo(EngineGraphResource.U_SHADING)
+                    .ssbo(EngineGraphResource.U_SKY_CLOUD)
+                    .ssbo(EngineGraphResource.TILE_COUNTS)
+                    .storageImage(EngineGraphResource.OUT_COLOR, ResourceAccessMode.READ_WRITE_STORAGE)
+                    .storageImage(EngineGraphResource.OUT_DEPTH, ResourceAccessMode.READ_WRITE_STORAGE)
+                    .storageImage(EngineGraphResource.CLOUD_LAYER, ResourceAccessMode.WRITE_STORAGE)
                     .pushConstants(0)
                     .bindlessSet1(true)
                     .build()
@@ -269,17 +271,17 @@ public enum ComputePassId {
             "debugBlitMain",
             false,
             DescriptorPlan.builder()
-                    .ssbo("uFrame")
-                    .ssbo("sectionMetas")
-                    .ssbo("quads")
-                    .ssbo("visBuffer")
-                    .ssbo("tileTotalCounts")
-                    .ssbo("staticGeneralQuads")
-                    .ssbo("dynamicGeneralQuads")
-                    .ssbo("staticGeneralLodSidecars")
-                    .sampler("hiZSampler")
-                    .storageImage("uOutColor")
-                    .storageImage("uOutDepth")
+                    .ssbo(EngineGraphResource.U_FRAME)
+                    .ssbo(EngineGraphResource.SECTION_METAS)
+                    .ssbo(EngineGraphResource.QUADS)
+                    .ssbo(EngineGraphResource.VIS_BUFFER)
+                    .ssbo(EngineGraphResource.TILE_TOTAL_COUNTS)
+                    .ssbo(EngineGraphResource.STATIC_GENERAL_QUADS)
+                    .ssbo(EngineGraphResource.DYNAMIC_GENERAL_QUADS)
+                    .ssbo(EngineGraphResource.STATIC_GENERAL_LOD_SIDECARS)
+                    .sampler(EngineGraphResource.HIZ_PYRAMID)
+                    .storageImage(EngineGraphResource.OUT_COLOR, ResourceAccessMode.WRITE_STORAGE)
+                    .storageImage(EngineGraphResource.OUT_DEPTH, ResourceAccessMode.WRITE_STORAGE)
                     .pushConstants(0)
                     .bindlessSet1(false)
                     .build()
@@ -290,26 +292,26 @@ public enum ComputePassId {
             "rasterTranslucentMain",
             true,
             DescriptorPlan.builder()
-                    .ssbo("uFrame")
-                    .ssbo("uShading")
-                    .ssbo("rasterQuads")
-                    .ssbo("tileOffsets")
-                    .ssbo("tileCounts")
-                    .ssbo("tileQuadIndices")
-                    .ssbo("activeTileWorkList")
-                    .ssbo("sectionMetas")
-                    .ssbo("staticGeneralQuads")
-                    .ssbo("dynamicGeneralQuads")
-                    .ssbo("lightGridWords")
-                    .ssbo("diagCounters")
-                    .ssbo("materials")
-                    .ssbo("dynamicAnimFrames")
-                    .ssbo("staticGeneralLodSidecars")
-                    .sampler("uBlockAtlas")
-                    .sampler("g_Lightmap")
-                    .storageImage("g_SceneDepth")
-                    .storageImage("g_SceneColor")
-                    .storageImage("g_CloudLayer")
+                    .ssbo(EngineGraphResource.U_FRAME)
+                    .ssbo(EngineGraphResource.U_SHADING)
+                    .ssbo(EngineGraphResource.RASTER_QUADS)
+                    .ssbo(EngineGraphResource.TILE_OFFSETS)
+                    .ssbo(EngineGraphResource.TILE_COUNTS)
+                    .ssbo(EngineGraphResource.TILE_QUAD_INDICES)
+                    .ssbo(EngineGraphResource.ACTIVE_TILE_WORK_LIST)
+                    .ssbo(EngineGraphResource.SECTION_METAS)
+                    .ssbo(EngineGraphResource.STATIC_GENERAL_QUADS)
+                    .ssbo(EngineGraphResource.DYNAMIC_GENERAL_QUADS)
+                    .ssbo(EngineGraphResource.LIGHT_GRID_WORDS)
+                    .ssbo(EngineGraphResource.DIAG_COUNTERS, ResourceAccessMode.CONCURRENT_ATOMIC_WRITE)
+                    .ssbo(EngineGraphResource.MATERIALS)
+                    .ssbo(EngineGraphResource.DYNAMIC_ANIM_FRAMES)
+                    .ssbo(EngineGraphResource.STATIC_GENERAL_LOD_SIDECARS)
+                    .sampler(EngineGraphResource.BLOCK_ATLAS)
+                    .sampler(EngineGraphResource.LIGHTMAP)
+                    .storageImage(EngineGraphResource.OUT_DEPTH, ResourceAccessMode.READ_WRITE_STORAGE)
+                    .storageImage(EngineGraphResource.OUT_COLOR, ResourceAccessMode.READ_WRITE_STORAGE)
+                    .storageImage(EngineGraphResource.CLOUD_LAYER, ResourceAccessMode.READ_STORAGE)
                     .pushConstants(0)
                     .bindlessSet1(true)
                     .build()
@@ -347,47 +349,27 @@ public enum ComputePassId {
         this.compileMacros = Map.copyOf(compileMacros);
     }
 
-    /**
-     * Returns the classpath-relative Slang shader path (e.g. {@code "passes/clear.slang"}).
-     *
-     * @return Slang shader resource path
-     */
+    /** Returns the classpath-relative Slang shader path (e.g. {@code "passes/clear.slang"}). */
     public String shaderPath() {
         return shaderPath;
     }
 
-    /**
-     * Returns the Slang compute entry point function name.
-     *
-     * @return entry point name
-     */
+    /** Returns the Slang compute entry point function name. */
     public String entryPoint() {
         return entryPoint;
     }
 
-    /**
-     * Returns whether this pass requests Wave32 subgroup size control ({@code VK_EXT_subgroup_size_control}).
-     *
-     * @return {@code true} if subgroup size 32 is requested
-     */
+    /** Returns whether this pass requests Wave32 subgroup size control ({@code VK_EXT_subgroup_size_control}). */
     public boolean requireSubgroupSize32() {
         return requireSubgroupSize32;
     }
 
-    /**
-     * Returns the authoritative {@link DescriptorPlan} for this compute pass.
-     *
-     * @return descriptor plan
-     */
+    /** Returns the authoritative {@link DescriptorPlan} for this compute pass. */
     public DescriptorPlan descriptorPlan() {
         return descriptorPlan;
     }
 
-    /**
-     * Returns per-pass Slang compile-time preprocessor macros (e.g. {@code LARRABEE_OPAQUE_ONLY}).
-     *
-     * @return immutable macro map
-     */
+    /** Returns per-pass Slang compile-time preprocessor macros. */
     public Map<String, String> compileMacros() {
         return compileMacros;
     }

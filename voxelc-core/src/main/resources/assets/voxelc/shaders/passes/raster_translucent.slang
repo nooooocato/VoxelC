@@ -15,7 +15,7 @@ import common.debug_shading;
 // Background scene depth is cached thread-privately in registers (2 disjoint pixels/thread).
 // Stage 2 performs warp-hoisted alpha pruning when required (zero LightGrid sampling);
 // back-to-front flush shades at most 4 surviving quads via shadeGeneralQuadPixelCore
-// and reads g_SceneColor lazily only for pixels with translucent hits.
+// and reads uOutColor lazily only for pixels with translucent hits.
 
 [[vk::binding(0, 0)]] StructuredBuffer<FrameUniforms> uFrame;
 [[vk::binding(1, 0)]] StructuredBuffer<ShadingUniforms> uShading;
@@ -33,10 +33,10 @@ import common.debug_shading;
 [[vk::binding(13, 0)]] StructuredBuffer<DynamicAnimFrame> uDynamicAnimFrames;
 [[vk::binding(14, 0)]] StructuredBuffer<StaticGeneralLodSidecar> uStaticGeneralLodSidecars;
 [[vk::binding(15, 0)]] Sampler2D<float4> uBlockAtlas;
-[[vk::binding(16, 0)]] Sampler2D<float4> g_Lightmap;
-[[vk::binding(17, 0)]] RWTexture2D<float> g_SceneDepth;
-[[vk::binding(18, 0)]] RWTexture2D<float4> g_SceneColor;
-[[vk::binding(19, 0)]] RWTexture2D<uint2> g_CloudLayer;
+[[vk::binding(16, 0)]] Sampler2D<float4> uLightmap;
+[[vk::binding(17, 0)]] RWTexture2D<float> uOutDepth;
+[[vk::binding(18, 0)]] RWTexture2D<float4> uOutColor;
+[[vk::binding(19, 0)]] RWTexture2D<uint2> uCloudLayer;
 
 [[vk::binding(0, 1)]] Sampler2D<float4> g_Textures[];
 [[vk::binding(1, 1)]] Sampler2DArray<float4> g_ColorArrays[];
@@ -192,7 +192,7 @@ float4 shadeKBufferQuad(
         gq, uv, duvDx, duvDy, camRelPos, sectionLocalPos, lightGridSlot, isDynamic,
         mode, uFrame[0].timingAndClip.x,
         BufferShadingUniformSource(uShading), uLightGridWords,
-        TranslucentAlbedoSampler(matBinding), g_Lightmap, cutoutLodFlags,
+        TranslucentAlbedoSampler(matBinding), uLightmap, cutoutLodFlags,
         TranslucentOnlyLayerPolicy(), sidecarLodMeta, chainTileSpan,
         decodeFrameLodFocalGain(uFrame[0]),
         (uFrame[0].binAndDebug.z & FRAME_FLAG_NETHER_ENTITY_LIGHT) != 0u);
@@ -261,7 +261,7 @@ void rasterTranslucentMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
         let px = quarterOriginX + lx;
         let py = quarterOriginY + ly;
         let inBounds = px < width && py < height;
-        let bgD = inBounds ? g_SceneDepth[uint2(px, py)] : 0.0;
+        let bgD = inBounds ? uOutDepth[uint2(px, py)] : 0.0;
         if (sbLocal == 0u)
         {
             tileDepth0 = bgD;
@@ -432,14 +432,14 @@ void rasterTranslucentMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
             continue;
         }
         let hasTrans = g_KPrimId[0][quarterIdx] != EMPTY_PRIM_ID;
-        let cloudPacked = cloudLayerActive ? g_CloudLayer[uint2(px, py)] : uint2(0u, 0u);
+        let cloudPacked = cloudLayerActive ? uCloudLayer[uint2(px, py)] : uint2(0u, 0u);
         let hasCloud = cloudPacked.y != 0u;
         if (!hasTrans && !hasCloud)
         {
             continue;
         }
 
-        var accum = g_SceneColor[uint2(px, py)];
+        var accum = uOutColor[uint2(px, py)];
         let initDepth = (sbLocal == 0u) ? tileDepth0 : tileDepth1;
         var frontDepth = initDepth;
         var cloudColorBits = cloudPacked.y;
@@ -470,10 +470,10 @@ void rasterTranslucentMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
         {
             accum = blendSrcOver(accum, unpackUnorm4x8Bits(cloudColorBits));
         }
-        g_SceneColor[uint2(px, py)] = accum;
+        uOutColor[uint2(px, py)] = accum;
         if (frontDepth > initDepth)
         {
-            g_SceneDepth[uint2(px, py)] = frontDepth;
+            uOutDepth[uint2(px, py)] = frontDepth;
         }
     }
 }

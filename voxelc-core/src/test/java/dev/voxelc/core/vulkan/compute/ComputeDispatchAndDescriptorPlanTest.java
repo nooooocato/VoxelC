@@ -1,5 +1,7 @@
 package dev.voxelc.core.vulkan.compute;
 
+import dev.voxelc.core.rendergraph.resource.EngineGraphResource;
+import dev.voxelc.core.rendergraph.resource.ResourceAccessMode;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -12,10 +14,10 @@ class ComputeDispatchAndDescriptorPlanTest {
     @Test
     void enforcesStrictSet0OrderingInBuilderAndPlan() {
         DescriptorPlan plan = DescriptorPlan.builder()
-                .ssbo("buf0")
-                .ssbo("buf1")
-                .sampler("samp0")
-                .storageImage("img0")
+                .ssbo(EngineGraphResource.U_FRAME)
+                .ssbo(EngineGraphResource.VIS_BUFFER, ResourceAccessMode.WRITE_STORAGE)
+                .sampler(EngineGraphResource.HIZ_PYRAMID)
+                .storageImage(EngineGraphResource.OUT_COLOR, ResourceAccessMode.WRITE_STORAGE)
                 .pushConstants(16)
                 .bindlessSet1(true)
                 .build();
@@ -29,13 +31,15 @@ class ComputeDispatchAndDescriptorPlanTest {
 
         // Builder rejects out-of-order declarations
         assertThrows(IllegalStateException.class, () ->
-                DescriptorPlan.builder().sampler("s").ssbo("b")
+                DescriptorPlan.builder().sampler(EngineGraphResource.HIZ_PYRAMID).ssbo(EngineGraphResource.U_FRAME)
         );
         assertThrows(IllegalStateException.class, () ->
-                DescriptorPlan.builder().storageImage("i").sampler("s")
+                DescriptorPlan.builder()
+                        .storageImage(EngineGraphResource.OUT_COLOR, ResourceAccessMode.WRITE_STORAGE)
+                        .sampler(EngineGraphResource.HIZ_PYRAMID)
         );
         assertThrows(IllegalArgumentException.class, () ->
-                DescriptorPlan.builder().ssbo("dup").ssbo("dup")
+                DescriptorPlan.builder().ssbo(EngineGraphResource.U_FRAME).ssbo(EngineGraphResource.U_FRAME)
         );
         assertThrows(IllegalArgumentException.class, () ->
                 DescriptorPlan.builder().pushConstants(6)

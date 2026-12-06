@@ -3,6 +3,7 @@ package dev.voxelc.adapter.render;
 import dev.voxelc.api.DebugViewMode;
 import dev.voxelc.api.DiagnosticsSpi;
 import dev.voxelc.api.FrameTelemetryRecord;
+import dev.voxelc.api.GpuPassId;
 import dev.voxelc.api.HardwareSnapshot;
 import dev.voxelc.core.VoxelCCore;
 import dev.voxelc.core.layout.GpuDiagnosticCountersLayout;
@@ -154,7 +155,7 @@ final class VoxelCGpuTelemetry implements AutoCloseable {
                         cmd,
                         VK10.VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,
                         queryPool,
-                        VulkanTimestampProfiler.startQueryIndex(frameIndex, VulkanTimestampProfiler.Pass.FRAME_SPAN));
+                        VulkanTimestampProfiler.startQueryIndex(frameIndex, GpuPassId.FRAME_SPAN));
             }
         }
 
@@ -178,7 +179,7 @@ final class VoxelCGpuTelemetry implements AutoCloseable {
     void recordPassTimestamp(
             VkCommandBuffer cmd,
             long frameIndex,
-            VulkanTimestampProfiler.Pass pass,
+            GpuPassId pass,
             boolean isStart) {
         if (closed || device == null || timestampProfiler == null || queryPool == 0L
                 || frameIndex < 0L || pass == null || !pass.hasHardwareQueries()) {
@@ -219,8 +220,8 @@ final class VoxelCGpuTelemetry implements AutoCloseable {
                     cmd,
                     VK10.VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT,
                     queryPool,
-                    VulkanTimestampProfiler.endQueryIndex(frameIndex, VulkanTimestampProfiler.Pass.FRAME_SPAN));
-            timestampProfiler.markPassWritten(frameIndex, VulkanTimestampProfiler.Pass.FRAME_SPAN);
+                    VulkanTimestampProfiler.endQueryIndex(frameIndex, GpuPassId.FRAME_SPAN));
+            timestampProfiler.markPassWritten(frameIndex, GpuPassId.FRAME_SPAN);
         }
 
         int slot = CounterReadbackLedger.slotIndex(frameIndex);

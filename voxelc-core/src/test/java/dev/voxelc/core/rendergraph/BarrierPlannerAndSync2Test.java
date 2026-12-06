@@ -1,6 +1,8 @@
 package dev.voxelc.core.rendergraph;
 
 import dev.voxelc.api.RenderStageId;
+import dev.voxelc.core.rendergraph.resource.EngineGraphResource;
+import dev.voxelc.core.rendergraph.resource.ResourceAccessMode;
 import dev.voxelc.testutil.RecordingResourceAllocator;
 import dev.voxelc.testutil.TestRenderPassBuilder;
 import java.util.ArrayList;
@@ -22,8 +24,8 @@ class BarrierPlannerAndSync2Test {
     void coalescesIntraPassDuplicateResourceIntoReadWriteStorage() {
         RenderPassSpec pass = TestRenderPassBuilder.pass("read_and_write_same_res")
                 .stage(RenderStageId.LARRABEE_VBUFFER)
-                .readsStorage(CanonicalResource.VIS_BUFFER)
-                .writesStorage(CanonicalResource.VIS_BUFFER)
+                .readsStorage(EngineGraphResource.VIS_BUFFER)
+                .writesStorage(EngineGraphResource.VIS_BUFFER)
                 .sideEffect(true)
                 .build();
 
@@ -34,11 +36,12 @@ class BarrierPlannerAndSync2Test {
         RenderGraph.CompiledRenderGraph compiled = new RenderGraph()
                 .addPass(pass)
                 .compile(1280, 720);
+        BarrierPlanner.DualBarrierPlans plans = compiled.planStaticBarriers();
 
         // Single pass cold start on a buffer needs 0 barriers (no duplicate intra-pass barrier!).
-        assertEquals(0, compiled.initialPlan().batchForPass("read_and_write_same_res").totalBarrierCount());
+        assertEquals(0, plans.initialPlan().batchForPass("read_and_write_same_res").totalBarrierCount());
         // Steady-state Frame 1+ emits exactly 1 cross-frame WAW/RAW/WAR barrier for vis_buffer.
-        assertEquals(1, compiled.steadyStatePlan().batchForPass("read_and_write_same_res").bufferBarriers().size());
+        assertEquals(1, plans.steadyStatePlan().batchForPass("read_and_write_same_res").bufferBarriers().size());
     }
 
     @Test
@@ -46,32 +49,32 @@ class BarrierPlannerAndSync2Test {
         RenderGraph graph = new RenderGraph()
                 .addPass(TestRenderPassBuilder.pass("write_scene")
                         .stage(RenderStageId.LARRABEE_VBUFFER)
-                        .writesStorage(CanonicalResource.SCENE_COLOR)
-                        .writesStorage(CanonicalResource.VIS_BUFFER)
+                        .writesStorage(EngineGraphResource.OUT_COLOR)
+                        .writesStorage(EngineGraphResource.VIS_BUFFER)
                         .build())
                 .addPass(TestRenderPassBuilder.pass("reader_1")
                         .stage(RenderStageId.DEFERRED_LIGHTING)
-                        .readsSampled(CanonicalResource.SCENE_COLOR)
-                        .readsStorage(CanonicalResource.VIS_BUFFER)
+                        .readsSampled(EngineGraphResource.OUT_COLOR)
+                        .readsStorage(EngineGraphResource.VIS_BUFFER)
                         .sideEffect(true)
                         .build())
                 .addPass(TestRenderPassBuilder.pass("reader_2")
                         .stage(RenderStageId.POST_PROCESS)
-                        .readsSampled(CanonicalResource.SCENE_COLOR)
-                        .readsStorage(CanonicalResource.VIS_BUFFER)
+                        .readsSampled(EngineGraphResource.OUT_COLOR)
+                        .readsStorage(EngineGraphResource.VIS_BUFFER)
                         .sideEffect(true)
                         .build());
 
-        RenderGraph.CompiledRenderGraph compiled = graph.compile(1280, 720);
-        // reader_1 transitions scene_color GENERAL -> SHADER_READ_ONLY_OPTIMAL + RAW on vis_buffer.
-        BarrierBatch r1 = compiled.initialPlan().batchForPass("reader_1");
+        BarrierPlanner.DualBarrierPlans plans = graph.compile(1280, 720).planStaticBarriers();
+        // reader_1 transitions uOutColor GENERAL -> SHADER_READ_ONLY_OPTIMAL + RAW on vis_buffer.
+        BarrierBatch r1 = plans.initialPlan().batchForPass("reader_1");
         assertEquals(1, r1.bufferBarriers().size());
         assertEquals(1, r1.imageBarriers().size());
 
-        // reader_2 performs same-layout RAR on scene_color and RAR on vis_buffer -> 0 barriers!
-        BarrierBatch r2 = compiled.initialPlan().batchForPass("reader_2");
+        // reader_2 performs same-layout RAR on uOutColor and RAR on vis_buffer -> 0 barriers!
+        BarrierBatch r2 = plans.initialPlan().batchForPass("reader_2");
         assertTrue(r2.isEmpty());
-        assertTrue(compiled.steadyStatePlan().batchForPass("reader_2").isEmpty());
+        assertTrue(plans.steadyStatePlan().batchForPass("reader_2").isEmpty());
     }
 
     @Test
@@ -79,20 +82,20 @@ class BarrierPlannerAndSync2Test {
         RenderGraph graph = new RenderGraph()
                 .addPass(TestRenderPassBuilder.pass("cull_read_prev_hiz")
                         .stage(RenderStageId.GEOMETRY_SETUP_BIN)
-                        .readsSampled(CanonicalResource.HIZ_PYRAMID)
-                        .writesStorage(CanonicalResource.VIS_BUFFER)
+                        .readsSampled(EngineGraphResource.HIZ_PYRAMID)
+                        .writesStorage(EngineGraphResource.VIS_BUFFER)
                         .build())
                 .addPass(TestRenderPassBuilder.pass("build_current_hiz")
                         .stage(RenderStageId.LARRABEE_VBUFFER)
-                        .readsStorage(CanonicalResource.VIS_BUFFER)
-                        .writesStorage(CanonicalResource.HIZ_PYRAMID)
+                        .readsStorage(EngineGraphResource.VIS_BUFFER)
+                        .writesStorage(EngineGraphResource.HIZ_PYRAMID)
                         .sideEffect(true)
                         .build());
 
-        RenderGraph.CompiledRenderGraph compiled = graph.compile(1920, 1080);
+        BarrierPlanner.DualBarrierPlans plans = graph.compile(1920, 1080).planStaticBarriers();
 
         // Initial plan (Frame 0): hiz_pyramid transitions from UNDEFINED -> SHADER_READ_ONLY_OPTIMAL.
-        BarrierBatch.ImageBarrier initHiZ = compiled.initialPlan()
+        BarrierBatch.ImageBarrier initHiZ = plans.initialPlan()
                 .batchForPass("cull_read_prev_hiz")
                 .imageBarriers()
                 .getFirst();
@@ -102,7 +105,7 @@ class BarrierPlannerAndSync2Test {
         assertTrue(initHiZ.mipmapped());
 
         // Steady-state plan (Frame 1+): hiz_pyramid preserves end-of-Frame-0 GENERAL layout!
-        BarrierBatch.ImageBarrier steadyHiZ = compiled.steadyStatePlan()
+        BarrierBatch.ImageBarrier steadyHiZ = plans.steadyStatePlan()
                 .batchForPass("cull_read_prev_hiz")
                 .imageBarriers()
                 .getFirst();
@@ -116,17 +119,18 @@ class BarrierPlannerAndSync2Test {
         RenderGraph graph = new RenderGraph()
                 .addPass(TestRenderPassBuilder.pass("write_all")
                         .stage(RenderStageId.LARRABEE_VBUFFER)
-                        .writesStorage(CanonicalResource.VIS_BUFFER)
-                        .writesStorage(CanonicalResource.HIZ_PYRAMID)
+                        .writesStorage(EngineGraphResource.VIS_BUFFER)
+                        .writesStorage(EngineGraphResource.HIZ_PYRAMID)
                         .build())
                 .addPass(TestRenderPassBuilder.pass("read_all")
                         .stage(RenderStageId.POST_PROCESS)
-                        .readsStorage(CanonicalResource.VIS_BUFFER)
-                        .readsSampled(CanonicalResource.HIZ_PYRAMID)
+                        .readsStorage(EngineGraphResource.VIS_BUFFER)
+                        .readsSampled(EngineGraphResource.HIZ_PYRAMID)
                         .sideEffect(true)
                         .build());
 
         RenderGraph.CompiledRenderGraph compiled = graph.compile(1280, 720);
+        BarrierPlanner.DualBarrierPlans plans = compiled.planStaticBarriers();
         RecordingResourceAllocator allocator = new RecordingResourceAllocator();
         try (RenderResourceRegistry registry = new RenderResourceRegistry(allocator)) {
             registry.sync(compiled, 1280, 720);
@@ -150,7 +154,7 @@ class BarrierPlannerAndSync2Test {
                 }
             });
 
-            BarrierBatch readBatch = compiled.initialPlan().batchForPass("read_all");
+            BarrierBatch readBatch = plans.initialPlan().batchForPass("read_all");
             assertTrue(emitter.emit(null, readBatch, registry.asHandleResolver()));
             assertEquals(List.of(1), emittedBufCounts);
             assertEquals(List.of(1), emittedImgCounts);

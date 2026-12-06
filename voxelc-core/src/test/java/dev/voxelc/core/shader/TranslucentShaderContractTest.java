@@ -26,7 +26,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * Contract tests for Phase 2 {@code raster_translucent.slang} shared-memory slimming,
- * on-demand {@code g_SceneColor} reads, uniform-warp homography coalescing, and
+ * on-demand {@code uOutColor} reads, uniform-warp homography coalescing, and
  * {@code TRANSLUCENT_BATCH_SIZE} specialization.
  */
 @Tag("contract")

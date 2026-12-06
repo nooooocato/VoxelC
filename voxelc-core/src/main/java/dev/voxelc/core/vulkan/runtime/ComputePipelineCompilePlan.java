@@ -123,8 +123,11 @@ public record ComputePipelineCompilePlan(
     ) {
         BackendProfile effectiveProfile = clampProfile(requestedProfile, samplerFilterMinmax);
         Map<String, String> macros = buildComputeMacros(hw, useSharedInt64Atomics);
-        SpecializationConstants spec = SpecializationConstants.from(
-                hw, enableCutoutAlphaMask, enableTileLights, enableDiagCounters);
+        SpecializationConstants spec = SpecializationConstants.fromHardware(hw)
+                .enableCutoutAlphaMask(enableCutoutAlphaMask)
+                .enableTileLights(enableTileLights)
+                .enableDiagCounters(enableDiagCounters)
+                .build();
         return new ComputePipelineCompilePlan(effectiveProfile, macros, spec);
     }
 
@@ -138,13 +141,9 @@ public record ComputePipelineCompilePlan(
         if (specializationConstants.enableDiagCounters() == enableDiagCounters) {
             return this;
         }
-        SpecializationConstants updatedSpec = new SpecializationConstants(
-                specializationConstants.heavyTileChunkQuads(),
-                specializationConstants.enableCutoutAlphaMask(),
-                specializationConstants.enableTileLights(),
-                enableDiagCounters,
-                specializationConstants.enableTierATextures(),
-                specializationConstants.enableStaticBindless());
+        SpecializationConstants updatedSpec = specializationConstants.toBuilder()
+                .enableDiagCounters(enableDiagCounters)
+                .build();
         return new ComputePipelineCompilePlan(backendProfile, computeMacros, updatedSpec);
     }
 

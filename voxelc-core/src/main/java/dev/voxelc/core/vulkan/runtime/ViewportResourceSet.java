@@ -4,73 +4,23 @@ import dev.voxelc.core.layout.FrameUniformsLayout;
 import dev.voxelc.core.layout.ShadingUniformsLayout;
 import dev.voxelc.core.layout.SkyAndCloudUniformsLayout;
 import dev.voxelc.core.rendergraph.ComputeOutputTarget;
-import dev.voxelc.core.rendergraph.ViewportSizing;
+import dev.voxelc.core.rendergraph.resource.EngineGraphResource;
+import dev.voxelc.core.rendergraph.resource.ViewportSizing;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Objects;
 import org.lwjgl.vulkan.VK10;
 
 /**
- * Complete per-viewport Vulkan buffer and image set organized into cohesive sub-records.
+ * Per-viewport Vulkan buffer and image set indexed generically by {@link EngineGraphResource#ordinal()}.
  *
- * @param sizing          per-viewport resolution, tile, and buffer byte-size specification
- * @param worldBuffers    intermediate world compute SSBOs and indirect dispatch buffers
- * @param frameRings      triple-buffered world section-order and uniform rings
- * @param skyAndHandRings triple-buffered sky/cloud and first-person hand uniform rings
- * @param images          persistent Hi-Z pyramid and optional internal fallback overlay images
+ * <p>Adding a new {@link EngineGraphResource.StorageClass#VIEWPORT_BUFFER} or
+ * {@link EngineGraphResource.StorageClass#VIEWPORT_IMAGE} automatically participates in allocation,
+ * partial viewport resize, and teardown with zero changes to this class.
  */
-public record ViewportResourceSet(
-        ViewportSizing sizing,
-        WorldComputeBuffers worldBuffers,
-        FrameRings frameRings,
-        SkyAndHandRings skyAndHandRings,
-        ViewportImages images
-) {
+public final class ViewportResourceSet {
 
-    /**
-     * Intermediate world compute SSBOs and indirect dispatch buffers.
-     *
-     * @param visBuffer           tile-subblock-major 64-bit visibility buffer
-     * @param tileCounts          per-tile, per-bin quad counts
-     * @param tileOffsets         exclusive prefix-sum offsets per tile/bin
-     * @param tileCursors         atomic scatter cursors per tile/bin
-     * @param tileTotalCounts     packed per-tile total quad counts and general-quad flag
-     * @param tileQuadIndices     scattered quad work-item indices
-     * @param activeTileWorkList  compacted active tile work items
-     * @param rasterQuads         projected 64B raster quads
-     * @param quadTileRects       per-quad tile bounding rects
-     * @param setupCountBuf       setup counters (voxel, phase-1/2, micro-quad diagnostics)
-     * @param occludedSectionList Phase-1 occluded section slot list
-     * @param occludedQuads       Phase-1 occluded quad index list for Phase-2 resurrection
-     * @param indirectDispatchArgs indirect compute dispatch argument slots
-     * @param diagCounters        80-byte GPU diagnostic counters buffer
-     */
-    public record WorldComputeBuffers(
-            VmaVulkanRuntime.GpuBuffer visBuffer,
-            VmaVulkanRuntime.GpuBuffer tileCounts,
-            VmaVulkanRuntime.GpuBuffer tileOffsets,
-            VmaVulkanRuntime.GpuBuffer tileCursors,
-            VmaVulkanRuntime.GpuBuffer tileTotalCounts,
-            VmaVulkanRuntime.GpuBuffer tileQuadIndices,
-            VmaVulkanRuntime.GpuBuffer activeTileWorkList,
-            VmaVulkanRuntime.GpuBuffer rasterQuads,
-            VmaVulkanRuntime.GpuBuffer quadTileRects,
-            VmaVulkanRuntime.GpuBuffer setupCountBuf,
-            VmaVulkanRuntime.GpuBuffer occludedSectionList,
-            VmaVulkanRuntime.GpuBuffer occludedQuads,
-            VmaVulkanRuntime.GpuBuffer indirectDispatchArgs,
-            VmaVulkanRuntime.GpuBuffer diagCounters
-    ) {
-        public static final WorldComputeBuffers EMPTY = new WorldComputeBuffers(
-                null, null, null, null, null, null, null,
-                null, null, null, null, null, null, null);
-    }
-
-    /**
-     * Triple-buffered world per-frame rings (section order, frame &amp; shading uniforms).
-     *
-     * @param sectionOrderRing    triple-buffered section-order SSBOs
-     * @param frameUniformsRing   triple-buffered {@code FrameUniforms} buffers
-     * @param shadingUniformsRing triple-buffered {@code ShadingUniforms} buffers
-     */
+    /** Triple-buffered world per-frame rings (section order, frame &amp; shading uniforms). */
     public record FrameRings(
             VmaVulkanRuntime.GpuBuffer[] sectionOrderRing,
             VmaVulkanRuntime.GpuBuffer[] frameUniformsRing,
@@ -79,13 +29,7 @@ public record ViewportResourceSet(
         public static final FrameRings EMPTY = new FrameRings(null, null, null);
     }
 
-    /**
-     * Triple-buffered Sky/Clouds and isolated First-Person Hand uniform rings.
-     *
-     * @param skyCloudUniformsRing    triple-buffered {@code SkyAndCloudUniforms} buffers
-     * @param handFrameUniformsRing   triple-buffered hand {@code FrameUniforms} buffers
-     * @param handShadingUniformsRing triple-buffered hand {@code ShadingUniforms} buffers
-     */
+    /** Triple-buffered Sky/Clouds and isolated First-Person Hand uniform rings. */
     public record SkyAndHandRings(
             VmaVulkanRuntime.GpuBuffer[] skyCloudUniformsRing,
             VmaVulkanRuntime.GpuBuffer[] handFrameUniformsRing,
@@ -94,30 +38,89 @@ public record ViewportResourceSet(
         public static final SkyAndHandRings EMPTY = new SkyAndHandRings(null, null, null);
     }
 
-    /**
-     * Per-viewport images (persistent Hi-Z pyramid and optional internal fallback overlay targets).
-     *
-     * @param hizPyramid   persistent mipmapped {@code R32_SFLOAT} Hi-Z depth pyramid
-     * @param overlayColor optional internal fallback {@code RGBA8_UNORM} color image
-     * @param overlayDepth optional internal fallback {@code R32_SFLOAT} depth image
-     */
-    public record ViewportImages(
-            VmaVulkanRuntime.GpuImage hizPyramid,
-            VmaVulkanRuntime.GpuImage cloudLayer,
-            VmaVulkanRuntime.GpuImage overlayColor,
-            VmaVulkanRuntime.GpuImage overlayDepth
+    private final ViewportSizing sizing;
+    private final VmaVulkanRuntime.GpuBuffer[] buffers;
+    private final VmaVulkanRuntime.GpuImage[] images;
+    private final FrameRings frameRings;
+    private final SkyAndHandRings skyAndHandRings;
+
+    private ViewportResourceSet(
+            ViewportSizing sizing,
+            VmaVulkanRuntime.GpuBuffer[] buffers,
+            VmaVulkanRuntime.GpuImage[] images,
+            FrameRings frameRings,
+            SkyAndHandRings skyAndHandRings
     ) {
-        public boolean hasInternalOverlayImages() {
-            return overlayColor != null && overlayDepth != null;
-        }
+        this.sizing = Objects.requireNonNull(sizing, "sizing");
+        this.buffers = Objects.requireNonNull(buffers, "buffers");
+        this.images = Objects.requireNonNull(images, "images");
+        this.frameRings = Objects.requireNonNull(frameRings, "frameRings");
+        this.skyAndHandRings = Objects.requireNonNull(skyAndHandRings, "skyAndHandRings");
     }
 
-    public ViewportResourceSet {
-        Objects.requireNonNull(sizing, "sizing");
-        Objects.requireNonNull(worldBuffers, "worldBuffers");
-        Objects.requireNonNull(frameRings, "frameRings");
-        Objects.requireNonNull(skyAndHandRings, "skyAndHandRings");
-        Objects.requireNonNull(images, "images");
+    /** Creates an empty {@link ViewportResourceSet} for headless unit tests. */
+    public static ViewportResourceSet empty(ViewportSizing sizing) {
+        return new ViewportResourceSet(
+                sizing,
+                new VmaVulkanRuntime.GpuBuffer[EngineGraphResource.COUNT],
+                new VmaVulkanRuntime.GpuImage[EngineGraphResource.COUNT],
+                FrameRings.EMPTY,
+                SkyAndHandRings.EMPTY);
+    }
+
+    /** @return per-viewport resolution, tile, and buffer byte-size specification. */
+    public ViewportSizing sizing() {
+        return sizing;
+    }
+
+    /** Returns the allocated viewport buffer for {@code res}, or {@code null} if not a viewport buffer. */
+    public VmaVulkanRuntime.GpuBuffer buffer(EngineGraphResource res) {
+        return buffers[res.ordinal()];
+    }
+
+    /** Returns the allocated viewport or internal-overlay image for {@code res}, or {@code null} if absent. */
+    public VmaVulkanRuntime.GpuImage image(EngineGraphResource res) {
+        return images[res.ordinal()];
+    }
+
+    /** @return 64-bit visibility buffer. */
+    public VmaVulkanRuntime.GpuBuffer visBuffer() {
+        return buffers[EngineGraphResource.VIS_BUFFER.ordinal()];
+    }
+
+    /** @return 80-byte GPU diagnostic counters buffer. */
+    public VmaVulkanRuntime.GpuBuffer diagCounters() {
+        return buffers[EngineGraphResource.DIAG_COUNTERS.ordinal()];
+    }
+
+    /** @return persistent mipmapped {@code R32_SFLOAT} Hi-Z depth pyramid. */
+    public VmaVulkanRuntime.GpuImage hizPyramid() {
+        return images[EngineGraphResource.HIZ_PYRAMID.ordinal()];
+    }
+
+    /** @return per-pixel cloud layer image. */
+    public VmaVulkanRuntime.GpuImage cloudLayer() {
+        return images[EngineGraphResource.CLOUD_LAYER.ordinal()];
+    }
+
+    /** @return optional internal fallback {@code RGBA8_UNORM} color image. */
+    public VmaVulkanRuntime.GpuImage overlayColor() {
+        return images[EngineGraphResource.OUT_COLOR.ordinal()];
+    }
+
+    /** @return optional internal fallback {@code R32_SFLOAT} depth image. */
+    public VmaVulkanRuntime.GpuImage overlayDepth() {
+        return images[EngineGraphResource.OUT_DEPTH.ordinal()];
+    }
+
+    /** @return triple-buffered world per-frame rings. */
+    public FrameRings frameRings() {
+        return frameRings;
+    }
+
+    /** @return triple-buffered sky/cloud and first-person hand uniform rings. */
+    public SkyAndHandRings skyAndHandRings() {
+        return skyAndHandRings;
     }
 
     /** Returns the default (slot 0) {@code sectionOrder} buffer. */
@@ -173,25 +176,40 @@ public record ViewportResourceSet(
 
     /** Returns whether both lazy internal overlay images have been allocated. */
     public boolean hasInternalOverlayImages() {
-        return images.hasInternalOverlayImages();
+        return overlayColor() != null && overlayDepth() != null;
     }
 
     /** Returns a copy with updated internal overlay images. */
     public ViewportResourceSet withOverlayImages(
             VmaVulkanRuntime.GpuImage newOverlayColor,
             VmaVulkanRuntime.GpuImage newOverlayDepth) {
-        return new ViewportResourceSet(
-                sizing, worldBuffers, frameRings, skyAndHandRings,
-                new ViewportImages(images.hizPyramid(), images.cloudLayer(), newOverlayColor, newOverlayDepth));
+        VmaVulkanRuntime.GpuImage[] nextImages = images.clone();
+        nextImages[EngineGraphResource.OUT_COLOR.ordinal()] = newOverlayColor;
+        nextImages[EngineGraphResource.OUT_DEPTH.ordinal()] = newOverlayDepth;
+        return new ViewportResourceSet(sizing, buffers, nextImages, frameRings, skyAndHandRings);
     }
 
-    ViewportResourceSet withResizedView(
+    /** Returns a snapshot list of all currently allocated non-null images (for deferred retirement). */
+    List<VmaVulkanRuntime.GpuImage> snapshotAllocatedImages() {
+        List<VmaVulkanRuntime.GpuImage> out = new ArrayList<>(4);
+        for (VmaVulkanRuntime.GpuImage img : images) {
+            if (img != null) {
+                out.add(img);
+            }
+        }
+        return out;
+    }
+
+    /** Reallocates all {@link EngineGraphResource.StorageClass#VIEWPORT_IMAGE} entries while reusing SSBOs. */
+    ViewportResourceSet withResizedViewportImages(
+            VmaVulkanRuntime runtime,
             ViewportSizing newSizing,
-            VmaVulkanRuntime.GpuImage newHizPyramid,
-            VmaVulkanRuntime.GpuImage newCloudLayer) {
-        return new ViewportResourceSet(
-                newSizing, worldBuffers, frameRings, skyAndHandRings,
-                new ViewportImages(newHizPyramid, newCloudLayer, null, null));
+            int width,
+            int height,
+            boolean effectiveMinmax) {
+        VmaVulkanRuntime.GpuImage[] nextImages = new VmaVulkanRuntime.GpuImage[EngineGraphResource.COUNT];
+        allocateViewportImages(runtime, newSizing, width, height, effectiveMinmax, nextImages);
+        return new ViewportResourceSet(newSizing, buffers, nextImages, frameRings, skyAndHandRings);
     }
 
     static ViewportResourceSet allocate(
@@ -200,44 +218,47 @@ public record ViewportResourceSet(
             ViewportSizing ssboSizing,
             int width,
             int height,
-            boolean effectiveMinmax,
-            int storageSsboFlags) {
-        int uniformAndSsbo = storageSsboFlags | VK10.VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT;
-        int indirectAndSsbo = storageSsboFlags | VK10.VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT;
-        int transferSrcSsboFlags = storageSsboFlags | VK10.VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
+            boolean effectiveMinmax) {
+        VmaVulkanRuntime.GpuBuffer[] bufs = new VmaVulkanRuntime.GpuBuffer[EngineGraphResource.COUNT];
+        VmaVulkanRuntime.GpuImage[] imgs = new VmaVulkanRuntime.GpuImage[EngineGraphResource.COUNT];
+        for (EngineGraphResource res : EngineGraphResource.values()) {
+            if (res.storageClass() == EngineGraphResource.StorageClass.VIEWPORT_BUFFER) {
+                bufs[res.ordinal()] = runtime.createDeviceBuffer(
+                        res.computeByteSize(ssboSizing), res.vkBufferUsageFlags());
+            }
+        }
+        allocateViewportImages(runtime, viewSizing, width, height, effectiveMinmax, imgs);
 
-        return new ViewportResourceSet(
-                viewSizing,
-                new WorldComputeBuffers(
-                        runtime.createDeviceBuffer(ssboSizing.visBufferBytes(), storageSsboFlags),
-                        runtime.createDeviceBuffer(ssboSizing.tileCountsBytes(), storageSsboFlags),
-                        runtime.createDeviceBuffer(ssboSizing.tileOffsetsBytes(), storageSsboFlags),
-                        runtime.createDeviceBuffer(ssboSizing.tileCursorsBytes(), storageSsboFlags),
-                        runtime.createDeviceBuffer(ssboSizing.tileTotalCountsBytes(), storageSsboFlags),
-                        runtime.createDeviceBuffer(ssboSizing.tileQuadIndicesBytes(), storageSsboFlags),
-                        runtime.createDeviceBuffer(ssboSizing.activeTileWorkListBytes(), storageSsboFlags),
-                        runtime.createDeviceBuffer(ssboSizing.rasterQuadsBytes(), storageSsboFlags),
-                        runtime.createDeviceBuffer(ssboSizing.quadTileRectsBytes(), storageSsboFlags),
-                        runtime.createDeviceBuffer(ssboSizing.setupCountBufBytes(), transferSrcSsboFlags),
-                        runtime.createDeviceBuffer(ssboSizing.occludedSectionListBytes(), storageSsboFlags),
-                        runtime.createDeviceBuffer(ssboSizing.occludedQuadsBytes(), storageSsboFlags),
-                        runtime.createDeviceBuffer(ssboSizing.indirectDispatchArgsBytes(), indirectAndSsbo),
-                        runtime.createDeviceBuffer(ssboSizing.diagCountersBytes(), transferSrcSsboFlags)),
-                new FrameRings(
-                        runtime.createBarPreferredRing(ssboSizing.sectionOrderBytes(), storageSsboFlags),
-                        runtime.createBarPreferredRing(ssboSizing.frameUniformsBytes(), uniformAndSsbo),
-                        runtime.createBarPreferredRing(ssboSizing.shadingUniformsBytes(), uniformAndSsbo)),
-                new SkyAndHandRings(
-                        runtime.createBarPreferredRing(SkyAndCloudUniformsLayout.BYTE_SIZE, uniformAndSsbo),
-                        runtime.createBarPreferredRing(FrameUniformsLayout.BYTE_SIZE, uniformAndSsbo),
-                        runtime.createBarPreferredRing(ShadingUniformsLayout.BYTE_SIZE, uniformAndSsbo)),
-                new ViewportImages(
-                        runtime.createImageWithViews(
-                                VK10.VK_FORMAT_R32_SFLOAT, width, height, viewSizing.hiZMipCount(), effectiveMinmax),
-                        runtime.createImageWithViews(
-                                VK10.VK_FORMAT_R32G32_UINT, width, height, 1, false),
-                        null,
-                        null));
+        int uniformAndSsbo = EngineGraphResource.U_FRAME.vkBufferUsageFlags();
+        int sectionOrderFlags = EngineGraphResource.SECTION_ORDER.vkBufferUsageFlags();
+        FrameRings rings = new FrameRings(
+                runtime.createBarPreferredRing(ssboSizing.sectionOrderBytes(), sectionOrderFlags),
+                runtime.createBarPreferredRing(FrameUniformsLayout.BYTE_SIZE, uniformAndSsbo),
+                runtime.createBarPreferredRing(ShadingUniformsLayout.BYTE_SIZE, uniformAndSsbo));
+        SkyAndHandRings skyHand = new SkyAndHandRings(
+                runtime.createBarPreferredRing(SkyAndCloudUniformsLayout.BYTE_SIZE, uniformAndSsbo),
+                runtime.createBarPreferredRing(FrameUniformsLayout.BYTE_SIZE, uniformAndSsbo),
+                runtime.createBarPreferredRing(ShadingUniformsLayout.BYTE_SIZE, uniformAndSsbo));
+        return new ViewportResourceSet(viewSizing, bufs, imgs, rings, skyHand);
+    }
+
+    private static void allocateViewportImages(
+            VmaVulkanRuntime runtime,
+            ViewportSizing viewSizing,
+            int width,
+            int height,
+            boolean effectiveMinmax,
+            VmaVulkanRuntime.GpuImage[] dstImages) {
+        for (EngineGraphResource res : EngineGraphResource.values()) {
+            if (res.storageClass() == EngineGraphResource.StorageClass.VIEWPORT_IMAGE) {
+                dstImages[res.ordinal()] = runtime.createImageWithViews(
+                        res.defaultFormat(),
+                        width,
+                        height,
+                        res.computeMipCount(viewSizing),
+                        res.supportsMinmax() && effectiveMinmax);
+            }
+        }
     }
 
     /** Creates an internal VMA fallback {@link ComputeOutputTarget} from this viewport resource set. */
@@ -245,10 +266,10 @@ public record ViewportResourceSet(
             boolean imagesInitialized,
             ComputeOutputTarget.ColorPrecision colorPrecision) {
         return ComputeOutputTarget.internalFallback(
-                images.overlayColor().image(),
-                images.overlayColor().fullView(),
-                images.overlayDepth().image(),
-                images.overlayDepth().fullView(),
+                overlayColor().image(),
+                overlayColor().fullView(),
+                overlayDepth().image(),
+                overlayDepth().fullView(),
                 imagesInitialized,
                 colorPrecision);
     }
@@ -257,31 +278,17 @@ public record ViewportResourceSet(
         if (vr == null) {
             return;
         }
-        ViewportImages imgs = vr.images();
-        runtime.destroyImage(imgs.hizPyramid());
-        runtime.destroyImage(imgs.cloudLayer());
-        runtime.destroyImage(imgs.overlayColor());
-        runtime.destroyImage(imgs.overlayDepth());
-        WorldComputeBuffers wb = vr.worldBuffers();
-        runtime.destroyBuffer(wb.visBuffer());
-        runtime.destroyBuffer(wb.tileCounts());
-        runtime.destroyBuffer(wb.tileOffsets());
-        runtime.destroyBuffer(wb.tileCursors());
-        runtime.destroyBuffer(wb.tileTotalCounts());
-        runtime.destroyBuffer(wb.tileQuadIndices());
-        runtime.destroyBuffer(wb.activeTileWorkList());
-        runtime.destroyBuffer(wb.rasterQuads());
-        runtime.destroyBuffer(wb.quadTileRects());
-        runtime.destroyBuffer(wb.setupCountBuf());
-        runtime.destroyBuffer(wb.occludedSectionList());
-        runtime.destroyBuffer(wb.occludedQuads());
-        runtime.destroyBuffer(wb.indirectDispatchArgs());
-        runtime.destroyBuffer(wb.diagCounters());
-        FrameRings fr = vr.frameRings();
+        for (VmaVulkanRuntime.GpuImage img : vr.images) {
+            runtime.destroyImage(img);
+        }
+        for (VmaVulkanRuntime.GpuBuffer buf : vr.buffers) {
+            runtime.destroyBuffer(buf);
+        }
+        FrameRings fr = vr.frameRings;
         destroyBufferRing(runtime, fr.sectionOrderRing());
         destroyBufferRing(runtime, fr.frameUniformsRing());
         destroyBufferRing(runtime, fr.shadingUniformsRing());
-        SkyAndHandRings shr = vr.skyAndHandRings();
+        SkyAndHandRings shr = vr.skyAndHandRings;
         destroyBufferRing(runtime, shr.skyCloudUniformsRing());
         destroyBufferRing(runtime, shr.handFrameUniformsRing());
         destroyBufferRing(runtime, shr.handShadingUniformsRing());

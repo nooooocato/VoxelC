@@ -9,6 +9,7 @@ import dev.voxelc.compiler.api.ShaderStage;
 import dev.voxelc.testutil.SharedTestShaderCompiler;
 import dev.voxelc.compiler.inspect.SpirvInspector;
 import dev.voxelc.core.rendergraph.BarrierBatch;
+import dev.voxelc.core.rendergraph.BarrierPlanner;
 import dev.voxelc.core.rendergraph.ProductionRenderGraphBuilder;
 import dev.voxelc.core.rendergraph.RenderGraph;
 import dev.voxelc.core.rendergraph.RenderPassSpec;
@@ -79,17 +80,19 @@ final class RenderGraphAtlasExporterTest {
                 ProductionRenderGraphBuilder.buildWorldGraph(1920, 1080, false).compile(1920, 1080);
         RenderGraph.CompiledRenderGraph hand =
                 ProductionRenderGraphBuilder.buildHandSubGraph(1920, 1080, false).compile(1920, 1080);
+        BarrierPlanner.DualBarrierPlans worldBarriers = world.planStaticBarriers();
+        BarrierPlanner.DualBarrierPlans handBarriers = hand.planStaticBarriers();
 
         StringBuilder md = new StringBuilder();
         md.append("# RenderGraph Pass DAG & Barriers\n\n");
         md.append("- **World Live Passes**: ").append(world.livePasses().size())
                 .append(" (pruned: ").append(world.prunedPassIds().size())
                 .append(", live resources: ").append(world.liveResources().size()).append(")\n");
-        md.append("- **World Barriers**: initial=").append(world.initialPlan().totalBarrierCount())
-                .append(", steady=").append(world.steadyStatePlan().totalBarrierCount()).append('\n');
+        md.append("- **World Barriers**: initial=").append(worldBarriers.initialPlan().totalBarrierCount())
+                .append(", steady=").append(worldBarriers.steadyStatePlan().totalBarrierCount()).append('\n');
         md.append("- **Hand Live Passes**: ").append(hand.livePasses().size())
-                .append(" (barriers initial=").append(hand.initialPlan().totalBarrierCount())
-                .append(", steady=").append(hand.steadyStatePlan().totalBarrierCount()).append(")\n\n");
+                .append(" (barriers initial=").append(handBarriers.initialPlan().totalBarrierCount())
+                .append(", steady=").append(handBarriers.steadyStatePlan().totalBarrierCount()).append(")\n\n");
 
         md.append("## World RenderGraph Order (`1920x1080`)\n\n```mermaid\nflowchart TD\n");
         List<RenderPassSpec> wPasses = world.livePasses();
@@ -103,12 +106,17 @@ final class RenderGraphAtlasExporterTest {
         }
         md.append("```\n\n");
 
-        appendPassTable(md, "World Passes", world);
-        appendPassTable(md, "First-Person Hand Passes", hand);
+        appendPassTable(md, "World Passes", world, worldBarriers);
+        appendPassTable(md, "First-Person Hand Passes", hand, handBarriers);
         Files.writeString(out, md.toString(), StandardCharsets.UTF_8);
     }
 
-    private static void appendPassTable(StringBuilder md, String title, RenderGraph.CompiledRenderGraph compiled) {
+    private static void appendPassTable(
+            StringBuilder md,
+            String title,
+            RenderGraph.CompiledRenderGraph compiled,
+            BarrierPlanner.DualBarrierPlans barriers
+    ) {
         md.append("## ").append(title).append("\n\n");
         md.append("| # | Pass ID | Stage | ComputePassId | Reads | Writes | Init/Steady Barriers |\n");
         md.append("| :---: | :--- | :--- | :--- | :--- | :--- | :---: |\n");
@@ -117,8 +125,8 @@ final class RenderGraphAtlasExporterTest {
             RenderPassSpec p = passes.get(i);
             String reads = joinResources(p.readUsages());
             String writes = joinResources(p.writeUsages());
-            BarrierBatch init = compiled.initialPlan().batchForPass(p.id());
-            BarrierBatch steady = compiled.steadyStatePlan().batchForPass(p.id());
+            BarrierBatch init = barriers.initialPlan().batchForPass(p.id());
+            BarrierBatch steady = barriers.steadyStatePlan().batchForPass(p.id());
             int ib = init != null ? init.totalBarrierCount() : 0;
             int sb = steady != null ? steady.totalBarrierCount() : 0;
             md.append("| ").append(i + 1)

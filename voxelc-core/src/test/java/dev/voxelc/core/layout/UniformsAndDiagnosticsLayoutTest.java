@@ -39,16 +39,17 @@ class UniformsAndDiagnosticsLayoutTest {
         planes[0] = 1f;
         planes[23] = -5f;
 
-        FrameUniformsLayout.FrameUniforms uniforms = new FrameUniformsLayout.FrameUniforms(
-                mat, planes,
-                10, 4, -8, 16_384,
-                3.5f, 12.25f, 0.0f, 512.0f,
-                1920, 1080, 60, 34,
-                2_097_152, 5, 1, FrameUniformsLayout.MAX_RASTER_QUADS,
-                12.5f, 0.05f, 0.15f, 10_240.0f,
-                1, 8, 1920, 1080,
-                24, 12
-        );
+        FrameUniformsLayout.FrameUniforms uniforms = FrameUniformsLayout.FrameUniforms.builder()
+                .camRelViewProj(mat)
+                .frustumPlanes(planes)
+                .cameraSection(10, 4, -8, 16_384)
+                .cameraFrac(3.5f, 12.25f, 0.0f, 512.0f)
+                .viewport(1920, 1080, 60, 34)
+                .binningAndDebug(2_097_152, 5, 1, FrameUniformsLayout.MAX_RASTER_QUADS)
+                .timingAndClip(12.5f, 0.05f, 0.15f, 10_240.0f)
+                .hiZ(1, 8, 1920, 1080)
+                .microThresholds(24, 12)
+                .build();
 
         ByteBuffer buf = ByteBuffer.allocate(FrameUniformsLayout.BYTE_SIZE).order(ByteOrder.LITTLE_ENDIAN);
         FrameUniformsLayout.writeTo(uniforms, buf, 0);
@@ -75,16 +76,17 @@ class UniformsAndDiagnosticsLayoutTest {
         assertEquals(FrameUniformsLayout.CUTOUT_LOD_FLAG_ENABLE_ALL,
                 FrameUniformsLayout.decodeCutoutLodFlags(lodParams));
 
-        FrameUniformsLayout.FrameUniforms lodUniforms = new FrameUniformsLayout.FrameUniforms(
-                mat, planes,
-                10, 4, -8, 16_384,
-                3.5f, 12.25f, 0.0f, 512.0f,
-                1920, 1080, 60, 34,
-                2_097_152, 5, 1, FrameUniformsLayout.MAX_RASTER_QUADS,
-                12.5f, 0.05f, 0.15f, 10_240.0f,
-                1, 8, 1920, 1080,
-                24, 12, lodDistances, lodParams
-        );
+        FrameUniformsLayout.FrameUniforms lodUniforms = FrameUniformsLayout.FrameUniforms.builder()
+                .camRelViewProj(mat)
+                .frustumPlanes(planes)
+                .cameraSection(10, 4, -8, 16_384)
+                .cameraFrac(3.5f, 12.25f, 0.0f, 512.0f)
+                .viewport(1920, 1080, 60, 34)
+                .binningAndDebug(2_097_152, 5, 1, FrameUniformsLayout.MAX_RASTER_QUADS)
+                .timingAndClip(12.5f, 0.05f, 0.15f, 10_240.0f)
+                .hiZ(1, 8, 1920, 1080)
+                .lodTuning(24, 12, lodDistances, lodParams)
+                .build();
         FrameUniformsLayout.writeTo(lodUniforms, buf, 0);
         assertEquals(lodDistances, buf.getInt(FrameUniformsLayout.OFFSET_TUNING_PARAMS + 8));
         assertEquals(lodParams, buf.getInt(FrameUniformsLayout.OFFSET_TUNING_PARAMS + 12));
@@ -94,26 +96,26 @@ class UniformsAndDiagnosticsLayoutTest {
         assertEquals(2, buf.getInt(FrameUniformsLayout.OFFSET_HIZ_PARAMS));
 
         // Overflow checks
-        assertThrows(IllegalArgumentException.class, () -> new FrameUniformsLayout.FrameUniforms(
-                mat, planes,
-                0, 0, 0, 16_385,
-                0f, 0f, 0f, 256f,
-                1920, 1080, 60, 34,
-                2_097_152, 5, 0, 2_097_152,
-                0f, 0.05f, 0.15f, 4096f,
-                0, 1, 1920, 1080,
-                16, 8
-        ));
-        assertThrows(IllegalArgumentException.class, () -> new FrameUniformsLayout.FrameUniforms(
-                mat, planes,
-                0, 0, 0, 100,
-                0f, 0f, 0f, 256f,
-                1920, 1080, 60, 34,
-                2_097_152, 5, 0, FrameUniformsLayout.MAX_RASTER_QUADS + 1,
-                0f, 0.05f, 0.15f, 4096f,
-                0, 1, 1920, 1080,
-                16, 8
-        ));
+        assertThrows(IllegalArgumentException.class, () -> FrameUniformsLayout.FrameUniforms.builder()
+                .camRelViewProj(mat).frustumPlanes(planes)
+                .cameraSection(0, 0, 0, 16_385)
+                .cameraFrac(0f, 0f, 0f, 256f)
+                .viewport(1920, 1080, 60, 34)
+                .binningAndDebug(2_097_152, 5, 0, 2_097_152)
+                .timingAndClip(0f, 0.05f, 0.15f, 4096f)
+                .hiZ(0, 1, 1920, 1080)
+                .microThresholds(16, 8)
+                .build());
+        assertThrows(IllegalArgumentException.class, () -> FrameUniformsLayout.FrameUniforms.builder()
+                .camRelViewProj(mat).frustumPlanes(planes)
+                .cameraSection(0, 0, 0, 100)
+                .cameraFrac(0f, 0f, 0f, 256f)
+                .viewport(1920, 1080, 60, 34)
+                .binningAndDebug(2_097_152, 5, 0, FrameUniformsLayout.MAX_RASTER_QUADS + 1)
+                .timingAndClip(0f, 0.05f, 0.15f, 4096f)
+                .hiZ(0, 1, 1920, 1080)
+                .microThresholds(16, 8)
+                .build());
     }
 
     @Test

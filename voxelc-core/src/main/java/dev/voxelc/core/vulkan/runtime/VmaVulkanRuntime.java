@@ -7,11 +7,13 @@ import dev.voxelc.core.rendergraph.DeferredCloseQueue;
 import dev.voxelc.core.rendergraph.RenderGraph;
 import dev.voxelc.core.rendergraph.RenderGraphExecutor;
 import dev.voxelc.core.rendergraph.RenderResourceRegistry;
-import dev.voxelc.core.rendergraph.ViewportSizing;
+import dev.voxelc.core.rendergraph.resource.EngineGraphResource;
+import dev.voxelc.core.rendergraph.resource.ViewportSizing;
 import dev.voxelc.core.telemetry.TransferStatsLedger;
 import java.nio.ByteBuffer;
 import java.nio.LongBuffer;
 import java.util.EnumMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import org.lwjgl.PointerBuffer;
@@ -37,9 +39,6 @@ import org.lwjgl.vulkan.VkSamplerReductionModeCreateInfo;
  * and managing per-viewport resources, RenderGraph execution state, and custom target retirement.
  */
 public final class VmaVulkanRuntime implements ArenaPoolBackend, AutoCloseable {
-
-    private static final int STORAGE_SSBO_FLAGS =
-            VK10.VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK10.VK_BUFFER_USAGE_TRANSFER_DST_BIT;
 
     /** Triple-buffered slot count for persistently mapped ReBAR per-frame buffers. */
     public static final int BAR_RING_SLOTS = 3;
@@ -369,22 +368,14 @@ public final class VmaVulkanRuntime implements ArenaPoolBackend, AutoCloseable {
                     && activeHiZSamplerMinmax == effectiveMinmax) {
                 return current;
             }
-            GpuImage oldHiz = current.images().hizPyramid();
-            GpuImage oldCloud = current.images().cloudLayer();
-            GpuImage oldColor = current.images().overlayColor();
-            GpuImage oldDepth = current.images().overlayDepth();
+            List<GpuImage> oldImages = current.snapshotAllocatedImages();
             retiredViewportResources.retire(() -> {
-                destroyImage(oldHiz);
-                destroyImage(oldCloud);
-                destroyImage(oldColor);
-                destroyImage(oldDepth);
+                for (GpuImage img : oldImages) {
+                    destroyImage(img);
+                }
             }, frameIndex);
-            GpuImage newHiz = createImageWithViews(
-                    VK10.VK_FORMAT_R32_SFLOAT, width, height, viewSizing.hiZMipCount(), effectiveMinmax);
-            GpuImage newCloud = createImageWithViews(
-                    VK10.VK_FORMAT_R32G32_UINT, width, height, 1, false);
             activeHiZSamplerMinmax = effectiveMinmax;
-            viewportResources = current.withResizedView(viewSizing, newHiz, newCloud);
+            viewportResources = current.withResizedViewportImages(this, viewSizing, width, height, effectiveMinmax);
             viewportImagesInitialized = false;
             if (renderGraphExecutor != null) {
                 renderGraphExecutor.resetTracker();
@@ -399,7 +390,7 @@ public final class VmaVulkanRuntime implements ArenaPoolBackend, AutoCloseable {
         ViewportSizing ssboSizing = ViewportSizing.compute(
                 decision.ssboWidth(), decision.ssboHeight(), maxSetupQuads, maxIndicesPerBin);
         viewportResources = ViewportResourceSet.allocate(
-                this, viewSizing, ssboSizing, width, height, effectiveMinmax, STORAGE_SSBO_FLAGS);
+                this, viewSizing, ssboSizing, width, height, effectiveMinmax);
         activeHiZSamplerMinmax = effectiveMinmax;
         this.activeSectionOrderSlot = 0;
         viewportImagesInitialized = false;
@@ -421,14 +412,21 @@ public final class VmaVulkanRuntime implements ArenaPoolBackend, AutoCloseable {
         }
         int w = vr.sizing().width();
         int h = vr.sizing().height();
-        GpuImage color = createImageWithViews(VK10.VK_FORMAT_R8G8B8A8_UNORM, w, h, 1, false);
-        GpuImage depth = createImageWithViews(VK10.VK_FORMAT_R32_SFLOAT, w, h, 1, false);
+        GpuImage color = createImageWithViews(EngineGraphResource.OUT_COLOR.defaultFormat(), w, h, 1, false);
+        GpuImage depth = createImageWithViews(EngineGraphResource.OUT_DEPTH.defaultFormat(), w, h, 1, false);
         viewportResources = vr.withOverlayImages(color, depth);
         viewportImagesInitialized = false;
         return viewportResources;
     }
 
-    /** Synchronizes custom Shader Pack RenderGraph targets with 3-frame deferred retirement. */
+    /**
+     * Unwired Shader Pack custom-target reservation slot synchronizing custom RenderGraph targets
+     * (e.g. {@code custom_colortex0..7}) with 3-frame deferred retirement.
+     *
+     * <p>Engine-default World/Hand resources are owned directly by {@link ViewportResourceSet}; this
+     * entry point is intentionally preserved until Shader Pack custom targets are activated (see
+     * {@code conductor/architecture-paradigms.md} Section 5).
+     */
     public RenderResourceRegistry customTargetRegistry(
             RenderGraph.CompiledRenderGraph graph, int width, int height, long frameIndex) {
         ensureOpen();

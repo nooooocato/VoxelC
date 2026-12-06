@@ -1,5 +1,9 @@
 package dev.voxelc.core.rendergraph;
 
+import dev.voxelc.core.rendergraph.resource.EngineGraphResource;
+import dev.voxelc.core.rendergraph.resource.ResourceAccessMode;
+import dev.voxelc.core.rendergraph.resource.ResourceKind;
+import dev.voxelc.core.rendergraph.resource.ResourceSpec;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
@@ -10,28 +14,19 @@ import org.lwjgl.vulkan.VK10;
 import org.lwjgl.vulkan.VK13;
 
 /**
- * Plans dual Vulkan Synchronization2 barrier schedules ({@code initialPlan} for Frame 0 / post-resize
+ * On-demand static Synchronization2 barrier planner ({@code initialPlan} for Frame 0 / post-resize
  * and {@code steadyStatePlan} for Frame 1+ preserving persistent resources such as {@code hiz_pyramid})
  * per Spec Sections 3.5 and 5.2.4.
  */
 public final class BarrierPlanner {
 
-    /**
-     * Ordered list of per-pass {@link BarrierBatch}es for one frame execution.
-     *
-     * @param batches barrier batches aligned 1:1 with compiled live passes
-     */
+    /** Ordered list of per-pass {@link BarrierBatch}es for one frame execution. */
     public record BarrierPlan(List<BarrierBatch> batches) {
         public BarrierPlan {
             batches = List.copyOf(Objects.requireNonNull(batches, "batches"));
         }
 
-        /**
-         * Returns the barrier batch for a given pass ID, if present.
-         *
-         * @param passId pass identifier
-         * @return matching barrier batch, or {@code null} if not found
-         */
+        /** Returns the barrier batch for a given pass ID, if present. */
         public BarrierBatch batchForPass(String passId) {
             Objects.requireNonNull(passId, "passId");
             for (BarrierBatch batch : batches) {
@@ -42,11 +37,7 @@ public final class BarrierPlanner {
             return null;
         }
 
-        /**
-         * Returns total number of buffer + image barriers across all passes in this plan.
-         *
-         * @return total barrier count
-         */
+        /** Returns total number of buffer + image barriers across all passes in this plan. */
         public int totalBarrierCount() {
             int sum = 0;
             for (BarrierBatch batch : batches) {
@@ -56,12 +47,7 @@ public final class BarrierPlanner {
         }
     }
 
-    /**
-     * Pair of barrier plans produced for a compiled RenderGraph.
-     *
-     * @param initialPlan     cold-start / post-resize plan transitioning images from {@code UNDEFINED}
-     * @param steadyStatePlan Frame 1+ plan inheriting end-of-Frame-0 layouts and cross-frame sync
-     */
+    /** Pair of barrier plans produced for a compiled RenderGraph. */
     public record DualBarrierPlans(BarrierPlan initialPlan, BarrierPlan steadyStatePlan) {
         public DualBarrierPlans {
             Objects.requireNonNull(initialPlan, "initialPlan");
@@ -81,14 +67,7 @@ public final class BarrierPlanner {
     private BarrierPlanner() {
     }
 
-    /**
-     * Coalesces duplicate resource usages within a single pass into a single access mode per resource.
-     * Any read+write or distinct-mode combination promotes to {@link ResourceAccessMode#READ_WRITE_STORAGE}
-     * (Spec Section 5.2.4).
-     *
-     * @param usages raw declared usages for one pass
-     * @return ordered map of resource name to coalesced access mode
-     */
+    /** Coalesces duplicate resource usages within a single pass into a single access mode per resource. */
     public static Map<String, ResourceAccessMode> coalescePassUsages(List<ResourceUsage> usages) {
         Objects.requireNonNull(usages, "usages");
         Map<String, ResourceAccessMode> coalesced = new LinkedHashMap<>();
@@ -102,13 +81,13 @@ public final class BarrierPlanner {
         return Collections.unmodifiableMap(coalesced);
     }
 
-    /**
-     * Generates both {@code initialPlan} and {@code steadyStatePlan} for the given ordered live passes.
-     *
-     * @param livePasses    ordered live passes from RenderGraph compilation
-     * @param resourceSpecs map of resource name to {@link ResourceSpec}
-     * @return dual barrier plans
-     */
+    /** Generates both {@code initialPlan} and {@code steadyStatePlan} for {@code compiled}. */
+    public static DualBarrierPlans plan(RenderGraph.CompiledRenderGraph compiled) {
+        Objects.requireNonNull(compiled, "compiled");
+        return plan(compiled.livePasses(), compiled.resourceSpecs());
+    }
+
+    /** Generates both {@code initialPlan} and {@code steadyStatePlan} for the given ordered live passes. */
     public static DualBarrierPlans plan(
             List<RenderPassSpec> livePasses,
             Map<String, ResourceSpec> resourceSpecs
@@ -143,7 +122,7 @@ public final class BarrierPlanner {
                 ResourceSpec spec = resolveSpec(resName, resourceSpecs);
                 ResourceState prev = stateMap.get(resName);
 
-                if (spec.kind() == CanonicalResource.ResourceKind.BUFFER) {
+                if (spec.kind() == ResourceKind.BUFFER) {
                     planBufferBarrier(resName, mode, prev, bufferBarriers);
                     stateMap.put(resName, nextBufferState(prev, mode));
                 } else {
@@ -168,11 +147,9 @@ public final class BarrierPlanner {
             return;
         }
         if (!prev.wasWrite() && !mode.isWrite()) {
-            // RAR on buffer: zero barriers required.
             return;
         }
         if (prev.concurrentWriteMode() != null && prev.concurrentWriteMode() == mode) {
-            // Intentional concurrent atomic / disjoint storage write chain: zero barriers required.
             return;
         }
         long srcAccess = prev.wasWrite() ? prev.accessMask() : 0L;
@@ -209,11 +186,9 @@ public final class BarrierPlanner {
 
         boolean layoutChanged = prev.imageLayout() != targetLayout;
         if (!layoutChanged && !prev.wasWrite() && !mode.isWrite()) {
-            // Same-layout RAR on image: zero barriers required.
             return;
         }
         if (!layoutChanged && prev.concurrentWriteMode() != null && prev.concurrentWriteMode() == mode) {
-            // Same-layout intentional disjoint image write chain (e.g. BLIT_VOXEL -> BLIT_GENERAL).
             return;
         }
 
@@ -292,14 +267,14 @@ public final class BarrierPlanner {
         if (spec != null) {
             return spec;
         }
-        return CanonicalResource.fromName(name)
-                .map(c -> c.toSpec(1, 1))
-                .orElseGet(() -> {
-                    EngineGraphResource engineRes = EngineGraphResource.fromBindingName(name);
-                    if (engineRes != null) {
-                        return engineRes.toSpec(1, 1);
-                    }
-                    throw new IllegalArgumentException("Unknown RenderGraph resource: " + name);
-                });
+        EngineGraphResource engineRes = EngineGraphResource.fromBindingName(name);
+        if (engineRes != null) {
+            return engineRes.toSpec(1, 1);
+        }
+        ResourceSpec customTex = EngineGraphResource.defaultCustomColorTexSpecOrNull(name);
+        if (customTex != null) {
+            return customTex;
+        }
+        throw new IllegalArgumentException("Unknown RenderGraph resource: " + name);
     }
 }

@@ -1,15 +1,14 @@
 package dev.voxelc.core.vulkan.runtime;
 
 import dev.voxelc.api.HardwareSnapshot;
-import org.lwjgl.system.MemoryStack;
-import org.lwjgl.vulkan.VkSpecializationInfo;
-import org.lwjgl.vulkan.VkSpecializationMapEntry;
-
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import org.lwjgl.system.MemoryStack;
+import org.lwjgl.vulkan.VkSpecializationInfo;
+import org.lwjgl.vulkan.VkSpecializationMapEntry;
 
 /**
  * Tier B Vulkan Specialization Constants for scalar compute-pipeline tuning knobs
@@ -17,13 +16,6 @@ import java.util.Map;
  *
  * <p>Allows driver-level constant folding and dead-branch elimination at {@code vkCreateComputePipelines}
  * time without triggering Slang recompilation or invalidating shader cache keys.
- *
- * @param heavyTileChunkQuads   fallback heavy-tile split threshold ({@code constant_id = 0})
- * @param enableCutoutAlphaMask whether 16x16 cutout alpha bitmask fast-path is enabled ({@code constant_id = 1})
- * @param enableTileLights      whether tile-local light culling is enabled ({@code constant_id = 2})
- * @param enableDiagCounters    whether per-pixel/per-subblock hot-loop diagnostic counters are enabled ({@code constant_id = 3})
- * @param enableTierATextures   whether Tier A {@code Sampler2DArray} sampling paths are active ({@code constant_id = 4})
- * @param enableStaticBindless  whether static terrain bindless {@code g_Textures} fallback is active ({@code constant_id = 5})
  */
 public record SpecializationConstants(
         int heavyTileChunkQuads,
@@ -36,21 +28,25 @@ public record SpecializationConstants(
 
     /** {@code [[vk::constant_id(0)]]} for {@code kHeavyTileChunkQuads}. */
     public static final int ID_HEAVY_TILE_CHUNK_QUADS = 0;
-
     /** {@code [[vk::constant_id(1)]]} for {@code kEnableCutoutAlphaMask}. */
     public static final int ID_ENABLE_CUTOUT_ALPHA_MASK = 1;
-
     /** {@code [[vk::constant_id(2)]]} for {@code kEnableTileLights}. */
     public static final int ID_ENABLE_TILE_LIGHTS = 2;
-
     /** {@code [[vk::constant_id(3)]]} for {@code kEnableDiagCounters}. */
     public static final int ID_ENABLE_DIAG_COUNTERS = 3;
-
     /** {@code [[vk::constant_id(4)]]} for {@code kEnableTierATextures}. */
     public static final int ID_ENABLE_TIER_A_TEXTURES = 4;
-
     /** {@code [[vk::constant_id(5)]]} for {@code kEnableStaticBindless}. */
     public static final int ID_ENABLE_STATIC_BINDLESS = 5;
+
+    private static final String[] METADATA_NAMES = {
+            "kHeavyTileChunkQuads",
+            "kEnableCutoutAlphaMask",
+            "kEnableTileLights",
+            "kEnableDiagCounters",
+            "kEnableTierATextures",
+            "kEnableStaticBindless"
+    };
 
     /** Default specialization constants matching {@code common/config.slang} defaults. */
     public static final SpecializationConstants DEFAULT =
@@ -62,135 +58,119 @@ public record SpecializationConstants(
         }
     }
 
-    /**
-     * Convenience constructor defaulting {@code enableDiagCounters}, {@code enableTierATextures},
-     * and {@code enableStaticBindless} to {@code false}.
-     */
-    public SpecializationConstants(
-            int heavyTileChunkQuads,
-            boolean enableCutoutAlphaMask,
-            boolean enableTileLights) {
-        this(heavyTileChunkQuads, enableCutoutAlphaMask, enableTileLights, false, false, false);
+    /** Creates a fluent builder initialized with {@link #DEFAULT} values. */
+    public static Builder builder() {
+        return new Builder(DEFAULT);
     }
 
-    /**
-     * Convenience constructor defaulting {@code enableTierATextures} and {@code enableStaticBindless}
-     * to {@code false}.
-     */
-    public SpecializationConstants(
-            int heavyTileChunkQuads,
-            boolean enableCutoutAlphaMask,
-            boolean enableTileLights,
-            boolean enableDiagCounters) {
-        this(heavyTileChunkQuads, enableCutoutAlphaMask, enableTileLights, enableDiagCounters, false, false);
-    }
-
-    /**
-     * Derives specialization constants from a {@link HardwareSnapshot} and runtime flags,
-     * defaulting {@code enableDiagCounters}, {@code enableTierATextures}, and {@code enableStaticBindless}
-     * to {@code false}.
-     */
-    public static SpecializationConstants from(
-            HardwareSnapshot snapshot,
-            boolean enableCutoutAlphaMask,
-            boolean enableTileLights) {
-        return from(snapshot, enableCutoutAlphaMask, enableTileLights, false, false, false);
-    }
-
-    /**
-     * Derives specialization constants from a {@link HardwareSnapshot} and runtime flags,
-     * defaulting {@code enableTierATextures} and {@code enableStaticBindless} to {@code false}.
-     */
-    public static SpecializationConstants from(
-            HardwareSnapshot snapshot,
-            boolean enableCutoutAlphaMask,
-            boolean enableTileLights,
-            boolean enableDiagCounters) {
-        return from(snapshot, enableCutoutAlphaMask, enableTileLights, enableDiagCounters, false, false);
-    }
-
-    /**
-     * Derives specialization constants from a {@link HardwareSnapshot} and full Tier B toggles.
-     */
-    public static SpecializationConstants from(
-            HardwareSnapshot snapshot,
-            boolean enableCutoutAlphaMask,
-            boolean enableTileLights,
-            boolean enableDiagCounters,
-            boolean enableTierATextures,
-            boolean enableStaticBindless) {
+    /** Creates a fluent builder seeded with {@code snapshot}'s {@code heavyTileChunkQuads}. */
+    public static Builder fromHardware(HardwareSnapshot snapshot) {
         int chunkQuads = snapshot != null && snapshot.heavyTileChunkQuads() > 0
                 ? snapshot.heavyTileChunkQuads()
-                : 256;
-        return new SpecializationConstants(
-                chunkQuads,
-                enableCutoutAlphaMask,
-                enableTileLights,
-                enableDiagCounters,
-                enableTierATextures,
-                enableStaticBindless);
+                : DEFAULT.heavyTileChunkQuads;
+        return builder().heavyTileChunkQuads(chunkQuads);
+    }
+
+    /** Returns a mutable builder pre-populated with this instance's values. */
+    public Builder toBuilder() {
+        return new Builder(this);
+    }
+
+    /** Fluent builder for {@link SpecializationConstants}. */
+    public static final class Builder {
+        private int heavyTileChunkQuads;
+        private boolean enableCutoutAlphaMask;
+        private boolean enableTileLights;
+        private boolean enableDiagCounters;
+        private boolean enableTierATextures;
+        private boolean enableStaticBindless;
+
+        private Builder(SpecializationConstants base) {
+            this.heavyTileChunkQuads = base.heavyTileChunkQuads;
+            this.enableCutoutAlphaMask = base.enableCutoutAlphaMask;
+            this.enableTileLights = base.enableTileLights;
+            this.enableDiagCounters = base.enableDiagCounters;
+            this.enableTierATextures = base.enableTierATextures;
+            this.enableStaticBindless = base.enableStaticBindless;
+        }
+
+        public Builder heavyTileChunkQuads(int value) {
+            this.heavyTileChunkQuads = value;
+            return this;
+        }
+
+        public Builder enableCutoutAlphaMask(boolean value) {
+            this.enableCutoutAlphaMask = value;
+            return this;
+        }
+
+        public Builder enableTileLights(boolean value) {
+            this.enableTileLights = value;
+            return this;
+        }
+
+        public Builder enableDiagCounters(boolean value) {
+            this.enableDiagCounters = value;
+            return this;
+        }
+
+        public Builder enableTierATextures(boolean value) {
+            this.enableTierATextures = value;
+            return this;
+        }
+
+        public Builder enableStaticBindless(boolean value) {
+            this.enableStaticBindless = value;
+            return this;
+        }
+
+        public SpecializationConstants build() {
+            return new SpecializationConstants(
+                    heavyTileChunkQuads,
+                    enableCutoutAlphaMask,
+                    enableTileLights,
+                    enableDiagCounters,
+                    enableTierATextures,
+                    enableStaticBindless);
+        }
+    }
+
+    private int[] toIntValues() {
+        return new int[] {
+                heavyTileChunkQuads,
+                enableCutoutAlphaMask ? 1 : 0,
+                enableTileLights ? 1 : 0,
+                enableDiagCounters ? 1 : 0,
+                enableTierATextures ? 1 : 0,
+                enableStaticBindless ? 1 : 0
+        };
     }
 
     /**
      * Allocates and populates a {@link VkSpecializationInfo} on {@code stack} for
      * {@code VkPipelineShaderStageCreateInfo.pSpecializationInfo(...)}.
-     *
-     * @param stack active LWJGL {@link MemoryStack}
-     * @return populated {@link VkSpecializationInfo}
      */
     public VkSpecializationInfo toVkSpecializationInfo(MemoryStack stack) {
-        VkSpecializationMapEntry.Buffer entries = VkSpecializationMapEntry.calloc(6, stack);
-        entries.get(0)
-                .constantID(ID_HEAVY_TILE_CHUNK_QUADS)
-                .offset(0)
-                .size(Integer.BYTES);
-        entries.get(1)
-                .constantID(ID_ENABLE_CUTOUT_ALPHA_MASK)
-                .offset(Integer.BYTES)
-                .size(Integer.BYTES);
-        entries.get(2)
-                .constantID(ID_ENABLE_TILE_LIGHTS)
-                .offset(Integer.BYTES * 2)
-                .size(Integer.BYTES);
-        entries.get(3)
-                .constantID(ID_ENABLE_DIAG_COUNTERS)
-                .offset(Integer.BYTES * 3)
-                .size(Integer.BYTES);
-        entries.get(4)
-                .constantID(ID_ENABLE_TIER_A_TEXTURES)
-                .offset(Integer.BYTES * 4)
-                .size(Integer.BYTES);
-        entries.get(5)
-                .constantID(ID_ENABLE_STATIC_BINDLESS)
-                .offset(Integer.BYTES * 5)
-                .size(Integer.BYTES);
-
-        ByteBuffer data = stack.malloc(Integer.BYTES * 6).order(ByteOrder.LITTLE_ENDIAN);
-        data.putInt(0, heavyTileChunkQuads);
-        data.putInt(Integer.BYTES, enableCutoutAlphaMask ? 1 : 0);
-        data.putInt(Integer.BYTES * 2, enableTileLights ? 1 : 0);
-        data.putInt(Integer.BYTES * 3, enableDiagCounters ? 1 : 0);
-        data.putInt(Integer.BYTES * 4, enableTierATextures ? 1 : 0);
-        data.putInt(Integer.BYTES * 5, enableStaticBindless ? 1 : 0);
-
+        int[] values = toIntValues();
+        VkSpecializationMapEntry.Buffer entries = VkSpecializationMapEntry.calloc(values.length, stack);
+        ByteBuffer data = stack.malloc(Integer.BYTES * values.length).order(ByteOrder.LITTLE_ENDIAN);
+        for (int i = 0; i < values.length; i++) {
+            int offset = i * Integer.BYTES;
+            entries.get(i).constantID(i).offset(offset).size(Integer.BYTES);
+            data.putInt(offset, values[i]);
+        }
         return VkSpecializationInfo.calloc(stack)
                 .pMapEntries(entries)
                 .pData(data);
     }
 
-    /**
-     * Returns an immutable key-value metadata map reflecting all Tier B specialization constants.
-     *
-     * @return immutable metadata map
-     */
+    /** Returns an immutable key-value metadata map reflecting all Tier B specialization constants. */
     public Map<String, String> toMetadataMap() {
-        Map<String, String> meta = new LinkedHashMap<>(6);
-        meta.put("kHeavyTileChunkQuads", Integer.toString(heavyTileChunkQuads));
-        meta.put("kEnableCutoutAlphaMask", enableCutoutAlphaMask ? "1" : "0");
-        meta.put("kEnableTileLights", enableTileLights ? "1" : "0");
-        meta.put("kEnableDiagCounters", enableDiagCounters ? "1" : "0");
-        meta.put("kEnableTierATextures", enableTierATextures ? "1" : "0");
-        meta.put("kEnableStaticBindless", enableStaticBindless ? "1" : "0");
+        int[] values = toIntValues();
+        Map<String, String> meta = new LinkedHashMap<>(values.length);
+        for (int i = 0; i < values.length; i++) {
+            meta.put(METADATA_NAMES[i], Integer.toString(values[i]));
+        }
         return Collections.unmodifiableMap(meta);
     }
 }

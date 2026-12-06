@@ -1,16 +1,17 @@
 package dev.voxelc.core.vulkan.runtime;
 
-import dev.voxelc.core.rendergraph.CanonicalResource;
 import dev.voxelc.core.rendergraph.RenderResourceRegistry;
-import dev.voxelc.core.rendergraph.ResourceSpec;
-import dev.voxelc.core.rendergraph.ViewportSizing;
+import dev.voxelc.core.rendergraph.resource.ResourceKind;
+import dev.voxelc.core.rendergraph.resource.ResourceSpec;
+import dev.voxelc.core.rendergraph.resource.ViewportSizing;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import org.lwjgl.vulkan.VK10;
 
 /**
- * {@link RenderResourceRegistry.ResourceAllocator} backed by {@link VmaVulkanRuntime} for custom
- * Shader Pack RenderGraph targets with 3-frame deferred retirement.
+ * Unwired Shader Pack custom-target reservation slot implementing
+ * {@link RenderResourceRegistry.ResourceAllocator} on top of {@link VmaVulkanRuntime}
+ * with 3-frame deferred retirement (see {@code conductor/architecture-paradigms.md} Section 5).
  */
 final class VmaGraphResourceAllocator implements RenderResourceRegistry.ResourceAllocator {
 
@@ -27,7 +28,7 @@ final class VmaGraphResourceAllocator implements RenderResourceRegistry.Resource
     @Override
     public RenderResourceRegistry.AllocatedHandle allocate(
             ResourceSpec spec, RenderResourceRegistry.ResourceKey key) {
-        if (spec.kind() == CanonicalResource.ResourceKind.BUFFER) {
+        if (spec.kind() == ResourceKind.BUFFER) {
             VmaVulkanRuntime.GpuBuffer buf = runtime.createDeviceBuffer(key.byteSize(), BUFFER_USAGE);
             return new RenderResourceRegistry.AllocatedHandle(
                     spec.name(), spec.kind(), buf.buffer(), buf.allocation(), 1, key);
@@ -42,7 +43,7 @@ final class VmaGraphResourceAllocator implements RenderResourceRegistry.Resource
 
     @Override
     public void destroy(RenderResourceRegistry.AllocatedHandle handle) {
-        if (handle.kind() == CanonicalResource.ResourceKind.BUFFER) {
+        if (handle.kind() == ResourceKind.BUFFER) {
             runtime.destroyBuffer(new VmaVulkanRuntime.GpuBuffer(
                     handle.handle(), handle.view(), handle.key().byteSize()));
             return;

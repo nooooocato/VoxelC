@@ -8,6 +8,7 @@ public enum RenderStageId {
     SHADOW(true),
     GEOMETRY_SETUP_BIN(true),
     LARRABEE_VBUFFER(true),
+    HIZ_PHASE2(true),
     GBUFFER_RESOLVE(true),
     DEFERRED_LIGHTING(true),
     TRANSLUCENT(true),
@@ -23,7 +24,7 @@ public enum RenderStageId {
     /**
      * Returns the zero-based canonical execution order index of this stage.
      *
-     * @return order index in {@code [0, 8]}
+     * @return order index in {@code [0, 9]}
      */
     public int orderIndex() {
         return ordinal();

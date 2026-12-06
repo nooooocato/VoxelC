@@ -1,4 +1,4 @@
-package dev.voxelc.core.rendergraph;
+package dev.voxelc.core.rendergraph.resource;
 
 import org.lwjgl.vulkan.VK10;
 import org.lwjgl.vulkan.VK13;
@@ -151,47 +151,27 @@ public enum ResourceAccessMode {
         this.concurrentWrite = concurrentWrite;
     }
 
-    /**
-     * Returns the Vulkan Synchronization2 pipeline stage mask for this access mode.
-     *
-     * @return {@code VkPipelineStageFlags2} bitmask
-     */
+    /** Returns the Vulkan Synchronization2 pipeline stage mask for this access mode. */
     public long stageMask() {
         return stageMask;
     }
 
-    /**
-     * Returns the Vulkan Synchronization2 access mask for this access mode.
-     *
-     * @return {@code VkAccessFlags2} bitmask
-     */
+    /** Returns the Vulkan Synchronization2 access mask for this access mode. */
     public long accessMask() {
         return accessMask;
     }
 
-    /**
-     * Returns the required Vulkan image layout for image resources accessed in this mode.
-     *
-     * @return {@code VkImageLayout} constant
-     */
+    /** Returns the required Vulkan image layout for image resources accessed in this mode. */
     public int imageLayout() {
         return imageLayout;
     }
 
-    /**
-     * Returns whether this access mode reads data.
-     *
-     * @return {@code true} if reading
-     */
+    /** Returns whether this access mode reads data. */
     public boolean isRead() {
         return reads;
     }
 
-    /**
-     * Returns whether this access mode writes data.
-     *
-     * @return {@code true} if writing
-     */
+    /** Returns whether this access mode writes data. */
     public boolean isWrite() {
         return writes;
     }
@@ -199,8 +179,6 @@ public enum ResourceAccessMode {
     /**
      * Returns whether consecutive passes using the same concurrent/disjoint write mode may execute
      * without an intermediate barrier.
-     *
-     * @return {@code true} for {@link #CONCURRENT_ATOMIC_WRITE} and {@link #DISJOINT_STORAGE_WRITE}
      */
     public boolean isConcurrentWrite() {
         return concurrentWrite;
@@ -208,12 +186,6 @@ public enum ResourceAccessMode {
 
     /**
      * Coalesces two accesses to the same resource within a single pass per Spec Section 5.2.4.
-     * Transfer read+write promotes to {@link #READ_WRITE_TRANSFER}, indirect+storage combinations
-     * preserve {@code DRAW_INDIRECT_BIT} alongside compute shader access, and general read+write or
-     * incompatible write modes promote to {@link #READ_WRITE_STORAGE}.
-     *
-     * @param other second access mode for the same resource within the same pass
-     * @return coalesced access mode
      */
     public ResourceAccessMode coalesceIntraPass(ResourceAccessMode other) {
         if (this == other) {

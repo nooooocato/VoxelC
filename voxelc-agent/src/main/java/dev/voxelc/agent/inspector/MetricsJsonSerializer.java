@@ -3,6 +3,7 @@ package dev.voxelc.agent.inspector;
 import dev.voxelc.agent.analysis.BandwidthEstimator;
 import dev.voxelc.agent.analysis.BottleneckClassifier;
 import dev.voxelc.api.FrameTelemetryRecord;
+import dev.voxelc.api.GpuPassId;
 import dev.voxelc.api.HardwareSnapshot;
 
 import java.util.List;
@@ -73,8 +74,26 @@ public final class MetricsJsonSerializer {
         }
         sb.append("],\"hardware\":");
         sb.append(serializeHardware(hardware == null ? HardwareSnapshot.UNKNOWN : hardware));
+        sb.append(",\"passOrdinals\":");
+        appendPassOrdinalsJson(sb);
         sb.append('}');
         return sb.toString();
+    }
+
+    /** Appends the canonical {@link GpuPassId} shader-name-to-ordinal map as a JSON object. */
+    public static void appendPassOrdinalsJson(StringBuilder sb) {
+        sb.append('{');
+        boolean first = true;
+        for (GpuPassId pass : GpuPassId.values()) {
+            for (String shaderName : pass.shaderPassNames()) {
+                if (!first) {
+                    sb.append(',');
+                }
+                first = false;
+                sb.append('"').append(escapeJson(shaderName)).append("\":").append(pass.ordinal());
+            }
+        }
+        sb.append('}');
     }
 
     /**

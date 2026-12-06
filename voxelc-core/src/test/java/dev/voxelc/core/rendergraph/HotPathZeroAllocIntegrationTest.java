@@ -1,7 +1,9 @@
 package dev.voxelc.core.rendergraph;
 
 import dev.voxelc.api.DebugViewMode;
-import dev.voxelc.core.telemetry.VulkanTimestampProfiler;
+import dev.voxelc.api.GpuPassId;
+import dev.voxelc.core.rendergraph.resource.EngineGraphResource;
+import dev.voxelc.core.rendergraph.resource.ResourceAccessMode;
 import dev.voxelc.core.vulkan.compute.ComputePassId;
 import dev.voxelc.testutil.AllocationAssertions;
 import org.junit.jupiter.api.Tag;
@@ -107,7 +109,7 @@ final class HotPathZeroAllocIntegrationTest {
         }
 
         @Override
-        public void timestamp(VulkanTimestampProfiler.Pass pass, boolean isStart) {
+        public void timestamp(GpuPassId pass, boolean isStart) {
         }
 
         @Override

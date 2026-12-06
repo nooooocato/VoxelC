@@ -10,26 +10,18 @@ import org.lwjgl.vulkan.VkCommandBuffer;
  * Immutable request DTO encapsulating all parameters for one World compute frame recorded by
  * {@link VulkanFrameExecutor#recordFrame(FrameDispatchRequest)}.
  *
- * @param cmd                   active Vulkan command buffer
- * @param pipelines             compiled compute pipeline set
- * @param runtime               active VMA Vulkan runtime
- * @param mode                  debug/shading view mode
- * @param activeSectionSlots    number of active section slots to dispatch
- * @param frameUniformsBytes    192-byte little-endian {@code FrameUniforms} payload
- * @param shadingUniformsBytes  80-byte little-endian {@code ShadingUniforms} payload
- * @param skyCloudUniformsBytes optional 320-byte {@code SkyAndCloudUniforms} payload, or {@code null}
- * @param blockAtlasView        block texture atlas {@code VkImageView} handle
- * @param blockAtlasSampler     block texture atlas {@code VkSampler} handle
- * @param lightmapView          lightmap {@code VkImageView} handle
- * @param lightmapSampler       lightmap {@code VkSampler} handle
- * @param dynamicQuadsBuffer    device-local dynamic quad SSBO handle
- * @param dynamicQuadCount      number of Stream 2 dynamic quads in this frame
- * @param hasStaticGeneralQuads whether static Stream 1 general quads are resident
- * @param bindlessDescriptorSet bindless {@code set=1} {@code VkDescriptorSet} handle
- * @param outputTarget          color/depth compute output target and layout contract
- * @param strategies            backend execution strategies
- * @param preBarrierTransfers   optional callback recording pre-barrier transfer commands
- * @param timestampSink         optional GPU pass timestamp callback
+ * @param cmd                 active Vulkan command buffer
+ * @param pipelines           compiled compute pipeline set
+ * @param runtime             active VMA Vulkan runtime
+ * @param mode                debug/shading view mode
+ * @param activeSectionSlots  number of active section slots to dispatch
+ * @param uniforms            serialized 272-byte {@code FrameUniforms}, 80-byte {@code ShadingUniforms}, and optional 320-byte {@code SkyAndCloudUniforms}
+ * @param externalTextures    block atlas, lightmap, and bindless Set 1 descriptor handles
+ * @param dynamicStream       Stream 2 dynamic quad buffer/count and Stream 1 static general quad residency flag
+ * @param outputTarget        color/depth compute output target and layout contract (nullable -> internal fallback)
+ * @param strategies          backend execution strategies
+ * @param preBarrierTransfers optional callback recording pre-barrier transfer commands
+ * @param timestampSink       optional GPU pass timestamp callback
  */
 public record FrameDispatchRequest(
         VkCommandBuffer cmd,
@@ -37,29 +29,117 @@ public record FrameDispatchRequest(
         VmaVulkanRuntime runtime,
         DebugViewMode mode,
         int activeSectionSlots,
-        ByteBuffer frameUniformsBytes,
-        ByteBuffer shadingUniformsBytes,
-        ByteBuffer skyCloudUniformsBytes,
-        long blockAtlasView,
-        long blockAtlasSampler,
-        long lightmapView,
-        long lightmapSampler,
-        long dynamicQuadsBuffer,
-        int dynamicQuadCount,
-        boolean hasStaticGeneralQuads,
-        long bindlessDescriptorSet,
+        UniformPayloads uniforms,
+        ExternalTextures externalTextures,
+        DynamicStreamInput dynamicStream,
         ComputeOutputTarget outputTarget,
         BackendStrategyBundle strategies,
         Runnable preBarrierTransfers,
         VulkanFrameExecutor.PassTimestampSink timestampSink
 ) {
+
+    /** Serialized little-endian uniform payloads (272B Frame, 80B Shading, optional 320B Sky/Cloud). */
+    public record UniformPayloads(
+            ByteBuffer frameUniformsBytes,
+            ByteBuffer shadingUniformsBytes,
+            ByteBuffer skyCloudUniformsBytes
+    ) {
+        public UniformPayloads {
+            Objects.requireNonNull(frameUniformsBytes, "frameUniformsBytes");
+            Objects.requireNonNull(shadingUniformsBytes, "shadingUniformsBytes");
+        }
+
+        public UniformPayloads(ByteBuffer frameUniformsBytes, ByteBuffer shadingUniformsBytes) {
+            this(frameUniformsBytes, shadingUniformsBytes, null);
+        }
+    }
+
+    /** External host texture handles (block atlas, lightmap) and bindless Set 1 descriptor set. */
+    public record ExternalTextures(
+            long blockAtlasView,
+            long blockAtlasSampler,
+            long lightmapView,
+            long lightmapSampler,
+            long bindlessDescriptorSet
+    ) {
+        public static final ExternalTextures NONE = new ExternalTextures(0L, 0L, 0L, 0L, 0L);
+    }
+
+    /** Stream 1/2 general and dynamic quad dispatch inputs. */
+    public record DynamicStreamInput(
+            long dynamicQuadsBuffer,
+            int dynamicQuadOffset,
+            int dynamicQuadCount,
+            boolean hasStaticGeneralQuads
+    ) {
+        public static final DynamicStreamInput EMPTY = new DynamicStreamInput(0L, 0, 0, false);
+    }
+
     public FrameDispatchRequest {
         Objects.requireNonNull(cmd, "cmd");
         Objects.requireNonNull(pipelines, "pipelines");
         Objects.requireNonNull(runtime, "runtime");
         Objects.requireNonNull(mode, "mode");
-        Objects.requireNonNull(frameUniformsBytes, "frameUniformsBytes");
-        Objects.requireNonNull(shadingUniformsBytes, "shadingUniformsBytes");
+        Objects.requireNonNull(uniforms, "uniforms");
+        Objects.requireNonNull(externalTextures, "externalTextures");
+        Objects.requireNonNull(dynamicStream, "dynamicStream");
         Objects.requireNonNull(strategies, "strategies");
+    }
+
+    public ByteBuffer frameUniformsBytes() { return uniforms.frameUniformsBytes(); }
+    public ByteBuffer shadingUniformsBytes() { return uniforms.shadingUniformsBytes(); }
+    public ByteBuffer skyCloudUniformsBytes() { return uniforms.skyCloudUniformsBytes(); }
+    public long blockAtlasView() { return externalTextures.blockAtlasView(); }
+    public long blockAtlasSampler() { return externalTextures.blockAtlasSampler(); }
+    public long lightmapView() { return externalTextures.lightmapView(); }
+    public long lightmapSampler() { return externalTextures.lightmapSampler(); }
+    public long bindlessDescriptorSet() { return externalTextures.bindlessDescriptorSet(); }
+    public long dynamicQuadsBuffer() { return dynamicStream.dynamicQuadsBuffer(); }
+    public int dynamicQuadCount() { return dynamicStream.dynamicQuadCount(); }
+    public boolean hasStaticGeneralQuads() { return dynamicStream.hasStaticGeneralQuads(); }
+
+    /** Starts a fluent builder for {@link FrameDispatchRequest}. */
+    public static Builder builder() {
+        return new Builder();
+    }
+
+    /** Fluent builder for {@link FrameDispatchRequest}. */
+    public static final class Builder {
+        private VkCommandBuffer cmd;
+        private VulkanComputePipelineSet pipelines;
+        private VmaVulkanRuntime runtime;
+        private DebugViewMode mode;
+        private int activeSectionSlots;
+        private UniformPayloads uniforms;
+        private ExternalTextures externalTextures = ExternalTextures.NONE;
+        private DynamicStreamInput dynamicStream = DynamicStreamInput.EMPTY;
+        private ComputeOutputTarget outputTarget;
+        private BackendStrategyBundle strategies = BackendStrategyBundle.BASELINE;
+        private Runnable preBarrierTransfers;
+        private VulkanFrameExecutor.PassTimestampSink timestampSink;
+
+        public Builder cmd(VkCommandBuffer cmd) { this.cmd = cmd; return this; }
+        public Builder pipelines(VulkanComputePipelineSet pipelines) { this.pipelines = pipelines; return this; }
+        public Builder runtime(VmaVulkanRuntime runtime) { this.runtime = runtime; return this; }
+        public Builder mode(DebugViewMode mode) { this.mode = mode; return this; }
+        public Builder activeSectionSlots(int slots) { this.activeSectionSlots = slots; return this; }
+        public Builder uniforms(UniformPayloads uniforms) { this.uniforms = uniforms; return this; }
+        public Builder uniforms(ByteBuffer frame, ByteBuffer shading, ByteBuffer skyCloud) {
+            this.uniforms = new UniformPayloads(frame, shading, skyCloud);
+            return this;
+        }
+        public Builder externalTextures(ExternalTextures textures) { this.externalTextures = textures; return this; }
+        public Builder dynamicStream(DynamicStreamInput input) { this.dynamicStream = input; return this; }
+        public Builder outputTarget(ComputeOutputTarget target) { this.outputTarget = target; return this; }
+        public Builder strategies(BackendStrategyBundle strategies) { this.strategies = strategies; return this; }
+        public Builder preBarrierTransfers(Runnable callback) { this.preBarrierTransfers = callback; return this; }
+        public Builder timestampSink(VulkanFrameExecutor.PassTimestampSink sink) { this.timestampSink = sink; return this; }
+
+        public FrameDispatchRequest build() {
+            return new FrameDispatchRequest(
+                    cmd, pipelines, runtime, mode, activeSectionSlots,
+                    uniforms, externalTextures, dynamicStream, outputTarget,
+                    strategies, preBarrierTransfers, timestampSink);
+        }
     }
 }

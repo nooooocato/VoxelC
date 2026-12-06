@@ -1,6 +1,7 @@
 package dev.voxelc.agent.analysis;
 
 import dev.voxelc.api.FrameTelemetryRecord;
+import dev.voxelc.api.GpuPassId;
 
 import java.util.Objects;
 
@@ -12,9 +13,6 @@ public final class BandwidthEstimator {
 
     /** Minimum GPU time window floor in milliseconds (50 microseconds). */
     public static final double MIN_GPU_WINDOW_MS = 0.05;
-
-    /** Ordinal of {@code VulkanTimestampProfiler.Pass.TRANSFER} in {@link FrameTelemetryRecord}. */
-    private static final int TRANSFER_PASS_ORDINAL = 14;
 
     private BandwidthEstimator() {
     }
@@ -63,8 +61,8 @@ public final class BandwidthEstimator {
     }
 
     private static double selectTransferWindowMs(FrameTelemetryRecord record, double fallbackGpuWindowMs) {
-        if (record.isPassMeasured(TRANSFER_PASS_ORDINAL)) {
-            double transferMs = record.passTimingMs(TRANSFER_PASS_ORDINAL);
+        if (record.isPassMeasured(GpuPassId.TRANSFER)) {
+            double transferMs = record.passTimingMs(GpuPassId.TRANSFER);
             if (Double.isFinite(transferMs) && transferMs > 0.0) {
                 return Math.max(transferMs, MIN_GPU_WINDOW_MS);
             }

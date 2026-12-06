@@ -1,6 +1,7 @@
 package dev.voxelc.core.vulkan.runtime;
 
 import dev.voxelc.api.DebugViewMode;
+import dev.voxelc.api.GpuPassId;
 import dev.voxelc.core.arena.ArenaPoolId;
 import dev.voxelc.core.layout.FrameUniformsLayout;
 import dev.voxelc.core.layout.ShadingUniformsLayout;
@@ -9,7 +10,6 @@ import dev.voxelc.core.rendergraph.ComputeOutputTarget;
 import dev.voxelc.core.rendergraph.DispatchRule;
 import dev.voxelc.core.rendergraph.RenderGraphCommandSink;
 import dev.voxelc.core.rendergraph.RenderGraphExecutor;
-import dev.voxelc.core.telemetry.VulkanTimestampProfiler;
 import dev.voxelc.core.vulkan.compute.ComputePassId;
 import dev.voxelc.core.vulkan.compute.DescriptorPlan;
 import java.nio.ByteBuffer;
@@ -25,7 +25,7 @@ public final class VulkanFrameExecutor {
     /** Callback for recording per-pass Vulkan GPU timestamp queries around each compute pass. */
     @FunctionalInterface
     public interface PassTimestampSink {
-        void record(VulkanTimestampProfiler.Pass pass, boolean isStart);
+        void record(GpuPassId pass, boolean isStart);
     }
 
     record FrameRecordContext(
@@ -101,21 +101,17 @@ public final class VulkanFrameExecutor {
                 runtime.activeShadingUniforms().buffer(),
                 req.dynamicQuadsBuffer() != 0L ? req.dynamicQuadsBuffer()
                         : VulkanFrameDescriptorBinder.poolOrFallback(
-                                runtime, ArenaPoolId.STATIC_GENERAL_QUAD, vr.worldBuffers().visBuffer().buffer()),
-                req.blockAtlasView(), req.blockAtlasSampler(),
-                req.lightmapView(), req.lightmapSampler(),
-                req.bindlessDescriptorSet(), req.timestampSink());
+                                runtime, ArenaPoolId.STATIC_GENERAL_QUAD, vr.visBuffer().buffer()),
+                req.externalTextures(), req.timestampSink());
 
         VulkanRenderGraphCommandSink sink = runtime.commandSink();
         sink.bind(ctx, req.frameUniformsBytes(), req.shadingUniformsBytes(),
                 req.skyCloudUniformsBytes(), dispatchSkyClouds, req.preBarrierTransfers());
 
-        // Evaluate Phase-2 policy conservatively using current dirty upload state.
         DebugViewMode mode = req.mode();
         boolean runPhase2 = runtime.phase2SkipPolicy().shouldExecutePhase2(
                 hiZMode, req.frameUniformsBytes(), runtime.stagingSlabUsedBytes() > 0L, req.dynamicQuadCount());
-        boolean useFastClear = mode.isShaded();
-        if (useFastClear && target.initialColorLayout() < 0) {
+        if (mode.isShaded() && target.initialColorLayout() < 0) {
             throw new IllegalArgumentException("Invalid target layout");
         }
 
@@ -143,9 +139,7 @@ public final class VulkanFrameExecutor {
                 runtime.activeHandFrameUniforms().buffer(),
                 runtime.activeHandShadingUniforms().buffer(),
                 req.dynamicQuadsBuffer(),
-                req.blockAtlasView(), req.blockAtlasSampler(),
-                req.lightmapView(), req.lightmapSampler(),
-                req.bindlessDescriptorSet(), req.timestampSink());
+                req.externalTextures(), req.timestampSink());
         VulkanRenderGraphCommandSink sink = runtime.commandSink();
         sink.bind(ctx, req.handFrameUniformsBytes(), req.handShadingUniformsBytes(),
                 null, false, req.preBarrierTransfers());
@@ -193,15 +187,15 @@ public final class VulkanFrameExecutor {
         return DispatchRule.indirectPhase2PrefixSumOffset(hiZMipCount);
     }
 
-    /** Records a {@link VulkanTimestampProfiler.Pass#PHASE2} GPU timestamp boundary when a sink is present. */
+    /** Records a {@link GpuPassId#PHASE2} GPU timestamp boundary when a sink is present. */
     public static void markPhase2Timestamp(PassTimestampSink sink, boolean isStart) {
         if (sink != null) {
-            sink.record(VulkanTimestampProfiler.Pass.PHASE2, isStart);
+            sink.record(GpuPassId.PHASE2, isStart);
         }
     }
 
-    static boolean isKnownDescriptorBinding(DescriptorPlan.BindingType type, String name) {
-        return VulkanFrameDescriptorBinder.isKnownDescriptorBinding(type, name);
+    static boolean isKnownDescriptorBinding(DescriptorPlan.DescriptorBinding binding) {
+        return VulkanFrameDescriptorBinder.isKnownDescriptorBinding(binding);
     }
 
     private static void validateUniformSizes(ByteBuffer frameUniformsBytes, ByteBuffer shadingUniformsBytes) {
@@ -217,17 +211,18 @@ public final class VulkanFrameExecutor {
     private static FrameRecordContext buildContext(
             VkCommandBuffer cmd, VulkanComputePipelineSet pipelines, VmaVulkanRuntime runtime,
             ViewportResourceSet vr, ComputeOutputTarget target, long frameBuf, long shadingBuf,
-            long dynBuf, long blockAtlasView, long blockAtlasSampler,
-            long lightmapView, long lightmapSampler, long bindlessSet, PassTimestampSink tsSink
+            long dynBuf, FrameDispatchRequest.ExternalTextures textures, PassTimestampSink tsSink
     ) {
-        boolean atlasFallback = blockAtlasView == 0L;
-        boolean lmFallback = lightmapView == 0L;
-        long atlasView = !atlasFallback ? blockAtlasView : vr.images().hizPyramid().fullView();
-        long atlasSmp = blockAtlasSampler != 0L ? blockAtlasSampler : vr.images().hizPyramid().sampler();
-        long lmView = !lmFallback ? lightmapView : vr.images().hizPyramid().fullView();
-        long lmSmp = lightmapSampler != 0L ? lightmapSampler : vr.images().hizPyramid().sampler();
+        boolean atlasFallback = textures.blockAtlasView() == 0L;
+        boolean lmFallback = textures.lightmapView() == 0L;
+        VmaVulkanRuntime.GpuImage hiz = vr.hizPyramid();
+        long atlasView = !atlasFallback ? textures.blockAtlasView() : hiz.fullView();
+        long atlasSmp = textures.blockAtlasSampler() != 0L ? textures.blockAtlasSampler() : hiz.sampler();
+        long lmView = !lmFallback ? textures.lightmapView() : hiz.fullView();
+        long lmSmp = textures.lightmapSampler() != 0L ? textures.lightmapSampler() : hiz.sampler();
         return new FrameRecordContext(
                 cmd, pipelines, runtime, vr, target, frameBuf, shadingBuf,
-                dynBuf, atlasView, atlasSmp, atlasFallback, lmView, lmSmp, lmFallback, bindlessSet, tsSink);
+                dynBuf, atlasView, atlasSmp, atlasFallback, lmView, lmSmp, lmFallback,
+                textures.bindlessDescriptorSet(), tsSink);
     }
 }

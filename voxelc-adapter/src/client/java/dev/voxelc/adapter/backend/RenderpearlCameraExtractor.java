@@ -432,30 +432,20 @@ public final class RenderpearlCameraExtractor {
                 ? (flags | FrameUniformsLayout.FRAME_FLAG_NETHER_ENTITY_LIGHT)
                 : flags;
 
-        return new FrameUniformsLayout.FrameUniforms(
-                mat,
-                planes,
-                camSecX, camSecY, camSecZ,
-                Math.min(Math.max(0, activeSectionSlots), FrameUniformsLayout.MAX_RESIDENT_SECTIONS),
-                camFracX, camFracY, camFracZ, maxDistBlocks,
-                w, h, tilesX, tilesY,
-                2_097_152,
-                debugModeId,
-                effectiveFlags,
-                config.maxSetupQuads(),
-                elapsedSeconds,
-                config.nearEpsilon(),
-                config.bobMargin(),
-                maxWorkItemsPerBin,
-                hiZMode,
-                hiZMipCount,
-                w,
-                h,
-                microMaxPixels,
-                microCutoutMaxPixels,
-                FrameUniformsLayout.packLodFocalGain(frame.lodFocalGain()),
-                config.packCutoutLodParams()
-        );
+        return FrameUniformsLayout.FrameUniforms.builder()
+                .camRelViewProj(mat)
+                .frustumPlanes(planes)
+                .cameraSection(camSecX, camSecY, camSecZ,
+                        Math.min(Math.max(0, activeSectionSlots), FrameUniformsLayout.MAX_RESIDENT_SECTIONS))
+                .cameraFrac(camFracX, camFracY, camFracZ, maxDistBlocks)
+                .viewport(w, h, tilesX, tilesY)
+                .binningAndDebug(2_097_152, debugModeId, effectiveFlags, config.maxSetupQuads())
+                .timingAndClip(elapsedSeconds, config.nearEpsilon(), config.bobMargin(), maxWorkItemsPerBin)
+                .hiZ(hiZMode, hiZMipCount, w, h)
+                .lodTuning(microMaxPixels, microCutoutMaxPixels,
+                        FrameUniformsLayout.packLodFocalGain(frame.lodFocalGain()),
+                        config.packCutoutLodParams())
+                .build();
     }
 
     /**
@@ -489,30 +479,19 @@ public final class RenderpearlCameraExtractor {
         int effectiveFlags = frame.netherEntityLight()
                 ? (flags | FrameUniformsLayout.FRAME_FLAG_NETHER_ENTITY_LIGHT)
                 : flags;
-        return new FrameUniformsLayout.FrameUniforms(
-                mat,
-                planes,
-                0, 0, 0,
-                0,
-                0.0f, 0.0f, 0.0f, Math.max(64.0f, frame.depthFar()),
-                w, h, FrameUniformsLayout.tileCount(w), FrameUniformsLayout.tileCount(h),
-                2_097_152,
-                debugModeId,
-                effectiveFlags,
-                config.maxSetupQuads(),
-                elapsedSeconds,
-                Math.min(config.nearEpsilon(), 0.02f),
-                config.bobMargin(),
-                maxWorkItemsPerBin,
-                0,
-                Math.max(1, 32 - Integer.numberOfLeadingZeros(Math.max(w, h))),
-                w,
-                h,
-                microMaxPixels,
-                microCutoutMaxPixels,
-                FrameUniformsLayout.packLodFocalGain(frame.lodFocalGain()),
-                config.packCutoutLodParams()
-        );
+        return FrameUniformsLayout.FrameUniforms.builder()
+                .camRelViewProj(mat)
+                .frustumPlanes(planes)
+                .cameraSection(0, 0, 0, 0)
+                .cameraFrac(0.0f, 0.0f, 0.0f, Math.max(64.0f, frame.depthFar()))
+                .viewport(w, h)
+                .binningAndDebug(2_097_152, debugModeId, effectiveFlags, config.maxSetupQuads())
+                .timingAndClip(elapsedSeconds, Math.min(config.nearEpsilon(), 0.02f), config.bobMargin(), maxWorkItemsPerBin)
+                .hiZ(0, Math.max(1, 32 - Integer.numberOfLeadingZeros(Math.max(w, h))), w, h)
+                .lodTuning(microMaxPixels, microCutoutMaxPixels,
+                        FrameUniformsLayout.packLodFocalGain(frame.lodFocalGain()),
+                        config.packCutoutLodParams())
+                .build();
     }
 
     /**

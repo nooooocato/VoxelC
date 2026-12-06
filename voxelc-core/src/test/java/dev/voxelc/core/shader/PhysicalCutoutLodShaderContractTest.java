@@ -6,6 +6,7 @@ import dev.voxelc.compiler.api.ShaderCompileOptions;
 import dev.voxelc.compiler.api.ShaderCompilerBackend;
 import dev.voxelc.compiler.api.ShaderStage;
 import dev.voxelc.testutil.SharedTestShaderCompiler;
+import dev.voxelc.core.rendergraph.resource.EngineGraphResource;
 import dev.voxelc.core.vulkan.compute.ComputePassId;
 import dev.voxelc.core.vulkan.compute.DescriptorPlan;
 import dev.voxelc.testutil.SpirvTestAssertions;
@@ -236,16 +237,16 @@ final class PhysicalCutoutLodShaderContractTest {
                 ComputePassId.RASTER_TRANSLUCENT
         }) {
             assertTrue(pass.descriptorPlan().bindings().stream()
-                            .anyMatch(b -> "staticGeneralLodSidecars".equals(b.name())),
-                    pass + " must bind staticGeneralLodSidecars");
+                            .anyMatch(b -> b.resource() == EngineGraphResource.STATIC_GENERAL_LOD_SIDECARS),
+                    pass + " must bind STATIC_GENERAL_LOD_SIDECARS");
         }
         assertFalse(ComputePassId.DEBUG_BLIT.descriptorPlan().usesBindlessSet1(),
                 "DEBUG_BLIT must keep bindlessSet1(false)");
         DescriptorPlan rtPlan = ComputePassId.RASTER_TRANSLUCENT.descriptorPlan();
         assertTrue(rtPlan.totalBindings() <= 20,
-                "RASTER_TRANSLUCENT Set 0 bindings must stay <= 20 (indices < 20 including g_CloudLayer@19)");
-        assertFalse(rtPlan.bindings().stream().anyMatch(b -> "hiZSampler".equals(b.name())),
-                "RASTER_TRANSLUCENT must remove dead 0-reference hiZSampler binding");
+                "RASTER_TRANSLUCENT Set 0 bindings must stay <= 20 (indices < 20 including uCloudLayer@19)");
+        assertFalse(rtPlan.bindings().stream().anyMatch(b -> b.resource() == EngineGraphResource.HIZ_PYRAMID),
+                "RASTER_TRANSLUCENT must remove dead 0-reference HIZ_PYRAMID binding");
 
         String cutoutLod = Files.readString(
                 Path.of("src/main/resources/assets/voxelc/shaders/common/cutout_lod.slang"),

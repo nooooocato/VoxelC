@@ -9,7 +9,7 @@ import dev.voxelc.testutil.SharedTestShaderCompiler;
 import dev.voxelc.core.hardware.BackendConfigGenerator;
 import dev.voxelc.core.hardware.BackendProfile;
 import dev.voxelc.core.layout.VisBuffer64;
-import dev.voxelc.core.rendergraph.ViewportSizing;
+import dev.voxelc.core.rendergraph.resource.ViewportSizing;
 import dev.voxelc.testutil.SpirvTestAssertions;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.AfterAll;

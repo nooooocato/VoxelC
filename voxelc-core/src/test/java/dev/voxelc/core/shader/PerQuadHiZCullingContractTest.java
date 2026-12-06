@@ -10,7 +10,8 @@ import dev.voxelc.testutil.SharedTestShaderCompiler;
 import dev.voxelc.core.rendergraph.RenderGraphExecutor;
 import dev.voxelc.core.vulkan.compute.ComputePassId;
 import dev.voxelc.core.rendergraph.ComputeOutputTarget;
-import dev.voxelc.core.rendergraph.ViewportSizing;
+import dev.voxelc.core.rendergraph.resource.EngineGraphResource;
+import dev.voxelc.core.rendergraph.resource.ViewportSizing;
 import dev.voxelc.core.vulkan.runtime.ViewportResourceSet;
 import dev.voxelc.core.vulkan.runtime.VulkanFrameExecutor;
 import dev.voxelc.testutil.RecordingRenderGraphCommandSink;
@@ -66,12 +67,11 @@ final class PerQuadHiZCullingContractTest {
     void viewportSizingAndResourcesExposeOccludedQuadsBuffer() {
         ViewportSizing sizing = ViewportSizing.compute(1920, 1009, 2_097_152, 2_097_152);
         assertEquals(262_144L * 4L, sizing.occludedQuadsBytes());
-
-        Set<String> components = Arrays.stream(ViewportResourceSet.WorldComputeBuffers.class.getRecordComponents())
-                .map(RecordComponent::getName)
-                .collect(Collectors.toUnmodifiableSet());
-        assertTrue(components.contains("occludedQuads"),
-                "ViewportResourceSet.WorldComputeBuffers must expose occludedQuads buffer");
+        assertEquals(262_144L * 4L, EngineGraphResource.OCCLUDED_QUADS.computeByteSize(sizing));
+        assertEquals(EngineGraphResource.StorageClass.VIEWPORT_BUFFER, EngineGraphResource.OCCLUDED_QUADS.storageClass());
+        assertTrue(Arrays.stream(ViewportResourceSet.class.getMethods())
+                        .anyMatch(m -> "buffer".equals(m.getName()) && m.getParameterCount() == 1),
+                "ViewportResourceSet must expose generic buffer(EngineGraphResource) lookup for OCCLUDED_QUADS");
     }
 
     @Test
@@ -162,8 +162,8 @@ final class PerQuadHiZCullingContractTest {
         String binderSrc = Files.readString(
                 Path.of("src/main/java/dev/voxelc/core/vulkan/runtime/VulkanFrameDescriptorBinder.java"),
                 StandardCharsets.UTF_8);
-        assertTrue(binderSrc.contains("wb.occludedQuads().buffer()"),
-                "VulkanFrameDescriptorBinder must bind wb.occludedQuads().buffer()");
+        assertTrue(binderSrc.contains("case VIEWPORT_BUFFER ->"),
+                "VulkanFrameDescriptorBinder must resolve VIEWPORT_BUFFER (including OCCLUDED_QUADS) via generic EngineGraphResource lookup");
 
         String prefixSumSrc = Files.readString(
                 Path.of("src/main/resources/assets/voxelc/shaders/passes/tile_prefix_sum.slang"),

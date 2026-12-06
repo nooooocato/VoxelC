@@ -1,5 +1,7 @@
 package dev.voxelc.core.rendergraph;
 
+import dev.voxelc.core.rendergraph.resource.EngineGraphResource;
+import dev.voxelc.core.rendergraph.resource.ResourceAccessMode;
 import java.util.Objects;
 
 /**
@@ -19,13 +21,13 @@ public record ResourceUsage(String resourceName, ResourceAccessMode accessMode) 
     }
 
     /**
-     * Creates a {@link ResourceUsage} referencing a {@link CanonicalResource}.
+     * Creates a {@link ResourceUsage} referencing a cataloged {@link EngineGraphResource}.
      *
-     * @param resource   canonical resource
+     * @param resource   engine graph resource
      * @param accessMode access mode
      * @return resource usage
      */
-    public static ResourceUsage of(CanonicalResource resource, ResourceAccessMode accessMode) {
+    public static ResourceUsage of(EngineGraphResource resource, ResourceAccessMode accessMode) {
         Objects.requireNonNull(resource, "resource");
         return new ResourceUsage(resource.resourceName(), accessMode);
     }

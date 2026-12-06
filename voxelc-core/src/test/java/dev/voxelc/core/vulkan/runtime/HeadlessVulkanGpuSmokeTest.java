@@ -6,6 +6,7 @@ import dev.voxelc.api.DiagnosticsProvider;
 import dev.voxelc.api.DiagnosticsSpi;
 import dev.voxelc.api.DriverIsaMetrics;
 import dev.voxelc.api.GpuOccupancyModel;
+import dev.voxelc.api.GpuPassId;
 import dev.voxelc.api.HardwareSnapshot;
 import dev.voxelc.api.PipelineCompileConfig;
 import dev.voxelc.api.PipelineExecutableReport;
@@ -465,7 +466,7 @@ final class HeadlessVulkanGpuSmokeTest {
         VK10.vkCmdResetQueryPool(cmd, queryPool, VulkanTimestampProfiler.baseQueryIndex(0L),
                 VulkanTimestampProfiler.QUERIES_PER_FRAME);
         VK10.vkCmdWriteTimestamp(cmd, VK10.VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, queryPool,
-                VulkanTimestampProfiler.startQueryIndex(0L, VulkanTimestampProfiler.Pass.FRAME_SPAN));
+                VulkanTimestampProfiler.startQueryIndex(0L, GpuPassId.FRAME_SPAN));
 
         VK10.vkCmdFillBuffer(cmd, dynBuf.buffer(), 0L, 256L, 0);
         transitionDummyResourcesForCompute(cmd, dummyAtlas.image(), dynBuf.buffer(), stack);
@@ -481,18 +482,23 @@ final class HeadlessVulkanGpuSmokeTest {
         frameBytes.rewind();
         shadingBytes.rewind();
         skyBytes.rewind();
+        FrameDispatchRequest.ExternalTextures dummyExt = new FrameDispatchRequest.ExternalTextures(
+                dummyAtlas.fullView(), dummyAtlas.sampler(),
+                dummyAtlas.fullView(), dummyAtlas.sampler(), bindlessSet);
         VulkanFrameExecutor.PassTimestampSink ts0 = (pass, isStart) -> writePassTimestamp(cmd, queryPool, 0L, pass, isStart);
-        VulkanFrameExecutor.recordFrame(new FrameDispatchRequest(
-                cmd, pipelineSet, runtime, DebugViewMode.SHADED, 0,
-                frameBytes, shadingBytes, skyBytes,
-                dummyAtlas.fullView(), dummyAtlas.sampler(),
-                dummyAtlas.fullView(), dummyAtlas.sampler(),
-                dynBuf.buffer(), 0, false, bindlessSet,
-                vr.toComputeOutputTarget(false, ComputeOutputTarget.ColorPrecision.LDR_RGBA8),
-                strategies, null, ts0));
+        VulkanFrameExecutor.recordFrame(FrameDispatchRequest.builder()
+                .cmd(cmd).pipelines(pipelineSet).runtime(runtime).mode(DebugViewMode.SHADED)
+                .activeSectionSlots(0)
+                .uniforms(frameBytes, shadingBytes, skyBytes)
+                .externalTextures(dummyExt)
+                .dynamicStream(new FrameDispatchRequest.DynamicStreamInput(dynBuf.buffer(), 0, 0, false))
+                .outputTarget(vr.toComputeOutputTarget(false, ComputeOutputTarget.ColorPrecision.LDR_RGBA8))
+                .strategies(strategies)
+                .timestampSink(ts0)
+                .build());
 
         VK10.vkCmdWriteTimestamp(cmd, VK10.VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, queryPool,
-                VulkanTimestampProfiler.endQueryIndex(0L, VulkanTimestampProfiler.Pass.FRAME_SPAN));
+                VulkanTimestampProfiler.endQueryIndex(0L, GpuPassId.FRAME_SPAN));
         assertEquals(VK10.VK_SUCCESS, VK10.vkEndCommandBuffer(cmd));
         submitAndWait(queue, cmd, fence, stack);
 
@@ -507,7 +513,7 @@ final class HeadlessVulkanGpuSmokeTest {
         VK10.vkCmdResetQueryPool(cmd, queryPool, VulkanTimestampProfiler.baseQueryIndex(1L),
                 VulkanTimestampProfiler.QUERIES_PER_FRAME);
         VK10.vkCmdWriteTimestamp(cmd, VK10.VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, queryPool,
-                VulkanTimestampProfiler.startQueryIndex(1L, VulkanTimestampProfiler.Pass.FRAME_SPAN));
+                VulkanTimestampProfiler.startQueryIndex(1L, GpuPassId.FRAME_SPAN));
 
         runtime.beginFrameSlots(1L);
         frameBytes.putInt(FrameUniformsLayout.OFFSET_HIZ_PARAMS, 1);
@@ -517,27 +523,32 @@ final class HeadlessVulkanGpuSmokeTest {
         VulkanFrameExecutor.PassTimestampSink ts1 = (pass, isStart) -> writePassTimestamp(cmd, queryPool, 1L, pass, isStart);
         ComputeOutputTarget steadyTarget = vr.toComputeOutputTarget(
                 true, ComputeOutputTarget.ColorPrecision.LDR_RGBA8);
-        VulkanFrameExecutor.recordFrame(new FrameDispatchRequest(
-                cmd, pipelineSet, runtime, DebugViewMode.SHADED, 0,
-                frameBytes, shadingBytes, skyBytes,
-                dummyAtlas.fullView(), dummyAtlas.sampler(),
-                dummyAtlas.fullView(), dummyAtlas.sampler(),
-                dynBuf.buffer(), 0, false, bindlessSet,
-                steadyTarget, strategies, null, ts1));
+        VulkanFrameExecutor.recordFrame(FrameDispatchRequest.builder()
+                .cmd(cmd).pipelines(pipelineSet).runtime(runtime).mode(DebugViewMode.SHADED)
+                .activeSectionSlots(0)
+                .uniforms(frameBytes, shadingBytes, skyBytes)
+                .externalTextures(dummyExt)
+                .dynamicStream(new FrameDispatchRequest.DynamicStreamInput(dynBuf.buffer(), 0, 0, false))
+                .outputTarget(steadyTarget)
+                .strategies(strategies)
+                .timestampSink(ts1)
+                .build());
 
         frameBytes.putInt(FrameUniformsLayout.OFFSET_HIZ_PARAMS, 0);
         frameBytes.rewind();
         shadingBytes.rewind();
-        VulkanFrameExecutor.recordHandSubFrame(new HandSubFrameRequest(
-                cmd, pipelineSet, runtime, DebugViewMode.SHADED,
-                frameBytes, shadingBytes,
-                dummyAtlas.fullView(), dummyAtlas.sampler(),
-                dummyAtlas.fullView(), dummyAtlas.sampler(),
-                dynBuf.buffer(), 0, 1, bindlessSet,
-                steadyTarget, strategies, null, ts1));
+        VulkanFrameExecutor.recordHandSubFrame(HandSubFrameRequest.builder()
+                .cmd(cmd).pipelines(pipelineSet).runtime(runtime).mode(DebugViewMode.SHADED)
+                .uniforms(frameBytes, shadingBytes)
+                .externalTextures(dummyExt)
+                .dynamicStream(dynBuf.buffer(), 0, 1)
+                .outputTarget(steadyTarget)
+                .strategies(strategies)
+                .timestampSink(ts1)
+                .build());
 
         VK10.vkCmdWriteTimestamp(cmd, VK10.VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, queryPool,
-                VulkanTimestampProfiler.endQueryIndex(1L, VulkanTimestampProfiler.Pass.FRAME_SPAN));
+                VulkanTimestampProfiler.endQueryIndex(1L, GpuPassId.FRAME_SPAN));
         assertEquals(VK10.VK_SUCCESS, VK10.vkEndCommandBuffer(cmd));
         submitAndWait(queue, cmd, fence, stack);
 
@@ -552,11 +563,11 @@ final class HeadlessVulkanGpuSmokeTest {
         assertTrue(res0 == VK10.VK_SUCCESS || res0 == VK10.VK_NOT_READY, "Unexpected queryPool res0=" + res0);
         assertTrue(res1 == VK10.VK_SUCCESS || res1 == VK10.VK_NOT_READY, "Unexpected queryPool res1=" + res1);
 
-        assertTimestampAvailable(f0Queries, VulkanTimestampProfiler.Pass.FRAME_SPAN, "frame 0");
-        assertTimestampAvailable(f0Queries, VulkanTimestampProfiler.Pass.CLEAR, "frame 0");
-        assertTimestampAvailable(f1Queries, VulkanTimestampProfiler.Pass.FRAME_SPAN, "frame 1");
-        assertTimestampAvailable(f1Queries, VulkanTimestampProfiler.Pass.PHASE2, "frame 1");
-        assertTimestampAvailable(f1Queries, VulkanTimestampProfiler.Pass.HAND_SUBFRAME, "frame 1");
+        assertTimestampAvailable(f0Queries, GpuPassId.FRAME_SPAN, "frame 0");
+        assertTimestampAvailable(f0Queries, GpuPassId.CLEAR, "frame 0");
+        assertTimestampAvailable(f1Queries, GpuPassId.FRAME_SPAN, "frame 1");
+        assertTimestampAvailable(f1Queries, GpuPassId.PHASE2, "frame 1");
+        assertTimestampAvailable(f1Queries, GpuPassId.HAND_SUBFRAME, "frame 1");
 
         return "PASS (2x 16x16 World+Phase2+Hand submits, Sync2 + timestamp readback verified)";
     }
@@ -598,7 +609,7 @@ final class HeadlessVulkanGpuSmokeTest {
     }
 
     private static void writePassTimestamp(
-            VkCommandBuffer cmd, long queryPool, long frameIndex, VulkanTimestampProfiler.Pass pass, boolean isStart) {
+            VkCommandBuffer cmd, long queryPool, long frameIndex, GpuPassId pass, boolean isStart) {
         if (pass == null || !pass.hasHardwareQueries()) {
             return;
         }
@@ -622,10 +633,10 @@ final class HeadlessVulkanGpuSmokeTest {
         return queue.getDevice();
     }
 
-    private static void assertTimestampAvailable(long[] results, VulkanTimestampProfiler.Pass pass, String label) {
-        assertTrue(results[pass.startQueryOffset() * 2 + 1] != 0L,
+    private static void assertTimestampAvailable(long[] results, GpuPassId pass, String label) {
+        assertTrue(results[VulkanTimestampProfiler.startQueryOffset(pass) * 2 + 1] != 0L,
                 "Missing start timestamp availability for " + pass + " on " + label);
-        assertTrue(results[pass.endQueryOffset() * 2 + 1] != 0L,
+        assertTrue(results[VulkanTimestampProfiler.endQueryOffset(pass) * 2 + 1] != 0L,
                 "Missing end timestamp availability for " + pass + " on " + label);
     }
 
@@ -636,14 +647,17 @@ final class HeadlessVulkanGpuSmokeTest {
             planes[i * 4 + 2] = 1.0f;
             planes[i * 4 + 3] = 100.0f;
         }
-        FrameUniformsLayout.FrameUniforms u = new FrameUniformsLayout.FrameUniforms(
-                mat, planes, 0, 0, 0, 0,
-                0f, 0f, 0f, 64f,
-                16, 16, 1, 1,
-                4096, DebugViewMode.SHADED.shaderModeId(), 0, 4096,
-                0.5f, 0.05f, FrameUniformsLayout.DEFAULT_BOB_MARGIN, 4096f,
-                0, hiZMipCount, 16, 16,
-                16, 8);
+        FrameUniformsLayout.FrameUniforms u = FrameUniformsLayout.FrameUniforms.builder()
+                .camRelViewProj(mat)
+                .frustumPlanes(planes)
+                .cameraSection(0, 0, 0, 0)
+                .cameraFrac(0f, 0f, 0f, 64f)
+                .viewport(16, 16, 1, 1)
+                .binningAndDebug(4096, DebugViewMode.SHADED.shaderModeId(), 0, 4096)
+                .timingAndClip(0.5f, 0.05f, FrameUniformsLayout.DEFAULT_BOB_MARGIN, 4096f)
+                .hiZ(0, hiZMipCount, 16, 16)
+                .microThresholds(16, 8)
+                .build();
         ByteBuffer buf = ByteBuffer.allocate(FrameUniformsLayout.BYTE_SIZE).order(ByteOrder.LITTLE_ENDIAN);
         FrameUniformsLayout.writeTo(u, buf, 0);
         return buf;

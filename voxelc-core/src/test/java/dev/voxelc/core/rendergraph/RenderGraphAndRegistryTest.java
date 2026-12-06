@@ -2,6 +2,8 @@ package dev.voxelc.core.rendergraph;
 
 import dev.voxelc.api.RenderStageId;
 import dev.voxelc.api.ShaderPackHookDescriptor;
+import dev.voxelc.core.rendergraph.resource.EngineGraphResource;
+import dev.voxelc.core.rendergraph.resource.ViewportSizing;
 import dev.voxelc.testutil.RecordingResourceAllocator;
 import dev.voxelc.testutil.TestRenderPassBuilder;
 import java.util.List;
@@ -17,18 +19,19 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class RenderGraphAndRegistryTest {
 
     @Test
-    void definesAll17CanonicalResourcesWithSpecFormulas() {
-        assertEquals(17, CanonicalResource.values().length);
-        assertEquals(17, CanonicalResource.allByName().size());
-        assertEquals(2040L * 1024L * 8L, CanonicalResource.VIS_BUFFER.computeByteSize(1920, 1080));
-        assertEquals(60L * 34L * 64L * 4L, CanonicalResource.TILE_LIGHT_LIST.computeByteSize(1920, 1080));
-        assertTrue(CanonicalResource.HIZ_PYRAMID.mipmapped());
-        assertTrue(CanonicalResource.HIZ_PYRAMID.persistent());
-        assertTrue(CanonicalResource.CUSTOM_COLORTEX0.formatOverridable());
-        assertTrue(CanonicalResource.CUSTOM_COLORTEX7.formatOverridable());
-        assertFalse(CanonicalResource.SCENE_COLOR.formatOverridable());
+    void definesDeclarativeEngineGraphResourceCatalogWithSet0BindingsAndCustomColorTex() {
+        assertEquals(36, EngineGraphResource.COUNT);
+        assertEquals(18, EngineGraphResource.SET0_BINDING_COUNT);
+        ViewportSizing sizing = ViewportSizing.compute(1920, 1080, 4096, 4096);
+        assertEquals(2040L * 1024L * 8L, EngineGraphResource.VIS_BUFFER.computeByteSize(sizing));
+        assertTrue(EngineGraphResource.HIZ_PYRAMID.mipmapped());
+        assertTrue(EngineGraphResource.HIZ_PYRAMID.persistent());
+        assertEquals(EngineGraphResource.U_FRAME, EngineGraphResource.bySet0Binding(0));
+        assertEquals(EngineGraphResource.LIGHTMAP, EngineGraphResource.bySet0Binding(17));
+        assertEquals("custom_colortex0",
+                EngineGraphResource.customColorTexSpec(0, VK10.VK_FORMAT_R8G8B8A8_UNORM).name());
         assertThrows(IllegalArgumentException.class, () ->
-                CanonicalResource.SCENE_COLOR.toSpecWithFormat(1280, 720, VK10.VK_FORMAT_R8G8B8A8_UNORM)
+                EngineGraphResource.customColorTexSpec(8, VK10.VK_FORMAT_R8G8B8A8_UNORM)
         );
     }
 
@@ -109,18 +112,18 @@ class RenderGraphAndRegistryTest {
         RenderGraph graph = new RenderGraph()
                 .addPass(TestRenderPassBuilder.pass("dead_gbuffer")
                         .stage(RenderStageId.GBUFFER_RESOLVE)
-                        .writesStorage(CanonicalResource.GBUFFER_ALBEDO)
+                        .writesStorage("custom_colortex1")
                         .build())
                 .addPass(TestRenderPassBuilder.pass("live_vbuffer")
                         .stage(RenderStageId.LARRABEE_VBUFFER)
-                        .readsSampled(CanonicalResource.HIZ_PYRAMID)
-                        .writesStorage(CanonicalResource.VIS_BUFFER)
-                        .writesStorage(CanonicalResource.CUSTOM_COLORTEX0) // unread write by a live pass
+                        .readsSampled(EngineGraphResource.HIZ_PYRAMID)
+                        .writesStorage(EngineGraphResource.VIS_BUFFER)
+                        .writesStorage("custom_colortex0") // unread write by a live pass
                         .build())
                 .addPass(TestRenderPassBuilder.pass("present")
                         .stage(RenderStageId.PRESENT_RESOLVE)
-                        .readsStorage(CanonicalResource.VIS_BUFFER)
-                        .writesStorage(CanonicalResource.SCENE_COLOR)
+                        .readsStorage(EngineGraphResource.VIS_BUFFER)
+                        .writesStorage(EngineGraphResource.OUT_COLOR)
                         .sideEffect(true)
                         .build());
 
@@ -131,8 +134,8 @@ class RenderGraphAndRegistryTest {
         assertTrue(compiled.liveResources().contains("hiz_pyramid"));
         assertTrue(compiled.liveResources().contains("vis_buffer"));
         assertTrue(compiled.liveResources().contains("custom_colortex0"));
-        assertTrue(compiled.liveResources().contains("scene_color"));
-        assertFalse(compiled.liveResources().contains("gbuffer_albedo"));
+        assertTrue(compiled.liveResources().contains("uOutColor"));
+        assertFalse(compiled.liveResources().contains("custom_colortex1"));
     }
 
     @Test
@@ -142,15 +145,15 @@ class RenderGraphAndRegistryTest {
             RenderGraph graphA = new RenderGraph()
                     .addPass(TestRenderPassBuilder.pass("post")
                             .stage(RenderStageId.POST_PROCESS)
-                            .writesStorage(CanonicalResource.CUSTOM_COLORTEX0)
-                            .writesStorage(CanonicalResource.SCENE_COLOR)
+                            .writesStorage("custom_colortex0")
+                            .writesStorage(EngineGraphResource.OUT_COLOR)
                             .sideEffect(true)
                             .build());
 
             RenderGraph.CompiledRenderGraph compiledA = graphA.compile(1280, 720);
             assertTrue(registry.sync(compiledA, 1280, 720));
             long initialCustomHandle = registry.get("custom_colortex0").orElseThrow().handle();
-            long initialSceneHandle = registry.get("scene_color").orElseThrow().handle();
+            long initialSceneHandle = registry.get("uOutColor").orElseThrow().handle();
 
             // Syncing identical graph & viewport should reuse handles (0 new allocations).
             assertFalse(registry.sync(compiledA, 1280, 720));
@@ -158,26 +161,25 @@ class RenderGraphAndRegistryTest {
 
             // Spec 5.2.3 regression: Shader Pack format override on custom_colortex0 MUST reallocate!
             RenderGraph graphB = new RenderGraph()
-                    .registerResourceSpec(CanonicalResource.CUSTOM_COLORTEX0
-                            .toSpecWithFormat(1280, 720, VK10.VK_FORMAT_R8G8B8A8_UNORM))
+                    .registerResourceSpec(EngineGraphResource.customColorTexSpec(0, VK10.VK_FORMAT_R8G8B8A8_UNORM))
                     .addPass(TestRenderPassBuilder.pass("post")
                             .stage(RenderStageId.POST_PROCESS)
-                            .writesStorage(CanonicalResource.CUSTOM_COLORTEX0)
-                            .writesStorage(CanonicalResource.SCENE_COLOR)
+                            .writesStorage("custom_colortex0")
+                            .writesStorage(EngineGraphResource.OUT_COLOR)
                             .sideEffect(true)
                             .build());
 
             assertTrue(registry.sync(graphB.compile(1280, 720), 1280, 720));
             assertNotEquals(initialCustomHandle, registry.get("custom_colortex0").orElseThrow().handle());
-            assertEquals(initialSceneHandle, registry.get("scene_color").orElseThrow().handle());
+            assertEquals(initialSceneHandle, registry.get("uOutColor").orElseThrow().handle());
             assertEquals(2L, allocator.allocationCountFor("custom_colortex0"));
             assertEquals(1L, allocator.destructionCountFor("custom_colortex0"));
-            assertEquals(1L, allocator.allocationCountFor("scene_color"));
+            assertEquals(1L, allocator.allocationCountFor("uOutColor"));
 
             // Viewport resize reallocates both.
             assertTrue(registry.sync(graphB.compile(1920, 1080), 1920, 1080));
             assertEquals(3L, allocator.allocationCountFor("custom_colortex0"));
-            assertEquals(2L, allocator.allocationCountFor("scene_color"));
+            assertEquals(2L, allocator.allocationCountFor("uOutColor"));
         }
     }
 
@@ -188,7 +190,7 @@ class RenderGraphAndRegistryTest {
             RenderGraph graph = new RenderGraph()
                     .addPass(TestRenderPassBuilder.pass("post")
                             .stage(RenderStageId.POST_PROCESS)
-                            .writesStorage(CanonicalResource.CUSTOM_COLORTEX0)
+                            .writesStorage("custom_colortex0")
                             .sideEffect(true)
                             .build());
             assertTrue(registry.sync(graph.compile(1280, 720), 1280, 720, 10L));

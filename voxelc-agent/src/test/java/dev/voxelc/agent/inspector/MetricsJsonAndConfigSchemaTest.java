@@ -68,6 +68,8 @@ class MetricsJsonAndConfigSchemaTest {
         assertTrue(activeJson.contains("\"dynamicQuadCount\":321"));
         assertTrue(activeJson.contains("\"handQuadCount\":64"));
         assertTrue(activeJson.contains("\"samplerFilterMinmax\":true"));
+        assertTrue(activeJson.contains("\"passOrdinals\":{\"CLEAR\":0,"));
+        assertTrue(activeJson.contains("\"HAND_SUBFRAME\":18"));
 
         // Unmeasured occupancy counters [15..19] when rasterCountersAvailable == false
         FrameTelemetryRecord noOccupancy = new FrameTelemetryRecord(

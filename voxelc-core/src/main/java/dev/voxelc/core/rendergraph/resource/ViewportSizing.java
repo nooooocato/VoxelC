@@ -1,4 +1,4 @@
-package dev.voxelc.core.rendergraph;
+package dev.voxelc.core.rendergraph.resource;
 
 import dev.voxelc.core.layout.FrameUniformsLayout;
 import dev.voxelc.core.layout.GpuDiagnosticCountersLayout;
@@ -9,34 +9,7 @@ import dev.voxelc.core.layout.TileWorkItemLayout;
 import dev.voxelc.core.layout.VisBuffer64;
 
 /**
- * Pure-Java viewport buffer & Hi-Z mip sizing calculator matching Spec Section 2.8.
- *
- * @param width                    viewport width in pixels
- * @param height                   viewport height in pixels
- * @param numTilesX                horizontal 32x32 tile count
- * @param numTilesY                vertical 32x32 tile count
- * @param totalTiles               total 32x32 tiles
- * @param hiZMipCount              Hi-Z pyramid mipmap level count ({@code >= 1})
- * @param maxSetupQuads            maximum setup/raster quads ({@code <= 4_194_304})
- * @param maxIndicesPerBin         maximum tile quad indices per bin
- * @param maxWorkItemsPerBin       maximum {@code TileWorkItem} entries per bin
- * @param visBufferBytes           64-bit visibility buffer size (padded to full 32x32 tiles)
- * @param tileCountsBytes          dual-bin tile counts size
- * @param tileOffsetsBytes         dual-bin tile offsets size
- * @param tileCursorsBytes         dual-bin tile cursors size
- * @param tileTotalCountsBytes     per-tile total counts size
- * @param tileQuadIndicesBytes     dual-bin tile quad indices size
- * @param activeTileWorkListBytes  dual-bin {@code TileWorkItem} work list size
- * @param rasterQuadsBytes         64B {@code RasterQuad} buffer size
- * @param quadTileRectsBytes       16B {@code quadTileRects} buffer size
- * @param setupCountBufBytes       16B (4-word) setup counters / Phase 1 watermark / Phase 2 Bin-1 flag size
- * @param occludedSectionListBytes occluded section list size
- * @param occludedQuadsBytes       Phase 1 Hi-Z occluded quad {@code primId} list size ({@code 262,144 × 4B})
- * @param sectionOrderBytes        sorted section slot order size
- * @param indirectDispatchArgsBytes indirect dispatch arguments size
- * @param frameUniformsBytes       272B {@code FrameUniforms} size
- * @param shadingUniformsBytes     80B {@code ShadingUniforms} size
- * @param diagCountersBytes        80B {@code GpuDiagnosticCounters} size
+ * Pure-Java viewport buffer &amp; Hi-Z mip sizing calculator matching Spec Section 2.8.
  */
 public record ViewportSizing(
         int width,
@@ -74,12 +47,6 @@ public record ViewportSizing(
 
     /**
      * Computes exact Spec Section 2.8 buffer byte sizes for the given viewport and capacities.
-     *
-     * @param width            viewport width ({@code >= 1})
-     * @param height           viewport height ({@code >= 1})
-     * @param maxSetupQuads    setup quad cap in {@code [1, 4_194_304]}
-     * @param maxIndicesPerBin per-bin tile quad index cap ({@code >= 1})
-     * @return computed {@link ViewportSizing}
      */
     public static ViewportSizing compute(int width, int height, int maxSetupQuads, int maxIndicesPerBin) {
         if (width <= 0 || height <= 0) {
@@ -133,10 +100,6 @@ public record ViewportSizing(
 
     /**
      * Computes mip dimension {@code max(1, dim >> mip)} for Hi-Z level {@code mip}.
-     *
-     * @param baseDim base dimension
-     * @param mip     mip level ({@code >= 0})
-     * @return mip dimension ({@code >= 1})
      */
     public static int mipDim(int baseDim, int mip) {
         return Math.max(1, baseDim >> mip);

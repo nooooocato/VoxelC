@@ -59,7 +59,7 @@ public record FrameTelemetryRecord(
      * {@code 18} ({@code HAND_SUBFRAME}, excluded from {@code gpuTotalMs} since {@code FRAME_SPAN}
      * ends before {@code render3dHud}).
      */
-    public static final int PASS_COUNT = 19;
+    public static final int PASS_COUNT = GpuPassId.COUNT;
 
     /**
      * Number of 32-bit GPU diagnostic counters (80 bytes total).
@@ -237,6 +237,17 @@ public record FrameTelemetryRecord(
     }
 
     /**
+     * Returns whether the given pass has a measured GPU timestamp for this frame.
+     *
+     * @param pass target {@link GpuPassId}
+     * @return {@code true} if the corresponding bit in {@link #measuredPassesMask()} is set
+     */
+    public boolean isPassMeasured(GpuPassId pass) {
+        Objects.requireNonNull(pass, "pass");
+        return isPassMeasured(pass.ordinal());
+    }
+
+    /**
      * Returns the GPU timing in milliseconds for a specific pass ordinal without array cloning.
      *
      * @param passOrdinal pass ordinal in {@code [0, PASS_COUNT - 1]}
@@ -244,6 +255,17 @@ public record FrameTelemetryRecord(
      */
     public double passTimingMs(int passOrdinal) {
         return passTimingsMs[passOrdinal];
+    }
+
+    /**
+     * Returns the GPU timing in milliseconds for {@code pass} without array cloning.
+     *
+     * @param pass target {@link GpuPassId}
+     * @return pass timing in milliseconds
+     */
+    public double passTimingMs(GpuPassId pass) {
+        Objects.requireNonNull(pass, "pass");
+        return passTimingsMs[pass.ordinal()];
     }
 
     /**

@@ -1,6 +1,6 @@
 package dev.voxelc.core.rendergraph;
 
-import dev.voxelc.core.telemetry.VulkanTimestampProfiler;
+import dev.voxelc.api.GpuPassId;
 import dev.voxelc.core.vulkan.compute.ComputePassId;
 
 /**
@@ -10,7 +10,7 @@ import dev.voxelc.core.vulkan.compute.ComputePassId;
  */
 public interface RenderGraphCommandSink {
 
-    /** Returns the flat {@link EngineGraphResource} ordinal handle lookup table. */
+    /** Returns the flat {@link dev.voxelc.core.rendergraph.resource.EngineGraphResource} ordinal handle table. */
     RuntimeResourceStateTracker.ResourceHandleTable handleTable();
 
     /** Emits a Synchronization2 dependency barrier from flat pre-allocated primitive arrays. */
@@ -38,7 +38,7 @@ public interface RenderGraphCommandSink {
     }
 
     /** Records a GPU pass timestamp start/end marker. */
-    void timestamp(VulkanTimestampProfiler.Pass pass, boolean isStart);
+    void timestamp(GpuPassId pass, boolean isStart);
 
     /** Executes pre-barrier transfer work (e.g. staging belt flush, uniform updates, occludedList fill). */
     void performPreFrameTransfers(boolean isHand);
@@ -49,7 +49,7 @@ public interface RenderGraphCommandSink {
     /** Records {@code vkCmdClearColorImage(0,0,0,0)} on {@code uOutColor} and {@code uOutDepth}. */
     void fastClearColorAndDepth(long colorImage, long depthImage);
 
-    /** Binds pipeline, pushes Set 0 descriptors (with per-sampler layout &amp; Hi-Z stage), and optional Set 1. */
+    /** Binds pipeline and pushes per-pass descriptors (with per-sampler layout &amp; Hi-Z stage). */
     void pushDescriptors(ComputePassId passId, int hiZStage, int hiZSamplerLayout);
 
     /** Pushes 2-int push constants (e.g. {@code QUAD_SETUP_DYNAMIC}). */

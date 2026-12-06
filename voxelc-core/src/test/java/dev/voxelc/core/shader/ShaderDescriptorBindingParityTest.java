@@ -21,7 +21,6 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
 import java.util.HashMap;
-import java.util.Locale;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -100,24 +99,14 @@ final class ShaderDescriptorBindingParityTest {
                 String opName = opNamesBySetBinding.getOrDefault(entry.getKey(), "");
                 assertFalse(opName.isBlank(),
                         passId + " set=0 binding " + binding + " missing SPIR-V OpName");
-                assertEquals(canonicalBindingName(declared.name()), canonicalBindingName(opName),
-                        passId + " set=0 binding " + binding + " OpName mismatch: plan="
+                assertEquals(declared.name(), opName,
+                        passId + " set=0 binding " + binding + " exact OpName mismatch: plan="
                                 + declared.name() + ", spirv=" + opName);
             }
             assertEquals(plan.usesBindlessSet1(), spirvUsesSet1,
                     passId + " DescriptorPlan.usesBindlessSet1=" + plan.usesBindlessSet1()
                             + " disagrees with reflected SPIR-V set=1 presence=" + spirvUsesSet1);
         }
-    }
-
-    private static String canonicalBindingName(String name) {
-        if (name.startsWith("g_")) {
-            return name.substring(2).toLowerCase(Locale.ROOT);
-        }
-        if (name.length() >= 2 && name.charAt(0) == 'u' && Character.isUpperCase(name.charAt(1))) {
-            return name.substring(1).toLowerCase(Locale.ROOT);
-        }
-        return name.toLowerCase(Locale.ROOT);
     }
 
     @Test

@@ -1,9 +1,13 @@
 package dev.voxelc.core.rendergraph;
 
 import dev.voxelc.api.DebugViewMode;
+import dev.voxelc.api.GpuPassId;
 import dev.voxelc.api.RenderStageId;
 import dev.voxelc.core.arena.ArenaPoolId;
-import dev.voxelc.core.telemetry.VulkanTimestampProfiler;
+import dev.voxelc.core.rendergraph.resource.EngineGraphResource;
+import dev.voxelc.core.rendergraph.resource.ResourceAccessMode;
+import dev.voxelc.core.rendergraph.resource.ResourceSpec;
+import dev.voxelc.core.rendergraph.resource.ViewportSizing;
 import dev.voxelc.core.vulkan.compute.ComputePassId;
 import dev.voxelc.core.vulkan.runtime.FrameDispatchRequest;
 import dev.voxelc.core.vulkan.runtime.HandSubFrameRequest;
@@ -32,23 +36,23 @@ class RenderGraphProductionPlanTest {
     @Test
     void visBufferCanonicalSizeMatchesTileSubblockMajorSizing() {
         ViewportSizing sizing1080 = ViewportSizing.compute(1920, 1080, 1024, 1024);
-        assertEquals(sizing1080.visBufferBytes(), CanonicalResource.VIS_BUFFER.computeByteSize(1920, 1080));
-        assertEquals(1920L * 1080L * 8L + 122_880L, CanonicalResource.VIS_BUFFER.computeByteSize(1920, 1080));
+        assertEquals(sizing1080.visBufferBytes(), EngineGraphResource.VIS_BUFFER.computeByteSize(sizing1080));
+        assertEquals(1920L * 1080L * 8L + 122_880L, EngineGraphResource.VIS_BUFFER.computeByteSize(sizing1080));
 
         ViewportSizing oddSizing = ViewportSizing.compute(1920, 1009, 1024, 1024);
-        assertEquals(oddSizing.visBufferBytes(), CanonicalResource.VIS_BUFFER.computeByteSize(1920, 1009));
+        assertEquals(oddSizing.visBufferBytes(), EngineGraphResource.VIS_BUFFER.computeByteSize(oddSizing));
     }
 
     @Test
     void engineGraphResourceCatalogCoversAllIntermediatePersistentAndExternalResources() {
         ViewportSizing sizing = ViewportSizing.compute(1920, 1080, 4096, 4096);
         List<String> expectedIntermediateAndFrameBindings = List.of(
-                "visBuffer", "rasterQuads", "quadTileRects", "setupCountBuf",
-                "tileCounts", "tileOffsets", "tileCursors", "tileQuadIndices",
-                "activeTileWorkList", "tileTotalCounts", "indirectArgs",
-                "occludedList", "occludedQuads", "sectionOrder", "diagCounters",
-                "dynamicGeneralQuads", "uFrame", "uShading", "uSkyCloud",
-                "uOutColor", "uOutDepth", "uBlockAtlas", "uLightmap", "hizPyramid"
+                "uVisBuffer", "uRasterQuads", "uQuadTileRects", "uSetupCountBuf",
+                "uTileCounts", "uTileOffsets", "uTileCursors", "uTileQuadIndices",
+                "uActiveTileWorkList", "uTileTotalCounts", "uIndirectArgs",
+                "uOccludedList", "uOccludedQuads", "uSectionOrder", "uDiagCounters",
+                "uDynamicGeneralQuads", "uFrame", "uShading", "uSkyCloud",
+                "uOutColor", "uOutDepth", "uCloudLayer", "uBlockAtlas", "uLightmap", "uHiZSampler"
         );
         for (String binding : expectedIntermediateAndFrameBindings) {
             EngineGraphResource res = EngineGraphResource.fromBindingName(binding);
@@ -59,6 +63,8 @@ class RenderGraphProductionPlanTest {
         for (ArenaPoolId pool : ArenaPoolId.values()) {
             EngineGraphResource res = EngineGraphResource.fromBindingName(pool.shaderBindingName());
             assertNotNull(res, "Missing EngineGraphResource for ArenaPoolId " + pool);
+            assertEquals(pool, res.arenaPoolId());
+            assertEquals(5 + pool.ordinal(), res.set0Binding());
         }
     }
 
@@ -110,6 +116,8 @@ class RenderGraphProductionPlanTest {
         assertEquals(idxBlitVoxel + 1, idxBlitGeneral);
         assertTrue(idxSky > idxBlitGeneral);
         assertTrue(idxTranslucent > idxSky);
+        assertEquals(RenderStageId.HIZ_PHASE2, findPass(compiled1080, "phase2_transfer").stage());
+        assertEquals(RenderStageId.HIZ_PHASE2, findPass(compiled1080, "phase2_hiz_build_b").stage());
 
         // Verify Stage A & Stage B dispatch rules + 24B push constants
         RenderPassSpec p1HiZA = findPass(compiled1080, "phase1_hiz_build_a");
@@ -141,16 +149,17 @@ class RenderGraphProductionPlanTest {
         assertIndirectOffset(compiled1080, "phase2_tile_prefix_sum", 11, (5L + 11L) * 16L);
 
         // Verify the 3 intentional barrier-free chains emit zero intermediate barriers on shared setup/raster/blit resources
-        List<String> atomicSetupBufs = compiled1080.steadyStatePlan().batchForPass("phase1_quad_setup_general")
+        BarrierPlanner.BarrierPlan steady1080 = compiled1080.planStaticBarriers().steadyStatePlan();
+        List<String> atomicSetupBufs = steady1080.batchForPass("phase1_quad_setup_general")
                 .bufferBarriers().stream().map(BarrierBatch.BufferBarrier::resourceName).toList();
         assertFalse(atomicSetupBufs.contains("vis_buffer"));
         assertFalse(atomicSetupBufs.contains("rasterQuads"));
         assertFalse(atomicSetupBufs.contains("setupCountBuf"));
         assertFalse(atomicSetupBufs.contains("tileCounts"));
-        assertTrue(compiled1080.steadyStatePlan().batchForPass("phase1_quad_setup_general").imageBarriers().isEmpty());
-        assertTrue(compiled1080.steadyStatePlan().batchForPass("phase1_quad_setup_dynamic").imageBarriers().isEmpty());
-        assertTrue(compiled1080.steadyStatePlan().batchForPass("phase1_raster_larrabee_cutout").isEmpty());
-        assertTrue(compiled1080.steadyStatePlan().batchForPass("blit_general").isEmpty());
+        assertTrue(steady1080.batchForPass("phase1_quad_setup_general").imageBarriers().isEmpty());
+        assertTrue(steady1080.batchForPass("phase1_quad_setup_dynamic").imageBarriers().isEmpty());
+        assertTrue(steady1080.batchForPass("phase1_raster_larrabee_cutout").isEmpty());
+        assertTrue(steady1080.batchForPass("blit_general").isEmpty());
     }
 
     @Test
@@ -217,7 +226,7 @@ class RenderGraphProductionPlanTest {
                 sink.imageNewLayoutBefore("phase2_quad_setup", EngineGraphResource.HIZ_PYRAMID));
 
         // Verify ENV_SKY_CLOUDS timestamp was emitted
-        assertTrue(sink.recordedTimestampPasses().contains(VulkanTimestampProfiler.Pass.ENV_SKY_CLOUDS));
+        assertTrue(sink.recordedTimestampPasses().contains(GpuPassId.ENV_SKY_CLOUDS));
 
         // 2. Skip QUAD_SETUP_GENERAL, QUAD_SETUP_DYNAMIC, Phase 2, BLIT_GENERAL, and ENV_SKY_CLOUDS
         sink.reset();
@@ -265,7 +274,7 @@ class RenderGraphProductionPlanTest {
                 DebugViewMode.SHADED, 0, 12, 4, false, false, false, true, steadyTarget);
         executor.executeHand(handParams, sink);
 
-        assertTrue(sink.recordedTimestampPasses().contains(VulkanTimestampProfiler.Pass.HAND_SUBFRAME));
+        assertTrue(sink.recordedTimestampPasses().contains(GpuPassId.HAND_SUBFRAME));
         assertTrue(sink.fastClearedOutput());
         assertEquals(VK10.VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
                 sink.imageOldLayoutBefore("hand_blit_general", EngineGraphResource.OUT_COLOR));
@@ -343,7 +352,7 @@ class RenderGraphProductionPlanTest {
                 "hand_blit_general",
                 "hand_raster_translucent"
         ), sink.executedPasses());
-        assertTrue(sink.recordedTimestampPasses().contains(VulkanTimestampProfiler.Pass.HAND_SUBFRAME));
+        assertTrue(sink.recordedTimestampPasses().contains(GpuPassId.HAND_SUBFRAME));
         assertTrue(FrameDispatchRequest.class.isRecord());
         assertTrue(HandSubFrameRequest.class.isRecord());
 
@@ -463,7 +472,7 @@ class RenderGraphProductionPlanTest {
         // 1. Hand sub-frame must only emit HAND_SUBFRAME timestamps (never overwrite TRANSFER/CLEAR/TRANSLUCENT)
         executor.executeHand(new RenderGraphExecutor.ExecutionParams(
                 DebugViewMode.SHADED, 0, 8, 0, false, false, false, true, target), sink);
-        assertEquals(List.of(VulkanTimestampProfiler.Pass.HAND_SUBFRAME), sink.recordedTimestampPasses());
+        assertEquals(List.of(GpuPassId.HAND_SUBFRAME), sink.recordedTimestampPasses());
         assertEquals(1, sink.barrierCallCountBefore("present_transition"));
 
         // 2. runPhase2=false with hasStaticGeneralQuads=true must NOT run phase2_quad_setup_general or emit PHASE2
@@ -472,8 +481,8 @@ class RenderGraphProductionPlanTest {
                 DebugViewMode.SHADED, 64, 0, 0, true, false, false, false, target), sink);
         assertFalse(sink.executedPasses().contains("phase2_quad_setup_general"),
                 "phase2_quad_setup_general must be skipped when runPhase2 == false");
-        assertFalse(sink.recordedTimestampPasses().contains(VulkanTimestampProfiler.Pass.PHASE2),
-                "Pass.PHASE2 must not be emitted when runPhase2 == false");
+        assertFalse(sink.recordedTimestampPasses().contains(GpuPassId.PHASE2),
+                "GpuPassId.PHASE2 must not be emitted when runPhase2 == false");
 
         // 3. Multi-pass RASTER_LARRABEE and HIZ_BUILD spans wrap opaque+cutout and Hi-Z stage A+B cleanly
         List<String> timeline = sink.timestampTimeline();

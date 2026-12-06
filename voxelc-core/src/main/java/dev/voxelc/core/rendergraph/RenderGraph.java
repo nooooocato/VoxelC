@@ -1,6 +1,8 @@
 package dev.voxelc.core.rendergraph;
 
 import dev.voxelc.api.RenderStageId;
+import dev.voxelc.core.rendergraph.resource.EngineGraphResource;
+import dev.voxelc.core.rendergraph.resource.ResourceSpec;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
@@ -16,12 +18,13 @@ import java.util.Set;
 /**
  * Declarative RenderGraph compiler implementing Spec Section 3.5:
  * <ul>
- *   <li>9 ordered {@link RenderStageId} stages</li>
+ *   <li>10 ordered {@link RenderStageId} stages (including {@link RenderStageId#HIZ_PHASE2})</li>
  *   <li>Deterministic {@link HookPoint} resolution ({@code BEFORE}, {@code REPLACE}, {@code AFTER})</li>
  *   <li>Duplicate pass ID rejection ({@link IllegalArgumentException})</li>
  *   <li>Backward liveness pruning from {@code hasSideEffect()} passes while retaining all reads &amp; writes
  *       of live passes in {@code liveResources}</li>
- *   <li>Dual {@link BarrierPlanner} schedules ({@code initialPlan} &amp; {@code steadyStatePlan})</li>
+ *   <li>On-demand static {@link BarrierPlanner} analysis via {@link CompiledRenderGraph#planStaticBarriers()}
+ *       (runtime execution computes exact barriers dynamically via {@link RuntimeResourceStateTracker})</li>
  * </ul>
  */
 public final class RenderGraph {
@@ -35,22 +38,18 @@ public final class RenderGraph {
                     .thenComparing(RenderPassSpec::id);
 
     /**
-     * Compiled, pruned, and barrier-planned RenderGraph ready for resource sync and execution.
+     * Compiled and pruned RenderGraph ready for execution or optional on-demand static barrier analysis.
      *
-     * @param livePasses      ordered live passes after stage resolution and backward pruning
-     * @param prunedPassIds   IDs of resolved passes pruned because they do not feed any side-effect pass
-     * @param liveResources   all resources read OR written by any live pass (prevents {@code VK_NULL_HANDLE})
-     * @param resourceSpecs   resolved {@link ResourceSpec} definitions for all {@code liveResources}
-     * @param initialPlan     Frame 0 / post-resize barrier plan
-     * @param steadyStatePlan Frame 1+ steady-state barrier plan
+     * @param livePasses    ordered live passes after stage resolution and backward pruning
+     * @param prunedPassIds IDs of resolved passes pruned because they do not feed any side-effect pass
+     * @param liveResources all resources read OR written by any live pass (prevents {@code VK_NULL_HANDLE})
+     * @param resourceSpecs resolved {@link ResourceSpec} definitions for all {@code liveResources}
      */
     public record CompiledRenderGraph(
             List<RenderPassSpec> livePasses,
             Set<String> prunedPassIds,
             Set<String> liveResources,
-            Map<String, ResourceSpec> resourceSpecs,
-            BarrierPlanner.BarrierPlan initialPlan,
-            BarrierPlanner.BarrierPlan steadyStatePlan
+            Map<String, ResourceSpec> resourceSpecs
     ) {
         public CompiledRenderGraph {
             livePasses = List.copyOf(Objects.requireNonNull(livePasses, "livePasses"));
@@ -61,8 +60,14 @@ public final class RenderGraph {
             resourceSpecs = Collections.unmodifiableMap(
                     new LinkedHashMap<>(Objects.requireNonNull(resourceSpecs, "resourceSpecs"))
             );
-            Objects.requireNonNull(initialPlan, "initialPlan");
-            Objects.requireNonNull(steadyStatePlan, "steadyStatePlan");
+        }
+
+        /**
+         * Plans static initial and steady-state Synchronization2 barrier schedules on demand
+         * (for Atlas reporting and offline topology verification).
+         */
+        public BarrierPlanner.DualBarrierPlans planStaticBarriers() {
+            return BarrierPlanner.plan(livePasses, resourceSpecs);
         }
     }
 
@@ -70,13 +75,7 @@ public final class RenderGraph {
     private final Set<String> registeredIds = new HashSet<>();
     private final Map<String, ResourceSpec> customResourceSpecs = new LinkedHashMap<>();
 
-    /**
-     * Registers a pass into this RenderGraph.
-     *
-     * @param pass pass specification
-     * @return this graph for chaining
-     * @throws IllegalArgumentException if a pass with the same {@link RenderPassSpec#id()} is already registered
-     */
+    /** Registers a pass into this RenderGraph. */
     public RenderGraph addPass(RenderPassSpec pass) {
         Objects.requireNonNull(pass, "pass");
         if (!registeredIds.add(pass.id())) {
@@ -86,34 +85,21 @@ public final class RenderGraph {
         return this;
     }
 
-    /**
-     * Registers or overrides a {@link ResourceSpec} (e.g. a Shader Pack format override for {@code custom_colortex0..7}).
-     *
-     * @param spec concrete resource specification
-     * @return this graph for chaining
-     */
+    /** Registers or overrides a {@link ResourceSpec} (e.g. a Shader Pack format override for {@code custom_colortex0..7}). */
     public RenderGraph registerResourceSpec(ResourceSpec spec) {
         Objects.requireNonNull(spec, "spec");
         customResourceSpecs.put(spec.name(), spec);
         return this;
     }
 
-    /**
-     * Compiles the graph using default 1x1 canonical specs (suitable for topology and barrier planning tests).
-     *
-     * @return compiled render graph
-     */
+    /** Compiles the graph using default 1x1 specs (suitable for topology tests). */
     public CompiledRenderGraph compile() {
         return compile(1, 1);
     }
 
     /**
      * Compiles the graph for the specified viewport dimensions: resolves stage hooks, prunes dead passes,
-     * collects all reads and writes of live passes, and plans dual Synchronization2 barriers.
-     *
-     * @param viewportWidth  viewport width in pixels ({@code > 0})
-     * @param viewportHeight viewport height in pixels ({@code > 0})
-     * @return compiled render graph
+     * and collects all reads and writes of live passes.
      */
     public CompiledRenderGraph compile(int viewportWidth, int viewportHeight) {
         if (viewportWidth <= 0 || viewportHeight <= 0) {
@@ -130,14 +116,11 @@ public final class RenderGraph {
             resolvedSpecs.put(resName, resolveResourceSpec(resName, viewportWidth, viewportHeight));
         }
 
-        BarrierPlanner.DualBarrierPlans plans = BarrierPlanner.plan(liveness.livePasses(), resolvedSpecs);
         return new CompiledRenderGraph(
                 liveness.livePasses(),
                 liveness.prunedPassIds(),
                 liveness.liveResources(),
-                resolvedSpecs,
-                plans.initialPlan(),
-                plans.steadyStatePlan()
+                resolvedSpecs
         );
     }
 
@@ -235,7 +218,6 @@ public final class RenderGraph {
             RenderPassSpec pass = resolvedOrder.get(i);
             if (live[i]) {
                 livePasses.add(pass);
-                // Allocation invariant (Spec 3.5): include ALL reads AND writes of every live pass.
                 for (ResourceUsage usage : pass.usages()) {
                     liveResources.add(usage.resourceName());
                 }
@@ -252,14 +234,14 @@ public final class RenderGraph {
         if (custom != null) {
             return custom;
         }
-        return CanonicalResource.fromName(name)
-                .map(c -> c.toSpec(width, height))
-                .orElseGet(() -> {
-                    EngineGraphResource engineRes = EngineGraphResource.fromBindingName(name);
-                    if (engineRes != null) {
-                        return engineRes.toSpec(width, height);
-                    }
-                    throw new IllegalArgumentException("Unregistered RenderGraph resource: " + name);
-                });
+        EngineGraphResource engineRes = EngineGraphResource.fromBindingName(name);
+        if (engineRes != null) {
+            return engineRes.toSpec(width, height);
+        }
+        ResourceSpec customTex = EngineGraphResource.defaultCustomColorTexSpecOrNull(name);
+        if (customTex != null) {
+            return customTex;
+        }
+        throw new IllegalArgumentException("Unregistered RenderGraph resource: " + name);
     }
 }

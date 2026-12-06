@@ -1,5 +1,8 @@
 package dev.voxelc.core.vulkan.compute;
 
+import dev.voxelc.core.rendergraph.resource.EngineGraphResource;
+import dev.voxelc.core.rendergraph.resource.ResourceAccessMode;
+import dev.voxelc.core.rendergraph.resource.ResourceKind;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
@@ -7,75 +10,98 @@ import java.util.Objects;
 import java.util.Set;
 
 /**
- * Fluent builder for {@link DescriptorPlan} enforcing Spec Section 3.4's strict Set 0 ordering:
+ * Fluent builder for {@link DescriptorPlan} enforcing Spec Section 3.4's strict binding ordering:
  * {@code [0..S-1] STORAGE_BUFFER}, {@code [S..S+T-1] COMBINED_IMAGE_SAMPLER},
  * {@code [S+T..S+T+I-1] STORAGE_IMAGE}.
  */
 public final class DescriptorPlanBuilder {
 
-    private final List<String> ssbos = new ArrayList<>();
-    private final List<String> samplers = new ArrayList<>();
-    private final List<String> storageImages = new ArrayList<>();
+    private record PendingEntry(
+            String name,
+            EngineGraphResource resource,
+            ResourceAccessMode accessMode,
+            DescriptorPlan.SubresourceSlot subresourceSlot
+    ) {
+    }
+
+    private final List<PendingEntry> ssbos = new ArrayList<>();
+    private final List<PendingEntry> samplers = new ArrayList<>();
+    private final List<PendingEntry> storageImages = new ArrayList<>();
     private final Set<String> seenNames = new HashSet<>();
     private int pushConstantBytes;
     private boolean usesBindlessSet1;
 
-    /**
-     * Appends a {@link DescriptorPlan.BindingType#STORAGE_BUFFER} binding.
-     * Must be called before any sampler or storage image bindings.
-     *
-     * @param name logical binding name
-     * @return this builder
-     * @throws IllegalStateException if a sampler or storage image has already been declared
-     */
-    public DescriptorPlanBuilder ssbo(String name) {
+    /** Appends a read-only {@link DescriptorPlan.BindingType#STORAGE_BUFFER} binding. */
+    public DescriptorPlanBuilder ssbo(EngineGraphResource resource) {
+        return ssbo(resource, ResourceAccessMode.READ_STORAGE);
+    }
+
+    /** Appends a {@link DescriptorPlan.BindingType#STORAGE_BUFFER} binding with explicit access mode. */
+    public DescriptorPlanBuilder ssbo(EngineGraphResource resource, ResourceAccessMode accessMode) {
+        Objects.requireNonNull(resource, "resource");
+        Objects.requireNonNull(accessMode, "accessMode");
+        if (resource.kind() != ResourceKind.BUFFER) {
+            throw new IllegalArgumentException("SSBO binding requires a BUFFER resource, got " + resource);
+        }
         if (!samplers.isEmpty() || !storageImages.isEmpty()) {
             throw new IllegalStateException(
-                    "Strict Set 0 order violation: SSBO '" + name + "' must precede samplers and storage images"
+                    "Strict descriptor order violation: SSBO '" + resource.slangName()
+                            + "' must precede samplers and storage images"
             );
         }
+        String name = resource.slangName();
         registerName(name);
-        ssbos.add(name);
+        ssbos.add(new PendingEntry(name, resource, accessMode, DescriptorPlan.SubresourceSlot.FULL));
         return this;
     }
 
-    /**
-     * Appends a {@link DescriptorPlan.BindingType#COMBINED_IMAGE_SAMPLER} binding.
-     * Must be called before any storage image bindings.
-     *
-     * @param name logical binding name
-     * @return this builder
-     * @throws IllegalStateException if a storage image has already been declared
-     */
-    public DescriptorPlanBuilder sampler(String name) {
+    /** Appends a {@link DescriptorPlan.BindingType#COMBINED_IMAGE_SAMPLER} binding ({@code READ_SAMPLED}). */
+    public DescriptorPlanBuilder sampler(EngineGraphResource resource) {
+        Objects.requireNonNull(resource, "resource");
+        if (resource.kind() != ResourceKind.IMAGE) {
+            throw new IllegalArgumentException("Sampler binding requires an IMAGE resource, got " + resource);
+        }
         if (!storageImages.isEmpty()) {
             throw new IllegalStateException(
-                    "Strict Set 0 order violation: sampler '" + name + "' must precede storage images"
+                    "Strict descriptor order violation: sampler '" + resource.slangName()
+                            + "' must precede storage images"
             );
         }
+        String name = resource.slangName();
         registerName(name);
-        samplers.add(name);
+        samplers.add(new PendingEntry(
+                name, resource, ResourceAccessMode.READ_SAMPLED, DescriptorPlan.SubresourceSlot.FULL));
         return this;
     }
 
-    /**
-     * Appends a {@link DescriptorPlan.BindingType#STORAGE_IMAGE} binding.
-     *
-     * @param name logical binding name
-     * @return this builder
-     */
-    public DescriptorPlanBuilder storageImage(String name) {
+    /** Appends a {@link DescriptorPlan.BindingType#STORAGE_IMAGE} binding with explicit access mode. */
+    public DescriptorPlanBuilder storageImage(EngineGraphResource resource, ResourceAccessMode accessMode) {
+        Objects.requireNonNull(resource, "resource");
+        Objects.requireNonNull(accessMode, "accessMode");
+        if (resource.kind() != ResourceKind.IMAGE) {
+            throw new IllegalArgumentException("Storage image binding requires an IMAGE resource, got " + resource);
+        }
+        String name = resource.slangName();
         registerName(name);
-        storageImages.add(name);
+        storageImages.add(new PendingEntry(name, resource, accessMode, DescriptorPlan.SubresourceSlot.FULL));
         return this;
     }
 
-    /**
-     * Configures the push constant byte size (must be {@code >= 0} and a multiple of 4).
-     *
-     * @param bytes push constant size in bytes
-     * @return this builder
-     */
+    /** Appends a Hi-Z mip subresource {@link DescriptorPlan.BindingType#STORAGE_IMAGE} binding. */
+    public DescriptorPlanBuilder hiZMipStorageImage(
+            DescriptorPlan.SubresourceSlot mipSlot, ResourceAccessMode accessMode) {
+        Objects.requireNonNull(mipSlot, "mipSlot");
+        Objects.requireNonNull(accessMode, "accessMode");
+        if (!mipSlot.isHiZMip()) {
+            throw new IllegalArgumentException("Expected a Hi-Z mip SubresourceSlot, got " + mipSlot);
+        }
+        String name = mipSlot.slangName();
+        registerName(name);
+        storageImages.add(new PendingEntry(name, EngineGraphResource.HIZ_PYRAMID, accessMode, mipSlot));
+        return this;
+    }
+
+    /** Configures the push constant byte size (must be {@code >= 0} and a multiple of 4). */
     public DescriptorPlanBuilder pushConstants(int bytes) {
         if (bytes < 0 || (bytes % 4) != 0) {
             throw new IllegalArgumentException("pushConstantBytes must be >= 0 and multiple of 4, got " + bytes);
@@ -84,40 +110,28 @@ public final class DescriptorPlanBuilder {
         return this;
     }
 
-    /**
-     * Enables or disables the Vulkan 1.2 bindless texture descriptor set at {@code set=1, binding=0}.
-     *
-     * @param usesBindlessSet1 {@code true} if the pass accesses bindless textures
-     * @return this builder
-     */
+    /** Enables or disables the Vulkan 1.2 bindless texture descriptor set at {@code set=1}. */
     public DescriptorPlanBuilder bindlessSet1(boolean usesBindlessSet1) {
         this.usesBindlessSet1 = usesBindlessSet1;
         return this;
     }
 
-    /**
-     * Builds the immutable {@link DescriptorPlan}.
-     *
-     * @return validated descriptor plan
-     */
+    /** Builds the immutable {@link DescriptorPlan}. */
     public DescriptorPlan build() {
         int total = ssbos.size() + samplers.size() + storageImages.size();
         List<DescriptorPlan.DescriptorBinding> bindings = new ArrayList<>(total);
         int idx = 0;
-        for (String name : ssbos) {
+        for (PendingEntry e : ssbos) {
             bindings.add(new DescriptorPlan.DescriptorBinding(
-                    idx++, DescriptorPlan.BindingType.STORAGE_BUFFER, name
-            ));
+                    idx++, DescriptorPlan.BindingType.STORAGE_BUFFER, e.name, e.resource, e.accessMode, e.subresourceSlot));
         }
-        for (String name : samplers) {
+        for (PendingEntry e : samplers) {
             bindings.add(new DescriptorPlan.DescriptorBinding(
-                    idx++, DescriptorPlan.BindingType.COMBINED_IMAGE_SAMPLER, name
-            ));
+                    idx++, DescriptorPlan.BindingType.COMBINED_IMAGE_SAMPLER, e.name, e.resource, e.accessMode, e.subresourceSlot));
         }
-        for (String name : storageImages) {
+        for (PendingEntry e : storageImages) {
             bindings.add(new DescriptorPlan.DescriptorBinding(
-                    idx++, DescriptorPlan.BindingType.STORAGE_IMAGE, name
-            ));
+                    idx++, DescriptorPlan.BindingType.STORAGE_IMAGE, e.name, e.resource, e.accessMode, e.subresourceSlot));
         }
         return new DescriptorPlan(
                 bindings,

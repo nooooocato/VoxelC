@@ -105,14 +105,16 @@ class FrameUniformsTuningParamsTest {
 
     private static FrameUniformsLayout.FrameUniforms sample(
             int microMaxPixels, int microCutoutMaxPixels, int heavyTileChunkQuads) {
-        return new FrameUniformsLayout.FrameUniforms(
-                new float[16], new float[24],
-                0, 0, 0, 0,
-                0.0f, 0.0f, 0.0f, 128.0f,
-                1920, 1009, 60, 32,
-                1_048_576, 0, FrameUniformsLayout.packFrameFlags(heavyTileChunkQuads), 4_194_304,
-                12.5f, 0.05f, 0.15f, 8192.0f,
-                0, 1, 1920, 1009,
-                microMaxPixels, microCutoutMaxPixels);
+        return FrameUniformsLayout.FrameUniforms.builder()
+                .camRelViewProj(new float[16])
+                .frustumPlanes(new float[24])
+                .cameraSection(0, 0, 0, 0)
+                .cameraFrac(0.0f, 0.0f, 0.0f, 128.0f)
+                .viewport(1920, 1009, 60, 32)
+                .binningAndDebug(1_048_576, 0, FrameUniformsLayout.packFrameFlags(heavyTileChunkQuads), 4_194_304)
+                .timingAndClip(12.5f, 0.05f, 0.15f, 8192.0f)
+                .hiZ(0, 1, 1920, 1009)
+                .microThresholds(microMaxPixels, microCutoutMaxPixels)
+                .build();
     }
 }

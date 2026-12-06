@@ -1,5 +1,7 @@
 package dev.voxelc.core.rendergraph;
 
+import dev.voxelc.core.rendergraph.resource.ResourceKind;
+import dev.voxelc.core.rendergraph.resource.ResourceSpec;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
@@ -9,9 +11,14 @@ import java.util.Objects;
 import java.util.Optional;
 
 /**
- * Manages live GPU handles for compiled RenderGraph resources (including custom Shader Pack
- * targets), keying validity strictly on {@code (width, height, format, mipmapped, byteSize)}
- * and retiring replaced handles via a {@link DeferredCloseQueue}.
+ * Unwired Shader Pack custom-target reservation slot managing live GPU handles for compiled
+ * RenderGraph resources (e.g. {@code custom_colortex0..7}), keying validity strictly on
+ * {@code (width, height, format, mipmapped, byteSize)} and retiring replaced handles via a
+ * {@link DeferredCloseQueue}.
+ *
+ * <p>Engine-default World/Hand resources are owned directly by {@code ViewportResourceSet}; this
+ * registry is intentionally preserved without live engine wiring until Shader Pack custom targets
+ * are activated (see {@code conductor/architecture-paradigms.md} Section 5).
  */
 public final class RenderResourceRegistry implements AutoCloseable {
 
@@ -22,7 +29,7 @@ public final class RenderResourceRegistry implements AutoCloseable {
     /** Allocated GPU resource handle paired with its specification and mip level count. */
     public record AllocatedHandle(
             String name,
-            CanonicalResource.ResourceKind kind,
+            ResourceKind kind,
             long handle,
             long view,
             int mipLevels,
@@ -131,7 +138,7 @@ public final class RenderResourceRegistry implements AutoCloseable {
             @Override
             public long bufferHandle(String resourceName) {
                 AllocatedHandle handle = requireHandle(resourceName);
-                if (handle.kind() != CanonicalResource.ResourceKind.BUFFER) {
+                if (handle.kind() != ResourceKind.BUFFER) {
                     throw new IllegalArgumentException("Resource " + resourceName + " is not a buffer");
                 }
                 return handle.handle();
@@ -140,7 +147,7 @@ public final class RenderResourceRegistry implements AutoCloseable {
             @Override
             public long imageHandle(String resourceName) {
                 AllocatedHandle handle = requireHandle(resourceName);
-                if (handle.kind() != CanonicalResource.ResourceKind.IMAGE) {
+                if (handle.kind() != ResourceKind.IMAGE) {
                     throw new IllegalArgumentException("Resource " + resourceName + " is not an image");
                 }
                 return handle.handle();

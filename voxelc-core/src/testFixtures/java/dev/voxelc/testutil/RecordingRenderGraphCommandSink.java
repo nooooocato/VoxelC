@@ -1,9 +1,9 @@
 package dev.voxelc.testutil;
 
-import dev.voxelc.core.rendergraph.EngineGraphResource;
+import dev.voxelc.api.GpuPassId;
 import dev.voxelc.core.rendergraph.RenderGraphCommandSink;
 import dev.voxelc.core.rendergraph.RuntimeResourceStateTracker;
-import dev.voxelc.core.telemetry.VulkanTimestampProfiler;
+import dev.voxelc.core.rendergraph.resource.EngineGraphResource;
 import dev.voxelc.core.vulkan.compute.ComputePassId;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -53,7 +53,7 @@ public final class RecordingRenderGraphCommandSink implements RenderGraphCommand
     private final Map<String, Integer> barrierCallsBeforePass = new LinkedHashMap<>();
     private final Map<String, List<RecordedBufferBarrier>> bufferBarriersByPass = new LinkedHashMap<>();
     private final Map<String, List<RecordedImageBarrier>> imageBarriersByPass = new LinkedHashMap<>();
-    private final List<VulkanTimestampProfiler.Pass> recordedTimestamps = new ArrayList<>();
+    private final List<GpuPassId> recordedTimestamps = new ArrayList<>();
     private final List<String> timestampTimeline = new ArrayList<>();
     private final List<RecordedCommand> commands = new ArrayList<>();
     private String currentPassId;
@@ -158,7 +158,7 @@ public final class RecordingRenderGraphCommandSink implements RenderGraphCommand
     }
 
     @Override
-    public void timestamp(VulkanTimestampProfiler.Pass pass, boolean isStart) {
+    public void timestamp(GpuPassId pass, boolean isStart) {
         timestampTimeline.add((isStart ? "TS_BEGIN:" : "TS_END:") + pass.name());
         if (isStart) {
             recordedTimestamps.add(pass);
@@ -231,7 +231,7 @@ public final class RecordingRenderGraphCommandSink implements RenderGraphCommand
         return phase2Transferred;
     }
 
-    public List<VulkanTimestampProfiler.Pass> recordedTimestampPasses() {
+    public List<GpuPassId> recordedTimestampPasses() {
         return List.copyOf(recordedTimestamps);
     }
 

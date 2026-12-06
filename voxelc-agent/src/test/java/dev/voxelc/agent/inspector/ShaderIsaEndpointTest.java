@@ -120,6 +120,8 @@ class ShaderIsaEndpointTest {
             assertTrue(profileResp.body().contains("\"xe_hpg\""));
             assertTrue(profileResp.body().contains("\"BARRIER_STALL\""));
             assertTrue(profileResp.body().contains("smsp__warp_issue_stalled_barrier_per_warp_active"));
+            assertTrue(profileResp.body().contains("\"passOrdinals\":{"));
+            assertTrue(profileResp.body().contains("\"QUAD_SETUP\":1"));
 
             // Unmodeled GPU (e.g. Apple M3 Max) must report archProfile=unmodeled & limiter=Unmodeled cleanly
             HardwareSnapshot appleGpu = new HardwareSnapshot(

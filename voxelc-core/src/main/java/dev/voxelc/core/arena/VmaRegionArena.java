@@ -2,7 +2,6 @@ package dev.voxelc.core.arena;
 
 import dev.voxelc.core.layout.PrimId;
 import dev.voxelc.core.layout.SectionMetaLayout;
-import dev.voxelc.core.vulkan.compute.SectionSortOrder;
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.List;
@@ -16,7 +15,7 @@ import java.util.function.ToIntFunction;
  * Persistent VMA Region Arena managing static Stream 0/1 geometry, per-section auxiliary pools,
  * residency eviction, and hard 14-bit {@code MAX_RESIDENT_SECTIONS = 16,384} enforcement (Spec 2.8 &amp; 4.2).
  */
-public final class VmaRegionArena implements SectionSortOrder.ResidentSectionSource, AutoCloseable {
+public final class VmaRegionArena implements ResidentSectionSource, AutoCloseable {
 
     /** World section coordinate key. */
     public record SectionKey(int sx, int sy, int sz) {

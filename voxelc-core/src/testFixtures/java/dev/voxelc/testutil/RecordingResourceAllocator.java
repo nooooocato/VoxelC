@@ -1,8 +1,8 @@
 package dev.voxelc.testutil;
 
-import dev.voxelc.core.rendergraph.CanonicalResource;
 import dev.voxelc.core.rendergraph.RenderResourceRegistry;
-import dev.voxelc.core.rendergraph.ResourceSpec;
+import dev.voxelc.core.rendergraph.resource.ResourceKind;
+import dev.voxelc.core.rendergraph.resource.ResourceSpec;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -37,7 +37,7 @@ public final class RecordingResourceAllocator implements RenderResourceRegistry.
             RenderResourceRegistry.ResourceKey key
     ) {
         long handle = nextHandle++;
-        long view = spec.kind() == CanonicalResource.ResourceKind.IMAGE ? nextHandle++ : 0L;
+        long view = spec.kind() == ResourceKind.IMAGE ? nextHandle++ : 0L;
         int mipLevels = spec.mipmapped() ? computeMipLevels(key.width(), key.height()) : 1;
         RenderResourceRegistry.AllocatedHandle allocated = new RenderResourceRegistry.AllocatedHandle(
                 spec.name(),

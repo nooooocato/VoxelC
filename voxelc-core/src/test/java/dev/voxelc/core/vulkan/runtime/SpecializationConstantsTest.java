@@ -27,7 +27,14 @@ class SpecializationConstantsTest {
 
     @Test
     void buildsVkSpecializationInfoWithExpectedEntriesAndLittleEndianData() {
-        SpecializationConstants constants = new SpecializationConstants(512, true, false, true, true, true);
+        SpecializationConstants constants = SpecializationConstants.builder()
+                .heavyTileChunkQuads(512)
+                .enableCutoutAlphaMask(true)
+                .enableTileLights(false)
+                .enableDiagCounters(true)
+                .enableTierATextures(true)
+                .enableStaticBindless(true)
+                .build();
         assertEquals(512, constants.heavyTileChunkQuads());
         assertTrue(constants.enableCutoutAlphaMask());
         assertTrue(constants.enableDiagCounters());
@@ -76,11 +83,15 @@ class SpecializationConstantsTest {
             assertEquals(1, data.getInt(20));
         }
 
-        assertThrows(IllegalArgumentException.class, () -> new SpecializationConstants(0, true, false));
-        assertEquals(256, SpecializationConstants.from(HardwareSnapshot.UNKNOWN, true, false).heavyTileChunkQuads());
-        assertTrue(SpecializationConstants.from(HardwareSnapshot.UNKNOWN, true, false, true).enableDiagCounters());
-        assertFalse(SpecializationConstants.from(HardwareSnapshot.UNKNOWN, true, false, true).enableTierATextures());
-        assertFalse(SpecializationConstants.from(HardwareSnapshot.UNKNOWN, true, false, true).enableStaticBindless());
+        assertThrows(IllegalArgumentException.class,
+                () -> SpecializationConstants.builder().heavyTileChunkQuads(0).build());
+        assertEquals(256, SpecializationConstants.fromHardware(HardwareSnapshot.UNKNOWN).build().heavyTileChunkQuads());
+        SpecializationConstants diagOnly = SpecializationConstants.fromHardware(HardwareSnapshot.UNKNOWN)
+                .enableDiagCounters(true)
+                .build();
+        assertTrue(diagOnly.enableDiagCounters());
+        assertFalse(diagOnly.enableTierATextures());
+        assertFalse(diagOnly.enableStaticBindless());
         assertEquals(
                 java.util.Map.of(
                         "kHeavyTileChunkQuads", "512",

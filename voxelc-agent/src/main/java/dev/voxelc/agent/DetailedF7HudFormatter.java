@@ -4,6 +4,7 @@ import dev.voxelc.agent.analysis.BandwidthEstimator;
 import dev.voxelc.agent.analysis.BottleneckClassifier;
 import dev.voxelc.api.DetailedHudProvider;
 import dev.voxelc.api.FrameTelemetryRecord;
+import dev.voxelc.api.GpuPassId;
 import dev.voxelc.api.HardwareSnapshot;
 
 import java.util.List;
@@ -17,16 +18,6 @@ import java.util.Objects;
 public final class DetailedF7HudFormatter implements DetailedHudProvider {
 
     private static final String NA = "n/a";
-    /** Ordinal of {@code VulkanTimestampProfiler.Pass.TRANSFER} in {@link FrameTelemetryRecord}. */
-    private static final int TRANSFER_PASS_ORDINAL = 14;
-    /** Ordinal of {@code VulkanTimestampProfiler.Pass.QUAD_SETUP_DYNAMIC}. */
-    private static final int QUAD_SETUP_DYNAMIC_PASS_ORDINAL = 13;
-    /** Ordinal of {@code VulkanTimestampProfiler.Pass.QUAD_SETUP_GENERAL}. */
-    private static final int QUAD_SETUP_GENERAL_PASS_ORDINAL = 15;
-    /** Ordinal of {@code VulkanTimestampProfiler.Pass.ENV_SKY_CLOUDS}. */
-    private static final int ENV_SKY_CLOUDS_PASS_ORDINAL = 17;
-    /** Ordinal of {@code VulkanTimestampProfiler.Pass.HAND_SUBFRAME}. */
-    private static final int HAND_SUBFRAME_PASS_ORDINAL = 18;
 
     private final FrameTelemetryRing ring;
 
@@ -99,17 +90,22 @@ public final class DetailedF7HudFormatter implements DetailedHudProvider {
                 "[VoxelC|CPU] Total=" + fmtMs(r.cpuTotalMs()) + " Staging=" + r.stagingUploadBytes() + "B"
                         + " UpCopies=" + r.pcieCopyCount(),
                 "[VoxelC|GPU] Total=" + gpuTotalStr + " Span=" + gpuSpanStr + " Unattributed=" + unattributedStr,
-                "[VoxelC|Pass0] Clear=" + passStr(r, 0, active) + " QuadSetup=" + passStr(r, 1, active)
-                        + " QsGen=" + passStr(r, QUAD_SETUP_GENERAL_PASS_ORDINAL, active)
-                        + " QsDyn=" + passStr(r, QUAD_SETUP_DYNAMIC_PASS_ORDINAL, active),
-                "[VoxelC|Pass2] PrefixSum=" + passStr(r, 2, active) + " Scatter=" + passStr(r, 3, active),
-                "[VoxelC|Pass3] Larrabee=" + passStr(r, 4, active) + " HiZ=" + passStr(r, 5, active)
-                        + " Phase2=" + passStr(r, 6, active),
-                "[VoxelC|Pass4] BlitVoxel=" + passStr(r, 7, active) + " BlitGeneral=" + passStr(r, 8, active)
-                        + " Sky=" + passStr(r, ENV_SKY_CLOUDS_PASS_ORDINAL, active)
-                        + " DebugBlit=" + passStr(r, 11, active),
-                "[VoxelC|Pass5] Translucent=" + passStr(r, 9, active) + " Resolve=" + passStr(r, 10, active)
-                        + " Hand=" + passStr(r, HAND_SUBFRAME_PASS_ORDINAL, active),
+                "[VoxelC|Pass0] Clear=" + passStr(r, GpuPassId.CLEAR, active)
+                        + " QuadSetup=" + passStr(r, GpuPassId.QUAD_SETUP, active)
+                        + " QsGen=" + passStr(r, GpuPassId.QUAD_SETUP_GENERAL, active)
+                        + " QsDyn=" + passStr(r, GpuPassId.QUAD_SETUP_DYNAMIC, active),
+                "[VoxelC|Pass2] PrefixSum=" + passStr(r, GpuPassId.TILE_PREFIX_SUM, active)
+                        + " Scatter=" + passStr(r, GpuPassId.TILE_SCATTER, active),
+                "[VoxelC|Pass3] Larrabee=" + passStr(r, GpuPassId.RASTER_LARRABEE, active)
+                        + " HiZ=" + passStr(r, GpuPassId.HIZ_BUILD, active)
+                        + " Phase2=" + passStr(r, GpuPassId.PHASE2, active),
+                "[VoxelC|Pass4] BlitVoxel=" + passStr(r, GpuPassId.BLIT_VOXEL, active)
+                        + " BlitGeneral=" + passStr(r, GpuPassId.BLIT_GENERAL, active)
+                        + " Sky=" + passStr(r, GpuPassId.ENV_SKY_CLOUDS, active)
+                        + " DebugBlit=" + passStr(r, GpuPassId.DEBUG_BLIT, active),
+                "[VoxelC|Pass5] Translucent=" + passStr(r, GpuPassId.TRANSLUCENT, active)
+                        + " Resolve=" + passStr(r, GpuPassId.RESOLVE, active)
+                        + " Hand=" + passStr(r, GpuPassId.HAND_SUBFRAME, active),
                 "[VoxelC|Culling] VisSec=" + activeInt(active, visibleSec) + " Culled=" + activeInt(active, culledSec)
                         + " HiZRate=" + hiZRateStr,
                 "[VoxelC|HiZ] Culled=" + activeInt(active, hiZCulled)
@@ -132,7 +128,7 @@ public final class DetailedF7HudFormatter implements DetailedHudProvider {
                         + " UpCopies=" + (active ? Integer.toString(r.pcieCopyCount()) : NA)
                         + " RbCopies=" + (active ? Integer.toString(r.pcieReadbackCopyCount()) : NA)
                         + " UpBW=" + (active && bw.pcieUploadBytes() > 0L ? fmtMbps(bw.pcieUploadGbps()) : NA)
-                        + " Transfer=" + passStr(r, TRANSFER_PASS_ORDINAL, active),
+                        + " Transfer=" + passStr(r, GpuPassId.TRANSFER, active),
                 "[VoxelC|Bandwidth] Est=" + String.format(Locale.ROOT, "%.2f GB/s", bw.gbps())
                         + " (" + bw.estimatedBytes() + "B)",
                 "[VoxelC|Hardware] " + hw.gpuName() + " [" + hw.architectureTier() + " CU=" + hw.computeUnits() + "]"
@@ -164,11 +160,11 @@ public final class DetailedF7HudFormatter implements DetailedHudProvider {
         );
     }
 
-    private static String passStr(FrameTelemetryRecord record, int ordinal, boolean active) {
-        if (!active || !record.isPassMeasured(ordinal)) {
+    private static String passStr(FrameTelemetryRecord record, GpuPassId pass, boolean active) {
+        if (!active || !record.isPassMeasured(pass)) {
             return NA;
         }
-        double value = record.passTimingMs(ordinal);
+        double value = record.passTimingMs(pass);
         return Double.isFinite(value) ? fmtMs(value) : NA;
     }
 

@@ -1,5 +1,8 @@
 package dev.voxelc.core.rendergraph;
 
+import dev.voxelc.core.rendergraph.resource.EngineGraphResource;
+import dev.voxelc.core.rendergraph.resource.ResourceAccessMode;
+import dev.voxelc.core.rendergraph.resource.ResourceKind;
 import java.util.Arrays;
 import org.lwjgl.vulkan.VK10;
 import org.lwjgl.vulkan.VK13;
@@ -118,7 +121,7 @@ public final class RuntimeResourceStateTracker {
             EngineGraphResource res = RESOURCES[ord];
             long handle = handles.handle(ord);
 
-            if (res.kind() == CanonicalResource.ResourceKind.BUFFER) {
+            if (res.kind() == ResourceKind.BUFFER) {
                 if (known[ord] && handle != 0L) {
                     boolean rar = !wasWrite[ord] && !mode.isWrite();
                     boolean sameConcurrent = concurrentMode[ord] != null && concurrentMode[ord] == mode;
@@ -169,7 +172,7 @@ public final class RuntimeResourceStateTracker {
 
     /** Records a host/transfer buffer write for consolidated {@link #publishTransferBuffersToCompute} sync. */
     public void recordTransferBufferWrite(int ord) {
-        if (RESOURCES[ord].kind() == CanonicalResource.ResourceKind.BUFFER) {
+        if (RESOURCES[ord].kind() == ResourceKind.BUFFER) {
             stageMask[ord] = VK13.VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT;
             accessMask[ord] = VK13.VK_ACCESS_2_TRANSFER_WRITE_BIT;
             wasWrite[ord] = true;
@@ -188,7 +191,7 @@ public final class RuntimeResourceStateTracker {
     ) {
         int bufCount = 0;
         for (int ord = 0; ord < CAP; ord++) {
-            if (RESOURCES[ord].kind() == CanonicalResource.ResourceKind.BUFFER
+            if (RESOURCES[ord].kind() == ResourceKind.BUFFER
                     && known[ord]
                     && wasWrite[ord]
                     && (stageMask[ord] & VK13.VK_PIPELINE_STAGE_2_TRANSFER_BIT) != 0L) {

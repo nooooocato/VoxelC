@@ -145,6 +145,7 @@ class WebInspectorTest {
             assertEquals(200, metrics.status());
             assertTrue(metrics.body().contains("\"latest\":"));
             assertTrue(metrics.body().contains("\"hardware\":"));
+            assertTrue(metrics.body().contains("\"passOrdinals\":{"));
 
             // Method not allowed -> 405
             assertEquals(405, sendRaw(port, "POST", "/api/metrics", validHost, null, "application/json", "{}").status());

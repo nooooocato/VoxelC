@@ -17,7 +17,7 @@ final class DescriptorPlanResolutionTest {
         for (ComputePassId pass : ComputePassId.values()) {
             for (DescriptorPlan.DescriptorBinding binding : pass.descriptorPlan().bindings()) {
                 assertTrue(
-                        VulkanFrameExecutor.isKnownDescriptorBinding(binding.type(), binding.name()),
+                        VulkanFrameExecutor.isKnownDescriptorBinding(binding),
                         "Unrecognized binding " + binding + " in pass " + pass);
             }
         }

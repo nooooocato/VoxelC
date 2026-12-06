@@ -1,19 +1,4 @@
-const PASS_ORDINAL_MAP = {
-  CLEAR: 0,
-  QUAD_SETUP: 1,
-  TILE_PREFIX_SUM: 2,
-  TILE_SCATTER: 3,
-  RASTER_LARRABEE: 4,
-  HIZ_BUILD: 5,
-  BLIT_VOXEL: 7,
-  BLIT_GENERAL: 8,
-  RASTER_TRANSLUCENT: 9,
-  DEBUG_BLIT: 11,
-  QUAD_SETUP_DYNAMIC: 13,
-  QUAD_SETUP_GENERAL: 15,
-  ENV_SKY_CLOUDS: 17,
-};
-
+let passOrdinalMap = {};
 let archSpecs = {};
 let lastIsaPayload = null;
 let lastProfilePayload = null;
@@ -142,6 +127,16 @@ function escHtml(raw) {
 }
 
 /**
+ * Syncs pass timing ordinal map from backend /api/metrics or /api/gpu-profile payload.
+ * @param {?Object<string, number>} ordinals
+ */
+function syncPassOrdinals(ordinals) {
+  if (ordinals && typeof ordinals === 'object') {
+    passOrdinalMap = ordinals;
+  }
+}
+
+/**
  * Resolves live pass timing from the current telemetry sample.
  * @param {string} passName
  * @return {?number}
@@ -151,7 +146,7 @@ function getPassTimingMs(passName) {
   if (!latest || !Array.isArray(latest.passTimingsMs)) {
     return null;
   }
-  const ord = PASS_ORDINAL_MAP[passName];
+  const ord = passOrdinalMap[passName];
   if (ord === undefined) {
     return null;
   }
@@ -332,6 +327,7 @@ async function refreshGpuProfiler() {
     ]);
     if (profRes.ok) {
       lastProfilePayload = await profRes.json();
+      syncPassOrdinals(lastProfilePayload.passOrdinals);
       syncArchProfiles(lastProfilePayload.archProfiles);
     }
     if (isaRes.ok) {
@@ -377,6 +373,9 @@ function pinCurrentBaseline() {
  */
 function updateGpuProfilerMetrics(metricsPayload) {
   lastMetricsSnapshot = metricsPayload;
+  if (metricsPayload && metricsPayload.passOrdinals) {
+    syncPassOrdinals(metricsPayload.passOrdinals);
+  }
   if (!lastIsaPayload) {
     refreshGpuProfiler();
     return;
@@ -385,6 +384,7 @@ function updateGpuProfilerMetrics(metricsPayload) {
   fetch('/api/gpu-profile').then((r) => (r.ok ? r.json() : null)).then((d) => {
     if (d) {
       lastProfilePayload = d;
+      syncPassOrdinals(d.passOrdinals);
       syncArchProfiles(d.archProfiles);
       renderPmuSignals();
     }

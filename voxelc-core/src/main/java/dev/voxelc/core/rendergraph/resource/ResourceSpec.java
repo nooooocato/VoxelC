@@ -1,4 +1,4 @@
-package dev.voxelc.core.rendergraph;
+package dev.voxelc.core.rendergraph.resource;
 
 import java.util.Objects;
 
@@ -14,7 +14,7 @@ import java.util.Objects;
  */
 public record ResourceSpec(
         String name,
-        CanonicalResource.ResourceKind kind,
+        ResourceKind kind,
         int format,
         boolean mipmapped,
         boolean persistent,

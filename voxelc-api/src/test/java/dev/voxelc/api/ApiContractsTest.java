@@ -15,19 +15,20 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class ApiContractsTest {
 
     @Test
-    void renderStageIdDefinesExactNineOrderedStages() {
+    void renderStageIdDefinesExactTenOrderedStagesIncludingHiZPhase2() {
         List<RenderStageId> expected = List.of(
                 RenderStageId.PREPARE,
                 RenderStageId.SHADOW,
                 RenderStageId.GEOMETRY_SETUP_BIN,
                 RenderStageId.LARRABEE_VBUFFER,
+                RenderStageId.HIZ_PHASE2,
                 RenderStageId.GBUFFER_RESOLVE,
                 RenderStageId.DEFERRED_LIGHTING,
                 RenderStageId.TRANSLUCENT,
                 RenderStageId.POST_PROCESS,
                 RenderStageId.PRESENT_RESOLVE
         );
-        assertEquals(9, RenderStageId.values().length);
+        assertEquals(10, RenderStageId.values().length);
         assertEquals(expected, List.of(RenderStageId.values()));
 
         for (int i = 0; i < expected.size(); i++) {
@@ -40,6 +41,25 @@ class ApiContractsTest {
                 assertTrue(stage.isCompute());
                 assertFalse(stage.isGraphics());
             }
+        }
+    }
+
+    @Test
+    void gpuPassIdDefinesExactNineteenCanonicalPassesAndTelemetryHelpers() {
+        assertEquals(19, GpuPassId.COUNT);
+        assertEquals(GpuPassId.COUNT, FrameTelemetryRecord.PASS_COUNT);
+        assertEquals(0, GpuPassId.CLEAR.ordinal());
+        assertEquals(14, GpuPassId.TRANSFER.ordinal());
+        assertEquals(18, GpuPassId.HAND_SUBFRAME.ordinal());
+        assertFalse(GpuPassId.POST_PROCESS.hasHardwareQueries());
+        assertTrue(GpuPassId.TRANSFER.hasHardwareQueries());
+        assertFalse(GpuPassId.HIZ_BUILD.includedInGpuTotal());
+        assertFalse(GpuPassId.FRAME_SPAN.includedInGpuTotal());
+        assertFalse(GpuPassId.HAND_SUBFRAME.includedInGpuTotal());
+        assertTrue(GpuPassId.ENV_SKY_CLOUDS.includedInGpuTotal());
+        assertEquals(List.of("RASTER_TRANSLUCENT"), GpuPassId.TRANSLUCENT.shaderPassNames());
+        for (GpuPassId pass : GpuPassId.values()) {
+            assertEquals(1 << pass.ordinal(), pass.bit());
         }
     }
 
@@ -122,10 +142,11 @@ class ApiContractsTest {
         counters[11] = 0;
 
         assertEquals(0.25, record.passTimingMs(0));
-        assertEquals(1.75, record.passTimingMs(4));
-        assertTrue(record.isPassMeasured(0));
-        assertFalse(record.isPassMeasured(1));
-        assertTrue(record.isPassMeasured(4));
+        assertEquals(0.25, record.passTimingMs(GpuPassId.CLEAR));
+        assertEquals(1.75, record.passTimingMs(GpuPassId.RASTER_LARRABEE));
+        assertTrue(record.isPassMeasured(GpuPassId.CLEAR));
+        assertFalse(record.isPassMeasured(GpuPassId.QUAD_SETUP));
+        assertTrue(record.isPassMeasured(GpuPassId.RASTER_LARRABEE));
         assertEquals(512, record.diagnosticCounter(11));
         assertEquals(3, record.diagnosticCounter(12));
         assertEquals(HardwareSnapshot.UNKNOWN, record.hardwareSnapshot());

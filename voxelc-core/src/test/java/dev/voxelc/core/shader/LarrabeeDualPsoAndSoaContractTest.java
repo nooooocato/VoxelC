@@ -7,7 +7,8 @@ import dev.voxelc.compiler.api.ShaderCompilerBackend;
 import dev.voxelc.testutil.SharedTestShaderCompiler;
 
 import dev.voxelc.core.vulkan.compute.ComputePassId;
-import dev.voxelc.core.rendergraph.ViewportSizing;
+import dev.voxelc.core.rendergraph.resource.EngineGraphResource;
+import dev.voxelc.core.rendergraph.resource.ViewportSizing;
 import dev.voxelc.core.vulkan.runtime.VulkanFrameExecutor;
 import dev.voxelc.testutil.SpirvTestAssertions;
 import dev.voxelc.compiler.api.ShaderStage;
@@ -106,10 +107,14 @@ final class LarrabeeDualPsoAndSoaContractTest {
 
         var opaquePlan = ComputePassId.RASTER_LARRABEE.descriptorPlan();
         var cutoutPlan = ComputePassId.RASTER_LARRABEE_CUTOUT.descriptorPlan();
-        assertEquals("diagCounters", opaquePlan.bindings().get(7).name(),
-                "RASTER_LARRABEE must bind diagCounters at slot 7");
-        assertEquals("diagCounters", cutoutPlan.bindings().get(7).name(),
-                "RASTER_LARRABEE_CUTOUT must bind diagCounters at slot 7 without binding drift");
+        assertEquals(EngineGraphResource.DIAG_COUNTERS, opaquePlan.bindings().get(7).resource(),
+                "RASTER_LARRABEE must bind DIAG_COUNTERS at slot 7");
+        assertEquals("uDiagCounters", opaquePlan.bindings().get(7).name(),
+                "RASTER_LARRABEE slot 7 must match exact Slang name uDiagCounters");
+        assertEquals(EngineGraphResource.DIAG_COUNTERS, cutoutPlan.bindings().get(7).resource(),
+                "RASTER_LARRABEE_CUTOUT must bind DIAG_COUNTERS at slot 7 without binding drift");
+        assertEquals("uDiagCounters", cutoutPlan.bindings().get(7).name(),
+                "RASTER_LARRABEE_CUTOUT slot 7 must match exact Slang name uDiagCounters");
 
         CompiledArtifact opaqueSpirv = compiler.compile(CompileRequest.classpath(
                 "passes/raster_larrabee", "rasterLarrabeeMain", ShaderStage.COMPUTE, ShaderCompileOptions.spirv15()));

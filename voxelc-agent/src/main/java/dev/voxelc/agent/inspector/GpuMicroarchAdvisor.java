@@ -4,13 +4,16 @@ import dev.voxelc.agent.analysis.BandwidthEstimator;
 import dev.voxelc.api.DriverIsaMetrics;
 import dev.voxelc.api.FrameTelemetryRecord;
 import dev.voxelc.api.GpuOccupancyModel;
+import dev.voxelc.api.GpuPassId;
 import dev.voxelc.api.HardwareSnapshot;
 import dev.voxelc.api.PipelineCompileConfig;
 import dev.voxelc.api.PipelineExecutableReport;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -28,31 +31,23 @@ public final class GpuMicroarchAdvisor {
     private static final String TIMESTAMP_ONLY_LIMITER = "Timestamp-Only";
 
     private static final List<String> NON_ISA_TIMED_PASSES = List.of(
-            "PHASE2",
-            "RESOLVE",
-            "TRANSFER",
-            "HAND_SUBFRAME"
+            GpuPassId.PHASE2.name(),
+            GpuPassId.RESOLVE.name(),
+            GpuPassId.TRANSFER.name(),
+            GpuPassId.HAND_SUBFRAME.name()
     );
 
-    private static final Map<String, Integer> PASS_TIMING_ORDINAL = Map.ofEntries(
-            Map.entry("CLEAR", 0),
-            Map.entry("QUAD_SETUP", 1),
-            Map.entry("TILE_PREFIX_SUM", 2),
-            Map.entry("TILE_SCATTER", 3),
-            Map.entry("RASTER_LARRABEE", 4),
-            Map.entry("HIZ_BUILD", 5),
-            Map.entry("PHASE2", 6),
-            Map.entry("BLIT_VOXEL", 7),
-            Map.entry("BLIT_GENERAL", 8),
-            Map.entry("RASTER_TRANSLUCENT", 9),
-            Map.entry("RESOLVE", 10),
-            Map.entry("DEBUG_BLIT", 11),
-            Map.entry("QUAD_SETUP_DYNAMIC", 13),
-            Map.entry("TRANSFER", 14),
-            Map.entry("QUAD_SETUP_GENERAL", 15),
-            Map.entry("ENV_SKY_CLOUDS", 17),
-            Map.entry("HAND_SUBFRAME", 18)
-    );
+    private static final Map<String, Integer> PASS_TIMING_ORDINAL = buildPassTimingOrdinals();
+
+    private static Map<String, Integer> buildPassTimingOrdinals() {
+        Map<String, Integer> map = new LinkedHashMap<>();
+        for (GpuPassId pass : GpuPassId.values()) {
+            for (String shaderName : pass.shaderPassNames()) {
+                map.put(shaderName, pass.ordinal());
+            }
+        }
+        return Collections.unmodifiableMap(map);
+    }
 
     /**
      * Synthesized non-automatable GPU PMU triage signal (branch divergence, barrier stalls,
@@ -197,6 +192,8 @@ public final class GpuMicroarchAdvisor {
         sb.append(",\"archProfile\":\"").append(MetricsJsonSerializer.escapeJson(snap.archProfile().id())).append('"');
         sb.append(",\"archDisplayName\":\"").append(MetricsJsonSerializer.escapeJson(snap.archProfile().displayName())).append('"');
         sb.append(",\"recommendedTool\":\"").append(MetricsJsonSerializer.escapeJson(snap.recommendedTool())).append('"');
+        sb.append(",\"passOrdinals\":");
+        MetricsJsonSerializer.appendPassOrdinalsJson(sb);
         sb.append(",\"compileConfig\":");
         ShaderIsaStore.appendCompileConfigJson(sb, snap.compileConfig());
 

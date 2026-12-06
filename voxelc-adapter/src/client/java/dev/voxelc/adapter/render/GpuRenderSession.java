@@ -11,6 +11,7 @@ import dev.voxelc.adapter.world.SectionCompileHooks;
 import dev.voxelc.adapter.world.TerrainCoordinator;
 import dev.voxelc.api.DebugViewMode;
 import dev.voxelc.api.DiagnosticsSpi;
+import dev.voxelc.api.GpuPassId;
 import dev.voxelc.api.host.HostGraphicsPort;
 import dev.voxelc.compiler.cache.ShaderArtifactCache;
 import dev.voxelc.core.VoxelCCore;
@@ -23,7 +24,6 @@ import dev.voxelc.core.layout.FrameUniformsLayout;
 import dev.voxelc.core.layout.PrimId;
 import dev.voxelc.core.layout.ShadingUniformsLayout;
 import dev.voxelc.core.layout.SkyAndCloudUniformsLayout;
-import dev.voxelc.core.telemetry.VulkanTimestampProfiler;
 import dev.voxelc.core.vulkan.compute.SectionFrustumCuller;
 import dev.voxelc.core.vulkan.compute.SectionSortOrder;
 import dev.voxelc.core.vulkan.runtime.BackendStrategyBundle;
@@ -416,26 +416,23 @@ public final class GpuRenderSession implements AutoCloseable {
         final int finalDispatchedSections = dispatchedSections;
         var outputTarget = resolveBridge.acquireComputeOutputTarget(
                 false, activeVr, runtime.viewportImagesInitialized());
-        VulkanFrameExecutor.recordFrame(new FrameDispatchRequest(
-                cmd,
-                pipelines,
-                runtime,
-                mode,
-                dispatchedSections,
-                frameUniformsBuf,
-                shadingUniformsBuf,
-                activeSkyCloudBuf,
-                atlas.imageViewHandle(),
-                atlas.samplerHandle(),
-                lightmap.imageViewHandle(),
-                lightmap.samplerHandle(),
-                dynamicBufHandle,
-                dynamicQuadCount,
-                arena != null && arena.hasActiveStaticGeneralQuads(),
-                bindlessSetHandle,
-                outputTarget,
-                activeStrategies,
-                () -> {
+        VulkanFrameExecutor.recordFrame(FrameDispatchRequest.builder()
+                .cmd(cmd)
+                .pipelines(pipelines)
+                .runtime(runtime)
+                .mode(mode)
+                .activeSectionSlots(dispatchedSections)
+                .uniforms(frameUniformsBuf, shadingUniformsBuf, activeSkyCloudBuf)
+                .externalTextures(new FrameDispatchRequest.ExternalTextures(
+                        atlas.imageViewHandle(), atlas.samplerHandle(),
+                        lightmap.imageViewHandle(), lightmap.samplerHandle(),
+                        bindlessSetHandle))
+                .dynamicStream(new FrameDispatchRequest.DynamicStreamInput(
+                        dynamicBufHandle, 0, dynamicQuadCount,
+                        arena != null && arena.hasActiveStaticGeneralQuads()))
+                .outputTarget(outputTarget)
+                .strategies(activeStrategies)
+                .preBarrierTransfers(() -> {
                     if (uploadHybridSlots) {
                         sectionSortOrder.uploadFilteredSlots(
                                 runtime.activeSectionOrder().buffer(), compactDispatchSlots,
@@ -454,13 +451,13 @@ public final class GpuRenderSession implements AutoCloseable {
                     if (dynamicQuadRing != null && dynamicQuadCount > 0) {
                         dynamicQuadRing.flushPendingCopy(cmd);
                     }
-                },
-                (pass, isStart) -> gpuTelemetry.recordPassTimestamp(cmd, frameIndex, pass, isStart)
-        ));
+                })
+                .timestampSink((pass, isStart) -> gpuTelemetry.recordPassTimestamp(cmd, frameIndex, pass, isStart))
+                .build());
 
-        gpuTelemetry.recordPassTimestamp(cmd, frameIndex, VulkanTimestampProfiler.Pass.RESOLVE, true);
-        long internalColorImg = vr.images().overlayColor() != null ? vr.images().overlayColor().image() : 0L;
-        long internalDepthImg = vr.images().overlayDepth() != null ? vr.images().overlayDepth().image() : 0L;
+        gpuTelemetry.recordPassTimestamp(cmd, frameIndex, GpuPassId.RESOLVE, true);
+        long internalColorImg = vr.overlayColor() != null ? vr.overlayColor().image() : 0L;
+        long internalDepthImg = vr.overlayDepth() != null ? vr.overlayDepth().image() : 0L;
         resolveBridge.copyFromInternalOverlayIfNeeded(
                 cmd, internalColorImg, internalDepthImg, w, h, !diffCompare && mode.writesDepth());
 
@@ -476,8 +473,8 @@ public final class GpuRenderSession implements AutoCloseable {
             LOGGER.warn("VoxelC computed frame ({}x{}, mode={}) but Minecraft mainRenderTarget was null; resolve skipped.",
                     w, h, mode.name());
         }
-        gpuTelemetry.recordPassTimestamp(cmd, frameIndex, VulkanTimestampProfiler.Pass.RESOLVE, false);
-        gpuTelemetry.recordEndAndCounterCopy(cmd, frameIndex, vr.worldBuffers().diagCounters().buffer(), mode);
+        gpuTelemetry.recordPassTimestamp(cmd, frameIndex, GpuPassId.RESOLVE, false);
+        gpuTelemetry.recordEndAndCounterCopy(cmd, frameIndex, vr.diagCounters().buffer(), mode);
         hiZPyramidPrimed = true;
 
         if (!loggedFirstDispatch) {
@@ -552,32 +549,29 @@ public final class GpuRenderSession implements AutoCloseable {
         var outputTarget = resolveBridge.acquireComputeOutputTarget(
                 false, vr, runtime.viewportImagesInitialized());
 
-        VulkanFrameExecutor.recordHandSubFrame(new HandSubFrameRequest(
-                cmd,
-                pipelines,
-                runtime,
-                mode,
-                handFrameUniformsBuf,
-                handShadingUniformsBuf,
-                atlas.imageViewHandle(),
-                atlas.samplerHandle(),
-                lightmap.imageViewHandle(),
-                lightmap.samplerHandle(),
-                dynamicBufHandle,
-                handQuadOffset,
-                handQuadCount,
-                bindlessSetHandle,
-                outputTarget,
-                activeStrategies,
-                () -> {
+        VulkanFrameExecutor.recordHandSubFrame(HandSubFrameRequest.builder()
+                .cmd(cmd)
+                .pipelines(pipelines)
+                .runtime(runtime)
+                .mode(mode)
+                .uniforms(handFrameUniformsBuf, handShadingUniformsBuf)
+                .externalTextures(new FrameDispatchRequest.ExternalTextures(
+                        atlas.imageViewHandle(), atlas.samplerHandle(),
+                        lightmap.imageViewHandle(), lightmap.samplerHandle(),
+                        bindlessSetHandle))
+                .dynamicStream(dynamicBufHandle, handQuadOffset, handQuadCount)
+                .outputTarget(outputTarget)
+                .strategies(activeStrategies)
+                .preBarrierTransfers(() -> {
                     if (dynamicQuadRing != null) {
                         dynamicQuadRing.flushPendingCopy(cmd);
                     }
-                },
-                (pass, isStart) -> gpuTelemetry.recordPassTimestamp(cmd, frameIndex, pass, isStart)));
+                })
+                .timestampSink((pass, isStart) -> gpuTelemetry.recordPassTimestamp(cmd, frameIndex, pass, isStart))
+                .build());
 
-        long internalColorImg = vr.images().overlayColor() != null ? vr.images().overlayColor().image() : 0L;
-        long internalDepthImg = vr.images().overlayDepth() != null ? vr.images().overlayDepth().image() : 0L;
+        long internalColorImg = vr.overlayColor() != null ? vr.overlayColor().image() : 0L;
+        long internalDepthImg = vr.overlayDepth() != null ? vr.overlayDepth().image() : 0L;
         resolveBridge.copyFromInternalOverlayIfNeeded(
                 cmd, internalColorImg, internalDepthImg, w, h, false);
         if (diffCompare) {

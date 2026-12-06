@@ -1,5 +1,6 @@
 package dev.voxelc.core.vulkan.compute;
 
+import dev.voxelc.core.arena.ResidentSectionSource;
 import dev.voxelc.core.layout.PrimId;
 import dev.voxelc.core.telemetry.TransferStatsLedger;
 import java.nio.ByteBuffer;
@@ -40,18 +41,7 @@ public final class SectionSortOrder {
     /**
      * Read-only view of resident section metadata needed for distance sorting.
      */
-    public interface ResidentSectionSource {
-        /** Returns whether {@code slot} currently holds a live resident section. */
-        boolean isActive(int slot);
-
-        /** Returns the world section X coordinate of {@code slot}. */
-        int sectionX(int slot);
-
-        /** Returns the world section Y coordinate of {@code slot}. */
-        int sectionY(int slot);
-
-        /** Returns the world section Z coordinate of {@code slot}. */
-        int sectionZ(int slot);
+    public interface ResidentSectionSource extends dev.voxelc.core.arena.ResidentSectionSource {
     }
 
     /**
@@ -149,7 +139,7 @@ public final class SectionSortOrder {
             double camBlockY,
             double camBlockZ,
             int activeSlotBound,
-            ResidentSectionSource source,
+            dev.voxelc.core.arena.ResidentSectionSource source,
             boolean forceResort
     ) {
         return updateAndUpload(
@@ -184,7 +174,7 @@ public final class SectionSortOrder {
             double camBlockY,
             double camBlockZ,
             int activeSlotBound,
-            ResidentSectionSource source,
+            dev.voxelc.core.arena.ResidentSectionSource source,
             boolean forceResort,
             ChunkUploadSink uploadSink
     ) {
@@ -296,7 +286,7 @@ public final class SectionSortOrder {
             double camBlockY,
             double camBlockZ,
             int activeSlotBound,
-            ResidentSectionSource source
+            dev.voxelc.core.arena.ResidentSectionSource source
     ) {
         if (sortedSlots.length < activeSlotBound) {
             sortedSlots = new int[activeSlotBound];

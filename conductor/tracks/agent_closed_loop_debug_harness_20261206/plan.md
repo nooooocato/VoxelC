@@ -3,10 +3,10 @@
 ## Phase 1: 极简跨 ClassLoader 自动化 SPI、真·无感后台启动（自动靶场存档 + `instance.json`）、统一 `-Dvoxelc.shaderDir` 热重载与双管线收敛屏障
 *Goal: 建立基于 `java.base` JSON 字符串的零脱离开销 SPI，落地不抢焦点/不锁物理鼠标/内存静音/防最小化死锁的真·后台启动与 `voxelc_autotest` 自动存档、`instance.json` 端口防串台与 VVL 错误捕获、复用 `-Dvoxelc.shaderDir` 并等待真实 PSO swap + ISA 刷新的热重载，以及等待 VoxelC + 原版双区块队列的 `awaitSteadyFrame`。*
 
-- [ ] Task: 建立 `voxelc-api` 极简 JSON 过桥 `AutomationHostBridge` SPI 与 `ForeignAutomationHostBridge`
-  - [ ] 编写失败单测（`AutomationSpiBridgeTest`、`ArchitectureBoundaryGuardTest`）：校验 `voxelc-api` 纯 JDK 25 零第三方依赖、跨隔离 `URLClassLoader` 仅凭 `java.base`（JSON `String` / 基本类型）零反射 DTO 膨胀完成全部自动化调用、以及未挂载时 `AutomationHostBridge.NO_OP` 零分配兜底
-  - [ ] 在 `dev.voxelc.api.automation` 实现 `AutomationHostBridge` 与紧凑版 `ForeignAutomationHostBridge`（`< 100` 行），并在 `DiagnosticsSpi` 注册入口
-- [ ] Task: 统一 `-Dvoxelc.shaderDir` 热重载、修复重编计数语义并等到 `GpuRenderSession` PSO swap + ISA 刷新完成
+- [x] Task: 建立 `voxelc-api` 极简 JSON 过桥 `AutomationHostBridge` SPI 与 `ForeignAutomationHostBridge` 583a8d1
+  - [x] 编写失败单测（`AutomationSpiBridgeTest`、`ArchitectureBoundaryGuardTest`）：校验 `voxelc-api` 纯 JDK 25 零第三方依赖、跨隔离 `URLClassLoader` 仅凭 `java.base`（JSON `String` / 基本类型）零反射 DTO 膨胀完成全部自动化调用、以及未挂载时 `AutomationHostBridge.NO_OP` 零分配兜底
+  - [x] 在 `dev.voxelc.api.automation` 实现 `AutomationHostBridge` 与紧凑版 `ForeignAutomationHostBridge`（`< 100` 行），并在 `DiagnosticsSpi` 注册入口
+- [~] Task: 统一 `-Dvoxelc.shaderDir` 热重载、修复重编计数语义并等到 `GpuRenderSession` PSO swap + ISA 刷新完成
   - [ ] 编写失败单测与契约测试（`LocalSourceOverlaySlangTest`、`ShaderHotReloadAwaitTest`）：验证复用现有 `-Dvoxelc.shaderDir` 与新增 `RefuxSlangBackend.invalidateSourceCaches()` 能即时重编磁盘 `.slang`；断言 `reloadShadersAndAwait` 仅在 `GpuRenderSession` 完成真实 PSO swap 且发布刷新后的 ISA 报告后才完成，编译失败时保持旧管线且不误增成功计数，主菜单或 `0x0` 最小化状态下立即快败返回明确诊断
   - [ ] 扩展 `RefuxSlangBackend`（`invalidateSourceCaches()`）、`ShaderPipelineManager` 与 `GpuRenderSession` 轻量回调钩子（不膨胀大文件），并在 `voxelc-adapter/build.gradle` 为 `clientWithAgent` / `clientVvl` 显式注入 `-Dvoxelc.shaderDir`
 - [ ] Task: 实现真·无感后台客户端、内置 `voxelc_autotest` 自动存档、`instance.json` 防串台、VVL 捕获与双管线 `awaitSteadyFrame`

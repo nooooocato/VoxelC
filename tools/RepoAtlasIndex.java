@@ -23,7 +23,7 @@ import java.util.regex.Pattern;
 public final class RepoAtlasIndex {
     private static final List<String> MODULES = List.of(
             "voxelc-api", "voxelc-texture", "voxelc-shader-compiler",
-            "voxelc-core", "voxelc-adapter", "voxelc-agent", "voxelc-debug-core");
+            "voxelc-core", "voxelc-adapter", "voxelc-agent", "voxelc-debug-core", "voxelc-debug-fabric");
     private static final Pattern COMPLEXITY_NUM = Pattern.compile("complexity of (\\d+)", Pattern.CASE_INSENSITIVE);
     private static final Pattern PARAM_NUM = Pattern.compile("\\((\\d+)\\s+parameters", Pattern.CASE_INSENSITIVE);
     private static final Pattern NUM = Pattern.compile("(\\d+)");

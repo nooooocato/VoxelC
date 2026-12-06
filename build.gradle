@@ -182,7 +182,8 @@ def repoAtlasTask = tasks.register('repoAtlas', Exec) {
             ':voxelc-core:exportAtlas',
             ':voxelc-adapter:exportAtlas',
             subprojects.collect { "${it.path}:pmdMain" },
-            ':voxelc-adapter:pmdClient'
+            ':voxelc-adapter:pmdClient',
+            ':voxelc-debug-fabric:pmdClient'
     )
     inputs.file(repoAtlasScript).withPathSensitivity(PathSensitivity.RELATIVE)
     inputs.files(

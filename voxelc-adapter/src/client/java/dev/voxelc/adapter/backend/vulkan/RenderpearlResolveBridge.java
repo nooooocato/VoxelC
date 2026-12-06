@@ -79,10 +79,21 @@ public final class RenderpearlResolveBridge implements AutoCloseable {
     private boolean lastAcquiredDirectWrite;
     private boolean loggedMissingTargetWarning;
 
+    private static volatile boolean debugCopySrcEnabled;
+
+    /** Enables or disables {@code GpuTexture.USAGE_COPY_SRC} on overlay targets (dev debug harness only). */
+    public static void setDebugCopySrcEnabled(boolean enabled) {
+        debugCopySrcEnabled = enabled;
+    }
+
     static int resolveOverlayDepthUsage(boolean storageSupported) {
+        return resolveOverlayDepthUsage(storageSupported, debugCopySrcEnabled);
+    }
+
+    static int resolveOverlayDepthUsage(boolean storageSupported, boolean copySrcEnabled) {
         return GpuTexture.USAGE_TEXTURE_BINDING
                 | GpuTexture.USAGE_COPY_DST
-                | GpuTexture.USAGE_COPY_SRC
+                | (copySrcEnabled ? GpuTexture.USAGE_COPY_SRC : 0)
                 | (storageSupported ? HostGraphicsPort.CUSTOM_STORAGE_IMAGE_USAGE_BIT : 0);
     }
 

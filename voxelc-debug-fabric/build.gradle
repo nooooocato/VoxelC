@@ -1,0 +1,55 @@
+plugins {
+    alias(libs.plugins.fabric.loom)
+}
+
+base {
+    archivesName = 'voxelc-debug-fabric'
+}
+
+loom {
+    splitEnvironmentSourceSets()
+
+    mods {
+        'voxelc-debug' {
+            sourceSet sourceSets.main
+            sourceSet sourceSets.client
+        }
+    }
+}
+
+sourceSets {
+    test {
+        compileClasspath += sourceSets.client.compileClasspath + sourceSets.client.output
+        runtimeClasspath += sourceSets.client.runtimeClasspath + sourceSets.client.output
+    }
+}
+
+dependencies {
+    minecraft libs.minecraft
+    implementation libs.fabric.loader
+    implementation libs.fabric.api
+
+    implementation project(':voxelc-api')
+    implementation project(':voxelc-shader-compiler')
+    implementation project(':voxelc-core')
+    implementation project(':voxelc-debug-core')
+    implementation project(':voxelc-adapter')
+    clientImplementation project(path: ':voxelc-adapter', configuration: 'clientClassesElements')
+
+    testImplementation testFixtures(project(':voxelc-core'))
+    testImplementation libs.junit.jupiter
+    testRuntimeOnly libs.junit.platform.launcher
+}
+
+processResources {
+    def modVersion = project.version
+    inputs.property 'version', modVersion
+
+    filesMatching('fabric.mod.json') {
+        expand 'version': modVersion
+    }
+}
+
+tasks.withType(Test).configureEach {
+    jvmArgs '--add-modules=jdk.incubator.vector'
+}

@@ -48,7 +48,7 @@ tasks.withType(Test).configureEach {
 tasks.named('exportAtlas').configure {
     def atlasModules = [
             'voxelc-api', 'voxelc-texture', 'voxelc-shader-compiler',
-            'voxelc-core', 'voxelc-adapter', 'voxelc-agent', 'voxelc-debug-core'
+            'voxelc-core', 'voxelc-adapter', 'voxelc-agent', 'voxelc-debug-core', 'voxelc-debug-fabric'
     ]
     for (String mod : atlasModules) {
         inputs.files(rootProject.layout.projectDirectory.dir("${mod}/src/main/java").asFileTree)

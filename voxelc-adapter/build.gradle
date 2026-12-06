@@ -7,8 +7,12 @@ base {
 }
 
 def withAgent = providers.gradleProperty('withAgent').isPresent()
+def withDebugHarness = providers.gradleProperty('withDebugHarness').isPresent()
 def bootApiJar = rootProject.file("voxelc-api/build/libs/voxelc-api-${project.version}.jar").absolutePath
 def agentJarPath = rootProject.file("voxelc-agent/build/libs/voxelc-agent-${project.version}.jar").absolutePath
+def debugCoreJarPath = rootProject.file("voxelc-debug-core/build/libs/voxelc-debug-core-${project.version}.jar").absolutePath
+def debugFabricJarPath = rootProject.file("voxelc-debug-fabric/build/libs/voxelc-debug-fabric-${project.version}.jar").absolutePath
+def addModsDevHarness = "${debugFabricJarPath}${File.pathSeparator}${debugCoreJarPath}"
 def propOrSys = { String dotted, String shortAlias, String fallback ->
     providers.systemProperty(dotted)
             .orElse(providers.gradleProperty(dotted))
@@ -39,7 +43,7 @@ def targetQuickPlayWorld = !explicitWorldName.isEmpty()
 
 def computeMaxJavaSourceMtime = { ->
     long maxMtime = 0L
-    for (String mod : ['voxelc-api', 'voxelc-texture', 'voxelc-shader-compiler', 'voxelc-core', 'voxelc-adapter', 'voxelc-agent']) {
+    for (String mod : ['voxelc-api', 'voxelc-texture', 'voxelc-shader-compiler', 'voxelc-core', 'voxelc-adapter', 'voxelc-agent', 'voxelc-debug-core', 'voxelc-debug-fabric']) {
         File srcDir = rootProject.file("${mod}/src")
         if (srcDir.isDirectory()) {
             srcDir.eachFileRecurse(groovy.io.FileType.FILES) { File f ->
@@ -82,11 +86,15 @@ loom {
                 property('voxelc.shaderDir', liveShaderDir)
                 vmArgs "-Xbootclasspath/a:${bootApiJar}", "-javaagent:${agentJarPath}"
             }
+            if (withAgent || automationEnabled || withDebugHarness) {
+                property('fabric.addMods', addModsDevHarness)
+            }
             applyAutomationRunConfig(delegate)
         }
         clientWithAgent {
             inherit client
             property('voxelc.shaderDir', liveShaderDir)
+            property('fabric.addMods', addModsDevHarness)
             vmArgs '-Xmx8G', '-XX:+IgnoreUnrecognizedVMOptions', '-XX:+AllowEnhancedClassRedefinition',
                     '--enable-native-access=ALL-UNNAMED', '--add-modules=jdk.incubator.vector',
                     "-Xbootclasspath/a:${bootApiJar}", "-javaagent:${agentJarPath}"
@@ -95,6 +103,7 @@ loom {
             inherit clientWithAgent
             environmentVariable 'VK_INSTANCE_LAYERS', 'VK_LAYER_KHRONOS_validation'
             property('voxelc.shaderDir', liveShaderDir)
+            property('fabric.addMods', addModsDevHarness)
             property('org.lwjgl.util.DebugAllocator', 'true')
             vmArgs '-Xmx8G', '-XX:+IgnoreUnrecognizedVMOptions', '-XX:+AllowEnhancedClassRedefinition',
                     '--enable-native-access=ALL-UNNAMED', '--add-modules=jdk.incubator.vector',
@@ -117,6 +126,21 @@ sourceSets {
     }
 }
 
+configurations {
+    clientClassesElements {
+        canBeConsumed = true
+        canBeResolved = false
+    }
+}
+
+artifacts {
+    sourceSets.client.output.classesDirs.files.each { dir ->
+        clientClassesElements(dir) {
+            builtBy tasks.named('compileClientJava')
+        }
+    }
+}
+
 dependencies {
     minecraft libs.minecraft
     implementation libs.fabric.loader
@@ -125,7 +149,6 @@ dependencies {
     implementation project(':voxelc-api')
     implementation project(':voxelc-shader-compiler')
     implementation project(':voxelc-core')
-    implementation project(':voxelc-debug-core')
     include project(':voxelc-api')
     include project(':voxelc-shader-compiler')
     include project(':voxelc-core')
@@ -149,8 +172,8 @@ tasks.withType(Test).configureEach {
     jvmArgs '--add-modules=jdk.incubator.vector'
 }
 
-tasks.matching { it.name == 'runClientWithAgent' || it.name == 'runClientVvl' || (it.name == 'runClient' && withAgent) }.configureEach {
-    dependsOn ':voxelc-api:jar', ':voxelc-agent:jar'
+tasks.matching { it.name == 'runClientWithAgent' || it.name == 'runClientVvl' || (it.name == 'runClient' && (withAgent || automationEnabled || withDebugHarness)) }.configureEach {
+    dependsOn ':voxelc-api:jar', ':voxelc-agent:jar', ':voxelc-debug-core:jar', ':voxelc-debug-fabric:jar'
 }
 
 def configureCrossModuleClassInputs = { Task task ->
@@ -160,15 +183,19 @@ def configureCrossModuleClassInputs = { Task task ->
             ':voxelc-core:classes',
             ':voxelc-agent:classes',
             ':voxelc-debug-core:classes',
+            ':voxelc-debug-fabric:classes',
+            ':voxelc-debug-fabric:clientClasses',
             ':voxelc-adapter:classes',
             ':voxelc-adapter:clientClasses'
     for (String mod : [
             ':voxelc-api', ':voxelc-texture', ':voxelc-shader-compiler',
-            ':voxelc-core', ':voxelc-agent', ':voxelc-debug-core', ':voxelc-adapter'
+            ':voxelc-core', ':voxelc-agent', ':voxelc-debug-core', ':voxelc-debug-fabric', ':voxelc-adapter'
     ]) {
         task.inputs.files(rootProject.project(mod).layout.buildDirectory.dir('classes/java/main').map { it.asFileTree })
                 .withPathSensitivity(PathSensitivity.RELATIVE)
     }
+    task.inputs.files(rootProject.project(':voxelc-debug-fabric').layout.buildDirectory.dir('classes/java/client').map { it.asFileTree })
+            .withPathSensitivity(PathSensitivity.RELATIVE)
     task.inputs.files(layout.buildDirectory.dir('classes/java/client').map { it.asFileTree })
             .withPathSensitivity(PathSensitivity.RELATIVE)
 }

@@ -36,7 +36,8 @@ class ArchitectureBoundaryGuardTest {
             "voxelc-core",
             "voxelc-adapter",
             "voxelc-agent",
-            "voxelc-debug-core"
+            "voxelc-debug-core",
+            "voxelc-debug-fabric"
     );
 
     private static final Map<String, List<String>> FORBIDDEN_PREFIXES_BY_MODULE = createModuleRules();
@@ -147,6 +148,7 @@ class ArchitectureBoundaryGuardTest {
         ));
         rules.put("voxelc-adapter", List.of(
                 "dev.voxelc.agent.",
+                "dev.voxelc.debug.",
                 REFUX_SLANG_PREFIX
         ));
         rules.put("voxelc-agent", List.of(
@@ -170,6 +172,11 @@ class ArchitectureBoundaryGuardTest {
                 "net.fabricmc.",
                 "dev.voxelc.adapter.",
                 "dev.voxelc.texture.",
+                "dev.voxelc.agent.",
+                REFUX_SLANG_PREFIX
+        ));
+        rules.put("voxelc-debug-fabric", List.of(
+                RENDERPEARL_VULKAN_PREFIX,
                 "dev.voxelc.agent.",
                 REFUX_SLANG_PREFIX
         ));
@@ -295,6 +302,24 @@ class ArchitectureBoundaryGuardTest {
                 "Cold-path capture/decoder/diff classes must live in dev-only voxelc-debug-core, not voxelc-core");
         assertTrue(Files.isDirectory(repoRoot.resolve("voxelc-debug-core/src/main/java/dev/voxelc/debug/core/capture")),
                 "voxelc-debug-core must house dev.voxelc.debug.core.capture");
+    }
+
+    @Test
+    void enforceAdapterReleaseModExcludesDebugAutomationAndMixins() throws IOException {
+        Path repoRoot = findRepoRoot();
+        assertFalse(Files.exists(repoRoot.resolve("voxelc-adapter/src/client/java/dev/voxelc/adapter/automation")),
+                "Automation suite must live in dev-only voxelc-debug-fabric, not production voxelc-adapter");
+        assertTrue(Files.isDirectory(repoRoot.resolve("voxelc-debug-fabric/src/client/java/dev/voxelc/debug/fabric")),
+                "voxelc-debug-fabric must house dev.voxelc.debug.fabric");
+        String adapterMixins = Files.readString(
+                repoRoot.resolve("voxelc-adapter/src/client/resources/voxelc.client.mixins.json"));
+        assertFalse(adapterMixins.contains("AutomationMixin"),
+                "Production voxelc.client.mixins.json must not register dev-only AutomationMixins");
+        String adapterGradle = Files.readString(repoRoot.resolve("voxelc-adapter/build.gradle"));
+        assertFalse(adapterGradle.contains("implementation project(':voxelc-debug-"),
+                "Production voxelc-adapter must not compile-depend on voxelc-debug-*");
+        assertFalse(adapterGradle.contains("include project(':voxelc-debug-"),
+                "Production voxelc-adapter release JAR must never include voxelc-debug-*");
     }
 
     @Test

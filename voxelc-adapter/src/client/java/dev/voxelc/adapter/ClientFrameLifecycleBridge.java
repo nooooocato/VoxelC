@@ -1,8 +1,6 @@
 package dev.voxelc.adapter;
 
 import com.mojang.blaze3d.vertex.VertexConsumer;
-import dev.voxelc.adapter.automation.AutoTestWorldCreator;
-import dev.voxelc.adapter.automation.AutomationBootConfig;
 import java.util.List;
 import java.util.function.ToIntFunction;
 import net.minecraft.client.Minecraft;
@@ -248,57 +246,9 @@ public final class ClientFrameLifecycleBridge {
         }
     }
 
-    /** Applies SDL3 unobtrusive window hints prior to native window creation when automation is active. */
-    public static void onBeforeCreateWindow() {
-        AutomationBootConfig.fromSystemProperties().applyNativeWindowHints();
-    }
-
-    /** Adjusts native SDL3 window title with automation badge when automation is active. */
-    public static String formatWindowTitle(String baseTitle) {
-        VoxelCClientRuntime rt = activeRuntime;
-        AutomationBootConfig cfg = rt != null
-                ? rt.automationController().bootConfig()
-                : AutomationBootConfig.fromSystemProperties();
-        return cfg.formatWindowTitle(baseTitle);
-    }
-
-    /** Adjusts native SDL3 window flags (visible, non-minimized) when automation is active. */
-    public static long adjustWindowCreateFlags(long baseFlags) {
-        VoxelCClientRuntime rt = activeRuntime;
-        AutomationBootConfig cfg = rt != null
-                ? rt.automationController().bootConfig()
-                : AutomationBootConfig.fromSystemProperties();
-        return cfg.applyWindowFlags(baseFlags);
-    }
-
-    /** Returns whether physical OS mouse grabbing should be suppressed in automation mode. */
-    public static boolean shouldSuppressMouseGrab() {
-        VoxelCClientRuntime rt = activeRuntime;
-        return rt != null
-                ? rt.automationController().bootConfig().shouldSuppressMouseGrab()
-                : AutomationBootConfig.fromSystemProperties().shouldSuppressMouseGrab();
-    }
-
-    /** Returns whether pause-on-lost-focus should be suppressed in memory in automation mode. */
-    public static boolean shouldSuppressFocusLossPause() {
-        VoxelCClientRuntime rt = activeRuntime;
-        return rt != null
-                ? rt.automationController().bootConfig().shouldSuppressFocusLossPause()
-                : AutomationBootConfig.fromSystemProperties().shouldSuppressFocusLossPause();
-    }
-
-    /** Returns whether deterministic Pose Lock is currently active (suppressing bobView &amp; mouse deltas). */
+    /** Returns whether deterministic Pose Lock is currently active (always {@code false} in release builds). */
     public static boolean isPoseLockActive() {
         VoxelCClientRuntime rt = activeRuntime;
-        return rt != null && rt.automationController().puppetController().poseLockState().isLocked();
-    }
-
-    /** Auto-creates {@code voxelc_autotest} if missing when QuickPlay boots in automation auto-world mode. */
-    public static boolean tryCreateAutoTestWorldIfMissing(Minecraft mc, String worldId) {
-        VoxelCClientRuntime rt = activeRuntime;
-        AutomationBootConfig cfg = rt != null
-                ? rt.automationController().bootConfig()
-                : AutomationBootConfig.fromSystemProperties();
-        return AutoTestWorldCreator.tryCreateIfMissing(mc, cfg, worldId);
+        return rt != null && rt.isPoseLockActive();
     }
 }

@@ -37,6 +37,7 @@ final class IntraModuleCycleScanner {
         patterns.put("voxelc-adapter", "dev.voxelc.(**)");
         patterns.put("voxelc-agent", "dev.voxelc.(**)");
         patterns.put("voxelc-debug-core", "dev.voxelc.(**)");
+        patterns.put("voxelc-debug-fabric", "dev.voxelc.(**)");
         return Map.copyOf(patterns);
     }
 

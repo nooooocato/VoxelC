@@ -1,8 +1,6 @@
 package dev.voxelc.adapter;
 
 import com.mojang.blaze3d.vertex.VertexConsumer;
-import dev.voxelc.adapter.automation.AutomationBootConfig;
-import dev.voxelc.adapter.automation.ClientAutomationController;
 import dev.voxelc.adapter.backend.RenderpearlCameraExtractor;
 import dev.voxelc.adapter.backend.SkyAndCloudExtractor;
 import dev.voxelc.adapter.backend.vulkan.RenderpearlHandleUnwrapper;
@@ -13,6 +11,8 @@ import dev.voxelc.adapter.config.VoxelCOptions;
 import dev.voxelc.adapter.control.VoxelCControlController;
 import dev.voxelc.adapter.control.VoxelCKeybinds;
 import dev.voxelc.adapter.debug.CrosshairRenderInspector;
+import dev.voxelc.adapter.debug.VoxelCDebugExtension;
+import dev.voxelc.adapter.debug.VoxelCDebugRuntimeContext;
 import dev.voxelc.adapter.dynamic.DynamicFrameCaptureSession;
 import dev.voxelc.adapter.dynamic.MinecraftHostModelPort;
 import dev.voxelc.adapter.hud.CompactF3HudFormatter;
@@ -98,7 +98,7 @@ public final class VoxelCClientRuntime implements AutoCloseable {
     private final VoxelCControlController controller;
     private final ClientFramePipeline framePipeline;
     private final ClientLifecycleBus lifecycleBus;
-    private final ClientAutomationController automationController;
+    private final VoxelCDebugExtension debugExtension;
     private final VoxelCKeybinds keybinds;
     private int lastSyncedRenderDistance = -1;
     private volatile boolean closed;
@@ -185,21 +185,24 @@ public final class VoxelCClientRuntime implements AutoCloseable {
                 this.resourcePackAssets.blockMaterials()::version,
                 this.dynamicCaptureSession::invalidateCache);
 
-        this.automationController = new ClientAutomationController(
-                AutomationBootConfig.fromSystemProperties(),
-                gameDir,
-                this.controller,
-                this.terrainCoordinator,
-                this.shaderManager,
-                this.framePipeline,
-                this.hostClientPort);
-        this.framePipeline.setElapsedSecondsFilter(
-                live -> this.automationController.puppetController().poseLockState().resolveElapsedSeconds((float) live));
+        this.debugExtension = registerLiveKeybinds
+                ? VoxelCDebugExtension.discoverOrNoOp()
+                : VoxelCDebugExtension.NO_OP;
+        if (this.debugExtension != VoxelCDebugExtension.NO_OP) {
+            this.debugExtension.attach(new VoxelCDebugRuntimeContext(
+                    gameDir,
+                    this.controller,
+                    this.terrainCoordinator,
+                    this.shaderManager,
+                    this.framePipeline,
+                    this.hostClientPort,
+                    this.resourcePackAssets,
+                    this.crosshairInspector));
+        }
 
         this.keybinds = registerLiveKeybinds ? VoxelCKeybinds.register() : null;
         if (registerLiveKeybinds) {
             DiagnosticsSpi.registerControlHost(this.controller);
-            DiagnosticsSpi.registerAutomationHost(this.automationController);
             DiagnosticsSpi.discoverFromServiceLoader();
         }
     }
@@ -505,14 +508,11 @@ public final class VoxelCClientRuntime implements AutoCloseable {
                 lifecycleBus.onConfigChanged(config);
             }
         }
+        boolean shiftHeld = client != null && client.hasShiftDown();
         if (keybinds != null && client != null) {
-            keybinds.poll(
-                    controller,
-                    client.hasShiftDown(),
-                    () -> automationController.quickSaveBookmark(client),
-                    () -> automationController.toggleTraceRecording(client));
+            keybinds.poll(controller, shiftHeld);
         }
-        automationController.onClientTick(client);
+        debugExtension.onClientTick(client, shiftHeld);
     }
 
     /** Stage 0 &amp; Stage 1: Frame-boundary atlas check, ingest/prepare, single drain, and Stream 2 open. */
@@ -565,7 +565,7 @@ public final class VoxelCClientRuntime implements AutoCloseable {
     /** Handles world render pass entry, recovering any unclosed dynamic capture state from prior aborts. */
     public void onBeginWorldRender() {
         if (!closed) {
-            automationController.onBeginWorldRender();
+            debugExtension.onBeginWorldRender();
             framePipeline.onBeginWorldRender();
         }
     }
@@ -574,7 +574,7 @@ public final class VoxelCClientRuntime implements AutoCloseable {
     public void onEndWorldRender() {
         boolean uploaded = framePipeline.frameContext().sectionsUploadedThisFrame();
         framePipeline.onEndWorldRender();
-        automationController.onWorldFrameCompleted(
+        debugExtension.onWorldFrameCompleted(
                 safeMinecraft(),
                 graphicsPort.deviceHandle() != 0L ? RenderpearlVulkanBackendPort.tryUnwrapVkDevice() : null,
                 uploaded);
@@ -722,16 +722,16 @@ public final class VoxelCClientRuntime implements AutoCloseable {
         dynamicCaptureSession.flushCurrentBatch();
     }
 
-    /** Returns the instance-scoped {@link ClientAutomationController}. */
-    public ClientAutomationController automationController() {
-        return automationController;
+    /** Returns whether the attached dev debug extension currently engages deterministic Pose Lock. */
+    public boolean isPoseLockActive() {
+        return debugExtension.isPoseLockActive();
     }
 
     @Override
     public void close() {
         if (!closed) {
             closed = true;
-            automationController.close();
+            debugExtension.close();
             framePipeline.close();
             graphicsPort.close();
         }

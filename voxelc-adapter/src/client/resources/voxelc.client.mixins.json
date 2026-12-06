@@ -11,10 +11,7 @@
     "accessor.FrontendGpuDeviceAccessor",
     "GameRendererMixin",
     "LevelRendererMixin",
-    "MinecraftAutomationMixin",
-    "MouseHandlerAutomationMixin",
     "QuadParticleFeatureRendererMixin",
-    "QuickPlayAutomationMixin",
     "accessor.RenderSetupAccessor",
     "accessor.RenderTypeAccessor",
     "RenderTypeFeatureRendererMixin",
@@ -22,8 +19,7 @@
     "accessor.VulkanCommandEncoderAccessor",
     "VulkanConstMixin",
     "accessor.VulkanDeviceAccessor",
-    "VulkanFeatureSetsMixin",
-    "WindowAutomationMixin"
+    "VulkanFeatureSetsMixin"
   ],
   "injectors": {
     "defaultRequire": 1

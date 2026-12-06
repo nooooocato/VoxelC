@@ -75,15 +75,21 @@ final class RenderpearlResolveBridgeLazyDiffTest {
 
     @Test
     void fallsBackToInternalCopyWhenR32SfloatStorageImageUnsupportedOrHdrRequested() {
-        int supportedUsage = RenderpearlResolveBridge.resolveOverlayDepthUsage(true);
-        int fallbackUsage = RenderpearlResolveBridge.resolveOverlayDepthUsage(false);
+        int supportedUsage = RenderpearlResolveBridge.resolveOverlayDepthUsage(true, false);
+        int fallbackUsage = RenderpearlResolveBridge.resolveOverlayDepthUsage(false, false);
+        int debugSupportedUsage = RenderpearlResolveBridge.resolveOverlayDepthUsage(true, true);
+        int debugFallbackUsage = RenderpearlResolveBridge.resolveOverlayDepthUsage(false, true);
         assertTrue((supportedUsage & HostGraphicsPort.CUSTOM_STORAGE_IMAGE_USAGE_BIT) != 0);
         assertEquals(0, fallbackUsage & HostGraphicsPort.CUSTOM_STORAGE_IMAGE_USAGE_BIT);
         assertTrue((fallbackUsage & GpuTexture.USAGE_COPY_DST) != 0);
-        assertTrue((supportedUsage & GpuTexture.USAGE_COPY_SRC) != 0,
-                "Direct-write overlay targets must include USAGE_COPY_SRC for cold-path capture readback");
-        assertTrue((fallbackUsage & GpuTexture.USAGE_COPY_SRC) != 0,
-                "Fallback overlay targets must include USAGE_COPY_SRC for cold-path capture readback");
+        assertEquals(0, supportedUsage & GpuTexture.USAGE_COPY_SRC,
+                "Release mode must not set USAGE_COPY_SRC when debug harness is inactive");
+        assertEquals(0, fallbackUsage & GpuTexture.USAGE_COPY_SRC,
+                "Release mode must not set USAGE_COPY_SRC when debug harness is inactive");
+        assertTrue((debugSupportedUsage & GpuTexture.USAGE_COPY_SRC) != 0,
+                "Direct-write overlay targets must include USAGE_COPY_SRC when debug harness is active");
+        assertTrue((debugFallbackUsage & GpuTexture.USAGE_COPY_SRC) != 0,
+                "Fallback overlay targets must include USAGE_COPY_SRC when debug harness is active");
 
         ComputeOutputTarget dummyDirect = ComputeOutputTarget.externalDirect(
                 0x1L, 0x2L, 0x3L, 0x4L,

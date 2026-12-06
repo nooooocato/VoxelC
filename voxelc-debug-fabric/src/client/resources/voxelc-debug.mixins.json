@@ -1,0 +1,15 @@
+{
+  "required": true,
+  "minVersion": "0.8",
+  "package": "dev.voxelc.debug.fabric.mixin",
+  "compatibilityLevel": "JAVA_25",
+  "client": [
+    "MinecraftAutomationMixin",
+    "MouseHandlerAutomationMixin",
+    "QuickPlayAutomationMixin",
+    "WindowAutomationMixin"
+  ],
+  "injectors": {
+    "defaultRequire": 1
+  }
+}

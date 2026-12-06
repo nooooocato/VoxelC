@@ -1,0 +1,25 @@
+{
+  "schemaVersion": 1,
+  "id": "voxelc-debug",
+  "version": "${version}",
+  "name": "VoxelC Debug Harness (Dev Only)",
+  "description": "Development-only closed-loop automation, capture, pixel X-ray, and headless repro companion mod for VoxelC.",
+  "authors": [
+    "nocato"
+  ],
+  "license": "MIT",
+  "environment": "client",
+  "mixins": [
+    {
+      "config": "voxelc-debug.mixins.json",
+      "environment": "client"
+    }
+  ],
+  "depends": {
+    "fabricloader": ">=0.20.1",
+    "minecraft": "~26.3",
+    "java": ">=25",
+    "fabric-api": "*",
+    "voxelc": "*"
+  }
+}

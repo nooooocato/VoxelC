@@ -41,6 +41,7 @@ public final class ClientAutomationController implements AutomationHostBridge, A
     private final VvlErrorTracker vvlTracker;
     private final SteadyFrameCoordinator steadyCoordinator = new SteadyFrameCoordinator();
     private final WorldPuppetController puppetController;
+    private final RenderTestbenchBuilder testbenchBuilder;
 
     private IntegratedServer lastStabilizedAutoTestServer;
     private volatile boolean closed;
@@ -81,6 +82,7 @@ public final class ClientAutomationController implements AutomationHostBridge, A
                 gameDir != null ? gameDir.resolve("logs").resolve("latest.log") : null);
         this.puppetController = new WorldPuppetController(
                 new MinecraftWorldAuthorityAdapter(this.controlController));
+        this.testbenchBuilder = new RenderTestbenchBuilder(this.puppetController);
     }
 
     /** @return immutable automation boot configuration. */
@@ -101,6 +103,11 @@ public final class ClientAutomationController implements AutomationHostBridge, A
     /** @return singleplayer world puppet &amp; undo rollback controller. */
     public WorldPuppetController puppetController() {
         return puppetController;
+    }
+
+    /** @return deterministic 5-station render testbench builder. */
+    public RenderTestbenchBuilder testbenchBuilder() {
+        return testbenchBuilder;
     }
 
     /** Re-asserts zero residual {@code partialTick} motion at world-render entry while Pose Lock is engaged. */
@@ -251,6 +258,7 @@ public final class ClientAutomationController implements AutomationHostBridge, A
             case ACTION_POSE -> handlePose(req);
             case ACTION_COMMAND -> handleCommand(req);
             case ACTION_WORLD_ACTION -> handleWorldAction(req);
+            case ACTION_TESTBENCH -> handleTestbench(req);
             case ACTION_ROLLBACK -> handleRollback();
             default -> CompletableFuture.completedFuture(
                     errorResponse("UNSUPPORTED_ACTION", "Unknown automation action: " + action));
@@ -305,6 +313,36 @@ public final class ClientAutomationController implements AutomationHostBridge, A
                     "UNKNOWN_WORLD_ACTION", "Unsupported worldAction type: " + type);
         };
         return CompletableFuture.completedFuture(actionOutcomeJson(outcome));
+    }
+
+    private CompletableFuture<String> handleTestbench(JsonObject req) {
+        String subAction = req.has("action") ? req.get("action").getAsString() : "build";
+        if ("rollback".equalsIgnoreCase(subAction) || "teardown".equalsIgnoreCase(subAction)) {
+            return handleRollback();
+        }
+        int ox = req.has("originX") ? req.get("originX").getAsInt() : 0;
+        int oy = req.has("originY") ? req.get("originY").getAsInt() : -60;
+        int oz = req.has("originZ") ? req.get("originZ").getAsInt() : 0;
+        steadyCoordinator.markWorldMutated();
+        RenderTestbenchBuilder.BuildResult res = testbenchBuilder.buildAt(ox, oy, oz);
+        JsonObject out = new JsonObject();
+        out.addProperty("ok", res.ok());
+        out.addProperty("error", res.error());
+        out.addProperty("originX", res.originX());
+        out.addProperty("originY", res.originY());
+        out.addProperty("originZ", res.originZ());
+        out.addProperty("placedBlocks", res.placedBlocks());
+        out.addProperty("spawnedEntities", res.spawnedEntities());
+        JsonArray bms = new JsonArray();
+        for (RenderTestbenchBuilder.PresetBookmark bm : res.bookmarks()) {
+            JsonObject item = new JsonObject();
+            item.addProperty("id", bm.id());
+            item.addProperty("description", bm.description());
+            item.addProperty("heldItem", bm.heldItemSpec());
+            bms.add(item);
+        }
+        out.add("bookmarks", bms);
+        return CompletableFuture.completedFuture(out.toString());
     }
 
     private CompletableFuture<String> handleRollback() {

@@ -39,10 +39,10 @@
 - [x] Task: 实现三级抓帧产物解码器（`SUMMARY` / `STAGE_STRIP` / `RAW_SLICE`）与 `agent-captures` 环形清理 a98be37
   - [x] 编写失败单测与无头 GPU 测试（`VisBufferAndHiZImageDecoderTest`、`CaptureRingRetentionTest`）：验证 `VisBuffer64` 伪彩图与 `depth==0`/NaN 品红深度图、`Hi-Z` 全 Mip 拼图、Phase 1 & Phase 2 分离的 `INDIRECT_ARGS`/`SETUP_COUNT_BUF`/`TILE_TOTAL_COUNTS` 统计 JSON、以及超上限自动清理最旧临时目录（保留黄金基线）
   - [x] 实现 `PassArtifactDecoder`（JDK `ImageIO`）与 `CaptureDirectoryManager`，并在 `HeadlessVulkanGpuSmokeTest` 增加冷路径抓帧与 N+3 读回 VVL 0 错误验证
-- [~] Task: 实现双基准视觉与深度对比 Oracle（`Vanilla` & `Golden`）、安全深度转存与 `2x2` + `8x` 局部特写聚类
-  - [ ] 编写失败单测（`VisualDiffOracleAndClusteringTest`）：注入人工色差块、1 像素裂缝与深度反转样本，验证左上角 `(0, 0)` 坐标系下的 PSNR/MAE、`2x2` 拼图、`256x256` `8x` 最近邻放大异常特写裁切图（带坐标标注）、Top-K 簇 `(x, y)` 与包围盒、以及 `depthDiffAvailable=false` 降级分支
-  - [ ] 实现 `VisualDiffOracle`、冷路径 Vanilla 深度采样转存 `R32_SFLOAT` 桥（复用 `RenderpearlResolveOverlayCopier` 屏障契约）与黄金基线存取器，对接 `awaitSteadyFrame` 双区块队列收敛
-- [ ] Task: Phase Verification & Checkpoint (Refer to `conductor/workflow.md`)
+- [x] Task: 实现双基准视觉与深度对比 Oracle（`Vanilla` & `Golden`）、安全深度转存与 `2x2` + `8x` 局部特写聚类 31acd4e
+  - [x] 编写失败单测（`VisualDiffOracleAndClusteringTest`）：注入人工色差块、1 像素裂缝与深度反转样本，验证左上角 `(0, 0)` 坐标系下的 PSNR/MAE、`2x2` 拼图、`256x256` `8x` 最近邻放大异常特写裁切图（带坐标标注）、Top-K 簇 `(x, y)` 与包围盒、以及 `depthDiffAvailable=false` 降级分支
+  - [x] 实现 `VisualDiffOracle`、冷路径 Vanilla 深度采样转存 `R32_SFLOAT` 桥（复用 `RenderpearlResolveOverlayCopier` 屏障契约）与黄金基线存取器，对接 `awaitSteadyFrame` 双区块队列收敛
+- [~] Task: Phase Verification & Checkpoint (Refer to `conductor/workflow.md`)
   - [ ] 运行 `./gradlew build`、`ShaderStaticMetricsReportTest`（确认生产 `.slang` 零变更、`0/0` spill）与 `./gradlew gpuSmoke`（确认 VVL 0 错误、VMA 0 泄漏）
 
 ## Phase 4: 零侵入任意像素 / Tile 全链路 X 光探针（`/api/inspect/pixel`）

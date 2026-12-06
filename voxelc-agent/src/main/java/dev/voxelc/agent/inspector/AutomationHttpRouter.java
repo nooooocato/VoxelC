@@ -42,6 +42,34 @@ final class AutomationHttpRouter {
                 handleAsyncPost(ex, method, AutomationHostBridge.ACTION_RELOAD_SHADERS, DEFAULT_AUTOMATION_TIMEOUT_MS);
                 yield true;
             }
+            case "/api/automation/pose" -> {
+                handleAsyncPost(ex, method, AutomationHostBridge.ACTION_POSE, DEFAULT_AUTOMATION_TIMEOUT_MS);
+                yield true;
+            }
+            case "/api/automation/command" -> {
+                handleAsyncPost(ex, method, AutomationHostBridge.ACTION_COMMAND, DEFAULT_AUTOMATION_TIMEOUT_MS);
+                yield true;
+            }
+            case "/api/automation/world-action" -> {
+                handleAsyncPost(ex, method, AutomationHostBridge.ACTION_WORLD_ACTION, DEFAULT_AUTOMATION_TIMEOUT_MS);
+                yield true;
+            }
+            case "/api/automation/bookmarks" -> {
+                handleAsyncPost(ex, method, AutomationHostBridge.ACTION_BOOKMARKS, DEFAULT_AUTOMATION_TIMEOUT_MS);
+                yield true;
+            }
+            case "/api/automation/traces" -> {
+                handleAsyncPost(ex, method, AutomationHostBridge.ACTION_TRACES, DEFAULT_AUTOMATION_TIMEOUT_MS);
+                yield true;
+            }
+            case "/api/automation/testbench" -> {
+                handleAsyncPost(ex, method, AutomationHostBridge.ACTION_TESTBENCH, DEFAULT_AUTOMATION_TIMEOUT_MS);
+                yield true;
+            }
+            case "/api/automation/rollback" -> {
+                handleAsyncPost(ex, method, AutomationHostBridge.ACTION_ROLLBACK, DEFAULT_AUTOMATION_TIMEOUT_MS);
+                yield true;
+            }
             default -> false;
         };
     }

@@ -1,8 +1,6 @@
 package dev.voxelc.adapter.automation;
 
-import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
-import com.google.gson.JsonParser;
 import dev.voxelc.adapter.control.VoxelCControlController;
 import dev.voxelc.adapter.render.ClientFramePipeline;
 import dev.voxelc.adapter.render.FrameContext;
@@ -15,9 +13,12 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.renderer.chunk.SectionRenderDispatcher;
 import net.minecraft.client.server.IntegratedServer;
+import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.sounds.SoundSource;
+import net.minecraft.world.item.ItemStack;
 import org.lwjgl.vulkan.VkDevice;
 
+import java.io.IOException;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Objects;
@@ -39,9 +40,14 @@ public final class ClientAutomationController implements AutomationHostBridge, A
     private final InstanceDiscoveryManager instanceDiscovery;
     private final AutomationInstanceLock instanceLock;
     private final VvlErrorTracker vvlTracker;
+    private final Path gameDir;
     private final SteadyFrameCoordinator steadyCoordinator = new SteadyFrameCoordinator();
     private final WorldPuppetController puppetController;
     private final RenderTestbenchBuilder testbenchBuilder;
+    private final BookmarkStore bookmarkStore;
+    private final TickTraceRecorder traceRecorder;
+    private final TickTracePlayer tracePlayer;
+    private final AutomationActionDispatcher actionDispatcher;
 
     private IntegratedServer lastStabilizedAutoTestServer;
     private volatile boolean closed;
@@ -71,6 +77,7 @@ public final class ClientAutomationController implements AutomationHostBridge, A
         this.shaderManager = Objects.requireNonNull(shaderManager, "shaderManager");
         this.framePipeline = Objects.requireNonNull(framePipeline, "framePipeline");
         this.hostClientPort = Objects.requireNonNull(hostClientPort, "hostClientPort");
+        this.gameDir = gameDir;
         this.instanceLock = (bootConfig.automationEnabled() && gameDir != null)
                 ? AutomationInstanceLock.acquireOrThrow(gameDir)
                 : null;
@@ -83,6 +90,26 @@ public final class ClientAutomationController implements AutomationHostBridge, A
         this.puppetController = new WorldPuppetController(
                 new MinecraftWorldAuthorityAdapter(this.controlController));
         this.testbenchBuilder = new RenderTestbenchBuilder(this.puppetController);
+        this.bookmarkStore = new BookmarkStore(gameDir);
+        this.traceRecorder = gameDir != null ? new TickTraceRecorder(gameDir) : null;
+        this.tracePlayer = new TickTracePlayer(new TickTracePlayer.PlaybackSink() {
+            @Override
+            public void rollbackBeforeReplay() {
+                puppetController.rollbackAll();
+                steadyCoordinator.markWorldMutated();
+            }
+
+            @Override
+            public void applyTickFrame(TickTraceRecorder.TickFrame frame) {
+                puppetController.applyPoseLock(PoseLockState.PoseSpec.simple(
+                        frame.x(), frame.y(), frame.z(), frame.yaw(), frame.pitch()));
+                if (!frame.heldItem().isBlank() && !"minecraft:air".equals(frame.heldItem())) {
+                    puppetController.equipItem(frame.heldItem());
+                }
+                steadyCoordinator.markWorldMutated();
+            }
+        });
+        this.actionDispatcher = new AutomationActionDispatcher(this);
     }
 
     /** @return immutable automation boot configuration. */
@@ -108,6 +135,130 @@ public final class ClientAutomationController implements AutomationHostBridge, A
     /** @return deterministic 5-station render testbench builder. */
     public RenderTestbenchBuilder testbenchBuilder() {
         return testbenchBuilder;
+    }
+
+    /** @return persistent scene bookmark store. */
+    public BookmarkStore bookmarkStore() {
+        return bookmarkStore;
+    }
+
+    /** Saves the current player pose as a named bookmark. */
+    public String saveCurrentBookmark(Minecraft mc, String name) {
+        if (mc == null || mc.player == null) {
+            return "Cannot save bookmark: no player in world";
+        }
+        PoseLockState.PoseSpec pose = PoseLockState.PoseSpec.simple(
+                mc.player.getX(), mc.player.getY(), mc.player.getZ(),
+                mc.player.getYRot(), mc.player.getXRot());
+        bookmarkStore.put(new BookmarkStore.SceneBookmark(name, "Saved in-game", pose, currentHeldItemId(mc)));
+        return "Saved bookmark '" + name + "'";
+    }
+
+    /** Quick-saves a timestamped bookmark on {@code F6}. */
+    public void quickSaveBookmark(Minecraft mc) {
+        saveCurrentBookmark(mc, "quick_" + (System.currentTimeMillis() / 1_000L));
+    }
+
+    /** Teleports and locks pose to a saved bookmark by {@code name}. */
+    public String gotoBookmark(String name) {
+        var found = bookmarkStore.get(name);
+        if (found.isEmpty()) {
+            return "Bookmark not found: " + name;
+        }
+        BookmarkStore.SceneBookmark bm = found.get();
+        steadyCoordinator.markWorldMutated();
+        WorldPuppetController.ActionOutcome res = puppetController.applyPoseLock(bm.pose());
+        if (!res.ok()) {
+            return "Failed goto '" + name + "': " + res.message();
+        }
+        if (!bm.heldItemSpec().isBlank()) {
+            puppetController.equipItem(bm.heldItemSpec());
+        }
+        return "Locked pose to bookmark '" + bm.id() + "'";
+    }
+
+    /** Starts recording a named tick trace. */
+    public String startTraceRecording(Minecraft mc, String name) {
+        if (traceRecorder == null || mc == null || mc.player == null) {
+            return "Cannot start trace recording: world/gameDir unavailable";
+        }
+        PoseLockState.PoseSpec startPose = PoseLockState.PoseSpec.simple(
+                mc.player.getX(), mc.player.getY(), mc.player.getZ(),
+                mc.player.getYRot(), mc.player.getXRot());
+        traceRecorder.startRecording(name, startPose, resolveActiveWorldName(mc));
+        return "Started recording trace '" + traceRecorder.activeTraceName() + "'";
+    }
+
+    /** Stops and saves the active tick trace recording. */
+    public String stopTraceRecording() {
+        if (traceRecorder == null || !traceRecorder.isRecording()) {
+            return "No active trace recording";
+        }
+        try {
+            Path file = traceRecorder.stopRecording();
+            return "Saved trace to " + file.getFileName();
+        } catch (IOException e) {
+            return "Failed saving trace: " + e.getMessage();
+        }
+    }
+
+    /** Toggles tick trace recording on {@code Shift+F6}. */
+    public void toggleTraceRecording(Minecraft mc) {
+        if (traceRecorder == null) {
+            return;
+        }
+        if (traceRecorder.isRecording()) {
+            stopTraceRecording();
+        } else {
+            startTraceRecording(mc, "trace_" + (System.currentTimeMillis() / 1_000L));
+        }
+    }
+
+    /** Plays or loads a saved tick trace by {@code name}. */
+    public String playTrace(String name, boolean stepped) {
+        if (gameDir == null) {
+            return "Traces unavailable (no gameDir)";
+        }
+        try {
+            TickTraceRecorder.TraceRecording rec =
+                    TickTraceRecorder.loadTrace(TickTraceRecorder.traceFilePath(gameDir, name));
+            if (stepped) {
+                tracePlayer.startStepped(rec);
+                return "Loaded stepped trace '" + name + "' (" + rec.frames().size() + " ticks)";
+            }
+            tracePlayer.startPlaying(rec);
+            return "Playing trace '" + name + "' (" + rec.frames().size() + " ticks)";
+        } catch (IOException e) {
+            return "Failed loading trace '" + name + "': " + e.getMessage();
+        }
+    }
+
+    /** Advances active stepped trace by {@code count} ticks. */
+    public String stepTrace(int count) {
+        tracePlayer.stepFrames(count);
+        return "Stepping " + count + " ticks (mode=" + tracePlayer.mode() + ")";
+    }
+
+    /** Builds the 5-station testbench at default origin and registers preset bookmarks. */
+    public String buildDefaultTestbenchSummary() {
+        RenderTestbenchBuilder.BuildResult res = testbenchBuilder.buildAt(0, -60, 0);
+        if (!res.ok()) {
+            return "Testbench build failed: " + res.error();
+        }
+        bookmarkStore.registerPresets(res.bookmarks());
+        steadyCoordinator.markWorldMutated();
+        return "Built 5-station testbench (" + res.placedBlocks() + " blocks, "
+                + res.spawnedEntities() + " entities, 5 bookmarks registered)";
+    }
+
+    /** Rolls back all active automation mutations and returns a summary line. */
+    public String rollbackSummaryText() {
+        steadyCoordinator.markWorldMutated();
+        WorldPuppetController.RollbackOutcome res = puppetController.rollbackAll();
+        return res.ok()
+                ? "Rolled back " + res.summary().restoredBlocks() + " blocks and "
+                        + res.summary().removedEntities() + " entities"
+                : "Rollback failed: " + res.error();
     }
 
     /** Re-asserts zero residual {@code partialTick} motion at world-render entry while Pose Lock is engaged. */
@@ -163,6 +314,13 @@ public final class ClientAutomationController implements AutomationHostBridge, A
                 mc.level != null,
                 resolveBlockingScreenClass(mc),
                 hostClientPort.isWindowIconified());
+        if (traceRecorder != null && traceRecorder.isRecording() && mc.player != null) {
+            traceRecorder.recordTick(
+                    mc.player.getX(), mc.player.getY(), mc.player.getZ(),
+                    mc.player.getYRot(), mc.player.getXRot(),
+                    currentHeldItemId(mc), List.of());
+        }
+        tracePlayer.onClientTick();
         puppetController.maintainPoseLockTick();
     }
 
@@ -236,7 +394,7 @@ public final class ClientAutomationController implements AutomationHostBridge, A
         out.addProperty("vanillaChunksCompiling", vanillaPending);
         out.addProperty("steadyFrames", steadyCoordinator.consecutiveSteadyFrames());
         out.addProperty("vvlErrorCount", vvlTracker.totalErrorCount());
-        out.add("recentVvlErrors", toJsonArray(vvlTracker.recentErrors()));
+        out.add("recentVvlErrors", AutomationActionDispatcher.toJsonArray(vvlTracker.recentErrors()));
         out.addProperty("javaBuildStamp", bootConfig.javaBuildStamp());
         out.addProperty("activeWorldName", resolveActiveWorldName(mc));
         out.addProperty("boundPort", instanceDiscovery.boundPort());
@@ -249,199 +407,48 @@ public final class ClientAutomationController implements AutomationHostBridge, A
         if (closed) {
             return NO_OP_FUTURE;
         }
-        JsonObject req = parseJsonOrEmpty(requestJson);
-        return switch (action == null ? "" : action) {
-            case ACTION_STATUS -> CompletableFuture.completedFuture(statusJson());
-            case ACTION_SHUTDOWN -> handleShutdown();
-            case ACTION_AWAIT_STEADY_FRAME -> handleAwaitSteadyFrame(req);
-            case ACTION_RELOAD_SHADERS -> handleReloadShaders();
-            case ACTION_POSE -> handlePose(req);
-            case ACTION_COMMAND -> handleCommand(req);
-            case ACTION_WORLD_ACTION -> handleWorldAction(req);
-            case ACTION_TESTBENCH -> handleTestbench(req);
-            case ACTION_ROLLBACK -> handleRollback();
-            default -> CompletableFuture.completedFuture(
-                    errorResponse("UNSUPPORTED_ACTION", "Unknown automation action: " + action));
-        };
+        return actionDispatcher.dispatch(action, requestJson);
     }
 
-    private CompletableFuture<String> handlePose(JsonObject req) {
-        if (req.has("unlock") && req.get("unlock").getAsBoolean()) {
-            return CompletableFuture.completedFuture(actionOutcomeJson(puppetController.unlockPose()));
-        }
-        PoseLockState.PoseSpec pose = new PoseLockState.PoseSpec(
-                req.has("x") ? req.get("x").getAsDouble() : 0.0,
-                req.has("y") ? req.get("y").getAsDouble() : 64.0,
-                req.has("z") ? req.get("z").getAsDouble() : 0.0,
-                req.has("yaw") ? req.get("yaw").getAsFloat() : 0.0f,
-                req.has("pitch") ? req.get("pitch").getAsFloat() : 0.0f,
-                req.has("fov") && !req.get("fov").isJsonNull() ? req.get("fov").getAsInt() : 70,
-                req.has("cameraType") && !req.get("cameraType").isJsonNull()
-                        ? req.get("cameraType").getAsString() : "FIRST_PERSON",
-                req.has("timeOfDay") && !req.get("timeOfDay").isJsonNull() ? req.get("timeOfDay").getAsLong() : null,
-                req.has("weather") && !req.get("weather").isJsonNull() ? req.get("weather").getAsString() : null,
-                req.has("tickFreeze") && !req.get("tickFreeze").isJsonNull() ? req.get("tickFreeze").getAsBoolean() : null,
-                req.has("frozenElapsedSeconds") && !req.get("frozenElapsedSeconds").isJsonNull()
-                        ? req.get("frozenElapsedSeconds").getAsFloat() : 0.0f);
-        steadyCoordinator.markWorldMutated();
-        return CompletableFuture.completedFuture(actionOutcomeJson(puppetController.applyPoseLock(pose)));
+    ShaderPipelineManager shaderManager() {
+        return shaderManager;
     }
 
-    private CompletableFuture<String> handleCommand(JsonObject req) {
-        String command = req.has("command") ? req.get("command").getAsString() : "";
-        steadyCoordinator.markWorldMutated();
-        return CompletableFuture.completedFuture(actionOutcomeJson(puppetController.executeServerCommand(command)));
+    TickTracePlayer tracePlayer() {
+        return tracePlayer;
     }
 
-    private CompletableFuture<String> handleWorldAction(JsonObject req) {
-        String type = req.has("type") ? req.get("type").getAsString() : "";
-        steadyCoordinator.markWorldMutated();
-        WorldPuppetController.ActionOutcome outcome = switch (type) {
-            case "placeBlock" -> puppetController.placeBlock(
-                    req.get("x").getAsInt(), req.get("y").getAsInt(), req.get("z").getAsInt(),
-                    req.get("block").getAsString(),
-                    !req.has("updateNeighbors") || req.get("updateNeighbors").getAsBoolean());
-            case "breakBlock" -> puppetController.breakBlock(
-                    req.get("x").getAsInt(), req.get("y").getAsInt(), req.get("z").getAsInt());
-            case "equipItem" -> puppetController.equipItem(req.get("item").getAsString());
-            case "spawnTestEntity" -> puppetController.spawnTestEntity(
-                    req.get("entity").getAsString(),
-                    req.get("x").getAsDouble(), req.get("y").getAsDouble(), req.get("z").getAsDouble(),
-                    !req.has("noAi") || req.get("noAi").getAsBoolean());
-            case "attackEntity" -> puppetController.attackEntity(req.get("entity").getAsString());
-            default -> WorldPuppetController.ActionOutcome.error(
-                    "UNKNOWN_WORLD_ACTION", "Unsupported worldAction type: " + type);
-        };
-        return CompletableFuture.completedFuture(actionOutcomeJson(outcome));
+    boolean isTerrainReadyForTakeover() {
+        return framePipeline.isTerrainReadyForTakeover();
     }
 
-    private CompletableFuture<String> handleTestbench(JsonObject req) {
-        String subAction = req.has("action") ? req.get("action").getAsString() : "build";
-        if ("rollback".equalsIgnoreCase(subAction) || "teardown".equalsIgnoreCase(subAction)) {
-            return handleRollback();
-        }
-        int ox = req.has("originX") ? req.get("originX").getAsInt() : 0;
-        int oy = req.has("originY") ? req.get("originY").getAsInt() : -60;
-        int oz = req.has("originZ") ? req.get("originZ").getAsInt() : 0;
-        steadyCoordinator.markWorldMutated();
-        RenderTestbenchBuilder.BuildResult res = testbenchBuilder.buildAt(ox, oy, oz);
-        JsonObject out = new JsonObject();
-        out.addProperty("ok", res.ok());
-        out.addProperty("error", res.error());
-        out.addProperty("originX", res.originX());
-        out.addProperty("originY", res.originY());
-        out.addProperty("originZ", res.originZ());
-        out.addProperty("placedBlocks", res.placedBlocks());
-        out.addProperty("spawnedEntities", res.spawnedEntities());
-        JsonArray bms = new JsonArray();
-        for (RenderTestbenchBuilder.PresetBookmark bm : res.bookmarks()) {
-            JsonObject item = new JsonObject();
-            item.addProperty("id", bm.id());
-            item.addProperty("description", bm.description());
-            item.addProperty("heldItem", bm.heldItemSpec());
-            bms.add(item);
-        }
-        out.add("bookmarks", bms);
-        return CompletableFuture.completedFuture(out.toString());
+    List<String> listSavedTraces() {
+        return gameDir != null ? TickTraceRecorder.listTraceNames(gameDir) : List.of();
     }
 
-    private CompletableFuture<String> handleRollback() {
-        steadyCoordinator.markWorldMutated();
-        WorldPuppetController.RollbackOutcome res = puppetController.rollbackAll();
-        JsonObject out = new JsonObject();
-        out.addProperty("ok", res.ok());
-        out.addProperty("error", res.error());
-        out.addProperty("restoredBlocks", res.summary().restoredBlocks());
-        out.addProperty("removedEntities", res.summary().removedEntities());
-        out.addProperty("restoredInventorySlots", res.summary().restoredInventorySlots());
-        out.addProperty("restoredConfigKeys", res.summary().restoredConfigKeys());
-        out.addProperty("restoredPlayer", res.summary().restoredPlayer());
-        out.addProperty("restoredWorldEnv", res.summary().restoredWorldEnv());
-        return CompletableFuture.completedFuture(out.toString());
+    ShaderReloadPrecheck buildReloadPrecheck() {
+        Minecraft mc = safeMinecraft();
+        return new ShaderReloadPrecheck(
+                mc == null || mc.level != null,
+                resolveBlockingScreenClass(mc),
+                hostClientPort.isWindowIconified(),
+                controlController.viewMode().isEnabled());
     }
 
-    private static String actionOutcomeJson(WorldPuppetController.ActionOutcome outcome) {
-        JsonObject out = new JsonObject();
-        out.addProperty("ok", outcome.ok());
-        out.addProperty("errorCode", outcome.errorCode());
-        out.addProperty("message", outcome.message());
-        return out.toString();
-    }
-
-    private CompletableFuture<String> handleShutdown() {
+    void requestGracefulShutdown() {
         Minecraft mc = safeMinecraft();
         instanceDiscovery.close();
         if (mc != null) {
             mc.execute(mc::stop);
         }
-        JsonObject out = new JsonObject();
-        out.addProperty("ok", true);
-        out.addProperty("shuttingDown", true);
-        return CompletableFuture.completedFuture(out.toString());
     }
 
-    private CompletableFuture<String> handleAwaitSteadyFrame(JsonObject req) {
-        vvlTracker.pollLogFile();
-        int vvlCheckpoint = vvlTracker.totalErrorCount();
-        int minFrames = req.has("minSteadyFrames")
-                ? Math.max(1, req.get("minSteadyFrames").getAsInt())
-                : SteadyFrameCoordinator.DEFAULT_MIN_STEADY_FRAMES;
-        boolean requireVanilla = req.has("includeVanillaChunks")
-                ? req.get("includeVanillaChunks").getAsBoolean()
-                : !framePipeline.isTerrainReadyForTakeover();
-
-        Minecraft mc = safeMinecraft();
-        String blocking = new ShaderReloadPrecheck(
-                mc == null || mc.level != null,
-                resolveBlockingScreenClass(mc),
-                hostClientPort.isWindowIconified(),
-                controlController.viewMode().isEnabled()).blockingReason();
-        if (blocking != null) {
-            return CompletableFuture.completedFuture(errorResponse("CLIENT_NOT_RENDERING_WORLD", blocking));
+    private static String currentHeldItemId(Minecraft mc) {
+        if (mc == null || mc.player == null) {
+            return "minecraft:air";
         }
-
-        return steadyCoordinator.awaitSteadyFrame(minFrames, requireVanilla).thenApply(outcome -> {
-            vvlTracker.pollLogFile();
-            List<String> newVvl = vvlTracker.errorsSince(vvlCheckpoint);
-            boolean ok = outcome.ok() && newVvl.isEmpty();
-            JsonObject out = new JsonObject();
-            out.addProperty("ok", ok);
-            out.addProperty("convergedFrameIndex", outcome.convergedFrameIndex());
-            out.addProperty("steadyFramesObserved", outcome.steadyFramesObserved());
-            out.addProperty("error", !outcome.error().isEmpty()
-                    ? outcome.error()
-                    : (newVvl.isEmpty() ? "" : "New VVL errors detected during steady-frame wait"));
-            out.add("newVvlErrors", toJsonArray(newVvl));
-            return out.toString();
-        });
-    }
-
-    private CompletableFuture<String> handleReloadShaders() {
-        vvlTracker.pollLogFile();
-        int vvlCheckpoint = vvlTracker.totalErrorCount();
-        Minecraft mc = safeMinecraft();
-        ShaderReloadPrecheck precheck = new ShaderReloadPrecheck(
-                mc == null || mc.level != null,
-                resolveBlockingScreenClass(mc),
-                hostClientPort.isWindowIconified(),
-                controlController.viewMode().isEnabled());
-        return shaderManager.reloadShadersAndAwait(precheck).thenApply(outcome -> {
-            vvlTracker.pollLogFile();
-            List<String> newVvl = vvlTracker.errorsSince(vvlCheckpoint);
-            boolean ok = outcome.ok() && newVvl.isEmpty();
-            String err = !outcome.lastError().isEmpty()
-                    ? outcome.lastError()
-                    : (newVvl.isEmpty() ? "" : "New VVL errors detected during shader hot-reload");
-            JsonObject out = new JsonObject();
-            out.addProperty("ok", ok);
-            out.addProperty("shaderRecompileCount", outcome.shaderRecompileCount());
-            out.addProperty("reloadAttemptCount", outcome.reloadAttemptCount());
-            out.addProperty("compileDurationMs", outcome.compileDurationMs());
-            out.addProperty("lastError", err);
-            out.addProperty("refreshedIsaPassCount", outcome.refreshedIsaPassCount());
-            out.add("newVvlErrors", toJsonArray(newVvl));
-            return out.toString();
-        });
+        ItemStack stack = mc.player.getMainHandItem();
+        return stack.isEmpty() ? "minecraft:air" : BuiltInRegistries.ITEM.getKey(stack.getItem()).toString();
     }
 
     private int terrainPendingCount() {
@@ -501,34 +508,6 @@ public final class ClientAutomationController implements AutomationHostBridge, A
         } catch (Throwable _) {
             return null;
         }
-    }
-
-    private static JsonObject parseJsonOrEmpty(String raw) {
-        if (raw == null || raw.isBlank()) {
-            return new JsonObject();
-        }
-        try {
-            var parsed = JsonParser.parseString(raw);
-            return parsed.isJsonObject() ? parsed.getAsJsonObject() : new JsonObject();
-        } catch (RuntimeException _) {
-            return new JsonObject();
-        }
-    }
-
-    private static JsonArray toJsonArray(List<String> items) {
-        JsonArray arr = new JsonArray();
-        for (String item : items) {
-            arr.add(item);
-        }
-        return arr;
-    }
-
-    private static String errorResponse(String code, String message) {
-        JsonObject out = new JsonObject();
-        out.addProperty("ok", false);
-        out.addProperty("errorCode", code);
-        out.addProperty("error", Objects.requireNonNullElse(message, ""));
-        return out.toString();
     }
 
     @Override

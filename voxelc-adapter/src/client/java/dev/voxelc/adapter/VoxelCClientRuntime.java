@@ -506,7 +506,11 @@ public final class VoxelCClientRuntime implements AutoCloseable {
             }
         }
         if (keybinds != null && client != null) {
-            keybinds.poll(controller, client.hasShiftDown());
+            keybinds.poll(
+                    controller,
+                    client.hasShiftDown(),
+                    () -> automationController.quickSaveBookmark(client),
+                    () -> automationController.toggleTraceRecording(client));
         }
         automationController.onClientTick(client);
     }

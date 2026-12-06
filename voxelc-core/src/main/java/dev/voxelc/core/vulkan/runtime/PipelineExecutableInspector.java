@@ -93,9 +93,31 @@ public final class PipelineExecutableInspector {
             byte[] spirv,
             boolean extensionSupported
     ) {
+        captureAndPublishCount(device, passId, pipeline, spirv, extensionSupported);
+    }
+
+    /**
+     * Queries and publishes pipeline executable reports when enabled, returning the number of
+     * executable reports published for {@code passId}.
+     *
+     * @param device             active Vulkan logical device
+     * @param passId             compute pass identifier
+     * @param pipeline           created {@code VkPipeline} handle
+     * @param spirv              compiled SPIR-V bytecode for fallback disassembly (nullable)
+     * @param extensionSupported whether {@code VK_KHR_pipeline_executable_properties} is supported
+     * @return number of executable reports published ({@code 0} when disabled or unavailable)
+     */
+    public static int captureAndPublishCount(
+            VkDevice device,
+            ComputePassId passId,
+            long pipeline,
+            byte[] spirv,
+            boolean extensionSupported
+    ) {
         if (!DiagnosticsSpi.isShaderIsaInspectionEnabled() || !extensionSupported || pipeline == 0L) {
-            return;
+            return 0;
         }
+        int published = 0;
         try (MemoryStack stack = MemoryStack.stackPush()) {
             VkPipelineInfoKHR pipelineInfo = VkPipelineInfoKHR.calloc(stack)
                     .sType(KHRPipelineExecutableProperties.VK_STRUCTURE_TYPE_PIPELINE_INFO_KHR)
@@ -107,7 +129,7 @@ public final class PipelineExecutableInspector {
             if (err != VK10.VK_SUCCESS || execCount <= 0) {
                 LOGGER.warn("vkGetPipelineExecutablePropertiesKHR returned err={}, count={} for {}",
                         err, execCount, passId);
-                return;
+                return 0;
             }
 
             VkPipelineExecutablePropertiesKHR.Buffer props =
@@ -119,7 +141,7 @@ public final class PipelineExecutableInspector {
             err = KHRPipelineExecutableProperties.vkGetPipelineExecutablePropertiesKHR(
                     device, pipelineInfo, countBuf, props);
             if (err != VK10.VK_SUCCESS) {
-                return;
+                return 0;
             }
 
             for (int i = 0; i < execCount; i++) {
@@ -166,6 +188,7 @@ public final class PipelineExecutableInspector {
                         stats,
                         irs);
                 DiagnosticsSpi.shaderInspectionSink().publishReport(report);
+                published++;
                 if (passId == ComputePassId.CLEAR && i == 0) {
                     LOGGER.info("VK_KHR_pipeline_executable_properties active: captured {} (stats={}, irs={})",
                             passId, stats.size(), irs.size());
@@ -175,6 +198,7 @@ public final class PipelineExecutableInspector {
             LOGGER.warn("VK_KHR_pipeline_executable_properties capture failed for {}: {}",
                     passId, t.toString());
         }
+        return published;
     }
 
     private static List<ExecutableStatistic> queryStatistics(

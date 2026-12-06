@@ -70,6 +70,13 @@ public interface ShaderCompilerBackend extends AutoCloseable {
         return 0L;
     }
 
+    /**
+     * Invalidates any in-memory shader source, digest, or pooled compiler session caches so
+     * subsequent compilations re-read live workspace {@code .slang} files on disk.
+     */
+    default void invalidateSourceCaches() {
+    }
+
     @Override
     void close();
 }

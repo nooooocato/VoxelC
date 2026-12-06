@@ -222,6 +222,35 @@ final class SlangSessionPool implements AutoCloseable {
         return ShaderCacheKey.sha256Hex(canonical(options));
     }
 
+    /**
+     * Evicts and closes all currently idle pooled Slang sessions and resets per-bucket counters
+     * without closing the pool itself, forcing subsequent borrows to create fresh sessions.
+     */
+    void evictIdleSessions() {
+        if (closed) {
+            return;
+        }
+        List<PooledSession> toClose = new ArrayList<>();
+        for (Map.Entry<String, ArrayBlockingQueue<PooledSession>> entry : idle.entrySet()) {
+            String key = entry.getKey();
+            ArrayBlockingQueue<PooledSession> bucket = entry.getValue();
+            List<PooledSession> drained = new ArrayList<>();
+            bucket.drainTo(drained);
+            if (!drained.isEmpty()) {
+                AtomicInteger counter = created.get(key);
+                if (counter != null) {
+                    counter.addAndGet(-drained.size());
+                }
+                toClose.addAll(drained);
+            }
+        }
+        idle.clear();
+        created.clear();
+        for (PooledSession pooled : toClose) {
+            pooled.session().close();
+        }
+    }
+
     @Override
     public void close() {
         if (closed) {

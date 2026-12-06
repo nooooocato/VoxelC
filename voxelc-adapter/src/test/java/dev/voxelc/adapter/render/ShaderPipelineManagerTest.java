@@ -84,11 +84,13 @@ final class ShaderPipelineManagerTest {
             var future = manager.triggerAsyncShaderCompile(false, () -> okCtx);
             assertTrue(reloadStarted.await(5, TimeUnit.SECONDS));
             assertEquals(ShaderPipelineManager.PipelineState.READY, manager.pipelineState());
-            assertEquals(1, manager.shaderRecompileCount());
+            assertEquals(1, manager.reloadAttemptCount());
+            assertEquals(0, manager.shaderRecompileCount());
             releaseReload.countDown();
             future.get(5, TimeUnit.SECONDS);
             manager.pollCompletedShaderSwap(3L, err -> {});
             assertEquals(ShaderPipelineManager.PipelineState.READY, manager.pipelineState());
+            assertEquals(0, manager.shaderRecompileCount());
             assertTrue(manager.activeBundle().isCompiled());
         }
     }

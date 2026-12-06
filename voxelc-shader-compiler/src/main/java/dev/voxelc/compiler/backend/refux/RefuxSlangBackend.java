@@ -227,6 +227,28 @@ public final class RefuxSlangBackend implements ShaderCompilerBackend {
     }
 
     @Override
+    public void invalidateSourceCaches() {
+        ensureOpen();
+        cachedBaseSources = null;
+        moduleDigestCache.clear();
+        if (COMPILER_THREAD_NAME.equals(Thread.currentThread().getName())) {
+            sessionPool.evictIdleSessions();
+            return;
+        }
+        try {
+            compileExecutor.submit(sessionPool::evictIdleSessions).get();
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException("Interrupted while invalidating Slang source caches", e);
+        } catch (ExecutionException e) {
+            if (e.getCause() instanceof RuntimeException runtime) {
+                throw runtime;
+            }
+            throw new IllegalStateException("Failed to invalidate Slang source caches", e.getCause());
+        }
+    }
+
+    @Override
     public void close() {
         if (closed.compareAndSet(false, true)) {
             compileExecutor.shutdownNow();

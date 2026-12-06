@@ -81,6 +81,7 @@ public final class VulkanComputePipelineSet implements AutoCloseable {
     private final VkDevice device;
     private final Map<ComputePassId, PassPipeline> pipelines = new EnumMap<>(ComputePassId.class);
     private final long ownedSet0Layout;
+    private int publishedIsaPassCount;
     private boolean closed;
 
     /**
@@ -212,6 +213,9 @@ public final class VulkanComputePipelineSet implements AutoCloseable {
         final long finalSet0 = set0GlobalLayout != 0L ? set0GlobalLayout : createdSet0;
 
         try {
+            if (dev.voxelc.api.DiagnosticsSpi.isShaderIsaInspectionEnabled()) {
+                dev.voxelc.api.DiagnosticsSpi.shaderInspectionSink().clearReports();
+            }
             withPipelineCache(artifactCache, pipelineCacheKey, new LwjglPipelineCacheOps(device), pipelineCache -> {
                 for (ComputePassId passId : ComputePassId.values()) {
                     byte[] spirv = spirvByPass.get(passId);
@@ -244,6 +248,16 @@ public final class VulkanComputePipelineSet implements AutoCloseable {
      */
     public long globalPipelineLayout() {
         return get(ComputePassId.CLEAR).pipelineLayout();
+    }
+
+    /**
+     * Returns the number of compute passes whose ISA/statistics reports were published during this
+     * pipeline set's construction ({@code 0} when shader ISA inspection is disabled or unsupported).
+     *
+     * @return refreshed ISA pass count
+     */
+    public int publishedIsaPassCount() {
+        return publishedIsaPassCount;
     }
 
     /**
@@ -426,8 +440,10 @@ public final class VulkanComputePipelineSet implements AutoCloseable {
             }
             long pipeline = pPipeline.get(0);
             try {
-                PipelineExecutableInspector.captureAndPublishIfEnabled(
-                        device, passId, pipeline, spirv, isaExtSupported);
+                if (PipelineExecutableInspector.captureAndPublishCount(
+                        device, passId, pipeline, spirv, isaExtSupported) > 0) {
+                    publishedIsaPassCount++;
+                }
             } catch (RuntimeException ex) {
                 VK10.vkDestroyPipeline(device, pipeline, null);
                 throw ex;

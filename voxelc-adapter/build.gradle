@@ -9,6 +9,8 @@ base {
 def withAgent = providers.gradleProperty('withAgent').isPresent()
 def bootApiJar = rootProject.file("voxelc-api/build/libs/voxelc-api-${project.version}.jar").absolutePath
 def agentJarPath = rootProject.file("voxelc-agent/build/libs/voxelc-agent-${project.version}.jar").absolutePath
+def liveShaderDir = System.getProperty('voxelc.shaderDir')
+        ?: rootProject.file('voxelc-core/src/main/resources/assets/voxelc/shaders').absolutePath
 
 loom {
     splitEnvironmentSourceSets()
@@ -18,13 +20,15 @@ loom {
             vmArgs '-Xmx8G', '-XX:+IgnoreUnrecognizedVMOptions', '-XX:+AllowEnhancedClassRedefinition',
                     '--enable-native-access=ALL-UNNAMED', '--add-modules=jdk.incubator.vector'
             if (withAgent) {
-                vmArgs "-Xbootclasspath/a:${bootApiJar}", "-javaagent:${agentJarPath}"
+                vmArgs "-Dvoxelc.shaderDir=${liveShaderDir}",
+                        "-Xbootclasspath/a:${bootApiJar}", "-javaagent:${agentJarPath}"
             }
         }
         clientWithAgent {
             inherit client
             vmArgs '-Xmx8G', '-XX:+IgnoreUnrecognizedVMOptions', '-XX:+AllowEnhancedClassRedefinition',
                     '--enable-native-access=ALL-UNNAMED', '--add-modules=jdk.incubator.vector',
+                    "-Dvoxelc.shaderDir=${liveShaderDir}",
                     "-Xbootclasspath/a:${bootApiJar}", "-javaagent:${agentJarPath}"
         }
         clientVvl {
@@ -33,6 +37,7 @@ loom {
             vmArgs '-Xmx8G', '-XX:+IgnoreUnrecognizedVMOptions', '-XX:+AllowEnhancedClassRedefinition',
                     '--enable-native-access=ALL-UNNAMED', '--add-modules=jdk.incubator.vector',
                     '-Dorg.lwjgl.util.DebugAllocator=true',
+                    "-Dvoxelc.shaderDir=${liveShaderDir}",
                     "-Xbootclasspath/a:${bootApiJar}", "-javaagent:${agentJarPath}"
         }
     }

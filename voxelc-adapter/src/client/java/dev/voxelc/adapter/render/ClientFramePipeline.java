@@ -172,6 +172,7 @@ public final class ClientFramePipeline implements AutoCloseable {
         this.nanoTimeSupplier = Objects.requireNonNull(nanoTimeSupplier, "nanoTimeSupplier");
         this.blockAtlasSupplier = Objects.requireNonNull(blockAtlasSupplier, "blockAtlasSupplier");
         this.startNanos = nanoTimeSupplier.getAsLong();
+        this.gpuSession.setPipelineSwapObserver(this.shaderManager::notifyGpuPipelineSwapped);
         SectionCompileHooks.installCompileHook(
                 this.terrainCoordinator, this.sectionCompileHooks,
                 this.gpuSession.registrySync().cutoutAlphaMaskRegistry(), this.assetContext);
@@ -222,6 +223,9 @@ public final class ClientFramePipeline implements AutoCloseable {
 
     /** Returns the number of seamless shader hot-recompiles completed in this session. */
     public int shaderRecompileCount() { return shaderManager.shaderRecompileCount(); }
+
+    /** Returns the number of seamless shader reload attempts initiated in this session. */
+    public int reloadAttemptCount() { return shaderManager.reloadAttemptCount(); }
 
     /**
      * Returns whether any sections are currently queued, meshing, or waiting for GPU upload.

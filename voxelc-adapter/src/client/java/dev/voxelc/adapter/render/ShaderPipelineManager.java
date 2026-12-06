@@ -72,14 +72,17 @@ public final class ShaderPipelineManager implements AutoCloseable {
     private final ShaderArtifactCache artifactCache;
     private final Supplier<CompiledLodTable> lodTableSupplier;
     private final ShaderPackHotReloadBridge<CompiledPipelineBundle> hotReloadBridge;
+    private final ShaderHotReloadTracker reloadTracker = new ShaderHotReloadTracker();
 
     private volatile PipelineState pipelineState = PipelineState.UNINITIALIZED;
     private volatile String lastError = "";
     private volatile boolean pendingShaderReload;
     private volatile boolean reloadInFlight;
+    private volatile boolean reloadWasSeamless;
     private volatile String pipelineCacheKey;
     private volatile boolean compiledWithSharedInt64Atomics;
     private volatile int shaderRecompileCount;
+    private volatile int reloadAttemptCount;
     private volatile boolean closed;
 
     public ShaderPipelineManager(
@@ -244,6 +247,7 @@ public final class ShaderPipelineManager implements AutoCloseable {
         EnumMap<ComputePassId, byte[]> spirvByPass = new EnumMap<>(ComputePassId.class);
         try (ShaderCompilerBackend compiler = Objects.requireNonNull(
                 compilerFactory.get(), "compilerFactory returned null")) {
+            compiler.invalidateSourceCaches();
             List<CompileRequest> requests = new ArrayList<>();
             List<ComputePassId> order = new ArrayList<>();
             for (ComputePassId pass : ComputePassId.values()) {
@@ -314,10 +318,11 @@ public final class ShaderPipelineManager implements AutoCloseable {
         boolean keepReadyDuringReload = pipelineState == PipelineState.READY
                 && activeBundle().isCompiled();
         if (keepReadyDuringReload) {
-            shaderRecompileCount++;
+            reloadAttemptCount++;
         } else {
             pipelineState = PipelineState.COMPILING_SHADERS;
         }
+        reloadWasSeamless = keepReadyDuringReload;
         compiledWithSharedInt64Atomics = useSharedInt64;
         reloadInFlight = true;
         LOGGER.info(
@@ -341,6 +346,43 @@ public final class ShaderPipelineManager implements AutoCloseable {
         return true;
     }
 
+    /**
+     * Queues a live {@code .slang} hot-reload (after validating {@code precheck}) and returns a
+     * future completing strictly after {@link GpuRenderSession} swaps {@code VulkanComputePipelineSet}
+     * and publishes refreshed {@code /api/shader-isa} reports (or immediately on fast-fail / compile error).
+     *
+     * @param precheck current client world/screen/viewport readiness snapshot
+     * @return future resolving to {@link ShaderReloadOutcome}
+     */
+    public CompletableFuture<ShaderReloadOutcome> reloadShadersAndAwait(ShaderReloadPrecheck precheck) {
+        Objects.requireNonNull(precheck, "precheck");
+        if (closed) {
+            return CompletableFuture.completedFuture(new ShaderReloadOutcome(
+                    false, shaderRecompileCount, reloadAttemptCount, 0L,
+                    "ShaderPipelineManager is closed", 0));
+        }
+        String blockingReason = precheck.blockingReason();
+        if (blockingReason != null) {
+            return CompletableFuture.completedFuture(new ShaderReloadOutcome(
+                    false, shaderRecompileCount, reloadAttemptCount, 0L, blockingReason, 0));
+        }
+        CompletableFuture<ShaderReloadOutcome> future = reloadTracker.enqueueAwaiter();
+        queueShaderReload();
+        return future;
+    }
+
+    /**
+     * Invoked by {@link GpuRenderSession#ensureReady} on the render thread once the newly compiled
+     * {@link CompiledPipelineBundle} has swapped its {@code VulkanComputePipelineSet} and published ISA reports.
+     *
+     * @param bundle                newly active compiled bundle
+     * @param refreshedIsaPassCount number of compute passes whose ISA reports were refreshed
+     */
+    public void notifyGpuPipelineSwapped(CompiledPipelineBundle bundle, int refreshedIsaPassCount) {
+        reloadTracker.onGpuPipelineSwapped(
+                bundle, refreshedIsaPassCount, shaderRecompileCount, reloadAttemptCount);
+    }
+
     boolean consumePendingShaderReload() {
         if (!pendingShaderReload) {
             return false;
@@ -355,6 +397,7 @@ public final class ShaderPipelineManager implements AutoCloseable {
         if (!swapped) {
             if (reloadInFlight && !hotReloadBridge.reloadState().isReloading()) {
                 reloadInFlight = false;
+                reloadWasSeamless = false;
                 String reason = hotReloadBridge.reloadState().lastError().orElse(null);
                 if (reason != null) {
                     CompiledPipelineBundle active = activeBundle();
@@ -365,11 +408,14 @@ public final class ShaderPipelineManager implements AutoCloseable {
                     } else {
                         recordFailure(new IllegalStateException("Async Slang shader compilation failed: " + reason), fatalErrorSink);
                     }
+                    reloadTracker.onReloadFailed(reason, shaderRecompileCount, reloadAttemptCount);
                 }
             }
             return;
         }
+        boolean seamlessSwap = reloadWasSeamless;
         reloadInFlight = false;
+        reloadWasSeamless = false;
         if (hotReloadBridge.isUsingFallback()) {
             String reason = hotReloadBridge.lastFallbackReason().orElse("Shader compilation failed");
             CompiledPipelineBundle previous = activeBundle();
@@ -377,15 +423,21 @@ public final class ShaderPipelineManager implements AutoCloseable {
                 lastError = reason;
                 pipelineState = PipelineState.READY;
                 LOGGER.warn("VoxelC shader hot-reload failed; keeping previous working pipelines: {}", reason);
+                reloadTracker.onReloadFailed(reason, shaderRecompileCount, reloadAttemptCount);
                 return;
             }
             recordFailure(new IllegalStateException("Async Slang shader compilation failed: " + reason), fatalErrorSink);
+            reloadTracker.onReloadFailed(reason, shaderRecompileCount, reloadAttemptCount);
             return;
         }
         CompiledPipelineBundle active = activeBundle();
         if (active.isCompiled()) {
+            if (seamlessSwap) {
+                shaderRecompileCount++;
+            }
             pipelineState = PipelineState.READY;
             lastError = "";
+            reloadTracker.onBundleSwappedPendingGpu(active);
             LOGGER.info(
                     "VoxelC shader pipeline READY ({} compute passes + 3 resolve GLSL variants compiled in {} ms).",
                     active.computeSpirv().size(),
@@ -489,6 +541,10 @@ public final class ShaderPipelineManager implements AutoCloseable {
         return shaderRecompileCount;
     }
 
+    int reloadAttemptCount() {
+        return reloadAttemptCount;
+    }
+
     boolean compiledWithSharedInt64Atomics() {
         return compiledWithSharedInt64Atomics;
     }
@@ -509,6 +565,7 @@ public final class ShaderPipelineManager implements AutoCloseable {
     public void close() {
         if (!closed) {
             closed = true;
+            reloadTracker.closeAll(shaderRecompileCount, reloadAttemptCount);
             hotReloadBridge.close(CompiledPipelineBundle::closeUnusedPrebuilt);
         }
     }

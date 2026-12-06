@@ -41,6 +41,7 @@ import dev.voxelc.core.vulkan.runtime.VulkanFrameExecutor;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.Objects;
+import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 import net.minecraft.client.Minecraft;
 import org.joml.Matrix4f;
@@ -89,6 +90,7 @@ public final class GpuRenderSession implements AutoCloseable {
     private VulkanComputePipelineSet pipelines;
     private CompiledPipelineBundle activeBundle;
     private BackendStrategyBundle activeStrategies = BackendStrategyBundle.BASELINE;
+    private BiConsumer<CompiledPipelineBundle, Integer> pipelineSwapObserver;
 
     private int uploadedMaterialVersion = -1;
     private boolean twoPhaseHiZEnabled = TerrainConfig.DEFAULT_TWO_PHASE_HIZ;
@@ -130,6 +132,11 @@ public final class GpuRenderSession implements AutoCloseable {
     /** Configures whether direct-write host {@code R32_SFLOAT} storage images are supported. */
     void setDirectDepthStorageSupported(boolean supported) {
         resolveBridge.setDirectDepthStorageSupported(supported);
+    }
+
+    /** Registers an optional callback invoked after {@link #ensureReady} swaps compute &amp; resolve pipelines. */
+    void setPipelineSwapObserver(BiConsumer<CompiledPipelineBundle, Integer> observer) {
+        this.pipelineSwapObserver = observer;
     }
 
     /** Returns the active bindless {@code set=2} descriptor set layout handle, or {@code 0L}. */
@@ -242,6 +249,9 @@ public final class GpuRenderSession implements AutoCloseable {
             activeBundle = bundle;
             activeStrategies = BackendStrategyBundle.assemble(bundle.backendProfile());
             DiagnosticsSpi.shaderInspectionSink().publishCompileConfig(bundle.compileConfig());
+            if (pipelineSwapObserver != null) {
+                pipelineSwapObserver.accept(bundle, pipelines.publishedIsaPassCount());
+            }
             LOGGER.info("VoxelC {} VulkanComputePipelineSet ({} passes, bindlessSet2={}) & Renderpearl resolve pipelines.",
                     prebuilt != null ? "swapped pre-built" : "built",
                     ComputePassId.PASS_COUNT,

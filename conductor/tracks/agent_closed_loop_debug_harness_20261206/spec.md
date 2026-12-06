@@ -23,10 +23,11 @@ This track establishes VoxelC's end-to-end, **out-of-the-box AI-Native Closed-Lo
 - **Zero-Focus, Zero-Mouse-Grab, Muted Background Client (`voxelc-adapter/build.gradle` & `dev.voxelc.adapter.automation`)**:
   - Support `-Pvoxelc.world=<saveFolderName>` (forwarding `--quickPlaySingleplayer <saveFolderName>`), `-Pvoxelc.autoWorld=true` (default when `-Dvoxelc.automation=true` and no explicit world is specified), `-Dvoxelc.automation=true`, and `-Dvoxelc.automationSize=1280x720` on `runClientWithAgent` / `runClientVvl`.
   - Under `-Dvoxelc.automation=true`, apply **strictly in-memory overrides** (never saving back to pollute user `options.txt`):
-    1. Inject GLFW window hints `GLFW_FOCUSED = GLFW_FALSE` and `GLFW_FOCUS_ON_SHOW = GLFW_FALSE` with a fixed non-minimized viewport (default `1280x720`), preventing OS focus theft and preventing `0x0` iconified render short-circuit deadlocks.
-    2. Intercept `MouseHandler.grabMouse()` via Mixin so entering a world or closing a screen **never** engages `GLFW_CURSOR_DISABLED` or warps the user's physical OS mouse cursor.
-    3. Mute game audio in memory (`SoundCategory.MASTER = 0.0f`).
-    4. Force `pauseOnLostFocus = false` and suppress pause-screen auto-opening on window deactivation.
+    1. Apply SDL3 non-activating window hints (`SDL_HINT_WINDOW_ACTIVATE_WHEN_SHOWN=0`, `SDL_HINT_WINDOW_ACTIVATE_WHEN_RAISED=0`, `SDL_HINT_VIDEO_MINIMIZE_ON_FOCUS_LOSS=0`, `SDL_HINT_MOUSE_AUTO_CAPTURE=0`) and keep a visible, taskbar-listed, user-closable `[VoxelC Automation]` window with a fixed non-minimized viewport (default `1280x720`, never setting `SDL_WINDOW_NOT_FOCUSABLE`/`SDL_WINDOW_HIDDEN`), preventing OS focus theft and `0x0` iconified render short-circuit deadlocks while remaining inspectable and closable via the OS taskbar / `X` button.
+    2. Intercept `MouseHandler.grabMouse()` via Mixin so entering a world or closing a screen **never** captures or warps the user's physical OS mouse cursor.
+    3. Mute game audio in memory (`SoundSource.MASTER = 0.0f`).
+    4. Suppress `pauseIfInactive()` in memory without mutating `options.txt`.
+    5. **Strict Single-Instance Guardrail (`automation.lock`)**: Acquire an OS-kernel exclusive `FileLock` on `<gameDir>/voxelc-automation/automation.lock` before Vulkan/window initialization so at most **one** automation client can run at any time (immediately failing fast with existing PID/port details on duplicate launches, while OS kernel release + dead-PID `instance.json` cleanup guarantees zero stale-lock deadlocks after crashes or `Ctrl+C`).
   - **Built-In Auto-Created Test World (`voxelc_autotest`)**:
     - When `-Dvoxelc.automation=true` boots with auto-world mode and `saves/voxelc_autotest` does not yet exist, automatically generate and enter a pure-ASCII superflat Creative world (`voxelc_autotest`: `doMobSpawning=false`, `doDaylightCycle=false`, `doWeatherCycle=false`, noon/clear, zero upgrade/backup prompt, zero Windows `cmd.exe` non-ASCII quoting issues, zero risk to user saves).
 - **Instance Discovery, Stale-Java Detection & Lifecycle Control**:

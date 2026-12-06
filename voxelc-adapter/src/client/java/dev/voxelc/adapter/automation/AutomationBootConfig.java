@@ -138,7 +138,10 @@ public record AutomationBootConfig(
     }
 
     /**
-     * Applies SDL3 non-focusable and non-minimized window creation flags when automation is enabled.
+     * Keeps the automation window visible in the OS taskbar and user-closable (clearing
+     * {@code SDL_WINDOW_MINIMIZED} and {@code SDL_WINDOW_HIDDEN} without setting
+     * {@code SDL_WINDOW_NOT_FOCUSABLE}), while {@link #applyNativeWindowHints()} prevents
+     * OS focus theft on launch.
      *
      * @param baseFlags original SDL window flags
      * @return adjusted SDL window flags
@@ -147,7 +150,24 @@ public record AutomationBootConfig(
         if (!automationEnabled) {
             return baseFlags;
         }
-        return (baseFlags | SDLVideo.SDL_WINDOW_NOT_FOCUSABLE) & ~SDLVideo.SDL_WINDOW_MINIMIZED;
+        return baseFlags & ~(SDLVideo.SDL_WINDOW_MINIMIZED
+                | SDLVideo.SDL_WINDOW_HIDDEN
+                | SDLVideo.SDL_WINDOW_NOT_FOCUSABLE);
+    }
+
+    /**
+     * Appends an automation badge to the OS window title so the user can always identify and close
+     * the background automation client from the taskbar.
+     *
+     * @param baseTitle original Minecraft window title
+     * @return labeled window title when automation is active
+     */
+    public String formatWindowTitle(String baseTitle) {
+        if (!automationEnabled) {
+            return baseTitle;
+        }
+        String safe = Objects.requireNonNullElse(baseTitle, "Minecraft");
+        return safe.contains("[VoxelC Automation]") ? safe : safe + " [VoxelC Automation]";
     }
 
     /**

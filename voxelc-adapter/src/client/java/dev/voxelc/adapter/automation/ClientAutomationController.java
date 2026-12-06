@@ -37,6 +37,7 @@ public final class ClientAutomationController implements AutomationHostBridge, A
     private final ClientFramePipeline framePipeline;
     private final HostClientPort hostClientPort;
     private final InstanceDiscoveryManager instanceDiscovery;
+    private final AutomationInstanceLock instanceLock;
     private final VvlErrorTracker vvlTracker;
     private final SteadyFrameCoordinator steadyCoordinator = new SteadyFrameCoordinator();
 
@@ -68,6 +69,9 @@ public final class ClientAutomationController implements AutomationHostBridge, A
         this.shaderManager = Objects.requireNonNull(shaderManager, "shaderManager");
         this.framePipeline = Objects.requireNonNull(framePipeline, "framePipeline");
         this.hostClientPort = Objects.requireNonNull(hostClientPort, "hostClientPort");
+        this.instanceLock = (bootConfig.automationEnabled() && gameDir != null)
+                ? AutomationInstanceLock.acquireOrThrow(gameDir)
+                : null;
         long pid = ProcessHandle.current().pid();
         this.instanceDiscovery = new InstanceDiscoveryManager(
                 gameDir, pid, System.currentTimeMillis(),
@@ -402,6 +406,9 @@ public final class ClientAutomationController implements AutomationHostBridge, A
             closed = true;
             steadyCoordinator.close();
             instanceDiscovery.close();
+            if (instanceLock != null) {
+                instanceLock.close();
+            }
             vvlTracker.close();
         }
     }

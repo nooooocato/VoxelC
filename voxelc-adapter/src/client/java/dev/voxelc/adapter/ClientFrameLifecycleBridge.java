@@ -253,7 +253,16 @@ public final class ClientFrameLifecycleBridge {
         AutomationBootConfig.fromSystemProperties().applyNativeWindowHints();
     }
 
-    /** Adjusts native SDL3 window flags (non-focusable, non-minimized) when automation is active. */
+    /** Adjusts native SDL3 window title with automation badge when automation is active. */
+    public static String formatWindowTitle(String baseTitle) {
+        VoxelCClientRuntime rt = activeRuntime;
+        AutomationBootConfig cfg = rt != null
+                ? rt.automationController().bootConfig()
+                : AutomationBootConfig.fromSystemProperties();
+        return cfg.formatWindowTitle(baseTitle);
+    }
+
+    /** Adjusts native SDL3 window flags (visible, non-minimized) when automation is active. */
     public static long adjustWindowCreateFlags(long baseFlags) {
         VoxelCClientRuntime rt = activeRuntime;
         AutomationBootConfig cfg = rt != null

@@ -104,4 +104,28 @@ class InstanceDiscoveryAndVvlCaptureTest {
         assertTrue(delta.get(0).contains("VUID-VkImageMemoryBarrier2-oldLayout-01197"));
         assertTrue(delta.get(1).contains("VUID-vkCmdCopyBuffer-size-00112"));
     }
+
+    @Test
+    void enforcesSingleLiveAutomationInstanceViaOsFileLock(@TempDir Path gameDir) throws Exception {
+        InstanceDiscoveryManager firstDiscovery = new InstanceDiscoveryManager(
+                gameDir, ProcessHandle.current().pid(), 1_700_000_000_000L, 1_700_000_000_100L, true);
+        firstDiscovery.publishBoundPort(26_300);
+
+        try (AutomationInstanceLock lock1 = AutomationInstanceLock.acquireOrThrow(gameDir)) {
+            assertTrue(Files.isRegularFile(AutomationInstanceLock.lockFilePath(gameDir)));
+
+            IllegalStateException dup = org.junit.jupiter.api.Assertions.assertThrows(
+                    IllegalStateException.class,
+                    () -> AutomationInstanceLock.acquireOrThrow(gameDir));
+            assertTrue(dup.getMessage().contains("26300") || dup.getMessage().contains("already running"),
+                    "Duplicate launch failure must report existing instance details: " + dup.getMessage());
+        } finally {
+            firstDiscovery.close();
+        }
+
+        // After releasing lock1, a new instance must acquire cleanly
+        try (AutomationInstanceLock lock2 = AutomationInstanceLock.acquireOrThrow(gameDir)) {
+            assertTrue(Files.isRegularFile(AutomationInstanceLock.lockFilePath(gameDir)));
+        }
+    }
 }

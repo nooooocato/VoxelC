@@ -31,6 +31,16 @@ public abstract class WindowAutomationMixin {
             at = @At(
                     value = "INVOKE",
                     target = "Lcom/mojang/renderpearl/api/device/GpuBackend;createWindow(Ljava/lang/String;IIJ)J"),
+            index = 0)
+    private String voxelc$adjustAutomationWindowTitle(String baseTitle) {
+        return ClientFrameLifecycleBridge.formatWindowTitle(baseTitle);
+    }
+
+    @ModifyArg(
+            method = "createWindow",
+            at = @At(
+                    value = "INVOKE",
+                    target = "Lcom/mojang/renderpearl/api/device/GpuBackend;createWindow(Ljava/lang/String;IIJ)J"),
             index = 3)
     private long voxelc$adjustAutomationWindowFlags(long baseFlags) {
         return ClientFrameLifecycleBridge.adjustWindowCreateFlags(baseFlags);

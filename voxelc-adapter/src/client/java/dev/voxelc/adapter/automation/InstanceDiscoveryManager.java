@@ -61,6 +61,7 @@ public final class InstanceDiscoveryManager implements AutoCloseable {
 
     private int boundPort = -1;
     private String worldName = "";
+    private Thread shutdownHook;
 
     /**
      * Creates an instance discovery manager for {@code gameDir}.
@@ -104,6 +105,7 @@ public final class InstanceDiscoveryManager implements AutoCloseable {
     public synchronized void publishBoundPort(int port) {
         this.boundPort = port > 0 ? port : -1;
         if (this.boundPort > 0) {
+            ensureShutdownHookRegistered();
             writeInstanceFile();
         } else {
             deleteInstanceFile();
@@ -211,7 +213,36 @@ public final class InstanceDiscoveryManager implements AutoCloseable {
     @Override
     public synchronized void close() {
         boundPort = -1;
+        removeShutdownHookIfRegistered();
         deleteInstanceFile();
+    }
+
+    private void ensureShutdownHookRegistered() {
+        if (gameDir == null || shutdownHook != null) {
+            return;
+        }
+        Thread hook = Thread.ofPlatform()
+                .daemon(true)
+                .name("voxelc-instance-json-cleanup")
+                .unstarted(this::deleteInstanceFile);
+        try {
+            Runtime.getRuntime().addShutdownHook(hook);
+            this.shutdownHook = hook;
+        } catch (IllegalStateException _) {
+            // JVM already shutting down
+        }
+    }
+
+    private void removeShutdownHookIfRegistered() {
+        Thread hook = this.shutdownHook;
+        this.shutdownHook = null;
+        if (hook != null) {
+            try {
+                Runtime.getRuntime().removeShutdownHook(hook);
+            } catch (IllegalStateException _) {
+                // JVM already shutting down
+            }
+        }
     }
 
     private void writeInstanceFile() {

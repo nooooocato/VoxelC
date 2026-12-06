@@ -176,7 +176,11 @@ public final class WebInspectorServer implements AutoCloseable {
                 case "/api/inspect/crosshair" -> handleCrosshairInspect(ex, method);
                 case "/api/shader-isa" -> handleShaderIsa(ex, method);
                 case "/api/gpu-profile" -> handleGpuProfile(ex, method);
-                default -> sendJson(ex, 404, "{\"error\":\"not_found\",\"message\":\"Unknown route\"}");
+                default -> {
+                    if (!AutomationHttpRouter.tryHandle(ex, path, method)) {
+                        sendJson(ex, 404, "{\"error\":\"not_found\",\"message\":\"Unknown route\"}");
+                    }
+                }
             }
         } catch (RuntimeConfigSchema.ValidationException ve) {
             sendJson(ex, 400, errorJson("bad_request", ve.getMessage()));

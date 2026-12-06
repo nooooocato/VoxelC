@@ -1,6 +1,6 @@
 # Implementation Plan: Priority 0 — AI-Native Closed-Loop Rendering Debug, Cold-Path Pass Inspection & Headless Reproduction Harness
 
-## Phase 1: 极简跨 ClassLoader 自动化 SPI、真·无感后台启动（自动靶场存档 + `instance.json`）、统一 `-Dvoxelc.shaderDir` 热重载与双管线收敛屏障
+## Phase 1: 极简跨 ClassLoader 自动化 SPI、真·无感后台启动（自动靶场存档 + `instance.json`）、统一 `-Dvoxelc.shaderDir` 热重载与双管线收敛屏障 [checkpoint: c23898f]
 *Goal: 建立基于 `java.base` JSON 字符串的零脱离开销 SPI，落地不抢焦点/不锁物理鼠标/内存静音/防最小化死锁的真·后台启动与 `voxelc_autotest` 自动存档、`instance.json` 端口防串台与 VVL 错误捕获、复用 `-Dvoxelc.shaderDir` 并等待真实 PSO swap + ISA 刷新的热重载，以及等待 VoxelC + 原版双区块队列的 `awaitSteadyFrame`。*
 
 - [x] Task: 建立 `voxelc-api` 极简 JSON 过桥 `AutomationHostBridge` SPI 与 `ForeignAutomationHostBridge` 583a8d1
@@ -12,13 +12,13 @@
 - [x] Task: 实现真·无感后台客户端、内置 `voxelc_autotest` 自动存档、`instance.json` 防串台、VVL 捕获与双管线 `awaitSteadyFrame` 93db311
   - [x] 编写失败单测（`SteadyFrameBarrierTest`、`AutomationBootConfigTest`、`InstanceDiscoveryAndVvlCaptureTest`）：覆盖 VoxelC `TerrainCoordinator` 队列 + 原版区块编译队列双收敛、`minSteadyFrames` 稳定帧计数、主菜单/弹窗/最小化状态暴露（`currentScreenClass`/`worldLoaded`/`windowIconified`）、`instance.json` 读写与 PID 失效清理、以及 VVL 错误计数与 `javaBuildStamp` 脏检测
   - [x] 在 `voxelc-adapter/build.gradle` 支持 `-Pvoxelc.world=<saveName>`、`-Pvoxelc.autoWorld=true`、`-Dvoxelc.automation=true`、`-Dvoxelc.automationSize=1280x720`；在 `dev.voxelc.adapter.automation` 实现纯内存态无感覆盖（SDL3 不抢焦点但保留任务栏可见与可关闭 `[VoxelC Automation]` 窗口、OS 级 `automation.lock` 单实例独占锁、Mixin 拦截 `MouseHandler.grabMouse()` 禁锁物理鼠标、内存静音不改 `options.txt`、拦截 `pauseIfInactive()`）、`voxelc_autotest` 纯 ASCII 超平坦 Creative 自动建档器、`instance.json` 写入器（含 JVM ShutdownHook 清理）、VVL DebugMessenger/日志错误捕获、`/api/automation/status` & `/api/automation/shutdown` 路由与 `SteadyFrameCoordinator`
-- [~] Task: Phase Verification & Checkpoint (Refer to `conductor/workflow.md`)
-  - [ ] 运行 `./gradlew fastTest contractTest` 验证 L0/L1 门禁全绿，核查 `ClientFramePipeline.java`、`GpuRenderSession.java`、`VoxelCClientRuntime.java` 零显著膨胀
+- [x] Task: Phase Verification & Checkpoint (Refer to `conductor/workflow.md`) c23898f
+  - [x] 运行 `./gradlew fastTest contractTest` 验证 L0/L1 门禁全绿，核查 `ClientFramePipeline.java`、`GpuRenderSession.java`、`VoxelCClientRuntime.java` 零显著膨胀
 
 ## Phase 2: 服务端权威世界操控、全状态无损回滚引擎、确定性帧锁、5 展台靶场与三端书签/单步轨迹
 *Goal: 在 `dev.voxelc.adapter.automation` 落地不抖动的确定性相机姿态锁、`IntegratedServer` level-4 权威世界操控（硬禁联机）、覆盖方块/实体/玩家/环境/配置的全状态无损 `UndoSnapshotJournal`、5 展台标准靶场，以及三端互通的书签与单步轨迹回放。*
 
-- [ ] Task: 实现确定性 Pose Lock、`WorldPuppetController` 与全状态 `UndoSnapshotJournal`
+- [~] Task: 实现确定性 Pose Lock、`WorldPuppetController` 与全状态 `UndoSnapshotJournal`
   - [ ] 编写失败单测（`UndoSnapshotJournalTest`、`WorldPuppetAuthorityAndLockTest`）：覆盖方块状态 + BlockEntity NBT（重复修改仅留原始态）、测试实体 UUID、玩家位姿/模式/飞行/快捷栏/视角/FOV、世界时间/天气/tick-freeze 与临时 `VoxelCConfig` 覆写的完整逆序幂等回滚；断言联机环境（`singleplayerServer == null`）硬拒绝世界写入；断言 Pose Lock 冻结 `bobView`、`fovEffectScale`、`partialTick` 残余速度与动画 `elapsedSeconds`
   - [ ] 在 `dev.voxelc.adapter.automation` 实现基于 `IntegratedServer` level-4 权限的 `WorldPuppetController`、客户端渲染侧 Pose/时间确定性锁与全状态 `UndoSnapshotJournal`
 - [ ] Task: 实现确定性 5 展台渲染靶场生成器（`RenderTestbenchBuilder`）与预设书签

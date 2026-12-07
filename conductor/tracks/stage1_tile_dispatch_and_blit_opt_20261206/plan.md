@@ -3,9 +3,9 @@
 ## Phase 1: 40-Bit `VisBuffer64`（防 `29.1 GiB` OOM 容量解耦 + `edgeCornerBits[31:24]` + `uint2 uOccludedQuads`）、`EngineGlobalDescriptorSet` `UBO` 切换、`IPackedMath` `DP4A` 与全仓 `Local Memory == 0 B` 硬门禁
 *Goal: 零显存膨胀解锁 419 万槽 ABI，激活 Set-0 (`0..2`) `LDC` 硬件常量折叠（配 `UNIFORM_READ` 屏障）与 `GP104` `4x8BitPacked` `DP4A`，并用无数组流式裁剪清零全仓 `Local Memory`。*
 
-- [ ] Task: 拆分 `PrimId.ABI_MAX_OWNER_SLOTS (1<<22)` 与运行时 `TerrainConfig.maxResidentSections (16384)`，升级 `VisBuffer64` (`revZ24 != 0u` + `maxZBits | 0xFFu`)、`RasterQuad.edgeCornerBits[31:24]`（修 `quad_clip_homography:141` `& 0xFFFFFCFFu`）、`RWStructuredBuffer<uint2> uOccludedQuads` 与 `VisPayload` / X-Ray 解码器
-  - [ ] 编写失败单测与契约测试：校验 8GB 卡首帧无 `29.1 GiB` OOM、深度偏置面片与 Phase-2 复活 Stream-1 面片在 `ownerSlot > 65535` 下高 8 位零丢失、亚正规小深度不误判天空，且 `raster_larrabee` 保持 0 原子 32b SoA
-- [ ] Task: 在 `EngineGlobalDescriptorSet` & `frame_bindings.slang`（含 `quad_clip_homography:55,234`）将 Set 0 `0..2` 切为 `ConstantBuffer<T>` (`UNIFORM_BUFFER` + `VK_ACCESS_2_UNIFORM_READ_BIT`)，并在 `IPackedMath` 接入 `4x8BitPacked` `DP4A`
+- [x] Task: 拆分 `PrimId.ABI_MAX_OWNER_SLOTS (1<<22)` 与运行时 `TerrainConfig.maxResidentSections (16384)`，升级 `VisBuffer64` (`revZ24 != 0u` + `maxZBits | 0xFFu`)、`RasterQuad.edgeCornerBits[31:24]`（修 `quad_clip_homography:141` `& 0xFFFFFCFFu`）、`RWStructuredBuffer<uint2> uOccludedQuads` 与 `VisPayload` / X-Ray 解码器 `3741a6f`
+  - [x] 编写失败单测与契约测试：校验 8GB 卡首帧无 `29.1 GiB` OOM、深度偏置面片与 Phase-2 复活 Stream-1 面片在 `ownerSlot > 65535` 下高 8 位零丢失、亚正规小深度不误判天空，且 `raster_larrabee` 保持 0 原子 32b SoA `3741a6f`
+- [~] Task: 在 `EngineGlobalDescriptorSet` & `frame_bindings.slang`（含 `quad_clip_homography:55,234`）将 Set 0 `0..2` 切为 `ConstantBuffer<T>` (`UNIFORM_BUFFER` + `VK_ACCESS_2_UNIFORM_READ_BIT`)，并在 `IPackedMath` 接入 `4x8BitPacked` `DP4A`
   - [ ] 验证 Phase-2 `vkCmdUpdateBuffer` VVL `0` 告警且 `IPackedMath.dot4I8Packed` 产出 `OpSDot`/`OpSUDot`（禁 `DP2A`）
 - [ ] Task: 重写 `quad_clip_homography.slang` 为零数组流式裁剪、消 `quad_setup_general` 二次读 `gq` 并焊死全仓 `Local Memory == 0 B` CI 门禁
   - [ ] 验证 100% Pass `Local Memory (val & 0xFFFFFFFFL) == 0 B` 且 `QUAD_SETUP_GENERAL <= 64` VGPR (`Occ >= 50.0%`)

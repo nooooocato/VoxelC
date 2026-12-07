@@ -3,11 +3,11 @@
 ## Phase 1: 未接线盆景清退（含 `2 GiB` 死 `OCCUPANCY_BITMAP` / `R64_UINT` / `ILightGrid`）、同代芯片五级路由与零返工描述符脚手架
 *Goal: 拔除全部未接线盆景，将 `BackendProfile` 收敛为 3 档 SSBO + 五级芯片簇路由，并一次性铺好 `Set 0 [0..20]`、`UNIFORM_READ` 常量屏障、`PushDescriptorWriter[16]` 与显式 `CONSTANT_IDS[]` 底座，令后续 5 个 Track 零散弹返工。*
 
-- [ ] Task: 清退 `MinecraftHostWorldPort/ModelPort`、`lwjgl-opencl`（`OpenClDeviceProber*`/`VulkanOpenClDeviceMatcher`）、死 `OCCUPANCY_BITMAP` 池（槽 `9` 绑 `64B` 占位缓冲待 `P4` 原位替换）、`ILightGrid`、`VisBufferImageR64`（`R64_UINT`）与 `USE_SHARED_INT64_ATOMICS`（严保 `P4` Phase 1/2 完好）
-  - [ ] 在 `VulkanPhysicalDeviceProber` 中以纯 Vulkan 原生 `pNext` 链替代 OpenCL：接入 `VK_NV_shader_sm_builtins`（`shaderSMCount` / `shaderWarpsPerSM`）、可选 `VK_ARM_shader_core_properties`（与现有 `VK_AMD_shader_core_properties` 统一汇入 `computeUnits`）及 `VK_KHR_shader_integer_dot_product`（探测 `hasPackedDp4a`），更新边界与单测，保留 `VoxelCFeatureSets.SHARED_INT64_ATOMICS` 探测位
-- [ ] Task: 升级 `GpuProfileRegistry` 五级芯片簇级联（`... -> arch -> chip`）与 `CapabilityEvaluator` / `clampProfile`，并铺设 `EngineGlobalDescriptorSet`、`VK_ACCESS_2_UNIFORM_READ_BIT`、`PushDescriptorWriter[16]` 与 `SpecializationConstants.CONSTANT_IDS[]`
-  - [ ] 编写失败单测覆盖 `GP104` vs `GP100` / `TU116` vs `TU106` 路由、动态 `count > 0` `VkDescriptorPoolSize`、`switch(res)` 全覆盖、`UNIFORM_READ` Sync2 屏障、显式 `CONSTANT_IDS[]` 防移位及 `SpirvTestAssertions` 拒绝裸 `SAMPLED_IMAGE`
-- [ ] Task: Phase 1 Commit & Verification (`./gradlew fastTest contractTest`)
+- [x] Task: 清退 `MinecraftHostWorldPort/ModelPort`、`lwjgl-opencl`（`OpenClDeviceProber*`/`VulkanOpenClDeviceMatcher`）、死 `OCCUPANCY_BITMAP` 池（槽 `9` 绑 `64B` 占位缓冲待 `P4` 原位替换）、`ILightGrid`、`VisBufferImageR64`（`R64_UINT`）与 `USE_SHARED_INT64_ATOMICS`（严保 `P4` Phase 1/2 完好） [496d59a]
+  - [x] 在 `VulkanPhysicalDeviceProber` 中以纯 Vulkan 原生 `pNext` 链替代 OpenCL：接入 `VK_NV_shader_sm_builtins`（`shaderSMCount` / `shaderWarpsPerSM`）、可选 `VK_ARM_shader_core_properties`（与现有 `VK_AMD_shader_core_properties` 统一汇入 `computeUnits`）及 `VK_KHR_shader_integer_dot_product`（探测 `hasPackedDp4a`），更新边界与单测，保留 `VoxelCFeatureSets.SHARED_INT64_ATOMICS` 探测位 [496d59a]
+- [x] Task: 升级 `GpuProfileRegistry` 五级芯片簇级联（`... -> arch -> chip`）与 `CapabilityEvaluator` / `clampProfile`，并铺设 `EngineGlobalDescriptorSet`、`VK_ACCESS_2_UNIFORM_READ_BIT`、`PushDescriptorWriter[16]` 与 `SpecializationConstants.CONSTANT_IDS[]` [496d59a]
+  - [x] 编写失败单测覆盖 `GP104` vs `GP100` / `TU116` vs `TU106` 路由、动态 `count > 0` `VkDescriptorPoolSize`、`switch(res)` 全覆盖、`UNIFORM_READ` Sync2 屏障、显式 `CONSTANT_IDS[]` 防移位及 `SpirvTestAssertions` 拒绝裸 `SAMPLED_IMAGE` [496d59a]
+- [x] Task: Phase 1 Commit & Verification (`./gradlew fastTest contractTest`) [496d59a]
 
 ## Phase 2: `GP104` `LDG.E.CI` / `TLD.LZ` 只读缓存恢复、`RED.E` 原子修正、`renderOit` 补漏、`voxelc_api.slang` 一次冻结与 SFU 补盲
 *Goal: 零算法改动下恢复 `GP104` 只读缓存与无停顿原子，堵住原版 OIT 漏水，并以不透明 `struct VisPayload` 一次性定型公开 SDK（后续 4 个 Track 零破坏）。*

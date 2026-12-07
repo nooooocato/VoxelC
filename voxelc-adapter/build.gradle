@@ -93,16 +93,20 @@ loom {
             }
             applyAutomationRunConfig(delegate)
         }
-        clientWithAgent {
-            inherit client
-            property('voxelc.shaderDir', liveShaderDir)
-            property('fabric.addMods', addModsDevHarness)
+        def applyAgentRunConfig = { runCfg ->
+            runCfg.property('voxelc.shaderDir', liveShaderDir)
+            runCfg.property('fabric.addMods', addModsDevHarness)
             if (!withAgent) {
-                vmArgs "-Xbootclasspath/a:${bootApiJar}", "-javaagent:${agentJarPath}"
+                runCfg.vmArgs "-Xbootclasspath/a:${bootApiJar}", "-javaagent:${agentJarPath}"
             }
         }
+        clientWithAgent {
+            inherit client
+            applyAgentRunConfig(delegate)
+        }
         clientVvl {
-            inherit clientWithAgent
+            inherit client
+            applyAgentRunConfig(delegate)
             environmentVariable 'VK_INSTANCE_LAYERS', 'VK_LAYER_KHRONOS_validation'
             property('org.lwjgl.util.DebugAllocator', 'true')
         }

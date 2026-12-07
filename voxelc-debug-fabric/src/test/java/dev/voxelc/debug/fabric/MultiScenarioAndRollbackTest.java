@@ -180,6 +180,17 @@ final class MultiScenarioAndRollbackTest {
         assertEquals(List.of("minecraft:night_vision"), loaded.pose().statusEffects());
     }
 
+    @Test
+    void biomeFillTileSlabNeverExceedsMinecraft32768QuantizedBlockLimit() {
+        // Worst-case 4-block quantization expansion adds +4 to each span
+        int worstQuantizedX = MinecraftScenarioHelper.BIOME_TILE_XZ + 4;
+        int worstQuantizedY = MinecraftScenarioHelper.BIOME_TILE_Y + 4;
+        int worstQuantizedZ = MinecraftScenarioHelper.BIOME_TILE_XZ + 4;
+        long worstVolume = (long) worstQuantizedX * worstQuantizedY * worstQuantizedZ;
+        assertTrue(worstVolume <= 32_768L,
+                "Each FillBiomeCommand tile must stay strictly within MC 32,768 block limit, got " + worstVolume);
+    }
+
     private static final class RecordingScenarioAuthority implements WorldPuppetController.WorldAuthorityAdapter {
         final List<String> events = new ArrayList<>();
         final List<String> clearedFluidDimensions = new ArrayList<>();

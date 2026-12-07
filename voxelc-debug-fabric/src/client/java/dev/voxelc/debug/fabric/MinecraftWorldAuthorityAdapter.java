@@ -262,7 +262,7 @@ public final class MinecraftWorldAuthorityAdapter implements WorldPuppetControll
         runOnServerSync(server, () -> {
             String dim = activeServerLevel(server).dimension().identifier().toString();
             MinecraftScenarioHelper.applyBiomeFillAndRefresh(
-                    server, ownerCommandStack(server), dim, minX, minY, minZ, maxX, maxY, maxZ,
+                    server, dim, minX, minY, minZ, maxX, maxY, maxZ,
                     biomeId, safeMinecraft());
             return null;
         });

@@ -180,7 +180,7 @@ final class MinecraftRollbackApplier implements UndoSnapshotJournal.RollbackAppl
         IntegratedServer server = MinecraftWorldAuthorityAdapter.requireServer();
         MinecraftWorldAuthorityAdapter.runOnServerSync(server, () -> {
             MinecraftScenarioHelper.applyBiomeFillAndRefresh(
-                    server, MinecraftWorldAuthorityAdapter.ownerCommandStack(server), biome.dimension(),
+                    server, biome.dimension(),
                     biome.minX(), biome.minY(), biome.minZ(),
                     biome.maxX(), biome.maxY(), biome.maxZ(),
                     biome.originalBiomeId(), MinecraftWorldAuthorityAdapter.safeMinecraft());

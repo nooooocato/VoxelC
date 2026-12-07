@@ -4,20 +4,23 @@ import java.util.ArrayList;
 import java.util.List;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.server.IntegratedServer;
-import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Holder;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.resources.Identifier;
 import net.minecraft.resources.ResourceKey;
+import net.minecraft.server.commands.FillBiomeCommand;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.effect.MobEffect;
 import net.minecraft.world.effect.MobEffectInstance;
 import net.minecraft.world.level.Level;
+import net.minecraft.world.level.biome.Biome;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.levelgen.Heightmap;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 /**
  * Live Minecraft 26.3 environment &amp; scenario helper consumed by
@@ -26,6 +29,12 @@ import net.minecraft.world.level.levelgen.Heightmap;
  * and status effect restoration.
  */
 final class MinecraftScenarioHelper {
+
+    private static final Logger LOGGER = LoggerFactory.getLogger("voxelc-debug");
+    /** Max per-tile X/Z span for {@link FillBiomeCommand#fill}; keeps quantized volume <= 15,680 (< 32,768 cap). */
+    static final int BIOME_TILE_XZ = 24;
+    /** Max per-tile Y span for {@link FillBiomeCommand#fill}. */
+    static final int BIOME_TILE_Y = 16;
 
     private static final int[][] CARDINAL_DIRS = {
             {0, 1, 0},    // South (+Z): yaw 0
@@ -253,7 +262,6 @@ final class MinecraftScenarioHelper {
 
     static void applyBiomeFillAndRefresh(
             IntegratedServer server,
-            CommandSourceStack ownerStack,
             String dimensionId,
             int minX,
             int minY,
@@ -264,20 +272,43 @@ final class MinecraftScenarioHelper {
             String biomeId,
             Minecraft mc) {
         ServerLevel level = resolveDimensionLevel(server, dimensionId, server.overworld());
+        int clampedMinY = Math.max(level.getMinY(), minY);
+        int clampedMaxY = Math.min(level.getMaxY() - 1, maxY);
+        if (clampedMinY > clampedMaxY) {
+            return;
+        }
+        Identifier id = biomeId != null ? Identifier.tryParse(biomeId.trim()) : null;
+        if (id == null) {
+            LOGGER.warn("VoxelC debug: invalid biome identifier '{}'", biomeId);
+            return;
+        }
+        var biomeLookup = level.registryAccess().lookupOrThrow(Registries.BIOME);
+        Holder<Biome> holder = biomeLookup.get(ResourceKey.create(Registries.BIOME, id)).orElse(null);
+        if (holder == null) {
+            LOGGER.warn("VoxelC debug: unknown biome '{}'", biomeId);
+            return;
+        }
         for (int cx = minX >> 4; cx <= maxX >> 4; cx++) {
             for (int cz = minZ >> 4; cz <= maxZ >> 4; cz++) {
                 level.getChunk(cx, cz);
             }
         }
-        String fillCmd = "fillbiome " + minX + " " + minY + " " + minZ
-                + " " + maxX + " " + maxY + " " + maxZ + " " + biomeId;
-        String fullCmd = (dimensionId != null && !dimensionId.isBlank())
-                ? "execute in " + dimensionId + " run " + fillCmd
-                : fillCmd;
-        // Server /fillbiome broadcasts ClientboundChunksBiomesPacket, which calls
-        // ClientChunkCache.replaceBiomes -> ClientLevel.onChunkLoaded (clears tint caches)
-        // -> LevelExtractor.setSectionDirty -> SectionCompilerMixin -> VoxelC re-extraction.
-        server.getCommands().performPrefixedCommand(ownerStack, fullCmd);
+        // Tile into <= 24x16x24 slabs so quantized volume never exceeds Minecraft's 32,768
+        // GameRules.MAX_BLOCK_MODIFICATIONS cap (which previously caused /fillbiome to abort silently).
+        for (int x0 = minX; x0 <= maxX; x0 += BIOME_TILE_XZ) {
+            int x1 = Math.min(maxX, x0 + BIOME_TILE_XZ - 1);
+            for (int z0 = minZ; z0 <= maxZ; z0 += BIOME_TILE_XZ) {
+                int z1 = Math.min(maxZ, z0 + BIOME_TILE_XZ - 1);
+                for (int y0 = clampedMinY; y0 <= clampedMaxY; y0 += BIOME_TILE_Y) {
+                    int y1 = Math.min(clampedMaxY, y0 + BIOME_TILE_Y - 1);
+                    BlockPos from = new BlockPos(x0, y0, z0);
+                    BlockPos to = new BlockPos(x1, y1, z1);
+                    var res = FillBiomeCommand.fill(level, from, to, holder);
+                    res.ifRight(err -> LOGGER.warn("VoxelC debug: FillBiomeCommand failed for tile {}->{}: {}",
+                            from, to, err.getMessage()));
+                }
+            }
+        }
         if (mc != null) {
             mc.execute(() -> {
                 if (mc.level != null) {

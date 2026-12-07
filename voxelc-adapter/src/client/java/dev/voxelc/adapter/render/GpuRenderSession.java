@@ -250,7 +250,7 @@ public final class GpuRenderSession implements AutoCloseable {
             long bindlessLayout = bindlessLayoutHandle();
             VulkanComputePipelineSet prebuilt = bundle.takePrebuiltCompute(
                     bindlessLayout, subgroupSizeControlEnabled, minSubgroupSize, maxSubgroupSize);
-            pipelines = prebuilt != null
+            VulkanComputePipelineSet newPipelines = prebuilt != null
                     ? prebuilt
                     : new VulkanComputePipelineSet(
                             device,
@@ -265,14 +265,20 @@ public final class GpuRenderSession implements AutoCloseable {
             if (prebuilt == null) {
                 bundle.closeUnusedPrebuilt();
             }
+            try {
+                resolveBridge.ensurePipelines(
+                        bundle.resolveVertGlsl(),
+                        bundle.resolveFragNoDepthGlsl(),
+                        bundle.resolveFragDepthGlsl(),
+                        bundle.resolveFragDiffGlsl());
+            } catch (Throwable t) {
+                newPipelines.close();
+                throw t;
+            }
+            pipelines = newPipelines;
             if (oldPipelines != null) {
                 retiredPipelines.retire(oldPipelines, frameIndex);
             }
-            resolveBridge.ensurePipelines(
-                    bundle.resolveVertGlsl(),
-                    bundle.resolveFragNoDepthGlsl(),
-                    bundle.resolveFragDepthGlsl(),
-                    bundle.resolveFragDiffGlsl());
             activeBundle = bundle;
             activeStrategies = BackendStrategyBundle.assemble(bundle.backendProfile());
             DiagnosticsSpi.shaderInspectionSink().publishCompileConfig(bundle.compileConfig());
@@ -524,9 +530,6 @@ public final class GpuRenderSession implements AutoCloseable {
                     })
                     .timestampSink((pass, isStart) -> gpuTelemetry.recordPassTimestamp(cmd, frameIndex, pass, isStart))
                     .build());
-            if (frameLifecycleHook != null) {
-                frameLifecycleHook.onAfterWorldFrame(frameIndex, runtime);
-            }
 
             gpuTelemetry.recordPassTimestamp(cmd, frameIndex, GpuPassId.RESOLVE, true);
             long internalColorImg = vr.overlayColor() != null ? vr.overlayColor().image() : 0L;
@@ -534,6 +537,9 @@ public final class GpuRenderSession implements AutoCloseable {
             resolveBridge.copyFromInternalOverlayIfNeeded(
                     cmd, internalColorImg, internalDepthImg, w, h, !diffCompare && mode.writesDepth());
         } finally {
+            if (frameLifecycleHook != null) {
+                frameLifecycleHook.onAfterWorldFrame(frameIndex, runtime);
+            }
             if (vanillaSeed.isActive() && mainTarget != null) {
                 resolveBridge.emitPostVanillaSolidReadBarrier(cmd, mainTarget);
             }
@@ -793,6 +799,11 @@ public final class GpuRenderSession implements AutoCloseable {
 
     public VoxelCRegistrySync registrySync() {
         return registrySync;
+    }
+
+    /** Enables or disables {@code USAGE_COPY_SRC} on this session's resolve overlay targets (dev debug harness only). */
+    public void setDebugCopySrcEnabled(boolean enabled) {
+        resolveBridge.setDebugCopySrcEnabled(enabled);
     }
 
     private void syncMaterials() {

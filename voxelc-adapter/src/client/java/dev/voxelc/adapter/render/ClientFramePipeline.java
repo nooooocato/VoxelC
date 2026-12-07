@@ -31,6 +31,7 @@ import java.nio.file.Path;
 import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
 import java.util.function.Consumer;
+import java.util.function.DoubleUnaryOperator;
 import java.util.function.LongSupplier;
 import java.util.function.Supplier;
 import net.minecraft.client.Minecraft;
@@ -114,7 +115,7 @@ public final class ClientFramePipeline implements AutoCloseable {
 
     private long frameIndex;
     private volatile Runnable fallbackReloadHandler;
-    private volatile java.util.function.DoubleUnaryOperator elapsedSecondsFilter;
+    private volatile DoubleUnaryOperator elapsedSecondsFilter;
     private boolean capabilityProbed;
     private boolean closed;
 
@@ -258,7 +259,7 @@ public final class ClientFramePipeline implements AutoCloseable {
     public void setFallbackReloadHandler(Runnable handler) { this.fallbackReloadHandler = Objects.requireNonNull(handler, "handler"); }
 
     /** Registers an optional filter overriding {@code elapsedSeconds} (used by deterministic Pose Lock). */
-    public void setElapsedSecondsFilter(java.util.function.DoubleUnaryOperator filter) { this.elapsedSecondsFilter = filter; }
+    public void setElapsedSecondsFilter(DoubleUnaryOperator filter) { this.elapsedSecondsFilter = filter; }
 
     /**
      * Copies {@code projection} into {@link FrameContext}'s reusable level projection matrix.
@@ -440,7 +441,7 @@ public final class ClientFramePipeline implements AutoCloseable {
         }
 
         shaderManager.pollCompletedShaderSwap(frameIndex, controller::onFrameThrowable);
-        if (shaderManager.consumePendingShaderReload()) {
+        if (!shaderManager.isReloadInFlight() && shaderManager.consumePendingShaderReload()) {
             LOGGER.info("VoxelC executing queued asynchronous shader reload on frame {}.", frameIndex);
             triggerAsyncShaderCompile();
         }
@@ -882,7 +883,7 @@ public final class ClientFramePipeline implements AutoCloseable {
 
     private float computeElapsedSeconds() {
         double live = Math.max(0.0, (nanoTimeSupplier.getAsLong() - startNanos) / 1_000_000_000.0);
-        java.util.function.DoubleUnaryOperator filter = elapsedSecondsFilter;
+        DoubleUnaryOperator filter = elapsedSecondsFilter;
         return (float) (filter != null ? filter.applyAsDouble(live) : live);
     }
 

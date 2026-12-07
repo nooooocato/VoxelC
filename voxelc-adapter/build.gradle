@@ -43,18 +43,21 @@ def targetQuickPlayWorld = !explicitWorldName.isEmpty()
 def computeMaxJavaSourceMtime = { ->
     long maxMtime = 0L
     for (String mod : ['voxelc-api', 'voxelc-texture', 'voxelc-shader-compiler', 'voxelc-core', 'voxelc-adapter', 'voxelc-agent', 'voxelc-debug-core', 'voxelc-debug-fabric']) {
-        File srcDir = rootProject.file("${mod}/src")
-        if (srcDir.isDirectory()) {
-            srcDir.eachFileRecurse(groovy.io.FileType.FILES) { File f ->
-                if (f.name.endsWith('.java') && f.lastModified() > maxMtime) {
-                    maxMtime = f.lastModified()
+        for (String relSrc : ['src/main', 'src/client']) {
+            File srcDir = rootProject.file("${mod}/${relSrc}")
+            if (srcDir.isDirectory()) {
+                srcDir.eachFileRecurse(groovy.io.FileType.FILES) { File f ->
+                    if (f.name.endsWith('.java') && f.lastModified() > maxMtime) {
+                        maxMtime = f.lastModified()
+                    }
                 }
             }
         }
     }
     return maxMtime
 }
-def javaBuildStamp = computeMaxJavaSourceMtime()
+def isRunClientRequested = gradle.startParameter.taskNames.any { it.contains('runClient') }
+def javaBuildStamp = isRunClientRequested ? computeMaxJavaSourceMtime() : 0L
 
 def applyAutomationRunConfig = { runCfg ->
     runCfg.property('voxelc.javaBuildStamp', javaBuildStamp.toString())
@@ -94,19 +97,14 @@ loom {
             inherit client
             property('voxelc.shaderDir', liveShaderDir)
             property('fabric.addMods', addModsDevHarness)
-            vmArgs '-Xmx8G', '-XX:+IgnoreUnrecognizedVMOptions', '-XX:+AllowEnhancedClassRedefinition',
-                    '--enable-native-access=ALL-UNNAMED', '--add-modules=jdk.incubator.vector',
-                    "-Xbootclasspath/a:${bootApiJar}", "-javaagent:${agentJarPath}"
+            if (!withAgent) {
+                vmArgs "-Xbootclasspath/a:${bootApiJar}", "-javaagent:${agentJarPath}"
+            }
         }
         clientVvl {
             inherit clientWithAgent
             environmentVariable 'VK_INSTANCE_LAYERS', 'VK_LAYER_KHRONOS_validation'
-            property('voxelc.shaderDir', liveShaderDir)
-            property('fabric.addMods', addModsDevHarness)
             property('org.lwjgl.util.DebugAllocator', 'true')
-            vmArgs '-Xmx8G', '-XX:+IgnoreUnrecognizedVMOptions', '-XX:+AllowEnhancedClassRedefinition',
-                    '--enable-native-access=ALL-UNNAMED', '--add-modules=jdk.incubator.vector',
-                    "-Xbootclasspath/a:${bootApiJar}", "-javaagent:${agentJarPath}"
         }
     }
 

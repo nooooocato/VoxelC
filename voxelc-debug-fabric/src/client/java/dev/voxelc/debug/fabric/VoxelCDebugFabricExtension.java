@@ -1,9 +1,10 @@
 package dev.voxelc.debug.fabric;
 
-import dev.voxelc.adapter.backend.vulkan.RenderpearlResolveBridge;
 import dev.voxelc.adapter.debug.VoxelCDebugExtension;
 import dev.voxelc.adapter.debug.VoxelCDebugRuntimeContext;
+import dev.voxelc.adapter.render.ClientFramePipeline;
 import dev.voxelc.api.DiagnosticsSpi;
+import dev.voxelc.api.automation.AutomationHostBridge;
 import java.util.Objects;
 import net.minecraft.client.Minecraft;
 import org.lwjgl.vulkan.VkDevice;
@@ -16,13 +17,15 @@ import org.lwjgl.vulkan.VkDevice;
 public final class VoxelCDebugFabricExtension implements VoxelCDebugExtension {
 
     private ClientAutomationController automationController;
+    private ClientFramePipeline attachedFramePipeline;
     private VoxelCDebugKeybinds debugKeybinds;
     private boolean commandsRegistered;
 
     @Override
     public void attach(VoxelCDebugRuntimeContext context) {
         Objects.requireNonNull(context, "context");
-        RenderpearlResolveBridge.setDebugCopySrcEnabled(true);
+        this.attachedFramePipeline = context.framePipeline();
+        context.framePipeline().gpuSession().setDebugCopySrcEnabled(true);
         this.automationController = new ClientAutomationController(
                 AutomationBootConfig.fromSystemProperties(),
                 context.gameDir(),
@@ -34,8 +37,12 @@ public final class VoxelCDebugFabricExtension implements VoxelCDebugExtension {
                 context.crosshairInspector(),
                 context.resourcePackAssets());
         context.framePipeline().setElapsedSecondsFilter(
-                live -> this.automationController.puppetController().poseLockState()
-                        .resolveElapsedSeconds((float) live));
+                live -> {
+                    ClientAutomationController ctrl = this.automationController;
+                    return ctrl != null
+                            ? ctrl.puppetController().poseLockState().resolveElapsedSeconds((float) live)
+                            : live;
+                });
         DebugAutomationMixinBridge.bind(this.automationController);
         DiagnosticsSpi.registerAutomationHost(this.automationController);
         this.debugKeybinds = VoxelCDebugKeybinds.register();
@@ -85,8 +92,17 @@ public final class VoxelCDebugFabricExtension implements VoxelCDebugExtension {
     @Override
     public void close() {
         ClientAutomationController ctrl = automationController;
+        ClientFramePipeline pipeline = attachedFramePipeline;
         automationController = null;
+        attachedFramePipeline = null;
+        if (pipeline != null) {
+            pipeline.setElapsedSecondsFilter(null);
+            pipeline.gpuSession().setDebugCopySrcEnabled(false);
+        }
         if (ctrl != null) {
+            if (DiagnosticsSpi.automationHostBridge() == ctrl) {
+                DiagnosticsSpi.registerAutomationHost(AutomationHostBridge.NO_OP);
+            }
             DebugAutomationMixinBridge.unbind(ctrl);
             ctrl.close();
         }

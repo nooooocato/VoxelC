@@ -122,11 +122,18 @@ public final class CrosshairRenderInspector {
      */
     public String inspectBlockAt(
             Minecraft mc, ClientLevel level, BlockPos pos, Direction hitFace, BlockState state) {
+        Objects.requireNonNull(mc, "mc");
+        Objects.requireNonNull(level, "level");
+        Objects.requireNonNull(pos, "pos");
+        Objects.requireNonNull(hitFace, "hitFace");
+        Objects.requireNonNull(state, "state");
         return inspectBlock(mc, level, pos, hitFace, state);
     }
 
     /** Reusable entity inspection helper consumed by crosshair and pixel X-ray inspectors. */
     public String inspectEntityAt(ClientLevel level, Entity entity) {
+        Objects.requireNonNull(level, "level");
+        Objects.requireNonNull(entity, "entity");
         return inspectEntity(level, entity);
     }
 

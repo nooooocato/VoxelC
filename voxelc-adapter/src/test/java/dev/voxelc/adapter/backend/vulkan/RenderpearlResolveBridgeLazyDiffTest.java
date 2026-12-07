@@ -71,14 +71,19 @@ final class RenderpearlResolveBridgeLazyDiffTest {
         state.ensureTargets(1280, 720, true, 12L, ops);
         assertTrue(state.hasVanillaDiffTarget());
         assertEquals(List.of("overlay:1920x1080", "overlay:1280x720", "vanillaDiff:1280x720"), created);
+
+        // Toggling debug copySrcEnabled must retire and recreate overlay targets even at the same size!
+        state.ensureTargets(1280, 720, true, true, 13L, ops);
+        assertTrue(closed.contains("retireOverlay@13"));
+        assertEquals(List.of("overlay:1920x1080", "overlay:1280x720", "vanillaDiff:1280x720", "overlay:1280x720"), created);
     }
 
     @Test
     void fallsBackToInternalCopyWhenR32SfloatStorageImageUnsupportedOrHdrRequested() {
-        int supportedUsage = RenderpearlResolveBridge.resolveOverlayDepthUsage(true, false);
-        int fallbackUsage = RenderpearlResolveBridge.resolveOverlayDepthUsage(false, false);
-        int debugSupportedUsage = RenderpearlResolveBridge.resolveOverlayDepthUsage(true, true);
-        int debugFallbackUsage = RenderpearlResolveBridge.resolveOverlayDepthUsage(false, true);
+        int supportedUsage = RenderpearlResolveBridge.resolveOverlayTargetUsage(true, false);
+        int fallbackUsage = RenderpearlResolveBridge.resolveOverlayTargetUsage(false, false);
+        int debugSupportedUsage = RenderpearlResolveBridge.resolveOverlayTargetUsage(true, true);
+        int debugFallbackUsage = RenderpearlResolveBridge.resolveOverlayTargetUsage(false, true);
         assertTrue((supportedUsage & HostGraphicsPort.CUSTOM_STORAGE_IMAGE_USAGE_BIT) != 0);
         assertEquals(0, fallbackUsage & HostGraphicsPort.CUSTOM_STORAGE_IMAGE_USAGE_BIT);
         assertTrue((fallbackUsage & GpuTexture.USAGE_COPY_DST) != 0);

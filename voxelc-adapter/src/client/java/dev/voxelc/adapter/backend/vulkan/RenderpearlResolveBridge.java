@@ -78,19 +78,18 @@ public final class RenderpearlResolveBridge implements AutoCloseable {
     private volatile boolean directDepthStorageSupported = true;
     private boolean lastAcquiredDirectWrite;
     private boolean loggedMissingTargetWarning;
+    private volatile boolean debugCopySrcEnabled;
 
-    private static volatile boolean debugCopySrcEnabled;
-
-    /** Enables or disables {@code GpuTexture.USAGE_COPY_SRC} on overlay targets (dev debug harness only). */
-    public static void setDebugCopySrcEnabled(boolean enabled) {
-        debugCopySrcEnabled = enabled;
+    /** Enables or disables {@code GpuTexture.USAGE_COPY_SRC} on this bridge's overlay targets (dev debug harness only). */
+    public void setDebugCopySrcEnabled(boolean enabled) {
+        this.debugCopySrcEnabled = enabled;
     }
 
-    static int resolveOverlayDepthUsage(boolean storageSupported) {
-        return resolveOverlayDepthUsage(storageSupported, debugCopySrcEnabled);
+    int resolveOverlayTargetUsage(boolean storageSupported) {
+        return resolveOverlayTargetUsage(storageSupported, debugCopySrcEnabled);
     }
 
-    static int resolveOverlayDepthUsage(boolean storageSupported, boolean copySrcEnabled) {
+    static int resolveOverlayTargetUsage(boolean storageSupported, boolean copySrcEnabled) {
         return GpuTexture.USAGE_TEXTURE_BINDING
                 | GpuTexture.USAGE_COPY_DST
                 | (copySrcEnabled ? GpuTexture.USAGE_COPY_SRC : 0)
@@ -132,6 +131,7 @@ public final class RenderpearlResolveBridge implements AutoCloseable {
         private int height;
         private boolean hasOverlay;
         private boolean hasVanillaDiff;
+        private boolean overlayCopySrcEnabled;
 
         void ensureTargets(
                 int reqWidth,
@@ -139,17 +139,31 @@ public final class RenderpearlResolveBridge implements AutoCloseable {
                 boolean diffCompareActive,
                 long frameIndex,
                 TargetAllocationOps ops) {
+            ensureTargets(reqWidth, reqHeight, diffCompareActive, false, frameIndex, ops);
+        }
+
+        void ensureTargets(
+                int reqWidth,
+                int reqHeight,
+                boolean diffCompareActive,
+                boolean copySrcEnabled,
+                long frameIndex,
+                TargetAllocationOps ops) {
             if (reqWidth <= 0 || reqHeight <= 0) {
                 throw new IllegalArgumentException("Viewport must be positive, got " + reqWidth + "x" + reqHeight);
             }
             ops.drainExpired(frameIndex);
+            boolean overlayChanged = !hasOverlay
+                    || width != reqWidth
+                    || height != reqHeight
+                    || overlayCopySrcEnabled != copySrcEnabled;
             boolean sizeChanged = !hasOverlay || width != reqWidth || height != reqHeight;
-            if (sizeChanged) {
+            if (overlayChanged) {
                 if (hasOverlay) {
                     ops.retireOverlayTargets(frameIndex);
                     hasOverlay = false;
                 }
-                if (hasVanillaDiff) {
+                if (sizeChanged && hasVanillaDiff) {
                     ops.retireVanillaDiffTarget(frameIndex);
                     hasVanillaDiff = false;
                 }
@@ -157,6 +171,7 @@ public final class RenderpearlResolveBridge implements AutoCloseable {
                 hasOverlay = true;
                 width = reqWidth;
                 height = reqHeight;
+                overlayCopySrcEnabled = copySrcEnabled;
             }
             if (diffCompareActive && !hasVanillaDiff) {
                 ops.createVanillaDiffTarget(reqWidth, reqHeight);
@@ -173,6 +188,7 @@ public final class RenderpearlResolveBridge implements AutoCloseable {
             height = 0;
             hasOverlay = false;
             hasVanillaDiff = false;
+            overlayCopySrcEnabled = false;
         }
     }
 
@@ -181,8 +197,8 @@ public final class RenderpearlResolveBridge implements AutoCloseable {
         public void createOverlayTargets(int width, int height) {
             GpuDevice device = RenderSystem.getDevice();
             boolean depthStorage = directDepthStorageSupported;
-            int colorUsage = resolveOverlayDepthUsage(true);
-            int depthUsage = resolveOverlayDepthUsage(depthStorage);
+            int colorUsage = resolveOverlayTargetUsage(true);
+            int depthUsage = resolveOverlayTargetUsage(depthStorage);
             overlayColorTex = device.createTexture("voxelc_overlay_color", colorUsage, GpuFormat.RGBA8_UNORM, width, height, 1, 1);
             overlayColorView = device.createTextureView(overlayColorTex);
             overlayDepthTex = device.createTexture("voxelc_overlay_depth", depthUsage, GpuFormat.R32_FLOAT, width, height, 1, 1);
@@ -253,7 +269,7 @@ public final class RenderpearlResolveBridge implements AutoCloseable {
 
     /** Ensures resolve targets exist for {@code width x height}, allocating diff target lazily. */
     public void ensureTargets(int width, int height, boolean diffCompareActive, long frameIndex) {
-        targetState.ensureTargets(width, height, diffCompareActive, frameIndex, liveTargetOps);
+        targetState.ensureTargets(width, height, diffCompareActive, debugCopySrcEnabled, frameIndex, liveTargetOps);
     }
 
     private static void closeQuietly(AutoCloseable res) {

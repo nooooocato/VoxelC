@@ -65,7 +65,7 @@ final class ShaderPipelineManagerTest {
             // Here we verify initial failure transitions UNINITIALIZED -> COMPILING_SHADERS -> FALLBACK_ERROR
             // when compilerFactory returns null.
             manager.triggerAsyncShaderCompile(false, () -> okCtx).get(5, TimeUnit.SECONDS);
-            manager.pollCompletedShaderSwap(1L, err -> {});
+            manager.pollCompletedShaderSwap(1L, _ -> {});
             assertEquals(ShaderPipelineManager.PipelineState.FALLBACK_ERROR, manager.pipelineState());
             assertFalse(manager.lastError().isEmpty());
 
@@ -88,7 +88,7 @@ final class ShaderPipelineManagerTest {
             assertEquals(0, manager.shaderRecompileCount());
             releaseReload.countDown();
             future.get(5, TimeUnit.SECONDS);
-            manager.pollCompletedShaderSwap(3L, err -> {});
+            manager.pollCompletedShaderSwap(3L, _ -> {});
             assertEquals(ShaderPipelineManager.PipelineState.READY, manager.pipelineState());
             assertEquals(0, manager.shaderRecompileCount());
             assertTrue(manager.activeBundle().isCompiled());

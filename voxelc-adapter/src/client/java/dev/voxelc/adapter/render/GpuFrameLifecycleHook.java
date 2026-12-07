@@ -12,9 +12,11 @@ import org.lwjgl.vulkan.VkCommandBuffer;
  */
 public interface GpuFrameLifecycleHook extends AutoCloseable {
 
+    /** Invoked once after {@link VmaVulkanRuntime} and baseline GPU pools finish initialization. */
     default void onGpuInitialized(VmaVulkanRuntime runtime) {
     }
 
+    /** Invoked immediately before recording the World {@code RenderGraph} on {@code frameIndex}. */
     default void onBeforeWorldFrame(
             long frameIndex,
             VkCommandBuffer cmd,
@@ -23,9 +25,11 @@ public interface GpuFrameLifecycleHook extends AutoCloseable {
             ComputeOutputTarget target) {
     }
 
+    /** Invoked in {@code finally} after World {@code RenderGraph} recording completes or throws. */
     default void onAfterWorldFrame(long frameIndex, VmaVulkanRuntime runtime) {
     }
 
+    /** Invoked immediately before recording the First-Person Hand sub-frame on {@code frameIndex}. */
     default void onBeforeHandSubFrame(
             long frameIndex,
             VkCommandBuffer cmd,
@@ -34,6 +38,7 @@ public interface GpuFrameLifecycleHook extends AutoCloseable {
             ComputeOutputTarget target) {
     }
 
+    /** Invoked in {@code finally} after First-Person Hand recording completes or throws. */
     default void onAfterHandSubFrame(long frameIndex, VmaVulkanRuntime runtime) {
     }
 

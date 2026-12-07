@@ -94,20 +94,21 @@ class ShaderHotReloadAwaitTest {
             assertEquals(1, invalidatedCount.get(), "Hot-reload must invalidate compiler source caches");
             assertFalse(okReload.isDone(), "Must not complete before render-thread poll");
 
-            manager.pollCompletedShaderSwap(2L, err -> {});
-            assertEquals(1, manager.shaderRecompileCount());
+            manager.pollCompletedShaderSwap(2L, _ -> {});
+            assertEquals(0, manager.shaderRecompileCount(),
+                    "shaderRecompileCount must not increment until GPU pipeline swap succeeds");
             assertEquals(1, manager.reloadAttemptCount());
             assertFalse(okReload.isDone(), "Must wait until GpuRenderSession swaps PSO and publishes ISA");
 
             CompiledPipelineBundle swappedBundle = manager.activeBundle();
-            manager.notifyGpuPipelineSwapped(swappedBundle, 15);
+            manager.notifyGpuPipelineSwapped(swappedBundle, 17);
             ShaderReloadOutcome okOutcome = okReload.get(1, TimeUnit.SECONDS);
             assertTrue(okOutcome.ok());
             assertEquals(1, okOutcome.shaderRecompileCount());
             assertEquals(1, okOutcome.reloadAttemptCount());
             assertTrue(okOutcome.compileDurationMs() >= 5L);
             assertEquals("", okOutcome.lastError());
-            assertEquals(15, okOutcome.refreshedIsaPassCount());
+            assertEquals(17, okOutcome.refreshedIsaPassCount());
 
             // 2. Failing reload: must complete on pollCompletedShaderSwap, keep old bundle, and NOT increment shaderRecompileCount!
             failNextCompile.set(true);
@@ -115,7 +116,7 @@ class ShaderHotReloadAwaitTest {
                     manager.reloadShadersAndAwait(ShaderReloadPrecheck.READY);
             assertTrue(manager.consumePendingShaderReload());
             manager.triggerAsyncShaderCompile(false, () -> ctx).get(5, TimeUnit.SECONDS);
-            manager.pollCompletedShaderSwap(3L, err -> {});
+            manager.pollCompletedShaderSwap(3L, _ -> {});
 
             assertTrue(failedReload.isDone(), "Failed reload must resolve without hanging for PSO swap");
             ShaderReloadOutcome failOutcome = failedReload.get(1, TimeUnit.SECONDS);
@@ -126,6 +127,60 @@ class ShaderHotReloadAwaitTest {
             assertEquals(0, failOutcome.refreshedIsaPassCount());
             assertEquals(ShaderPipelineManager.PipelineState.READY, manager.pipelineState());
             assertEquals(swappedBundle, manager.activeBundle());
+
+            // 3. GPU swap failure after successful Slang compile must immediately wake waitingForGpuSwap
+            failNextCompile.set(false);
+            CompletableFuture<ShaderReloadOutcome> gpuFailReload =
+                    manager.reloadShadersAndAwait(ShaderReloadPrecheck.READY);
+            assertTrue(manager.consumePendingShaderReload());
+            manager.triggerAsyncShaderCompile(false, () -> ctx).get(5, TimeUnit.SECONDS);
+            manager.pollCompletedShaderSwap(4L, _ -> {});
+            assertFalse(gpuFailReload.isDone());
+
+            manager.recordFailure(new IllegalStateException("Driver rejected SPIR-V"), _ -> {});
+            ShaderReloadOutcome gpuFailOutcome = gpuFailReload.get(1, TimeUnit.SECONDS);
+            assertFalse(gpuFailOutcome.ok());
+            assertEquals(1, gpuFailOutcome.shaderRecompileCount(),
+                    "GPU swap failure must NOT increment shaderRecompileCount");
+            assertTrue(gpuFailOutcome.lastError().contains("Driver rejected SPIR-V"));
+        }
+    }
+
+    @Test
+    void overlappingReloadDoesNotCompleteWithStaleBundleAndCloseWakesPendingAwaiters() throws Exception {
+        AtomicInteger invalidatedCount = new AtomicInteger();
+        ShaderPipelineManager.CompileRequestContext ctx = new ShaderPipelineManager.CompileRequestContext(
+                HardwareSnapshot.UNKNOWN, BackendProfile.BASELINE_SSBO, 0L, () -> 0L, false, false, 32, 32);
+
+        try (ShaderPipelineManager manager = new ShaderPipelineManager(
+                () -> new StubReloadCompiler(false, invalidatedCount), System::nanoTime, null)) {
+            EnumMap<ComputePassId, byte[]> initialSpirv = new EnumMap<>(ComputePassId.class);
+            for (ComputePassId id : ComputePassId.values()) {
+                initialSpirv.put(id, new byte[]{1, 2, 3, 4});
+            }
+            manager.hotReloadBridge().installSync(
+                    new CompiledPipelineBundle(initialSpirv, "v", "f0", "f1", "f2", 1L),
+                    1L, CompiledPipelineBundle::closeUnusedPrebuilt);
+            manager.markReadyForTest();
+
+            CompletableFuture<ShaderReloadOutcome> first = manager.reloadShadersAndAwait(ShaderReloadPrecheck.READY);
+            assertTrue(manager.consumePendingShaderReload());
+            CompletableFuture<Void> compile1 = manager.triggerAsyncShaderCompile(false, () -> ctx);
+
+            // Second caller arrives AFTER compile1 already started -> stays queued for next compile!
+            CompletableFuture<ShaderReloadOutcome> second = manager.reloadShadersAndAwait(ShaderReloadPrecheck.READY);
+            compile1.get(5, TimeUnit.SECONDS);
+            manager.pollCompletedShaderSwap(2L, _ -> {});
+            manager.notifyGpuPipelineSwapped(manager.activeBundle(), 17);
+
+            assertTrue(first.get(1, TimeUnit.SECONDS).ok());
+            assertFalse(second.isDone(), "Overlapping second reload must NOT resolve with stale first bundle");
+
+            // Closing manager wakes queued awaiter cleanly without hanging.
+            manager.close();
+            ShaderReloadOutcome closedOutcome = second.get(1, TimeUnit.SECONDS);
+            assertFalse(closedOutcome.ok());
+            assertTrue(closedOutcome.lastError().contains("closed"));
         }
     }
 

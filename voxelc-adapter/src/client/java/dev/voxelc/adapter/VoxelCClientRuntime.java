@@ -574,10 +574,12 @@ public final class VoxelCClientRuntime implements AutoCloseable {
     public void onEndWorldRender() {
         boolean uploaded = framePipeline.frameContext().sectionsUploadedThisFrame();
         framePipeline.onEndWorldRender();
-        debugExtension.onWorldFrameCompleted(
-                safeMinecraft(),
-                graphicsPort.deviceHandle() != 0L ? RenderpearlVulkanBackendPort.tryUnwrapVkDevice() : null,
-                uploaded);
+        if (debugExtension != VoxelCDebugExtension.NO_OP) {
+            debugExtension.onWorldFrameCompleted(
+                    safeMinecraft(),
+                    graphicsPort.deviceHandle() != 0L ? RenderpearlVulkanBackendPort.tryUnwrapVkDevice() : null,
+                    uploaded);
+        }
     }
 
     /** Records the latest level projection matrix into reusable {@link FrameContext} (zero alloc). */

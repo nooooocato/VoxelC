@@ -103,6 +103,17 @@ class InstanceDiscoveryAndVvlCaptureTest {
         assertEquals(2, delta.size());
         assertTrue(delta.get(0).contains("VUID-VkImageMemoryBarrier2-oldLayout-01197"));
         assertTrue(delta.get(1).contains("VUID-vkCmdCopyBuffer-size-00112"));
+
+        // Bounded retention caps memory while totalErrorCount remains monotonic and errorsSince slices accurately
+        int beforeBurst = tracker.totalErrorCount();
+        for (int i = 0; i < 600; i++) {
+            tracker.recordValidationMessage("VUID-Burst-Error-" + i);
+        }
+        assertEquals(beforeBurst + 600, tracker.totalErrorCount());
+        assertEquals(32, tracker.recentErrors().size());
+        List<String> tailDelta = tracker.errorsSince(beforeBurst + 595);
+        assertEquals(5, tailDelta.size());
+        assertTrue(tailDelta.getLast().contains("VUID-Burst-Error-599"));
     }
 
     @Test

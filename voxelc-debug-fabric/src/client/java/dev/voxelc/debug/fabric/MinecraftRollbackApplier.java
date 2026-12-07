@@ -101,6 +101,11 @@ final class MinecraftRollbackApplier implements UndoSnapshotJournal.RollbackAppl
     }
 
     @Override
+    public void restoreInventorySlot(UndoSnapshotJournal.InventorySlotSnapshot snapshot) {
+        host.restoreInventorySlotSnapshotAuthoritative(snapshot);
+    }
+
+    @Override
     public void restorePlayer(UndoSnapshotJournal.PlayerSnapshot p) {
         IntegratedServer server = MinecraftWorldAuthorityAdapter.requireServer();
         MinecraftWorldAuthorityAdapter.runOnServerSync(server, () -> {
@@ -176,6 +181,11 @@ final class MinecraftRollbackApplier implements UndoSnapshotJournal.RollbackAppl
     }
 
     @Override
+    public void unforceChunk(String dimension, int chunkX, int chunkZ) {
+        host.setChunkForced(dimension, chunkX, chunkZ, false);
+    }
+
+    @Override
     public void restoreBiome(UndoSnapshotJournal.BiomeSnapshot biome) {
         IntegratedServer server = MinecraftWorldAuthorityAdapter.requireServer();
         MinecraftWorldAuthorityAdapter.runOnServerSync(server, () -> {
@@ -191,5 +201,10 @@ final class MinecraftRollbackApplier implements UndoSnapshotJournal.RollbackAppl
     @Override
     public void restoreStatusEffects(List<String> originalEffects) {
         host.applyStatusEffects(originalEffects);
+    }
+
+    @Override
+    public void restoreStatusEffectsSnapshot(UndoSnapshotJournal.StatusEffectsSnapshot snapshot) {
+        host.restoreStatusEffectsSnapshot(snapshot);
     }
 }

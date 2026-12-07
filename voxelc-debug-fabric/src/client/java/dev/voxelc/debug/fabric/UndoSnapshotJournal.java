@@ -131,6 +131,37 @@ public final class UndoSnapshotJournal {
     }
 
     /**
+     * Captured pre-mutation inventory slot item with optional live native {@code ItemStack} copy
+     * so NBT/data components and enchantments restore losslessly.
+     *
+     * @param slot        inventory slot index
+     * @param itemSpec    serialized {@code item_id#count} fallback string
+     * @param nativeStack optional cloned live {@code ItemStack} (nullable in pure-Java tests)
+     */
+    public record InventorySlotSnapshot(int slot, String itemSpec, Object nativeStack) {
+        /** Normalizes {@code itemSpec}. */
+        public InventorySlotSnapshot {
+            itemSpec = (itemSpec == null || itemSpec.isBlank()) ? "minecraft:air" : itemSpec;
+        }
+    }
+
+    /**
+     * Captured pre-session active player status effects with optional live native
+     * {@code MobEffectInstance} copies so durations, amplifiers, and visibility flags restore
+     * losslessly.
+     *
+     * @param effectIds     list of effect identifier strings (fallback for pure-Java tests)
+     * @param nativeEffects optional list of cloned live {@code MobEffectInstance} objects
+     */
+    public record StatusEffectsSnapshot(List<String> effectIds, List<Object> nativeEffects) {
+        /** Defensive immutable copies. */
+        public StatusEffectsSnapshot {
+            effectIds = effectIds != null ? List.copyOf(effectIds) : List.of();
+            nativeEffects = nativeEffects != null ? List.copyOf(nativeEffects) : List.of();
+        }
+    }
+
+    /**
      * Captured pre-session world time, weather, gamerules, and tick-freeze state.
      *
      * @param dayTime            overworld day time
@@ -208,6 +239,11 @@ public final class UndoSnapshotJournal {
         /** Restores a modified player inventory slot item. */
         void restoreInventorySlot(int slot, String itemSpec);
 
+        /** Restores a modified inventory slot from a full snapshot (defaults to string {@code itemSpec}). */
+        default void restoreInventorySlot(InventorySlotSnapshot snapshot) {
+            restoreInventorySlot(snapshot.slot(), snapshot.itemSpec());
+        }
+
         /** Restores player pose, gamemode, abilities, hotbar slot, camera perspective, and FOV options. */
         void restorePlayer(PlayerSnapshot player);
 
@@ -220,6 +256,11 @@ public final class UndoSnapshotJournal {
         /** Releases a forced-loaded chunk. */
         void unforceChunk(int chunkX, int chunkZ);
 
+        /** Releases a forced-loaded chunk in a specific {@code dimension} (defaults to {@link #unforceChunk(int, int)}). */
+        default void unforceChunk(String dimension, int chunkX, int chunkZ) {
+            unforceChunk(chunkX, chunkZ);
+        }
+
         /** Restores a previously overridden biome region via {@code /fillbiome}. */
         default void restoreBiome(BiomeSnapshot biome) {
         }
@@ -227,22 +268,30 @@ public final class UndoSnapshotJournal {
         /** Restores previously active player status effects. */
         default void restoreStatusEffects(List<String> originalEffects) {
         }
+
+        /** Restores previously active player status effects from a full snapshot. */
+        default void restoreStatusEffectsSnapshot(StatusEffectsSnapshot snapshot) {
+            restoreStatusEffects(snapshot.effectIds());
+        }
     }
 
     private record BlockCoord(String dimension, int x, int y, int z) {
     }
 
-    private record ChunkCoord(int cx, int cz) {
+    private record ChunkCoord(String dimension, int cx, int cz) {
+        private ChunkCoord {
+            dimension = (dimension == null || dimension.isBlank()) ? "minecraft:overworld" : dimension;
+        }
     }
 
     private final Map<BlockCoord, BlockSnapshot> originalBlocks = new LinkedHashMap<>();
     private final Set<BlockCoord> fluidClearPositions = new LinkedHashSet<>();
     private final List<UUID> spawnedEntities = new ArrayList<>();
-    private final Map<Integer, String> originalInventorySlots = new LinkedHashMap<>();
+    private final Map<Integer, InventorySlotSnapshot> originalInventorySlots = new LinkedHashMap<>();
     private final Map<String, Object> originalConfigOverrides = new LinkedHashMap<>();
     private final Set<ChunkCoord> forcedChunks = new LinkedHashSet<>();
     private final List<BiomeSnapshot> originalBiomes = new ArrayList<>();
-    private List<String> originalStatusEffects;
+    private StatusEffectsSnapshot originalStatusEffects;
     private PlayerSnapshot originalPlayer;
     private WorldEnvSnapshot originalWorldEnv;
 
@@ -272,9 +321,14 @@ public final class UndoSnapshotJournal {
         }
     }
 
-    /** Records a forced chunk coordinate to unforce on rollback. */
+    /** Records a forced chunk coordinate in the default overworld to unforce on rollback. */
     public synchronized void recordForcedChunk(int chunkX, int chunkZ) {
-        forcedChunks.add(new ChunkCoord(chunkX, chunkZ));
+        recordForcedChunk("minecraft:overworld", chunkX, chunkZ);
+    }
+
+    /** Records a forced chunk coordinate in {@code dimension} to unforce on rollback. */
+    public synchronized void recordForcedChunk(String dimension, int chunkX, int chunkZ) {
+        forcedChunks.add(new ChunkCoord(dimension, chunkX, chunkZ));
     }
 
     /** Records the pre-session player snapshot if not already captured. */
@@ -286,7 +340,14 @@ public final class UndoSnapshotJournal {
 
     /** Records an original inventory slot item spec if {@code slot} was not yet modified. */
     public synchronized void captureInventorySlotIfAbsent(int slot, String originalItemSpec) {
-        originalInventorySlots.putIfAbsent(slot, Objects.requireNonNullElse(originalItemSpec, "minecraft:air"));
+        captureInventorySlotIfAbsent(new InventorySlotSnapshot(slot, originalItemSpec, null));
+    }
+
+    /** Records a full pre-mutation {@link InventorySlotSnapshot} if {@code slot} was not yet modified. */
+    public synchronized void captureInventorySlotIfAbsent(InventorySlotSnapshot snapshot) {
+        if (snapshot != null) {
+            originalInventorySlots.putIfAbsent(snapshot.slot(), snapshot);
+        }
     }
 
     /** Records the pre-session world environment snapshot if not already captured. */
@@ -312,8 +373,15 @@ public final class UndoSnapshotJournal {
 
     /** Records pre-session active player status effects if not yet captured. */
     public synchronized void captureStatusEffectsIfAbsent(List<String> effects) {
-        if (this.originalStatusEffects == null && effects != null) {
-            this.originalStatusEffects = List.copyOf(effects);
+        if (effects != null) {
+            captureStatusEffectsIfAbsent(new StatusEffectsSnapshot(effects, List.of()));
+        }
+    }
+
+    /** Records full pre-session active player status effects if not yet captured. */
+    public synchronized void captureStatusEffectsIfAbsent(StatusEffectsSnapshot snapshot) {
+        if (this.originalStatusEffects == null && snapshot != null) {
+            this.originalStatusEffects = snapshot;
         }
     }
 
@@ -335,9 +403,19 @@ public final class UndoSnapshotJournal {
         return originalPlayer;
     }
 
-    /** @return earliest captured pre-session status effects, or {@code null}. */
+    /** @return earliest captured pre-session status effect IDs, or {@code null}. */
     public synchronized List<String> originalStatusEffects() {
+        return originalStatusEffects != null ? originalStatusEffects.effectIds() : null;
+    }
+
+    /** @return earliest captured pre-session status effects snapshot, or {@code null}. */
+    public synchronized StatusEffectsSnapshot originalStatusEffectsSnapshot() {
         return originalStatusEffects;
+    }
+
+    /** @return number of spawned entities tracked for rollback removal. */
+    public synchronized int trackedEntityCount() {
+        return spawnedEntities.size();
     }
 
     /**
@@ -393,8 +471,8 @@ public final class UndoSnapshotJournal {
         }
 
         // 4. Restore modified inventory slots.
-        for (Map.Entry<Integer, String> entry : originalInventorySlots.entrySet()) {
-            applier.restoreInventorySlot(entry.getKey(), entry.getValue());
+        for (InventorySlotSnapshot invSnap : originalInventorySlots.values()) {
+            applier.restoreInventorySlot(invSnap);
         }
 
         // 5. Restore player state.
@@ -424,13 +502,13 @@ public final class UndoSnapshotJournal {
         // 9. Restore status effects.
         boolean restoredEffects = originalStatusEffects != null;
         if (restoredEffects) {
-            applier.restoreStatusEffects(originalStatusEffects);
+            applier.restoreStatusEffectsSnapshot(originalStatusEffects);
         }
 
-        // 10. Unforce chunks.
+        // 10. Unforce chunks in their recorded dimensions.
         int chunkCount = forcedChunks.size();
         for (ChunkCoord chunk : forcedChunks) {
-            applier.unforceChunk(chunk.cx(), chunk.cz());
+            applier.unforceChunk(chunk.dimension(), chunk.cx(), chunk.cz());
         }
 
         RollbackSummary summary = new RollbackSummary(

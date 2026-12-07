@@ -169,16 +169,27 @@ public final class TickTraceRecorder {
         List<String> lines = Files.readAllLines(traceFile, StandardCharsets.UTF_8);
         TraceHeader header = null;
         List<TickFrame> frames = new ArrayList<>();
-        for (String line : lines) {
+        for (int lineNum = 0; lineNum < lines.size(); lineNum++) {
+            String line = lines.get(lineNum);
             if (line.isBlank()) {
                 continue;
             }
-            JsonObject obj = JsonParser.parseString(line).getAsJsonObject();
-            String type = obj.has("type") ? obj.get("type").getAsString() : "";
-            if ("header".equals(type)) {
-                header = parseHeader(obj);
-            } else if ("tick".equals(type)) {
-                frames.add(parseFrame(obj));
+            try {
+                JsonElement parsed = JsonParser.parseString(line);
+                if (!parsed.isJsonObject()) {
+                    throw new IOException("Expected JSON object on line " + (lineNum + 1) + " of " + traceFile);
+                }
+                JsonObject obj = parsed.getAsJsonObject();
+                String type = obj.has("type") && !obj.get("type").isJsonNull() ? obj.get("type").getAsString() : "";
+                if ("header".equals(type)) {
+                    header = parseHeader(obj);
+                } else if ("tick".equals(type)) {
+                    frames.add(parseFrame(obj));
+                }
+            } catch (IOException ex) {
+                throw ex;
+            } catch (RuntimeException ex) {
+                throw new IOException("Malformed trace JSON on line " + (lineNum + 1) + " of " + traceFile, ex);
             }
         }
         if (header == null) {

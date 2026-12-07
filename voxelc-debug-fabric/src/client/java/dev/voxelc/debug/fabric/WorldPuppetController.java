@@ -2,6 +2,7 @@ package dev.voxelc.debug.fabric;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Objects;
 import java.util.UUID;
 
@@ -78,6 +79,11 @@ public final class WorldPuppetController {
         /** Captures the item spec currently stored in player inventory {@code slot}. */
         String captureInventorySlot(int slot);
 
+        /** Captures a full inventory slot snapshot (preserving native {@code ItemStack} data components when live). */
+        default UndoSnapshotJournal.InventorySlotSnapshot captureInventorySlotSnapshot(int slot) {
+            return new UndoSnapshotJournal.InventorySlotSnapshot(slot, captureInventorySlot(slot), null);
+        }
+
         /** @return currently selected player hotbar slot ({@code 0..8}). */
         int selectedHotbarSlot();
 
@@ -115,8 +121,18 @@ public final class WorldPuppetController {
             return List.of();
         }
 
+        /** Captures a full status effects snapshot (preserving native durations/amplifiers when live). */
+        default UndoSnapshotJournal.StatusEffectsSnapshot captureStatusEffectsSnapshot() {
+            return new UndoSnapshotJournal.StatusEffectsSnapshot(captureStatusEffects(), List.of());
+        }
+
         /** Replaces player status effects with infinite particle-hidden effects for deterministic rendering. */
         default void applyStatusEffects(List<String> effectIds) {
+        }
+
+        /** Restores player status effects from a previously captured snapshot. */
+        default void restoreStatusEffectsSnapshot(UndoSnapshotJournal.StatusEffectsSnapshot snapshot) {
+            applyStatusEffects(snapshot != null ? snapshot.effectIds() : List.of());
         }
 
         /**
@@ -154,6 +170,11 @@ public final class WorldPuppetController {
         /** Forces or unforces chunk loading on the integrated server. */
         void setChunkForced(int chunkX, int chunkZ, boolean forced);
 
+        /** Forces or unforces chunk loading in a specific {@code dimension}. */
+        default void setChunkForced(String dimension, int chunkX, int chunkZ, boolean forced) {
+            setChunkForced(chunkX, chunkZ, forced);
+        }
+
         /** @return rollback applier executing restore primitives on this authority. */
         UndoSnapshotJournal.RollbackApplier rollbackApplier();
     }
@@ -188,7 +209,7 @@ public final class WorldPuppetController {
      * (keeping the current open-air vantage in the same dimension or finding an open cavern/surface
      * in another dimension), clearing any previous temporary immersion pocket first.
      */
-    public ActionOutcome applyScenario(ScenarioPresetCatalog.ScenarioPreset preset) {
+    public synchronized ActionOutcome applyScenario(ScenarioPresetCatalog.ScenarioPreset preset) {
         Objects.requireNonNull(preset, "preset");
         ActionOutcome guard = requireSingleplayer();
         if (guard != null) {
@@ -208,7 +229,7 @@ public final class WorldPuppetController {
      * @param pose target pose spec
      * @return outcome
      */
-    public ActionOutcome applyPoseLock(PoseLockState.PoseSpec pose) {
+    public synchronized ActionOutcome applyPoseLock(PoseLockState.PoseSpec pose) {
         Objects.requireNonNull(pose, "pose");
         ActionOutcome guard = requireSingleplayer();
         if (guard != null) {
@@ -246,12 +267,12 @@ public final class WorldPuppetController {
             applyImmersionPocket(pose.x(), pose.y(), pose.z(), pose.immersion().trim());
         }
         if (pose.statusEffects() != null && !pose.statusEffects().isEmpty()) {
-            undoJournal.captureStatusEffectsIfAbsent(authority.captureStatusEffects());
+            undoJournal.captureStatusEffectsIfAbsent(authority.captureStatusEffectsSnapshot());
             authority.applyStatusEffects(pose.statusEffects());
             scenarioEffectsOverridden = true;
         } else if (scenarioEffectsOverridden) {
-            List<String> origEffects = undoJournal.originalStatusEffects();
-            authority.applyStatusEffects(origEffects != null ? origEffects : List.of());
+            UndoSnapshotJournal.StatusEffectsSnapshot origEffects = undoJournal.originalStatusEffectsSnapshot();
+            authority.restoreStatusEffectsSnapshot(origEffects);
             scenarioEffectsOverridden = false;
         }
         poseLockState.lock(pose, pose.frozenElapsedSeconds() != null ? pose.frozenElapsedSeconds() : 0.0f);
@@ -268,7 +289,7 @@ public final class WorldPuppetController {
     }
 
     private void applyImmersionPocket(double x, double y, double z, String immersion) {
-        String blockSpec = switch (immersion.toLowerCase()) {
+        String blockSpec = switch (immersion.toLowerCase(Locale.ROOT)) {
             case "water" -> "minecraft:water[level=0]";
             case "lava" -> "minecraft:lava[level=0]";
             case "powder_snow" -> "minecraft:powder_snow";
@@ -299,7 +320,7 @@ public final class WorldPuppetController {
     }
 
     /** Releases Pose Lock without rolling back world blocks. */
-    public ActionOutcome unlockPose() {
+    public synchronized ActionOutcome unlockPose() {
         poseLockState.unlock();
         return ActionOutcome.success("Pose unlocked");
     }
@@ -318,7 +339,7 @@ public final class WorldPuppetController {
      * @param command raw command string (with or without leading {@code /})
      * @return outcome
      */
-    public ActionOutcome executeServerCommand(String command) {
+    public synchronized ActionOutcome executeServerCommand(String command) {
         ActionOutcome guard = requireSingleplayer();
         if (guard != null) {
             return guard;
@@ -340,7 +361,7 @@ public final class WorldPuppetController {
      * Records the existing block/BlockEntity NBT into {@link UndoSnapshotJournal} and places
      * {@code blockStateSpec} authoritatively on the integrated server.
      */
-    public ActionOutcome placeBlock(int x, int y, int z, String blockStateSpec, boolean updateNeighbors) {
+    public synchronized ActionOutcome placeBlock(int x, int y, int z, String blockStateSpec, boolean updateNeighbors) {
         ActionOutcome guard = requireSingleplayer();
         if (guard != null) {
             return guard;
@@ -360,7 +381,7 @@ public final class WorldPuppetController {
      * Equips either a hotbar slot index ({@code "0".."8"}) or an item ID (placed into the active
      * hotbar slot while journaling the original slot item).
      */
-    public ActionOutcome equipItem(String itemIdOrSlot) {
+    public synchronized ActionOutcome equipItem(String itemIdOrSlot) {
         ActionOutcome guard = requireSingleplayer();
         if (guard != null) {
             return guard;
@@ -380,13 +401,13 @@ public final class WorldPuppetController {
             // Treat as item identifier
         }
         int slot = Math.max(0, Math.min(8, authority.selectedHotbarSlot()));
-        undoJournal.captureInventorySlotIfAbsent(slot, authority.captureInventorySlot(slot));
+        undoJournal.captureInventorySlotIfAbsent(authority.captureInventorySlotSnapshot(slot));
         authority.setInventorySlotAuthoritative(slot, trimmed);
         return ActionOutcome.success("Equipped " + trimmed + " in slot " + slot);
     }
 
     /** Spawns a test entity authoritatively (optionally {@code NoAI}) and journals its UUID for rollback. */
-    public ActionOutcome spawnTestEntity(String entityId, double x, double y, double z, boolean noAi) {
+    public synchronized ActionOutcome spawnTestEntity(String entityId, double x, double y, double z, boolean noAi) {
         ActionOutcome guard = requireSingleplayer();
         if (guard != null) {
             return guard;
@@ -403,7 +424,7 @@ public final class WorldPuppetController {
     }
 
     /** Triggers an authoritative attack on a matching entity by UUID or type ID. */
-    public ActionOutcome attackEntity(String entityIdOrUuid) {
+    public synchronized ActionOutcome attackEntity(String entityIdOrUuid) {
         ActionOutcome guard = requireSingleplayer();
         if (guard != null) {
             return guard;
@@ -415,18 +436,19 @@ public final class WorldPuppetController {
     }
 
     /** Forces a chunk to remain loaded on the integrated server and journals it for unforcing on rollback. */
-    public ActionOutcome forceLoadChunk(int chunkX, int chunkZ) {
+    public synchronized ActionOutcome forceLoadChunk(int chunkX, int chunkZ) {
         ActionOutcome guard = requireSingleplayer();
         if (guard != null) {
             return guard;
         }
-        authority.setChunkForced(chunkX, chunkZ, true);
-        undoJournal.recordForcedChunk(chunkX, chunkZ);
+        String dim = authority.activeDimensionId();
+        authority.setChunkForced(dim, chunkX, chunkZ, true);
+        undoJournal.recordForcedChunk(dim, chunkX, chunkZ);
         return ActionOutcome.success("Forced chunk " + chunkX + "," + chunkZ);
     }
 
     /** Engages server tick-freeze while journaling pre-session world environment. */
-    public ActionOutcome setTickFrozen(boolean frozen) {
+    public synchronized ActionOutcome setTickFrozen(boolean frozen) {
         ActionOutcome guard = requireSingleplayer();
         if (guard != null) {
             return guard;
@@ -445,16 +467,16 @@ public final class WorldPuppetController {
      * Releases Pose Lock and rolls back all recorded blocks, BlockEntity NBT, entities, inventory,
      * player pose/options, world environment, forced chunks, and config overrides idempotently.
      */
-    public RollbackOutcome rollbackAll() {
-        poseLockState.unlock();
-        activeImmersionOriginals.clear();
-        scenarioEffectsOverridden = false;
+    public synchronized RollbackOutcome rollbackAll() {
         if (!authority.hasSingleplayerServer()) {
             return new RollbackOutcome(
                     false,
                     new UndoSnapshotJournal.RollbackSummary(0, 0, 0, 0, 0, false, false),
                     "Singleplayer IntegratedServer unavailable for rollback");
         }
+        poseLockState.unlock();
+        activeImmersionOriginals.clear();
+        scenarioEffectsOverridden = false;
         UndoSnapshotJournal.RollbackSummary summary = undoJournal.rollback(authority.rollbackApplier());
         return new RollbackOutcome(true, summary, "");
     }
@@ -472,7 +494,7 @@ public final class WorldPuppetController {
         if (spec == null) {
             return false;
         }
-        String lower = spec.toLowerCase();
+        String lower = spec.toLowerCase(Locale.ROOT);
         return lower.contains("water") || lower.contains("lava");
     }
 }

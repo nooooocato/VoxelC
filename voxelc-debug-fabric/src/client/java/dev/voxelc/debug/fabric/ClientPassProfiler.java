@@ -39,7 +39,7 @@ final class ClientPassProfiler {
         boolean includeHand = !req.has("includeHand") || req.get("includeHand").getAsBoolean();
         return collectProfileSamples(samples, includeHand)
                 .thenApply(res -> formatProfileJson(res.snapshots(), res.vvlCheckpoint()))
-                .exceptionally(ex -> errorJson("PROFILE_FAILED", ex.getMessage()));
+                .exceptionally(ex -> errorJson("PROFILE_FAILED", ClientCaptureService.unwrapMessage(ex)));
     }
 
     record SampleBatch(List<CaptureSnapshot> snapshots, int vvlCheckpoint) {

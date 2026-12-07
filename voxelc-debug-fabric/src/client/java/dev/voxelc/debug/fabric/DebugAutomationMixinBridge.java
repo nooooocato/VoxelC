@@ -65,6 +65,20 @@ public final class DebugAutomationMixinBridge {
         return ctrl != null && ctrl.puppetController().poseLockState().isLocked();
     }
 
+    /**
+     * Returns whether persisting {@code options.txt} to disk should be suppressed so temporary
+     * in-memory automation/Pose-Lock overrides (FOV, view bobbing, camera perspective) never leak
+     * into the user's Minecraft config file.
+     */
+    public static boolean shouldSuppressOptionsSave() {
+        ClientAutomationController ctrl = activeController;
+        if (ctrl != null) {
+            return ctrl.bootConfig().automationEnabled()
+                    || ctrl.puppetController().poseLockState().isLocked();
+        }
+        return AutomationBootConfig.fromSystemProperties().automationEnabled();
+    }
+
     /** Returns whether deterministic Pose Lock is active with underwater immersion. */
     public static boolean isUnderwaterPoseLocked() {
         ClientAutomationController ctrl = activeController;

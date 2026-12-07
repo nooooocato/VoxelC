@@ -329,6 +329,34 @@ final class MinecraftScenarioHelper {
         return List.copyOf(out);
     }
 
+    static List<Object> captureActiveEffectInstances(ServerPlayer player) {
+        if (player == null) {
+            return List.of();
+        }
+        List<Object> copies = new ArrayList<>();
+        for (MobEffectInstance inst : player.getActiveEffects()) {
+            copies.add(new MobEffectInstance(inst));
+        }
+        return List.copyOf(copies);
+    }
+
+    static void restoreStatusEffectSnapshot(
+            ServerPlayer player, UndoSnapshotJournal.StatusEffectsSnapshot snapshot) {
+        if (player == null) {
+            return;
+        }
+        if (snapshot != null && !snapshot.nativeEffects().isEmpty()) {
+            player.removeAllEffects();
+            for (Object obj : snapshot.nativeEffects()) {
+                if (obj instanceof MobEffectInstance inst) {
+                    player.addEffect(new MobEffectInstance(inst));
+                }
+            }
+            return;
+        }
+        replaceStatusEffects(player, snapshot != null ? snapshot.effectIds() : List.of());
+    }
+
     static void replaceStatusEffects(ServerPlayer player, List<String> effectIds) {
         if (player == null) {
             return;

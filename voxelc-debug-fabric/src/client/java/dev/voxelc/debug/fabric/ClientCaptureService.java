@@ -35,6 +35,9 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
+import java.util.concurrent.Executor;
+import java.util.concurrent.Executors;
 import java.util.function.Supplier;
 import javax.imageio.ImageIO;
 
@@ -44,6 +47,10 @@ import javax.imageio.ImageIO;
  * {@link SteadyFrameCoordinator} dual-queue convergence and bounded scratch ring retention.
  */
 public final class ClientCaptureService {
+
+    /** Shared daemon virtual-thread executor for blocking PNG/ZIP/JSON artifact I/O (avoids ForkJoinPool starvation). */
+    static final Executor IO_EXECUTOR = Executors.newThreadPerTaskExecutor(
+            Thread.ofVirtual().name("voxelc-debug-io-", 0).factory());
 
     private final VoxelCControlController controlController;
     private final ClientFramePipeline framePipeline;
@@ -213,7 +220,9 @@ public final class ClientCaptureService {
 
         return readyFuture
                 .thenCompose(_ -> coordinator.armCapture(captureReq))
-                .thenApplyAsync(snapshot -> writeCaptureResponse(snapshot, roi, zoom, withRuler, vvlCheckpoint))
+                .thenApplyAsync(
+                        snapshot -> writeCaptureResponse(snapshot, roi, zoom, withRuler, vvlCheckpoint),
+                        IO_EXECUTOR)
                 .exceptionally(ex -> errorJson("CAPTURE_FAILED", unwrapMessage(ex)));
     }
 
@@ -252,8 +261,9 @@ public final class ClientCaptureService {
                     }
                     return vanillaCapturer.captureLiveVanillaColorReferenceAsync(minFrames)
                             .thenComposeAsync(vanillaRefImg -> finishCompareAsync(
-                                    oracle, name, includeHand, autoXRay, true, snapshot, vanillaRefImg, vvlCheckpoint));
-                })
+                                    oracle, name, includeHand, autoXRay, true, snapshot, vanillaRefImg, vvlCheckpoint),
+                                    IO_EXECUTOR);
+                }, IO_EXECUTOR)
                 .exceptionally(ex -> errorJson("COMPARE_FAILED", unwrapMessage(ex)));
     }
 
@@ -400,8 +410,9 @@ public final class ClientCaptureService {
 
             CompletableFuture<Map<Integer, String>> xrayFuture = collectTopClusterXRayAsync(
                     autoXRay, switchedModeForVanilla, report);
-            return xrayFuture.thenApplyAsync(clusterXRayMap ->
-                    writeCompareArtifacts(oracle, name, diffInput, report, clusterXRayMap, vvlCheckpoint));
+            return xrayFuture.thenApplyAsync(
+                    clusterXRayMap -> writeCompareArtifacts(oracle, name, diffInput, report, clusterXRayMap, vvlCheckpoint),
+                    IO_EXECUTOR);
         } catch (IOException | IllegalArgumentException ex) {
             return CompletableFuture.completedFuture(errorJson("COMPARE_FAILED", ex.getMessage()));
         }
@@ -555,9 +566,9 @@ public final class ClientCaptureService {
         return arr;
     }
 
-    private static String unwrapMessage(Throwable ex) {
+    static String unwrapMessage(Throwable ex) {
         Throwable cur = ex;
-        while (cur.getCause() != null && cur instanceof java.util.concurrent.CompletionException) {
+        while (cur.getCause() != null && cur instanceof CompletionException) {
             cur = cur.getCause();
         }
         return cur.getMessage() != null ? cur.getMessage() : cur.toString();

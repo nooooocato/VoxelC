@@ -59,6 +59,12 @@ public final class ClientAutomationController implements AutomationHostBridge, A
 
     private IntegratedServer lastStabilizedAutoTestServer;
     private volatile boolean closed;
+    private volatile boolean cachedWorldLoaded;
+    private volatile boolean cachedPlayerReady;
+    private volatile String cachedScreenClass;
+    private volatile String cachedBlockingScreenClass;
+    private volatile int cachedVanillaChunksCompiling;
+    private volatile String cachedActiveWorldName = "";
 
     /**
      * Creates an instance-scoped automation controller owned by {@code VoxelCClientRuntime}.
@@ -185,6 +191,33 @@ public final class ClientAutomationController implements AutomationHostBridge, A
     /** @return persistent scene bookmark store. */
     public BookmarkStore bookmarkStore() {
         return bookmarkStore;
+    }
+
+    /** Saves the current player pose as a named bookmark on the Minecraft render thread. */
+    public CompletableFuture<String> saveCurrentBookmarkAsync(String name) {
+        Minecraft mc = safeMinecraft();
+        if (mc == null || mc.isSameThread()) {
+            return CompletableFuture.completedFuture(saveCurrentBookmark(mc, name));
+        }
+        return mc.submit(() -> saveCurrentBookmark(mc, name));
+    }
+
+    /** Starts recording a named tick trace on the Minecraft render thread. */
+    public CompletableFuture<String> startTraceRecordingAsync(String name) {
+        Minecraft mc = safeMinecraft();
+        if (mc == null || mc.isSameThread()) {
+            return CompletableFuture.completedFuture(startTraceRecording(mc, name));
+        }
+        return mc.submit(() -> startTraceRecording(mc, name));
+    }
+
+    /** Serializes a mutating in-game {@code /voxelc} client command through {@link StatefulActionMutex}. */
+    CompletableFuture<String> runCommandMutationAsync(
+            String actionName, java.util.function.Supplier<CompletableFuture<String>> task) {
+        if (closed) {
+            return CompletableFuture.completedFuture("VoxelC automation unavailable");
+        }
+        return actionDispatcher.submitClientCommandAsync(actionName, task);
     }
 
     /** Saves the current player pose as a named bookmark. */
@@ -356,7 +389,8 @@ public final class ClientAutomationController implements AutomationHostBridge, A
         if (bootConfig.shouldMuteMasterInMemory() && mc.getSoundManager() != null) {
             mc.getSoundManager().updateCategoryVolume(SoundSource.MASTER, 0.0f);
         }
-        String worldName = resolveActiveWorldName(mc);
+        refreshClientSnapshot(mc);
+        String worldName = cachedActiveWorldName;
         instanceDiscovery.updateWorldName(worldName);
 
         IntegratedServer server = mc.getSingleplayerServer();
@@ -370,8 +404,8 @@ public final class ClientAutomationController implements AutomationHostBridge, A
         }
 
         steadyCoordinator.onClientStateCheck(
-                mc.level != null,
-                resolveBlockingScreenClass(mc),
+                cachedWorldLoaded,
+                cachedBlockingScreenClass,
                 hostClientPort.isWindowIconified());
         if (traceRecorder != null && traceRecorder.isRecording() && mc.player != null) {
             traceRecorder.recordTick(
@@ -398,31 +432,49 @@ public final class ClientAutomationController implements AutomationHostBridge, A
         if (vkDevice != null) {
             vvlTracker.attachDebugMessengerIfSupported(vkDevice);
         }
+        refreshClientSnapshot(mc);
         FrameContext ctx = framePipeline.frameContext();
         int effectiveTerrainPending = controlController.viewMode().isEnabled() ? terrainPendingCount() : 0;
         steadyCoordinator.onWorldFrameCompleted(new SteadyFrameCoordinator.FrameConvergenceSample(
                 framePipeline.frameIndex(),
-                mc == null || mc.level != null,
-                resolveBlockingScreenClass(mc),
+                mc == null || cachedWorldLoaded,
+                cachedBlockingScreenClass,
                 ctx.windowIconified(),
                 framePipeline.pipelineState(),
                 shaderManager.isReloadInFlight() || shaderManager.pendingShaderReload(),
                 effectiveTerrainPending,
-                vanillaChunksCompiling(mc),
+                cachedVanillaChunksCompiling,
                 uploadedThisFrame));
+    }
+
+    private void refreshClientSnapshot(Minecraft mc) {
+        if (mc == null) {
+            return;
+        }
+        boolean loaded = mc.level != null;
+        cachedWorldLoaded = loaded;
+        cachedPlayerReady = loaded && mc.player != null;
+        String screen = resolveAnyScreenClass(mc);
+        cachedScreenClass = screen;
+        cachedBlockingScreenClass = screen;
+        cachedVanillaChunksCompiling = vanillaChunksCompiling(mc);
+        cachedActiveWorldName = resolveActiveWorldName(mc);
     }
 
     @Override
     public String statusJson() {
         vvlTracker.pollLogFile();
         Minecraft mc = safeMinecraft();
-        boolean worldLoaded = mc != null && mc.level != null;
-        boolean playerReady = worldLoaded && mc.player != null;
-        String screenClass = resolveAnyScreenClass(mc);
-        String blockingScreen = resolveBlockingScreenClass(mc);
+        if (mc != null && mc.isSameThread()) {
+            refreshClientSnapshot(mc);
+        }
+        boolean worldLoaded = cachedWorldLoaded;
+        boolean playerReady = cachedPlayerReady;
+        String screenClass = cachedScreenClass;
+        String blockingScreen = cachedBlockingScreenClass;
         boolean iconified = hostClientPort.isWindowIconified();
         int terrainPending = terrainPendingCount();
-        int vanillaPending = vanillaChunksCompiling(mc);
+        int vanillaPending = cachedVanillaChunksCompiling;
         ShaderPipelineManager.PipelineState pState = framePipeline.pipelineState();
         boolean ready = worldLoaded
                 && playerReady
@@ -456,7 +508,7 @@ public final class ClientAutomationController implements AutomationHostBridge, A
         out.addProperty("vvlErrorCount", vvlTracker.totalErrorCount());
         out.add("recentVvlErrors", AutomationActionDispatcher.toJsonArray(vvlTracker.recentErrors()));
         out.addProperty("javaBuildStamp", bootConfig.javaBuildStamp());
-        out.addProperty("activeWorldName", resolveActiveWorldName(mc));
+        out.addProperty("activeWorldName", cachedActiveWorldName);
         out.addProperty("boundPort", instanceDiscovery.boundPort());
         out.addProperty("pid", ProcessHandle.current().pid());
         out.addProperty("busy", actionDispatcher != null && actionDispatcher.isBusy());
@@ -469,7 +521,7 @@ public final class ClientAutomationController implements AutomationHostBridge, A
         if (closed) {
             return NO_OP_FUTURE;
         }
-        return actionDispatcher.dispatch(action, requestJson);
+        return actionDispatcher.dispatch(action, requestJson, timeoutMs);
     }
 
     ShaderPipelineManager shaderManager() {
@@ -490,14 +542,18 @@ public final class ClientAutomationController implements AutomationHostBridge, A
 
     ShaderReloadPrecheck buildReloadPrecheck() {
         Minecraft mc = safeMinecraft();
+        if (mc != null && mc.isSameThread()) {
+            refreshClientSnapshot(mc);
+        }
         return new ShaderReloadPrecheck(
-                mc == null || mc.level != null,
-                resolveBlockingScreenClass(mc),
+                mc == null || cachedWorldLoaded,
+                cachedBlockingScreenClass,
                 hostClientPort.isWindowIconified(),
                 controlController.viewMode().isEnabled());
     }
 
     void requestGracefulShutdown() {
+        puppetController.unlockPose();
         Minecraft mc = safeMinecraft();
         instanceDiscovery.close();
         if (mc != null) {
@@ -570,20 +626,6 @@ public final class ClientAutomationController implements AutomationHostBridge, A
         }
         Screen screen = mc.gui.screen();
         return screen != null ? screen.getClass().getName() : null;
-    }
-
-    private static String resolveBlockingScreenClass(Minecraft mc) {
-        if (mc == null || mc.gui == null) {
-            return null;
-        }
-        Screen screen = mc.gui.screen();
-        if (screen == null) {
-            return null;
-        }
-        if (mc.level == null || mc.isPaused()) {
-            return screen.getClass().getName();
-        }
-        return screen.getClass().getName();
     }
 
     private static String resolveActiveWorldName(Minecraft mc) {

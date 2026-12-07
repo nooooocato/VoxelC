@@ -52,15 +52,15 @@ final class ClientVanillaReferenceCapturer {
                 .thenComposeAsync(_ -> steadyCoordinator.awaitSteadyFrame(Math.max(4, minFrames), true))
                 // Intentionally synchronous thenCompose: awaitSteadyFrame completes on the Render
                 // thread inside onEndWorldRender (after world+hand, BEFORE 2D HUD/hotbar/crosshair),
-                // so Screenshot.takeScreenshot captures pure world+hand matching VoxelC OUT_COLOR!
+                // so running Screenshot.takeScreenshot inline captures pure world+hand matching VoxelC!
                 .thenCompose(outcome -> {
                     if (!outcome.ok()) {
-                        mc.execute(() -> restoreMode(prevMode));
+                        runOnRenderThread(mc, () -> restoreMode(prevMode));
                         return CompletableFuture.failedFuture(
                                 new IllegalStateException("Vanilla steady frame wait failed: " + outcome.error()));
                     }
                     CompletableFuture<BufferedImage> imgFuture = new CompletableFuture<>();
-                    mc.execute(() -> {
+                    Runnable captureTask = () -> {
                         try {
                             RenderTarget target = mc.gameRenderer.mainRenderTarget();
                             if (target == null) {
@@ -69,26 +69,44 @@ final class ClientVanillaReferenceCapturer {
                                 return;
                             }
                             Screenshot.takeScreenshot(target, nativeImage -> {
+                                BufferedImage decoded;
                                 try (nativeImage) {
-                                    imgFuture.complete(nativeImageToBufferedImage(nativeImage));
+                                    decoded = nativeImageToBufferedImage(nativeImage);
                                 } catch (Throwable t) {
-                                    imgFuture.completeExceptionally(t);
-                                } finally {
-                                    mc.execute(() -> restoreMode(prevMode));
+                                    runOnRenderThread(mc, () -> {
+                                        restoreMode(prevMode);
+                                        imgFuture.completeExceptionally(t);
+                                    });
+                                    return;
                                 }
+                                // Restore VoxelC mode BEFORE completing imgFuture so downstream
+                                // callers (e.g. auto-X-ray awaitSteadyFrame) never observe OFF mode.
+                                runOnRenderThread(mc, () -> {
+                                    restoreMode(prevMode);
+                                    imgFuture.complete(decoded);
+                                });
                             });
                         } catch (Throwable t) {
                             restoreMode(prevMode);
                             imgFuture.completeExceptionally(t);
                         }
-                    });
+                    };
+                    runOnRenderThread(mc, captureTask);
                     return imgFuture;
                 })
                 .whenComplete((_, err) -> {
                     if (err != null) {
-                        mc.execute(() -> restoreMode(prevMode));
+                        runOnRenderThread(mc, () -> restoreMode(prevMode));
                     }
                 });
+    }
+
+    private static void runOnRenderThread(Minecraft mc, Runnable task) {
+        if (mc.isSameThread()) {
+            task.run();
+        } else {
+            mc.execute(task);
+        }
     }
 
     VanillaDepthTransferBridge.DepthTransferAvailability probeLiveVanillaDepth() {

@@ -83,7 +83,7 @@ public final class SafeLocalTextureExporter {
                     }
                 }
             }
-        } catch (IOException | RuntimeException ignored) {
+        } catch (IOException | RuntimeException _) {
             // Fall back safely to procedural checkerboard if resource read is unavailable
         }
         return exportFromCpuBytes(mode, null, DEFAULT_ATLAS_SIZE, DEFAULT_ATLAS_SIZE, label);

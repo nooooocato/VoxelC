@@ -13,6 +13,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
+import java.util.function.Supplier;
 
 /**
  * JSON action dispatcher separating HTTP/CLI command parsing and serialization from
@@ -35,22 +36,56 @@ final class AutomationActionDispatcher {
         return actionMutex.activeActionName();
     }
 
+    CompletableFuture<String> submitClientCommandAsync(
+            String actionName, Supplier<CompletableFuture<String>> task) {
+        Objects.requireNonNull(task, "task");
+        return actionMutex.submit(
+                "cmd:" + Objects.requireNonNullElse(actionName, "client"),
+                false,
+                StatefulActionMutex.DEFAULT_TIMEOUT_MS,
+                () -> "Another VoxelC automation action is running: " + actionMutex.activeActionName(),
+                task);
+    }
+
     CompletableFuture<String> dispatch(String action, String requestJson) {
-        JsonObject req = parseJsonOrEmpty(requestJson);
+        return dispatch(action, requestJson, StatefulActionMutex.DEFAULT_TIMEOUT_MS);
+    }
+
+    CompletableFuture<String> dispatch(String action, String requestJson, long timeoutMs) {
+        JsonObject req;
+        try {
+            req = parseJsonOrThrow(requestJson);
+        } catch (IllegalArgumentException ex) {
+            return CompletableFuture.completedFuture(errorResponse("INVALID_REQUEST", ex.getMessage()));
+        }
         String key = action == null ? "" : action;
         return switch (key) {
             case AutomationHostBridge.ACTION_STATUS -> CompletableFuture.completedFuture(host.statusJson());
             case AutomationHostBridge.ACTION_SHUTDOWN -> handleShutdown();
             case AutomationHostBridge.ACTION_WINDOW -> handleWindow(req);
             default -> {
-                boolean failIfBusy = req.has("failIfBusy") && req.get("failIfBusy").getAsBoolean();
+                boolean failIfBusy;
+                try {
+                    failIfBusy = optionalBoolean(req, "failIfBusy", false);
+                } catch (IllegalArgumentException ex) {
+                    yield CompletableFuture.completedFuture(errorResponse("INVALID_REQUEST", ex.getMessage()));
+                }
                 yield actionMutex.submit(
                         key,
                         failIfBusy,
+                        timeoutMs,
                         () -> errorResponse("BUSY", "Another stateful action is running: " + actionMutex.activeActionName()),
-                        () -> dispatchStateful(key, req));
+                        () -> dispatchStatefulSafe(key, req));
             }
         };
+    }
+
+    private CompletableFuture<String> dispatchStatefulSafe(String action, JsonObject req) {
+        try {
+            return dispatchStateful(action, req);
+        } catch (IllegalArgumentException ex) {
+            return CompletableFuture.completedFuture(errorResponse("INVALID_REQUEST", ex.getMessage()));
+        }
     }
 
     private CompletableFuture<String> dispatchStateful(String action, JsonObject req) {
@@ -118,12 +153,8 @@ final class AutomationActionDispatcher {
     private CompletableFuture<String> handleAwaitSteadyFrame(JsonObject req) {
         host.vvlTracker().pollLogFile();
         int vvlCheckpoint = host.vvlTracker().totalErrorCount();
-        int minFrames = req.has("minSteadyFrames")
-                ? Math.max(1, req.get("minSteadyFrames").getAsInt())
-                : SteadyFrameCoordinator.DEFAULT_MIN_STEADY_FRAMES;
-        boolean requireVanilla = req.has("includeVanillaChunks")
-                ? req.get("includeVanillaChunks").getAsBoolean()
-                : !host.isTerrainReadyForTakeover();
+        int minFrames = Math.max(1, optionalInt(req, "minSteadyFrames", SteadyFrameCoordinator.DEFAULT_MIN_STEADY_FRAMES));
+        boolean requireVanilla = optionalBoolean(req, "includeVanillaChunks", !host.isTerrainReadyForTakeover());
 
         String blocking = host.buildReloadPrecheck().blockingReason();
         if (blocking != null) {
@@ -170,11 +201,14 @@ final class AutomationActionDispatcher {
     }
 
     private CompletableFuture<String> handlePose(JsonObject req) {
-        if (req.has("unlock") && req.get("unlock").getAsBoolean()) {
+        if (optionalBoolean(req, "unlock", false)) {
             return CompletableFuture.completedFuture(actionOutcomeJson(host.puppetController().unlockPose()));
         }
         List<String> statusEffects = new ArrayList<>();
-        if (req.has("statusEffects") && req.get("statusEffects").isJsonArray()) {
+        if (req.has("statusEffects") && !req.get("statusEffects").isJsonNull()) {
+            if (!req.get("statusEffects").isJsonArray()) {
+                throw new IllegalArgumentException("Field 'statusEffects' must be a JSON array");
+            }
             for (JsonElement elem : req.getAsJsonArray("statusEffects")) {
                 if (elem != null && !elem.isJsonNull()) {
                     statusEffects.add(elem.getAsString());
@@ -182,31 +216,30 @@ final class AutomationActionDispatcher {
             }
         }
         PoseLockState.PoseSpec pose = new PoseLockState.PoseSpec(
-                req.has("x") ? req.get("x").getAsDouble() : 0.0,
-                req.has("y") ? req.get("y").getAsDouble() : 64.0,
-                req.has("z") ? req.get("z").getAsDouble() : 0.0,
-                req.has("yaw") ? req.get("yaw").getAsFloat() : 0.0f,
-                req.has("pitch") ? req.get("pitch").getAsFloat() : 0.0f,
-                req.has("fov") && !req.get("fov").isJsonNull() ? req.get("fov").getAsInt() : 70,
-                req.has("cameraType") && !req.get("cameraType").isJsonNull()
-                        ? req.get("cameraType").getAsString() : "FIRST_PERSON",
-                req.has("timeOfDay") && !req.get("timeOfDay").isJsonNull() ? req.get("timeOfDay").getAsLong() : null,
-                req.has("weather") && !req.get("weather").isJsonNull() ? req.get("weather").getAsString() : null,
-                req.has("tickFreeze") && !req.get("tickFreeze").isJsonNull() ? req.get("tickFreeze").getAsBoolean() : null,
-                req.has("frozenElapsedSeconds") && !req.get("frozenElapsedSeconds").isJsonNull()
-                        ? req.get("frozenElapsedSeconds").getAsFloat() : 0.0f,
-                req.has("dimension") && !req.get("dimension").isJsonNull() ? req.get("dimension").getAsString() : null,
-                req.has("biome") && !req.get("biome").isJsonNull() ? req.get("biome").getAsString() : null,
-                req.has("immersion") && !req.get("immersion").isJsonNull() ? req.get("immersion").getAsString() : null,
+                optionalDouble(req, "x", 0.0),
+                optionalDouble(req, "y", 64.0),
+                optionalDouble(req, "z", 0.0),
+                optionalFloat(req, "yaw", 0.0f),
+                optionalFloat(req, "pitch", 0.0f),
+                optionalInt(req, "fov", 70),
+                optionalString(req, "cameraType", "FIRST_PERSON"),
+                optionalLongObj(req, "timeOfDay"),
+                optionalNullableString(req, "weather"),
+                optionalBooleanObj(req, "tickFreeze"),
+                optionalFloat(req, "frozenElapsedSeconds", 0.0f),
+                optionalNullableString(req, "dimension"),
+                optionalNullableString(req, "biome"),
+                optionalNullableString(req, "immersion"),
                 statusEffects);
         host.steadyCoordinator().markWorldMutated();
         return CompletableFuture.completedFuture(actionOutcomeJson(host.puppetController().applyPoseLock(pose)));
     }
 
     private CompletableFuture<String> handleScenario(JsonObject req) {
-        String op = req.has("action") && !req.get("action").isJsonNull()
-                ? req.get("action").getAsString()
-                : (req.has("preset") || req.has("id") ? "apply" : "list");
+        String op = optionalNullableString(req, "action");
+        if (op == null) {
+            op = (req.has("preset") || req.has("id")) ? "apply" : "list";
+        }
         if ("list".equalsIgnoreCase(op)) {
             JsonObject out = new JsonObject();
             out.addProperty("ok", true);
@@ -226,9 +259,10 @@ final class AutomationActionDispatcher {
             out.add("scenarios", arr);
             return CompletableFuture.completedFuture(out.toString());
         }
-        String presetId = req.has("preset") && !req.get("preset").isJsonNull()
-                ? req.get("preset").getAsString()
-                : (req.has("id") && !req.get("id").isJsonNull() ? req.get("id").getAsString() : "");
+        String presetId = optionalNullableString(req, "preset");
+        if (presetId == null) {
+            presetId = optionalString(req, "id", "");
+        }
         var found = ScenarioPresetCatalog.get(presetId);
         if (found.isEmpty()) {
             return CompletableFuture.completedFuture(errorResponse(
@@ -237,43 +271,66 @@ final class AutomationActionDispatcher {
         ScenarioPresetCatalog.ScenarioPreset preset = found.get();
         PoseLockState.PoseSpec base = preset.pose();
         host.steadyCoordinator().markWorldMutated();
-        WorldPuppetController.ActionOutcome outcome = (req.has("x") || req.has("y") || req.has("z")
-                || req.has("yaw") || req.has("pitch"))
+        boolean hasOverrides = hasNonNull(req, "x") || hasNonNull(req, "y") || hasNonNull(req, "z")
+                || hasNonNull(req, "yaw") || hasNonNull(req, "pitch");
+        WorldPuppetController.ActionOutcome outcome = hasOverrides
                 ? host.puppetController().applyPoseLock(ScenarioPresetCatalog.withCoordinates(
                         preset,
-                        req.has("x") ? req.get("x").getAsDouble() : base.x(),
-                        req.has("y") ? req.get("y").getAsDouble() : base.y(),
-                        req.has("z") ? req.get("z").getAsDouble() : base.z(),
-                        req.has("yaw") ? req.get("yaw").getAsFloat() : base.yaw(),
-                        req.has("pitch") ? req.get("pitch").getAsFloat() : base.pitch()))
+                        optionalDouble(req, "x", base.x()),
+                        optionalDouble(req, "y", base.y()),
+                        optionalDouble(req, "z", base.z()),
+                        optionalFloat(req, "yaw", base.yaw()),
+                        optionalFloat(req, "pitch", base.pitch())))
                 : host.puppetController().applyScenario(preset);
         return CompletableFuture.completedFuture(actionOutcomeJson(outcome));
     }
 
     private CompletableFuture<String> handleCommand(JsonObject req) {
-        String command = req.has("command") ? req.get("command").getAsString() : "";
+        String command = optionalString(req, "command", "");
         host.steadyCoordinator().markWorldMutated();
         return CompletableFuture.completedFuture(
                 actionOutcomeJson(host.puppetController().executeServerCommand(command)));
     }
 
     private CompletableFuture<String> handleWorldAction(JsonObject req) {
-        String type = req.has("type") ? req.get("type").getAsString() : "";
-        host.steadyCoordinator().markWorldMutated();
+        String type = optionalString(req, "type", "");
         WorldPuppetController puppet = host.puppetController();
         WorldPuppetController.ActionOutcome outcome = switch (type) {
-            case "placeBlock" -> puppet.placeBlock(
-                    req.get("x").getAsInt(), req.get("y").getAsInt(), req.get("z").getAsInt(),
-                    req.get("block").getAsString(),
-                    !req.has("updateNeighbors") || req.get("updateNeighbors").getAsBoolean());
-            case "breakBlock" -> puppet.breakBlock(
-                    req.get("x").getAsInt(), req.get("y").getAsInt(), req.get("z").getAsInt());
-            case "equipItem" -> puppet.equipItem(req.get("item").getAsString());
-            case "spawnTestEntity" -> puppet.spawnTestEntity(
-                    req.get("entity").getAsString(),
-                    req.get("x").getAsDouble(), req.get("y").getAsDouble(), req.get("z").getAsDouble(),
-                    !req.has("noAi") || req.get("noAi").getAsBoolean());
-            case "attackEntity" -> puppet.attackEntity(req.get("entity").getAsString());
+            case "placeBlock" -> {
+                int x = requireInt(req, "x");
+                int y = requireInt(req, "y");
+                int z = requireInt(req, "z");
+                String block = requireNonBlankString(req, "block");
+                boolean updateNeighbors = optionalBoolean(req, "updateNeighbors", true);
+                host.steadyCoordinator().markWorldMutated();
+                yield puppet.placeBlock(x, y, z, block, updateNeighbors);
+            }
+            case "breakBlock" -> {
+                int x = requireInt(req, "x");
+                int y = requireInt(req, "y");
+                int z = requireInt(req, "z");
+                host.steadyCoordinator().markWorldMutated();
+                yield puppet.breakBlock(x, y, z);
+            }
+            case "equipItem" -> {
+                String item = requireNonBlankString(req, "item");
+                host.steadyCoordinator().markWorldMutated();
+                yield puppet.equipItem(item);
+            }
+            case "spawnTestEntity" -> {
+                String entity = requireNonBlankString(req, "entity");
+                double x = requireDouble(req, "x");
+                double y = requireDouble(req, "y");
+                double z = requireDouble(req, "z");
+                boolean noAi = optionalBoolean(req, "noAi", true);
+                host.steadyCoordinator().markWorldMutated();
+                yield puppet.spawnTestEntity(entity, x, y, z, noAi);
+            }
+            case "attackEntity" -> {
+                String entity = requireNonBlankString(req, "entity");
+                host.steadyCoordinator().markWorldMutated();
+                yield puppet.attackEntity(entity);
+            }
             default -> WorldPuppetController.ActionOutcome.error(
                     "UNKNOWN_WORLD_ACTION", "Unsupported worldAction type: " + type);
         };
@@ -281,7 +338,16 @@ final class AutomationActionDispatcher {
     }
 
     private CompletableFuture<String> handleBookmarks(JsonObject req) {
-        String op = req.has("action") ? req.get("action").getAsString() : "list";
+        String op = optionalString(req, "action", "list");
+        if ("save".equals(op)) {
+            String id = optionalString(req, "id", "");
+            return host.saveCurrentBookmarkAsync(id).thenApply(msg -> {
+                JsonObject out = new JsonObject();
+                out.addProperty("ok", !msg.startsWith("Cannot"));
+                out.addProperty("message", msg);
+                return out.toString();
+            });
+        }
         JsonObject out = new JsonObject();
         switch (op) {
             case "list" -> {
@@ -292,20 +358,14 @@ final class AutomationActionDispatcher {
                 }
                 out.add("bookmarks", arr);
             }
-            case "save" -> {
-                String id = req.has("id") ? req.get("id").getAsString() : "";
-                String msg = host.saveCurrentBookmark(safeMinecraft(), id);
-                out.addProperty("ok", !msg.startsWith("Cannot"));
-                out.addProperty("message", msg);
-            }
             case "goto" -> {
-                String id = req.has("id") ? req.get("id").getAsString() : "";
+                String id = optionalString(req, "id", "");
                 String msg = host.gotoBookmark(id);
                 out.addProperty("ok", msg.startsWith("Locked"));
                 out.addProperty("message", msg);
             }
             case "delete" -> {
-                String id = req.has("id") ? req.get("id").getAsString() : "";
+                String id = optionalString(req, "id", "");
                 out.addProperty("ok", host.bookmarkStore().delete(id));
             }
             default -> {
@@ -317,7 +377,16 @@ final class AutomationActionDispatcher {
     }
 
     private CompletableFuture<String> handleTraces(JsonObject req) {
-        String op = req.has("action") ? req.get("action").getAsString() : "list";
+        String op = optionalString(req, "action", "list");
+        if ("start".equals(op)) {
+            String name = optionalString(req, "name", "trace");
+            return host.startTraceRecordingAsync(name).thenApply(msg -> {
+                JsonObject out = new JsonObject();
+                out.addProperty("ok", msg.startsWith("Started"));
+                out.addProperty("message", msg);
+                return out.toString();
+            });
+        }
         JsonObject out = new JsonObject();
         switch (op) {
             case "list" -> {
@@ -325,26 +394,20 @@ final class AutomationActionDispatcher {
                 out.add("traces", toJsonArray(host.listSavedTraces()));
                 out.addProperty("mode", host.tracePlayer().mode().name());
             }
-            case "start" -> {
-                String name = req.has("name") ? req.get("name").getAsString() : "trace";
-                String msg = host.startTraceRecording(safeMinecraft(), name);
-                out.addProperty("ok", msg.startsWith("Started"));
-                out.addProperty("message", msg);
-            }
             case "stop" -> {
                 String msg = host.stopTraceRecording();
                 out.addProperty("ok", msg.startsWith("Saved"));
                 out.addProperty("message", msg);
             }
             case "play" -> {
-                String name = req.has("name") ? req.get("name").getAsString() : "";
-                boolean stepped = req.has("stepped") && req.get("stepped").getAsBoolean();
+                String name = optionalString(req, "name", "");
+                boolean stepped = optionalBoolean(req, "stepped", false);
                 String msg = host.playTrace(name, stepped);
                 out.addProperty("ok", !msg.startsWith("Failed") && !msg.startsWith("Traces"));
                 out.addProperty("message", msg);
             }
             case "step" -> {
-                int count = req.has("count") ? Math.max(1, req.get("count").getAsInt()) : 1;
+                int count = Math.max(1, optionalInt(req, "count", 1));
                 out.addProperty("ok", true);
                 out.addProperty("message", host.stepTrace(count));
             }
@@ -365,13 +428,33 @@ final class AutomationActionDispatcher {
     }
 
     private CompletableFuture<String> handleTestbench(JsonObject req) {
-        String subAction = req.has("action") ? req.get("action").getAsString() : "build";
+        String subAction = optionalString(req, "action", "build").trim();
         if ("rollback".equalsIgnoreCase(subAction) || "teardown".equalsIgnoreCase(subAction)) {
             return handleRollback();
         }
-        int ox = req.has("originX") ? req.get("originX").getAsInt() : 0;
-        int oy = req.has("originY") ? req.get("originY").getAsInt() : -60;
-        int oz = req.has("originZ") ? req.get("originZ").getAsInt() : 0;
+        if ("status".equalsIgnoreCase(subAction)) {
+            UndoSnapshotJournal journal = host.puppetController().undoJournal();
+            List<String> registeredBenchBookmarks = host.bookmarkStore().listIds().stream()
+                    .filter(id -> id.startsWith("bench_"))
+                    .toList();
+            JsonObject out = new JsonObject();
+            out.addProperty("ok", true);
+            out.addProperty("action", "status");
+            out.addProperty("hasPendingUndo", journal.hasPendingUndo());
+            out.addProperty("trackedBlocks", journal.trackedBlockCount());
+            out.addProperty("trackedEntities", journal.trackedEntityCount());
+            out.addProperty("poseLocked", host.puppetController().poseLockState().isLocked());
+            out.add("registeredBenchBookmarks", toJsonArray(registeredBenchBookmarks));
+            return CompletableFuture.completedFuture(out.toString());
+        }
+        if (!"build".equalsIgnoreCase(subAction)) {
+            return CompletableFuture.completedFuture(errorResponse(
+                    "UNKNOWN_TESTBENCH_ACTION",
+                    "Unsupported testbench action: " + subAction + " (expected build|teardown|rollback|status)"));
+        }
+        int ox = optionalInt(req, "originX", 0);
+        int oy = optionalInt(req, "originY", -60);
+        int oz = optionalInt(req, "originZ", 0);
         host.steadyCoordinator().markWorldMutated();
         RenderTestbenchBuilder.BuildResult res = host.testbenchBuilder().buildAt(ox, oy, oz);
         if (res.ok()) {
@@ -430,16 +513,145 @@ final class AutomationActionDispatcher {
         return out.toString();
     }
 
-    private static JsonObject parseJsonOrEmpty(String raw) {
+    private static JsonObject parseJsonOrThrow(String raw) {
         if (raw == null || raw.isBlank()) {
             return new JsonObject();
         }
         try {
             var parsed = JsonParser.parseString(raw);
-            return parsed.isJsonObject() ? parsed.getAsJsonObject() : new JsonObject();
-        } catch (RuntimeException _) {
-            return new JsonObject();
+            if (!parsed.isJsonObject()) {
+                throw new IllegalArgumentException("Request body must be a JSON object");
+            }
+            return parsed.getAsJsonObject();
+        } catch (IllegalArgumentException ex) {
+            throw ex;
+        } catch (RuntimeException ex) {
+            throw new IllegalArgumentException("Malformed JSON request: " + ex.getMessage(), ex);
         }
+    }
+
+    private static boolean hasNonNull(JsonObject req, String key) {
+        return req.has(key) && !req.get(key).isJsonNull();
+    }
+
+    private static int requireInt(JsonObject req, String key) {
+        if (!hasNonNull(req, key)) {
+            throw new IllegalArgumentException("Missing required integer field '" + key + "'");
+        }
+        try {
+            return req.get(key).getAsInt();
+        } catch (RuntimeException ex) {
+            throw new IllegalArgumentException("Field '" + key + "' must be an integer", ex);
+        }
+    }
+
+    private static double requireDouble(JsonObject req, String key) {
+        if (!hasNonNull(req, key)) {
+            throw new IllegalArgumentException("Missing required numeric field '" + key + "'");
+        }
+        try {
+            double v = req.get(key).getAsDouble();
+            if (!Double.isFinite(v)) {
+                throw new IllegalArgumentException("Field '" + key + "' must be finite");
+            }
+            return v;
+        } catch (IllegalArgumentException ex) {
+            throw ex;
+        } catch (RuntimeException ex) {
+            throw new IllegalArgumentException("Field '" + key + "' must be numeric", ex);
+        }
+    }
+
+    private static String requireNonBlankString(JsonObject req, String key) {
+        if (!hasNonNull(req, key)) {
+            throw new IllegalArgumentException("Missing required string field '" + key + "'");
+        }
+        try {
+            String s = req.get(key).getAsString();
+            if (s == null || s.isBlank()) {
+                throw new IllegalArgumentException("Field '" + key + "' must not be blank");
+            }
+            return s;
+        } catch (IllegalArgumentException ex) {
+            throw ex;
+        } catch (RuntimeException ex) {
+            throw new IllegalArgumentException("Field '" + key + "' must be a string", ex);
+        }
+    }
+
+    private static int optionalInt(JsonObject req, String key, int def) {
+        if (!hasNonNull(req, key)) {
+            return def;
+        }
+        try {
+            return req.get(key).getAsInt();
+        } catch (RuntimeException ex) {
+            throw new IllegalArgumentException("Field '" + key + "' must be an integer", ex);
+        }
+    }
+
+    private static double optionalDouble(JsonObject req, String key, double def) {
+        if (!hasNonNull(req, key)) {
+            return def;
+        }
+        try {
+            double v = req.get(key).getAsDouble();
+            if (!Double.isFinite(v)) {
+                throw new IllegalArgumentException("Field '" + key + "' must be finite");
+            }
+            return v;
+        } catch (IllegalArgumentException ex) {
+            throw ex;
+        } catch (RuntimeException ex) {
+            throw new IllegalArgumentException("Field '" + key + "' must be numeric", ex);
+        }
+    }
+
+    private static float optionalFloat(JsonObject req, String key, float def) {
+        double v = optionalDouble(req, key, def);
+        return (float) v;
+    }
+
+    private static Long optionalLongObj(JsonObject req, String key) {
+        if (!hasNonNull(req, key)) {
+            return null;
+        }
+        try {
+            return req.get(key).getAsLong();
+        } catch (RuntimeException ex) {
+            throw new IllegalArgumentException("Field '" + key + "' must be a long integer", ex);
+        }
+    }
+
+    private static boolean optionalBoolean(JsonObject req, String key, boolean def) {
+        if (!hasNonNull(req, key)) {
+            return def;
+        }
+        JsonElement el = req.get(key);
+        if (!el.isJsonPrimitive() || !el.getAsJsonPrimitive().isBoolean()) {
+            throw new IllegalArgumentException("Field '" + key + "' must be a boolean");
+        }
+        return el.getAsBoolean();
+    }
+
+    private static Boolean optionalBooleanObj(JsonObject req, String key) {
+        return hasNonNull(req, key) ? optionalBoolean(req, key, false) : null;
+    }
+
+    private static String optionalString(JsonObject req, String key, String def) {
+        String s = optionalNullableString(req, key);
+        return s != null ? s : def;
+    }
+
+    private static String optionalNullableString(JsonObject req, String key) {
+        if (!hasNonNull(req, key)) {
+            return null;
+        }
+        JsonElement el = req.get(key);
+        if (!el.isJsonPrimitive()) {
+            throw new IllegalArgumentException("Field '" + key + "' must be a string");
+        }
+        return el.getAsString();
     }
 
     private static String errorResponse(String code, String message) {

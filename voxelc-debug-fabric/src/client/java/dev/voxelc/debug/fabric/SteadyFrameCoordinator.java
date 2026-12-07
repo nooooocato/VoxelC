@@ -114,56 +114,63 @@ public final class SteadyFrameCoordinator {
         }
     }
 
+    private record CompletionItem(Waiter waiter, SteadyFrameOutcome outcome) {
+    }
+
     /**
      * Evaluates convergence at the end of a completed world render frame.
      *
      * @param sample frame convergence state
      */
-    public synchronized void onWorldFrameCompleted(FrameConvergenceSample sample) {
+    public void onWorldFrameCompleted(FrameConvergenceSample sample) {
         Objects.requireNonNull(sample, "sample");
-        String blocking = blockingReason(
-                sample.worldLoaded(), sample.currentScreenClass(), sample.windowIconified());
-        if (blocking != null) {
-            consecutiveSteadyFrames = 0;
-            consecutiveDualSteadyFrames = 0;
-            failAllWaiters(blocking);
-            return;
-        }
-        if (sample.pipelineState() == ShaderPipelineManager.PipelineState.FALLBACK_ERROR) {
-            consecutiveSteadyFrames = 0;
-            consecutiveDualSteadyFrames = 0;
-            failAllWaiters("Shader pipeline is in FALLBACK_ERROR state");
-            return;
-        }
-
-        boolean voxelcSteady = !isTransientLoadingScreen(sample.currentScreenClass())
-                && sample.pipelineState() == ShaderPipelineManager.PipelineState.READY
-                && !sample.shaderReloadBusy()
-                && sample.terrainPendingCount() == 0
-                && !sample.uploadedThisFrame();
-        boolean dualSteady = voxelcSteady && sample.vanillaChunksCompiling() == 0;
-
-        consecutiveSteadyFrames = voxelcSteady ? consecutiveSteadyFrames + 1 : 0;
-        consecutiveDualSteadyFrames = dualSteady ? consecutiveDualSteadyFrames + 1 : 0;
-
-        if (waiters.isEmpty()) {
-            return;
-        }
-        Iterator<Waiter> it = waiters.iterator();
-        while (it.hasNext()) {
-            Waiter waiter = it.next();
-            boolean okThisFrame = waiter.requireVanillaIdle ? dualSteady : voxelcSteady;
-            if (okThisFrame) {
-                waiter.consecutiveSteady++;
-                if (waiter.consecutiveSteady >= waiter.minSteadyFrames) {
-                    it.remove();
-                    waiter.future.complete(new SteadyFrameOutcome(
-                            true, sample.frameIndex(), waiter.consecutiveSteady, ""));
-                }
+        List<CompletionItem> completions = null;
+        synchronized (this) {
+            String blocking = blockingReason(
+                    sample.worldLoaded(), sample.currentScreenClass(), sample.windowIconified());
+            if (blocking != null) {
+                consecutiveSteadyFrames = 0;
+                consecutiveDualSteadyFrames = 0;
+                completions = drainWaitersWithFailureLocked(blocking);
+            } else if (sample.pipelineState() == ShaderPipelineManager.PipelineState.FALLBACK_ERROR) {
+                consecutiveSteadyFrames = 0;
+                consecutiveDualSteadyFrames = 0;
+                completions = drainWaitersWithFailureLocked("Shader pipeline is in FALLBACK_ERROR state");
             } else {
-                waiter.consecutiveSteady = 0;
+                boolean voxelcSteady = !isTransientLoadingScreen(sample.currentScreenClass())
+                        && sample.pipelineState() == ShaderPipelineManager.PipelineState.READY
+                        && !sample.shaderReloadBusy()
+                        && sample.terrainPendingCount() == 0
+                        && !sample.uploadedThisFrame();
+                boolean dualSteady = voxelcSteady && sample.vanillaChunksCompiling() == 0;
+
+                consecutiveSteadyFrames = voxelcSteady ? consecutiveSteadyFrames + 1 : 0;
+                consecutiveDualSteadyFrames = dualSteady ? consecutiveDualSteadyFrames + 1 : 0;
+
+                if (!waiters.isEmpty()) {
+                    Iterator<Waiter> it = waiters.iterator();
+                    while (it.hasNext()) {
+                        Waiter waiter = it.next();
+                        boolean okThisFrame = waiter.requireVanillaIdle ? dualSteady : voxelcSteady;
+                        if (okThisFrame) {
+                            waiter.consecutiveSteady++;
+                            if (waiter.consecutiveSteady >= waiter.minSteadyFrames) {
+                                it.remove();
+                                if (completions == null) {
+                                    completions = new ArrayList<>();
+                                }
+                                completions.add(new CompletionItem(
+                                        waiter,
+                                        new SteadyFrameOutcome(true, sample.frameIndex(), waiter.consecutiveSteady, "")));
+                            }
+                        } else {
+                            waiter.consecutiveSteady = 0;
+                        }
+                    }
+                }
             }
         }
+        completeOutsideLock(completions);
     }
 
     /**
@@ -174,32 +181,50 @@ public final class SteadyFrameCoordinator {
      * @param currentScreenClass active GUI screen class name, or {@code null}
      * @param windowIconified    whether the window is minimized
      */
-    public synchronized void onClientStateCheck(
+    public void onClientStateCheck(
             boolean worldLoaded,
             String currentScreenClass,
             boolean windowIconified) {
-        String blocking = blockingReason(worldLoaded, currentScreenClass, windowIconified);
-        if (blocking != null) {
-            consecutiveSteadyFrames = 0;
-            consecutiveDualSteadyFrames = 0;
-            failAllWaiters(blocking);
+        List<CompletionItem> completions = null;
+        synchronized (this) {
+            String blocking = blockingReason(worldLoaded, currentScreenClass, windowIconified);
+            if (blocking != null) {
+                consecutiveSteadyFrames = 0;
+                consecutiveDualSteadyFrames = 0;
+                completions = drainWaitersWithFailureLocked(blocking);
+            }
         }
+        completeOutsideLock(completions);
     }
 
     /** Cancels all pending waiters when the client runtime shuts down. */
-    public synchronized void close() {
-        failAllWaiters("Client runtime closed before steady frame converged");
+    public void close() {
+        List<CompletionItem> completions;
+        synchronized (this) {
+            completions = drainWaitersWithFailureLocked("Client runtime closed before steady frame converged");
+        }
+        completeOutsideLock(completions);
     }
 
-    private void failAllWaiters(String reason) {
+    private List<CompletionItem> drainWaitersWithFailureLocked(String reason) {
         if (waiters.isEmpty()) {
+            return List.of();
+        }
+        SteadyFrameOutcome failed = new SteadyFrameOutcome(false, -1L, 0, reason);
+        List<CompletionItem> out = new ArrayList<>(waiters.size());
+        for (Waiter waiter : waiters) {
+            out.add(new CompletionItem(waiter, failed));
+        }
+        waiters.clear();
+        return out;
+    }
+
+    private static void completeOutsideLock(List<CompletionItem> completions) {
+        if (completions == null || completions.isEmpty()) {
             return;
         }
-        List<Waiter> snapshot = List.copyOf(waiters);
-        waiters.clear();
-        SteadyFrameOutcome failed = new SteadyFrameOutcome(false, -1L, 0, reason);
-        for (Waiter waiter : snapshot) {
-            waiter.future.complete(failed);
+        for (CompletionItem item : completions) {
+            item.waiter().future.complete(item.outcome());
         }
     }
 

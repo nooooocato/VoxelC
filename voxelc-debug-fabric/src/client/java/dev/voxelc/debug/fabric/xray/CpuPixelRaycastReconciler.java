@@ -76,8 +76,10 @@ public final class CpuPixelRaycastReconciler {
     }
 
     /**
-     * Unprojects top-left screen coordinate {@code (pixelX, pixelY)} using {@code camRelViewProj}
-     * and performs a long-range block + entity raycast against {@code mc.level}.
+     * Unprojects bottom-up GPU pixel coordinate {@code (pixelX, pixelY)} ({@code pixelY = 0} at
+     * viewport bottom, matching {@link GpuScreenHomographyMath#unprojectPixelRay}) using
+     * {@code camRelViewProj} and performs a long-range block + entity raycast against
+     * {@code mc.level}.
      */
     public static CpuRaycastHit raycastPixel(
             Minecraft mc,

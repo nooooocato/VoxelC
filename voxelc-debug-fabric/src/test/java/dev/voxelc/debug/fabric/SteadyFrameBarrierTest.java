@@ -97,4 +97,29 @@ class SteadyFrameBarrierTest {
         assertTrue(iconified.error().toLowerCase().contains("iconified")
                 || iconified.error().toLowerCase().contains("minimized"));
     }
+
+    @Test
+    void completesFuturesOutsideMonitorSoCrossThreadContinuationCannotDeadlock() throws Exception {
+        SteadyFrameCoordinator coordinator = new SteadyFrameCoordinator();
+        CompletableFuture<SteadyFrameCoordinator.SteadyFrameOutcome> future =
+                coordinator.awaitSteadyFrame(1, false);
+        CompletableFuture<Integer> crossThreadRead = new CompletableFuture<>();
+        future.thenRun(() -> {
+            // If SteadyFrameCoordinator still held synchronized(this), waiting for another thread
+            // to call a synchronized method on coordinator would deadlock immediately.
+            CompletableFuture.supplyAsync(coordinator::consecutiveSteadyFrames)
+                    .whenComplete((v, err) -> {
+                        if (err != null) {
+                            crossThreadRead.completeExceptionally(err);
+                        } else {
+                            crossThreadRead.complete(v);
+                        }
+                    });
+            crossThreadRead.orTimeout(2, TimeUnit.SECONDS).join();
+        });
+
+        coordinator.onWorldFrameCompleted(new SteadyFrameCoordinator.FrameConvergenceSample(
+                1L, true, null, false, ShaderPipelineManager.PipelineState.READY, false, 0, 0, false));
+        assertEquals(1, crossThreadRead.get(2, TimeUnit.SECONDS));
+    }
 }

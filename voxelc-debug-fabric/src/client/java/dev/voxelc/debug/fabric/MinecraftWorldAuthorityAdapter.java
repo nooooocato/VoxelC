@@ -33,6 +33,7 @@ import net.minecraft.world.level.saveddata.WeatherData;
 import net.minecraft.world.phys.Vec3;
 
 import java.util.List;
+import java.util.Locale;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
@@ -66,48 +67,69 @@ public final class MinecraftWorldAuthorityAdapter implements WorldPuppetControll
         return mc != null && mc.getSingleplayerServer() != null;
     }
 
+    private record ClientCameraSnapshot(
+            String cameraType, int fov, boolean bobView, double fovEffectScale,
+            double x, double y, double z, float yaw, float pitch, int selectedSlot, String dimension) {
+    }
+
+    private record ServerPlayerSnapshot(
+            double x, double y, double z, float yaw, float pitch,
+            String gameMode, boolean mayfly, boolean flying, boolean invuln,
+            int selectedSlot, String dimension) {
+    }
+
     @Override
     public UndoSnapshotJournal.PlayerSnapshot capturePlayerSnapshot() {
         Minecraft mc = safeMinecraft();
-        if (mc == null || mc.player == null) {
+        if (mc == null) {
             return new UndoSnapshotJournal.PlayerSnapshot(
                     0, 64, 0, 0, 0, "CREATIVE", true, false, true, 0, "FIRST_PERSON", 70, true, 1.0);
         }
-        LocalPlayer clientPlayer = mc.player;
-        String gameMode = "CREATIVE";
-        boolean mayfly = clientPlayer.getAbilities().mayfly;
-        boolean flying = clientPlayer.getAbilities().flying;
-        boolean invuln = clientPlayer.getAbilities().invulnerable;
-        int selectedSlot = clientPlayer.getInventory().getSelectedSlot();
-        IntegratedServer server = mc.getSingleplayerServer();
-        if (server != null) {
-            ServerPlayer sp = primaryServerPlayer(server);
-            if (sp != null) {
-                gameMode = sp.gameMode.getGameModeForPlayer().name();
-                Abilities ab = sp.getAbilities();
-                mayfly = ab.mayfly;
-                flying = ab.flying;
-                invuln = ab.invulnerable;
-                selectedSlot = sp.getInventory().getSelectedSlot();
+        ClientCameraSnapshot clientSnap = runOnClientSync(mc, () -> {
+            LocalPlayer cp = mc.player;
+            String camType = mc.options != null ? mc.options.getCameraType().name() : "FIRST_PERSON";
+            int fov = mc.options != null ? mc.options.fov().get() : 70;
+            boolean bob = mc.options == null || mc.options.bobView().get();
+            double fovScale = mc.options != null ? mc.options.fovEffectScale().get() : 1.0;
+            String dim = mc.level != null ? mc.level.dimension().identifier().toString() : "minecraft:overworld";
+            if (cp == null) {
+                return new ClientCameraSnapshot(camType, fov, bob, fovScale, 0, 64, 0, 0, 0, 0, dim);
             }
+            return new ClientCameraSnapshot(
+                    camType, fov, bob, fovScale,
+                    cp.getX(), cp.getY(), cp.getZ(), cp.getYRot(), cp.getXRot(),
+                    cp.getInventory().getSelectedSlot(), dim);
+        });
+        IntegratedServer server = mc.getSingleplayerServer();
+        ServerPlayerSnapshot serverSnap = null;
+        if (server != null) {
+            serverSnap = runOnServerSync(server, () -> {
+                ServerPlayer sp = primaryServerPlayer(server);
+                if (sp == null) {
+                    return null;
+                }
+                Abilities ab = sp.getAbilities();
+                String dim = sp.level().dimension().identifier().toString();
+                return new ServerPlayerSnapshot(
+                        sp.getX(), sp.getY(), sp.getZ(), sp.getYRot(), sp.getXRot(),
+                        sp.gameMode.getGameModeForPlayer().name(),
+                        ab.mayfly, ab.flying, ab.invulnerable,
+                        sp.getInventory().getSelectedSlot(), dim);
+            });
         }
-        String dim = (mc.level != null) ? mc.level.dimension().identifier().toString() : "minecraft:overworld";
+        if (serverSnap != null) {
+            return new UndoSnapshotJournal.PlayerSnapshot(
+                    serverSnap.x(), serverSnap.y(), serverSnap.z(), serverSnap.yaw(), serverSnap.pitch(),
+                    serverSnap.gameMode(), serverSnap.mayfly(), serverSnap.flying(), serverSnap.invuln(),
+                    serverSnap.selectedSlot(),
+                    clientSnap.cameraType(), clientSnap.fov(), clientSnap.bobView(), clientSnap.fovEffectScale(),
+                    serverSnap.dimension());
+        }
         return new UndoSnapshotJournal.PlayerSnapshot(
-                clientPlayer.getX(),
-                clientPlayer.getY(),
-                clientPlayer.getZ(),
-                clientPlayer.getYRot(),
-                clientPlayer.getXRot(),
-                gameMode,
-                mayfly,
-                flying,
-                invuln,
-                selectedSlot,
-                mc.options.getCameraType().name(),
-                mc.options.fov().get(),
-                mc.options.bobView().get(),
-                mc.options.fovEffectScale().get(),
-                dim);
+                clientSnap.x(), clientSnap.y(), clientSnap.z(), clientSnap.yaw(), clientSnap.pitch(),
+                "CREATIVE", true, false, true, clientSnap.selectedSlot(),
+                clientSnap.cameraType(), clientSnap.fov(), clientSnap.bobView(), clientSnap.fovEffectScale(),
+                clientSnap.dimension());
     }
 
     @Override
@@ -154,25 +176,50 @@ public final class MinecraftWorldAuthorityAdapter implements WorldPuppetControll
 
     @Override
     public String captureInventorySlot(int slot) {
+        return captureInventorySlotSnapshot(slot).itemSpec();
+    }
+
+    @Override
+    public UndoSnapshotJournal.InventorySlotSnapshot captureInventorySlotSnapshot(int slot) {
         IntegratedServer server = requireServer();
         return runOnServerSync(server, () -> {
             ServerPlayer sp = primaryServerPlayer(server);
-            if (sp == null) {
-                return "minecraft:air";
+            if (sp == null || slot < 0 || slot >= sp.getInventory().getContainerSize()) {
+                return new UndoSnapshotJournal.InventorySlotSnapshot(slot, "minecraft:air", ItemStack.EMPTY);
             }
             ItemStack stack = sp.getInventory().getItem(slot);
             if (stack.isEmpty()) {
-                return "minecraft:air";
+                return new UndoSnapshotJournal.InventorySlotSnapshot(slot, "minecraft:air", ItemStack.EMPTY);
             }
             Identifier key = BuiltInRegistries.ITEM.getKey(stack.getItem());
-            return key + "#" + stack.getCount();
+            return new UndoSnapshotJournal.InventorySlotSnapshot(
+                    slot, key + "#" + stack.getCount(), stack.copy());
+        });
+    }
+
+    void restoreInventorySlotSnapshotAuthoritative(UndoSnapshotJournal.InventorySlotSnapshot snapshot) {
+        IntegratedServer server = requireServer();
+        runOnServerSync(server, () -> {
+            ServerPlayer sp = primaryServerPlayer(server);
+            int slot = snapshot.slot();
+            if (sp != null && slot >= 0 && slot < sp.getInventory().getContainerSize()) {
+                ItemStack toRestore = snapshot.nativeStack() instanceof ItemStack nativeCopy
+                        ? nativeCopy.copy()
+                        : parseItemStack(snapshot.itemSpec());
+                sp.getInventory().setItem(slot, toRestore);
+                sp.inventoryMenu.broadcastChanges();
+            }
+            return null;
         });
     }
 
     @Override
     public int selectedHotbarSlot() {
         Minecraft mc = safeMinecraft();
-        return mc != null && mc.player != null ? mc.player.getInventory().getSelectedSlot() : 0;
+        if (mc == null) {
+            return 0;
+        }
+        return runOnClientSync(mc, () -> mc.player != null ? mc.player.getInventory().getSelectedSlot() : 0);
     }
 
     @Override
@@ -189,7 +236,7 @@ public final class MinecraftWorldAuthorityAdapter implements WorldPuppetControll
             }
             if (pose.cameraType() != null && !pose.cameraType().isBlank()) {
                 try {
-                    mc.options.setCameraType(CameraType.valueOf(pose.cameraType().trim().toUpperCase()));
+                    mc.options.setCameraType(CameraType.valueOf(pose.cameraType().trim().toUpperCase(Locale.ROOT)));
                 } catch (IllegalArgumentException _) {
                     // Ignore invalid perspective name
                 }
@@ -275,10 +322,30 @@ public final class MinecraftWorldAuthorityAdapter implements WorldPuppetControll
     }
 
     @Override
+    public UndoSnapshotJournal.StatusEffectsSnapshot captureStatusEffectsSnapshot() {
+        IntegratedServer server = requireServer();
+        return runOnServerSync(server, () -> {
+            ServerPlayer sp = primaryServerPlayer(server);
+            return new UndoSnapshotJournal.StatusEffectsSnapshot(
+                    MinecraftScenarioHelper.captureActiveEffectIds(sp),
+                    MinecraftScenarioHelper.captureActiveEffectInstances(sp));
+        });
+    }
+
+    @Override
     public void applyStatusEffects(List<String> effectIds) {
         IntegratedServer server = requireServer();
         runOnServerSync(server, () -> {
             MinecraftScenarioHelper.replaceStatusEffects(primaryServerPlayer(server), effectIds);
+            return null;
+        });
+    }
+
+    @Override
+    public void restoreStatusEffectsSnapshot(UndoSnapshotJournal.StatusEffectsSnapshot snapshot) {
+        IntegratedServer server = requireServer();
+        runOnServerSync(server, () -> {
+            MinecraftScenarioHelper.restoreStatusEffectSnapshot(primaryServerPlayer(server), snapshot);
             return null;
         });
     }
@@ -295,7 +362,7 @@ public final class MinecraftWorldAuthorityAdapter implements WorldPuppetControll
             }
             if (weather != null && !weather.isBlank()) {
                 server.getGameRules().set(GameRules.ADVANCE_WEATHER, false, server);
-                String w = weather.trim().toLowerCase();
+                String w = weather.trim().toLowerCase(Locale.ROOT);
                 if ("clear".equals(w) || "rain".equals(w) || "thunder".equals(w)) {
                     server.getCommands().performPrefixedCommand(stack, "weather " + w + " 1000000");
                     MinecraftScenarioHelper.syncWeatherLevelsImmediately(
@@ -420,9 +487,16 @@ public final class MinecraftWorldAuthorityAdapter implements WorldPuppetControll
 
     @Override
     public void setChunkForced(int chunkX, int chunkZ, boolean forced) {
+        setChunkForced(null, chunkX, chunkZ, forced);
+    }
+
+    @Override
+    public void setChunkForced(String dimension, int chunkX, int chunkZ, boolean forced) {
         IntegratedServer server = requireServer();
         runOnServerSync(server, () -> {
-            activeServerLevel(server).setChunkForced(chunkX, chunkZ, forced);
+            ServerLevel level = MinecraftScenarioHelper.resolveDimensionLevel(
+                    server, dimension, activeServerLevel(server));
+            level.setChunkForced(chunkX, chunkZ, forced);
             return null;
         });
     }
@@ -500,6 +574,17 @@ public final class MinecraftWorldAuthorityAdapter implements WorldPuppetControll
             throw new IllegalStateException("Singleplayer IntegratedServer is not running");
         }
         return server;
+    }
+
+    static <T> T runOnClientSync(Minecraft mc, Supplier<T> task) {
+        if (mc.isSameThread()) {
+            return task.get();
+        }
+        try {
+            return mc.submit(task).get(SERVER_DISPATCH_TIMEOUT_SECONDS, TimeUnit.SECONDS);
+        } catch (Exception e) {
+            throw new IllegalStateException("Client-thread puppet task failed", e);
+        }
     }
 
     static <T> T runOnServerSync(IntegratedServer server, Supplier<T> task) {

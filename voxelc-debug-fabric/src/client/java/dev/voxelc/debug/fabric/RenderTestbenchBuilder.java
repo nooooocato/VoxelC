@@ -157,8 +157,9 @@ public final class RenderTestbenchBuilder {
                         bp.blockSpec(),
                         bp.updateNeighbors());
                 if (!res.ok()) {
+                    puppet.rollbackAll();
                     return new BuildResult(false, res.message(), originX, originY, originZ,
-                            placedBlocks, spawnedEntities, bookmarks);
+                            0, 0, List.of());
                 }
                 placedBlocks++;
             }
@@ -169,9 +170,13 @@ public final class RenderTestbenchBuilder {
                         originY + ep.dy(),
                         originZ + ep.dz(),
                         ep.noAi());
-                if (res.ok()) {
-                    spawnedEntities++;
+                if (!res.ok()) {
+                    puppet.rollbackAll();
+                    return new BuildResult(false,
+                            "Failed spawning testbench entity " + ep.entityId() + ": " + res.message(),
+                            originX, originY, originZ, 0, 0, List.of());
                 }
+                spawnedEntities++;
             }
             PoseLockState.PoseSpec pose = new PoseLockState.PoseSpec(
                     originX + station.camDx(),

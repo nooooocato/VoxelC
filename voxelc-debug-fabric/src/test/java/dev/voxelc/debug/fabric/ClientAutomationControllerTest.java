@@ -88,6 +88,48 @@ class ClientAutomationControllerTest {
             String unknown = controller.executeAsync("unknownOp", "{}", 1_000L).get(1, TimeUnit.SECONDS);
             assertFalse(JsonParser.parseString(unknown).getAsJsonObject().get("ok").getAsBoolean());
 
+            // testbench status must report status WITHOUT building a testbench
+            String tbStatusRaw = controller.executeAsync(
+                    AutomationHostBridge.ACTION_TESTBENCH, "{\"action\":\"status\"}", 1_000L).get(1, TimeUnit.SECONDS);
+            JsonObject tbStatus = JsonParser.parseString(tbStatusRaw).getAsJsonObject();
+            assertTrue(tbStatus.get("ok").getAsBoolean());
+            assertEquals("status", tbStatus.get("action").getAsString());
+            assertEquals(0, tbStatus.get("trackedBlocks").getAsInt());
+
+            // Unknown testbench action must fail instead of falling through to build
+            String tbUnknownRaw = controller.executeAsync(
+                    AutomationHostBridge.ACTION_TESTBENCH, "{\"action\":\"explode\"}", 1_000L).get(1, TimeUnit.SECONDS);
+            JsonObject tbUnknown = JsonParser.parseString(tbUnknownRaw).getAsJsonObject();
+            assertFalse(tbUnknown.get("ok").getAsBoolean());
+            assertEquals("UNKNOWN_TESTBENCH_ACTION", tbUnknown.get("errorCode").getAsString());
+
+            // Malformed world-action missing required keys returns INVALID_REQUEST instead of NPE
+            String badWorldRaw = controller.executeAsync(
+                    AutomationHostBridge.ACTION_WORLD_ACTION, "{\"type\":\"placeBlock\",\"x\":1}", 1_000L)
+                    .get(1, TimeUnit.SECONDS);
+            JsonObject badWorld = JsonParser.parseString(badWorldRaw).getAsJsonObject();
+            assertFalse(badWorld.get("ok").getAsBoolean());
+            assertEquals("INVALID_REQUEST", badWorld.get("errorCode").getAsString());
+
+            // Malformed JSON body returns INVALID_REQUEST
+            String badJsonRaw = controller.executeAsync(
+                    AutomationHostBridge.ACTION_POSE, "{not-valid-json", 1_000L).get(1, TimeUnit.SECONDS);
+            JsonObject badJson = JsonParser.parseString(badJsonRaw).getAsJsonObject();
+            assertFalse(badJson.get("ok").getAsBoolean());
+            assertEquals("INVALID_REQUEST", badJson.get("errorCode").getAsString());
+
+            // Repro outputPath confinement rejects traversal and non-.voxelc-repro files
+            Path allowedReproDir = gameDir.resolve("build/repro-bundles").toAbsolutePath().normalize();
+            Path validOut = dev.voxelc.debug.fabric.repro.ClientReproExportService.resolveSafeOutputPath(
+                    allowedReproDir, "sub/case1.voxelc-repro", "case1");
+            assertTrue(validOut.startsWith(allowedReproDir));
+            org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException.class, () ->
+                    dev.voxelc.debug.fabric.repro.ClientReproExportService.resolveSafeOutputPath(
+                            allowedReproDir, "../escape.voxelc-repro", "escape"));
+            org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException.class, () ->
+                    dev.voxelc.debug.fabric.repro.ClientReproExportService.resolveSafeOutputPath(
+                            allowedReproDir, "bad.txt", "bad"));
+
             // AutoTestWorldCreator returns false safely on null Minecraft instance
             assertFalse(AutoTestWorldCreator.tryCreateIfMissing(null, bootCfg, "voxelc_autotest"));
             AutoTestWorldCreator.stabilizeServerEnvironment(null);

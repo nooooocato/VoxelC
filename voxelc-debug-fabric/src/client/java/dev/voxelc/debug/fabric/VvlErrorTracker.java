@@ -27,9 +27,14 @@ import java.util.List;
 public final class VvlErrorTracker implements AutoCloseable {
 
     private static final int MAX_RECENT_ERRORS = 32;
+    private static final int MAX_RETAINED_ERRORS = 512;
 
     private final Path latestLogPath;
-    private final List<String> allCapturedErrors = new ArrayList<>();
+    private final Object errorLock = new Object();
+    private final Object logReadLock = new Object();
+    private final List<String> retainedErrors = new ArrayList<>();
+    private int totalErrorCount;
+    private int retainedBaseIndex;
     private long logByteOffset;
     private String partialLine = "";
 
@@ -102,7 +107,7 @@ public final class VvlErrorTracker implements AutoCloseable {
      *
      * @param message raw validation or exception line
      */
-    public synchronized void recordValidationMessage(String message) {
+    public void recordValidationMessage(String message) {
         if (message == null) {
             return;
         }
@@ -110,91 +115,119 @@ public final class VvlErrorTracker implements AutoCloseable {
         if (trimmed.isEmpty()) {
             return;
         }
-        if (!allCapturedErrors.isEmpty()) {
-            String last = allCapturedErrors.getLast();
-            if (last.equals(trimmed) || last.contains(trimmed) || trimmed.contains(last)) {
-                return;
+        synchronized (errorLock) {
+            if (!retainedErrors.isEmpty()) {
+                String last = retainedErrors.getLast();
+                if (last.equals(trimmed) || last.contains(trimmed) || trimmed.contains(last)) {
+                    return;
+                }
+            }
+            retainedErrors.add(trimmed);
+            totalErrorCount++;
+            if (retainedErrors.size() > MAX_RETAINED_ERRORS) {
+                int drop = retainedErrors.size() - MAX_RETAINED_ERRORS;
+                retainedErrors.subList(0, drop).clear();
+                retainedBaseIndex += drop;
             }
         }
-        allCapturedErrors.add(trimmed);
     }
 
     /**
      * Incrementally scans any newly appended bytes in {@code logs/latest.log} for Vulkan validation
      * errors ({@code VUID-}, {@code Validation Error:}) or fatal VoxelC render failures.
+     *
+     * <p>Disk I/O runs under a dedicated {@code logReadLock} so it never blocks the native Vulkan
+     * debug messenger callback on {@code errorLock}.
      */
-    public synchronized void pollLogFile() {
+    public void pollLogFile() {
         if (latestLogPath == null || !Files.isRegularFile(latestLogPath)) {
             return;
         }
-        try (RandomAccessFile raf = new RandomAccessFile(latestLogPath.toFile(), "r")) {
-            long len = raf.length();
-            if (len < logByteOffset) {
-                logByteOffset = 0L;
-                partialLine = "";
+        List<String> matchedLines = null;
+        synchronized (logReadLock) {
+            try (RandomAccessFile raf = new RandomAccessFile(latestLogPath.toFile(), "r")) {
+                long len = raf.length();
+                if (len < logByteOffset) {
+                    logByteOffset = 0L;
+                    partialLine = "";
+                }
+                if (len == logByteOffset) {
+                    return;
+                }
+                long toRead = Math.min(len - logByteOffset, 4L * 1024L * 1024L);
+                raf.seek(logByteOffset);
+                byte[] chunk = new byte[(int) toRead];
+                int actual = raf.read(chunk);
+                if (actual <= 0) {
+                    return;
+                }
+                logByteOffset += actual;
+                String text = partialLine + new String(chunk, 0, actual, StandardCharsets.UTF_8);
+                int start = 0;
+                int nl;
+                while ((nl = text.indexOf('\n', start)) >= 0) {
+                    String line = text.substring(start, nl).stripTrailing();
+                    if (isValidationLine(line)) {
+                        if (matchedLines == null) {
+                            matchedLines = new ArrayList<>();
+                        }
+                        matchedLines.add(line);
+                    }
+                    start = nl + 1;
+                }
+                partialLine = start < text.length() ? text.substring(start) : "";
+            } catch (IOException _) {
+                // Non-fatal if log file is rotated mid-read
             }
-            if (len == logByteOffset) {
-                return;
+        }
+        if (matchedLines != null) {
+            for (String line : matchedLines) {
+                recordValidationMessage(line);
             }
-            long toRead = Math.min(len - logByteOffset, 4L * 1024L * 1024L);
-            raf.seek(logByteOffset);
-            byte[] chunk = new byte[(int) toRead];
-            int actual = raf.read(chunk);
-            if (actual <= 0) {
-                return;
-            }
-            logByteOffset += actual;
-            String text = partialLine + new String(chunk, 0, actual, StandardCharsets.UTF_8);
-            int start = 0;
-            int nl;
-            while ((nl = text.indexOf('\n', start)) >= 0) {
-                String line = text.substring(start, nl).stripTrailing();
-                inspectLogLine(line);
-                start = nl + 1;
-            }
-            partialLine = start < text.length() ? text.substring(start) : "";
-        } catch (IOException _) {
-            // Non-fatal if log file is rotated mid-read
         }
     }
 
-    private void inspectLogLine(String line) {
-        if (line.isEmpty()) {
-            return;
-        }
-        if (line.contains("Validation Error:")
-                || line.contains("VUID-")
-                || line.contains("VK_ERROR_DEVICE_LOST")
-                || line.contains("VoxelC fatal render failure")) {
-            recordValidationMessage(line);
-        }
+    private static boolean isValidationLine(String line) {
+        return !line.isEmpty()
+                && (line.contains("Validation Error:")
+                        || line.contains("VUID-")
+                        || line.contains("VK_ERROR_DEVICE_LOST")
+                        || line.contains("VoxelC fatal render failure"));
     }
 
     /** @return cumulative count of unique VVL / fatal render errors captured since startup. */
-    public synchronized int totalErrorCount() {
-        return allCapturedErrors.size();
+    public int totalErrorCount() {
+        synchronized (errorLock) {
+            return totalErrorCount;
+        }
     }
 
     /** @return up to the most recent {@value #MAX_RECENT_ERRORS} captured error lines. */
-    public synchronized List<String> recentErrors() {
-        int size = allCapturedErrors.size();
-        int from = Math.max(0, size - MAX_RECENT_ERRORS);
-        return List.copyOf(allCapturedErrors.subList(from, size));
+    public List<String> recentErrors() {
+        synchronized (errorLock) {
+            int size = retainedErrors.size();
+            int from = Math.max(0, size - MAX_RECENT_ERRORS);
+            return List.copyOf(retainedErrors.subList(from, size));
+        }
     }
 
     /**
-     * Returns all errors captured after {@code checkpointCount}.
+     * Returns all retained errors captured after {@code checkpointCount}.
      *
      * @param checkpointCount previous {@link #totalErrorCount()} snapshot
      * @return newly captured error lines (empty if none)
      */
-    public synchronized List<String> errorsSince(int checkpointCount) {
-        int size = allCapturedErrors.size();
-        int clamped = Math.max(0, Math.min(checkpointCount, size));
-        if (clamped >= size) {
-            return List.of();
+    public List<String> errorsSince(int checkpointCount) {
+        synchronized (errorLock) {
+            if (checkpointCount >= totalErrorCount) {
+                return List.of();
+            }
+            int relStart = Math.max(0, checkpointCount - retainedBaseIndex);
+            if (relStart >= retainedErrors.size()) {
+                return List.of();
+            }
+            return List.copyOf(retainedErrors.subList(relStart, retainedErrors.size()));
         }
-        return List.copyOf(allCapturedErrors.subList(clamped, size));
     }
 
     @Override

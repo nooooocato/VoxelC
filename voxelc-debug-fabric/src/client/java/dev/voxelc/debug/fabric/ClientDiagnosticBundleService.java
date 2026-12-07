@@ -78,8 +78,11 @@ final class ClientDiagnosticBundleService {
                         .thenComposeAsync(summarySnap -> runCenterXRayAsync()
                                 .thenApplyAsync(xrayJson -> writeBundle(
                                         label, statusJson, profileBatch.snapshots(),
-                                        summarySnap, xrayJson, vvlCheckpoint))))
-                .exceptionally(ex -> errorJson("DIAGNOSE_FAILED", ex.getMessage()));
+                                        summarySnap, xrayJson, vvlCheckpoint),
+                                        ClientCaptureService.IO_EXECUTOR),
+                                ClientCaptureService.IO_EXECUTOR),
+                        ClientCaptureService.IO_EXECUTOR)
+                .exceptionally(ex -> errorJson("DIAGNOSE_FAILED", ClientCaptureService.unwrapMessage(ex)));
     }
 
     private CompletableFuture<String> runCenterXRayAsync() {

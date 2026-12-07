@@ -136,4 +136,48 @@ class UndoSnapshotJournalTest {
         assertFalse(second.restoredPlayer());
         assertTrue(ops.isEmpty());
     }
+
+    @Test
+    void preservesDimensionScopedChunksNativeInventoryAndNativeStatusEffects() {
+        UndoSnapshotJournal journal = new UndoSnapshotJournal();
+        Object fakeNativeStack = new Object();
+        Object fakeNativeEffect = new Object();
+
+        journal.captureInventorySlotIfAbsent(
+                new UndoSnapshotJournal.InventorySlotSnapshot(3, "minecraft:netherite_sword#1", fakeNativeStack));
+        journal.captureStatusEffectsIfAbsent(
+                new UndoSnapshotJournal.StatusEffectsSnapshot(List.of("minecraft:haste"), List.of(fakeNativeEffect)));
+        journal.recordForcedChunk("minecraft:the_nether", 2, -4);
+        journal.recordForcedChunk("minecraft:overworld", 2, -4);
+
+        List<String> unforcedDims = new ArrayList<>();
+        Object[] restoredStack = new Object[1];
+        List<Object> restoredEffects = new ArrayList<>();
+
+        UndoSnapshotJournal.RollbackApplier applier = new UndoSnapshotJournal.RollbackApplier() {
+            @Override public void clearFluidBlock(int x, int y, int z) { }
+            @Override public void restoreBlock(UndoSnapshotJournal.BlockSnapshot snapshot) { }
+            @Override public void removeSpawnedEntity(UUID entityUuid) { }
+            @Override public void restoreInventorySlot(int slot, String itemSpec) { }
+            @Override public void restoreInventorySlot(UndoSnapshotJournal.InventorySlotSnapshot snapshot) {
+                restoredStack[0] = snapshot.nativeStack();
+            }
+            @Override public void restorePlayer(UndoSnapshotJournal.PlayerSnapshot player) { }
+            @Override public void restoreWorldEnv(UndoSnapshotJournal.WorldEnvSnapshot env) { }
+            @Override public void restoreConfigOverrides(Map<String, Object> originals) { }
+            @Override public void unforceChunk(int chunkX, int chunkZ) { }
+            @Override public void unforceChunk(String dimension, int chunkX, int chunkZ) {
+                unforcedDims.add(dimension + ":" + chunkX + "," + chunkZ);
+            }
+            @Override public void restoreStatusEffectsSnapshot(UndoSnapshotJournal.StatusEffectsSnapshot snapshot) {
+                restoredEffects.addAll(snapshot.nativeEffects());
+            }
+        };
+
+        UndoSnapshotJournal.RollbackSummary summary = journal.rollback(applier);
+        assertEquals(2, summary.unforcedChunks());
+        assertEquals(List.of("minecraft:the_nether:2,-4", "minecraft:overworld:2,-4"), unforcedDims);
+        assertEquals(fakeNativeStack, restoredStack[0]);
+        assertEquals(List.of(fakeNativeEffect), restoredEffects);
+    }
 }

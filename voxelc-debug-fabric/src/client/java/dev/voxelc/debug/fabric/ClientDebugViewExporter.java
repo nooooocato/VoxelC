@@ -132,10 +132,11 @@ final class ClientDebugViewExporter {
         }
 
         return chain
-                .whenCompleteAsync((_, _) -> restoreMode(prevMode))
+                .whenCompleteAsync((_, _) -> restoreMode(prevMode), ClientCaptureService.IO_EXECUTOR)
                 .thenApplyAsync(_ -> writeViewArtifacts(
-                        label, includeHand, roi, zoom, withRuler, modes, captured, vvlCheckpoint))
-                .exceptionally(ex -> errorJson("VIEW_EXPORT_FAILED", ex.getMessage()));
+                        label, includeHand, roi, zoom, withRuler, modes, captured, vvlCheckpoint),
+                        ClientCaptureService.IO_EXECUTOR)
+                .exceptionally(ex -> errorJson("VIEW_EXPORT_FAILED", ClientCaptureService.unwrapMessage(ex)));
     }
 
     private CompletableFuture<Void> switchModeAndSettleAsync(DebugViewMode mode) {

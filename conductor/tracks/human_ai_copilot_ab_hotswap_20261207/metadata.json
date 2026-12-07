@@ -1,0 +1,8 @@
+{
+  "track_id": "human_ai_copilot_ab_hotswap_20261207",
+  "type": "feature",
+  "status": "new",
+  "created_at": "2026-12-07T16:50:00+08:00",
+  "updated_at": "2026-12-07T16:50:00+08:00",
+  "description": "Priority 0.5 Human-AI Co-Pilot Protocol (default AUTOPILOT, in-game ADVISOR clickable proposal queue with UndoSnapshotJournal revert, OBSERVER 403 read-only lock, and one-command /voxelc pin Case Card), Persistent Tri-Dimensional A/B Experiment Harness (9-sample zero-copy Perf + live Driver ISA + Signed Visual Diff under build/reports/ab-experiments/<id>/ with read-only Web Inspector wipe-slider viewer), and 3-Zone Guarded JBR 25 DCEVM Java Hot-Swap (reload-java via JDK 25 Class-File API safety classifier) + opt-in Slang file watcher."
+}

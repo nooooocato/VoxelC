@@ -186,6 +186,29 @@
       <pre id="crosshair-output" class="console-out">Click "Inspect Now" to inspect the crosshair block, fluid, light, or entity.</pre>
     </section>
 
+    <section class="card" id="debug-harness-card">
+      <div class="card-head">
+        <h2>Closed-Loop Debug Harness</h2>
+        <div class="mini-actions">
+          <select id="harness-scenario-select" aria-label="Scenario Preset">
+            <option value="overworld_noon">overworld_noon</option>
+            <option value="overworld_midnight">overworld_midnight</option>
+            <option value="underwater_ocean">underwater_ocean</option>
+            <option value="swamp_tint">swamp_tint</option>
+            <option value="snowy_rain">snowy_rain</option>
+            <option value="thunderstorm">thunderstorm</option>
+            <option value="nether_fog">nether_fog</option>
+            <option value="end_void">end_void</option>
+          </select>
+          <button type="button" id="harness-apply-scenario-btn">Apply Scenario</button>
+          <button type="button" id="harness-testbench-btn">Build Testbench</button>
+          <button type="button" id="harness-capture-btn">Stage Capture</button>
+          <button type="button" id="harness-rollback-btn">Rollback</button>
+        </div>
+      </div>
+      <pre id="debug-harness-output" class="console-out">Dev-only debug harness actions (requires voxelc-debug-fabric loaded).</pre>
+    </section>
+
     <section class="card">
       <div class="card-head">
         <h2>Hardware &amp; Adaptive Solver</h2>

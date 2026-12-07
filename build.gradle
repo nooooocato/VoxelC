@@ -228,6 +228,15 @@ def liveGpuTask = tasks.register('liveGpuCheck', Exec) {
     args liveGpuScript, liveGpuPort, liveGpuOut
 }
 
+def debugCliScript = rootProject.file('tools/VoxelCDebugCli.java').absolutePath
+def debugCliArgs = providers.gradleProperty('cliArgs').getOrElse('--help')
+def debugCliTask = tasks.register('voxelcDebugCli', Exec) {
+    group = 'verification'
+    description = 'Runs tools/VoxelCDebugCli.java (pass -PcliArgs="status" or invoke java tools/VoxelCDebugCli.java directly).'
+    outputs.upToDateWhen { false }
+    args([debugCliScript] + debugCliArgs.trim().split('\\s+').toList())
+}
+
 project(':voxelc-api').plugins.withType(JavaPlugin).configureEach {
     def javaExe = project(':voxelc-api').extensions.getByType(JavaToolchainService)
             .launcherFor { languageVersion = JavaLanguageVersion.of(25) }
@@ -236,6 +245,9 @@ project(':voxelc-api').plugins.withType(JavaPlugin).configureEach {
         doFirst { executable = javaExe.get() }
     }
     liveGpuTask.configure {
+        doFirst { executable = javaExe.get() }
+    }
+    debugCliTask.configure {
         doFirst { executable = javaExe.get() }
     }
 }

@@ -1,5 +1,6 @@
 import {drawTimelineChart, renderPassBreakdown} from './charts.js';
 import {escHtml, initGpuProfiler, refreshGpuProfiler, renderCompileConfigSummary, updateGpuProfilerMetrics} from './gpu_profiler.js';
+import {initDebugHarness} from './debug_harness.js';
 
 let pollTimerId = null;
 let pollIntervalMs = 500;
@@ -678,6 +679,7 @@ function initInspector() {
   }
 
   initGpuProfiler();
+  initDebugHarness();
   loadConfig();
   pollMetrics();
   restartPollTimer();

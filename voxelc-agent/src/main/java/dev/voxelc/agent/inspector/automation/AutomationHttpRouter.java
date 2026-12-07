@@ -1,4 +1,4 @@
-package dev.voxelc.agent.inspector;
+package dev.voxelc.agent.inspector.automation;
 
 import com.sun.net.httpserver.HttpExchange;
 import dev.voxelc.api.DiagnosticsSpi;
@@ -11,20 +11,24 @@ import java.nio.charset.StandardCharsets;
 import java.util.concurrent.TimeUnit;
 
 /**
- * Modular HTTP route handler for {@code /api/automation/*} endpoints backed by
- * {@link DiagnosticsSpi#automationHostBridge()}.
+ * Modular async HTTP route handler for {@code /api/automation/*}, {@code /api/capture/*}, and
+ * {@code /api/inspect/pixel} endpoints backed by {@link DiagnosticsSpi#automationHostBridge()}.
+ *
+ * <p>Executes on {@code WebInspectorServer}'s virtual-thread executor with route-scoped 256 KiB
+ * body caps and 45–60s async timeouts without blocking the client render thread.
  */
-final class AutomationHttpRouter {
+public final class AutomationHttpRouter {
 
     /** Route-scoped body size cap for automation POST payloads (256 KiB). */
-    static final int MAX_AUTOMATION_BODY_BYTES = 262_144;
+    public static final int MAX_AUTOMATION_BODY_BYTES = 262_144;
     /** Default async execution timeout for automation routes (45 seconds). */
-    static final long DEFAULT_AUTOMATION_TIMEOUT_MS = 45_000L;
+    public static final long DEFAULT_AUTOMATION_TIMEOUT_MS = 45_000L;
 
     private AutomationHttpRouter() {
     }
 
-    static boolean tryHandle(HttpExchange ex, String path, String method) throws Exception {
+    /** Attempts to handle an automation, capture, or pixel-inspect HTTP route. */
+    public static boolean tryHandle(HttpExchange ex, String path, String method) throws Exception {
         return switch (path) {
             case "/api/automation/status" -> {
                 handleStatus(ex, method);

@@ -75,10 +75,10 @@
 ## Phase 5: 智能裁剪/脱敏 `.voxelc-repro` 无头复现包、Web Inspector 路由、开箱即用 `VoxelCDebugCli` 与项目调试 Skill
 *Goal: 在 `voxelc-debug-core` + `voxelc-debug-fabric` 打通 2 秒级 `gpuSmoke` 确定性无头复现包导出与回放，挂载放开超时/体积限制的异步 Web Inspector 路由，交付具备 `wait-ready`/`restart`/`shutdown`/`scenario`/VVL 断言/Java 脏检测的一行命令 `tools/VoxelCDebugCli.java` 与 `.agents/skills/voxelc-render-debug/SKILL.md`，完成真机全链路验收。*
 
-- [~] Task: 实现 `.voxelc-repro` 紧凑重映射打包器（`SCRUBBED_CI` 主路径 + 安全 `LOCAL_EXACT` 可选路径）与 `HeadlessReproRunner`
-  - [ ] 编写失败单测与 `@Tag("gpu")` 集成测试（`ReproBundlePackagerAndScrubberTest`、`HeadlessReproRunnerGpuTest`）：验证活跃 `ownerSlot` / 材质 / 变体 / 掩码紧凑重映射索引一致性、Hi-Z 初始态确定性（`hiZMode=0` 或 2 帧预热/快照）、`SCRUBBED_CI` 100% 擦除专有纹素并保留 1-bit `CutoutAlphaMask` 与半透明 alpha、禁止对非 `TRANSFER_SRC` Renderpearl 贴图做非法直拷、并在真 GPU + VVL 下 `< 2s` 完成无头回放与断言
-  - [ ] 在 `dev.voxelc.debug.core.repro` 与 `dev.voxelc.debug.fabric` 实现 `ReproBundleWriter`、`ProprietaryTextureScrubber`、`SafeLocalTextureExporter`（CPU 资产/采样中转）与 `HeadlessReproRunner`
-- [ ] Task: 模块化挂载异步 `WebInspectorServer` 自动化路由并实现开箱即用 CLI `tools/VoxelCDebugCli.java`
+- [x] Task: 实现 `.voxelc-repro` 紧凑重映射打包器（`SCRUBBED_CI` 主路径 + 安全 `LOCAL_EXACT` 可选路径）与 `HeadlessReproRunner` bf8a5c6
+  - [x] 编写失败单测与 `@Tag("gpu")` 集成测试（`ReproBundlePackagerAndScrubberTest`、`HeadlessReproRunnerGpuTest`）：验证活跃 `ownerSlot` / 材质 / 变体 / 掩码紧凑重映射索引一致性、Hi-Z 初始态确定性（`hiZMode=0` 或 2 帧预热/快照）、`SCRUBBED_CI` 100% 擦除专有纹素并保留 1-bit `CutoutAlphaMask` 与半透明 alpha、禁止对非 `TRANSFER_SRC` Renderpearl 贴图做非法直拷、并在真 GPU + VVL 下 `< 2s` 完成无头回放与断言
+  - [x] 在 `dev.voxelc.debug.core.repro` 与 `dev.voxelc.debug.fabric` 实现 `ReproBundleWriter`、`ProprietaryTextureScrubber`、`SafeLocalTextureExporter`（CPU 资产/采样中转）与 `HeadlessReproRunner`
+- [~] Task: 模块化挂载异步 `WebInspectorServer` 自动化路由并实现开箱即用 CLI `tools/VoxelCDebugCli.java`
   - [ ] 编写失败集成测试（`AutomationHttpEndpointsTest`、`VoxelCDebugCliScriptTest`）：验证全部 `/api/automation/*`、`/api/capture/*`、`/api/inspect/pixel` 路由的 `Host`/`Origin` 守卫、256 KiB 请求体与 30–60s 异步超时策略（不阻塞渲染线程）；测试 `VoxelCDebugCli.java` 自动读取 `instance.json` 端口、`[STALE_JAVA_RUNTIME]` 脏源码警告、增量 VVL 日志断言非零退出、以及 `wait-ready`、`status`、`shutdown`、`restart`、`reload`、`goto`、`scenario`、`testbench`、`compare`、`capture`、`xray`、`trace`、`export-repro`、`--help` 全子命令
   - [ ] 在 `dev.voxelc.agent.inspector.automation` 实现模块化路由处理器挂载至 `WebInspectorServer`（同步在 Web 面板补充轻量抓帧/书签/情景操控入口），编写 `tools/VoxelCDebugCli.java`（支持直接 `java` / 缓存 class 秒级运行，避免每次走 Gradle 配置开销）并在根 `build.gradle` 注册便捷包装任务
 - [ ] Task: 交付项目调试 Skill、更新 `.gitignore` 与极简 `AGENTS.md` 入口，完成全量门禁与真机无人值守闭环验收

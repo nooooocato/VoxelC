@@ -2,6 +2,7 @@ package dev.voxelc.agent.inspector;
 
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
+import dev.voxelc.agent.inspector.automation.AutomationHttpRouter;
 import dev.voxelc.api.ControlHostBridge;
 import dev.voxelc.api.DiagnosticsSpi;
 import dev.voxelc.api.FrameTelemetryRecord;
@@ -170,6 +171,7 @@ public final class WebInspectorServer implements AutoCloseable {
                 case "/app.js" -> serveAsset(ex, method, "app.js", "text/javascript; charset=utf-8");
                 case "/charts.js" -> serveAsset(ex, method, "charts.js", "text/javascript; charset=utf-8");
                 case "/gpu_profiler.js" -> serveAsset(ex, method, "gpu_profiler.js", "text/javascript; charset=utf-8");
+                case "/debug_harness.js" -> serveAsset(ex, method, "debug_harness.js", "text/javascript; charset=utf-8");
                 case "/api/metrics" -> handleMetrics(ex, method);
                 case "/api/config" -> handleConfig(ex, method);
                 case "/api/actions" -> handleActions(ex, method);

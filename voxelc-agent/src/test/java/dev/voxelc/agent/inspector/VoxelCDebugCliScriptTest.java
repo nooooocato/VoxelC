@@ -1,0 +1,188 @@
+package dev.voxelc.agent.inspector;
+
+import dev.voxelc.api.ControlHostBridge;
+import dev.voxelc.api.DiagnosticsSpi;
+import dev.voxelc.api.HardwareSnapshot;
+import dev.voxelc.api.automation.AutomationHostBridge;
+import java.io.ByteArrayOutputStream;
+import java.io.PrintStream;
+import java.lang.reflect.Method;
+import java.net.URL;
+import java.net.URLClassLoader;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Duration;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
+import javax.tools.JavaCompiler;
+import javax.tools.ToolProvider;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/**
+ * Integration tests compiling and executing {@code tools/VoxelCDebugCli.java} in-process against a
+ * mock {@link WebInspectorServer}: verifies {@code instance.json} auto-discovery,
+ * {@code [STALE_JAVA_RUNTIME]} detection, incremental VVL failure non-zero exit, and all CLI
+ * subcommands.
+ */
+final class VoxelCDebugCliScriptTest {
+
+    @TempDir
+    Path tempDir;
+
+    @Test
+    void debugCliAutoDiscoversInstanceDetectsStaleJavaFailsOnVvlAndCoversAllSubcommands() throws Exception {
+        Path repoRoot = findRepoRoot();
+        Path script = repoRoot.resolve("tools/VoxelCDebugCli.java");
+        assertTrue(Files.isRegularFile(script), "tools/VoxelCDebugCli.java must exist");
+
+        Path classesDir = tempDir.resolve("cli-classes");
+        Files.createDirectories(classesDir);
+        JavaCompiler compiler = ToolProvider.getSystemJavaCompiler();
+        assertEquals(0, compiler.run(null, null, null,
+                "-d", classesDir.toString(),
+                script.toAbsolutePath().toString()), "VoxelCDebugCli.java must compile cleanly");
+
+        Map<String, String> recordedActions = new ConcurrentHashMap<>();
+        boolean[] injectVvlError = {false};
+
+        AutomationHostBridge prev = DiagnosticsSpi.automationHostBridge();
+        DiagnosticsSpi.registerAutomationHost(new AutomationHostBridge() {
+            @Override
+            public boolean isAvailable() {
+                return true;
+            }
+
+            @Override
+            public String statusJson() {
+                return "{\"ok\":true,\"ready\":true,\"worldLoaded\":true,\"viewportWidth\":1280,\"viewportHeight\":720,"
+                        + "\"vvlErrorCount\":" + (injectVvlError[0] ? 1 : 0) + "}";
+            }
+
+            @Override
+            public CompletableFuture<String> executeAsync(String action, String requestJson, long timeoutMs) {
+                recordedActions.put(action, requestJson);
+                if (injectVvlError[0]) {
+                    return CompletableFuture.completedFuture(
+                            "{\"ok\":false,\"error\":\"VVL error\",\"newVvlErrors\":[\"VUID-Test-0001\"]}");
+                }
+                return CompletableFuture.completedFuture(
+                        "{\"ok\":true,\"action\":\"" + action + "\",\"newVvlErrors\":[]}");
+            }
+        });
+
+        try (WebInspectorServer server = new WebInspectorServer(
+                0,
+                ControlHostBridge.NO_OP,
+                () -> new WebInspectorServer.MetricsSnapshot(null, List.of(), HardwareSnapshot.UNKNOWN),
+                Runnable::run,
+                Duration.ofSeconds(5));
+             URLClassLoader loader = new URLClassLoader(
+                     new URL[]{classesDir.toUri().toURL()},
+                     VoxelCDebugCliScriptTest.class.getClassLoader())) {
+            server.start();
+            int port = server.boundPort();
+
+            // Write instance.json with live current PID and old javaBuildStamp (1000ms) -> triggers [STALE_JAVA_RUNTIME]
+            Path autoDir = tempDir.resolve("run/voxelc-automation");
+            Files.createDirectories(autoDir);
+            Path instanceFile = autoDir.resolve("instance.json");
+            long pid = ProcessHandle.current().pid();
+            Files.writeString(instanceFile,
+                    "{\"port\":" + port + ",\"pid\":" + pid + ",\"javaBuildStamp\":1000,\"automationEnabled\":true}\n");
+            // Create a fake newer .java source inside fake repo root
+            Path fakeSrc = tempDir.resolve("voxelc-core/src/main/java/Dummy.java");
+            Files.createDirectories(fakeSrc.getParent());
+            Files.writeString(fakeSrc, "class Dummy {}\n");
+
+            Class<?> cliClass = Class.forName("VoxelCDebugCli", true, loader);
+            Method runMethod = cliClass.getMethod("run", String[].class, PrintStream.class, PrintStream.class);
+
+            // --help
+            RunOut help = invoke(runMethod, new String[]{"--help"});
+            assertEquals(0, help.exitCode());
+            assertTrue(help.stdout().contains("wait-ready"));
+            assertTrue(help.stdout().contains("export-repro"));
+            assertTrue(help.stdout().contains("scenario"));
+            assertTrue(help.stdout().contains("restart"));
+
+            // status with instance.json auto-discovery & [STALE_JAVA_RUNTIME] warning
+            RunOut st = invoke(runMethod, new String[]{
+                    "--instance-file", instanceFile.toString(),
+                    "--repo-root", tempDir.toString(),
+                    "status"});
+            assertEquals(0, st.exitCode(), "status stderr=" + st.stderr());
+            assertTrue(st.stderr().contains("[STALE_JAVA_RUNTIME]"),
+                    "Expected [STALE_JAVA_RUNTIME] warning, got stderr: " + st.stderr());
+
+            // Exercise all subcommands against auto-discovered port
+            String[][] cmds = {
+                    {"--instance-file", instanceFile.toString(), "wait-ready", "--timeout-sec", "5"},
+                    {"--instance-file", instanceFile.toString(), "reload"},
+                    {"--instance-file", instanceFile.toString(), "goto", "10", "64", "-5", "90", "0"},
+                    {"--instance-file", instanceFile.toString(), "scenario", "underwater_ocean"},
+                    {"--instance-file", instanceFile.toString(), "cmd", "time set noon"},
+                    {"--instance-file", instanceFile.toString(), "testbench", "build"},
+                    {"--instance-file", instanceFile.toString(), "compare", "--baseline", "vanilla", "--label", "t1"},
+                    {"--instance-file", instanceFile.toString(), "capture", "--tier", "stage_strip", "--label", "c1"},
+                    {"--instance-file", instanceFile.toString(), "xray", "427", "240", "--viewport", "1280x720"},
+                    {"--instance-file", instanceFile.toString(), "trace", "list"},
+                    {"--instance-file", instanceFile.toString(), "export-repro", "--label", "r1", "--mode", "SCRUBBED_CI"},
+                    {"--instance-file", instanceFile.toString(), "rollback"},
+                    {"--instance-file", instanceFile.toString(), "shutdown"}
+            };
+            for (String[] cmd : cmds) {
+                RunOut out = invoke(runMethod, cmd);
+                assertEquals(0, out.exitCode(), "Command " + String.join(" ", cmd) + " failed: " + out.stderr());
+            }
+            assertTrue(recordedActions.containsKey(AutomationHostBridge.ACTION_AWAIT_STEADY_FRAME));
+            assertTrue(recordedActions.containsKey(AutomationHostBridge.ACTION_RELOAD_SHADERS));
+            assertTrue(recordedActions.containsKey(AutomationHostBridge.ACTION_POSE));
+            assertTrue(recordedActions.containsKey(AutomationHostBridge.ACTION_SCENARIO));
+            assertTrue(recordedActions.containsKey(AutomationHostBridge.ACTION_COMMAND));
+            assertTrue(recordedActions.containsKey(AutomationHostBridge.ACTION_TESTBENCH));
+            assertTrue(recordedActions.containsKey(AutomationHostBridge.ACTION_CAPTURE_RUN));
+            assertTrue(recordedActions.containsKey(AutomationHostBridge.ACTION_INSPECT_PIXEL));
+            assertTrue(recordedActions.containsKey(AutomationHostBridge.ACTION_TRACES));
+            assertTrue(recordedActions.containsKey(AutomationHostBridge.ACTION_CAPTURE_REPRO));
+            assertTrue(recordedActions.containsKey(AutomationHostBridge.ACTION_ROLLBACK));
+            assertTrue(recordedActions.containsKey(AutomationHostBridge.ACTION_SHUTDOWN));
+
+            // Incremental VVL error must return non-zero exit code!
+            injectVvlError[0] = true;
+            RunOut vvlFail = invoke(runMethod, new String[]{"--instance-file", instanceFile.toString(), "reload"});
+            assertNotEquals(0, vvlFail.exitCode(), "CLI must fail non-zero when newVvlErrors is non-empty");
+        } finally {
+            DiagnosticsSpi.registerAutomationHost(prev);
+        }
+    }
+
+    private record RunOut(int exitCode, String stdout, String stderr) {
+    }
+
+    private static RunOut invoke(Method m, String[] args) throws Exception {
+        ByteArrayOutputStream outBytes = new ByteArrayOutputStream();
+        ByteArrayOutputStream errBytes = new ByteArrayOutputStream();
+        int rc = (int) m.invoke(null, args,
+                new PrintStream(outBytes, true, StandardCharsets.UTF_8),
+                new PrintStream(errBytes, true, StandardCharsets.UTF_8));
+        return new RunOut(rc, outBytes.toString(StandardCharsets.UTF_8), errBytes.toString(StandardCharsets.UTF_8));
+    }
+
+    private static Path findRepoRoot() {
+        Path dir = Path.of("").toAbsolutePath().normalize();
+        for (int i = 0; i < 8 && dir != null; i++, dir = dir.getParent()) {
+            if (Files.isRegularFile(dir.resolve("settings.gradle"))) {
+                return dir;
+            }
+        }
+        return Path.of("").toAbsolutePath().normalize();
+    }
+}

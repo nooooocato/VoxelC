@@ -57,7 +57,7 @@ public final class SkyAndCloudExtractor {
      * @param starAngle          starfield rotation angle in radians
      * @param moonPhaseIndex     moon phase index in {@code [0, 7]}
      * @param moonPhaseName      serialized moon phase sprite name
-     * @param rainBrightness     rain/weather sky dimming factor
+     * @param rainBrightness     clear-sky celestial brightness ({@code 1.0 - rainLevel}: {@code 1.0} clear, {@code 0.0} heavy rain)
      * @param starBrightness     starfield visibility intensity
      * @param skyR               sky color red in {@code [0, 1]}
      * @param skyG               sky color green in {@code [0, 1]}
@@ -128,7 +128,7 @@ public final class SkyAndCloudExtractor {
         public static CapturedSkyCloudState noneDefaults() {
             return new CapturedSkyCloudState(
                     SkyAndCloudUniformsLayout.SKY_MODE_NONE, false,
-                    0.0f, 0.0f, 0.0f, 0, "full_moon", 0.0f, 0.0f,
+                    0.0f, 0.0f, 0.0f, 0, "full_moon", 1.0f, 0.0f,
                     0.5f, 0.7f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f,
                     0.0f, 0.0f, 0.0f,
                     0, 192.0f, 128.0f, 1.0f, 1.0f, 1.0f, 0.8f, 0L, 0.0f);
@@ -256,7 +256,7 @@ public final class SkyAndCloudExtractor {
                 sky != null ? sky.starAngle : 0.0f,
                 phase.index(),
                 phase.getSerializedName(),
-                sky != null ? sky.rainBrightness : 0.0f,
+                sky != null ? sky.rainBrightness : 1.0f,
                 sky != null ? sky.starBrightness : 0.0f,
                 skyVec != null ? skyVec.x() : 0.0f,
                 skyVec != null ? skyVec.y() : 0.0f,

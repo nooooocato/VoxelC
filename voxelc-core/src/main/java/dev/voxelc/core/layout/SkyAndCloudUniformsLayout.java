@@ -100,7 +100,7 @@ public final class SkyAndCloudUniformsLayout {
      * @param sunDirX           sun direction X
      * @param sunDirY           sun direction Y
      * @param sunDirZ           sun direction Z
-     * @param rainBrightness    rain attenuation factor
+     * @param rainBrightness    clear-sky brightness factor ({@code 1.0 - rainLevel}: {@code 1.0} clear, {@code 0.0} heavy rain)
      * @param moonDirX          moon direction X
      * @param moonDirY          moon direction Y
      * @param moonDirZ          moon direction Z
@@ -118,7 +118,7 @@ public final class SkyAndCloudUniformsLayout {
             float endFlashDirX, float endFlashDirY, float endFlashDirZ
     ) {
         public static final CelestialLighting DEFAULT = new CelestialLighting(
-                0f, 1f, 0f, 0f, 0f, -1f, 0f, 0, 0f, 0f, 0f, 0f, 1f);
+                0f, 1f, 0f, 1f, 0f, -1f, 0f, 0, 0f, 0f, 0f, 0f, 1f);
     }
 
     /**

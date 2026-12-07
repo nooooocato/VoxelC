@@ -236,7 +236,8 @@ float3 evaluateOverworldSky(float3 rd, SkyAndCloudUniforms sky, ShadingUniforms 
         }
     }
 
-    float weatherAtten = saturate(1.0 - sky.sunDirAndRain.w);
+    // SkyRenderState.rainBrightness is already (1.0 - rainLevel): 1.0 when clear, 0.0 in heavy rain.
+    float weatherAtten = saturate(sky.sunDirAndRain.w);
     float horizonVis = smoothstep(kHorizonFadeLow, kHorizonFadeHigh, horizonRdY);
     float starVis = evalStarsMask(rd, sky);
     col += float3(starVis, starVis, starVis) * horizonVis;

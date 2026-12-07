@@ -177,5 +177,9 @@ final class SkyAndHandContractTest {
                 "marchCloudLayer must use named cloud exit-face directional shade constants");
         assertTrue(skySrc.contains("tY <="),
                 "marchCloudLayer interior branch must compare vertical vs horizontal exit distance for face shading");
+        assertTrue(skySrc.contains("saturate(sky.sunDirAndRain.w)"),
+                "evaluateOverworldSky must use SkyRenderState.rainBrightness (1.0 - rainLevel) directly");
+        assertFalse(skySrc.contains("1.0 - sky.sunDirAndRain.w"),
+                "evaluateOverworldSky must not double-invert rainBrightness (hides sun/moon on clear days)");
     }
 }

@@ -16,7 +16,7 @@ public struct SkyAndCloudUniforms
     public float4x4 invCamRelViewProj;
     public float4 skyColorAndMode;         // rgb = skyColor, asuint(w) = skyMode
     public float4 sunriseColor;            // rgba = dawn/dusk horizon glow
-    public float4 sunDirAndRain;           // xyz = normalized sun dir, w = rainBrightness
+    public float4 sunDirAndRain;           // xyz = normalized sun dir, w = rainBrightness (1.0 - rainLevel: 1=clear, 0=rain)
     public float4 moonDirAndPhase;         // xyz = normalized moon dir, asuint(w) = moonPhase
     public float4 starRightAndBright;      // xyz = rotated star X axis, w = starBrightness
     public float4 starUpAndHorizon;        // xyz = rotated star Y axis, w = horizonBias

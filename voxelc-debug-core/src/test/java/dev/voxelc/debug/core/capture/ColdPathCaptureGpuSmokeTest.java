@@ -119,10 +119,10 @@ final class ColdPathCaptureGpuSmokeTest {
                         "World sub-pass GPU timestamps must split phase1_raster_larrabee: " + snap.worldSubPassTimingsMs());
                 assertTrue(snap.worldSubPassTimingsMs().containsKey("phase1_raster_larrabee_cutout"),
                         "World sub-pass GPU timestamps must split phase1_raster_larrabee_cutout: " + snap.worldSubPassTimingsMs());
-                assertTrue(snap.handSubPassTimingsMs().containsKey("hand_clear"),
-                        "Hand sub-pass GPU timestamps must include hand_clear: " + snap.handSubPassTimingsMs());
-                assertTrue(snap.handSubPassTimingsMs().containsKey("hand_tile_scatter"),
-                        "Hand sub-pass GPU timestamps must include hand_tile_scatter: " + snap.handSubPassTimingsMs());
+                assertTrue(snap.handSubPassTimingsMs().containsKey("hand_fast_setup"),
+                        "Hand sub-pass GPU timestamps must include hand_fast_setup: " + snap.handSubPassTimingsMs());
+                assertTrue(snap.handSubPassTimingsMs().containsKey("hand_fast_raster"),
+                        "Hand sub-pass GPU timestamps must include hand_fast_raster: " + snap.handSubPassTimingsMs());
 
                 CaptureDirectoryManager dirMgr = new CaptureDirectoryManager(tempDir, 5);
                 PassArtifactDecoder.ArtifactManifest manifest =

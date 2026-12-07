@@ -186,6 +186,68 @@ public struct AllLayersShadingPolicy : IGeneralLayerShadingPolicy
     public static const bool kIncludeChainStretch = true;
 }
 
+// Fast Stream 2 First-Person Hand pixel shading helper with early alpha-cutoff reject BEFORE
+// directional shading and lightmap sampling (eliminating redundant lightmap fetches on transparent
+// outer-sleeve / glass-center pixels while remaining bit-identical to shadeGeneralQuadPixelCore).
+public float4 shadeDynamicHandQuadPixel<
+    TSampler : IGeneralAlbedoSampler,
+    TEnv : IShadingEnvironment>(
+    GeneralQuad gq,
+    float2 uv,
+    float2 duvDx,
+    float2 duvDy,
+    bool isOpaqueSlot,
+    TEnv env,
+    TSampler albedoSampler)
+{
+    float2 texUv;
+    float2 dtexDx;
+    float2 dtexDy;
+    evalAffineUvAndDerivs(
+        gq.uvOrigin, gq.uvAxisU, gq.uvAxisV,
+        uv, duvDx, duvDy, texUv, dtexDx, dtexDy, true);
+    let texSample = albedoSampler.sampleGrad(uv, duvDx, duvDy, texUv, dtexDx, dtexDy);
+    let vertColor = unpackRgba8(gq.packedColor);
+    let alpha = texSample.a * vertColor.a;
+
+    if (!isOpaqueSlot)
+    {
+        let cutoffMode = getGeneralAlphaCutoffMode(gq);
+        let alphaCutoff = (cutoffMode == ALPHA_CUTOFF_NONE) ? 0.0
+            : ((cutoffMode == ALPHA_CUTOFF_0_1) ? 0.1 : 0.5);
+        if (alpha <= 0.0 || (alphaCutoff > 0.0 && alpha < alphaCutoff))
+        {
+            return float4(0.0, 0.0, 0.0, 0.0);
+        }
+    }
+
+    let albedoRgb = (env.debugModeId() == DEBUG_MODE_WHITE_AO)
+        ? float3(1.0, 1.0, 1.0)
+        : (texSample.rgb * vertColor.rgb);
+
+    let dirHint = getGeneralNormalDirHint(gq);
+    var dynN = dirHint < 6u
+        ? faceDirNormal(dirHint)
+        : decodeOct16Normal((gq.packedLight >> 16u) & 0xFFFFu);
+    let camRelPos = gq.origin + gq.edgeU * uv.x + gq.edgeV * uv.y;
+    if (isGeneralDoubleSided(gq) && dot(dynN, camRelPos) > 0.0)
+    {
+        dynN = -dynN;
+    }
+
+    let shadeFactor = isGeneralDirShadeDisabled(gq) ? 1.0 : entityDualLightShade(dynN, env.netherEntityLight());
+    var shadedRgb = applyDynamicOverlay(
+        albedoRgb * shadeFactor,
+        getGeneralOverlayFlags(gq),
+        getGeneralWhiteFlashIntensity(gq),
+        env.elapsedSeconds());
+    let blockSkyLight = float2(
+        float(gq.packedLight & 0xFFu),
+        float((gq.packedLight >> 8u) & 0xFFu));
+    shadedRgb *= env.sampleLightmapRgb(lightCoordsToLightmapUv(blockSkyLight));
+    return float4(shadedRgb, alpha);
+}
+
 // Shared pixel shading routine for Stream 1 & Stream 2 GeneralQuads (Spec 4.4 & 6.1).
 // Used by both blit_general and raster_translucent deferred K-buffer flush.
 public float4 shadeGeneralQuadPixelCore<

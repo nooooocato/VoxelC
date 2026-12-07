@@ -275,7 +275,7 @@ class RenderGraphProductionPlanTest {
         assertEquals(VK10.VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
                 sink.imageNewLayoutBefore("present_transition", EngineGraphResource.OUT_COLOR));
 
-        // 4. Hand sub-frame emits HAND_SUBFRAME timestamp and transitions hand outputs cleanly
+        // 4. Hand sub-frame (<= 256 quads, shaded) uses the 2-pass Hand fast-path and transitions outputs cleanly
         sink.reset();
         RenderGraphExecutor.ExecutionParams handParams = new RenderGraphExecutor.ExecutionParams(
                 DebugViewMode.SHADED, 0, 12, 4, false, false, false, true, steadyTarget);
@@ -283,10 +283,18 @@ class RenderGraphProductionPlanTest {
 
         assertTrue(sink.recordedTimestampPasses().contains(GpuPassId.HAND_SUBFRAME));
         assertTrue(sink.fastClearedOutput());
+        assertEquals(List.of("hand_fast_pre_transfer", "hand_fast_setup", "hand_fast_raster"),
+                sink.executedPasses());
+        assertEquals(VK13.VK_PIPELINE_STAGE_2_DRAW_INDIRECT_BIT,
+                sink.findBufferBarrier("hand_fast_raster", EngineGraphResource.INDIRECT_ARGS).dstStageMask());
         assertEquals(VK10.VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-                sink.imageOldLayoutBefore("hand_blit_general", EngineGraphResource.OUT_COLOR));
+                sink.imageOldLayoutBefore("hand_fast_raster", EngineGraphResource.OUT_COLOR));
         assertEquals(VK10.VK_IMAGE_LAYOUT_GENERAL,
-                sink.imageNewLayoutBefore("hand_blit_general", EngineGraphResource.OUT_COLOR));
+                sink.imageNewLayoutBefore("hand_fast_raster", EngineGraphResource.OUT_COLOR));
+        assertEquals(VK10.VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                sink.imageOldLayoutBefore("hand_fast_raster", EngineGraphResource.OUT_DEPTH));
+        assertEquals(VK10.VK_IMAGE_LAYOUT_GENERAL,
+                sink.imageNewLayoutBefore("hand_fast_raster", EngineGraphResource.OUT_DEPTH));
     }
 
     @Test
@@ -347,6 +355,21 @@ class RenderGraphProductionPlanTest {
                 executor,
                 new RenderGraphExecutor.ExecutionParams(
                         DebugViewMode.SHADED, 0, 8, 4, false, false, false, true, target),
+                sink);
+        assertEquals(List.of(
+                "hand_fast_pre_transfer",
+                "hand_fast_setup",
+                "hand_fast_raster"
+        ), sink.executedPasses());
+        assertTrue(sink.recordedTimestampPasses().contains(GpuPassId.HAND_SUBFRAME));
+
+        // Hand fallback (> HAND_FAST_MAX_QUADS) still drives the full general hand subgraph
+        sink.reset();
+        VulkanFrameExecutor.executeHandWithSink(
+                executor,
+                new RenderGraphExecutor.ExecutionParams(
+                        DebugViewMode.SHADED, 0, ProductionRenderGraphBuilder.HAND_FAST_MAX_QUADS + 1, 4,
+                        false, false, false, true, target),
                 sink);
         assertEquals(List.of(
                 "hand_pre_transfer",

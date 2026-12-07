@@ -46,6 +46,7 @@ public record RenderPassSpec(
     public enum ExecutionKind {
         COMPUTE,
         PRE_TRANSFER,
+        HAND_FAST_PRE_TRANSFER,
         PHASE2_TRANSFER
     }
 

@@ -55,8 +55,8 @@ class ComputeDispatchAndDescriptorPlanTest {
     }
 
     @Test
-    void definesAll15ComputePassesWithMinimalSet1PushDescriptors() {
-        assertEquals(15, ComputePassId.values().length);
+    void definesAll17ComputePassesWithMinimalSet1PushDescriptors() {
+        assertEquals(17, ComputePassId.values().length);
         assertPassSchema(ComputePassId.CLEAR, 7, 0, 0, 0, false);
         assertPassSchema(ComputePassId.QUAD_SETUP, 9, 1, 0, 0, false);
         assertPassSchema(ComputePassId.QUAD_SETUP_GENERAL, 9, 1, 0, 0, true);
@@ -72,6 +72,8 @@ class ComputeDispatchAndDescriptorPlanTest {
         assertPassSchema(ComputePassId.ENV_SKY_CLOUDS, 1, 0, 3, 0, true);
         assertPassSchema(ComputePassId.DEBUG_BLIT, 2, 1, 2, 0, false);
         assertPassSchema(ComputePassId.RASTER_TRANSLUCENT, 6, 0, 3, 0, true);
+        assertPassSchema(ComputePassId.HAND_FAST_SETUP, 8, 0, 0, 8, false);
+        assertPassSchema(ComputePassId.HAND_FAST_RASTER, 3, 0, 2, 8, true);
 
         assertEquals(
                 ResourceAccessMode.DISJOINT_STORAGE_READ_WRITE,

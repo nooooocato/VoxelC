@@ -101,7 +101,9 @@ final class ShaderStaticMetricsReportTest {
             Map.entry("ENV_SKY_CLOUDS", new PassBudget(2200, 120, 64)),
             Map.entry("BLIT_GENERAL", new PassBudget(6797, 450, 76)),
             Map.entry("DEBUG_BLIT", new PassBudget(3200, 150, 76)),
-            Map.entry("RASTER_TRANSLUCENT", new PassBudget(5972, 353, 94)));
+            Map.entry("RASTER_TRANSLUCENT", new PassBudget(5972, 353, 94)),
+            Map.entry("HAND_FAST_SETUP", new PassBudget(2400, 150, 76)),
+            Map.entry("HAND_FAST_RASTER", new PassBudget(2600, 160, 76)));
 
     private static ShaderCompilerBackend compiler;
 

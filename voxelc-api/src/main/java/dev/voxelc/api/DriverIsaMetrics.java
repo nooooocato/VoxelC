@@ -48,10 +48,11 @@ public record DriverIsaMetrics(
             "BLIT_VOXEL",
             "QUAD_SETUP",
             "QUAD_SETUP_DYNAMIC",
-            "QUAD_SETUP_GENERAL"
+            "QUAD_SETUP_GENERAL",
+            "HAND_FAST_SETUP"
     );
 
-    /** Cross-vendor scratch headroom (bytes) for the 4 known dynamic-local-array passes. */
+    /** Cross-vendor scratch headroom (bytes) for known dynamic-local-array passes. */
     public static final long CROSS_VENDOR_DYNAMIC_ARRAY_SCRATCH_CAP = 256L;
 
     /**
@@ -61,7 +62,8 @@ public record DriverIsaMetrics(
             "BLIT_VOXEL", 16L,
             "QUAD_SETUP", 96L,
             "QUAD_SETUP_DYNAMIC", 160L,
-            "QUAD_SETUP_GENERAL", 160L
+            "QUAD_SETUP_GENERAL", 160L,
+            "HAND_FAST_SETUP", 160L
     );
 
     public DriverIsaMetrics {

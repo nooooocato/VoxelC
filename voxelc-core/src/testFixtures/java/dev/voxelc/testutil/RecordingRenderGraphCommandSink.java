@@ -171,6 +171,11 @@ public final class RecordingRenderGraphCommandSink implements RenderGraphCommand
     }
 
     @Override
+    public void performHandFastPreTransfers(int dynamicQuadCount) {
+        commands.add(new RecordedCommand("HAND_FAST_PRE_TRANSFER", currentPassId, null, dynamicQuadCount, 0L));
+    }
+
+    @Override
     public void performPhase2Transfers() {
         phase2Transferred = true;
         commands.add(new RecordedCommand("PHASE2_TRANSFER", currentPassId, null, 0L, 0L));
@@ -180,6 +185,12 @@ public final class RecordingRenderGraphCommandSink implements RenderGraphCommand
     public void fastClearColorAndDepth(long colorImage, long depthImage) {
         fastCleared = true;
         commands.add(new RecordedCommand("FAST_CLEAR", currentPassId, null, colorImage, depthImage));
+    }
+
+    @Override
+    public void fastClearColorOnly(long colorImage) {
+        fastCleared = true;
+        commands.add(new RecordedCommand("FAST_CLEAR_COLOR_ONLY", currentPassId, null, colorImage, 0L));
     }
 
     @Override

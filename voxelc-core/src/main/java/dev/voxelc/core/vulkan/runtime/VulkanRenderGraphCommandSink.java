@@ -180,6 +180,30 @@ final class VulkanRenderGraphCommandSink implements RenderGraphCommandSink {
     }
 
     @Override
+    public void performHandFastPreTransfers(int dynamicQuadCount) {
+        performPreFrameTransfers(true);
+        ViewportResourceSet vr = ctx.vr();
+        VkCommandBuffer cmd = ctx.cmd();
+        long totalTiles = Math.max(1L, vr.sizing().totalTiles());
+        long wordsPerTile = Math.max(1L, Math.min(8L, (dynamicQuadCount + 31L) >>> 5));
+
+        VK10.vkCmdFillBuffer(cmd, vr.buffer(EngineGraphResource.SETUP_COUNT_BUF).buffer(), 0L, 16L, 0);
+        VK10.vkCmdFillBuffer(cmd, vr.buffer(EngineGraphResource.DIAG_COUNTERS).buffer(), 0L, 80L, 0);
+        VK10.vkCmdFillBuffer(cmd, vr.buffer(EngineGraphResource.TILE_COUNTS).buffer(), 0L, totalTiles * Integer.BYTES, 0);
+        VK10.vkCmdFillBuffer(cmd, vr.buffer(EngineGraphResource.TILE_TOTAL_COUNTS).buffer(), 0L, totalTiles * Integer.BYTES, 0);
+        VmaVulkanRuntime.GpuBuffer bitmaskBuf = vr.buffer(EngineGraphResource.TILE_QUAD_INDICES);
+        long maskBytes = Math.min(totalTiles * wordsPerTile * Integer.BYTES, bitmaskBuf.byteSize() & ~3L);
+        if (maskBytes > 0L) {
+            VK10.vkCmdFillBuffer(cmd, bitmaskBuf.buffer(), 0L, maskBytes, 0);
+        }
+        try (MemoryStack stack = MemoryStack.stackPush()) {
+            ByteBuffer initIndirect = stack.malloc(16);
+            initIndirect.putInt(0, 0).putInt(4, 16).putInt(8, 1).putInt(12, 0);
+            VK10.vkCmdUpdateBuffer(cmd, vr.buffer(EngineGraphResource.INDIRECT_ARGS).buffer(), 0L, initIndirect);
+        }
+    }
+
+    @Override
     public void performPhase2Transfers() {
         ViewportResourceSet vr = ctx.vr();
         long setupCountBuf = vr.buffer(EngineGraphResource.SETUP_COUNT_BUF).buffer();
@@ -218,6 +242,18 @@ final class VulkanRenderGraphCommandSink implements RenderGraphCommandSink {
                     .baseMipLevel(0).levelCount(1).baseArrayLayer(0).layerCount(1);
             VK10.vkCmdClearColorImage(ctx.cmd(), colorImage, VK10.VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, zeroClear, range);
             VK10.vkCmdClearColorImage(ctx.cmd(), depthImage, VK10.VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, zeroClear, range);
+        }
+    }
+
+    @Override
+    public void fastClearColorOnly(long colorImage) {
+        try (MemoryStack stack = MemoryStack.stackPush()) {
+            VkClearColorValue zeroClear = VkClearColorValue.calloc(stack)
+                    .float32(0, 0.0f).float32(1, 0.0f).float32(2, 0.0f).float32(3, 0.0f);
+            VkImageSubresourceRange range = VkImageSubresourceRange.calloc(stack)
+                    .aspectMask(VK10.VK_IMAGE_ASPECT_COLOR_BIT)
+                    .baseMipLevel(0).levelCount(1).baseArrayLayer(0).layerCount(1);
+            VK10.vkCmdClearColorImage(ctx.cmd(), colorImage, VK10.VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, zeroClear, range);
         }
     }
 

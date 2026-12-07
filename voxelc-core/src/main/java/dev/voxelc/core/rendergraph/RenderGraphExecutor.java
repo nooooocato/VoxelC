@@ -121,6 +121,7 @@ public final class RenderGraphExecutor {
     private final int hiZMipCount;
     private final CompiledPass[] worldPasses;
     private final CompiledPass[] handPasses;
+    private final CompiledPass[] handFastPasses;
     private final RuntimeResourceStateTracker tracker = new RuntimeResourceStateTracker();
     private PassBoundaryCaptureHook captureHook;
 
@@ -135,6 +136,8 @@ public final class RenderGraphExecutor {
         this.worldPasses = flatten(ProductionRenderGraphBuilder.buildWorldGraph(width, height, usesStorageImage)
                 .compile(width, height).livePasses(), width, height);
         this.handPasses = flatten(ProductionRenderGraphBuilder.buildHandSubGraph(width, height, usesStorageImage)
+                .compile(width, height).livePasses(), width, height);
+        this.handFastPasses = flatten(ProductionRenderGraphBuilder.buildHandFastSubGraph(width, height)
                 .compile(width, height).livePasses(), width, height);
     }
 
@@ -181,9 +184,12 @@ public final class RenderGraphExecutor {
         if (!params.mode().isEnabled() || params.dynamicQuadCount() <= 0) {
             return;
         }
+        boolean useFast = params.mode().isShaded()
+                && params.dynamicQuadCount() <= ProductionRenderGraphBuilder.HAND_FAST_MAX_QUADS;
+        CompiledPass[] activeHandPasses = useFast ? handFastPasses : handPasses;
         tracker.beginFrame(true);
         sink.timestamp(GpuPassId.HAND_SUBFRAME, true);
-        executeCompiledPasses(handPasses, params, sink, true);
+        executeCompiledPasses(activeHandPasses, params, sink, true);
         sink.timestamp(GpuPassId.HAND_SUBFRAME, false);
     }
 
@@ -293,6 +299,29 @@ public final class RenderGraphExecutor {
                     sink.fastClearColorAndDepth(
                             handles.handle(EngineGraphResource.OUT_COLOR.ordinal()),
                             handles.handle(EngineGraphResource.OUT_DEPTH.ordinal()));
+                }
+            }
+            case HAND_FAST_PRE_TRANSFER -> {
+                sink.performHandFastPreTransfers(params.dynamicQuadCount());
+                for (int i = 0; i < pass.usageCount; i++) {
+                    tracker.recordTransferBufferWrite(pass.resOrdinals[i]);
+                }
+                tracker.publishTransferBuffersToCompute(sink, handles);
+                if (captureHook != null) {
+                    tracker.transitionImages2(sink, handles,
+                            EngineGraphResource.OUT_COLOR, VK10.VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                            EngineGraphResource.OUT_DEPTH, VK10.VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                            VK13.VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK13.VK_ACCESS_2_TRANSFER_WRITE_BIT,
+                            true);
+                    sink.fastClearColorAndDepth(
+                            handles.handle(EngineGraphResource.OUT_COLOR.ordinal()),
+                            handles.handle(EngineGraphResource.OUT_DEPTH.ordinal()));
+                } else {
+                    tracker.transitionImage(sink, handles,
+                            EngineGraphResource.OUT_COLOR,
+                            VK13.VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK13.VK_ACCESS_2_TRANSFER_WRITE_BIT,
+                            VK10.VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, true);
+                    sink.fastClearColorOnly(handles.handle(EngineGraphResource.OUT_COLOR.ordinal()));
                 }
             }
             case PHASE2_TRANSFER -> {

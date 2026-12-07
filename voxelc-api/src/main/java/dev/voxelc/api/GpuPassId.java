@@ -32,7 +32,7 @@ public enum GpuPassId {
     QUAD_SETUP_GENERAL(true, true, "QsGen", "QUAD_SETUP_GENERAL"),
     POST_PROCESS(false, true, "PostProcess"),
     ENV_SKY_CLOUDS(true, true, "Sky", "ENV_SKY_CLOUDS"),
-    HAND_SUBFRAME(true, false, "Hand", "HAND_SUBFRAME"),
+    HAND_SUBFRAME(true, false, "Hand", "HAND_SUBFRAME", "HAND_FAST_SETUP", "HAND_FAST_RASTER"),
     SEED_VANILLA_SOLID(true, true, "SeedVanilla", "SEED_VANILLA_SOLID");
 
     /** Total number of tracked GPU profiler pass ordinals ({@code 20}). */

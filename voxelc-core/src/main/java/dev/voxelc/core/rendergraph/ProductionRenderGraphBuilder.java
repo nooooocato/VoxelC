@@ -24,6 +24,9 @@ import java.util.Objects;
  */
 public final class ProductionRenderGraphBuilder {
 
+    /** Maximum Stream 2 hand quad count handled by the 2-pass {@link #buildHandFastSubGraph} fast-path. */
+    public static final int HAND_FAST_MAX_QUADS = 256;
+
     /** Indirect slot indices in {@code indirectArgs} matching Spec Section 2.8. */
     public static final int INDIRECT_SLOT_RASTER_LARRABEE = 0;
     public static final int INDIRECT_SLOT_RASTER_TRANSLUCENT = 1;
@@ -221,6 +224,27 @@ public final class ProductionRenderGraphBuilder {
         return graph;
     }
 
+    /**
+     * Builds the dedicated 2-pass First-Person Hand fast-path {@link RenderGraph} for shaded modes
+     * with {@code dynamicQuadCount <= HAND_FAST_MAX_QUADS}, eliminating full-screen {@code uVisBuffer}
+     * clear, {@code tile_prefix_sum}, {@code tile_scatter}, and full-screen {@code blit_general}.
+     */
+    public static RenderGraph buildHandFastSubGraph(int width, int height) {
+        ViewportSizing sizing = ViewportSizing.compute(width, height, 4096, 4096);
+        RenderGraph graph = registerEngineResourceSpecs(new RenderGraph(), sizing);
+
+        graph.addPass(handFastPreTransferPass("hand_fast_pre_transfer"));
+        graph.addPass(fromComputePass("hand_fast_setup", RenderStageId.GEOMETRY_SETUP_BIN, HookPoint.REPLACE, 10,
+                false, DispatchRule.DynamicQuads64.INSTANCE, ComputePassId.HAND_FAST_SETUP,
+                IF_DYNAMIC, RenderPassSpec.PushConstantBinding.DYNAMIC_QUADS,
+                null, null, List.of()));
+        graph.addPass(fromComputePass("hand_fast_raster", RenderStageId.GBUFFER_RESOLVE, HookPoint.REPLACE, 10,
+                true, new DispatchRule.Indirect(INDIRECT_SLOT_RASTER_LARRABEE), ComputePassId.HAND_FAST_RASTER,
+                IF_DYNAMIC, RenderPassSpec.PushConstantBinding.DYNAMIC_QUADS,
+                null, null, INDIRECT_ARGS_READ));
+        return graph;
+    }
+
     private static RenderGraph registerEngineResourceSpecs(RenderGraph graph, ViewportSizing sizing) {
         for (EngineGraphResource res : EngineGraphResource.values()) {
             graph.registerResourceSpec(res.toSpec(sizing));
@@ -284,6 +308,40 @@ public final class ProductionRenderGraphBuilder {
                 RenderPassSpec.PushConstantBinding.NONE,
                 null,
                 tsPass,
+                null
+        );
+    }
+
+    private static RenderPassSpec handFastPreTransferPass(String id) {
+        List<ResourceUsage> usages = new ArrayList<>();
+        for (EngineGraphResource res : EngineGraphResource.values()) {
+            switch (res.storageClass()) {
+                case FRAME_RING, ARENA_POOL, OUTPUT_TARGET ->
+                        usages.add(ResourceUsage.of(res, ResourceAccessMode.WRITE_TRANSFER));
+                default -> { }
+            }
+        }
+        usages.add(ResourceUsage.of(EngineGraphResource.DYNAMIC_GENERAL_QUADS, ResourceAccessMode.WRITE_TRANSFER));
+        usages.add(ResourceUsage.of(EngineGraphResource.SETUP_COUNT_BUF, ResourceAccessMode.WRITE_TRANSFER));
+        usages.add(ResourceUsage.of(EngineGraphResource.TILE_COUNTS, ResourceAccessMode.WRITE_TRANSFER));
+        usages.add(ResourceUsage.of(EngineGraphResource.TILE_TOTAL_COUNTS, ResourceAccessMode.WRITE_TRANSFER));
+        usages.add(ResourceUsage.of(EngineGraphResource.TILE_QUAD_INDICES, ResourceAccessMode.WRITE_TRANSFER));
+        usages.add(ResourceUsage.of(EngineGraphResource.DIAG_COUNTERS, ResourceAccessMode.WRITE_TRANSFER));
+        usages.add(ResourceUsage.of(EngineGraphResource.INDIRECT_ARGS, ResourceAccessMode.WRITE_TRANSFER));
+        return new RenderPassSpec(
+                id,
+                RenderStageId.PREPARE,
+                HookPoint.BEFORE,
+                0,
+                true,
+                true,
+                DispatchRule.Transfer.INSTANCE,
+                usages,
+                RenderPassSpec.ExecutionKind.HAND_FAST_PRE_TRANSFER,
+                RenderPassSpec.PassCondition.ALWAYS,
+                RenderPassSpec.PushConstantBinding.NONE,
+                null,
+                null,
                 null
         );
     }

@@ -43,11 +43,21 @@ public interface RenderGraphCommandSink {
     /** Executes pre-barrier transfer work (e.g. staging belt flush, uniform updates, occludedList fill). */
     void performPreFrameTransfers(boolean isHand);
 
+    /** Executes pre-barrier transfer work and compact metadata buffer fills for the 2-pass Hand fast-path. */
+    default void performHandFastPreTransfers(int dynamicQuadCount) {
+        performPreFrameTransfers(true);
+    }
+
     /** Executes mid-frame Phase-2 transfer patches (watermark copy, Bin 0 clear, hiZParams=2, 5 indirect resets). */
     void performPhase2Transfers();
 
     /** Records {@code vkCmdClearColorImage(0,0,0,0)} on {@code uOutColor} and {@code uOutDepth}. */
     void fastClearColorAndDepth(long colorImage, long depthImage);
+
+    /** Records {@code vkCmdClearColorImage(0,0,0,0)} on {@code uOutColor} only (skipping unused hand depth clear). */
+    default void fastClearColorOnly(long colorImage) {
+        fastClearColorAndDepth(colorImage, 0L);
+    }
 
     /** Binds pipeline and pushes per-pass descriptors (with per-sampler layout &amp; Hi-Z stage). */
     void pushDescriptors(ComputePassId passId, int hiZStage, int hiZSamplerLayout);

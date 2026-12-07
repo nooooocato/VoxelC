@@ -74,6 +74,18 @@ final class Track0ScaffoldingAndChipRoutingTest {
         assertEquals(96, tu106Profile.maxFusedShadingVgprs());
         assertTrue(tu106Profile.hasHardwareRtOrTensor(), "TU106 carries Tensor/RT cores");
         assertEquals(BackendProfile.IMR_SSBO_MODERN_FP16, CapabilityEvaluator.resolveProfile(tu106));
+
+        // Volta GV100 (0x1D81 TITAN V) must not be misclassified as consumer Pascal GP104
+        GpuProfileRegistry.GpuProfile gv100Profile = registry.resolve(
+                GpuArchitectureTier.IMR_DISCRETE, 0x10DE, 0x1D81, "NVIDIA TITAN V");
+        assertEquals("generic", gv100Profile.chipCluster());
+        assertTrue(gv100Profile.fastHalfEnabled(), "Volta GV100 has native 2:1 FP16 and must not fall into GP104");
+
+        // Ampere GA100 (0x20B0 A100) must not be misclassified as Turing TU116
+        GpuProfileRegistry.GpuProfile ga100Profile = registry.resolve(
+                GpuArchitectureTier.IMR_DISCRETE, 0x10DE, 0x20B0, "NVIDIA A100-SXM4-40GB");
+        assertEquals("generic", ga100Profile.chipCluster());
+        assertTrue(ga100Profile.fastHalfEnabled());
     }
 
     @Test
@@ -124,6 +136,20 @@ final class Track0ScaffoldingAndChipRoutingTest {
                 sink.findBufferBarrier("publish_test", EngineGraphResource.U_FRAME);
         assertTrue((uFrameBarrier.dstAccessMask() & VK13.VK_ACCESS_2_UNIFORM_READ_BIT) != 0L,
                 "U_FRAME TRANSFER->COMPUTE barrier must include VK_ACCESS_2_UNIFORM_READ_BIT for LDC cache coherency");
+
+        // Coalescing READ_UNIFORM, READ_STORAGE, and READ_STORAGE_AND_UNIFORM must stay symmetric and read-only
+        assertEquals(ResourceAccessMode.READ_STORAGE_AND_UNIFORM,
+                ResourceAccessMode.READ_UNIFORM.coalesceIntraPass(ResourceAccessMode.READ_STORAGE));
+        assertEquals(ResourceAccessMode.READ_STORAGE_AND_UNIFORM,
+                ResourceAccessMode.READ_STORAGE.coalesceIntraPass(ResourceAccessMode.READ_UNIFORM));
+        assertEquals(ResourceAccessMode.READ_STORAGE_AND_UNIFORM,
+                ResourceAccessMode.READ_UNIFORM.coalesceIntraPass(ResourceAccessMode.READ_STORAGE_AND_UNIFORM));
+        assertEquals(ResourceAccessMode.READ_STORAGE_AND_UNIFORM,
+                ResourceAccessMode.READ_STORAGE_AND_UNIFORM.coalesceIntraPass(ResourceAccessMode.READ_UNIFORM));
+        assertEquals(ResourceAccessMode.READ_STORAGE_AND_UNIFORM,
+                ResourceAccessMode.READ_STORAGE.coalesceIntraPass(ResourceAccessMode.READ_STORAGE_AND_UNIFORM));
+        assertEquals(ResourceAccessMode.READ_STORAGE_AND_UNIFORM,
+                ResourceAccessMode.READ_STORAGE_AND_UNIFORM.coalesceIntraPass(ResourceAccessMode.READ_STORAGE));
     }
 
     @Test

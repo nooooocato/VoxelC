@@ -50,6 +50,10 @@ public final class VulkanPhysicalDeviceProber {
     /**
      * Returns whether {@link VkPhysicalDeviceSubgroupSizeControlProperties} may be chained into
      * {@code vkGetPhysicalDeviceProperties2} (Vulkan 1.3+ OR {@code VK_EXT_subgroup_size_control}).
+     *
+     * @param apiVersion packed Vulkan API version
+     * @param extensions supported device extension names
+     * @return {@code true} if safe to query subgroup size control properties
      */
     public static boolean shouldQuerySubgroupSizeControl(int apiVersion, Set<String> extensions) {
         if (isAtLeastApiVersion(apiVersion, 1, 3)) {
@@ -62,6 +66,9 @@ public final class VulkanPhysicalDeviceProber {
     /**
      * Returns whether {@link VkPhysicalDeviceShaderSMBuiltinsPropertiesNV} may be chained into
      * {@code vkGetPhysicalDeviceProperties2} ({@code VK_NV_shader_sm_builtins}).
+     *
+     * @param extensions supported device extension names
+     * @return {@code true} if {@code VK_NV_shader_sm_builtins} is advertised
      */
     public static boolean shouldQueryNvShaderSmBuiltins(Set<String> extensions) {
         return extensions != null
@@ -71,6 +78,9 @@ public final class VulkanPhysicalDeviceProber {
     /**
      * Returns whether {@link VkPhysicalDeviceShaderCoreBuiltinsPropertiesARM} may be chained into
      * {@code vkGetPhysicalDeviceProperties2} ({@code VK_ARM_shader_core_builtins}).
+     *
+     * @param extensions supported device extension names
+     * @return {@code true} if {@code VK_ARM_shader_core_builtins} is advertised
      */
     public static boolean shouldQueryArmShaderCoreBuiltins(Set<String> extensions) {
         return extensions != null
@@ -81,6 +91,10 @@ public final class VulkanPhysicalDeviceProber {
      * Returns whether {@link VkPhysicalDeviceShaderIntegerDotProductProperties} / Features may be
      * chained into {@code vkGetPhysicalDeviceProperties2} / {@code Features2}
      * (Vulkan 1.3+ OR {@code VK_KHR_shader_integer_dot_product}).
+     *
+     * @param apiVersion packed Vulkan API version
+     * @param extensions supported device extension names
+     * @return {@code true} if safe to query integer dot-product features/properties
      */
     public static boolean shouldQueryIntegerDotProduct(int apiVersion, Set<String> extensions) {
         if (isAtLeastApiVersion(apiVersion, 1, 3)) {
@@ -92,6 +106,11 @@ public final class VulkanPhysicalDeviceProber {
 
     /**
      * Unifies vendor-specific Vulkan SM / CU / shader-core counts into a single compute-unit count.
+     *
+     * @param nvSmCount       NVIDIA SM count from {@code VK_NV_shader_sm_builtins} ({@code 0} if absent)
+     * @param amdComputeUnits AMD compute-unit count from {@code VK_AMD_shader_core_properties} ({@code 0} if absent)
+     * @param armCoreCount    ARM shader-core count from {@code VK_ARM_shader_core_builtins} ({@code 0} if absent)
+     * @return unified compute-unit count ({@code >= 0})
      */
     public static int resolveComputeUnits(int nvSmCount, int amdComputeUnits, int armCoreCount) {
         if (nvSmCount > 0) {
@@ -107,6 +126,12 @@ public final class VulkanPhysicalDeviceProber {
      * Returns {@code true} only when {@code shaderIntegerDotProduct} is supported AND all three
      * 4x8-bit packed dot-product forms (signed, unsigned, mixed-signedness) are hardware accelerated
      * (preventing compiler-emulated pseudo-acceleration).
+     *
+     * @param featureEnabled whether {@code shaderIntegerDotProduct} feature is supported
+     * @param signedAccel    whether signed 4x8-bit packed dot product is hardware accelerated
+     * @param unsignedAccel  whether unsigned 4x8-bit packed dot product is hardware accelerated
+     * @param mixedAccel     whether mixed-signedness 4x8-bit packed dot product is hardware accelerated
+     * @return {@code true} if hardware DP4A acceleration is verified across all three signedness modes
      */
     public static boolean resolveHasPackedDp4a(
             boolean featureEnabled,
@@ -119,6 +144,11 @@ public final class VulkanPhysicalDeviceProber {
 
     /**
      * Returns whether pinning compute pipelines to subgroup size 32 is supported.
+     *
+     * @param minSubgroupSize     minimum supported subgroup size
+     * @param maxSubgroupSize     maximum supported subgroup size
+     * @param subgroupSizeControl whether subgroup size control is enabled
+     * @return {@code true} when {@code minSubgroupSize <= 32 <= maxSubgroupSize}
      */
     public static boolean supportsSubgroupSize32(
             int minSubgroupSize,
@@ -131,6 +161,11 @@ public final class VulkanPhysicalDeviceProber {
     /**
      * Returns whether {@code samplerFilterMinmax} hardware MIN/MAX sampler reduction is supported
      * via Vulkan 1.2 core features or {@code VK_EXT_sampler_filter_minmax}.
+     *
+     * @param apiVersion              packed Vulkan API version
+     * @param extensions              supported device extension names
+     * @param vk12SamplerFilterMinmax {@code VkPhysicalDeviceVulkan12Features.samplerFilterMinmax}
+     * @return {@code true} when hardware MIN/MAX reduction sampling is available
      */
     public static boolean supportsSamplerFilterMinmax(
             int apiVersion,
@@ -147,6 +182,9 @@ public final class VulkanPhysicalDeviceProber {
     /**
      * Returns whether {@code VK_FORMAT_R32_SFLOAT} supports {@code VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT}
      * under optimal tiling via {@code vkGetPhysicalDeviceFormatProperties}.
+     *
+     * @param physicalDevice live Vulkan physical device
+     * @return {@code true} if {@code R32_SFLOAT} storage images are supported
      */
     public static boolean supportsR32SfloatStorageImage(VkPhysicalDevice physicalDevice) {
         Objects.requireNonNull(physicalDevice, "physicalDevice");
@@ -159,6 +197,9 @@ public final class VulkanPhysicalDeviceProber {
 
     /**
      * Checks whether optimal tiling format features include {@code VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT}.
+     *
+     * @param optimalTilingFeatures bitmask from {@code VkFormatProperties.optimalTilingFeatures()}
+     * @return {@code true} if storage-image bit is present
      */
     public static boolean hasR32SfloatStorageImageFeature(int optimalTilingFeatures) {
         return (optimalTilingFeatures & VK10.VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT) != 0;
@@ -166,6 +207,9 @@ public final class VulkanPhysicalDeviceProber {
 
     /**
      * Returns whether the physical device exposes a {@code DEVICE_LOCAL | HOST_VISIBLE} (BAR) memory type.
+     *
+     * @param physicalDevice live Vulkan physical device
+     * @return {@code true} if a BAR memory type is present
      */
     public static boolean hasHostVisibleDeviceLocalBar(VkPhysicalDevice physicalDevice) {
         Objects.requireNonNull(physicalDevice, "physicalDevice");
@@ -184,6 +228,9 @@ public final class VulkanPhysicalDeviceProber {
 
     /**
      * Probes whether {@code samplerFilterMinmax} is supported on a live {@link VkPhysicalDevice}.
+     *
+     * @param physicalDevice live Vulkan physical device
+     * @return {@code true} if {@code samplerFilterMinmax} is supported
      */
     public static boolean probeSamplerFilterMinmax(VkPhysicalDevice physicalDevice) {
         Objects.requireNonNull(physicalDevice, "physicalDevice");
@@ -198,6 +245,9 @@ public final class VulkanPhysicalDeviceProber {
 
     /**
      * Probes the hardware/driver identity token used to key on-disk {@code VkPipelineCache} blobs.
+     *
+     * @param physicalDevice live Vulkan physical device
+     * @return identity string encoding vendor, device, driver version, and {@code pipelineCacheUUID}
      */
     public static String probePipelineCacheIdentity(VkPhysicalDevice physicalDevice) {
         Objects.requireNonNull(physicalDevice, "physicalDevice");
@@ -221,6 +271,9 @@ public final class VulkanPhysicalDeviceProber {
 
     /**
      * Formats a packed Vulkan API version as {@code major.minor.patch}.
+     *
+     * @param apiVersion packed Vulkan API version
+     * @return formatted version string
      */
     public static String formatApiVersion(int apiVersion) {
         return VK10.VK_API_VERSION_MAJOR(apiVersion)
@@ -231,6 +284,14 @@ public final class VulkanPhysicalDeviceProber {
     /**
      * Probes a live {@link VkPhysicalDevice} for hardware properties, native SM/CU counts, DP4A
      * acceleration, and limits.
+     *
+     * @param physicalDevice           live Vulkan physical device
+     * @param shaderInt64              enabled {@code shaderInt64} flag
+     * @param shaderBufferInt64Atomics enabled {@code shaderBufferInt64Atomics} flag
+     * @param shaderSharedInt64Atomics enabled {@code shaderSharedInt64Atomics} flag
+     * @param bindlessTextures         enabled bindless texture flag
+     * @param subgroupSizeControl      enabled subgroup size control flag
+     * @return immutable probed device info
      */
     public static VulkanPhysicalDeviceInfo probe(
             VkPhysicalDevice physicalDevice,

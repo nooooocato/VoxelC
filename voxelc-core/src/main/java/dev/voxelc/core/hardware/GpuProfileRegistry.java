@@ -207,8 +207,8 @@ public final class GpuProfileRegistry {
         if ((dev >= 0x15F0 && dev <= 0x15FF) || lower.contains("p100") || lower.contains("gp100")) {
             return new ArchAndChip("arch_pascal.json", "chip_nvidia_gp100.json", "nvidia_gp100");
         }
-        // Consumer Pascal sm_61 family (GP102/GP104/GP106/GP107/GP108: GTX 10xx, 1:64 FP16, native DP4A)
-        if ((dev >= 0x1B00 && dev <= 0x1DFF)
+        // Consumer Pascal sm_61 family (GP102/GP104/GP106/GP107/GP108: 0x1B00..0x1D7F; excludes Volta GV100 0x1D80..0x1DFF)
+        if ((dev >= 0x1B00 && dev <= 0x1D7F)
                 || lower.contains("gtx 10")
                 || lower.contains("gp104")
                 || lower.contains("gp102")
@@ -218,8 +218,9 @@ public final class GpuProfileRegistry {
                 || lower.contains("pascal")) {
             return new ArchAndChip("arch_pascal.json", "chip_nvidia_gp104.json", "nvidia_gp104");
         }
-        // Turing TU116/TU117 (GTX 16xx: fast FP16 + DP4A, no Tensor/RT cores)
-        if ((dev >= 0x1F80 && dev <= 0x21FF)
+        // Turing TU117 (0x1F80..0x1FFF) & TU116 (0x2180..0x21FF); excludes Ampere GA100 (0x2000..0x20FF)
+        if ((dev >= 0x1F80 && dev <= 0x1FFF)
+                || (dev >= 0x2180 && dev <= 0x21FF)
                 || lower.contains("gtx 16")
                 || lower.contains("tu116")
                 || lower.contains("tu117")) {

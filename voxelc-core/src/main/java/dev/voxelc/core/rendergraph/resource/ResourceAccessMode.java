@@ -234,14 +234,19 @@ public enum ResourceAccessMode {
                 || (hasIndirectRead(other) && hasComputeStorage(this))) {
             return (this.writes || other.writes) ? READ_INDIRECT_WRITE_STORAGE : READ_INDIRECT_AND_STORAGE;
         }
+        if (isUniformOrStorageRead(this) && isUniformOrStorageRead(other)) {
+            return READ_STORAGE_AND_UNIFORM;
+        }
         if (!this.writes && !other.writes && this.imageLayout == other.imageLayout) {
             return this;
         }
-        if ((this == READ_UNIFORM && other == READ_STORAGE)
-                || (this == READ_STORAGE && other == READ_UNIFORM)) {
-            return READ_STORAGE_AND_UNIFORM;
-        }
         return READ_WRITE_STORAGE;
+    }
+
+    private static boolean isUniformOrStorageRead(ResourceAccessMode mode) {
+        return mode == READ_STORAGE
+                || mode == READ_UNIFORM
+                || mode == READ_STORAGE_AND_UNIFORM;
     }
 
     private static boolean isTransferMode(ResourceAccessMode mode) {

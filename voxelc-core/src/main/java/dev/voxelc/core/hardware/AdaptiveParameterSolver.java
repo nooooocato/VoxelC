@@ -29,6 +29,12 @@ public final class AdaptiveParameterSolver {
     /**
      * Deterministically solves the per-frame heavy-tile split chunk size before rendering based on
      * viewport resolution, aspect ratio, and GPU compute-unit count (zero frame-time feedback noise).
+     *
+     * @param baseChunkQuads hardware-solved baseline chunk size (e.g. {@code 128} or {@code 256})
+     * @param viewportWidth  active viewport width in pixels ({@code >= 1})
+     * @param viewportHeight active viewport height in pixels ({@code >= 1})
+     * @param computeUnits   GPU compute unit / SM count ({@code >= 1})
+     * @return clamped heavy-tile chunk threshold in {@code [64, 512]}
      */
     public static int solveDynamicHeavyTileChunkQuads(
             int baseChunkQuads,
@@ -68,6 +74,10 @@ public final class AdaptiveParameterSolver {
     /**
      * Returns whether {@code fast_half} should map to {@code half} rather than {@code float}:
      * {@code shaderFloat16 && profile.fastHalfEnabled()}.
+     *
+     * @param vkDevice      probed Vulkan physical device descriptor
+     * @param shaderFloat16 whether Vulkan 1.2 {@code shaderFloat16} is supported
+     * @return {@code true} when {@code fast_half} should resolve to {@code half}
      */
     public static boolean supportsFastHalf(VulkanPhysicalDeviceInfo vkDevice, boolean shaderFloat16) {
         if (vkDevice == null || !shaderFloat16) {
@@ -82,6 +92,23 @@ public final class AdaptiveParameterSolver {
 
     /**
      * Immutable solved parameter profile consumed by shader macro generation and {@code TerrainConfig}.
+     *
+     * @param architectureTier              classified GPU tier
+     * @param tileWidth                     locked tile width (always 32)
+     * @param tileHeight                    locked tile height (always 32)
+     * @param subTileCount                  locked sub-tile count (always 1)
+     * @param microMaxPixels                opaque Nanite micro-quad pixel-area threshold
+     * @param microCutoutMaxPixels          cutout Nanite micro-quad pixel-area threshold
+     * @param heavyTileChunkQuads           heavy-tile split threshold for {@code TileWorkItem} chunking
+     * @param rasterBatchSize               Larrabee shared-memory batch size ({@code 8}, {@code 12}, or {@code 16})
+     * @param translucentBatchSize          translucent K-buffer batch size ({@code 4} or {@code 8})
+     * @param shaderSharedInt64Atomics      whether {@code shaderSharedInt64Atomics} is probed/supported
+     * @param quadArenaCapacitySlots        VRAM-safe Stream 0 quad arena capacity
+     * @param maxSetupQuads                 VRAM-safe setup quad ceiling ({@code <= 4_194_304})
+     * @param maxResidentSections           VRAM-safe resident section cap ({@code <= 16_384})
+     * @param maxFrustumDistance            recommended frustum distance in chunks
+     * @param outOfFrustumRetentionDistance recommended out-of-frustum retention distance in chunks
+     * @param computeUnits                  resolved compute unit count
      */
     public record SolvedParameters(
             GpuArchitectureTier architectureTier,
@@ -107,6 +134,9 @@ public final class AdaptiveParameterSolver {
 
         /**
          * Builds an immutable {@link HardwareSnapshot} suitable for {@code voxelc-api} telemetry.
+         *
+         * @param vkDevice source Vulkan physical device descriptor
+         * @return API hardware snapshot
          */
         public HardwareSnapshot toHardwareSnapshot(VulkanPhysicalDeviceInfo vkDevice) {
             Objects.requireNonNull(vkDevice, "vkDevice");
@@ -136,6 +166,14 @@ public final class AdaptiveParameterSolver {
     /**
      * Solves resolution-aware opaque and cutout micro-quad pixel thresholds from the cascaded
      * {@link GpuProfileRegistry} for an already-probed hardware snapshot.
+     *
+     * @param tierName       architecture tier name (e.g. {@code "IMR_DISCRETE"}, {@code "TBDR"})
+     * @param vendorId       PCI vendor ID
+     * @param deviceName     GPU device name
+     * @param computeUnits   GPU compute unit count
+     * @param viewportWidth  active viewport width in pixels
+     * @param viewportHeight active viewport height in pixels
+     * @return two-element array {@code [microMaxPixels, microCutoutMaxPixels]}
      */
     public static int[] solveMicroThresholds(
             String tierName,
@@ -168,6 +206,9 @@ public final class AdaptiveParameterSolver {
     /**
      * Solves adaptive runtime and shader parameters for the given Vulkan device using legacy
      * pre-viewport micro-quad thresholds.
+     *
+     * @param vkDevice probed Vulkan physical device
+     * @return solved parameters
      */
     public static SolvedParameters solve(VulkanPhysicalDeviceInfo vkDevice) {
         return solve(vkDevice, 0, 0);
@@ -176,6 +217,11 @@ public final class AdaptiveParameterSolver {
     /**
      * Solves adaptive runtime and shader parameters for the given Vulkan device and active
      * viewport dimensions using the cascaded {@link GpuProfileRegistry}.
+     *
+     * @param vkDevice       probed Vulkan physical device
+     * @param viewportWidth  active viewport width in pixels ({@code <= 0} for legacy unscaled thresholds)
+     * @param viewportHeight active viewport height in pixels ({@code <= 0} for legacy unscaled thresholds)
+     * @return solved parameters
      */
     public static SolvedParameters solve(
             VulkanPhysicalDeviceInfo vkDevice,

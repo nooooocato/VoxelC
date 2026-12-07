@@ -18,12 +18,6 @@ Development track registry for VoxelC.
 |---|---|---|---|
 | `rendering_research_workbench_p6_20261207` | Rendering Research Workbench (On-Demand After P5) | [ ] Deferred | [index](./tracks/rendering_research_workbench_p6_20261207/index.md) |
 
-## Completed
-
-| Track ID | Title | Status | Link |
-|---|---|---|---|
-| `track0_anti_bloat_sanitization_20261207` | **P0:** Anti-Bloat Sanitization, Dead-Path Removal & Hardware Routing Scaffold | [x] Completed | [index](./tracks/track0_anti_bloat_sanitization_20261207/index.md) |
-
 ## Dropped / Cancelled
 
 | Track ID | Title | Status | Link |

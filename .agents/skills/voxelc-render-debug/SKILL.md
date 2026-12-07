@@ -11,8 +11,10 @@ Use this skill whenever diagnosing rendering glitches (missing faces, UV/atlas o
 
 ## Environment Setup (Windows PowerShell 7)
 
+Ensure JDK 25 is active on `PATH` (Gradle toolchains also auto-provision JDK 25 for `./gradlew` tasks):
+
 ```powershell
-$env:JAVA_HOME = "H:\Coding Tools\jbrsdk-25.0.5.1-windows-x64-b635.102"
+$env:JAVA_HOME = "<path-to-jdk-25>"
 $env:PATH = "$env:JAVA_HOME\bin;$env:PATH"
 ```
 

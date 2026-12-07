@@ -53,6 +53,7 @@ final class VoxelCDebugCliScriptTest {
         Map<String, String> recordedActions = new ConcurrentHashMap<>();
         boolean[] injectVvlError = {false};
         boolean[] iconified = {false};
+        String[] blockingScreen = {null};
 
         AutomationHostBridge prev = DiagnosticsSpi.automationHostBridge();
         DiagnosticsSpi.registerAutomationHost(new AutomationHostBridge() {
@@ -63,6 +64,11 @@ final class VoxelCDebugCliScriptTest {
 
             @Override
             public String statusJson() {
+                if (blockingScreen[0] != null) {
+                    return "{\"ok\":true,\"ready\":false,\"worldLoaded\":true,\"windowIconified\":false,"
+                            + "\"currentScreenClass\":\"" + blockingScreen[0] + "\","
+                            + "\"viewportWidth\":1280,\"viewportHeight\":720,\"vvlErrorCount\":0}";
+                }
                 if (iconified[0]) {
                     return "{\"ok\":true,\"ready\":false,\"worldLoaded\":true,\"windowIconified\":true,"
                             + "\"viewportWidth\":0,\"viewportHeight\":0,\"vvlErrorCount\":0}";
@@ -152,6 +158,34 @@ final class VoxelCDebugCliScriptTest {
             assertEquals(0, cropRes.exitCode(), "offline crop failed: " + cropRes.stderr());
             assertTrue(Files.isRegularFile(croppedOut), "offline crop output PNG must exist");
 
+            // Corrupt image must return clean exit code 2 (no NPE)
+            Path corruptPng = tempDir.resolve("corrupt.png");
+            Files.writeString(corruptPng, "not a png");
+            RunOut corruptRes = invoke(runMethod, new String[]{
+                    "crop", corruptPng.toString(), "--roi", "0,0,8,8"});
+            assertEquals(2, corruptRes.exitCode());
+
+            // Oversized zoom exceeding 4096px edge cap must return exit code 2 (no OOM)
+            Path bigPng = tempDir.resolve("big.png");
+            javax.imageio.ImageIO.write(new java.awt.image.BufferedImage(
+                    600, 600, java.awt.image.BufferedImage.TYPE_INT_ARGB), "png", bigPng.toFile());
+            RunOut oomRes = invoke(runMethod, new String[]{
+                    "crop", bigPng.toString(), "--roi", "0,0,500,500", "--zoom", "16"});
+            assertEquals(2, oomRes.exitCode());
+
+            // Non-finite goto coordinates and malformed numbers must return exit code 2
+            RunOut nanGoto = invoke(runMethod, new String[]{
+                    "--instance-file", instanceFile.toString(), "goto", "NaN", "64", "0"});
+            assertEquals(2, nanGoto.exitCode());
+
+            // compare --oracle alias must map to oracle field, and quote() must escape control chars
+            RunOut oracleAlias = invoke(runMethod, new String[]{
+                    "--instance-file", instanceFile.toString(), "compare", "--oracle", "golden", "--label", "a\tb\nc"});
+            assertEquals(0, oracleAlias.exitCode(), oracleAlias.stderr());
+            String compareBody = recordedActions.get(AutomationHostBridge.ACTION_CAPTURE_RUN);
+            assertTrue(compareBody.contains("\"oracle\":\"golden\""), "Expected --oracle alias in " + compareBody);
+            assertTrue(compareBody.contains("a\\tb\\nc"), "Expected RFC 8259 control escapes in " + compareBody);
+
             // Exercise all subcommands against auto-discovered port
             String[][] cmds = {
                     {"--instance-file", instanceFile.toString(), "wait-ready", "--timeout", "5"},
@@ -211,6 +245,14 @@ final class VoxelCDebugCliScriptTest {
             assertEquals(4, iconFail.exitCode(), "Iconified wait-ready must fail fast with exit code 4");
             assertTrue(iconFail.stderr().contains("[WINDOW_ICONIFIED]"), "Expected [WINDOW_ICONIFIED] hint: " + iconFail.stderr());
             assertTrue(elapsedMs < 5_000L, "Iconified wait-ready must fail fast, took " + elapsedMs + "ms");
+
+            // Fatal DeathScreen must fast-fail wait-ready with exit code 5
+            iconified[0] = false;
+            blockingScreen[0] = "net.minecraft.client.gui.screens.DeathScreen";
+            RunOut deathFail = invoke(runMethod, new String[]{
+                    "--instance-file", instanceFile.toString(), "wait-ready", "--timeout-sec", "30"});
+            assertEquals(5, deathFail.exitCode(), "DeathScreen must fail fast with exit code 5");
+            assertTrue(deathFail.stderr().contains("[FATAL_SCREEN]"), deathFail.stderr());
         } finally {
             DiagnosticsSpi.registerAutomationHost(prev);
         }

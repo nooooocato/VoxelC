@@ -230,11 +230,42 @@ def liveGpuTask = tasks.register('liveGpuCheck', Exec) {
 
 def debugCliScript = rootProject.file('tools/VoxelCDebugCli.java').absolutePath
 def debugCliArgs = providers.gradleProperty('cliArgs').getOrElse('--help')
+def parseCliArgs = { String raw ->
+    def tokens = []
+    def cur = new StringBuilder()
+    boolean inSingle = false
+    boolean inDouble = false
+    boolean escaped = false
+    for (int i = 0; i < raw.length(); i++) {
+        char c = raw.charAt(i)
+        if (escaped) {
+            cur.append(c)
+            escaped = false
+        } else if (c == '\\' && !inSingle) {
+            escaped = true
+        } else if (c == '\'' && !inDouble) {
+            inSingle = !inSingle
+        } else if (c == '"' && !inSingle) {
+            inDouble = !inDouble
+        } else if (Character.isWhitespace(c) && !inSingle && !inDouble) {
+            if (cur.length() > 0) {
+                tokens.add(cur.toString())
+                cur.setLength(0)
+            }
+        } else {
+            cur.append(c)
+        }
+    }
+    if (cur.length() > 0) {
+        tokens.add(cur.toString())
+    }
+    return tokens
+}
 def debugCliTask = tasks.register('voxelcDebugCli', Exec) {
     group = 'verification'
     description = 'Runs tools/VoxelCDebugCli.java (pass -PcliArgs="status" or invoke java tools/VoxelCDebugCli.java directly).'
     outputs.upToDateWhen { false }
-    args([debugCliScript] + debugCliArgs.trim().split('\\s+').toList())
+    args([debugCliScript] + parseCliArgs(debugCliArgs.trim()))
 }
 
 project(':voxelc-api').plugins.withType(JavaPlugin).configureEach {

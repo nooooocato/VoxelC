@@ -234,7 +234,8 @@ public final class RepoAtlasIndex {
         String json = Files.readString(report, StandardCharsets.UTF_8);
         Matcher m = Pattern.compile("\"percentage\"\\s*:\\s*([0-9.]+)").matcher(json);
         String pct = m.find() ? m.group(1) + "%" : "unknown";
-        return "- **Duplication (`jscpd`)**: `" + pct + "` across 6 modules (`build/reports/jscpd/jscpd-report.json`)"
+        return "- **Duplication (`jscpd`)**: `" + pct + "` across " + MODULES.size()
+                + " modules (`build/reports/jscpd/jscpd-report.json`)"
                 + formatUpdatedSuffix(report) + "\n";
     }
 }

@@ -32,6 +32,8 @@ import javax.imageio.ImageIO;
 public final class VoxelCDebugCli {
 
     private static final int DEFAULT_PORT = 26_300;
+    private static final int MAX_CROP_OUTPUT_EDGE = 4_096;
+    private static final long TITLE_SCREEN_STUCK_MS = 15_000L;
     private static final List<String> JAVA_SOURCE_MODULES = List.of(
             "voxelc-api", "voxelc-texture", "voxelc-shader-compiler", "voxelc-core",
             "voxelc-adapter", "voxelc-agent", "voxelc-debug-core", "voxelc-debug-fabric");
@@ -57,36 +59,41 @@ public final class VoxelCDebugCli {
         Path explicitInstanceFile = null;
         Path explicitRepoRoot = null;
         List<String> rest = new ArrayList<>();
-        for (int i = 0; i < args.length; i++) {
-            String a = args[i];
-            switch (a) {
-                case "-h", "--help", "help" -> {
-                    printHelp(out);
-                    return 0;
-                }
-                case "--port" -> {
-                    if (i + 1 >= args.length) {
-                        err.println("Missing value for --port");
-                        return 2;
+        try {
+            for (int i = 0; i < args.length; i++) {
+                String a = args[i];
+                switch (a) {
+                    case "-h", "--help", "help" -> {
+                        printHelp(out);
+                        return 0;
                     }
-                    explicitPort = Integer.parseInt(args[++i]);
-                }
-                case "--instance-file" -> {
-                    if (i + 1 >= args.length) {
-                        err.println("Missing value for --instance-file");
-                        return 2;
+                    case "--port" -> {
+                        if (i + 1 >= args.length) {
+                            err.println("Missing value for --port");
+                            return 2;
+                        }
+                        explicitPort = parsePort(args[++i]);
                     }
-                    explicitInstanceFile = Path.of(args[++i]);
-                }
-                case "--repo-root" -> {
-                    if (i + 1 >= args.length) {
-                        err.println("Missing value for --repo-root");
-                        return 2;
+                    case "--instance-file" -> {
+                        if (i + 1 >= args.length) {
+                            err.println("Missing value for --instance-file");
+                            return 2;
+                        }
+                        explicitInstanceFile = Path.of(args[++i]);
                     }
-                    explicitRepoRoot = Path.of(args[++i]);
+                    case "--repo-root" -> {
+                        if (i + 1 >= args.length) {
+                            err.println("Missing value for --repo-root");
+                            return 2;
+                        }
+                        explicitRepoRoot = Path.of(args[++i]);
+                    }
+                    default -> rest.add(a);
                 }
-                default -> rest.add(a);
             }
+        } catch (IllegalArgumentException ex) {
+            err.println("Invalid CLI argument: " + ex.getMessage());
+            return 2;
         }
         if (rest.isEmpty()) {
             printHelp(out);
@@ -97,7 +104,12 @@ public final class VoxelCDebugCli {
 
         // Pure-offline local image ROI crop & ruler tool (zero client/GPU dependency)
         if ("crop".equals(sub)) {
-            return handleOfflineCrop(subArgs, out, err);
+            try {
+                return handleOfflineCrop(subArgs, out, err);
+            } catch (IllegalArgumentException ex) {
+                err.println("Invalid crop argument: " + ex.getMessage());
+                return 2;
+            }
         }
 
         Path repoRoot = explicitRepoRoot != null ? explicitRepoRoot.toAbsolutePath().normalize() : findRepoRoot();
@@ -111,13 +123,11 @@ public final class VoxelCDebugCli {
         }
 
         int port = explicitPort > 0 ? explicitPort : (inst != null && inst.port() > 0 ? inst.port() : DEFAULT_PORT);
-        HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build();
-
-        try {
+        try (HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build()) {
             return switch (sub) {
                 case "status" -> handleGet(http, port, "/api/automation/status", out, err);
                 case "isa" -> handleIsa(http, port, subArgs, out, err);
-                case "wait-ready" -> handleWaitReady(http, instanceFile, explicitPort, subArgs, out, err);
+                case "wait-ready" -> handleWaitReady(http, instanceFile, explicitPort, subArgs, null, null, out, err);
                 case "restore-window" -> postAndCheck(http, port, "/api/automation/window", "{\"action\":\"restore\"}", 15, out, err);
                 case "shutdown" -> postAndCheck(http, port, "/api/automation/shutdown", "{}", 15, out, err);
                 case "restart" -> handleRestart(http, port, instanceFile, repoRoot, subArgs, out, err);
@@ -141,10 +151,21 @@ public final class VoxelCDebugCli {
                     yield 2;
                 }
             };
+        } catch (IllegalArgumentException ex) {
+            err.println("Invalid argument for '" + sub + "': " + ex.getMessage());
+            return 2;
         } catch (IOException ex) {
             err.println("Cannot reach VoxelC Web Inspector on 127.0.0.1:" + port + " (" + ex.getClass().getSimpleName() + ")");
             return 1;
         }
+    }
+
+    private static int parsePort(String raw) {
+        int port = Integer.parseInt(raw);
+        if (port <= 0 || port > 65_535) {
+            throw new IllegalArgumentException("--port must be in 1..65535 (got " + raw + ")");
+        }
+        return port;
     }
 
     private static int handleGet(HttpClient http, int port, String path, PrintStream out, PrintStream err) throws Exception {
@@ -218,15 +239,23 @@ public final class VoxelCDebugCli {
     }
 
     private static int handleWaitReady(
-            HttpClient http, Path instanceFile, int explicitPort, List<String> args, PrintStream out, PrintStream err)
+            HttpClient http, Path instanceFile, int explicitPort, List<String> args,
+            Process watchedProc, Path launchLogFile, PrintStream out, PrintStream err)
             throws Exception {
         int timeoutSec = parseIntOpt(args, "--timeout-sec", parseIntOpt(args, "--timeout", 120));
         boolean allowAutoRestore = !args.contains("--no-restore");
         boolean attemptedRestore = false;
         long restoreDeadline = 0L;
+        long titleScreenFirstSeenMs = -1L;
         long deadline = System.currentTimeMillis() + timeoutSec * 1_000L;
         int port = explicitPort;
         while (System.currentTimeMillis() < deadline) {
+            if (watchedProc != null && !watchedProc.isAlive()) {
+                err.println("[CLIENT_EXITED_EARLY] Launched client process exited with code "
+                        + watchedProc.exitValue() + " before becoming ready.");
+                dumpLogTail(launchLogFile, err);
+                return 1;
+            }
             if (port <= 0) {
                 InstanceInfo info = readInstanceInfo(instanceFile);
                 if (info != null && info.port() > 0) {
@@ -248,7 +277,7 @@ public final class VoxelCDebugCli {
                             err.println("[WINDOW_ICONIFIED] Detected minimized window; requested SDL3 restore...");
                             Thread.sleep(600L);
                             continue;
-                        } catch (IOException ignored) {
+                        } catch (IOException _) {
                             // Fall through to fast-fail below
                         }
                     }
@@ -261,6 +290,27 @@ public final class VoxelCDebugCli {
                     Thread.sleep(400L);
                     continue;
                 }
+                if (st.statusCode() == 200) {
+                    String fatalScreen = detectImmediateFatalScreen(body);
+                    if (fatalScreen != null) {
+                        err.println("[FATAL_SCREEN] Client is blocked on " + fatalScreen
+                                + " (cannot reach steady world rendering).");
+                        dumpLogTail(resolveClientLog(instanceFile, launchLogFile), err);
+                        return 5;
+                    }
+                    if (body.contains("\"worldLoaded\":false") && body.contains("TitleScreen")) {
+                        long now = System.currentTimeMillis();
+                        if (titleScreenFirstSeenMs < 0L) {
+                            titleScreenFirstSeenMs = now;
+                        } else if (now - titleScreenFirstSeenMs >= TITLE_SCREEN_STUCK_MS) {
+                            err.println("[FATAL_SCREEN] Client remained on TitleScreen for >15s without loading a world.");
+                            dumpLogTail(resolveClientLog(instanceFile, launchLogFile), err);
+                            return 5;
+                        }
+                    } else {
+                        titleScreenFirstSeenMs = -1L;
+                    }
+                }
                 if (st.statusCode() == 200
                         && body.contains("\"worldLoaded\":true")
                         && body.contains("\"ready\":true")
@@ -269,13 +319,59 @@ public final class VoxelCDebugCli {
                     return postAndCheck(http, probePort, "/api/automation/await-steady",
                             "{\"minSteadyFrames\":3}", 50, out, err);
                 }
-            } catch (IOException ignored) {
+            } catch (IOException _) {
                 // Keep waiting until client HTTP server comes up
             }
             Thread.sleep(500L);
         }
         err.println("Timed out after " + timeoutSec + "s waiting for VoxelC client world readiness");
+        dumpLogTail(resolveClientLog(instanceFile, launchLogFile), err);
         return 1;
+    }
+
+    private static String detectImmediateFatalScreen(String statusBody) {
+        if (statusBody.contains("BackupConfirmScreen")) {
+            return "BackupConfirmScreen";
+        }
+        if (statusBody.contains("DeathScreen")) {
+            return "DeathScreen";
+        }
+        if (statusBody.contains("OutOfMemoryScreen")) {
+            return "OutOfMemoryScreen";
+        }
+        if (statusBody.contains("DisconnectedScreen")) {
+            return "DisconnectedScreen";
+        }
+        return null;
+    }
+
+    private static Path resolveClientLog(Path instanceFile, Path launchLogFile) {
+        if (launchLogFile != null && Files.isRegularFile(launchLogFile)) {
+            return launchLogFile;
+        }
+        if (instanceFile != null && instanceFile.getParent() != null && instanceFile.getParent().getParent() != null) {
+            Path latestLog = instanceFile.getParent().getParent().resolve("logs").resolve("latest.log");
+            if (Files.isRegularFile(latestLog)) {
+                return latestLog;
+            }
+        }
+        return null;
+    }
+
+    private static void dumpLogTail(Path logFile, PrintStream err) {
+        if (logFile == null || !Files.isRegularFile(logFile)) {
+            return;
+        }
+        try {
+            List<String> lines = Files.readAllLines(logFile, StandardCharsets.UTF_8);
+            int from = Math.max(0, lines.size() - 30);
+            err.println("--- Tail of " + logFile + " ---");
+            for (int i = from; i < lines.size(); i++) {
+                err.println(lines.get(i));
+            }
+        } catch (IOException _) {
+            // Best-effort log tail output
+        }
     }
 
     private static int handleRestart(
@@ -283,11 +379,23 @@ public final class VoxelCDebugCli {
             PrintStream out, PrintStream err) throws Exception {
         boolean vvl = !args.contains("--no-vvl");
         boolean keepAlive = args.contains("--keep-alive");
+        InstanceInfo prevInst = readInstanceInfo(instanceFile);
+        long oldPid = prevInst != null ? prevInst.pid() : -1L;
         try {
             post(http, port, "/api/automation/shutdown", "{}", 10);
-            Thread.sleep(1_000L);
-        } catch (IOException ignored) {
+        } catch (IOException _) {
             // Client may already be stopped
+        }
+        // Wait for old client PID exit & instance.json removal before launching the new client
+        long stopDeadline = System.currentTimeMillis() + 15_000L;
+        while (System.currentTimeMillis() < stopDeadline) {
+            boolean pidAlive = oldPid > 0L
+                    && ProcessHandle.of(oldPid).map(ProcessHandle::isAlive).orElse(false);
+            boolean instPresent = instanceFile != null && Files.exists(instanceFile);
+            if (!pidAlive && !instPresent) {
+                break;
+            }
+            Thread.sleep(250L);
         }
         String task = vvl ? ":voxelc-adapter:runClientVvl" : ":voxelc-adapter:runClientWithAgent";
         boolean isWin = System.getProperty("os.name", "").toLowerCase(Locale.ROOT).contains("win");
@@ -299,12 +407,14 @@ public final class VoxelCDebugCli {
         List<String> cmd = isWin
                 ? List.of("cmd.exe", "/c", "gradlew.bat", task, "-Dvoxelc.automation=true")
                 : List.of("./gradlew", task, "-Dvoxelc.automation=true");
+        Path launchLog = repoRoot.resolve("build/reports/agent-captures/restart_launch.log");
+        Files.createDirectories(launchLog.getParent());
         ProcessBuilder pb = new ProcessBuilder(cmd).directory(repoRoot.toFile());
-        pb.redirectOutput(ProcessBuilder.Redirect.DISCARD);
-        pb.redirectError(ProcessBuilder.Redirect.DISCARD);
+        pb.redirectErrorStream(true);
+        pb.redirectOutput(launchLog.toFile());
         Process proc = pb.start();
-        out.println("Launched client via " + task + "; waiting for ready...");
-        int rc = handleWaitReady(http, instanceFile, -1, args, out, err);
+        out.println("Launched client via " + task + " (log: " + launchLog + "); waiting for ready...");
+        int rc = handleWaitReady(http, instanceFile, -1, args, proc, launchLog, out, err);
         if (rc == 0 && keepAlive) {
             out.println("Client ready (--keep-alive active; staying alive until client shuts down).");
             return proc.waitFor();
@@ -322,18 +432,18 @@ public final class VoxelCDebugCli {
             return postAndCheck(http, port, "/api/automation/pose", "{\"unlock\":true}", 45, out, err);
         }
         if (args.size() == 1) {
-            String body = "{\"action\":\"goto\",\"id\":" + quote(args.get(0)) + "}";
+            String body = "{\"action\":\"goto\",\"id\":" + quote(args.getFirst()) + "}";
             return postAndCheck(http, port, "/api/automation/bookmarks", body, 45, out, err);
         }
         if (args.size() < 3) {
             err.println("Usage: goto <x> <y> <z> [yaw] [pitch]");
             return 2;
         }
-        double x = Double.parseDouble(args.get(0));
-        double y = Double.parseDouble(args.get(1));
-        double z = Double.parseDouble(args.get(2));
-        double yaw = args.size() >= 4 ? Double.parseDouble(args.get(3)) : 0.0;
-        double pitch = args.size() >= 5 ? Double.parseDouble(args.get(4)) : 0.0;
+        double x = parseFiniteDouble(args.get(0), "x");
+        double y = parseFiniteDouble(args.get(1), "y");
+        double z = parseFiniteDouble(args.get(2), "z");
+        double yaw = args.size() >= 4 ? parseFiniteDouble(args.get(3), "yaw") : 0.0;
+        double pitch = args.size() >= 5 ? parseFiniteDouble(args.get(4), "pitch") : 0.0;
         String body = String.format(Locale.ROOT,
                 "{\"x\":%s,\"y\":%s,\"z\":%s,\"yaw\":%s,\"pitch\":%s}", x, y, z, yaw, pitch);
         return postAndCheck(http, port, "/api/automation/pose", body, 45, out, err);
@@ -342,11 +452,11 @@ public final class VoxelCDebugCli {
     private static int handleScenario(HttpClient http, int port, List<String> args, PrintStream out, PrintStream err)
             throws Exception {
         List<String> pos = positionalArgs(args);
-        if (pos.isEmpty() || "list".equalsIgnoreCase(pos.get(0))) {
+        if (pos.isEmpty() || "list".equalsIgnoreCase(pos.getFirst())) {
             return postAndCheck(http, port, "/api/automation/scenario", "{\"action\":\"list\"}", 45, out, err);
         }
         StringBuilder sb = new StringBuilder();
-        sb.append("{\"action\":\"apply\",\"preset\":").append(quote(pos.get(0)));
+        sb.append("{\"action\":\"apply\",\"preset\":").append(quote(pos.getFirst()));
         appendOptionalNumber(sb, args, "--x", "x");
         appendOptionalNumber(sb, args, "--y", "y");
         appendOptionalNumber(sb, args, "--z", "z");
@@ -362,7 +472,7 @@ public final class VoxelCDebugCli {
             err.println("Usage: world place <x> <y> <z> <block> | break <x> <y> <z> | equip <item> | spawn <entity> <x> <y> <z>");
             return 2;
         }
-        String op = args.get(0).toLowerCase(Locale.ROOT);
+        String op = args.getFirst().toLowerCase(Locale.ROOT);
         String body = switch (op) {
             case "place" -> {
                 if (args.size() < 5) {
@@ -397,8 +507,8 @@ public final class VoxelCDebugCli {
                 }
                 yield String.format(Locale.ROOT,
                         "{\"type\":\"spawnTestEntity\",\"entity\":%s,\"x\":%s,\"y\":%s,\"z\":%s}",
-                        quote(args.get(1)), Double.parseDouble(args.get(2)),
-                        Double.parseDouble(args.get(3)), Double.parseDouble(args.get(4)));
+                        quote(args.get(1)), parseFiniteDouble(args.get(2), "x"),
+                        parseFiniteDouble(args.get(3), "y"), parseFiniteDouble(args.get(4), "z"));
             }
             default -> {
                 err.println("Unknown world action: " + op);
@@ -413,7 +523,7 @@ public final class VoxelCDebugCli {
 
     private static int handleBookmark(HttpClient http, int port, List<String> args, PrintStream out, PrintStream err)
             throws Exception {
-        String op = args.isEmpty() ? "list" : args.get(0).toLowerCase(Locale.ROOT);
+        String op = args.isEmpty() ? "list" : args.getFirst().toLowerCase(Locale.ROOT);
         String id = args.size() >= 2 ? args.get(1) : "";
         String body = id.isEmpty()
                 ? "{\"action\":" + quote(op) + "}"
@@ -434,14 +544,14 @@ public final class VoxelCDebugCli {
 
     private static int handleTestbench(HttpClient http, int port, List<String> args, PrintStream out, PrintStream err)
             throws Exception {
-        String action = args.isEmpty() ? "build" : args.get(0).toLowerCase(Locale.ROOT);
+        String action = args.isEmpty() ? "build" : args.getFirst().toLowerCase(Locale.ROOT);
         return postAndCheck(http, port, "/api/automation/testbench",
                 "{\"action\":" + quote(action) + "}", 45, out, err);
     }
 
     private static int handleCompare(HttpClient http, int port, List<String> args, PrintStream out, PrintStream err)
             throws Exception {
-        String baseline = parseStrOpt(args, "--baseline", "vanilla");
+        String baseline = parseStrOpt(args, "--baseline", parseStrOpt(args, "--oracle", "vanilla"));
         String label = parseStrOpt(args, "--label", "compare");
         boolean autoXRay = !args.contains("--no-auto-xray");
         boolean failIfBusy = args.contains("--fail-if-busy");
@@ -515,7 +625,7 @@ public final class VoxelCDebugCli {
             throws Exception {
         List<String> pos = positionalArgs(args);
         boolean patch = args.contains("--patch");
-        boolean center = args.contains("--center") || (!pos.isEmpty() && "center".equalsIgnoreCase(pos.get(0)));
+        boolean center = args.contains("--center") || (!pos.isEmpty() && "center".equalsIgnoreCase(pos.getFirst()));
         if (!center && pos.size() < 2) {
             err.println("Usage: xray center [--patch] | xray <x> <y> [--viewport WxH] [--max-distance N] [--patch]");
             return 2;
@@ -526,7 +636,7 @@ public final class VoxelCDebugCli {
         if (center) {
             sb.append("\"center\":true");
         } else {
-            sb.append("\"x\":").append(Integer.parseInt(pos.get(0)))
+            sb.append("\"x\":").append(Integer.parseInt(pos.getFirst()))
                     .append(",\"y\":").append(Integer.parseInt(pos.get(1)));
         }
         if (patch) {
@@ -536,7 +646,7 @@ public final class VoxelCDebugCli {
             sb.append(",\"expectedViewport\":").append(quote(vp));
         }
         if (!maxDist.isEmpty()) {
-            sb.append(",\"maxDistance\":").append(Double.parseDouble(maxDist));
+            sb.append(",\"maxDistance\":").append(parseFiniteDouble(maxDist, "--max-distance"));
         }
         sb.append('}');
         return postAndCheck(http, port, "/api/inspect/pixel", sb.toString(), 50, out, err);
@@ -544,7 +654,7 @@ public final class VoxelCDebugCli {
 
     private static int handleTrace(HttpClient http, int port, List<String> args, PrintStream out, PrintStream err)
             throws Exception {
-        String op = args.isEmpty() ? "list" : args.get(0).toLowerCase(Locale.ROOT);
+        String op = args.isEmpty() ? "list" : args.getFirst().toLowerCase(Locale.ROOT);
         String name = args.size() >= 2 ? args.get(1) : "";
         String body = name.isEmpty()
                 ? "{\"action\":" + quote(op) + "}"
@@ -579,7 +689,7 @@ public final class VoxelCDebugCli {
             err.println("Usage: crop <inputPng> --roi x,y,w,h [--zoom 8] [--out path.png] [--no-grid] [--no-ruler]");
             return 2;
         }
-        Path inPath = Path.of(pos.get(0)).toAbsolutePath().normalize();
+        Path inPath = Path.of(pos.getFirst()).toAbsolutePath().normalize();
         if (!Files.isRegularFile(inPath)) {
             err.println("Input PNG not found: " + inPath);
             return 2;
@@ -590,6 +700,10 @@ public final class VoxelCDebugCli {
             return 2;
         }
         BufferedImage src = ImageIO.read(inPath.toFile());
+        if (src == null || src.getWidth() <= 0 || src.getHeight() <= 0) {
+            err.println("Failed to decode input image (unsupported or corrupt PNG): " + inPath);
+            return 2;
+        }
         int rx = Math.clamp(Integer.parseInt(parts[0]), 0, Math.max(0, src.getWidth() - 1));
         int ry = Math.clamp(Integer.parseInt(parts[1]), 0, Math.max(0, src.getHeight() - 1));
         int rw = Math.clamp(Integer.parseInt(parts[2]), 1, Math.max(1, src.getWidth() - rx));
@@ -600,6 +714,14 @@ public final class VoxelCDebugCli {
         boolean ruler = !args.contains("--no-ruler");
         int ox = ruler ? 38 : 0;
         int oy = ruler ? 20 : 0;
+        long outW = (long) rw * zoom + ox;
+        long outH = (long) rh * zoom + oy;
+        if (outW > MAX_CROP_OUTPUT_EDGE || outH > MAX_CROP_OUTPUT_EDGE) {
+            err.println("Crop output " + outW + "x" + outH + " exceeds maximum "
+                    + MAX_CROP_OUTPUT_EDGE + "x" + MAX_CROP_OUTPUT_EDGE
+                    + "; reduce --roi size or --zoom factor.");
+            return 2;
+        }
         int zw = rw * zoom;
         int zh = rh * zoom;
 
@@ -723,7 +845,7 @@ public final class VoxelCDebugCli {
             if (pid <= 0 && port > 0) {
                 return new InstanceInfo(port, pid, stamp);
             }
-        } catch (IOException ignored) {
+        } catch (IOException _) {
             return null;
         }
         return null;
@@ -750,7 +872,7 @@ public final class VoxelCDebugCli {
                             newestFile = p;
                         }
                     }
-                } catch (IOException ignored) {
+                } catch (IOException _) {
                     // Best-effort source staleness check
                 }
             }
@@ -761,10 +883,18 @@ public final class VoxelCDebugCli {
         }
     }
 
+    private static double parseFiniteDouble(String raw, String field) {
+        double v = Double.parseDouble(raw);
+        if (!Double.isFinite(v)) {
+            throw new IllegalArgumentException(field + " must be a finite number (got " + raw + ")");
+        }
+        return v;
+    }
+
     private static void appendOptionalNumber(StringBuilder sb, List<String> args, String opt, String jsonKey) {
         String val = parseStrOpt(args, opt, "");
         if (!val.isEmpty()) {
-            sb.append(',').append(quote(jsonKey)).append(':').append(Double.parseDouble(val));
+            sb.append(',').append(quote(jsonKey)).append(':').append(parseFiniteDouble(val, opt));
         }
     }
 
@@ -817,7 +947,32 @@ public final class VoxelCDebugCli {
     }
 
     private static String quote(String raw) {
-        return "\"" + raw.replace("\\", "\\\\").replace("\"", "\\\"") + "\"";
+        if (raw == null) {
+            return "null";
+        }
+        StringBuilder sb = new StringBuilder(raw.length() + 2);
+        sb.append('"');
+        for (int i = 0; i < raw.length(); i++) {
+            char c = raw.charAt(i);
+            switch (c) {
+                case '"' -> sb.append("\\\"");
+                case '\\' -> sb.append("\\\\");
+                case '\b' -> sb.append("\\b");
+                case '\f' -> sb.append("\\f");
+                case '\n' -> sb.append("\\n");
+                case '\r' -> sb.append("\\r");
+                case '\t' -> sb.append("\\t");
+                default -> {
+                    if (c < 0x20) {
+                        sb.append(String.format(Locale.ROOT, "\\u%04x", (int) c));
+                    } else {
+                        sb.append(c);
+                    }
+                }
+            }
+        }
+        sb.append('"');
+        return sb.toString();
     }
 
     private static Path findRepoRoot() {

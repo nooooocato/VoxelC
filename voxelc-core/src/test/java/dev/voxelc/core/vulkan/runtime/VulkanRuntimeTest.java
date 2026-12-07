@@ -52,6 +52,11 @@ class VulkanRuntimeTest {
         assertThrows(IllegalArgumentException.class, () -> ViewportSizing.compute(0, 1080, 1024, 1024));
         assertThrows(IllegalArgumentException.class,
                 () -> ViewportSizing.compute(1920, 1080, FrameUniformsLayout.MAX_RASTER_QUADS + 1, 1024));
+
+        // Low-budget viewport sizing must still satisfy the Hand fast-path dense tile bitmask floor (8 * totalTiles * 4 B)
+        ViewportSizing lowBudget = ViewportSizing.compute(1920, 1080, 64, 64);
+        assertTrue(lowBudget.tileQuadIndicesBytes() >= 8L * lowBudget.totalTiles() * 4L,
+                "tileQuadIndicesBytes must cover 8 words/tile for Hand fast-path");
     }
 
     @Test

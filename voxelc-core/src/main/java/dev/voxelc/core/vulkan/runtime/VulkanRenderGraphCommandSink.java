@@ -2,6 +2,7 @@ package dev.voxelc.core.vulkan.runtime;
 
 import dev.voxelc.api.GpuPassId;
 import dev.voxelc.core.layout.FrameUniformsLayout;
+import dev.voxelc.core.layout.GpuDiagnosticCountersLayout;
 import dev.voxelc.core.rendergraph.RenderGraphCommandSink;
 import dev.voxelc.core.rendergraph.RuntimeResourceStateTracker;
 import dev.voxelc.core.rendergraph.Sync2BarrierEmitter;
@@ -188,7 +189,14 @@ final class VulkanRenderGraphCommandSink implements RenderGraphCommandSink {
         long wordsPerTile = Math.max(1L, Math.min(8L, (dynamicQuadCount + 31L) >>> 5));
 
         VK10.vkCmdFillBuffer(cmd, vr.buffer(EngineGraphResource.SETUP_COUNT_BUF).buffer(), 0L, 16L, 0);
-        VK10.vkCmdFillBuffer(cmd, vr.buffer(EngineGraphResource.DIAG_COUNTERS).buffer(), 0L, 80L, 0);
+        long diagBuf = vr.buffer(EngineGraphResource.DIAG_COUNTERS).buffer();
+        VK10.vkCmdFillBuffer(cmd, diagBuf, 0L, GpuDiagnosticCountersLayout.BYTE_SIZE, 0);
+        VK10.vkCmdFillBuffer(
+                cmd,
+                diagBuf,
+                (long) GpuDiagnosticCountersLayout.IDX_MIN_ACTIVE_TILE_QUADS * Integer.BYTES,
+                2L * Integer.BYTES,
+                GpuDiagnosticCountersLayout.UNSET_SENTINEL);
         VK10.vkCmdFillBuffer(cmd, vr.buffer(EngineGraphResource.TILE_COUNTS).buffer(), 0L, totalTiles * Integer.BYTES, 0);
         VK10.vkCmdFillBuffer(cmd, vr.buffer(EngineGraphResource.TILE_TOTAL_COUNTS).buffer(), 0L, totalTiles * Integer.BYTES, 0);
         VmaVulkanRuntime.GpuBuffer bitmaskBuf = vr.buffer(EngineGraphResource.TILE_QUAD_INDICES);

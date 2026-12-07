@@ -149,9 +149,9 @@ public record DriverIsaMetrics(
 
     /**
      * Returns the vendor-portable local/scratch byte limit for {@code passName} on {@code profile}:
-     * strictly {@code 0 B} for the 10 clean passes across all architectures; tight Pascal calibration
+     * strictly {@code 0 B} for the 12 clean passes across all architectures; tight Pascal calibration
      * on {@code sm_61}; bounded {@value #CROSS_VENDOR_DYNAMIC_ARRAY_SCRATCH_CAP} B headroom on other
-     * architectures/drivers for the 4 passes with small dynamic-indexed local arrays.
+     * architectures/drivers for the 5 passes with small dynamic-indexed local arrays.
      */
     public static long maxAllowedLocalScratchBytes(String passName, GpuOccupancyModel.ArchProfile profile) {
         if (passName == null) {

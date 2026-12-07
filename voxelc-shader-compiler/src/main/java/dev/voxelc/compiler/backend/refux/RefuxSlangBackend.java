@@ -38,6 +38,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -65,6 +66,7 @@ public final class RefuxSlangBackend implements ShaderCompilerBackend {
     private final ExecutorService compileExecutor;
     private volatile Map<String, byte[]> cachedBaseSources;
     private final ConcurrentHashMap<String, String> moduleDigestCache = new ConcurrentHashMap<>();
+    private final AtomicLong sourceCacheGeneration = new AtomicLong();
     private final AtomicBoolean closed = new AtomicBoolean();
 
     /**
@@ -229,14 +231,21 @@ public final class RefuxSlangBackend implements ShaderCompilerBackend {
     @Override
     public void invalidateSourceCaches() {
         ensureOpen();
+        sourceCacheGeneration.incrementAndGet();
         cachedBaseSources = null;
         moduleDigestCache.clear();
-        if (COMPILER_THREAD_NAME.equals(Thread.currentThread().getName())) {
+        Runnable evictAndReset = () -> {
+            sourceCacheGeneration.incrementAndGet();
+            cachedBaseSources = null;
+            moduleDigestCache.clear();
             sessionPool.evictIdleSessions();
+        };
+        if (COMPILER_THREAD_NAME.equals(Thread.currentThread().getName())) {
+            evictAndReset.run();
             return;
         }
         try {
-            compileExecutor.submit(sessionPool::evictIdleSessions).get();
+            compileExecutor.submit(evictAndReset).get();
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             throw new IllegalStateException("Interrupted while invalidating Slang source caches", e);
@@ -455,24 +464,25 @@ public final class RefuxSlangBackend implements ShaderCompilerBackend {
 
     private String sourceDigestForModule(String moduleName) {
         String key = moduleName == null ? "*" : moduleName;
+        long gen = sourceCacheGeneration.get();
         String cached = moduleDigestCache.get(key);
-        if (cached != null) {
+        if (cached != null && sourceCacheGeneration.get() == gen) {
             return cached;
         }
-        Map<String, byte[]> sources = loadBaseSources();
+        Map<String, byte[]> sources = loadBaseSources(gen);
         if (sources == null || sources.isEmpty()) {
             return null;
         }
         String digest = computeModuleSourceDigest(key, sources);
-        if (digest != null) {
+        if (digest != null && sourceCacheGeneration.get() == gen) {
             moduleDigestCache.putIfAbsent(key, digest);
         }
         return digest;
     }
 
-    private Map<String, byte[]> loadBaseSources() {
+    private Map<String, byte[]> loadBaseSources(long expectedGen) {
         Map<String, byte[]> cached = cachedBaseSources;
-        if (cached != null) {
+        if (cached != null && sourceCacheGeneration.get() == expectedGen) {
             return cached;
         }
         try {
@@ -483,7 +493,9 @@ public final class RefuxSlangBackend implements ShaderCompilerBackend {
                 return null;
             }
             Map<String, byte[]> immutable = Map.copyOf(sources);
-            cachedBaseSources = immutable;
+            if (sourceCacheGeneration.get() == expectedGen) {
+                cachedBaseSources = immutable;
+            }
             return immutable;
         } catch (IOException | RuntimeException _) {
             return null;

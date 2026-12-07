@@ -18,7 +18,7 @@ import java.util.Objects;
  * @param hasSideEffect       whether this pass anchors backward liveness pruning
  * @param dispatchRule        dispatch geometry rule
  * @param usages              declared resource reads and writes (coalesced before barrier planning/execution)
- * @param executionKind       low-level executor primitive ({@link ExecutionKind#COMPUTE}, {@link ExecutionKind#PRE_TRANSFER}, {@link ExecutionKind#PHASE2_TRANSFER})
+ * @param executionKind       low-level executor primitive ({@link ExecutionKind#COMPUTE}, {@link ExecutionKind#PRE_TRANSFER}, {@link ExecutionKind#HAND_FAST_PRE_TRANSFER}, {@link ExecutionKind#PHASE2_TRANSFER})
  * @param condition           zero-allocation runtime execution predicate (defaults to {@link PassCondition#ALWAYS})
  * @param pushConstantBinding declarative push-constant payload selector (defaults to {@link PushConstantBinding#NONE})
  * @param computePassId       optional backing {@link ComputePassId} ({@code null} for transfer or custom passes)

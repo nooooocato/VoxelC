@@ -85,7 +85,7 @@ public record ViewportSizing(
                 2L * totalTiles * 4L,
                 2L * totalTiles * 4L,
                 (long) totalTiles * 4L,
-                2L * maxIndicesPerBin * 4L,
+                Math.max(2L * maxIndicesPerBin, 8L * totalTiles) * 4L,
                 2L * maxWorkItemsPerBin * TileWorkItemLayout.BYTE_SIZE,
                 (long) maxSetupQuads * RasterQuadLayout.BYTE_SIZE,
                 (long) maxSetupQuads * 16L,

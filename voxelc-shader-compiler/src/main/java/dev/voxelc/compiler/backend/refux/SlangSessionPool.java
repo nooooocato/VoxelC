@@ -14,15 +14,16 @@ import io.github.refux.slang.Session;
 import io.github.refux.slang.SlangFileSystem;
 
 import java.nio.file.Path;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.Deque;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.TreeMap;
-import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Function;
 
 /**
@@ -35,10 +36,12 @@ final class SlangSessionPool implements AutoCloseable {
     static final class PooledSession {
         private final Session session;
         private final List<String> diagnostics;
+        private final long generation;
 
-        private PooledSession(Session session, List<String> diagnostics) {
+        private PooledSession(Session session, List<String> diagnostics, long generation) {
             this.session = session;
             this.diagnostics = diagnostics;
+            this.generation = generation;
         }
 
         Session session() {
@@ -47,6 +50,10 @@ final class SlangSessionPool implements AutoCloseable {
 
         List<String> diagnostics() {
             return diagnostics;
+        }
+
+        long generation() {
+            return generation;
         }
     }
 
@@ -83,10 +90,15 @@ final class SlangSessionPool implements AutoCloseable {
         Session create(ShaderCompileOptions options, SlangFileSystem fileSystem, List<String> diagnostics);
     }
 
+    private static final class Bucket {
+        final Deque<PooledSession> idle = new ArrayDeque<>(MAX_SESSIONS_PER_CONFIG);
+        int created;
+    }
+
     private final SessionFactory sessionFactory;
     private final Function<VirtualShaderOverlay, SlangFileSystem> fileSystemFactory;
-    private final Map<String, ArrayBlockingQueue<PooledSession>> idle = new ConcurrentHashMap<>();
-    private final Map<String, AtomicInteger> created = new ConcurrentHashMap<>();
+    private final Map<String, Bucket> buckets = new ConcurrentHashMap<>();
+    private final AtomicLong poolGeneration = new AtomicLong();
     private volatile boolean closed;
 
     SlangSessionPool(
@@ -99,44 +111,106 @@ final class SlangSessionPool implements AutoCloseable {
     Lease borrow(ShaderCompileOptions options) {
         Objects.requireNonNull(options, "options");
         String key = configKey(options);
-        ArrayBlockingQueue<PooledSession> bucket =
-                idle.computeIfAbsent(key, _ -> new ArrayBlockingQueue<>(MAX_SESSIONS_PER_CONFIG));
+        Bucket bucket = buckets.computeIfAbsent(key, _ -> new Bucket());
 
-        PooledSession pooled = bucket.poll();
-        if (pooled != null) {
-            pooled.diagnostics().clear();
-            return new Lease(key, pooled);
-        }
+        while (true) {
+            List<PooledSession> staleToClose = null;
+            PooledSession borrowed = null;
+            boolean createNew = false;
+            long createGen = 0L;
 
-        AtomicInteger counter = created.computeIfAbsent(key, _ -> new AtomicInteger());
-        synchronized (counter) {
-            if (closed) {
-                throw new IllegalStateException("SlangSessionPool is closed");
+            synchronized (bucket) {
+                while (true) {
+                    if (closed) {
+                        throw new IllegalStateException("SlangSessionPool is closed");
+                    }
+                    long gen = poolGeneration.get();
+                    while (!bucket.idle.isEmpty() && bucket.idle.peekFirst().generation() != gen) {
+                        if (staleToClose == null) {
+                            staleToClose = new ArrayList<>(2);
+                        }
+                        staleToClose.add(bucket.idle.pollFirst());
+                        bucket.created = Math.max(0, bucket.created - 1);
+                    }
+                    PooledSession pooled = bucket.idle.pollFirst();
+                    if (pooled != null) {
+                        pooled.diagnostics().clear();
+                        borrowed = pooled;
+                        break;
+                    }
+                    if (bucket.created < MAX_SESSIONS_PER_CONFIG) {
+                        bucket.created++;
+                        createNew = true;
+                        createGen = gen;
+                        break;
+                    }
+                    try {
+                        bucket.wait();
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                        throw new IllegalStateException("Interrupted while waiting for a Slang session", e);
+                    }
+                }
             }
-            if (counter.get() < MAX_SESSIONS_PER_CONFIG) {
-                List<String> diagnostics = Collections.synchronizedList(new ArrayList<>());
-                SlangFileSystem fs = fileSystemFactory.apply(options.overlay());
-                PooledSession fresh = new PooledSession(
-                        sessionFactory.create(options, fs, diagnostics), diagnostics);
-                counter.incrementAndGet();
-                return new Lease(key, fresh);
-            }
-        }
 
-        try {
-            PooledSession returned = bucket.take();
-            returned.diagnostics().clear();
-            return new Lease(key, returned);
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            throw new IllegalStateException("Interrupted while waiting for a Slang session", e);
+            if (staleToClose != null) {
+                closeAllQuietly(staleToClose);
+            }
+            if (borrowed != null) {
+                return new Lease(key, borrowed);
+            }
+            if (createNew) {
+                try {
+                    List<String> diagnostics = Collections.synchronizedList(new ArrayList<>());
+                    SlangFileSystem fs = fileSystemFactory.apply(options.overlay());
+                    PooledSession fresh = new PooledSession(
+                            sessionFactory.create(options, fs, diagnostics), diagnostics, createGen);
+                    return new Lease(key, fresh);
+                } catch (Throwable t) {
+                    synchronized (bucket) {
+                        bucket.created = Math.max(0, bucket.created - 1);
+                        bucket.notifyAll();
+                    }
+                    throw t;
+                }
+            }
         }
     }
 
     private void release(String key, PooledSession pooled) {
-        ArrayBlockingQueue<PooledSession> bucket = idle.get(key);
-        if (closed || bucket == null || !bucket.offer(pooled)) {
+        Bucket bucket = buckets.get(key);
+        boolean shouldClose;
+        if (bucket == null) {
+            shouldClose = true;
+        } else {
+            synchronized (bucket) {
+                if (closed || pooled.generation() != poolGeneration.get()
+                        || bucket.idle.size() >= MAX_SESSIONS_PER_CONFIG) {
+                    bucket.created = Math.max(0, bucket.created - 1);
+                    shouldClose = true;
+                } else {
+                    bucket.idle.addLast(pooled);
+                    shouldClose = false;
+                }
+                bucket.notifyAll();
+            }
+        }
+        if (shouldClose) {
+            closeSessionQuietly(pooled);
+        }
+    }
+
+    private static void closeAllQuietly(List<PooledSession> sessions) {
+        for (PooledSession pooled : sessions) {
+            closeSessionQuietly(pooled);
+        }
+    }
+
+    private static void closeSessionQuietly(PooledSession pooled) {
+        try {
             pooled.session().close();
+        } catch (RuntimeException _) {
+            // Ensure remaining sessions still close cleanly on eviction/shutdown.
         }
     }
 
@@ -191,11 +265,17 @@ final class SlangSessionPool implements AutoCloseable {
     }
 
     int bucketCount() {
-        return idle.size();
+        return buckets.size();
     }
 
     int sessionsCreated() {
-        return created.values().stream().mapToInt(AtomicInteger::get).sum();
+        int sum = 0;
+        for (Bucket bucket : buckets.values()) {
+            synchronized (bucket) {
+                sum += bucket.created;
+            }
+        }
+        return sum;
     }
 
     static String canonical(ShaderCompileOptions options) {
@@ -223,32 +303,30 @@ final class SlangSessionPool implements AutoCloseable {
     }
 
     /**
-     * Evicts and closes all currently idle pooled Slang sessions and resets per-bucket counters
-     * without closing the pool itself, forcing subsequent borrows to create fresh sessions.
+     * Advances the pool generation and evicts/closes all currently idle pooled Slang sessions
+     * without orphaning active buckets or waiters; in-flight leases from older generations are
+     * closed automatically upon release instead of returning to the pool.
      */
     void evictIdleSessions() {
         if (closed) {
             return;
         }
+        poolGeneration.incrementAndGet();
         List<PooledSession> toClose = new ArrayList<>();
-        for (Map.Entry<String, ArrayBlockingQueue<PooledSession>> entry : idle.entrySet()) {
-            String key = entry.getKey();
-            ArrayBlockingQueue<PooledSession> bucket = entry.getValue();
-            List<PooledSession> drained = new ArrayList<>();
-            bucket.drainTo(drained);
-            if (!drained.isEmpty()) {
-                AtomicInteger counter = created.get(key);
-                if (counter != null) {
-                    counter.addAndGet(-drained.size());
+        for (Bucket bucket : buckets.values()) {
+            synchronized (bucket) {
+                int drained = 0;
+                while (!bucket.idle.isEmpty()) {
+                    toClose.add(bucket.idle.pollFirst());
+                    drained++;
                 }
-                toClose.addAll(drained);
+                if (drained > 0) {
+                    bucket.created = Math.max(0, bucket.created - drained);
+                    bucket.notifyAll();
+                }
             }
         }
-        idle.clear();
-        created.clear();
-        for (PooledSession pooled : toClose) {
-            pooled.session().close();
-        }
+        closeAllQuietly(toClose);
     }
 
     @Override
@@ -257,14 +335,18 @@ final class SlangSessionPool implements AutoCloseable {
             return;
         }
         closed = true;
+        poolGeneration.incrementAndGet();
         List<PooledSession> toClose = new ArrayList<>();
-        for (ArrayBlockingQueue<PooledSession> bucket : idle.values()) {
-            bucket.drainTo(toClose);
+        for (Bucket bucket : buckets.values()) {
+            synchronized (bucket) {
+                while (!bucket.idle.isEmpty()) {
+                    toClose.add(bucket.idle.pollFirst());
+                }
+                bucket.created = 0;
+                bucket.notifyAll();
+            }
         }
-        idle.clear();
-        created.clear();
-        for (PooledSession pooled : toClose) {
-            pooled.session().close();
-        }
+        buckets.clear();
+        closeAllQuietly(toClose);
     }
 }

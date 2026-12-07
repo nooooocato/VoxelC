@@ -206,4 +206,43 @@ final class SlangSessionPoolTest {
             }
         }
     }
+
+    @Test
+    @Tag("contract")
+    void evictDuringActiveLeaseDiscardsStaleSessionOnReleaseWithoutDeadlockingWaiters() {
+        try (GlobalSession global = Slang.createGlobalSession()) {
+            AtomicInteger createdCount = new AtomicInteger();
+            SlangSessionPool pool = new SlangSessionPool(
+                    (options, fileSystem, diagnostics) -> {
+                        createdCount.incrementAndGet();
+                        return SlangSessionPool.defaultSessionFactory(
+                                global, options, fileSystem, diagnostics);
+                    },
+                    overlay -> new ClasspathSlangFileSystem(
+                            SlangSessionPoolTest.class.getClassLoader(),
+                            ClasspathSlangFileSystem.DEFAULT_SHADER_ROOT,
+                            overlay));
+            try (pool) {
+                var options = ShaderCompileOptions.spirv15(Map.of("PROBE", "evict-race"));
+                var firstLease = pool.borrow(options);
+                var firstSession = firstLease.session();
+                assertEquals(1, createdCount.get());
+
+                // Evict while firstLease is still checked out; releasing firstLease must close it
+                // instead of re-inserting it into the pool.
+                pool.evictIdleSessions();
+                firstLease.close();
+                assertEquals(0, pool.sessionsCreated(),
+                        "stale lease released after eviction must be closed and decremented");
+
+                assertTimeoutPreemptively(Duration.ofSeconds(5), () -> {
+                    try (var secondLease = pool.borrow(options)) {
+                        assertNotEquals(firstSession, secondLease.session(),
+                                "borrow after eviction must receive a fresh session, never a stale one");
+                    }
+                });
+                assertEquals(2, createdCount.get());
+            }
+        }
+    }
 }

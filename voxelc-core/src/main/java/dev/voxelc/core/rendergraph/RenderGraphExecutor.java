@@ -187,7 +187,7 @@ public final class RenderGraphExecutor {
         boolean useFast = params.mode().isShaded()
                 && params.dynamicQuadCount() <= ProductionRenderGraphBuilder.HAND_FAST_MAX_QUADS;
         CompiledPass[] activeHandPasses = useFast ? handFastPasses : handPasses;
-        tracker.beginFrame(true);
+        tracker.beginSubFramePreservingBuffers();
         sink.timestamp(GpuPassId.HAND_SUBFRAME, true);
         executeCompiledPasses(activeHandPasses, params, sink, true);
         sink.timestamp(GpuPassId.HAND_SUBFRAME, false);
@@ -285,6 +285,9 @@ public final class RenderGraphExecutor {
 
         switch (spec.executionKind()) {
             case PRE_TRANSFER -> {
+                if (isHand) {
+                    tracker.prepareBuffersForTransferWrite(sink, handles, pass.resOrdinals, pass.usageCount);
+                }
                 sink.performPreFrameTransfers(isHand);
                 for (int i = 0; i < pass.usageCount; i++) {
                     tracker.recordTransferBufferWrite(pass.resOrdinals[i]);
@@ -302,6 +305,7 @@ public final class RenderGraphExecutor {
                 }
             }
             case HAND_FAST_PRE_TRANSFER -> {
+                tracker.prepareBuffersForTransferWrite(sink, handles, pass.resOrdinals, pass.usageCount);
                 sink.performHandFastPreTransfers(params.dynamicQuadCount());
                 for (int i = 0; i < pass.usageCount; i++) {
                     tracker.recordTransferBufferWrite(pass.resOrdinals[i]);

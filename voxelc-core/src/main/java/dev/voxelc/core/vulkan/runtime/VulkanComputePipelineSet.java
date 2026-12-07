@@ -1,5 +1,7 @@
 package dev.voxelc.core.vulkan.runtime;
 
+import dev.voxelc.api.DiagnosticsSpi;
+import dev.voxelc.api.PipelineExecutableReport;
 import dev.voxelc.compiler.cache.ShaderArtifactCache;
 import dev.voxelc.core.vulkan.compute.ComputePassId;
 import dev.voxelc.core.vulkan.compute.DescriptorPlan;
@@ -26,6 +28,7 @@ import org.slf4j.LoggerFactory;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.LongBuffer;
+import java.util.ArrayList;
 import java.util.EnumMap;
 import java.util.List;
 import java.util.Map;
@@ -35,9 +38,9 @@ import java.util.function.LongConsumer;
 /**
  * Builds and owns native Vulkan compute pipelines ({@code VkShaderModule}, Set 1 push-descriptor
  * {@code VkDescriptorSetLayout}, 2/3-Set {@code VkPipelineLayout}, and {@code VkPipeline}) for all
- * 15 {@link ComputePassId}s from compiled SPIR-V 1.5 bytecode.
+ * 17 {@link ComputePassId}s from compiled SPIR-V 1.5 bytecode.
  *
- * <p>All 15 pipeline layouts share identically defined Set 0 ({@link EngineGlobalDescriptorSet})
+ * <p>All 17 pipeline layouts share identically defined Set 0 ({@link EngineGlobalDescriptorSet})
  * and a uniform {@value #CANONICAL_PUSH_CONSTANT_BYTES}-byte {@code VkPushConstantRange} so
  * binding Set 0 once per frame remains valid across all compute pipeline switches per Vulkan Spec
  * 14.2.2. Per-pass transient push descriptors live at Set 1 (unpolluted by {@code UPDATE_AFTER_BIND}),
@@ -88,7 +91,7 @@ public final class VulkanComputePipelineSet implements AutoCloseable {
      * Compiles native Vulkan compute pipelines for every pass in {@code spirvByPass}.
      *
      * @param device                     active Vulkan 1.2+ logical device
-     * @param spirvByPass                map containing SPIR-V 1.5 bytecode for all 15 {@link ComputePassId}s
+     * @param spirvByPass                map containing SPIR-V 1.5 bytecode for all 17 {@link ComputePassId}s
      * @param bindlessSet2Layout         optional {@code set=2} bindless {@code VkDescriptorSetLayout} ({@code 0L} if unused)
      * @param subgroupSizeControlEnabled whether Wave32 subgroup size control is enabled on the device
      */
@@ -106,7 +109,7 @@ public final class VulkanComputePipelineSet implements AutoCloseable {
      * {@code requiredSubgroupSize(32)} by the physical device's {@code [minSubgroupSize, maxSubgroupSize]}.
      *
      * @param device                     active Vulkan 1.2+ logical device
-     * @param spirvByPass                map containing SPIR-V 1.5 bytecode for all 15 {@link ComputePassId}s
+     * @param spirvByPass                map containing SPIR-V 1.5 bytecode for all 17 {@link ComputePassId}s
      * @param bindlessSet2Layout         optional {@code set=2} bindless {@code VkDescriptorSetLayout} ({@code 0L} if unused)
      * @param subgroupSizeControlEnabled whether subgroup size control is enabled on the device
      * @param minSubgroupSize            minimum supported subgroup size from device properties
@@ -129,7 +132,7 @@ public final class VulkanComputePipelineSet implements AutoCloseable {
      * warming and persisting a Vulkan {@code VkPipelineCache} via {@code artifactCache}.
      *
      * @param device                     active Vulkan 1.2+ logical device
-     * @param spirvByPass                map containing SPIR-V 1.5 bytecode for all 15 {@link ComputePassId}s
+     * @param spirvByPass                map containing SPIR-V 1.5 bytecode for all 17 {@link ComputePassId}s
      * @param bindlessSet2Layout         optional {@code set=2} bindless {@code VkDescriptorSetLayout} ({@code 0L} if unused)
      * @param subgroupSizeControlEnabled whether subgroup size control is enabled on the device
      * @param minSubgroupSize            minimum supported subgroup size from device properties
@@ -158,7 +161,7 @@ public final class VulkanComputePipelineSet implements AutoCloseable {
      * binding Tier B {@link SpecializationConstants}.
      *
      * @param device                     active Vulkan 1.2+ logical device
-     * @param spirvByPass                map containing SPIR-V 1.5 bytecode for all 15 {@link ComputePassId}s
+     * @param spirvByPass                map containing SPIR-V 1.5 bytecode for all 17 {@link ComputePassId}s
      * @param bindlessSet2Layout         optional {@code set=2} bindless {@code VkDescriptorSetLayout} ({@code 0L} if unused)
      * @param subgroupSizeControlEnabled whether subgroup size control is enabled on the device
      * @param minSubgroupSize            minimum supported subgroup size from device properties
@@ -183,7 +186,7 @@ public final class VulkanComputePipelineSet implements AutoCloseable {
     }
 
     /**
-     * Compiles native Vulkan compute pipelines for all 15 {@link ComputePassId}s using the
+     * Compiles native Vulkan compute pipelines for all 17 {@link ComputePassId}s using the
      * descriptor layout {@code [set0GlobalLayout, set1PushLayout]} (or
      * {@code [set0GlobalLayout, set1PushLayout, bindlessSet2Layout]} when
      * {@link DescriptorPlan#usesBindless()} is {@code true}).
@@ -212,10 +215,8 @@ public final class VulkanComputePipelineSet implements AutoCloseable {
         this.ownedSet0Layout = createdSet0;
         final long finalSet0 = set0GlobalLayout != 0L ? set0GlobalLayout : createdSet0;
 
+        List<PipelineExecutableReport> collectedIsaReports = new ArrayList<>();
         try {
-            if (dev.voxelc.api.DiagnosticsSpi.isShaderIsaInspectionEnabled()) {
-                dev.voxelc.api.DiagnosticsSpi.shaderInspectionSink().clearReports();
-            }
             withPipelineCache(artifactCache, pipelineCacheKey, new LwjglPipelineCacheOps(device), pipelineCache -> {
                 for (ComputePassId passId : ComputePassId.values()) {
                     byte[] spirv = spirvByPass.get(passId);
@@ -233,9 +234,17 @@ public final class VulkanComputePipelineSet implements AutoCloseable {
                                     minSubgroupSize,
                                     maxSubgroupSize,
                                     pipelineCache,
-                                    resolvedSpec));
+                                    resolvedSpec,
+                                    collectedIsaReports));
                 }
             });
+            if (DiagnosticsSpi.isShaderIsaInspectionEnabled()) {
+                var sink = DiagnosticsSpi.shaderInspectionSink();
+                sink.clearReports();
+                for (PipelineExecutableReport report : collectedIsaReports) {
+                    sink.publishReport(report);
+                }
+            }
         } catch (RuntimeException ex) {
             close();
             throw ex;
@@ -243,7 +252,7 @@ public final class VulkanComputePipelineSet implements AutoCloseable {
     }
 
     /**
-     * Returns a {@code VkPipelineLayout} compatible with all 15 compute passes for Set 0,
+     * Returns a {@code VkPipelineLayout} compatible with all 17 compute passes for Set 0,
      * used for binding {@link EngineGlobalDescriptorSet} once per frame.
      */
     public long globalPipelineLayout() {
@@ -286,7 +295,8 @@ public final class VulkanComputePipelineSet implements AutoCloseable {
             int minSubgroupSize,
             int maxSubgroupSize,
             long pipelineCache,
-            SpecializationConstants specializationConstants
+            SpecializationConstants specializationConstants,
+            List<PipelineExecutableReport> collectedIsaReports
     ) {
         String spirvEntryPoint = extractSpirvEntryPointName(spirv, passId.entryPoint());
         DescriptorPlan plan = passId.descriptorPlan();
@@ -307,7 +317,8 @@ public final class VulkanComputePipelineSet implements AutoCloseable {
                     minSubgroupSize,
                     maxSubgroupSize,
                     pipelineCache,
-                    specializationConstants);
+                    specializationConstants,
+                    collectedIsaReports);
             return new PassPipeline(passId, shaderModule, set1PushLayout, pipelineLayout, pipeline);
         } catch (RuntimeException ex) {
             if (pipelineLayout != 0L) {
@@ -402,7 +413,8 @@ public final class VulkanComputePipelineSet implements AutoCloseable {
             int minSubgroupSize,
             int maxSubgroupSize,
             long pipelineCache,
-            SpecializationConstants specializationConstants
+            SpecializationConstants specializationConstants,
+            List<PipelineExecutableReport> collectedIsaReports
     ) {
         try (MemoryStack stack = MemoryStack.stackPush()) {
             VkSpecializationInfo specInfo = specializationConstants.toVkSpecializationInfo(stack);
@@ -421,7 +433,7 @@ public final class VulkanComputePipelineSet implements AutoCloseable {
                 stage.pNext(subgroupInfo);
             }
 
-            boolean isaEnabled = dev.voxelc.api.DiagnosticsSpi.isShaderIsaInspectionEnabled();
+            boolean isaEnabled = DiagnosticsSpi.isShaderIsaInspectionEnabled();
             boolean isaExtSupported = device.getCapabilities().VK_KHR_pipeline_executable_properties;
             int createFlags = PipelineExecutableInspector.resolvePipelineCreateFlags(isaEnabled, isaExtSupported);
 
@@ -440,8 +452,10 @@ public final class VulkanComputePipelineSet implements AutoCloseable {
             }
             long pipeline = pPipeline.get(0);
             try {
-                if (PipelineExecutableInspector.captureAndPublishCount(
-                        device, passId, pipeline, spirv, isaExtSupported) > 0) {
+                List<PipelineExecutableReport> passReports = PipelineExecutableInspector.captureReportsIfEnabled(
+                        device, passId, pipeline, spirv, isaExtSupported);
+                if (!passReports.isEmpty()) {
+                    collectedIsaReports.addAll(passReports);
                     publishedIsaPassCount++;
                 }
             } catch (RuntimeException ex) {

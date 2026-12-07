@@ -25,29 +25,36 @@ public final class ForeignAutomationHostBridge implements AutomationHostBridge {
     public ForeignAutomationHostBridge(Object delegate) {
         this.delegate = Objects.requireNonNull(delegate, "delegate");
         try {
-            Class<?> cls = delegate.getClass();
-            this.isAvailableMethod = cls.getMethod("isAvailable");
-            this.statusJsonMethod = cls.getMethod("statusJson");
-            this.executeAsyncMethod = cls.getMethod("executeAsync", String.class, String.class, long.class);
-            this.isAvailableMethod.setAccessible(true);
-            this.statusJsonMethod.setAccessible(true);
-            this.executeAsyncMethod.setAccessible(true);
-            Method portMethod;
-            try {
-                portMethod = cls.getMethod("onInspectorPortChanged", int.class);
-                portMethod.setAccessible(true);
-            } catch (NoSuchMethodException _) {
-                portMethod = null;
-            }
-            this.portChangedMethod = portMethod;
+            Class<?> iface = resolveForeignInterface(delegate.getClass());
+            this.isAvailableMethod = iface.getMethod("isAvailable");
+            this.statusJsonMethod = iface.getMethod("statusJson");
+            this.executeAsyncMethod = iface.getMethod("executeAsync", String.class, String.class, long.class);
+            this.portChangedMethod = findOptionalMethod(iface, "onInspectorPortChanged", int.class);
         } catch (NoSuchMethodException e) {
             throw new IllegalStateException("Incompatible foreign AutomationHostBridge", e);
         }
     }
 
+    private static Class<?> resolveForeignInterface(Class<?> implClass) {
+        try {
+            Class<?> fi = Class.forName(AutomationHostBridge.class.getName(), false, implClass.getClassLoader());
+            return (fi.isInterface() && fi.isAssignableFrom(implClass)) ? fi : implClass;
+        } catch (ClassNotFoundException _) {
+            return implClass;
+        }
+    }
+
+    private static Method findOptionalMethod(Class<?> cls, String name, Class<?>... params) {
+        try {
+            return cls.getMethod(name, params);
+        } catch (NoSuchMethodException _) {
+            return null;
+        }
+    }
+
     @Override
     public boolean isAvailable() {
-        return (boolean) invokeUnchecked(isAvailableMethod);
+        return Boolean.TRUE.equals(invokeUnchecked(isAvailableMethod));
     }
 
     @Override
@@ -79,6 +86,9 @@ public final class ForeignAutomationHostBridge implements AutomationHostBridge {
             Throwable cause = e.getCause();
             if (cause instanceof RuntimeException re) {
                 throw re;
+            }
+            if (cause instanceof Error err) {
+                throw err;
             }
             throw new IllegalStateException(cause != null ? cause : e);
         } catch (ReflectiveOperationException e) {

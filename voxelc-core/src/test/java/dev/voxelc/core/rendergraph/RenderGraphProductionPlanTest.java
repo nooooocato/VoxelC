@@ -583,6 +583,65 @@ class RenderGraphProductionPlanTest {
                 "blit_voxel and blit_general must stay barrier-free concurrent via DISJOINT_STORAGE_READ_WRITE");
     }
 
+    @Test
+    void worldToHandSubFrameEmitsIntraCommandBufferSync2BarriersOnBothFastAndFallbackPaths() {
+        RenderGraphExecutor executor = new RenderGraphExecutor(1920, 1080, false);
+        RecordingRenderGraphCommandSink sink = new RecordingRenderGraphCommandSink();
+        ComputeOutputTarget target = ComputeOutputTarget.externalDirect(
+                1001L, 1002L, 1003L, 1004L,
+                VK10.VK_IMAGE_LAYOUT_UNDEFINED, VK10.VK_IMAGE_LAYOUT_UNDEFINED,
+                VK10.VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK10.VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                ComputeOutputTarget.ColorPrecision.LDR_RGBA8);
+
+        // 1. World -> Hand fast-path: hand_fast_pre_transfer must wait for World buffer accesses before TRANSFER_WRITE.
+        executor.executeWorld(new RenderGraphExecutor.ExecutionParams(
+                DebugViewMode.SHADED, 64, 16, 0, true, true, true, false, target), sink);
+        sink.reset();
+        executor.executeHand(new RenderGraphExecutor.ExecutionParams(
+                DebugViewMode.SHADED, 0, 12, 4, false, false, false, true, target), sink);
+
+        RecordingRenderGraphCommandSink.RecordedBufferBarrier indirectBar =
+                sink.findBufferBarrier("hand_fast_pre_transfer", EngineGraphResource.INDIRECT_ARGS);
+        assertTrue((indirectBar.dstStageMask() & VK13.VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT) != 0L,
+                "hand_fast_pre_transfer must emit World -> TRANSFER_WRITE barrier on INDIRECT_ARGS");
+        RecordingRenderGraphCommandSink.RecordedBufferBarrier tileBar =
+                sink.findBufferBarrier("hand_fast_pre_transfer", EngineGraphResource.TILE_QUAD_INDICES);
+        assertTrue((tileBar.dstStageMask() & VK13.VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT) != 0L,
+                "hand_fast_pre_transfer must emit World -> TRANSFER_WRITE barrier on TILE_QUAD_INDICES");
+
+        // 2. World -> Hand >256 fallback path: hand_clear must wait for World VIS_BUFFER/INDIRECT_ARGS accesses.
+        sink.reset();
+        executor.executeWorld(new RenderGraphExecutor.ExecutionParams(
+                DebugViewMode.SHADED, 64, 16, 0, true, true, true, false, target), sink);
+        sink.reset();
+        executor.executeHand(new RenderGraphExecutor.ExecutionParams(
+                DebugViewMode.SHADED, 0, ProductionRenderGraphBuilder.HAND_FAST_MAX_QUADS + 8, 4,
+                false, false, false, true, target), sink);
+
+        assertTrue(sink.executedPasses().contains("hand_clear"));
+        RecordingRenderGraphCommandSink.RecordedBufferBarrier visBar =
+                sink.findBufferBarrier("hand_clear", EngineGraphResource.VIS_BUFFER);
+        assertTrue((visBar.dstStageMask() & VK13.VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT) != 0L,
+                "hand_clear fallback must emit World -> COMPUTE_SHADER barrier on VIS_BUFFER");
+    }
+
+    @Test
+    void bufferReadbackPreBarrierClearsConcurrentModeSoSubsequentAtomicWriteSynchronizesWar() {
+        RuntimeResourceStateTracker tracker = new RuntimeResourceStateTracker();
+        RecordingRenderGraphCommandSink sink = new RecordingRenderGraphCommandSink();
+        RuntimeResourceStateTracker.ResourceHandleTable handles = sink.handleTable();
+        int[] ord = { EngineGraphResource.RASTER_QUADS.ordinal() };
+        ResourceAccessMode[] mode = { ResourceAccessMode.CONCURRENT_ATOMIC_WRITE };
+
+        tracker.beginFrame(false);
+        tracker.prepareAndEmit(sink, handles, ord, mode, 1);
+        sink.reset();
+
+        assertTrue(tracker.emitBufferReadbackPreBarrier(sink, handles, EngineGraphResource.RASTER_QUADS));
+        assertTrue(tracker.prepareAndEmit(sink, handles, ord, mode, 1),
+                "Subsequent CONCURRENT_ATOMIC_WRITE after TRANSFER_READ must NOT elide WAR barrier");
+    }
+
     private static void assertIndirectOffset(
             RenderGraph.CompiledRenderGraph compiled, String passId, int hiZMipCount, long expectedOffset) {
         RenderPassSpec pass = findPass(compiled, passId);

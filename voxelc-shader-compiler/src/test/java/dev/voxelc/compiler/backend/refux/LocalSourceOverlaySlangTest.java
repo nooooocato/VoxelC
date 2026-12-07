@@ -5,6 +5,7 @@ import dev.voxelc.compiler.api.CompiledArtifact;
 import dev.voxelc.compiler.api.ShaderCompileOptions;
 import dev.voxelc.compiler.cache.ShaderArtifactCache;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -24,10 +25,20 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 class LocalSourceOverlaySlangTest {
 
     private static final String SHADER_DIR_PROP = "voxelc.shaderDir";
+    private String previousShaderDir;
+
+    @BeforeEach
+    void captureProperty() {
+        previousShaderDir = System.getProperty(SHADER_DIR_PROP);
+    }
 
     @AfterEach
     void restoreProperty() {
-        System.clearProperty(SHADER_DIR_PROP);
+        if (previousShaderDir == null) {
+            System.clearProperty(SHADER_DIR_PROP);
+        } else {
+            System.setProperty(SHADER_DIR_PROP, previousShaderDir);
+        }
     }
 
     @Test

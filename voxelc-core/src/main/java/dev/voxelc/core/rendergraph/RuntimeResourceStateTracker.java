@@ -69,6 +69,66 @@ public final class RuntimeResourceStateTracker {
         }
     }
 
+    /**
+     * Resets transient image states for a same-command-buffer sub-frame (such as First-Person Hand
+     * recorded immediately after World) while preserving persistent {@code hiz_pyramid} and all
+     * tracked buffer states so subsequent sub-frame transfer/compute passes emit exact intra-CB
+     * WAR/WAW buffer barriers.
+     */
+    public void beginSubFramePreservingBuffers() {
+        for (int i = 0; i < CAP; i++) {
+            EngineGraphResource res = RESOURCES[i];
+            if (res.kind() == ResourceKind.BUFFER || (res == EngineGraphResource.HIZ_PYRAMID && known[i])) {
+                continue;
+            }
+            stageMask[i] = 0L;
+            accessMask[i] = 0L;
+            imageLayout[i] = VK10.VK_IMAGE_LAYOUT_UNDEFINED;
+            wasWrite[i] = false;
+            known[i] = false;
+            concurrentMode[i] = null;
+        }
+    }
+
+    /**
+     * Emits a consolidated Sync2 barrier synchronizing prior GPU accesses on buffer resources in
+     * {@code resOrdinals} before a {@code TRANSFER_WRITE} pre-transfer pass (e.g. World -&gt; Hand
+     * intra-command-buffer {@code vkCmdFillBuffer}/{@code vkCmdUpdateBuffer} hazard protection).
+     */
+    public boolean prepareBuffersForTransferWrite(
+            RenderGraphCommandSink sink,
+            ResourceHandleTable handles,
+            int[] resOrdinals,
+            int usageCount
+    ) {
+        int bufCount = 0;
+        for (int i = 0; i < usageCount; i++) {
+            int ord = resOrdinals[i];
+            if (RESOURCES[ord].kind() != ResourceKind.BUFFER || !known[ord]) {
+                continue;
+            }
+            long handle = handles.handle(ord);
+            if (handle != 0L) {
+                bufHandles[bufCount] = handle;
+                bufSrcStage[bufCount] = stageMask[ord] != 0L
+                        ? stageMask[ord]
+                        : VK13.VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
+                bufSrcAccess[bufCount] = wasWrite[ord] ? accessMask[ord] : 0L;
+                bufDstStage[bufCount] = VK13.VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT;
+                bufDstAccess[bufCount] = VK13.VK_ACCESS_2_TRANSFER_WRITE_BIT;
+                bufCount++;
+            }
+        }
+        if (bufCount == 0) {
+            return false;
+        }
+        sink.emitSync2Barriers(
+                bufCount, bufHandles, bufSrcStage, bufSrcAccess, bufDstStage, bufDstAccess,
+                0, imgHandles, imgSrcStage, imgSrcAccess, imgDstStage, imgDstAccess,
+                imgOldLayout, imgNewLayout, imgMipLevels, imgAspectMasks);
+        return true;
+    }
+
     /** Clears all tracked state across every resource (e.g. after viewport reallocation). */
     public void resetAll() {
         Arrays.fill(stageMask, 0L);
@@ -147,11 +207,13 @@ public final class RuntimeResourceStateTracker {
                     0, imgHandles, imgSrcStage, imgSrcAccess, imgDstStage, imgDstAccess,
                     imgOldLayout, imgNewLayout, imgMipLevels, imgAspectMasks);
             stageMask[ord] |= VK13.VK_PIPELINE_STAGE_2_TRANSFER_BIT;
+            concurrentMode[ord] = null;
             return true;
         }
         stageMask[ord] |= VK13.VK_PIPELINE_STAGE_2_TRANSFER_BIT;
         accessMask[ord] |= VK13.VK_ACCESS_2_TRANSFER_READ_BIT;
         known[ord] = true;
+        concurrentMode[ord] = null;
         return false;
     }
 
@@ -206,12 +268,15 @@ public final class RuntimeResourceStateTracker {
         if (handle == 0L || prevLayout == VK10.VK_IMAGE_LAYOUT_UNDEFINED) {
             return;
         }
-        long safeDstStage = (prevStage != 0L && prevStage != VK13.VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT)
-                ? prevStage
-                : VK13.VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
-        long safeDstAccess = prevWasWrite
-                ? (prevAccess | VK13.VK_ACCESS_2_MEMORY_READ_BIT)
-                : (prevAccess != 0L ? prevAccess : VK13.VK_ACCESS_2_MEMORY_READ_BIT);
+        // Cold-path layout restore is a write-like transition; make the restored layout visible to
+        // all subsequent commands so RAR-eliding readers at different stages/access masks stay safe.
+        boolean invalidDstStage = prevStage == 0L
+                || prevStage == VK13.VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT
+                || prevStage == VK13.VK_PIPELINE_STAGE_2_BOTTOM_OF_PIPE_BIT;
+        long safeDstStage = invalidDstStage
+                ? VK13.VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT
+                : (prevStage | VK13.VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT);
+        long safeDstAccess = VK13.VK_ACCESS_2_MEMORY_READ_BIT | VK13.VK_ACCESS_2_MEMORY_WRITE_BIT;
         imgHandles[0] = handle;
         imgSrcStage[0] = VK13.VK_PIPELINE_STAGE_2_TRANSFER_BIT;
         imgSrcAccess[0] = 0L;
@@ -226,10 +291,11 @@ public final class RuntimeResourceStateTracker {
                 1, imgHandles, imgSrcStage, imgSrcAccess, imgDstStage, imgDstAccess,
                 imgOldLayout, imgNewLayout, imgMipLevels, imgAspectMasks);
         imageLayout[ord] = prevLayout;
-        stageMask[ord] = safeDstStage;
+        stageMask[ord] = invalidDstStage ? VK13.VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT : prevStage;
         accessMask[ord] = prevAccess;
         wasWrite[ord] = prevWasWrite;
         known[ord] = true;
+        concurrentMode[ord] = null;
     }
 
     /**

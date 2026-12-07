@@ -22,7 +22,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * Automated CI architectural fitness functions enforcing VoxelC's 6-module boundaries,
+ * Automated CI architectural fitness functions enforcing VoxelC's 8-module boundaries,
  * Renderpearl Vulkan package confinement (SpongePowered Mixin aware), and unified
  * {@code VulkanSync2} barrier ownership across all source sets.
  */
@@ -234,7 +234,7 @@ class ArchitectureBoundaryGuardTest {
     }
 
     @Test
-    void enforceSixModuleImportAndFqnIsolation() throws IOException {
+    void enforceEightModuleImportAndFqnIsolation() throws IOException {
         Path repoRoot = findRepoRoot();
         List<String> violations = new ArrayList<>();
 

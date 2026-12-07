@@ -118,6 +118,11 @@ void handFastRasterMain(uint3 wgid : SV_GroupID, uint3 gtid : SV_GroupThreadID)
     let width = viewportAndTiles.x;
     let height = viewportAndTiles.y;
     let numTilesX = viewportAndTiles.z;
+    let maxWorkItems = uint(max(uFrame[0].timingAndClip.w, 1.0));
+    if (wgid.x >= maxWorkItems)
+    {
+        return;
+    }
     let wordsPerTile = max((pc.dynamicQuadCount + 31u) >> 5u, 1u);
 
     let tileId = uActiveTileWorkList[wgid.x].tileId;

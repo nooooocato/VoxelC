@@ -7,9 +7,9 @@
   - [x] 编写失败单测与契约测试：校验 8GB 卡首帧无 `29.1 GiB` OOM、深度偏置面片与 Phase-2 复活 Stream-1 面片在 `ownerSlot > 65535` 下高 8 位零丢失、亚正规小深度不误判天空，且 `raster_larrabee` 保持 0 原子 32b SoA `3741a6f`
 - [x] Task: 在 `EngineGlobalDescriptorSet` & `frame_bindings.slang`（含 `quad_clip_homography:55,234`）将 Set 0 `0..2` 切为 `ConstantBuffer<T>` (`UNIFORM_BUFFER` + `VK_ACCESS_2_UNIFORM_READ_BIT`)，并在 `IPackedMath` 接入 `4x8BitPacked` `DP4A` `c59aa53`
   - [x] 验证 Phase-2 `vkCmdUpdateBuffer` VVL `0` 告警且 `IPackedMath.dot4I8Packed` 产出 `OpSDot`/`OpSUDot`（禁 `DP2A`） `c59aa53`
-- [~] Task: 重写 `quad_clip_homography.slang` 为零数组流式裁剪、消 `quad_setup_general` 二次读 `gq` 并焊死全仓 `Local Memory == 0 B` CI 门禁
-  - [ ] 验证 100% Pass `Local Memory (val & 0xFFFFFFFFL) == 0 B` 且 `QUAD_SETUP_GENERAL <= 64` VGPR (`Occ >= 50.0%`)
-- [ ] Task: Phase 1 Verification (`./gradlew fastTest contractTest gpuSmoke` + `ShaderStaticMetricsReportTest`)
+- [x] Task: 重写 `quad_clip_homography.slang` 为零数组流式裁剪、消 `quad_setup_general` 二次读 `gq` 并焊死全仓 `Local Memory == 0 B` CI 门禁 `1372727`
+  - [x] 验证 100% Pass `Local Memory (val & 0xFFFFFFFFL) == 0 B` 且 `QUAD_SETUP_GENERAL <= 64` VGPR (`Occ >= 50.0%`) `1372727`
+- [~] Task: Phase 1 Verification (`./gradlew fastTest contractTest gpuSmoke` + `ShaderStaticMetricsReportTest`)
 
 ## Phase 2: `HIZ_BUILD` Pass A/B 双入口拆分（`32B` LDS + Pass B `TLD.LZ`）、2 轮 `VOTE.BALLOT` 原子剥离、`TileWorkItem.flags[31:4]` 与全覆盖 `HandTileRoi`
 *Goal: 将 `HIZ_BUILD` Pass A 陪绑 LDS 砍掉 640 倍，用 2 轮 Ballot-Peeling 降 8–16× L2 原子，并用覆盖 `hand_debug_blit` / `hand_raster_translucent` 的 `HandTileRoi` 退役 `hand_fast_*`。*

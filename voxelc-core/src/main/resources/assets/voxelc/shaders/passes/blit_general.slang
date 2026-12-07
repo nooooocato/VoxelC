@@ -21,28 +21,35 @@ import common.bindless_bindings;
 [numthreads(kRasterLocalX, kRasterLocalY, 1)]
 void blitGeneralMain(uint3 tid : SV_DispatchThreadID)
 {
-    let viewportAndTiles = uFrame.viewportAndTiles;
+    let frame = uFrame;
+    let viewportAndTiles = frame.viewportAndTiles;
     let width = viewportAndTiles.x;
     let height = viewportAndTiles.y;
-    let inBounds = (tid.x < width && tid.y < height);
+    let roi = decodeFrameTileRoi(frame);
+    let px = (roi.x << kTileWShift) + tid.x;
+    let py = (roi.y << kTileHShift) + tid.y;
+    let pixelCoord = uint2(px, py);
+    let maxPx = min(width, (roi.z + 1u) << kTileWShift);
+    let maxPy = min(height, (roi.w + 1u) << kTileHShift);
+    let inBounds = (px < maxPx && py < maxPy);
 
     var isGeneralPixel = false;
     uint64_t packed = 0ULL;
     uint2 payload40 = uint2(0u, 0u);
     if (inBounds)
     {
-        let tileIdx = (tid.y >> kTileHShift) * viewportAndTiles.z + (tid.x >> kTileWShift);
+        let tileIdx = (py >> kTileHShift) * viewportAndTiles.z + (px >> kTileWShift);
         if (hasTileGeneralFlag(uTileTotalCounts[tileIdx]))
         {
-            packed = readVisPixel(uVisBuffer, tid.xy, width);
+            packed = readVisPixel(uVisBuffer, pixelCoord, width);
             if (!isSkyVis(packed))
             {
                 payload40 = unpackVisPayload40(packed);
                 let streamType = unpackPayloadStreamType(payload40.y);
                 isGeneralPixel = (streamType == PRIM_STREAM_STATIC_GENERAL || streamType == PRIM_STREAM_DYNAMIC_GENERAL);
                 if (isGeneralPixel
-                    && (uFrame.binAndDebug.z & FRAME_FLAG_VANILLA_SOLID_FALLBACK) != 0u
-                    && unpackVisRevZ(packed) < uOutDepth[tid.xy])
+                    && (frame.binAndDebug.z & FRAME_FLAG_VANILLA_SOLID_FALLBACK) != 0u
+                    && unpackVisRevZ(packed) < uOutDepth[pixelCoord])
                 {
                     isGeneralPixel = false;
                 }
@@ -77,7 +84,7 @@ void blitGeneralMain(uint3 tid : SV_DispatchThreadID)
     float2 duvDy;
     let uv = solveScreenToPlaneUv(
         invH.row0, invH.row1, invH.row2,
-        float2(float(tid.x) + 0.5, float(tid.y) + 0.5), duvDx, duvDy);
+        float2(float(px) + 0.5, float(py) + 0.5), duvDx, duvDy);
 
     let gq = resolved.gq;
     GeneralQuadPixelInput pixel = {
@@ -95,6 +102,6 @@ void blitGeneralMain(uint3 tid : SV_DispatchThreadID)
         BindlessAlbedoSampler<TieredBindlessMode>(matBinding),
         OpaqueAndCutoutLayerPolicy());
 
-    uOutColor[tid.xy] = float4(shaded.rgb, 1.0);
-    uOutDepth[tid.xy] = unpackVisRevZ(packed);
+    uOutColor[pixelCoord] = float4(shaded.rgb, 1.0);
+    uOutDepth[pixelCoord] = unpackVisRevZ(packed);
 }

@@ -15,6 +15,8 @@ public sealed interface DispatchRule permits
         DispatchRule.Custom,
         DispatchRule.HiZStageA16x16,
         DispatchRule.VisBufferClear,
+        DispatchRule.HandRoiClear,
+        DispatchRule.HandRoi8x8,
         DispatchRule.SectionSlots,
         DispatchRule.DynamicQuads64,
         DispatchRule.Transfer {
@@ -163,6 +165,20 @@ public sealed interface DispatchRule permits
             return new WorkgroupDimensions(
                     DispatchRule.clearDispatchGroups(width, height, usesStorageImage), 1, 1);
         }
+    }
+
+    /** ROI-scoped First-Person Hand visibility-buffer clear dispatch ({@code localX = 64}). */
+    record HandRoiClear() implements DispatchRule {
+        public static final HandRoiClear INSTANCE = new HandRoiClear();
+
+        public int resolveX(HandTileRoi roi, int totalTiles) {
+            return roi.clearWorkgroups(totalTiles);
+        }
+    }
+
+    /** ROI-scoped First-Person Hand 8x8 compute dispatch ({@code tileWidth * 4 x tileHeight * 4 x 1}). */
+    record HandRoi8x8() implements DispatchRule {
+        public static final HandRoi8x8 INSTANCE = new HandRoi8x8();
     }
 
     /** Direct dispatch with X workgroup count equal to active section slots ({@code max(1, activeSectionSlots)}). */

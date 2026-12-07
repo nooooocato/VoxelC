@@ -24,6 +24,7 @@ import dev.voxelc.core.hardware.GpuArchitectureTier;
 import dev.voxelc.core.hardware.VulkanPhysicalDeviceInfo;
 import dev.voxelc.core.hardware.VulkanPhysicalDeviceProber;
 import dev.voxelc.core.rendergraph.ComputeOutputTarget;
+import dev.voxelc.core.rendergraph.HandTileRoi;
 import dev.voxelc.core.rendergraph.resource.ViewportSizing;
 import dev.voxelc.core.layout.FrameUniformsLayout;
 import dev.voxelc.core.layout.ShadingUniformsLayout;
@@ -547,6 +548,12 @@ final class HeadlessVulkanGpuSmokeTest {
                 .timestampSink(ts1)
                 .build());
 
+        assertNotEquals(vr.worldVisBuffer(1L).buffer(), vr.handVisBuffer(1L).buffer(),
+                "Dual visBufferRing must assign disjoint Curr (World) and Prev (Hand) buffers");
+        assertEquals(vr.worldVisBuffer(0L).buffer(), vr.handVisBuffer(1L).buffer(),
+                "Dual visBufferRing must ping-pong Curr/Prev across frames");
+
+        HandTileRoi tightHandRoi = new HandTileRoi(1, 1, 1, 1);
         frameBytes.putInt(FrameUniformsLayout.OFFSET_HIZ_PARAMS, 0);
         frameBytes.rewind();
         shadingBytes.rewind();
@@ -557,8 +564,24 @@ final class HeadlessVulkanGpuSmokeTest {
                 .dynamicStream(dynBuf.buffer(), 0, 1)
                 .outputTarget(steadyTarget)
                 .strategies(strategies)
+                .handTileRoi(tightHandRoi)
                 .timestampSink(ts1)
                 .build());
+
+        // Exercise ROI-scoped F8 hand_debug_blit (Prev-slot ghosting guard) under VVL
+        frameBytes.putInt(FrameUniformsLayout.OFFSET_BIN_AND_DEBUG + 4, DebugViewMode.REVERSED_Z_DEPTH.shaderModeId());
+        frameBytes.rewind();
+        shadingBytes.rewind();
+        VulkanFrameExecutor.recordHandSubFrame(HandSubFrameRequest.builder()
+                .cmd(cmd).pipelines(pipelineSet).runtime(runtime).mode(DebugViewMode.REVERSED_Z_DEPTH)
+                .uniforms(frameBytes, shadingBytes)
+                .externalTextures(dummyExt)
+                .dynamicStream(dynBuf.buffer(), 0, 1)
+                .outputTarget(steadyTarget)
+                .strategies(strategies)
+                .handTileRoi(tightHandRoi)
+                .build());
+        frameBytes.putInt(FrameUniformsLayout.OFFSET_BIN_AND_DEBUG + 4, DebugViewMode.SHADED.shaderModeId());
 
         VK10.vkCmdWriteTimestamp(cmd, VK10.VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, queryPool,
                 VulkanTimestampProfiler.endQueryIndex(1L, GpuPassId.FRAME_SPAN));

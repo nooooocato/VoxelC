@@ -58,6 +58,12 @@ public struct VisBufferSsbo
             buf[idx] = 0ULL;
         }
     }
+
+    [ForceInline]
+    public static void clearTileEntry(RWStructuredBuffer<uint64_t> buf, uint tileId, uint localIdx)
+    {
+        buf[(tileId << 10u) | localIdx] = 0ULL;
+    }
 }
 
 // ---------------------------------------------------------------------------

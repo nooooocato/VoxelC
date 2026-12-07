@@ -211,7 +211,7 @@ final class AllPassesSpirvContractTest {
                         && blitVoxelSrc.contains("uOutDepth[tid.xy]"),
                 "blit_voxel.slang must gate writes on FRAME_FLAG_VANILLA_SOLID_FALLBACK against uOutDepth");
         assertTrue(blitGeneralSrc.contains("FRAME_FLAG_VANILLA_SOLID_FALLBACK")
-                        && blitGeneralSrc.contains("uOutDepth[tid.xy]"),
+                        && blitGeneralSrc.contains("uOutDepth[pixelCoord]"),
                 "blit_general.slang must gate writes on FRAME_FLAG_VANILLA_SOLID_FALLBACK against uOutDepth");
 
         CompiledArtifact blitVoxelSpirv = compiler.compile(CompileRequest.classpath(

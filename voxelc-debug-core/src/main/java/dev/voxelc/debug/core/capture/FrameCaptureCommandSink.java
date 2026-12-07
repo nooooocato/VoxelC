@@ -193,7 +193,7 @@ public final class FrameCaptureCommandSink implements PassBoundaryCaptureHook {
             if (!req.includeHand()) {
                 return;
             }
-            if (!begin && ("hand_tile_scatter".equals(passId) || "hand_fast_setup".equals(passId))) {
+            if (!begin && "hand_tile_scatter".equals(passId)) {
                 captureHandBuffers(PHASE_COUNTER_BUFFERS, tracker, sink);
             } else if (begin && "present_transition".equals(passId)) {
                 session.markHandCaptured();

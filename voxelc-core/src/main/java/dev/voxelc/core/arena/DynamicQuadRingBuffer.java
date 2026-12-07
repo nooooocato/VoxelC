@@ -78,6 +78,14 @@ public final class DynamicQuadRingBuffer {
     private final ByteBuffer[] stagingSlots = new ByteBuffer[FRAMES_IN_FLIGHT];
     private int currentSlot;
     private int quadCount;
+    private boolean trackingSubBounds;
+    private boolean hasSubBounds;
+    private float subMinX = Float.POSITIVE_INFINITY;
+    private float subMinY = Float.POSITIVE_INFINITY;
+    private float subMinZ = Float.POSITIVE_INFINITY;
+    private float subMaxX = Float.NEGATIVE_INFINITY;
+    private float subMaxY = Float.NEGATIVE_INFINITY;
+    private float subMaxZ = Float.NEGATIVE_INFINITY;
 
     /**
      * Creates a triple-buffered dynamic quad ring.
@@ -131,13 +139,68 @@ public final class DynamicQuadRingBuffer {
     public void beginFrame(long frameIndex) {
         currentSlot = Math.floorMod(frameIndex, FRAMES_IN_FLIGHT);
         quadCount = 0;
+        clearSubRangeBounds();
         backend.beginFrame(frameIndex);
     }
 
     /** Resets the recorded quad count for the active slot without uploading stale quads. */
     public void reset() {
         quadCount = 0;
+        clearSubRangeBounds();
     }
+
+    /** Starts zero-allocation 3D AABB tracking for subsequent appended quads (e.g. First-Person Hand). */
+    public void beginSubRangeBounds() {
+        clearSubRangeBounds();
+        trackingSubBounds = true;
+    }
+
+    /** Stops 3D AABB tracking while retaining the accumulated sub-range bounds for {@code HandTileRoi}. */
+    public void endSubRangeBounds() {
+        trackingSubBounds = false;
+    }
+
+    private void clearSubRangeBounds() {
+        trackingSubBounds = false;
+        hasSubBounds = false;
+        subMinX = Float.POSITIVE_INFINITY;
+        subMinY = Float.POSITIVE_INFINITY;
+        subMinZ = Float.POSITIVE_INFINITY;
+        subMaxX = Float.NEGATIVE_INFINITY;
+        subMaxY = Float.NEGATIVE_INFINITY;
+        subMaxZ = Float.NEGATIVE_INFINITY;
+    }
+
+    private void accumSubRangeQuadBounds(
+            float ox, float oy, float oz,
+            float ux, float uy, float uz,
+            float vx, float vy, float vz) {
+        float x0 = ox, x1 = ox + ux, x2 = ox + vx, x3 = ox + ux + vx;
+        float y0 = oy, y1 = oy + uy, y2 = oy + vy, y3 = oy + uy + vy;
+        float z0 = oz, z1 = oz + uz, z2 = oz + vz, z3 = oz + uz + vz;
+        float qMinX = Math.min(Math.min(x0, x1), Math.min(x2, x3));
+        float qMaxX = Math.max(Math.max(x0, x1), Math.max(x2, x3));
+        float qMinY = Math.min(Math.min(y0, y1), Math.min(y2, y3));
+        float qMaxY = Math.max(Math.max(y0, y1), Math.max(y2, y3));
+        float qMinZ = Math.min(Math.min(z0, z1), Math.min(z2, z3));
+        float qMaxZ = Math.max(Math.max(z0, z1), Math.max(z2, z3));
+        if (qMinX < subMinX) { subMinX = qMinX; }
+        if (qMinY < subMinY) { subMinY = qMinY; }
+        if (qMinZ < subMinZ) { subMinZ = qMinZ; }
+        if (qMaxX > subMaxX) { subMaxX = qMaxX; }
+        if (qMaxY > subMaxY) { subMaxY = qMaxY; }
+        if (qMaxZ > subMaxZ) { subMaxZ = qMaxZ; }
+        hasSubBounds = true;
+    }
+
+    /** @return {@code true} if at least one quad was recorded since {@link #beginSubRangeBounds()}. */
+    public boolean hasSubRangeBounds() { return hasSubBounds; }
+    public float subRangeMinX() { return subMinX; }
+    public float subRangeMinY() { return subMinY; }
+    public float subRangeMinZ() { return subMinZ; }
+    public float subRangeMaxX() { return subMaxX; }
+    public float subRangeMaxY() { return subMaxY; }
+    public float subRangeMaxZ() { return subMaxZ; }
 
     /**
      * Appends one 80B {@link GeneralQuadLayout.GeneralQuad} to the active staging slot.
@@ -152,6 +215,12 @@ public final class DynamicQuadRingBuffer {
         }
         int idx = quadCount;
         GeneralQuadLayout.writeTo(quad, ensureSlotBuffer(currentSlot), idx * GeneralQuadLayout.BYTE_SIZE);
+        if (trackingSubBounds) {
+            accumSubRangeQuadBounds(
+                    quad.originX(), quad.originY(), quad.originZ(),
+                    quad.edgeUX(), quad.edgeUY(), quad.edgeUZ(),
+                    quad.edgeVX(), quad.edgeVY(), quad.edgeVZ());
+        }
         quadCount++;
         return idx;
     }
@@ -192,6 +261,9 @@ public final class DynamicQuadRingBuffer {
         dst.putFloat(off + 68, dvV);
         dst.putInt(off + 72, bakedShadeOrAux);
         dst.putInt(off + 76, auxFlags);
+        if (trackingSubBounds) {
+            accumSubRangeQuadBounds(ox, oy, oz, ux, uy, uz, vx, vy, vz);
+        }
         quadCount++;
         return idx;
     }

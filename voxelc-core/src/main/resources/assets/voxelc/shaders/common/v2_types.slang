@@ -570,6 +570,27 @@ public struct LodProfileGpu
 public static const uint FRAME_FLAG_CLOUD_LAYER_ACTIVE = 1u << 0u;
 public static const uint FRAME_FLAG_NETHER_ENTITY_LIGHT = 1u << 1u;
 public static const uint FRAME_FLAG_VANILLA_SOLID_FALLBACK = 1u << 2u;
+public static const uint FRAME_FLAG_TILE_ROI_ACTIVE = 1u << 3u;
+
+// Decodes inclusive 32x32 HandTileRoi uint4(minTx, minTy, maxTx, maxTy) from camSectionAndSlots.xy
+// when FRAME_FLAG_TILE_ROI_ACTIVE is set (Hand sub-frame); returns full viewport tiles otherwise.
+[ForceInline]
+public uint4 decodeFrameTileRoi(FrameUniforms frame)
+{
+    let maxTxLimit = max(frame.viewportAndTiles.z, 1u) - 1u;
+    let maxTyLimit = max(frame.viewportAndTiles.w, 1u) - 1u;
+    if ((frame.binAndDebug.z & FRAME_FLAG_TILE_ROI_ACTIVE) == 0u)
+    {
+        return uint4(0u, 0u, maxTxLimit, maxTyLimit);
+    }
+    let packedMin = uint(frame.camSectionAndSlots.x);
+    let packedMax = uint(frame.camSectionAndSlots.y);
+    let minTx = min(packedMin & 0xFFFFu, maxTxLimit);
+    let minTy = min(packedMin >> 16u, maxTyLimit);
+    let maxTx = clamp(packedMax & 0xFFFFu, minTx, maxTxLimit);
+    let maxTy = clamp(packedMax >> 16u, minTy, maxTyLimit);
+    return uint4(minTx, minTy, maxTx, maxTy);
+}
 
 [ForceInline]
 public uint packUnorm4x8Bits(float4 c)

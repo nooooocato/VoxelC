@@ -97,6 +97,12 @@ public void clearVisEntry(VisBufferRW visBuffer, uint idx, uint width, uint heig
     VisBufferSsbo.clearEntry(visBuffer, idx, width, height, totalTiles);
 }
 
+[ForceInline]
+public void clearVisTileEntry(VisBufferRW visBuffer, uint tileId, uint localIdx)
+{
+    VisBufferSsbo.clearTileEntry(visBuffer, tileId, localIdx);
+}
+
 // Fire-and-forget Read-Before-Atomic Early-Z 64-bit InterlockedMax (RED.E.MAX.64).
 // Omits the previous-value return register when the caller only updates visBuffer.
 public void writeVisMaxPrecheckedNoReturn(

@@ -66,6 +66,21 @@ void quadSetupDynamicMain(uint3 tid : SV_DispatchThreadID)
         return;
     }
 
+    if ((frame.binAndDebug.z & FRAME_FLAG_TILE_ROI_ACTIVE) != 0u)
+    {
+        let roi = decodeFrameTileRoi(frame);
+        let roiMinPx = int2(int(roi.x << kTileWShift), int(roi.y << kTileHShift));
+        let roiMaxPx = int2(
+            min(int(frame.viewportAndTiles.x) - 1, int(((roi.z + 1u) << kTileWShift) - 1u)),
+            min(int(frame.viewportAndTiles.y) - 1, int(((roi.w + 1u) << kTileHShift) - 1u)));
+        setup.pixelRect.xy = max(setup.pixelRect.xy, roiMinPx);
+        setup.pixelRect.zw = min(setup.pixelRect.zw, roiMaxPx);
+        if (setup.pixelRect.x > setup.pixelRect.z || setup.pixelRect.y > setup.pixelRect.w)
+        {
+            return;
+        }
+    }
+
     applyDepthBiasTierToHomography(setup, getGeneralDepthBiasTier(gq));
 
     if (renderLayer == RENDER_LAYER_OPAQUE && shouldMicroRasterize(setup, decodeMicroMaxPixels(frame)))

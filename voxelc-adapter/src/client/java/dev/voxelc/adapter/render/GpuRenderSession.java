@@ -30,6 +30,7 @@ import dev.voxelc.core.vulkan.compute.SectionFrustumCuller;
 import dev.voxelc.core.vulkan.compute.SectionSortOrder;
 import dev.voxelc.core.vulkan.runtime.BackendStrategyBundle;
 import dev.voxelc.core.rendergraph.DeferredCloseQueue;
+import dev.voxelc.core.rendergraph.HandTileRoi;
 import dev.voxelc.core.vulkan.runtime.FrameDispatchRequest;
 import dev.voxelc.core.vulkan.runtime.HandSubFrameRequest;
 import dev.voxelc.core.vulkan.runtime.ViewportResourceSet;
@@ -669,6 +670,15 @@ public final class GpuRenderSession implements AutoCloseable {
         if (frameLifecycleHook != null) {
             frameLifecycleHook.onBeforeHandSubFrame(frameIndex, cmd, runtime, vr.sizing(), outputTarget);
         }
+        DynamicQuadRingBuffer cpuDynRing = registrySync != null ? registrySync.dynamicQuadRing() : null;
+        HandTileRoi handRoi = (cpuDynRing != null && cpuDynRing.hasSubRangeBounds())
+                ? HandTileRoi.fromAabb(
+                        cpuDynRing.subRangeMinX(), cpuDynRing.subRangeMinY(), cpuDynRing.subRangeMinZ(),
+                        cpuDynRing.subRangeMaxX(), cpuDynRing.subRangeMaxY(), cpuDynRing.subRangeMaxZ(),
+                        handFrameUniforms.camera().camRelViewProj(),
+                        w, h,
+                        Math.min(config.nearEpsilon(), 0.02f))
+                : HandTileRoi.fullScreen(w, h);
         try {
             VulkanFrameExecutor.recordHandSubFrame(HandSubFrameRequest.builder()
                     .cmd(cmd)
@@ -683,6 +693,7 @@ public final class GpuRenderSession implements AutoCloseable {
                     .dynamicStream(dynamicBufHandle, handQuadOffset, handQuadCount)
                     .outputTarget(outputTarget)
                     .strategies(activeStrategies)
+                    .handTileRoi(handRoi)
                     .preBarrierTransfers(() -> {
                         if (dynamicQuadRing != null) {
                             dynamicQuadRing.flushPendingCopy(cmd);

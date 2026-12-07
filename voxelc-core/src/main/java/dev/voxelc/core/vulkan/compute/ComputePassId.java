@@ -275,39 +275,6 @@ public enum ComputePassId {
                     .pushConstants(0)
                     .bindless(true)
                     .build()
-    ),
-
-    HAND_FAST_SETUP(
-            "passes/hand_fast_setup.slang",
-            "handFastSetupMain",
-            false,
-            DescriptorPlan.builder()
-                    .ssbo(EngineGraphResource.RASTER_QUADS, ResourceAccessMode.WRITE_STORAGE)
-                    .ssbo(EngineGraphResource.TILE_COUNTS, ResourceAccessMode.READ_WRITE_STORAGE)
-                    .ssbo(EngineGraphResource.TILE_TOTAL_COUNTS, ResourceAccessMode.READ_WRITE_STORAGE)
-                    .ssbo(EngineGraphResource.TILE_QUAD_INDICES, ResourceAccessMode.READ_WRITE_STORAGE)
-                    .ssbo(EngineGraphResource.ACTIVE_TILE_WORK_LIST, ResourceAccessMode.WRITE_STORAGE)
-                    .ssbo(EngineGraphResource.INDIRECT_ARGS, ResourceAccessMode.READ_WRITE_STORAGE)
-                    .ssbo(EngineGraphResource.SETUP_COUNT_BUF, ResourceAccessMode.READ_WRITE_STORAGE)
-                    .ssbo(EngineGraphResource.DIAG_COUNTERS, ResourceAccessMode.READ_WRITE_STORAGE)
-                    .pushConstants(8)
-                    .bindless(false)
-                    .build()
-    ),
-
-    HAND_FAST_RASTER(
-            "passes/hand_fast_raster.slang",
-            "handFastRasterMain",
-            false,
-            DescriptorPlan.builder()
-                    .ssbo(EngineGraphResource.RASTER_QUADS)
-                    .ssbo(EngineGraphResource.TILE_QUAD_INDICES)
-                    .ssbo(EngineGraphResource.ACTIVE_TILE_WORK_LIST)
-                    .storageImage(EngineGraphResource.OUT_COLOR, ResourceAccessMode.WRITE_STORAGE)
-                    .storageImage(EngineGraphResource.OUT_DEPTH, ResourceAccessMode.WRITE_STORAGE)
-                    .pushConstants(8)
-                    .bindless(true)
-                    .build()
     );
 
     /** Total number of compute passes (including Stream 0 / Stream 1 split setup). */

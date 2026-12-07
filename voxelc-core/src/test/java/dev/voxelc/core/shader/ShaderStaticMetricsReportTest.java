@@ -83,7 +83,7 @@ final class ShaderStaticMetricsReportTest {
     private static final int OP_ATOMIC_LAST = 244;
 
     private static final Map<String, PassBudget> STRICT_BUDGETS = Map.ofEntries(
-            Map.entry("CLEAR", new PassBudget(300, 15, 76)),
+            Map.entry("CLEAR", new PassBudget(360, 18, 32)),
             Map.entry("QUAD_SETUP", new PassBudget(3000, 200, 76)),
             Map.entry("QUAD_SETUP_GENERAL", new PassBudget(7000, 500, 96)),
             Map.entry("QUAD_SETUP_DYNAMIC", new PassBudget(3000, 200, 104)),
@@ -98,9 +98,7 @@ final class ShaderStaticMetricsReportTest {
             Map.entry("ENV_SKY_CLOUDS", new PassBudget(2200, 120, 64)),
             Map.entry("BLIT_GENERAL", new PassBudget(6797, 450, 76)),
             Map.entry("DEBUG_BLIT", new PassBudget(3200, 150, 76)),
-            Map.entry("RASTER_TRANSLUCENT", new PassBudget(6100, 353, 94)),
-            Map.entry("HAND_FAST_SETUP", new PassBudget(2400, 150, 76)),
-            Map.entry("HAND_FAST_RASTER", new PassBudget(2600, 160, 76)));
+            Map.entry("RASTER_TRANSLUCENT", new PassBudget(6100, 353, 94)));
 
     private static ShaderCompilerBackend compiler;
 

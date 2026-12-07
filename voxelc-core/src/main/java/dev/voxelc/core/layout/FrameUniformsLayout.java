@@ -76,6 +76,8 @@ public final class FrameUniformsLayout {
     public static final int FRAME_FLAG_NETHER_ENTITY_LIGHT = 1 << 1;
     /** {@code FrameUniforms.flags} ({@code binAndDebug.z}) bit 2: Vanilla solid fallback prepass depth seeded in {@code uOutDepth}. */
     public static final int FRAME_FLAG_VANILLA_SOLID_FALLBACK = 1 << 2;
+    /** {@code FrameUniforms.flags} ({@code binAndDebug.z}) bit 3: {@code HandTileRoi} active (packed in {@code camSectionAndSlots.xy}). */
+    public static final int FRAME_FLAG_TILE_ROI_ACTIVE = 1 << 3;
     /** Default distance dither half-band width in meters. */
     public static final int DEFAULT_DITHER_HALF_BAND_METERS = 4;
 

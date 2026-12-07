@@ -27,7 +27,25 @@ void clearMain(uint3 tid : SV_DispatchThreadID)
     let height = frame.viewportAndTiles.y;
     let totalTiles = frame.viewportAndTiles.z * frame.viewportAndTiles.w;
 
-    clearVisEntry(uVisBuffer, idx, width, height, totalTiles);
+    if ((frame.binAndDebug.z & FRAME_FLAG_TILE_ROI_ACTIVE) == 0u)
+    {
+        clearVisEntry(uVisBuffer, idx, width, height, totalTiles);
+    }
+    else
+    {
+        let roi = decodeFrameTileRoi(frame);
+        let roiW = roi.z - roi.x + 1u;
+        let roiH = roi.w - roi.y + 1u;
+        let roiTiles = roiW * roiH;
+        if (idx < (roiTiles << 10u))
+        {
+            let roiTileOrd = idx >> 10u;
+            let rty = roiTileOrd / roiW;
+            let rtx = roiTileOrd - rty * roiW;
+            let tileId = (roi.y + rty) * frame.viewportAndTiles.z + (roi.x + rtx);
+            clearVisTileEntry(uVisBuffer, tileId, idx & 1023u);
+        }
+    }
 
     if (idx < totalTiles * 2u)
     {

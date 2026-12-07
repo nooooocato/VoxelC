@@ -85,10 +85,12 @@ final class VulkanFrameDescriptorBinder {
             VulkanFrameExecutor.FrameRecordContext ctx,
             boolean useFallback) {
         return switch (res.storageClass()) {
-            case VIEWPORT_BUFFER -> ctx.vr().buffer(res).buffer();
+            case VIEWPORT_BUFFER -> res == EngineGraphResource.VIS_BUFFER
+                    ? ctx.activeVisBuffer()
+                    : ctx.vr().buffer(res).buffer();
             case ARENA_POOL -> {
                 long h = ctx.runtime().poolBufferHandle(res.arenaPoolId());
-                yield (h != 0L || !useFallback) ? h : ctx.vr().visBuffer().buffer();
+                yield (h != 0L || !useFallback) ? h : ctx.activeVisBuffer();
             }
             case FRAME_RING -> switch (res) {
                 case U_FRAME -> ctx.frameUniformsBuffer();

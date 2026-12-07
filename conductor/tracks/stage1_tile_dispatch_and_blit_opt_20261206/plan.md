@@ -1,6 +1,6 @@
 # Implementation Plan: Priority 1 (Stage 1) — 40-Bit `VisBuffer64` (`revZ24`), `GP104` Official Pascal Tuning Guide & Modern GPU SASS Optimization, `HandTileRoi` & `8x8` `TILE_CLASSIFY`
 
-## Phase 1: 40-Bit `VisBuffer64`（防 `29.1 GiB` OOM 容量解耦 + `edgeCornerBits[31:24]` + `uint2 uOccludedQuads`）、`EngineGlobalDescriptorSet` `UBO` 切换、`IPackedMath` `DP4A` 与全仓 `Local Memory == 0 B` 硬门禁
+## Phase 1: 40-Bit `VisBuffer64`（防 `29.1 GiB` OOM 容量解耦 + `edgeCornerBits[31:24]` + `uint2 uOccludedQuads`）、`EngineGlobalDescriptorSet` `UBO` 切换、`IPackedMath` `DP4A` 与全仓 `Local Memory == 0 B` 硬门禁 [checkpoint: 460f09c]
 *Goal: 零显存膨胀解锁 419 万槽 ABI，激活 Set-0 (`0..2`) `LDC` 硬件常量折叠（配 `UNIFORM_READ` 屏障）与 `GP104` `4x8BitPacked` `DP4A`，并用无数组流式裁剪清零全仓 `Local Memory`。*
 
 - [x] Task: 拆分 `PrimId.ABI_MAX_OWNER_SLOTS (1<<22)` 与运行时 `TerrainConfig.maxResidentSections (16384)`，升级 `VisBuffer64` (`revZ24 != 0u` + `maxZBits | 0xFFu`)、`RasterQuad.edgeCornerBits[31:24]`（修 `quad_clip_homography:141` `& 0xFFFFFCFFu`）、`RWStructuredBuffer<uint2> uOccludedQuads` 与 `VisPayload` / X-Ray 解码器 `3741a6f`
@@ -9,12 +9,12 @@
   - [x] 验证 Phase-2 `vkCmdUpdateBuffer` VVL `0` 告警且 `IPackedMath.dot4I8Packed` 产出 `OpSDot`/`OpSUDot`（禁 `DP2A`） `c59aa53`
 - [x] Task: 重写 `quad_clip_homography.slang` 为零数组流式裁剪、消 `quad_setup_general` 二次读 `gq` 并焊死全仓 `Local Memory == 0 B` CI 门禁 `1372727`
   - [x] 验证 100% Pass `Local Memory (val & 0xFFFFFFFFL) == 0 B` 且 `QUAD_SETUP_GENERAL <= 64` VGPR (`Occ >= 50.0%`) `1372727`
-- [~] Task: Phase 1 Verification (`./gradlew fastTest contractTest gpuSmoke` + `ShaderStaticMetricsReportTest`)
+- [x] Task: Phase 1 Verification (`./gradlew fastTest contractTest gpuSmoke` + `ShaderStaticMetricsReportTest`) `460f09c`
 
 ## Phase 2: `HIZ_BUILD` Pass A/B 双入口拆分（`32B` LDS + Pass B `TLD.LZ`）、2 轮 `VOTE.BALLOT` 原子剥离、`TileWorkItem.flags[31:4]` 与全覆盖 `HandTileRoi`
 *Goal: 将 `HIZ_BUILD` Pass A 陪绑 LDS 砍掉 640 倍，用 2 轮 Ballot-Peeling 降 8–16× L2 原子，并用覆盖 `hand_debug_blit` / `hand_raster_translucent` 的 `HandTileRoi` 退役 `hand_fast_*`。*
 
-- [ ] Task: 拆分 `HIZ_BUILD_PASS_A`（`8×4` 子块 `256B` 合并读 + `SHFL.XOR` + `32B` LDS，`<= 32–40` VGPR）与 `HIZ_BUILD_PASS_B`（`20KB` LDS, 1 WG, `Sampler2D.Load` `TLD.LZ` 读 Mip 4）
+- [~] Task: 拆分 `HIZ_BUILD_PASS_A`（`8×4` 子块 `256B` 合并读 + `SHFL.XOR` + `32B` LDS，`<= 32–40` VGPR）与 `HIZ_BUILD_PASS_B`（`20KB` LDS, 1 WG, `Sampler2D.Load` `TLD.LZ` 读 Mip 4）
   - [ ] 验证奇偶分辨率保守深度 0 误差、Pass A `Drv-LDS <= 256 B`、`720p HIZ_BUILD <= 0.11 ms`
 - [ ] Task: 实现 `common/subgroup_ballot.slang`（`kMaxPeelIters = 2` + `RED.E.ADD`）并在闲置 `TileWorkItem.flags[31:4]` 打包 `(tx14 | (ty14 << 14))`（保持 `+0 tileId` 线性）
   - [ ] 静态断言 `0` `OpGroupNonUniformPartitionNV` 并消除 `raster_larrabee`/`raster_translucent` 每 WG `/ numTilesX, %`

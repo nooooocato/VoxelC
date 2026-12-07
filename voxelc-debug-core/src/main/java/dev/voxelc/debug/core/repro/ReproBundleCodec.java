@@ -11,10 +11,10 @@ import dev.voxelc.core.layout.SectionMetaLayout;
 import dev.voxelc.core.layout.ShadingUniformsLayout;
 import dev.voxelc.core.layout.SkyAndCloudUniformsLayout;
 import dev.voxelc.core.layout.StaticGeneralLodSidecarLayout;
+import java.io.ByteArrayOutputStream;
 import java.io.DataInputStream;
 import java.io.DataOutputStream;
 import java.io.IOException;
-import java.io.InputStream;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
@@ -25,6 +25,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.zip.ZipEntry;
@@ -49,6 +50,15 @@ public final class ReproBundleCodec {
     private static final String ENTRY_CUTOUT_MASKS = "cutout_masks.bin";
     private static final String ENTRY_DYNAMIC_QUADS = "dynamic_quads.bin";
     private static final String ENTRY_ATLAS_RGBA = "atlas_rgba8.bin";
+    private static final Set<String> ALLOWED_ENTRIES = Set.of(
+            ENTRY_MANIFEST, ENTRY_U_FRAME, ENTRY_U_SHADING, ENTRY_U_SKY,
+            ENTRY_SECTIONS, ENTRY_MATERIALS, ENTRY_VARIANTS, ENTRY_CUTOUT_MASKS,
+            ENTRY_DYNAMIC_QUADS, ENTRY_ATLAS_RGBA);
+    private static final int MAX_ENTRY_BYTES = 64 * 1024 * 1024;
+    private static final long MAX_TOTAL_ARCHIVE_BYTES = 128L * 1024L * 1024L;
+    private static final int MAX_DIMENSION = 16_384;
+    private static final int MAX_ELEMENT_COUNT = 2_000_000;
+    private static final int MAX_SECTION_COUNT = 65_536;
 
     private ReproBundleCodec() {
     }
@@ -159,11 +169,13 @@ public final class ReproBundleCodec {
 
         int atlasW = Math.max(1, raw.atlasWidth());
         int atlasH = Math.max(1, raw.atlasHeight());
-        byte[] rawAtlas = (raw.atlasRgbaBytes() != null && raw.atlasRgbaBytes().length == atlasW * atlasH * 4)
+        String label = Objects.requireNonNullElse(raw.label(), "repro");
+        long expectedAtlasBytes = Math.multiplyExact(Math.multiplyExact((long) atlasW, atlasH), 4L);
+        byte[] rawAtlas = (raw.atlasRgbaBytes() != null && raw.atlasRgbaBytes().length == expectedAtlasBytes)
                 ? raw.atlasRgbaBytes()
-                : ProprietaryTextureScrubber.proceduralOpaqueAtlas(atlasW, atlasH, raw.label().hashCode());
+                : ProprietaryTextureScrubber.proceduralOpaqueAtlas(atlasW, atlasH, label.hashCode());
         byte[] finalAtlas = raw.textureMode() == ReproBundle.TextureMode.SCRUBBED_CI
-                ? ProprietaryTextureScrubber.scrubRgba8(rawAtlas, atlasW, atlasH, raw.label().hashCode())
+                ? ProprietaryTextureScrubber.scrubRgba8(rawAtlas, atlasW, atlasH, label.hashCode())
                 : rawAtlas;
 
         byte[] uFrame = new byte[FrameUniformsLayout.BYTE_SIZE];
@@ -184,7 +196,7 @@ public final class ReproBundleCodec {
 
         ReproBundle.Manifest manifest = new ReproBundle.Manifest(
                 ReproBundle.FORMAT_VERSION,
-                raw.label(),
+                label,
                 raw.textureMode(),
                 raw.hiZInitMode(),
                 raw.viewportWidth(),
@@ -226,10 +238,25 @@ public final class ReproBundleCodec {
     public static ReproBundle.ReproBundleData readArchive(Path archivePath) throws IOException {
         Objects.requireNonNull(archivePath, "archivePath");
         Map<String, byte[]> entries = new LinkedHashMap<>();
+        long remainingTotal = MAX_TOTAL_ARCHIVE_BYTES;
         try (ZipInputStream zis = new ZipInputStream(Files.newInputStream(archivePath))) {
             ZipEntry entry;
             while ((entry = zis.getNextEntry()) != null) {
-                entries.put(entry.getName(), zis.readAllBytes());
+                String name = entry.getName();
+                if (entry.isDirectory()
+                        || name.contains("..")
+                        || name.contains("/")
+                        || name.contains("\\")
+                        || !ALLOWED_ENTRIES.contains(name)) {
+                    throw new IOException("Disallowed or unknown entry in .voxelc-repro archive: " + name);
+                }
+                if (entries.containsKey(name)) {
+                    throw new IOException("Duplicate entry in .voxelc-repro archive: " + name);
+                }
+                int limit = (int) Math.min(MAX_ENTRY_BYTES, remainingTotal);
+                byte[] data = readBoundedEntry(zis, limit, name);
+                remainingTotal -= data.length;
+                entries.put(name, data);
                 zis.closeEntry();
             }
         }
@@ -246,6 +273,24 @@ public final class ReproBundleCodec {
         byte[] atlas = entries.getOrDefault(ENTRY_ATLAS_RGBA, new byte[0]);
         return new ReproBundle.ReproBundleData(
                 manifest, uFrame, uShading, uSky, sections, materials, variants, masks, dynQuads, atlas);
+    }
+
+    private static byte[] readBoundedEntry(ZipInputStream zis, int maxBytes, String entryName) throws IOException {
+        ByteArrayOutputStream baos = new ByteArrayOutputStream();
+        byte[] buf = new byte[8192];
+        int total = 0;
+        int n;
+        while ((n = zis.read(buf)) >= 0) {
+            if (n == 0) {
+                continue;
+            }
+            if (total + n > maxBytes) {
+                throw new IOException("Entry '" + entryName + "' exceeds uncompressed safety budget (" + maxBytes + " B)");
+            }
+            baos.write(buf, 0, n);
+            total += n;
+        }
+        return baos.toByteArray();
     }
 
     private static int remapMaterial(
@@ -268,7 +313,6 @@ public final class ReproBundleCodec {
         }
         int newVarOffset = denseVariants.size();
         int count = Math.max(0, orig.variantCount());
-        int copied = 0;
         for (int i = 0; i < count; i++) {
             MaterialVariantLayout.MaterialVariant v = raw.variantsByIndex() != null
                     ? raw.variantsByIndex().get(orig.variantOffset() + i) : null;
@@ -276,7 +320,10 @@ public final class ReproBundleCodec {
                 denseVariants.add(new MaterialVariantLayout.MaterialVariant(
                         v.uvMinU(), v.uvMinV(), v.uvMaxU(), v.uvMaxV(),
                         v.uvTransform(), PackedTextureHandle.blockAtlas()));
-                copied++;
+            } else {
+                // Preserve variant slot indexing within [variantOffset, variantOffset + variantCount).
+                denseVariants.add(new MaterialVariantLayout.MaterialVariant(
+                        0.0f, 0.0f, 1.0f, 1.0f, 0, PackedTextureHandle.blockAtlas()));
             }
         }
         int origMaskId = (orig.animAndMacroId() >>> 16) & 0xFFFF;
@@ -291,7 +338,8 @@ public final class ReproBundleCodec {
                 maskRemap.put(origMaskId, newMaskId);
             }
         }
-        int newAnimAndMacro = (orig.animAndMacroId() & 0xFFFF) | ((newMaskId & 0xFFFF) << 16);
+        // Clear low 16-bit animSlot (DYNAMIC_ANIM_FRAME is not serialized in repro bundles) to avoid GPU OOB reads.
+        int newAnimAndMacro = (newMaskId & 0xFFFF) << 16;
         int newMatId = denseMaterials.size();
         // Reserve slot before recursive overlayMatId remap to avoid cycles
         matRemap.put(origMatId, newMatId);
@@ -300,7 +348,7 @@ public final class ReproBundleCodec {
                 ? remapMaterial(orig.overlayMatId(), raw, matRemap, maskRemap, denseMaterials, denseVariants, denseMasks)
                 : 0;
         denseMaterials.set(newMatId, new MaterialEntryLayout.MaterialEntry(
-                newVarOffset, copied, orig.tintType(), orig.flags(), remappedOverlay,
+                newVarOffset, count, orig.tintType(), orig.flags(), remappedOverlay,
                 PackedTextureHandle.blockAtlas(), PackedTextureHandle.alphaNone(), newAnimAndMacro));
         return newMatId;
     }
@@ -385,8 +433,9 @@ public final class ReproBundleCodec {
     }
 
     private static List<ReproBundle.SectionSlice> readSections(byte[] bytes) throws IOException {
-        DataInputStream dis = new DataInputStream(new java.io.ByteArrayInputStream(bytes));
-        int count = dis.readInt();
+        java.io.ByteArrayInputStream bais = new java.io.ByteArrayInputStream(bytes);
+        DataInputStream dis = new DataInputStream(bais);
+        int count = validateCount(dis.readInt(), MAX_SECTION_COUNT, bais.available(), 48L, "sections");
         List<ReproBundle.SectionSlice> out = new ArrayList<>(count);
         byte[] gqRaw = new byte[GeneralQuadLayout.BYTE_SIZE];
         ByteBuffer gqBuf = ByteBuffer.wrap(gqRaw).order(ByteOrder.LITTLE_ENDIAN);
@@ -401,27 +450,31 @@ public final class ReproBundleCodec {
             int lodAndFlags = dis.readInt();
             int bLow = dis.readInt();
             int bHigh = dis.readInt();
-            int vqCount = dis.readInt();
+            int vqCount = validateCount(dis.readInt(), MAX_ELEMENT_COUNT, bais.available(), 8L, "voxelQuads");
             List<QuadData> vqs = new ArrayList<>(vqCount);
             for (int j = 0; j < vqCount; j++) {
                 vqs.add(QuadData.unpack(dis.readInt(), dis.readInt()));
             }
-            int gqCount = dis.readInt();
+            int gqCount = validateCount(
+                    dis.readInt(), MAX_ELEMENT_COUNT, bais.available(), GeneralQuadLayout.BYTE_SIZE, "generalQuads");
             List<GeneralQuadLayout.GeneralQuad> gqs = new ArrayList<>(gqCount);
             for (int j = 0; j < gqCount; j++) {
                 dis.readFully(gqRaw);
                 gqs.add(GeneralQuadLayout.readFrom(gqBuf, 0));
             }
-            int scCount = dis.readInt();
+            int scCount = validateCount(
+                    dis.readInt(), MAX_ELEMENT_COUNT, bais.available(),
+                    StaticGeneralLodSidecarLayout.BYTE_SIZE, "generalSidecars");
             List<StaticGeneralLodSidecarLayout.StaticGeneralLodSidecar> scs = new ArrayList<>(scCount);
             for (int j = 0; j < scCount; j++) {
                 dis.readFully(scRaw);
                 scs.add(StaticGeneralLodSidecarLayout.readFrom(scBuf, 0));
             }
-            int lgLen = dis.readInt();
+            int lgLen = validateCount(
+                    dis.readInt(), SectionMetaLayout.LIGHT_GRID_BYTES_PER_SECTION, bais.available(), 1L, "lightGrid");
             byte[] lg = new byte[lgLen];
             dis.readFully(lg);
-            int bpLen = dis.readInt();
+            int bpLen = validateCount(dis.readInt(), 1024, bais.available(), 4L, "biomePalette");
             int[] bp = new int[bpLen];
             for (int j = 0; j < bpLen; j++) {
                 bp[j] = dis.readInt();
@@ -430,6 +483,25 @@ public final class ReproBundleCodec {
                     compactedSlot, origSlot, sx, sy, sz, lodAndFlags, bLow, bHigh, vqs, gqs, scs, lg, bp));
         }
         return out;
+    }
+
+    private static int validateCount(int count, int maxCap, int remainingBytes, long minElemBytes, String field)
+            throws IOException {
+        if (count < 0 || count > maxCap || (long) count * minElemBytes > remainingBytes) {
+            throw new IOException("Invalid or truncated count for '" + field + "': " + count);
+        }
+        return count;
+    }
+
+    private static int readValidatedBufferCount(byte[] bytes, int elemBytes, String entry) throws IOException {
+        if (bytes.length < 4) {
+            throw new IOException("Truncated .voxelc-repro entry " + entry + " (< 4 bytes)");
+        }
+        int count = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).getInt(0);
+        if (count < 0 || count > MAX_ELEMENT_COUNT || 4L + (long) count * elemBytes > bytes.length) {
+            throw new IOException("Invalid or truncated element count in " + entry + ": " + count);
+        }
+        return count;
     }
 
     private static void writeMaterialsEntry(ZipOutputStream zos, List<MaterialEntryLayout.MaterialEntry> mats) throws IOException {
@@ -441,9 +513,9 @@ public final class ReproBundleCodec {
         writeEntry(zos, ENTRY_MATERIALS, buf.array());
     }
 
-    private static List<MaterialEntryLayout.MaterialEntry> readMaterials(byte[] bytes) {
+    private static List<MaterialEntryLayout.MaterialEntry> readMaterials(byte[] bytes) throws IOException {
+        int count = readValidatedBufferCount(bytes, MaterialEntryLayout.BYTE_SIZE, ENTRY_MATERIALS);
         ByteBuffer buf = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN);
-        int count = buf.getInt(0);
         List<MaterialEntryLayout.MaterialEntry> out = new ArrayList<>(count);
         for (int i = 0; i < count; i++) {
             out.add(MaterialEntryLayout.readFrom(buf, 4 + i * MaterialEntryLayout.BYTE_SIZE));
@@ -460,9 +532,9 @@ public final class ReproBundleCodec {
         writeEntry(zos, ENTRY_VARIANTS, buf.array());
     }
 
-    private static List<MaterialVariantLayout.MaterialVariant> readVariants(byte[] bytes) {
+    private static List<MaterialVariantLayout.MaterialVariant> readVariants(byte[] bytes) throws IOException {
+        int count = readValidatedBufferCount(bytes, MaterialVariantLayout.BYTE_SIZE, ENTRY_VARIANTS);
         ByteBuffer buf = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN);
-        int count = buf.getInt(0);
         List<MaterialVariantLayout.MaterialVariant> out = new ArrayList<>(count);
         for (int i = 0; i < count; i++) {
             out.add(MaterialVariantLayout.readFrom(buf, 4 + i * MaterialVariantLayout.BYTE_SIZE));
@@ -479,9 +551,9 @@ public final class ReproBundleCodec {
         writeEntry(zos, ENTRY_CUTOUT_MASKS, buf.array());
     }
 
-    private static List<CutoutAlphaMaskLayout.CutoutAlphaMask> readCutoutMasks(byte[] bytes) {
+    private static List<CutoutAlphaMaskLayout.CutoutAlphaMask> readCutoutMasks(byte[] bytes) throws IOException {
+        int count = readValidatedBufferCount(bytes, CutoutAlphaMaskLayout.BYTE_SIZE, ENTRY_CUTOUT_MASKS);
         ByteBuffer buf = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN);
-        int count = buf.getInt(0);
         List<CutoutAlphaMaskLayout.CutoutAlphaMask> out = new ArrayList<>(count);
         for (int i = 0; i < count; i++) {
             out.add(CutoutAlphaMaskLayout.readFrom(buf, 4 + i * CutoutAlphaMaskLayout.BYTE_SIZE));
@@ -499,9 +571,9 @@ public final class ReproBundleCodec {
         writeEntry(zos, name, buf.array());
     }
 
-    private static List<GeneralQuadLayout.GeneralQuad> readGeneralQuads(byte[] bytes) {
+    private static List<GeneralQuadLayout.GeneralQuad> readGeneralQuads(byte[] bytes) throws IOException {
+        int count = readValidatedBufferCount(bytes, GeneralQuadLayout.BYTE_SIZE, ENTRY_DYNAMIC_QUADS);
         ByteBuffer buf = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN);
-        int count = buf.getInt(0);
         List<GeneralQuadLayout.GeneralQuad> out = new ArrayList<>(count);
         for (int i = 0; i < count; i++) {
             out.add(GeneralQuadLayout.readFrom(buf, 4 + i * GeneralQuadLayout.BYTE_SIZE));
@@ -518,48 +590,151 @@ public final class ReproBundleCodec {
     }
 
     private static String serializeManifestJson(ReproBundle.Manifest m) {
-        String safeLabel = m.label().replace("\\", "\\\\").replace("\"", "\\\"");
-        return "{\n"
-                + "  \"formatVersion\": " + m.formatVersion() + ",\n"
-                + "  \"label\": \"" + safeLabel + "\",\n"
-                + "  \"textureMode\": \"" + m.textureMode().name() + "\",\n"
-                + "  \"hiZInitMode\": \"" + m.hiZInitMode().name() + "\",\n"
-                + "  \"viewportWidth\": " + m.viewportWidth() + ",\n"
-                + "  \"viewportHeight\": " + m.viewportHeight() + ",\n"
-                + "  \"sectionCount\": " + m.sectionCount() + ",\n"
-                + "  \"materialCount\": " + m.materialCount() + ",\n"
-                + "  \"variantCount\": " + m.variantCount() + ",\n"
-                + "  \"cutoutMaskCount\": " + m.cutoutMaskCount() + ",\n"
-                + "  \"dynamicQuadCount\": " + m.dynamicQuadCount() + ",\n"
-                + "  \"atlasWidth\": " + m.atlasWidth() + ",\n"
-                + "  \"atlasHeight\": " + m.atlasHeight() + "\n"
-                + "}\n";
+        return """
+                {
+                  "formatVersion": %d,
+                  "label": "%s",
+                  "textureMode": "%s",
+                  "hiZInitMode": "%s",
+                  "viewportWidth": %d,
+                  "viewportHeight": %d,
+                  "sectionCount": %d,
+                  "materialCount": %d,
+                  "variantCount": %d,
+                  "cutoutMaskCount": %d,
+                  "dynamicQuadCount": %d,
+                  "atlasWidth": %d,
+                  "atlasHeight": %d
+                }
+                """.formatted(
+                m.formatVersion(),
+                escapeJsonString(m.label()),
+                m.textureMode().name(),
+                m.hiZInitMode().name(),
+                m.viewportWidth(),
+                m.viewportHeight(),
+                m.sectionCount(),
+                m.materialCount(),
+                m.variantCount(),
+                m.cutoutMaskCount(),
+                m.dynamicQuadCount(),
+                m.atlasWidth(),
+                m.atlasHeight());
     }
 
-    private static ReproBundle.Manifest parseManifestJson(String json) {
+    private static ReproBundle.Manifest parseManifestJson(String json) throws IOException {
+        int version = jsonInt(json, "formatVersion", -1);
+        if (version != ReproBundle.FORMAT_VERSION) {
+            throw new IOException("Unsupported .voxelc-repro formatVersion: " + version);
+        }
+        int vpW = jsonInt(json, "viewportWidth", 0);
+        int vpH = jsonInt(json, "viewportHeight", 0);
+        int atlasW = jsonInt(json, "atlasWidth", 0);
+        int atlasH = jsonInt(json, "atlasHeight", 0);
+        if (vpW <= 0 || vpH <= 0 || vpW > MAX_DIMENSION || vpH > MAX_DIMENSION
+                || atlasW <= 0 || atlasH <= 0 || atlasW > MAX_DIMENSION || atlasH > MAX_DIMENSION) {
+            throw new IOException("Invalid manifest dimensions: viewport=" + vpW + "x" + vpH
+                    + ", atlas=" + atlasW + "x" + atlasH);
+        }
+        ReproBundle.TextureMode textureMode;
+        ReproBundle.HiZInitMode hiZMode;
+        try {
+            textureMode = ReproBundle.TextureMode.valueOf(jsonString(json, "textureMode", "SCRUBBED_CI"));
+            hiZMode = ReproBundle.HiZInitMode.valueOf(jsonString(json, "hiZInitMode", "SINGLE_FRAME_HIZ0"));
+        } catch (IllegalArgumentException ex) {
+            throw new IOException("Invalid manifest enum value: " + ex.getMessage(), ex);
+        }
         return new ReproBundle.Manifest(
-                jsonInt(json, "formatVersion", ReproBundle.FORMAT_VERSION),
+                version,
                 jsonString(json, "label", "repro"),
-                ReproBundle.TextureMode.valueOf(jsonString(json, "textureMode", "SCRUBBED_CI")),
-                ReproBundle.HiZInitMode.valueOf(jsonString(json, "hiZInitMode", "SINGLE_FRAME_HIZ0")),
-                jsonInt(json, "viewportWidth", 64),
-                jsonInt(json, "viewportHeight", 64),
-                jsonInt(json, "sectionCount", 0),
-                jsonInt(json, "materialCount", 0),
-                jsonInt(json, "variantCount", 0),
-                jsonInt(json, "cutoutMaskCount", 0),
-                jsonInt(json, "dynamicQuadCount", 0),
-                jsonInt(json, "atlasWidth", 16),
-                jsonInt(json, "atlasHeight", 16));
+                textureMode,
+                hiZMode,
+                vpW,
+                vpH,
+                Math.max(0, jsonInt(json, "sectionCount", 0)),
+                Math.max(0, jsonInt(json, "materialCount", 0)),
+                Math.max(0, jsonInt(json, "variantCount", 0)),
+                Math.max(0, jsonInt(json, "cutoutMaskCount", 0)),
+                Math.max(0, jsonInt(json, "dynamicQuadCount", 0)),
+                atlasW,
+                atlasH);
     }
 
     private static int jsonInt(String json, String key, int def) {
         Matcher m = Pattern.compile("\"" + key + "\"\\s*:\\s*(-?\\d+)").matcher(json);
-        return m.find() ? Integer.parseInt(m.group(1)) : def;
+        if (!m.find()) {
+            return def;
+        }
+        try {
+            return Integer.parseInt(m.group(1));
+        } catch (NumberFormatException _) {
+            return def;
+        }
     }
 
     private static String jsonString(String json, String key, String def) {
-        Matcher m = Pattern.compile("\"" + key + "\"\\s*:\\s*\"([^\"]*)\"").matcher(json);
-        return m.find() ? m.group(1) : def;
+        Matcher m = Pattern.compile("\"" + key + "\"\\s*:\\s*\"((?:[^\"\\\\]|\\\\.)*)\"").matcher(json);
+        return m.find() ? unescapeJsonString(m.group(1)) : def;
+    }
+
+    private static String escapeJsonString(String s) {
+        if (s == null) {
+            return "";
+        }
+        StringBuilder sb = new StringBuilder(s.length() + 8);
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            switch (c) {
+                case '\\' -> sb.append("\\\\");
+                case '"' -> sb.append("\\\"");
+                case '\b' -> sb.append("\\b");
+                case '\f' -> sb.append("\\f");
+                case '\n' -> sb.append("\\n");
+                case '\r' -> sb.append("\\r");
+                case '\t' -> sb.append("\\t");
+                default -> {
+                    if (c < 0x20) {
+                        sb.append(String.format(java.util.Locale.ROOT, "\\u%04x", (int) c));
+                    } else {
+                        sb.append(c);
+                    }
+                }
+            }
+        }
+        return sb.toString();
+    }
+
+    private static String unescapeJsonString(String raw) {
+        StringBuilder sb = new StringBuilder(raw.length());
+        for (int i = 0; i < raw.length(); i++) {
+            char c = raw.charAt(i);
+            if (c == '\\' && i + 1 < raw.length()) {
+                char next = raw.charAt(++i);
+                switch (next) {
+                    case '\\' -> sb.append('\\');
+                    case '"' -> sb.append('"');
+                    case '/' -> sb.append('/');
+                    case 'b' -> sb.append('\b');
+                    case 'f' -> sb.append('\f');
+                    case 'n' -> sb.append('\n');
+                    case 'r' -> sb.append('\r');
+                    case 't' -> sb.append('\t');
+                    case 'u' -> {
+                        if (i + 4 < raw.length()) {
+                            try {
+                                sb.append((char) Integer.parseInt(raw.substring(i + 1, i + 5), 16));
+                                i += 4;
+                            } catch (NumberFormatException _) {
+                                sb.append("\\u");
+                            }
+                        }
+                    }
+                    default -> sb.append(next);
+                }
+            } else {
+                sb.append(c);
+            }
+        }
+        return sb.toString();
     }
 }

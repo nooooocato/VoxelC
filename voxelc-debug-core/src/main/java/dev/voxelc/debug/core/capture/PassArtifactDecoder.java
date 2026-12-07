@@ -382,8 +382,9 @@ public final class PassArtifactDecoder {
             if (i++ > 0) {
                 sb.append(",\n");
             }
+            double ms = e.getValue() != null && Double.isFinite(e.getValue()) ? e.getValue() : 0.0;
             sb.append("    ").append(jsonString(e.getKey())).append(": ")
-                    .append(String.format(Locale.ROOT, "%.4f", e.getValue()));
+                    .append(String.format(Locale.ROOT, "%.4f", ms));
         }
         sb.append("\n  }");
     }
@@ -516,6 +517,7 @@ public final class PassArtifactDecoder {
                 .append(", \"p99\": ").append(p99)
                 .append(", \"max\": ").append(max)
                 .append(", \"heaviestTiles\": [");
+        int tilesY = Math.max(1, (count + Math.max(1, tilesX) - 1) / Math.max(1, tilesX));
         int limit = Math.min(5, topTiles.size());
         for (int i = 0; i < limit; i++) {
             if (i > 0) {
@@ -523,9 +525,12 @@ public final class PassArtifactDecoder {
             }
             int tileId = topTiles.get(i)[0];
             int quads = topTiles.get(i)[1];
+            int gpuTy = tileId / tilesX;
+            int screenTy = Math.max(0, tilesY - 1 - gpuTy);
             sb.append("{\"tileId\": ").append(tileId)
                     .append(", \"tx\": ").append(tileId % tilesX)
-                    .append(", \"ty\": ").append(tileId / tilesX)
+                    .append(", \"ty\": ").append(gpuTy)
+                    .append(", \"screenTy\": ").append(screenTy)
                     .append(", \"quadCount\": ").append(quads).append("}");
         }
         sb.append("]}");
@@ -613,9 +618,6 @@ public final class PassArtifactDecoder {
     }
 
     private static String jsonString(String s) {
-        if (s == null) {
-            return "\"\"";
-        }
-        return "\"" + s.replace("\\", "\\\\").replace("\"", "\\\"") + "\"";
+        return VisualDiffOracle.jsonString(s);
     }
 }

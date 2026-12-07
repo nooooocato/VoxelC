@@ -37,7 +37,11 @@ public final class FrameCaptureCoordinator implements AutoCloseable {
     private CaptureSession activeFrameSession;
     private volatile boolean hasArmed;
     private volatile boolean hasInFlight;
+    private volatile boolean hasRetiredStaging;
     private boolean closed;
+
+    private record CompletedOutcome(CaptureSession session, CaptureSnapshot snapshot, Throwable failure) {
+    }
 
     /** Creates a coordinator backed by a real VMA allocator. */
     public static FrameCaptureCoordinator forVmaAllocator(long allocator) {
@@ -81,29 +85,52 @@ public final class FrameCaptureCoordinator implements AutoCloseable {
      * and drains expired staging buffers from {@link CaptureStagingPool}. Zero allocations when idle.
      */
     public void pollCompleted(long currentFrameIndex) {
-        if (!hasInFlight && stagingPool.pendingRetiredCount() == 0) {
+        if (!hasInFlight && !hasRetiredStaging) {
             return;
         }
-        stagingPool.drainExpired(currentFrameIndex);
-        if (!hasInFlight) {
-            return;
-        }
+        List<CompletedOutcome> outcomes = null;
         synchronized (this) {
-            int i = 0;
-            while (i < inFlightSessions.size()) {
-                CaptureSession session = inFlightSessions.get(i);
-                if (currentFrameIndex >= session.captureFrameIndex() + completionDelayFrames) {
-                    inFlightSessions.remove(i);
-                    if (activeFrameSession == session) {
-                        activeFrameSession = null;
+            if (stagingPool.pendingRetiredCount() > 0) {
+                stagingPool.drainExpired(currentFrameIndex);
+            }
+            if (!inFlightSessions.isEmpty()) {
+                int i = 0;
+                while (i < inFlightSessions.size()) {
+                    CaptureSession session = inFlightSessions.get(i);
+                    if (currentFrameIndex >= session.captureFrameIndex() + completionDelayFrames) {
+                        inFlightSessions.remove(i);
+                        if (activeFrameSession == session) {
+                            activeFrameSession = null;
+                        }
+                        if (outcomes == null) {
+                            outcomes = new ArrayList<>(2);
+                        }
+                        CapturePassTimestampRecorder.TimestampSlot tsSlot = session.takeTimestampSlot();
+                        try {
+                            CapturePassTimestampRecorder.PassTimings timings =
+                                    passTimestampRecorder.readAndRelease(tsSlot, stagingPool, currentFrameIndex);
+                            CaptureSnapshot snap = session.extractAndRetire(
+                                    stagingPool, currentFrameIndex, timings.worldMs(), timings.handMs());
+                            outcomes.add(new CompletedOutcome(session, snap, null));
+                        } catch (RuntimeException ex) {
+                            outcomes.add(new CompletedOutcome(session, null, ex));
+                        }
+                    } else {
+                        i++;
                     }
-                    CapturePassTimestampRecorder.PassTimings timings = passTimestampRecorder.readTimings();
-                    session.completeAndRetire(stagingPool, currentFrameIndex, timings.worldMs(), timings.handMs());
-                } else {
-                    i++;
                 }
             }
             hasInFlight = !inFlightSessions.isEmpty();
+            hasRetiredStaging = stagingPool.pendingRetiredCount() > 0;
+        }
+        if (outcomes != null) {
+            for (CompletedOutcome outcome : outcomes) {
+                if (outcome.failure() != null) {
+                    outcome.session().failFuture(outcome.failure());
+                } else if (outcome.snapshot() != null) {
+                    outcome.session().completeFuture(outcome.snapshot());
+                }
+            }
         }
     }
 
@@ -123,7 +150,9 @@ public final class FrameCaptureCoordinator implements AutoCloseable {
             return;
         }
         session.bindFrame(frameIndex, sizing.width(), sizing.height(), target.colorPrecision(), sizing.hiZMipCount());
-        passTimestampRecorder.beginWorldFrame(cmd);
+        CapturePassTimestampRecorder.TimestampSlot tsSlot =
+                passTimestampRecorder.beginWorldFrame(cmd, stagingPool, frameIndex);
+        session.setTimestampSlot(tsSlot);
         vulkanCopyRecorder.bind(cmd, passTimestampRecorder);
         captureSink.bind(session, sizing, target, vulkanCopyRecorder);
         activeFrameSession = session;
@@ -138,6 +167,7 @@ public final class FrameCaptureCoordinator implements AutoCloseable {
         runtime.setPassBoundaryCaptureHook(null);
         captureSink.unbind();
         vulkanCopyRecorder.unbind();
+        passTimestampRecorder.unbindRecordingSlot();
         enqueueInFlight(activeFrameSession);
     }
 
@@ -153,6 +183,7 @@ public final class FrameCaptureCoordinator implements AutoCloseable {
         if (session == null || !session.isBoundToFrame(frameIndex) || !session.request().includeHand()) {
             return;
         }
+        passTimestampRecorder.bindHandSubFrameSlot(session.timestampSlot());
         vulkanCopyRecorder.bind(cmd, passTimestampRecorder);
         captureSink.bind(session, sizing, target, vulkanCopyRecorder);
         runtime.setPassBoundaryCaptureHook(captureSink);
@@ -167,6 +198,7 @@ public final class FrameCaptureCoordinator implements AutoCloseable {
         runtime.setPassBoundaryCaptureHook(null);
         captureSink.unbind();
         vulkanCopyRecorder.unbind();
+        passTimestampRecorder.unbindRecordingSlot();
         activeFrameSession = null;
     }
 
@@ -253,23 +285,37 @@ public final class FrameCaptureCoordinator implements AutoCloseable {
     }
 
     @Override
-    public synchronized void close() {
-        if (closed) {
-            return;
-        }
-        closed = true;
+    public void close() {
+        List<CaptureSession> cancelledSessions = new ArrayList<>();
         IllegalStateException cancelled = new IllegalStateException("FrameCaptureCoordinator closed before completion");
-        while (!armedQueue.isEmpty()) {
-            armedQueue.pollFirst().cancelAndRetire(stagingPool, Long.MAX_VALUE, cancelled);
+        synchronized (this) {
+            if (closed) {
+                return;
+            }
+            closed = true;
+            while (!armedQueue.isEmpty()) {
+                CaptureSession s = armedQueue.pollFirst();
+                passTimestampRecorder.releaseWithoutRead(s.takeTimestampSlot(), stagingPool, Long.MAX_VALUE);
+                if (s.retireForCancellation(stagingPool, Long.MAX_VALUE)) {
+                    cancelledSessions.add(s);
+                }
+            }
+            for (CaptureSession session : inFlightSessions) {
+                passTimestampRecorder.releaseWithoutRead(session.takeTimestampSlot(), stagingPool, Long.MAX_VALUE);
+                if (session.retireForCancellation(stagingPool, Long.MAX_VALUE)) {
+                    cancelledSessions.add(session);
+                }
+            }
+            inFlightSessions.clear();
+            activeFrameSession = null;
+            hasArmed = false;
+            hasInFlight = false;
+            hasRetiredStaging = false;
+            passTimestampRecorder.retireAllSlots(stagingPool, Long.MAX_VALUE);
+            stagingPool.close();
         }
-        for (CaptureSession session : inFlightSessions) {
-            session.cancelAndRetire(stagingPool, Long.MAX_VALUE, cancelled);
+        for (CaptureSession s : cancelledSessions) {
+            s.failFuture(cancelled);
         }
-        inFlightSessions.clear();
-        activeFrameSession = null;
-        hasArmed = false;
-        hasInFlight = false;
-        passTimestampRecorder.close();
-        stagingPool.close();
     }
 }

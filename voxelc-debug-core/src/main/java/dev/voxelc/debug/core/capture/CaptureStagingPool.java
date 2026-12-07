@@ -134,6 +134,22 @@ public final class CaptureStagingPool implements AutoCloseable {
         retiredQueue.retire(() -> ops.destroy(buffer), currentFrameIndex);
     }
 
+    /** Retires an auxiliary GPU resource (e.g. cold-path {@code VkQueryPool}) via the same deferred frame queue. */
+    public void retireResource(AutoCloseable resource, long currentFrameIndex) {
+        if (resource == null) {
+            return;
+        }
+        if (closed) {
+            try {
+                resource.close();
+            } catch (Exception _) {
+                // Best-effort cleanup during shutdown.
+            }
+            return;
+        }
+        retiredQueue.retire(resource, currentFrameIndex);
+    }
+
     /** Destroys any retired staging buffers whose frame-in-flight delay has elapsed. */
     public int drainExpired(long currentFrameIndex) {
         int before = retiredQueue.pendingCount();

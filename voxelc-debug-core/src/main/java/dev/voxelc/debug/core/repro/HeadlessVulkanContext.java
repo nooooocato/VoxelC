@@ -138,174 +138,283 @@ public final class HeadlessVulkanContext implements AutoCloseable {
         this.dummyDynBuf = dummyDynBuf;
     }
 
-    /** Creates a headless Vulkan 1.2 + VVL compute device with all VoxelC compute pipelines compiled. */
+    /** Creates a headless Vulkan 1.2 + VVL compute device with default repro capacities. */
     public static HeadlessVulkanContext create(
             String appName, int width, int height, ShaderCompilerBackend compiler) {
+        return create(appName, width, height, 4096, 65_536, compiler);
+    }
+
+    /**
+     * Creates a headless Vulkan 1.2 + VVL compute device with explicit viewport setup/index
+     * capacities and all VoxelC compute pipelines compiled.
+     */
+    public static HeadlessVulkanContext create(
+            String appName,
+            int width,
+            int height,
+            int maxSetupQuads,
+            int maxIndicesPerBin,
+            ShaderCompilerBackend compiler) {
         Objects.requireNonNull(appName, "appName");
         Objects.requireNonNull(compiler, "compiler");
         List<String> errors = new CopyOnWriteArrayList<>();
-        VkInstance instance;
+        VkInstance instance = null;
         VkDebugUtilsMessengerCallbackEXT cb = null;
         long messenger = VK10.VK_NULL_HANDLE;
-        VkDevice device;
+        VkDevice device = null;
         VkQueue queue;
-        long pool;
+        long pool = VK10.VK_NULL_HANDLE;
         VkCommandBuffer cmd;
-        long fence;
-        try (MemoryStack stack = MemoryStack.stackPush()) {
-            IntBuffer ver = stack.ints(0);
-            int instApi = VK11.vkEnumerateInstanceVersion(ver) == VK10.VK_SUCCESS ? ver.get(0) : VK10.VK_API_VERSION_1_0;
-            if (instApi < VK12.VK_API_VERSION_1_2) {
-                throw new UnavailableException("Vulkan 1.2 loader unavailable");
-            }
-
-            boolean hasVvl = hasInstanceLayer(VVL_LAYER);
-            boolean hasDebug = hasInstanceExtension(EXTDebugUtils.VK_EXT_DEBUG_UTILS_EXTENSION_NAME);
-            VkApplicationInfo appInfo = VkApplicationInfo.calloc(stack)
-                    .sType(VK10.VK_STRUCTURE_TYPE_APPLICATION_INFO)
-                    .pApplicationName(stack.UTF8(appName))
-                    .pEngineName(stack.UTF8("VoxelC"))
-                    .apiVersion(VK12.VK_API_VERSION_1_2);
-            VkInstanceCreateInfo instInfo = VkInstanceCreateInfo.calloc(stack)
-                    .sType(VK10.VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO)
-                    .pApplicationInfo(appInfo);
-            if (hasVvl) {
-                instInfo.ppEnabledLayerNames(stack.pointers(stack.UTF8(VVL_LAYER)));
-            }
-            if (hasDebug) {
-                instInfo.ppEnabledExtensionNames(stack.pointers(stack.UTF8(EXTDebugUtils.VK_EXT_DEBUG_UTILS_EXTENSION_NAME)));
-            }
-            PointerBuffer pInst = stack.mallocPointer(1);
-            if (VK10.vkCreateInstance(instInfo, null, pInst) != VK10.VK_SUCCESS) {
-                throw new UnavailableException("vkCreateInstance failed");
-            }
-            instance = new VkInstance(pInst.get(0), instInfo);
-            if (hasDebug && hasVvl) {
-                cb = VkDebugUtilsMessengerCallbackEXT.create((sev, _, dataPtr, _) -> {
-                    if ((sev & EXTDebugUtils.VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT) != 0) {
-                        errors.add(VkDebugUtilsMessengerCallbackDataEXT.create(dataPtr).pMessageString());
-                    }
-                    return VK10.VK_FALSE;
-                });
-                VkDebugUtilsMessengerCreateInfoEXT mInfo = VkDebugUtilsMessengerCreateInfoEXT.calloc(stack)
-                        .sType(EXTDebugUtils.VK_STRUCTURE_TYPE_DEBUG_UTILS_MESSENGER_CREATE_INFO_EXT)
-                        .messageSeverity(EXTDebugUtils.VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT)
-                        .messageType(EXTDebugUtils.VK_DEBUG_UTILS_MESSAGE_TYPE_VALIDATION_BIT_EXT
-                                | EXTDebugUtils.VK_DEBUG_UTILS_MESSAGE_TYPE_GENERAL_BIT_EXT)
-                        .pfnUserCallback(cb);
-                LongBuffer pMsg = stack.mallocLong(1);
-                if (EXTDebugUtils.vkCreateDebugUtilsMessengerEXT(instance, mInfo, null, pMsg) == VK10.VK_SUCCESS) {
-                    messenger = pMsg.get(0);
+        long fence = VK10.VK_NULL_HANDLE;
+        VulkanBindlessDescriptorSet bindless = null;
+        VulkanComputePipelineSet pipelines = null;
+        VmaVulkanRuntime runtime = null;
+        VmaVulkanRuntime.GpuBuffer dynBuf = null;
+        try {
+            try (MemoryStack stack = MemoryStack.stackPush()) {
+                IntBuffer ver = stack.ints(0);
+                int instApi = VK11.vkEnumerateInstanceVersion(ver) == VK10.VK_SUCCESS ? ver.get(0) : VK10.VK_API_VERSION_1_0;
+                if (instApi < VK12.VK_API_VERSION_1_2) {
+                    throw new UnavailableException("Vulkan 1.2 loader unavailable");
                 }
+
+                boolean hasVvl = hasInstanceLayer(VVL_LAYER);
+                boolean hasDebug = hasInstanceExtension(EXTDebugUtils.VK_EXT_DEBUG_UTILS_EXTENSION_NAME);
+                VkApplicationInfo appInfo = VkApplicationInfo.calloc(stack)
+                        .sType(VK10.VK_STRUCTURE_TYPE_APPLICATION_INFO)
+                        .pApplicationName(stack.UTF8(appName))
+                        .pEngineName(stack.UTF8("VoxelC"))
+                        .apiVersion(VK12.VK_API_VERSION_1_2);
+                VkInstanceCreateInfo instInfo = VkInstanceCreateInfo.calloc(stack)
+                        .sType(VK10.VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO)
+                        .pApplicationInfo(appInfo);
+                if (hasVvl) {
+                    instInfo.ppEnabledLayerNames(stack.pointers(stack.UTF8(VVL_LAYER)));
+                }
+                if (hasDebug) {
+                    instInfo.ppEnabledExtensionNames(stack.pointers(stack.UTF8(EXTDebugUtils.VK_EXT_DEBUG_UTILS_EXTENSION_NAME)));
+                }
+                PointerBuffer pInst = stack.mallocPointer(1);
+                if (VK10.vkCreateInstance(instInfo, null, pInst) != VK10.VK_SUCCESS) {
+                    throw new UnavailableException("vkCreateInstance failed");
+                }
+                instance = new VkInstance(pInst.get(0), instInfo);
+                if (hasDebug && hasVvl) {
+                    cb = VkDebugUtilsMessengerCallbackEXT.create((sev, _, dataPtr, _) -> {
+                        if ((sev & EXTDebugUtils.VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT) != 0) {
+                            errors.add(VkDebugUtilsMessengerCallbackDataEXT.create(dataPtr).pMessageString());
+                        }
+                        return VK10.VK_FALSE;
+                    });
+                    VkDebugUtilsMessengerCreateInfoEXT mInfo = VkDebugUtilsMessengerCreateInfoEXT.calloc(stack)
+                            .sType(EXTDebugUtils.VK_STRUCTURE_TYPE_DEBUG_UTILS_MESSENGER_CREATE_INFO_EXT)
+                            .messageSeverity(EXTDebugUtils.VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT)
+                            .messageType(EXTDebugUtils.VK_DEBUG_UTILS_MESSAGE_TYPE_VALIDATION_BIT_EXT
+                                    | EXTDebugUtils.VK_DEBUG_UTILS_MESSAGE_TYPE_GENERAL_BIT_EXT)
+                            .pfnUserCallback(cb);
+                    LongBuffer pMsg = stack.mallocLong(1);
+                    if (EXTDebugUtils.vkCreateDebugUtilsMessengerEXT(instance, mInfo, null, pMsg) == VK10.VK_SUCCESS) {
+                        messenger = pMsg.get(0);
+                    }
+                }
+
+                IntBuffer gpuCount = stack.ints(0);
+                VK10.vkEnumeratePhysicalDevices(instance, gpuCount, null);
+                if (gpuCount.get(0) <= 0) {
+                    throw new UnavailableException("No Vulkan physical device available");
+                }
+                PointerBuffer gpus = stack.mallocPointer(gpuCount.get(0));
+                VK10.vkEnumeratePhysicalDevices(instance, gpuCount, gpus);
+                VkPhysicalDevice phys = new VkPhysicalDevice(gpus.get(0), instance);
+
+                int queueFamily = findComputeQueueFamily(phys, stack);
+                if (queueFamily < 0) {
+                    throw new UnavailableException("No compute queue family available");
+                }
+
+                VkDeviceQueueCreateInfo.Buffer qInfo = VkDeviceQueueCreateInfo.calloc(1, stack)
+                        .sType(VK10.VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO)
+                        .queueFamilyIndex(queueFamily)
+                        .pQueuePriorities(stack.floats(1.0f));
+                VkPhysicalDeviceSynchronization2FeaturesKHR sync2 = VkPhysicalDeviceSynchronization2FeaturesKHR.calloc(stack)
+                        .sType(KHRSynchronization2.VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SYNCHRONIZATION_2_FEATURES_KHR)
+                        .synchronization2(true);
+                VkPhysicalDeviceVulkan12Features vk12 = VkPhysicalDeviceVulkan12Features.calloc(stack)
+                        .sType(VK12.VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES)
+                        .pNext(sync2.address())
+                        .shaderBufferInt64Atomics(true)
+                        .descriptorIndexing(true)
+                        .descriptorBindingPartiallyBound(true)
+                        .descriptorBindingUpdateUnusedWhilePending(true)
+                        .descriptorBindingSampledImageUpdateAfterBind(true)
+                        .runtimeDescriptorArray(true)
+                        .shaderSampledImageArrayNonUniformIndexing(true)
+                        .samplerFilterMinmax(true);
+                VkPhysicalDeviceFeatures2 feats2 = VkPhysicalDeviceFeatures2.calloc(stack)
+                        .sType(VK11.VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2)
+                        .pNext(vk12.address());
+                feats2.features()
+                        .shaderInt64(true)
+                        .shaderStorageImageReadWithoutFormat(true)
+                        .shaderStorageImageWriteWithoutFormat(true);
+
+                PointerBuffer exts = stack.pointers(
+                        stack.UTF8(KHRPushDescriptor.VK_KHR_PUSH_DESCRIPTOR_EXTENSION_NAME),
+                        stack.UTF8(KHRSynchronization2.VK_KHR_SYNCHRONIZATION_2_EXTENSION_NAME));
+                VkDeviceCreateInfo devInfo = VkDeviceCreateInfo.calloc(stack)
+                        .sType(VK10.VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO)
+                        .pNext(feats2.address())
+                        .pQueueCreateInfos(qInfo)
+                        .ppEnabledExtensionNames(exts);
+                PointerBuffer pDev = stack.mallocPointer(1);
+                checkVk(VK10.vkCreateDevice(phys, devInfo, null, pDev), "vkCreateDevice");
+                device = new VkDevice(pDev.get(0), phys, devInfo);
+
+                PointerBuffer pQueue = stack.mallocPointer(1);
+                VK10.vkGetDeviceQueue(device, queueFamily, 0, pQueue);
+                queue = new VkQueue(pQueue.get(0), device);
+
+                LongBuffer pPool = stack.mallocLong(1);
+                checkVk(VK10.vkCreateCommandPool(device,
+                        VkCommandPoolCreateInfo.calloc(stack)
+                                .sType(VK10.VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO)
+                                .flags(VK10.VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT)
+                                .queueFamilyIndex(queueFamily), null, pPool), "vkCreateCommandPool");
+                pool = pPool.get(0);
+
+                PointerBuffer pCmd = stack.mallocPointer(1);
+                checkVk(VK10.vkAllocateCommandBuffers(device,
+                        VkCommandBufferAllocateInfo.calloc(stack)
+                                .sType(VK10.VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO)
+                                .commandPool(pool)
+                                .level(VK10.VK_COMMAND_BUFFER_LEVEL_PRIMARY)
+                                .commandBufferCount(1), pCmd), "vkAllocateCommandBuffers");
+                cmd = new VkCommandBuffer(pCmd.get(0), device);
+
+                LongBuffer pFence = stack.mallocLong(1);
+                checkVk(VK10.vkCreateFence(device,
+                        VkFenceCreateInfo.calloc(stack).sType(VK10.VK_STRUCTURE_TYPE_FENCE_CREATE_INFO), null, pFence),
+                        "vkCreateFence");
+                fence = pFence.get(0);
             }
 
-            IntBuffer gpuCount = stack.ints(0);
-            VK10.vkEnumeratePhysicalDevices(instance, gpuCount, null);
-            if (gpuCount.get(0) <= 0) {
-                throw new UnavailableException("No Vulkan physical device available");
-            }
-            PointerBuffer gpus = stack.mallocPointer(gpuCount.get(0));
-            VK10.vkEnumeratePhysicalDevices(instance, gpuCount, gpus);
-            VkPhysicalDevice phys = new VkPhysicalDevice(gpus.get(0), instance);
+            bindless = new VulkanBindlessDescriptorSet(device);
+            Map<ComputePassId, byte[]> spirv = compileAllPasses(compiler);
+            pipelines = new VulkanComputePipelineSet(
+                    device, spirv, bindless.descriptorSetLayout(), false, 0, 0);
+            runtime = new VmaVulkanRuntime(device);
+            ViewportResourceSet vr = runtime.allocateViewportResources(
+                    width, height, Math.max(64, maxSetupQuads), Math.max(64, maxIndicesPerBin), 0L);
+            vr = runtime.ensureInternalOverlayTargets();
+            dynBuf = runtime.createBarPreferredBuffer(
+                    256L,
+                    VK10.VK_BUFFER_USAGE_STORAGE_BUFFER_BIT
+                            | VK10.VK_BUFFER_USAGE_TRANSFER_DST_BIT
+                            | VK10.VK_BUFFER_USAGE_TRANSFER_SRC_BIT);
 
-            int queueFamily = findComputeQueueFamily(phys, stack);
-            if (queueFamily < 0) {
-                throw new UnavailableException("No compute queue family available");
-            }
-
-            VkDeviceQueueCreateInfo.Buffer qInfo = VkDeviceQueueCreateInfo.calloc(1, stack)
-                    .sType(VK10.VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO)
-                    .queueFamilyIndex(queueFamily)
-                    .pQueuePriorities(stack.floats(1.0f));
-            VkPhysicalDeviceSynchronization2FeaturesKHR sync2 = VkPhysicalDeviceSynchronization2FeaturesKHR.calloc(stack)
-                    .sType(KHRSynchronization2.VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SYNCHRONIZATION_2_FEATURES_KHR)
-                    .synchronization2(true);
-            VkPhysicalDeviceVulkan12Features vk12 = VkPhysicalDeviceVulkan12Features.calloc(stack)
-                    .sType(VK12.VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES)
-                    .pNext(sync2.address())
-                    .shaderBufferInt64Atomics(true)
-                    .descriptorIndexing(true)
-                    .descriptorBindingPartiallyBound(true)
-                    .descriptorBindingUpdateUnusedWhilePending(true)
-                    .descriptorBindingSampledImageUpdateAfterBind(true)
-                    .runtimeDescriptorArray(true)
-                    .shaderSampledImageArrayNonUniformIndexing(true)
-                    .samplerFilterMinmax(true);
-            VkPhysicalDeviceFeatures2 feats2 = VkPhysicalDeviceFeatures2.calloc(stack)
-                    .sType(VK11.VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2)
-                    .pNext(vk12.address());
-            feats2.features()
-                    .shaderInt64(true)
-                    .shaderStorageImageReadWithoutFormat(true)
-                    .shaderStorageImageWriteWithoutFormat(true);
-
-            PointerBuffer exts = stack.pointers(
-                    stack.UTF8(KHRPushDescriptor.VK_KHR_PUSH_DESCRIPTOR_EXTENSION_NAME),
-                    stack.UTF8(KHRSynchronization2.VK_KHR_SYNCHRONIZATION_2_EXTENSION_NAME));
-            VkDeviceCreateInfo devInfo = VkDeviceCreateInfo.calloc(stack)
-                    .sType(VK10.VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO)
-                    .pNext(feats2.address())
-                    .pQueueCreateInfos(qInfo)
-                    .ppEnabledExtensionNames(exts);
-            PointerBuffer pDev = stack.mallocPointer(1);
-            checkVk(VK10.vkCreateDevice(phys, devInfo, null, pDev), "vkCreateDevice");
-            device = new VkDevice(pDev.get(0), phys, devInfo);
-
-            PointerBuffer pQueue = stack.mallocPointer(1);
-            VK10.vkGetDeviceQueue(device, queueFamily, 0, pQueue);
-            queue = new VkQueue(pQueue.get(0), device);
-
-            LongBuffer pPool = stack.mallocLong(1);
-            checkVk(VK10.vkCreateCommandPool(device,
-                    VkCommandPoolCreateInfo.calloc(stack)
-                            .sType(VK10.VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO)
-                            .flags(VK10.VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT)
-                            .queueFamilyIndex(queueFamily), null, pPool), "vkCreateCommandPool");
-            pool = pPool.get(0);
-
-            PointerBuffer pCmd = stack.mallocPointer(1);
-            checkVk(VK10.vkAllocateCommandBuffers(device,
-                    VkCommandBufferAllocateInfo.calloc(stack)
-                            .sType(VK10.VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO)
-                            .commandPool(pool)
-                            .level(VK10.VK_COMMAND_BUFFER_LEVEL_PRIMARY)
-                            .commandBufferCount(1), pCmd), "vkAllocateCommandBuffers");
-            cmd = new VkCommandBuffer(pCmd.get(0), device);
-
-            LongBuffer pFence = stack.mallocLong(1);
-            checkVk(VK10.vkCreateFence(device,
-                    VkFenceCreateInfo.calloc(stack).sType(VK10.VK_STRUCTURE_TYPE_FENCE_CREATE_INFO), null, pFence),
-                    "vkCreateFence");
-            fence = pFence.get(0);
+            return new HeadlessVulkanContext(
+                    errors, instance, messenger, cb, device, queue, pool, cmd, fence,
+                    bindless, pipelines, runtime, vr, dynBuf);
+        } catch (Throwable t) {
+            cleanupPartial(instance, messenger, cb, device, pool, fence, bindless, pipelines, runtime, dynBuf);
+            throw t;
         }
-
-        VulkanBindlessDescriptorSet bindless = new VulkanBindlessDescriptorSet(device);
-        Map<ComputePassId, byte[]> spirv = compileAllPasses(compiler);
-        VulkanComputePipelineSet pipelines = new VulkanComputePipelineSet(
-                device, spirv, bindless.descriptorSetLayout(), false, 0, 0);
-        VmaVulkanRuntime runtime = new VmaVulkanRuntime(device);
-        ViewportResourceSet vr = runtime.allocateViewportResources(width, height, 64, 64, 0L);
-        vr = runtime.ensureInternalOverlayTargets();
-        VmaVulkanRuntime.GpuBuffer dynBuf = runtime.createBarPreferredBuffer(
-                256L,
-                VK10.VK_BUFFER_USAGE_STORAGE_BUFFER_BIT
-                        | VK10.VK_BUFFER_USAGE_TRANSFER_DST_BIT
-                        | VK10.VK_BUFFER_USAGE_TRANSFER_SRC_BIT);
-
-        return new HeadlessVulkanContext(
-                errors, instance, messenger, cb, device, queue, pool, cmd, fence,
-                bindless, pipelines, runtime, vr, dynBuf);
     }
 
-    public VkDevice device() { return device; }
-    public VkQueue queue() { return queue; }
-    public VkCommandBuffer commandBuffer() { return commandBuffer; }
-    public VulkanBindlessDescriptorSet bindless() { return bindless; }
-    public VulkanComputePipelineSet pipelines() { return pipelineSet; }
-    public VmaVulkanRuntime runtime() { return runtime; }
-    public ViewportResourceSet viewportResources() { return viewportResources; }
-    public VmaVulkanRuntime.GpuBuffer dummyDynBuf() { return dummyDynBuf; }
-    public List<String> vvlErrors() { return List.copyOf(vvlErrors); }
+    private static void cleanupPartial(
+            VkInstance instance,
+            long messenger,
+            VkDebugUtilsMessengerCallbackEXT cb,
+            VkDevice device,
+            long pool,
+            long fence,
+            VulkanBindlessDescriptorSet bindless,
+            VulkanComputePipelineSet pipelines,
+            VmaVulkanRuntime runtime,
+            VmaVulkanRuntime.GpuBuffer dynBuf) {
+        if (device != null) {
+            try {
+                VK10.vkDeviceWaitIdle(device);
+            } catch (Throwable _) {
+                // Best-effort idle before rollback destroy.
+            }
+        }
+        if (dynBuf != null && runtime != null) {
+            Vma.vmaDestroyBuffer(runtime.allocatorHandle(), dynBuf.buffer(), dynBuf.allocation());
+        }
+        if (runtime != null) {
+            runtime.close();
+        }
+        if (pipelines != null) {
+            pipelines.close();
+        }
+        if (bindless != null) {
+            bindless.close();
+        }
+        if (device != null) {
+            if (fence != VK10.VK_NULL_HANDLE) {
+                VK10.vkDestroyFence(device, fence, null);
+            }
+            if (pool != VK10.VK_NULL_HANDLE) {
+                VK10.vkDestroyCommandPool(device, pool, null);
+            }
+            VK10.vkDestroyDevice(device, null);
+        }
+        if (instance != null && messenger != VK10.VK_NULL_HANDLE) {
+            EXTDebugUtils.vkDestroyDebugUtilsMessengerEXT(instance, messenger, null);
+        }
+        if (cb != null) {
+            cb.free();
+        }
+        if (instance != null) {
+            VK10.vkDestroyInstance(instance, null);
+        }
+    }
+
+    /** @return active headless {@link VkDevice}. */
+    public VkDevice device() {
+        return device;
+    }
+
+    /** @return active compute {@link VkQueue}. */
+    public VkQueue queue() {
+        return queue;
+    }
+
+    /** @return reusable primary {@link VkCommandBuffer}. */
+    public VkCommandBuffer commandBuffer() {
+        return commandBuffer;
+    }
+
+    /** @return Set 2 bindless descriptor set. */
+    public VulkanBindlessDescriptorSet bindless() {
+        return bindless;
+    }
+
+    /** @return compiled compute pipeline set. */
+    public VulkanComputePipelineSet pipelines() {
+        return pipelineSet;
+    }
+
+    /** @return underlying {@link VmaVulkanRuntime}. */
+    public VmaVulkanRuntime runtime() {
+        return runtime;
+    }
+
+    /** @return allocated {@link ViewportResourceSet}. */
+    public ViewportResourceSet viewportResources() {
+        return viewportResources;
+    }
+
+    /** @return fallback zeroed dynamic quad buffer. */
+    public VmaVulkanRuntime.GpuBuffer dummyDynBuf() {
+        return dummyDynBuf;
+    }
+
+    /** @return immutable snapshot of captured VVL validation errors. */
+    public List<String> vvlErrors() {
+        return List.copyOf(vvlErrors);
+    }
 
     /** Begins one-time command buffer recording after resetting command buffer and fence. */
     public void beginCommands() {
@@ -344,21 +453,23 @@ public final class HeadlessVulkanContext implements AutoCloseable {
     public SampledTexture2D uploadRgba8TextureGeneral(byte[] rgbaBytes, int width, int height) {
         int w = Math.max(1, width);
         int h = Math.max(1, height);
-        long byteSize = (long) w * h * 4L;
-        long image;
-        long allocation;
-        long view;
-        long sampler;
+        int byteLen = Math.toIntExact(Math.multiplyExact(Math.multiplyExact((long) w, h), 4L));
+        long byteSize = byteLen;
+        long image = VK10.VK_NULL_HANDLE;
+        long allocation = 0L;
+        long view = VK10.VK_NULL_HANDLE;
+        long sampler = VK10.VK_NULL_HANDLE;
         VmaVulkanRuntime.GpuBuffer staging = createHostStagingBuffer(byteSize, VK10.VK_BUFFER_USAGE_TRANSFER_SRC_BIT);
         try {
-            ByteBuffer dst = MemoryUtil.memByteBuffer(staging.mappedPtr(), (int) byteSize);
-            if (rgbaBytes != null && rgbaBytes.length >= byteSize) {
-                dst.put(0, rgbaBytes, 0, (int) byteSize);
+            ByteBuffer dst = MemoryUtil.memByteBuffer(staging.mappedPtr(), byteLen);
+            if (rgbaBytes != null && rgbaBytes.length >= byteLen) {
+                dst.put(0, rgbaBytes, 0, byteLen);
             } else {
-                for (int i = 0; i < (int) byteSize; i++) {
+                for (int i = 0; i < byteLen; i++) {
                     dst.put(i, (byte) 0xFF);
                 }
             }
+            Vma.vmaFlushAllocation(runtime.allocatorHandle(), staging.allocation(), 0L, byteSize);
             try (MemoryStack stack = MemoryStack.stackPush()) {
                 VkImageCreateInfo imgInfo = VkImageCreateInfo.calloc(stack)
                         .sType(VK10.VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO)
@@ -439,6 +550,17 @@ public final class HeadlessVulkanContext implements AutoCloseable {
             }
             submitAndWait();
             return new SampledTexture2D(image, allocation, view, sampler);
+        } catch (Throwable t) {
+            if (sampler != VK10.VK_NULL_HANDLE) {
+                VK10.vkDestroySampler(device, sampler, null);
+            }
+            if (view != VK10.VK_NULL_HANDLE) {
+                VK10.vkDestroyImageView(device, view, null);
+            }
+            if (image != VK10.VK_NULL_HANDLE) {
+                Vma.vmaDestroyImage(runtime.allocatorHandle(), image, allocation);
+            }
+            throw t;
         } finally {
             Vma.vmaDestroyBuffer(runtime.allocatorHandle(), staging.buffer(), staging.allocation());
         }

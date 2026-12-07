@@ -152,6 +152,24 @@ final class VisualDiffOracleAndClusteringTest {
         assertTrue(report.topClusters().isEmpty());
     }
 
+    @Test
+    void detectsNonFiniteCandidateDepthOverSkyAsAnomalyAndInversion() {
+        BufferedImage img = solidImage(16, 16, 0xFF102030);
+        float[] refDepth = new float[16 * 16]; // sky = 0.0f
+        float[] candDepth = new float[16 * 16];
+        candDepth[5 * 16 + 7] = Float.NaN;
+
+        VisualDiffOracle.DiffReport report = VisualDiffOracle.compare(new VisualDiffOracle.DiffInput(
+                img, img, candDepth, refDepth, "VoxelC", "Vanilla", 8, 0.01f, 5, null));
+
+        assertTrue(report.depthDiffAvailable());
+        assertEquals(1, report.mismatchedDepthPixels());
+        assertEquals(1, report.depthInversionPixels());
+        assertEquals(1, report.topClusters().size());
+        assertEquals(7, report.topClusters().getFirst().centroidX());
+        assertEquals(5, report.topClusters().getFirst().centroidY());
+    }
+
     private static BufferedImage solidImage(int w, int h, int argb) {
         BufferedImage img = new BufferedImage(w, h, BufferedImage.TYPE_INT_ARGB);
         for (int y = 0; y < h; y++) {

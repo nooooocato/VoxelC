@@ -1,6 +1,8 @@
 package dev.voxelc.debug.core.capture;
 
+import java.awt.AlphaComposite;
 import java.awt.Color;
+import java.awt.Composite;
 import java.awt.Font;
 import java.awt.Graphics2D;
 import java.awt.RenderingHints;
@@ -125,12 +127,15 @@ public final class ImageRoiAndGridComposer {
         try {
             g.setColor(new Color(RULER_BG_ARGB, true));
             g.fillRect(0, 0, out.getWidth(), out.getHeight());
+            Composite prevComposite = g.getComposite();
+            g.setComposite(AlphaComposite.Src);
             for (int py = 0; py < c.height(); py++) {
                 for (int px = 0; px < c.width(); px++) {
                     g.setColor(new Color(src.getRGB(c.x() + px, c.y() + py), true));
                     g.fillRect(ox + px * zoom, oy + py * zoom, zoom, zoom);
                 }
             }
+            g.setComposite(prevComposite);
             if (drawPixelGrid && zoom >= 4) {
                 g.setColor(new Color(255, 255, 255, 32));
                 for (int px = 0; px <= c.width(); px++) {
@@ -209,29 +214,43 @@ public final class ImageRoiAndGridComposer {
         BufferedImage first = entries.getFirst().getValue();
         int cellW = Math.min(maxCellW, Math.max(1, first.getWidth()));
         int cellH = Math.max(1, Math.round(first.getHeight() * (cellW / (float) Math.max(1, first.getWidth()))));
+        int rulerLeft = withRuler ? RULER_LEFT_PX : 0;
+        int rulerTop = withRuler ? RULER_TOP_PX : 0;
+        int panelW = cellW + rulerLeft;
+        int panelH = cellH + rulerTop;
         int pad = 6;
         int labelH = 20;
-        int totalW = cols * cellW + (cols + 1) * pad;
-        int totalH = rows * (cellH + labelH) + (rows + 1) * pad;
+        int totalW = cols * panelW + (cols + 1) * pad;
+        int totalH = rows * (panelH + labelH) + (rows + 1) * pad;
 
         BufferedImage grid = new BufferedImage(totalW, totalH, BufferedImage.TYPE_INT_ARGB);
         Graphics2D g = grid.createGraphics();
         try {
+            g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR);
             g.setColor(new Color(SHEET_BG_ARGB, true));
             g.fillRect(0, 0, totalW, totalH);
             g.setFont(new Font(Font.MONOSPACED, Font.BOLD, 12));
             for (int i = 0; i < count; i++) {
                 int col = i % cols;
                 int row = i / cols;
-                int x = pad + col * (cellW + pad);
-                int y = pad + row * (cellH + labelH + pad);
+                int x = pad + col * (panelW + pad);
+                int y = pad + row * (panelH + labelH + pad);
                 Map.Entry<String, BufferedImage> e = entries.get(i);
                 g.setColor(new Color(0xFF10141C, true));
-                g.fillRect(x, y, cellW, labelH);
+                g.fillRect(x, y, panelW, labelH);
                 g.setColor(Color.WHITE);
                 g.drawString(e.getKey(), x + 6, y + 14);
-                BufferedImage panel = withRuler ? addCoordinateRuler(e.getValue(), 0) : e.getValue();
-                g.drawImage(panel, x, y + labelH, cellW, cellH, null);
+                BufferedImage src = e.getValue();
+                if (withRuler) {
+                    g.setColor(new Color(RULER_BG_ARGB, true));
+                    g.fillRect(x, y + labelH, panelW, panelH);
+                    g.drawImage(src, x + rulerLeft, y + labelH + rulerTop, cellW, cellH, null);
+                    int step = chooseTickStep(Math.max(src.getWidth(), src.getHeight()), cellW);
+                    drawRulerStrips(g, x + rulerLeft, y + labelH + rulerTop, cellW, cellH,
+                            0, 0, src.getWidth(), src.getHeight(), step);
+                } else {
+                    g.drawImage(src, x, y + labelH, cellW, cellH, null);
+                }
             }
         } finally {
             g.dispose();

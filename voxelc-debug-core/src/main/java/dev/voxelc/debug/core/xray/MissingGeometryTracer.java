@@ -191,13 +191,13 @@ public final class MissingGeometryTracer {
             DropCause cause, TraceInput in,
             boolean inOrder, boolean inOccluded, boolean inP1, boolean inP2,
             String explanation) {
-        String md = String.format(Locale.ROOT,
-                "### Missing Geometry Causal Trace (%d, %d) Tile (%d, %d)\n"
-                        + "- **Verdict**: `%s`\n"
-                        + "- **Expected Section**: `(%d, %d, %d)` -> `ownerSlot=%d` (active=`%s`)\n"
-                        + "- **Stage Checkpoints**: `SECTION_ORDER=%s` | `OCCLUDED_LIST=%s` | "
-                        + "`Phase1 TILE_QUAD_INDICES=%s` | `Phase2 TILE_QUAD_INDICES=%s`\n"
-                        + "- **Detail**: %s\n",
+        String md = String.format(Locale.ROOT, """
+                ### Missing Geometry Causal Trace (%d, %d) Tile (%d, %d)
+                - **Verdict**: `%s`
+                - **Expected Section**: `(%d, %d, %d)` -> `ownerSlot=%d` (active=`%s`)
+                - **Stage Checkpoints**: `SECTION_ORDER=%s` | `OCCLUDED_LIST=%s` | `Phase1 TILE_QUAD_INDICES=%s` | `Phase2 TILE_QUAD_INDICES=%s`
+                - **Detail**: %s
+                """,
                 in.pixelX(), in.pixelY(), in.tileX(), in.tileY(), cause.name(),
                 in.expectedSecX(), in.expectedSecY(), in.expectedSecZ(),
                 in.assignedOwnerSlot(), in.sectionActiveFlag(),

@@ -12,7 +12,7 @@ import java.util.Locale;
  * Renders LLM-friendly visual diff artifacts for {@link VisualDiffOracle}:
  * <ul>
  *   <li>Signed red/green luminance diff images matching {@code resolve.slang}'s {@code F11} Diff View
- *       (red = VoxelC brighter, green = VoxelC darker, cyan = 1px seam, magenta = depth inversion)
+ *       (red = VoxelC brighter, green = VoxelC darker, magenta = depth inversion or non-finite depth)
  *       over a 28% grayscale reference silhouette;</li>
  *   <li>Triplet {@code REF | CAND | SIGNED DIFF} 8x nearest-neighbor zoomed anomaly strips;</li>
  *   <li>Anti-downsampling {@code <= 1280px} wide {@code diff_llm_overview.png} with top-left
@@ -52,10 +52,10 @@ public final class SignedDiffRenderer {
                 int rb = r & 0xFF;
 
                 int bg = Math.clamp((int) Math.round((0.299 * rr + 0.587 * rg + 0.114 * rb) * 0.28), 0, 255);
-                if (cd != null && rd != null && VisualDiffOracle.isDepthInversion(
+                if (cd != null && rd != null && (!Float.isFinite(cd[row + x]) || VisualDiffOracle.isDepthInversion(
                         VisualDiffOracle.sanitizeDepth(cd[row + x]),
                         VisualDiffOracle.sanitizeDepth(rd[row + x]),
-                        input.depthDeltaThreshold())) {
+                        input.depthDeltaThreshold()))) {
                     img.setRGB(x, y, 0xFFFF20D0);
                     continue;
                 }

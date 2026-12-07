@@ -202,18 +202,22 @@ public final class VisualDiffOracle {
                 }
 
                 if (depthAvailable) {
-                    float cd = sanitizeDepth(input.candidateDepthOrNull()[idx]);
-                    float rd = sanitizeDepth(input.referenceDepthOrNull()[idx]);
-                    float dd = Math.abs(cd - rd);
+                    float rawCd = input.candidateDepthOrNull()[idx];
+                    float rawRd = input.referenceDepthOrNull()[idx];
+                    boolean nonFiniteCand = !Float.isFinite(rawCd);
+                    boolean nonFiniteMismatch = nonFiniteCand || !Float.isFinite(rawRd);
+                    float cd = sanitizeDepth(rawCd);
+                    float rd = sanitizeDepth(rawRd);
+                    float dd = nonFiniteMismatch ? 1.0f : Math.abs(cd - rd);
                     pixelDepthDelta[idx] = dd;
                     sumAbsDepth += dd;
                     if (dd > maxDepthDiff) {
                         maxDepthDiff = dd;
                     }
-                    if (dd >= input.depthDeltaThreshold()) {
+                    if (nonFiniteMismatch || dd >= input.depthDeltaThreshold()) {
                         anomalyMask[idx] |= 2;
                         mismatchedDepth++;
-                        if (isDepthInversion(cd, rd, input.depthDeltaThreshold())) {
+                        if (nonFiniteCand || isDepthInversion(cd, rd, input.depthDeltaThreshold())) {
                             depthInversions++;
                         }
                     }
@@ -437,8 +441,10 @@ public final class VisualDiffOracle {
                     }
                 }
 
+                int bboxW = maxX - minX + 1;
+                int bboxH = maxY - minY + 1;
                 ClusterKind kind;
-                if (count == 1 && (maskUnion & 1) != 0 && (maskUnion & 2) == 0) {
+                if ((bboxW == 1 || bboxH == 1) && count <= 32 && (maskUnion & 1) != 0) {
                     kind = ClusterKind.SEAM_1PX;
                 } else if ((maskUnion & 3) == 3) {
                     kind = ClusterKind.COLOR_AND_DEPTH;
@@ -494,10 +500,32 @@ public final class VisualDiffOracle {
         return p != null ? p.toString() : "";
     }
 
-    private static String jsonString(String s) {
+    static String jsonString(String s) {
         if (s == null) {
             return "\"\"";
         }
-        return "\"" + s.replace("\\", "\\\\").replace("\"", "\\\"") + "\"";
+        StringBuilder sb = new StringBuilder(s.length() + 4);
+        sb.append('"');
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            switch (c) {
+                case '\\' -> sb.append("\\\\");
+                case '"' -> sb.append("\\\"");
+                case '\b' -> sb.append("\\b");
+                case '\f' -> sb.append("\\f");
+                case '\n' -> sb.append("\\n");
+                case '\r' -> sb.append("\\r");
+                case '\t' -> sb.append("\\t");
+                default -> {
+                    if (c < 0x20) {
+                        sb.append(String.format(Locale.ROOT, "\\u%04x", (int) c));
+                    } else {
+                        sb.append(c);
+                    }
+                }
+            }
+        }
+        sb.append('"');
+        return sb.toString();
     }
 }

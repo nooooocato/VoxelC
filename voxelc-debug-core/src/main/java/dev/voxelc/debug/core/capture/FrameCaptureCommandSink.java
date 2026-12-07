@@ -178,7 +178,7 @@ public final class FrameCaptureCommandSink implements PassBoundaryCaptureHook {
             return;
         }
         if (req.preset() == CapturePreset.RAW_SLICE) {
-            if (!isHand && !begin && !session.hasRawSlice() && passId.equals(req.rawSlicePassId())) {
+            if ((!isHand || req.includeHand()) && !begin && !session.hasRawSlice() && passId.equals(req.rawSlicePassId())) {
                 if (req.rawSliceResource() != null) {
                     captureRawSlice(req, tracker, sink);
                 }
@@ -370,26 +370,51 @@ public final class FrameCaptureCommandSink implements PassBoundaryCaptureHook {
         }
         if (res.kind() == ResourceKind.BUFFER) {
             long fullSize = res.computeByteSize(sizing);
-            long len = req.rawSliceByteLength() > 0L ? req.rawSliceByteLength() : fullSize;
-            if (fullSize > 0L && req.rawSliceByteOffset() + len > fullSize) {
-                len = Math.max(0L, fullSize - req.rawSliceByteOffset());
+            long offset = req.rawSliceByteOffset();
+            if (offset < 0L || (fullSize > 0L && offset >= fullSize)) {
+                return;
+            }
+            long len = req.rawSliceByteLength() > 0L
+                    ? req.rawSliceByteLength()
+                    : (fullSize > 0L ? fullSize - offset : 0L);
+            if (fullSize > 0L) {
+                len = Math.min(len, fullSize - offset);
             }
             if (len <= 0L) {
                 return;
             }
             CaptureStagingPool.StagingBuffer staging = session.acquireRawSliceStaging(len, stagingPool);
             tracker.emitBufferReadbackPreBarrier(sink, handles, res);
-            copyRecorder.copyBuffer(srcHandle, req.rawSliceByteOffset(), staging.bufferHandle(), 0L, len);
+            copyRecorder.copyBuffer(srcHandle, offset, staging.bufferHandle(), 0L, len);
         } else {
             int mips = res.computeMipCount(sizing);
-            int bpp = res == EngineGraphResource.OUT_COLOR
-                    && target.colorPrecision() == ComputeOutputTarget.ColorPrecision.HDR_RGBA16F ? 8 : 4;
+            int bpp = resolveImageBytesPerTexel(res, target.colorPrecision());
             long totalBytes = computeMipChainBytes(sizing.width(), sizing.height(), mips, bpp);
             captureImageResource(
                     res, mips, bpp, totalBytes,
                     () -> session.acquireRawSliceStaging(totalBytes, stagingPool),
                     tracker, sink);
         }
+    }
+
+    static int resolveImageBytesPerTexel(
+            EngineGraphResource res, ComputeOutputTarget.ColorPrecision colorPrecision) {
+        if (res == EngineGraphResource.OUT_COLOR
+                && colorPrecision == ComputeOutputTarget.ColorPrecision.HDR_RGBA16F) {
+            return 8;
+        }
+        return switch (res.defaultFormat()) {
+            case VK10.VK_FORMAT_R32G32_UINT,
+                    VK10.VK_FORMAT_R32G32_SINT,
+                    VK10.VK_FORMAT_R32G32_SFLOAT,
+                    VK10.VK_FORMAT_R16G16B16A16_SFLOAT,
+                    VK10.VK_FORMAT_R16G16B16A16_UNORM,
+                    VK10.VK_FORMAT_R16G16B16A16_UINT -> 8;
+            case VK10.VK_FORMAT_R32G32B32A32_SFLOAT,
+                    VK10.VK_FORMAT_R32G32B32A32_UINT,
+                    VK10.VK_FORMAT_R32G32B32A32_SINT -> 16;
+            default -> 4;
+        };
     }
 
     private void captureExtraSlices(
@@ -404,13 +429,17 @@ public final class FrameCaptureCommandSink implements PassBoundaryCaptureHook {
                 continue;
             }
             long srcHandle = handles.handle(res.ordinal());
-            if (srcHandle == 0L || spec.byteLength() <= 0L) {
+            long offset = spec.byteOffset();
+            if (srcHandle == 0L || spec.byteLength() <= 0L || offset < 0L) {
                 continue;
             }
             long fullSize = res.computeByteSize(sizing);
+            if (fullSize > 0L && offset >= fullSize) {
+                continue;
+            }
             long len = spec.byteLength();
-            if (fullSize > 0L && spec.byteOffset() + len > fullSize) {
-                len = Math.max(0L, fullSize - spec.byteOffset());
+            if (fullSize > 0L) {
+                len = Math.min(len, fullSize - offset);
             }
             if (len <= 0L) {
                 continue;
@@ -418,7 +447,7 @@ public final class FrameCaptureCommandSink implements PassBoundaryCaptureHook {
             CaptureStagingPool.StagingBuffer staging =
                     session.acquireExtraSliceStaging(spec.key(), len, stagingPool);
             tracker.emitBufferReadbackPreBarrier(sink, handles, res);
-            copyRecorder.copyBuffer(srcHandle, spec.byteOffset(), staging.bufferHandle(), 0L, len);
+            copyRecorder.copyBuffer(srcHandle, offset, staging.bufferHandle(), 0L, len);
         }
     }
 

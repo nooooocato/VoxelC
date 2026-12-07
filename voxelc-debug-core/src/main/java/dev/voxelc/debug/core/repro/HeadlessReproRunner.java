@@ -83,8 +83,15 @@ public final class HeadlessReproRunner {
         long t0 = System.nanoTime();
         int width = Math.max(1, bundle.manifest().viewportWidth());
         int height = Math.max(1, bundle.manifest().viewportHeight());
+        long totalQuads = bundle.dynamicQuads().size();
+        for (ReproBundle.SectionSlice s : bundle.sections()) {
+            totalQuads += s.voxelQuads().size() + s.generalQuads().size();
+        }
+        int maxSetupQuads = (int) Math.clamp(Math.max(4096L, totalQuads * 2L), 64L, FrameUniformsLayout.MAX_RASTER_QUADS);
+        int maxIndicesPerBin = (int) Math.clamp(Math.max(65_536L, totalQuads * 8L), 64L, 16_777_216L);
 
-        try (HeadlessVulkanContext ctx = HeadlessVulkanContext.create("VoxelC-HeadlessRepro", width, height, compiler)) {
+        try (HeadlessVulkanContext ctx = HeadlessVulkanContext.create(
+                "VoxelC-HeadlessRepro", width, height, maxSetupQuads, maxIndicesPerBin, compiler)) {
             HeadlessVulkanContext.SampledTexture2D atlasTex = null;
             HeadlessVulkanContext.SampledTexture2D lightmapTex = null;
             VmaVulkanRuntime.GpuBuffer dynBuf = null;
@@ -403,8 +410,10 @@ public final class HeadlessReproRunner {
                         "test-shared");
                 Runtime.getRuntime().addShutdownHook(new Thread(delegate::close, "VoxelC-ReproCompiler-Shutdown"));
                 return delegate;
-            } catch (IOException ex) {
-                return new RefuxSlangBackend();
+            } catch (IOException _) {
+                RefuxSlangBackend fallback = new RefuxSlangBackend();
+                Runtime.getRuntime().addShutdownHook(new Thread(fallback::close, "VoxelC-ReproCompiler-Shutdown"));
+                return fallback;
             }
         }
 

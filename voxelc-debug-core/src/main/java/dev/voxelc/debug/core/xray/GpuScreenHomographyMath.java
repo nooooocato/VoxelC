@@ -198,14 +198,24 @@ public final class GpuScreenHomographyMath {
     }
 
     /**
-     * Unprojects top-left pixel center {@code (pixelX + 0.5, pixelY + 0.5)} through
-     * {@code inv(camRelViewProj)} to yield a normalized camera-relative world ray direction.
+     * Converts a top-left screen-space pixel Y coordinate ({@code 0 = top}, {@code height - 1 = bottom})
+     * to VoxelC/Renderpearl bottom-up GPU pixel Y ({@code 0 = bottom}, {@code height - 1 = top}).
+     */
+    public static int screenYToGpuY(int screenY, int viewportH) {
+        return Math.max(0, viewportH - 1 - screenY);
+    }
+
+    /**
+     * Unprojects GPU pixel center {@code (gpuPixelX + 0.5, gpuPixelY + 0.5)} matching
+     * {@code camRelViewProj}'s clip Y orientation ({@code ndcY = (gpuPixelY + 0.5)/H * 2 - 1};
+     * use {@link #screenYToGpuY(int, int)} for top-left screen coordinates under OpenGL/Renderpearl
+     * Y-up matrices) through {@code inv(camRelViewProj)} to yield a normalized camera-relative ray.
      */
     public static Ray3D unprojectPixelRay(
-            float[] camRelViewProj, int viewportW, int viewportH, int pixelX, int pixelY) {
+            float[] camRelViewProj, int viewportW, int viewportH, int gpuPixelX, int gpuPixelY) {
         double[] inv = invertColumnMajor4x4(camRelViewProj);
-        double ndcX = ((pixelX + 0.5) / Math.max(1, viewportW)) * 2.0 - 1.0;
-        double ndcY = ((pixelY + 0.5) / Math.max(1, viewportH)) * 2.0 - 1.0;
+        double ndcX = ((gpuPixelX + 0.5) / Math.max(1, viewportW)) * 2.0 - 1.0;
+        double ndcY = ((gpuPixelY + 0.5) / Math.max(1, viewportH)) * 2.0 - 1.0;
 
         // Reversed-Z: near plane is z=1.0, mid plane is z=0.5 (handles infinite far cleanly)
         double[] pNear = mulColMajor4x4Double(inv, ndcX, ndcY, 1.0, 1.0);

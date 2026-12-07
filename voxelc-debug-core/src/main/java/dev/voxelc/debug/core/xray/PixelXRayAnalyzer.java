@@ -16,11 +16,13 @@ import java.util.Locale;
 import java.util.Objects;
 
 /**
- * Zero-intrusion forward GPU pixel decoder for {@code /api/inspect/pixel}: unpacks top-left
- * {@code (x, y)} {@code VisBuffer64} + {@code 3x3} window, reconstructs hit world coordinates and
- * UV using the exact GPU inverse screen homography from {@code quad_math.slang}, and resolves
- * Arena/Dynamic geometry, Material/Variant/Tier handles, {@code CutoutAlphaMask} bit, {@code LightGrid},
- * {@code BiomePalette}, and {@code StaticGeneralLodSidecar}.
+ * Zero-intrusion forward GPU pixel decoder for {@code /api/inspect/pixel}: unpacks GPU pixel
+ * {@code (gpuX, gpuY)} {@code VisBuffer64} + {@code 3x3} window (matching {@code camRelViewProj}
+ * clip Y; call {@link #analyzeTopLeft} when passing top-left screen coordinates for OpenGL/Renderpearl
+ * Y-up projection matrices), reconstructs hit world coordinates and UV using the exact GPU inverse
+ * screen homography from {@code quad_math.slang}, and resolves Arena/Dynamic geometry, Material/Variant/Tier
+ * handles, {@code CutoutAlphaMask} bit, {@code LightGrid}, {@code BiomePalette}, and
+ * {@code StaticGeneralLodSidecar}.
  */
 public final class PixelXRayAnalyzer {
 
@@ -28,16 +30,33 @@ public final class PixelXRayAnalyzer {
     }
 
     /**
-     * Analyzes pixel {@code (x, y)} against {@code snapshot}, optionally asserting
-     * {@code expectedViewportW x expectedViewportH} when positive.
+     * Convenience wrapper converting top-left screen coordinates {@code (screenX, screenY)} to
+     * bottom-up GPU coordinates {@code gpuY = height - 1 - screenY} before calling {@link #analyze}.
      */
-    public static PixelXRayReport analyze(
+    public static PixelXRayReport analyzeTopLeft(
             PixelXRaySnapshot snapshot,
-            int x,
-            int y,
+            int screenX,
+            int screenY,
             int expectedViewportW,
             int expectedViewportH) {
         Objects.requireNonNull(snapshot, "snapshot");
+        int gpuY = GpuScreenHomographyMath.screenYToGpuY(screenY, snapshot.viewportHeight());
+        return analyze(snapshot, screenX, gpuY, expectedViewportW, expectedViewportH);
+    }
+
+    /**
+     * Analyzes GPU pixel {@code (gpuX, gpuY)} matching {@code snapshot.camRelViewProj()} clip Y,
+     * optionally asserting {@code expectedViewportW x expectedViewportH} when positive.
+     */
+    public static PixelXRayReport analyze(
+            PixelXRaySnapshot snapshot,
+            int gpuX,
+            int gpuY,
+            int expectedViewportW,
+            int expectedViewportH) {
+        Objects.requireNonNull(snapshot, "snapshot");
+        int x = gpuX;
+        int y = gpuY;
         int w = snapshot.viewportWidth();
         int h = snapshot.viewportHeight();
         if (expectedViewportW > 0 && expectedViewportH > 0
@@ -240,10 +259,17 @@ public final class PixelXRayAnalyzer {
                 ? (sidecar.lodMeta() & StaticGeneralLodSidecarLayout.LOD_PROFILE_MASK)
                 : 0;
 
-        int localX = (int) Math.floor(gq.ox() + gq.ux() * solved.u() + gq.vx() * solved.v());
-        int localY = (int) Math.floor(gq.oy() + gq.uy() * solved.u() + gq.vy() * solved.v());
-        int localZ = (int) Math.floor(gq.oz() + gq.uz() * solved.u() + gq.vz() * solved.v());
-        int[] light = resolveSectionLight(snap, meta, localX, localY, localZ);
+        int[] light;
+        boolean useSmoothLightGrid = (gq.packedMeta() & GeneralQuadLayout.META_USE_SMOOTH_LIGHT_GRID) != 0;
+        if (hasBakedLight || useSmoothLightGrid) {
+            int localX = (int) Math.floor(gq.ox() + gq.ux() * solved.u() + gq.vx() * solved.v());
+            int localY = (int) Math.floor(gq.oy() + gq.uy() * solved.u() + gq.vy() * solved.v());
+            int localZ = (int) Math.floor(gq.oz() + gq.uz() * solved.u() + gq.vz() * solved.v());
+            light = resolveSectionLight(snap, meta, localX, localY, localZ);
+        } else {
+            // Matches general_shading.slang:435-438 flat packedLight [7:0]=block, [15:8]=sky
+            light = new int[]{gq.packedLight() & 0xFF, (gq.packedLight() >>> 8) & 0xFF};
+        }
 
         String md = buildMarkdown("STREAM_1_STATIC_GENERAL", x, y, revZ, primId, ownerSlot, localIdx,
                 meta.secX(), meta.secY(), meta.secZ(), worldX, worldY, worldZ,
@@ -289,8 +315,9 @@ public final class PixelXRayAnalyzer {
         int bindlessSlot = (gq.packedMeta() >>> GeneralQuadLayout.MATERIAL_OR_TEX_SLOT_SHIFT)
                 & GeneralQuadLayout.MATERIAL_OR_TEX_SLOT_MASK;
         int renderLayer = gq.packedMeta() & 0x3;
-        int blockLight = gq.packedLight() & 0xF;
-        int skyLight = (gq.packedLight() >>> 4) & 0xF;
+        // Matches general_shading.slang:378-381 dynamic packedLight [7:0]=block, [15:8]=sky
+        int blockLight = gq.packedLight() & 0xFF;
+        int skyLight = (gq.packedLight() >>> 8) & 0xFF;
         String tierInfo = "TIER_B(bindlessSlot=" + bindlessSlot + ")";
 
         String md = buildMarkdown("STREAM_2_DYNAMIC", x, y, revZ, primId, -1, dynIdx,
@@ -370,13 +397,14 @@ public final class PixelXRayAnalyzer {
             float pu, float pv, float tu, float tv, int matId, String tierInfo,
             int blockLight, int skyLight, int renderLayer, int lodProfileId,
             CutoutAlphaMaskLayout.MaskClassification maskClass, int maskTx, int maskTy) {
-        return String.format(Locale.ROOT,
-                "### Pixel X-Ray (%d, %d) Tile (%d, %d)\n"
-                        + "- **Stream**: `%s` | `primId=0x%08X` | `ownerSlot=%d` | `index=%d` | `revZ=%.6f`\n"
-                        + "- **World**: `(%.3f, %.3f, %.3f)` | Section `(%d, %d, %d)`\n"
-                        + "- **UV**: plane=`(%.4f, %.4f)` tex=`(%.4f, %.4f)`\n"
-                        + "- **Material**: `matId=%d` | `%s` | `layer=%d` | `lodProfile=%d`\n"
-                        + "- **Light**: `block=%d`, `sky=%d` | **CutoutMask**: `%s` cell=`(%d, %d)`\n",
+        return String.format(Locale.ROOT, """
+                ### Pixel X-Ray (%d, %d) Tile (%d, %d)
+                - **Stream**: `%s` | `primId=0x%08X` | `ownerSlot=%d` | `index=%d` | `revZ=%.6f`
+                - **World**: `(%.3f, %.3f, %.3f)` | Section `(%d, %d, %d)`
+                - **UV**: plane=`(%.4f, %.4f)` tex=`(%.4f, %.4f)`
+                - **Material**: `matId=%d` | `%s` | `layer=%d` | `lodProfile=%d`
+                - **Light**: `block=%d`, `sky=%d` | **CutoutMask**: `%s` cell=`(%d, %d)`
+                """,
                 x, y, x >> 5, y >> 5, streamName, primId, ownerSlot, idx, revZ,
                 wx, wy, wz, secX, secY, secZ, pu, pv, tu, tv, matId, tierInfo,
                 renderLayer, lodProfileId, blockLight, skyLight, maskClass, maskTx, maskTy);

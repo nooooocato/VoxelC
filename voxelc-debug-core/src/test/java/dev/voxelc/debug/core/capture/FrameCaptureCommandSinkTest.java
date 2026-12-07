@@ -181,7 +181,46 @@ final class FrameCaptureCommandSinkTest {
         }
     }
 
-    private static final class FakeStagingOps implements CaptureStagingPool.StagingOps {
+    @Test
+    void cloudLayerUsesEightBytesPerTexelAndSessionNeverLeaksOrDoubleDestroysStaging() {
+        assertEquals(8, FrameCaptureCommandSink.resolveImageBytesPerTexel(
+                EngineGraphResource.CLOUD_LAYER, ComputeOutputTarget.ColorPrecision.LDR_RGBA8));
+        assertEquals(8, FrameCaptureCommandSink.resolveImageBytesPerTexel(
+                EngineGraphResource.OUT_COLOR, ComputeOutputTarget.ColorPrecision.HDR_RGBA16F));
+        assertEquals(4, FrameCaptureCommandSink.resolveImageBytesPerTexel(
+                EngineGraphResource.OUT_DEPTH, ComputeOutputTarget.ColorPrecision.LDR_RGBA8));
+
+        // Verify replacing an undersized staging slice retires the previous buffer and mid-read throw
+        // retires every remaining slice strictly once (zero double-destroy).
+        FakeStagingOps throwingOps = new FakeStagingOps() {
+            int reads;
+
+            @Override
+            public byte[] readBytes(CaptureStagingPool.StagingBuffer buffer, int byteLength) {
+                if (++reads == 2) {
+                    throw new IllegalStateException("simulated staging readback failure");
+                }
+                return super.readBytes(buffer, byteLength);
+            }
+        };
+        try (CaptureStagingPool pool = new CaptureStagingPool(throwingOps, 1)) {
+            CaptureSession session = new CaptureSession(CaptureRequest.summary("err-test", false));
+            session.bindFrame(1L, 16, 16, ComputeOutputTarget.ColorPrecision.LDR_RGBA8, 1);
+            session.acquireExtraSliceStaging("k1", 16L, pool);
+            session.acquireExtraSliceStaging("k1", 64L, pool); // must retire the 16B buffer
+            session.acquireExtraSliceStaging("k2", 32L, pool);
+            session.acquireExtraSliceStaging("k3", 32L, pool);
+            assertEquals(4, throwingOps.allocatedCount);
+
+            org.junit.jupiter.api.Assertions.assertThrows(IllegalStateException.class,
+                    () -> session.extractAndRetire(pool, 4L, Map.of(), Map.of()));
+            pool.drainExpired(10L);
+            assertEquals(4, throwingOps.destroyedCount,
+                    "Every allocated staging buffer must be destroyed strictly once (no leak, no double destroy)");
+        }
+    }
+
+    private static class FakeStagingOps implements CaptureStagingPool.StagingOps {
         private long nextHandle = 100_000L;
         private final Map<Long, byte[]> backing = new HashMap<>();
         int allocatedCount;

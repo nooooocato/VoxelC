@@ -161,6 +161,7 @@ final class PixelXRayForwardDecoderTest {
 
         int packedMeta = GeneralQuadLayout.LAYER_CUTOUT
                 | (GeneralQuadLayout.ALPHA_CUTOFF_0_5 << 2)
+                | GeneralQuadLayout.META_USE_SMOOTH_LIGHT_GRID
                 | GeneralQuadLayout.META_HAS_LOD_SIDECAR
                 | (12 << GeneralQuadLayout.MATERIAL_OR_TEX_SLOT_SHIFT);
         PixelXRaySnapshot.GeneralQuadInfo gq = new PixelXRaySnapshot.GeneralQuadInfo(
@@ -219,7 +220,7 @@ final class PixelXRayForwardDecoderTest {
                 2.0f, 0.0f, 0.0f,
                 0.0f, 2.0f, 0.0f,
                 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 1.0f,
-                dynMeta, 0xFFCC8844, (13 << 4) | 7, 0, 0);
+                dynMeta, 0xFFCC8844, (13 << 8) | 7, 0, 0);
 
         PixelXRaySnapshot snap2 = new PixelXRaySnapshot.Builder(width, height, vp)
                 .visCenterOnly(dynVis)
@@ -231,6 +232,8 @@ final class PixelXRayForwardDecoderTest {
         assertEquals(PrimId.STREAM_DYNAMIC_GENERAL_80B, r2.streamType());
         assertEquals(dynIdx, r2.localOrDynamicIndex());
         assertTrue(r2.tierInfo().contains("bindlessSlot=17"));
+        assertEquals(7, r2.blockLight(), "Stream 2 packedLight[7:0] must decode blockLight");
+        assertEquals(13, r2.skyLight(), "Stream 2 packedLight[15:8] must decode skyLight");
         assertEquals(-2.0, r2.worldZ(), 1e-3);
     }
 }

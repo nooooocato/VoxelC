@@ -3,6 +3,7 @@ package dev.voxelc.debug.core.capture;
 import dev.voxelc.core.rendergraph.ComputeOutputTarget;
 import dev.voxelc.core.rendergraph.resource.EngineGraphResource;
 import java.util.EnumMap;
+import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Objects;
@@ -37,6 +38,7 @@ public final class CaptureSession {
     private RecordedSlice visBufferSlice;
     private RecordedSlice hiZSlice;
     private RecordedSlice rawSlice;
+    private CapturePassTimestampRecorder.TimestampSlot timestampSlot;
     private boolean completed;
 
     public CaptureSession(CaptureRequest request) {
@@ -66,6 +68,20 @@ public final class CaptureSession {
         this.height = height;
         this.colorPrecision = Objects.requireNonNull(precision, "precision");
         this.hiZMipCount = hiZMipCount;
+    }
+
+    void setTimestampSlot(CapturePassTimestampRecorder.TimestampSlot slot) {
+        this.timestampSlot = slot;
+    }
+
+    CapturePassTimestampRecorder.TimestampSlot timestampSlot() {
+        return timestampSlot;
+    }
+
+    CapturePassTimestampRecorder.TimestampSlot takeTimestampSlot() {
+        CapturePassTimestampRecorder.TimestampSlot slot = this.timestampSlot;
+        this.timestampSlot = null;
+        return slot;
     }
 
     void markPhase2Executed() {
@@ -122,36 +138,34 @@ public final class CaptureSession {
     }
 
     CaptureStagingPool.StagingBuffer acquireVisBufferStaging(long byteSize, CaptureStagingPool pool) {
-        int len = Math.toIntExact(byteSize);
-        if (visBufferSlice == null) {
-            visBufferSlice = new RecordedSlice(pool.allocate(byteSize), len);
-        }
+        visBufferSlice = acquireOrReuseSingle(visBufferSlice, byteSize, pool);
         return visBufferSlice.staging();
     }
 
     CaptureStagingPool.StagingBuffer acquireHiZStaging(long byteSize, CaptureStagingPool pool) {
-        int len = Math.toIntExact(byteSize);
-        if (hiZSlice == null) {
-            hiZSlice = new RecordedSlice(pool.allocate(byteSize), len);
-        }
+        hiZSlice = acquireOrReuseSingle(hiZSlice, byteSize, pool);
         return hiZSlice.staging();
     }
 
     CaptureStagingPool.StagingBuffer acquireRawSliceStaging(long byteSize, CaptureStagingPool pool) {
-        int len = Math.toIntExact(byteSize);
-        if (rawSlice == null) {
-            rawSlice = new RecordedSlice(pool.allocate(byteSize), len);
-        }
+        rawSlice = acquireOrReuseSingle(rawSlice, byteSize, pool);
         return rawSlice.staging();
     }
 
     CaptureStagingPool.StagingBuffer acquireExtraSliceStaging(String key, long byteSize, CaptureStagingPool pool) {
+        int len = Math.toIntExact(byteSize);
         RecordedSlice existing = extraSlices.get(key);
         if (existing != null && existing.staging().byteSize() >= byteSize) {
+            if (existing.byteLength() != len) {
+                extraSlices.put(key, new RecordedSlice(existing.staging(), len));
+            }
             return existing.staging();
         }
+        if (existing != null) {
+            pool.retire(existing.staging(), retireFrameIndex());
+        }
         CaptureStagingPool.StagingBuffer buf = pool.allocate(byteSize);
-        extraSlices.put(key, new RecordedSlice(buf, Math.toIntExact(byteSize)));
+        extraSlices.put(key, new RecordedSlice(buf, len));
         return buf;
     }
 
@@ -168,6 +182,22 @@ public final class CaptureSession {
             long currentFrameIndex,
             Map<String, Double> worldSubPassTimingsMs,
             Map<String, Double> handSubPassTimingsMs) {
+        CaptureSnapshot snapshot = extractAndRetire(pool, currentFrameIndex, worldSubPassTimingsMs, handSubPassTimingsMs);
+        if (snapshot != null) {
+            future.complete(snapshot);
+        }
+        return snapshot;
+    }
+
+    /**
+     * Extracts all recorded staging buffers and retires them into {@code pool} without invoking
+     * {@link CompletableFuture#complete}, allowing callers to complete futures outside locks.
+     */
+    CaptureSnapshot extractAndRetire(
+            CaptureStagingPool pool,
+            long currentFrameIndex,
+            Map<String, Double> worldSubPassTimingsMs,
+            Map<String, Double> handSubPassTimingsMs) {
         if (completed) {
             return future.getNow(null);
         }
@@ -178,15 +208,22 @@ public final class CaptureSession {
             Map<EngineGraphResource, byte[]> p1 = extractMap(phase1Buffers, pool, currentFrameIndex);
             Map<EngineGraphResource, byte[]> p2 = extractMap(phase2Buffers, pool, currentFrameIndex);
             Map<EngineGraphResource, byte[]> hand = extractMap(handBuffers, pool, currentFrameIndex);
-            byte[] visBytes = extractAndRetire(visBufferSlice, pool, currentFrameIndex);
+
+            RecordedSlice vis = visBufferSlice;
             visBufferSlice = null;
-            byte[] hiZBytes = extractAndRetire(hiZSlice, pool, currentFrameIndex);
+            byte[] visBytes = extractAndRetire(vis, pool, currentFrameIndex);
+
+            RecordedSlice hiz = hiZSlice;
             hiZSlice = null;
-            byte[] rawBytes = extractAndRetire(rawSlice, pool, currentFrameIndex);
+            byte[] hiZBytes = extractAndRetire(hiz, pool, currentFrameIndex);
+
+            RecordedSlice raw = rawSlice;
             rawSlice = null;
+            byte[] rawBytes = extractAndRetire(raw, pool, currentFrameIndex);
+
             Map<String, byte[]> extra = extractStringMap(extraSlices, pool, currentFrameIndex);
 
-            CaptureSnapshot snapshot = new CaptureSnapshot(
+            return new CaptureSnapshot(
                     request.label(),
                     request.preset(),
                     captureFrameIndex,
@@ -210,22 +247,34 @@ public final class CaptureSession {
                     request.rawSliceByteOffset(),
                     rawBytes,
                     extra);
-            future.complete(snapshot);
-            return snapshot;
         } catch (RuntimeException ex) {
             retireAll(pool, currentFrameIndex);
-            future.completeExceptionally(ex);
             throw ex;
         }
     }
 
     /** Cancels an uncompleted session and retires any allocated staging buffers. */
     void cancelAndRetire(CaptureStagingPool pool, long currentFrameIndex, Throwable reason) {
+        if (retireForCancellation(pool, currentFrameIndex)) {
+            future.completeExceptionally(reason);
+        }
+    }
+
+    /** Marks the session cancelled and retires staging buffers without completing the future yet. */
+    boolean retireForCancellation(CaptureStagingPool pool, long currentFrameIndex) {
         if (completed) {
-            return;
+            return false;
         }
         completed = true;
         retireAll(pool, currentFrameIndex);
+        return true;
+    }
+
+    void completeFuture(CaptureSnapshot snapshot) {
+        future.complete(snapshot);
+    }
+
+    void failFuture(Throwable reason) {
         future.completeExceptionally(reason);
     }
 
@@ -250,14 +299,36 @@ public final class CaptureSession {
         }
     }
 
-    private static <K extends Enum<K>> CaptureStagingPool.StagingBuffer acquireOrReuse(
+    private long retireFrameIndex() {
+        return Math.max(0L, captureFrameIndex);
+    }
+
+    private RecordedSlice acquireOrReuseSingle(RecordedSlice existing, long byteSize, CaptureStagingPool pool) {
+        int len = Math.toIntExact(byteSize);
+        if (existing != null && existing.staging().byteSize() >= byteSize) {
+            return existing.byteLength() == len ? existing : new RecordedSlice(existing.staging(), len);
+        }
+        if (existing != null) {
+            pool.retire(existing.staging(), retireFrameIndex());
+        }
+        return new RecordedSlice(pool.allocate(byteSize), len);
+    }
+
+    private <K extends Enum<K>> CaptureStagingPool.StagingBuffer acquireOrReuse(
             Map<K, RecordedSlice> map, K key, long byteSize, CaptureStagingPool pool) {
+        int len = Math.toIntExact(byteSize);
         RecordedSlice existing = map.get(key);
         if (existing != null && existing.staging().byteSize() >= byteSize) {
+            if (existing.byteLength() != len) {
+                map.put(key, new RecordedSlice(existing.staging(), len));
+            }
             return existing.staging();
         }
+        if (existing != null) {
+            pool.retire(existing.staging(), retireFrameIndex());
+        }
         CaptureStagingPool.StagingBuffer buf = pool.allocate(byteSize);
-        map.put(key, new RecordedSlice(buf, Math.toIntExact(byteSize)));
+        map.put(key, new RecordedSlice(buf, len));
         return buf;
     }
 
@@ -268,12 +339,18 @@ public final class CaptureSession {
         }
         Class<K> keyType = src.keySet().iterator().next().getDeclaringClass();
         Map<K, byte[]> out = new EnumMap<>(keyType);
-        for (Map.Entry<K, RecordedSlice> entry : src.entrySet()) {
+        Iterator<Map.Entry<K, RecordedSlice>> it = src.entrySet().iterator();
+        while (it.hasNext()) {
+            Map.Entry<K, RecordedSlice> entry = it.next();
+            K key = entry.getKey();
             RecordedSlice slice = entry.getValue();
-            out.put(entry.getKey(), pool.invalidateAndRead(slice.staging(), slice.byteLength()));
-            pool.retire(slice.staging(), currentFrameIndex);
+            it.remove();
+            try {
+                out.put(key, pool.invalidateAndRead(slice.staging(), slice.byteLength()));
+            } finally {
+                pool.retire(slice.staging(), currentFrameIndex);
+            }
         }
-        src.clear();
         return out;
     }
 
@@ -283,12 +360,18 @@ public final class CaptureSession {
             return Map.of();
         }
         Map<String, byte[]> out = new LinkedHashMap<>();
-        for (Map.Entry<String, RecordedSlice> entry : src.entrySet()) {
+        Iterator<Map.Entry<String, RecordedSlice>> it = src.entrySet().iterator();
+        while (it.hasNext()) {
+            Map.Entry<String, RecordedSlice> entry = it.next();
+            String key = entry.getKey();
             RecordedSlice slice = entry.getValue();
-            out.put(entry.getKey(), pool.invalidateAndRead(slice.staging(), slice.byteLength()));
-            pool.retire(slice.staging(), currentFrameIndex);
+            it.remove();
+            try {
+                out.put(key, pool.invalidateAndRead(slice.staging(), slice.byteLength()));
+            } finally {
+                pool.retire(slice.staging(), currentFrameIndex);
+            }
         }
-        src.clear();
         return out;
     }
 
@@ -305,8 +388,10 @@ public final class CaptureSession {
         if (slice == null) {
             return null;
         }
-        byte[] data = pool.invalidateAndRead(slice.staging(), slice.byteLength());
-        pool.retire(slice.staging(), currentFrameIndex);
-        return data;
+        try {
+            return pool.invalidateAndRead(slice.staging(), slice.byteLength());
+        } finally {
+            pool.retire(slice.staging(), currentFrameIndex);
+        }
     }
 }

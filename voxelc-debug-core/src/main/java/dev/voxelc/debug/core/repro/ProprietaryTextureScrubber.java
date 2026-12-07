@@ -26,7 +26,10 @@ public final class ProprietaryTextureScrubber {
      */
     public static byte[] scrubRgba8(byte[] sourceRgba, int width, int height, int seed) {
         Objects.requireNonNull(sourceRgba, "sourceRgba");
-        int expectedLen = Math.max(0, width) * Math.max(0, height) * 4;
+        if (width <= 0 || height <= 0) {
+            throw new IllegalArgumentException("Texture dimensions must be positive: " + width + "x" + height);
+        }
+        int expectedLen = Math.toIntExact(Math.multiplyExact(Math.multiplyExact((long) width, height), 4L));
         if (sourceRgba.length != expectedLen) {
             throw new IllegalArgumentException(
                     "RGBA8 buffer length " + sourceRgba.length + " does not match " + width + "x" + height);
@@ -58,11 +61,14 @@ public final class ProprietaryTextureScrubber {
      * snapshot is available.
      */
     public static byte[] proceduralOpaqueAtlas(int width, int height, int seed) {
-        byte[] opaque = new byte[Math.max(1, width) * Math.max(1, height) * 4];
+        int w = Math.max(1, width);
+        int h = Math.max(1, height);
+        int len = Math.toIntExact(Math.multiplyExact(Math.multiplyExact((long) w, h), 4L));
+        byte[] opaque = new byte[len];
         for (int i = 3; i < opaque.length; i += 4) {
             opaque[i] = (byte) 0xFF;
         }
-        return scrubRgba8(opaque, Math.max(1, width), Math.max(1, height), seed);
+        return scrubRgba8(opaque, w, h, seed);
     }
 
     /**

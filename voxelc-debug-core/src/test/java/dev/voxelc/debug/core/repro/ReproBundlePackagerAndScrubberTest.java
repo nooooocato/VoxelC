@@ -139,5 +139,52 @@ final class ReproBundlePackagerAndScrubberTest {
         assertEquals(remappedVq, reloaded.sections().getFirst().voxelQuads().getFirst());
         assertArrayEquals(compacted.atlasRgbaBytes(), reloaded.atlasRgbaBytes());
         assertEquals((byte) 0xF8, reloaded.sections().getFirst().lightGrid()[42]);
+        assertEquals(0, remappedMat.animAndMacroId() & 0xFFFF,
+                "Compacted repro materials must zero out unserialized animSlot bits");
+    }
+
+    @Test
+    void rejectsTraversalUnknownEntriesTruncatedCountsAndNegativeDimensions(@TempDir Path tempDir) throws Exception {
+        // 1. Disallowed entry path traversal in ZIP
+        Path badEntryZip = tempDir.resolve("bad_entry.voxelc-repro");
+        try (java.util.zip.ZipOutputStream zos = new java.util.zip.ZipOutputStream(Files.newOutputStream(badEntryZip))) {
+            zos.putNextEntry(new java.util.zip.ZipEntry("../evil.txt"));
+            zos.write("x".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            zos.closeEntry();
+        }
+        org.junit.jupiter.api.Assertions.assertThrows(java.io.IOException.class,
+                () -> ReproBundleCodec.readArchive(badEntryZip));
+
+        // 2. Negative / absurd binary element count in materials.bin
+        Path badCountZip = tempDir.resolve("bad_count.voxelc-repro");
+        try (java.util.zip.ZipOutputStream zos = new java.util.zip.ZipOutputStream(Files.newOutputStream(badCountZip))) {
+            String manifest = """
+                    {"formatVersion":1,"label":"bad","textureMode":"SCRUBBED_CI","hiZInitMode":"SINGLE_FRAME_HIZ0",
+                    "viewportWidth":16,"viewportHeight":16,"sectionCount":0,"materialCount":1,"variantCount":0,
+                    "cutoutMaskCount":0,"dynamicQuadCount":0,"atlasWidth":16,"atlasHeight":16}
+                    """;
+            writeZip(zos, "manifest.json", manifest.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            writeZip(zos, "u_frame.bin", new byte[FrameUniformsLayout.BYTE_SIZE]);
+            writeZip(zos, "u_shading.bin", new byte[ShadingUniformsLayout.BYTE_SIZE]);
+            writeZip(zos, "sections.bin", new byte[]{0, 0, 0, 0});
+            // Claim 500_000 materials in a 4-byte entry
+            byte[] bogus = java.nio.ByteBuffer.allocate(4).order(java.nio.ByteOrder.LITTLE_ENDIAN).putInt(500_000).array();
+            writeZip(zos, "materials.bin", bogus);
+            writeZip(zos, "variants.bin", new byte[]{0, 0, 0, 0});
+            writeZip(zos, "cutout_masks.bin", new byte[]{0, 0, 0, 0});
+            writeZip(zos, "dynamic_quads.bin", new byte[]{0, 0, 0, 0});
+        }
+        org.junit.jupiter.api.Assertions.assertThrows(java.io.IOException.class,
+                () -> ReproBundleCodec.readArchive(badCountZip));
+
+        // 3. Negative dimensions in ProprietaryTextureScrubber
+        org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException.class,
+                () -> ProprietaryTextureScrubber.scrubRgba8(new byte[0], -4, 4, 1));
+    }
+
+    private static void writeZip(java.util.zip.ZipOutputStream zos, String name, byte[] data) throws Exception {
+        zos.putNextEntry(new java.util.zip.ZipEntry(name));
+        zos.write(data);
+        zos.closeEntry();
     }
 }

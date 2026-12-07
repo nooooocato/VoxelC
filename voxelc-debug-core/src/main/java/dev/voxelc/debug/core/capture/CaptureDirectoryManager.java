@@ -61,7 +61,7 @@ public final class CaptureDirectoryManager {
         Files.createDirectories(rootDir);
         String sanitized = sanitizeLabel(label);
         String name = TS_FMT.format(Instant.now())
-                + String.format(Locale.ROOT, "-%03d_", sequence.incrementAndGet() % 1000)
+                + String.format(Locale.ROOT, "-%03d_", Math.floorMod(sequence.incrementAndGet(), 1000))
                 + sanitized;
         Path dir = rootDir.resolve(name);
         Files.createDirectories(dir);

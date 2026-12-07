@@ -116,6 +116,20 @@ public final class CrosshairRenderInspector {
         return report;
     }
 
+    /**
+     * Reusable block inspection helper consumed by both {@code Shift+F10} crosshair inspection and
+     * dev-only arbitrary-pixel X-ray reconciliation without duplicating {@code ModelBlockRenderer} logic.
+     */
+    public String inspectBlockAt(
+            Minecraft mc, ClientLevel level, BlockPos pos, Direction hitFace, BlockState state) {
+        return inspectBlock(mc, level, pos, hitFace, state);
+    }
+
+    /** Reusable entity inspection helper consumed by crosshair and pixel X-ray inspectors. */
+    public String inspectEntityAt(ClientLevel level, Entity entity) {
+        return inspectEntity(level, entity);
+    }
+
     private String inspectBlock(
             Minecraft mc,
             ClientLevel level,

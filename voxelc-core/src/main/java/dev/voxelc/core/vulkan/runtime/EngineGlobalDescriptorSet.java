@@ -4,7 +4,9 @@ import dev.voxelc.core.rendergraph.resource.EngineGraphResource;
 import dev.voxelc.core.rendergraph.resource.ResourceKind;
 import java.nio.LongBuffer;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import org.lwjgl.system.MemoryStack;
 import org.lwjgl.vulkan.VK10;
@@ -57,6 +59,18 @@ public final class EngineGlobalDescriptorSet implements AutoCloseable {
             int stageFlags,
             EngineGraphResource resource
     ) {
+    }
+
+    /**
+     * Pure-Java {@code VkDescriptorPoolSize} specification emitted only for descriptor types with
+     * strictly positive {@code descriptorCount > 0}.
+     */
+    public record PoolSizeSpec(int descriptorType, int descriptorCount) {
+        public PoolSizeSpec {
+            if (descriptorCount <= 0) {
+                throw new IllegalArgumentException("VkDescriptorPoolSize descriptorCount must be > 0, got " + descriptorCount);
+            }
+        }
     }
 
     /** Abstraction over native Set 0 Vulkan operations for GPU-free unit testing. */
@@ -116,21 +130,63 @@ public final class EngineGlobalDescriptorSet implements AutoCloseable {
         this.sets = allocatedSets;
     }
 
-    /** Returns the deterministic 18-binding Set 0 specification derived from {@link EngineGraphResource}. */
+    /** Returns the deterministic Set 0 specification derived from {@link EngineGraphResource}. */
     public static List<BindingSpec> describeBindings() {
         List<BindingSpec> specs = new ArrayList<>(BINDING_COUNT);
         for (int i = 0; i < BINDING_COUNT; i++) {
             EngineGraphResource res = EngineGraphResource.bySet0Binding(i);
-            int vkType = res.kind() == ResourceKind.BUFFER
-                    ? VK10.VK_DESCRIPTOR_TYPE_STORAGE_BUFFER
-                    : VK10.VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-            specs.add(new BindingSpec(i, vkType, VK10.VK_SHADER_STAGE_COMPUTE_BIT, res));
+            specs.add(new BindingSpec(i, res.set0VkDescriptorType(), VK10.VK_SHADER_STAGE_COMPUTE_BIT, res));
         }
         return List.copyOf(specs);
     }
 
+    /** Computes dynamic {@code count > 0} {@link PoolSizeSpec} entries for the live Set 0 layout. */
+    public static List<PoolSizeSpec> describePoolSizes() {
+        return describePoolSizes(describeBindings());
+    }
+
     /**
-     * Creates a deterministic, Vulkan Spec 14.2.2 layout-compatible 18-binding Set 0
+     * Dynamically counts each Vulkan descriptor type present in {@code bindings} across
+     * {@link #TOTAL_SET_SLOTS} sets, emitting only entries with {@code descriptorCount > 0}
+     * (satisfying Vulkan VUID-VkDescriptorPoolSize-descriptorCount-00302 across SSBO/UBO/Sampler evolutions).
+     */
+    public static List<PoolSizeSpec> describePoolSizes(List<BindingSpec> bindings) {
+        Objects.requireNonNull(bindings, "bindings");
+        Map<Integer, Integer> counts = new LinkedHashMap<>();
+        for (BindingSpec spec : bindings) {
+            counts.merge(spec.descriptorType(), TOTAL_SET_SLOTS, Integer::sum);
+        }
+        List<PoolSizeSpec> sizes = new ArrayList<>(counts.size());
+        for (Map.Entry<Integer, Integer> entry : counts.entrySet()) {
+            if (entry.getValue() > 0) {
+                sizes.add(new PoolSizeSpec(entry.getKey(), entry.getValue()));
+            }
+        }
+        return List.copyOf(sizes);
+    }
+
+    /**
+     * Exhaustively resolves a Set 0 sampled image resource to {@code [imageView, sampler, layout]},
+     * rejecting any non-Set-0 or non-image resource instead of silently falling back to lightmap.
+     */
+    static long[] resolveSet0SamplerHandle(
+            EngineGraphResource res,
+            long atlasView,
+            long atlasSmp,
+            long lmView,
+            long lmSmp
+    ) {
+        Objects.requireNonNull(res, "res");
+        return switch (res) {
+            case BLOCK_ATLAS -> new long[] { atlasView, atlasSmp, VK10.VK_IMAGE_LAYOUT_GENERAL };
+            case LIGHTMAP -> new long[] { lmView, lmSmp, VK10.VK_IMAGE_LAYOUT_GENERAL };
+            default -> throw new IllegalArgumentException(
+                    "Unexpected non-Set-0 sampled image resource in EngineGlobalDescriptorSet: " + res);
+        };
+    }
+
+    /**
+     * Creates a deterministic, Vulkan Spec 14.2.2 layout-compatible Set 0
      * {@code VkDescriptorSetLayout} owned by the caller.
      */
     public static long createLayout(VkDevice device) {
@@ -140,12 +196,9 @@ public final class EngineGlobalDescriptorSet implements AutoCloseable {
                     VkDescriptorSetLayoutBinding.calloc(BINDING_COUNT, stack);
             for (int i = 0; i < BINDING_COUNT; i++) {
                 EngineGraphResource res = EngineGraphResource.bySet0Binding(i);
-                int vkType = res.kind() == ResourceKind.BUFFER
-                        ? VK10.VK_DESCRIPTOR_TYPE_STORAGE_BUFFER
-                        : VK10.VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
                 bindings.get(i)
                         .binding(i)
-                        .descriptorType(vkType)
+                        .descriptorType(res.set0VkDescriptorType())
                         .descriptorCount(1)
                         .stageFlags(VK10.VK_SHADER_STAGE_COMPUTE_BIT);
             }
@@ -184,18 +237,34 @@ public final class EngineGlobalDescriptorSet implements AutoCloseable {
         ensureOpen();
         for (int b = 0; b < BINDING_COUNT; b++) {
             EngineGraphResource res = EngineGraphResource.bySet0Binding(b);
-            if (res.kind() == ResourceKind.BUFFER) {
-                scratchHandles[b] = VulkanFrameDescriptorBinder.resolveBufferHandle(res, ctx, true);
-                scratchSamplers[b] = 0L;
-                scratchLayouts[b] = 0;
-            } else if (res == EngineGraphResource.BLOCK_ATLAS) {
-                scratchHandles[b] = ctx.atlasView();
-                scratchSamplers[b] = ctx.atlasSmp();
-                scratchLayouts[b] = VK10.VK_IMAGE_LAYOUT_GENERAL;
-            } else {
-                scratchHandles[b] = ctx.lmView();
-                scratchSamplers[b] = ctx.lmSmp();
-                scratchLayouts[b] = VK10.VK_IMAGE_LAYOUT_GENERAL;
+            switch (res) {
+                case U_FRAME, U_SHADING, U_SKY_CLOUD, SECTION_ORDER,
+                        DYNAMIC_GENERAL_QUADS,
+                        QUADS, STATIC_GENERAL_QUADS, STATIC_GENERAL_LOD_SIDECARS,
+                        SECTION_METAS, RESERVED_SLOT_9, LIGHT_GRID_WORDS,
+                        BIOME_PALETTES, MATERIALS, MATERIAL_VARIANTS,
+                        CUTOUT_ALPHA_MASKS, DYNAMIC_ANIM_FRAMES -> {
+                    scratchHandles[b] = VulkanFrameDescriptorBinder.resolveBufferHandle(res, ctx, true);
+                    scratchSamplers[b] = 0L;
+                    scratchLayouts[b] = 0;
+                }
+                case BLOCK_ATLAS -> {
+                    scratchHandles[b] = ctx.atlasView();
+                    scratchSamplers[b] = ctx.atlasSmp();
+                    scratchLayouts[b] = VK10.VK_IMAGE_LAYOUT_GENERAL;
+                }
+                case LIGHTMAP -> {
+                    scratchHandles[b] = ctx.lmView();
+                    scratchSamplers[b] = ctx.lmSmp();
+                    scratchLayouts[b] = VK10.VK_IMAGE_LAYOUT_GENERAL;
+                }
+                case VIS_BUFFER, TILE_COUNTS, TILE_OFFSETS, TILE_CURSORS,
+                        TILE_TOTAL_COUNTS, TILE_QUAD_INDICES, ACTIVE_TILE_WORK_LIST,
+                        RASTER_QUADS, QUAD_TILE_RECTS, SETUP_COUNT_BUF, INDIRECT_ARGS,
+                        OCCLUDED_LIST, OCCLUDED_QUADS, DIAG_COUNTERS,
+                        HIZ_PYRAMID, CLOUD_LAYER, OUT_COLOR, OUT_DEPTH,
+                        VANILLA_SOLID_COLOR, VANILLA_SOLID_DEPTH ->
+                        throw new IllegalStateException("Non-Set-0 resource registered in Set 0 catalog: " + res);
             }
         }
         applyDirtyTrackingAndBind(
@@ -249,23 +318,15 @@ public final class EngineGlobalDescriptorSet implements AutoCloseable {
     }
 
     private static long createPool(VkDevice device) {
-        int ssboPerSet = 0;
-        int samplerPerSet = 0;
-        for (int i = 0; i < BINDING_COUNT; i++) {
-            if (EngineGraphResource.bySet0Binding(i).kind() == ResourceKind.BUFFER) {
-                ssboPerSet++;
-            } else {
-                samplerPerSet++;
-            }
-        }
+        List<PoolSizeSpec> specs = describePoolSizes();
         try (MemoryStack stack = MemoryStack.stackPush()) {
-            VkDescriptorPoolSize.Buffer poolSizes = VkDescriptorPoolSize.calloc(2, stack);
-            poolSizes.get(0)
-                    .type(VK10.VK_DESCRIPTOR_TYPE_STORAGE_BUFFER)
-                    .descriptorCount(ssboPerSet * TOTAL_SET_SLOTS);
-            poolSizes.get(1)
-                    .type(VK10.VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER)
-                    .descriptorCount(samplerPerSet * TOTAL_SET_SLOTS);
+            VkDescriptorPoolSize.Buffer poolSizes = VkDescriptorPoolSize.calloc(specs.size(), stack);
+            for (int i = 0; i < specs.size(); i++) {
+                PoolSizeSpec spec = specs.get(i);
+                poolSizes.get(i)
+                        .type(spec.descriptorType())
+                        .descriptorCount(spec.descriptorCount());
+            }
 
             VkDescriptorPoolCreateInfo info = VkDescriptorPoolCreateInfo.calloc(stack)
                     .sType(VK10.VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO)
@@ -360,7 +421,7 @@ public final class EngineGlobalDescriptorSet implements AutoCloseable {
                                 .dstSet(dstSet)
                                 .dstBinding(b)
                                 .descriptorCount(1)
-                                .descriptorType(VK10.VK_DESCRIPTOR_TYPE_STORAGE_BUFFER)
+                                .descriptorType(res.set0VkDescriptorType())
                                 .pBufferInfo(bufInfos.slice(bufCursor, 1));
                         bufCursor++;
                     } else {
@@ -370,7 +431,7 @@ public final class EngineGlobalDescriptorSet implements AutoCloseable {
                                 .dstSet(dstSet)
                                 .dstBinding(b)
                                 .descriptorCount(1)
-                                .descriptorType(VK10.VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER)
+                                .descriptorType(res.set0VkDescriptorType())
                                 .pImageInfo(imgInfos.slice(imgCursor, 1));
                         imgCursor++;
                     }

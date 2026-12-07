@@ -49,7 +49,6 @@ public final class VmaRegionArena implements ResidentSectionSource, AutoCloseabl
     private final RegionArenaAllocator generalQuadAllocator;
     private final ArenaResidentTracker tracker = new ArenaResidentTracker();
     private final ArenaSectionPoolWriter poolWriter;
-    private boolean occupancyBitmapEnabled;
 
     /** Initializes all VMA Arena pools via {@code backend}. */
     public VmaRegionArena(ArenaPoolBackend backend, int quadCapacity, int maxSections) {
@@ -116,7 +115,7 @@ public final class VmaRegionArena implements ResidentSectionSource, AutoCloseabl
                 key, sectionSlot,
                 voxelOffset, payload.voxelQuadCount(), payload.voxelQuads(),
                 generalOffset, payload.generalQuadCount(), payload.generalQuads(), payload.generalLodSidecars(),
-                occupancyBitmapEnabled, payload.occupancy(), payload.lightGrid(), payload.biomePalette(),
+                payload.lightGrid(), payload.biomePalette(),
                 payload.hasTranslucent(), payload.stream1Bounds(), payload.stream0Hints());
 
         ResidentSection updated = new ResidentSection(
@@ -153,16 +152,6 @@ public final class VmaRegionArena implements ResidentSectionSource, AutoCloseabl
     /** Returns the number of 0-quad opaque occluder sections tracked on CPU. */
     public int opaqueEmptyCount() {
         return tracker.opaqueEmptyCount();
-    }
-
-    /** Returns whether {@code OCCUPANCY_BITMAP} uploads are currently enabled (FR-3). */
-    public boolean isOccupancyBitmapEnabled() {
-        return occupancyBitmapEnabled;
-    }
-
-    /** Enables or disables {@code OCCUPANCY_BITMAP} uploads. */
-    public void setOccupancyBitmapEnabled(boolean enabled) {
-        this.occupancyBitmapEnabled = enabled;
     }
 
     private boolean isAboveHighWater() {

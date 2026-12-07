@@ -14,8 +14,8 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * Pure JDK 25 contract tests for the 4-Port host boundary ({@link HostWorldPort},
- * {@link HostModelPort}, {@link HostGraphicsPort}, {@link HostClientPort}).
+ * Pure JDK 25 contract tests for the live host port boundary ({@link HostGraphicsPort},
+ * {@link HostClientPort}).
  */
 final class HostPortsContractTest {
 
@@ -72,34 +72,7 @@ final class HostPortsContractTest {
     }
 
     @Test
-    void hostWorldAndModelPortsExposeForwardCompatibleDefaults() {
-        HostWorldPort world = new HostWorldPort() {
-            @Override public void onSectionDirty(int sx, int sy, int sz, boolean inFrustum) { }
-            @Override public void touchVisibleSection(int sx, int sy, int sz) { }
-            @Override public void onChunkUnload(int cx, int cz) { }
-            @Override public void onWorldSwitch() { }
-            @Override public boolean isVanillaSuppressionEffective() { return true; }
-            @Override public void requestAllSectionsRebuild() { }
-        };
-        world.onChunkLoaded(0, 0);
-        assertEquals("", world.activeWorldId());
-        assertEquals("", world.activeDimensionId());
-        assertTrue(world.isVanillaSuppressionEffective());
-
-        HostModelPort model = new HostModelPort() {
-            @Override public boolean shouldInterceptDynamic(DynamicCategory category) {
-                return category == DynamicCategory.ENTITY;
-            }
-            @Override public <T> T interceptDynamicCollector(DynamicCategory category, T delegate) {
-                return delegate;
-            }
-        };
-        assertEquals(4, HostModelPort.DynamicCategory.values().length);
-        assertTrue(model.shouldInterceptDynamic(HostModelPort.DynamicCategory.ENTITY));
-        assertFalse(model.shouldInterceptDynamic(HostModelPort.DynamicCategory.PARTICLE));
-        assertEquals(0, model.materialTableVersion());
-        model.onResourceReload();
-
+    void hostGraphicsPortExposesForwardCompatibleDefaults() {
         HostGraphicsPort graphics = new HostGraphicsPort() {
             @Override public boolean isVulkanBackendActive() { return true; }
             @Override public long physicalDeviceHandle() { return 1L; }

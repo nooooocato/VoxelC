@@ -39,6 +39,15 @@ public record SpecializationConstants(
     /** {@code [[vk::constant_id(5)]]} for {@code kEnableStaticBindless}. */
     public static final int ID_ENABLE_STATIC_BINDLESS = 5;
 
+    private static final int[] CONSTANT_IDS = {
+            ID_HEAVY_TILE_CHUNK_QUADS,
+            ID_ENABLE_CUTOUT_ALPHA_MASK,
+            ID_ENABLE_TILE_LIGHTS,
+            ID_ENABLE_DIAG_COUNTERS,
+            ID_ENABLE_TIER_A_TEXTURES,
+            ID_ENABLE_STATIC_BINDLESS
+    };
+
     private static final String[] METADATA_NAMES = {
             "kHeavyTileChunkQuads",
             "kEnableCutoutAlphaMask",
@@ -47,6 +56,11 @@ public record SpecializationConstants(
             "kEnableTierATextures",
             "kEnableStaticBindless"
     };
+
+    /** Returns a defensive copy of the explicit {@code [[vk::constant_id(N)]]} ID table. */
+    public static int[] constantIds() {
+        return CONSTANT_IDS.clone();
+    }
 
     /** Default specialization constants matching {@code common/config.slang} defaults. */
     public static final SpecializationConstants DEFAULT =
@@ -156,7 +170,7 @@ public record SpecializationConstants(
         ByteBuffer data = stack.malloc(Integer.BYTES * values.length).order(ByteOrder.LITTLE_ENDIAN);
         for (int i = 0; i < values.length; i++) {
             int offset = i * Integer.BYTES;
-            entries.get(i).constantID(i).offset(offset).size(Integer.BYTES);
+            entries.get(i).constantID(CONSTANT_IDS[i]).offset(offset).size(Integer.BYTES);
             data.putInt(offset, values[i]);
         }
         return VkSpecializationInfo.calloc(stack)

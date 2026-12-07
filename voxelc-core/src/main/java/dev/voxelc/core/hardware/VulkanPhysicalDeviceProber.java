@@ -2,11 +2,13 @@ package dev.voxelc.core.hardware;
 
 import org.lwjgl.system.MemoryStack;
 import org.lwjgl.vulkan.AMDShaderCoreProperties;
+import org.lwjgl.vulkan.ARMShaderCoreBuiltins;
 import org.lwjgl.vulkan.EXTMemoryBudget;
 import org.lwjgl.vulkan.EXTPciBusInfo;
 import org.lwjgl.vulkan.EXTSamplerFilterMinmax;
-import org.lwjgl.vulkan.EXTShaderImageAtomicInt64;
 import org.lwjgl.vulkan.EXTSubgroupSizeControl;
+import org.lwjgl.vulkan.KHRShaderIntegerDotProduct;
+import org.lwjgl.vulkan.NVShaderSmBuiltins;
 import org.lwjgl.vulkan.VK10;
 import org.lwjgl.vulkan.VK11;
 import org.lwjgl.vulkan.VkExtensionProperties;
@@ -20,7 +22,11 @@ import org.lwjgl.vulkan.VkPhysicalDeviceMemoryProperties2;
 import org.lwjgl.vulkan.VkPhysicalDevicePCIBusInfoPropertiesEXT;
 import org.lwjgl.vulkan.VkPhysicalDeviceProperties;
 import org.lwjgl.vulkan.VkPhysicalDeviceProperties2;
+import org.lwjgl.vulkan.VkPhysicalDeviceShaderCoreBuiltinsPropertiesARM;
 import org.lwjgl.vulkan.VkPhysicalDeviceShaderCorePropertiesAMD;
+import org.lwjgl.vulkan.VkPhysicalDeviceShaderIntegerDotProductFeatures;
+import org.lwjgl.vulkan.VkPhysicalDeviceShaderIntegerDotProductProperties;
+import org.lwjgl.vulkan.VkPhysicalDeviceShaderSMBuiltinsPropertiesNV;
 import org.lwjgl.vulkan.VkPhysicalDeviceSubgroupProperties;
 import org.lwjgl.vulkan.VkPhysicalDeviceSubgroupSizeControlProperties;
 import org.lwjgl.vulkan.VkPhysicalDeviceVulkan12Features;
@@ -32,7 +38,9 @@ import java.util.Objects;
 import java.util.Set;
 
 /**
- * Probes Vulkan physical device properties, limits, extensions, subgroup capabilities, and memory budgets.
+ * Probes Vulkan physical device properties, limits, extensions, subgroup capabilities, native
+ * SM/CU counts, hardware DP4A support, and memory budgets using pure Vulkan {@code pNext} chains
+ * (zero OpenCL dependency).
  */
 public final class VulkanPhysicalDeviceProber {
 
@@ -41,18 +49,10 @@ public final class VulkanPhysicalDeviceProber {
 
     /**
      * Returns whether {@link VkPhysicalDeviceSubgroupSizeControlProperties} may be chained into
-     * {@code vkGetPhysicalDeviceProperties2} (Spec Section 5.2.5: gated on Vulkan 1.3+ OR
-     * {@code VK_EXT_subgroup_size_control}).
-     *
-     * @param apiVersion packed Vulkan API version
-     * @param extensions supported device extension names
-     * @return {@code true} if safe to query subgroup size control properties
+     * {@code vkGetPhysicalDeviceProperties2} (Vulkan 1.3+ OR {@code VK_EXT_subgroup_size_control}).
      */
     public static boolean shouldQuerySubgroupSizeControl(int apiVersion, Set<String> extensions) {
-        int major = VK10.VK_API_VERSION_MAJOR(apiVersion);
-        int minor = VK10.VK_API_VERSION_MINOR(apiVersion);
-        boolean hasVk13 = major > 1 || (major == 1 && minor >= 3);
-        if (hasVk13) {
+        if (isAtLeastApiVersion(apiVersion, 1, 3)) {
             return true;
         }
         return extensions != null
@@ -60,12 +60,65 @@ public final class VulkanPhysicalDeviceProber {
     }
 
     /**
+     * Returns whether {@link VkPhysicalDeviceShaderSMBuiltinsPropertiesNV} may be chained into
+     * {@code vkGetPhysicalDeviceProperties2} ({@code VK_NV_shader_sm_builtins}).
+     */
+    public static boolean shouldQueryNvShaderSmBuiltins(Set<String> extensions) {
+        return extensions != null
+                && extensions.contains(NVShaderSmBuiltins.VK_NV_SHADER_SM_BUILTINS_EXTENSION_NAME);
+    }
+
+    /**
+     * Returns whether {@link VkPhysicalDeviceShaderCoreBuiltinsPropertiesARM} may be chained into
+     * {@code vkGetPhysicalDeviceProperties2} ({@code VK_ARM_shader_core_builtins}).
+     */
+    public static boolean shouldQueryArmShaderCoreBuiltins(Set<String> extensions) {
+        return extensions != null
+                && extensions.contains(ARMShaderCoreBuiltins.VK_ARM_SHADER_CORE_BUILTINS_EXTENSION_NAME);
+    }
+
+    /**
+     * Returns whether {@link VkPhysicalDeviceShaderIntegerDotProductProperties} / Features may be
+     * chained into {@code vkGetPhysicalDeviceProperties2} / {@code Features2}
+     * (Vulkan 1.3+ OR {@code VK_KHR_shader_integer_dot_product}).
+     */
+    public static boolean shouldQueryIntegerDotProduct(int apiVersion, Set<String> extensions) {
+        if (isAtLeastApiVersion(apiVersion, 1, 3)) {
+            return true;
+        }
+        return extensions != null
+                && extensions.contains(KHRShaderIntegerDotProduct.VK_KHR_SHADER_INTEGER_DOT_PRODUCT_EXTENSION_NAME);
+    }
+
+    /**
+     * Unifies vendor-specific Vulkan SM / CU / shader-core counts into a single compute-unit count.
+     */
+    public static int resolveComputeUnits(int nvSmCount, int amdComputeUnits, int armCoreCount) {
+        if (nvSmCount > 0) {
+            return nvSmCount;
+        }
+        if (amdComputeUnits > 0) {
+            return amdComputeUnits;
+        }
+        return Math.max(0, armCoreCount);
+    }
+
+    /**
+     * Returns {@code true} only when {@code shaderIntegerDotProduct} is supported AND all three
+     * 4x8-bit packed dot-product forms (signed, unsigned, mixed-signedness) are hardware accelerated
+     * (preventing compiler-emulated pseudo-acceleration).
+     */
+    public static boolean resolveHasPackedDp4a(
+            boolean featureEnabled,
+            boolean signedAccel,
+            boolean unsignedAccel,
+            boolean mixedAccel
+    ) {
+        return featureEnabled && signedAccel && unsignedAccel && mixedAccel;
+    }
+
+    /**
      * Returns whether pinning compute pipelines to subgroup size 32 is supported.
-     *
-     * @param minSubgroupSize     minimum supported subgroup size
-     * @param maxSubgroupSize     maximum supported subgroup size
-     * @param subgroupSizeControl whether subgroup size control is enabled
-     * @return {@code true} when {@code minSubgroupSize <= 32 <= maxSubgroupSize}
      */
     public static boolean supportsSubgroupSize32(
             int minSubgroupSize,
@@ -78,21 +131,13 @@ public final class VulkanPhysicalDeviceProber {
     /**
      * Returns whether {@code samplerFilterMinmax} hardware MIN/MAX sampler reduction is supported
      * via Vulkan 1.2 core features or {@code VK_EXT_sampler_filter_minmax}.
-     *
-     * @param apiVersion              packed Vulkan API version
-     * @param extensions              supported device extension names
-     * @param vk12SamplerFilterMinmax {@code VkPhysicalDeviceVulkan12Features.samplerFilterMinmax}
-     * @return {@code true} when hardware MIN/MAX reduction sampling is available
      */
     public static boolean supportsSamplerFilterMinmax(
             int apiVersion,
             Set<String> extensions,
             boolean vk12SamplerFilterMinmax
     ) {
-        int major = VK10.VK_API_VERSION_MAJOR(apiVersion);
-        int minor = VK10.VK_API_VERSION_MINOR(apiVersion);
-        boolean hasVk12 = major > 1 || (major == 1 && minor >= 2);
-        if (hasVk12 && vk12SamplerFilterMinmax) {
+        if (isAtLeastApiVersion(apiVersion, 1, 2) && vk12SamplerFilterMinmax) {
             return true;
         }
         return extensions != null
@@ -100,31 +145,8 @@ public final class VulkanPhysicalDeviceProber {
     }
 
     /**
-     * Returns whether {@code VK_EXT_shader_image_atomic_int64} is usable for an {@code R64_UINT}
-     * storage-image visibility buffer. Mobile TBDR GPUs are excluded (Spec Section 2.8).
-     *
-     * @param extensions              supported device extension names
-     * @param imageInt64AtomicsFeature whether {@code shaderImageInt64Atomics} is enabled
-     * @param archTier                classified GPU architecture tier
-     * @return {@code true} when {@code R64_UINT} image atomics are supported and beneficial
-     */
-    public static boolean supportsShaderImageInt64Atomics(
-            Set<String> extensions,
-            boolean imageInt64AtomicsFeature,
-            GpuArchitectureTier archTier
-    ) {
-        if (archTier == GpuArchitectureTier.TBDR || !imageInt64AtomicsFeature || extensions == null) {
-            return false;
-        }
-        return extensions.contains(EXTShaderImageAtomicInt64.VK_EXT_SHADER_IMAGE_ATOMIC_INT64_EXTENSION_NAME);
-    }
-
-    /**
      * Returns whether {@code VK_FORMAT_R32_SFLOAT} supports {@code VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT}
      * under optimal tiling via {@code vkGetPhysicalDeviceFormatProperties}.
-     *
-     * @param physicalDevice live Vulkan physical device
-     * @return {@code true} if {@code R32_SFLOAT} storage images are supported
      */
     public static boolean supportsR32SfloatStorageImage(VkPhysicalDevice physicalDevice) {
         Objects.requireNonNull(physicalDevice, "physicalDevice");
@@ -144,9 +166,6 @@ public final class VulkanPhysicalDeviceProber {
 
     /**
      * Returns whether the physical device exposes a {@code DEVICE_LOCAL | HOST_VISIBLE} (BAR) memory type.
-     *
-     * @param physicalDevice live Vulkan physical device
-     * @return {@code true} if a BAR memory type is present
      */
     public static boolean hasHostVisibleDeviceLocalBar(VkPhysicalDevice physicalDevice) {
         Objects.requireNonNull(physicalDevice, "physicalDevice");
@@ -165,9 +184,6 @@ public final class VulkanPhysicalDeviceProber {
 
     /**
      * Probes whether {@code samplerFilterMinmax} is supported on a live {@link VkPhysicalDevice}.
-     *
-     * @param physicalDevice live Vulkan physical device
-     * @return {@code true} if {@code samplerFilterMinmax} is supported
      */
     public static boolean probeSamplerFilterMinmax(VkPhysicalDevice physicalDevice) {
         Objects.requireNonNull(physicalDevice, "physicalDevice");
@@ -176,15 +192,12 @@ public final class VulkanPhysicalDeviceProber {
             VK10.vkGetPhysicalDeviceProperties(physicalDevice, baseProps);
             int apiVersion = baseProps.apiVersion();
             Set<String> extensions = queryExtensions(physicalDevice, stack);
-            return querySamplerFilterMinmax(physicalDevice, apiVersion, extensions, stack);
+            return queryDeviceFeatureFlags(physicalDevice, apiVersion, extensions, stack).samplerFilterMinmax;
         }
     }
 
     /**
      * Probes the hardware/driver identity token used to key on-disk {@code VkPipelineCache} blobs.
-     *
-     * @param physicalDevice live Vulkan physical device
-     * @return identity string encoding vendor, device, driver version, and {@code pipelineCacheUUID}
      */
     public static String probePipelineCacheIdentity(VkPhysicalDevice physicalDevice) {
         Objects.requireNonNull(physicalDevice, "physicalDevice");
@@ -208,9 +221,6 @@ public final class VulkanPhysicalDeviceProber {
 
     /**
      * Formats a packed Vulkan API version as {@code major.minor.patch}.
-     *
-     * @param apiVersion packed Vulkan API version
-     * @return formatted version string
      */
     public static String formatApiVersion(int apiVersion) {
         return VK10.VK_API_VERSION_MAJOR(apiVersion)
@@ -219,15 +229,8 @@ public final class VulkanPhysicalDeviceProber {
     }
 
     /**
-     * Probes a live {@link VkPhysicalDevice} for hardware properties and limits.
-     *
-     * @param physicalDevice           live Vulkan physical device
-     * @param shaderInt64              enabled {@code shaderInt64} flag
-     * @param shaderBufferInt64Atomics enabled {@code shaderBufferInt64Atomics} flag
-     * @param shaderSharedInt64Atomics enabled {@code shaderSharedInt64Atomics} flag
-     * @param bindlessTextures         enabled bindless texture flag
-     * @param subgroupSizeControl      enabled subgroup size control flag
-     * @return immutable probed device info
+     * Probes a live {@link VkPhysicalDevice} for hardware properties, native SM/CU counts, DP4A
+     * acceleration, and limits.
      */
     public static VulkanPhysicalDeviceInfo probe(
             VkPhysicalDevice physicalDevice,
@@ -251,62 +254,82 @@ public final class VulkanPhysicalDeviceProber {
             int maxWorkGroupInvocations = baseProps.limits().maxComputeWorkGroupInvocations();
 
             Set<String> extensions = queryExtensions(physicalDevice, stack);
-            boolean hasVk11 = VK10.VK_API_VERSION_MAJOR(apiVersion) > 1
-                    || (VK10.VK_API_VERSION_MAJOR(apiVersion) == 1
-                            && VK10.VK_API_VERSION_MINOR(apiVersion) >= 1);
+            boolean hasVk11 = isAtLeastApiVersion(apiVersion, 1, 1);
 
             int subgroupSize = 32;
             int minSubgroupSize = 0;
             int maxSubgroupSize = 0;
+            int nvSmCount = 0;
             int amdComputeUnits = 0;
+            int armCoreCount = 0;
+            int shaderWarpsPerSM = 0;
+            boolean dp4aSignedAccel = false;
+            boolean dp4aUnsignedAccel = false;
+            boolean dp4aMixedAccel = false;
             byte[] uuid = null;
             byte[] luid = null;
             PciBusInfo pciBusInfo = null;
 
             if (hasVk11) {
-                VkPhysicalDeviceProperties2 props2 = VkPhysicalDeviceProperties2.calloc(stack)
-                        .sType$Default();
-                VkPhysicalDeviceIDProperties idProps = VkPhysicalDeviceIDProperties.calloc(stack)
-                        .sType$Default();
-                VkPhysicalDeviceSubgroupProperties subgroupProps = VkPhysicalDeviceSubgroupProperties.calloc(stack)
-                        .sType$Default();
+                VkPhysicalDeviceProperties2 props2 = VkPhysicalDeviceProperties2.calloc(stack).sType$Default();
+                VkPhysicalDeviceIDProperties idProps = VkPhysicalDeviceIDProperties.calloc(stack).sType$Default();
+                VkPhysicalDeviceSubgroupProperties subgroupProps =
+                        VkPhysicalDeviceSubgroupProperties.calloc(stack).sType$Default();
 
-                props2.pNext(idProps.address());
-                idProps.pNext(subgroupProps.address());
-                long tailAddr = subgroupProps.address();
+                // Build pNext chain in reverse prepending onto props2 so optional extensions compose cleanly.
+                long head = 0L;
 
-                VkPhysicalDevicePCIBusInfoPropertiesEXT pciProps = null;
-                if (extensions.contains(EXTPciBusInfo.VK_EXT_PCI_BUS_INFO_EXTENSION_NAME)) {
-                    pciProps = VkPhysicalDevicePCIBusInfoPropertiesEXT.calloc(stack).sType$Default();
-                    subgroupProps.pNext(pciProps.address());
-                    tailAddr = pciProps.address();
+                VkPhysicalDeviceShaderIntegerDotProductProperties dotProps = null;
+                if (shouldQueryIntegerDotProduct(apiVersion, extensions)) {
+                    dotProps = VkPhysicalDeviceShaderIntegerDotProductProperties.calloc(stack)
+                            .sType$Default()
+                            .pNext(head);
+                    head = dotProps.address();
                 }
 
-                VkPhysicalDeviceSubgroupSizeControlProperties sscProps = null;
-                if (shouldQuerySubgroupSizeControl(apiVersion, extensions)) {
-                    sscProps = VkPhysicalDeviceSubgroupSizeControlProperties.calloc(stack).sType$Default();
-                    if (pciProps != null) {
-                        pciProps.pNext(sscProps.address());
-                    } else {
-                        subgroupProps.pNext(sscProps.address());
-                    }
-                    tailAddr = sscProps.address();
+                VkPhysicalDeviceShaderCoreBuiltinsPropertiesARM armProps = null;
+                if (shouldQueryArmShaderCoreBuiltins(extensions)) {
+                    armProps = VkPhysicalDeviceShaderCoreBuiltinsPropertiesARM.calloc(stack)
+                            .sType$Default()
+                            .pNext(head);
+                    head = armProps.address();
+                }
+
+                VkPhysicalDeviceShaderSMBuiltinsPropertiesNV nvProps = null;
+                if (shouldQueryNvShaderSmBuiltins(extensions)) {
+                    nvProps = VkPhysicalDeviceShaderSMBuiltinsPropertiesNV.calloc(stack)
+                            .sType$Default()
+                            .pNext(head);
+                    head = nvProps.address();
                 }
 
                 VkPhysicalDeviceShaderCorePropertiesAMD amdProps = null;
                 if (extensions.contains(AMDShaderCoreProperties.VK_AMD_SHADER_CORE_PROPERTIES_EXTENSION_NAME)) {
-                    amdProps = VkPhysicalDeviceShaderCorePropertiesAMD.calloc(stack).sType$Default();
-                    if (sscProps != null) {
-                        sscProps.pNext(amdProps.address());
-                    } else if (pciProps != null) {
-                        pciProps.pNext(amdProps.address());
-                    } else {
-                        subgroupProps.pNext(amdProps.address());
-                    }
+                    amdProps = VkPhysicalDeviceShaderCorePropertiesAMD.calloc(stack)
+                            .sType$Default()
+                            .pNext(head);
+                    head = amdProps.address();
                 }
-                if (tailAddr == 0L) {
-                    throw new IllegalStateException("Unexpected null pNext chain");
+
+                VkPhysicalDeviceSubgroupSizeControlProperties sscProps = null;
+                if (shouldQuerySubgroupSizeControl(apiVersion, extensions)) {
+                    sscProps = VkPhysicalDeviceSubgroupSizeControlProperties.calloc(stack)
+                            .sType$Default()
+                            .pNext(head);
+                    head = sscProps.address();
                 }
+
+                VkPhysicalDevicePCIBusInfoPropertiesEXT pciProps = null;
+                if (extensions.contains(EXTPciBusInfo.VK_EXT_PCI_BUS_INFO_EXTENSION_NAME)) {
+                    pciProps = VkPhysicalDevicePCIBusInfoPropertiesEXT.calloc(stack)
+                            .sType$Default()
+                            .pNext(head);
+                    head = pciProps.address();
+                }
+
+                subgroupProps.pNext(head);
+                idProps.pNext(subgroupProps.address());
+                props2.pNext(idProps.address());
 
                 VK11.vkGetPhysicalDeviceProperties2(physicalDevice, props2);
                 subgroupSize = subgroupProps.subgroupSize();
@@ -331,16 +354,30 @@ public final class VulkanPhysicalDeviceProber {
                             * amdProps.shaderArraysPerEngineCount()
                             * amdProps.computeUnitsPerShaderArray();
                 }
+                if (nvProps != null) {
+                    nvSmCount = nvProps.shaderSMCount();
+                    shaderWarpsPerSM = nvProps.shaderWarpsPerSM();
+                }
+                if (armProps != null) {
+                    armCoreCount = armProps.shaderCoreCount();
+                    if (shaderWarpsPerSM == 0) {
+                        shaderWarpsPerSM = armProps.shaderWarpsPerCore();
+                    }
+                }
+                if (dotProps != null) {
+                    dp4aSignedAccel = dotProps.integerDotProduct4x8BitPackedSignedAccelerated();
+                    dp4aUnsignedAccel = dotProps.integerDotProduct4x8BitPackedUnsignedAccelerated();
+                    dp4aMixedAccel = dotProps.integerDotProduct4x8BitPackedMixedSignednessAccelerated();
+                }
             }
 
             long dedicatedVram = queryDedicatedVramBytes(physicalDevice, hasVk11, extensions, stack);
-            boolean[] vk12Flags = queryVk12Flags(physicalDevice, apiVersion, extensions, stack);
-            boolean samplerFilterMinmax = vk12Flags[0];
-            boolean shaderFloat16 = vk12Flags[1];
-            boolean texBC = vk12Flags[2];
-            boolean texAstc = vk12Flags[3];
-            boolean texEtc2 = vk12Flags[4];
+            ProbedFeatureFlags flags = queryDeviceFeatureFlags(physicalDevice, apiVersion, extensions, stack);
+            boolean hasPackedDp4a = resolveHasPackedDp4a(
+                    flags.shaderIntegerDotProduct, dp4aSignedAccel, dp4aUnsignedAccel, dp4aMixedAccel);
+            int computeUnits = resolveComputeUnits(nvSmCount, amdComputeUnits, armCoreCount);
             boolean r32SfloatStorageImage = supportsR32SfloatStorageImage(physicalDevice);
+
             return new VulkanPhysicalDeviceInfo(
                     deviceName,
                     vendorId,
@@ -352,7 +389,8 @@ public final class VulkanPhysicalDeviceProber {
                     subgroupSize,
                     minSubgroupSize,
                     maxSubgroupSize,
-                    amdComputeUnits,
+                    computeUnits,
+                    shaderWarpsPerSM,
                     dedicatedVram,
                     uuid,
                     luid,
@@ -363,59 +401,79 @@ public final class VulkanPhysicalDeviceProber {
                     shaderSharedInt64Atomics,
                     bindlessTextures,
                     subgroupSizeControl,
-                    samplerFilterMinmax,
-                    shaderFloat16,
+                    flags.samplerFilterMinmax,
+                    flags.shaderFloat16,
+                    hasPackedDp4a,
                     r32SfloatStorageImage,
-                    texBC,
-                    texAstc,
-                    texEtc2
+                    flags.textureCompressionBC,
+                    flags.textureCompressionASTC_LDR,
+                    flags.textureCompressionETC2
             );
         }
     }
 
-    private static boolean querySamplerFilterMinmax(
-            VkPhysicalDevice physicalDevice,
-            int apiVersion,
-            Set<String> extensions,
-            MemoryStack stack
+    private record ProbedFeatureFlags(
+            boolean samplerFilterMinmax,
+            boolean shaderFloat16,
+            boolean shaderIntegerDotProduct,
+            boolean textureCompressionBC,
+            boolean textureCompressionASTC_LDR,
+            boolean textureCompressionETC2
     ) {
-        return queryVk12Flags(physicalDevice, apiVersion, extensions, stack)[0];
     }
 
-    private static boolean[] queryVk12Flags(
+    private static ProbedFeatureFlags queryDeviceFeatureFlags(
             VkPhysicalDevice physicalDevice,
             int apiVersion,
             Set<String> extensions,
             MemoryStack stack
     ) {
-        int major = VK10.VK_API_VERSION_MAJOR(apiVersion);
-        int minor = VK10.VK_API_VERSION_MINOR(apiVersion);
-        boolean hasVk12 = major > 1 || (major == 1 && minor >= 2);
+        boolean hasVk12 = isAtLeastApiVersion(apiVersion, 1, 2);
         boolean vk12Minmax = false;
         boolean shaderFloat16 = false;
+        boolean integerDotProduct = false;
         boolean texBC = false;
         boolean texAstc = false;
         boolean texEtc2 = false;
         if (hasVk12) {
+            long head = 0L;
+            VkPhysicalDeviceShaderIntegerDotProductFeatures dotFeatures = null;
+            if (shouldQueryIntegerDotProduct(apiVersion, extensions)) {
+                dotFeatures = VkPhysicalDeviceShaderIntegerDotProductFeatures.calloc(stack)
+                        .sType$Default()
+                        .pNext(head);
+                head = dotFeatures.address();
+            }
             VkPhysicalDeviceVulkan12Features vk12Features = VkPhysicalDeviceVulkan12Features.calloc(stack)
-                    .sType$Default();
+                    .sType$Default()
+                    .pNext(head);
             VkPhysicalDeviceFeatures2 features2 = VkPhysicalDeviceFeatures2.calloc(stack)
                     .sType$Default()
                     .pNext(vk12Features.address());
             VK11.vkGetPhysicalDeviceFeatures2(physicalDevice, features2);
             vk12Minmax = vk12Features.samplerFilterMinmax();
             shaderFloat16 = vk12Features.shaderFloat16();
+            if (dotFeatures != null) {
+                integerDotProduct = dotFeatures.shaderIntegerDotProduct();
+            }
             texBC = features2.features().textureCompressionBC();
             texAstc = features2.features().textureCompressionASTC_LDR();
             texEtc2 = features2.features().textureCompressionETC2();
         }
-        return new boolean[] {
+        return new ProbedFeatureFlags(
                 supportsSamplerFilterMinmax(apiVersion, extensions, vk12Minmax),
                 shaderFloat16,
+                integerDotProduct,
                 texBC,
                 texAstc,
                 texEtc2
-        };
+        );
+    }
+
+    private static boolean isAtLeastApiVersion(int apiVersion, int reqMajor, int reqMinor) {
+        int major = VK10.VK_API_VERSION_MAJOR(apiVersion);
+        int minor = VK10.VK_API_VERSION_MINOR(apiVersion);
+        return major > reqMajor || (major == reqMajor && minor >= reqMinor);
     }
 
     private static Set<String> queryExtensions(VkPhysicalDevice physicalDevice, MemoryStack stack) {

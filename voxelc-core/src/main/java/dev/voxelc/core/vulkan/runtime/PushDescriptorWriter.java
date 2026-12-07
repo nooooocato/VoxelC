@@ -38,10 +38,10 @@ public final class PushDescriptorWriter {
     /** Thread-local scratch arrays for Set 1 push descriptors and per-sampler layouts. */
     public static final class DescriptorScratch {
         final long[] ssbos = new long[20];
-        final long[] samplerViews = new long[4];
-        final long[] samplers = new long[4];
-        final int[] samplerLayouts = new int[4];
-        final long[] storageImages = new long[8];
+        final long[] samplerViews = new long[16];
+        final long[] samplers = new long[16];
+        final int[] samplerLayouts = new int[16];
+        final long[] storageImages = new long[16];
         int ssboCount;
         int samplerCount;
         int storageImgCount;

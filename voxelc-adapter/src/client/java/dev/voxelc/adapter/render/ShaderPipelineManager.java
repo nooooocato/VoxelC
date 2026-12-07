@@ -81,7 +81,6 @@ public final class ShaderPipelineManager implements AutoCloseable {
     private volatile boolean reloadInFlight;
     private volatile boolean reloadWasSeamless;
     private volatile String pipelineCacheKey;
-    private volatile boolean compiledWithSharedInt64Atomics;
     private final AtomicInteger shaderRecompileCount = new AtomicInteger();
     private final AtomicInteger reloadAttemptCount = new AtomicInteger();
     private volatile boolean closed;
@@ -133,51 +132,37 @@ public final class ShaderPipelineManager implements AutoCloseable {
 
     static Map<String, String> buildComputeCompileMacros(
             HardwareSnapshot hw,
-            boolean useSharedInt64Atomics,
             boolean enableCutoutAlphaMask
     ) {
-        return buildComputeCompileMacros(hw, useSharedInt64Atomics, enableCutoutAlphaMask, false, false);
-    }
-
-    static Map<String, String> buildComputeCompileMacros(
-            HardwareSnapshot hw,
-            boolean useSharedInt64Atomics,
-            boolean enableCutoutAlphaMask,
-            boolean useSamplerFilterMinmax,
-            boolean useFastHalf
-    ) {
-        return ComputePipelineCompilePlan.buildComputeMacros(hw, useSharedInt64Atomics);
+        return ComputePipelineCompilePlan.buildComputeMacros(hw);
     }
 
     static CompiledPipelineBundle compileAllShaders(
             Supplier<ShaderCompilerBackend> compilerFactory,
-            LongSupplier nanoTimeSupplier,
-            boolean useSharedInt64Atomics) {
+            LongSupplier nanoTimeSupplier) {
         return compileAllShaders(
-                compilerFactory, nanoTimeSupplier, HardwareSnapshot.UNKNOWN, useSharedInt64Atomics, true);
+                compilerFactory, nanoTimeSupplier, HardwareSnapshot.UNKNOWN, true);
     }
 
     static CompiledPipelineBundle compileAllShaders(
             Supplier<ShaderCompilerBackend> compilerFactory,
             LongSupplier nanoTimeSupplier,
             HardwareSnapshot hardwareSnapshot,
-            boolean useSharedInt64Atomics,
             boolean enableCutoutAlphaMask) {
         return compileAllShaders(
                 compilerFactory, nanoTimeSupplier, hardwareSnapshot,
-                useSharedInt64Atomics, enableCutoutAlphaMask, false, false);
+                enableCutoutAlphaMask, false, false);
     }
 
     static CompiledPipelineBundle compileAllShaders(
             Supplier<ShaderCompilerBackend> compilerFactory,
             LongSupplier nanoTimeSupplier,
             HardwareSnapshot hardwareSnapshot,
-            boolean useSharedInt64Atomics,
             boolean enableCutoutAlphaMask,
             boolean useSamplerFilterMinmax,
             boolean useFastHalf) {
-        BackendProfile fallbackProfile = useFastHalf
-                ? BackendProfile.TBDR_LOW_BANDWIDTH
+        BackendProfile fallbackProfile = (useSamplerFilterMinmax && useFastHalf)
+                ? BackendProfile.IMR_SSBO_MODERN_FP16
                 : (useSamplerFilterMinmax ? BackendProfile.IMR_SSBO_MINMAX : BackendProfile.BASELINE_SSBO);
         HardwareSnapshot effectiveHw = (useSamplerFilterMinmax
                 && hardwareSnapshot != null
@@ -196,21 +181,19 @@ public final class ShaderPipelineManager implements AutoCloseable {
                 : hardwareSnapshot;
         return compileAllShaders(
                 compilerFactory, nanoTimeSupplier, effectiveHw,
-                useSharedInt64Atomics, enableCutoutAlphaMask, fallbackProfile);
+                enableCutoutAlphaMask, fallbackProfile);
     }
 
     static CompiledPipelineBundle compileAllShaders(
             Supplier<ShaderCompilerBackend> compilerFactory,
             LongSupplier nanoTimeSupplier,
             HardwareSnapshot hardwareSnapshot,
-            boolean useSharedInt64Atomics,
             boolean enableCutoutAlphaMask,
             BackendProfile requestedProfile) {
         return compileAllShaders(
                 compilerFactory,
                 nanoTimeSupplier,
                 hardwareSnapshot,
-                useSharedInt64Atomics,
                 enableCutoutAlphaMask,
                 requestedProfile,
                 MicroLodGsonLoader.defaultTable());
@@ -220,7 +203,6 @@ public final class ShaderPipelineManager implements AutoCloseable {
             Supplier<ShaderCompilerBackend> compilerFactory,
             LongSupplier nanoTimeSupplier,
             HardwareSnapshot hardwareSnapshot,
-            boolean useSharedInt64Atomics,
             boolean enableCutoutAlphaMask,
             BackendProfile requestedProfile,
             CompiledLodTable lodTable) {
@@ -228,7 +210,6 @@ public final class ShaderPipelineManager implements AutoCloseable {
         ComputePipelineCompilePlan plan = ComputePipelineCompilePlan.resolve(
                 hardwareSnapshot,
                 requestedProfile,
-                useSharedInt64Atomics,
                 enableCutoutAlphaMask,
                 false,
                 DiagnosticsSpi.isAgentAttached());
@@ -311,7 +292,6 @@ public final class ShaderPipelineManager implements AutoCloseable {
     }
 
     CompletableFuture<Void> triggerAsyncShaderCompile(
-            boolean useSharedInt64,
             Supplier<CompileRequestContext> contextSupplier) {
         if (closed) {
             return CompletableFuture.completedFuture(null);
@@ -324,18 +304,16 @@ public final class ShaderPipelineManager implements AutoCloseable {
             pipelineState = PipelineState.COMPILING_SHADERS;
         }
         reloadWasSeamless = keepReadyDuringReload;
-        compiledWithSharedInt64Atomics = useSharedInt64;
         reloadInFlight = true;
         reloadTracker.onCompileStarted();
         LOGGER.info(
-                "VoxelC starting async Slang shader compilation ({} compute passes + resolve.slang, USE_SHARED_INT64_ATOMICS={}, seamless={}).",
+                "VoxelC starting async Slang shader compilation ({} compute passes + resolve.slang, seamless={}).",
                 ComputePassId.PASS_COUNT,
-                useSharedInt64 ? 1 : 0,
                 keepReadyDuringReload
         );
 
         return hotReloadBridge.requestReload(
-                () -> compileAndPrebuild(useSharedInt64, contextSupplier.get()),
+                () -> compileAndPrebuild(contextSupplier.get()),
                 keepReadyDuringReload);
     }
 
@@ -449,14 +427,11 @@ public final class ShaderPipelineManager implements AutoCloseable {
         }
     }
 
-    private CompiledPipelineBundle compileAndPrebuild(
-            boolean useSharedInt64Atomics,
-            CompileRequestContext ctx) {
+    private CompiledPipelineBundle compileAndPrebuild(CompileRequestContext ctx) {
         CompiledPipelineBundle bundle = compileAllShaders(
                 compilerFactory,
                 nanoTimeSupplier,
                 ctx.hardwareSnapshot(),
-                useSharedInt64Atomics,
                 true,
                 ctx.backendProfile(),
                 lodTableSupplier.get());
@@ -547,10 +522,6 @@ public final class ShaderPipelineManager implements AutoCloseable {
 
     int reloadAttemptCount() {
         return reloadAttemptCount.get();
-    }
-
-    boolean compiledWithSharedInt64Atomics() {
-        return compiledWithSharedInt64Atomics;
     }
 
     /** Returns whether an asynchronous shader compilation or hot-reload is currently in flight. */

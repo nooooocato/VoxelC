@@ -88,9 +88,6 @@ public final class VmaBufferFactory {
         specs.put(ArenaPoolId.SECTION_META,
                 new PoolSpec(ArenaPoolId.SECTION_META,
                         (long) maxSections * SectionMetaLayout.BYTE_SIZE, STORAGE_USAGE_FLAGS));
-        specs.put(ArenaPoolId.OCCUPANCY_BITMAP,
-                new PoolSpec(ArenaPoolId.OCCUPANCY_BITMAP,
-                        (long) maxSections * SectionMetaLayout.OCCUPANCY_BYTES_PER_SECTION, STORAGE_USAGE_FLAGS));
         specs.put(ArenaPoolId.LIGHT_GRID,
                 new PoolSpec(ArenaPoolId.LIGHT_GRID,
                         (long) maxSections * SectionMetaLayout.LIGHT_GRID_BYTES_PER_SECTION, STORAGE_USAGE_FLAGS));

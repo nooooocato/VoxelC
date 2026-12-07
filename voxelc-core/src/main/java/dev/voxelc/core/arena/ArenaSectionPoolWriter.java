@@ -32,8 +32,6 @@ final class ArenaSectionPoolWriter {
             int generalQuadCount,
             ByteBuffer generalQuads,
             ByteBuffer generalLodSidecars,
-            boolean occupancyBitmapEnabled,
-            ByteBuffer occupancy,
             ByteBuffer lightGrid,
             ByteBuffer biomePalette,
             boolean hasTranslucent,
@@ -49,9 +47,6 @@ final class ArenaSectionPoolWriter {
                 backend.writePool(ArenaPoolId.STATIC_GENERAL_LOD_SIDECAR,
                         (long) generalOffset * StaticGeneralLodSidecarLayout.BYTE_SIZE, generalLodSidecars);
             }
-        }
-        if (occupancyBitmapEnabled) {
-            writeSectionAux(ArenaPoolId.OCCUPANCY_BITMAP, sectionSlot, occupancy);
         }
         writeSectionAux(ArenaPoolId.LIGHT_GRID, sectionSlot, lightGrid);
         writeSectionAux(ArenaPoolId.BIOME_PALETTE, sectionSlot, biomePalette);
@@ -69,7 +64,7 @@ final class ArenaSectionPoolWriter {
                 key.sx(), key.sy(), key.sz(),
                 voxelOffset, voxelQuadCount,
                 generalOffset, generalQuadCount,
-                sectionSlot * SectionMetaLayout.OCCUPANCY_WORDS_PER_SECTION,
+                0,
                 SectionMetaLayout.packLodAndFlags(
                         0, true, hasTranslucent, safeBounds.valid(), safeHints.uniformLight()),
                 sectionSlot,

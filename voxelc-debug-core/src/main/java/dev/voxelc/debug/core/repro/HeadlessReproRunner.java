@@ -249,7 +249,6 @@ public final class HeadlessReproRunner {
         ByteBuffer scBuf = ByteBuffer.allocate(Math.max(1, totalGq) * StaticGeneralLodSidecarLayout.BYTE_SIZE).order(ByteOrder.LITTLE_ENDIAN);
         ByteBuffer lgBuf = ByteBuffer.allocate(secCount * SectionMetaLayout.LIGHT_GRID_BYTES_PER_SECTION).order(ByteOrder.LITTLE_ENDIAN);
         ByteBuffer bpBuf = ByteBuffer.allocate(secCount * SectionMetaLayout.BIOME_PALETTE_BYTES_PER_SECTION).order(ByteOrder.LITTLE_ENDIAN);
-        ByteBuffer occBuf = ByteBuffer.allocate(secCount * SectionMetaLayout.OCCUPANCY_BYTES_PER_SECTION).order(ByteOrder.LITTLE_ENDIAN);
 
         int vqCursor = 0;
         int gqCursor = 0;
@@ -287,7 +286,7 @@ public final class HeadlessReproRunner {
                     s.sectionX(), s.sectionY(), s.sectionZ(),
                     vqOff, s.voxelQuads().size(),
                     gqOff, s.generalQuads().size(),
-                    slot * SectionMetaLayout.OCCUPANCY_WORDS_PER_SECTION,
+                    0,
                     flags, slot,
                     s.stream1BoundsLow(), s.stream1BoundsHigh(),
                     0, 0, 0, 0);
@@ -317,7 +316,6 @@ public final class HeadlessReproRunner {
         allocateAndStage(rt, ArenaPoolId.STATIC_GENERAL_LOD_SIDECAR, scBuf, usage);
         allocateAndStage(rt, ArenaPoolId.LIGHT_GRID, lgBuf, usage);
         allocateAndStage(rt, ArenaPoolId.BIOME_PALETTE, bpBuf, usage);
-        allocateAndStage(rt, ArenaPoolId.OCCUPANCY_BITMAP, occBuf, usage);
         allocateAndStage(rt, ArenaPoolId.MATERIAL_TABLE, matBuf, usage);
         allocateAndStage(rt, ArenaPoolId.MATERIAL_VARIANTS, varBuf, usage);
         allocateAndStage(rt, ArenaPoolId.CUTOUT_ALPHA_MASK, maskBuf, usage);

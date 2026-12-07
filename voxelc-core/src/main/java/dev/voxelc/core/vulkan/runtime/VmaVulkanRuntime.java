@@ -98,6 +98,7 @@ public final class VmaVulkanRuntime implements ArenaPoolBackend, AutoCloseable {
     private boolean viewportImagesInitialized;
     private GpuImage fallbackSampledImage;
     private boolean fallbackSampledImageInitialized;
+    private GpuBuffer fallbackStorageBuffer;
     private boolean closed;
 
     /** Creates a {@link VmaVulkanRuntime} backed by the given LWJGL {@link VkDevice}. */
@@ -304,6 +305,17 @@ public final class VmaVulkanRuntime implements ArenaPoolBackend, AutoCloseable {
     /** Marks viewport image layouts as initialized to {@code GENERAL}. */
     public void markViewportImagesInitialized() {
         this.viewportImagesInitialized = true;
+    }
+
+    /** Lazily allocates a 64-byte zero-cost fallback SSBO for reserved Set 0 slot 9 until P4 Phase 4. */
+    GpuBuffer fallbackStorageBuffer() {
+        ensureOpen();
+        if (fallbackStorageBuffer == null) {
+            fallbackStorageBuffer = createDeviceBuffer(
+                    64L,
+                    VK10.VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK10.VK_BUFFER_USAGE_TRANSFER_DST_BIT);
+        }
+        return fallbackStorageBuffer;
     }
 
     /** Lazily allocates a 1x1 {@code VK_FORMAT_R8G8B8A8_UNORM} fallback sampled image for missing external textures. */
@@ -702,6 +714,10 @@ public final class VmaVulkanRuntime implements ArenaPoolBackend, AutoCloseable {
             destroyImage(fallbackSampledImage);
             fallbackSampledImage = null;
             fallbackSampledImageInitialized = false;
+        }
+        if (fallbackStorageBuffer != null) {
+            destroyBuffer(fallbackStorageBuffer);
+            fallbackStorageBuffer = null;
         }
     }
 

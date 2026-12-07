@@ -115,7 +115,6 @@ final class SectionUploadControllerTest {
                 dev.voxelc.adapter.world.BackgroundSectionPacker.pack(ext);
         assertEquals(6 * QuadData.BYTE_SIZE, packed.voxelQuads().length);
         assertEquals(GeneralQuadLayout.BYTE_SIZE, packed.generalQuads().length);
-        assertEquals(VoxelCoords.OCCUPANCY_WORDS * Long.BYTES, packed.occupancy().length);
         assertEquals((byte) 0xAB, packed.lightGrid()[5]);
         assertEquals(3 * Integer.BYTES, packed.biomePaletteBytes());
         ByteBuffer paletteBuf = ByteBuffer.wrap(packed.biomePalette()).order(ByteOrder.LITTLE_ENDIAN);
@@ -159,7 +158,6 @@ final class SectionUploadControllerTest {
                         new VmaRegionArena.SectionKey(0, 1, 2), 1L, _ -> true, _ -> 0)
                 .voxelQuads(quads, 9)
                 .generalQuads(empty, null, 0)
-                .occupancy(empty)
                 .lightGrid(lightBuf)
                 .biomePalette(empty)
                 .visibilityMask(SectionVisibilityBuilder.ALL_VISIBLE)
@@ -186,7 +184,6 @@ final class SectionUploadControllerTest {
                         new VmaRegionArena.SectionKey(1, 1, 2), 2L, _ -> true, _ -> 0)
                 .voxelQuads(quads, 9)
                 .generalQuads(empty, null, 0)
-                .occupancy(empty)
                 .lightGrid(ByteBuffer.wrap(uniformLight).order(ByteOrder.LITTLE_ENDIAN))
                 .biomePalette(empty)
                 .visibilityMask(SectionVisibilityBuilder.ALL_VISIBLE)

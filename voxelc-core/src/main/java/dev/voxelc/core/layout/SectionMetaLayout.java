@@ -42,10 +42,6 @@ public final class SectionMetaLayout {
     /** Offset of {@code uniformLightAndReserved} (4B: {@code [7:0]} uniform light, {@code [31:8]} reserved). */
     public static final int OFFSET_UNIFORM_LIGHT_AND_RESERVED = 60;
 
-    /** Reserved {@code OccupancyBitmap} uint64 word count per section. */
-    public static final int OCCUPANCY_WORDS_PER_SECTION = 64;
-    /** Reserved {@code OccupancyBitmap} byte size per section (512B). */
-    public static final int OCCUPANCY_BYTES_PER_SECTION = 512;
     /** Per-section padded 18x18x18 {@code LightGrid} byte size (5,832B). */
     public static final int LIGHT_GRID_BYTES_PER_SECTION = 5_832;
     /** Per-section 256-entry ARGB {@code BiomePalette} byte size (1,024B). */

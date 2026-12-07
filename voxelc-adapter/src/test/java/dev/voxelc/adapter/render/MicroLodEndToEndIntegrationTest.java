@@ -86,7 +86,6 @@ final class MicroLodEndToEndIntegrationTest {
                 System::nanoTime,
                 HardwareSnapshot.UNKNOWN,
                 true,
-                true,
                 BackendProfile.BASELINE_SSBO,
                 customTable);
         try {

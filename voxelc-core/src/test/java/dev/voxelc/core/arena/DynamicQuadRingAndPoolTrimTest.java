@@ -57,42 +57,22 @@ final class DynamicQuadRingAndPoolTrimTest {
     }
 
     @Test
-    void occupancyBitmapUploadIsSkippedUnlessEnabled() {
+    void vmaRegionArenaAllocatesZeroDeadOccupancyPoolAndWritesZeroReservedOffset() {
         RecordingArenaPoolBackend backend = new RecordingArenaPoolBackend();
         VmaRegionArena arena = new VmaRegionArena(backend, 64, 16);
-        assertFalse(arena.isOccupancyBitmapEnabled(), "OCCUPANCY_BITMAP must default to gated off");
+        assertEquals(10, backend.allocatedSizes().size(),
+                "Dead OCCUPANCY_BITMAP pool must not be allocated (10 active pools only)");
 
-        ByteBuffer occupancy = ByteBuffer.allocate(64).order(ByteOrder.LITTLE_ENDIAN);
         ByteBuffer lightGrid = ByteBuffer.allocate(2048).order(ByteOrder.LITTLE_ENDIAN);
         ByteBuffer biome = ByteBuffer.allocate(16).order(ByteOrder.LITTLE_ENDIAN);
-
         arena.uploadSection(SectionUploadPayload.builder(
                         new VmaRegionArena.SectionKey(0, 0, 0), 1L, _ -> true, _ -> 0)
                 .voxelQuads(ByteBuffer.allocate(0), 0)
                 .generalQuads(ByteBuffer.allocate(0), null, 0)
-                .occupancy(occupancy)
                 .lightGrid(lightGrid)
                 .biomePalette(biome)
                 .build());
-
-        boolean wroteOccupancyWhenOff = backend.writes().stream()
-                .anyMatch(w -> w.pool() == ArenaPoolId.OCCUPANCY_BITMAP);
-        assertFalse(wroteOccupancyWhenOff, "OCCUPANCY_BITMAP must not be uploaded when gated off");
-
-        arena.setOccupancyBitmapEnabled(true);
-        assertTrue(arena.isOccupancyBitmapEnabled());
-        arena.uploadSection(SectionUploadPayload.builder(
-                        new VmaRegionArena.SectionKey(1, 0, 0), 2L, _ -> true, _ -> 0)
-                .voxelQuads(ByteBuffer.allocate(0), 0)
-                .generalQuads(ByteBuffer.allocate(0), null, 0)
-                .occupancy(occupancy.duplicate())
-                .lightGrid(lightGrid.duplicate())
-                .biomePalette(biome.duplicate())
-                .build());
-
-        boolean wroteOccupancyWhenOn = backend.writes().stream()
-                .anyMatch(w -> w.pool() == ArenaPoolId.OCCUPANCY_BITMAP);
-        assertTrue(wroteOccupancyWhenOn, "OCCUPANCY_BITMAP must upload once enabled");
+        assertEquals(0, backend.poolBuffer(ArenaPoolId.SECTION_META).getInt(28));
     }
 
     @Test

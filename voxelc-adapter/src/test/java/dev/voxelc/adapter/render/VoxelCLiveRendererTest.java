@@ -152,12 +152,11 @@ final class VoxelCLiveRendererTest {
                 () -> recordingBackend,
                 System::nanoTime,
                 snapshot,
-                false,
                 true,
-                false,
+                true,
                 true);
 
-        assertEquals(BackendProfile.TBDR_LOW_BANDWIDTH, bundle.backendProfile());
+        assertEquals(BackendProfile.IMR_SSBO_MODERN_FP16, bundle.backendProfile());
         assertEquals(384, bundle.specializationConstants().heavyTileChunkQuads());
         assertTrue(bundle.specializationConstants().enableCutoutAlphaMask());
         assertTrue(capturedRequests.stream()

@@ -3,7 +3,7 @@ package dev.voxelc.adapter.render;
 import dev.voxelc.adapter.dynamic.DynamicCollectionController;
 import dev.voxelc.adapter.world.FluidQuadExtractor;
 import dev.voxelc.adapter.world.SubchunkExtractor;
-import dev.voxelc.api.host.HostModelPort.DynamicCategory;
+import dev.voxelc.adapter.dynamic.DynamicCategory;
 import dev.voxelc.core.arena.ArenaPoolBackend;
 import dev.voxelc.core.arena.ArenaPoolId;
 import dev.voxelc.core.layout.CutoutAlphaMaskLayout;

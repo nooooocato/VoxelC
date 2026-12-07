@@ -1,0 +1,6 @@
+{
+  "fastHalfEnabled": false,
+  "maxFusedShadingVgprs": 64,
+  "defaultComputeUnits": 15,
+  "hasHardwareRtOrTensor": false
+}

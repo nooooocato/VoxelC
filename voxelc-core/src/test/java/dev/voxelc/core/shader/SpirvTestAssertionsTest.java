@@ -58,6 +58,38 @@ final class SpirvTestAssertionsTest {
         assertThrows(AssertionFailedError.class, () -> SpirvTestAssertions.assertValidSpirv(badMagic));
     }
 
+    @Test
+    void classifiesUniformBufferAndRejectsBareSampledImage() {
+        byte[] ubo = buildSyntheticSpirv(
+                0x00010500,
+                new int[][]{
+                        { (3 << 16) | 71, 10, 2 },           // OpDecorate %10 Block
+                        { (4 << 16) | 71, 12, 34, 0 },       // OpDecorate %12 DescriptorSet 0
+                        { (4 << 16) | 71, 12, 33, 0 },       // OpDecorate %12 Binding 0
+                        { (2 << 16) | 30, 10 },              // OpTypeStruct %10
+                        { (4 << 16) | 32, 11, 2, 10 },       // OpTypePointer %11 Uniform(2) %10
+                        { (4 << 16) | 59, 11, 12, 2 }        // OpVariable %11 %12 Uniform(2)
+                }
+        );
+        assertEquals(
+                Map.of("0:0", SpirvTestAssertions.SpirvDescriptorKind.UNIFORM_BUFFER),
+                SpirvTestAssertions.extractDescriptorBindingKinds(ubo));
+
+        // Bare SAMPLED_IMAGE (OpTypeImage Sampled=1 NOT wrapped in OpTypeSampledImage) must be rejected!
+        byte[] bareSampledImage = buildSyntheticSpirv(
+                0x00010500,
+                new int[][]{
+                        { (4 << 16) | 71, 22, 34, 1 },             // OpDecorate %22 DescriptorSet 1
+                        { (4 << 16) | 71, 22, 33, 0 },             // OpDecorate %22 Binding 0
+                        { (9 << 16) | 25, 20, 1, 1, 0, 0, 0, 1, 0 }, // OpTypeImage %20 (Sampled=1)
+                        { (4 << 16) | 32, 21, 0, 20 },             // OpTypePointer %21 UniformConstant(0) %20
+                        { (4 << 16) | 59, 21, 22, 0 }              // OpVariable %21 %22 UniformConstant(0)
+                }
+        );
+        assertThrows(AssertionFailedError.class,
+                () -> SpirvTestAssertions.extractDescriptorBindingKinds(bareSampledImage));
+    }
+
     private static byte[] buildSyntheticSpirv(int version, int[][] instructions) {
         int totalWords = 5;
         for (int[] inst : instructions) {

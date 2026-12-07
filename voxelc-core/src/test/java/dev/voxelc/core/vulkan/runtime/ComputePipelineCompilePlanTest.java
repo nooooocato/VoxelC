@@ -16,19 +16,19 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class ComputePipelineCompilePlanTest {
 
     @Test
-    void clampsImage64ProfilesAndGuardsMissingSamplerFilterMinmax() {
+    void clampsMissingSamplerFilterMinmaxAndFastHalfCapabilities() {
         assertEquals(BackendProfile.BASELINE_SSBO,
-                ComputePipelineCompilePlan.clampProfile(null, true));
+                ComputePipelineCompilePlan.clampProfile(null, true, true));
+        assertEquals(BackendProfile.IMR_SSBO_MODERN_FP16,
+                ComputePipelineCompilePlan.clampProfile(BackendProfile.IMR_SSBO_MODERN_FP16, true, true));
         assertEquals(BackendProfile.IMR_SSBO_MINMAX,
-                ComputePipelineCompilePlan.clampProfile(BackendProfile.IMR_MODERN_FP16, true));
-        assertEquals(BackendProfile.IMR_SSBO_MINMAX,
-                ComputePipelineCompilePlan.clampProfile(BackendProfile.IMR_IMAGE64_MINMAX, true));
+                ComputePipelineCompilePlan.clampProfile(BackendProfile.IMR_SSBO_MODERN_FP16, true, false));
         assertEquals(BackendProfile.BASELINE_SSBO,
-                ComputePipelineCompilePlan.clampProfile(BackendProfile.IMR_MODERN_FP16, false));
+                ComputePipelineCompilePlan.clampProfile(BackendProfile.IMR_SSBO_MODERN_FP16, false, true));
         assertEquals(BackendProfile.BASELINE_SSBO,
-                ComputePipelineCompilePlan.clampProfile(BackendProfile.IMR_SSBO_MINMAX, false));
-        assertEquals(BackendProfile.TBDR_LOW_BANDWIDTH,
-                ComputePipelineCompilePlan.clampProfile(BackendProfile.TBDR_LOW_BANDWIDTH, false));
+                ComputePipelineCompilePlan.clampProfile(BackendProfile.IMR_SSBO_MINMAX, false, true));
+        assertEquals(BackendProfile.BASELINE_SSBO,
+                ComputePipelineCompilePlan.clampProfile(BackendProfile.BASELINE_SSBO, false, false));
     }
 
     @Test
@@ -40,13 +40,13 @@ class ComputePipelineCompilePlanTest {
                 24, 12, 512, 12, 4);
 
         ComputePipelineCompilePlan plan = ComputePipelineCompilePlan.resolve(
-                hw, BackendProfile.IMR_MODERN_FP16, false, true, false, false);
+                hw, BackendProfile.IMR_SSBO_MODERN_FP16, true, false, true, true, true, false, false);
 
         assertEquals(BackendProfile.IMR_SSBO_MINMAX, plan.backendProfile());
         assertEquals("12", plan.computeMacros().get("RASTER_BATCH_SIZE"));
         assertEquals("4", plan.computeMacros().get("TRANSLUCENT_BATCH_SIZE"));
         assertEquals("512", plan.computeMacros().get("CUTOUT_COMPACT_CAP"));
-        assertEquals("0", plan.computeMacros().get("USE_SHARED_INT64_ATOMICS"));
+        assertFalse(plan.computeMacros().containsKey("USE_SHARED_INT64_ATOMICS"));
         assertFalse(plan.computeMacros().containsKey("MICRO_MAX_PIXELS"));
         assertFalse(plan.computeMacros().containsKey("HEAVY_TILE_CHUNK_QUADS"));
 

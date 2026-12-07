@@ -34,7 +34,6 @@ public final class BackgroundSectionPacker {
             byte[] generalQuads,
             byte[] generalLodSidecars,
             int generalQuadCount,
-            byte[] occupancy,
             byte[] lightGrid,
             byte[] biomePalette,
             int biomePaletteBytes,
@@ -43,86 +42,11 @@ public final class BackgroundSectionPacker {
             SectionMetaLayout.Stream1Bounds stream1Bounds,
             SectionMetaLayout.Stream0LayoutHints stream0Hints
     ) {
-        public PackedSectionPayload(
-                byte[] voxelQuads,
-                int voxelQuadCount,
-                byte[] generalQuads,
-                int generalQuadCount,
-                byte[] occupancy,
-                byte[] lightGrid,
-                byte[] biomePalette,
-                int biomePaletteBytes,
-                boolean hasTranslucent,
-                short visibilityMask,
-                SectionMetaLayout.Stream1Bounds stream1Bounds,
-                SectionMetaLayout.Stream0LayoutHints stream0Hints
-        ) {
-            this(voxelQuads, voxelQuadCount, generalQuads, EMPTY_BYTES, generalQuadCount,
-                    occupancy, lightGrid, biomePalette, biomePaletteBytes,
-                    hasTranslucent, visibilityMask, stream1Bounds, stream0Hints);
-        }
-
-        public PackedSectionPayload(
-                byte[] voxelQuads,
-                int voxelQuadCount,
-                byte[] generalQuads,
-                int generalQuadCount,
-                byte[] occupancy,
-                byte[] lightGrid,
-                byte[] biomePalette,
-                int biomePaletteBytes,
-                boolean hasTranslucent,
-                short visibilityMask,
-                SectionMetaLayout.Stream1Bounds stream1Bounds
-        ) {
-            this(voxelQuads, voxelQuadCount, generalQuads, EMPTY_BYTES, generalQuadCount,
-                    occupancy, lightGrid, biomePalette, biomePaletteBytes,
-                    hasTranslucent, visibilityMask, stream1Bounds,
-                    SectionMetaLayout.Stream0LayoutHints.EMPTY);
-        }
-
-        public PackedSectionPayload(
-                byte[] voxelQuads,
-                int voxelQuadCount,
-                byte[] generalQuads,
-                int generalQuadCount,
-                byte[] occupancy,
-                byte[] lightGrid,
-                byte[] biomePalette,
-                int biomePaletteBytes,
-                boolean hasTranslucent,
-                short visibilityMask
-        ) {
-            this(voxelQuads, voxelQuadCount, generalQuads, EMPTY_BYTES, generalQuadCount,
-                    occupancy, lightGrid, biomePalette, biomePaletteBytes,
-                    hasTranslucent, visibilityMask, SectionMetaLayout.Stream1Bounds.EMPTY,
-                    SectionMetaLayout.Stream0LayoutHints.EMPTY);
-        }
-
-        public PackedSectionPayload(
-                byte[] voxelQuads,
-                int voxelQuadCount,
-                byte[] generalQuads,
-                int generalQuadCount,
-                byte[] occupancy,
-                byte[] lightGrid,
-                byte[] biomePalette,
-                int biomePaletteBytes,
-                boolean hasTranslucent
-        ) {
-            this(voxelQuads, voxelQuadCount, generalQuads, EMPTY_BYTES, generalQuadCount,
-                    occupancy, lightGrid, biomePalette, biomePaletteBytes,
-                    hasTranslucent, SectionVisibilityBuilder.ALL_VISIBLE,
-                    SectionMetaLayout.Stream1Bounds.EMPTY,
-                    SectionMetaLayout.Stream0LayoutHints.EMPTY);
-        }
-
         /** Returns total packed byte size across all GPU upload buffers for this section. */
         public long totalBytes() {
             return (long) voxelQuads.length
                     + generalQuads.length
                     + generalLodSidecars.length
-                    + occupancy.length
                     + lightGrid.length
                     + biomePaletteBytes;
         }
@@ -228,16 +152,6 @@ public final class BackgroundSectionPacker {
             sidecarBuf.get(sidecarBytes);
         }
 
-        byte[] occBytes = new byte[VoxelCoords.OCCUPANCY_WORDS * Long.BYTES];
-        long[] occWords = mesh.occupancyBitmap();
-        if (occWords != null) {
-            ByteBuffer occView = ByteBuffer.wrap(occBytes).order(ByteOrder.LITTLE_ENDIAN);
-            int count = Math.min(VoxelCoords.OCCUPANCY_WORDS, occWords.length);
-            for (int i = 0; i < count; i++) {
-                occView.putLong(i * Long.BYTES, occWords[i]);
-            }
-        }
-
         byte[] rawLight = snap.lightGrid();
         byte[] lightBytes = rawLight != null
                 ? Arrays.copyOf(rawLight, VoxelCoords.PADDED_VOLUME)
@@ -267,7 +181,7 @@ public final class BackgroundSectionPacker {
         return new PackedSectionPayload(
                 voxelBytes, voxelCount,
                 generalBytes, sidecarBytes, generalCount,
-                occBytes, lightBytes,
+                lightBytes,
                 paletteBytes, paletteByteLen,
                 hasTranslucent,
                 visibilityMask,

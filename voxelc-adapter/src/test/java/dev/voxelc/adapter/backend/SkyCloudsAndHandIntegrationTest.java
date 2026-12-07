@@ -1,6 +1,6 @@
 package dev.voxelc.adapter.backend;
 
-import dev.voxelc.api.host.HostModelPort.DynamicCategory;
+import dev.voxelc.adapter.dynamic.DynamicCategory;
 import dev.voxelc.adapter.render.VoxelCRegistrySync;
 import dev.voxelc.core.config.TerrainConfig;
 import dev.voxelc.core.layout.FrameUniformsLayout;

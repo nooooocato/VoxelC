@@ -12,6 +12,7 @@ import java.util.Set;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.fail;
 
 /**
  * Binary SPIR-V parser and JUnit 5 assertion helpers for verifying shader layout contracts.
@@ -76,6 +77,9 @@ public final class SpirvTestAssertions {
     /** SPIR-V decoration {@code SpecId}. */
     private static final int DECORATION_SPEC_ID = 1;
 
+    /** SPIR-V decoration {@code BufferBlock} (legacy SPIR-V 1.0 SSBO marker on Uniform storage class). */
+    private static final int DECORATION_BUFFER_BLOCK = 3;
+
     /** SPIR-V decoration {@code ArrayStride}. */
     private static final int DECORATION_ARRAY_STRIDE = 6;
 
@@ -91,6 +95,9 @@ public final class SpirvTestAssertions {
     /** SPIR-V decoration {@code DescriptorSet}. */
     private static final int DECORATION_DESCRIPTOR_SET = 34;
 
+    /** SPIR-V storage class {@code Uniform} (UBO with {@code Block}, or legacy SSBO with {@code BufferBlock}). */
+    private static final int STORAGE_CLASS_UNIFORM = 2;
+
     /** SPIR-V storage class {@code Workgroup}. */
     private static final int STORAGE_CLASS_WORKGROUP = 4;
 
@@ -100,6 +107,7 @@ public final class SpirvTestAssertions {
     /** Descriptor kind inferred directly from SPIR-V variable/type declarations. */
     public enum SpirvDescriptorKind {
         STORAGE_BUFFER,
+        UNIFORM_BUFFER,
         COMBINED_IMAGE_SAMPLER,
         STORAGE_IMAGE
     }
@@ -386,6 +394,7 @@ public final class SpirvTestAssertions {
         Map<Integer, Integer> imageSampledById = new HashMap<>();
         Set<Integer> sampledImageTypeIds = new HashSet<>();
         Set<Integer> structTypeIds = new HashSet<>();
+        Set<Integer> bufferBlockStructIds = new HashSet<>();
 
         int index = HEADER_WORDS;
         while (index < words.length) {
@@ -394,7 +403,9 @@ public final class SpirvTestAssertions {
             int opcode = first & 0xFFFF;
             switch (opcode) {
                 case OP_DECORATE -> {
-                    if (wordCount >= 4) {
+                    if (wordCount >= 3 && words[index + 2] == DECORATION_BUFFER_BLOCK) {
+                        bufferBlockStructIds.add(words[index + 1]);
+                    } else if (wordCount >= 4) {
                         int targetId = words[index + 1];
                         int decoration = words[index + 2];
                         if (decoration == DECORATION_DESCRIPTOR_SET) {
@@ -460,13 +471,24 @@ public final class SpirvTestAssertions {
             if (sampledImageTypeIds.contains(leafTypeId)) {
                 kind = SpirvDescriptorKind.COMBINED_IMAGE_SAMPLER;
             } else if (imageSampledById.containsKey(leafTypeId)) {
-                kind = imageSampledById.get(leafTypeId) == 2
-                        ? SpirvDescriptorKind.STORAGE_IMAGE
-                        : SpirvDescriptorKind.COMBINED_IMAGE_SAMPLER;
-            } else if (structTypeIds.contains(leafTypeId)
-                    && storageClass != null
-                    && storageClass == STORAGE_CLASS_STORAGE_BUFFER) {
-                kind = SpirvDescriptorKind.STORAGE_BUFFER;
+                int sampled = imageSampledById.get(leafTypeId);
+                if (sampled == 2) {
+                    kind = SpirvDescriptorKind.STORAGE_IMAGE;
+                } else {
+                    fail("Bare OpTypeImage (VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, Sampled=" + sampled
+                            + ") is forbidden at set=" + set + " binding=" + entry.getValue()
+                            + "; declare Sampler2D/Sampler3D (COMBINED_IMAGE_SAMPLER) instead");
+                    return Map.of();
+                }
+            } else if (structTypeIds.contains(leafTypeId) && storageClass != null) {
+                if (storageClass == STORAGE_CLASS_STORAGE_BUFFER
+                        || (storageClass == STORAGE_CLASS_UNIFORM && bufferBlockStructIds.contains(leafTypeId))) {
+                    kind = SpirvDescriptorKind.STORAGE_BUFFER;
+                } else if (storageClass == STORAGE_CLASS_UNIFORM) {
+                    kind = SpirvDescriptorKind.UNIFORM_BUFFER;
+                } else {
+                    continue;
+                }
             } else {
                 continue;
             }

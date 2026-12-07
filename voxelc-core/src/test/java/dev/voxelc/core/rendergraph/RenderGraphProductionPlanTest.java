@@ -60,12 +60,16 @@ class RenderGraphProductionPlanTest {
             ResourceSpec spec = res.toSpec(sizing);
             assertNotNull(spec);
         }
+        java.util.Set<Integer> poolBindings = new java.util.HashSet<>();
         for (ArenaPoolId pool : ArenaPoolId.values()) {
             EngineGraphResource res = EngineGraphResource.fromBindingName(pool.shaderBindingName());
             assertNotNull(res, "Missing EngineGraphResource for ArenaPoolId " + pool);
             assertEquals(pool, res.arenaPoolId());
-            assertEquals(5 + pool.ordinal(), res.set0Binding());
+            assertTrue(res.set0Binding() >= 5 && res.set0Binding() <= 15);
+            assertTrue(poolBindings.add(res.set0Binding()), "Duplicate Set 0 binding for " + pool);
+            assertEquals(res, EngineGraphResource.bySet0Binding(res.set0Binding()));
         }
+        assertEquals(EngineGraphResource.RESERVED_SLOT_9, EngineGraphResource.bySet0Binding(9));
     }
 
     @Test

@@ -42,7 +42,6 @@ final class BackgroundSectionPackerTest {
         assertEquals(6, packed.voxelQuadCount(), "single isolated cube must produce 6 voxel quads");
         assertEquals(6 * 8, packed.voxelQuads().length);
         assertEquals(0, packed.generalQuadCount());
-        assertEquals(VoxelCoords.OCCUPANCY_WORDS * Long.BYTES, packed.occupancy().length);
         assertEquals(VoxelCoords.PADDED_VOLUME, packed.lightGrid().length);
         assertEquals(4, packed.biomePaletteBytes());
         assertEquals(SectionVisibilityBuilder.ALL_VISIBLE, packed.visibilityMask());

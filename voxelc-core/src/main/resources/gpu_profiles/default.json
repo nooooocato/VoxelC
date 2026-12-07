@@ -5,5 +5,8 @@
   "microMaxPixelsCap": 16,
   "microCutoutMaxPixelsCap": 8,
   "heavyTileChunkQuads": 256,
-  "fastHalfEnabled": true
+  "fastHalfEnabled": true,
+  "maxFusedShadingVgprs": 96,
+  "defaultComputeUnits": 0,
+  "hasHardwareRtOrTensor": false
 }

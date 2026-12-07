@@ -80,7 +80,7 @@ class ArenaSystemTest {
                 () -> new VmaRegionArena(backend, 1024, PrimId.MAX_RESIDENT_SECTIONS + 1));
 
         VmaRegionArena arena = new VmaRegionArena(backend, 64, 4);
-        assertEquals(11, backend.allocatedSizes().size());
+        assertEquals(10, backend.allocatedSizes().size());
         assertEquals(64L * 8L, backend.allocatedSizes().get(ArenaPoolId.QUAD_DATA));
         assertEquals(1024L * 80L, backend.allocatedSizes().get(ArenaPoolId.STATIC_GENERAL_QUAD));
         assertEquals(1024L * 8L, backend.allocatedSizes().get(ArenaPoolId.STATIC_GENERAL_LOD_SIDECAR));
@@ -95,7 +95,6 @@ class ArenaSystemTest {
         var first = arena.uploadSection(SectionUploadPayload.builder(key, 1L, _ -> true, _ -> 1)
                 .voxelQuads(quads, 2)
                 .generalQuads(empty, null, 0)
-                .occupancy(empty)
                 .lightGrid(empty)
                 .biomePalette(empty)
                 .build());
@@ -108,7 +107,6 @@ class ArenaSystemTest {
         var second = arena.uploadSection(SectionUploadPayload.builder(key, 2L, _ -> true, _ -> 1)
                 .voxelQuads(empty, 0)
                 .generalQuads(empty, null, 0)
-                .occupancy(empty)
                 .lightGrid(empty)
                 .biomePalette(empty)
                 .hasTranslucent(true)

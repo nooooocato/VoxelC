@@ -6,7 +6,8 @@ import java.util.Objects;
 
 /**
  * Generates deterministic virtual Slang configuration modules ({@code common/backend_config.slang})
- * from a {@link BackendProfile} for compile-time interface monomorphization.
+ * from a {@link BackendProfile} and fine-grained Vulkan hardware capability probes for compile-time
+ * interface monomorphization.
  */
 public final class BackendConfigGenerator {
 
@@ -18,27 +19,64 @@ public final class BackendConfigGenerator {
 
     /**
      * Generates a {@link VirtualShaderOverlay} containing {@code common/backend_config.slang}
-     * configured for {@code profile}.
+     * configured for {@code profile} with default Wave32 / DP4A flags.
      *
      * @param profile active backend specialization profile
      * @return immutable virtual shader overlay
      */
     public static VirtualShaderOverlay generateOverlay(BackendProfile profile) {
         Objects.requireNonNull(profile, "profile");
-        return VirtualShaderOverlay.empty().withFile(BACKEND_CONFIG_PATH, generateSource(profile));
+        return generateOverlay(profile, profile.usesWave32FastPath(), false);
     }
 
     /**
-     * Generates deterministic Slang source text for {@code common/backend_config.slang}.
+     * Generates a {@link VirtualShaderOverlay} containing {@code common/backend_config.slang}
+     * configured for {@code profile}, {@code supportsWave32}, and {@code hasPackedDp4a}.
+     *
+     * @param profile        active backend specialization profile
+     * @param supportsWave32 whether the live device supports Wave32 subgroup fast-path
+     * @param hasPackedDp4a  whether hardware-accelerated 4x8-bit packed DP4A is available
+     * @return immutable virtual shader overlay
+     */
+    public static VirtualShaderOverlay generateOverlay(
+            BackendProfile profile,
+            boolean supportsWave32,
+            boolean hasPackedDp4a
+    ) {
+        Objects.requireNonNull(profile, "profile");
+        return VirtualShaderOverlay.empty()
+                .withFile(BACKEND_CONFIG_PATH, generateSource(profile, supportsWave32, hasPackedDp4a));
+    }
+
+    /**
+     * Generates deterministic Slang source text for {@code common/backend_config.slang} using
+     * default Wave32 / DP4A flags derived from {@code profile}.
      *
      * @param profile active backend specialization profile
      * @return Slang module source code
      */
     public static String generateSource(BackendProfile profile) {
         Objects.requireNonNull(profile, "profile");
-        String visBufferImpl = profile.usesImage64VisBuffer() ? "VisBufferImageR64" : "VisBufferSsbo";
+        return generateSource(profile, profile.usesWave32FastPath(), false);
+    }
+
+    /**
+     * Generates deterministic Slang source text for {@code common/backend_config.slang}.
+     *
+     * @param profile        active backend specialization profile
+     * @param supportsWave32 whether the live device supports Wave32 subgroup fast-path
+     * @param hasPackedDp4a  whether hardware-accelerated 4x8-bit packed DP4A is available
+     * @return Slang module source code
+     */
+    public static String generateSource(
+            BackendProfile profile,
+            boolean supportsWave32,
+            boolean hasPackedDp4a
+    ) {
+        Objects.requireNonNull(profile, "profile");
+        boolean effectiveWave32 = profile.usesWave32FastPath() && supportsWave32;
         String hiZQueryImpl = profile.usesSamplerFilterMinmax() ? "HiZMinmaxSampler" : "HiZManual4Tap";
-        String subgroupImpl = profile.usesWave32FastPath() ? "SubgroupWave32" : "SubgroupGeneric";
+        String subgroupImpl = effectiveWave32 ? "SubgroupWave32" : "SubgroupGeneric";
         String precisionImpl = profile.usesFastHalf() ? "PrecisionFastHalf" : "PrecisionFloat";
 
         return """
@@ -47,29 +85,24 @@ public final class BackendConfigGenerator {
 
                 __exported import common.backend_interfaces;
 
-                public typealias ActiveVisBuffer = %s;
                 public typealias ActiveHiZQuery = %s;
                 public typealias ActiveSubgroupMath = %s;
                 public typealias ActivePrecision = %s;
-                public typealias ActiveLightGrid = LightGridSsbo;
                 public typealias ActivePackedMath = PackedMathScalar;
 
-                public static const bool kProfileVisImage64 = %s;
                 public static const bool kProfileSamplerMinmax = %s;
                 public static const bool kProfileWave32 = %s;
                 public static const bool kProfileFastHalf = %s;
-                public static const bool kProfileSharedInt64Atomics = %s;
+                public static const bool kProfilePackedDp4a = %s;
                 """.formatted(
                 profile.name(),
-                visBufferImpl,
                 hiZQueryImpl,
                 subgroupImpl,
                 precisionImpl,
-                profile.usesImage64VisBuffer(),
                 profile.usesSamplerFilterMinmax(),
-                profile.usesWave32FastPath(),
+                effectiveWave32,
                 profile.usesFastHalf(),
-                profile.usesSharedInt64Atomics()
+                hasPackedDp4a
         );
     }
 }

@@ -17,7 +17,6 @@ dependencies {
     implementation libs.lwjgl.core
     implementation libs.lwjgl.vulkan
     implementation libs.lwjgl.vma
-    implementation libs.lwjgl.opencl
     implementation libs.joml
     implementation libs.slf4j.api
 

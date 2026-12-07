@@ -56,11 +56,11 @@ final class VoxelCLiveRendererUnitTest {
                 "NVIDIA GeForce GTX 1070", 0x10DE, "IMR_DESKTOP", "1.3.0",
                 15, 32, 49152, 8L << 30, true, false, true, true,
                 24, 12, 512, 12, 8);
-        java.util.Map<String, String> macros = ShaderPipelineManager.buildComputeCompileMacros(hw, false, true);
+        java.util.Map<String, String> macros = ShaderPipelineManager.buildComputeCompileMacros(hw, true);
         assertEquals("12", macros.get("RASTER_BATCH_SIZE"));
         assertEquals("8", macros.get("TRANSLUCENT_BATCH_SIZE"));
         assertEquals("512", macros.get("CUTOUT_COMPACT_CAP"));
-        assertEquals("0", macros.get("USE_SHARED_INT64_ATOMICS"));
+        assertFalse(macros.containsKey("USE_SHARED_INT64_ATOMICS"));
 
         // FR-1 & FR-2: micro thresholds (Tier C) and specialization constants (Tier B) must NOT
         // be compile macros, otherwise changing them would invalidate the SPIR-V compile cache.
@@ -77,9 +77,9 @@ final class VoxelCLiveRendererUnitTest {
                 "Mali-G78", 0x13B5, "TBDR_MOBILE", "1.2.0",
                 14, 16, 32768, 4L << 30, true, false, true, false,
                 16, 8, 256, 8, 4);
-        java.util.Map<String, String> mobileMacros = ShaderPipelineManager.buildComputeCompileMacros(mobile, true, false);
+        java.util.Map<String, String> mobileMacros = ShaderPipelineManager.buildComputeCompileMacros(mobile, false);
         assertEquals("256", mobileMacros.get("CUTOUT_COMPACT_CAP"));
-        assertEquals("1", mobileMacros.get("USE_SHARED_INT64_ATOMICS"));
+        assertFalse(mobileMacros.containsKey("USE_SHARED_INT64_ATOMICS"));
     }
 
     @Test

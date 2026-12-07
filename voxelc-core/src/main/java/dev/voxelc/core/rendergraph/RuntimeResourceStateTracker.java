@@ -393,15 +393,19 @@ public final class RuntimeResourceStateTracker {
                     && wasWrite[ord]
                     && (stageMask[ord] & VK13.VK_PIPELINE_STAGE_2_TRANSFER_BIT) != 0L) {
                 boolean isIndirect = RESOURCES[ord] == EngineGraphResource.INDIRECT_ARGS;
+                boolean isUniformCapable = (RESOURCES[ord].vkBufferUsageFlags()
+                        & VK10.VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT) != 0;
+                long uniformReadBit = isUniformCapable ? VK13.VK_ACCESS_2_UNIFORM_READ_BIT : 0L;
                 long dstStage = isIndirect
                         ? VK13.VK_PIPELINE_STAGE_2_DRAW_INDIRECT_BIT | VK13.VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT
                         : VK13.VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
-                long dstAccess = isIndirect
+                long dstAccess = (isIndirect
                         ? VK13.VK_ACCESS_2_INDIRECT_COMMAND_READ_BIT
                                 | VK13.VK_ACCESS_2_SHADER_STORAGE_READ_BIT
                                 | VK13.VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT
                         : VK13.VK_ACCESS_2_SHADER_STORAGE_READ_BIT
-                                | VK13.VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT;
+                                | VK13.VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT)
+                        | uniformReadBit;
                 long handle = handles.handle(ord);
                 if (handle != 0L) {
                     bufHandles[bufCount] = handle;
@@ -412,9 +416,10 @@ public final class RuntimeResourceStateTracker {
                     bufCount++;
                 }
                 stageMask[ord] = dstStage;
-                accessMask[ord] = isIndirect
+                accessMask[ord] = (isIndirect
                         ? VK13.VK_ACCESS_2_INDIRECT_COMMAND_READ_BIT | VK13.VK_ACCESS_2_SHADER_STORAGE_READ_BIT
-                        : VK13.VK_ACCESS_2_SHADER_STORAGE_READ_BIT;
+                        : VK13.VK_ACCESS_2_SHADER_STORAGE_READ_BIT)
+                        | uniformReadBit;
                 wasWrite[ord] = false;
                 concurrentMode[ord] = null;
             }

@@ -78,8 +78,6 @@ final class ClientRuntimeAndMixinAclTest {
             assertNotSame(rtA.resourcePackAssets().modelPrototypeScanner(), rtB.resourcePackAssets().modelPrototypeScanner());
             assertNotSame(rtA.resourcePackAssets().cutoutSpriteMasks(), rtB.resourcePackAssets().cutoutSpriteMasks());
             assertNotSame(rtA.resourcePackAssets().blockStateLookups(), rtB.resourcePackAssets().blockStateLookups());
-            assertNotSame(rtA.hostWorldPort(), rtB.hostWorldPort());
-            assertNotSame(rtA.hostModelPort(), rtB.hostModelPort());
             assertNotSame(rtA.hostClientPort(), rtB.hostClientPort());
 
             // Verify 100% isolated ResourcePackAssetContext mutations across two runtimes.

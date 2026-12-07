@@ -1,0 +1,8 @@
+{
+  "microMaxPixelsBase": 18,
+  "microCutoutMaxPixelsBase": 10,
+  "microMaxPixelsCap": 32,
+  "microCutoutMaxPixelsCap": 16,
+  "fastHalfEnabled": true,
+  "maxFusedShadingVgprs": 96
+}

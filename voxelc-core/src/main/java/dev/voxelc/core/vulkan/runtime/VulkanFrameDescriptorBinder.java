@@ -95,7 +95,11 @@ final class VulkanFrameDescriptorBinder {
                 case SECTION_ORDER -> ctx.runtime().activeSectionOrder().buffer();
                 default -> throw new IllegalArgumentException("Unexpected FRAME_RING resource: " + res);
             };
-            case GLOBAL_EXTERNAL -> ctx.dynBuf();
+            case GLOBAL_EXTERNAL -> switch (res) {
+                case DYNAMIC_GENERAL_QUADS -> ctx.dynBuf();
+                case RESERVED_SLOT_9 -> ctx.runtime().fallbackStorageBuffer().buffer();
+                default -> throw new IllegalArgumentException("Unexpected GLOBAL_EXTERNAL buffer: " + res);
+            };
             default -> throw new IllegalArgumentException("Resource is not a buffer: " + res);
         };
     }

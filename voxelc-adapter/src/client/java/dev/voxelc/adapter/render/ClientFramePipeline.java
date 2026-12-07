@@ -477,11 +477,6 @@ public final class ClientFramePipeline implements AutoCloseable {
 
                     if (shaderManager.pipelineState() == ShaderPipelineManager.PipelineState.UNINITIALIZED) {
                         triggerAsyncShaderCompile();
-                    } else if (shouldRecompileForSharedInt64()) {
-                        LOGGER.info(
-                                "VoxelC re-compiling shaders with probed USE_SHARED_INT64_ATOMICS={}.",
-                                isSharedInt64AtomicsEnabled() ? 1 : 0);
-                        triggerAsyncShaderCompile();
                     }
 
                     executeWorldGpuStep(activeMode, viewportWidth, viewportHeight, preparedFrame);
@@ -765,9 +760,7 @@ public final class ClientFramePipeline implements AutoCloseable {
         if (closed) {
             return CompletableFuture.completedFuture(null);
         }
-        return shaderManager.triggerAsyncShaderCompile(
-                isSharedInt64AtomicsEnabled(),
-                this::buildCompileRequestContext);
+        return shaderManager.triggerAsyncShaderCompile(this::buildCompileRequestContext);
     }
 
     /** Queues an asynchronous shader reload for the next active frame (used by F9). */
@@ -885,16 +878,6 @@ public final class ClientFramePipeline implements AutoCloseable {
         double live = Math.max(0.0, (nanoTimeSupplier.getAsLong() - startNanos) / 1_000_000_000.0);
         DoubleUnaryOperator filter = elapsedSecondsFilter;
         return (float) (filter != null ? filter.applyAsDouble(live) : live);
-    }
-
-    private boolean isSharedInt64AtomicsEnabled() {
-        return lastCapabilityDecision != null && lastCapabilityDecision.shaderSharedInt64Atomics();
-    }
-
-    private boolean shouldRecompileForSharedInt64() {
-        return lastCapabilityDecision != null
-                && lastCapabilityDecision.shaderSharedInt64Atomics()
-                        != shaderManager.compiledWithSharedInt64Atomics();
     }
 
     private void ensureSolvedMicroThresholdsCached(int viewportWidth, int viewportHeight) {

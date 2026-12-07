@@ -2,7 +2,6 @@ package dev.voxelc.adapter.dynamic;
 
 import com.mojang.blaze3d.vertex.VertexConsumer;
 import dev.voxelc.adapter.backend.vulkan.RenderpearlHandleUnwrapper;
-import dev.voxelc.api.host.HostModelPort.DynamicCategory;
 import dev.voxelc.core.layout.GeneralQuadLayout;
 import java.util.List;
 import net.minecraft.client.Minecraft;

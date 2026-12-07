@@ -25,7 +25,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class ShaderPackSdkContractTest {
 
     @Test
-    void sampleExternalShaderPackCompilesAcrossBaselineAndImage64ProfilesUnmodified() {
+    void sampleExternalShaderPackCompilesAcrossWiredSsboProfilesUnmodified() {
         String samplePackShader = """
                 import api.voxelc_api;
 
@@ -51,7 +51,8 @@ class ShaderPackSdkContractTest {
         try (ShaderCompilerBackend backend = SharedTestShaderCompiler.backend()) {
             for (BackendProfile profile : new BackendProfile[] {
                     BackendProfile.BASELINE_SSBO,
-                    BackendProfile.IMR_IMAGE64_MINMAX
+                    BackendProfile.IMR_SSBO_MINMAX,
+                    BackendProfile.IMR_SSBO_MODERN_FP16
             }) {
                 ShaderCompileOptions opts = ShaderCompileOptions.spirv15(
                         Map.of(), BackendConfigGenerator.generateOverlay(profile));
@@ -113,7 +114,8 @@ class ShaderPackSdkContractTest {
         try (ShaderCompilerBackend backend = SharedTestShaderCompiler.backend()) {
             for (BackendProfile profile : new BackendProfile[] {
                     BackendProfile.BASELINE_SSBO,
-                    BackendProfile.IMR_IMAGE64_MINMAX
+                    BackendProfile.IMR_SSBO_MINMAX,
+                    BackendProfile.IMR_SSBO_MODERN_FP16
             }) {
                 ShaderCompileOptions opts = ShaderCompileOptions.spirv15(
                         Map.of(), BackendConfigGenerator.generateOverlay(profile));

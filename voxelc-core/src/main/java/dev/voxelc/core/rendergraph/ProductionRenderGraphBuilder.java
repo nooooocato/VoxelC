@@ -398,7 +398,11 @@ public final class ProductionRenderGraphBuilder {
         List<ResourceUsage> usages = new ArrayList<>(
                 plan.totalBindings() + extraUsages.size() + (readsFrameUniforms ? 1 : 0));
         if (readsFrameUniforms) {
-            usages.add(ResourceUsage.of(EngineGraphResource.U_FRAME, ResourceAccessMode.READ_STORAGE));
+            ResourceAccessMode frameReadMode =
+                    EngineGraphResource.U_FRAME.set0VkDescriptorType() == org.lwjgl.vulkan.VK10.VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER
+                            ? ResourceAccessMode.READ_UNIFORM
+                            : ResourceAccessMode.READ_STORAGE_AND_UNIFORM;
+            usages.add(ResourceUsage.of(EngineGraphResource.U_FRAME, frameReadMode));
         }
         usages.addAll(extraUsages);
         for (DescriptorPlan.DescriptorBinding binding : plan.bindings()) {

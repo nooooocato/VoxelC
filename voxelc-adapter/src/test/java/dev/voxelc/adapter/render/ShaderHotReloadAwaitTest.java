@@ -90,7 +90,7 @@ class ShaderHotReloadAwaitTest {
             CompletableFuture<ShaderReloadOutcome> okReload =
                     manager.reloadShadersAndAwait(ShaderReloadPrecheck.READY);
             assertTrue(manager.consumePendingShaderReload());
-            manager.triggerAsyncShaderCompile(false, () -> ctx).get(5, TimeUnit.SECONDS);
+            manager.triggerAsyncShaderCompile(() -> ctx).get(5, TimeUnit.SECONDS);
             assertEquals(1, invalidatedCount.get(), "Hot-reload must invalidate compiler source caches");
             assertFalse(okReload.isDone(), "Must not complete before render-thread poll");
 
@@ -115,7 +115,7 @@ class ShaderHotReloadAwaitTest {
             CompletableFuture<ShaderReloadOutcome> failedReload =
                     manager.reloadShadersAndAwait(ShaderReloadPrecheck.READY);
             assertTrue(manager.consumePendingShaderReload());
-            manager.triggerAsyncShaderCompile(false, () -> ctx).get(5, TimeUnit.SECONDS);
+            manager.triggerAsyncShaderCompile(() -> ctx).get(5, TimeUnit.SECONDS);
             manager.pollCompletedShaderSwap(3L, _ -> {});
 
             assertTrue(failedReload.isDone(), "Failed reload must resolve without hanging for PSO swap");
@@ -133,7 +133,7 @@ class ShaderHotReloadAwaitTest {
             CompletableFuture<ShaderReloadOutcome> gpuFailReload =
                     manager.reloadShadersAndAwait(ShaderReloadPrecheck.READY);
             assertTrue(manager.consumePendingShaderReload());
-            manager.triggerAsyncShaderCompile(false, () -> ctx).get(5, TimeUnit.SECONDS);
+            manager.triggerAsyncShaderCompile(() -> ctx).get(5, TimeUnit.SECONDS);
             manager.pollCompletedShaderSwap(4L, _ -> {});
             assertFalse(gpuFailReload.isDone());
 
@@ -165,7 +165,7 @@ class ShaderHotReloadAwaitTest {
 
             CompletableFuture<ShaderReloadOutcome> first = manager.reloadShadersAndAwait(ShaderReloadPrecheck.READY);
             assertTrue(manager.consumePendingShaderReload());
-            CompletableFuture<Void> compile1 = manager.triggerAsyncShaderCompile(false, () -> ctx);
+            CompletableFuture<Void> compile1 = manager.triggerAsyncShaderCompile(() -> ctx);
 
             // Second caller arrives AFTER compile1 already started -> stays queued for next compile!
             CompletableFuture<ShaderReloadOutcome> second = manager.reloadShadersAndAwait(ShaderReloadPrecheck.READY);

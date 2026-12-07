@@ -56,7 +56,7 @@ class GeometryLayoutsTest {
                 -12, 4, 33,
                 1_000, 250,
                 5_000, 80,
-                7 * SectionMetaLayout.OCCUPANCY_WORDS_PER_SECTION,
+                0,
                 lodAndFlags,
                 7,
                 0, 0,
@@ -73,7 +73,7 @@ class GeometryLayoutsTest {
         assertEquals(250, buf.getInt(16));
         assertEquals(5_000, buf.getInt(20));
         assertEquals(80, buf.getInt(24));
-        assertEquals(448, buf.getInt(28));
+        assertEquals(0, buf.getInt(28));
         assertEquals(lodAndFlags, buf.getInt(32));
         assertEquals(7, buf.getInt(36));
         assertEquals(0, buf.getInt(40));

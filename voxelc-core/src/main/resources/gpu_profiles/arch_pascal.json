@@ -3,5 +3,5 @@
   "microCutoutMaxPixelsBase": 10,
   "microMaxPixelsCap": 32,
   "microCutoutMaxPixelsCap": 16,
-  "fastHalfEnabled": false
+  "maxFusedShadingVgprs": 64
 }

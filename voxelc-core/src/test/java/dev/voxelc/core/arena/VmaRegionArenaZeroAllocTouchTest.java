@@ -26,7 +26,6 @@ final class VmaRegionArenaZeroAllocTouchTest {
                         new VmaRegionArena.SectionKey(0, 0, 0), 10L, _ -> true, _ -> 0)
                 .voxelQuads(ByteBuffer.allocate(0), 0)
                 .generalQuads(ByteBuffer.allocate(0), null, 0)
-                .occupancy(ByteBuffer.allocate(64).order(ByteOrder.LITTLE_ENDIAN))
                 .lightGrid(ByteBuffer.allocate(2048).order(ByteOrder.LITTLE_ENDIAN))
                 .biomePalette(ByteBuffer.allocate(16).order(ByteOrder.LITTLE_ENDIAN))
                 .build());

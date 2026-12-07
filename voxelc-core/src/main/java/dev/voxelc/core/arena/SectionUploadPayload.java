@@ -17,8 +17,7 @@ import java.util.function.ToIntFunction;
  * @param generalQuads       Stream 1 packed {@code GeneralQuad} buffer
  * @param generalLodSidecars optional Stream 1 packed {@code StaticGeneralLodSidecar} buffer
  * @param generalQuadCount   number of Stream 1 static general quads
- * @param occupancy          optional 64B section occupancy bitmap
- * @param lightGrid          optional 2048B packed section light grid
+ * @param lightGrid          optional 5,832B padded section light grid
  * @param biomePalette       optional biome palette words
  * @param hasTranslucent     whether this section contains translucent Stream 1 quads
  * @param frameIndex         authoritative upload frame index
@@ -35,7 +34,6 @@ public record SectionUploadPayload(
         ByteBuffer generalQuads,
         ByteBuffer generalLodSidecars,
         int generalQuadCount,
-        ByteBuffer occupancy,
         ByteBuffer lightGrid,
         ByteBuffer biomePalette,
         boolean hasTranslucent,
@@ -75,7 +73,6 @@ public record SectionUploadPayload(
         private ByteBuffer generalQuads;
         private ByteBuffer generalLodSidecars;
         private int generalQuadCount;
-        private ByteBuffer occupancy;
         private ByteBuffer lightGrid;
         private ByteBuffer biomePalette;
         private boolean hasTranslucent;
@@ -105,11 +102,6 @@ public record SectionUploadPayload(
             this.generalQuads = quads;
             this.generalLodSidecars = sidecars;
             this.generalQuadCount = count;
-            return this;
-        }
-
-        public Builder occupancy(ByteBuffer buf) {
-            this.occupancy = buf;
             return this;
         }
 
@@ -147,7 +139,7 @@ public record SectionUploadPayload(
             return new SectionUploadPayload(
                     key, voxelQuads, voxelQuadCount,
                     generalQuads, generalLodSidecars, generalQuadCount,
-                    occupancy, lightGrid, biomePalette,
+                    lightGrid, biomePalette,
                     hasTranslucent, frameIndex, inFrustumFn, chebyshevDistFn,
                     visibilityMask, stream1Bounds, stream0Hints);
         }

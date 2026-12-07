@@ -1,6 +1,5 @@
 package dev.voxelc.adapter.dynamic;
 
-import dev.voxelc.api.host.HostModelPort.DynamicCategory;
 import dev.voxelc.adapter.render.VoxelCRegistrySync;
 import dev.voxelc.core.arena.DynamicQuadRingBuffer;
 import dev.voxelc.core.layout.GeneralQuadLayout;

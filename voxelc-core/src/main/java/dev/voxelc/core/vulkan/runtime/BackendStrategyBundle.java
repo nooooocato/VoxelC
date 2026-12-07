@@ -8,13 +8,11 @@ import java.util.Objects;
  * Immutable bundle of initialization-time backend strategies assembled once from a
  * {@link BackendProfile} and passed into {@link VulkanFrameExecutor#recordFrame}.
  *
- * @param profile           active discrete backend profile
- * @param visBufferStrategy visibility buffer storage strategy
- * @param hiZStrategy       Hi-Z sampling strategy
+ * @param profile     active discrete backend profile
+ * @param hiZStrategy Hi-Z sampling strategy
  */
 public record BackendStrategyBundle(
         BackendProfile profile,
-        VisBufferStorageStrategy visBufferStrategy,
         HiZSamplingStrategy hiZStrategy
 ) {
 
@@ -23,7 +21,6 @@ public record BackendStrategyBundle(
 
     public BackendStrategyBundle {
         Objects.requireNonNull(profile, "profile");
-        Objects.requireNonNull(visBufferStrategy, "visBufferStrategy");
         Objects.requireNonNull(hiZStrategy, "hiZStrategy");
     }
 
@@ -37,7 +34,6 @@ public record BackendStrategyBundle(
         Objects.requireNonNull(profile, "profile");
         return new BackendStrategyBundle(
                 profile,
-                VisBufferStorageStrategy.forProfile(profile),
                 HiZSamplingStrategy.forProfile(profile)
         );
     }

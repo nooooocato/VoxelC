@@ -61,10 +61,6 @@ __exported import common.backend_config;
 #define HEAVY_TILE_CHUNK_QUADS 256
 #endif
 
-#ifndef USE_SHARED_INT64_ATOMICS
-#define USE_SHARED_INT64_ATOMICS 0
-#endif
-
 #ifndef ENABLE_TILE_LIGHTS
 #define ENABLE_TILE_LIGHTS 0
 #endif
@@ -127,8 +123,6 @@ public const uint kHeavyTileChunkQuads = HEAVY_TILE_CHUNK_QUADS;
 // size, so baking them in forced a full 12-pass recompile on every resize. They now travel in
 // FrameUniforms.tuningParams; see decodeMicroMaxPixels / decodeMicroCutoutMaxPixels in
 // common.quad_setup_common. This module stays free of a dependency on common.v2_types.
-public static const uint kUseSharedInt64Atomics =
-    (USE_SHARED_INT64_ATOMICS != 0 || kProfileSharedInt64Atomics) ? 1u : 0u;
 [[vk::constant_id(2)]]
 public const uint kEnableTileLights = ENABLE_TILE_LIGHTS;
 public static const uint kCutoutCompactCap = CUTOUT_COMPACT_CAP;

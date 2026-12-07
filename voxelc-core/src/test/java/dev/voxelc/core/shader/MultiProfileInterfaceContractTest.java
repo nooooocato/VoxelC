@@ -36,7 +36,8 @@ class MultiProfileInterfaceContractTest {
             "USE_VIS_R64_IMAGE",
             "USE_SAMPLER_FILTER_MINMAX",
             "USE_SAMPLER_MINMAX",
-            "USE_FAST_HALF"
+            "USE_FAST_HALF",
+            "USE_SHARED_INT64_ATOMICS"
     );
 
     @Test
@@ -58,13 +59,15 @@ class MultiProfileInterfaceContractTest {
         }
 
         String interfacesText = Files.readString(shaderRoot.resolve("common/backend_interfaces.slang"));
-        assertTrue(interfacesText.contains("interface IVisBuffer"));
+        assertFalse(interfacesText.contains("interface IVisBuffer"));
+        assertFalse(interfacesText.contains("VisBufferImageR64"));
+        assertFalse(interfacesText.contains("interface ILightGrid"));
+        assertTrue(interfacesText.contains("struct VisBufferSsbo"));
         assertTrue(interfacesText.contains("interface IHiZQuery"));
         assertTrue(interfacesText.contains("interface ISubgroupMath"));
         assertTrue(interfacesText.contains("kIsWave32Guaranteed"),
                 "ISubgroupMath must expose compile-time constant kIsWave32Guaranteed");
         assertTrue(interfacesText.contains("interface IPrecisionPolicy"));
-        assertTrue(interfacesText.contains("interface ILightGrid"));
         assertTrue(interfacesText.contains("interface IPackedMath"));
     }
 

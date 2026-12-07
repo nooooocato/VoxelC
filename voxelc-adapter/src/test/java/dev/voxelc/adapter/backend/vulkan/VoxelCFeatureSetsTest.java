@@ -5,7 +5,6 @@ import com.mojang.renderpearl.backend.vulkan.init.FeatureSet;
 import com.mojang.renderpearl.backend.vulkan.init.VulkanFeature;
 import dev.voxelc.core.hardware.BackendProfile;
 import dev.voxelc.core.hardware.CapabilityEvaluator;
-import dev.voxelc.core.hardware.OpenClDeviceInfo;
 import dev.voxelc.core.hardware.VulkanPhysicalDeviceInfo;
 import dev.voxelc.testutil.HardwareProbeFixtures;
 import java.util.List;
@@ -23,12 +22,11 @@ class VoxelCFeatureSetsTest {
     @Test
     void definesAllOptionalFeatureSetsWithExpectedFeaturesAndExtensions() {
         Set<FeatureSet> all = VoxelCFeatureSets.allOptionalFeatureSets(false);
-        assertEquals(8, all.size());
+        assertEquals(7, all.size());
         assertTrue(all.contains(VoxelCFeatureSets.INT64_ATOMICS));
         assertTrue(all.contains(VoxelCFeatureSets.SHARED_INT64_ATOMICS));
         assertTrue(all.contains(VoxelCFeatureSets.BINDLESS_TEXTURES));
         assertTrue(all.contains(VoxelCFeatureSets.SUBGROUP_SIZE_CONTROL));
-        assertTrue(all.contains(VoxelCFeatureSets.IMAGE_INT64_ATOMICS));
         assertTrue(all.contains(VoxelCFeatureSets.FORMATLESS_STORAGE_IMAGES));
         assertTrue(all.contains(VoxelCFeatureSets.SAMPLER_FILTER_MINMAX));
         assertTrue(all.contains(VoxelCFeatureSets.SHADER_FLOAT16));
@@ -89,7 +87,7 @@ class VoxelCFeatureSetsTest {
         assertTrue(fp16Feature.offset() >= 0L, "Expected resolved VK12 offset for shaderFloat16");
 
         Set<FeatureSet> withIsa = VoxelCFeatureSets.allOptionalFeatureSets(true);
-        assertEquals(9, withIsa.size());
+        assertEquals(8, withIsa.size());
         assertTrue(withIsa.contains(VoxelCFeatureSets.PIPELINE_EXECUTABLE_PROPERTIES));
     }
 
@@ -140,11 +138,6 @@ class VoxelCFeatureSetsTest {
                             boolean subgroupSizeControl
                     ) {
                         return Optional.of(HardwareProbeFixtures.pascal1070());
-                    }
-
-                    @Override
-                    public List<OpenClDeviceInfo> probeOpenClDevices() {
-                        return List.of();
                     }
                 }
         );

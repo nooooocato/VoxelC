@@ -3,15 +3,12 @@ package dev.voxelc.core.hardware;
 import dev.voxelc.testutil.HardwareProbeFixtures;
 import org.junit.jupiter.api.Test;
 
-import java.util.Optional;
-
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * Contract tests for the composable classpath JSON GPU Profile cascade
- * ({@code default -> tier -> vendor -> arch/device}) and resolution-aware
+ * Contract tests for the composable classpath JSON GPU Profile cascade and resolution-aware
  * micro-scatter threshold solving.
  */
 final class GpuProfileRegistryTest {
@@ -44,14 +41,13 @@ final class GpuProfileRegistryTest {
     @Test
     void imrScalesWithResolutionUpToHardCapWhileTbdrStaysConservative() {
         VulkanPhysicalDeviceInfo gtx1070 = HardwareProbeFixtures.pascal1070();
-        OpenClDeviceInfo gtx1070Cl = HardwareProbeFixtures.pascal1070OpenCl();
 
         AdaptiveParameterSolver.SolvedParameters imr1080p =
-                AdaptiveParameterSolver.solve(gtx1070, Optional.of(gtx1070Cl), 1920, 1080);
+                AdaptiveParameterSolver.solve(gtx1070, 1920, 1080);
         AdaptiveParameterSolver.SolvedParameters imr4k =
-                AdaptiveParameterSolver.solve(gtx1070, Optional.of(gtx1070Cl), 3840, 2160);
+                AdaptiveParameterSolver.solve(gtx1070, 3840, 2160);
         AdaptiveParameterSolver.SolvedParameters imr720p =
-                AdaptiveParameterSolver.solve(gtx1070, Optional.of(gtx1070Cl), 1280, 720);
+                AdaptiveParameterSolver.solve(gtx1070, 1280, 720);
 
         assertTrue(imr1080p.microMaxPixels() >= 16 && imr1080p.microMaxPixels() <= 20,
                 "1080p IMR microMaxPixels should be in [16, 20], got " + imr1080p.microMaxPixels());
@@ -64,9 +60,9 @@ final class GpuProfileRegistryTest {
 
         VulkanPhysicalDeviceInfo mali = HardwareProbeFixtures.armMaliTbdr();
         AdaptiveParameterSolver.SolvedParameters tbdr1080p =
-                AdaptiveParameterSolver.solve(mali, Optional.empty(), 1920, 1080);
+                AdaptiveParameterSolver.solve(mali, 1920, 1080);
         AdaptiveParameterSolver.SolvedParameters tbdr4k =
-                AdaptiveParameterSolver.solve(mali, Optional.empty(), 3840, 2160);
+                AdaptiveParameterSolver.solve(mali, 3840, 2160);
 
         assertTrue(tbdr1080p.microMaxPixels() >= 4 && tbdr1080p.microMaxPixels() <= 8);
         assertEquals(tbdr1080p.microMaxPixels(), tbdr4k.microMaxPixels(),

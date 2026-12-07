@@ -21,9 +21,6 @@ import dev.voxelc.core.hardware.AdaptiveParameterSolver;
 import dev.voxelc.core.hardware.BackendProfile;
 import dev.voxelc.core.hardware.CapabilityEvaluator;
 import dev.voxelc.core.hardware.GpuArchitectureTier;
-import dev.voxelc.core.hardware.OpenClDeviceInfo;
-import dev.voxelc.core.hardware.OpenClDeviceProber;
-import dev.voxelc.core.hardware.VulkanOpenClDeviceMatcher;
 import dev.voxelc.core.hardware.VulkanPhysicalDeviceInfo;
 import dev.voxelc.core.hardware.VulkanPhysicalDeviceProber;
 import dev.voxelc.core.rendergraph.ComputeOutputTarget;
@@ -208,16 +205,12 @@ final class HeadlessVulkanGpuSmokeTest {
                     gpu.shaderSharedInt64Atomics,
                     true,
                     gpu.subgroupSizeControl);
-            List<OpenClDeviceInfo> clDevices = OpenClDeviceProber.probeGpuDevices();
-            VulkanOpenClDeviceMatcher.MatchResult clMatch = VulkanOpenClDeviceMatcher.match(vkInfo, clDevices);
             AdaptiveParameterSolver.SolvedParameters solved =
-                    AdaptiveParameterSolver.solve(vkInfo, clMatch.matchedDevice());
+                    AdaptiveParameterSolver.solve(vkInfo);
             HardwareSnapshot hwSnapshot = solved.toHardwareSnapshot(vkInfo);
             GpuArchitectureTier archTier = GpuArchitectureTier.classify(
                     vkInfo.vendorId(), vkInfo.deviceType(), vkInfo.deviceName());
             boolean fastHalf = AdaptiveParameterSolver.supportsFastHalf(vkInfo, vkInfo.shaderFloat16());
-            boolean imageInt64Atomics = VulkanPhysicalDeviceProber.supportsShaderImageInt64Atomics(
-                    vkInfo.extensions(), false, archTier);
             CapabilityEvaluator.CapabilityDecision decision = CapabilityEvaluator.evaluate(
                     CapabilityEvaluator.CapabilityInput.builder()
                             .enabledByUser(true)
@@ -230,7 +223,6 @@ final class HeadlessVulkanGpuSmokeTest {
                             .samplerFilterMinmax(vkInfo.samplerFilterMinmax())
                             .fastHalf(fastHalf)
                             .architectureTier(archTier)
-                            .imageInt64Atomics(imageInt64Atomics)
                             .r32SfloatStorageImage(vkInfo.r32SfloatStorageImage())
                             .build());
             assertTrue(decision.isActive(), "Expected ACTIVE capability decision, got: " + decision.reason());
@@ -238,7 +230,6 @@ final class HeadlessVulkanGpuSmokeTest {
             ComputePipelineCompilePlan primaryPlan = ComputePipelineCompilePlan.resolve(
                     hwSnapshot,
                     decision.backendProfile(),
-                    decision.shaderSharedInt64Atomics(),
                     true,
                     false,
                     false);
@@ -260,7 +251,6 @@ final class HeadlessVulkanGpuSmokeTest {
             ComputePipelineCompilePlan baselineDiagPlan = ComputePipelineCompilePlan.resolve(
                     hwSnapshot,
                     BackendProfile.BASELINE_SSBO,
-                    decision.shaderSharedInt64Atomics(),
                     true,
                     false,
                     true);

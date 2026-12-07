@@ -137,6 +137,7 @@ class ArchitectureBoundaryGuardTest {
                 "dev.voxelc.debug."
         ));
         rules.put("voxelc-core", List.of(
+                "org.lwjgl.opencl.",
                 "net.minecraft.",
                 "com.mojang.",
                 "net.fabricmc.",
@@ -147,6 +148,7 @@ class ArchitectureBoundaryGuardTest {
                 REFUX_SLANG_PREFIX
         ));
         rules.put("voxelc-adapter", List.of(
+                "org.lwjgl.opencl.",
                 "dev.voxelc.agent.",
                 "dev.voxelc.debug.",
                 REFUX_SLANG_PREFIX
@@ -167,6 +169,7 @@ class ArchitectureBoundaryGuardTest {
                 REFUX_SLANG_PREFIX
         ));
         rules.put("voxelc-debug-core", List.of(
+                "org.lwjgl.opencl.",
                 "net.minecraft.",
                 "com.mojang.",
                 "net.fabricmc.",
@@ -176,6 +179,7 @@ class ArchitectureBoundaryGuardTest {
                 REFUX_SLANG_PREFIX
         ));
         rules.put("voxelc-debug-fabric", List.of(
+                "org.lwjgl.opencl.",
                 RENDERPEARL_VULKAN_PREFIX,
                 "dev.voxelc.agent.",
                 REFUX_SLANG_PREFIX

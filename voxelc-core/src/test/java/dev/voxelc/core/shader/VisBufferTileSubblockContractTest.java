@@ -108,11 +108,11 @@ final class VisBufferTileSubblockContractTest {
         assertTrue(backend.contains("visPixelTileSubblockIndex("),
                 "backend_interfaces.slang must expose visPixelTileSubblockIndex");
         assertTrue(backend.contains("clearEntry("),
-                "IVisBuffer must expose clearEntry for backend-optimal VisBuffer clearing");
+                "VisBufferSsbo must expose clearEntry for backend-optimal VisBuffer clearing");
         assertFalse(backend.contains("coord.y * width + coord.x"),
                 "VisBufferSsbo must not use row-major coord.y * width + coord.x indexing");
-        assertTrue(backend.contains("buf[coord]"),
-                "VisBufferImageR64 must preserve 2D storage image indexing");
+        assertFalse(backend.contains("VisBufferImageR64"),
+                "Unwired VisBufferImageR64 must remain retired");
 
         String clearSrc = Files.readString(SHADERS_ROOT.resolve("passes/clear.slang"), StandardCharsets.UTF_8);
         assertTrue(clearSrc.contains("clearVisEntry("),
@@ -145,24 +145,21 @@ final class VisBufferTileSubblockContractTest {
 
     @ParameterizedTest
     @CsvSource({
-            "passes/clear, clearMain, 0",
-            "passes/clear, clearMain, 1",
-            "passes/raster_larrabee, rasterLarrabeeMain, 0",
-            "passes/raster_larrabee, rasterLarrabeeMain, 1",
-            "passes/hiz_build, hiZBuildMain, 0",
-            "passes/hiz_build, hiZBuildMain, 1",
-            "passes/blit_voxel, blitVoxelMain, 0",
-            "passes/blit_voxel, blitVoxelMain, 1"
+            "passes/clear, clearMain",
+            "passes/raster_larrabee, rasterLarrabeeMain",
+            "passes/hiz_build, hiZBuildMain",
+            "passes/blit_voxel, blitVoxelMain"
     })
-    void updatedVisBufferPassesCompileUnderSsboAndR64Image(
-            String moduleName, String entryPoint, String useVisR64Image) {
-        BackendProfile profile = "1".equals(useVisR64Image)
-                ? BackendProfile.IMR_IMAGE64_MINMAX
-                : BackendProfile.BASELINE_SSBO;
-        CompiledArtifact compiled = compiler.compile(CompileRequest.classpath(
-                moduleName, entryPoint, ShaderStage.COMPUTE,
-                ShaderCompileOptions.spirv15(Map.of(), BackendConfigGenerator.generateOverlay(profile))));
-        SpirvTestAssertions.assertValidSpirv(compiled.bytecode());
-        SpirvTestAssertions.assertSpirvVersionAtLeast(compiled.bytecode(), 1, 5);
+    void updatedVisBufferPassesCompileUnderSsboProfiles(String moduleName, String entryPoint) {
+        for (BackendProfile profile : new BackendProfile[] {
+                BackendProfile.BASELINE_SSBO,
+                BackendProfile.IMR_SSBO_MINMAX
+        }) {
+            CompiledArtifact compiled = compiler.compile(CompileRequest.classpath(
+                    moduleName, entryPoint, ShaderStage.COMPUTE,
+                    ShaderCompileOptions.spirv15(Map.of(), BackendConfigGenerator.generateOverlay(profile))));
+            SpirvTestAssertions.assertValidSpirv(compiled.bytecode());
+            SpirvTestAssertions.assertSpirvVersionAtLeast(compiled.bytecode(), 1, 5);
+        }
     }
 }

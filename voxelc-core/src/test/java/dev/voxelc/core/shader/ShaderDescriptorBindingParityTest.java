@@ -97,9 +97,13 @@ final class ShaderDescriptorBindingParityTest {
                         assertTrue(binding >= 0 && binding < EngineGraphResource.SET0_BINDING_COUNT,
                                 passId + " emitted set=0 binding " + binding + " outside [0, 17]");
                         EngineGraphResource globalRes = EngineGraphResource.bySet0Binding(binding);
-                        SpirvTestAssertions.SpirvDescriptorKind expectedKind = globalRes.kind() == ResourceKind.BUFFER
-                                ? SpirvTestAssertions.SpirvDescriptorKind.STORAGE_BUFFER
-                                : SpirvTestAssertions.SpirvDescriptorKind.COMBINED_IMAGE_SAMPLER;
+                        SpirvTestAssertions.SpirvDescriptorKind expectedKind = switch (globalRes.set0VkDescriptorType()) {
+                            case VK10.VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER ->
+                                    SpirvTestAssertions.SpirvDescriptorKind.UNIFORM_BUFFER;
+                            case VK10.VK_DESCRIPTOR_TYPE_STORAGE_BUFFER ->
+                                    SpirvTestAssertions.SpirvDescriptorKind.STORAGE_BUFFER;
+                            default -> SpirvTestAssertions.SpirvDescriptorKind.COMBINED_IMAGE_SAMPLER;
+                        };
                         assertEquals(expectedKind, entry.getValue(),
                                 passId + " set=0 binding " + binding + " (" + globalRes.slangName()
                                         + ") type mismatch: catalog=" + expectedKind + ", spirv=" + entry.getValue());
@@ -157,10 +161,7 @@ final class ShaderDescriptorBindingParityTest {
             EngineGlobalDescriptorSet.BindingSpec spec = specs.get(i);
             assertEquals(i, spec.binding());
             assertEquals(EngineGraphResource.bySet0Binding(i), spec.resource());
-            int expectedType = i < 16
-                    ? VK10.VK_DESCRIPTOR_TYPE_STORAGE_BUFFER
-                    : VK10.VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-            assertEquals(expectedType, spec.descriptorType());
+            assertEquals(EngineGraphResource.bySet0Binding(i).set0VkDescriptorType(), spec.descriptorType());
         }
     }
 

@@ -3,7 +3,8 @@ package dev.voxelc.core.hardware;
 import java.util.Objects;
 
 /**
- * Evaluates Vulkan backend readiness and optional compute extensions according to Spec Section 4.1.
+ * Evaluates Vulkan backend readiness and optional compute extensions according to Spec Section 4.1
+ * and {@code [DEC-20261207-06]}.
  */
 public final class CapabilityEvaluator {
 
@@ -30,11 +31,14 @@ public final class CapabilityEvaluator {
      * @param shaderBufferInt64Atomics whether mandatory {@code shaderBufferInt64Atomics} is enabled
      * @param initFailed               whether pipeline/arena initialization previously failed
      * @param initFailureReason        optional failure detail when {@code initFailed} is true
-     * @param shaderSharedInt64Atomics whether optional {@code shaderSharedInt64Atomics} is enabled
+     * @param shaderSharedInt64Atomics whether optional {@code shaderSharedInt64Atomics} is probed/enabled
      * @param bindlessTextures         whether optional Vulkan 1.2 bindless descriptor indexing is enabled
      * @param subgroupSizeControl      whether optional subgroup size control is enabled
      * @param samplerFilterMinmax      whether optional Vulkan 1.2 {@code samplerFilterMinmax} is enabled
-     * @param fastHalf                 whether {@code fast_half} ({@code USE_FAST_HALF=1}) should map to {@code half}
+     * @param fastHalf                 whether {@code fast_half} ({@code shaderFloat16 && profile.fastHalfEnabled()}) is active
+     * @param architectureTier         classified GPU architecture tier
+     * @param profileOverride          optional explicit {@link BackendProfile} override
+     * @param r32SfloatStorageImage    whether {@code R32_SFLOAT} storage image is supported
      */
     public record CapabilityInput(
             boolean enabledByUser,
@@ -49,54 +53,12 @@ public final class CapabilityEvaluator {
             boolean samplerFilterMinmax,
             boolean fastHalf,
             GpuArchitectureTier architectureTier,
-            boolean imageInt64Atomics,
             BackendProfile profileOverride,
             boolean r32SfloatStorageImage
     ) {
         public CapabilityInput {
             initFailureReason = initFailureReason == null ? "" : initFailureReason;
             architectureTier = architectureTier == null ? GpuArchitectureTier.OTHER : architectureTier;
-        }
-
-        public CapabilityInput(
-                boolean enabledByUser,
-                boolean vulkanBackendAvailable,
-                boolean shaderInt64,
-                boolean shaderBufferInt64Atomics,
-                boolean initFailed,
-                String initFailureReason,
-                boolean shaderSharedInt64Atomics,
-                boolean bindlessTextures,
-                boolean subgroupSizeControl,
-                boolean samplerFilterMinmax,
-                boolean fastHalf,
-                GpuArchitectureTier architectureTier,
-                boolean imageInt64Atomics,
-                BackendProfile profileOverride
-        ) {
-            this(enabledByUser, vulkanBackendAvailable, shaderInt64, shaderBufferInt64Atomics,
-                    initFailed, initFailureReason, shaderSharedInt64Atomics, bindlessTextures,
-                    subgroupSizeControl, samplerFilterMinmax, fastHalf,
-                    architectureTier, imageInt64Atomics, profileOverride, true);
-        }
-
-        public CapabilityInput(
-                boolean enabledByUser,
-                boolean vulkanBackendAvailable,
-                boolean shaderInt64,
-                boolean shaderBufferInt64Atomics,
-                boolean initFailed,
-                String initFailureReason,
-                boolean shaderSharedInt64Atomics,
-                boolean bindlessTextures,
-                boolean subgroupSizeControl,
-                boolean samplerFilterMinmax,
-                boolean fastHalf
-        ) {
-            this(enabledByUser, vulkanBackendAvailable, shaderInt64, shaderBufferInt64Atomics,
-                    initFailed, initFailureReason, shaderSharedInt64Atomics, bindlessTextures,
-                    subgroupSizeControl, samplerFilterMinmax, fastHalf,
-                    GpuArchitectureTier.OTHER, false, null, true);
         }
 
         /**
@@ -124,7 +86,6 @@ public final class CapabilityEvaluator {
             private boolean samplerFilterMinmax;
             private boolean fastHalf;
             private GpuArchitectureTier architectureTier = GpuArchitectureTier.OTHER;
-            private boolean imageInt64Atomics;
             private BackendProfile profileOverride;
             private boolean r32SfloatStorageImage = true;
 
@@ -143,7 +104,6 @@ public final class CapabilityEvaluator {
             public Builder samplerFilterMinmax(boolean v) { this.samplerFilterMinmax = v; return this; }
             public Builder fastHalf(boolean v) { this.fastHalf = v; return this; }
             public Builder architectureTier(GpuArchitectureTier v) { this.architectureTier = v; return this; }
-            public Builder imageInt64Atomics(boolean v) { this.imageInt64Atomics = v; return this; }
             public Builder profileOverride(BackendProfile v) { this.profileOverride = v; return this; }
             public Builder r32SfloatStorageImage(boolean v) { this.r32SfloatStorageImage = v; return this; }
 
@@ -157,7 +117,7 @@ public final class CapabilityEvaluator {
                         enabledByUser, vulkanBackendAvailable, shaderInt64,
                         shaderBufferInt64Atomics, initFailed, initFailureReason,
                         shaderSharedInt64Atomics, bindlessTextures, subgroupSizeControl,
-                        samplerFilterMinmax, fastHalf, architectureTier, imageInt64Atomics,
+                        samplerFilterMinmax, fastHalf, architectureTier,
                         profileOverride, r32SfloatStorageImage
                 );
             }
@@ -166,14 +126,6 @@ public final class CapabilityEvaluator {
 
     /**
      * Evaluated capability decision preserving optional feature availability.
-     *
-     * @param status                   resulting backend status
-     * @param reason                   human-readable diagnostic reason
-     * @param shaderSharedInt64Atomics whether optional 64-bit shared-memory atomics are usable
-     * @param bindlessTextures         whether optional bindless textures are usable
-     * @param subgroupSizeControl      whether optional subgroup size control is usable
-     * @param samplerFilterMinmax      whether optional {@code samplerFilterMinmax} MIN/MAX reduction is usable
-     * @param fastHalf                 whether {@code fast_half} ({@code USE_FAST_HALF=1}) should map to {@code half}
      */
     public record CapabilityDecision(
             BackendStatus status,
@@ -261,48 +213,36 @@ public final class CapabilityEvaluator {
     }
 
     /**
-     * Resolves a discrete {@link BackendProfile} from a probed {@link VulkanPhysicalDeviceInfo}.
+     * Resolves a discrete {@link BackendProfile} from a probed {@link VulkanPhysicalDeviceInfo}
+     * by intersecting live Vulkan feature bits with {@link GpuProfileRegistry}.
      *
      * @param deviceInfo probed Vulkan physical device info
      * @return resolved backend profile
      */
     public static BackendProfile resolveProfile(VulkanPhysicalDeviceInfo deviceInfo) {
         Objects.requireNonNull(deviceInfo, "deviceInfo");
-        GpuArchitectureTier tier = GpuArchitectureTier.classify(
-                deviceInfo.vendorId(), deviceInfo.deviceType(), deviceInfo.deviceName());
-        boolean hasImage64 = deviceInfo.extensions().contains("VK_EXT_shader_image_atomic_int64");
-        return resolveProfile(
-                tier,
-                deviceInfo.shaderSharedInt64Atomics(),
-                deviceInfo.subgroupSizeControl(),
-                deviceInfo.samplerFilterMinmax(),
-                deviceInfo.shaderFloat16(),
-                hasImage64,
-                null);
+        boolean fastHalf = AdaptiveParameterSolver.supportsFastHalf(deviceInfo, deviceInfo.shaderFloat16());
+        return resolveProfile(deviceInfo.samplerFilterMinmax(), fastHalf, null);
     }
 
     /**
      * Resolves a discrete {@link BackendProfile} from capability inputs and an optional override.
+     * Routes to {@link BackendProfile#IMR_SSBO_MODERN_FP16} iff {@code samplerFilterMinmax && fastHalf},
+     * to {@link BackendProfile#IMR_SSBO_MINMAX} iff {@code samplerFilterMinmax}, and to
+     * {@link BackendProfile#BASELINE_SSBO} otherwise.
      */
     public static BackendProfile resolveProfile(
-            GpuArchitectureTier tier,
-            boolean sharedInt64Atomics,
-            boolean subgroupSizeControl,
             boolean samplerFilterMinmax,
             boolean fastHalf,
-            boolean imageInt64Atomics,
             BackendProfile override) {
         if (override != null) {
             return override;
         }
-        if (tier == GpuArchitectureTier.TBDR) {
-            return BackendProfile.TBDR_LOW_BANDWIDTH;
+        if (samplerFilterMinmax && fastHalf) {
+            return BackendProfile.IMR_SSBO_MODERN_FP16;
         }
-        if (sharedInt64Atomics && subgroupSizeControl && (fastHalf || tier == GpuArchitectureTier.IMR_DISCRETE)) {
-            return BackendProfile.IMR_MODERN_FP16;
-        }
-        if (imageInt64Atomics && samplerFilterMinmax) {
-            return BackendProfile.IMR_IMAGE64_MINMAX;
+        if (samplerFilterMinmax) {
+            return BackendProfile.IMR_SSBO_MINMAX;
         }
         return BackendProfile.BASELINE_SSBO;
     }
@@ -313,12 +253,8 @@ public final class CapabilityEvaluator {
             CapabilityInput input
     ) {
         BackendProfile profile = resolveProfile(
-                input.architectureTier(),
-                input.shaderSharedInt64Atomics(),
-                input.subgroupSizeControl(),
                 input.samplerFilterMinmax(),
                 input.fastHalf(),
-                input.imageInt64Atomics(),
                 input.profileOverride());
         return new CapabilityDecision(
                 status,

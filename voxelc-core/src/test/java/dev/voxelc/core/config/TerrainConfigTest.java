@@ -6,8 +6,6 @@ import dev.voxelc.core.layout.FrameUniformsLayout;
 import dev.voxelc.testutil.HardwareProbeFixtures;
 import org.junit.jupiter.api.Test;
 
-import java.util.Optional;
-
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -54,7 +52,7 @@ class TerrainConfigTest {
         config.setMaxFrustumDistance(64); // manual override
 
         AdaptiveParameterSolver.SolvedParameters tbdr =
-                AdaptiveParameterSolver.solve(HardwareProbeFixtures.armMaliTbdr(), Optional.empty());
+                AdaptiveParameterSolver.solve(HardwareProbeFixtures.armMaliTbdr());
         config.applyAutoBaseline(tbdr);
 
         // Manually overridden runtime field is preserved; non-overridden fields adopt solver baseline

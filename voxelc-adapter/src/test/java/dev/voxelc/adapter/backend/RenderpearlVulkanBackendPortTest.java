@@ -2,10 +2,8 @@ package dev.voxelc.adapter.backend;
 
 import dev.voxelc.adapter.backend.vulkan.RenderpearlVulkanBackendPort;
 import dev.voxelc.core.hardware.CapabilityEvaluator;
-import dev.voxelc.core.hardware.OpenClDeviceInfo;
 import dev.voxelc.core.hardware.VulkanPhysicalDeviceInfo;
 import dev.voxelc.testutil.HardwareProbeFixtures;
-import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 import org.junit.jupiter.api.Test;
@@ -134,7 +132,7 @@ class RenderpearlVulkanBackendPortTest {
         assertEquals(CapabilityEvaluator.BackendStatus.ACTIVE, res.decision().status());
         assertTrue(res.decision().samplerFilterMinmax());
         assertFalse(res.decision().fastHalf());
-        assertEquals(dev.voxelc.core.hardware.BackendProfile.IMR_MODERN_FP16, res.decision().backendProfile());
+        assertEquals(dev.voxelc.core.hardware.BackendProfile.IMR_SSBO_MINMAX, res.decision().backendProfile());
         assertEquals("IMR_DISCRETE", res.hardwareSnapshot().architectureTier());
         assertEquals(8, res.hardwareSnapshot().translucentBatchSize());
     }
@@ -186,11 +184,6 @@ class RenderpearlVulkanBackendPortTest {
                 throw probeError;
             }
             return vkInfo;
-        }
-
-        @Override
-        public List<OpenClDeviceInfo> probeOpenClDevices() {
-            return List.of();
         }
     }
 }

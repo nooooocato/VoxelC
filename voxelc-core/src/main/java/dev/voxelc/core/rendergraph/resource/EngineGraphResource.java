@@ -5,6 +5,7 @@ import dev.voxelc.core.layout.FrameUniformsLayout;
 import dev.voxelc.core.layout.ShadingUniformsLayout;
 import dev.voxelc.core.layout.SkyAndCloudUniformsLayout;
 import java.util.Collections;
+import java.util.EnumSet;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Objects;
@@ -76,13 +77,17 @@ public enum EngineGraphResource {
             null, null, 0, null, false, false),
 
     // -------------------------------------------------------------------------
-    // Persistent ArenaPoolId buffers (11 entries, Set 0 bindings 5..15)
+    // Persistent ArenaPoolId buffers & reserved Set 0 slot 9 (bindings 5..15)
+    // Roadmap: 0..17 through P4, 9 replaced in-place by uMacroMaskWords in P4 Phase 4,
+    // 18..19 uClipmapVolume3D / uClipmapVolume3DMax (P5), 20 uTemporal (Stage 2).
     // -------------------------------------------------------------------------
     QUADS(ArenaPoolId.QUAD_DATA, "uQuads", 5),
     STATIC_GENERAL_QUADS(ArenaPoolId.STATIC_GENERAL_QUAD, "uStaticGeneralQuads", 6),
     STATIC_GENERAL_LOD_SIDECARS(ArenaPoolId.STATIC_GENERAL_LOD_SIDECAR, "uStaticGeneralLodSidecars", 7),
     SECTION_METAS(ArenaPoolId.SECTION_META, "uSectionMetas", 8),
-    OCCUPANCY_BITMAPS(ArenaPoolId.OCCUPANCY_BITMAP, "uOccupancyBitmaps", 9),
+    RESERVED_SLOT_9("reservedSlot9", "uReservedSlot9", StorageClass.GLOBAL_EXTERNAL,
+            ResourceKind.BUFFER, VK10.VK_FORMAT_UNDEFINED, false, true, true, 9,
+            null, null, 0, null, false, false),
     LIGHT_GRID_WORDS(ArenaPoolId.LIGHT_GRID, "uLightGridWords", 10),
     BIOME_PALETTES(ArenaPoolId.BIOME_PALETTE, "uBiomePalettes", 11),
     MATERIALS(ArenaPoolId.MATERIAL_TABLE, "uMaterials", 12),
@@ -292,6 +297,19 @@ public enum EngineGraphResource {
         return set0Binding >= 0;
     }
 
+    /**
+     * Returns the Vulkan {@code VkDescriptorType} used by this resource in Set 0,
+     * or {@code -1} if this resource is not bound in Set 0.
+     */
+    public int set0VkDescriptorType() {
+        if (!isSet0Global()) {
+            return -1;
+        }
+        return kind == ResourceKind.BUFFER
+                ? VK10.VK_DESCRIPTOR_TYPE_STORAGE_BUFFER
+                : VK10.VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+    }
+
     /** @return backing {@link ArenaPoolId}, or {@code null} if not an {@link StorageClass#ARENA_POOL}. */
     public ArenaPoolId arenaPoolId() {
         return arenaPoolId;
@@ -382,6 +400,7 @@ public enum EngineGraphResource {
 
     private static EngineGraphResource[] buildSet0Index() {
         EngineGraphResource[] table = new EngineGraphResource[SET0_BINDING_COUNT];
+        EnumSet<ArenaPoolId> seenPools = EnumSet.noneOf(ArenaPoolId.class);
         for (EngineGraphResource res : values()) {
             if (res.set0Binding >= 0) {
                 if (res.set0Binding >= SET0_BINDING_COUNT) {
@@ -393,10 +412,9 @@ public enum EngineGraphResource {
                 }
                 table[res.set0Binding] = res;
                 if (res.storageClass == StorageClass.ARENA_POOL) {
-                    int expected = 5 + res.arenaPoolId.ordinal();
-                    if (res.set0Binding != expected) {
+                    if (res.arenaPoolId == null || !seenPools.add(res.arenaPoolId)) {
                         throw new IllegalStateException(
-                                "Arena pool " + res + " Set 0 binding " + res.set0Binding + " != expected " + expected);
+                                "Duplicate or null ArenaPoolId in Set 0 for " + res + ": " + res.arenaPoolId);
                     }
                 }
             }

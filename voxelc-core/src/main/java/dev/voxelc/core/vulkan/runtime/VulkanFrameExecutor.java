@@ -70,10 +70,6 @@ public final class VulkanFrameExecutor {
     /** Records the full VoxelC compute pipeline for one World frame via {@link RenderGraphExecutor}. */
     public static void recordFrame(FrameDispatchRequest req) {
         Objects.requireNonNull(req, "req");
-        if (req.strategies().visBufferStrategy().usesStorageImage()) {
-            throw new UnsupportedOperationException(
-                    "R64_UINT storage image visBuffer is not yet allocated in ViewportResourceSet");
-        }
         if (!shouldRecordMode(req.mode())) {
             return;
         }
@@ -121,7 +117,7 @@ public final class VulkanFrameExecutor {
         }
 
         RenderGraphExecutor executor = runtime.renderGraphExecutor(
-                vr.sizing().width(), vr.sizing().height(), req.strategies().visBufferStrategy().usesStorageImage());
+                vr.sizing().width(), vr.sizing().height(), false);
         executeWorldWithSink(executor, new RenderGraphExecutor.ExecutionParams(
                 mode, req.activeSectionSlots(), req.dynamicQuadCount(), 0,
                 req.hasStaticGeneralQuads(), runPhase2, dispatchSkyClouds,
@@ -131,10 +127,6 @@ public final class VulkanFrameExecutor {
     /** Records an isolated Stream 2 First-Person Hand compute sub-frame via {@link RenderGraphExecutor}. */
     public static void recordHandSubFrame(HandSubFrameRequest req) {
         Objects.requireNonNull(req, "req");
-        if (req.strategies().visBufferStrategy().usesStorageImage()) {
-            throw new UnsupportedOperationException(
-                    "R64_UINT storage image visBuffer is not yet allocated in ViewportResourceSet");
-        }
         if (req.dynamicQuadCount() <= 0 || req.dynamicQuadsBuffer() == 0L || !shouldRecordMode(req.mode())) {
             return;
         }
@@ -155,7 +147,7 @@ public final class VulkanFrameExecutor {
                 null, false, false, req.preBarrierTransfers());
 
         RenderGraphExecutor executor = runtime.renderGraphExecutor(
-                vr.sizing().width(), vr.sizing().height(), req.strategies().visBufferStrategy().usesStorageImage());
+                vr.sizing().width(), vr.sizing().height(), false);
         executeHandWithSink(executor, new RenderGraphExecutor.ExecutionParams(
                 req.mode(), 0, req.dynamicQuadCount(), req.dynamicQuadOffset(),
                 false, false, false, true, req.outputTarget()), sink);

@@ -16,6 +16,24 @@ public enum ResourceAccessMode {
             false,
             false
     ),
+    /** Compute shader uniform buffer read ({@code ConstantBuffer<T>} / {@code LDC} Constant Cache). */
+    READ_UNIFORM(
+            VK13.VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+            VK13.VK_ACCESS_2_UNIFORM_READ_BIT,
+            VK10.VK_IMAGE_LAYOUT_UNDEFINED,
+            true,
+            false,
+            false
+    ),
+    /** Combined compute storage + uniform read protecting dual-usage buffers during SSBO->UBO migration. */
+    READ_STORAGE_AND_UNIFORM(
+            VK13.VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+            VK13.VK_ACCESS_2_SHADER_STORAGE_READ_BIT | VK13.VK_ACCESS_2_UNIFORM_READ_BIT,
+            VK10.VK_IMAGE_LAYOUT_UNDEFINED,
+            true,
+            false,
+            false
+    ),
     READ_INDIRECT_ARGS(
             VK13.VK_PIPELINE_STAGE_2_DRAW_INDIRECT_BIT,
             VK13.VK_ACCESS_2_INDIRECT_COMMAND_READ_BIT,
@@ -218,6 +236,10 @@ public enum ResourceAccessMode {
         }
         if (!this.writes && !other.writes && this.imageLayout == other.imageLayout) {
             return this;
+        }
+        if ((this == READ_UNIFORM && other == READ_STORAGE)
+                || (this == READ_STORAGE && other == READ_UNIFORM)) {
+            return READ_STORAGE_AND_UNIFORM;
         }
         return READ_WRITE_STORAGE;
     }

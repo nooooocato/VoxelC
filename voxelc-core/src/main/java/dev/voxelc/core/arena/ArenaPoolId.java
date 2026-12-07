@@ -29,8 +29,6 @@ public enum ArenaPoolId {
     STATIC_GENERAL_LOD_SIDECAR(StaticGeneralLodSidecarLayout.BYTE_SIZE, "staticGeneralLodSidecars"),
     /** Per-section metadata (64B each). */
     SECTION_META(SectionMetaLayout.BYTE_SIZE, "sectionMetas"),
-    /** Reserved per-section 4096-bit occupancy bitmap (512B each). */
-    OCCUPANCY_BITMAP(SectionMetaLayout.OCCUPANCY_BYTES_PER_SECTION, "occupancyBitmaps"),
     /** Per-section padded 18x18x18 light grid (5,832B each). */
     LIGHT_GRID(SectionMetaLayout.LIGHT_GRID_BYTES_PER_SECTION, "lightGridWords"),
     /** Per-section 256-entry ARGB biome palette (1,024B each). */

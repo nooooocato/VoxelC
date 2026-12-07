@@ -78,7 +78,7 @@ final class Tier3FastHalfProfileContractTest {
     void shadingPassesCompileUnderBothFastHalfModes(
             String moduleName, String entryPoint, String useFastHalf) {
         BackendProfile profile = "1".equals(useFastHalf)
-                ? BackendProfile.TBDR_LOW_BANDWIDTH
+                ? BackendProfile.IMR_SSBO_MODERN_FP16
                 : BackendProfile.BASELINE_SSBO;
         CompiledArtifact compiled = compiler.compile(CompileRequest.classpath(
                 moduleName, entryPoint, ShaderStage.COMPUTE,

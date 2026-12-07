@@ -83,7 +83,8 @@ public uint voxelcReadVisPrimId(uint2 pixelCoord)
 
 public uint voxelcSampleLightGrid(uint byteOffset)
 {
-    return ActiveLightGrid.readPackedByte(g_LightGridWords, byteOffset);
+    let word = g_LightGridWords[byteOffset >> 2u];
+    return (word >> ((byteOffset & 3u) * 8u)) & 0xFFu;
 }
 
 public bool voxelcQueryHiZ(float2 minPx, float2 maxPx, float maxRevZ)

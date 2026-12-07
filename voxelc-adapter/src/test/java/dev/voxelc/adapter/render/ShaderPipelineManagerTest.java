@@ -64,7 +64,7 @@ final class ShaderPipelineManagerTest {
             // by supplying a valid dummy compiler isn't needed if we test via buildValidBundle + hot reload.
             // Here we verify initial failure transitions UNINITIALIZED -> COMPILING_SHADERS -> FALLBACK_ERROR
             // when compilerFactory returns null.
-            manager.triggerAsyncShaderCompile(false, () -> okCtx).get(5, TimeUnit.SECONDS);
+            manager.triggerAsyncShaderCompile(() -> okCtx).get(5, TimeUnit.SECONDS);
             manager.pollCompletedShaderSwap(1L, _ -> {});
             assertEquals(ShaderPipelineManager.PipelineState.FALLBACK_ERROR, manager.pipelineState());
             assertFalse(manager.lastError().isEmpty());
@@ -81,7 +81,7 @@ final class ShaderPipelineManagerTest {
             assertEquals(ShaderPipelineManager.PipelineState.READY, manager.pipelineState());
 
             // Trigger failing async reload while READY: must keep READY both in-flight and after failure
-            var future = manager.triggerAsyncShaderCompile(false, () -> okCtx);
+            var future = manager.triggerAsyncShaderCompile(() -> okCtx);
             assertTrue(reloadStarted.await(5, TimeUnit.SECONDS));
             assertEquals(ShaderPipelineManager.PipelineState.READY, manager.pipelineState());
             assertEquals(1, manager.reloadAttemptCount());
@@ -101,16 +101,16 @@ final class ShaderPipelineManagerTest {
                 "NVIDIA GeForce GTX 1070", 0x10DE, "IMR_DESKTOP", "1.3.0",
                 15, 32, 49152, 8L << 30, true, false, true, true,
                 24, 12, 512, 12, 8);
-        Map<String, String> macros = ShaderPipelineManager.buildComputeCompileMacros(hw, false, true);
+        Map<String, String> macros = ShaderPipelineManager.buildComputeCompileMacros(hw, true);
         assertEquals("12", macros.get("RASTER_BATCH_SIZE"));
         assertEquals("8", macros.get("TRANSLUCENT_BATCH_SIZE"));
         assertEquals("512", macros.get("CUTOUT_COMPACT_CAP"));
-        assertEquals("0", macros.get("USE_SHARED_INT64_ATOMICS"));
+        assertFalse(macros.containsKey("USE_SHARED_INT64_ATOMICS"));
         assertFalse(macros.containsKey("MICRO_MAX_PIXELS"));
         assertFalse(macros.containsKey("HEAVY_TILE_CHUNK_QUADS"));
+        assertEquals(BackendProfile.IMR_SSBO_MODERN_FP16,
+                ShaderPipelineManager.clampToSupportedLiveProfile(BackendProfile.IMR_SSBO_MODERN_FP16));
         assertEquals(BackendProfile.IMR_SSBO_MINMAX,
-                ShaderPipelineManager.clampToSupportedLiveProfile(BackendProfile.IMR_MODERN_FP16));
-        assertEquals(BackendProfile.TBDR_LOW_BANDWIDTH,
-                ShaderPipelineManager.clampToSupportedLiveProfile(BackendProfile.TBDR_LOW_BANDWIDTH));
+                ShaderPipelineManager.clampToSupportedLiveProfile(BackendProfile.IMR_SSBO_MINMAX));
     }
 }

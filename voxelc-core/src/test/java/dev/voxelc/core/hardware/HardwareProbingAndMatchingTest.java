@@ -1,11 +1,12 @@
 package dev.voxelc.core.hardware;
 
-import dev.voxelc.testutil.HardwareProbeFixtures;
 import org.junit.jupiter.api.Test;
+import org.lwjgl.vulkan.ARMShaderCoreBuiltins;
 import org.lwjgl.vulkan.EXTSubgroupSizeControl;
+import org.lwjgl.vulkan.KHRShaderIntegerDotProduct;
+import org.lwjgl.vulkan.NVShaderSmBuiltins;
 import org.lwjgl.vulkan.VK10;
 
-import java.util.List;
 import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -28,66 +29,46 @@ class HardwareProbingAndMatchingTest {
     }
 
     @Test
-    void openClProberDegradesGracefullyOnLinkageErrors() {
-        assertTrue(OpenClDeviceProber.probeWith(() -> {
-            throw new UnsatisfiedLinkError("OpenCL.dll not found");
-        }).isEmpty());
+    void gatesPureVulkanNativeComputeUnitAndDp4aExtensions() {
+        int vk12 = VK10.VK_MAKE_API_VERSION(0, 1, 2, 0);
+        int vk13 = VK10.VK_MAKE_API_VERSION(0, 1, 3, 0);
 
-        assertTrue(OpenClDeviceProber.probeWith(() -> {
-            throw new NoClassDefFoundError("org/lwjgl/opencl/CL10");
-        }).isEmpty());
+        assertFalse(VulkanPhysicalDeviceProber.shouldQueryNvShaderSmBuiltins(Set.of()));
+        assertTrue(VulkanPhysicalDeviceProber.shouldQueryNvShaderSmBuiltins(
+                Set.of(NVShaderSmBuiltins.VK_NV_SHADER_SM_BUILTINS_EXTENSION_NAME)));
 
-        assertTrue(OpenClDeviceProber.probeWith(() -> {
-            throw new RuntimeException("ICD failure");
-        }).isEmpty());
+        assertFalse(VulkanPhysicalDeviceProber.shouldQueryArmShaderCoreBuiltins(Set.of()));
+        assertTrue(VulkanPhysicalDeviceProber.shouldQueryArmShaderCoreBuiltins(
+                Set.of(ARMShaderCoreBuiltins.VK_ARM_SHADER_CORE_BUILTINS_EXTENSION_NAME)));
+
+        assertFalse(VulkanPhysicalDeviceProber.shouldQueryIntegerDotProduct(vk12, Set.of()));
+        assertTrue(VulkanPhysicalDeviceProber.shouldQueryIntegerDotProduct(
+                vk12, Set.of(KHRShaderIntegerDotProduct.VK_KHR_SHADER_INTEGER_DOT_PRODUCT_EXTENSION_NAME)));
+        assertTrue(VulkanPhysicalDeviceProber.shouldQueryIntegerDotProduct(vk13, Set.of()));
     }
 
     @Test
-    void matchesDevicesByStrictPriorityUuidLuidBdfVendorName() {
-        VulkanPhysicalDeviceInfo vk = HardwareProbeFixtures.rtx4090();
+    void resolvesUnifiedComputeUnitsAndPackedDp4aWithoutOpenCl() {
+        assertEquals(15, VulkanPhysicalDeviceProber.resolveComputeUnits(15, 0, 0));
+        assertEquals(60, VulkanPhysicalDeviceProber.resolveComputeUnits(0, 60, 0));
+        assertEquals(16, VulkanPhysicalDeviceProber.resolveComputeUnits(0, 0, 16));
+        assertEquals(0, VulkanPhysicalDeviceProber.resolveComputeUnits(0, 0, 0));
 
-        OpenClDeviceInfo byName = new OpenClDeviceInfo(
-                "GeForce RTX 4090", vk.vendorId(), 120, 49152, vk.dedicatedVramBytes(),
-                null, null, null
-        );
-        OpenClDeviceInfo byBdf = new OpenClDeviceInfo(
-                "Other", vk.vendorId(), 122, 49152, vk.dedicatedVramBytes(),
-                null, null, vk.pciBusInfo()
-        );
-        OpenClDeviceInfo byLuid = new OpenClDeviceInfo(
-                "Other", vk.vendorId(), 124, 49152, vk.dedicatedVramBytes(),
-                null, vk.deviceLuid(), null
-        );
-        OpenClDeviceInfo byUuid = new OpenClDeviceInfo(
-                "Other", vk.vendorId(), 128, 49152, vk.dedicatedVramBytes(),
-                vk.deviceUuid(), null, null
-        );
+        assertTrue(VulkanPhysicalDeviceProber.resolveHasPackedDp4a(true, true, true, true));
+        assertFalse(VulkanPhysicalDeviceProber.resolveHasPackedDp4a(false, true, true, true));
+        assertFalse(VulkanPhysicalDeviceProber.resolveHasPackedDp4a(true, true, false, true));
+        assertFalse(VulkanPhysicalDeviceProber.resolveHasPackedDp4a(true, false, false, false));
 
-        VulkanOpenClDeviceMatcher.MatchResult uuidMatch =
-                VulkanOpenClDeviceMatcher.match(vk, List.of(byName, byBdf, byLuid, byUuid));
-        assertEquals(VulkanOpenClDeviceMatcher.MatchStrategy.UUID, uuidMatch.strategy());
-        assertEquals(128, uuidMatch.matchedDevice().orElseThrow().computeUnits());
-
-        VulkanOpenClDeviceMatcher.MatchResult luidMatch =
-                VulkanOpenClDeviceMatcher.match(vk, List.of(byName, byBdf, byLuid));
-        assertEquals(VulkanOpenClDeviceMatcher.MatchStrategy.LUID, luidMatch.strategy());
-        assertEquals(124, luidMatch.matchedDevice().orElseThrow().computeUnits());
-
-        VulkanOpenClDeviceMatcher.MatchResult bdfMatch =
-                VulkanOpenClDeviceMatcher.match(vk, List.of(byName, byBdf));
-        assertEquals(VulkanOpenClDeviceMatcher.MatchStrategy.PCI_BDF, bdfMatch.strategy());
-        assertEquals(122, bdfMatch.matchedDevice().orElseThrow().computeUnits());
-
-        VulkanOpenClDeviceMatcher.MatchResult nameMatch =
-                VulkanOpenClDeviceMatcher.match(vk, List.of(byName));
-        assertEquals(VulkanOpenClDeviceMatcher.MatchStrategy.VENDOR_AND_NAME, nameMatch.strategy());
-        assertEquals(120, nameMatch.matchedDevice().orElseThrow().computeUnits());
-
-        VulkanOpenClDeviceMatcher.MatchResult noMatch =
-                VulkanOpenClDeviceMatcher.match(vk, List.of(new OpenClDeviceInfo(
-                        "AMD Radeon RX 7900", 0x1002, 96, 65536, 24L << 30, null, null, null
-                )));
-        assertEquals(VulkanOpenClDeviceMatcher.MatchStrategy.NONE, noMatch.strategy());
-        assertTrue(noMatch.matchedDevice().isEmpty());
+        VulkanPhysicalDeviceInfo gp104 = VulkanPhysicalDeviceInfo.builder()
+                .deviceName("NVIDIA GeForce GTX 1070")
+                .vendorId(0x10DE)
+                .deviceId(0x1B81)
+                .computeUnits(15)
+                .shaderWarpsPerSM(64)
+                .hasPackedDp4a(true)
+                .build();
+        assertEquals(15, gp104.computeUnits());
+        assertEquals(64, gp104.shaderWarpsPerSM());
+        assertTrue(gp104.hasPackedDp4a());
     }
 }

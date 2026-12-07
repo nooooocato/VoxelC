@@ -3,16 +3,13 @@ package dev.voxelc.adapter;
 import dev.voxelc.adapter.backend.vulkan.RenderpearlResolveBridge;
 import dev.voxelc.adapter.backend.vulkan.RenderpearlVulkanBackendPort;
 import dev.voxelc.adapter.control.VoxelCControlController;
+import dev.voxelc.adapter.dynamic.DynamicCategory;
 import dev.voxelc.adapter.dynamic.DynamicCollectionController;
 import dev.voxelc.adapter.render.ClientFramePipeline;
-import dev.voxelc.adapter.world.MinecraftHostWorldPort;
 import dev.voxelc.adapter.world.TerrainCoordinator;
-import dev.voxelc.adapter.dynamic.MinecraftHostModelPort;
 import dev.voxelc.api.DebugViewMode;
 import dev.voxelc.api.host.HostClientPort;
 import dev.voxelc.api.host.HostGraphicsPort;
-import dev.voxelc.api.host.HostModelPort;
-import dev.voxelc.api.host.HostWorldPort;
 import dev.voxelc.core.arena.DynamicQuadRingBuffer;
 import dev.voxelc.core.config.TerrainConfig;
 import dev.voxelc.core.hardware.CapabilityEvaluator;
@@ -32,10 +29,8 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * Red/Green TDD tests for Phase 1 Task 1:
- * 4-Port implementations ({@link HostWorldPort}, {@link HostModelPort},
- * {@link VulkanHostGraphicsPort}, {@link HostClientPort}), {@code 0x0} minimized-window guard,
- * and Renderpearl package confinement in {@code dev.voxelc.adapter.backend.vulkan}.
+ * Live host port implementations ({@link VulkanHostGraphicsPort}, {@link HostClientPort}),
+ * {@code 0x0} minimized-window guard, and Renderpearl package confinement.
  */
 final class HexagonalFourPortAndViewportTest {
 
@@ -146,53 +141,20 @@ final class HexagonalFourPortAndViewportTest {
     }
 
     @Test
-    void hostWorldAndModelPortsDelegateToAdapterSubsystems() {
-        AtomicInteger unloads = new AtomicInteger();
-        AtomicInteger switches = new AtomicInteger();
-        AtomicInteger rebuilds = new AtomicInteger();
-        MinecraftHostWorldPort worldPort = new MinecraftHostWorldPort(
-                (_, _, _, _) -> { },
-                (_, _, _) -> { },
-                (_, _) -> unloads.incrementAndGet(),
-                switches::incrementAndGet,
-                () -> "world-1",
-                () -> "minecraft:overworld",
-                () -> true,
-                rebuilds::incrementAndGet
-        );
-
-        assertInstanceOf(HostWorldPort.class, worldPort);
-        worldPort.onChunkUnload(3, -5);
-        worldPort.onWorldSwitch();
-        worldPort.requestAllSectionsRebuild();
-        assertEquals(1, unloads.get());
-        assertEquals(1, switches.get());
-        assertEquals(1, rebuilds.get());
-        assertTrue(worldPort.isVanillaSuppressionEffective());
-        assertEquals("world-1", worldPort.activeWorldId());
-        assertEquals("minecraft:overworld", worldPort.activeDimensionId());
-
+    void dynamicCollectionControllerInterceptionAndDelegatesWorkDirectly() {
         DynamicQuadRingBuffer ring = new DynamicQuadRingBuffer((_, _, _) -> { }, 16);
         Object markerDelegate = new Object();
         Object wrappedMarker = new Object();
         DynamicCollectionController dcc = new DynamicCollectionController(
-                ring, (cat, d) -> cat == HostModelPort.DynamicCategory.ENTITY ? wrappedMarker : d);
-        AtomicInteger reloadCalls = new AtomicInteger();
-        MinecraftHostModelPort modelPort = new MinecraftHostModelPort(
-                dcc, () -> 7, reloadCalls::incrementAndGet);
+                ring, (cat, d) -> cat == DynamicCategory.ENTITY ? wrappedMarker : d);
 
-        assertInstanceOf(HostModelPort.class, modelPort);
-        assertFalse(modelPort.shouldInterceptDynamic(HostModelPort.DynamicCategory.ENTITY));
-        assertSame(markerDelegate, modelPort.interceptDynamicCollector(HostModelPort.DynamicCategory.ENTITY, markerDelegate));
+        assertFalse(dcc.shouldIntercept(DynamicCategory.ENTITY));
+        assertSame(markerDelegate, dcc.interceptCollector(DynamicCategory.ENTITY, markerDelegate));
 
         dcc.beginWorld3D(1L);
-        assertTrue(modelPort.shouldInterceptDynamic(HostModelPort.DynamicCategory.ENTITY));
-        assertSame(wrappedMarker, modelPort.interceptDynamicCollector(HostModelPort.DynamicCategory.ENTITY, markerDelegate));
+        assertTrue(dcc.shouldIntercept(DynamicCategory.ENTITY));
+        assertSame(wrappedMarker, dcc.interceptCollector(DynamicCategory.ENTITY, markerDelegate));
         dcc.endWorld3DAndUpload();
-
-        assertEquals(7, modelPort.materialTableVersion());
-        modelPort.onResourceReload();
-        assertEquals(1, reloadCalls.get());
     }
 
     @Test

@@ -66,11 +66,24 @@ final class TierAPoolAndFormatNegotiatorTest {
         assertEquals(VK10.VK_FORMAT_R8_UNORM, uncompressed.negotiateAlphaFormat(SpriteCompressionProfile.UASTC));
 
         // Verify fromDevice factory picks TBDR vs IMR automatically.
-        VulkanPhysicalDeviceInfo tbdrDevice = new VulkanPhysicalDeviceInfo(
-                "Adreno", 0x5143, 0, VK10.VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU,
-                VK10.VK_MAKE_API_VERSION(0, 1, 3, 0), 32768, 1024, 64, 64, 64, 0, 0L,
-                null, null, null, Set.of(), true, true, false, true, false, false, true, true,
-                false, true, true);
+        VulkanPhysicalDeviceInfo tbdrDevice = VulkanPhysicalDeviceInfo.builder()
+                .deviceName("Adreno")
+                .vendorId(0x5143)
+                .deviceType(VK10.VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU)
+                .apiVersion(VK10.VK_MAKE_API_VERSION(0, 1, 3, 0))
+                .maxComputeSharedMemorySize(32768)
+                .maxComputeWorkGroupInvocations(1024)
+                .subgroupSize(64)
+                .minSubgroupSize(64)
+                .maxSubgroupSize(64)
+                .shaderInt64(true)
+                .shaderBufferInt64Atomics(true)
+                .bindlessTextures(true)
+                .shaderFloat16(true)
+                .r32SfloatStorageImage(true)
+                .textureCompressionASTC_LDR(true)
+                .textureCompressionETC2(true)
+                .build();
         GpuTextureFormatNegotiator fromTbdr = GpuTextureFormatNegotiator.fromDevice(
                 tbdrDevice, GpuArchitectureTier.TBDR);
         assertEquals(VK10.VK_FORMAT_ASTC_4x4_SRGB_BLOCK,

@@ -17,18 +17,22 @@ import java.util.Objects;
  * Single source of truth for resolving compute shader compilation configuration across both the live
  * client runtime and {@code HeadlessVulkanGpuSmokeTest}.
  *
- * <p>Clamps {@link BackendProfile} to SSBO-supported live profiles, enforces {@code samplerFilterMinmax}
- * capability guards, constructs the Tier A compute macro map, and derives Tier B
+ * <p>Clamps {@link BackendProfile} against live hardware capabilities ({@code samplerFilterMinmax}
+ * and {@code fastHalfSupported}), constructs the Tier A compute macro map, and derives Tier B
  * {@link SpecializationConstants}.
  *
  * @param backendProfile          clamped live-supported {@link BackendProfile}
  * @param computeMacros           Tier A Slang preprocessor macros
  * @param specializationConstants Tier B Vulkan specialization constants
+ * @param supportsWave32          whether the target device supports Wave32 subgroup fast-path
+ * @param hasPackedDp4a           whether the target device supports hardware 4x8-bit packed DP4A
  */
 public record ComputePipelineCompilePlan(
         BackendProfile backendProfile,
         Map<String, String> computeMacros,
-        SpecializationConstants specializationConstants
+        SpecializationConstants specializationConstants,
+        boolean supportsWave32,
+        boolean hasPackedDp4a
 ) {
 
     public ComputePipelineCompilePlan {
@@ -39,49 +43,66 @@ public record ComputePipelineCompilePlan(
                 : SpecializationConstants.DEFAULT;
     }
 
-    /**
-     * Clamps {@code requested} to live SSBO-backed profiles and guards {@code samplerFilterMinmax}
-     * usage when the device does not support hardware MIN/MAX sampler reduction.
-     *
-     * @param requested           requested profile (nullable -> {@link BackendProfile#BASELINE_SSBO})
-     * @param samplerFilterMinmax whether the active Vulkan device supports {@code samplerFilterMinmax}
-     * @return safe live {@link BackendProfile}
-     */
-    public static BackendProfile clampProfile(BackendProfile requested, boolean samplerFilterMinmax) {
-        if (requested == null) {
-            return BackendProfile.BASELINE_SSBO;
-        }
-        BackendProfile ssboClamped = requested.usesImage64VisBuffer()
-                ? BackendProfile.IMR_SSBO_MINMAX
-                : requested;
-        if (ssboClamped.usesSamplerFilterMinmax() && !samplerFilterMinmax) {
-            return BackendProfile.BASELINE_SSBO;
-        }
-        return ssboClamped;
+    public ComputePipelineCompilePlan(
+            BackendProfile backendProfile,
+            Map<String, String> computeMacros,
+            SpecializationConstants specializationConstants
+    ) {
+        this(backendProfile, computeMacros, specializationConstants,
+                backendProfile != null && backendProfile.usesWave32FastPath(), false);
     }
 
     /**
-     * Builds the Tier A compute preprocessor macro map from {@code hw} and {@code useSharedInt64Atomics}.
+     * Clamps {@code requested} against {@code samplerFilterMinmax}, allowing {@code fastHalf}
+     * when already requested by {@code requested}.
+     */
+    public static BackendProfile clampProfile(BackendProfile requested, boolean samplerFilterMinmax) {
+        return clampProfile(requested, samplerFilterMinmax, true);
+    }
+
+    /**
+     * Clamps {@code requested} against live {@code samplerFilterMinmax} and {@code fastHalfSupported}
+     * capability gates.
      *
-     * @param hw                    resolved hardware snapshot (nullable -> {@link HardwareSnapshot#UNKNOWN})
-     * @param useSharedInt64Atomics whether {@code shaderSharedInt64Atomics} is enabled
+     * @param requested           requested profile (nullable -> {@link BackendProfile#BASELINE_SSBO})
+     * @param samplerFilterMinmax whether the active Vulkan device supports {@code samplerFilterMinmax}
+     * @param fastHalfSupported   whether {@code shaderFloat16 && profile.fastHalfEnabled()} is true
+     * @return safe live {@link BackendProfile}
+     */
+    public static BackendProfile clampProfile(
+            BackendProfile requested,
+            boolean samplerFilterMinmax,
+            boolean fastHalfSupported
+    ) {
+        if (requested == null) {
+            return BackendProfile.BASELINE_SSBO;
+        }
+        if (requested.usesSamplerFilterMinmax() && !samplerFilterMinmax) {
+            return BackendProfile.BASELINE_SSBO;
+        }
+        if (requested.usesFastHalf() && !fastHalfSupported) {
+            return BackendProfile.IMR_SSBO_MINMAX;
+        }
+        return requested;
+    }
+
+    /**
+     * Builds the Tier A compute preprocessor macro map from {@code hw}.
+     *
+     * @param hw resolved hardware snapshot (nullable -> {@link HardwareSnapshot#UNKNOWN})
      * @return immutable macro map
      */
-    public static Map<String, String> buildComputeMacros(
-            HardwareSnapshot hw,
-            boolean useSharedInt64Atomics
-    ) {
+    public static Map<String, String> buildComputeMacros(HardwareSnapshot hw) {
         HardwareSnapshot resolved = hw != null ? hw : HardwareSnapshot.UNKNOWN;
         int heavyTileChunkQuads = resolved.heavyTileChunkQuads() > 0 ? resolved.heavyTileChunkQuads() : 256;
         int cutoutCompactCap = heavyTileChunkQuads > 256 ? 512 : 256;
         int rasterBatchSize = resolved.rasterBatchSize() > 0 ? resolved.rasterBatchSize() : 8;
         int translucentBatchSize = resolved.translucentBatchSize() > 0 ? resolved.translucentBatchSize() : 4;
 
-        Map<String, String> macros = new LinkedHashMap<>(4);
+        Map<String, String> macros = new LinkedHashMap<>(3);
         macros.put("RASTER_BATCH_SIZE", Integer.toString(rasterBatchSize));
         macros.put("TRANSLUCENT_BATCH_SIZE", Integer.toString(translucentBatchSize));
         macros.put("CUTOUT_COMPACT_CAP", Integer.toString(cutoutCompactCap));
-        macros.put("USE_SHARED_INT64_ATOMICS", useSharedInt64Atomics ? "1" : "0");
         return Collections.unmodifiableMap(macros);
     }
 
@@ -91,17 +112,19 @@ public record ComputePipelineCompilePlan(
     public static ComputePipelineCompilePlan resolve(
             HardwareSnapshot hw,
             BackendProfile requestedProfile,
-            boolean useSharedInt64Atomics,
             boolean enableCutoutAlphaMask,
             boolean enableTileLights,
             boolean enableDiagCounters
     ) {
         boolean samplerFilterMinmax = hw != null && hw.samplerFilterMinmax();
+        boolean supportsWave32 = hw == null || hw == HardwareSnapshot.UNKNOWN || hw.subgroupSize() == 32;
         return resolve(
                 hw,
                 requestedProfile,
                 samplerFilterMinmax,
-                useSharedInt64Atomics,
+                true,
+                supportsWave32,
+                false,
                 enableCutoutAlphaMask,
                 enableTileLights,
                 enableDiagCounters
@@ -110,32 +133,56 @@ public record ComputePipelineCompilePlan(
 
     /**
      * Resolves a full {@link ComputePipelineCompilePlan} with explicit {@code samplerFilterMinmax}
-     * override/capability flag.
+     * capability flag.
      */
     public static ComputePipelineCompilePlan resolve(
             HardwareSnapshot hw,
             BackendProfile requestedProfile,
             boolean samplerFilterMinmax,
-            boolean useSharedInt64Atomics,
             boolean enableCutoutAlphaMask,
             boolean enableTileLights,
             boolean enableDiagCounters
     ) {
-        BackendProfile effectiveProfile = clampProfile(requestedProfile, samplerFilterMinmax);
-        Map<String, String> macros = buildComputeMacros(hw, useSharedInt64Atomics);
+        boolean supportsWave32 = hw == null || hw == HardwareSnapshot.UNKNOWN || hw.subgroupSize() == 32;
+        return resolve(
+                hw,
+                requestedProfile,
+                samplerFilterMinmax,
+                true,
+                supportsWave32,
+                false,
+                enableCutoutAlphaMask,
+                enableTileLights,
+                enableDiagCounters
+        );
+    }
+
+    /**
+     * Resolves a full {@link ComputePipelineCompilePlan} with all explicit hardware capability flags.
+     */
+    public static ComputePipelineCompilePlan resolve(
+            HardwareSnapshot hw,
+            BackendProfile requestedProfile,
+            boolean samplerFilterMinmax,
+            boolean fastHalfSupported,
+            boolean supportsWave32,
+            boolean hasPackedDp4a,
+            boolean enableCutoutAlphaMask,
+            boolean enableTileLights,
+            boolean enableDiagCounters
+    ) {
+        BackendProfile effectiveProfile = clampProfile(requestedProfile, samplerFilterMinmax, fastHalfSupported);
+        Map<String, String> macros = buildComputeMacros(hw);
         SpecializationConstants spec = SpecializationConstants.fromHardware(hw)
                 .enableCutoutAlphaMask(enableCutoutAlphaMask)
                 .enableTileLights(enableTileLights)
                 .enableDiagCounters(enableDiagCounters)
                 .build();
-        return new ComputePipelineCompilePlan(effectiveProfile, macros, spec);
+        return new ComputePipelineCompilePlan(effectiveProfile, macros, spec, supportsWave32, hasPackedDp4a);
     }
 
     /**
      * Returns a copy of this plan with {@code kEnableDiagCounters} toggled.
-     *
-     * @param enableDiagCounters whether hot-loop diagnostic counters are enabled
-     * @return updated plan sharing the same {@link BackendProfile} and Tier A macros
      */
     public ComputePipelineCompilePlan withDiagCounters(boolean enableDiagCounters) {
         if (specializationConstants.enableDiagCounters() == enableDiagCounters) {
@@ -144,14 +191,12 @@ public record ComputePipelineCompilePlan(
         SpecializationConstants updatedSpec = specializationConstants.toBuilder()
                 .enableDiagCounters(enableDiagCounters)
                 .build();
-        return new ComputePipelineCompilePlan(backendProfile, computeMacros, updatedSpec);
+        return new ComputePipelineCompilePlan(
+                backendProfile, computeMacros, updatedSpec, supportsWave32, hasPackedDp4a);
     }
 
     /**
      * Merges global compute macros with per-pass {@link ComputePassId#compileMacros()}.
-     *
-     * @param pass target compute pass
-     * @return immutable merged macro map for {@code pass}
      */
     public Map<String, String> macrosForPass(ComputePassId pass) {
         Objects.requireNonNull(pass, "pass");
@@ -165,17 +210,13 @@ public record ComputePipelineCompilePlan(
 
     /**
      * Generates the virtual Slang {@code common/backend_config.slang} overlay for {@link #backendProfile()}.
-     *
-     * @return virtual shader overlay
      */
     public VirtualShaderOverlay backendOverlay() {
-        return BackendConfigGenerator.generateOverlay(backendProfile);
+        return BackendConfigGenerator.generateOverlay(backendProfile, supportsWave32, hasPackedDp4a);
     }
 
     /**
      * Converts this plan into an immutable {@link PipelineCompileConfig} for {@code voxelc-api} diagnostics.
-     *
-     * @return API compile config snapshot
      */
     public PipelineCompileConfig toApiConfig() {
         return new PipelineCompileConfig(

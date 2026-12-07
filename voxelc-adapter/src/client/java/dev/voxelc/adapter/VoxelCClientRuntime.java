@@ -14,22 +14,18 @@ import dev.voxelc.adapter.debug.CrosshairRenderInspector;
 import dev.voxelc.adapter.debug.VoxelCDebugExtension;
 import dev.voxelc.adapter.debug.VoxelCDebugRuntimeContext;
 import dev.voxelc.adapter.dynamic.DynamicFrameCaptureSession;
-import dev.voxelc.adapter.dynamic.MinecraftHostModelPort;
 import dev.voxelc.adapter.hud.CompactF3HudFormatter;
 import dev.voxelc.adapter.hud.F3LinePadder;
 import dev.voxelc.adapter.render.ClientFramePipeline;
 import dev.voxelc.adapter.render.FrameContext;
 import dev.voxelc.adapter.render.GpuRenderSession;
 import dev.voxelc.adapter.render.ShaderPipelineManager;
-import dev.voxelc.adapter.world.MinecraftHostWorldPort;
 import dev.voxelc.adapter.world.ResourcePackAssetContext;
 import dev.voxelc.adapter.world.SectionCompileHooks;
 import dev.voxelc.adapter.world.TerrainCoordinator;
 import dev.voxelc.api.DiagnosticsSpi;
 import dev.voxelc.api.host.HostClientPort;
 import dev.voxelc.api.host.HostGraphicsPort;
-import dev.voxelc.api.host.HostModelPort;
-import dev.voxelc.api.host.HostWorldPort;
 import dev.voxelc.compiler.api.ShaderCompilerBackend;
 import dev.voxelc.core.VoxelCCore;
 import dev.voxelc.core.config.TerrainConfig;
@@ -86,8 +82,6 @@ public final class VoxelCClientRuntime implements AutoCloseable {
     private final RenderpearlResolveBridge resolveBridge;
     private final HostGraphicsPort graphicsPort;
     private final MinecraftHostClientPort hostClientPort;
-    private final MinecraftHostWorldPort hostWorldPort;
-    private final MinecraftHostModelPort hostModelPort;
     private final TerrainCoordinator terrainCoordinator;
     private final RenderpearlCameraExtractor cameraExtractor;
     private final SkyAndCloudExtractor skyAndCloudExtractor;
@@ -164,26 +158,6 @@ public final class VoxelCClientRuntime implements AutoCloseable {
                         () -> Optional.ofNullable(gameDir),
                         _ -> { },
                         this::buildRawHudLines);
-
-        this.hostWorldPort = new MinecraftHostWorldPort(
-                (_, _, _, _) -> { },
-                (_, _, _) -> { },
-                this::onChunkUnload,
-                this::onWorldUnload,
-                () -> "",
-                () -> {
-                    Minecraft mc = safeMinecraft();
-                    return (mc != null && mc.level != null)
-                            ? mc.level.dimension().identifier().toString()
-                            : "";
-                },
-                this.controller::isVanillaSuppressionEffective,
-                this.controller::rebuildSections);
-
-        this.hostModelPort = new MinecraftHostModelPort(
-                this.framePipeline.dynamicCollectionController(),
-                this.resourcePackAssets.blockMaterials()::version,
-                this.dynamicCaptureSession::invalidateCache);
 
         this.debugExtension = registerLiveKeybinds
                 ? VoxelCDebugExtension.discoverOrNoOp()
@@ -463,12 +437,6 @@ public final class VoxelCClientRuntime implements AutoCloseable {
 
     /** Returns the {@link MinecraftHostClientPort} providing viewport and HUD hooks. */
     public MinecraftHostClientPort hostClientPort() { return hostClientPort; }
-
-    /** Returns the {@link MinecraftHostWorldPort} implementing {@link HostWorldPort}. */
-    public MinecraftHostWorldPort hostWorldPort() { return hostWorldPort; }
-
-    /** Returns the {@link MinecraftHostModelPort} implementing {@link HostModelPort}. */
-    public MinecraftHostModelPort hostModelPort() { return hostModelPort; }
 
     /** Returns the two-lane {@link TerrainCoordinator}. */
     public TerrainCoordinator terrainCoordinator() { return terrainCoordinator; }

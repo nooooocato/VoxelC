@@ -98,7 +98,7 @@ final class Tier2HiZAndSamplerMinmaxContractTest {
     void quadMathCompilesWithSamplerFilterMinmaxProfile() throws IOException {
         CompiledArtifact minMaxOn = compiler.compile(CompileRequest.classpath(
                 "passes/quad_setup", "quadSetupMain", ShaderStage.COMPUTE,
-                ShaderCompileOptions.spirv15(Map.of(), BackendConfigGenerator.generateOverlay(BackendProfile.IMR_IMAGE64_MINMAX)))
+                ShaderCompileOptions.spirv15(Map.of(), BackendConfigGenerator.generateOverlay(BackendProfile.IMR_SSBO_MINMAX)))
         );
         SpirvTestAssertions.assertValidSpirv(minMaxOn.bytecode());
 

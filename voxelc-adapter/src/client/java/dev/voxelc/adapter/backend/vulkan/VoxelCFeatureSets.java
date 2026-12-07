@@ -8,11 +8,9 @@ import dev.voxelc.api.DiagnosticsSpi;
 import java.util.Collections;
 import java.util.LinkedHashSet;
 import java.util.Set;
-import org.lwjgl.vulkan.EXTShaderImageAtomicInt64;
 import org.lwjgl.vulkan.EXTSubgroupSizeControl;
 import org.lwjgl.vulkan.KHRPipelineExecutableProperties;
 import org.lwjgl.vulkan.VkPhysicalDevicePipelineExecutablePropertiesFeaturesKHR;
-import org.lwjgl.vulkan.VkPhysicalDeviceShaderImageAtomicInt64FeaturesEXT;
 import org.lwjgl.vulkan.VkPhysicalDeviceSubgroupSizeControlFeatures;
 
 /**
@@ -25,10 +23,6 @@ public final class VoxelCFeatureSets {
     /** {@code VkPhysicalDeviceSubgroupSizeControlFeatures} pNext descriptor. */
     public static final VulkanPNextStruct SUBGROUP_SIZE_CONTROL_FEATURES_STRUCT =
             new VulkanPNextStruct(VkPhysicalDeviceSubgroupSizeControlFeatures.class);
-
-    /** {@code VkPhysicalDeviceShaderImageAtomicInt64FeaturesEXT} pNext descriptor. */
-    public static final VulkanPNextStruct IMAGE_INT64_ATOMICS_FEATURES_STRUCT =
-            new VulkanPNextStruct(VkPhysicalDeviceShaderImageAtomicInt64FeaturesEXT.class);
 
     /** {@code VkPhysicalDevicePipelineExecutablePropertiesFeaturesKHR} pNext descriptor. */
     public static final VulkanPNextStruct PIPELINE_EXECUTABLE_FEATURES_STRUCT =
@@ -68,13 +62,6 @@ public final class VoxelCFeatureSets {
             "VoxelC Subgroup Size Control",
             Set.of(EXTSubgroupSizeControl.VK_EXT_SUBGROUP_SIZE_CONTROL_EXTENSION_NAME),
             Set.of(new VulkanFeature(SUBGROUP_SIZE_CONTROL_FEATURES_STRUCT, "subgroupSizeControl"))
-    );
-
-    /** Optional 64-bit storage image atomics extension for {@code R64_UINT} visibility buffer. */
-    public static final FeatureSet IMAGE_INT64_ATOMICS = new FeatureSet(
-            "VoxelC Image Int64 Atomics",
-            Set.of(EXTShaderImageAtomicInt64.VK_EXT_SHADER_IMAGE_ATOMIC_INT64_EXTENSION_NAME),
-            Set.of(new VulkanFeature(IMAGE_INT64_ATOMICS_FEATURES_STRUCT, "shaderImageInt64Atomics"))
     );
 
     /** Storage image read/write without format required by Vulkan 1.2 VVL for formatless {@code RWTexture2D}. */
@@ -117,7 +104,6 @@ public final class VoxelCFeatureSets {
         sets.add(SHARED_INT64_ATOMICS);
         sets.add(BINDLESS_TEXTURES);
         sets.add(SUBGROUP_SIZE_CONTROL);
-        sets.add(IMAGE_INT64_ATOMICS);
         sets.add(FORMATLESS_STORAGE_IMAGES);
         sets.add(SAMPLER_FILTER_MINMAX);
         sets.add(SHADER_FLOAT16);

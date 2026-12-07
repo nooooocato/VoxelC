@@ -13,7 +13,6 @@ import com.mojang.renderpearl.api.vertex.VertexFormat;
 import dev.voxelc.adapter.backend.vulkan.RenderpearlHandleUnwrapper;
 import dev.voxelc.adapter.mixin.accessor.RenderSetupAccessor;
 import dev.voxelc.adapter.mixin.accessor.RenderTypeAccessor;
-import dev.voxelc.api.host.HostModelPort.DynamicCategory;
 import dev.voxelc.core.VoxelCCore;
 import dev.voxelc.core.layout.GeneralQuadLayout;
 import java.util.ArrayList;

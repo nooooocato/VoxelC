@@ -4,7 +4,7 @@ module backend_interfaces;
 // Concrete implementations are bound via typealias in common/backend_config.slang.
 
 // ---------------------------------------------------------------------------
-// 1. IVisBuffer: 64-bit Visibility Buffer storage abstraction
+// 1. VisBufferSsbo: 8x4-swizzled 64-bit SSBO Visibility Buffer helpers
 // ---------------------------------------------------------------------------
 public uint visPixelTileSubblockIndex(uint2 coord, uint width)
 {
@@ -18,39 +18,24 @@ public uint visPixelTileSubblockIndex(uint2 coord, uint width)
     return ((ty * numTilesX + tx) << 10u) | (sb << 5u) | lane;
 }
 
-public interface IVisBuffer
+public struct VisBufferSsbo
 {
-    associatedtype RWHandle;
-    associatedtype ROHandle;
-
-    static uint64_t readRO(ROHandle buf, uint2 coord, uint width);
-    static uint64_t readRW(RWHandle buf, uint2 coord, uint width);
-    static void writeRW(RWHandle buf, uint2 coord, uint width, uint64_t packed);
-    static void writeMaxNoReturn(RWHandle buf, uint2 coord, uint width, uint64_t packed);
-    static void clearEntry(RWHandle buf, uint idx, uint width, uint height, uint totalTiles);
-}
-
-public struct VisBufferSsbo : IVisBuffer
-{
-    public typealias RWHandle = RWStructuredBuffer<uint64_t>;
-    public typealias ROHandle = StructuredBuffer<uint64_t>;
-
-    public static uint64_t readRO(ROHandle buf, uint2 coord, uint width)
+    public static uint64_t readRO(StructuredBuffer<uint64_t> buf, uint2 coord, uint width)
     {
         return buf[visPixelTileSubblockIndex(coord, width)];
     }
 
-    public static uint64_t readRW(RWHandle buf, uint2 coord, uint width)
+    public static uint64_t readRW(RWStructuredBuffer<uint64_t> buf, uint2 coord, uint width)
     {
         return buf[visPixelTileSubblockIndex(coord, width)];
     }
 
-    public static void writeRW(RWHandle buf, uint2 coord, uint width, uint64_t packed)
+    public static void writeRW(RWStructuredBuffer<uint64_t> buf, uint2 coord, uint width, uint64_t packed)
     {
         buf[visPixelTileSubblockIndex(coord, width)] = packed;
     }
 
-    public static void writeMaxNoReturn(RWHandle buf, uint2 coord, uint width, uint64_t packed)
+    public static void writeMaxNoReturn(RWStructuredBuffer<uint64_t> buf, uint2 coord, uint width, uint64_t packed)
     {
         uint pixelIdx = visPixelTileSubblockIndex(coord, width);
         if (packed <= buf[pixelIdx])
@@ -60,49 +45,11 @@ public struct VisBufferSsbo : IVisBuffer
         InterlockedMax(buf[pixelIdx], packed);
     }
 
-    public static void clearEntry(RWHandle buf, uint idx, uint width, uint height, uint totalTiles)
+    public static void clearEntry(RWStructuredBuffer<uint64_t> buf, uint idx, uint width, uint height, uint totalTiles)
     {
         if (idx < (totalTiles << 10u))
         {
             buf[idx] = 0ULL;
-        }
-    }
-}
-
-public struct VisBufferImageR64 : IVisBuffer
-{
-    public typealias RWHandle = RWTexture2D<uint64_t>;
-    public typealias ROHandle = RWTexture2D<uint64_t>;
-
-    public static uint64_t readRO(ROHandle buf, uint2 coord, uint width)
-    {
-        return buf[coord];
-    }
-
-    public static uint64_t readRW(RWHandle buf, uint2 coord, uint width)
-    {
-        return buf[coord];
-    }
-
-    public static void writeRW(RWHandle buf, uint2 coord, uint width, uint64_t packed)
-    {
-        buf[coord] = packed;
-    }
-
-    public static void writeMaxNoReturn(RWHandle buf, uint2 coord, uint width, uint64_t packed)
-    {
-        if (packed <= buf[coord])
-        {
-            return;
-        }
-        InterlockedMax(buf[coord], packed);
-    }
-
-    public static void clearEntry(RWHandle buf, uint idx, uint width, uint height, uint totalTiles)
-    {
-        if (idx < width * height)
-        {
-            buf[uint2(idx % width, idx / width)] = 0ULL;
         }
     }
 }
@@ -308,24 +255,7 @@ public struct PrecisionFastHalf : IPrecisionPolicy
 }
 
 // ---------------------------------------------------------------------------
-// 4. ILightGrid (Reserved single-impl seam for future 3D Texture backend)
-// ---------------------------------------------------------------------------
-public interface ILightGrid
-{
-    static uint readPackedByte(StructuredBuffer<uint> lightWords, uint byteOffset);
-}
-
-public struct LightGridSsbo : ILightGrid
-{
-    public static uint readPackedByte(StructuredBuffer<uint> lightWords, uint byteOffset)
-    {
-        let word = lightWords[byteOffset >> 2u];
-        return (word >> ((byteOffset & 3u) * 8u)) & 0xFFu;
-    }
-}
-
-// ---------------------------------------------------------------------------
-// 5. IPackedMath (Reserved single-impl seam for future DP4A backend)
+// 4. IPackedMath (Hardware 4x8-bit DP4A specialization seam)
 // ---------------------------------------------------------------------------
 public interface IPackedMath
 {

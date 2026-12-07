@@ -309,6 +309,29 @@ class ArchitectureBoundaryGuardTest {
     }
 
     @Test
+    void enforceBlockingMethodLevelPmdGateWiredIntoCheck() throws IOException {
+        Path repoRoot = findRepoRoot();
+        Path ruleset = repoRoot.resolve("config/pmd/ci-blocking-ruleset.xml");
+        assertTrue(Files.isRegularFile(ruleset),
+                "Blocking PMD ruleset config/pmd/ci-blocking-ruleset.xml must exist");
+        String rulesetXml = Files.readString(ruleset);
+        assertTrue(rulesetXml.contains("category/java/design.xml/CyclomaticComplexity"),
+                "ci-blocking-ruleset.xml must enforce CyclomaticComplexity");
+        assertTrue(rulesetXml.contains("name=\"methodReportLevel\" value=\"80\""),
+                "ci-blocking-ruleset.xml must set methodReportLevel=80");
+        assertTrue(rulesetXml.contains("name=\"classReportLevel\" value=\"999999\""),
+                "ci-blocking-ruleset.xml must set classReportLevel=999999 to avoid forced class splits");
+
+        String rootBuild = Files.readString(repoRoot.resolve("build.gradle"));
+        assertTrue(rootBuild.contains("config/pmd/ci-blocking-ruleset.xml"),
+                "Root build.gradle must reference config/pmd/ci-blocking-ruleset.xml");
+        assertTrue(rootBuild.contains("pmdBlockingMain") && rootBuild.contains("pmdBlockingClient"),
+                "Root build.gradle must register pmdBlockingMain and pmdBlockingClient tasks");
+        assertTrue(rootBuild.contains("ignoreFailures = false"),
+                "Blocking PMD tasks must enforce ignoreFailures = false");
+    }
+
+    @Test
     void enforceAdapterReleaseModExcludesDebugAutomationAndMixins() throws IOException {
         Path repoRoot = findRepoRoot();
         assertFalse(Files.exists(repoRoot.resolve("voxelc-adapter/src/client/java/dev/voxelc/adapter/automation")),

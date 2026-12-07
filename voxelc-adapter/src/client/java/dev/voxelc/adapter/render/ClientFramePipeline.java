@@ -452,47 +452,65 @@ public final class ClientFramePipeline implements AutoCloseable {
         frameContext.updateExecutionMetadata(
                 viewportWidth, viewportHeight, activeMode, diffCompare, elapsedSeconds);
 
-        double cpuMs = Double.NaN;
-        if (activeMode.isEnabled()) {
-            try {
-                if (!capabilityProbed) {
-                    probeBackendCapabilities();
-                }
-
-                CapabilityEvaluator.BackendStatus status = controller.backendStatus();
-                if (status != CapabilityEvaluator.BackendStatus.ACTIVE) {
-                    logInactiveStatusIfNeeded(activeMode, status, controller.failureReason());
-                } else if (viewportWidth <= 0 || viewportHeight <= 0) {
-                    // Minimized / 0x0 viewport: short-circuit cleanly without clamping to 1x1.
-                    loggedInactiveWarning = false;
-                } else {
-                    loggedInactiveWarning = false;
-                    lastViewportWidth = viewportWidth;
-                    lastViewportHeight = viewportHeight;
-                    ensureSolvedMicroThresholdsCached(viewportWidth, viewportHeight);
-                    int heavyTileChunkQuads = AdaptiveParameterSolver.solveActiveHeavyTileChunkQuads(
-                            lastHardwareSnapshot, viewportWidth, viewportHeight);
-                    frameContext.setAdaptiveParams(
-                            heavyTileChunkQuads, cachedSolvedMicroMaxPixels, cachedSolvedMicroCutoutMaxPixels);
-
-                    if (shaderManager.pipelineState() == ShaderPipelineManager.PipelineState.UNINITIALIZED) {
-                        triggerAsyncShaderCompile();
-                    }
-
-                    executeWorldGpuStep(activeMode, viewportWidth, viewportHeight, preparedFrame);
-                    cpuMs = (nanoTimeSupplier.getAsLong() - frameStartNanos) / 1_000_000.0;
-                }
-            } catch (Throwable t) {
-                recordFailure(t);
-            }
-        } else {
-            loggedInactiveWarning = false;
-            loggedDispatchUnavailableWarning = false;
-            gpuSession.telemetry().recordInactiveFrame(frameIndex);
-        }
+        double cpuMs = activeMode.isEnabled()
+                ? executeActiveFrameStep(activeMode, viewportWidth, viewportHeight, preparedFrame, frameStartNanos)
+                : recordInactiveFrameStep();
 
         lastCpuTotalMs = cpuMs;
         frameContext.markStage2Executed(frameIntervalMs, cpuMs);
+        updateVanillaCompileShortCircuitState();
+
+        if (standaloneTestCall) {
+            onEndWorldRender();
+        }
+    }
+
+    private double executeActiveFrameStep(
+            DebugViewMode activeMode,
+            int viewportWidth,
+            int viewportHeight,
+            FeatureRenderDispatcher.PreparedFrame preparedFrame,
+            long frameStartNanos) {
+        try {
+            if (!capabilityProbed) {
+                probeBackendCapabilities();
+            }
+            CapabilityEvaluator.BackendStatus status = controller.backendStatus();
+            if (status != CapabilityEvaluator.BackendStatus.ACTIVE) {
+                logInactiveStatusIfNeeded(activeMode, status, controller.failureReason());
+                return Double.NaN;
+            }
+            if (viewportWidth <= 0 || viewportHeight <= 0) {
+                loggedInactiveWarning = false;
+                return Double.NaN;
+            }
+            loggedInactiveWarning = false;
+            lastViewportWidth = viewportWidth;
+            lastViewportHeight = viewportHeight;
+            ensureSolvedMicroThresholdsCached(viewportWidth, viewportHeight);
+            int heavyTileChunkQuads = AdaptiveParameterSolver.solveActiveHeavyTileChunkQuads(
+                    lastHardwareSnapshot, viewportWidth, viewportHeight);
+            frameContext.setAdaptiveParams(
+                    heavyTileChunkQuads, cachedSolvedMicroMaxPixels, cachedSolvedMicroCutoutMaxPixels);
+            if (shaderManager.pipelineState() == ShaderPipelineManager.PipelineState.UNINITIALIZED) {
+                triggerAsyncShaderCompile();
+            }
+            executeWorldGpuStep(activeMode, viewportWidth, viewportHeight, preparedFrame);
+            return (nanoTimeSupplier.getAsLong() - frameStartNanos) / 1_000_000.0;
+        } catch (Throwable t) {
+            recordFailure(t);
+            return Double.NaN;
+        }
+    }
+
+    private double recordInactiveFrameStep() {
+        loggedInactiveWarning = false;
+        loggedDispatchUnavailableWarning = false;
+        gpuSession.telemetry().recordInactiveFrame(frameIndex);
+        return Double.NaN;
+    }
+
+    private void updateVanillaCompileShortCircuitState() {
         boolean hadShortCircuitedBefore = sectionCompileHooks.hasShortCircuitedSections();
         boolean prevShortCircuited = wasVanillaCompileShortCircuited;
         wasVanillaCompileShortCircuited = VanillaVisibilityBridge.updateVanillaCompileShortCircuit(
@@ -507,10 +525,6 @@ public final class ClientFramePipeline implements AutoCloseable {
         if (!wasVanillaCompileShortCircuited && (prevShortCircuited || hadShortCircuitedBefore)) {
             lastVanillaRedrawFrameIndex = frameIndex;
         }
-
-        if (standaloneTestCall) {
-            onEndWorldRender();
-        }
     }
 
     private void executeWorldGpuStep(
@@ -522,48 +536,21 @@ public final class ClientFramePipeline implements AutoCloseable {
         if (shaderManager.pipelineState() != ShaderPipelineManager.PipelineState.READY) {
             return;
         }
-        long devHandle = backendPort.deviceHandle();
-        long cmdHandle = backendPort.currentCommandBufferHandle();
-        VkDevice vkDevice = (devHandle != 0L && cmdHandle != 0L) ? unwrapVkDevice(backendPort) : null;
+        VkDevice vkDevice = resolveDispatchDevice(mode, viewportWidth, viewportHeight);
         VkCommandBuffer vkCmd = vkDevice != null ? unwrapVkCommandBuffer(backendPort) : null;
         if (vkDevice == null || vkCmd == null) {
-            if (!loggedDispatchUnavailableWarning) {
-                loggedDispatchUnavailableWarning = true;
-                LOGGER.warn("VoxelC skipping active frame (mode={}, {}x{}): VkDevice=0x{} (unwrapped={}), VkCmd=0x{} (unwrapped={}).",
-                        mode.name(), viewportWidth, viewportHeight,
-                        Long.toHexString(devHandle), vkDevice != null, Long.toHexString(cmdHandle), vkCmd != null);
-            }
+            logDispatchUnavailableOnce(mode, viewportWidth, viewportHeight, vkDevice != null, false);
             return;
         }
         loggedDispatchUnavailableWarning = false;
 
-        CompiledPipelineBundle bundle = shaderManager.activeBundle();
-        if (!bundle.isCompiled()) {
-            if (!loggedUncompiledBundleWarning) {
-                loggedUncompiledBundleWarning = true;
-                LOGGER.warn("VoxelC skipping active frame (mode={}): bundle not compiled (passes={}).",
-                        mode.name(), bundle.computeSpirv().size());
-            }
+        CompiledPipelineBundle bundle = resolveCompiledBundle(mode);
+        if (bundle == null) {
             return;
         }
-        loggedUncompiledBundleWarning = false;
 
-        boolean subgroupControl = lastCapabilityDecision != null && lastCapabilityDecision.subgroupSizeControl();
-        boolean bindlessTextures = lastCapabilityDecision != null && lastCapabilityDecision.bindlessTextures();
-        boolean r32SfloatStorage = lastCapabilityDecision == null || lastCapabilityDecision.r32SfloatStorageImage();
-        gpuSession.ensureReady(
-                vkDevice, bundle, controller.config(), subgroupControl,
-                lastMinSubgroupSize, lastMaxSubgroupSize, bindlessTextures, frameIndex,
-                shaderManager.artifactCache(), shaderManager.resolvePipelineCacheKey(vkDevice));
-        gpuSession.setDirectDepthStorageSupported(r32SfloatStorage);
-
-        // Fallback drain ONLY if Stage 1 skipped because arena wasn't initialized yet (Frame 0).
-        if (!frameContext.sectionsDrainedThisFrame()) {
-            updateCoordinatorCameraState(frameContext.cameraFrame());
-            boolean uploaded = gpuSession.drainAndUploadSections(terrainCoordinator, currentUploadBudget(), frameContext);
-            frameContext.markSectionsUploaded(uploaded);
-            frameContext.markSectionsDrained();
-        }
+        ensureGpuSessionReadyForFrame(vkDevice, bundle);
+        ensureFrame0SectionsDrained();
 
         Minecraft mc = safeMinecraft();
         RenderTarget mainTarget =
@@ -582,6 +569,61 @@ public final class ClientFramePipeline implements AutoCloseable {
             initialTakeoverReady = true;
             LOGGER.info("VoxelC immediate native takeover enabled on frame {} (resident={}).",
                     frameIndex, residentSections);
+        }
+    }
+
+    private VkDevice resolveDispatchDevice(DebugViewMode mode, int viewportWidth, int viewportHeight) {
+        long devHandle = backendPort.deviceHandle();
+        long cmdHandle = backendPort.currentCommandBufferHandle();
+        if (devHandle == 0L || cmdHandle == 0L) {
+            logDispatchUnavailableOnce(mode, viewportWidth, viewportHeight, false, false);
+            return null;
+        }
+        return unwrapVkDevice(backendPort);
+    }
+
+    private void logDispatchUnavailableOnce(
+            DebugViewMode mode, int viewportWidth, int viewportHeight, boolean devOk, boolean cmdOk) {
+        if (!loggedDispatchUnavailableWarning) {
+            loggedDispatchUnavailableWarning = true;
+            LOGGER.warn("VoxelC skipping active frame (mode={}, {}x{}): VkDevice=0x{} (unwrapped={}), VkCmd=0x{} (unwrapped={}).",
+                    mode.name(), viewportWidth, viewportHeight,
+                    Long.toHexString(backendPort.deviceHandle()), devOk,
+                    Long.toHexString(backendPort.currentCommandBufferHandle()), cmdOk);
+        }
+    }
+
+    private CompiledPipelineBundle resolveCompiledBundle(DebugViewMode mode) {
+        CompiledPipelineBundle bundle = shaderManager.activeBundle();
+        if (!bundle.isCompiled()) {
+            if (!loggedUncompiledBundleWarning) {
+                loggedUncompiledBundleWarning = true;
+                LOGGER.warn("VoxelC skipping active frame (mode={}): bundle not compiled (passes={}).",
+                        mode.name(), bundle.computeSpirv().size());
+            }
+            return null;
+        }
+        loggedUncompiledBundleWarning = false;
+        return bundle;
+    }
+
+    private void ensureGpuSessionReadyForFrame(VkDevice vkDevice, CompiledPipelineBundle bundle) {
+        boolean subgroupControl = lastCapabilityDecision != null && lastCapabilityDecision.subgroupSizeControl();
+        boolean bindlessTextures = lastCapabilityDecision != null && lastCapabilityDecision.bindlessTextures();
+        boolean r32SfloatStorage = lastCapabilityDecision == null || lastCapabilityDecision.r32SfloatStorageImage();
+        gpuSession.ensureReady(
+                vkDevice, bundle, controller.config(), subgroupControl,
+                lastMinSubgroupSize, lastMaxSubgroupSize, bindlessTextures, frameIndex,
+                shaderManager.artifactCache(), shaderManager.resolvePipelineCacheKey(vkDevice));
+        gpuSession.setDirectDepthStorageSupported(r32SfloatStorage);
+    }
+
+    private void ensureFrame0SectionsDrained() {
+        if (!frameContext.sectionsDrainedThisFrame()) {
+            updateCoordinatorCameraState(frameContext.cameraFrame());
+            boolean uploaded = gpuSession.drainAndUploadSections(terrainCoordinator, currentUploadBudget(), frameContext);
+            frameContext.markSectionsUploaded(uploaded);
+            frameContext.markSectionsDrained();
         }
     }
 

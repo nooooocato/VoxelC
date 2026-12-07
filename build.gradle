@@ -53,6 +53,25 @@ subprojects {
             enabled = false
         }
 
+        def blockingPmdRuleSet = rootProject.files('config/pmd/ci-blocking-ruleset.xml')
+        def pmdBlockingMain = tasks.register('pmdBlockingMain', Pmd) {
+            group = 'verification'
+            description = 'Blocking method-level PMD gate (methodReportLevel=80, classReportLevel=999999) for main sources.'
+            source = sourceSets.main.allJava
+            classpath = sourceSets.main.output + sourceSets.main.compileClasspath
+            pmdClasspath = configurations.pmd
+            ruleSets = []
+            ruleSetFiles = blockingPmdRuleSet
+            ignoreFailures = false
+            consoleOutput = true
+            reports {
+                xml.required = true
+                xml.outputLocation = layout.buildDirectory.file('reports/pmd/blocking-main.xml')
+                html.required = false
+            }
+            dependsOn tasks.named('compileJava')
+        }
+
         tasks.withType(JavaCompile).configureEach {
             options.release = 25
             options.encoding = 'UTF-8'
@@ -155,8 +174,35 @@ subprojects {
             checkTask.dependsOn(
                     tasks.named('fastTest'),
                     tasks.named('contractTest'),
-                    tasks.named('integrationTest')
+                    tasks.named('integrationTest'),
+                    pmdBlockingMain
             )
+        }
+
+        afterEvaluate {
+            def clientSourceSet = sourceSets.findByName('client')
+            if (clientSourceSet != null) {
+                def pmdBlockingClient = tasks.register('pmdBlockingClient', Pmd) {
+                    group = 'verification'
+                    description = 'Blocking method-level PMD gate (methodReportLevel=80, classReportLevel=999999) for client sources.'
+                    source = clientSourceSet.allJava
+                    classpath = clientSourceSet.output + clientSourceSet.compileClasspath
+                    pmdClasspath = configurations.pmd
+                    ruleSets = []
+                    ruleSetFiles = blockingPmdRuleSet
+                    ignoreFailures = false
+                    consoleOutput = true
+                    reports {
+                        xml.required = true
+                        xml.outputLocation = layout.buildDirectory.file('reports/pmd/blocking-client.xml')
+                        html.required = false
+                    }
+                    dependsOn tasks.named('compileClientJava')
+                }
+                tasks.named('check').configure {
+                    dependsOn(pmdBlockingClient)
+                }
+            }
         }
 
         def moduleName = project.name

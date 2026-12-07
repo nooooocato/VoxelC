@@ -205,28 +205,43 @@ public final class SkyAndCloudExtractor {
             return null;
         }
         SkyRenderState sky = levelRenderState.skyRenderState;
-        boolean skyBlocked = !renderSky
-                || (cameraState != null && (cameraState.fogType == FogType.POWDER_SNOW
-                || cameraState.fogType == FogType.LAVA
-                || (cameraState.entityRenderState != null
-                && cameraState.entityRenderState.doesMobEffectBlockSky)));
-
-        int skyMode = SkyAndCloudUniformsLayout.SKY_MODE_NONE;
-        if (!skyBlocked && sky != null && sky.skybox != null) {
-            skyMode = switch (sky.skybox) {
-                case OVERWORLD -> SkyAndCloudUniformsLayout.SKY_MODE_OVERWORLD;
-                case END -> SkyAndCloudUniformsLayout.SKY_MODE_END;
-                case NONE -> SkyAndCloudUniformsLayout.SKY_MODE_NONE;
-            };
-        }
+        boolean skyBlocked = isSkyBlocked(cameraState, renderSky);
+        int skyMode = resolveSkyMode(sky, skyBlocked);
 
         int argb = levelRenderState.cloudColor;
         int cloudAlphaByte = (argb >>> 24) & 0xFF;
-        float cloudAlpha = cloudAlphaByte / 255.0f;
-        float cloudR = ((argb >>> 16) & 0xFF) / 255.0f;
-        float cloudG = ((argb >>> 8) & 0xFF) / 255.0f;
-        float cloudB = (argb & 0xFF) / 255.0f;
+        long cloudPacked = resolveCloudModeAndRangePacked(skyBlocked, skyMode, cloudAlphaByte);
+        int cloudMode = (int) (cloudPacked >>> 32);
+        float cloudRangeBlocks = Float.intBitsToFloat((int) cloudPacked);
 
+        return buildCapturedSkyState(sky, skyMode, cloudMode, cloudRangeBlocks, argb, levelRenderState);
+    }
+
+    private static boolean isSkyBlocked(CameraRenderState cameraState, boolean renderSky) {
+        if (!renderSky) {
+            return true;
+        }
+        if (cameraState == null) {
+            return false;
+        }
+        if (cameraState.fogType == FogType.POWDER_SNOW || cameraState.fogType == FogType.LAVA) {
+            return true;
+        }
+        return cameraState.entityRenderState != null && cameraState.entityRenderState.doesMobEffectBlockSky;
+    }
+
+    private static int resolveSkyMode(SkyRenderState sky, boolean skyBlocked) {
+        if (skyBlocked || sky == null || sky.skybox == null) {
+            return SkyAndCloudUniformsLayout.SKY_MODE_NONE;
+        }
+        return switch (sky.skybox) {
+            case OVERWORLD -> SkyAndCloudUniformsLayout.SKY_MODE_OVERWORLD;
+            case END -> SkyAndCloudUniformsLayout.SKY_MODE_END;
+            case NONE -> SkyAndCloudUniformsLayout.SKY_MODE_NONE;
+        };
+    }
+
+    private static long resolveCloudModeAndRangePacked(boolean skyBlocked, int skyMode, int cloudAlphaByte) {
         int cloudMode = 0;
         float cloudRangeBlocks = 128.0f;
         try {
@@ -243,38 +258,48 @@ public final class SkyAndCloudExtractor {
         } catch (Throwable _) {
             // Headless unit test without Minecraft options.
         }
+        return (((long) cloudMode) << 32) | (Float.floatToRawIntBits(cloudRangeBlocks) & 0xFFFFFFFFL);
+    }
 
-        MoonPhase phase = sky != null && sky.moonPhase != null ? sky.moonPhase : MoonPhase.FULL_MOON;
-        var skyVec = sky != null && sky.skyColor != null ? sky.skyColor : null;
-        var sunriseVec = sky != null && sky.sunriseAndSunsetColor != null ? sky.sunriseAndSunsetColor : null;
-
+    private static CapturedSkyCloudState buildCapturedSkyState(
+            SkyRenderState sky,
+            int skyMode,
+            int cloudMode,
+            float cloudRangeBlocks,
+            int cloudArgb,
+            LevelRenderState levelRenderState
+    ) {
+        float cloudAlpha = ((cloudArgb >>> 24) & 0xFF) / 255.0f;
+        float cloudR = ((cloudArgb >>> 16) & 0xFF) / 255.0f;
+        float cloudG = ((cloudArgb >>> 8) & 0xFF) / 255.0f;
+        float cloudB = (cloudArgb & 0xFF) / 255.0f;
+        if (sky == null) {
+            return new CapturedSkyCloudState(
+                    skyMode, false, 0.0f, 0.0f, 0.0f,
+                    MoonPhase.FULL_MOON.index(), MoonPhase.FULL_MOON.getSerializedName(),
+                    1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f,
+                    0.0f, 0.0f, 0.0f, cloudMode, levelRenderState.cloudHeight, cloudRangeBlocks,
+                    cloudR, cloudG, cloudB, cloudAlpha,
+                    levelRenderState.gameTime, levelRenderState.worldPartialTicks);
+        }
+        MoonPhase phase = sky.moonPhase != null ? sky.moonPhase : MoonPhase.FULL_MOON;
+        var skyVec = sky.skyColor;
+        var sunriseVec = sky.sunriseAndSunsetColor;
+        float skyR = skyVec != null ? skyVec.x() : 0.0f;
+        float skyG = skyVec != null ? skyVec.y() : 0.0f;
+        float skyB = skyVec != null ? skyVec.z() : 0.0f;
+        float srR = sunriseVec != null ? sunriseVec.x() : 0.0f;
+        float srG = sunriseVec != null ? sunriseVec.y() : 0.0f;
+        float srB = sunriseVec != null ? sunriseVec.z() : 0.0f;
+        float srA = sunriseVec != null ? sunriseVec.w() : 0.0f;
         return new CapturedSkyCloudState(
-                skyMode,
-                sky != null && sky.shouldRenderDarkDisc,
-                sky != null ? sky.sunAngle : 0.0f,
-                sky != null ? sky.moonAngle : 0.0f,
-                sky != null ? sky.starAngle : 0.0f,
-                phase.index(),
-                phase.getSerializedName(),
-                sky != null ? sky.rainBrightness : 1.0f,
-                sky != null ? sky.starBrightness : 0.0f,
-                skyVec != null ? skyVec.x() : 0.0f,
-                skyVec != null ? skyVec.y() : 0.0f,
-                skyVec != null ? skyVec.z() : 0.0f,
-                sunriseVec != null ? sunriseVec.x() : 0.0f,
-                sunriseVec != null ? sunriseVec.y() : 0.0f,
-                sunriseVec != null ? sunriseVec.z() : 0.0f,
-                sunriseVec != null ? sunriseVec.w() : 0.0f,
-                sky != null ? sky.endFlashIntensity : 0.0f,
-                sky != null ? sky.endFlashXAngle : 0.0f,
-                sky != null ? sky.endFlashYAngle : 0.0f,
-                cloudMode,
-                levelRenderState.cloudHeight,
-                cloudRangeBlocks,
+                skyMode, sky.shouldRenderDarkDisc, sky.sunAngle, sky.moonAngle, sky.starAngle,
+                phase.index(), phase.getSerializedName(), sky.rainBrightness, sky.starBrightness,
+                skyR, skyG, skyB, srR, srG, srB, srA,
+                sky.endFlashIntensity, sky.endFlashXAngle, sky.endFlashYAngle,
+                cloudMode, levelRenderState.cloudHeight, cloudRangeBlocks,
                 cloudR, cloudG, cloudB, cloudAlpha,
-                levelRenderState.gameTime,
-                levelRenderState.worldPartialTicks
-        );
+                levelRenderState.gameTime, levelRenderState.worldPartialTicks);
     }
 
     /** Resolves celestial atlas, End sky, and cloud textures into cached live bindless {@code set=1} slots. */

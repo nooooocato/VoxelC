@@ -31,9 +31,9 @@
 ## Graphics & Compute Pipeline (`voxelc-core`)
 - **Graphics API**: Vulkan `1.2+`
   - Mandatory features: `shaderInt64`, `shaderBufferInt64Atomics`
-  - Optional / probed features: `VK_EXT_descriptor_indexing` (bindless `set=2`, paired with Set 1 push descriptors), `VK_EXT_subgroup_size_control` (or VK 1.3), `VK_KHR_synchronization2` (or VK 1.3), `VK_EXT_memory_budget`, `VK_KHR_shader_integer_dot_product` (`DP4A`), `VK_KHR_shader_float16_int8`, `VK_NV_shader_sm_builtins` / `VK_AMD_shader_core_properties` / `VK_ARM_shader_core_properties`, `EXT_sampler_filter_minmax`, `shaderSharedInt64Atomics` *(probed via `VoxelCFeatureSets`; unwired shader toggle retiring in `Track 0`)*
+  - Optional / probed features: `VK_EXT_descriptor_indexing` (bindless `set=2`, paired with Set 1 push descriptors), `VK_EXT_subgroup_size_control` (or VK 1.3), `VK_KHR_synchronization2` (or VK 1.3), `VK_EXT_memory_budget`, `VK_KHR_shader_integer_dot_product` (`DP4A` 4x8-bit packed acceleration), `VK_KHR_shader_float16_int8`, `VK_NV_shader_sm_builtins` / `VK_AMD_shader_core_properties` / `VK_ARM_shader_core_builtins`, `EXT_sampler_filter_minmax`, `shaderSharedInt64Atomics` *(probed via `VoxelCFeatureSets` for Post-Core research; unwired shader toggle retired in `Track 0`)*
 - **RenderGraph**: Declarative multi-stage compute + fullscreen resolve pipeline (`RenderGraphExecutor` + `VulkanSync2`)
-- **Native Bindings & Math**: LWJGL `3.4.3` (Vulkan, VMA; legacy `org.lwjgl:lwjgl-opencl:3.4.3` scheduled for removal in `Track 0` Phase 1), JOML
+- **Native Bindings & Math**: LWJGL `3.4.3` (Vulkan, VMA; zero OpenCL dependency — `org.lwjgl:lwjgl-opencl` removed & banned in CI in `Track 0`), JOML
 - **Logging**: SLF4J
 
 ## Diagnostics Agent (`voxelc-agent`)
@@ -46,6 +46,7 @@
 ## Testing, Quality Gates & Profiling
 - **Unit Testing**: JUnit Jupiter `5.12.2` + `org.junit.platform:junit-platform-launcher`
 - **Test Doubles**: Gradle `java-test-fixtures` (`dev.voxelc.testutil.*`)
-- **Duplication Gate**: `npx jscpd` (`--threshold 3` across Java and Slang/HLSL)
-- **CI & Static Metrics Gate**: GitHub Actions (GPU-free headless Gradle build, JUnit 5 test suite, Slang SPIR-V/PTX `ShaderStaticMetricsReportTest` ceiling assertions, `jscpd` gate)
+- **Complexity Gate (PMD 7.19.0)**: Blocking method-level `CyclomaticComplexity` gate (`config/pmd/ci-blocking-ruleset.xml`: `methodReportLevel=80`, `classReportLevel=999999`) wired into `./gradlew check` across all 8 modules (`pmdBlockingMain` / `pmdBlockingClient`), paired with observational complexity & ArchUnit cycle radar in `./gradlew repoAtlas` (`config/pmd/complexity-ruleset.xml`)
+- **Duplication Gate**: `npx jscpd` (`--threshold 3` across all 8 modules for Java and Slang/HLSL)
+- **CI & Static Metrics Gate**: GitHub Actions (GPU-free headless Gradle build, JUnit 5 test suite, blocking method-level PMD gate, Slang SPIR-V/PTX `ShaderStaticMetricsReportTest` ceiling assertions, `jscpd` gate)
 - **Local GPU Debugging**: Real-GPU Minecraft 26.3 client runs (`runClientWithAgent` with `VK_KHR_pipeline_executable_properties` ISA inspection, `-XX:+IgnoreUnrecognizedVMOptions`, `-XX:+AllowEnhancedClassRedefinition`, `--enable-native-access=ALL-UNNAMED`) + NVIDIA Nsight Graphics `2026.1.0`

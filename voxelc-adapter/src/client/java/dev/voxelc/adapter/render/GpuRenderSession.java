@@ -106,6 +106,9 @@ public final class GpuRenderSession implements AutoCloseable {
     private boolean loggedSkippedFrameWarning;
     private boolean loggedMissingMainTargetWarning;
     private int lastDispatchedSectionSlots;
+    private boolean pendingUploadHybridSlots;
+    private boolean pendingUploadFallbackSort;
+    private boolean pendingPrevSortDirty;
 
     GpuRenderSession() {
         this(new SectionCompileHooks(), new SkyAndCloudExtractor(),
@@ -368,16 +371,7 @@ public final class GpuRenderSession implements AutoCloseable {
         double camY = camFrame.camPosY();
         double camZ = camFrame.camPosZ();
 
-        ViewportResourceSet prevVr = runtime.viewportResources();
-        ViewportResourceSet vr = runtime.allocateViewportResources(
-                w, h, config.maxSetupQuads(), MAX_INDICES_PER_BIN, frameIndex,
-                activeStrategies.hiZStrategy().usesSamplerFilterMinmax());
-        if (vr != prevVr) {
-            sectionSortDirty = true;
-            hiZPyramidPrimed = false;
-        }
-        resolveBridge.ensureTargets(w, h, diffCompare, frameIndex);
-
+        ViewportResourceSet vr = ensureViewportResourcesForFrame(w, h, config, diffCompare, frameIndex);
         int maxWorkItems = vr.sizing().maxWorkItemsPerBin();
         int effectiveShaderModeId = diffCompare ? DebugViewMode.SHADED.shaderModeId() : mode.shaderModeId();
         int frameFlags = FrameUniformsLayout.packFrameFlags(ctx.heavyTileChunkQuads());
@@ -395,98 +389,32 @@ public final class GpuRenderSession implements AutoCloseable {
                 ctx.microMaxPixels(),
                 ctx.microCutoutMaxPixels());
 
-        if ((frameIndex % 30L) == 0L) {
-            int camSecX = Math.floorDiv((int) Math.floor(camX), 16);
-            int camSecZ = Math.floorDiv((int) Math.floor(camZ), 16);
-            int evicted = arena.evictOutOfRetentionWithGrace(
-                    config.maxFrustumDistance(),
-                    config.outOfFrustumRetentionDistance(),
-                    0,
-                    frameIndex,
-                    60L,
-                    key -> SectionFrustumCuller.intersectsSection(
-                            frustumPlanes, key.sx(), key.sy(), key.sz(), camX, camY, camZ),
-                    key -> SectionUploadController.chebyshevDistXz(key, camSecX, camSecZ)
-            );
-            if (evicted > 0) {
-                allocatedQuadSlots = arena.allocatedVoxelQuadSlots();
-                sectionSortDirty = true;
-            }
-        }
-
-        VanillaVisibilityBridge.SectionRecoveryAction recoveryAction =
-                (mc != null && mc.level != null)
-                        ? (sx, sy, sz) -> mc.level.setSectionRangeDirty(sx, sy, sz, sx, sy, sz)
-                        : null;
-        boolean cameraInsideSolid = isCameraInsideSolidBlock(mc, camX, camY, camZ);
-        int dispatchedSections = vanillaVisibilityBridge.preparePrimaryCameraDispatch(
-                arena,
-                config.maxFrustumDistance(),
-                frustumPlanes,
-                camX,
-                camY,
-                camZ,
-                compactDispatchSlots,
-                frameIndex,
-                trackedPredicate,
-                recoveryAction,
-                cameraInsideSolid
-        );
-        final boolean useHybridSlots = dispatchedSections >= 0;
-        final boolean uploadHybridSlots = useHybridSlots && (sectionSortDirty || !vanillaVisibilityBridge.wasLastDispatchClean());
-        final boolean uploadFallbackSort = !useHybridSlots;
-        final boolean prevSortDirty = sectionSortDirty;
-        if (useHybridSlots) {
-            arena.touchSectionSlots(compactDispatchSlots, dispatchedSections, frameIndex);
-        } else {
-            dispatchedSections = arena.activeSectionSlotBound();
-        }
-        sectionSortDirty = false;
-        lastDispatchedSectionSlots = dispatchedSections;
-
-        ShadingUniformsLayout.ShadingUniforms shadingUniforms =
-                RenderpearlCameraExtractor.buildShadingUniforms(camFrame);
-
-        frameUniformsBuf.clear();
-        FrameUniformsLayout.writeTo(frameUniforms, frameUniformsBuf, 0);
-        frameUniformsBuf.putInt(FrameUniformsLayout.OFFSET_CAM_SECTION_AND_SLOTS + 12, dispatchedSections);
-        frameUniformsBuf.position(0).limit(FrameUniformsLayout.BYTE_SIZE);
-
-        shadingUniformsBuf.clear();
-        ShadingUniformsLayout.writeTo(shadingUniforms, shadingUniformsBuf, 0);
-        shadingUniformsBuf.position(0).limit(ShadingUniformsLayout.BYTE_SIZE);
+        evictRetentionSectionsIfDue(frameIndex, config, frustumPlanes, camX, camY, camZ);
+        final int dispatchedSections = prepareSectionDispatchAndUploadFlags(
+                mc, config, frustumPlanes, camX, camY, camZ, frameIndex, trackedPredicate);
+        writeFrameAndShadingUniformBuffers(frameUniforms, dispatchedSections, camFrame);
 
         HostGraphicsPort.SamplerImageHandles atlas = RenderpearlHandleUnwrapper.unwrapBlockAtlas();
         HostGraphicsPort.SamplerImageHandles lightmap = RenderpearlHandleUnwrapper.unwrapLightmap();
 
         gpuTelemetry.pollAndBeginFrame(cmd, frameIndex, mode, residentSections());
-
         syncMaterials();
         registrySync.syncBlockAtlasPin(frameIndex, atlas.imageViewHandle(), atlas.samplerHandle());
         registrySync.reclaimRetiredBindlessSlots(frameIndex);
         ByteBuffer activeSkyCloudBuf = prepareSkyCloudUniforms(mode, frameIndex, camFrame, ctx.skyCloudState());
         final int dynamicQuadCount = prepareFrameDynamicQuads(frameIndex, registrySync, dynamicQuadRing);
         ctx.setDynamicQuadCount(dynamicQuadCount);
-        long dynamicBufHandle = dynamicQuadRing != null
-                ? dynamicQuadRing.activeDeviceBufferHandle() : 0L;
-        long bindlessSetHandle = bindlessDescriptorSet != null
-                ? bindlessDescriptorSet.descriptorSet() : 0L;
+        long dynamicBufHandle = dynamicQuadRing != null ? dynamicQuadRing.activeDeviceBufferHandle() : 0L;
+        long bindlessSetHandle = bindlessDescriptorSet != null ? bindlessDescriptorSet.descriptorSet() : 0L;
 
         if (!vr.hasInternalOverlayImages() && !resolveBridge.hasDirectLdrTarget()) {
             vr = runtime.ensureInternalOverlayTargets();
         }
         runtime.beginFrameSlots(frameIndex);
-        final ViewportResourceSet activeVr = vr;
-        final int finalDispatchedSections = dispatchedSections;
         var outputTarget = resolveBridge.acquireComputeOutputTarget(
-                false, activeVr, runtime.viewportImagesInitialized());
-        FrameDispatchRequest.VanillaSolidSeedInput vanillaSeed = FrameDispatchRequest.VanillaSolidSeedInput.NONE;
-        if (!diffCompare && mode.isShaded() && vanillaSolidPrepassDrawer != null && mainTarget != null) {
-            vanillaSeed = resolveBridge.executeVanillaSolidPrepass(cmd, mainTarget, vanillaSolidPrepassDrawer);
-            if (vanillaSeed.isActive()) {
-                ctx.markVanillaSolidPrepassed();
-            }
-        }
+                false, vr, runtime.viewportImagesInitialized());
+        FrameDispatchRequest.VanillaSolidSeedInput vanillaSeed = executeVanillaSolidPrepassIfNeeded(
+                cmd, mainTarget, mode, diffCompare, vanillaSolidPrepassDrawer, ctx);
         if (frameLifecycleHook != null) {
             frameLifecycleHook.onBeforeWorldFrame(frameIndex, cmd, runtime, vr.sizing(), outputTarget);
         }
@@ -508,26 +436,8 @@ public final class GpuRenderSession implements AutoCloseable {
                     .outputTarget(outputTarget)
                     .vanillaSolidSeed(vanillaSeed)
                     .strategies(activeStrategies)
-                    .preBarrierTransfers(() -> {
-                        if (uploadHybridSlots) {
-                            sectionSortOrder.uploadFilteredSlots(
-                                    runtime.activeSectionOrder().buffer(), compactDispatchSlots,
-                                    finalDispatchedSections, pciRecordingSink(cmd));
-                        } else if (uploadFallbackSort) {
-                            sectionSortOrder.updateAndUpload(
-                                    runtime.activeSectionOrder().buffer(),
-                                    camX,
-                                    camY,
-                                    camZ,
-                                    finalDispatchedSections,
-                                    arena,
-                                    prevSortDirty,
-                                    pciRecordingSink(cmd));
-                        }
-                        if (dynamicQuadRing != null && dynamicQuadCount > 0) {
-                            dynamicQuadRing.flushPendingCopy(cmd);
-                        }
-                    })
+                    .preBarrierTransfers(() -> flushPreBarrierTransfers(
+                            cmd, camX, camY, camZ, dispatchedSections, dynamicQuadCount))
                     .timestampSink((pass, isStart) -> gpuTelemetry.recordPassTimestamp(cmd, frameIndex, pass, isStart))
                     .build());
 
@@ -545,6 +455,139 @@ public final class GpuRenderSession implements AutoCloseable {
             }
         }
 
+        resolveWorldOutputToMainTarget(mainTarget, mode, diffCompare, w, h);
+        gpuTelemetry.recordPassTimestamp(cmd, frameIndex, GpuPassId.RESOLVE, false);
+        gpuTelemetry.recordEndAndCounterCopy(cmd, frameIndex, vr.diagCounters().buffer(), mode);
+        hiZPyramidPrimed = true;
+
+        if (!loggedFirstDispatch) {
+            loggedFirstDispatch = true;
+            LOGGER.info(
+                    "VoxelC dispatched first live Vulkan compute + resolve frame ({}x{}, mode={}, residentSections={}).",
+                    w, h, mode.name(), residentSections());
+        }
+    }
+
+    private ViewportResourceSet ensureViewportResourcesForFrame(
+            int w, int h, TerrainConfig config, boolean diffCompare, long frameIndex) {
+        ViewportResourceSet prevVr = runtime.viewportResources();
+        ViewportResourceSet vr = runtime.allocateViewportResources(
+                w, h, config.maxSetupQuads(), MAX_INDICES_PER_BIN, frameIndex,
+                activeStrategies.hiZStrategy().usesSamplerFilterMinmax());
+        if (vr != prevVr) {
+            sectionSortDirty = true;
+            hiZPyramidPrimed = false;
+        }
+        resolveBridge.ensureTargets(w, h, diffCompare, frameIndex);
+        return vr;
+    }
+
+    private void evictRetentionSectionsIfDue(
+            long frameIndex, TerrainConfig config, float[] frustumPlanes, double camX, double camY, double camZ) {
+        if ((frameIndex % 30L) != 0L) {
+            return;
+        }
+        int camSecX = Math.floorDiv((int) Math.floor(camX), 16);
+        int camSecZ = Math.floorDiv((int) Math.floor(camZ), 16);
+        int evicted = arena.evictOutOfRetentionWithGrace(
+                config.maxFrustumDistance(),
+                config.outOfFrustumRetentionDistance(),
+                0,
+                frameIndex,
+                60L,
+                key -> SectionFrustumCuller.intersectsSection(
+                        frustumPlanes, key.sx(), key.sy(), key.sz(), camX, camY, camZ),
+                key -> SectionUploadController.chebyshevDistXz(key, camSecX, camSecZ)
+        );
+        if (evicted > 0) {
+            allocatedQuadSlots = arena.allocatedVoxelQuadSlots();
+            sectionSortDirty = true;
+        }
+    }
+
+    private int prepareSectionDispatchAndUploadFlags(
+            Minecraft mc,
+            TerrainConfig config,
+            float[] frustumPlanes,
+            double camX,
+            double camY,
+            double camZ,
+            long frameIndex,
+            VanillaVisibilityBridge.SectionCoordPredicate trackedPredicate) {
+        VanillaVisibilityBridge.SectionRecoveryAction recoveryAction =
+                (mc != null && mc.level != null)
+                        ? (sx, sy, sz) -> mc.level.setSectionRangeDirty(sx, sy, sz, sx, sy, sz)
+                        : null;
+        boolean cameraInsideSolid = isCameraInsideSolidBlock(mc, camX, camY, camZ);
+        int dispatchedSections = vanillaVisibilityBridge.preparePrimaryCameraDispatch(
+                arena, config.maxFrustumDistance(), frustumPlanes, camX, camY, camZ,
+                compactDispatchSlots, frameIndex, trackedPredicate, recoveryAction, cameraInsideSolid);
+        boolean useHybridSlots = dispatchedSections >= 0;
+        pendingUploadHybridSlots = useHybridSlots && (sectionSortDirty || !vanillaVisibilityBridge.wasLastDispatchClean());
+        pendingUploadFallbackSort = !useHybridSlots;
+        pendingPrevSortDirty = sectionSortDirty;
+        if (useHybridSlots) {
+            arena.touchSectionSlots(compactDispatchSlots, dispatchedSections, frameIndex);
+        } else {
+            dispatchedSections = arena.activeSectionSlotBound();
+        }
+        sectionSortDirty = false;
+        lastDispatchedSectionSlots = dispatchedSections;
+        return dispatchedSections;
+    }
+
+    private void writeFrameAndShadingUniformBuffers(
+            FrameUniformsLayout.FrameUniforms frameUniforms,
+            int dispatchedSections,
+            RenderpearlCameraExtractor.CapturedCameraFrame camFrame) {
+        ShadingUniformsLayout.ShadingUniforms shadingUniforms =
+                RenderpearlCameraExtractor.buildShadingUniforms(camFrame);
+        frameUniformsBuf.clear();
+        FrameUniformsLayout.writeTo(frameUniforms, frameUniformsBuf, 0);
+        frameUniformsBuf.putInt(FrameUniformsLayout.OFFSET_CAM_SECTION_AND_SLOTS + 12, dispatchedSections);
+        frameUniformsBuf.position(0).limit(FrameUniformsLayout.BYTE_SIZE);
+
+        shadingUniformsBuf.clear();
+        ShadingUniformsLayout.writeTo(shadingUniforms, shadingUniformsBuf, 0);
+        shadingUniformsBuf.position(0).limit(ShadingUniformsLayout.BYTE_SIZE);
+    }
+
+    private FrameDispatchRequest.VanillaSolidSeedInput executeVanillaSolidPrepassIfNeeded(
+            VkCommandBuffer cmd,
+            RenderTarget mainTarget,
+            DebugViewMode mode,
+            boolean diffCompare,
+            Consumer<RenderPass> vanillaSolidPrepassDrawer,
+            FrameContext ctx) {
+        if (diffCompare || !mode.isShaded() || vanillaSolidPrepassDrawer == null || mainTarget == null) {
+            return FrameDispatchRequest.VanillaSolidSeedInput.NONE;
+        }
+        FrameDispatchRequest.VanillaSolidSeedInput vanillaSeed =
+                resolveBridge.executeVanillaSolidPrepass(cmd, mainTarget, vanillaSolidPrepassDrawer);
+        if (vanillaSeed.isActive()) {
+            ctx.markVanillaSolidPrepassed();
+        }
+        return vanillaSeed;
+    }
+
+    private void flushPreBarrierTransfers(
+            VkCommandBuffer cmd, double camX, double camY, double camZ, int dispatchedSections, int dynamicQuadCount) {
+        if (pendingUploadHybridSlots) {
+            sectionSortOrder.uploadFilteredSlots(
+                    runtime.activeSectionOrder().buffer(), compactDispatchSlots,
+                    dispatchedSections, pciRecordingSink(cmd));
+        } else if (pendingUploadFallbackSort) {
+            sectionSortOrder.updateAndUpload(
+                    runtime.activeSectionOrder().buffer(), camX, camY, camZ,
+                    dispatchedSections, arena, pendingPrevSortDirty, pciRecordingSink(cmd));
+        }
+        if (dynamicQuadRing != null && dynamicQuadCount > 0) {
+            dynamicQuadRing.flushPendingCopy(cmd);
+        }
+    }
+
+    private void resolveWorldOutputToMainTarget(
+            RenderTarget mainTarget, DebugViewMode mode, boolean diffCompare, int w, int h) {
         if (mainTarget != null) {
             loggedMissingMainTargetWarning = false;
             if (diffCompare) {
@@ -556,16 +599,6 @@ public final class GpuRenderSession implements AutoCloseable {
             loggedMissingMainTargetWarning = true;
             LOGGER.warn("VoxelC computed frame ({}x{}, mode={}) but Minecraft mainRenderTarget was null; resolve skipped.",
                     w, h, mode.name());
-        }
-        gpuTelemetry.recordPassTimestamp(cmd, frameIndex, GpuPassId.RESOLVE, false);
-        gpuTelemetry.recordEndAndCounterCopy(cmd, frameIndex, vr.diagCounters().buffer(), mode);
-        hiZPyramidPrimed = true;
-
-        if (!loggedFirstDispatch) {
-            loggedFirstDispatch = true;
-            LOGGER.info(
-                    "VoxelC dispatched first live Vulkan compute + resolve frame ({}x{}, mode={}, residentSections={}).",
-                    w, h, mode.name(), residentSections());
         }
     }
 

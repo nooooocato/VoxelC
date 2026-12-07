@@ -1,0 +1,18 @@
+<?xml version="1.0"?>
+<ruleset name="VoxelC CI Blocking Method Complexity Gate"
+         xmlns="http://pmd.sourceforge.net/ruleset/2.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://pmd.sourceforge.net/ruleset/2.0.0 https://pmd.sourceforge.net/ruleset_2_0_0.xsd">
+    <description>
+        Blocking method-level complexity gate wired into ./gradlew check across all 8 modules.
+        Blocks methods with CyclomaticComplexity >= 80 (strictly catching > 80) while never forcing
+        artificial splits of cohesive classes (classReportLevel=999999).
+    </description>
+
+    <rule ref="category/java/design.xml/CyclomaticComplexity">
+        <properties>
+            <property name="methodReportLevel" value="80"/>
+            <property name="classReportLevel" value="999999"/>
+        </properties>
+    </rule>
+</ruleset>

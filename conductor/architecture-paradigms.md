@@ -11,7 +11,7 @@
    - `voxelc-api` is the sole pure JDK 25 shared contract foundation for external SPIs (Mods, Shader Packs, Diagnostics Agent), live host ports (`HostGraphicsPort`, `HostClientPort`), and shared immutable value objects (`PackedTextureHandle`).
    - Zero external runtime dependencies (no LWJGL, Vulkan, JOML, SLF4J, Minecraft, or Fabric) and zero mutable business state.
    - Native Vulkan handles cross `voxelc-api` as primitive `long` handles; LWJGL-typed dispatchable handle wrappers (`VkDevice` preserving extension `VKCapabilities`) live strictly in `voxelc-core` (`VulkanHostGraphicsPort extends HostGraphicsPort`).
-   - World and block/model geometry cross from `voxelc-adapter` into `voxelc-core` strictly via zero-MC-dependency push DTOs and primitive/ByteBuffer arenas (unwired `HostWorldPort` / `HostModelPort` shells are retired in `Track 0` per `[DEC-20261207-03]`).
+   - World and block/model geometry cross from `voxelc-adapter` into `voxelc-core` strictly via zero-MC-dependency push DTOs and primitive/ByteBuffer arenas (unwired `HostWorldPort` / `HostModelPort` shells were retired in `Track 0` per `[DEC-20261207-05]`).
 
 2. **Declarative Render Pipeline Orchestration (`RenderGraph` + `RenderGraphExecutor` + `VulkanSync2` as Single Source of Truth)**
    - The engine's default pipelines (World, Two-Stage SPD Hi-Z Phase 1/2, Sky/Clouds, and First-Person `HandTileRoi` sub-frame) and Shader Pack hooks MUST execute through the same declarative `RenderGraph` + zero-allocation `RenderGraphExecutor` + `Sync2BarrierEmitter` (`-> VulkanSync2`) infrastructure.
@@ -40,7 +40,7 @@
      - Comment- and string/text-block-stripped AST/token import isolation across all 8 modules (`src/main`, `src/client`, `src/test`, `src/testFixtures`), plus `0 B` dev-debug leakage in release `voxelc.jar`.
      - `com.mojang.renderpearl.backend.vulkan.*` confined strictly to `dev.voxelc.adapter.backend.vulkan` (`HostGraphicsPort` impl + tests) and `@Mixin`/`@Accessor` types in `dev.voxelc.adapter.mixin` (required by SpongePowered Mixin); zero direct Renderpearl Vulkan imports in `voxelc-debug-fabric`.
      - Direct `vkCmdPipelineBarrier2` / `vkCmdPipelineBarrier2KHR` / `VK10.vkCmdPipelineBarrier` calls prohibited anywhere outside `VulkanSync2` (and `Sync2BarrierEmitter`).
-     - SPIR-V descriptor & `OpName` parity (`ShaderDescriptorBindingParityTest`), field-level `OpMemberDecorate Offset` + `ArrayStride` parity (`ShaderStructLayoutParityTest`), static shader budgets (`ShaderStaticMetricsReportTest`: `0/0` register spills, offline `ptxas <= 76` for hot passes), method-level PMD complexity gate (`config/pmd/ci-blocking-ruleset.xml`: `methodReportLevel=80`, `classReportLevel=999999` introduced in `Track 0`), `ThreadMXBean` `0 B` hot-path allocation & `DebugAllocator` zero-leak checks (`integrationTest`), and 8-module duplication (`npx jscpd < 3%`).
+     - SPIR-V descriptor & `OpName` parity (`ShaderDescriptorBindingParityTest`), field-level `OpMemberDecorate Offset` + `ArrayStride` parity (`ShaderStructLayoutParityTest`), static shader budgets (`ShaderStaticMetricsReportTest`: `0/0` register spills, offline `ptxas <= 76` for hot passes), blocking method-level PMD complexity gate (`config/pmd/ci-blocking-ruleset.xml`: `methodReportLevel=80`, `classReportLevel=999999` wired into `./gradlew check` across all 8 modules via `pmdBlockingMain`/`pmdBlockingClient`), `ThreadMXBean` `0 B` hot-path allocation & `DebugAllocator` zero-leak checks (`integrationTest`), and 8-module duplication (`npx jscpd < 3%`).
    - **Observational Repo Atlas & Code Review Radar (`./gradlew repoAtlas`, Non-Blocking)**:
      - Files `>= 800` lines (plus `600–799` watchlist) are surfaced in `build/reports/atlas/large-files.md` as a **soft review warning** for `conductor-review` (never a hard CI failure, preventing artificial companion-class splitting).
      - Observational PMD 7 hotspot reports and ArchUnit 1.4.1 intra-module package cycle radar (`arch-cycles.md`) guide targeted refactoring without forcing artificial class splits.
@@ -81,8 +81,8 @@
 
 All active tracks share a single gap-free `Set 0` binding layout (preventing cross-track binding shifts) paired with `Set 1` Push Descriptors (`PushDescriptorWriter[16]`) and `Set 2` Bindless Textures:
 - **`0..2`**: `uFrame (272B)`, `uShading (80B)`, `uSkyCloud (320B)` (`Stage 1+`: `ConstantBuffer<T>` `UNIFORM_BUFFER` via `EngineGlobalDescriptorSet`).
-- **`3..8`**: `uSectionOrder`, `uQuadOffsets`, `uQuadCounts`, `uQuadStream0`, `uQuadStream1`, `uSectionMetas`.
-- **`9`**: `Track 0` retires dead `2 GiB` `OCCUPANCY_BITMAP` pool (`64B` placeholder buffer) -> `P4` Phase 4 replaces in-place with `uMacroMaskWords`.
+- **`3..8`**: `uSectionOrder` (`3`), `uDynamicGeneralQuads` (`4`), `uQuads` (`5`, Stream 0), `uStaticGeneralQuads` (`6`, Stream 1), `uStaticGeneralLodSidecars` (`7`), `uSectionMetas` (`8`).
+- **`9`**: `uReservedSlot9` (`64B` fallback placeholder after `Track 0` retired dead `OCCUPANCY_BITMAP` pool) -> `P4` Phase 4 replaces in-place with `uMacroMaskWords`.
 - **`10..13`**: `uLightGridWords` (`NonWritable` `LDG.E.CI`), `uBiomePalettes`, `uMaterials`, `uMaterialVariants`.
 - **`14`**: `uCutoutAlphaMasks` -> `P4` Phase 4 replaces in-place with `uMacroMaskHeaders`.
 - **`15..17`**: `uDynamicAnimFrames` (`15`), `uBlockAtlas` (`16`), `uLightmap` (`17`) (`SET0_BINDING_COUNT = 18` through `P4`).
@@ -93,10 +93,10 @@ All active tracks share a single gap-free `Set 0` binding layout (preventing cro
 
 ## 5. Authoritative Ledger of Scheduled Retirements vs. Preserved Staging Slots
 
-- **Scheduled for Immediate Retirement in `Track 0` (`track0_anti_bloat_sanitization_20261207`)**:
-  - Zero-caller `HostWorldPort` / `HostModelPort` interfaces and `MinecraftHostWorldPort` / `MinecraftHostModelPort` shells (`[DEC-20261207-03]`).
-  - `org.lwjgl:lwjgl-opencl` (`OpenClDeviceProber*`, `VulkanOpenClDeviceMatcher`), replaced by pure Vulkan `pNext` device probing (`VK_NV_shader_sm_builtins`, `VK_AMD_shader_core_properties`, `VK_ARM_shader_core_properties`, `VK_KHR_shader_integer_dot_product`).
-  - Dead `2 GiB` `OCCUPANCY_BITMAP` pool (`9` bound to `64B` placeholder until `P4` Phase 4), unwired `ILightGrid`, unwired 8-way `R64_UINT` (`VisBufferImageR64`), and unwired `USE_SHARED_INT64_ATOMICS` shader toggle (retaining `VoxelCFeatureSets.SHARED_INT64_ATOMICS` device probe bit for future research).
+- **Completed Retirements in `Track 0` (`track0_anti_bloat_sanitization_20261207`)**:
+  - Physically deleted zero-caller `HostWorldPort` / `HostModelPort` interfaces and `MinecraftHostWorldPort` / `MinecraftHostModelPort` shells (`[DEC-20261207-05]`).
+  - Physically removed `org.lwjgl:lwjgl-opencl` (`OpenClDeviceProber*`, `VulkanOpenClDeviceMatcher`, banned in `ArchitectureBoundaryGuardTest`), replaced by pure Vulkan `pNext` device probing (`VK_NV_shader_sm_builtins`, `VK_AMD_shader_core_properties`, `VK_ARM_shader_core_builtins`, `VK_KHR_shader_integer_dot_product`).
+  - Physically retired dead `OCCUPANCY_BITMAP` pool (`Set 0 slot 9` bound to lazy `64B` `fallbackStorageBuffer` until `P4` Phase 4), unwired `ILightGrid`, unwired 8-way `R64_UINT` (`VisBufferImageR64` / `IVisBuffer` / `VisBufferStorageStrategy` / `IMAGE_INT64_ATOMICS`), `TBDR_LOW_BANDWIDTH`, and dead `USE_SHARED_INT64_ATOMICS` shader toggle (retaining `VoxelCFeatureSets.SHARED_INT64_ATOMICS` device probe bit for future research).
 - **Explicitly Preserved Paused-Track Staging Classes (`dual_tier_texture_contract_p0_20261204` Phase 3/4 ONLY)**:
   - `VulkanTierAArrayBackend`, `TierATextureArrayPoolManager`, `GpuTextureFormatNegotiator`, `MacroMaskHeaderLayout`, and `DynamicAnimRegistry`. Do NOT delete these 5 classes during `Track 0` or `Stage 1`.
 - **Explicitly Preserved Shader Pack Custom-Target Slots**:

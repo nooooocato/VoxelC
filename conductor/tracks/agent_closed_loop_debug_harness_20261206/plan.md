@@ -86,3 +86,12 @@
   - [x] 运行 `./gradlew repoAtlas`、`./gradlew build`、8 模块 `npx jscpd < 3%`、`./gradlew gpuSmoke`，以及实机无人值守全链路演练（后台拉起 `runClientVvl -Dvoxelc.automation=true` 自动建进 `voxelc_autotest` 且不抢焦点/不锁鼠标/静音 → `VoxelCDebugCli wait-ready` → 生成 5 展台靶场 + 切换水下/群系/雨雪/维度情景 → 改 `.slang` 秒级热重载验证 ISA 刷新 + VVL 0 错 → Vanilla & Golden `2x2` + `8x` 特写 Diff → `STAGE_STRIP` 跨 World+Hand 抓帧 → `xray` 精确 UV 断案 → 导出 `.voxelc-repro` 无头 `< 2s` 回放 → `rollback` 还原 → `shutdown` 优雅退出）
 - [x] Task: 实机反馈加固与面向多模态 LLM 的 Agent 友好增强（全阶段零拷贝多样本 `profile-passes`、9 种 `DebugView` 导出、红绿有符号 Diff + 坐标标尺总览 + 三联 `8x` 切片、自动 Top-2 X-Ray、`--roi`/离线 `crop`、`diagnose`、Vanilla `UNCOMPILED` 收敛守卫、FIFO 并发互斥与 SDL3 窗口自动恢复） abbe788
 - [x] Task: Phase Verification & Checkpoint (Refer to `conductor/workflow.md`) fb94602
+
+## Phase: Review Fixes
+- [x] Task: Apply review suggestions ecea25a
+  - [x] `94356e6` — `voxelc-api`, `voxelc-shader-compiler`, `voxelc-core`, `.slang` (World→Hand Sync2 barriers, SlangSessionPool deadlock/leak fix, Hand fast-path bounds, ISA atomic swap)
+  - [x] `c6fe496` — `voxelc-debug-core` (per-session timestamp pools, staging retirement, repro ZIP hardening, headless sizing/cleanup, X-ray light decoding & diff/decoder parity)
+  - [x] `1bb0c1d` — `voxelc-adapter` + extension wiring (instance-scoped resolve copy-src state, 3-cohort shader hot-reload tracker, safe GPU pipeline swap, Gradle build & release-JAR purity)
+  - [x] `2c85577` — `voxelc-agent` (strict automation HTTP router, server executor shutdown, Web Inspector XSS & action-lock hardening)
+  - [x] `b0730e1` — `voxelc-debug-fabric` (FIFO mutex timeout/cancellation/trampoline, `OptionsAutomationMixin` protecting `options.txt`, lock-free steady barrier completion, repro path confinement, off-thread MC/server/arena marshaling, lossless rollback, VVL lock separation & virtual-thread I/O)
+  - [x] `ecea25a` — `tools/`, `build.gradle`, `.agents/skills/voxelc-render-debug/SKILL.md` (`VoxelCDebugCli` hardening, Gradle quoted CLI arg parser, 8-module RepoAtlas text, portable JDK 25 placeholder)

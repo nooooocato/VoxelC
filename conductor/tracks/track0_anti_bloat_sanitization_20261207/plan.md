@@ -18,7 +18,7 @@
   - [x] 运行 `PublicSdkBindingCollisionTest` 与 `ShaderStaticMetricsReportTest` 记录真实基线 `SFU Ops` [74fa09e]
 - [x] Task: Phase 2 Commit & Verification (`./gradlew fastTest contractTest gpuSmoke`) [74fa09e]
 
-## Phase 3: 热点方法拆解、方法级阻断 `ci-blocking-ruleset.xml`（`methodReportLevel=80`）与 8 模块文档祛魅签收
+## Phase 3: 热点方法拆解、方法级阻断 `ci-blocking-ruleset.xml`（`methodReportLevel=80`）与 8 模块文档祛魅签收 [checkpoint: 4b1732f]
 *Goal: 在独立重构提交中拆薄三大热点方法，启用首日即绿灯的方法级 PMD 硬门禁（绝不逼拆 13+ 个内聚大类），完成文档祛魅与真机 OIT 签收。*
 
 - [x] Task: 拆解 `ClientFramePipeline`、`GpuRenderSession`、`SkyAndCloudExtractor.extractFrameState` 超长热点方法（`0 B` 堆分配），并将独立 `config/pmd/ci-blocking-ruleset.xml`（`methodReportLevel=80`, `classReportLevel=999999`）接入 `./gradlew check` [13a9ae5]

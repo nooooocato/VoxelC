@@ -40,13 +40,15 @@ final class VisBufferAndHiZImageDecoderTest {
         ViewportSizing sizing = ViewportSizing.compute(width, height, 64, 64);
         int hiZMips = sizing.hiZMipCount();
 
-        // Build VisBuffer64 (8x8): (0,0)=sky(0), (1,0)=Stream0(revZ=0.8), (2,0)=Stream1(revZ=0.3), (3,0)=NaN depth
-        byte[] visBytes = new byte[width * height * VisBuffer64.BYTE_SIZE];
+        // Build tile-subblock-swizzled VisBuffer64 (matching backend_interfaces.slang::visPixelTileSubblockIndex):
+        // (0,0)=sky(0), (1,0)=Stream0(revZ=0.8), (2,0)=Stream1(revZ=0.3), (3,0)=NaN depth
+        byte[] visBytes = new byte[Math.toIntExact(sizing.visBufferBytes())];
         ByteBuffer vb = ByteBuffer.wrap(visBytes).order(ByteOrder.LITTLE_ENDIAN);
-        vb.putLong(0, VisBuffer64.EMPTY_VIS_ENTRY);
-        vb.putLong(1 * 8, VisBuffer64.pack(0.8f, PrimId.packStaticVoxel(2, 7)));
-        vb.putLong(2 * 8, VisBuffer64.pack(0.3f, PrimId.packStaticGeneral(5, 19)));
-        vb.putLong(3 * 8, VisBuffer64.packBits(Float.floatToRawIntBits(Float.NaN), PrimId.packDynamic(3)));
+        vb.putLong(VisBuffer64.tileSubblockIndex(0, 0, width) * 8, VisBuffer64.EMPTY_VIS_ENTRY);
+        vb.putLong(VisBuffer64.tileSubblockIndex(1, 0, width) * 8, VisBuffer64.pack(0.8f, PrimId.packStaticVoxel(2, 7)));
+        vb.putLong(VisBuffer64.tileSubblockIndex(2, 0, width) * 8, VisBuffer64.pack(0.3f, PrimId.packStaticGeneral(5, 19)));
+        vb.putLong(VisBuffer64.tileSubblockIndex(3, 0, width) * 8,
+                VisBuffer64.packBits(Float.floatToRawIntBits(Float.NaN), PrimId.packDynamic(3)));
 
         // Build Hi-Z multi-mip bytes
         long hiZTotalBytes = FrameCaptureCommandSink.computeMipChainBytes(width, height, hiZMips, Float.BYTES);

@@ -95,6 +95,19 @@ public final class MissingGeometryTracer {
         Objects.requireNonNull(in, "in");
         int slot = in.assignedOwnerSlot();
 
+        // Translucent geometry is routed to Bin 1 (raster_translucent) and never writes opaque VIS_BUFFER,
+        // even when opaque geometry behind it shares the same ownerSlot.
+        if (slot >= 0 && in.sectionActiveFlag()
+                && in.expectedRenderLayer() == GeneralQuadLayout.LAYER_TRANSLUCENT) {
+            boolean inOrder = in.submittedSectionSlots().contains(slot);
+            boolean inOccluded = in.occludedListSlots().contains(slot);
+            boolean inP1 = containsOwnerSlot(in.phase1TilePrimIds(), slot);
+            boolean inP2 = containsOwnerSlot(in.phase2TilePrimIds(), slot);
+            return buildReport(DropCause.TRANSLUCENT_ROUTED, in, inOrder, inOccluded, inP1, inP2,
+                    "Expected geometry is RENDER_LAYER_TRANSLUCENT (routed to Bin 1 K-buffer / raster_translucent, "
+                            + "which intentionally does not write opaque VIS_BUFFER).");
+        }
+
         if (!in.actualVisIsSky() && slot >= 0 && matchesOwnerSlot(in.actualVisPrimId(), slot)) {
             boolean inP1 = containsOwnerSlot(in.phase1TilePrimIds(), slot);
             boolean inP2 = containsOwnerSlot(in.phase2TilePrimIds(), slot);
@@ -116,14 +129,7 @@ public final class MissingGeometryTracer {
         boolean inP1 = containsOwnerSlot(in.phase1TilePrimIds(), slot);
         boolean inP2 = containsOwnerSlot(in.phase2TilePrimIds(), slot);
 
-        // Stage 2: Translucent bin routing intentionally bypasses opaque VIS_BUFFER
-        if (in.expectedRenderLayer() == GeneralQuadLayout.LAYER_TRANSLUCENT) {
-            return buildReport(DropCause.TRANSLUCENT_ROUTED, in, inOrder, inOccluded, inP1, inP2,
-                    "Expected geometry is RENDER_LAYER_TRANSLUCENT (routed to Bin 1 K-buffer / raster_translucent, "
-                            + "which intentionally does not write opaque VIS_BUFFER).");
-        }
-
-        // Stage 3: Hi-Z OCCLUDED_LIST & SECTION_ORDER submission
+        // Stage 2: Hi-Z OCCLUDED_LIST & SECTION_ORDER submission
         if (inOccluded && !inP2) {
             return buildReport(DropCause.HIZ_OCCLUDED, in, inOrder, true, inP1, false,
                     "ownerSlot=" + slot + " was placed into OCCLUDED_LIST during Phase 1 Hi-Z culling and "

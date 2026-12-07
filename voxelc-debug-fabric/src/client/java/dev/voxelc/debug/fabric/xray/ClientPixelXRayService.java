@@ -382,15 +382,22 @@ public final class ClientPixelXRayService {
 
     private static long[] extractVisWindow3x3(byte[] visBytes, int w, int h, int cx, int cy) {
         long[] win = new long[9];
-        if (visBytes == null || visBytes.length < (long) w * h * 8L) {
+        if (visBytes == null || visBytes.length < VisBuffer64.BYTE_SIZE) {
             return win;
         }
         ByteBuffer buf = ByteBuffer.wrap(visBytes).order(ByteOrder.LITTLE_ENDIAN);
+        int maxEntries = visBytes.length / VisBuffer64.BYTE_SIZE;
+        long tilesX = (w + 31L) >>> 5;
+        long tilesY = (h + 31L) >>> 5;
+        boolean swizzled = visBytes.length >= tilesX * tilesY * 1024L * VisBuffer64.BYTE_SIZE;
         for (int dy = -1; dy <= 1; dy++) {
             int py = Math.clamp(cy + dy, 0, h - 1);
             for (int dx = -1; dx <= 1; dx++) {
                 int px = Math.clamp(cx + dx, 0, w - 1);
-                win[(dy + 1) * 3 + (dx + 1)] = buf.getLong((py * w + px) * 8);
+                int idx = swizzled ? VisBuffer64.tileSubblockIndex(px, py, w) : (py * w + px);
+                if (idx >= 0 && idx < maxEntries) {
+                    win[(dy + 1) * 3 + (dx + 1)] = buf.getLong(idx * VisBuffer64.BYTE_SIZE);
+                }
             }
         }
         return win;

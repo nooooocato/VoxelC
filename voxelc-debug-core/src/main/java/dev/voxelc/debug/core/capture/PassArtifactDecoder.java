@@ -149,34 +149,55 @@ public final class PassArtifactDecoder {
         return img;
     }
 
-    /** Decodes {@link VisBuffer64} primitive IDs into deterministic pseudo-color pixels. */
+    /** Decodes tile-subblock-swizzled {@link VisBuffer64} primitive IDs into deterministic pseudo-color pixels. */
     public static BufferedImage decodeVisPrimImage(byte[] visBytes, int width, int height) {
         BufferedImage img = new BufferedImage(width, height, BufferedImage.TYPE_INT_ARGB);
         ByteBuffer bb = ByteBuffer.wrap(visBytes).order(ByteOrder.LITTLE_ENDIAN);
-        int maxPixels = visBytes.length / VisBuffer64.BYTE_SIZE;
-        for (int i = 0; i < width * height && i < maxPixels; i++) {
-            long packed = bb.getLong(i * VisBuffer64.BYTE_SIZE);
-            if (VisBuffer64.isSkyVis(packed)) {
-                img.setRGB(i % width, i / width, SKY_VIS_ARGB);
-                continue;
+        int maxEntries = visBytes.length / VisBuffer64.BYTE_SIZE;
+        boolean swizzled = isTileSwizzledVisBuffer(visBytes.length, width, height);
+        for (int y = 0; y < height; y++) {
+            for (int x = 0; x < width; x++) {
+                int idx = swizzled ? VisBuffer64.tileSubblockIndex(x, y, width) : (y * width + x);
+                if (idx < 0 || idx >= maxEntries) {
+                    continue;
+                }
+                long packed = bb.getLong(idx * VisBuffer64.BYTE_SIZE);
+                if (VisBuffer64.isSkyVis(packed)) {
+                    img.setRGB(x, y, SKY_VIS_ARGB);
+                    continue;
+                }
+                int primId = VisBuffer64.unpackPrimId(packed);
+                img.setRGB(x, y, hashPrimIdToArgb(primId));
             }
-            int primId = VisBuffer64.unpackPrimId(packed);
-            img.setRGB(i % width, i / width, hashPrimIdToArgb(primId));
         }
         return img;
     }
 
-    /** Decodes {@link VisBuffer64} Reversed-Z depths; highlights {@code 0.0} and NaN/Inf in magenta. */
+    /** Decodes tile-subblock-swizzled {@link VisBuffer64} Reversed-Z depths; highlights {@code 0.0} and NaN/Inf in magenta. */
     public static BufferedImage decodeVisDepthImage(byte[] visBytes, int width, int height) {
         BufferedImage img = new BufferedImage(width, height, BufferedImage.TYPE_INT_ARGB);
         ByteBuffer bb = ByteBuffer.wrap(visBytes).order(ByteOrder.LITTLE_ENDIAN);
-        int maxPixels = visBytes.length / VisBuffer64.BYTE_SIZE;
-        for (int i = 0; i < width * height && i < maxPixels; i++) {
-            long packed = bb.getLong(i * VisBuffer64.BYTE_SIZE);
-            float revZ = VisBuffer64.unpackRevZ(packed);
-            img.setRGB(i % width, i / width, depthToArgb(revZ));
+        int maxEntries = visBytes.length / VisBuffer64.BYTE_SIZE;
+        boolean swizzled = isTileSwizzledVisBuffer(visBytes.length, width, height);
+        for (int y = 0; y < height; y++) {
+            for (int x = 0; x < width; x++) {
+                int idx = swizzled ? VisBuffer64.tileSubblockIndex(x, y, width) : (y * width + x);
+                if (idx < 0 || idx >= maxEntries) {
+                    continue;
+                }
+                long packed = bb.getLong(idx * VisBuffer64.BYTE_SIZE);
+                float revZ = VisBuffer64.unpackRevZ(packed);
+                img.setRGB(x, y, depthToArgb(revZ));
+            }
         }
         return img;
+    }
+
+    private static boolean isTileSwizzledVisBuffer(int byteLength, int width, int height) {
+        long tilesX = (width + 31L) >>> 5;
+        long tilesY = (height + 31L) >>> 5;
+        long swizzledBytes = tilesX * tilesY * 1024L * VisBuffer64.BYTE_SIZE;
+        return byteLength >= swizzledBytes;
     }
 
     /** Packs all {@code R32_SFLOAT} Hi-Z mip levels into a single contact sheet image. */

@@ -88,6 +88,26 @@ public final class VisBuffer64 {
     }
 
     /**
+     * Computes the exact 32x32 tile + 8x4 subblock swizzled SSBO element index for screen pixel
+     * {@code (x, y)}, matching {@code backend_interfaces.slang::visPixelTileSubblockIndex}.
+     *
+     * @param x     screen X in {@code [0, width)}
+     * @param y     screen Y in {@code [0, height)}
+     * @param width viewport width in pixels
+     * @return element index into {@code VIS_BUFFER} ({@code uint64_t[]})
+     */
+    public static int tileSubblockIndex(int x, int y, int width) {
+        int numTilesX = (width + 31) >>> 5;
+        int tx = x >>> 5;
+        int ty = y >>> 5;
+        int lx = x & 31;
+        int ly = y & 31;
+        int sb = (ly & 0x1C) | (lx >>> 3);
+        int lane = ((ly & 3) << 3) | (lx & 7);
+        return ((ty * numTilesX + tx) << 10) | (sb << 5) | lane;
+    }
+
+    /**
      * Compares two 64-bit visibility entries using unsigned 64-bit ordering (matching GPU {@code InterlockedMax}).
      *
      * @param a first packed visibility entry

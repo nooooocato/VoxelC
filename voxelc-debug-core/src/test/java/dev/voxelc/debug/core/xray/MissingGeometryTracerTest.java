@@ -99,6 +99,22 @@ final class MissingGeometryTracerTest {
         MissingGeometryTracer.CausalTraceReport translucentReport = MissingGeometryTracer.trace(translucentInput);
         assertEquals(MissingGeometryTracer.DropCause.TRANSLUCENT_ROUTED, translucentReport.cause());
 
+        // Translucent water over opaque seabed sharing the SAME ownerSlot must still report TRANSLUCENT_ROUTED
+        MissingGeometryTracer.TraceInput translucentOverSameSlot = new MissingGeometryTracer.TraceInput(
+                320, 180, 10, 5,
+                0, 4, 0,
+                ownerSlot,
+                true,
+                Set.of(ownerSlot),
+                Set.of(),
+                List.of(), List.of(),
+                GeneralQuadLayout.LAYER_TRANSLUCENT,
+                CutoutAlphaMaskLayout.MaskClassification.INDETERMINATE,
+                0.05f,
+                false, 0.01f, PrimId.packStaticVoxel(ownerSlot, 11));
+        assertEquals(MissingGeometryTracer.DropCause.TRANSLUCENT_ROUTED,
+                MissingGeometryTracer.trace(translucentOverSameSlot).cause());
+
         // Case D2: Quad reached Phase 2 tile bin, but CutoutAlphaMask bit at hit UV is EMPTY (bit=0)
         int cutoutPrim = PrimId.packStaticGeneral(ownerSlot, 7);
         MissingGeometryTracer.TraceInput cutoutInput = new MissingGeometryTracer.TraceInput(

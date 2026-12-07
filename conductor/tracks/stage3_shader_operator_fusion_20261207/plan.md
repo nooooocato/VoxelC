@@ -8,7 +8,7 @@
   - [ ] 在 `dev.voxelc.api` 实现上述契约类型，并在 `DiagnosticsSpi` / `ControlHostBridge` 增补融合策略与拓扑报告挂载点
 - [ ] Task: 建立 Slang 强类型算子接口、标准载荷与可扩展 `IPayloadCodec<T>`（`shaders/operators/` & `api/voxelc_api.slang`）
   - [ ] 编写失败契约测试（`SlangOperatorPayloadContractTest`、`ShaderPackOperatorSdkCompileTest`）：验证标准载荷（`VoxelSurfacePayload`、`GeneralSurfacePayload`、`LitSurfacePayload`、`PostColorPayload`）在融合态下以原生寄存器精度直传且未用字段被 Slang SSA DCE 自动裁剪、在 `SPLIT_GBUFFER` 拆分态下经 `StandardGBufferCodec` / `StandardColortexCodec` 正确往返编码，以及第三方光影包自定义载荷实现 `IPayloadCodec<CustomT>` 编译通过
-  - [ ] 创建 `shaders/operators/operator_interfaces.slang` 与 `shaders/operators/standard_payloads.slang`（单文件 `< 600` 行），并在 `api/voxelc_api.slang` 公开算子与载荷 SDK
+  - [ ] 创建 `shaders/operators/operator_interfaces.slang` 与 `shaders/operators/standard_payloads.slang`（按算子接口与标准载荷正交分文件），并在 `api/voxelc_api.slang` 公开算子与载荷 SDK
 - [ ] Task: 实现零死绑定极薄胶水生成器 `SlangOperatorGlueGenerator`、可读源码转储排障与多模块传递性 `ShaderCacheKey` 摘要
   - [ ] 编写失败测试（`SlangOperatorGlueGeneratorTest`、`OperatorTransitiveCacheDigestTest`、`ShaderDescriptorBindingParityTest`）：校验生成的 ~25 行 Slang 胶水壳精确裁剪未引用的 Set 1 / Set 2 绑定（`0` 死绑定）、支持 Stage-1 间接 `8x8` Tile 队列与 `FullScreen8x8` 前奏、在 `SPLIT_GBUFFER` 光照段胶水壳中强制先判 `uVisBuffer` 非天空流掩码以防读取未清零 G-Buffer 脏纹素、编译报错或开启 `-Dvoxelc.dumpGeneratedShaders=true` 时自动落盘带算子注释的可读 `.slang` 胶水文件并保留可读 SPIR-V `OpName`，以及任一算子或 `IPayloadCodec` 源码变更时 `RefuxSlangBackend` 缓存精确失效重编
   - [ ] 在 `voxelc-core` 实现 `SlangOperatorGlueGenerator`（确定性虚拟路径 `generated/<domain>_<stage>_<hash8>.slang` 经 `VirtualShaderOverlay` 注入并支持异常/开关落盘转储），并确保 `voxelc-shader-compiler` 对虚拟胶水模块 `import` 链完成传递性 SHA-256 哈希

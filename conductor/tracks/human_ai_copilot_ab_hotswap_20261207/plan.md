@@ -5,12 +5,12 @@
 
 - [ ] Task: 实现 `CopilotAuthorityMode` 三级权限状态机、`OBSERVER` HTTP 403 硬锁与 `ADVISOR` `CopilotProposalQueue`
   - [ ] 编写失败单测与路由集成测试（`CopilotAuthorityGuardTest`、`CopilotProposalQueueTest`、`AutomationHttpEndpointsTest`）：验证默认启动为 `AUTOPILOT`（兼容 `-Dvoxelc.copilot=autopilot|advisor|observer`）；验证 `OBSERVER` 模式下 `status`、`profile-passes`、当前模式 `capture`、`xray`、`diagnose` 直通，而 `pose`、`scenario`、`command`、`worldAction`、`testbench`、切模式 `capture --view`、`compare --baseline vanilla`、`reload`、`reload-java`、`shutdown` 硬返回 HTTP `403` + `HUMAN_OBSERVER_LOCK`；验证 `ADVISOR` 模式下写请求不直接改状态而是入队返回 `{ staged: true, proposalId }`，且 `apply` -> `revert` 经 `UndoSnapshotJournal` / 配置快照无损还原
-  - [ ] 在 `voxelc-debug-fabric` 实现 `CopilotAuthorityMode`、`CopilotProposalQueue`（`< 300` 行内聚组件）并接入 `AutomationActionDispatcher` 与 `AutomationHttpRouter`（透传 `403` 状态码），在 `/api/automation/status` 暴露 `copilotMode` 与 `pendingProposalCount`
+  - [ ] 在 `voxelc-debug-fabric` 实现 `CopilotAuthorityMode`、`CopilotProposalQueue`（职责单一的内聚组件）并接入 `AutomationActionDispatcher` 与 `AutomationHttpRouter`（透传 `403` 状态码），在 `/api/automation/status` 暴露 `copilotMode` 与 `pendingProposalCount`
 - [ ] Task: 实现游戏内聊天栏交互审批控件（`/voxelc copilot` + `/voxelc proposal`）与零打扰一键病历卡（`/voxelc pin` / `PinCaseCardExporter`）
   - [ ] 编写失败单测（`PinCaseCardFormatterTest`、`CopilotChatCommandTest`）：验证 `/voxelc copilot <autopilot|advisor|observer|status>` 与 `/voxelc proposal <list|apply|revert|dismiss> [id]` 命令树无 Brigadier 歧义、生成带点击事件（`[▶ Apply #N]` / `[⏪ Revert #N]` / `[✕ Dismiss #N]`）的聊天组件；验证 `PinCaseCardExporter` 在不移动相机、不改任何配置的前提下组装 `case_card.md`（位姿/维度/群系/活跃配置 + 准星 GPU/CPU `PixelXRayReport` + 多样本 Top-5 子 Pass 耗时 + 核心 Pass VGPR/Spill 摘要）+ 带坐标标尺截图 + 准星 `8x` 双联放大图（`Shaded | VisPrim`）
   - [ ] 在 `voxelc-debug-fabric` 实现 `PinCaseCardExporter`、扩展 `VoxelCClientCommands`（`/voxelc copilot`、`/voxelc proposal`、`/voxelc pin [note] [--repro]`）及快捷键绑定，并在 `.gitignore` 忽略 `build/reports/pinned-cases/`
 - [ ] Task: Phase Verification & Checkpoint (Refer to `conductor/workflow.md`)
-  - [ ] 运行 `./gradlew build` 与 8 模块 `npx jscpd < 3%`，确认所有新增文件 `< 500` 行且正式发布 `voxelc.jar` 含 `0` 条 `dev/voxelc/debug` 类
+  - [ ] 运行 `./gradlew build` 与 8 模块 `npx jscpd < 3%`，确认新增组件职责内聚且正式发布 `voxelc.jar` 含 `0` 条 `dev/voxelc/debug` 类
 
 ## Phase 2: 持久化三维一体 A/B 实验台（`Perf + Driver ISA + Signed Visual Diff`）与只读 Web Inspector 分屏审阅面板
 *Goal: 在 `voxelc-debug-core` + `voxelc-debug-fabric` + `voxelc-agent` 打通落盘至 `build/reports/ab-experiments/<id>/` 的 `ab pin` / `ab compare` / `ab toggle` 三维基准实验流，自动识别 GPU 动态降频干扰，并在 Web Inspector 提供纯粹只读的 Before/After 分屏滑块与 ISA/耗时对照表。*

@@ -20,7 +20,7 @@
 
 - [ ] Task: 建立引擎内部 `16B TileMeta`（`common/tile_meta.slang`）与 `ViewportSizing` / `DispatchRule` 间接队列契约
   - [ ] 编写失败测试（`ShaderStructLayoutParityTest`、`ViewportSizingTest`、`DispatchRuleTest`）：校验 `TileMeta`（`16B`, `std430 ArrayStride = 16`：`flags`, `minRevZ`, `maxRevZ`, `uniformPrimId`）、3 路 `8x8` 着色队列字节容量与 `uIndirectArgs` 新增槽位偏移，且 `api/voxelc_api.slang` 保持零改动
-  - [ ] 新增 `TileMetaLayout.java` 与 `common/tile_meta.slang`（保持 `v2_types.slang < 600` 行），扩展 `ViewportSizing`、`ViewportResourceSet`、`EngineGraphResource` 与 `DispatchRule`
+  - [ ] 新增 `TileMetaLayout.java` 与 `common/tile_meta.slang`（保持 `v2_types.slang` 职责正交纯粹），扩展 `ViewportSizing`、`ViewportResourceSet`、`EngineGraphResource` 与 `DispatchRule`
 - [ ] Task: 实现 `passes/tile_classify.slang` 并编排至 `GBUFFER_RESOLVE` 入口
   - [ ] 编写失败测试（`TileClassifyShaderContractTest`、`RenderGraphProductionPlanTest`）：验证无论 Phase 2 执行或被 `Phase2SkipPolicy` 跳过，`tile_classify` 每帧在 `blit_voxel` 前精确执行一次，正确归约 `HAS_SKY`、`HAS_VOXEL`、`HAS_GENERAL`、`HAS_CLOUD_CANDIDATE`、`UNIFORM_VOXEL_PRIM` + `uniformPrimId` 并写出 3 路紧凑队列与 `uIndirectArgs`
   - [ ] 实现 `passes/tile_classify.slang`（`[numthreads(8,8,1)]` Wave 归约 + 单线程原子入队），注册 `ComputePassId.TILE_CLASSIFY` 与 `RenderGraphExecutor` 派发逻辑
@@ -46,7 +46,7 @@
 *Goal: 完成 6 模块架构/重复率/零分配终审，并通过真实 GPU 多场景与 `F10` 差分视图完成第 1 阶段闭环签收。*
 
 - [ ] Task: 刷新动态架构图谱并通过全 6 模块构建与代码质量门禁
-  - [ ] 运行 `./gradlew repoAtlas`、`./gradlew build`（覆盖 `fastTest` + `contractTest` + `integrationTest` `ThreadMXBean` `0 B` 分配审计）与 6 模块 `npx jscpd < 3%`，核查 `build/reports/atlas/large-files.md` 确保无违规大文件
+  - [ ] 运行 `./gradlew repoAtlas`、`./gradlew build`（覆盖 `fastTest` + `contractTest` + `integrationTest` `ThreadMXBean` `0 B` 分配审计）与 6 模块 `npx jscpd < 3%`，审阅 `build/reports/atlas/large-files.md`（`>= 800` 行软审查警告）
 - [ ] Task: 执行 Headless VVL 与实机多场景 `liveGpuCheck` + `F10` 视觉等价签收
   - [ ] 运行 `./gradlew gpuSmoke`（`VK_LAYER_KHRONOS_validation` 0 错误）与 `./gradlew :voxelc-adapter:runClientWithAgent` + `./gradlew liveGpuCheck`（覆盖地表远眺、地下洞穴、密集树冠、持物挥手及 `F8`/`F9`/`F10` 模式切换），归档前后对比遥测至 `build/reports/live-gpu-check.md`
 - [ ] Task: Phase Verification & Checkpoint (Refer to `conductor/workflow.md`)

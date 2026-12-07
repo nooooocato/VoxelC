@@ -20,7 +20,7 @@
   - [ ] 升级 `CanonicalResource`、`EngineGraphResource`、`RenderGraph`、`ViewportResourceSet`、`RuntimeResourceStateTracker` 与 `VulkanFrameDescriptorBinder` 支持双槽句柄零拷贝翻转与采样器绑定
 - [ ] Task: 实现无状态重投影校验核 `common/temporal_reproject.slang` 并公开至 `api/voxelc_api.slang`
   - [ ] 编写失败契约测试（`TemporalReprojectShaderContractTest`、`ShaderPackSdkCompileContractTest`）：验证 Stream 0/1 同图元命中与同截面共面命中（`geoTapMask4` / `lightTapMask4`、`minGeoAge` / `minLightAge` 及 `getSectionLod(meta)` 平面偏移与 LOD 一致性校验）、深度突变边缘拒绝、Stream 2 动态图元零侵入返回 `isDynamic = true` & 掩码清零、外部测试光影包通过 `api/voxelc_api.slang` 调用 `voxelcGetTemporal`、`voxelcReadPrevVisBuffer`、`voxelcReprojectPixel` 与 `g_PrevCustomColortex[8]` 编译通过，并静态断言 Stage 2 相关 `.slang` 文件除 `v2_types.slang` 外严禁硬编码 `0x3FFFu` / `>> 16u` `PrimId` 位掩码（面向 `world_streaming_lod_v4` `17b/13b` 零改动衔接）
-  - [ ] 实现 `common/temporal_reproject.slang`（保持 `< 600` 行，全部 `PrimId` 解包严格调用 `v2_types.slang` 辅助函数并兼容 `getSectionLod(meta)` 尺度）并导出至 `api/voxelc_api.slang`
+  - [ ] 实现 `common/temporal_reproject.slang`（保持职责内聚，全部 `PrimId` 解包严格调用 `v2_types.slang` 辅助函数并兼容 `getSectionLod(meta)` 尺度）并导出至 `api/voxelc_api.slang`
 - [ ] Task: Phase Verification & Checkpoint (Refer to `conductor/workflow.md`)
   - [ ] 运行 `./gradlew build` 与 `./gradlew gpuSmoke`（验证 `VK_LAYER_KHRONOS_validation` 跨帧 Ping-Pong 图像布局转换 `0` 错误）
 

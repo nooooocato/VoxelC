@@ -49,7 +49,7 @@ This track establishes VoxelC's Stage-1 performance and tile-scheduling substrat
     - `>= 0.55`: wave-coherent fast path skipping all 8 neighbor `uLightGridWords` SSBO loads while keeping register-resident 4-corner `smoothAo`.
 
 ## 3. Non-Functional Requirements & Guardrails
-- Strict 6-module isolation (`AGENTS.md`), zero per-frame heap allocations (`ThreadMXBean` `0 B`), all `shaders/common/*.slang` `< 600` lines, and 6-module `npx jscpd < 3%`.
+- Strict 6-module isolation (`AGENTS.md`), zero per-frame heap allocations (`ThreadMXBean` `0 B`), cohesive single-purpose Slang/Java modules (`>= 800` lines tracked via `large-files.md` soft review radar without hard line caps), and 6-module `npx jscpd < 3%`.
 - `ShaderStaticMetricsReportTest`: `0/0` register spills across all compute passes (including `TILE_CLASSIFY`), hot passes `ptxas <= 76`, live `/api/shader-isa <= 64` VGPR target, and measurable VGPR/GPU-ms reduction in `BLIT_VOXEL` & `HAND_SUBFRAME`.
 
 ## 4. Acceptance Criteria

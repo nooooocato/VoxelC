@@ -101,7 +101,7 @@ Building directly atop `agent_closed_loop_debug_harness_20261206`, this track up
    - `0 B` per-frame heap allocation when no capture, A/B run, or file-watch event is active.
    - Zero modifications to frozen `std430` GPU struct layouts or production `.slang` kernels (`0/0` register spills preserved).
 3. **Code Modularity & Cleanliness**:
-   - Keep every new and modified source file single-responsibility and `< 600` lines; maintain 8-module `npx jscpd < 3%` and `0` intra-module package cycles (`./gradlew repoAtlas`).
+   - Keep every new and modified source file single-responsibility and cohesive (no hard file line-count cap; `>= 800` lines surfaced as a soft review warning in `build/reports/atlas/large-files.md`); maintain 8-module `npx jscpd < 3%` and `0` intra-module package cycles (`./gradlew repoAtlas`).
 
 ---
 

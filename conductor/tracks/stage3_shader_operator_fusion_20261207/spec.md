@@ -82,7 +82,7 @@ This track upgrades VoxelC's shading and post-processing pipeline to a **composa
   - Extend `/api/gpu-profile` and the Web Inspector UI with a **Shader Operator Fusion & Topology** card displaying the locked topology (`DIRECT_FUSED` vs `SPLIT_GBUFFER`), constituent operators per stage, deterministic ISA verdict (`ISA_APPROVED_FUSED`, `ISA_SPILL_REJECT`, `ISA_VGPR_CAP_REJECT`, `SPATIAL_BOUNDARY_SPLIT`, `FORCED_POLICY`, `DEBUG_UNFUSED`), active `GpuProfileRegistry` threshold, live VGPR/Occupancy, and saved `Bytes/px` & VRAM bytes.
 
 ## 3. Non-Functional Requirements & Guardrails
-- Strict module isolation across all Gradle modules (`AGENTS.md` & `ArchitectureBoundaryGuardTest`), zero per-frame heap allocations (`ThreadMXBean` `0 B`), all `shaders/common/*.slang` and `shaders/operators/*.slang` `< 600` lines, and repo-wide `npx jscpd < 3%`.
+- Strict module isolation across all Gradle modules (`AGENTS.md` & `ArchitectureBoundaryGuardTest`), zero per-frame heap allocations (`ThreadMXBean` `0 B`), cohesive single-purpose Slang/Java modules (`>= 800` lines tracked via `large-files.md` soft review radar without hard line caps), and repo-wide `npx jscpd < 3%`.
 - **100% Canonical Topology CI Coverage**: `contractTest` and `gpuSmoke` MUST deterministically exercise both `DIRECT_FUSED` and `SPLIT_GBUFFER` topologies (plus fused `POST_PROCESS`), verifying `0` dead bindings, `0/0` register spills, and `0` VVL errors across every supported topology.
 - Zero performance or VGPR regression on Pack-0 built-in `SHADED` (`BLIT_VOXEL` `DIRECT_FUSED` PSO maintains `0/0` spills, `ptxas <= 76`, and `/api/shader-isa <= 64` VGPR target).
 

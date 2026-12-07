@@ -75,7 +75,7 @@ This track overhauls VoxelC's texture management, offline material preprocessing
 ## 3. Non-Functional Requirements
 - **Strict Module Boundaries (`AGENTS.md`)**: `voxelc-api` JDK 25 stdlib only; `voxelc-texture` zero Vulkan/MC/Fabric dependencies (`voxelc-api` + `lwjgl-ktx` only); `voxelc-shader-compiler` Vulkan-free; `voxelc-core` zero MC/Fabric/slang-java imports.
 - **Shader Static Metrics & Occupancy Gate**: `ShaderStaticMetricsReportTest` (`IMR_SSBO_MINMAX`, `sm_61` / `sm_86`) MUST maintain `0/0` register spills across all passes and preserve authoritative register ceilings (hot passes `ptxas <= 76`, `ENV_SKY_CLOUDS <= 64`, live driver ISA `/api/shader-isa <= 64` target, heavy passes `RASTER_LARRABEE_CUTOUT <= 96` & `RASTER_TRANSLUCENT <= 96`).
-- **Code Quality & Cohesion**: All new/refactored Java files `< 600` lines; `npx jscpd` duplication `< 3%` across Java + Slang; unit test coverage `> 80%` for new code.
+- **Code Quality & Cohesion**: Single-purpose cohesive Java/Slang modules (no hard file line-count cap; `>= 800` lines surfaced via `build/reports/atlas/large-files.md` soft review warning); `npx jscpd` duplication `< 3%` across Java + Slang; unit test coverage `> 80%` for new code.
 - **Cross-Platform Portability**: Pure Vulkan 1.2+ bindless compute pipeline with KTX2/Basis Universal delivering native hardware block compression on both desktop IMR (`BC7`/`BC4`) and mobile TBDR (`ASTC_4x4`/`EAC_R11`) from the same cached `.ktx2` assets.
 
 ## 4. Acceptance Criteria

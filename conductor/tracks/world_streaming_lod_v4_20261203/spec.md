@@ -94,7 +94,7 @@ This track performs a unified overhaul of VoxelC's world ingestion, block descri
 
 ## 3. Non-Functional Requirements
 - **Strict Module Isolation (`AGENTS.md`)**: `voxelc-api` JDK 25 stdlib only; `voxelc-texture` Vulkan/MC-free; `voxelc-shader-compiler` Vulkan-free; `voxelc-core` zero `net.minecraft.*`, `com.mojang.*`, Fabric API, `dev.voxelc.adapter.*`, `dev.voxelc.texture.*`, `voxelc-agent`, or `io.github.refux.slang.*` dependencies.
-- **File Cohesion & Duplication**: All new and refactored Java and Slang common files stay `< 600` lines; 6-module `npx jscpd` across Java + Slang stays `< 3%`.
+- **File Cohesion & Duplication**: Keep new and refactored Java and Slang modules single-purpose and cohesive (no hard file line-count cap; `>= 800` lines surfaced via `build/reports/atlas/large-files.md` soft review warning); 6-module `npx jscpd` across Java + Slang stays `< 3%`.
 - **Shader Static Metrics & Occupancy Gate**: `ShaderStaticMetricsReportTest` (`IMR_SSBO_MINMAX`, `sm_61` / `sm_86`) maintains `0/0` register spills across all compute passes and preserves authoritative register ceilings (hot passes `ptxas <= 76`, live ISA `/api/shader-isa <= 64` target, `RASTER_TRANSLUCENT <= 96`).
 - **Zero Per-Frame GC**: Hot-path visibility traversal, Clipmap active-set updates, `CameraView` dispatch, COW dequeue, and staging writes perform zero per-frame heap allocations.
 - **Portability**: Pure Vulkan 1.2+ compute pipeline benefiting desktop IMR and mobile TBDR equally.

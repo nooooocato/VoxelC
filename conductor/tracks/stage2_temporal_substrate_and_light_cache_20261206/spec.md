@@ -71,7 +71,7 @@ This track establishes VoxelC's policy-free temporal reprojection and cross-fram
   - Under `kEnableDiagCounters != 0`, record `temporalHitPixels`, `temporalMissPixels`, and `disoccludedTileCount`, surfacing hit-rate % and disoccluded-tile % in `FrameTelemetryRecord`, F7 Detailed HUD, and Web Inspector (`/api/metrics`).
 
 ## 3. Non-Functional Requirements & Guardrails
-- Strict 6-module isolation (`AGENTS.md`), zero per-frame heap allocations (`ThreadMXBean` `0 B`), all `shaders/common/*.slang` `< 600` lines, and 6-module `npx jscpd < 3%`.
+- Strict 6-module isolation (`AGENTS.md`), zero per-frame heap allocations (`ThreadMXBean` `0 B`), cohesive single-purpose Slang/Java modules (`>= 800` lines tracked via `large-files.md` soft review radar without hard line caps), and 6-module `npx jscpd < 3%`.
 - `ShaderStaticMetricsReportTest`: `0/0` register spills across all compute passes, `BLIT_VOXEL` and `QUAD_SETUP` within `ptxas <= 76` and live `/api/shader-isa <= 64` VGPR target (Stream 2 logic strictly excluded from `BLIT_VOXEL`).
 - Honest telemetry (`null` / `n/a` when `kEnableDiagCounters == 0` or `TEMPORAL_HISTORY_VALID == 0`).
 

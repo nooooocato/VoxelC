@@ -4,7 +4,6 @@ Active and completed development tracks for VoxelC.
 
 | Track ID | Title | Status | Link |
 |---|---|---|---|
-| `agent_closed_loop_debug_harness_20261206` | **Priority 0 (Before Stage 1):** AI-Native Closed-Loop Rendering Debug, Cold-Path Pass Inspection, Pixel X-Ray & Headless Reproduction Harness | [x] Completed (Priority 0) | [agent_closed_loop_debug_harness_20261206](./tracks/agent_closed_loop_debug_harness_20261206/index.md) |
 | `human_ai_copilot_ab_hotswap_20261207` | **Priority 0.5 (Before Stage 1):** Human-AI Co-Pilot Protocol (`AUTOPILOT`/`ADVISOR`/`OBSERVER`), `Pin Case Card`, Tri-Dimensional A/B Experimentation & 3-Zone Guarded JBR 25 DCEVM Hot-Swap | [ ] New (Priority 0.5) | [human_ai_copilot_ab_hotswap_20261207](./tracks/human_ai_copilot_ab_hotswap_20261207/index.md) |
 | `stage1_tile_dispatch_and_blit_opt_20261206` | **Stage 1 (Priority 1):** VisBuffer Ping-Pong & Hand ROI, 8x8 Tile Classification & Indirect Shading, `BLIT_VOXEL` De-Hotspotting & FP16 Unlock | [ ] New (Priority 1) | [stage1_tile_dispatch_and_blit_opt_20261206](./tracks/stage1_tile_dispatch_and_blit_opt_20261206/index.md) |
 | `stage2_temporal_substrate_and_light_cache_20261206` | **Stage 2 (Priority 2, after Stage 1):** Universal Temporal Reprojection Substrate, `prev_` Ping-Pong History SDK, `4B/px` Smooth Light Cache & Motion-Aware Hi-Z Gating | [ ] New (Priority 2) | [stage2_temporal_substrate_and_light_cache_20261206](./tracks/stage2_temporal_substrate_and_light_cache_20261206/index.md) |

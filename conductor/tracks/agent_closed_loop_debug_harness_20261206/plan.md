@@ -45,7 +45,7 @@
 - [x] Task: Phase Verification & Checkpoint (Refer to `conductor/workflow.md`) 31acd4e
   - [x] 运行 `./gradlew build`、`ShaderStaticMetricsReportTest`（确认生产 `.slang` 零变更、`0/0` spill）与 `./gradlew gpuSmoke`（确认 VVL 0 错误、VMA 0 泄漏）
 
-## Phase 3.5: Dev-Only 双模块抽离（`voxelc-debug-core` + `voxelc-debug-fabric`）与一等多情景矩阵（Scenario Matrix）
+## Phase 3.5: Dev-Only 双模块抽离（`voxelc-debug-core` + `voxelc-debug-fabric`）与一等多情景矩阵（Scenario Matrix） [checkpoint: d81bf34]
 *Goal: 将全部调试/自动化/抓帧/Diff 套件抽离到两个 dev-only Gradle 子模块，保证正式发布的 `voxelc.jar` 0 字节携带调试代码与 Mixin；`voxelc-debug-fabric` 严格消费 `voxelc-adapter` / `voxelc-api` 现有基础设施；并补齐维度、生物群系、水下/流体浸没、天气瞬时稳态、状态效果与 `dayTime` 完整回滚的多情景系统。*
 
 - [x] Task: 建立纯 Java/Vulkan 模块 `voxelc-debug-core` 并迁移冷路径抓帧、解码器、环形清理、Diff Oracle 与无头抓帧 `gpuSmoke` 5e482d5
@@ -57,13 +57,13 @@
 - [x] Task: 落地一等多情景系统（维度、生物群系、水下/流体浸没、天气瞬时稳态、状态效果与 `dayTime` 无损回滚）及 8 套标准情景预设 eced213
   - [x] 编写失败单测（`MultiScenarioAndRollbackTest`、`UndoSnapshotJournalTest`）：验证 `dayTime` 精确捕获与回滚、`/tick freeze` 下 `rainLevel`/`thunderLevel` 立即同步、跨维度（Overworld/Nether/End）传送与切回回滚及 `ReceivingLevelScreen` 等待、`/fillbiome` 生物群系覆写与还原、水下/熔岩/细雪受控流体浸没与 `waterVisionTime` 锁及状态效果（`night_vision`/`darkness` 等）完整回滚、以及 8 套预设情景蓝图
   - [x] 升级 `PoseLockState`、`UndoSnapshotJournal`、`WorldPuppetController`、`MinecraftWorldAuthorityAdapter`、`BookmarkStore`、`ScenarioPresetCatalog` 与 `/voxelc scenario <preset>` + `/api/automation/scenario` 路由
-- [~] Task: Phase Verification & Checkpoint (Refer to `conductor/workflow.md`)
+- [x] Task: Phase Verification & Checkpoint (Refer to `conductor/workflow.md`) d81bf34
   - [x] 运行 `./gradlew repoAtlas build gpuSmoke`、8 模块 `npx jscpd < 3%` 与正式发布 `voxelc.jar` 纯净度核查
 
 ## Phase 4: 零侵入任意像素 / Tile 全链路 X 光探针（`/api/inspect/pixel`）
 *Goal: 在 `voxelc-debug-core` 与 `voxelc-debug-fabric`（复用 `voxelc-adapter` `CrosshairRenderInspector` 公共格式化底座）落地统一左上角 `(0, 0)` 坐标的任意屏幕像素 GPU 正向解包（含 GPU 同公式 UV 反算）+ 长距离 CPU `ModelBlockRenderer` 射线对账 + Phase 1/2 逆向追凶器。*
 
-- [ ] Task: 实现任意屏幕像素 GPU 正向解包、GPU-CPU UV 数值对齐与长距离 CPU 射线对账
+- [~] Task: 实现任意屏幕像素 GPU 正向解包、GPU-CPU UV 数值对齐与长距离 CPU 射线对账
   - [ ] 编写失败单测（`PixelXRayForwardDecoderTest`、`PixelXRayUvParityTest`）：给定回读 `VIS_BUFFER` `1x1`/`3x3` 窗口、Arena/Dynamic 几何切片（Stream 0 `QuadData`、Stream 1 `StaticGeneralQuad` + Sidecar、Stream 2 `DynamicQuad`）、`MaterialEntry`/`MaterialVariant`、`CutoutAlphaMask` 与 `LightGrid`，验证 `invViewProj` + `(x + 0.5, y + 0.5)` 射线-面片求交反算出的世界坐标、UV 与 `CutoutAlphaMask` 比特位和 GPU 着色器公式严格数值一致，且校验 `expectedViewport` 尺寸匹配
   - [ ] 在 `dev.voxelc.debug.core.xray` 与 `dev.voxelc.debug.fabric.xray` 实现 `PixelXRayAnalyzer` 与任意 `(x, y)` 长距离 `ClientLevel` / `ModelBlockRenderer` / 实体射线对账器（复用 `voxelc-adapter` `CrosshairRenderInspector` 公共格式化底座以保持 `jscpd < 3%`）
 - [ ] Task: 实现 Phase 1/2 感知的“漏像素 / 误剔除”逆向因果追凶器（`MissingGeometryTracer`）

@@ -8,14 +8,17 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
+import java.util.Locale;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 
 /**
  * Modular async HTTP route handler for {@code /api/automation/*}, {@code /api/capture/*}, and
  * {@code /api/inspect/pixel} endpoints backed by {@link DiagnosticsSpi#automationHostBridge()}.
  *
  * <p>Executes on {@code WebInspectorServer}'s virtual-thread executor with route-scoped 256 KiB
- * body caps and 45–60s async timeouts without blocking the client render thread.
+ * body caps and configurable 30–60s async timeouts without blocking the client render thread.
  */
 public final class AutomationHttpRouter {
 
@@ -23,12 +26,16 @@ public final class AutomationHttpRouter {
     public static final int MAX_AUTOMATION_BODY_BYTES = 262_144;
     /** Default async execution timeout for automation routes (45 seconds). */
     public static final long DEFAULT_AUTOMATION_TIMEOUT_MS = 45_000L;
+    private static final long MIN_CONFIGURABLE_TIMEOUT_MS = 30_000L;
+    private static final long MAX_CONFIGURABLE_TIMEOUT_MS = 60_000L;
 
     private AutomationHttpRouter() {
     }
 
     /** Attempts to handle an automation, capture, or pixel-inspect HTTP route. */
     public static boolean tryHandle(HttpExchange ex, String path, String method) throws Exception {
+        long defaultTimeout = resolveConfiguredTimeoutMs(DEFAULT_AUTOMATION_TIMEOUT_MS);
+        long captureTimeout = resolveConfiguredTimeoutMs(MAX_CONFIGURABLE_TIMEOUT_MS);
         return switch (path) {
             case "/api/automation/status" -> {
                 handleStatus(ex, method);
@@ -43,67 +50,81 @@ public final class AutomationHttpRouter {
                 yield true;
             }
             case "/api/automation/await-steady" -> {
-                handleAsyncPost(ex, method, AutomationHostBridge.ACTION_AWAIT_STEADY_FRAME, DEFAULT_AUTOMATION_TIMEOUT_MS);
+                handleAsyncPost(ex, method, AutomationHostBridge.ACTION_AWAIT_STEADY_FRAME, defaultTimeout);
                 yield true;
             }
             case "/api/automation/reload" -> {
-                handleAsyncPost(ex, method, AutomationHostBridge.ACTION_RELOAD_SHADERS, DEFAULT_AUTOMATION_TIMEOUT_MS);
+                handleAsyncPost(ex, method, AutomationHostBridge.ACTION_RELOAD_SHADERS, defaultTimeout);
                 yield true;
             }
             case "/api/automation/pose" -> {
-                handleAsyncPost(ex, method, AutomationHostBridge.ACTION_POSE, DEFAULT_AUTOMATION_TIMEOUT_MS);
+                handleAsyncPost(ex, method, AutomationHostBridge.ACTION_POSE, defaultTimeout);
                 yield true;
             }
             case "/api/automation/scenario" -> {
-                handleAsyncPost(ex, method, AutomationHostBridge.ACTION_SCENARIO, DEFAULT_AUTOMATION_TIMEOUT_MS);
+                handleAsyncPost(ex, method, AutomationHostBridge.ACTION_SCENARIO, defaultTimeout);
                 yield true;
             }
             case "/api/automation/command" -> {
-                handleAsyncPost(ex, method, AutomationHostBridge.ACTION_COMMAND, DEFAULT_AUTOMATION_TIMEOUT_MS);
+                handleAsyncPost(ex, method, AutomationHostBridge.ACTION_COMMAND, defaultTimeout);
                 yield true;
             }
             case "/api/automation/world-action" -> {
-                handleAsyncPost(ex, method, AutomationHostBridge.ACTION_WORLD_ACTION, DEFAULT_AUTOMATION_TIMEOUT_MS);
+                handleAsyncPost(ex, method, AutomationHostBridge.ACTION_WORLD_ACTION, defaultTimeout);
                 yield true;
             }
             case "/api/automation/bookmarks" -> {
-                handleAsyncPost(ex, method, AutomationHostBridge.ACTION_BOOKMARKS, DEFAULT_AUTOMATION_TIMEOUT_MS);
+                handleAsyncPost(ex, method, AutomationHostBridge.ACTION_BOOKMARKS, defaultTimeout);
                 yield true;
             }
             case "/api/automation/traces" -> {
-                handleAsyncPost(ex, method, AutomationHostBridge.ACTION_TRACES, DEFAULT_AUTOMATION_TIMEOUT_MS);
+                handleAsyncPost(ex, method, AutomationHostBridge.ACTION_TRACES, defaultTimeout);
                 yield true;
             }
             case "/api/automation/testbench" -> {
-                handleAsyncPost(ex, method, AutomationHostBridge.ACTION_TESTBENCH, DEFAULT_AUTOMATION_TIMEOUT_MS);
+                handleAsyncPost(ex, method, AutomationHostBridge.ACTION_TESTBENCH, defaultTimeout);
                 yield true;
             }
             case "/api/automation/rollback" -> {
-                handleAsyncPost(ex, method, AutomationHostBridge.ACTION_ROLLBACK, DEFAULT_AUTOMATION_TIMEOUT_MS);
+                handleAsyncPost(ex, method, AutomationHostBridge.ACTION_ROLLBACK, defaultTimeout);
                 yield true;
             }
             case "/api/capture/run" -> {
-                handleAsyncPost(ex, method, AutomationHostBridge.ACTION_CAPTURE_RUN, 60_000L);
+                handleAsyncPost(ex, method, AutomationHostBridge.ACTION_CAPTURE_RUN, captureTimeout);
                 yield true;
             }
             case "/api/capture/repro" -> {
-                handleAsyncPost(ex, method, AutomationHostBridge.ACTION_CAPTURE_REPRO, 60_000L);
+                handleAsyncPost(ex, method, AutomationHostBridge.ACTION_CAPTURE_REPRO, captureTimeout);
                 yield true;
             }
             case "/api/inspect/pixel" -> {
-                handleAsyncPost(ex, method, AutomationHostBridge.ACTION_INSPECT_PIXEL, DEFAULT_AUTOMATION_TIMEOUT_MS);
+                handleAsyncPost(ex, method, AutomationHostBridge.ACTION_INSPECT_PIXEL, defaultTimeout);
                 yield true;
             }
             default -> false;
         };
     }
 
+    private static long resolveConfiguredTimeoutMs(long fallbackMs) {
+        String raw = System.getProperty("voxelc.automation.httpTimeoutMs");
+        if (raw == null || raw.isBlank()) {
+            return fallbackMs;
+        }
+        try {
+            long parsed = Long.parseLong(raw.trim());
+            return Math.clamp(parsed, MIN_CONFIGURABLE_TIMEOUT_MS, MAX_CONFIGURABLE_TIMEOUT_MS);
+        } catch (NumberFormatException _) {
+            return fallbackMs;
+        }
+    }
+
     private static void handleStatus(HttpExchange ex, String method) throws IOException {
-        if (!"GET".equalsIgnoreCase(method)) {
+        if (!"GET".equals(method)) {
             sendJson(ex, 405, "{\"error\":\"method_not_allowed\",\"message\":\"Use GET\"}");
             return;
         }
-        sendJson(ex, 200, DiagnosticsSpi.automationHostBridge().statusJson());
+        String json = DiagnosticsSpi.automationHostBridge().statusJson();
+        sendJson(ex, 200, json != null ? json : AutomationHostBridge.NO_OP_STATUS_JSON);
     }
 
     private static void handleAsyncPost(
@@ -111,18 +132,35 @@ public final class AutomationHttpRouter {
             String method,
             String action,
             long timeoutMs) throws Exception {
-        if (!"POST".equalsIgnoreCase(method)) {
+        if (!"POST".equals(method)) {
             sendJson(ex, 405, "{\"error\":\"method_not_allowed\",\"message\":\"Use POST\"}");
+            return;
+        }
+        AutomationHostBridge bridge = DiagnosticsSpi.automationHostBridge();
+        if (!bridge.isAvailable()) {
+            sendJson(ex, 503, "{\"ok\":false,\"error\":\"AUTOMATION_HOST_UNAVAILABLE\"}");
             return;
         }
         String body = readBoundedBody(ex);
         if (body == null) {
             return;
         }
-        String response = DiagnosticsSpi.automationHostBridge()
-                .executeAsync(action, body.isBlank() ? "{}" : body, timeoutMs)
-                .get(timeoutMs, TimeUnit.MILLISECONDS);
-        sendJson(ex, 200, response);
+        CompletableFuture<String> future = bridge.executeAsync(action, body.isBlank() ? "{}" : body, timeoutMs);
+        if (future == null) {
+            sendJson(ex, 503, "{\"ok\":false,\"error\":\"AUTOMATION_HOST_UNAVAILABLE\"}");
+            return;
+        }
+        try {
+            String response = future.get(timeoutMs, TimeUnit.MILLISECONDS);
+            sendJson(ex, 200, response != null ? response : "{\"ok\":false,\"error\":\"EMPTY_RESPONSE\"}");
+        } catch (TimeoutException te) {
+            future.cancel(true);
+            throw te;
+        } catch (InterruptedException ie) {
+            future.cancel(true);
+            Thread.currentThread().interrupt();
+            throw ie;
+        }
     }
 
     private static String readBoundedBody(HttpExchange ex) throws IOException {
@@ -132,12 +170,22 @@ public final class AutomationHttpRouter {
                 sendJson(ex, 413, "{\"error\":\"payload_too_large\",\"message\":\"Request exceeds 256 KiB\"}");
                 return null;
             }
-            return new String(raw, StandardCharsets.UTF_8);
+            String body = new String(raw, StandardCharsets.UTF_8);
+            if (!body.isBlank()) {
+                String ct = ex.getRequestHeaders().getFirst("Content-Type");
+                if (ct != null && !ct.isBlank() && !ct.toLowerCase(Locale.ROOT).startsWith("application/json")) {
+                    sendJson(ex, 415, "{\"error\":\"unsupported_media_type\",\"message\":\"Content-Type must be application/json\"}");
+                    return null;
+                }
+            }
+            return body;
         }
     }
 
-    private static void sendJson(HttpExchange ex, int status, String json) throws IOException {
-        byte[] bytes = json.getBytes(StandardCharsets.UTF_8);
+    /** Sends a UTF-8 JSON response with {@code Cache-Control: no-store}. */
+    public static void sendJson(HttpExchange ex, int status, String json) throws IOException {
+        String safeJson = json != null ? json : "{}";
+        byte[] bytes = safeJson.getBytes(StandardCharsets.UTF_8);
         ex.getResponseHeaders().set("Content-Type", "application/json");
         ex.getResponseHeaders().set("Cache-Control", "no-store");
         ex.sendResponseHeaders(status, bytes.length);

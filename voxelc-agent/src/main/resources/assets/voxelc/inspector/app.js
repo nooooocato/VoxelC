@@ -409,7 +409,7 @@ async function loadConfig(force = false) {
   if (select && Array.isArray(data.viewModes)) {
     if (select.options.length !== data.viewModes.length) {
       select.innerHTML = data.viewModes
-          .map((m) => `<option value="${m}">${m}</option>`)
+          .map((m) => `<option value="${escHtml(m)}">${escHtml(m)}</option>`)
           .join('');
     }
     if (force || activeEl !== select) {

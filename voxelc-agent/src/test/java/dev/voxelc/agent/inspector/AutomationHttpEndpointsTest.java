@@ -111,6 +111,21 @@ final class AutomationHttpEndpointsTest {
                 assertTrue(res.body().contains(pair[1]), "Route " + pair[0] + " action mismatch: " + res.body());
                 assertEquals("{\"probe\":1}", seenPayloads.get(pair[1]));
             }
+
+            // Unsupported Content-Type on non-empty POST -> 415
+            HttpResponse<String> badCt = http.send(HttpRequest.newBuilder(URI.create(base + "/api/automation/command"))
+                    .header("Content-Type", "text/plain")
+                    .POST(HttpRequest.BodyPublishers.ofString("not-json", StandardCharsets.UTF_8))
+                    .build(), HttpResponse.BodyHandlers.ofString());
+            assertEquals(415, badCt.statusCode());
+
+            // Detached NO_OP automation host returns HTTP 503 on mutating POST routes
+            DiagnosticsSpi.registerAutomationHost(AutomationHostBridge.NO_OP);
+            HttpResponse<String> detached = http.send(HttpRequest.newBuilder(URI.create(base + "/api/automation/rollback"))
+                    .header("Content-Type", "application/json")
+                    .POST(HttpRequest.BodyPublishers.ofString("{}", StandardCharsets.UTF_8))
+                    .build(), HttpResponse.BodyHandlers.ofString());
+            assertEquals(503, detached.statusCode());
         } finally {
             DiagnosticsSpi.registerAutomationHost(prev);
         }

@@ -23,6 +23,7 @@ import java.util.concurrent.Callable;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Executor;
+import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeUnit;
@@ -68,7 +69,8 @@ public final class WebInspectorServer implements AutoCloseable {
     private final Duration clientTimeout;
     private final ShaderIsaStore shaderIsaStore;
     private HttpServer server;
-    private int boundPort = -1;
+    private ExecutorService requestExecutor;
+    private volatile int boundPort = -1;
 
     /**
      * Creates a Web Inspector server using the default port {@code 26300} and 10-second client timeout.
@@ -147,7 +149,8 @@ public final class WebInspectorServer implements AutoCloseable {
         }
         boundPort = server.getAddress().getPort();
         server.createContext("/", this::handleRequest);
-        server.setExecutor(Executors.newVirtualThreadPerTaskExecutor());
+        requestExecutor = Executors.newVirtualThreadPerTaskExecutor();
+        server.setExecutor(requestExecutor);
         server.start();
         DiagnosticsSpi.publishInspectorPort(boundPort);
     }
@@ -185,20 +188,30 @@ public final class WebInspectorServer implements AutoCloseable {
                 }
             }
         } catch (RuntimeConfigSchema.ValidationException ve) {
-            sendJson(ex, 400, errorJson("bad_request", ve.getMessage()));
+            sendErrorIfUncommitted(ex, 400, "bad_request", ve.getMessage());
         } catch (ExecutionException ee) {
             Throwable cause = ee.getCause() != null ? ee.getCause() : ee;
             if (cause instanceof IllegalArgumentException) {
-                sendJson(ex, 400, errorJson("bad_request", cause.getMessage()));
+                sendErrorIfUncommitted(ex, 400, "bad_request", cause.getMessage());
             } else {
-                sendJson(ex, 500, errorJson("internal_error", cause.getMessage()));
+                sendErrorIfUncommitted(ex, 500, "internal_error", cause.getMessage());
             }
+        } catch (InterruptedException ie) {
+            Thread.currentThread().interrupt();
+            sendErrorIfUncommitted(ex, 503, "service_unavailable", ie.getMessage());
         } catch (TimeoutException | RejectedExecutionException te) {
-            sendJson(ex, 503, errorJson("service_unavailable", te.getMessage()));
+            sendErrorIfUncommitted(ex, 503, "service_unavailable", te.getMessage());
         } catch (Throwable t) {
-            sendJson(ex, 500, errorJson("internal_error", t.getMessage()));
+            sendErrorIfUncommitted(ex, 500, "internal_error", t.getMessage());
         } finally {
             ex.close();
+        }
+    }
+
+    private static void sendErrorIfUncommitted(HttpExchange ex, int status, String code, String message)
+            throws IOException {
+        if (ex.getResponseCode() == -1) {
+            sendJson(ex, status, errorJson(code, message));
         }
     }
 
@@ -388,13 +401,7 @@ public final class WebInspectorServer implements AutoCloseable {
     }
 
     private static void sendJson(HttpExchange ex, int status, String json) throws IOException {
-        byte[] bytes = json.getBytes(StandardCharsets.UTF_8);
-        ex.getResponseHeaders().set("Content-Type", "application/json");
-        ex.getResponseHeaders().set("Cache-Control", "no-store");
-        ex.sendResponseHeaders(status, bytes.length);
-        try (OutputStream out = ex.getResponseBody()) {
-            out.write(bytes);
-        }
+        AutomationHttpRouter.sendJson(ex, status, json);
     }
 
     private static String errorJson(String code, String message) {
@@ -409,6 +416,10 @@ public final class WebInspectorServer implements AutoCloseable {
             server = null;
             boundPort = -1;
             DiagnosticsSpi.publishInspectorPort(-1);
+        }
+        if (requestExecutor != null) {
+            requestExecutor.shutdownNow();
+            requestExecutor = null;
         }
     }
 }

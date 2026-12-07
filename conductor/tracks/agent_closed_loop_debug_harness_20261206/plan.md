@@ -63,10 +63,10 @@
 ## Phase 4: 零侵入任意像素 / Tile 全链路 X 光探针（`/api/inspect/pixel`）
 *Goal: 在 `voxelc-debug-core` 与 `voxelc-debug-fabric`（复用 `voxelc-adapter` `CrosshairRenderInspector` 公共格式化底座）落地统一左上角 `(0, 0)` 坐标的任意屏幕像素 GPU 正向解包（含 GPU 同公式 UV 反算）+ 长距离 CPU `ModelBlockRenderer` 射线对账 + Phase 1/2 逆向追凶器。*
 
-- [~] Task: 实现任意屏幕像素 GPU 正向解包、GPU-CPU UV 数值对齐与长距离 CPU 射线对账
-  - [ ] 编写失败单测（`PixelXRayForwardDecoderTest`、`PixelXRayUvParityTest`）：给定回读 `VIS_BUFFER` `1x1`/`3x3` 窗口、Arena/Dynamic 几何切片（Stream 0 `QuadData`、Stream 1 `StaticGeneralQuad` + Sidecar、Stream 2 `DynamicQuad`）、`MaterialEntry`/`MaterialVariant`、`CutoutAlphaMask` 与 `LightGrid`，验证 `invViewProj` + `(x + 0.5, y + 0.5)` 射线-面片求交反算出的世界坐标、UV 与 `CutoutAlphaMask` 比特位和 GPU 着色器公式严格数值一致，且校验 `expectedViewport` 尺寸匹配
-  - [ ] 在 `dev.voxelc.debug.core.xray` 与 `dev.voxelc.debug.fabric.xray` 实现 `PixelXRayAnalyzer` 与任意 `(x, y)` 长距离 `ClientLevel` / `ModelBlockRenderer` / 实体射线对账器（复用 `voxelc-adapter` `CrosshairRenderInspector` 公共格式化底座以保持 `jscpd < 3%`）
-- [ ] Task: 实现 Phase 1/2 感知的“漏像素 / 误剔除”逆向因果追凶器（`MissingGeometryTracer`）
+- [x] Task: 实现任意屏幕像素 GPU 正向解包、GPU-CPU UV 数值对齐与长距离 CPU 射线对账 8e3dc8b
+  - [x] 编写失败单测（`PixelXRayForwardDecoderTest`、`PixelXRayUvParityTest`）：给定回读 `VIS_BUFFER` `1x1`/`3x3` 窗口、Arena/Dynamic 几何切片（Stream 0 `QuadData`、Stream 1 `StaticGeneralQuad` + Sidecar、Stream 2 `DynamicQuad`）、`MaterialEntry`/`MaterialVariant`、`CutoutAlphaMask` 与 `LightGrid`，验证 `invViewProj` + `(x + 0.5, y + 0.5)` 射线-面片求交反算出的世界坐标、UV 与 `CutoutAlphaMask` 比特位和 GPU 着色器公式严格数值一致，且校验 `expectedViewport` 尺寸匹配
+  - [x] 在 `dev.voxelc.debug.core.xray` 与 `dev.voxelc.debug.fabric.xray` 实现 `PixelXRayAnalyzer` 与任意 `(x, y)` 长距离 `ClientLevel` / `ModelBlockRenderer` / 实体射线对账器（复用 `voxelc-adapter` `CrosshairRenderInspector` 公共格式化底座以保持 `jscpd < 3%`）
+- [~] Task: 实现 Phase 1/2 感知的“漏像素 / 误剔除”逆向因果追凶器（`MissingGeometryTracer`）
   - [ ] 编写失败单测（`MissingGeometryTracerTest`）：构造 (a) Section 未驻留 Arena、(b) 落入 `OCCLUDED_LIST` 被 Hi-Z 剔除、(c) Phase 1/2 Setup 未写入目标 `32x32` Tile `TILE_QUAD_INDICES`、(d) 进入半透明桶或因 `CutoutAlphaMask` `bit=0` 丢弃共 4 类故障，断言追凶报告精准命中对应断案结论
   - [ ] 实现 `MissingGeometryTracer` 并整合进 `/api/inspect/pixel` 结构化 JSON 与精简因果 Markdown 报告
 - [ ] Task: Phase Verification & Checkpoint (Refer to `conductor/workflow.md`)

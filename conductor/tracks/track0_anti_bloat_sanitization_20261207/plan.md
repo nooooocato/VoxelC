@@ -21,6 +21,6 @@
 ## Phase 3: 热点方法拆解、方法级阻断 `ci-blocking-ruleset.xml`（`methodReportLevel=80`）与 8 模块文档祛魅签收
 *Goal: 在独立重构提交中拆薄三大热点方法，启用首日即绿灯的方法级 PMD 硬门禁（绝不逼拆 13+ 个内聚大类），完成文档祛魅与真机 OIT 签收。*
 
-- [~] Task: 拆解 `ClientFramePipeline`、`GpuRenderSession`、`SkyAndCloudExtractor.extractFrameState` 超长热点方法（`0 B` 堆分配），并将独立 `config/pmd/ci-blocking-ruleset.xml`（`methodReportLevel=80`, `classReportLevel=999999`）接入 `./gradlew check`
-  - [ ] 验证全 8 模块 `./gradlew check` 100% 绿灯且注入 `> 80` 方法时确定性阻断
-- [ ] Task: 刷新 `AGENTS.md`、`architecture-paradigms.md`、`product.md`、`tech-stack.md`、`README*.md`（同步 `lwjgl-opencl` 与 `HostWorldPort/ModelPort` 物理删除后的终态）并完成 Phase 3 Commit & 全仓签收（`./gradlew repoAtlas build gpuSmoke` + 8 模块 `npx jscpd < 3%` + 真机 `runClientVvl`）
+- [x] Task: 拆解 `ClientFramePipeline`、`GpuRenderSession`、`SkyAndCloudExtractor.extractFrameState` 超长热点方法（`0 B` 堆分配），并将独立 `config/pmd/ci-blocking-ruleset.xml`（`methodReportLevel=80`, `classReportLevel=999999`）接入 `./gradlew check` [13a9ae5]
+  - [x] 验证全 8 模块 `./gradlew check` 100% 绿灯且注入 `> 80` 方法时确定性阻断 [13a9ae5]
+- [x] Task: 刷新 `AGENTS.md`、`architecture-paradigms.md`、`product.md`、`tech-stack.md`、`README*.md`（同步 `lwjgl-opencl` 与 `HostWorldPort/ModelPort` 物理删除后的终态）并完成 Phase 3 Commit & 全仓签收（`./gradlew repoAtlas build gpuSmoke` + 8 模块 `npx jscpd < 3%` + 真机 `runClientVvl`） [13a9ae5]

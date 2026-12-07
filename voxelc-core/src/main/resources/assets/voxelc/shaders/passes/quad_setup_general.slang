@@ -102,10 +102,11 @@ void processStream1Quad(
 
     let payload40 = packStaticPayload40(PRIM_STREAM_STATIC_GENERAL, slot, localIdx);
     let lodFlags = decodeCutoutLodFlagsWord(uFrame.tuningParams.w);
+    let hasSidecar = hasGeneralLodSidecar(gq);
     StaticGeneralLodSidecar sidecar;
     sidecar.lodMeta = 0u;
     sidecar.chainMeta = 0u;
-    if (hasGeneralLodSidecar(gq))
+    if (hasSidecar)
     {
         sidecar = uStaticGeneralLodSidecars[globalIdx];
     }
@@ -136,7 +137,7 @@ void processStream1Quad(
         return;
     }
 
-    let greedySpan = hasGeneralLodSidecar(gq) ? getSidecarGreedySpan(sidecar) : uint2(1u, 1u);
+    let greedySpan = hasSidecar ? getSidecarGreedySpan(sidecar) : uint2(1u, 1u);
     let totalSpan = clamp(lodCtx.chainSpan * greedySpan, uint2(1u, 1u), uint2(16u, 16u));
     var setup = finalizeClipQuadHomography(
         pre,
@@ -154,9 +155,8 @@ void processStream1Quad(
     }
 
     var effectiveLayer = renderLayer;
-    let postClipGq = uStaticGeneralQuads[globalIdx];
     if (!evalLodProfilePostClip(
-            lodFlags, slot, postClipGq, sidecar, secOrigin, sectionElevGain, lodCtx, setup.pixelArea, effectiveLayer, setup.rasterFlags))
+            lodFlags, hasSidecar, sidecar, sectionElevGain, lodCtx, setup.pixelArea, effectiveLayer, setup.rasterFlags))
     {
         return;
     }
@@ -169,14 +169,14 @@ void processStream1Quad(
     }
     else if (effectiveLayer == RENDER_LAYER_CUTOUT && shouldMicroRasterize(setup, decodeMicroCutoutMaxPixels(uFrame)))
     {
-        let maskId = isSidecarCanStretch(sidecar) ? 0u : getCutoutMaskId(postClipGq, uMaterials);
-        let cutoff = alphaCutoffFromMode(getGeneralAlphaCutoffMode(postClipGq));
+        let maskId = isSidecarCanStretch(sidecar) ? 0u : getCutoutMaskId(gq, uMaterials);
+        let cutoff = alphaCutoffFromMode(getGeneralAlphaCutoffMode(gq));
         let texSlot = (kEnableStaticBindless != 0u)
-            ? getTierBBindlessSlot(resolveGeneralTexHandle(postClipGq, uMaterials))
+            ? getTierBBindlessSlot(resolveGeneralTexHandle(gq, uMaterials))
             : 0u;
         rasterizeMicroQuadCutoutHomography(
             setup, viewportAndTiles,
-            postClipGq.uvOrigin, postClipGq.uvAxisU, postClipGq.uvAxisV, maskId, cutoff,
+            gq.uvOrigin, gq.uvAxisU, gq.uvAxisV, maskId, cutoff,
             uCutoutAlphaMasks, BindlessAlbedoSampler<StaticTierBMode>(texSlot),
             uVisBuffer, uTileTotalCounts, uDiagCounters, AllowMicroHoleFillPolicy());
         addMicroQuadDiagWaveWithPhase2(hiZMode, uSetupCountBuf, uDiagCounters);

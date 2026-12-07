@@ -13,7 +13,6 @@ __exported import common.chain_lod;
 public struct CutoutLodEvalCtx
 {
     public bool hasCenterMetrics;
-    public float3 centerCamRel;
     public float distSq;
     public uint2 chainSpan;
 };
@@ -213,7 +212,6 @@ public bool evalLodProfilePreClip(
     out CutoutLodEvalCtx ctx)
 {
     ctx.hasCenterMetrics = false;
-    ctx.centerCamRel = float3(0.0, 0.0, 0.0);
     ctx.distSq = 0.0;
     ctx.chainSpan = uint2(1u, 1u);
 
@@ -229,8 +227,25 @@ public bool evalLodProfilePreClip(
     let profile = getLodProfile(pid);
     let actions = profile.actionAndDist.x;
     if ((lodFlags & CUTOUT_LOD_FLAG_ENABLED) == 0u
-        || (actions & LOD_ACTION_ENABLED) == 0u
-        || (lodFlags & CUTOUT_LOD_FLAG_DISTANCE_CULL) == 0u)
+        || (actions & LOD_ACTION_ENABLED) == 0u)
+    {
+        return true;
+    }
+
+    let s1 = float(profile.actionAndDist.y & 0xFFu);
+    let solidifyDist = float(profile.actionAndDist.z & 0xFFu);
+    let needsCoherentDist =
+        ((actions & LOD_ACTION_SHELL_CULL) != 0u && s1 > 0.0)
+        || ((actions & (LOD_ACTION_SOLIDIFY_OPAQUE | LOD_ACTION_TRANSLUCENT_TO_OPAQUE)) != 0u && solidifyDist > 0.0);
+    if (needsCoherentDist)
+    {
+        float3 blockCenter;
+        evalCoherentBlockCoord(gq, secOrigin, blockCenter);
+        ctx.distSq = dot(blockCenter, blockCenter);
+        ctx.hasCenterMetrics = true;
+    }
+
+    if ((lodFlags & CUTOUT_LOD_FLAG_DISTANCE_CULL) == 0u)
     {
         return true;
     }
@@ -246,16 +261,12 @@ public bool evalLodProfilePreClip(
         return false;
     }
 
-    let s1 = float(profile.actionAndDist.y & 0xFFu);
     let s2 = float((profile.actionAndDist.y >> 8u) & 0xFFu);
     let farDist = float((profile.actionAndDist.y >> 24u) & 0xFFu);
     let dither = float((profile.actionAndDist.z >> 16u) & 0xFFu);
 
     if ((actions & LOD_ACTION_SHELL_CULL) != 0u && s1 > 0.0)
     {
-        evalCoherentBlockCoord(gq, secOrigin, ctx.centerCamRel);
-        ctx.distSq = dot(ctx.centerCamRel, ctx.centerCamRel);
-        ctx.hasCenterMetrics = true;
         let eff = s1 * sectionElevGain;
         if (ctx.distSq > (eff * eff))
         {
@@ -309,20 +320,19 @@ public bool evalLodProfilePreClip(
         quadOriginCamRel, quadEdgeU, quadEdgeV, ctx);
 }
 
-// Post-clip Micro-LOD evaluation: sub-pixel cull & Cutout/Translucent -> Opaque solidification.
+// Post-clip Micro-LOD evaluation (register-lean overload: uses precomputed ctx.distSq so
+// gq.origin/edgeU/edgeV can die before near-plane clipping & homography setup).
 public bool evalLodProfilePostClip(
     uint lodFlags,
-    uint slot,
-    GeneralQuad gq,
+    bool hasSidecar,
     StaticGeneralLodSidecar sidecar,
-    float3 secOrigin,
     float sectionElevGain,
     CutoutLodEvalCtx ctx,
     uint pixelArea,
     inout uint effectiveLayer,
     inout uint rasterFlags)
 {
-    if (!hasGeneralLodSidecar(gq))
+    if (!hasSidecar)
     {
         return true;
     }
@@ -361,17 +371,10 @@ public bool evalLodProfilePostClip(
         var holeFillT = subpixelMaxPx > 0u
             ? saturate((4.0 * float(subpixelMaxPx) - perCellArea) * rcp(max(3.0 * float(subpixelMaxPx), 1.0)))
             : 0.0;
-        if (solidifyDist > 0.0)
+        if (solidifyDist > 0.0 && ctx.hasCenterMetrics)
         {
-            var center = ctx.centerCamRel;
-            var distSq = ctx.distSq;
-            if (!ctx.hasCenterMetrics)
-            {
-                evalCoherentBlockCoord(gq, secOrigin, center);
-                distSq = dot(center, center);
-            }
             let eff = solidifyDist * sectionElevGain;
-            let dist = sqrt(max(distSq, 0.0));
+            let dist = sqrt(max(ctx.distSq, 0.0));
             holeFillT = max(holeFillT, smoothstep(eff * 0.45, eff, dist));
         }
         let holeFill4 = uint(clamp(round(holeFillT * 15.0), 0.0, 15.0));
@@ -390,17 +393,10 @@ public bool evalLodProfilePostClip(
         let gSpan = getSidecarGreedySpan(sidecar);
         let perCellArea = float(pixelArea) * rcp(float(max(gSpan.x * gSpan.y, 1u)));
         var promote = subpixelMaxPx > 0u && perCellArea <= float(subpixelMaxPx);
-        if (!promote && solidifyDist > 0.0)
+        if (!promote && solidifyDist > 0.0 && ctx.hasCenterMetrics)
         {
-            var center = ctx.centerCamRel;
-            var distSq = ctx.distSq;
-            if (!ctx.hasCenterMetrics)
-            {
-                evalCoherentBlockCoord(gq, secOrigin, center);
-                distSq = dot(center, center);
-            }
             let eff = solidifyDist * sectionElevGain;
-            promote = distSq > (eff * eff);
+            promote = ctx.distSq > (eff * eff);
         }
         if (promote)
         {
@@ -409,6 +405,32 @@ public bool evalLodProfilePostClip(
         }
     }
     return true;
+}
+
+// Post-clip Micro-LOD evaluation: sub-pixel cull & Cutout/Translucent -> Opaque solidification.
+public bool evalLodProfilePostClip(
+    uint lodFlags,
+    uint slot,
+    GeneralQuad gq,
+    StaticGeneralLodSidecar sidecar,
+    float3 secOrigin,
+    float sectionElevGain,
+    CutoutLodEvalCtx ctx,
+    uint pixelArea,
+    inout uint effectiveLayer,
+    inout uint rasterFlags)
+{
+    var resolvedCtx = ctx;
+    if (!resolvedCtx.hasCenterMetrics && hasGeneralLodSidecar(gq))
+    {
+        float3 blockCenter;
+        evalCoherentBlockCoord(gq, secOrigin, blockCenter);
+        resolvedCtx.distSq = dot(blockCenter, blockCenter);
+        resolvedCtx.hasCenterMetrics = true;
+    }
+    return evalLodProfilePostClip(
+        lodFlags, hasGeneralLodSidecar(gq), sidecar, sectionElevGain,
+        resolvedCtx, pixelArea, effectiveLayer, rasterFlags);
 }
 
 public bool evalLodProfilePostClip(

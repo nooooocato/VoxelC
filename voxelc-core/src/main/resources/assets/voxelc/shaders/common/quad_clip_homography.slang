@@ -71,50 +71,74 @@ public bool intersectsFrustumAabbFromFrame(ConstantBuffer<FrameUniforms> frameBu
     return true;
 }
 
-// Clips a convex clip-space polygon (up to 4 input vertices) against w >= nearEps.
-// Returns the clipped vertex count (0..5).
-public int clipPolygonNearW(
-    float4 inVerts[4],
-    int inCount,
+// Accumulates a single near-plane-clipped vertex directly into screen AABB, maxNdcZ, and
+// 2x signed shoelace area with zero stack/local-memory arrays.
+[ForceInline]
+void accumClippedVertex(
+    float4 v,
+    float fw,
+    float fh,
     float nearEps,
-    out float4 outVerts[5])
+    inout int outCount,
+    inout float2 firstPx,
+    inout float2 prevPx,
+    inout float2 minPx,
+    inout float2 maxPx,
+    inout float maxNdcZ,
+    inout float twiceArea)
 {
-    int outCount = 0;
-    [unroll]
-    for (int i = 0; i < 5; ++i)
+    let invW = rcp(max(v.w, nearEps));
+    let ndc = v.xyz * invW;
+    let px = float2((ndc.x * 0.5 + 0.5) * fw, (ndc.y * 0.5 + 0.5) * fh);
+    if (outCount == 0)
     {
-        outVerts[i] = float4(0.0, 0.0, 0.0, 1.0);
+        firstPx = px;
     }
-    if (inCount <= 0)
+    else
     {
-        return 0;
+        twiceArea += prevPx.x * px.y - px.x * prevPx.y;
     }
+    prevPx = px;
+    minPx = min(minPx, px);
+    maxPx = max(maxPx, px);
+    maxNdcZ = max(maxNdcZ, clamp(ndc.z, 0.0, 1.0));
+    outCount++;
+}
 
-    var prev = inVerts[inCount - 1];
-    var prevInside = prev.w >= nearEps;
-
-    for (int i = 0; i < inCount; ++i)
+// Streams one polygon edge (prev -> curr) through Sutherland-Hodgman near-plane clipping (w >= nearEps).
+[ForceInline]
+void streamNearClipEdge(
+    inout float4 prev,
+    inout bool prevInside,
+    float4 curr,
+    float fw,
+    float fh,
+    float nearEps,
+    inout int outCount,
+    inout float2 firstPx,
+    inout float2 prevPx,
+    inout float2 minPx,
+    inout float2 maxPx,
+    inout float maxNdcZ,
+    inout float twiceArea)
+{
+    let currInside = curr.w >= nearEps;
+    if (currInside != prevInside)
     {
-        let curr = inVerts[i];
-        let currInside = curr.w >= nearEps;
-
-        if (currInside != prevInside)
-        {
-            let denom = curr.w - prev.w;
-            let t = abs(denom) > 1e-12 ? saturate((nearEps - prev.w) / denom) : 0.0;
-            if (outCount < 5)
-            {
-                outVerts[outCount++] = lerp(prev, curr, t);
-            }
-        }
-        if (currInside && outCount < 5)
-        {
-            outVerts[outCount++] = curr;
-        }
-        prev = curr;
-        prevInside = currInside;
+        let denom = curr.w - prev.w;
+        let t = abs(denom) > 1e-12 ? saturate((nearEps - prev.w) / denom) : 0.0;
+        accumClippedVertex(
+            lerp(prev, curr, t), fw, fh, nearEps,
+            outCount, firstPx, prevPx, minPx, maxPx, maxNdcZ, twiceArea);
     }
-    return outCount;
+    if (currInside)
+    {
+        accumClippedVertex(
+            curr, fw, fh, nearEps,
+            outCount, firstPx, prevPx, minPx, maxPx, maxNdcZ, twiceArea);
+    }
+    prev = curr;
+    prevInside = currInside;
 }
 
 public void applyDepthBiasTierToHomography(inout QuadHomography h, uint tier)
@@ -151,23 +175,6 @@ public PreClipQuad preSetupClipQuadFromBasis(
     float nearEps,
     bool isTriangle)
 {
-    float4 polyIn[4];
-    polyIn[0] = c0;
-    polyIn[1] = c0 + du;
-    if (isTriangle)
-    {
-        polyIn[2] = c0 + dv;
-        polyIn[3] = c0;
-    }
-    else
-    {
-        polyIn[2] = c0 + du + dv;
-        polyIn[3] = c0 + dv;
-    }
-
-    float4 clipped[5];
-    let clipCount = clipPolygonNearW(polyIn, isTriangle ? 3 : 4, nearEps, clipped);
-
     PreClipQuad pre;
     pre.valid = false;
     pre.c0 = c0;
@@ -176,10 +183,6 @@ public PreClipQuad preSetupClipQuadFromBasis(
     pre.twiceArea = 0.0;
     pre.pixelRect = int4(0, 0, -1, -1);
     pre.maxNdcZ = 0.0;
-    if (clipCount < 3)
-    {
-        return pre;
-    }
 
     let fw = float(viewport.x);
     let fh = float(viewport.y);
@@ -189,24 +192,42 @@ public PreClipQuad preSetupClipQuadFromBasis(
     var firstPx = float2(0.0, 0.0);
     var prevPx = float2(0.0, 0.0);
     var twiceArea = 0.0;
+    int clipCount = 0;
 
-    for (int i = 0; i < clipCount; ++i)
+    // Both triangles (c0, c0+du, c0+dv) and quads (c0, c0+du, c0+du+dv, c0+dv) end at c0 + dv.
+    // Loop algebraically over vertices with zero stack arrays (0 B Local Memory, single copy of clip body).
+    let vLast = c0 + dv;
+    var prev = vLast;
+    var prevInside = prev.w >= nearEps;
+    let edgeCount = isTriangle ? 3 : 4;
+
+    for (int i = 0; i < edgeCount; ++i)
     {
-        let invW = rcp(max(clipped[i].w, nearEps));
-        let ndc = clipped[i].xyz * invW;
-        let px = float2((ndc.x * 0.5 + 0.5) * fw, (ndc.y * 0.5 + 0.5) * fh);
+        float4 curr;
         if (i == 0)
         {
-            firstPx = px;
+            curr = c0;
+        }
+        else if (i == 1)
+        {
+            curr = c0 + du;
+        }
+        else if (i == 2 && !isTriangle)
+        {
+            curr = c0 + du + dv;
         }
         else
         {
-            twiceArea += prevPx.x * px.y - px.x * prevPx.y;
+            curr = vLast;
         }
-        prevPx = px;
-        minPx = min(minPx, px);
-        maxPx = max(maxPx, px);
-        maxNdcZ = max(maxNdcZ, clamp(ndc.z, 0.0, 1.0));
+        streamNearClipEdge(
+            prev, prevInside, curr, fw, fh, nearEps,
+            clipCount, firstPx, prevPx, minPx, maxPx, maxNdcZ, twiceArea);
+    }
+
+    if (clipCount < 3)
+    {
+        return pre;
     }
     twiceArea += prevPx.x * firstPx.y - firstPx.x * prevPx.y;
 

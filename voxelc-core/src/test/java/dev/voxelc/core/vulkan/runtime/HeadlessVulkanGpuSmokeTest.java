@@ -294,6 +294,16 @@ final class HeadlessVulkanGpuSmokeTest {
                                     + ": lmem=" + m.localMemoryBytes() + " B, spill=" + m.explicitSpillBytes()
                                     + " B, spillInstr=" + m.spillInstructionCount()
                                     + ", baseline=" + DriverIsaMetrics.maxAllowedLocalScratchBytes(m.passName(), archProfile) + " B");
+                    assertEquals(0L, m.localMemoryBytes(),
+                            "Repo-wide 0 B Local Memory gate failed for " + m.passName());
+                    if ("QUAD_SETUP_GENERAL".equals(m.passName())
+                            && archProfile == GpuOccupancyModel.ArchProfile.PASCAL_SM61) {
+                        assertTrue(m.vgprs() <= 64,
+                                "QUAD_SETUP_GENERAL live VGPRs must be <= 64 on Pascal sm_61, got " + m.vgprs());
+                        assertTrue(occ.occupancyPct() >= 50.0,
+                                "QUAD_SETUP_GENERAL live occupancy must be >= 50.0% on Pascal sm_61, got "
+                                        + occ.formatCompact());
+                    }
                     assertFalse(m.hasSgprHardViolation(archProfile),
                             "Driver SGPR hard cap violation for " + m.passName() + ": sgprs=" + m.sgprs());
                     decodedIsa.add(new IsaRow(m, occ));

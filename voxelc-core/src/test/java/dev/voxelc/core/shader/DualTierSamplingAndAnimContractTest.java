@@ -193,7 +193,7 @@ final class DualTierSamplingAndAnimContractTest {
                 Path.of("src/main/resources/assets/voxelc/shaders/passes/raster_larrabee.slang"),
                 StandardCharsets.UTF_8);
         assertTrue(quadSetupGeneral.contains("kEnableStaticBindless != 0u")
-                        && quadSetupGeneral.contains("getTierBBindlessSlot(resolveGeneralTexHandle(postClipGq, uMaterials))"),
+                        && quadSetupGeneral.contains("getTierBBindlessSlot(resolveGeneralTexHandle(gq, uMaterials))"),
                 "quad_setup_general.slang must resolve static Tier B cutout texture slot via uMaterials when kEnableStaticBindless != 0u");
         assertTrue(rasterLarrabee.contains("isGeneralCameraRelative(gq) || kEnableStaticBindless == 0u")
                         && rasterLarrabee.contains("getTierBBindlessSlot(resolveGeneralTexHandle(gq, uMaterials))"),

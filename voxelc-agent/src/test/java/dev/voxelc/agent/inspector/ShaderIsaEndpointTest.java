@@ -95,7 +95,7 @@ class ShaderIsaEndpointTest {
             assertTrue(jsonResp.body().contains("\"archProfile\":\"sm_61\""));
             assertTrue(jsonResp.body().contains("\"localMemoryBytes\":96"));
             assertTrue(jsonResp.body().contains("\"localMemoryFlaggedHigh32\":true"));
-            assertTrue(jsonResp.body().contains("\"localMemoryRegression\":false"));
+            assertTrue(jsonResp.body().contains("\"localMemoryRegression\":true"));
             assertTrue(jsonResp.body().contains("\"compileConfig\":{\"backendProfile\":\"IMR_SSBO_MINMAX\""));
 
             HttpResponse<String> textResp = client.send(
@@ -173,7 +173,7 @@ class ShaderIsaEndpointTest {
                 "QUAD_SETUP", "main", "COMPUTE", 32,
                 List.of(
                         new ExecutableStatistic("Register Count", "", "UINT64", "56"),
-                        new ExecutableStatistic("Local Memory Size", "", "UINT64", "68719476832"),
+                        new ExecutableStatistic("Local Memory Size", "", "UINT64", "68719476736"),
                         new ExecutableStatistic("Shared Memory Size", "", "UINT64", "4992"),
                         new ExecutableStatistic("Workgroup Threads", "", "UINT64", "64")
                 ), List.of());
@@ -205,7 +205,6 @@ class ShaderIsaEndpointTest {
         assertEquals("OK", findSignal(cleanSnap, "lds_bank_conflict").severity());
         assertEquals("RASTER_LARRABEE", findSignal(cleanSnap, "lds_bank_conflict").targetPass());
         assertEquals("OK", findSignal(cleanSnap, "driver_isa_pressure").severity());
-        assertTrue(findSignal(cleanSnap, "driver_isa_pressure").measuredValue().contains("QUAD_SETUP(96B<=base)"));
         assertEquals("BLIT_GENERAL", findSignal(cleanSnap, "coalescing_cache").targetPass());
         assertTrue(findSignal(cleanSnap, "coalescing_cache").measuredValue().contains("est>="));
 

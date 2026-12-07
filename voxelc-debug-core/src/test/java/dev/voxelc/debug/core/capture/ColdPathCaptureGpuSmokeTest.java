@@ -9,7 +9,8 @@ import dev.voxelc.core.vulkan.runtime.FrameDispatchRequest;
 import dev.voxelc.core.vulkan.runtime.HandSubFrameRequest;
 import dev.voxelc.core.vulkan.runtime.ViewportResourceSet;
 import dev.voxelc.core.vulkan.runtime.VulkanFrameExecutor;
-import dev.voxelc.debug.core.HeadlessVulkanContext;
+import dev.voxelc.debug.core.repro.HeadlessVulkanContext;
+import dev.voxelc.testutil.SharedTestShaderCompiler;
 import java.nio.ByteBuffer;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -36,7 +37,8 @@ final class ColdPathCaptureGpuSmokeTest {
 
     @Test
     void coldPathStageStripWorldAndHandCapturePassesVvlAndVmaZeroLeak() throws Exception {
-        try (HeadlessVulkanContext ctx = HeadlessVulkanContext.create("VoxelC-DebugCore-CaptureSmoke", 32, 32)) {
+        try (HeadlessVulkanContext ctx = HeadlessVulkanContext.create(
+                "VoxelC-DebugCore-CaptureSmoke", 32, 32, SharedTestShaderCompiler.backend())) {
             ViewportResourceSet vr = ctx.viewportResources();
             BackendStrategyBundle strategies = BackendStrategyBundle.assemble(BackendProfile.IMR_SSBO_MINMAX);
             FrameDispatchRequest.ExternalTextures emptyExt = new FrameDispatchRequest.ExternalTextures(

@@ -1,8 +1,5 @@
-package dev.voxelc.debug.core;
+package dev.voxelc.debug.core.repro;
 
-import dev.voxelc.testutil.SharedTestShaderCompiler;
-
-import dev.voxelc.api.PipelineCompileConfig;
 import dev.voxelc.compiler.api.CompileRequest;
 import dev.voxelc.compiler.api.ShaderCompileOptions;
 import dev.voxelc.compiler.api.ShaderCompilerBackend;
@@ -27,10 +24,13 @@ import java.nio.LongBuffer;
 import java.util.EnumMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.concurrent.CopyOnWriteArrayList;
 import org.lwjgl.PointerBuffer;
 import org.lwjgl.system.MemoryStack;
+import org.lwjgl.system.MemoryUtil;
 import org.lwjgl.util.vma.Vma;
+import org.lwjgl.util.vma.VmaAllocationCreateInfo;
 import org.lwjgl.util.vma.VmaTotalStatistics;
 import org.lwjgl.vulkan.EXTDebugUtils;
 import org.lwjgl.vulkan.KHRPushDescriptor;
@@ -40,6 +40,9 @@ import org.lwjgl.vulkan.VK11;
 import org.lwjgl.vulkan.VK12;
 import org.lwjgl.vulkan.VK13;
 import org.lwjgl.vulkan.VkApplicationInfo;
+import org.lwjgl.vulkan.VkBufferCopy;
+import org.lwjgl.vulkan.VkBufferCreateInfo;
+import org.lwjgl.vulkan.VkBufferImageCopy;
 import org.lwjgl.vulkan.VkCommandBuffer;
 import org.lwjgl.vulkan.VkCommandBufferAllocateInfo;
 import org.lwjgl.vulkan.VkCommandBufferBeginInfo;
@@ -53,28 +56,40 @@ import org.lwjgl.vulkan.VkDeviceCreateInfo;
 import org.lwjgl.vulkan.VkDeviceQueueCreateInfo;
 import org.lwjgl.vulkan.VkExtensionProperties;
 import org.lwjgl.vulkan.VkFenceCreateInfo;
+import org.lwjgl.vulkan.VkImageCreateInfo;
+import org.lwjgl.vulkan.VkImageMemoryBarrier2;
+import org.lwjgl.vulkan.VkImageViewCreateInfo;
 import org.lwjgl.vulkan.VkInstance;
 import org.lwjgl.vulkan.VkInstanceCreateInfo;
 import org.lwjgl.vulkan.VkLayerProperties;
+import org.lwjgl.vulkan.VkMemoryBarrier2;
 import org.lwjgl.vulkan.VkPhysicalDevice;
 import org.lwjgl.vulkan.VkPhysicalDeviceFeatures2;
 import org.lwjgl.vulkan.VkPhysicalDeviceSynchronization2FeaturesKHR;
 import org.lwjgl.vulkan.VkPhysicalDeviceVulkan12Features;
 import org.lwjgl.vulkan.VkQueue;
 import org.lwjgl.vulkan.VkQueueFamilyProperties;
+import org.lwjgl.vulkan.VkSamplerCreateInfo;
 import org.lwjgl.vulkan.VkSubmitInfo;
-
-import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 /**
  * Reusable headless Vulkan 1.2 + {@code VK_KHR_synchronization2} + {@code VK_LAYER_KHRONOS_validation}
- * test context in {@code testFixtures} shared by {@code voxelc-debug-core} cold-path capture and
- * headless {@code .voxelc-repro} GPU smoke tests.
+ * compute runtime shared by {@link HeadlessReproRunner} and {@code voxelc-debug-core} GPU smoke tests.
  */
 public final class HeadlessVulkanContext implements AutoCloseable {
 
     private static final String VVL_LAYER = "VK_LAYER_KHRONOS_validation";
+
+    /** Thrown when no Vulkan 1.2 compute-capable GPU is available in the current environment. */
+    public static final class UnavailableException extends RuntimeException {
+        public UnavailableException(String message) {
+            super(message);
+        }
+    }
+
+    /** Owned RGBA8 2D sampled texture kept in {@code VK_IMAGE_LAYOUT_GENERAL}. */
+    public record SampledTexture2D(long image, long allocation, long view, long sampler) {
+    }
 
     private final List<String> vvlErrors;
     private final VkInstance instance;
@@ -123,8 +138,11 @@ public final class HeadlessVulkanContext implements AutoCloseable {
         this.dummyDynBuf = dummyDynBuf;
     }
 
-    /** Creates a headless Vulkan 1.2 + VVL compute device with all 15 VoxelC pipelines compiled. */
-    public static HeadlessVulkanContext create(String appName, int width, int height) {
+    /** Creates a headless Vulkan 1.2 + VVL compute device with all VoxelC compute pipelines compiled. */
+    public static HeadlessVulkanContext create(
+            String appName, int width, int height, ShaderCompilerBackend compiler) {
+        Objects.requireNonNull(appName, "appName");
+        Objects.requireNonNull(compiler, "compiler");
         List<String> errors = new CopyOnWriteArrayList<>();
         VkInstance instance;
         VkDebugUtilsMessengerCallbackEXT cb = null;
@@ -137,10 +155,12 @@ public final class HeadlessVulkanContext implements AutoCloseable {
         try (MemoryStack stack = MemoryStack.stackPush()) {
             IntBuffer ver = stack.ints(0);
             int instApi = VK11.vkEnumerateInstanceVersion(ver) == VK10.VK_SUCCESS ? ver.get(0) : VK10.VK_API_VERSION_1_0;
-            assumeTrue(instApi >= VK12.VK_API_VERSION_1_2, "Vulkan 1.2 loader unavailable");
+            if (instApi < VK12.VK_API_VERSION_1_2) {
+                throw new UnavailableException("Vulkan 1.2 loader unavailable");
+            }
 
-            boolean hasVvl = hasInstanceLayer(stack, VVL_LAYER);
-            boolean hasDebug = hasInstanceExtension(stack, EXTDebugUtils.VK_EXT_DEBUG_UTILS_EXTENSION_NAME);
+            boolean hasVvl = hasInstanceLayer(VVL_LAYER);
+            boolean hasDebug = hasInstanceExtension(EXTDebugUtils.VK_EXT_DEBUG_UTILS_EXTENSION_NAME);
             VkApplicationInfo appInfo = VkApplicationInfo.calloc(stack)
                     .sType(VK10.VK_STRUCTURE_TYPE_APPLICATION_INFO)
                     .pApplicationName(stack.UTF8(appName))
@@ -156,7 +176,9 @@ public final class HeadlessVulkanContext implements AutoCloseable {
                 instInfo.ppEnabledExtensionNames(stack.pointers(stack.UTF8(EXTDebugUtils.VK_EXT_DEBUG_UTILS_EXTENSION_NAME)));
             }
             PointerBuffer pInst = stack.mallocPointer(1);
-            assumeTrue(VK10.vkCreateInstance(instInfo, null, pInst) == VK10.VK_SUCCESS, "vkCreateInstance unavailable");
+            if (VK10.vkCreateInstance(instInfo, null, pInst) != VK10.VK_SUCCESS) {
+                throw new UnavailableException("vkCreateInstance failed");
+            }
             instance = new VkInstance(pInst.get(0), instInfo);
             if (hasDebug && hasVvl) {
                 cb = VkDebugUtilsMessengerCallbackEXT.create((sev, _, dataPtr, _) -> {
@@ -179,13 +201,17 @@ public final class HeadlessVulkanContext implements AutoCloseable {
 
             IntBuffer gpuCount = stack.ints(0);
             VK10.vkEnumeratePhysicalDevices(instance, gpuCount, null);
-            assumeTrue(gpuCount.get(0) > 0, "No Vulkan physical device available");
+            if (gpuCount.get(0) <= 0) {
+                throw new UnavailableException("No Vulkan physical device available");
+            }
             PointerBuffer gpus = stack.mallocPointer(gpuCount.get(0));
             VK10.vkEnumeratePhysicalDevices(instance, gpuCount, gpus);
             VkPhysicalDevice phys = new VkPhysicalDevice(gpus.get(0), instance);
 
             int queueFamily = findComputeQueueFamily(phys, stack);
-            assumeTrue(queueFamily >= 0, "No compute queue family");
+            if (queueFamily < 0) {
+                throw new UnavailableException("No compute queue family available");
+            }
 
             VkDeviceQueueCreateInfo.Buffer qInfo = VkDeviceQueueCreateInfo.calloc(1, stack)
                     .sType(VK10.VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO)
@@ -222,7 +248,7 @@ public final class HeadlessVulkanContext implements AutoCloseable {
                     .pQueueCreateInfos(qInfo)
                     .ppEnabledExtensionNames(exts);
             PointerBuffer pDev = stack.mallocPointer(1);
-            assertEquals(VK10.VK_SUCCESS, VK10.vkCreateDevice(phys, devInfo, null, pDev));
+            checkVk(VK10.vkCreateDevice(phys, devInfo, null, pDev), "vkCreateDevice");
             device = new VkDevice(pDev.get(0), phys, devInfo);
 
             PointerBuffer pQueue = stack.mallocPointer(1);
@@ -230,31 +256,31 @@ public final class HeadlessVulkanContext implements AutoCloseable {
             queue = new VkQueue(pQueue.get(0), device);
 
             LongBuffer pPool = stack.mallocLong(1);
-            assertEquals(VK10.VK_SUCCESS, VK10.vkCreateCommandPool(device,
+            checkVk(VK10.vkCreateCommandPool(device,
                     VkCommandPoolCreateInfo.calloc(stack)
                             .sType(VK10.VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO)
                             .flags(VK10.VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT)
-                            .queueFamilyIndex(queueFamily), null, pPool));
+                            .queueFamilyIndex(queueFamily), null, pPool), "vkCreateCommandPool");
             pool = pPool.get(0);
 
             PointerBuffer pCmd = stack.mallocPointer(1);
-            assertEquals(VK10.VK_SUCCESS, VK10.vkAllocateCommandBuffers(device,
+            checkVk(VK10.vkAllocateCommandBuffers(device,
                     VkCommandBufferAllocateInfo.calloc(stack)
                             .sType(VK10.VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO)
                             .commandPool(pool)
                             .level(VK10.VK_COMMAND_BUFFER_LEVEL_PRIMARY)
-                            .commandBufferCount(1), pCmd));
+                            .commandBufferCount(1), pCmd), "vkAllocateCommandBuffers");
             cmd = new VkCommandBuffer(pCmd.get(0), device);
 
             LongBuffer pFence = stack.mallocLong(1);
-            assertEquals(VK10.VK_SUCCESS, VK10.vkCreateFence(device,
-                    VkFenceCreateInfo.calloc(stack).sType(VK10.VK_STRUCTURE_TYPE_FENCE_CREATE_INFO), null, pFence));
+            checkVk(VK10.vkCreateFence(device,
+                    VkFenceCreateInfo.calloc(stack).sType(VK10.VK_STRUCTURE_TYPE_FENCE_CREATE_INFO), null, pFence),
+                    "vkCreateFence");
             fence = pFence.get(0);
         }
 
-        // Allocate VMA/pipelines outside the instance-creation MemoryStack frame
         VulkanBindlessDescriptorSet bindless = new VulkanBindlessDescriptorSet(device);
-        Map<ComputePassId, byte[]> spirv = compileAllPasses();
+        Map<ComputePassId, byte[]> spirv = compileAllPasses(compiler);
         VulkanComputePipelineSet pipelines = new VulkanComputePipelineSet(
                 device, spirv, bindless.descriptorSetLayout(), false, 0, 0);
         VmaVulkanRuntime runtime = new VmaVulkanRuntime(device);
@@ -286,31 +312,184 @@ public final class HeadlessVulkanContext implements AutoCloseable {
         VK10.vkResetCommandBuffer(commandBuffer, 0);
         VK10.vkResetFences(device, fence);
         try (MemoryStack stack = MemoryStack.stackPush()) {
-            assertEquals(VK10.VK_SUCCESS, VK10.vkBeginCommandBuffer(commandBuffer,
+            checkVk(VK10.vkBeginCommandBuffer(commandBuffer,
                     VkCommandBufferBeginInfo.calloc(stack)
                             .sType(VK10.VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO)
-                            .flags(VK10.VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT)));
+                            .flags(VK10.VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT)), "vkBeginCommandBuffer");
         }
     }
 
     /** Ends command buffer, submits to compute queue, and waits for fence completion. */
     public void submitAndWait() {
-        assertEquals(VK10.VK_SUCCESS, VK10.vkEndCommandBuffer(commandBuffer));
+        checkVk(VK10.vkEndCommandBuffer(commandBuffer), "vkEndCommandBuffer");
         try (MemoryStack stack = MemoryStack.stackPush()) {
             VkSubmitInfo submit = VkSubmitInfo.calloc(stack)
                     .sType(VK10.VK_STRUCTURE_TYPE_SUBMIT_INFO)
                     .pCommandBuffers(stack.pointers(commandBuffer.address()));
-            assertEquals(VK10.VK_SUCCESS, VK10.vkQueueSubmit(queue, submit, fence));
-            assertEquals(VK10.VK_SUCCESS, VK10.vkWaitForFences(device, fence, true, Long.MAX_VALUE));
+            checkVk(VK10.vkQueueSubmit(queue, submit, fence), "vkQueueSubmit");
+            checkVk(VK10.vkWaitForFences(device, fence, true, Long.MAX_VALUE), "vkWaitForFences");
         }
     }
 
-    /** Returns live VMA allocation count (must be 0 after closing resources and runtime). */
+    /** Returns live VMA allocation count (excluding internal runtime buffers when closed). */
     public int vmaAllocationCount() {
         try (MemoryStack stack = MemoryStack.stackPush()) {
             VmaTotalStatistics stats = VmaTotalStatistics.calloc(stack);
             Vma.vmaCalculateStatistics(runtime.allocatorHandle(), stats);
             return stats.total().statistics().allocationCount();
+        }
+    }
+
+    /** Uploads an RGBA8 2D texture and transitions it to {@code VK_IMAGE_LAYOUT_GENERAL}. */
+    public SampledTexture2D uploadRgba8TextureGeneral(byte[] rgbaBytes, int width, int height) {
+        int w = Math.max(1, width);
+        int h = Math.max(1, height);
+        long byteSize = (long) w * h * 4L;
+        long image;
+        long allocation;
+        long view;
+        long sampler;
+        VmaVulkanRuntime.GpuBuffer staging = createHostStagingBuffer(byteSize, VK10.VK_BUFFER_USAGE_TRANSFER_SRC_BIT);
+        try {
+            ByteBuffer dst = MemoryUtil.memByteBuffer(staging.mappedPtr(), (int) byteSize);
+            if (rgbaBytes != null && rgbaBytes.length >= byteSize) {
+                dst.put(0, rgbaBytes, 0, (int) byteSize);
+            } else {
+                for (int i = 0; i < (int) byteSize; i++) {
+                    dst.put(i, (byte) 0xFF);
+                }
+            }
+            try (MemoryStack stack = MemoryStack.stackPush()) {
+                VkImageCreateInfo imgInfo = VkImageCreateInfo.calloc(stack)
+                        .sType(VK10.VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO)
+                        .imageType(VK10.VK_IMAGE_TYPE_2D)
+                        .format(VK10.VK_FORMAT_R8G8B8A8_UNORM)
+                        .mipLevels(1).arrayLayers(1)
+                        .samples(VK10.VK_SAMPLE_COUNT_1_BIT)
+                        .tiling(VK10.VK_IMAGE_TILING_OPTIMAL)
+                        .usage(VK10.VK_IMAGE_USAGE_SAMPLED_BIT | VK10.VK_IMAGE_USAGE_TRANSFER_DST_BIT)
+                        .sharingMode(VK10.VK_SHARING_MODE_EXCLUSIVE)
+                        .initialLayout(VK10.VK_IMAGE_LAYOUT_UNDEFINED);
+                imgInfo.extent().set(w, h, 1);
+                VmaAllocationCreateInfo allocInfo = VmaAllocationCreateInfo.calloc(stack)
+                        .usage(Vma.VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE);
+                LongBuffer pImg = stack.mallocLong(1);
+                PointerBuffer pAlloc = stack.mallocPointer(1);
+                checkVk(Vma.vmaCreateImage(runtime.allocatorHandle(), imgInfo, allocInfo, pImg, pAlloc, null),
+                        "vmaCreateImage");
+                image = pImg.get(0);
+                allocation = pAlloc.get(0);
+
+                VkImageViewCreateInfo viewInfo = VkImageViewCreateInfo.calloc(stack)
+                        .sType(VK10.VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO)
+                        .image(image)
+                        .viewType(VK10.VK_IMAGE_VIEW_TYPE_2D)
+                        .format(VK10.VK_FORMAT_R8G8B8A8_UNORM);
+                viewInfo.subresourceRange().set(VK10.VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1);
+                LongBuffer pView = stack.mallocLong(1);
+                checkVk(VK10.vkCreateImageView(device, viewInfo, null, pView), "vkCreateImageView");
+                view = pView.get(0);
+
+                VkSamplerCreateInfo smpInfo = VkSamplerCreateInfo.calloc(stack)
+                        .sType(VK10.VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO)
+                        .magFilter(VK10.VK_FILTER_NEAREST)
+                        .minFilter(VK10.VK_FILTER_NEAREST)
+                        .mipmapMode(VK10.VK_SAMPLER_MIPMAP_MODE_NEAREST)
+                        .addressModeU(VK10.VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE)
+                        .addressModeV(VK10.VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE)
+                        .addressModeW(VK10.VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE);
+                LongBuffer pSmp = stack.mallocLong(1);
+                checkVk(VK10.vkCreateSampler(device, smpInfo, null, pSmp), "vkCreateSampler");
+                sampler = pSmp.get(0);
+            }
+
+            beginCommands();
+            try (MemoryStack stack = MemoryStack.stackPush()) {
+                VkImageMemoryBarrier2.Buffer toDst = VkImageMemoryBarrier2.calloc(1, stack)
+                        .sType(VK13.VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2)
+                        .srcStageMask(VK13.VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT)
+                        .srcAccessMask(0L)
+                        .dstStageMask(VK13.VK_PIPELINE_STAGE_2_TRANSFER_BIT)
+                        .dstAccessMask(VK13.VK_ACCESS_2_TRANSFER_WRITE_BIT)
+                        .oldLayout(VK10.VK_IMAGE_LAYOUT_UNDEFINED)
+                        .newLayout(VK10.VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL)
+                        .image(image);
+                toDst.subresourceRange().set(VK10.VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1);
+                VulkanSync2.cmdPipelineBarrier2(commandBuffer,
+                        VkDependencyInfo.calloc(stack).sType$Default().pImageMemoryBarriers(toDst));
+
+                VkBufferImageCopy.Buffer region = VkBufferImageCopy.calloc(1, stack);
+                region.imageSubresource().set(VK10.VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1);
+                region.imageExtent().set(w, h, 1);
+                VK10.vkCmdCopyBufferToImage(commandBuffer, staging.buffer(), image,
+                        VK10.VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, region);
+
+                VkImageMemoryBarrier2.Buffer toGen = VkImageMemoryBarrier2.calloc(1, stack)
+                        .sType(VK13.VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2)
+                        .srcStageMask(VK13.VK_PIPELINE_STAGE_2_TRANSFER_BIT)
+                        .srcAccessMask(VK13.VK_ACCESS_2_TRANSFER_WRITE_BIT)
+                        .dstStageMask(VK13.VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT)
+                        .dstAccessMask(VK13.VK_ACCESS_2_SHADER_SAMPLED_READ_BIT)
+                        .oldLayout(VK10.VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL)
+                        .newLayout(VK10.VK_IMAGE_LAYOUT_GENERAL)
+                        .image(image);
+                toGen.subresourceRange().set(VK10.VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1);
+                VulkanSync2.cmdPipelineBarrier2(commandBuffer,
+                        VkDependencyInfo.calloc(stack).sType$Default().pImageMemoryBarriers(toGen));
+            }
+            submitAndWait();
+            return new SampledTexture2D(image, allocation, view, sampler);
+        } finally {
+            Vma.vmaDestroyBuffer(runtime.allocatorHandle(), staging.buffer(), staging.allocation());
+        }
+    }
+
+    /** Destroys a {@link SampledTexture2D} created by {@link #uploadRgba8TextureGeneral}. */
+    public void destroyTexture(SampledTexture2D tex) {
+        if (tex == null) {
+            return;
+        }
+        VK10.vkDestroySampler(device, tex.sampler(), null);
+        VK10.vkDestroyImageView(device, tex.view(), null);
+        Vma.vmaDestroyImage(runtime.allocatorHandle(), tex.image(), tex.allocation());
+    }
+
+    /** Synchronously reads back {@code byteLength} bytes from {@code srcBuffer} via a temporary VMA staging buffer. */
+    public byte[] readBackBufferBytes(long srcBuffer, long byteOffset, int byteLength) {
+        if (byteLength <= 0) {
+            return new byte[0];
+        }
+        VmaVulkanRuntime.GpuBuffer staging = createHostStagingBuffer(byteLength, VK10.VK_BUFFER_USAGE_TRANSFER_DST_BIT);
+        try {
+            beginCommands();
+            try (MemoryStack stack = MemoryStack.stackPush()) {
+                VkMemoryBarrier2.Buffer pre = VkMemoryBarrier2.calloc(1, stack)
+                        .sType(VK13.VK_STRUCTURE_TYPE_MEMORY_BARRIER_2)
+                        .srcStageMask(VK13.VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT)
+                        .srcAccessMask(VK13.VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT)
+                        .dstStageMask(VK13.VK_PIPELINE_STAGE_2_TRANSFER_BIT)
+                        .dstAccessMask(VK13.VK_ACCESS_2_TRANSFER_READ_BIT);
+                VulkanSync2.cmdPipelineBarrier2(commandBuffer,
+                        VkDependencyInfo.calloc(stack).sType$Default().pMemoryBarriers(pre));
+                VkBufferCopy.Buffer copy = VkBufferCopy.calloc(1, stack)
+                        .srcOffset(byteOffset).dstOffset(0L).size(byteLength);
+                VK10.vkCmdCopyBuffer(commandBuffer, srcBuffer, staging.buffer(), copy);
+                VkMemoryBarrier2.Buffer post = VkMemoryBarrier2.calloc(1, stack)
+                        .sType(VK13.VK_STRUCTURE_TYPE_MEMORY_BARRIER_2)
+                        .srcStageMask(VK13.VK_PIPELINE_STAGE_2_TRANSFER_BIT)
+                        .srcAccessMask(VK13.VK_ACCESS_2_TRANSFER_WRITE_BIT)
+                        .dstStageMask(VK13.VK_PIPELINE_STAGE_2_HOST_BIT)
+                        .dstAccessMask(VK13.VK_ACCESS_2_HOST_READ_BIT);
+                VulkanSync2.cmdPipelineBarrier2(commandBuffer,
+                        VkDependencyInfo.calloc(stack).sType$Default().pMemoryBarriers(post));
+            }
+            submitAndWait();
+            Vma.vmaInvalidateAllocation(runtime.allocatorHandle(), staging.allocation(), 0L, byteLength);
+            byte[] out = new byte[byteLength];
+            MemoryUtil.memByteBuffer(staging.mappedPtr(), byteLength).get(0, out);
+            return out;
+        } finally {
+            Vma.vmaDestroyBuffer(runtime.allocatorHandle(), staging.buffer(), staging.allocation());
         }
     }
 
@@ -336,7 +515,7 @@ public final class HeadlessVulkanContext implements AutoCloseable {
     /** Emits a minimal Sync2 memory barrier ensuring transfer writes are visible to compute. */
     public void emitTransferToComputeBarrier() {
         try (MemoryStack stack = MemoryStack.stackPush()) {
-            var mem = org.lwjgl.vulkan.VkMemoryBarrier2.calloc(1, stack)
+            VkMemoryBarrier2.Buffer mem = VkMemoryBarrier2.calloc(1, stack)
                     .sType(VK13.VK_STRUCTURE_TYPE_MEMORY_BARRIER_2)
                     .srcStageMask(VK13.VK_PIPELINE_STAGE_2_TRANSFER_BIT)
                     .srcAccessMask(VK13.VK_ACCESS_2_TRANSFER_WRITE_BIT)
@@ -370,8 +549,27 @@ public final class HeadlessVulkanContext implements AutoCloseable {
         VK10.vkDestroyInstance(instance, null);
     }
 
-    private static Map<ComputePassId, byte[]> compileAllPasses() {
-        ShaderCompilerBackend compiler = SharedTestShaderCompiler.backend();
+    private VmaVulkanRuntime.GpuBuffer createHostStagingBuffer(long byteSize, int usage) {
+        try (MemoryStack stack = MemoryStack.stackPush()) {
+            VkBufferCreateInfo bufInfo = VkBufferCreateInfo.calloc(stack)
+                    .sType(VK10.VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO)
+                    .size(byteSize)
+                    .usage(usage)
+                    .sharingMode(VK10.VK_SHARING_MODE_EXCLUSIVE);
+            VmaAllocationCreateInfo allocInfo = VmaAllocationCreateInfo.calloc(stack)
+                    .usage(Vma.VMA_MEMORY_USAGE_AUTO)
+                    .flags(Vma.VMA_ALLOCATION_CREATE_HOST_ACCESS_RANDOM_BIT
+                            | Vma.VMA_ALLOCATION_CREATE_MAPPED_BIT);
+            LongBuffer pBuf = stack.mallocLong(1);
+            PointerBuffer pAlloc = stack.mallocPointer(1);
+            var info = org.lwjgl.util.vma.VmaAllocationInfo.calloc(stack);
+            checkVk(Vma.vmaCreateBuffer(runtime.allocatorHandle(), bufInfo, allocInfo, pBuf, pAlloc, info),
+                    "vmaCreateBuffer(staging)");
+            return new VmaVulkanRuntime.GpuBuffer(pBuf.get(0), pAlloc.get(0), byteSize, info.pMappedData());
+        }
+    }
+
+    private static Map<ComputePassId, byte[]> compileAllPasses(ShaderCompilerBackend compiler) {
         ComputePipelineCompilePlan plan = new ComputePipelineCompilePlan(
                 BackendProfile.IMR_SSBO_MINMAX, Map.of(), SpecializationConstants.DEFAULT);
         VirtualShaderOverlay overlay = plan.backendOverlay();
@@ -381,16 +579,20 @@ public final class HeadlessVulkanContext implements AutoCloseable {
                     ? pass.shaderPath().substring(0, pass.shaderPath().length() - ".slang".length())
                     : pass.shaderPath();
             byte[] spirv = compiler.compile(CompileRequest.classpath(
-                    mod,
-                    pass.entryPoint(),
-                    ShaderStage.COMPUTE,
+                    mod, pass.entryPoint(), ShaderStage.COMPUTE,
                     ShaderCompileOptions.spirv15(plan.macrosForPass(pass), overlay))).bytecode();
             out.put(pass, spirv);
         }
         return out;
     }
 
-    private static boolean hasInstanceLayer(MemoryStack ignored, String layerName) {
+    private static void checkVk(int rc, String op) {
+        if (rc != VK10.VK_SUCCESS) {
+            throw new IllegalStateException(op + " failed with VkResult=" + rc);
+        }
+    }
+
+    private static boolean hasInstanceLayer(String layerName) {
         try (MemoryStack stack = MemoryStack.stackPush()) {
             IntBuffer count = stack.ints(0);
             VK10.vkEnumerateInstanceLayerProperties(count, null);
@@ -412,7 +614,7 @@ public final class HeadlessVulkanContext implements AutoCloseable {
         }
     }
 
-    private static boolean hasInstanceExtension(MemoryStack ignored, String extName) {
+    private static boolean hasInstanceExtension(String extName) {
         try (MemoryStack stack = MemoryStack.stackPush()) {
             IntBuffer count = stack.ints(0);
             VK10.vkEnumerateInstanceExtensionProperties((String) null, count, null);

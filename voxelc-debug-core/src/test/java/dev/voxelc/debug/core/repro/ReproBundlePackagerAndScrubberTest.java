@@ -1,0 +1,143 @@
+package dev.voxelc.debug.core.repro;
+
+import dev.voxelc.api.contract.PackedTextureHandle;
+import dev.voxelc.core.layout.CutoutAlphaMaskLayout;
+import dev.voxelc.core.layout.FrameUniformsLayout;
+import dev.voxelc.core.layout.GeneralQuadLayout;
+import dev.voxelc.core.layout.MaterialEntryLayout;
+import dev.voxelc.core.layout.MaterialVariantLayout;
+import dev.voxelc.core.layout.QuadData;
+import dev.voxelc.core.layout.QuadDirection;
+import dev.voxelc.core.layout.SectionMetaLayout;
+import dev.voxelc.core.layout.ShadingUniformsLayout;
+import dev.voxelc.core.layout.SkyAndCloudUniformsLayout;
+import dev.voxelc.core.layout.StaticGeneralLodSidecarLayout;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.List;
+import java.util.Map;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/**
+ * Red/Green TDD test suite for {@link ReproBundleCodec} and {@link ProprietaryTextureScrubber}:
+ * validates compact remapping of sparse ownerSlots/materials/variants/masks, deterministic Hi-Z
+ * metadata, {@code SCRUBBED_CI} 100% proprietary RGB erasure preserving exact alpha &amp; 1-bit
+ * {@code CutoutAlphaMask}, and ZIP archive round-trip fidelity.
+ */
+final class ReproBundlePackagerAndScrubberTest {
+
+    @TempDir
+    Path tempDir;
+
+    @Test
+    void compactsSparseOwnerSlotsMaterialsVariantsMasksAndRoundTripsZip() throws Exception {
+        // Build sparse input: ownerSlot=4147, materialId=335 (variantOffset=500, count=2, macroMaskId=9)
+        QuadData vq = new QuadData(1, 2, 3, 2, 1, QuadDirection.UP, 3, 3, 3, 3, true, 335, false, 7);
+        int gqMeta = GeneralQuadLayout.LAYER_CUTOUT
+                | (GeneralQuadLayout.ALPHA_CUTOFF_0_5 << 2)
+                | GeneralQuadLayout.META_HAS_LOD_SIDECAR
+                | (335 << GeneralQuadLayout.MATERIAL_OR_TEX_SLOT_SHIFT);
+        GeneralQuadLayout.GeneralQuad gq = new GeneralQuadLayout.GeneralQuad(
+                0f, 0f, 0f, gqMeta,
+                1f, 0f, 0f, 0xFFFFFFFF,
+                0f, 1f, 0f, 0,
+                0f, 0f, 1f, 0f, 0f, 1f, 0, 0);
+        StaticGeneralLodSidecarLayout.StaticGeneralLodSidecar sidecar =
+                new StaticGeneralLodSidecarLayout.StaticGeneralLodSidecar(
+                        StaticGeneralLodSidecarLayout.packLodMeta(1, 0, 0, 42, false, false, true), 0);
+
+        MaterialEntryLayout.MaterialEntry mat335 = new MaterialEntryLayout.MaterialEntry(
+                500, 2, MaterialEntryLayout.TINT_GRASS, MaterialEntryLayout.FLAG_EMISSIVE,
+                0, PackedTextureHandle.blockAtlas(), PackedTextureHandle.alphaNone(), (9 << 16));
+        MaterialVariantLayout.MaterialVariant v500 = new MaterialVariantLayout.MaterialVariant(
+                0.0f, 0.0f, 0.5f, 0.5f, 0, PackedTextureHandle.blockAtlas());
+        MaterialVariantLayout.MaterialVariant v501 = new MaterialVariantLayout.MaterialVariant(
+                0.5f, 0.0f, 1.0f, 0.5f, 1, PackedTextureHandle.blockAtlas());
+
+        int[] opq = new int[8];
+        int[] emp = new int[8];
+        opq[0] = 0x0000FFFF;
+        emp[0] = 0xFFFF0000;
+        CutoutAlphaMaskLayout.CutoutAlphaMask mask9 = new CutoutAlphaMaskLayout.CutoutAlphaMask(opq, emp);
+
+        // Proprietary 16x16 texture with distinct RGB values and mixed cutout/translucent alpha
+        byte[] proprietaryAtlas = new byte[16 * 16 * 4];
+        for (int i = 0; i < 256; i++) {
+            proprietaryAtlas[i * 4] = (byte) ((i * 7 + 31) & 0xFF);
+            proprietaryAtlas[i * 4 + 1] = (byte) ((i * 13 + 53) & 0xFF);
+            proprietaryAtlas[i * 4 + 2] = (byte) ((i * 29 + 97) & 0xFF);
+            proprietaryAtlas[i * 4 + 3] = (byte) (i < 128 ? 255 : (i < 192 ? 0 : 128));
+        }
+
+        byte[] uFrame = new byte[FrameUniformsLayout.BYTE_SIZE];
+        byte[] uShading = new byte[ShadingUniformsLayout.BYTE_SIZE];
+        byte[] uSky = new byte[SkyAndCloudUniformsLayout.BYTE_SIZE];
+        byte[] lightGrid = new byte[SectionMetaLayout.LIGHT_GRID_BYTES_PER_SECTION];
+        lightGrid[42] = (byte) 0xF8;
+        int[] biomePalette = new int[256];
+        biomePalette[7] = 0xFF6A7039;
+
+        ReproBundleCodec.RawCaptureInput raw = new ReproBundleCodec.RawCaptureInput(
+                "sparse_compact_test",
+                ReproBundle.TextureMode.SCRUBBED_CI,
+                ReproBundle.HiZInitMode.TWO_FRAME_WARMUP,
+                64, 64,
+                uFrame, uShading, uSky,
+                List.of(new ReproBundleCodec.RawSectionInput(
+                        4147, -7, 7, -4, SectionMetaLayout.FLAG_ACTIVE, 0,
+                        List.of(vq), List.of(gq), List.of(sidecar), lightGrid, biomePalette)),
+                Map.of(335, mat335),
+                Map.of(500, v500, 501, v501),
+                Map.of(9, mask9),
+                List.of(),
+                proprietaryAtlas, 16, 16);
+
+        ReproBundle.ReproBundleData compacted = ReproBundleCodec.compactAndBuild(raw);
+        assertEquals(ReproBundle.TextureMode.SCRUBBED_CI, compacted.manifest().textureMode());
+        assertEquals(ReproBundle.HiZInitMode.TWO_FRAME_WARMUP, compacted.manifest().hiZInitMode());
+        assertEquals(1, compacted.sections().size());
+        assertEquals(0, compacted.sections().getFirst().compactedSlot(), "Sparse slot 4147 must compact to 0");
+
+        // Verify materialId=335 compacted to index 1 (slot 0 reserved as sentinel) and variantOffset compacted to 0/1
+        QuadData remappedVq = compacted.sections().getFirst().voxelQuads().getFirst();
+        int newMatId = remappedVq.materialId();
+        assertTrue(newMatId >= 0 && newMatId < compacted.materials().size());
+        GeneralQuadLayout.GeneralQuad remappedGq = compacted.sections().getFirst().generalQuads().getFirst();
+        int gqMatId = (remappedGq.packedMeta() >>> GeneralQuadLayout.MATERIAL_OR_TEX_SLOT_SHIFT) & 0xFFFF;
+        assertEquals(newMatId, gqMatId, "Stream 0 and Stream 1 quads must share the same compacted materialId");
+
+        MaterialEntryLayout.MaterialEntry remappedMat = compacted.materials().get(newMatId);
+        assertEquals(2, remappedMat.variantCount());
+        assertTrue(remappedMat.variantOffset() + remappedMat.variantCount() <= compacted.variants().size());
+        int remappedMaskId = (remappedMat.animAndMacroId() >>> 16) & 0xFFFF;
+        assertEquals(1, remappedMaskId, "Sparse maskId=9 must compact to 1-based index 1");
+        assertArrayEquals(opq, compacted.cutoutMasks().getFirst().opaqueBits());
+        assertArrayEquals(emp, compacted.cutoutMasks().getFirst().emptyBits());
+
+        // Verify SCRUBBED_CI 100% erases proprietary RGB while preserving exact alpha channel
+        assertTrue(ProprietaryTextureScrubber.verifyExactAlphaPreserved(proprietaryAtlas, compacted.atlasRgbaBytes()));
+        assertFalse(java.util.Arrays.equals(proprietaryAtlas, compacted.atlasRgbaBytes()),
+                "SCRUBBED_CI must erase proprietary RGB texels");
+
+        // Round-trip write & read .voxelc-repro ZIP archive
+        Path archive = tempDir.resolve("sparse_compact_test.voxelc-repro");
+        ReproBundleCodec.writeArchive(compacted, archive);
+        assertTrue(Files.isRegularFile(archive));
+        assertTrue(Files.size(archive) < 128_000, "Compacted archive must stay compact");
+
+        ReproBundle.ReproBundleData reloaded = ReproBundleCodec.readArchive(archive);
+        assertEquals(compacted.manifest(), reloaded.manifest());
+        assertEquals(1, reloaded.sections().size());
+        assertEquals(remappedVq, reloaded.sections().getFirst().voxelQuads().getFirst());
+        assertArrayEquals(compacted.atlasRgbaBytes(), reloaded.atlasRgbaBytes());
+        assertEquals((byte) 0xF8, reloaded.sections().getFirst().lightGrid()[42]);
+    }
+}

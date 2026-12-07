@@ -11,6 +11,7 @@ import dev.voxelc.adapter.world.ResourcePackAssetContext;
 import dev.voxelc.adapter.world.TerrainCoordinator;
 import dev.voxelc.api.automation.AutomationHostBridge;
 import dev.voxelc.api.host.HostClientPort;
+import dev.voxelc.debug.fabric.repro.ClientReproExportService;
 import dev.voxelc.debug.fabric.xray.ClientPixelXRayService;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.Screen;
@@ -52,6 +53,7 @@ public final class ClientAutomationController implements AutomationHostBridge, A
     private final TickTracePlayer tracePlayer;
     private final ClientCaptureService captureService;
     private final ClientPixelXRayService pixelXRayService;
+    private final ClientReproExportService reproExportService;
     private final AutomationActionDispatcher actionDispatcher;
 
     private IntegratedServer lastStabilizedAutoTestServer;
@@ -132,6 +134,8 @@ public final class ClientAutomationController implements AutomationHostBridge, A
                 gameDir, this.controlController, this.framePipeline, this.steadyCoordinator, this.vvlTracker);
         this.pixelXRayService = new ClientPixelXRayService(
                 this.framePipeline, this.captureService::captureCoordinator, crosshairInspector, resourcePackAssets);
+        this.reproExportService = new ClientReproExportService(
+                gameDir, this.framePipeline, this.captureService::captureCoordinator, resourcePackAssets);
         this.actionDispatcher = new AutomationActionDispatcher(this);
     }
 
@@ -168,6 +172,11 @@ public final class ClientAutomationController implements AutomationHostBridge, A
     /** @return zero-intrusion arbitrary-pixel X-ray inspection service. */
     public ClientPixelXRayService pixelXRayService() {
         return pixelXRayService;
+    }
+
+    /** @return compact headless {@code .voxelc-repro} bundle export service. */
+    public ClientReproExportService reproExportService() {
+        return reproExportService;
     }
 
     /** @return persistent scene bookmark store. */

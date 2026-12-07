@@ -1,0 +1,383 @@
+package dev.voxelc.debug.fabric.repro;
+
+import com.google.gson.JsonObject;
+import dev.voxelc.adapter.backend.RenderpearlCameraExtractor;
+import dev.voxelc.adapter.render.ClientFramePipeline;
+import dev.voxelc.adapter.render.FrameContext;
+import dev.voxelc.adapter.world.ResourcePackAssetContext;
+import dev.voxelc.core.arena.VmaRegionArena;
+import dev.voxelc.core.layout.CutoutAlphaMaskLayout;
+import dev.voxelc.core.layout.FrameUniformsLayout;
+import dev.voxelc.core.layout.GeneralQuadLayout;
+import dev.voxelc.core.layout.MaterialEntryLayout;
+import dev.voxelc.core.layout.MaterialVariantLayout;
+import dev.voxelc.core.layout.QuadData;
+import dev.voxelc.core.layout.SectionMetaLayout;
+import dev.voxelc.core.layout.ShadingUniformsLayout;
+import dev.voxelc.core.layout.SkyAndCloudUniformsLayout;
+import dev.voxelc.core.layout.StaticGeneralLodSidecarLayout;
+import dev.voxelc.core.rendergraph.resource.EngineGraphResource;
+import dev.voxelc.debug.core.capture.CaptureRequest;
+import dev.voxelc.debug.core.capture.CaptureSnapshot;
+import dev.voxelc.debug.core.capture.FrameCaptureCoordinator;
+import dev.voxelc.debug.core.repro.ReproBundle;
+import dev.voxelc.debug.core.repro.ReproBundleCodec;
+import java.io.IOException;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Instant;
+import java.time.ZoneOffset;
+import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
+import java.util.concurrent.CompletableFuture;
+import java.util.function.Supplier;
+
+/**
+ * Live {@code .voxelc-repro} bundle exporter handling {@code /api/capture/repro}. Uses two
+ * cold-path {@link CaptureRequest#multiSlices} N+3 readbacks to capture exact GPU uniforms and
+ * top active resident sections, compacts &amp; scrubs via {@link ReproBundleCodec} +
+ * {@link SafeLocalTextureExporter}, and writes a self-contained ZIP archive under
+ * {@code build/repro-bundles/}.
+ */
+public final class ClientReproExportService {
+
+    private static final int DEFAULT_MAX_SECTIONS = 16;
+    private static final int HARD_MAX_SECTIONS = 64;
+    private static final int MAX_QUADS_PER_SECTION_SLICE = 4_096;
+    private static final DateTimeFormatter TS_FMT =
+            DateTimeFormatter.ofPattern("yyyyMMdd_HHmmss", Locale.ROOT).withZone(ZoneOffset.UTC);
+
+    private final Path gameDir;
+    private final ClientFramePipeline framePipeline;
+    private final Supplier<FrameCaptureCoordinator> coordinatorSupplier;
+    private final ResourcePackAssetContext assetContext;
+
+    public ClientReproExportService(
+            Path gameDir,
+            ClientFramePipeline framePipeline,
+            Supplier<FrameCaptureCoordinator> coordinatorSupplier,
+            ResourcePackAssetContext assetContext) {
+        this.gameDir = gameDir;
+        this.framePipeline = Objects.requireNonNull(framePipeline, "framePipeline");
+        this.coordinatorSupplier = Objects.requireNonNull(coordinatorSupplier, "coordinatorSupplier");
+        this.assetContext = assetContext;
+    }
+
+    /** Handles {@code POST /api/capture/repro} asynchronously via N+3 cold-path GPU readback. */
+    public CompletableFuture<String> handleExportRepro(JsonObject req) {
+        String label = sanitizeLabel(req.has("label") && !req.get("label").isJsonNull()
+                ? req.get("label").getAsString() : "live_repro");
+        ReproBundle.TextureMode texMode = parseTextureMode(req);
+        ReproBundle.HiZInitMode hiZMode = parseHiZMode(req);
+        int maxSections = req.has("maxSections") && !req.get("maxSections").isJsonNull()
+                ? Math.max(1, Math.min(HARD_MAX_SECTIONS, req.get("maxSections").getAsInt()))
+                : DEFAULT_MAX_SECTIONS;
+        Path outPath = resolveOutputPath(req, label);
+
+        FrameContext ctx = framePipeline.frameContext();
+        RenderpearlCameraExtractor.CapturedCameraFrame cam = ctx.cameraFrame();
+        if (cam == null) {
+            return CompletableFuture.completedFuture(errorJson("CAMERA_FRAME_UNAVAILABLE",
+                    "No rendered world camera frame available for repro export"));
+        }
+        FrameCaptureCoordinator coordinator = coordinatorSupplier.get();
+        if (coordinator == null) {
+            return CompletableFuture.completedFuture(errorJson("CAPTURE_UNAVAILABLE",
+                    "FrameCaptureCoordinator is not initialized"));
+        }
+
+        // Pass 1: read exact U_FRAME, U_SHADING, U_SKY_CLOUD, and SECTION_ORDER prefix
+        List<CaptureRequest.BufferSliceSpec> pass1Slices = List.of(
+                new CaptureRequest.BufferSliceSpec("uFrame", EngineGraphResource.U_FRAME, 0L, FrameUniformsLayout.BYTE_SIZE),
+                new CaptureRequest.BufferSliceSpec("uShading", EngineGraphResource.U_SHADING, 0L, ShadingUniformsLayout.BYTE_SIZE),
+                new CaptureRequest.BufferSliceSpec("uSky", EngineGraphResource.U_SKY_CLOUD, 0L, SkyAndCloudUniformsLayout.BYTE_SIZE),
+                new CaptureRequest.BufferSliceSpec("sectionOrder", EngineGraphResource.SECTION_ORDER, 0L, maxSections * 4));
+
+        return coordinator.armCapture(CaptureRequest.multiSlices("repro_p1_" + label, "present_transition", pass1Slices))
+                .thenCompose(snap1 -> {
+                    byte[] uFrame = snap1.extraSlice("uFrame");
+                    int activeSlots = 0;
+                    if (uFrame != null && uFrame.length >= FrameUniformsLayout.BYTE_SIZE) {
+                        activeSlots = ByteBuffer.wrap(uFrame).order(ByteOrder.LITTLE_ENDIAN)
+                                .getInt(FrameUniformsLayout.OFFSET_CAM_SECTION_AND_SLOTS + 12);
+                    }
+                    List<Integer> selectedSlots = selectResidentSlots(
+                            snap1.extraSlice("sectionOrder"), Math.min(maxSections, Math.max(0, activeSlots)));
+                    List<CaptureRequest.BufferSliceSpec> pass2Slices = buildSectionSlices(selectedSlots);
+                    if (pass2Slices.isEmpty()) {
+                        return CompletableFuture.completedFuture(
+                                finalizeArchive(label, texMode, hiZMode, outPath, snap1, null, List.of()));
+                    }
+                    return coordinator.armCapture(
+                                    CaptureRequest.multiSlices("repro_p2_" + label, "present_transition", pass2Slices))
+                            .thenApply(snap2 -> finalizeArchive(
+                                    label, texMode, hiZMode, outPath, snap1, snap2, selectedSlots));
+                });
+    }
+
+    private List<Integer> selectResidentSlots(byte[] sectionOrderBytes, int limit) {
+        Set<Integer> unique = new LinkedHashSet<>();
+        if (sectionOrderBytes != null && limit > 0) {
+            ByteBuffer bb = ByteBuffer.wrap(sectionOrderBytes).order(ByteOrder.LITTLE_ENDIAN);
+            int entries = Math.min(limit, sectionOrderBytes.length / 4);
+            for (int i = 0; i < entries; i++) {
+                int slot = bb.getInt(i * 4);
+                if (slot >= 0 && framePipeline.gpuSession().residentSectionAtSlot(slot) != null) {
+                    unique.add(slot);
+                }
+            }
+        }
+        return new ArrayList<>(unique);
+    }
+
+    private List<CaptureRequest.BufferSliceSpec> buildSectionSlices(List<Integer> slots) {
+        List<CaptureRequest.BufferSliceSpec> slices = new ArrayList<>();
+        for (int slot : slots) {
+            VmaRegionArena.ResidentSection sec = framePipeline.gpuSession().residentSectionAtSlot(slot);
+            if (sec == null) {
+                continue;
+            }
+            slices.add(new CaptureRequest.BufferSliceSpec(
+                    "meta_" + slot, EngineGraphResource.SECTION_METAS,
+                    (long) slot * SectionMetaLayout.BYTE_SIZE, SectionMetaLayout.BYTE_SIZE));
+            slices.add(new CaptureRequest.BufferSliceSpec(
+                    "lg_" + slot, EngineGraphResource.LIGHT_GRID_WORDS,
+                    (long) slot * SectionMetaLayout.LIGHT_GRID_BYTES_PER_SECTION,
+                    SectionMetaLayout.LIGHT_GRID_BYTES_PER_SECTION));
+            slices.add(new CaptureRequest.BufferSliceSpec(
+                    "bp_" + slot, EngineGraphResource.BIOME_PALETTES,
+                    (long) slot * SectionMetaLayout.BIOME_PALETTE_BYTES_PER_SECTION,
+                    SectionMetaLayout.BIOME_PALETTE_BYTES_PER_SECTION));
+            int vqCount = Math.min(sec.voxelQuadCount(), MAX_QUADS_PER_SECTION_SLICE);
+            if (vqCount > 0) {
+                slices.add(new CaptureRequest.BufferSliceSpec(
+                        "vq_" + slot, EngineGraphResource.QUADS,
+                        (long) sec.voxelQuadOffset() * QuadData.BYTE_SIZE,
+                        vqCount * QuadData.BYTE_SIZE));
+            }
+            int gqCount = Math.min(sec.generalQuadCount(), MAX_QUADS_PER_SECTION_SLICE);
+            if (gqCount > 0) {
+                slices.add(new CaptureRequest.BufferSliceSpec(
+                        "gq_" + slot, EngineGraphResource.STATIC_GENERAL_QUADS,
+                        (long) sec.generalQuadOffset() * GeneralQuadLayout.BYTE_SIZE,
+                        gqCount * GeneralQuadLayout.BYTE_SIZE));
+                slices.add(new CaptureRequest.BufferSliceSpec(
+                        "sc_" + slot, EngineGraphResource.STATIC_GENERAL_LOD_SIDECARS,
+                        (long) sec.generalQuadOffset() * StaticGeneralLodSidecarLayout.BYTE_SIZE,
+                        gqCount * StaticGeneralLodSidecarLayout.BYTE_SIZE));
+            }
+        }
+        return slices;
+    }
+
+    private String finalizeArchive(
+            String label,
+            ReproBundle.TextureMode texMode,
+            ReproBundle.HiZInitMode hiZMode,
+            Path outPath,
+            CaptureSnapshot snap1,
+            CaptureSnapshot snap2,
+            List<Integer> slots) {
+        try {
+            List<ReproBundleCodec.RawSectionInput> rawSections = new ArrayList<>();
+            Map<Integer, MaterialEntryLayout.MaterialEntry> mats = new LinkedHashMap<>();
+            Map<Integer, MaterialVariantLayout.MaterialVariant> vars = new LinkedHashMap<>();
+            Map<Integer, CutoutAlphaMaskLayout.CutoutAlphaMask> masks = new LinkedHashMap<>();
+
+            if (snap2 != null) {
+                for (int slot : slots) {
+                    byte[] metaBytes = snap2.extraSlice("meta_" + slot);
+                    if (metaBytes == null || metaBytes.length < SectionMetaLayout.BYTE_SIZE) {
+                        continue;
+                    }
+                    SectionMetaLayout.SectionMeta sm = SectionMetaLayout.readFrom(
+                            ByteBuffer.wrap(metaBytes).order(ByteOrder.LITTLE_ENDIAN), 0);
+                    List<QuadData> vqs = decodeVoxelQuads(snap2.extraSlice("vq_" + slot), mats, vars);
+                    List<GeneralQuadLayout.GeneralQuad> gqs = decodeGeneralQuads(snap2.extraSlice("gq_" + slot), mats, vars);
+                    List<StaticGeneralLodSidecarLayout.StaticGeneralLodSidecar> scs =
+                            decodeSidecars(snap2.extraSlice("sc_" + slot));
+                    byte[] lg = snap2.extraSlice("lg_" + slot);
+                    int[] bp = decodeBiomePalette(snap2.extraSlice("bp_" + slot));
+                    rawSections.add(new ReproBundleCodec.RawSectionInput(
+                            slot, sm.sectionX(), sm.sectionY(), sm.sectionZ(),
+                            sm.lodAndFlags(), sm.stream1BoundsLow(), sm.stream1BoundsHigh(),
+                            vqs, gqs, scs, lg, bp));
+                }
+            }
+
+            SafeLocalTextureExporter.ExportedAtlas atlas = SafeLocalTextureExporter.exportLiveClientAtlas(texMode, label);
+            ReproBundle.ReproBundleData compacted = ReproBundleCodec.compactAndBuild(new ReproBundleCodec.RawCaptureInput(
+                    label, texMode, hiZMode, snap1.width(), snap1.height(),
+                    snap1.extraSlice("uFrame"), snap1.extraSlice("uShading"), snap1.extraSlice("uSky"),
+                    rawSections, mats, vars, masks, List.of(),
+                    atlas.rgbaBytes(), atlas.width(), atlas.height()));
+            ReproBundleCodec.writeArchive(compacted, outPath);
+
+            JsonObject out = new JsonObject();
+            out.addProperty("ok", true);
+            out.addProperty("archivePath", outPath.toAbsolutePath().normalize().toString());
+            out.addProperty("bytes", Files.size(outPath));
+            out.addProperty("textureMode", compacted.manifest().textureMode().name());
+            out.addProperty("textureSource", atlas.source());
+            out.addProperty("hiZInitMode", compacted.manifest().hiZInitMode().name());
+            out.addProperty("viewportWidth", compacted.manifest().viewportWidth());
+            out.addProperty("viewportHeight", compacted.manifest().viewportHeight());
+            out.addProperty("sectionCount", compacted.manifest().sectionCount());
+            out.addProperty("materialCount", compacted.manifest().materialCount());
+            out.addProperty("variantCount", compacted.manifest().variantCount());
+            out.addProperty("cutoutMaskCount", compacted.manifest().cutoutMaskCount());
+            return out.toString();
+        } catch (IOException | RuntimeException ex) {
+            return errorJson("REPRO_EXPORT_FAILED", ex.getMessage());
+        }
+    }
+
+    private List<QuadData> decodeVoxelQuads(
+            byte[] bytes,
+            Map<Integer, MaterialEntryLayout.MaterialEntry> mats,
+            Map<Integer, MaterialVariantLayout.MaterialVariant> vars) {
+        if (bytes == null || bytes.length < QuadData.BYTE_SIZE) {
+            return List.of();
+        }
+        int count = bytes.length / QuadData.BYTE_SIZE;
+        ByteBuffer bb = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN);
+        List<QuadData> out = new ArrayList<>(count);
+        for (int i = 0; i < count; i++) {
+            QuadData q = QuadData.readFrom(bb, i * QuadData.BYTE_SIZE);
+            out.add(q);
+            collectMaterial(q.materialId(), mats, vars);
+        }
+        return out;
+    }
+
+    private List<GeneralQuadLayout.GeneralQuad> decodeGeneralQuads(
+            byte[] bytes,
+            Map<Integer, MaterialEntryLayout.MaterialEntry> mats,
+            Map<Integer, MaterialVariantLayout.MaterialVariant> vars) {
+        if (bytes == null || bytes.length < GeneralQuadLayout.BYTE_SIZE) {
+            return List.of();
+        }
+        int count = bytes.length / GeneralQuadLayout.BYTE_SIZE;
+        ByteBuffer bb = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN);
+        List<GeneralQuadLayout.GeneralQuad> out = new ArrayList<>(count);
+        for (int i = 0; i < count; i++) {
+            GeneralQuadLayout.GeneralQuad gq = GeneralQuadLayout.readFrom(bb, i * GeneralQuadLayout.BYTE_SIZE);
+            out.add(gq);
+            int matId = (gq.packedMeta() >>> GeneralQuadLayout.MATERIAL_OR_TEX_SLOT_SHIFT) & 0xFFFF;
+            collectMaterial(matId, mats, vars);
+        }
+        return out;
+    }
+
+    private static List<StaticGeneralLodSidecarLayout.StaticGeneralLodSidecar> decodeSidecars(byte[] bytes) {
+        if (bytes == null || bytes.length < StaticGeneralLodSidecarLayout.BYTE_SIZE) {
+            return List.of();
+        }
+        int count = bytes.length / StaticGeneralLodSidecarLayout.BYTE_SIZE;
+        ByteBuffer bb = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN);
+        List<StaticGeneralLodSidecarLayout.StaticGeneralLodSidecar> out = new ArrayList<>(count);
+        for (int i = 0; i < count; i++) {
+            out.add(StaticGeneralLodSidecarLayout.readFrom(bb, i * StaticGeneralLodSidecarLayout.BYTE_SIZE));
+        }
+        return out;
+    }
+
+    private static int[] decodeBiomePalette(byte[] bytes) {
+        int[] palette = new int[256];
+        if (bytes != null && bytes.length >= SectionMetaLayout.BIOME_PALETTE_BYTES_PER_SECTION) {
+            ByteBuffer bb = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN);
+            for (int i = 0; i < 256; i++) {
+                palette[i] = bb.getInt(i * 4);
+            }
+        }
+        return palette;
+    }
+
+    private void collectMaterial(
+            int matId,
+            Map<Integer, MaterialEntryLayout.MaterialEntry> mats,
+            Map<Integer, MaterialVariantLayout.MaterialVariant> vars) {
+        if (assetContext == null || matId <= 0 || mats.containsKey(matId)) {
+            return;
+        }
+        MaterialEntryLayout.MaterialEntry entry = assetContext.blockMaterials().entry(matId);
+        if (entry == null) {
+            return;
+        }
+        mats.put(matId, entry);
+        for (int i = 0; i < entry.variantCount(); i++) {
+            int varIdx = entry.variantOffset() + i;
+            if (!vars.containsKey(varIdx)) {
+                MaterialVariantLayout.MaterialVariant v = assetContext.blockMaterials().variant(varIdx);
+                if (v != null) {
+                    vars.put(varIdx, v);
+                }
+            }
+        }
+        if (entry.overlayMatId() > 0) {
+            collectMaterial(entry.overlayMatId(), mats, vars);
+        }
+    }
+
+    private Path resolveOutputPath(JsonObject req, String label) {
+        if (req.has("outputPath") && !req.get("outputPath").isJsonNull()) {
+            String raw = req.get("outputPath").getAsString().trim();
+            if (!raw.isEmpty()) {
+                return Path.of(raw).toAbsolutePath().normalize();
+            }
+        }
+        Path root = gameDir != null ? gameDir.toAbsolutePath().normalize() : Path.of("").toAbsolutePath().normalize();
+        // Walk up to repo root if running inside voxelc-adapter/run
+        Path repoRoot = root;
+        for (int i = 0; i < 4 && repoRoot != null; i++, repoRoot = repoRoot.getParent()) {
+            if (Files.isRegularFile(repoRoot.resolve("settings.gradle"))) {
+                break;
+            }
+        }
+        Path base = (repoRoot != null && Files.isRegularFile(repoRoot.resolve("settings.gradle"))) ? repoRoot : root;
+        String stamp = TS_FMT.format(Instant.now());
+        return base.resolve("build").resolve("repro-bundles").resolve(label + "_" + stamp + ".voxelc-repro");
+    }
+
+    private static ReproBundle.TextureMode parseTextureMode(JsonObject req) {
+        if (req.has("mode") && !req.get("mode").isJsonNull()) {
+            String raw = req.get("mode").getAsString().trim().toUpperCase(Locale.ROOT);
+            if ("LOCAL_EXACT".equals(raw)) {
+                return ReproBundle.TextureMode.LOCAL_EXACT;
+            }
+        }
+        return ReproBundle.TextureMode.SCRUBBED_CI;
+    }
+
+    private static ReproBundle.HiZInitMode parseHiZMode(JsonObject req) {
+        if (req.has("hiZMode") && !req.get("hiZMode").isJsonNull()) {
+            String raw = req.get("hiZMode").getAsString().trim().toUpperCase(Locale.ROOT);
+            if ("TWO_FRAME_WARMUP".equals(raw)) {
+                return ReproBundle.HiZInitMode.TWO_FRAME_WARMUP;
+            }
+        }
+        return ReproBundle.HiZInitMode.SINGLE_FRAME_HIZ0;
+    }
+
+    private static String sanitizeLabel(String raw) {
+        String s = raw == null ? "live_repro" : raw.replaceAll("[^A-Za-z0-9._-]", "_");
+        return s.isBlank() ? "live_repro" : s;
+    }
+
+    private static String errorJson(String code, String msg) {
+        JsonObject out = new JsonObject();
+        out.addProperty("ok", false);
+        out.addProperty("errorCode", code);
+        out.addProperty("error", msg != null ? msg : code);
+        return out.toString();
+    }
+}

@@ -63,7 +63,7 @@ All tasks follow a strict lifecycle:
     daily iteration (`./gradlew :<affected-module>:fastTest` for pure Java edits)
     and full tiered gates before committing: `./gradlew build` (runs L0 `fastTest`,
     L1 `contractTest`, and L2 `integrationTest` without double-running `test` or
-    observational PMD) + 6-module `npx jscpd` (`< 3%`). Target: >80% coverage for
+    observational PMD) + 8-module `npx jscpd` (`< 3%`). Target: >80% coverage for
     new domain/core logic.
 
 7.  **Document Deviations:** If implementation differs from tech stack:
@@ -250,7 +250,7 @@ Before marking any task complete, verify:
     GoDoc)
 -   [ ] Type safety is enforced (e.g., type hints, TypeScript types, Go types)
 -   [ ] No linting or static analysis errors (`ArchitectureBoundaryGuardTest`,
-        `ShaderStaticMetricsReportTest`, 6-module `jscpd < 3%`)
+        `ShaderStaticMetricsReportTest`, 8-module `jscpd < 3%`)
 -   [ ] Dynamic Repo Atlas (`.\gradlew repoAtlas`) reviewed for `>= 800`-line
         soft warnings (`large-files.md`), package cycles, and complexity hotspots
 -   [ ] Real-GPU L3 smoke (`.\gradlew gpuSmoke`) and/or `runClientVvl` +
@@ -299,8 +299,8 @@ Before marking any task complete, verify:
 ### Before Committing
 
 ```powershell
-# 1. Six-module code duplication gate across Java & Slang (< 3%; feeds Repo Atlas)
-npx jscpd voxelc-api voxelc-texture voxelc-shader-compiler voxelc-core voxelc-adapter voxelc-agent --format java,hlsl --formats-exts "java:java;hlsl:slang,hlsl" --min-lines 10 --min-tokens 50 --threshold 3 --reporters console,json --output build/reports/jscpd
+# 1. Eight-module code duplication gate across Java & Slang (< 3%; feeds Repo Atlas)
+npx jscpd voxelc-api voxelc-texture voxelc-shader-compiler voxelc-core voxelc-adapter voxelc-agent voxelc-debug-core voxelc-debug-fabric --format java,hlsl --formats-exts "java:java;hlsl:slang,hlsl" --min-lines 10 --min-tokens 50 --threshold 3 --reporters console,json --output build/reports/jscpd
 
 # 2. Full GPU-free build (aggregates L0 fastTest + L1 contractTest + L2 integrationTest; no double-run)
 .\gradlew build
@@ -378,7 +378,7 @@ Before requesting review:
 
     -   No hardcoded secrets or machine-local paths (`JAVA_HOME`, etc.)
     -   Input validation / buffer bounds present on FFM & binary codecs
-    -   6-module isolation and `VulkanSync2` ownership intact
+    -   8-module isolation and `VulkanSync2` ownership intact
 
 5.  **Performance & Memory**
 
@@ -414,7 +414,7 @@ Before requesting review:
 git commit -m "feat(core): add RenderGraph pass hook"
 git commit -m "fix(shader): resolve SPIR-V std430 stride alignment"
 git commit -m "test(core): add zero-alloc RenderGraph audit"
-git commit -m "refactor(adapter): extract HostWorldPort boundary"
+git commit -m "refactor(adapter): extract HostGraphicsPort boundary"
 ```
 
 ## Definition of Done
@@ -426,7 +426,7 @@ A task is complete when:
 3.  Code coverage meets project requirements
 4.  Documentation complete (if applicable)
 5.  Code passes all configured linting and static analysis checks
-6.  Passes `build` + 6-module `jscpd < 3%` (plus `repoAtlas` for track/review checkpoints, and `gpuSmoke` /
+6.  Passes `build` + 8-module `jscpd < 3%` (plus `repoAtlas` for track/review checkpoints, and `gpuSmoke` /
     `liveGpuCheck` when GPU/shader code changed)
 7.  Implementation notes added to `plan.md`
 8.  Changes committed with proper message

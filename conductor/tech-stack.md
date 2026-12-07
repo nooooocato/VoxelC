@@ -2,13 +2,14 @@
 
 ## Build System & Runtime
 - **Build Tool**: Gradle `9.8.2` (Wrapper, `org.gradle.parallel=true`, `org.gradle.configuration-cache=true`, `org.gradle.jvmargs=-Xmx2G`)
-- **Multi-Module Layout**:
-  - `voxelc-api`: Public SPI & zero-alloc no-op defaults
+- **Multi-Module Layout (8 Modules)**:
+  - `voxelc-api`: Public SPI, live host ports (`HostGraphicsPort`, `HostClientPort`), immutable value contracts & zero-alloc no-op defaults
   - `voxelc-texture`: Pure Vulkan-free & Minecraft-free KTX2 + Basis Universal (`UASTC`/`ETC1S`) texture encoding, coverage-preserving mipmap & macro-block baking, and persistent pack-scoped disk cache
   - `voxelc-shader-compiler`: Pure Vulkan-free Slang compilation, virtual overlay, disk cache & offline SPIR-V inspection
   - `voxelc-core`: Pure Vulkan compute rendering engine (+ `java-test-fixtures`)
   - `voxelc-adapter`: Fabric mod entrypoint, Mixins, Minecraft/Renderpearl integration
   - `voxelc-agent`: Standalone `-javaagent` diagnostics & Web Inspector JAR
+  - `voxelc-debug-core` & `voxelc-debug-fabric`: Dev-only (`0 B` in release JAR) closed-loop rendering debug harness, N+3 pass capture, pixel X-ray & `.voxelc-repro` replay
 - **Dependency Management**: Centralized Gradle Version Catalog (`gradle/libs.versions.toml`)
 - **Language & JDK**: Java `25` (`org.gradle.toolchains.foojay-resolver-convention` `1.0.0`, `options.release = 25`, `--enable-native-access=ALL-UNNAMED`)
 
@@ -30,9 +31,9 @@
 ## Graphics & Compute Pipeline (`voxelc-core`)
 - **Graphics API**: Vulkan `1.2+`
   - Mandatory features: `shaderInt64`, `shaderBufferInt64Atomics`
-  - Optional features: `shaderSharedInt64Atomics`, `VK_EXT_descriptor_indexing` (bindless `set=2`, paired with Set 1 push descriptors), `VK_EXT_subgroup_size_control` (or VK 1.3), `VK_KHR_synchronization2` (or VK 1.3), `VK_EXT_memory_budget`
-- **RenderGraph**: 10 ordered stages (`PREPARE` → `PRESENT_RESOLVE`, including `HIZ_PHASE2`)
-- **Native Bindings & Math**: LWJGL `3.4.3` (Vulkan, VMA, OpenCL `org.lwjgl:lwjgl-opencl:3.4.3`), JOML
+  - Optional / probed features: `VK_EXT_descriptor_indexing` (bindless `set=2`, paired with Set 1 push descriptors), `VK_EXT_subgroup_size_control` (or VK 1.3), `VK_KHR_synchronization2` (or VK 1.3), `VK_EXT_memory_budget`, `VK_KHR_shader_integer_dot_product` (`DP4A`), `VK_KHR_shader_float16_int8`, `VK_NV_shader_sm_builtins` / `VK_AMD_shader_core_properties` / `VK_ARM_shader_core_properties`, `EXT_sampler_filter_minmax`, `shaderSharedInt64Atomics` *(probed via `VoxelCFeatureSets`; unwired shader toggle retiring in `Track 0`)*
+- **RenderGraph**: Declarative multi-stage compute + fullscreen resolve pipeline (`RenderGraphExecutor` + `VulkanSync2`)
+- **Native Bindings & Math**: LWJGL `3.4.3` (Vulkan, VMA; legacy `org.lwjgl:lwjgl-opencl:3.4.3` scheduled for removal in `Track 0` Phase 1), JOML
 - **Logging**: SLF4J
 
 ## Diagnostics Agent (`voxelc-agent`)

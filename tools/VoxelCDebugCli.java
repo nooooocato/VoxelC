@@ -104,27 +104,32 @@ public final class VoxelCDebugCli {
         int port = explicitPort > 0 ? explicitPort : (inst != null && inst.port() > 0 ? inst.port() : DEFAULT_PORT);
         HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build();
 
-        return switch (sub) {
-            case "status" -> handleStatus(http, port, out, err);
-            case "wait-ready" -> handleWaitReady(http, instanceFile, explicitPort, subArgs, out, err);
-            case "shutdown" -> postAndCheck(http, port, "/api/automation/shutdown", "{}", 15, out, err);
-            case "restart" -> handleRestart(http, port, instanceFile, repoRoot, subArgs, out, err);
-            case "reload" -> postAndCheck(http, port, "/api/automation/reload", "{}", 50, out, err);
-            case "goto" -> handleGoto(http, port, subArgs, out, err);
-            case "scenario" -> handleScenario(http, port, subArgs, out, err);
-            case "cmd" -> handleCmd(http, port, subArgs, out, err);
-            case "testbench" -> handleTestbench(http, port, subArgs, out, err);
-            case "compare" -> handleCompare(http, port, subArgs, out, err);
-            case "capture" -> handleCapture(http, port, subArgs, out, err);
-            case "xray" -> handleXRay(http, port, subArgs, out, err);
-            case "trace" -> handleTrace(http, port, subArgs, out, err);
-            case "export-repro" -> handleExportRepro(http, port, subArgs, out, err);
-            case "rollback" -> postAndCheck(http, port, "/api/automation/rollback", "{}", 50, out, err);
-            default -> {
-                err.println("Unknown subcommand: " + sub + " (run with --help for usage)");
-                yield 2;
-            }
-        };
+        try {
+            return switch (sub) {
+                case "status" -> handleStatus(http, port, out, err);
+                case "wait-ready" -> handleWaitReady(http, instanceFile, explicitPort, subArgs, out, err);
+                case "shutdown" -> postAndCheck(http, port, "/api/automation/shutdown", "{}", 15, out, err);
+                case "restart" -> handleRestart(http, port, instanceFile, repoRoot, subArgs, out, err);
+                case "reload" -> postAndCheck(http, port, "/api/automation/reload", "{}", 50, out, err);
+                case "goto" -> handleGoto(http, port, subArgs, out, err);
+                case "scenario" -> handleScenario(http, port, subArgs, out, err);
+                case "cmd" -> handleCmd(http, port, subArgs, out, err);
+                case "testbench" -> handleTestbench(http, port, subArgs, out, err);
+                case "compare" -> handleCompare(http, port, subArgs, out, err);
+                case "capture" -> handleCapture(http, port, subArgs, out, err);
+                case "xray" -> handleXRay(http, port, subArgs, out, err);
+                case "trace" -> handleTrace(http, port, subArgs, out, err);
+                case "export-repro" -> handleExportRepro(http, port, subArgs, out, err);
+                case "rollback" -> postAndCheck(http, port, "/api/automation/rollback", "{}", 50, out, err);
+                default -> {
+                    err.println("Unknown subcommand: " + sub + " (run with --help for usage)");
+                    yield 2;
+                }
+            };
+        } catch (IOException ex) {
+            err.println("Cannot reach VoxelC Web Inspector on 127.0.0.1:" + port + " (" + ex.getClass().getSimpleName() + ")");
+            return 1;
+        }
     }
 
     private static int handleStatus(HttpClient http, int port, PrintStream out, PrintStream err) throws Exception {
@@ -149,7 +154,12 @@ public final class VoxelCDebugCli {
             int probePort = port > 0 ? port : DEFAULT_PORT;
             try {
                 HttpResponse<String> st = get(http, probePort, "/api/automation/status", 5);
-                if (st.statusCode() == 200 && st.body().contains("\"worldLoaded\":true")) {
+                String body = st.body() == null ? "" : st.body();
+                if (st.statusCode() == 200
+                        && body.contains("\"worldLoaded\":true")
+                        && body.contains("\"ready\":true")
+                        && !body.contains("LevelLoadingScreen")
+                        && !body.contains("ReceivingLevelScreen")) {
                     return postAndCheck(http, probePort, "/api/automation/await-steady",
                             "{\"minSteadyFrames\":3}", 50, out, err);
                 }
@@ -244,7 +254,8 @@ public final class VoxelCDebugCli {
             throws Exception {
         String baseline = parseStrOpt(args, "--baseline", "vanilla");
         String label = parseStrOpt(args, "--label", "compare");
-        String body = "{\"action\":\"compare\",\"baseline\":" + quote(baseline) + ",\"label\":" + quote(label) + "}";
+        String body = "{\"mode\":\"compare\",\"oracle\":" + quote(baseline)
+                + ",\"label\":" + quote(label) + ",\"name\":" + quote(label) + "}";
         return postAndCheck(http, port, "/api/capture/run", body, 65, out, err);
     }
 

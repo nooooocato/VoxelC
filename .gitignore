@@ -37,3 +37,7 @@ mods/
 jscpd-report/
 NEW_REPO_MAP.xml
 .fabric
+build/reports/agent-captures/
+build/repro-bundles/
+voxelc-adapter/run/voxelc-automation/
+

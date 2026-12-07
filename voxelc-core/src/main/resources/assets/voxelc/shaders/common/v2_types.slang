@@ -181,6 +181,26 @@ public bool isSplitTileWorkItem(TileWorkItem item)
     return (item.flags & 0x1u) != 0u;
 }
 
+// Packs low 4-bit control flags with 14-bit (tx, ty) tile coordinates in flags[31:4]
+// while keeping +0 tileId linear (Stage 1 Phase 2 Task 2).
+[ForceInline]
+public uint packTileWorkItemFlags(uint baseFlags, uint tx, uint ty)
+{
+    return (baseFlags & 0xFu) | ((tx & 0x3FFFu) << 4u) | ((ty & 0x3FFFu) << 18u);
+}
+
+[ForceInline]
+public uint unpackTileWorkItemTx(TileWorkItem item)
+{
+    return (item.flags >> 4u) & 0x3FFFu;
+}
+
+[ForceInline]
+public uint unpackTileWorkItemTy(TileWorkItem item)
+{
+    return (item.flags >> 18u) & 0x3FFFu;
+}
+
 // --- 2.6 MaterialVariant (24 Bytes, std430 ArrayStride = 24) ---
 public struct MaterialVariant
 {

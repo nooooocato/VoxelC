@@ -464,13 +464,11 @@ void rasterLarrabeeKernel<TCutout : IRasterCutoutPolicy>(uint3 wgid, uint gtid)
     let frame = uFrame;
     let width = frame.viewportAndTiles.x;
     let height = frame.viewportAndTiles.y;
-    let numTilesX = frame.viewportAndTiles.z;
     let maxWorkItemsPerBin = uint(max(frame.timingAndClip.w, 1.0));
 
     let work = TCutout.loadWorkItem(wgid.x, maxWorkItemsPerBin);
-    let tileId = work.tileId;
-    let tileOriginX = (tileId % numTilesX) * kTileW;
-    let tileOriginY = (tileId / numTilesX) * kTileH;
+    let tileOriginX = unpackTileWorkItemTx(work) << kTileWShift;
+    let tileOriginY = unpackTileWorkItemTy(work) << kTileHShift;
     let isSplit = isSplitTileWorkItem(work);
 
     if (gtid == 0u)

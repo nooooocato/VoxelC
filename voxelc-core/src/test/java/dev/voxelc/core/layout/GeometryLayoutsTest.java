@@ -368,6 +368,24 @@ class GeometryLayoutsTest {
         assertEquals(split, TileWorkItemLayout.readFrom(tileBuf, TileWorkItemLayout.BYTE_SIZE));
         assertEquals(0, tileBuf.getInt(12));
         assertEquals(1, tileBuf.getInt(28));
+
+        // TileWorkItem.flags[31:4] packs 14-bit (tx, ty) while preserving flags[3:0] and linear +0 tileId.
+        int packedNormalFlags = TileWorkItemLayout.packFlags(0, 1234, 16383);
+        assertEquals(0, packedNormalFlags & TileWorkItemLayout.FLAG_IS_SPLIT);
+        assertEquals(1234, TileWorkItemLayout.unpackTileX(packedNormalFlags));
+        assertEquals(16383, TileWorkItemLayout.unpackTileY(packedNormalFlags));
+
+        int packedSplitQuarterFlags = TileWorkItemLayout.packFlags(
+                TileWorkItemLayout.FLAG_IS_SPLIT | (3 << 1), 16383, 42);
+        assertEquals(TileWorkItemLayout.FLAG_IS_SPLIT | (3 << 1), packedSplitQuarterFlags & 0xF);
+        assertEquals(16383, TileWorkItemLayout.unpackTileX(packedSplitQuarterFlags));
+        assertEquals(42, TileWorkItemLayout.unpackTileY(packedSplitQuarterFlags));
+
+        TileWorkItemLayout.TileWorkItem withCoords = TileWorkItemLayout.TileWorkItem.ofSplit(801, 41, 19, 128, 64);
+        assertEquals(801, withCoords.tileId());
+        assertTrue(withCoords.isSplit());
+        assertEquals(41, withCoords.tileX());
+        assertEquals(19, withCoords.tileY());
     }
 
     @Test

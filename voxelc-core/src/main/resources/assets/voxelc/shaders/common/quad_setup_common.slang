@@ -2,6 +2,7 @@ module quad_setup_common;
 
 import common.config;
 import common.v2_types;
+import common.subgroup_ballot;
 __exported import common.quad_clip_homography;
 __exported import common.micro_quad_raster;
 
@@ -57,12 +58,23 @@ uint recordTileBins(
         if (WaveIsFirstLane())
         {
             InterlockedAdd(tileCounts[singleTileKey], waveCount);
-            if (combinedFlags != 0u)
+            if (combinedFlags != 0u && (tileTotalCounts[singleTileIdx] & combinedFlags) != combinedFlags)
             {
                 InterlockedOr(tileTotalCounts[singleTileIdx], combinedFlags);
             }
         }
         return 1u;
+    }
+
+    if (WaveActiveAnyTrue(isSingleTile))
+    {
+        wavePeelAddTileCountsAndFlags(
+            isSingleTile, singleTileKey, singleTileIdx, tileFlags,
+            tileCounts, tileTotalCounts);
+        if (isSingleTile)
+        {
+            return 1u;
+        }
     }
 
     for (uint ty = ty0; ty <= ty1; ++ty)

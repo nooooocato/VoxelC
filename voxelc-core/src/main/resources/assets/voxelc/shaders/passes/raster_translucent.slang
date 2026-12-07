@@ -149,14 +149,12 @@ void rasterTranslucentMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
     let viewportAndTiles = uFrame.viewportAndTiles;
     let width = viewportAndTiles.x;
     let height = viewportAndTiles.y;
-    let numTilesX = viewportAndTiles.z;
     let maxIndicesPerBin = uFrame.binAndDebug.x;
     let maxWorkItemsPerBin = uint(max(uFrame.timingAndClip.w, 1.0));
 
     let work = uActiveTileWorkList[maxWorkItemsPerBin + wgid.x];
-    let tileId = work.tileId;
-    let tileOriginX = (tileId % numTilesX) * kTileW;
-    let tileOriginY = (tileId / numTilesX) * kTileH;
+    let tileOriginX = unpackTileWorkItemTx(work) << kTileWShift;
+    let tileOriginY = unpackTileWorkItemTy(work) << kTileHShift;
 
     let warpId = gtid >> 5u;
     let laneId = gtid & 31u;

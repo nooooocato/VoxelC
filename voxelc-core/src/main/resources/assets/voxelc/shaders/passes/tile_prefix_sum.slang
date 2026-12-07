@@ -76,7 +76,8 @@ void tilePrefixSumMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
             return;
         }
     }
-    let totalTiles = frame.viewportAndTiles.z * frame.viewportAndTiles.w;
+    let numTilesX = frame.viewportAndTiles.z;
+    let totalTiles = numTilesX * frame.viewportAndTiles.w;
     let maxIndicesPerBin = frame.binAndDebug.x;
     let maxWorkItemsPerBin = uint(max(frame.timingAndClip.w, 1.0));
     let binBase = binLayer * totalTiles;
@@ -224,6 +225,8 @@ void tilePrefixSumMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
 
             if (hasWork)
             {
+                let tileX = tileId % numTilesX;
+                let tileY = tileId / numTilesX;
                 if (isHeavy)
                 {
                     // Heavy-tile splitting across multiple SMs (Spec 4.4 & 5.3).
@@ -238,7 +241,7 @@ void tilePrefixSumMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
                             item.tileId = tileId;
                             item.quadOffset = chunkOff;
                             item.quadCount = chunkCnt;
-                            item.flags = 1u; // isSplit = 1
+                            item.flags = packTileWorkItemFlags(1u, tileX, tileY); // isSplit = 1
                             let outIdx = isCutoutTile
                                 ? (maxWorkItemsPerBin - 1u - (cutoutBaseSlot + c))
                                 : (opaqueBaseSlot + c);
@@ -258,7 +261,7 @@ void tilePrefixSumMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
                             item.tileId = tileId;
                             item.quadOffset = clampedOffset;
                             item.quadCount = clampedCount;
-                            item.flags = qp << 1u;
+                            item.flags = packTileWorkItemFlags(qp << 1u, tileX, tileY);
                             uActiveTileWorkList[workBase + outIdx] = item;
                         }
                     }
@@ -271,7 +274,7 @@ void tilePrefixSumMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
                         item.tileId = tileId;
                         item.quadOffset = clampedOffset;
                         item.quadCount = clampedCount;
-                        item.flags = 0u; // isSplit = 0
+                        item.flags = packTileWorkItemFlags(0u, tileX, tileY); // isSplit = 0
                         let outIdx = isCutoutTile
                             ? (maxWorkItemsPerBin - 1u - cutoutBaseSlot)
                             : opaqueBaseSlot;

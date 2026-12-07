@@ -97,6 +97,12 @@ public final class SpirvTestAssertions {
     /** SPIR-V opcode {@code OpSUDot} / {@code OpSUDotKHR}. */
     public static final int OP_SU_DOT = 4452;
 
+    /** SPIR-V opcode {@code OpGroupNonUniformPartitionNV} (SPV_NV_shader_subgroup_partitioned). */
+    public static final int OP_GROUP_NON_UNIFORM_PARTITION_NV = 5296;
+
+    /** SPIR-V capability {@code GroupNonUniformPartitionedNV}. */
+    public static final int CAPABILITY_GROUP_NON_UNIFORM_PARTITIONED_NV = 5297;
+
     /** SPIR-V opcode {@code OpAtomicUMax}. */
     private static final int OP_ATOMIC_U_MAX = 239;
 

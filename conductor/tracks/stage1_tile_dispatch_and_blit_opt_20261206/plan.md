@@ -14,9 +14,9 @@
 ## Phase 2: `HIZ_BUILD` Pass A/B 双入口拆分（`32B` LDS + Pass B `TLD.LZ`）、2 轮 `VOTE.BALLOT` 原子剥离、`TileWorkItem.flags[31:4]` 与全覆盖 `HandTileRoi`
 *Goal: 将 `HIZ_BUILD` Pass A 陪绑 LDS 砍掉 640 倍，用 2 轮 Ballot-Peeling 降 8–16× L2 原子，并用覆盖 `hand_debug_blit` / `hand_raster_translucent` 的 `HandTileRoi` 退役 `hand_fast_*`。*
 
-- [~] Task: 拆分 `HIZ_BUILD_PASS_A`（`8×4` 子块 `256B` 合并读 + `SHFL.XOR` + `32B` LDS，`<= 32–40` VGPR）与 `HIZ_BUILD_PASS_B`（`20KB` LDS, 1 WG, `Sampler2D.Load` `TLD.LZ` 读 Mip 4）
-  - [ ] 验证奇偶分辨率保守深度 0 误差、Pass A `Drv-LDS <= 256 B`、`720p HIZ_BUILD <= 0.11 ms`
-- [ ] Task: 实现 `common/subgroup_ballot.slang`（`kMaxPeelIters = 2` + `RED.E.ADD`）并在闲置 `TileWorkItem.flags[31:4]` 打包 `(tx14 | (ty14 << 14))`（保持 `+0 tileId` 线性）
+- [x] Task: 拆分 `HIZ_BUILD_PASS_A`（`8×4` 子块 `256B` 合并读 + `SHFL.XOR` + `32B` LDS，`<= 32–40` VGPR）与 `HIZ_BUILD_PASS_B`（`20KB` LDS, 1 WG, `Sampler2D.Load` `TLD.LZ` 读 Mip 4） `073dac5`
+  - [x] 验证奇偶分辨率保守深度 0 误差、Pass A `Drv-LDS <= 256 B`、`720p HIZ_BUILD <= 0.11 ms` `073dac5`
+- [~] Task: 实现 `common/subgroup_ballot.slang`（`kMaxPeelIters = 2` + `RED.E.ADD`）并在闲置 `TileWorkItem.flags[31:4]` 打包 `(tx14 | (ty14 << 14))`（保持 `+0 tileId` 线性）
   - [ ] 静态断言 `0` `OpGroupNonUniformPartitionNV` 并消除 `raster_larrabee`/`raster_translucent` 每 WG `/ numTilesX, %`
 - [ ] Task: 落地双槽 `visBufferRing` + `HandTileRoi`（完整覆盖 `hand_clear`、`hand_blit_general`、`hand_raster_translucent` 与 **`hand_debug_blit`**）并清退 `hand_fast_raster.slang`
   - [ ] 验证持不透明/半透明物品按 `F8` 各调试视图 `0` 屏外旧帧残影，且 1440p `HAND_SUBFRAME <= 0.06 ms`

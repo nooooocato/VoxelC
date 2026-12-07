@@ -6,6 +6,7 @@
 -   [Product Guidelines](./product-guidelines.md)
 -   [Tech Stack](./tech-stack.md)
 -   [Architecture Paradigms](./architecture-paradigms.md)
+-   [Active Decisions Ledger](./decisions/ACTIVE.md)
 
 ## Workflow
 

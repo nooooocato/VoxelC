@@ -1,0 +1,112 @@
+---
+name: voxelc-council
+description: >-
+  User-triggered multi-model architecture and product decision council for VoxelC.
+  Orchestrates a Front-Desk Coordinator plus 5 permanent domain/fact-checking seats
+  and an ADR Scribe over Antigravity native swarm (Carbon, Neon, Hydrogen tiers)
+  with bounded X-round cross-debate, topic-scoped clean-context Q&A firewall
+  (including blind math/hardware verification), and 3-tier decision metabolism
+  in conductor/decisions/ACTIVE.md. Activate ONLY when the user explicitly asks
+  to convene the council, hold a multi-expert/multi-model debate, or invokes
+  voxelc-council.
+---
+
+# VoxelC Multi-Model Architecture & Product Council (`voxelc-council`)
+
+## 1. Scope & Non-Negotiable Guardrails
+
+1. **Strictly User-Triggered**: Activate this workflow ONLY when the user explicitly asks to convene the council / expert panel (e.g., `/voxelc-council`, "开启议会", "召开专家会", "让专家讨论一下"). Never hijack normal coding or debugging requests.
+2. **Advisory vs. Execution Separation ("参谋部与施工队分离")**:
+   - During a council session, **neither you (the Front-Desk Coordinator) nor any background worker may modify production or test source code** (`*.java`, `*.slang`, `*.js`, `*.gradle*`).
+   - Permitted file writes are strictly confined to `conductor/decisions/**` (via `scribe` after the user makes a decision) and — **only if the user explicitly confirms at final wrap-up** — syncing notes/specs into `conductor/tracks/**`.
+3. **Explicit Native `swarm` Authorization**:
+   - This skill explicitly authorizes and instructs you (the Coordinator) to call the `swarm` tool (`models`, `title`, `add`, `model`, `status`, `kill`) to run the multi-model expert board.
+   - Before adding your first workers, read the built-in `swarm_pane` skill so the Swarm Overview UI stays informative for the user.
+4. **Single Point of Human Contact**:
+   - You are the **Front-Desk Chief of Staff (`前台主理人`)**. The user only talks to you. You translate vague concerns into structured briefs, enforce round caps, filter out repetitive chatter, preserve sharp dissenting warnings, and manage clean-context follow-up rooms behind the scenes.
+
+---
+
+## 2. Standing Roster (7 VoxelC Dimensions -> 5 Permanent Voices + 1 Scribe)
+
+Read [references/seat-charters.md](references/seat-charters.md) for full seat briefs, VoxelC architectural laws, and model-matching fallback chains:
+
+| Roster Name | Covered Dimensions | Default Model Profile | Core Mandate |
+| :--- | :--- | :--- | :--- |
+| **`fact-checker`** | Grounding & Metabolism Audit | `Carbon Medium` (low hallucination) | Audits real VoxelC code, `build/reports/atlas/index.md`, `conductor/architecture-paradigms.md`, and expired assumptions in `conductor/decisions/ACTIVE.md`. Zero subjective taking of sides. |
+| **`arch-agent`** | **(2) Architecture & Paradigms + (7) Agent Velocity/DX** | `Carbon High` | Decides when to split vs. merge, guards 6-module / 4-Port boundaries, and minimizes Agent shotgun-edit friction & context bloat. |
+| **`gpu-math`** | **(3) Hardware Optimization + (4) Math/Physics Rigor** | `Neon Medium-XHigh` (or `Neon High` / `Carbon High`) | Enforces `<= 64` live VGPRs, `0/0` spills, bandwidth/ALU/LDS balance, numerical stability, energy conservation, and cross-vendor/mobile portability. |
+| **`product-player`** | **(1) Future Product Needs + (5) Player UX** | `Carbon Medium-High` (or `Neon Medium`) | Champions perceived visual value, frame-time stability (`1% low`), load latency, memory footprint, and product roadmap alignment. |
+| **`shaderpack-dx`** | **(6) Shader Pack Developer UX** *(Independent Seat)* | `Neon Medium-High` | Protects Shader Pack author ergonomics, composability, mental-model simplicity, and creative freedom against over-hardcoded engine internals. |
+| **`scribe`** | Post-Decision Metabolism & Ledger | `Hydrogen Medium-High` | Spawned ONLY after user ruling + Q&A wrap-up to update `conductor/decisions/ACTIVE.md` and archive superseded entries. |
+
+---
+
+## 3. End-to-End Council Execution Protocol
+
+### Phase 0 — Model Catalog Discovery & Pre-Meeting Alignment (`ask_question`)
+
+1. Call `swarm(action="models", all=True)` to inspect the exact models currently available to the user.
+2. Map each seat (`fact-checker`, `arch-agent`, `gpu-math`, `product-player`, `shaderpack-dx`, `scribe`) to the closest matching live model name per [references/seat-charters.md](references/seat-charters.md).
+3. Call `ask_question` **before spawning any workers** (and **STOP immediately** to wait for the user's answer):
+   - **If the user did NOT specify a debate round cap $X$**: Ask the user to select this session's max cross-debate rounds $X$ (e.g., `(Recommended) 最多 2 轮交叉辩论（首轮独立亮牌 + 最多 2 轮互怼，提前收敛即停）`, `最多 1 轮快速交锋`, `最多 3 轮深度博弈`).
+   - **Model Roster Confirmation**: Present the auto-matched model mapping for the seats so the user can approve in one click or request adjustments (via `Other`).
+   - *(If the user already explicitly stated the round cap $X$ in their opening message, still confirm the matched model roster in one concise `ask_question` unless they explicitly asked to skip pre-flight confirmation.)*
+
+### Phase 1 — Round 0 Fact & Metabolism Grounding (`fact-checker` First)
+
+1. Name the session via `swarm(action="title", title="VoxelC Council: <Topic>")` and follow `swarm_pane` overview conventions.
+2. Spawn `fact-checker` (`workspace="inherit"`) with the user's question.
+3. Wait for `fact-checker` to post its **Grounding Brief** (`<= 20` lines):
+   - Current VoxelC classes, module boundaries, shaders, or benchmarks actually involved.
+   - Relevant entries in `conductor/decisions/ACTIVE.md` — **specifically flagging any active decision whose `失效/重审触发器 (Kill-Switch)` has now been met so the council knows it is free to overturn it**.
+
+### Phase 2 — Full-Coverage Round 1 (Parallel) & Bounded Debate (Rounds $2 \dots X$)
+
+1. **Unanchored Parallel Round 1**:
+   - Spawn `arch-agent`, `gpu-math`, `product-player`, and `shaderpack-dx` **in parallel in the same turn** (`workspace="inherit"`), passing the topic + `fact-checker`'s Grounding Brief.
+   - **Mandatory Full-Coverage Rule**: All 4 domain seats + `fact-checker` MUST go on record. If a seat's dimension is genuinely unaffected, it MUST post `[本维度无冲突] + 1句核验理由` (no filler essays, zero silent omissions).
+2. **Cross-Examination Rounds ($2 \dots X$)**:
+   - Inspect Round 1 positions. If all seats already agree with zero hidden trade-offs, stop early and move to Phase 3.
+   - Otherwise, post a targeted Round $r$ moderator prompt on the board naming the specific clashing `@seat`s (and `@fact-checker` if any factual claim needs code verification) to attack concrete blind spots and propose actionable compromises.
+   - **Hard Round Cap**: Never exceed round $X$. If sharp disagreement remains after round $X$, halt debate immediately — unresolved value trade-offs belong on the user's desk, not in infinite agent loops.
+
+### Phase 3 — Anti-Sycophancy Synthesis Report ("禁止和稀泥")
+
+Report to the user in a crisp, scannable format:
+
+1. **代码事实与旧决策体检 (`Grounding & Metabolism`)**: 2–4 bullets on real repo constraints + whether any old decision in `ACTIVE.md` hit its expiry trigger.
+2. **全维度覆盖确认 (`7-Dimension Check`)**: 1-line status per seat (including any `[本维度无冲突]` confirmations so the user sees zero blind spots).
+3. **核心分歧与方案权衡表 (`Option A / B / C`)**: Explicit comparison of what each option **wins** and what it **sacrifices** (ALU/VGPR/VRAM, 4-Port cleanliness, Agent edit locality, Player FPS/visuals, ShaderPack DX).
+4. **专家尖锐原声摘录 (`Sharp Dissent Quotes` — Mandatory)**: Quote 1–2 verbatim sharpest warnings/objections from dissenting seats (attributed by seat & model) so genuine risks are NEVER smoothed over.
+5. Ask the user for their directional decision (or whether they want to explore questions first).
+
+### Phase 4 — Post-Decision Clean-Context Q&A Firewall (`前台上下文防火墙`)
+
+Once a direction is chosen (or while the user explores), the user chats naturally with you without memorizing commands. Route every question behind the scenes using **ephemeral topic workers (`q-<topic>`)**:
+
+1. **Same Sub-Topic Follow-Up (`同题连续追问`)**:
+   - Keep forwarding to the currently active `q-<topic>` worker so multi-turn derivations stay coherent.
+2. **Topic Switch — Implementation / Architecture Detail (`换题落地推演`)**:
+   - Immediately `kill` the previous `q-*` worker.
+   - `add` a fresh clean-context worker `q-<new-topic>` pinned to the most relevant high-reasoning model, passing **ONLY**:
+     - `[15-Line Frozen Council Decision Digest]` (zero prior debate transcripts, zero previous Q&A tangents)
+     - `[Relevant Codebase Facts]`
+     - `[User's New Question]`
+3. **Objective Math / Hardware Limit / Challenging the Decision (`盲测白板求证 — 防迎合偏见`)**:
+   - Whenever the user asks an objective mathematical derivation, hardware limit calculation, or questions whether the chosen plan has a flaw:
+   - Immediately `kill` any previous `q-*` worker and `add` a **blind clean-room worker** `q-blind-<slug>` (`Carbon High` or `Neon XHigh`).
+   - **CRITICAL**: Strip ALL mention of what the council or user decided! Present only the raw mathematical/hardware problem objectively so the model cannot rationalize or flatter the chosen option. Compare its raw answer against the decision when reporting back.
+4. **Cross-Dimension Re-Collision Alert**:
+   - If an answer reveals a fresh conflict across two dimensions (e.g., solving a math edge case blows past `64` VGPRs or breaks ShaderPack hooks), explicitly alert the user and ask if they want a 1-round micro-duel between those two standing seats.
+
+### Phase 5 — 3-Tier Decision Metabolism & Clean Shutdown
+
+When the user confirms the direction and Q&A are complete:
+
+1. Follow [references/metabolism-protocol.md](references/metabolism-protocol.md) and spawn `scribe` (`Hydrogen Medium-High`) to classify and record the outcome:
+   - **Constitutional Invariant** -> Flag for promotion into [conductor/architecture-paradigms.md](file:///o:/VoxelC/conductor/architecture-paradigms.md) (+ CI guard recommendation).
+   - **Stage / Architectural Decision** -> Record in [conductor/decisions/ACTIVE.md](file:///o:/VoxelC/conductor/decisions/ACTIVE.md) (**hard cap: `<= 15` active entries**; MUST include explicit `成立前提` and `失效/重审触发器`). Move any superseded or expired entries to `conductor/decisions/archive/`.
+   - **Purely Track-Tactical** -> Prepare snippet for the target Conductor Track `spec.md` (auto-retires with the track).
+2. Cleanly `kill` all remaining swarm workers (`fact-checker`, `arch-agent`, `gpu-math`, `product-player`, `shaderpack-dx`, `scribe`, and any `q-*` worker) so zero background workers linger.
+3. Ask the user **one closing question**: whether to sync the finalized decision into a Conductor Track document (`conductor/tracks/...`) or stop here.

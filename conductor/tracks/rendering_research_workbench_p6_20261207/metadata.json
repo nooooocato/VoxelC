@@ -1,8 +1,8 @@
 {
   "track_id": "rendering_research_workbench_p6_20261207",
   "type": "feature",
-  "status": "new",
+  "status": "deferred",
   "created_at": "2026-12-07T17:17:00+08:00",
-  "updated_at": "2026-12-07T17:17:00+08:00",
-  "description": "Priority 6 Research Era Gateway (after world_streaming_lod_v4_20261203): Scope-capped, zero-bloat Rendering Research Workbench decoupling Java deterministic capture (dev-only freeze-tick RGBA32F progressive N-spp Ground-Truth accumulator & deterministic micro-trajectory sequence dump into build/reports/ab-experiments/<id>/) from a standalone .venv Python offline referee CLI strictly capped at 4 universal stateless evaluators (FLIP + Energy Conservation, 2D FFT Power Spectrum, Motion-Compensated Temporal Flicker/Ghosting, and Pareto Dominance & Ablation Ledger), paired with a git-ignored, CI-exempt research/scratch/ math sandbox (SymPy/SciPy/Z3 recipes) and 1-page ablation.md graduation discipline."
+  "updated_at": "2026-12-07T19:12:00+08:00",
+  "description": "Deferred On-Demand Post-Stage-3 Research Gateway ([DEC-20261207-03], completely decoupled from dropped P0.5): Scope-capped, zero-bloat Rendering Research Workbench activated once the 128-chunk canvas gate and Stage 3 LayerStack complete and stochastic Cone-Traced GI / TSR research begins. Decouples Java deterministic capture (self-contained dev-only freeze-tick RGBA32F progressive N-spp Ground-Truth accumulator & 32-frame micro-trajectory sequence dump into build/reports/ab-experiments/<id>/) from a standalone .venv Python offline referee CLI strictly capped at 4 universal stateless evaluators (HDR-FLIP + Energy Conservation, 2D FFT Power Spectrum, Motion-Compensated Temporal Flicker/Ghosting, and Pareto Dominance & Ablation Ledger), paired with a git-ignored research/scratch/ math sandbox (SymPy/SciPy/Z3 recipes)."
 }

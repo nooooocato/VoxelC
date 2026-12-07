@@ -1,15 +1,16 @@
 # Specification: Priority 6 — Scope-Capped Thin Rendering Research Workbench (Progressive Ground-Truth Accumulator, 4 Stateless Referees & Exempt Math Scratchpad)
 
 **Track ID:** `rendering_research_workbench_p6_20261207`  
-**Track Type:** Feature (AI-Native Rendering Research Referee Infrastructure & Anti-Bloat Scratchpad Protocol)  
-**Prerequisite Baseline:** `human_ai_copilot_ab_hotswap_20261207` (Priority 0.5 `build/reports/ab-experiments/<id>/` Tri-Dimensional A/B Store), `stage1_tile_dispatch_and_blit_opt_20261206`..`stage3_shader_operator_fusion_20261207` (`uTemporal` jitter/salt, `prev_` Ping-Pong history, Composable Slang Operators & `VirtualShaderOverlay`), `dual_tier_texture_contract_p0_20261204` (Priority 4 KTX2/MacroMasks), and `world_streaming_lod_v4_20261203` (Priority 5 frozen `17b/13b PrimId`, `BlockStateDescriptorTable`, and `Clipmap Voxel LOD 0..5`)  
-**Priority:** **Priority 6 (Research Era Gateway)** — Executes immediately after `world_streaming_lod_v4_20261203` once all core GPU binary contracts, multi-scale voxel hierarchies, and Slang operator slots are frozen, unlocking all subsequent independent Rendering Breakthrough Tracks.
+**Track Type:** Feature (On-Demand AI-Native Rendering Research Referee Infrastructure & Anti-Bloat Scratchpad Protocol)  
+**Governing Decision:** `[DEC-20261207-03]` in [ACTIVE.md](../../decisions/ACTIVE.md) (decoupled 100% from dropped `P0.5`; throwaway `.venv` `SymPy/SciPy/Z3` scripts require 0 engine code today, while this track's `RGBA32F` GT accumulator & 4 referees activate on demand after the 128-chunk canvas gate and `#5 Stage 3` complete)  
+**Prerequisite Baseline:** `agent_closed_loop_debug_harness_20261206` (`P0` `VoxelCDebugCli` + `/api/shader-isa` + `/api/metrics`), `stage1_tile_dispatch_and_blit_opt_20261206` (`40-bit VisBuffer64 = revZ24 + 22b/16b Payload`), `dual_tier_texture_contract_p0_20261204` (KTX2 `BC7/BC4`), `world_streaming_lod_v4_20261203` (`Clipmap Voxel LOD 0..5` + `Sampler3D` volume + 128-chunk Canvas Gate), `stage2_temporal_substrate_and_light_cache_20261206` (`uTemporal` jitter/salt), and `stage3_shader_operator_fusion_20261207` (`CanvasSurface` LayerStack & `VirtualShaderOverlay`)  
+**Priority:** **Deferred On-Demand (Post-Priority-5 Research Gateway)** — Activated when stochastic Cone-Traced GI, TSR, or multi-scattering breakthrough tracks begin.
 
 ---
 
 ## 1. Overview & Anti-Bloat Constitution
 
-While `Priority 0` and `Priority 0.5` equip VoxelC with an engineering-grade microscope (`xray`, `stage_strip`, live Driver ISA, 9-sample GPU sub-pass timings, and single-frame `PSNR/MAE` regression A/B), surpassing state-of-the-art rendering papers (GI, soft shadows, AA/TSR, atmospheric scattering) requires **ground-truth physical references**, **perceptual/spectral/temporal referees**, and **symbolic/numerical math derivation**.
+While `Priority 0` (`VoxelCDebugCli`) equips VoxelC with an engineering-grade deterministic microscope (`xray`, `stage_strip`, live Driver ISA, GPU pass timings, and single-frame `PSNR/MAE` diffing), surpassing state-of-the-art stochastic/temporal rendering papers (Cone-Traced GI, soft shadows, AA/TSR, atmospheric scattering) requires **ground-truth physical references**, **perceptual/spectral/temporal referees**, and **symbolic/numerical math derivation**.
 
 To prevent the research workbench itself from bloating into a high-maintenance framework or "second rendering engine" (Core Law #5: *Zero Architectural Bonsai*), this track enforces a strict **Two-Tier Isolation & Hard Scope Ceiling**:
 
@@ -29,9 +30,8 @@ To prevent the research workbench itself from bloating into a high-maintenance f
 ## 2. Functional Requirements
 
 ### FR-1: Deterministic Progressive `RGBA32F` Ground-Truth Accumulator & Micro-Trajectory Sequence Capture (`voxelc-debug-*` & `VoxelCDebugCli`)
-- **Scene Freeze Lock (`DeterministicSceneFreezeController` in `voxelc-debug-fabric`)**:
-  - Temporarily freezes client tick progression, day/night celestial angle, weather particles, animated texture phase ticks, and camera jitter drift while preserving deterministic `uTemporal` sample-index stepping (`0..N-1`), restoring normal client state cleanly via `try/finally` and `UndoSnapshotJournal` upon completion or abort.
-  - Respects `Priority 0.5` `CopilotAuthorityMode` (hard-rejected with `403 HUMAN_OBSERVER_LOCK` in `OBSERVER` mode; staged in `ADVISOR` mode; immediate in `AUTOPILOT` mode).
+- **Scene Freeze Lock (`DeterministicSceneFreezeController` in `voxelc-debug-fabric`, Self-Contained Zero-`P0.5` Coupling)**:
+  - Temporarily freezes client tick progression, day/night celestial angle, weather particles, animated texture phase ticks, and camera jitter drift while preserving deterministic `uTemporal` sample-index stepping (`0..N-1`), restoring captured pre-freeze client state cleanly via self-contained `try/finally` upon completion or abort.
 - **Progressive `RGBA32F` Ground-Truth Accumulator (`ProgressiveGroundTruthAccumulator` in `voxelc-debug-core` + `voxelc-debug-fabric`)**:
   - CLI entrypoint: `java tools/VoxelCDebugCli.java accumulate-gt --exp <id> --spp <64..4096> [--jitter halton23|none] [--ref-overlay <path.slang>]`.
   - Allocates a cold-path dev-only `VK_FORMAT_R32G32B32A32_SFLOAT` accumulation image on demand (freed immediately after readback; `0 B` steady-state VRAM overhead).
@@ -57,7 +57,7 @@ To prevent the research workbench itself from bloating into a high-maintenance f
      - Consumes `sequence/` frames + exact `TemporalUniforms` camera matrices and `R32_SFLOAT` depth to warp frame $t-1 \to t$ on static surfaces.
      - Emits `temporalFlickerRms` / `p95` (high-frequency shimmering on valid reprojected pixels) and `disocclusionLagFrames` / `ghostingResidualMean` (trailing artifacts behind moving disocclusion edges) plus `temporal_flicker_heatmap.png`.
   4. **Pareto Dominance & Ablation Verdict Ledger (`referee_pareto.py`)**:
-     - Joins `Priority 0.5` `ab_verdict.json` (`worldTotalMedianMs`, target pass `medianMs`/`sharePct`, `DriverIsaMetrics` VGPRs, `0/0` spills, occupancy %) with the 3 quality referees above into `research_verdict.json` and human/LLM-readable `research_verdict.md`.
+     - Joins `P0` telemetry / experiment metrics (`metrics_summary.json`: `worldTotalMedianMs`, target pass `medianMs`/`sharePct`, `DriverIsaMetrics` VGPRs, `0/0` spills, occupancy %) with the 3 quality referees above into `research_verdict.json` and human/LLM-readable `research_verdict.md`.
      - Classifies candidate against baseline / frontier points in `build/reports/ab-experiments/ablation_log.jsonl`:
        - **`HARD_REJECT`**: Any new VVL error, any register spill (`spill > 0`), energy conservation drift breaching threshold, or strictly worse on all quality & cost axes (`DOMINATED`).
        - **`PARETO_DOMINANT`**: Improves or holds constant all cost (`ms`, `VGPR`) and quality (`FLIP`, `Flicker`, `Spectral`) axes with strict gain on at least one axis.
@@ -66,7 +66,7 @@ To prevent the research workbench itself from bloating into a high-maintenance f
 ### FR-3: Exempt Math Scratchpad (`research/scratch/`) & Graduation Protocol
 - **Git & CI Quarantine**:
   - Update `.gitignore` to ignore `.venv/`, `research/scratch/*`, `!research/scratch/_recipes/`, and `!research/scratch/README.md`.
-  - Confirm `build.gradle.kts`, PMD, `npx jscpd`, and `tools/RepoAtlasIndex.java` scan strictly the 8 Java/Slang modules and never traverse `research/scratch/` or `tools/workbench/`.
+  - Confirm `build.gradle`, PMD, `npx jscpd`, and `tools/RepoAtlasIndex.java` scan strictly the 8 Java/Slang modules and never traverse `research/scratch/` or `tools/workbench/`.
 - **Three Copy-Pasteable Starter Recipes (`research/scratch/_recipes/`, concise self-contained single-file scripts)**:
   1. `recipe_sympy_integral_cdf.py`: Symbolic normalization check ($\int_{\Omega} f(\omega)\,d\omega \le 1$), analytic PDF/CDF inversion for importance sampling, and Horner-form FMA expression emitter.
   2. `recipe_scipy_minimax_lut.py`: `SciPy` minimax / rational polynomial / small-LUT fitter against exact numerical quadrature, outputting ready-to-paste Slang constants and exact $L_\infty$ / relative error bounds across FP32 and simulated FP16.

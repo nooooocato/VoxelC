@@ -3,6 +3,6 @@
   "type": "feature",
   "status": "new",
   "created_at": "2026-12-03T19:31:30+08:00",
-  "updated_at": "2026-12-05T01:58:00+08:00",
-  "description": "Executes after Tracks A-E and dual_tier_texture_contract_p0_20261204: Unified World Streaming, BlockStateDescriptorTable with Micro-LOD V3 continuity, Size-Class Slab Arena V3, Clipmap Voxel LOD (0..5), .vclod LZ4 disk cache, and stateless CameraView traversal on top of the frozen 4-Port boundary and 64B SectionMeta."
+  "updated_at": "2026-12-07T22:18:00+08:00",
+  "description": "Priority 3 Photoshop-1.0 Canvas Closure ([DEC-20261207-01], [DEC-20261207-02], [DEC-20261207-03], [DEC-20261207-05]): executes right after Stage 1 and P4 Phase 3/4. Consumes Stage 1's 40-bit VisBuffer64 payload (22b ABI ownerSlot [4.19M] decoupled from 16,384 runtime resident sections, 1:1 section-to-slot mapping); delivers BlockStateDescriptorTable, SizeClassSlabAllocator V3 (<= 1.8 GiB 8GB VRAM cap), authoritative event-driven COW world streaming on pure push-DTO seam (keeping SectionCompilerMixin cir suppression and seeding worldFrame16 SectionMeta.+28 modify stamps), Clipmap Voxel LOD 0..5 (128-256 chunks, F10 masked to LOD 0), Set 0 [18..19] dual-sampler toroidal 128^3 x 6 ClipmapVolume3D (24 MiB R8G8B8A8_UNORM LINEAR + 0B MAX reduction view, dynamic sun relight, zero near-field 3D light-volume wall leaks), worldEpoch-fenced Renderpearl VulkanDevice.transferQueue() async DMA uploads, .vclod LZ4 disk cache, and stateless CameraView traversal."
 }

@@ -57,15 +57,15 @@
 ## Phase 4: Cutout Rasterization Switch, Adapter Integration & Real-GPU High-Res Validation
 *Goal: Switch `raster_larrabee` `CutoutPolicy` to analytic-derivative macro-block + `g_AlphaArrays` sampling, wire `voxelc-adapter` resource reload & mod sprite fallback, and verify performance/ISA gates on real GPU.*
 
-- [ ] Task: `raster_larrabee` `CutoutPolicy` Analytic-Derivative + Macro-Block + `g_AlphaArrays` Integration
-  - [ ] Write failing shader contract & static metrics tests for `g_MacroMaskWords` + `MacroMaskHeader[]` SSBO bindings and `CutoutPolicy` near-range macro-block (`empty` discard / `solid` opaque promote / `mixed` `g_AlphaArrays` sample) vs mid/far-range direct analytic-mip sampling
-  - [ ] Update `raster_larrabee.slang` (`CutoutPolicy`) and remove obsolete fixed 16×16 `CutoutAlphaMask` (64B) path once parity is verified
-  - [ ] Verify `ShaderStaticMetricsReportTest` (`IMR_SSBO_MINMAX`, `sm_61` / `sm_86`): `0/0` spill, `RASTER_LARRABEE <= 64` VGPRs
-- [ ] Task: `voxelc-adapter` Resource-Pack Reload, Mod API Bridge & Tier B UV-Escape Fallback
-  - [ ] Write failing integration/unit tests for adapter sprite ingestion, `TextureRegistryApi` mod registration into Tier A (`PackedTextureHandle`), KTX2 transcode-on-upload wiring, and automatic Tier B `g_Tex2D[]` fallback for unregistered/non-PoT/UV-escaping models
+- [ ] Task: `raster_larrabee` `CutoutPolicy` Analytic-Derivative + In-Place `Set 0 (9 & 14)` Macro-Block + `Set 2 (binding 2)` `g_AlphaArrays` Integration
+  - [ ] Write failing shader contract & static metrics tests for in-place `Set 0 binding 9 = uMacroMaskWords` + `Set 0 binding 14 = uMacroMaskHeaders` (`SET0_BINDING_COUNT = 18`), `[[vk::binding(2, 2)]] g_AlphaArrays[]`, and `CutoutPolicy` near-range macro-block (`empty` discard / `solid` opaque promote / `mixed` `g_AlphaArrays` sample) vs mid/far-range direct analytic-mip sampling
+  - [ ] Update `raster_larrabee.slang` (`CutoutPolicy`) and `material_eval.slang` (adding `WaveActiveAllEqual` uniform-warp fast path before `NonUniformResourceIndex` to bypass pre-Turing `GP104` bindless waterfall loops), scale `TierATextureArrayPoolManager` initial layers inversely by resolution (`64/16/4..8`), and remove obsolete fixed 16×16 `CutoutAlphaMask` (64B, including `PixelXRayReport.java` import & `SpecializationConstants` `ID = 1` cleanly via `Track 0` `CONSTANT_IDS[]`) once parity is verified
+  - [ ] Verify `ShaderStaticMetricsReportTest` (`IMR_SSBO_MINMAX`, `sm_61` / `sm_86`): `0/0` spill, `Local Memory == 0 B`, `RASTER_LARRABEE <= 64` VGPRs
+- [ ] Task: `voxelc-adapter` Resource-Pack Reload, Non-Blocking Cold HD Pack Tier-B Fallback & Mod API Bridge
+  - [ ] Write failing integration/unit tests for adapter sprite ingestion, non-blocking cold first-load async encoding (displaying immediate raw/Tier-B textures with `0` freeze / `0` missing checkers and swapping atomically to Tier-A `BC7/BC4` at Stage-0 frame boundary), `TextureRegistryApi` mod registration into Tier A (`PackedTextureHandle`), and automatic Tier B `g_Tex2D[]` fallback for unregistered/non-PoT/UV-escaping models
   - [ ] Integrate `AsyncTextureCompiler`, `Ktx2TextureCodec` transcoding, `VulkanTierAArrayBackend` (`flushPendingOperations` in `RenderGraph` pre-frame transfer), and `TierATextureArrayPoolManager` into `VoxelCClientRuntime`'s `ClientResourceReloadCoordinator` / `ClientLifecycleParticipant` bus and `DynamicAnimRegistry` sprite animation hooks (established in Tracks A–E)
 - [ ] Task: Final Quality Gates & Real-GPU High-Res Validation
-  - [ ] Run full `./gradlew build` across all 6 Gradle modules
-  - [ ] Run `npx jscpd voxelc-api voxelc-texture voxelc-shader-compiler voxelc-core voxelc-adapter voxelc-agent --format java,hlsl --formats-exts "java:java;hlsl:slang,hlsl" --min-lines 10 --min-tokens 50 --threshold 3` and verify `< 3%` duplication
-  - [ ] Run `:voxelc-adapter:runClientWithAgent` on vanilla 16² and high-res (`128²–1024²`) cutout foliage scenes; capture `/api/shader-isa` + `/api/metrics` (`VulkanTimestampProfiler`) and verify VGPR/spill health and cutout frame-time reduction
+  - [ ] Run full `./gradlew repoAtlas build gpuSmoke` across all 8 Gradle modules (preserving Stage-1 `40-bit VisBuffer64` & `Track 0` PMD complexity gate)
+  - [ ] Run `npx jscpd voxelc-api voxelc-texture voxelc-shader-compiler voxelc-core voxelc-adapter voxelc-agent voxelc-debug-core voxelc-debug-fabric --format java,hlsl --formats-exts "java:java;hlsl:slang,hlsl" --min-lines 10 --min-tokens 50 --threshold 3` and verify `< 3%` duplication
+  - [ ] Run `:voxelc-adapter:runClientWithAgent` on vanilla 16² and high-res (`128²–1024²`) cutout foliage scenes; capture `/api/shader-isa` + `/api/metrics` (`VulkanTimestampProfiler`) and verify GTX 1070 TMU `BC7/BC4` bandwidth/ms reduction and `0/0` spill health
 - [ ] Task: Phase Verification & Checkpoint (Refer to `conductor/workflow.md`)

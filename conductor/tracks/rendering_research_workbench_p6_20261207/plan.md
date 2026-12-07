@@ -1,13 +1,13 @@
 # Implementation Plan: Priority 6 — Scope-Capped Thin Rendering Research Workbench
 
-## Phase 1: 冻结场景多帧 `RGBA32F` 渐进真值累积器与确定性微动轨迹连续采样（`voxelc-debug-*` & `VoxelCDebugCli`）
-*Goal: 在纯开发态模块 `voxelc-debug-core` 与 `voxelc-debug-fabric` 中扩展 `Priority 0.5` 的 `ab-experiments` 目录契约，落地零稳态开销的场景冻结控制器、按需分配的 `RGBA32F` $N$-spp 在线均值渐进累积器（开箱即得 64x–256x SSAA 真值，并支持经 `Stage 3` `VirtualShaderOverlay` 临时挂载 1-spp 参考算子）以及 32 帧确定性相机轨迹连续采样，Java 侧零数学/频谱膨胀，正式版 `voxelc.jar` 保持 0 字节污染。*
+## Phase 1: 冻结场景多帧 `RGBA32F` 渐进真值累积器与确定性微动轨迹连续采样（`voxelc-debug-*` & `VoxelCDebugCli`，零 `P0.5` 耦合）
+*Goal: 在纯开发态模块 `voxelc-debug-core` 与 `voxelc-debug-fabric` 中落地独立自包含的场景冻结控制器、按需分配的 `RGBA32F` $N$-spp 在线均值渐进累积器（开箱即得 64x–256x SSAA 真值，并支持经 `Stage 3` `VirtualShaderOverlay` 临时挂载 1-spp 参考算子）以及 32 帧确定性相机轨迹连续采样落盘至 `build/reports/ab-experiments/<id>/`，Java 侧零数学/频谱膨胀，正式版 `voxelc.jar` 保持 0 字节污染。*
 
 - [ ] Task: 在 `voxelc-debug-core` 实现 Halton(2,3) 亚像素抖动序列、确定性微动轨迹生成器与 `RGBA32F` 落盘/元数据契约
   - [ ] 编写失败单测（`HaltonJitterSequenceTest`、`TrajectorySplinePresetTest`、`GroundTruthArtifactIoTest`）：验证 Halton(2,3) 序列在 `[-0.5, +0.5)` 像素域的均匀低差异覆盖与确定性可复现；验证 `slow_pan`（纯旋转零视差）、`subpixel_creep`（`0.05` 体素/帧亚像素蠕动）、`strafe_disocclusion`（前景边缘遮挡暴露）三条 32 帧相机轨迹位姿精确可重入；验证 `ground_truth_linear_rgba32f.bin` + `ground_truth_meta.json` 与 `sequence/` 帧快照读写校验
   - [ ] 在 `dev.voxelc.debug.core.research` 实现 `HaltonJitterGenerator`、`TrajectorySplinePreset` 与 `ResearchCaptureBundleIo`（职责单一的内聚组件）
 - [ ] Task: 在 `voxelc-debug-fabric` 实现 `DeterministicSceneFreezeController`、`ProgressiveGroundTruthAccumulator`、`TrajectorySequenceCapturer` 并接入 `VoxelCDebugCli`
-  - [ ] 编写失败单测与路由测试（`SceneFreezeRestoreSafetyTest`、`ProgressiveAccumulatorLifecycleTest`、`ResearchCliCommandsTest`）：验证冻结期间世界 Tick/昼夜角/天气/动态纹理相位严格锁定，且正常结束或中途异常均 100% 恢复现场；验证 `OBSERVER` 模式返回 `403 HUMAN_OBSERVER_LOCK`；验证临时 `--ref-overlay <path.slang>` 累积完成后自动卸载还原为当前生产管线且及时释放 `RGBA32F` 临时 `VkImage`（`0` VMA 残留）；验证 `VoxelCDebugCli.java` 新增 `accumulate-gt` 与 `capture-sequence` 参数解析
+  - [ ] 编写失败单测与路由测试（`SceneFreezeRestoreSafetyTest`、`ProgressiveAccumulatorLifecycleTest`、`ResearchCliCommandsTest`）：验证冻结期间世界 Tick/昼夜角/天气/动态纹理相位严格锁定，且正常结束或中途异常均经自包含 `try/finally` 100% 恢复现场；验证临时 `--ref-overlay <path.slang>` 累积完成后自动卸载还原为当前生产管线且及时释放 `RGBA32F` 临时 `VkImage`（`0` VMA 残留）；验证 `VoxelCDebugCli.java` 新增 `accumulate-gt` 与 `capture-sequence` 参数解析
   - [ ] 在 `voxelc-debug-fabric` 实现冻结控制器、在线运行均值 `acc = mix(acc, sample, 1.0 / (i + 1))` 渐进累积与 32 帧轨迹连续采样端点，并升级 `tools/VoxelCDebugCli.java`
 - [ ] Task: Phase Verification & Checkpoint (Refer to `conductor/workflow.md`)
   - [ ] 运行 `./gradlew build gpuSmoke` 与 8 模块 `npx jscpd < 3%`，确认正式发布 `voxelc.jar` 含 `0` 条 `dev/voxelc/debug` 类且无任何新增稳态堆分配

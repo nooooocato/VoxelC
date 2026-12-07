@@ -1,0 +1,8 @@
+{
+  "track_id": "track0_anti_bloat_sanitization_20261207",
+  "type": "chore",
+  "status": "new",
+  "created_at": "2026-12-07T19:05:00+08:00",
+  "updated_at": "2026-12-07T22:12:00+08:00",
+  "description": "Priority 0 time-boxed (2-3 day, zero rendering-algorithm change) anti-bloat sanitization & descriptor-scaffolding track executing [DEC-20261207-01..06]: retire 0-caller MinecraftHostWorldPort/ModelPort shells, redundant lwjgl-opencl, dead 2 GiB OCCUPANCY_BITMAP pool, single-impl ILightGrid, and 8-way unwired R64_UINT (VisBufferImageR64/IVisBuffer/IMR_IMAGE64_*/TBDR_LOW_BANDWIDTH) + dead USE_SHARED_INT64_ATOMICS bonsai (preserving P4 Phase 1/2 classes); converge BackendProfile to 3 100%-wired SSBO profiles with 5-level intra-gen chip cascade (GP104 vs GP100, TU106 vs TU116); lay future-proof Set-0 EngineGlobalDescriptorSet (set0VkDescriptorType + exhaustive switch), VK_ACCESS_2_UNIFORM_READ_BIT LDC barrier, PushDescriptorWriter[16], and explicit SpecializationConstants.CONSTANT_IDS[]; restore GP104 2x24KB cache via READ_STORAGE NonWritable & Sampler2D.Load (TLD.LZ) + 2-arg RED.E atomics; patch ChunkSectionsToRenderMixin renderOit; freeze zero-churn voxelc_api.slang (opaque VisPayload struct, 0 Set-1 globals); fix SpirvInspector SFU blind spot; decompose hotspot methods with method-level blocking ci-blocking-ruleset.xml (methodReportLevel=80); and align 8-module [Live] vs [Planned] docs."
+}

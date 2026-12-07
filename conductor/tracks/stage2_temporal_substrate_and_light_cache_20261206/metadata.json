@@ -3,6 +3,6 @@
   "type": "feature",
   "status": "new",
   "created_at": "2026-12-06T17:18:00+08:00",
-  "updated_at": "2026-12-06T17:18:00+08:00",
-  "description": "Stage 2 temporal reprojection and cross-frame caching substrate: add Set 0 binding 18 uTemporal (176B, Far-Lands-safe camera delta + reserved worldSeedSalt) and SectionMeta.+28 dual 16-bit modify frame stamps, implement declarative RenderGraph prev_ Ping-Pong history allocation and public voxelc_api.slang reprojection SDK, wire 4B/px R16G16_UNORM smooth light history in BLIT_VOXEL/BLIT_GENERAL, fix Phase-1 Hi-Z prev-camera projection with zero-hole rotational Phase-2 skip, and add TILE_CLASSIFY disocclusion queue + F8 TEMPORAL_REUSE observability."
+  "updated_at": "2026-12-07T22:18:00+08:00",
+  "description": "Priority 4 ([DEC-20261207-02], [DEC-20261207-03], [DEC-20261207-05]): executes after Priority 3 world_streaming_lod_v4_20261203. Adds Set 0 binding 20 ConstantBuffer<TemporalUniforms> uTemporal (176B UNIFORM_BUFFER, SET0_BINDING_COUNT = 21, Far-Lands-safe camera delta + reserved worldSeedSalt), consumes P5's live worldFrame16 & SectionMeta.+28 packedModifyStamps alongside Track 0's opaque VisPayload accessor across Clipmap LOD 0..5, implements declarative RenderGraph prev_ Ping-Pong history allocation and public voxelc_api.slang reprojection SDK, delivers 4B/px uLightHistory 1-tap 2D TMU cache (Sampler2D.Load TLD.LZ) accelerating zero-leak uLightGridWords interpolation, fixes Phase-1 Hi-Z prev-camera projection with zero-hole rotational Phase-2 skip, and adds TILE_CLASSIFY disocclusion queue + F8 TEMPORAL_REUSE observability."
 }

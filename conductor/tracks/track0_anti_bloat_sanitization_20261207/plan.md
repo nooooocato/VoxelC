@@ -12,11 +12,11 @@
 ## Phase 2: `GP104` `LDG.E.CI` / `TLD.LZ` 只读缓存恢复、`RED.E` 原子修正、`renderOit` 补漏、`voxelc_api.slang` 一次冻结与 SFU 补盲
 *Goal: 零算法改动下恢复 `GP104` 只读缓存与无停顿原子，堵住原版 OIT 漏水，并以不透明 `struct VisPayload` 一次性定型公开 SDK（后续 4 个 Track 零破坏）。*
 
-- [~] Task: 切换 `tile_prefix_sum` `uSetupCountBuf` / `OCCLUDED_LIST` 为只读（`LDG.E.CI`），切换 `sky_and_clouds` `uOutDepth` 与 `raster_translucent` `uCloudLayer` 为 `Sampler2D.Load`（`COMBINED_IMAGE_SAMPLER` -> `TLD.LZ`，豁免共享 PSO 的 `quad_setup*` 并延后 `hiz_build` `uSrcMip` 至 Stage 1），并移除 `quad_setup` / `tile_prefix_sum` 无用 `out dummy` 原子参数
-  - [ ] 编写 SPIR-V 契约与 `gpuSmoke` 测试确认 `0` VVL 告警
-- [ ] Task: 补齐 `ChunkSectionsToRenderMixin` `renderOit` 拦截，重构 `shaders/api/voxelc_api.slang`（`import` Set 0/2、`0` Set-1 全局数组、不透明 `struct VisPayload { uint lo32; uint hi8; }`、`voxelcGetFrame()`/`voxelcSampleSmoothLight()`），并补齐 `SpirvInspector` `OpFDiv`/`Length`/`Pow` 统计
-  - [ ] 运行 `PublicSdkBindingCollisionTest` 与 `ShaderStaticMetricsReportTest` 记录真实基线 `SFU Ops`
-- [ ] Task: Phase 2 Commit & Verification (`./gradlew fastTest contractTest gpuSmoke`)
+- [x] Task: 切换 `tile_prefix_sum` `uSetupCountBuf` / `OCCLUDED_LIST` 为只读（`LDG.E.CI`），切换 `sky_and_clouds` `uOutDepth` 与 `raster_translucent` `uCloudLayer` 为 `Sampler2D.Load`（`COMBINED_IMAGE_SAMPLER` -> `TLD.LZ`，豁免共享 PSO 的 `quad_setup*` 并延后 `hiz_build` `uSrcMip` 至 Stage 1），并移除 `quad_setup` / `tile_prefix_sum` 无用 `out dummy` 原子参数 [74fa09e]
+  - [x] 编写 SPIR-V 契约与 `gpuSmoke` 测试确认 `0` VVL 告警 [74fa09e]
+- [x] Task: 补齐 `ChunkSectionsToRenderMixin` `renderOit` 拦截，重构 `shaders/api/voxelc_api.slang`（`import` Set 0/2、`0` Set-1 全局数组、不透明 `struct VisPayload { uint lo32; uint hi8; }`、`voxelcGetFrame()`/`voxelcSampleSmoothLight()`），并补齐 `SpirvInspector` `OpFDiv`/`Length`/`Pow` 统计 [74fa09e]
+  - [x] 运行 `PublicSdkBindingCollisionTest` 与 `ShaderStaticMetricsReportTest` 记录真实基线 `SFU Ops` [74fa09e]
+- [x] Task: Phase 2 Commit & Verification (`./gradlew fastTest contractTest gpuSmoke`) [74fa09e]
 
 ## Phase 3: 热点方法拆解、方法级阻断 `ci-blocking-ruleset.xml`（`methodReportLevel=80`）与 8 模块文档祛魅签收
 *Goal: 在独立重构提交中拆薄三大热点方法，启用首日即绿灯的方法级 PMD 硬门禁（绝不逼拆 13+ 个内聚大类），完成文档祛魅与真机 OIT 签收。*

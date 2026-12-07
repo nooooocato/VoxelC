@@ -112,7 +112,7 @@ void handFastSetupMain(uint3 tid : SV_DispatchThreadID)
         let quadIndex = pc.dynamicQuadOffset + idx;
         let gq = uDynamicGeneralQuads[quadIndex];
         let renderLayer = getGeneralRenderLayer(gq);
-        let primId = packDynamicPrimId(quadIndex);
+        let payload40 = packDynamicPayload40(quadIndex);
 
         let pre = preSetupClipQuad(
             gq.origin,
@@ -127,7 +127,7 @@ void handFastSetupMain(uint3 tid : SV_DispatchThreadID)
             frame.viewportAndTiles.xy,
             isGeneralDoubleSided(gq),
             isGeneralTriangle(gq),
-            primId,
+            payload40,
             renderLayer,
             getGeneralMaterialId(gq));
 

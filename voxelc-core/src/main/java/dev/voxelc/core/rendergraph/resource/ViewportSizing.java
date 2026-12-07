@@ -44,13 +44,25 @@ public record ViewportSizing(
     public static final int MAX_HIZ_MIP_COUNT = 12;
     /** Default heavy-tile chunk threshold used for work-item capacity estimation. */
     public static final int DEFAULT_HEAVY_TILE_CHUNK_QUADS = 256;
-    /** Total 32-bit words in {@code occludedQuads} ({@code [0]} = counter, {@code [1..262143]} = primIds). */
-    public static final int OCCLUDED_QUADS_WORDS = 262_144;
+    /** Total {@code uint2} entries in {@code occludedQuads} ({@code [0].x} = counter, {@code [1..262143]} = 40-bit payloads). */
+    public static final int OCCLUDED_QUADS_ENTRIES = 262_144;
+    /** Legacy alias for {@link #OCCLUDED_QUADS_ENTRIES}. */
+    public static final int OCCLUDED_QUADS_WORDS = OCCLUDED_QUADS_ENTRIES;
 
     /**
-     * Computes exact Spec Section 2.8 buffer byte sizes for the given viewport and capacities.
+     * Computes exact Spec Section 2.8 buffer byte sizes for the given viewport and capacities using
+     * the Stage-1 runtime resident section capacity ({@link PrimId#MAX_RESIDENT_SECTIONS}).
      */
     public static ViewportSizing compute(int width, int height, int maxSetupQuads, int maxIndicesPerBin) {
+        return compute(width, height, maxSetupQuads, maxIndicesPerBin, PrimId.MAX_RESIDENT_SECTIONS);
+    }
+
+    /**
+     * Computes exact Spec Section 2.8 buffer byte sizes for the given viewport, capacities, and
+     * explicit runtime resident-section capacity (decoupled from 22-bit ABI ceiling).
+     */
+    public static ViewportSizing compute(
+            int width, int height, int maxSetupQuads, int maxIndicesPerBin, int maxResidentSections) {
         if (width <= 0 || height <= 0) {
             throw new IllegalArgumentException("Viewport dimensions must be > 0, got " + width + "x" + height);
         }
@@ -60,6 +72,10 @@ public record ViewportSizing(
         }
         if (maxIndicesPerBin < 1) {
             throw new IllegalArgumentException("maxIndicesPerBin must be >= 1, got " + maxIndicesPerBin);
+        }
+        if (maxResidentSections < 1 || maxResidentSections > PrimId.ABI_MAX_OWNER_SLOTS) {
+            throw new IllegalArgumentException(
+                    "maxResidentSections must be in [1, " + PrimId.ABI_MAX_OWNER_SLOTS + "], got " + maxResidentSections);
         }
 
         int numTilesX = FrameUniformsLayout.tileCount(width);
@@ -90,9 +106,9 @@ public record ViewportSizing(
                 (long) maxSetupQuads * RasterQuadLayout.BYTE_SIZE,
                 (long) maxSetupQuads * 16L,
                 4L * 4L,
-                (1L + PrimId.MAX_RESIDENT_SECTIONS) * 4L,
-                (long) OCCLUDED_QUADS_WORDS * 4L,
-                (long) PrimId.MAX_RESIDENT_SECTIONS * 4L,
+                (1L + maxResidentSections) * 4L,
+                (long) OCCLUDED_QUADS_ENTRIES * 8L,
+                (long) maxResidentSections * 4L,
                 (6L + hiZMipCount) * 16L,
                 FrameUniformsLayout.BYTE_SIZE,
                 ShadingUniformsLayout.BYTE_SIZE,

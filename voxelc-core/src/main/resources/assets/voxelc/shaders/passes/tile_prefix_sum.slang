@@ -16,7 +16,7 @@ import common.frame_bindings;
 [[vk::binding(6, 1)]] StructuredBuffer<uint> uSetupCountBuf;
 [[vk::binding(7, 1)]] StructuredBuffer<uint> uOccludedList;
 [[vk::binding(8, 1)]] RWStructuredBuffer<uint> uTileTotalCounts;
-[[vk::binding(9, 1)]] StructuredBuffer<uint> uOccludedQuads;
+[[vk::binding(9, 1)]] StructuredBuffer<uint2> uOccludedQuads;
 
 groupshared uint g_WarpSums[32];
 groupshared uint g_BlockTotal;
@@ -335,8 +335,8 @@ void tilePrefixSumMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
                 : setupCount;
             uIndirectArgs[2] = uint4((scatterCount + 63u) >> 6u, 1u, 1u, 0u);
 
-            let occCount = min(uOccludedList[0], kMaxResidentSections);
-            let occQuads = min(uOccludedQuads[0], kMaxOccludedQuads);
+            let occCount = min(uOccludedList[0], decodeActiveSectionSlotCap(frame));
+            let occQuads = min(uOccludedQuads[0].x, kMaxOccludedQuads);
             let occQuadWgs = (occQuads + kCullLocalX - 1u) / kCullLocalX;
             let hasPhase1Occluded = !(occCount == 0u && occQuads == 0u);
             uIndirectArgs[3] = hasPhase1Occluded

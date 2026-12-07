@@ -57,7 +57,12 @@ bool evalMicroQuadHomographyPixel(
     {
         return false;
     }
-    packed = packVis64(revZ, h.primId);
+    let revZ24 = quantizeRevZ24(revZ);
+    if (revZ24 == 0u)
+    {
+        return false;
+    }
+    packed = packVis64FromZ24(revZ24, h.primId, h.payloadHi8);
     return true;
 }
 
@@ -75,11 +80,12 @@ bool evalMicroQuadPixel(
         return false;
     }
     let revZ = clamp(dot(rq.depthPlane, p), 0.0, 1.0);
-    if (revZ <= 0.0)
+    let revZ24 = quantizeRevZ24(revZ);
+    if (revZ24 == 0u)
     {
         return false;
     }
-    packed = packVis64(revZ, rq.primId);
+    packed = packVis64FromZ24(revZ24, rq.primId, unpackRasterPayloadHi8(rq));
     return true;
 }
 
@@ -176,7 +182,7 @@ public bool rasterizeMicroQuadOpaqueHomography(
     {
         recordMicroQuadTiles(
             h.pixelRect, numTilesX,
-            unpackPrimStreamType(h.primId) != PRIM_STREAM_STATIC_VOXEL,
+            unpackPayloadStreamType(h.payloadHi8) != PRIM_STREAM_STATIC_VOXEL,
             tileTotalCounts);
     }
     return wroteAny;
@@ -215,7 +221,7 @@ public bool rasterizeMicroQuadOpaque(
     {
         recordMicroQuadTiles(
             pixelRect, numTilesX,
-            unpackPrimStreamType(rq.primId) != PRIM_STREAM_STATIC_VOXEL,
+            unpackPayloadStreamType(unpackRasterPayloadHi8(rq)) != PRIM_STREAM_STATIC_VOXEL,
             tileTotalCounts);
     }
     return wroteAny;
@@ -361,7 +367,7 @@ public bool rasterizeMicroQuadCutoutHomography<TSampler : IGeneralAlbedoSampler,
     {
         recordMicroQuadTiles(
             h.pixelRect, numTilesX,
-            unpackPrimStreamType(h.primId) != PRIM_STREAM_STATIC_VOXEL,
+            unpackPayloadStreamType(h.payloadHi8) != PRIM_STREAM_STATIC_VOXEL,
             tileTotalCounts);
     }
     flushMicroCutoutMaskHits(maskHits, diagCounters);
@@ -445,7 +451,7 @@ public bool rasterizeMicroQuadCutout<TSampler : IGeneralAlbedoSampler>(
     {
         recordMicroQuadTiles(
             pixelRect, numTilesX,
-            unpackPrimStreamType(rq.primId) != PRIM_STREAM_STATIC_VOXEL,
+            unpackPayloadStreamType(unpackRasterPayloadHi8(rq)) != PRIM_STREAM_STATIC_VOXEL,
             tileTotalCounts);
     }
     flushMicroCutoutMaskHits(maskHits, diagCounters);

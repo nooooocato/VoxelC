@@ -95,8 +95,8 @@ final class SlangCommonLibraryContractTest {
                 let occluded = isSectionOccludedByHiZ(
                     uHiZ, frame.camRelViewProj, frame.hiZParams, float3(0.0), float3(16.0), frame.timingAndClip.y);
 
-                let primId = packStaticPrimId(PRIM_STREAM_STATIC_VOXEL, 0u, idx);
-                let visPacked = packVis64(0.75, primId);
+                let payload40 = packStaticPayload40(PRIM_STREAM_STATIC_VOXEL, 0u, idx);
+                let visPacked = packVis64(0.75, payload40);
 
             #if USE_SHARED_INT64_ATOMICS
                 g_TileVis[gtid] = EMPTY_VIS_ENTRY;
@@ -108,16 +108,16 @@ final class SlangCommonLibraryContractTest {
                 g_TileDepth[gtid] = 0u;
                 g_TilePrimId[gtid] = EMPTY_PRIM_ID;
                 GroupMemoryBarrierWithGroupSync();
-                g_TileDepth[gtid] = asuint(unpackVisRevZ(visPacked));
-                g_TilePrimId[gtid] = unpackVisPrimId(visPacked);
-                let mergedVis = packVis64(asfloat(g_TileDepth[gtid]), g_TilePrimId[gtid]);
+                g_TileDepth[gtid] = uint(visPacked >> 32ULL);
+                g_TilePrimId[gtid] = unpackVisPayloadLo32(visPacked);
+                let mergedVis = (uint64_t(g_TileDepth[gtid]) << 32ULL) | uint64_t(g_TilePrimId[gtid]);
             #endif
 
                 let setup = setupClipQuad(
                     gq.origin, gq.edgeU, gq.edgeV,
                     frame.camRelViewProj, frame.viewportAndTiles.xy, frame.timingAndClip.y,
                     isGeneralDoubleSided(gq), isGeneralTriangle(gq),
-                    primId, getGeneralRenderLayer(gq), getGeneralMaterialId(gq));
+                    payload40, getGeneralRenderLayer(gq), getGeneralMaterialId(gq));
                 if (setup.valid)
                 {
                     var localRq = setup.rq;

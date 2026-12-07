@@ -137,8 +137,9 @@ public const uint kEnableStaticBindless = ENABLE_STATIC_BINDLESS;
 public static const uint kUseSectionBasisProjection =
     (USE_SECTION_BASIS_PROJECTION != 0) ? 1u : 0u;
 
-// Hard architectural ceilings (Spec 2.1, 3.6, 5.2).
-public static const uint kMaxResidentSections = 16384u;
+// Hard architectural ceilings (Spec 2.1, 3.6, 5.2; [DEC-20261207-02]).
+public static const uint kAbiMaxOwnerSlots = 4194304u;
+public static const uint kDefaultRuntimeSectionSlotCap = 16384u;
 public static const uint kMaxOccludedQuads = 262143u;
 public static const uint kMaxRasterQuads = 4194304u;
 public static const uint kNoTileSentinel = 0xFFFFFFFFu;

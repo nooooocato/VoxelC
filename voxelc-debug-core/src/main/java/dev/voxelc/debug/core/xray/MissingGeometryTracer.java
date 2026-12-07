@@ -54,14 +54,14 @@ public final class MissingGeometryTracer {
             boolean sectionActiveFlag,
             Set<Integer> submittedSectionSlots,
             Set<Integer> occludedListSlots,
-            List<Integer> phase1TilePrimIds,
-            List<Integer> phase2TilePrimIds,
+            List<Long> phase1TilePrimIds,
+            List<Long> phase2TilePrimIds,
             int expectedRenderLayer,
             CutoutAlphaMaskLayout.MaskClassification cutoutMaskClass,
             float expectedRevZ,
             boolean actualVisIsSky,
             float actualVisRevZ,
-            int actualVisPrimId
+            long actualVisPrimId
     ) {
         public TraceInput {
             submittedSectionSlots = submittedSectionSlots != null ? Set.copyOf(submittedSectionSlots) : Set.of();
@@ -162,7 +162,7 @@ public final class MissingGeometryTracer {
         if (!in.actualVisIsSky() && in.actualVisRevZ() > in.expectedRevZ()) {
             return buildReport(DropCause.DEPTH_LOST_TO_NEARER_PRIMITIVE, in, inOrder, inOccluded, inP1, inP2,
                     String.format(Locale.ROOT,
-                            "VIS_BUFFER[%d, %d] holds nearer primId=0x%08X (revZ=%.6f > expected=%.6f).",
+                            "VIS_BUFFER[%d, %d] holds nearer payload40=0x%010X (revZ=%.6f > expected=%.6f).",
                             in.pixelX(), in.pixelY(), in.actualVisPrimId(), in.actualVisRevZ(), in.expectedRevZ()));
         }
 
@@ -172,19 +172,19 @@ public final class MissingGeometryTracer {
                         + in.pixelX() + ", " + in.pixelY() + "] (check edge-equation coverage or alpha test).");
     }
 
-    private static boolean containsOwnerSlot(List<Integer> primIds, int expectedSlot) {
-        for (int primId : primIds) {
-            if (matchesOwnerSlot(primId, expectedSlot)) {
+    private static boolean containsOwnerSlot(List<Long> payloads, int expectedSlot) {
+        for (long payload : payloads) {
+            if (matchesOwnerSlot(payload, expectedSlot)) {
                 return true;
             }
         }
         return false;
     }
 
-    private static boolean matchesOwnerSlot(int primId, int expectedSlot) {
-        int st = PrimId.streamType(primId);
+    private static boolean matchesOwnerSlot(long payload40, int expectedSlot) {
+        int st = PrimId.streamType40(payload40);
         return (st == PrimId.STREAM_STATIC_VOXEL_8B || st == PrimId.STREAM_STATIC_GENERAL_80B)
-                && PrimId.ownerSlot(primId) == expectedSlot;
+                && PrimId.ownerSlot40(payload40) == expectedSlot;
     }
 
     private static CausalTraceReport buildReport(

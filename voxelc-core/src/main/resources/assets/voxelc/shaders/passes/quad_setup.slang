@@ -19,7 +19,7 @@ import common.frame_bindings;
 [[vk::binding(5, 1)]] RWStructuredBuffer<uint> uDiagCounters;
 [[vk::binding(6, 1)]] VisBufferRW uVisBuffer;
 [[vk::binding(7, 1)]] RWStructuredBuffer<uint> uTileTotalCounts;
-[[vk::binding(8, 1)]] RWStructuredBuffer<uint> uOccludedQuads;
+[[vk::binding(8, 1)]] RWStructuredBuffer<uint2> uOccludedQuads;
 [[vk::binding(9, 1)]] Sampler2D<float> uHiZSampler;
 
 groupshared uint g_SectionSlot;
@@ -92,13 +92,13 @@ void loadSectionDirRanges(
     g_DirActiveTotal = l0 + l1 + l2;
 }
 
-void cullAndPublishSection(uint groupIdX, uint hiZMode)
+void cullAndPublishSection(uint groupIdX, uint hiZMode, uint slotCap)
 {
     g_SectionVisible = 0u;
     let slot = resolveStaticSectionSlot(
-        uFrame[0].camSectionAndSlots.w, hiZMode, groupIdX, uOccludedList, uSectionOrder);
+        uFrame[0].camSectionAndSlots.w, slotCap, hiZMode, groupIdX, uOccludedList, uSectionOrder);
     g_SectionSlot = slot;
-    if (slot >= kMaxResidentSections)
+    if (slot >= slotCap)
     {
         return;
     }
@@ -138,7 +138,7 @@ void cullAndPublishSection(uint groupIdX, uint hiZMode)
             {
                 uint occIdx = 0u;
                 InterlockedAdd(uOccludedList[0], 1u, occIdx);
-                if (occIdx < kMaxResidentSections)
+                if (occIdx < slotCap)
                 {
                     uOccludedList[1u + occIdx] = slot;
                 }
@@ -195,7 +195,7 @@ void processStream0Quad(
     }
 
     let size = float2(unpackQuadSize(qHeader));
-    let primId = packStaticPrimId(PRIM_STREAM_STATIC_VOXEL, slot, localIdx);
+    let payload40 = packStaticPayload40(PRIM_STREAM_STATIC_VOXEL, slot, localIdx);
     float4 c0;
     float4 du;
     float4 dv;
@@ -221,7 +221,7 @@ void processStream0Quad(
 
     let hiZMode = uFrame[0].hiZParams.x;
     if (!pre.valid || tryCullQuadByHiZ(
-            uFrame[0].hiZParams, uHiZSampler, uOccludedQuads, pre.pixelRect, pre.maxNdcZ, primId,
+            uFrame[0].hiZParams, uHiZSampler, uOccludedQuads, pre.pixelRect, pre.maxNdcZ, payload40,
             hiZMode != 0u, hiZMode == 1u))
     {
         return;
@@ -232,7 +232,7 @@ void processStream0Quad(
         uFrame[0].viewportAndTiles.xy,
         true,
         false,
-        primId,
+        payload40,
         RENDER_LAYER_OPAQUE,
         0u);
 
@@ -277,7 +277,8 @@ uint mapActiveQuadIndex(uint k)
 void quadSetupMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
 {
     let hiZMode = uFrame[0].hiZParams.x;
-    let occSectionCount = (hiZMode == 2u) ? min(uOccludedList[0], kMaxResidentSections) : 0u;
+    let slotCap = decodeActiveSectionSlotCapWord(uFrame[0].tuningParams.x);
+    let occSectionCount = (hiZMode == 2u) ? min(uOccludedList[0], slotCap) : 0u;
 
     var loopStart = gtid;
     var loopEnd = 0u;
@@ -293,15 +294,15 @@ void quadSetupMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
         {
             storeFrameStepBasis();
         }
-        let occQuads = min(uOccludedQuads[0], kMaxOccludedQuads);
+        let occQuads = min(uOccludedQuads[0].x, kMaxOccludedQuads);
         let quadIdx = (wgid.x - occSectionCount) * kCullLocalX + gtid;
         if (quadIdx < occQuads)
         {
-            let primId = uOccludedQuads[1u + quadIdx];
-            if (unpackPrimStreamType(primId) == PRIM_STREAM_STATIC_VOXEL)
+            let payload = uOccludedQuads[1u + quadIdx];
+            if (unpackPayloadStreamType(payload.y) == PRIM_STREAM_STATIC_VOXEL)
             {
-                let occSlot = unpackPrimOwnerSlot(primId);
-                if (occSlot < kMaxResidentSections)
+                let occSlot = unpackPayloadOwnerSlot(payload.x, payload.y);
+                if (occSlot < slotCap)
                 {
                     let occMeta = uSectionMetas[occSlot];
                     let secDelta = occMeta.sectionCoord - uFrame[0].camSectionAndSlots.xyz;
@@ -312,7 +313,7 @@ void quadSetupMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
                     {
                         secClipOrigin = mul(uFrame[0].camRelViewProj, float4(secOrigin, 1.0));
                     }
-                    loopStart = unpackPrimLocalIndex(primId);
+                    loopStart = unpackPayloadLocalIndex(payload.x);
                     loopEnd = loopStart + 1u;
                 }
             }
@@ -323,7 +324,7 @@ void quadSetupMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
     {
         if (gtid == 0u)
         {
-            cullAndPublishSection(wgid.x, hiZMode);
+            cullAndPublishSection(wgid.x, hiZMode, slotCap);
         }
         GroupMemoryBarrierWithGroupSync();
         if (g_SectionVisible == 0u)

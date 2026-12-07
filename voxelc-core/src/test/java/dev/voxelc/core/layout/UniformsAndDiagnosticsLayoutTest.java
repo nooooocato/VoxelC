@@ -95,10 +95,10 @@ class UniformsAndDiagnosticsLayoutTest {
         FrameUniformsLayout.patchHiZPhaseMode(buf, 0, 2);
         assertEquals(2, buf.getInt(FrameUniformsLayout.OFFSET_HIZ_PARAMS));
 
-        // Overflow checks
+        // Overflow checks (22-bit ABI ownerSlot cap + MAX_RASTER_QUADS)
         assertThrows(IllegalArgumentException.class, () -> FrameUniformsLayout.FrameUniforms.builder()
                 .camRelViewProj(mat).frustumPlanes(planes)
-                .cameraSection(0, 0, 0, 16_385)
+                .cameraSection(0, 0, 0, PrimId.ABI_MAX_OWNER_SLOTS + 1)
                 .cameraFrac(0f, 0f, 0f, 256f)
                 .viewport(1920, 1080, 60, 34)
                 .binningAndDebug(2_097_152, 5, 0, 2_097_152)

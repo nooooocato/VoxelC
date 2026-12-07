@@ -28,7 +28,7 @@ void blitGeneralMain(uint3 tid : SV_DispatchThreadID)
 
     var isGeneralPixel = false;
     uint64_t packed = 0ULL;
-    uint primId = 0u;
+    uint2 payload40 = uint2(0u, 0u);
     if (inBounds)
     {
         let tileIdx = (tid.y >> kTileHShift) * viewportAndTiles.z + (tid.x >> kTileWShift);
@@ -37,8 +37,8 @@ void blitGeneralMain(uint3 tid : SV_DispatchThreadID)
             packed = readVisPixel(uVisBuffer, tid.xy, width);
             if (!isSkyVis(packed))
             {
-                primId = unpackVisPrimId(packed);
-                let streamType = unpackPrimStreamType(primId);
+                payload40 = unpackVisPayload40(packed);
+                let streamType = unpackPayloadStreamType(payload40.y);
                 isGeneralPixel = (streamType == PRIM_STREAM_STATIC_GENERAL || streamType == PRIM_STREAM_DYNAMIC_GENERAL);
                 if (isGeneralPixel
                     && (uFrame[0].binAndDebug.z & FRAME_FLAG_VANILLA_SOLID_FALLBACK) != 0u
@@ -63,10 +63,10 @@ void blitGeneralMain(uint3 tid : SV_DispatchThreadID)
     ResolvedGeneralQuad resolved;
     ScreenInvHomography invH;
 
-    let uniformPrim = WaveActiveAllEqual(primId);
+    let uniformPrim = WaveActiveAllEqual(payload40.x) && WaveActiveAllEqual(payload40.y);
     if (!uniformPrim || WaveIsFirstLane())
     {
-        resolved = resolveGeneralQuadAndInvH(primId, viewportSize, invH);
+        resolved = resolveGeneralQuadAndInvH(payload40, viewportSize, invH);
     }
     if (uniformPrim)
     {

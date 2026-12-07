@@ -102,8 +102,8 @@ void debugBlitMain(uint3 tid : SV_DispatchThreadID)
     }
 
     let revZ = unpackVisRevZ(packed);
-    let primId = unpackVisPrimId(packed);
-    let streamType = unpackPrimStreamType(primId);
+    let payload40 = unpackVisPayload40(packed);
+    let streamType = unpackPayloadStreamType(payload40.y);
     var outRgb = float3(0.5, 0.5, 0.5);
 
     if (mode == DEBUG_MODE_REVERSED_Z_DEPTH)
@@ -115,13 +115,13 @@ void debugBlitMain(uint3 tid : SV_DispatchThreadID)
     {
         if (streamType == PRIM_STREAM_DYNAMIC_GENERAL)
         {
-            let gq = uDynamicGeneralQuads[unpackPrimDynamicIndex(primId)];
+            let gq = uDynamicGeneralQuads[unpackPayloadDynamicIndex(payload40.x)];
             let normal = decodeOct16Normal((gq.packedLight >> 16u) & 0xFFFFu);
             outRgb = float3(0.20, 0.82, 0.96) * entityDualLightShade(normal);
         }
         else
         {
-            let slot = unpackPrimOwnerSlot(primId);
+            let slot = unpackPayloadOwnerSlot(payload40.x, payload40.y);
             let meta = uSectionMetas[slot];
             let secHash = uint(meta.sectionCoord.x * 73856093)
                     ^ uint(meta.sectionCoord.y * 19349663)
@@ -133,7 +133,7 @@ void debugBlitMain(uint3 tid : SV_DispatchThreadID)
             var shade = 0.85;
             if (streamType == PRIM_STREAM_STATIC_VOXEL)
             {
-                let q = uQuads[meta.voxelQuadOffset + unpackPrimLocalIndex(primId)];
+                let q = uQuads[meta.voxelQuadOffset + unpackPayloadLocalIndex(payload40.x)];
                 let dir = unpackQuadDir(q);
                 let basis = buildPlaneBasis(dir);
                 let localOrigin = float3(unpackQuadPos(q));
@@ -156,7 +156,7 @@ void debugBlitMain(uint3 tid : SV_DispatchThreadID)
             }
             else
             {
-                let gq = uStaticGeneralQuads[meta.generalQuadOffset + unpackPrimLocalIndex(primId)];
+                let gq = uStaticGeneralQuads[meta.generalQuadOffset + unpackPayloadLocalIndex(payload40.x)];
                 shade = dirHintShade(getGeneralNormalDirHint(gq));
             }
             outRgb = onBoundary ? float3(1.0, 0.98, 0.85) : secCol * shade;
@@ -164,8 +164,8 @@ void debugBlitMain(uint3 tid : SV_DispatchThreadID)
     }
     else if (streamType == PRIM_STREAM_STATIC_VOXEL)
     {
-        let slot = unpackPrimOwnerSlot(primId);
-        let localIdx = unpackPrimLocalIndex(primId);
+        let slot = unpackPayloadOwnerSlot(payload40.x, payload40.y);
+        let localIdx = unpackPayloadLocalIndex(payload40.x);
         let meta = uSectionMetas[slot];
         let q = uQuads[meta.voxelQuadOffset + localIdx];
         let dir = unpackQuadDir(q);
@@ -221,7 +221,7 @@ void debugBlitMain(uint3 tid : SV_DispatchThreadID)
             let distV = min(uvPlane.y, size.y - uvPlane.y);
             let edgePx = min(distU / pxScaleU, distV / pxScaleV);
             let wire = (1.0 - smoothstep(0.0, 1.0, edgePx)) * fade;
-            let pastel = lerp(float3(0.42, 0.44, 0.48), hashMaterialColor(primId), 0.55)
+            let pastel = lerp(float3(0.42, 0.44, 0.48), hashMaterialColor(payload40.x ^ (payload40.y * 2654435761u)), 0.55)
                 * (0.55 + 0.45 * dirHintShade(dir));
             outRgb = lerp(pastel, float3(0.98, 0.98, 0.90), wire);
         }
@@ -230,7 +230,7 @@ void debugBlitMain(uint3 tid : SV_DispatchThreadID)
     {
         ScreenInvHomography invH;
         let resolved = resolveGeneralQuadAndInvH(
-            primId, float2(float(width), float(height)), invH);
+            payload40, float2(float(width), float(height)), invH);
         float2 dUvDx, dUvDy;
         let uvC = clamp(
             solveScreenToPlaneUv(
@@ -241,7 +241,7 @@ void debugBlitMain(uint3 tid : SV_DispatchThreadID)
             ? frac(uvC * resolved.chainTileSpan)
             : uvC;
         outRgb = evalGeneralQuadDebugColor(
-            mode, resolved.gq, primId, revZ, uvDebug, dUvDx, dUvDy, resolved.isDynamic, false).rgb;
+            mode, resolved.gq, payload40, revZ, uvDebug, dUvDx, dUvDy, resolved.isDynamic, false).rgb;
     }
 
     uOutColor[tid.xy] = float4(outRgb * 0.85, 0.85);

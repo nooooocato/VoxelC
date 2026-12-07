@@ -205,19 +205,19 @@ public final class ClientPixelXRayService {
     }
 
     private List<CaptureRequest.BufferSliceSpec> buildTargetedArenaSlices(long centerVis) {
-        int primId = VisBuffer64.unpackPrimId(centerVis);
-        int streamType = PrimId.streamType(primId);
+        long payload40 = VisBuffer64.unpackPayload40(centerVis);
+        int streamType = PrimId.streamType40(payload40);
         List<CaptureRequest.BufferSliceSpec> slices = new ArrayList<>(6);
         if (streamType == PrimId.STREAM_DYNAMIC_GENERAL_80B) {
-            int dynIdx = PrimId.dynamicIndex(primId);
+            int dynIdx = PrimId.dynamicIndex40(payload40);
             slices.add(new CaptureRequest.BufferSliceSpec(
                     SLICE_DYNAMIC_QUAD, EngineGraphResource.DYNAMIC_GENERAL_QUADS,
                     (long) dynIdx * GeneralQuadLayout.BYTE_SIZE, GeneralQuadLayout.BYTE_SIZE));
             return slices;
         }
         if (streamType == PrimId.STREAM_STATIC_VOXEL_8B || streamType == PrimId.STREAM_STATIC_GENERAL_80B) {
-            int ownerSlot = PrimId.ownerSlot(primId);
-            int localIdx = PrimId.localIndex(primId);
+            int ownerSlot = PrimId.ownerSlot40(payload40);
+            int localIdx = PrimId.localIndex40(payload40);
             VmaRegionArena.ResidentSection sec = framePipeline.gpuSession().residentSectionAtSlot(ownerSlot);
             slices.add(new CaptureRequest.BufferSliceSpec(
                     SLICE_SECTION_META, EngineGraphResource.SECTION_METAS,
@@ -327,7 +327,7 @@ public final class ClientPixelXRayService {
                     expectedRevZ,
                     centerSky,
                     centerSky ? 0.0f : VisBuffer64.unpackRevZ(centerVis),
-                    centerSky ? PrimId.EMPTY_PRIM_ID : VisBuffer64.unpackPrimId(centerVis)));
+                    centerSky ? PrimId.EMPTY_VIS_PAYLOAD_40 : VisBuffer64.unpackPayload40(centerVis)));
         }
         Path patchPath = exportPatch
                 ? PixelXRayJsonFormatter.writeContextPatch(snapA, x, screenY, captureDirectoryManager)
@@ -337,17 +337,17 @@ public final class ClientPixelXRayService {
     }
 
     private void populateArenaSlices(PixelXRaySnapshot.Builder sb, long centerVis, CaptureSnapshot snapB) {
-        int primId = VisBuffer64.unpackPrimId(centerVis);
-        int streamType = PrimId.streamType(primId);
+        long payload40 = VisBuffer64.unpackPayload40(centerVis);
+        int streamType = PrimId.streamType40(payload40);
         if (streamType == PrimId.STREAM_DYNAMIC_GENERAL_80B) {
             byte[] dynBytes = snapB.extraSlice(SLICE_DYNAMIC_QUAD);
             if (dynBytes != null && dynBytes.length >= GeneralQuadLayout.BYTE_SIZE) {
-                sb.dynamicQuad(PrimId.dynamicIndex(primId), decodeGeneralQuad(dynBytes));
+                sb.dynamicQuad(PrimId.dynamicIndex40(payload40), decodeGeneralQuad(dynBytes));
             }
             return;
         }
-        int ownerSlot = PrimId.ownerSlot(primId);
-        int localIdx = PrimId.localIndex(primId);
+        int ownerSlot = PrimId.ownerSlot40(payload40);
+        int localIdx = PrimId.localIndex40(payload40);
         byte[] metaBytes = snapB.extraSlice(SLICE_SECTION_META);
         if (metaBytes != null && metaBytes.length >= SectionMetaLayout.BYTE_SIZE) {
             ByteBuffer mb = ByteBuffer.wrap(metaBytes).order(ByteOrder.LITTLE_ENDIAN);

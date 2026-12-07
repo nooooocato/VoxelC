@@ -17,7 +17,7 @@ public final class FrameUniformsLayout {
 
     /** Unified maximum raster/setup quad ceiling across config, solver, uniforms, and buffers. */
     public static final int MAX_RASTER_QUADS = 4_194_304;
-    /** Unified hard resident section ceiling enforced by 14-bit {@link PrimId#ownerSlot}. */
+    /** Runtime resident section default ceiling in Stage 1 ({@code 16,384}), decoupled from 22-bit ABI. */
     public static final int MAX_RESIDENT_SECTIONS = PrimId.MAX_RESIDENT_SECTIONS;
     /** Locked screen-space tile dimension (32x32 pixels). */
     public static final int TILE_SIZE = 32;
@@ -120,7 +120,7 @@ public final class FrameUniformsLayout {
             if (frustumPlanes.length != FRUSTUM_FLOATS) {
                 throw new IllegalArgumentException("frustumPlanes must have 24 floats");
             }
-            LayoutBuffers.requireRange("activeSectionSlots", activeSectionSlots, 0, MAX_RESIDENT_SECTIONS);
+            LayoutBuffers.requireRange("activeSectionSlots", activeSectionSlots, 0, PrimId.ABI_MAX_OWNER_SLOTS);
             validateFrac("camFracX", camFracX);
             validateFrac("camFracY", camFracY);
             validateFrac("camFracZ", camFracZ);
@@ -239,22 +239,35 @@ public final class FrameUniformsLayout {
     }
 
     /**
-     * Runtime device-adaptive micro-quad thresholds and packed Cutout LOD parameters.
+     * Runtime device-adaptive micro-quad thresholds, active section slot cap, and packed Cutout LOD parameters.
      *
      * @param microMaxPixels       micro-quad fast-path threshold for opaque quads in {@code [0, 255]}
      * @param microCutoutMaxPixels micro-quad fast-path threshold for cutout quads in {@code [0, 255]}
-     * @param cutoutLodDistances   packed {@code uint8x4} shell/clutter Cutout LOD distances
+     * @param cutoutLodDistances   packed {@code uint8x4} shell/clutter Cutout LOD distances (or float focal gain bits)
      * @param cutoutLodParams      packed {@code uint8x4} Cutout LOD promo/overlay/dither/flags parameters
+     * @param activeSectionSlotCap runtime resident-section slot cap packed in {@code tuningParams.x[31:8]}
+     *                             ({@code 0} = GPU default {@link #MAX_RESIDENT_SECTIONS})
      */
     public record LodTuning(
             int microMaxPixels,
             int microCutoutMaxPixels,
             int cutoutLodDistances,
-            int cutoutLodParams
+            int cutoutLodParams,
+            int activeSectionSlotCap
     ) {
+        public LodTuning(
+                int microMaxPixels,
+                int microCutoutMaxPixels,
+                int cutoutLodDistances,
+                int cutoutLodParams
+        ) {
+            this(microMaxPixels, microCutoutMaxPixels, cutoutLodDistances, cutoutLodParams, 0);
+        }
+
         public LodTuning {
             requireField("microMaxPixels", microMaxPixels, MICRO_THRESHOLD_MAX);
             requireField("microCutoutMaxPixels", microCutoutMaxPixels, MICRO_THRESHOLD_MAX);
+            requireField("activeSectionSlotCap", activeSectionSlotCap, PrimId.ABI_MAX_OWNER_SLOTS);
         }
     }
 
@@ -322,6 +335,11 @@ public final class FrameUniformsLayout {
         public int microCutoutMaxPixels() { return lodTuning.microCutoutMaxPixels(); }
         public int cutoutLodDistances() { return lodTuning.cutoutLodDistances(); }
         public int cutoutLodParams() { return lodTuning.cutoutLodParams(); }
+        public int activeSectionSlotCap() { return lodTuning.activeSectionSlotCap(); }
+        public int effectiveActiveSectionSlotCap() {
+            int cap = lodTuning.activeSectionSlotCap();
+            return cap > 0 ? cap : MAX_RESIDENT_SECTIONS;
+        }
 
         /** Fluent builder for {@link FrameUniforms}. */
         public static final class Builder {
@@ -359,6 +377,7 @@ public final class FrameUniformsLayout {
             private int microCutoutMaxPixels = 8;
             private int cutoutLodDistances;
             private int cutoutLodParams;
+            private int activeSectionSlotCap;
 
             public Builder camRelViewProj(float[] mat) { this.camRelViewProj = mat; return this; }
             public Builder frustumPlanes(float[] planes) { this.frustumPlanes = planes; return this; }
@@ -433,6 +452,11 @@ public final class FrameUniformsLayout {
                 return this;
             }
 
+            public Builder activeSectionSlotCap(int cap) {
+                this.activeSectionSlotCap = cap;
+                return this;
+            }
+
             public FrameUniforms build() {
                 int tilesX = numTilesX >= 0 ? numTilesX : tileCount(Math.max(0, viewportWidth));
                 int tilesY = numTilesY >= 0 ? numTilesY : tileCount(Math.max(0, viewportHeight));
@@ -446,7 +470,8 @@ public final class FrameUniformsLayout {
                         new FrameControls(maxTileQuadIndicesPerBin, debugModeId, flags, maxSetupQuads,
                                 elapsedSeconds, nearEpsilon, bobMargin, maxWorkItemsPerBin),
                         new HiZBlock(hiZPhaseMode, hiZMipCount, hzW, hzH),
-                        new LodTuning(microMaxPixels, microCutoutMaxPixels, cutoutLodDistances, cutoutLodParams)
+                        new LodTuning(microMaxPixels, microCutoutMaxPixels, cutoutLodDistances, cutoutLodParams,
+                                activeSectionSlotCap)
                 );
             }
         }
@@ -609,7 +634,8 @@ public final class FrameUniformsLayout {
         buf.putInt(byteOffset + OFFSET_HIZ_PARAMS + 12, hz.hiZHeight());
 
         LodTuning lod = u.lodTuning();
-        buf.putInt(byteOffset + OFFSET_TUNING_PARAMS, lod.microMaxPixels());
+        int packedTuningX = (lod.microMaxPixels() & MICRO_THRESHOLD_MAX) | (lod.activeSectionSlotCap() << 8);
+        buf.putInt(byteOffset + OFFSET_TUNING_PARAMS, packedTuningX);
         buf.putInt(byteOffset + OFFSET_TUNING_PARAMS + 4, lod.microCutoutMaxPixels());
         buf.putInt(byteOffset + OFFSET_TUNING_PARAMS + 8, lod.cutoutLodDistances());
         buf.putInt(byteOffset + OFFSET_TUNING_PARAMS + 12, lod.cutoutLodParams());
@@ -661,10 +687,11 @@ public final class FrameUniformsLayout {
                         buf.getInt(byteOffset + OFFSET_HIZ_PARAMS + 12)
                 ),
                 new LodTuning(
-                        buf.getInt(byteOffset + OFFSET_TUNING_PARAMS),
+                        buf.getInt(byteOffset + OFFSET_TUNING_PARAMS) & MICRO_THRESHOLD_MAX,
                         buf.getInt(byteOffset + OFFSET_TUNING_PARAMS + 4),
                         buf.getInt(byteOffset + OFFSET_TUNING_PARAMS + 8),
-                        buf.getInt(byteOffset + OFFSET_TUNING_PARAMS + 12)
+                        buf.getInt(byteOffset + OFFSET_TUNING_PARAMS + 12),
+                        buf.getInt(byteOffset + OFFSET_TUNING_PARAMS) >>> 8
                 )
         );
     }

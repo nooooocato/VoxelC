@@ -98,14 +98,22 @@ public float2 voxelcSampleSmoothLight(
 public VisPayload voxelcUnpackVisPayload(uint64_t packedVis)
 {
     VisPayload payload;
-    payload.lo32 = isSkyVis(packedVis) ? EMPTY_PRIM_ID : unpackVisPrimId(packedVis);
-    payload.hi8 = 0u;
+    if (isSkyVis(packedVis))
+    {
+        payload.lo32 = EMPTY_PRIM_ID;
+        payload.hi8 = EMPTY_PAYLOAD_HI8;
+    }
+    else
+    {
+        payload.lo32 = unpackVisPayloadLo32(packedVis);
+        payload.hi8 = unpackVisPayloadHi8(packedVis);
+    }
     return payload;
 }
 
 public bool voxelcIsSkyPayload(VisPayload payload)
 {
-    return payload.lo32 == EMPTY_PRIM_ID && payload.hi8 == 0u;
+    return payload.lo32 == EMPTY_PRIM_ID && payload.hi8 == EMPTY_PAYLOAD_HI8;
 }
 
 public VisPayload voxelcReadVisPayload(VisBufferRO visBuffer, uint2 pixelCoord)

@@ -293,9 +293,9 @@ public final class SectionSortOrder {
             sortKeys = new long[activeSlotBound];
         }
 
-        // Pack (inactiveFlag[62] | quantizedDistSq[61:14] | slot[13:0]) into an unsigned-monotonic signed long.
+        // Pack (inactiveFlag[62] | quantizedDistSq[61:22] | slot[21:0]) into an unsigned-monotonic signed long.
         // Active sections always precede inactive/empty slots; ties break by ascending slot index.
-        final long maxDistKey = (1L << 48) - 1L;
+        final long maxDistKey = (1L << (62 - PrimId.OWNER_SLOT_BITS)) - 1L;
         for (int slot = 0; slot < activeSlotBound; slot++) {
             long key;
             if (!source.isActive(slot)) {
@@ -315,7 +315,7 @@ public final class SectionSortOrder {
 
         Arrays.sort(sortKeys, 0, activeSlotBound);
         for (int i = 0; i < activeSlotBound; i++) {
-            sortedSlots[i] = (int) (sortKeys[i] & PrimId.MAX_OWNER_SLOT);
+            sortedSlots[i] = (int) (sortKeys[i] & PrimId.ABI_MAX_OWNER_SLOT);
         }
         sortedSlotCount = activeSlotBound;
     }

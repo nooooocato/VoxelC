@@ -29,6 +29,7 @@ public struct QuadHomography
     public uint pixelArea;
     public float maxNdcZ;
     public uint primId;
+    public uint payloadHi8;
     public uint rasterFlags;
     public bool isTriangle;
 };
@@ -138,7 +139,7 @@ public void applyDepthBiasTier(inout RasterQuad rq, uint tier)
     rq.depthPlane *= scale;
     rq.maxNdcZ = clamp(rq.maxNdcZ * scale, 0.0, 1.0);
     let c4 = packCornerBits(-rq.depthPlane.x, -rq.depthPlane.y);
-    rq.edgeCornerBits = (rq.edgeCornerBits & 0xFFu) | (c4 << 8u);
+    rq.edgeCornerBits = (rq.edgeCornerBits & 0xFFFFFCFFu) | (c4 << 8u);
 }
 
 [ForceInline]
@@ -280,7 +281,7 @@ public RasterQuad buildRasterQuadFromHomography(QuadHomography h)
     rq.invH_row2 = h.invH2;
     rq.maxNdcZ = h.maxNdcZ;
     rq.depthPlane = h.depthPlane;
-    rq.edgeCornerBits = c0 | (c1 << 2u) | (c2 << 4u) | (c3 << 6u) | (c4 << 8u);
+    rq.edgeCornerBits = c0 | (c1 << 2u) | (c2 << 4u) | (c3 << 6u) | (c4 << 8u) | ((h.payloadHi8 & 0xFFu) << 24u);
     return rq;
 }
 
@@ -290,7 +291,7 @@ public QuadHomography finalizeClipQuadHomography(
     uint2 viewport,
     bool doubleSided,
     bool isTriangle,
-    uint primId,
+    uint2 payload40,
     uint renderLayer,
     uint materialId,
     uint2 chainSpan = uint2(1u, 1u))
@@ -304,7 +305,8 @@ public QuadHomography finalizeClipQuadHomography(
     h.pixelRect = pre.pixelRect;
     h.pixelArea = 0u;
     h.maxNdcZ = pre.maxNdcZ;
-    h.primId = primId;
+    h.primId = payload40.x;
+    h.payloadHi8 = payload40.y & 0xFFu;
     h.rasterFlags = packRasterFlags(renderLayer, isTriangle, materialId, chainSpan);
     h.isTriangle = isTriangle;
     if (!pre.valid)
@@ -369,11 +371,11 @@ public ClipSetupResult finalizeClipQuad(
     uint2 viewport,
     bool doubleSided,
     bool isTriangle,
-    uint primId,
+    uint2 payload40,
     uint renderLayer,
     uint materialId)
 {
-    let h = finalizeClipQuadHomography(pre, viewport, doubleSided, isTriangle, primId, renderLayer, materialId);
+    let h = finalizeClipQuadHomography(pre, viewport, doubleSided, isTriangle, payload40, renderLayer, materialId);
     ClipSetupResult res;
     res.valid = h.valid;
     res.pixelRect = h.pixelRect;
@@ -392,17 +394,17 @@ public ClipSetupResult setupClipQuad(
     float nearEps,
     bool doubleSided,
     bool isTriangle,
-    uint primId,
+    uint2 payload40,
     uint renderLayer,
     uint materialId)
 {
     let pre = preSetupClipQuad(originCamRel, edgeU, edgeV, camRelViewProj, viewport, nearEps, isTriangle);
-    return finalizeClipQuad(pre, viewport, doubleSided, isTriangle, primId, renderLayer, materialId);
+    return finalizeClipQuad(pre, viewport, doubleSided, isTriangle, payload40, renderLayer, materialId);
 }
 
 // Runtime micro-quad routing thresholds carried in FrameUniforms.tuningParams.
-public uint decodeMicroMaxPixels(FrameUniforms frame) { return frame.tuningParams.x; }
-public uint decodeMicroCutoutMaxPixels(FrameUniforms frame) { return frame.tuningParams.y; }
+public uint decodeMicroMaxPixels(FrameUniforms frame) { return frame.tuningParams.x & 0xFFu; }
+public uint decodeMicroCutoutMaxPixels(FrameUniforms frame) { return frame.tuningParams.y & 0xFFu; }
 
 public bool shouldMicroRasterizeRectArea(int4 pixelRect, uint pixelArea, uint maxPixels)
 {
@@ -521,12 +523,13 @@ public bool testSubblockEdges8x4(RasterQuad rq, float2 sbOrigin)
 // Resolves the section slot index for Phase 1 direct dispatch or Phase 2 occluded-section resurrection.
 public uint resolveStaticSectionSlot(
     int activeSlotsRaw,
+    uint slotCap,
     uint hiZMode,
     uint groupIdX,
     StructuredBuffer<uint> occludedList,
     StructuredBuffer<uint> sectionOrder)
 {
-    let activeSlots = min(uint(max(activeSlotsRaw, 0)), kMaxResidentSections);
+    let activeSlots = min(uint(max(activeSlotsRaw, 0)), slotCap);
     if (hiZMode == 2u)
     {
         let occCount = occludedList[0];
@@ -537,12 +540,13 @@ public uint resolveStaticSectionSlot(
 
 public uint resolveStaticSectionSlot(
     int activeSlotsRaw,
+    uint slotCap,
     uint hiZMode,
     uint groupIdX,
     RWStructuredBuffer<uint> occludedList,
     StructuredBuffer<uint> sectionOrder)
 {
-    let activeSlots = min(uint(max(activeSlotsRaw, 0)), kMaxResidentSections);
+    let activeSlots = min(uint(max(activeSlotsRaw, 0)), slotCap);
     if (hiZMode == 2u)
     {
         let occCount = occludedList[0];
@@ -555,10 +559,10 @@ public uint resolveStaticSectionSlot(
 public bool tryCullQuadByHiZ(
     uint4 hiZParams,
     Sampler2D<float> hiZSampler,
-    RWStructuredBuffer<uint> occludedQuads,
+    RWStructuredBuffer<uint2> occludedQuads,
     int4 pixelRect,
     float maxNdcZ,
-    uint primId,
+    uint2 payload40,
     bool testHiZ,
     bool recordOccluded)
 {
@@ -578,12 +582,12 @@ public bool tryCullQuadByHiZ(
         uint occBase = 0u;
         if (WaveIsFirstLane())
         {
-            InterlockedAdd(occludedQuads[0], occCount, occBase);
+            InterlockedAdd(occludedQuads[0].x, occCount, occBase);
         }
         let occIdx = WaveReadLaneFirst(occBase) + WavePrefixCountBits(true);
         if (occIdx < kMaxOccludedQuads)
         {
-            occludedQuads[1u + occIdx] = primId;
+            occludedQuads[1u + occIdx] = payload40;
             return true;
         }
         // Overflow: fall back to normal Phase-1 emission for zero-hole safety.

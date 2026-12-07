@@ -20,7 +20,7 @@ import common.bindless_bindings;
 [[vk::binding(3, 1)]] RWTexture2D<float> uOutDepth;
 
 void loadVoxelQuadAndInvH(
-    uint primId,
+    uint payloadLo32,
     uint slot,
     float2 viewportSize,
     out int3 sectionCoord,
@@ -33,7 +33,7 @@ void loadVoxelQuadAndInvH(
     out float3 invH1,
     out float3 invH2)
 {
-    let localIdx = unpackPrimLocalIndex(primId);
+    let localIdx = unpackPayloadLocalIndex(payloadLo32);
     let meta = uSectionMetas[slot];
     sectionCoord = meta.sectionCoord;
     lightGridSlot = (sectionHasUniformLight(meta) || meta.lightGridSlot == 0xFFFFFFFFu)
@@ -157,8 +157,9 @@ void blitVoxelMain(uint3 tid : SV_DispatchThreadID, uint gtid : SV_GroupIndex)
         return;
     }
 
-    let primId = unpackVisPrimId(packed);
-    if (unpackPrimStreamType(primId) != PRIM_STREAM_STATIC_VOXEL)
+    let payloadLo32 = unpackVisPayloadLo32(packed);
+    let payloadHi8 = unpackVisPayloadHi8(packed);
+    if (unpackPayloadStreamType(payloadHi8) != PRIM_STREAM_STATIC_VOXEL)
     {
         return;
     }
@@ -169,7 +170,7 @@ void blitVoxelMain(uint3 tid : SV_DispatchThreadID, uint gtid : SV_GroupIndex)
     {
         return;
     }
-    let slot = unpackPrimOwnerSlot(primId);
+    let slot = unpackPayloadOwnerSlot(payloadLo32, payloadHi8);
 
     int3 sectionCoord;
     uint lightGridSlot;
@@ -182,11 +183,11 @@ void blitVoxelMain(uint3 tid : SV_DispatchThreadID, uint gtid : SV_GroupIndex)
     float3 invH2;
     let viewportSize = float2(float(width), float(height));
 
-    let waveUniformPrim = WaveActiveAllEqual(primId);
+    let waveUniformPrim = WaveActiveAllEqual(payloadLo32) && WaveActiveAllEqual(payloadHi8);
     if (!waveUniformPrim || WaveIsFirstLane())
     {
         loadVoxelQuadAndInvH(
-            primId, slot, viewportSize,
+            payloadLo32, slot, viewportSize,
             sectionCoord, lightGridSlot, q, quadOrigin, edgeU, edgeV, invH0, invH1, invH2);
     }
     if (waveUniformPrim)

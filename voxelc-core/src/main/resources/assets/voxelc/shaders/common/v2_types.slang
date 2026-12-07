@@ -9,6 +9,8 @@ public static const uint PRIM_STREAM_STATIC_GENERAL = 1u;
 public static const uint PRIM_STREAM_DYNAMIC_GENERAL = 2u;
 public static const uint PRIM_STREAM_RESERVED = 3u;
 public static const uint EMPTY_PRIM_ID = 0xFFFFFFFFu;
+public static const uint EMPTY_PAYLOAD_HI8 = 0xFFu;
+public static const uint64_t EMPTY_VIS_PAYLOAD_40 = 0xFFFFFFFFFFULL;
 
 // --- Render Layer & Alpha Cutoff Constants (Spec 2.4) ---
 public static const uint RENDER_LAYER_OPAQUE = 0u;
@@ -64,37 +66,58 @@ public static const uint TINT_GRASS_SIDE = 6u;
 // --- QuadData Flags (Spec 2.2) ---
 public static const uint QUAD_FLAG_BIOME_TINT = 1u;
 
-// --- PrimId Helpers (Spec 2.1) ---
-public uint packStaticPrimId(uint streamType, uint ownerSlot, uint localIndex)
+// --- 40-Bit VisPayload Helpers ([DEC-20261207-02]: [39:38]=stream, [37:16]=22b ownerSlot, [15:0]=16b localIndex) ---
+// Returned as uint2(lo32, hi8) for zero-overhead register passing and STG.E.64 coalesced storage.
+public uint2 packStaticPayload40(uint streamType, uint ownerSlot, uint localIndex)
 {
-    return ((streamType & 0x3u) << 30u)
-         | ((ownerSlot & 0x3FFFu) << 16u)
-         | (localIndex & 0xFFFFu);
+    let lo32 = ((ownerSlot & 0xFFFFu) << 16u) | (localIndex & 0xFFFFu);
+    let hi8 = ((streamType & 0x3u) << 6u) | ((ownerSlot >> 16u) & 0x3Fu);
+    return uint2(lo32, hi8);
 }
 
-public uint packDynamicPrimId(uint dynamicIndex)
+public uint2 packDynamicPayload40(uint dynamicIndex)
 {
-    return (PRIM_STREAM_DYNAMIC_GENERAL << 30u) | (dynamicIndex & 0x3FFFFFFFu);
+    return uint2(dynamicIndex, PRIM_STREAM_DYNAMIC_GENERAL << 6u);
 }
 
-public uint unpackPrimStreamType(uint primId)
+public uint unpackPayloadStreamType(uint payloadHi8)
 {
-    return (primId >> 30u) & 0x3u;
+    return (payloadHi8 >> 6u) & 0x3u;
 }
 
-public uint unpackPrimOwnerSlot(uint primId)
+public uint unpackPayloadStreamType(uint2 payload40)
 {
-    return (primId >> 16u) & 0x3FFFu;
+    return unpackPayloadStreamType(payload40.y);
 }
 
-public uint unpackPrimLocalIndex(uint primId)
+public uint unpackPayloadOwnerSlot(uint payloadLo32, uint payloadHi8)
 {
-    return primId & 0xFFFFu;
+    return ((payloadHi8 & 0x3Fu) << 16u) | ((payloadLo32 >> 16u) & 0xFFFFu);
 }
 
-public uint unpackPrimDynamicIndex(uint primId)
+public uint unpackPayloadOwnerSlot(uint2 payload40)
 {
-    return primId & 0x3FFFFFFFu;
+    return unpackPayloadOwnerSlot(payload40.x, payload40.y);
+}
+
+public uint unpackPayloadLocalIndex(uint payloadLo32)
+{
+    return payloadLo32 & 0xFFFFu;
+}
+
+public uint unpackPayloadLocalIndex(uint2 payload40)
+{
+    return unpackPayloadLocalIndex(payload40.x);
+}
+
+public uint unpackPayloadDynamicIndex(uint payloadLo32)
+{
+    return payloadLo32;
+}
+
+public uint unpackPayloadDynamicIndex(uint2 payload40)
+{
+    return payload40.x;
 }
 
 // --- 2.2 QuadData (8 Bytes, std430 ArrayStride = 8) ---
@@ -482,6 +505,16 @@ public uint unpackRasterCutoutHoleFill4(uint rasterFlags)
     return (rasterFlags >> 27u) & 0xFu;
 }
 
+public uint unpackRasterPayloadHi8(RasterQuad rq)
+{
+    return (rq.edgeCornerBits >> 24u) & 0xFFu;
+}
+
+public uint2 unpackRasterPayload40(RasterQuad rq)
+{
+    return uint2(rq.primId, unpackRasterPayloadHi8(rq));
+}
+
 public float2 unpackRasterChainTileSpan(RasterQuad rq)
 {
     return unpackRasterChainTileSpan(rq.rasterFlags);
@@ -543,6 +576,19 @@ public float decodeLodFocalGainWord(uint tuningParamsZ)
 {
     let raw = asfloat(tuningParamsZ);
     return (tuningParamsZ != 0u && raw > 0.0) ? clamp(raw, 0.75, 16.0) : 1.0;
+}
+
+// Decodes runtime resident-section slot cap packed into tuningParams.x[31:8] (0 -> Stage-1 default 16384).
+[ForceInline]
+public uint decodeActiveSectionSlotCapWord(uint tuningParamsX)
+{
+    let cap = tuningParamsX >> 8u;
+    return cap > 0u ? min(cap, 4194304u) : 16384u;
+}
+
+public uint decodeActiveSectionSlotCap(FrameUniforms frame)
+{
+    return decodeActiveSectionSlotCapWord(frame.tuningParams.x);
 }
 
 // Canonical FrameUniforms.tuningParams.w Micro-LOD master flags decoder.

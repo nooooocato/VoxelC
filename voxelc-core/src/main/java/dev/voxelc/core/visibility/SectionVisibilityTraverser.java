@@ -55,9 +55,9 @@ public final class SectionVisibilityTraverser {
     private final int[] queueZ = new int[MAX_QUEUE_CAPACITY];
     private final byte[] queueEntryFace = new byte[MAX_QUEUE_CAPACITY];
 
-    private final int[] slotEmittedStamp = new int[PrimId.MAX_RESIDENT_SECTIONS];
-    private final int[] slotVisitedStamp = new int[PrimId.MAX_RESIDENT_SECTIONS];
-    private final byte[] slotVisitedFaces = new byte[PrimId.MAX_RESIDENT_SECTIONS];
+    private int[] slotEmittedStamp = new int[PrimId.MAX_RESIDENT_SECTIONS];
+    private int[] slotVisitedStamp = new int[PrimId.MAX_RESIDENT_SECTIONS];
+    private byte[] slotVisitedFaces = new byte[PrimId.MAX_RESIDENT_SECTIONS];
 
     /** Camera-centered 65×65×65 3D bitset (~33.5 KB, L1/L2 resident) for zero-hash air deduplication. */
     private final long[] airVisitedBits = new long[AIR_BITSET_WORDS];
@@ -146,6 +146,7 @@ public final class SectionVisibilityTraverser {
         if (bound <= 0 || arena.residentCount() <= 0 || outSlots.length == 0) {
             return 0;
         }
+        ensureSlotCapacity(bound);
 
         int stamp = nextStamp();
         int camSecX = Math.floorDiv((int) Math.floor(camX), 16);
@@ -424,6 +425,16 @@ public final class SectionVisibilityTraverser {
         }
         airVisitedBits[word] |= mask;
         return true;
+    }
+
+    private void ensureSlotCapacity(int bound) {
+        if (bound <= slotEmittedStamp.length) {
+            return;
+        }
+        int newCap = Math.min(PrimId.ABI_MAX_OWNER_SLOTS, Math.max(bound, slotEmittedStamp.length * 2));
+        slotEmittedStamp = Arrays.copyOf(slotEmittedStamp, newCap);
+        slotVisitedStamp = Arrays.copyOf(slotVisitedStamp, newCap);
+        slotVisitedFaces = Arrays.copyOf(slotVisitedFaces, newCap);
     }
 
     private int nextStamp() {

@@ -74,7 +74,7 @@ void insertHandKBuffer(
 
 bool testHandCutoutAlpha(RasterQuad rq, float2 pixelCenter)
 {
-    let gq = uDynamicGeneralQuads[unpackPrimDynamicIndex(rq.primId)];
+    let gq = uDynamicGeneralQuads[unpackPayloadDynamicIndex(rq.primId)];
     float2 duvDx;
     float2 duvDy;
     let quadUv = solveScreenToPlaneUv(rq.invH_row0, rq.invH_row1, rq.invH_row2, pixelCenter, duvDx, duvDy);
@@ -95,7 +95,7 @@ bool testHandCutoutAlpha(RasterQuad rq, float2 pixelCenter)
 float4 shadeHandQuad(uint qIdx, float2 pixelCenter, bool isOpaqueSlot)
 {
     let rq = uRasterQuads[qIdx];
-    let gq = uDynamicGeneralQuads[unpackPrimDynamicIndex(rq.primId)];
+    let gq = uDynamicGeneralQuads[unpackPayloadDynamicIndex(rq.primId)];
 
     float2 duvDx;
     float2 duvDy;

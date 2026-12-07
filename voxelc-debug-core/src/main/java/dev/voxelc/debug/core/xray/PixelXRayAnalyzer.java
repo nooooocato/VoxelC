@@ -83,7 +83,7 @@ public final class PixelXRayAnalyzer {
                     x, y, x >> 5, y >> 5, centerVis);
             return new PixelXRayReport(
                     true, "", "", x, y, x >> 5, y >> 5, w, h,
-                    true, centerVis, 0.0f, PrimId.EMPTY_PRIM_ID, PrimId.STREAM_RESERVED, -1, -1,
+                    true, centerVis, 0.0f, PrimId.EMPTY_VIS_PAYLOAD_40, PrimId.STREAM_RESERVED, -1, -1,
                     0, 0, 0, 0.0, 0.0, 0.0,
                     0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f,
                     -1, -1, 0, 0, 0, 0, 0, 0, 0, -1, -1,
@@ -92,29 +92,29 @@ public final class PixelXRayAnalyzer {
         }
 
         float revZ = VisBuffer64.unpackRevZ(centerVis);
-        int primId = VisBuffer64.unpackPrimId(centerVis);
-        int streamType = PrimId.streamType(primId);
+        long payload40 = VisBuffer64.unpackPayload40(centerVis);
+        int streamType = PrimId.streamType40(payload40);
         return switch (streamType) {
-            case PrimId.STREAM_STATIC_VOXEL_8B -> analyzeStream0Voxel(snapshot, x, y, centerVis, revZ, primId, neighbors);
-            case PrimId.STREAM_STATIC_GENERAL_80B -> analyzeStream1General(snapshot, x, y, centerVis, revZ, primId, neighbors);
-            case PrimId.STREAM_DYNAMIC_GENERAL_80B -> analyzeStream2Dynamic(snapshot, x, y, centerVis, revZ, primId, neighbors);
+            case PrimId.STREAM_STATIC_VOXEL_8B -> analyzeStream0Voxel(snapshot, x, y, centerVis, revZ, payload40, neighbors);
+            case PrimId.STREAM_STATIC_GENERAL_80B -> analyzeStream1General(snapshot, x, y, centerVis, revZ, payload40, neighbors);
+            case PrimId.STREAM_DYNAMIC_GENERAL_80B -> analyzeStream2Dynamic(snapshot, x, y, centerVis, revZ, payload40, neighbors);
             default -> PixelXRayReport.error(
-                    "INVALID_STREAM_TYPE", "Reserved streamType=" + streamType + " in primId=0x"
-                            + Integer.toHexString(primId), x, y, w, h);
+                    "INVALID_STREAM_TYPE", "Reserved streamType=" + streamType + " in payload40=0x"
+                            + Long.toHexString(payload40), x, y, w, h);
         };
     }
 
     private static PixelXRayReport analyzeStream0Voxel(
-            PixelXRaySnapshot snap, int x, int y, long centerVis, float revZ, int primId,
+            PixelXRaySnapshot snap, int x, int y, long centerVis, float revZ, long payload40,
             List<PixelXRayReport.NeighborSample> neighbors) {
-        int ownerSlot = PrimId.ownerSlot(primId);
-        int localIdx = PrimId.localIndex(primId);
+        int ownerSlot = PrimId.ownerSlot40(payload40);
+        int localIdx = PrimId.localIndex40(payload40);
         PixelXRaySnapshot.SectionMetaInfo meta = snap.sectionMeta(ownerSlot);
         QuadData q = snap.voxelQuad(ownerSlot, localIdx);
         if (meta == null || q == null) {
             return partialMissingSliceReport(
                     "Missing SectionMeta/QuadData for Stream 0 ownerSlot=" + ownerSlot + " localIdx=" + localIdx,
-                    x, y, snap, centerVis, revZ, primId, PrimId.STREAM_STATIC_VOXEL_8B, ownerSlot, localIdx, neighbors);
+                    x, y, snap, centerVis, revZ, payload40, PrimId.STREAM_STATIC_VOXEL_8B, ownerSlot, localIdx, neighbors);
         }
 
         GpuScreenHomographyMath.PlaneBasis basis = GpuScreenHomographyMath.buildPlaneBasis(q.direction());
@@ -189,14 +189,14 @@ public final class PixelXRayAnalyzer {
             biomeArgb = palette[q.biomeColorIdx()];
         }
 
-        String md = buildMarkdown("STREAM_0_VOXEL", x, y, revZ, primId, ownerSlot, localIdx,
+        String md = buildMarkdown("STREAM_0_VOXEL", x, y, revZ, payload40, ownerSlot, localIdx,
                 meta.secX(), meta.secY(), meta.secZ(), worldX, worldY, worldZ,
                 solved.u(), solved.v(), texU, texV, q.materialId(), tierInfo, light[0], light[1],
                 0, 0, CutoutAlphaMaskLayout.MaskClassification.OPAQUE, -1, -1);
 
         return new PixelXRayReport(
                 true, "", "", x, y, x >> 5, y >> 5, snap.viewportWidth(), snap.viewportHeight(),
-                false, centerVis, revZ, primId, PrimId.STREAM_STATIC_VOXEL_8B, ownerSlot, localIdx,
+                false, centerVis, revZ, payload40, PrimId.STREAM_STATIC_VOXEL_8B, ownerSlot, localIdx,
                 meta.secX(), meta.secY(), meta.secZ(), worldX, worldY, worldZ,
                 solved.u(), solved.v(), texU, texV, solved.duDx(), solved.dvDx(), solved.duDy(), solved.dvDy(),
                 q.materialId(), varIdx, mat != null ? mat.tintType() : 0, biomeArgb,
@@ -206,16 +206,16 @@ public final class PixelXRayAnalyzer {
     }
 
     private static PixelXRayReport analyzeStream1General(
-            PixelXRaySnapshot snap, int x, int y, long centerVis, float revZ, int primId,
+            PixelXRaySnapshot snap, int x, int y, long centerVis, float revZ, long payload40,
             List<PixelXRayReport.NeighborSample> neighbors) {
-        int ownerSlot = PrimId.ownerSlot(primId);
-        int localIdx = PrimId.localIndex(primId);
+        int ownerSlot = PrimId.ownerSlot40(payload40);
+        int localIdx = PrimId.localIndex40(payload40);
         PixelXRaySnapshot.SectionMetaInfo meta = snap.sectionMeta(ownerSlot);
         PixelXRaySnapshot.GeneralQuadInfo gq = snap.staticGeneralQuad(ownerSlot, localIdx);
         if (meta == null || gq == null) {
             return partialMissingSliceReport(
                     "Missing SectionMeta/GeneralQuad for Stream 1 ownerSlot=" + ownerSlot + " localIdx=" + localIdx,
-                    x, y, snap, centerVis, revZ, primId, PrimId.STREAM_STATIC_GENERAL_80B, ownerSlot, localIdx, neighbors);
+                    x, y, snap, centerVis, revZ, payload40, PrimId.STREAM_STATIC_GENERAL_80B, ownerSlot, localIdx, neighbors);
         }
         float secOx = (meta.secX() - snap.camSecX()) * 16.0f - snap.camFracX();
         float secOy = (meta.secY() - snap.camSecY()) * 16.0f - snap.camFracY();
@@ -271,14 +271,14 @@ public final class PixelXRayAnalyzer {
             light = new int[]{gq.packedLight() & 0xFF, (gq.packedLight() >>> 8) & 0xFF};
         }
 
-        String md = buildMarkdown("STREAM_1_STATIC_GENERAL", x, y, revZ, primId, ownerSlot, localIdx,
+        String md = buildMarkdown("STREAM_1_STATIC_GENERAL", x, y, revZ, payload40, ownerSlot, localIdx,
                 meta.secX(), meta.secY(), meta.secZ(), worldX, worldY, worldZ,
                 solved.u(), solved.v(), texU, texV, matId, tierInfo, light[0], light[1],
                 renderLayer, lodProfileId, maskSample.classification(), maskSample.tx(), maskSample.ty());
 
         return new PixelXRayReport(
                 true, "", "", x, y, x >> 5, y >> 5, snap.viewportWidth(), snap.viewportHeight(),
-                false, centerVis, revZ, primId, PrimId.STREAM_STATIC_GENERAL_80B, ownerSlot, localIdx,
+                false, centerVis, revZ, payload40, PrimId.STREAM_STATIC_GENERAL_80B, ownerSlot, localIdx,
                 meta.secX(), meta.secY(), meta.secZ(), worldX, worldY, worldZ,
                 solved.u(), solved.v(), texU, texV, solved.duDx(), solved.dvDx(), solved.duDy(), solved.dvDy(),
                 matId, -1, mat != null ? mat.tintType() : 0, gq.packedColor(),
@@ -288,14 +288,14 @@ public final class PixelXRayAnalyzer {
     }
 
     private static PixelXRayReport analyzeStream2Dynamic(
-            PixelXRaySnapshot snap, int x, int y, long centerVis, float revZ, int primId,
+            PixelXRaySnapshot snap, int x, int y, long centerVis, float revZ, long payload40,
             List<PixelXRayReport.NeighborSample> neighbors) {
-        int dynIdx = PrimId.dynamicIndex(primId);
+        int dynIdx = PrimId.dynamicIndex40(payload40);
         PixelXRaySnapshot.GeneralQuadInfo gq = snap.dynamicQuad(dynIdx);
         if (gq == null) {
             return partialMissingSliceReport(
                     "Missing DynamicQuad for Stream 2 dynamicIndex=" + dynIdx,
-                    x, y, snap, centerVis, revZ, primId, PrimId.STREAM_DYNAMIC_GENERAL_80B, -1, dynIdx, neighbors);
+                    x, y, snap, centerVis, revZ, payload40, PrimId.STREAM_DYNAMIC_GENERAL_80B, -1, dynIdx, neighbors);
         }
         GpuScreenHomographyMath.InvHomography invH = GpuScreenHomographyMath.computeInvScreenHomography(
                 gq.ox(), gq.oy(), gq.oz(), gq.ux(), gq.uy(), gq.uz(), gq.vx(), gq.vy(), gq.vz(),
@@ -320,14 +320,14 @@ public final class PixelXRayAnalyzer {
         int skyLight = (gq.packedLight() >>> 8) & 0xFF;
         String tierInfo = "TIER_B(bindlessSlot=" + bindlessSlot + ")";
 
-        String md = buildMarkdown("STREAM_2_DYNAMIC", x, y, revZ, primId, -1, dynIdx,
+        String md = buildMarkdown("STREAM_2_DYNAMIC", x, y, revZ, payload40, -1, dynIdx,
                 0, 0, 0, worldX, worldY, worldZ,
                 solved.u(), solved.v(), texU, texV, -1, tierInfo, blockLight, skyLight,
                 renderLayer, 0, CutoutAlphaMaskLayout.MaskClassification.INDETERMINATE, -1, -1);
 
         return new PixelXRayReport(
                 true, "", "", x, y, x >> 5, y >> 5, snap.viewportWidth(), snap.viewportHeight(),
-                false, centerVis, revZ, primId, PrimId.STREAM_DYNAMIC_GENERAL_80B, -1, dynIdx,
+                false, centerVis, revZ, payload40, PrimId.STREAM_DYNAMIC_GENERAL_80B, -1, dynIdx,
                 0, 0, 0, worldX, worldY, worldZ,
                 solved.u(), solved.v(), texU, texV, solved.duDx(), solved.dvDx(), solved.duDy(), solved.dvDy(),
                 -1, -1, 0, gq.packedColor(), blockLight, skyLight, renderLayer, 0, 0, -1, -1,
@@ -337,12 +337,12 @@ public final class PixelXRayAnalyzer {
 
     private static PixelXRayReport partialMissingSliceReport(
             String msg, int x, int y, PixelXRaySnapshot snap,
-            long centerVis, float revZ, int primId, int streamType, int ownerSlot, int idx,
+            long centerVis, float revZ, long payload40, int streamType, int ownerSlot, int idx,
             List<PixelXRayReport.NeighborSample> neighbors) {
         return new PixelXRayReport(
                 false, "ARENA_SLICE_MISSING", msg,
                 x, y, x >> 5, y >> 5, snap.viewportWidth(), snap.viewportHeight(),
-                false, centerVis, revZ, primId, streamType, ownerSlot, idx,
+                false, centerVis, revZ, payload40, streamType, ownerSlot, idx,
                 0, 0, 0, 0.0, 0.0, 0.0,
                 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f,
                 -1, -1, 0, 0, 0, 0, 0, 0, 0, -1, -1,
@@ -368,12 +368,12 @@ public final class PixelXRayAnalyzer {
             for (int dx = -1; dx <= 1; dx++) {
                 long packed = win[(dy + 1) * 3 + (dx + 1)];
                 boolean sky = VisBuffer64.isSkyVis(packed);
-                int pid = sky ? PrimId.EMPTY_PRIM_ID : VisBuffer64.unpackPrimId(packed);
-                int st = sky ? PrimId.STREAM_RESERVED : PrimId.streamType(pid);
+                long pid = sky ? PrimId.EMPTY_VIS_PAYLOAD_40 : VisBuffer64.unpackPayload40(packed);
+                int st = sky ? PrimId.STREAM_RESERVED : PrimId.streamType40(pid);
                 int slot = (st == PrimId.STREAM_STATIC_VOXEL_8B || st == PrimId.STREAM_STATIC_GENERAL_80B)
-                        ? PrimId.ownerSlot(pid) : -1;
+                        ? PrimId.ownerSlot40(pid) : -1;
                 int idx = sky ? -1 : (st == PrimId.STREAM_DYNAMIC_GENERAL_80B
-                        ? PrimId.dynamicIndex(pid) : PrimId.localIndex(pid));
+                        ? PrimId.dynamicIndex40(pid) : PrimId.localIndex40(pid));
                 out.add(new PixelXRayReport.NeighborSample(
                         dx, dy, sky, sky ? 0.0f : VisBuffer64.unpackRevZ(packed), pid, st, slot, idx));
             }
@@ -392,20 +392,20 @@ public final class PixelXRayAnalyzer {
     }
 
     private static String buildMarkdown(
-            String streamName, int x, int y, float revZ, int primId, int ownerSlot, int idx,
+            String streamName, int x, int y, float revZ, long payload40, int ownerSlot, int idx,
             int secX, int secY, int secZ, double wx, double wy, double wz,
             float pu, float pv, float tu, float tv, int matId, String tierInfo,
             int blockLight, int skyLight, int renderLayer, int lodProfileId,
             CutoutAlphaMaskLayout.MaskClassification maskClass, int maskTx, int maskTy) {
         return String.format(Locale.ROOT, """
                 ### Pixel X-Ray (%d, %d) Tile (%d, %d)
-                - **Stream**: `%s` | `primId=0x%08X` | `ownerSlot=%d` | `index=%d` | `revZ=%.6f`
+                - **Stream**: `%s` | `payload40=0x%010X` | `ownerSlot=%d` | `index=%d` | `revZ=%.6f`
                 - **World**: `(%.3f, %.3f, %.3f)` | Section `(%d, %d, %d)`
                 - **UV**: plane=`(%.4f, %.4f)` tex=`(%.4f, %.4f)`
                 - **Material**: `matId=%d` | `%s` | `layer=%d` | `lodProfile=%d`
                 - **Light**: `block=%d`, `sky=%d` | **CutoutMask**: `%s` cell=`(%d, %d)`
                 """,
-                x, y, x >> 5, y >> 5, streamName, primId, ownerSlot, idx, revZ,
+                x, y, x >> 5, y >> 5, streamName, payload40, ownerSlot, idx, revZ,
                 wx, wy, wz, secX, secY, secZ, pu, pv, tu, tv, matId, tierInfo,
                 renderLayer, lodProfileId, blockLight, skyLight, maskClass, maskTx, maskTy);
     }

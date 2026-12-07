@@ -15,7 +15,7 @@ import common.frame_bindings;
 [[vk::binding(3, 1)]] RWStructuredBuffer<uint> uSetupCountBuf;
 [[vk::binding(4, 1)]] RWStructuredBuffer<uint4> uIndirectArgs;
 [[vk::binding(5, 1)]] RWStructuredBuffer<uint> uTileTotalCounts;
-[[vk::binding(6, 1)]] RWStructuredBuffer<uint> uOccludedQuads;
+[[vk::binding(6, 1)]] RWStructuredBuffer<uint2> uOccludedQuads;
 
 [shader("compute")]
 [numthreads(kClearLocalX, 1, 1)]
@@ -54,7 +54,7 @@ void clearMain(uint3 tid : SV_DispatchThreadID)
 
     if (idx == 0u)
     {
-        uOccludedQuads[0] = 0u;
+        uOccludedQuads[0] = uint2(0u, 0u);
     }
 
     let indirectCount = 6u + frame.hiZParams.y;

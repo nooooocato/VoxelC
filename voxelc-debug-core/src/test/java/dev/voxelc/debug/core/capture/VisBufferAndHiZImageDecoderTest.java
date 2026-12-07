@@ -45,10 +45,10 @@ final class VisBufferAndHiZImageDecoderTest {
         byte[] visBytes = new byte[Math.toIntExact(sizing.visBufferBytes())];
         ByteBuffer vb = ByteBuffer.wrap(visBytes).order(ByteOrder.LITTLE_ENDIAN);
         vb.putLong(VisBuffer64.tileSubblockIndex(0, 0, width) * 8, VisBuffer64.EMPTY_VIS_ENTRY);
-        vb.putLong(VisBuffer64.tileSubblockIndex(1, 0, width) * 8, VisBuffer64.pack(0.8f, PrimId.packStaticVoxel(2, 7)));
-        vb.putLong(VisBuffer64.tileSubblockIndex(2, 0, width) * 8, VisBuffer64.pack(0.3f, PrimId.packStaticGeneral(5, 19)));
+        vb.putLong(VisBuffer64.tileSubblockIndex(1, 0, width) * 8, VisBuffer64.pack(0.8f, PrimId.packStaticVoxel40(2, 7)));
+        vb.putLong(VisBuffer64.tileSubblockIndex(2, 0, width) * 8, VisBuffer64.pack(0.3f, PrimId.packStaticGeneral40(5, 19)));
         vb.putLong(VisBuffer64.tileSubblockIndex(3, 0, width) * 8,
-                VisBuffer64.packBits(Float.floatToRawIntBits(Float.NaN), PrimId.packDynamic(3)));
+                VisBuffer64.packBits(0x00FF_FFFF, PrimId.packDynamic40(3)));
 
         // Build Hi-Z multi-mip bytes
         long hiZTotalBytes = FrameCaptureCommandSink.computeMipChainBytes(width, height, hiZMips, Float.BYTES);

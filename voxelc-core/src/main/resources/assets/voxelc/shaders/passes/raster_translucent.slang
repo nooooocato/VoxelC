@@ -47,7 +47,11 @@ bool isQuadInFrontOnTie(uint aQuadIdx, uint bQuadIdx)
     {
         return false;
     }
-    return uRasterQuads[aQuadIdx].primId > uRasterQuads[bQuadIdx].primId;
+    let aKey = (uint64_t(unpackRasterPayloadHi8(uRasterQuads[aQuadIdx])) << 32ULL)
+        | uint64_t(uRasterQuads[aQuadIdx].primId);
+    let bKey = (uint64_t(unpackRasterPayloadHi8(uRasterQuads[bQuadIdx])) << 32ULL)
+        | uint64_t(uRasterQuads[bQuadIdx].primId);
+    return aKey > bKey;
 }
 
 void insertKBufferLayer(uint halfIdx, float fragDepth, uint quadIdx)
@@ -84,12 +88,12 @@ float4 shadeKBufferQuad(
     uint2 pixelCoord,
     out bool isDynamicOut)
 {
-    let primId = uRasterQuads[quadIdx].primId;
+    let payload40 = unpackRasterPayload40(uRasterQuads[quadIdx]);
     let invH0 = uRasterQuads[quadIdx].invH_row0;
     let invH1 = uRasterQuads[quadIdx].invH_row1;
     let invH2 = uRasterQuads[quadIdx].invH_row2;
 
-    let resolved = resolveGeneralQuadForPrim(primId, NoChainStretchPolicy());
+    let resolved = resolveGeneralQuadForPrim(payload40, NoChainStretchPolicy());
     let gq = resolved.gq;
     isDynamicOut = resolved.isDynamic;
 
@@ -103,7 +107,7 @@ float4 shadeKBufferQuad(
     {
         let uvC = clamp(uv, float2(0.0, 0.0), float2(1.0, 1.0));
         return evalGeneralQuadDebugColor(
-            mode, gq, primId, g_KDepth[layerSlot][quarterIdx], uvC, duvDx, duvDy, resolved.isDynamic, true);
+            mode, gq, payload40, g_KDepth[layerSlot][quarterIdx], uvC, duvDx, duvDy, resolved.isDynamic, true);
     }
 
     let cutoffMode = getGeneralAlphaCutoffMode(gq);
@@ -274,7 +278,8 @@ void rasterTranslucentMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
                 continue;
             }
             let batchQuadIdx = g_TransBatchQuadIdx[q];
-            let alphaMeta = resolveTranslucentAlphaMetaWarp(g_TransBatch[q].primId);
+            let batchPayload40 = unpackRasterPayload40(g_TransBatch[q]);
+            let alphaMeta = resolveTranslucentAlphaMetaWarp(batchPayload40);
             let pruneAlpha = isTranslucentAlphaPruneRequired(alphaMeta);
             while (sbMask != 0u)
             {
@@ -310,7 +315,7 @@ void rasterTranslucentMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
                                 let hasAlphaSpan = alphaSpan.x > 1.0 || alphaSpan.y > 1.0;
                                 let alphaUv = hasAlphaSpan ? frac(uv * alphaSpan) : uv;
                                 let alpha = sampleTranslucentAlpha(
-                                    g_TransBatch[q].primId, alphaMeta, alphaUv, duvDx * alphaSpan, duvDy * alphaSpan,
+                                    batchPayload40, alphaMeta, alphaUv, duvDx * alphaSpan, duvDy * alphaSpan,
                                     BindlessAlbedoSampler<TieredBindlessMode>(alphaMeta.texHandle, alphaMeta.animSlot));
                                 passAlpha = alpha >= alphaMeta.effectiveMinAlpha;
                             }

@@ -90,14 +90,14 @@ final class ShaderStaticMetricsReportTest {
             Map.entry("TILE_PREFIX_SUM", new PassBudget(1300, 95, 76)),
             Map.entry("TILE_SCATTER", new PassBudget(520, 28, 76)),
             Map.entry("RASTER_LARRABEE", new PassBudget(1500, 80, 76)),
-            Map.entry("RASTER_LARRABEE_CUTOUT", new PassBudget(2820, 160, 96)),
+            Map.entry("RASTER_LARRABEE_CUTOUT", new PassBudget(2900, 160, 96)),
             Map.entry("HIZ_BUILD", new PassBudget(1900, 100, 76)),
             Map.entry("SEED_VANILLA_SOLID", new PassBudget(300, 15, 32)),
             Map.entry("BLIT_VOXEL", new PassBudget(3500, 150, 76)),
             Map.entry("ENV_SKY_CLOUDS", new PassBudget(2200, 120, 64)),
             Map.entry("BLIT_GENERAL", new PassBudget(6797, 450, 76)),
             Map.entry("DEBUG_BLIT", new PassBudget(3200, 150, 76)),
-            Map.entry("RASTER_TRANSLUCENT", new PassBudget(5980, 353, 94)),
+            Map.entry("RASTER_TRANSLUCENT", new PassBudget(6100, 353, 94)),
             Map.entry("HAND_FAST_SETUP", new PassBudget(2400, 150, 76)),
             Map.entry("HAND_FAST_RASTER", new PassBudget(2600, 160, 76)));
 

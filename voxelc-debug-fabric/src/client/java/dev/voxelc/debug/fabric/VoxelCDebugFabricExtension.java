@@ -30,7 +30,9 @@ public final class VoxelCDebugFabricExtension implements VoxelCDebugExtension {
                 context.terrainCoordinator(),
                 context.shaderManager(),
                 context.framePipeline(),
-                context.hostClientPort());
+                context.hostClientPort(),
+                context.crosshairInspector(),
+                context.resourcePackAssets());
         context.framePipeline().setElapsedSecondsFilter(
                 live -> this.automationController.puppetController().poseLockState()
                         .resolveElapsedSeconds((float) live));

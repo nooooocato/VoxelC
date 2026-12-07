@@ -124,6 +124,11 @@ public final class ClientCaptureService {
         return goldenStore;
     }
 
+    /** Returns the live {@link FrameCaptureCoordinator}, or {@code null} before GPU initialization. */
+    public FrameCaptureCoordinator captureCoordinator() {
+        return captureCoordinator;
+    }
+
     /** Dispatches either a pass capture or a dual-oracle comparison from {@code /api/capture/run}. */
     public CompletableFuture<String> handleCaptureRun(JsonObject req) {
         String mode = req.has("mode") ? req.get("mode").getAsString() : "capture";

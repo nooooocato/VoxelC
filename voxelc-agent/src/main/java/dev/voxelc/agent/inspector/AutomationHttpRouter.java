@@ -74,6 +74,18 @@ final class AutomationHttpRouter {
                 handleAsyncPost(ex, method, AutomationHostBridge.ACTION_ROLLBACK, DEFAULT_AUTOMATION_TIMEOUT_MS);
                 yield true;
             }
+            case "/api/capture/run" -> {
+                handleAsyncPost(ex, method, AutomationHostBridge.ACTION_CAPTURE_RUN, 60_000L);
+                yield true;
+            }
+            case "/api/capture/repro" -> {
+                handleAsyncPost(ex, method, AutomationHostBridge.ACTION_CAPTURE_REPRO, 60_000L);
+                yield true;
+            }
+            case "/api/inspect/pixel" -> {
+                handleAsyncPost(ex, method, AutomationHostBridge.ACTION_INSPECT_PIXEL, DEFAULT_AUTOMATION_TIMEOUT_MS);
+                yield true;
+            }
             default -> false;
         };
     }

@@ -49,6 +49,9 @@ class WebInspectorAutomationRoutesTest {
                 if (ACTION_SCENARIO.equals(action)) {
                     return CompletableFuture.completedFuture("{\"ok\":true,\"scenarios\":[\"overworld_noon\"]}");
                 }
+                if (ACTION_INSPECT_PIXEL.equals(action)) {
+                    return CompletableFuture.completedFuture("{\"ok\":true,\"pixelX\":640,\"pixelY\":360}");
+                }
                 return CompletableFuture.completedFuture("{\"ok\":false}");
             }
         });
@@ -85,6 +88,14 @@ class WebInspectorAutomationRoutesTest {
                     HttpResponse.BodyHandlers.ofString());
             assertEquals(200, scenarioResp.statusCode());
             assertTrue(scenarioResp.body().contains("\"overworld_noon\""));
+
+            HttpResponse<String> xrayResp = client.send(
+                    HttpRequest.newBuilder(URI.create(base + "/api/inspect/pixel"))
+                            .POST(HttpRequest.BodyPublishers.ofString("{\"x\":640,\"y\":360}"))
+                            .build(),
+                    HttpResponse.BodyHandlers.ofString());
+            assertEquals(200, xrayResp.statusCode());
+            assertTrue(xrayResp.body().contains("\"pixelX\":640"));
         }
     }
 }

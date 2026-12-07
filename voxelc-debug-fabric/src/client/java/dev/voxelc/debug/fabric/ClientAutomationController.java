@@ -2,13 +2,16 @@ package dev.voxelc.debug.fabric;
 
 import com.google.gson.JsonObject;
 import dev.voxelc.adapter.control.VoxelCControlController;
+import dev.voxelc.adapter.debug.CrosshairRenderInspector;
 import dev.voxelc.adapter.render.ClientFramePipeline;
 import dev.voxelc.adapter.render.FrameContext;
 import dev.voxelc.adapter.render.ShaderPipelineManager;
 import dev.voxelc.adapter.render.ShaderReloadPrecheck;
+import dev.voxelc.adapter.world.ResourcePackAssetContext;
 import dev.voxelc.adapter.world.TerrainCoordinator;
 import dev.voxelc.api.automation.AutomationHostBridge;
 import dev.voxelc.api.host.HostClientPort;
+import dev.voxelc.debug.fabric.xray.ClientPixelXRayService;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.renderer.chunk.SectionRenderDispatcher;
@@ -48,6 +51,7 @@ public final class ClientAutomationController implements AutomationHostBridge, A
     private final TickTraceRecorder traceRecorder;
     private final TickTracePlayer tracePlayer;
     private final ClientCaptureService captureService;
+    private final ClientPixelXRayService pixelXRayService;
     private final AutomationActionDispatcher actionDispatcher;
 
     private IntegratedServer lastStabilizedAutoTestServer;
@@ -72,6 +76,20 @@ public final class ClientAutomationController implements AutomationHostBridge, A
             ShaderPipelineManager shaderManager,
             ClientFramePipeline framePipeline,
             HostClientPort hostClientPort) {
+        this(bootConfig, gameDir, controlController, terrainCoordinator,
+                shaderManager, framePipeline, hostClientPort, null, null);
+    }
+
+    public ClientAutomationController(
+            AutomationBootConfig bootConfig,
+            Path gameDir,
+            VoxelCControlController controlController,
+            TerrainCoordinator terrainCoordinator,
+            ShaderPipelineManager shaderManager,
+            ClientFramePipeline framePipeline,
+            HostClientPort hostClientPort,
+            CrosshairRenderInspector crosshairInspector,
+            ResourcePackAssetContext resourcePackAssets) {
         this.bootConfig = Objects.requireNonNull(bootConfig, "bootConfig");
         this.controlController = Objects.requireNonNull(controlController, "controlController");
         this.terrainCoordinator = Objects.requireNonNull(terrainCoordinator, "terrainCoordinator");
@@ -112,6 +130,8 @@ public final class ClientAutomationController implements AutomationHostBridge, A
         });
         this.captureService = new ClientCaptureService(
                 gameDir, this.controlController, this.framePipeline, this.steadyCoordinator, this.vvlTracker);
+        this.pixelXRayService = new ClientPixelXRayService(
+                this.framePipeline, this.captureService::captureCoordinator, crosshairInspector, resourcePackAssets);
         this.actionDispatcher = new AutomationActionDispatcher(this);
     }
 
@@ -143,6 +163,11 @@ public final class ClientAutomationController implements AutomationHostBridge, A
     /** @return cold-path capture and visual diff service. */
     public ClientCaptureService captureService() {
         return captureService;
+    }
+
+    /** @return zero-intrusion arbitrary-pixel X-ray inspection service. */
+    public ClientPixelXRayService pixelXRayService() {
+        return pixelXRayService;
     }
 
     /** @return persistent scene bookmark store. */

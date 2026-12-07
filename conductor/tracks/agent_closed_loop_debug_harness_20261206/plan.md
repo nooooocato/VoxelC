@@ -60,7 +60,7 @@
 - [x] Task: Phase Verification & Checkpoint (Refer to `conductor/workflow.md`) d81bf34
   - [x] 运行 `./gradlew repoAtlas build gpuSmoke`、8 模块 `npx jscpd < 3%` 与正式发布 `voxelc.jar` 纯净度核查
 
-## Phase 4: 零侵入任意像素 / Tile 全链路 X 光探针（`/api/inspect/pixel`）
+## Phase 4: 零侵入任意像素 / Tile 全链路 X 光探针（`/api/inspect/pixel`） [checkpoint: 2c04700]
 *Goal: 在 `voxelc-debug-core` 与 `voxelc-debug-fabric`（复用 `voxelc-adapter` `CrosshairRenderInspector` 公共格式化底座）落地统一左上角 `(0, 0)` 坐标的任意屏幕像素 GPU 正向解包（含 GPU 同公式 UV 反算）+ 长距离 CPU `ModelBlockRenderer` 射线对账 + Phase 1/2 逆向追凶器。*
 
 - [x] Task: 实现任意屏幕像素 GPU 正向解包、GPU-CPU UV 数值对齐与长距离 CPU 射线对账 8e3dc8b
@@ -69,13 +69,13 @@
 - [x] Task: 实现 Phase 1/2 感知的“漏像素 / 误剔除”逆向因果追凶器（`MissingGeometryTracer`） 7447d63
   - [x] 编写失败单测（`MissingGeometryTracerTest`）：构造 (a) Section 未驻留 Arena、(b) 落入 `OCCLUDED_LIST` 被 Hi-Z 剔除、(c) Phase 1/2 Setup 未写入目标 `32x32` Tile `TILE_QUAD_INDICES`、(d) 进入半透明桶或因 `CutoutAlphaMask` `bit=0` 丢弃共 4 类故障，断言追凶报告精准命中对应断案结论
   - [x] 实现 `MissingGeometryTracer` 并整合进 `/api/inspect/pixel` 结构化 JSON 与精简因果 Markdown 报告
-- [~] Task: Phase Verification & Checkpoint (Refer to `conductor/workflow.md`)
+- [x] Task: Phase Verification & Checkpoint (Refer to `conductor/workflow.md`) 2c04700
   - [x] 运行 `./gradlew build` 与 8 模块 `npx jscpd` 重复率检查（确保 `< 3%`）
 
 ## Phase 5: 智能裁剪/脱敏 `.voxelc-repro` 无头复现包、Web Inspector 路由、开箱即用 `VoxelCDebugCli` 与项目调试 Skill
 *Goal: 在 `voxelc-debug-core` + `voxelc-debug-fabric` 打通 2 秒级 `gpuSmoke` 确定性无头复现包导出与回放，挂载放开超时/体积限制的异步 Web Inspector 路由，交付具备 `wait-ready`/`restart`/`shutdown`/`scenario`/VVL 断言/Java 脏检测的一行命令 `tools/VoxelCDebugCli.java` 与 `.agents/skills/voxelc-render-debug/SKILL.md`，完成真机全链路验收。*
 
-- [ ] Task: 实现 `.voxelc-repro` 紧凑重映射打包器（`SCRUBBED_CI` 主路径 + 安全 `LOCAL_EXACT` 可选路径）与 `HeadlessReproRunner`
+- [~] Task: 实现 `.voxelc-repro` 紧凑重映射打包器（`SCRUBBED_CI` 主路径 + 安全 `LOCAL_EXACT` 可选路径）与 `HeadlessReproRunner`
   - [ ] 编写失败单测与 `@Tag("gpu")` 集成测试（`ReproBundlePackagerAndScrubberTest`、`HeadlessReproRunnerGpuTest`）：验证活跃 `ownerSlot` / 材质 / 变体 / 掩码紧凑重映射索引一致性、Hi-Z 初始态确定性（`hiZMode=0` 或 2 帧预热/快照）、`SCRUBBED_CI` 100% 擦除专有纹素并保留 1-bit `CutoutAlphaMask` 与半透明 alpha、禁止对非 `TRANSFER_SRC` Renderpearl 贴图做非法直拷、并在真 GPU + VVL 下 `< 2s` 完成无头回放与断言
   - [ ] 在 `dev.voxelc.debug.core.repro` 与 `dev.voxelc.debug.fabric` 实现 `ReproBundleWriter`、`ProprietaryTextureScrubber`、`SafeLocalTextureExporter`（CPU 资产/采样中转）与 `HeadlessReproRunner`
 - [ ] Task: 模块化挂载异步 `WebInspectorServer` 自动化路由并实现开箱即用 CLI `tools/VoxelCDebugCli.java`

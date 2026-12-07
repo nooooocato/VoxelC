@@ -1,8 +1,8 @@
 {
   "track_id": "agent_closed_loop_debug_harness_20261206",
   "type": "feature",
-  "status": "new",
+  "status": "completed",
   "created_at": "2026-12-06T20:07:30+08:00",
-  "updated_at": "2026-12-06T21:22:00+08:00",
+  "updated_at": "2026-12-07T16:00:00+08:00",
   "description": "Priority 0 Out-of-the-Box AI-Native Closed-Loop Rendering Debug & Headless Reproduction Harness: unobtrusive zero-focus/zero-mouse-grab/muted background client with auto-created voxelc_autotest world, instance.json discovery, VVL error capture & stale-Java detection; unified -Dvoxelc.shaderDir live hot-reload awaiting PSO swap + ISA refresh; JSON-bridged AutomationHostBridge SPI; IntegratedServer level-4 puppet with full-state UndoSnapshotJournal & 5-station Render Testbench; dual-baseline 2x2 + 8x-crop Visual/Depth Diff Oracle; RuntimeResourceStateTracker-safe N+3 async World+Hand pass capture (with Phase 1/2 split sampling); GPU-parity UV Pixel X-Ray; EULA-safe .voxelc-repro gpuSmoke replay; VoxelCDebugCli; and .agents/skills/voxelc-render-debug/SKILL.md."
 }

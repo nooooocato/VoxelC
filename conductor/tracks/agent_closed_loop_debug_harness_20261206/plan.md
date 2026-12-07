@@ -72,7 +72,7 @@
 - [x] Task: Phase Verification & Checkpoint (Refer to `conductor/workflow.md`) 2c04700
   - [x] 运行 `./gradlew build` 与 8 模块 `npx jscpd` 重复率检查（确保 `< 3%`）
 
-## Phase 5: 智能裁剪/脱敏 `.voxelc-repro` 无头复现包、Web Inspector 路由、开箱即用 `VoxelCDebugCli` 与项目调试 Skill
+## Phase 5: 智能裁剪/脱敏 `.voxelc-repro` 无头复现包、Web Inspector 路由、开箱即用 `VoxelCDebugCli` 与项目调试 Skill [checkpoint: fb94602]
 *Goal: 在 `voxelc-debug-core` + `voxelc-debug-fabric` 打通 2 秒级 `gpuSmoke` 确定性无头复现包导出与回放，挂载放开超时/体积限制的异步 Web Inspector 路由，交付具备 `wait-ready`/`restart`/`shutdown`/`scenario`/VVL 断言/Java 脏检测的一行命令 `tools/VoxelCDebugCli.java` 与 `.agents/skills/voxelc-render-debug/SKILL.md`，完成真机全链路验收。*
 
 - [x] Task: 实现 `.voxelc-repro` 紧凑重映射打包器（`SCRUBBED_CI` 主路径 + 安全 `LOCAL_EXACT` 可选路径）与 `HeadlessReproRunner` bf8a5c6
@@ -84,4 +84,5 @@
 - [x] Task: 交付项目调试 Skill、更新 `.gitignore` 与极简 `AGENTS.md` 入口，完成全量门禁与真机无人值守闭环验收 bdb8f0f
   - [x] 创建 `.agents/skills/voxelc-render-debug/SKILL.md`（封装完整排障 SOP、多情景矩阵与 CLI 速查），在 `AGENTS.md` 仅增补 ~5 行触发入口与 dev-only 双模块说明，并更新 `.gitignore`（忽略 `build/reports/agent-captures/`、`build/repro-bundles/`、`voxelc-adapter/run/voxelc-automation/`）
   - [x] 运行 `./gradlew repoAtlas`、`./gradlew build`、8 模块 `npx jscpd < 3%`、`./gradlew gpuSmoke`，以及实机无人值守全链路演练（后台拉起 `runClientVvl -Dvoxelc.automation=true` 自动建进 `voxelc_autotest` 且不抢焦点/不锁鼠标/静音 → `VoxelCDebugCli wait-ready` → 生成 5 展台靶场 + 切换水下/群系/雨雪/维度情景 → 改 `.slang` 秒级热重载验证 ISA 刷新 + VVL 0 错 → Vanilla & Golden `2x2` + `8x` 特写 Diff → `STAGE_STRIP` 跨 World+Hand 抓帧 → `xray` 精确 UV 断案 → 导出 `.voxelc-repro` 无头 `< 2s` 回放 → `rollback` 还原 → `shutdown` 优雅退出）
-- [~] Task: Phase Verification & Checkpoint (Refer to `conductor/workflow.md`)
+- [x] Task: 实机反馈加固与面向多模态 LLM 的 Agent 友好增强（全阶段零拷贝多样本 `profile-passes`、9 种 `DebugView` 导出、红绿有符号 Diff + 坐标标尺总览 + 三联 `8x` 切片、自动 Top-2 X-Ray、`--roi`/离线 `crop`、`diagnose`、Vanilla `UNCOMPILED` 收敛守卫、FIFO 并发互斥与 SDL3 窗口自动恢复） abbe788
+- [x] Task: Phase Verification & Checkpoint (Refer to `conductor/workflow.md`) fb94602

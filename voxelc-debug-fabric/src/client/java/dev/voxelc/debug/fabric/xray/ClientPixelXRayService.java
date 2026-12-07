@@ -112,13 +112,16 @@ public final class ClientPixelXRayService {
         float fallbackFracY = (float) (cam.camPosY() - fallbackSecY * 16.0);
         float fallbackFracZ = (float) (cam.camPosZ() - fallbackSecZ * 16.0);
 
+        // Convert top-left screen pixel Y (0=top, h-1=bottom) to VoxelC/Renderpearl bottom-up GPU row
+        int gpuY = h - 1 - y;
+
         CompletableFuture<CpuPixelRaycastReconciler.CpuRaycastHit> cpuFuture = runCpuRaycastAsync(
-                fallbackVpMat, cam.camPosX(), cam.camPosY(), cam.camPosZ(), w, h, x, y, maxDist);
+                fallbackVpMat, cam.camPosX(), cam.camPosY(), cam.camPosZ(), w, h, x, gpuY, maxDist);
 
         FrameCaptureCoordinator coordinator = coordinatorSupplier.get();
         if (coordinator == null) {
             return cpuFuture.thenApply(cpuHit -> buildResponseJson(
-                    x, y, w, h, null, cpuHit, null, "GPU capture coordinator unavailable; CPU raycast only."));
+                    x, y, gpuY, w, h, null, cpuHit, null, "GPU capture coordinator unavailable; CPU raycast only."));
         }
 
         // Pass A: capture VIS_BUFFER + stages + OCCLUDED_LIST + exact GPU U_FRAME (272B) in one frame.
@@ -128,11 +131,12 @@ public final class ClientPixelXRayService {
                         SLICE_U_FRAME, EngineGraphResource.U_FRAME, 0L, FrameUniformsLayout.BYTE_SIZE)));
 
         return coordinator.armCapture(passAReq).thenCompose(snapA -> {
-            long[] vis3x3 = extractVisWindow3x3(snapA.visBufferBytes(), snapA.width(), snapA.height(), x, y);
+            int snapGpuY = snapA.height() - 1 - y;
+            long[] vis3x3 = extractVisWindow3x3(snapA.visBufferBytes(), snapA.width(), snapA.height(), x, snapGpuY);
             long centerVis = vis3x3[4];
             if (VisBuffer64.isSkyVis(centerVis)) {
                 return cpuFuture.thenApply(cpuHit -> finalizeReport(
-                        x, y, expectedVp, snapA, null, vis3x3,
+                        x, y, snapGpuY, expectedVp, snapA, null, vis3x3,
                         fallbackVpMat, fallbackSecX, fallbackSecY, fallbackSecZ,
                         fallbackFracX, fallbackFracY, fallbackFracZ, cpuHit));
             }
@@ -141,14 +145,14 @@ public final class ClientPixelXRayService {
             List<CaptureRequest.BufferSliceSpec> slices = buildTargetedArenaSlices(centerVis);
             if (slices.isEmpty()) {
                 return cpuFuture.thenApply(cpuHit -> finalizeReport(
-                        x, y, expectedVp, snapA, null, vis3x3,
+                        x, y, snapGpuY, expectedVp, snapA, null, vis3x3,
                         fallbackVpMat, fallbackSecX, fallbackSecY, fallbackSecZ,
                         fallbackFracX, fallbackFracY, fallbackFracZ, cpuHit));
             }
             CaptureRequest passBReq = CaptureRequest.multiSlices(
                     "xray_p2_" + x + "_" + y, "present_transition", slices);
             return coordinator.armCapture(passBReq).thenCombine(cpuFuture, (snapB, cpuHit) -> finalizeReport(
-                    x, y, expectedVp, snapA, snapB, vis3x3,
+                    x, y, snapGpuY, expectedVp, snapA, snapB, vis3x3,
                     fallbackVpMat, fallbackSecX, fallbackSecY, fallbackSecZ,
                     fallbackFracX, fallbackFracY, fallbackFracZ, cpuHit));
         });
@@ -202,7 +206,7 @@ public final class ClientPixelXRayService {
     }
 
     private String finalizeReport(
-            int x, int y, int[] expectedVp,
+            int x, int screenY, int gpuY, int[] expectedVp,
             CaptureSnapshot snapA, CaptureSnapshot snapB, long[] vis3x3,
             float[] fallbackVpMat, int fallbackSecX, int fallbackSecY, int fallbackSecZ,
             float fallbackFracX, float fallbackFracY, float fallbackFracZ,
@@ -236,7 +240,7 @@ public final class ClientPixelXRayService {
                 .visWindow3x3(vis3x3);
 
         for (Map.Entry<CaptureStage, byte[]> e : snapA.stageColors().entrySet()) {
-            float[] rgba = sampleStagePixel(e.getValue(), snapA.width(), x, y, snapA.colorPrecision());
+            float[] rgba = sampleStagePixel(e.getValue(), snapA.width(), x, gpuY, snapA.colorPrecision());
             if (rgba != null) {
                 sb.stageColor(e.getKey().fileStem(), rgba);
             }
@@ -247,7 +251,7 @@ public final class ClientPixelXRayService {
             populateArenaSlices(sb, centerVis, snapB);
         }
 
-        PixelXRayReport gpuReport = PixelXRayAnalyzer.analyze(sb.build(), x, y, expectedVp[0], expectedVp[1]);
+        PixelXRayReport gpuReport = PixelXRayAnalyzer.analyze(sb.build(), x, gpuY, expectedVp[0], expectedVp[1]);
 
         MissingGeometryTracer.CausalTraceReport traceReport = null;
         if (cpuHit.kind() == CpuPixelRaycastReconciler.HitKind.BLOCK) {
@@ -258,7 +262,7 @@ public final class ClientPixelXRayService {
             int expectedLayer = parseRenderLayer(cpuHit.renderLayer());
             boolean centerSky = VisBuffer64.isSkyVis(centerVis);
             traceReport = MissingGeometryTracer.trace(new MissingGeometryTracer.TraceInput(
-                    x, y, x >> 5, y >> 5,
+                    x, screenY, x >> 5, gpuY >> 5,
                     cpuHit.sectionX(), cpuHit.sectionY(), cpuHit.sectionZ(),
                     assignedSlot, assignedSlot >= 0,
                     assignedSlot >= 0 ? Set.of(assignedSlot) : Set.of(),
@@ -271,7 +275,7 @@ public final class ClientPixelXRayService {
                     centerSky ? 0.0f : VisBuffer64.unpackRevZ(centerVis),
                     centerSky ? PrimId.EMPTY_PRIM_ID : VisBuffer64.unpackPrimId(centerVis)));
         }
-        return buildResponseJson(x, y, snapA.width(), snapA.height(), gpuReport, cpuHit, traceReport, "");
+        return buildResponseJson(x, screenY, gpuY, snapA.width(), snapA.height(), gpuReport, cpuHit, traceReport, "");
     }
 
     private void populateArenaSlices(PixelXRaySnapshot.Builder sb, long centerVis, CaptureSnapshot snapB) {
@@ -390,8 +394,9 @@ public final class ClientPixelXRayService {
         long tilesX = (w + 31L) >>> 5;
         long tilesY = (h + 31L) >>> 5;
         boolean swizzled = visBytes.length >= tilesX * tilesY * 1024L * VisBuffer64.BYTE_SIZE;
+        // Screen-space dy (-1 = up -> gpuY + 1, +1 = down -> gpuY - 1)
         for (int dy = -1; dy <= 1; dy++) {
-            int py = Math.clamp(cy + dy, 0, h - 1);
+            int py = Math.clamp(cy - dy, 0, h - 1);
             for (int dx = -1; dx <= 1; dx++) {
                 int px = Math.clamp(cx + dx, 0, w - 1);
                 int idx = swizzled ? VisBuffer64.tileSubblockIndex(px, py, w) : (py * w + px);
@@ -478,7 +483,7 @@ public final class ClientPixelXRayService {
     }
 
     private static String buildResponseJson(
-            int x, int y, int w, int h,
+            int x, int screenY, int gpuY, int w, int h,
             PixelXRayReport gpu,
             CpuPixelRaycastReconciler.CpuRaycastHit cpu,
             MissingGeometryTracer.CausalTraceReport trace,
@@ -486,9 +491,10 @@ public final class ClientPixelXRayService {
         JsonObject out = new JsonObject();
         out.addProperty("ok", true);
         out.addProperty("pixelX", x);
-        out.addProperty("pixelY", y);
+        out.addProperty("pixelY", screenY);
+        out.addProperty("gpuPixelY", gpuY);
         out.addProperty("tileX", x >> 5);
-        out.addProperty("tileY", y >> 5);
+        out.addProperty("tileY", gpuY >> 5);
         out.addProperty("viewportWidth", w);
         out.addProperty("viewportHeight", h);
         if (!note.isEmpty()) {

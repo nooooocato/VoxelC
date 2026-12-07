@@ -243,7 +243,8 @@ public final class ClientCaptureService {
             }
             BufferedImage candColor = PassArtifactDecoder.decodeColorImage(
                     candColorBytes, candidateSnap.width(), candidateSnap.height(), candidateSnap.colorPrecision());
-            float[] candDepth = decodeFloatArray(candidateSnap.stageDepth(stage));
+            float[] candDepth = decodeFloatArrayTopLeft(
+                    candidateSnap.stageDepth(stage), candidateSnap.width(), candidateSnap.height());
 
             if ("save-golden".equals(oracle) || "save_golden".equals(oracle)) {
                 Path savedDir = goldenStore.save(name, candColor, candDepth);
@@ -281,7 +282,9 @@ public final class ClientCaptureService {
                 if (seedColorBytes != null && probe.available()) {
                     refColor = PassArtifactDecoder.decodeColorImage(
                             seedColorBytes, candidateSnap.width(), candidateSnap.height(), candidateSnap.colorPrecision());
-                    refDepth = decodeFloatArray(candidateSnap.stageDepth(CaptureStage.AFTER_SEED));
+                    refDepth = decodeFloatArrayTopLeft(
+                            candidateSnap.stageDepth(CaptureStage.AFTER_SEED),
+                            candidateSnap.width(), candidateSnap.height());
                 } else {
                     GoldenBaselineStore.GoldenBaseline vanillaRef = goldenStore.load("vanilla_" + name);
                     if (vanillaRef == null) {
@@ -376,15 +379,19 @@ public final class ClientCaptureService {
         return EngineGraphResource.valueOf(name.trim().toUpperCase(Locale.ROOT));
     }
 
-    private static float[] decodeFloatArray(byte[] bytes) {
-        if (bytes == null || bytes.length < Float.BYTES) {
+    /** Decodes raw bottom-up GPU {@code R32_SFLOAT} depth bytes into top-left row order matching PNGs. */
+    private static float[] decodeFloatArrayTopLeft(byte[] bytes, int width, int height) {
+        if (bytes == null || bytes.length < Float.BYTES || width <= 0 || height <= 0) {
             return null;
         }
-        int count = bytes.length / Float.BYTES;
-        float[] out = new float[count];
+        int count = Math.min(width * height, bytes.length / Float.BYTES);
+        float[] out = new float[width * height];
         ByteBuffer bb = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN);
         for (int i = 0; i < count; i++) {
-            out[i] = bb.getFloat(i * Float.BYTES);
+            int x = i % width;
+            int gpuY = i / width;
+            int imgY = height - 1 - gpuY;
+            out[imgY * width + x] = bb.getFloat(i * Float.BYTES);
         }
         return out;
     }

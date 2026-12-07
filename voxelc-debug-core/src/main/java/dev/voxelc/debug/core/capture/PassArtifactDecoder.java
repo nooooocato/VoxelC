@@ -107,7 +107,10 @@ public final class PassArtifactDecoder {
         return new ArtifactManifest(outputDir, List.copyOf(written), countersJson);
     }
 
-    /** Decodes {@code RGBA8_UNORM} or {@code RGBA16F} raw staging bytes into an ARGB {@link BufferedImage}. */
+    /**
+     * Decodes {@code RGBA8_UNORM} or {@code RGBA16F} raw staging bytes into a top-left oriented
+     * ARGB {@link BufferedImage} (flipping VoxelC's OpenGL/Renderpearl bottom-up GPU rows).
+     */
     public static BufferedImage decodeColorImage(
             byte[] raw, int width, int height, ComputeOutputTarget.ColorPrecision precision) {
         BufferedImage img = new BufferedImage(width, height, BufferedImage.TYPE_INT_ARGB);
@@ -121,7 +124,8 @@ public final class PassArtifactDecoder {
                 float b = toneMapHalf(bb.getShort(off + 4));
                 float a = clamp01(Float.float16ToFloat(bb.getShort(off + 6)));
                 int argb = (toByte(a) << 24) | (toByte(r) << 16) | (toByte(g) << 8) | toByte(b);
-                img.setRGB(i % width, i / width, argb);
+                int gpuY = i / width;
+                img.setRGB(i % width, height - 1 - gpuY, argb);
             }
         } else {
             int maxPixels = raw.length / 4;
@@ -131,63 +135,67 @@ public final class PassArtifactDecoder {
                 int g = raw[off + 1] & 0xFF;
                 int b = raw[off + 2] & 0xFF;
                 int a = raw[off + 3] & 0xFF;
-                img.setRGB(i % width, i / width, (a << 24) | (r << 16) | (g << 8) | b);
+                int gpuY = i / width;
+                img.setRGB(i % width, height - 1 - gpuY, (a << 24) | (r << 16) | (g << 8) | b);
             }
         }
         return img;
     }
 
-    /** Decodes {@code R32_SFLOAT} depth bytes; highlights {@code depth <= 0} and NaN/Inf in magenta. */
+    /** Decodes {@code R32_SFLOAT} depth bytes into top-left orientation; highlights {@code depth <= 0} and NaN/Inf in magenta. */
     public static BufferedImage decodeFloatDepthImage(byte[] raw, int width, int height) {
         BufferedImage img = new BufferedImage(width, height, BufferedImage.TYPE_INT_ARGB);
         ByteBuffer bb = ByteBuffer.wrap(raw).order(ByteOrder.LITTLE_ENDIAN);
         int maxPixels = raw.length / Float.BYTES;
         for (int i = 0; i < width * height && i < maxPixels; i++) {
             float d = bb.getFloat(i * Float.BYTES);
-            img.setRGB(i % width, i / width, depthToArgb(d));
+            int gpuY = i / width;
+            img.setRGB(i % width, height - 1 - gpuY, depthToArgb(d));
         }
         return img;
     }
 
-    /** Decodes tile-subblock-swizzled {@link VisBuffer64} primitive IDs into deterministic pseudo-color pixels. */
+    /** Decodes tile-subblock-swizzled {@link VisBuffer64} primitive IDs into top-left pseudo-color pixels. */
     public static BufferedImage decodeVisPrimImage(byte[] visBytes, int width, int height) {
         BufferedImage img = new BufferedImage(width, height, BufferedImage.TYPE_INT_ARGB);
         ByteBuffer bb = ByteBuffer.wrap(visBytes).order(ByteOrder.LITTLE_ENDIAN);
         int maxEntries = visBytes.length / VisBuffer64.BYTE_SIZE;
         boolean swizzled = isTileSwizzledVisBuffer(visBytes.length, width, height);
-        for (int y = 0; y < height; y++) {
+        for (int gpuY = 0; gpuY < height; gpuY++) {
+            int imgY = height - 1 - gpuY;
             for (int x = 0; x < width; x++) {
-                int idx = swizzled ? VisBuffer64.tileSubblockIndex(x, y, width) : (y * width + x);
+                int idx = swizzled ? VisBuffer64.tileSubblockIndex(x, gpuY, width) : (gpuY * width + x);
                 if (idx < 0 || idx >= maxEntries) {
                     continue;
                 }
                 long packed = bb.getLong(idx * VisBuffer64.BYTE_SIZE);
                 if (VisBuffer64.isSkyVis(packed)) {
-                    img.setRGB(x, y, SKY_VIS_ARGB);
+                    img.setRGB(x, imgY, SKY_VIS_ARGB);
                     continue;
                 }
                 int primId = VisBuffer64.unpackPrimId(packed);
-                img.setRGB(x, y, hashPrimIdToArgb(primId));
+                img.setRGB(x, imgY, hashPrimIdToArgb(primId));
             }
         }
         return img;
     }
 
-    /** Decodes tile-subblock-swizzled {@link VisBuffer64} Reversed-Z depths; highlights {@code 0.0} and NaN/Inf in magenta. */
+    /** Decodes tile-subblock-swizzled {@link VisBuffer64} Reversed-Z depths into top-left orientation; highlights {@code 0.0} and NaN/Inf in magenta. */
     public static BufferedImage decodeVisDepthImage(byte[] visBytes, int width, int height) {
         BufferedImage img = new BufferedImage(width, height, BufferedImage.TYPE_INT_ARGB);
         ByteBuffer bb = ByteBuffer.wrap(visBytes).order(ByteOrder.LITTLE_ENDIAN);
         int maxEntries = visBytes.length / VisBuffer64.BYTE_SIZE;
         boolean swizzled = isTileSwizzledVisBuffer(visBytes.length, width, height);
-        for (int y = 0; y < height; y++) {
+        for (int gpuY = 0; gpuY < height; gpuY++) {
+            int imgY = height - 1 - gpuY;
             for (int x = 0; x < width; x++) {
-                int idx = swizzled ? VisBuffer64.tileSubblockIndex(x, y, width) : (y * width + x);
+                int idx = swizzled ? VisBuffer64.tileSubblockIndex(x, gpuY, width) : (gpuY * width + x);
                 if (idx < 0 || idx >= maxEntries) {
                     continue;
                 }
                 long packed = bb.getLong(idx * VisBuffer64.BYTE_SIZE);
                 float revZ = VisBuffer64.unpackRevZ(packed);
-                img.setRGB(x, y, depthToArgb(revZ));
+                img.setRGB(x, imgY, depthToArgb(revZ));
             }
         }
         return img;
@@ -226,11 +234,12 @@ public final class PassArtifactDecoder {
             int mh = ViewportSizing.mipDim(height, m);
             int dstX = (m == 0) ? 0 : (width + 2);
             int dstY = (m == 0) ? 0 : curRightY;
-            for (int y = 0; y < mh; y++) {
+            for (int gpuY = 0; gpuY < mh; gpuY++) {
+                int imgY = mh - 1 - gpuY;
                 for (int x = 0; x < mw; x++) {
                     if (byteOffset + Float.BYTES <= raw.length) {
                         float d = bb.getFloat(byteOffset);
-                        sheet.setRGB(dstX + x, dstY + y, depthToArgb(d));
+                        sheet.setRGB(dstX + x, dstY + imgY, depthToArgb(d));
                     }
                     byteOffset += Float.BYTES;
                 }

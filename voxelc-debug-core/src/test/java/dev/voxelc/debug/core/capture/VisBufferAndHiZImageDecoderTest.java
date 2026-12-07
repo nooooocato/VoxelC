@@ -95,28 +95,29 @@ final class VisBufferAndHiZImageDecoderTest {
             assertTrue(Files.isRegularFile(depthPng), "Missing " + depthPng);
         }
 
-        // Verify vis_prim.png and vis_depth.png pixel semantics
+        // Verify vis_prim.png and vis_depth.png pixel semantics (GPU bottom-up y=0 flips to PNG bottom row height-1)
+        int bottomRow = height - 1;
         BufferedImage visPrim = ImageIO.read(tempDir.resolve("vis_prim.png").toFile());
         assertEquals(width, visPrim.getWidth());
         assertEquals(height, visPrim.getHeight());
-        assertNotEquals(visPrim.getRGB(0, 0), visPrim.getRGB(1, 0), "Stream 0 prim must differ from sky");
-        assertNotEquals(visPrim.getRGB(1, 0), visPrim.getRGB(2, 0), "Different primIds must have distinct colors");
+        assertNotEquals(visPrim.getRGB(0, bottomRow), visPrim.getRGB(1, bottomRow), "Stream 0 prim must differ from sky");
+        assertNotEquals(visPrim.getRGB(1, bottomRow), visPrim.getRGB(2, bottomRow), "Different primIds must have distinct colors");
 
         BufferedImage visDepth = ImageIO.read(tempDir.resolve("vis_depth.png").toFile());
-        assertEquals(MAGENTA_ARGB, visDepth.getRGB(0, 0), "depth == 0 must render magenta");
-        assertEquals(MAGENTA_ARGB, visDepth.getRGB(3, 0), "NaN depth must render magenta");
-        assertNotEquals(MAGENTA_ARGB, visDepth.getRGB(1, 0), "Valid depth > 0 must render grayscale");
-        int dNear = visDepth.getRGB(1, 0) & 0xFF;
-        int dFar = visDepth.getRGB(2, 0) & 0xFF;
+        assertEquals(MAGENTA_ARGB, visDepth.getRGB(0, bottomRow), "depth == 0 must render magenta");
+        assertEquals(MAGENTA_ARGB, visDepth.getRGB(3, bottomRow), "NaN depth must render magenta");
+        assertNotEquals(MAGENTA_ARGB, visDepth.getRGB(1, bottomRow), "Valid depth > 0 must render grayscale");
+        int dNear = visDepth.getRGB(1, bottomRow) & 0xFF;
+        int dFar = visDepth.getRGB(2, bottomRow) & 0xFF;
         assertTrue(dNear > dFar, "Closer Reversed-Z (0.8) should be brighter than farther (0.3)");
 
-        // Verify Hi-Z contact sheet
+        // Verify Hi-Z contact sheet (mip0 GPU row 0 flips to PNG row height-1)
         BufferedImage hiZImg = ImageIO.read(tempDir.resolve("hiz_mips.png").toFile());
         assertTrue(hiZImg.getWidth() >= width);
         assertTrue(hiZImg.getHeight() >= height);
-        assertEquals(MAGENTA_ARGB, hiZImg.getRGB(0, 0), "Hi-Z mip0 0.0 must render magenta");
-        assertEquals(MAGENTA_ARGB, hiZImg.getRGB(2, 0), "Hi-Z mip0 NaN must render magenta");
-        assertNotEquals(MAGENTA_ARGB, hiZImg.getRGB(1, 0), "Hi-Z mip0 valid depth must render grayscale");
+        assertEquals(MAGENTA_ARGB, hiZImg.getRGB(0, bottomRow), "Hi-Z mip0 0.0 must render magenta");
+        assertEquals(MAGENTA_ARGB, hiZImg.getRGB(2, bottomRow), "Hi-Z mip0 NaN must render magenta");
+        assertNotEquals(MAGENTA_ARGB, hiZImg.getRGB(1, bottomRow), "Hi-Z mip0 valid depth must render grayscale");
 
         // Verify separated Phase 1 & Phase 2 JSON statistics
         Path countersJson = tempDir.resolve("counters.json");
@@ -157,11 +158,13 @@ final class VisBufferAndHiZImageDecoderTest {
         assertTrue(Files.readString(tempDir.resolve("raw_slice.json")).contains("1234"));
 
         BufferedImage hdrImg = ImageIO.read(tempDir.resolve("4_after_translucent.png").toFile());
-        int rgb = hdrImg.getRGB(0, 0);
+        // GPU row 0 flips to PNG bottom row (height - 1 = 1); PNG top row (0) stays black
+        int rgb = hdrImg.getRGB(0, 1);
         int r = (rgb >>> 16) & 0xFF;
         int g = (rgb >>> 8) & 0xFF;
         int b = rgb & 0xFF;
-        assertTrue(r > g && g > b && b == 0, "HDR RGBA16F must decode R > G > B == 0");
+        assertTrue(r > g && g > b && b == 0, "HDR RGBA16F GPU row 0 must decode at PNG bottom row with R > G > B == 0");
+        assertEquals(0, hdrImg.getRGB(0, 0) & 0x00FFFFFF, "PNG top row must correspond to GPU top row (unpopulated=0)");
     }
 
     private static Map<EngineGraphResource, byte[]> buildPhaseBuffers(

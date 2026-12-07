@@ -1,3 +1,7 @@
+import java.awt.Color;
+import java.awt.Font;
+import java.awt.Graphics2D;
+import java.awt.image.BufferedImage;
 import java.io.IOException;
 import java.io.PrintStream;
 import java.net.URI;
@@ -9,22 +13,21 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
-import java.util.Map;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
+import javax.imageio.ImageIO;
 
 /**
  * Dependency-free single-file JDK 25 CLI for the VoxelC AI-Native Closed-Loop Rendering Debug
- * Harness. Invoke directly via {@code java tools/VoxelCDebugCli.java <subcommand> [options]} for
- * sub-second execution without Gradle overhead.
+ * Harness. Invoke directly via {@code java tools/VoxelCDebugCli.java <subcommand> [options]}.
  *
- * <p>Features: automatic {@code instance.json} port discovery, {@code [STALE_JAVA_RUNTIME]} source
- * timestamp check, incremental VVL error non-zero exit enforcement, and full automation/capture/
- * X-ray/repro subcommand coverage.
+ * <p>Features: {@code instance.json} auto-discovery, runtime-only {@code [STALE_JAVA_RUNTIME]}
+ * check ({@code src/main} + {@code src/client} only), automatic SDL3 window un-minimize in
+ * {@code wait-ready}, multi-sample zero-copy {@code profile-passes}, LLM-friendly signed diff &amp;
+ * auto-XRay {@code compare}, one-shot {@code diagnose}, offline {@code crop}, and VVL exit gates.
  */
 public final class VoxelCDebugCli {
 
@@ -32,6 +35,7 @@ public final class VoxelCDebugCli {
     private static final List<String> JAVA_SOURCE_MODULES = List.of(
             "voxelc-api", "voxelc-texture", "voxelc-shader-compiler", "voxelc-core",
             "voxelc-adapter", "voxelc-agent", "voxelc-debug-core", "voxelc-debug-fabric");
+    private static final List<String> RUNTIME_SOURCE_SUBDIRS = List.of("src/main", "src/client");
 
     private VoxelCDebugCli() {
     }
@@ -88,13 +92,18 @@ public final class VoxelCDebugCli {
             printHelp(out);
             return 0;
         }
+        String sub = rest.getFirst().toLowerCase(Locale.ROOT);
+        List<String> subArgs = rest.subList(1, rest.size());
+
+        // Pure-offline local image ROI crop & ruler tool (zero client/GPU dependency)
+        if ("crop".equals(sub)) {
+            return handleOfflineCrop(subArgs, out, err);
+        }
+
         Path repoRoot = explicitRepoRoot != null ? explicitRepoRoot.toAbsolutePath().normalize() : findRepoRoot();
         Path instanceFile = explicitInstanceFile != null
                 ? explicitInstanceFile.toAbsolutePath().normalize()
                 : repoRoot.resolve("voxelc-adapter/run/voxelc-automation/instance.json");
-
-        String sub = rest.getFirst().toLowerCase(Locale.ROOT);
-        List<String> subArgs = rest.subList(1, rest.size());
 
         InstanceInfo inst = readInstanceInfo(instanceFile);
         if (inst != null && inst.javaBuildStamp() > 0L) {
@@ -106,18 +115,23 @@ public final class VoxelCDebugCli {
 
         try {
             return switch (sub) {
-                case "status" -> handleStatus(http, port, out, err);
+                case "status" -> handleGet(http, port, "/api/automation/status", out, err);
+                case "isa" -> handleIsa(http, port, subArgs, out, err);
                 case "wait-ready" -> handleWaitReady(http, instanceFile, explicitPort, subArgs, out, err);
+                case "restore-window" -> postAndCheck(http, port, "/api/automation/window", "{\"action\":\"restore\"}", 15, out, err);
                 case "shutdown" -> postAndCheck(http, port, "/api/automation/shutdown", "{}", 15, out, err);
                 case "restart" -> handleRestart(http, port, instanceFile, repoRoot, subArgs, out, err);
                 case "reload" -> postAndCheck(http, port, "/api/automation/reload", "{}", 50, out, err);
                 case "goto" -> handleGoto(http, port, subArgs, out, err);
                 case "scenario" -> handleScenario(http, port, subArgs, out, err);
+                case "world" -> handleWorld(http, port, subArgs, out, err);
+                case "bookmark" -> handleBookmark(http, port, subArgs, out, err);
                 case "cmd" -> handleCmd(http, port, subArgs, out, err);
                 case "testbench" -> handleTestbench(http, port, subArgs, out, err);
                 case "compare" -> handleCompare(http, port, subArgs, out, err);
                 case "capture" -> handleCapture(http, port, subArgs, out, err);
                 case "profile-passes" -> handleProfilePasses(http, port, subArgs, out, err);
+                case "diagnose" -> handleDiagnose(http, port, subArgs, out, err);
                 case "xray" -> handleXRay(http, port, subArgs, out, err);
                 case "trace" -> handleTrace(http, port, subArgs, out, err);
                 case "export-repro" -> handleExportRepro(http, port, subArgs, out, err);
@@ -133,16 +147,83 @@ public final class VoxelCDebugCli {
         }
     }
 
-    private static int handleStatus(HttpClient http, int port, PrintStream out, PrintStream err) throws Exception {
-        HttpResponse<String> res = get(http, port, "/api/automation/status", 10);
+    private static int handleGet(HttpClient http, int port, String path, PrintStream out, PrintStream err) throws Exception {
+        HttpResponse<String> res = get(http, port, path, 10);
         out.println(res.body());
         return res.statusCode() == 200 ? 0 : 1;
+    }
+
+    private static int handleIsa(HttpClient http, int port, List<String> args, PrintStream out, PrintStream err) throws Exception {
+        HttpResponse<String> res = get(http, port, "/api/shader-isa", 15);
+        if (res.statusCode() != 200) {
+            err.println("HTTP " + res.statusCode() + " from /api/shader-isa");
+            return 1;
+        }
+        String body = res.body() == null ? "" : res.body();
+        String passFilter = parseStrOpt(args, "--pass", "").toLowerCase(Locale.ROOT);
+        if (args.contains("--raw") || passFilter.isEmpty()) {
+            out.println(body);
+            return 0;
+        }
+        // Extract full balanced JSON objects matching {"passName":"...<filter>..."} (handles nested "analysis":{...})
+        List<String> matched = new ArrayList<>();
+        String needle = "\"passName\":\"";
+        int idx = 0;
+        while ((idx = body.indexOf(needle, idx)) >= 0) {
+            int objStart = body.lastIndexOf('{', idx);
+            int nameStart = idx + needle.length();
+            int nameEnd = body.indexOf('"', nameStart);
+            if (objStart >= 0 && nameEnd > nameStart) {
+                String pName = body.substring(nameStart, nameEnd).toLowerCase(Locale.ROOT);
+                int objEnd = findBalancedObjectEnd(body, objStart);
+                if (objEnd > objStart && pName.contains(passFilter)) {
+                    matched.add(body.substring(objStart, objEnd + 1));
+                }
+                idx = Math.max(nameEnd + 1, objEnd + 1);
+            } else {
+                idx += needle.length();
+            }
+        }
+        out.println("[" + String.join(",", matched) + "]");
+        return 0;
+    }
+
+    private static int findBalancedObjectEnd(String json, int startBrace) {
+        int depth = 0;
+        boolean inStr = false;
+        boolean esc = false;
+        for (int i = startBrace; i < json.length(); i++) {
+            char c = json.charAt(i);
+            if (esc) {
+                esc = false;
+                continue;
+            }
+            if (c == '\\' && inStr) {
+                esc = true;
+                continue;
+            }
+            if (c == '"') {
+                inStr = !inStr;
+                continue;
+            }
+            if (!inStr) {
+                if (c == '{') {
+                    depth++;
+                } else if (c == '}' && --depth == 0) {
+                    return i;
+                }
+            }
+        }
+        return -1;
     }
 
     private static int handleWaitReady(
             HttpClient http, Path instanceFile, int explicitPort, List<String> args, PrintStream out, PrintStream err)
             throws Exception {
-        int timeoutSec = parseIntOpt(args, "--timeout-sec", 120);
+        int timeoutSec = parseIntOpt(args, "--timeout-sec", parseIntOpt(args, "--timeout", 120));
+        boolean allowAutoRestore = !args.contains("--no-restore");
+        boolean attemptedRestore = false;
+        long restoreDeadline = 0L;
         long deadline = System.currentTimeMillis() + timeoutSec * 1_000L;
         int port = explicitPort;
         while (System.currentTimeMillis() < deadline) {
@@ -156,11 +237,29 @@ public final class VoxelCDebugCli {
             try {
                 HttpResponse<String> st = get(http, probePort, "/api/automation/status", 5);
                 String body = st.body() == null ? "" : st.body();
-                if (st.statusCode() == 200 && (body.contains("\"windowIconified\":true")
-                        || (body.contains("\"worldLoaded\":true") && body.contains("\"viewportWidth\":0")))) {
-                    err.println("[WINDOW_ICONIFIED] Client window is minimized (viewport 0x0, Vulkan swapchain paused). "
-                            + "Restore/unminimize the [VoxelC Automation] window or run 'restart' to resume rendering.");
-                    return 4;
+                boolean iconified = st.statusCode() == 200 && (body.contains("\"windowIconified\":true")
+                        || (body.contains("\"worldLoaded\":true") && body.contains("\"viewportWidth\":0")));
+                if (iconified) {
+                    if (allowAutoRestore && !attemptedRestore) {
+                        attemptedRestore = true;
+                        restoreDeadline = System.currentTimeMillis() + 4_000L;
+                        try {
+                            post(http, probePort, "/api/automation/window", "{\"action\":\"restore\"}", 5);
+                            err.println("[WINDOW_ICONIFIED] Detected minimized window; requested SDL3 restore...");
+                            Thread.sleep(600L);
+                            continue;
+                        } catch (IOException ignored) {
+                            // Fall through to fast-fail below
+                        }
+                    }
+                    if (!attemptedRestore || System.currentTimeMillis() >= restoreDeadline) {
+                        err.println("[WINDOW_ICONIFIED] Client window is minimized (viewport 0x0, Vulkan swapchain paused). "
+                                + "Auto-restore did not recover the viewport (desktop may be locked/headless). "
+                                + "Unminimize [VoxelC Automation] or relaunch client.");
+                        return 4;
+                    }
+                    Thread.sleep(400L);
+                    continue;
                 }
                 if (st.statusCode() == 200
                         && body.contains("\"worldLoaded\":true")
@@ -183,6 +282,7 @@ public final class VoxelCDebugCli {
             HttpClient http, int port, Path instanceFile, Path repoRoot, List<String> args,
             PrintStream out, PrintStream err) throws Exception {
         boolean vvl = !args.contains("--no-vvl");
+        boolean keepAlive = args.contains("--keep-alive");
         try {
             post(http, port, "/api/automation/shutdown", "{}", 10);
             Thread.sleep(1_000L);
@@ -191,15 +291,25 @@ public final class VoxelCDebugCli {
         }
         String task = vvl ? ":voxelc-adapter:runClientVvl" : ":voxelc-adapter:runClientWithAgent";
         boolean isWin = System.getProperty("os.name", "").toLowerCase(Locale.ROOT).contains("win");
+        if (isWin && !keepAlive) {
+            err.println("[WINDOWS_JOB_OBJECT_HINT] Running 'restart' inside a short-lived Agent/CI shell on Windows "
+                    + "may kill the launched client when this CLI exits. Prefer 'shutdown' + launching '"
+                    + "./gradlew " + task + " \"-Dvoxelc.automation=true\"' in a daemon task, or pass '--keep-alive'.");
+        }
         List<String> cmd = isWin
                 ? List.of("cmd.exe", "/c", "gradlew.bat", task, "-Dvoxelc.automation=true")
                 : List.of("./gradlew", task, "-Dvoxelc.automation=true");
         ProcessBuilder pb = new ProcessBuilder(cmd).directory(repoRoot.toFile());
         pb.redirectOutput(ProcessBuilder.Redirect.DISCARD);
         pb.redirectError(ProcessBuilder.Redirect.DISCARD);
-        pb.start();
-        out.println("Launched background client via " + task + "; waiting for ready...");
-        return handleWaitReady(http, instanceFile, -1, args, out, err);
+        Process proc = pb.start();
+        out.println("Launched client via " + task + "; waiting for ready...");
+        int rc = handleWaitReady(http, instanceFile, -1, args, out, err);
+        if (rc == 0 && keepAlive) {
+            out.println("Client ready (--keep-alive active; staying alive until client shuts down).");
+            return proc.waitFor();
+        }
+        return rc;
     }
 
     private static int handleGoto(HttpClient http, int port, List<String> args, PrintStream out, PrintStream err)
@@ -231,12 +341,84 @@ public final class VoxelCDebugCli {
 
     private static int handleScenario(HttpClient http, int port, List<String> args, PrintStream out, PrintStream err)
             throws Exception {
-        if (args.isEmpty() || "list".equalsIgnoreCase(args.get(0))) {
+        List<String> pos = positionalArgs(args);
+        if (pos.isEmpty() || "list".equalsIgnoreCase(pos.get(0))) {
             return postAndCheck(http, port, "/api/automation/scenario", "{\"action\":\"list\"}", 45, out, err);
         }
-        String preset = args.get(0);
-        String body = "{\"action\":\"apply\",\"preset\":" + quote(preset) + "}";
-        return postAndCheck(http, port, "/api/automation/scenario", body, 45, out, err);
+        StringBuilder sb = new StringBuilder();
+        sb.append("{\"action\":\"apply\",\"preset\":").append(quote(pos.get(0)));
+        appendOptionalNumber(sb, args, "--x", "x");
+        appendOptionalNumber(sb, args, "--y", "y");
+        appendOptionalNumber(sb, args, "--z", "z");
+        appendOptionalNumber(sb, args, "--yaw", "yaw");
+        appendOptionalNumber(sb, args, "--pitch", "pitch");
+        sb.append('}');
+        return postAndCheck(http, port, "/api/automation/scenario", sb.toString(), 45, out, err);
+    }
+
+    private static int handleWorld(HttpClient http, int port, List<String> args, PrintStream out, PrintStream err)
+            throws Exception {
+        if (args.isEmpty()) {
+            err.println("Usage: world place <x> <y> <z> <block> | break <x> <y> <z> | equip <item> | spawn <entity> <x> <y> <z>");
+            return 2;
+        }
+        String op = args.get(0).toLowerCase(Locale.ROOT);
+        String body = switch (op) {
+            case "place" -> {
+                if (args.size() < 5) {
+                    err.println("Usage: world place <x> <y> <z> <block>");
+                    yield null;
+                }
+                yield String.format(Locale.ROOT,
+                        "{\"type\":\"placeBlock\",\"x\":%d,\"y\":%d,\"z\":%d,\"block\":%s}",
+                        Integer.parseInt(args.get(1)), Integer.parseInt(args.get(2)),
+                        Integer.parseInt(args.get(3)), quote(args.get(4)));
+            }
+            case "break" -> {
+                if (args.size() < 4) {
+                    err.println("Usage: world break <x> <y> <z>");
+                    yield null;
+                }
+                yield String.format(Locale.ROOT,
+                        "{\"type\":\"breakBlock\",\"x\":%d,\"y\":%d,\"z\":%d}",
+                        Integer.parseInt(args.get(1)), Integer.parseInt(args.get(2)), Integer.parseInt(args.get(3)));
+            }
+            case "equip" -> {
+                if (args.size() < 2) {
+                    err.println("Usage: world equip <item>");
+                    yield null;
+                }
+                yield "{\"type\":\"equipItem\",\"item\":" + quote(args.get(1)) + "}";
+            }
+            case "spawn" -> {
+                if (args.size() < 5) {
+                    err.println("Usage: world spawn <entity> <x> <y> <z>");
+                    yield null;
+                }
+                yield String.format(Locale.ROOT,
+                        "{\"type\":\"spawnTestEntity\",\"entity\":%s,\"x\":%s,\"y\":%s,\"z\":%s}",
+                        quote(args.get(1)), Double.parseDouble(args.get(2)),
+                        Double.parseDouble(args.get(3)), Double.parseDouble(args.get(4)));
+            }
+            default -> {
+                err.println("Unknown world action: " + op);
+                yield null;
+            }
+        };
+        if (body == null) {
+            return 2;
+        }
+        return postAndCheck(http, port, "/api/automation/world-action", body, 45, out, err);
+    }
+
+    private static int handleBookmark(HttpClient http, int port, List<String> args, PrintStream out, PrintStream err)
+            throws Exception {
+        String op = args.isEmpty() ? "list" : args.get(0).toLowerCase(Locale.ROOT);
+        String id = args.size() >= 2 ? args.get(1) : "";
+        String body = id.isEmpty()
+                ? "{\"action\":" + quote(op) + "}"
+                : "{\"action\":" + quote(op) + ",\"id\":" + quote(id) + "}";
+        return postAndCheck(http, port, "/api/automation/bookmarks", body, 45, out, err);
     }
 
     private static int handleCmd(HttpClient http, int port, List<String> args, PrintStream out, PrintStream err)
@@ -261,49 +443,95 @@ public final class VoxelCDebugCli {
             throws Exception {
         String baseline = parseStrOpt(args, "--baseline", "vanilla");
         String label = parseStrOpt(args, "--label", "compare");
-        String body = "{\"mode\":\"compare\",\"oracle\":" + quote(baseline)
-                + ",\"label\":" + quote(label) + ",\"name\":" + quote(label) + "}";
-        return postAndCheck(http, port, "/api/capture/run", body, 65, out, err);
+        boolean autoXRay = !args.contains("--no-auto-xray");
+        boolean failIfBusy = args.contains("--fail-if-busy");
+        StringBuilder sb = new StringBuilder();
+        sb.append("{\"mode\":\"compare\",\"oracle\":").append(quote(baseline))
+                .append(",\"label\":").append(quote(label))
+                .append(",\"name\":").append(quote(label))
+                .append(",\"autoXRay\":").append(autoXRay)
+                .append(",\"failIfBusy\":").append(failIfBusy);
+        if (args.contains("--no-hand")) {
+            sb.append(",\"includeHand\":false");
+        }
+        sb.append('}');
+        return postAndCheck(http, port, "/api/capture/run", sb.toString(), 65, out, err);
     }
 
     private static int handleCapture(HttpClient http, int port, List<String> args, PrintStream out, PrintStream err)
             throws Exception {
         String view = parseStrOpt(args, "--view", "");
+        String roi = parseStrOpt(args, "--roi", "");
+        int zoom = parseIntOpt(args, "--zoom", 0);
+        boolean ruler = args.contains("--ruler");
+        boolean failIfBusy = args.contains("--fail-if-busy");
+        boolean includeHand = args.contains("--hand");
+        StringBuilder sb = new StringBuilder("{");
         if (!view.isEmpty()) {
             String label = parseStrOpt(args, "--label", "debug_views");
-            boolean includeHand = args.contains("--hand");
-            String body = "{\"mode\":\"views\",\"view\":" + quote(view)
-                    + ",\"label\":" + quote(label) + ",\"includeHand\":" + includeHand + "}";
-            return postAndCheck(http, port, "/api/capture/run", body, 65, out, err);
+            sb.append("\"mode\":\"views\",\"view\":").append(quote(view))
+                    .append(",\"label\":").append(quote(label))
+                    .append(",\"includeHand\":").append(includeHand);
+        } else {
+            String tier = parseStrOpt(args, "--tier", "stage_strip");
+            String label = parseStrOpt(args, "--label", "cli_capture");
+            sb.append("\"tier\":").append(quote(tier))
+                    .append(",\"label\":").append(quote(label))
+                    .append(",\"includeHand\":").append(includeHand);
         }
-        String tier = parseStrOpt(args, "--tier", "stage_strip");
-        String label = parseStrOpt(args, "--label", "cli_capture");
-        boolean includeHand = args.contains("--hand");
-        String body = "{\"tier\":" + quote(tier) + ",\"label\":" + quote(label)
-                + ",\"includeHand\":" + includeHand + "}";
-        return postAndCheck(http, port, "/api/capture/run", body, 65, out, err);
+        if (!roi.isEmpty()) {
+            sb.append(",\"roi\":").append(quote(roi));
+        }
+        if (zoom > 0) {
+            sb.append(",\"zoom\":").append(zoom);
+        }
+        if (ruler) {
+            sb.append(",\"ruler\":true");
+        }
+        if (failIfBusy) {
+            sb.append(",\"failIfBusy\":true");
+        }
+        sb.append('}');
+        return postAndCheck(http, port, "/api/capture/run", sb.toString(), 65, out, err);
     }
 
     private static int handleProfilePasses(
             HttpClient http, int port, List<String> args, PrintStream out, PrintStream err) throws Exception {
         boolean includeHand = !args.contains("--no-hand");
-        String body = "{\"mode\":\"profile-passes\",\"includeHand\":" + includeHand + "}";
-        return postAndCheck(http, port, "/api/capture/run", body, 50, out, err);
+        int samples = parseIntOpt(args, "--samples", 5);
+        String body = "{\"mode\":\"profile-passes\",\"includeHand\":" + includeHand + ",\"samples\":" + samples + "}";
+        return postAndCheck(http, port, "/api/capture/run", body, 60, out, err);
+    }
+
+    private static int handleDiagnose(
+            HttpClient http, int port, List<String> args, PrintStream out, PrintStream err) throws Exception {
+        String label = parseStrOpt(args, "--label", "diagnose");
+        int samples = parseIntOpt(args, "--samples", 3);
+        String body = "{\"mode\":\"diagnose\",\"label\":" + quote(label) + ",\"samples\":" + samples + "}";
+        return postAndCheck(http, port, "/api/capture/run", body, 65, out, err);
     }
 
     private static int handleXRay(HttpClient http, int port, List<String> args, PrintStream out, PrintStream err)
             throws Exception {
         List<String> pos = positionalArgs(args);
-        if (pos.size() < 2) {
-            err.println("Usage: xray <x> <y> [--viewport WxH] [--max-distance N]");
+        boolean patch = args.contains("--patch");
+        boolean center = args.contains("--center") || (!pos.isEmpty() && "center".equalsIgnoreCase(pos.get(0)));
+        if (!center && pos.size() < 2) {
+            err.println("Usage: xray center [--patch] | xray <x> <y> [--viewport WxH] [--max-distance N] [--patch]");
             return 2;
         }
-        int x = Integer.parseInt(pos.get(0));
-        int y = Integer.parseInt(pos.get(1));
         String vp = parseStrOpt(args, "--viewport", "");
         String maxDist = parseStrOpt(args, "--max-distance", "");
-        StringBuilder sb = new StringBuilder();
-        sb.append("{\"x\":").append(x).append(",\"y\":").append(y);
+        StringBuilder sb = new StringBuilder("{");
+        if (center) {
+            sb.append("\"center\":true");
+        } else {
+            sb.append("\"x\":").append(Integer.parseInt(pos.get(0)))
+                    .append(",\"y\":").append(Integer.parseInt(pos.get(1)));
+        }
+        if (patch) {
+            sb.append(",\"patch\":true");
+        }
         if (!vp.isEmpty()) {
             sb.append(",\"expectedViewport\":").append(quote(vp));
         }
@@ -341,6 +569,94 @@ public final class VoxelCDebugCli {
         }
         sb.append('}');
         return postAndCheck(http, port, "/api/capture/repro", sb.toString(), 65, out, err);
+    }
+
+    /** Offline zero-GPU PNG ROI cropper with nearest-neighbor zoom, 1px grid, and screen-space coordinate ruler. */
+    private static int handleOfflineCrop(List<String> args, PrintStream out, PrintStream err) throws Exception {
+        List<String> pos = positionalArgs(args);
+        String roiSpec = parseStrOpt(args, "--roi", "");
+        if (pos.isEmpty() || roiSpec.isEmpty()) {
+            err.println("Usage: crop <inputPng> --roi x,y,w,h [--zoom 8] [--out path.png] [--no-grid] [--no-ruler]");
+            return 2;
+        }
+        Path inPath = Path.of(pos.get(0)).toAbsolutePath().normalize();
+        if (!Files.isRegularFile(inPath)) {
+            err.println("Input PNG not found: " + inPath);
+            return 2;
+        }
+        String[] parts = roiSpec.trim().split("[,xX\\s]+");
+        if (parts.length != 4) {
+            err.println("Invalid --roi (expected x,y,w,h): " + roiSpec);
+            return 2;
+        }
+        BufferedImage src = ImageIO.read(inPath.toFile());
+        int rx = Math.clamp(Integer.parseInt(parts[0]), 0, Math.max(0, src.getWidth() - 1));
+        int ry = Math.clamp(Integer.parseInt(parts[1]), 0, Math.max(0, src.getHeight() - 1));
+        int rw = Math.clamp(Integer.parseInt(parts[2]), 1, Math.max(1, src.getWidth() - rx));
+        int rh = Math.clamp(Integer.parseInt(parts[3]), 1, Math.max(1, src.getHeight() - ry));
+        int zoomOpt = parseIntOpt(args, "--zoom", 0);
+        int zoom = zoomOpt > 0 ? Math.clamp(zoomOpt, 1, 16) : Math.clamp(384 / Math.max(1, Math.max(rw, rh)), 1, 8);
+        boolean grid = !args.contains("--no-grid");
+        boolean ruler = !args.contains("--no-ruler");
+        int ox = ruler ? 38 : 0;
+        int oy = ruler ? 20 : 0;
+        int zw = rw * zoom;
+        int zh = rh * zoom;
+
+        BufferedImage dst = new BufferedImage(zw + ox, zh + oy, BufferedImage.TYPE_INT_ARGB);
+        Graphics2D g = dst.createGraphics();
+        try {
+            g.setColor(new Color(0xFF12161E, true));
+            g.fillRect(0, 0, dst.getWidth(), dst.getHeight());
+            for (int py = 0; py < rh; py++) {
+                for (int px = 0; px < rw; px++) {
+                    g.setColor(new Color(src.getRGB(rx + px, ry + py), true));
+                    g.fillRect(ox + px * zoom, oy + py * zoom, zoom, zoom);
+                }
+            }
+            if (grid && zoom >= 4) {
+                g.setColor(new Color(255, 255, 255, 32));
+                for (int px = 0; px <= rw; px++) {
+                    g.drawLine(ox + px * zoom, oy, ox + px * zoom, oy + zh);
+                }
+                for (int py = 0; py <= rh; py++) {
+                    g.drawLine(ox, oy + py * zoom, ox + zw, oy + py * zoom);
+                }
+            }
+            if (ruler) {
+                g.setFont(new Font(Font.MONOSPACED, Font.PLAIN, 10));
+                g.setColor(new Color(140, 160, 190));
+                g.drawString("x/y", 4, oy - 6);
+                int step = Math.max(4, Math.max(rw, rh) / 6);
+                for (int sx = rx; sx < rx + rw; sx += step) {
+                    int dx = ox + (sx - rx) * zoom;
+                    g.setColor(new Color(190, 210, 240));
+                    g.drawLine(dx, oy - 5, dx, oy);
+                    g.drawString(Integer.toString(sx), Math.min(ox + zw - 24, dx + 2), oy - 6);
+                }
+                for (int sy = ry; sy < ry + rh; sy += step) {
+                    int dy = oy + (sy - ry) * zoom;
+                    g.setColor(new Color(190, 210, 240));
+                    g.drawLine(ox - 5, dy, ox, dy);
+                    g.drawString(Integer.toString(sy), 3, Math.min(oy + zh - 2, dy + 9));
+                }
+            }
+        } finally {
+            g.dispose();
+        }
+        String outOpt = parseStrOpt(args, "--out", "");
+        Path outPath = !outOpt.isEmpty()
+                ? Path.of(outOpt).toAbsolutePath().normalize()
+                : inPath.resolveSibling(inPath.getFileName().toString().replaceFirst("\\.png$", "")
+                        + "_crop_" + rx + "_" + ry + "_" + rw + "x" + rh + ".png");
+        if (outPath.getParent() != null) {
+            Files.createDirectories(outPath.getParent());
+        }
+        ImageIO.write(dst, "png", outPath.toFile());
+        out.println("{\"ok\":true,\"outputPath\":" + quote(outPath.toString())
+                + ",\"roi\":{\"x\":" + rx + ",\"y\":" + ry + ",\"width\":" + rw + ",\"height\":" + rh
+                + "},\"zoom\":" + zoom + ",\"width\":" + dst.getWidth() + ",\"height\":" + dst.getHeight() + "}");
+        return 0;
     }
 
     private static int postAndCheck(
@@ -413,30 +729,42 @@ public final class VoxelCDebugCli {
         return null;
     }
 
+    /** Scans only runtime Java sources ({@code src/main} &amp; {@code src/client}), ignoring {@code src/test}. */
     private static void checkStaleJavaRuntime(Path repoRoot, long javaBuildStamp, PrintStream err) {
         long newest = 0L;
         Path newestFile = null;
         for (String mod : JAVA_SOURCE_MODULES) {
-            Path srcDir = repoRoot.resolve(mod).resolve("src");
-            if (!Files.isDirectory(srcDir)) {
-                continue;
-            }
-            try (Stream<Path> walk = Files.walk(srcDir)) {
-                List<Path> javas = walk.filter(p -> p.getFileName().toString().endsWith(".java")).toList();
-                for (Path p : javas) {
-                    long m = Files.getLastModifiedTime(p).toMillis();
-                    if (m > newest) {
-                        newest = m;
-                        newestFile = p;
-                    }
+            for (String subDir : RUNTIME_SOURCE_SUBDIRS) {
+                Path srcDir = repoRoot.resolve(mod).resolve(subDir);
+                if (!Files.isDirectory(srcDir)) {
+                    continue;
                 }
-            } catch (IOException ignored) {
-                // Best-effort source staleness check
+                try (Stream<Path> walk = Files.walk(srcDir)) {
+                    List<Path> javas = walk.filter(Files::isRegularFile)
+                            .filter(p -> p.getFileName().toString().endsWith(".java"))
+                            .toList();
+                    for (Path p : javas) {
+                        long m = Files.getLastModifiedTime(p).toMillis();
+                        if (m > newest) {
+                            newest = m;
+                            newestFile = p;
+                        }
+                    }
+                } catch (IOException ignored) {
+                    // Best-effort source staleness check
+                }
             }
         }
         if (newest > javaBuildStamp && newestFile != null) {
-            err.println("[STALE_JAVA_RUNTIME] Java source modified after client launch ("
-                    + repoRoot.relativize(newestFile) + "). Run 'restart' to load compiled Java changes.");
+            err.println("[STALE_JAVA_RUNTIME] Runtime Java source modified after client launch ("
+                    + repoRoot.relativize(newestFile) + "). Relaunch client to load compiled Java changes.");
+        }
+    }
+
+    private static void appendOptionalNumber(StringBuilder sb, List<String> args, String opt, String jsonKey) {
+        String val = parseStrOpt(args, opt, "");
+        if (!val.isEmpty()) {
+            sb.append(',').append(quote(jsonKey)).append(':').append(Double.parseDouble(val));
         }
     }
 
@@ -459,12 +787,23 @@ public final class VoxelCDebugCli {
         for (int i = 0; i < args.size(); i++) {
             String a = args.get(i);
             if (a.startsWith("--")) {
-                i++; // skip option value
+                if (!isBooleanFlag(a)) {
+                    i++;
+                }
             } else {
                 out.add(a);
             }
         }
         return out;
+    }
+
+    private static boolean isBooleanFlag(String flag) {
+        return switch (flag) {
+            case "--hand", "--no-hand", "--ruler", "--no-ruler", "--no-grid", "--patch",
+                    "--center", "--unlock", "--no-vvl", "--keep-alive", "--no-restore",
+                    "--no-auto-xray", "--fail-if-busy", "--raw" -> true;
+            default -> false;
+        };
     }
 
     private static int extractInt(String json, String key, int def) {
@@ -478,8 +817,7 @@ public final class VoxelCDebugCli {
     }
 
     private static String quote(String raw) {
-        String esc = raw.replace("\\", "\\\\").replace("\"", "\\\"");
-        return "\"" + esc + "\"";
+        return "\"" + raw.replace("\\", "\\\\").replace("\"", "\\\"") + "\"";
     }
 
     private static Path findRepoRoot() {
@@ -498,25 +836,31 @@ public final class VoxelCDebugCli {
                 Usage: java tools/VoxelCDebugCli.java [--port P] [--instance-file FILE] <command> [options]
 
                 Commands:
-                  status                                 Print live automation & viewport status
-                  wait-ready [--timeout-sec N]           Wait for world load + steady-frame convergence
+                  status                                 Print live automation, viewport, VVL & busy-mutex status
+                  wait-ready [--timeout N] [--no-restore]Wait for readiness (auto-restores minimized SDL3 window)
+                  restore-window                         Programmatically un-minimize & raise the client SDL3 window
                   reload                                 Hot-reload .slang shaders, await PSO swap + ISA refresh
+                  isa [--pass <name>] [--raw]            Inspect live driver Vulkan ISA (VGPR/SGPR/spills)
+                  diagnose [--label L] [--samples 3]     One-shot Agent medical chart (agent_summary.json + ruled PNG)
                   goto <bookmark | x y z [yaw pitch]>    Lock pose to bookmark or coordinates (--unlock to release)
-                  scenario [list | <presetId>]           List or apply multi-scenario preset (underwater/biome/dim/weather)
+                  scenario [list | <presetId> --x ...]   List or apply multi-scenario preset (with optional pose overrides)
+                  world place|break|equip|spawn ...      Semantic world/hand mutation (tracked for rollback)
+                  bookmark list|save|goto|delete [id]    Manage persistent scene bookmarks
                   cmd <minecraft command...>             Execute server-authoritative command in singleplayer
                   testbench [build | teardown | status]  Build or teardown the 5-station deterministic render testbench
-                  compare [--baseline vanilla|golden|save-golden] [--label L]
-                                                         Run live Vanilla or Golden diff (2x2 + 8x crops) or save golden baseline
-                  capture [--tier summary|stage_strip|raw_slice] [--view <mode|all|m1,m2>] [--label L] [--hand]
-                                                         Run cold-path N+3 pass capture or export DebugView PNGs + grid
-                  profile-passes [--no-hand]             Capture full World (~26) + Hand (10) per-pass GPU timings (ms)
-                  xray <x> <y> [--viewport WxH]          Zero-intrusion pixel X-ray + CPU raycast + causal trace
+                  compare [--baseline vanilla|golden|save-golden] [--label L] [--no-auto-xray]
+                                                         Signed red/green diff, <=1280px ruled overview, triplet 8x crops & auto-XRay
+                  capture [--tier summary|stage_strip|raw_slice] [--view <mode|all|m1,m2>] [--roi x,y,w,h] [--zoom N] [--ruler] [--hand]
+                                                         Cold-path N+3 pass capture or DebugView PNG export with optional ROI/ruler
+                  crop <png> --roi x,y,w,h [--zoom 8]    Offline zero-GPU PNG ROI crop with 1px grid & coordinate ruler
+                  profile-passes [--samples 5] [--no-hand] Zero-copy multi-sample min/median/p90 & % share GPU pass timings
+                  xray center | <x> <y> [--patch]        Zero-intrusion pixel X-ray + CPU raycast (+ optional Shaded|VisPrim patch)
                   trace <list|start|stop|play|step> [id] Record, replay, or single-step tick traces
                   export-repro [--label L] [--mode SCRUBBED_CI|LOCAL_EXACT] [--hiz-mode SINGLE_FRAME_HIZ0|TWO_FRAME_WARMUP]
                                                          Export compact .voxelc-repro headless replay bundle
                   rollback                               Losslessly rollback all world/player/scenario mutations
                   shutdown                               Gracefully close the automated Minecraft client
-                  restart [--no-vvl]                     Shutdown, relaunch background client, and wait-ready
+                  restart [--no-vvl] [--keep-alive]      Relaunch client (use --keep-alive inside daemon slots on Windows)
                   --help                                 Show this help message""");
     }
 }

@@ -77,22 +77,33 @@ final class VisualDiffOracleAndClusteringTest {
         assertTrue(foundSeam, "Missing 1px seam cluster: " + report.topClusters());
         assertTrue(foundDepth, "Missing depth inversion cluster: " + report.topClusters());
 
-        // Write 2x2 composite PNG + 256x256 8x zoomed Top-2 crops + JSON report
-        VisualDiffOracle.DiffArtifactFiles files = VisualDiffOracle.writeArtifacts(input, report, tempDir);
+        // Write 2x2 composite PNG + signed diff + <=1280px LLM overview + Top-3 triplet 8x zoomed crops + JSON report
+        VisualDiffOracle.DiffArtifactFiles files = VisualDiffOracle.writeArtifacts(
+                input, report, tempDir, java.util.Map.of(1, "{\"blockState\":\"minecraft:stone\"}"));
         BufferedImage composite = ImageIO.read(files.composite2x2Path().toFile());
         assertEquals(w * 2, composite.getWidth(), "2x2 composite width must be 2*w");
         assertEquals(h * 2, composite.getHeight(), "2x2 composite height must be 2*h");
 
-        assertEquals(2, files.zoomedCropPaths().size(), "Top-2 clusters must produce 2 zoomed crops");
+        assertTrue(Files.isRegularFile(files.signedDiffPath()), "diff_signed.png must be written");
+        BufferedImage overview = ImageIO.read(files.llmOverviewPath().toFile());
+        assertTrue(overview.getWidth() <= 1280 && overview.getHeight() <= 1280, "LLM overview must be <= 1280px");
+
+        assertEquals(3, files.zoomedCropPaths().size(), "Top-3 clusters must produce 3 triplet zoomed crops");
         for (Path cropPath : files.zoomedCropPaths()) {
             assertTrue(Files.isRegularFile(cropPath));
             BufferedImage crop = ImageIO.read(cropPath.toFile());
-            assertEquals(VisualDiffOracle.ZOOM_CROP_SIZE, crop.getWidth(), "Zoom crop must be 256px wide");
-            assertEquals(VisualDiffOracle.ZOOM_CROP_SIZE, crop.getHeight(), "Zoom crop must be 256px tall");
+            assertTrue(crop.getWidth() >= VisualDiffOracle.ZOOM_CROP_SIZE * 3,
+                    "Triplet zoom crop must fit REF | CAND | SIGNED DIFF (3x256px)");
+            assertTrue(crop.getHeight() >= VisualDiffOracle.ZOOM_CROP_SIZE,
+                    "Triplet zoom crop height must be >= 256px");
         }
 
         String json = Files.readString(files.reportJsonPath());
         assertTrue(json.contains("\"depthDiffAvailable\": true"), json);
+        assertTrue(json.contains("\"meanSignedLumaDelta\""), json);
+        assertTrue(json.contains("\"meanSignedRgbDelta\""), json);
+        assertTrue(json.contains("\"llmOverviewPath\""), json);
+        assertTrue(json.contains("\"xraySummary\": {\"blockState\":\"minecraft:stone\"}"), json);
         assertTrue(json.contains("\"psnrDb\""), json);
         assertTrue(json.contains("\"topClusters\""), json);
         assertTrue(json.contains("\"centroidX\": 12"), json);

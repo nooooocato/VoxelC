@@ -169,6 +169,14 @@ public final class FrameCaptureCommandSink implements PassBoundaryCaptureHook {
         if (!isHand || req.includeHand()) {
             copyRecorder.onPassTimestamp(passId, begin, isHand);
         }
+        if (req.preset() == CapturePreset.PROFILE_ONLY) {
+            if (!begin && !isHand && "phase2_tile_scatter".equals(passId)) {
+                session.markPhase2Executed();
+            } else if (begin && isHand && req.includeHand() && "present_transition".equals(passId)) {
+                session.markHandCaptured();
+            }
+            return;
+        }
         if (req.preset() == CapturePreset.RAW_SLICE) {
             if (!isHand && !begin && !session.hasRawSlice() && passId.equals(req.rawSlicePassId())) {
                 if (req.rawSliceResource() != null) {

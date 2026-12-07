@@ -9,5 +9,7 @@ public enum CapturePreset {
     /** {@link #SUMMARY} plus all 5 pre-composite stage color/depth images, VisBuffer64, and Hi-Z pyramid mips. */
     STAGE_STRIP,
     /** Targeted numerical slice readback of a single {@code (passId, EngineGraphResource, byteOffset, byteLength)}. */
-    RAW_SLICE
+    RAW_SLICE,
+    /** Pure zero-copy hardware timestamp profiling (no staging image/buffer copies or readback barriers). */
+    PROFILE_ONLY
 }

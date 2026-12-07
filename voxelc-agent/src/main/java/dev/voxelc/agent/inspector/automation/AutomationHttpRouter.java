@@ -38,6 +38,10 @@ public final class AutomationHttpRouter {
                 handleAsyncPost(ex, method, AutomationHostBridge.ACTION_SHUTDOWN, 10_000L);
                 yield true;
             }
+            case "/api/automation/window" -> {
+                handleAsyncPost(ex, method, AutomationHostBridge.ACTION_WINDOW, 10_000L);
+                yield true;
+            }
             case "/api/automation/await-steady" -> {
                 handleAsyncPost(ex, method, AutomationHostBridge.ACTION_AWAIT_STEADY_FRAME, DEFAULT_AUTOMATION_TIMEOUT_MS);
                 yield true;

@@ -6,9 +6,6 @@ import dev.voxelc.core.layout.VisBuffer64;
 import dev.voxelc.core.rendergraph.ComputeOutputTarget;
 import dev.voxelc.core.rendergraph.resource.EngineGraphResource;
 import dev.voxelc.core.rendergraph.resource.ViewportSizing;
-import java.awt.Color;
-import java.awt.Font;
-import java.awt.Graphics2D;
 import java.awt.image.BufferedImage;
 import java.io.IOException;
 import java.nio.ByteBuffer;
@@ -270,87 +267,21 @@ public final class PassArtifactDecoder {
     }
 
     /**
-     * Alpha-composites a premultiplied-alpha overlay image (such as {@link CaptureStage#AFTER_HAND})
-     * over {@code base} (such as {@link CaptureStage#AFTER_TRANSLUCENT}), matching Renderpearl's
-     * {@code TRANSLUCENT_PREMULTIPLIED_ALPHA} resolve blend ({@code src + dst * (1 - srcA)}).
+     * Alpha-composites a premultiplied-alpha overlay image over {@code base},
+     * delegating to {@link ImageRoiAndGridComposer#compositePremultipliedOver}.
      */
     public static BufferedImage compositePremultipliedOver(BufferedImage base, BufferedImage overlay) {
-        if (base == null) {
-            return overlay;
-        }
-        if (overlay == null) {
-            return base;
-        }
-        int w = base.getWidth();
-        int h = base.getHeight();
-        int ow = overlay.getWidth();
-        int oh = overlay.getHeight();
-        BufferedImage out = new BufferedImage(w, h, BufferedImage.TYPE_INT_ARGB);
-        for (int y = 0; y < h; y++) {
-            for (int x = 0; x < w; x++) {
-                int dst = base.getRGB(x, y);
-                if (x >= ow || y >= oh) {
-                    out.setRGB(x, y, dst);
-                    continue;
-                }
-                int src = overlay.getRGB(x, y);
-                int srcA = (src >>> 24) & 0xFF;
-                if (srcA == 0) {
-                    out.setRGB(x, y, dst);
-                } else if (srcA == 255) {
-                    out.setRGB(x, y, 0xFF000000 | (src & 0x00FFFFFF));
-                } else {
-                    float invA = 1.0f - (srcA / 255.0f);
-                    int dstA = (dst >>> 24) & 0xFF;
-                    int r = Math.clamp(((src >>> 16) & 0xFF) + Math.round(((dst >>> 16) & 0xFF) * invA), 0, 255);
-                    int g = Math.clamp(((src >>> 8) & 0xFF) + Math.round(((dst >>> 8) & 0xFF) * invA), 0, 255);
-                    int b = Math.clamp((src & 0xFF) + Math.round((dst & 0xFF) * invA), 0, 255);
-                    int a = Math.clamp(srcA + Math.round(dstA * invA), 0, 255);
-                    out.setRGB(x, y, (a << 24) | (r << 16) | (g << 8) | b);
-                }
-            }
-        }
-        return out;
+        return ImageRoiAndGridComposer.compositePremultipliedOver(base, overlay);
     }
 
     /** Composes labeled multi-view debug captures into a clean contact-sheet grid PNG. */
     public static BufferedImage composeViewGrid(Map<String, BufferedImage> labeledViews) {
-        if (labeledViews == null || labeledViews.isEmpty()) {
-            return new BufferedImage(1, 1, BufferedImage.TYPE_INT_ARGB);
-        }
-        List<Map.Entry<String, BufferedImage>> entries = new ArrayList<>(labeledViews.entrySet());
-        int count = entries.size();
-        int cols = count <= 2 ? count : (count <= 4 ? 2 : 3);
-        int rows = (count + cols - 1) / cols;
-        int cellW = Math.min(640, Math.max(1, entries.getFirst().getValue().getWidth()));
-        int cellH = Math.max(1, Math.round(entries.getFirst().getValue().getHeight() * (cellW / (float) Math.max(1, entries.getFirst().getValue().getWidth()))));
-        int pad = 6;
-        int labelH = 22;
-        int totalW = cols * cellW + (cols + 1) * pad;
-        int totalH = rows * (cellH + labelH) + (rows + 1) * pad;
+        return ImageRoiAndGridComposer.composeViewGrid(labeledViews, false);
+    }
 
-        BufferedImage grid = new BufferedImage(totalW, totalH, BufferedImage.TYPE_INT_ARGB);
-        Graphics2D g = grid.createGraphics();
-        try {
-            g.setColor(new Color(SHEET_BG_ARGB, true));
-            g.fillRect(0, 0, totalW, totalH);
-            g.setFont(new Font(Font.MONOSPACED, Font.BOLD, 13));
-            for (int i = 0; i < count; i++) {
-                int col = i % cols;
-                int row = i / cols;
-                int x = pad + col * (cellW + pad);
-                int y = pad + row * (cellH + labelH + pad);
-                Map.Entry<String, BufferedImage> e = entries.get(i);
-                g.setColor(new Color(0xFF10141C, true));
-                g.fillRect(x, y, cellW, labelH);
-                g.setColor(Color.WHITE);
-                g.drawString(e.getKey(), x + 6, y + 16);
-                g.drawImage(e.getValue(), x, y + labelH, cellW, cellH, null);
-            }
-        } finally {
-            g.dispose();
-        }
-        return grid;
+    /** Composes labeled multi-view debug captures with optional coordinate rulers. */
+    public static BufferedImage composeViewGrid(Map<String, BufferedImage> labeledViews, boolean withRuler) {
+        return ImageRoiAndGridComposer.composeViewGrid(labeledViews, withRuler);
     }
 
     private static boolean isTileSwizzledVisBuffer(int byteLength, int width, int height) {
@@ -417,6 +348,11 @@ public final class PassArtifactDecoder {
         sb.append("  \"hiZMipCount\": ").append(snap.hiZMipCount()).append(",\n");
         sb.append("  \"phase2Executed\": ").append(snap.phase2Executed()).append(",\n");
         sb.append("  \"handCaptured\": ").append(snap.handCaptured()).append(",\n");
+        boolean perturbed = snap.preset() != CapturePreset.PROFILE_ONLY;
+        sb.append("  \"timingsPerturbedByReadback\": ").append(perturbed).append(",\n");
+        if (perturbed) {
+            sb.append("  \"timingsNote\": \"Readback copies/barriers were recorded in this frame; use 'profile-passes --samples 5' (PROFILE_ONLY) for unperturbed GPU timings.\",\n");
+        }
         sb.append("  \"phase1\": ");
         appendPhaseStatsJson(sb, snap.phase1Buffers(), tilesX);
         sb.append(",\n");

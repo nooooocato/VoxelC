@@ -193,6 +193,7 @@ public final class InstanceDiscoveryManager implements AutoCloseable {
             try (Stream<Path> walk = Files.walk(root)) {
                 boolean newer = walk.filter(Files::isRegularFile)
                         .filter(p -> p.getFileName().toString().endsWith(".java"))
+                        .filter(p -> !isTestSourcePath(root, p))
                         .anyMatch(p -> {
                             try {
                                 return Files.getLastModifiedTime(p).toMillis() > javaBuildStamp;
@@ -205,6 +206,17 @@ public final class InstanceDiscoveryManager implements AutoCloseable {
                 }
             } catch (IOException _) {
                 // Ignore unreadable root
+            }
+        }
+        return false;
+    }
+
+    private static boolean isTestSourcePath(Path root, Path file) {
+        Path rel = root.relativize(file);
+        for (Path part : rel) {
+            String name = part.toString();
+            if ("test".equalsIgnoreCase(name) || "testFixtures".equalsIgnoreCase(name)) {
+                return true;
             }
         }
         return false;

@@ -16,6 +16,8 @@ public interface AutomationHostBridge {
     String ACTION_STATUS = "status";
     /** Action name for graceful client shutdown ({@code mc.stop()}). */
     String ACTION_SHUTDOWN = "shutdown";
+    /** Action name for programmatic window state control (e.g. un-minimizing an iconified SDL3 window). */
+    String ACTION_WINDOW = "window";
     /** Action name for dual-pipeline steady-frame convergence barrier. */
     String ACTION_AWAIT_STEADY_FRAME = "awaitSteadyFrame";
     /** Action name for live {@code .slang} hot-reload awaiting PSO swap and ISA refresh. */

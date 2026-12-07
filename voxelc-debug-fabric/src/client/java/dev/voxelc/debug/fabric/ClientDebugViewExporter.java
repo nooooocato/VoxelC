@@ -8,6 +8,7 @@ import dev.voxelc.debug.core.capture.CaptureDirectoryManager;
 import dev.voxelc.debug.core.capture.CaptureRequest;
 import dev.voxelc.debug.core.capture.CaptureSnapshot;
 import dev.voxelc.debug.core.capture.FrameCaptureCoordinator;
+import dev.voxelc.debug.core.capture.ImageRoiAndGridComposer;
 import dev.voxelc.debug.core.capture.PassArtifactDecoder;
 import java.awt.image.BufferedImage;
 import java.io.IOException;
@@ -106,6 +107,16 @@ final class ClientDebugViewExporter {
                 ? req.get("label").getAsString()
                 : (modes.size() == 1 ? "view_" + modes.getFirst().name().toLowerCase(Locale.ROOT) : "debug_views");
         boolean includeHand = req.has("includeHand") && req.get("includeHand").getAsBoolean();
+        boolean withRuler = req.has("ruler") && req.get("ruler").getAsBoolean();
+        int zoom = req.has("zoom") ? req.get("zoom").getAsInt() : 0;
+        ImageRoiAndGridComposer.RoiRect roi;
+        try {
+            roi = (req.has("roi") && !req.get("roi").isJsonNull() && !req.get("roi").getAsString().isBlank())
+                    ? ImageRoiAndGridComposer.RoiRect.parse(req.get("roi").getAsString())
+                    : null;
+        } catch (IllegalArgumentException ex) {
+            return CompletableFuture.completedFuture(errorJson("INVALID_ROI", ex.getMessage()));
+        }
 
         vvlTracker.pollLogFile();
         int vvlCheckpoint = vvlTracker.totalErrorCount();
@@ -122,7 +133,8 @@ final class ClientDebugViewExporter {
 
         return chain
                 .whenCompleteAsync((_, _) -> restoreMode(prevMode))
-                .thenApplyAsync(_ -> writeViewArtifacts(label, includeHand, modes, captured, vvlCheckpoint))
+                .thenApplyAsync(_ -> writeViewArtifacts(
+                        label, includeHand, roi, zoom, withRuler, modes, captured, vvlCheckpoint))
                 .exceptionally(ex -> errorJson("VIEW_EXPORT_FAILED", ex.getMessage()));
     }
 
@@ -172,6 +184,9 @@ final class ClientDebugViewExporter {
     private String writeViewArtifacts(
             String label,
             boolean includeHand,
+            ImageRoiAndGridComposer.RoiRect roi,
+            int zoom,
+            boolean withRuler,
             List<DebugViewMode> modes,
             Map<DebugViewMode, CaptureSnapshot> captured,
             int vvlCheckpoint) {
@@ -180,6 +195,7 @@ final class ClientDebugViewExporter {
             Files.createDirectories(outDir);
             List<Path> written = new ArrayList<>();
             Map<String, BufferedImage> gridInputs = new LinkedHashMap<>();
+            Map<String, BufferedImage> roiGridInputs = new LinkedHashMap<>();
             JsonArray viewsArr = new JsonArray();
 
             for (DebugViewMode mode : modes) {
@@ -193,18 +209,33 @@ final class ClientDebugViewExporter {
                 }
                 String fileName = "view_" + mode.name().toLowerCase(Locale.ROOT) + ".png";
                 Path pngPath = outDir.resolve(fileName);
-                ImageIO.write(img, "png", pngPath.toFile());
+                BufferedImage toSave = withRuler ? ImageRoiAndGridComposer.addCoordinateRuler(img, 0) : img;
+                ImageIO.write(toSave, "png", pngPath.toFile());
                 written.add(pngPath);
                 gridInputs.put(mode.displayLabel() + " (" + mode.name() + ")", img);
+                if (roi != null) {
+                    BufferedImage cropped = ImageRoiAndGridComposer.cropAndZoom(img, roi, zoom, true, true);
+                    Path roiPath = outDir.resolve("roi_" + mode.name().toLowerCase(Locale.ROOT) + ".png");
+                    ImageIO.write(cropped, "png", roiPath.toFile());
+                    written.add(roiPath);
+                    roiGridInputs.put(mode.name() + " ROI", cropped);
+                }
                 viewsArr.add(mode.name());
             }
 
             Path gridPath = null;
             if (gridInputs.size() > 1) {
-                BufferedImage grid = PassArtifactDecoder.composeViewGrid(gridInputs);
+                BufferedImage grid = PassArtifactDecoder.composeViewGrid(gridInputs, withRuler);
                 gridPath = outDir.resolve("views_grid.png");
                 ImageIO.write(grid, "png", gridPath.toFile());
                 written.add(gridPath);
+            }
+            Path roiGridPath = null;
+            if (roiGridInputs.size() > 1) {
+                BufferedImage roiGrid = PassArtifactDecoder.composeViewGrid(roiGridInputs, false);
+                roiGridPath = outDir.resolve("views_roi_grid.png");
+                ImageIO.write(roiGrid, "png", roiGridPath.toFile());
+                written.add(roiGridPath);
             }
 
             vvlTracker.pollLogFile();
@@ -216,6 +247,9 @@ final class ClientDebugViewExporter {
             out.addProperty("outputDir", outDir.toString());
             if (gridPath != null) {
                 out.addProperty("gridPath", gridPath.toString());
+            }
+            if (roiGridPath != null) {
+                out.addProperty("roiGridPath", roiGridPath.toString());
             }
             out.add("views", viewsArr);
             JsonArray files = new JsonArray();

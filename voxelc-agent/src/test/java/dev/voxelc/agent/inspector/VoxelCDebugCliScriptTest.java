@@ -119,7 +119,20 @@ final class VoxelCDebugCliScriptTest {
             assertTrue(help.stdout().contains("scenario"));
             assertTrue(help.stdout().contains("restart"));
 
-            // status with instance.json auto-discovery & [STALE_JAVA_RUNTIME] warning
+            // Test-only source under src/test must NOT trigger [STALE_JAVA_RUNTIME]
+            Path testOnlyRepo = tempDir.resolve("test-only-repo");
+            Path testSrc = testOnlyRepo.resolve("voxelc-core/src/test/java/OnlyTest.java");
+            Files.createDirectories(testSrc.getParent());
+            Files.writeString(testSrc, "class OnlyTest {}\n");
+            RunOut stNoStale = invoke(runMethod, new String[]{
+                    "--instance-file", instanceFile.toString(),
+                    "--repo-root", testOnlyRepo.toString(),
+                    "status"});
+            assertEquals(0, stNoStale.exitCode());
+            assertTrue(!stNoStale.stderr().contains("[STALE_JAVA_RUNTIME]"),
+                    "src/test edits must NOT trigger [STALE_JAVA_RUNTIME], got: " + stNoStale.stderr());
+
+            // status with instance.json auto-discovery & [STALE_JAVA_RUNTIME] warning for src/main
             RunOut st = invoke(runMethod, new String[]{
                     "--instance-file", instanceFile.toString(),
                     "--repo-root", tempDir.toString(),
@@ -128,18 +141,35 @@ final class VoxelCDebugCliScriptTest {
             assertTrue(st.stderr().contains("[STALE_JAVA_RUNTIME]"),
                     "Expected [STALE_JAVA_RUNTIME] warning, got stderr: " + st.stderr());
 
+            // Exercise offline crop tool (zero HTTP dependency)
+            Path samplePng = tempDir.resolve("sample.png");
+            java.awt.image.BufferedImage sampleImg = new java.awt.image.BufferedImage(
+                    64, 48, java.awt.image.BufferedImage.TYPE_INT_ARGB);
+            javax.imageio.ImageIO.write(sampleImg, "png", samplePng.toFile());
+            Path croppedOut = tempDir.resolve("sample_cropped.png");
+            RunOut cropRes = invoke(runMethod, new String[]{
+                    "crop", samplePng.toString(), "--roi", "8,8,16,16", "--zoom", "4", "--out", croppedOut.toString()});
+            assertEquals(0, cropRes.exitCode(), "offline crop failed: " + cropRes.stderr());
+            assertTrue(Files.isRegularFile(croppedOut), "offline crop output PNG must exist");
+
             // Exercise all subcommands against auto-discovered port
             String[][] cmds = {
-                    {"--instance-file", instanceFile.toString(), "wait-ready", "--timeout-sec", "5"},
+                    {"--instance-file", instanceFile.toString(), "wait-ready", "--timeout", "5"},
+                    {"--instance-file", instanceFile.toString(), "restore-window"},
+                    {"--instance-file", instanceFile.toString(), "isa"},
                     {"--instance-file", instanceFile.toString(), "reload"},
                     {"--instance-file", instanceFile.toString(), "goto", "10", "64", "-5", "90", "0"},
-                    {"--instance-file", instanceFile.toString(), "scenario", "underwater_ocean"},
+                    {"--instance-file", instanceFile.toString(), "scenario", "underwater_ocean", "--x", "1", "--y", "64"},
+                    {"--instance-file", instanceFile.toString(), "world", "equip", "minecraft:diamond_block"},
+                    {"--instance-file", instanceFile.toString(), "bookmark", "list"},
                     {"--instance-file", instanceFile.toString(), "cmd", "time set noon"},
                     {"--instance-file", instanceFile.toString(), "testbench", "build"},
                     {"--instance-file", instanceFile.toString(), "compare", "--baseline", "vanilla", "--label", "t1"},
-                    {"--instance-file", instanceFile.toString(), "capture", "--tier", "stage_strip", "--label", "c1"},
-                    {"--instance-file", instanceFile.toString(), "capture", "--view", "wireframe", "--label", "v1"},
-                    {"--instance-file", instanceFile.toString(), "profile-passes"},
+                    {"--instance-file", instanceFile.toString(), "capture", "--tier", "stage_strip", "--label", "c1", "--roi", "0,0,16,16", "--ruler"},
+                    {"--instance-file", instanceFile.toString(), "capture", "--view", "wireframe", "--label", "v1", "--ruler"},
+                    {"--instance-file", instanceFile.toString(), "profile-passes", "--samples", "5"},
+                    {"--instance-file", instanceFile.toString(), "diagnose", "--label", "d1", "--samples", "3"},
+                    {"--instance-file", instanceFile.toString(), "xray", "center", "--patch"},
                     {"--instance-file", instanceFile.toString(), "xray", "427", "240", "--viewport", "1280x720"},
                     {"--instance-file", instanceFile.toString(), "trace", "list"},
                     {"--instance-file", instanceFile.toString(), "export-repro", "--label", "r1", "--mode", "SCRUBBED_CI"},
@@ -151,6 +181,9 @@ final class VoxelCDebugCliScriptTest {
                 assertEquals(0, out.exitCode(), "Command " + String.join(" ", cmd) + " failed: " + out.stderr());
             }
             assertTrue(recordedActions.containsKey(AutomationHostBridge.ACTION_AWAIT_STEADY_FRAME));
+            assertTrue(recordedActions.containsKey(AutomationHostBridge.ACTION_WINDOW));
+            assertTrue(recordedActions.containsKey(AutomationHostBridge.ACTION_WORLD_ACTION));
+            assertTrue(recordedActions.containsKey(AutomationHostBridge.ACTION_BOOKMARKS));
             assertTrue(recordedActions.containsKey(AutomationHostBridge.ACTION_RELOAD_SHADERS));
             assertTrue(recordedActions.containsKey(AutomationHostBridge.ACTION_POSE));
             assertTrue(recordedActions.containsKey(AutomationHostBridge.ACTION_SCENARIO));
@@ -168,12 +201,12 @@ final class VoxelCDebugCliScriptTest {
             RunOut vvlFail = invoke(runMethod, new String[]{"--instance-file", instanceFile.toString(), "reload"});
             assertNotEquals(0, vvlFail.exitCode(), "CLI must fail non-zero when newVvlErrors is non-empty");
 
-            // Minimized / iconified window must fail fast in wait-ready instead of spinning until timeout
+            // Minimized / iconified window must fail fast with --no-restore, and attempt SDL3 restore by default
             injectVvlError[0] = false;
             iconified[0] = true;
             long t0 = System.nanoTime();
             RunOut iconFail = invoke(runMethod, new String[]{
-                    "--instance-file", instanceFile.toString(), "wait-ready", "--timeout-sec", "30"});
+                    "--instance-file", instanceFile.toString(), "wait-ready", "--timeout-sec", "30", "--no-restore"});
             long elapsedMs = (System.nanoTime() - t0) / 1_000_000L;
             assertEquals(4, iconFail.exitCode(), "Iconified wait-ready must fail fast with exit code 4");
             assertTrue(iconFail.stderr().contains("[WINDOW_ICONIFIED]"), "Expected [WINDOW_ICONIFIED] hint: " + iconFail.stderr());

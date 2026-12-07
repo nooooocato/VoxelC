@@ -76,6 +76,11 @@ public record CaptureRequest(
         return new CaptureRequest(label, CapturePreset.SUMMARY, includeHand, null, null, 0L, 0L, List.of());
     }
 
+    /** Creates a zero-copy {@link CapturePreset#PROFILE_ONLY} timestamp profiling request. */
+    public static CaptureRequest profileOnly(String label, boolean includeHand) {
+        return new CaptureRequest(label, CapturePreset.PROFILE_ONLY, includeHand, null, null, 0L, 0L, List.of());
+    }
+
     /** Creates a {@link CapturePreset#STAGE_STRIP} capture request. */
     public static CaptureRequest stageStrip(String label, boolean includeHand) {
         return new CaptureRequest(label, CapturePreset.STAGE_STRIP, includeHand, null, null, 0L, 0L, List.of());

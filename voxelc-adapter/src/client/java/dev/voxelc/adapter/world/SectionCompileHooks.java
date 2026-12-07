@@ -196,6 +196,11 @@ public final class SectionCompileHooks {
         return !shortCircuitedSections.isEmpty();
     }
 
+    /** Returns the number of short-circuited sections still awaiting paced vanilla rebuild. */
+    public int shortCircuitedSectionCount() {
+        return shortCircuitedSections.size();
+    }
+
     /** Drains all section nodes that were short-circuited while vanilla compile suppression was active. */
     public long[] drainShortCircuitedSections() {
         return drainShortCircuitedSections(Integer.MAX_VALUE);

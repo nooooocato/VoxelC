@@ -108,6 +108,7 @@ public final class ClientFramePipeline implements AutoCloseable {
     private volatile int allocatedQuadSlots;
     private volatile boolean initialTakeoverReady;
     private boolean wasVanillaCompileShortCircuited;
+    private volatile long lastVanillaRedrawFrameIndex = -100L;
     private volatile int lastViewportWidth;
     private volatile int lastViewportHeight;
 
@@ -496,6 +497,8 @@ public final class ClientFramePipeline implements AutoCloseable {
 
         lastCpuTotalMs = cpuMs;
         frameContext.markStage2Executed(frameIntervalMs, cpuMs);
+        boolean hadShortCircuitedBefore = sectionCompileHooks.hasShortCircuitedSections();
+        boolean prevShortCircuited = wasVanillaCompileShortCircuited;
         wasVanillaCompileShortCircuited = VanillaVisibilityBridge.updateVanillaCompileShortCircuit(
                 sectionCompileHooks,
                 controller.viewMode(),
@@ -505,6 +508,9 @@ public final class ClientFramePipeline implements AutoCloseable {
                 isTerrainReadyForTakeover(),
                 wasVanillaCompileShortCircuited,
                 controller::rebuildSections);
+        if (!wasVanillaCompileShortCircuited && (prevShortCircuited || hadShortCircuitedBefore)) {
+            lastVanillaRedrawFrameIndex = frameIndex;
+        }
 
         if (standaloneTestCall) {
             onEndWorldRender();
@@ -766,6 +772,16 @@ public final class ClientFramePipeline implements AutoCloseable {
     /** Queues an asynchronous shader reload for the next active frame (used by F9). */
     public boolean queueShaderReload() {
         return !closed && shaderManager.queueShaderReload();
+    }
+
+    /** Returns how many short-circuited vanilla sections are still awaiting paced redraw. */
+    public int pendingShortCircuitedVanillaSections() {
+        return sectionCompileHooks.shortCircuitedSectionCount();
+    }
+
+    /** Returns the most recent frame index on which vanilla redraw/rebuild was triggered. */
+    public long lastVanillaRedrawFrameIndex() {
+        return lastVanillaRedrawFrameIndex;
     }
 
     /** Evicts GPU arena and compile-hook tracking for an unloaded chunk column. */

@@ -1,6 +1,5 @@
 package dev.voxelc.debug.fabric.xray;
 
-import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import dev.voxelc.adapter.backend.RenderpearlCameraExtractor;
 import dev.voxelc.adapter.debug.CrosshairRenderInspector;
@@ -20,6 +19,7 @@ import dev.voxelc.core.layout.StaticGeneralLodSidecarLayout;
 import dev.voxelc.core.layout.VisBuffer64;
 import dev.voxelc.core.rendergraph.ComputeOutputTarget;
 import dev.voxelc.core.rendergraph.resource.EngineGraphResource;
+import dev.voxelc.debug.core.capture.CaptureDirectoryManager;
 import dev.voxelc.debug.core.capture.CaptureRequest;
 import dev.voxelc.debug.core.capture.CaptureSnapshot;
 import dev.voxelc.debug.core.capture.CaptureStage;
@@ -30,6 +30,7 @@ import dev.voxelc.debug.core.xray.PixelXRayReport;
 import dev.voxelc.debug.core.xray.PixelXRaySnapshot;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
@@ -63,22 +64,35 @@ public final class ClientPixelXRayService {
     private final Supplier<FrameCaptureCoordinator> coordinatorSupplier;
     private final CrosshairRenderInspector crosshairInspector;
     private final ResourcePackAssetContext assetContext;
+    private final CaptureDirectoryManager captureDirectoryManager;
 
     public ClientPixelXRayService(
             ClientFramePipeline framePipeline,
             Supplier<FrameCaptureCoordinator> coordinatorSupplier,
             CrosshairRenderInspector crosshairInspector,
             ResourcePackAssetContext assetContext) {
+        this(framePipeline, coordinatorSupplier, crosshairInspector, assetContext, null);
+    }
+
+    public ClientPixelXRayService(
+            ClientFramePipeline framePipeline,
+            Supplier<FrameCaptureCoordinator> coordinatorSupplier,
+            CrosshairRenderInspector crosshairInspector,
+            ResourcePackAssetContext assetContext,
+            CaptureDirectoryManager captureDirectoryManager) {
         this.framePipeline = Objects.requireNonNull(framePipeline, "framePipeline");
         this.coordinatorSupplier = Objects.requireNonNull(coordinatorSupplier, "coordinatorSupplier");
         this.crosshairInspector = crosshairInspector;
         this.assetContext = assetContext;
+        this.captureDirectoryManager = captureDirectoryManager;
     }
 
     /** Executes an async arbitrary-pixel X-ray inspection request from {@code /api/inspect/pixel}. */
     public CompletableFuture<String> handleInspectPixel(JsonObject req) {
-        int x = req.has("x") ? req.get("x").getAsInt() : -1;
-        int y = req.has("y") ? req.get("y").getAsInt() : -1;
+        boolean center = req.has("center") && req.get("center").getAsBoolean();
+        boolean exportPatch = req.has("patch") && req.get("patch").getAsBoolean();
+        int rawX = req.has("x") && !req.get("x").isJsonNull() ? req.get("x").getAsInt() : -1;
+        int rawY = req.has("y") && !req.get("y").isJsonNull() ? req.get("y").getAsInt() : -1;
         int[] expectedVp = parseExpectedViewport(req);
         double maxDist = req.has("maxDistance")
                 ? req.get("maxDistance").getAsDouble()
@@ -92,6 +106,8 @@ public final class ClientPixelXRayService {
         }
         int w = cam.viewportWidth();
         int h = cam.viewportHeight();
+        int x = (center || (rawX < 0 && rawY < 0)) ? (w / 2) : rawX;
+        int y = (center || (rawX < 0 && rawY < 0)) ? (h / 2) : rawY;
         if (expectedVp[0] > 0 && expectedVp[1] > 0 && (expectedVp[0] != w || expectedVp[1] != h)) {
             return CompletableFuture.completedFuture(errorJson(
                     "VIEWPORT_MISMATCH",
@@ -120,8 +136,9 @@ public final class ClientPixelXRayService {
 
         FrameCaptureCoordinator coordinator = coordinatorSupplier.get();
         if (coordinator == null) {
-            return cpuFuture.thenApply(cpuHit -> buildResponseJson(
-                    x, y, gpuY, w, h, null, cpuHit, null, "GPU capture coordinator unavailable; CPU raycast only."));
+            return cpuFuture.thenApply(cpuHit -> PixelXRayJsonFormatter.buildResponseJson(
+                    x, y, gpuY, w, h, null, cpuHit, null,
+                    "GPU capture coordinator unavailable; CPU raycast only.", null));
         }
 
         // Pass A: capture VIS_BUFFER + stages + OCCLUDED_LIST + exact GPU U_FRAME (272B) in one frame.
@@ -130,7 +147,7 @@ public final class ClientPixelXRayService {
                 List.of(new CaptureRequest.BufferSliceSpec(
                         SLICE_U_FRAME, EngineGraphResource.U_FRAME, 0L, FrameUniformsLayout.BYTE_SIZE)));
 
-        return coordinator.armCapture(passAReq).thenCompose(snapA -> {
+        return coordinator.armCapture(passAReq).thenComposeAsync(snapA -> {
             int snapGpuY = snapA.height() - 1 - y;
             long[] vis3x3 = extractVisWindow3x3(snapA.visBufferBytes(), snapA.width(), snapA.height(), x, snapGpuY);
             long centerVis = vis3x3[4];
@@ -138,7 +155,7 @@ public final class ClientPixelXRayService {
                 return cpuFuture.thenApply(cpuHit -> finalizeReport(
                         x, y, snapGpuY, expectedVp, snapA, null, vis3x3,
                         fallbackVpMat, fallbackSecX, fallbackSecY, fallbackSecZ,
-                        fallbackFracX, fallbackFracY, fallbackFracZ, cpuHit));
+                        fallbackFracX, fallbackFracY, fallbackFracZ, cpuHit, exportPatch));
             }
 
             // Pass B: read targeted ~7 KiB GPU Arena / Dynamic slices for the exact hit primId.
@@ -147,14 +164,14 @@ public final class ClientPixelXRayService {
                 return cpuFuture.thenApply(cpuHit -> finalizeReport(
                         x, y, snapGpuY, expectedVp, snapA, null, vis3x3,
                         fallbackVpMat, fallbackSecX, fallbackSecY, fallbackSecZ,
-                        fallbackFracX, fallbackFracY, fallbackFracZ, cpuHit));
+                        fallbackFracX, fallbackFracY, fallbackFracZ, cpuHit, exportPatch));
             }
             CaptureRequest passBReq = CaptureRequest.multiSlices(
                     "xray_p2_" + x + "_" + y, "present_transition", slices);
             return coordinator.armCapture(passBReq).thenCombine(cpuFuture, (snapB, cpuHit) -> finalizeReport(
                     x, y, snapGpuY, expectedVp, snapA, snapB, vis3x3,
                     fallbackVpMat, fallbackSecX, fallbackSecY, fallbackSecZ,
-                    fallbackFracX, fallbackFracY, fallbackFracZ, cpuHit));
+                    fallbackFracX, fallbackFracY, fallbackFracZ, cpuHit, exportPatch));
         });
     }
 
@@ -210,7 +227,8 @@ public final class ClientPixelXRayService {
             CaptureSnapshot snapA, CaptureSnapshot snapB, long[] vis3x3,
             float[] fallbackVpMat, int fallbackSecX, int fallbackSecY, int fallbackSecZ,
             float fallbackFracX, float fallbackFracY, float fallbackFracZ,
-            CpuPixelRaycastReconciler.CpuRaycastHit cpuHit) {
+            CpuPixelRaycastReconciler.CpuRaycastHit cpuHit,
+            boolean exportPatch) {
         float[] vpMat = fallbackVpMat;
         int camSecX = fallbackSecX;
         int camSecY = fallbackSecY;
@@ -275,7 +293,11 @@ public final class ClientPixelXRayService {
                     centerSky ? 0.0f : VisBuffer64.unpackRevZ(centerVis),
                     centerSky ? PrimId.EMPTY_PRIM_ID : VisBuffer64.unpackPrimId(centerVis)));
         }
-        return buildResponseJson(x, screenY, gpuY, snapA.width(), snapA.height(), gpuReport, cpuHit, traceReport, "");
+        Path patchPath = exportPatch
+                ? PixelXRayJsonFormatter.writeContextPatch(snapA, x, screenY, captureDirectoryManager)
+                : null;
+        return PixelXRayJsonFormatter.buildResponseJson(
+                x, screenY, gpuY, snapA.width(), snapA.height(), gpuReport, cpuHit, traceReport, "", patchPath);
     }
 
     private void populateArenaSlices(PixelXRaySnapshot.Builder sb, long centerVis, CaptureSnapshot snapB) {
@@ -480,122 +502,6 @@ public final class ClientPixelXRayService {
             }
         }
         return new int[]{0, 0};
-    }
-
-    private static String buildResponseJson(
-            int x, int screenY, int gpuY, int w, int h,
-            PixelXRayReport gpu,
-            CpuPixelRaycastReconciler.CpuRaycastHit cpu,
-            MissingGeometryTracer.CausalTraceReport trace,
-            String note) {
-        JsonObject out = new JsonObject();
-        out.addProperty("ok", true);
-        out.addProperty("pixelX", x);
-        out.addProperty("pixelY", screenY);
-        out.addProperty("gpuPixelY", gpuY);
-        out.addProperty("tileX", x >> 5);
-        out.addProperty("tileY", gpuY >> 5);
-        out.addProperty("viewportWidth", w);
-        out.addProperty("viewportHeight", h);
-        if (!note.isEmpty()) {
-            out.addProperty("note", note);
-        }
-        if (gpu != null) {
-            JsonObject g = new JsonObject();
-            g.addProperty("ok", gpu.ok());
-            g.addProperty("errorCode", gpu.errorCode());
-            g.addProperty("isSky", gpu.isSky());
-            g.addProperty("rawVis64Hex", String.format("0x%016X", gpu.rawVis64()));
-            g.addProperty("revZ", gpu.revZ());
-            g.addProperty("primId", gpu.primId());
-            g.addProperty("streamType", gpu.streamType());
-            g.addProperty("ownerSlot", gpu.ownerSlot());
-            g.addProperty("localOrDynamicIndex", gpu.localOrDynamicIndex());
-            g.addProperty("sectionX", gpu.sectionX());
-            g.addProperty("sectionY", gpu.sectionY());
-            g.addProperty("sectionZ", gpu.sectionZ());
-            g.addProperty("worldX", gpu.worldX());
-            g.addProperty("worldY", gpu.worldY());
-            g.addProperty("worldZ", gpu.worldZ());
-            g.addProperty("planeU", gpu.planeU());
-            g.addProperty("planeV", gpu.planeV());
-            g.addProperty("texU", gpu.texU());
-            g.addProperty("texV", gpu.texV());
-            g.addProperty("materialId", gpu.materialId());
-            g.addProperty("variantIndex", gpu.variantIndex());
-            g.addProperty("tintType", gpu.tintType());
-            g.addProperty("biomeTintArgbHex", String.format("0x%08X", gpu.biomeTintArgb()));
-            g.addProperty("tierInfo", gpu.tierInfo());
-            g.addProperty("blockLight", gpu.blockLight());
-            g.addProperty("skyLight", gpu.skyLight());
-            g.addProperty("renderLayer", gpu.renderLayer());
-            g.addProperty("lodProfileId", gpu.lodProfileId());
-            g.addProperty("cutoutMaskClassification", gpu.cutoutMaskClassification().name());
-            JsonObject stages = new JsonObject();
-            for (Map.Entry<String, float[]> e : gpu.stageColors().entrySet()) {
-                JsonArray rgba = new JsonArray();
-                for (float c : e.getValue()) {
-                    rgba.add(c);
-                }
-                stages.add(e.getKey(), rgba);
-            }
-            g.add("stageColors", stages);
-            JsonArray nb = new JsonArray();
-            for (PixelXRayReport.NeighborSample n : gpu.neighborhood3x3()) {
-                JsonObject item = new JsonObject();
-                item.addProperty("dx", n.dx());
-                item.addProperty("dy", n.dy());
-                item.addProperty("isSky", n.isSky());
-                item.addProperty("revZ", n.revZ());
-                item.addProperty("primId", n.primId());
-                nb.add(item);
-            }
-            g.add("neighborhood3x3", nb);
-            out.add("gpu", g);
-        }
-        if (cpu != null) {
-            JsonObject c = new JsonObject();
-            c.addProperty("kind", cpu.kind().name());
-            c.addProperty("distance", cpu.distance());
-            c.addProperty("hitX", cpu.hitX());
-            c.addProperty("hitY", cpu.hitY());
-            c.addProperty("hitZ", cpu.hitZ());
-            c.addProperty("blockX", cpu.blockX());
-            c.addProperty("blockY", cpu.blockY());
-            c.addProperty("blockZ", cpu.blockZ());
-            c.addProperty("sectionX", cpu.sectionX());
-            c.addProperty("sectionY", cpu.sectionY());
-            c.addProperty("sectionZ", cpu.sectionZ());
-            c.addProperty("hitFace", cpu.hitFace());
-            c.addProperty("blockState", cpu.blockStateId());
-            c.addProperty("streamRoute", cpu.streamRoute());
-            c.addProperty("renderLayer", cpu.renderLayer());
-            c.addProperty("expectedMaterialId", cpu.expectedMaterialId());
-            c.addProperty("entityType", cpu.entityType());
-            c.addProperty("entityId", cpu.entityId());
-            c.addProperty("inspectorDetails", cpu.inspectorDetails());
-            out.add("cpuRaycast", c);
-        }
-        if (trace != null) {
-            JsonObject t = new JsonObject();
-            t.addProperty("cause", trace.cause().name());
-            t.addProperty("expectedOwnerSlot", trace.expectedOwnerSlot());
-            t.addProperty("inSectionOrder", trace.inSectionOrder());
-            t.addProperty("inOccludedList", trace.inOccludedList());
-            t.addProperty("inPhase1TileBin", trace.inPhase1TileBin());
-            t.addProperty("inPhase2TileBin", trace.inPhase2TileBin());
-            t.addProperty("explanation", trace.explanation());
-            out.add("causalTrace", t);
-        }
-        StringBuilder md = new StringBuilder();
-        if (gpu != null) {
-            md.append(gpu.markdownSummary());
-        }
-        if (trace != null) {
-            md.append('\n').append(trace.markdownSummary());
-        }
-        out.addProperty("markdownSummary", md.toString());
-        return out.toString();
     }
 
     private static String errorJson(String code, String message) {

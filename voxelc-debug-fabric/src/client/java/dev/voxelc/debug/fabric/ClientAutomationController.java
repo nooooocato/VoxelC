@@ -15,6 +15,7 @@ import dev.voxelc.debug.fabric.repro.ClientReproExportService;
 import dev.voxelc.debug.fabric.xray.ClientPixelXRayService;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.client.renderer.chunk.CompiledSectionMesh;
 import net.minecraft.client.renderer.chunk.SectionRenderDispatcher;
 import net.minecraft.client.server.IntegratedServer;
 import net.minecraft.core.registries.BuiltInRegistries;
@@ -133,7 +134,9 @@ public final class ClientAutomationController implements AutomationHostBridge, A
         this.captureService = new ClientCaptureService(
                 gameDir, this.controlController, this.framePipeline, this.steadyCoordinator, this.vvlTracker);
         this.pixelXRayService = new ClientPixelXRayService(
-                this.framePipeline, this.captureService::captureCoordinator, crosshairInspector, resourcePackAssets);
+                this.framePipeline, this.captureService::captureCoordinator,
+                crosshairInspector, resourcePackAssets, this.captureService.directoryManager());
+        this.captureService.setDiagnosticCollaborators(this::statusJson, () -> this.pixelXRayService);
         this.reproExportService = new ClientReproExportService(
                 gameDir, this.framePipeline, this.captureService::captureCoordinator, resourcePackAssets);
         this.actionDispatcher = new AutomationActionDispatcher(this);
@@ -456,6 +459,8 @@ public final class ClientAutomationController implements AutomationHostBridge, A
         out.addProperty("activeWorldName", resolveActiveWorldName(mc));
         out.addProperty("boundPort", instanceDiscovery.boundPort());
         out.addProperty("pid", ProcessHandle.current().pid());
+        out.addProperty("busy", actionDispatcher != null && actionDispatcher.isBusy());
+        out.addProperty("activeAction", actionDispatcher != null ? actionDispatcher.activeActionName() : "");
         return out.toString();
     }
 
@@ -514,16 +519,49 @@ public final class ClientAutomationController implements AutomationHostBridge, A
                 + terrainCoordinator.currentEpochInFlightCount();
     }
 
-    private static int vanillaChunksCompiling(Minecraft mc) {
+    private int vanillaChunksCompiling(Minecraft mc) {
+        int pendingShortCircuit = framePipeline.pendingShortCircuitedVanillaSections();
+        if (pendingShortCircuit > 0) {
+            return pendingShortCircuit;
+        }
+        // After vanilla compile short-circuit ends or fallback allChanged() runs, give
+        // LevelExtractor/SectionOcclusionGraph at least 6 frames to queue & upload sections.
+        if (framePipeline.frameIndex() <= framePipeline.lastVanillaRedrawFrameIndex() + 6L) {
+            return 1;
+        }
         if (mc == null || mc.level == null || mc.levelRenderer == null) {
             return 0;
         }
         SectionRenderDispatcher dispatcher = mc.levelRenderer.sectionRenderDispatcher();
-        int queue = dispatcher != null ? dispatcher.getCompileQueueSize() : 0;
-        if (queue > 0) {
-            return queue;
+        if (dispatcher != null) {
+            int queue = dispatcher.getCompileQueueSize();
+            if (queue > 0) {
+                return queue;
+            }
+            if (!dispatcher.isQueueEmpty()) {
+                return 1;
+            }
         }
-        return mc.levelRenderer.hasRenderedAllSections() ? 0 : 1;
+        if (!mc.levelRenderer.hasRenderedAllSections()) {
+            return 1;
+        }
+        if (!controlController.viewMode().isEnabled()) {
+            var visible = mc.levelRenderer.visibleSections();
+            if (visible == null || (visible.isEmpty() && framePipeline.residentSections() > 0)) {
+                return 1;
+            }
+            int uncompiled = 0;
+            for (int i = 0; i < visible.size(); i++) {
+                SectionRenderDispatcher.RenderSection sec = visible.get(i);
+                if (sec != null && sec.getSectionMesh() == CompiledSectionMesh.UNCOMPILED) {
+                    uncompiled++;
+                }
+            }
+            if (uncompiled > 0) {
+                return uncompiled;
+            }
+        }
+        return 0;
     }
 
     private static String resolveAnyScreenClass(Minecraft mc) {

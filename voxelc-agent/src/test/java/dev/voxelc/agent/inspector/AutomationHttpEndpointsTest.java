@@ -87,6 +87,7 @@ final class AutomationHttpEndpointsTest {
             // All POST routes succeed and map to the right AutomationHostBridge action
             List<String[]> routes = List.of(
                     new String[]{"/api/automation/shutdown", AutomationHostBridge.ACTION_SHUTDOWN},
+                    new String[]{"/api/automation/window", AutomationHostBridge.ACTION_WINDOW},
                     new String[]{"/api/automation/await-steady", AutomationHostBridge.ACTION_AWAIT_STEADY_FRAME},
                     new String[]{"/api/automation/reload", AutomationHostBridge.ACTION_RELOAD_SHADERS},
                     new String[]{"/api/automation/pose", AutomationHostBridge.ACTION_POSE},

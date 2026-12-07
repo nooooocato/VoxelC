@@ -59,7 +59,19 @@ export function initDebugHarness() {
   const profBtn = document.getElementById('harness-profile-passes-btn');
   if (profBtn) {
     profBtn.addEventListener('click', () => {
-      postHarnessAction('/api/capture/run', {mode: 'profile-passes', includeHand: true}, 'profile-passes');
+      postHarnessAction('/api/capture/run', {mode: 'profile-passes', samples: 5, includeHand: true}, 'profile-passes');
+    });
+  }
+  const diagBtn = document.getElementById('harness-diagnose-btn');
+  if (diagBtn) {
+    diagBtn.addEventListener('click', () => {
+      postHarnessAction('/api/capture/run', {mode: 'diagnose', label: 'webui_diagnose', samples: 3}, 'diagnose');
+    });
+  }
+  const restoreBtn = document.getElementById('harness-restore-window-btn');
+  if (restoreBtn) {
+    restoreBtn.addEventListener('click', () => {
+      postHarnessAction('/api/automation/window', {action: 'restore'}, 'window:restore');
     });
   }
   const tbBtn = document.getElementById('harness-testbench-btn');

@@ -5,9 +5,9 @@ description: AI-native closed-loop Vulkan rendering debugging SOP for VoxelC usi
 
 # VoxelC Closed-Loop Rendering Debug SOP
 
-Use this skill whenever diagnosing rendering glitches (missing faces, UV/atlas offsets, biome tint, cutout alpha, water/translucent sorting, lighting/AO, fog/sky, Hi-Z false culling, or VVL errors) or verifying visual/shader fixes in VoxelC.
+Use this skill whenever diagnosing rendering glitches (missing faces, UV/atlas offsets, biome tint, cutout alpha, water/translucent sorting, lighting/AO, fog/sky, Hi-Z false culling, or VVL errors) or profiling/verifying shader changes in VoxelC.
 
-> **Architecture Note**: All debug harness code lives exclusively in dev-only modules `voxelc-debug-core` (pure Java/Vulkan) and `voxelc-debug-fabric` (Fabric companion mod loaded only in `runClientWithAgent` / `runClientVvl` via `-Dfabric.addMods`; **0 bytes** in release `voxelc.jar`).
+> **Architecture Note**: All debug harness code lives exclusively in dev-only modules `voxelc-debug-core` (pure Java/Vulkan) and `voxelc-debug-fabric` (Fabric companion mod loaded only in `runClientWithAgent` / `runClientVvl` via `-Dfabric.addMods`; **0 bytes** in release `voxelc.jar`). All stateful HTTP/CLI actions execute through a strict FIFO `StatefulActionMutex` so overlapping commands never interleave.
 
 ## Environment Setup (Windows PowerShell 7)
 
@@ -18,98 +18,90 @@ $env:PATH = "$env:JAVA_HOME\bin;$env:PATH"
 
 ## Standard Closed-Loop Debug Workflow
 
-1. **Launch non-intrusive background client (VVL enabled)**:
+1. **Launch non-intrusive background client (VVL enabled — ALWAYS use daemon/long-lived shell on Windows)**:
    ```powershell
    ./gradlew :voxelc-adapter:runClientVvl "-Dvoxelc.automation=true"
    ```
-   - Automatically creates/loads `voxelc_autotest` without stealing window focus, grabbing the physical mouse, or modifying `options.txt` (in-memory muted).
+   - On Windows Agent terminals (Job Objects kill child trees when a short command exits), launch `runClientVvl` in a dedicated daemon task (`IsDaemon: true`) rather than spawning it from short-lived `restart` (or use `restart --keep-alive` inside a daemon slot).
    - Writes `voxelc-adapter/run/voxelc-automation/instance.json` for port auto-discovery.
 
-2. **Wait for world load & dual-pipeline convergence**:
+2. **Wait for world load & dual-pipeline convergence (auto-restores minimized SDL3 windows)**:
    ```powershell
-   java tools/VoxelCDebugCli.java wait-ready --timeout-sec 180
+   java tools/VoxelCDebugCli.java wait-ready --timeout 180
    ```
+   - Automatically calls `/api/automation/window` (`SDL_RestoreWindow`) if `windowIconified: true`; fast-fails with exit code `4` + `[WINDOW_ICONIFIED]` if OS policy prevents un-minimizing.
 
-3. **Build deterministic 5-station testbench (optional, losslessly reversible)**:
+3. **One-Shot Scene Health Snapshot (`diagnose`)**:
+   ```powershell
+   java tools/VoxelCDebugCli.java diagnose --label triage
+   ```
+   - Produces a compact `agent_summary.json` (status, 3-sample zero-copy top-5 slowest World/Hand GPU sub-passes, Phase 1/2/Hand overflow & VVL alerts, center-pixel X-ray summary, and `<= 1280px` coordinate-ruled `preview_ruled.png`).
+
+4. **Build 5-station testbench or switch scenarios / mutate world**:
    ```powershell
    java tools/VoxelCDebugCli.java testbench build
-   ```
-   - Stations cover: (1) Enclosed Darkroom / LightGrid, (2) Cutout & Alpha-Test Foliage, (3) Frozen Translucent Fluids & Glass, (4) Biome Tint & Double-Layer Grass Side, (5) Entities / Dynamic Stream 2.
-
-4. **Switch environmental scenarios (Multi-Scenario Matrix)**:
-   ```powershell
-   java tools/VoxelCDebugCli.java scenario list
    java tools/VoxelCDebugCli.java scenario underwater_ocean
+   java tools/VoxelCDebugCli.java world equip minecraft:diamond_block
+   java tools/VoxelCDebugCli.java bookmark save my_view
    ```
-   - Built-in presets (`ScenarioPresetCatalog`): `overworld_noon`, `overworld_sunset_rain`, `overworld_midnight_thunder`, `underwater_ocean`, `swamp_tint`, `snowy_taiga`, `nether_fog`, `end_sky`.
-   - Switching presets automatically cleans up prior fluid immersion pockets & status effects; `rollback` restores every dimension, block, biome, dayTime, weather, and player state losslessly.
+   - Built-in presets (`ScenarioPresetCatalog`): `overworld_noon`, `overworld_sunset_rain`, `overworld_midnight_thunder`, `underwater_ocean`, `swamp_tint`, `snowy_taiga`, `nether_fog`, `end_sky` (optional `--x/--y/--z/--yaw/--pitch` overrides).
 
-5. **Run Dual-Baseline Visual Diff (`2x2` + `8x` zoomed anomaly crops)**:
+5. **Run LLM-Friendly Visual Diff (`diff_llm_overview.png` + `diff_signed.png` + Triplet 8x Crops + Auto-XRay)**:
    ```powershell
    java tools/VoxelCDebugCli.java compare --baseline vanilla --label check_vanilla
    java tools/VoxelCDebugCli.java compare --baseline save-golden --label scene_ref
    java tools/VoxelCDebugCli.java compare --baseline golden  --label scene_ref
    ```
-   - `vanilla` automatically captures a live pure-Vanilla reference frame (`DebugViewMode.OFF` + `Screenshot.takeScreenshot`) and restores VoxelC mode; `save-golden` / `golden` save and compare against named golden baselines.
-   - Outputs under `build/reports/agent-captures/<timestamp>_<label>/` (`compare_2x2.png`, `crop_0_8x.png`, `diff_report.json`).
+   - `vanilla` switches to `OFF`, waits for all short-circuited sections to drain + `setupRender` discovery grace + `SectionRenderDispatcher` idle + `hasRenderedAllSections()`, captures live Vanilla via `Screenshot.takeScreenshot`, restores VoxelC mode, and automatically runs Pixel X-Ray on Top-2 anomaly clusters (inlined as `topClusters[].xraySummary` in `diff_report.json`; pass `--no-auto-xray` to skip).
+   - **Recommended Agent inspection order**: (1) Read `diff_report.json` (`psnrDb`, `meanSignedLumaDelta`, `topClusters[].xraySummary`), (2) Inspect `crop_cluster_1.png` (`REF | CAND | SIGNED DIFF` 8x triplet strip), (3) Inspect `diff_llm_overview.png` (`<= 1280px` with 100px coordinate ruler & numbered `#1/#2/#3` boxes).
 
-6. **Inspect intermediate GPU stages, Debug Views & Full Sub-Pass Timings (Cold-Path N+3 Capture)**:
+6. **Inspect GPU Sub-Pass Timings (`profile-passes`), Debug Views (`--view`), ROI & Offline `crop`**:
    ```powershell
+   java tools/VoxelCDebugCli.java profile-passes --samples 5
+   java tools/VoxelCDebugCli.java capture --view all --label all_views --ruler
+   java tools/VoxelCDebugCli.java capture --view wireframe --roi 320,180,64,64 --zoom 4 --label wire_roi
    java tools/VoxelCDebugCli.java capture --tier stage_strip --label stage_check --hand
-   java tools/VoxelCDebugCli.java capture --view wireframe --label wire_check
-   java tools/VoxelCDebugCli.java capture --view all --label all_views
-   java tools/VoxelCDebugCli.java profile-passes
+   java tools/VoxelCDebugCli.java crop path/to/image.png --roi 400,220,48,48 --zoom 8
    ```
-   - Tiers: `summary` (counters only), `stage_strip` (top-left oriented `1_after_seed`..`4_after_translucent` + `5_after_hand` + `vis_prim.png` + `vis_depth.png` + `vis_stream.png` + `hiz_mips.png` + `counters.json` including `phase1`, `phase2`, `hand` counters/activeTiles/indirectArgs, and full `worldSubPassTimingsMs` + `handSubPassTimingsMs`), `raw_slice`.
-   - `--view <mode|all|m1,m2,...>` temporarily switches `DebugViewMode` (`shaded`, `wireframe`, `normal_material`, `reversed_z_depth`, `tile_heatmap`, `section_boundary`, `uv_ao`, `hiz_pyramid`, `white_ao`), writes top-left `view_<mode>.png` + labeled `views_grid.png`, and restores the original mode.
-   - `profile-passes` captures a lightweight cold-path frame returning exact hardware GPU durations (ms) for every executed World (~26 passes, splitting Opaque vs Cutout raster, Hi-Z Stage A vs B, and all 8 Phase 2 sub-passes) and Hand (10 passes) node.
+   - `profile-passes --samples 5` uses zero-copy `CapturePreset.PROFILE_ONLY` (no readback barriers/copies) and returns `minMs` / `medianMs` / `p90Ms` + `sharePct` relative to `worldTotalMedianMs` (immune to WDDM spikes and GPU clock scaling).
+   - `stage_strip` `counters.json` marks `timingsPerturbedByReadback: true` because pass-boundary staging copies are recorded; always use `profile-passes` for performance benchmarking.
 
-7. **Pinpoint pixel root cause via Zero-Intrusion Pixel X-Ray**:
+7. **Pinpoint pixel root cause via Zero-Intrusion Pixel X-Ray & Live ISA**:
    ```powershell
-   java tools/VoxelCDebugCli.java xray 640 360 --viewport 1280x720
+   java tools/VoxelCDebugCli.java xray center --patch
+   java tools/VoxelCDebugCli.java xray 640 360 --viewport 1280x720 --patch
+   java tools/VoxelCDebugCli.java isa --pass blit_voxel
    ```
-   - Returns GPU `VisBuffer64` + exact GPU-formula `(worldX, worldY, worldZ, planeU, planeV, texU, texV)` + `stageColors` + `3x3` neighborhood + long-range CPU `ModelBlockRenderer` raycast + `MissingGeometryTracer` causal verdict (`SECTION_NOT_RESIDENT`, `HIZ_OCCLUDED`, `TILE_BIN_DROPPED`, `TRANSLUCENT_ROUTED`, `CUTOUT_MASK_REJECTED`, `DEPTH_OCCLUDED_BY_NEARER`).
+   - `--patch` also exports a `Shaded | VisPrim` 8x side-by-side 32x32 context patch with coordinate rulers.
 
 8. **Edit `.slang` or `.java` and iterate**:
-   - **After `.slang` edits**: hot-reload in seconds (awaits real `GpuRenderSession` PSO swap + refreshed `/api/shader-isa` + asserts 0 new VVL errors):
-     ```powershell
-     java tools/VoxelCDebugCli.java reload
-     ```
-   - **After `.java` edits**: CLI automatically prints `[STALE_JAVA_RUNTIME]` warning; run:
-     ```powershell
-     java tools/VoxelCDebugCli.java restart
-     ```
+   - **After `.slang` edits**: `java tools/VoxelCDebugCli.java reload` (recompiles disk `.slang`, awaits PSO swap + ISA refresh, asserts 0 new VVL errors).
+   - **After runtime `.java` edits** (`src/main` or `src/client`; `src/test` is ignored): CLI warns `[STALE_JAVA_RUNTIME]`; run `shutdown` and relaunch the daemon client.
 
-9. **Export deterministic `< 2s` headless `.voxelc-repro` regression bundle**:
+9. **Export `< 2s` headless `.voxelc-repro` regression bundle & Clean Up**:
    ```powershell
    java tools/VoxelCDebugCli.java export-repro --label bug_case --mode SCRUBBED_CI
+   java tools/VoxelCDebugCli.java rollback
+   java tools/VoxelCDebugCli.java shutdown
    ```
-   - `SCRUBBED_CI` (default) erases 100% of proprietary RGB texels into a deterministic checkerboard while preserving exact alpha & 1-bit `CutoutAlphaMask` (CI-safe).
-   - Replay headlessly on Vulkan + VVL via `HeadlessReproRunner.replay(Path)` in `:voxelc-debug-core:gpuSmoke`.
-
-10. **Rollback & Graceful Shutdown**:
-    ```powershell
-    java tools/VoxelCDebugCli.java rollback
-    java tools/VoxelCDebugCli.java shutdown
-    ```
 
 ## CLI Quick Reference
 
-| Command | Endpoint | Purpose |
+| Command | Endpoint / Mode | Purpose |
 |---|---|---|
-| `status` | `GET /api/automation/status` | Live readiness, viewport, world, VVL count |
-| `wait-ready` | `POST /api/automation/await-steady` | Wait for world load + VoxelC/Vanilla chunk convergence |
+| `status` | `GET /api/automation/status` | Readiness, viewport, VVL count, FIFO mutex busy state |
+| `wait-ready [--timeout N]` | `POST /api/automation/await-steady` | Wait for world load + steady frames (auto-restores minimized window) |
+| `restore-window` | `POST /api/automation/window` | Un-minimize & raise SDL3 client window |
+| `diagnose [--samples 3]` | `POST /api/capture/run` (`diagnose`) | Compact `agent_summary.json` + coordinate-ruled preview PNG |
+| `profile-passes [--samples 5]` | `POST /api/capture/run` (`PROFILE_ONLY`) | Zero-copy multi-sample `min/median/p90` & `sharePct` GPU timings |
+| `compare --baseline vanilla\|golden` | `POST /api/capture/run` (`compare`) | Signed diff + ruled overview + triplet 8x crops + auto Top-2 X-Ray |
+| `capture --view <mode\|all>` | `POST /api/capture/run` (`views`) | Export 9 DebugViews + `views_grid.png` (`--roi`, `--zoom`, `--ruler`) |
+| `capture --tier stage_strip` | `POST /api/capture/run` (`stage_strip`) | Pre-composite stages, `vis_prim`/`vis_stream`/`hiz`, counters (`--roi`) |
+| `crop <png> --roi x,y,w,h` | Local offline (`ImageIO`) | Zero-GPU nearest-neighbor ROI crop + 1px pixel grid + coordinate ruler |
+| `xray center \| <x> <y> [--patch]` | `POST /api/inspect/pixel` | Full GPU+CPU pixel X-ray + causal trace + optional `Shaded\|VisPrim` patch |
+| `isa [--pass <name>]` | `GET /api/shader-isa` | Live Vulkan driver ISA (VGPR/SGPR/spills/LDS) |
 | `reload` | `POST /api/automation/reload` | Recompile disk `.slang`, await PSO swap + ISA refresh |
-| `goto <id \| x y z [yaw pitch]>` | `POST /api/automation/pose` | Deterministic pose lock (`--unlock` to release) |
-| `scenario [list \| <id>]` | `POST /api/automation/scenario` | List/apply 8 environment presets |
-| `cmd <mc command>` | `POST /api/automation/command` | Singleplayer level-4 server command |
-| `testbench [build\|teardown]` | `POST /api/automation/testbench` | 5-station deterministic render testbench |
-| `compare --baseline vanilla\|golden\|save-golden` | `POST /api/capture/run` | Live Vanilla / Golden PSNR/MAE + `2x2` + `8x` crops |
-| `capture --tier stage_strip` | `POST /api/capture/run` | Cold-path N+3 pass artifacts (`vis_prim`/`vis_stream`/`hiz`) & counters |
-| `capture --view wireframe\|all` | `POST /api/capture/run` | Export single/multi DebugView PNGs + `views_grid.png` (auto-restores mode) |
-| `profile-passes [--no-hand]` | `POST /api/capture/run` | Full World (~26) + Hand (10) per-pass GPU millisecond breakdown |
-| `xray <x> <y> --viewport WxH` | `POST /api/inspect/pixel` | Full GPU+CPU pixel X-ray & causal trace |
-| `trace <list\|start\|stop\|play\|step>` | `POST /api/automation/traces` | Tick-level record/replay/single-step |
-| `export-repro --mode SCRUBBED_CI` | `POST /api/capture/repro` | Compact remapped `.voxelc-repro` ZIP archive |
-| `rollback` | `POST /api/automation/rollback` | Lossless undo of all world/player/scenario mutations |
-| `shutdown` / `restart` | `POST /api/automation/shutdown` | Graceful stop or rebuild-and-relaunch loop |
+| `world place\|break\|equip\|spawn` | `POST /api/automation/world-action` | Semantic world/entity/hand mutations (rollback-tracked) |
+| `bookmark list\|save\|goto\|delete` | `POST /api/automation/bookmarks` | Persistent scene camera bookmarks |
+| `goto` / `scenario` / `cmd` / `testbench` | `/api/automation/*` | Pose lock, 8 presets, server commands, 5-station testbench |
+| `trace` / `export-repro` / `rollback` / `shutdown` | `/api/automation/*`, `/api/capture/repro` | Tick traces, `.voxelc-repro` archive, undo rollback, graceful stop |

@@ -7,6 +7,7 @@ import com.google.gson.JsonParser;
 import dev.voxelc.adapter.render.ShaderReloadPrecheck;
 import dev.voxelc.api.automation.AutomationHostBridge;
 import net.minecraft.client.Minecraft;
+import org.lwjgl.sdl.SDLVideo;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -20,16 +21,40 @@ import java.util.concurrent.CompletableFuture;
 final class AutomationActionDispatcher {
 
     private final ClientAutomationController host;
+    private final StatefulActionMutex actionMutex = new StatefulActionMutex();
 
     AutomationActionDispatcher(ClientAutomationController host) {
         this.host = Objects.requireNonNull(host, "host");
     }
 
+    boolean isBusy() {
+        return actionMutex.isBusy();
+    }
+
+    String activeActionName() {
+        return actionMutex.activeActionName();
+    }
+
     CompletableFuture<String> dispatch(String action, String requestJson) {
         JsonObject req = parseJsonOrEmpty(requestJson);
-        return switch (action == null ? "" : action) {
+        String key = action == null ? "" : action;
+        return switch (key) {
             case AutomationHostBridge.ACTION_STATUS -> CompletableFuture.completedFuture(host.statusJson());
             case AutomationHostBridge.ACTION_SHUTDOWN -> handleShutdown();
+            case AutomationHostBridge.ACTION_WINDOW -> handleWindow(req);
+            default -> {
+                boolean failIfBusy = req.has("failIfBusy") && req.get("failIfBusy").getAsBoolean();
+                yield actionMutex.submit(
+                        key,
+                        failIfBusy,
+                        () -> errorResponse("BUSY", "Another stateful action is running: " + actionMutex.activeActionName()),
+                        () -> dispatchStateful(key, req));
+            }
+        };
+    }
+
+    private CompletableFuture<String> dispatchStateful(String action, JsonObject req) {
+        return switch (action) {
             case AutomationHostBridge.ACTION_AWAIT_STEADY_FRAME -> handleAwaitSteadyFrame(req);
             case AutomationHostBridge.ACTION_RELOAD_SHADERS -> handleReloadShaders();
             case AutomationHostBridge.ACTION_POSE -> handlePose(req);
@@ -46,6 +71,40 @@ final class AutomationActionDispatcher {
             default -> CompletableFuture.completedFuture(
                     errorResponse("UNSUPPORTED_ACTION", "Unknown automation action: " + action));
         };
+    }
+
+    private CompletableFuture<String> handleWindow(JsonObject req) {
+        String op = req.has("action") && !req.get("action").isJsonNull()
+                ? req.get("action").getAsString().trim() : "restore";
+        Minecraft mc = safeMinecraft();
+        if (mc == null || mc.getWindow() == null) {
+            return CompletableFuture.completedFuture(errorResponse("WINDOW_UNAVAILABLE", "Minecraft Window is unavailable"));
+        }
+        CompletableFuture<String> future = new CompletableFuture<>();
+        mc.execute(() -> {
+            try {
+                long handle = mc.getWindow().handle();
+                boolean wasIconified = mc.getWindow().isIconified();
+                if ("restore".equalsIgnoreCase(op) || "unminimize".equalsIgnoreCase(op)) {
+                    SDLVideo.SDL_RestoreWindow(handle);
+                    SDLVideo.SDL_RaiseWindow(handle);
+                } else if ("raise".equalsIgnoreCase(op)) {
+                    SDLVideo.SDL_RaiseWindow(handle);
+                } else {
+                    future.complete(errorResponse("UNKNOWN_WINDOW_ACTION", "Unsupported window action: " + op));
+                    return;
+                }
+                JsonObject out = new JsonObject();
+                out.addProperty("ok", true);
+                out.addProperty("action", op);
+                out.addProperty("wasIconified", wasIconified);
+                out.addProperty("windowIconified", mc.getWindow().isIconified());
+                future.complete(out.toString());
+            } catch (Throwable t) {
+                future.complete(errorResponse("WINDOW_RESTORE_FAILED", t.getMessage()));
+            }
+        });
+        return future;
     }
 
     private CompletableFuture<String> handleShutdown() {

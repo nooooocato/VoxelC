@@ -2,8 +2,6 @@ package dev.voxelc.debug.fabric;
 
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
-import com.mojang.blaze3d.pipeline.RenderTarget;
-import com.mojang.blaze3d.platform.NativeImage;
 import dev.voxelc.adapter.backend.vulkan.VanillaDepthTransferBridge;
 import dev.voxelc.adapter.control.VoxelCControlController;
 import dev.voxelc.adapter.render.ClientFramePipeline;
@@ -19,20 +17,26 @@ import dev.voxelc.debug.core.capture.CaptureRequest;
 import dev.voxelc.debug.core.capture.CaptureSnapshot;
 import dev.voxelc.debug.core.capture.CaptureStage;
 import dev.voxelc.debug.core.capture.FrameCaptureCoordinator;
+import dev.voxelc.debug.core.capture.ImageRoiAndGridComposer;
 import dev.voxelc.debug.core.capture.PassArtifactDecoder;
 import dev.voxelc.debug.core.capture.VisualDiffOracle;
+import dev.voxelc.debug.fabric.xray.ClientPixelXRayService;
+import dev.voxelc.debug.fabric.xray.PixelXRayJsonFormatter;
 import org.lwjgl.vulkan.VkCommandBuffer;
 import java.awt.image.BufferedImage;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
-import net.minecraft.client.Minecraft;
-import net.minecraft.client.Screenshot;
+import java.util.function.Supplier;
+import javax.imageio.ImageIO;
 
 /**
  * Orchestrates cold-path frame captures ({@code SUMMARY} / {@code STAGE_STRIP} / {@code RAW_SLICE})
@@ -48,6 +52,10 @@ public final class ClientCaptureService {
     private final CaptureDirectoryManager captureDirectoryManager;
     private final GoldenBaselineStore goldenStore;
     private final ClientDebugViewExporter debugViewExporter;
+    private final ClientPassProfiler passProfiler;
+    private final ClientVanillaReferenceCapturer vanillaCapturer;
+    private volatile ClientDiagnosticBundleService diagnosticBundleService;
+    private volatile Supplier<ClientPixelXRayService> xraySupplier;
     private final Path capturesRoot;
     private volatile FrameCaptureCoordinator captureCoordinator;
 
@@ -68,6 +76,8 @@ public final class ClientCaptureService {
         this.debugViewExporter = new ClientDebugViewExporter(
                 this.controlController, this.steadyCoordinator,
                 this.captureDirectoryManager, this.vvlTracker, () -> this.captureCoordinator);
+        this.passProfiler = new ClientPassProfiler(this.vvlTracker, () -> this.captureCoordinator);
+        this.vanillaCapturer = new ClientVanillaReferenceCapturer(this.controlController, this.steadyCoordinator);
         this.framePipeline.gpuSession().setFrameLifecycleHook(new GpuFrameLifecycleHook() {
             @Override
             public void onGpuInitialized(VmaVulkanRuntime runtime) {
@@ -135,7 +145,17 @@ public final class ClientCaptureService {
         return captureCoordinator;
     }
 
-    /** Dispatches pass capture, DebugView export, sub-pass GPU profiling, or dual-oracle comparison from {@code /api/capture/run}. */
+    /** Wires optional live status and X-ray collaborators for {@code diagnose} and {@code compare --auto-xray}. */
+    void setDiagnosticCollaborators(
+            Supplier<String> statusJsonSupplier,
+            Supplier<ClientPixelXRayService> xraySupplier) {
+        this.xraySupplier = xraySupplier;
+        this.diagnosticBundleService = new ClientDiagnosticBundleService(
+                statusJsonSupplier, passProfiler, captureDirectoryManager, vvlTracker,
+                () -> this.captureCoordinator, xraySupplier);
+    }
+
+    /** Dispatches pass capture, DebugView export, sub-pass GPU profiling, diagnose, or dual-oracle comparison. */
     public CompletableFuture<String> handleCaptureRun(JsonObject req) {
         String mode = req.has("mode") && !req.get("mode").isJsonNull() ? req.get("mode").getAsString() : "capture";
         if ("compare".equalsIgnoreCase(mode) || req.has("oracle")) {
@@ -145,55 +165,15 @@ public final class ClientCaptureService {
             return debugViewExporter.exportViews(req);
         }
         if ("profile-passes".equalsIgnoreCase(mode) || "profile_passes".equalsIgnoreCase(mode)) {
-            return runPassProfile(req);
+            return passProfiler.runPassProfile(req);
+        }
+        if ("diagnose".equalsIgnoreCase(mode)) {
+            ClientDiagnosticBundleService diag = this.diagnosticBundleService;
+            return diag != null
+                    ? diag.runDiagnose(req)
+                    : CompletableFuture.completedFuture(errorJson("DIAGNOSE_UNAVAILABLE", "Diagnostic service not wired"));
         }
         return runPassCapture(req);
-    }
-
-    /** Captures a lightweight cold-path frame returning full World + Hand per-pass GPU timestamps (ms). */
-    public CompletableFuture<String> runPassProfile(JsonObject req) {
-        FrameCaptureCoordinator coordinator = this.captureCoordinator;
-        if (coordinator == null) {
-            return CompletableFuture.completedFuture(errorJson("GPU_SESSION_NOT_READY",
-                    "GpuRenderSession is not initialized yet"));
-        }
-        boolean includeHand = !req.has("includeHand") || req.get("includeHand").getAsBoolean();
-        vvlTracker.pollLogFile();
-        int vvlCheckpoint = vvlTracker.totalErrorCount();
-        return coordinator.armCapture(CaptureRequest.summary("profile_passes", includeHand))
-                .thenApplyAsync(snap -> formatPassProfileJson(snap, vvlCheckpoint))
-                .exceptionally(ex -> errorJson("PROFILE_FAILED", unwrapMessage(ex)));
-    }
-
-    private String formatPassProfileJson(CaptureSnapshot snap, int vvlCheckpoint) {
-        vvlTracker.pollLogFile();
-        List<String> newVvl = vvlTracker.errorsSince(vvlCheckpoint);
-        JsonObject out = new JsonObject();
-        out.addProperty("ok", newVvl.isEmpty());
-        out.addProperty("mode", "profile-passes");
-        out.addProperty("captureFrameIndex", snap.captureFrameIndex());
-        out.addProperty("width", snap.width());
-        out.addProperty("height", snap.height());
-        out.addProperty("phase2Executed", snap.phase2Executed());
-        out.addProperty("handCaptured", snap.handCaptured());
-        JsonObject worldObj = new JsonObject();
-        double worldTotal = 0.0;
-        for (var e : snap.worldSubPassTimingsMs().entrySet()) {
-            worldObj.addProperty(e.getKey(), Math.round(e.getValue() * 10_000.0) / 10_000.0);
-            worldTotal += e.getValue();
-        }
-        JsonObject handObj = new JsonObject();
-        double handTotal = 0.0;
-        for (var e : snap.handSubPassTimingsMs().entrySet()) {
-            handObj.addProperty(e.getKey(), Math.round(e.getValue() * 10_000.0) / 10_000.0);
-            handTotal += e.getValue();
-        }
-        out.addProperty("worldTotalMs", Math.round(worldTotal * 10_000.0) / 10_000.0);
-        out.addProperty("handTotalMs", Math.round(handTotal * 10_000.0) / 10_000.0);
-        out.add("worldSubPassTimingsMs", worldObj);
-        out.add("handSubPassTimingsMs", handObj);
-        out.add("newVvlErrors", toJsonArray(newVvl));
-        return out.toString();
     }
 
     /** Executes an async N+3 pass capture and writes decoded PNG/JSON artifacts off the render thread. */
@@ -204,11 +184,17 @@ public final class ClientCaptureService {
                     "GpuRenderSession is not initialized yet"));
         }
         CaptureRequest captureReq;
+        ImageRoiAndGridComposer.RoiRect roi;
         try {
             captureReq = parseCaptureRequest(req);
+            roi = (req.has("roi") && !req.get("roi").isJsonNull() && !req.get("roi").getAsString().isBlank())
+                    ? ImageRoiAndGridComposer.RoiRect.parse(req.get("roi").getAsString())
+                    : null;
         } catch (IllegalArgumentException ex) {
             return CompletableFuture.completedFuture(errorJson("INVALID_CAPTURE_REQUEST", ex.getMessage()));
         }
+        int zoom = req.has("zoom") ? req.get("zoom").getAsInt() : 0;
+        boolean withRuler = req.has("ruler") && req.get("ruler").getAsBoolean();
 
         vvlTracker.pollLogFile();
         int vvlCheckpoint = vvlTracker.totalErrorCount();
@@ -227,7 +213,7 @@ public final class ClientCaptureService {
 
         return readyFuture
                 .thenCompose(_ -> coordinator.armCapture(captureReq))
-                .thenApplyAsync(snapshot -> writeCaptureResponse(snapshot, vvlCheckpoint))
+                .thenApplyAsync(snapshot -> writeCaptureResponse(snapshot, roi, zoom, withRuler, vvlCheckpoint))
                 .exceptionally(ex -> errorJson("CAPTURE_FAILED", unwrapMessage(ex)));
     }
 
@@ -243,6 +229,8 @@ public final class ClientCaptureService {
         boolean includeHand = req.has("includeHand")
                 ? req.get("includeHand").getAsBoolean()
                 : "vanilla".equals(oracle);
+        boolean autoXRay = (!req.has("autoXRay") || req.get("autoXRay").getAsBoolean())
+                && !"save-golden".equals(oracle) && !"save_golden".equals(oracle);
         int minFrames = req.has("minSteadyFrames")
                 ? Math.max(1, req.get("minSteadyFrames").getAsInt())
                 : SteadyFrameCoordinator.DEFAULT_MIN_STEADY_FRAMES;
@@ -260,20 +248,42 @@ public final class ClientCaptureService {
                 })
                 .thenComposeAsync(snapshot -> {
                     if (!"vanilla".equals(oracle)) {
-                        return CompletableFuture.completedFuture(
-                                finishCompare(oracle, name, includeHand, snapshot, null, vvlCheckpoint));
+                        return finishCompareAsync(oracle, name, includeHand, autoXRay, false, snapshot, null, vvlCheckpoint);
                     }
-                    return captureLiveVanillaColorReferenceAsync(minFrames)
-                            .thenApplyAsync(vanillaRefImg ->
-                                    finishCompare(oracle, name, includeHand, snapshot, vanillaRefImg, vvlCheckpoint));
+                    return vanillaCapturer.captureLiveVanillaColorReferenceAsync(minFrames)
+                            .thenComposeAsync(vanillaRefImg -> finishCompareAsync(
+                                    oracle, name, includeHand, autoXRay, true, snapshot, vanillaRefImg, vvlCheckpoint));
                 })
                 .exceptionally(ex -> errorJson("COMPARE_FAILED", unwrapMessage(ex)));
     }
 
-    private String writeCaptureResponse(CaptureSnapshot snapshot, int vvlCheckpoint) {
+    private String writeCaptureResponse(
+            CaptureSnapshot snapshot,
+            ImageRoiAndGridComposer.RoiRect roi,
+            int zoom,
+            boolean withRuler,
+            int vvlCheckpoint) {
         try {
             PassArtifactDecoder.ArtifactManifest manifest =
                     FrameCaptureCoordinator.writeArtifactsToDirectory(snapshot, captureDirectoryManager);
+            List<Path> written = new ArrayList<>(manifest.writtenFiles());
+            Path roiPath = null;
+            Path ruledPath = null;
+            BufferedImage composited = (roi != null || withRuler)
+                    ? PassArtifactDecoder.decodeCompositedColorImage(snapshot, snapshot.handCaptured())
+                    : null;
+            if (composited != null && roi != null) {
+                BufferedImage crop = ImageRoiAndGridComposer.cropAndZoom(composited, roi, zoom, true, true);
+                roiPath = manifest.outputDir().resolve("roi_crop.png");
+                ImageIO.write(crop, "png", roiPath.toFile());
+                written.add(roiPath);
+            }
+            if (composited != null && withRuler) {
+                BufferedImage ruled = ImageRoiAndGridComposer.addCoordinateRuler(composited, 0);
+                ruledPath = manifest.outputDir().resolve("4_after_translucent_ruled.png");
+                ImageIO.write(ruled, "png", ruledPath.toFile());
+                written.add(ruledPath);
+            }
             vvlTracker.pollLogFile();
             List<String> newVvl = vvlTracker.errorsSince(vvlCheckpoint);
             JsonObject out = new JsonObject();
@@ -286,8 +296,14 @@ public final class ClientCaptureService {
             out.addProperty("phase2Executed", snapshot.phase2Executed());
             out.addProperty("handCaptured", snapshot.handCaptured());
             out.addProperty("outputDir", manifest.outputDir().toString());
+            if (roiPath != null) {
+                out.addProperty("roiCropPath", roiPath.toString());
+            }
+            if (ruledPath != null) {
+                out.addProperty("ruledImagePath", ruledPath.toString());
+            }
             JsonArray files = new JsonArray();
-            for (Path p : manifest.writtenFiles()) {
+            for (Path p : written) {
                 files.add(p.toString());
             }
             out.add("writtenFiles", files);
@@ -298,97 +314,20 @@ public final class ClientCaptureService {
         }
     }
 
-    private CompletableFuture<BufferedImage> captureLiveVanillaColorReferenceAsync(int minFrames) {
-        Minecraft mc = safeMinecraft();
-        if (mc == null || mc.gameRenderer == null || mc.gameRenderer.mainRenderTarget() == null) {
-            return CompletableFuture.completedFuture(null);
-        }
-        DebugViewMode prevMode = controlController.viewMode();
-        CompletableFuture<Void> switched = new CompletableFuture<>();
-        mc.execute(() -> {
-            try {
-                if (prevMode != DebugViewMode.OFF) {
-                    controlController.setViewMode(DebugViewMode.OFF);
-                }
-                steadyCoordinator.markWorldMutated();
-                switched.complete(null);
-            } catch (Throwable t) {
-                switched.completeExceptionally(t);
-            }
-        });
-        return switched
-                .thenCompose(_ -> steadyCoordinator.awaitSteadyFrame(Math.max(3, minFrames), true))
-                .thenCompose(outcome -> {
-                    CompletableFuture<BufferedImage> imgFuture = new CompletableFuture<>();
-                    mc.execute(() -> {
-                        try {
-                            RenderTarget target = mc.gameRenderer.mainRenderTarget();
-                            if (target == null) {
-                                restoreMode(prevMode);
-                                imgFuture.complete(null);
-                                return;
-                            }
-                            Screenshot.takeScreenshot(target, nativeImage -> {
-                                try (nativeImage) {
-                                    imgFuture.complete(nativeImageToBufferedImage(nativeImage));
-                                } catch (Throwable t) {
-                                    imgFuture.completeExceptionally(t);
-                                } finally {
-                                    mc.execute(() -> restoreMode(prevMode));
-                                }
-                            });
-                        } catch (Throwable t) {
-                            restoreMode(prevMode);
-                            imgFuture.completeExceptionally(t);
-                        }
-                    });
-                    return imgFuture;
-                })
-                .whenComplete((_, err) -> {
-                    if (err != null) {
-                        mc.execute(() -> restoreMode(prevMode));
-                    }
-                });
-    }
-
-    private void restoreMode(DebugViewMode prevMode) {
-        if (controlController.viewMode() != prevMode) {
-            controlController.setViewMode(prevMode);
-            steadyCoordinator.markWorldMutated();
-        }
-    }
-
-    private static BufferedImage nativeImageToBufferedImage(NativeImage img) {
-        int w = img.getWidth();
-        int h = img.getHeight();
-        BufferedImage out = new BufferedImage(w, h, BufferedImage.TYPE_INT_ARGB);
-        for (int y = 0; y < h; y++) {
-            for (int x = 0; x < w; x++) {
-                out.setRGB(x, y, img.getPixel(x, y));
-            }
-        }
-        return out;
-    }
-
-    private static Minecraft safeMinecraft() {
-        try {
-            return Minecraft.getInstance();
-        } catch (Throwable _) {
-            return null;
-        }
-    }
-
-    private String finishCompare(
+    private CompletableFuture<String> finishCompareAsync(
             String oracle,
             String name,
             boolean includeHand,
+            boolean autoXRay,
+            boolean switchedModeForVanilla,
             CaptureSnapshot candidateSnap,
             BufferedImage liveVanillaColor,
             int vvlCheckpoint) {
         try {
             BufferedImage candColor = PassArtifactDecoder.decodeCompositedColorImage(candidateSnap, includeHand);
             if (candColor == null) {
-                return errorJson("CANDIDATE_IMAGE_MISSING", "Candidate color capture was empty");
+                return CompletableFuture.completedFuture(
+                        errorJson("CANDIDATE_IMAGE_MISSING", "Candidate color capture was empty"));
             }
             byte[] depthBytes = candidateSnap.stageDepth(CaptureStage.AFTER_TRANSLUCENT);
             if (depthBytes == null && includeHand) {
@@ -404,7 +343,7 @@ public final class ClientCaptureService {
                 out.addProperty("name", name);
                 out.addProperty("goldenDir", savedDir.toString());
                 out.addProperty("hasDepth", candDepth != null);
-                return out.toString();
+                return CompletableFuture.completedFuture(out.toString());
             }
 
             BufferedImage refColor;
@@ -415,7 +354,8 @@ public final class ClientCaptureService {
             if ("golden".equals(oracle)) {
                 GoldenBaselineStore.GoldenBaseline golden = goldenStore.load(name);
                 if (golden == null) {
-                    return errorJson("GOLDEN_NOT_FOUND", "No saved golden baseline named '" + name + "'");
+                    return CompletableFuture.completedFuture(
+                            errorJson("GOLDEN_NOT_FOUND", "No saved golden baseline named '" + name + "'"));
                 }
                 refColor = golden.color();
                 refDepth = golden.depth();
@@ -424,7 +364,7 @@ public final class ClientCaptureService {
                     depthFallbackReason = "Saved golden baseline '" + name + "' has no depth.bin";
                 }
             } else if ("vanilla".equals(oracle)) {
-                VanillaDepthTransferBridge.DepthTransferAvailability probe = probeLiveVanillaDepth();
+                VanillaDepthTransferBridge.DepthTransferAvailability probe = vanillaCapturer.probeLiveVanillaDepth();
                 refLabel = "Vanilla";
                 depthFallbackReason = probe.available() ? "" : probe.fallbackReason();
                 byte[] seedColorBytes = candidateSnap.stageColor(CaptureStage.AFTER_SEED);
@@ -441,23 +381,68 @@ public final class ClientCaptureService {
                 } else {
                     GoldenBaselineStore.GoldenBaseline vanillaRef = goldenStore.load("vanilla_" + name);
                     if (vanillaRef == null) {
-                        return errorJson("VANILLA_REFERENCE_UNAVAILABLE",
+                        return CompletableFuture.completedFuture(errorJson("VANILLA_REFERENCE_UNAVAILABLE",
                                 "Vanilla comparison requires live Minecraft RenderTarget, SEED_VANILLA_SOLID, or saved vanilla_"
-                                        + name + " reference (" + depthFallbackReason + ")");
+                                        + name + " reference (" + depthFallbackReason + ")"));
                     }
                     refColor = vanillaRef.color();
                     refDepth = probe.available() ? vanillaRef.depth() : null;
                 }
             } else {
-                return errorJson("UNKNOWN_ORACLE", "Unsupported oracle: " + oracle + " (expected golden|save-golden|vanilla)");
+                return CompletableFuture.completedFuture(errorJson(
+                        "UNKNOWN_ORACLE", "Unsupported oracle: " + oracle + " (expected golden|save-golden|vanilla)"));
             }
 
             VisualDiffOracle.DiffInput diffInput = new VisualDiffOracle.DiffInput(
                     candColor, refColor, candDepth, refDepth,
                     "VoxelC", refLabel, 8, 0.002f, 5, depthFallbackReason);
             VisualDiffOracle.DiffReport report = VisualDiffOracle.compare(diffInput);
+
+            CompletableFuture<Map<Integer, String>> xrayFuture = collectTopClusterXRayAsync(
+                    autoXRay, switchedModeForVanilla, report);
+            return xrayFuture.thenApplyAsync(clusterXRayMap ->
+                    writeCompareArtifacts(oracle, name, diffInput, report, clusterXRayMap, vvlCheckpoint));
+        } catch (IOException | IllegalArgumentException ex) {
+            return CompletableFuture.completedFuture(errorJson("COMPARE_FAILED", ex.getMessage()));
+        }
+    }
+
+    private CompletableFuture<Map<Integer, String>> collectTopClusterXRayAsync(
+            boolean autoXRay, boolean switchedModeForVanilla, VisualDiffOracle.DiffReport report) {
+        ClientPixelXRayService xray = xraySupplier != null ? xraySupplier.get() : null;
+        if (!autoXRay || xray == null || report.topClusters().isEmpty()) {
+            return CompletableFuture.completedFuture(Map.of());
+        }
+        int limit = Math.min(2, report.topClusters().size());
+        Map<Integer, String> results = new LinkedHashMap<>();
+        CompletableFuture<Void> ready = switchedModeForVanilla
+                ? steadyCoordinator.awaitSteadyFrame(2, false).thenAccept(_ -> { })
+                : CompletableFuture.completedFuture(null);
+        for (int i = 0; i < limit; i++) {
+            VisualDiffOracle.AnomalyCluster c = report.topClusters().get(i);
+            ready = ready.thenComposeAsync(_ -> {
+                JsonObject req = new JsonObject();
+                req.addProperty("x", c.centroidX());
+                req.addProperty("y", c.centroidY());
+                return xray.handleInspectPixel(req).exceptionally(_ -> "");
+            }).thenAccept(json -> {
+                String compact = PixelXRayJsonFormatter.extractCompactSummaryJson(json);
+                if (compact != null) {
+                    results.put(c.rank(), compact);
+                }
+            });
+        }
+        return ready.thenApply(_ -> Map.copyOf(results));
+    }
+
+    private String writeCompareArtifacts(
+            String oracle, String name,
+            VisualDiffOracle.DiffInput diffInput, VisualDiffOracle.DiffReport report,
+            Map<Integer, String> clusterXRayMap, int vvlCheckpoint) {
+        try {
             Path outDir = captureDirectoryManager.allocateCaptureDirectory("compare_" + oracle + "_" + name);
-            VisualDiffOracle.DiffArtifactFiles files = VisualDiffOracle.writeArtifacts(diffInput, report, outDir);
+            VisualDiffOracle.DiffArtifactFiles files = VisualDiffOracle.writeArtifacts(
+                    diffInput, report, outDir, clusterXRayMap);
 
             vvlTracker.pollLogFile();
             List<String> newVvl = vvlTracker.errorsSince(vvlCheckpoint);
@@ -468,6 +453,8 @@ public final class ClientCaptureService {
             out.addProperty("name", name);
             out.addProperty("outputDir", outDir.toString());
             out.addProperty("composite2x2Path", files.composite2x2Path().toString());
+            out.addProperty("signedDiffPath", files.signedDiffPath().toString());
+            out.addProperty("llmOverviewPath", files.llmOverviewPath().toString());
             out.addProperty("reportJsonPath", files.reportJsonPath().toString());
             JsonArray crops = new JsonArray();
             for (Path crop : files.zoomedCropPaths()) {
@@ -476,29 +463,20 @@ public final class ClientCaptureService {
             out.add("zoomedCropPaths", crops);
             out.addProperty("psnrDb", Double.isFinite(report.psnrDb()) ? report.psnrDb() : 99.99);
             out.addProperty("mae", report.mae());
+            out.addProperty("meanSignedLumaDelta", report.meanSignedLumaDelta());
+            out.addProperty("brighterPixels", report.brighterPixels());
+            out.addProperty("darkerPixels", report.darkerPixels());
             out.addProperty("mismatchedColorPixels", report.mismatchedColorPixels());
             out.addProperty("depthDiffAvailable", report.depthDiffAvailable());
             out.addProperty("depthFallbackReason", report.depthFallbackReason());
             out.addProperty("mismatchedDepthPixels", report.mismatchedDepthPixels());
             out.addProperty("depthInversionPixels", report.depthInversionPixels());
             out.addProperty("clusterCount", report.topClusters().size());
+            out.addProperty("autoXRayClusterCount", clusterXRayMap.size());
             out.add("newVvlErrors", toJsonArray(newVvl));
             return out.toString();
-        } catch (IOException | IllegalArgumentException ex) {
+        } catch (IOException ex) {
             return errorJson("COMPARE_FAILED", ex.getMessage());
-        }
-    }
-
-    private VanillaDepthTransferBridge.DepthTransferAvailability probeLiveVanillaDepth() {
-        try {
-            Minecraft mc = Minecraft.getInstance();
-            RenderTarget mainTarget = (mc != null && mc.gameRenderer != null)
-                    ? mc.gameRenderer.mainRenderTarget()
-                    : null;
-            return VanillaDepthTransferBridge.probeMainTarget(mainTarget);
-        } catch (Throwable t) {
-            return VanillaDepthTransferBridge.DepthTransferAvailability.unavailable(
-                    "Minecraft RenderTarget unavailable in current environment: " + t.getMessage());
         }
     }
 

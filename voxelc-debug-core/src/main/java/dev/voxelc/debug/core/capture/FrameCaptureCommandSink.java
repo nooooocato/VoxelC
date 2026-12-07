@@ -149,8 +149,13 @@ public final class FrameCaptureCommandSink implements PassBoundaryCaptureHook {
         }
         CaptureRequest req = session.request();
         if (req.preset() == CapturePreset.RAW_SLICE) {
-            if (!begin && !session.hasRawSlice() && passId.equals(req.rawSlicePassId())) {
-                captureRawSlice(req, tracker, sink);
+            if (!isHand && !begin && !session.hasRawSlice() && passId.equals(req.rawSlicePassId())) {
+                if (req.rawSliceResource() != null) {
+                    captureRawSlice(req, tracker, sink);
+                }
+                if (!req.extraSlices().isEmpty()) {
+                    captureExtraSlices(req.extraSlices(), tracker, sink);
+                }
             }
             return;
         }
@@ -176,6 +181,9 @@ public final class FrameCaptureCommandSink implements PassBoundaryCaptureHook {
                 }
                 if (stageStrip && !session.hasHiZ()) {
                     captureHiZPyramid(tracker, sink);
+                }
+                if (!req.extraSlices().isEmpty() && !session.hasExtraSlices()) {
+                    captureExtraSlices(req.extraSlices(), tracker, sink);
                 }
             }
             return;
@@ -328,6 +336,36 @@ public final class FrameCaptureCommandSink implements PassBoundaryCaptureHook {
                     res, mips, bpp, totalBytes,
                     () -> session.acquireRawSliceStaging(totalBytes, stagingPool),
                     tracker, sink);
+        }
+    }
+
+    private void captureExtraSlices(
+            java.util.List<CaptureRequest.BufferSliceSpec> slices,
+            RuntimeResourceStateTracker tracker,
+            RenderGraphCommandSink sink
+    ) {
+        RuntimeResourceStateTracker.ResourceHandleTable handles = sink.handleTable();
+        for (CaptureRequest.BufferSliceSpec spec : slices) {
+            EngineGraphResource res = spec.resource();
+            if (res.kind() != ResourceKind.BUFFER) {
+                continue;
+            }
+            long srcHandle = handles.handle(res.ordinal());
+            if (srcHandle == 0L || spec.byteLength() <= 0L) {
+                continue;
+            }
+            long fullSize = res.computeByteSize(sizing);
+            long len = spec.byteLength();
+            if (fullSize > 0L && spec.byteOffset() + len > fullSize) {
+                len = Math.max(0L, fullSize - spec.byteOffset());
+            }
+            if (len <= 0L) {
+                continue;
+            }
+            CaptureStagingPool.StagingBuffer staging =
+                    session.acquireExtraSliceStaging(spec.key(), len, stagingPool);
+            tracker.emitBufferReadbackPreBarrier(sink, handles, res);
+            copyRecorder.copyBuffer(srcHandle, spec.byteOffset(), staging.bufferHandle(), 0L, len);
         }
     }
 

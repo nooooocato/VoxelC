@@ -54,6 +54,28 @@ final class PixelXRayForwardDecoderTest {
     }
 
     @Test
+    void partialMissingArenaSliceStillPreservesRawVis64AndNeighborhood() {
+        int primId = PrimId.packStaticGeneral(13, 290);
+        float revZ = 0.0125f;
+        long vis = VisBuffer64.pack(revZ, primId);
+        PixelXRaySnapshot snap = new PixelXRaySnapshot.Builder(854, 480, perspectiveLookNegZ(854f / 480f, 70f, 0.05f))
+                .visCenterOnly(vis)
+                .build();
+
+        PixelXRayReport partial = PixelXRayAnalyzer.analyze(snap, 427, 240, 854, 480);
+        assertFalse(partial.ok());
+        assertEquals("ARENA_SLICE_MISSING", partial.errorCode());
+        assertFalse(partial.isSky(), "Partial missing-slice report must NOT overwrite isSky to true");
+        assertEquals(vis, partial.rawVis64());
+        assertEquals(revZ, partial.revZ(), 1e-6f);
+        assertEquals(primId, partial.primId());
+        assertEquals(PrimId.STREAM_STATIC_GENERAL_80B, partial.streamType());
+        assertEquals(13, partial.ownerSlot());
+        assertEquals(290, partial.localOrDynamicIndex());
+        assertEquals(9, partial.neighborhood3x3().size());
+    }
+
+    @Test
     void unpacksStream0VoxelQuadMaterialVariantLightGridAndBiomeTint() {
         int width = 1280;
         int height = 720;

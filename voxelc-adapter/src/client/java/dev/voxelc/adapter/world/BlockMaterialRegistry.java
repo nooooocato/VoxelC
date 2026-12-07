@@ -235,6 +235,14 @@ public final class BlockMaterialRegistry {
         return table.entry(materialId);
     }
 
+    /** Returns the registered {@link MaterialVariantLayout.MaterialVariant} for {@code variantIndex}, or {@code null}. */
+    public synchronized MaterialVariantLayout.MaterialVariant variant(int variantIndex) {
+        if (variantIndex < 0 || variantIndex >= table.variantCount()) {
+            return null;
+        }
+        return table.variant(variantIndex);
+    }
+
     /** @return current entry count in the backing {@link MaterialTable}. */
     public synchronized int entryCount() {
         return table.entryCount();

@@ -195,6 +195,10 @@ final class ArenaResidentTracker {
         return slot >= 0 && slot < slotToResident.length && slotToResident[slot] != null;
     }
 
+    VmaRegionArena.ResidentSection residentAtSlot(int slot) {
+        return (slot >= 0 && slot < slotToResident.length) ? slotToResident[slot] : null;
+    }
+
     int sectionX(int slot) {
         VmaRegionArena.ResidentSection s = slotToResident[slot];
         return s != null ? s.key().sx() : 0;

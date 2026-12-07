@@ -93,9 +93,9 @@ public final class PixelXRayAnalyzer {
         PixelXRaySnapshot.SectionMetaInfo meta = snap.sectionMeta(ownerSlot);
         QuadData q = snap.voxelQuad(ownerSlot, localIdx);
         if (meta == null || q == null) {
-            return PixelXRayReport.error("ARENA_SLICE_MISSING",
+            return partialMissingSliceReport(
                     "Missing SectionMeta/QuadData for Stream 0 ownerSlot=" + ownerSlot + " localIdx=" + localIdx,
-                    x, y, snap.viewportWidth(), snap.viewportHeight());
+                    x, y, snap, centerVis, revZ, primId, PrimId.STREAM_STATIC_VOXEL_8B, ownerSlot, localIdx, neighbors);
         }
 
         GpuScreenHomographyMath.PlaneBasis basis = GpuScreenHomographyMath.buildPlaneBasis(q.direction());
@@ -194,9 +194,9 @@ public final class PixelXRayAnalyzer {
         PixelXRaySnapshot.SectionMetaInfo meta = snap.sectionMeta(ownerSlot);
         PixelXRaySnapshot.GeneralQuadInfo gq = snap.staticGeneralQuad(ownerSlot, localIdx);
         if (meta == null || gq == null) {
-            return PixelXRayReport.error("ARENA_SLICE_MISSING",
+            return partialMissingSliceReport(
                     "Missing SectionMeta/GeneralQuad for Stream 1 ownerSlot=" + ownerSlot + " localIdx=" + localIdx,
-                    x, y, snap.viewportWidth(), snap.viewportHeight());
+                    x, y, snap, centerVis, revZ, primId, PrimId.STREAM_STATIC_GENERAL_80B, ownerSlot, localIdx, neighbors);
         }
         float secOx = (meta.secX() - snap.camSecX()) * 16.0f - snap.camFracX();
         float secOy = (meta.secY() - snap.camSecY()) * 16.0f - snap.camFracY();
@@ -267,9 +267,9 @@ public final class PixelXRayAnalyzer {
         int dynIdx = PrimId.dynamicIndex(primId);
         PixelXRaySnapshot.GeneralQuadInfo gq = snap.dynamicQuad(dynIdx);
         if (gq == null) {
-            return PixelXRayReport.error("ARENA_SLICE_MISSING",
+            return partialMissingSliceReport(
                     "Missing DynamicQuad for Stream 2 dynamicIndex=" + dynIdx,
-                    x, y, snap.viewportWidth(), snap.viewportHeight());
+                    x, y, snap, centerVis, revZ, primId, PrimId.STREAM_DYNAMIC_GENERAL_80B, -1, dynIdx, neighbors);
         }
         GpuScreenHomographyMath.InvHomography invH = GpuScreenHomographyMath.computeInvScreenHomography(
                 gq.ox(), gq.oy(), gq.oz(), gq.ux(), gq.uy(), gq.uz(), gq.vx(), gq.vy(), gq.vz(),
@@ -306,6 +306,22 @@ public final class PixelXRayAnalyzer {
                 -1, -1, 0, gq.packedColor(), blockLight, skyLight, renderLayer, 0, 0, -1, -1,
                 CutoutAlphaMaskLayout.MaskClassification.INDETERMINATE,
                 tierInfo, neighbors, snap.stageColors(), md);
+    }
+
+    private static PixelXRayReport partialMissingSliceReport(
+            String msg, int x, int y, PixelXRaySnapshot snap,
+            long centerVis, float revZ, int primId, int streamType, int ownerSlot, int idx,
+            List<PixelXRayReport.NeighborSample> neighbors) {
+        return new PixelXRayReport(
+                false, "ARENA_SLICE_MISSING", msg,
+                x, y, x >> 5, y >> 5, snap.viewportWidth(), snap.viewportHeight(),
+                false, centerVis, revZ, primId, streamType, ownerSlot, idx,
+                0, 0, 0, 0.0, 0.0, 0.0,
+                0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f,
+                -1, -1, 0, 0, 0, 0, 0, 0, 0, -1, -1,
+                CutoutAlphaMaskLayout.MaskClassification.INDETERMINATE,
+                "", neighbors, snap.stageColors(),
+                "### Pixel X-Ray Partial (ARENA_SLICE_MISSING)\n- " + msg);
     }
 
     private static int[] resolveSectionLight(

@@ -7,9 +7,16 @@ import dev.voxelc.adapter.debug.CrosshairRenderInspector;
 import dev.voxelc.adapter.render.ClientFramePipeline;
 import dev.voxelc.adapter.render.FrameContext;
 import dev.voxelc.adapter.world.ResourcePackAssetContext;
+import dev.voxelc.core.arena.VmaRegionArena;
 import dev.voxelc.core.layout.CutoutAlphaMaskLayout;
+import dev.voxelc.core.layout.FrameUniformsLayout;
 import dev.voxelc.core.layout.GeneralQuadLayout;
+import dev.voxelc.core.layout.MaterialEntryLayout;
+import dev.voxelc.core.layout.MaterialVariantLayout;
 import dev.voxelc.core.layout.PrimId;
+import dev.voxelc.core.layout.QuadData;
+import dev.voxelc.core.layout.SectionMetaLayout;
+import dev.voxelc.core.layout.StaticGeneralLodSidecarLayout;
 import dev.voxelc.core.layout.VisBuffer64;
 import dev.voxelc.core.rendergraph.ComputeOutputTarget;
 import dev.voxelc.core.rendergraph.resource.EngineGraphResource;
@@ -23,8 +30,10 @@ import dev.voxelc.debug.core.xray.PixelXRayReport;
 import dev.voxelc.debug.core.xray.PixelXRaySnapshot;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
+import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
@@ -33,12 +42,22 @@ import java.util.function.Supplier;
 import net.minecraft.client.Minecraft;
 
 /**
- * Live arbitrary-pixel X-ray inspection service handling {@code /api/inspect/pixel}: combines
- * N+3 async {@code VIS_BUFFER} / stage / Phase 1 &amp; 2 readback, GPU forward unpacking via
- * {@link PixelXRayAnalyzer}, long-range CPU raycast parity via {@link CpuPixelRaycastReconciler}
- * (reusing {@link CrosshairRenderInspector}), and causal tracing via {@link MissingGeometryTracer}.
+ * Live arbitrary-pixel X-ray inspection service handling {@code /api/inspect/pixel}: performs
+ * 2-stage N+3 async GPU readback ({@code VIS_BUFFER} + {@code U_FRAME} + stages, followed by
+ * targeted ~7 KiB Arena/Dynamic slice readback for the exact hit {@code primId}), decodes all
+ * fields via {@link PixelXRayAnalyzer}, runs long-range CPU raycast parity via
+ * {@link CpuPixelRaycastReconciler}, and executes causal tracing via {@link MissingGeometryTracer}.
  */
 public final class ClientPixelXRayService {
+
+    private static final String SLICE_U_FRAME = "uFrame";
+    private static final String SLICE_SECTION_META = "sectionMeta";
+    private static final String SLICE_VOXEL_QUAD = "voxelQuad";
+    private static final String SLICE_GENERAL_QUAD = "generalQuad";
+    private static final String SLICE_GENERAL_SIDECAR = "generalSidecar";
+    private static final String SLICE_DYNAMIC_QUAD = "dynamicQuad";
+    private static final String SLICE_LIGHT_GRID = "lightGrid";
+    private static final String SLICE_BIOME_PALETTE = "biomePalette";
 
     private final ClientFramePipeline framePipeline;
     private final Supplier<FrameCaptureCoordinator> coordinatorSupplier;
@@ -84,17 +103,17 @@ public final class ClientPixelXRayService {
                     "Pixel (" + x + ", " + y + ") out of bounds for viewport " + w + "x" + h));
         }
 
-        float[] camRelVp = new float[16];
-        cam.camRelViewProj().get(camRelVp);
-        int camSecX = Math.floorDiv((int) Math.floor(cam.camPosX()), 16);
-        int camSecY = Math.floorDiv((int) Math.floor(cam.camPosY()), 16);
-        int camSecZ = Math.floorDiv((int) Math.floor(cam.camPosZ()), 16);
-        float camFracX = (float) (cam.camPosX() - camSecX * 16.0);
-        float camFracY = (float) (cam.camPosY() - camSecY * 16.0);
-        float camFracZ = (float) (cam.camPosZ() - camSecZ * 16.0);
+        float[] fallbackVpMat = new float[16];
+        cam.camRelViewProj().get(fallbackVpMat);
+        int fallbackSecX = Math.floorDiv((int) Math.floor(cam.camPosX()), 16);
+        int fallbackSecY = Math.floorDiv((int) Math.floor(cam.camPosY()), 16);
+        int fallbackSecZ = Math.floorDiv((int) Math.floor(cam.camPosZ()), 16);
+        float fallbackFracX = (float) (cam.camPosX() - fallbackSecX * 16.0);
+        float fallbackFracY = (float) (cam.camPosY() - fallbackSecY * 16.0);
+        float fallbackFracZ = (float) (cam.camPosZ() - fallbackSecZ * 16.0);
 
         CompletableFuture<CpuPixelRaycastReconciler.CpuRaycastHit> cpuFuture = runCpuRaycastAsync(
-                camRelVp, cam.camPosX(), cam.camPosY(), cam.camPosZ(), w, h, x, y, maxDist);
+                fallbackVpMat, cam.camPosX(), cam.camPosY(), cam.camPosZ(), w, h, x, y, maxDist);
 
         FrameCaptureCoordinator coordinator = coordinatorSupplier.get();
         if (coordinator == null) {
@@ -102,47 +121,251 @@ public final class ClientPixelXRayService {
                     x, y, w, h, null, cpuHit, null, "GPU capture coordinator unavailable; CPU raycast only."));
         }
 
-        CompletableFuture<CaptureSnapshot> gpuFuture = coordinator.armCapture(
-                CaptureRequest.stageStrip("xray_" + x + "_" + y, false));
+        // Pass A: capture VIS_BUFFER + stages + OCCLUDED_LIST + exact GPU U_FRAME (272B) in one frame.
+        CaptureRequest passAReq = CaptureRequest.stageStripWithSlices(
+                "xray_p1_" + x + "_" + y, false,
+                List.of(new CaptureRequest.BufferSliceSpec(
+                        SLICE_U_FRAME, EngineGraphResource.U_FRAME, 0L, FrameUniformsLayout.BYTE_SIZE)));
 
-        return gpuFuture.thenCombine(cpuFuture, (snap, cpuHit) -> {
-            long[] vis3x3 = extractVisWindow3x3(snap.visBufferBytes(), snap.width(), snap.height(), x, y);
-            PixelXRaySnapshot.Builder sb = new PixelXRaySnapshot.Builder(snap.width(), snap.height(), camRelVp)
-                    .cameraSection(camSecX, camSecY, camSecZ)
-                    .cameraFrac(camFracX, camFracY, camFracZ)
-                    .visWindow3x3(vis3x3);
+        return coordinator.armCapture(passAReq).thenCompose(snapA -> {
+            long[] vis3x3 = extractVisWindow3x3(snapA.visBufferBytes(), snapA.width(), snapA.height(), x, y);
+            long centerVis = vis3x3[4];
+            if (VisBuffer64.isSkyVis(centerVis)) {
+                return cpuFuture.thenApply(cpuHit -> finalizeReport(
+                        x, y, expectedVp, snapA, null, vis3x3,
+                        fallbackVpMat, fallbackSecX, fallbackSecY, fallbackSecZ,
+                        fallbackFracX, fallbackFracY, fallbackFracZ, cpuHit));
+            }
 
-            for (Map.Entry<CaptureStage, byte[]> e : snap.stageColors().entrySet()) {
-                float[] rgba = sampleStagePixel(e.getValue(), snap.width(), x, y, snap.colorPrecision());
-                if (rgba != null) {
-                    sb.stageColor(e.getKey().fileStem(), rgba);
+            // Pass B: read targeted ~7 KiB GPU Arena / Dynamic slices for the exact hit primId.
+            List<CaptureRequest.BufferSliceSpec> slices = buildTargetedArenaSlices(centerVis);
+            if (slices.isEmpty()) {
+                return cpuFuture.thenApply(cpuHit -> finalizeReport(
+                        x, y, expectedVp, snapA, null, vis3x3,
+                        fallbackVpMat, fallbackSecX, fallbackSecY, fallbackSecZ,
+                        fallbackFracX, fallbackFracY, fallbackFracZ, cpuHit));
+            }
+            CaptureRequest passBReq = CaptureRequest.multiSlices(
+                    "xray_p2_" + x + "_" + y, "present_transition", slices);
+            return coordinator.armCapture(passBReq).thenCombine(cpuFuture, (snapB, cpuHit) -> finalizeReport(
+                    x, y, expectedVp, snapA, snapB, vis3x3,
+                    fallbackVpMat, fallbackSecX, fallbackSecY, fallbackSecZ,
+                    fallbackFracX, fallbackFracY, fallbackFracZ, cpuHit));
+        });
+    }
+
+    private List<CaptureRequest.BufferSliceSpec> buildTargetedArenaSlices(long centerVis) {
+        int primId = VisBuffer64.unpackPrimId(centerVis);
+        int streamType = PrimId.streamType(primId);
+        List<CaptureRequest.BufferSliceSpec> slices = new ArrayList<>(6);
+        if (streamType == PrimId.STREAM_DYNAMIC_GENERAL_80B) {
+            int dynIdx = PrimId.dynamicIndex(primId);
+            slices.add(new CaptureRequest.BufferSliceSpec(
+                    SLICE_DYNAMIC_QUAD, EngineGraphResource.DYNAMIC_GENERAL_QUADS,
+                    (long) dynIdx * GeneralQuadLayout.BYTE_SIZE, GeneralQuadLayout.BYTE_SIZE));
+            return slices;
+        }
+        if (streamType == PrimId.STREAM_STATIC_VOXEL_8B || streamType == PrimId.STREAM_STATIC_GENERAL_80B) {
+            int ownerSlot = PrimId.ownerSlot(primId);
+            int localIdx = PrimId.localIndex(primId);
+            VmaRegionArena.ResidentSection sec = framePipeline.gpuSession().residentSectionAtSlot(ownerSlot);
+            slices.add(new CaptureRequest.BufferSliceSpec(
+                    SLICE_SECTION_META, EngineGraphResource.SECTION_METAS,
+                    (long) ownerSlot * SectionMetaLayout.BYTE_SIZE, SectionMetaLayout.BYTE_SIZE));
+            slices.add(new CaptureRequest.BufferSliceSpec(
+                    SLICE_LIGHT_GRID, EngineGraphResource.LIGHT_GRID_WORDS,
+                    (long) ownerSlot * SectionMetaLayout.LIGHT_GRID_BYTES_PER_SECTION,
+                    SectionMetaLayout.LIGHT_GRID_BYTES_PER_SECTION));
+            slices.add(new CaptureRequest.BufferSliceSpec(
+                    SLICE_BIOME_PALETTE, EngineGraphResource.BIOME_PALETTES,
+                    (long) ownerSlot * SectionMetaLayout.BIOME_PALETTE_BYTES_PER_SECTION,
+                    SectionMetaLayout.BIOME_PALETTE_BYTES_PER_SECTION));
+            if (sec != null) {
+                if (streamType == PrimId.STREAM_STATIC_VOXEL_8B && localIdx < sec.voxelQuadCount()) {
+                    long globalIdx = sec.voxelQuadOffset() + (long) localIdx;
+                    slices.add(new CaptureRequest.BufferSliceSpec(
+                            SLICE_VOXEL_QUAD, EngineGraphResource.QUADS,
+                            globalIdx * QuadData.BYTE_SIZE, QuadData.BYTE_SIZE));
+                } else if (streamType == PrimId.STREAM_STATIC_GENERAL_80B && localIdx < sec.generalQuadCount()) {
+                    long globalIdx = sec.generalQuadOffset() + (long) localIdx;
+                    slices.add(new CaptureRequest.BufferSliceSpec(
+                            SLICE_GENERAL_QUAD, EngineGraphResource.STATIC_GENERAL_QUADS,
+                            globalIdx * GeneralQuadLayout.BYTE_SIZE, GeneralQuadLayout.BYTE_SIZE));
+                    slices.add(new CaptureRequest.BufferSliceSpec(
+                            SLICE_GENERAL_SIDECAR, EngineGraphResource.STATIC_GENERAL_LOD_SIDECARS,
+                            globalIdx * StaticGeneralLodSidecarLayout.BYTE_SIZE,
+                            StaticGeneralLodSidecarLayout.BYTE_SIZE));
                 }
             }
-            PixelXRayReport gpuReport = PixelXRayAnalyzer.analyze(sb.build(), x, y, expectedVp[0], expectedVp[1]);
+        }
+        return slices;
+    }
 
-            MissingGeometryTracer.CausalTraceReport traceReport = null;
-            if (cpuHit.kind() == CpuPixelRaycastReconciler.HitKind.BLOCK) {
-                int assignedSlot = findResidentSectionSlot(cpuHit.sectionX(), cpuHit.sectionY(), cpuHit.sectionZ());
-                Set<Integer> occludedSlots = decodeOccludedSlots(snap.phase1Buffers().get(EngineGraphResource.OCCLUDED_LIST));
-                int expectedLayer = parseRenderLayer(cpuHit.renderLayer());
-                long centerVis = vis3x3[4];
-                boolean centerSky = VisBuffer64.isSkyVis(centerVis);
-                traceReport = MissingGeometryTracer.trace(new MissingGeometryTracer.TraceInput(
-                        x, y, x >> 5, y >> 5,
-                        cpuHit.sectionX(), cpuHit.sectionY(), cpuHit.sectionZ(),
-                        assignedSlot, assignedSlot >= 0,
-                        assignedSlot >= 0 ? Set.of(assignedSlot) : Set.of(),
-                        occludedSlots,
-                        List.of(), List.of(),
-                        expectedLayer,
-                        gpuReport.cutoutMaskClassification(),
-                        0.0f,
-                        centerSky,
-                        centerSky ? 0.0f : VisBuffer64.unpackRevZ(centerVis),
-                        centerSky ? PrimId.EMPTY_PRIM_ID : VisBuffer64.unpackPrimId(centerVis)));
+    private String finalizeReport(
+            int x, int y, int[] expectedVp,
+            CaptureSnapshot snapA, CaptureSnapshot snapB, long[] vis3x3,
+            float[] fallbackVpMat, int fallbackSecX, int fallbackSecY, int fallbackSecZ,
+            float fallbackFracX, float fallbackFracY, float fallbackFracZ,
+            CpuPixelRaycastReconciler.CpuRaycastHit cpuHit) {
+        float[] vpMat = fallbackVpMat;
+        int camSecX = fallbackSecX;
+        int camSecY = fallbackSecY;
+        int camSecZ = fallbackSecZ;
+        float camFracX = fallbackFracX;
+        float camFracY = fallbackFracY;
+        float camFracZ = fallbackFracZ;
+
+        byte[] uFrameBytes = snapA.extraSlice(SLICE_U_FRAME);
+        if (uFrameBytes != null && uFrameBytes.length >= FrameUniformsLayout.BYTE_SIZE) {
+            ByteBuffer fb = ByteBuffer.wrap(uFrameBytes).order(ByteOrder.LITTLE_ENDIAN);
+            vpMat = new float[16];
+            for (int i = 0; i < 16; i++) {
+                vpMat[i] = fb.getFloat(FrameUniformsLayout.OFFSET_CAM_REL_VIEW_PROJ + i * 4);
             }
-            return buildResponseJson(x, y, snap.width(), snap.height(), gpuReport, cpuHit, traceReport, "");
-        });
+            camSecX = fb.getInt(FrameUniformsLayout.OFFSET_CAM_SECTION_AND_SLOTS);
+            camSecY = fb.getInt(FrameUniformsLayout.OFFSET_CAM_SECTION_AND_SLOTS + 4);
+            camSecZ = fb.getInt(FrameUniformsLayout.OFFSET_CAM_SECTION_AND_SLOTS + 8);
+            camFracX = fb.getFloat(FrameUniformsLayout.OFFSET_CAM_FRAC_AND_MAX_DIST);
+            camFracY = fb.getFloat(FrameUniformsLayout.OFFSET_CAM_FRAC_AND_MAX_DIST + 4);
+            camFracZ = fb.getFloat(FrameUniformsLayout.OFFSET_CAM_FRAC_AND_MAX_DIST + 8);
+        }
+
+        PixelXRaySnapshot.Builder sb = new PixelXRaySnapshot.Builder(snapA.width(), snapA.height(), vpMat)
+                .cameraSection(camSecX, camSecY, camSecZ)
+                .cameraFrac(camFracX, camFracY, camFracZ)
+                .visWindow3x3(vis3x3);
+
+        for (Map.Entry<CaptureStage, byte[]> e : snapA.stageColors().entrySet()) {
+            float[] rgba = sampleStagePixel(e.getValue(), snapA.width(), x, y, snapA.colorPrecision());
+            if (rgba != null) {
+                sb.stageColor(e.getKey().fileStem(), rgba);
+            }
+        }
+
+        long centerVis = vis3x3[4];
+        if (snapB != null && !VisBuffer64.isSkyVis(centerVis)) {
+            populateArenaSlices(sb, centerVis, snapB);
+        }
+
+        PixelXRayReport gpuReport = PixelXRayAnalyzer.analyze(sb.build(), x, y, expectedVp[0], expectedVp[1]);
+
+        MissingGeometryTracer.CausalTraceReport traceReport = null;
+        if (cpuHit.kind() == CpuPixelRaycastReconciler.HitKind.BLOCK) {
+            int assignedSlot = framePipeline.gpuSession().findResidentSectionSlot(
+                    cpuHit.sectionX(), cpuHit.sectionY(), cpuHit.sectionZ());
+            Set<Integer> occludedSlots = decodeOccludedSlots(
+                    snapA.phase1Buffers().get(EngineGraphResource.OCCLUDED_LIST));
+            int expectedLayer = parseRenderLayer(cpuHit.renderLayer());
+            boolean centerSky = VisBuffer64.isSkyVis(centerVis);
+            traceReport = MissingGeometryTracer.trace(new MissingGeometryTracer.TraceInput(
+                    x, y, x >> 5, y >> 5,
+                    cpuHit.sectionX(), cpuHit.sectionY(), cpuHit.sectionZ(),
+                    assignedSlot, assignedSlot >= 0,
+                    assignedSlot >= 0 ? Set.of(assignedSlot) : Set.of(),
+                    occludedSlots,
+                    List.of(), List.of(),
+                    expectedLayer,
+                    gpuReport.cutoutMaskClassification(),
+                    0.0f,
+                    centerSky,
+                    centerSky ? 0.0f : VisBuffer64.unpackRevZ(centerVis),
+                    centerSky ? PrimId.EMPTY_PRIM_ID : VisBuffer64.unpackPrimId(centerVis)));
+        }
+        return buildResponseJson(x, y, snapA.width(), snapA.height(), gpuReport, cpuHit, traceReport, "");
+    }
+
+    private void populateArenaSlices(PixelXRaySnapshot.Builder sb, long centerVis, CaptureSnapshot snapB) {
+        int primId = VisBuffer64.unpackPrimId(centerVis);
+        int streamType = PrimId.streamType(primId);
+        if (streamType == PrimId.STREAM_DYNAMIC_GENERAL_80B) {
+            byte[] dynBytes = snapB.extraSlice(SLICE_DYNAMIC_QUAD);
+            if (dynBytes != null && dynBytes.length >= GeneralQuadLayout.BYTE_SIZE) {
+                sb.dynamicQuad(PrimId.dynamicIndex(primId), decodeGeneralQuad(dynBytes));
+            }
+            return;
+        }
+        int ownerSlot = PrimId.ownerSlot(primId);
+        int localIdx = PrimId.localIndex(primId);
+        byte[] metaBytes = snapB.extraSlice(SLICE_SECTION_META);
+        if (metaBytes != null && metaBytes.length >= SectionMetaLayout.BYTE_SIZE) {
+            ByteBuffer mb = ByteBuffer.wrap(metaBytes).order(ByteOrder.LITTLE_ENDIAN);
+            SectionMetaLayout.SectionMeta sm = SectionMetaLayout.readFrom(mb, 0);
+            sb.sectionMeta(ownerSlot, new PixelXRaySnapshot.SectionMetaInfo(
+                    sm.sectionX(), sm.sectionY(), sm.sectionZ(),
+                    sm.voxelQuadOffset(), sm.voxelQuadCount(),
+                    sm.generalQuadOffset(), sm.generalQuadCount(),
+                    sm.lodAndFlags(), sm.lightGridSlot(), sm.uniformLightAndReserved()));
+            byte[] lightBytes = snapB.extraSlice(SLICE_LIGHT_GRID);
+            if (lightBytes != null && lightBytes.length >= SectionMetaLayout.LIGHT_GRID_BYTES_PER_SECTION
+                    && sm.lightGridSlot() >= 0) {
+                sb.lightGrid(sm.lightGridSlot(), lightBytes);
+            }
+        }
+        byte[] biomeBytes = snapB.extraSlice(SLICE_BIOME_PALETTE);
+        if (biomeBytes != null && biomeBytes.length >= SectionMetaLayout.BIOME_PALETTE_BYTES_PER_SECTION) {
+            ByteBuffer bb = ByteBuffer.wrap(biomeBytes).order(ByteOrder.LITTLE_ENDIAN);
+            int[] palette = new int[256];
+            for (int i = 0; i < 256; i++) {
+                palette[i] = bb.getInt(i * 4);
+            }
+            sb.biomePalette(ownerSlot, palette);
+        }
+
+        if (streamType == PrimId.STREAM_STATIC_VOXEL_8B) {
+            byte[] qBytes = snapB.extraSlice(SLICE_VOXEL_QUAD);
+            if (qBytes != null && qBytes.length >= QuadData.BYTE_SIZE) {
+                QuadData q = QuadData.readFrom(ByteBuffer.wrap(qBytes).order(ByteOrder.LITTLE_ENDIAN), 0);
+                sb.voxelQuad(ownerSlot, localIdx, q);
+                attachMaterialAndVariants(sb, q.materialId());
+            }
+        } else if (streamType == PrimId.STREAM_STATIC_GENERAL_80B) {
+            byte[] gqBytes = snapB.extraSlice(SLICE_GENERAL_QUAD);
+            if (gqBytes != null && gqBytes.length >= GeneralQuadLayout.BYTE_SIZE) {
+                PixelXRaySnapshot.GeneralQuadInfo gq = decodeGeneralQuad(gqBytes);
+                StaticGeneralLodSidecarLayout.StaticGeneralLodSidecar sidecar = null;
+                byte[] scBytes = snapB.extraSlice(SLICE_GENERAL_SIDECAR);
+                if (scBytes != null && scBytes.length >= StaticGeneralLodSidecarLayout.BYTE_SIZE) {
+                    sidecar = StaticGeneralLodSidecarLayout.readFrom(
+                            ByteBuffer.wrap(scBytes).order(ByteOrder.LITTLE_ENDIAN), 0);
+                }
+                sb.staticGeneralQuad(ownerSlot, localIdx, gq, sidecar);
+                int matId = (gq.packedMeta() >>> GeneralQuadLayout.MATERIAL_OR_TEX_SLOT_SHIFT)
+                        & GeneralQuadLayout.MATERIAL_OR_TEX_SLOT_MASK;
+                attachMaterialAndVariants(sb, matId);
+            }
+        }
+    }
+
+    private void attachMaterialAndVariants(PixelXRaySnapshot.Builder sb, int matId) {
+        if (assetContext == null || matId < 0) {
+            return;
+        }
+        MaterialEntryLayout.MaterialEntry entry = assetContext.blockMaterials().entry(matId);
+        if (entry == null) {
+            return;
+        }
+        sb.material(matId, entry);
+        for (int i = 0; i < entry.variantCount(); i++) {
+            int varIdx = entry.variantOffset() + i;
+            MaterialVariantLayout.MaterialVariant v = assetContext.blockMaterials().variant(varIdx);
+            if (v != null) {
+                sb.materialVariant(varIdx, v);
+            }
+        }
+    }
+
+    private static PixelXRaySnapshot.GeneralQuadInfo decodeGeneralQuad(byte[] bytes) {
+        ByteBuffer bb = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN);
+        GeneralQuadLayout.GeneralQuad gq = GeneralQuadLayout.readFrom(bb, 0);
+        return new PixelXRaySnapshot.GeneralQuadInfo(
+                gq.originX(), gq.originY(), gq.originZ(),
+                gq.edgeUX(), gq.edgeUY(), gq.edgeUZ(),
+                gq.edgeVX(), gq.edgeVY(), gq.edgeVZ(),
+                gq.uvOriginU(), gq.uvOriginV(),
+                gq.uvAxisUU(), gq.uvAxisUV(),
+                gq.uvAxisVU(), gq.uvAxisVV(),
+                gq.packedMeta(), gq.packedColor(), gq.packedLight(),
+                gq.bakedShadeOrAux(), gq.auxFlags());
     }
 
     private CompletableFuture<CpuPixelRaycastReconciler.CpuRaycastHit> runCpuRaycastAsync(
@@ -155,10 +378,6 @@ public final class ClientPixelXRayService {
         }
         return mc.submit(() -> CpuPixelRaycastReconciler.raycastPixel(
                 mc, crosshairInspector, assetContext, camRelVp, cx, cy, cz, w, h, x, y, maxDist));
-    }
-
-    private int findResidentSectionSlot(int sx, int sy, int sz) {
-        return framePipeline.gpuSession().findResidentSectionSlot(sx, sy, sz);
     }
 
     private static long[] extractVisWindow3x3(byte[] visBytes, int w, int h, int cx, int cy) {
@@ -239,7 +458,7 @@ public final class ClientPixelXRayService {
             return new int[]{req.get("expectedViewportWidth").getAsInt(), req.get("expectedViewportHeight").getAsInt()};
         }
         if (req.has("expectedViewport") && !req.get("expectedViewport").isJsonNull()) {
-            String[] parts = req.get("expectedViewport").getAsString().trim().toLowerCase().split("x");
+            String[] parts = req.get("expectedViewport").getAsString().trim().toLowerCase(Locale.ROOT).split("x");
             if (parts.length == 2) {
                 try {
                     return new int[]{Integer.parseInt(parts[0].trim()), Integer.parseInt(parts[1].trim())};
@@ -279,15 +498,35 @@ public final class ClientPixelXRayService {
             g.addProperty("streamType", gpu.streamType());
             g.addProperty("ownerSlot", gpu.ownerSlot());
             g.addProperty("localOrDynamicIndex", gpu.localOrDynamicIndex());
+            g.addProperty("sectionX", gpu.sectionX());
+            g.addProperty("sectionY", gpu.sectionY());
+            g.addProperty("sectionZ", gpu.sectionZ());
+            g.addProperty("worldX", gpu.worldX());
+            g.addProperty("worldY", gpu.worldY());
+            g.addProperty("worldZ", gpu.worldZ());
             g.addProperty("planeU", gpu.planeU());
             g.addProperty("planeV", gpu.planeV());
             g.addProperty("texU", gpu.texU());
             g.addProperty("texV", gpu.texV());
             g.addProperty("materialId", gpu.materialId());
+            g.addProperty("variantIndex", gpu.variantIndex());
+            g.addProperty("tintType", gpu.tintType());
+            g.addProperty("biomeTintArgbHex", String.format("0x%08X", gpu.biomeTintArgb()));
             g.addProperty("tierInfo", gpu.tierInfo());
             g.addProperty("blockLight", gpu.blockLight());
             g.addProperty("skyLight", gpu.skyLight());
+            g.addProperty("renderLayer", gpu.renderLayer());
+            g.addProperty("lodProfileId", gpu.lodProfileId());
             g.addProperty("cutoutMaskClassification", gpu.cutoutMaskClassification().name());
+            JsonObject stages = new JsonObject();
+            for (Map.Entry<String, float[]> e : gpu.stageColors().entrySet()) {
+                JsonArray rgba = new JsonArray();
+                for (float c : e.getValue()) {
+                    rgba.add(c);
+                }
+                stages.add(e.getKey(), rgba);
+            }
+            g.add("stageColors", stages);
             JsonArray nb = new JsonArray();
             for (PixelXRayReport.NeighborSample n : gpu.neighborhood3x3()) {
                 JsonObject item = new JsonObject();

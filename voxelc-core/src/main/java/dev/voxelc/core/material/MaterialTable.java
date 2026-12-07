@@ -231,6 +231,11 @@ public final class MaterialTable {
         return entries.get(materialId);
     }
 
+    /** @param variantIndex variant index @return {@link MaterialVariantLayout.MaterialVariant}. */
+    public MaterialVariantLayout.MaterialVariant variant(int variantIndex) {
+        return variants.get(variantIndex);
+    }
+
     /** @return number of registered material entries. */
     public int entryCount() {
         return entries.size();

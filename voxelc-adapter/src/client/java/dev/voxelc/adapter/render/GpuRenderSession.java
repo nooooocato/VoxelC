@@ -148,6 +148,11 @@ public final class GpuRenderSession implements AutoCloseable {
         return arena != null ? arena.findSectionSlot(sx, sy, sz) : -1;
     }
 
+    /** Returns the resident section descriptor at {@code ownerSlot}, or {@code null}. */
+    public VmaRegionArena.ResidentSection residentSectionAtSlot(int ownerSlot) {
+        return arena != null ? arena.residentAtSlot(ownerSlot) : null;
+    }
+
     /** Configures whether direct-write host {@code R32_SFLOAT} storage images are supported. */
     void setDirectDepthStorageSupported(boolean supported) {
         resolveBridge.setDirectDepthStorageSupported(supported);

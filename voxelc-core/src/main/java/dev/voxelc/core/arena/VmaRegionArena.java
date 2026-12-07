@@ -305,6 +305,11 @@ public final class VmaRegionArena implements ResidentSectionSource, AutoCloseabl
         return tracker.findSectionSlot(sx, sy, sz);
     }
 
+    /** Returns the resident section descriptor at {@code ownerSlot}, or {@code null}. */
+    public ResidentSection residentAtSlot(int ownerSlot) {
+        return tracker.residentAtSlot(ownerSlot);
+    }
+
     /** Returns the total number of currently allocated Stream 0 voxel quad slots in the arena. */
     public int allocatedVoxelQuadSlots() {
         return voxelQuadAllocator.usedSlots();

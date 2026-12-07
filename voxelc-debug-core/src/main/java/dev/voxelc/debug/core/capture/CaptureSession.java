@@ -3,6 +3,7 @@ package dev.voxelc.debug.core.capture;
 import dev.voxelc.core.rendergraph.ComputeOutputTarget;
 import dev.voxelc.core.rendergraph.resource.EngineGraphResource;
 import java.util.EnumMap;
+import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
@@ -23,6 +24,7 @@ public final class CaptureSession {
     private final Map<CaptureStage, RecordedSlice> stageDepths = new EnumMap<>(CaptureStage.class);
     private final Map<EngineGraphResource, RecordedSlice> phase1Buffers = new EnumMap<>(EngineGraphResource.class);
     private final Map<EngineGraphResource, RecordedSlice> phase2Buffers = new EnumMap<>(EngineGraphResource.class);
+    private final Map<String, RecordedSlice> extraSlices = new LinkedHashMap<>();
 
     private long captureFrameIndex = -1L;
     private int width;
@@ -86,7 +88,11 @@ public final class CaptureSession {
     }
 
     boolean hasRawSlice() {
-        return rawSlice != null;
+        return rawSlice != null || !extraSlices.isEmpty();
+    }
+
+    boolean hasExtraSlices() {
+        return !extraSlices.isEmpty();
     }
 
     CaptureStagingPool.StagingBuffer acquireStageColorStaging(
@@ -133,6 +139,16 @@ public final class CaptureSession {
         return rawSlice.staging();
     }
 
+    CaptureStagingPool.StagingBuffer acquireExtraSliceStaging(String key, long byteSize, CaptureStagingPool pool) {
+        RecordedSlice existing = extraSlices.get(key);
+        if (existing != null && existing.staging().byteSize() >= byteSize) {
+            return existing.staging();
+        }
+        CaptureStagingPool.StagingBuffer buf = pool.allocate(byteSize);
+        extraSlices.put(key, new RecordedSlice(buf, Math.toIntExact(byteSize)));
+        return buf;
+    }
+
     /**
      * Reads back all recorded staging buffers into an immutable {@link CaptureSnapshot}, completes
      * the session future, and retires all staging buffers into {@code pool}.
@@ -153,6 +169,7 @@ public final class CaptureSession {
             hiZSlice = null;
             byte[] rawBytes = extractAndRetire(rawSlice, pool, currentFrameIndex);
             rawSlice = null;
+            Map<String, byte[]> extra = extractStringMap(extraSlices, pool, currentFrameIndex);
 
             CaptureSnapshot snapshot = new CaptureSnapshot(
                     request.label(),
@@ -173,7 +190,8 @@ public final class CaptureSession {
                     request.rawSlicePassId(),
                     request.rawSliceResource(),
                     request.rawSliceByteOffset(),
-                    rawBytes);
+                    rawBytes,
+                    extra);
             future.complete(snapshot);
             return snapshot;
         } catch (RuntimeException ex) {
@@ -198,6 +216,7 @@ public final class CaptureSession {
         retireMap(stageDepths, pool, currentFrameIndex);
         retireMap(phase1Buffers, pool, currentFrameIndex);
         retireMap(phase2Buffers, pool, currentFrameIndex);
+        retireMap(extraSlices, pool, currentFrameIndex);
         if (visBufferSlice != null) {
             pool.retire(visBufferSlice.staging(), currentFrameIndex);
             visBufferSlice = null;
@@ -231,6 +250,21 @@ public final class CaptureSession {
         Class<K> keyType = src.keySet().iterator().next().getDeclaringClass();
         Map<K, byte[]> out = new EnumMap<>(keyType);
         for (Map.Entry<K, RecordedSlice> entry : src.entrySet()) {
+            RecordedSlice slice = entry.getValue();
+            out.put(entry.getKey(), pool.invalidateAndRead(slice.staging(), slice.byteLength()));
+            pool.retire(slice.staging(), currentFrameIndex);
+        }
+        src.clear();
+        return out;
+    }
+
+    private static Map<String, byte[]> extractStringMap(
+            Map<String, RecordedSlice> src, CaptureStagingPool pool, long currentFrameIndex) {
+        if (src.isEmpty()) {
+            return Map.of();
+        }
+        Map<String, byte[]> out = new LinkedHashMap<>();
+        for (Map.Entry<String, RecordedSlice> entry : src.entrySet()) {
             RecordedSlice slice = entry.getValue();
             out.put(entry.getKey(), pool.invalidateAndRead(slice.staging(), slice.byteLength()));
             pool.retire(slice.staging(), currentFrameIndex);

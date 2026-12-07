@@ -4,6 +4,7 @@ import dev.voxelc.core.rendergraph.ComputeOutputTarget;
 import dev.voxelc.core.rendergraph.resource.EngineGraphResource;
 import java.util.Collections;
 import java.util.EnumMap;
+import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Objects;
 
@@ -32,6 +33,7 @@ public final class CaptureSnapshot {
     private final EngineGraphResource rawSliceResource;
     private final long rawSliceByteOffset;
     private final byte[] rawSliceBytes;
+    private final Map<String, byte[]> extraSlices;
 
     public CaptureSnapshot(
             String label,
@@ -54,6 +56,34 @@ public final class CaptureSnapshot {
             long rawSliceByteOffset,
             byte[] rawSliceBytes
     ) {
+        this(label, preset, captureFrameIndex, width, height, colorPrecision, hiZMipCount,
+                phase2Executed, handCaptured, stageColors, stageDepths, visBufferBytes, hiZMipBytes,
+                phase1Buffers, phase2Buffers, rawSlicePassId, rawSliceResource, rawSliceByteOffset,
+                rawSliceBytes, Map.of());
+    }
+
+    public CaptureSnapshot(
+            String label,
+            CapturePreset preset,
+            long captureFrameIndex,
+            int width,
+            int height,
+            ComputeOutputTarget.ColorPrecision colorPrecision,
+            int hiZMipCount,
+            boolean phase2Executed,
+            boolean handCaptured,
+            Map<CaptureStage, byte[]> stageColors,
+            Map<CaptureStage, byte[]> stageDepths,
+            byte[] visBufferBytes,
+            byte[] hiZMipBytes,
+            Map<EngineGraphResource, byte[]> phase1Buffers,
+            Map<EngineGraphResource, byte[]> phase2Buffers,
+            String rawSlicePassId,
+            EngineGraphResource rawSliceResource,
+            long rawSliceByteOffset,
+            byte[] rawSliceBytes,
+            Map<String, byte[]> extraSlices
+    ) {
         this.label = Objects.requireNonNull(label, "label");
         this.preset = Objects.requireNonNull(preset, "preset");
         this.captureFrameIndex = captureFrameIndex;
@@ -73,6 +103,9 @@ public final class CaptureSnapshot {
         this.rawSliceResource = rawSliceResource;
         this.rawSliceByteOffset = rawSliceByteOffset;
         this.rawSliceBytes = rawSliceBytes;
+        this.extraSlices = (extraSlices == null || extraSlices.isEmpty())
+                ? Collections.emptyMap()
+                : Collections.unmodifiableMap(new LinkedHashMap<>(extraSlices));
     }
 
     public String label() {
@@ -157,6 +190,14 @@ public final class CaptureSnapshot {
 
     public byte[] rawSliceBytes() {
         return rawSliceBytes;
+    }
+
+    public byte[] extraSlice(String key) {
+        return extraSlices.get(key);
+    }
+
+    public Map<String, byte[]> extraSlices() {
+        return extraSlices;
     }
 
     private static Map<CaptureStage, byte[]> copyStageMap(Map<CaptureStage, byte[]> src) {

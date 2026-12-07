@@ -27,6 +27,8 @@ public final class SpirvInspector {
     public static final int SPIRV_MAGIC = 0x07230203;
     private static final int HEADER_WORDS = 5;
 
+    private static final int OP_EXT_INST_IMPORT = 11;
+    private static final int OP_EXT_INST = 12;
     private static final int OP_NAME = 5;
     private static final int OP_MEMBER_NAME = 6;
     private static final int OP_ENTRY_POINT = 15;
@@ -50,6 +52,17 @@ public final class SpirvInspector {
     private static final int OP_VARIABLE = 59;
     private static final int OP_DECORATE = 71;
     private static final int OP_MEMBER_DECORATE = 72;
+    private static final int OP_FDIV = 136;
+
+    // GLSL.std.450 SFU / MUFU-backed extended instructions:
+    // 13..32 = Sin, Cos, Tan, Asin, Acos, Atan, Sinh, Cosh, Tanh, Asinh, Acosh, Atanh,
+    //          Atan2, Pow (26), Exp, Log, Exp2, Log2, Sqrt, InverseSqrt.
+    // 66 = Length, 67 = Distance, 69 = Normalize (each lowers to sqrt/rsqrt on MUFU).
+    private static final int GLSL_STD_450_SFU_FIRST = 13;
+    private static final int GLSL_STD_450_SFU_LAST = 32;
+    private static final int GLSL_STD_450_LENGTH = 66;
+    private static final int GLSL_STD_450_DISTANCE = 67;
+    private static final int GLSL_STD_450_NORMALIZE = 69;
 
     private static final int EXEC_MODE_LOCAL_SIZE = 17;
     private static final int STORAGE_CLASS_WORKGROUP = 4;
@@ -291,6 +304,51 @@ public final class SpirvInspector {
         structList.sort(Comparator.comparing(ShaderReflection.StructLayout::name));
 
         return new ShaderReflection(bindingList, specList, workgroupSize, sharedBytes, structList);
+    }
+
+    /**
+     * Counts static GPU Special Function Unit (SFU / {@code MUFU}) operations in a SPIR-V binary:
+     * {@code OpFDiv} (opcode 136, lowering to {@code MUFU.RCP}) plus {@code GLSL.std.450}
+     * transcendentals/roots {@code 13..32} ({@code Sin..InverseSqrt}, including {@code Pow}) and
+     * geometric norm ops {@code Length} (66), {@code Distance} (67), and {@code Normalize} (69).
+     *
+     * @param spirv compiled SPIR-V bytes
+     * @return total static SFU instruction count
+     * @throws IllegalArgumentException if {@code spirv} is not a valid SPIR-V binary
+     */
+    public static int countSfuOps(byte[] spirv) {
+        int[] words = validateAndToWords(spirv);
+        int glslExtId = -1;
+        int sfuOps = 0;
+        int idx = HEADER_WORDS;
+        while (idx < words.length) {
+            int word0 = words[idx];
+            int wc = word0 >>> 16;
+            int opcode = word0 & 0xFFFF;
+            if (opcode == OP_EXT_INST_IMPORT && wc >= 3) {
+                if ("GLSL.std.450".equals(readSpirvString(words, idx + 2, idx + wc))) {
+                    glslExtId = words[idx + 1];
+                }
+            } else if (opcode == OP_FDIV) {
+                sfuOps++;
+            } else if (opcode == OP_EXT_INST && wc >= 5) {
+                int setId = words[idx + 3];
+                int extOp = words[idx + 4];
+                if (setId == glslExtId && isGlslStd450SfuOpcode(extOp)) {
+                    sfuOps++;
+                }
+            }
+            idx += wc;
+        }
+        return sfuOps;
+    }
+
+    /** Returns {@code true} if {@code extOp} is a {@code GLSL.std.450} SFU/MUFU instruction. */
+    public static boolean isGlslStd450SfuOpcode(int extOp) {
+        return (extOp >= GLSL_STD_450_SFU_FIRST && extOp <= GLSL_STD_450_SFU_LAST)
+                || extOp == GLSL_STD_450_LENGTH
+                || extOp == GLSL_STD_450_DISTANCE
+                || extOp == GLSL_STD_450_NORMALIZE;
     }
 
     private static boolean containsRuntimeArray(int[] members, Set<Integer> runtimeArrayIds) {

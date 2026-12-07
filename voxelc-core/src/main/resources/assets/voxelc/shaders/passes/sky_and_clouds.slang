@@ -12,8 +12,8 @@ import common.bindless_bindings;
 // behind closer mountains while water and stained glass blend cleanly over both sky and clouds.
 
 [[vk::binding(0, 1)]] StructuredBuffer<uint> uTileCounts;
-[[vk::binding(1, 1)]] RWTexture2D<float4> uOutColor;
-[[vk::binding(2, 1)]] RWTexture2D<float> uOutDepth;
+[[vk::binding(1, 1)]] Sampler2D<float> uOutDepth;
+[[vk::binding(2, 1)]] RWTexture2D<float4> uOutColor;
 [[vk::binding(3, 1)]] RWTexture2D<uint2> uCloudLayer;
 
 static const float kCloudAlphaThreshold = 0.04;
@@ -462,7 +462,7 @@ void skyAndCloudsMain(uint3 tid : SV_DispatchThreadID)
         return;
     }
 
-    let opaqueRevZ = uOutDepth[tid.xy];
+    let opaqueRevZ = uOutDepth.Load(int3(int2(tid.xy), 0));
     let isSky = opaqueRevZ <= 0.0;
     let flags = asuint(sky.starFwdAndFlags.w);
     let cloudEarlyOutRevZ = asfloat(sky.texSlots.w);

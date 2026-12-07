@@ -13,7 +13,7 @@ import common.frame_bindings;
 [[vk::binding(3, 1)]] RWStructuredBuffer<TileWorkItem> uActiveTileWorkList;
 [[vk::binding(4, 1)]] RWStructuredBuffer<uint4> uIndirectArgs;
 [[vk::binding(5, 1)]] RWStructuredBuffer<uint> uDiagCounters;
-[[vk::binding(6, 1)]] RWStructuredBuffer<uint> uSetupCountBuf;
+[[vk::binding(6, 1)]] StructuredBuffer<uint> uSetupCountBuf;
 [[vk::binding(7, 1)]] StructuredBuffer<uint> uOccludedList;
 [[vk::binding(8, 1)]] RWStructuredBuffer<uint> uTileTotalCounts;
 [[vk::binding(9, 1)]] StructuredBuffer<uint> uOccludedQuads;
@@ -109,18 +109,17 @@ void tilePrefixSumMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
         let waveActive = WaveActiveCountBits(inRange && count > 0u);
         if (WaveIsFirstLane())
         {
-            uint dummy = 0u;
             if (waveMax > 0u)
             {
-                InterlockedMax(g_MaxTileCount, waveMax, dummy);
+                InterlockedMax(g_MaxTileCount, waveMax);
             }
             if (waveMin != kNoTileSentinel)
             {
-                InterlockedMin(g_MinActiveTileCount, waveMin, dummy);
+                InterlockedMin(g_MinActiveTileCount, waveMin);
             }
             if (waveActive > 0u)
             {
-                InterlockedAdd(g_ActiveTiles, waveActive, dummy);
+                InterlockedAdd(g_ActiveTiles, waveActive);
             }
         }
 
@@ -306,29 +305,27 @@ void tilePrefixSumMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
 
         if (g_CarryOffset > maxIndicesPerBin)
         {
-            uint prevOv = 0u;
-            InterlockedAdd(uDiagCounters[DIAG_BIN_INDEX_OVERFLOWS], g_CarryOffset - maxIndicesPerBin, prevOv);
+            InterlockedAdd(uDiagCounters[DIAG_BIN_INDEX_OVERFLOWS], g_CarryOffset - maxIndicesPerBin);
         }
 
         if (binLayer == 0u)
         {
             // Phase 2 safe diagnostic updates (Spec 5.3).
-            uint dummy = 0u;
             if (g_MaxTileCount > 0u)
             {
-                InterlockedMax(uDiagCounters[DIAG_MAX_TILE_QUADS], g_MaxTileCount, dummy);
+                InterlockedMax(uDiagCounters[DIAG_MAX_TILE_QUADS], g_MaxTileCount);
             }
             if (g_ActiveTiles > 0u)
             {
-                InterlockedMax(uDiagCounters[DIAG_ACTIVE_TILES], g_ActiveTiles, dummy);
+                InterlockedMax(uDiagCounters[DIAG_ACTIVE_TILES], g_ActiveTiles);
             }
             if (g_MinActiveTileCount != kNoTileSentinel)
             {
-                InterlockedMin(uDiagCounters[DIAG_MIN_ACTIVE_TILE_QUADS], g_MinActiveTileCount, dummy);
+                InterlockedMin(uDiagCounters[DIAG_MIN_ACTIVE_TILE_QUADS], g_MinActiveTileCount);
             }
             if (g_SplitHeavyTiles > 0u)
             {
-                InterlockedAdd(uDiagCounters[DIAG_SPLIT_HEAVY_TILES], g_SplitHeavyTiles, dummy);
+                InterlockedAdd(uDiagCounters[DIAG_SPLIT_HEAVY_TILES], g_SplitHeavyTiles);
             }
 
             let setupCount = min(uSetupCountBuf[0], min(frame.binAndDebug.w, kMaxRasterQuads));
@@ -368,8 +365,7 @@ void tilePrefixSumMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
         {
             if (uTileCounts[tileId] == g_MaxTileCount)
             {
-                uint prevId = 0u;
-                InterlockedMin(uDiagCounters[DIAG_HEAVIEST_TILE_ID], tileId, prevId);
+                InterlockedMin(uDiagCounters[DIAG_HEAVIEST_TILE_ID], tileId);
             }
         }
     }

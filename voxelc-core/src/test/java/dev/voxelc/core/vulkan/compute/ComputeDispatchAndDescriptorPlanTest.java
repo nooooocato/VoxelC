@@ -69,9 +69,9 @@ class ComputeDispatchAndDescriptorPlanTest {
         assertPassSchema(ComputePassId.SEED_VANILLA_SOLID, 0, 2, 2, 0, false);
         assertPassSchema(ComputePassId.BLIT_VOXEL, 2, 0, 2, 0, true);
         assertPassSchema(ComputePassId.BLIT_GENERAL, 2, 0, 2, 0, true);
-        assertPassSchema(ComputePassId.ENV_SKY_CLOUDS, 1, 0, 3, 0, true);
+        assertPassSchema(ComputePassId.ENV_SKY_CLOUDS, 1, 1, 2, 0, true);
         assertPassSchema(ComputePassId.DEBUG_BLIT, 2, 1, 2, 0, false);
-        assertPassSchema(ComputePassId.RASTER_TRANSLUCENT, 6, 0, 3, 0, true);
+        assertPassSchema(ComputePassId.RASTER_TRANSLUCENT, 6, 1, 2, 0, true);
         assertPassSchema(ComputePassId.HAND_FAST_SETUP, 8, 0, 0, 8, false);
         assertPassSchema(ComputePassId.HAND_FAST_RASTER, 3, 0, 2, 8, true);
 
@@ -90,6 +90,19 @@ class ComputeDispatchAndDescriptorPlanTest {
         assertEquals(
                 ResourceAccessMode.READ_SAMPLED_GENERAL,
                 accessModeOf(ComputePassId.SEED_VANILLA_SOLID, EngineGraphResource.VANILLA_SOLID_DEPTH)
+        );
+
+        assertEquals(
+                ResourceAccessMode.READ_STORAGE,
+                accessModeOf(ComputePassId.TILE_PREFIX_SUM, EngineGraphResource.OCCLUDED_LIST)
+        );
+        assertEquals(
+                ResourceAccessMode.READ_SAMPLED,
+                accessModeOf(ComputePassId.ENV_SKY_CLOUDS, EngineGraphResource.OUT_DEPTH)
+        );
+        assertEquals(
+                ResourceAccessMode.READ_SAMPLED,
+                accessModeOf(ComputePassId.RASTER_TRANSLUCENT, EngineGraphResource.CLOUD_LAYER)
         );
 
         assertTrue(ComputePassId.RASTER_LARRABEE.requireSubgroupSize32());

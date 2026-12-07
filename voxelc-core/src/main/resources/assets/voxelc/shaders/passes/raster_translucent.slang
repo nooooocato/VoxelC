@@ -25,9 +25,9 @@ import common.bindless_bindings;
 [[vk::binding(3, 1)]] StructuredBuffer<uint> uTileQuadIndices;
 [[vk::binding(4, 1)]] StructuredBuffer<TileWorkItem> uActiveTileWorkList;
 [[vk::binding(5, 1)]] RWStructuredBuffer<uint> uDiagCounters;
-[[vk::binding(6, 1)]] RWTexture2D<float> uOutDepth;
-[[vk::binding(7, 1)]] RWTexture2D<float4> uOutColor;
-[[vk::binding(8, 1)]] RWTexture2D<uint2> uCloudLayer;
+[[vk::binding(6, 1)]] Sampler2D<uint2> uCloudLayer;
+[[vk::binding(7, 1)]] RWTexture2D<float> uOutDepth;
+[[vk::binding(8, 1)]] RWTexture2D<float4> uOutColor;
 
 groupshared float g_KDepth[4][256];
 groupshared uint g_KPrimId[4][256];
@@ -214,8 +214,7 @@ void rasterTranslucentMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
         }
         else
         {
-            uint dummy = 0u;
-            InterlockedMin(g_QuarterSubblockMinDepth[sb], asuint(bgD), dummy);
+            InterlockedMin(g_QuarterSubblockMinDepth[sb], asuint(bgD));
         }
     }
     GroupMemoryBarrierWithGroupSync();
@@ -332,19 +331,16 @@ void rasterTranslucentMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
         let wPruned = WaveActiveSum(localPruned);
         if (WaveIsFirstLane())
         {
-            uint dummy = 0u;
-            InterlockedAdd(g_WgPruned, wPruned, dummy);
+            InterlockedAdd(g_WgPruned, wPruned);
         }
         GroupMemoryBarrierWithGroupSync();
         if (gtid == 0u && g_WgPruned > 0u)
         {
-            uint dummy = 0u;
-            InterlockedAdd(uDiagCounters[DIAG_SUBBLOCK_EARLYZ_PRUNED], g_WgPruned, dummy);
+            InterlockedAdd(uDiagCounters[DIAG_SUBBLOCK_EARLYZ_PRUNED], g_WgPruned);
         }
     }
 
     // 3. Deferred Back-to-Front Flush in 8x4 2D subblocks (slot 3 -> 0): O(4) shading cap per pixel (Spec 4.4).
-    let cloudLayerActive = (uFrame[0].binAndDebug.z & FRAME_FLAG_CLOUD_LAYER_ACTIVE) != 0u;
     for (uint sbLocal = 0u; sbLocal < 2u; ++sbLocal)
     {
         let sb = sbLocal * 4u + warpId;
@@ -357,18 +353,19 @@ void rasterTranslucentMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
         {
             continue;
         }
+        let pixelCoord = uint2(px, py);
         let hasTrans = g_KPrimId[0][quarterIdx] != EMPTY_PRIM_ID;
-        let cloudPacked = cloudLayerActive ? uCloudLayer[uint2(px, py)] : uint2(0u, 0u);
-        let hasCloud = cloudPacked.y != 0u;
-        if (!hasTrans && !hasCloud)
+        let cloudPacked = ((uFrame[0].binAndDebug.z & FRAME_FLAG_CLOUD_LAYER_ACTIVE) != 0u)
+            ? uCloudLayer.Load(int3(int(px), int(py), 0))
+            : uint2(0u, 0u);
+        var cloudColorBits = cloudPacked.y;
+        if (!hasTrans && cloudColorBits == 0u)
         {
             continue;
         }
 
-        var accum = uOutColor[uint2(px, py)];
-        let initDepth = (sbLocal == 0u) ? tileDepth0 : tileDepth1;
-        var frontDepth = initDepth;
-        var cloudColorBits = cloudPacked.y;
+        var accum = uOutColor[pixelCoord];
+        var frontDepth = (sbLocal == 0u) ? tileDepth0 : tileDepth1;
         if (hasTrans)
         {
             for (int s = 3; s >= 0; --s)
@@ -384,7 +381,7 @@ void rasterTranslucentMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
                     cloudColorBits = 0u;
                 }
                 bool isDynamicLayer = false;
-                let src = shadeKBufferQuad(quadIdx, quarterIdx, s, uint2(px, py), isDynamicLayer);
+                let src = shadeKBufferQuad(quadIdx, quarterIdx, s, pixelCoord, isDynamicLayer);
                 accum = blendSrcOver(accum, src);
                 if (src.a >= 0.5 && isDynamicLayer)
                 {
@@ -396,10 +393,10 @@ void rasterTranslucentMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
         {
             accum = blendSrcOver(accum, unpackUnorm4x8Bits(cloudColorBits));
         }
-        uOutColor[uint2(px, py)] = accum;
-        if (frontDepth > initDepth)
+        uOutColor[pixelCoord] = accum;
+        if (frontDepth > ((sbLocal == 0u) ? tileDepth0 : tileDepth1))
         {
-            uOutDepth[uint2(px, py)] = frontDepth;
+            uOutDepth[pixelCoord] = frontDepth;
         }
     }
 }

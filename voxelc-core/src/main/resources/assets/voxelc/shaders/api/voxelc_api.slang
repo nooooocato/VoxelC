@@ -2,96 +2,140 @@ module voxelc_api;
 
 __exported import common.config;
 __exported import common.v2_types;
+__exported import common.sky_types;
 __exported import common.visibility;
 __exported import common.packing;
 __exported import common.quad_math;
 __exported import common.light_sampling;
 __exported import common.shading_common;
+__exported import common.frame_bindings;
+__exported import common.bindless_bindings;
 
 // ============================================================================
-// Public VoxelC Shader Pack SDK (Layered Contract)
+// Public VoxelC Shader Pack SDK (One-Shot Frozen Contract — Track 0)
 // ============================================================================
-// Layer 1 (Default Stable Capability Accessors):
-//   Prefer voxelcGetFrame(), voxelcReadVisBuffer(), voxelcSampleLightGrid(),
-//   and voxelcQueryHiZ(). These delegate to the active BackendProfile
-//   interfaces (ActiveVisBuffer, ActiveHiZQuery, ActiveLightGrid) so packs
-//   inherit hardware specializations automatically without modification.
+// Descriptor Set Ownership (Zero Collisions Across Engine & Shader Packs):
+//   Set 0: Engine persistent read-only globals (imported via common.frame_bindings:
+//          uFrame, uShading, uSkyCloud, uSectionOrder, uDynamicGeneralQuads,
+//          Arena pools 5..15, uBlockAtlas=16, uLightmap=17).
+//   Set 1: Pass-local push descriptors (0 hardcoded globals in this SDK!).
+//          Shader packs declare pass-local targets/buffers on Set 1 or Set 3.
+//   Set 2: Engine Vulkan 1.2 bindless texture arrays (imported via
+//          common.bindless_bindings: g_Textures[]=0, g_ColorArrays[]=1).
+//   Set 3+: Reserved exclusively for external Shader Pack custom resources.
 //
-// Layer 2 (Minimal Storage-Stable Low-Level Escape Hatch):
-//   g_Textures (bindless set=1), g_CustomColortex[8], G-Buffer targets,
-//   g_SceneColor, and g_SceneDepth. Internal mutable storage buffers
-//   (visBuffer / LightGrid word layout) are intentionally abstracted behind
-//   Layer 1 accessors.
+// Stability Guarantees:
+//   - Always read engine uniforms via voxelcGetFrame() / voxelcGetShading() /
+//     voxelcGetSkyCloud() so upcoming SSBO -> ConstantBuffer (UBO) upgrades
+//     remain 100% source-compatible.
+//   - Always inspect VisBuffer64 entries via opaque struct VisPayload { lo32; hi8; }
+//     so upcoming revZ24 + 40-bit payload expansion remains 100% source-compatible.
 // ============================================================================
 
-[[vk::binding(0, 0)]] public StructuredBuffer<FrameUniforms> g_Frame;
-[[vk::binding(1, 0)]] public StructuredBuffer<ShadingUniforms> g_Shading;
-[[vk::binding(2, 0)]] public VisBufferRW g_VisBuffer;
-
-// Storage-stable G-Buffer & Scene targets
-[[vk::binding(3, 0)]] public RWTexture2D<float4> g_GBufferAlbedo;
-[[vk::binding(4, 0)]] public RWTexture2D<float4> g_GBufferNormal;
-[[vk::binding(5, 0)]] public RWTexture2D<float2> g_GBufferLight;
-[[vk::binding(6, 0)]] public RWTexture2D<uint> g_GBufferMaterial;
-
-[[vk::binding(7, 0)]] public RWTexture2D<float4> g_SceneColor;
-[[vk::binding(8, 0)]] public RWTexture2D<float> g_SceneDepth;
-[[vk::binding(9, 0)]] public StructuredBuffer<uint> g_TileLightList;
-[[vk::binding(10, 0)]] public RWTexture2D<float4> g_CustomColortex[8];
-[[vk::binding(11, 0)]] public Sampler2D<float> g_HiZPyramid;
-[[vk::binding(12, 0)]] public StructuredBuffer<uint> g_LightGridWords;
-
-// Bindless texture array (set=1, binding=0; slot 0 = block atlas)
-[[vk::binding(0, 1)]] public Sampler2D<float4> g_Textures[];
+/// Opaque visibility-buffer primitive payload shielded against 32-bit -> 40-bit
+/// payload expansion (Stage 1 revZ24 + 40-bit payload: 2b stream + 22b owner + 16b local).
+public struct VisPayload
+{
+    public uint lo32;
+    public uint hi8;
+};
 
 // ----------------------------------------------------------------------------
-// Layer 1: Stable Capability Accessors
+// Layer 1: Stable Engine Uniform & Resource Accessors (Set 0)
 // ----------------------------------------------------------------------------
 
 public FrameUniforms voxelcGetFrame()
 {
-    return g_Frame[0];
+    return uFrame[0];
 }
 
 public ShadingUniforms voxelcGetShading()
 {
-    return g_Shading[0];
+    return uShading[0];
 }
 
-public uint64_t voxelcReadVisBuffer(uint2 pixelCoord)
+public SkyAndCloudUniforms voxelcGetSkyCloud()
 {
-    let width = g_Frame[0].viewportAndTiles.x;
-    return readVisPixelRW(g_VisBuffer, pixelCoord, width);
+    return uSkyCloud[0];
 }
 
-public bool voxelcIsSky(uint2 pixelCoord)
+public float4 voxelcSampleBlockAtlas(float2 uv, float lod = 0.0)
 {
-    return isSkyVis(voxelcReadVisBuffer(pixelCoord));
+    return uBlockAtlas.SampleLevel(uv, lod);
 }
 
-public float voxelcReadVisDepth(uint2 pixelCoord)
+public float4 voxelcSampleLightmap(float2 blockSkyLight)
 {
-    let packed = voxelcReadVisBuffer(pixelCoord);
-    return isSkyVis(packed) ? 0.0 : unpackVisRevZ(packed);
+    return uLightmap.SampleLevel(lightCoordsToLightmapUv(blockSkyLight), 0.0);
 }
 
-public uint voxelcReadVisPrimId(uint2 pixelCoord)
+public uint voxelcSampleLightGridByte(uint byteOffset)
 {
-    let packed = voxelcReadVisBuffer(pixelCoord);
-    return isSkyVis(packed) ? EMPTY_PRIM_ID : unpackVisPrimId(packed);
-}
-
-public uint voxelcSampleLightGrid(uint byteOffset)
-{
-    let word = g_LightGridWords[byteOffset >> 2u];
+    let word = uLightGridWords[byteOffset >> 2u];
     return (word >> ((byteOffset & 3u) * 8u)) & 0xFFu;
 }
 
-public bool voxelcQueryHiZ(float2 minPx, float2 maxPx, float maxRevZ)
+/// Evaluates VoxelC's C1-continuous 3x3 Quadratic B-Spline smooth light coordinates
+/// `(blockLight, skyLight)` in `[0, 15]` from Set 0 `uLightGridWords`.
+public float2 voxelcSampleSmoothLight(
+    uint lightGridSlot,
+    float3 sectionLocalPos,
+    float3 normal,
+    float minBlockEmit = 0.0)
+{
+    return sampleSurfaceBSpline3x3Light(
+        uLightGridWords,
+        lightGridSlot,
+        sectionLocalPos,
+        normal,
+        minBlockEmit);
+}
+
+// ----------------------------------------------------------------------------
+// Layer 2: Opaque VisPayload & Pass-Local Target Helpers (Zero Set 1 Globals)
+// ----------------------------------------------------------------------------
+
+public VisPayload voxelcUnpackVisPayload(uint64_t packedVis)
+{
+    VisPayload payload;
+    payload.lo32 = isSkyVis(packedVis) ? EMPTY_PRIM_ID : unpackVisPrimId(packedVis);
+    payload.hi8 = 0u;
+    return payload;
+}
+
+public bool voxelcIsSkyPayload(VisPayload payload)
+{
+    return payload.lo32 == EMPTY_PRIM_ID && payload.hi8 == 0u;
+}
+
+public VisPayload voxelcReadVisPayload(VisBufferRO visBuffer, uint2 pixelCoord)
+{
+    let width = uFrame[0].viewportAndTiles.x;
+    return voxelcUnpackVisPayload(readVisPixel(visBuffer, pixelCoord, width));
+}
+
+public bool voxelcIsSky(VisBufferRO visBuffer, uint2 pixelCoord)
+{
+    let width = uFrame[0].viewportAndTiles.x;
+    return isSkyVis(readVisPixel(visBuffer, pixelCoord, width));
+}
+
+public float voxelcReadVisDepth(VisBufferRO visBuffer, uint2 pixelCoord)
+{
+    let width = uFrame[0].viewportAndTiles.x;
+    let packed = readVisPixel(visBuffer, pixelCoord, width);
+    return isSkyVis(packed) ? 0.0 : unpackVisRevZ(packed);
+}
+
+public bool voxelcQueryHiZ(
+    Sampler2D<float> hiZSampler,
+    float2 minPx,
+    float2 maxPx,
+    float maxRevZ)
 {
     return isScreenRectOccludedByHiZ(
-        g_HiZPyramid,
-        g_Frame[0].hiZParams,
+        hiZSampler,
+        uFrame[0].hiZParams,
         minPx,
         maxPx,
         maxRevZ);

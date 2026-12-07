@@ -44,7 +44,9 @@ final class VulkanFrameDescriptorBinder {
             case STORAGE_BUFFER -> res.kind() == ResourceKind.BUFFER;
             case COMBINED_IMAGE_SAMPLER -> res == EngineGraphResource.HIZ_PYRAMID
                     || res == EngineGraphResource.VANILLA_SOLID_COLOR
-                    || res == EngineGraphResource.VANILLA_SOLID_DEPTH;
+                    || res == EngineGraphResource.VANILLA_SOLID_DEPTH
+                    || res == EngineGraphResource.OUT_DEPTH
+                    || res == EngineGraphResource.CLOUD_LAYER;
             case STORAGE_IMAGE -> binding.subresourceSlot().isHiZMip()
                     ? res == EngineGraphResource.HIZ_PYRAMID
                     : (res == EngineGraphResource.OUT_COLOR
@@ -123,6 +125,14 @@ final class VulkanFrameDescriptorBinder {
                     ctx.vanillaSolidColorView(), ctx.vanillaSolidSampler(), VK10.VK_IMAGE_LAYOUT_GENERAL);
             case VANILLA_SOLID_DEPTH -> scratch.sampler(
                     ctx.vanillaSolidDepthView(), ctx.vanillaSolidSampler(), VK10.VK_IMAGE_LAYOUT_GENERAL);
+            case OUT_DEPTH -> scratch.sampler(
+                    ctx.target().depthView(),
+                    ctx.vr().cloudLayer().sampler(),
+                    VK10.VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+            case CLOUD_LAYER -> {
+                VmaVulkanRuntime.GpuImage cloud = ctx.vr().cloudLayer();
+                scratch.sampler(cloud.fullView(), cloud.sampler(), VK10.VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+            }
             default -> throw new IllegalArgumentException("Unexpected Set 1 sampler resource: " + res);
         }
     }

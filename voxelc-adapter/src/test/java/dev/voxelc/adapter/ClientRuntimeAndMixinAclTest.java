@@ -110,6 +110,13 @@ final class ClientRuntimeAndMixinAclTest {
                     "src/client/java/dev/voxelc/adapter/mixin/CloudRendererMixin.java"));
             assertTrue(cloudMixin.contains("ClientFrameLifecycleBridge.isVanillaCloudsSuppressed()"));
             assertFalse(rtA.isVanillaCloudsSuppressed());
+
+            String chunkMixin = Files.readString(Path.of(
+                    "src/client/java/dev/voxelc/adapter/mixin/ChunkSectionsToRenderMixin.java"));
+            assertTrue(chunkMixin.contains("@Inject(method = \"renderGroup\""),
+                    "ChunkSectionsToRenderMixin must intercept vanilla renderGroup");
+            assertTrue(chunkMixin.contains("@Inject(method = \"renderOit\""),
+                    "ChunkSectionsToRenderMixin must intercept vanilla renderOit");
         } catch (Exception ex) {
             throw new RuntimeException(ex);
         }

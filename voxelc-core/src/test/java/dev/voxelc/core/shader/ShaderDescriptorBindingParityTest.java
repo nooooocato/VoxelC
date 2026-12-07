@@ -9,6 +9,8 @@ import dev.voxelc.compiler.api.ShaderReflection;
 import dev.voxelc.compiler.api.ShaderStage;
 import dev.voxelc.compiler.inspect.SpirvInspector;
 import dev.voxelc.core.arena.ArenaPoolId;
+import dev.voxelc.core.hardware.BackendConfigGenerator;
+import dev.voxelc.core.hardware.BackendProfile;
 import dev.voxelc.core.material.MaterialTable;
 import dev.voxelc.core.rendergraph.resource.EngineGraphResource;
 import dev.voxelc.core.rendergraph.resource.ResourceKind;
@@ -194,5 +196,35 @@ final class ShaderDescriptorBindingParityTest {
         assertFalse(tierA.colorTexHandle().isTierB());
         assertEquals(3, tierA.colorTexHandle().tierAPoolId());
         assertEquals(42, tierA.colorTexHandle().tierABaseLayer());
+    }
+
+    @Test
+    void pascalReadOnlyCachingDecorationsMatchLdgCiAndTldLzContracts() {
+        ShaderCompileOptions opts = ShaderCompileOptions.spirv15(
+                Map.of(), BackendConfigGenerator.generateOverlay(BackendProfile.IMR_SSBO_MINMAX));
+
+        byte[] prefixSpirv = compiler.compile(CompileRequest.classpath(
+                "passes/tile_prefix_sum", "tilePrefixSumMain", ShaderStage.COMPUTE, opts)).bytecode();
+        java.util.Set<String> prefixNonWritable = SpirvTestAssertions.extractNonWritableBindings(prefixSpirv);
+        assertTrue(prefixNonWritable.contains("1:6"),
+                "tile_prefix_sum uSetupCountBuf (1:6) must carry SPIR-V NonWritable (LDG.E.CI), got " + prefixNonWritable);
+        assertTrue(prefixNonWritable.contains("1:7"),
+                "tile_prefix_sum uOccludedList (1:7) must carry SPIR-V NonWritable (LDG.E.CI), got " + prefixNonWritable);
+        assertTrue(prefixNonWritable.contains("1:9"),
+                "tile_prefix_sum uOccludedQuads (1:9) must carry SPIR-V NonWritable (LDG.E.CI), got " + prefixNonWritable);
+
+        byte[] skySpirv = compiler.compile(CompileRequest.classpath(
+                "passes/sky_and_clouds", "skyAndCloudsMain", ShaderStage.COMPUTE, opts)).bytecode();
+        Map<String, SpirvTestAssertions.SpirvDescriptorKind> skyKinds =
+                SpirvTestAssertions.extractDescriptorBindingKinds(skySpirv);
+        assertEquals(SpirvTestAssertions.SpirvDescriptorKind.COMBINED_IMAGE_SAMPLER, skyKinds.get("1:1"),
+                "sky_and_clouds uOutDepth (1:1) must be COMBINED_IMAGE_SAMPLER (Sampler2D.Load -> TLD.LZ)");
+
+        byte[] transSpirv = compiler.compile(CompileRequest.classpath(
+                "passes/raster_translucent", "rasterTranslucentMain", ShaderStage.COMPUTE, opts)).bytecode();
+        Map<String, SpirvTestAssertions.SpirvDescriptorKind> transKinds =
+                SpirvTestAssertions.extractDescriptorBindingKinds(transSpirv);
+        assertEquals(SpirvTestAssertions.SpirvDescriptorKind.COMBINED_IMAGE_SAMPLER, transKinds.get("1:6"),
+                "raster_translucent uCloudLayer (1:6) must be COMBINED_IMAGE_SAMPLER (Sampler2D.Load -> TLD.LZ)");
     }
 }

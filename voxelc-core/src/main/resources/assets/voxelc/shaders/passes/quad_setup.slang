@@ -142,8 +142,7 @@ void cullAndPublishSection(uint groupIdX, uint hiZMode)
                 {
                     uOccludedList[1u + occIdx] = slot;
                 }
-                uint prevHiZ = 0u;
-                InterlockedAdd(uDiagCounters[DIAG_HIZ_CULLED_SECTIONS], 1u, prevHiZ);
+                InterlockedAdd(uDiagCounters[DIAG_HIZ_CULLED_SECTIONS], 1u);
             }
         }
         else
@@ -160,18 +159,16 @@ void cullAndPublishSection(uint groupIdX, uint hiZMode)
                 }
                 loadSectionDirRanges(dirEnd01, dirEnd23, dirEnd45, vCount, secOrg);
             }
-            uint prevVis = 0u;
-            InterlockedAdd(uDiagCounters[DIAG_VISIBLE_SECTIONS], 1u, prevVis);
+            InterlockedAdd(uDiagCounters[DIAG_VISIBLE_SECTIONS], 1u);
             if (hiZMode == 2u)
             {
-                InterlockedAdd(uDiagCounters[DIAG_HIZ_RESURRECTED_SECTIONS], 1u, prevVis);
+                InterlockedAdd(uDiagCounters[DIAG_HIZ_RESURRECTED_SECTIONS], 1u);
             }
         }
     }
     else
     {
-        uint prevCulled = 0u;
-        InterlockedAdd(uDiagCounters[DIAG_CULLED_SECTIONS], 1u, prevCulled);
+        InterlockedAdd(uDiagCounters[DIAG_CULLED_SECTIONS], 1u);
     }
 }
 

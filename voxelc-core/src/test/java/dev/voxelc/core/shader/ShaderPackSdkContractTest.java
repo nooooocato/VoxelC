@@ -7,17 +7,17 @@ import dev.voxelc.compiler.api.ShaderCompilerBackend;
 import dev.voxelc.compiler.api.ShaderReflection;
 import dev.voxelc.compiler.api.ShaderStage;
 import dev.voxelc.compiler.inspect.SpirvInspector;
-import dev.voxelc.testutil.SharedTestShaderCompiler;
 import dev.voxelc.core.hardware.BackendConfigGenerator;
 import dev.voxelc.core.hardware.BackendProfile;
+import dev.voxelc.core.rendergraph.resource.EngineGraphResource;
+import dev.voxelc.testutil.SharedTestShaderCompiler;
 import dev.voxelc.testutil.SpirvTestAssertions;
+import java.util.HashMap;
+import java.util.Map;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
-import java.util.HashMap;
-import java.util.Map;
-
-import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -29,6 +29,10 @@ class ShaderPackSdkContractTest {
         String samplePackShader = """
                 import api.voxelc_api;
 
+                [[vk::binding(0, 1)]] VisBufferRO g_VisBuffer;
+                [[vk::binding(1, 1)]] Sampler2D<float> g_HiZPyramid;
+                [[vk::binding(0, 3)]] RWTexture2D<float4> g_CustomColortex[8];
+
                 [shader("compute")]
                 [numthreads(8, 8, 1)]
                 void packMain(uint3 tid : SV_DispatchThreadID)
@@ -38,22 +42,23 @@ class ShaderPackSdkContractTest {
                     {
                         return;
                     }
-                    let vis = voxelcReadVisBuffer(tid.xy);
-                    let occluded = voxelcQueryHiZ(float2(tid.xy), float2(tid.xy) + float2(1.0, 1.0), 0.5);
-                    let lightByte = voxelcSampleLightGrid(0u);
-                    if (!isSkyVis(vis) && !occluded && lightByte < 256u)
+                    VisPayload payload = voxelcReadVisPayload(g_VisBuffer, tid.xy);
+                    let occluded = voxelcQueryHiZ(
+                        g_HiZPyramid, float2(tid.xy), float2(tid.xy) + float2(1.0, 1.0), 0.5);
+                    let lightByte = voxelcSampleLightGridByte(0u);
+                    if (!voxelcIsSkyPayload(payload) && !occluded && lightByte < 256u)
                     {
-                        g_CustomColortex[0][tid.xy] = float4(voxelcReadVisDepth(tid.xy), 0.0, 0.0, 1.0);
+                        g_CustomColortex[0][tid.xy] = float4(
+                            voxelcReadVisDepth(g_VisBuffer, tid.xy),
+                            float(payload.lo32 & 255u) / 255.0,
+                            float(payload.hi8 & 255u) / 255.0,
+                            1.0);
                     }
                 }
                 """;
 
         try (ShaderCompilerBackend backend = SharedTestShaderCompiler.backend()) {
-            for (BackendProfile profile : new BackendProfile[] {
-                    BackendProfile.BASELINE_SSBO,
-                    BackendProfile.IMR_SSBO_MINMAX,
-                    BackendProfile.IMR_SSBO_MODERN_FP16
-            }) {
+            for (BackendProfile profile : BackendProfile.values()) {
                 ShaderCompileOptions opts = ShaderCompileOptions.spirv15(
                         Map.of(), BackendConfigGenerator.generateOverlay(profile));
                 CompiledArtifact artifact = backend.compile(CompileRequest.inline(
@@ -68,6 +73,8 @@ class ShaderPackSdkContractTest {
     void shaderPackCallingShadeGeneralQuadPixelCompilesWithZeroSet0BindingCollisions() {
         String packShader = """
                 import api.voxelc_api;
+
+                [[vk::binding(0, 3)]] RWTexture2D<float4> g_CustomColortex[8];
 
                 [shader("compute")]
                 [numthreads(8, 8, 1)]
@@ -104,19 +111,17 @@ class ShaderPackSdkContractTest {
                         frame.binAndDebug.y,
                         frame.timingAndClip.x,
                         shading,
-                        g_LightGridWords,
-                        g_Textures[0],
-                        g_Textures[1]);
-                    g_CustomColortex[0][tid.xy] = color;
+                        uLightGridWords,
+                        uBlockAtlas,
+                        uLightmap);
+                    let smoothLight = voxelcSampleSmoothLight(
+                        0u, float3(8.0, 8.0, 8.0), float3(0.0, 1.0, 0.0), 0.0);
+                    g_CustomColortex[0][tid.xy] = color + float4(smoothLight * 0.001, 0.0, 0.0);
                 }
                 """;
 
         try (ShaderCompilerBackend backend = SharedTestShaderCompiler.backend()) {
-            for (BackendProfile profile : new BackendProfile[] {
-                    BackendProfile.BASELINE_SSBO,
-                    BackendProfile.IMR_SSBO_MINMAX,
-                    BackendProfile.IMR_SSBO_MODERN_FP16
-            }) {
+            for (BackendProfile profile : BackendProfile.values()) {
                 ShaderCompileOptions opts = ShaderCompileOptions.spirv15(
                         Map.of(), BackendConfigGenerator.generateOverlay(profile));
                 CompiledArtifact artifact = backend.compile(CompileRequest.inline(
@@ -131,15 +136,14 @@ class ShaderPackSdkContractTest {
                         assertNull(previous,
                                 "Set 0 binding collision at binding=" + binding.binding()
                                         + " between " + previous + " and " + binding.name());
-                        assertFalse(binding.name().startsWith("u"),
-                                "External shader pack must not pull internal frame_bindings Set 0 global: "
-                                        + binding.name() + " at binding=" + binding.binding());
+                        assertEquals(EngineGraphResource.bySet0Binding(binding.binding()).slangName(), binding.name(),
+                                "Set 0 binding must match EngineGraphResource canonical name");
                     }
                 }
-                assertTrue(set0NamesByBinding.containsValue("g_Frame"),
-                        "Expected SDK g_Frame binding in Set 0");
-                assertTrue(set0NamesByBinding.containsValue("g_Shading"),
-                        "Expected SDK g_Shading binding in Set 0");
+                assertEquals("uFrame", set0NamesByBinding.get(0), "Expected canonical uFrame at Set 0 binding 0");
+                assertEquals("uShading", set0NamesByBinding.get(1), "Expected canonical uShading at Set 0 binding 1");
+                assertEquals("uLightGridWords", set0NamesByBinding.get(10),
+                        "Expected canonical uLightGridWords at Set 0 binding 10");
             }
         }
     }

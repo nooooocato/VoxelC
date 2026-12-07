@@ -6,6 +6,8 @@ import com.mojang.renderpearl.api.textures.GpuTextureView;
 import dev.voxelc.adapter.ClientFrameLifecycleBridge;
 import net.minecraft.client.renderer.chunk.ChunkSectionLayerGroup;
 import net.minecraft.client.renderer.chunk.ChunkSectionsToRender;
+import net.minecraft.client.renderer.oit.OitRenderPassProvider;
+import net.minecraft.client.renderer.oit.OitStage;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
@@ -25,6 +27,20 @@ public abstract class ChunkSectionsToRenderMixin {
             GpuSampler sampler,
             GpuTextureView lightmap,
             boolean useOutline,
+            CallbackInfo ci
+    ) {
+        if (ClientFrameLifecycleBridge.isVanillaTerrainRenderSuppressed()) {
+            ci.cancel();
+        }
+    }
+
+    @Inject(method = "renderOit", at = @At("HEAD"), cancellable = true)
+    private void voxelc$suppressVanillaTerrainOit(
+            GpuSampler sampler,
+            OitStage stage,
+            OitRenderPassProvider.Parameters params,
+            GpuTextureView lightmap,
+            GpuTextureView depth,
             CallbackInfo ci
     ) {
         if (ClientFrameLifecycleBridge.isVanillaTerrainRenderSuppressed()) {

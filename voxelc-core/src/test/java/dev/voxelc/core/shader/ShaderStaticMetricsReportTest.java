@@ -70,9 +70,7 @@ final class ShaderStaticMetricsReportTest {
     private static final Pattern SM_NUMBER_PATTERN = Pattern.compile("sm_(\\d+)");
     private static final Pattern PTX_TARGET_PATTERN = Pattern.compile("^\\s*\\.target\\s+(sm_\\d+)", Pattern.MULTILINE);
 
-    // Selected SPIR-V opcodes for static complexity profiling.
-    private static final int OP_EXT_INST_IMPORT = 11;
-    private static final int OP_EXT_INST = 12;
+    // Selected SPIR-V opcodes for static complexity profiling (SFU ops delegated to SpirvInspector).
     private static final int OP_BRANCH_CONDITIONAL = 250;
     private static final int OP_SWITCH = 251;
     private static final int OP_CONTROL_BARRIER = 224;
@@ -83,8 +81,6 @@ final class ShaderStaticMetricsReportTest {
     private static final int OP_IMAGE_WRITE = 99;
     private static final int OP_ATOMIC_FIRST = 227;
     private static final int OP_ATOMIC_LAST = 244;
-    private static final int GLSL_STD_450_SFU_FIRST = 13; // Sin..InverseSqrt
-    private static final int GLSL_STD_450_SFU_LAST = 32;
 
     private static final Map<String, PassBudget> STRICT_BUDGETS = Map.ofEntries(
             Map.entry("CLEAR", new PassBudget(300, 15, 76)),
@@ -101,7 +97,7 @@ final class ShaderStaticMetricsReportTest {
             Map.entry("ENV_SKY_CLOUDS", new PassBudget(2200, 120, 64)),
             Map.entry("BLIT_GENERAL", new PassBudget(6797, 450, 76)),
             Map.entry("DEBUG_BLIT", new PassBudget(3200, 150, 76)),
-            Map.entry("RASTER_TRANSLUCENT", new PassBudget(5972, 353, 94)),
+            Map.entry("RASTER_TRANSLUCENT", new PassBudget(5980, 353, 94)),
             Map.entry("HAND_FAST_SETUP", new PassBudget(2400, 150, 76)),
             Map.entry("HAND_FAST_RASTER", new PassBudget(2600, 160, 76)));
 
@@ -228,6 +224,15 @@ final class ShaderStaticMetricsReportTest {
                 ShaderCompileOptions.spirv15()));
         SpirvStats stats = analyzeSpirv(sky.bytecode());
         assertTrue(stats.sfuOps() > 0, "Expected transcendental SFU ops in sky_and_clouds SPIR-V");
+
+        CompiledArtifact blitVoxel = compiler.compile(CompileRequest.classpath(
+                "passes/blit_voxel",
+                "blitVoxelMain",
+                ShaderStage.COMPUTE,
+                ShaderCompileOptions.spirv15()));
+        SpirvStats blitVoxelStats = analyzeSpirv(blitVoxel.bytecode());
+        assertTrue(blitVoxelStats.sfuOps() > 0,
+                "Expected non-zero SFU ops in blit_voxel SPIR-V (OpFDiv / GLSL Length/Distance/Normalize/Pow)");
     }
 
     private static void assertBaselineMetrics(
@@ -657,8 +662,6 @@ final class ShaderStaticMetricsReportTest {
         int texOps = 0;
         int atomics = 0;
         int barriers = 0;
-        int sfuOps = 0;
-        int glslExtId = -1;
 
         int idx = 5;
         while (idx < wordCount) {
@@ -666,18 +669,7 @@ final class ShaderStaticMetricsReportTest {
             int wc = word0 >>> 16;
             int opcode = word0 & 0xFFFF;
             instructions++;
-            if (opcode == OP_EXT_INST_IMPORT && wc >= 3) {
-                String name = readSpirvLiteral(buf, idx + 2, idx + wc);
-                if ("GLSL.std.450".equals(name)) {
-                    glslExtId = buf.getInt((idx + 1) * Integer.BYTES);
-                }
-            } else if (opcode == OP_EXT_INST && wc >= 5) {
-                int setId = buf.getInt((idx + 3) * Integer.BYTES);
-                int extOp = buf.getInt((idx + 4) * Integer.BYTES);
-                if (setId == glslExtId && extOp >= GLSL_STD_450_SFU_FIRST && extOp <= GLSL_STD_450_SFU_LAST) {
-                    sfuOps++;
-                }
-            } else if (opcode == OP_BRANCH_CONDITIONAL || opcode == OP_SWITCH) {
+            if (opcode == OP_BRANCH_CONDITIONAL || opcode == OP_SWITCH) {
                 branches++;
             } else if (opcode == OP_CONTROL_BARRIER) {
                 barriers++;
@@ -692,6 +684,8 @@ final class ShaderStaticMetricsReportTest {
             }
             idx += wc;
         }
+
+        int sfuOps = SpirvInspector.countSfuOps(spirv);
 
         int wgThreads = reflection.workgroupSize().isEmpty()
                 ? 0
@@ -709,23 +703,6 @@ final class ShaderStaticMetricsReportTest {
                 reflection.sharedMemoryBytes(),
                 reflection.bindings().size(),
                 reflection.specConstants().size());
-    }
-
-    private static String readSpirvLiteral(ByteBuffer buf, int startWord, int endWord) {
-        byte[] raw = new byte[(endWord - startWord) * Integer.BYTES];
-        int len = 0;
-        outer:
-        for (int w = startWord; w < endWord; w++) {
-            int val = buf.getInt(w * Integer.BYTES);
-            for (int b = 0; b < 4; b++) {
-                byte ch = (byte) ((val >>> (b * 8)) & 0xFF);
-                if (ch == 0) {
-                    break outer;
-                }
-                raw[len++] = ch;
-            }
-        }
-        return new String(raw, 0, len, StandardCharsets.UTF_8);
     }
 
     private static String formatMarkdownReport(
@@ -807,7 +784,7 @@ final class ShaderStaticMetricsReportTest {
 
         sb.append("\n### Notes & PMU Triage Reference\n\n");
         sb.append("- **Proxy Caveat**: Offline `ptxas` compiles Slang's CUDA PTX target (not Vulkan SPIR-V) and SPIR-V reflection omits driver-internal shared memory; always use live Vulkan driver ISA (`gpu-smoke-report.md` / `/api/shader-isa`) and real-GPU pass timings for optimization decisions.\n");
-        sb.append("- **SFU Ops**: Static count of SPIR-V `GLSL.std.450` opcodes `13..32` (`Sin`, `Cos`, `Tan`, `Asin`, `Acos`, `Atan`, hyperbolic inverses, `Atan2`, `Pow`, `Exp`, `Log`, `Exp2`, `Log2`, `Sqrt`, `InverseSqrt`).\n");
+        sb.append("- **SFU Ops**: Static count of SPIR-V `OpFDiv` (`136`, `MUFU.RCP`) plus `GLSL.std.450` opcodes `13..32` (`Sin..InverseSqrt`, incl. `Pow`) and `66` (`Length`), `67` (`Distance`), `69` (`Normalize`).\n");
         sb.append("- **SGPR Policy**: Enforce `0` explicit spill/scratch across all targets; AMD RDNA target `SGPR <= 96` (hard cap `106`), GCN reference `<= 80`.\n");
         sb.append("- **Dynamic PMU Metrics**: Branch Divergence, Barrier Stall, Memory Coalescing, LDS Bank Conflicts, and L1/L2 Hit Rate are diagnosed at runtime via Web Inspector `/api/gpu-profile` + Nsight Graphics / AMD RGP.\n\n");
         return sb.toString();

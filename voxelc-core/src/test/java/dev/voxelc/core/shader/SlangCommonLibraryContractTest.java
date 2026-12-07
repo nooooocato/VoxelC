@@ -172,21 +172,25 @@ final class SlangCommonLibraryContractTest {
 
             import api.voxelc_api;
 
+            [[vk::binding(0, 1)]] VisBufferRO g_PassVisBuffer;
+            [[vk::binding(0, 3)]] RWTexture2D<float4> g_SceneColor;
+            [[vk::binding(1, 3)]] RWTexture2D<float> g_SceneDepth;
+
             [shader("compute")]
             [numthreads(8, 8, 1)]
             void apiProbeMain(uint3 tid : SV_DispatchThreadID)
             {
                 let px = tid.xy;
-                if (voxelcIsSky(px))
+                VisPayload payload = voxelcReadVisPayload(g_PassVisBuffer, px);
+                if (voxelcIsSkyPayload(payload))
                 {
                     g_SceneColor[px] = float4(0.0, 0.0, 0.0, 1.0);
                     g_SceneDepth[px] = 0.0;
                     return;
                 }
-                let depth = voxelcReadVisDepth(px);
-                let primId = voxelcReadVisPrimId(px);
+                let depth = voxelcReadVisDepth(g_PassVisBuffer, px);
                 let tex = g_Textures[0].SampleLevel(float2(0.5, 0.5), 0.0);
-                g_SceneColor[px] = float4(tex.rgb + hashMaterialColor(primId) * 0.01, 1.0);
+                g_SceneColor[px] = float4(tex.rgb + hashMaterialColor(payload.lo32) * 0.01, 1.0);
                 g_SceneDepth[px] = depth;
             }
             """;

@@ -71,6 +71,9 @@ public final class SpirvTestAssertions {
     /** SPIR-V opcode {@code OpDecorate}. */
     private static final int OP_DECORATE = 71;
 
+    /** SPIR-V opcode {@code OpMemberDecorate}. */
+    private static final int OP_MEMBER_DECORATE = 72;
+
     /** SPIR-V opcode {@code OpAtomicUMax}. */
     private static final int OP_ATOMIC_U_MAX = 239;
 
@@ -88,6 +91,9 @@ public final class SpirvTestAssertions {
 
     /** SPIR-V BuiltIn {@code SubgroupSize}. */
     public static final int BUILT_IN_SUBGROUP_SIZE = 36;
+
+    /** SPIR-V decoration {@code NonWritable}. */
+    private static final int DECORATION_NON_WRITABLE = 24;
 
     /** SPIR-V decoration {@code Binding}. */
     private static final int DECORATION_BINDING = 33;
@@ -373,6 +379,86 @@ public final class SpirvTestAssertions {
             }
         }
         return Set.copyOf(bindings);
+    }
+
+    /**
+     * Extracts all {@code "set:binding"} pairs whose descriptor variable (or its buffer block
+     * member 0) carries the SPIR-V {@code NonWritable} decoration ({@code LDG.E.CI} read-only cache).
+     *
+     * @param spirv compiled SPIR-V bytes
+     * @return immutable set of {@code "set:binding"} strings marked {@code NonWritable}
+     */
+    public static Set<String> extractNonWritableBindings(byte[] spirv) {
+        assertValidSpirv(spirv);
+        int[] words = toWords(spirv);
+        Map<Integer, Integer> setById = new HashMap<>();
+        Map<Integer, Integer> bindingById = new HashMap<>();
+        Map<Integer, Integer> varPtrTypeById = new HashMap<>();
+        Map<Integer, Integer> ptrPointeeById = new HashMap<>();
+        Set<Integer> nonWritableIds = new HashSet<>();
+        Set<Integer> nonWritableStructs = new HashSet<>();
+
+        int index = HEADER_WORDS;
+        while (index < words.length) {
+            int first = words[index];
+            int wordCount = first >>> 16;
+            int opcode = first & 0xFFFF;
+            switch (opcode) {
+                case OP_DECORATE -> {
+                    if (wordCount >= 3 && words[index + 2] == DECORATION_NON_WRITABLE) {
+                        nonWritableIds.add(words[index + 1]);
+                    } else if (wordCount >= 4) {
+                        int targetId = words[index + 1];
+                        int decoration = words[index + 2];
+                        if (decoration == DECORATION_DESCRIPTOR_SET) {
+                            setById.put(targetId, words[index + 3]);
+                        } else if (decoration == DECORATION_BINDING) {
+                            bindingById.put(targetId, words[index + 3]);
+                        }
+                    }
+                }
+                case OP_MEMBER_DECORATE -> {
+                    if (wordCount >= 4 && words[index + 3] == DECORATION_NON_WRITABLE) {
+                        nonWritableStructs.add(words[index + 1]);
+                    }
+                }
+                case OP_VARIABLE -> {
+                    if (wordCount >= 4) {
+                        varPtrTypeById.put(words[index + 2], words[index + 1]);
+                    }
+                }
+                case OP_TYPE_POINTER -> {
+                    if (wordCount >= 4) {
+                        ptrPointeeById.put(words[index + 1], words[index + 3]);
+                    }
+                }
+                default -> {
+                    // Ignored for NonWritable extraction.
+                }
+            }
+            index += wordCount;
+        }
+
+        Set<String> result = new HashSet<>();
+        for (Map.Entry<Integer, Integer> entry : bindingById.entrySet()) {
+            int varId = entry.getKey();
+            Integer set = setById.get(varId);
+            if (set == null) {
+                continue;
+            }
+            boolean nonWritable = nonWritableIds.contains(varId);
+            if (!nonWritable) {
+                Integer ptrType = varPtrTypeById.get(varId);
+                Integer pointee = ptrType != null ? ptrPointeeById.get(ptrType) : null;
+                if (pointee != null && nonWritableStructs.contains(pointee)) {
+                    nonWritable = true;
+                }
+            }
+            if (nonWritable) {
+                result.add(set + ":" + entry.getValue());
+            }
+        }
+        return Set.copyOf(result);
     }
 
     /**

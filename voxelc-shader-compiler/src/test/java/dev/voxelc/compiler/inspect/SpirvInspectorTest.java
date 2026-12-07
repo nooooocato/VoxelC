@@ -111,6 +111,57 @@ class SpirvInspectorTest {
     }
 
     @Test
+    void countsSfuOpsIncludingOpFDivLengthDistanceNormalizeAndPow() {
+        String pureAluSource = """
+                [[vk::binding(0, 0)]] RWStructuredBuffer<float> g_Out;
+
+                [shader("compute")]
+                [numthreads(1, 1, 1)]
+                void aluMain(uint3 tid : SV_DispatchThreadID)
+                {
+                    float a = g_Out[tid.x];
+                    g_Out[tid.x] = a * 2.0 + 1.0;
+                }
+                """;
+        String sfuSource = """
+                [[vk::binding(0, 0)]] RWStructuredBuffer<float4> g_In;
+                [[vk::binding(1, 0)]] RWStructuredBuffer<float4> g_Out;
+
+                [shader("compute")]
+                [numthreads(1, 1, 1)]
+                void sfuMain(uint3 tid : SV_DispatchThreadID)
+                {
+                    float4 a = g_In[tid.x];
+                    float4 b = g_In[tid.x + 1u];
+                    float divVal = a.x / max(b.x, 0.001);
+                    float lenVal = length(a.xyz);
+                    float distVal = distance(a.xyz, b.xyz);
+                    float3 normVal = normalize(a.xyz + float3(0.0, 0.0, 0.001));
+                    float powVal = pow(max(a.w, 0.001), 2.2);
+                    g_Out[tid.x] = float4(divVal + lenVal, distVal + powVal, normVal.x, normVal.y);
+                }
+                """;
+
+        try (RefuxSlangBackend backend = new RefuxSlangBackend()) {
+            CompiledArtifact alu = backend.compile(CompileRequest.inline(
+                    "alu_sfu_probe", pureAluSource, "aluMain", ShaderStage.COMPUTE, ShaderCompileOptions.spirv15()));
+            CompiledArtifact sfu = backend.compile(CompileRequest.inline(
+                    "sfu_ops_probe", sfuSource, "sfuMain", ShaderStage.COMPUTE, ShaderCompileOptions.spirv15()));
+
+            assertEquals(0, SpirvInspector.countSfuOps(alu.bytecode()),
+                    "Pure FMA/add shader must report 0 SFU ops");
+            int sfuCount = SpirvInspector.countSfuOps(sfu.bytecode());
+            assertTrue(sfuCount >= 5,
+                    "Expected OpFDiv + Length + Distance + Normalize + Pow to yield >= 5 SFU ops, got " + sfuCount);
+            assertTrue(SpirvInspector.isGlslStd450SfuOpcode(26), "GLSL Pow (26) must count as SFU");
+            assertTrue(SpirvInspector.isGlslStd450SfuOpcode(66), "GLSL Length (66) must count as SFU");
+            assertTrue(SpirvInspector.isGlslStd450SfuOpcode(67), "GLSL Distance (67) must count as SFU");
+            assertTrue(SpirvInspector.isGlslStd450SfuOpcode(69), "GLSL Normalize (69) must count as SFU");
+            assertFalse(SpirvInspector.isGlslStd450SfuOpcode(68), "GLSL Cross (68) is FMA, not SFU");
+        }
+    }
+
+    @Test
     void rejectsInvalidSpirvBinary() {
         assertThrows(IllegalArgumentException.class, () -> SpirvInspector.inspect(new byte[]{1, 2, 3}));
         assertThrows(IllegalArgumentException.class, () -> SpirvInspector.disassemble(new byte[]{0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}));

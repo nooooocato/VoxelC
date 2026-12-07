@@ -83,6 +83,24 @@ class WorldPuppetAuthorityAndLockTest {
         assertEquals("minecraft:air", authority.hotbarSlots.get(0));
     }
 
+    @Test
+    void unlockPoseRestoresClientBobViewAndFovEffectScaleWithoutFullRollback() {
+        FakeWorldAuthority authority = new FakeWorldAuthority(true);
+        WorldPuppetController puppet = new WorldPuppetController(authority);
+
+        PoseLockState.PoseSpec pose = new PoseLockState.PoseSpec(
+                0.5, 65.0, 0.5, 90.0f, 0.0f, 70, "FIRST_PERSON", 6_000L, "clear", true, 5.0f);
+        assertTrue(puppet.applyPoseLock(pose).ok());
+        assertFalse(authority.bobViewEnabled);
+        assertEquals(0.0, authority.fovEffectScale, 1e-6);
+
+        assertTrue(puppet.unlockPose().ok());
+        assertFalse(puppet.poseLockState().isLocked());
+        assertTrue(authority.bobViewEnabled, "unlockPose must immediately restore pre-lock bobView");
+        assertEquals(1.0, authority.fovEffectScale, 1e-6,
+                "unlockPose must immediately restore pre-lock fovEffectScale");
+    }
+
     private static final class FakeWorldAuthority implements WorldPuppetController.WorldAuthorityAdapter {
         private final boolean singleplayer;
         final List<String> executedCommands = new ArrayList<>();
@@ -139,6 +157,14 @@ class WorldPuppetAuthorityAndLockTest {
             this.bobViewEnabled = false;
             this.fovEffectScale = 0.0;
             this.zeroedPartialTickMotionCount++;
+        }
+
+        @Override
+        public void restoreClientCameraOptions(UndoSnapshotJournal.PlayerSnapshot original) {
+            if (original != null) {
+                this.bobViewEnabled = original.bobView();
+                this.fovEffectScale = original.fovEffectScale();
+            }
         }
 
         @Override

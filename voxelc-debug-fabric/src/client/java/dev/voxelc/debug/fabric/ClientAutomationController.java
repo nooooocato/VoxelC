@@ -651,6 +651,7 @@ public final class ClientAutomationController implements AutomationHostBridge, A
     public void close() {
         if (!closed) {
             closed = true;
+            puppetController.unlockPose();
             steadyCoordinator.close();
             instanceDiscovery.close();
             if (instanceLock != null) {

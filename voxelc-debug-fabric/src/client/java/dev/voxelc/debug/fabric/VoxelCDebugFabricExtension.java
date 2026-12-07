@@ -103,8 +103,8 @@ public final class VoxelCDebugFabricExtension implements VoxelCDebugExtension {
             if (DiagnosticsSpi.automationHostBridge() == ctrl) {
                 DiagnosticsSpi.registerAutomationHost(AutomationHostBridge.NO_OP);
             }
-            DebugAutomationMixinBridge.unbind(ctrl);
             ctrl.close();
+            DebugAutomationMixinBridge.unbind(ctrl);
         }
     }
 }

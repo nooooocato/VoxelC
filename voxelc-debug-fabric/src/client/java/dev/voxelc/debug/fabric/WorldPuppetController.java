@@ -90,6 +90,10 @@ public final class WorldPuppetController {
         /** Applies client-side Pose Lock (disables {@code bobView}, zeroes {@code fovEffectScale}, zeroes partialTick motion). */
         void applyClientPoseLock(PoseLockState.PoseSpec pose);
 
+        /** Restores pre-Pose-Lock client camera options ({@code fov}, {@code bobView}, {@code fovEffectScale}, {@code cameraType}). */
+        default void restoreClientCameraOptions(UndoSnapshotJournal.PlayerSnapshot original) {
+        }
+
         /** Teleports the player authoritatively on the integrated server and zeroes client motion. */
         default void teleportPlayerAuthoritative(double x, double y, double z, float yaw, float pitch) {
             teleportPlayerAuthoritative(null, x, y, z, yaw, pitch);
@@ -319,9 +323,14 @@ public final class WorldPuppetController {
         }
     }
 
-    /** Releases Pose Lock without rolling back world blocks. */
+    /** Releases Pose Lock without rolling back world blocks, restoring pre-lock client camera options. */
     public synchronized ActionOutcome unlockPose() {
+        boolean wasLocked = poseLockState.isLocked();
         poseLockState.unlock();
+        UndoSnapshotJournal.PlayerSnapshot orig = undoJournal.originalPlayer();
+        if (wasLocked && orig != null) {
+            authority.restoreClientCameraOptions(orig);
+        }
         return ActionOutcome.success("Pose unlocked");
     }
 

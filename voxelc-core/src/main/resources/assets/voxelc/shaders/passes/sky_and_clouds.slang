@@ -251,7 +251,9 @@ float3 evaluateOverworldSky(float3 rd, SkyAndCloudUniforms sky, ShadingUniforms 
         rd, sky.moonDirAndPhase.xyz, orthoRef, sky.cloudGeomParams.w, sky.moonUvRect, sky.texSlots.x);
     col += moonSample.rgb * (moonSample.a * weatherAtten * horizonVis);
 
-    return col;
+    // Clamp to [0, 1] before cloud alpha blending to match Vanilla's RGBA8 sky+celestials pass
+    // and keep direct cloud blending consistent with uCloudLayer deferred blending.
+    return saturate(col);
 }
 
 float3 evaluateEndSky(float3 rd, SkyAndCloudUniforms sky)
@@ -283,7 +285,7 @@ float3 evaluateEndSky(float3 rd, SkyAndCloudUniforms sky)
             kEndFlashHalfExtent, sky.endFlashUvRect, sky.texSlots.x);
         col += flashSample.rgb * (flashSample.a * flash);
     }
-    return col;
+    return saturate(col);
 }
 
 float4 marchCloudLayer(float3 rd, float opaqueDist, SkyAndCloudUniforms sky, ShadingUniforms shading, out float cloudHitT)

@@ -264,6 +264,34 @@ public final class MinecraftWorldAuthorityAdapter implements WorldPuppetControll
     }
 
     @Override
+    public void restoreClientCameraOptions(UndoSnapshotJournal.PlayerSnapshot original) {
+        if (original == null) {
+            return;
+        }
+        Minecraft mc = safeMinecraft();
+        if (mc == null || mc.options == null) {
+            return;
+        }
+        Runnable restore = () -> {
+            mc.options.fov().set(Math.max(30, Math.min(110, original.fov())));
+            mc.options.bobView().set(original.bobView());
+            mc.options.fovEffectScale().set(original.fovEffectScale());
+            if (original.cameraType() != null && !original.cameraType().isBlank()) {
+                try {
+                    mc.options.setCameraType(CameraType.valueOf(original.cameraType()));
+                } catch (IllegalArgumentException _) {
+                    // Keep current perspective
+                }
+            }
+        };
+        if (mc.isSameThread()) {
+            restore.run();
+        } else {
+            mc.execute(restore);
+        }
+    }
+
+    @Override
     public void teleportPlayerAuthoritative(
             String dimension, double x, double y, double z, float yaw, float pitch) {
         IntegratedServer server = requireServer();

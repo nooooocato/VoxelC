@@ -81,9 +81,11 @@ final class EngineGlobalDescriptorSetTest {
             assertEquals(i, spec.binding());
             assertEquals(EngineGraphResource.bySet0Binding(i), spec.resource());
             assertEquals(VK10.VK_SHADER_STAGE_COMPUTE_BIT, spec.stageFlags());
-            int expectedType = i < 16
+            int expectedType = i <= 2
+                    ? VK10.VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER
+                    : (i < 16
                     ? VK10.VK_DESCRIPTOR_TYPE_STORAGE_BUFFER
-                    : VK10.VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+                    : VK10.VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER);
             assertEquals(expectedType, spec.descriptorType());
         }
     }

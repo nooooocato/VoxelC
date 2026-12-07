@@ -434,6 +434,9 @@ public final class RenderpearlVulkanBackendPort implements VulkanHostGraphicsPor
             boolean subgroupControl = (fs.isPresent() && fs.get().contains(VoxelCFeatureSets.SUBGROUP_SIZE_CONTROL))
                     || hasFeature(features, "subgroupSizeControl")
                     || hasFeature(features, "VK_EXT_subgroup_size_control");
+            boolean integerDotProduct = (fs.isPresent() && fs.get().contains(VoxelCFeatureSets.SHADER_INTEGER_DOT_PRODUCT))
+                    || hasFeature(features, "shaderIntegerDotProduct")
+                    || hasFeature(features, "VK_KHR_shader_integer_dot_product");
 
             boolean samplerFilterMinmax = false;
             boolean fastHalf = false;
@@ -458,7 +461,8 @@ public final class RenderpearlVulkanBackendPort implements VulkanHostGraphicsPor
                     AdaptiveParameterSolver.SolvedParameters solved =
                             AdaptiveParameterSolver.solve(vkInfo);
                     architectureTier = solved.architectureTier();
-                    hwSnapshot = solved.toHardwareSnapshot(vkInfo);
+                    hwSnapshot = solved.toHardwareSnapshot(vkInfo)
+                            .withHasPackedDp4a(vkInfo.hasPackedDp4a() && integerDotProduct);
                     solvedOpt = Optional.of(solved);
                 }
             }

@@ -102,7 +102,7 @@ float4 shadeKBufferQuad(
     let pixelCenter = float2(float(pixelCoord.x) + 0.5, float(pixelCoord.y) + 0.5);
     let uv = solveScreenToPlaneUv(invH0, invH1, invH2, pixelCenter, duvDx, duvDy);
 
-    let mode = uFrame[0].binAndDebug.y;
+    let mode = uFrame.binAndDebug.y;
     if (mode != DEBUG_MODE_SHADED && mode != DEBUG_MODE_WHITE_AO)
     {
         let uvC = clamp(uv, float2(0.0, 0.0), float2(1.0, 1.0));
@@ -146,12 +146,12 @@ float4 blendSrcOver(float4 dst, float4 src)
 [numthreads(128, 1, 1)]
 void rasterTranslucentMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
 {
-    let viewportAndTiles = uFrame[0].viewportAndTiles;
+    let viewportAndTiles = uFrame.viewportAndTiles;
     let width = viewportAndTiles.x;
     let height = viewportAndTiles.y;
     let numTilesX = viewportAndTiles.z;
-    let maxIndicesPerBin = uFrame[0].binAndDebug.x;
-    let maxWorkItemsPerBin = uint(max(uFrame[0].timingAndClip.w, 1.0));
+    let maxIndicesPerBin = uFrame.binAndDebug.x;
+    let maxWorkItemsPerBin = uint(max(uFrame.timingAndClip.w, 1.0));
 
     let work = uActiveTileWorkList[maxWorkItemsPerBin + wgid.x];
     let tileId = work.tileId;
@@ -360,7 +360,7 @@ void rasterTranslucentMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
         }
         let pixelCoord = uint2(px, py);
         let hasTrans = g_KPrimId[0][quarterIdx] != EMPTY_PRIM_ID;
-        let cloudPacked = ((uFrame[0].binAndDebug.z & FRAME_FLAG_CLOUD_LAYER_ACTIVE) != 0u)
+        let cloudPacked = ((uFrame.binAndDebug.z & FRAME_FLAG_CLOUD_LAYER_ACTIVE) != 0u)
             ? uCloudLayer.Load(int3(int(px), int(py), 0))
             : uint2(0u, 0u);
         var cloudColorBits = cloudPacked.y;

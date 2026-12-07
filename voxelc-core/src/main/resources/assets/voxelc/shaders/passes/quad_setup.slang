@@ -40,7 +40,7 @@ groupshared uint g_Start2;
 
 void storeFrameStepBasis()
 {
-    let vp = uFrame[0].camRelViewProj;
+    let vp = uFrame.camRelViewProj;
     g_StepX = float4(vp[0][0], vp[1][0], vp[2][0], vp[3][0]);
     g_StepY = float4(vp[0][1], vp[1][1], vp[2][1], vp[3][1]);
     g_StepZ = float4(vp[0][2], vp[1][2], vp[2][2], vp[3][2]);
@@ -53,7 +53,7 @@ void loadSectionDirRanges(
     uint voxelQuadCount,
     float3 originCamRel)
 {
-    let bob = uFrame[0].timingAndClip.z;
+    let bob = uFrame.timingAndClip.z;
     let camInsideSection = all(originCamRel <= float3(bob))
         && all(originCamRel + float3(16.0, 16.0, 16.0) >= float3(-bob));
     if (kUseSectionBasisProjection == 0u
@@ -96,7 +96,7 @@ void cullAndPublishSection(uint groupIdX, uint hiZMode, uint slotCap)
 {
     g_SectionVisible = 0u;
     let slot = resolveStaticSectionSlot(
-        uFrame[0].camSectionAndSlots.w, slotCap, hiZMode, groupIdX, uOccludedList, uSectionOrder);
+        uFrame.camSectionAndSlots.w, slotCap, hiZMode, groupIdX, uOccludedList, uSectionOrder);
     g_SectionSlot = slot;
     if (slot >= slotCap)
     {
@@ -112,8 +112,8 @@ void cullAndPublishSection(uint groupIdX, uint hiZMode, uint slotCap)
     let dirEnd01 = meta.voxelDirEnd01;
     let dirEnd23 = meta.voxelDirEnd23;
     let dirEnd45 = meta.voxelDirEnd45;
-    let camSectionAndSlots = uFrame[0].camSectionAndSlots;
-    let camFracAndMaxDist = uFrame[0].camFracAndMaxDist;
+    let camSectionAndSlots = uFrame.camSectionAndSlots;
+    let camFracAndMaxDist = uFrame.camFracAndMaxDist;
     let secDelta = meta.sectionCoord - camSectionAndSlots.xyz;
     let originCamRel = float3(secDelta) * 16.0 - camFracAndMaxDist.xyz;
     g_SectionOriginCamRel = originCamRel;
@@ -130,8 +130,8 @@ void cullAndPublishSection(uint groupIdX, uint hiZMode, uint slotCap)
     {
         let secOccluded = (hiZMode == 1u || hiZMode == 2u)
             && isSectionOccludedByHiZ(
-                uHiZSampler, uFrame[0].camRelViewProj, uFrame[0].hiZParams,
-                bmin, bmax, uFrame[0].timingAndClip.y);
+                uHiZSampler, uFrame.camRelViewProj, uFrame.hiZParams,
+                bmin, bmax, uFrame.timingAndClip.y);
         if (secOccluded)
         {
             if (hiZMode == 1u)
@@ -154,7 +154,7 @@ void cullAndPublishSection(uint groupIdX, uint hiZMode, uint slotCap)
                 let secOrg = g_SectionOriginCamRel;
                 if (kUseSectionBasisProjection != 0u)
                 {
-                    g_SectionClipOrigin = mul(uFrame[0].camRelViewProj, float4(secOrg, 1.0));
+                    g_SectionClipOrigin = mul(uFrame.camRelViewProj, float4(secOrg, 1.0));
                     storeFrameStepBasis();
                 }
                 loadSectionDirRanges(dirEnd01, dirEnd23, dirEnd45, vCount, secOrg);
@@ -189,7 +189,7 @@ void processStream0Quad(
         dir == 4u ? 1.0 : 0.0);
 
     let quadOrigin = secOrigin + anchor;
-    if (!isAxialFrontFacing(dir, quadOrigin, uFrame[0].timingAndClip.z))
+    if (!isAxialFrontFacing(dir, quadOrigin, uFrame.timingAndClip.z))
     {
         return;
     }
@@ -208,20 +208,20 @@ void processStream0Quad(
     else
     {
         let basis = buildPlaneBasis(dir);
-        let vp = uFrame[0].camRelViewProj;
+        let vp = uFrame.camRelViewProj;
         c0 = mul(vp, float4(quadOrigin, 1.0));
         du = mul(vp, float4(basis.tU * size.x, 0.0));
         dv = mul(vp, float4(basis.tV * size.y, 0.0));
     }
     let pre = preSetupClipQuadFromBasis(
         c0, du, dv,
-        uFrame[0].viewportAndTiles.xy,
-        uFrame[0].timingAndClip.y,
+        uFrame.viewportAndTiles.xy,
+        uFrame.timingAndClip.y,
         false);
 
-    let hiZMode = uFrame[0].hiZParams.x;
+    let hiZMode = uFrame.hiZParams.x;
     if (!pre.valid || tryCullQuadByHiZ(
-            uFrame[0].hiZParams, uHiZSampler, uOccludedQuads, pre.pixelRect, pre.maxNdcZ, payload40,
+            uFrame.hiZParams, uHiZSampler, uOccludedQuads, pre.pixelRect, pre.maxNdcZ, payload40,
             hiZMode != 0u, hiZMode == 1u))
     {
         return;
@@ -229,7 +229,7 @@ void processStream0Quad(
 
     var setup = finalizeClipQuadHomography(
         pre,
-        uFrame[0].viewportAndTiles.xy,
+        uFrame.viewportAndTiles.xy,
         true,
         false,
         payload40,
@@ -241,19 +241,19 @@ void processStream0Quad(
         return;
     }
 
-    let viewportAndTiles = uFrame[0].viewportAndTiles;
-    if (shouldMicroRasterize(setup, decodeMicroMaxPixels(uFrame[0])))
+    let viewportAndTiles = uFrame.viewportAndTiles;
+    if (shouldMicroRasterize(setup, decodeMicroMaxPixels(uFrame)))
     {
         rasterizeMicroQuadOpaqueHomography(
             setup, viewportAndTiles, uVisBuffer, uTileTotalCounts);
-        addMicroQuadDiagWaveWithPhase2(uFrame[0].hiZParams.x, uSetupCountBuf, uDiagCounters);
+        addMicroQuadDiagWaveWithPhase2(uFrame.hiZParams.x, uSetupCountBuf, uDiagCounters);
     }
     else
     {
         let materialId = uQuads[voxelQuadOffset + localIdx].word1 & 0xFFFFu;
         setup.rasterFlags = packRasterFlags(RENDER_LAYER_OPAQUE, false, materialId);
         emitHomographyQuadToBin(
-            uFrame[0].binAndDebug.w, viewportAndTiles, uFrame[0].hiZParams.x,
+            uFrame.binAndDebug.w, viewportAndTiles, uFrame.hiZParams.x,
             setup, 0u,
             uRasterQuads, uQuadTileRects, uSetupCountBuf, uTileCounts, uTileTotalCounts, uDiagCounters);
     }
@@ -276,8 +276,8 @@ uint mapActiveQuadIndex(uint k)
 [numthreads(kCullLocalX, 1, 1)]
 void quadSetupMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
 {
-    let hiZMode = uFrame[0].hiZParams.x;
-    let slotCap = decodeActiveSectionSlotCapWord(uFrame[0].tuningParams.x);
+    let hiZMode = uFrame.hiZParams.x;
+    let slotCap = decodeActiveSectionSlotCapWord(uFrame.tuningParams.x);
     let occSectionCount = (hiZMode == 2u) ? min(uOccludedList[0], slotCap) : 0u;
 
     var loopStart = gtid;
@@ -305,13 +305,13 @@ void quadSetupMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
                 if (occSlot < slotCap)
                 {
                     let occMeta = uSectionMetas[occSlot];
-                    let secDelta = occMeta.sectionCoord - uFrame[0].camSectionAndSlots.xyz;
+                    let secDelta = occMeta.sectionCoord - uFrame.camSectionAndSlots.xyz;
                     secSlot = occSlot;
                     voxelQuadOffset = occMeta.voxelQuadOffset;
-                    secOrigin = float3(secDelta) * 16.0 - uFrame[0].camFracAndMaxDist.xyz;
+                    secOrigin = float3(secDelta) * 16.0 - uFrame.camFracAndMaxDist.xyz;
                     if (kUseSectionBasisProjection != 0u)
                     {
-                        secClipOrigin = mul(uFrame[0].camRelViewProj, float4(secOrigin, 1.0));
+                        secClipOrigin = mul(uFrame.camRelViewProj, float4(secOrigin, 1.0));
                     }
                     loopStart = unpackPayloadLocalIndex(payload.x);
                     loopEnd = loopStart + 1u;

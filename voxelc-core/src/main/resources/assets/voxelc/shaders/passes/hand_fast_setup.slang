@@ -96,7 +96,7 @@ void markHandTileWave(
 void handFastSetupMain(uint3 tid : SV_DispatchThreadID)
 {
     let idx = tid.x;
-    let frame = uFrame[0];
+    let frame = uFrame;
     let quadCount = pc.dynamicQuadCount;
     let wordsPerTile = max((quadCount + 31u) >> 5u, 1u);
 

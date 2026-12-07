@@ -38,7 +38,7 @@ void cullSectionReadOnly(uint groupIdX, uint hiZMode, uint slotCap)
 {
     g_SectionVisible = 0u;
     g_ActiveGeneralQuadCount = 0u;
-    let frame = uFrame[0];
+    let frame = uFrame;
     let slot = resolveStaticSectionSlot(
         frame.camSectionAndSlots.w, slotCap, hiZMode, groupIdX, uOccludedList, uSectionOrder);
     g_SectionSlot = slot;
@@ -95,13 +95,13 @@ void processStream1Quad(
     let dirHint = getGeneralNormalDirHint(gq);
     if (!isGeneralDoubleSided(gq)
         && dirHint < 6u
-        && !isAxialFrontFacing(dirHint, baseOriginCamRel, uFrame[0].timingAndClip.z))
+        && !isAxialFrontFacing(dirHint, baseOriginCamRel, uFrame.timingAndClip.z))
     {
         return;
     }
 
     let payload40 = packStaticPayload40(PRIM_STREAM_STATIC_GENERAL, slot, localIdx);
-    let lodFlags = decodeCutoutLodFlagsWord(uFrame[0].tuningParams.w);
+    let lodFlags = decodeCutoutLodFlagsWord(uFrame.tuningParams.w);
     StaticGeneralLodSidecar sidecar;
     sidecar.lodMeta = 0u;
     sidecar.chainMeta = 0u;
@@ -120,18 +120,18 @@ void processStream1Quad(
     let isTriangle = isGeneralTriangle(gq);
     let doubleSided = isGeneralDoubleSided(gq);
     let materialId = getGeneralMaterialId(gq);
-    let viewportAndTiles = uFrame[0].viewportAndTiles;
+    let viewportAndTiles = uFrame.viewportAndTiles;
     let pre = preSetupClipQuad(
         quadOriginCamRel,
         quadEdgeU,
         quadEdgeV,
         uFrame,
         viewportAndTiles.xy,
-        uFrame[0].timingAndClip.y,
+        uFrame.timingAndClip.y,
         isTriangle);
 
     if (!pre.valid || tryCullQuadByHiZ(
-            uFrame[0].hiZParams, uHiZSampler, uOccludedQuads, pre.pixelRect, pre.maxNdcZ, payload40, testHiZ, recordOccluded))
+            uFrame.hiZParams, uHiZSampler, uOccludedQuads, pre.pixelRect, pre.maxNdcZ, payload40, testHiZ, recordOccluded))
     {
         return;
     }
@@ -161,13 +161,13 @@ void processStream1Quad(
         return;
     }
 
-    if (effectiveLayer == RENDER_LAYER_OPAQUE && shouldMicroRasterize(setup, decodeMicroMaxPixels(uFrame[0])))
+    if (effectiveLayer == RENDER_LAYER_OPAQUE && shouldMicroRasterize(setup, decodeMicroMaxPixels(uFrame)))
     {
         rasterizeMicroQuadOpaqueHomography(
             setup, viewportAndTiles, uVisBuffer, uTileTotalCounts);
         addMicroQuadDiagWaveWithPhase2(hiZMode, uSetupCountBuf, uDiagCounters);
     }
-    else if (effectiveLayer == RENDER_LAYER_CUTOUT && shouldMicroRasterize(setup, decodeMicroCutoutMaxPixels(uFrame[0])))
+    else if (effectiveLayer == RENDER_LAYER_CUTOUT && shouldMicroRasterize(setup, decodeMicroCutoutMaxPixels(uFrame)))
     {
         let maskId = isSidecarCanStretch(sidecar) ? 0u : getCutoutMaskId(postClipGq, uMaterials);
         let cutoff = alphaCutoffFromMode(getGeneralAlphaCutoffMode(postClipGq));
@@ -185,7 +185,7 @@ void processStream1Quad(
     {
         let binLayer = effectiveLayer == RENDER_LAYER_TRANSLUCENT ? 1u : 0u;
         emitHomographyQuadToBin(
-            uFrame[0].binAndDebug.w, viewportAndTiles, hiZMode,
+            uFrame.binAndDebug.w, viewportAndTiles, hiZMode,
             setup, binLayer,
             uRasterQuads, uQuadTileRects, uSetupCountBuf, uTileCounts, uTileTotalCounts, uDiagCounters);
     }
@@ -195,8 +195,8 @@ void processStream1Quad(
 [numthreads(kCullLocalX, 1, 1)]
 void quadSetupGeneralMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
 {
-    let hiZMode = uFrame[0].hiZParams.x;
-    let slotCap = decodeActiveSectionSlotCapWord(uFrame[0].tuningParams.x);
+    let hiZMode = uFrame.hiZParams.x;
+    let slotCap = decodeActiveSectionSlotCapWord(uFrame.tuningParams.x);
     let occSectionCount = (hiZMode == 2u) ? min(uOccludedList[0], slotCap) : 0u;
     let isPhase2QuadDispatch = (hiZMode == 2u && wgid.x >= occSectionCount);
 
@@ -240,11 +240,11 @@ void quadSetupGeneralMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
                 if (occSlot < slotCap)
                 {
                     let occMeta = uSectionMetas[occSlot];
-                    let secDelta = occMeta.sectionCoord - uFrame[0].camSectionAndSlots.xyz;
+                    let secDelta = occMeta.sectionCoord - uFrame.camSectionAndSlots.xyz;
                     slot = occSlot;
                     generalOffset = occMeta.generalQuadOffset;
-                    secOrigin = float3(secDelta) * 16.0 - uFrame[0].camFracAndMaxDist.xyz;
-                    sectionElevGain = evalSectionLodElevGain(secOrigin) * decodeFrameLodFocalGain(uFrame[0]);
+                    secOrigin = float3(secDelta) * 16.0 - uFrame.camFracAndMaxDist.xyz;
+                    sectionElevGain = evalSectionLodElevGain(secOrigin) * decodeFrameLodFocalGain(uFrame);
                     loopStart = unpackPayloadLocalIndex(payload.x);
                     loopEnd = loopStart + 1u;
                     testPerQuadHiZ = true;

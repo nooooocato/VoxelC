@@ -53,11 +53,11 @@ public uint packRasterFlags(uint renderLayer, bool isTriangle, uint materialId, 
     return (renderLayer & 0x3u) | (isTriangle ? (1u << 2u) : 0u) | ((materialId & 0xFFFFu) << 3u) | spanBits;
 }
 
-public bool intersectsFrustumAabbFromFrame(StructuredBuffer<FrameUniforms> frameBuf, float3 bmin, float3 bmax)
+public bool intersectsFrustumAabbFromFrame(ConstantBuffer<FrameUniforms> frameBuf, float3 bmin, float3 bmax)
 {
     for (int i = 0; i < 6; ++i)
     {
-        let plane = frameBuf[0].frustumPlanes[i];
+        let plane = frameBuf.frustumPlanes[i];
         let pVertex = float3(
             plane.x >= 0.0 ? bmax.x : bmin.x,
             plane.y >= 0.0 ? bmax.y : bmin.y,
@@ -226,20 +226,20 @@ public PreClipQuad preSetupClipQuadFromBasis(
     return pre;
 }
 
-// Stage 1 of quad setup reading camRelViewProj directly from FrameUniforms SSBO to avoid 16-float by-value copy.
+// Stage 1 of quad setup reading camRelViewProj directly from FrameUniforms UBO (LDC constant cache).
 [ForceInline]
 public PreClipQuad preSetupClipQuad(
     float3 originCamRel,
     float3 edgeU,
     float3 edgeV,
-    StructuredBuffer<FrameUniforms> frameBuf,
+    ConstantBuffer<FrameUniforms> frameBuf,
     uint2 viewport,
     float nearEps,
     bool isTriangle)
 {
-    let c0 = mul(frameBuf[0].camRelViewProj, float4(originCamRel, 1.0));
-    let du = mul(frameBuf[0].camRelViewProj, float4(edgeU, 0.0));
-    let dv = mul(frameBuf[0].camRelViewProj, float4(edgeV, 0.0));
+    let c0 = mul(frameBuf.camRelViewProj, float4(originCamRel, 1.0));
+    let du = mul(frameBuf.camRelViewProj, float4(edgeU, 0.0));
+    let dv = mul(frameBuf.camRelViewProj, float4(edgeV, 0.0));
     return preSetupClipQuadFromBasis(c0, du, dv, viewport, nearEps, isTriangle);
 }
 

@@ -124,6 +124,7 @@ public final class AdaptiveParameterSolver {
                     vkDevice.bindlessTextures(),
                     vkDevice.subgroupSizeControl(),
                     vkDevice.samplerFilterMinmax(),
+                    vkDevice.hasPackedDp4a(),
                     microMaxPixels,
                     microCutoutMaxPixels,
                     heavyTileChunkQuads,
@@ -305,7 +306,7 @@ public final class AdaptiveParameterSolver {
                 baseHw.maxSharedMemoryBytes(), baseHw.dedicatedVramBytes(),
                 baseHw.shaderBufferInt64Atomics(), baseHw.shaderSharedInt64Atomics(),
                 baseHw.bindlessTextures(), baseHw.subgroupSizeControl(),
-                baseHw.samplerFilterMinmax(),
+                baseHw.samplerFilterMinmax(), baseHw.hasPackedDp4a(),
                 micro[0], micro[1], activeChunk,
                 baseHw.rasterBatchSize(), baseHw.translucentBatchSize());
     }

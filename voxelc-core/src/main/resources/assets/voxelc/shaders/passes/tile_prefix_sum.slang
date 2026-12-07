@@ -55,7 +55,7 @@ void tilePrefixSumMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
         return;
     }
 
-    let frame = uFrame[0];
+    let frame = uFrame;
     if (frame.hiZParams.x == 2u && binLayer == 1u && uSetupCountBuf[2] == 0u)
     {
         return;

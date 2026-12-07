@@ -18,6 +18,7 @@ import java.util.Objects;
  * @param bindlessTextures         whether Vulkan 1.2 bindless descriptor indexing is enabled
  * @param subgroupSizeControl      whether subgroup size control is enabled
  * @param samplerFilterMinmax      whether Vulkan 1.2 {@code samplerFilterMinmax} reduction is enabled
+ * @param hasPackedDp4a            whether hardware-accelerated 4x8-bit packed DP4A is enabled
  * @param microMaxPixels           adaptive opaque Nanite micro-quad pixel area threshold
  * @param microCutoutMaxPixels     adaptive cutout Nanite micro-quad pixel area threshold
  * @param heavyTileChunkQuads      adaptive heavy-tile split chunk size
@@ -38,6 +39,7 @@ public record HardwareSnapshot(
         boolean bindlessTextures,
         boolean subgroupSizeControl,
         boolean samplerFilterMinmax,
+        boolean hasPackedDp4a,
         int microMaxPixels,
         int microCutoutMaxPixels,
         int heavyTileChunkQuads,
@@ -62,6 +64,7 @@ public record HardwareSnapshot(
             false,
             false,
             false,
+            false,
             16,
             8,
             256,
@@ -76,7 +79,54 @@ public record HardwareSnapshot(
     }
 
     /**
-     * Backward-compatible 17-argument constructor defaulting {@code samplerFilterMinmax} to {@code false}.
+     * Backward-compatible 18-argument constructor defaulting {@code hasPackedDp4a} to {@code false}.
+     */
+    public HardwareSnapshot(
+            String gpuName,
+            int vendorId,
+            String architectureTier,
+            String vulkanApiVersion,
+            int computeUnits,
+            int subgroupSize,
+            int maxSharedMemoryBytes,
+            long dedicatedVramBytes,
+            boolean shaderBufferInt64Atomics,
+            boolean shaderSharedInt64Atomics,
+            boolean bindlessTextures,
+            boolean subgroupSizeControl,
+            boolean samplerFilterMinmax,
+            int microMaxPixels,
+            int microCutoutMaxPixels,
+            int heavyTileChunkQuads,
+            int rasterBatchSize,
+            int translucentBatchSize
+    ) {
+        this(
+                gpuName,
+                vendorId,
+                architectureTier,
+                vulkanApiVersion,
+                computeUnits,
+                subgroupSize,
+                maxSharedMemoryBytes,
+                dedicatedVramBytes,
+                shaderBufferInt64Atomics,
+                shaderSharedInt64Atomics,
+                bindlessTextures,
+                subgroupSizeControl,
+                samplerFilterMinmax,
+                false,
+                microMaxPixels,
+                microCutoutMaxPixels,
+                heavyTileChunkQuads,
+                rasterBatchSize,
+                translucentBatchSize
+        );
+    }
+
+    /**
+     * Backward-compatible 17-argument constructor defaulting {@code samplerFilterMinmax} and
+     * {@code hasPackedDp4a} to {@code false}.
      */
     public HardwareSnapshot(
             String gpuName,
@@ -111,11 +161,27 @@ public record HardwareSnapshot(
                 bindlessTextures,
                 subgroupSizeControl,
                 false,
+                false,
                 microMaxPixels,
                 microCutoutMaxPixels,
                 heavyTileChunkQuads,
                 rasterBatchSize,
                 translucentBatchSize
+        );
+    }
+
+    /** Returns a copy of this snapshot with {@code hasPackedDp4a} updated. */
+    public HardwareSnapshot withHasPackedDp4a(boolean enabled) {
+        if (this.hasPackedDp4a == enabled) {
+            return this;
+        }
+        return new HardwareSnapshot(
+                gpuName, vendorId, architectureTier, vulkanApiVersion,
+                computeUnits, subgroupSize, maxSharedMemoryBytes, dedicatedVramBytes,
+                shaderBufferInt64Atomics, shaderSharedInt64Atomics, bindlessTextures,
+                subgroupSizeControl, samplerFilterMinmax, enabled,
+                microMaxPixels, microCutoutMaxPixels, heavyTileChunkQuads,
+                rasterBatchSize, translucentBatchSize
         );
     }
 }

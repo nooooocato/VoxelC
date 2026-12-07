@@ -21,7 +21,7 @@ import common.bindless_bindings;
 [numthreads(kRasterLocalX, kRasterLocalY, 1)]
 void blitGeneralMain(uint3 tid : SV_DispatchThreadID)
 {
-    let viewportAndTiles = uFrame[0].viewportAndTiles;
+    let viewportAndTiles = uFrame.viewportAndTiles;
     let width = viewportAndTiles.x;
     let height = viewportAndTiles.y;
     let inBounds = (tid.x < width && tid.y < height);
@@ -41,7 +41,7 @@ void blitGeneralMain(uint3 tid : SV_DispatchThreadID)
                 let streamType = unpackPayloadStreamType(payload40.y);
                 isGeneralPixel = (streamType == PRIM_STREAM_STATIC_GENERAL || streamType == PRIM_STREAM_DYNAMIC_GENERAL);
                 if (isGeneralPixel
-                    && (uFrame[0].binAndDebug.z & FRAME_FLAG_VANILLA_SOLID_FALLBACK) != 0u
+                    && (uFrame.binAndDebug.z & FRAME_FLAG_VANILLA_SOLID_FALLBACK) != 0u
                     && unpackVisRevZ(packed) < uOutDepth[tid.xy])
                 {
                     isGeneralPixel = false;

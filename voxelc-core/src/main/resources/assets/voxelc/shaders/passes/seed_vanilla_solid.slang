@@ -17,7 +17,7 @@ import common.frame_bindings;
 [numthreads(kRasterLocalX, kRasterLocalY, 1)]
 void seedVanillaSolidMain(uint3 tid : SV_DispatchThreadID)
 {
-    let viewport = uFrame[0].viewportAndTiles.xy;
+    let viewport = uFrame.viewportAndTiles.xy;
     if (tid.x >= viewport.x || tid.y >= viewport.y)
     {
         return;

@@ -78,6 +78,7 @@ class BackendProfileAndConfigTest {
         assertTrue(minmaxSrc.contains("typealias ActiveHiZQuery = HiZMinmaxSampler;"));
         assertTrue(minmaxSrc.contains("typealias ActiveSubgroupMath = SubgroupWave32;"));
         assertTrue(minmaxSrc.contains("typealias ActivePrecision = PrecisionFloat;"));
+        assertTrue(minmaxSrc.contains("typealias ActivePackedMath = PackedMathDp4a;"));
         assertTrue(minmaxSrc.contains("kProfilePackedDp4a = true;"));
 
         VirtualShaderOverlay modernNoWave32 =

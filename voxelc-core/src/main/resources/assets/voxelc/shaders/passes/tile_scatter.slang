@@ -16,7 +16,7 @@ import common.frame_bindings;
 [numthreads(64, 1, 1)]
 void tileScatterMain(uint3 tid : SV_DispatchThreadID)
 {
-    let frame = uFrame[0];
+    let frame = uFrame;
     let totalSetup = min(uSetupCountBuf[0], min(frame.binAndDebug.w, kMaxRasterQuads));
     let baseQuad = (frame.hiZParams.x == 2u && uSetupCountBuf[2] == 0u) ? uSetupCountBuf[1] : 0u;
     let quadIdx = baseQuad + tid.x;

@@ -441,9 +441,9 @@ float4 marchCloudLayer(float3 rd, float opaqueDist, SkyAndCloudUniforms sky, Sha
 [numthreads(kRasterLocalX, kRasterLocalY, 1)]
 void skyAndCloudsMain(uint3 tid : SV_DispatchThreadID)
 {
-    let frame = uFrame[0];
-    let sky = uSkyCloud[0];
-    let shading = uShading[0];
+    let frame = uFrame;
+    let sky = uSkyCloud;
+    let shading = uShading;
 
     let width = frame.viewportAndTiles.x;
     let height = frame.viewportAndTiles.y;

@@ -98,7 +98,7 @@ final class SkyAndHandContractTest {
                     ShaderStage.COMPUTE, ShaderCompileOptions.spirv15()));
             SpirvTestAssertions.assertValidSpirv(skyArt.bytecode());
             SpirvTestAssertions.assertSpirvVersionAtLeast(skyArt.bytecode(), 1, 5);
-            SpirvTestAssertions.assertStructArrayStride(skyArt.bytecode(), "SkyAndCloudUniforms", 320);
+            SpirvTestAssertions.assertUniformBlockSize(skyArt.bytecode(), "SkyAndCloudUniforms", 320);
         }
     }
 

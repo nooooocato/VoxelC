@@ -461,7 +461,7 @@ void rasterizeBatch<TCutout : IRasterCutoutPolicy>(
 
 void rasterLarrabeeKernel<TCutout : IRasterCutoutPolicy>(uint3 wgid, uint gtid)
 {
-    let frame = uFrame[0];
+    let frame = uFrame;
     let width = frame.viewportAndTiles.x;
     let height = frame.viewportAndTiles.y;
     let numTilesX = frame.viewportAndTiles.z;

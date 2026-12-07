@@ -267,17 +267,17 @@ ResolvedGeneralQuad resolveGeneralQuadCore<TChainPolicy : IChainStretchResolvePo
     return outRes;
 }
 
-// Resolves a Stream 1 or Stream 2 GeneralQuad reading only minimal scalar/vec3 fields from Set 0 uFrame[0].
+// Resolves a Stream 1 or Stream 2 GeneralQuad reading only minimal scalar/vec3 fields from Set 0 uFrame.
 public ResolvedGeneralQuad resolveGeneralQuadForPrim<TChainPolicy : IChainStretchResolvePolicy>(
     uint2 payload40,
     TChainPolicy chainPolicy)
 {
-    uint tz = TChainPolicy.kEnableChainStretch ? uFrame[0].tuningParams.z : 0u;
-    uint tw = TChainPolicy.kEnableChainStretch ? uFrame[0].tuningParams.w : 0u;
+    uint tz = TChainPolicy.kEnableChainStretch ? uFrame.tuningParams.z : 0u;
+    uint tw = TChainPolicy.kEnableChainStretch ? uFrame.tuningParams.w : 0u;
     return resolveGeneralQuadCore(
         payload40,
-        uFrame[0].camSectionAndSlots.xyz,
-        uFrame[0].camFracAndMaxDist.xyz,
+        uFrame.camSectionAndSlots.xyz,
+        uFrame.camFracAndMaxDist.xyz,
         tz,
         tw,
         chainPolicy);
@@ -304,7 +304,7 @@ public ResolvedGeneralQuad resolveGeneralQuadForPrim(uint2 payload40, FrameUnifo
     return resolveGeneralQuadForPrim(payload40, frame, EnableChainStretchPolicy());
 }
 
-// Single-instance GeneralQuad metadata + inverse screen homography resolution reading uFrame[0]
+// Single-instance GeneralQuad metadata + inverse screen homography resolution reading uFrame
 // directly so callers avoid materializing the full 272B FrameUniforms struct before early-outs.
 public ResolvedGeneralQuad resolveGeneralQuadAndInvH(
     uint2 payload40,
@@ -314,7 +314,7 @@ public ResolvedGeneralQuad resolveGeneralQuadAndInvH(
     let resolved = resolveGeneralQuadForPrim(payload40, EnableChainStretchPolicy());
     computeInvScreenHomography(
         resolved.originCamRel, resolved.gq.edgeU, resolved.gq.edgeV,
-        uFrame[0].camRelViewProj, viewportSize,
+        uFrame.camRelViewProj, viewportSize,
         outInvH.row0, outInvH.row1, outInvH.row2);
     return resolved;
 }

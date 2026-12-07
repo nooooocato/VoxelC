@@ -79,10 +79,16 @@ final class Track0ScaffoldingAndChipRoutingTest {
     @Test
     void engineGlobalDescriptorSetEmitsOnlyPositivePoolCountsAndExhaustiveImageResolution() {
         List<EngineGlobalDescriptorSet.PoolSizeSpec> currentSizes = EngineGlobalDescriptorSet.describePoolSizes();
-        assertEquals(2, currentSizes.size(), "Current Set 0 uses SSBO + COMBINED_IMAGE_SAMPLER only (no 0-count UBO)");
+        assertEquals(3, currentSizes.size(), "Set 0 uses UBO (0..2) + SSBO (3..15) + COMBINED_IMAGE_SAMPLER (16..17)");
         for (EngineGlobalDescriptorSet.PoolSizeSpec ps : currentSizes) {
             assertTrue(ps.descriptorCount() > 0, "VkDescriptorPoolSize descriptorCount must be > 0");
         }
+        assertTrue(currentSizes.stream().anyMatch(
+                s -> s.descriptorType() == VK10.VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER
+                        && s.descriptorCount() == 3 * EngineGlobalDescriptorSet.TOTAL_SET_SLOTS));
+        assertTrue(currentSizes.stream().anyMatch(
+                s -> s.descriptorType() == VK10.VK_DESCRIPTOR_TYPE_STORAGE_BUFFER
+                        && s.descriptorCount() == 13 * EngineGlobalDescriptorSet.TOTAL_SET_SLOTS));
 
         // Simulate Stage 1 flipping bindings 0..2 to UNIFORM_BUFFER
         List<EngineGlobalDescriptorSet.BindingSpec> stage1Bindings = new ArrayList<>();

@@ -38,7 +38,7 @@ void quadSetupDynamicMain(uint3 tid : SV_DispatchThreadID)
         return;
     }
 
-    let frame = uFrame[0];
+    let frame = uFrame;
     let quadIndex = pc.dynamicQuadOffset + idx;
     let gq = uDynamicGeneralQuads[quadIndex];
     let renderLayer = getGeneralRenderLayer(gq);

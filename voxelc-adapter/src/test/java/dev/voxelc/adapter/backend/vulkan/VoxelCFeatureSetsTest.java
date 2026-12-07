@@ -22,7 +22,7 @@ class VoxelCFeatureSetsTest {
     @Test
     void definesAllOptionalFeatureSetsWithExpectedFeaturesAndExtensions() {
         Set<FeatureSet> all = VoxelCFeatureSets.allOptionalFeatureSets(false);
-        assertEquals(7, all.size());
+        assertEquals(8, all.size());
         assertTrue(all.contains(VoxelCFeatureSets.INT64_ATOMICS));
         assertTrue(all.contains(VoxelCFeatureSets.SHARED_INT64_ATOMICS));
         assertTrue(all.contains(VoxelCFeatureSets.BINDLESS_TEXTURES));
@@ -30,6 +30,7 @@ class VoxelCFeatureSetsTest {
         assertTrue(all.contains(VoxelCFeatureSets.FORMATLESS_STORAGE_IMAGES));
         assertTrue(all.contains(VoxelCFeatureSets.SAMPLER_FILTER_MINMAX));
         assertTrue(all.contains(VoxelCFeatureSets.SHADER_FLOAT16));
+        assertTrue(all.contains(VoxelCFeatureSets.SHADER_INTEGER_DOT_PRODUCT));
 
         List<String> int64Names = VoxelCFeatureSets.INT64_ATOMICS.features().stream()
                 .map(VulkanFeature::name)
@@ -86,8 +87,15 @@ class VoxelCFeatureSetsTest {
         assertEquals(VulkanFeatureSets.VK12_FEATURES_STRUCT, fp16Feature.struct());
         assertTrue(fp16Feature.offset() >= 0L, "Expected resolved VK12 offset for shaderFloat16");
 
+        VulkanFeature dp4aFeature = VoxelCFeatureSets.SHADER_INTEGER_DOT_PRODUCT.features().stream()
+                .findFirst()
+                .orElseThrow();
+        assertEquals("shaderIntegerDotProduct", dp4aFeature.name());
+        assertEquals(VoxelCFeatureSets.SHADER_INTEGER_DOT_PRODUCT_FEATURES_STRUCT, dp4aFeature.struct());
+        assertTrue(dp4aFeature.offset() >= 0L, "Expected resolved offset for shaderIntegerDotProduct");
+
         Set<FeatureSet> withIsa = VoxelCFeatureSets.allOptionalFeatureSets(true);
-        assertEquals(8, withIsa.size());
+        assertEquals(9, withIsa.size());
         assertTrue(withIsa.contains(VoxelCFeatureSets.PIPELINE_EXECUTABLE_PROPERTIES));
     }
 

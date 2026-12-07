@@ -260,13 +260,22 @@ public struct PrecisionFastHalf : IPrecisionPolicy
 public interface IPackedMath
 {
     static int dot4(uint packedA, uint packedB);
+    static int dot4I8Packed(uint packedA, uint packedB, int acc);
+    static int dot4I8U8Packed(uint packedA, uint packedB, int acc);
 }
 
 public struct PackedMathScalar : IPackedMath
 {
+    [ForceInline]
     public static int dot4(uint packedA, uint packedB)
     {
-        int sum = 0;
+        return dot4I8Packed(packedA, packedB, 0);
+    }
+
+    [ForceInline]
+    public static int dot4I8Packed(uint packedA, uint packedB, int acc)
+    {
+        int sum = acc;
         [unroll]
         for (int i = 0; i < 4; ++i)
         {
@@ -275,5 +284,47 @@ public struct PackedMathScalar : IPackedMath
             sum += a * b;
         }
         return sum;
+    }
+
+    [ForceInline]
+    public static int dot4I8U8Packed(uint packedA, uint packedB, int acc)
+    {
+        int sum = acc;
+        [unroll]
+        for (int i = 0; i < 4; ++i)
+        {
+            int a = int(int8_t((packedA >> (i * 8)) & 0xFFu));
+            int b = int((packedB >> (i * 8)) & 0xFFu);
+            sum += a * b;
+        }
+        return sum;
+    }
+}
+
+public struct PackedMathDp4a : IPackedMath
+{
+    [ForceInline]
+    public static int dot4(uint packedA, uint packedB)
+    {
+        return dot4I8Packed(packedA, packedB, 0);
+    }
+
+    [ForceInline]
+    public static int dot4I8Packed(uint packedA, uint packedB, int acc)
+    {
+        return dot4add_i8packed(packedA, packedB, acc);
+    }
+
+    [ForceInline]
+    public static int dot4I8U8Packed(uint packedA, uint packedB, int acc)
+    {
+        int prod = spirv_asm
+        {
+            OpExtension "SPV_KHR_integer_dot_product";
+            OpCapability DotProductKHR;
+            OpCapability DotProductInput4x8BitPackedKHR;
+            result:$$int = OpSUDotKHR $packedA $packedB 0;
+        };
+        return prod + acc;
     }
 }

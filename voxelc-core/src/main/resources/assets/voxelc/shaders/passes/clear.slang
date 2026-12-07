@@ -22,7 +22,7 @@ import common.frame_bindings;
 void clearMain(uint3 tid : SV_DispatchThreadID)
 {
     let idx = tid.x;
-    let frame = uFrame[0];
+    let frame = uFrame;
     let width = frame.viewportAndTiles.x;
     let height = frame.viewportAndTiles.y;
     let totalTiles = frame.viewportAndTiles.z * frame.viewportAndTiles.w;

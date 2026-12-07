@@ -257,7 +257,7 @@ final class SlangCommonLibraryContractTest {
         byte[] spirv = compiled.bytecode();
         SpirvTestAssertions.assertValidSpirv(spirv);
         SpirvTestAssertions.assertSpirvVersionAtLeast(spirv, 1, 5);
-        SpirvTestAssertions.assertStructArrayStride(spirv, "FrameUniforms", 272);
+        SpirvTestAssertions.assertUniformBlockSize(spirv, "FrameUniforms", 272);
     }
 
     @Test

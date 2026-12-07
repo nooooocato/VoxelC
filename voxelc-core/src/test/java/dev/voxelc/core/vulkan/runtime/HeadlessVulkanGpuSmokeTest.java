@@ -39,6 +39,7 @@ import org.lwjgl.vulkan.EXTDebugUtils;
 import org.lwjgl.vulkan.EXTSubgroupSizeControl;
 import org.lwjgl.vulkan.KHRPipelineExecutableProperties;
 import org.lwjgl.vulkan.KHRPushDescriptor;
+import org.lwjgl.vulkan.KHRShaderIntegerDotProduct;
 import org.lwjgl.vulkan.KHRSynchronization2;
 import org.lwjgl.vulkan.VK10;
 import org.lwjgl.vulkan.VK11;
@@ -67,6 +68,7 @@ import org.lwjgl.vulkan.VkPhysicalDevice;
 import org.lwjgl.vulkan.VkPhysicalDeviceFeatures2;
 import org.lwjgl.vulkan.VkPhysicalDevicePipelineExecutablePropertiesFeaturesKHR;
 import org.lwjgl.vulkan.VkPhysicalDeviceProperties;
+import org.lwjgl.vulkan.VkPhysicalDeviceShaderIntegerDotProductFeatures;
 import org.lwjgl.vulkan.VkPhysicalDeviceSubgroupSizeControlFeatures;
 import org.lwjgl.vulkan.VkPhysicalDeviceSubgroupSizeControlProperties;
 import org.lwjgl.vulkan.VkPhysicalDeviceSynchronization2FeaturesKHR;
@@ -912,12 +914,21 @@ final class HeadlessVulkanGpuSmokeTest {
             boolean hasSync2Ext = exts.contains(KHRSynchronization2.VK_KHR_SYNCHRONIZATION_2_EXTENSION_NAME);
             boolean hasSubgroupExt = exts.contains(EXTSubgroupSizeControl.VK_EXT_SUBGROUP_SIZE_CONTROL_EXTENSION_NAME);
             boolean hasIsaExt = exts.contains(KHRPipelineExecutableProperties.VK_KHR_PIPELINE_EXECUTABLE_PROPERTIES_EXTENSION_NAME);
+            boolean hasDotProductExt = exts.contains(KHRShaderIntegerDotProduct.VK_KHR_SHADER_INTEGER_DOT_PRODUCT_EXTENSION_NAME);
 
             VkPhysicalDeviceFeatures2 f2 = VkPhysicalDeviceFeatures2.calloc(stack)
                     .sType(VK11.VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2);
             VkPhysicalDeviceVulkan12Features vk12F = VkPhysicalDeviceVulkan12Features.calloc(stack)
                     .sType(VK12.VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES);
             long pNext = vk12F.address();
+
+            VkPhysicalDeviceShaderIntegerDotProductFeatures dotF = null;
+            if (hasDotProductExt) {
+                dotF = VkPhysicalDeviceShaderIntegerDotProductFeatures.calloc(stack)
+                        .sType$Default()
+                        .pNext(pNext);
+                pNext = dotF.address();
+            }
 
             VkPhysicalDeviceSynchronization2FeaturesKHR sync2F = null;
             if (hasSync2Ext) {
@@ -955,6 +966,7 @@ final class HeadlessVulkanGpuSmokeTest {
             boolean sync2ExtOk = hasSync2Ext && sync2F != null && sync2F.synchronization2();
             boolean subgroupOk = hasSubgroupExt && sgF != null && sgF.subgroupSizeControl();
             boolean isaOk = hasIsaExt && isaF != null && isaF.pipelineExecutableInfo();
+            boolean dotProductOk = hasDotProductExt && dotF != null && dotF.shaderIntegerDotProduct();
             boolean samplerMinmaxOk = VulkanPhysicalDeviceProber.supportsSamplerFilterMinmax(
                     props.apiVersion(), exts, vk12F.samplerFilterMinmax());
             boolean sharedInt64Ok = vk12F.shaderSharedInt64Atomics();
@@ -978,7 +990,7 @@ final class HeadlessVulkanGpuSmokeTest {
             SelectedGpu candidate = new SelectedGpu(
                     pd, props.deviceNameString(), props.vendorID(), props.apiVersion(), props.deviceType(),
                     props.limits().maxComputeSharedMemorySize(), qChoice.familyIndex, qChoice.hasGraphics,
-                    coreOk, sync2ExtOk, subgroupOk, isaOk, samplerMinmaxOk, sharedInt64Ok, minSg, maxSg);
+                    coreOk, sync2ExtOk, subgroupOk, isaOk, dotProductOk, samplerMinmaxOk, sharedInt64Ok, minSg, maxSg);
             boolean discrete = props.deviceType() == VK10.VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU;
             if (best == null
                     || (candidate.supportsCoreVoxelCFeatures && !best.supportsCoreVoxelCFeatures)
@@ -1005,6 +1017,9 @@ final class HeadlessVulkanGpuSmokeTest {
         }
         if (gpu.pipelineExecutableProps) {
             enabledExts.add(KHRPipelineExecutableProperties.VK_KHR_PIPELINE_EXECUTABLE_PROPERTIES_EXTENSION_NAME);
+        }
+        if (gpu.integerDotProduct) {
+            enabledExts.add(KHRShaderIntegerDotProduct.VK_KHR_SHADER_INTEGER_DOT_PRODUCT_EXTENSION_NAME);
         }
         PointerBuffer pExts = stack.mallocPointer(enabledExts.size());
         for (int i = 0; i < enabledExts.size(); i++) {
@@ -1051,6 +1066,14 @@ final class HeadlessVulkanGpuSmokeTest {
                             .pipelineExecutableInfo(true)
                             .pNext(pNextChain);
             pNextChain = isa.address();
+        }
+        if (gpu.integerDotProduct) {
+            VkPhysicalDeviceShaderIntegerDotProductFeatures dot =
+                    VkPhysicalDeviceShaderIntegerDotProductFeatures.calloc(stack)
+                            .sType$Default()
+                            .shaderIntegerDotProduct(true)
+                            .pNext(pNextChain);
+            pNextChain = dot.address();
         }
         features2.pNext(pNextChain);
 
@@ -1145,6 +1168,7 @@ final class HeadlessVulkanGpuSmokeTest {
             boolean sync2Ext,
             boolean subgroupSizeControl,
             boolean pipelineExecutableProps,
+            boolean integerDotProduct,
             boolean samplerFilterMinmax,
             boolean shaderSharedInt64Atomics,
             int minSubgroupSize,

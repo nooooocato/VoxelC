@@ -114,11 +114,11 @@ float4 shadeHandQuad(uint qIdx, float2 pixelCenter, bool isOpaqueSlot)
 [numthreads(8, 8, 1)]
 void handFastRasterMain(uint3 wgid : SV_GroupID, uint3 gtid : SV_GroupThreadID)
 {
-    let viewportAndTiles = uFrame[0].viewportAndTiles;
+    let viewportAndTiles = uFrame.viewportAndTiles;
     let width = viewportAndTiles.x;
     let height = viewportAndTiles.y;
     let numTilesX = viewportAndTiles.z;
-    let maxWorkItems = uint(max(uFrame[0].timingAndClip.w, 1.0));
+    let maxWorkItems = uint(max(uFrame.timingAndClip.w, 1.0));
     if (wgid.x >= maxWorkItems)
     {
         return;

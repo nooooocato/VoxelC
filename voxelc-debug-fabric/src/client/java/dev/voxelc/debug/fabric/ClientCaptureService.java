@@ -3,6 +3,7 @@ package dev.voxelc.debug.fabric;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import com.mojang.blaze3d.pipeline.RenderTarget;
+import com.mojang.blaze3d.platform.NativeImage;
 import dev.voxelc.adapter.backend.vulkan.VanillaDepthTransferBridge;
 import dev.voxelc.adapter.control.VoxelCControlController;
 import dev.voxelc.adapter.render.ClientFramePipeline;
@@ -31,6 +32,7 @@ import java.util.Locale;
 import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.Screenshot;
 
 /**
  * Orchestrates cold-path frame captures ({@code SUMMARY} / {@code STAGE_STRIP} / {@code RAW_SLICE})
@@ -182,7 +184,9 @@ public final class ClientCaptureService {
         }
         String oracle = req.has("oracle") ? req.get("oracle").getAsString().toLowerCase(Locale.ROOT) : "golden";
         String name = req.has("name") ? req.get("name").getAsString() : "default";
-        boolean includeHand = req.has("includeHand") && req.get("includeHand").getAsBoolean();
+        boolean includeHand = req.has("includeHand")
+                ? req.get("includeHand").getAsBoolean()
+                : "vanilla".equals(oracle);
         int minFrames = req.has("minSteadyFrames")
                 ? Math.max(1, req.get("minSteadyFrames").getAsInt())
                 : SteadyFrameCoordinator.DEFAULT_MIN_STEADY_FRAMES;
@@ -191,7 +195,7 @@ public final class ClientCaptureService {
         int vvlCheckpoint = vvlTracker.totalErrorCount();
         boolean requireVanillaChunks = "vanilla".equals(oracle);
 
-        return steadyCoordinator.awaitSteadyFrame(minFrames, requireVanillaChunks)
+        return steadyCoordinator.awaitSteadyFrame(minFrames, false)
                 .thenCompose(outcome -> {
                     if (!outcome.ok()) {
                         return CompletableFuture.failedFuture(
@@ -199,7 +203,15 @@ public final class ClientCaptureService {
                     }
                     return coordinator.armCapture(CaptureRequest.summary("compare_" + oracle + "_" + name, includeHand));
                 })
-                .thenApplyAsync(snapshot -> finishCompare(oracle, name, includeHand, snapshot, vvlCheckpoint))
+                .thenCompose(snapshot -> {
+                    if (!"vanilla".equals(oracle)) {
+                        return CompletableFuture.supplyAsync(
+                                () -> finishCompare(oracle, name, includeHand, snapshot, null, vvlCheckpoint));
+                    }
+                    return captureLiveVanillaColorReferenceAsync(minFrames)
+                            .thenApplyAsync(vanillaRefImg ->
+                                    finishCompare(oracle, name, includeHand, snapshot, vanillaRefImg, vvlCheckpoint));
+                })
                 .exceptionally(ex -> errorJson("COMPARE_FAILED", unwrapMessage(ex)));
     }
 
@@ -231,8 +243,93 @@ public final class ClientCaptureService {
         }
     }
 
+    private CompletableFuture<BufferedImage> captureLiveVanillaColorReferenceAsync(int minFrames) {
+        Minecraft mc = safeMinecraft();
+        if (mc == null || mc.gameRenderer == null || mc.gameRenderer.mainRenderTarget() == null) {
+            return CompletableFuture.completedFuture(null);
+        }
+        DebugViewMode prevMode = controlController.viewMode();
+        CompletableFuture<Void> switched = new CompletableFuture<>();
+        mc.execute(() -> {
+            try {
+                if (prevMode != DebugViewMode.OFF) {
+                    controlController.setViewMode(DebugViewMode.OFF);
+                }
+                steadyCoordinator.markWorldMutated();
+                switched.complete(null);
+            } catch (Throwable t) {
+                switched.completeExceptionally(t);
+            }
+        });
+        return switched
+                .thenCompose(_ -> steadyCoordinator.awaitSteadyFrame(Math.max(3, minFrames), true))
+                .thenCompose(outcome -> {
+                    CompletableFuture<BufferedImage> imgFuture = new CompletableFuture<>();
+                    mc.execute(() -> {
+                        try {
+                            RenderTarget target = mc.gameRenderer.mainRenderTarget();
+                            if (target == null) {
+                                restoreMode(prevMode);
+                                imgFuture.complete(null);
+                                return;
+                            }
+                            Screenshot.takeScreenshot(target, nativeImage -> {
+                                try (nativeImage) {
+                                    imgFuture.complete(nativeImageToBufferedImage(nativeImage));
+                                } catch (Throwable t) {
+                                    imgFuture.completeExceptionally(t);
+                                } finally {
+                                    mc.execute(() -> restoreMode(prevMode));
+                                }
+                            });
+                        } catch (Throwable t) {
+                            restoreMode(prevMode);
+                            imgFuture.completeExceptionally(t);
+                        }
+                    });
+                    return imgFuture;
+                })
+                .whenComplete((_, err) -> {
+                    if (err != null) {
+                        mc.execute(() -> restoreMode(prevMode));
+                    }
+                });
+    }
+
+    private void restoreMode(DebugViewMode prevMode) {
+        if (controlController.viewMode() != prevMode) {
+            controlController.setViewMode(prevMode);
+            steadyCoordinator.markWorldMutated();
+        }
+    }
+
+    private static BufferedImage nativeImageToBufferedImage(NativeImage img) {
+        int w = img.getWidth();
+        int h = img.getHeight();
+        BufferedImage out = new BufferedImage(w, h, BufferedImage.TYPE_INT_ARGB);
+        for (int y = 0; y < h; y++) {
+            for (int x = 0; x < w; x++) {
+                out.setRGB(x, y, img.getPixel(x, y));
+            }
+        }
+        return out;
+    }
+
+    private static Minecraft safeMinecraft() {
+        try {
+            return Minecraft.getInstance();
+        } catch (Throwable _) {
+            return null;
+        }
+    }
+
     private String finishCompare(
-            String oracle, String name, boolean includeHand, CaptureSnapshot candidateSnap, int vvlCheckpoint) {
+            String oracle,
+            String name,
+            boolean includeHand,
+            CaptureSnapshot candidateSnap,
+            BufferedImage liveVanillaColor,
+            int vvlCheckpoint) {
         try {
             CaptureStage stage = (includeHand && candidateSnap.stageColor(CaptureStage.AFTER_HAND) != null)
                     ? CaptureStage.AFTER_HAND
@@ -277,9 +374,12 @@ public final class ClientCaptureService {
                 VanillaDepthTransferBridge.DepthTransferAvailability probe = probeLiveVanillaDepth();
                 refLabel = "Vanilla";
                 depthFallbackReason = probe.available() ? "" : probe.fallbackReason();
-                // Use Seed-stage Vanilla color/depth when captured, else fall back cleanly to saved vanilla golden
                 byte[] seedColorBytes = candidateSnap.stageColor(CaptureStage.AFTER_SEED);
-                if (seedColorBytes != null && probe.available()) {
+                if (liveVanillaColor != null) {
+                    refColor = liveVanillaColor;
+                    refDepth = null;
+                    depthFallbackReason = "Live pure-Vanilla color reference captured via Screenshot.takeScreenshot (OFF mode)";
+                } else if (seedColorBytes != null && probe.available()) {
                     refColor = PassArtifactDecoder.decodeColorImage(
                             seedColorBytes, candidateSnap.width(), candidateSnap.height(), candidateSnap.colorPrecision());
                     refDepth = decodeFloatArrayTopLeft(
@@ -289,8 +389,8 @@ public final class ClientCaptureService {
                     GoldenBaselineStore.GoldenBaseline vanillaRef = goldenStore.load("vanilla_" + name);
                     if (vanillaRef == null) {
                         return errorJson("VANILLA_REFERENCE_UNAVAILABLE",
-                                "Vanilla comparison requires SEED_VANILLA_SOLID capture or saved vanilla_" + name
-                                        + " reference (" + depthFallbackReason + ")");
+                                "Vanilla comparison requires live Minecraft RenderTarget, SEED_VANILLA_SOLID, or saved vanilla_"
+                                        + name + " reference (" + depthFallbackReason + ")");
                     }
                     refColor = vanillaRef.color();
                     refDepth = probe.available() ? vanillaRef.depth() : null;

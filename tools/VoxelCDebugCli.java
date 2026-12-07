@@ -155,6 +155,12 @@ public final class VoxelCDebugCli {
             try {
                 HttpResponse<String> st = get(http, probePort, "/api/automation/status", 5);
                 String body = st.body() == null ? "" : st.body();
+                if (st.statusCode() == 200 && (body.contains("\"windowIconified\":true")
+                        || (body.contains("\"worldLoaded\":true") && body.contains("\"viewportWidth\":0")))) {
+                    err.println("[WINDOW_ICONIFIED] Client window is minimized (viewport 0x0, Vulkan swapchain paused). "
+                            + "Restore/unminimize the [VoxelC Automation] window or run 'restart' to resume rendering.");
+                    return 4;
+                }
                 if (st.statusCode() == 200
                         && body.contains("\"worldLoaded\":true")
                         && body.contains("\"ready\":true")
@@ -481,7 +487,8 @@ public final class VoxelCDebugCli {
                   scenario [list | <presetId>]           List or apply multi-scenario preset (underwater/biome/dim/weather)
                   cmd <minecraft command...>             Execute server-authoritative command in singleplayer
                   testbench [build | teardown | status]  Build or teardown the 5-station deterministic render testbench
-                  compare [--baseline vanilla|golden]    Run dual-baseline visual/depth diff (2x2 + 8x crops)
+                  compare [--baseline vanilla|golden|save-golden] [--label L]
+                                                         Run live Vanilla or Golden diff (2x2 + 8x crops) or save golden baseline
                   capture [--tier summary|stage_strip|raw_slice] [--label L] [--hand]
                                                          Run cold-path N+3 pass capture
                   xray <x> <y> [--viewport WxH]          Zero-intrusion pixel X-ray + CPU raycast + causal trace

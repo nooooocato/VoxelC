@@ -109,6 +109,14 @@ final class ColdPathCaptureGpuSmokeTest {
                 assertNotNull(snap.visBufferBytes());
                 assertNotNull(snap.hiZMipBytes());
                 assertTrue(snap.phase1Buffers().containsKey(EngineGraphResource.SETUP_COUNT_BUF));
+                assertTrue(snap.handBuffers().containsKey(EngineGraphResource.SETUP_COUNT_BUF),
+                        "Hand sub-frame counters must be captured in handBuffers");
+                assertTrue(snap.handBuffers().containsKey(EngineGraphResource.TILE_TOTAL_COUNTS),
+                        "Hand sub-frame tile counts must be captured in handBuffers");
+                assertTrue(snap.handSubPassTimingsMs().containsKey("hand_clear"),
+                        "Hand sub-pass GPU timestamps must include hand_clear: " + snap.handSubPassTimingsMs());
+                assertTrue(snap.handSubPassTimingsMs().containsKey("hand_tile_scatter"),
+                        "Hand sub-pass GPU timestamps must include hand_tile_scatter: " + snap.handSubPassTimingsMs());
 
                 CaptureDirectoryManager dirMgr = new CaptureDirectoryManager(tempDir, 5);
                 PassArtifactDecoder.ArtifactManifest manifest =
@@ -116,6 +124,9 @@ final class ColdPathCaptureGpuSmokeTest {
                 assertTrue(Files.isRegularFile(manifest.outputDir().resolve("vis_prim.png")));
                 assertTrue(Files.isRegularFile(manifest.outputDir().resolve("hiz_mips.png")));
                 assertTrue(Files.isRegularFile(manifest.outputDir().resolve("counters.json")));
+                String countersJson = Files.readString(manifest.outputDir().resolve("counters.json"));
+                assertTrue(countersJson.contains("\"hand\""), countersJson);
+                assertTrue(countersJson.contains("\"handSubPassTimingsMs\""), countersJson);
                 coordinator.pollCompleted(7L);
             }
 

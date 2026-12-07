@@ -52,6 +52,7 @@ final class VoxelCDebugCliScriptTest {
 
         Map<String, String> recordedActions = new ConcurrentHashMap<>();
         boolean[] injectVvlError = {false};
+        boolean[] iconified = {false};
 
         AutomationHostBridge prev = DiagnosticsSpi.automationHostBridge();
         DiagnosticsSpi.registerAutomationHost(new AutomationHostBridge() {
@@ -62,7 +63,12 @@ final class VoxelCDebugCliScriptTest {
 
             @Override
             public String statusJson() {
-                return "{\"ok\":true,\"ready\":true,\"worldLoaded\":true,\"viewportWidth\":1280,\"viewportHeight\":720,"
+                if (iconified[0]) {
+                    return "{\"ok\":true,\"ready\":false,\"worldLoaded\":true,\"windowIconified\":true,"
+                            + "\"viewportWidth\":0,\"viewportHeight\":0,\"vvlErrorCount\":0}";
+                }
+                return "{\"ok\":true,\"ready\":true,\"worldLoaded\":true,\"windowIconified\":false,"
+                        + "\"viewportWidth\":1280,\"viewportHeight\":720,"
                         + "\"vvlErrorCount\":" + (injectVvlError[0] ? 1 : 0) + "}";
             }
 
@@ -159,6 +165,17 @@ final class VoxelCDebugCliScriptTest {
             injectVvlError[0] = true;
             RunOut vvlFail = invoke(runMethod, new String[]{"--instance-file", instanceFile.toString(), "reload"});
             assertNotEquals(0, vvlFail.exitCode(), "CLI must fail non-zero when newVvlErrors is non-empty");
+
+            // Minimized / iconified window must fail fast in wait-ready instead of spinning until timeout
+            injectVvlError[0] = false;
+            iconified[0] = true;
+            long t0 = System.nanoTime();
+            RunOut iconFail = invoke(runMethod, new String[]{
+                    "--instance-file", instanceFile.toString(), "wait-ready", "--timeout-sec", "30"});
+            long elapsedMs = (System.nanoTime() - t0) / 1_000_000L;
+            assertEquals(4, iconFail.exitCode(), "Iconified wait-ready must fail fast with exit code 4");
+            assertTrue(iconFail.stderr().contains("[WINDOW_ICONIFIED]"), "Expected [WINDOW_ICONIFIED] hint: " + iconFail.stderr());
+            assertTrue(elapsedMs < 5_000L, "Iconified wait-ready must fail fast, took " + elapsedMs + "ms");
         } finally {
             DiagnosticsSpi.registerAutomationHost(prev);
         }

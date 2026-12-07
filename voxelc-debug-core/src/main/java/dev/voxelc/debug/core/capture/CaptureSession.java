@@ -24,6 +24,7 @@ public final class CaptureSession {
     private final Map<CaptureStage, RecordedSlice> stageDepths = new EnumMap<>(CaptureStage.class);
     private final Map<EngineGraphResource, RecordedSlice> phase1Buffers = new EnumMap<>(EngineGraphResource.class);
     private final Map<EngineGraphResource, RecordedSlice> phase2Buffers = new EnumMap<>(EngineGraphResource.class);
+    private final Map<EngineGraphResource, RecordedSlice> handBuffers = new EnumMap<>(EngineGraphResource.class);
     private final Map<String, RecordedSlice> extraSlices = new LinkedHashMap<>();
 
     private long captureFrameIndex = -1L;
@@ -115,6 +116,11 @@ public final class CaptureSession {
         return acquireOrReuse(phase2Buffers, res, byteSize, pool);
     }
 
+    CaptureStagingPool.StagingBuffer acquireHandBufferStaging(
+            EngineGraphResource res, long byteSize, CaptureStagingPool pool) {
+        return acquireOrReuse(handBuffers, res, byteSize, pool);
+    }
+
     CaptureStagingPool.StagingBuffer acquireVisBufferStaging(long byteSize, CaptureStagingPool pool) {
         int len = Math.toIntExact(byteSize);
         if (visBufferSlice == null) {
@@ -149,11 +155,16 @@ public final class CaptureSession {
         return buf;
     }
 
+    CaptureSnapshot completeAndRetire(CaptureStagingPool pool, long currentFrameIndex) {
+        return completeAndRetire(pool, currentFrameIndex, Map.of());
+    }
+
     /**
      * Reads back all recorded staging buffers into an immutable {@link CaptureSnapshot}, completes
      * the session future, and retires all staging buffers into {@code pool}.
      */
-    CaptureSnapshot completeAndRetire(CaptureStagingPool pool, long currentFrameIndex) {
+    CaptureSnapshot completeAndRetire(
+            CaptureStagingPool pool, long currentFrameIndex, Map<String, Double> handSubPassTimingsMs) {
         if (completed) {
             return future.getNow(null);
         }
@@ -163,6 +174,7 @@ public final class CaptureSession {
             Map<CaptureStage, byte[]> depths = extractMap(stageDepths, pool, currentFrameIndex);
             Map<EngineGraphResource, byte[]> p1 = extractMap(phase1Buffers, pool, currentFrameIndex);
             Map<EngineGraphResource, byte[]> p2 = extractMap(phase2Buffers, pool, currentFrameIndex);
+            Map<EngineGraphResource, byte[]> hand = extractMap(handBuffers, pool, currentFrameIndex);
             byte[] visBytes = extractAndRetire(visBufferSlice, pool, currentFrameIndex);
             visBufferSlice = null;
             byte[] hiZBytes = extractAndRetire(hiZSlice, pool, currentFrameIndex);
@@ -187,6 +199,8 @@ public final class CaptureSession {
                     hiZBytes,
                     p1,
                     p2,
+                    hand,
+                    handSubPassTimingsMs,
                     request.rawSlicePassId(),
                     request.rawSliceResource(),
                     request.rawSliceByteOffset(),
@@ -216,6 +230,7 @@ public final class CaptureSession {
         retireMap(stageDepths, pool, currentFrameIndex);
         retireMap(phase1Buffers, pool, currentFrameIndex);
         retireMap(phase2Buffers, pool, currentFrameIndex);
+        retireMap(handBuffers, pool, currentFrameIndex);
         retireMap(extraSlices, pool, currentFrameIndex);
         if (visBufferSlice != null) {
             pool.retire(visBufferSlice.staging(), currentFrameIndex);

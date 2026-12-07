@@ -29,6 +29,7 @@ public final class FrameCaptureCoordinator implements AutoCloseable {
     private final FrameCaptureCommandSink captureSink;
     private final FrameCaptureCommandSink.VulkanCopyRecorder vulkanCopyRecorder =
             new FrameCaptureCommandSink.VulkanCopyRecorder();
+    private final HandSubPassTimestampRecorder handTimestampRecorder = new HandSubPassTimestampRecorder();
     private final int completionDelayFrames;
     private final ArrayDeque<CaptureSession> armedQueue = new ArrayDeque<>();
     private final List<CaptureSession> inFlightSessions = new ArrayList<>();
@@ -96,7 +97,7 @@ public final class FrameCaptureCoordinator implements AutoCloseable {
                     if (activeFrameSession == session) {
                         activeFrameSession = null;
                     }
-                    session.completeAndRetire(stagingPool, currentFrameIndex);
+                    session.completeAndRetire(stagingPool, currentFrameIndex, handTimestampRecorder.readTimingsMs());
                 } else {
                     i++;
                 }
@@ -121,7 +122,8 @@ public final class FrameCaptureCoordinator implements AutoCloseable {
             return;
         }
         session.bindFrame(frameIndex, sizing.width(), sizing.height(), target.colorPrecision(), sizing.hiZMipCount());
-        vulkanCopyRecorder.bind(cmd);
+        handTimestampRecorder.beginHandFrame(cmd);
+        vulkanCopyRecorder.bind(cmd, handTimestampRecorder);
         captureSink.bind(session, sizing, target, vulkanCopyRecorder);
         activeFrameSession = session;
         runtime.setPassBoundaryCaptureHook(captureSink);
@@ -150,7 +152,8 @@ public final class FrameCaptureCoordinator implements AutoCloseable {
         if (session == null || !session.isBoundToFrame(frameIndex) || !session.request().includeHand()) {
             return;
         }
-        vulkanCopyRecorder.bind(cmd);
+        handTimestampRecorder.beginHandFrame(cmd);
+        vulkanCopyRecorder.bind(cmd, handTimestampRecorder);
         captureSink.bind(session, sizing, target, vulkanCopyRecorder);
         runtime.setPassBoundaryCaptureHook(captureSink);
     }
@@ -266,6 +269,7 @@ public final class FrameCaptureCoordinator implements AutoCloseable {
         activeFrameSession = null;
         hasArmed = false;
         hasInFlight = false;
+        handTimestampRecorder.close();
         stagingPool.close();
     }
 }

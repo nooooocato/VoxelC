@@ -41,21 +41,23 @@ $env:PATH = "$env:JAVA_HOME\bin;$env:PATH"
    java tools/VoxelCDebugCli.java scenario list
    java tools/VoxelCDebugCli.java scenario underwater_ocean
    ```
-   - Built-in presets: `overworld_noon`, `overworld_midnight`, `underwater_ocean`, `swamp_tint`, `snowy_rain`, `thunderstorm`, `nether_fog`, `end_void`.
+   - Built-in presets (`ScenarioPresetCatalog`): `overworld_noon`, `overworld_sunset_rain`, `overworld_midnight_thunder`, `underwater_ocean`, `swamp_tint`, `snowy_taiga`, `nether_fog`, `end_sky`.
    - Switching presets automatically cleans up prior fluid immersion pockets & status effects; `rollback` restores every dimension, block, biome, dayTime, weather, and player state losslessly.
 
 5. **Run Dual-Baseline Visual Diff (`2x2` + `8x` zoomed anomaly crops)**:
    ```powershell
    java tools/VoxelCDebugCli.java compare --baseline vanilla --label check_vanilla
-   java tools/VoxelCDebugCli.java compare --baseline golden  --label check_golden
+   java tools/VoxelCDebugCli.java compare --baseline save-golden --label scene_ref
+   java tools/VoxelCDebugCli.java compare --baseline golden  --label scene_ref
    ```
+   - `vanilla` automatically captures a live pure-Vanilla reference frame (`DebugViewMode.OFF` + `Screenshot.takeScreenshot`) and restores VoxelC mode; `save-golden` / `golden` save and compare against named golden baselines.
    - Outputs under `build/reports/agent-captures/<timestamp>_<label>/` (`compare_2x2.png`, `crop_0_8x.png`, `diff_report.json`).
 
-6. **Inspect intermediate GPU stages (Cold-Path N+3 Capture)**:
+6. **Inspect intermediate GPU stages & Hand sub-frame breakdown (Cold-Path N+3 Capture)**:
    ```powershell
    java tools/VoxelCDebugCli.java capture --tier stage_strip --label stage_check --hand
    ```
-   - Tiers: `summary` (counters only), `stage_strip` (`1_after_seed`..`4_after_translucent` + `5_after_hand` + `vis_prim.png` + `vis_depth.png` + `hiz_mips.png`), `raw_slice`.
+   - Tiers: `summary` (counters only), `stage_strip` (top-left oriented `1_after_seed`..`4_after_translucent` + `5_after_hand` + `vis_prim.png` + `vis_depth.png` + `hiz_mips.png` + `counters.json` including `phase1`, `phase2`, `hand` counters/activeTiles/indirectArgs, and per-pass `handSubPassTimingsMs`), `raw_slice`.
 
 7. **Pinpoint pixel root cause via Zero-Intrusion Pixel X-Ray**:
    ```powershell
@@ -97,7 +99,7 @@ $env:PATH = "$env:JAVA_HOME\bin;$env:PATH"
 | `scenario [list \| <id>]` | `POST /api/automation/scenario` | List/apply 8 environment presets |
 | `cmd <mc command>` | `POST /api/automation/command` | Singleplayer level-4 server command |
 | `testbench [build\|teardown]` | `POST /api/automation/testbench` | 5-station deterministic render testbench |
-| `compare --baseline vanilla\|golden` | `POST /api/capture/run` | Dual-baseline PSNR/MAE + `2x2` + `8x` crops |
+| `compare --baseline vanilla\|golden\|save-golden` | `POST /api/capture/run` | Live Vanilla / Golden PSNR/MAE + `2x2` + `8x` crops |
 | `capture --tier stage_strip` | `POST /api/capture/run` | Cold-path N+3 pass artifacts & counters |
 | `xray <x> <y> --viewport WxH` | `POST /api/inspect/pixel` | Full GPU+CPU pixel X-ray & causal trace |
 | `trace <list\|start\|stop\|play\|step>` | `POST /api/automation/traces` | Tick-level record/replay/single-step |

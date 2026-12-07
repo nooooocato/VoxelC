@@ -396,6 +396,7 @@ public final class ClientAutomationController implements AutomationHostBridge, A
             vvlTracker.attachDebugMessengerIfSupported(vkDevice);
         }
         FrameContext ctx = framePipeline.frameContext();
+        int effectiveTerrainPending = controlController.viewMode().isEnabled() ? terrainPendingCount() : 0;
         steadyCoordinator.onWorldFrameCompleted(new SteadyFrameCoordinator.FrameConvergenceSample(
                 framePipeline.frameIndex(),
                 mc == null || mc.level != null,
@@ -403,7 +404,7 @@ public final class ClientAutomationController implements AutomationHostBridge, A
                 ctx.windowIconified(),
                 framePipeline.pipelineState(),
                 shaderManager.isReloadInFlight() || shaderManager.pendingShaderReload(),
-                terrainPendingCount(),
+                effectiveTerrainPending,
                 vanillaChunksCompiling(mc),
                 uploadedThisFrame));
     }

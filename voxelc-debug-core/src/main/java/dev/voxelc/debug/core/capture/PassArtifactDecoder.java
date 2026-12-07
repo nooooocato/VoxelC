@@ -270,8 +270,31 @@ public final class PassArtifactDecoder {
         sb.append(",\n");
         sb.append("  \"phase2\": ");
         appendPhaseStatsJson(sb, snap.phase2Buffers(), tilesX);
+        sb.append(",\n");
+        sb.append("  \"hand\": ");
+        appendPhaseStatsJson(sb, snap.handBuffers(), tilesX);
+        sb.append(",\n");
+        sb.append("  \"handSubPassTimingsMs\": ");
+        appendTimingsMapJson(sb, snap.handSubPassTimingsMs());
         sb.append("\n}\n");
         return sb.toString();
+    }
+
+    private static void appendTimingsMapJson(StringBuilder sb, Map<String, Double> timings) {
+        if (timings == null || timings.isEmpty()) {
+            sb.append("null");
+            return;
+        }
+        sb.append("{\n");
+        int i = 0;
+        for (Map.Entry<String, Double> e : timings.entrySet()) {
+            if (i++ > 0) {
+                sb.append(",\n");
+            }
+            sb.append("    ").append(jsonString(e.getKey())).append(": ")
+                    .append(String.format(Locale.ROOT, "%.4f", e.getValue()));
+        }
+        sb.append("\n  }");
     }
 
     private static void appendPhaseStatsJson(

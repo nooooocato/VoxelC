@@ -45,18 +45,36 @@ public final class FrameCaptureCommandSink implements PassBoundaryCaptureHook {
                 int bytesPerTexel,
                 int aspectMask
         );
+
+        /** Optional cold-path hook for per-pass Hand sub-frame hardware timestamps. */
+        default void onHandPassBoundary(String passId, boolean begin) {
+        }
     }
 
     /** Production LWJGL Vulkan {@link CopyRecorder} issuing {@code vkCmdCopyBuffer} / {@code vkCmdCopyImageToBuffer}. */
     public static final class VulkanCopyRecorder implements CopyRecorder {
         private VkCommandBuffer cmd;
+        private HandSubPassTimestampRecorder handTimestamps;
 
         public void bind(VkCommandBuffer cmd) {
+            bind(cmd, null);
+        }
+
+        void bind(VkCommandBuffer cmd, HandSubPassTimestampRecorder handTimestamps) {
             this.cmd = Objects.requireNonNull(cmd, "cmd");
+            this.handTimestamps = handTimestamps;
         }
 
         public void unbind() {
             this.cmd = null;
+            this.handTimestamps = null;
+        }
+
+        @Override
+        public void onHandPassBoundary(String passId, boolean begin) {
+            if (handTimestamps != null) {
+                handTimestamps.onHandPassBoundary(cmd, passId, begin);
+            }
         }
 
         @Override
@@ -161,9 +179,16 @@ public final class FrameCaptureCommandSink implements PassBoundaryCaptureHook {
         }
 
         if (isHand) {
-            if (req.includeHand() && begin && "present_transition".equals(passId)) {
+            if (!req.includeHand()) {
+                return;
+            }
+            copyRecorder.onHandPassBoundary(passId, begin);
+            if (!begin && "hand_tile_scatter".equals(passId)) {
+                captureHandBuffers(PHASE_COUNTER_BUFFERS, tracker, sink);
+            } else if (begin && "present_transition".equals(passId)) {
                 session.markHandCaptured();
                 captureColorAndDepthStage(CaptureStage.AFTER_HAND, tracker, sink);
+                captureHandBuffers(new EngineGraphResource[]{EngineGraphResource.DIAG_COUNTERS}, tracker, sink);
             }
             return;
         }
@@ -247,6 +272,24 @@ public final class FrameCaptureCommandSink implements PassBoundaryCaptureHook {
             CaptureStagingPool.StagingBuffer staging = isPhase1
                     ? session.acquirePhase1BufferStaging(res, byteSize, stagingPool)
                     : session.acquirePhase2BufferStaging(res, byteSize, stagingPool);
+            tracker.emitBufferReadbackPreBarrier(sink, handles, res);
+            copyRecorder.copyBuffer(srcHandle, 0L, staging.bufferHandle(), 0L, byteSize);
+        }
+    }
+
+    private void captureHandBuffers(
+            EngineGraphResource[] resources,
+            RuntimeResourceStateTracker tracker,
+            RenderGraphCommandSink sink
+    ) {
+        RuntimeResourceStateTracker.ResourceHandleTable handles = sink.handleTable();
+        for (EngineGraphResource res : resources) {
+            long byteSize = res.computeByteSize(sizing);
+            long srcHandle = handles.handle(res.ordinal());
+            if (byteSize <= 0L || srcHandle == 0L) {
+                continue;
+            }
+            CaptureStagingPool.StagingBuffer staging = session.acquireHandBufferStaging(res, byteSize, stagingPool);
             tracker.emitBufferReadbackPreBarrier(sink, handles, res);
             copyRecorder.copyBuffer(srcHandle, 0L, staging.bufferHandle(), 0L, byteSize);
         }

@@ -111,13 +111,17 @@ public final class VoxelCClientCommands {
                                             : "VoxelC automation unavailable");
                                 })))
                         .then(ClientCommands.literal("scenario")
-                                .then(ClientCommands.literal("list").executes(ctx -> reply(
+                                .executes(ctx -> reply(
                                         ctx.getSource(),
-                                        "Scenarios: " + ScenarioPresetCatalog.listIds())))
+                                        "Scenarios: " + ScenarioPresetCatalog.listIds()))
                                 .then(ClientCommands.argument("preset", StringArgumentType.word())
                                         .executes(ctx -> {
-                                            ClientAutomationController ctrl = controllerSupplier.get();
                                             String preset = StringArgumentType.getString(ctx, "preset");
+                                            if ("list".equalsIgnoreCase(preset)) {
+                                                return reply(ctx.getSource(),
+                                                        "Scenarios: " + ScenarioPresetCatalog.listIds());
+                                            }
+                                            ClientAutomationController ctrl = controllerSupplier.get();
                                             return reply(ctx.getSource(), ctrl != null
                                                     ? ctrl.applyScenarioPreset(preset)
                                                     : "VoxelC automation unavailable");

@@ -29,6 +29,8 @@ public final class CaptureSnapshot {
     private final byte[] hiZMipBytes;
     private final Map<EngineGraphResource, byte[]> phase1Buffers;
     private final Map<EngineGraphResource, byte[]> phase2Buffers;
+    private final Map<EngineGraphResource, byte[]> handBuffers;
+    private final Map<String, Double> handSubPassTimingsMs;
     private final String rawSlicePassId;
     private final EngineGraphResource rawSliceResource;
     private final long rawSliceByteOffset;
@@ -58,7 +60,8 @@ public final class CaptureSnapshot {
     ) {
         this(label, preset, captureFrameIndex, width, height, colorPrecision, hiZMipCount,
                 phase2Executed, handCaptured, stageColors, stageDepths, visBufferBytes, hiZMipBytes,
-                phase1Buffers, phase2Buffers, rawSlicePassId, rawSliceResource, rawSliceByteOffset,
+                phase1Buffers, phase2Buffers, Map.of(), Map.of(),
+                rawSlicePassId, rawSliceResource, rawSliceByteOffset,
                 rawSliceBytes, Map.of());
     }
 
@@ -84,6 +87,37 @@ public final class CaptureSnapshot {
             byte[] rawSliceBytes,
             Map<String, byte[]> extraSlices
     ) {
+        this(label, preset, captureFrameIndex, width, height, colorPrecision, hiZMipCount,
+                phase2Executed, handCaptured, stageColors, stageDepths, visBufferBytes, hiZMipBytes,
+                phase1Buffers, phase2Buffers, Map.of(), Map.of(),
+                rawSlicePassId, rawSliceResource, rawSliceByteOffset,
+                rawSliceBytes, extraSlices);
+    }
+
+    public CaptureSnapshot(
+            String label,
+            CapturePreset preset,
+            long captureFrameIndex,
+            int width,
+            int height,
+            ComputeOutputTarget.ColorPrecision colorPrecision,
+            int hiZMipCount,
+            boolean phase2Executed,
+            boolean handCaptured,
+            Map<CaptureStage, byte[]> stageColors,
+            Map<CaptureStage, byte[]> stageDepths,
+            byte[] visBufferBytes,
+            byte[] hiZMipBytes,
+            Map<EngineGraphResource, byte[]> phase1Buffers,
+            Map<EngineGraphResource, byte[]> phase2Buffers,
+            Map<EngineGraphResource, byte[]> handBuffers,
+            Map<String, Double> handSubPassTimingsMs,
+            String rawSlicePassId,
+            EngineGraphResource rawSliceResource,
+            long rawSliceByteOffset,
+            byte[] rawSliceBytes,
+            Map<String, byte[]> extraSlices
+    ) {
         this.label = Objects.requireNonNull(label, "label");
         this.preset = Objects.requireNonNull(preset, "preset");
         this.captureFrameIndex = captureFrameIndex;
@@ -99,6 +133,10 @@ public final class CaptureSnapshot {
         this.hiZMipBytes = hiZMipBytes;
         this.phase1Buffers = copyResourceMap(phase1Buffers);
         this.phase2Buffers = copyResourceMap(phase2Buffers);
+        this.handBuffers = copyResourceMap(handBuffers);
+        this.handSubPassTimingsMs = (handSubPassTimingsMs == null || handSubPassTimingsMs.isEmpty())
+                ? Collections.emptyMap()
+                : Collections.unmodifiableMap(new LinkedHashMap<>(handSubPassTimingsMs));
         this.rawSlicePassId = rawSlicePassId;
         this.rawSliceResource = rawSliceResource;
         this.rawSliceByteOffset = rawSliceByteOffset;
@@ -174,6 +212,14 @@ public final class CaptureSnapshot {
 
     public Map<EngineGraphResource, byte[]> phase2Buffers() {
         return phase2Buffers;
+    }
+
+    public Map<EngineGraphResource, byte[]> handBuffers() {
+        return handBuffers;
+    }
+
+    public Map<String, Double> handSubPassTimingsMs() {
+        return handSubPassTimingsMs;
     }
 
     public String rawSlicePassId() {

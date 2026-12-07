@@ -48,6 +48,20 @@ export function initDebugHarness() {
           `scenario:${scenarioSel.value}`);
     });
   }
+  const viewBtn = document.getElementById('harness-export-views-btn');
+  const viewSel = document.getElementById('harness-view-select');
+  if (viewBtn && viewSel) {
+    viewBtn.addEventListener('click', () => {
+      postHarnessAction('/api/capture/run', {mode: 'views', view: viewSel.value, label: `webui_${viewSel.value}`},
+          `views:${viewSel.value}`);
+    });
+  }
+  const profBtn = document.getElementById('harness-profile-passes-btn');
+  if (profBtn) {
+    profBtn.addEventListener('click', () => {
+      postHarnessAction('/api/capture/run', {mode: 'profile-passes', includeHand: true}, 'profile-passes');
+    });
+  }
   const tbBtn = document.getElementById('harness-testbench-btn');
   if (tbBtn) {
     tbBtn.addEventListener('click', () => {

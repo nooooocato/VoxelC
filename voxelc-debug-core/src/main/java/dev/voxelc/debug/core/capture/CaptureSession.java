@@ -156,7 +156,7 @@ public final class CaptureSession {
     }
 
     CaptureSnapshot completeAndRetire(CaptureStagingPool pool, long currentFrameIndex) {
-        return completeAndRetire(pool, currentFrameIndex, Map.of());
+        return completeAndRetire(pool, currentFrameIndex, Map.of(), Map.of());
     }
 
     /**
@@ -164,7 +164,10 @@ public final class CaptureSession {
      * the session future, and retires all staging buffers into {@code pool}.
      */
     CaptureSnapshot completeAndRetire(
-            CaptureStagingPool pool, long currentFrameIndex, Map<String, Double> handSubPassTimingsMs) {
+            CaptureStagingPool pool,
+            long currentFrameIndex,
+            Map<String, Double> worldSubPassTimingsMs,
+            Map<String, Double> handSubPassTimingsMs) {
         if (completed) {
             return future.getNow(null);
         }
@@ -200,6 +203,7 @@ public final class CaptureSession {
                     p1,
                     p2,
                     hand,
+                    worldSubPassTimingsMs,
                     handSubPassTimingsMs,
                     request.rawSlicePassId(),
                     request.rawSliceResource(),

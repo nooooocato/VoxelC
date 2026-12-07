@@ -53,11 +53,16 @@ $env:PATH = "$env:JAVA_HOME\bin;$env:PATH"
    - `vanilla` automatically captures a live pure-Vanilla reference frame (`DebugViewMode.OFF` + `Screenshot.takeScreenshot`) and restores VoxelC mode; `save-golden` / `golden` save and compare against named golden baselines.
    - Outputs under `build/reports/agent-captures/<timestamp>_<label>/` (`compare_2x2.png`, `crop_0_8x.png`, `diff_report.json`).
 
-6. **Inspect intermediate GPU stages & Hand sub-frame breakdown (Cold-Path N+3 Capture)**:
+6. **Inspect intermediate GPU stages, Debug Views & Full Sub-Pass Timings (Cold-Path N+3 Capture)**:
    ```powershell
    java tools/VoxelCDebugCli.java capture --tier stage_strip --label stage_check --hand
+   java tools/VoxelCDebugCli.java capture --view wireframe --label wire_check
+   java tools/VoxelCDebugCli.java capture --view all --label all_views
+   java tools/VoxelCDebugCli.java profile-passes
    ```
-   - Tiers: `summary` (counters only), `stage_strip` (top-left oriented `1_after_seed`..`4_after_translucent` + `5_after_hand` + `vis_prim.png` + `vis_depth.png` + `hiz_mips.png` + `counters.json` including `phase1`, `phase2`, `hand` counters/activeTiles/indirectArgs, and per-pass `handSubPassTimingsMs`), `raw_slice`.
+   - Tiers: `summary` (counters only), `stage_strip` (top-left oriented `1_after_seed`..`4_after_translucent` + `5_after_hand` + `vis_prim.png` + `vis_depth.png` + `vis_stream.png` + `hiz_mips.png` + `counters.json` including `phase1`, `phase2`, `hand` counters/activeTiles/indirectArgs, and full `worldSubPassTimingsMs` + `handSubPassTimingsMs`), `raw_slice`.
+   - `--view <mode|all|m1,m2,...>` temporarily switches `DebugViewMode` (`shaded`, `wireframe`, `normal_material`, `reversed_z_depth`, `tile_heatmap`, `section_boundary`, `uv_ao`, `hiz_pyramid`, `white_ao`), writes top-left `view_<mode>.png` + labeled `views_grid.png`, and restores the original mode.
+   - `profile-passes` captures a lightweight cold-path frame returning exact hardware GPU durations (ms) for every executed World (~26 passes, splitting Opaque vs Cutout raster, Hi-Z Stage A vs B, and all 8 Phase 2 sub-passes) and Hand (10 passes) node.
 
 7. **Pinpoint pixel root cause via Zero-Intrusion Pixel X-Ray**:
    ```powershell
@@ -100,7 +105,9 @@ $env:PATH = "$env:JAVA_HOME\bin;$env:PATH"
 | `cmd <mc command>` | `POST /api/automation/command` | Singleplayer level-4 server command |
 | `testbench [build\|teardown]` | `POST /api/automation/testbench` | 5-station deterministic render testbench |
 | `compare --baseline vanilla\|golden\|save-golden` | `POST /api/capture/run` | Live Vanilla / Golden PSNR/MAE + `2x2` + `8x` crops |
-| `capture --tier stage_strip` | `POST /api/capture/run` | Cold-path N+3 pass artifacts & counters |
+| `capture --tier stage_strip` | `POST /api/capture/run` | Cold-path N+3 pass artifacts (`vis_prim`/`vis_stream`/`hiz`) & counters |
+| `capture --view wireframe\|all` | `POST /api/capture/run` | Export single/multi DebugView PNGs + `views_grid.png` (auto-restores mode) |
+| `profile-passes [--no-hand]` | `POST /api/capture/run` | Full World (~26) + Hand (10) per-pass GPU millisecond breakdown |
 | `xray <x> <y> --viewport WxH` | `POST /api/inspect/pixel` | Full GPU+CPU pixel X-ray & causal trace |
 | `trace <list\|start\|stop\|play\|step>` | `POST /api/automation/traces` | Tick-level record/replay/single-step |
 | `export-repro --mode SCRUBBED_CI` | `POST /api/capture/repro` | Compact remapped `.voxelc-repro` ZIP archive |

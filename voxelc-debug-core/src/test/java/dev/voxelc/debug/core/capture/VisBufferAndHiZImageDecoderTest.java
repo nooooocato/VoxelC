@@ -76,8 +76,9 @@ final class VisBufferAndHiZImageDecoderTest {
             depths.put(stage, depth);
         }
 
-        // Build separate Phase 1 & Phase 2 buffers
-        Map<EngineGraphResource, byte[]> p1 = buildPhaseBuffers(120, 0, 12, 3, 55, new int[]{10, 40, 200, 5});
+        // Build separate Phase 1 & Phase 2 buffers (include bit-31 GENERAL & bit-29 CUTOUT flags on tile counts)
+        Map<EngineGraphResource, byte[]> p1 = buildPhaseBuffers(120, 0, 12, 3, 55,
+                new int[]{10 | 0x80000000, 40 | 0x20000000, 200 | 0x40000000, 5});
         Map<EngineGraphResource, byte[]> p2 = buildPhaseBuffers(185, 120, 4, 1, 20, new int[]{2, 15, 30, 0});
 
         CaptureSnapshot snapshot = new CaptureSnapshot(
@@ -111,6 +112,11 @@ final class VisBufferAndHiZImageDecoderTest {
         int dFar = visDepth.getRGB(2, bottomRow) & 0xFF;
         assertTrue(dNear > dFar, "Closer Reversed-Z (0.8) should be brighter than farther (0.3)");
 
+        BufferedImage visStream = ImageIO.read(tempDir.resolve("vis_stream.png").toFile());
+        assertNotEquals(visStream.getRGB(0, bottomRow), visStream.getRGB(1, bottomRow), "Stream 0 must differ from sky");
+        assertNotEquals(visStream.getRGB(1, bottomRow), visStream.getRGB(2, bottomRow), "Stream 1 must differ from Stream 0");
+        assertNotEquals(visStream.getRGB(2, bottomRow), visStream.getRGB(3, bottomRow), "Stream 2 must differ from Stream 1");
+
         // Verify Hi-Z contact sheet (mip0 GPU row 0 flips to PNG row height-1)
         BufferedImage hiZImg = ImageIO.read(tempDir.resolve("hiz_mips.png").toFile());
         assertTrue(hiZImg.getWidth() >= width);
@@ -131,7 +137,10 @@ final class VisBufferAndHiZImageDecoderTest {
         assertTrue(json.contains("\"occludedSectionCount\": 3"), json);
         assertTrue(json.contains("\"heaviestTiles\""), json);
         assertTrue(json.contains("\"max\": 200"), json);
-        assertTrue(manifest.writtenFiles().size() >= 14);
+        assertTrue(json.contains("\"generalTiles\": 1"), json);
+        assertTrue(json.contains("\"cutoutTiles\": 1"), json);
+        assertTrue(json.contains("\"microTiles\": 1"), json);
+        assertTrue(manifest.writtenFiles().size() >= 15);
     }
 
     @Test
@@ -165,6 +174,28 @@ final class VisBufferAndHiZImageDecoderTest {
         int b = rgb & 0xFF;
         assertTrue(r > g && g > b && b == 0, "HDR RGBA16F GPU row 0 must decode at PNG bottom row with R > G > B == 0");
         assertEquals(0, hdrImg.getRGB(0, 0) & 0x00FFFFFF, "PNG top row must correspond to GPU top row (unpopulated=0)");
+    }
+
+    @Test
+    void compositesPremultipliedHandOverlayOverWorldColor() {
+        BufferedImage world = new BufferedImage(3, 1, BufferedImage.TYPE_INT_ARGB);
+        world.setRGB(0, 0, 0xFF204080); // sky/world
+        world.setRGB(1, 0, 0xFF204080); // covered by opaque hand
+        world.setRGB(2, 0, 0xFF0000C8); // covered by 50% premultiplied red hand
+
+        BufferedImage hand = new BufferedImage(3, 1, BufferedImage.TYPE_INT_ARGB);
+        hand.setRGB(0, 0, 0x00000000); // transparent hand bg -> preserves world
+        hand.setRGB(1, 0, 0xFFA0B0C0); // opaque hand -> replaces world
+        hand.setRGB(2, 0, 0x80640000); // premultiplied (r=100, a=128) over (b=200, a=255)
+
+        BufferedImage out = PassArtifactDecoder.compositePremultipliedOver(world, hand);
+        assertEquals(0xFF204080, out.getRGB(0, 0), "Transparent hand pixel must preserve world");
+        assertEquals(0xFFA0B0C0, out.getRGB(1, 0), "Opaque hand pixel must replace world");
+        int blended = out.getRGB(2, 0);
+        assertEquals(255, (blended >>> 24) & 0xFF);
+        assertEquals(100, (blended >>> 16) & 0xFF);
+        assertEquals(0, (blended >>> 8) & 0xFF);
+        assertEquals(100, blended & 0xFF, "Premultiplied blend must attenuate dst blue by (1 - 128/255)");
     }
 
     private static Map<EngineGraphResource, byte[]> buildPhaseBuffers(

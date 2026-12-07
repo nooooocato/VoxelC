@@ -47,6 +47,7 @@ public final class ClientCaptureService {
     private final VvlErrorTracker vvlTracker;
     private final CaptureDirectoryManager captureDirectoryManager;
     private final GoldenBaselineStore goldenStore;
+    private final ClientDebugViewExporter debugViewExporter;
     private final Path capturesRoot;
     private volatile FrameCaptureCoordinator captureCoordinator;
 
@@ -64,6 +65,9 @@ public final class ClientCaptureService {
         this.capturesRoot = resolveCapturesRoot(base);
         this.captureDirectoryManager = new CaptureDirectoryManager(this.capturesRoot);
         this.goldenStore = new GoldenBaselineStore(base.resolve("voxelc-automation").resolve("goldens"));
+        this.debugViewExporter = new ClientDebugViewExporter(
+                this.controlController, this.steadyCoordinator,
+                this.captureDirectoryManager, this.vvlTracker, () -> this.captureCoordinator);
         this.framePipeline.gpuSession().setFrameLifecycleHook(new GpuFrameLifecycleHook() {
             @Override
             public void onGpuInitialized(VmaVulkanRuntime runtime) {
@@ -131,13 +135,65 @@ public final class ClientCaptureService {
         return captureCoordinator;
     }
 
-    /** Dispatches either a pass capture or a dual-oracle comparison from {@code /api/capture/run}. */
+    /** Dispatches pass capture, DebugView export, sub-pass GPU profiling, or dual-oracle comparison from {@code /api/capture/run}. */
     public CompletableFuture<String> handleCaptureRun(JsonObject req) {
-        String mode = req.has("mode") ? req.get("mode").getAsString() : "capture";
+        String mode = req.has("mode") && !req.get("mode").isJsonNull() ? req.get("mode").getAsString() : "capture";
         if ("compare".equalsIgnoreCase(mode) || req.has("oracle")) {
             return runCompare(req);
         }
+        if ("views".equalsIgnoreCase(mode) || req.has("view") || req.has("views")) {
+            return debugViewExporter.exportViews(req);
+        }
+        if ("profile-passes".equalsIgnoreCase(mode) || "profile_passes".equalsIgnoreCase(mode)) {
+            return runPassProfile(req);
+        }
         return runPassCapture(req);
+    }
+
+    /** Captures a lightweight cold-path frame returning full World + Hand per-pass GPU timestamps (ms). */
+    public CompletableFuture<String> runPassProfile(JsonObject req) {
+        FrameCaptureCoordinator coordinator = this.captureCoordinator;
+        if (coordinator == null) {
+            return CompletableFuture.completedFuture(errorJson("GPU_SESSION_NOT_READY",
+                    "GpuRenderSession is not initialized yet"));
+        }
+        boolean includeHand = !req.has("includeHand") || req.get("includeHand").getAsBoolean();
+        vvlTracker.pollLogFile();
+        int vvlCheckpoint = vvlTracker.totalErrorCount();
+        return coordinator.armCapture(CaptureRequest.summary("profile_passes", includeHand))
+                .thenApplyAsync(snap -> formatPassProfileJson(snap, vvlCheckpoint))
+                .exceptionally(ex -> errorJson("PROFILE_FAILED", unwrapMessage(ex)));
+    }
+
+    private String formatPassProfileJson(CaptureSnapshot snap, int vvlCheckpoint) {
+        vvlTracker.pollLogFile();
+        List<String> newVvl = vvlTracker.errorsSince(vvlCheckpoint);
+        JsonObject out = new JsonObject();
+        out.addProperty("ok", newVvl.isEmpty());
+        out.addProperty("mode", "profile-passes");
+        out.addProperty("captureFrameIndex", snap.captureFrameIndex());
+        out.addProperty("width", snap.width());
+        out.addProperty("height", snap.height());
+        out.addProperty("phase2Executed", snap.phase2Executed());
+        out.addProperty("handCaptured", snap.handCaptured());
+        JsonObject worldObj = new JsonObject();
+        double worldTotal = 0.0;
+        for (var e : snap.worldSubPassTimingsMs().entrySet()) {
+            worldObj.addProperty(e.getKey(), Math.round(e.getValue() * 10_000.0) / 10_000.0);
+            worldTotal += e.getValue();
+        }
+        JsonObject handObj = new JsonObject();
+        double handTotal = 0.0;
+        for (var e : snap.handSubPassTimingsMs().entrySet()) {
+            handObj.addProperty(e.getKey(), Math.round(e.getValue() * 10_000.0) / 10_000.0);
+            handTotal += e.getValue();
+        }
+        out.addProperty("worldTotalMs", Math.round(worldTotal * 10_000.0) / 10_000.0);
+        out.addProperty("handTotalMs", Math.round(handTotal * 10_000.0) / 10_000.0);
+        out.add("worldSubPassTimingsMs", worldObj);
+        out.add("handSubPassTimingsMs", handObj);
+        out.add("newVvlErrors", toJsonArray(newVvl));
+        return out.toString();
     }
 
     /** Executes an async N+3 pass capture and writes decoded PNG/JSON artifacts off the render thread. */
@@ -193,7 +249,6 @@ public final class ClientCaptureService {
 
         vvlTracker.pollLogFile();
         int vvlCheckpoint = vvlTracker.totalErrorCount();
-        boolean requireVanillaChunks = "vanilla".equals(oracle);
 
         return steadyCoordinator.awaitSteadyFrame(minFrames, false)
                 .thenCompose(outcome -> {
@@ -203,10 +258,10 @@ public final class ClientCaptureService {
                     }
                     return coordinator.armCapture(CaptureRequest.summary("compare_" + oracle + "_" + name, includeHand));
                 })
-                .thenCompose(snapshot -> {
+                .thenComposeAsync(snapshot -> {
                     if (!"vanilla".equals(oracle)) {
-                        return CompletableFuture.supplyAsync(
-                                () -> finishCompare(oracle, name, includeHand, snapshot, null, vvlCheckpoint));
+                        return CompletableFuture.completedFuture(
+                                finishCompare(oracle, name, includeHand, snapshot, null, vvlCheckpoint));
                     }
                     return captureLiveVanillaColorReferenceAsync(minFrames)
                             .thenApplyAsync(vanillaRefImg ->
@@ -331,17 +386,15 @@ public final class ClientCaptureService {
             BufferedImage liveVanillaColor,
             int vvlCheckpoint) {
         try {
-            CaptureStage stage = (includeHand && candidateSnap.stageColor(CaptureStage.AFTER_HAND) != null)
-                    ? CaptureStage.AFTER_HAND
-                    : CaptureStage.AFTER_TRANSLUCENT;
-            byte[] candColorBytes = candidateSnap.stageColor(stage);
-            if (candColorBytes == null) {
-                return errorJson("CANDIDATE_IMAGE_MISSING", "Candidate color capture was empty for stage " + stage);
+            BufferedImage candColor = PassArtifactDecoder.decodeCompositedColorImage(candidateSnap, includeHand);
+            if (candColor == null) {
+                return errorJson("CANDIDATE_IMAGE_MISSING", "Candidate color capture was empty");
             }
-            BufferedImage candColor = PassArtifactDecoder.decodeColorImage(
-                    candColorBytes, candidateSnap.width(), candidateSnap.height(), candidateSnap.colorPrecision());
-            float[] candDepth = decodeFloatArrayTopLeft(
-                    candidateSnap.stageDepth(stage), candidateSnap.width(), candidateSnap.height());
+            byte[] depthBytes = candidateSnap.stageDepth(CaptureStage.AFTER_TRANSLUCENT);
+            if (depthBytes == null && includeHand) {
+                depthBytes = candidateSnap.stageDepth(CaptureStage.AFTER_HAND);
+            }
+            float[] candDepth = decodeFloatArrayTopLeft(depthBytes, candidateSnap.width(), candidateSnap.height());
 
             if ("save-golden".equals(oracle) || "save_golden".equals(oracle)) {
                 Path savedDir = goldenStore.save(name, candColor, candDepth);

@@ -14,18 +14,27 @@ import org.lwjgl.vulkan.VkPhysicalDeviceProperties;
 import org.lwjgl.vulkan.VkQueryPoolCreateInfo;
 
 /**
- * Cold-path per-pass Vulkan timestamp query recorder for the 10-pass First-Person Hand sub-graph.
+ * Cold-path per-pass Vulkan hardware timestamp recorder covering ALL executed World (~26 passes,
+ * splitting Opaque vs Cutout raster, Hi-Z Stage A vs B, and all 8 Phase 2 sub-passes) and
+ * First-Person Hand (10 passes) RenderGraph nodes.
  *
- * <p>Allocated lazily only when an armed capture includes the Hand sub-frame ({@code 0 B} / zero
- * GPU queries on the normal hot path) and destroyed cleanly when {@link FrameCaptureCoordinator}
- * closes.
+ * <p>Allocated lazily only during an armed cold-path capture ({@code 0 B} heap allocation and zero
+ * GPU timestamp queries on the normal hot path) and destroyed cleanly on coordinator close.
  */
-final class HandSubPassTimestampRecorder implements AutoCloseable {
+final class CapturePassTimestampRecorder implements AutoCloseable {
 
-    private static final int MAX_PAIRS = 16;
+    private static final int MAX_PAIRS = 64;
     private static final int MAX_QUERIES = MAX_PAIRS * 2;
 
-    private final List<String> recordedPasses = new ArrayList<>(MAX_PAIRS);
+    /** Separated World and Hand per-pass GPU durations in milliseconds. */
+    record PassTimings(Map<String, Double> worldMs, Map<String, Double> handMs) {
+        static final PassTimings EMPTY = new PassTimings(Map.of(), Map.of());
+    }
+
+    private record RecordedPass(String passId, boolean isHand, int slot) {
+    }
+
+    private final List<RecordedPass> recordedPasses = new ArrayList<>(MAX_PAIRS);
     private VkDevice device;
     private long queryPool = VK10.VK_NULL_HANDLE;
     private double timestampPeriodNs = 1.0;
@@ -33,8 +42,8 @@ final class HandSubPassTimestampRecorder implements AutoCloseable {
     private int openSlot = -1;
     private boolean hasRecordedData;
 
-    /** Resets the cold-path query pool at the start of an armed Hand sub-frame. */
-    void beginHandFrame(VkCommandBuffer cmd) {
+    /** Resets the cold-path query pool once at the start of an armed World capture frame. */
+    void beginWorldFrame(VkCommandBuffer cmd) {
         if (cmd == null) {
             return;
         }
@@ -48,9 +57,9 @@ final class HandSubPassTimestampRecorder implements AutoCloseable {
         }
     }
 
-    /** Records begin/end hardware timestamps around every executed {@code hand_*} sub-pass. */
-    void onHandPassBoundary(VkCommandBuffer cmd, String passId, boolean begin) {
-        if (cmd == null || queryPool == VK10.VK_NULL_HANDLE || passId == null || !passId.startsWith("hand_")) {
+    /** Records begin/end hardware timestamps around every real World or Hand RenderGraph pass. */
+    void onPassBoundary(VkCommandBuffer cmd, String passId, boolean begin, boolean isHand) {
+        if (cmd == null || queryPool == VK10.VK_NULL_HANDLE || passId == null || "present_transition".equals(passId)) {
             return;
         }
         if (begin) {
@@ -58,7 +67,7 @@ final class HandSubPassTimestampRecorder implements AutoCloseable {
                 return;
             }
             int slot = recordedPasses.size();
-            recordedPasses.add(passId);
+            recordedPasses.add(new RecordedPass(passId, isHand, slot));
             openPassId = passId;
             openSlot = slot;
             VK10.vkCmdWriteTimestamp(cmd, VK10.VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, queryPool, slot * 2);
@@ -70,10 +79,10 @@ final class HandSubPassTimestampRecorder implements AutoCloseable {
         }
     }
 
-    /** Reads back per-pass hand sub-frame GPU durations in milliseconds once N+3 frames have elapsed. */
-    Map<String, Double> readTimingsMs() {
+    /** Reads back World + Hand per-pass GPU durations in milliseconds once N+3 frames have elapsed. */
+    PassTimings readTimings() {
         if (!hasRecordedData || queryPool == VK10.VK_NULL_HANDLE || device == null || recordedPasses.isEmpty()) {
-            return Map.of();
+            return PassTimings.EMPTY;
         }
         int pairCount = recordedPasses.size();
         int queryCount = pairCount * 2;
@@ -83,16 +92,19 @@ final class HandSubPassTimestampRecorder implements AutoCloseable {
                     device, queryPool, 0, queryCount, buf, Long.BYTES,
                     VK10.VK_QUERY_RESULT_64_BIT | VK10.VK_QUERY_RESULT_WAIT_BIT);
             if (rc != VK10.VK_SUCCESS) {
-                return Map.of();
+                return PassTimings.EMPTY;
             }
-            Map<String, Double> out = new LinkedHashMap<>(pairCount);
-            for (int i = 0; i < pairCount; i++) {
-                long start = buf.get(i * 2);
-                long end = buf.get(i * 2 + 1);
+            Map<String, Double> world = new LinkedHashMap<>();
+            Map<String, Double> hand = new LinkedHashMap<>();
+            for (RecordedPass rp : recordedPasses) {
+                long start = buf.get(rp.slot() * 2);
+                long end = buf.get(rp.slot() * 2 + 1);
                 double ms = end >= start ? ((end - start) * timestampPeriodNs * 1e-6) : 0.0;
-                out.put(recordedPasses.get(i), ms);
+                (rp.isHand() ? hand : world).put(rp.passId(), ms);
             }
-            return Collections.unmodifiableMap(out);
+            return new PassTimings(
+                    world.isEmpty() ? Map.of() : Collections.unmodifiableMap(world),
+                    hand.isEmpty() ? Map.of() : Collections.unmodifiableMap(hand));
         } finally {
             hasRecordedData = false;
         }

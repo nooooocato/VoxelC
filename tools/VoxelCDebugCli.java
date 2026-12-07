@@ -117,6 +117,7 @@ public final class VoxelCDebugCli {
                 case "testbench" -> handleTestbench(http, port, subArgs, out, err);
                 case "compare" -> handleCompare(http, port, subArgs, out, err);
                 case "capture" -> handleCapture(http, port, subArgs, out, err);
+                case "profile-passes" -> handleProfilePasses(http, port, subArgs, out, err);
                 case "xray" -> handleXRay(http, port, subArgs, out, err);
                 case "trace" -> handleTrace(http, port, subArgs, out, err);
                 case "export-repro" -> handleExportRepro(http, port, subArgs, out, err);
@@ -267,12 +268,27 @@ public final class VoxelCDebugCli {
 
     private static int handleCapture(HttpClient http, int port, List<String> args, PrintStream out, PrintStream err)
             throws Exception {
+        String view = parseStrOpt(args, "--view", "");
+        if (!view.isEmpty()) {
+            String label = parseStrOpt(args, "--label", "debug_views");
+            boolean includeHand = args.contains("--hand");
+            String body = "{\"mode\":\"views\",\"view\":" + quote(view)
+                    + ",\"label\":" + quote(label) + ",\"includeHand\":" + includeHand + "}";
+            return postAndCheck(http, port, "/api/capture/run", body, 65, out, err);
+        }
         String tier = parseStrOpt(args, "--tier", "stage_strip");
         String label = parseStrOpt(args, "--label", "cli_capture");
         boolean includeHand = args.contains("--hand");
         String body = "{\"tier\":" + quote(tier) + ",\"label\":" + quote(label)
                 + ",\"includeHand\":" + includeHand + "}";
         return postAndCheck(http, port, "/api/capture/run", body, 65, out, err);
+    }
+
+    private static int handleProfilePasses(
+            HttpClient http, int port, List<String> args, PrintStream out, PrintStream err) throws Exception {
+        boolean includeHand = !args.contains("--no-hand");
+        String body = "{\"mode\":\"profile-passes\",\"includeHand\":" + includeHand + "}";
+        return postAndCheck(http, port, "/api/capture/run", body, 50, out, err);
     }
 
     private static int handleXRay(HttpClient http, int port, List<String> args, PrintStream out, PrintStream err)
@@ -382,7 +398,9 @@ public final class VoxelCDebugCli {
             String json = Files.readString(file, StandardCharsets.UTF_8);
             int port = extractInt(json, "port", -1);
             long pid = extractLong(json, "pid", -1L);
-            long stamp = extractLong(json, "javaBuildStamp", 0L);
+            long stamp = Math.max(
+                    extractLong(json, "javaBuildStamp", 0L),
+                    extractLong(json, "startedAtEpochMs", 0L));
             if (pid > 0 && ProcessHandle.of(pid).map(ProcessHandle::isAlive).orElse(false)) {
                 return new InstanceInfo(port, pid, stamp);
             }
@@ -489,8 +507,9 @@ public final class VoxelCDebugCli {
                   testbench [build | teardown | status]  Build or teardown the 5-station deterministic render testbench
                   compare [--baseline vanilla|golden|save-golden] [--label L]
                                                          Run live Vanilla or Golden diff (2x2 + 8x crops) or save golden baseline
-                  capture [--tier summary|stage_strip|raw_slice] [--label L] [--hand]
-                                                         Run cold-path N+3 pass capture
+                  capture [--tier summary|stage_strip|raw_slice] [--view <mode|all|m1,m2>] [--label L] [--hand]
+                                                         Run cold-path N+3 pass capture or export DebugView PNGs + grid
+                  profile-passes [--no-hand]             Capture full World (~26) + Hand (10) per-pass GPU timings (ms)
                   xray <x> <y> [--viewport WxH]          Zero-intrusion pixel X-ray + CPU raycast + causal trace
                   trace <list|start|stop|play|step> [id] Record, replay, or single-step tick traces
                   export-repro [--label L] [--mode SCRUBBED_CI|LOCAL_EXACT] [--hiz-mode SINGLE_FRAME_HIZ0|TWO_FRAME_WARMUP]

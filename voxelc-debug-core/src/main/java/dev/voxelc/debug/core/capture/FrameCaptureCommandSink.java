@@ -46,34 +46,34 @@ public final class FrameCaptureCommandSink implements PassBoundaryCaptureHook {
                 int aspectMask
         );
 
-        /** Optional cold-path hook for per-pass Hand sub-frame hardware timestamps. */
-        default void onHandPassBoundary(String passId, boolean begin) {
+        /** Optional cold-path hook for per-pass World + Hand hardware GPU timestamps. */
+        default void onPassTimestamp(String passId, boolean begin, boolean isHand) {
         }
     }
 
     /** Production LWJGL Vulkan {@link CopyRecorder} issuing {@code vkCmdCopyBuffer} / {@code vkCmdCopyImageToBuffer}. */
     public static final class VulkanCopyRecorder implements CopyRecorder {
         private VkCommandBuffer cmd;
-        private HandSubPassTimestampRecorder handTimestamps;
+        private CapturePassTimestampRecorder passTimestamps;
 
         public void bind(VkCommandBuffer cmd) {
             bind(cmd, null);
         }
 
-        void bind(VkCommandBuffer cmd, HandSubPassTimestampRecorder handTimestamps) {
+        void bind(VkCommandBuffer cmd, CapturePassTimestampRecorder passTimestamps) {
             this.cmd = Objects.requireNonNull(cmd, "cmd");
-            this.handTimestamps = handTimestamps;
+            this.passTimestamps = passTimestamps;
         }
 
         public void unbind() {
             this.cmd = null;
-            this.handTimestamps = null;
+            this.passTimestamps = null;
         }
 
         @Override
-        public void onHandPassBoundary(String passId, boolean begin) {
-            if (handTimestamps != null) {
-                handTimestamps.onHandPassBoundary(cmd, passId, begin);
+        public void onPassTimestamp(String passId, boolean begin, boolean isHand) {
+            if (passTimestamps != null) {
+                passTimestamps.onPassBoundary(cmd, passId, begin, isHand);
             }
         }
 
@@ -166,6 +166,9 @@ public final class FrameCaptureCommandSink implements PassBoundaryCaptureHook {
             return;
         }
         CaptureRequest req = session.request();
+        if (!isHand || req.includeHand()) {
+            copyRecorder.onPassTimestamp(passId, begin, isHand);
+        }
         if (req.preset() == CapturePreset.RAW_SLICE) {
             if (!isHand && !begin && !session.hasRawSlice() && passId.equals(req.rawSlicePassId())) {
                 if (req.rawSliceResource() != null) {
@@ -182,7 +185,6 @@ public final class FrameCaptureCommandSink implements PassBoundaryCaptureHook {
             if (!req.includeHand()) {
                 return;
             }
-            copyRecorder.onHandPassBoundary(passId, begin);
             if (!begin && "hand_tile_scatter".equals(passId)) {
                 captureHandBuffers(PHASE_COUNTER_BUFFERS, tracker, sink);
             } else if (begin && "present_transition".equals(passId)) {

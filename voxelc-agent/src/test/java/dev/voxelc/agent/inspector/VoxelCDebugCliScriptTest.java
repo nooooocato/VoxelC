@@ -138,6 +138,8 @@ final class VoxelCDebugCliScriptTest {
                     {"--instance-file", instanceFile.toString(), "testbench", "build"},
                     {"--instance-file", instanceFile.toString(), "compare", "--baseline", "vanilla", "--label", "t1"},
                     {"--instance-file", instanceFile.toString(), "capture", "--tier", "stage_strip", "--label", "c1"},
+                    {"--instance-file", instanceFile.toString(), "capture", "--view", "wireframe", "--label", "v1"},
+                    {"--instance-file", instanceFile.toString(), "profile-passes"},
                     {"--instance-file", instanceFile.toString(), "xray", "427", "240", "--viewport", "1280x720"},
                     {"--instance-file", instanceFile.toString(), "trace", "list"},
                     {"--instance-file", instanceFile.toString(), "export-repro", "--label", "r1", "--mode", "SCRUBBED_CI"},

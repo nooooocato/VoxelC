@@ -30,6 +30,7 @@ public final class CaptureSnapshot {
     private final Map<EngineGraphResource, byte[]> phase1Buffers;
     private final Map<EngineGraphResource, byte[]> phase2Buffers;
     private final Map<EngineGraphResource, byte[]> handBuffers;
+    private final Map<String, Double> worldSubPassTimingsMs;
     private final Map<String, Double> handSubPassTimingsMs;
     private final String rawSlicePassId;
     private final EngineGraphResource rawSliceResource;
@@ -60,7 +61,7 @@ public final class CaptureSnapshot {
     ) {
         this(label, preset, captureFrameIndex, width, height, colorPrecision, hiZMipCount,
                 phase2Executed, handCaptured, stageColors, stageDepths, visBufferBytes, hiZMipBytes,
-                phase1Buffers, phase2Buffers, Map.of(), Map.of(),
+                phase1Buffers, phase2Buffers, Map.of(), Map.of(), Map.of(),
                 rawSlicePassId, rawSliceResource, rawSliceByteOffset,
                 rawSliceBytes, Map.of());
     }
@@ -89,7 +90,7 @@ public final class CaptureSnapshot {
     ) {
         this(label, preset, captureFrameIndex, width, height, colorPrecision, hiZMipCount,
                 phase2Executed, handCaptured, stageColors, stageDepths, visBufferBytes, hiZMipBytes,
-                phase1Buffers, phase2Buffers, Map.of(), Map.of(),
+                phase1Buffers, phase2Buffers, Map.of(), Map.of(), Map.of(),
                 rawSlicePassId, rawSliceResource, rawSliceByteOffset,
                 rawSliceBytes, extraSlices);
     }
@@ -111,6 +112,7 @@ public final class CaptureSnapshot {
             Map<EngineGraphResource, byte[]> phase1Buffers,
             Map<EngineGraphResource, byte[]> phase2Buffers,
             Map<EngineGraphResource, byte[]> handBuffers,
+            Map<String, Double> worldSubPassTimingsMs,
             Map<String, Double> handSubPassTimingsMs,
             String rawSlicePassId,
             EngineGraphResource rawSliceResource,
@@ -134,6 +136,9 @@ public final class CaptureSnapshot {
         this.phase1Buffers = copyResourceMap(phase1Buffers);
         this.phase2Buffers = copyResourceMap(phase2Buffers);
         this.handBuffers = copyResourceMap(handBuffers);
+        this.worldSubPassTimingsMs = (worldSubPassTimingsMs == null || worldSubPassTimingsMs.isEmpty())
+                ? Collections.emptyMap()
+                : Collections.unmodifiableMap(new LinkedHashMap<>(worldSubPassTimingsMs));
         this.handSubPassTimingsMs = (handSubPassTimingsMs == null || handSubPassTimingsMs.isEmpty())
                 ? Collections.emptyMap()
                 : Collections.unmodifiableMap(new LinkedHashMap<>(handSubPassTimingsMs));
@@ -216,6 +221,10 @@ public final class CaptureSnapshot {
 
     public Map<EngineGraphResource, byte[]> handBuffers() {
         return handBuffers;
+    }
+
+    public Map<String, Double> worldSubPassTimingsMs() {
+        return worldSubPassTimingsMs;
     }
 
     public Map<String, Double> handSubPassTimingsMs() {

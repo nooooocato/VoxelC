@@ -113,6 +113,12 @@ final class ColdPathCaptureGpuSmokeTest {
                         "Hand sub-frame counters must be captured in handBuffers");
                 assertTrue(snap.handBuffers().containsKey(EngineGraphResource.TILE_TOTAL_COUNTS),
                         "Hand sub-frame tile counts must be captured in handBuffers");
+                assertTrue(snap.worldSubPassTimingsMs().containsKey("world_clear"),
+                        "World sub-pass GPU timestamps must include world_clear: " + snap.worldSubPassTimingsMs());
+                assertTrue(snap.worldSubPassTimingsMs().containsKey("phase1_raster_larrabee"),
+                        "World sub-pass GPU timestamps must split phase1_raster_larrabee: " + snap.worldSubPassTimingsMs());
+                assertTrue(snap.worldSubPassTimingsMs().containsKey("phase1_raster_larrabee_cutout"),
+                        "World sub-pass GPU timestamps must split phase1_raster_larrabee_cutout: " + snap.worldSubPassTimingsMs());
                 assertTrue(snap.handSubPassTimingsMs().containsKey("hand_clear"),
                         "Hand sub-pass GPU timestamps must include hand_clear: " + snap.handSubPassTimingsMs());
                 assertTrue(snap.handSubPassTimingsMs().containsKey("hand_tile_scatter"),
@@ -122,9 +128,11 @@ final class ColdPathCaptureGpuSmokeTest {
                 PassArtifactDecoder.ArtifactManifest manifest =
                         FrameCaptureCoordinator.writeArtifactsToDirectory(snap, dirMgr);
                 assertTrue(Files.isRegularFile(manifest.outputDir().resolve("vis_prim.png")));
+                assertTrue(Files.isRegularFile(manifest.outputDir().resolve("vis_stream.png")));
                 assertTrue(Files.isRegularFile(manifest.outputDir().resolve("hiz_mips.png")));
                 assertTrue(Files.isRegularFile(manifest.outputDir().resolve("counters.json")));
                 String countersJson = Files.readString(manifest.outputDir().resolve("counters.json"));
+                assertTrue(countersJson.contains("\"worldSubPassTimingsMs\""), countersJson);
                 assertTrue(countersJson.contains("\"hand\""), countersJson);
                 assertTrue(countersJson.contains("\"handSubPassTimingsMs\""), countersJson);
                 coordinator.pollCompleted(7L);

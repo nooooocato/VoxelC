@@ -6,6 +6,9 @@ import dev.voxelc.core.layout.VisBuffer64;
 import dev.voxelc.core.rendergraph.ComputeOutputTarget;
 import dev.voxelc.core.rendergraph.resource.EngineGraphResource;
 import dev.voxelc.core.rendergraph.resource.ViewportSizing;
+import java.awt.Color;
+import java.awt.Font;
+import java.awt.Graphics2D;
 import java.awt.image.BufferedImage;
 import java.io.IOException;
 import java.nio.ByteBuffer;
@@ -32,6 +35,13 @@ public final class PassArtifactDecoder {
     public static final int MAGENTA_ARGB = 0xFFFF00FF;
     private static final int SKY_VIS_ARGB = 0xFF10141C;
     private static final int SHEET_BG_ARGB = 0xFF1E222A;
+    private static final int STREAM0_VOXEL_ARGB = 0xFF38B261;
+    private static final int STREAM1_GENERAL_ARGB = 0xFFE59A28;
+    private static final int STREAM2_DYNAMIC_ARGB = 0xFF2EC4E6;
+    private static final int TILE_FLAG_HAS_GENERAL = 0x80000000;
+    private static final int TILE_FLAG_HAS_MICRO = 0x40000000;
+    private static final int TILE_FLAG_HAS_CUTOUT = 0x20000000;
+    private static final int TILE_COUNT_MASK = 0x1FFFFFFF;
 
     /** Summary manifest of artifacts written for one {@link CaptureSnapshot}. */
     public record ArtifactManifest(
@@ -79,6 +89,11 @@ public final class PassArtifactDecoder {
             Path depthPath = outputDir.resolve("vis_depth.png");
             ImageIO.write(visDepth, "png", depthPath.toFile());
             written.add(depthPath);
+
+            BufferedImage visStream = decodeVisStreamImage(snapshot.visBufferBytes(), snapshot.width(), snapshot.height());
+            Path streamPath = outputDir.resolve("vis_stream.png");
+            ImageIO.write(visStream, "png", streamPath.toFile());
+            written.add(streamPath);
         }
 
         if (snapshot.hiZMipBytes() != null && snapshot.hiZMipBytes().length > 0) {
@@ -201,6 +216,143 @@ public final class PassArtifactDecoder {
         return img;
     }
 
+    /** Decodes tile-subblock-swizzled {@link VisBuffer64} stream routing (Stream 0=green, Stream 1=amber, Stream 2=cyan). */
+    public static BufferedImage decodeVisStreamImage(byte[] visBytes, int width, int height) {
+        BufferedImage img = new BufferedImage(width, height, BufferedImage.TYPE_INT_ARGB);
+        ByteBuffer bb = ByteBuffer.wrap(visBytes).order(ByteOrder.LITTLE_ENDIAN);
+        int maxEntries = visBytes.length / VisBuffer64.BYTE_SIZE;
+        boolean swizzled = isTileSwizzledVisBuffer(visBytes.length, width, height);
+        for (int gpuY = 0; gpuY < height; gpuY++) {
+            int imgY = height - 1 - gpuY;
+            for (int x = 0; x < width; x++) {
+                int idx = swizzled ? VisBuffer64.tileSubblockIndex(x, gpuY, width) : (gpuY * width + x);
+                if (idx < 0 || idx >= maxEntries) {
+                    continue;
+                }
+                long packed = bb.getLong(idx * VisBuffer64.BYTE_SIZE);
+                if (VisBuffer64.isSkyVis(packed)) {
+                    img.setRGB(x, imgY, SKY_VIS_ARGB);
+                    continue;
+                }
+                int stream = PrimId.streamType(VisBuffer64.unpackPrimId(packed));
+                int color = switch (stream) {
+                    case PrimId.STREAM_STATIC_VOXEL_8B -> STREAM0_VOXEL_ARGB;
+                    case PrimId.STREAM_STATIC_GENERAL_80B -> STREAM1_GENERAL_ARGB;
+                    case PrimId.STREAM_DYNAMIC_GENERAL_80B -> STREAM2_DYNAMIC_ARGB;
+                    default -> MAGENTA_ARGB;
+                };
+                img.setRGB(x, imgY, color);
+            }
+        }
+        return img;
+    }
+
+    /**
+     * Decodes a snapshot's World color ({@link CaptureStage#AFTER_TRANSLUCENT}) and, when
+     * {@code includeHand} is enabled and {@link CaptureStage#AFTER_HAND} is present, alpha-composites
+     * the Hand sub-frame over it matching Renderpearl's premultiplied-alpha resolve blend.
+     */
+    public static BufferedImage decodeCompositedColorImage(CaptureSnapshot snapshot, boolean includeHand) {
+        if (snapshot == null) {
+            return null;
+        }
+        byte[] worldBytes = snapshot.stageColor(CaptureStage.AFTER_TRANSLUCENT);
+        byte[] handBytes = includeHand ? snapshot.stageColor(CaptureStage.AFTER_HAND) : null;
+        BufferedImage worldImg = (worldBytes != null && worldBytes.length > 0)
+                ? decodeColorImage(worldBytes, snapshot.width(), snapshot.height(), snapshot.colorPrecision())
+                : null;
+        if (handBytes != null && handBytes.length > 0) {
+            BufferedImage handImg = decodeColorImage(
+                    handBytes, snapshot.width(), snapshot.height(), snapshot.colorPrecision());
+            return compositePremultipliedOver(worldImg, handImg);
+        }
+        return worldImg;
+    }
+
+    /**
+     * Alpha-composites a premultiplied-alpha overlay image (such as {@link CaptureStage#AFTER_HAND})
+     * over {@code base} (such as {@link CaptureStage#AFTER_TRANSLUCENT}), matching Renderpearl's
+     * {@code TRANSLUCENT_PREMULTIPLIED_ALPHA} resolve blend ({@code src + dst * (1 - srcA)}).
+     */
+    public static BufferedImage compositePremultipliedOver(BufferedImage base, BufferedImage overlay) {
+        if (base == null) {
+            return overlay;
+        }
+        if (overlay == null) {
+            return base;
+        }
+        int w = base.getWidth();
+        int h = base.getHeight();
+        int ow = overlay.getWidth();
+        int oh = overlay.getHeight();
+        BufferedImage out = new BufferedImage(w, h, BufferedImage.TYPE_INT_ARGB);
+        for (int y = 0; y < h; y++) {
+            for (int x = 0; x < w; x++) {
+                int dst = base.getRGB(x, y);
+                if (x >= ow || y >= oh) {
+                    out.setRGB(x, y, dst);
+                    continue;
+                }
+                int src = overlay.getRGB(x, y);
+                int srcA = (src >>> 24) & 0xFF;
+                if (srcA == 0) {
+                    out.setRGB(x, y, dst);
+                } else if (srcA == 255) {
+                    out.setRGB(x, y, 0xFF000000 | (src & 0x00FFFFFF));
+                } else {
+                    float invA = 1.0f - (srcA / 255.0f);
+                    int dstA = (dst >>> 24) & 0xFF;
+                    int r = Math.clamp(((src >>> 16) & 0xFF) + Math.round(((dst >>> 16) & 0xFF) * invA), 0, 255);
+                    int g = Math.clamp(((src >>> 8) & 0xFF) + Math.round(((dst >>> 8) & 0xFF) * invA), 0, 255);
+                    int b = Math.clamp((src & 0xFF) + Math.round((dst & 0xFF) * invA), 0, 255);
+                    int a = Math.clamp(srcA + Math.round(dstA * invA), 0, 255);
+                    out.setRGB(x, y, (a << 24) | (r << 16) | (g << 8) | b);
+                }
+            }
+        }
+        return out;
+    }
+
+    /** Composes labeled multi-view debug captures into a clean contact-sheet grid PNG. */
+    public static BufferedImage composeViewGrid(Map<String, BufferedImage> labeledViews) {
+        if (labeledViews == null || labeledViews.isEmpty()) {
+            return new BufferedImage(1, 1, BufferedImage.TYPE_INT_ARGB);
+        }
+        List<Map.Entry<String, BufferedImage>> entries = new ArrayList<>(labeledViews.entrySet());
+        int count = entries.size();
+        int cols = count <= 2 ? count : (count <= 4 ? 2 : 3);
+        int rows = (count + cols - 1) / cols;
+        int cellW = Math.min(640, Math.max(1, entries.getFirst().getValue().getWidth()));
+        int cellH = Math.max(1, Math.round(entries.getFirst().getValue().getHeight() * (cellW / (float) Math.max(1, entries.getFirst().getValue().getWidth()))));
+        int pad = 6;
+        int labelH = 22;
+        int totalW = cols * cellW + (cols + 1) * pad;
+        int totalH = rows * (cellH + labelH) + (rows + 1) * pad;
+
+        BufferedImage grid = new BufferedImage(totalW, totalH, BufferedImage.TYPE_INT_ARGB);
+        Graphics2D g = grid.createGraphics();
+        try {
+            g.setColor(new Color(SHEET_BG_ARGB, true));
+            g.fillRect(0, 0, totalW, totalH);
+            g.setFont(new Font(Font.MONOSPACED, Font.BOLD, 13));
+            for (int i = 0; i < count; i++) {
+                int col = i % cols;
+                int row = i / cols;
+                int x = pad + col * (cellW + pad);
+                int y = pad + row * (cellH + labelH + pad);
+                Map.Entry<String, BufferedImage> e = entries.get(i);
+                g.setColor(new Color(0xFF10141C, true));
+                g.fillRect(x, y, cellW, labelH);
+                g.setColor(Color.WHITE);
+                g.drawString(e.getKey(), x + 6, y + 16);
+                g.drawImage(e.getValue(), x, y + labelH, cellW, cellH, null);
+            }
+        } finally {
+            g.dispose();
+        }
+        return grid;
+    }
+
     private static boolean isTileSwizzledVisBuffer(int byteLength, int width, int height) {
         long tilesX = (width + 31L) >>> 5;
         long tilesY = (height + 31L) >>> 5;
@@ -273,6 +425,9 @@ public final class PassArtifactDecoder {
         sb.append(",\n");
         sb.append("  \"hand\": ");
         appendPhaseStatsJson(sb, snap.handBuffers(), tilesX);
+        sb.append(",\n");
+        sb.append("  \"worldSubPassTimingsMs\": ");
+        appendTimingsMapJson(sb, snap.worldSubPassTimingsMs());
         sb.append(",\n");
         sb.append("  \"handSubPassTimingsMs\": ");
         appendTimingsMapJson(sb, snap.handSubPassTimingsMs());
@@ -382,10 +537,23 @@ public final class PassArtifactDecoder {
         int count = bytes.length / 4;
         int[] nonZero = new int[count];
         int nzCount = 0;
+        int generalTiles = 0;
+        int microTiles = 0;
+        int cutoutTiles = 0;
         long sum = 0L;
         List<int[]> topTiles = new ArrayList<>();
         for (int i = 0; i < count; i++) {
-            int v = bb.getInt(i * 4);
+            int raw = bb.getInt(i * 4);
+            if ((raw & TILE_FLAG_HAS_GENERAL) != 0) {
+                generalTiles++;
+            }
+            if ((raw & TILE_FLAG_HAS_MICRO) != 0) {
+                microTiles++;
+            }
+            if ((raw & TILE_FLAG_HAS_CUTOUT) != 0) {
+                cutoutTiles++;
+            }
+            int v = raw & TILE_COUNT_MASK;
             if (v > 0) {
                 nonZero[nzCount++] = v;
                 sum += v;
@@ -402,6 +570,9 @@ public final class PassArtifactDecoder {
 
         sb.append("{\"totalTiles\": ").append(count)
                 .append(", \"nonZeroTiles\": ").append(nzCount)
+                .append(", \"generalTiles\": ").append(generalTiles)
+                .append(", \"microTiles\": ").append(microTiles)
+                .append(", \"cutoutTiles\": ").append(cutoutTiles)
                 .append(", \"sum\": ").append(sum)
                 .append(", \"min\": ").append(min)
                 .append(", \"p50\": ").append(p50)

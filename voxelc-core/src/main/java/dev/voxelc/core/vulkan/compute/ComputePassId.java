@@ -153,13 +153,28 @@ public enum ComputePassId {
                     .build()
     ),
 
-    HIZ_BUILD(
-            "passes/hiz_build.slang",
-            "hiZBuildMain",
-            false,
+    HIZ_BUILD_PASS_A(
+            "passes/hiz_build_pass_a.slang",
+            "hiZBuildPassAMain",
+            true,
             DescriptorPlan.builder()
                     .ssbo(EngineGraphResource.VIS_BUFFER)
-                    .hiZMipStorageImage(DescriptorPlan.SubresourceSlot.HIZ_SRC_MIP, ResourceAccessMode.READ_STORAGE)
+                    .hiZMipStorageImage(DescriptorPlan.SubresourceSlot.HIZ_DST_MIP_0, ResourceAccessMode.WRITE_STORAGE)
+                    .hiZMipStorageImage(DescriptorPlan.SubresourceSlot.HIZ_DST_MIP_1, ResourceAccessMode.WRITE_STORAGE)
+                    .hiZMipStorageImage(DescriptorPlan.SubresourceSlot.HIZ_DST_MIP_2, ResourceAccessMode.WRITE_STORAGE)
+                    .hiZMipStorageImage(DescriptorPlan.SubresourceSlot.HIZ_DST_MIP_3, ResourceAccessMode.WRITE_STORAGE)
+                    .hiZMipStorageImage(DescriptorPlan.SubresourceSlot.HIZ_DST_MIP_4, ResourceAccessMode.WRITE_STORAGE)
+                    .pushConstants(24)
+                    .bindless(false)
+                    .build()
+    ),
+
+    HIZ_BUILD_PASS_B(
+            "passes/hiz_build_pass_b.slang",
+            "hiZBuildPassBMain",
+            false,
+            DescriptorPlan.builder()
+                    .hiZMipSampler(DescriptorPlan.SubresourceSlot.HIZ_SRC_MIP, ResourceAccessMode.READ_SAMPLED_GENERAL)
                     .hiZMipStorageImage(DescriptorPlan.SubresourceSlot.HIZ_DST_MIP_0, ResourceAccessMode.WRITE_STORAGE)
                     .hiZMipStorageImage(DescriptorPlan.SubresourceSlot.HIZ_DST_MIP_1, ResourceAccessMode.WRITE_STORAGE)
                     .hiZMipStorageImage(DescriptorPlan.SubresourceSlot.HIZ_DST_MIP_2, ResourceAccessMode.WRITE_STORAGE)

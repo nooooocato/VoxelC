@@ -277,7 +277,10 @@ public final class RecordingRenderGraphCommandSink implements RenderGraphCommand
                 + " (found: " + list + ")");
     }
 
-    private RecordedImageBarrier findImageBarrier(String passId, EngineGraphResource resource) {
+    /**
+     * Returns the first recorded image barrier for {@code resource} emitted before {@code passId}.
+     */
+    public RecordedImageBarrier findImageBarrier(String passId, EngineGraphResource resource) {
         long expectedHandle = handleTable.handle(resource.ordinal());
         List<RecordedImageBarrier> list = imageBarriersByPass.getOrDefault(passId, List.of());
         for (RecordedImageBarrier b : list) {

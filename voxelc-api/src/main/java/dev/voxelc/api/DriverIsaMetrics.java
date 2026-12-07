@@ -165,7 +165,7 @@ public record DriverIsaMetrics(
             return 64;
         }
         return switch (passName.toUpperCase(Locale.ROOT)) {
-            case "TILE_PREFIX_SUM", "HIZ_BUILD" -> 256;
+            case "TILE_PREFIX_SUM", "HIZ_BUILD", "HIZ_BUILD_PASS_A", "HIZ_BUILD_PASS_B" -> 256;
             case "RASTER_LARRABEE", "RASTER_LARRABEE_CUTOUT", "RASTER_TRANSLUCENT" -> 128;
             default -> 64;
         };

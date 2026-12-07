@@ -122,16 +122,25 @@ final class Tier2HiZAndSamplerMinmaxContractTest {
 
     @Test
     void hizBuildAndExecutorUseTwoStageMergedDispatch() throws IOException {
-        CompiledArtifact hiz = compiler.compile(CompileRequest.classpath(
-                "passes/hiz_build", "hiZBuildMain", ShaderStage.COMPUTE, ShaderCompileOptions.spirv15()));
-        SpirvTestAssertions.assertValidSpirv(hiz.bytecode());
-        SpirvTestAssertions.assertSpirvVersionAtLeast(hiz.bytecode(), 1, 5);
+        CompiledArtifact hizA = compiler.compile(CompileRequest.classpath(
+                "passes/hiz_build_pass_a", "hiZBuildPassAMain", ShaderStage.COMPUTE, ShaderCompileOptions.spirv15()));
+        SpirvTestAssertions.assertValidSpirv(hizA.bytecode());
+        SpirvTestAssertions.assertSpirvVersionAtLeast(hizA.bytecode(), 1, 5);
 
-        String hizSrc = Files.readString(
-                Path.of("src/main/resources/assets/voxelc/shaders/passes/hiz_build.slang"),
+        CompiledArtifact hizB = compiler.compile(CompileRequest.classpath(
+                "passes/hiz_build_pass_b", "hiZBuildPassBMain", ShaderStage.COMPUTE, ShaderCompileOptions.spirv15()));
+        SpirvTestAssertions.assertValidSpirv(hizB.bytecode());
+        SpirvTestAssertions.assertSpirvVersionAtLeast(hizB.bytecode(), 1, 5);
+
+        String hizASrc = Files.readString(
+                Path.of("src/main/resources/assets/voxelc/shaders/passes/hiz_build_pass_a.slang"),
                 StandardCharsets.UTF_8);
-        assertTrue(hizSrc.contains("uDstMip0") && hizSrc.contains("uDstMip4"),
-                "hiz_build.slang must expose multi-mip storage image outputs uDstMip0..uDstMip6");
+        String hizBSrc = Files.readString(
+                Path.of("src/main/resources/assets/voxelc/shaders/passes/hiz_build_pass_b.slang"),
+                StandardCharsets.UTF_8);
+        assertTrue(hizASrc.contains("uDstMip0") && hizASrc.contains("uDstMip4")
+                        && hizBSrc.contains("uDstMip0") && hizBSrc.contains("uDstMip6"),
+                "hiz_build_pass_a/b must expose multi-mip storage image outputs uDstMip0..uDstMip6");
 
         RenderGraphExecutor executor = new RenderGraphExecutor(1920, 1080, false);
         RecordingRenderGraphCommandSink sink = new RecordingRenderGraphCommandSink();
@@ -147,7 +156,9 @@ final class Tier2HiZAndSamplerMinmaxContractTest {
                 sink);
 
         List<RecordingRenderGraphCommandSink.RecordedCommand> hizPushConsts = sink.commands().stream()
-                .filter(c -> "PUSH_CONST_6I".equals(c.type()) && c.computePassId() == ComputePassId.HIZ_BUILD)
+                .filter(c -> "PUSH_CONST_6I".equals(c.type())
+                        && (c.computePassId() == ComputePassId.HIZ_BUILD_PASS_A
+                                || c.computePassId() == ComputePassId.HIZ_BUILD_PASS_B))
                 .toList();
         assertEquals(4, hizPushConsts.size(),
                 "1920x1080 world frame with Phase 2 must record exactly 4 merged SPD HIZ_BUILD passes (Phase 1 A+B, Phase 2 A+B)");

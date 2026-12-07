@@ -132,11 +132,12 @@ class RenderGraphProductionPlanTest {
 
         // Verify Stage A & Stage B dispatch rules + 24B push constants
         RenderPassSpec p1HiZA = findPass(compiled1080, "phase1_hiz_build_a");
-        assertEquals(ComputePassId.HIZ_BUILD, p1HiZA.computePassId());
+        assertEquals(ComputePassId.HIZ_BUILD_PASS_A, p1HiZA.computePassId());
         assertEquals(new DispatchRule.WorkgroupDimensions(120, 68, 1),
                 ((DispatchRule.HiZStageA16x16) p1HiZA.dispatchRule()).resolve(1920, 1080));
 
         RenderPassSpec p1HiZB = findPass(compiled1080, "phase1_hiz_build_b");
+        assertEquals(ComputePassId.HIZ_BUILD_PASS_B, p1HiZB.computePassId());
         assertEquals(new DispatchRule.Custom(1, 1, 1), p1HiZB.dispatchRule());
 
         // Small viewport (32x32 -> hiZMipCount = 6? Use 16x16 -> hiZMipCount = 5 <= 5 -> Stage B omitted!)

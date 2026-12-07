@@ -76,6 +76,12 @@ public uint64_t readVisPixel(VisBufferRO visBuffer, uint2 coord, uint width)
     return VisBufferSsbo.readRO(visBuffer, coord, width);
 }
 
+[ForceInline]
+public uint64_t readVisSubblockLane(VisBufferRO visBuffer, uint tileId, uint sb, uint lane)
+{
+    return VisBufferSsbo.readSubblockLaneRO(visBuffer, tileId, sb, lane);
+}
+
 public uint64_t readVisPixelRW(VisBufferRW visBuffer, uint2 coord, uint width)
 {
     return VisBufferSsbo.readRW(visBuffer, coord, width);

@@ -27,7 +27,7 @@ final class VulkanFrameDescriptorBinder {
         for (DescriptorPlan.DescriptorBinding binding : plan.bindings()) {
             switch (binding.type()) {
                 case STORAGE_BUFFER -> scratch.ssbo(resolveBufferHandle(binding.resource(), ctx, true));
-                case COMBINED_IMAGE_SAMPLER -> bindSampler(binding.resource(), ctx, scratch, hiZSamplerLayout);
+                case COMBINED_IMAGE_SAMPLER -> bindSampler(binding, ctx, scratch, hiZStage, hiZSamplerLayout);
                 case STORAGE_IMAGE -> scratch.storageImg(resolveStorageImageView(binding, ctx, hiZStage));
             }
         }
@@ -112,14 +112,21 @@ final class VulkanFrameDescriptorBinder {
     }
 
     private static void bindSampler(
-            EngineGraphResource res,
+            DescriptorPlan.DescriptorBinding binding,
             VulkanFrameExecutor.FrameRecordContext ctx,
             PushDescriptorWriter.DescriptorScratch scratch,
+            int hiZStage,
             int hiZSamplerLayout) {
+        EngineGraphResource res = binding.resource();
         switch (res) {
             case HIZ_PYRAMID -> {
                 VmaVulkanRuntime.GpuImage hiz = ctx.vr().hizPyramid();
-                scratch.sampler(hiz.fullView(), hiz.sampler(), hiZSamplerLayout);
+                if (binding.subresourceSlot().isHiZMip()) {
+                    long mipView = hiZMipView(ctx, binding.subresourceSlot().resolveHiZMip(hiZStage));
+                    scratch.sampler(mipView, hiz.sampler(), VK10.VK_IMAGE_LAYOUT_GENERAL);
+                } else {
+                    scratch.sampler(hiz.fullView(), hiz.sampler(), hiZSamplerLayout);
+                }
             }
             case VANILLA_SOLID_COLOR -> scratch.sampler(
                     ctx.vanillaSolidColorView(), ctx.vanillaSolidSampler(), VK10.VK_IMAGE_LAYOUT_GENERAL);

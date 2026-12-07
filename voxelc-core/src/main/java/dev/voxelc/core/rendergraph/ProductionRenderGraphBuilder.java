@@ -269,7 +269,7 @@ public final class ProductionRenderGraphBuilder {
                 : DispatchRule.HiZStageA16x16.INSTANCE;
         graph.addPass(fromComputePass(
                 prefix + "hiz_build_a", stage, HookPoint.REPLACE, stageAPriority, true,
-                stageARule, ComputePassId.HIZ_BUILD, condition, RenderPassSpec.PushConstantBinding.HIZ_STAGE_A,
+                stageARule, ComputePassId.HIZ_BUILD_PASS_A, condition, RenderPassSpec.PushConstantBinding.HIZ_STAGE_A,
                 null, groupTs, extra));
 
         if (hiZMips > 5) {
@@ -278,7 +278,7 @@ public final class ProductionRenderGraphBuilder {
                     : new DispatchRule.Custom(1, 1, 1);
             graph.addPass(fromComputePass(
                     prefix + "hiz_build_b", stage, HookPoint.REPLACE, stageBPriority, true,
-                    stageBRule, ComputePassId.HIZ_BUILD, condition, RenderPassSpec.PushConstantBinding.HIZ_STAGE_B,
+                    stageBRule, ComputePassId.HIZ_BUILD_PASS_B, condition, RenderPassSpec.PushConstantBinding.HIZ_STAGE_B,
                     null, groupTs, extra));
         }
     }
@@ -394,7 +394,8 @@ public final class ProductionRenderGraphBuilder {
     ) {
         Objects.requireNonNull(passId, "passId");
         DescriptorPlan plan = passId.descriptorPlan();
-        boolean readsFrameUniforms = passId != ComputePassId.HIZ_BUILD;
+        boolean readsFrameUniforms =
+                passId != ComputePassId.HIZ_BUILD_PASS_A && passId != ComputePassId.HIZ_BUILD_PASS_B;
         List<ResourceUsage> usages = new ArrayList<>(
                 plan.totalBindings() + extraUsages.size() + (readsFrameUniforms ? 1 : 0));
         if (readsFrameUniforms) {

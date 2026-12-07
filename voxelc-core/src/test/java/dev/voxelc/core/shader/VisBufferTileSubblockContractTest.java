@@ -129,7 +129,7 @@ final class VisBufferTileSubblockContractTest {
                 "passes/quad_setup_general.slang",
                 "passes/quad_setup_dynamic.slang",
                 "passes/raster_larrabee.slang",
-                "passes/hiz_build.slang",
+                "passes/hiz_build_pass_a.slang",
                 "passes/blit_voxel.slang",
                 "passes/blit_general.slang",
                 "passes/debug_blit.slang"
@@ -147,7 +147,7 @@ final class VisBufferTileSubblockContractTest {
     @CsvSource({
             "passes/clear, clearMain",
             "passes/raster_larrabee, rasterLarrabeeMain",
-            "passes/hiz_build, hiZBuildMain",
+            "passes/hiz_build_pass_a, hiZBuildPassAMain",
             "passes/blit_voxel, blitVoxelMain"
     })
     void updatedVisBufferPassesCompileUnderSsboProfiles(String moduleName, String entryPoint) {

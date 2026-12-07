@@ -24,6 +24,7 @@ import dev.voxelc.core.hardware.GpuArchitectureTier;
 import dev.voxelc.core.hardware.VulkanPhysicalDeviceInfo;
 import dev.voxelc.core.hardware.VulkanPhysicalDeviceProber;
 import dev.voxelc.core.rendergraph.ComputeOutputTarget;
+import dev.voxelc.core.rendergraph.resource.ViewportSizing;
 import dev.voxelc.core.layout.FrameUniformsLayout;
 import dev.voxelc.core.layout.ShadingUniformsLayout;
 import dev.voxelc.core.layout.SkyAndCloudUniformsLayout;
@@ -304,6 +305,14 @@ final class HeadlessVulkanGpuSmokeTest {
                                 "QUAD_SETUP_GENERAL live occupancy must be >= 50.0% on Pascal sm_61, got "
                                         + occ.formatCompact());
                     }
+                    if ("HIZ_BUILD_PASS_A".equals(m.passName())) {
+                        assertTrue(m.sharedMemoryBytes() <= 256L,
+                                "HIZ_BUILD_PASS_A driver LDS must be <= 256 B, got " + m.sharedMemoryBytes() + " B");
+                        if (archProfile == GpuOccupancyModel.ArchProfile.PASCAL_SM61) {
+                            assertTrue(m.vgprs() <= 40,
+                                    "HIZ_BUILD_PASS_A live VGPRs must be <= 40 on Pascal sm_61, got " + m.vgprs());
+                        }
+                    }
                     assertFalse(m.hasSgprHardViolation(archProfile),
                             "Driver SGPR hard cap violation for " + m.passName() + ": sgprs=" + m.sgprs());
                     decodedIsa.add(new IsaRow(m, occ));
@@ -328,7 +337,8 @@ final class HeadlessVulkanGpuSmokeTest {
                         "Vulkan 1.2 baseline instance must not bind Vulkan 1.3 core capabilities");
                 assertTrue(device.getCapabilities().VK_KHR_synchronization2,
                         "Expected VK_KHR_synchronization2 extension capabilities");
-                ViewportResourceSet vr = runtime.allocateViewportResources(16, 16, 4096, 4096, 0L);
+                // Odd 35x33 viewport (hiZMipCount=6 > 5) exercises both HIZ_BUILD_PASS_A (odd border) and HIZ_BUILD_PASS_B (TLD.LZ) under VVL.
+                ViewportResourceSet vr = runtime.allocateViewportResources(35, 33, 4096, 4096, 0L);
                 vr = runtime.ensureInternalOverlayTargets();
                 dummyAtlas = runtime.createImageWithViews(VK10.VK_FORMAT_R8G8B8A8_UNORM, 1, 1, 1, false);
                 bindless.updateDescriptorSlot(0, dummyAtlas.fullView(), dummyAtlas.sampler());
@@ -453,7 +463,7 @@ final class HeadlessVulkanGpuSmokeTest {
             VmaVulkanRuntime.GpuBuffer dynBuf,
             MemoryStack stack
     ) {
-        ByteBuffer frameBytes = createTestFrameUniforms(vr.sizing().hiZMipCount());
+        ByteBuffer frameBytes = createTestFrameUniforms(vr.sizing());
         ByteBuffer shadingBytes = createTestShadingUniforms();
         ByteBuffer skyBytes = createTestSkyUniforms();
         BackendStrategyBundle strategies = BackendStrategyBundle.assemble(activeProfile);
@@ -734,7 +744,7 @@ final class HeadlessVulkanGpuSmokeTest {
                 "Missing end timestamp availability for " + pass + " on " + label);
     }
 
-    private static ByteBuffer createTestFrameUniforms(int hiZMipCount) {
+    private static ByteBuffer createTestFrameUniforms(ViewportSizing sizing) {
         float[] mat = {1f, 0f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 0f, 1f};
         float[] planes = new float[24];
         for (int i = 0; i < 6; i++) {
@@ -746,10 +756,10 @@ final class HeadlessVulkanGpuSmokeTest {
                 .frustumPlanes(planes)
                 .cameraSection(0, 0, 0, 0)
                 .cameraFrac(0f, 0f, 0f, 64f)
-                .viewport(16, 16, 1, 1)
+                .viewport(sizing.width(), sizing.height(), sizing.numTilesX(), sizing.numTilesY())
                 .binningAndDebug(4096, DebugViewMode.SHADED.shaderModeId(), 0, 4096)
                 .timingAndClip(0.5f, 0.05f, FrameUniformsLayout.DEFAULT_BOB_MARGIN, 4096f)
-                .hiZ(0, hiZMipCount, 16, 16)
+                .hiZ(0, sizing.hiZMipCount(), sizing.width(), sizing.height())
                 .microThresholds(16, 8)
                 .build();
         ByteBuffer buf = ByteBuffer.allocate(FrameUniformsLayout.BYTE_SIZE).order(ByteOrder.LITTLE_ENDIAN);

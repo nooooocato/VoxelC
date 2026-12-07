@@ -25,6 +25,12 @@ public struct VisBufferSsbo
         return buf[visPixelTileSubblockIndex(coord, width)];
     }
 
+    [ForceInline]
+    public static uint64_t readSubblockLaneRO(StructuredBuffer<uint64_t> buf, uint tileId, uint sb, uint lane)
+    {
+        return buf[(tileId << 10u) | (sb << 5u) | lane];
+    }
+
     public static uint64_t readRW(RWStructuredBuffer<uint64_t> buf, uint2 coord, uint width)
     {
         return buf[visPixelTileSubblockIndex(coord, width)];

@@ -61,7 +61,7 @@ class VulkanRuntimeTest {
 
     @Test
     void descriptorBindingCountsMatchSet1PushContractAcrossAllPasses() {
-        assertEquals(17, ComputePassId.values().length);
+        assertEquals(18, ComputePassId.values().length);
         assertEquals(7, ComputePassId.CLEAR.descriptorPlan().totalBindings());
         assertEquals(10, ComputePassId.QUAD_SETUP.descriptorPlan().totalBindings());
         assertEquals(10, ComputePassId.QUAD_SETUP_GENERAL.descriptorPlan().totalBindings());
@@ -70,7 +70,8 @@ class VulkanRuntimeTest {
         assertEquals(4, ComputePassId.TILE_SCATTER.descriptorPlan().totalBindings());
         assertEquals(7, ComputePassId.RASTER_LARRABEE.descriptorPlan().totalBindings());
         assertEquals(7, ComputePassId.RASTER_LARRABEE_CUTOUT.descriptorPlan().totalBindings());
-        assertEquals(9, ComputePassId.HIZ_BUILD.descriptorPlan().totalBindings());
+        assertEquals(6, ComputePassId.HIZ_BUILD_PASS_A.descriptorPlan().totalBindings());
+        assertEquals(8, ComputePassId.HIZ_BUILD_PASS_B.descriptorPlan().totalBindings());
         assertEquals(4, ComputePassId.SEED_VANILLA_SOLID.descriptorPlan().totalBindings());
         assertEquals(4, ComputePassId.BLIT_VOXEL.descriptorPlan().totalBindings());
         assertEquals(4, ComputePassId.BLIT_GENERAL.descriptorPlan().totalBindings());

@@ -18,9 +18,9 @@
   - [x] 验证奇偶分辨率保守深度 0 误差、Pass A `Drv-LDS <= 256 B`、`720p HIZ_BUILD <= 0.11 ms` `073dac5`
 - [x] Task: 实现 `common/subgroup_ballot.slang`（`kMaxPeelIters = 2` + `RED.E.ADD`）并在闲置 `TileWorkItem.flags[31:4]` 打包 `(tx14 | (ty14 << 14))`（保持 `+0 tileId` 线性） `3fa1b99`
   - [x] 静态断言 `0` `OpGroupNonUniformPartitionNV` 并消除 `raster_larrabee`/`raster_translucent` 每 WG `/ numTilesX, %` `3fa1b99`
-- [~] Task: 落地双槽 `visBufferRing` + `HandTileRoi`（完整覆盖 `hand_clear`、`hand_blit_general`、`hand_raster_translucent` 与 **`hand_debug_blit`**）并清退 `hand_fast_raster.slang`
-  - [ ] 验证持不透明/半透明物品按 `F8` 各调试视图 `0` 屏外旧帧残影，且 1440p `HAND_SUBFRAME <= 0.06 ms`
-- [ ] Task: Phase 2 Verification (`./gradlew build gpuSmoke`)
+- [x] Task: 落地双槽 `visBufferRing` + `HandTileRoi`（完整覆盖 `hand_clear`、`hand_blit_general`、`hand_raster_translucent` 与 **`hand_debug_blit`**）并清退 `hand_fast_raster.slang` `3ff76a7`
+  - [x] 验证持不透明/半透明物品按 `F8` 各调试视图 `0` 屏外旧帧残影，且 1440p `HAND_SUBFRAME <= 0.06 ms` `3ff76a7`
+- [~] Task: Phase 2 Verification (`./gradlew build gpuSmoke`)
 
 ## Phase 3: `8x8` `TILE_CLASSIFY`、`swizzleQuad8x4` 与 `ID_DEBUG_VIEW_MODE = 6`（默认 `5 = SHADED`）
 *Goal: 建立间接块分类与同图元免读短路，并以默认值为 `5 (DEBUG_MODE_SHADED)` 的特化常量将生产态 `RASTER_TRANSLUCENT` 压回 `<= 64` VGPR (`Occ >= 50.0%`)。*

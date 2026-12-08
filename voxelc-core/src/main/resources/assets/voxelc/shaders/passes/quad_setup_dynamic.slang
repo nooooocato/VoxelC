@@ -38,7 +38,6 @@ void quadSetupDynamicMain(uint3 tid : SV_DispatchThreadID)
         return;
     }
 
-    let frame = uFrame;
     let quadIndex = pc.dynamicQuadOffset + idx;
     let gq = uDynamicGeneralQuads[quadIndex];
     let renderLayer = getGeneralRenderLayer(gq);
@@ -48,13 +47,13 @@ void quadSetupDynamicMain(uint3 tid : SV_DispatchThreadID)
         gq.origin,
         gq.edgeU,
         gq.edgeV,
-        frame.camRelViewProj,
-        frame.viewportAndTiles.xy,
-        frame.timingAndClip.y,
+        uFrame,
+        uFrame.viewportAndTiles.xy,
+        uFrame.timingAndClip.y,
         isGeneralTriangle(gq));
     var setup = finalizeClipQuadHomography(
         pre,
-        frame.viewportAndTiles.xy,
+        uFrame.viewportAndTiles.xy,
         isGeneralDoubleSided(gq),
         isGeneralTriangle(gq),
         payload40,
@@ -66,13 +65,13 @@ void quadSetupDynamicMain(uint3 tid : SV_DispatchThreadID)
         return;
     }
 
-    if ((frame.binAndDebug.z & FRAME_FLAG_TILE_ROI_ACTIVE) != 0u)
+    if ((uFrame.binAndDebug.z & FRAME_FLAG_TILE_ROI_ACTIVE) != 0u)
     {
-        let roi = decodeFrameTileRoi(frame);
+        let roi = decodeFrameTileRoi(uFrame);
         let roiMinPx = int2(int(roi.x << kTileWShift), int(roi.y << kTileHShift));
         let roiMaxPx = int2(
-            min(int(frame.viewportAndTiles.x) - 1, int(((roi.z + 1u) << kTileWShift) - 1u)),
-            min(int(frame.viewportAndTiles.y) - 1, int(((roi.w + 1u) << kTileHShift) - 1u)));
+            min(int(uFrame.viewportAndTiles.x) - 1, int(((roi.z + 1u) << kTileWShift) - 1u)),
+            min(int(uFrame.viewportAndTiles.y) - 1, int(((roi.w + 1u) << kTileHShift) - 1u)));
         setup.pixelRect.xy = max(setup.pixelRect.xy, roiMinPx);
         setup.pixelRect.zw = min(setup.pixelRect.zw, roiMaxPx);
         if (setup.pixelRect.x > setup.pixelRect.z || setup.pixelRect.y > setup.pixelRect.w)
@@ -83,21 +82,21 @@ void quadSetupDynamicMain(uint3 tid : SV_DispatchThreadID)
 
     applyDepthBiasTierToHomography(setup, getGeneralDepthBiasTier(gq));
 
-    if (renderLayer == RENDER_LAYER_OPAQUE && shouldMicroRasterize(setup, decodeMicroMaxPixels(frame)))
+    if (renderLayer == RENDER_LAYER_OPAQUE && shouldMicroRasterize(setup, decodeMicroMaxPixels(uFrame)))
     {
         rasterizeMicroQuadOpaqueHomography(
-            setup, frame.viewportAndTiles, uVisBuffer, uTileTotalCounts);
+            setup, uFrame.viewportAndTiles, uVisBuffer, uTileTotalCounts);
         addMicroQuadDiagWave(uDiagCounters);
         return;
     }
 
-    if (renderLayer == RENDER_LAYER_CUTOUT && shouldMicroRasterize(setup, decodeMicroCutoutMaxPixels(frame)))
+    if (renderLayer == RENDER_LAYER_CUTOUT && shouldMicroRasterize(setup, decodeMicroCutoutMaxPixels(uFrame)))
     {
         let maskId = getCutoutMaskId(gq, uMaterials);
         let cutoff = alphaCutoffFromMode(getGeneralAlphaCutoffMode(gq));
         let texSlot = getGeneralTextureSlot(gq);
         rasterizeMicroQuadCutoutHomography(
-            setup, frame.viewportAndTiles,
+            setup, uFrame.viewportAndTiles,
             gq.uvOrigin, gq.uvAxisU, gq.uvAxisV, maskId, cutoff,
             uMacroMaskHeaders, uMacroMaskWords, BindlessAlbedoSampler<DynamicTierBMode>(texSlot),
             uVisBuffer, uTileTotalCounts, uDiagCounters);
@@ -107,7 +106,7 @@ void quadSetupDynamicMain(uint3 tid : SV_DispatchThreadID)
 
     let binLayer = renderLayer == RENDER_LAYER_TRANSLUCENT ? 1u : 0u;
     emitHomographyQuadToBin(
-        frame.binAndDebug.w, frame.viewportAndTiles, frame.hiZParams.x,
+        uFrame.binAndDebug.w, uFrame.viewportAndTiles, uFrame.hiZParams.x,
         setup, binLayer,
         uRasterQuads, uQuadTileRects, uSetupCountBuf, uTileCounts, uTileTotalCounts, uDiagCounters);
 }

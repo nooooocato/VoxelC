@@ -90,8 +90,13 @@ final class MicroThresholdRuntimeContractTest {
                 "quad_setup_dynamic must read the threshold from FrameUniforms at runtime");
         assertFalse(quadSetupDynamic.contains("kMicroCutoutMaxPixels"),
                 "quad_setup_dynamic must read the cutout threshold from FrameUniforms at runtime");
-        assertTrue(quadSetupDynamic.contains("decodeMicroMaxPixels(frame)"),
-                "quad_setup_dynamic must decode the runtime threshold from the frame uniform");
+        assertTrue(quadSetupDynamic.contains("decodeMicroMaxPixels(")
+                        && quadSetupDynamic.contains("decodeMicroCutoutMaxPixels("),
+                "quad_setup_dynamic must decode the runtime thresholds from the frame uniform");
+        assertFalse(quadSetupDynamic.contains("let frame = uFrame;"),
+                "quad_setup_dynamic must read uFrame directly via ConstantBuffer LDC rather than copying FrameUniforms by value");
+        assertFalse(quadSetupDynamic.contains("frame.camRelViewProj"),
+                "quad_setup_dynamic must invoke the ConstantBuffer<FrameUniforms> preSetupClipQuad LDC overload");
     }
 
     @Test

@@ -1,6 +1,6 @@
 # Implementation Plan: Priority 3 — Unified World Streaming, Size-Class Slab Arena V3, Clipmap Voxel LOD (`0..5`), Toroidal `Sampler3D` Clipmap Volume & Async DMA Streaming (`v4`)
 
-## Phase 0: 反散弹前置接缝、`FrameResourceTable` 泛化配置表脊柱（边缘 `Gson`）与三域光学耦合 `LodParameterSolver`（`FR-0`）
+## Phase 0: 反散弹前置接缝、`FrameResourceTable` 泛化配置表脊柱（边缘 `Gson`）与三域光学耦合 `LodParameterSolver`（`FR-0`） [checkpoint: 2b306b1]
 *Goal: 从 `8077e3b` 干净基线出发，严守 `[DEC-20261208-01]` 枚举序号原始表铁律（新增生产代码严控 `<= 400L`、全库净删 `~ -700L`，严禁手搓 JSON 库、严禁 `Map<String,Object>` 动态层与 `Builder`、严禁 `voxelc-core` 磁盘 I/O 与 `Stage 3` `ShaderPack*` 盆景）：抽离区块驻留职责、落地 `~35L` `Set2Binding` 零包装描述符表、基于 `ConfigKey`/`ConfigTable` + 边缘 `Gson` 统一持久化配置，并打通 `(f_y, \epsilon_{px})` 三域光学标尺与 `blit_voxel` `+L` Mip 接缝修复。*
 
 - [x] Task: 从 `GpuRenderSession` 抽离 `SectionResidencyCoordinator` + `GpuBindlessMaterialState`（瘦身回 `~600L`），并用 `EngineGraphResource.bySet0Binding` (`Set 0`) + `~35L` `enum Set2Binding` (`Set 2`) + `ReproBundleCodec` 无 `default` 穷尽 `switch` 建立零包装持久描述符表（严禁新建 `323L` `PersistentDescriptorSchema`，Slang 头文件正则断言严格放在 L1 `src/test`） 37effc6

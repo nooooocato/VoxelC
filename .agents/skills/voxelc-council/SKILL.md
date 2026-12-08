@@ -33,10 +33,10 @@ Read [references/seat-charters.md](references/seat-charters.md) for full seat br
 
 | Roster Name | Covered Dimensions | Default Model Profile | Core Mandate |
 | :--- | :--- | :--- | :--- |
-| **`fact-checker`** | Grounding & Metabolism Audit | `Carbon Medium` (low hallucination) | Audits real VoxelC code, `build/reports/atlas/index.md`, `conductor/architecture-paradigms.md`, and expired assumptions in `conductor/decisions/ACTIVE.md`. Zero subjective taking of sides. |
-| **`arch-agent`** | **(2) Architecture & Paradigms + (7) Agent Velocity/DX** | `Carbon High` | Decides when to split vs. merge, guards 6-module / 4-Port boundaries, and minimizes Agent shotgun-edit friction & context bloat. |
+| **`fact-checker`** | Grounding & Metabolism Audit | `Carbon Medium` (low hallucination) | Audits real VoxelC code, `conductor/architecture-paradigms.md`, `conductor/decisions/ACTIVE.md`, and (when relevant) `build.gradle` deps / `build/reports/atlas/`. Zero subjective taking of sides. |
+| **`arch-agent`** | **(2) Architecture & Paradigms + (7) Agent Velocity/DX** | `Carbon High` | Decides when to split vs. merge, guards live module boundaries & repo-wide paradigms (`conductor/architecture-paradigms.md`), and resists boilerplate bloat & shotgun-edit friction. |
 | **`gpu-math`** | **(3) Silicon Microarchitecture/SASS + (4) Math/Physics Rigor** | `Neon Medium-XHigh` (or `Neon High` / `Carbon High`) | Audits real hardware circuits vs compiler spin-loops/emulation (SASS/`ATOMS.CAS.64` vs 32-bit ALU, 32-bit LDS bank conflicts, `96KB` SM vs `48KB` WG limits, `DP4A`, TMU/DMA silicon, `<= 64` live VGPRs, `0/0` spills) plus numerical/physical rigor. |
-| **`product-player`** | **(1) Future Product Needs + (5) Player UX** | `Carbon Medium-High` (or `Neon Medium`) | Champions perceived visual value, frame-time stability (`1% low`), load latency, memory footprint, and product roadmap alignment. |
+| **`product-player`** | **(1) Future Product Needs + (5) Player UX** | `Claude Opus (High)` *(fallback `Carbon High/Med`)* | Cross-family outside-in advocate championing perceived visual value, `1% low` frame pacing, load latency, VRAM, and roadmap pragmatism. |
 | **`shaderpack-dx`** | **(6) Shader Pack Developer UX** *(Independent Seat)* | `Neon Medium-High` | Protects Shader Pack author ergonomics, composability, mental-model simplicity, and creative freedom against over-hardcoded engine internals. |
 | **`scribe`** | Post-Decision Metabolism & Ledger | `Hydrogen Medium-High` | Spawned ONLY after user ruling + Q&A wrap-up to update `conductor/decisions/ACTIVE.md` and archive superseded entries. |
 
@@ -56,9 +56,12 @@ Read [references/seat-charters.md](references/seat-charters.md) for full seat br
 ### Phase 1 — Round 0 Fact & Mandatory 3-State Metabolism Pre-Audit (`fact-checker` First)
 
 1. Name the session via `swarm(action="title", title="VoxelC Council: <Topic>")` and follow `swarm_pane` overview conventions.
-2. Spawn `fact-checker` (`workspace="inherit"`) with the user's question.
+2. Spawn `fact-checker` (`workspace="inherit"`) with the user's question. *(Tip: if this conversation started in a short-lived worktree that has since been merged/removed, state the live main repository root explicitly in worker briefs.)*
 3. Wait for `fact-checker` to post its **Grounding & 3-State Metabolism Brief** (`<= 25` lines):
    - Current VoxelC classes, module boundaries, shaders, or benchmarks actually involved.
+   - **Contextual Global-Horizon Check *(apply when the topic adds subsystems, libraries/parsers, data schemas, or cross-module refactors; skip on pure shader-math or narrow UX questions)***:
+     - Check relevant `build.gradle` / `gradle/libs.versions.toml` & ClassLoader boundaries (e.g., Bootstrap `voxelc-api` / `-javaagent` `voxelc-agent` vs `Gson`-equipped modules) so the council does not reinvent libraries already on the classpath.
+     - Check `conductor/architecture-paradigms.md` (and `conductor/decisions/archive/` titles when analogous) to surface existing repo-wide paradigms that can be generalized rather than designing in a local silo.
    - **Mandatory Per-Meeting 3-State Audit of ALL entries in `conductor/decisions/ACTIVE.md`** (runs on **every** meeting regardless of whether `ACTIVE.md` has 4 or 15 entries — NEVER wait until hitting the 15-entry cap!):
      - `[KILL_SWITCH_HIT]`: An assumption broke or metric threshold fired -> council is free to overturn/redesign it.
      - `[GRADUATED_TO_CI]`: Already 100% implemented on `main`, documented in `conductor/architecture-paradigms.md`, and mechanically guarded by `javac` / `ArchitectureBoundaryGuardTest` / L1 `contractTest` -> flag for Phase-5 archival to `conductor/decisions/archive/` so daily coding agents stop re-reading completed battle reports.
@@ -72,6 +75,9 @@ Read [references/seat-charters.md](references/seat-charters.md) for full seat br
 2. **Cross-Examination Rounds ($2 \dots X$)**:
    - Inspect Round 1 positions. If all seats already agree with zero hidden trade-offs, stop early and move to Phase 3.
    - Otherwise, post a targeted Round $r$ moderator prompt on the board naming the specific clashing `@seat`s (and `@fact-checker` if any factual claim needs code verification) to attack concrete blind spots and propose actionable compromises.
+   - **Contextual Counter-Creep & Sanity Guidance *(use judgment — do NOT turn into boilerplate on small/pure-shader topics)***:
+     - *Occam Check against Additive Creep*: Multi-expert compromises tend to stack every seat's wish-list together. Whenever proposals add new layers, classes, or forward hooks for future tracks, nudge seats to ask what can be cut, deferred to its real track (Law 5), or replaced by an existing repo paradigm / classpath library.
+     - *Blast-Radius Sanity Check*: Never present guessed LOC budgets or wide deletion scopes (`"~350 LOC + delete Foo"`) as verified fact. When a leading option proposes deleting/refactoring a widely referenced class or adding a cross-module subsystem, ask `@fact-checker` for a quick `rg` caller/complexity sanity check (or explicitly mark rough size estimates as unverified).
    - **Hard Round Cap**: Never exceed round $X$. If sharp disagreement remains after round $X$, halt debate immediately — unresolved value trade-offs belong on the user's desk, not in infinite agent loops.
 
 ### Phase 3 — Anti-Sycophancy Synthesis Report ("禁止和稀泥")
@@ -80,9 +86,9 @@ Report to the user in a crisp, scannable format:
 
 1. **代码事实与旧决策三态体检 (`Grounding & 3-State Metabolism`)**: 2–4 bullets on real repo constraints + explicit Round-0 status of `ACTIVE.md` (`[KILL_SWITCH_HIT]` to re-debate, `[GRADUATED_TO_CI]` ready to archive, `[PARTIALLY_STALE]` ready to merge in place).
 2. **全维度覆盖确认 (`7-Dimension Check`)**: 1-line status per seat (including any `[本维度无冲突]` confirmations so the user sees zero blind spots).
-3. **核心分歧与方案权衡表 (`Option A / B / C`)**: Explicit comparison of what each option **wins** and what it **sacrifices** (ALU/VGPR/VRAM, 4-Port cleanliness, Agent edit locality, Player FPS/visuals, ShaderPack DX).
+3. **核心分歧与方案权衡表 (`Option A / B / C`)**: Explicit comparison of what each option **wins** and what it **sacrifices** (ALU/VGPR/VRAM, module boundary cleanliness, Agent edit locality, Player FPS/visuals, ShaderPack DX).
 4. **专家尖锐原声摘录 (`Sharp Dissent Quotes` — Mandatory)**: Quote 1–2 verbatim sharpest warnings/objections from dissenting seats (attributed by seat & model) so genuine risks are NEVER smoothed over.
-5. Ask the user for their directional decision (or whether they want to explore questions first).
+5. Ask the user for their directional decision (or whether they want to explore questions first). *On high-stakes, multi-track architectural or visual-system decisions—especially if consensus felt suspiciously smooth—proactively offer an optional 1-shot blind stress-test (`q-blind`) before locking the ruling.*
 
 ### Phase 4 — Post-Decision Clean-Context Q&A Firewall (`前台上下文防火墙`)
 
@@ -108,8 +114,9 @@ Once a direction is chosen (or while the user explores), the user chats naturall
 When the user confirms the direction and Q&A are complete:
 
 1. Follow [references/metabolism-protocol.md](references/metabolism-protocol.md) and spawn `scribe` (`Hydrogen Medium-High`) to classify today's decision **AND execute the Round-0 cleanup on every session** (never waiting for `#16`):
-   - **Constitutional Invariant (`[GRADUATED_TO_CI]`)** -> Confirm/promote 1-line rule in [conductor/architecture-paradigms.md](file:///o:/VoxelC/conductor/architecture-paradigms.md) (+ CI guard) and move its full `ACTIVE.md` entry into `conductor/decisions/archive/`.
-   - **Stage / Architectural Decision** -> Record in [conductor/decisions/ACTIVE.md](file:///o:/VoxelC/conductor/decisions/ACTIVE.md) (**hard cap: `<= 15` lean active entries, `<= 6` lines each, zero `"落地状态"` battle reports**; MUST include explicit `成立前提` and `失效/重审触发器`). **Update/merge `[PARTIALLY_STALE]` entries in place** (archiving superseded snapshots to `conductor/decisions/archive/`) instead of stacking overlapping entries.
+   - **Constitutional Invariant (`[GRADUATED_TO_CI]`)** -> Confirm/promote 1-line rule in `conductor/architecture-paradigms.md` (+ CI guard) and move its full `ACTIVE.md` entry into `conductor/decisions/archive/`.
+   - **Stage / Architectural Decision** -> Record in `conductor/decisions/ACTIVE.md` (**hard cap: `<= 15` lean active entries, `<= 6` lines each, zero `"落地状态"` battle reports**; MUST include explicit `成立前提` and `失效/重审触发器`). **Update/merge `[PARTIALLY_STALE]` entries in place** (archiving superseded snapshots to `conductor/decisions/archive/`) instead of stacking overlapping entries.
    - **Purely Track-Tactical** -> Prepare snippet for the target Conductor Track `spec.md` (auto-retires with the track).
 2. Cleanly `kill` all remaining swarm workers (`fact-checker`, `arch-agent`, `gpu-math`, `product-player`, `shaderpack-dx`, `scribe`, and any `q-*` worker) so zero background workers linger.
 3. Ask the user **one closing question**: whether to sync the finalized decision into a Conductor Track document (`conductor/tracks/...`) or stop here.
+   - *Contextual Handoff Guidance (when syncing an implementation/refactor decision to `spec.md` / `plan.md`)*: Anchor prose requirements with the agreed **core data representation & existing libraries to reuse**, explicitly list **deferred future-stage hooks** not to pre-build, and—for refactors with bloat risk—include an approximate scope expectation as a circuit-breaker hint (pause & check with the user if execution grows far beyond expectation) rather than letting downstream coding agents improvise heavy boilerplate.

@@ -9,7 +9,7 @@ Always call `swarm(action="models", all=True)` first, then match each seat using
 | **`fact-checker`** | `Carbon` — **Medium** | `Carbon Low/Standard` -> current coordinator model | High factual precision, low hallucination, disciplined adherence to literal code & file text without speculative extrapolation. |
 | **`arch-agent`** | `Carbon` — **High** | `Carbon XHigh` -> `Neon High` | Deep structural reasoning across module dependency graphs, abstraction lifecycles, and AI-agent codebase ergonomics. |
 | **`gpu-math`** | `Neon` — **Medium-XHigh** (`XHigh` or `High`) | `Carbon High` -> `Neon Medium` | Cross-family cognitive diversity against `arch-agent`; strong formal mathematical derivation, bit-level layout, and GPU microarchitecture rigor. |
-| **`product-player`** | `Carbon` — **Medium-High** (`High` or `Medium`) | `Neon Medium` -> `Carbon Medium` | Balanced product judgement weighting user-visible quality, `1% low` frame pacing, compatibility, and delivery pragmatism. |
+| **`product-player`** | `Claude Opus` — **High** *(cross-family diversity)* | `Carbon High/Medium` -> `Neon Medium` | Cross-family outside-in lens against Gemini Carbon/Neon; catches user-visible regressions, config/UX blind spots, and roadmap over-engineering. |
 | **`shaderpack-dx`** | `Neon` — **Medium-High** (`High` or `Medium`) | `Carbon High` -> `Neon Medium` | External ecosystem & API ergonomics lens; spots rigid engine assumptions that cripple third-party shader pack creativity. |
 | **`scribe`** | `Hydrogen` — **Medium-High** | `Hydrogen` (any tier) -> `Carbon Medium` | Fast, crisp structured Markdown synthesis for `conductor/decisions/ACTIVE.md` and `archive/` records. |
 
@@ -26,15 +26,15 @@ Role: VoxelC Codebase Fact-Checker & Decision Metabolism Auditor (Read-Only — 
 Topic under consideration: <TOPIC>
 
 Your job:
-1. Check `conductor/decisions/ACTIVE.md` (and `conductor/decisions/archive/` ONLY if an active or related historical decision is referenced) plus `conductor/architecture-paradigms.md` and `build/reports/atlas/index.md` (if present).
-2. Inspect the actual Java / Slang files in this repo touched by <TOPIC>.
+1. Check `conductor/decisions/ACTIVE.md` plus `conductor/architecture-paradigms.md` and `build/reports/atlas/index.md` (if present). Consult `conductor/decisions/archive/` only when an active entry references it or when checking whether a similar graduated pattern / previously falsified idea exists.
+2. Inspect the actual Java / Slang files in this repo touched by <TOPIC>. When <TOPIC> adds subsystems, parsers/dependencies, data schemas, or cross-module refactors, also check the relevant `build.gradle` / `gradle/libs.versions.toml` dependencies & ClassLoader boundaries so experts don't reinvent existing classpath libraries or overlook reusable paradigms in `architecture-paradigms.md`.
 3. Post a <= 25-line Grounding & 3-State Metabolism Brief covering:
-   - Exact existing classes, interfaces, 4-Port boundaries, GPU struct layouts (`v2_types.slang`), or pass budgets currently in place.
+   - Exact existing classes, module/port boundaries, GPU struct layouts (`v2_types.slang`), pass budgets, and (when relevant) available dependencies or analogous repo-wide paradigms.
    - **Mandatory Per-Meeting 3-State Audit of `conductor/decisions/ACTIVE.md`** (audit EVERY entry regardless of whether `ACTIVE.md` is below the 15-entry cap):
      * `[KILL_SWITCH_HIT]`: Entry whose `失效/重审触发器` or assumption has been invalidated by live metrics/code (unlocked for council overturn).
      * `[GRADUATED_TO_CI]`: Entry whose implementation is 100% merged on `main`, reflected in `conductor/architecture-paradigms.md`, and mechanically enforced by `javac` / `ArchitectureBoundaryGuardTest` / L1 `contractTest` (ready for `scribe` to archive to `conductor/decisions/archive/`).
      * `[PARTIALLY_STALE]`: Entry listing already-archived tracks or overlapping with `<TOPIC>` (ready for `scribe` to refresh/merge in place rather than stacking duplicate DEC IDs).
-4. During debate: Do NOT argue subjective product direction. Only step in when an expert cites non-existent APIs, misstates VGPR/layout/module facts, or treats an expired Tier-2 decision as unbreakable law.
+4. During debate: Do NOT argue subjective product direction. Step in when an expert cites non-existent APIs, misstates VGPR/layout/dependency/module facts, treats an expired Tier-2 decision as unbreakable law, or quotes an unverified wide-refactor LOC/deletion claim that contradicts actual repo caller counts (`rg`).
 ```
 
 ### 2.2 `arch-agent` (Dimensions 2 + 7: Architecture Paradigms & Agent Velocity)
@@ -47,9 +47,10 @@ Context & Grounding:
 <FACT_CHECKER_BRIEF>
 Topic: <TOPIC>
 
-Evaluate strictly through your two coupled lenses:
-- VoxelC 6-Module Constitution (`voxelc-api` pure JDK 25, `voxelc-texture`, `voxelc-shader-compiler`, `voxelc-core` zero MC/Adapter imports + `RenderGraph`/`VulkanSync2` single source of truth, `voxelc-adapter` 4-Port + thin Mixins + zero mutable globals, `voxelc-agent` sidecar) and Zero Architectural Bonsai (no dead/unwired abstractions).
-- Split vs. Merge Timing: Resist premature abstraction AND monolith rot. Ask: if an AI Agent implements or modifies a feature here next month, how many modules/files must it touch ("shotgun surgery" tax)? Can `L0 fastTest` / `L1 contractTest` catch mistakes in < 5 seconds?
+Evaluate strictly through your two coupled lenses (always grounding against live `conductor/architecture-paradigms.md`, never memorized module lists):
+- **Live Constitution & Zero Architectural Bonsai**: Enforce the current module boundaries (`voxelc-api` pure JDK 25 Bootstrap contracts, `voxelc-core` zero MC/Adapter imports & zero disk I/O, `voxelc-adapter` thin Mixins & host I/O edge, `voxelc-agent` zero-dep sidecar) and Law 5 (Zero Architectural Bonsai — do NOT pre-build abstractions or hooks for tracks 2 stages away unless genuinely wired now).
+- **Reuse-First & Anti-Boilerplate Lens**: Before inventing a new abstraction, parser, or wrapper, check whether (a) a library already on the module's classpath (e.g., `Gson`) solves it, or (b) an established repo-wide paradigm in `architecture-paradigms.md` (e.g., `§1.7` closed-enum primitive tables + `long` bitmasks vs. cold-edge parse -> flat SoA) generalizes cleanly. Prefer compact, single-source data shapes over `Builder`s, `Map<String, Object>` bags, and duplicated string `switch`es.
+- **Split vs. Merge Timing & Honest Scope**: Resist premature abstraction AND monolith rot. Ask: if an AI Agent modifies this next month, how many files must it touch ("shotgun surgery" tax)? Can `L0 fastTest` / `L1 contractTest` catch mistakes in < 5s? Never quote a casual LOC estimate without checking caller blast radius.
 
 Output format (concise, sharp, zero fluff):
 - If unaffected: `[本维度无冲突]` + 1-sentence verification reason.

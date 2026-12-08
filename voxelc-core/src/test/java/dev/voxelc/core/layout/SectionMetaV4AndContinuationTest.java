@@ -211,7 +211,32 @@ final class SectionMetaV4AndContinuationTest {
         assertEquals(contSlots[0], outSlots[1]);
         assertEquals(contSlots[1], outSlots[2]);
 
-        // Eviction frees & zeroes all 3 ownerSlots
+        // Shrink re-upload (3 slices -> 1 slice) must clear old continuation slot tracking so no phantom slots emit
+        backend.worldFrame16 = 0; // wraparound frame 0 must NOT fall back to frameIndex=65535
+        ByteBuffer smallGenBuf = ByteBuffer.allocate(32 * GeneralQuadLayout.BYTE_SIZE).order(ByteOrder.LITTLE_ENDIAN);
+        VmaRegionArena.ResidentSection shrunk = arena.uploadSection(SectionUploadPayload.builder(
+                        key, 65_535L, _ -> true, _ -> 0)
+                .voxelQuads(voxelBuf, voxelCount)
+                .generalQuads(smallGenBuf, null, 32)
+                .lightGrid(lightBuf)
+                .biomePalette(biomeBuf)
+                .visibilityMask(SectionVisibilityBuilder.ALL_VISIBLE)
+                .build());
+        assertNotNull(shrunk);
+        assertEquals(primarySlot, shrunk.sectionSlot());
+        assertEquals(0, arena.continuationSlots(primarySlot).length);
+        assertFalse(arena.isActive(contSlots[0]), "Freed continuation slot 0 must be inactive after shrink re-upload");
+        assertFalse(arena.isActive(contSlots[1]), "Freed continuation slot 1 must be inactive after shrink re-upload");
+        SectionMetaLayout.SectionMeta shrunkMeta =
+                SectionMetaLayout.readFrom(metaPool, primarySlot * SectionMetaLayout.BYTE_SIZE);
+        assertEquals(0, SectionMetaLayout.unpackGeoModifyFrame16(shrunkMeta.packedModifyStamps()),
+                "worldFrame16 wraparound to 0 must be preserved without falling back to frameIndex");
+        int emittedAfterShrink = traverser.traverse(
+                arena, openFrustum, 32.0, 64.0, -48.0, 8, 16, outSlots, null, true);
+        assertEquals(1, emittedAfterShrink, "emitFrustumBatch must emit only Slice 0 after shrink re-upload");
+        assertEquals(primarySlot, outSlots[0]);
+
+        // Eviction frees & zeroes remaining ownerSlot
         assertTrue(arena.evictSection(key));
         for (int slot : new int[]{primarySlot, contSlots[0], contSlots[1]}) {
             SectionMetaLayout.SectionMeta cleared = SectionMetaLayout.readFrom(metaPool, slot * SectionMetaLayout.BYTE_SIZE);

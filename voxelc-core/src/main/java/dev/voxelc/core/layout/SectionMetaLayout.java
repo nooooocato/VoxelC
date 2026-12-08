@@ -481,7 +481,7 @@ public final class SectionMetaLayout {
         return new Stream1Bounds(true, low, high);
     }
 
-    /** @param lodAndFlags packed word @return reserved LOD level in {@code [0, 3]}. */
+    /** @param lodAndFlags packed word @return LOD level in {@code [0, 7]}. */
     public static int unpackLod(int lodAndFlags) {
         return lodAndFlags & LOD_MASK;
     }

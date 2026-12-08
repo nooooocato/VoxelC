@@ -268,7 +268,7 @@ public final class VmaRegionArena implements ResidentSectionSource, AutoCloseabl
 
     private int resolveWorldFrame16(long frameIndex) {
         int backendFrame16 = backend.currentWorldFrame16();
-        return backendFrame16 != 0 ? (backendFrame16 & 0xFFFF) : (int) (frameIndex & 0xFFFFL);
+        return backendFrame16 >= 0 ? (backendFrame16 & 0xFFFF) : (int) (frameIndex & 0xFFFFL);
     }
 
     private static int sliceCountFor(int quadCount) {

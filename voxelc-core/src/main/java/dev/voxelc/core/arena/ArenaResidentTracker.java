@@ -78,6 +78,12 @@ final class ArenaResidentTracker {
             long frameIndex,
             short visibilityMask) {
         int sectionSlot = updated.sectionSlot();
+        for (int oldCs : continuationSlots(sectionSlot)) {
+            slotToResident[oldCs] = null;
+            slotToMeta[oldCs] = null;
+            slotLastUsedFrame[oldCs] = 0L;
+            slotVisibilityMasks[oldCs] = SectionVisibilityBuilder.ALL_VISIBLE;
+        }
         residents.put(key, updated);
         slotIndex.put(key.sx(), key.sy(), key.sz(), sectionSlot);
         opaqueEmptyIndex.remove(key.sx(), key.sy(), key.sz());

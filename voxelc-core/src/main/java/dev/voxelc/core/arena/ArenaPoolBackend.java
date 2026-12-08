@@ -26,11 +26,11 @@ public interface ArenaPoolBackend {
     void writePool(ArenaPoolId pool, long dstByteOffset, ByteBuffer src);
 
     /**
-     * Returns the backend's monotonic {@code uint16} {@code worldFrame16} stamp for
-     * {@code SectionMeta.+28 packedModifyStamps}, or {@code 0} when unmanaged by the backend.
+     * Returns the backend's monotonic {@code uint16} {@code worldFrame16} stamp in {@code [0, 65535]}
+     * for {@code SectionMeta.+28 packedModifyStamps}, or {@code -1} when unmanaged by the backend.
      */
     default int currentWorldFrame16() {
-        return 0;
+        return -1;
     }
 
     /**

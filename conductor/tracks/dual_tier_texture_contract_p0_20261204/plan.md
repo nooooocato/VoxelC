@@ -45,9 +45,9 @@
 - [x] Task: Coverage-Preserving Alpha Mips & Dynamic 2-Bit Macro-Block Baker (7b61ea4)
   - [x] Write failing unit tests for coverage-preserving alpha mip chain generation (verifying alpha coverage preservation across mip levels) and dynamic `cellSize` 2-bit macro-block grid packing (`empty`/`solid`/`mixed` -> `g_MacroMaskWords` + `MacroMaskHeader`)
   - [x] Implement `CoveragePreservingMipGenerator` and `MacroBlockMaskBaker` in `voxelc-texture`
-- [ ] Task: `lwjgl-ktx` KTX2 Basis Universal (`UASTC` / `ETC1S`) Encoder & Multi-Target Transcoder
-  - [ ] Write failing unit tests for KTX2 encoding (`UASTC` + Zstd supercompression, `ETC1S`, and `LOSSLESS` RGBA8/R8), full mip-chain storage down to `1×1`, and runtime transcoding to `BC7_SRGB`, `BC4_UNORM`, `ASTC_4x4_SRGB`, `EAC_R11_UNORM`, `RGBA8_SRGB`, and `R8_UNORM`
-  - [ ] Implement `Ktx2TextureCodec` and `TextureTranscodeTarget` SPI in `voxelc-texture` backed by `org.lwjgl:lwjgl-ktx`
+- [x] Task: `lwjgl-ktx` KTX2 Basis Universal (`UASTC` / `ETC1S`) Encoder & Multi-Target Transcoder (c462f92)
+  - [x] Write failing unit tests for KTX2 encoding (`UASTC` + Zstd supercompression, `ETC1S`, and `LOSSLESS` RGBA8/R8), full mip-chain storage down to `1×1`, and runtime transcoding to `BC7_SRGB`, `BC4_UNORM`, `ASTC_4x4_SRGB`, `EAC_R11_UNORM`, `RGBA8_SRGB`, and `R8_UNORM`
+  - [x] Implement `Ktx2TextureCodec` and `TextureTranscodeTarget` SPI in `voxelc-texture` backed by `org.lwjgl:lwjgl-ktx`
 - [ ] Task: GPU-Agnostic Pack-Scoped Persistent Disk Cache, Async Batch Pre-Encoding & Progressive Encoding
   - [ ] Write failing unit tests for GPU-agnostic `SHA-256(rawBytes + mcmeta + effectiveConfig + encoderVersion)` cache keying, startup batch pre-encoding, hot-reload incremental single-sprite re-encoding, progressive on-demand encoding, KTX2 header + CRC32 corruption self-healing, and stale/orphan entry GC (without fixed MiB quota thrashing)
   - [ ] Implement `PackTextureDiskCache` and multithreaded `AsyncTextureCompiler` in `voxelc-texture`

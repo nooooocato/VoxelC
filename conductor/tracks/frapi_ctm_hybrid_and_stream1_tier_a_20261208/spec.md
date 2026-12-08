@@ -1,11 +1,11 @@
-# Specification — P3.5: COW-Snapshot FRAPI 混合流兼容（Continuity / 模组方块 CTM）与 Stream 1 Tier A 晋升
+# Specification — P3.5: COW-Snapshot FRAPI 混合流兼容、Stream 1 Tier A 晋升与百倍无损拓扑 Micro-LOD 收口（V3 启发式退役）
 
 **Track ID:** `frapi_ctm_hybrid_and_stream1_tier_a_20261208`  
-**Type:** Feature  
+**Type:** Feature + Core Architecture Consolidation  
 **Status:** Queued (**P3.5** — Executes **after** `p2_stabilization_and_mip_lod_20261208` and `world_streaming_lod_v4_20261203`)  
-**Governing Decisions:** `[DEC-20261207-01]`, `[DEC-20261207-03]`, `[DEC-20261208-02]` in [ACTIVE.md](../../decisions/ACTIVE.md)  
-**Prerequisite Baseline:** `p2_stabilization_and_mip_lod_20261208` (async `PreparableReloadListener`, `index.txt`-first warm cache, `>2,048` multi-pool spill, `enableStreamingTextureCompile`, `TEXTURE_MIP_LOD`) and `world_streaming_lod_v4_20261203` (`18^3` `±1`-halo COW `VoxelSectionSnapshot`, `BlockStateDescriptorTable.requiresFrapiEmit`, `ChunkResidencyTable` dirty-remesh scheduler).  
-**Target Modules:** `voxelc-adapter`, `voxelc-core` (`raster_larrabee.slang:174` `bakedLight`/`MacroMask` decoupling), `voxelc-texture` (`0` binary contract changes)
+**Governing Decisions:** `[DEC-20261207-01]`, `[DEC-20261207-02]`, `[DEC-20261208-02]`, `[DEC-20261208-03]` in [ACTIVE.md](../../decisions/ACTIVE.md)  
+**Prerequisite Baseline:** `p2_stabilization_and_mip_lod_20261208` (async `PreparableReloadListener`, `index.txt`-first warm cache, `>2,048` multi-pool spill, `enableStreamingTextureCompile`, `TEXTURE_MIP_LOD`) and `world_streaming_lod_v4_20261203` (`FR-0` 2-stage config spine + `LodParameterSolver` `f_y/epsPx`, `18^3` `±1`-halo COW `VoxelSectionSnapshot`, `BlockStateDescriptorTable.requiresFrapiEmit`, `>65,535` continuation `ownerSlot` slices, `ChunkResidencyTable` dirty-remesh scheduler).  
+**Target Modules:** `voxelc-texture` (single `.ktx2` encoder bump: `albedo.a==0` JFA dilation + `texture_rules.json` overlay merge), `voxelc-core` (`O(n)` `18^3` SWAR topological baker, `RASTER_MICRO_CUTOUT` 3-file split, `BLIT_GENERAL` 0-sidecar cleanup, V3 `32 MiB` Sidecar retirement), `voxelc-adapter` (`SnapshotBlockView` FRAPI/CTM + `getResourceStack` `texture_rules.json` merge + legacy JSON/reflection deletion)
 
 ---
 
@@ -14,8 +14,9 @@
 在完成 `dual_tier_texture_contract_p0_20261204`、`p2_stabilization_and_mip_lod_20261208` 与 `P3`（`world_streaming_lod_v4_20261203`）后，VoxelC 已拥有无阻塞 `.ktx2` 预缓存、128–256 区块零丢块 COW 世界流与 `BlockStateDescriptorTable`。本 Track 在稳定的 `18^3` 不可变快照底座上一次性补齐 Fabric 生态 CTM 与 Stream 1 Tier A 闭环（零 `RenderSectionRegion` 返工）：
 
 1. **Fabric Rendering API (`FRAPI`) 区块模型接入：** 基于 `P3` `VoxelSectionSnapshot` 的 `18×18×18` 邻域快照（含面/棱/对角角点、群系与光照）提供无锁 `SnapshotBlockView implements BlockAndTintGetter`，使 **Continuity**（无缝玻璃、连接木板/自然、完美草侧、无缝铜格栅/红石灯、矿物连接描边）以及依赖 `FabricBlockStateModel.emitQuads(...)` 的 Fabric 模组自定义方块在 VoxelC 中原生生效。
-2. **Stream 1 `GeneralQuad` 安全晋升至 Tier A：** 将繁茂树叶、3D 自定义固体模型、无缝玻璃等烘焙期已就绪的 Stream 1 面片接入 Tier A `BC7_UNORM` / `BC4_UNORM` 纹理数组与动态 2-bit `MacroMaskHeader`，同时严守 Tier B ↔ Tier A 局部/图集 UV 不变量与 GP104 `<= 64` VGPR 红线。
+2. **Stream 1 `GeneralQuad` 安全晋升至 Tier A + 合并唯一一次 `.ktx2` 编码升级（`albedo.a==0` JFA 边缘外扩 + `texture_rules.json` 栈合并）：** 将繁茂树叶、3D 自定义固体模型、无缝玻璃等烘焙期已就绪的 Stream 1 面片接入 Tier A `BC7_UNORM` / `BC4_UNORM` 纹理数组、4 级 `MacroMask` 与离线 Jump-Flood 空洞外扩，彻底替代运行时 6-tap 糊孔。
 3. **CTM 动态精灵通过策略接口纳入标准 `.ktx2` 预缓存：** 通过 `SpriteSourceEnumerator` 将 Continuity `optifine/ctm/**/*.png` 纳入 `index.txt` 先行的后台预热与多池分区，防止 `TierATextureCoordinator` 再度膨胀。
+4. **多 Mod 百倍无损拓扑 Micro-LOD 收口与 V3 启发式原地物理删除（`[DEC-20261208-03]` `Option A + A2`）：** 在 `P3` `18^3` COW 快照上用 `2.2 KB` L1 $O(n)$ `18^3` SWAR 外部空气漫水拓扑分类器 + FRAPI 面哈希 LRU + 3 文件 `RASTER_MICRO_CUTOUT` 间接队列拆分解耦，原地物理删除 `VanillaModelPrototypeScanner`、`CutoutSpriteMaskCache` 反射、$O(n^2)$ `QuadLodBaker`、`LodSlangTableGenerator`、`BLIT_GENERAL` 6-tap 糊孔/锁链重算及 **`32 MiB` `uStaticGeneralLodSidecars`**（净删 `~2.5k+` 行脆弱代码，死守 `Stage 3` `DIRECT_FUSED <= 64 VGPR`）。
 
 ---
 
@@ -43,21 +44,34 @@
      3. **烘焙当下精灵已完成 Tier A 池晋升（`promotedSprites.get(key) != null`）**——严禁对已绑定至 Stream 1 的材质执行无重烘焙的原地 Tier B ↔ Tier A 切换（避免 `[0,1]^2` 局部 UV 与全图集 UV 语义倒挂）；后台稍晚完成流式编译的精灵保持 `materialId = 0`（Tier B 正确显示），并由 `P3` `ChunkResidencyTable` 低优先级脏段重烘焙平滑晋升。
 2. **零破坏 Tier B 自动回退：**
    - 对非 PoT、非仿射 UV、跨精灵 UV 越界、烘焙时尚未晋升或自定义纹理的 Stream 1 面片，保持 `materialId = 0` + 全图集 UV，无缝走 Tier B `uBlockAtlas`。
-3. **`raster_larrabee` 静态光照与 `MacroMask` 解耦 + `QUAD_SETUP_GENERAL` 寄存器护卫：**
-   - 修复 `raster_larrabee.slang:174-184`：解耦 `META_HAS_BAKED_VERTEX_LIGHT` 与 `getMaterialMacroMaskId(mat)` / `maskUsesSpriteUv` 判定，使带烘焙顶点光的静态 Stream 1 Tier A 树叶与 3D 模型真正启用动态 2-bit `MacroMaskHeader` 与 `BC4` `g_AlphaArrays[]`。
-   - **严守 `72`-VGPR `quad_setup_general.slang:172` 红线**：保持 `:172` 微面片镂空散射仅针对 Tier B（禁止引入 `g_ColorArrays` / `uDynamicAnimFrames` 导致寄存器膨胀或 `LocalMem > 0 B`；远景 `<=10px` 树叶继续走 `:160` 零采样 `LOD_ACTION_SOLIDIFY_OPAQUE` 微面片散射，中景 `<=10px` 镂空安全落入 `54`-VGPR `RASTER_LARRABEE_CUTOUT`）。
+3. **`raster_larrabee` 静态光照与 `MacroMask` 解耦 + 3 文件 `RASTER_MICRO_CUTOUT` 间接队列拆分（`[DEC-20261208-03]`）：**
+   - 修复 `raster_larrabee.slang:174-184`：解耦 `META_HAS_BAKED_VERTEX_LIGHT` 与 `getMaterialMacroMaskId(mat)` / `maskUsesSpriteUv` 判定，使带烘焙顶点光的静态 Stream 1 Tier A 树叶与 3D 模型真正启用 4 级 2-bit `MacroMask` 与 `BC4` `g_AlphaArrays[]`，并在 `RASTER_LARRABEE_CUTOUT` 按 `g_Batch[q]` 做 Warp 级 `resolveRawGeneralQuadForPrim` 提升（少 `32x` 重复加载）。
+   - **3 文件拆出 `RASTER_MICRO_CUTOUT`（替代原 `:172` 内联散射限制）**：将微面片镂空像素散射从 `QUAD_SETUP_GENERAL` 拆为独立轻量间接队列 Pass（仅触碰 `quad_setup_general.slang`、`ComputePassId`、`ProductionRenderGraphBuilder`，`0` Set-0 ABI 改动）——消灭 31/32 线程空等，令 Setup 自动死代码消除 UV/光照加载（`88B -> 48B`，离线 `ptxas` 从 `90` 压至 `<= 64`），同时**解锁微面片镂空完整支持 Tier A `BC7/BC4` + `MacroMask`**！
 
 ### FR-3: `SpriteSourceEnumerator` 策略扩展与 CTM 标准 `.ktx2` 预缓存
 1. 从 `TierATextureCoordinator` 抽离 **`SpriteSourceEnumerator` 策略接口**（原版方块图集 / Continuity `optifine/ctm/**/*.png` / Mod API，保持 `TierATextureCoordinator` 低于 800 行软警告），过滤 `_n/_s/_e.png` LabPBR 伴随贴图与非 PoT 贴图；
-2. 复用 `P2.1` 已落地的 **`index.txt` 先于 `ImageIO.read` 哈希命中**、**`List<PoolState>` `>2,048` 层多池溢出**（按基础精灵 vs CTM/Stream 1 分池以最大化 Warp 内 `WaveActiveAllEqual(poolId)` 一致率）及 **后台 `PreparableReloadListener`**，确保热启动 `100%` 缓存命中且零解码阻塞。
+2. 复用 `P2.1` 已落地的 **`index.txt` 先于 `ImageIO.read` 哈希命中**、**`List<PoolState>` `>2,048` 层多池溢出**（按基础精灵 vs CTM/Stream 1 分池以最大化 Warp 内 `WaveActiveAllEqual(poolId)` 一致率）及 **后台 `PreparableReloadListener`**，确保热启动 `100%` 缓存命中且零解码阻塞；
+3. **合并唯一一次 `.ktx2` 编码升级与材质包栈合并修复（`[DEC-20261208-03]`）**：
+   - 将 `ResourcePackSpriteDecoder.loadRulesConfig` 与 `TextureRuleConfig` 升级为 `getResourceStack("voxelc:texture_rules.json")` 自底向上增量覆盖（单包哈希 100% 兼容）；补齐 `GpuTextureFormatNegotiator` 线性 `UNORM` 协商通道，并对 `512x+` 冷流式编码期 Tier-B 回退实施限流/降采样防 8GB OOM；
+   - 在 `voxelc-texture` 为 `CUTOUT` 精灵实施**严格仅由 `albedo.a == 0` 掩码驱动的 Jump-Flood RGB 空洞外扩**（严禁对 `_n.a == 0` 或 `_s.a == 0` 独立触发外扩；贴花覆盖层如 `TINT_GRASS_SIDE` 禁用 Castaño Alpha 增益防泥土悬崖泛绿；动态多帧精灵 `MacroMask` 取全帧 Alpha 并集）。
+
+### FR-4: 零分配 $O(n)$ 拓扑 Micro-LOD 烘焙器、全品类防穿帮规则与 V3 启发式/Sidecar 原地退役（`Option A + A2`）
+1. **零分配 `Stream1SectionScratch` 与二阶 `TopologicalQuadClassifier`（`0` JSON 硬编码，`0` $O(n^2)$）：**
+   - 静态 `BlockState` 查 `P3` `BlockStateDescriptorTable`（$O(1)$）；动态 FRAPI / Multipart / `FramedBlocks` / `Chisels & Bits` 模型走**发射面列表内容哈希 LRU**，未命中时在 `2.2 KB` `ThreadLocal` L1 缓冲区执行严格 $O(n)$ 拓扑分类：**① `18^3`（`long[92]`）SWAR 外部空气漫水填充**（被不透明壁全封闭的 `SEALED` 内腔如机械外壳内齿轮在 `0m` 构建期直接剔除；楼梯、十字管道、漏斗、45°百叶窗、露天院墙全方向精确标为 `EXTERIOR`，`0` 破洞）**+ ② 仅限背后 `<= 2/16m` 实心底板的 `6×16^2` `zMin` 浅浮雕剥离** -> 按几何尺度 $\epsilon_q$ 排序写入既有 `SectionMeta.reserved.xy` (`p0..p3`)，并将 `FrameUniforms.tuningParams.z` 切换为物理 $S_{\text{micro}} = f_y / (\epsilon_{\text{px}} k_{\text{micro}})$（`0 B` UBO 增长）。
+2. **森林三壳 SWAR Early-Z、`A2` 细丝与全品类防穿帮细节：**
+   - **浓密树冠（属性自动识别：满格轮廓 + Cutout + 邻面不自剔除 + 覆盖率 $\ge 0.5$，支持 1 行 `#voxelc:disable_volumetric_cutout` 数据包标签豁免）**：`long[64]` SWAR 壳层腐蚀在构建期剔除 `Shell >= 3`；**最外层 `Shell 0` 永不固化**（单次采样 Tier-A `BC4` 保覆盖率 Mip，彻底消除 V3 外层糊叶）；次外层 **`Shell 1` 置位 `GeneralQuad.packedMeta[15]`**（孔隙率 AO `0.45..0.55`、贪心合并 `<= 2×2`），在距离超阈值时由 Setup 统一翻转为 `RENDER_LAYER_OPAQUE`（保留 `IS_FOLIAGE`）进入 Larrabee Subpass 0 充当 **Early-Z 遮挡墙**；
+   - **静态合并、深度偏移与全品类保活**：利用 `P2` 释放的 `packedLight[8:1]` 存放 1D/2D 静态合并 `(spanU-1, spanV-1)`，补入 2-bit Stream-1 `depthBiasTier`（水流 `FACE_INSET >= 0.005m` 防高空 `revZ24` 闪烁）；执行 **`A2` 纯净材质域规则**（`< 0.35 px` 纯 3D 非发光细丝在 TAA 前按桶剔除，严禁跨入 `RASTER_TRANSLUCENT` 污染水体折射，豁免 `STRUCTURAL_LATTICE` 脚手架立柱与建筑围栏硬剔除；`lightEmission >= 4` 火把/灯笼严禁剔除，钳制最小 `1.0 px` 并按面积比能量守恒衰减防“幽灵光斑”；清玻璃远景保留最小高光反射壳；静态 `BlockEntity` 生成 `>64m` `MIN_DIST_PROXY` 轻量盒）。
+3. **`BLIT_GENERAL` 零 LOD 化与 V3 遗产原地物理删除（Law 5 零架构盆景）：**
+   - 在 `BLIT_GENERAL` 先执行 `0`-VGPR `uv = clamp(uv, 0.0, 0.9999)` 再重构 `camRelPos` 与 `texUv`；**彻底剥离** `BLIT_GENERAL` 与 `RASTER_TRANSLUCENT` 中的 `uStaticGeneralLodSidecars` 读取、`evalChain1dLodStretch`、5–6 次 `sampleCutoutShellHoleFallbackRgb` 填洞重采样及原版假天光 `solidifyPreblend`（直降 `12..16` 活跃 VGPR，为 `Stage 3` `DIRECT_FUSED <= 64 VGPR` 留足裕度）；
+   - **在同一 Track 内物理删除** `VanillaModelPrototypeScanner.java`、`CutoutSpriteMaskCache.java`（消除 `SpriteContents` 私有反射）、$O(n^2)$ `QuadLodBaker.java`、`MicroLodGsonLoader.java`、`LodSlangTableGenerator.java` 及 **`32 MiB` `uStaticGeneralLodSidecars` SSBO**（`Set 0 [7]` 绑定 `64B fallbackStorageBuffer`，保持 `Set 0 [0..20]` 无缝编号不变）。
 
 ---
 
 ## 3. Non-Functional Requirements
 
 - **NFR-1（模块边界与零 `RenderSectionRegion`）：** Fabric API (`net.fabricmc.fabric.api.client.renderer.v1.*`) 严格限定在 `voxelc-adapter`（基于 `SnapshotBlockView` 包装 `P3` `VoxelSectionSnapshot`），`voxelc-core` / `voxelc-texture` / `voxelc-api` 零 Minecraft/Fabric 依赖；`VulkanSync2` 唯一屏障所有权不变。
-- **NFR-2（Shader 寄存器与局部内存红线）：** 全计算 Pass 实机 `/api/shader-isa` 维持 **`LocalMem == 0 B`**、**`Spill == 0`**、**`Viol == False`**、热着色 Pass **`VGPR <= 64`**（`QUAD_SETUP_GENERAL` `0` VGPR 增长）；离线 `ShaderStaticMetricsReportTest` 零回归。
-- **NFR-3（性能红线 `< 10%`）：** 在开启 Continuity + EMF + ETF + 128×128 `零雾构想 v5003` 的 128 区块实机场景中，区块网格化平均耗时与整帧 `worldTotalMedianMs` 回归 `< 10%`，继续通过 `P3` 的 128 区块飞行 `1% Low >= 60 FPS` 门禁。
+- **NFR-2（Shader 寄存器与局部内存红线）：** 全计算 Pass 实机 `/api/shader-isa` 维持 **`LocalMem == 0 B`**、**`Spill == 0`**、**`Viol == False`**、热着色 Pass **`VGPR <= 64`**；拆出 `RASTER_MICRO_CUTOUT` 后 `QUAD_SETUP_GENERAL` 离线 `ptxas <= 64`（从 `90` 压回 `<= 76` 硬门禁内）；离线 `ShaderStaticMetricsReportTest` 零回归。
+- **NFR-3（百倍多 Mod 吞吐与零GC红线）：** `Stream1SectionScratch` 稳态区块构建 `ThreadMXBean` **`0 B` 堆分配/section**，4,096 面合成微雕单块拓扑分类严格 $O(n)$（无 $O(n^2)$ 退化）；在 `Create + BOP + FramedBlocks + Chisels & Bits + Continuity + EMF/ETF` 128 区块 10 分钟鞘翅飞行与 `Y=400` 俯视下达成 **`0` 丢面、`0` 楼梯/管道/百叶窗破洞、`VisualDiffOracle` FLIP 达标、显存立省 `32 MiB` Sidecar**，继续通过 1440p `1% Low >= 60 FPS` 门禁。
 - **NFR-4（代码质量与内存卫生）：** 稳态热路径零 GC 堆分配；全量 `./gradlew repoAtlas build gpuSmoke` 通过，阻塞 PMD（`methodReportLevel=80`）0 违规，8 模块 `npx jscpd < 3%`，VVL `0` 错误，退出 `0` VoxelC 泄漏。
 
 ---

@@ -1,8 +1,8 @@
-# Implementation Plan — P3.5: COW-Snapshot FRAPI 混合流兼容（Continuity / 模组方块 CTM）与 Stream 1 Tier A 晋升
+# Implementation Plan — P3.5: COW-Snapshot FRAPI 混合流兼容、Stream 1 Tier A 晋升与百倍无损拓扑 Micro-LOD 收口
 
 **Track ID:** `frapi_ctm_hybrid_and_stream1_tier_a_20261208`  
 **Spec:** [spec.md](./spec.md)  
-**Prerequisite:** Executes **after** `p2_stabilization_and_mip_lod_20261208` and `world_streaming_lod_v4_20261203` (`[DEC-20261208-02]`)  
+**Prerequisite:** Executes **after** `p2_stabilization_and_mip_lod_20261208` and `world_streaming_lod_v4_20261203` (`[DEC-20261208-02]`, `[DEC-20261208-03]`)  
 **Workflow Reference:** [conductor/workflow.md](../../workflow.md)
 
 ---
@@ -21,17 +21,31 @@
 
 ---
 
-## Phase 2: `SpriteSourceEnumerator` CTM `.ktx2` Pre-Caching & Bake-Time-Safe Stream 1 Tier A Promotion (`FR-2`, `FR-3`)
-*Goal: Discover CTM sprites via `SpriteSourceEnumerator` (reusing `P2.1`'s `index.txt`-first async prewarm & `>2,048` multi-pool spill), decouple `raster_larrabee.slang:174` `bakedLight` from `MacroMask`, and promote bake-time-ready Stream 1 `GeneralQuad`s to Tier A `BC7/BC4`.*
+## Phase 2: 唯一 `.ktx2` 升级（`albedo.a==0` JFA 外扩 + `texture_rules.json` 栈合并）、CTM 预缓存与 3 文件 `RASTER_MICRO_CUTOUT` 拆分解耦（`FR-2`, `FR-3`）
+*Goal: 合并唯一一次 `.ktx2` 版本升级（修复 `texture_rules.json` 多包叠加、落地仅由 `albedo.a==0` 驱动的 Jump-Flood RGB 空洞外扩与贴花/动画防呆），通过 `SpriteSourceEnumerator` 预热 CTM 精灵，解耦 `raster_larrabee:174` `MacroMask`，并通过 3 文件拆出 `RASTER_MICRO_CUTOUT` 将 `QUAD_SETUP_GENERAL` `ptxas` 从 `90` 压至 `<= 64` 同时解锁微面 Tier-A。*
 
-- [ ] Task: `SpriteSourceEnumerator` CTM `.ktx2` Discovery & Multi-Pool Partitioning
-  - [ ] Write failing unit tests for `SpriteSourceEnumerator` (`optifine/ctm/**/*.png` discovery skipping `_n/_s/_e.png` LabPBR sidecars & non-PoT), 100% warm `index.txt` hit without PNG decode, and `> 2,048`-layer spill partitioning maximizing warp `poolId` uniformity
-  - [ ] Extract `SpriteSourceEnumerator` implementations and wire CTM prewarm into `TierATextureCoordinator` (keeping `TierATextureCoordinator` cleanly below the 800-line soft warning)
-- [ ] Task: Bake-Time-Promoted Stream 1 Tier A Binding & `raster_larrabee:174` `MacroMask` Decoupling
-  - [ ] Write failing unit & L1 shader contract tests verifying: (1) `materialId > 0` + `[0, 1]^2` UV remap occurs **only** when the sprite is already Tier-A promoted at bake time (unpromoted/non-affine sprites stay `materialId = 0` Tier B with zero in-place UV flip; late promotions queue dirty remesh via `ChunkResidencyTable`), (2) `raster_larrabee.slang:174` evaluates `MaterialEntry.macroMaskId` + `g_AlphaArrays[]` even when `META_HAS_BAKED_VERTEX_LIGHT` is set, and (3) `quad_setup_general.slang:172` remains untouched (`0` VGPR increase, `LocalMem == 0 B`, `0/0` spills)
-  - [ ] Implement bake-time-promoted Stream 1 Tier A binding in `MinecraftSubchunkQuadCollector` / `SubchunkStream1Baker` and decouple `bakedLight` from `MacroMask` in `raster_larrabee.slang`
+- [ ] Task: `texture_rules.json` 栈合并、`albedo.a==0` JFA 外扩与 `SpriteSourceEnumerator` CTM `.ktx2` 预缓存
+  - [ ] Write failing unit tests for `getResourceStack("voxelc:texture_rules.json")` bottom-to-top sparse merge, `albedo.a==0`-only JFA dilation (`0` `_n.a`/`_s.a` false trigger, decal overlay Castaño-boost bypass, animated `MacroMask` frame union, linear `UNORM` negotiation), and `SpriteSourceEnumerator` (`optifine/ctm/**/*.png` discovery skipping `_n/_s/_e.png` & non-PoT, 100% warm `index.txt` hit)
+  - [ ] Implement JFA RGB dilation + `TextureRuleConfig.mergeOverlay` in `voxelc-texture` (`512x+` Tier-B cold-compile throttling) and extract `SpriteSourceEnumerator` into `TierATextureCoordinator` (`< 800L`)
+- [ ] Task: Stream 1 Tier A 绑定、`raster_larrabee:174` `MacroMask` 解耦与 3 文件 `RASTER_MICRO_CUTOUT` 间接队列拆分
+  - [ ] Write failing unit & L1 shader contract tests verifying: (1) bake-time-promoted `materialId > 0` + `[0, 1]^2` UV remap (`0` in-place UV flip), (2) `raster_larrabee.slang` evaluates 4-mip `MacroMask` + `BC4` `g_AlphaArrays[]` with `g_Batch[q]` warp-hoisted `GeneralQuad` load, and (3) `RASTER_MICRO_CUTOUT` 3-file split brings `QUAD_SETUP_GENERAL` `ptxas <= 64`, unlocks Tier-A micro-cutouts, and keeps `LocalMem == 0 B` & `0/0` spills
+  - [ ] Implement Stream 1 Tier A binding, `raster_larrabee` `MacroMask` decoupling + warp-hoist, and 3-file `RASTER_MICRO_CUTOUT` indirect queue pass
 - [ ] Task: Phase Verification & Checkpoint
   - [ ] Run `./gradlew contractTest integrationTest` and `ShaderStaticMetricsReportTest`
+
+---
+
+## Phase 2.5: 零分配 $O(n)$ `18^3` 漫水拓扑烘焙器、`BLIT_GENERAL` 零 Sidecar 清理与 V3 遗产原地删除（`FR-4`, `Option A + A2`）
+*Goal: 在 `P3` `18^3` COW 快照底座上落地 `0 B`/section 零分配 `TopologicalQuadClassifier`（`18^3` SWAR 空气漫水 + `<=2/16m` `zMin` 浅浮雕剥离 + FRAPI 面哈希 LRU + 森林三壳 SWAR Early-Z + `A2` 细丝/火把保活），清空 `BLIT_GENERAL` 全部 LOD/糊孔负担，并原地物理删除 V3 启发式与 `32 MiB` Sidecar。*
+
+- [ ] Task: `Stream1SectionScratch`、`TopologicalQuadClassifier`（`18^3` SWAR 漫水 + `zMin`）与全品类防穿帮规则
+  - [ ] Write failing 2s `:voxelc-core:fastTest` fixtures covering stairs, `+`-pipes, hoppers, cauldrons, 45° louvers, open courtyards (`0` `EXTERIOR -> SEALED` holes), sealed Create casings (`0m` cull), 4,096-quad micro-sculpture $O(n)$ perf gate + `0 B` `ThreadMXBean` steady-state alloc, SWAR `Shell >= 3` cull + `packedMeta[15]` `Shell 1` Early-Z (`#voxelc:disable_volumetric_cutout`), `packedLight[8:1]` static `greedySpan`, 2-bit `depthBiasTier` (`FACE_INSET >= 0.005m`), `A2` `<0.35 px` cull (`lightEmission >= 4` min-1px energy clamp & `STRUCTURAL_LATTICE` exempt), and `>64m` static BE proxies
+  - [ ] Implement `Stream1SectionScratch`, `TopologicalQuadClassifier`, and FRAPI quad-list content-hash LRU; switch `tuningParams.z` to raw $S_{\text{micro}} = f_y / (\epsilon_{\text{px}} k_{\text{micro}})$
+- [ ] Task: `BLIT_GENERAL` 零 LOD 化与 V3 遗产物理删除（Law 5 Zero Bonsai）
+  - [ ] Clamp `uv = clamp(uv, 0.0, 0.9999)` before `camRelPos`/`texUv` in `BLIT_GENERAL`; strip all `uStaticGeneralLodSidecars` reads, `evalChain1dLodStretch`, 6-tap `sampleCutoutShellHoleFallbackRgb`, and hardcoded-sky `solidifyPreblend` (`BLIT_GENERAL` / `RASTER_TRANSLUCENT` safely `<= 56` VGPR)
+  - [ ] Physically delete `VanillaModelPrototypeScanner.java`, `CutoutSpriteMaskCache.java`, `QuadLodBaker.java`, `MicroLodGsonLoader.java`, `LodSlangTableGenerator.java`, and `32 MiB` `uStaticGeneralLodSidecars` (`Set 0 [7]` bound to `64B fallbackStorageBuffer`)
+- [ ] Task: Phase Verification & Checkpoint
+  - [ ] Run `./gradlew build contractTest integrationTest` and `ShaderStaticMetricsReportTest`
 
 ---
 

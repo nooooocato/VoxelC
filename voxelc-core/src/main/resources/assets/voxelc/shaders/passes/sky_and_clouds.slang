@@ -57,19 +57,16 @@ float4 sampleBindlessLevel(uint slot, float2 uv)
     {
         return float4(0.0, 0.0, 0.0, 0.0);
     }
-    return g_Textures[NonUniformResourceIndex(slot)].SampleLevel(uv, 0.0);
+    // sky.texSlots is a dispatch-uniform UBO constant; omit NonUniformResourceIndex to avoid driver waterfalling.
+    return g_Textures[slot].SampleLevel(uv, 0.0);
 }
 
-bool sampleCloudCellSolid(uint slot, int2 cellCoord, int2 texDim)
+// Relies on SkyAndCloudExtractor forcing VK_SAMPLER_ADDRESS_MODE_REPEAT (nearestRepeat) on voxelc:sky/clouds
+// so the 128-step cloud DDA uses a single FMA with hoisted invTexDim instead of 4 integer modulos + FDiv per step.
+bool sampleCloudCellSolid(uint slot, int2 cellCoord, float2 invTexDim)
 {
-    if (slot == SKY_NO_TEX_SLOT || texDim.x <= 0 || texDim.y <= 0)
-    {
-        return false;
-    }
-    int wx = ((cellCoord.x % texDim.x) + texDim.x) % texDim.x;
-    int wz = ((cellCoord.y % texDim.y) + texDim.y) % texDim.y;
-    float2 uv = (float2(wx, wz) + 0.5) / float2(texDim);
-    float alpha = g_Textures[NonUniformResourceIndex(slot)].SampleLevel(uv, 0.0).a;
+    float2 uv = (float2(cellCoord) + 0.5) * invTexDim;
+    float alpha = g_Textures[slot].SampleLevel(uv, 0.0).a;
     return alpha > kCloudAlphaThreshold;
 }
 
@@ -326,7 +323,11 @@ float4 marchCloudLayer(float3 rd, float opaqueDist, SkyAndCloudUniforms sky, Sha
     }
 
     float cellSize = max(sky.cloudGeomParams.x, 1.0);
-    int2 texDim = int2(int(sky.cloudGridAndDist.x + 0.5), int(sky.cloudGridAndDist.y + 0.5));
+    if (sky.cloudGridAndDist.x < 1.0 || sky.cloudGridAndDist.y < 1.0)
+    {
+        return float4(0.0, 0.0, 0.0, 0.0);
+    }
+    float2 invTexDim = rcp(floor(sky.cloudGridAndDist.xy + 0.5));
     float2 cloudOriginTexels = sky.cloudParams.zw;
 
     // Flat (FAST) mode: single-plane intersection at yBot.
@@ -334,7 +335,7 @@ float4 marchCloudLayer(float3 rd, float opaqueDist, SkyAndCloudUniforms sky, Sha
     {
         float2 pXZ = (rd.xz * tMin) * rcp(cellSize) + cloudOriginTexels;
         int2 cXZ = int2(floor(pXZ));
-        if (!sampleCloudCellSolid(sky.texSlots.z, cXZ, texDim))
+        if (!sampleCloudCellSolid(sky.texSlots.z, cXZ, invTexDim))
         {
             return float4(0.0, 0.0, 0.0, 0.0);
         }
@@ -362,7 +363,7 @@ float4 marchCloudLayer(float3 rd, float opaqueDist, SkyAndCloudUniforms sky, Sha
         stepDir.y > 0 ? (1.0 - fracCell.y) : fracCell.y);
     float2 tNext = tMin + distToNext * tDelta;
 
-    if (sampleCloudCellSolid(sky.texSlots.z, cell, texDim))
+    if (sampleCloudCellSolid(sky.texSlots.z, cell, invTexDim))
     {
         hit = true;
         if (tMin > kCloudInteriorEps)
@@ -418,7 +419,7 @@ float4 marchCloudLayer(float3 rd, float opaqueDist, SkyAndCloudUniforms sky, Sha
                 cell.y += stepDir.y;
                 tNext.y += tDelta.y;
             }
-            if (sampleCloudCellSolid(sky.texSlots.z, cell, texDim))
+            if (sampleCloudCellSolid(sky.texSlots.z, cell, invTexDim))
             {
                 hit = true;
                 hitT = nextT;

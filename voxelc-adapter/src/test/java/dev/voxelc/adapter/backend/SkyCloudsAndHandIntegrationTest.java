@@ -7,8 +7,12 @@ import dev.voxelc.core.layout.FrameUniformsLayout;
 import dev.voxelc.core.layout.GeneralQuadLayout;
 import dev.voxelc.core.layout.ShadingUniformsLayout;
 import dev.voxelc.core.layout.SkyAndCloudUniformsLayout;
+import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import org.joml.Matrix4f;
@@ -100,6 +104,17 @@ final class SkyCloudsAndHandIntegrationTest {
         assertEquals(0.0f, noon.x(), 1e-5f);
         assertEquals(1.0f, noon.y(), 1e-5f);
         assertEquals(0.0f, noon.z(), 1e-5f);
+    }
+
+    @Test
+    void skyAndCloudExtractorForcesNearestRepeatSamplerForCloudTexture() throws IOException {
+        String src = Files.readString(
+                Path.of("src/client/java/dev/voxelc/adapter/backend/SkyAndCloudExtractor.java"),
+                StandardCharsets.UTF_8);
+        assertFalse(src.contains("cloudsTex.getSampler()"),
+                "SkyAndCloudExtractor must not inherit cloudsTex.getSampler(); it must force nearestRepeat for zero-modulo DDA");
+        assertTrue(src.contains("\"voxelc:sky/clouds\", cloudsTex.getTextureView(), nearestRepeat"),
+                "SkyAndCloudExtractor must register voxelc:sky/clouds strictly with nearestRepeat");
     }
 
     @Test

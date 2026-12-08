@@ -383,9 +383,10 @@ public final class SkyAndCloudExtractor {
             int cloudsH = 256;
             try {
                 if (cloudsTex != null) {
-                    GpuSampler cloudSampler = cloudsTex.getSampler() != null ? cloudsTex.getSampler() : nearestRepeat;
+                    // Always force nearestRepeat (VK_SAMPLER_ADDRESS_MODE_REPEAT + NEAREST) so sky_and_clouds.slang's
+                    // 128-step cloud DDA can replace integer modulo wrapping with hardware REPEAT + invTexDim FMA.
                     cloudsSlot = registerBindlessTexture(
-                            registry, "voxelc:sky/clouds", cloudsTex.getTextureView(), cloudSampler);
+                            registry, "voxelc:sky/clouds", cloudsTex.getTextureView(), nearestRepeat);
                     GpuTexture gpuTex = cloudsTex.getTexture();
                     if (gpuTex != null) {
                         cloudsW = Math.max(1, gpuTex.getWidth(0));

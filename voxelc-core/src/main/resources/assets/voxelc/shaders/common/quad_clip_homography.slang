@@ -29,6 +29,7 @@ public struct QuadHomography
     public uint pixelArea;
     public float maxNdcZ;
     public uint primId;
+    public uint payloadHi8;
     public uint rasterFlags;
     public bool isTriangle;
 };
@@ -52,11 +53,11 @@ public uint packRasterFlags(uint renderLayer, bool isTriangle, uint materialId, 
     return (renderLayer & 0x3u) | (isTriangle ? (1u << 2u) : 0u) | ((materialId & 0xFFFFu) << 3u) | spanBits;
 }
 
-public bool intersectsFrustumAabbFromFrame(StructuredBuffer<FrameUniforms> frameBuf, float3 bmin, float3 bmax)
+public bool intersectsFrustumAabbFromFrame(ConstantBuffer<FrameUniforms> frameBuf, float3 bmin, float3 bmax)
 {
     for (int i = 0; i < 6; ++i)
     {
-        let plane = frameBuf[0].frustumPlanes[i];
+        let plane = frameBuf.frustumPlanes[i];
         let pVertex = float3(
             plane.x >= 0.0 ? bmax.x : bmin.x,
             plane.y >= 0.0 ? bmax.y : bmin.y,
@@ -70,50 +71,74 @@ public bool intersectsFrustumAabbFromFrame(StructuredBuffer<FrameUniforms> frame
     return true;
 }
 
-// Clips a convex clip-space polygon (up to 4 input vertices) against w >= nearEps.
-// Returns the clipped vertex count (0..5).
-public int clipPolygonNearW(
-    float4 inVerts[4],
-    int inCount,
+// Accumulates a single near-plane-clipped vertex directly into screen AABB, maxNdcZ, and
+// 2x signed shoelace area with zero stack/local-memory arrays.
+[ForceInline]
+void accumClippedVertex(
+    float4 v,
+    float fw,
+    float fh,
     float nearEps,
-    out float4 outVerts[5])
+    inout int outCount,
+    inout float2 firstPx,
+    inout float2 prevPx,
+    inout float2 minPx,
+    inout float2 maxPx,
+    inout float maxNdcZ,
+    inout float twiceArea)
 {
-    int outCount = 0;
-    [unroll]
-    for (int i = 0; i < 5; ++i)
+    let invW = rcp(max(v.w, nearEps));
+    let ndc = v.xyz * invW;
+    let px = float2((ndc.x * 0.5 + 0.5) * fw, (ndc.y * 0.5 + 0.5) * fh);
+    if (outCount == 0)
     {
-        outVerts[i] = float4(0.0, 0.0, 0.0, 1.0);
+        firstPx = px;
     }
-    if (inCount <= 0)
+    else
     {
-        return 0;
+        twiceArea += prevPx.x * px.y - px.x * prevPx.y;
     }
+    prevPx = px;
+    minPx = min(minPx, px);
+    maxPx = max(maxPx, px);
+    maxNdcZ = max(maxNdcZ, clamp(ndc.z, 0.0, 1.0));
+    outCount++;
+}
 
-    var prev = inVerts[inCount - 1];
-    var prevInside = prev.w >= nearEps;
-
-    for (int i = 0; i < inCount; ++i)
+// Streams one polygon edge (prev -> curr) through Sutherland-Hodgman near-plane clipping (w >= nearEps).
+[ForceInline]
+void streamNearClipEdge(
+    inout float4 prev,
+    inout bool prevInside,
+    float4 curr,
+    float fw,
+    float fh,
+    float nearEps,
+    inout int outCount,
+    inout float2 firstPx,
+    inout float2 prevPx,
+    inout float2 minPx,
+    inout float2 maxPx,
+    inout float maxNdcZ,
+    inout float twiceArea)
+{
+    let currInside = curr.w >= nearEps;
+    if (currInside != prevInside)
     {
-        let curr = inVerts[i];
-        let currInside = curr.w >= nearEps;
-
-        if (currInside != prevInside)
-        {
-            let denom = curr.w - prev.w;
-            let t = abs(denom) > 1e-12 ? saturate((nearEps - prev.w) / denom) : 0.0;
-            if (outCount < 5)
-            {
-                outVerts[outCount++] = lerp(prev, curr, t);
-            }
-        }
-        if (currInside && outCount < 5)
-        {
-            outVerts[outCount++] = curr;
-        }
-        prev = curr;
-        prevInside = currInside;
+        let denom = curr.w - prev.w;
+        let t = abs(denom) > 1e-12 ? saturate((nearEps - prev.w) / denom) : 0.0;
+        accumClippedVertex(
+            lerp(prev, curr, t), fw, fh, nearEps,
+            outCount, firstPx, prevPx, minPx, maxPx, maxNdcZ, twiceArea);
     }
-    return outCount;
+    if (currInside)
+    {
+        accumClippedVertex(
+            curr, fw, fh, nearEps,
+            outCount, firstPx, prevPx, minPx, maxPx, maxNdcZ, twiceArea);
+    }
+    prev = curr;
+    prevInside = currInside;
 }
 
 public void applyDepthBiasTierToHomography(inout QuadHomography h, uint tier)
@@ -138,7 +163,7 @@ public void applyDepthBiasTier(inout RasterQuad rq, uint tier)
     rq.depthPlane *= scale;
     rq.maxNdcZ = clamp(rq.maxNdcZ * scale, 0.0, 1.0);
     let c4 = packCornerBits(-rq.depthPlane.x, -rq.depthPlane.y);
-    rq.edgeCornerBits = (rq.edgeCornerBits & 0xFFu) | (c4 << 8u);
+    rq.edgeCornerBits = (rq.edgeCornerBits & 0xFFFFFCFFu) | (c4 << 8u);
 }
 
 [ForceInline]
@@ -150,23 +175,6 @@ public PreClipQuad preSetupClipQuadFromBasis(
     float nearEps,
     bool isTriangle)
 {
-    float4 polyIn[4];
-    polyIn[0] = c0;
-    polyIn[1] = c0 + du;
-    if (isTriangle)
-    {
-        polyIn[2] = c0 + dv;
-        polyIn[3] = c0;
-    }
-    else
-    {
-        polyIn[2] = c0 + du + dv;
-        polyIn[3] = c0 + dv;
-    }
-
-    float4 clipped[5];
-    let clipCount = clipPolygonNearW(polyIn, isTriangle ? 3 : 4, nearEps, clipped);
-
     PreClipQuad pre;
     pre.valid = false;
     pre.c0 = c0;
@@ -175,10 +183,6 @@ public PreClipQuad preSetupClipQuadFromBasis(
     pre.twiceArea = 0.0;
     pre.pixelRect = int4(0, 0, -1, -1);
     pre.maxNdcZ = 0.0;
-    if (clipCount < 3)
-    {
-        return pre;
-    }
 
     let fw = float(viewport.x);
     let fh = float(viewport.y);
@@ -188,24 +192,42 @@ public PreClipQuad preSetupClipQuadFromBasis(
     var firstPx = float2(0.0, 0.0);
     var prevPx = float2(0.0, 0.0);
     var twiceArea = 0.0;
+    int clipCount = 0;
 
-    for (int i = 0; i < clipCount; ++i)
+    // Both triangles (c0, c0+du, c0+dv) and quads (c0, c0+du, c0+du+dv, c0+dv) end at c0 + dv.
+    // Loop algebraically over vertices with zero stack arrays (0 B Local Memory, single copy of clip body).
+    let vLast = c0 + dv;
+    var prev = vLast;
+    var prevInside = prev.w >= nearEps;
+    let edgeCount = isTriangle ? 3 : 4;
+
+    for (int i = 0; i < edgeCount; ++i)
     {
-        let invW = rcp(max(clipped[i].w, nearEps));
-        let ndc = clipped[i].xyz * invW;
-        let px = float2((ndc.x * 0.5 + 0.5) * fw, (ndc.y * 0.5 + 0.5) * fh);
+        float4 curr;
         if (i == 0)
         {
-            firstPx = px;
+            curr = c0;
+        }
+        else if (i == 1)
+        {
+            curr = c0 + du;
+        }
+        else if (i == 2 && !isTriangle)
+        {
+            curr = c0 + du + dv;
         }
         else
         {
-            twiceArea += prevPx.x * px.y - px.x * prevPx.y;
+            curr = vLast;
         }
-        prevPx = px;
-        minPx = min(minPx, px);
-        maxPx = max(maxPx, px);
-        maxNdcZ = max(maxNdcZ, clamp(ndc.z, 0.0, 1.0));
+        streamNearClipEdge(
+            prev, prevInside, curr, fw, fh, nearEps,
+            clipCount, firstPx, prevPx, minPx, maxPx, maxNdcZ, twiceArea);
+    }
+
+    if (clipCount < 3)
+    {
+        return pre;
     }
     twiceArea += prevPx.x * firstPx.y - firstPx.x * prevPx.y;
 
@@ -225,20 +247,20 @@ public PreClipQuad preSetupClipQuadFromBasis(
     return pre;
 }
 
-// Stage 1 of quad setup reading camRelViewProj directly from FrameUniforms SSBO to avoid 16-float by-value copy.
+// Stage 1 of quad setup reading camRelViewProj directly from FrameUniforms UBO (LDC constant cache).
 [ForceInline]
 public PreClipQuad preSetupClipQuad(
     float3 originCamRel,
     float3 edgeU,
     float3 edgeV,
-    StructuredBuffer<FrameUniforms> frameBuf,
+    ConstantBuffer<FrameUniforms> frameBuf,
     uint2 viewport,
     float nearEps,
     bool isTriangle)
 {
-    let c0 = mul(frameBuf[0].camRelViewProj, float4(originCamRel, 1.0));
-    let du = mul(frameBuf[0].camRelViewProj, float4(edgeU, 0.0));
-    let dv = mul(frameBuf[0].camRelViewProj, float4(edgeV, 0.0));
+    let c0 = mul(frameBuf.camRelViewProj, float4(originCamRel, 1.0));
+    let du = mul(frameBuf.camRelViewProj, float4(edgeU, 0.0));
+    let dv = mul(frameBuf.camRelViewProj, float4(edgeV, 0.0));
     return preSetupClipQuadFromBasis(c0, du, dv, viewport, nearEps, isTriangle);
 }
 
@@ -280,7 +302,7 @@ public RasterQuad buildRasterQuadFromHomography(QuadHomography h)
     rq.invH_row2 = h.invH2;
     rq.maxNdcZ = h.maxNdcZ;
     rq.depthPlane = h.depthPlane;
-    rq.edgeCornerBits = c0 | (c1 << 2u) | (c2 << 4u) | (c3 << 6u) | (c4 << 8u);
+    rq.edgeCornerBits = c0 | (c1 << 2u) | (c2 << 4u) | (c3 << 6u) | (c4 << 8u) | ((h.payloadHi8 & 0xFFu) << 24u);
     return rq;
 }
 
@@ -290,7 +312,7 @@ public QuadHomography finalizeClipQuadHomography(
     uint2 viewport,
     bool doubleSided,
     bool isTriangle,
-    uint primId,
+    uint2 payload40,
     uint renderLayer,
     uint materialId,
     uint2 chainSpan = uint2(1u, 1u))
@@ -304,7 +326,8 @@ public QuadHomography finalizeClipQuadHomography(
     h.pixelRect = pre.pixelRect;
     h.pixelArea = 0u;
     h.maxNdcZ = pre.maxNdcZ;
-    h.primId = primId;
+    h.primId = payload40.x;
+    h.payloadHi8 = payload40.y & 0xFFu;
     h.rasterFlags = packRasterFlags(renderLayer, isTriangle, materialId, chainSpan);
     h.isTriangle = isTriangle;
     if (!pre.valid)
@@ -369,11 +392,11 @@ public ClipSetupResult finalizeClipQuad(
     uint2 viewport,
     bool doubleSided,
     bool isTriangle,
-    uint primId,
+    uint2 payload40,
     uint renderLayer,
     uint materialId)
 {
-    let h = finalizeClipQuadHomography(pre, viewport, doubleSided, isTriangle, primId, renderLayer, materialId);
+    let h = finalizeClipQuadHomography(pre, viewport, doubleSided, isTriangle, payload40, renderLayer, materialId);
     ClipSetupResult res;
     res.valid = h.valid;
     res.pixelRect = h.pixelRect;
@@ -392,17 +415,17 @@ public ClipSetupResult setupClipQuad(
     float nearEps,
     bool doubleSided,
     bool isTriangle,
-    uint primId,
+    uint2 payload40,
     uint renderLayer,
     uint materialId)
 {
     let pre = preSetupClipQuad(originCamRel, edgeU, edgeV, camRelViewProj, viewport, nearEps, isTriangle);
-    return finalizeClipQuad(pre, viewport, doubleSided, isTriangle, primId, renderLayer, materialId);
+    return finalizeClipQuad(pre, viewport, doubleSided, isTriangle, payload40, renderLayer, materialId);
 }
 
 // Runtime micro-quad routing thresholds carried in FrameUniforms.tuningParams.
-public uint decodeMicroMaxPixels(FrameUniforms frame) { return frame.tuningParams.x; }
-public uint decodeMicroCutoutMaxPixels(FrameUniforms frame) { return frame.tuningParams.y; }
+public uint decodeMicroMaxPixels(FrameUniforms frame) { return frame.tuningParams.x & 0xFFu; }
+public uint decodeMicroCutoutMaxPixels(FrameUniforms frame) { return frame.tuningParams.y & 0xFFu; }
 
 public bool shouldMicroRasterizeRectArea(int4 pixelRect, uint pixelArea, uint maxPixels)
 {
@@ -521,12 +544,13 @@ public bool testSubblockEdges8x4(RasterQuad rq, float2 sbOrigin)
 // Resolves the section slot index for Phase 1 direct dispatch or Phase 2 occluded-section resurrection.
 public uint resolveStaticSectionSlot(
     int activeSlotsRaw,
+    uint slotCap,
     uint hiZMode,
     uint groupIdX,
     StructuredBuffer<uint> occludedList,
     StructuredBuffer<uint> sectionOrder)
 {
-    let activeSlots = min(uint(max(activeSlotsRaw, 0)), kMaxResidentSections);
+    let activeSlots = min(uint(max(activeSlotsRaw, 0)), slotCap);
     if (hiZMode == 2u)
     {
         let occCount = occludedList[0];
@@ -537,12 +561,13 @@ public uint resolveStaticSectionSlot(
 
 public uint resolveStaticSectionSlot(
     int activeSlotsRaw,
+    uint slotCap,
     uint hiZMode,
     uint groupIdX,
     RWStructuredBuffer<uint> occludedList,
     StructuredBuffer<uint> sectionOrder)
 {
-    let activeSlots = min(uint(max(activeSlotsRaw, 0)), kMaxResidentSections);
+    let activeSlots = min(uint(max(activeSlotsRaw, 0)), slotCap);
     if (hiZMode == 2u)
     {
         let occCount = occludedList[0];
@@ -555,10 +580,10 @@ public uint resolveStaticSectionSlot(
 public bool tryCullQuadByHiZ(
     uint4 hiZParams,
     Sampler2D<float> hiZSampler,
-    RWStructuredBuffer<uint> occludedQuads,
+    RWStructuredBuffer<uint2> occludedQuads,
     int4 pixelRect,
     float maxNdcZ,
-    uint primId,
+    uint2 payload40,
     bool testHiZ,
     bool recordOccluded)
 {
@@ -578,12 +603,12 @@ public bool tryCullQuadByHiZ(
         uint occBase = 0u;
         if (WaveIsFirstLane())
         {
-            InterlockedAdd(occludedQuads[0], occCount, occBase);
+            InterlockedAdd(occludedQuads[0].x, occCount, occBase);
         }
         let occIdx = WaveReadLaneFirst(occBase) + WavePrefixCountBits(true);
         if (occIdx < kMaxOccludedQuads)
         {
-            occludedQuads[1u + occIdx] = primId;
+            occludedQuads[1u + occIdx] = payload40;
             return true;
         }
         // Overflow: fall back to normal Phase-1 emission for zero-hole safety.

@@ -61,9 +61,9 @@ class PrimIdAndVisBuffer64Test {
         assertEquals(0L, VisBuffer64.EMPTY_VIS_ENTRY);
         assertTrue(VisBuffer64.isSkyVis(VisBuffer64.EMPTY_VIS_ENTRY));
 
-        int primNear = PrimId.packStaticVoxel(10, 1);
-        int primFar = PrimId.packStaticGeneral(20, 2);
-        int primHighBit = PrimId.packDynamic(1234); // bit 31 = 1
+        long primNear = PrimId.packStaticVoxel40(10, 1);
+        long primFar = PrimId.packStaticGeneral40(20, 2);
+        long primHighBit = PrimId.packDynamic40(1234); // stream=2 -> bit 39 = 1
 
         long farEntry = VisBuffer64.pack(0.25f, primFar);
         long nearEntry = VisBuffer64.pack(0.75f, primNear);
@@ -75,9 +75,9 @@ class PrimIdAndVisBuffer64Test {
         assertTrue(VisBuffer64.isSkyVis(negZeroEntry));
 
         assertEquals(0.25f, VisBuffer64.unpackRevZ(farEntry));
-        assertEquals(primFar, VisBuffer64.unpackPrimId(farEntry));
+        assertEquals(primFar, VisBuffer64.unpackPayload40(farEntry));
         assertEquals(1.0f, VisBuffer64.unpackRevZ(maxEntry));
-        assertEquals(primHighBit, VisBuffer64.unpackPrimId(maxEntry));
+        assertEquals(primHighBit, VisBuffer64.unpackPayload40(maxEntry));
 
         // Monotonic unsigned max ordering: sky < far < near < 1.0
         assertTrue(VisBuffer64.compareUnsigned(VisBuffer64.EMPTY_VIS_ENTRY, farEntry) < 0);
@@ -87,7 +87,7 @@ class PrimIdAndVisBuffer64Test {
         assertEquals(maxEntry, VisBuffer64.maxUnsigned(nearEntry, maxEntry));
         assertEquals(farEntry, VisBuffer64.maxUnsigned(VisBuffer64.EMPTY_VIS_ENTRY, farEntry));
 
-        // Equal depth: higher unsigned primId wins under InterlockedMax
+        // Equal depth: higher unsigned 40-bit payload wins under InterlockedMax
         long sameDepthLow = VisBuffer64.pack(0.5f, primNear);
         long sameDepthHigh = VisBuffer64.pack(0.5f, primHighBit);
         assertTrue(VisBuffer64.compareUnsigned(sameDepthLow, sameDepthHigh) < 0);

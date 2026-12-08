@@ -66,8 +66,8 @@ final class PerQuadHiZCullingContractTest {
     @Test
     void viewportSizingAndResourcesExposeOccludedQuadsBuffer() {
         ViewportSizing sizing = ViewportSizing.compute(1920, 1009, 2_097_152, 2_097_152);
-        assertEquals(262_144L * 4L, sizing.occludedQuadsBytes());
-        assertEquals(262_144L * 4L, EngineGraphResource.OCCLUDED_QUADS.computeByteSize(sizing));
+        assertEquals(262_144L * 8L, sizing.occludedQuadsBytes());
+        assertEquals(262_144L * 8L, EngineGraphResource.OCCLUDED_QUADS.computeByteSize(sizing));
         assertEquals(EngineGraphResource.StorageClass.VIEWPORT_BUFFER, EngineGraphResource.OCCLUDED_QUADS.storageClass());
         assertTrue(Arrays.stream(ViewportResourceSet.class.getMethods())
                         .anyMatch(m -> "buffer".equals(m.getName()) && m.getParameterCount() == 1),

@@ -29,7 +29,7 @@ final class MissingGeometryTracerTest {
                 GeneralQuadLayout.LAYER_OPAQUE,
                 CutoutAlphaMaskLayout.MaskClassification.OPAQUE,
                 0.05f,
-                true, 0.0f, PrimId.EMPTY_PRIM_ID);
+                true, 0.0f, PrimId.EMPTY_VIS_PAYLOAD_40);
 
         MissingGeometryTracer.CausalTraceReport report = MissingGeometryTracer.trace(input);
         assertEquals(MissingGeometryTracer.DropCause.SECTION_NOT_RESIDENT, report.cause());
@@ -50,7 +50,7 @@ final class MissingGeometryTracerTest {
                 GeneralQuadLayout.LAYER_OPAQUE,
                 CutoutAlphaMaskLayout.MaskClassification.OPAQUE,
                 0.04f,
-                true, 0.0f, PrimId.EMPTY_PRIM_ID);
+                true, 0.0f, PrimId.EMPTY_VIS_PAYLOAD_40);
 
         MissingGeometryTracer.CausalTraceReport report = MissingGeometryTracer.trace(input);
         assertEquals(MissingGeometryTracer.DropCause.HIZ_OCCLUDED, report.cause());
@@ -67,12 +67,12 @@ final class MissingGeometryTracerTest {
                 true,
                 Set.of(ownerSlot),
                 Set.of(), // NOT Hi-Z occluded
-                List.of(PrimId.packStaticVoxel(99, 1)), // Phase 1 tile bin has unrelated ownerSlot=99
-                List.of(PrimId.packStaticGeneral(88, 2)), // Phase 2 tile bin has unrelated ownerSlot=88
+                List.of(PrimId.packStaticVoxel40(99, 1)), // Phase 1 tile bin has unrelated ownerSlot=99
+                List.of(PrimId.packStaticGeneral40(88, 2)), // Phase 2 tile bin has unrelated ownerSlot=88
                 GeneralQuadLayout.LAYER_OPAQUE,
                 CutoutAlphaMaskLayout.MaskClassification.OPAQUE,
                 0.05f,
-                true, 0.0f, PrimId.EMPTY_PRIM_ID);
+                true, 0.0f, PrimId.EMPTY_VIS_PAYLOAD_40);
 
         MissingGeometryTracer.CausalTraceReport report = MissingGeometryTracer.trace(input);
         assertEquals(MissingGeometryTracer.DropCause.NOT_IN_TILE_BIN, report.cause());
@@ -94,7 +94,7 @@ final class MissingGeometryTracerTest {
                 GeneralQuadLayout.LAYER_TRANSLUCENT,
                 CutoutAlphaMaskLayout.MaskClassification.INDETERMINATE,
                 0.05f,
-                true, 0.0f, PrimId.EMPTY_PRIM_ID);
+                true, 0.0f, PrimId.EMPTY_VIS_PAYLOAD_40);
 
         MissingGeometryTracer.CausalTraceReport translucentReport = MissingGeometryTracer.trace(translucentInput);
         assertEquals(MissingGeometryTracer.DropCause.TRANSLUCENT_ROUTED, translucentReport.cause());
@@ -111,12 +111,12 @@ final class MissingGeometryTracerTest {
                 GeneralQuadLayout.LAYER_TRANSLUCENT,
                 CutoutAlphaMaskLayout.MaskClassification.INDETERMINATE,
                 0.05f,
-                false, 0.01f, PrimId.packStaticVoxel(ownerSlot, 11));
+                false, 0.01f, PrimId.packStaticVoxel40(ownerSlot, 11));
         assertEquals(MissingGeometryTracer.DropCause.TRANSLUCENT_ROUTED,
                 MissingGeometryTracer.trace(translucentOverSameSlot).cause());
 
         // Case D2: Quad reached Phase 2 tile bin, but CutoutAlphaMask bit at hit UV is EMPTY (bit=0)
-        int cutoutPrim = PrimId.packStaticGeneral(ownerSlot, 7);
+        long cutoutPrim = PrimId.packStaticGeneral40(ownerSlot, 7);
         MissingGeometryTracer.TraceInput cutoutInput = new MissingGeometryTracer.TraceInput(
                 320, 180, 10, 5,
                 0, 4, 0,
@@ -129,7 +129,7 @@ final class MissingGeometryTracerTest {
                 GeneralQuadLayout.LAYER_CUTOUT,
                 CutoutAlphaMaskLayout.MaskClassification.EMPTY,
                 0.05f,
-                true, 0.0f, PrimId.EMPTY_PRIM_ID);
+                true, 0.0f, PrimId.EMPTY_VIS_PAYLOAD_40);
 
         MissingGeometryTracer.CausalTraceReport cutoutReport = MissingGeometryTracer.trace(cutoutInput);
         assertEquals(MissingGeometryTracer.DropCause.CUTOUT_ALPHA_MASK_EMPTY, cutoutReport.cause());
@@ -147,12 +147,12 @@ final class MissingGeometryTracerTest {
                 true,
                 Set.of(expectedSlot),
                 Set.of(),
-                List.of(PrimId.packStaticVoxel(expectedSlot, 0)),
+                List.of(PrimId.packStaticVoxel40(expectedSlot, 0)),
                 List.of(),
                 GeneralQuadLayout.LAYER_OPAQUE,
                 CutoutAlphaMaskLayout.MaskClassification.OPAQUE,
                 0.02f, // expected far revZ
-                false, 0.15f, PrimId.packStaticVoxel(nearerSlot, 3)); // actual nearer revZ
+                false, 0.15f, PrimId.packStaticVoxel40(nearerSlot, 3)); // actual nearer revZ
 
         assertEquals(MissingGeometryTracer.DropCause.DEPTH_LOST_TO_NEARER_PRIMITIVE,
                 MissingGeometryTracer.trace(occludedByNearer).cause());
@@ -164,12 +164,12 @@ final class MissingGeometryTracerTest {
                 true,
                 Set.of(expectedSlot),
                 Set.of(),
-                List.of(PrimId.packStaticVoxel(expectedSlot, 0)),
+                List.of(PrimId.packStaticVoxel40(expectedSlot, 0)),
                 List.of(),
                 GeneralQuadLayout.LAYER_OPAQUE,
                 CutoutAlphaMaskLayout.MaskClassification.OPAQUE,
                 0.05f,
-                false, 0.05f, PrimId.packStaticVoxel(expectedSlot, 0));
+                false, 0.05f, PrimId.packStaticVoxel40(expectedSlot, 0));
 
         assertEquals(MissingGeometryTracer.DropCause.NO_MISSING_GEOMETRY,
                 MissingGeometryTracer.trace(matched).cause());

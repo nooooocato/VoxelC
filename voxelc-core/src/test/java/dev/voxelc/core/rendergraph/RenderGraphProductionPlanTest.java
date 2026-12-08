@@ -132,11 +132,12 @@ class RenderGraphProductionPlanTest {
 
         // Verify Stage A & Stage B dispatch rules + 24B push constants
         RenderPassSpec p1HiZA = findPass(compiled1080, "phase1_hiz_build_a");
-        assertEquals(ComputePassId.HIZ_BUILD, p1HiZA.computePassId());
+        assertEquals(ComputePassId.HIZ_BUILD_PASS_A, p1HiZA.computePassId());
         assertEquals(new DispatchRule.WorkgroupDimensions(120, 68, 1),
                 ((DispatchRule.HiZStageA16x16) p1HiZA.dispatchRule()).resolve(1920, 1080));
 
         RenderPassSpec p1HiZB = findPass(compiled1080, "phase1_hiz_build_b");
+        assertEquals(ComputePassId.HIZ_BUILD_PASS_B, p1HiZB.computePassId());
         assertEquals(new DispatchRule.Custom(1, 1, 1), p1HiZB.dispatchRule());
 
         // Small viewport (32x32 -> hiZMipCount = 6? Use 16x16 -> hiZMipCount = 5 <= 5 -> Stage B omitted!)
@@ -279,7 +280,7 @@ class RenderGraphProductionPlanTest {
         assertEquals(VK10.VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
                 sink.imageNewLayoutBefore("present_transition", EngineGraphResource.OUT_COLOR));
 
-        // 4. Hand sub-frame (<= 256 quads, shaded) uses the 2-pass Hand fast-path and transitions outputs cleanly
+        // 4. Hand sub-frame routes through the unified ROI-scoped general hand subgraph and transitions outputs cleanly
         sink.reset();
         RenderGraphExecutor.ExecutionParams handParams = new RenderGraphExecutor.ExecutionParams(
                 DebugViewMode.SHADED, 0, 12, 4, false, false, false, true, steadyTarget);
@@ -287,18 +288,27 @@ class RenderGraphProductionPlanTest {
 
         assertTrue(sink.recordedTimestampPasses().contains(GpuPassId.HAND_SUBFRAME));
         assertTrue(sink.fastClearedOutput());
-        assertEquals(List.of("hand_fast_pre_transfer", "hand_fast_setup", "hand_fast_raster"),
-                sink.executedPasses());
+        assertEquals(List.of(
+                "hand_pre_transfer",
+                "hand_clear",
+                "hand_quad_setup_dynamic",
+                "hand_tile_prefix_sum",
+                "hand_tile_scatter",
+                "hand_raster_larrabee",
+                "hand_raster_larrabee_cutout",
+                "hand_blit_general",
+                "hand_raster_translucent"
+        ), sink.executedPasses());
         assertEquals(VK13.VK_PIPELINE_STAGE_2_DRAW_INDIRECT_BIT,
-                sink.findBufferBarrier("hand_fast_raster", EngineGraphResource.INDIRECT_ARGS).dstStageMask());
+                sink.findBufferBarrier("hand_tile_scatter", EngineGraphResource.INDIRECT_ARGS).dstStageMask());
         assertEquals(VK10.VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-                sink.imageOldLayoutBefore("hand_fast_raster", EngineGraphResource.OUT_COLOR));
+                sink.imageOldLayoutBefore("hand_blit_general", EngineGraphResource.OUT_COLOR));
         assertEquals(VK10.VK_IMAGE_LAYOUT_GENERAL,
-                sink.imageNewLayoutBefore("hand_fast_raster", EngineGraphResource.OUT_COLOR));
-        assertEquals(VK10.VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
-                sink.imageOldLayoutBefore("hand_fast_raster", EngineGraphResource.OUT_DEPTH));
+                sink.imageNewLayoutBefore("hand_blit_general", EngineGraphResource.OUT_COLOR));
+        assertEquals(VK10.VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                sink.imageOldLayoutBefore("hand_blit_general", EngineGraphResource.OUT_DEPTH));
         assertEquals(VK10.VK_IMAGE_LAYOUT_GENERAL,
-                sink.imageNewLayoutBefore("hand_fast_raster", EngineGraphResource.OUT_DEPTH));
+                sink.imageNewLayoutBefore("hand_blit_general", EngineGraphResource.OUT_DEPTH));
     }
 
     @Test
@@ -346,6 +356,7 @@ class RenderGraphProductionPlanTest {
                 "phase2_raster_larrabee_cutout",
                 "phase2_hiz_build_a",
                 "phase2_hiz_build_b",
+                "tile_classify",
                 "blit_voxel",
                 "blit_general",
                 "env_sky_clouds",
@@ -359,21 +370,6 @@ class RenderGraphProductionPlanTest {
                 executor,
                 new RenderGraphExecutor.ExecutionParams(
                         DebugViewMode.SHADED, 0, 8, 4, false, false, false, true, target),
-                sink);
-        assertEquals(List.of(
-                "hand_fast_pre_transfer",
-                "hand_fast_setup",
-                "hand_fast_raster"
-        ), sink.executedPasses());
-        assertTrue(sink.recordedTimestampPasses().contains(GpuPassId.HAND_SUBFRAME));
-
-        // Hand fallback (> HAND_FAST_MAX_QUADS) still drives the full general hand subgraph
-        sink.reset();
-        VulkanFrameExecutor.executeHandWithSink(
-                executor,
-                new RenderGraphExecutor.ExecutionParams(
-                        DebugViewMode.SHADED, 0, ProductionRenderGraphBuilder.HAND_FAST_MAX_QUADS + 1, 4,
-                        false, false, false, true, target),
                 sink);
         assertEquals(List.of(
                 "hand_pre_transfer",
@@ -588,7 +584,7 @@ class RenderGraphProductionPlanTest {
     }
 
     @Test
-    void worldToHandSubFrameEmitsIntraCommandBufferSync2BarriersOnBothFastAndFallbackPaths() {
+    void worldToHandSubFrameEmitsIntraCommandBufferSync2BarriersOnScratchBuffersWithoutVisBufferHazard() {
         RenderGraphExecutor executor = new RenderGraphExecutor(1920, 1080, false);
         RecordingRenderGraphCommandSink sink = new RecordingRenderGraphCommandSink();
         ComputeOutputTarget target = ComputeOutputTarget.externalDirect(
@@ -597,36 +593,25 @@ class RenderGraphProductionPlanTest {
                 VK10.VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK10.VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
                 ComputeOutputTarget.ColorPrecision.LDR_RGBA8);
 
-        // 1. World -> Hand fast-path: hand_fast_pre_transfer must wait for World buffer accesses before TRANSFER_WRITE.
+        // World -> unified ROI Hand path: shared scratch buffers synchronize against World,
+        // while Prev visBufferRing slot is physically disjoint from World's Curr slot (zero VIS_BUFFER barrier).
         executor.executeWorld(new RenderGraphExecutor.ExecutionParams(
                 DebugViewMode.SHADED, 64, 16, 0, true, true, true, false, target), sink);
         sink.reset();
         executor.executeHand(new RenderGraphExecutor.ExecutionParams(
                 DebugViewMode.SHADED, 0, 12, 4, false, false, false, true, target), sink);
 
-        RecordingRenderGraphCommandSink.RecordedBufferBarrier indirectBar =
-                sink.findBufferBarrier("hand_fast_pre_transfer", EngineGraphResource.INDIRECT_ARGS);
-        assertTrue((indirectBar.dstStageMask() & VK13.VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT) != 0L,
-                "hand_fast_pre_transfer must emit World -> TRANSFER_WRITE barrier on INDIRECT_ARGS");
-        RecordingRenderGraphCommandSink.RecordedBufferBarrier tileBar =
-                sink.findBufferBarrier("hand_fast_pre_transfer", EngineGraphResource.TILE_QUAD_INDICES);
-        assertTrue((tileBar.dstStageMask() & VK13.VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT) != 0L,
-                "hand_fast_pre_transfer must emit World -> TRANSFER_WRITE barrier on TILE_QUAD_INDICES");
-
-        // 2. World -> Hand >256 fallback path: hand_clear must wait for World VIS_BUFFER/INDIRECT_ARGS accesses.
-        sink.reset();
-        executor.executeWorld(new RenderGraphExecutor.ExecutionParams(
-                DebugViewMode.SHADED, 64, 16, 0, true, true, true, false, target), sink);
-        sink.reset();
-        executor.executeHand(new RenderGraphExecutor.ExecutionParams(
-                DebugViewMode.SHADED, 0, ProductionRenderGraphBuilder.HAND_FAST_MAX_QUADS + 8, 4,
-                false, false, false, true, target), sink);
-
         assertTrue(sink.executedPasses().contains("hand_clear"));
-        RecordingRenderGraphCommandSink.RecordedBufferBarrier visBar =
-                sink.findBufferBarrier("hand_clear", EngineGraphResource.VIS_BUFFER);
-        assertTrue((visBar.dstStageMask() & VK13.VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT) != 0L,
-                "hand_clear fallback must emit World -> COMPUTE_SHADER barrier on VIS_BUFFER");
+        assertTrue(sink.findBufferBarrierOrNull("hand_clear", EngineGraphResource.VIS_BUFFER) == null,
+                "hand_clear writes Prev visBufferRing slot and must not emit World -> Hand VIS_BUFFER barrier");
+        RecordingRenderGraphCommandSink.RecordedBufferBarrier countsBar =
+                sink.findBufferBarrier("hand_clear", EngineGraphResource.TILE_COUNTS);
+        assertTrue((countsBar.dstStageMask() & VK13.VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT) != 0L,
+                "hand_clear must emit World -> COMPUTE_SHADER barrier on shared TILE_COUNTS");
+        RecordingRenderGraphCommandSink.RecordedBufferBarrier indirectBar =
+                sink.findBufferBarrier("hand_clear", EngineGraphResource.INDIRECT_ARGS);
+        assertTrue((indirectBar.dstStageMask() & VK13.VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT) != 0L,
+                "hand_clear must emit World -> COMPUTE_SHADER barrier on shared INDIRECT_ARGS");
     }
 
     @Test

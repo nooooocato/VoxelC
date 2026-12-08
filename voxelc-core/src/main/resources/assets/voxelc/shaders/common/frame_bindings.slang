@@ -6,10 +6,10 @@ import common.sky_types;
 // Persistent read-only global descriptor set (Set 0, fixed bindings 0..17).
 // Matches EngineGraphResource.bySet0Binding(0..17) verbatim; bound once per frame.
 
-// Triple-buffered per-frame rings (0..3)
-[[vk::binding(0, 0)]]  public StructuredBuffer<FrameUniforms> uFrame;
-[[vk::binding(1, 0)]]  public StructuredBuffer<ShadingUniforms> uShading;
-[[vk::binding(2, 0)]]  public StructuredBuffer<SkyAndCloudUniforms> uSkyCloud;
+// Triple-buffered per-frame rings (0..2 = Uniform Buffers for LDC constant-cache folding, 3 = SSBO)
+[[vk::binding(0, 0)]]  public ConstantBuffer<FrameUniforms> uFrame;
+[[vk::binding(1, 0)]]  public ConstantBuffer<ShadingUniforms> uShading;
+[[vk::binding(2, 0)]]  public ConstantBuffer<SkyAndCloudUniforms> uSkyCloud;
 [[vk::binding(3, 0)]]  public StructuredBuffer<uint> uSectionOrder;
 
 // Global external dynamic stream buffer (4)

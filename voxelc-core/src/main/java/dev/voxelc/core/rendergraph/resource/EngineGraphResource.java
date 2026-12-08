@@ -42,6 +42,8 @@ public enum EngineGraphResource {
             ViewportSizing::tileQuadIndicesBytes, Flag.STORAGE_SSBO),
     ACTIVE_TILE_WORK_LIST("activeTileWorkList", "uActiveTileWorkList", StorageClass.VIEWPORT_BUFFER,
             ViewportSizing::activeTileWorkListBytes, Flag.STORAGE_SSBO),
+    TILE_META("tileMeta", "uTileMeta", StorageClass.VIEWPORT_BUFFER,
+            ViewportSizing::tileMetaBytes, Flag.STORAGE_SSBO),
     RASTER_QUADS("rasterQuads", "uRasterQuads", StorageClass.VIEWPORT_BUFFER,
             ViewportSizing::rasterQuadsBytes, Flag.STORAGE_SSBO),
     QUAD_TILE_RECTS("quadTileRects", "uQuadTileRects", StorageClass.VIEWPORT_BUFFER,
@@ -305,9 +307,12 @@ public enum EngineGraphResource {
         if (!isSet0Global()) {
             return -1;
         }
-        return kind == ResourceKind.BUFFER
-                ? VK10.VK_DESCRIPTOR_TYPE_STORAGE_BUFFER
-                : VK10.VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+        if (kind == ResourceKind.BUFFER) {
+            return (vkBufferUsageFlags & VK10.VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT) != 0
+                    ? VK10.VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER
+                    : VK10.VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+        }
+        return VK10.VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
     }
 
     /** @return backing {@link ArenaPoolId}, or {@code null} if not an {@link StorageClass#ARENA_POOL}. */
@@ -366,6 +371,11 @@ public enum EngineGraphResource {
     public ResourceSpec toSpec(ViewportSizing sizing) {
         Objects.requireNonNull(sizing, "sizing");
         return new ResourceSpec(resourceName, kind, defaultFormat, mipmapped, persistent, computeByteSize(sizing));
+    }
+
+    /** @return {@code true} if this resource is a per-viewport transient SSBO. */
+    public boolean isViewportBuffer() {
+        return storageClass == StorageClass.VIEWPORT_BUFFER;
     }
 
     /** Builds a concrete {@link ResourceSpec} for {@code width x height} using default capacities. */

@@ -27,12 +27,16 @@ final class VulkanFrameDescriptorBinder {
         for (DescriptorPlan.DescriptorBinding binding : plan.bindings()) {
             switch (binding.type()) {
                 case STORAGE_BUFFER -> scratch.ssbo(resolveBufferHandle(binding.resource(), ctx, true));
-                case COMBINED_IMAGE_SAMPLER -> bindSampler(binding.resource(), ctx, scratch, hiZSamplerLayout);
+                case COMBINED_IMAGE_SAMPLER -> bindSampler(binding, ctx, scratch, hiZStage, hiZSamplerLayout);
                 case STORAGE_IMAGE -> scratch.storageImg(resolveStorageImageView(binding, ctx, hiZStage));
             }
         }
         long bindlessSet = plan.usesBindless() ? ctx.bindlessDescriptorSet() : 0L;
-        PushDescriptorWriter.pushDescriptors(ctx.cmd(), ctx.pipelines().get(passId), scratch, bindlessSet);
+        PushDescriptorWriter.pushDescriptors(
+                ctx.cmd(),
+                ctx.pipelines().getForMode(passId, ctx.effectiveShaderModeId()),
+                scratch,
+                bindlessSet);
     }
 
     static boolean isKnownDescriptorBinding(DescriptorPlan.DescriptorBinding binding) {
@@ -85,10 +89,12 @@ final class VulkanFrameDescriptorBinder {
             VulkanFrameExecutor.FrameRecordContext ctx,
             boolean useFallback) {
         return switch (res.storageClass()) {
-            case VIEWPORT_BUFFER -> ctx.vr().buffer(res).buffer();
+            case VIEWPORT_BUFFER -> res == EngineGraphResource.VIS_BUFFER
+                    ? ctx.activeVisBuffer()
+                    : ctx.vr().buffer(res).buffer();
             case ARENA_POOL -> {
                 long h = ctx.runtime().poolBufferHandle(res.arenaPoolId());
-                yield (h != 0L || !useFallback) ? h : ctx.vr().visBuffer().buffer();
+                yield (h != 0L || !useFallback) ? h : ctx.activeVisBuffer();
             }
             case FRAME_RING -> switch (res) {
                 case U_FRAME -> ctx.frameUniformsBuffer();
@@ -112,14 +118,21 @@ final class VulkanFrameDescriptorBinder {
     }
 
     private static void bindSampler(
-            EngineGraphResource res,
+            DescriptorPlan.DescriptorBinding binding,
             VulkanFrameExecutor.FrameRecordContext ctx,
             PushDescriptorWriter.DescriptorScratch scratch,
+            int hiZStage,
             int hiZSamplerLayout) {
+        EngineGraphResource res = binding.resource();
         switch (res) {
             case HIZ_PYRAMID -> {
                 VmaVulkanRuntime.GpuImage hiz = ctx.vr().hizPyramid();
-                scratch.sampler(hiz.fullView(), hiz.sampler(), hiZSamplerLayout);
+                if (binding.subresourceSlot().isHiZMip()) {
+                    long mipView = hiZMipView(ctx, binding.subresourceSlot().resolveHiZMip(hiZStage));
+                    scratch.sampler(mipView, hiz.sampler(), VK10.VK_IMAGE_LAYOUT_GENERAL);
+                } else {
+                    scratch.sampler(hiz.fullView(), hiz.sampler(), hiZSamplerLayout);
+                }
             }
             case VANILLA_SOLID_COLOR -> scratch.sampler(
                     ctx.vanillaSolidColorView(), ctx.vanillaSolidSampler(), VK10.VK_IMAGE_LAYOUT_GENERAL);

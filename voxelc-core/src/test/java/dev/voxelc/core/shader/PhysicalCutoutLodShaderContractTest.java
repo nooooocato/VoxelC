@@ -88,7 +88,7 @@ final class PhysicalCutoutLodShaderContractTest {
         SpirvTestAssertions.assertValidSpirv(setupGeneralSpirv.bytecode());
         SpirvTestAssertions.assertStructArrayStride(setupGeneralSpirv.bytecode(), "GeneralQuad", 80);
         SpirvTestAssertions.assertStructArrayStride(setupGeneralSpirv.bytecode(), "StaticGeneralLodSidecar", 8);
-        SpirvTestAssertions.assertStructArrayStride(setupGeneralSpirv.bytecode(), "FrameUniforms", 272);
+        SpirvTestAssertions.assertUniformBlockSize(setupGeneralSpirv.bytecode(), "FrameUniforms", 272);
         SpirvTestAssertions.assertStructArrayStride(setupGeneralSpirv.bytecode(), "SectionMeta", 64);
     }
 

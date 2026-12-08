@@ -15,6 +15,8 @@ public sealed interface DispatchRule permits
         DispatchRule.Custom,
         DispatchRule.HiZStageA16x16,
         DispatchRule.VisBufferClear,
+        DispatchRule.HandRoiClear,
+        DispatchRule.HandRoi8x8,
         DispatchRule.SectionSlots,
         DispatchRule.DynamicQuads64,
         DispatchRule.Transfer {
@@ -106,7 +108,11 @@ public sealed interface DispatchRule permits
             /** Cutout raster indirect slot at {@code (4L + hiZMipCount) * 16L}. */
             RASTER_LARRABEE_CUTOUT,
             /** Phase-2 tile prefix-sum indirect slot at {@code (5L + hiZMipCount) * 16L}. */
-            PHASE2_TILE_PREFIX_SUM
+            PHASE2_TILE_PREFIX_SUM,
+            /** Indirect 8x8 voxel blit slot at {@code (6L + hiZMipCount) * 16L}. */
+            BLIT_VOXEL,
+            /** Indirect 8x8 general blit slot at {@code (7L + hiZMipCount) * 16L}. */
+            BLIT_GENERAL
         }
 
         public ViewportIndirect {
@@ -118,6 +124,8 @@ public sealed interface DispatchRule permits
             return switch (kind) {
                 case RASTER_LARRABEE_CUTOUT -> DispatchRule.indirectRasterLarrabeeCutoutOffset(hiZMipCount);
                 case PHASE2_TILE_PREFIX_SUM -> DispatchRule.indirectPhase2PrefixSumOffset(hiZMipCount);
+                case BLIT_VOXEL -> DispatchRule.indirectBlitVoxelOffset(hiZMipCount);
+                case BLIT_GENERAL -> DispatchRule.indirectBlitGeneralOffset(hiZMipCount);
             };
         }
     }
@@ -163,6 +171,20 @@ public sealed interface DispatchRule permits
             return new WorkgroupDimensions(
                     DispatchRule.clearDispatchGroups(width, height, usesStorageImage), 1, 1);
         }
+    }
+
+    /** ROI-scoped First-Person Hand visibility-buffer clear dispatch ({@code localX = 64}). */
+    record HandRoiClear() implements DispatchRule {
+        public static final HandRoiClear INSTANCE = new HandRoiClear();
+
+        public int resolveX(HandTileRoi roi, int totalTiles) {
+            return roi.clearWorkgroups(totalTiles);
+        }
+    }
+
+    /** ROI-scoped First-Person Hand 8x8 compute dispatch ({@code tileWidth * 4 x tileHeight * 4 x 1}). */
+    record HandRoi8x8() implements DispatchRule {
+        public static final HandRoi8x8 INSTANCE = new HandRoi8x8();
     }
 
     /** Direct dispatch with X workgroup count equal to active section slots ({@code max(1, activeSectionSlots)}). */
@@ -220,6 +242,22 @@ public sealed interface DispatchRule permits
             throw new IllegalArgumentException("hiZMipCount must be >= 0: " + hiZMipCount);
         }
         return (5L + hiZMipCount) * 16L;
+    }
+
+    /** Returns the byte offset into {@code indirectDispatchArgs} for indirect 8x8 {@code BLIT_VOXEL}. */
+    static long indirectBlitVoxelOffset(int hiZMipCount) {
+        if (hiZMipCount < 0) {
+            throw new IllegalArgumentException("hiZMipCount must be >= 0: " + hiZMipCount);
+        }
+        return (6L + hiZMipCount) * 16L;
+    }
+
+    /** Returns the byte offset into {@code indirectDispatchArgs} for indirect 8x8 {@code BLIT_GENERAL}. */
+    static long indirectBlitGeneralOffset(int hiZMipCount) {
+        if (hiZMipCount < 0) {
+            throw new IllegalArgumentException("hiZMipCount must be >= 0: " + hiZMipCount);
+        }
+        return (7L + hiZMipCount) * 16L;
     }
 
     private static void requirePositiveViewport(int width, int height) {

@@ -24,43 +24,54 @@ import common.frame_bindings;
 [numthreads(kRasterLocalX, kRasterLocalY, 1)]
 void debugBlitMain(uint3 tid : SV_DispatchThreadID)
 {
-    let viewportAndTiles = uFrame[0].viewportAndTiles;
+    let frame = uFrame;
+    let viewportAndTiles = frame.viewportAndTiles;
     let width = viewportAndTiles.x;
     let height = viewportAndTiles.y;
-    if (tid.x >= width || tid.y >= height)
+    let roi = decodeFrameTileRoi(frame);
+    let px = (roi.x << kTileWShift) + tid.x;
+    let py = (roi.y << kTileHShift) + tid.y;
+    let maxPx = min(width, (roi.z + 1u) << kTileWShift);
+    let maxPy = min(height, (roi.w + 1u) << kTileHShift);
+    if (px >= maxPx || py >= maxPy)
     {
         return;
     }
+    let pixelCoord = uint2(px, py);
 
-    let mode = uFrame[0].binAndDebug.y;
-    let uvScreen = (float2(tid.xy) + float2(0.5, 0.5)) / float2(float(width), float(height));
+    let mode = frame.binAndDebug.y;
+    let uvScreen = (float2(pixelCoord) + float2(0.5, 0.5)) / float2(float(width), float(height));
 
-    // Mode 8: HIZ_PYRAMID (Mip 0 main + right 20% 4-band inset for Mips 1..4).
+    // Mode 8: HIZ_PYRAMID (World only; Hand sub-frame leaves transparent so World's Hi-Z shows cleanly).
     if (mode == DEBUG_MODE_HIZ_PYRAMID)
     {
+        if ((frame.binAndDebug.z & FRAME_FLAG_TILE_ROI_ACTIVE) != 0u)
+        {
+            return;
+        }
         var mip = 0.0;
         var sampleUv = uvScreen;
         if (uvScreen.x >= 0.8)
         {
             let band = min(3u, uint(uvScreen.y * 4.0));
-            mip = min(float(band + 1u), float(max(uFrame[0].hiZParams.y, 1u) - 1u));
+            mip = min(float(band + 1u), float(max(frame.hiZParams.y, 1u) - 1u));
             sampleUv = float2((uvScreen.x - 0.8) * 5.0, frac(uvScreen.y * 4.0));
         }
         let d = uHiZSampler.SampleLevel(sampleUv, mip);
         let vis = saturate(log2(1.0 + d * 64.0) / 6.0);
-        uOutColor[tid.xy] = float4(heatRamp(vis) * 0.9, 0.9);
-        uOutDepth[tid.xy] = d;
+        uOutColor[pixelCoord] = float4(heatRamp(vis) * 0.9, 0.9);
+        uOutDepth[pixelCoord] = d;
         return;
     }
 
     // Mode 3: TILE_HEATMAP (32x32 tile quad count ramp with non-linear sensitivity).
-    let tileIdx = (tid.y >> kTileHShift) * viewportAndTiles.z + (tid.x >> kTileWShift);
+    let tileIdx = (py >> kTileHShift) * viewportAndTiles.z + (px >> kTileWShift);
     if (mode == DEBUG_MODE_TILE_HEATMAP)
     {
         let rawTileTotal = uTileTotalCounts[tileIdx];
         let tileCount = unpackTileQuadCount(rawTileTotal);
         let hasMicro = hasTileMicroFlag(rawTileTotal);
-        let border = ((tid.x & (kTileW - 1u)) == 0u) || ((tid.y & (kTileH - 1u)) == 0u);
+        let border = ((px & (kTileW - 1u)) == 0u) || ((py & (kTileH - 1u)) == 0u);
         if (tileCount == 0u)
         {
             if (hasMicro)
@@ -70,14 +81,14 @@ void debugBlitMain(uint3 tid : SV_DispatchThreadID)
                 {
                     microCol = lerp(microCol, float3(1.0, 1.0, 1.0), 0.25);
                 }
-                let hit = !isSkyVis(readVisPixel(uVisBuffer, tid.xy, width));
+                let hit = !isSkyVis(readVisPixel(uVisBuffer, pixelCoord, width));
                 let a = hit ? 0.45 : 0.25;
-                uOutColor[tid.xy] = float4(microCol * a, a);
-                uOutDepth[tid.xy] = 0.0;
+                uOutColor[pixelCoord] = float4(microCol * a, a);
+                uOutDepth[pixelCoord] = 0.0;
                 return;
             }
-            uOutColor[tid.xy] = border ? float4(float3(0.18, 0.22, 0.28) * 0.25, 0.25) : float4(0.0, 0.0, 0.0, 0.0);
-            uOutDepth[tid.xy] = 0.0;
+            uOutColor[pixelCoord] = border ? float4(float3(0.18, 0.22, 0.28) * 0.25, 0.25) : float4(0.0, 0.0, 0.0, 0.0);
+            uOutDepth[pixelCoord] = 0.0;
             return;
         }
         let norm = saturate(log2(1.0 + float(tileCount)) / log2(1.0 + 512.0));
@@ -86,24 +97,24 @@ void debugBlitMain(uint3 tid : SV_DispatchThreadID)
         {
             col = lerp(col, float3(1.0, 1.0, 1.0), 0.35);
         }
-        let hit = !isSkyVis(readVisPixel(uVisBuffer, tid.xy, width));
+        let hit = !isSkyVis(readVisPixel(uVisBuffer, pixelCoord, width));
         let a = hit ? 0.72 : 0.45;
-        uOutColor[tid.xy] = float4(col * a, a);
-        uOutDepth[tid.xy] = 0.0;
+        uOutColor[pixelCoord] = float4(col * a, a);
+        uOutDepth[pixelCoord] = 0.0;
         return;
     }
 
-    let packed = readVisPixel(uVisBuffer, tid.xy, width);
+    let packed = readVisPixel(uVisBuffer, pixelCoord, width);
     if (isSkyVis(packed))
     {
-        uOutColor[tid.xy] = float4(0.0, 0.0, 0.0, 0.0);
-        uOutDepth[tid.xy] = 0.0;
+        uOutColor[pixelCoord] = float4(0.0, 0.0, 0.0, 0.0);
+        uOutDepth[pixelCoord] = 0.0;
         return;
     }
 
     let revZ = unpackVisRevZ(packed);
-    let primId = unpackVisPrimId(packed);
-    let streamType = unpackPrimStreamType(primId);
+    let payload40 = unpackVisPayload40(packed);
+    let streamType = unpackPayloadStreamType(payload40.y);
     var outRgb = float3(0.5, 0.5, 0.5);
 
     if (mode == DEBUG_MODE_REVERSED_Z_DEPTH)
@@ -115,25 +126,25 @@ void debugBlitMain(uint3 tid : SV_DispatchThreadID)
     {
         if (streamType == PRIM_STREAM_DYNAMIC_GENERAL)
         {
-            let gq = uDynamicGeneralQuads[unpackPrimDynamicIndex(primId)];
+            let gq = uDynamicGeneralQuads[unpackPayloadDynamicIndex(payload40.x)];
             let normal = decodeOct16Normal((gq.packedLight >> 16u) & 0xFFFFu);
             outRgb = float3(0.20, 0.82, 0.96) * entityDualLightShade(normal);
         }
         else
         {
-            let slot = unpackPrimOwnerSlot(primId);
+            let slot = unpackPayloadOwnerSlot(payload40.x, payload40.y);
             let meta = uSectionMetas[slot];
             let secHash = uint(meta.sectionCoord.x * 73856093)
                     ^ uint(meta.sectionCoord.y * 19349663)
                     ^ uint(meta.sectionCoord.z * 83492791)
                     ^ (slot * 2654435761u);
             let secCol = hashMaterialColor(secHash);
-            let secRel = float3((meta.sectionCoord - uFrame[0].camSectionAndSlots.xyz) * 16) - uFrame[0].camFracAndMaxDist.xyz;
+            let secRel = float3((meta.sectionCoord - uFrame.camSectionAndSlots.xyz) * 16) - uFrame.camFracAndMaxDist.xyz;
             var onBoundary = false;
             var shade = 0.85;
             if (streamType == PRIM_STREAM_STATIC_VOXEL)
             {
-                let q = uQuads[meta.voxelQuadOffset + unpackPrimLocalIndex(primId)];
+                let q = uQuads[meta.voxelQuadOffset + unpackPayloadLocalIndex(payload40.x)];
                 let dir = unpackQuadDir(q);
                 let basis = buildPlaneBasis(dir);
                 let localOrigin = float3(unpackQuadPos(q));
@@ -141,11 +152,11 @@ void debugBlitMain(uint3 tid : SV_DispatchThreadID)
                 float3 invH0, invH1, invH2;
                 computeInvScreenHomography(
                     secRel + localOrigin + basis.originOffset, basis.tU, basis.tV,
-                    uFrame[0].camRelViewProj, float2(float(width), float(height)),
+                    uFrame.camRelViewProj, float2(float(width), float(height)),
                     invH0, invH1, invH2);
                 float2 dUvDx, dUvDy;
                 let uvPlane = clamp(
-                    solveScreenToPlaneUv(invH0, invH1, invH2, float2(tid.xy) + float2(0.5, 0.5), dUvDx, dUvDy),
+                    solveScreenToPlaneUv(invH0, invH1, invH2, float2(pixelCoord) + float2(0.5, 0.5), dUvDx, dUvDy),
                     float2(0.0, 0.0), size);
                 let localHit = localOrigin + basis.tU * uvPlane.x + basis.tV * uvPlane.y;
                 let edgeDist = min(
@@ -156,7 +167,7 @@ void debugBlitMain(uint3 tid : SV_DispatchThreadID)
             }
             else
             {
-                let gq = uStaticGeneralQuads[meta.generalQuadOffset + unpackPrimLocalIndex(primId)];
+                let gq = uStaticGeneralQuads[meta.generalQuadOffset + unpackPayloadLocalIndex(payload40.x)];
                 shade = dirHintShade(getGeneralNormalDirHint(gq));
             }
             outRgb = onBoundary ? float3(1.0, 0.98, 0.85) : secCol * shade;
@@ -164,8 +175,8 @@ void debugBlitMain(uint3 tid : SV_DispatchThreadID)
     }
     else if (streamType == PRIM_STREAM_STATIC_VOXEL)
     {
-        let slot = unpackPrimOwnerSlot(primId);
-        let localIdx = unpackPrimLocalIndex(primId);
+        let slot = unpackPayloadOwnerSlot(payload40.x, payload40.y);
+        let localIdx = unpackPayloadLocalIndex(payload40.x);
         let meta = uSectionMetas[slot];
         let q = uQuads[meta.voxelQuadOffset + localIdx];
         let dir = unpackQuadDir(q);
@@ -176,18 +187,18 @@ void debugBlitMain(uint3 tid : SV_DispatchThreadID)
         }
         else if (mode == DEBUG_MODE_UV_AO)
         {
-            let secRel = float3((meta.sectionCoord - uFrame[0].camSectionAndSlots.xyz) * 16) - uFrame[0].camFracAndMaxDist.xyz;
+            let secRel = float3((meta.sectionCoord - uFrame.camSectionAndSlots.xyz) * 16) - uFrame.camFracAndMaxDist.xyz;
             let pos = float3(unpackQuadPos(q));
             let size = float2(unpackQuadSize(q));
             let quadOrigin = secRel + pos + basis.originOffset;
             float3 invH0, invH1, invH2;
             computeInvScreenHomography(
                 quadOrigin, basis.tU * size.x, basis.tV * size.y,
-                uFrame[0].camRelViewProj, float2(float(width), float(height)),
+                uFrame.camRelViewProj, float2(float(width), float(height)),
                 invH0, invH1, invH2);
             float2 dUvDx, dUvDy;
             let quadUv = clamp(
-                solveScreenToPlaneUv(invH0, invH1, invH2, float2(tid.xy) + float2(0.5, 0.5), dUvDx, dUvDy),
+                solveScreenToPlaneUv(invH0, invH1, invH2, float2(pixelCoord) + float2(0.5, 0.5), dUvDx, dUvDy),
                 float2(0.0, 0.0), float2(1.0, 1.0));
             let st = frac(quadUv * size);
             let ao = evalBilinearCornerAo(unpackQuadCornerAoBits(q), quadUv);
@@ -202,17 +213,17 @@ void debugBlitMain(uint3 tid : SV_DispatchThreadID)
         else
         {
             // Mode 9: WIREFRAME (perspective-correct edge distance in pixels).
-            let secRel = float3((meta.sectionCoord - uFrame[0].camSectionAndSlots.xyz) * 16) - uFrame[0].camFracAndMaxDist.xyz;
+            let secRel = float3((meta.sectionCoord - uFrame.camSectionAndSlots.xyz) * 16) - uFrame.camFracAndMaxDist.xyz;
             let pos = float3(unpackQuadPos(q));
             let size = float2(unpackQuadSize(q));
             let quadOrigin = secRel + pos + basis.originOffset;
             float3 invH0, invH1, invH2;
             computeInvScreenHomography(
                 quadOrigin, basis.tU, basis.tV,
-                uFrame[0].camRelViewProj, float2(float(width), float(height)),
+                uFrame.camRelViewProj, float2(float(width), float(height)),
                 invH0, invH1, invH2);
             float2 dUvDx, dUvDy;
-            let uvPlane = solveScreenToPlaneUv(invH0, invH1, invH2, float2(tid.xy) + float2(0.5, 0.5), dUvDx, dUvDy);
+            let uvPlane = solveScreenToPlaneUv(invH0, invH1, invH2, float2(pixelCoord) + float2(0.5, 0.5), dUvDx, dUvDy);
             let pxScaleU = max(length(float2(dUvDx.x, dUvDy.x)), 1.0e-5);
             let pxScaleV = max(length(float2(dUvDx.y, dUvDy.y)), 1.0e-5);
             let minSpanPx = min(size.x / pxScaleU, size.y / pxScaleV);
@@ -221,7 +232,7 @@ void debugBlitMain(uint3 tid : SV_DispatchThreadID)
             let distV = min(uvPlane.y, size.y - uvPlane.y);
             let edgePx = min(distU / pxScaleU, distV / pxScaleV);
             let wire = (1.0 - smoothstep(0.0, 1.0, edgePx)) * fade;
-            let pastel = lerp(float3(0.42, 0.44, 0.48), hashMaterialColor(primId), 0.55)
+            let pastel = lerp(float3(0.42, 0.44, 0.48), hashMaterialColor(payload40.x ^ (payload40.y * 2654435761u)), 0.55)
                 * (0.55 + 0.45 * dirHintShade(dir));
             outRgb = lerp(pastel, float3(0.98, 0.98, 0.90), wire);
         }
@@ -230,20 +241,20 @@ void debugBlitMain(uint3 tid : SV_DispatchThreadID)
     {
         ScreenInvHomography invH;
         let resolved = resolveGeneralQuadAndInvH(
-            primId, float2(float(width), float(height)), invH);
+            payload40, float2(float(width), float(height)), invH);
         float2 dUvDx, dUvDy;
         let uvC = clamp(
             solveScreenToPlaneUv(
-                invH.row0, invH.row1, invH.row2, float2(tid.xy) + float2(0.5, 0.5), dUvDx, dUvDy),
+                invH.row0, invH.row1, invH.row2, float2(pixelCoord) + float2(0.5, 0.5), dUvDx, dUvDy),
             float2(0.0, 0.0), float2(1.0, 1.0));
         let uvDebug = (mode == DEBUG_MODE_UV_AO
             && (resolved.chainTileSpan.x > 1.0 || resolved.chainTileSpan.y > 1.0))
             ? frac(uvC * resolved.chainTileSpan)
             : uvC;
         outRgb = evalGeneralQuadDebugColor(
-            mode, resolved.gq, primId, revZ, uvDebug, dUvDx, dUvDy, resolved.isDynamic, false).rgb;
+            mode, resolved.gq, payload40, revZ, uvDebug, dUvDx, dUvDy, resolved.isDynamic, false).rgb;
     }
 
-    uOutColor[tid.xy] = float4(outRgb * 0.85, 0.85);
-    uOutDepth[tid.xy] = revZ;
+    uOutColor[pixelCoord] = float4(outRgb * 0.85, 0.85);
+    uOutDepth[pixelCoord] = revZ;
 }

@@ -24,16 +24,18 @@ final class ArenaResidentTracker {
     private final Map<VmaRegionArena.SectionKey, VmaRegionArena.ResidentSection> residents = new HashMap<>();
     private final SectionSlotIndex slotIndex = new SectionSlotIndex(1024);
     private final SectionSlotIndex opaqueEmptyIndex = new SectionSlotIndex(4096);
-    private final VmaRegionArena.ResidentSection[] slotToResident =
-            new VmaRegionArena.ResidentSection[PrimId.MAX_RESIDENT_SECTIONS];
-    private final long[] slotLastUsedFrame = new long[PrimId.MAX_RESIDENT_SECTIONS];
-    private final short[] slotVisibilityMasks = new short[PrimId.MAX_RESIDENT_SECTIONS];
+    private final VmaRegionArena.ResidentSection[] slotToResident;
+    private final long[] slotLastUsedFrame;
+    private final short[] slotVisibilityMasks;
     private long mutationVersion;
     private int minResidentY = Integer.MAX_VALUE;
     private int maxResidentY = Integer.MIN_VALUE;
     private boolean yBoundsDirty;
 
-    ArenaResidentTracker() {
+    ArenaResidentTracker(int maxSections) {
+        this.slotToResident = new VmaRegionArena.ResidentSection[maxSections];
+        this.slotLastUsedFrame = new long[maxSections];
+        this.slotVisibilityMasks = new short[maxSections];
         Arrays.fill(this.slotVisibilityMasks, SectionVisibilityBuilder.ALL_VISIBLE);
     }
 

@@ -108,6 +108,26 @@ public final class DescriptorPlanBuilder {
         return this;
     }
 
+    /** Appends a Hi-Z mip subresource {@link DescriptorPlan.BindingType#COMBINED_IMAGE_SAMPLER} binding. */
+    public DescriptorPlanBuilder hiZMipSampler(
+            DescriptorPlan.SubresourceSlot mipSlot, ResourceAccessMode accessMode) {
+        Objects.requireNonNull(mipSlot, "mipSlot");
+        Objects.requireNonNull(accessMode, "accessMode");
+        if (!mipSlot.isHiZMip()) {
+            throw new IllegalArgumentException("Expected a Hi-Z mip SubresourceSlot, got " + mipSlot);
+        }
+        if (!storageImages.isEmpty()) {
+            throw new IllegalStateException(
+                    "Strict descriptor order violation: sampler '" + mipSlot.slangName()
+                            + "' must precede storage images"
+            );
+        }
+        String name = mipSlot.slangName();
+        registerName(name);
+        samplers.add(new PendingEntry(name, EngineGraphResource.HIZ_PYRAMID, accessMode, mipSlot));
+        return this;
+    }
+
     /** Appends a Hi-Z mip subresource {@link DescriptorPlan.BindingType#STORAGE_IMAGE} binding. */
     public DescriptorPlanBuilder hiZMipStorageImage(
             DescriptorPlan.SubresourceSlot mipSlot, ResourceAccessMode accessMode) {

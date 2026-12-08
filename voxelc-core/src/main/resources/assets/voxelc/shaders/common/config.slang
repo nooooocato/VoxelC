@@ -134,11 +134,15 @@ public const uint kEnableDiagCounters = ENABLE_DIAG_COUNTERS;
 public const uint kEnableTierATextures = ENABLE_TIER_A_TEXTURES;
 [[vk::constant_id(5)]]
 public const uint kEnableStaticBindless = ENABLE_STATIC_BINDLESS;
+// Default strictly 5 (DEBUG_MODE_SHADED), NEVER 0 (OFF), so production pipelines DCE debug branches.
+[[vk::constant_id(6)]]
+public const uint kDebugViewMode = 5u;
 public static const uint kUseSectionBasisProjection =
     (USE_SECTION_BASIS_PROJECTION != 0) ? 1u : 0u;
 
-// Hard architectural ceilings (Spec 2.1, 3.6, 5.2).
-public static const uint kMaxResidentSections = 16384u;
+// Hard architectural ceilings (Spec 2.1, 3.6, 5.2; [DEC-20261207-02]).
+public static const uint kAbiMaxOwnerSlots = 4194304u;
+public static const uint kDefaultRuntimeSectionSlotCap = 16384u;
 public static const uint kMaxOccludedQuads = 262143u;
 public static const uint kMaxRasterQuads = 4194304u;
 public static const uint kNoTileSentinel = 0xFFFFFFFFu;

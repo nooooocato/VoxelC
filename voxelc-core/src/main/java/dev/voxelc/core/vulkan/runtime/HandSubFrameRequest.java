@@ -2,6 +2,7 @@ package dev.voxelc.core.vulkan.runtime;
 
 import dev.voxelc.api.DebugViewMode;
 import dev.voxelc.core.rendergraph.ComputeOutputTarget;
+import dev.voxelc.core.rendergraph.HandTileRoi;
 import java.nio.ByteBuffer;
 import java.util.Objects;
 import org.lwjgl.vulkan.VkCommandBuffer;
@@ -33,7 +34,8 @@ public record HandSubFrameRequest(
         ComputeOutputTarget outputTarget,
         BackendStrategyBundle strategies,
         Runnable preBarrierTransfers,
-        VulkanFrameExecutor.PassTimestampSink timestampSink
+        VulkanFrameExecutor.PassTimestampSink timestampSink,
+        HandTileRoi handTileRoi
 ) {
     public HandSubFrameRequest {
         Objects.requireNonNull(cmd, "cmd");
@@ -45,6 +47,23 @@ public record HandSubFrameRequest(
         Objects.requireNonNull(dynamicStream, "dynamicStream");
         Objects.requireNonNull(outputTarget, "outputTarget");
         Objects.requireNonNull(strategies, "strategies");
+    }
+
+    public HandSubFrameRequest(
+            VkCommandBuffer cmd,
+            VulkanComputePipelineSet pipelines,
+            VmaVulkanRuntime runtime,
+            DebugViewMode mode,
+            FrameDispatchRequest.UniformPayloads uniforms,
+            FrameDispatchRequest.ExternalTextures externalTextures,
+            FrameDispatchRequest.DynamicStreamInput dynamicStream,
+            ComputeOutputTarget outputTarget,
+            BackendStrategyBundle strategies,
+            Runnable preBarrierTransfers,
+            VulkanFrameExecutor.PassTimestampSink timestampSink
+    ) {
+        this(cmd, pipelines, runtime, mode, uniforms, externalTextures, dynamicStream,
+                outputTarget, strategies, preBarrierTransfers, timestampSink, null);
     }
 
     public ByteBuffer handFrameUniformsBytes() { return uniforms.frameUniformsBytes(); }
@@ -76,6 +95,7 @@ public record HandSubFrameRequest(
         private BackendStrategyBundle strategies = BackendStrategyBundle.BASELINE;
         private Runnable preBarrierTransfers;
         private VulkanFrameExecutor.PassTimestampSink timestampSink;
+        private HandTileRoi handTileRoi;
 
         public Builder cmd(VkCommandBuffer cmd) { this.cmd = cmd; return this; }
         public Builder pipelines(VulkanComputePipelineSet pipelines) { this.pipelines = pipelines; return this; }
@@ -97,12 +117,13 @@ public record HandSubFrameRequest(
         public Builder strategies(BackendStrategyBundle strategies) { this.strategies = strategies; return this; }
         public Builder preBarrierTransfers(Runnable callback) { this.preBarrierTransfers = callback; return this; }
         public Builder timestampSink(VulkanFrameExecutor.PassTimestampSink sink) { this.timestampSink = sink; return this; }
+        public Builder handTileRoi(HandTileRoi roi) { this.handTileRoi = roi; return this; }
 
         public HandSubFrameRequest build() {
             return new HandSubFrameRequest(
                     cmd, pipelines, runtime, mode,
                     uniforms, externalTextures, dynamicStream, outputTarget,
-                    strategies, preBarrierTransfers, timestampSink);
+                    strategies, preBarrierTransfers, timestampSink, handTileRoi);
         }
     }
 }

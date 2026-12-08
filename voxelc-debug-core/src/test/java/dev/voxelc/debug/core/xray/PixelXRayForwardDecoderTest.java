@@ -55,7 +55,7 @@ final class PixelXRayForwardDecoderTest {
 
     @Test
     void partialMissingArenaSliceStillPreservesRawVis64AndNeighborhood() {
-        int primId = PrimId.packStaticGeneral(13, 290);
+        long primId = PrimId.packStaticGeneral40(4_194_303, 65_535);
         float revZ = 0.0125f;
         long vis = VisBuffer64.pack(revZ, primId);
         PixelXRaySnapshot snap = new PixelXRaySnapshot.Builder(854, 480, perspectiveLookNegZ(854f / 480f, 70f, 0.05f))
@@ -70,8 +70,8 @@ final class PixelXRayForwardDecoderTest {
         assertEquals(revZ, partial.revZ(), 1e-6f);
         assertEquals(primId, partial.primId());
         assertEquals(PrimId.STREAM_STATIC_GENERAL_80B, partial.streamType());
-        assertEquals(13, partial.ownerSlot());
-        assertEquals(290, partial.localOrDynamicIndex());
+        assertEquals(4_194_303, partial.ownerSlot());
+        assertEquals(65_535, partial.localOrDynamicIndex());
         assertEquals(9, partial.neighborhood3x3().size());
     }
 
@@ -85,7 +85,7 @@ final class PixelXRayForwardDecoderTest {
         // camera at section (0, 0, 0) frac (1.0, 1.0, 11.0): quad plane is at z = -16 + 1 = -15 => camRel z = -4.0.
         int ownerSlot = 7;
         int localIdx = 3;
-        int primId = PrimId.packStaticVoxel(ownerSlot, localIdx);
+        long primId = PrimId.packStaticVoxel40(ownerSlot, localIdx);
         float expectedRevZ = 0.05f / 4.0f;
         long centerVis = VisBuffer64.pack(expectedRevZ, primId);
 
@@ -156,7 +156,7 @@ final class PixelXRayForwardDecoderTest {
         // Stream 1 cutout quad directly facing camera at z = -4.0, x in [-1, 1], y in [-1, 1]
         int ownerSlot = 2;
         int localIdx = 1;
-        int primId = PrimId.packStaticGeneral(ownerSlot, localIdx);
+        long primId = PrimId.packStaticGeneral40(ownerSlot, localIdx);
         long vis = VisBuffer64.pack(0.05f / 4.0f, primId);
 
         int packedMeta = GeneralQuadLayout.LAYER_CUTOUT
@@ -210,7 +210,7 @@ final class PixelXRayForwardDecoderTest {
 
         // Stream 2 dynamic quad (camera-relative coordinates)
         int dynIdx = 99;
-        int dynPrim = PrimId.packDynamic(dynIdx);
+        long dynPrim = PrimId.packDynamic40(dynIdx);
         long dynVis = VisBuffer64.pack(0.05f / 2.0f, dynPrim);
         int dynMeta = GeneralQuadLayout.LAYER_OPAQUE
                 | GeneralQuadLayout.META_IS_CAMERA_RELATIVE

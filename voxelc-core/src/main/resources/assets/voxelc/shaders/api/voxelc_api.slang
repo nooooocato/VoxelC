@@ -46,17 +46,17 @@ public struct VisPayload
 
 public FrameUniforms voxelcGetFrame()
 {
-    return uFrame[0];
+    return uFrame;
 }
 
 public ShadingUniforms voxelcGetShading()
 {
-    return uShading[0];
+    return uShading;
 }
 
 public SkyAndCloudUniforms voxelcGetSkyCloud()
 {
-    return uSkyCloud[0];
+    return uSkyCloud;
 }
 
 public float4 voxelcSampleBlockAtlas(float2 uv, float lod = 0.0)
@@ -98,31 +98,39 @@ public float2 voxelcSampleSmoothLight(
 public VisPayload voxelcUnpackVisPayload(uint64_t packedVis)
 {
     VisPayload payload;
-    payload.lo32 = isSkyVis(packedVis) ? EMPTY_PRIM_ID : unpackVisPrimId(packedVis);
-    payload.hi8 = 0u;
+    if (isSkyVis(packedVis))
+    {
+        payload.lo32 = EMPTY_PRIM_ID;
+        payload.hi8 = EMPTY_PAYLOAD_HI8;
+    }
+    else
+    {
+        payload.lo32 = unpackVisPayloadLo32(packedVis);
+        payload.hi8 = unpackVisPayloadHi8(packedVis);
+    }
     return payload;
 }
 
 public bool voxelcIsSkyPayload(VisPayload payload)
 {
-    return payload.lo32 == EMPTY_PRIM_ID && payload.hi8 == 0u;
+    return payload.lo32 == EMPTY_PRIM_ID && payload.hi8 == EMPTY_PAYLOAD_HI8;
 }
 
 public VisPayload voxelcReadVisPayload(VisBufferRO visBuffer, uint2 pixelCoord)
 {
-    let width = uFrame[0].viewportAndTiles.x;
+    let width = uFrame.viewportAndTiles.x;
     return voxelcUnpackVisPayload(readVisPixel(visBuffer, pixelCoord, width));
 }
 
 public bool voxelcIsSky(VisBufferRO visBuffer, uint2 pixelCoord)
 {
-    let width = uFrame[0].viewportAndTiles.x;
+    let width = uFrame.viewportAndTiles.x;
     return isSkyVis(readVisPixel(visBuffer, pixelCoord, width));
 }
 
 public float voxelcReadVisDepth(VisBufferRO visBuffer, uint2 pixelCoord)
 {
-    let width = uFrame[0].viewportAndTiles.x;
+    let width = uFrame.viewportAndTiles.x;
     let packed = readVisPixel(visBuffer, pixelCoord, width);
     return isSkyVis(packed) ? 0.0 : unpackVisRevZ(packed);
 }
@@ -135,7 +143,7 @@ public bool voxelcQueryHiZ(
 {
     return isScreenRectOccludedByHiZ(
         hiZSampler,
-        uFrame[0].hiZParams,
+        uFrame.hiZParams,
         minPx,
         maxPx,
         maxRevZ);

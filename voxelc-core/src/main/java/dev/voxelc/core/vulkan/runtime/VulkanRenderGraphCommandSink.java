@@ -2,7 +2,8 @@ package dev.voxelc.core.vulkan.runtime;
 
 import dev.voxelc.api.GpuPassId;
 import dev.voxelc.core.layout.FrameUniformsLayout;
-import dev.voxelc.core.layout.GpuDiagnosticCountersLayout;
+import dev.voxelc.core.layout.SkyAndCloudUniformsLayout;
+import dev.voxelc.core.rendergraph.HandTileRoi;
 import dev.voxelc.core.rendergraph.RenderGraphCommandSink;
 import dev.voxelc.core.rendergraph.RuntimeResourceStateTracker;
 import dev.voxelc.core.rendergraph.Sync2BarrierEmitter;
@@ -34,12 +35,17 @@ final class VulkanRenderGraphCommandSink implements RenderGraphCommandSink {
             new Sync2BarrierEmitter(VulkanSync2::cmdPipelineBarrier2);
     private final ByteBuffer frameUniformsUploadScratch =
             ByteBuffer.allocateDirect(FrameUniformsLayout.BYTE_SIZE).order(ByteOrder.LITTLE_ENDIAN);
+    private final ByteBuffer skyCloudFallbackScratch =
+            ByteBuffer.allocateDirect(SkyAndCloudUniformsLayout.BYTE_SIZE).order(ByteOrder.LITTLE_ENDIAN);
+    private final float[] camMatScratch = new float[16];
+    private final float[] invCamMatScratch = new float[16];
     private VulkanFrameExecutor.FrameRecordContext ctx;
     private ByteBuffer frameUniformsBytes;
     private ByteBuffer shadingUniformsBytes;
     private ByteBuffer skyCloudUniformsBytes;
     private boolean dispatchSkyClouds;
     private boolean hasVanillaSolidSeed;
+    private HandTileRoi handTileRoi;
     private Runnable preBarrierTransfers;
 
     private final RuntimeResourceStateTracker.ResourceHandleTable handleTable =
@@ -67,6 +73,7 @@ final class VulkanRenderGraphCommandSink implements RenderGraphCommandSink {
             ByteBuffer skyCloudUniformsBytes,
             boolean dispatchSkyClouds,
             boolean hasVanillaSolidSeed,
+            HandTileRoi handTileRoi,
             Runnable preBarrierTransfers
     ) {
         this.ctx = ctx;
@@ -75,6 +82,7 @@ final class VulkanRenderGraphCommandSink implements RenderGraphCommandSink {
         this.skyCloudUniformsBytes = skyCloudUniformsBytes;
         this.dispatchSkyClouds = dispatchSkyClouds;
         this.hasVanillaSolidSeed = hasVanillaSolidSeed;
+        this.handTileRoi = handTileRoi;
         this.preBarrierTransfers = preBarrierTransfers;
     }
 
@@ -116,16 +124,15 @@ final class VulkanRenderGraphCommandSink implements RenderGraphCommandSink {
         }
         if (!isHand) {
             runtime.flushPendingUploads(ctx.cmd(), runtime.activeFrameIndex());
-            ByteBuffer patchedFrame = patchFrameFlags(frameUniformsBytes, dispatchSkyClouds, hasVanillaSolidSeed);
+            ByteBuffer patchedFrame = patchFrameFlags(frameUniformsBytes, dispatchSkyClouds, hasVanillaSolidSeed, null);
             runtime.writeBufferOrUpdate(ctx.cmd(), runtime.activeFrameUniforms(), 0L, patchedFrame);
             runtime.writeBufferOrUpdate(ctx.cmd(), runtime.activeShadingUniforms(), 0L, shadingUniformsBytes);
-            if (dispatchSkyClouds) {
-                runtime.writeBufferOrUpdate(ctx.cmd(), runtime.activeSkyCloudUniforms(), 0L, skyCloudUniformsBytes);
-            }
+            ByteBuffer skyUpload = resolveSkyCloudUniformsUpload(skyCloudUniformsBytes, frameUniformsBytes);
+            runtime.writeBufferOrUpdate(ctx.cmd(), runtime.activeSkyCloudUniforms(), 0L, skyUpload);
             VK10.vkCmdFillBuffer(
                     ctx.cmd(), ctx.vr().buffer(EngineGraphResource.OCCLUDED_LIST).buffer(), 0L, Integer.BYTES, 0);
         } else {
-            ByteBuffer patchedHandFrame = patchFrameFlags(frameUniformsBytes, false, false);
+            ByteBuffer patchedHandFrame = patchFrameFlags(frameUniformsBytes, false, false, handTileRoi);
             runtime.writeBufferOrUpdate(ctx.cmd(), runtime.activeHandFrameUniforms(), 0L, patchedHandFrame);
             runtime.writeBufferOrUpdate(ctx.cmd(), runtime.activeHandShadingUniforms(), 0L, shadingUniformsBytes);
         }
@@ -138,7 +145,11 @@ final class VulkanRenderGraphCommandSink implements RenderGraphCommandSink {
                 ctx);
     }
 
-    private ByteBuffer patchFrameFlags(ByteBuffer src, boolean cloudLayerActive, boolean vanillaSolidFallback) {
+    private ByteBuffer patchFrameFlags(
+            ByteBuffer src,
+            boolean cloudLayerActive,
+            boolean vanillaSolidFallback,
+            HandTileRoi roi) {
         frameUniformsUploadScratch.clear();
         frameUniformsUploadScratch.put(src.duplicate());
         int flagOff = FrameUniformsLayout.OFFSET_BIN_AND_DEBUG + 8;
@@ -149,9 +160,25 @@ final class VulkanRenderGraphCommandSink implements RenderGraphCommandSink {
         patchedFlags = vanillaSolidFallback
                 ? (patchedFlags | FrameUniformsLayout.FRAME_FLAG_VANILLA_SOLID_FALLBACK)
                 : (patchedFlags & ~FrameUniformsLayout.FRAME_FLAG_VANILLA_SOLID_FALLBACK);
+        if (roi != null) {
+            patchedFlags |= FrameUniformsLayout.FRAME_FLAG_TILE_ROI_ACTIVE;
+            frameUniformsUploadScratch.putInt(FrameUniformsLayout.OFFSET_CAM_SECTION_AND_SLOTS, roi.packedMin());
+            frameUniformsUploadScratch.putInt(FrameUniformsLayout.OFFSET_CAM_SECTION_AND_SLOTS + 4, roi.packedMax());
+        } else {
+            patchedFlags &= ~FrameUniformsLayout.FRAME_FLAG_TILE_ROI_ACTIVE;
+        }
         frameUniformsUploadScratch.putInt(flagOff, patchedFlags);
         frameUniformsUploadScratch.flip();
         return frameUniformsUploadScratch;
+    }
+
+    private ByteBuffer resolveSkyCloudUniformsUpload(ByteBuffer providedSkyBytes, ByteBuffer frameBytes) {
+        if (providedSkyBytes != null) {
+            return providedSkyBytes;
+        }
+        SkyAndCloudUniformsLayout.writeMinimalInvViewProj(
+                frameBytes, skyCloudFallbackScratch, camMatScratch, invCamMatScratch);
+        return skyCloudFallbackScratch;
     }
 
     private static void emitFallbackImageInitBarrier(VkCommandBuffer cmd, long image) {
@@ -177,37 +204,6 @@ final class VulkanRenderGraphCommandSink implements RenderGraphCommandSink {
                     .sType(VK13.VK_STRUCTURE_TYPE_DEPENDENCY_INFO)
                     .pImageMemoryBarriers(imgBarrier);
             VulkanSync2.cmdPipelineBarrier2(cmd, dep);
-        }
-    }
-
-    @Override
-    public void performHandFastPreTransfers(int dynamicQuadCount) {
-        performPreFrameTransfers(true);
-        ViewportResourceSet vr = ctx.vr();
-        VkCommandBuffer cmd = ctx.cmd();
-        long totalTiles = Math.max(1L, vr.sizing().totalTiles());
-        long wordsPerTile = Math.max(1L, Math.min(8L, (dynamicQuadCount + 31L) >>> 5));
-
-        VK10.vkCmdFillBuffer(cmd, vr.buffer(EngineGraphResource.SETUP_COUNT_BUF).buffer(), 0L, 16L, 0);
-        long diagBuf = vr.buffer(EngineGraphResource.DIAG_COUNTERS).buffer();
-        VK10.vkCmdFillBuffer(cmd, diagBuf, 0L, GpuDiagnosticCountersLayout.BYTE_SIZE, 0);
-        VK10.vkCmdFillBuffer(
-                cmd,
-                diagBuf,
-                (long) GpuDiagnosticCountersLayout.IDX_MIN_ACTIVE_TILE_QUADS * Integer.BYTES,
-                2L * Integer.BYTES,
-                GpuDiagnosticCountersLayout.UNSET_SENTINEL);
-        VK10.vkCmdFillBuffer(cmd, vr.buffer(EngineGraphResource.TILE_COUNTS).buffer(), 0L, totalTiles * Integer.BYTES, 0);
-        VK10.vkCmdFillBuffer(cmd, vr.buffer(EngineGraphResource.TILE_TOTAL_COUNTS).buffer(), 0L, totalTiles * Integer.BYTES, 0);
-        VmaVulkanRuntime.GpuBuffer bitmaskBuf = vr.buffer(EngineGraphResource.TILE_QUAD_INDICES);
-        long maskBytes = Math.min(totalTiles * wordsPerTile * Integer.BYTES, bitmaskBuf.byteSize() & ~3L);
-        if (maskBytes > 0L) {
-            VK10.vkCmdFillBuffer(cmd, bitmaskBuf.buffer(), 0L, maskBytes, 0);
-        }
-        try (MemoryStack stack = MemoryStack.stackPush()) {
-            ByteBuffer initIndirect = stack.malloc(16);
-            initIndirect.putInt(0, 0).putInt(4, 16).putInt(8, 1).putInt(12, 0);
-            VK10.vkCmdUpdateBuffer(cmd, vr.buffer(EngineGraphResource.INDIRECT_ARGS).buffer(), 0L, initIndirect);
         }
     }
 
@@ -250,18 +246,6 @@ final class VulkanRenderGraphCommandSink implements RenderGraphCommandSink {
                     .baseMipLevel(0).levelCount(1).baseArrayLayer(0).layerCount(1);
             VK10.vkCmdClearColorImage(ctx.cmd(), colorImage, VK10.VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, zeroClear, range);
             VK10.vkCmdClearColorImage(ctx.cmd(), depthImage, VK10.VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, zeroClear, range);
-        }
-    }
-
-    @Override
-    public void fastClearColorOnly(long colorImage) {
-        try (MemoryStack stack = MemoryStack.stackPush()) {
-            VkClearColorValue zeroClear = VkClearColorValue.calloc(stack)
-                    .float32(0, 0.0f).float32(1, 0.0f).float32(2, 0.0f).float32(3, 0.0f);
-            VkImageSubresourceRange range = VkImageSubresourceRange.calloc(stack)
-                    .aspectMask(VK10.VK_IMAGE_ASPECT_COLOR_BIT)
-                    .baseMipLevel(0).levelCount(1).baseArrayLayer(0).layerCount(1);
-            VK10.vkCmdClearColorImage(ctx.cmd(), colorImage, VK10.VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, zeroClear, range);
         }
     }
 

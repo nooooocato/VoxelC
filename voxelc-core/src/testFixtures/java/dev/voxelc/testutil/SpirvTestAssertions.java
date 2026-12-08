@@ -1,5 +1,7 @@
 package dev.voxelc.testutil;
 
+import dev.voxelc.compiler.api.ShaderReflection;
+import dev.voxelc.compiler.inspect.SpirvInspector;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
@@ -73,6 +75,33 @@ public final class SpirvTestAssertions {
 
     /** SPIR-V opcode {@code OpMemberDecorate}. */
     private static final int OP_MEMBER_DECORATE = 72;
+
+    /** SPIR-V capability {@code DotProductInputAllKHR} (SPV_KHR_integer_dot_product). */
+    public static final int CAPABILITY_DOT_PRODUCT_INPUT_ALL_KHR = 6016;
+
+    /** SPIR-V capability {@code DotProductInput4x8BitKHR} (unpacked 4x8-bit vector). */
+    public static final int CAPABILITY_DOT_PRODUCT_INPUT_4X8BIT_KHR = 6017;
+
+    /** SPIR-V capability {@code DotProductInput4x8BitPackedKHR} (packed 32-bit DP4A). */
+    public static final int CAPABILITY_DOT_PRODUCT_INPUT_4X8BIT_PACKED_KHR = 6018;
+
+    /** SPIR-V capability {@code DotProductKHR} (SPV_KHR_integer_dot_product). */
+    public static final int CAPABILITY_DOT_PRODUCT_KHR = 6019;
+
+    /** SPIR-V opcode {@code OpSDot} / {@code OpSDotKHR}. */
+    public static final int OP_S_DOT = 4450;
+
+    /** SPIR-V opcode {@code OpUDot} / {@code OpUDotKHR}. */
+    public static final int OP_U_DOT = 4451;
+
+    /** SPIR-V opcode {@code OpSUDot} / {@code OpSUDotKHR}. */
+    public static final int OP_SU_DOT = 4452;
+
+    /** SPIR-V opcode {@code OpGroupNonUniformPartitionNV} (SPV_NV_shader_subgroup_partitioned). */
+    public static final int OP_GROUP_NON_UNIFORM_PARTITION_NV = 5296;
+
+    /** SPIR-V capability {@code GroupNonUniformPartitionedNV}. */
+    public static final int CAPABILITY_GROUP_NON_UNIFORM_PARTITIONED_NV = 5297;
 
     /** SPIR-V opcode {@code OpAtomicUMax}. */
     private static final int OP_ATOMIC_U_MAX = 239;
@@ -340,6 +369,32 @@ public final class SpirvTestAssertions {
                 "Struct '" + structName + "' not found in SPIR-V ArrayStride table: " + named);
         assertEquals(expectedStride, actual.intValue(),
                 "ArrayStride mismatch for struct '" + structName + "'");
+    }
+
+    /**
+     * Asserts that a standalone uniform-block struct ({@code ConstantBuffer<T>}) exists in SPIR-V
+     * reflection and spans exactly {@code expectedBytes} bytes based on its member offsets and sizes.
+     *
+     * @param spirv         compiled SPIR-V bytes
+     * @param structName    struct name emitted in {@code OpName}
+     * @param expectedBytes expected uniform block byte size
+     */
+    public static void assertUniformBlockSize(
+            byte[] spirv,
+            String structName,
+            int expectedBytes) {
+        ShaderReflection reflection = SpirvInspector.inspect(spirv);
+        ShaderReflection.StructLayout matched = null;
+        for (ShaderReflection.StructLayout layout : reflection.structs()) {
+            if (layout.name().equals(structName) || layout.name().startsWith(structName + "_")) {
+                matched = layout;
+                break;
+            }
+        }
+        assertNotNull(matched,
+                "Uniform block struct '" + structName + "' not found in SPIR-V structs: " + reflection.structs());
+        assertEquals(expectedBytes, matched.arrayStride(),
+                "Uniform block byte size mismatch for struct '" + structName + "'");
     }
 
     /**
@@ -679,6 +734,30 @@ public final class SpirvTestAssertions {
             index += wordCount;
         }
         return false;
+    }
+
+    /**
+     * Counts occurrences of a specific SPIR-V instruction {@code targetOpcode} following the 5-word header.
+     *
+     * @param spirv        compiled SPIR-V bytes
+     * @param targetOpcode SPIR-V opcode number (low 16 bits of instruction word 0)
+     * @return occurrence count
+     */
+    public static int countOpcode(byte[] spirv, int targetOpcode) {
+        assertValidSpirv(spirv);
+        int[] words = toWords(spirv);
+        int count = 0;
+        int index = HEADER_WORDS;
+        while (index < words.length) {
+            int word0 = words[index];
+            int wordCount = word0 >>> 16;
+            int opcode = word0 & 0xFFFF;
+            if (opcode == targetOpcode) {
+                count++;
+            }
+            index += wordCount;
+        }
+        return count;
     }
 
     /**

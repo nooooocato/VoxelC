@@ -52,7 +52,8 @@ final class Tier2VisImageAndBarContractTest {
             "passes/quad_setup, quadSetupMain",
             "passes/quad_setup_dynamic, quadSetupDynamicMain",
             "passes/raster_larrabee, rasterLarrabeeMain",
-            "passes/hiz_build, hiZBuildMain",
+            "passes/hiz_build_pass_a, hiZBuildPassAMain",
+            "passes/hiz_build_pass_b, hiZBuildPassBMain",
             "passes/blit_voxel, blitVoxelMain",
             "passes/blit_general, blitGeneralMain",
             "passes/debug_blit, debugBlitMain"

@@ -69,7 +69,8 @@ final class AllPassesSpirvContractTest {
             "passes/quad_setup_dynamic, quadSetupDynamicMain",
             "passes/tile_prefix_sum, tilePrefixSumMain",
             "passes/tile_scatter, tileScatterMain",
-            "passes/hiz_build, hiZBuildMain",
+            "passes/hiz_build_pass_a, hiZBuildPassAMain",
+            "passes/hiz_build_pass_b, hiZBuildPassBMain",
             "passes/seed_vanilla_solid, seedVanillaSolidMain",
             "passes/blit_voxel, blitVoxelMain",
             "passes/blit_general, blitGeneralMain",
@@ -207,10 +208,10 @@ final class AllPassesSpirvContractTest {
         String blitVoxelSrc = Files.readString(shadersRoot.resolve("blit_voxel.slang"), StandardCharsets.UTF_8);
         String blitGeneralSrc = Files.readString(shadersRoot.resolve("blit_general.slang"), StandardCharsets.UTF_8);
         assertTrue(blitVoxelSrc.contains("FRAME_FLAG_VANILLA_SOLID_FALLBACK")
-                        && blitVoxelSrc.contains("uOutDepth[tid.xy]"),
+                        && blitVoxelSrc.contains("uOutDepth[pixelCoord]"),
                 "blit_voxel.slang must gate writes on FRAME_FLAG_VANILLA_SOLID_FALLBACK against uOutDepth");
         assertTrue(blitGeneralSrc.contains("FRAME_FLAG_VANILLA_SOLID_FALLBACK")
-                        && blitGeneralSrc.contains("uOutDepth[tid.xy]"),
+                        && blitGeneralSrc.contains("uOutDepth[pixelCoord]"),
                 "blit_general.slang must gate writes on FRAME_FLAG_VANILLA_SOLID_FALLBACK against uOutDepth");
 
         CompiledArtifact blitVoxelSpirv = compiler.compile(CompileRequest.classpath(

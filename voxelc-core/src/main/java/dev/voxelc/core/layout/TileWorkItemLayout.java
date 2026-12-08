@@ -29,8 +29,50 @@ public final class TileWorkItemLayout {
 
     /** {@code flags[0]}: set when this work item is a split chunk of a heavy tile. */
     public static final int FLAG_IS_SPLIT = 1;
+    /** Low 4-bit mask for control flags ({@code flags[0] = isSplit}, {@code flags[2:1] = quarterPass}, {@code flags[3]} reserved). */
+    public static final int FLAG_BITS_MASK = 0xF;
+    /** 14-bit mask for packed 32x32 tile coordinate components ({@code 0..16383}). */
+    public static final int COORD_BIT_MASK = 0x3FFF;
+    /** Bit shift of 14-bit {@code tx} inside {@code flags[17:4]}. */
+    public static final int SHIFT_TILE_X = 4;
+    /** Bit shift of 14-bit {@code ty} inside {@code flags[31:18]}. */
+    public static final int SHIFT_TILE_Y = 18;
 
     private TileWorkItemLayout() {
+    }
+
+    /**
+     * Packs low 4-bit control flags with 14-bit tile coordinates {@code (tx, ty)} into {@code flags[31:4]}.
+     *
+     * @param baseFlags control flags in bits {@code [3:0]}
+     * @param tx        32x32 tile X coordinate ({@code 0..16383})
+     * @param ty        32x32 tile Y coordinate ({@code 0..16383})
+     * @return packed 32-bit {@code TileWorkItem.flags}
+     */
+    public static int packFlags(int baseFlags, int tx, int ty) {
+        return (baseFlags & FLAG_BITS_MASK)
+                | ((tx & COORD_BIT_MASK) << SHIFT_TILE_X)
+                | ((ty & COORD_BIT_MASK) << SHIFT_TILE_Y);
+    }
+
+    /**
+     * Unpacks the 14-bit tile X coordinate from {@code flags[17:4]}.
+     *
+     * @param flags packed {@code TileWorkItem.flags}
+     * @return 32x32 tile X coordinate
+     */
+    public static int unpackTileX(int flags) {
+        return (flags >>> SHIFT_TILE_X) & COORD_BIT_MASK;
+    }
+
+    /**
+     * Unpacks the 14-bit tile Y coordinate from {@code flags[31:18]}.
+     *
+     * @param flags packed {@code TileWorkItem.flags}
+     * @return 32x32 tile Y coordinate
+     */
+    public static int unpackTileY(int flags) {
+        return (flags >>> SHIFT_TILE_Y) & COORD_BIT_MASK;
     }
 
     /**
@@ -39,7 +81,7 @@ public final class TileWorkItemLayout {
      * @param tileId     linear 32x32 tile index
      * @param quadOffset start index in {@code tileQuadIndices}
      * @param quadCount  number of quads in this work item
-     * @param flags      bit 0 = {@code isSplit}
+     * @param flags      bits {@code [0]} = {@code isSplit}, {@code [2:1]} = {@code quarterPass}, {@code [17:4]} = {@code tx14}, {@code [31:18]} = {@code ty14}
      */
     public record TileWorkItem(int tileId, int quadOffset, int quadCount, int flags) {
         /**
@@ -55,6 +97,20 @@ public final class TileWorkItemLayout {
         }
 
         /**
+         * Creates a normal (unsplit) work item with packed {@code (tx, ty)} tile coordinates.
+         *
+         * @param tileId     linear tile index
+         * @param tx         tile X coordinate
+         * @param ty         tile Y coordinate
+         * @param quadOffset start index in {@code tileQuadIndices}
+         * @param quadCount  quad count
+         * @return normal {@link TileWorkItem}
+         */
+        public static TileWorkItem ofNormal(int tileId, int tx, int ty, int quadOffset, int quadCount) {
+            return new TileWorkItem(tileId, quadOffset, quadCount, packFlags(0, tx, ty));
+        }
+
+        /**
          * Creates a split heavy-tile chunk work item requiring atomic 64-bit merge writeout.
          *
          * @param tileId     tile index
@@ -66,9 +122,33 @@ public final class TileWorkItemLayout {
             return new TileWorkItem(tileId, quadOffset, quadCount, FLAG_IS_SPLIT);
         }
 
+        /**
+         * Creates a split heavy-tile chunk work item with packed {@code (tx, ty)} tile coordinates.
+         *
+         * @param tileId     linear tile index
+         * @param tx         tile X coordinate
+         * @param ty         tile Y coordinate
+         * @param quadOffset chunk start index in {@code tileQuadIndices}
+         * @param quadCount  chunk quad count
+         * @return split {@link TileWorkItem}
+         */
+        public static TileWorkItem ofSplit(int tileId, int tx, int ty, int quadOffset, int quadCount) {
+            return new TileWorkItem(tileId, quadOffset, quadCount, packFlags(FLAG_IS_SPLIT, tx, ty));
+        }
+
         /** @return {@code true} if {@code flags[0]} ({@code isSplit}) is set. */
         public boolean isSplit() {
             return (flags & FLAG_IS_SPLIT) != 0;
+        }
+
+        /** @return unpacked 14-bit tile X coordinate from {@code flags[17:4]}. */
+        public int tileX() {
+            return unpackTileX(flags);
+        }
+
+        /** @return unpacked 14-bit tile Y coordinate from {@code flags[31:18]}. */
+        public int tileY() {
+            return unpackTileY(flags);
         }
     }
 

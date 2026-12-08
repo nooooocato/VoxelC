@@ -2,6 +2,7 @@ module tile_scatter;
 
 import common.config;
 import common.v2_types;
+import common.subgroup_ballot;
 import common.frame_bindings;
 
 // Pass 2b: Scatters RasterQuad indices into per-tile contiguous bins (Spec 3.4 & 4.4).
@@ -16,7 +17,7 @@ import common.frame_bindings;
 [numthreads(64, 1, 1)]
 void tileScatterMain(uint3 tid : SV_DispatchThreadID)
 {
-    let frame = uFrame[0];
+    let frame = uFrame;
     let totalSetup = min(uSetupCountBuf[0], min(frame.binAndDebug.w, kMaxRasterQuads));
     let baseQuad = (frame.hiZParams.x == 2u && uSetupCountBuf[2] == 0u) ? uSetupCountBuf[1] : 0u;
     let quadIdx = baseQuad + tid.x;
@@ -133,6 +134,18 @@ void tileScatterMain(uint3 tid : SV_DispatchThreadID)
     if (!valid)
     {
         return;
+    }
+
+    let remSingleTile = (tx0 == tx1) && (ty0 == ty1);
+    if (WaveActiveAnyTrue(remSingleTile))
+    {
+        wavePeelScatterSingleTile(
+            remSingleTile, singleCursorKey, indexBase, quadIdx, maxIndicesPerBin,
+            uTileCursors, uTileQuadIndices);
+        if (remSingleTile)
+        {
+            return;
+        }
     }
 
     for (uint ty = ty0; ty <= ty1; ++ty)

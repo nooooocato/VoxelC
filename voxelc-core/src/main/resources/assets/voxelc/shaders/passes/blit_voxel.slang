@@ -15,44 +15,35 @@ import common.bindless_bindings;
 // coalesced streaming row-by-row 3x3 LightGrid sampling, D4 variants, biome tint, smooth AO, and fog.
 
 [[vk::binding(0, 1)]] VisBufferRO uVisBuffer;
-[[vk::binding(1, 1)]] StructuredBuffer<uint> uTileTotalCounts;
+[[vk::binding(1, 1)]] StructuredBuffer<TileMeta> uTileMeta;
 [[vk::binding(2, 1)]] RWTexture2D<float4> uOutColor;
 [[vk::binding(3, 1)]] RWTexture2D<float> uOutDepth;
 
-void loadVoxelQuadAndInvH(
-    uint primId,
+void loadVoxelQuad(
+    uint payloadLo32,
     uint slot,
-    float2 viewportSize,
     out int3 sectionCoord,
     out uint lightGridSlot,
+    out uint sectionLod,
     out QuadData q,
-    out float3 quadOrigin,
-    out float3 edgeU,
-    out float3 edgeV,
-    out float3 invH0,
-    out float3 invH1,
-    out float3 invH2)
+    out float3 quadOrigin)
 {
-    let localIdx = unpackPrimLocalIndex(primId);
+    let localIdx = unpackPayloadLocalIndex(payloadLo32);
     let meta = uSectionMetas[slot];
     sectionCoord = meta.sectionCoord;
+    sectionLod = getSectionLod(meta);
     lightGridSlot = (sectionHasUniformLight(meta) || meta.lightGridSlot == 0xFFFFFFFFu)
         ? encodeUniformLightState(meta)
         : meta.lightGridSlot;
     q = uQuads[meta.voxelQuadOffset + localIdx];
     let basis = buildPlaneBasis(unpackQuadDir(q));
-    let secOrigin = float3(sectionCoord - uFrame[0].camSectionAndSlots.xyz) * 16.0 - uFrame[0].camFracAndMaxDist.xyz;
-    quadOrigin = secOrigin + float3(unpackQuadPos(q)) + basis.originOffset;
-    let size = float2(unpackQuadSize(q));
-    edgeU = basis.tU * size.x;
-    edgeV = basis.tV * size.y;
-    computeInvScreenHomography(
-        quadOrigin, edgeU, edgeV, uFrame[0].camRelViewProj, viewportSize,
-        invH0, invH1, invH2);
+    let secOrigin = float3(sectionCoord - uFrame.camSectionAndSlots.xyz) * 16.0 - uFrame.camFracAndMaxDist.xyz;
+    let lodScale = float(1u << sectionLod);
+    quadOrigin = secOrigin + (float3(unpackQuadPos(q)) + basis.originOffset) * lodScale;
 }
 
 void sampleLightGridRow3Coalesced(
-    uint lightGridSlot,
+    uint baseSectionWord,
     int3 rowCenter,
     int3 iU,
     bool waveUniformVoxel,
@@ -65,16 +56,16 @@ void sampleLightGridRow3Coalesced(
         if (iU.x == 1)
         {
             float2 row[3];
-            sampleLightGridRow3X(uLightGridWords, lightGridSlot, rowCenter.x, rowCenter.y, rowCenter.z, row);
+            sampleLightGridRow3XAtBase(uLightGridWords, baseSectionWord, rowCenter.x, rowCenter.y, rowCenter.z, row);
             r0 = row[0];
             r1 = row[1];
             r2 = row[2];
         }
         else
         {
-            r0 = sampleLightGrid(uLightGridWords, lightGridSlot, rowCenter - iU);
-            r1 = sampleLightGrid(uLightGridWords, lightGridSlot, rowCenter);
-            r2 = sampleLightGrid(uLightGridWords, lightGridSlot, rowCenter + iU);
+            r0 = sampleLightGridAtBase(uLightGridWords, baseSectionWord, rowCenter - iU);
+            r1 = sampleLightGridAtBase(uLightGridWords, baseSectionWord, rowCenter);
+            r2 = sampleLightGridAtBase(uLightGridWords, baseSectionWord, rowCenter + iU);
         }
     }
     if (waveUniformVoxel)
@@ -86,7 +77,7 @@ void sampleLightGridRow3Coalesced(
 }
 
 float2 sampleLightGrid3x3(
-    uint lightGridSlot,
+    uint baseSectionWord,
     int3 pCenter,
     int3 iU,
     int3 iV,
@@ -113,122 +104,198 @@ float2 sampleLightGrid3x3(
     float2 r0;
     float2 r1;
     float2 r2;
-    sampleLightGridRow3Coalesced(lightGridSlot, pCenter - iV, iU, waveUniformVoxel, r0, r1, r2);
+    sampleLightGridRow3Coalesced(baseSectionWord, pCenter - iV, iU, waveUniformVoxel, r0, r1, r2);
     accum += evalBSpline3x3RowAccum(
         r0, r1, r2, cL, lC, lU0, lU1, bU0, bU1, isDark, emitFloor, wx, wy.x);
 
-    sampleLightGridRow3Coalesced(lightGridSlot, pCenter + iV, iU, waveUniformVoxel, r0, r1, r2);
+    sampleLightGridRow3Coalesced(baseSectionWord, pCenter + iV, iU, waveUniformVoxel, r0, r1, r2);
     accum += evalBSpline3x3RowAccum(
         r0, r1, r2, cL, lC, lU0, lU1, bU0, bU1, isDark, emitFloor, wx, wy.z);
 
     return accum;
 }
 
-groupshared uint g_TileTotal;
+// 3-FMA axis-aligned ray-plane solver replacing 3x3 homography cofactor inversion.
+// Uses LDC-cached uSkyCloud.invCamRelViewProj, supports view-bobbing pinhole offsets
+// (col2.xyz / col2.w), LOD 0..7 scaling (1u << sectionLod), and guards grazing rays with abs(denom) >= 1e-6.
+void solveAxisAlignedRayPlane(
+    uint2 pixelCoord,
+    uint width,
+    uint height,
+    float3 quadOrigin,
+    PlaneBasis basis,
+    float2 size,
+    float lodScale,
+    out float3 camRelPos,
+    out float2 tiledUv,
+    out float2 dtiledDx,
+    out float2 dtiledDy)
+{
+    let invVP = uSkyCloud.invCamRelViewProj;
+    let c2 = extractColumn(invVP, 2);
+    let invC2W = abs(c2.w) > 1e-12 ? rcp(c2.w) : 0.0;
+    let rayOrigin = c2.xyz * invC2W;
+
+    let c0 = extractColumn(invVP, 0);
+    let c1 = extractColumn(invVP, 1);
+    let c3 = extractColumn(invVP, 3);
+    let rx = c0.xyz - rayOrigin * c0.w;
+    let ry = c1.xyz - rayOrigin * c1.w;
+    let rb = c3.xyz - rayOrigin * c3.w;
+
+    let twoInvW = 2.0 * rcp(float(width));
+    let twoInvH = 2.0 * rcp(float(height));
+    let ndc = float2((float(pixelCoord.x) + 0.5) * twoInvW - 1.0, (float(pixelCoord.y) + 0.5) * twoInvH - 1.0);
+    let rayDir = rx * ndc.x + ry * ndc.y + rb;
+
+    let invLodScale = rcp(lodScale);
+    let denom = dot(rayDir, basis.normal);
+    if (abs(denom) >= 1e-6)
+    {
+        let invDenom = rcp(denom);
+        let planeDist = dot(quadOrigin - rayOrigin, basis.normal);
+        let t = planeDist * invDenom;
+        camRelPos = rayOrigin + rayDir * t;
+        let rel = camRelPos - quadOrigin;
+        tiledUv = float2(dot(rel, basis.tU), dot(rel, basis.tV)) * invLodScale;
+
+        let tInvLod = t * invLodScale;
+        let dPdx = rx - rayDir * (dot(rx, basis.normal) * invDenom);
+        dtiledDx = float2(dot(dPdx, basis.tU), dot(dPdx, basis.tV)) * (twoInvW * tInvLod);
+        let dPdy = ry - rayDir * (dot(ry, basis.normal) * invDenom);
+        dtiledDy = float2(dot(dPdy, basis.tU), dot(dPdy, basis.tV)) * (twoInvH * tInvLod);
+    }
+    else
+    {
+        tiledUv = size * 0.5;
+        camRelPos = quadOrigin + (basis.tU * tiledUv.x + basis.tV * tiledUv.y) * lodScale;
+        dtiledDx = float2(0.0, 0.0);
+        dtiledDy = float2(0.0, 0.0);
+    }
+}
 
 [shader("compute")]
-[numthreads(kRasterLocalX, kRasterLocalY, 1)]
-void blitVoxelMain(uint3 tid : SV_DispatchThreadID, uint gtid : SV_GroupIndex)
+[numthreads(64, 1, 1)]
+void blitVoxelMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
 {
-    let viewportAndTiles = uFrame[0].viewportAndTiles;
+    let frame = uFrame;
+    let viewportAndTiles = frame.viewportAndTiles;
     let width = viewportAndTiles.x;
     let height = viewportAndTiles.y;
-    let tileIdx = (min(tid.y, max(height, 1u) - 1u) >> kTileHShift) * viewportAndTiles.z
-        + (min(tid.x, max(width, 1u) - 1u) >> kTileWShift);
-    if (gtid == 0u)
-    {
-        g_TileTotal = uTileTotalCounts[tileIdx];
-    }
-    GroupMemoryBarrierWithGroupSync();
 
-    if (tid.x >= width || tid.y >= height)
+    let tileMeta = uTileMeta[wgid.x];
+    let tile8x8 = unpackTileMetaCoord8x8(tileMeta);
+    let pixelCoord = (tile8x8 << 3u) + swizzleQuad8x4(gtid);
+    if (pixelCoord.x >= width || pixelCoord.y >= height)
     {
         return;
     }
 
-    if ((g_TileTotal & 0x7FFFFFFFu) == 0u)
+    let uniformVoxelTile = isTileMetaUniformVoxel(tileMeta);
+    uint payloadLo32;
+    uint payloadHi8;
+    float revZ = 0.0;
+    if (uniformVoxelTile)
     {
-        return;
+        // UNIFORM_VOXEL_PRIM bypass: skip uVisBuffer LDG.E.64 read completely.
+        payloadLo32 = tileMeta.uniformPayloadLo32;
+        payloadHi8 = unpackTileMetaPayloadHi8(tileMeta);
     }
-
-    let packed = readVisPixel(uVisBuffer, tid.xy, width);
-    if (isSkyVis(packed))
+    else
     {
-        return;
+        let packed = readVisPixel(uVisBuffer, pixelCoord, width);
+        if (isSkyVis(packed))
+        {
+            return;
+        }
+        payloadLo32 = unpackVisPayloadLo32(packed);
+        payloadHi8 = unpackVisPayloadHi8(packed);
+        if (unpackPayloadStreamType(payloadHi8) != PRIM_STREAM_STATIC_VOXEL)
+        {
+            return;
+        }
+        revZ = unpackVisRevZ(packed);
+        if ((frame.binAndDebug.z & FRAME_FLAG_VANILLA_SOLID_FALLBACK) != 0u
+            && revZ < uOutDepth[pixelCoord])
+        {
+            return;
+        }
     }
-
-    let primId = unpackVisPrimId(packed);
-    if (unpackPrimStreamType(primId) != PRIM_STREAM_STATIC_VOXEL)
-    {
-        return;
-    }
-
-    let revZ = unpackVisRevZ(packed);
-    if ((uFrame[0].binAndDebug.z & FRAME_FLAG_VANILLA_SOLID_FALLBACK) != 0u
-        && revZ < uOutDepth[tid.xy])
-    {
-        return;
-    }
-    let slot = unpackPrimOwnerSlot(primId);
+    let slot = unpackPayloadOwnerSlot(payloadLo32, payloadHi8);
 
     int3 sectionCoord;
     uint lightGridSlot;
+    uint sectionLod;
     QuadData q;
     float3 quadOrigin;
-    float3 edgeU;
-    float3 edgeV;
-    float3 invH0;
-    float3 invH1;
-    float3 invH2;
-    let viewportSize = float2(float(width), float(height));
 
-    let waveUniformPrim = WaveActiveAllEqual(primId);
+    let waveUniformPrim = uniformVoxelTile
+        || (WaveActiveAllEqual(payloadLo32) && WaveActiveAllEqual(payloadHi8));
     if (!waveUniformPrim || WaveIsFirstLane())
     {
-        loadVoxelQuadAndInvH(
-            primId, slot, viewportSize,
-            sectionCoord, lightGridSlot, q, quadOrigin, edgeU, edgeV, invH0, invH1, invH2);
+        loadVoxelQuad(payloadLo32, slot, sectionCoord, lightGridSlot, sectionLod, q, quadOrigin);
     }
     if (waveUniformPrim)
     {
         sectionCoord = WaveReadLaneFirst(sectionCoord);
         lightGridSlot = WaveReadLaneFirst(lightGridSlot);
+        sectionLod = WaveReadLaneFirst(sectionLod);
         q.word0 = WaveReadLaneFirst(q.word0);
         q.word1 = WaveReadLaneFirst(q.word1);
         quadOrigin = WaveReadLaneFirst(quadOrigin);
-        edgeU = WaveReadLaneFirst(edgeU);
-        edgeV = WaveReadLaneFirst(edgeV);
-        invH0 = WaveReadLaneFirst(invH0);
-        invH1 = WaveReadLaneFirst(invH1);
-        invH2 = WaveReadLaneFirst(invH2);
     }
 
     let dir = unpackQuadDir(q);
     let pos = float3(unpackQuadPos(q));
     let size = float2(unpackQuadSize(q));
     let basis = buildPlaneBasis(dir);
+    let lodScale = float(1u << sectionLod);
 
-    float2 duvDx;
-    float2 duvDy;
-    let quadUv = solveScreenToPlaneUv(
-        invH0, invH1, invH2, float2(float(tid.x) + 0.5, float(tid.y) + 0.5), duvDx, duvDy);
+    float3 camRelPos;
+    float2 tiledUv;
+    float2 dtiledDx;
+    float2 dtiledDy;
+    solveAxisAlignedRayPlane(
+        pixelCoord, width, height, quadOrigin, basis, size, lodScale,
+        camRelPos, tiledUv, dtiledDx, dtiledDy);
 
-    // Resolve camRelPos immediately so quadOrigin, edgeU, and edgeV (9 VGPRs) die before LightGrid sampling.
-    let camRelPos = quadOrigin + edgeU * quadUv.x + edgeV * quadUv.y;
+    if (uniformVoxelTile)
+    {
+        let clipHit = mul(frame.camRelViewProj, float4(camRelPos, 1.0));
+        revZ = clamp(clipHit.z / max(clipHit.w, 1e-6), 0.0, 1.0);
+        if ((frame.binAndDebug.z & FRAME_FLAG_VANILLA_SOLID_FALLBACK) != 0u
+            && revZ < uOutDepth[pixelCoord])
+        {
+            return;
+        }
+    }
 
-    let tiledUv = clamp(quadUv, float2(0.0, 0.0), float2(1.0, 1.0)) * size;
-    let voxelCell = floor(tiledUv);
-    let localFrac = frac(tiledUv);
+    tiledUv = clamp(tiledUv, float2(0.0, 0.0), size);
+    let voxelCell = min(floor(tiledUv), size - float2(1.0, 1.0));
+    let localFrac = clamp(tiledUv - voxelCell, float2(0.0, 0.0), float2(1.0, 1.0));
     let st = basis.stOffset + basis.stSign * localFrac;
-    let dstDx = basis.stSign * (duvDx * size);
-    let dstDy = basis.stSign * (duvDy * size);
+    let dstDx = basis.stSign * dtiledDx;
+    let dstDy = basis.stSign * dtiledDy;
 
     let localVoxel = int3(pos + basis.tU * voxelCell.x + basis.tV * voxelCell.y);
-    let worldVoxel = sectionCoord * 16 + localVoxel;
+    let packedLocalVoxel = uint((localVoxel.x & 15) | ((localVoxel.y & 15) << 4) | ((localVoxel.z & 15) << 8));
+    let waveUniformVoxel = waveUniformPrim && WaveActiveAllEqual(packedLocalVoxel);
+    // Keep adaptive Light-LOD uniform across the active wave so waveUniformVoxel single-lane fetches
+    // never broadcast unpopulated nU0/nU1 (0,0) across a 64m boundary seam.
+    let useFarLightLod = (sectionLod > 0u) | WaveActiveAllTrue(dot(camRelPos, camRelPos) >= 4096.0);
 
     let mat = uMaterials[unpackQuadMaterialId(q)];
     let isMatEmissive = isMaterialEmissive(mat);
-    let varIdx = selectVariantIndex(mat.variantOffset, mat.variantCount, worldVoxel);
+    var varIdx = mat.variantOffset;
+    if (!waveUniformVoxel || WaveIsFirstLane())
+    {
+        let worldVoxel = sectionCoord * 16 + (localVoxel << sectionLod);
+        varIdx = selectVariantIndex(mat.variantOffset, mat.variantCount, worldVoxel);
+    }
+    if (waveUniformVoxel)
+    {
+        varIdx = WaveReadLaneFirst(varIdx);
+    }
     let variant = uMaterialVariants[varIdx];
 
     float2 d4Uv;
@@ -246,7 +313,7 @@ void blitVoxelMain(uint3 tid : SV_DispatchThreadID, uint gtid : SV_GroupIndex)
         variant.colorTexHandle, matAnimSlot, uDynamicAnimFrames,
         uBlockAtlas, g_Textures, g_ColorArrays,
         d4Uv, d4Dx, d4Dy, atlasUv, atlasDx, atlasDy, true).rgb;
-    if (uFrame[0].binAndDebug.y == DEBUG_MODE_WHITE_AO)
+    if (uFrame.binAndDebug.y == DEBUG_MODE_WHITE_AO)
     {
         albedo = float3(1.0, 1.0, 1.0);
     }
@@ -271,8 +338,9 @@ void blitVoxelMain(uint3 tid : SV_DispatchThreadID, uint gtid : SV_GroupIndex)
         }
     }
 
-    // 3x3 Uniform Quadratic B-Spline AO & Light (C1-continuous across every voxel edge).
-    // FR-3.2: Coalesce LightGrid SSBO reads across lanes sharing (primId, localVoxel).
+    // Adaptive Light LOD: 3x3 Quadratic B-Spline (C1-continuous) for near/mid LOD 0 (< 64m),
+    // coalesced 1-tap LightGrid lookup for distant (>= 64m) or LOD > 0 sections, with
+    // baseSectionWord = lightGridSlot * LIGHT_GRID_WORDS_PER_SECTION hoisted once per quad.
     let isUniformLight = isUniformLightState(lightGridSlot);
     let selfEmit = float(getMaterialLightEmission(mat));
     var smoothLightCoord = float2(0.0, 0.0);
@@ -280,51 +348,57 @@ void blitVoxelMain(uint3 tid : SV_DispatchThreadID, uint gtid : SV_GroupIndex)
     {
         smoothLightCoord = max(unpackUniformLightCoords(lightGridSlot), float2(selfEmit, 0.0));
     }
-    else
+    else if (!isMatEmissive)
     {
-        let packedLocalVoxel = uint((localVoxel.x & 15) | ((localVoxel.y & 15) << 4) | ((localVoxel.z & 15) << 8));
-        let waveUniformVoxel = waveUniformPrim && WaveActiveAllEqual(packedLocalVoxel);
-        if (!isMatEmissive)
+        let baseSectionWord = lightGridSlot * LIGHT_GRID_WORDS_PER_SECTION;
+        let iU = int3(basis.tU);
+        let iV = int3(basis.tV);
+        let pLocal = int3(
+            int(packedLocalVoxel & 15u),
+            int((packedLocalVoxel >> 4u) & 15u),
+            int((packedLocalVoxel >> 8u) & 15u));
+        let pCenter = pLocal + faceNormalIvec(dir);
+        let centerOccluded = isQuadCenterOccluded(q);
+
+        var nU0 = float2(0.0, 0.0);
+        var cL = float2(0.0, 0.0);
+        var nU1 = float2(0.0, 0.0);
+        if (!waveUniformVoxel || WaveIsFirstLane())
         {
-            let iU = int3(basis.tU);
-            let iV = int3(basis.tV);
-            let pCenter = localVoxel + faceNormalIvec(dir);
-            let centerOccluded = isQuadCenterOccluded(q);
-
-            var nU0 = float2(0.0, 0.0);
-            var cL = float2(0.0, 0.0);
-            var nU1 = float2(0.0, 0.0);
-            if (!waveUniformVoxel || WaveIsFirstLane())
+            if (useFarLightLod)
             {
-                if (iU.x == 1)
-                {
-                    float2 rowC[3];
-                    sampleLightGridRow3X(uLightGridWords, lightGridSlot, pCenter.x, pCenter.y, pCenter.z, rowC);
-                    nU0 = rowC[0];
-                    cL = rowC[1];
-                    nU1 = rowC[2];
-                }
-                else
-                {
-                    nU0 = sampleLightGrid(uLightGridWords, lightGridSlot, pCenter - iU);
-                    cL = sampleLightGrid(uLightGridWords, lightGridSlot, pCenter);
-                    nU1 = sampleLightGrid(uLightGridWords, lightGridSlot, pCenter + iU);
-                }
-                if (centerOccluded && cL.x <= 0.0 && cL.y <= 0.0 && dir != 2u && dir != 3u)
-                {
-                    cL = sampleLightGrid(uLightGridWords, lightGridSlot, pCenter + int3(0, 1, 0));
-                }
+                cL = sampleLightGridAtBase(uLightGridWords, baseSectionWord, pCenter);
             }
-            if (waveUniformVoxel)
+            else if (iU.x == 1)
             {
-                cL = WaveReadLaneFirst(cL);
-                nU0 = WaveReadLaneFirst(nU0);
-                nU1 = WaveReadLaneFirst(nU1);
+                float2 rowC[3];
+                sampleLightGridRow3XAtBase(uLightGridWords, baseSectionWord, pCenter.x, pCenter.y, pCenter.z, rowC);
+                nU0 = rowC[0];
+                cL = rowC[1];
+                nU1 = rowC[2];
             }
-
-            smoothLightCoord = sampleLightGrid3x3(
-                lightGridSlot, pCenter, iU, iV, waveUniformVoxel, cL, nU0, nU1, selfEmit, localFrac);
+            else
+            {
+                nU0 = sampleLightGridAtBase(uLightGridWords, baseSectionWord, pCenter - iU);
+                cL = sampleLightGridAtBase(uLightGridWords, baseSectionWord, pCenter);
+                nU1 = sampleLightGridAtBase(uLightGridWords, baseSectionWord, pCenter + iU);
+            }
+            if (centerOccluded && cL.x <= 0.0 && cL.y <= 0.0 && dir != 2u && dir != 3u)
+            {
+                cL = sampleLightGridAtBase(uLightGridWords, baseSectionWord, pCenter + int3(0, 1, 0));
+            }
         }
+        if (waveUniformVoxel)
+        {
+            cL = WaveReadLaneFirst(cL);
+            nU0 = WaveReadLaneFirst(nU0);
+            nU1 = WaveReadLaneFirst(nU1);
+        }
+
+        smoothLightCoord = useFarLightLod
+            ? max(cL, float2(selfEmit, 0.0))
+            : sampleLightGrid3x3(
+                baseSectionWord, pCenter, iU, iV, waveUniformVoxel, cL, nU0, nU1, selfEmit, localFrac);
     }
 
     let isLightEmitter = isMatEmissive || selfEmit > 0.0;
@@ -353,11 +427,11 @@ void blitVoxelMain(uint3 tid : SV_DispatchThreadID, uint gtid : SV_GroupIndex)
         litAoColor = smoothLight * smoothAo;
     }
 
-    let shading = uShading[0];
+    let shading = uShading;
     let dirShade = directionalShade(dir, shading);
     var shaded = albedo * litAoColor * dirShade;
     shaded = applyVanillaFog(shaded, camRelPos, shading);
 
-    uOutColor[tid.xy] = float4(shaded, 1.0);
-    uOutDepth[tid.xy] = revZ;
+    uOutColor[pixelCoord] = float4(shaded, 1.0);
+    uOutDepth[pixelCoord] = revZ;
 }

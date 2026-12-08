@@ -16,7 +16,7 @@ import common.frame_bindings;
 [[vk::binding(6, 1)]] StructuredBuffer<uint> uSetupCountBuf;
 [[vk::binding(7, 1)]] StructuredBuffer<uint> uOccludedList;
 [[vk::binding(8, 1)]] RWStructuredBuffer<uint> uTileTotalCounts;
-[[vk::binding(9, 1)]] StructuredBuffer<uint> uOccludedQuads;
+[[vk::binding(9, 1)]] StructuredBuffer<uint2> uOccludedQuads;
 
 groupshared uint g_WarpSums[32];
 groupshared uint g_BlockTotal;
@@ -55,7 +55,7 @@ void tilePrefixSumMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
         return;
     }
 
-    let frame = uFrame[0];
+    let frame = uFrame;
     if (frame.hiZParams.x == 2u && binLayer == 1u && uSetupCountBuf[2] == 0u)
     {
         return;
@@ -76,7 +76,8 @@ void tilePrefixSumMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
             return;
         }
     }
-    let totalTiles = frame.viewportAndTiles.z * frame.viewportAndTiles.w;
+    let numTilesX = frame.viewportAndTiles.z;
+    let totalTiles = numTilesX * frame.viewportAndTiles.w;
     let maxIndicesPerBin = frame.binAndDebug.x;
     let maxWorkItemsPerBin = uint(max(frame.timingAndClip.w, 1.0));
     let binBase = binLayer * totalTiles;
@@ -224,6 +225,8 @@ void tilePrefixSumMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
 
             if (hasWork)
             {
+                let tileX = tileId % numTilesX;
+                let tileY = tileId / numTilesX;
                 if (isHeavy)
                 {
                     // Heavy-tile splitting across multiple SMs (Spec 4.4 & 5.3).
@@ -238,7 +241,7 @@ void tilePrefixSumMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
                             item.tileId = tileId;
                             item.quadOffset = chunkOff;
                             item.quadCount = chunkCnt;
-                            item.flags = 1u; // isSplit = 1
+                            item.flags = packTileWorkItemFlags(1u, tileX, tileY); // isSplit = 1
                             let outIdx = isCutoutTile
                                 ? (maxWorkItemsPerBin - 1u - (cutoutBaseSlot + c))
                                 : (opaqueBaseSlot + c);
@@ -258,7 +261,7 @@ void tilePrefixSumMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
                             item.tileId = tileId;
                             item.quadOffset = clampedOffset;
                             item.quadCount = clampedCount;
-                            item.flags = qp << 1u;
+                            item.flags = packTileWorkItemFlags(qp << 1u, tileX, tileY);
                             uActiveTileWorkList[workBase + outIdx] = item;
                         }
                     }
@@ -271,7 +274,7 @@ void tilePrefixSumMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
                         item.tileId = tileId;
                         item.quadOffset = clampedOffset;
                         item.quadCount = clampedCount;
-                        item.flags = 0u; // isSplit = 0
+                        item.flags = packTileWorkItemFlags(0u, tileX, tileY); // isSplit = 0
                         let outIdx = isCutoutTile
                             ? (maxWorkItemsPerBin - 1u - cutoutBaseSlot)
                             : opaqueBaseSlot;
@@ -335,8 +338,8 @@ void tilePrefixSumMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
                 : setupCount;
             uIndirectArgs[2] = uint4((scatterCount + 63u) >> 6u, 1u, 1u, 0u);
 
-            let occCount = min(uOccludedList[0], kMaxResidentSections);
-            let occQuads = min(uOccludedQuads[0], kMaxOccludedQuads);
+            let occCount = min(uOccludedList[0], decodeActiveSectionSlotCap(frame));
+            let occQuads = min(uOccludedQuads[0].x, kMaxOccludedQuads);
             let occQuadWgs = (occQuads + kCullLocalX - 1u) / kCullLocalX;
             let hasPhase1Occluded = !(occCount == 0u && occQuads == 0u);
             uIndirectArgs[3] = hasPhase1Occluded

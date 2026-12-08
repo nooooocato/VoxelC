@@ -42,7 +42,7 @@ public float evalGeneralQuadWireframe(GeneralQuad gq, float2 uvC, float2 dUvDx, 
 public float4 evalGeneralQuadDebugColor(
     uint mode,
     GeneralQuad gq,
-    uint primId,
+    uint2 payload40,
     float fragDepth,
     float2 uvC,
     float2 dUvDx,
@@ -68,7 +68,7 @@ public float4 evalGeneralQuadDebugColor(
         let shade = isDynamic ? entityDualLightShade(normal) : dirHintShade(dirHint);
         let baseCol = isDynamic
             ? float3(0.26, 0.34, 0.44)
-            : lerp(float3(0.42, 0.44, 0.48), hashMaterialColor(primId), 0.55);
+            : lerp(float3(0.42, 0.44, 0.48), hashMaterialColor(payload40.x ^ (payload40.y * 2654435761u)), 0.55);
         let pastel = baseCol * (0.55 + 0.45 * shade);
         return float4(lerp(pastel, wireCol, wire), 0.85);
     }
@@ -90,6 +90,6 @@ public float4 evalGeneralQuadDebugColor(
         let shade = entityDualLightShade(normal);
         return float4(float3(0.20, 0.82, 0.96) * shade, translucent ? 0.55 : 0.85);
     }
-    let slot = unpackPrimOwnerSlot(primId);
+    let slot = unpackPayloadOwnerSlot(payload40.x, payload40.y);
     return float4(hashMaterialColor(slot * 2654435761u), translucent ? 0.55 : 0.85);
 }

@@ -47,7 +47,7 @@ public final class VmaRegionArena implements ResidentSectionSource, AutoCloseabl
     private final RegionArenaAllocator sectionSlotAllocator;
     private final RegionArenaAllocator voxelQuadAllocator;
     private final RegionArenaAllocator generalQuadAllocator;
-    private final ArenaResidentTracker tracker = new ArenaResidentTracker();
+    private final ArenaResidentTracker tracker;
     private final ArenaSectionPoolWriter poolWriter;
 
     /** Initializes all VMA Arena pools via {@code backend}. */
@@ -60,6 +60,7 @@ public final class VmaRegionArena implements ResidentSectionSource, AutoCloseabl
         for (VmaBufferFactory.PoolSpec spec : specs.values()) {
             backend.allocatePool(spec.pool(), spec.byteSize(), spec.usageFlags());
         }
+        this.tracker = new ArenaResidentTracker(maxSections);
         this.sectionSlotAllocator = new RegionArenaAllocator(maxSections);
         this.voxelQuadAllocator = new RegionArenaAllocator(quadCapacity);
         this.generalQuadAllocator = new RegionArenaAllocator(
@@ -89,7 +90,7 @@ public final class VmaRegionArena implements ResidentSectionSource, AutoCloseabl
             sectionSlot = allocatePoolWithEviction(
                     EvictionPoolKind.SECTION_SLOT, 1, key,
                     incomingInFrustum, incomingDist, payload.inFrustumFn(), payload.chebyshevDistFn());
-            if (sectionSlot < 0 || sectionSlot >= PrimId.MAX_RESIDENT_SECTIONS) {
+            if (sectionSlot < 0 || sectionSlot >= maxResidentSections) {
                 return null;
             }
         }

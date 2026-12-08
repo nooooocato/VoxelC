@@ -194,15 +194,76 @@ public uint testCutoutAlphaMask(
     return CUTOUT_MASK_INDETERMINATE;
 }
 
+struct U32MulExtendedResult
+{
+    uint lo;
+    uint hi;
+};
+
+[ForceInline]
+U32MulExtendedResult umul32x32Extended(uint a, uint b)
+{
+    __target_switch
+    {
+    case spirv:
+        return spirv_asm
+        {
+            result:$$U32MulExtendedResult = OpUMulExtended $a $b;
+        };
+    default:
+        let aLo = a & 0xFFFFu;
+        let aHi = a >> 16u;
+        let bLo = b & 0xFFFFu;
+        let bHi = b >> 16u;
+        let p0 = aLo * bLo;
+        let p1 = aLo * bHi;
+        let p2 = aHi * bLo;
+        let p3 = aHi * bHi;
+        let mid = (p0 >> 16u) + (p1 & 0xFFFFu) + (p2 & 0xFFFFu);
+        U32MulExtendedResult r;
+        r.lo = (p0 & 0xFFFFu) | (mid << 16u);
+        r.hi = p3 + (p1 >> 16u) + (p2 >> 16u) + (mid >> 16u);
+        return r;
+    }
+}
+
+// Bit-exact 32x32->64 OpUMulExtended (mulhi) implementation of MC Mth.getSeed + LegacyRandomSource.nextInt.
+// Eliminates all 64x64 integer multiplication chains (XMAD cascades) while matching vanilla 100% bit-for-bit.
 public uint worldVoxelHash(int3 worldVoxel)
 {
-    int64_t i = int64_t(worldVoxel.x * 3129871)
-              ^ (int64_t(worldVoxel.z) * 116129781LL)
-              ^ int64_t(worldVoxel.y);
-    i = i * i * 42317861LL + i * 11LL;
-    uint64_t seed = (uint64_t(i >> 16) ^ 25214903917ULL) & 0xFFFFFFFFFFFFULL;
-    uint64_t nextSeed = (seed * 25214903917ULL + 11ULL) & 0xFFFFFFFFFFFFULL;
-    return uint(nextSeed >> 17);
+    let xTerm = worldVoxel.x * 3129871;
+    let aLo = uint(xTerm);
+    let aHi = uint(xTerm >> 31);
+
+    let bProd = umul32x32Extended(uint(worldVoxel.z), 116129781u);
+    let bLo = bProd.lo;
+    let bHi = bProd.hi - ((worldVoxel.z < 0) ? 116129781u : 0u);
+
+    let cLo = uint(worldVoxel.y);
+    let cHi = uint(worldVoxel.y >> 31);
+
+    let iLo = aLo ^ bLo ^ cLo;
+    let iHi = aHi ^ bHi ^ cHi;
+
+    // r = i * i * 42317861 + i * 11 = i * (i * 42317861 + 11) (mod 2^64)
+    let mProd = umul32x32Extended(iLo, 42317861u);
+    let mLo = mProd.lo + 11u;
+    let mHi = mProd.hi + iHi * 42317861u + ((mLo < mProd.lo) ? 1u : 0u);
+
+    let rProd = umul32x32Extended(iLo, mLo);
+    let rLo = rProd.lo;
+    let rHi = rProd.hi + iLo * mHi + iHi * mLo;
+
+    // seed = ((r >> 16) ^ 0x5DEECE66D) & 0xFFFFFFFFFFFF
+    let sLo = ((rLo >> 16u) | (rHi << 16u)) ^ 0xDEECE66Du;
+    let sHi = ((rHi >> 16u) ^ 0x5u) & 0xFFFFu;
+
+    // nextSeed = (seed * 0x5DEECE66D + 11) & 0xFFFFFFFFFFFF
+    let nProd = umul32x32Extended(sLo, 0xDEECE66Du);
+    let nLo = nProd.lo + 11u;
+    let nHi = (nProd.hi + sLo * 5u + sHi * 0xDEECE66Du + ((nLo < nProd.lo) ? 1u : 0u)) & 0xFFFFu;
+
+    return (nLo >> 17u) | (nHi << 15u);
 }
 
 public uint selectVariantIndex(uint variantOffset, uint variantCount, int3 worldVoxel)
@@ -214,7 +275,7 @@ public uint selectVariantIndex(uint variantOffset, uint variantCount, int3 world
     let h = worldVoxelHash(worldVoxel);
     if ((variantCount & (variantCount - 1u)) == 0u)
     {
-        return variantOffset + uint((uint64_t(variantCount) * uint64_t(h)) >> 31);
+        return variantOffset + (h >> (31u - firstbitlow(variantCount)));
     }
     return variantOffset + (h % variantCount);
 }

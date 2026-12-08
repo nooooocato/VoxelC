@@ -25,6 +25,12 @@ public struct VisBufferSsbo
         return buf[visPixelTileSubblockIndex(coord, width)];
     }
 
+    [ForceInline]
+    public static uint64_t readSubblockLaneRO(StructuredBuffer<uint64_t> buf, uint tileId, uint sb, uint lane)
+    {
+        return buf[(tileId << 10u) | (sb << 5u) | lane];
+    }
+
     public static uint64_t readRW(RWStructuredBuffer<uint64_t> buf, uint2 coord, uint width)
     {
         return buf[visPixelTileSubblockIndex(coord, width)];
@@ -51,6 +57,12 @@ public struct VisBufferSsbo
         {
             buf[idx] = 0ULL;
         }
+    }
+
+    [ForceInline]
+    public static void clearTileEntry(RWStructuredBuffer<uint64_t> buf, uint tileId, uint localIdx)
+    {
+        buf[(tileId << 10u) | localIdx] = 0ULL;
     }
 }
 
@@ -260,13 +272,22 @@ public struct PrecisionFastHalf : IPrecisionPolicy
 public interface IPackedMath
 {
     static int dot4(uint packedA, uint packedB);
+    static int dot4I8Packed(uint packedA, uint packedB, int acc);
+    static int dot4I8U8Packed(uint packedA, uint packedB, int acc);
 }
 
 public struct PackedMathScalar : IPackedMath
 {
+    [ForceInline]
     public static int dot4(uint packedA, uint packedB)
     {
-        int sum = 0;
+        return dot4I8Packed(packedA, packedB, 0);
+    }
+
+    [ForceInline]
+    public static int dot4I8Packed(uint packedA, uint packedB, int acc)
+    {
+        int sum = acc;
         [unroll]
         for (int i = 0; i < 4; ++i)
         {
@@ -275,5 +296,53 @@ public struct PackedMathScalar : IPackedMath
             sum += a * b;
         }
         return sum;
+    }
+
+    [ForceInline]
+    public static int dot4I8U8Packed(uint packedA, uint packedB, int acc)
+    {
+        int sum = acc;
+        [unroll]
+        for (int i = 0; i < 4; ++i)
+        {
+            int a = int(int8_t((packedA >> (i * 8)) & 0xFFu));
+            int b = int((packedB >> (i * 8)) & 0xFFu);
+            sum += a * b;
+        }
+        return sum;
+    }
+}
+
+public struct PackedMathDp4a : IPackedMath
+{
+    [ForceInline]
+    public static int dot4(uint packedA, uint packedB)
+    {
+        return dot4I8Packed(packedA, packedB, 0);
+    }
+
+    [ForceInline]
+    public static int dot4I8Packed(uint packedA, uint packedB, int acc)
+    {
+        return dot4add_i8packed(packedA, packedB, acc);
+    }
+
+    [ForceInline]
+    public static int dot4I8U8Packed(uint packedA, uint packedB, int acc)
+    {
+        __target_switch
+        {
+        case spirv:
+            int prod = spirv_asm
+            {
+                OpExtension "SPV_KHR_integer_dot_product";
+                OpCapability DotProductKHR;
+                OpCapability DotProductInput4x8BitPackedKHR;
+                result:$$int = OpSUDotKHR $packedA $packedB 0;
+            };
+            return prod + acc;
+        default:
+            return PackedMathScalar.dot4I8U8Packed(packedA, packedB, acc);
+        }
     }
 }

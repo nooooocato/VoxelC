@@ -15,19 +15,37 @@ import common.frame_bindings;
 [[vk::binding(3, 1)]] RWStructuredBuffer<uint> uSetupCountBuf;
 [[vk::binding(4, 1)]] RWStructuredBuffer<uint4> uIndirectArgs;
 [[vk::binding(5, 1)]] RWStructuredBuffer<uint> uTileTotalCounts;
-[[vk::binding(6, 1)]] RWStructuredBuffer<uint> uOccludedQuads;
+[[vk::binding(6, 1)]] RWStructuredBuffer<uint2> uOccludedQuads;
 
 [shader("compute")]
 [numthreads(kClearLocalX, 1, 1)]
 void clearMain(uint3 tid : SV_DispatchThreadID)
 {
     let idx = tid.x;
-    let frame = uFrame[0];
+    let frame = uFrame;
     let width = frame.viewportAndTiles.x;
     let height = frame.viewportAndTiles.y;
     let totalTiles = frame.viewportAndTiles.z * frame.viewportAndTiles.w;
 
-    clearVisEntry(uVisBuffer, idx, width, height, totalTiles);
+    if ((frame.binAndDebug.z & FRAME_FLAG_TILE_ROI_ACTIVE) == 0u)
+    {
+        clearVisEntry(uVisBuffer, idx, width, height, totalTiles);
+    }
+    else
+    {
+        let roi = decodeFrameTileRoi(frame);
+        let roiW = roi.z - roi.x + 1u;
+        let roiH = roi.w - roi.y + 1u;
+        let roiTiles = roiW * roiH;
+        if (idx < (roiTiles << 10u))
+        {
+            let roiTileOrd = idx >> 10u;
+            let rty = roiTileOrd / roiW;
+            let rtx = roiTileOrd - rty * roiW;
+            let tileId = (roi.y + rty) * frame.viewportAndTiles.z + (roi.x + rtx);
+            clearVisTileEntry(uVisBuffer, tileId, idx & 1023u);
+        }
+    }
 
     if (idx < totalTiles * 2u)
     {
@@ -54,10 +72,10 @@ void clearMain(uint3 tid : SV_DispatchThreadID)
 
     if (idx == 0u)
     {
-        uOccludedQuads[0] = 0u;
+        uOccludedQuads[0] = uint2(0u, 0u);
     }
 
-    let indirectCount = 6u + frame.hiZParams.y;
+    let indirectCount = 8u + frame.hiZParams.y;
     if (idx < indirectCount)
     {
         uIndirectArgs[idx] = uint4(0u, 1u, 1u, 0u);

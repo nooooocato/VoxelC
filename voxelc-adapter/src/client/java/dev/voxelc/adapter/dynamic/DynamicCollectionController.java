@@ -57,12 +57,14 @@ public final class DynamicCollectionController {
     /** Opens the post-world first-person hand collection sub-window without resetting {@code ringBuffer}. */
     public int beginFirstPersonHand() {
         this.inFirstPersonHand = true;
+        this.ringBuffer.beginSubRangeBounds();
         return this.ringBuffer.quadCount();
     }
 
     /** Closes the first-person hand sub-window and uploads only {@code [startQuadIndex .. quadCount)}. */
     public int endFirstPersonHandAndUpload(int startQuadIndex) {
         this.inFirstPersonHand = false;
+        this.ringBuffer.endSubRangeBounds();
         return this.ringBuffer.flushSubRangeAndUpload(startQuadIndex);
     }
 
@@ -70,6 +72,7 @@ public final class DynamicCollectionController {
     public void abortActiveWindow() {
         this.inWorld3D = false;
         this.inFirstPersonHand = false;
+        this.ringBuffer.endSubRangeBounds();
     }
 
     /** Returns whether interception is currently enabled for {@code category}. */

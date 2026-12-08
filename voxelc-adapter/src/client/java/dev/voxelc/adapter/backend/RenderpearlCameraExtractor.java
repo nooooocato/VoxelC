@@ -443,7 +443,7 @@ public final class RenderpearlCameraExtractor {
                 .camRelViewProj(mat)
                 .frustumPlanes(planes)
                 .cameraSection(camSecX, camSecY, camSecZ,
-                        Math.min(Math.max(0, activeSectionSlots), FrameUniformsLayout.MAX_RESIDENT_SECTIONS))
+                        Math.min(Math.max(0, activeSectionSlots), config.maxResidentSections()))
                 .cameraFrac(camFracX, camFracY, camFracZ, maxDistBlocks)
                 .viewport(w, h, tilesX, tilesY)
                 .binningAndDebug(2_097_152, debugModeId, effectiveFlags, config.maxSetupQuads())
@@ -452,6 +452,7 @@ public final class RenderpearlCameraExtractor {
                 .lodTuning(microMaxPixels, microCutoutMaxPixels,
                         FrameUniformsLayout.packLodFocalGain(frame.lodFocalGain()),
                         config.packCutoutLodParams())
+                .activeSectionSlotCap(config.maxResidentSections())
                 .build();
     }
 

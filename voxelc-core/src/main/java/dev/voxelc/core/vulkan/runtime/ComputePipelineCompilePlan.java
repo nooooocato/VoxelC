@@ -118,13 +118,14 @@ public record ComputePipelineCompilePlan(
     ) {
         boolean samplerFilterMinmax = hw != null && hw.samplerFilterMinmax();
         boolean supportsWave32 = hw == null || hw == HardwareSnapshot.UNKNOWN || hw.subgroupSize() == 32;
+        boolean hasPackedDp4a = hw != null && hw.hasPackedDp4a();
         return resolve(
                 hw,
                 requestedProfile,
                 samplerFilterMinmax,
                 true,
                 supportsWave32,
-                false,
+                hasPackedDp4a,
                 enableCutoutAlphaMask,
                 enableTileLights,
                 enableDiagCounters
@@ -144,13 +145,14 @@ public record ComputePipelineCompilePlan(
             boolean enableDiagCounters
     ) {
         boolean supportsWave32 = hw == null || hw == HardwareSnapshot.UNKNOWN || hw.subgroupSize() == 32;
+        boolean hasPackedDp4a = hw != null && hw.hasPackedDp4a();
         return resolve(
                 hw,
                 requestedProfile,
                 samplerFilterMinmax,
                 true,
                 supportsWave32,
-                false,
+                hasPackedDp4a,
                 enableCutoutAlphaMask,
                 enableTileLights,
                 enableDiagCounters

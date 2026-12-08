@@ -185,8 +185,7 @@ public final class PassArtifactDecoder {
                     img.setRGB(x, imgY, SKY_VIS_ARGB);
                     continue;
                 }
-                int primId = VisBuffer64.unpackPrimId(packed);
-                img.setRGB(x, imgY, hashPrimIdToArgb(primId));
+                img.setRGB(x, imgY, hashPayload40ToArgb(VisBuffer64.unpackPayload40(packed)));
             }
         }
         return img;
@@ -206,7 +205,8 @@ public final class PassArtifactDecoder {
                     continue;
                 }
                 long packed = bb.getLong(idx * VisBuffer64.BYTE_SIZE);
-                float revZ = VisBuffer64.unpackRevZ(packed);
+                int revZ24 = VisBuffer64.unpackRevZ24(packed);
+                float revZ = revZ24 > 0x00FE_0000 ? Float.NaN : VisBuffer64.unpackRevZ(packed);
                 img.setRGB(x, imgY, depthToArgb(revZ));
             }
         }
@@ -231,7 +231,7 @@ public final class PassArtifactDecoder {
                     img.setRGB(x, imgY, SKY_VIS_ARGB);
                     continue;
                 }
-                int stream = PrimId.streamType(VisBuffer64.unpackPrimId(packed));
+                int stream = PrimId.streamType40(VisBuffer64.unpackPayload40(packed));
                 int color = switch (stream) {
                     case PrimId.STREAM_STATIC_VOXEL_8B -> STREAM0_VOXEL_ARGB;
                     case PrimId.STREAM_STATIC_GENERAL_80B -> STREAM1_GENERAL_ARGB;
@@ -567,9 +567,9 @@ public final class PassArtifactDecoder {
         return 0xFF000000 | (g << 16) | (g << 8) | g;
     }
 
-    private static int hashPrimIdToArgb(int primId) {
-        int stream = PrimId.streamType(primId);
-        int h = primId * 0x45D9F3B;
+    private static int hashPayload40ToArgb(long payload40) {
+        int stream = PrimId.streamType40(payload40);
+        int h = (PrimId.payloadLo32(payload40) ^ (PrimId.payloadHi8(payload40) * 0x9E3779B9)) * 0x45D9F3B;
         h = (h ^ (h >>> 16)) * 0x45D9F3B;
         h ^= (h >>> 16);
         int r = 64 + ((h) & 0xBF);

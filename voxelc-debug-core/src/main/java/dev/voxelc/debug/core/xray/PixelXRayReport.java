@@ -22,7 +22,7 @@ public record PixelXRayReport(
         boolean isSky,
         long rawVis64,
         float revZ,
-        int primId,
+        long primId,
         int streamType,
         int ownerSlot,
         int localOrDynamicIndex,
@@ -60,7 +60,7 @@ public record PixelXRayReport(
 
     /** One entry in the {@code 3x3} visibility window centered at {@code (pixelX, pixelY)}. */
     public record NeighborSample(
-            int dx, int dy, boolean isSky, float revZ, int primId, int streamType, int ownerSlot, int localOrDynamicIndex) {
+            int dx, int dy, boolean isSky, float revZ, long primId, int streamType, int ownerSlot, int localOrDynamicIndex) {
     }
 
     public PixelXRayReport {
@@ -78,7 +78,7 @@ public record PixelXRayReport(
         return new PixelXRayReport(
                 false, errorCode, error,
                 pixelX, pixelY, pixelX >> 5, pixelY >> 5, viewportWidth, viewportHeight,
-                true, 0L, 0.0f, 0, -1, -1, -1,
+                true, 0L, 0.0f, 0L, -1, -1, -1,
                 0, 0, 0, 0.0, 0.0, 0.0,
                 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f,
                 -1, -1, 0, 0, 0, 0, 0, 0, 0, -1, -1,

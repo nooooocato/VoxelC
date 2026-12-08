@@ -40,31 +40,20 @@ public record DriverIsaMetrics(
 ) {
 
     /**
-     * Compute passes containing small dynamically indexed local arrays (e.g. {@code float4 outVerts[5]}
-     * in {@code clipPolygonNearW} or {@code float2 row[3]} in {@code blit_voxel}) which drivers may
-     * lower to bounded local/scratch storage without any register spilling.
+     * Legacy set of passes previously allowed bounded dynamic-local-array scratch memory.
+     * Empty as of Stage 1 Phase 1 Task 3: 100% of compute passes enforce strict {@code 0 B}
+     * local/scratch memory across all architectures.
      */
-    public static final Set<String> KNOWN_DYNAMIC_LOCAL_ARRAY_PASSES = Set.of(
-            "BLIT_VOXEL",
-            "QUAD_SETUP",
-            "QUAD_SETUP_DYNAMIC",
-            "QUAD_SETUP_GENERAL",
-            "HAND_FAST_SETUP"
-    );
+    public static final Set<String> KNOWN_DYNAMIC_LOCAL_ARRAY_PASSES = Set.of();
 
-    /** Cross-vendor scratch headroom (bytes) for known dynamic-local-array passes. */
-    public static final long CROSS_VENDOR_DYNAMIC_ARRAY_SCRATCH_CAP = 256L;
+    /** Cross-vendor scratch headroom (bytes): strictly {@code 0 B} repo-wide. */
+    public static final long CROSS_VENDOR_DYNAMIC_ARRAY_SCRATCH_CAP = 0L;
 
     /**
-     * Calibrated tight NVIDIA Pascal ({@code sm_61}) low-32-bit {@code Local Memory Size} baselines.
+     * Calibrated NVIDIA Pascal ({@code sm_61}) low-32-bit {@code Local Memory Size} baselines
+     * (empty: strict {@code 0 B} across 100% of passes).
      */
-    private static final Map<String, Long> PASCAL_SM61_LOCAL_MEMORY_BYTES = Map.of(
-            "BLIT_VOXEL", 16L,
-            "QUAD_SETUP", 96L,
-            "QUAD_SETUP_DYNAMIC", 160L,
-            "QUAD_SETUP_GENERAL", 160L,
-            "HAND_FAST_SETUP", 160L
-    );
+    private static final Map<String, Long> PASCAL_SM61_LOCAL_MEMORY_BYTES = Map.of();
 
     public DriverIsaMetrics {
         passName = Objects.requireNonNullElse(passName, "");
@@ -176,7 +165,7 @@ public record DriverIsaMetrics(
             return 64;
         }
         return switch (passName.toUpperCase(Locale.ROOT)) {
-            case "TILE_PREFIX_SUM", "HIZ_BUILD" -> 256;
+            case "TILE_PREFIX_SUM", "HIZ_BUILD", "HIZ_BUILD_PASS_A", "HIZ_BUILD_PASS_B" -> 256;
             case "RASTER_LARRABEE", "RASTER_LARRABEE_CUTOUT", "RASTER_TRANSLUCENT" -> 128;
             default -> 64;
         };

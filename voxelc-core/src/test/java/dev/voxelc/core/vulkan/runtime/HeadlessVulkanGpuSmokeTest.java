@@ -24,6 +24,8 @@ import dev.voxelc.core.hardware.GpuArchitectureTier;
 import dev.voxelc.core.hardware.VulkanPhysicalDeviceInfo;
 import dev.voxelc.core.hardware.VulkanPhysicalDeviceProber;
 import dev.voxelc.core.rendergraph.ComputeOutputTarget;
+import dev.voxelc.core.rendergraph.HandTileRoi;
+import dev.voxelc.core.rendergraph.resource.ViewportSizing;
 import dev.voxelc.core.layout.FrameUniformsLayout;
 import dev.voxelc.core.layout.ShadingUniformsLayout;
 import dev.voxelc.core.layout.SkyAndCloudUniformsLayout;
@@ -39,6 +41,7 @@ import org.lwjgl.vulkan.EXTDebugUtils;
 import org.lwjgl.vulkan.EXTSubgroupSizeControl;
 import org.lwjgl.vulkan.KHRPipelineExecutableProperties;
 import org.lwjgl.vulkan.KHRPushDescriptor;
+import org.lwjgl.vulkan.KHRShaderIntegerDotProduct;
 import org.lwjgl.vulkan.KHRSynchronization2;
 import org.lwjgl.vulkan.VK10;
 import org.lwjgl.vulkan.VK11;
@@ -67,6 +70,7 @@ import org.lwjgl.vulkan.VkPhysicalDevice;
 import org.lwjgl.vulkan.VkPhysicalDeviceFeatures2;
 import org.lwjgl.vulkan.VkPhysicalDevicePipelineExecutablePropertiesFeaturesKHR;
 import org.lwjgl.vulkan.VkPhysicalDeviceProperties;
+import org.lwjgl.vulkan.VkPhysicalDeviceShaderIntegerDotProductFeatures;
 import org.lwjgl.vulkan.VkPhysicalDeviceSubgroupSizeControlFeatures;
 import org.lwjgl.vulkan.VkPhysicalDeviceSubgroupSizeControlProperties;
 import org.lwjgl.vulkan.VkPhysicalDeviceSynchronization2FeaturesKHR;
@@ -292,6 +296,32 @@ final class HeadlessVulkanGpuSmokeTest {
                                     + ": lmem=" + m.localMemoryBytes() + " B, spill=" + m.explicitSpillBytes()
                                     + " B, spillInstr=" + m.spillInstructionCount()
                                     + ", baseline=" + DriverIsaMetrics.maxAllowedLocalScratchBytes(m.passName(), archProfile) + " B");
+                    assertEquals(0L, m.localMemoryBytes(),
+                            "Repo-wide 0 B Local Memory gate failed for " + m.passName());
+                    if ("QUAD_SETUP_GENERAL".equals(m.passName())
+                            && archProfile == GpuOccupancyModel.ArchProfile.PASCAL_SM61) {
+                        assertTrue(m.vgprs() <= 64,
+                                "QUAD_SETUP_GENERAL live VGPRs must be <= 64 on Pascal sm_61, got " + m.vgprs());
+                        assertTrue(occ.occupancyPct() >= 50.0,
+                                "QUAD_SETUP_GENERAL live occupancy must be >= 50.0% on Pascal sm_61, got "
+                                        + occ.formatCompact());
+                    }
+                    if ("HIZ_BUILD_PASS_A".equals(m.passName())) {
+                        assertTrue(m.sharedMemoryBytes() <= 256L,
+                                "HIZ_BUILD_PASS_A driver LDS must be <= 256 B, got " + m.sharedMemoryBytes() + " B");
+                        if (archProfile == GpuOccupancyModel.ArchProfile.PASCAL_SM61) {
+                            assertTrue(m.vgprs() <= 40,
+                                    "HIZ_BUILD_PASS_A live VGPRs must be <= 40 on Pascal sm_61, got " + m.vgprs());
+                        }
+                    }
+                    if ("RASTER_TRANSLUCENT".equals(m.passName())
+                            && archProfile == GpuOccupancyModel.ArchProfile.PASCAL_SM61) {
+                        assertTrue(m.vgprs() <= 64,
+                                "Production SHADED RASTER_TRANSLUCENT live VGPRs must be <= 64 on Pascal sm_61, got " + m.vgprs());
+                        assertTrue(occ.occupancyPct() >= 50.0,
+                                "Production SHADED RASTER_TRANSLUCENT live occupancy must be >= 50.0% on Pascal sm_61, got "
+                                        + occ.formatCompact());
+                    }
                     assertFalse(m.hasSgprHardViolation(archProfile),
                             "Driver SGPR hard cap violation for " + m.passName() + ": sgprs=" + m.sgprs());
                     decodedIsa.add(new IsaRow(m, occ));
@@ -307,6 +337,18 @@ final class HeadlessVulkanGpuSmokeTest {
                         archProfile, baselineDiagPlan, isaReports, "BaselineDiag(BASELINE_SSBO)");
             }
 
+            // Verify on-demand F8 cold specialization for RASTER_TRANSLUCENT (WIREFRAME != SHADED) + cache hit
+            VulkanComputePipelineSet.PassPipeline shadedTrans =
+                    pipelineSet.getForMode(ComputePassId.RASTER_TRANSLUCENT, DebugViewMode.SHADED.shaderModeId());
+            assertEquals(pipelineSet.get(ComputePassId.RASTER_TRANSLUCENT), shadedTrans);
+            VulkanComputePipelineSet.PassPipeline wireTrans =
+                    pipelineSet.getForMode(ComputePassId.RASTER_TRANSLUCENT, DebugViewMode.WIREFRAME.shaderModeId());
+            assertNotEquals(shadedTrans.pipeline(), wireTrans.pipeline(),
+                    "On-demand F8 cold specialization must build a distinct VkPipeline for WIREFRAME");
+            assertEquals(wireTrans,
+                    pipelineSet.getForMode(ComputePassId.RASTER_TRANSLUCENT, DebugViewMode.WIREFRAME.shaderModeId()),
+                    "Repeat F8 debug lookup must hit cached specialized pipeline");
+
             runtime = new VmaVulkanRuntime(device);
             String submitStatus;
             if (gpu.hasGraphicsQueue && gpu.sync2Ext) {
@@ -316,7 +358,8 @@ final class HeadlessVulkanGpuSmokeTest {
                         "Vulkan 1.2 baseline instance must not bind Vulkan 1.3 core capabilities");
                 assertTrue(device.getCapabilities().VK_KHR_synchronization2,
                         "Expected VK_KHR_synchronization2 extension capabilities");
-                ViewportResourceSet vr = runtime.allocateViewportResources(16, 16, 4096, 4096, 0L);
+                // Odd 35x33 viewport (hiZMipCount=6 > 5) exercises both HIZ_BUILD_PASS_A (odd border) and HIZ_BUILD_PASS_B (TLD.LZ) under VVL.
+                ViewportResourceSet vr = runtime.allocateViewportResources(35, 33, 4096, 4096, 0L);
                 vr = runtime.ensureInternalOverlayTargets();
                 dummyAtlas = runtime.createImageWithViews(VK10.VK_FORMAT_R8G8B8A8_UNORM, 1, 1, 1, false);
                 bindless.updateDescriptorSlot(0, dummyAtlas.fullView(), dummyAtlas.sampler());
@@ -441,7 +484,7 @@ final class HeadlessVulkanGpuSmokeTest {
             VmaVulkanRuntime.GpuBuffer dynBuf,
             MemoryStack stack
     ) {
-        ByteBuffer frameBytes = createTestFrameUniforms(vr.sizing().hiZMipCount());
+        ByteBuffer frameBytes = createTestFrameUniforms(vr.sizing());
         ByteBuffer shadingBytes = createTestShadingUniforms();
         ByteBuffer skyBytes = createTestSkyUniforms();
         BackendStrategyBundle strategies = BackendStrategyBundle.assemble(activeProfile);
@@ -525,6 +568,12 @@ final class HeadlessVulkanGpuSmokeTest {
                 .timestampSink(ts1)
                 .build());
 
+        assertNotEquals(vr.worldVisBuffer(1L).buffer(), vr.handVisBuffer(1L).buffer(),
+                "Dual visBufferRing must assign disjoint Curr (World) and Prev (Hand) buffers");
+        assertEquals(vr.worldVisBuffer(0L).buffer(), vr.handVisBuffer(1L).buffer(),
+                "Dual visBufferRing must ping-pong Curr/Prev across frames");
+
+        HandTileRoi tightHandRoi = new HandTileRoi(1, 1, 1, 1);
         frameBytes.putInt(FrameUniformsLayout.OFFSET_HIZ_PARAMS, 0);
         frameBytes.rewind();
         shadingBytes.rewind();
@@ -535,8 +584,24 @@ final class HeadlessVulkanGpuSmokeTest {
                 .dynamicStream(dynBuf.buffer(), 0, 1)
                 .outputTarget(steadyTarget)
                 .strategies(strategies)
+                .handTileRoi(tightHandRoi)
                 .timestampSink(ts1)
                 .build());
+
+        // Exercise ROI-scoped F8 hand_debug_blit (Prev-slot ghosting guard) under VVL
+        frameBytes.putInt(FrameUniformsLayout.OFFSET_BIN_AND_DEBUG + 4, DebugViewMode.REVERSED_Z_DEPTH.shaderModeId());
+        frameBytes.rewind();
+        shadingBytes.rewind();
+        VulkanFrameExecutor.recordHandSubFrame(HandSubFrameRequest.builder()
+                .cmd(cmd).pipelines(pipelineSet).runtime(runtime).mode(DebugViewMode.REVERSED_Z_DEPTH)
+                .uniforms(frameBytes, shadingBytes)
+                .externalTextures(dummyExt)
+                .dynamicStream(dynBuf.buffer(), 0, 1)
+                .outputTarget(steadyTarget)
+                .strategies(strategies)
+                .handTileRoi(tightHandRoi)
+                .build());
+        frameBytes.putInt(FrameUniformsLayout.OFFSET_BIN_AND_DEBUG + 4, DebugViewMode.SHADED.shaderModeId());
 
         VK10.vkCmdWriteTimestamp(cmd, VK10.VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, queryPool,
                 VulkanTimestampProfiler.endQueryIndex(1L, GpuPassId.FRAME_SPAN));
@@ -722,7 +787,7 @@ final class HeadlessVulkanGpuSmokeTest {
                 "Missing end timestamp availability for " + pass + " on " + label);
     }
 
-    private static ByteBuffer createTestFrameUniforms(int hiZMipCount) {
+    private static ByteBuffer createTestFrameUniforms(ViewportSizing sizing) {
         float[] mat = {1f, 0f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 0f, 1f};
         float[] planes = new float[24];
         for (int i = 0; i < 6; i++) {
@@ -734,10 +799,10 @@ final class HeadlessVulkanGpuSmokeTest {
                 .frustumPlanes(planes)
                 .cameraSection(0, 0, 0, 0)
                 .cameraFrac(0f, 0f, 0f, 64f)
-                .viewport(16, 16, 1, 1)
+                .viewport(sizing.width(), sizing.height(), sizing.numTilesX(), sizing.numTilesY())
                 .binningAndDebug(4096, DebugViewMode.SHADED.shaderModeId(), 0, 4096)
                 .timingAndClip(0.5f, 0.05f, FrameUniformsLayout.DEFAULT_BOB_MARGIN, 4096f)
-                .hiZ(0, hiZMipCount, 16, 16)
+                .hiZ(0, sizing.hiZMipCount(), sizing.width(), sizing.height())
                 .microThresholds(16, 8)
                 .build();
         ByteBuffer buf = ByteBuffer.allocate(FrameUniformsLayout.BYTE_SIZE).order(ByteOrder.LITTLE_ENDIAN);
@@ -753,6 +818,10 @@ final class HeadlessVulkanGpuSmokeTest {
 
     private static ByteBuffer createTestSkyUniforms() {
         ByteBuffer buf = ByteBuffer.allocate(SkyAndCloudUniformsLayout.BYTE_SIZE).order(ByteOrder.LITTLE_ENDIAN);
+        buf.putFloat(SkyAndCloudUniformsLayout.OFFSET_INV_CAM_REL_VIEW_PROJ, 1.0f);
+        buf.putFloat(SkyAndCloudUniformsLayout.OFFSET_INV_CAM_REL_VIEW_PROJ + 5 * Float.BYTES, 1.0f);
+        buf.putFloat(SkyAndCloudUniformsLayout.OFFSET_INV_CAM_REL_VIEW_PROJ + 10 * Float.BYTES, 1.0f);
+        buf.putFloat(SkyAndCloudUniformsLayout.OFFSET_INV_CAM_REL_VIEW_PROJ + 15 * Float.BYTES, 1.0f);
         buf.putInt(SkyAndCloudUniformsLayout.OFFSET_SKY_COLOR_AND_MODE + 12, SkyAndCloudUniformsLayout.SKY_MODE_NONE);
         buf.putInt(SkyAndCloudUniformsLayout.OFFSET_TEX_SLOTS, SkyAndCloudUniformsLayout.NO_TEX_SLOT);
         buf.putInt(SkyAndCloudUniformsLayout.OFFSET_TEX_SLOTS + 4, SkyAndCloudUniformsLayout.NO_TEX_SLOT);
@@ -912,12 +981,21 @@ final class HeadlessVulkanGpuSmokeTest {
             boolean hasSync2Ext = exts.contains(KHRSynchronization2.VK_KHR_SYNCHRONIZATION_2_EXTENSION_NAME);
             boolean hasSubgroupExt = exts.contains(EXTSubgroupSizeControl.VK_EXT_SUBGROUP_SIZE_CONTROL_EXTENSION_NAME);
             boolean hasIsaExt = exts.contains(KHRPipelineExecutableProperties.VK_KHR_PIPELINE_EXECUTABLE_PROPERTIES_EXTENSION_NAME);
+            boolean hasDotProductExt = exts.contains(KHRShaderIntegerDotProduct.VK_KHR_SHADER_INTEGER_DOT_PRODUCT_EXTENSION_NAME);
 
             VkPhysicalDeviceFeatures2 f2 = VkPhysicalDeviceFeatures2.calloc(stack)
                     .sType(VK11.VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2);
             VkPhysicalDeviceVulkan12Features vk12F = VkPhysicalDeviceVulkan12Features.calloc(stack)
                     .sType(VK12.VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES);
             long pNext = vk12F.address();
+
+            VkPhysicalDeviceShaderIntegerDotProductFeatures dotF = null;
+            if (hasDotProductExt) {
+                dotF = VkPhysicalDeviceShaderIntegerDotProductFeatures.calloc(stack)
+                        .sType$Default()
+                        .pNext(pNext);
+                pNext = dotF.address();
+            }
 
             VkPhysicalDeviceSynchronization2FeaturesKHR sync2F = null;
             if (hasSync2Ext) {
@@ -955,6 +1033,7 @@ final class HeadlessVulkanGpuSmokeTest {
             boolean sync2ExtOk = hasSync2Ext && sync2F != null && sync2F.synchronization2();
             boolean subgroupOk = hasSubgroupExt && sgF != null && sgF.subgroupSizeControl();
             boolean isaOk = hasIsaExt && isaF != null && isaF.pipelineExecutableInfo();
+            boolean dotProductOk = hasDotProductExt && dotF != null && dotF.shaderIntegerDotProduct();
             boolean samplerMinmaxOk = VulkanPhysicalDeviceProber.supportsSamplerFilterMinmax(
                     props.apiVersion(), exts, vk12F.samplerFilterMinmax());
             boolean sharedInt64Ok = vk12F.shaderSharedInt64Atomics();
@@ -978,7 +1057,7 @@ final class HeadlessVulkanGpuSmokeTest {
             SelectedGpu candidate = new SelectedGpu(
                     pd, props.deviceNameString(), props.vendorID(), props.apiVersion(), props.deviceType(),
                     props.limits().maxComputeSharedMemorySize(), qChoice.familyIndex, qChoice.hasGraphics,
-                    coreOk, sync2ExtOk, subgroupOk, isaOk, samplerMinmaxOk, sharedInt64Ok, minSg, maxSg);
+                    coreOk, sync2ExtOk, subgroupOk, isaOk, dotProductOk, samplerMinmaxOk, sharedInt64Ok, minSg, maxSg);
             boolean discrete = props.deviceType() == VK10.VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU;
             if (best == null
                     || (candidate.supportsCoreVoxelCFeatures && !best.supportsCoreVoxelCFeatures)
@@ -1005,6 +1084,9 @@ final class HeadlessVulkanGpuSmokeTest {
         }
         if (gpu.pipelineExecutableProps) {
             enabledExts.add(KHRPipelineExecutableProperties.VK_KHR_PIPELINE_EXECUTABLE_PROPERTIES_EXTENSION_NAME);
+        }
+        if (gpu.integerDotProduct) {
+            enabledExts.add(KHRShaderIntegerDotProduct.VK_KHR_SHADER_INTEGER_DOT_PRODUCT_EXTENSION_NAME);
         }
         PointerBuffer pExts = stack.mallocPointer(enabledExts.size());
         for (int i = 0; i < enabledExts.size(); i++) {
@@ -1051,6 +1133,14 @@ final class HeadlessVulkanGpuSmokeTest {
                             .pipelineExecutableInfo(true)
                             .pNext(pNextChain);
             pNextChain = isa.address();
+        }
+        if (gpu.integerDotProduct) {
+            VkPhysicalDeviceShaderIntegerDotProductFeatures dot =
+                    VkPhysicalDeviceShaderIntegerDotProductFeatures.calloc(stack)
+                            .sType$Default()
+                            .shaderIntegerDotProduct(true)
+                            .pNext(pNextChain);
+            pNextChain = dot.address();
         }
         features2.pNext(pNextChain);
 
@@ -1145,6 +1235,7 @@ final class HeadlessVulkanGpuSmokeTest {
             boolean sync2Ext,
             boolean subgroupSizeControl,
             boolean pipelineExecutableProps,
+            boolean integerDotProduct,
             boolean samplerFilterMinmax,
             boolean shaderSharedInt64Atomics,
             int minSubgroupSize,

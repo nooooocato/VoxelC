@@ -31,7 +31,7 @@ public final class RasterQuadLayout {
     public static final int OFFSET_MAX_NDC_Z = 44;
     /** Offset of {@code float3 depthPlane} (12B). */
     public static final int OFFSET_DEPTH_PLANE = 48;
-    /** Offset of {@code uint edgeCornerBits} (4B: {@code [9:0]} packed 2-bit corner bits for edges {@code 0..4}). */
+    /** Offset of {@code uint edgeCornerBits} (4B: {@code [9:0]} edge corner bits, {@code [31:24]} payloadHi8). */
     public static final int OFFSET_EDGE_CORNER_BITS = 60;
 
     /** Flag bit 2 within {@code rasterFlags}: primitive is a 3-vertex triangle. */
@@ -96,11 +96,47 @@ public final class RasterQuadLayout {
      * @return packed 10-bit {@code edgeCornerBits} word
      */
     public static int packEdgeCornerBits(int c0, int c1, int c2, int c3, int c4) {
+        return packEdgeCornerBits(c0, c1, c2, c3, c4, 0);
+    }
+
+    /**
+     * Packs 2-bit corner masks for edges {@code 0..4} into bits {@code [9:0]} and
+     * 8-bit {@code payloadHi8} ({@code VisPayload[39:32]}) into bits {@code [31:24]}.
+     *
+     * @param c0         edge 0 corner bits ({@code 0..3})
+     * @param c1         edge 1 corner bits ({@code 0..3})
+     * @param c2         edge 2 corner bits ({@code 0..3})
+     * @param c3         edge 3 corner bits ({@code 0..3})
+     * @param c4         edge 4 corner bits ({@code 0..3})
+     * @param payloadHi8 high 8 bits of 40-bit {@code VisPayload} ({@code 0..255})
+     * @return packed {@code edgeCornerBits} word
+     */
+    public static int packEdgeCornerBits(int c0, int c1, int c2, int c3, int c4, int payloadHi8) {
         return (c0 & 0x3)
                 | ((c1 & 0x3) << 2)
                 | ((c2 & 0x3) << 4)
                 | ((c3 & 0x3) << 6)
-                | ((c4 & 0x3) << 8);
+                | ((c4 & 0x3) << 8)
+                | ((payloadHi8 & 0xFF) << 24);
+    }
+
+    /**
+     * Unpacks the high 8 bits of 40-bit {@code VisPayload} from {@code edgeCornerBits[31:24]}.
+     *
+     * @param edgeCornerBits packed {@code edgeCornerBits} word
+     * @return {@code payloadHi8} in {@code [0, 255]}
+     */
+    public static int unpackPayloadHi8(int edgeCornerBits) {
+        return (edgeCornerBits >>> 24) & 0xFF;
+    }
+
+    /**
+     * Reconstructs the full 40-bit {@code VisPayload} from {@code quad.primId()} and
+     * {@code quad.edgeCornerBits()[31:24]}.
+     */
+    public static long unpackPayload40(RasterQuad quad) {
+        Objects.requireNonNull(quad, "quad");
+        return PrimId.fromLo32Hi8(quad.primId(), unpackPayloadHi8(quad.edgeCornerBits()));
     }
 
     /**

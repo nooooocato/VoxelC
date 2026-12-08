@@ -70,15 +70,17 @@ public final class RuntimeResourceStateTracker {
     }
 
     /**
-     * Resets transient image states for a same-command-buffer sub-frame (such as First-Person Hand
-     * recorded immediately after World) while preserving persistent {@code hiz_pyramid} and all
-     * tracked buffer states so subsequent sub-frame transfer/compute passes emit exact intra-CB
-     * WAR/WAW buffer barriers.
+     * Resets transient image states and the disjoint {@code Prev} {@code visBufferRing} slot for a
+     * same-command-buffer sub-frame (such as First-Person Hand recorded immediately after World)
+     * while preserving persistent {@code hiz_pyramid} and all shared scratch buffer states so
+     * subsequent sub-frame transfer/compute passes emit exact intra-CB WAR/WAW buffer barriers
+     * with zero World -&gt; Hand {@code VIS_BUFFER} dependency.
      */
     public void beginSubFramePreservingBuffers() {
         for (int i = 0; i < CAP; i++) {
             EngineGraphResource res = RESOURCES[i];
-            if (res.kind() == ResourceKind.BUFFER || (res == EngineGraphResource.HIZ_PYRAMID && known[i])) {
+            if ((res.kind() == ResourceKind.BUFFER && res != EngineGraphResource.VIS_BUFFER)
+                    || (res == EngineGraphResource.HIZ_PYRAMID && known[i])) {
                 continue;
             }
             stageMask[i] = 0L;

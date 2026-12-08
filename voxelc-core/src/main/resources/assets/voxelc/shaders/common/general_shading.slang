@@ -87,13 +87,13 @@ public interface IShadingEnvironment
 
 public struct EngineFrameShadingEnv : IShadingEnvironment
 {
-    public ShadingUniforms loadShading() { return uShading[0]; }
-    public float3 getFogColorRgb() { return uShading[0].fogColor.rgb; }
-    public uint debugModeId() { return uFrame[0].binAndDebug.y; }
-    public float elapsedSeconds() { return uFrame[0].timingAndClip.x; }
-    public uint cutoutLodFlags() { return decodeCutoutLodFlagsWord(uFrame[0].tuningParams.w); }
-    public float lodFocalGain() { return decodeLodFocalGainWord(uFrame[0].tuningParams.z); }
-    public bool netherEntityLight() { return (uFrame[0].binAndDebug.z & FRAME_FLAG_NETHER_ENTITY_LIGHT) != 0u; }
+    public ShadingUniforms loadShading() { return uShading; }
+    public float3 getFogColorRgb() { return uShading.fogColor.rgb; }
+    public uint debugModeId() { return uFrame.binAndDebug.y; }
+    public float elapsedSeconds() { return uFrame.timingAndClip.x; }
+    public uint cutoutLodFlags() { return decodeCutoutLodFlagsWord(uFrame.tuningParams.w); }
+    public float lodFocalGain() { return decodeLodFocalGainWord(uFrame.tuningParams.z); }
+    public bool netherEntityLight() { return (uFrame.binAndDebug.z & FRAME_FLAG_NETHER_ENTITY_LIGHT) != 0u; }
 
     public float2 sampleLightGridSurfaceBSpline(uint lightGridSlot, float3 sectionLocalPos, float3 surfN)
     {

@@ -44,7 +44,7 @@ class VulkanRuntimeTest {
         assertEquals(16L, sizing.setupCountBufBytes());
         assertEquals((1L + PrimId.MAX_RESIDENT_SECTIONS) * 4L, sizing.occludedSectionListBytes());
         assertEquals((long) PrimId.MAX_RESIDENT_SECTIONS * 4L, sizing.sectionOrderBytes());
-        assertEquals((6L + 11L) * 16L, sizing.indirectDispatchArgsBytes());
+        assertEquals((8L + 11L) * 16L, sizing.indirectDispatchArgsBytes());
         assertEquals(FrameUniformsLayout.BYTE_SIZE, sizing.frameUniformsBytes());
         assertEquals(ShadingUniformsLayout.BYTE_SIZE, sizing.shadingUniformsBytes());
         assertEquals(GpuDiagnosticCountersLayout.BYTE_SIZE, sizing.diagCountersBytes());
@@ -70,15 +70,15 @@ class VulkanRuntimeTest {
         assertEquals(4, ComputePassId.TILE_SCATTER.descriptorPlan().totalBindings());
         assertEquals(7, ComputePassId.RASTER_LARRABEE.descriptorPlan().totalBindings());
         assertEquals(7, ComputePassId.RASTER_LARRABEE_CUTOUT.descriptorPlan().totalBindings());
-        assertEquals(9, ComputePassId.HIZ_BUILD.descriptorPlan().totalBindings());
+        assertEquals(6, ComputePassId.HIZ_BUILD_PASS_A.descriptorPlan().totalBindings());
+        assertEquals(8, ComputePassId.HIZ_BUILD_PASS_B.descriptorPlan().totalBindings());
         assertEquals(4, ComputePassId.SEED_VANILLA_SOLID.descriptorPlan().totalBindings());
+        assertEquals(4, ComputePassId.TILE_CLASSIFY.descriptorPlan().totalBindings());
         assertEquals(4, ComputePassId.BLIT_VOXEL.descriptorPlan().totalBindings());
-        assertEquals(4, ComputePassId.BLIT_GENERAL.descriptorPlan().totalBindings());
+        assertEquals(5, ComputePassId.BLIT_GENERAL.descriptorPlan().totalBindings());
         assertEquals(4, ComputePassId.ENV_SKY_CLOUDS.descriptorPlan().totalBindings());
         assertEquals(5, ComputePassId.DEBUG_BLIT.descriptorPlan().totalBindings());
         assertEquals(9, ComputePassId.RASTER_TRANSLUCENT.descriptorPlan().totalBindings());
-        assertEquals(8, ComputePassId.HAND_FAST_SETUP.descriptorPlan().totalBindings());
-        assertEquals(5, ComputePassId.HAND_FAST_RASTER.descriptorPlan().totalBindings());
     }
 
     @Test

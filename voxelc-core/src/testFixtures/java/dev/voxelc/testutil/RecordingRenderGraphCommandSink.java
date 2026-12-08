@@ -171,11 +171,6 @@ public final class RecordingRenderGraphCommandSink implements RenderGraphCommand
     }
 
     @Override
-    public void performHandFastPreTransfers(int dynamicQuadCount) {
-        commands.add(new RecordedCommand("HAND_FAST_PRE_TRANSFER", currentPassId, null, dynamicQuadCount, 0L));
-    }
-
-    @Override
     public void performPhase2Transfers() {
         phase2Transferred = true;
         commands.add(new RecordedCommand("PHASE2_TRANSFER", currentPassId, null, 0L, 0L));
@@ -185,12 +180,6 @@ public final class RecordingRenderGraphCommandSink implements RenderGraphCommand
     public void fastClearColorAndDepth(long colorImage, long depthImage) {
         fastCleared = true;
         commands.add(new RecordedCommand("FAST_CLEAR", currentPassId, null, colorImage, depthImage));
-    }
-
-    @Override
-    public void fastClearColorOnly(long colorImage) {
-        fastCleared = true;
-        commands.add(new RecordedCommand("FAST_CLEAR_COLOR_ONLY", currentPassId, null, colorImage, 0L));
     }
 
     @Override
@@ -259,13 +248,10 @@ public final class RecordingRenderGraphCommandSink implements RenderGraphCommand
     }
 
     /**
-     * Returns the first recorded buffer barrier for {@code resource} emitted before {@code passId}.
-     *
-     * @param passId   pass identifier
-     * @param resource target graph resource
-     * @return recorded buffer barrier
+     * Returns the first recorded buffer barrier for {@code resource} emitted before {@code passId},
+     * or {@code null} if none was recorded.
      */
-    public RecordedBufferBarrier findBufferBarrier(String passId, EngineGraphResource resource) {
+    public RecordedBufferBarrier findBufferBarrierOrNull(String passId, EngineGraphResource resource) {
         long expectedHandle = handleTable.handle(resource.ordinal());
         List<RecordedBufferBarrier> list = bufferBarriersByPass.getOrDefault(passId, List.of());
         for (RecordedBufferBarrier b : list) {
@@ -273,11 +259,40 @@ public final class RecordingRenderGraphCommandSink implements RenderGraphCommand
                 return b;
             }
         }
+        return null;
+    }
+
+    /**
+     * Returns the first recorded buffer barrier for {@code resource} emitted before {@code passId}.
+     *
+     * @param passId   pass identifier
+     * @param resource target graph resource
+     * @return recorded buffer barrier
+     */
+    public RecordedBufferBarrier findBufferBarrier(String passId, EngineGraphResource resource) {
+        RecordedBufferBarrier found = findBufferBarrierOrNull(passId, resource);
+        if (found != null) {
+            return found;
+        }
+        List<RecordedBufferBarrier> list = bufferBarriersByPass.getOrDefault(passId, List.of());
         throw new AssertionError("No buffer barrier for " + resource + " before pass " + passId
                 + " (found: " + list + ")");
     }
 
-    private RecordedImageBarrier findImageBarrier(String passId, EngineGraphResource resource) {
+    /** Returns the first recorded {@code DISPATCH} command emitted for {@code passId}. */
+    public RecordedCommand findDispatch(String passId) {
+        for (RecordedCommand cmd : commands) {
+            if ("DISPATCH".equals(cmd.type()) && passId.equals(cmd.passId())) {
+                return cmd;
+            }
+        }
+        throw new AssertionError("No DISPATCH command recorded for pass " + passId);
+    }
+
+    /**
+     * Returns the first recorded image barrier for {@code resource} emitted before {@code passId}.
+     */
+    public RecordedImageBarrier findImageBarrier(String passId, EngineGraphResource resource) {
         long expectedHandle = handleTable.handle(resource.ordinal());
         List<RecordedImageBarrier> list = imageBarriersByPass.getOrDefault(passId, List.of());
         for (RecordedImageBarrier b : list) {

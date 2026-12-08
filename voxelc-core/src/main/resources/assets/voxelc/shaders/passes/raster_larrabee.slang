@@ -53,7 +53,7 @@ public interface IRasterCutoutPolicy
     static void initCutoutCounters();
     static void recordCutoutQuad(RasterQuad rq, uint quadIdx);
     static bool testPixelCutoutAlpha(
-        uint primId,
+        uint2 payload40,
         uint rasterFlags,
         float3 invH0,
         float3 invH1,
@@ -79,7 +79,7 @@ public struct OpaqueOnlyPolicy : IRasterCutoutPolicy
     public static void recordCutoutQuad(RasterQuad rq, uint quadIdx) {}
 
     public static bool testPixelCutoutAlpha(
-        uint primId,
+        uint2 payload40,
         uint rasterFlags,
         float3 invH0,
         float3 invH1,
@@ -133,7 +133,7 @@ public struct CutoutEnabledPolicy : IRasterCutoutPolicy
     }
 
     public static bool testPixelCutoutAlpha(
-        uint primId,
+        uint2 payload40,
         uint rasterFlags,
         float3 invH0,
         float3 invH1,
@@ -148,7 +148,7 @@ public struct CutoutEnabledPolicy : IRasterCutoutPolicy
             return true;
         }
         bool unusedDynamic = false;
-        let gq = resolveRawGeneralQuadForPrim(primId, unusedDynamic);
+        let gq = resolveRawGeneralQuadForPrim(payload40, unusedDynamic);
         float2 duvDx;
         float2 duvDy;
         let rawQuadUv = solveScreenToPlaneUv(invH0, invH1, invH2, pixelCenter, duvDx, duvDy);
@@ -303,7 +303,7 @@ void classifyBatch(
             continue;
         }
 
-        let maxZBits = asuint(clamp(g_Batch[q].maxNdcZ, 0.0, 1.0));
+        let maxZBits = (quantizeRevZ24(g_Batch[q].maxNdcZ) << 8u) | 0xFFu;
         var covered = false;
         var trivial = false;
         if (maxZBits > g_TileMinDepth)
@@ -406,18 +406,20 @@ void rasterizeBatch<TCutout : IRasterCutoutPolicy>(
                 if (isTrivial || testFiveEdges(g_Batch[q], p))
                 {
                     let revZ = clamp(dot(g_Batch[q].depthPlane, p), 0.0, 1.0);
-                    let revZBits = asuint(revZ);
+                    let revZ24 = quantizeRevZ24(revZ);
+                    let payloadHi8 = unpackRasterPayloadHi8(g_Batch[q]);
+                    let depthHi = (revZ24 << 8u) | payloadHi8;
                     let localIdx = sb * 32u + laneId;
                     let curDepth = g_TileDepth[localIdx];
-                    let primId = g_Batch[q].primId;
+                    let payloadLo32 = g_Batch[q].primId;
 
-                    if (revZ > 0.0 && (revZBits > curDepth || (revZBits == curDepth && primId > g_TilePrim[localIdx])))
+                    if (revZ24 != 0u && (depthHi > curDepth || (depthHi == curDepth && payloadLo32 > g_TilePrim[localIdx])))
                     {
                         var passesAlpha = true;
                         if (TCutout.kSupportCutout && isCutoutPass)
                         {
                             passesAlpha = TCutout.testPixelCutoutAlpha(
-                                primId,
+                                uint2(payloadLo32, payloadHi8),
                                 g_Batch[q].rasterFlags,
                                 g_Batch[q].invH_row0,
                                 g_Batch[q].invH_row1,
@@ -430,8 +432,8 @@ void rasterizeBatch<TCutout : IRasterCutoutPolicy>(
                         if (passesAlpha)
                         {
                             // Disjoint 2x2 checkerboard subblock ownership guarantees no pixel race.
-                            g_TileDepth[localIdx] = revZBits;
-                            g_TilePrim[localIdx] = primId;
+                            g_TileDepth[localIdx] = depthHi;
+                            g_TilePrim[localIdx] = payloadLo32;
                             if (kEnableDiagCounters != 0u)
                             {
                                 localSharedAtomics++;
@@ -459,16 +461,14 @@ void rasterizeBatch<TCutout : IRasterCutoutPolicy>(
 
 void rasterLarrabeeKernel<TCutout : IRasterCutoutPolicy>(uint3 wgid, uint gtid)
 {
-    let frame = uFrame[0];
+    let frame = uFrame;
     let width = frame.viewportAndTiles.x;
     let height = frame.viewportAndTiles.y;
-    let numTilesX = frame.viewportAndTiles.z;
     let maxWorkItemsPerBin = uint(max(frame.timingAndClip.w, 1.0));
 
     let work = TCutout.loadWorkItem(wgid.x, maxWorkItemsPerBin);
-    let tileId = work.tileId;
-    let tileOriginX = (tileId % numTilesX) * kTileW;
-    let tileOriginY = (tileId / numTilesX) * kTileH;
+    let tileOriginX = unpackTileWorkItemTx(work) << kTileWShift;
+    let tileOriginY = unpackTileWorkItemTy(work) << kTileHShift;
     let isSplit = isSplitTileWorkItem(work);
 
     if (gtid == 0u)

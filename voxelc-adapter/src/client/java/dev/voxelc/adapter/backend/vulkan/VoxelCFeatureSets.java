@@ -10,7 +10,9 @@ import java.util.LinkedHashSet;
 import java.util.Set;
 import org.lwjgl.vulkan.EXTSubgroupSizeControl;
 import org.lwjgl.vulkan.KHRPipelineExecutableProperties;
+import org.lwjgl.vulkan.KHRShaderIntegerDotProduct;
 import org.lwjgl.vulkan.VkPhysicalDevicePipelineExecutablePropertiesFeaturesKHR;
+import org.lwjgl.vulkan.VkPhysicalDeviceShaderIntegerDotProductFeatures;
 import org.lwjgl.vulkan.VkPhysicalDeviceSubgroupSizeControlFeatures;
 
 /**
@@ -23,6 +25,10 @@ public final class VoxelCFeatureSets {
     /** {@code VkPhysicalDeviceSubgroupSizeControlFeatures} pNext descriptor. */
     public static final VulkanPNextStruct SUBGROUP_SIZE_CONTROL_FEATURES_STRUCT =
             new VulkanPNextStruct(VkPhysicalDeviceSubgroupSizeControlFeatures.class);
+
+    /** {@code VkPhysicalDeviceShaderIntegerDotProductFeatures} pNext descriptor. */
+    public static final VulkanPNextStruct SHADER_INTEGER_DOT_PRODUCT_FEATURES_STRUCT =
+            new VulkanPNextStruct(VkPhysicalDeviceShaderIntegerDotProductFeatures.class);
 
     /** {@code VkPhysicalDevicePipelineExecutablePropertiesFeaturesKHR} pNext descriptor. */
     public static final VulkanPNextStruct PIPELINE_EXECUTABLE_FEATURES_STRUCT =
@@ -88,6 +94,13 @@ public final class VoxelCFeatureSets {
             Set.of(new VulkanFeature(VulkanFeatureSets.VK12_FEATURES_STRUCT, "shaderFloat16"))
     );
 
+    /** Optional {@code VK_KHR_shader_integer_dot_product} for 4x8-bit packed hardware DP4A. */
+    public static final FeatureSet SHADER_INTEGER_DOT_PRODUCT = new FeatureSet(
+            "VoxelC Shader Integer Dot Product",
+            Set.of(KHRShaderIntegerDotProduct.VK_KHR_SHADER_INTEGER_DOT_PRODUCT_EXTENSION_NAME),
+            Set.of(new VulkanFeature(SHADER_INTEGER_DOT_PRODUCT_FEATURES_STRUCT, "shaderIntegerDotProduct"))
+    );
+
     /** Agent-gated {@code VK_KHR_pipeline_executable_properties} for runtime ISA/statistics capture. */
     public static final FeatureSet PIPELINE_EXECUTABLE_PROPERTIES = new FeatureSet(
             "VoxelC Pipeline Executable Properties",
@@ -99,7 +112,7 @@ public final class VoxelCFeatureSets {
     private static final Set<FeatureSet> ALL_OPTIONAL_WITH_ISA;
 
     static {
-        Set<FeatureSet> sets = new LinkedHashSet<>(8);
+        Set<FeatureSet> sets = new LinkedHashSet<>(9);
         sets.add(INT64_ATOMICS);
         sets.add(SHARED_INT64_ATOMICS);
         sets.add(BINDLESS_TEXTURES);
@@ -107,6 +120,7 @@ public final class VoxelCFeatureSets {
         sets.add(FORMATLESS_STORAGE_IMAGES);
         sets.add(SAMPLER_FILTER_MINMAX);
         sets.add(SHADER_FLOAT16);
+        sets.add(SHADER_INTEGER_DOT_PRODUCT);
         ALL_OPTIONAL = Collections.unmodifiableSet(sets);
 
         Set<FeatureSet> withIsa = new LinkedHashSet<>(sets);

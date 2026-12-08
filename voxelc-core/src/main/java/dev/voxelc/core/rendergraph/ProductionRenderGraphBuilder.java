@@ -24,9 +24,6 @@ import java.util.Objects;
  */
 public final class ProductionRenderGraphBuilder {
 
-    /** Maximum Stream 2 hand quad count handled by the 2-pass {@link #buildHandFastSubGraph} fast-path. */
-    public static final int HAND_FAST_MAX_QUADS = 256;
-
     /** Indirect slot indices in {@code indirectArgs} matching Spec Section 2.8. */
     public static final int INDIRECT_SLOT_RASTER_LARRABEE = 0;
     public static final int INDIRECT_SLOT_RASTER_TRANSLUCENT = 1;
@@ -143,19 +140,25 @@ public final class ProductionRenderGraphBuilder {
         addMergedSpdHiZPasses(graph, RenderStageId.HIZ_PHASE2, 80, 90, "phase2_",
                 true, hiZMips, IF_PHASE2, GpuPassId.PHASE2);
 
-        // Shading, Sky/Clouds, and Translucent
+        // 8x8 Tile Classification, Shading, Sky/Clouds, and Translucent
+        graph.addPass(fromComputePass("tile_classify", RenderStageId.GBUFFER_RESOLVE, HookPoint.REPLACE, 2,
+                true, DispatchRule.FullScreen8x8.INSTANCE, ComputePassId.TILE_CLASSIFY,
+                IF_WORLD_SHADED, RenderPassSpec.PushConstantBinding.NONE,
+                null, null, List.of()));
         graph.addPass(fromComputePass("seed_vanilla_solid", RenderStageId.GBUFFER_RESOLVE, HookPoint.REPLACE, 5,
                 true, DispatchRule.FullScreen8x8.INSTANCE, ComputePassId.SEED_VANILLA_SOLID,
                 IF_VANILLA_SOLID_SEED, RenderPassSpec.PushConstantBinding.NONE,
                 GpuPassId.SEED_VANILLA_SOLID, null, List.of()));
         graph.addPass(fromComputePass("blit_voxel", RenderStageId.GBUFFER_RESOLVE, HookPoint.REPLACE, 10,
-                true, DispatchRule.FullScreen8x8.INSTANCE, ComputePassId.BLIT_VOXEL,
+                true, new DispatchRule.ViewportIndirect(DispatchRule.ViewportIndirect.Kind.BLIT_VOXEL),
+                ComputePassId.BLIT_VOXEL,
                 IF_WORLD_SHADED, RenderPassSpec.PushConstantBinding.NONE,
-                GpuPassId.BLIT_VOXEL, null, List.of()));
+                GpuPassId.BLIT_VOXEL, null, INDIRECT_ARGS_READ));
         graph.addPass(fromComputePass("blit_general", RenderStageId.GBUFFER_RESOLVE, HookPoint.REPLACE, 20,
-                true, DispatchRule.FullScreen8x8.INSTANCE, ComputePassId.BLIT_GENERAL,
+                true, new DispatchRule.ViewportIndirect(DispatchRule.ViewportIndirect.Kind.BLIT_GENERAL),
+                ComputePassId.BLIT_GENERAL,
                 IF_BLIT_GENERAL, RenderPassSpec.PushConstantBinding.NONE,
-                GpuPassId.BLIT_GENERAL, null, List.of()));
+                GpuPassId.BLIT_GENERAL, null, INDIRECT_ARGS_READ));
         graph.addPass(fromComputePass("debug_blit", RenderStageId.GBUFFER_RESOLVE, HookPoint.REPLACE, 30,
                 true, DispatchRule.FullScreen8x8.INSTANCE, ComputePassId.DEBUG_BLIT,
                 IF_DEBUG_OVERLAY, RenderPassSpec.PushConstantBinding.NONE,
@@ -173,8 +176,11 @@ public final class ProductionRenderGraphBuilder {
     }
 
     /**
-     * Builds the reusable First-Person Hand sub-frame {@link RenderGraph} sharing the exact same
-     * declarative pass specifications as the World pipeline.
+     * Builds the reusable ROI-scoped First-Person Hand sub-frame {@link RenderGraph} sharing the
+     * exact same declarative pass specifications as the World pipeline while constraining
+     * {@code hand_clear}, {@code hand_blit_general}, {@code hand_debug_blit}, and
+     * {@code hand_raster_translucent} strictly to {@link HandTileRoi} inside the {@code Prev} slot
+     * of {@code visBufferRing}.
      */
     public static RenderGraph buildHandSubGraph(int width, int height, boolean usesStorageImage) {
         ViewportSizing sizing = ViewportSizing.compute(width, height, 4096, 4096);
@@ -182,7 +188,7 @@ public final class ProductionRenderGraphBuilder {
 
         graph.addPass(preTransferPass("hand_pre_transfer", null));
         graph.addPass(fromComputePass("hand_clear", RenderStageId.PREPARE, HookPoint.REPLACE, 10, false,
-                new DispatchRule.VisBufferClear(usesStorageImage), ComputePassId.CLEAR,
+                DispatchRule.HandRoiClear.INSTANCE, ComputePassId.CLEAR,
                 RenderPassSpec.PassCondition.ALWAYS, RenderPassSpec.PushConstantBinding.NONE,
                 null, null, List.of()));
 
@@ -210,37 +216,16 @@ public final class ProductionRenderGraphBuilder {
                 null, null, INDIRECT_ARGS_READ));
 
         graph.addPass(fromComputePass("hand_blit_general", RenderStageId.GBUFFER_RESOLVE, HookPoint.REPLACE, 10,
-                true, DispatchRule.FullScreen8x8.INSTANCE, ComputePassId.BLIT_GENERAL,
+                true, DispatchRule.HandRoi8x8.INSTANCE, ComputePassId.BLIT_GENERAL,
                 IF_BLIT_GENERAL, RenderPassSpec.PushConstantBinding.NONE,
                 null, null, List.of()));
         graph.addPass(fromComputePass("hand_debug_blit", RenderStageId.GBUFFER_RESOLVE, HookPoint.REPLACE, 20,
-                true, DispatchRule.FullScreen8x8.INSTANCE, ComputePassId.DEBUG_BLIT,
+                true, DispatchRule.HandRoi8x8.INSTANCE, ComputePassId.DEBUG_BLIT,
                 IF_DEBUG_OVERLAY, RenderPassSpec.PushConstantBinding.NONE,
                 null, null, List.of()));
         graph.addPass(fromComputePass("hand_raster_translucent", RenderStageId.TRANSLUCENT, HookPoint.REPLACE, 10,
                 true, new DispatchRule.Indirect(INDIRECT_SLOT_RASTER_TRANSLUCENT), ComputePassId.RASTER_TRANSLUCENT,
                 IF_TRANSLUCENT, RenderPassSpec.PushConstantBinding.NONE,
-                null, null, INDIRECT_ARGS_READ));
-        return graph;
-    }
-
-    /**
-     * Builds the dedicated 2-pass First-Person Hand fast-path {@link RenderGraph} for shaded modes
-     * with {@code dynamicQuadCount <= HAND_FAST_MAX_QUADS}, eliminating full-screen {@code uVisBuffer}
-     * clear, {@code tile_prefix_sum}, {@code tile_scatter}, and full-screen {@code blit_general}.
-     */
-    public static RenderGraph buildHandFastSubGraph(int width, int height) {
-        ViewportSizing sizing = ViewportSizing.compute(width, height, 4096, 4096);
-        RenderGraph graph = registerEngineResourceSpecs(new RenderGraph(), sizing);
-
-        graph.addPass(handFastPreTransferPass("hand_fast_pre_transfer"));
-        graph.addPass(fromComputePass("hand_fast_setup", RenderStageId.GEOMETRY_SETUP_BIN, HookPoint.REPLACE, 10,
-                false, DispatchRule.DynamicQuads64.INSTANCE, ComputePassId.HAND_FAST_SETUP,
-                IF_DYNAMIC, RenderPassSpec.PushConstantBinding.DYNAMIC_QUADS,
-                null, null, List.of()));
-        graph.addPass(fromComputePass("hand_fast_raster", RenderStageId.GBUFFER_RESOLVE, HookPoint.REPLACE, 10,
-                true, new DispatchRule.Indirect(INDIRECT_SLOT_RASTER_LARRABEE), ComputePassId.HAND_FAST_RASTER,
-                IF_DYNAMIC, RenderPassSpec.PushConstantBinding.DYNAMIC_QUADS,
                 null, null, INDIRECT_ARGS_READ));
         return graph;
     }
@@ -269,7 +254,7 @@ public final class ProductionRenderGraphBuilder {
                 : DispatchRule.HiZStageA16x16.INSTANCE;
         graph.addPass(fromComputePass(
                 prefix + "hiz_build_a", stage, HookPoint.REPLACE, stageAPriority, true,
-                stageARule, ComputePassId.HIZ_BUILD, condition, RenderPassSpec.PushConstantBinding.HIZ_STAGE_A,
+                stageARule, ComputePassId.HIZ_BUILD_PASS_A, condition, RenderPassSpec.PushConstantBinding.HIZ_STAGE_A,
                 null, groupTs, extra));
 
         if (hiZMips > 5) {
@@ -278,7 +263,7 @@ public final class ProductionRenderGraphBuilder {
                     : new DispatchRule.Custom(1, 1, 1);
             graph.addPass(fromComputePass(
                     prefix + "hiz_build_b", stage, HookPoint.REPLACE, stageBPriority, true,
-                    stageBRule, ComputePassId.HIZ_BUILD, condition, RenderPassSpec.PushConstantBinding.HIZ_STAGE_B,
+                    stageBRule, ComputePassId.HIZ_BUILD_PASS_B, condition, RenderPassSpec.PushConstantBinding.HIZ_STAGE_B,
                     null, groupTs, extra));
         }
     }
@@ -308,40 +293,6 @@ public final class ProductionRenderGraphBuilder {
                 RenderPassSpec.PushConstantBinding.NONE,
                 null,
                 tsPass,
-                null
-        );
-    }
-
-    private static RenderPassSpec handFastPreTransferPass(String id) {
-        List<ResourceUsage> usages = new ArrayList<>();
-        for (EngineGraphResource res : EngineGraphResource.values()) {
-            switch (res.storageClass()) {
-                case FRAME_RING, ARENA_POOL, OUTPUT_TARGET ->
-                        usages.add(ResourceUsage.of(res, ResourceAccessMode.WRITE_TRANSFER));
-                default -> { }
-            }
-        }
-        usages.add(ResourceUsage.of(EngineGraphResource.DYNAMIC_GENERAL_QUADS, ResourceAccessMode.WRITE_TRANSFER));
-        usages.add(ResourceUsage.of(EngineGraphResource.SETUP_COUNT_BUF, ResourceAccessMode.WRITE_TRANSFER));
-        usages.add(ResourceUsage.of(EngineGraphResource.TILE_COUNTS, ResourceAccessMode.WRITE_TRANSFER));
-        usages.add(ResourceUsage.of(EngineGraphResource.TILE_TOTAL_COUNTS, ResourceAccessMode.WRITE_TRANSFER));
-        usages.add(ResourceUsage.of(EngineGraphResource.TILE_QUAD_INDICES, ResourceAccessMode.WRITE_TRANSFER));
-        usages.add(ResourceUsage.of(EngineGraphResource.DIAG_COUNTERS, ResourceAccessMode.WRITE_TRANSFER));
-        usages.add(ResourceUsage.of(EngineGraphResource.INDIRECT_ARGS, ResourceAccessMode.WRITE_TRANSFER));
-        return new RenderPassSpec(
-                id,
-                RenderStageId.PREPARE,
-                HookPoint.BEFORE,
-                0,
-                true,
-                true,
-                DispatchRule.Transfer.INSTANCE,
-                usages,
-                RenderPassSpec.ExecutionKind.HAND_FAST_PRE_TRANSFER,
-                RenderPassSpec.PassCondition.ALWAYS,
-                RenderPassSpec.PushConstantBinding.NONE,
-                null,
-                null,
                 null
         );
     }
@@ -394,15 +345,27 @@ public final class ProductionRenderGraphBuilder {
     ) {
         Objects.requireNonNull(passId, "passId");
         DescriptorPlan plan = passId.descriptorPlan();
-        boolean readsFrameUniforms = passId != ComputePassId.HIZ_BUILD;
+        boolean readsFrameUniforms =
+                passId != ComputePassId.HIZ_BUILD_PASS_A && passId != ComputePassId.HIZ_BUILD_PASS_B;
+        boolean readsSkyCloudUniforms =
+                passId == ComputePassId.BLIT_VOXEL || passId == ComputePassId.ENV_SKY_CLOUDS;
         List<ResourceUsage> usages = new ArrayList<>(
-                plan.totalBindings() + extraUsages.size() + (readsFrameUniforms ? 1 : 0));
+                plan.totalBindings() + extraUsages.size()
+                        + (readsFrameUniforms ? 1 : 0)
+                        + (readsSkyCloudUniforms ? 1 : 0));
         if (readsFrameUniforms) {
             ResourceAccessMode frameReadMode =
                     EngineGraphResource.U_FRAME.set0VkDescriptorType() == org.lwjgl.vulkan.VK10.VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER
                             ? ResourceAccessMode.READ_UNIFORM
                             : ResourceAccessMode.READ_STORAGE_AND_UNIFORM;
             usages.add(ResourceUsage.of(EngineGraphResource.U_FRAME, frameReadMode));
+        }
+        if (readsSkyCloudUniforms) {
+            ResourceAccessMode skyReadMode =
+                    EngineGraphResource.U_SKY_CLOUD.set0VkDescriptorType() == org.lwjgl.vulkan.VK10.VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER
+                            ? ResourceAccessMode.READ_UNIFORM
+                            : ResourceAccessMode.READ_STORAGE_AND_UNIFORM;
+            usages.add(ResourceUsage.of(EngineGraphResource.U_SKY_CLOUD, skyReadMode));
         }
         usages.addAll(extraUsages);
         for (DescriptorPlan.DescriptorBinding binding : plan.bindings()) {

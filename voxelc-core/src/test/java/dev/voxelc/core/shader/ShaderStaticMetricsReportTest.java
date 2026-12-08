@@ -83,23 +83,23 @@ final class ShaderStaticMetricsReportTest {
     private static final int OP_ATOMIC_LAST = 244;
 
     private static final Map<String, PassBudget> STRICT_BUDGETS = Map.ofEntries(
-            Map.entry("CLEAR", new PassBudget(300, 15, 76)),
+            Map.entry("CLEAR", new PassBudget(360, 18, 32)),
             Map.entry("QUAD_SETUP", new PassBudget(3000, 200, 76)),
             Map.entry("QUAD_SETUP_GENERAL", new PassBudget(7000, 500, 96)),
             Map.entry("QUAD_SETUP_DYNAMIC", new PassBudget(3000, 200, 104)),
             Map.entry("TILE_PREFIX_SUM", new PassBudget(1300, 95, 76)),
-            Map.entry("TILE_SCATTER", new PassBudget(520, 28, 76)),
+            Map.entry("TILE_SCATTER", new PassBudget(700, 48, 64)),
             Map.entry("RASTER_LARRABEE", new PassBudget(1500, 80, 76)),
-            Map.entry("RASTER_LARRABEE_CUTOUT", new PassBudget(2820, 160, 96)),
-            Map.entry("HIZ_BUILD", new PassBudget(1900, 100, 76)),
+            Map.entry("RASTER_LARRABEE_CUTOUT", new PassBudget(2900, 160, 96)),
+            Map.entry("HIZ_BUILD_PASS_A", new PassBudget(1600, 90, 60)),
+            Map.entry("HIZ_BUILD_PASS_B", new PassBudget(1400, 80, 64)),
             Map.entry("SEED_VANILLA_SOLID", new PassBudget(300, 15, 32)),
+            Map.entry("TILE_CLASSIFY", new PassBudget(650, 45, 64)),
             Map.entry("BLIT_VOXEL", new PassBudget(3500, 150, 76)),
             Map.entry("ENV_SKY_CLOUDS", new PassBudget(2200, 120, 64)),
             Map.entry("BLIT_GENERAL", new PassBudget(6797, 450, 76)),
             Map.entry("DEBUG_BLIT", new PassBudget(3200, 150, 76)),
-            Map.entry("RASTER_TRANSLUCENT", new PassBudget(5980, 353, 94)),
-            Map.entry("HAND_FAST_SETUP", new PassBudget(2400, 150, 76)),
-            Map.entry("HAND_FAST_RASTER", new PassBudget(2600, 160, 76)));
+            Map.entry("RASTER_TRANSLUCENT", new PassBudget(6100, 353, 94)));
 
     private static ShaderCompilerBackend compiler;
 

@@ -2,6 +2,7 @@ module quad_setup_common;
 
 import common.config;
 import common.v2_types;
+import common.subgroup_ballot;
 __exported import common.quad_clip_homography;
 __exported import common.micro_quad_raster;
 
@@ -26,7 +27,7 @@ uint recordTileBins(
     uint4 viewportAndTiles,
     int4 pixelRect,
     uint binLayer,
-    uint primId,
+    uint payloadHi8,
     uint renderLayer,
     RWStructuredBuffer<uint4> quadTileRects,
     RWStructuredBuffer<uint> tileCounts,
@@ -43,7 +44,7 @@ uint recordTileBins(
 
     let binBase = binLayer * totalTiles;
     let tileRefs = (tx1 - tx0 + 1u) * (ty1 - ty0 + 1u);
-    let isGeneralOpaque = (binLayer == 0u) && (unpackPrimStreamType(primId) != PRIM_STREAM_STATIC_VOXEL);
+    let isGeneralOpaque = (binLayer == 0u) && (unpackPayloadStreamType(payloadHi8) != PRIM_STREAM_STATIC_VOXEL);
     let isCutoutBin0 = (binLayer == 0u) && (renderLayer == RENDER_LAYER_CUTOUT);
     let tileFlags = (isGeneralOpaque ? kTileFlagHasGeneral : 0u) | (isCutoutBin0 ? kTileFlagHasCutout : 0u);
 
@@ -57,12 +58,23 @@ uint recordTileBins(
         if (WaveIsFirstLane())
         {
             InterlockedAdd(tileCounts[singleTileKey], waveCount);
-            if (combinedFlags != 0u)
+            if (combinedFlags != 0u && (tileTotalCounts[singleTileIdx] & combinedFlags) != combinedFlags)
             {
                 InterlockedOr(tileTotalCounts[singleTileIdx], combinedFlags);
             }
         }
         return 1u;
+    }
+
+    if (WaveActiveAnyTrue(isSingleTile))
+    {
+        wavePeelAddTileCountsAndFlags(
+            isSingleTile, singleTileKey, singleTileIdx, tileFlags,
+            tileCounts, tileTotalCounts);
+        if (isSingleTile)
+        {
+            return 1u;
+        }
     }
 
     for (uint ty = ty0; ty <= ty1; ++ty)
@@ -139,7 +151,7 @@ public void emitQuadToBin(
         rasterQuads[setupIdx] = rq;
         tileRefs = recordTileBins(
             setupIdx, viewportAndTiles, pixelRect, binLayer,
-            rq.primId, getRasterRenderLayer(rq),
+            unpackRasterPayloadHi8(rq), getRasterRenderLayer(rq),
             quadTileRects, tileCounts, tileTotalCounts);
     }
 
@@ -169,7 +181,7 @@ public void emitHomographyQuadToBin(
         rasterQuads[setupIdx] = buildRasterQuadFromHomography(h);
         tileRefs = recordTileBins(
             setupIdx, viewportAndTiles, h.pixelRect, binLayer,
-            h.primId, h.rasterFlags & 0x3u,
+            h.payloadHi8, h.rasterFlags & 0x3u,
             quadTileRects, tileCounts, tileTotalCounts);
     }
 

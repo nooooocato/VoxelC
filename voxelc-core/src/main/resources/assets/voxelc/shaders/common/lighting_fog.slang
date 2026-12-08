@@ -75,15 +75,24 @@ public float linearFogValue(float dist, float fogStart, float fogEnd)
 
 // Matches Minecraft 26.3 fog.glsl: spherical distance for environmental fog,
 // cylindrical max(length(xz), abs(y)) distance for render-distance fog.
+// Bit-exact squared-distance early-out: since cylindricalDist <= sphericalDist always,
+// sphSq <= min(envStart, renderStart)^2 guarantees fogFactor == 0 while bypassing 2x MUFU.RSQ + 2x FDiv.
 public float3 applyVanillaFog(float3 rgb, float3 camRelPos, ShadingUniforms uShading)
 {
-    let sphericalDist = length(camRelPos);
+    let fogAlphaF = uShading.fogColor.a;
+    let sphSq = dot(camRelPos, camRelPos);
+    let minStart = min(uShading.fogDistances.x, uShading.fogDistances.z);
+    if ((fogAlphaF <= 0.0) | ((minStart > 0.0) & (sphSq <= minStart * minStart)))
+    {
+        return rgb;
+    }
+    let sphericalDist = sqrt(sphSq);
     let cylindricalDist = max(length(camRelPos.xz), abs(camRelPos.y));
     let envFog = fast_half(linearFogValue(sphericalDist, uShading.fogDistances.x, uShading.fogDistances.y));
     let renderFog = fast_half(linearFogValue(cylindricalDist, uShading.fogDistances.z, uShading.fogDistances.w));
     let fogFactor = max(envFog, renderFog);
     let fogRgb = fast_half3(uShading.fogColor.rgb);
-    let fogAlpha = fast_half(uShading.fogColor.a);
+    let fogAlpha = fast_half(fogAlphaF);
     return float3(lerp(fast_half3(rgb), fogRgb, fogFactor * fogAlpha));
 }
 

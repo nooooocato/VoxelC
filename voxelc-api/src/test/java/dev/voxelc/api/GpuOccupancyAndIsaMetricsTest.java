@@ -73,8 +73,8 @@ class GpuOccupancyAndIsaMetricsTest {
         assertTrue(clear.localMemoryFlaggedHigh32());
         assertFalse(clear.hasLocalMemoryRegression());
 
-        // GTX 1070 QUAD_SETUP_GENERAL: 68719476896 == 0x10_0000_0000 + 160 -> matches baseline (160 B)
-        PipelineExecutableReport qsgBaseline = new PipelineExecutableReport(
+        // GTX 1070 QUAD_SETUP_GENERAL: 68719476896 == 0x10_0000_0000 + 160 -> flagged as regression under 0 B gate
+        PipelineExecutableReport qsgRegressed = new PipelineExecutableReport(
                 "QUAD_SETUP_GENERAL", "main", "COMPUTE", 32,
                 List.of(
                         new ExecutableStatistic("Register Count", "", "UINT64", "72"),
@@ -82,9 +82,10 @@ class GpuOccupancyAndIsaMetricsTest {
                         new ExecutableStatistic("Shared Memory Size", "", "UINT64", "6944")
                 ),
                 List.of());
-        DriverIsaMetrics qsg = DriverIsaMetrics.fromReport(qsgBaseline);
+        DriverIsaMetrics qsg = DriverIsaMetrics.fromReport(qsgRegressed);
         assertEquals(160L, qsg.localMemoryBytes());
-        assertFalse(qsg.hasLocalMemoryRegression());
+        assertTrue(qsg.hasLocalMemoryRegression());
+        assertTrue(qsg.hasSpillOrScratchViolation(GpuOccupancyModel.ArchProfile.PASCAL_SM61));
 
         // Regression on RASTER_LARRABEE (baseline 0 B, reported 16 B + flag bit -> 68719476752)
         PipelineExecutableReport larrabeeRegression = new PipelineExecutableReport(
@@ -178,11 +179,11 @@ class GpuOccupancyAndIsaMetricsTest {
                 GpuOccupancyModel.ArchProfile.RDNA3_GFX1100, 128, 64, 64, 40, 0L);
         assertTrue(w32.occupancyPct() > w64.occupancyPct(), "Wave64 should have lower occupancy at 64 VGPRs");
 
-        // Cross-vendor scratch headroom (<= 256 B) for known dynamic-local-array passes, 0 B strict for clean passes
-        PipelineExecutableReport amdDynamicOk = new PipelineExecutableReport(
+        // Repo-wide strict 0 B scratch gate rejects non-zero scratch on every pass across all vendors
+        PipelineExecutableReport amdDynamicFail = new PipelineExecutableReport(
                 "QUAD_SETUP_GENERAL", "main", "COMPUTE", 32,
                 List.of(new ExecutableStatistic("Scratch Memory Size", "", "UINT64", "192")), List.of());
-        assertFalse(DriverIsaMetrics.fromReport(amdDynamicOk)
+        assertTrue(DriverIsaMetrics.fromReport(amdDynamicFail)
                 .hasSpillOrScratchViolation(GpuOccupancyModel.ArchProfile.RDNA3_GFX1100));
 
         PipelineExecutableReport cleanPassFail = new PipelineExecutableReport(

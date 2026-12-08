@@ -38,8 +38,12 @@ public final class ViewportResourceSet {
         public static final SkyAndHandRings EMPTY = new SkyAndHandRings(null, null, null);
     }
 
+    /** Dual-slot ping-pong visibility buffer ring ({@code Curr} = World, {@code Prev} = Hand). */
+    public static final int VIS_BUFFER_RING_SLOTS = 2;
+
     private final ViewportSizing sizing;
     private final VmaVulkanRuntime.GpuBuffer[] buffers;
+    private final VmaVulkanRuntime.GpuBuffer[] visBufferRing;
     private final VmaVulkanRuntime.GpuImage[] images;
     private final FrameRings frameRings;
     private final SkyAndHandRings skyAndHandRings;
@@ -47,12 +51,14 @@ public final class ViewportResourceSet {
     private ViewportResourceSet(
             ViewportSizing sizing,
             VmaVulkanRuntime.GpuBuffer[] buffers,
+            VmaVulkanRuntime.GpuBuffer[] visBufferRing,
             VmaVulkanRuntime.GpuImage[] images,
             FrameRings frameRings,
             SkyAndHandRings skyAndHandRings
     ) {
         this.sizing = Objects.requireNonNull(sizing, "sizing");
         this.buffers = Objects.requireNonNull(buffers, "buffers");
+        this.visBufferRing = Objects.requireNonNull(visBufferRing, "visBufferRing");
         this.images = Objects.requireNonNull(images, "images");
         this.frameRings = Objects.requireNonNull(frameRings, "frameRings");
         this.skyAndHandRings = Objects.requireNonNull(skyAndHandRings, "skyAndHandRings");
@@ -63,6 +69,7 @@ public final class ViewportResourceSet {
         return new ViewportResourceSet(
                 sizing,
                 new VmaVulkanRuntime.GpuBuffer[EngineGraphResource.COUNT],
+                new VmaVulkanRuntime.GpuBuffer[VIS_BUFFER_RING_SLOTS],
                 new VmaVulkanRuntime.GpuImage[EngineGraphResource.COUNT],
                 FrameRings.EMPTY,
                 SkyAndHandRings.EMPTY);
@@ -83,9 +90,27 @@ public final class ViewportResourceSet {
         return images[res.ordinal()];
     }
 
-    /** @return 64-bit visibility buffer. */
+    /** @return default (slot 0) 64-bit visibility buffer. */
     public VmaVulkanRuntime.GpuBuffer visBuffer() {
         return buffers[EngineGraphResource.VIS_BUFFER.ordinal()];
+    }
+
+    /** Returns the 64-bit visibility buffer for ping-pong ring slot {@code 0} or {@code 1}. */
+    public VmaVulkanRuntime.GpuBuffer visBuffer(int slot) {
+        return visBufferRing[Math.floorMod(slot, visBufferRing.length)];
+    }
+
+    /** Returns the {@code Curr} visibility buffer slot for the World frame at {@code frameIndex}. */
+    public VmaVulkanRuntime.GpuBuffer worldVisBuffer(long frameIndex) {
+        return visBufferRing[(int) (frameIndex & 1L)];
+    }
+
+    /**
+     * Returns the disjoint {@code Prev} visibility buffer slot for the First-Person Hand sub-frame
+     * at {@code frameIndex}, decoupling Hand from World's {@code Curr} slot with zero barrier.
+     */
+    public VmaVulkanRuntime.GpuBuffer handVisBuffer(long frameIndex) {
+        return visBufferRing[(int) ((frameIndex + 1L) & 1L)];
     }
 
     /** @return 80-byte GPU diagnostic counters buffer. */
@@ -186,7 +211,7 @@ public final class ViewportResourceSet {
         VmaVulkanRuntime.GpuImage[] nextImages = images.clone();
         nextImages[EngineGraphResource.OUT_COLOR.ordinal()] = newOverlayColor;
         nextImages[EngineGraphResource.OUT_DEPTH.ordinal()] = newOverlayDepth;
-        return new ViewportResourceSet(sizing, buffers, nextImages, frameRings, skyAndHandRings);
+        return new ViewportResourceSet(sizing, buffers, visBufferRing, nextImages, frameRings, skyAndHandRings);
     }
 
     /** Returns a snapshot list of all currently allocated non-null images (for deferred retirement). */
@@ -209,7 +234,7 @@ public final class ViewportResourceSet {
             boolean effectiveMinmax) {
         VmaVulkanRuntime.GpuImage[] nextImages = new VmaVulkanRuntime.GpuImage[EngineGraphResource.COUNT];
         allocateViewportImages(runtime, newSizing, width, height, effectiveMinmax, nextImages);
-        return new ViewportResourceSet(newSizing, buffers, nextImages, frameRings, skyAndHandRings);
+        return new ViewportResourceSet(newSizing, buffers, visBufferRing, nextImages, frameRings, skyAndHandRings);
     }
 
     static ViewportResourceSet allocate(
@@ -220,11 +245,18 @@ public final class ViewportResourceSet {
             int height,
             boolean effectiveMinmax) {
         VmaVulkanRuntime.GpuBuffer[] bufs = new VmaVulkanRuntime.GpuBuffer[EngineGraphResource.COUNT];
+        VmaVulkanRuntime.GpuBuffer[] visRing = new VmaVulkanRuntime.GpuBuffer[VIS_BUFFER_RING_SLOTS];
         VmaVulkanRuntime.GpuImage[] imgs = new VmaVulkanRuntime.GpuImage[EngineGraphResource.COUNT];
         for (EngineGraphResource res : EngineGraphResource.values()) {
             if (res.storageClass() == EngineGraphResource.StorageClass.VIEWPORT_BUFFER) {
-                bufs[res.ordinal()] = runtime.createDeviceBuffer(
+                VmaVulkanRuntime.GpuBuffer primary = runtime.createDeviceBuffer(
                         res.computeByteSize(ssboSizing), res.vkBufferUsageFlags());
+                bufs[res.ordinal()] = primary;
+                if (res == EngineGraphResource.VIS_BUFFER) {
+                    visRing[0] = primary;
+                    visRing[1] = runtime.createDeviceBuffer(
+                            res.computeByteSize(ssboSizing), res.vkBufferUsageFlags());
+                }
             }
         }
         allocateViewportImages(runtime, viewSizing, width, height, effectiveMinmax, imgs);
@@ -239,7 +271,7 @@ public final class ViewportResourceSet {
                 runtime.createBarPreferredRing(SkyAndCloudUniformsLayout.BYTE_SIZE, uniformAndSsbo),
                 runtime.createBarPreferredRing(FrameUniformsLayout.BYTE_SIZE, uniformAndSsbo),
                 runtime.createBarPreferredRing(ShadingUniformsLayout.BYTE_SIZE, uniformAndSsbo));
-        return new ViewportResourceSet(viewSizing, bufs, imgs, rings, skyHand);
+        return new ViewportResourceSet(viewSizing, bufs, visRing, imgs, rings, skyHand);
     }
 
     private static void allocateViewportImages(
@@ -283,6 +315,10 @@ public final class ViewportResourceSet {
         }
         for (VmaVulkanRuntime.GpuBuffer buf : vr.buffers) {
             runtime.destroyBuffer(buf);
+        }
+        if (vr.visBufferRing.length > 1 && vr.visBufferRing[1] != null
+                && vr.visBufferRing[1] != vr.buffers[EngineGraphResource.VIS_BUFFER.ordinal()]) {
+            runtime.destroyBuffer(vr.visBufferRing[1]);
         }
         FrameRings fr = vr.frameRings;
         destroyBufferRing(runtime, fr.sectionOrderRing());

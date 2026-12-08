@@ -286,6 +286,7 @@ public final class SpirvInspector {
             Map<Integer, Integer> mStrides = memberMatrixStrides.getOrDefault(structId, Map.of());
             List<ShaderReflection.StructField> fields = new ArrayList<>(members.length);
             int memberSum = 0;
+            int maxMemberEnd = 0;
             for (int m = 0; m < members.length; m++) {
                 Integer offset = offsets.get(m);
                 if (offset == null) {
@@ -295,9 +296,10 @@ public final class SpirvInspector {
                 String fieldName = fieldNames.getOrDefault(m, "field_" + m);
                 fields.add(new ShaderReflection.StructField(m, fieldName, offset, fieldSize));
                 memberSum += fieldSize;
+                maxMemberEnd = Math.max(maxMemberEnd, offset + fieldSize);
             }
             if (!fields.isEmpty()) {
-                int stride = structArrayStrides.getOrDefault(structId, 0);
+                int stride = structArrayStrides.getOrDefault(structId, maxMemberEnd);
                 structList.add(new ShaderReflection.StructLayout(structName, stride, memberSum, fields));
             }
         }

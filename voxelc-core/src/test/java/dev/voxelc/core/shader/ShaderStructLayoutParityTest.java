@@ -22,6 +22,7 @@ import dev.voxelc.core.layout.SectionMetaLayout;
 import dev.voxelc.core.layout.ShadingUniformsLayout;
 import dev.voxelc.core.layout.SkyAndCloudUniformsLayout;
 import dev.voxelc.core.layout.StaticGeneralLodSidecarLayout;
+import dev.voxelc.core.layout.TileMetaLayout;
 import dev.voxelc.core.layout.TileWorkItemLayout;
 import dev.voxelc.core.vulkan.compute.ComputePassId;
 import org.junit.jupiter.api.AfterAll;
@@ -154,6 +155,13 @@ final class ShaderStructLayoutParityTest {
                 "quadOffset", TileWorkItemLayout.OFFSET_QUAD_OFFSET,
                 "quadCount", TileWorkItemLayout.OFFSET_QUAD_COUNT,
                 "flags", TileWorkItemLayout.OFFSET_FLAGS
+        ));
+
+        assertLayout("TileMeta", TileMetaLayout.BYTE_SIZE, Map.of(
+                "word0", TileMetaLayout.OFFSET_WORD0,
+                "word1", TileMetaLayout.OFFSET_WORD1,
+                "minRevZBits", TileMetaLayout.OFFSET_MIN_REV_Z_BITS,
+                "uniformPayloadLo32", TileMetaLayout.OFFSET_UNIFORM_PAYLOAD_LO32
         ));
 
         assertLayout("MaterialVariant", MaterialVariantLayout.BYTE_SIZE, Map.of(

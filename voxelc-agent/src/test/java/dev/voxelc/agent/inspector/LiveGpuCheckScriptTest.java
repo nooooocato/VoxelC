@@ -101,7 +101,7 @@ class LiveGpuCheckScriptTest {
                 assertEquals(3, emptyCode);
                 assertTrue(Files.readString(emptyOut).contains("0 pipeline reports"));
 
-                // Case A: Baseline GTX 1070 stats (CLEAR=0B with 0x10_0000_0000 flag, QUAD_SETUP=96B) -> exit 0
+                // Case A: Baseline GTX 1070 stats (CLEAR=0B & QUAD_SETUP=0B with 0x10_0000_0000 flag) -> exit 0
                 store.publishReport(new PipelineExecutableReport(
                         "CLEAR", "main", "COMPUTE", 32,
                         List.of(
@@ -112,16 +112,16 @@ class LiveGpuCheckScriptTest {
                 store.publishReport(new PipelineExecutableReport(
                         "QUAD_SETUP", "main", "COMPUTE", 32,
                         List.of(
-                                new ExecutableStatistic("Register Count", "", "UINT64", "56"),
-                                new ExecutableStatistic("Local Memory Size", "", "UINT64", "68719476832"),
-                                new ExecutableStatistic("Shared Memory Size", "", "UINT64", "4992")
+                                new ExecutableStatistic("Register Count", "", "UINT64", "48"),
+                                new ExecutableStatistic("Local Memory Size", "", "UINT64", "68719476736"),
+                                new ExecutableStatistic("Shared Memory Size", "", "UINT64", "2432")
                         ), List.of()));
 
                 Path okOut = tempDir.resolve("ok.md");
                 int okCode = runInProcess(runMethod, port, okOut);
                 assertEquals(0, okCode);
                 String okMd = Files.readString(okOut);
-                assertTrue(okMd.contains("96 / 0"));
+                assertTrue(okMd.contains("0 / 0"));
                 assertTrue(okMd.contains("Dynamic PMU Triage Summary"));
                 assertTrue(okMd.contains("BackendProfile=IMR_SSBO_MINMAX"));
                 assertTrue(okMd.contains("samplerFilterMinmax=true"));
@@ -155,7 +155,7 @@ class LiveGpuCheckScriptTest {
                 assertTrue(Files.readString(failOut).contains("RASTER_LARRABEE spill/scratch=16 B"));
             }
 
-            // Case D: AMD RDNA3 dynamic-array scratch headroom (192B <= 256B OK) + Vega SGPR > 102 fail
+            // Case D: AMD RDNA3 strict 0 B scratch gate rejects 192 B on QUAD_SETUP_GENERAL -> exit 2; Vega SGPR > 102 -> exit 2
             ShaderIsaStore amdStore = new ShaderIsaStore();
             HardwareSnapshot amdHw = new HardwareSnapshot(
                     "AMD Radeon RX 7900 XTX (RADV GFX1100)", 0x1002, "IMR_DISCRETE", "1.3.280",
@@ -172,8 +172,9 @@ class LiveGpuCheckScriptTest {
                     0, ControlHostBridge.NO_OP, () -> new WebInspectorServer.MetricsSnapshot(null, List.of(), amdHw),
                     Runnable::run, Duration.ofSeconds(5), amdStore)) {
                 amdServer.start();
-                Path amdOut = tempDir.resolve("amd-ok.md");
-                assertEquals(0, runInProcess(runMethod, amdServer.boundPort(), amdOut));
+                Path amdOut = tempDir.resolve("amd-fail.md");
+                assertEquals(2, runInProcess(runMethod, amdServer.boundPort(), amdOut));
+                assertTrue(Files.readString(amdOut).contains("QUAD_SETUP_GENERAL spill/scratch=192 B"));
             }
 
             ShaderIsaStore vegaStore = new ShaderIsaStore();

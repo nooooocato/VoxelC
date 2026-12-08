@@ -37,42 +37,66 @@ groupshared uint g_TransBatchQuadIdx[kTranslucentBatchSize];
 groupshared uint g_TransBatchMask[kTranslucentBatchSize];
 groupshared uint g_WgPruned;
 
-bool isQuadInFrontOnTie(uint aQuadIdx, uint bQuadIdx)
+[ForceInline]
+uint64_t loadQuadTieKey40(uint quadIdx)
 {
-    if (bQuadIdx == EMPTY_PRIM_ID)
+    let rq = uRasterQuads[quadIdx];
+    return (uint64_t(unpackRasterPayloadHi8(rq)) << 32ULL) | uint64_t(rq.primId);
+}
+
+[ForceInline]
+bool isTieInFrontWithKey(uint64_t candKey, uint existingQuadIdx)
+{
+    if (existingQuadIdx == EMPTY_PRIM_ID)
     {
         return true;
     }
-    if (aQuadIdx == EMPTY_PRIM_ID)
-    {
-        return false;
-    }
-    return uRasterQuads[aQuadIdx].primId > uRasterQuads[bQuadIdx].primId;
+    return candKey > loadQuadTieKey40(existingQuadIdx);
 }
 
-void insertKBufferLayer(uint halfIdx, float fragDepth, uint quadIdx)
+void insertKBufferLayer(uint halfIdx, float fragDepth, uint quadIdx, uint64_t quadTieKey)
 {
     // Sorted descending by Reversed-Z (slot 0 = nearest, slot 3 = farthest of top 4).
-    // Equal-depth coplanar layers (e.g. banner patterns) tie-break deterministically by primId.
-    let backD = g_KDepth[3][halfIdx];
-    if (fragDepth < backD || (fragDepth == backD && !isQuadInFrontOnTie(quadIdx, g_KPrimId[3][halfIdx])))
-    {
-        return;
-    }
+    // Equal-depth coplanar layers (e.g. banner patterns) tie-break deterministically by 40-bit VisPayload,
+    // caching the incoming tie key in registers to avoid redundant global uRasterQuads reloads.
     var insD = fragDepth;
     var insId = quadIdx;
+    var insKey = quadTieKey;
+    var insKeyValid = true;
     [unroll]
     for (int s = 0; s < 4; ++s)
     {
         let curD = g_KDepth[s][halfIdx];
-        if (insD > curD || (insD == curD && isQuadInFrontOnTie(insId, g_KPrimId[s][halfIdx])))
+        let curId = g_KPrimId[s][halfIdx];
+        var replace = (insD > curD);
+        var curKey = 0ULL;
+        var curKeyValid = false;
+        if (!replace && insD == curD)
         {
-            let tmpD = curD;
-            let tmpId = g_KPrimId[s][halfIdx];
+            if (curId == EMPTY_PRIM_ID)
+            {
+                replace = true;
+            }
+            else if (insId != EMPTY_PRIM_ID)
+            {
+                if (!insKeyValid)
+                {
+                    insKey = loadQuadTieKey40(insId);
+                    insKeyValid = true;
+                }
+                curKey = loadQuadTieKey40(curId);
+                curKeyValid = true;
+                replace = (insKey > curKey);
+            }
+        }
+        if (replace)
+        {
             g_KDepth[s][halfIdx] = insD;
             g_KPrimId[s][halfIdx] = insId;
-            insD = tmpD;
-            insId = tmpId;
+            insD = curD;
+            insId = curId;
+            insKey = curKey;
+            insKeyValid = curKeyValid;
         }
     }
 }
@@ -84,12 +108,12 @@ float4 shadeKBufferQuad(
     uint2 pixelCoord,
     out bool isDynamicOut)
 {
-    let primId = uRasterQuads[quadIdx].primId;
+    let payload40 = unpackRasterPayload40(uRasterQuads[quadIdx]);
     let invH0 = uRasterQuads[quadIdx].invH_row0;
     let invH1 = uRasterQuads[quadIdx].invH_row1;
     let invH2 = uRasterQuads[quadIdx].invH_row2;
 
-    let resolved = resolveGeneralQuadForPrim(primId, NoChainStretchPolicy());
+    let resolved = resolveGeneralQuadForPrim(payload40, NoChainStretchPolicy());
     let gq = resolved.gq;
     isDynamicOut = resolved.isDynamic;
 
@@ -98,12 +122,14 @@ float4 shadeKBufferQuad(
     let pixelCenter = float2(float(pixelCoord.x) + 0.5, float(pixelCoord.y) + 0.5);
     let uv = solveScreenToPlaneUv(invH0, invH1, invH2, pixelCenter, duvDx, duvDy);
 
-    let mode = uFrame[0].binAndDebug.y;
+    // Specialized via ID_DEBUG_VIEW_MODE = 6 (default 5 = DEBUG_MODE_SHADED) so production
+    // pipelines dead-code-eliminate evalGeneralQuadDebugColor and stay <= 64 VGPRs (Occ >= 50%).
+    let mode = kDebugViewMode;
     if (mode != DEBUG_MODE_SHADED && mode != DEBUG_MODE_WHITE_AO)
     {
         let uvC = clamp(uv, float2(0.0, 0.0), float2(1.0, 1.0));
         return evalGeneralQuadDebugColor(
-            mode, gq, primId, g_KDepth[layerSlot][quarterIdx], uvC, duvDx, duvDy, resolved.isDynamic, true);
+            mode, gq, payload40, g_KDepth[layerSlot][quarterIdx], uvC, duvDx, duvDy, resolved.isDynamic, true);
     }
 
     let cutoffMode = getGeneralAlphaCutoffMode(gq);
@@ -142,17 +168,25 @@ float4 blendSrcOver(float4 dst, float4 src)
 [numthreads(128, 1, 1)]
 void rasterTranslucentMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
 {
-    let viewportAndTiles = uFrame[0].viewportAndTiles;
+    let viewportAndTiles = uFrame.viewportAndTiles;
     let width = viewportAndTiles.x;
     let height = viewportAndTiles.y;
-    let numTilesX = viewportAndTiles.z;
-    let maxIndicesPerBin = uFrame[0].binAndDebug.x;
-    let maxWorkItemsPerBin = uint(max(uFrame[0].timingAndClip.w, 1.0));
+    let maxIndicesPerBin = uFrame.binAndDebug.x;
+    let maxWorkItemsPerBin = uint(max(uFrame.timingAndClip.w, 1.0));
 
     let work = uActiveTileWorkList[maxWorkItemsPerBin + wgid.x];
-    let tileId = work.tileId;
-    let tileOriginX = (tileId % numTilesX) * kTileW;
-    let tileOriginY = (tileId / numTilesX) * kTileH;
+    let tileX = unpackTileWorkItemTx(work);
+    let tileY = unpackTileWorkItemTy(work);
+    if ((uFrame.binAndDebug.z & FRAME_FLAG_TILE_ROI_ACTIVE) != 0u)
+    {
+        let roi = decodeFrameTileRoi(uFrame);
+        if (tileX < roi.x || tileX > roi.z || tileY < roi.y || tileY > roi.w)
+        {
+            return;
+        }
+    }
+    let tileOriginX = tileX << kTileWShift;
+    let tileOriginY = tileY << kTileHShift;
 
     let warpId = gtid >> 5u;
     let laneId = gtid & 31u;
@@ -274,7 +308,9 @@ void rasterTranslucentMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
                 continue;
             }
             let batchQuadIdx = g_TransBatchQuadIdx[q];
-            let alphaMeta = resolveTranslucentAlphaMetaWarp(g_TransBatch[q].primId);
+            let batchPayload40 = unpackRasterPayload40(g_TransBatch[q]);
+            let batchTieKey = (uint64_t(batchPayload40.y) << 32ULL) | uint64_t(batchPayload40.x);
+            let alphaMeta = resolveTranslucentAlphaMetaWarp(batchPayload40);
             let pruneAlpha = isTranslucentAlphaPruneRequired(alphaMeta);
             while (sbMask != 0u)
             {
@@ -294,7 +330,7 @@ void rasterTranslucentMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
                         let bgDepth = (sb < 4u) ? tileDepth0 : tileDepth1;
                         let backD = g_KDepth[3][quarterIdx];
                         if (fragDepth >= bgDepth
-                            && (fragDepth > backD || (fragDepth == backD && isQuadInFrontOnTie(batchQuadIdx, g_KPrimId[3][quarterIdx]))))
+                            && (fragDepth > backD || (fragDepth == backD && isTieInFrontWithKey(batchTieKey, g_KPrimId[3][quarterIdx]))))
                         {
                             var passAlpha = !pruneAlpha;
                             if (pruneAlpha)
@@ -310,13 +346,13 @@ void rasterTranslucentMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
                                 let hasAlphaSpan = alphaSpan.x > 1.0 || alphaSpan.y > 1.0;
                                 let alphaUv = hasAlphaSpan ? frac(uv * alphaSpan) : uv;
                                 let alpha = sampleTranslucentAlpha(
-                                    g_TransBatch[q].primId, alphaMeta, alphaUv, duvDx * alphaSpan, duvDy * alphaSpan,
+                                    batchPayload40, alphaMeta, alphaUv, duvDx * alphaSpan, duvDy * alphaSpan,
                                     BindlessAlbedoSampler<TieredBindlessMode>(alphaMeta.texHandle, alphaMeta.animSlot));
                                 passAlpha = alpha >= alphaMeta.effectiveMinAlpha;
                             }
                             if (passAlpha)
                             {
-                                insertKBufferLayer(quarterIdx, fragDepth, batchQuadIdx);
+                                insertKBufferLayer(quarterIdx, fragDepth, batchQuadIdx, batchTieKey);
                             }
                         }
                     }
@@ -355,7 +391,7 @@ void rasterTranslucentMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
         }
         let pixelCoord = uint2(px, py);
         let hasTrans = g_KPrimId[0][quarterIdx] != EMPTY_PRIM_ID;
-        let cloudPacked = ((uFrame[0].binAndDebug.z & FRAME_FLAG_CLOUD_LAYER_ACTIVE) != 0u)
+        let cloudPacked = ((uFrame.binAndDebug.z & FRAME_FLAG_CLOUD_LAYER_ACTIVE) != 0u)
             ? uCloudLayer.Load(int3(int(px), int(py), 0))
             : uint2(0u, 0u);
         var cloudColorBits = cloudPacked.y;

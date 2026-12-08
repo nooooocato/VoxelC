@@ -9,6 +9,8 @@ public static const uint PRIM_STREAM_STATIC_GENERAL = 1u;
 public static const uint PRIM_STREAM_DYNAMIC_GENERAL = 2u;
 public static const uint PRIM_STREAM_RESERVED = 3u;
 public static const uint EMPTY_PRIM_ID = 0xFFFFFFFFu;
+public static const uint EMPTY_PAYLOAD_HI8 = 0xFFu;
+public static const uint64_t EMPTY_VIS_PAYLOAD_40 = 0xFFFFFFFFFFULL;
 
 // --- Render Layer & Alpha Cutoff Constants (Spec 2.4) ---
 public static const uint RENDER_LAYER_OPAQUE = 0u;
@@ -64,37 +66,58 @@ public static const uint TINT_GRASS_SIDE = 6u;
 // --- QuadData Flags (Spec 2.2) ---
 public static const uint QUAD_FLAG_BIOME_TINT = 1u;
 
-// --- PrimId Helpers (Spec 2.1) ---
-public uint packStaticPrimId(uint streamType, uint ownerSlot, uint localIndex)
+// --- 40-Bit VisPayload Helpers ([DEC-20261207-02]: [39:38]=stream, [37:16]=22b ownerSlot, [15:0]=16b localIndex) ---
+// Returned as uint2(lo32, hi8) for zero-overhead register passing and STG.E.64 coalesced storage.
+public uint2 packStaticPayload40(uint streamType, uint ownerSlot, uint localIndex)
 {
-    return ((streamType & 0x3u) << 30u)
-         | ((ownerSlot & 0x3FFFu) << 16u)
-         | (localIndex & 0xFFFFu);
+    let lo32 = ((ownerSlot & 0xFFFFu) << 16u) | (localIndex & 0xFFFFu);
+    let hi8 = ((streamType & 0x3u) << 6u) | ((ownerSlot >> 16u) & 0x3Fu);
+    return uint2(lo32, hi8);
 }
 
-public uint packDynamicPrimId(uint dynamicIndex)
+public uint2 packDynamicPayload40(uint dynamicIndex)
 {
-    return (PRIM_STREAM_DYNAMIC_GENERAL << 30u) | (dynamicIndex & 0x3FFFFFFFu);
+    return uint2(dynamicIndex, PRIM_STREAM_DYNAMIC_GENERAL << 6u);
 }
 
-public uint unpackPrimStreamType(uint primId)
+public uint unpackPayloadStreamType(uint payloadHi8)
 {
-    return (primId >> 30u) & 0x3u;
+    return (payloadHi8 >> 6u) & 0x3u;
 }
 
-public uint unpackPrimOwnerSlot(uint primId)
+public uint unpackPayloadStreamType(uint2 payload40)
 {
-    return (primId >> 16u) & 0x3FFFu;
+    return unpackPayloadStreamType(payload40.y);
 }
 
-public uint unpackPrimLocalIndex(uint primId)
+public uint unpackPayloadOwnerSlot(uint payloadLo32, uint payloadHi8)
 {
-    return primId & 0xFFFFu;
+    return ((payloadHi8 & 0x3Fu) << 16u) | ((payloadLo32 >> 16u) & 0xFFFFu);
 }
 
-public uint unpackPrimDynamicIndex(uint primId)
+public uint unpackPayloadOwnerSlot(uint2 payload40)
 {
-    return primId & 0x3FFFFFFFu;
+    return unpackPayloadOwnerSlot(payload40.x, payload40.y);
+}
+
+public uint unpackPayloadLocalIndex(uint payloadLo32)
+{
+    return payloadLo32 & 0xFFFFu;
+}
+
+public uint unpackPayloadLocalIndex(uint2 payload40)
+{
+    return unpackPayloadLocalIndex(payload40.x);
+}
+
+public uint unpackPayloadDynamicIndex(uint payloadLo32)
+{
+    return payloadLo32;
+}
+
+public uint unpackPayloadDynamicIndex(uint2 payload40)
+{
+    return payload40.x;
 }
 
 // --- 2.2 QuadData (8 Bytes, std430 ArrayStride = 8) ---
@@ -156,6 +179,103 @@ public struct TileWorkItem
 public bool isSplitTileWorkItem(TileWorkItem item)
 {
     return (item.flags & 0x1u) != 0u;
+}
+
+// Packs low 4-bit control flags with 14-bit (tx, ty) tile coordinates in flags[31:4]
+// while keeping +0 tileId linear (Stage 1 Phase 2 Task 2).
+[ForceInline]
+public uint packTileWorkItemFlags(uint baseFlags, uint tx, uint ty)
+{
+    return (baseFlags & 0xFu) | ((tx & 0x3FFFu) << 4u) | ((ty & 0x3FFFu) << 18u);
+}
+
+[ForceInline]
+public uint unpackTileWorkItemTx(TileWorkItem item)
+{
+    return (item.flags >> 4u) & 0x3FFFu;
+}
+
+[ForceInline]
+public uint unpackTileWorkItemTy(TileWorkItem item)
+{
+    return (item.flags >> 18u) & 0x3FFFu;
+}
+
+// --- 2.5 TileMeta (16 Bytes, std430 ArrayStride = 16) ---
+// Per-8x8-tile classification record emitted by TILE_CLASSIFY ([DEC-20261207-02]).
+//   word0[7:0]   = flags (HAS_VOXEL, HAS_GENERAL, HAS_SKY, UNIFORM_VOXEL_PRIM, UNIFORM_GENERAL_PRIM)
+//   word0[31:24] = uniformPayloadHi8 (40-bit VisPayload high 8 bits when uniform)
+//   word1[15:0]  = tile8x8X
+//   word1[31:16] = tile8x8Y
+//   minRevZBits  = minimum Reversed-Z float bits across non-sky pixels in this 8x8 tile
+//   uniformPayloadLo32 = low 32 bits of 40-bit VisPayload when uniform
+public static const uint TILE_META_FLAG_HAS_VOXEL = 1u << 0u;
+public static const uint TILE_META_FLAG_HAS_GENERAL = 1u << 1u;
+public static const uint TILE_META_FLAG_HAS_SKY = 1u << 2u;
+public static const uint TILE_META_FLAG_UNIFORM_VOXEL_PRIM = 1u << 3u;
+public static const uint TILE_META_FLAG_UNIFORM_GENERAL_PRIM = 1u << 4u;
+
+public struct TileMeta
+{
+    public uint word0;
+    public uint word1;
+    public uint minRevZBits;
+    public uint uniformPayloadLo32;
+};
+
+[ForceInline]
+public uint packTileMetaWord0(uint flags, uint uniformPayloadHi8)
+{
+    return (flags & 0xFFu) | ((uniformPayloadHi8 & 0xFFu) << 24u);
+}
+
+[ForceInline]
+public uint packTileMetaCoord8x8(uint tile8x8X, uint tile8x8Y)
+{
+    return (tile8x8X & 0xFFFFu) | ((tile8x8Y & 0xFFFFu) << 16u);
+}
+
+[ForceInline]
+public uint unpackTileMetaFlags(TileMeta meta)
+{
+    return meta.word0 & 0xFFu;
+}
+
+[ForceInline]
+public uint unpackTileMetaPayloadHi8(TileMeta meta)
+{
+    return (meta.word0 >> 24u) & 0xFFu;
+}
+
+[ForceInline]
+public uint2 unpackTileMetaCoord8x8(TileMeta meta)
+{
+    return uint2(meta.word1 & 0xFFFFu, meta.word1 >> 16u);
+}
+
+[ForceInline]
+public bool isTileMetaUniformVoxel(TileMeta meta)
+{
+    return (meta.word0 & TILE_META_FLAG_UNIFORM_VOXEL_PRIM) != 0u;
+}
+
+[ForceInline]
+public bool isTileMetaUniformGeneral(TileMeta meta)
+{
+    return (meta.word0 & TILE_META_FLAG_UNIFORM_GENERAL_PRIM) != 0u;
+}
+
+// Maps 1D thread index gtid in [0..63] to 2D pixel offset in [0..7] x [0..7]:
+//   - Lanes 0..31 (Warp 0) cover top 8x4 VisBufferSsbo subblock (256B coalesced LDG.E.64)
+//   - Lanes 32..63 (Warp 1) cover bottom 8x4 VisBufferSsbo subblock (256B coalesced LDG.E.64)
+//   - Contiguous 4-lane groups (4k..4k+3) form 2x2 pixel quads for TMU/L1 spatial locality.
+[ForceInline]
+public uint2 swizzleQuad8x4(uint gtid)
+{
+    let lane = gtid & 31u;
+    let lx = ((lane >> 1u) & 6u) | (lane & 1u);
+    let ly = ((gtid >> 3u) & 4u) | ((lane >> 3u) & 2u) | ((lane >> 1u) & 1u);
+    return uint2(lx, ly);
 }
 
 // --- 2.6 MaterialVariant (24 Bytes, std430 ArrayStride = 24) ---
@@ -482,6 +602,16 @@ public uint unpackRasterCutoutHoleFill4(uint rasterFlags)
     return (rasterFlags >> 27u) & 0xFu;
 }
 
+public uint unpackRasterPayloadHi8(RasterQuad rq)
+{
+    return (rq.edgeCornerBits >> 24u) & 0xFFu;
+}
+
+public uint2 unpackRasterPayload40(RasterQuad rq)
+{
+    return uint2(rq.primId, unpackRasterPayloadHi8(rq));
+}
+
 public float2 unpackRasterChainTileSpan(RasterQuad rq)
 {
     return unpackRasterChainTileSpan(rq.rasterFlags);
@@ -517,6 +647,27 @@ public struct LodProfileGpu
 public static const uint FRAME_FLAG_CLOUD_LAYER_ACTIVE = 1u << 0u;
 public static const uint FRAME_FLAG_NETHER_ENTITY_LIGHT = 1u << 1u;
 public static const uint FRAME_FLAG_VANILLA_SOLID_FALLBACK = 1u << 2u;
+public static const uint FRAME_FLAG_TILE_ROI_ACTIVE = 1u << 3u;
+
+// Decodes inclusive 32x32 HandTileRoi uint4(minTx, minTy, maxTx, maxTy) from camSectionAndSlots.xy
+// when FRAME_FLAG_TILE_ROI_ACTIVE is set (Hand sub-frame); returns full viewport tiles otherwise.
+[ForceInline]
+public uint4 decodeFrameTileRoi(FrameUniforms frame)
+{
+    let maxTxLimit = max(frame.viewportAndTiles.z, 1u) - 1u;
+    let maxTyLimit = max(frame.viewportAndTiles.w, 1u) - 1u;
+    if ((frame.binAndDebug.z & FRAME_FLAG_TILE_ROI_ACTIVE) == 0u)
+    {
+        return uint4(0u, 0u, maxTxLimit, maxTyLimit);
+    }
+    let packedMin = uint(frame.camSectionAndSlots.x);
+    let packedMax = uint(frame.camSectionAndSlots.y);
+    let minTx = min(packedMin & 0xFFFFu, maxTxLimit);
+    let minTy = min(packedMin >> 16u, maxTyLimit);
+    let maxTx = clamp(packedMax & 0xFFFFu, minTx, maxTxLimit);
+    let maxTy = clamp(packedMax >> 16u, minTy, maxTyLimit);
+    return uint4(minTx, minTy, maxTx, maxTy);
+}
 
 [ForceInline]
 public uint packUnorm4x8Bits(float4 c)
@@ -543,6 +694,19 @@ public float decodeLodFocalGainWord(uint tuningParamsZ)
 {
     let raw = asfloat(tuningParamsZ);
     return (tuningParamsZ != 0u && raw > 0.0) ? clamp(raw, 0.75, 16.0) : 1.0;
+}
+
+// Decodes runtime resident-section slot cap packed into tuningParams.x[31:8] (0 -> Stage-1 default 16384).
+[ForceInline]
+public uint decodeActiveSectionSlotCapWord(uint tuningParamsX)
+{
+    let cap = tuningParamsX >> 8u;
+    return cap > 0u ? min(cap, 4194304u) : 16384u;
+}
+
+public uint decodeActiveSectionSlotCap(FrameUniforms frame)
+{
+    return decodeActiveSectionSlotCapWord(frame.tuningParams.x);
 }
 
 // Canonical FrameUniforms.tuningParams.w Micro-LOD master flags decoder.

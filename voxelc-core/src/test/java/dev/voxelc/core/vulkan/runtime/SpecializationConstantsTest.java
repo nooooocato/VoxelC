@@ -1,5 +1,6 @@
 package dev.voxelc.core.vulkan.runtime;
 
+import dev.voxelc.api.DebugViewMode;
 import dev.voxelc.api.HardwareSnapshot;
 import dev.voxelc.compiler.api.CompileRequest;
 import dev.voxelc.compiler.api.CompiledArtifact;
@@ -43,11 +44,15 @@ class SpecializationConstantsTest {
         assertFalse(SpecializationConstants.DEFAULT.enableDiagCounters());
         assertFalse(SpecializationConstants.DEFAULT.enableTierATextures());
         assertFalse(SpecializationConstants.DEFAULT.enableStaticBindless());
+        assertEquals(DebugViewMode.SHADED.shaderModeId(), SpecializationConstants.DEFAULT.debugViewMode(),
+                "ID_DEBUG_VIEW_MODE default MUST be 5 (DEBUG_MODE_SHADED), never 0 (OFF)");
+        assertEquals(5, SpecializationConstants.DEFAULT_DEBUG_VIEW_MODE);
+        assertEquals(6, SpecializationConstants.ID_DEBUG_VIEW_MODE);
 
         try (MemoryStack stack = MemoryStack.stackPush()) {
             VkSpecializationInfo info = constants.toVkSpecializationInfo(stack);
-            assertEquals(6, info.mapEntryCount());
-            assertEquals(24, info.dataSize());
+            assertEquals(7, info.mapEntryCount());
+            assertEquals(28, info.dataSize());
 
             var entries = info.pMapEntries();
             assertEquals(SpecializationConstants.ID_HEAVY_TILE_CHUNK_QUADS, entries.get(0).constantID());
@@ -74,6 +79,10 @@ class SpecializationConstantsTest {
             assertEquals(20, entries.get(5).offset());
             assertEquals(4L, entries.get(5).size());
 
+            assertEquals(SpecializationConstants.ID_DEBUG_VIEW_MODE, entries.get(6).constantID());
+            assertEquals(24, entries.get(6).offset());
+            assertEquals(4L, entries.get(6).size());
+
             ByteBuffer data = info.pData().order(ByteOrder.LITTLE_ENDIAN);
             assertEquals(512, data.getInt(0));
             assertEquals(1, data.getInt(4));
@@ -81,7 +90,11 @@ class SpecializationConstantsTest {
             assertEquals(1, data.getInt(12));
             assertEquals(1, data.getInt(16));
             assertEquals(1, data.getInt(20));
+            assertEquals(DebugViewMode.SHADED.shaderModeId(), data.getInt(24));
         }
+
+        SpecializationConstants wireSpec = constants.withDebugViewMode(DebugViewMode.WIREFRAME.shaderModeId());
+        assertEquals(DebugViewMode.WIREFRAME.shaderModeId(), wireSpec.debugViewMode());
 
         assertThrows(IllegalArgumentException.class,
                 () -> SpecializationConstants.builder().heavyTileChunkQuads(0).build());
@@ -99,12 +112,13 @@ class SpecializationConstantsTest {
                         "kEnableTileLights", "0",
                         "kEnableDiagCounters", "1",
                         "kEnableTierATextures", "1",
-                        "kEnableStaticBindless", "1"),
+                        "kEnableStaticBindless", "1",
+                        "kDebugViewMode", "5"),
                 constants.toMetadataMap());
     }
 
     @Test
-    void spirvEmitsSpecConstantDecorationsForScalarTuningKnobs() {
+    void spirvEmitsSpecConstantDecorationsForScalarTuningKnobs() throws java.io.IOException {
         try (ShaderCompilerBackend backend = SharedTestShaderCompiler.backend()) {
             CompiledArtifact prefixSum = backend.compile(CompileRequest.classpath(
                     "passes/tile_prefix_sum", "tilePrefixSumMain", ShaderCompileOptions.spirv15()));
@@ -147,6 +161,16 @@ class SpecializationConstantsTest {
             Set<Integer> translucentSpecIds = SpirvTestAssertions.extractSpecConstantIds(translucent.bytecode());
             assertTrue(translucentSpecIds.contains(SpecializationConstants.ID_ENABLE_TIER_A_TEXTURES),
                     "rasterTranslucentMain must emit SpecId 4 for kEnableTierATextures, found: " + translucentSpecIds);
+            assertTrue(translucentSpecIds.contains(SpecializationConstants.ID_DEBUG_VIEW_MODE),
+                    "rasterTranslucentMain must emit SpecId 6 for kDebugViewMode, found: " + translucentSpecIds);
+
+            String translucentSrc = java.nio.file.Files.readString(
+                    java.nio.file.Path.of("src/main/resources/assets/voxelc/shaders/passes/raster_translucent.slang"),
+                    java.nio.charset.StandardCharsets.UTF_8);
+            assertTrue(translucentSrc.contains("kDebugViewMode"),
+                    "raster_translucent.slang must specialize debug mode via kDebugViewMode");
+            assertTrue(translucentSrc.contains("batchTieKey") && translucentSrc.contains("loadQuadTieKey40("),
+                    "raster_translucent.slang must hoist 40-bit tie-break key into registers");
 
             String diagProbeSource = """
                     module test_diag_spec_probe;

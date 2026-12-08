@@ -46,7 +46,8 @@ public final class RenderGraphExecutor {
             boolean dispatchSkyClouds,
             boolean preservePersistentHiZ,
             ComputeOutputTarget outputTarget,
-            boolean hasVanillaSolidSeed
+            boolean hasVanillaSolidSeed,
+            HandTileRoi handTileRoi
     ) {
         public ExecutionParams {
             Objects.requireNonNull(mode, "mode");
@@ -71,11 +72,28 @@ public final class RenderGraphExecutor {
                 boolean runPhase2,
                 boolean dispatchSkyClouds,
                 boolean preservePersistentHiZ,
+                ComputeOutputTarget outputTarget,
+                boolean hasVanillaSolidSeed
+        ) {
+            this(mode, activeSectionSlots, dynamicQuadCount, dynamicQuadOffset,
+                    hasStaticGeneralQuads, runPhase2, dispatchSkyClouds, preservePersistentHiZ,
+                    outputTarget, hasVanillaSolidSeed, null);
+        }
+
+        public ExecutionParams(
+                DebugViewMode mode,
+                int activeSectionSlots,
+                int dynamicQuadCount,
+                int dynamicQuadOffset,
+                boolean hasStaticGeneralQuads,
+                boolean runPhase2,
+                boolean dispatchSkyClouds,
+                boolean preservePersistentHiZ,
                 ComputeOutputTarget outputTarget
         ) {
             this(mode, activeSectionSlots, dynamicQuadCount, dynamicQuadOffset,
                     hasStaticGeneralQuads, runPhase2, dispatchSkyClouds, preservePersistentHiZ,
-                    outputTarget, false);
+                    outputTarget, false, null);
         }
     }
 
@@ -96,6 +114,7 @@ public final class RenderGraphExecutor {
                 case DispatchRule.HiZStageA16x16 hiz -> hiz.resolve(width, height);
                 case DispatchRule.Custom c -> c.toDimensions();
                 case DispatchRule.SectionSlots _, DispatchRule.DynamicQuads64 _,
+                     DispatchRule.HandRoiClear _, DispatchRule.HandRoi8x8 _,
                      DispatchRule.Indirect _, DispatchRule.ViewportIndirect _,
                      DispatchRule.Transfer _ -> null;
             };
@@ -118,10 +137,11 @@ public final class RenderGraphExecutor {
 
     private final int width;
     private final int height;
+    private final int totalTiles;
     private final int hiZMipCount;
+    private final HandTileRoi fullScreenRoi;
     private final CompiledPass[] worldPasses;
     private final CompiledPass[] handPasses;
-    private final CompiledPass[] handFastPasses;
     private final RuntimeResourceStateTracker tracker = new RuntimeResourceStateTracker();
     private PassBoundaryCaptureHook captureHook;
 
@@ -132,12 +152,13 @@ public final class RenderGraphExecutor {
         }
         this.width = width;
         this.height = height;
-        this.hiZMipCount = ViewportSizing.compute(width, height, 4096, 4096).hiZMipCount();
+        ViewportSizing sizing = ViewportSizing.compute(width, height, 4096, 4096);
+        this.totalTiles = sizing.totalTiles();
+        this.hiZMipCount = sizing.hiZMipCount();
+        this.fullScreenRoi = HandTileRoi.fullScreen(width, height);
         this.worldPasses = flatten(ProductionRenderGraphBuilder.buildWorldGraph(width, height, usesStorageImage)
                 .compile(width, height).livePasses(), width, height);
         this.handPasses = flatten(ProductionRenderGraphBuilder.buildHandSubGraph(width, height, usesStorageImage)
-                .compile(width, height).livePasses(), width, height);
-        this.handFastPasses = flatten(ProductionRenderGraphBuilder.buildHandFastSubGraph(width, height)
                 .compile(width, height).livePasses(), width, height);
     }
 
@@ -177,19 +198,16 @@ public final class RenderGraphExecutor {
         executeCompiledPasses(worldPasses, params, sink, false);
     }
 
-    /** Executes the compiled First-Person Hand {@link RenderGraph} enclosed in {@code HAND_SUBFRAME} timestamps. */
+    /** Executes the compiled ROI-scoped First-Person Hand {@link RenderGraph} enclosed in {@code HAND_SUBFRAME} timestamps. */
     public void executeHand(ExecutionParams params, RenderGraphCommandSink sink) {
         Objects.requireNonNull(params, "params");
         Objects.requireNonNull(sink, "sink");
         if (!params.mode().isEnabled() || params.dynamicQuadCount() <= 0) {
             return;
         }
-        boolean useFast = params.mode().isShaded()
-                && params.dynamicQuadCount() <= ProductionRenderGraphBuilder.HAND_FAST_MAX_QUADS;
-        CompiledPass[] activeHandPasses = useFast ? handFastPasses : handPasses;
         tracker.beginSubFramePreservingBuffers();
         sink.timestamp(GpuPassId.HAND_SUBFRAME, true);
-        executeCompiledPasses(activeHandPasses, params, sink, true);
+        executeCompiledPasses(handPasses, params, sink, true);
         sink.timestamp(GpuPassId.HAND_SUBFRAME, false);
     }
 
@@ -304,30 +322,6 @@ public final class RenderGraphExecutor {
                             handles.handle(EngineGraphResource.OUT_DEPTH.ordinal()));
                 }
             }
-            case HAND_FAST_PRE_TRANSFER -> {
-                tracker.prepareBuffersForTransferWrite(sink, handles, pass.resOrdinals, pass.usageCount);
-                sink.performHandFastPreTransfers(params.dynamicQuadCount());
-                for (int i = 0; i < pass.usageCount; i++) {
-                    tracker.recordTransferBufferWrite(pass.resOrdinals[i]);
-                }
-                tracker.publishTransferBuffersToCompute(sink, handles);
-                if (captureHook != null) {
-                    tracker.transitionImages2(sink, handles,
-                            EngineGraphResource.OUT_COLOR, VK10.VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-                            EngineGraphResource.OUT_DEPTH, VK10.VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-                            VK13.VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK13.VK_ACCESS_2_TRANSFER_WRITE_BIT,
-                            true);
-                    sink.fastClearColorAndDepth(
-                            handles.handle(EngineGraphResource.OUT_COLOR.ordinal()),
-                            handles.handle(EngineGraphResource.OUT_DEPTH.ordinal()));
-                } else {
-                    tracker.transitionImage(sink, handles,
-                            EngineGraphResource.OUT_COLOR,
-                            VK13.VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK13.VK_ACCESS_2_TRANSFER_WRITE_BIT,
-                            VK10.VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, true);
-                    sink.fastClearColorOnly(handles.handle(EngineGraphResource.OUT_COLOR.ordinal()));
-                }
-            }
             case PHASE2_TRANSFER -> {
                 tracker.prepareAndEmit(sink, handles, pass.resOrdinals, pass.resModes, pass.usageCount);
                 sink.performPhase2Transfers();
@@ -381,6 +375,14 @@ public final class RenderGraphExecutor {
         switch (spec.dispatchRule()) {
             case DispatchRule.SectionSlots s -> sink.dispatch(s.resolveX(params.activeSectionSlots()), 1, 1);
             case DispatchRule.DynamicQuads64 q -> sink.dispatch(q.resolveX(params.dynamicQuadCount()), 1, 1);
+            case DispatchRule.HandRoiClear hc -> {
+                HandTileRoi roi = resolveHandRoi(params);
+                sink.dispatch(hc.resolveX(roi, totalTiles), 1, 1);
+            }
+            case DispatchRule.HandRoi8x8 _ -> {
+                HandTileRoi roi = resolveHandRoi(params);
+                sink.dispatch(roi.blit8x8WorkgroupsX(), roi.blit8x8WorkgroupsY(), 1);
+            }
             case DispatchRule.Indirect ind -> sink.dispatchIndirect(indirectBuf, ind.byteOffset());
             case DispatchRule.ViewportIndirect vind -> sink.dispatchIndirect(indirectBuf, vind.byteOffset(hiZMipCount));
             case DispatchRule.Transfer _ -> { }
@@ -389,6 +391,12 @@ public final class RenderGraphExecutor {
                  DispatchRule.HiZStageA16x16 _, DispatchRule.Custom _ ->
                     throw new IllegalStateException("Expected pre-resolved staticDims for " + spec.id());
         }
+    }
+
+    private HandTileRoi resolveHandRoi(ExecutionParams params) {
+        return params.handTileRoi() != null
+                ? params.handTileRoi().clampToViewport(width, height)
+                : fullScreenRoi;
     }
 
     private static CompiledPass[] flatten(List<RenderPassSpec> specs, int width, int height) {

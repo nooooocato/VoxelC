@@ -122,6 +122,15 @@ public enum ResourceAccessMode {
             false,
             false
     ),
+    /** Combined compute sampled read + storage write on disjoint mip subresources in {@code GENERAL} layout. */
+    READ_SAMPLED_WRITE_STORAGE_GENERAL(
+            VK13.VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+            VK13.VK_ACCESS_2_SHADER_SAMPLED_READ_BIT | VK13.VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
+            VK10.VK_IMAGE_LAYOUT_GENERAL,
+            true,
+            true,
+            false
+    ),
     READ_TRANSFER(
             VK13.VK_PIPELINE_STAGE_2_TRANSFER_BIT,
             VK13.VK_ACCESS_2_TRANSFER_READ_BIT,
@@ -239,6 +248,14 @@ public enum ResourceAccessMode {
         }
         if (!this.writes && !other.writes && this.imageLayout == other.imageLayout) {
             return this;
+        }
+        if ((this == READ_SAMPLED_GENERAL && other == WRITE_STORAGE)
+                || (this == WRITE_STORAGE && other == READ_SAMPLED_GENERAL)
+                || (this == READ_SAMPLED_WRITE_STORAGE_GENERAL
+                        && (other == WRITE_STORAGE || other == READ_SAMPLED_GENERAL))
+                || (other == READ_SAMPLED_WRITE_STORAGE_GENERAL
+                        && (this == WRITE_STORAGE || this == READ_SAMPLED_GENERAL))) {
+            return READ_SAMPLED_WRITE_STORAGE_GENERAL;
         }
         return READ_WRITE_STORAGE;
     }

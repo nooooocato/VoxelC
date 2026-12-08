@@ -1,0 +1,251 @@
+package dev.voxelc.texture.cache;
+
+import dev.voxelc.texture.codec.Ktx2TextureCodec;
+import dev.voxelc.texture.mask.BakedMacroMask;
+import dev.voxelc.texture.mask.MacroBlockMaskBaker;
+import dev.voxelc.texture.mip.CoveragePreservingMipGenerator;
+import dev.voxelc.texture.mip.MipChain;
+import dev.voxelc.texture.rule.ResolvedTextureRule;
+import dev.voxelc.texture.rule.TextureRuleResolver;
+
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ThreadFactory;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
+
+/**
+ * Multithreaded asynchronous texture compiler supporting:
+ * <ul>
+ *   <li>Startup / resource-reload parallel batch pre-encoding with incremental disk cache reuse</li>
+ *   <li>Progressive non-blocking on-demand compilation queued into a frame-boundary drain queue
+ *       so cold HD packs display immediate Tier B / raw fallbacks and atomically swap to Tier A</li>
+ *   <li>Automatic in-flight deduplication by GPU-agnostic SHA-256 {@code cacheKey}</li>
+ * </ul>
+ */
+public final class AsyncTextureCompiler implements AutoCloseable {
+
+    private final PackTextureDiskCache diskCache;
+    private final TextureRuleResolver ruleResolver;
+    private final ExecutorService executor;
+    private final ConcurrentHashMap<String, CompletableFuture<CompiledTextureArtifact>> inFlight =
+            new ConcurrentHashMap<>();
+    private final ConcurrentLinkedQueue<CompiledTextureArtifact> completedProgressiveQueue =
+            new ConcurrentLinkedQueue<>();
+
+    private final AtomicLong cacheHitCount = new AtomicLong();
+    private final AtomicLong cacheMissCount = new AtomicLong();
+    private final AtomicInteger pendingCount = new AtomicInteger();
+
+    /**
+     * Creates an async texture compiler using {@code max(1, availableProcessors - 1)} daemon workers.
+     */
+    public AsyncTextureCompiler(PackTextureDiskCache diskCache, TextureRuleResolver ruleResolver) {
+        this(diskCache, ruleResolver, Math.max(1, Runtime.getRuntime().availableProcessors() - 1));
+    }
+
+    /**
+     * Creates an async texture compiler with an explicit worker thread count.
+     */
+    public AsyncTextureCompiler(PackTextureDiskCache diskCache, TextureRuleResolver ruleResolver, int workerThreads) {
+        this.diskCache = Objects.requireNonNull(diskCache, "diskCache");
+        this.ruleResolver = Objects.requireNonNull(ruleResolver, "ruleResolver");
+        if (workerThreads < 1) {
+            throw new IllegalArgumentException("workerThreads must be >= 1, got " + workerThreads);
+        }
+        ThreadFactory factory = Thread.ofPlatform()
+                .daemon(true)
+                .name("voxelc-texture-compiler-", 1)
+                .factory();
+        this.executor = Executors.newFixedThreadPool(workerThreads, factory);
+    }
+
+    /** Returns the number of cache hits served since this compiler was created. */
+    public long cacheHits() {
+        return cacheHitCount.get();
+    }
+
+    /** Returns the number of cache misses (fresh KTX2 encodes) performed since creation. */
+    public long cacheMisses() {
+        return cacheMissCount.get();
+    }
+
+    /** Returns the number of currently active/queued background compilation tasks. */
+    public int pendingCount() {
+        return pendingCount.get();
+    }
+
+    /**
+     * Submits a batch of sprites for parallel asynchronous pre-encoding (or cache loading).
+     */
+    public List<CompletableFuture<CompiledTextureArtifact>> compileBatchAsync(List<SpriteCompileInput> inputs) {
+        Objects.requireNonNull(inputs, "inputs");
+        List<CompletableFuture<CompiledTextureArtifact>> futures = new ArrayList<>(inputs.size());
+        for (SpriteCompileInput input : inputs) {
+            futures.add(submitInternal(Objects.requireNonNull(input, "input"), false));
+        }
+        return futures;
+    }
+
+    /**
+     * Compiles a batch of sprites in parallel and waits for all results in input order.
+     */
+    public List<CompiledTextureArtifact> compileBatchAndWait(List<SpriteCompileInput> inputs) {
+        List<CompletableFuture<CompiledTextureArtifact>> futures = compileBatchAsync(inputs);
+        List<CompiledTextureArtifact> results = new ArrayList<>(futures.size());
+        for (CompletableFuture<CompiledTextureArtifact> future : futures) {
+            results.add(future.join());
+        }
+        return results;
+    }
+
+    /**
+     * Submits a single sprite for non-blocking progressive compilation. When complete, the artifact
+     * is pushed onto the frame-boundary drain queue retrievable via {@link #drainCompleted(int)}.
+     */
+    public CompletableFuture<CompiledTextureArtifact> submitProgressive(SpriteCompileInput input) {
+        return submitInternal(Objects.requireNonNull(input, "input"), true);
+    }
+
+    /**
+     * Drains up to {@code maxCount} completed progressive compilation artifacts without blocking,
+     * intended to be called at Stage-0 frame boundaries for atomic Tier B → Tier A handle swaps.
+     */
+    public List<CompiledTextureArtifact> drainCompleted(int maxCount) {
+        if (maxCount <= 0) {
+            return List.of();
+        }
+        List<CompiledTextureArtifact> drained = new ArrayList<>(Math.min(maxCount, 32));
+        for (int i = 0; i < maxCount; i++) {
+            CompiledTextureArtifact next = completedProgressiveQueue.poll();
+            if (next == null) {
+                break;
+            }
+            drained.add(next);
+        }
+        return drained;
+    }
+
+    private CompletableFuture<CompiledTextureArtifact> submitInternal(
+            SpriteCompileInput input,
+            boolean enqueueOnCompletion
+    ) {
+        ResolvedTextureRule rule = ruleResolver.resolve(
+                input.spriteKey(), input.width(), input.height(), input.isCutout(), input.profileHint());
+        String cacheKey = PackTextureDiskCache.computeCacheKey(
+                input.width(),
+                input.height(),
+                input.animFrames(),
+                input.isCutout(),
+                input.rawPixels(),
+                input.rawMcmeta(),
+                rule,
+                Ktx2TextureCodec.ENCODER_VERSION
+        );
+
+        CompletableFuture<CompiledTextureArtifact> future = inFlight.computeIfAbsent(cacheKey, _ -> {
+            pendingCount.incrementAndGet();
+            return CompletableFuture.supplyAsync(() -> compileOrLoad(input, rule, cacheKey), executor)
+                    .whenComplete((_, _) -> {
+                        inFlight.remove(cacheKey);
+                        pendingCount.decrementAndGet();
+                    });
+        });
+
+        if (enqueueOnCompletion) {
+            return future.thenApply(artifact -> {
+                completedProgressiveQueue.add(artifact);
+                return artifact;
+            });
+        }
+        return future;
+    }
+
+    private CompiledTextureArtifact compileOrLoad(
+            SpriteCompileInput input,
+            ResolvedTextureRule rule,
+            String cacheKey
+    ) {
+        Optional<PackTextureDiskCache.CachedEntry> cached = diskCache.read(cacheKey);
+        if (cached.isPresent()) {
+            cacheHitCount.incrementAndGet();
+            PackTextureDiskCache.CachedEntry entry = cached.get();
+            return new CompiledTextureArtifact(
+                    input.spriteKey(),
+                    cacheKey,
+                    entry.width(),
+                    entry.height(),
+                    entry.animFrames(),
+                    rule,
+                    entry.colorKtx2(),
+                    entry.alphaKtx2(),
+                    entry.macroMask(),
+                    true
+            );
+        }
+
+        cacheMissCount.incrementAndGet();
+        byte[] allPixels = input.rawPixels();
+        int frameBytes = input.width() * input.height() * 4;
+        List<MipChain> colorFrames = new ArrayList<>(input.animFrames());
+        List<MipChain> alphaFrames = input.isCutout() ? new ArrayList<>(input.animFrames()) : null;
+
+        for (int f = 0; f < input.animFrames(); f++) {
+            byte[] frameSlice = (input.animFrames() == 1)
+                    ? allPixels
+                    : Arrays.copyOfRange(allPixels, f * frameBytes, (f + 1) * frameBytes);
+            MipChain colorChain = CoveragePreservingMipGenerator.generateRgbaMips(
+                    input.width(), input.height(), frameSlice, input.isCutout(), rule.alphaCutoff());
+            colorFrames.add(colorChain);
+            if (alphaFrames != null) {
+                alphaFrames.add(CoveragePreservingMipGenerator.extractAlphaMipChain(colorChain));
+            }
+        }
+
+        byte[] colorKtx2 = Ktx2TextureCodec.encodeColorFrames(colorFrames, rule.colorProfile());
+        byte[] alphaKtx2 = (alphaFrames != null)
+                ? Ktx2TextureCodec.encodeAlphaFrames(alphaFrames, rule.alphaProfile())
+                : null;
+        BakedMacroMask macroMask = rule.macroBlockEnabled()
+                ? MacroBlockMaskBaker.bakeRgba(
+                        input.width(),
+                        input.height(),
+                        allPixels,
+                        input.animFrames(),
+                        rule.macroBlockCellSize(),
+                        rule.macroBlockMaxMipThreshold(),
+                        rule.alphaCutoff())
+                : null;
+
+        diskCache.write(
+                cacheKey,
+                new PackTextureDiskCache.CachedEntry(
+                        input.width(), input.height(), input.animFrames(), colorKtx2, alphaKtx2, macroMask));
+
+        return new CompiledTextureArtifact(
+                input.spriteKey(),
+                cacheKey,
+                input.width(),
+                input.height(),
+                input.animFrames(),
+                rule,
+                colorKtx2,
+                alphaKtx2,
+                macroMask,
+                false
+        );
+    }
+
+    @Override
+    public void close() {
+        executor.shutdownNow();
+    }
+}

@@ -1,0 +1,212 @@
+package dev.voxelc.texture.cache;
+
+import dev.voxelc.api.SpriteCompressionProfile;
+import dev.voxelc.texture.codec.Ktx2TextureCodec;
+import dev.voxelc.texture.codec.TextureTranscodeTarget;
+import dev.voxelc.texture.codec.TranscodedTexture;
+import dev.voxelc.texture.rule.ResolvedTextureRule;
+import dev.voxelc.texture.rule.TextureRuleConfig;
+import dev.voxelc.texture.rule.TextureRuleResolver;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.List;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/**
+ * Unit tests for {@link PackTextureDiskCache} and {@link AsyncTextureCompiler}:
+ * GPU-agnostic SHA-256 cache keying, batch pre-encoding, hot-reload incremental re-encoding,
+ * progressive on-demand non-blocking compilation, CRC32 + KTX2 header corruption self-healing,
+ * and launch-based orphan GC without fixed MiB byte quotas.
+ */
+class PackTextureDiskCacheAndCompilerTest {
+
+    @Test
+    void cacheKeyDependsOnRawBytesMcmetaEffectiveRuleAndEncoderVersionOnly() {
+        TextureRuleResolver resolver = new TextureRuleResolver(TextureRuleConfig.defaults());
+        ResolvedTextureRule rule = resolver.resolve("minecraft:block/oak_leaves", 64, 64, true);
+        byte[] rawA = makeSpriteRgba(64, 64, true, 1);
+        byte[] rawB = makeSpriteRgba(64, 64, true, 2);
+        byte[] mcmetaA = "{\"animation\":{\"frametime\":2}}".getBytes(StandardCharsets.UTF_8);
+        byte[] mcmetaB = "{\"animation\":{\"frametime\":4}}".getBytes(StandardCharsets.UTF_8);
+
+        String k1 = PackTextureDiskCache.computeCacheKey(64, 64, 1, true, rawA, mcmetaA, rule, Ktx2TextureCodec.ENCODER_VERSION);
+        String k1Repeat = PackTextureDiskCache.computeCacheKey(64, 64, 1, true, rawA, mcmetaA, rule, Ktx2TextureCodec.ENCODER_VERSION);
+        String kDiffRaw = PackTextureDiskCache.computeCacheKey(64, 64, 1, true, rawB, mcmetaA, rule, Ktx2TextureCodec.ENCODER_VERSION);
+        String kDiffMcmeta = PackTextureDiskCache.computeCacheKey(64, 64, 1, true, rawA, mcmetaB, rule, Ktx2TextureCodec.ENCODER_VERSION);
+        String kDiffVersion = PackTextureDiskCache.computeCacheKey(64, 64, 1, true, rawA, mcmetaA, rule, "ktx2-basisu-v2");
+        ResolvedTextureRule otherRule = new ResolvedTextureRule(
+                SpriteCompressionProfile.ETC1S, rule.alphaProfile(), true, 8, 1, 0.5f, null);
+        String kDiffRule = PackTextureDiskCache.computeCacheKey(64, 64, 1, true, rawA, mcmetaA, otherRule, Ktx2TextureCodec.ENCODER_VERSION);
+
+        assertEquals(64, k1.length(), "SHA-256 hex digest must be 64 chars");
+        assertEquals(k1, k1Repeat);
+        assertNotEquals(k1, kDiffRaw);
+        assertNotEquals(k1, kDiffMcmeta);
+        assertNotEquals(k1, kDiffVersion);
+        assertNotEquals(k1, kDiffRule);
+    }
+
+    @Test
+    void batchPreEncodePersistsAndHotReloadOnlyReencodesModifiedSprite(@TempDir Path tempDir) {
+        PackTextureDiskCache cache = new PackTextureDiskCache(tempDir, "vanilla_hd_pack");
+        TextureRuleResolver resolver = new TextureRuleResolver(TextureRuleConfig.defaults());
+
+        SpriteCompileInput stone = new SpriteCompileInput(
+                "minecraft:block/stone", 64, 64, 1, makeSpriteRgba(64, 64, false, 10), null, false, null);
+        SpriteCompileInput leaves = new SpriteCompileInput(
+                "minecraft:block/oak_leaves", 64, 64, 1, makeSpriteRgba(64, 64, true, 20), null, true, null);
+
+        // Cold startup batch pre-encode
+        try (AsyncTextureCompiler compiler = new AsyncTextureCompiler(cache, resolver, 2)) {
+            List<CompiledTextureArtifact> firstRun = compiler.compileBatchAndWait(List.of(stone, leaves));
+            assertEquals(2, firstRun.size());
+            assertFalse(firstRun.get(0).cacheHit());
+            assertFalse(firstRun.get(1).cacheHit());
+            assertNull(firstRun.get(0).alphaKtx2());
+            assertNull(firstRun.get(0).macroMask());
+            assertNotNull(firstRun.get(1).alphaKtx2());
+            assertNotNull(firstRun.get(1).macroMask());
+            assertEquals(0, compiler.cacheHits());
+            assertEquals(2, compiler.cacheMisses());
+
+            // Verify GPU-agnostic cached KTX2 transcodes cleanly to BOTH desktop BC7 and mobile ASTC
+            TranscodedTexture bc7 = Ktx2TextureCodec.transcode(firstRun.get(0).colorKtx2(), TextureTranscodeTarget.BC7_SRGB);
+            TranscodedTexture astc = Ktx2TextureCodec.transcode(firstRun.get(0).colorKtx2(), TextureTranscodeTarget.ASTC_4x4_SRGB);
+            assertEquals(7, bc7.mipLevels());
+            assertEquals(7, astc.mipLevels());
+        }
+
+        // Hot-reload: stone unchanged, leaves modified -> stone hits disk cache, only leaves re-encodes
+        SpriteCompileInput leavesUpdated = new SpriteCompileInput(
+                "minecraft:block/oak_leaves", 64, 64, 1, makeSpriteRgba(64, 64, true, 99), null, true, null);
+        try (AsyncTextureCompiler compiler = new AsyncTextureCompiler(cache, resolver, 2)) {
+            List<CompiledTextureArtifact> secondRun = compiler.compileBatchAndWait(List.of(stone, leavesUpdated));
+            assertTrue(secondRun.get(0).cacheHit(), "Unchanged stone must hit disk cache");
+            assertFalse(secondRun.get(1).cacheHit(), "Modified leaves must miss and re-encode");
+            assertEquals(1, compiler.cacheHits());
+            assertEquals(1, compiler.cacheMisses());
+        }
+    }
+
+    @Test
+    void progressiveOnDemandCompileQueuesCompletedArtifactsForFrameBoundaryDrain(@TempDir Path tempDir) throws Exception {
+        PackTextureDiskCache cache = new PackTextureDiskCache(tempDir, "progressive_pack");
+        TextureRuleResolver resolver = new TextureRuleResolver(TextureRuleConfig.defaults());
+        SpriteCompileInput grass = new SpriteCompileInput(
+                "minecraft:block/short_grass", 32, 32, 1, makeSpriteRgba(32, 32, true, 5), null, true, null);
+
+        try (AsyncTextureCompiler compiler = new AsyncTextureCompiler(cache, resolver, 2)) {
+            CompletableFuture<CompiledTextureArtifact> future = compiler.submitProgressive(grass);
+            CompiledTextureArtifact artifact = future.get(10, TimeUnit.SECONDS);
+            assertEquals("minecraft:block/short_grass", artifact.spriteKey());
+
+            List<CompiledTextureArtifact> drained = compiler.drainCompleted(16);
+            assertEquals(1, drained.size());
+            assertEquals(artifact.cacheKey(), drained.getFirst().cacheKey());
+            assertTrue(compiler.drainCompleted(16).isEmpty(), "Queue should be empty after drain");
+        }
+    }
+
+    @Test
+    void corruptedCacheEntryIsDiscardedAndSelfHealedOnRead(@TempDir Path tempDir) throws Exception {
+        PackTextureDiskCache cache = new PackTextureDiskCache(tempDir, "heal_pack");
+        TextureRuleResolver resolver = new TextureRuleResolver(TextureRuleConfig.defaults());
+        SpriteCompileInput sprite = new SpriteCompileInput(
+                "minecraft:block/cobblestone", 64, 64, 1, makeSpriteRgba(64, 64, false, 7), null, false, null);
+
+        String cacheKey;
+        try (AsyncTextureCompiler compiler = new AsyncTextureCompiler(cache, resolver, 1)) {
+            CompiledTextureArtifact first = compiler.compileBatchAndWait(List.of(sprite)).getFirst();
+            cacheKey = first.cacheKey();
+            assertFalse(first.cacheHit());
+        }
+
+        // Flip bytes inside cached file to simulate CRC32 / disk corruption
+        Path entryFile = cache.entryPath(cacheKey);
+        assertTrue(Files.isRegularFile(entryFile));
+        byte[] corrupted = Files.readAllBytes(entryFile);
+        corrupted[corrupted.length - 5] ^= 0x5A;
+        Files.write(entryFile, corrupted);
+
+        // Next compile must silently discard corrupted entry, re-encode, and heal disk file
+        try (AsyncTextureCompiler compiler = new AsyncTextureCompiler(cache, resolver, 1)) {
+            CompiledTextureArtifact healed = compiler.compileBatchAndWait(List.of(sprite)).getFirst();
+            assertFalse(healed.cacheHit(), "Corrupted cache entry must trigger re-encode");
+            assertTrue(Ktx2TextureCodec.hasValidKtx2Magic(healed.colorKtx2()));
+        }
+
+        // Subsequent compile must now hit the healed healthy cache entry
+        try (AsyncTextureCompiler compiler = new AsyncTextureCompiler(cache, resolver, 1)) {
+            CompiledTextureArtifact verified = compiler.compileBatchAndWait(List.of(sprite)).getFirst();
+            assertTrue(verified.cacheHit(), "Healed cache entry must hit cleanly on subsequent load");
+        }
+    }
+
+    @Test
+    void orphanGcPrunesEntriesUnreferencedAcrossLaunchesAndClearCacheWipesScope(@TempDir Path tempDir) {
+        TextureRuleResolver resolver = new TextureRuleResolver(TextureRuleConfig.defaults());
+        SpriteCompileInput activeSprite = new SpriteCompileInput(
+                "minecraft:block/dirt", 16, 16, 1, makeSpriteRgba(16, 16, false, 1), null, false, null);
+        SpriteCompileInput staleSprite = new SpriteCompileInput(
+                "minecraft:block/old_ore", 16, 16, 1, makeSpriteRgba(16, 16, false, 2), null, false, null);
+
+        // Launch 1: both sprites compiled and referenced
+        PackTextureDiskCache launch1 = new PackTextureDiskCache(tempDir, "gc_pack");
+        launch1.beginLaunch();
+        String activeKey;
+        String staleKey;
+        try (AsyncTextureCompiler compiler = new AsyncTextureCompiler(launch1, resolver, 1)) {
+            List<CompiledTextureArtifact> res = compiler.compileBatchAndWait(List.of(activeSprite, staleSprite));
+            activeKey = res.get(0).cacheKey();
+            staleKey = res.get(1).cacheKey();
+        }
+        assertEquals(0, launch1.pruneOrphans(2));
+
+        // Launch 2: only activeSprite used (age of staleSprite = 1 < 2 -> kept)
+        PackTextureDiskCache launch2 = new PackTextureDiskCache(tempDir, "gc_pack");
+        launch2.beginLaunch();
+        launch2.markUsed(activeKey);
+        assertEquals(0, launch2.pruneOrphans(2));
+        assertTrue(Files.isRegularFile(launch2.entryPath(staleKey)));
+
+        // Launch 3: only activeSprite used (age of staleSprite = 2 >= 2 -> pruned!)
+        PackTextureDiskCache launch3 = new PackTextureDiskCache(tempDir, "gc_pack");
+        launch3.beginLaunch();
+        launch3.markUsed(activeKey);
+        int pruned = launch3.pruneOrphans(2);
+        assertEquals(1, pruned);
+        assertTrue(Files.isRegularFile(launch3.entryPath(activeKey)), "Active sprite must survive GC");
+        assertFalse(Files.exists(launch3.entryPath(staleKey)), "Stale orphan sprite must be pruned");
+
+        // Explicit clearCache removes remaining entries
+        launch3.clearCache();
+        assertFalse(Files.exists(launch3.entryPath(activeKey)));
+    }
+
+    private static byte[] makeSpriteRgba(int w, int h, boolean cutout, int seed) {
+        byte[] rgba = new byte[w * h * 4];
+        for (int y = 0; y < h; y++) {
+            for (int x = 0; x < w; x++) {
+                int idx = (y * w + x) * 4;
+                boolean opaque = !cutout || ((x + y + seed) % 3 != 0);
+                rgba[idx] = (byte) ((x * 5 + seed * 13) & 0xFF);
+                rgba[idx + 1] = (byte) ((y * 7 + seed * 17) & 0xFF);
+                rgba[idx + 2] = (byte) (((x ^ y) + seed * 29) & 0xFF);
+                rgba[idx + 3] = (byte) (opaque ? 255 : 0);
+            }
+        }
+        return rgba;
+    }
+}

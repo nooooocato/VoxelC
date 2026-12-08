@@ -91,7 +91,7 @@ public final class AdaptiveParameterSolver {
     }
 
     /**
-     * Immutable solved parameter profile consumed by shader macro generation and {@code TerrainConfig}.
+     * Immutable solved parameter profile consumed by shader macro generation and {@code ConfigResolver}.
      *
      * @param architectureTier              classified GPU tier
      * @param tileWidth                     locked tile width (always 32)

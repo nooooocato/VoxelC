@@ -25,9 +25,11 @@ import dev.voxelc.api.host.HostGraphicsPort;
 import dev.voxelc.compiler.api.ShaderCompilerBackend;
 import dev.voxelc.compiler.cache.ShaderArtifactCache;
 import dev.voxelc.core.VoxelCCore;
+import dev.voxelc.core.config.VulkanCapabilityClamp;
 import dev.voxelc.core.hardware.AdaptiveParameterSolver;
 import dev.voxelc.core.hardware.BackendProfile;
 import dev.voxelc.core.hardware.CapabilityEvaluator;
+import dev.voxelc.core.layout.FrameUniformsLayout;
 import dev.voxelc.core.material.GpuTextureFormatNegotiator;
 import dev.voxelc.core.vulkan.runtime.VulkanHostGraphicsPort;
 import java.nio.file.Path;
@@ -44,8 +46,12 @@ import net.minecraft.client.renderer.state.level.CameraRenderState;
 import net.minecraft.client.renderer.state.level.LevelRenderState;
 import org.joml.Matrix4f;
 import org.joml.Vector4f;
+import org.lwjgl.system.MemoryStack;
+import org.lwjgl.vulkan.VK10;
 import org.lwjgl.vulkan.VkCommandBuffer;
 import org.lwjgl.vulkan.VkDevice;
+import org.lwjgl.vulkan.VkPhysicalDevice;
+import org.lwjgl.vulkan.VkPhysicalDeviceProperties;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -785,8 +791,8 @@ public final class ClientFramePipeline implements AutoCloseable {
         }
         lastCapabilityDecision = decision;
         controller.setBackendStatus(decision.status(), decision.reason());
-
         if (decision.isActive()) {
+            applyProbedHardwareLimits();
             LOGGER.info(
                     "VoxelC Vulkan backend ACTIVE (device=0x{}, sharedInt64Atomics={}, bindless={}, subgroupSizeControl={}).",
                     Long.toHexString(backendPort.deviceHandle()),
@@ -802,6 +808,29 @@ public final class ClientFramePipeline implements AutoCloseable {
                     backendPort.isBufferInt64AtomicsEnabled());
         }
         return decision;
+    }
+
+    private void applyProbedHardwareLimits() {
+        int maxAniso = 1;
+        if (backendPort.enabledFeatures().contains("samplerAnisotropy")) {
+            maxAniso = 16;
+            if (backendPort instanceof VulkanHostGraphicsPort vkPort) {
+                VkPhysicalDevice phys = vkPort.vkPhysicalDevice();
+                if (phys != null) {
+                    try (MemoryStack stack = MemoryStack.stackPush()) {
+                        VkPhysicalDeviceProperties props = VkPhysicalDeviceProperties.calloc(stack);
+                        VK10.vkGetPhysicalDeviceProperties(phys, props);
+                        maxAniso = Math.clamp((int) Math.floor(props.limits().maxSamplerAnisotropy()), 1, 16);
+                    }
+                }
+            }
+        }
+        controller.setHardwareLimits(new VulkanCapabilityClamp.HardwareLimits(
+                maxAniso,
+                FrameUniformsLayout.MAX_RESIDENT_SECTIONS,
+                FrameUniformsLayout.MAX_RASTER_QUADS,
+                ConfigKey.QUAD_ARENA_CAPACITY_SLOTS.maxBits(),
+                Runtime.getRuntime().availableProcessors()));
     }
 
     /** Pre-warms Slang shader compilation on client tick once Renderpearl's Vulkan device is active. */

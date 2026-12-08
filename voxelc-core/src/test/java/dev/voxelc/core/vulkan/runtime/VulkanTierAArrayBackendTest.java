@@ -1,5 +1,6 @@
 package dev.voxelc.core.vulkan.runtime;
 
+import dev.voxelc.core.material.BindlessTextureRegistry;
 import dev.voxelc.core.material.TierATextureArrayPoolManager;
 import org.junit.jupiter.api.Test;
 import org.lwjgl.vulkan.VK10;
@@ -211,6 +212,90 @@ final class VulkanTierAArrayBackendTest {
         assertEquals(List.of(p1.samplerHandle()), ops.destroyedSamplers);
 
         backend.close();
+    }
+
+    @Test
+    void deferredDescriptorPublishNeverBindsUndefinedImageBeforeBarriersAndCancelsOnRetire() {
+        FakeVulkanOps ops = new FakeVulkanOps();
+        VulkanTierAArrayBackend backend = new VulkanTierAArrayBackend(ops);
+        List<Long> publishedColorViews = new ArrayList<>();
+        BindlessTextureRegistry bindless = new BindlessTextureRegistry(new BindlessTextureRegistry.BindlessBackend() {
+            @Override
+            public void updateDescriptorSlot(int slot, long imageViewHandle, long samplerHandle) { }
+
+            @Override
+            public void updateColorArrayPool(int poolId, long imageViewHandle, long samplerHandle) {
+                publishedColorViews.add(imageViewHandle);
+                ops.eventTimeline.add("publish:color:" + poolId + ":" + imageViewHandle);
+            }
+
+            @Override
+            public void updateAlphaArrayPool(int poolId, long imageViewHandle, long samplerHandle) { }
+        });
+
+        TierATextureArrayPoolManager manager = new TierATextureArrayPoolManager(bindless, backend, 2, 8);
+        manager.setCurrentFrame(10L);
+
+        // Stage-0 offline allocation (activeCmd == null): descriptor MUST NOT be published while image is UNDEFINED!
+        var a1 = manager.allocateLayers(TierATextureArrayPoolManager.PoolKind.COLOR, 16, 16, VK10.VK_FORMAT_BC7_UNORM_BLOCK, 2);
+        var p1 = manager.poolHandle(TierATextureArrayPoolManager.PoolKind.COLOR, a1.poolId());
+        backend.enqueueLayerMipUpload(p1.imageHandle(), 0, 0, 16, 16, ByteBuffer.wrap(new byte[16]));
+        backend.enqueueLayerMipUpload(p1.imageHandle(), 1, 0, 16, 16, ByteBuffer.wrap(new byte[16]));
+        assertTrue(publishedColorViews.isEmpty(),
+                "Set 2 descriptor must NOT be updated before layout transition barriers are recorded");
+
+        // Flush on frame 10: uploads transition p1 to SHADER_READ_ONLY_OPTIMAL BEFORE Set 2 publish fires.
+        backend.flushPendingOperationsInternal("cmd-10", 10L);
+        assertEquals(List.of(p1.imageViewHandle()), publishedColorViews);
+        int lastUploadIdx = ops.eventTimeline.lastIndexOf("upload:" + p1.imageHandle() + ":1");
+        int publishP1Idx = ops.eventTimeline.indexOf("publish:color:0:" + p1.imageViewHandle());
+        assertTrue(lastUploadIdx >= 0 && publishP1Idx > lastUploadIdx,
+                "Descriptor publish must occur strictly AFTER upload barriers: " + ops.eventTimeline);
+
+        // Stage-0 offline growth (activeCmd == null): Set 2 MUST keep pointing to p1 until flush records copy+upload!
+        ops.eventTimeline.clear();
+        manager.setCurrentFrame(11L);
+        var a2 = manager.allocateLayers(TierATextureArrayPoolManager.PoolKind.COLOR, 16, 16, VK10.VK_FORMAT_BC7_UNORM_BLOCK, 2);
+        var p2 = manager.poolHandle(TierATextureArrayPoolManager.PoolKind.COLOR, a2.poolId());
+        backend.enqueueLayerMipUpload(p2.imageHandle(), 2, 0, 16, 16, ByteBuffer.wrap(new byte[16]));
+        assertEquals(1, publishedColorViews.size(),
+                "Set 2 must NOT swap to UNDEFINED grown pool p2 before active command buffer records copy barrier");
+
+        backend.flushPendingOperationsInternal("cmd-11", 11L);
+        assertEquals(List.of(p1.imageViewHandle(), p2.imageViewHandle()), publishedColorViews);
+        int copyIdx = ops.eventTimeline.indexOf("copy:" + p1.imageHandle() + "->" + p2.imageHandle());
+        int uploadP2Idx = ops.eventTimeline.indexOf("upload:" + p2.imageHandle() + ":2");
+        int publishP2Idx = ops.eventTimeline.indexOf("publish:color:0:" + p2.imageViewHandle());
+        assertTrue(copyIdx >= 0 && uploadP2Idx > copyIdx && publishP2Idx > uploadP2Idx,
+                "Grown pool Set 2 publish must run strictly AFTER copy + upload barriers: " + ops.eventTimeline);
+
+        // Old pool p1 must remain alive for Frame N-1 until 3-frame DeferredCloseQueue expires (frame 11 + 3 = 14).
+        backend.flushPendingOperationsInternal("cmd-13", 13L);
+        assertFalse(ops.destroyedImages.contains(p1.imageHandle()));
+        backend.flushPendingOperationsInternal("cmd-14", 14L);
+        assertTrue(ops.destroyedImages.contains(p1.imageHandle()));
+
+        // Retire before flush must cancel queued descriptor publish cleanly.
+        int publishCountBeforeReload = publishedColorViews.size();
+        manager.resetOnResourceReload(15L);
+        var a3 = manager.allocateLayers(TierATextureArrayPoolManager.PoolKind.COLOR, 32, 32, VK10.VK_FORMAT_BC7_UNORM_BLOCK, 1);
+        assertEquals(0, a3.poolId());
+        manager.resetOnResourceReload(16L);
+        backend.flushPendingOperationsInternal("cmd-16", 16L);
+        assertEquals(publishCountBeforeReload, publishedColorViews.size(),
+                "Retiring a pool before flush must cancel its deferred Set 2 descriptor publish");
+
+        backend.close();
+    }
+
+    @Test
+    void colorPoolsRequestMutableFormatBitWhileAlphaPoolsRemainNonMutable() {
+        int colorFlags = LiveTierAVulkanOps.imageCreateFlagsFor(TierATextureArrayPoolManager.PoolKind.COLOR);
+        int alphaFlags = LiveTierAVulkanOps.imageCreateFlagsFor(TierATextureArrayPoolManager.PoolKind.ALPHA);
+        assertTrue((colorFlags & VK10.VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT) != 0,
+                "COLOR pools must request VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT for Stage 3 dual UNORM/SRGB views");
+        assertEquals(0, alphaFlags & VK10.VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT,
+                "ALPHA pools must remain strictly non-mutable");
     }
 
     private record CopyRecord(Object cmdToken, long srcImage, long dstImage, int layerCount) {

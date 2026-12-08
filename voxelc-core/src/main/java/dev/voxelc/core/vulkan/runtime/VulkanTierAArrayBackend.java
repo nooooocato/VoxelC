@@ -11,6 +11,7 @@ import java.util.Deque;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Iterator;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -148,10 +149,17 @@ public final class VulkanTierAArrayBackend implements TierATextureArrayPoolManag
     private record PendingUploadOp(MipUploadRequest request) implements PendingOp {
     }
 
+    private record PoolSlotKey(TierATextureArrayPoolManager.PoolKind kind, int poolId) {
+    }
+
+    private record PendingDescriptorPublish(long imageHandle, Runnable publishAction) {
+    }
+
     private final VulkanOps ops;
     private final Map<Long, AllocatedArray> liveByImage = new HashMap<>();
     private final Map<Long, AllocatedArray> pendingCopySources = new HashMap<>();
     private final Deque<PendingOp> pendingOps = new ArrayDeque<>();
+    private final Map<PoolSlotKey, PendingDescriptorPublish> pendingDescriptorPublishes = new LinkedHashMap<>();
     private final DeferredCloseQueue<AutoCloseable> retiredResources = new DeferredCloseQueue<>(3);
     private Object activeCmd;
     private long activeFrameIndex;
@@ -225,6 +233,33 @@ public final class VulkanTierAArrayBackend implements TierATextureArrayPoolManag
                     }
                 }
             }
+        }
+
+        if (!pendingDescriptorPublishes.isEmpty()) {
+            List<PendingDescriptorPublish> toPublish = List.copyOf(pendingDescriptorPublishes.values());
+            pendingDescriptorPublishes.clear();
+            for (PendingDescriptorPublish pending : toPublish) {
+                pending.publishAction().run();
+            }
+        }
+    }
+
+    @Override
+    public synchronized void scheduleDescriptorPublish(
+            TierATextureArrayPoolManager.PoolKind kind,
+            int poolId,
+            TierATextureArrayPoolManager.PoolGpuHandle handle,
+            Runnable publishAction) {
+        ensureOpen();
+        Objects.requireNonNull(kind, "kind");
+        Objects.requireNonNull(handle, "handle");
+        Objects.requireNonNull(publishAction, "publishAction");
+        if (activeCmd != null && pendingOps.isEmpty()) {
+            publishAction.run();
+        } else {
+            pendingDescriptorPublishes.put(
+                    new PoolSlotKey(kind, poolId),
+                    new PendingDescriptorPublish(handle.imageHandle(), publishAction));
         }
     }
 
@@ -467,9 +502,10 @@ public final class VulkanTierAArrayBackend implements TierATextureArrayPoolManag
             }
         }
 
-        // Prune queued mip uploads targeting the retired pool or any cancelled copy source image.
+        // Prune queued mip uploads and deferred Set 2 descriptor updates targeting retired images.
         pendingOps.removeIf(op -> op instanceof PendingUploadOp upload
                 && cancelledImages.contains(upload.request().poolImageHandle()));
+        pendingDescriptorPublishes.values().removeIf(pending -> cancelledImages.contains(pending.imageHandle()));
     }
 
     private void retireAllocatedArray(AllocatedArray entry, long retireFrame) {
@@ -495,6 +531,7 @@ public final class VulkanTierAArrayBackend implements TierATextureArrayPoolManag
         closed = true;
         activeCmd = null;
         pendingOps.clear();
+        pendingDescriptorPublishes.clear();
         retiredResources.close();
         for (AllocatedArray pendingSrc : pendingCopySources.values()) {
             pendingSrc.destroy(ops);

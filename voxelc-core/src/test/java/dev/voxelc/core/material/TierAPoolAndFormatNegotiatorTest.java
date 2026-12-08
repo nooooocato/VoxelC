@@ -189,6 +189,64 @@ final class TierAPoolAndFormatNegotiatorTest {
     }
 
     @Test
+    void spillsPastTwoThousandFortyEightLayersAcrossPoolIdsAndRetiresAllSpilledPools() {
+        RecordingBindlessBackend bindlessBackend = new RecordingBindlessBackend();
+        BindlessTextureRegistry bindless = new BindlessTextureRegistry(bindlessBackend);
+        FakeTierABackend arrayBackend = new FakeTierABackend();
+        TierATextureArrayPoolManager manager = new TierATextureArrayPoolManager(bindless, arrayBackend);
+
+        // Fill poolId=0 to exactly 2,048 layers (32 x 64-layer spans).
+        for (int i = 0; i < 32; i++) {
+            TierATextureArrayPoolManager.LayerAllocation alloc = manager.allocateLayers(
+                    TierATextureArrayPoolManager.PoolKind.COLOR, 16, 16, VK10.VK_FORMAT_BC7_UNORM_BLOCK, 64);
+            assertEquals(0, alloc.poolId());
+            assertEquals(i * 64, alloc.baseLayer());
+        }
+        assertEquals(1, manager.poolCount(TierATextureArrayPoolManager.PoolKind.COLOR));
+
+        // 2,049th layer must spill seamlessly to poolId=1, baseLayer=0 instead of returning empty!
+        TierATextureArrayPoolManager.LayerAllocation spilled = manager.allocateLayers(
+                TierATextureArrayPoolManager.PoolKind.COLOR, 16, 16, VK10.VK_FORMAT_BC7_UNORM_BLOCK, 1);
+        assertEquals(1, spilled.poolId(), "Layer > 2,048 must spill to a new poolId");
+        assertEquals(0, spilled.baseLayer());
+        assertEquals(PackedTextureHandle.tierA(1, 0), spilled.textureHandle());
+        assertEquals(2, manager.poolCount(TierATextureArrayPoolManager.PoolKind.COLOR));
+
+        int retiredBefore = arrayBackend.retiredCount;
+        manager.resetOnResourceReload(50L);
+        assertEquals(0, manager.poolCount(TierATextureArrayPoolManager.PoolKind.COLOR));
+        assertEquals(retiredBefore + 2, arrayBackend.retiredCount,
+                "Resource reload must retire every spilled pool under the same PoolKey");
+    }
+
+    @Test
+    void failedAlphaRollbackAtHighWaterShrinksHighWaterLeavingZeroUndefinedHoles() {
+        RecordingBindlessBackend bindlessBackend = new RecordingBindlessBackend();
+        BindlessTextureRegistry bindless = new BindlessTextureRegistry(bindlessBackend);
+        FakeTierABackend arrayBackend = new FakeTierABackend();
+        TierATextureArrayPoolManager manager = new TierATextureArrayPoolManager(bindless, arrayBackend, 4, 64);
+
+        // Allocate layer 0 (uploaded), then allocate [1..3] and roll back before upload (failed companion alpha).
+        TierATextureArrayPoolManager.LayerAllocation first = manager.allocateLayers(
+                TierATextureArrayPoolManager.PoolKind.COLOR, 16, 16, VK10.VK_FORMAT_BC7_UNORM_BLOCK, 1);
+        TierATextureArrayPoolManager.LayerAllocation rolledBack = manager.allocateLayers(
+                TierATextureArrayPoolManager.PoolKind.COLOR, 16, 16, VK10.VK_FORMAT_BC7_UNORM_BLOCK, 3);
+        assertEquals(0, first.baseLayer());
+        assertEquals(1, rolledBack.baseLayer());
+
+        manager.releaseLayers(TierATextureArrayPoolManager.PoolKind.COLOR, rolledBack);
+
+        // Next 4-layer allocation triggers growth (capacity 4 -> 8): copyLayerCount MUST be 1 (only layer 0),
+        // proving rolled-back unuploaded layers [1..3] are never treated as SHADER_READ_ONLY_OPTIMAL < highWater!
+        TierATextureArrayPoolManager.LayerAllocation next = manager.allocateLayers(
+                TierATextureArrayPoolManager.PoolKind.COLOR, 16, 16, VK10.VK_FORMAT_BC7_UNORM_BLOCK, 4);
+        assertEquals(0, next.poolId());
+        assertEquals(1, next.baseLayer(), "Rolled-back tail must shrink highWaterLayer back to 1");
+        assertEquals(1, arrayBackend.lastCopyLayerCount,
+                "Growth copy must only copy initialized layers [0..1), leaving zero UNDEFINED holes");
+    }
+
+    @Test
     void setCurrentFrameIsSynchronizedConsistentWithSiblingMethods() throws NoSuchMethodException {
         int mods = TierATextureArrayPoolManager.class
                 .getMethod("setCurrentFrame", long.class)
@@ -200,6 +258,7 @@ final class TierAPoolAndFormatNegotiatorTest {
     private static final class FakeTierABackend implements TierATextureArrayPoolManager.TierAArrayBackend {
         private final AtomicLong nextHandle = new AtomicLong(0x10_000L);
         final List<Integer> growCalls = new ArrayList<>();
+        int lastCopyLayerCount = -1;
         int retiredCount;
 
         @Override
@@ -221,6 +280,7 @@ final class TierAPoolAndFormatNegotiatorTest {
                 int copyLayerCount,
                 long currentFrame) {
             growCalls.add(newLayerCapacity);
+            lastCopyLayerCount = copyLayerCount;
             retiredCount++;
             return new TierATextureArrayPoolManager.PoolGpuHandle(
                     nextHandle.getAndIncrement(),

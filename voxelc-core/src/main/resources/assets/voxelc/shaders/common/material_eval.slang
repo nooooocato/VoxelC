@@ -551,7 +551,7 @@ T sampleTieredGradCore<T, TTap : IColorChannelTap<T>>(
     var cA = TTap.tapA(poolId, g_ColorArrays, localUv, layerA, localDx, localDy, true);
     if (blend > 0.001)
     {
-        cA = TTap.blendTap(cA, TTap.tapA(poolId, g_ColorArrays, localUv, layerB, localDx, localDy, false), blend);
+        cA = TTap.blendTap(cA, TTap.tapA(poolId, g_ColorArrays, localUv, layerB, localDx, localDy, true), blend);
     }
     return cA;
 }
@@ -599,7 +599,7 @@ public float4 sampleTieredColorGradRect(
     {
         cA = lerp(
             cA,
-            g_ColorArrays[NonUniformResourceIndex(poolId)].SampleGrad(float3(localUv, float(layerB)), localDx, localDy),
+            sampleColorArrayGradUniform(g_ColorArrays, poolId, localUv, layerB, localDx, localDy),
             blend);
     }
     return cA;
@@ -692,8 +692,7 @@ public float4 sampleTieredColorLevel(
     var cA = sampleColorArrayLevelUniform(g_ColorArrays, poolId, localUv, layerA, level);
     if (blend > 0.001)
     {
-        let cB = g_ColorArrays[NonUniformResourceIndex(poolId)].SampleLevel(
-            float3(localUv, float(layerB)), level);
+        let cB = sampleColorArrayLevelUniform(g_ColorArrays, poolId, localUv, layerB, level);
         cA = lerp(cA, cB, blend);
     }
     return cA;
@@ -725,8 +724,7 @@ public float sampleTieredAlphaGrad(
         var aA = sampleAlphaArrayGradUniform(g_AlphaArrays, poolId, localUv, layerA, localDx, localDy);
         if (blend > 0.001)
         {
-            let aB = g_AlphaArrays[NonUniformResourceIndex(poolId)].SampleGrad(
-                float3(localUv, float(layerB)), localDx, localDy);
+            let aB = sampleAlphaArrayGradUniform(g_AlphaArrays, poolId, localUv, layerB, localDx, localDy);
             aA = lerp(aA, aB, blend);
         }
         return aA;
@@ -755,8 +753,7 @@ public float sampleTieredAlphaGrad(
     uint unusedLayerB;
     float unusedBlend;
     resolveTierALayers(fallbackHandle, animSlot, animFrames, poolId, layerA, unusedLayerB, unusedBlend);
-    return g_ColorArrays[NonUniformResourceIndex(poolId)].SampleGrad(
-        float3(localUv, float(layerA)), localDx, localDy).a;
+    return sampleColorArrayGradUniform(g_ColorArrays, poolId, localUv, layerA, localDx, localDy).a;
 }
 
 public float sampleTieredAlphaLevel(

@@ -586,6 +586,48 @@ class ArchitectureBoundaryGuardTest {
                 "Exhaustive table boundary violations:\n  " + String.join("\n  ", violations));
     }
 
+    @Test
+    void enforcePackShadersNeverImportCommonDirectly() throws IOException {
+        Path repoRoot = findRepoRoot();
+        Pattern commonImportPattern = Pattern.compile("(?<![A-Za-z0-9_$])import\\s+common\\.");
+        List<String> violations = new ArrayList<>();
+        int checkedPackFiles = 0;
+
+        for (String module : ALL_MODULES) {
+            for (String resRoot : List.of("src/main/resources", "src/client/resources", "src/test/resources")) {
+                Path packsDir = repoRoot.resolve(module).resolve(resRoot).resolve("assets/voxelc/shaders/packs");
+                if (!Files.isDirectory(packsDir)) {
+                    continue;
+                }
+                try (Stream<Path> walk = Files.walk(packsDir)) {
+                    for (Path file : walk.filter(Files::isRegularFile)
+                            .filter(p -> p.getFileName().toString().endsWith(".slang"))
+                            .toList()) {
+                        checkedPackFiles++;
+                        String stripped = stripCommentsAndLiterals(Files.readString(file));
+                        if (commonImportPattern.matcher(stripped).find()) {
+                            violations.add(toUnixRelative(repoRoot, file)
+                                    + " must import api.voxelc_api only (forbidden direct 'import common.*')");
+                        }
+                    }
+                }
+            }
+        }
+
+        // Also enforce that voxelc_api.slang never re-exports internal common.material_eval ([DEC-20261207-04]).
+        Path apiSlang = repoRoot.resolve(
+                "voxelc-core/src/main/resources/assets/voxelc/shaders/api/voxelc_api.slang");
+        String strippedApi = stripCommentsAndLiterals(Files.readString(apiSlang));
+        if (strippedApi.contains("common.material_eval")) {
+            violations.add("voxelc_api.slang must not export internal common.material_eval");
+        }
+
+        assertTrue(checkedPackFiles > 0,
+                "Expected at least one pack .slang fixture under assets/voxelc/shaders/packs/");
+        assertTrue(violations.isEmpty(),
+                "Shader pack import boundary violations:\n  " + String.join("\n  ", violations));
+    }
+
     static boolean containsPackagePrefix(String strippedSource, String packagePrefix) {
         int idx = strippedSource.indexOf(packagePrefix);
         while (idx >= 0) {

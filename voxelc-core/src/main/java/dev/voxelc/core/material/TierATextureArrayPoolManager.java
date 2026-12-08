@@ -79,6 +79,20 @@ public final class TierATextureArrayPoolManager {
 
         /** Retires a pool's GPU image for deferred destruction after the in-flight frame window. */
         void retirePool(PoolGpuHandle pool, long currentFrame);
+
+        /**
+         * Schedules a {@code Set 2} descriptor update for {@code (kind, poolId, handle)}.
+         * Live Vulkan backends defer publication until the active command buffer records the
+         * layout transition and copy/upload barriers so no in-flight frame samples an
+         * {@code VK_IMAGE_LAYOUT_UNDEFINED} view.
+         */
+        default void scheduleDescriptorPublish(
+                PoolKind kind,
+                int poolId,
+                PoolGpuHandle handle,
+                Runnable publishAction) {
+            publishAction.run();
+        }
     }
 
     private record FreeSpan(int start, int length) {
@@ -105,7 +119,7 @@ public final class TierATextureArrayPoolManager {
     private final int initialLayers;
     private final boolean autoScaleInitialLayers;
     private final int maxLayersPerPool;
-    private final Map<PoolKey, PoolState> poolsByKey = new HashMap<>();
+    private final Map<PoolKey, List<PoolState>> poolsByKey = new HashMap<>();
     private final EnumMap<PoolKind, List<PoolState>> poolsByKind = new EnumMap<>(PoolKind.class);
     private long currentFrameIndex;
 
@@ -193,7 +207,28 @@ public final class TierATextureArrayPoolManager {
             throw new IllegalArgumentException("layerCount must be in [1, " + maxLayersPerPool + "], got " + layerCount);
         }
         PoolKey key = new PoolKey(kind, width, height, vkFormat);
-        PoolState pool = poolsByKey.get(key);
+        List<PoolState> keyPools = poolsByKey.computeIfAbsent(key, _ -> new ArrayList<>());
+
+        // 1. Prefer reusing an existing contiguous free span inside any pool sharing this PoolKey.
+        for (PoolState candidate : keyPools) {
+            int reusedBase = tryAllocateFromFreeSpans(candidate, layerCount);
+            if (reusedBase >= 0) {
+                return Optional.of(new LayerAllocation(
+                        candidate.poolId, reusedBase, layerCount,
+                        PackedTextureHandle.tierA(candidate.poolId, reusedBase)));
+            }
+        }
+
+        // 2. Otherwise append to the first pool sharing this PoolKey that has headroom <= maxLayersPerPool.
+        PoolState pool = null;
+        for (PoolState candidate : keyPools) {
+            if (candidate.highWaterLayer + layerCount <= maxLayersPerPool) {
+                pool = candidate;
+                break;
+            }
+        }
+
+        // 3. Spill to a fresh poolId (0..63) when no existing pool exists or all reached maxLayersPerPool.
         if (pool == null) {
             List<PoolState> kindPools = poolsByKind.get(kind);
             if (kindPools.size() >= BindlessTextureRegistry.MAX_TIER_A_POOLS) {
@@ -206,34 +241,32 @@ public final class TierATextureArrayPoolManager {
             PoolGpuHandle handle = backend.createPool(key, mipLevels, targetCap);
             pool = new PoolState(poolId, key, mipLevels, handle);
             kindPools.add(pool);
-            poolsByKey.put(key, pool);
-            publishDescriptor(kind, poolId, handle);
+            keyPools.add(pool);
+            schedulePublishDescriptor(kind, poolId, handle);
         }
 
-        int baseLayer = tryAllocateFromFreeSpans(pool, layerCount);
-        if (baseLayer < 0) {
-            int required = pool.highWaterLayer + layerCount;
-            if (required > maxLayersPerPool) {
-                return Optional.empty();
+        int required = pool.highWaterLayer + layerCount;
+        if (required > pool.gpuHandle.layerCapacity()) {
+            int newCap = pool.gpuHandle.layerCapacity();
+            while (newCap < required) {
+                newCap = Math.min(maxLayersPerPool, Math.max(newCap * 2, required));
             }
-            if (required > pool.gpuHandle.layerCapacity()) {
-                int newCap = pool.gpuHandle.layerCapacity();
-                while (newCap < required) {
-                    newCap = Math.min(maxLayersPerPool, Math.max(newCap * 2, required));
-                }
-                PoolGpuHandle grown = backend.growAndCopyPool(
-                        pool.key, pool.gpuHandle, newCap, pool.highWaterLayer, currentFrameIndex);
-                pool.gpuHandle = grown;
-                publishDescriptor(kind, pool.poolId, grown);
-            }
-            baseLayer = pool.highWaterLayer;
-            pool.highWaterLayer += layerCount;
+            PoolGpuHandle grown = backend.growAndCopyPool(
+                    pool.key, pool.gpuHandle, newCap, pool.highWaterLayer, currentFrameIndex);
+            pool.gpuHandle = grown;
+            schedulePublishDescriptor(kind, pool.poolId, grown);
         }
+        int baseLayer = pool.highWaterLayer;
+        pool.highWaterLayer += layerCount;
         PackedTextureHandle handle = PackedTextureHandle.tierA(pool.poolId, baseLayer);
         return Optional.of(new LayerAllocation(pool.poolId, baseLayer, layerCount, handle));
     }
 
-    /** Releases a previously allocated contiguous layer span back into its pool's free list. */
+    /**
+     * Releases a previously allocated contiguous layer span back into its pool's free list,
+     * shrinking {@code highWaterLayer} whenever a released span sits at the top of the pool so
+     * rolled-back unuploaded allocations never leave {@code UNDEFINED} holes below {@code highWaterLayer}.
+     */
     public synchronized void releaseLayers(PoolKind kind, LayerAllocation allocation) {
         Objects.requireNonNull(kind, "kind");
         Objects.requireNonNull(allocation, "allocation");
@@ -244,6 +277,15 @@ public final class TierATextureArrayPoolManager {
         PoolState pool = kindPools.get(allocation.poolId());
         pool.freeSpans.add(new FreeSpan(allocation.baseLayer(), allocation.layerCount()));
         coalesceFreeSpans(pool.freeSpans);
+        while (!pool.freeSpans.isEmpty()) {
+            FreeSpan tail = pool.freeSpans.getLast();
+            if (tail.start() + tail.length() == pool.highWaterLayer) {
+                pool.highWaterLayer = tail.start();
+                pool.freeSpans.removeLast();
+            } else {
+                break;
+            }
+        }
     }
 
     /** Returns the active GPU handle for {@code (kind, poolId)}, or {@code null} if invalid. */
@@ -260,12 +302,19 @@ public final class TierATextureArrayPoolManager {
     /** Retires all active Tier A pools for deferred cleanup on resource-pack reload. */
     public synchronized void resetOnResourceReload(long frameIndex) {
         this.currentFrameIndex = Math.max(0L, frameIndex);
-        for (PoolState pool : poolsByKey.values()) {
+        for (PoolState pool : poolsByKind.get(PoolKind.COLOR)) {
+            backend.retirePool(pool.gpuHandle, this.currentFrameIndex);
+        }
+        for (PoolState pool : poolsByKind.get(PoolKind.ALPHA)) {
             backend.retirePool(pool.gpuHandle, this.currentFrameIndex);
         }
         poolsByKey.clear();
         poolsByKind.get(PoolKind.COLOR).clear();
         poolsByKind.get(PoolKind.ALPHA).clear();
+    }
+
+    private void schedulePublishDescriptor(PoolKind kind, int poolId, PoolGpuHandle handle) {
+        backend.scheduleDescriptorPublish(kind, poolId, handle, () -> publishDescriptor(kind, poolId, handle));
     }
 
     private void publishDescriptor(PoolKind kind, int poolId, PoolGpuHandle handle) {

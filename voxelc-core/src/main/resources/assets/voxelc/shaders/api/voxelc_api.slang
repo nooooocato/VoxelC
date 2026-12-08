@@ -21,7 +21,9 @@ __exported import common.bindless_bindings;
 //   Set 1: Pass-local push descriptors (0 hardcoded globals in this SDK!).
 //          Shader packs declare pass-local targets/buffers on Set 1 or Set 3.
 //   Set 2: Engine Vulkan 1.2 bindless texture arrays (imported via
-//          common.bindless_bindings: g_Textures[]=0, g_ColorArrays[]=1).
+//          common.bindless_bindings: g_Textures[]=0, g_ColorArrays[]=1, g_AlphaArrays[]=2).
+//          Note: Tier-A material sampling (common.material_eval) is engine-internal; public
+//          material access becomes available in Stage 3 via CanvasSurface / voxelcSampleMaterial.
 //   Set 3+: Reserved exclusively for external Shader Pack custom resources.
 //
 // Stability Guarantees:

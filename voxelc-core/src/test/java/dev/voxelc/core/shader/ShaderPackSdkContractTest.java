@@ -147,4 +147,39 @@ class ShaderPackSdkContractTest {
             }
         }
     }
+
+    @Test
+    void dummyPackFixtureImportingOnlyVoxelcApiCompilesCleanlyAndDocumentsAlphaArrays() throws Exception {
+        String fixturePath = "/assets/voxelc/shaders/packs/dummy_voxelc_api_only_pack.slang";
+        String fixtureSource;
+        try (var in = ShaderPackSdkContractTest.class.getResourceAsStream(fixturePath)) {
+            assertTrue(in != null, "Missing L1 pack compile fixture: " + fixturePath);
+            fixtureSource = new String(in.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
+        }
+        assertTrue(fixtureSource.contains("import api.voxelc_api;"),
+                "Fixture must import api.voxelc_api");
+        assertTrue(!fixtureSource.contains("import common."),
+                "Pack fixture must never import engine-internal common.* modules directly");
+
+        String apiHeader;
+        try (var in = ShaderPackSdkContractTest.class.getResourceAsStream("/assets/voxelc/shaders/api/voxelc_api.slang")) {
+            assertTrue(in != null);
+            apiHeader = new String(in.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
+        }
+        assertTrue(apiHeader.contains("g_AlphaArrays[]=2"),
+                "voxelc_api.slang header must document Set 2 g_AlphaArrays[]=2");
+        assertTrue(apiHeader.contains("CanvasSurface") && apiHeader.contains("voxelcSampleMaterial"),
+                "voxelc_api.slang header must note Stage 3 CanvasSurface / voxelcSampleMaterial Tier-A access");
+
+        try (ShaderCompilerBackend backend = SharedTestShaderCompiler.backend()) {
+            ShaderCompileOptions opts = ShaderCompileOptions.spirv15(
+                    Map.of(), BackendConfigGenerator.generateOverlay(BackendProfile.BASELINE_SSBO));
+            CompiledArtifact artifact = backend.compile(CompileRequest.inline(
+                    "dummy_voxelc_api_only_pack", fixtureSource, "packMain", ShaderStage.COMPUTE, opts));
+            SpirvTestAssertions.assertValidSpirv(artifact.bytecode());
+            ShaderReflection reflection = SpirvInspector.inspect(artifact.bytecode());
+            assertTrue(reflection.bindings().stream().noneMatch(b -> b.set() == 1 && !b.name().equals("g_VisBuffer")),
+                    "Unexpected Set 1 global bindings leaked from voxelc_api");
+        }
+    }
 }

@@ -41,12 +41,24 @@ final class LiveTierAVulkanOps implements VulkanTierAArrayBackend.VulkanOps {
         this.allocator = runtime.allocatorHandle();
     }
 
+    /**
+     * Returns Vulkan image creation flags for {@code kind}: {@code COLOR} pools request
+     * {@code VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT} to enable zero-copy dual {@code UNORM}/{@code SRGB}
+     * image views in Stage 3, while {@code ALPHA} pools remain strictly linear/non-mutable.
+     */
+    static int imageCreateFlagsFor(TierATextureArrayPoolManager.PoolKind kind) {
+        return kind == TierATextureArrayPoolManager.PoolKind.COLOR
+                ? VK10.VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT
+                : 0;
+    }
+
     @Override
     public VulkanTierAArrayBackend.ImageAndView createArrayImageAndView(
             TierATextureArrayPoolManager.PoolKey key, int mipLevels, int layerCapacity) {
         try (MemoryStack stack = MemoryStack.stackPush()) {
             VkImageCreateInfo imgInfo = VkImageCreateInfo.calloc(stack)
                     .sType(VK10.VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO)
+                    .flags(imageCreateFlagsFor(key.kind()))
                     .imageType(VK10.VK_IMAGE_TYPE_2D)
                     .format(key.vkFormat())
                     .extent(e -> e.width(key.width()).height(key.height()).depth(1))

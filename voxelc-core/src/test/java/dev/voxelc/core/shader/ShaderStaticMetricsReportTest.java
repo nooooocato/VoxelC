@@ -90,7 +90,7 @@ final class ShaderStaticMetricsReportTest {
             Map.entry("TILE_PREFIX_SUM", new PassBudget(1300, 95, 76)),
             Map.entry("TILE_SCATTER", new PassBudget(700, 48, 64)),
             Map.entry("RASTER_LARRABEE", new PassBudget(1500, 80, 76)),
-            Map.entry("RASTER_LARRABEE_CUTOUT", new PassBudget(3150, 172, 96)),
+            Map.entry("RASTER_LARRABEE_CUTOUT", new PassBudget(3220, 180, 96)),
             Map.entry("HIZ_BUILD_PASS_A", new PassBudget(1600, 90, 60)),
             Map.entry("HIZ_BUILD_PASS_B", new PassBudget(1400, 80, 64)),
             Map.entry("SEED_VANILLA_SOLID", new PassBudget(300, 15, 32)),

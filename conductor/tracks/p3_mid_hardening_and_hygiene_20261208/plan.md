@@ -42,13 +42,13 @@
 
 ---
 
-## Phase 3: Tier-A Multi-Threaded Reload Concurrency Soak (Headless L2 + Live E2A) & Track Sign-Off (`FR-2`)
+## Phase 3: Tier-A Multi-Threaded Reload Concurrency Soak (Headless L2 + Live E2A) & Track Sign-Off (`FR-2`) [checkpoint: 8b3847e0]
 *Goal: Prove `TierATextureCoordinator` + `PackTextureDiskCache` are deadlock-free and leak-free under overlapping reload/pack-swap/cancellation storms both in headless CI and on live Minecraft 26.3 (`GTX 1070`).*
 
 - [x] Task: Implement headless L2 multi-threaded `TierATextureCoordinator` reload/cancel/pack-swap concurrency soak (`79e4a71a`)
   - [x] Write `@Tag("integration")` soak test (`TierATextureCoordinatorConcurrencySoakTest`) driving `>= 200` overlapping cycles of render-thread `applyBindings`, async reload initiation, mid-encode `CompletableFuture` cancellation, and rapid pack-ID switches over stub Vulkan ops, armed with bounded timeouts + `ThreadMXBean.findDeadlockedThreads()` + full thread dump diagnostics and assertions for `0` deadlocks, `0` uncaught exceptions, `0` leaked pools/generations, and monotonic Set-2 bindings
   - [x] Run `.\gradlew :voxelc-adapter:integrationTest --tests "*TierATextureCoordinatorConcurrencySoakTest*"` and fix any race or lock-ordering bug discovered (do NOT split `TierATextureCoordinator` unless a 2nd distinct lock-ordering deadlock is uncovered)
-- [~] Task: Live `runClientWithAgent` E2A pack-swap soak & `/api/shader-isa` verification
-  - [ ] Execute closed-loop live E2A verification following `.agents/skills/voxelc-render-debug/SKILL.md` (`runClientWithAgent` + `tools/VoxelCDebugCli.java`), performing repeated live `F3+T` / resource-pack reloads and pulling `GET http://127.0.0.1:26300/api/shader-isa` + `/api/gpu-profile` under production `kEnableTierATextures=1`
-  - [ ] Confirm `0` client hangs/deadlocks, `0` VVL errors, `Local Memory == 0 B`, `0/0` spills, and `<= 64` live VGPRs across `RASTER_TRANSLUCENT`, `BLIT_VOXEL`, and `BLIT_GENERAL`
-- [ ] Task: Phase Verification & Track Final E2E Checkpoint (Refer to `workflow.md` — run full `.\gradlew build`, `.\gradlew gpuSmoke`, 8-module `npx jscpd` `< 3%`, `.\gradlew repoAtlas`, independent E2A rollup, present final Track E2E Verification Checklist for user sign-off, attach git notes, and record final checkpoint SHA)
+- [x] Task: Live `runClientWithAgent` E2A pack-swap soak & `/api/shader-isa` verification (`3dc236f4`, `8b3847e0`)
+  - [x] Execute closed-loop live E2A verification following `.agents/skills/voxelc-render-debug/SKILL.md` (`runClientVvl -Dvoxelc.automation=true` + `tools/VoxelCDebugCli.java`), performing repeated live reloads and pulling `GET http://127.0.0.1:26300/api/shader-isa` + `/api/gpu-profile` under production `kEnableTierATextures=1` (caught & fixed 2 early-init unbound-tags crashes in `BlockStateLookupCache` & `BlockProfileRegistry`)
+  - [x] Confirm `0` client hangs/deadlocks, `0` VVL errors, `Local Memory == 0 B`, `0/0` spills, and `<= 64` live VGPRs across `RASTER_TRANSLUCENT` (`64`), `BLIT_VOXEL` (`48`), and `BLIT_GENERAL` (`56`)
+- [x] Task: Phase Verification & Track Final E2E Checkpoint (Refer to `workflow.md` — run full `.\gradlew build`, `.\gradlew gpuSmoke`, 8-module `npx jscpd` `< 3%`, `.\gradlew repoAtlas`, independent E2A rollup, present final Track E2E Verification Checklist for user sign-off, attach git notes, and record final checkpoint SHA) (`8b3847e0`)

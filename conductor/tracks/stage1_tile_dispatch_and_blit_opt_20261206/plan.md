@@ -22,17 +22,17 @@
   - [x] 验证持不透明/半透明物品按 `F8` 各调试视图 `0` 屏外旧帧残影，且 1440p `HAND_SUBFRAME <= 0.06 ms` `3ff76a7`
 - [x] Task: Phase 2 Verification (`./gradlew build gpuSmoke`) `160034a`
 
-## Phase 3: `8x8` `TILE_CLASSIFY`、`swizzleQuad8x4` 与 `ID_DEBUG_VIEW_MODE = 6`（默认 `5 = SHADED`）
+## Phase 3: `8x8` `TILE_CLASSIFY`、`swizzleQuad8x4` 与 `ID_DEBUG_VIEW_MODE = 6`（默认 `5 = SHADED`） [checkpoint: 2f4d714]
 *Goal: 建立间接块分类与同图元免读短路，并以默认值为 `5 (DEBUG_MODE_SHADED)` 的特化常量将生产态 `RASTER_TRANSLUCENT` 压回 `<= 64` VGPR (`Occ >= 50.0%`)。*
 
 - [x] Task: 实现 `16B TileMeta`、`passes/tile_classify.slang` 与 `[numthreads(64,1,1)]` `swizzleQuad8x4(gtid)` `9747b5d`
 - [x] Task: 在 `SpecializationConstants.CONSTANT_IDS[]` 接入 `ID_DEBUG_VIEW_MODE = 6`（**默认值严锁 `5 = DEBUG_MODE_SHADED`**）+ `raster_translucent` 40-bit tie-break 寄存器缓存 `26f1ab3`
   - [x] 验证生产 `SHADED` 态 `RASTER_TRANSLUCENT <= 64` VGPR (`Occ >= 50.0%`) 且 `F8` 切换冷特化正常 `26f1ab3`
-- [~] Task: Phase 3 Verification (`./gradlew build gpuSmoke` + `ShaderStaticMetricsReportTest`)
+- [x] Task: Phase 3 Verification (`./gradlew build gpuSmoke` + `ShaderStaticMetricsReportTest`) `2f4d714`
 
 ## Phase 4: `BLIT_VOXEL` & `ENV_SKY_CLOUDS` 伪加速大扫除与 GTX 1070 实机签收
 *Goal: 扫清 `3×3` 求逆、`64×64` 变体乘法、128 步云 `%` 取模与近景冗余 `MUFU.RSQ`，完成全门禁真机签收。*
 
-- [ ] Task: 落地 `BLIT_VOXEL` 3-FMA 轴对齐求交（`|rayDir[axis]| >= 1e-6` + 常驻上传 `invCamRelViewProj` + `1u << lod`）、自适应光照 LOD、`material_eval` `32×32->64 mulhi` + PoT 移位 + `waveUniformVoxel` 外提，以及 `lighting_fog` `sphSq <= minStart^2` 早退
+- [~] Task: 落地 `BLIT_VOXEL` 3-FMA 轴对齐求交（`|rayDir[axis]| >= 1e-6` + 常驻上传 `invCamRelViewProj` + `1u << lod`）、自适应光照 LOD、`material_eval` `32×32->64 mulhi` + PoT 移位 + `waveUniformVoxel` 外提，以及 `lighting_fog` `sphSq <= minStart^2` 早退
 - [ ] Task: 改造 `sky_and_clouds.slang` 为 `invTexDim` FMA + `SkyAndCloudExtractor:361` 强制 `nearestRepeat` 采样器 + 移除常量 `sky.texSlots` 的 `NonUniformResourceIndex`
 - [ ] Task: 全 8 模块 `repoAtlas build gpuSmoke`、`ShaderStaticMetricsReportTest`、8 模块 `npx jscpd < 3%` 与 GTX 1070 `liveGpuCheck` + `F10` 终审签收

@@ -30,6 +30,7 @@ import java.nio.ByteBuffer;
 import java.nio.LongBuffer;
 import java.util.ArrayList;
 import java.util.EnumMap;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -83,7 +84,13 @@ public final class VulkanComputePipelineSet implements AutoCloseable {
 
     private final VkDevice device;
     private final Map<ComputePassId, PassPipeline> pipelines = new EnumMap<>(ComputePassId.class);
+    private final Map<Integer, PassPipeline> translucentDebugModeVariants = new HashMap<>();
+    private final SpecializationConstants baseSpecializationConstants;
+    private final boolean subgroupSizeControlEnabled;
+    private final int minSubgroupSize;
+    private final int maxSubgroupSize;
     private final long ownedSet0Layout;
+    private String translucentEntryPoint;
     private int publishedIsaPassCount;
     private boolean closed;
 
@@ -210,6 +217,10 @@ public final class VulkanComputePipelineSet implements AutoCloseable {
         SpecializationConstants resolvedSpec = specializationConstants != null
                 ? specializationConstants
                 : SpecializationConstants.DEFAULT;
+        this.baseSpecializationConstants = resolvedSpec;
+        this.subgroupSizeControlEnabled = subgroupSizeControlEnabled;
+        this.minSubgroupSize = minSubgroupSize;
+        this.maxSubgroupSize = maxSubgroupSize;
 
         long createdSet0 = set0GlobalLayout == 0L ? EngineGlobalDescriptorSet.createLayout(device) : 0L;
         this.ownedSet0Layout = createdSet0;
@@ -286,6 +297,49 @@ public final class VulkanComputePipelineSet implements AutoCloseable {
         return p;
     }
 
+    /**
+     * Returns the compiled {@link PassPipeline} for {@code passId} specialized for {@code effectiveShaderModeId}.
+     *
+     * <p>Zero-allocation O(1) fast-path for all production {@code SHADED (5)} frames and all passes other than
+     * {@link ComputePassId#RASTER_TRANSLUCENT}; lazily specializes and caches F8 debug-mode variants of
+     * {@code RASTER_TRANSLUCENT} directly from its existing {@code VkShaderModule} with zero Slang recompile.
+     */
+    public PassPipeline getForMode(ComputePassId passId, int effectiveShaderModeId) {
+        PassPipeline base = get(passId);
+        if (passId != ComputePassId.RASTER_TRANSLUCENT
+                || effectiveShaderModeId == baseSpecializationConstants.debugViewMode()
+                || translucentEntryPoint == null) {
+            return base;
+        }
+        synchronized (translucentDebugModeVariants) {
+            PassPipeline cached = translucentDebugModeVariants.get(effectiveShaderModeId);
+            if (cached != null) {
+                return cached;
+            }
+            SpecializationConstants modeSpec = baseSpecializationConstants.withDebugViewMode(effectiveShaderModeId);
+            long specializedPipeline = createComputePipeline(
+                    ComputePassId.RASTER_TRANSLUCENT,
+                    translucentEntryPoint,
+                    base.shaderModule(),
+                    base.pipelineLayout(),
+                    null,
+                    subgroupSizeControlEnabled,
+                    minSubgroupSize,
+                    maxSubgroupSize,
+                    VK10.VK_NULL_HANDLE,
+                    modeSpec,
+                    null);
+            PassPipeline variant = new PassPipeline(
+                    ComputePassId.RASTER_TRANSLUCENT,
+                    base.shaderModule(),
+                    base.descriptorSetLayout(),
+                    base.pipelineLayout(),
+                    specializedPipeline);
+            translucentDebugModeVariants.put(effectiveShaderModeId, variant);
+            return variant;
+        }
+    }
+
     private PassPipeline createPassPipeline(
             ComputePassId passId,
             byte[] spirv,
@@ -299,6 +353,9 @@ public final class VulkanComputePipelineSet implements AutoCloseable {
             List<PipelineExecutableReport> collectedIsaReports
     ) {
         String spirvEntryPoint = extractSpirvEntryPointName(spirv, passId.entryPoint());
+        if (passId == ComputePassId.RASTER_TRANSLUCENT) {
+            this.translucentEntryPoint = spirvEntryPoint;
+        }
         DescriptorPlan plan = passId.descriptorPlan();
         long shaderModule = 0L;
         long set1PushLayout = 0L;
@@ -451,16 +508,18 @@ public final class VulkanComputePipelineSet implements AutoCloseable {
                         "vkCreateComputePipelines failed for " + passId + " with VkResult " + err);
             }
             long pipeline = pPipeline.get(0);
-            try {
-                List<PipelineExecutableReport> passReports = PipelineExecutableInspector.captureReportsIfEnabled(
-                        device, passId, pipeline, spirv, isaExtSupported);
-                if (!passReports.isEmpty()) {
-                    collectedIsaReports.addAll(passReports);
-                    publishedIsaPassCount++;
+            if (collectedIsaReports != null && spirv != null) {
+                try {
+                    List<PipelineExecutableReport> passReports = PipelineExecutableInspector.captureReportsIfEnabled(
+                            device, passId, pipeline, spirv, isaExtSupported);
+                    if (!passReports.isEmpty()) {
+                        collectedIsaReports.addAll(passReports);
+                        publishedIsaPassCount++;
+                    }
+                } catch (RuntimeException ex) {
+                    VK10.vkDestroyPipeline(device, pipeline, null);
+                    throw ex;
                 }
-            } catch (RuntimeException ex) {
-                VK10.vkDestroyPipeline(device, pipeline, null);
-                throw ex;
             }
             return pipeline;
         }
@@ -642,6 +701,14 @@ public final class VulkanComputePipelineSet implements AutoCloseable {
             return;
         }
         closed = true;
+        synchronized (translucentDebugModeVariants) {
+            for (PassPipeline v : translucentDebugModeVariants.values()) {
+                if (v.pipeline() != 0L) {
+                    VK10.vkDestroyPipeline(device, v.pipeline(), null);
+                }
+            }
+            translucentDebugModeVariants.clear();
+        }
         for (PassPipeline p : pipelines.values()) {
             if (p.pipeline() != 0L) {
                 VK10.vkDestroyPipeline(device, p.pipeline(), null);

@@ -64,7 +64,8 @@ class ComputePipelineCompilePlanTest {
                 "kEnableTileLights", "0",
                 "kEnableDiagCounters", "0",
                 "kEnableTierATextures", "0",
-                "kEnableStaticBindless", "0"), apiConfig.specConstants());
+                "kEnableStaticBindless", "0",
+                "kDebugViewMode", "5"), apiConfig.specConstants());
 
         ComputePipelineCompilePlan diagPlan = plan.withDiagCounters(true);
         assertNotSame(plan, diagPlan);

@@ -134,6 +134,9 @@ public const uint kEnableDiagCounters = ENABLE_DIAG_COUNTERS;
 public const uint kEnableTierATextures = ENABLE_TIER_A_TEXTURES;
 [[vk::constant_id(5)]]
 public const uint kEnableStaticBindless = ENABLE_STATIC_BINDLESS;
+// Default strictly 5 (DEBUG_MODE_SHADED), NEVER 0 (OFF), so production pipelines DCE debug branches.
+[[vk::constant_id(6)]]
+public const uint kDebugViewMode = 5u;
 public static const uint kUseSectionBasisProjection =
     (USE_SECTION_BASIS_PROJECTION != 0) ? 1u : 0u;
 

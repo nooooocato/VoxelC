@@ -36,6 +36,7 @@ public final class VulkanFrameExecutor {
             ViewportResourceSet vr,
             ComputeOutputTarget target,
             long activeVisBuffer,
+            int effectiveShaderModeId,
             long frameUniformsBuffer,
             long shadingUniformsBuffer,
             long dynBuf,
@@ -98,9 +99,11 @@ public final class VulkanFrameExecutor {
         boolean hasVanillaSolidSeed = req.mode().isShaded()
                 && vanillaSeed.isActive()
                 && req.pipelines().get(ComputePassId.SEED_VANILLA_SOLID) != null;
+        int effectiveShaderModeId = req.frameUniformsBytes().getInt(
+                req.frameUniformsBytes().position() + FrameUniformsLayout.OFFSET_BIN_AND_DEBUG + 4);
         long worldVisBuf = vr.worldVisBuffer(runtime.activeFrameIndex()).buffer();
         FrameRecordContext ctx = buildContext(
-                req.cmd(), req.pipelines(), runtime, vr, target, worldVisBuf,
+                req.cmd(), req.pipelines(), runtime, vr, target, worldVisBuf, effectiveShaderModeId,
                 runtime.activeFrameUniforms().buffer(),
                 runtime.activeShadingUniforms().buffer(),
                 req.dynamicQuadsBuffer() != 0L ? req.dynamicQuadsBuffer()
@@ -142,9 +145,11 @@ public final class VulkanFrameExecutor {
         HandTileRoi resolvedRoi = req.handTileRoi() != null
                 ? req.handTileRoi().clampToViewport(vr.sizing().width(), vr.sizing().height())
                 : HandTileRoi.fullScreen(vr.sizing().width(), vr.sizing().height());
+        int effectiveShaderModeId = req.handFrameUniformsBytes().getInt(
+                req.handFrameUniformsBytes().position() + FrameUniformsLayout.OFFSET_BIN_AND_DEBUG + 4);
         long handVisBuf = vr.handVisBuffer(runtime.activeFrameIndex()).buffer();
         FrameRecordContext ctx = buildContext(
-                req.cmd(), req.pipelines(), runtime, vr, req.outputTarget(), handVisBuf,
+                req.cmd(), req.pipelines(), runtime, vr, req.outputTarget(), handVisBuf, effectiveShaderModeId,
                 runtime.activeHandFrameUniforms().buffer(),
                 runtime.activeHandShadingUniforms().buffer(),
                 req.dynamicQuadsBuffer(),
@@ -219,7 +224,8 @@ public final class VulkanFrameExecutor {
 
     private static FrameRecordContext buildContext(
             VkCommandBuffer cmd, VulkanComputePipelineSet pipelines, VmaVulkanRuntime runtime,
-            ViewportResourceSet vr, ComputeOutputTarget target, long activeVisBuffer, long frameBuf, long shadingBuf,
+            ViewportResourceSet vr, ComputeOutputTarget target, long activeVisBuffer, int effectiveShaderModeId,
+            long frameBuf, long shadingBuf,
             long dynBuf, FrameDispatchRequest.ExternalTextures textures,
             FrameDispatchRequest.VanillaSolidSeedInput vanillaSeed, PassTimestampSink tsSink
     ) {
@@ -239,7 +245,7 @@ public final class VulkanFrameExecutor {
         long vsDepth = vanillaSeed.depthView() != 0L ? vanillaSeed.depthView() : fallbackTex.fullView();
         long vsSmp = vanillaSeed.sampler() != 0L ? vanillaSeed.sampler() : fallbackTex.sampler();
         return new FrameRecordContext(
-                cmd, pipelines, runtime, vr, target, activeVisBuffer, frameBuf, shadingBuf,
+                cmd, pipelines, runtime, vr, target, activeVisBuffer, effectiveShaderModeId, frameBuf, shadingBuf,
                 dynBuf, atlasView, atlasSmp, lmView, lmSmp,
                 textures.bindlessDescriptorSet(), vsColor, vsDepth, vsSmp, tsSink);
     }

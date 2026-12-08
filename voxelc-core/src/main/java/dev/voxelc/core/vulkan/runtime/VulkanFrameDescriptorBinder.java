@@ -32,7 +32,11 @@ final class VulkanFrameDescriptorBinder {
             }
         }
         long bindlessSet = plan.usesBindless() ? ctx.bindlessDescriptorSet() : 0L;
-        PushDescriptorWriter.pushDescriptors(ctx.cmd(), ctx.pipelines().get(passId), scratch, bindlessSet);
+        PushDescriptorWriter.pushDescriptors(
+                ctx.cmd(),
+                ctx.pipelines().getForMode(passId, ctx.effectiveShaderModeId()),
+                scratch,
+                bindlessSet);
     }
 
     static boolean isKnownDescriptorBinding(DescriptorPlan.DescriptorBinding binding) {

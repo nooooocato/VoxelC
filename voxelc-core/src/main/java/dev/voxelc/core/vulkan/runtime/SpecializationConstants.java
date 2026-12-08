@@ -1,5 +1,6 @@
 package dev.voxelc.core.vulkan.runtime;
 
+import dev.voxelc.api.DebugViewMode;
 import dev.voxelc.api.HardwareSnapshot;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
@@ -23,7 +24,8 @@ public record SpecializationConstants(
         boolean enableTileLights,
         boolean enableDiagCounters,
         boolean enableTierATextures,
-        boolean enableStaticBindless
+        boolean enableStaticBindless,
+        int debugViewMode
 ) {
 
     /** {@code [[vk::constant_id(0)]]} for {@code kHeavyTileChunkQuads}. */
@@ -38,6 +40,10 @@ public record SpecializationConstants(
     public static final int ID_ENABLE_TIER_A_TEXTURES = 4;
     /** {@code [[vk::constant_id(5)]]} for {@code kEnableStaticBindless}. */
     public static final int ID_ENABLE_STATIC_BINDLESS = 5;
+    /** {@code [[vk::constant_id(6)]]} for {@code kDebugViewMode} (default strictly {@code 5 = DEBUG_MODE_SHADED}). */
+    public static final int ID_DEBUG_VIEW_MODE = 6;
+    /** Production default for {@link #ID_DEBUG_VIEW_MODE} ({@code 5 = DEBUG_MODE_SHADED}, never {@code 0 = OFF}). */
+    public static final int DEFAULT_DEBUG_VIEW_MODE = DebugViewMode.SHADED.shaderModeId();
 
     private static final int[] CONSTANT_IDS = {
             ID_HEAVY_TILE_CHUNK_QUADS,
@@ -45,7 +51,8 @@ public record SpecializationConstants(
             ID_ENABLE_TILE_LIGHTS,
             ID_ENABLE_DIAG_COUNTERS,
             ID_ENABLE_TIER_A_TEXTURES,
-            ID_ENABLE_STATIC_BINDLESS
+            ID_ENABLE_STATIC_BINDLESS,
+            ID_DEBUG_VIEW_MODE
     };
 
     private static final String[] METADATA_NAMES = {
@@ -54,7 +61,8 @@ public record SpecializationConstants(
             "kEnableTileLights",
             "kEnableDiagCounters",
             "kEnableTierATextures",
-            "kEnableStaticBindless"
+            "kEnableStaticBindless",
+            "kDebugViewMode"
     };
 
     /** Returns a defensive copy of the explicit {@code [[vk::constant_id(N)]]} ID table. */
@@ -64,12 +72,33 @@ public record SpecializationConstants(
 
     /** Default specialization constants matching {@code common/config.slang} defaults. */
     public static final SpecializationConstants DEFAULT =
-            new SpecializationConstants(256, true, false, false, false, false);
+            new SpecializationConstants(256, true, false, false, false, false, DEFAULT_DEBUG_VIEW_MODE);
 
     public SpecializationConstants {
         if (heavyTileChunkQuads <= 0) {
             throw new IllegalArgumentException("heavyTileChunkQuads must be > 0");
         }
+        if (debugViewMode < 0) {
+            throw new IllegalArgumentException("debugViewMode must be >= 0");
+        }
+    }
+
+    /** Backward-compatible 6-argument constructor defaulting {@code debugViewMode} to {@code 5 = SHADED}. */
+    public SpecializationConstants(
+            int heavyTileChunkQuads,
+            boolean enableCutoutAlphaMask,
+            boolean enableTileLights,
+            boolean enableDiagCounters,
+            boolean enableTierATextures,
+            boolean enableStaticBindless
+    ) {
+        this(heavyTileChunkQuads, enableCutoutAlphaMask, enableTileLights, enableDiagCounters,
+                enableTierATextures, enableStaticBindless, DEFAULT_DEBUG_VIEW_MODE);
+    }
+
+    /** Returns a copy with {@code debugViewMode} updated for on-demand F8 debug specialization. */
+    public SpecializationConstants withDebugViewMode(int modeId) {
+        return modeId == this.debugViewMode ? this : toBuilder().debugViewMode(modeId).build();
     }
 
     /** Creates a fluent builder initialized with {@link #DEFAULT} values. */
@@ -98,6 +127,7 @@ public record SpecializationConstants(
         private boolean enableDiagCounters;
         private boolean enableTierATextures;
         private boolean enableStaticBindless;
+        private int debugViewMode;
 
         private Builder(SpecializationConstants base) {
             this.heavyTileChunkQuads = base.heavyTileChunkQuads;
@@ -106,6 +136,7 @@ public record SpecializationConstants(
             this.enableDiagCounters = base.enableDiagCounters;
             this.enableTierATextures = base.enableTierATextures;
             this.enableStaticBindless = base.enableStaticBindless;
+            this.debugViewMode = base.debugViewMode;
         }
 
         public Builder heavyTileChunkQuads(int value) {
@@ -138,6 +169,11 @@ public record SpecializationConstants(
             return this;
         }
 
+        public Builder debugViewMode(int value) {
+            this.debugViewMode = value;
+            return this;
+        }
+
         public SpecializationConstants build() {
             return new SpecializationConstants(
                     heavyTileChunkQuads,
@@ -145,7 +181,8 @@ public record SpecializationConstants(
                     enableTileLights,
                     enableDiagCounters,
                     enableTierATextures,
-                    enableStaticBindless);
+                    enableStaticBindless,
+                    debugViewMode);
         }
     }
 
@@ -156,7 +193,8 @@ public record SpecializationConstants(
                 enableTileLights ? 1 : 0,
                 enableDiagCounters ? 1 : 0,
                 enableTierATextures ? 1 : 0,
-                enableStaticBindless ? 1 : 0
+                enableStaticBindless ? 1 : 0,
+                debugViewMode
         };
     }
 

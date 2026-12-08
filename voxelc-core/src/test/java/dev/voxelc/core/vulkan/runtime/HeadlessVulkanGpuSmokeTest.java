@@ -314,6 +314,14 @@ final class HeadlessVulkanGpuSmokeTest {
                                     "HIZ_BUILD_PASS_A live VGPRs must be <= 40 on Pascal sm_61, got " + m.vgprs());
                         }
                     }
+                    if ("RASTER_TRANSLUCENT".equals(m.passName())
+                            && archProfile == GpuOccupancyModel.ArchProfile.PASCAL_SM61) {
+                        assertTrue(m.vgprs() <= 64,
+                                "Production SHADED RASTER_TRANSLUCENT live VGPRs must be <= 64 on Pascal sm_61, got " + m.vgprs());
+                        assertTrue(occ.occupancyPct() >= 50.0,
+                                "Production SHADED RASTER_TRANSLUCENT live occupancy must be >= 50.0% on Pascal sm_61, got "
+                                        + occ.formatCompact());
+                    }
                     assertFalse(m.hasSgprHardViolation(archProfile),
                             "Driver SGPR hard cap violation for " + m.passName() + ": sgprs=" + m.sgprs());
                     decodedIsa.add(new IsaRow(m, occ));
@@ -328,6 +336,18 @@ final class HeadlessVulkanGpuSmokeTest {
                 verifyDiagIsaSet(device, baselineDiagSpirvByPass, bindless.descriptorSetLayout(), gpu,
                         archProfile, baselineDiagPlan, isaReports, "BaselineDiag(BASELINE_SSBO)");
             }
+
+            // Verify on-demand F8 cold specialization for RASTER_TRANSLUCENT (WIREFRAME != SHADED) + cache hit
+            VulkanComputePipelineSet.PassPipeline shadedTrans =
+                    pipelineSet.getForMode(ComputePassId.RASTER_TRANSLUCENT, DebugViewMode.SHADED.shaderModeId());
+            assertEquals(pipelineSet.get(ComputePassId.RASTER_TRANSLUCENT), shadedTrans);
+            VulkanComputePipelineSet.PassPipeline wireTrans =
+                    pipelineSet.getForMode(ComputePassId.RASTER_TRANSLUCENT, DebugViewMode.WIREFRAME.shaderModeId());
+            assertNotEquals(shadedTrans.pipeline(), wireTrans.pipeline(),
+                    "On-demand F8 cold specialization must build a distinct VkPipeline for WIREFRAME");
+            assertEquals(wireTrans,
+                    pipelineSet.getForMode(ComputePassId.RASTER_TRANSLUCENT, DebugViewMode.WIREFRAME.shaderModeId()),
+                    "Repeat F8 debug lookup must hit cached specialized pipeline");
 
             runtime = new VmaVulkanRuntime(device);
             String submitStatus;

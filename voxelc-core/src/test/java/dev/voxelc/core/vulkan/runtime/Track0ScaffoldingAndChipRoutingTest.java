@@ -150,7 +150,8 @@ final class Track0ScaffoldingAndChipRoutingTest {
                 SpecializationConstants.ID_ENABLE_TILE_LIGHTS,
                 SpecializationConstants.ID_ENABLE_DIAG_COUNTERS,
                 SpecializationConstants.ID_ENABLE_TIER_A_TEXTURES,
-                SpecializationConstants.ID_ENABLE_STATIC_BINDLESS
+                SpecializationConstants.ID_ENABLE_STATIC_BINDLESS,
+                SpecializationConstants.ID_DEBUG_VIEW_MODE
         }, ids);
 
         try (MemoryStack stack = MemoryStack.stackPush()) {

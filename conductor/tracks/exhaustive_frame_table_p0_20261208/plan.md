@@ -37,3 +37,6 @@
   - [x] Write failing unit & integration tests covering `GpuPassId.TILE_CLASSIFY` (ordinal 20) + `HIZ_BUILD_PASS_A` + `HAND_FAST_*` retirement, cross-ClassLoader & JSON `HardwareSnapshot.hasPackedDp4a` preservation, `VoxelCBytecodeProbeTransformer` live method/package targets, `LdsWrites` HUD/UI labeling, and `LiveGpuCheck` strict `0 B` local-memory fallback
   - [x] Implement fixes across `voxelc-api`, `voxelc-core`, `voxelc-adapter`, `voxelc-agent` (Java + Web Inspector JS), `voxelc_api.slang`, and `tools/LiveGpuCheck.java`, then re-run full 5-tier quality gates
 - [x] Task: Phase 3 Verification & Checkpoint (Refer to `workflow.md`)
+
+## Phase: Review Fixes
+- [x] Task: Apply review suggestions c4d27d1

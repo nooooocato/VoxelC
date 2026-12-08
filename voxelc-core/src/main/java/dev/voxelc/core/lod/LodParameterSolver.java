@@ -1,0 +1,88 @@
+package dev.voxelc.core.lod;
+
+import dev.voxelc.api.ConfigKey;
+import dev.voxelc.api.ConfigTable;
+import dev.voxelc.core.layout.FrameUniformsLayout;
+
+/**
+ * Stateless, zero-allocation 3-domain optical LOD solver coupling texture mipmap sampling,
+ * Stream-1 Micro-LOD, and Clipmap Voxel LOD ({@code 0..5}) to screen-space focal pixels
+ * {@code f_y = 0.5 * H * |P_11|} and master perceptual error {@code quality.errorPx}.
+ */
+public final class LodParameterSolver {
+
+    /** Reference screen-space focal length in pixels (1440p at 70 deg vertical FOV: 0.5 * 1440 / tan(35 deg)). */
+    public static final float REFERENCE_FOCAL_PX = 1028.3f;
+    /** Reference perceptual error threshold in pixels matching {@link ConfigKey#QUALITY_ERROR_PX} default. */
+    public static final float REFERENCE_ERROR_PX = 1.5f;
+    /** Number of Clipmap Voxel LOD cascades ({@code LOD 0..5}). */
+    public static final int CLIPMAP_CASCADE_COUNT = 6;
+
+    private LodParameterSolver() { }
+
+    /** Computes screen-space vertical focal length in pixels ({@code 0.5 * H * |P_11|}). */
+    public static float focalPixelsY(int viewportHeight, float absProjM11) {
+        if (viewportHeight <= 0 || !Float.isFinite(absProjM11) || Math.abs(absProjM11) <= 1e-4f) {
+            return REFERENCE_FOCAL_PX;
+        }
+        return 0.5f * viewportHeight * Math.abs(absProjM11);
+    }
+
+    /** Recovers {@code |P_11|} from {@link FrameUniformsLayout#computeLodFocalGain(float)}. */
+    public static float absProjM11FromFocalGain(float lodFocalGain) {
+        if (!Float.isFinite(lodFocalGain) || lodFocalGain <= 0.0f) {
+            return FrameUniformsLayout.REFERENCE_FOCAL_P11;
+        }
+        return lodFocalGain * FrameUniformsLayout.REFERENCE_FOCAL_P11;
+    }
+
+    /**
+     * Computes normalized Micro-LOD distance gain {@code (f_y / 1028.3) / (epsNorm * k_micro)}
+     * written into {@code FrameUniforms.tuningParams.z} during P3 (equals {@code 1.0} at default 1440p 70 deg).
+     */
+    public static float solveMicroLodGain(ConfigTable config, int viewportHeight, float absProjM11) {
+        float fy = focalPixelsY(viewportHeight, absProjM11);
+        float epsNorm = Math.max(0.25f, config.getFloat(ConfigKey.QUALITY_ERROR_PX)) / REFERENCE_ERROR_PX;
+        float kMicro = Math.max(0.25f, config.getFloat(ConfigKey.MICRO_LOD_SCALE));
+        float gain = (fy / REFERENCE_FOCAL_PX) / (epsNorm * kMicro);
+        return Math.clamp(gain, FrameUniformsLayout.MIN_LOD_FOCAL_GAIN, FrameUniformsLayout.MAX_LOD_FOCAL_GAIN);
+    }
+
+    /** Returns clamped Tier A {@code VkSamplerCreateInfo.mipLodBias} from {@code config}. */
+    public static float solveSamplerMipLodBias(ConfigTable config) {
+        return Math.clamp(config.getFloat(ConfigKey.SAMPLER_MIP_LOD_BIAS), -2.0f, 2.0f);
+    }
+
+    /** Returns clamped Tier A {@code VkSamplerCreateInfo.maxAnisotropy} ({@code 1..16}) from {@code config}. */
+    public static int solveSamplerMaxAnisotropy(ConfigTable config) {
+        return Math.clamp(config.getInt(ConfigKey.SAMPLER_MAX_ANISOTROPY), 1, 16);
+    }
+
+    /**
+     * Populates caller-owned {@code outRadii6} ({@code length >= 6}) with Clipmap ring outer radii
+     * in blocks: {@code R_L = clamp((f_y * 2^(L-1)) / (eps_px * k_macro), R_{L-1} + 32 * 2^(L-1), R_max)}.
+     */
+    public static void solveClipmapRingRadiiBlocks(
+            ConfigTable config, int viewportHeight, float absProjM11, float[] outRadii6) {
+        if (outRadii6 == null || outRadii6.length < CLIPMAP_CASCADE_COUNT) {
+            throw new IllegalArgumentException("outRadii6 must have length >= " + CLIPMAP_CASCADE_COUNT);
+        }
+        float fy = focalPixelsY(viewportHeight, absProjM11);
+        float epsPx = Math.max(0.25f, config.getFloat(ConfigKey.QUALITY_ERROR_PX));
+        float kMacro = Math.max(0.25f, config.getFloat(ConfigKey.CLIPMAP_LOD_SCALE));
+        float rMax = Math.max(32.0f, config.getInt(ConfigKey.MAX_FRUSTUM_DISTANCE) * 16.0f);
+        int maxLod = Math.clamp(config.getInt(ConfigKey.CLIPMAP_MAX_LOD), 0, CLIPMAP_CASCADE_COUNT - 1);
+
+        outRadii6[0] = maxLod == 0 ? rMax : Math.clamp((fy * 0.25f) / (epsPx * kMacro), 64.0f, rMax);
+        for (int l = 1; l < CLIPMAP_CASCADE_COUNT; l++) {
+            if (l > maxLod) {
+                outRadii6[l] = outRadii6[l - 1];
+            } else {
+                float scale = (float) (1 << (l - 1));
+                float minR = Math.min(rMax, outRadii6[l - 1] + 32.0f * scale);
+                float target = (fy * scale) / (epsPx * kMacro);
+                outRadii6[l] = Math.clamp(target, minR, rMax);
+            }
+        }
+    }
+}

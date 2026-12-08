@@ -16,6 +16,7 @@ import org.lwjgl.vulkan.VkImageCopy;
 import org.lwjgl.vulkan.VkImageCreateInfo;
 import org.lwjgl.vulkan.VkImageMemoryBarrier2;
 import org.lwjgl.vulkan.VkImageViewCreateInfo;
+import org.lwjgl.vulkan.VkPhysicalDeviceProperties;
 import org.lwjgl.vulkan.VkSamplerCreateInfo;
 
 import java.nio.ByteBuffer;
@@ -34,11 +35,36 @@ final class LiveTierAVulkanOps implements VulkanTierAArrayBackend.VulkanOps {
     private final VmaVulkanRuntime runtime;
     private final VkDevice device;
     private final long allocator;
+    private final boolean samplerAnisotropyEnabled;
+    private final float maxDeviceAnisotropy;
 
     LiveTierAVulkanOps(VmaVulkanRuntime runtime) {
+        this(runtime, false);
+    }
+
+    LiveTierAVulkanOps(VmaVulkanRuntime runtime, boolean samplerAnisotropyEnabled) {
         this.runtime = runtime;
         this.device = runtime.device();
         this.allocator = runtime.allocatorHandle();
+        this.samplerAnisotropyEnabled = samplerAnisotropyEnabled;
+        this.maxDeviceAnisotropy = queryMaxSamplerAnisotropy(this.device);
+    }
+
+    private static float queryMaxSamplerAnisotropy(VkDevice device) {
+        try (MemoryStack stack = MemoryStack.stackPush()) {
+            VkPhysicalDeviceProperties props = VkPhysicalDeviceProperties.calloc(stack);
+            VK10.vkGetPhysicalDeviceProperties(device.getPhysicalDevice(), props);
+            return Math.max(1.0f, props.limits().maxSamplerAnisotropy());
+        }
+    }
+
+    /** Resolves VVL-safe effective {@code maxAnisotropy} gated on device feature &amp; hardware limit. */
+    static float resolveEffectiveAnisotropy(int requested, float deviceMaxAnisotropy, boolean featureEnabled) {
+        if (!featureEnabled || requested <= 1) {
+            return 1.0f;
+        }
+        float deviceCap = Math.max(1.0f, deviceMaxAnisotropy);
+        return Math.min(Math.clamp(requested, 1, 16), deviceCap);
     }
 
     /**
@@ -104,7 +130,11 @@ final class LiveTierAVulkanOps implements VulkanTierAArrayBackend.VulkanOps {
     }
 
     @Override
-    public long createArraySampler(int mipLevels) {
+    public long createArraySampler(int mipLevels, float mipLodBias, int maxAnisotropy) {
+        float effectiveBias = Float.isFinite(mipLodBias) ? Math.clamp(mipLodBias, -2.0f, 2.0f) : 0.0f;
+        float effectiveAniso = resolveEffectiveAnisotropy(
+                maxAnisotropy, maxDeviceAnisotropy, samplerAnisotropyEnabled);
+        boolean enableAniso = effectiveAniso > 1.0f;
         try (MemoryStack stack = MemoryStack.stackPush()) {
             VkSamplerCreateInfo info = VkSamplerCreateInfo.calloc(stack)
                     .sType(VK10.VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO)
@@ -114,6 +144,9 @@ final class LiveTierAVulkanOps implements VulkanTierAArrayBackend.VulkanOps {
                     .addressModeU(VK10.VK_SAMPLER_ADDRESS_MODE_REPEAT)
                     .addressModeV(VK10.VK_SAMPLER_ADDRESS_MODE_REPEAT)
                     .addressModeW(VK10.VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE)
+                    .mipLodBias(effectiveBias)
+                    .anisotropyEnable(enableAniso)
+                    .maxAnisotropy(effectiveAniso)
                     .minLod(0.0f)
                     .maxLod(Math.max(0.0f, mipLevels - 1.0f));
             LongBuffer pSampler = stack.mallocLong(1);

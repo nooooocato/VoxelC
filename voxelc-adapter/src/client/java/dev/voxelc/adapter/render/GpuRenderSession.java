@@ -90,6 +90,7 @@ public final class GpuRenderSession implements AutoCloseable {
 
     private boolean twoPhaseHiZEnabled = ConfigKey.TWO_PHASE_HIZ_ENABLED.defaultBool();
     private boolean twoPhaseHiZInitialized;
+    private long lastFrameIndex;
     private boolean closed;
     private boolean hiZPyramidPrimed;
     private boolean loggedFirstDispatch;
@@ -179,6 +180,7 @@ public final class GpuRenderSession implements AutoCloseable {
         }
         twoPhaseHiZEnabled = nextTwoPhase;
         twoPhaseHiZInitialized = true;
+        bindlessMaterials.onConfigChanged(config, lastFrameIndex);
     }
 
     /**
@@ -198,7 +200,7 @@ public final class GpuRenderSession implements AutoCloseable {
             String pipelineCacheKey) {
         ensureReady(
                 device, bundle, config, subgroupSizeControlEnabled, minSubgroupSize, maxSubgroupSize,
-                bindlessTexturesEnabled, frameIndex, artifactCache, pipelineCacheKey,
+                bindlessTexturesEnabled, false, frameIndex, artifactCache, pipelineCacheKey,
                 GpuTextureFormatNegotiator.CompressionCapabilities.UNCOMPRESSED);
     }
 
@@ -210,6 +212,7 @@ public final class GpuRenderSession implements AutoCloseable {
             int minSubgroupSize,
             int maxSubgroupSize,
             boolean bindlessTexturesEnabled,
+            boolean samplerAnisotropyEnabled,
             long frameIndex,
             ShaderArtifactCache artifactCache,
             String pipelineCacheKey,
@@ -220,6 +223,7 @@ public final class GpuRenderSession implements AutoCloseable {
         if (closed) {
             return;
         }
+        lastFrameIndex = Math.max(lastFrameIndex, frameIndex);
         if (!twoPhaseHiZInitialized) {
             twoPhaseHiZEnabled = config.getBool(ConfigKey.TWO_PHASE_HIZ_ENABLED);
             twoPhaseHiZInitialized = true;
@@ -230,7 +234,9 @@ public final class GpuRenderSession implements AutoCloseable {
             int quadCap = config.getInt(ConfigKey.QUAD_ARENA_CAPACITY_SLOTS);
             int maxSections = config.getInt(ConfigKey.MAX_RESIDENT_SECTIONS);
             sectionResidency.initializeArena(runtime, quadCap, maxSections);
-            bindlessMaterials.initialize(device, runtime, bindlessTexturesEnabled, compressionCapabilities);
+            bindlessMaterials.initialize(
+                    device, runtime, bindlessTexturesEnabled, samplerAnisotropyEnabled,
+                    config, compressionCapabilities);
             gpuTelemetry.ensureReady(runtime);
             if (frameLifecycleHook != null) {
                 frameLifecycleHook.onGpuInitialized(runtime);
@@ -365,6 +371,7 @@ public final class GpuRenderSession implements AutoCloseable {
         loggedSkippedFrameWarning = false;
 
         long frameIndex = ctx.frameIndex();
+        lastFrameIndex = Math.max(lastFrameIndex, frameIndex);
         DebugViewMode mode = ctx.activeMode();
         boolean diffCompare = ctx.diffCompare();
         int w = Math.max(1, ctx.viewportWidth());
@@ -570,6 +577,7 @@ public final class GpuRenderSession implements AutoCloseable {
             vr = runtime.ensureInternalOverlayTargets();
         }
         long frameIndex = ctx.frameIndex();
+        lastFrameIndex = Math.max(lastFrameIndex, frameIndex);
         boolean diffCompare = ctx.diffCompare();
         int w = Math.max(1, ctx.viewportWidth());
         int h = Math.max(1, ctx.viewportHeight());

@@ -3,10 +3,12 @@ package dev.voxelc.adapter.render;
 import dev.voxelc.adapter.texture.TierATextureCoordinator;
 import dev.voxelc.adapter.world.BlockMaterialRegistry;
 import dev.voxelc.adapter.world.ResourcePackAssetContext;
+import dev.voxelc.api.ConfigTable;
 import dev.voxelc.core.VoxelCCore;
 import dev.voxelc.core.arena.ArenaPoolBackend;
 import dev.voxelc.core.arena.ArenaPoolId;
 import dev.voxelc.core.arena.DynamicQuadRingBuffer;
+import dev.voxelc.core.lod.LodParameterSolver;
 import dev.voxelc.core.material.GpuTextureFormatNegotiator;
 import dev.voxelc.core.material.TierATextureArrayPoolManager;
 import dev.voxelc.core.vulkan.runtime.VmaVulkanRuntime;
@@ -70,6 +72,8 @@ public final class GpuBindlessMaterialState implements AutoCloseable {
             VkDevice device,
             VmaVulkanRuntime runtime,
             boolean bindlessTexturesEnabled,
+            boolean samplerAnisotropyEnabled,
+            ConfigTable config,
             GpuTextureFormatNegotiator.CompressionCapabilities compressionCapabilities) {
         Objects.requireNonNull(device, "device");
         Objects.requireNonNull(runtime, "runtime");
@@ -83,7 +87,12 @@ public final class GpuBindlessMaterialState implements AutoCloseable {
             try {
                 bindlessDescriptorSet = new VulkanBindlessDescriptorSet(device);
                 registrySync.attachBindlessBackend(bindlessDescriptorSet);
-                tierABackend = new VulkanTierAArrayBackend(runtime);
+                tierABackend = new VulkanTierAArrayBackend(runtime, samplerAnisotropyEnabled);
+                if (config != null) {
+                    tierABackend.configureSampler(
+                            LodParameterSolver.solveSamplerMipLodBias(config),
+                            LodParameterSolver.solveSamplerMaxAnisotropy(config));
+                }
                 tierAPoolManager = new TierATextureArrayPoolManager(
                         registrySync.bindlessTextureRegistry(), tierABackend);
                 if (tierATextureCoordinator != null) {
@@ -109,6 +118,25 @@ public final class GpuBindlessMaterialState implements AutoCloseable {
         }
         uploadBaselineMaterialTable(runtime, assetContext.blockMaterials());
         uploadedMaterialVersion = assetContext.blockMaterials().version();
+    }
+
+    /** Refreshes live Tier A {@code VkSampler} handles when sampler LOD/anisotropy config changes. */
+    void onConfigChanged(ConfigTable config, long frameIndex) {
+        if (closed || config == null || tierABackend == null) {
+            return;
+        }
+        boolean changed = tierABackend.configureSampler(
+                LodParameterSolver.solveSamplerMipLodBias(config),
+                LodParameterSolver.solveSamplerMaxAnisotropy(config));
+        if (changed && tierAPoolManager != null) {
+            int refreshed = tierAPoolManager.refreshAllPoolSamplers(frameIndex);
+            if (refreshed > 0) {
+                LOGGER.info("VoxelC refreshed {} Tier A pool samplers (mipLodBias={}, maxAnisotropy={}).",
+                        refreshed,
+                        LodParameterSolver.solveSamplerMipLodBias(config),
+                        LodParameterSolver.solveSamplerMaxAnisotropy(config));
+            }
+        }
     }
 
     /** Uploads updated material tables, macro masks, and dynamic animation frames when dirty. */

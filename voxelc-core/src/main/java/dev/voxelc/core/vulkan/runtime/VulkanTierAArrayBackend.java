@@ -77,7 +77,13 @@ public final class VulkanTierAArrayBackend implements TierATextureArrayPoolManag
     interface VulkanOps {
         ImageAndView createArrayImageAndView(TierATextureArrayPoolManager.PoolKey key, int mipLevels, int layerCapacity);
 
-        long createArraySampler(int mipLevels);
+        default long createArraySampler(int mipLevels) {
+            return createArraySampler(mipLevels, 0.0f, 1);
+        }
+
+        default long createArraySampler(int mipLevels, float mipLodBias, int maxAnisotropy) {
+            return createArraySampler(mipLevels);
+        }
 
         void destroyImageAndView(long image, long allocation, long imageView);
 
@@ -121,6 +127,10 @@ public final class VulkanTierAArrayBackend implements TierATextureArrayPoolManag
             int layerCapacity,
             boolean ownsSampler
     ) {
+        AllocatedArray withSampler(long newSampler) {
+            return new AllocatedArray(image, allocation, imageView, newSampler, width, height, mipLevels, layerCapacity, true);
+        }
+
         AllocatedArray withoutSamplerOwnership() {
             return new AllocatedArray(image, allocation, imageView, 0L, width, height, mipLevels, layerCapacity, false);
         }
@@ -163,15 +173,58 @@ public final class VulkanTierAArrayBackend implements TierATextureArrayPoolManag
     private final DeferredCloseQueue<AutoCloseable> retiredResources = new DeferredCloseQueue<>(3);
     private Object activeCmd;
     private long activeFrameIndex;
+    private float samplerMipLodBias;
+    private int samplerMaxAnisotropy = 1;
     private boolean closed;
 
     /** Creates a Vulkan Tier A array backend bound to {@code runtime}. */
     public VulkanTierAArrayBackend(VmaVulkanRuntime runtime) {
-        this(new LiveTierAVulkanOps(Objects.requireNonNull(runtime, "runtime")));
+        this(runtime, false);
+    }
+
+    /** Creates a Vulkan Tier A array backend with explicit device {@code samplerAnisotropy} capability. */
+    public VulkanTierAArrayBackend(VmaVulkanRuntime runtime, boolean samplerAnisotropyEnabled) {
+        this(new LiveTierAVulkanOps(Objects.requireNonNull(runtime, "runtime"), samplerAnisotropyEnabled));
     }
 
     VulkanTierAArrayBackend(VulkanOps ops) {
         this.ops = Objects.requireNonNull(ops, "ops");
+    }
+
+    /** Updates active sampler LOD bias and anisotropy; returns {@code true} if parameters changed. */
+    public synchronized boolean configureSampler(float mipLodBias, int maxAnisotropy) {
+        float clampedBias = Float.isFinite(mipLodBias) ? Math.clamp(mipLodBias, -2.0f, 2.0f) : 0.0f;
+        if (clampedBias == 0.0f) {
+            clampedBias = 0.0f;
+        }
+        int clampedAniso = Math.clamp(maxAnisotropy, 1, 16);
+        if (Float.floatToRawIntBits(clampedBias) == Float.floatToRawIntBits(this.samplerMipLodBias)
+                && clampedAniso == this.samplerMaxAnisotropy) {
+            return false;
+        }
+        this.samplerMipLodBias = clampedBias;
+        this.samplerMaxAnisotropy = clampedAniso;
+        return true;
+    }
+
+    @Override
+    public synchronized long recreatePoolSampler(
+            TierATextureArrayPoolManager.PoolGpuHandle pool, long currentFrame) {
+        ensureOpen();
+        if (pool == null || pool.imageHandle() == 0L) {
+            return 0L;
+        }
+        AllocatedArray live = liveByImage.get(pool.imageHandle());
+        if (live == null) {
+            return pool.samplerHandle();
+        }
+        long newSampler = ops.createArraySampler(pool.mipLevels(), samplerMipLodBias, samplerMaxAnisotropy);
+        long oldSampler = live.sampler();
+        liveByImage.put(pool.imageHandle(), live.withSampler(newSampler));
+        if (live.ownsSampler() && oldSampler != 0L) {
+            retiredResources.retire(() -> ops.destroySampler(oldSampler), currentFrame);
+        }
+        return newSampler;
     }
 
     /**
@@ -467,7 +520,9 @@ public final class VulkanTierAArrayBackend implements TierATextureArrayPoolManag
             int layerCapacity,
             long reusedSampler) {
         ImageAndView allocated = ops.createArrayImageAndView(key, mipLevels, layerCapacity);
-        long sampler = reusedSampler != 0L ? reusedSampler : ops.createArraySampler(mipLevels);
+        long sampler = reusedSampler != 0L
+                ? reusedSampler
+                : ops.createArraySampler(mipLevels, samplerMipLodBias, samplerMaxAnisotropy);
         // Active pools ALWAYS own their sampler; growth transfers ownership from oldPool to grown.
         AllocatedArray entry = new AllocatedArray(
                 allocated.image(), allocated.allocation(), allocated.imageView(), sampler,

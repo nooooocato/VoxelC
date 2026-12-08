@@ -81,7 +81,7 @@ class FrameUniformsTuningParamsTest {
         assertEquals(1.0f, FrameUniformsLayout.computeLodFocalGain(FrameUniformsLayout.REFERENCE_FOCAL_P11), 1e-4f);
         float spyglassP11 = (float) (1.0 / Math.tan(Math.toRadians(3.5)));
         assertEquals(11.44f, FrameUniformsLayout.computeLodFocalGain(spyglassP11), 0.1f);
-        assertEquals(FrameUniformsLayout.MIN_LOD_FOCAL_GAIN, FrameUniformsLayout.computeLodFocalGain(0.5f), 1e-5f);
+        assertEquals(FrameUniformsLayout.MIN_LOD_FOCAL_GAIN, FrameUniformsLayout.computeLodFocalGain(0.1f), 1e-5f);
         assertEquals(FrameUniformsLayout.MAX_LOD_FOCAL_GAIN, FrameUniformsLayout.computeLodFocalGain(50.0f), 1e-5f);
         assertEquals(1.0f, FrameUniformsLayout.computeLodFocalGain(Float.NaN), 1e-5f);
         assertEquals(1.0f, FrameUniformsLayout.decodeLodFocalGain(0), 1e-5f);

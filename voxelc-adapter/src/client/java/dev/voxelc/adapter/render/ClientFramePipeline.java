@@ -631,10 +631,11 @@ public final class ClientFramePipeline implements AutoCloseable {
     private void ensureGpuSessionReadyForFrame(VkDevice vkDevice, CompiledPipelineBundle bundle) {
         boolean subgroupControl = lastCapabilityDecision != null && lastCapabilityDecision.subgroupSizeControl();
         boolean bindlessTextures = lastCapabilityDecision != null && lastCapabilityDecision.bindlessTextures();
+        boolean samplerAnisotropy = backendPort.enabledFeatures().contains("samplerAnisotropy");
         boolean r32SfloatStorage = lastCapabilityDecision == null || lastCapabilityDecision.r32SfloatStorageImage();
         gpuSession.ensureReady(
                 vkDevice, bundle, controller.config(), subgroupControl,
-                lastMinSubgroupSize, lastMaxSubgroupSize, bindlessTextures, frameIndex,
+                lastMinSubgroupSize, lastMaxSubgroupSize, bindlessTextures, samplerAnisotropy, frameIndex,
                 shaderManager.artifactCache(), shaderManager.resolvePipelineCacheKey(vkDevice),
                 lastCompressionCapabilities);
         gpuSession.setDirectDepthStorageSupported(r32SfloatStorage);

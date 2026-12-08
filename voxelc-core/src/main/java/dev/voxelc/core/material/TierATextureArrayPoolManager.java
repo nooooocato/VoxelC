@@ -80,6 +80,11 @@ public final class TierATextureArrayPoolManager {
         /** Retires a pool's GPU image for deferred destruction after the in-flight frame window. */
         void retirePool(PoolGpuHandle pool, long currentFrame);
 
+        /** Replaces {@code pool}'s {@code VkSampler} with updated LOD/anisotropy parameters, retiring the old handle. */
+        default long recreatePoolSampler(PoolGpuHandle pool, long currentFrame) {
+            return pool != null ? pool.samplerHandle() : 0L;
+        }
+
         /**
          * Schedules a {@code Set 2} descriptor update for {@code (kind, poolId, handle)}.
          * Live Vulkan backends defer publication until the active command buffer records the
@@ -317,6 +322,27 @@ public final class TierATextureArrayPoolManager {
     /** Returns the number of dynamically created pools for {@code kind}. */
     public synchronized int poolCount(PoolKind kind) {
         return poolsByKind.get(Objects.requireNonNull(kind, "kind")).size();
+    }
+
+    /** Replaces {@code VkSampler} handles on all active pools (zero image/KTX2 re-upload) and updates Set 2. */
+    public synchronized int refreshAllPoolSamplers(long currentFrame) {
+        this.currentFrameIndex = Math.max(this.currentFrameIndex, currentFrame);
+        int updated = 0;
+        for (PoolKind kind : PoolKind.values()) {
+            for (PoolState state : poolsByKind.get(kind)) {
+                PoolGpuHandle oldHandle = state.gpuHandle;
+                long newSampler = backend.recreatePoolSampler(oldHandle, this.currentFrameIndex);
+                if (newSampler != 0L && newSampler != oldHandle.samplerHandle()) {
+                    PoolGpuHandle nextHandle = new PoolGpuHandle(
+                            oldHandle.imageHandle(), oldHandle.imageViewHandle(),
+                            newSampler, oldHandle.layerCapacity(), oldHandle.mipLevels());
+                    state.gpuHandle = nextHandle;
+                    schedulePublishDescriptor(kind, state.poolId, nextHandle);
+                    updated++;
+                }
+            }
+        }
+        return updated;
     }
 
     /** Retires all active Tier A pools for deferred cleanup on resource-pack reload. */

@@ -22,7 +22,7 @@ class VoxelCFeatureSetsTest {
     @Test
     void definesAllOptionalFeatureSetsWithExpectedFeaturesAndExtensions() {
         Set<FeatureSet> all = VoxelCFeatureSets.allOptionalFeatureSets(false);
-        assertEquals(8, all.size());
+        assertEquals(9, all.size());
         assertTrue(all.contains(VoxelCFeatureSets.INT64_ATOMICS));
         assertTrue(all.contains(VoxelCFeatureSets.SHARED_INT64_ATOMICS));
         assertTrue(all.contains(VoxelCFeatureSets.BINDLESS_TEXTURES));
@@ -31,6 +31,7 @@ class VoxelCFeatureSetsTest {
         assertTrue(all.contains(VoxelCFeatureSets.SAMPLER_FILTER_MINMAX));
         assertTrue(all.contains(VoxelCFeatureSets.SHADER_FLOAT16));
         assertTrue(all.contains(VoxelCFeatureSets.SHADER_INTEGER_DOT_PRODUCT));
+        assertTrue(all.contains(VoxelCFeatureSets.SAMPLER_ANISOTROPY));
 
         List<String> int64Names = VoxelCFeatureSets.INT64_ATOMICS.features().stream()
                 .map(VulkanFeature::name)
@@ -94,8 +95,15 @@ class VoxelCFeatureSetsTest {
         assertEquals(VoxelCFeatureSets.SHADER_INTEGER_DOT_PRODUCT_FEATURES_STRUCT, dp4aFeature.struct());
         assertTrue(dp4aFeature.offset() >= 0L, "Expected resolved offset for shaderIntegerDotProduct");
 
+        VulkanFeature anisoFeature = VoxelCFeatureSets.SAMPLER_ANISOTROPY.features().stream()
+                .findFirst()
+                .orElseThrow();
+        assertEquals("samplerAnisotropy", anisoFeature.name());
+        assertEquals(VulkanFeatureSets.VK10_FEATURES_STRUCT, anisoFeature.struct());
+        assertTrue(anisoFeature.offset() >= 0L, "Expected resolved VK10 offset for samplerAnisotropy");
+
         Set<FeatureSet> withIsa = VoxelCFeatureSets.allOptionalFeatureSets(true);
-        assertEquals(9, withIsa.size());
+        assertEquals(10, withIsa.size());
         assertTrue(withIsa.contains(VoxelCFeatureSets.PIPELINE_EXECUTABLE_PROPERTIES));
     }
 

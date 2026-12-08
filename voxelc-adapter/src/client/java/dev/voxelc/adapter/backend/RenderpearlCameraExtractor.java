@@ -8,6 +8,7 @@ import dev.voxelc.core.config.ConfigResolver;
 import dev.voxelc.core.layout.FrameFlagBit;
 import dev.voxelc.core.layout.FrameUniformsLayout;
 import dev.voxelc.core.layout.ShadingUniformsLayout;
+import dev.voxelc.core.lod.LodParameterSolver;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.Objects;
@@ -393,6 +394,9 @@ public final class RenderpearlCameraExtractor {
         int effectiveFlags = FrameFlagBit.NETHER_ENTITY_LIGHT.set(
                 flags, frame.netherEntityLight() || FrameFlagBit.NETHER_ENTITY_LIGHT.isSet(flags));
 
+        float microLodGain = LodParameterSolver.solveMicroLodGain(
+                config, h, LodParameterSolver.absProjM11FromFocalGain(frame.lodFocalGain()));
+
         writeFrameUniformsDirect(
                 dst, byteOffset,
                 frame.camRelViewProj(),
@@ -405,7 +409,7 @@ public final class RenderpearlCameraExtractor {
                 config.getFloat(ConfigKey.BOB_MARGIN), maxWorkItemsPerBin,
                 hiZMode, hiZMipCount,
                 microMaxPixels, microCutoutMaxPixels,
-                FrameUniformsLayout.packLodFocalGain(frame.lodFocalGain()),
+                FrameUniformsLayout.packLodFocalGain(microLodGain),
                 ConfigResolver.packCutoutLodParams(config),
                 maxResidentSections);
     }
@@ -449,6 +453,9 @@ public final class RenderpearlCameraExtractor {
         int effectiveFlags = FrameFlagBit.NETHER_ENTITY_LIGHT.set(
                 flags, frame.netherEntityLight() || FrameFlagBit.NETHER_ENTITY_LIGHT.isSet(flags));
 
+        float microLodGain = LodParameterSolver.solveMicroLodGain(
+                config, h, LodParameterSolver.absProjM11FromFocalGain(frame.lodFocalGain()));
+
         writeFrameUniformsDirect(
                 dst, byteOffset,
                 scratchCombined,
@@ -460,7 +467,7 @@ public final class RenderpearlCameraExtractor {
                 config.getFloat(ConfigKey.BOB_MARGIN), maxWorkItemsPerBin,
                 0, hiZMipCount,
                 microMaxPixels, microCutoutMaxPixels,
-                FrameUniformsLayout.packLodFocalGain(frame.lodFocalGain()),
+                FrameUniformsLayout.packLodFocalGain(microLodGain),
                 ConfigResolver.packCutoutLodParams(config),
                 0);
     }

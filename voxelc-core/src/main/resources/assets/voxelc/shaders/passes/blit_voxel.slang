@@ -159,11 +159,12 @@ void solveAxisAlignedRayPlane(
         let rel = camRelPos - quadOrigin;
         tiledUv = float2(dot(rel, basis.tU), dot(rel, basis.tV)) * invLodScale;
 
-        let tInvLod = t * invLodScale;
+        // Keep screen-space texture derivatives in physical world-meter units (t, not t/2^L)
+        // so SampleGrad selects continuous mip levels across LOD 0 <-> LOD 1..5 Clipmap seams.
         let dPdx = rx - rayDir * (dot(rx, basis.normal) * invDenom);
-        dtiledDx = float2(dot(dPdx, basis.tU), dot(dPdx, basis.tV)) * (twoInvW * tInvLod);
+        dtiledDx = float2(dot(dPdx, basis.tU), dot(dPdx, basis.tV)) * (twoInvW * t);
         let dPdy = ry - rayDir * (dot(ry, basis.normal) * invDenom);
-        dtiledDy = float2(dot(dPdy, basis.tU), dot(dPdy, basis.tV)) * (twoInvH * tInvLod);
+        dtiledDy = float2(dot(dPdy, basis.tU), dot(dPdy, basis.tV)) * (twoInvH * t);
     }
     else
     {

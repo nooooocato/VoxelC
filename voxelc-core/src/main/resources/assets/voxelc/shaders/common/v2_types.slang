@@ -686,7 +686,7 @@ public uint decodeCutoutLodFlagsWord(uint tuningParamsW)
 public float decodeLodFocalGainWord(uint tuningParamsZ)
 {
     let raw = asfloat(tuningParamsZ);
-    return (tuningParamsZ != 0u && raw > 0.0) ? clamp(raw, 0.75, 16.0) : 1.0;
+    return (tuningParamsZ != 0u && raw > 0.0) ? clamp(raw, 0.125, 16.0) : 1.0;
 }
 
 // Decodes runtime resident-section slot cap packed into tuningParams.x[31:8] (0 -> Stage-1 default 16384).

@@ -75,11 +75,32 @@ class RenderpearlCameraAndSectionTest {
         assertEquals(200.0f, su.fogEnvEnd(), 1e-6f);
         assertEquals(1.0f, su.targetIsReversedZ(), 1e-6f);
 
-        // Cutout LOD master toggle flows into FrameUniforms.tuningParams.w and focal gain flows into tuningParams.z
-        assertEquals(1.0f, FrameUniformsLayout.decodeLodFocalGain(fu.cutoutLodDistances()), 1e-4f);
+        // Cutout LOD master toggle flows into FrameUniforms.tuningParams.w and resolution-coupled
+        // focal gain flows into tuningParams.z (1080p 70 deg -> 0.75x of 1440p reference)
+        assertEquals(0.75f, FrameUniformsLayout.decodeLodFocalGain(fu.cutoutLodDistances()), 2e-3f);
         assertEquals(ConfigResolver.packCutoutLodParams(config), fu.cutoutLodParams());
         assertEquals(FrameUniformsLayout.CUTOUT_LOD_FLAG_ENABLE_ALL,
                 FrameUniformsLayout.decodeCutoutLodFlags(fu.cutoutLodParams()));
+
+        // Verify equal-pixel-error resolution coupling: 720p (0.5x) < 1440p (1.0x) < 4K (1.5x)
+        RenderpearlCameraExtractor.CapturedCameraFrame frame720p = new RenderpearlCameraExtractor.CapturedCameraFrame(
+                reversedZProj, 0, 64, 0, 1280, 720,
+                0.7f, 0.8f, 0.9f, 1.0f, 100.0f, 200.0f, 120.0f, 220.0f, 256.0f, 384.0f, 256.0f);
+        RenderpearlCameraExtractor.CapturedCameraFrame frame1440p = new RenderpearlCameraExtractor.CapturedCameraFrame(
+                reversedZProj, 0, 64, 0, 2560, 1440,
+                0.7f, 0.8f, 0.9f, 1.0f, 100.0f, 200.0f, 120.0f, 220.0f, 256.0f, 384.0f, 256.0f);
+        RenderpearlCameraExtractor.CapturedCameraFrame frame4k = new RenderpearlCameraExtractor.CapturedCameraFrame(
+                reversedZProj, 0, 64, 0, 3840, 2160,
+                0.7f, 0.8f, 0.9f, 1.0f, 100.0f, 200.0f, 120.0f, 220.0f, 256.0f, 384.0f, 256.0f);
+        float gain720 = FrameUniformsLayout.decodeLodFocalGain(RenderpearlCameraExtractor.buildFrameUniforms(
+                frame720p, config, 42, 5, 0, 12.5f, 4096.0f).cutoutLodDistances());
+        float gain1440 = FrameUniformsLayout.decodeLodFocalGain(RenderpearlCameraExtractor.buildFrameUniforms(
+                frame1440p, config, 42, 5, 0, 12.5f, 4096.0f).cutoutLodDistances());
+        float gain4k = FrameUniformsLayout.decodeLodFocalGain(RenderpearlCameraExtractor.buildFrameUniforms(
+                frame4k, config, 42, 5, 0, 12.5f, 4096.0f).cutoutLodDistances());
+        assertEquals(0.5f, gain720, 2e-3f);
+        assertEquals(1.0f, gain1440, 2e-3f);
+        assertEquals(1.5f, gain4k, 2e-3f);
 
         Matrix4f spyglassProj = new Matrix4f().perspective(
                 (float) Math.toRadians(7.0),
@@ -95,7 +116,7 @@ class RenderpearlCameraAndSectionTest {
                         100.0f, 200.0f, 120.0f, 220.0f, 256.0f, 384.0f, 256.0f);
         FrameUniformsLayout.FrameUniforms spyFu = RenderpearlCameraExtractor.buildFrameUniforms(
                 spyglassFrame, config, 42, 5, 0, 12.5f, 4096.0f);
-        assertTrue(FrameUniformsLayout.decodeLodFocalGain(spyFu.cutoutLodDistances()) > 10.0f);
+        assertTrue(FrameUniformsLayout.decodeLodFocalGain(spyFu.cutoutLodDistances()) > 8.0f);
 
         config.setBool(ConfigKey.CUTOUT_LOD_ENABLED, false, ConfigKey.LAYER_SESSION);
         FrameUniformsLayout.FrameUniforms disabledFu = RenderpearlCameraExtractor.buildFrameUniforms(

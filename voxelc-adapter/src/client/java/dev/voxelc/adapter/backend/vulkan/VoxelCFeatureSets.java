@@ -101,6 +101,13 @@ public final class VoxelCFeatureSets {
             Set.of(new VulkanFeature(SHADER_INTEGER_DOT_PRODUCT_FEATURES_STRUCT, "shaderIntegerDotProduct"))
     );
 
+    /** Optional Vulkan 1.0 hardware anisotropic texture filtering for Tier A array samplers. */
+    public static final FeatureSet SAMPLER_ANISOTROPY = new FeatureSet(
+            "VoxelC Sampler Anisotropy",
+            Set.of(),
+            Set.of(new VulkanFeature(VulkanFeatureSets.VK10_FEATURES_STRUCT, "samplerAnisotropy"))
+    );
+
     /** Agent-gated {@code VK_KHR_pipeline_executable_properties} for runtime ISA/statistics capture. */
     public static final FeatureSet PIPELINE_EXECUTABLE_PROPERTIES = new FeatureSet(
             "VoxelC Pipeline Executable Properties",
@@ -112,7 +119,7 @@ public final class VoxelCFeatureSets {
     private static final Set<FeatureSet> ALL_OPTIONAL_WITH_ISA;
 
     static {
-        Set<FeatureSet> sets = new LinkedHashSet<>(9);
+        Set<FeatureSet> sets = new LinkedHashSet<>(10);
         sets.add(INT64_ATOMICS);
         sets.add(SHARED_INT64_ATOMICS);
         sets.add(BINDLESS_TEXTURES);
@@ -121,6 +128,7 @@ public final class VoxelCFeatureSets {
         sets.add(SAMPLER_FILTER_MINMAX);
         sets.add(SHADER_FLOAT16);
         sets.add(SHADER_INTEGER_DOT_PRODUCT);
+        sets.add(SAMPLER_ANISOTROPY);
         ALL_OPTIONAL = Collections.unmodifiableSet(sets);
 
         Set<FeatureSet> withIsa = new LinkedHashSet<>(sets);

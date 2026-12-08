@@ -99,7 +99,8 @@ public final class DetailedF7HudFormatter implements DetailedHudProvider {
                 "[VoxelC|Pass3] Larrabee=" + passStr(r, GpuPassId.RASTER_LARRABEE, active)
                         + " HiZ=" + passStr(r, GpuPassId.HIZ_BUILD, active)
                         + " Phase2=" + passStr(r, GpuPassId.PHASE2, active),
-                "[VoxelC|Pass4] SeedVanilla=" + passStr(r, GpuPassId.SEED_VANILLA_SOLID, active)
+                "[VoxelC|Pass4] TileCls=" + passStr(r, GpuPassId.TILE_CLASSIFY, active)
+                        + " SeedVanilla=" + passStr(r, GpuPassId.SEED_VANILLA_SOLID, active)
                         + " BlitVoxel=" + passStr(r, GpuPassId.BLIT_VOXEL, active)
                         + " BlitGeneral=" + passStr(r, GpuPassId.BLIT_GENERAL, active)
                         + " Sky=" + passStr(r, GpuPassId.ENV_SKY_CLOUDS, active)
@@ -122,7 +123,7 @@ public final class DetailedF7HudFormatter implements DetailedHudProvider {
                         + " Overflows=" + activeInt(active, r.diagnosticCounter(0))
                         + "/" + activeInt(active, r.diagnosticCounter(10)),
                 "[VoxelC|Subblock] Accept=" + subblockAcceptStr
-                        + " SharedAtomics=" + (occAvail ? Integer.toString(r.diagnosticCounter(17)) : NA),
+                        + " LdsWrites=" + (occAvail ? Integer.toString(r.diagnosticCounter(17)) : NA),
                 "[VoxelC|Arena] Resident=" + r.residentSections() + " SlotBound=" + r.activeSectionSlotBound(),
                 "[VoxelC|PCIe] Upload=" + (active ? r.stagingUploadBytes() + "B" : NA)
                         + " Readback=" + (active ? r.pcieReadbackBytes() + "B" : NA)
@@ -145,7 +146,7 @@ public final class DetailedF7HudFormatter implements DetailedHudProvider {
                 "[VoxelC|Pass0] Clear=n/a QuadSetup=n/a QsGen=n/a QsDyn=n/a",
                 "[VoxelC|Pass2] PrefixSum=n/a Scatter=n/a",
                 "[VoxelC|Pass3] Larrabee=n/a HiZ=n/a Phase2=n/a",
-                "[VoxelC|Pass4] SeedVanilla=n/a BlitVoxel=n/a BlitGeneral=n/a Sky=n/a DebugBlit=n/a",
+                "[VoxelC|Pass4] TileCls=n/a SeedVanilla=n/a BlitVoxel=n/a BlitGeneral=n/a Sky=n/a DebugBlit=n/a",
                 "[VoxelC|Pass5] Translucent=n/a Resolve=n/a Hand=n/a",
                 "[VoxelC|Culling] VisSec=n/a Culled=n/a HiZRate=n/a",
                 "[VoxelC|HiZ] Culled=n/a Resurrected=n/a",
@@ -153,7 +154,7 @@ public final class DetailedF7HudFormatter implements DetailedHudProvider {
                 "[VoxelC|EarlyZ] SubblockPruned=n/a RasterQuads=n/a",
                 "[VoxelC|Tiles] Active=n/a Avg=n/a Max=n/a Min=n/a",
                 "[VoxelC|Hotspot] HeaviestTile=n/a Imbalance=n/a Overflows=n/a",
-                "[VoxelC|Subblock] Accept=n/a SharedAtomics=n/a",
+                "[VoxelC|Subblock] Accept=n/a LdsWrites=n/a",
                 "[VoxelC|Arena] Resident=n/a SlotBound=n/a",
                 "[VoxelC|PCIe] Upload=n/a Readback=n/a UpCopies=n/a RbCopies=n/a UpBW=n/a Transfer=n/a",
                 "[VoxelC|Bandwidth] Est=n/a",

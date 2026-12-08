@@ -122,7 +122,7 @@ public final class ProductionRenderGraphBuilder {
         graph.addPass(fromComputePass("tile_classify", RenderStageId.GBUFFER_RESOLVE, HookPoint.REPLACE, 2,
                 true, DispatchRule.FullScreen8x8.INSTANCE, ComputePassId.TILE_CLASSIFY,
                 RenderPassSpec.PassCondition.ALWAYS, RenderPassSpec.PushConstantBinding.NONE,
-                null, null, List.of()));
+                GpuPassId.TILE_CLASSIFY, null, List.of()));
         graph.addPass(fromComputePass("seed_vanilla_solid", RenderStageId.GBUFFER_RESOLVE, HookPoint.REPLACE, 5,
                 true, DispatchRule.FullScreen8x8.INSTANCE, ComputePassId.SEED_VANILLA_SOLID,
                 RenderPassSpec.PassCondition.ALWAYS, RenderPassSpec.PushConstantBinding.NONE,

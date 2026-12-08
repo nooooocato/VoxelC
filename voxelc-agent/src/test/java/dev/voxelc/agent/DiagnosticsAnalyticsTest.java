@@ -166,6 +166,8 @@ class DiagnosticsAnalyticsTest {
         assertTrue(offLines.size() >= 18 && offLines.size() <= 20, "Expected 18-20 lines, got " + offLines.size());
         assertTrue(offLines.stream().allMatch(line -> line.startsWith("[VoxelC|")));
         assertTrue(offLines.stream().anyMatch(line -> line.contains("n/a")));
+        assertTrue(offLines.stream().anyMatch(line -> line.contains("TileCls=")));
+        assertTrue(offLines.stream().anyMatch(line -> line.contains("LdsWrites=")));
     }
 
     private static FrameTelemetryRecord sampleFrame(

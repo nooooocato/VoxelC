@@ -109,9 +109,10 @@ public final class BottleneckClassifier {
         double transferMs = passOrZero(record, 14);
         double envSkyCloudsMs = passOrZero(record, 17);
         double seedVanillaSolidMs = passOrZero(record, GpuPassId.SEED_VANILLA_SOLID.ordinal());
+        double tileClassifyMs = passOrZero(record, GpuPassId.TILE_CLASSIFY.ordinal());
 
         double tileBinningMs = prefixSumMs + scatterMs;
-        double shadingMs = blitVoxelMs + blitGeneralMs + debugBlitMs + envSkyCloudsMs;
+        double shadingMs = tileClassifyMs + blitVoxelMs + blitGeneralMs + debugBlitMs + envSkyCloudsMs;
         double bandwidthMs = clearMs + seedVanillaSolidMs + shadingMs + resolveMs + transferMs;
         double rasterMs = quadSetupMs + rasterLarrabeeMs + phase2Ms + translucentMs;
 

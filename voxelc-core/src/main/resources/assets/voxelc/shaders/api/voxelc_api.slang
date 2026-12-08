@@ -26,10 +26,9 @@ __exported import common.bindless_bindings;
 //
 // Stability Guarantees:
 //   - Always read engine uniforms via voxelcGetFrame() / voxelcGetShading() /
-//     voxelcGetSkyCloud() so upcoming SSBO -> ConstantBuffer (UBO) upgrades
-//     remain 100% source-compatible.
+//     voxelcGetSkyCloud() backed by Set 0 ConstantBuffer<T> (UBO) bindings.
 //   - Always inspect VisBuffer64 entries via opaque struct VisPayload { lo32; hi8; }
-//     so upcoming revZ24 + 40-bit payload expansion remains 100% source-compatible.
+//     encoding Stage 1+ revZ24 + 40-bit payload (2b stream + 22b owner + 16b local).
 // ============================================================================
 
 /// Opaque visibility-buffer primitive payload shielded against 32-bit -> 40-bit

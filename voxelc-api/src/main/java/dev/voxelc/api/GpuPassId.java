@@ -3,13 +3,13 @@ package dev.voxelc.api;
 import java.util.List;
 
 /**
- * Single-source cross-module catalog of all 20 GPU profiler pass ordinals shared across
+ * Single-source cross-module catalog of all 21 GPU profiler pass ordinals shared across
  * {@code voxelc-api}, {@code voxelc-core}, {@code voxelc-adapter}, {@code voxelc-agent},
  * and the Web Inspector UI.
  *
- * <p>Ordinals {@code 0..19} match {@link FrameTelemetryRecord#passTimingsMs()} and
+ * <p>Ordinals {@code 0..20} match {@link FrameTelemetryRecord#passTimingsMs()} and
  * {@link FrameTelemetryRecord#measuredPassesMask()} bit positions ({@code 1 << ordinal()}).
- * Seventeen disjoint passes sum into {@code gpuTotalMs}; {@link #HIZ_BUILD} (nested inside Phase 1),
+ * Eighteen disjoint passes sum into {@code gpuTotalMs}; {@link #HIZ_BUILD} (nested inside Phase 1),
  * {@link #FRAME_SPAN} (enclosing World frame), and {@link #HAND_SUBFRAME} (post-span HUD render)
  * are excluded from {@code gpuTotalMs}.
  */
@@ -19,7 +19,7 @@ public enum GpuPassId {
     TILE_PREFIX_SUM(true, true, "PrefixSum", "TILE_PREFIX_SUM"),
     TILE_SCATTER(true, true, "Scatter", "TILE_SCATTER"),
     RASTER_LARRABEE(true, true, "Larrabee", "RASTER_LARRABEE"),
-    HIZ_BUILD(true, false, "HiZ", "HIZ_BUILD"),
+    HIZ_BUILD(true, false, "HiZ", "HIZ_BUILD", "HIZ_BUILD_PASS_A"),
     PHASE2(true, true, "Phase2", "PHASE2"),
     BLIT_VOXEL(true, true, "BlitVoxel", "BLIT_VOXEL"),
     BLIT_GENERAL(true, true, "BlitGeneral", "BLIT_GENERAL"),
@@ -32,10 +32,11 @@ public enum GpuPassId {
     QUAD_SETUP_GENERAL(true, true, "QsGen", "QUAD_SETUP_GENERAL"),
     POST_PROCESS(false, true, "PostProcess"),
     ENV_SKY_CLOUDS(true, true, "Sky", "ENV_SKY_CLOUDS"),
-    HAND_SUBFRAME(true, false, "Hand", "HAND_SUBFRAME", "HAND_FAST_SETUP", "HAND_FAST_RASTER"),
-    SEED_VANILLA_SOLID(true, true, "SeedVanilla", "SEED_VANILLA_SOLID");
+    HAND_SUBFRAME(true, false, "Hand", "HAND_SUBFRAME"),
+    SEED_VANILLA_SOLID(true, true, "SeedVanilla", "SEED_VANILLA_SOLID"),
+    TILE_CLASSIFY(true, true, "TileClassify", "TILE_CLASSIFY");
 
-    /** Total number of tracked GPU profiler pass ordinals ({@code 20}). */
+    /** Total number of tracked GPU profiler pass ordinals ({@code 21}). */
     public static final int COUNT = values().length;
 
     private final boolean hasHardwareQueries;

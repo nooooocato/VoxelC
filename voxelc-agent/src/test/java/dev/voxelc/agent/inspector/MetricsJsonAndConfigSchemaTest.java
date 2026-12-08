@@ -43,13 +43,14 @@ class MetricsJsonAndConfigSchemaTest {
         assertTrue(offJson.contains("\"dynamicQuadCount\":0"));
         assertTrue(offJson.contains("\"handQuadCount\":0"));
         assertTrue(offJson.contains("\"samplerFilterMinmax\":false"));
+        assertTrue(offJson.contains("\"hasPackedDp4a\":false"));
 
         // Active mode with partial measurements: unmeasured pass & unset [15]/[16] -> null; tile 0 preserved
         timings[0] = 0.25;
         counters[16] = 0; // tile 0 is valid!
         HardwareSnapshot minmaxHw = new HardwareSnapshot(
                 "NVIDIA GeForce RTX 4090", 0x10DE, "IMR_DISCRETE", "1.3.280",
-                128, 32, 49_152, 24L << 30, true, true, true, true, true,
+                128, 32, 49_152, 24L << 30, true, true, true, true, true, true,
                 16, 8, 256, 16, 8);
         FrameTelemetryRecord activeFrame = new FrameTelemetryRecord(
                 11L, DebugViewMode.SHADED, 0.0, 1.5,
@@ -68,9 +69,13 @@ class MetricsJsonAndConfigSchemaTest {
         assertTrue(activeJson.contains("\"dynamicQuadCount\":321"));
         assertTrue(activeJson.contains("\"handQuadCount\":64"));
         assertTrue(activeJson.contains("\"samplerFilterMinmax\":true"));
+        assertTrue(activeJson.contains("\"hasPackedDp4a\":true"));
         assertTrue(activeJson.contains("\"passOrdinals\":{\"CLEAR\":0,"));
+        assertTrue(activeJson.contains("\"HIZ_BUILD_PASS_A\":5"));
         assertTrue(activeJson.contains("\"HAND_SUBFRAME\":18"));
         assertTrue(activeJson.contains("\"SEED_VANILLA_SOLID\":19"));
+        assertTrue(activeJson.contains("\"TILE_CLASSIFY\":20"));
+        assertFalse(activeJson.contains("HAND_FAST_"));
 
         // Unmeasured occupancy counters [15..19] when rasterCountersAvailable == false
         FrameTelemetryRecord noOccupancy = new FrameTelemetryRecord(

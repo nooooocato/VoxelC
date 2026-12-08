@@ -37,16 +37,24 @@ public final class VoxelCBytecodeProbeTransformer implements ClassFileTransforme
     private static final Set<String> DEFAULT_TARGET_PREFIXES = Set.of(
             "dev.voxelc.core.meshing.",
             "dev.voxelc.core.arena.",
+            "dev.voxelc.core.rendergraph.",
+            "dev.voxelc.core.telemetry.",
             "dev.voxelc.core.vulkan.",
             "dev.voxelc.adapter."
     );
 
     private static final Set<String> DEFAULT_TARGET_METHODS = Set.of(
+            "mesh",
             "meshSection",
+            "extract",
             "flush",
             "upload",
+            "uploadSection",
             "recordFrame",
             "execute",
+            "executeWorld",
+            "executeHand",
+            "readback",
             "pollReadback"
     );
 

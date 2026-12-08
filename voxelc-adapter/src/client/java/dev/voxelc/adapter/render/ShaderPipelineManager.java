@@ -174,7 +174,7 @@ public final class ShaderPipelineManager implements AutoCloseable {
                         hardwareSnapshot.maxSharedMemoryBytes(), hardwareSnapshot.dedicatedVramBytes(),
                         hardwareSnapshot.shaderBufferInt64Atomics(), hardwareSnapshot.shaderSharedInt64Atomics(),
                         hardwareSnapshot.bindlessTextures(), hardwareSnapshot.subgroupSizeControl(),
-                        true,
+                        true, hardwareSnapshot.hasPackedDp4a(),
                         hardwareSnapshot.microMaxPixels(), hardwareSnapshot.microCutoutMaxPixels(),
                         hardwareSnapshot.heavyTileChunkQuads(), hardwareSnapshot.rasterBatchSize(),
                         hardwareSnapshot.translucentBatchSize())

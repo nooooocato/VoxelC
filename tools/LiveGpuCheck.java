@@ -46,22 +46,14 @@ public final class LiveGpuCheck {
             "POST_PROCESS",
             "ENV_SKY_CLOUDS",
             "HAND_SUBFRAME",
-            "SEED_VANILLA_SOLID"
+            "SEED_VANILLA_SOLID",
+            "TILE_CLASSIFY"
     };
 
-    private static final Set<String> KNOWN_DYNAMIC_LOCAL_ARRAY_PASSES = Set.of(
-            "BLIT_VOXEL",
-            "QUAD_SETUP",
-            "QUAD_SETUP_DYNAMIC",
-            "QUAD_SETUP_GENERAL"
-    );
+    /** Stage 1+ enforces strict 0 B local/scratch memory repo-wide across all compute passes. */
+    private static final Set<String> KNOWN_DYNAMIC_LOCAL_ARRAY_PASSES = Set.of();
 
-    private static final Map<String, Long> PASCAL_SM61_LOCAL_MEMORY = Map.of(
-            "BLIT_VOXEL", 16L,
-            "QUAD_SETUP", 96L,
-            "QUAD_SETUP_DYNAMIC", 160L,
-            "QUAD_SETUP_GENERAL", 160L
-    );
+    private static final Map<String, Long> PASCAL_SM61_LOCAL_MEMORY = Map.of();
 
     public static void main(String[] args) throws Exception {
         int code = run(args);
@@ -125,6 +117,7 @@ public final class LiveGpuCheck {
         md.append("## Telemetry Snapshot (`/api/metrics`)\n\n");
         String backendProfile = strVal(compileConfig, "backendProfile", "UNKNOWN");
         String samplerMinmax = numOrStr(hardware, "samplerFilterMinmax", "false");
+        String hasPackedDp4a = numOrStr(hardware, "hasPackedDp4a", "false");
         Map<String, Object> compileMacros = optObject(compileConfig != null ? compileConfig.get("compileMacros") : null);
         Map<String, Object> specConstants = optObject(compileConfig != null ? compileConfig.get("specConstants") : null);
         md.append("- **gpuName**: `").append(strVal(hardware, "gpuName", "unknown")).append("` (`")
@@ -132,6 +125,7 @@ public final class LiveGpuCheck {
                 .append("`, BackendProfile: `").append(backendProfile).append("`)\n");
         md.append("- **Effective Compile Config**: `BackendProfile=").append(backendProfile)
                 .append("`, `samplerFilterMinmax=").append(samplerMinmax)
+                .append("`, `hasPackedDp4a=").append(hasPackedDp4a)
                 .append("`, `compileMacros=").append(formatSortedMap(compileMacros))
                 .append("`, `specConstants=").append(formatSortedMap(specConstants)).append("`\n");
         md.append("- **viewMode**: `").append(strVal(latest, "viewMode", "null")).append("`\n");

@@ -216,6 +216,7 @@ public final class MetricsJsonSerializer {
         sb.append(",\"bindlessTextures\":").append(hw.bindlessTextures());
         sb.append(",\"subgroupSizeControl\":").append(hw.subgroupSizeControl());
         sb.append(",\"samplerFilterMinmax\":").append(hw.samplerFilterMinmax());
+        sb.append(",\"hasPackedDp4a\":").append(hw.hasPackedDp4a());
         sb.append(",\"microMaxPixels\":").append(hw.microMaxPixels());
         sb.append(",\"microCutoutMaxPixels\":").append(hw.microCutoutMaxPixels());
         sb.append(",\"heavyTileChunkQuads\":").append(hw.heavyTileChunkQuads());

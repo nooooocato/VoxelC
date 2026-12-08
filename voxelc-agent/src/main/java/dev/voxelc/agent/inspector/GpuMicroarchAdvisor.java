@@ -300,7 +300,7 @@ public final class GpuMicroarchAdvisor {
                 md.append("  - Counters: `").append(String.join("`, `",
                         countersForHotPass(snap.hardware(), hot.passName()))).append("`\n");
             }
-            md.append("\n> Note: `RASTER_LARRABEE_CUTOUT` shares hardware timestamp query `Pass.RASTER_LARRABEE` (Phase 1) / `Pass.PHASE2` (Phase 2).\n\n");
+            md.append("\n> Note: `RASTER_LARRABEE_CUTOUT` shares hardware timestamp query `Pass.RASTER_LARRABEE` (Phase 1) / `Pass.PHASE2` (Phase 2); `HIZ_BUILD_PASS_A` and `HIZ_BUILD_PASS_B` share `Pass.HIZ_BUILD`.\n\n");
         }
 
         md.append("## Dynamic PMU Risk Signals\n\n");
@@ -533,7 +533,7 @@ public final class GpuMicroarchAdvisor {
         String upper = passName.toUpperCase(Locale.ROOT);
         if (upper.contains("BLIT") || upper.contains("SKY")
                 || upper.contains("RESOLVE") || upper.contains("TRANSFER")
-                || upper.contains("SEED")) {
+                || upper.contains("SEED") || upper.contains("CLASSIFY")) {
             return isAmd
                     ? List.of("TCC_HIT_sum", "TCP_TOTAL_CACHE_ACCESSES_sum", "SQ_INSTS_TEX", "SQ_WAVES")
                     : List.of("l1tex__t_sector_hit_rate", "lts__t_sector_hit_rate",

@@ -54,10 +54,11 @@ public record FrameTelemetryRecord(
     /**
      * Number of tracked GPU profiler pass slots.
      *
-     * <p>20-pass frozen schema: ordinals {@code 0..16} (existing world/transfer/post-process passes),
+     * <p>21-pass schema: ordinals {@code 0..16} (existing world/transfer/post-process passes),
      * ordinal {@code 17} ({@code ENV_SKY_CLOUDS}, included in {@code gpuTotalMs}), ordinal {@code 18}
      * ({@code HAND_SUBFRAME}, excluded from {@code gpuTotalMs} since {@code FRAME_SPAN} ends before
-     * {@code render3dHud}), and ordinal {@code 19} ({@code SEED_VANILLA_SOLID}, included in
+     * {@code render3dHud}), ordinal {@code 19} ({@code SEED_VANILLA_SOLID}, included in
+     * {@code gpuTotalMs}), and ordinal {@code 20} ({@code TILE_CLASSIFY}, included in
      * {@code gpuTotalMs}).
      */
     public static final int PASS_COUNT = GpuPassId.COUNT;

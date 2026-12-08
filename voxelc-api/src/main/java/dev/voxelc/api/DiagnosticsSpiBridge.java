@@ -264,12 +264,23 @@ final class DiagnosticsSpiBridge {
 
         Object foreignMode = convertEnumByName(rec.viewMode(), targetModeEnum);
         HardwareSnapshot hw = rec.hardwareSnapshot();
-        Object foreignHw = findRecordConstructor(targetHwClass, 18).newInstance(
-                hw.gpuName(), hw.vendorId(), hw.architectureTier(), hw.vulkanApiVersion(),
-                hw.computeUnits(), hw.subgroupSize(), hw.maxSharedMemoryBytes(), hw.dedicatedVramBytes(),
-                hw.shaderBufferInt64Atomics(), hw.shaderSharedInt64Atomics(), hw.bindlessTextures(),
-                hw.subgroupSizeControl(), hw.samplerFilterMinmax(), hw.microMaxPixels(), hw.microCutoutMaxPixels(),
-                hw.heavyTileChunkQuads(), hw.rasterBatchSize(), hw.translucentBatchSize());
+        Object foreignHw;
+        try {
+            foreignHw = findRecordConstructor(targetHwClass, 19).newInstance(
+                    hw.gpuName(), hw.vendorId(), hw.architectureTier(), hw.vulkanApiVersion(),
+                    hw.computeUnits(), hw.subgroupSize(), hw.maxSharedMemoryBytes(), hw.dedicatedVramBytes(),
+                    hw.shaderBufferInt64Atomics(), hw.shaderSharedInt64Atomics(), hw.bindlessTextures(),
+                    hw.subgroupSizeControl(), hw.samplerFilterMinmax(), hw.hasPackedDp4a(),
+                    hw.microMaxPixels(), hw.microCutoutMaxPixels(),
+                    hw.heavyTileChunkQuads(), hw.rasterBatchSize(), hw.translucentBatchSize());
+        } catch (NoSuchMethodException _) {
+            foreignHw = findRecordConstructor(targetHwClass, 18).newInstance(
+                    hw.gpuName(), hw.vendorId(), hw.architectureTier(), hw.vulkanApiVersion(),
+                    hw.computeUnits(), hw.subgroupSize(), hw.maxSharedMemoryBytes(), hw.dedicatedVramBytes(),
+                    hw.shaderBufferInt64Atomics(), hw.shaderSharedInt64Atomics(), hw.bindlessTextures(),
+                    hw.subgroupSizeControl(), hw.samplerFilterMinmax(), hw.microMaxPixels(), hw.microCutoutMaxPixels(),
+                    hw.heavyTileChunkQuads(), hw.rasterBatchSize(), hw.translucentBatchSize());
+        }
 
         return findRecordConstructor(targetRecordClass, 21).newInstance(
                 rec.frameIndex(), foreignMode, rec.frameIntervalMs(), rec.cpuTotalMs(),

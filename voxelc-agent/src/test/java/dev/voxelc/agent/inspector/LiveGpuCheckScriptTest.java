@@ -197,7 +197,7 @@ class LiveGpuCheckScriptTest {
                 assertTrue(Files.readString(vegaOut).contains("SGPR=104 > arch cap for gfx900"));
             }
 
-            // Case E: analysis == null fallback with 160 B QUAD_SETUP_DYNAMIC (0x hex) + bare filename output
+            // Case E: analysis == null fallback enforces Stage 1 strict 0 B local memory + bare filename output
             AtomicReference<String> isaPayload = new AtomicReference<>("""
                     {
                       "archProfile": "sm_61",
@@ -207,9 +207,9 @@ class LiveGpuCheckScriptTest {
                           "subgroupSize": 32,
                           "statistics": [
                             {"name": "Workgroup Threads", "value": "64"},
-                            {"name": "Register Count", "value": "58"},
-                            {"name": "Local Memory Size", "value": "0x10000000A0"},
-                            {"name": "Shared Memory Size", "value": "4992"}
+                            {"name": "Register Count", "value": "40"},
+                            {"name": "Local Memory Size", "value": "0x1000000000"},
+                            {"name": "Shared Memory Size", "value": "3328"}
                           ]
                         }
                       ]
@@ -243,10 +243,10 @@ class LiveGpuCheckScriptTest {
                 Path bareOut = tempDir.resolve("live-gpu-bare.md");
                 assertTrue(Files.isRegularFile(bareOut));
                 String bareMd = Files.readString(bareOut);
-                assertTrue(bareMd.contains("160 / 0"));
-                assertTrue(bareMd.contains("scratch<=160B (NV hi32)"));
+                assertTrue(bareMd.contains("0 / 0"));
+                assertTrue(bareMd.contains("| OK |"));
 
-                // Exceeding 160 B fallback baseline (0x10000000B0 -> 176 B) must fail with exit 2
+                // Any non-zero local memory in fallback mode (even former 160 B 0x10000000A0) must fail with exit 2
                 isaPayload.set("""
                         {
                           "archProfile": "sm_61",
@@ -255,8 +255,8 @@ class LiveGpuCheckScriptTest {
                               "passName": "QUAD_SETUP_DYNAMIC",
                               "subgroupSize": 32,
                               "statistics": [
-                                {"name": "Register Count", "value": "58"},
-                                {"name": "Local Memory Size", "value": "0x10000000B0"}
+                                {"name": "Register Count", "value": "40"},
+                                {"name": "Local Memory Size", "value": "0x10000000A0"}
                               ]
                             }
                           ]
@@ -265,7 +265,7 @@ class LiveGpuCheckScriptTest {
                 Path fallbackFailOut = tempDir.resolve("fallback-fail.md");
                 assertEquals(2, runInProcess(runMethod, rawPort, fallbackFailOut));
                 assertTrue(Files.readString(fallbackFailOut)
-                        .contains("QUAD_SETUP_DYNAMIC spill/scratch=176 B (instr=0) > baseline 160 B"));
+                        .contains("QUAD_SETUP_DYNAMIC spill/scratch=160 B (instr=0) > baseline 0 B"));
             } finally {
                 rawServer.stop(0);
             }

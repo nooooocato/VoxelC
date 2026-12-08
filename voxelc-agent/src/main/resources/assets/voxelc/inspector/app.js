@@ -167,6 +167,7 @@ function renderHardware(hw, latest) {
       ['Bindless Set=2', hw.bindlessTextures],
       ['Subgroup Size Ctrl', hw.subgroupSizeControl],
       ['Sampler Filter Minmax', hw.samplerFilterMinmax],
+      ['Packed 4x8 DP4A', hw.hasPackedDp4a],
     ];
     pills.innerHTML = feats.map(([name, on]) =>
       `<span class="pill ${on ? 'pill-on' : 'pill-off'}">${name}</span>`
@@ -292,7 +293,7 @@ function renderMetrics(payload) {
         `${formatMetric(latest.minActiveTileQuads)}`],
     ['Heaviest Tile ID', formatMetric(latest.heaviestTileId)],
     ['Subblock Accept Rate', formatMetric(acceptRate)],
-    ['Shared 64-bit Atomics', formatMetric(latest.rasterSharedAtomics)],
+    ['LDS Depth Writes (SoA)', formatMetric(latest.rasterSharedAtomics)],
   ];
   list.innerHTML = rows
       .map(([k, v]) => `<dt>${escHtml(k)}</dt><dd>${escHtml(v)}</dd>`)

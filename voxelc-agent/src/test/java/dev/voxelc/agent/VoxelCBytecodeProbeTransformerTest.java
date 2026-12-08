@@ -110,6 +110,43 @@ class VoxelCBytecodeProbeTransformerTest {
         assertNull(skipped, "transform must skip instrumentation when dev/voxelc/api/ProbeHooks.class is absent");
     }
 
+    @Test
+    void defaultTransformerTargetsCurrentProductionPackagesAndMethodNames() {
+        VoxelCBytecodeProbeTransformer transformer = VoxelCBytecodeProbeTransformer.defaultTransformer();
+        assertNotNull(transformer.transformClassBytes(
+                "dev.voxelc.core.rendergraph.ProbeExecutor",
+                buildSingleVoidMethodClass("dev.voxelc.core.rendergraph", "ProbeExecutor", "executeWorld")));
+        assertNotNull(transformer.transformClassBytes(
+                "dev.voxelc.core.rendergraph.ProbeExecutor",
+                buildSingleVoidMethodClass("dev.voxelc.core.rendergraph", "ProbeExecutor", "executeHand")));
+        assertNotNull(transformer.transformClassBytes(
+                "dev.voxelc.core.arena.ProbeArena",
+                buildSingleVoidMethodClass("dev.voxelc.core.arena", "ProbeArena", "uploadSection")));
+        assertNotNull(transformer.transformClassBytes(
+                "dev.voxelc.core.meshing.ProbeMesher",
+                buildSingleVoidMethodClass("dev.voxelc.core.meshing", "ProbeMesher", "mesh")));
+        assertNotNull(transformer.transformClassBytes(
+                "dev.voxelc.core.telemetry.ProbeLedger",
+                buildSingleVoidMethodClass("dev.voxelc.core.telemetry", "ProbeLedger", "readback")));
+        assertNotNull(transformer.transformClassBytes(
+                "dev.voxelc.adapter.world.ProbeExtractor",
+                buildSingleVoidMethodClass("dev.voxelc.adapter.world", "ProbeExtractor", "extract")));
+    }
+
+    private static byte[] buildSingleVoidMethodClass(String pkg, String simpleName, String methodName) {
+        ClassDesc targetDesc = ClassDesc.of(pkg, simpleName);
+        return ClassFile.of().build(targetDesc, cb -> {
+            cb.withFlags(AccessFlag.PUBLIC, AccessFlag.FINAL);
+            cb.withSuperclass(ConstantDescs.CD_Object);
+            cb.withMethodBody(ConstantDescs.INIT_NAME, ConstantDescs.MTD_void, ClassFile.ACC_PUBLIC, code -> {
+                code.aload(0);
+                code.invokespecial(ConstantDescs.CD_Object, ConstantDescs.INIT_NAME, ConstantDescs.MTD_void);
+                code.return_();
+            });
+            cb.withMethodBody(methodName, ConstantDescs.MTD_void, ClassFile.ACC_PUBLIC, code -> code.return_());
+        });
+    }
+
     private static byte[] buildSyntheticClassBytes() {
         ClassDesc targetDesc = ClassDesc.of("dev.voxelc.core.synthetic", "ProbeTargetSample");
         ClassDesc illegalStateDesc = ClassDesc.of("java.lang", "IllegalStateException");

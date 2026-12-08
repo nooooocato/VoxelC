@@ -237,7 +237,8 @@ function renderIsaTable() {
             a.vgprs || 0, a.sgprs || 0, a.sharedMemoryBytes || 0);
     const ms = getPassTimingMs(r.passName);
     const msStr = ms !== null ? ms.toFixed(3) :
-        (r.passName === 'RASTER_LARRABEE_CUTOUT' ? 'in RASTER' : '-');
+        (r.passName === 'RASTER_LARRABEE_CUTOUT' ? 'in RASTER' :
+        (r.passName === 'HIZ_BUILD_PASS_B' ? 'in HIZ' : '-'));
     const base = pinnedBaseline && pinnedBaseline.passes[r.passName];
     let deltaHtml = '';
     if (base) {

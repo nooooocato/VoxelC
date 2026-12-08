@@ -387,7 +387,7 @@ class DiagnosticsSpiTest {
             counters[4] = 9876;
             HardwareSnapshot hwWithMinmax = new HardwareSnapshot(
                     "NVIDIA GeForce RTX 4090", 0x10DE, "IMR_DISCRETE", "1.3.280",
-                    128, 32, 49152, 24L << 30, true, true, true, true, true,
+                    128, 32, 49152, 24L << 30, true, true, true, true, true, true,
                     16, 8, 256, 16, 8);
             FrameTelemetryRecord rec = new FrameTelemetryRecord(
                     42L, DebugViewMode.SHADED, 8.33, 1.1, (1 << 17) | (1 << 18) | (1 << 19),
@@ -406,6 +406,7 @@ class DiagnosticsSpiTest {
             assertEquals(45, foreignRec.getClass().getMethod("handQuadCount").invoke(foreignRec));
             Object foreignHw = foreignRec.getClass().getMethod("hardwareSnapshot").invoke(foreignRec);
             assertEquals(true, foreignHw.getClass().getMethod("samplerFilterMinmax").invoke(foreignHw));
+            assertEquals(true, foreignHw.getClass().getMethod("hasPackedDp4a").invoke(foreignHw));
             double[] foreignTimings = (double[]) foreignRec.getClass().getMethod("passTimingsMs").invoke(foreignRec);
             assertEquals(FrameTelemetryRecord.PASS_COUNT, foreignTimings.length);
             assertEquals(0.42, foreignTimings[17], 1e-9);

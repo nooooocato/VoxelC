@@ -14,30 +14,32 @@ class VulkanTimestampProfilerTest {
     @Test
     void ringConstantsAndPassEnumMatchSpecSection33() {
         assertEquals(3, VulkanTimestampProfiler.FRAMES_IN_FLIGHT);
-        assertEquals(38, VulkanTimestampProfiler.QUERIES_PER_FRAME);
-        assertEquals(114, VulkanTimestampProfiler.TOTAL_QUERIES);
-        assertEquals(20, FrameTelemetryRecord.PASS_COUNT);
+        assertEquals(40, VulkanTimestampProfiler.QUERIES_PER_FRAME);
+        assertEquals(120, VulkanTimestampProfiler.TOTAL_QUERIES);
+        assertEquals(21, FrameTelemetryRecord.PASS_COUNT);
         assertEquals(FrameTelemetryRecord.PASS_COUNT, GpuPassId.values().length);
 
         long disjointCount = java.util.Arrays.stream(GpuPassId.values())
                 .filter(GpuPassId::includedInGpuTotal)
                 .count();
-        assertEquals(17L, disjointCount);
+        assertEquals(18L, disjointCount);
         assertFalse(GpuPassId.HIZ_BUILD.includedInGpuTotal());
         assertFalse(GpuPassId.FRAME_SPAN.includedInGpuTotal());
         assertTrue(GpuPassId.ENV_SKY_CLOUDS.includedInGpuTotal());
         assertFalse(GpuPassId.HAND_SUBFRAME.includedInGpuTotal());
         assertTrue(GpuPassId.SEED_VANILLA_SOLID.includedInGpuTotal());
+        assertTrue(GpuPassId.valueOf("TILE_CLASSIFY").includedInGpuTotal());
 
         assertEquals(0, VulkanTimestampProfiler.baseQueryIndex(0));
-        assertEquals(38, VulkanTimestampProfiler.baseQueryIndex(1));
-        assertEquals(76, VulkanTimestampProfiler.baseQueryIndex(2));
+        assertEquals(40, VulkanTimestampProfiler.baseQueryIndex(1));
+        assertEquals(80, VulkanTimestampProfiler.baseQueryIndex(2));
         assertEquals(0, VulkanTimestampProfiler.baseQueryIndex(3));
         assertEquals(25, VulkanTimestampProfiler.endQueryIndex(0, GpuPassId.FRAME_SPAN));
-        assertEquals(107, VulkanTimestampProfiler.endQueryIndex(2, GpuPassId.QUAD_SETUP_GENERAL));
-        assertEquals(109, VulkanTimestampProfiler.endQueryIndex(2, GpuPassId.ENV_SKY_CLOUDS));
-        assertEquals(111, VulkanTimestampProfiler.endQueryIndex(2, GpuPassId.HAND_SUBFRAME));
-        assertEquals(113, VulkanTimestampProfiler.endQueryIndex(2, GpuPassId.SEED_VANILLA_SOLID));
+        assertEquals(111, VulkanTimestampProfiler.endQueryIndex(2, GpuPassId.QUAD_SETUP_GENERAL));
+        assertEquals(113, VulkanTimestampProfiler.endQueryIndex(2, GpuPassId.ENV_SKY_CLOUDS));
+        assertEquals(115, VulkanTimestampProfiler.endQueryIndex(2, GpuPassId.HAND_SUBFRAME));
+        assertEquals(117, VulkanTimestampProfiler.endQueryIndex(2, GpuPassId.SEED_VANILLA_SOLID));
+        assertEquals(119, VulkanTimestampProfiler.endQueryIndex(2, GpuPassId.valueOf("TILE_CLASSIFY")));
     }
 
     @Test

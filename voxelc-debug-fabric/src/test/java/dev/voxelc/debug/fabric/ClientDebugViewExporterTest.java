@@ -1,7 +1,9 @@
 package dev.voxelc.debug.fabric;
 
 import dev.voxelc.api.DebugViewMode;
+import java.util.Arrays;
 import java.util.List;
+import java.util.Locale;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -13,12 +15,11 @@ final class ClientDebugViewExporterTest {
 
     @Test
     void parsesAllSingleCsvAndRejectsInvalidOrOffModes() {
+        List<DebugViewMode> expectedEnabled = Arrays.stream(DebugViewMode.values())
+                .filter(DebugViewMode::isEnabled)
+                .toList();
         List<DebugViewMode> all = ClientDebugViewExporter.parseRequestedViews("all");
-        assertEquals(10, all.size(), "all must cover all 10 enabled DebugViewModes");
-        assertTrue(all.contains(DebugViewMode.WIREFRAME));
-        assertTrue(all.contains(DebugViewMode.TILE_HEATMAP));
-        assertTrue(all.contains(DebugViewMode.TEXTURE_MIP_LOD));
-        assertTrue(all.contains(DebugViewMode.WHITE_AO));
+        assertEquals(expectedEnabled, all, "all must cover every enabled DebugViewMode in declaration order");
 
         List<DebugViewMode> singleLod = ClientDebugViewExporter.parseRequestedViews("TEXTURE_MIP_LOD");
         assertEquals(List.of(DebugViewMode.TEXTURE_MIP_LOD), singleLod);
@@ -27,6 +28,13 @@ final class ClientDebugViewExporterTest {
         assertEquals(List.of(DebugViewMode.WIREFRAME, DebugViewMode.TILE_HEATMAP, DebugViewMode.UV_AO), subset);
 
         assertThrows(IllegalArgumentException.class, () -> ClientDebugViewExporter.parseRequestedViews("off"));
-        assertThrows(IllegalArgumentException.class, () -> ClientDebugViewExporter.parseRequestedViews("nonexistent_view"));
+        IllegalArgumentException invalid = assertThrows(
+                IllegalArgumentException.class,
+                () -> ClientDebugViewExporter.parseRequestedViews("nonexistent_view"));
+        for (DebugViewMode mode : expectedEnabled) {
+            assertTrue(
+                    invalid.getMessage().contains(mode.name().toLowerCase(Locale.ROOT)),
+                    "error message must dynamically list " + mode.name());
+        }
     }
 }

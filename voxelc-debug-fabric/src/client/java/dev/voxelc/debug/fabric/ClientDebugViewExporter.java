@@ -28,13 +28,14 @@ import javax.imageio.ImageIO;
 import net.minecraft.client.Minecraft;
 
 /**
- * Single- and multi-view {@link DebugViewMode} exporter (covering {@code WIREFRAME},
- * {@code NORMAL_MATERIAL}, {@code REVERSED_Z_DEPTH}, {@code TILE_HEATMAP},
- * {@code SECTION_BOUNDARY}, {@code UV_AO}, {@code HIZ_PYRAMID}, {@code TEXTURE_MIP_LOD},
- * {@code WHITE_AO}, and {@code SHADED}). Temporarily switches view mode on the client thread, captures top-left PNGs
- * plus a labeled {@code views_grid.png} contact sheet, and always restores the original mode.
+ * Single- and multi-view {@link DebugViewMode} exporter covering all enabled modes in
+ * {@link DebugViewMode#values()}. Temporarily switches view mode on the client thread, captures
+ * top-left PNGs plus a labeled {@code views_grid.png} contact sheet, and always restores the
+ * original mode.
  */
 final class ClientDebugViewExporter {
+
+    private static final String VALID_VIEW_NAMES = buildValidViewNames();
 
     private final VoxelCControlController controlController;
     private final SteadyFrameCoordinator steadyCoordinator;
@@ -74,8 +75,7 @@ final class ClientDebugViewExporter {
             }
             DebugViewMode mode = DebugViewMode.fromNameIgnoreCase(trimmed)
                     .orElseThrow(() -> new IllegalArgumentException(
-                            "Unknown DebugViewMode '" + trimmed + "' (valid: all, shaded, wireframe, normal_material, "
-                                    + "reversed_z_depth, tile_heatmap, section_boundary, uv_ao, hiz_pyramid, texture_mip_lod, white_ao)"));
+                            "Unknown DebugViewMode '" + trimmed + "' (valid: " + VALID_VIEW_NAMES + ")"));
             if (!mode.isEnabled()) {
                 throw new IllegalArgumentException("DebugViewMode.OFF cannot be captured via debug view export");
             }
@@ -85,6 +85,16 @@ final class ClientDebugViewExporter {
             throw new IllegalArgumentException("No DebugViewMode specified");
         }
         return List.copyOf(ordered);
+    }
+
+    private static String buildValidViewNames() {
+        StringBuilder sb = new StringBuilder("all");
+        for (DebugViewMode mode : DebugViewMode.values()) {
+            if (mode.isEnabled()) {
+                sb.append(", ").append(mode.name().toLowerCase(Locale.ROOT));
+            }
+        }
+        return sb.toString();
     }
 
     /** Executes single- or multi-view capture, writes PNGs + grid, and restores the prior view mode. */

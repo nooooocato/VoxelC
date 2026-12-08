@@ -62,13 +62,13 @@ public enum EngineGraphResource {
     // -------------------------------------------------------------------------
     // Triple-buffered per-frame rings (4 entries, Set 0 bindings 0..3)
     // -------------------------------------------------------------------------
-    U_FRAME("uFrame", "uFrame", StorageClass.FRAME_RING, false, 0,
+    U_FRAME("uFrame", "uFrame", StorageClass.FRAME_RING, false, true, 0,
             _ -> FrameUniformsLayout.BYTE_SIZE, Flag.UNIFORM_AND_SSBO),
-    U_SHADING("uShading", "uShading", StorageClass.FRAME_RING, false, 1,
+    U_SHADING("uShading", "uShading", StorageClass.FRAME_RING, false, true, 1,
             _ -> ShadingUniformsLayout.BYTE_SIZE, Flag.UNIFORM_AND_SSBO),
-    U_SKY_CLOUD("uSkyCloud", "uSkyCloud", StorageClass.FRAME_RING, false, 2,
+    U_SKY_CLOUD("uSkyCloud", "uSkyCloud", StorageClass.FRAME_RING, false, false, 2,
             _ -> SkyAndCloudUniformsLayout.BYTE_SIZE, Flag.UNIFORM_AND_SSBO),
-    SECTION_ORDER("sectionOrder", "uSectionOrder", StorageClass.FRAME_RING, true, 3,
+    SECTION_ORDER("sectionOrder", "uSectionOrder", StorageClass.FRAME_RING, true, false, 3,
             ViewportSizing::sectionOrderBytes, Flag.STORAGE_SSBO),
 
     // -------------------------------------------------------------------------
@@ -177,6 +177,7 @@ public enum EngineGraphResource {
     private final boolean mipmapped;
     private final boolean persistent;
     private final boolean external;
+    private final boolean hasHandRing;
     private final int set0Binding;
     private final ArenaPoolId arenaPoolId;
     private final ToLongFunction<ViewportSizing> byteSizeFormula;
@@ -193,7 +194,7 @@ public enum EngineGraphResource {
             int vkBufferUsageFlags
     ) {
         this(resourceName, slangName, storageClass, ResourceKind.BUFFER, VK10.VK_FORMAT_UNDEFINED,
-                false, false, false, -1, null, byteSizeFormula, vkBufferUsageFlags, null, false, false);
+                false, false, false, false, -1, null, byteSizeFormula, vkBufferUsageFlags, null, false, false);
     }
 
     EngineGraphResource(
@@ -201,17 +202,19 @@ public enum EngineGraphResource {
             String slangName,
             StorageClass storageClass,
             boolean persistent,
+            boolean hasHandRing,
             int set0Binding,
             ToLongFunction<ViewportSizing> byteSizeFormula,
             int vkBufferUsageFlags
     ) {
         this(resourceName, slangName, storageClass, ResourceKind.BUFFER, VK10.VK_FORMAT_UNDEFINED,
-                false, persistent, true, set0Binding, null, byteSizeFormula, vkBufferUsageFlags, null, false, false);
+                false, persistent, true, hasHandRing, set0Binding, null,
+                byteSizeFormula, vkBufferUsageFlags, null, false, false);
     }
 
     EngineGraphResource(ArenaPoolId arenaPoolId, String slangName, int set0Binding) {
         this(arenaPoolId.shaderBindingName(), slangName, StorageClass.ARENA_POOL,
-                ResourceKind.BUFFER, VK10.VK_FORMAT_UNDEFINED, false, true, true,
+                ResourceKind.BUFFER, VK10.VK_FORMAT_UNDEFINED, false, true, true, false,
                 set0Binding, arenaPoolId, null, Flag.STORAGE_SSBO, null, false, false);
     }
 
@@ -232,6 +235,29 @@ public enum EngineGraphResource {
             boolean supportsMinmax,
             boolean resizeOnViewChange
     ) {
+        this(resourceName, slangName, storageClass, kind, defaultFormat, mipmapped, persistent, external,
+                false, set0Binding, arenaPoolId, byteSizeFormula, vkBufferUsageFlags,
+                mipCountFormula, supportsMinmax, resizeOnViewChange);
+    }
+
+    EngineGraphResource(
+            String resourceName,
+            String slangName,
+            StorageClass storageClass,
+            ResourceKind kind,
+            int defaultFormat,
+            boolean mipmapped,
+            boolean persistent,
+            boolean external,
+            boolean hasHandRing,
+            int set0Binding,
+            ArenaPoolId arenaPoolId,
+            ToLongFunction<ViewportSizing> byteSizeFormula,
+            int vkBufferUsageFlags,
+            ToIntFunction<ViewportSizing> mipCountFormula,
+            boolean supportsMinmax,
+            boolean resizeOnViewChange
+    ) {
         this.resourceName = resourceName;
         this.slangName = slangName;
         this.storageClass = storageClass;
@@ -240,6 +266,7 @@ public enum EngineGraphResource {
         this.mipmapped = mipmapped;
         this.persistent = persistent;
         this.external = external;
+        this.hasHandRing = hasHandRing;
         this.set0Binding = set0Binding;
         this.arenaPoolId = arenaPoolId;
         this.byteSizeFormula = byteSizeFormula;
@@ -287,6 +314,11 @@ public enum EngineGraphResource {
     /** @return {@code true} for external/imported buffers or images. */
     public boolean external() {
         return external;
+    }
+
+    /** @return {@code true} if this {@link StorageClass#FRAME_RING} resource allocates an isolated First-Person Hand ring. */
+    public boolean hasHandRing() {
+        return hasHandRing;
     }
 
     /** @return canonical Set 0 binding index in {@code [0, 17]}, or {@code -1} for Set 1 transient resources. */

@@ -26,38 +26,134 @@ public final class RuntimeResourceStateTracker {
         int aspectMask(int resourceOrdinal);
     }
 
-    private static final int CAP = EngineGraphResource.COUNT;
-    private static final EngineGraphResource[] RESOURCES = EngineGraphResource.values();
+    private static final byte FLAG_BUFFER = 1 << 0;
+    private static final byte FLAG_PERSISTENT_HIZ = 1 << 1;
+    private static final byte FLAG_INDIRECT_ARGS = 1 << 2;
+    private static final byte FLAG_UNIFORM_BUFFER = 1 << 3;
+    private static final byte FLAG_RESET_ON_SUBFRAME = 1 << 4;
 
-    private final long[] stageMask = new long[CAP];
-    private final long[] accessMask = new long[CAP];
-    private final int[] imageLayout = new int[CAP];
-    private final boolean[] wasWrite = new boolean[CAP];
-    private final boolean[] known = new boolean[CAP];
-    private final ResourceAccessMode[] concurrentMode = new ResourceAccessMode[CAP];
+    private static final byte[] ENGINE_SLOT_FLAGS = buildEngineSlotFlags();
+
+    private static byte[] buildEngineSlotFlags() {
+        EngineGraphResource[] resources = EngineGraphResource.values();
+        byte[] flags = new byte[resources.length];
+        for (int i = 0; i < resources.length; i++) {
+            EngineGraphResource res = resources[i];
+            byte f = 0;
+            if (res.kind() == ResourceKind.BUFFER) {
+                f |= FLAG_BUFFER;
+            }
+            if (res == EngineGraphResource.HIZ_PYRAMID) {
+                f |= FLAG_PERSISTENT_HIZ;
+            }
+            if (res == EngineGraphResource.INDIRECT_ARGS) {
+                f |= FLAG_INDIRECT_ARGS;
+            }
+            if ((res.vkBufferUsageFlags() & VK10.VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT) != 0) {
+                f |= FLAG_UNIFORM_BUFFER;
+            }
+            if (res == EngineGraphResource.VIS_BUFFER) {
+                f |= FLAG_RESET_ON_SUBFRAME;
+            }
+            flags[i] = f;
+        }
+        return flags;
+    }
+
+    private final int slotCount;
+    private final byte[] slotFlags;
+    private final long[] stageMask;
+    private final long[] accessMask;
+    private final int[] imageLayout;
+    private final boolean[] wasWrite;
+    private final boolean[] known;
+    private final ResourceAccessMode[] concurrentMode;
 
     // Pre-allocated barrier scratch arrays (zero per-frame heap allocation)
-    private final long[] bufHandles = new long[CAP];
-    private final long[] bufSrcStage = new long[CAP];
-    private final long[] bufSrcAccess = new long[CAP];
-    private final long[] bufDstStage = new long[CAP];
-    private final long[] bufDstAccess = new long[CAP];
+    private final long[] bufHandles;
+    private final long[] bufSrcStage;
+    private final long[] bufSrcAccess;
+    private final long[] bufDstStage;
+    private final long[] bufDstAccess;
 
-    private final long[] imgHandles = new long[CAP];
-    private final long[] imgSrcStage = new long[CAP];
-    private final long[] imgSrcAccess = new long[CAP];
-    private final long[] imgDstStage = new long[CAP];
-    private final long[] imgDstAccess = new long[CAP];
-    private final int[] imgOldLayout = new int[CAP];
-    private final int[] imgNewLayout = new int[CAP];
-    private final int[] imgMipLevels = new int[CAP];
-    private final int[] imgAspectMasks = new int[CAP];
+    private final long[] imgHandles;
+    private final long[] imgSrcStage;
+    private final long[] imgSrcAccess;
+    private final long[] imgDstStage;
+    private final long[] imgDstAccess;
+    private final int[] imgOldLayout;
+    private final int[] imgNewLayout;
+    private final int[] imgMipLevels;
+    private final int[] imgAspectMasks;
+
+    /** Creates a state tracker sized for all built-in {@link EngineGraphResource} slots. */
+    public RuntimeResourceStateTracker() {
+        this(EngineGraphResource.COUNT);
+    }
+
+    /**
+     * Creates a state tracker supporting {@code slotCount} flat ordinal slots
+     * ({@code [0, EngineGraphResource.COUNT)} pre-baked from engine metadata; remaining dynamic
+     * slots configurable via {@link #configureDynamicSlot(int, boolean, boolean)}).
+     */
+    public RuntimeResourceStateTracker(int slotCount) {
+        if (slotCount < EngineGraphResource.COUNT) {
+            throw new IllegalArgumentException(
+                    "slotCount must be >= EngineGraphResource.COUNT (" + EngineGraphResource.COUNT + "), got " + slotCount);
+        }
+        this.slotCount = slotCount;
+        this.slotFlags = new byte[slotCount];
+        System.arraycopy(ENGINE_SLOT_FLAGS, 0, this.slotFlags, 0, ENGINE_SLOT_FLAGS.length);
+
+        this.stageMask = new long[slotCount];
+        this.accessMask = new long[slotCount];
+        this.imageLayout = new int[slotCount];
+        this.wasWrite = new boolean[slotCount];
+        this.known = new boolean[slotCount];
+        this.concurrentMode = new ResourceAccessMode[slotCount];
+
+        this.bufHandles = new long[slotCount];
+        this.bufSrcStage = new long[slotCount];
+        this.bufSrcAccess = new long[slotCount];
+        this.bufDstStage = new long[slotCount];
+        this.bufDstAccess = new long[slotCount];
+
+        this.imgHandles = new long[slotCount];
+        this.imgSrcStage = new long[slotCount];
+        this.imgSrcAccess = new long[slotCount];
+        this.imgDstStage = new long[slotCount];
+        this.imgDstAccess = new long[slotCount];
+        this.imgOldLayout = new int[slotCount];
+        this.imgNewLayout = new int[slotCount];
+        this.imgMipLevels = new int[slotCount];
+        this.imgAspectMasks = new int[slotCount];
+    }
+
+    /** @return total tracked slot count (built-in plus any dynamic slots). */
+    public int slotCount() {
+        return slotCount;
+    }
+
+    /** Configures metadata flags for a dynamic slot {@code >= EngineGraphResource.COUNT}. */
+    public void configureDynamicSlot(int slot, boolean isBuffer, boolean isUniformBuffer) {
+        if (slot < EngineGraphResource.COUNT || slot >= slotCount) {
+            throw new IllegalArgumentException(
+                    "Dynamic slot must be in [" + EngineGraphResource.COUNT + ", " + slotCount + "), got " + slot);
+        }
+        byte f = 0;
+        if (isBuffer) {
+            f |= FLAG_BUFFER;
+            if (isUniformBuffer) {
+                f |= FLAG_UNIFORM_BUFFER;
+            }
+        }
+        slotFlags[slot] = f;
+    }
 
     /** Resets transient per-frame resource states while optionally preserving persistent {@code hiz_pyramid}. */
     public void beginFrame(boolean preservePersistentHiZ) {
-        for (int i = 0; i < CAP; i++) {
-            EngineGraphResource res = RESOURCES[i];
-            if (preservePersistentHiZ && res == EngineGraphResource.HIZ_PYRAMID && known[i]) {
+        for (int i = 0; i < slotCount; i++) {
+            if (preservePersistentHiZ && (slotFlags[i] & FLAG_PERSISTENT_HIZ) != 0 && known[i]) {
                 continue;
             }
             stageMask[i] = 0L;
@@ -77,10 +173,11 @@ public final class RuntimeResourceStateTracker {
      * with zero World -&gt; Hand {@code VIS_BUFFER} dependency.
      */
     public void beginSubFramePreservingBuffers() {
-        for (int i = 0; i < CAP; i++) {
-            EngineGraphResource res = RESOURCES[i];
-            if ((res.kind() == ResourceKind.BUFFER && res != EngineGraphResource.VIS_BUFFER)
-                    || (res == EngineGraphResource.HIZ_PYRAMID && known[i])) {
+        for (int i = 0; i < slotCount; i++) {
+            byte flags = slotFlags[i];
+            boolean keepBuffer = (flags & (FLAG_BUFFER | FLAG_RESET_ON_SUBFRAME)) == FLAG_BUFFER;
+            boolean keepPersistentHiZ = (flags & FLAG_PERSISTENT_HIZ) != 0 && known[i];
+            if (keepBuffer || keepPersistentHiZ) {
                 continue;
             }
             stageMask[i] = 0L;
@@ -106,7 +203,7 @@ public final class RuntimeResourceStateTracker {
         int bufCount = 0;
         for (int i = 0; i < usageCount; i++) {
             int ord = resOrdinals[i];
-            if (RESOURCES[ord].kind() != ResourceKind.BUFFER || !known[ord]) {
+            if ((slotFlags[ord] & FLAG_BUFFER) == 0 || !known[ord]) {
                 continue;
             }
             long handle = handles.handle(ord);
@@ -317,10 +414,9 @@ public final class RuntimeResourceStateTracker {
         for (int i = 0; i < usageCount; i++) {
             int ord = resOrdinals[i];
             ResourceAccessMode mode = modes[i];
-            EngineGraphResource res = RESOURCES[ord];
             long handle = handles.handle(ord);
 
-            if (res.kind() == ResourceKind.BUFFER) {
+            if ((slotFlags[ord] & FLAG_BUFFER) != 0) {
                 if (known[ord] && handle != 0L) {
                     boolean rar = !wasWrite[ord] && !mode.isWrite();
                     boolean sameConcurrent = concurrentMode[ord] != null && concurrentMode[ord] == mode;
@@ -371,7 +467,7 @@ public final class RuntimeResourceStateTracker {
 
     /** Records a host/transfer buffer write for consolidated {@link #publishTransferBuffersToCompute} sync. */
     public void recordTransferBufferWrite(int ord) {
-        if (RESOURCES[ord].kind() == ResourceKind.BUFFER) {
+        if ((slotFlags[ord] & FLAG_BUFFER) != 0) {
             stageMask[ord] = VK13.VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT;
             accessMask[ord] = VK13.VK_ACCESS_2_TRANSFER_WRITE_BIT;
             wasWrite[ord] = true;
@@ -389,14 +485,14 @@ public final class RuntimeResourceStateTracker {
             ResourceHandleTable handles
     ) {
         int bufCount = 0;
-        for (int ord = 0; ord < CAP; ord++) {
-            if (RESOURCES[ord].kind() == ResourceKind.BUFFER
+        for (int ord = 0; ord < slotCount; ord++) {
+            byte flags = slotFlags[ord];
+            if ((flags & FLAG_BUFFER) != 0
                     && known[ord]
                     && wasWrite[ord]
                     && (stageMask[ord] & VK13.VK_PIPELINE_STAGE_2_TRANSFER_BIT) != 0L) {
-                boolean isIndirect = RESOURCES[ord] == EngineGraphResource.INDIRECT_ARGS;
-                boolean isUniformCapable = (RESOURCES[ord].vkBufferUsageFlags()
-                        & VK10.VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT) != 0;
+                boolean isIndirect = (flags & FLAG_INDIRECT_ARGS) != 0;
+                boolean isUniformCapable = (flags & FLAG_UNIFORM_BUFFER) != 0;
                 long uniformReadBit = isUniformCapable ? VK13.VK_ACCESS_2_UNIFORM_READ_BIT : 0L;
                 long dstStage = isIndirect
                         ? VK13.VK_PIPELINE_STAGE_2_DRAW_INDIRECT_BIT | VK13.VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT

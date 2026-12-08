@@ -209,40 +209,51 @@ public final class VmaVulkanRuntime implements ArenaPoolBackend, AutoCloseable {
         return commandSink;
     }
 
+    /**
+     * Returns the active {@link EngineGraphResource.StorageClass#FRAME_RING} buffer for {@code res}
+     * in either the World frame ({@code isHand == false}) or First-Person Hand sub-frame
+     * ({@code isHand == true}), or {@code null} if {@code res} has no ring for that sub-frame.
+     */
+    public GpuBuffer activeRingBuffer(EngineGraphResource res, boolean isHand) {
+        Objects.requireNonNull(res, "res");
+        int slot = res == EngineGraphResource.SECTION_ORDER ? activeSectionOrderSlot : activeUniformSlot;
+        return viewportResources != null ? viewportResources.ringBuffer(res, slot, isHand) : null;
+    }
+
     /** @return active frame's {@code frameUniforms} buffer. */
     public GpuBuffer activeFrameUniforms() {
-        return viewportResources.frameUniforms(activeUniformSlot);
+        return activeRingBuffer(EngineGraphResource.U_FRAME, false);
     }
 
     /** @return active frame's {@code shadingUniforms} buffer. */
     public GpuBuffer activeShadingUniforms() {
-        return viewportResources.shadingUniforms(activeUniformSlot);
+        return activeRingBuffer(EngineGraphResource.U_SHADING, false);
     }
 
     /** @return active frame's {@code skyCloudUniforms} buffer. */
     public GpuBuffer activeSkyCloudUniforms() {
-        return viewportResources.skyCloudUniforms(activeUniformSlot);
+        return activeRingBuffer(EngineGraphResource.U_SKY_CLOUD, false);
     }
 
     /** @return active frame's isolated {@code handFrameUniforms} buffer. */
     public GpuBuffer activeHandFrameUniforms() {
-        return viewportResources.handFrameUniforms(activeUniformSlot);
+        return activeRingBuffer(EngineGraphResource.U_FRAME, true);
     }
 
     /** @return active frame's isolated {@code handShadingUniforms} buffer. */
     public GpuBuffer activeHandShadingUniforms() {
-        return viewportResources.handShadingUniforms(activeUniformSlot);
+        return activeRingBuffer(EngineGraphResource.U_SHADING, true);
     }
 
     /** @return active {@code sectionOrder} buffer. */
     public GpuBuffer activeSectionOrder() {
-        return viewportResources.sectionOrder(activeSectionOrderSlot);
+        return activeRingBuffer(EngineGraphResource.SECTION_ORDER, false);
     }
 
     /** Advances to the next {@code sectionOrder} ring slot before writing a new upload. */
     public GpuBuffer advanceSectionOrderSlot() {
         this.activeSectionOrderSlot = (this.activeSectionOrderSlot + 1) % BAR_RING_SLOTS;
-        return viewportResources.sectionOrder(this.activeSectionOrderSlot);
+        return activeRingBuffer(EngineGraphResource.SECTION_ORDER, false);
     }
 
     /** Writes {@code src} into {@code dst} via ReBAR direct-write or {@code vkCmdUpdateBuffer} fallback. */

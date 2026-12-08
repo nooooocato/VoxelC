@@ -1,42 +1,21 @@
 package dev.voxelc.core.vulkan.runtime;
 
-import dev.voxelc.core.layout.FrameUniformsLayout;
-import dev.voxelc.core.layout.ShadingUniformsLayout;
-import dev.voxelc.core.layout.SkyAndCloudUniformsLayout;
 import dev.voxelc.core.rendergraph.ComputeOutputTarget;
 import dev.voxelc.core.rendergraph.resource.EngineGraphResource;
 import dev.voxelc.core.rendergraph.resource.ViewportSizing;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
-import org.lwjgl.vulkan.VK10;
 
 /**
  * Per-viewport Vulkan buffer and image set indexed generically by {@link EngineGraphResource#ordinal()}.
  *
- * <p>Adding a new {@link EngineGraphResource.StorageClass#VIEWPORT_BUFFER} or
- * {@link EngineGraphResource.StorageClass#VIEWPORT_IMAGE} automatically participates in allocation,
- * partial viewport resize, and teardown with zero changes to this class.
+ * <p>Adding a new {@link EngineGraphResource.StorageClass#VIEWPORT_BUFFER},
+ * {@link EngineGraphResource.StorageClass#VIEWPORT_IMAGE}, or
+ * {@link EngineGraphResource.StorageClass#FRAME_RING} automatically participates in allocation,
+ * partial viewport resize, ring lookup, and teardown with zero changes to this class.
  */
 public final class ViewportResourceSet {
-
-    /** Triple-buffered world per-frame rings (section order, frame &amp; shading uniforms). */
-    public record FrameRings(
-            VmaVulkanRuntime.GpuBuffer[] sectionOrderRing,
-            VmaVulkanRuntime.GpuBuffer[] frameUniformsRing,
-            VmaVulkanRuntime.GpuBuffer[] shadingUniformsRing
-    ) {
-        public static final FrameRings EMPTY = new FrameRings(null, null, null);
-    }
-
-    /** Triple-buffered Sky/Clouds and isolated First-Person Hand uniform rings. */
-    public record SkyAndHandRings(
-            VmaVulkanRuntime.GpuBuffer[] skyCloudUniformsRing,
-            VmaVulkanRuntime.GpuBuffer[] handFrameUniformsRing,
-            VmaVulkanRuntime.GpuBuffer[] handShadingUniformsRing
-    ) {
-        public static final SkyAndHandRings EMPTY = new SkyAndHandRings(null, null, null);
-    }
 
     /** Dual-slot ping-pong visibility buffer ring ({@code Curr} = World, {@code Prev} = Hand). */
     public static final int VIS_BUFFER_RING_SLOTS = 2;
@@ -45,23 +24,23 @@ public final class ViewportResourceSet {
     private final VmaVulkanRuntime.GpuBuffer[] buffers;
     private final VmaVulkanRuntime.GpuBuffer[] visBufferRing;
     private final VmaVulkanRuntime.GpuImage[] images;
-    private final FrameRings frameRings;
-    private final SkyAndHandRings skyAndHandRings;
+    private final VmaVulkanRuntime.GpuBuffer[][] worldRings;
+    private final VmaVulkanRuntime.GpuBuffer[][] handRings;
 
     private ViewportResourceSet(
             ViewportSizing sizing,
             VmaVulkanRuntime.GpuBuffer[] buffers,
             VmaVulkanRuntime.GpuBuffer[] visBufferRing,
             VmaVulkanRuntime.GpuImage[] images,
-            FrameRings frameRings,
-            SkyAndHandRings skyAndHandRings
+            VmaVulkanRuntime.GpuBuffer[][] worldRings,
+            VmaVulkanRuntime.GpuBuffer[][] handRings
     ) {
         this.sizing = Objects.requireNonNull(sizing, "sizing");
         this.buffers = Objects.requireNonNull(buffers, "buffers");
         this.visBufferRing = Objects.requireNonNull(visBufferRing, "visBufferRing");
         this.images = Objects.requireNonNull(images, "images");
-        this.frameRings = Objects.requireNonNull(frameRings, "frameRings");
-        this.skyAndHandRings = Objects.requireNonNull(skyAndHandRings, "skyAndHandRings");
+        this.worldRings = Objects.requireNonNull(worldRings, "worldRings");
+        this.handRings = Objects.requireNonNull(handRings, "handRings");
     }
 
     /** Creates an empty {@link ViewportResourceSet} for headless unit tests. */
@@ -71,8 +50,8 @@ public final class ViewportResourceSet {
                 new VmaVulkanRuntime.GpuBuffer[EngineGraphResource.COUNT],
                 new VmaVulkanRuntime.GpuBuffer[VIS_BUFFER_RING_SLOTS],
                 new VmaVulkanRuntime.GpuImage[EngineGraphResource.COUNT],
-                FrameRings.EMPTY,
-                SkyAndHandRings.EMPTY);
+                new VmaVulkanRuntime.GpuBuffer[EngineGraphResource.COUNT][],
+                new VmaVulkanRuntime.GpuBuffer[EngineGraphResource.COUNT][]);
     }
 
     /** @return per-viewport resolution, tile, and buffer byte-size specification. */
@@ -138,65 +117,32 @@ public final class ViewportResourceSet {
         return images[EngineGraphResource.OUT_DEPTH.ordinal()];
     }
 
-    /** @return triple-buffered world per-frame rings. */
-    public FrameRings frameRings() {
-        return frameRings;
-    }
-
-    /** @return triple-buffered sky/cloud and first-person hand uniform rings. */
-    public SkyAndHandRings skyAndHandRings() {
-        return skyAndHandRings;
-    }
-
-    /** Returns the default (slot 0) {@code sectionOrder} buffer. */
-    public VmaVulkanRuntime.GpuBuffer sectionOrder() {
-        return frameRings.sectionOrderRing()[0];
-    }
-
-    /** Returns the {@code sectionOrder} buffer for the given frame ring slot. */
-    public VmaVulkanRuntime.GpuBuffer sectionOrder(int slot) {
-        var ring = frameRings.sectionOrderRing();
+    /**
+     * Returns the {@link EngineGraphResource.StorageClass#FRAME_RING} buffer for {@code res} at
+     * {@code slot} for either the World frame ({@code isHand == false}) or First-Person Hand
+     * sub-frame ({@code isHand == true}), or {@code null} if {@code res} has no matching ring.
+     */
+    public VmaVulkanRuntime.GpuBuffer ringBuffer(EngineGraphResource res, int slot, boolean isHand) {
+        Objects.requireNonNull(res, "res");
+        if (res.storageClass() != EngineGraphResource.StorageClass.FRAME_RING) {
+            return null;
+        }
+        int ord = res.ordinal();
+        VmaVulkanRuntime.GpuBuffer[] ring = isHand ? handRings[ord] : worldRings[ord];
+        if (ring == null || ring.length == 0) {
+            return null;
+        }
         return ring[Math.floorMod(slot, ring.length)];
     }
 
-    /** Returns the default (slot 0) {@code frameUniforms} buffer. */
-    public VmaVulkanRuntime.GpuBuffer frameUniforms() {
-        return frameRings.frameUniformsRing()[0];
-    }
-
-    /** Returns the {@code frameUniforms} buffer for the given frame ring slot. */
-    public VmaVulkanRuntime.GpuBuffer frameUniforms(int slot) {
-        var ring = frameRings.frameUniformsRing();
-        return ring[Math.floorMod(slot, ring.length)];
-    }
-
-    /** Returns the default (slot 0) {@code shadingUniforms} buffer. */
-    public VmaVulkanRuntime.GpuBuffer shadingUniforms() {
-        return frameRings.shadingUniformsRing()[0];
-    }
-
-    /** Returns the {@code shadingUniforms} buffer for the given frame ring slot. */
-    public VmaVulkanRuntime.GpuBuffer shadingUniforms(int slot) {
-        var ring = frameRings.shadingUniformsRing();
-        return ring[Math.floorMod(slot, ring.length)];
-    }
-
-    /** Returns the {@code skyCloudUniforms} buffer for the given frame ring slot. */
-    public VmaVulkanRuntime.GpuBuffer skyCloudUniforms(int slot) {
-        var ring = skyAndHandRings.skyCloudUniformsRing();
-        return ring[Math.floorMod(slot, ring.length)];
-    }
-
-    /** Returns the {@code handFrameUniforms} buffer for the given frame ring slot. */
-    public VmaVulkanRuntime.GpuBuffer handFrameUniforms(int slot) {
-        var ring = skyAndHandRings.handFrameUniformsRing();
-        return ring[Math.floorMod(slot, ring.length)];
-    }
-
-    /** Returns the {@code handShadingUniforms} buffer for the given frame ring slot. */
-    public VmaVulkanRuntime.GpuBuffer handShadingUniforms(int slot) {
-        var ring = skyAndHandRings.handShadingUniformsRing();
-        return ring[Math.floorMod(slot, ring.length)];
+    ViewportResourceSet withFrameRingsForTest(
+            VmaVulkanRuntime.GpuBuffer[][] newWorldRings,
+            VmaVulkanRuntime.GpuBuffer[][] newHandRings) {
+        Objects.requireNonNull(newWorldRings, "newWorldRings");
+        Objects.requireNonNull(newHandRings, "newHandRings");
+        return new ViewportResourceSet(
+                sizing, buffers, visBufferRing, images,
+                newWorldRings.clone(), newHandRings.clone());
     }
 
     /** Returns whether both lazy internal overlay images have been allocated. */
@@ -211,7 +157,7 @@ public final class ViewportResourceSet {
         VmaVulkanRuntime.GpuImage[] nextImages = images.clone();
         nextImages[EngineGraphResource.OUT_COLOR.ordinal()] = newOverlayColor;
         nextImages[EngineGraphResource.OUT_DEPTH.ordinal()] = newOverlayDepth;
-        return new ViewportResourceSet(sizing, buffers, visBufferRing, nextImages, frameRings, skyAndHandRings);
+        return new ViewportResourceSet(sizing, buffers, visBufferRing, nextImages, worldRings, handRings);
     }
 
     /** Returns a snapshot list of all currently allocated non-null images (for deferred retirement). */
@@ -234,7 +180,7 @@ public final class ViewportResourceSet {
             boolean effectiveMinmax) {
         VmaVulkanRuntime.GpuImage[] nextImages = new VmaVulkanRuntime.GpuImage[EngineGraphResource.COUNT];
         allocateViewportImages(runtime, newSizing, width, height, effectiveMinmax, nextImages);
-        return new ViewportResourceSet(newSizing, buffers, visBufferRing, nextImages, frameRings, skyAndHandRings);
+        return new ViewportResourceSet(newSizing, buffers, visBufferRing, nextImages, worldRings, handRings);
     }
 
     static ViewportResourceSet allocate(
@@ -247,31 +193,34 @@ public final class ViewportResourceSet {
         VmaVulkanRuntime.GpuBuffer[] bufs = new VmaVulkanRuntime.GpuBuffer[EngineGraphResource.COUNT];
         VmaVulkanRuntime.GpuBuffer[] visRing = new VmaVulkanRuntime.GpuBuffer[VIS_BUFFER_RING_SLOTS];
         VmaVulkanRuntime.GpuImage[] imgs = new VmaVulkanRuntime.GpuImage[EngineGraphResource.COUNT];
+        VmaVulkanRuntime.GpuBuffer[][] wRings = new VmaVulkanRuntime.GpuBuffer[EngineGraphResource.COUNT][];
+        VmaVulkanRuntime.GpuBuffer[][] hRings = new VmaVulkanRuntime.GpuBuffer[EngineGraphResource.COUNT][];
         for (EngineGraphResource res : EngineGraphResource.values()) {
-            if (res.storageClass() == EngineGraphResource.StorageClass.VIEWPORT_BUFFER) {
-                VmaVulkanRuntime.GpuBuffer primary = runtime.createDeviceBuffer(
-                        res.computeByteSize(ssboSizing), res.vkBufferUsageFlags());
-                bufs[res.ordinal()] = primary;
-                if (res == EngineGraphResource.VIS_BUFFER) {
-                    visRing[0] = primary;
-                    visRing[1] = runtime.createDeviceBuffer(
+            int ord = res.ordinal();
+            switch (res.storageClass()) {
+                case VIEWPORT_BUFFER -> {
+                    VmaVulkanRuntime.GpuBuffer primary = runtime.createDeviceBuffer(
                             res.computeByteSize(ssboSizing), res.vkBufferUsageFlags());
+                    bufs[ord] = primary;
+                    if (res == EngineGraphResource.VIS_BUFFER) {
+                        visRing[0] = primary;
+                        visRing[1] = runtime.createDeviceBuffer(
+                                res.computeByteSize(ssboSizing), res.vkBufferUsageFlags());
+                    }
                 }
+                case FRAME_RING -> {
+                    long byteSize = res.computeByteSize(ssboSizing);
+                    int usage = res.vkBufferUsageFlags();
+                    wRings[ord] = runtime.createBarPreferredRing(byteSize, usage);
+                    if (res.hasHandRing()) {
+                        hRings[ord] = runtime.createBarPreferredRing(byteSize, usage);
+                    }
+                }
+                default -> { }
             }
         }
         allocateViewportImages(runtime, viewSizing, width, height, effectiveMinmax, imgs);
-
-        int uniformAndSsbo = EngineGraphResource.U_FRAME.vkBufferUsageFlags();
-        int sectionOrderFlags = EngineGraphResource.SECTION_ORDER.vkBufferUsageFlags();
-        FrameRings rings = new FrameRings(
-                runtime.createBarPreferredRing(ssboSizing.sectionOrderBytes(), sectionOrderFlags),
-                runtime.createBarPreferredRing(FrameUniformsLayout.BYTE_SIZE, uniformAndSsbo),
-                runtime.createBarPreferredRing(ShadingUniformsLayout.BYTE_SIZE, uniformAndSsbo));
-        SkyAndHandRings skyHand = new SkyAndHandRings(
-                runtime.createBarPreferredRing(SkyAndCloudUniformsLayout.BYTE_SIZE, uniformAndSsbo),
-                runtime.createBarPreferredRing(FrameUniformsLayout.BYTE_SIZE, uniformAndSsbo),
-                runtime.createBarPreferredRing(ShadingUniformsLayout.BYTE_SIZE, uniformAndSsbo));
-        return new ViewportResourceSet(viewSizing, bufs, visRing, imgs, rings, skyHand);
+        return new ViewportResourceSet(viewSizing, bufs, visRing, imgs, wRings, hRings);
     }
 
     private static void allocateViewportImages(
@@ -320,14 +269,12 @@ public final class ViewportResourceSet {
                 && vr.visBufferRing[1] != vr.buffers[EngineGraphResource.VIS_BUFFER.ordinal()]) {
             runtime.destroyBuffer(vr.visBufferRing[1]);
         }
-        FrameRings fr = vr.frameRings;
-        destroyBufferRing(runtime, fr.sectionOrderRing());
-        destroyBufferRing(runtime, fr.frameUniformsRing());
-        destroyBufferRing(runtime, fr.shadingUniformsRing());
-        SkyAndHandRings shr = vr.skyAndHandRings;
-        destroyBufferRing(runtime, shr.skyCloudUniformsRing());
-        destroyBufferRing(runtime, shr.handFrameUniformsRing());
-        destroyBufferRing(runtime, shr.handShadingUniformsRing());
+        for (VmaVulkanRuntime.GpuBuffer[] ring : vr.worldRings) {
+            destroyBufferRing(runtime, ring);
+        }
+        for (VmaVulkanRuntime.GpuBuffer[] ring : vr.handRings) {
+            destroyBufferRing(runtime, ring);
+        }
     }
 
     private static void destroyBufferRing(VmaVulkanRuntime runtime, VmaVulkanRuntime.GpuBuffer[] ring) {

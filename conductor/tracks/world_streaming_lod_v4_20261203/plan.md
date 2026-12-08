@@ -20,10 +20,10 @@
 - [x] Task: 落地 `Set 0 [18..19]` 环形 `ClipmapVolume3DManager`（`24 MiB` `R8G8B8A8_UNORM`，**地表高度区间钳制的 `volCenterY[k]` 防 `Y=400+` 高空悬空裁剪** + 整数 Section 环绕防边境之地抖动 + 1 纹素清零护城河 + 分摊式 `~0.03 ms` 太阳角变化重照亮）与 `AsyncTransferUploadDispatcher`（直取 Renderpearl `transferQueue()` + 单队列句柄别名守卫 + 跨维度传送门 `worldEpoch` / `timelineSemaphore` 围栏 + `VulkanSync2` QFOT） ac126ff
   - [x] 编写边境之地 `±30,000,000` 环绕精度测试与下界/主世界快速切维度 DMA 并发 VVL `0` 错误压力测试 ac126ff
 
-## Phase 3: 无状态 `CameraView`、事件驱动 COW 世界流式调度、原版抑编保留与 `F10` 远景屏蔽
+## Phase 3: 无状态 `CameraView`、事件驱动 COW 世界流式调度、原版抑编保留与 `F10` 远景屏蔽 [checkpoint: ff12c3d]
 *Goal: 根除飞行丢块与 500ms GC，同时防止误删 `SectionCompilerMixin` 抑编导致原版后台双份编译。*
 
 - [x] Task: 参数化无状态 `CameraView` 遍历，落地 `ChunkResidencyTable` + `WorldStreamingScheduler` + 主线程微秒级 COW `PalettedContainer.copy()` `VoxelSectionSnapshot` 推送（**携带完整 `18×18×18` `±1` 含边角对角邻域 halo + 群系 + 光照**，为 `P3.5` Continuity CTM 预留零锁底座）；剥离 `SectionCompilerMixin` 寄生提取**但完整保留 `cir` 原版编译短路**（`OFF`/`F10` 恢复），并在 `F10` 差分模式下自动屏蔽 `LOD >= 1` 远景环 bc48d7c
 
 ## Phase 4: 不光秃/高空防穿帮 `ClipmapLodManager`（`LOD 0..5`）、零热路径 VGPR `GEOMETRY_LOD` 视图、`.vclod` LZ4 缓存与 **128 区块飞行生死门** 签收
-- [ ] Task: 实现 **2D XZ 圆柱全高覆盖** `ClipmapLodManager`（由 `LodParameterSolver` 驱动环半径 $R_L$，3D 距离选级防高空卸载脚下大地）、光学不光秃 `MacroVoxelDownsampler`（各向异性 Beer-Lambert 树冠/竖直树干瀑布保活 + 麦田/花海/高草/薄贴花地表顶面染色 + `lightEmission >= 4` 夜晚村庄发光汇入 + 双层草侧群系合成）、冷路径 `DebugViewMode.GEOMETRY_LOD (id=12)` + `VoxelCDebugCli xray` `lodProbe.clipmapLod`（对热路径 PSO 保持 `0` VGPR 增量）及带 `onWorldUnload`/退服强制刷盘的 `.vclod` LZ4 缓存，并在 GTX 1070 完成 **128 区块（含 `Y=400` 高空俯视）10 分钟鞘翅飞行 `0` 丢块、远景林草不光秃、配置重启持久化、`<= 1.8 GiB` 显存、1440p `1% Low >= 60 FPS`** 终审签收
+- [~] Task: 实现 **2D XZ 圆柱全高覆盖** `ClipmapLodManager`（由 `LodParameterSolver` 驱动环半径 $R_L$，3D 距离选级防高空卸载脚下大地）、光学不光秃 `MacroVoxelDownsampler`（各向异性 Beer-Lambert 树冠/竖直树干瀑布保活 + 麦田/花海/高草/薄贴花地表顶面染色 + `lightEmission >= 4` 夜晚村庄发光汇入 + 双层草侧群系合成）、冷路径 `DebugViewMode.GEOMETRY_LOD (id=12)` + `VoxelCDebugCli xray` `lodProbe.clipmapLod`（对热路径 PSO 保持 `0` VGPR 增量）及带 `onWorldUnload`/退服强制刷盘的 `.vclod` LZ4 缓存，并在 GTX 1070 完成 **128 区块（含 `Y=400` 高空俯视）10 分钟鞘翅飞行 `0` 丢块、远景林草不光秃、配置重启持久化、`<= 1.8 GiB` 显存、1440p `1% Low >= 60 FPS`** 终审签收

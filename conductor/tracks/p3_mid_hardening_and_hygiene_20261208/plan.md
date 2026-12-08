@@ -10,10 +10,10 @@
 ## Phase 1: Production-Flag Tier-A Silicon Gate & `quad_setup_dynamic` LDC Fix (`FR-1`)
 *Goal: Close the `kEnableTierATextures=0` CI blind spot in headless Vulkan smoke before `P3` Phase 3–4 shader/world work begins, and reclaim the 16 unnecessarily pinned matrix VGPRs in `quad_setup_dynamic.slang`.*
 
-- [ ] Task: Fix `quad_setup_dynamic.slang` by-value `uFrame` copy to use `ConstantBuffer<FrameUniforms>` `LDC` overload
-  - [ ] Record baseline offline `ptxas` / SPIR-V metrics via `.\gradlew :voxelc-core:contractTest --tests dev.voxelc.core.shader.ShaderStaticMetricsReportTest --rerun-tasks --info`
-  - [ ] Update `voxelc-core/src/main/resources/assets/voxelc/shaders/passes/quad_setup_dynamic.slang` (`lines 41–54`) to invoke `preSetupClipQuad(..., uFrame, ...)` (`quad_clip_homography.slang:252`) instead of copying `let frame = uFrame;` and passing `frame.camRelViewProj` by value
-  - [ ] Re-run `ShaderStaticMetricsReportTest` and `L1 contractTest` verifying `quad_setup_dynamic` `ptxas` drops with `0/0` spills and `material_eval.slang::sampleTieredColorGradRect` remains intact
+- [x] Task: Fix `quad_setup_dynamic.slang` by-value `uFrame` copy to use `ConstantBuffer<FrameUniforms>` `LDC` overload (`42667a8b`)
+  - [x] Record baseline offline `ptxas` / SPIR-V metrics via `.\gradlew :voxelc-core:contractTest --tests dev.voxelc.core.shader.ShaderStaticMetricsReportTest --rerun-tasks --info`
+  - [x] Update `voxelc-core/src/main/resources/assets/voxelc/shaders/passes/quad_setup_dynamic.slang` (`lines 41–54`) to invoke `preSetupClipQuad(..., uFrame, ...)` (`quad_clip_homography.slang:252`) instead of copying `let frame = uFrame;` and passing `frame.camRelViewProj` by value
+  - [x] Re-run `ShaderStaticMetricsReportTest` and `L1 contractTest` verifying `quad_setup_dynamic` `ptxas` drops with `0/0` spills and `material_eval.slang::sampleTieredColorGradRect` remains intact
 - [ ] Task: Add production `kEnableTierATextures=1` live-ISA verification pass to `HeadlessVulkanGpuSmokeTest`
   - [ ] Extend `voxelc-core/src/test/java/dev/voxelc/core/vulkan/runtime/HeadlessVulkanGpuSmokeTest.java` to compile and inspect pipeline executables under `primaryPlan.withTierATextures(true)` (`kEnableTierATextures=1`) in addition to the existing default smoke pass
   - [ ] Assert `0` VVL errors, `0` VMA leaks, `Local Memory == 0 B`, `0/0` spills, and live driver VGPR `<= 64` on every hot pass (`RASTER_TRANSLUCENT`, `BLIT_VOXEL`, `BLIT_GENERAL`, `RASTER_LARRABEE_CUTOUT`, `QUAD_SETUP_GENERAL`, `QUAD_SETUP_DYNAMIC`), and emit the Tier-A ISA table into `voxelc-core/build/reports/gpu-smoke-report.md`

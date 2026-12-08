@@ -85,6 +85,43 @@ public final class MacroMaskHeaderLayout {
         public int wordCount() {
             return wordCountForGrid(gridW, gridH);
         }
+
+        /** Decodes the lower 16-bit maximum analytic mip threshold. */
+        public int unpackedMaxMipThreshold() {
+            return unpackMaxMipThreshold(maxMipThreshold);
+        }
+
+        /** Decodes the macro-block cell edge length in texels (defaulting to {@value #DEFAULT_CELL_SIZE}). */
+        public int cellSize() {
+            return unpackCellSize(maxMipThreshold);
+        }
+    }
+
+    /**
+     * Packs {@code maxMipThreshold} (bits {@code [15:0]}) and {@code cellSize} (bits {@code [31:16]},
+     * encoded as {@code 0} when equal to {@value #DEFAULT_CELL_SIZE} for backward compatibility) into
+     * the 32-bit {@code MacroMaskHeader.maxMipThreshold} word.
+     */
+    public static int packMipAndCellSize(int maxMipThreshold, int cellSize) {
+        if (maxMipThreshold < 0 || maxMipThreshold > 0xFFFF) {
+            throw new IllegalArgumentException("maxMipThreshold out of [0, 65535]: " + maxMipThreshold);
+        }
+        if (cellSize <= 0 || cellSize > 0x7FFF) {
+            throw new IllegalArgumentException("cellSize out of [1, 32767]: " + cellSize);
+        }
+        int encodedCell = (cellSize == DEFAULT_CELL_SIZE) ? 0 : cellSize;
+        return (encodedCell << 16) | (maxMipThreshold & 0xFFFF);
+    }
+
+    /** Unpacks the lower 16-bit {@code maxMipThreshold} from {@code MacroMaskHeader.maxMipThreshold}. */
+    public static int unpackMaxMipThreshold(int packedMipAndCellSize) {
+        return packedMipAndCellSize & 0xFFFF;
+    }
+
+    /** Unpacks the macro-block {@code cellSize} from {@code MacroMaskHeader.maxMipThreshold}. */
+    public static int unpackCellSize(int packedMipAndCellSize) {
+        int raw = packedMipAndCellSize >>> 16;
+        return raw != 0 ? raw : DEFAULT_CELL_SIZE;
     }
 
     /**

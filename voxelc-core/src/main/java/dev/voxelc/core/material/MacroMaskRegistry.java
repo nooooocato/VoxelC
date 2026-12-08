@@ -97,7 +97,8 @@ public final class MacroMaskRegistry {
             float threshold = thresholdForMode(alphaCutoffMode);
             int[] packed = bakeTwoBitGrid(width, height, alphaBytes, threshold, cellSize, gridW, gridH);
             float pixelOpaqueRatio = computePixelOpaqueRatio(width, height, alphaBytes, threshold);
-            return appendLocked(key, gridW, gridH, maxMipThreshold, packed, pixelOpaqueRatio);
+            int packedMipAndCell = MacroMaskHeaderLayout.packMipAndCellSize(maxMipThreshold, cellSize);
+            return appendLocked(key, gridW, gridH, packedMipAndCell, packed, pixelOpaqueRatio);
         }
     }
 
@@ -129,9 +130,35 @@ public final class MacroMaskRegistry {
             int[] packedWords,
             float opaqueRatio
     ) {
+        return registerPrebaked(
+                spriteKey,
+                alphaCutoffMode,
+                gridW,
+                gridH,
+                maxMipThreshold,
+                MacroMaskHeaderLayout.DEFAULT_CELL_SIZE,
+                packedWords,
+                opaqueRatio
+        );
+    }
+
+    /**
+     * Registers or returns a 1-based {@code macroMaskId} from a pre-baked 2-bit macro-block grid
+     * with an explicit {@code cellSize} and pixel-level {@code opaqueRatio}.
+     */
+    public int registerPrebaked(
+            String spriteKey,
+            int alphaCutoffMode,
+            int gridW,
+            int gridH,
+            int maxMipThreshold,
+            int cellSize,
+            int[] packedWords,
+            float opaqueRatio
+    ) {
         Objects.requireNonNull(spriteKey, "spriteKey");
         Objects.requireNonNull(packedWords, "packedWords");
-        if (gridW <= 0 || gridH <= 0 || maxMipThreshold < 0) {
+        if (gridW <= 0 || gridH <= 0 || maxMipThreshold < 0 || cellSize <= 0) {
             return 0;
         }
         SpriteMaskKey key = new SpriteMaskKey(spriteKey, alphaCutoffMode);
@@ -144,7 +171,8 @@ public final class MacroMaskRegistry {
             if (existing != null) {
                 return existing;
             }
-            return appendLocked(key, gridW, gridH, maxMipThreshold, packedWords, opaqueRatio);
+            int packedMipAndCell = MacroMaskHeaderLayout.packMipAndCellSize(maxMipThreshold, cellSize);
+            return appendLocked(key, gridW, gridH, packedMipAndCell, packedWords, opaqueRatio);
         }
     }
 

@@ -181,6 +181,54 @@ final class ReproBundlePackagerAndScrubberTest {
                 () -> ProprietaryTextureScrubber.scrubRgba8(new byte[0], -4, 4, 1));
     }
 
+    @Test
+    void preservesTranslucentNoZeroAlphaTagWhenRemappingBakedVertexLightStream1Quads(@TempDir Path tempDir)
+            throws Exception {
+        int meta = GeneralQuadLayout.packMeta(
+                GeneralQuadLayout.LAYER_TRANSLUCENT, GeneralQuadLayout.ALPHA_CUTOFF_NONE,
+                false, false, false, false, 1, true, false, false, 1);
+        int packedLight = (0x1234 << 16) | GeneralQuadLayout.TRANSLUCENT_NO_ZERO_ALPHA_TAG;
+        GeneralQuadLayout.GeneralQuad translucentQuad = new GeneralQuadLayout.GeneralQuad(
+                0f, 0f, 0f, meta,
+                1f, 0f, 0f, 0x80FFFFFF,
+                0f, 0f, 1f, packedLight,
+                0f, 0f, 1f, 0f, 0f, 1f,
+                0xFFFFFFFF, 0xFFFFFFFF);
+        MaterialEntryLayout.MaterialEntry mat = new MaterialEntryLayout.MaterialEntry(
+                0, 1, MaterialEntryLayout.TINT_NONE, 0, 0,
+                PackedTextureHandle.blockAtlas(), PackedTextureHandle.alphaNone(), 0);
+        MaterialVariantLayout.MaterialVariant var0 = new MaterialVariantLayout.MaterialVariant(
+                0f, 0f, 1f, 1f, 0, PackedTextureHandle.blockAtlas());
+
+        ReproBundleCodec.RawCaptureInput raw = new ReproBundleCodec.RawCaptureInput(
+                "translucent-tag",
+                ReproBundle.TextureMode.SCRUBBED_CI,
+                ReproBundle.HiZInitMode.SINGLE_FRAME_HIZ0,
+                16, 16,
+                new byte[FrameUniformsLayout.BYTE_SIZE],
+                new byte[ShadingUniformsLayout.BYTE_SIZE],
+                new byte[0],
+                List.of(new ReproBundleCodec.RawSectionInput(
+                        0, 0, 0, 0, 0, 0, 0,
+                        List.of(), List.of(translucentQuad), List.of(),
+                        new byte[SectionMetaLayout.LIGHT_GRID_BYTES_PER_SECTION],
+                        new int[256])),
+                Map.of(1, mat),
+                Map.of(0, var0),
+                Map.of(),
+                List.of(),
+                new byte[16 * 16 * 4],
+                16, 16);
+
+        Path archive = tempDir.resolve("translucent_tag.voxelc-repro");
+        ReproBundle.ReproBundleData compacted = ReproBundleCodec.compactAndBuild(raw);
+        ReproBundleCodec.writeArchive(compacted, archive);
+        ReproBundle.ReproBundleData reloaded = ReproBundleCodec.readArchive(archive);
+        GeneralQuadLayout.GeneralQuad remapped = reloaded.sections().getFirst().generalQuads().getFirst();
+        assertEquals(GeneralQuadLayout.TRANSLUCENT_NO_ZERO_ALPHA_TAG, remapped.packedLight() & 0xFFFF,
+                "Translucent Stream 1 quads must preserve TRANSLUCENT_NO_ZERO_ALPHA_TAG in packedLight[15:0]");
+    }
+
     private static void writeZip(java.util.zip.ZipOutputStream zos, String name, byte[] data) throws Exception {
         zos.putNextEntry(new java.util.zip.ZipEntry(name));
         zos.write(data);

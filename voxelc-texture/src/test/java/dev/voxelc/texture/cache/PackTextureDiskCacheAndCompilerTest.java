@@ -225,6 +225,61 @@ class PackTextureDiskCacheAndCompilerTest {
         assertFalse(Files.exists(launch3.entryPath("minecraft:block/dirt", activeKey)));
     }
 
+    @Test
+    void duplicateContentSpritesPreserveDistinctSpriteKeysAndFlushProgressiveManifest(@TempDir Path tempDir)
+            throws Exception {
+        PackTextureDiskCache cache = new PackTextureDiskCache(tempDir, "dup_pack");
+        cache.beginLaunch();
+        TextureRuleResolver resolver = new TextureRuleResolver(TextureRuleConfig.defaults());
+        byte[] sharedPixels = makeSpriteRgba(16, 16, false, 42);
+        SpriteCompileInput spriteA = new SpriteCompileInput(
+                "mod:block/dup_a", 16, 16, 1, sharedPixels, null, false, null);
+        SpriteCompileInput spriteB = new SpriteCompileInput(
+                "mod:block/dup_b", 16, 16, 1, sharedPixels, null, false, null);
+
+        // Batch compilation with identical pixel payloads must preserve both distinct sprite keys
+        try (AsyncTextureCompiler compiler = new AsyncTextureCompiler(cache, resolver, 2)) {
+            List<CompiledTextureArtifact> results = compiler.compileBatchAndWait(List.of(spriteA, spriteB));
+            assertEquals(2, results.size());
+            assertEquals("mod:block/dup_a", results.get(0).spriteKey());
+            assertEquals("mod:block/dup_b", results.get(1).spriteKey());
+            assertEquals(results.get(0).cacheKey(), results.get(1).cacheKey());
+        }
+
+        // Progressive compilation on a fresh cache scope must preserve both distinct sprite keys
+        // and flush index.txt automatically once pending tasks drain to 0 (without calling close()).
+        PackTextureDiskCache progCache = new PackTextureDiskCache(tempDir, "dup_prog_pack");
+        progCache.beginLaunch();
+        AsyncTextureCompiler progCompiler = new AsyncTextureCompiler(progCache, resolver, 2);
+        try {
+            var futA = progCompiler.submitProgressive(spriteA);
+            var futB = progCompiler.submitProgressive(spriteB);
+            CompiledTextureArtifact artA = futA.get(10, java.util.concurrent.TimeUnit.SECONDS);
+            CompiledTextureArtifact artB = futB.get(10, java.util.concurrent.TimeUnit.SECONDS);
+            assertEquals("mod:block/dup_a", artA.spriteKey());
+            assertEquals("mod:block/dup_b", artB.spriteKey());
+
+            List<CompiledTextureArtifact> drained = progCompiler.drainCompleted(8);
+            assertEquals(2, drained.size());
+            java.util.Set<String> keys = drained.stream()
+                    .map(CompiledTextureArtifact::spriteKey)
+                    .collect(java.util.stream.Collectors.toSet());
+            assertEquals(java.util.Set.of("mod:block/dup_a", "mod:block/dup_b"), keys);
+
+            // Wait briefly for whenComplete manifest flush before close()
+            long deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(5);
+            while (progCompiler.pendingCount() > 0 && System.nanoTime() < deadline) {
+                Thread.sleep(10);
+            }
+            // Open a brand-new PackTextureDiskCache before progCompiler.close() to prove index.txt is persisted
+            PackTextureDiskCache reopened = new PackTextureDiskCache(tempDir, "dup_prog_pack");
+            assertTrue(reopened.read("mod:block/dup_a", artA.cacheKey()).isPresent(),
+                    "Progressive compile must persist index.txt before shutdown");
+        } finally {
+            progCompiler.close();
+        }
+    }
+
     private static byte[] makeSpriteRgba(int w, int h, boolean cutout, int seed) {
         byte[] rgba = new byte[w * h * 4];
         for (int y = 0; y < h; y++) {

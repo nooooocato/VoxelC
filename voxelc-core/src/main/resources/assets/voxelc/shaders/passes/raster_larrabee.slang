@@ -163,6 +163,7 @@ public struct CutoutEnabledPolicy : IRasterCutoutPolicy
         var colorTexHandle = packTierBHandle(0u);
         var alphaTexHandle = ALPHA_HANDLE_NONE;
         var animSlot = 0u;
+        var maskUsesSpriteUv = false;
         if (isDyn)
         {
             colorTexHandle = packTierBHandle(getGeneralTextureSlot(gq));
@@ -170,7 +171,9 @@ public struct CutoutEnabledPolicy : IRasterCutoutPolicy
         else
         {
             let mat = uMaterials[getGeneralMaterialId(gq)];
-            maskId = hasBakedVertexLight(gq) ? (gq.packedLight & 0xFFFFu) : getMaterialMacroMaskId(mat);
+            let bakedLight = hasBakedVertexLight(gq);
+            maskId = bakedLight ? (gq.packedLight & 0xFFFFu) : getMaterialMacroMaskId(mat);
+            maskUsesSpriteUv = !bakedLight && !isTierBHandle(mat.colorTexHandle);
             colorTexHandle = (kEnableStaticBindless != 0u || !isTierBHandle(mat.colorTexHandle))
                 ? mat.colorTexHandle
                 : packTierBHandle(0u);
@@ -178,8 +181,18 @@ public struct CutoutEnabledPolicy : IRasterCutoutPolicy
             animSlot = getMaterialAnimSlot(mat);
         }
 
+        let maskUv = maskUsesSpriteUv
+            ? (gq.uvOrigin + gq.uvAxisU * quadUv.x + gq.uvAxisV * quadUv.y)
+            : quadUv;
+        let maskDx = maskUsesSpriteUv
+            ? (gq.uvAxisU * evalDuvDx.x + gq.uvAxisV * evalDuvDx.y)
+            : evalDuvDx;
+        let maskDy = maskUsesSpriteUv
+            ? (gq.uvAxisU * evalDuvDy.x + gq.uvAxisV * evalDuvDy.y)
+            : evalDuvDy;
+
         let maskRes = testMacroBlockMask(
-            uMacroMaskHeaders, uMacroMaskWords, maskId, quadUv, evalDuvDx, evalDuvDy);
+            uMacroMaskHeaders, uMacroMaskWords, maskId, maskUv, maskDx, maskDy);
 
         if (maskRes == CUTOUT_MASK_EMPTY)
         {

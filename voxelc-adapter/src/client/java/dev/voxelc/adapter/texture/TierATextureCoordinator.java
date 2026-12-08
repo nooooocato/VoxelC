@@ -1,6 +1,5 @@
 package dev.voxelc.adapter.texture;
 
-import com.mojang.blaze3d.platform.NativeImage;
 import dev.voxelc.adapter.world.BlockMaterialRegistry;
 import dev.voxelc.api.SpriteRegistration;
 import dev.voxelc.api.TextureRegistryApi;
@@ -23,26 +22,19 @@ import dev.voxelc.texture.codec.TranscodedTexture;
 import dev.voxelc.texture.mask.BakedMacroMask;
 import dev.voxelc.texture.rule.TextureRuleConfig;
 import dev.voxelc.texture.rule.TextureRuleResolver;
-import java.awt.image.BufferedImage;
-import java.io.IOException;
-import java.io.InputStream;
-import java.lang.reflect.Field;
 import java.nio.ByteBuffer;
-import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
-import javax.imageio.ImageIO;
 import net.minecraft.client.renderer.texture.SpriteContents;
 import net.minecraft.client.renderer.texture.TextureAtlasSprite;
 import net.minecraft.resources.Identifier;
@@ -65,9 +57,6 @@ public final class TierATextureCoordinator implements TextureRegistryApi, AutoCl
     private static final float UV_BOUNDS_EPSILON = 1e-4f;
     private static final int ORPHAN_GC_LAUNCH_WINDOW = 5;
     private static final String DEFAULT_PACK_SCOPE = "default-pack";
-    private static final Identifier PACK_RULES_RESOURCE =
-            Identifier.fromNamespaceAndPath("voxelc", "texture_rules.json");
-    private static final Field ORIGINAL_IMAGE_FIELD = findOriginalImageField();
 
     /** Relative user config path for Tier 3 texture rule overrides. */
     public static final String USER_RULES_RELATIVE_PATH = "config/voxelc_texture_rules.json";
@@ -114,22 +103,13 @@ public final class TierATextureCoordinator implements TextureRegistryApi, AutoCl
     private record AnimatedTierASprite(String spriteKey, int animSlot, SpriteMcmetaAnimationSpec spec) {
     }
 
-    private static Field findOriginalImageField() {
-        try {
-            Field f = SpriteContents.class.getDeclaredField("originalImage");
-            f.setAccessible(true);
-            return f;
-        } catch (ReflectiveOperationException _) {
-            return null;
-        }
-    }
-
     private final Path cacheRootDir;
     private final int workerThreads;
     private final AtomicLong reloadGeneration = new AtomicLong(1L);
     private final Map<String, SpriteRegistration> modRegistrations = new ConcurrentHashMap<>();
     private final Map<String, Long> submittedGenerationByKey = new ConcurrentHashMap<>();
     private final Map<String, CompiledTextureArtifact> prewarmedArtifacts = new ConcurrentHashMap<>();
+    private final Set<String> queuedPrewarmKeys = ConcurrentHashMap.newKeySet();
     private final Map<String, SpriteMcmetaAnimationSpec> animSpecsByKey = new ConcurrentHashMap<>();
     private final ConcurrentLinkedQueue<CompiledTextureArtifact> readyPrewarmQueue = new ConcurrentLinkedQueue<>();
     private final Map<String, PromotedSprite> promotedSprites = new ConcurrentHashMap<>();
@@ -212,11 +192,7 @@ public final class TierATextureCoordinator implements TextureRegistryApi, AutoCl
 
     /** Returns {@code true} if {@code path} is a LabPBR/OptiFine sidecar map ({@code _n/_s/_e.png}). */
     public static boolean isLabPbrSidecarPath(String path) {
-        if (path == null) {
-            return false;
-        }
-        String lower = path.toLowerCase(Locale.ROOT);
-        return lower.endsWith("_n.png") || lower.endsWith("_s.png") || lower.endsWith("_e.png");
+        return ResourcePackSpriteDecoder.isLabPbrSidecarPath(path);
     }
 
     /**
@@ -252,7 +228,7 @@ public final class TierATextureCoordinator implements TextureRegistryApi, AutoCl
             return false;
         }
         modRegistrations.put(registration.key(), registration);
-        boolean isCutout = hasPartialAlpha(registration.rgba8Pixels());
+        boolean isCutout = ResourcePackSpriteDecoder.isCutoutAlphaProfile(registration.rgba8Pixels());
         SpriteCompileInput input = SpriteCompileInput.fromRegistration(registration, isCutout, null);
         return submitSpriteForTierA(input) != null;
     }
@@ -291,7 +267,8 @@ public final class TierATextureCoordinator implements TextureRegistryApi, AutoCl
                 skippedSidecars++;
                 continue;
             }
-            SpriteCompileInput parsed = decodeResourceSprite(resourceManager, id, entry.getValue());
+            SpriteCompileInput parsed = ResourcePackSpriteDecoder.decodeResourceSprite(
+                    resourceManager, id, entry.getValue(), animSpecsByKey);
             if (parsed == null) {
                 skippedIneligible++;
                 continue;
@@ -356,87 +333,6 @@ public final class TierATextureCoordinator implements TextureRegistryApi, AutoCl
                 totalDiscovered, compiled.size(), hits, encoded, skippedSidecars, skippedIneligible, elapsedMs);
     }
 
-    private SpriteCompileInput decodeResourceSprite(
-            ResourceManager resourceManager, Identifier pngId, Resource pngResource) {
-        try (InputStream in = pngResource.open()) {
-            BufferedImage img = ImageIO.read(in);
-            if (img == null) {
-                return null;
-            }
-            int imgW = img.getWidth();
-            int imgH = img.getHeight();
-            if (imgW <= 0 || imgH <= 0) {
-                return null;
-            }
-            byte[] mcmetaBytes = readOptionalMcmeta(resourceManager, pngId);
-            int rawAnimGuess = (mcmetaBytes != null && imgH >= imgW && (imgH % imgW) == 0) ? (imgH / imgW) : 1;
-            SpriteMcmetaAnimationSpec spec = SpriteMcmetaAnimationSpec.parse(mcmetaBytes, rawAnimGuess);
-
-            int frameW = spec.isAnimated() && spec.frameWidthOverride() > 0 ? spec.frameWidthOverride() : imgW;
-            int frameH = spec.isAnimated()
-                    ? (spec.frameHeightOverride() > 0 ? spec.frameHeightOverride() : frameW)
-                    : imgH;
-            if (!isTierAEligibleDimensions(frameW, frameH) || imgW < frameW || imgH < frameH) {
-                return null;
-            }
-            int animFrames = spec.isAnimated() ? Math.max(1, imgH / frameH) : 1;
-            if (spec.isAnimated()) {
-                spec = SpriteMcmetaAnimationSpec.parse(mcmetaBytes, animFrames);
-            }
-            String spriteKey = toSpriteKey(pngId);
-            if (spec.isAnimated()) {
-                animSpecsByKey.put(spriteKey, spec);
-            }
-
-            int totalH = animFrames * frameH;
-            byte[] rgba = new byte[frameW * totalH * 4];
-            int outIdx = 0;
-            boolean cutout = false;
-            for (int y = 0; y < totalH; y++) {
-                for (int x = 0; x < frameW; x++) {
-                    int argb = img.getRGB(x, y);
-                    int a = (argb >>> 24) & 0xFF;
-                    if (a < 255) {
-                        cutout = true;
-                    }
-                    rgba[outIdx++] = (byte) ((argb >>> 16) & 0xFF);
-                    rgba[outIdx++] = (byte) ((argb >>> 8) & 0xFF);
-                    rgba[outIdx++] = (byte) (argb & 0xFF);
-                    rgba[outIdx++] = (byte) a;
-                }
-            }
-            return new SpriteCompileInput(spriteKey, frameW, frameH, animFrames, rgba, mcmetaBytes, cutout, null);
-        } catch (IOException | RuntimeException _) {
-            return null;
-        }
-    }
-
-    private static byte[] readOptionalMcmeta(ResourceManager resourceManager, Identifier pngId) {
-        Identifier mcmetaId = Identifier.fromNamespaceAndPath(pngId.getNamespace(), pngId.getPath() + ".mcmeta");
-        try {
-            Optional<Resource> res = resourceManager.getResource(mcmetaId);
-            if (res.isEmpty()) {
-                return null;
-            }
-            try (InputStream in = res.get().open()) {
-                return in.readAllBytes();
-            }
-        } catch (IOException _) {
-            return null;
-        }
-    }
-
-    private static String toSpriteKey(Identifier pngId) {
-        String p = pngId.getPath();
-        if (p.startsWith("textures/")) {
-            p = p.substring("textures/".length());
-        }
-        if (p.endsWith(".png")) {
-            p = p.substring(0, p.length() - 4);
-        }
-        return pngId.getNamespace() + ":" + p;
-    }
-
     /**
      * Submits a sprite for non-blocking progressive Tier A KTX2 encoding. Returns {@code null} if
      * the sprite is ineligible (e.g., non-PoT dimensions), signaling automatic Tier B fallback.
@@ -453,7 +349,9 @@ public final class TierATextureCoordinator implements TextureRegistryApi, AutoCl
         }
         CompiledTextureArtifact prewarmed = prewarmedArtifacts.get(key);
         if (prewarmed != null) {
-            readyPrewarmQueue.add(prewarmed);
+            if (queuedPrewarmKeys.add(key)) {
+                readyPrewarmQueue.add(prewarmed);
+            }
             return CompletableFuture.completedFuture(prewarmed);
         }
         if (!streamingCompilationEnabled) {
@@ -541,7 +439,9 @@ public final class TierATextureCoordinator implements TextureRegistryApi, AutoCl
         }
         CompiledTextureArtifact prewarmed = prewarmedArtifacts.get(key);
         if (prewarmed != null) {
-            readyPrewarmQueue.add(prewarmed);
+            if (queuedPrewarmKeys.add(key)) {
+                readyPrewarmQueue.add(prewarmed);
+            }
             return;
         }
         if (!streamingCompilationEnabled) {
@@ -552,47 +452,15 @@ public final class TierATextureCoordinator implements TextureRegistryApi, AutoCl
         if (submitted != null && submitted == gen) {
             return;
         }
-        byte[] rgba = extractSpriteRgba8(contents, width, height);
+        byte[] rgba = ResourcePackSpriteDecoder.extractSpriteRgba8(contents, width, height);
         if (rgba == null) {
             return;
         }
         int frameBytes = width * height * 4;
         int animFrames = Math.max(1, rgba.length / frameBytes);
-        boolean effectiveCutout = isCutout || hasPartialAlpha(rgba);
+        boolean effectiveCutout = isCutout || ResourcePackSpriteDecoder.isCutoutAlphaProfile(rgba);
         submitSpriteForTierA(new SpriteCompileInput(
                 key, width, height, animFrames, rgba, null, effectiveCutout, null));
-    }
-
-    private static byte[] extractSpriteRgba8(SpriteContents contents, int frameW, int frameH) {
-        if (ORIGINAL_IMAGE_FIELD == null) {
-            return null;
-        }
-        try {
-            if (!(ORIGINAL_IMAGE_FIELD.get(contents) instanceof NativeImage img)) {
-                return null;
-            }
-            int imgW = img.getWidth();
-            int imgH = img.getHeight();
-            if (imgW < frameW || imgH < frameH) {
-                return null;
-            }
-            int animFrames = Math.max(1, imgH / frameH);
-            int totalHeight = animFrames * frameH;
-            byte[] rgba = new byte[frameW * totalHeight * 4];
-            int outIdx = 0;
-            for (int y = 0; y < totalHeight; y++) {
-                for (int x = 0; x < frameW; x++) {
-                    int argb = img.getPixel(x, y);
-                    rgba[outIdx++] = (byte) ((argb >>> 16) & 0xFF);
-                    rgba[outIdx++] = (byte) ((argb >>> 8) & 0xFF);
-                    rgba[outIdx++] = (byte) (argb & 0xFF);
-                    rgba[outIdx++] = (byte) ((argb >>> 24) & 0xFF);
-                }
-            }
-            return rgba;
-        } catch (Throwable _) {
-            return null;
-        }
     }
 
     /**
@@ -742,7 +610,7 @@ public final class TierATextureCoordinator implements TextureRegistryApi, AutoCl
         synchronized (macroMaskRegistry) {
             return macroMaskRegistry.registerPrebaked(
                     artifact.spriteKey(), alphaCutoffMode, mask.gridW(), mask.gridH(),
-                    mask.maxMipThreshold(), mask.words(), temp.opaqueRatio());
+                    mask.maxMipThreshold(), mask.cellSize(), mask.words(), temp.opaqueRatio());
         }
     }
 
@@ -811,6 +679,7 @@ public final class TierATextureCoordinator implements TextureRegistryApi, AutoCl
         reloadGeneration.incrementAndGet();
         promotedSprites.clear();
         prewarmedArtifacts.clear();
+        queuedPrewarmKeys.clear();
         animSpecsByKey.clear();
         readyPrewarmQueue.clear();
         submittedGenerationByKey.clear();
@@ -823,7 +692,7 @@ public final class TierATextureCoordinator implements TextureRegistryApi, AutoCl
             activePools.resetOnResourceReload(frameIndex);
         }
 
-        TextureRuleConfig rules = loadRulesConfig(resourceManager, userRulesPath);
+        TextureRuleConfig rules = ResourcePackSpriteDecoder.loadRulesConfig(resourceManager, userRulesPath);
         initCompiler(rules, DEFAULT_PACK_SCOPE);
 
         if (resourceManager != null) {
@@ -831,7 +700,7 @@ public final class TierATextureCoordinator implements TextureRegistryApi, AutoCl
         }
 
         for (SpriteRegistration reg : modRegistrations.values()) {
-            boolean isCutout = hasPartialAlpha(reg.rgba8Pixels());
+            boolean isCutout = ResourcePackSpriteDecoder.isCutoutAlphaProfile(reg.rgba8Pixels());
             submitSpriteForTierA(SpriteCompileInput.fromRegistration(reg, isCutout, null));
         }
 
@@ -847,39 +716,6 @@ public final class TierATextureCoordinator implements TextureRegistryApi, AutoCl
                 LOGGER.warn("VoxelC Tier A disk cache manifest/prune skipped: {}", ex.getMessage());
             }
         }
-    }
-
-    private static TextureRuleConfig loadRulesConfig(ResourceManager resourceManager, Path userRulesPath) {
-        if (userRulesPath != null && Files.isRegularFile(userRulesPath)) {
-            try {
-                return TextureRuleConfig.parseJsonOrDefault(Files.readString(userRulesPath, StandardCharsets.UTF_8));
-            } catch (IOException ex) {
-                LOGGER.warn("Failed reading user texture rules {}: {}", userRulesPath, ex.getMessage());
-            }
-        }
-        if (resourceManager != null) {
-            try {
-                Optional<Resource> res = resourceManager.getResource(PACK_RULES_RESOURCE);
-                if (res.isPresent()) {
-                    try (InputStream in = res.get().open()) {
-                        return TextureRuleConfig.parseJsonOrDefault(
-                                new String(in.readAllBytes(), StandardCharsets.UTF_8));
-                    }
-                }
-            } catch (IOException ex) {
-                LOGGER.warn("Failed reading pack texture rules {}: {}", PACK_RULES_RESOURCE, ex.getMessage());
-            }
-        }
-        return TextureRuleConfig.defaults();
-    }
-
-    private static boolean hasPartialAlpha(byte[] rgba8) {
-        for (int i = 3; i < rgba8.length; i += 4) {
-            if ((rgba8[i] & 0xFF) < 255) {
-                return true;
-            }
-        }
-        return false;
     }
 
     /** Waits for currently in-flight background texture compilations (package-private test helper). */
@@ -911,6 +747,7 @@ public final class TierATextureCoordinator implements TextureRegistryApi, AutoCl
         }
         promotedSprites.clear();
         prewarmedArtifacts.clear();
+        queuedPrewarmKeys.clear();
         animSpecsByKey.clear();
         readyPrewarmQueue.clear();
         submittedGenerationByKey.clear();

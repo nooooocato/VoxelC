@@ -360,7 +360,8 @@ public final class ReproBundleCodec {
                 denseMaterials, denseVariants, denseMasks);
         int newMeta = (meta & 0xFFFF) | ((newMatId & 0xFFFF) << GeneralQuadLayout.MATERIAL_OR_TEX_SLOT_SHIFT);
         int newPackedLight = gq.packedLight();
-        if ((meta & GeneralQuadLayout.META_HAS_BAKED_VERTEX_LIGHT) != 0) {
+        if ((meta & 0x3) == GeneralQuadLayout.LAYER_CUTOUT
+                && (meta & GeneralQuadLayout.META_HAS_BAKED_VERTEX_LIGHT) != 0) {
             int origQuadMaskId = newPackedLight & 0xFFFF;
             int remappedQuadMaskId = remapMaskId(origQuadMaskId, raw, maskRemap, denseMasks);
             newPackedLight = (newPackedLight & 0xFFFF0000) | (remappedQuadMaskId & 0xFFFF);

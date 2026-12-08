@@ -158,6 +158,22 @@ public final class MaterialTable {
         return materialId;
     }
 
+    /**
+     * Computes the exact GCD-normalized, {@value #MAX_EXPANDED_VARIANTS}-capped expansion repeat
+     * counts matching {@link #registerMaterial} so callers can align per-input metadata (such as
+     * {@code TextureAtlasSprite} bindings) with every expanded {@code MaterialVariant} index.
+     *
+     * @param weighted list of weighted variant inputs
+     * @return repeat count per input in {@code weighted} order (empty if {@code weighted} is empty)
+     */
+    public static int[] expandedVariantCounts(List<WeightedVariantInput> weighted) {
+        Objects.requireNonNull(weighted, "weighted");
+        if (weighted.isEmpty()) {
+            return new int[0];
+        }
+        return expandWeights(weighted);
+    }
+
     private static int[] expandWeights(List<WeightedVariantInput> weighted) {
         int n = weighted.size();
         int g = weighted.getFirst().weight();

@@ -217,7 +217,7 @@ public final class BlockMaterialRegistry {
             float[] ov = resolved.overlayUv();
             overlayMatId = registerDirect(MaterialEntryLayout.TINT_GRASS, ov[0], ov[1], ov[2], ov[3]);
             if (resolved.overlaySprite() != null) {
-                notifyVariantSpritesIngestion(overlayMatId, List.of(resolved.overlaySprite()));
+                notifyVariantSpritesIngestion(overlayMatId, new int[]{1}, List.of(resolved.overlaySprite()));
             }
         }
         int id = registerDirect(
@@ -225,37 +225,66 @@ public final class BlockMaterialRegistry {
                 overlayMatId, resolved.variants());
         idByKey.put(key, id);
         tintIndexByKey.put(key, resolved.tintIndex());
-        notifyVariantSpritesIngestion(id, resolved.variantSprites());
+        notifyVariantSpritesIngestion(
+                id, MaterialTable.expandedVariantCounts(resolved.variants()), resolved.variantSprites());
         return id;
     }
 
-    private void notifyVariantSpritesIngestion(int materialId, List<TextureAtlasSprite> variantSprites) {
+    void notifyVariantSpritesIngestion(
+            int materialId, int[] expandedCounts, List<TextureAtlasSprite> variantSprites) {
         SpriteIngestionListener listener = this.spriteIngestionListener;
         if (listener == null || variantSprites == null || variantSprites.isEmpty() || materialId <= 0) {
             return;
         }
         MaterialEntryLayout.MaterialEntry entry = table.entry(materialId);
-        int count = Math.min(entry.variantCount(), variantSprites.size());
-        Map<String, List<Integer>> indicesBySpriteName = new LinkedHashMap<>();
+        List<String> spriteNames = new ArrayList<>(variantSprites.size());
         Map<String, TextureAtlasSprite> spriteByName = new LinkedHashMap<>();
-        for (int i = 0; i < count; i++) {
-            TextureAtlasSprite sprite = variantSprites.get(i);
-            if (sprite == null || sprite.contents() == null) {
-                continue;
+        for (TextureAtlasSprite sprite : variantSprites) {
+            if (sprite != null && sprite.contents() != null) {
+                String spriteName = sprite.contents().name().toString();
+                spriteNames.add(spriteName);
+                spriteByName.putIfAbsent(spriteName, sprite);
+            } else {
+                spriteNames.add(null);
             }
-            String spriteName = sprite.contents().name().toString();
-            spriteByName.putIfAbsent(spriteName, sprite);
-            indicesBySpriteName.computeIfAbsent(spriteName, _ -> new ArrayList<>())
-                    .add(entry.variantOffset() + i);
         }
+        Map<String, int[]> grouped = groupExpandedVariantIndices(
+                entry.variantOffset(), entry.variantCount(), expandedCounts, spriteNames);
+        for (Map.Entry<String, int[]> group : grouped.entrySet()) {
+            listener.onMaterialSpriteResolved(spriteByName.get(group.getKey()), materialId, group.getValue());
+        }
+    }
+
+    static Map<String, int[]> groupExpandedVariantIndices(
+            int variantOffset, int variantCount, int[] expandedCounts, List<String> spriteNames) {
+        if (expandedCounts == null || spriteNames == null || spriteNames.isEmpty() || variantCount <= 0) {
+            return Map.of();
+        }
+        int groupCount = Math.min(expandedCounts.length, spriteNames.size());
+        int cursor = variantOffset;
+        int limit = variantOffset + variantCount;
+        Map<String, List<Integer>> indicesBySpriteName = new LinkedHashMap<>();
+        for (int i = 0; i < groupCount && cursor < limit; i++) {
+            int span = Math.max(0, expandedCounts[i]);
+            String spriteName = spriteNames.get(i);
+            if (spriteName != null && span > 0) {
+                List<Integer> idxs = indicesBySpriteName.computeIfAbsent(spriteName, _ -> new ArrayList<>());
+                for (int r = 0; r < span && cursor + r < limit; r++) {
+                    idxs.add(cursor + r);
+                }
+            }
+            cursor += span;
+        }
+        Map<String, int[]> result = new LinkedHashMap<>(indicesBySpriteName.size());
         for (Map.Entry<String, List<Integer>> group : indicesBySpriteName.entrySet()) {
             List<Integer> list = group.getValue();
             int[] indices = new int[list.size()];
             for (int i = 0; i < list.size(); i++) {
                 indices[i] = list.get(i);
             }
-            listener.onMaterialSpriteResolved(spriteByName.get(group.getKey()), materialId, indices);
+            result.put(group.getKey(), indices);
         }
+        return result;
     }
 
     /** @return monotonic version incremented whenever a new material is registered. */

@@ -181,8 +181,11 @@ public uint testMacroBlockMask(
     let dCellDx = duvDx * gridSize;
     let dCellDy = duvDy * gridSize;
     let rhoCellSq = max(dot(dCellDx, dCellDx), dot(dCellDy, dCellDy));
-    let maxRhoSq = float(1u << (2u * min(hdr.maxMipThreshold, 8u))) * (1.0 / 64.0);
-    if (rhoCellSq > maxRhoSq)
+    let maxMip = hdr.maxMipThreshold & 0xFFFFu;
+    let cellSizeRaw = hdr.maxMipThreshold >> 16u;
+    let cellSize = cellSizeRaw != 0u ? float(cellSizeRaw) : 8.0;
+    let maxRhoTexelSq = float(1u << (2u * min(maxMip, 8u)));
+    if (rhoCellSq * (cellSize * cellSize) > maxRhoTexelSq)
     {
         return CUTOUT_MASK_INDETERMINATE;
     }
@@ -732,13 +735,28 @@ public float sampleTieredAlphaGrad(
     let fallbackHandle = alphaTexHandle != ALPHA_HANDLE_NONE ? alphaTexHandle : colorTexHandle;
     if (kEnableTierATextures == 0u || isTierBHandle(fallbackHandle))
     {
+        var uvA = atlasUv;
+        var dx = atlasDx;
+        var dy = atlasDy;
+        if (animSlot != 0u)
+        {
+            let anim = animFrames[animSlot - 1u];
+            float2 unusedUvB;
+            float unusedBlend;
+            evalAnimFrameUvs(anim, localUv, uvA, unusedUvB, unusedBlend);
+            dx = localDx * anim.uvSize;
+            dy = localDy * anim.uvSize;
+        }
         return sampleTierBColorGrad(
-            getTierBBindlessSlot(fallbackHandle), blockAtlas, g_Textures, atlasUv, atlasDx, atlasDy).a;
+            getTierBBindlessSlot(fallbackHandle), blockAtlas, g_Textures, uvA, dx, dy).a;
     }
-    let poolId = getTierAPoolId(fallbackHandle);
-    let baseLayer = getTierABaseLayer(fallbackHandle);
+    uint poolId;
+    uint layerA;
+    uint unusedLayerB;
+    float unusedBlend;
+    resolveTierALayers(fallbackHandle, animSlot, animFrames, poolId, layerA, unusedLayerB, unusedBlend);
     return g_ColorArrays[NonUniformResourceIndex(poolId)].SampleGrad(
-        float3(localUv, float(baseLayer)), localDx, localDy).a;
+        float3(localUv, float(layerA)), localDx, localDy).a;
 }
 
 public float sampleTieredAlphaLevel(

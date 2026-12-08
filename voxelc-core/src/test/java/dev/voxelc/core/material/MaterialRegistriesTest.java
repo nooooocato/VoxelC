@@ -234,4 +234,31 @@ class MaterialRegistriesTest {
         anims.writeAllTo(buf, 0);
         assertEquals(frame, DynamicAnimFrameLayout.readFrom(buf, 0));
     }
+
+    @Test
+    void expandedVariantCountsAndMacroMaskCellSizePackingContracts() {
+        List<MaterialTable.WeightedVariantInput> weighted = List.of(
+                MaterialTable.WeightedVariantInput.blockAtlas(0f, 0f, 0.5f, 0.5f, 0, 6),
+                MaterialTable.WeightedVariantInput.blockAtlas(0.5f, 0f, 1f, 0.5f, 0, 2));
+        int[] counts = MaterialTable.expandedVariantCounts(weighted);
+        org.junit.jupiter.api.Assertions.assertArrayEquals(new int[]{3, 1}, counts);
+
+        // Default cellSize=8 encodes upper 16 bits as 0 for backward compatibility
+        int defaultPacked = MacroMaskHeaderLayout.packMipAndCellSize(1, 8);
+        assertEquals(1, defaultPacked);
+        assertEquals(1, MacroMaskHeaderLayout.unpackMaxMipThreshold(defaultPacked));
+        assertEquals(8, MacroMaskHeaderLayout.unpackCellSize(defaultPacked));
+
+        // Custom cellSize=4 and 16 round-trip via MacroMaskHeaderLayout & MacroMaskRegistry
+        int packed4 = MacroMaskHeaderLayout.packMipAndCellSize(2, 4);
+        assertEquals(2, MacroMaskHeaderLayout.unpackMaxMipThreshold(packed4));
+        assertEquals(4, MacroMaskHeaderLayout.unpackCellSize(packed4));
+
+        MacroMaskRegistry registry = new MacroMaskRegistry();
+        int id = registry.registerPrebaked("test:custom_cell", 2, 4, 4, 1, 16, new int[]{0x55555555}, 1.0f);
+        assertTrue(id > 0);
+        MacroMaskHeaderLayout.MacroMaskHeader hdr = registry.getHeader(id);
+        assertEquals(1, hdr.unpackedMaxMipThreshold());
+        assertEquals(16, hdr.cellSize());
+    }
 }

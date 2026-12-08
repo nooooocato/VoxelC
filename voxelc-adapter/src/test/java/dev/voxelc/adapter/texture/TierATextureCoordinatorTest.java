@@ -372,4 +372,56 @@ final class TierATextureCoordinatorTest {
             }
         }
     }
+
+    @Test
+    void cutoutAlphaClassifierSeparatesTranslucentGlassFromCutoutFoliageAndDedupsPrewarmQueue() {
+        // Uniform opaque -> not cutout
+        assertFalse(ResourcePackSpriteDecoder.isCutoutAlphaProfile(solidRgba(16, 16, 128, 128, 128, 255)));
+        // Uniform translucent (e.g., tinted_glass, ice, water_still) -> NOT cutout (preserve smooth mips)
+        assertFalse(ResourcePackSpriteDecoder.isCutoutAlphaProfile(solidRgba(16, 16, 80, 120, 220, 76)));
+        // Framed stained glass (opaque 1px border + translucent interior) -> NOT cutout
+        byte[] stainedGlass = solidRgba(16, 16, 60, 90, 200, 76);
+        for (int i = 0; i < 16; i++) {
+            stainedGlass[i * 4 + 3] = (byte) 255;
+            stainedGlass[((15 * 16) + i) * 4 + 3] = (byte) 255;
+        }
+        assertFalse(ResourcePackSpriteDecoder.isCutoutAlphaProfile(stainedGlass));
+        // Binary cutout foliage (opaque leaves + alpha=0 holes) -> cutout
+        byte[] leaves = solidRgba(16, 16, 50, 160, 40, 255);
+        for (int i = 0; i < 64; i++) {
+            leaves[i * 4 + 3] = 0;
+        }
+        assertTrue(ResourcePackSpriteDecoder.isCutoutAlphaProfile(leaves));
+
+        // Duplicate submissions of the same prewarmed sprite must not starve other sprites in Stage-0 drain
+        RecordingPoolBackend poolBackend = new RecordingPoolBackend();
+        BindlessTextureRegistry bindlessRegistry = new BindlessTextureRegistry((slot, view, sampler) -> { });
+        TierATextureArrayPoolManager poolManager = new TierATextureArrayPoolManager(bindlessRegistry, poolBackend);
+        BlockMaterialRegistry blockMaterials = new BlockMaterialRegistry();
+        MacroMaskRegistry macroMasks = new MacroMaskRegistry();
+        DynamicAnimRegistry animRegistry = new DynamicAnimRegistry();
+
+        SpriteCompileInput stone = new SpriteCompileInput(
+                "minecraft:block/stone", 16, 16, 1,
+                solidRgba(16, 16, 120, 120, 120, 255), null, false, SpriteCompressionProfile.LOSSLESS);
+        SpriteCompileInput dirt = new SpriteCompileInput(
+                "minecraft:block/dirt", 16, 16, 1,
+                solidRgba(16, 16, 140, 90, 50, 255), null, false, SpriteCompressionProfile.LOSSLESS);
+
+        try (TierATextureCoordinator coordinator = new TierATextureCoordinator(tempDir.resolve("dedup-queue"), 2)) {
+            coordinator.attachGpuBackend(
+                    poolManager, (img, layer, mip, w, h, bytes) -> { }, DESKTOP_BC_NEGOTIATOR);
+            coordinator.prewarmBatch(List.of(stone, dirt));
+            for (int i = 0; i < 10; i++) {
+                coordinator.submitSpriteForTierA(stone);
+            }
+            coordinator.submitSpriteForTierA(dirt);
+
+            // With maxPromotions=2, BOTH stone and dirt must promote in a single Stage-0 frame
+            int promoted = coordinator.drainAndPromoteAtStage0(1L, 2, blockMaterials, macroMasks, animRegistry);
+            assertEquals(2, promoted);
+            assertTrue(coordinator.resolveHandleForSprite("minecraft:block/stone", true).isTierA());
+            assertTrue(coordinator.resolveHandleForSprite("minecraft:block/dirt", true).isTierA());
+        }
+    }
 }

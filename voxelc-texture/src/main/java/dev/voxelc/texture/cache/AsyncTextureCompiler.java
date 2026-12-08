@@ -19,6 +19,7 @@ import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ThreadFactory;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 
@@ -47,6 +48,7 @@ public final class AsyncTextureCompiler implements AutoCloseable {
     private final AtomicLong cacheHitCount = new AtomicLong();
     private final AtomicLong cacheMissCount = new AtomicLong();
     private final AtomicInteger pendingCount = new AtomicInteger();
+    private final AtomicBoolean manifestDirty = new AtomicBoolean();
 
     /**
      * Creates an async texture compiler using a conservative default of up to
@@ -110,6 +112,7 @@ public final class AsyncTextureCompiler implements AutoCloseable {
         for (CompletableFuture<CompiledTextureArtifact> future : futures) {
             results.add(future.join());
         }
+        manifestDirty.set(false);
         diskCache.flushManifest();
         return results;
     }
@@ -158,22 +161,39 @@ public final class AsyncTextureCompiler implements AutoCloseable {
                 Ktx2TextureCodec.ENCODER_VERSION
         );
 
-        CompletableFuture<CompiledTextureArtifact> future = inFlight.computeIfAbsent(cacheKey, _ -> {
+        CompletableFuture<CompiledTextureArtifact> sharedFuture = inFlight.computeIfAbsent(cacheKey, _ -> {
             pendingCount.incrementAndGet();
             return CompletableFuture.supplyAsync(() -> compileOrLoad(input, rule, cacheKey), executor)
                     .whenComplete((_, _) -> {
                         inFlight.remove(cacheKey);
-                        pendingCount.decrementAndGet();
+                        if (pendingCount.decrementAndGet() == 0 && manifestDirty.compareAndSet(true, false)) {
+                            diskCache.flushManifest();
+                        }
                     });
         });
 
+        CompletableFuture<CompiledTextureArtifact> perSpriteFuture = sharedFuture.thenApply(artifact ->
+                artifact.spriteKey().equals(input.spriteKey())
+                        ? artifact
+                        : new CompiledTextureArtifact(
+                                input.spriteKey(),
+                                artifact.cacheKey(),
+                                artifact.width(),
+                                artifact.height(),
+                                artifact.animFrames(),
+                                artifact.effectiveRule(),
+                                artifact.rawColorKtx2(),
+                                artifact.rawAlphaKtx2(),
+                                artifact.macroMask(),
+                                artifact.cacheHit()));
+
         if (enqueueOnCompletion) {
-            return future.thenApply(artifact -> {
+            return perSpriteFuture.thenApply(artifact -> {
                 completedProgressiveQueue.add(artifact);
                 return artifact;
             });
         }
-        return future;
+        return perSpriteFuture;
     }
 
     private CompiledTextureArtifact compileOrLoad(
@@ -237,6 +257,10 @@ public final class AsyncTextureCompiler implements AutoCloseable {
                 cacheKey,
                 new PackTextureDiskCache.CachedEntry(
                         input.width(), input.height(), input.animFrames(), colorKtx2, alphaKtx2, macroMask));
+        manifestDirty.set(true);
+        if ((cacheMissCount.get() & 0xFL) == 0L && manifestDirty.compareAndSet(true, false)) {
+            diskCache.flushManifest();
+        }
 
         return new CompiledTextureArtifact(
                 input.spriteKey(),

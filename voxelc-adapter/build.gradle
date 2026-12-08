@@ -11,12 +11,41 @@ def withDebugHarness = providers.gradleProperty('withDebugHarness').isPresent()
 def bootApiJar = rootProject.file("voxelc-api/build/libs/voxelc-api-${project.version}.jar").absolutePath
 def agentJarPath = rootProject.file("voxelc-agent/build/libs/voxelc-agent-${project.version}.jar").absolutePath
 def debugFabricJarPath = rootProject.file("voxelc-debug-fabric/build/libs/voxelc-debug-fabric-${project.version}.jar").absolutePath
-def addModsDevHarness = debugFabricJarPath
 def propOrSys = { String dotted, String shortAlias, String fallback ->
     providers.systemProperty(dotted)
             .orElse(providers.gradleProperty(dotted))
             .orElse(providers.gradleProperty(shortAlias))
             .getOrElse(fallback)
+}
+def compatModsEnabled = Boolean.parseBoolean(propOrSys('voxelc.compatMods', 'compatMods', 'true').trim())
+
+repositories {
+    exclusiveContent {
+        forRepository {
+            maven {
+                name = 'Modrinth'
+                url = 'https://api.modrinth.com/maven'
+            }
+        }
+        filter {
+            includeGroup 'maven.modrinth'
+        }
+    }
+}
+
+configurations {
+    compatMods {
+        canBeConsumed = false
+        canBeResolved = true
+        transitive = false
+    }
+}
+
+dependencies {
+    // Dev/test-only compatibility mods (never included in release voxelc.jar or test classpath)
+    compatMods libs.compat.continuity
+    compatMods libs.compat.emf
+    compatMods libs.compat.etf
 }
 
 def liveShaderDir = providers.systemProperty('voxelc.shaderDir')
@@ -59,6 +88,25 @@ def computeMaxJavaSourceMtime = { ->
 def isRunClientRequested = gradle.startParameter.taskNames.any { it.contains('runClient') }
 def javaBuildStamp = isRunClientRequested ? computeMaxJavaSourceMtime() : 0L
 
+def buildAddModsArg = { boolean includeDevHarness ->
+    List<String> paths = new ArrayList<>()
+    if (includeDevHarness) {
+        paths.add(debugFabricJarPath)
+    }
+    if (isRunClientRequested && compatModsEnabled) {
+        File localModsDir = file('run/mods')
+        Set<String> localModNames = localModsDir.isDirectory()
+                ? (localModsDir.listFiles()?.collect { it.name.toLowerCase() } as Set<String>)
+                : Collections.emptySet()
+        configurations.compatMods.files.sort { it.name }.each { File jar ->
+            if (!localModNames.contains(jar.name.toLowerCase())) {
+                paths.add(jar.absolutePath)
+            }
+        }
+    }
+    return paths.join(File.pathSeparator)
+}
+
 def applyAutomationRunConfig = { runCfg ->
     runCfg.property('voxelc.javaBuildStamp', javaBuildStamp.toString())
     if (automationEnabled) {
@@ -88,14 +136,18 @@ loom {
                 property('voxelc.shaderDir', liveShaderDir)
                 vmArgs "-Xbootclasspath/a:${bootApiJar}", "-javaagent:${agentJarPath}"
             }
-            if (withAgent || automationEnabled || withDebugHarness) {
-                property('fabric.addMods', addModsDevHarness)
+            def clientAddMods = buildAddModsArg(withAgent || automationEnabled || withDebugHarness)
+            if (!clientAddMods.isEmpty()) {
+                property('fabric.addMods', clientAddMods)
             }
             applyAutomationRunConfig(delegate)
         }
         def applyAgentRunConfig = { runCfg ->
             runCfg.property('voxelc.shaderDir', liveShaderDir)
-            runCfg.property('fabric.addMods', addModsDevHarness)
+            def agentAddMods = buildAddModsArg(true)
+            if (!agentAddMods.isEmpty()) {
+                runCfg.property('fabric.addMods', agentAddMods)
+            }
             if (!withAgent) {
                 runCfg.vmArgs "-Xbootclasspath/a:${bootApiJar}", "-javaagent:${agentJarPath}"
             }

@@ -33,6 +33,6 @@
 ## Phase 4: `BLIT_VOXEL` & `ENV_SKY_CLOUDS` 伪加速大扫除与 GTX 1070 实机签收
 *Goal: 扫清 `3×3` 求逆、`64×64` 变体乘法、128 步云 `%` 取模与近景冗余 `MUFU.RSQ`，完成全门禁真机签收。*
 
-- [~] Task: 落地 `BLIT_VOXEL` 3-FMA 轴对齐求交（`|rayDir[axis]| >= 1e-6` + 常驻上传 `invCamRelViewProj` + `1u << lod`）、自适应光照 LOD、`material_eval` `32×32->64 mulhi` + PoT 移位 + `waveUniformVoxel` 外提，以及 `lighting_fog` `sphSq <= minStart^2` 早退
-- [ ] Task: 改造 `sky_and_clouds.slang` 为 `invTexDim` FMA + `SkyAndCloudExtractor:361` 强制 `nearestRepeat` 采样器 + 移除常量 `sky.texSlots` 的 `NonUniformResourceIndex`
+- [x] Task: 落地 `BLIT_VOXEL` 3-FMA 轴对齐求交（`|rayDir[axis]| >= 1e-6` + 常驻上传 `invCamRelViewProj` + `1u << lod`）、自适应光照 LOD、`material_eval` `32×32->64 mulhi` + PoT 移位 + `waveUniformVoxel` 外提，以及 `lighting_fog` `sphSq <= minStart^2` 早退 `63b3cd9`
+- [~] Task: 改造 `sky_and_clouds.slang` 为 `invTexDim` FMA + `SkyAndCloudExtractor:361` 强制 `nearestRepeat` 采样器 + 移除常量 `sky.texSlots` 的 `NonUniformResourceIndex`
 - [ ] Task: 全 8 模块 `repoAtlas build gpuSmoke`、`ShaderStaticMetricsReportTest`、8 模块 `npx jscpd < 3%` 与 GTX 1070 `liveGpuCheck` + `F10` 终审签收

@@ -11,7 +11,7 @@
   - [x] 验证 100% Pass `Local Memory (val & 0xFFFFFFFFL) == 0 B` 且 `QUAD_SETUP_GENERAL <= 64` VGPR (`Occ >= 50.0%`) `1372727`
 - [x] Task: Phase 1 Verification (`./gradlew fastTest contractTest gpuSmoke` + `ShaderStaticMetricsReportTest`) `460f09c`
 
-## Phase 2: `HIZ_BUILD` Pass A/B 双入口拆分（`32B` LDS + Pass B `TLD.LZ`）、2 轮 `VOTE.BALLOT` 原子剥离、`TileWorkItem.flags[31:4]` 与全覆盖 `HandTileRoi`
+## Phase 2: `HIZ_BUILD` Pass A/B 双入口拆分（`32B` LDS + Pass B `TLD.LZ`）、2 轮 `VOTE.BALLOT` 原子剥离、`TileWorkItem.flags[31:4]` 与全覆盖 `HandTileRoi` [checkpoint: 160034a]
 *Goal: 将 `HIZ_BUILD` Pass A 陪绑 LDS 砍掉 640 倍，用 2 轮 Ballot-Peeling 降 8–16× L2 原子，并用覆盖 `hand_debug_blit` / `hand_raster_translucent` 的 `HandTileRoi` 退役 `hand_fast_*`。*
 
 - [x] Task: 拆分 `HIZ_BUILD_PASS_A`（`8×4` 子块 `256B` 合并读 + `SHFL.XOR` + `32B` LDS，`<= 32–40` VGPR）与 `HIZ_BUILD_PASS_B`（`20KB` LDS, 1 WG, `Sampler2D.Load` `TLD.LZ` 读 Mip 4） `073dac5`
@@ -20,12 +20,12 @@
   - [x] 静态断言 `0` `OpGroupNonUniformPartitionNV` 并消除 `raster_larrabee`/`raster_translucent` 每 WG `/ numTilesX, %` `3fa1b99`
 - [x] Task: 落地双槽 `visBufferRing` + `HandTileRoi`（完整覆盖 `hand_clear`、`hand_blit_general`、`hand_raster_translucent` 与 **`hand_debug_blit`**）并清退 `hand_fast_raster.slang` `3ff76a7`
   - [x] 验证持不透明/半透明物品按 `F8` 各调试视图 `0` 屏外旧帧残影，且 1440p `HAND_SUBFRAME <= 0.06 ms` `3ff76a7`
-- [~] Task: Phase 2 Verification (`./gradlew build gpuSmoke`)
+- [x] Task: Phase 2 Verification (`./gradlew build gpuSmoke`) `160034a`
 
 ## Phase 3: `8x8` `TILE_CLASSIFY`、`swizzleQuad8x4` 与 `ID_DEBUG_VIEW_MODE = 6`（默认 `5 = SHADED`）
 *Goal: 建立间接块分类与同图元免读短路，并以默认值为 `5 (DEBUG_MODE_SHADED)` 的特化常量将生产态 `RASTER_TRANSLUCENT` 压回 `<= 64` VGPR (`Occ >= 50.0%`)。*
 
-- [ ] Task: 实现 `16B TileMeta`、`passes/tile_classify.slang` 与 `[numthreads(64,1,1)]` `swizzleQuad8x4(gtid)`
+- [~] Task: 实现 `16B TileMeta`、`passes/tile_classify.slang` 与 `[numthreads(64,1,1)]` `swizzleQuad8x4(gtid)`
 - [ ] Task: 在 `SpecializationConstants.CONSTANT_IDS[]` 接入 `ID_DEBUG_VIEW_MODE = 6`（**默认值严锁 `5 = DEBUG_MODE_SHADED`**）+ `raster_translucent` 40-bit tie-break 寄存器缓存
   - [ ] 验证生产 `SHADED` 态 `RASTER_TRANSLUCENT <= 64` VGPR (`Occ >= 50.0%`) 且 `F8` 切换冷特化正常
 - [ ] Task: Phase 3 Verification (`./gradlew build gpuSmoke` + `ShaderStaticMetricsReportTest`)

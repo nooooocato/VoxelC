@@ -64,8 +64,8 @@
 - [x] Task: `voxelc-adapter` Resource-Pack Reload, Non-Blocking Cold HD Pack Tier-B Fallback & Mod API Bridge (c6d97c1)
   - [x] Write failing integration/unit tests for adapter sprite ingestion, non-blocking cold first-load async encoding (displaying immediate raw/Tier-B textures with `0` freeze / `0` missing checkers and swapping atomically to Tier-A `BC7/BC4` at Stage-0 frame boundary), `TextureRegistryApi` mod registration into Tier A (`PackedTextureHandle`), and automatic Tier B `g_Tex2D[]` fallback for unregistered/non-PoT/UV-escaping models
   - [x] Integrate `AsyncTextureCompiler`, `Ktx2TextureCodec` transcoding, `VulkanTierAArrayBackend` (`flushPendingOperations` in `RenderGraph` pre-frame transfer), and `TierATextureArrayPoolManager` into `VoxelCClientRuntime`'s `ClientResourceReloadCoordinator` / `ClientLifecycleParticipant` bus and `DynamicAnimRegistry` sprite animation hooks (established in Tracks A–E)
-- [~] Task: Final Quality Gates & Real-GPU High-Res Validation
-  - [~] Run full `./gradlew repoAtlas build gpuSmoke` across all 8 Gradle modules (preserving Stage-1 `40-bit VisBuffer64` & `Track 0` PMD complexity gate)
-  - [~] Run `npx jscpd voxelc-api voxelc-texture voxelc-shader-compiler voxelc-core voxelc-adapter voxelc-agent voxelc-debug-core voxelc-debug-fabric --format java,hlsl --formats-exts "java:java;hlsl:slang,hlsl" --min-lines 10 --min-tokens 50 --threshold 3` and verify `< 3%` duplication
-  - [ ] Run `:voxelc-adapter:runClientWithAgent` on vanilla 16² and high-res (`128²–1024²`) cutout foliage scenes; capture `/api/shader-isa` + `/api/metrics` (`VulkanTimestampProfiler`) and verify GTX 1070 TMU `BC7/BC4` bandwidth/ms reduction and `0/0` spill health
-- [ ] Task: Phase Verification & Checkpoint (Refer to `conductor/workflow.md`)
+- [x] Task: Final Quality Gates & Real-GPU High-Res Validation (21437f2)
+  - [x] Run full `./gradlew repoAtlas build gpuSmoke` across all 8 Gradle modules (preserving Stage-1 `40-bit VisBuffer64` & `Track 0` PMD complexity gate)
+  - [x] Run `npx jscpd voxelc-api voxelc-texture voxelc-shader-compiler voxelc-core voxelc-adapter voxelc-agent voxelc-debug-core voxelc-debug-fabric --format java,hlsl --formats-exts "java:java;hlsl:slang,hlsl" --min-lines 10 --min-tokens 50 --threshold 3` and verify `< 3%` duplication
+  - [x] Run `:voxelc-adapter:runClientWithAgent` on vanilla 16² and high-res (`128²–1024²`) cutout foliage scenes; capture `/api/shader-isa` + `/api/metrics` (`VulkanTimestampProfiler`) and verify GTX 1070 TMU `BC7/BC4` bandwidth/ms reduction and `0/0` spill health
+- [x] Task: Phase Verification & Checkpoint (Refer to `conductor/workflow.md`) [checkpoint: 21437f2]

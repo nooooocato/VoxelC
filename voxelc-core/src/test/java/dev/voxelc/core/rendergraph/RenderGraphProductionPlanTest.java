@@ -206,7 +206,9 @@ class RenderGraphProductionPlanTest {
 
         // 1. Full shaded World frame with Phase 2 + Sky/Clouds + StaticGeneral + Dynamic
         RenderGraphExecutor.ExecutionParams fullWorld = new RenderGraphExecutor.ExecutionParams(
-                DebugViewMode.SHADED, 64, 128, 0, true, true, true, false, target);
+                DebugViewMode.SHADED, 64, 128, 0,
+                FramePassActivation.worldMask(DebugViewMode.SHADED, true, 128, true, true, false),
+                false, target);
         executor.executeWorld(fullWorld, sink);
 
         // Verify intentional 0-barrier chains: no barrier before quad_setup_general, quad_setup_dynamic,
@@ -243,7 +245,9 @@ class RenderGraphProductionPlanTest {
         // 2. Skip QUAD_SETUP_GENERAL, QUAD_SETUP_DYNAMIC, Phase 2, BLIT_GENERAL, and ENV_SKY_CLOUDS
         sink.reset();
         RenderGraphExecutor.ExecutionParams minimalWorld = new RenderGraphExecutor.ExecutionParams(
-                DebugViewMode.SHADED, 32, 0, 0, false, false, false, true, target);
+                DebugViewMode.SHADED, 32, 0, 0,
+                FramePassActivation.worldMask(DebugViewMode.SHADED, false, 0, false, false, false),
+                true, target);
         executor.executeWorld(minimalWorld, sink);
 
         assertFalse(sink.executedPasses().contains("phase1_quad_setup_general"));
@@ -267,7 +271,9 @@ class RenderGraphProductionPlanTest {
                 VK10.VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK10.VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
                 ComputeOutputTarget.ColorPrecision.LDR_RGBA8);
         RenderGraphExecutor.ExecutionParams debugWorld = new RenderGraphExecutor.ExecutionParams(
-                DebugViewMode.TILE_HEATMAP, 32, 0, 0, true, false, false, true, steadyTarget);
+                DebugViewMode.TILE_HEATMAP, 32, 0, 0,
+                FramePassActivation.worldMask(DebugViewMode.TILE_HEATMAP, true, 0, false, false, false),
+                true, steadyTarget);
         executor.executeWorld(debugWorld, sink);
 
         assertFalse(sink.fastClearedOutput());
@@ -283,7 +289,9 @@ class RenderGraphProductionPlanTest {
         // 4. Hand sub-frame routes through the unified ROI-scoped general hand subgraph and transitions outputs cleanly
         sink.reset();
         RenderGraphExecutor.ExecutionParams handParams = new RenderGraphExecutor.ExecutionParams(
-                DebugViewMode.SHADED, 0, 12, 4, false, false, false, true, steadyTarget);
+                DebugViewMode.SHADED, 0, 12, 4,
+                FramePassActivation.handMask(DebugViewMode.SHADED, 12),
+                true, steadyTarget);
         executor.executeHand(handParams, sink);
 
         assertTrue(sink.recordedTimestampPasses().contains(GpuPassId.HAND_SUBFRAME));
@@ -333,7 +341,9 @@ class RenderGraphProductionPlanTest {
         VulkanFrameExecutor.executeWorldWithSink(
                 executor,
                 new RenderGraphExecutor.ExecutionParams(
-                        DebugViewMode.SHADED, 64, 16, 0, true, true, true, false, target),
+                        DebugViewMode.SHADED, 64, 16, 0,
+                        FramePassActivation.worldMask(DebugViewMode.SHADED, true, 16, true, true, false),
+                        false, target),
                 sink);
         assertEquals(List.of(
                 "world_pre_transfer",
@@ -369,7 +379,9 @@ class RenderGraphProductionPlanTest {
         VulkanFrameExecutor.executeHandWithSink(
                 executor,
                 new RenderGraphExecutor.ExecutionParams(
-                        DebugViewMode.SHADED, 0, 8, 4, false, false, false, true, target),
+                        DebugViewMode.SHADED, 0, 8, 4,
+                        FramePassActivation.handMask(DebugViewMode.SHADED, 8),
+                        true, target),
                 sink);
         assertEquals(List.of(
                 "hand_pre_transfer",
@@ -392,7 +404,9 @@ class RenderGraphProductionPlanTest {
         VulkanFrameExecutor.executeWorldWithSink(
                 exec16,
                 new RenderGraphExecutor.ExecutionParams(
-                        DebugViewMode.SHADED, 64, 0, 0, true, true, false, false, target),
+                        DebugViewMode.SHADED, 64, 0, 0,
+                        FramePassActivation.worldMask(DebugViewMode.SHADED, true, 0, true, false, false),
+                        false, target),
                 sink);
         List<Long> indirectOffsets = sink.commands().stream()
                 .filter(c -> "DISPATCH_INDIRECT".equals(c.type()))
@@ -433,7 +447,9 @@ class RenderGraphProductionPlanTest {
                 VK10.VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK10.VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
                 ComputeOutputTarget.ColorPrecision.LDR_RGBA8);
         executor.executeWorld(new RenderGraphExecutor.ExecutionParams(
-                DebugViewMode.SHADED, 64, 16, 0, true, true, true, false, target), sink);
+                DebugViewMode.SHADED, 64, 16, 0,
+                FramePassActivation.worldMask(DebugViewMode.SHADED, true, 16, true, true, false),
+                false, target), sink);
 
         RecordingRenderGraphCommandSink.RecordedBufferBarrier setupPreTransfer =
                 sink.findBufferBarrier("phase2_transfer", EngineGraphResource.SETUP_COUNT_BUF);
@@ -495,14 +511,18 @@ class RenderGraphProductionPlanTest {
 
         // 1. Hand sub-frame must only emit HAND_SUBFRAME timestamps (never overwrite TRANSFER/CLEAR/TRANSLUCENT)
         executor.executeHand(new RenderGraphExecutor.ExecutionParams(
-                DebugViewMode.SHADED, 0, 8, 0, false, false, false, true, target), sink);
+                DebugViewMode.SHADED, 0, 8, 0,
+                FramePassActivation.handMask(DebugViewMode.SHADED, 8),
+                true, target), sink);
         assertEquals(List.of(GpuPassId.HAND_SUBFRAME), sink.recordedTimestampPasses());
         assertEquals(1, sink.barrierCallCountBefore("present_transition"));
 
         // 2. runPhase2=false with hasStaticGeneralQuads=true must NOT run phase2_quad_setup_general or emit PHASE2
         sink.reset();
         executor.executeWorld(new RenderGraphExecutor.ExecutionParams(
-                DebugViewMode.SHADED, 64, 0, 0, true, false, false, false, target), sink);
+                DebugViewMode.SHADED, 64, 0, 0,
+                FramePassActivation.worldMask(DebugViewMode.SHADED, true, 0, false, false, false),
+                false, target), sink);
         assertFalse(sink.executedPasses().contains("phase2_quad_setup_general"),
                 "phase2_quad_setup_general must be skipped when runPhase2 == false");
         assertFalse(sink.recordedTimestampPasses().contains(GpuPassId.PHASE2),
@@ -545,7 +565,9 @@ class RenderGraphProductionPlanTest {
 
         // 1. Fast path (hasVanillaSolidSeed=false): seed_vanilla_solid skipped (zero timestamp overhead), fastClear runs.
         executor.executeWorld(new RenderGraphExecutor.ExecutionParams(
-                DebugViewMode.SHADED, 64, 16, 0, true, false, true, false, target, false), sink);
+                DebugViewMode.SHADED, 64, 16, 0,
+                FramePassActivation.worldMask(DebugViewMode.SHADED, true, 16, false, true, false),
+                false, target), sink);
         assertFalse(sink.executedPasses().contains("seed_vanilla_solid"));
         assertFalse(sink.recordedTimestampPasses().contains(GpuPassId.SEED_VANILLA_SOLID));
         assertTrue(sink.fastClearedOutput());
@@ -556,7 +578,9 @@ class RenderGraphProductionPlanTest {
         //    and blit_voxel -> blit_general still executes with zero intermediate barrier.
         sink.reset();
         executor.executeWorld(new RenderGraphExecutor.ExecutionParams(
-                DebugViewMode.SHADED, 64, 16, 0, true, false, true, true, target, true), sink);
+                DebugViewMode.SHADED, 64, 16, 0,
+                FramePassActivation.worldMask(DebugViewMode.SHADED, true, 16, false, true, true),
+                true, target), sink);
         assertFalse(sink.fastClearedOutput(), "seed_vanilla_solid writes every pixel so fastClear must be skipped");
         int idxSeed = sink.executedPasses().indexOf("seed_vanilla_solid");
         int idxBlitVoxel = sink.executedPasses().indexOf("blit_voxel");
@@ -596,10 +620,14 @@ class RenderGraphProductionPlanTest {
         // World -> unified ROI Hand path: shared scratch buffers synchronize against World,
         // while Prev visBufferRing slot is physically disjoint from World's Curr slot (zero VIS_BUFFER barrier).
         executor.executeWorld(new RenderGraphExecutor.ExecutionParams(
-                DebugViewMode.SHADED, 64, 16, 0, true, true, true, false, target), sink);
+                DebugViewMode.SHADED, 64, 16, 0,
+                FramePassActivation.worldMask(DebugViewMode.SHADED, true, 16, true, true, false),
+                false, target), sink);
         sink.reset();
         executor.executeHand(new RenderGraphExecutor.ExecutionParams(
-                DebugViewMode.SHADED, 0, 12, 4, false, false, false, true, target), sink);
+                DebugViewMode.SHADED, 0, 12, 4,
+                FramePassActivation.handMask(DebugViewMode.SHADED, 12),
+                true, target), sink);
 
         assertTrue(sink.executedPasses().contains("hand_clear"));
         assertTrue(sink.findBufferBarrierOrNull("hand_clear", EngineGraphResource.VIS_BUFFER) == null,

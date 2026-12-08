@@ -3,6 +3,7 @@ package dev.voxelc.core.vulkan.runtime;
 import dev.voxelc.api.DebugViewMode;
 import dev.voxelc.core.arena.ArenaPoolId;
 import dev.voxelc.core.rendergraph.ComputeOutputTarget;
+import dev.voxelc.core.rendergraph.FramePassActivation;
 import dev.voxelc.core.rendergraph.RenderGraphExecutor;
 import dev.voxelc.core.rendergraph.resource.EngineGraphResource;
 import dev.voxelc.core.rendergraph.resource.ViewportSizing;
@@ -106,10 +107,12 @@ class VulkanFrameExecutorTest {
         RenderGraphExecutor execB = new RenderGraphExecutor(1280, 720, false);
         ComputeOutputTarget target = ComputeOutputTarget.internalFallback(
                 100L, 101L, 102L, 103L, true, ComputeOutputTarget.ColorPrecision.LDR_RGBA8);
+        long worldMask = FramePassActivation.worldMask(DebugViewMode.SHADED, true, 2, false, false, false);
+        long handMask = FramePassActivation.handMask(DebugViewMode.SHADED, 2);
         RenderGraphExecutor.ExecutionParams worldParams = new RenderGraphExecutor.ExecutionParams(
-                DebugViewMode.SHADED, 4, 2, 0, true, false, false, true, target);
+                DebugViewMode.SHADED, 4, 2, 0, worldMask, true, target);
         RenderGraphExecutor.ExecutionParams handParams = new RenderGraphExecutor.ExecutionParams(
-                DebugViewMode.SHADED, 0, 2, 0, false, false, false, true, target);
+                DebugViewMode.SHADED, 0, 2, 0, handMask, true, target);
 
         RecordingRenderGraphCommandSink sinkA = new RecordingRenderGraphCommandSink();
         RecordingRenderGraphCommandSink sinkB = new RecordingRenderGraphCommandSink();

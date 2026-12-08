@@ -4,6 +4,7 @@ import dev.voxelc.api.DebugViewMode;
 import dev.voxelc.api.GpuPassId;
 import dev.voxelc.core.arena.VmaBufferFactory;
 import dev.voxelc.core.rendergraph.ComputeOutputTarget;
+import dev.voxelc.core.rendergraph.FramePassActivation;
 import dev.voxelc.core.rendergraph.RenderGraphCommandSink;
 import dev.voxelc.core.rendergraph.RenderGraphExecutor;
 import dev.voxelc.core.rendergraph.RuntimeResourceStateTracker;
@@ -72,13 +73,17 @@ final class FrameCaptureCommandSinkTest {
             // Bind World frame on frame N
             coordinator.beginWorldFrame(captureFrame, sizing, target, copyRecorder, executor);
             executor.executeWorld(new RenderGraphExecutor.ExecutionParams(
-                    DebugViewMode.SHADED, 4, 8, 0, true, true, true, false, target, true), sink);
+                    DebugViewMode.SHADED, 4, 8, 0,
+                    FramePassActivation.worldMask(DebugViewMode.SHADED, true, 8, true, true, true),
+                    false, target), sink);
             coordinator.endWorldFrame(captureFrame, executor);
 
             // Bind Hand sub-frame on SAME frame N (shares same CaptureSession!)
             coordinator.beginHandSubFrame(captureFrame, sizing, target, copyRecorder, executor);
             executor.executeHand(new RenderGraphExecutor.ExecutionParams(
-                    DebugViewMode.SHADED, 0, 4, 0, false, false, false, true, target, false), sink);
+                    DebugViewMode.SHADED, 0, 4, 0,
+                    FramePassActivation.handMask(DebugViewMode.SHADED, 4),
+                    true, target), sink);
             coordinator.endHandSubFrame(captureFrame, executor);
 
             // Verify Phase 1 buffers were copied strictly AFTER phase1_tile_scatter and BEFORE phase2_transfer
@@ -169,7 +174,9 @@ final class FrameCaptureCommandSinkTest {
                             EngineGraphResource.TILE_TOTAL_COUNTS, 0L, 64L));
             coordinator.beginWorldFrame(5L, sizing, target, copyRecorder, executor);
             executor.executeWorld(new RenderGraphExecutor.ExecutionParams(
-                    DebugViewMode.SHADED, 2, 0, 0, false, false, false, false, target, false), sink);
+                    DebugViewMode.SHADED, 2, 0, 0,
+                    FramePassActivation.worldMask(DebugViewMode.SHADED, false, 0, false, false, false),
+                    false, target), sink);
             coordinator.endWorldFrame(5L, executor);
 
             coordinator.pollCompleted(8L);

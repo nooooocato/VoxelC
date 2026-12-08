@@ -9,6 +9,7 @@ import dev.voxelc.compiler.api.ShaderStage;
 import dev.voxelc.core.hardware.BackendConfigGenerator;
 import dev.voxelc.core.hardware.BackendProfile;
 import dev.voxelc.core.rendergraph.ComputeOutputTarget;
+import dev.voxelc.core.rendergraph.FramePassActivation;
 import dev.voxelc.core.rendergraph.RenderGraphExecutor;
 import dev.voxelc.core.rendergraph.resource.EngineGraphResource;
 import dev.voxelc.core.vulkan.compute.ComputePassId;
@@ -110,7 +111,9 @@ final class Set0UboAndDp4aContractTest {
                 VK10.VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK10.VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
                 ComputeOutputTarget.ColorPrecision.LDR_RGBA8);
         executor.executeWorld(new RenderGraphExecutor.ExecutionParams(
-                DebugViewMode.SHADED, 64, 16, 0, true, true, true, false, target), sink);
+                DebugViewMode.SHADED, 64, 16, 0,
+                FramePassActivation.worldMask(DebugViewMode.SHADED, true, 16, true, true, false),
+                false, target), sink);
 
         RecordingRenderGraphCommandSink.RecordedBufferBarrier uFrameBarrier =
                 sink.findBufferBarrier("phase2_quad_setup", EngineGraphResource.U_FRAME);

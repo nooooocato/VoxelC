@@ -3,6 +3,7 @@ package dev.voxelc.debug.core.capture;
 import dev.voxelc.api.DebugViewMode;
 import dev.voxelc.api.GpuPassId;
 import dev.voxelc.core.rendergraph.ComputeOutputTarget;
+import dev.voxelc.core.rendergraph.FramePassActivation;
 import dev.voxelc.core.rendergraph.RenderGraphCommandSink;
 import dev.voxelc.core.rendergraph.RenderGraphExecutor;
 import dev.voxelc.core.rendergraph.RuntimeResourceStateTracker;
@@ -27,9 +28,13 @@ final class IdleCaptureZeroAllocIntegrationTest {
         ComputeOutputTarget target = ComputeOutputTarget.internalFallback(
                 100L, 101L, 102L, 103L, true, ComputeOutputTarget.ColorPrecision.LDR_RGBA8);
         RenderGraphExecutor.ExecutionParams worldParams = new RenderGraphExecutor.ExecutionParams(
-                DebugViewMode.SHADED, 64, 32, 0, true, true, true, true, target);
+                DebugViewMode.SHADED, 64, 32, 0,
+                FramePassActivation.worldMask(DebugViewMode.SHADED, true, 32, true, true, false),
+                true, target);
         RenderGraphExecutor.ExecutionParams handParams = new RenderGraphExecutor.ExecutionParams(
-                DebugViewMode.SHADED, 0, 16, 0, false, false, false, true, target);
+                DebugViewMode.SHADED, 0, 16, 0,
+                FramePassActivation.handMask(DebugViewMode.SHADED, 16),
+                true, target);
         RenderGraphCommandSink sink = new NoOpSink();
         CaptureStagingPool.StagingOps unusedOps = new CaptureStagingPool.StagingOps() {
             @Override

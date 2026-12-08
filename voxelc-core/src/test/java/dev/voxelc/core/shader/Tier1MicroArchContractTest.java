@@ -7,6 +7,7 @@ import dev.voxelc.compiler.api.ShaderCompileOptions;
 import dev.voxelc.compiler.api.ShaderCompilerBackend;
 import dev.voxelc.testutil.SharedTestShaderCompiler;
 
+import dev.voxelc.core.rendergraph.FramePassActivation;
 import dev.voxelc.core.rendergraph.RenderGraphExecutor;
 import dev.voxelc.core.rendergraph.ComputeOutputTarget;
 import dev.voxelc.core.vulkan.runtime.VulkanFrameExecutor;
@@ -158,7 +159,9 @@ final class Tier1MicroArchContractTest {
         VulkanFrameExecutor.executeWorldWithSink(
                 executor,
                 new RenderGraphExecutor.ExecutionParams(
-                        DebugViewMode.SHADED, 64, 16, 0, true, false, false, false, target),
+                        DebugViewMode.SHADED, 64, 16, 0,
+                        FramePassActivation.worldMask(DebugViewMode.SHADED, true, 16, false, false, false),
+                        false, target),
                 sink);
 
         List<String> passes = sink.executedPasses();

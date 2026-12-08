@@ -8,6 +8,7 @@ import dev.voxelc.compiler.api.ShaderCompilerBackend;
 import dev.voxelc.testutil.SharedTestShaderCompiler;
 
 import dev.voxelc.core.rendergraph.resource.EngineGraphResource;
+import dev.voxelc.core.rendergraph.FramePassActivation;
 import dev.voxelc.core.rendergraph.RenderGraphExecutor;
 import dev.voxelc.core.rendergraph.ComputeOutputTarget;
 import dev.voxelc.core.vulkan.runtime.VulkanFrameExecutor;
@@ -114,7 +115,9 @@ final class Phase6ZeroContractPerfTest {
         VulkanFrameExecutor.executeWorldWithSink(
                 executor,
                 new RenderGraphExecutor.ExecutionParams(
-                        DebugViewMode.SHADED, 64, 0, 0, true, false, false, false, target),
+                        DebugViewMode.SHADED, 64, 0, 0,
+                        FramePassActivation.worldMask(DebugViewMode.SHADED, true, 0, false, false, false),
+                        false, target),
                 sink);
         assertTrue(sink.fastClearedOutput(),
                 "RenderGraphExecutor must enable Fast Clear for shaded modes");
@@ -127,7 +130,9 @@ final class Phase6ZeroContractPerfTest {
         VulkanFrameExecutor.executeWorldWithSink(
                 executor,
                 new RenderGraphExecutor.ExecutionParams(
-                        DebugViewMode.TILE_HEATMAP, 64, 0, 0, true, false, false, true, target),
+                        DebugViewMode.TILE_HEATMAP, 64, 0, 0,
+                        FramePassActivation.worldMask(DebugViewMode.TILE_HEATMAP, true, 0, false, false, false),
+                        true, target),
                 sink);
         assertFalse(sink.fastClearedOutput(),
                 "RenderGraphExecutor must skip Fast Clear for non-shaded debug views");

@@ -2,6 +2,7 @@ package dev.voxelc.core.rendergraph;
 
 import dev.voxelc.api.DebugViewMode;
 import dev.voxelc.api.GpuPassId;
+import dev.voxelc.api.RenderStageId;
 import dev.voxelc.core.rendergraph.resource.EngineGraphResource;
 import dev.voxelc.core.rendergraph.resource.ResourceAccessMode;
 import dev.voxelc.core.rendergraph.resource.ViewportSizing;
@@ -23,30 +24,25 @@ import org.lwjgl.vulkan.VK13;
 public final class RenderGraphExecutor {
 
     /**
-     * Immutable per-frame runtime predicates &amp; dynamic dispatch parameters.
+     * Immutable per-frame runtime activation mask &amp; dynamic dispatch parameters.
      *
      * @param mode                  active debug/shading view mode
      * @param activeSectionSlots    number of active resident section slots ({@code >= 0})
      * @param dynamicQuadCount      number of Stream 2 dynamic quads ({@code >= 0})
      * @param dynamicQuadOffset     starting element offset in the dynamic quad buffer ({@code >= 0})
-     * @param hasStaticGeneralQuads whether any resident section contains Stream 1 static general quads
-     * @param runPhase2             whether Two-Phase Hi-Z Phase 2 dispatches execute this frame
-     * @param dispatchSkyClouds     whether the dedicated sky &amp; clouds pass executes this frame
+     * @param activePassMask        exhaustive {@link FramePassActivation} bitmask over {@link ComputePassId}
      * @param preservePersistentHiZ whether the prior frame's Hi-Z pyramid layout is preserved across frames
      * @param outputTarget          compute output color/depth target and layout transition contract
-     * @param hasVanillaSolidSeed   whether {@code SEED_VANILLA_SOLID} seeds output targets instead of fast-clear
+     * @param handTileRoi           optional tile-aligned ROI for First-Person Hand sub-frames
      */
     public record ExecutionParams(
             DebugViewMode mode,
             int activeSectionSlots,
             int dynamicQuadCount,
             int dynamicQuadOffset,
-            boolean hasStaticGeneralQuads,
-            boolean runPhase2,
-            boolean dispatchSkyClouds,
+            long activePassMask,
             boolean preservePersistentHiZ,
             ComputeOutputTarget outputTarget,
-            boolean hasVanillaSolidSeed,
             HandTileRoi handTileRoi
     ) {
         public ExecutionParams {
@@ -68,32 +64,12 @@ public final class RenderGraphExecutor {
                 int activeSectionSlots,
                 int dynamicQuadCount,
                 int dynamicQuadOffset,
-                boolean hasStaticGeneralQuads,
-                boolean runPhase2,
-                boolean dispatchSkyClouds,
-                boolean preservePersistentHiZ,
-                ComputeOutputTarget outputTarget,
-                boolean hasVanillaSolidSeed
-        ) {
-            this(mode, activeSectionSlots, dynamicQuadCount, dynamicQuadOffset,
-                    hasStaticGeneralQuads, runPhase2, dispatchSkyClouds, preservePersistentHiZ,
-                    outputTarget, hasVanillaSolidSeed, null);
-        }
-
-        public ExecutionParams(
-                DebugViewMode mode,
-                int activeSectionSlots,
-                int dynamicQuadCount,
-                int dynamicQuadOffset,
-                boolean hasStaticGeneralQuads,
-                boolean runPhase2,
-                boolean dispatchSkyClouds,
+                long activePassMask,
                 boolean preservePersistentHiZ,
                 ComputeOutputTarget outputTarget
         ) {
             this(mode, activeSectionSlots, dynamicQuadCount, dynamicQuadOffset,
-                    hasStaticGeneralQuads, runPhase2, dispatchSkyClouds, preservePersistentHiZ,
-                    outputTarget, false, null);
+                    activePassMask, preservePersistentHiZ, outputTarget, null);
         }
     }
 
@@ -249,7 +225,7 @@ public final class RenderGraphExecutor {
         for (int i = 0; i < passes.length; i++) {
             CompiledPass pass = passes[i];
             RenderPassSpec spec = pass.spec;
-            if (!spec.condition().shouldExecute(params, isHand)) {
+            if (!shouldExecutePass(spec, params, isHand)) {
                 continue;
             }
             GpuPassId groupTs = isHand ? null : spec.groupTimestampPass();
@@ -311,7 +287,9 @@ public final class RenderGraphExecutor {
                     tracker.recordTransferBufferWrite(pass.resOrdinals[i]);
                 }
                 tracker.publishTransferBuffersToCompute(sink, handles);
-                if ((isHand || params.mode().isShaded()) && (isHand || !params.hasVanillaSolidSeed())) {
+                boolean seedVanillaSolid = !isHand
+                        && FramePassActivation.isActive(params.activePassMask(), ComputePassId.SEED_VANILLA_SOLID);
+                if ((isHand || params.mode().isShaded()) && !seedVanillaSolid) {
                     tracker.transitionImages2(sink, handles,
                             EngineGraphResource.OUT_COLOR, VK10.VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
                             EngineGraphResource.OUT_DEPTH, VK10.VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
@@ -397,6 +375,17 @@ public final class RenderGraphExecutor {
         return params.handTileRoi() != null
                 ? params.handTileRoi().clampToViewport(width, height)
                 : fullScreenRoi;
+    }
+
+    private static boolean shouldExecutePass(RenderPassSpec spec, ExecutionParams params, boolean isHand) {
+        if (spec.stage() == RenderStageId.HIZ_PHASE2
+                && !FramePassActivation.isPhase2Active(params.activePassMask())) {
+            return false;
+        }
+        if (spec.computePassId() != null) {
+            return FramePassActivation.isActive(params.activePassMask(), spec.computePassId());
+        }
+        return spec.condition().shouldExecute(params, isHand);
     }
 
     private static CompiledPass[] flatten(List<RenderPassSpec> specs, int width, int height) {

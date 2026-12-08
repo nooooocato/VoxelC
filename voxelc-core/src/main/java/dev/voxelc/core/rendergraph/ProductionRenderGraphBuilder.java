@@ -32,28 +32,6 @@ public final class ProductionRenderGraphBuilder {
     public static final int INDIRECT_SLOT_HIZ_STAGE_A = 4;
     public static final int INDIRECT_SLOT_HIZ_STAGE_B = 5;
 
-    private static final RenderPassSpec.PassCondition IF_STATIC_GENERAL =
-            (p, _) -> p.hasStaticGeneralQuads();
-    private static final RenderPassSpec.PassCondition IF_DYNAMIC =
-            (p, _) -> p.dynamicQuadCount() > 0;
-    private static final RenderPassSpec.PassCondition IF_PHASE2 =
-            (p, _) -> p.runPhase2();
-    private static final RenderPassSpec.PassCondition IF_PHASE2_AND_STATIC_GENERAL =
-            (p, _) -> p.runPhase2() && p.hasStaticGeneralQuads();
-    private static final RenderPassSpec.PassCondition IF_WORLD_SHADED =
-            (p, isHand) -> !isHand && p.mode().isShaded();
-    private static final RenderPassSpec.PassCondition IF_VANILLA_SOLID_SEED =
-            (p, isHand) -> !isHand && p.mode().isShaded() && p.hasVanillaSolidSeed();
-    private static final RenderPassSpec.PassCondition IF_BLIT_GENERAL =
-            (p, isHand) -> p.mode().isShaded()
-                    && (isHand || p.hasStaticGeneralQuads() || p.dynamicQuadCount() > 0);
-    private static final RenderPassSpec.PassCondition IF_DEBUG_OVERLAY =
-            (p, _) -> !p.mode().isShaded() && p.mode().isOverlay();
-    private static final RenderPassSpec.PassCondition IF_SKY_CLOUDS =
-            (p, isHand) -> !isHand && p.mode().isShaded() && p.dispatchSkyClouds();
-    private static final RenderPassSpec.PassCondition IF_TRANSLUCENT =
-            (p, _) -> p.mode().dispatchesTranslucent();
-
     private static final List<ResourceUsage> INDIRECT_ARGS_READ = List.of(
             ResourceUsage.of(EngineGraphResource.INDIRECT_ARGS, ResourceAccessMode.READ_INDIRECT_ARGS));
 
@@ -81,11 +59,11 @@ public final class ProductionRenderGraphBuilder {
                 GpuPassId.QUAD_SETUP, null, List.of()));
         graph.addPass(fromComputePass("phase1_quad_setup_general", RenderStageId.GEOMETRY_SETUP_BIN, HookPoint.REPLACE, 20,
                 false, DispatchRule.SectionSlots.INSTANCE, ComputePassId.QUAD_SETUP_GENERAL,
-                IF_STATIC_GENERAL, RenderPassSpec.PushConstantBinding.NONE,
+                RenderPassSpec.PassCondition.ALWAYS, RenderPassSpec.PushConstantBinding.NONE,
                 GpuPassId.QUAD_SETUP_GENERAL, null, List.of()));
         graph.addPass(fromComputePass("phase1_quad_setup_dynamic", RenderStageId.GEOMETRY_SETUP_BIN, HookPoint.REPLACE, 30,
                 false, DispatchRule.DynamicQuads64.INSTANCE, ComputePassId.QUAD_SETUP_DYNAMIC,
-                IF_DYNAMIC, RenderPassSpec.PushConstantBinding.DYNAMIC_QUADS,
+                RenderPassSpec.PassCondition.ALWAYS, RenderPassSpec.PushConstantBinding.DYNAMIC_QUADS,
                 GpuPassId.QUAD_SETUP_DYNAMIC, null, List.of()));
         graph.addPass(fromComputePass("phase1_tile_prefix_sum", RenderStageId.GEOMETRY_SETUP_BIN, HookPoint.REPLACE, 40,
                 false, new DispatchRule.Custom(2, 1, 1), ComputePassId.TILE_PREFIX_SUM,
@@ -113,64 +91,64 @@ public final class ProductionRenderGraphBuilder {
         graph.addPass(phase2TransferPass("phase2_transfer", 10));
         graph.addPass(fromComputePass("phase2_quad_setup", RenderStageId.HIZ_PHASE2, HookPoint.REPLACE, 20,
                 false, new DispatchRule.Indirect(INDIRECT_SLOT_HIZ_RESURRECT), ComputePassId.QUAD_SETUP,
-                IF_PHASE2, RenderPassSpec.PushConstantBinding.NONE,
+                RenderPassSpec.PassCondition.ALWAYS, RenderPassSpec.PushConstantBinding.NONE,
                 null, GpuPassId.PHASE2, INDIRECT_ARGS_READ));
         graph.addPass(fromComputePass("phase2_quad_setup_general", RenderStageId.HIZ_PHASE2, HookPoint.REPLACE, 30,
                 false, new DispatchRule.Indirect(INDIRECT_SLOT_HIZ_RESURRECT), ComputePassId.QUAD_SETUP_GENERAL,
-                IF_PHASE2_AND_STATIC_GENERAL, RenderPassSpec.PushConstantBinding.NONE,
+                RenderPassSpec.PassCondition.ALWAYS, RenderPassSpec.PushConstantBinding.NONE,
                 null, GpuPassId.PHASE2, INDIRECT_ARGS_READ));
         graph.addPass(fromComputePass("phase2_tile_prefix_sum", RenderStageId.HIZ_PHASE2, HookPoint.REPLACE, 40,
                 false, new DispatchRule.ViewportIndirect(DispatchRule.ViewportIndirect.Kind.PHASE2_TILE_PREFIX_SUM),
                 ComputePassId.TILE_PREFIX_SUM,
-                IF_PHASE2, RenderPassSpec.PushConstantBinding.NONE,
+                RenderPassSpec.PassCondition.ALWAYS, RenderPassSpec.PushConstantBinding.NONE,
                 null, GpuPassId.PHASE2, INDIRECT_ARGS_READ));
         graph.addPass(fromComputePass("phase2_tile_scatter", RenderStageId.HIZ_PHASE2, HookPoint.REPLACE, 50,
                 false, new DispatchRule.Indirect(INDIRECT_SLOT_TILE_SCATTER), ComputePassId.TILE_SCATTER,
-                IF_PHASE2, RenderPassSpec.PushConstantBinding.NONE,
+                RenderPassSpec.PassCondition.ALWAYS, RenderPassSpec.PushConstantBinding.NONE,
                 null, GpuPassId.PHASE2, INDIRECT_ARGS_READ));
         graph.addPass(fromComputePass("phase2_raster_larrabee", RenderStageId.HIZ_PHASE2, HookPoint.REPLACE, 60,
                 false, new DispatchRule.Indirect(INDIRECT_SLOT_RASTER_LARRABEE), ComputePassId.RASTER_LARRABEE,
-                IF_PHASE2, RenderPassSpec.PushConstantBinding.NONE,
+                RenderPassSpec.PassCondition.ALWAYS, RenderPassSpec.PushConstantBinding.NONE,
                 null, GpuPassId.PHASE2, INDIRECT_ARGS_READ));
         graph.addPass(fromComputePass("phase2_raster_larrabee_cutout", RenderStageId.HIZ_PHASE2, HookPoint.REPLACE, 70,
                 false, new DispatchRule.ViewportIndirect(DispatchRule.ViewportIndirect.Kind.RASTER_LARRABEE_CUTOUT),
                 ComputePassId.RASTER_LARRABEE_CUTOUT,
-                IF_PHASE2, RenderPassSpec.PushConstantBinding.NONE,
+                RenderPassSpec.PassCondition.ALWAYS, RenderPassSpec.PushConstantBinding.NONE,
                 null, GpuPassId.PHASE2, INDIRECT_ARGS_READ));
         addMergedSpdHiZPasses(graph, RenderStageId.HIZ_PHASE2, 80, 90, "phase2_",
-                true, hiZMips, IF_PHASE2, GpuPassId.PHASE2);
+                true, hiZMips, RenderPassSpec.PassCondition.ALWAYS, GpuPassId.PHASE2);
 
         // 8x8 Tile Classification, Shading, Sky/Clouds, and Translucent
         graph.addPass(fromComputePass("tile_classify", RenderStageId.GBUFFER_RESOLVE, HookPoint.REPLACE, 2,
                 true, DispatchRule.FullScreen8x8.INSTANCE, ComputePassId.TILE_CLASSIFY,
-                IF_WORLD_SHADED, RenderPassSpec.PushConstantBinding.NONE,
+                RenderPassSpec.PassCondition.ALWAYS, RenderPassSpec.PushConstantBinding.NONE,
                 null, null, List.of()));
         graph.addPass(fromComputePass("seed_vanilla_solid", RenderStageId.GBUFFER_RESOLVE, HookPoint.REPLACE, 5,
                 true, DispatchRule.FullScreen8x8.INSTANCE, ComputePassId.SEED_VANILLA_SOLID,
-                IF_VANILLA_SOLID_SEED, RenderPassSpec.PushConstantBinding.NONE,
+                RenderPassSpec.PassCondition.ALWAYS, RenderPassSpec.PushConstantBinding.NONE,
                 GpuPassId.SEED_VANILLA_SOLID, null, List.of()));
         graph.addPass(fromComputePass("blit_voxel", RenderStageId.GBUFFER_RESOLVE, HookPoint.REPLACE, 10,
                 true, new DispatchRule.ViewportIndirect(DispatchRule.ViewportIndirect.Kind.BLIT_VOXEL),
                 ComputePassId.BLIT_VOXEL,
-                IF_WORLD_SHADED, RenderPassSpec.PushConstantBinding.NONE,
+                RenderPassSpec.PassCondition.ALWAYS, RenderPassSpec.PushConstantBinding.NONE,
                 GpuPassId.BLIT_VOXEL, null, INDIRECT_ARGS_READ));
         graph.addPass(fromComputePass("blit_general", RenderStageId.GBUFFER_RESOLVE, HookPoint.REPLACE, 20,
                 true, new DispatchRule.ViewportIndirect(DispatchRule.ViewportIndirect.Kind.BLIT_GENERAL),
                 ComputePassId.BLIT_GENERAL,
-                IF_BLIT_GENERAL, RenderPassSpec.PushConstantBinding.NONE,
+                RenderPassSpec.PassCondition.ALWAYS, RenderPassSpec.PushConstantBinding.NONE,
                 GpuPassId.BLIT_GENERAL, null, INDIRECT_ARGS_READ));
         graph.addPass(fromComputePass("debug_blit", RenderStageId.GBUFFER_RESOLVE, HookPoint.REPLACE, 30,
                 true, DispatchRule.FullScreen8x8.INSTANCE, ComputePassId.DEBUG_BLIT,
-                IF_DEBUG_OVERLAY, RenderPassSpec.PushConstantBinding.NONE,
+                RenderPassSpec.PassCondition.ALWAYS, RenderPassSpec.PushConstantBinding.NONE,
                 GpuPassId.DEBUG_BLIT, null, List.of()));
 
         graph.addPass(fromComputePass("env_sky_clouds", RenderStageId.DEFERRED_LIGHTING, HookPoint.REPLACE, 10,
                 true, DispatchRule.FullScreen8x8.INSTANCE, ComputePassId.ENV_SKY_CLOUDS,
-                IF_SKY_CLOUDS, RenderPassSpec.PushConstantBinding.NONE,
+                RenderPassSpec.PassCondition.ALWAYS, RenderPassSpec.PushConstantBinding.NONE,
                 GpuPassId.ENV_SKY_CLOUDS, null, List.of()));
         graph.addPass(fromComputePass("raster_translucent", RenderStageId.TRANSLUCENT, HookPoint.REPLACE, 10,
                 true, new DispatchRule.Indirect(INDIRECT_SLOT_RASTER_TRANSLUCENT), ComputePassId.RASTER_TRANSLUCENT,
-                IF_TRANSLUCENT, RenderPassSpec.PushConstantBinding.NONE,
+                RenderPassSpec.PassCondition.ALWAYS, RenderPassSpec.PushConstantBinding.NONE,
                 GpuPassId.TRANSLUCENT, null, INDIRECT_ARGS_READ));
         return graph;
     }
@@ -194,7 +172,7 @@ public final class ProductionRenderGraphBuilder {
 
         graph.addPass(fromComputePass("hand_quad_setup_dynamic", RenderStageId.GEOMETRY_SETUP_BIN, HookPoint.REPLACE, 10,
                 false, DispatchRule.DynamicQuads64.INSTANCE, ComputePassId.QUAD_SETUP_DYNAMIC,
-                IF_DYNAMIC, RenderPassSpec.PushConstantBinding.DYNAMIC_QUADS,
+                RenderPassSpec.PassCondition.ALWAYS, RenderPassSpec.PushConstantBinding.DYNAMIC_QUADS,
                 null, null, List.of()));
         graph.addPass(fromComputePass("hand_tile_prefix_sum", RenderStageId.GEOMETRY_SETUP_BIN, HookPoint.REPLACE, 20,
                 false, new DispatchRule.Custom(2, 1, 1), ComputePassId.TILE_PREFIX_SUM,
@@ -217,15 +195,15 @@ public final class ProductionRenderGraphBuilder {
 
         graph.addPass(fromComputePass("hand_blit_general", RenderStageId.GBUFFER_RESOLVE, HookPoint.REPLACE, 10,
                 true, DispatchRule.HandRoi8x8.INSTANCE, ComputePassId.BLIT_GENERAL,
-                IF_BLIT_GENERAL, RenderPassSpec.PushConstantBinding.NONE,
+                RenderPassSpec.PassCondition.ALWAYS, RenderPassSpec.PushConstantBinding.NONE,
                 null, null, List.of()));
         graph.addPass(fromComputePass("hand_debug_blit", RenderStageId.GBUFFER_RESOLVE, HookPoint.REPLACE, 20,
                 true, DispatchRule.HandRoi8x8.INSTANCE, ComputePassId.DEBUG_BLIT,
-                IF_DEBUG_OVERLAY, RenderPassSpec.PushConstantBinding.NONE,
+                RenderPassSpec.PassCondition.ALWAYS, RenderPassSpec.PushConstantBinding.NONE,
                 null, null, List.of()));
         graph.addPass(fromComputePass("hand_raster_translucent", RenderStageId.TRANSLUCENT, HookPoint.REPLACE, 10,
                 true, new DispatchRule.Indirect(INDIRECT_SLOT_RASTER_TRANSLUCENT), ComputePassId.RASTER_TRANSLUCENT,
-                IF_TRANSLUCENT, RenderPassSpec.PushConstantBinding.NONE,
+                RenderPassSpec.PassCondition.ALWAYS, RenderPassSpec.PushConstantBinding.NONE,
                 null, null, INDIRECT_ARGS_READ));
         return graph;
     }
@@ -315,7 +293,7 @@ public final class ProductionRenderGraphBuilder {
                 DispatchRule.Transfer.INSTANCE,
                 usages,
                 RenderPassSpec.ExecutionKind.PHASE2_TRANSFER,
-                IF_PHASE2,
+                RenderPassSpec.PassCondition.ALWAYS,
                 RenderPassSpec.PushConstantBinding.NONE,
                 null,
                 null,

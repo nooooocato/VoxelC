@@ -2,6 +2,7 @@ package dev.voxelc.core.layout;
 
 import dev.voxelc.api.DebugViewMode;
 import dev.voxelc.core.rendergraph.ComputeOutputTarget;
+import dev.voxelc.core.rendergraph.FramePassActivation;
 import dev.voxelc.core.rendergraph.RenderGraphExecutor;
 import dev.voxelc.core.rendergraph.resource.EngineGraphResource;
 import dev.voxelc.core.rendergraph.resource.ViewportSizing;
@@ -108,7 +109,9 @@ final class TileMetaLayoutTest {
                 ComputeOutputTarget.ColorPrecision.LDR_RGBA8);
 
         executor.executeWorld(new RenderGraphExecutor.ExecutionParams(
-                DebugViewMode.SHADED, 32, 8, 0, true, false, true, false, target), sink);
+                DebugViewMode.SHADED, 32, 8, 0,
+                FramePassActivation.worldMask(DebugViewMode.SHADED, true, 8, false, true, false),
+                false, target), sink);
 
         int classifyIdx = sink.executedPasses().indexOf("tile_classify");
         int voxelIdx = sink.executedPasses().indexOf("blit_voxel");

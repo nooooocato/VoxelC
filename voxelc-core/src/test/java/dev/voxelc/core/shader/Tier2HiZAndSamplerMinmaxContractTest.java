@@ -11,6 +11,7 @@ import dev.voxelc.core.hardware.BackendConfigGenerator;
 import dev.voxelc.core.hardware.BackendProfile;
 import dev.voxelc.core.hardware.CapabilityEvaluator;
 import dev.voxelc.core.hardware.VulkanPhysicalDeviceProber;
+import dev.voxelc.core.rendergraph.FramePassActivation;
 import dev.voxelc.core.rendergraph.RenderGraphExecutor;
 import dev.voxelc.core.vulkan.compute.ComputePassId;
 import dev.voxelc.core.rendergraph.ComputeOutputTarget;
@@ -152,7 +153,9 @@ final class Tier2HiZAndSamplerMinmaxContractTest {
         VulkanFrameExecutor.executeWorldWithSink(
                 executor,
                 new RenderGraphExecutor.ExecutionParams(
-                        DebugViewMode.SHADED, 64, 0, 0, true, true, false, false, target),
+                        DebugViewMode.SHADED, 64, 0, 0,
+                        FramePassActivation.worldMask(DebugViewMode.SHADED, true, 0, true, false, false),
+                        false, target),
                 sink);
 
         List<RecordingRenderGraphCommandSink.RecordedCommand> hizPushConsts = sink.commands().stream()

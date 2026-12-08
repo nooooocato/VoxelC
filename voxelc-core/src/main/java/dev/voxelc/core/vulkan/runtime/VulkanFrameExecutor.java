@@ -7,6 +7,7 @@ import dev.voxelc.core.layout.ShadingUniformsLayout;
 import dev.voxelc.core.layout.SkyAndCloudUniformsLayout;
 import dev.voxelc.core.rendergraph.ComputeOutputTarget;
 import dev.voxelc.core.rendergraph.DispatchRule;
+import dev.voxelc.core.rendergraph.FramePassActivation;
 import dev.voxelc.core.rendergraph.HandTileRoi;
 import dev.voxelc.core.rendergraph.RenderGraphCommandSink;
 import dev.voxelc.core.rendergraph.RenderGraphExecutor;
@@ -154,10 +155,12 @@ public final class VulkanFrameExecutor {
 
         RenderGraphExecutor executor = runtime.renderGraphExecutor(
                 vr.sizing().width(), vr.sizing().height(), false);
+        long activePassMask = FramePassActivation.worldMask(
+                mode, req.hasStaticGeneralQuads(), req.dynamicQuadCount(),
+                runPhase2, dispatchSkyClouds, hasVanillaSolidSeed);
         executeWorldWithSink(executor, new RenderGraphExecutor.ExecutionParams(
                 mode, req.activeSectionSlots(), req.dynamicQuadCount(), 0,
-                req.hasStaticGeneralQuads(), runPhase2, dispatchSkyClouds,
-                runtime.viewportImagesInitialized(), target, hasVanillaSolidSeed), sink);
+                activePassMask, runtime.viewportImagesInitialized(), target), sink);
     }
 
     /** Records an isolated Stream 2 First-Person Hand compute sub-frame via {@link RenderGraphExecutor}. */
@@ -200,9 +203,10 @@ public final class VulkanFrameExecutor {
 
         RenderGraphExecutor executor = runtime.renderGraphExecutor(
                 vr.sizing().width(), vr.sizing().height(), false);
+        long activePassMask = FramePassActivation.handMask(req.mode(), req.dynamicQuadCount());
         executeHandWithSink(executor, new RenderGraphExecutor.ExecutionParams(
                 req.mode(), 0, req.dynamicQuadCount(), req.dynamicQuadOffset(),
-                false, false, false, true, req.outputTarget(), false, resolvedRoi), sink);
+                activePassMask, true, req.outputTarget(), resolvedRoi), sink);
     }
 
     /** Headless-testable World execution entrypoint driving {@link RenderGraphExecutor}. */

@@ -84,7 +84,9 @@ final class HandTileRoiAndVisBufferRingTest {
 
         // World frame populates VIS_BUFFER (Curr slot) and shared scratch buffers
         executor.executeWorld(new RenderGraphExecutor.ExecutionParams(
-                DebugViewMode.SHADED, 64, 16, 0, true, true, true, false, TARGET), sink);
+                DebugViewMode.SHADED, 64, 16, 0,
+                FramePassActivation.worldMask(DebugViewMode.SHADED, true, 16, true, true, false),
+                false, TARGET), sink);
 
         // Tight 10x10 tile HandTileRoi (~2.8% of 1440p)
         HandTileRoi tightRoi = new HandTileRoi(62, 30, 71, 39);
@@ -92,7 +94,9 @@ final class HandTileRoiAndVisBufferRingTest {
         // 1. Shaded mode: routes through unified ROI hand subgraph (never retired hand_fast_*)
         sink.reset();
         executor.executeHand(new RenderGraphExecutor.ExecutionParams(
-                DebugViewMode.SHADED, 0, 24, 0, false, false, false, true, TARGET, false, tightRoi), sink);
+                DebugViewMode.SHADED, 0, 24, 0,
+                FramePassActivation.handMask(DebugViewMode.SHADED, 24),
+                true, TARGET, tightRoi), sink);
 
         assertEquals(List.of(
                 "hand_pre_transfer",
@@ -125,7 +129,9 @@ final class HandTileRoiAndVisBufferRingTest {
         // 2. F8 Debug mode (REVERSED_Z_DEPTH): hand_debug_blit must also be strictly ROI-scoped (0 ghosting!)
         sink.reset();
         executor.executeHand(new RenderGraphExecutor.ExecutionParams(
-                DebugViewMode.REVERSED_Z_DEPTH, 0, 24, 0, false, false, false, true, TARGET, false, tightRoi), sink);
+                DebugViewMode.REVERSED_Z_DEPTH, 0, 24, 0,
+                FramePassActivation.handMask(DebugViewMode.REVERSED_Z_DEPTH, 24),
+                true, TARGET, tightRoi), sink);
         assertTrue(sink.executedPasses().contains("hand_debug_blit"));
         RecordingRenderGraphCommandSink.RecordedCommand debugDispatch = sink.findDispatch("hand_debug_blit");
         assertEquals(tightRoi.blit8x8WorkgroupsX(), debugDispatch.arg0(),

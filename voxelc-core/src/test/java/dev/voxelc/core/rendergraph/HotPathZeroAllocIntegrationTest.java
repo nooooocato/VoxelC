@@ -22,10 +22,12 @@ final class HotPathZeroAllocIntegrationTest {
         RenderGraphExecutor executor = new RenderGraphExecutor(1920, 1080, false);
         ComputeOutputTarget target = ComputeOutputTarget.internalFallback(
                 100L, 101L, 102L, 103L, true, ComputeOutputTarget.ColorPrecision.HDR_RGBA16F);
+        long worldMask = FramePassActivation.worldMask(DebugViewMode.SHADED, true, 32, true, true, false);
+        long handMask = FramePassActivation.handMask(DebugViewMode.SHADED, 16);
         RenderGraphExecutor.ExecutionParams worldParams = new RenderGraphExecutor.ExecutionParams(
-                DebugViewMode.SHADED, 64, 32, 0, true, true, true, true, target);
+                DebugViewMode.SHADED, 64, 32, 0, worldMask, true, target);
         RenderGraphExecutor.ExecutionParams handParams = new RenderGraphExecutor.ExecutionParams(
-                DebugViewMode.SHADED, 0, 16, 0, false, false, false, true, target);
+                DebugViewMode.SHADED, 0, 16, 0, handMask, true, target);
         NoOpCommandSink sink = new NoOpCommandSink();
 
         AllocationAssertions.assertZeroAllocations(

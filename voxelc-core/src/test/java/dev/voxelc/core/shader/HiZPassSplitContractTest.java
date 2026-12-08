@@ -11,6 +11,7 @@ import dev.voxelc.compiler.inspect.SpirvInspector;
 import dev.voxelc.core.hardware.BackendConfigGenerator;
 import dev.voxelc.core.hardware.BackendProfile;
 import dev.voxelc.core.rendergraph.ComputeOutputTarget;
+import dev.voxelc.core.rendergraph.FramePassActivation;
 import dev.voxelc.core.rendergraph.RenderGraphExecutor;
 import dev.voxelc.core.rendergraph.resource.EngineGraphResource;
 import dev.voxelc.core.rendergraph.resource.ViewportSizing;
@@ -112,7 +113,9 @@ final class HiZPassSplitContractTest {
                 VK10.VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK10.VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
                 ComputeOutputTarget.ColorPrecision.LDR_RGBA8);
         executor.executeWorld(new RenderGraphExecutor.ExecutionParams(
-                DebugViewMode.SHADED, 32, 0, 0, false, false, false, false, target), sink);
+                DebugViewMode.SHADED, 32, 0, 0,
+                FramePassActivation.worldMask(DebugViewMode.SHADED, false, 0, false, false, false),
+                false, target), sink);
 
         RecordingRenderGraphCommandSink.RecordedImageBarrier passBBarrier =
                 sink.findImageBarrier("phase1_hiz_build_b", EngineGraphResource.HIZ_PYRAMID);

@@ -15,11 +15,11 @@
 - [x] Task: Vulkan `UPDATE_AFTER_BIND` Layout-Safe Growth, Multi-Pool `>2,048` Spill, `MUTABLE_FORMAT_BIT` & Uniform Waterfall Guards ff9ae04
   - [x] Write failing unit/contract tests in `voxelc-core` verifying `> 2,048`-layer allocations spill across `List<PoolState>` (`poolId 0 -> 1`), failed alpha rollback leaves zero `UNDEFINED` holes `< highWaterLayer`, descriptor updates never bind `VK_IMAGE_LAYOUT_UNDEFINED` views before barrier submission, `COLOR` pools request `VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT`, and `voxelc_api`-only pack shaders compile cleanly
   - [x] Implement deferred layout-safe `Set 2` descriptor swap + `DeferredCloseQueue` old-pool retirement, `List<PoolState>` multi-pool spill, `MUTABLE_FORMAT_BIT` on `COLOR` pools, `WaveActiveAllEqual(poolId)` guards on `material_eval.slang` anim/alpha taps, `voxelc_api.slang:23` header update, and `ArchitectureBoundaryGuardTest` pack-import guard
-- [~] Task: `GpuPassId` ↔ `ComputePassId` Bijection & Dynamic `LiveGpuCheck` Catalog (`FR-3`)
-  - [~] Write failing L1 bijection test verifying `ComputePassId` ↔ `GpuPassId.shaderPassNames` 100% coverage and non-brittle `ApiContractsTest` assertions
-  - [ ] Serve `GpuPassId` pass catalog from `voxelc-agent` `/api/shader-isa` & `/api/metrics` and update `tools/LiveGpuCheck.java` to validate dynamically against it
-- [ ] Task: Phase 1 Verification & Checkpoint (Refer to `conductor/workflow.md`)
-  - [ ] Run `./gradlew build` and `:voxelc-adapter:pmdBlockingClient` plus Phase 1 E2A verification
+- [x] Task: `GpuPassId` ↔ `ComputePassId` Bijection & Dynamic `LiveGpuCheck` Catalog (`FR-3`) 308b166
+  - [x] Write failing L1 bijection test verifying `ComputePassId` ↔ `GpuPassId.shaderPassNames` 100% coverage and non-brittle `ApiContractsTest` assertions
+  - [x] Serve `GpuPassId` pass catalog from `voxelc-agent` `/api/shader-isa` & `/api/metrics` and update `tools/LiveGpuCheck.java` to validate dynamically against it
+- [~] Task: Phase 1 Verification & Checkpoint (Refer to `conductor/workflow.md`)
+  - [~] Run `./gradlew build` and `:voxelc-adapter:pmdBlockingClient` plus Phase 1 E2A verification
 
 ---
 

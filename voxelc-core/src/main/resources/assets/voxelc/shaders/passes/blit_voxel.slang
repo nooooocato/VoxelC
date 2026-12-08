@@ -185,10 +185,8 @@ void solveAxisAlignedRayPlane(
 [numthreads(64, 1, 1)]
 void blitVoxelMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
 {
-    let frame = uFrame;
-    let viewportAndTiles = frame.viewportAndTiles;
-    let width = viewportAndTiles.x;
-    let height = viewportAndTiles.y;
+    let width = uFrame.viewportAndTiles.x;
+    let height = uFrame.viewportAndTiles.y;
 
     let tileMeta = uTileMeta[wgid.x];
     let tile8x8 = unpackTileMetaCoord8x8(tileMeta);
@@ -222,7 +220,7 @@ void blitVoxelMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
             return;
         }
         revZ = unpackVisRevZ(packed);
-        if ((frame.binAndDebug.z & FRAME_FLAG_VANILLA_SOLID_FALLBACK) != 0u
+        if ((uFrame.binAndDebug.z & FRAME_FLAG_VANILLA_SOLID_FALLBACK) != 0u
             && revZ < uOutDepth[pixelCoord])
         {
             return;
@@ -252,13 +250,7 @@ void blitVoxelMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
         quadOrigin = WaveReadLaneFirst(quadOrigin);
     }
 
-    let biomePaletteSlot = biomeAndLodWord & SECTION_BIOME_PALETTE_NONE;
     let sectionLod = (biomeAndLodWord >> 24u) & 0x7u;
-    let fadePhase8 = (lightAndFadeWord >> 22u) & 0xFFu;
-    let fadeIn = ((lightAndFadeWord >> 30u) & 0x1u) != 0u;
-    let lightGridSlot = (lightAndFadeWord & kUniformLightSlotFlag) != 0u
-        ? (lightAndFadeWord & (kUniformLightSlotFlag | 0xFFu))
-        : (lightAndFadeWord & 0x3FFFFFu);
 
     let dir = unpackQuadDir(q);
     let pos = float3(unpackQuadPos(q));
@@ -276,9 +268,9 @@ void blitVoxelMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
 
     if (uniformVoxelTile)
     {
-        let clipHit = mul(frame.camRelViewProj, float4(camRelPos, 1.0));
+        let clipHit = mul(uFrame.camRelViewProj, float4(camRelPos, 1.0));
         revZ = clamp(clipHit.z / max(clipHit.w, 1e-6), 0.0, 1.0);
-        if ((frame.binAndDebug.z & FRAME_FLAG_VANILLA_SOLID_FALLBACK) != 0u
+        if ((uFrame.binAndDebug.z & FRAME_FLAG_VANILLA_SOLID_FALLBACK) != 0u
             && revZ < uOutDepth[pixelCoord])
         {
             return;
@@ -333,6 +325,7 @@ void blitVoxelMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
     }
     else if ((unpackQuadFlags(q) != 0u) | isFloraSplat)
     {
+        let biomePaletteSlot = biomeAndLodWord & SECTION_BIOME_PALETTE_NONE;
         let hasBiomePalette = biomePaletteSlot != SECTION_BIOME_PALETTE_NONE;
         var biomeRgba = float4(1.0, 1.0, 1.0, 0.0);
         if (hasBiomePalette)
@@ -369,6 +362,9 @@ void blitVoxelMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
     // Adaptive Light LOD: 3x3 Quadratic B-Spline (C1-continuous) for near/mid LOD 0 (< 64m),
     // coalesced 1-tap LightGrid lookup for distant (>= 64m) or LOD > 0 sections, with
     // baseSectionWord = lightGridSlot * LIGHT_GRID_WORDS_PER_SECTION hoisted once per quad.
+    let lightGridSlot = (lightAndFadeWord & kUniformLightSlotFlag) != 0u
+        ? (lightAndFadeWord & (kUniformLightSlotFlag | 0xFFu))
+        : (lightAndFadeWord & 0x3FFFFFu);
     let isUniformLight = isUniformLightState(lightGridSlot);
     var smoothLightCoord = float2(0.0, 0.0);
     if (isUniformLight)
@@ -459,10 +455,15 @@ void blitVoxelMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
     let dirShade = directionalShade(dir, shading);
     var shaded = albedo * litAoColor * dirShade;
     shaded = applyVanillaFog(shaded, camRelPos, shading);
-    let fadeT = float(fadePhase8) * (1.0 / 255.0);
-    let ign = frac(52.9829189 * frac(dot(float2(pixelCoord), float2(0.06711056, 0.00583715))));
-    let fadeHide = float(fadePhase8 != 0u) * select(fadeIn, step(fadeT, ign), step(ign, fadeT));
-    shaded = lerp(shaded, shading.fogColor.rgb, fadeHide);
+    let fadePhase8 = (lightAndFadeWord >> 22u) & 0xFFu;
+    if (fadePhase8 != 0u)
+    {
+        let fadeIn = ((lightAndFadeWord >> 30u) & 0x1u) != 0u;
+        let fadeT = float(fadePhase8) * (1.0 / 255.0);
+        let ign = frac(52.9829189 * frac(dot(float2(pixelCoord), float2(0.06711056, 0.00583715))));
+        let fadeHide = select(fadeIn, step(fadeT, ign), step(ign, fadeT));
+        shaded = lerp(shaded, shading.fogColor.rgb, fadeHide);
+    }
 
     uOutColor[pixelCoord] = float4(shaded, 1.0);
     uOutDepth[pixelCoord] = revZ;

@@ -1,6 +1,6 @@
 package dev.voxelc.core.arena;
 
-import dev.voxelc.core.layout.PrimId;
+import dev.voxelc.core.layout.SectionMetaLayout;
 import dev.voxelc.core.visibility.SectionVisibilityBuilder;
 
 import java.util.ArrayList;
@@ -21,10 +21,14 @@ import java.util.function.ToIntFunction;
  */
 final class ArenaResidentTracker {
 
+    private static final int[] EMPTY_SLOTS = new int[0];
+
     private final Map<VmaRegionArena.SectionKey, VmaRegionArena.ResidentSection> residents = new HashMap<>();
     private final SectionSlotIndex slotIndex = new SectionSlotIndex(1024);
     private final SectionSlotIndex opaqueEmptyIndex = new SectionSlotIndex(4096);
     private final VmaRegionArena.ResidentSection[] slotToResident;
+    private final SectionMetaLayout.SectionMeta[] slotToMeta;
+    private final int[][] primaryToContinuations;
     private final long[] slotLastUsedFrame;
     private final short[] slotVisibilityMasks;
     private long mutationVersion;
@@ -34,6 +38,8 @@ final class ArenaResidentTracker {
 
     ArenaResidentTracker(int maxSections) {
         this.slotToResident = new VmaRegionArena.ResidentSection[maxSections];
+        this.slotToMeta = new SectionMetaLayout.SectionMeta[maxSections];
+        this.primaryToContinuations = new int[maxSections][];
         this.slotLastUsedFrame = new long[maxSections];
         this.slotVisibilityMasks = new short[maxSections];
         Arrays.fill(this.slotVisibilityMasks, SectionVisibilityBuilder.ALL_VISIBLE);
@@ -66,6 +72,9 @@ final class ArenaResidentTracker {
     void recordUpload(
             VmaRegionArena.SectionKey key,
             VmaRegionArena.ResidentSection updated,
+            SectionMetaLayout.SectionMeta primaryMeta,
+            int[] continuationSlots,
+            SectionMetaLayout.SectionMeta[] continuationMetas,
             long frameIndex,
             short visibilityMask) {
         int sectionSlot = updated.sectionSlot();
@@ -73,8 +82,18 @@ final class ArenaResidentTracker {
         slotIndex.put(key.sx(), key.sy(), key.sz(), sectionSlot);
         opaqueEmptyIndex.remove(key.sx(), key.sy(), key.sz());
         slotToResident[sectionSlot] = updated;
+        slotToMeta[sectionSlot] = primaryMeta;
         slotLastUsedFrame[sectionSlot] = frameIndex;
         slotVisibilityMasks[sectionSlot] = visibilityMask;
+        int[] safeCont = (continuationSlots != null && continuationSlots.length > 0) ? continuationSlots : EMPTY_SLOTS;
+        primaryToContinuations[sectionSlot] = safeCont;
+        for (int i = 0; i < safeCont.length; i++) {
+            int cs = safeCont[i];
+            slotToResident[cs] = updated;
+            slotToMeta[cs] = continuationMetas[i];
+            slotLastUsedFrame[cs] = frameIndex;
+            slotVisibilityMasks[cs] = visibilityMask;
+        }
         if (residents.size() == 1) {
             minResidentY = key.sy();
             maxResidentY = key.sy();
@@ -90,6 +109,27 @@ final class ArenaResidentTracker {
         mutationVersion++;
     }
 
+    int[] continuationSlots(int primarySlot) {
+        if (primarySlot < 0 || primarySlot >= primaryToContinuations.length) {
+            return EMPTY_SLOTS;
+        }
+        int[] slots = primaryToContinuations[primarySlot];
+        return slots != null ? slots : EMPTY_SLOTS;
+    }
+
+    SectionMetaLayout.SectionMeta metaAtSlot(int slot) {
+        return (slot >= 0 && slot < slotToMeta.length) ? slotToMeta[slot] : null;
+    }
+
+    void updateSlotMeta(int slot, SectionMetaLayout.SectionMeta meta, long frameIndex) {
+        if (slot >= 0 && slot < slotToMeta.length) {
+            slotToMeta[slot] = meta;
+            if (slotLastUsedFrame[slot] < frameIndex) {
+                slotLastUsedFrame[slot] = frameIndex;
+            }
+        }
+    }
+
     VmaRegionArena.ResidentSection removeResident(VmaRegionArena.SectionKey key) {
         VmaRegionArena.ResidentSection removed = residents.remove(key);
         if (removed == null) {
@@ -102,7 +142,16 @@ final class ArenaResidentTracker {
     void clearSlotMetadata(VmaRegionArena.SectionKey key, int sectionSlot) {
         residents.remove(key);
         slotIndex.remove(key.sx(), key.sy(), key.sz());
+        int[] cont = continuationSlots(sectionSlot);
+        for (int cs : cont) {
+            slotToResident[cs] = null;
+            slotToMeta[cs] = null;
+            slotLastUsedFrame[cs] = 0L;
+            slotVisibilityMasks[cs] = SectionVisibilityBuilder.ALL_VISIBLE;
+        }
+        primaryToContinuations[sectionSlot] = null;
         slotToResident[sectionSlot] = null;
+        slotToMeta[sectionSlot] = null;
         slotLastUsedFrame[sectionSlot] = 0L;
         slotVisibilityMasks[sectionSlot] = SectionVisibilityBuilder.ALL_VISIBLE;
         markYBoundsAfterRemoval(key.sy());
@@ -308,6 +357,8 @@ final class ArenaResidentTracker {
         slotIndex.clear();
         opaqueEmptyIndex.clear();
         Arrays.fill(slotToResident, null);
+        Arrays.fill(slotToMeta, null);
+        Arrays.fill(primaryToContinuations, null);
         Arrays.fill(slotLastUsedFrame, 0L);
         Arrays.fill(slotVisibilityMasks, SectionVisibilityBuilder.ALL_VISIBLE);
         minResidentY = Integer.MAX_VALUE;

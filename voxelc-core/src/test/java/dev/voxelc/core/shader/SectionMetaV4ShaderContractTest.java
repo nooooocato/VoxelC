@@ -1,0 +1,52 @@
+package dev.voxelc.core.shader;
+
+import dev.voxelc.compiler.api.CompileRequest;
+import dev.voxelc.compiler.api.CompiledArtifact;
+import dev.voxelc.compiler.api.ShaderCompileOptions;
+import dev.voxelc.compiler.api.ShaderCompilerBackend;
+import dev.voxelc.compiler.api.ShaderStage;
+import dev.voxelc.testutil.SharedTestShaderCompiler;
+import org.junit.jupiter.api.Tag;
+import org.junit.jupiter.api.Test;
+
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/**
+ * Contract test verifying Phase 1 FR-1 Slang helpers on {@code SectionMeta} V4 and {@code QuadData}
+ * ({@code packedModifyStamps}, 24-bit {@code biomePaletteSlot}, {@code fadePhase8/fadeIn},
+ * {@code isQuadFloraSplat}, and {@code blit_voxel} / {@code quad_setup*} LOD scaling compilation).
+ */
+@Tag("contract")
+final class SectionMetaV4ShaderContractTest {
+
+    @Test
+    void sectionMetaV4AndFloraSplatSlangHelpersCompileToValidSpirv() {
+        String probe = """
+                import common.v2_types;
+                [[vk::binding(0, 0)]] StructuredBuffer<SectionMeta> uMetas;
+                [[vk::binding(1, 0)]] StructuredBuffer<QuadData> uQuads;
+                [[vk::binding(2, 0)]] RWStructuredBuffer<uint> uOut;
+
+                [shader("compute")]
+                [numthreads(1, 1, 1)]
+                void probeMain(uint3 tid : SV_DispatchThreadID)
+                {
+                    let m = uMetas[0];
+                    let q = uQuads[0];
+                    uint acc = getSectionGeoModifyFrame16(m)
+                             + getSectionLightModifyFrame16(m)
+                             + getSectionBiomePaletteSlot(m)
+                             + getSectionFadePhase8(m)
+                             + (isSectionFadeIn(m) ? 1u : 0u)
+                             + (isSectionContinuationSlice(m) ? 2u : 0u)
+                             + (isQuadFloraSplat(q) ? 4u : 0u);
+                    uOut[0] = acc;
+                }
+                """;
+        ShaderCompilerBackend compiler = SharedTestShaderCompiler.backend();
+        CompiledArtifact artifact = compiler.compile(CompileRequest.inline(
+                "section_meta_v4_probe", probe, "probeMain",
+                ShaderStage.COMPUTE, ShaderCompileOptions.spirv15()));
+        assertTrue(artifact.bytecode().length > 0, "Expected valid SPIR-V bytecode for SectionMeta V4 probe");
+    }
+}

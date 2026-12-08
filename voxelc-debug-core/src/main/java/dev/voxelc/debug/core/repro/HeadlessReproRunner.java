@@ -282,6 +282,8 @@ public final class HeadlessReproRunner {
             if (s.stream1BoundsLow() == 0 && s.stream1BoundsHigh() == 0) {
                 flags &= ~SectionMetaLayout.FLAG_HAS_STREAM1_BOUNDS;
             }
+            int uniformAndBiome = SectionMetaLayout.packUniformLightAndBiomeSlot(
+                    0, 0, bp.length > 0 ? slot : SectionMetaLayout.BIOME_PALETTE_SLOT_NONE);
             SectionMetaLayout.SectionMeta meta = new SectionMetaLayout.SectionMeta(
                     s.sectionX(), s.sectionY(), s.sectionZ(),
                     vqOff, s.voxelQuads().size(),
@@ -289,7 +291,7 @@ public final class HeadlessReproRunner {
                     0,
                     flags, slot,
                     s.stream1BoundsLow(), s.stream1BoundsHigh(),
-                    0, 0, 0, 0);
+                    0, 0, 0, uniformAndBiome);
             SectionMetaLayout.writeTo(meta, secMetaBuf, slot * SectionMetaLayout.BYTE_SIZE);
         }
 

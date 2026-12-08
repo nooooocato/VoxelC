@@ -55,13 +55,14 @@ void cullSectionReadOnly(uint groupIdX, uint hiZMode, uint slotCap)
 
     let secDelta = meta.sectionCoord - frame.camSectionAndSlots.xyz;
     let originCamRel = float3(secDelta) * 16.0 - frame.camFracAndMaxDist.xyz;
+    let sectionExtent = 16.0 * float(1u << getSectionLod(meta));
     g_SectionOriginCamRel = originCamRel;
     g_GeneralQuadOffset = meta.generalQuadOffset;
 
     let bmin = originCamRel;
-    let bmax = originCamRel + float3(16.0, 16.0, 16.0);
-    let centerXZ = originCamRel.xz + float2(8.0, 8.0);
-    let maxDist = frame.camFracAndMaxDist.w + 14.0;
+    let bmax = originCamRel + float3(sectionExtent, sectionExtent, sectionExtent);
+    let centerXZ = originCamRel.xz + float2(sectionExtent * 0.5, sectionExtent * 0.5);
+    let maxDist = frame.camFracAndMaxDist.w + sectionExtent * 0.875;
 
     if (dot(centerXZ, centerXZ) <= maxDist * maxDist
         && intersectsFrustumAabbFromFrame(uFrame, bmin, bmax))

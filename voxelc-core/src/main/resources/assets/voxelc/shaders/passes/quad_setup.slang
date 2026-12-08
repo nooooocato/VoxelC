@@ -26,6 +26,7 @@ groupshared uint g_SectionSlot;
 groupshared uint g_SectionVisible;
 groupshared uint g_VoxelQuadOffset;
 groupshared uint g_VoxelQuadCount;
+groupshared float g_LodScale;
 groupshared float3 g_SectionOriginCamRel;
 groupshared float4 g_SectionClipOrigin;
 groupshared float4 g_StepX;
@@ -51,11 +52,13 @@ void loadSectionDirRanges(
     uint voxelDirEnd23,
     uint voxelDirEnd45,
     uint voxelQuadCount,
-    float3 originCamRel)
+    float3 originCamRel,
+    float lodScale)
 {
     let bob = uFrame.timingAndClip.z;
+    let extent = 16.0 * lodScale;
     let camInsideSection = all(originCamRel <= float3(bob))
-        && all(originCamRel + float3(16.0, 16.0, 16.0) >= float3(-bob));
+        && all(originCamRel + float3(extent, extent, extent) >= float3(-bob));
     if (kUseSectionBasisProjection == 0u
         || camInsideSection
         || (voxelDirEnd45 >> 16u) != voxelQuadCount)
@@ -74,12 +77,14 @@ void loadSectionDirRanges(
     let e4 = voxelDirEnd45 & 0xFFFFu;
     let e5 = voxelDirEnd45 >> 16u;
 
-    let xStart = (originCamRel.x + 1.0 <= bob) ? 0u : e0;
-    let xEnd = (originCamRel.x + 15.0 >= -bob) ? e1 : e0;
-    let yStart = (originCamRel.y + 1.0 <= bob) ? e1 : e2;
-    let yEnd = (originCamRel.y + 15.0 >= -bob) ? e3 : e2;
-    let zStart = (originCamRel.z + 1.0 <= bob) ? e3 : e4;
-    let zEnd = (originCamRel.z + 15.0 >= -bob) ? e5 : e4;
+    let minEdge = lodScale;
+    let maxEdge = 15.0 * lodScale;
+    let xStart = (originCamRel.x + minEdge <= bob) ? 0u : e0;
+    let xEnd = (originCamRel.x + maxEdge >= -bob) ? e1 : e0;
+    let yStart = (originCamRel.y + minEdge <= bob) ? e1 : e2;
+    let yEnd = (originCamRel.y + maxEdge >= -bob) ? e3 : e2;
+    let zStart = (originCamRel.z + minEdge <= bob) ? e3 : e4;
+    let zEnd = (originCamRel.z + maxEdge >= -bob) ? e5 : e4;
 
     let l0 = xEnd > xStart ? (xEnd - xStart) : 0u;
     let l1 = yEnd > yStart ? (yEnd - yStart) : 0u;
@@ -116,14 +121,17 @@ void cullAndPublishSection(uint groupIdX, uint hiZMode, uint slotCap)
     let camFracAndMaxDist = uFrame.camFracAndMaxDist;
     let secDelta = meta.sectionCoord - camSectionAndSlots.xyz;
     let originCamRel = float3(secDelta) * 16.0 - camFracAndMaxDist.xyz;
+    let lodScale = float(1u << getSectionLod(meta));
+    let sectionExtent = 16.0 * lodScale;
+    g_LodScale = lodScale;
     g_SectionOriginCamRel = originCamRel;
     g_VoxelQuadOffset = meta.voxelQuadOffset;
     g_VoxelQuadCount = meta.voxelQuadCount;
 
     let bmin = originCamRel;
-    let bmax = originCamRel + float3(16.0, 16.0, 16.0);
-    let centerXZ = originCamRel.xz + float2(8.0, 8.0);
-    let maxDist = camFracAndMaxDist.w + 14.0;
+    let bmax = originCamRel + float3(sectionExtent, sectionExtent, sectionExtent);
+    let centerXZ = originCamRel.xz + float2(sectionExtent * 0.5, sectionExtent * 0.5);
+    let maxDist = camFracAndMaxDist.w + sectionExtent * 0.875;
 
     if (dot(centerXZ, centerXZ) <= maxDist * maxDist
         && intersectsFrustumAabbFromFrame(uFrame, bmin, bmax))
@@ -157,7 +165,7 @@ void cullAndPublishSection(uint groupIdX, uint hiZMode, uint slotCap)
                     g_SectionClipOrigin = mul(uFrame.camRelViewProj, float4(secOrg, 1.0));
                     storeFrameStepBasis();
                 }
-                loadSectionDirRanges(dirEnd01, dirEnd23, dirEnd45, vCount, secOrg);
+                loadSectionDirRanges(dirEnd01, dirEnd23, dirEnd45, vCount, secOrg, lodScale);
             }
             InterlockedAdd(uDiagCounters[DIAG_VISIBLE_SECTIONS], 1u);
             if (hiZMode == 2u)
@@ -177,16 +185,17 @@ void processStream0Quad(
     uint voxelQuadOffset,
     uint localIdx,
     float3 secOrigin,
-    float4 secClipOrigin)
+    float4 secClipOrigin,
+    float lodScale)
 {
     QuadData qHeader;
     qHeader.word0 = uQuads[voxelQuadOffset + localIdx].word0;
     qHeader.word1 = 0u;
     let dir = unpackQuadDir(qHeader);
-    let anchor = float3(unpackQuadPos(qHeader)) + float3(
+    let anchor = (float3(unpackQuadPos(qHeader)) + float3(
         dir == 0u ? 1.0 : 0.0,
         dir == 2u ? 1.0 : 0.0,
-        dir == 4u ? 1.0 : 0.0);
+        dir == 4u ? 1.0 : 0.0)) * lodScale;
 
     let quadOrigin = secOrigin + anchor;
     if (!isAxialFrontFacing(dir, quadOrigin, uFrame.timingAndClip.z))
@@ -194,7 +203,7 @@ void processStream0Quad(
         return;
     }
 
-    let size = float2(unpackQuadSize(qHeader));
+    let size = float2(unpackQuadSize(qHeader)) * lodScale;
     let payload40 = packStaticPayload40(PRIM_STREAM_STATIC_VOXEL, slot, localIdx);
     float4 c0;
     float4 du;
@@ -286,6 +295,7 @@ void quadSetupMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
     var voxelQuadOffset = 0u;
     var secOrigin = float3(0.0, 0.0, 0.0);
     var secClipOrigin = float4(0.0, 0.0, 0.0, 0.0);
+    var lodScale = 1.0;
     var isPrimarySection = false;
 
     if (hiZMode == 2u && wgid.x >= occSectionCount)
@@ -308,6 +318,7 @@ void quadSetupMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
                     let secDelta = occMeta.sectionCoord - uFrame.camSectionAndSlots.xyz;
                     secSlot = occSlot;
                     voxelQuadOffset = occMeta.voxelQuadOffset;
+                    lodScale = float(1u << getSectionLod(occMeta));
                     secOrigin = float3(secDelta) * 16.0 - uFrame.camFracAndMaxDist.xyz;
                     if (kUseSectionBasisProjection != 0u)
                     {
@@ -334,6 +345,7 @@ void quadSetupMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
         isPrimarySection = true;
         secSlot = g_SectionSlot;
         voxelQuadOffset = g_VoxelQuadOffset;
+        lodScale = g_LodScale;
         secOrigin = g_SectionOriginCamRel;
         if (kUseSectionBasisProjection != 0u)
         {
@@ -345,6 +357,6 @@ void quadSetupMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
     for (uint k = loopStart; k < loopEnd; k += kCullLocalX)
     {
         let localIdx = isPrimarySection ? mapActiveQuadIndex(k) : k;
-        processStream0Quad(secSlot, voxelQuadOffset, localIdx, secOrigin, secClipOrigin);
+        processStream0Quad(secSlot, voxelQuadOffset, localIdx, secOrigin, secClipOrigin, lodScale);
     }
 }

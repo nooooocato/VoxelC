@@ -190,7 +190,7 @@ final class ShaderStructLayoutParityTest {
                 Map.entry("voxelQuadCount", SectionMetaLayout.OFFSET_VOXEL_QUAD_COUNT),
                 Map.entry("generalQuadOffset", SectionMetaLayout.OFFSET_GENERAL_QUAD_OFFSET),
                 Map.entry("generalQuadCount", SectionMetaLayout.OFFSET_GENERAL_QUAD_COUNT),
-                Map.entry("occupancyOffset", SectionMetaLayout.OFFSET_OCCUPANCY_OFFSET),
+                Map.entry("packedModifyStamps", SectionMetaLayout.OFFSET_PACKED_MODIFY_STAMPS),
                 Map.entry("lodAndFlags", SectionMetaLayout.OFFSET_LOD_AND_FLAGS),
                 Map.entry("lightGridSlot", SectionMetaLayout.OFFSET_LIGHT_GRID_SLOT),
                 Map.entry("reserved", SectionMetaLayout.OFFSET_RESERVED),

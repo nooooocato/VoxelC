@@ -77,12 +77,21 @@ public final class VmaRegionArena implements ResidentSectionSource, AutoCloseabl
         }
         boolean incomingInFrustum = payload.inFrustumFn().test(key);
         int incomingDist = payload.chebyshevDistFn().applyAsInt(key);
+        int voxelSlices = sliceCountFor(payload.voxelQuadCount());
+        int generalSlices = sliceCountFor(payload.generalQuadCount());
+        int totalSlices = Math.max(1, Math.max(voxelSlices, generalSlices));
+
         ResidentSection existing = tracker.get(key);
+        int[] existingCont = existing != null ? tracker.continuationSlots(existing.sectionSlot()) : new int[0];
         int sectionSlot;
         if (existing != null) {
             sectionSlot = existing.sectionSlot();
             voxelQuadAllocator.free(existing.voxelQuadOffset(), existing.voxelQuadCount());
             generalQuadAllocator.free(existing.generalQuadOffset(), existing.generalQuadCount());
+            for (int cs : existingCont) {
+                sectionSlotAllocator.free(cs, 1);
+                poolWriter.zeroSectionMetaSlot(cs);
+            }
         } else {
             if (isAboveHighWater() && !incomingInFrustum && incomingDist > 2) {
                 return null;
@@ -95,10 +104,28 @@ public final class VmaRegionArena implements ResidentSectionSource, AutoCloseabl
             }
         }
 
+        int[] contSlots = totalSlices > 1 ? new int[totalSlices - 1] : null;
+        if (contSlots != null) {
+            for (int i = 0; i < contSlots.length; i++) {
+                int cs = allocatePoolWithEviction(
+                        EvictionPoolKind.SECTION_SLOT, 1, key,
+                        incomingInFrustum, incomingDist, payload.inFrustumFn(), payload.chebyshevDistFn());
+                if (cs < 0 || cs >= maxResidentSections) {
+                    for (int j = 0; j < i; j++) {
+                        sectionSlotAllocator.free(contSlots[j], 1);
+                    }
+                    rollbackSlotOnFailure(existing, key, sectionSlot);
+                    return null;
+                }
+                contSlots[i] = cs;
+            }
+        }
+
         int voxelOffset = allocatePoolWithEviction(
                 EvictionPoolKind.VOXEL_QUADS, payload.voxelQuadCount(), key,
                 incomingInFrustum, incomingDist, payload.inFrustumFn(), payload.chebyshevDistFn());
         if (voxelOffset < 0) {
+            freeContSlots(contSlots);
             rollbackSlotOnFailure(existing, key, sectionSlot);
             return null;
         }
@@ -108,22 +135,153 @@ public final class VmaRegionArena implements ResidentSectionSource, AutoCloseabl
                 incomingInFrustum, incomingDist, payload.inFrustumFn(), payload.chebyshevDistFn());
         if (generalOffset < 0) {
             voxelQuadAllocator.free(voxelOffset, payload.voxelQuadCount());
+            freeContSlots(contSlots);
             rollbackSlotOnFailure(existing, key, sectionSlot);
             return null;
         }
 
-        poolWriter.writeSectionBuffersAndMeta(
-                key, sectionSlot,
+        poolWriter.writeSectionDataPools(
+                sectionSlot,
                 voxelOffset, payload.voxelQuadCount(), payload.voxelQuads(),
                 generalOffset, payload.generalQuadCount(), payload.generalQuads(), payload.generalLodSidecars(),
-                payload.lightGrid(), payload.biomePalette(),
-                payload.hasTranslucent(), payload.stream1Bounds(), payload.stream0Hints());
+                payload.lightGrid(), payload.biomePalette());
+
+        int worldFrame16 = resolveWorldFrame16(payload.frameIndex());
+        int packedStamps = SectionMetaLayout.packModifyStamps(worldFrame16, worldFrame16);
+        boolean hasBiomePalette = payload.biomePalette() != null && payload.biomePalette().remaining() > 0;
+        int biomePaletteSlot = hasBiomePalette ? sectionSlot : SectionMetaLayout.BIOME_PALETTE_SLOT_NONE;
+        SectionMetaLayout.Stream1Bounds safeBounds =
+                totalSlices == 1 && payload.stream1Bounds() != null
+                        ? payload.stream1Bounds()
+                        : SectionMetaLayout.Stream1Bounds.EMPTY;
+        SectionMetaLayout.Stream0LayoutHints safeHints =
+                voxelSlices <= 1 && payload.stream0Hints() != null
+                        ? payload.stream0Hints()
+                        : SectionMetaLayout.Stream0LayoutHints.EMPTY;
+        int uniformBlock = safeHints.uniformLight() ? (safeHints.uniformLightByte() & 0xF) : 0;
+        int uniformSky = safeHints.uniformLight() ? ((safeHints.uniformLightByte() >>> 4) & 0xF) : 0;
+        int uniformLightAndBiome = SectionMetaLayout.packUniformLightAndBiomeSlot(
+                uniformBlock, uniformSky, biomePaletteSlot);
+
+        int slice0VoxelCount = Math.min(payload.voxelQuadCount(), SectionMetaLayout.MAX_QUADS_PER_SLICE);
+        int slice0GeneralCount = Math.min(payload.generalQuadCount(), SectionMetaLayout.MAX_QUADS_PER_SLICE);
+        int slice0Flags = SectionMetaLayout.packLodAndFlags(
+                payload.lodLevel(), true, payload.hasTranslucent(), safeBounds.valid(),
+                safeHints.uniformLight(), false, payload.fadePhase8(), payload.fadeIn());
+        SectionMetaLayout.SectionMeta primaryMeta = new SectionMetaLayout.SectionMeta(
+                key.sx(), key.sy(), key.sz(),
+                voxelOffset, slice0VoxelCount,
+                generalOffset, slice0GeneralCount,
+                packedStamps, slice0Flags, sectionSlot,
+                safeBounds.boundsLow(), safeBounds.boundsHigh(),
+                safeHints.voxelDirEnd01(), safeHints.voxelDirEnd23(), safeHints.voxelDirEnd45(),
+                uniformLightAndBiome);
+        poolWriter.writeSectionMeta(sectionSlot, primaryMeta);
+
+        SectionMetaLayout.SectionMeta[] contMetas = null;
+        if (contSlots != null) {
+            contMetas = new SectionMetaLayout.SectionMeta[contSlots.length];
+            int contFlags = SectionMetaLayout.packLodAndFlags(
+                    payload.lodLevel(), true, payload.hasTranslucent(), false,
+                    safeHints.uniformLight(), true, payload.fadePhase8(), payload.fadeIn());
+            for (int s = 0; s < contSlots.length; s++) {
+                int sliceIdx = s + 1;
+                int vStart = sliceIdx * SectionMetaLayout.MAX_QUADS_PER_SLICE;
+                int vCount = Math.max(0, Math.min(payload.voxelQuadCount() - vStart, SectionMetaLayout.MAX_QUADS_PER_SLICE));
+                int gStart = sliceIdx * SectionMetaLayout.MAX_QUADS_PER_SLICE;
+                int gCount = Math.max(0, Math.min(payload.generalQuadCount() - gStart, SectionMetaLayout.MAX_QUADS_PER_SLICE));
+                SectionMetaLayout.SectionMeta cm = new SectionMetaLayout.SectionMeta(
+                        key.sx(), key.sy(), key.sz(),
+                        vCount > 0 ? voxelOffset + vStart : 0, vCount,
+                        gCount > 0 ? generalOffset + gStart : 0, gCount,
+                        packedStamps, contFlags, sectionSlot,
+                        0, 0, 0, 0, 0, uniformLightAndBiome);
+                contMetas[s] = cm;
+                poolWriter.writeSectionMeta(contSlots[s], cm);
+            }
+        }
 
         ResidentSection updated = new ResidentSection(
                 key, sectionSlot, voxelOffset, payload.voxelQuadCount(),
                 generalOffset, payload.generalQuadCount(), payload.frameIndex());
-        tracker.recordUpload(key, updated, payload.frameIndex(), payload.visibilityMask());
+        tracker.recordUpload(key, updated, primaryMeta, contSlots, contMetas,
+                payload.frameIndex(), payload.visibilityMask());
         return updated;
+    }
+
+    /**
+     * Updates only {@code LightGrid} and {@code SectionMeta.+28 lightModifyFrame16} (plus uniform-light
+     * flag/byte) for {@code key} across Slice 0 and all continuation slices, preserving {@code geoModifyFrame16}
+     * and 24-bit {@code biomePaletteSlot}.
+     */
+    public boolean updateSectionLighting(
+            SectionKey key,
+            ByteBuffer lightGrid,
+            SectionMetaLayout.LightUniformity uniformity,
+            long frameIndex) {
+        Objects.requireNonNull(key, "key");
+        ResidentSection existing = tracker.get(key);
+        if (existing == null) {
+            return false;
+        }
+        int primarySlot = existing.sectionSlot();
+        poolWriter.writeLightGrid(primarySlot, lightGrid);
+        int lightFrame16 = resolveWorldFrame16(frameIndex);
+        boolean isUniform = uniformity != null && uniformity.uniform();
+        int lightByte = isUniform ? (uniformity.packedLightByte() & 0xFF) : 0;
+
+        stampLightingOnSlot(primarySlot, lightFrame16, isUniform, lightByte, frameIndex);
+        for (int cs : tracker.continuationSlots(primarySlot)) {
+            stampLightingOnSlot(cs, lightFrame16, isUniform, lightByte, frameIndex);
+        }
+        return true;
+    }
+
+    /** Returns any continuation {@code ownerSlot}s attached to {@code primarySlot} (empty for 1:1 sections). */
+    public int[] continuationSlots(int primarySlot) {
+        return tracker.continuationSlots(primarySlot);
+    }
+
+    private void stampLightingOnSlot(
+            int slot, int lightFrame16, boolean isUniform, int lightByte, long frameIndex) {
+        SectionMetaLayout.SectionMeta prev = tracker.metaAtSlot(slot);
+        if (prev == null) {
+            return;
+        }
+        int nextStamps = SectionMetaLayout.withLightModifyFrame16(prev.packedModifyStamps(), lightFrame16);
+        int nextFlags = isUniform
+                ? (prev.lodAndFlags() | SectionMetaLayout.FLAG_UNIFORM_LIGHT)
+                : (prev.lodAndFlags() & ~SectionMetaLayout.FLAG_UNIFORM_LIGHT);
+        int nextUniformAndBiome = SectionMetaLayout.withUniformLightByte(
+                prev.uniformLightAndReserved(), isUniform ? lightByte : 0);
+        SectionMetaLayout.SectionMeta updated = new SectionMetaLayout.SectionMeta(
+                prev.sectionX(), prev.sectionY(), prev.sectionZ(),
+                prev.voxelQuadOffset(), prev.voxelQuadCount(),
+                prev.generalQuadOffset(), prev.generalQuadCount(),
+                nextStamps, nextFlags, prev.lightGridSlot(),
+                prev.stream1BoundsLow(), prev.stream1BoundsHigh(),
+                prev.voxelDirEnd01(), prev.voxelDirEnd23(), prev.voxelDirEnd45(),
+                nextUniformAndBiome);
+        poolWriter.writeSectionMeta(slot, updated);
+        tracker.updateSlotMeta(slot, updated, frameIndex);
+    }
+
+    private int resolveWorldFrame16(long frameIndex) {
+        int backendFrame16 = backend.currentWorldFrame16();
+        return backendFrame16 != 0 ? (backendFrame16 & 0xFFFF) : (int) (frameIndex & 0xFFFFL);
+    }
+
+    private static int sliceCountFor(int quadCount) {
+        return quadCount <= 0 ? 0 : (quadCount + SectionMetaLayout.MAX_QUADS_PER_SLICE - 1)
+                / SectionMetaLayout.MAX_QUADS_PER_SLICE;
+    }
+
+    private void freeContSlots(int[] contSlots) {
+        if (contSlots != null) {
+            for (int cs : contSlots) {
+                sectionSlotAllocator.free(cs, 1);
+            }
+        }
     }
 
     private void rollbackSlotOnFailure(ResidentSection existing, SectionKey key, int sectionSlot) {
@@ -218,6 +376,11 @@ public final class VmaRegionArena implements ResidentSectionSource, AutoCloseabl
     }
 
     private int evictSectionAndMeasurePool(SectionKey key, EvictionPoolKind measuredPool) {
+        ResidentSection existing = tracker.get(key);
+        if (existing == null) {
+            return -1;
+        }
+        int[] contSlots = tracker.continuationSlots(existing.sectionSlot());
         ResidentSection removed = tracker.removeResident(key);
         if (removed == null) {
             return -1;
@@ -228,6 +391,10 @@ public final class VmaRegionArena implements ResidentSectionSource, AutoCloseabl
                 removed.generalQuadOffset(), removed.generalQuadCount());
         int slotMerged = sectionSlotAllocator.freeAndMergedLength(removed.sectionSlot(), 1);
         poolWriter.zeroSectionMetaSlot(removed.sectionSlot());
+        for (int cs : contSlots) {
+            slotMerged = Math.max(slotMerged, sectionSlotAllocator.freeAndMergedLength(cs, 1));
+            poolWriter.zeroSectionMetaSlot(cs);
+        }
 
         if (measuredPool == null) {
             return 0;
@@ -376,6 +543,9 @@ public final class VmaRegionArena implements ResidentSectionSource, AutoCloseabl
     public void reset() {
         for (ResidentSection sec : tracker.values()) {
             poolWriter.zeroSectionMetaSlot(sec.sectionSlot());
+            for (int cs : tracker.continuationSlots(sec.sectionSlot())) {
+                poolWriter.zeroSectionMetaSlot(cs);
+            }
         }
         tracker.clear();
         sectionSlotAllocator.reset();

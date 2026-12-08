@@ -193,7 +193,10 @@ final class SectionUploadControllerTest {
         SectionMetaLayout.SectionMeta variedMeta = SectionMetaLayout.readFrom(
                 metaBuf, SectionMetaLayout.BYTE_SIZE);
         assertFalse(SectionMetaLayout.hasUniformLight(variedMeta.lodAndFlags()));
-        assertEquals(0, variedMeta.uniformLightAndReserved());
+        assertEquals(0, SectionMetaLayout.unpackUniformBlockLight(variedMeta.uniformLightAndReserved()));
+        assertEquals(0, SectionMetaLayout.unpackUniformSkyLight(variedMeta.uniformLightAndReserved()));
+        assertEquals(SectionMetaLayout.BIOME_PALETTE_SLOT_NONE,
+                SectionMetaLayout.unpackBiomePaletteSlot(variedMeta.uniformLightAndReserved()));
     }
 
     @Test

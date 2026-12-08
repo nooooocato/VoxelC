@@ -9,7 +9,8 @@ import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 
 /**
- * Serializes section geometry, auxiliary pools, and 64-byte {@code SectionMeta} payloads into
+ * Serializes section geometry, auxiliary pools, and 64-byte {@code SectionMeta} V4 payloads
+ * (including multi-slice continuation {@code ownerSlot}s and lighting-only updates) into
  * {@link ArenaPoolBackend}.
  */
 final class ArenaSectionPoolWriter {
@@ -22,9 +23,9 @@ final class ArenaSectionPoolWriter {
         this.backend = backend;
     }
 
-    void writeSectionBuffersAndMeta(
-            VmaRegionArena.SectionKey key,
-            int sectionSlot,
+    /** Writes Stream 0/1 geometry and shared auxiliary pools once for a section (primary + any continuation slices). */
+    void writeSectionDataPools(
+            int primarySlot,
             int voxelOffset,
             int voxelQuadCount,
             ByteBuffer voxelQuads,
@@ -33,10 +34,7 @@ final class ArenaSectionPoolWriter {
             ByteBuffer generalQuads,
             ByteBuffer generalLodSidecars,
             ByteBuffer lightGrid,
-            ByteBuffer biomePalette,
-            boolean hasTranslucent,
-            SectionMetaLayout.Stream1Bounds stream1Bounds,
-            SectionMetaLayout.Stream0LayoutHints stream0Hints) {
+            ByteBuffer biomePalette) {
         if (voxelQuadCount > 0 && voxelQuads != null && voxelQuads.remaining() > 0) {
             backend.writePool(ArenaPoolId.QUAD_DATA, (long) voxelOffset * QuadData.BYTE_SIZE, voxelQuads);
         }
@@ -48,36 +46,21 @@ final class ArenaSectionPoolWriter {
                         (long) generalOffset * StaticGeneralLodSidecarLayout.BYTE_SIZE, generalLodSidecars);
             }
         }
-        writeSectionAux(ArenaPoolId.LIGHT_GRID, sectionSlot, lightGrid);
-        writeSectionAux(ArenaPoolId.BIOME_PALETTE, sectionSlot, biomePalette);
+        writeSectionAux(ArenaPoolId.LIGHT_GRID, primarySlot, lightGrid);
+        writeSectionAux(ArenaPoolId.BIOME_PALETTE, primarySlot, biomePalette);
+    }
 
-        SectionMetaLayout.Stream1Bounds safeBounds =
-                stream1Bounds != null ? stream1Bounds : SectionMetaLayout.Stream1Bounds.EMPTY;
-        SectionMetaLayout.Stream0LayoutHints safeHints =
-                stream0Hints != null ? stream0Hints : SectionMetaLayout.Stream0LayoutHints.EMPTY;
-        int packedUniformLight = safeHints.uniformLight()
-                ? SectionMetaLayout.packUniformLight(
-                        safeHints.uniformLightByte() & 0xF,
-                        (safeHints.uniformLightByte() >>> 4) & 0xF)
-                : 0;
-        SectionMetaLayout.SectionMeta meta = new SectionMetaLayout.SectionMeta(
-                key.sx(), key.sy(), key.sz(),
-                voxelOffset, voxelQuadCount,
-                generalOffset, generalQuadCount,
-                0,
-                SectionMetaLayout.packLodAndFlags(
-                        0, true, hasTranslucent, safeBounds.valid(), safeHints.uniformLight()),
-                sectionSlot,
-                safeBounds.boundsLow(),
-                safeBounds.boundsHigh(),
-                safeHints.voxelDirEnd01(),
-                safeHints.voxelDirEnd23(),
-                safeHints.voxelDirEnd45(),
-                packedUniformLight);
+    /** Writes only the 5,832B {@code LightGrid} for {@code lightGridSlot}. */
+    void writeLightGrid(int lightGridSlot, ByteBuffer lightGrid) {
+        writeSectionAux(ArenaPoolId.LIGHT_GRID, lightGridSlot, lightGrid);
+    }
+
+    /** Writes a single 64B {@code SectionMeta} V4 entry at {@code ownerSlot}. */
+    void writeSectionMeta(int ownerSlot, SectionMetaLayout.SectionMeta meta) {
         metaScratch.clear();
         SectionMetaLayout.writeTo(meta, metaScratch, 0);
         metaScratch.position(0).limit(SectionMetaLayout.BYTE_SIZE);
-        backend.writePool(ArenaPoolId.SECTION_META, (long) sectionSlot * SectionMetaLayout.BYTE_SIZE, metaScratch);
+        backend.writePool(ArenaPoolId.SECTION_META, (long) ownerSlot * SectionMetaLayout.BYTE_SIZE, metaScratch);
     }
 
     void zeroSectionMetaSlot(int sectionSlot) {

@@ -160,8 +160,7 @@ public final class SectionVisibilityTraverser {
         if (bypassCaveCulling) {
             int camSlot = arena.findSectionSlot(camSecX, camSecY, camSecZ);
             if (camSlot >= 0 && camSlot < bound) {
-                slotEmittedStamp[camSlot] = stamp;
-                outSlots[outCount++] = camSlot;
+                outCount = emitSlotWithContinuations(arena, bound, camSlot, stamp, outSlots, outCount);
             }
             outCount = emitImmediateNeighbors(arena, bound, camSecX, camSecY, camSecZ, stamp, outSlots, outCount);
             return emitFrustumBatch(
@@ -186,8 +185,7 @@ public final class SectionVisibilityTraverser {
         // 1. Unconditionally emit camera's own section first, then dist <= 1 neighbors (zero near-camera holes).
         int camSlot = arena.findSectionSlot(camSecX, camSecY, camSecZ);
         if (camSlot >= 0 && camSlot < bound) {
-            slotEmittedStamp[camSlot] = stamp;
-            outSlots[outCountLocal++] = camSlot;
+            outCountLocal = emitSlotWithContinuations(arena, bound, camSlot, stamp, outSlots, outCountLocal);
             slotVisitedStamp[camSlot] = stamp;
             slotVisitedFaces[camSlot] = 0x3F;
         } else {
@@ -251,8 +249,7 @@ public final class SectionVisibilityTraverser {
 
                 if (nSlot >= 0 && nSlot < bound) {
                     if (slotEmittedStamp[nSlot] != stamp && outCount < outSlots.length) {
-                        slotEmittedStamp[nSlot] = stamp;
-                        outSlots[outCount++] = nSlot;
+                        outCount = emitSlotWithContinuations(arena, bound, nSlot, stamp, outSlots, outCount);
                     }
                     if (tail < MAX_QUEUE_CAPACITY) {
                         if (slotVisitedStamp[nSlot] != stamp) {
@@ -376,8 +373,7 @@ public final class SectionVisibilityTraverser {
         for (int dir = 0; dir < 6 && outCount < outSlots.length; dir++) {
             int slot = arena.findSectionSlot(camSecX + DX[dir], camSecY + DY[dir], camSecZ + DZ[dir]);
             if (slot >= 0 && slot < bound && slotEmittedStamp[slot] != stamp) {
-                slotEmittedStamp[slot] = stamp;
-                outSlots[outCount++] = slot;
+                outCount = emitSlotWithContinuations(arena, bound, slot, stamp, outSlots, outCount);
             }
         }
         for (int dy = -1; dy <= 1 && outCount < outSlots.length; dy++) {
@@ -388,10 +384,26 @@ public final class SectionVisibilityTraverser {
                     }
                     int slot = arena.findSectionSlot(camSecX + dx, camSecY + dy, camSecZ + dz);
                     if (slot >= 0 && slot < bound && slotEmittedStamp[slot] != stamp) {
-                        slotEmittedStamp[slot] = stamp;
-                        outSlots[outCount++] = slot;
+                        outCount = emitSlotWithContinuations(arena, bound, slot, stamp, outSlots, outCount);
                     }
                 }
+            }
+        }
+        return outCount;
+    }
+
+    private int emitSlotWithContinuations(
+            VmaRegionArena arena, int bound, int slot, int stamp, int[] outSlots, int outCount) {
+        if (outCount >= outSlots.length) {
+            return outCount;
+        }
+        slotEmittedStamp[slot] = stamp;
+        outSlots[outCount++] = slot;
+        int[] cont = arena.continuationSlots(slot);
+        for (int cs : cont) {
+            if (cs >= 0 && cs < bound && slotEmittedStamp[cs] != stamp && outCount < outSlots.length) {
+                slotEmittedStamp[cs] = stamp;
+                outSlots[outCount++] = cs;
             }
         }
         return outCount;

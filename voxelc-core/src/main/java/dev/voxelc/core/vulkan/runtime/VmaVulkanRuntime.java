@@ -90,6 +90,7 @@ public final class VmaVulkanRuntime
     private VkCommandBuffer activeFlushCmd;
     private long stagingFlushFrameCounter;
     private long activeFrameIndex;
+    private int worldFrame16;
     private int activeUniformSlot;
     private int activeSectionOrderSlot;
     private RenderResourceRegistry customTargetRegistry;
@@ -166,10 +167,21 @@ public final class VmaVulkanRuntime
         }
     }
 
-    /** Advances the per-frame uniform ring slot and stores the authoritative {@code frameIndex}. */
+    /** Advances the per-frame uniform ring slot, monotonic {@code worldFrame16}, and {@code frameIndex}. */
     public void beginFrameSlots(long frameIndex) {
         this.activeFrameIndex = frameIndex;
+        this.worldFrame16 = (this.worldFrame16 + 1) & 0xFFFF;
         this.activeUniformSlot = Math.floorMod(frameIndex, BAR_RING_SLOTS);
+    }
+
+    /** @return monotonic 16-bit world frame counter seeded into {@code SectionMeta.+28 packedModifyStamps}. */
+    public int worldFrame16() {
+        return worldFrame16;
+    }
+
+    @Override
+    public int currentWorldFrame16() {
+        return worldFrame16;
     }
 
     /** @return monotonic frame index set by the most recent {@link #beginFrameSlots(long)} call. */

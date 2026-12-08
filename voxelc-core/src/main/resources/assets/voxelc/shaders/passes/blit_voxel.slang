@@ -23,18 +23,24 @@ void loadVoxelQuad(
     uint payloadLo32,
     uint slot,
     out int3 sectionCoord,
-    out uint lightGridSlot,
-    out uint sectionLod,
+    out uint lightAndFadeWord,
+    out uint biomeAndLodWord,
     out QuadData q,
     out float3 quadOrigin)
 {
     let localIdx = unpackPayloadLocalIndex(payloadLo32);
     let meta = uSectionMetas[slot];
     sectionCoord = meta.sectionCoord;
-    sectionLod = getSectionLod(meta);
-    lightGridSlot = (sectionHasUniformLight(meta) || meta.lightGridSlot == 0xFFFFFFFFu)
+    let sectionLod = getSectionLod(meta);
+    let biomePaletteSlot = getSectionBiomePaletteSlot(meta);
+    biomeAndLodWord = biomePaletteSlot | (sectionLod << 24u);
+
+    let rawLightState = (sectionHasUniformLight(meta) || meta.lightGridSlot == 0xFFFFFFFFu)
         ? encodeUniformLightState(meta)
-        : meta.lightGridSlot;
+        : (meta.lightGridSlot & 0x3FFFFFu);
+    let fadeBits = (getSectionFadePhase8(meta) << 22u) | (isSectionFadeIn(meta) ? (1u << 30u) : 0u);
+    lightAndFadeWord = rawLightState | fadeBits;
+
     q = uQuads[meta.voxelQuadOffset + localIdx];
     let basis = buildPlaneBasis(unpackQuadDir(q));
     let secOrigin = float3(sectionCoord - uFrame.camSectionAndSlots.xyz) * 16.0 - uFrame.camFracAndMaxDist.xyz;
@@ -225,8 +231,8 @@ void blitVoxelMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
     let slot = unpackPayloadOwnerSlot(payloadLo32, payloadHi8);
 
     int3 sectionCoord;
-    uint lightGridSlot;
-    uint sectionLod;
+    uint lightAndFadeWord;
+    uint biomeAndLodWord;
     QuadData q;
     float3 quadOrigin;
 
@@ -234,17 +240,25 @@ void blitVoxelMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
         || (WaveActiveAllEqual(payloadLo32) && WaveActiveAllEqual(payloadHi8));
     if (!waveUniformPrim || WaveIsFirstLane())
     {
-        loadVoxelQuad(payloadLo32, slot, sectionCoord, lightGridSlot, sectionLod, q, quadOrigin);
+        loadVoxelQuad(payloadLo32, slot, sectionCoord, lightAndFadeWord, biomeAndLodWord, q, quadOrigin);
     }
     if (waveUniformPrim)
     {
         sectionCoord = WaveReadLaneFirst(sectionCoord);
-        lightGridSlot = WaveReadLaneFirst(lightGridSlot);
-        sectionLod = WaveReadLaneFirst(sectionLod);
+        lightAndFadeWord = WaveReadLaneFirst(lightAndFadeWord);
+        biomeAndLodWord = WaveReadLaneFirst(biomeAndLodWord);
         q.word0 = WaveReadLaneFirst(q.word0);
         q.word1 = WaveReadLaneFirst(q.word1);
         quadOrigin = WaveReadLaneFirst(quadOrigin);
     }
+
+    let biomePaletteSlot = biomeAndLodWord & SECTION_BIOME_PALETTE_NONE;
+    let sectionLod = (biomeAndLodWord >> 24u) & 0x7u;
+    let fadePhase8 = (lightAndFadeWord >> 22u) & 0xFFu;
+    let fadeIn = ((lightAndFadeWord >> 30u) & 0x1u) != 0u;
+    let lightGridSlot = (lightAndFadeWord & kUniformLightSlotFlag) != 0u
+        ? (lightAndFadeWord & (kUniformLightSlotFlag | 0xFFu))
+        : (lightAndFadeWord & 0x3FFFFFu);
 
     let dir = unpackQuadDir(q);
     let pos = float3(unpackQuadPos(q));
@@ -312,15 +326,30 @@ void blitVoxelMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
         variant.colorTexHandle, matAnimSlot, uDynamicAnimFrames,
         uBlockAtlas, g_Textures, g_ColorArrays,
         d4Uv, d4Dx, d4Dy, variant.uvMin, variant.uvMax, true).rgb;
+    let isFloraSplat = (dir == 2u) & isQuadFloraSplat(q);
     if (uFrame.binAndDebug.y == DEBUG_MODE_WHITE_AO)
     {
         albedo = float3(1.0, 1.0, 1.0);
     }
-    else if (unpackQuadFlags(q) != 0u)
+    else if ((unpackQuadFlags(q) != 0u) | isFloraSplat)
     {
-        let biomePacked = uBiomePalettes[slot * 256u + unpackQuadBiomeIdx(q)];
-        let tint = unpackArgb8(biomePacked).rgb;
-        if (matTintType == TINT_GRASS_SIDE && matOverlayMatId != 0u)
+        let hasBiomePalette = biomePaletteSlot != SECTION_BIOME_PALETTE_NONE;
+        var biomeRgba = float4(1.0, 1.0, 1.0, 0.0);
+        if (hasBiomePalette)
+        {
+            biomeRgba = unpackArgb8(uBiomePalettes[biomePaletteSlot * 256u + unpackQuadBiomeIdx(q)]);
+        }
+        if (isFloraSplat)
+        {
+            // Far-field & high-altitude (-85 deg top-down) surface flora/overlay splat blend:
+            // max(w_dist, smoothstep(0.55, 0.85, |V_y|)) prevents edge-on invisible crops/flowers.
+            let distSq = dot(camRelPos, camRelPos);
+            let invDist = rsqrt(max(distSq, 1.0e-6));
+            let wDist = smoothstep(32.0, 96.0, distSq * invDist);
+            let wTop = smoothstep(0.55, 0.85, abs(camRelPos.y) * invDist);
+            albedo = lerp(albedo, biomeRgba.rgb, max(wDist, wTop) * biomeRgba.a);
+        }
+        else if ((matTintType == TINT_GRASS_SIDE) & (matOverlayMatId != 0u))
         {
             let ovMat = uMaterials[matOverlayMatId];
             let ovVar = uMaterialVariants[ovMat.variantOffset];
@@ -329,11 +358,11 @@ void blitVoxelMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
                 ovVar.colorTexHandle, uBlockAtlas, g_Textures, g_ColorArrays,
                 d4Uv, d4Dx, d4Dy,
                 ovVar.uvMin + d4Uv * ovSpan, d4Dx * ovSpan, d4Dy * ovSpan, true);
-            albedo = lerp(albedo, ovSample.rgb * tint, ovSample.a);
+            albedo = lerp(albedo, ovSample.rgb * biomeRgba.rgb, ovSample.a);
         }
         else
         {
-            albedo *= tint;
+            albedo *= biomeRgba.rgb;
         }
     }
 
@@ -430,6 +459,10 @@ void blitVoxelMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
     let dirShade = directionalShade(dir, shading);
     var shaded = albedo * litAoColor * dirShade;
     shaded = applyVanillaFog(shaded, camRelPos, shading);
+    let fadeT = float(fadePhase8) * (1.0 / 255.0);
+    let ign = frac(52.9829189 * frac(dot(float2(pixelCoord), float2(0.06711056, 0.00583715))));
+    let fadeHide = float(fadePhase8 != 0u) * select(fadeIn, step(fadeT, ign), step(ign, fadeT));
+    shaded = lerp(shaded, shading.fogColor.rgb, fadeHide);
 
     uOutColor[pixelCoord] = float4(shaded, 1.0);
     uOutDepth[pixelCoord] = revZ;

@@ -21,6 +21,7 @@ import java.util.Objects;
  * @param materialId     unsigned 16-bit index into {@code MaterialEntry[]} ({@code 0..65,535})
  * @param centerOccluded contact shadow flag ({@code word1[16]})
  * @param biomeColorIdx  unsigned 8-bit index into section {@code BiomePalette} ({@code 0..255})
+ * @param floraSplat     whether {@code +Y} far/top-down surface flora-splat blending is enabled ({@code word1[17]})
  */
 public record QuadData(
         int x,
@@ -36,7 +37,8 @@ public record QuadData(
         boolean biomeTint,
         int materialId,
         boolean centerOccluded,
-        int biomeColorIdx
+        int biomeColorIdx,
+        boolean floraSplat
 ) {
 
     /** Size in bytes of one {@code QuadData} struct ({@code uvec2}). */
@@ -52,6 +54,29 @@ public record QuadData(
     public static final int FLAG_BIOME_TINT = 1 << 31;
     /** {@code word1} bit 16: center-occluded contact shadow flag. */
     public static final int FLAG_CENTER_OCCLUDED = 1 << 16;
+    /** {@code word1} bit 17: enables far-field / top-down {@code +Y} flora-splat blending. */
+    public static final int FLAG_FLORA_SPLAT = 1 << 17;
+
+    /** Convenience constructor defaulting {@code floraSplat} to {@code false}. */
+    public QuadData(
+            int x,
+            int y,
+            int z,
+            int width,
+            int height,
+            QuadDirection direction,
+            int ao0,
+            int ao1,
+            int ao2,
+            int ao3,
+            boolean biomeTint,
+            int materialId,
+            boolean centerOccluded,
+            int biomeColorIdx
+    ) {
+        this(x, y, z, width, height, direction, ao0, ao1, ao2, ao3,
+                biomeTint, materialId, centerOccluded, biomeColorIdx, false);
+    }
 
     /**
      * Validates all field ranges on construction.
@@ -125,6 +150,7 @@ public record QuadData(
     public int packWord1() {
         return materialId
                 | (centerOccluded ? FLAG_CENTER_OCCLUDED : 0)
+                | (floraSplat ? FLAG_FLORA_SPLAT : 0)
                 | (biomeColorIdx << 24);
     }
 
@@ -150,7 +176,8 @@ public record QuadData(
                 (word0 & FLAG_BIOME_TINT) != 0,
                 word1 & 0xFFFF,
                 (word1 & FLAG_CENTER_OCCLUDED) != 0,
-                (word1 >>> 24) & 0xFF
+                (word1 >>> 24) & 0xFF,
+                (word1 & FLAG_FLORA_SPLAT) != 0
         );
     }
 

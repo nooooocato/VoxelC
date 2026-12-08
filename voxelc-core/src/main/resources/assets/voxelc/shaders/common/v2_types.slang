@@ -162,6 +162,11 @@ public bool isQuadCenterOccluded(QuadData q)
     return ((q.word1 >> 16u) & 0x1u) != 0u;
 }
 
+public bool isQuadFloraSplat(QuadData q)
+{
+    return ((q.word1 >> 17u) & 0x1u) != 0u;
+}
+
 public uint unpackQuadBiomeIdx(QuadData q)
 {
     return (q.word1 >> 24u) & 0xFFu;
@@ -393,6 +398,8 @@ public uint getAnimLayerOffsetB(DynamicAnimFrame anim)
 }
 
 // --- 2.3 SectionMeta (64 Bytes, std430 ArrayStride = 64) ---
+public static const uint SECTION_BIOME_PALETTE_NONE = 0x00FFFFFFu;
+
 public struct SectionMeta
 {
     public int3 sectionCoord;
@@ -400,7 +407,7 @@ public struct SectionMeta
     public uint voxelQuadCount;
     public uint generalQuadOffset;
     public uint generalQuadCount;
-    public uint occupancyOffset;
+    public uint packedModifyStamps;
     public uint lodAndFlags;
     public uint lightGridSlot;
     public uint2 reserved;
@@ -409,6 +416,16 @@ public struct SectionMeta
     public uint voxelDirEnd45;
     public uint uniformLightAndReserved;
 };
+
+public uint getSectionGeoModifyFrame16(SectionMeta meta)
+{
+    return meta.packedModifyStamps & 0xFFFFu;
+}
+
+public uint getSectionLightModifyFrame16(SectionMeta meta)
+{
+    return (meta.packedModifyStamps >> 16u) & 0xFFFFu;
+}
 
 public uint getSectionLod(SectionMeta meta)
 {
@@ -435,6 +452,21 @@ public bool sectionHasUniformLight(SectionMeta meta)
     return ((meta.lodAndFlags >> 6u) & 0x1u) != 0u;
 }
 
+public bool isSectionContinuationSlice(SectionMeta meta)
+{
+    return ((meta.lodAndFlags >> 7u) & 0x1u) != 0u;
+}
+
+public uint getSectionFadePhase8(SectionMeta meta)
+{
+    return (meta.lodAndFlags >> 8u) & 0xFFu;
+}
+
+public bool isSectionFadeIn(SectionMeta meta)
+{
+    return ((meta.lodAndFlags >> 16u) & 0x1u) != 0u;
+}
+
 public uint getSectionUniformBlockLight(SectionMeta meta)
 {
     return meta.uniformLightAndReserved & 0xFu;
@@ -443,6 +475,11 @@ public uint getSectionUniformBlockLight(SectionMeta meta)
 public uint getSectionUniformSkyLight(SectionMeta meta)
 {
     return (meta.uniformLightAndReserved >> 4u) & 0xFu;
+}
+
+public uint getSectionBiomePaletteSlot(SectionMeta meta)
+{
+    return (meta.uniformLightAndReserved >> 8u) & SECTION_BIOME_PALETTE_NONE;
 }
 
 public static const uint kUniformLightSlotFlag = 0x80000000u;

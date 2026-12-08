@@ -25,9 +25,9 @@ public final class SectionMetaLayout {
     public static final int OFFSET_GENERAL_QUAD_OFFSET = 20;
     /** Offset of {@code uint generalQuadCount} (4B). */
     public static final int OFFSET_GENERAL_QUAD_COUNT = 24;
-    /** Offset of reserved {@code uint occupancyOffset} (4B, {@code sectionSlot * 64} uint64 words). */
-    public static final int OFFSET_OCCUPANCY_OFFSET = 28;
-    /** Offset of {@code uint lodAndFlags} (4B: {@code [2:0]} LOD, {@code [3..6]} flags). */
+    /** Offset of {@code uint packedModifyStamps} (4B: {@code geoFrame16 | (lightFrame16 << 16)}). */
+    public static final int OFFSET_PACKED_MODIFY_STAMPS = 28;
+    /** Offset of {@code uint lodAndFlags} (4B: {@code [2:0]} LOD, {@code [3..7]} flags, {@code [15:8]} fadePhase8, {@code [16]} fadeIn). */
     public static final int OFFSET_LOD_AND_FLAGS = 32;
     /** Offset of {@code uint lightGridSlot} (4B). */
     public static final int OFFSET_LIGHT_GRID_SLOT = 36;
@@ -39,15 +39,19 @@ public final class SectionMetaLayout {
     public static final int OFFSET_VOXEL_DIR_END_23 = 52;
     /** Offset of packed Stream 0 cumulative direction ends {@code [dirEnd4, dirEnd5]} (4B). */
     public static final int OFFSET_VOXEL_DIR_END_45 = 56;
-    /** Offset of {@code uniformLightAndReserved} (4B: {@code [7:0]} uniform light, {@code [31:8]} reserved). */
+    /** Offset of {@code uniformLightAndReserved} (4B: {@code [7:0]} uniform light, {@code [31:8]} 24-bit {@code biomePaletteSlot}). */
     public static final int OFFSET_UNIFORM_LIGHT_AND_RESERVED = 60;
 
     /** Per-section padded 18x18x18 {@code LightGrid} byte size (5,832B). */
     public static final int LIGHT_GRID_BYTES_PER_SECTION = 5_832;
     /** Per-section 256-entry ARGB {@code BiomePalette} byte size (1,024B). */
     public static final int BIOME_PALETTE_BYTES_PER_SECTION = 1_024;
+    /** Maximum quads addressable per {@code ownerSlot} slice under 16-bit {@code localIndex} ({@code 65,535}). */
+    public static final int MAX_QUADS_PER_SLICE = 0xFFFF;
+    /** 24-bit sentinel indicating no {@code BiomePalette} is bound for a section ({@code 0xFFFFFF}). */
+    public static final int BIOME_PALETTE_SLOT_NONE = 0x00FFFFFF;
 
-    /** Bitmask for reserved LOD bits {@code [2:0]} ({@code 0..7}). */
+    /** Bitmask for LOD bits {@code [2:0]} ({@code 0..7}). */
     public static final int LOD_MASK = 0x7;
     /** Flag bit 3: section is active and resident. */
     public static final int FLAG_ACTIVE = 1 << 3;
@@ -57,6 +61,14 @@ public final class SectionMetaLayout {
     public static final int FLAG_HAS_STREAM1_BOUNDS = 1 << 5;
     /** Flag bit 6: section's 18x18x18 LightGrid is uniform; {@code uniformLightAndReserved[7:0]} holds light. */
     public static final int FLAG_UNIFORM_LIGHT = 1 << 6;
+    /** Flag bit 7: CPU error-partitioned continuation {@code ownerSlot} slice ({@code Slice >= 1}, {@code voxelQuadCount == 0}). */
+    public static final int FLAG_CONTINUATION_SLICE = 1 << 7;
+    /** Bit shift for 8-bit blue-noise cross-fade phase {@code [15:8]} ({@code 0} = steady opaque). */
+    public static final int FADE_PHASE_SHIFT = 8;
+    /** Bitmask for 8-bit cross-fade phase. */
+    public static final int FADE_PHASE_MASK = 0xFF;
+    /** Flag bit 16: cross-fade direction ({@code 0} = fading out, {@code 1} = fading in). */
+    public static final int FLAG_FADE_IN = 1 << 16;
 
     /**
      * Strict 18x18x18 LightGrid uniformity check result.
@@ -165,15 +177,15 @@ public final class SectionMetaLayout {
      * @param voxelQuadCount          count of Stream 0 quads
      * @param generalQuadOffset       start index in {@code staticGeneralQuads[]} (Stream 1)
      * @param generalQuadCount        count of Stream 1 quads
-     * @param occupancyOffset         reserved offset into {@code OccupancyBitmap[]} ({@code sectionSlot * 64})
+     * @param packedModifyStamps      {@code geoModifyFrame16 | (lightModifyFrame16 << 16)} at offset {@code +28}
      * @param lodAndFlags             packed {@code lodAndFlags} word
-     * @param lightGridSlot           index into {@code LightGrid[]} (equals {@code sectionSlot})
+     * @param lightGridSlot           index into {@code LightGrid[]} (shared across continuation slices)
      * @param stream1BoundsLow        packed {@code uint16[2]} Stream 1 survival prefix ends {@code (p0, p1)}
      * @param stream1BoundsHigh       packed {@code uint16[2]} Stream 1 survival prefix ends {@code (p2, p3)}
      * @param voxelDirEnd01           packed {@code uint16[2]} Stream 0 cumulative direction ends {@code (dir0, dir1)}
      * @param voxelDirEnd23           packed {@code uint16[2]} Stream 0 cumulative direction ends {@code (dir2, dir3)}
      * @param voxelDirEnd45           packed {@code uint16[2]} Stream 0 cumulative direction ends {@code (dir4, dir5)}
-     * @param uniformLightAndReserved {@code [7:0]} packed uniform {@code (sky << 4) | block}, {@code [31:8]} reserved
+     * @param uniformLightAndReserved {@code [7:0]} packed uniform {@code (sky << 4) | block}, {@code [31:8]} 24-bit {@code biomePaletteSlot}
      */
     public record SectionMeta(
             int sectionX,
@@ -183,7 +195,7 @@ public final class SectionMetaLayout {
             int voxelQuadCount,
             int generalQuadOffset,
             int generalQuadCount,
-            int occupancyOffset,
+            int packedModifyStamps,
             int lodAndFlags,
             int lightGridSlot,
             int stream1BoundsLow,
@@ -202,14 +214,14 @@ public final class SectionMetaLayout {
                 int voxelQuadCount,
                 int generalQuadOffset,
                 int generalQuadCount,
-                int occupancyOffset,
+                int packedModifyStamps,
                 int lodAndFlags,
                 int lightGridSlot
         ) {
             this(sectionX, sectionY, sectionZ,
                     voxelQuadOffset, voxelQuadCount,
                     generalQuadOffset, generalQuadCount,
-                    occupancyOffset, lodAndFlags, lightGridSlot,
+                    packedModifyStamps, lodAndFlags, lightGridSlot,
                     0, 0, 0, 0, 0, 0);
         }
 
@@ -222,7 +234,7 @@ public final class SectionMetaLayout {
                 int voxelQuadCount,
                 int generalQuadOffset,
                 int generalQuadCount,
-                int occupancyOffset,
+                int packedModifyStamps,
                 int lodAndFlags,
                 int lightGridSlot,
                 int stream1BoundsLow,
@@ -231,7 +243,7 @@ public final class SectionMetaLayout {
             this(sectionX, sectionY, sectionZ,
                     voxelQuadOffset, voxelQuadCount,
                     generalQuadOffset, generalQuadCount,
-                    occupancyOffset, lodAndFlags, lightGridSlot,
+                    packedModifyStamps, lodAndFlags, lightGridSlot,
                     stream1BoundsLow, stream1BoundsHigh,
                     0, 0, 0, 0);
         }
@@ -274,12 +286,65 @@ public final class SectionMetaLayout {
             boolean hasStream1Bounds,
             boolean uniformLight
     ) {
+        return packLodAndFlags(lod, active, hasTranslucent, hasStream1Bounds, uniformLight, false, 0, false);
+    }
+
+    /** Packs {@code lodAndFlags} with full V4 LOD, continuation-slice, and blue-noise cross-fade fields. */
+    public static int packLodAndFlags(
+            int lod,
+            boolean active,
+            boolean hasTranslucent,
+            boolean hasStream1Bounds,
+            boolean uniformLight,
+            boolean continuationSlice,
+            int fadePhase8,
+            boolean fadeIn
+    ) {
         LayoutBuffers.requireRange("lod", lod, 0, LOD_MASK);
+        LayoutBuffers.requireRange("fadePhase8", fadePhase8, 0, FADE_PHASE_MASK);
         return lod
                 | (active ? FLAG_ACTIVE : 0)
                 | (hasTranslucent ? FLAG_HAS_TRANSLUCENT : 0)
                 | (hasStream1Bounds ? FLAG_HAS_STREAM1_BOUNDS : 0)
-                | (uniformLight ? FLAG_UNIFORM_LIGHT : 0);
+                | (uniformLight ? FLAG_UNIFORM_LIGHT : 0)
+                | (continuationSlice ? FLAG_CONTINUATION_SLICE : 0)
+                | ((fadePhase8 & FADE_PHASE_MASK) << FADE_PHASE_SHIFT)
+                | (fadeIn ? FLAG_FADE_IN : 0);
+    }
+
+    /** @param lodAndFlags packed word @return {@code true} if {@link #FLAG_CONTINUATION_SLICE} is set. */
+    public static boolean isContinuationSlice(int lodAndFlags) {
+        return (lodAndFlags & FLAG_CONTINUATION_SLICE) != 0;
+    }
+
+    /** @param lodAndFlags packed word @return 8-bit cross-fade phase in {@code [0, 255]}. */
+    public static int unpackFadePhase8(int lodAndFlags) {
+        return (lodAndFlags >>> FADE_PHASE_SHIFT) & FADE_PHASE_MASK;
+    }
+
+    /** @param lodAndFlags packed word @return {@code true} when fading in, {@code false} when fading out. */
+    public static boolean isFadeIn(int lodAndFlags) {
+        return (lodAndFlags & FLAG_FADE_IN) != 0;
+    }
+
+    /** Packs {@code geoModifyFrame16} ({@code [15:0]}) and {@code lightModifyFrame16} ({@code [31:16]}). */
+    public static int packModifyStamps(int geoFrame16, int lightFrame16) {
+        return (geoFrame16 & 0xFFFF) | ((lightFrame16 & 0xFFFF) << 16);
+    }
+
+    /** Unpacks {@code geoModifyFrame16} ({@code [15:0]}) from {@code packedModifyStamps}. */
+    public static int unpackGeoModifyFrame16(int packedModifyStamps) {
+        return packedModifyStamps & 0xFFFF;
+    }
+
+    /** Unpacks {@code lightModifyFrame16} ({@code [31:16]}) from {@code packedModifyStamps}. */
+    public static int unpackLightModifyFrame16(int packedModifyStamps) {
+        return (packedModifyStamps >>> 16) & 0xFFFF;
+    }
+
+    /** Returns {@code packedModifyStamps} with only {@code lightModifyFrame16} replaced. */
+    public static int withLightModifyFrame16(int packedModifyStamps, int lightFrame16) {
+        return (packedModifyStamps & 0xFFFF) | ((lightFrame16 & 0xFFFF) << 16);
     }
 
     /** @param lodAndFlags packed word @return {@code true} if Stream 1 prefix bounds are packed. */
@@ -326,6 +391,22 @@ public final class SectionMetaLayout {
         LayoutBuffers.requireRange("blockLight", blockLight, 0, 15);
         LayoutBuffers.requireRange("skyLight", skyLight, 0, 15);
         return (blockLight & 0xF) | ((skyLight & 0xF) << 4);
+    }
+
+    /** Packs uniform light ({@code [7:0]}) and 24-bit {@code biomePaletteSlot} ({@code [31:8]}). */
+    public static int packUniformLightAndBiomeSlot(int blockLight, int skyLight, int biomePaletteSlot) {
+        LayoutBuffers.requireRange("biomePaletteSlot", biomePaletteSlot, 0, BIOME_PALETTE_SLOT_NONE);
+        return packUniformLight(blockLight, skyLight) | ((biomePaletteSlot & BIOME_PALETTE_SLOT_NONE) << 8);
+    }
+
+    /** Replaces only the low uniform-light byte {@code [7:0]} while preserving 24-bit {@code biomePaletteSlot}. */
+    public static int withUniformLightByte(int uniformLightAndReserved, int packedLightByte) {
+        return (uniformLightAndReserved & 0xFFFFFF00) | (packedLightByte & 0xFF);
+    }
+
+    /** @param uniformLightAndReserved packed word @return 24-bit {@code biomePaletteSlot} ({@code 0xFFFFFF} = none). */
+    public static int unpackBiomePaletteSlot(int uniformLightAndReserved) {
+        return (uniformLightAndReserved >>> 8) & BIOME_PALETTE_SLOT_NONE;
     }
 
     /** @param uniformLightAndReserved packed word @return uniform block light in {@code [0, 15]}. */
@@ -432,7 +513,7 @@ public final class SectionMetaLayout {
         buf.putInt(byteOffset + OFFSET_VOXEL_QUAD_COUNT, meta.voxelQuadCount());
         buf.putInt(byteOffset + OFFSET_GENERAL_QUAD_OFFSET, meta.generalQuadOffset());
         buf.putInt(byteOffset + OFFSET_GENERAL_QUAD_COUNT, meta.generalQuadCount());
-        buf.putInt(byteOffset + OFFSET_OCCUPANCY_OFFSET, meta.occupancyOffset());
+        buf.putInt(byteOffset + OFFSET_PACKED_MODIFY_STAMPS, meta.packedModifyStamps());
         buf.putInt(byteOffset + OFFSET_LOD_AND_FLAGS, meta.lodAndFlags());
         buf.putInt(byteOffset + OFFSET_LIGHT_GRID_SLOT, meta.lightGridSlot());
         buf.putInt(byteOffset + OFFSET_RESERVED, meta.stream1BoundsLow());
@@ -473,7 +554,7 @@ public final class SectionMetaLayout {
                 buf.getInt(byteOffset + OFFSET_VOXEL_QUAD_COUNT),
                 buf.getInt(byteOffset + OFFSET_GENERAL_QUAD_OFFSET),
                 buf.getInt(byteOffset + OFFSET_GENERAL_QUAD_COUNT),
-                buf.getInt(byteOffset + OFFSET_OCCUPANCY_OFFSET),
+                buf.getInt(byteOffset + OFFSET_PACKED_MODIFY_STAMPS),
                 buf.getInt(byteOffset + OFFSET_LOD_AND_FLAGS),
                 buf.getInt(byteOffset + OFFSET_LIGHT_GRID_SLOT),
                 buf.getInt(byteOffset + OFFSET_RESERVED),

@@ -26,6 +26,14 @@ public interface ArenaPoolBackend {
     void writePool(ArenaPoolId pool, long dstByteOffset, ByteBuffer src);
 
     /**
+     * Returns the backend's monotonic {@code uint16} {@code worldFrame16} stamp for
+     * {@code SectionMeta.+28 packedModifyStamps}, or {@code 0} when unmanaged by the backend.
+     */
+    default int currentWorldFrame16() {
+        return 0;
+    }
+
+    /**
      * Destroys all allocated pool buffers.
      */
     void destroyAll();

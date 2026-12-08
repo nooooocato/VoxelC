@@ -21,7 +21,7 @@ class GeometryLayoutsTest {
         assertEquals(16, SectionMetaLayout.OFFSET_VOXEL_QUAD_COUNT);
         assertEquals(20, SectionMetaLayout.OFFSET_GENERAL_QUAD_OFFSET);
         assertEquals(24, SectionMetaLayout.OFFSET_GENERAL_QUAD_COUNT);
-        assertEquals(28, SectionMetaLayout.OFFSET_OCCUPANCY_OFFSET);
+        assertEquals(28, SectionMetaLayout.OFFSET_PACKED_MODIFY_STAMPS);
         assertEquals(32, SectionMetaLayout.OFFSET_LOD_AND_FLAGS);
         assertEquals(36, SectionMetaLayout.OFFSET_LIGHT_GRID_SLOT);
         assertEquals(40, SectionMetaLayout.OFFSET_RESERVED);

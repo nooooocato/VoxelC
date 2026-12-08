@@ -1,6 +1,7 @@
 package dev.voxelc.core.arena;
 
 import dev.voxelc.core.layout.GeneralQuadLayout;
+import dev.voxelc.core.layout.SectionMetaLayout;
 import dev.voxelc.core.telemetry.TransferStatsLedger;
 import dev.voxelc.core.vulkan.runtime.VulkanDynamicQuadRing;
 import dev.voxelc.testutil.RecordingArenaPoolBackend;
@@ -72,7 +73,9 @@ final class DynamicQuadRingAndPoolTrimTest {
                 .lightGrid(lightGrid)
                 .biomePalette(biome)
                 .build());
-        assertEquals(0, backend.poolBuffer(ArenaPoolId.SECTION_META).getInt(28));
+        assertEquals(
+                SectionMetaLayout.packModifyStamps(1, 1),
+                backend.poolBuffer(ArenaPoolId.SECTION_META).getInt(SectionMetaLayout.OFFSET_PACKED_MODIFY_STAMPS));
     }
 
     @Test

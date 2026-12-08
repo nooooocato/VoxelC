@@ -17,8 +17,8 @@
 *Goal: 保留零薄墙漏光的 `10: uLightGridWords` 近景光照，将 `Sampler3D`（`18=LINEAR` + `19=MAX` 共用 24 MiB 视图）100% 专供可动态太阳重照亮的环形 `ClipmapVolume3D`，并用带单队列别名与跨维度 `worldEpoch` 围栏的 `VulkanDevice.transferQueue()` 卸载上传。*
 
 - [x] Task: 实现 `BlockStateDescriptorTable`（融合 `P2` `MacroMaskRegistry` `opaqueRatio`、完整 4-bit `lightEmission`、地表植被/薄贴花光学染色代理、静态 BE `>64m` / 玻璃 / 传送门代理元数据、`lodProxyMaterialId` 及供 `P3.5` O(1) 路由的 `requiresFrapiEmit` 布尔位）及解耦容量的 `SizeClassSlabAllocator` Arena V3（8GB 卡总预算严控 `<= 1.8 GiB`） dfa7727
-- [~] Task: 落地 `Set 0 [18..19]` 环形 `ClipmapVolume3DManager`（`24 MiB` `R8G8B8A8_UNORM`，**地表高度区间钳制的 `volCenterY[k]` 防 `Y=400+` 高空悬空裁剪** + 整数 Section 环绕防边境之地抖动 + 1 纹素清零护城河 + 分摊式 `~0.03 ms` 太阳角变化重照亮）与 `AsyncTransferUploadDispatcher`（直取 Renderpearl `transferQueue()` + 单队列句柄别名守卫 + 跨维度传送门 `worldEpoch` / `timelineSemaphore` 围栏 + `VulkanSync2` QFOT）
-  - [~] 编写边境之地 `±30,000,000` 环绕精度测试与下界/主世界快速切维度 DMA 并发 VVL `0` 错误压力测试
+- [x] Task: 落地 `Set 0 [18..19]` 环形 `ClipmapVolume3DManager`（`24 MiB` `R8G8B8A8_UNORM`，**地表高度区间钳制的 `volCenterY[k]` 防 `Y=400+` 高空悬空裁剪** + 整数 Section 环绕防边境之地抖动 + 1 纹素清零护城河 + 分摊式 `~0.03 ms` 太阳角变化重照亮）与 `AsyncTransferUploadDispatcher`（直取 Renderpearl `transferQueue()` + 单队列句柄别名守卫 + 跨维度传送门 `worldEpoch` / `timelineSemaphore` 围栏 + `VulkanSync2` QFOT） ac126ff
+  - [x] 编写边境之地 `±30,000,000` 环绕精度测试与下界/主世界快速切维度 DMA 并发 VVL `0` 错误压力测试 ac126ff
 
 ## Phase 3: 无状态 `CameraView`、事件驱动 COW 世界流式调度、原版抑编保留与 `F10` 远景屏蔽
 *Goal: 根除飞行丢块与 500ms GC，同时防止误删 `SectionCompilerMixin` 抑编导致原版后台双份编译。*

@@ -330,13 +330,19 @@ public struct PackedMathDp4a : IPackedMath
     [ForceInline]
     public static int dot4I8U8Packed(uint packedA, uint packedB, int acc)
     {
-        int prod = spirv_asm
+        __target_switch
         {
-            OpExtension "SPV_KHR_integer_dot_product";
-            OpCapability DotProductKHR;
-            OpCapability DotProductInput4x8BitPackedKHR;
-            result:$$int = OpSUDotKHR $packedA $packedB 0;
-        };
-        return prod + acc;
+        case spirv:
+            int prod = spirv_asm
+            {
+                OpExtension "SPV_KHR_integer_dot_product";
+                OpCapability DotProductKHR;
+                OpCapability DotProductInput4x8BitPackedKHR;
+                result:$$int = OpSUDotKHR $packedA $packedB 0;
+            };
+            return prod + acc;
+        default:
+            return PackedMathScalar.dot4I8U8Packed(packedA, packedB, acc);
+        }
     }
 }

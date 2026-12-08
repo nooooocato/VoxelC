@@ -135,6 +135,11 @@ void blitGeneralMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
     {
         let clipHit = mul(frame.camRelViewProj, float4(camRelPos, 1.0));
         revZ = clamp(clipHit.z / max(clipHit.w, 1e-6), 0.0, 1.0);
+        let biasTier = getGeneralDepthBiasTier(gq);
+        if (biasTier != 0u)
+        {
+            revZ = clamp(revZ * (1.0 + float(biasTier) * 5e-4), 0.0, 1.0);
+        }
         if ((frame.binAndDebug.z & FRAME_FLAG_VANILLA_SOLID_FALLBACK) != 0u
             && revZ < uOutDepth[pixelCoord])
         {

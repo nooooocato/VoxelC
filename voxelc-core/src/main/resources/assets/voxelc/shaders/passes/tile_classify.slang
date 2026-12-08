@@ -16,12 +16,13 @@ import common.frame_bindings;
 [[vk::binding(2, 1)]] RWStructuredBuffer<TileMeta> uTileMeta;
 [[vk::binding(3, 1)]] RWStructuredBuffer<uint4> uIndirectArgs;
 
-groupshared uint g_Flags[4];
-groupshared uint g_MinLo[4];
-groupshared uint g_MaxLo[4];
-groupshared uint g_MinHi[4];
-groupshared uint g_MaxHi[4];
-groupshared uint g_MinRevZ[4];
+// Sized for up to 16 subgroups per 64-thread workgroup (safe down to Vulkan 1.2 min subgroupSize = 4).
+groupshared uint g_Flags[16];
+groupshared uint g_MinLo[16];
+groupshared uint g_MaxLo[16];
+groupshared uint g_MinHi[16];
+groupshared uint g_MaxHi[16];
+groupshared uint g_MinRevZ[16];
 
 [shader("compute")]
 [numthreads(64, 1, 1)]

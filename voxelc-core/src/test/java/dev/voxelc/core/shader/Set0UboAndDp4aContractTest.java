@@ -16,6 +16,10 @@ import dev.voxelc.core.vulkan.runtime.EngineGlobalDescriptorSet;
 import dev.voxelc.testutil.RecordingRenderGraphCommandSink;
 import dev.voxelc.testutil.SharedTestShaderCompiler;
 import dev.voxelc.testutil.SpirvTestAssertions;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -139,7 +143,7 @@ final class Set0UboAndDp4aContractTest {
     }
 
     @Test
-    void packedMathEmitsOpSDotAndOpSUDotFor4x8BitPackedDp4aAndCleanScalarFallback() {
+    void packedMathEmitsOpSDotAndOpSUDotFor4x8BitPackedDp4aAndCleanScalarFallback() throws IOException {
         String dp4aConfig = BackendConfigGenerator.generateSource(BackendProfile.IMR_SSBO_MINMAX, true, true);
         assertTrue(dp4aConfig.contains("public typealias ActivePackedMath = PackedMathDp4a;"),
                 "hasPackedDp4a=true must select PackedMathDp4a, got:\n" + dp4aConfig);
@@ -180,5 +184,13 @@ final class Set0UboAndDp4aContractTest {
                 "Scalar fallback must NOT require DotProductKHR");
         assertEquals(0, SpirvTestAssertions.countOpcode(scalarSpirv, SpirvTestAssertions.OP_S_DOT));
         assertEquals(0, SpirvTestAssertions.countOpcode(scalarSpirv, SpirvTestAssertions.OP_SU_DOT));
+
+        // Guard spirv_asm inside PackedMathDp4a.dot4I8U8Packed behind __target_switch for non-SPIR-V target safety.
+        String backendIfSrc = Files.readString(
+                Path.of("src/main/resources/assets/voxelc/shaders/common/backend_interfaces.slang"),
+                StandardCharsets.UTF_8);
+        int dp4aIdx = backendIfSrc.indexOf("public struct PackedMathDp4a");
+        assertTrue(dp4aIdx >= 0 && backendIfSrc.substring(dp4aIdx).contains("__target_switch"),
+                "PackedMathDp4a.dot4I8U8Packed must wrap spirv_asm in __target_switch with scalar default fallback");
     }
 }

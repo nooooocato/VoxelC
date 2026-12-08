@@ -280,7 +280,9 @@ void blitVoxelMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
     let localVoxel = int3(pos + basis.tU * voxelCell.x + basis.tV * voxelCell.y);
     let packedLocalVoxel = uint((localVoxel.x & 15) | ((localVoxel.y & 15) << 4) | ((localVoxel.z & 15) << 8));
     let waveUniformVoxel = waveUniformPrim && WaveActiveAllEqual(packedLocalVoxel);
-    let useFarLightLod = (sectionLod > 0u) | (dot(camRelPos, camRelPos) >= 4096.0);
+    // Keep adaptive Light-LOD uniform across the active wave so waveUniformVoxel single-lane fetches
+    // never broadcast unpopulated nU0/nU1 (0,0) across a 64m boundary seam.
+    let useFarLightLod = (sectionLod > 0u) | WaveActiveAllTrue(dot(camRelPos, camRelPos) >= 4096.0);
 
     let mat = uMaterials[unpackQuadMaterialId(q)];
     let isMatEmissive = isMaterialEmissive(mat);

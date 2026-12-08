@@ -61,6 +61,9 @@ final class TileClassifyAndSwizzleContractTest {
 
         assertTrue(classifySrc.contains("[numthreads(64, 1, 1)]") && classifySrc.contains("swizzleQuad8x4("),
                 "tile_classify.slang must use [numthreads(64, 1, 1)] and swizzleQuad8x4(gtid)");
+        assertTrue(classifySrc.contains("groupshared uint g_Flags[16];")
+                        && classifySrc.contains("groupshared uint g_MinRevZ[16];"),
+                "tile_classify.slang groupshared arrays must hold up to 16 subgroups (safe down to subgroupSize = 4)");
         assertTrue(classifySrc.contains("TILE_META_FLAG_UNIFORM_VOXEL_PRIM"),
                 "tile_classify.slang must classify UNIFORM_VOXEL_PRIM tiles");
 
@@ -75,6 +78,8 @@ final class TileClassifyAndSwizzleContractTest {
                 "blit_general.slang must use [numthreads(64, 1, 1)] and swizzleQuad8x4(gtid)");
         assertTrue(blitGeneralSrc.contains("isTileMetaUniformGeneral("),
                 "blit_general.slang must support UNIFORM_GENERAL_PRIM TileMeta bypass on World indirect path");
+        assertTrue(blitGeneralSrc.contains("getGeneralDepthBiasTier(gq)"),
+                "blit_general.slang uniformGeneralTile revZ reconstruction must preserve getGeneralDepthBiasTier(gq)");
     }
 
     @ParameterizedTest

@@ -200,6 +200,8 @@ final class BlitVoxelAndFogDeHotspotContractTest {
                 "blit_voxel.slang must hoist lightGridSlot * LIGHT_GRID_WORDS_PER_SECTION once per quad");
         assertTrue(src.contains("useFarLightLod") && src.contains("4096.0"),
                 "blit_voxel.slang must apply adaptive 1-tap far Light LOD for lod > 0 or dist >= 64m");
+        assertTrue(src.contains("WaveActiveAllTrue(dot(camRelPos, camRelPos) >= 4096.0)"),
+                "blit_voxel.slang must keep useFarLightLod wave-uniform so waveUniformVoxel cannot broadcast empty nU0/nU1 at 64m");
 
         int waveUniformIdx = src.indexOf("waveUniformVoxel");
         int selectVarIdx = src.indexOf("selectVariantIndex(");

@@ -12,10 +12,10 @@ import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 /**
- * Hooks Minecraft 26.3 {@link SectionCompiler#compile} to forward section extraction notifications
- * to VoxelC. Vanilla terrain drawing suppression is handled at draw time by
- * {@link ChunkSectionsToRenderMixin} so switching back to {@code OFF} is instantaneous with zero
- * hollow vanilla sections.
+ * Short-circuits Vanilla {@link SectionCompiler#compile} via {@code cir.setReturnValue(...)}
+ * during active VoxelC takeover to prevent duplicate background CPU/VBO meshing, releasing cleanly
+ * on {@code F8 -> OFF} and {@code F10} Diff View ({@code FR-4}). Parasitic {@code region}
+ * extraction into VoxelC is removed; VoxelC streams sections directly via COW snapshots.
  */
 @Mixin(SectionCompiler.class)
 public abstract class SectionCompilerMixin {

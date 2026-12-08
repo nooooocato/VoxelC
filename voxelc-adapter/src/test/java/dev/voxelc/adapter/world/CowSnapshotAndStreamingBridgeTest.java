@@ -1,0 +1,195 @@
+package dev.voxelc.adapter.world;
+
+import dev.voxelc.adapter.ClientFrameLifecycleBridge;
+import dev.voxelc.adapter.TestHostPorts;
+import dev.voxelc.adapter.VoxelCClientRuntime;
+import dev.voxelc.api.ConfigTable;
+import dev.voxelc.core.streaming.ChunkResidencyTable;
+import dev.voxelc.core.streaming.VoxelSectionSnapshot;
+import dev.voxelc.testutil.StubShaderCompilerBackend;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import net.minecraft.SharedConstants;
+import net.minecraft.client.renderer.chunk.SectionCompiler;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Holder;
+import net.minecraft.core.SectionPos;
+import net.minecraft.server.Bootstrap;
+import net.minecraft.world.level.LightLayer;
+import net.minecraft.world.level.biome.Biome;
+import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.chunk.DataLayer;
+import net.minecraft.world.level.chunk.PalettedContainer;
+import net.minecraft.world.level.chunk.PalettedContainerRO;
+import net.minecraft.world.level.chunk.Strategy;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Test;
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/**
+ * Unit tests for Phase 3 ({@code FR-4}) adapter contracts:
+ * <ol>
+ *   <li>COW {@link PalettedContainer#copy()} isolation and full {@code 18×18×18} {@code ±1}
+ *       diagonal-inclusive halo access in {@link CowSectionSnapshot};</li>
+ *   <li>{@link CowSectionStreamDriver} boundary neighbor dirtying for {@code 18×18×18} halos;</li>
+ *   <li>Parasitic extraction removed from {@code SectionCompilerMixin} / {@link SectionCompileHooks}
+ *       while preserving {@code cir.setReturnValue(...)} Vanilla compile suppression.</li>
+ * </ol>
+ */
+final class CowSnapshotAndStreamingBridgeTest {
+
+    @BeforeAll
+    static void bootstrapMinecraftRegistries() {
+        SharedConstants.tryDetectVersion();
+        Bootstrap.bootStrap();
+    }
+
+    @AfterEach
+    void unbind() {
+        ClientFrameLifecycleBridge.bind(null);
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void cowSectionSnapshotIsolatesSourceMutationsAndCoversAll6Faces12EdgesAnd8DiagonalCorners() {
+        Strategy<BlockState> strategy = Strategy.createForBlockStates(Block.BLOCK_STATE_REGISTRY);
+        BlockState air = Blocks.AIR.defaultBlockState();
+        BlockState stone = Blocks.STONE.defaultBlockState();
+        BlockState oakLog = Blocks.OAK_LOG.defaultBlockState();
+        BlockState diamond = Blocks.DIAMOND_BLOCK.defaultBlockState();
+        BlockState gold = Blocks.GOLD_BLOCK.defaultBlockState();
+
+        PalettedContainer<BlockState> liveCenter = new PalettedContainer<>(air, strategy);
+        liveCenter.set(0, 0, 0, stone);
+        liveCenter.set(15, 15, 15, oakLog);
+
+        // Populate diagonal corner neighbor (-1, -1, -1) at local (15, 15, 15) -> snapshot (-1, -1, -1)
+        PalettedContainer<BlockState> liveNegCorner = new PalettedContainer<>(air, strategy);
+        liveNegCorner.set(15, 15, 15, diamond);
+
+        // Populate opposite diagonal corner (+1, +1, +1) at local (0, 0, 0) -> snapshot (16, 16, 16)
+        PalettedContainer<BlockState> livePosCorner = new PalettedContainer<>(air, strategy);
+        livePosCorner.set(0, 0, 0, gold);
+
+        // Populate edge neighbor (+1, 0, -1) at local (0, 7, 15) -> snapshot (16, 7, -1)
+        PalettedContainer<BlockState> liveEdge = new PalettedContainer<>(air, strategy);
+        liveEdge.set(0, 7, 15, oakLog);
+
+        PalettedContainer<BlockState>[] copiedStates = new PalettedContainer[27];
+        copiedStates[CowSectionSnapshot.neighborIndex(0, 0, 0)] = liveCenter.copy();
+        copiedStates[CowSectionSnapshot.neighborIndex(-1, -1, -1)] = liveNegCorner.copy();
+        copiedStates[CowSectionSnapshot.neighborIndex(1, 1, 1)] = livePosCorner.copy();
+        copiedStates[CowSectionSnapshot.neighborIndex(1, 0, -1)] = liveEdge.copy();
+
+        DataLayer liveSky = new DataLayer(0);
+        liveSky.set(0, 0, 0, 14);
+        DataLayer liveBlock = new DataLayer(0);
+        liveBlock.set(0, 0, 0, 9);
+
+        DataLayer[] skyLayers = new DataLayer[27];
+        DataLayer[] blockLayers = new DataLayer[27];
+        skyLayers[CowSectionSnapshot.neighborIndex(0, 0, 0)] = liveSky.copy();
+        blockLayers[CowSectionSnapshot.neighborIndex(0, 0, 0)] = liveBlock.copy();
+
+        PalettedContainerRO<Holder<Biome>>[] biomeLayers = new PalettedContainerRO[27];
+
+        CowSectionSnapshot snapshot = CowSectionSnapshot.fromContainers(
+                2, 4, -3, -64, 384, 5L, 11L, false, copiedStates, biomeLayers, skyLayers, blockLayers);
+
+        // Mutate live source containers AFTER copy -> snapshot must remain 100% immune (true COW)!
+        liveCenter.set(0, 0, 0, air);
+        liveNegCorner.set(15, 15, 15, air);
+        liveSky.set(0, 0, 0, 0);
+        liveBlock.set(0, 0, 0, 0);
+
+        int baseX = 2 * 16;
+        int baseY = 4 * 16;
+        int baseZ = -3 * 16;
+        assertEquals(stone, snapshot.getBlockState(new BlockPos(baseX, baseY, baseZ)));
+        assertEquals(oakLog, snapshot.getBlockState(new BlockPos(baseX + 15, baseY + 15, baseZ + 15)));
+        assertEquals(diamond, snapshot.getBlockState(new BlockPos(baseX - 1, baseY - 1, baseZ - 1)),
+                "(-1,-1,-1) diagonal corner must be preserved lock-free for P3.5 Continuity CTM");
+        assertEquals(gold, snapshot.getBlockState(new BlockPos(baseX + 16, baseY + 16, baseZ + 16)),
+                "(16,16,16) diagonal corner must be preserved lock-free for P3.5 Continuity CTM");
+        assertEquals(oakLog, snapshot.getBlockState(new BlockPos(baseX + 16, baseY + 7, baseZ - 1)),
+                "(16,7,-1) edge neighbor must be preserved");
+        assertEquals(14, snapshot.getBrightness(LightLayer.SKY, new BlockPos(baseX, baseY, baseZ)));
+        assertEquals(9, snapshot.getBrightness(LightLayer.BLOCK, new BlockPos(baseX, baseY, baseZ)));
+        assertEquals((14 << 4) | 9, snapshot.samplePackedLightLocal(0, 0, 0));
+
+        // Materialize pure-Java 18x18x18 core DTO and verify corners & light match 1:1.
+        VoxelSectionSnapshot core = snapshot.toCoreSnapshot();
+        assertEquals(Block.BLOCK_STATE_REGISTRY.getId(stone), core.blockStateId(0, 0, 0));
+        assertEquals(Block.BLOCK_STATE_REGISTRY.getId(diamond), core.blockStateId(-1, -1, -1));
+        assertEquals(Block.BLOCK_STATE_REGISTRY.getId(gold), core.blockStateId(16, 16, 16));
+        assertEquals(Block.BLOCK_STATE_REGISTRY.getId(oakLog), core.blockStateId(16, 7, -1));
+        assertEquals(14, core.skyLight(0, 0, 0));
+        assertEquals(9, core.blockLight(0, 0, 0));
+    }
+
+    @Test
+    void blockDirtyOnCornerBoundaryDirtiesAllEightAdjacentSectionsForHaloCoherence() {
+        CowSectionStreamDriver driver = new CowSectionStreamDriver();
+        // Block (0, 0, 0) lies at local (0, 0, 0) of section (0, 0, 0) -> touches 8 sections [-1..0]^3!
+        driver.onBlockDirty(new BlockPos(0, 0, 0));
+        assertEquals(8, driver.scheduler().residency().dirtyCount(),
+                "Corner-boundary edit must mark all 8 touching sections dirty for 18^3 halo CTM/AO");
+        assertEquals(ChunkResidencyTable.STATE_DIRTY,
+                driver.scheduler().residency().stateOf(ChunkResidencyTable.packSectionPos(-1, -1, -1)));
+
+        driver.onWorldReset();
+        // Interior block (8, 8, 8) touches only its own section (0, 0, 0).
+        driver.onBlockDirty(new BlockPos(8, 8, 8));
+        assertEquals(1, driver.scheduler().residency().dirtyCount());
+    }
+
+    @Test
+    void sectionCompilerMixinStripsParasiticExtractionWhilePreservingCirSuppression() throws Exception {
+        // Verify SectionCompileHooks physically removed parasitic installCompileHook & SectionCompileListener.
+        for (var m : SectionCompileHooks.class.getDeclaredMethods()) {
+            assertFalse("installCompileHook".equals(m.getName()),
+                    "Parasitic installCompileHook must be removed from SectionCompileHooks");
+        }
+        String mixinSrc = Files.readString(Path.of(
+                "src/client/java/dev/voxelc/adapter/mixin/SectionCompilerMixin.java"));
+        assertTrue(mixinSrc.contains("cancellable = true"),
+                "SectionCompilerMixin must preserve cancellable cir hook");
+
+        try (VoxelCClientRuntime rt = VoxelCClientRuntime.createForTesting(
+                ConfigTable.defaults(),
+                TestHostPorts.fakeGraphicsPort(true, true, 0x100L, 0x200L),
+                StubShaderCompilerBackend::new,
+                System::nanoTime)) {
+            ClientFrameLifecycleBridge.bind(rt);
+            SectionPos pos = SectionPos.of(1, 2, 3);
+
+            // 1. Short-circuit active (SHADED takeover): cir receives lightweight results, 0 parasitic jobs queued!
+            rt.sectionCompileHooks().setVanillaCompileShortCircuited(true);
+            CallbackInfoReturnable<SectionCompiler.Results> cirActive =
+                    new CallbackInfoReturnable<>("compile", true);
+            ClientFrameLifecycleBridge.onSectionCompile(pos, null, cirActive);
+            assertTrue(cirActive.isCancelled(), "cir must cancel Vanilla compile when short-circuit is active");
+            assertNotNull(cirActive.getReturnValue(), "cir must supply lightweight Results");
+            assertEquals(0, rt.terrainCoordinator().queuedCount(),
+                    "SectionCompilerMixin must NOT parasitically enqueue extraction jobs into TerrainCoordinator");
+
+            // 2. Short-circuit released (OFF / F10): cir is NOT cancelled, Vanilla compiles normally!
+            rt.sectionCompileHooks().setVanillaCompileShortCircuited(false);
+            CallbackInfoReturnable<SectionCompiler.Results> cirOff =
+                    new CallbackInfoReturnable<>("compile", true);
+            ClientFrameLifecycleBridge.onSectionCompile(pos, null, cirOff);
+            assertFalse(cirOff.isCancelled(), "cir must NOT cancel Vanilla compile in OFF/F10 mode");
+            assertNull(cirOff.getReturnValue());
+            assertEquals(0, rt.terrainCoordinator().queuedCount());
+        }
+    }
+}

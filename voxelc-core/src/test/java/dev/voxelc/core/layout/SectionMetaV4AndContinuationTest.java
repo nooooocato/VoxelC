@@ -4,6 +4,7 @@ import dev.voxelc.core.arena.ArenaPoolBackend;
 import dev.voxelc.core.arena.ArenaPoolId;
 import dev.voxelc.core.arena.SectionUploadPayload;
 import dev.voxelc.core.arena.VmaRegionArena;
+import dev.voxelc.core.visibility.CameraView;
 import dev.voxelc.core.visibility.SectionVisibilityBuilder;
 import dev.voxelc.core.visibility.SectionVisibilityTraverser;
 import java.nio.ByteBuffer;
@@ -205,7 +206,7 @@ final class SectionMetaV4AndContinuationTest {
         }
         SectionVisibilityTraverser traverser = new SectionVisibilityTraverser();
         int[] outSlots = new int[16];
-        int emitted = traverser.traverse(arena, openFrustum, 32.0, 64.0, -48.0, 8, 16, outSlots);
+        int emitted = traverser.traverse(arena, CameraView.of(32.0, 64.0, -48.0, openFrustum, 8, 16), outSlots);
         assertEquals(3, emitted);
         assertEquals(primarySlot, outSlots[0]);
         assertEquals(contSlots[0], outSlots[1]);
@@ -232,7 +233,7 @@ final class SectionMetaV4AndContinuationTest {
         assertEquals(0, SectionMetaLayout.unpackGeoModifyFrame16(shrunkMeta.packedModifyStamps()),
                 "worldFrame16 wraparound to 0 must be preserved without falling back to frameIndex");
         int emittedAfterShrink = traverser.traverse(
-                arena, openFrustum, 32.0, 64.0, -48.0, 8, 16, outSlots, null, true);
+                arena, CameraView.of(32.0, 64.0, -48.0, openFrustum, 8, 16, true, false), outSlots);
         assertEquals(1, emittedAfterShrink, "emitFrustumBatch must emit only Slice 0 after shrink re-upload");
         assertEquals(primarySlot, outSlots[0]);
 

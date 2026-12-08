@@ -1,17 +1,12 @@
 package dev.voxelc.adapter.world;
 
-import dev.voxelc.core.VoxelCCore;
-import dev.voxelc.core.material.MacroMaskRegistry;
 import it.unimi.dsi.fastutil.longs.LongIterator;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.locks.StampedLock;
 import java.util.function.LongConsumer;
-import net.minecraft.client.Minecraft;
-import net.minecraft.client.renderer.block.BlockModelLighter;
 import net.minecraft.client.renderer.chunk.RenderSectionRegion;
 import net.minecraft.client.renderer.chunk.SectionCompiler;
 import net.minecraft.client.renderer.chunk.VisGraph;
@@ -19,24 +14,20 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.core.SectionPos;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
-import org.slf4j.LoggerFactory;
 
 /**
- * Instance-scoped bridge for {@link dev.voxelc.adapter.mixin.SectionCompilerMixin}, owned by
- * {@code VoxelCClientRuntime} with lock-free atomic tracked-Y bounds and optimistic read lookups.
+ * Instance-scoped Vanilla {@link SectionCompiler} short-circuit controller for
+ * {@link dev.voxelc.adapter.mixin.SectionCompilerMixin}, owned by {@code VoxelCClientRuntime}
+ * ({@code FR-4}).
+ *
+ * <p>Parasitic {@link RenderSectionRegion} extraction into VoxelC's mesher is removed; world
+ * streaming is driven strictly by {@link dev.voxelc.core.streaming.WorldStreamingScheduler} +
+ * main-thread COW {@link CowSectionSnapshot}. This controller solely suppresses duplicate Vanilla
+ * CPU/VBO meshing via {@code cir.setReturnValue(...)} during active VoxelC takeover and tracks
+ * short-circuited sections for paced Vanilla rebuild upon {@code F8 -> OFF} or {@code F10} Diff View.
  */
 public final class SectionCompileHooks {
 
-    /**
-     * Listener invoked when Minecraft compiles a 16x16x16 terrain section so {@link TerrainCoordinator}
-     * can extract and mesh the section asynchronously.
-     */
-    @FunctionalInterface
-    public interface SectionCompileListener {
-        void onSectionCompile(SectionPos sectionPos, RenderSectionRegion region);
-    }
-
-    private volatile SectionCompileListener compileListener;
     private volatile boolean vanillaCompileShortCircuited;
     private final StampedLock knownNonEmptyLock = new StampedLock();
     private final LongOpenHashSet knownNonEmptySections = new LongOpenHashSet(4096);
@@ -47,24 +38,13 @@ public final class SectionCompileHooks {
     public SectionCompileHooks() {
     }
 
-    /** Registers the active {@link SectionCompileListener}. */
-    public void setCompileListener(SectionCompileListener listener) {
-        this.compileListener = listener;
-    }
-
-    /** Returns the currently registered {@link SectionCompileListener}, if any. */
-    public SectionCompileListener compileListener() {
-        return compileListener;
-    }
-
-    /** Dispatches a section compilation notification to the registered listener, if present. */
-    public void onSectionCompile(SectionPos sectionPos, RenderSectionRegion region) {
+    /**
+     * Records that Vanilla ran a full {@link SectionCompiler#compile} while short-circuiting was
+     * disabled ({@code OFF} or {@code F10}), clearing any pending paced rebuild entry.
+     */
+    public void onVanillaSectionCompiled(SectionPos sectionPos) {
         if (sectionPos != null && !vanillaCompileShortCircuited) {
             shortCircuitedSections.remove(sectionPos.asLong());
-        }
-        SectionCompileListener listener = compileListener;
-        if (listener != null && sectionPos != null && region != null) {
-            listener.onSectionCompile(sectionPos, region);
         }
     }
 
@@ -120,10 +100,7 @@ public final class SectionCompileHooks {
         return maxTrackedSecY.get();
     }
 
-    /**
-     * Returns whether a section was observed to contain at least one non-air block, allowing
-     * {@code VanillaVisibilityBridge} to recover it if evicted or missed.
-     */
+    /** Returns whether a section was observed to contain at least one non-air block. */
     public boolean isSectionKnownNonEmpty(long sectionNode) {
         long stamp = knownNonEmptyLock.tryOptimisticRead();
         if (stamp != 0L) {
@@ -226,7 +203,8 @@ public final class SectionCompileHooks {
 
     /**
      * Produces a lightweight {@link SectionCompiler.Results} when vanilla block/fluid meshing is
-     * short-circuited during VoxelC takeover.
+     * short-circuited during VoxelC takeover, retaining only {@link BlockEntity} references and
+     * {@link VisGraph} without retaining {@code region} anywhere.
      */
     public SectionCompiler.Results compileLightweightResults(
             SectionPos sectionPos,
@@ -259,48 +237,5 @@ public final class SectionCompileHooks {
         }
         results.visibilitySet = visGraph.resolve();
         return results;
-    }
-
-    /** Installs the live {@link SectionCompiler} compile listener routing into {@link TerrainCoordinator}. */
-    public static void installCompileHook(
-            TerrainCoordinator terrainCoordinator,
-            SectionCompileHooks compileHooks,
-            MacroMaskRegistry cutoutAlphaMaskRegistry,
-            ResourcePackAssetContext assetContext) {
-        java.util.Objects.requireNonNull(assetContext, "assetContext");
-        final AtomicBoolean loggedFirst = new AtomicBoolean(false);
-        compileHooks.setCompileListener((sectionPos, region) -> {
-            if (loggedFirst.compareAndSet(false, true)) {
-                LoggerFactory.getLogger(VoxelCCore.modId())
-                        .info("VoxelC received first section compile hook at ({}, {}, {}).",
-                                sectionPos.x(), sectionPos.y(), sectionPos.z());
-            }
-            int sx = sectionPos.x();
-            int sy = sectionPos.y();
-            int sz = sectionPos.z();
-            long compileStartNanos = net.minecraft.util.Util.getNanos();
-            boolean onRenderThread = false;
-            try {
-                Minecraft mc = Minecraft.getInstance();
-                onRenderThread = mc != null && mc.isSameThread();
-            } catch (Throwable _) {
-            }
-            java.util.function.Supplier<SubchunkExtractor.ExtractedSection> extractor = () -> {
-                BlockModelLighter.enableCaching();
-                try {
-                    MinecraftSubchunkSource source =
-                            new MinecraftSubchunkSource(sectionPos, region, assetContext, cutoutAlphaMaskRegistry);
-                    return SubchunkExtractor.extract(source, source.biomePalette());
-                } finally {
-                    BlockModelLighter.clearCache();
-                }
-            };
-            if (onRenderThread) {
-                terrainCoordinator.enqueueSectionSync(sx, sy, sz, compileStartNanos, extractor);
-            } else {
-                boolean highPriority = terrainCoordinator.isWithinCameraRadius(sx, sy, sz, 2);
-                terrainCoordinator.enqueueSection(sx, sy, sz, highPriority, compileStartNanos, extractor);
-            }
-        });
     }
 }

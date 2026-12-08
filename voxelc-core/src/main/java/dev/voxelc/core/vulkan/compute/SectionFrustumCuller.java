@@ -75,9 +75,18 @@ public final class SectionFrustumCuller {
      * frustum planes in single-precision float.
      */
     public static boolean intersectsRelativeBox(float[] frustumPlanes, float minX, float minY, float minZ) {
-        float maxX = minX + 16.0f;
-        float maxY = minY + 16.0f;
-        float maxZ = minZ + 16.0f;
+        return intersectsRelativeBox(frustumPlanes, minX, minY, minZ, 16.0f);
+    }
+
+    /**
+     * Evaluates a single camera-relative cubic AABB {@code [min, min + extent]} (e.g. {@code 16 << lod}
+     * for Clipmap LOD sections) against the 6 frustum planes in single-precision float.
+     */
+    public static boolean intersectsRelativeBox(
+            float[] frustumPlanes, float minX, float minY, float minZ, float extent) {
+        float maxX = minX + extent;
+        float maxY = minY + extent;
+        float maxZ = minZ + extent;
         for (int i = 0; i < 6; i++) {
             int base = i << 2;
             float nx = frustumPlanes[base];

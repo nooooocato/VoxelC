@@ -271,6 +271,14 @@ final class ArenaResidentTracker {
         return s != null ? s.key().sz() : 0;
     }
 
+    int sectionLod(int slot) {
+        if (slot < 0 || slot >= slotToMeta.length) {
+            return 0;
+        }
+        SectionMetaLayout.SectionMeta meta = slotToMeta[slot];
+        return meta != null ? SectionMetaLayout.unpackLod(meta.lodAndFlags()) : 0;
+    }
+
     long collectEvictionCandidates(
             ToIntFunction<VmaRegionArena.ResidentSection> contributionFn,
             VmaRegionArena.SectionKey protectedKey,

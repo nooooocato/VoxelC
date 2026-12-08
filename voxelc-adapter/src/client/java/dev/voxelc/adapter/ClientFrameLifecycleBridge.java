@@ -13,7 +13,10 @@ import net.minecraft.client.renderer.feature.QuadParticleFeatureRenderer;
 import net.minecraft.client.renderer.rendertype.RenderType;
 import net.minecraft.client.renderer.state.level.CameraRenderState;
 import net.minecraft.client.renderer.state.level.LevelRenderState;
+import net.minecraft.client.multiplayer.ClientLevel;
+import net.minecraft.core.BlockPos;
 import net.minecraft.core.SectionPos;
+import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.chunk.LevelChunk;
 import org.joml.Matrix4f;
 import org.joml.Vector4f;
@@ -157,11 +160,51 @@ public final class ClientFrameLifecycleBridge {
         return rt != null && rt.isVanillaTerrainRenderSuppressed();
     }
 
+    /** Notifies VoxelC's streaming scheduler when a chunk column finishes loading on the client. */
+    public static void onChunkLoaded(ClientLevel level, ChunkPos chunkPos) {
+        VoxelCClientRuntime rt = activeRuntime;
+        if (rt != null && chunkPos != null) {
+            rt.onChunkLoaded(level, chunkPos.x(), chunkPos.z());
+        }
+    }
+
     /** Evicts unloaded chunk column entries from VoxelC's mesher queues and GPU arena. */
     public static void onChunkUnload(LevelChunk chunk) {
         VoxelCClientRuntime rt = activeRuntime;
         if (rt != null && chunk != null) {
             rt.onChunkUnload(chunk.getPos().x(), chunk.getPos().z());
+        }
+    }
+
+    /** Marks the section (and boundary neighbors) containing an edited block dirty for COW streaming. */
+    public static void onBlockDirty(BlockPos pos) {
+        VoxelCClientRuntime rt = activeRuntime;
+        if (rt != null && pos != null) {
+            rt.onBlockDirty(pos);
+        }
+    }
+
+    /** Marks a section and its 26 neighbors dirty for COW streaming. */
+    public static void onSectionDirtyWithNeighbors(int sx, int sy, int sz) {
+        VoxelCClientRuntime rt = activeRuntime;
+        if (rt != null) {
+            rt.onSectionDirtyWithNeighbors(sx, sy, sz);
+        }
+    }
+
+    /** Marks an inclusive 3D section range dirty for COW streaming. */
+    public static void onSectionRangeDirty(int minX, int minY, int minZ, int maxX, int maxY, int maxZ) {
+        VoxelCClientRuntime rt = activeRuntime;
+        if (rt != null) {
+            rt.onSectionRangeDirty(minX, minY, minZ, maxX, maxY, maxZ);
+        }
+    }
+
+    /** Marks a section light-dirty when client light propagation completes. */
+    public static void onLightUpdate(SectionPos pos) {
+        VoxelCClientRuntime rt = activeRuntime;
+        if (rt != null && pos != null) {
+            rt.onLightUpdate(pos.x(), pos.y(), pos.z());
         }
     }
 
@@ -230,7 +273,10 @@ public final class ClientFrameLifecycleBridge {
         }
     }
 
-    /** Enqueues a Vanilla section compile into VoxelC and optionally short-circuits Vanilla mesh output. */
+    /**
+     * Short-circuits Vanilla {@link SectionCompiler#compile} when VoxelC takeover is active;
+     * parasitic {@code region} extraction is removed ({@code FR-4}).
+     */
     public static void onSectionCompile(
             SectionPos sectionPos,
             RenderSectionRegion region,
@@ -240,9 +286,10 @@ public final class ClientFrameLifecycleBridge {
         if (rt == null) {
             return;
         }
-        rt.onSectionCompile(sectionPos, region);
         if (rt.isVanillaCompileShortCircuited()) {
             cir.setReturnValue(rt.compileLightweightResults(sectionPos, region));
+        } else {
+            rt.onVanillaSectionCompiled(sectionPos);
         }
     }
 

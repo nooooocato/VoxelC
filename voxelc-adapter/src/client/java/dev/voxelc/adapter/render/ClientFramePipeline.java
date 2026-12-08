@@ -14,6 +14,7 @@ import dev.voxelc.adapter.dynamic.DynamicFrameCaptureSession;
 import dev.voxelc.adapter.dynamic.Stream2ConsumerPool;
 import dev.voxelc.adapter.hud.CompactF3HudFormatter;
 import dev.voxelc.adapter.texture.TierATextureCoordinator;
+import dev.voxelc.adapter.world.CowSectionStreamDriver;
 import dev.voxelc.adapter.world.ResourcePackAssetContext;
 import dev.voxelc.adapter.world.SectionCompileHooks;
 import dev.voxelc.adapter.world.TerrainCoordinator;
@@ -90,6 +91,8 @@ public final class ClientFramePipeline implements AutoCloseable {
     private final LongSupplier nanoTimeSupplier;
     private final Supplier<HostGraphicsPort.SamplerImageHandles> blockAtlasSupplier;
     private final FrameContext frameContext = new FrameContext();
+    private final CowSectionStreamDriver streamDriver = new CowSectionStreamDriver();
+    private final float[] clipmapRingRadiiScratch = new float[6];
     private final long startNanos;
 
     private volatile CapabilityEvaluator.CapabilityDecision lastCapabilityDecision;
@@ -185,9 +188,6 @@ public final class ClientFramePipeline implements AutoCloseable {
         this.blockAtlasSupplier = Objects.requireNonNull(blockAtlasSupplier, "blockAtlasSupplier");
         this.startNanos = nanoTimeSupplier.getAsLong();
         this.gpuSession.setPipelineSwapObserver(this.shaderManager::notifyGpuPipelineSwapped);
-        SectionCompileHooks.installCompileHook(
-                this.terrainCoordinator, this.sectionCompileHooks,
-                this.gpuSession.registrySync().macroMaskRegistry(), this.assetContext);
     }
 
     /** Creates an on-disk shader compiler factory and cache for production live startup. */
@@ -205,6 +205,9 @@ public final class ClientFramePipeline implements AutoCloseable {
 
     /** Returns the reusable per-frame {@link FrameContext}. */
     public FrameContext frameContext() { return frameContext; }
+
+    /** Returns the authoritative COW world streaming driver. */
+    public CowSectionStreamDriver streamDriver() { return streamDriver; }
 
     /** Returns the live {@link GpuRenderSession}. */
     public GpuRenderSession gpuSession() { return gpuSession; }
@@ -372,13 +375,33 @@ public final class ClientFramePipeline implements AutoCloseable {
 
         gpuSession.beginTransferFrame();
 
-        if (activeMode.isEnabled() && gpuSession.isArenaReady()) {
+        if (activeMode.isEnabled()) {
             updateCoordinatorCameraState(camFrame);
-            boolean uploaded = gpuSession.drainAndUploadSections(terrainCoordinator, currentUploadBudget(), frameContext);
-            frameContext.markSectionsUploaded(uploaded);
-            frameContext.markSectionsDrained();
-            residentSections = gpuSession.residentSections();
-            allocatedQuadSlots = gpuSession.allocatedQuadSlots();
+            Minecraft mc = safeMinecraft();
+            if (mc != null && mc.level != null && camFrame != null) {
+                double dtSec = Double.isFinite(lastFrameIntervalMs) && lastFrameIntervalMs > 0.0
+                        ? (lastFrameIntervalMs * 0.001) : (1.0 / 60.0);
+                float absProjM11 = dev.voxelc.core.lod.LodParameterSolver.absProjM11FromFocalGain(
+                        camFrame.lodFocalGain());
+                dev.voxelc.core.lod.LodParameterSolver.solveClipmapRingRadiiBlocks(
+                        controller.config(),
+                        Math.max(1, viewportHeight),
+                        absProjM11,
+                        clipmapRingRadiiScratch);
+                streamDriver.pumpMainThreadSnapshots(
+                        mc.level, camFrame.camPosX(), camFrame.camPosY(), camFrame.camPosZ(), dtSec,
+                        controller.config().getInt(ConfigKey.MAX_FRUSTUM_DISTANCE),
+                        clipmapRingRadiiScratch, terrainCoordinator,
+                        gpuSession.registrySync().macroMaskRegistry(), assetContext,
+                        CowSectionStreamDriver.DEFAULT_MAX_SNAPSHOTS_PER_FRAME);
+            }
+            if (gpuSession.isArenaReady()) {
+                boolean uploaded = gpuSession.drainAndUploadSections(terrainCoordinator, currentUploadBudget(), frameContext);
+                frameContext.markSectionsUploaded(uploaded);
+                frameContext.markSectionsDrained();
+                residentSections = gpuSession.residentSections();
+                allocatedQuadSlots = gpuSession.allocatedQuadSlots();
+            }
         }
 
         boolean modeEnabled = activeMode.isEnabled();
@@ -584,8 +607,7 @@ public final class ClientFramePipeline implements AutoCloseable {
                         ? preparedFrame::executeSolid
                         : null;
         gpuSession.executeWorldFrame(
-                vkCmd, mc, mainTarget, controller.config(), frameContext,
-                terrainCoordinator::isSectionTracked, vanillaSolidPrepassDrawer);
+                vkCmd, mc, mainTarget, controller.config(), frameContext, vanillaSolidPrepassDrawer);
         residentSections = gpuSession.residentSections();
         allocatedQuadSlots = gpuSession.allocatedQuadSlots();
 
@@ -864,6 +886,7 @@ public final class ClientFramePipeline implements AutoCloseable {
 
     /** Evicts GPU arena and compile-hook tracking for an unloaded chunk column. */
     public void onChunkColumnEvicted(int chunkX, int chunkZ) {
+        streamDriver.onChunkUnload(chunkX, chunkZ);
         gpuSession.evictChunkColumn(chunkX, chunkZ);
         sectionCompileHooks.onChunkColumnUnload(chunkX, chunkZ);
         residentSections = gpuSession.residentSections();
@@ -875,6 +898,7 @@ public final class ClientFramePipeline implements AutoCloseable {
      * world unload (invoked by {@code ClientLifecycleBus} after Participant #1 advances epoch).
      */
     public void resetGpuAndVisibility(boolean worldUnloaded) {
+        streamDriver.onWorldReset();
         gpuSession.resetWorld();
         sectionCompileHooks.clearKnownNonEmptySections();
         residentSections = 0;
@@ -1062,7 +1086,6 @@ public final class ClientFramePipeline implements AutoCloseable {
             sectionCompileHooks.setVanillaCompileShortCircuited(false);
             sectionCompileHooks.clearKnownNonEmptySections();
             dynamicCaptureSession.reset();
-            sectionCompileHooks.setCompileListener(null);
             frameContext.resetWorld();
             gpuSession.close();
             shaderManager.close();

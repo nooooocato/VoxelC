@@ -203,8 +203,9 @@ final class WiringVerificationTest {
     }
 
     @Test
-    void liveRendererRegistersSectionCompileListenerOnInitAndClearsOnClose() throws Exception {
+    void liveRendererWiresCowSectionStreamDriverOnInitAndResetsShortCircuitOnClose() throws Exception {
         SectionCompileHooks compileHooks = new SectionCompileHooks();
+        compileHooks.setVanillaCompileShortCircuited(true);
         ConfigTable config = ConfigTable.defaults();
         VoxelCControlController controller = new VoxelCControlController(config, NOOP_HOOKS);
         try (ClientFramePipeline renderer = new ClientFramePipeline(
@@ -216,11 +217,13 @@ final class WiringVerificationTest {
                 compileHooks,
                 StubShaderCompilerBackend::new,
                 System::nanoTime)) {
-            assertNotNull(compileHooks.compileListener(),
-                    "ClientFramePipeline must register a SectionCompileListener on construction");
+            assertNotNull(renderer.streamDriver(),
+                    "ClientFramePipeline must own an authoritative CowSectionStreamDriver on construction");
+            assertNotNull(renderer.streamDriver().scheduler(),
+                    "CowSectionStreamDriver must expose its WorldStreamingScheduler");
         }
-        assertNull(compileHooks.compileListener(),
-                "ClientFramePipeline.close() must clear the registered SectionCompileListener");
+        assertFalse(compileHooks.isVanillaCompileShortCircuited(),
+                "ClientFramePipeline.close() must release Vanilla compile short-circuiting");
     }
 
     @Test

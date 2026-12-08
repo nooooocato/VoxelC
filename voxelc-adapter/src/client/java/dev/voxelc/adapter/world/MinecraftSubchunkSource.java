@@ -16,10 +16,10 @@ import java.util.List;
 import java.util.Objects;
 import java.util.Set;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.renderer.block.BlockAndTintGetter;
 import net.minecraft.client.renderer.block.BlockStateModelSet;
 import net.minecraft.client.renderer.block.dispatch.BlockStateModel;
 import net.minecraft.client.renderer.block.dispatch.BlockStateModelPart;
-import net.minecraft.client.renderer.chunk.RenderSectionRegion;
 import net.minecraft.client.resources.model.geometry.BakedQuad;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
@@ -28,18 +28,17 @@ import net.minecraft.util.RandomSource;
 import net.minecraft.world.level.LightLayer;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.state.BlockState;
-import net.minecraft.world.level.lighting.LevelLightEngine;
 import net.minecraft.world.level.material.FluidState;
 import net.minecraft.world.phys.Vec3;
 
 /**
- * Adapts Minecraft 26.3's immutable {@link RenderSectionRegion} snapshot into
+ * Adapts an immutable {@link BlockAndTintGetter} (such as {@link CowSectionSnapshot}) into
  * {@link SubchunkExtractor.SubchunkSource} for background section extraction.
  */
 public final class MinecraftSubchunkSource implements SubchunkExtractor.SubchunkSource {
 
     private final SectionPos sectionPos;
-    private final RenderSectionRegion region;
+    private final BlockAndTintGetter region;
     private final ResourcePackAssetContext assetContext;
     private final BlockProfileRegistry blockProfiles;
     private final BlockStateDescriptorTable blockDescriptors;
@@ -80,7 +79,7 @@ public final class MinecraftSubchunkSource implements SubchunkExtractor.Subchunk
      */
     public MinecraftSubchunkSource(
             SectionPos sectionPos,
-            RenderSectionRegion region,
+            BlockAndTintGetter region,
             ResourcePackAssetContext assetContext,
             MacroMaskRegistry cutoutAlphaMaskRegistry
     ) {
@@ -208,13 +207,15 @@ public final class MinecraftSubchunkSource implements SubchunkExtractor.Subchunk
 
     @Override
     public int samplePackedLight(int x, int y, int z) {
+        if (region instanceof CowSectionSnapshot cow) {
+            return cow.samplePackedLightLocal(x, y, z);
+        }
         mutablePos.set(
                 sectionPos.minBlockX() + x,
                 sectionPos.minBlockY() + y,
                 sectionPos.minBlockZ() + z);
-        LevelLightEngine lightEngine = region.getLightEngine();
-        int sky = lightEngine.getLayerListener(LightLayer.SKY).getLightValue(mutablePos) & 0xF;
-        int block = lightEngine.getLayerListener(LightLayer.BLOCK).getLightValue(mutablePos) & 0xF;
+        int sky = region.getBrightness(LightLayer.SKY, mutablePos) & 0xF;
+        int block = region.getBrightness(LightLayer.BLOCK, mutablePos) & 0xF;
         return (sky << 4) | block;
     }
 

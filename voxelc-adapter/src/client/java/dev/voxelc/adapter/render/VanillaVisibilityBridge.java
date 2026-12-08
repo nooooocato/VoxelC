@@ -1,69 +1,43 @@
 package dev.voxelc.adapter.render;
 
-import dev.voxelc.api.DebugViewMode;
 import dev.voxelc.adapter.world.SectionCompileHooks;
+import dev.voxelc.api.DebugViewMode;
 import dev.voxelc.core.arena.VmaRegionArena;
+import dev.voxelc.core.visibility.CameraView;
 import dev.voxelc.core.visibility.SectionVisibilityTraverser;
 import dev.voxelc.core.vulkan.compute.SectionFrustumCuller;
-import it.unimi.dsi.fastutil.longs.Long2LongOpenHashMap;
-import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import java.util.Arrays;
 import java.util.Objects;
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.renderer.chunk.SectionMesh;
-import net.minecraft.client.renderer.chunk.SectionRenderDispatcher;
 import net.minecraft.core.SectionPos;
 
 /**
- * Primary-camera native visibility dispatcher backed by {@link SectionVisibilityTraverser}
- * (zero-allocation synchronous CPU BFS with 15-bit cave culling and far/LOD frustum bypass, FR-4.3),
- * plus pre-takeover readiness coverage and vanilla compile short-circuit helpers.
+ * Primary-camera native visibility dispatcher backed by stateless {@link CameraView} and
+ * {@link SectionVisibilityTraverser} ({@code FR-4}), supporting automatic masking of
+ * {@code LOD >= 1} Clipmap rings during {@code F10} Diff View and vanilla compile short-circuit
+ * transitions.
  */
 final class VanillaVisibilityBridge {
 
-    static final int MAX_RECOVERY_PER_FRAME = 12;
     static final int MAX_VANILLA_REDRAW_PER_FRAME = 64;
-    static final long RECOVERY_COOLDOWN_FRAMES = 60L;
-    private static final int MAX_COOLDOWN_ENTRIES = 4096;
 
-    @FunctionalInterface
-    interface SectionCoordPredicate {
-        boolean test(int sx, int sy, int sz);
-    }
-
-    @FunctionalInterface
-    interface SectionRecoveryAction {
-        void recover(int sx, int sy, int sz);
-    }
-
-    private final SectionCompileHooks sectionCompileHooks;
     private final SectionVisibilityTraverser traverser = new SectionVisibilityTraverser();
     private final float[] lastCleanFrustumPlanes = new float[SectionFrustumCuller.FRUSTUM_PLANE_FLOATS];
-    private final Long2LongOpenHashMap recoveryCooldownByNode = createCooldownMap();
     private double lastCleanCamX = Double.NaN;
     private double lastCleanCamY = Double.NaN;
     private double lastCleanCamZ = Double.NaN;
     private int lastCleanMaxDist = -1;
     private long lastCleanArenaVersion = -1L;
     private boolean lastCleanBypassCaveCulling;
+    private boolean lastCleanMaskFarLodRings;
     private int lastDispatchedCount = -1;
     private boolean lastDispatchWasClean;
-    private boolean lastTraversalCappedRecovery;
-    private long lastRecoveryFrame = Long.MIN_VALUE;
     private boolean nativeVisibilityEnabled = true;
 
     VanillaVisibilityBridge() {
-        this(new SectionCompileHooks());
     }
 
-    VanillaVisibilityBridge(SectionCompileHooks sectionCompileHooks) {
-        this.sectionCompileHooks = Objects.requireNonNull(sectionCompileHooks, "sectionCompileHooks");
-    }
-
-    private static Long2LongOpenHashMap createCooldownMap() {
-        Long2LongOpenHashMap map = new Long2LongOpenHashMap(256);
-        map.defaultReturnValue(Long.MIN_VALUE);
-        return map;
+    VanillaVisibilityBridge(SectionCompileHooks ignored) {
     }
 
     boolean isNativeVisibilityEnabled() {
@@ -82,16 +56,12 @@ final class VanillaVisibilityBridge {
         lastCleanMaxDist = -1;
         lastCleanArenaVersion = -1L;
         lastCleanBypassCaveCulling = false;
+        lastCleanMaskFarLodRings = false;
         lastDispatchedCount = -1;
         lastDispatchWasClean = false;
-        lastTraversalCappedRecovery = false;
-        lastRecoveryFrame = Long.MIN_VALUE;
-        recoveryCooldownByNode.clear();
     }
 
-    /**
-     * Resolves effective {@code hiZParams.x} mode respecting {@code config.twoPhaseHiZEnabled()}.
-     */
+    /** Resolves effective {@code hiZParams.x} mode respecting {@code config.twoPhaseHiZEnabled()}. */
     static int resolveEffectiveHiZMode(boolean twoPhaseHiZEnabled, boolean hiZPyramidPrimed) {
         return (twoPhaseHiZEnabled && hiZPyramidPrimed) ? 1 : 0;
     }
@@ -105,12 +75,12 @@ final class VanillaVisibilityBridge {
     }
 
     /**
-     * Runs synchronous front-to-back CPU BFS via {@link SectionVisibilityTraverser} on the exact
-     * current-frame camera and frustum (zero {@code LevelRenderer.visibleSections()} allow-list,
-     * zero dirty-recovery loop).
+     * Runs synchronous front-to-back CPU BFS via {@link SectionVisibilityTraverser} over a stateless
+     * {@link CameraView}, automatically masking {@code LOD >= 1} Clipmap rings when
+     * {@code maskFarLodRings} is {@code true} ({@code F10} Diff View).
      *
-     * @return dispatched slot count in {@code [0, PrimId.MAX_RESIDENT_SECTIONS]}, or {@code -1} to
-     * fall back to full-arena {@code SectionSortOrder}
+     * @return dispatched slot count in {@code [0, outSlots.length]}, or {@code -1} to fall back to
+     * full-arena {@code SectionSortOrder}
      */
     int preparePrimaryCameraDispatch(
             VmaRegionArena arena,
@@ -122,8 +92,7 @@ final class VanillaVisibilityBridge {
             int[] outSlots
     ) {
         return preparePrimaryCameraDispatch(
-                arena, maxFrustumDistance, frustumPlanes, camX, camY, camZ, outSlots,
-                0L, null, null);
+                arena, maxFrustumDistance, frustumPlanes, camX, camY, camZ, outSlots, false, false);
     }
 
     int preparePrimaryCameraDispatch(
@@ -134,27 +103,8 @@ final class VanillaVisibilityBridge {
             double camY,
             double camZ,
             int[] outSlots,
-            long frameIndex,
-            SectionCoordPredicate trackedPredicate,
-            SectionRecoveryAction recoveryAction
-    ) {
-        return preparePrimaryCameraDispatch(
-                arena, maxFrustumDistance, frustumPlanes, camX, camY, camZ, outSlots,
-                frameIndex, trackedPredicate, recoveryAction, false);
-    }
-
-    int preparePrimaryCameraDispatch(
-            VmaRegionArena arena,
-            int maxFrustumDistance,
-            float[] frustumPlanes,
-            double camX,
-            double camY,
-            double camZ,
-            int[] outSlots,
-            long frameIndex,
-            SectionCoordPredicate trackedPredicate,
-            SectionRecoveryAction recoveryAction,
-            boolean bypassCaveCulling
+            boolean bypassCaveCulling,
+            boolean maskFarLodRings
     ) {
         Objects.requireNonNull(arena, "arena");
         Objects.requireNonNull(frustumPlanes, "frustumPlanes");
@@ -163,11 +113,8 @@ final class VanillaVisibilityBridge {
             return -1;
         }
         long arenaVer = arena.mutationVersion();
-        boolean needsRecoveryFollowUp = recoveryAction != null
-                && lastTraversalCappedRecovery
-                && (frameIndex - lastRecoveryFrame) >= 2L;
-        if (!needsRecoveryFollowUp
-                && lastCleanBypassCaveCulling == bypassCaveCulling
+        if (lastCleanBypassCaveCulling == bypassCaveCulling
+                && lastCleanMaskFarLodRings == maskFarLodRings
                 && !isDispatchDirty(frustumPlanes, maxFrustumDistance, camX, camY, camZ, arenaVer)
                 && lastDispatchedCount >= 0) {
             lastDispatchWasClean = true;
@@ -175,138 +122,16 @@ final class VanillaVisibilityBridge {
         }
         lastDispatchWasClean = false;
         lastCleanBypassCaveCulling = bypassCaveCulling;
+        lastCleanMaskFarLodRings = maskFarLodRings;
 
-        if (recoveryCooldownByNode.size() > MAX_COOLDOWN_ENTRIES) {
-            recoveryCooldownByNode.clear();
-        }
-        int[] recoveredCount = {0};
-        SectionVisibilityTraverser.MissingSectionVisitor missingVisitor = (recoveryAction == null || bypassCaveCulling)
-                ? null
-                : (sx, sy, sz) -> {
-                    long node = SectionPos.asLong(sx, sy, sz);
-                    if (!sectionCompileHooks.isSectionKnownNonEmpty(node)) {
-                        return true;
-                    }
-                    if (trackedPredicate != null && trackedPredicate.test(sx, sy, sz)) {
-                        return true;
-                    }
-                    long prevFrame = recoveryCooldownByNode.get(node);
-                    if (prevFrame != Long.MIN_VALUE && (frameIndex - prevFrame) < RECOVERY_COOLDOWN_FRAMES) {
-                        return true;
-                    }
-                    recoveryCooldownByNode.put(node, frameIndex);
-                    recoveryAction.recover(sx, sy, sz);
-                    recoveredCount[0]++;
-                    return recoveredCount[0] < MAX_RECOVERY_PER_FRAME;
-                };
-
-        int bfsMaxDist = Math.min(Math.max(1, maxFrustumDistance), SectionVisibilityTraverser.MAX_BFS_DISTANCE);
-        int count = traverser.traverse(
-                arena,
-                frustumPlanes,
-                camX,
-                camY,
-                camZ,
-                bfsMaxDist,
-                Math.max(1, maxFrustumDistance),
-                outSlots,
-                missingVisitor,
-                bypassCaveCulling
-        );
-        if (bypassCaveCulling && recoveryAction != null) {
-            recoveredCount[0] = recoverMissingInBypassMode(
-                    arena, Math.max(1, maxFrustumDistance), frustumPlanes,
-                    camX, camY, camZ, frameIndex, trackedPredicate, recoveryAction);
-        }
-        lastTraversalCappedRecovery = recoveredCount[0] >= MAX_RECOVERY_PER_FRAME;
-        if (recoveredCount[0] > 0) {
-            lastRecoveryFrame = frameIndex;
-        }
+        int safeMaxDist = Math.max(1, maxFrustumDistance);
+        int bfsMaxDist = Math.min(safeMaxDist, SectionVisibilityTraverser.MAX_BFS_DISTANCE);
+        CameraView view = CameraView.of(
+                camX, camY, camZ, frustumPlanes, bfsMaxDist, safeMaxDist,
+                bypassCaveCulling, maskFarLodRings);
+        int count = traverser.traverse(arena, view, outSlots);
         markDispatchClean(frustumPlanes, maxFrustumDistance, camX, camY, camZ, arenaVer);
         lastDispatchedCount = count;
-        return count;
-    }
-
-    private final long[] bypassRecoveryNodes = new long[MAX_RECOVERY_PER_FRAME];
-    private final long[] bypassRecoveryDistSq = new long[MAX_RECOVERY_PER_FRAME];
-
-    private int recoverMissingInBypassMode(
-            VmaRegionArena arena,
-            int maxDist,
-            float[] frustumPlanes,
-            double camX,
-            double camY,
-            double camZ,
-            long frameIndex,
-            SectionCoordPredicate trackedPredicate,
-            SectionRecoveryAction recoveryAction
-    ) {
-        int camSecX = Math.floorDiv((int) Math.floor(camX), 16);
-        int camSecY = Math.floorDiv((int) Math.floor(camY), 16);
-        int camSecZ = Math.floorDiv((int) Math.floor(camZ), 16);
-        int[] selected = {0};
-        long[] worstDistSq = {Long.MIN_VALUE};
-        int[] worstIdx = {0};
-
-        sectionCompileHooks.forEachKnownNonEmpty(node -> {
-            int sx = SectionPos.x(node);
-            int sz = SectionPos.z(node);
-            int chebXz = Math.max(Math.abs(sx - camSecX), Math.abs(sz - camSecZ));
-            if (chebXz > maxDist) {
-                return;
-            }
-            int sy = SectionPos.y(node);
-            if (arena.containsSection(sx, sy, sz)) {
-                return;
-            }
-            if (trackedPredicate != null && trackedPredicate.test(sx, sy, sz)) {
-                return;
-            }
-            long prevFrame = recoveryCooldownByNode.get(node);
-            if (prevFrame != Long.MIN_VALUE && (frameIndex - prevFrame) < RECOVERY_COOLDOWN_FRAMES) {
-                return;
-            }
-            long dx = (long) sx - camSecX;
-            long dy = (long) sy - camSecY;
-            long dz = (long) sz - camSecZ;
-            long distSq = dx * dx + dy * dy + dz * dz;
-            if (selected[0] == MAX_RECOVERY_PER_FRAME && distSq >= worstDistSq[0]) {
-                return;
-            }
-            if (chebXz > 1 && !SectionFrustumCuller.intersectsSection(
-                    frustumPlanes, sx, sy, sz, camX, camY, camZ)) {
-                return;
-            }
-            if (selected[0] < MAX_RECOVERY_PER_FRAME) {
-                int idx = selected[0]++;
-                bypassRecoveryNodes[idx] = node;
-                bypassRecoveryDistSq[idx] = distSq;
-                if (distSq > worstDistSq[0]) {
-                    worstDistSq[0] = distSq;
-                    worstIdx[0] = idx;
-                }
-            } else {
-                bypassRecoveryNodes[worstIdx[0]] = node;
-                bypassRecoveryDistSq[worstIdx[0]] = distSq;
-                long newWorst = -1L;
-                int newWorstIdx = 0;
-                for (int i = 0; i < MAX_RECOVERY_PER_FRAME; i++) {
-                    if (bypassRecoveryDistSq[i] > newWorst) {
-                        newWorst = bypassRecoveryDistSq[i];
-                        newWorstIdx = i;
-                    }
-                }
-                worstDistSq[0] = newWorst;
-                worstIdx[0] = newWorstIdx;
-            }
-        });
-
-        int count = selected[0];
-        for (int i = 0; i < count; i++) {
-            long node = bypassRecoveryNodes[i];
-            recoveryCooldownByNode.put(node, frameIndex);
-            recoveryAction.recover(SectionPos.x(node), SectionPos.y(node), SectionPos.z(node));
-        }
         return count;
     }
 

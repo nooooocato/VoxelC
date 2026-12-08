@@ -693,6 +693,11 @@ public final class VmaRegionArena implements ResidentSectionSource, AutoCloseabl
         return tracker.sectionZ(slot);
     }
 
+    /** Returns the Clipmap LOD level {@code [0..7]} of the resident section at {@code slot}. */
+    public int sectionLod(int slot) {
+        return tracker.sectionLod(slot);
+    }
+
     /** Evicts all resident sections belonging to chunk column {@code (chunkX, chunkZ)}. */
     public int evictChunkColumn(int chunkX, int chunkZ) {
         return evictAll(tracker.collectChunkColumnKeys(chunkX, chunkZ));

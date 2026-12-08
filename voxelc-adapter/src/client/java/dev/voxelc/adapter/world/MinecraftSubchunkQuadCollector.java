@@ -10,9 +10,9 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.color.block.BlockTintSource;
 import net.minecraft.client.model.geom.builders.UVPair;
 import net.minecraft.client.renderer.BiomeColors;
+import net.minecraft.client.renderer.block.BlockAndTintGetter;
 import net.minecraft.client.renderer.block.BlockModelLighter;
 import net.minecraft.client.renderer.chunk.ChunkSectionLayer;
-import net.minecraft.client.renderer.chunk.RenderSectionRegion;
 import net.minecraft.client.resources.model.geometry.BakedQuad;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
@@ -30,7 +30,7 @@ import org.joml.Vector3fc;
 final class MinecraftSubchunkQuadCollector {
 
     private final SectionPos sectionPos;
-    private final RenderSectionRegion region;
+    private final BlockAndTintGetter region;
     private final MacroMaskRegistry cutoutAlphaMaskRegistry;
     private final CutoutSpriteMaskCache cutoutSpriteMasks;
     private final BlockModelLighter modelLighter = new BlockModelLighter();
@@ -40,7 +40,7 @@ final class MinecraftSubchunkQuadCollector {
 
     MinecraftSubchunkQuadCollector(
             SectionPos sectionPos,
-            RenderSectionRegion region,
+            BlockAndTintGetter region,
             MacroMaskRegistry cutoutAlphaMaskRegistry,
             CutoutSpriteMaskCache cutoutSpriteMasks) {
         this.sectionPos = sectionPos;

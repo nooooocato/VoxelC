@@ -45,11 +45,16 @@ class SectionVisibilityTraverserTest {
     }
 
     private static int uploadSection(VmaRegionArena arena, int sx, int sy, int sz, short visMask) {
+        return uploadSection(arena, sx, sy, sz, visMask, 0);
+    }
+
+    private static int uploadSection(VmaRegionArena arena, int sx, int sy, int sz, short visMask, int lodLevel) {
         return arena.uploadSection(SectionUploadPayload.builder(
                         new SectionKey(sx, sy, sz), 1L, _ -> true, _ -> 0)
                 .voxelQuads(ByteBuffer.allocate(0), 0)
                 .generalQuads(ByteBuffer.allocate(0), null, 0)
                 .visibilityMask(visMask)
+                .lodLevel(lodLevel)
                 .build()
         ).sectionSlot();
     }
@@ -83,10 +88,7 @@ class SectionVisibilityTraverserTest {
             int[] outSlots = new int[128];
             int count = traverser.traverse(
                     arena,
-                    allPassFrustumPlanes(),
-                    8.0, 40.0, 8.0, // section (0, 2, 0)
-                    16,
-                    16,
+                    CameraView.of(8.0, 40.0, 8.0, allPassFrustumPlanes(), 16, 16),
                     outSlots);
 
             Set<Integer> emitted = new HashSet<>();
@@ -112,10 +114,7 @@ class SectionVisibilityTraverserTest {
             int[] outSlots = new int[64];
             int count = traverser.traverse(
                     arena,
-                    lookingNorthFrustumPlanes(),
-                    8.0, 8.0, 8.0, // section (0, 0, 0)
-                    16,
-                    16,
+                    CameraView.of(8.0, 8.0, 8.0, lookingNorthFrustumPlanes(), 16, 16),
                     outSlots);
 
             int idxCam = indexOf(outSlots, count, camSlot);
@@ -148,10 +147,9 @@ class SectionVisibilityTraverserTest {
             int[] outSlots = new int[64];
             int count = traverser.traverse(
                     arena,
-                    lookingNorthFrustumPlanes(),
-                    baseX * 16.0 + 8.0, 4 * 16.0 + 8.0, baseZ * 16.0 + 8.0,
-                    8,  // bfsMaxDistance
-                    64, // maxFrustumDistance
+                    CameraView.of(
+                            baseX * 16.0 + 8.0, 4 * 16.0 + 8.0, baseZ * 16.0 + 8.0,
+                            lookingNorthFrustumPlanes(), 8, 64),
                     outSlots);
 
             assertTrue(indexOf(outSlots, count, nearSlot) >= 0, "Near section at large coords must be emitted");
@@ -185,51 +183,37 @@ class SectionVisibilityTraverserTest {
     }
 
     @Test
-    void yMarginAllowsDiscoveringAbsentSectionAboveMaxResidentY() {
+    void missingSectionVisitorPhysicallyRemovedAndMaskFarLodRingsMasksLodOnePlusForF10Diff() {
+        for (Class<?> nested : SectionVisibilityTraverser.class.getDeclaredClasses()) {
+            assertFalse("MissingSectionVisitor".equals(nested.getSimpleName()),
+                    "Reactive MissingSectionVisitor must be physically deleted in FR-4");
+        }
         RecordingArenaPoolBackend backend = new RecordingArenaPoolBackend();
         try (VmaRegionArena arena = new VmaRegionArena(backend, 1024, 64)) {
-            // Only y=0 sections are resident (e.g., y=1 treetop was evicted -> maxResidentY == 0).
-            uploadSection(arena, 0, 0, 0, SectionVisibilityBuilder.ALL_VISIBLE);
-            uploadSection(arena, 0, 0, -2, SectionVisibilityBuilder.ALL_VISIBLE);
+            int nearLod0 = uploadSection(arena, 0, 0, -2, SectionVisibilityBuilder.ALL_VISIBLE, 0);
+            int aerialGroundLod1 = uploadSection(arena, 0, -4, -3, SectionVisibilityBuilder.ALL_VISIBLE, 1);
+            int farRingLod3 = uploadSection(arena, 0, 0, -24, SectionVisibilityBuilder.ALL_VISIBLE, 3);
 
             SectionVisibilityTraverser traverser = new SectionVisibilityTraverser();
             int[] outSlots = new int[64];
-            boolean[] sawAboveMaxY = {false};
-            traverser.traverse(
-                    arena, lookingNorthFrustumPlanes(), 8.0, 8.0, 8.0, 6, 6, outSlots,
-                    (sx, sy, sz) -> {
-                        if (sx == 0 && sy == 1 && sz == -2) {
-                            sawAboveMaxY[0] = true;
-                        }
-                        return true;
-                    });
 
-            assertTrue(sawAboveMaxY[0],
-                    "Y+1 air margin must allow discovering evicted sections one layer above maxResidentY");
-        }
-    }
+            // Normal mode (maskFarLodRings = false): emits LOD 0 + high-altitude LOD 1 + far LOD 3.
+            CameraView normalView = CameraView.of(8.0, 8.0, 8.0, lookingNorthFrustumPlanes(), 12, 64, false, false);
+            int normalCount = traverser.traverse(arena, normalView, outSlots);
+            assertTrue(indexOf(outSlots, normalCount, nearLod0) >= 0);
+            assertTrue(indexOf(outSlots, normalCount, aerialGroundLod1) >= 0,
+                    "Aerial/ground LOD >= 1 section within BFS radius must still be emitted");
+            assertTrue(indexOf(outSlots, normalCount, farRingLod3) >= 0,
+                    "Far Clipmap LOD 3 ring must be emitted in normal mode");
 
-    @Test
-    void reportsAbsentInFrustumSectionsFrontToBackUntilVisitorStops() {
-        RecordingArenaPoolBackend backend = new RecordingArenaPoolBackend();
-        try (VmaRegionArena arena = new VmaRegionArena(backend, 1024, 32)) {
-            // Upload only a far anchor so arena is non-empty and min/max Y = 0.
-            uploadSection(arena, 0, 0, -5, SectionVisibilityBuilder.ALL_VISIBLE);
-
-            SectionVisibilityTraverser traverser = new SectionVisibilityTraverser();
-            int[] outSlots = new int[32];
-            java.util.List<int[]> missing = new java.util.ArrayList<>();
-            traverser.traverse(
-                    arena, lookingNorthFrustumPlanes(), 8.0, 8.0, 8.0, 5, 5, outSlots,
-                    (sx, sy, sz) -> {
-                        missing.add(new int[]{sx, sy, sz});
-                        return missing.size() < 4;
-                    });
-
-            assertEquals(4, missing.size(), "Traversal must stop notifying visitor once it returns false");
-            assertEquals(0, missing.get(0)[0]);
-            assertEquals(0, missing.get(0)[1]);
-            assertEquals(0, missing.get(0)[2], "Camera's own absent section must be reported first");
+            // F10 Diff View (maskFarLodRings = true): masks ALL LOD >= 1 Clipmap rings cleanly.
+            CameraView f10DiffView = CameraView.of(8.0, 8.0, 8.0, lookingNorthFrustumPlanes(), 12, 64, false, true);
+            int diffCount = traverser.traverse(arena, f10DiffView, outSlots);
+            assertTrue(indexOf(outSlots, diffCount, nearLod0) >= 0, "LOD 0 must remain visible in F10 Diff View");
+            assertEquals(-1, indexOf(outSlots, diffCount, aerialGroundLod1),
+                    "F10 Diff View must mask LOD 1 section");
+            assertEquals(-1, indexOf(outSlots, diffCount, farRingLod3),
+                    "F10 Diff View must mask far LOD 3 ring");
         }
     }
 
@@ -246,7 +230,7 @@ class SectionVisibilityTraverserTest {
             SectionVisibilityTraverser traverser = new SectionVisibilityTraverser();
             int[] outSlots = new int[64];
             int count = traverser.traverse(
-                    arena, lookingNorthFrustumPlanes(), 8.0, 8.0, 8.0, 6, 6, outSlots);
+                    arena, CameraView.of(8.0, 8.0, 8.0, lookingNorthFrustumPlanes(), 6, 6), outSlots);
 
             assertTrue(indexOf(outSlots, count, midCanopy) >= 0);
             assertTrue(indexOf(outSlots, count, westLowerCanopy) >= 0,
@@ -276,13 +260,13 @@ class SectionVisibilityTraverserTest {
 
             // Normal mode (bypassCaveCulling = false): sealed cave is culled.
             int normalCount = traverser.traverse(
-                    arena, lookingNorthFrustumPlanes(), 8.0, 8.0, 8.0, 8, 8, outSlots, null, false);
+                    arena, CameraView.of(8.0, 8.0, 8.0, lookingNorthFrustumPlanes(), 8, 8, false, false), outSlots);
             assertEquals(-1, indexOf(outSlots, normalCount, sealedCave),
                     "Normal mode must keep culling sealed caves behind solid rock");
 
             // Camera-inside-solid bypass (bypassCaveCulling = true): sealed cave is emitted, behind-camera culled.
             int bypassCount = traverser.traverse(
-                    arena, lookingNorthFrustumPlanes(), 8.0, 8.0, 8.0, 8, 8, outSlots, null, true);
+                    arena, CameraView.of(8.0, 8.0, 8.0, lookingNorthFrustumPlanes(), 8, 8, true, false), outSlots);
             assertTrue(indexOf(outSlots, bypassCount, sealedCave) >= 0,
                     "Camera-inside-solid bypass must emit full underground cave network in frustum");
             assertEquals(-1, indexOf(outSlots, bypassCount, behindCamera),
@@ -314,7 +298,7 @@ class SectionVisibilityTraverserTest {
             SectionVisibilityTraverser traverser = new SectionVisibilityTraverser();
             int[] outSlots = new int[64];
             int count = traverser.traverse(
-                    arena, lookingNorthFrustumPlanes(), 8.0, 8.0, 8.0, 8, 8, outSlots);
+                    arena, CameraView.of(8.0, 8.0, 8.0, lookingNorthFrustumPlanes(), 8, 8), outSlots);
             assertEquals(-1, indexOf(outSlots, count, sealedCave),
                     "CPU-only 0-quad opaque occluders must still cull sealed caves behind them");
         }

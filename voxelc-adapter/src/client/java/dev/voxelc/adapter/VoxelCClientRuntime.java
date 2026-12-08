@@ -618,6 +618,46 @@ public final class VoxelCClientRuntime implements AutoCloseable {
         }
     }
 
+    /** Marks a newly loaded client chunk column dirty in VoxelC's authoritative streaming scheduler. */
+    public void onChunkLoaded(net.minecraft.client.multiplayer.ClientLevel level, int chunkX, int chunkZ) {
+        if (!closed) {
+            lifecycleBus.markWorldActive();
+            framePipeline.streamDriver().onChunkLoaded(level, chunkX, chunkZ);
+        }
+    }
+
+    /** Marks the section (and boundary neighbors) of an edited block high-priority dirty. */
+    public void onBlockDirty(net.minecraft.core.BlockPos pos) {
+        if (!closed) {
+            lifecycleBus.markWorldActive();
+            framePipeline.streamDriver().onBlockDirty(pos);
+        }
+    }
+
+    /** Marks a section and its 26 neighbors high-priority dirty. */
+    public void onSectionDirtyWithNeighbors(int sx, int sy, int sz) {
+        if (!closed) {
+            lifecycleBus.markWorldActive();
+            framePipeline.streamDriver().onSectionDirtyWithNeighbors(sx, sy, sz);
+        }
+    }
+
+    /** Marks an inclusive 3D range of sections dirty. */
+    public void onSectionRangeDirty(int minX, int minY, int minZ, int maxX, int maxY, int maxZ) {
+        if (!closed) {
+            lifecycleBus.markWorldActive();
+            framePipeline.streamDriver().onSectionRangeDirty(minX, minY, minZ, maxX, maxY, maxZ);
+        }
+    }
+
+    /** Marks a section light-dirty upon client light propagation. */
+    public void onLightUpdate(int sx, int sy, int sz) {
+        if (!closed) {
+            lifecycleBus.markWorldActive();
+            framePipeline.streamDriver().onLightUpdate(sx, sy, sz);
+        }
+    }
+
     /** Evicts an unloaded chunk column across all lifecycle participants via {@link ClientLifecycleBus}. */
     public void onChunkUnload(int chunkX, int chunkZ) {
         if (!closed) {
@@ -697,11 +737,10 @@ public final class VoxelCClientRuntime implements AutoCloseable {
         return CompactF3HudFormatter.buildHudLines(snapshot, config.getBool(ConfigKey.DETAILED_F3_MODE));
     }
 
-    /** Records a Vanilla section compile event and schedules extraction on VoxelC workers. */
-    public void onSectionCompile(SectionPos sectionPos, RenderSectionRegion region) {
+    /** Clears pending paced-redraw tracking when Vanilla compiles a section in {@code OFF}/{@code F10}. */
+    public void onVanillaSectionCompiled(SectionPos sectionPos) {
         if (!closed) {
-            lifecycleBus.markWorldActive();
-            sectionCompileHooks.onSectionCompile(sectionPos, region);
+            sectionCompileHooks.onVanillaSectionCompiled(sectionPos);
         }
     }
 

@@ -10,10 +10,10 @@ import dev.voxelc.core.lod.ModelPrototype;
 import dev.voxelc.core.lod.Stream1QuadList;
 import java.util.Set;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.renderer.block.BlockAndTintGetter;
 import net.minecraft.client.renderer.block.FluidRenderer;
 import net.minecraft.client.renderer.block.FluidStateModelSet;
 import net.minecraft.client.renderer.chunk.ChunkSectionLayer;
-import net.minecraft.client.renderer.chunk.RenderSectionRegion;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.material.FluidState;
@@ -90,7 +90,7 @@ final class VanillaFluidQuadBridge implements FluidRenderer.Output, VertexConsum
      * @return {@code true} if handled by the native fluid renderer, {@code false} if unavailable
      */
     boolean extractFluidQuads(
-            RenderSectionRegion region,
+            BlockAndTintGetter region,
             BlockPos pos,
             BlockState blockState,
             FluidState fluidState,

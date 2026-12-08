@@ -153,21 +153,17 @@ public final class SectionResidencyCoordinator implements AutoCloseable {
             double camY,
             double camZ,
             long frameIndex,
-            VanillaVisibilityBridge.SectionCoordPredicate trackedPredicate) {
+            boolean maskFarLodRings) {
         if (arena == null || closed) {
             lastDispatchedSectionSlots = 0;
             pendingUploadHybridSlots = false;
             pendingUploadFallbackSort = false;
             return 0;
         }
-        VanillaVisibilityBridge.SectionRecoveryAction recoveryAction =
-                (mc != null && mc.level != null)
-                        ? (sx, sy, sz) -> mc.level.setSectionRangeDirty(sx, sy, sz, sx, sy, sz)
-                        : null;
         boolean cameraInsideSolid = isCameraInsideSolidBlock(mc, camX, camY, camZ);
         int dispatchedSections = vanillaVisibilityBridge.preparePrimaryCameraDispatch(
                 arena, config.getInt(ConfigKey.MAX_FRUSTUM_DISTANCE), frustumPlanes, camX, camY, camZ,
-                compactDispatchSlots, frameIndex, trackedPredicate, recoveryAction, cameraInsideSolid);
+                compactDispatchSlots, cameraInsideSolid, maskFarLodRings);
         boolean useHybridSlots = dispatchedSections >= 0;
         pendingUploadHybridSlots = useHybridSlots && (sectionSortDirty || !vanillaVisibilityBridge.wasLastDispatchClean());
         pendingUploadFallbackSort = !useHybridSlots;

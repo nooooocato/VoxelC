@@ -368,9 +368,8 @@ public final class GpuRenderSession implements AutoCloseable {
             Minecraft mc,
             RenderTarget mainTarget,
             ConfigTable config,
-            FrameContext ctx,
-            VanillaVisibilityBridge.SectionCoordPredicate trackedPredicate) {
-        executeWorldFrame(cmd, mc, mainTarget, config, ctx, trackedPredicate, null);
+            FrameContext ctx) {
+        executeWorldFrame(cmd, mc, mainTarget, config, ctx, null);
     }
 
     /**
@@ -385,7 +384,6 @@ public final class GpuRenderSession implements AutoCloseable {
             RenderTarget mainTarget,
             ConfigTable config,
             FrameContext ctx,
-            VanillaVisibilityBridge.SectionCoordPredicate trackedPredicate,
             Consumer<RenderPass> vanillaSolidPrepassDrawer) {
         RenderpearlCameraExtractor.CapturedCameraFrame camFrame = ctx.cameraFrame();
         if (runtime == null || pipelines == null || camFrame == null || closed) {
@@ -420,7 +418,7 @@ public final class GpuRenderSession implements AutoCloseable {
         clipmapVolume3D.updateCamera((int) Math.floor(camX), (int) Math.floor(camY), (int) Math.floor(camZ), -64, 320);
         clipmapVolume3D.flushDirtySlicesWithinBudget(ClipmapVolume3DManager.MAX_UPLOAD_BYTES_PER_FRAME);
         final int dispatchedSections = sectionResidency.prepareSectionDispatch(
-                mc, config, frustumPlanes, camX, camY, camZ, frameIndex, trackedPredicate);
+                mc, config, frustumPlanes, camX, camY, camZ, frameIndex, diffCompare);
         writeFrameAndShadingUniformBuffers(
                 camFrame, config, dispatchedSections, effectiveShaderModeId, frameFlags,
                 ctx.elapsedSeconds(), maxWorkItems, effectiveHiZMode,

@@ -1,0 +1,162 @@
+package dev.voxelc.core.streaming;
+
+import org.junit.jupiter.api.Test;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/**
+ * Unit tests for Phase 3 ({@code FR-4}) core streaming primitives: {@link ChunkResidencyTable},
+ * {@link VelocityPredictor}, {@link WorldStreamingScheduler}, and {@code 18×18×18} {@code ±1}
+ * diagonal-inclusive {@link VoxelSectionSnapshot}.
+ */
+final class WorldStreamingAndSnapshotTest {
+
+    @Test
+    void residencyTablePacksNegativeAndFarLandsCoordsAndGuardsConcurrentEditsByGeneration() {
+        int[][] coords = {
+                {0, 0, 0},
+                {-1, -4, -1},
+                {1_875_000, 19, -1_875_000}, // Far Lands +/-30,000,000 blocks
+                {-1_875_000, -4, 1_875_000}
+        };
+        for (int[] c : coords) {
+            long packed = ChunkResidencyTable.packSectionPos(c[0], c[1], c[2]);
+            assertEquals(c[0], ChunkResidencyTable.unpackX(packed));
+            assertEquals(c[1], ChunkResidencyTable.unpackY(packed));
+            assertEquals(c[2], ChunkResidencyTable.unpackZ(packed));
+        }
+
+        ChunkResidencyTable table = new ChunkResidencyTable(32);
+        long key = ChunkResidencyTable.packSectionPos(3, 4, -5);
+        long gen1 = table.markSectionDirty(key, ChunkResidencyTable.DIRTY_GEO);
+        assertEquals(ChunkResidencyTable.STATE_DIRTY, table.stateOf(key));
+        assertEquals(1, table.dirtyCount());
+
+        long inFlightGen = table.markInFlight(key);
+        assertEquals(gen1, inFlightGen);
+        assertEquals(ChunkResidencyTable.STATE_IN_FLIGHT, table.stateOf(key));
+        assertEquals(0, table.dirtyCount());
+
+        // Player edits the same section while worker gen1 is still in-flight!
+        long gen2 = table.markSectionDirty(key, ChunkResidencyTable.DIRTY_HIGH_PRIORITY);
+        assertTrue(gen2 > gen1);
+        assertEquals(ChunkResidencyTable.STATE_DIRTY, table.stateOf(key));
+
+        // Stale gen1 worker completes -> must be rejected so gen2 stays DIRTY and is never dropped!
+        assertFalse(table.markCompleted(key, table.worldEpoch(), gen1, (byte) 0, false));
+        assertEquals(ChunkResidencyTable.STATE_DIRTY, table.stateOf(key));
+        assertEquals(1, table.dirtyCount());
+
+        // Gen2 dispatches and completes cleanly -> RESIDENT.
+        assertEquals(gen2, table.markInFlight(key));
+        assertTrue(table.markCompleted(key, table.worldEpoch(), gen2, (byte) 0, false));
+        assertEquals(ChunkResidencyTable.STATE_RESIDENT, table.stateOf(key));
+        assertEquals(1, table.residentCount());
+
+        // Chunk unload evicts column; world reset bumps epoch and clears everything.
+        assertEquals(1, table.markChunkColumnUnloaded(3, -5, -4, 20));
+        assertEquals(ChunkResidencyTable.STATE_UNLOADED, table.stateOf(key));
+        assertEquals(0, table.residentCount());
+
+        table.markChunkColumnLoaded(10, 10, -4, 4);
+        assertEquals(9, table.dirtyCount());
+        long nextEpoch = table.resetWorld();
+        assertEquals(1L, nextEpoch);
+        assertEquals(0, table.size());
+        assertEquals(0, table.dirtyCount());
+    }
+
+    @Test
+    void schedulerPrioritizesNearEditsThenCoarseBeforeFineAndVelocityConeDuringElytraFlight() {
+        WorldStreamingScheduler scheduler = new WorldStreamingScheduler();
+        float[] ringRadii = {96f, 192f, 384f, 768f, 1536f, 3072f};
+
+        // Simulate steady elytra flight toward -Z at 40 blocks/s.
+        double z = 0.0;
+        for (int f = 0; f < 20; f++) {
+            scheduler.updateCamera(0.0, 128.0, z, 0.05, ringRadii);
+            z -= 2.0; // 40 blocks/s
+        }
+        assertTrue(scheduler.velocityPredictor().speedBlocksPerSec() > 25.0,
+                "VelocityPredictor must track elytra flight speed");
+        assertTrue(scheduler.velocityPredictor().dirZ() < -0.9,
+                "VelocityPredictor direction must align with -Z flight");
+
+        int camSecZ = Math.floorDiv((int) Math.floor(z), 16);
+        long nearEdit = ChunkResidencyTable.packSectionPos(0, 8, camSecZ - 1);
+        long midFine = ChunkResidencyTable.packSectionPos(0, 8, camSecZ - 4);     // ~64m -> LOD 0
+        long farCoarseAhead = ChunkResidencyTable.packSectionPos(0, 8, camSecZ - 20); // ~320m -> LOD 2 ahead
+        long farCoarseBehind = ChunkResidencyTable.packSectionPos(0, 8, camSecZ + 20); // ~320m -> LOD 2 behind
+
+        scheduler.onSectionDirty(0, 8, camSecZ - 1, ChunkResidencyTable.DIRTY_HIGH_PRIORITY);
+        scheduler.onSectionDirty(0, 8, camSecZ - 4, ChunkResidencyTable.DIRTY_GEO);
+        scheduler.onSectionDirty(0, 8, camSecZ - 20, ChunkResidencyTable.DIRTY_GEO);
+        scheduler.onSectionDirty(0, 8, camSecZ + 20, ChunkResidencyTable.DIRTY_GEO);
+
+        long[] outKeys = new long[8];
+        byte[] outLods = new byte[8];
+        int[] outFlags = new int[8];
+        long[] outGens = new long[8];
+        int count = scheduler.pollNextBatch(8, outKeys, outLods, outFlags, outGens);
+        assertEquals(4, count);
+
+        assertEquals(nearEdit, outKeys[0], "High-priority near edit must preempt all flight streaming");
+        assertEquals(farCoarseAhead, outKeys[1],
+                "During fast flight, coarse ahead-of-flight section must beat behind and mid-fine sections");
+        assertEquals(farCoarseBehind, outKeys[2],
+                "Coarse-Before-Fine schedules horizon ring ahead of distant LOD 0 fine detail");
+        assertEquals(midFine, outKeys[3]);
+
+        // Cancelled section restores DIRTY so zero sections are ever dropped!
+        assertTrue(scheduler.onSectionCancelled(midFine, scheduler.worldEpoch(), outGens[3], outFlags[3]));
+        assertEquals(ChunkResidencyTable.STATE_DIRTY, scheduler.residency().stateOf(midFine));
+    }
+
+    @Test
+    void voxelSectionSnapshotCoversFull18x18x18HaloIncludingAll6Faces12EdgesAnd8DiagonalCorners() {
+        int[] states = new int[VoxelSectionSnapshot.HALO_VOLUME];
+        byte[] light = new byte[VoxelSectionSnapshot.HALO_VOLUME];
+        int[] biomes = new int[VoxelSectionSnapshot.HALO_VOLUME];
+
+        // Fill every coordinate in [-1..16]^3 with a unique deterministic signature.
+        for (int ly = -1; ly <= 16; ly++) {
+            for (int lz = -1; lz <= 16; lz++) {
+                for (int lx = -1; lx <= 16; lx++) {
+                    int idx = VoxelSectionSnapshot.index(lx, ly, lz);
+                    states[idx] = ((lx + 1) << 10) | ((ly + 1) << 5) | (lz + 1);
+                    int sky = (lx + 1) & 0xF;
+                    int blk = (ly + 1) & 0xF;
+                    light[idx] = (byte) ((sky << 4) | blk);
+                    biomes[idx] = (lz + 1) * 7 + (lx + 1);
+                }
+            }
+        }
+
+        VoxelSectionSnapshot snap = new VoxelSectionSnapshot(2, 4, -3, 7L, 42L, false, states, light, biomes);
+
+        // Verify all 8 diagonal corners (-1 or 16 on all 3 axes) for P3.5 Continuity diagonal CTM!
+        int[] extreme = {-1, 16};
+        for (int cx : extreme) {
+            for (int cy : extreme) {
+                for (int cz : extreme) {
+                    int expectedState = ((cx + 1) << 10) | ((cy + 1) << 5) | (cz + 1);
+                    assertEquals(expectedState, snap.blockStateId(cx, cy, cz),
+                            "Diagonal corner (" + cx + "," + cy + "," + cz + ") must be preserved");
+                    assertEquals((cx + 1) & 0xF, snap.skyLight(cx, cy, cz));
+                    assertEquals((cy + 1) & 0xF, snap.blockLight(cx, cy, cz));
+                    assertEquals((cz + 1) * 7 + (cx + 1), snap.biomeId(cx, cy, cz));
+                }
+            }
+        }
+        // Verify 12 edge midpoints and 6 face centers
+        assertEquals(((0) << 10) | ((0) << 5) | 9, snap.blockStateId(-1, -1, 8));
+        assertEquals(((17) << 10) | ((9) << 5) | 0, snap.blockStateId(16, 8, -1));
+        assertEquals(((9) << 10) | ((17) << 5) | 9, snap.blockStateId(8, 16, 8));
+
+        assertThrows(IndexOutOfBoundsException.class, () -> VoxelSectionSnapshot.index(-2, 0, 0));
+        assertThrows(IndexOutOfBoundsException.class, () -> VoxelSectionSnapshot.index(0, 17, 0));
+    }
+}

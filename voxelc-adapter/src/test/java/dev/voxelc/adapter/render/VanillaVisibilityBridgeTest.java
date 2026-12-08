@@ -5,16 +5,16 @@ import dev.voxelc.core.arena.VmaRegionArena;
 import dev.voxelc.core.arena.VmaRegionArena.SectionKey;
 import dev.voxelc.core.visibility.SectionVisibilityBuilder;
 import dev.voxelc.testutil.RecordingArenaPoolBackend;
-import org.junit.jupiter.api.Test;
-
 import java.nio.ByteBuffer;
+import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * Unit tests for native synchronous CPU BFS visibility dispatch in {@link VanillaVisibilityBridge} (FR-4.3).
+ * Unit tests for stateless {@code CameraView} visibility dispatch and {@code F10} Diff View
+ * {@code LOD >= 1} Clipmap ring masking in {@link VanillaVisibilityBridge} ({@code FR-4}).
  */
 class VanillaVisibilityBridgeTest {
 
@@ -29,12 +29,13 @@ class VanillaVisibilityBridgeTest {
         };
     }
 
-    private static int uploadSection(VmaRegionArena arena, SectionKey key, short visMask) {
+    private static int uploadSection(VmaRegionArena arena, SectionKey key, short visMask, int lodLevel) {
         return arena.uploadSection(SectionUploadPayload.builder(
                         key, 1L, _ -> true, k -> Math.max(Math.abs(k.sx()), Math.abs(k.sz())))
                 .voxelQuads(ByteBuffer.allocate(0), 0)
                 .generalQuads(ByteBuffer.allocate(0), null, 0)
                 .visibilityMask(visMask)
+                .lodLevel(lodLevel)
                 .build()
         ).sectionSlot();
     }
@@ -43,11 +44,11 @@ class VanillaVisibilityBridgeTest {
     void nativeBfsDispatchIncludesNearCameraAndInFrustumFrontToBackWithoutMinecraftVisibleList() {
         RecordingArenaPoolBackend backend = new RecordingArenaPoolBackend();
         try (VmaRegionArena arena = new VmaRegionArena(backend, 1024, 64)) {
-            int slotCam = uploadSection(arena, new SectionKey(0, 0, 0), SectionVisibilityBuilder.ALL_VISIBLE);
-            int slotNear = uploadSection(arena, new SectionKey(0, 0, -1), SectionVisibilityBuilder.ALL_VISIBLE);
-            int slotMid = uploadSection(arena, new SectionKey(0, 0, -4), SectionVisibilityBuilder.ALL_VISIBLE);
-            int slotBehind = uploadSection(arena, new SectionKey(0, 0, 5), SectionVisibilityBuilder.ALL_VISIBLE);
-            int slotTooFar = uploadSection(arena, new SectionKey(0, 0, -15), SectionVisibilityBuilder.ALL_VISIBLE);
+            int slotCam = uploadSection(arena, new SectionKey(0, 0, 0), SectionVisibilityBuilder.ALL_VISIBLE, 0);
+            int slotNear = uploadSection(arena, new SectionKey(0, 0, -1), SectionVisibilityBuilder.ALL_VISIBLE, 0);
+            int slotMid = uploadSection(arena, new SectionKey(0, 0, -4), SectionVisibilityBuilder.ALL_VISIBLE, 0);
+            int slotBehind = uploadSection(arena, new SectionKey(0, 0, 5), SectionVisibilityBuilder.ALL_VISIBLE, 0);
+            int slotTooFar = uploadSection(arena, new SectionKey(0, 0, -15), SectionVisibilityBuilder.ALL_VISIBLE, 0);
 
             VanillaVisibilityBridge bridge = new VanillaVisibilityBridge();
             int[] outSlots = new int[64];
@@ -73,68 +74,44 @@ class VanillaVisibilityBridgeTest {
     }
 
     @Test
+    void f10DiffCompareToggleImmediatelyMasksAndUnmasksLodOnePlusClipmapRings() {
+        RecordingArenaPoolBackend backend = new RecordingArenaPoolBackend();
+        try (VmaRegionArena arena = new VmaRegionArena(backend, 1024, 64)) {
+            int nearLod0 = uploadSection(arena, new SectionKey(0, 0, -2), SectionVisibilityBuilder.ALL_VISIBLE, 0);
+            int ringLod2 = uploadSection(arena, new SectionKey(0, 0, -18), SectionVisibilityBuilder.ALL_VISIBLE, 2);
+
+            VanillaVisibilityBridge bridge = new VanillaVisibilityBridge();
+            int[] outSlots = new int[64];
+            float[] planes = wideForwardFrustumPlanes();
+
+            // Normal mode (maskFarLodRings=false): both LOD 0 and LOD 2 dispatched.
+            int normalCount = bridge.preparePrimaryCameraDispatch(
+                    arena, 32, planes, 8.0, 8.0, 8.0, outSlots, false, false);
+            assertTrue(contains(outSlots, normalCount, nearLod0));
+            assertTrue(contains(outSlots, normalCount, ringLod2));
+
+            // Toggle F10 Diff View ON (maskFarLodRings=true) at identical camera -> dirty & masks LOD 2!
+            int diffCount = bridge.preparePrimaryCameraDispatch(
+                    arena, 32, planes, 8.0, 8.0, 8.0, outSlots, false, true);
+            assertFalse(bridge.wasLastDispatchClean(), "Toggling F10 LOD mask must invalidate cached dispatch");
+            assertTrue(contains(outSlots, diffCount, nearLod0));
+            assertFalse(contains(outSlots, diffCount, ringLod2),
+                    "F10 Diff View must mask LOD >= 1 Clipmap rings");
+
+            // Toggle F10 Diff View OFF -> restores LOD 2 immediately.
+            int restoredCount = bridge.preparePrimaryCameraDispatch(
+                    arena, 32, planes, 8.0, 8.0, 8.0, outSlots, false, false);
+            assertFalse(bridge.wasLastDispatchClean());
+            assertTrue(contains(outSlots, restoredCount, ringLod2));
+        }
+    }
+
+    @Test
     void effectiveHiZModeRespectsTwoPhaseToggleAndResetsPrimeOnReenable() {
         assertEquals(0, VanillaVisibilityBridge.resolveEffectiveHiZMode(false, true));
         assertEquals(0, VanillaVisibilityBridge.resolveEffectiveHiZMode(true, false));
         assertEquals(1, VanillaVisibilityBridge.resolveEffectiveHiZMode(true, true));
         assertTrue(VanillaVisibilityBridge.shouldResetHiZPrimeOnToggle(false, true));
-    }
-
-    @Test
-    void recoversAbsentKnownNonEmptyFrustumSectionsWithinPerFrameBudgetAndCooldown() {
-        dev.voxelc.adapter.world.SectionCompileHooks compileHooks =
-                new dev.voxelc.adapter.world.SectionCompileHooks();
-        RecordingArenaPoolBackend backend = new RecordingArenaPoolBackend();
-        try (VmaRegionArena arena = new VmaRegionArena(backend, 1024, 64)) {
-            uploadSection(arena, new SectionKey(0, 0, 0), SectionVisibilityBuilder.ALL_VISIBLE);
-            // Mark 14 absent in-frustum sections as known non-empty (e.g. previously evicted).
-            for (int z = -1; z >= -14; z--) {
-                compileHooks.markSectionNonEmpty(
-                        net.minecraft.core.SectionPos.asLong(0, 0, z), true);
-            }
-
-            VanillaVisibilityBridge bridge = new VanillaVisibilityBridge(compileHooks);
-            int[] outSlots = new int[64];
-            float[] planes = wideForwardFrustumPlanes();
-            java.util.List<int[]> recovered = new java.util.ArrayList<>();
-
-            // Frame 1: (0,0,-2) is already tracked -> skipped; remaining capped at MAX_RECOVERY_PER_FRAME (12).
-            bridge.preparePrimaryCameraDispatch(
-                    arena, 16, planes, 8.0, 8.0, 8.0, outSlots,
-                    1L,
-                    (sx, sy, sz) -> sx == 0 && sy == 0 && sz == -2,
-                    (sx, sy, sz) -> recovered.add(new int[]{sx, sy, sz}));
-            assertEquals(VanillaVisibilityBridge.MAX_RECOVERY_PER_FRAME, recovered.size(),
-                    "First frame must recover up to MAX_RECOVERY_PER_FRAME absent known-non-empty sections");
-            assertEquals(-1, recovered.get(0)[2], "Nearest absent section must be recovered first");
-            assertFalse(recovered.stream().anyMatch(c -> c[2] == -2),
-                    "Already-tracked section must not be re-requested");
-
-            // Frame 3: follow-up recovers the remaining 1 section (-14).
-            bridge.preparePrimaryCameraDispatch(
-                    arena, 16, planes, 8.0, 8.0, 8.0, outSlots,
-                    3L,
-                    (sx, sy, sz) -> sx == 0 && sy == 0 && sz == -2,
-                    (sx, sy, sz) -> recovered.add(new int[]{sx, sy, sz}));
-            assertEquals(13, recovered.size(),
-                    "Follow-up frame must recover remaining absent section without re-triggering cooled-down ones");
-            assertEquals(-14, recovered.get(12)[2]);
-
-            // Bypass mode (camera inside solid) also recovers newly evicted known-non-empty underground sections.
-            compileHooks.markSectionNonEmpty(
-                    net.minecraft.core.SectionPos.asLong(0, -2, -3), true);
-            java.util.List<int[]> bypassRecovered = new java.util.ArrayList<>();
-            bridge.preparePrimaryCameraDispatch(
-                    arena, 16, planes, 8.0, 8.0, 8.0, outSlots,
-                    5L,
-                    (_, _, _) -> false,
-                    (sx, sy, sz) -> bypassRecovered.add(new int[]{sx, sy, sz}),
-                    true);
-            assertTrue(bypassRecovered.stream().anyMatch(c -> c[0] == 0 && c[1] == -2 && c[2] == -3),
-                    "Bypass mode must still recover absent known-non-empty underground sections");
-        } finally {
-            compileHooks.clearKnownNonEmptySections();
-        }
     }
 
     private static boolean contains(int[] arr, int count, int target) {

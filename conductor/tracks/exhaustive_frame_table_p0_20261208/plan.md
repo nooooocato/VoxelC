@@ -1,6 +1,6 @@
 # Implementation Plan: Priority 0.9 (Pre-Stage-1) — Agent-First Exhaustive `FrameResourceTable`, Pipeline Plumbing De-Shotgunning & SPIR-V `std140`/Matrix-Order Guards
 
-## Phase 1: Generic `FRAME_RING` Allocation, Slot-Metadata `RuntimeResourceStateTracker`, `FrameResourceTable` & Exhaustive `FrameResourceTableFiller`
+## Phase 1: Generic `FRAME_RING` Allocation, Slot-Metadata `RuntimeResourceStateTracker`, `FrameResourceTable` & Exhaustive `FrameResourceTableFiller` [checkpoint: 5f683c9]
 *Goal: Eliminate hardcoded ring fields, 17-field `FrameRecordContext`, and 6 downstream `EngineGraphResource` switch blocks by routing all frame handles through a `slotCount`-parameterized `FrameResourceTable` populated by a single `default`-free Java 25 exhaustive `switch (EngineGraphResource)` expression at `VulkanFrameExecutor` entry.*
 
 - [x] Task: Generalize `StorageClass.FRAME_RING` (`hasHandRing`) in `EngineGraphResource` / `ViewportResourceSet` / `VmaVulkanRuntime` and decouple `RuntimeResourceStateTracker` onto `slotCount` + compact per-slot metadata (`byte[] slotFlags`) (badb223)
@@ -10,13 +10,13 @@
   - [x] Write failing L0 unit tests (`FrameResourceTableTest`, `EngineGlobalDescriptorSetTest`, `VulkanFrameExecutorTest`) covering: (a) probe validation naming any unpopulated required `EngineGraphResource` slot and distinguishing explicit `absent(res)` from `0L` omission; (b) `long dirtyMask` bit positions `>= 31` without 32-bit shift wrap-around; (c) World, Hand, and headless recording determinism through `VulkanFrameExecutor`
   - [x] Implement `FrameResourceTable` (implementing `RuntimeResourceStateTracker.ResourceHandleTable` by `int slot`) and `FrameResourceTableFiller` (top-level `default`-free `switch (EngineGraphResource)` expression in declaration order + `(requiredMask & ~populatedMask) == 0L` check)
   - [x] Collapse `VulkanFrameExecutor.FrameRecordContext` (17 -> 8 core fields), replace the 4 `switch` blocks in `VulkanFrameDescriptorBinder` and 28-line `switch` in `EngineGlobalDescriptorSet.updateAndBind` with `FrameResourceTable` lookups, and delete dead legacy plumbing in the same commit
-- [~] Task: Phase 1 Verification & Checkpoint (Refer to `workflow.md`: `./gradlew fastTest contractTest gpuSmoke`)
+- [x] Task: Phase 1 Verification & Checkpoint (Refer to `workflow.md`: `./gradlew fastTest contractTest gpuSmoke`)
 
 ## Phase 2: Exhaustive `FramePassActivation`, `FrameFlagBit` Registry & Zero-Allocation `FrameUniforms` Direct Buffer Serialization
 *Goal: Replace `ExecutionParams` boolean sprawl with a `default`-free exhaustive `switch (ComputePassId)` activation mask, govern `binAndDebug.z` bits via `FrameFlagBit`, and achieve `0 B` steady-state heap allocation across `FrameUniforms` writing and table binding.*
 
-- [ ] Task: Introduce `default`-free exhaustive `FramePassActivation` (`switch (ComputePassId)`) and slim `RenderGraphExecutor.ExecutionParams`
-  - [ ] Write failing L0 unit tests (`FramePassActivationTest`, `RenderGraphExecutorTest`) verifying exact World/Hand `ComputePassId` activation bitmasks across `DebugViewMode`, Phase-2 skip, Sky/Cloud toggle, Stream 1/2 residency, and `VanillaSolidSeed` states
+- [~] Task: Introduce `default`-free exhaustive `FramePassActivation` (`switch (ComputePassId)`) and slim `RenderGraphExecutor.ExecutionParams`
+  - [~] Write failing L0 unit tests (`FramePassActivationTest`, `RenderGraphExecutorTest`) verifying exact World/Hand `ComputePassId` activation bitmasks across `DebugViewMode`, Phase-2 skip, Sky/Cloud toggle, Stream 1/2 residency, and `VanillaSolidSeed` states
   - [ ] Implement `FramePassActivation` via a single `default`-free `switch (passId)` expression, refactor `RenderGraphExecutor` and `VulkanFrameExecutor` to consume `activePassMask`, and remove legacy telescoping boolean constructors on `ExecutionParams`
 - [ ] Task: Add `FrameFlagBit` enum (`binAndDebug.z[0..15]`) and zero-copy `ByteBuffer` `FrameUniforms` writer across `FrameUniformsLayout`, `RenderpearlCameraExtractor`, `GpuRenderSession`, and `VulkanRenderGraphCommandSink`
   - [ ] Write failing L0/L2 tests (`FrameFlagBitTest`, `RenderpearlCameraExtractorTest`, and `@Tag("integration")` `ThreadMXBean` `0 B` steady-state allocation audit) asserting bit non-collision, byte-for-byte parity between direct `ByteBuffer` serialization and `FrameUniforms.builder().build()`, and `0 B` heap allocation across 100 steady-state World+Hand uniform write + `patchFrameFlags` + `FrameResourceTableFiller` iterations

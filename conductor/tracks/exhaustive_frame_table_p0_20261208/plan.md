@@ -12,7 +12,7 @@
   - [x] Collapse `VulkanFrameExecutor.FrameRecordContext` (17 -> 8 core fields), replace the 4 `switch` blocks in `VulkanFrameDescriptorBinder` and 28-line `switch` in `EngineGlobalDescriptorSet.updateAndBind` with `FrameResourceTable` lookups, and delete dead legacy plumbing in the same commit
 - [x] Task: Phase 1 Verification & Checkpoint (Refer to `workflow.md`: `./gradlew fastTest contractTest gpuSmoke`)
 
-## Phase 2: Exhaustive `FramePassActivation`, `FrameFlagBit` Registry & Zero-Allocation `FrameUniforms` Direct Buffer Serialization
+## Phase 2: Exhaustive `FramePassActivation`, `FrameFlagBit` Registry & Zero-Allocation `FrameUniforms` Direct Buffer Serialization [checkpoint: 0249696]
 *Goal: Replace `ExecutionParams` boolean sprawl with a `default`-free exhaustive `switch (ComputePassId)` activation mask, govern `binAndDebug.z` bits via `FrameFlagBit`, and achieve `0 B` steady-state heap allocation across `FrameUniforms` writing and table binding.*
 
 - [x] Task: Introduce `default`-free exhaustive `FramePassActivation` (`switch (ComputePassId)`) and slim `RenderGraphExecutor.ExecutionParams` (802291e)
@@ -21,13 +21,13 @@
 - [x] Task: Add `FrameFlagBit` enum (`binAndDebug.z[0..15]`) and zero-copy `ByteBuffer` `FrameUniforms` writer across `FrameUniformsLayout`, `RenderpearlCameraExtractor`, `GpuRenderSession`, and `VulkanRenderGraphCommandSink` (0249696)
   - [x] Write failing L0/L2 tests (`FrameFlagBitTest`, `RenderpearlCameraExtractorTest`, and `@Tag("integration")` `ThreadMXBean` `0 B` steady-state allocation audit) asserting bit non-collision, byte-for-byte parity between direct `ByteBuffer` serialization and `FrameUniforms.builder().build()`, and `0 B` heap allocation across 100 steady-state World+Hand uniform write + `patchFrameFlags` + `FrameResourceTableFiller` iterations
   - [x] Implement `FrameFlagBit` and direct `ByteBuffer` `FrameUniforms` writers (eliminating per-frame `new float[16]`, `new float[24]`, `CameraBlock` `.clone()`, and `VulkanRenderGraphCommandSink.patchFrameFlags` `src.duplicate()`)
-- [~] Task: Phase 2 Verification & Checkpoint (Refer to `workflow.md`: `./gradlew fastTest integrationTest gpuSmoke`)
+- [x] Task: Phase 2 Verification & Checkpoint (Refer to `workflow.md`: `./gradlew fastTest integrationTest gpuSmoke`)
 
 ## Phase 3: `SpirvInspector` Matrix-Majorness Fix, L1 `std140` & Architecture Boundary Guards, Constitution Promotion & Final Sign-Off
 *Goal: Close the `wc == 4` `RowMajor`/`ColMajor` blind spot in `SpirvInspector`, lock L1 `std140` and exhaustive-switch CI guards ahead of Stage 1, and sync architectural governance documents.*
 
-- [ ] Task: Fix `SpirvInspector` (`wc >= 4` `DECORATION_ROW_MAJOR` / `DECORATION_COL_MAJOR`) and add `std140` zero-padding + matrix-majorness assertions to `ShaderStructLayoutParityTest`
-  - [ ] Write failing unit & `@Tag("contract")` tests (`SpirvInspectorTest`, `ShaderStructLayoutParityTest`) asserting extraction of `wc == 4` `OpMemberDecorate RowMajor (4)` / `ColMajor (5)` decorations and verifying `Offset % 16 == 0`, `0` implicit `std140` padding waste, and expected `MatrixStride == 16` + matrix majorness across `FrameUniforms` (`272B`), `ShadingUniforms` (`80B`), and `SkyCloudUniforms` (`320B`)
+- [~] Task: Fix `SpirvInspector` (`wc >= 4` `DECORATION_ROW_MAJOR` / `DECORATION_COL_MAJOR`) and add `std140` zero-padding + matrix-majorness assertions to `ShaderStructLayoutParityTest`
+  - [~] Write failing unit & `@Tag("contract")` tests (`SpirvInspectorTest`, `ShaderStructLayoutParityTest`) asserting extraction of `wc == 4` `OpMemberDecorate RowMajor (4)` / `ColMajor (5)` decorations and verifying `Offset % 16 == 0`, `0` implicit `std140` padding waste, and expected `MatrixStride == 16` + matrix majorness across `FrameUniforms` (`272B`), `ShadingUniforms` (`80B`), and `SkyCloudUniforms` (`320B`)
   - [ ] Update `SpirvInspector` and `ShaderReflection.StructMember` in `voxelc-shader-compiler` and wire the L1 `std140`/matrix-majorness checks in `ShaderStructLayoutParityTest`
 - [ ] Task: Add `ArchitectureBoundaryGuardTest` exhaustive-table & package-isolation rules, promote `[DEC-20261208-01]` into `conductor/architecture-paradigms.md`, align `ACTIVE.md` & `Stage 1` baseline docs, and execute full 5-tier quality gates
   - [ ] Write failing `@Tag("contract")` rules in `ArchitectureBoundaryGuardTest` banning `FrameResourceTable*` / `FramePassActivation` imports in `voxelc-adapter` and banning `default` arms in `FrameResourceTableFiller` / `FramePassActivation` enum switch expressions

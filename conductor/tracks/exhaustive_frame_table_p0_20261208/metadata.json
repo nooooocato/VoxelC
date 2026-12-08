@@ -1,8 +1,8 @@
 {
   "track_id": "exhaustive_frame_table_p0_20261208",
   "type": "refactor",
-  "status": "in_progress",
+  "status": "completed",
   "created_at": "2026-12-08T09:51:00+08:00",
-  "updated_at": "2026-12-08T10:06:00+08:00",
+  "updated_at": "2026-12-08T11:08:00+08:00",
   "description": "Priority 0.9 pre-Stage-1 pipeline plumbing & compile-time safety refactor ([DEC-20261208-01]): generalize StorageClass.FRAME_RING (hasHandRing) in ViewportResourceSet and decouple RuntimeResourceStateTracker onto slotCount + baked per-slot metadata; introduce package-private slotCount-parameterized FrameResourceTable and default-free Java 25 exhaustive FrameResourceTableFiller at VulkanFrameExecutor entry (collapsing 17-field FrameRecordContext and 6 downstream EngineGraphResource switches, upgrading EngineGlobalDescriptorSet.dirtyMask to long); replace ExecutionParams boolean sprawl with default-free exhaustive FramePassActivation (ComputePassId), add FrameFlagBit enum + zero-allocation direct ByteBuffer FrameUniforms serialization; fix SpirvInspector (wc >= 4) RowMajor/ColMajor extraction with L1 std140 parity & ArchitectureBoundaryGuardTest rules; and promote [DEC-20261208-01] into conductor/architecture-paradigms.md."
 }

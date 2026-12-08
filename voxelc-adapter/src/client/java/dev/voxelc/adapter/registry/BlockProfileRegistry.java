@@ -13,6 +13,7 @@ import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.RenderShape;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.material.FluidState;
+import net.minecraft.world.level.material.Fluids;
 
 /**
  * Thread-safe, flat O(1) lookup table mapping {@link BlockState} instances to immutable
@@ -112,7 +113,7 @@ public final class BlockProfileRegistry {
         boolean emissive = state.getLightEmission() >= 15 || state.is(Blocks.MAGMA_BLOCK);
         boolean lightPermeable = state.isLightPermeable();
         if (!fluid.isEmpty()) {
-            boolean isLava = fluid.is(FluidTags.LAVA);
+            boolean isLava = isLavaFluid(fluid);
             return new BlockRenderProfile(
                     isLava ? BlockRenderProfile.StreamRoute.FLUID_LAVA : BlockRenderProfile.StreamRoute.FLUID_WATER,
                     isLava ? GeneralQuadLayout.LAYER_OPAQUE : GeneralQuadLayout.LAYER_TRANSLUCENT,
@@ -149,5 +150,13 @@ public final class BlockProfileRegistry {
                 lightPermeable,
                 !fullSolid && shape == RenderShape.MODEL,
                 -1);
+    }
+
+    private static boolean isLavaFluid(FluidState fluid) {
+        try {
+            return fluid.is(FluidTags.LAVA);
+        } catch (IllegalStateException _) {
+            return fluid.is(Fluids.LAVA) || fluid.is(Fluids.FLOWING_LAVA);
+        }
     }
 }

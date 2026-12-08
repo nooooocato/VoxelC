@@ -18,8 +18,8 @@
 - [ ] Task: `GpuPassId` ↔ `ComputePassId` Bijection & Dynamic `LiveGpuCheck` Catalog (`FR-3`)
   - [ ] Write failing L1 bijection test verifying `ComputePassId` ↔ `GpuPassId.shaderPassNames` 100% coverage and non-brittle `ApiContractsTest` assertions
   - [ ] Serve `GpuPassId` pass catalog from `voxelc-agent` `/api/shader-isa` & `/api/metrics` and update `tools/LiveGpuCheck.java` to validate dynamically against it
-- [ ] Task: Phase 1 Verification & Checkpoint
-  - [ ] Run `./gradlew fastTest contractTest integrationTest` and `:voxelc-adapter:pmdBlockingClient`
+- [ ] Task: Phase 1 Verification & Checkpoint (Refer to `conductor/workflow.md`)
+  - [ ] Run `./gradlew build` and `:voxelc-adapter:pmdBlockingClient` plus Phase 1 E2A verification
 
 ---
 
@@ -29,5 +29,5 @@
 - [ ] Task: `DebugViewMode.TEXTURE_MIP_LOD` (`id = 11`) Cold-Pass Shader & `xray` `LodProbe`
   - [ ] Write failing tests in `DebugViewModeTest`, `PixelXRayUvParityTest` / `PixelXRayLodProbeTest`, and `ShaderStaticMetricsReportTest` verifying `TEXTURE_MIP_LOD (id=11, dispatchesTranslucent=false)`, exact texel-derivative `0.5*log2(...)` mip math & band classification (`MAGNIFIED`, `MIP_0..N`, `EXHAUSTED_ALIASING`, `clipmapLod=-1`), `lodProbe` JSON serialization, and `0` VGPR increase on `BLIT_VOXEL`/`BLIT_GENERAL`/`RASTER_TRANSLUCENT`
   - [ ] Implement `DebugViewMode.TEXTURE_MIP_LOD`, cold `debug_blit.slang` / `debug_shading.slang` mip heatmap + Tier-A/B pattern overlay, and `PixelXRayReport.LodProbe` + `PixelXRayJsonFormatter` + `PixelXRaySnapshot` `mipCount` plumbing
-- [ ] Task: Live GTX 1070 VVL + CLI Verification & Full 8-Module Gates
+- [ ] Task: Phase 2 Verification & Track E2E Checkpoint (Refer to `conductor/workflow.md`)
   - [ ] Run live `runClientVvl` + `liveGpuCheck` + `java tools/VoxelCDebugCli.java capture --view TEXTURE_MIP_LOD` + `java tools/VoxelCDebugCli.java xray`, confirming `< 0.25 s` warm reload, `0` VVL errors, `LocalMem == 0 B`, `0` hot-pass VGPR delta, `./gradlew repoAtlas build gpuSmoke`, and 8-module `npx jscpd < 3%`

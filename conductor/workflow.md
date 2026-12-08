@@ -170,42 +170,67 @@ that also concludes a phase in `plan.md`.
         fail after your second proposed fix, you **must stop**, report the
         persistent failure, and ask the user for guidance.
 
-4.  **Propose a Detailed, Actionable Manual Verification Plan:**
+4.  **Execute Independent Agentic Verification (E2A):**
 
-    -   **CRITICAL:** To generate the plan, first analyze `product.md`,
-        `product-guidelines.md`, and `plan.md` to determine the user-facing
-        goals of the completed phase.
-    -   You **must** generate a step-by-step plan that walks the user through
-        the verification process, including any necessary commands and specific,
-        expected outcomes.
-    -   The plan you present to the user **must** follow this format:
+    -   Delegate phase verification to an **independent, clean-context subagent**
+        (passing only `spec.md`, `plan.md`, the phase `git diff`, and relevant
+        project skills—without implementation commentary, to avoid confirmation
+        bias) matched to the phase's change surface:
+        -   **Pure Java / API / Compiler / Tooling Change:** Audit phase
+            acceptance criteria, boundary invariants, and test reports against
+            `spec.md` and `plan.md`.
+        -   **Headless GPU / Core Vulkan / Shader Change:** Run `.\gradlew gpuSmoke`
+            and verify `voxelc-core/build/reports/gpu-smoke-report.md` (`0` VVL
+            errors, `0` VMA residual allocations, `0/0` shader spills).
+        -   **Live Rendering / Client Lifecycle / Resource Reload Change:** Run
+            closed-loop live verification via `.agents/skills/voxelc-render-debug/SKILL.md`
+            and `.\gradlew liveGpuCheck` (multimodal inspection of captured frames
+            alongside JSON/ISA telemetry, followed by clean client `shutdown`).
+    -   If E2A verification finds defects, fix and re-verify (maximum **2**
+        attempts); if it still fails or live verification is blocked by the host
+        environment, **stop** and report the evidence to the user.
 
-        **For a Live Rendering / Vulkan Change:** ``` The automated tests have
-        passed. For manual verification, please follow these steps:
+5.  **Propose Track E2E Verification Checklist & Await Explicit User Feedback (Final Phase Only):**
 
-        **Manual Verification Steps:** 1. **Launch the client with agent & VVL:**
-        `.\gradlew :voxelc-adapter:runClientVvl` (or `runClientWithAgent`) 2.
-        **Pull live telemetry & driver ISA:** `.\gradlew liveGpuCheck` (or open
-        `http://127.0.0.1:26300`) 3. **Confirm that you see:** Zero VVL errors,
-        `0` register spills across passes in `build/reports/live-gpu-check.md`,
-        and expected in-world rendering. ```
+    -   **Intermediate Phases (pending phases remain in `plan.md`):** Once Step 4
+        E2A passes, **do NOT pause for manual user confirmation**—proceed
+        directly to Step 6 so work advances continuously across phases.
+    -   **Final Phase of the Track (no pending phases remain in `plan.md`):**
+        -   **CRITICAL:** To generate the checklist, first analyze `product.md`,
+            `product-guidelines.md`, `spec.md`, and `plan.md` to determine the
+            **user-facing goals** of the completed track across all phases.
+        -   You **must** present a concise rollup of all phases' E2A results and
+            generate a step-by-step **Track E2E Verification Checklist** that
+            walks the user through verifying the entire track in one session,
+            including any necessary commands and specific, expected outcomes.
+        -   The checklist you present to the user **must** follow this format:
 
-        **For a Headless GPU / Compiler / Core Change:** ``` The automated tests
-        have passed. For manual verification, please follow these steps:
+            **For a Live Rendering / Vulkan Track:**
+            ```markdown
+            All automated tests and phase E2A checks have passed. For Track E2E verification, please follow these steps:
 
-        **Manual Verification Steps:** 1. **Run headless Vulkan smoke (if GPU
-        code changed):** `.\gradlew gpuSmoke` 2. **Inspect the generated smoke &
-        atlas reports:** `voxelc-core/build/reports/gpu-smoke-report.md` and
-        `build/reports/atlas/index.md` 3. **Confirm that you see:** `VVL: ACTIVE
-        (errors=0)`, VMA residual allocations `0`, and `0/0` shader spills. ```
+            **Track E2E Verification Steps:**
+            1. **Launch the client with agent & VVL:** `.\gradlew :voxelc-adapter:runClientVvl` (or `runClientWithAgent`)
+            2. **Pull live telemetry & driver ISA:** `.\gradlew liveGpuCheck` (or open `http://127.0.0.1:26300`)
+            3. **Exercise track user-facing flows:** <specific in-game actions / hotkeys / scenarios>
+            4. **Confirm that you see:** Zero VVL errors, `0` register spills across passes in `build/reports/live-gpu-check.md`, and <specific expected visual & performance outcomes>.
+            ```
 
-5.  **Await Explicit User Feedback:**
+            **For a Headless GPU / Compiler / Core Track:**
+            ```markdown
+            All automated tests and phase E2A checks have passed. For Track E2E verification, please follow these steps:
 
-    -   After presenting the detailed plan, ask the user for confirmation:
-        "**Does this meet your expectations? Please confirm with yes or provide
-        feedback on what needs to be changed.**"
-    -   **PAUSE** and await the user's response. Do not proceed without an
-        explicit yes or confirmation.
+            **Track E2E Verification Steps:**
+            1. **Run headless Vulkan smoke (if GPU code changed):** `.\gradlew gpuSmoke`
+            2. **Inspect the generated smoke & atlas reports:** `voxelc-core/build/reports/gpu-smoke-report.md` and `build/reports/atlas/index.md`
+            3. **Confirm that you see:** `VVL: ACTIVE (errors=0)`, VMA residual allocations `0`, `0/0` shader spills, and <specific track acceptance outcomes>.
+            ```
+
+        -   After presenting the detailed checklist, ask the user for confirmation:
+            "**Does this meet your expectations? Please confirm with yes or provide
+            feedback on what needs to be changed.**"
+        -   **PAUSE** and await the user's response. Do not proceed without an
+            explicit yes or confirmation.
 
 6.  **Identify Target Commit for Report:**
 
@@ -215,8 +240,9 @@ that also concludes a phase in `plan.md`.
 7.  **Attach Auditable Verification Report using Git Notes:**
 
     -   **Step 7.1: Draft Note Content:** Create a detailed verification report
-        including the automated test command, the manual verification steps, and
-        the user's confirmation.
+        including the automated test command, the independent E2A verification
+        summary, and (on the final phase) the Track E2E checklist and user's
+        confirmation.
     -   **Step 7.2: Attach Note:** Use the `git notes` command to attach the full report to the target commit identified in step 6.
 
 8.  **Get and Record Phase Checkpoint SHA:**

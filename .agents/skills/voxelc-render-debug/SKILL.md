@@ -1,11 +1,11 @@
 ---
 name: voxelc-render-debug
-description: AI-native closed-loop Vulkan rendering debugging SOP for VoxelC using tools/VoxelCDebugCli.java, dev-only voxelc-debug-core + voxelc-debug-fabric, 5-station render testbench, multi-scenario matrix, cold-path N+3 pass capture, arbitrary-pixel X-ray, and headless .voxelc-repro replay.
+description: AI-native closed-loop Vulkan rendering debugging and live E2A verification SOP for VoxelC using tools/VoxelCDebugCli.java, dev-only voxelc-debug-core + voxelc-debug-fabric, 5-station render testbench, multi-scenario matrix, cold-path N+3 pass capture, arbitrary-pixel X-ray, and headless .voxelc-repro replay.
 ---
 
 # VoxelC Closed-Loop Rendering Debug SOP
 
-Use this skill whenever diagnosing rendering glitches (missing faces, UV/atlas offsets, biome tint, cutout alpha, water/translucent sorting, lighting/AO, fog/sky, Hi-Z false culling, or VVL errors) or profiling/verifying shader changes in VoxelC.
+Use this skill whenever diagnosing rendering glitches (missing faces, UV/atlas offsets, biome tint, cutout alpha, water/translucent sorting, lighting/AO, fog/sky, Hi-Z false culling, or VVL errors) or profiling/verifying live-GPU changes in VoxelC.
 
 > **Architecture Note**: All debug harness code lives exclusively in dev-only modules `voxelc-debug-core` (pure Java/Vulkan) and `voxelc-debug-fabric` (Fabric companion mod loaded only in `runClientWithAgent` / `runClientVvl` via `-Dfabric.addMods`; **0 bytes** in release `voxelc.jar`). All stateful HTTP/CLI actions execute through a strict FIFO `StatefulActionMutex` so overlapping commands never interleave.
 

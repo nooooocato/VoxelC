@@ -62,6 +62,13 @@ public record PixelXRayReport(
     /**
      * Quantitative material texture Mip LOD diagnostic matching
      * {@code debug_blit.slang::DEBUG_MODE_TEXTURE_MIP_LOD} ({@code FR-4.2}).
+     *
+     * @param computedMipLod isotropic upper-bound texel mip LOD ({@code NaN} when unresolved)
+     * @param mipCount       number of mip levels in the sampled texture
+     * @param texelWidth     base mip texel width
+     * @param texelHeight    base mip texel height
+     * @param mipBand        band classification ({@code MAGNIFIED}, {@code MIP_0..N}, {@code EXHAUSTED_ALIASING}, or {@code NONE})
+     * @param clipmapLod     reserved geometry clipmap LOD ({@code -1} until P3 clipmap lands)
      */
     public record LodProbe(
             float computedMipLod,

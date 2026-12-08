@@ -4,8 +4,10 @@ import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -68,7 +70,7 @@ class ApiContractsTest {
         assertEquals(List.of("TILE_CLASSIFY"), GpuPassId.TILE_CLASSIFY.shaderPassNames());
         assertEquals(List.of("HAND_SUBFRAME"), GpuPassId.HAND_SUBFRAME.shaderPassNames());
 
-        java.util.Set<String> seenShaderNames = new java.util.HashSet<>();
+        Set<String> seenShaderNames = new HashSet<>();
         for (GpuPassId pass : GpuPassId.values()) {
             assertEquals(1 << pass.ordinal(), pass.bit());
             assertFalse(pass.displayName().isBlank(), "Blank displayName on " + pass);

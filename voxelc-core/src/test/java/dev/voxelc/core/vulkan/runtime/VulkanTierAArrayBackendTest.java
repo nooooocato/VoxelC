@@ -346,6 +346,24 @@ final class VulkanTierAArrayBackendTest {
             writes.clear();
             assertEquals(0xAA00L, setRing.syncForFrame(6L));
             assertTrue(writes.isEmpty());
+
+            // Resource reload clears pending Tier A dirty masks so retired/destroyed VkImageView handles
+            // are NEVER written to unflushed descriptor ring slots on subsequent frames.
+            BindlessTextureRegistry registry = new BindlessTextureRegistry(setRing);
+            registry.registerOrUpdateColorArrayPool(3, 0x3001L, 0x2000L);
+            registry.registerOrUpdateAlphaArrayPool(2, 0x4001L, 0x2000L);
+            // Flush only frame slot 1 (7 % 3 == 1); slots 0 and 2 still have pool 3 & alpha 2 pending.
+            writes.clear();
+            assertEquals(0xAA01L, setRing.syncForFrame(7L));
+            assertEquals(List.of("aa01:b1[3]=3001", "aa01:b2[2]=4001"), writes);
+
+            // Reload retires old pools; subsequent syncForFrame on slots 2 and 0 must emit ZERO stale writes!
+            registry.beginResourceReload(8L);
+            writes.clear();
+            assertEquals(0xAA02L, setRing.syncForFrame(8L));
+            assertEquals(0xAA00L, setRing.syncForFrame(9L));
+            assertTrue(writes.isEmpty(),
+                    "Reload must clear unflushed Tier A dirty masks so retired VkImageViews are never written: " + writes);
         }
     }
 

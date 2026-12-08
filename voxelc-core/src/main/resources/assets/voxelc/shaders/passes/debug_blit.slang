@@ -358,9 +358,18 @@ void debugBlitMain(uint3 tid : SV_DispatchThreadID)
                 evalDuvDx = dUvDx * tileSpan;
                 evalDuvDy = dUvDy * tileSpan;
             }
-            mipSampleDx = resolved.gq.uvAxisU * evalDuvDx.x + resolved.gq.uvAxisV * evalDuvDx.y;
-            mipSampleDy = resolved.gq.uvAxisU * evalDuvDy.x + resolved.gq.uvAxisV * evalDuvDy.y;
             mipTexHandle = resolveGeneralTexHandle(resolved.gq, uMaterials);
+            mipStaticPass = !resolved.isDynamic;
+            if (kEnableTierATextures != 0u && !isTierBHandle(mipTexHandle))
+            {
+                mipSampleDx = evalDuvDx;
+                mipSampleDy = evalDuvDy;
+            }
+            else
+            {
+                mipSampleDx = resolved.gq.uvAxisU * evalDuvDx.x + resolved.gq.uvAxisV * evalDuvDx.y;
+                mipSampleDy = resolved.gq.uvAxisU * evalDuvDy.x + resolved.gq.uvAxisV * evalDuvDy.y;
+            }
         }
         else
         {

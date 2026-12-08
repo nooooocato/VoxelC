@@ -50,6 +50,7 @@ import net.minecraft.client.renderer.rendertype.RenderType;
 import net.minecraft.client.renderer.state.level.CameraRenderState;
 import net.minecraft.client.renderer.state.level.LevelRenderState;
 import net.minecraft.core.SectionPos;
+import net.minecraft.server.packs.resources.ResourceManager;
 import org.joml.Matrix4f;
 import org.joml.Vector4f;
 import org.slf4j.Logger;
@@ -311,7 +312,7 @@ public final class VoxelCClientRuntime implements AutoCloseable {
                         // Strict split: resource reload prepares Tier A off-main-thread then atomically swaps; world unload preserves pack caches.
                         new ClientLifecycleParticipant() {
                             @Override
-                            public Object prepareResourceReload(net.minecraft.server.packs.resources.ResourceManager resourceManager) {
+                            public Object prepareResourceReload(ResourceManager resourceManager) {
                                 return tierATextureCoordinator.prepareResourceReload(resourceManager, userTextureRules);
                             }
 

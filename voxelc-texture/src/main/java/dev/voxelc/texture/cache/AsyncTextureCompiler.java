@@ -112,18 +112,8 @@ public final class AsyncTextureCompiler implements AutoCloseable {
      */
     public CompiledTextureArtifact compileSingleWithSourceKey(SpriteCompileInput input, String sourceKey) {
         Objects.requireNonNull(input, "input");
-        ResolvedTextureRule rule = ruleResolver.resolve(
-                input.spriteKey(), input.width(), input.height(), input.isCutout(), input.profileHint());
-        String cacheKey = PackTextureDiskCache.computeCacheKey(
-                input.width(),
-                input.height(),
-                input.animFrames(),
-                input.isCutout(),
-                input.rawPixels(),
-                input.rawMcmeta(),
-                rule,
-                Ktx2TextureCodec.ENCODER_VERSION
-        );
+        ResolvedTextureRule rule = resolveRule(input);
+        String cacheKey = computeCacheKey(input, rule);
         return compileOrLoad(input, rule, cacheKey, sourceKey);
     }
 
@@ -184,18 +174,8 @@ public final class AsyncTextureCompiler implements AutoCloseable {
             SpriteCompileInput input,
             boolean enqueueOnCompletion
     ) {
-        ResolvedTextureRule rule = ruleResolver.resolve(
-                input.spriteKey(), input.width(), input.height(), input.isCutout(), input.profileHint());
-        String cacheKey = PackTextureDiskCache.computeCacheKey(
-                input.width(),
-                input.height(),
-                input.animFrames(),
-                input.isCutout(),
-                input.rawPixels(),
-                input.rawMcmeta(),
-                rule,
-                Ktx2TextureCodec.ENCODER_VERSION
-        );
+        ResolvedTextureRule rule = resolveRule(input);
+        String cacheKey = computeCacheKey(input, rule);
 
         CompletableFuture<CompiledTextureArtifact> sharedFuture = inFlight.computeIfAbsent(cacheKey, _ -> {
             pendingCount.incrementAndGet();
@@ -230,6 +210,24 @@ public final class AsyncTextureCompiler implements AutoCloseable {
             });
         }
         return perSpriteFuture;
+    }
+
+    private ResolvedTextureRule resolveRule(SpriteCompileInput input) {
+        return ruleResolver.resolve(
+                input.spriteKey(), input.width(), input.height(), input.isCutout(), input.profileHint());
+    }
+
+    private static String computeCacheKey(SpriteCompileInput input, ResolvedTextureRule rule) {
+        return PackTextureDiskCache.computeCacheKey(
+                input.width(),
+                input.height(),
+                input.animFrames(),
+                input.isCutout(),
+                input.rawPixels(),
+                input.rawMcmeta(),
+                rule,
+                Ktx2TextureCodec.ENCODER_VERSION
+        );
     }
 
     private CompiledTextureArtifact compileOrLoad(

@@ -15,6 +15,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
@@ -430,6 +431,38 @@ final class ClientLifecycleBusTest {
                     .get(10, TimeUnit.SECONDS));
             assertEquals(1, disposedCount.get(),
                     "Failed/cancelled reload before apply must dispose AutoCloseable prepared payloads");
+
+            // Cancelling the returned future WHILE prepareResourceReload is still running must still close the payload.
+            CountDownLatch enteredPrepare = new CountDownLatch(1);
+            CountDownLatch releasePrepare = new CountDownLatch(1);
+            CountDownLatch disposedInFlight = new CountDownLatch(1);
+            AtomicInteger inFlightDisposed = new AtomicInteger();
+            ClientLifecycleBus cancelInFlightBus = new ClientLifecycleBus(
+                    () -> 79L,
+                    () -> new HostGraphicsPort.SamplerImageHandles(0x11L, 0x22L),
+                    List.of(new ClientLifecycleParticipant() {
+                        @Override
+                        public Object prepareResourceReload(ResourceManager resourceManager) {
+                            enteredPrepare.countDown();
+                            try {
+                                assertTrue(releasePrepare.await(5, TimeUnit.SECONDS));
+                            } catch (InterruptedException e) {
+                                Thread.currentThread().interrupt();
+                            }
+                            return (AutoCloseable) () -> {
+                                inFlightDisposed.incrementAndGet();
+                                disposedInFlight.countDown();
+                            };
+                        }
+                    }));
+            CompletableFuture<Void> inFlightFuture =
+                    cancelInFlightBus.reload(sharedState, bgExec, barrier, gameExec);
+            assertTrue(enteredPrepare.await(5, TimeUnit.SECONDS));
+            assertTrue(inFlightFuture.cancel(true));
+            releasePrepare.countDown();
+            assertTrue(disposedInFlight.await(5, TimeUnit.SECONDS),
+                    "Payload produced after in-flight cancellation must be disposed immediately");
+            assertEquals(1, inFlightDisposed.get());
         } finally {
             bgExec.shutdownNow();
             gameExec.shutdownNow();

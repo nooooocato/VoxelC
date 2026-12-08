@@ -195,14 +195,17 @@ final class PixelXRayLodProbeTest {
         PixelXRaySnapshot.SectionMetaInfo meta = new PixelXRaySnapshot.SectionMetaInfo(
                 0, 0, -5, 0, 0, 0, 1, 0, -1, 0xFF);
         int packedMeta1 = (4 << GeneralQuadLayout.MATERIAL_OR_TEX_SLOT_SHIFT) | GeneralQuadLayout.LAYER_CUTOUT;
-        // 4x4 block quad in section (0,0,-5) at local (-2,-2,0) => plane z = -80, uv covers [0,1]^2 of Tier A 64x64
+        // 4x4 block quad in section (0,0,-5) at local (-2,-2,0) => plane z = -80.
+        // Realistic sub-atlas uvAxisU/uvAxisV (16/1024): Tier A must use local quad derivatives [0,1]^2,
+        // NOT multiply by the Tier B block-atlas UV rect!
+        float atlasRectSpan = 16.0f / 1024.0f;
         PixelXRaySnapshot.GeneralQuadInfo gq1 = new PixelXRaySnapshot.GeneralQuadInfo(
                 -2.0f, -2.0f, 0.0f,
                 4.0f, 0.0f, 0.0f,
                 0.0f, 4.0f, 0.0f,
-                0.0f, 0.0f,
-                1.0f, 0.0f,
-                0.0f, 1.0f,
+                0.25f, 0.25f,
+                atlasRectSpan, 0.0f,
+                0.0f, atlasRectSpan,
                 packedMeta1, 0xFFFFFFFF, 0x00FF, 0, 0);
         MaterialEntryLayout.MaterialEntry mat1 = new MaterialEntryLayout.MaterialEntry(
                 0, 1, 0, 0, 0, PackedTextureHandle.tierA(1, 0), PackedTextureHandle.alphaNone(), 0);

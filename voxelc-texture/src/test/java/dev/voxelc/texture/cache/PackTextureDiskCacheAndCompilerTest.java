@@ -359,6 +359,35 @@ class PackTextureDiskCacheAndCompilerTest {
                 "Second duplicate-content sprite must retain its sourceKey in index.txt");
     }
 
+    @Test
+    void malformedIndexLineDoesNotAbortLoadingSubsequentValidEntries(@TempDir Path tempDir) throws Exception {
+        PackTextureDiskCache cache = new PackTextureDiskCache(tempDir, "resilient_index");
+        cache.beginLaunch();
+        TextureRuleResolver resolver = new TextureRuleResolver(TextureRuleConfig.defaults());
+        ResolvedTextureRule opaque = resolver.resolve("minecraft:block/valid_after_corrupt", 16, 16, false);
+        ResolvedTextureRule cutout = resolver.resolve("minecraft:block/valid_after_corrupt", 16, 16, true);
+        String sourceKey = PackTextureDiskCache.computeCompressedSourceKey(
+                "minecraft:block/valid_after_corrupt", 16, 16, 1,
+                "valid-png".getBytes(StandardCharsets.UTF_8), null, opaque, cutout, Ktx2TextureCodec.ENCODER_VERSION);
+
+        try (AsyncTextureCompiler compiler = new AsyncTextureCompiler(cache, resolver, 1)) {
+            compiler.compileSingleWithSourceKey(
+                    new SpriteCompileInput("minecraft:block/valid_after_corrupt", 16, 16, 1,
+                            makeSpriteRgba(16, 16, false, 31), null, false, null),
+                    sourceKey);
+        }
+
+        // Prepend a corrupted 12-column line with an invalid non-hex sourceKey token ahead of the valid row.
+        Path indexFile = tempDir.resolve("resilient_index").resolve("index.txt");
+        String existing = Files.readString(indexFile, StandardCharsets.UTF_8);
+        String corruptLine = "0".repeat(64) + "\tbad.ktx2\t16\t16\t1\t0\t-\t0\t0:0:0:0\t1\tINVALID_SOURCE_KEY!\t0\n";
+        Files.writeString(indexFile, "# VoxelC KTX2 Disk Cache Index v3\n" + corruptLine + existing, StandardCharsets.UTF_8);
+
+        PackTextureDiskCache reopened = new PackTextureDiskCache(tempDir, "resilient_index");
+        assertTrue(reopened.lookupSourceIndex(sourceKey).isPresent(),
+                "A single malformed index.txt row must not abort loading subsequent valid entries");
+    }
+
     private static byte[] makeSpriteRgba(int w, int h, boolean cutout, int seed) {
         byte[] rgba = new byte[w * h * 4];
         for (int y = 0; y < h; y++) {

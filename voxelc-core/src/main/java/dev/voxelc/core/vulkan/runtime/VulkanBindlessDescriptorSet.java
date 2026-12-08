@@ -16,6 +16,7 @@ import org.lwjgl.vulkan.VkWriteDescriptorSet;
 
 import java.nio.IntBuffer;
 import java.nio.LongBuffer;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Objects;
 
@@ -268,6 +269,16 @@ public final class VulkanBindlessDescriptorSet implements BindlessTextureRegistr
         for (int f = 0; f < FRAMES_IN_FLIGHT; f++) {
             dirtyAlphaPoolMasks[f] |= bit;
         }
+    }
+
+    @Override
+    public synchronized void clearTierAPools() {
+        Arrays.fill(colorPoolViews, 0L);
+        Arrays.fill(colorPoolSamplers, 0L);
+        Arrays.fill(alphaPoolViews, 0L);
+        Arrays.fill(alphaPoolSamplers, 0L);
+        Arrays.fill(dirtyColorPoolMasks, 0L);
+        Arrays.fill(dirtyAlphaPoolMasks, 0L);
     }
 
     /**

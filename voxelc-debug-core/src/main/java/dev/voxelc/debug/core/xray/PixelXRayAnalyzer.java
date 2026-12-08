@@ -458,6 +458,11 @@ public final class PixelXRayAnalyzer {
         if (dims == null) {
             return PixelXRayReport.LodProbe.NONE;
         }
+        if (handle != null && !handle.isTierB()) {
+            return PixelXRayReport.LodProbe.compute(
+                    duDx, dvDx, duDy, dvDy,
+                    dims.width(), dims.height(), dims.mipCount());
+        }
         float dtexDxU = gq.uvUx() * duDx + gq.uvVx() * dvDx;
         float dtexDxV = gq.uvUy() * duDx + gq.uvVy() * dvDx;
         float dtexDyU = gq.uvUx() * duDy + gq.uvVx() * dvDy;

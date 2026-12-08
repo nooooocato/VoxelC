@@ -45,7 +45,13 @@ public final class PixelXRaySnapshot {
     public record StaticPrimKey(int ownerSlot, int localIndex) {
     }
 
-    /** Texture mip-chain metadata {@code (width, height, mipCount)} for CPU↔GPU Mip LOD parity. */
+    /**
+     * Texture mip-chain metadata {@code (width, height, mipCount)} for CPU↔GPU Mip LOD parity.
+     *
+     * @param width    base mip width in texels
+     * @param height   base mip height in texels
+     * @param mipCount total mipmap level count
+     */
     public record TextureDims(int width, int height, int mipCount) {
         public TextureDims {
             if (width <= 0 || height <= 0 || mipCount <= 0) {

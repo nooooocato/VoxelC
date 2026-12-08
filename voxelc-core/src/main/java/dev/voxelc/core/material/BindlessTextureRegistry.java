@@ -61,6 +61,10 @@ public final class BindlessTextureRegistry {
          */
         default void updateAlphaArrayPool(int poolId, long imageViewHandle, long samplerHandle) {
         }
+
+        /** Clears cached Tier A array pool handles and pending dirty masks on resource reload. */
+        default void clearTierAPools() {
+        }
     }
 
     private record BindingEntry(int slot, long imageViewHandle, long samplerHandle) {
@@ -170,6 +174,7 @@ public final class BindlessTextureRegistry {
         activeByKey.clear();
         activeColorPools.clear();
         activeAlphaPools.clear();
+        backend.clearTierAPools();
     }
 
     /**

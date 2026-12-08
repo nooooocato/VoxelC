@@ -6,6 +6,7 @@ import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executor;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -53,21 +54,43 @@ public final class ClientLifecycleBus implements PreparableReloadListener {
         ResourceManager resourceManager = currentReload != null ? currentReload.resourceManager() : null;
         AtomicReference<Map<ClientLifecycleParticipant, Object>> preparedRef = new AtomicReference<>();
         AtomicBoolean applied = new AtomicBoolean(false);
-        return CompletableFuture.supplyAsync(() -> {
+        AtomicBoolean cancelledOrFailed = new AtomicBoolean(false);
+        CompletableFuture<Void> result = new CompletableFuture<>();
+        result.whenComplete((_, throwable) -> {
+            if (throwable != null || !applied.get()) {
+                cancelledOrFailed.set(true);
+                disposePreparedPayloads(preparedRef.getAndSet(null));
+            }
+        });
+        CompletableFuture.supplyAsync(() -> {
                     Map<ClientLifecycleParticipant, Object> prepared = prepareParticipants(resourceManager);
                     preparedRef.set(prepared);
-                    return prepared;
-                }, backgroundExecutor)
-                .thenCompose(preparationBarrier::wait)
-                .thenAcceptAsync(prepared -> {
-                    applied.set(true);
-                    applyPreparedReload(resourceManager, prepared);
-                }, gameExecutor)
-                .whenComplete((_, _) -> {
-                    if (!applied.get()) {
+                    if (cancelledOrFailed.get() && !applied.get()) {
                         disposePreparedPayloads(preparedRef.getAndSet(null));
                     }
+                    return prepared;
+                }, backgroundExecutor)
+                .thenCompose(prepared -> cancelledOrFailed.get()
+                        ? CompletableFuture.failedFuture(new CancellationException("Resource reload cancelled"))
+                        : preparationBarrier.wait(prepared))
+                .thenAcceptAsync(prepared -> {
+                    if (cancelledOrFailed.get()) {
+                        disposePreparedPayloads(preparedRef.getAndSet(null));
+                        return;
+                    }
+                    applyPreparedReload(resourceManager, prepared);
+                    applied.set(true);
+                }, gameExecutor)
+                .whenComplete((_, throwable) -> {
+                    if (throwable != null) {
+                        cancelledOrFailed.set(true);
+                        disposePreparedPayloads(preparedRef.getAndSet(null));
+                        result.completeExceptionally(throwable);
+                    } else if (!result.isDone()) {
+                        result.complete(null);
+                    }
                 });
+        return result;
     }
 
     private static void disposePreparedPayloads(Map<ClientLifecycleParticipant, Object> prepared) {

@@ -73,7 +73,13 @@ public final class PackTextureDiskCache {
     ) {
     }
 
-    /** Cached entry resolved directly from a compressed-PNG {@code sourceKey} without decoding pixels. */
+    /**
+     * Cached entry resolved directly from a compressed-PNG {@code sourceKey} without decoding pixels.
+     *
+     * @param cacheKey content-addressed KTX2 cache key
+     * @param isCutout whether the sprite uses cutout alpha profile
+     * @param entry    loaded and CRC32-verified cached KTX2 payload
+     */
     public record SourceCachedEntry(
             String cacheKey,
             boolean isCutout,
@@ -81,7 +87,16 @@ public final class PackTextureDiskCache {
     ) {
     }
 
-    /** Lightweight O(1) in-memory {@code index.txt} hit without eagerly reading {@code .ktx2} files from disk. */
+    /**
+     * Lightweight O(1) in-memory {@code index.txt} hit without eagerly reading {@code .ktx2} files from disk.
+     *
+     * @param cacheKey   content-addressed KTX2 cache key
+     * @param width      single animation frame width in texels
+     * @param height     single animation frame height in texels
+     * @param animFrames animation frame count
+     * @param isCutout   whether the sprite uses cutout alpha profile
+     * @param macroMask  pre-baked 16x16 cutout macro mask
+     */
     public record SourceIndexHit(
             String cacheKey,
             int width,
@@ -314,19 +329,13 @@ public final class PackTextureDiskCache {
      * payload lazily via {@link #read(String, String)} when promoting the sprite to VRAM.
      */
     public Optional<SourceIndexHit> lookupSourceIndex(String sourceKey) {
-        validateCacheKey(sourceKey);
-        String cacheKey = cacheKeyBySourceKey.get(sourceKey);
-        if (cacheKey == null) {
-            return Optional.empty();
-        }
-        IndexRecord rec = indexByKey.get(cacheKey);
+        IndexRecord rec = resolveSourceRecord(sourceKey);
         if (rec == null) {
-            cacheKeyBySourceKey.remove(sourceKey, cacheKey);
             return Optional.empty();
         }
-        markUsed(cacheKey);
+        markUsed(rec.cacheKey());
         return Optional.of(new SourceIndexHit(
-                cacheKey, rec.width(), rec.height(), rec.animFrames(), rec.isCutout(), rec.macroMask()));
+                rec.cacheKey(), rec.width(), rec.height(), rec.animFrames(), rec.isCutout(), rec.macroMask()));
     }
 
     /**
@@ -334,22 +343,29 @@ public final class PackTextureDiskCache {
      * KTX2 headers on hit without requiring decoded RGBA pixels.
      */
     public Optional<SourceCachedEntry> readBySourceKey(String spriteKey, String sourceKey) {
+        IndexRecord rec = resolveSourceRecord(sourceKey);
+        if (rec == null) {
+            return Optional.empty();
+        }
+        Optional<CachedEntry> entry = read(spriteKey, rec.cacheKey());
+        if (entry.isEmpty()) {
+            cacheKeyBySourceKey.remove(sourceKey, rec.cacheKey());
+            return Optional.empty();
+        }
+        return Optional.of(new SourceCachedEntry(rec.cacheKey(), rec.isCutout(), entry.get()));
+    }
+
+    private IndexRecord resolveSourceRecord(String sourceKey) {
         validateCacheKey(sourceKey);
         String cacheKey = cacheKeyBySourceKey.get(sourceKey);
         if (cacheKey == null) {
-            return Optional.empty();
+            return null;
         }
         IndexRecord rec = indexByKey.get(cacheKey);
         if (rec == null) {
             cacheKeyBySourceKey.remove(sourceKey, cacheKey);
-            return Optional.empty();
         }
-        Optional<CachedEntry> entry = read(spriteKey, cacheKey);
-        if (entry.isEmpty()) {
-            cacheKeyBySourceKey.remove(sourceKey, cacheKey);
-            return Optional.empty();
-        }
-        return Optional.of(new SourceCachedEntry(cacheKey, rec.isCutout(), entry.get()));
+        return rec;
     }
 
     /** Associates a compressed-PNG {@code sourceKey} with an existing cached {@code cacheKey} (unioning aliases). */
@@ -602,18 +618,22 @@ public final class PackTextureDiskCache {
                     if (line.isBlank() || line.startsWith("#")) {
                         continue;
                     }
-                    IndexRecord rec = parseIndexLine(line);
-                    if (rec != null) {
-                        IndexRecord prev = indexByKey.putIfAbsent(rec.cacheKey(), rec);
-                        if (prev == null) {
-                            for (String sk : rec.sourceKeys()) {
-                                cacheKeyBySourceKey.putIfAbsent(sk, rec.cacheKey());
+                    try {
+                        IndexRecord rec = parseIndexLine(line);
+                        if (rec != null) {
+                            IndexRecord prev = indexByKey.putIfAbsent(rec.cacheKey(), rec);
+                            if (prev == null) {
+                                for (String sk : rec.sourceKeys()) {
+                                    cacheKeyBySourceKey.putIfAbsent(sk, rec.cacheKey());
+                                }
                             }
                         }
+                    } catch (RuntimeException e) {
+                        LOGGER.warn("Skipping malformed KTX2 cache index line in {}: {}", indexFile, e.getMessage());
                     }
                 }
-            } catch (IOException | RuntimeException e) {
-                LOGGER.warn("Ignoring malformed KTX2 cache index {}: {}", indexFile, e.getMessage());
+            } catch (IOException e) {
+                LOGGER.warn("Ignoring unreadable KTX2 cache index {}: {}", indexFile, e.getMessage());
             }
         }
     }

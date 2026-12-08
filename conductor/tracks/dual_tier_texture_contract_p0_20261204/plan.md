@@ -39,9 +39,9 @@
 ## Phase 3: Standalone `voxelc-texture` Module (JSON Rules, Mips, Macro-Blocks, KTX2 Basis Universal & Pack Cache)
 *Goal: Deliver the offline/async texture processing pipeline in `voxelc-texture` with 3-tier semantic JSON rules, coverage-preserving alpha mips, dynamic 2-bit macro-blocks, `lwjgl-ktx` Basis Universal (`UASTC`/`ETC1S`) encoding & multi-target transcoding, and GPU-agnostic pack-scoped persistent disk caching.*
 
-- [ ] Task: 3-Tier Layered Semantic JSON Rule Engine
-  - [ ] Write failing unit tests for rule parsing and 3-tier precedence merging (`defaults` resolution thresholds → wildcard `overrides` → exact single-sprite overrides) over semantic profiles (`LOSSLESS`, `UASTC`, `ETC1S`) plus invalid-config fallback
-  - [ ] Implement `TextureRuleConfig` and `TextureRuleResolver` in `voxelc-texture`
+- [x] Task: 3-Tier Layered Semantic JSON Rule Engine (1ed21e2)
+  - [x] Write failing unit tests for rule parsing and 3-tier precedence merging (`defaults` resolution thresholds → wildcard `overrides` → exact single-sprite overrides) over semantic profiles (`LOSSLESS`, `UASTC`, `ETC1S`) plus invalid-config fallback
+  - [x] Implement `TextureRuleConfig` and `TextureRuleResolver` in `voxelc-texture`
 - [ ] Task: Coverage-Preserving Alpha Mips & Dynamic 2-Bit Macro-Block Baker
   - [ ] Write failing unit tests for coverage-preserving alpha mip chain generation (verifying alpha coverage preservation across mip levels) and dynamic `cellSize` 2-bit macro-block grid packing (`empty`/`solid`/`mixed` -> `g_MacroMaskWords` + `MacroMaskHeader`)
   - [ ] Implement `CoveragePreservingMipGenerator` and `MacroBlockMaskBaker` in `voxelc-texture`

@@ -1,8 +1,8 @@
 {
   "track_id": "dual_tier_texture_contract_p0_20261204",
   "type": "feature",
-  "status": "paused",
+  "status": "completed",
   "created_at": "2026-12-04T05:35:00+08:00",
-  "updated_at": "2026-12-07T22:18:00+08:00",
+  "updated_at": "2026-12-08T14:30:00+08:00",
   "description": "Priority 2 ([DEC-20261207-01], [DEC-20261207-03], [DEC-20261207-05]): Phase 1 & Phase 2 completed on GTX 1070 (set = 2 bindless descriptor set); resumes Phase 3 & Phase 4 immediately after stage1_tile_dispatch_and_blit_opt_20261206 to deliver standalone voxelc-texture KTX2 (Basis Universal UASTC/ETC1S via lwjgl-ktx -> zero-ALU TMU hardware BC7/BC4 decompression, resolution-scaled initialLayers 64/16/4..8, and non-blocking cold HD Tier-B fallback to Tier-A base/PBR), in-place Set 0 [9, 14] 2-bit MacroBlockMaskBaker (keeping SET0_BINDING_COUNT = 18), persistent pack disk cache, WaveActiveAllEqual waterfall guard, and CutoutPolicy analytic-derivative raster switch."
 }

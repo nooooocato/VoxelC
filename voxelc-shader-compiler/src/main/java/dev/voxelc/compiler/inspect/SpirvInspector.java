@@ -68,6 +68,8 @@ public final class SpirvInspector {
     private static final int STORAGE_CLASS_WORKGROUP = 4;
 
     private static final int DECORATION_SPEC_ID = 1;
+    private static final int DECORATION_ROW_MAJOR = 4;
+    private static final int DECORATION_COL_MAJOR = 5;
     private static final int DECORATION_ARRAY_STRIDE = 6;
     private static final int DECORATION_MATRIX_STRIDE = 7;
     private static final int DECORATION_BINDING = 33;
@@ -94,6 +96,7 @@ public final class SpirvInspector {
         Map<Integer, Integer> arrayStrides = new HashMap<>();
         Map<Integer, Map<Integer, Integer>> memberOffsets = new HashMap<>();
         Map<Integer, Map<Integer, Integer>> memberMatrixStrides = new HashMap<>();
+        Map<Integer, Map<Integer, ShaderReflection.MatrixOrder>> memberMatrixOrders = new HashMap<>();
         Map<Integer, Integer> typeSizes = new HashMap<>();
         Map<Integer, int[]> vectorDefs = new HashMap<>();
         Map<Integer, int[]> matrixDefs = new HashMap<>();
@@ -208,15 +211,23 @@ public final class SpirvInspector {
                     }
                 }
                 case OP_MEMBER_DECORATE -> {
-                    if (wc >= 5) {
+                    if (wc >= 4) {
                         int target = words[idx + 1];
                         int memberIdx = words[idx + 2];
                         int dec = words[idx + 3];
-                        int val = words[idx + 4];
-                        if (dec == DECORATION_OFFSET) {
-                            memberOffsets.computeIfAbsent(target, _ -> new HashMap<>()).put(memberIdx, val);
-                        } else if (dec == DECORATION_MATRIX_STRIDE) {
-                            memberMatrixStrides.computeIfAbsent(target, _ -> new HashMap<>()).put(memberIdx, val);
+                        if (dec == DECORATION_ROW_MAJOR) {
+                            memberMatrixOrders.computeIfAbsent(target, _ -> new HashMap<>())
+                                    .put(memberIdx, ShaderReflection.MatrixOrder.ROW_MAJOR);
+                        } else if (dec == DECORATION_COL_MAJOR) {
+                            memberMatrixOrders.computeIfAbsent(target, _ -> new HashMap<>())
+                                    .put(memberIdx, ShaderReflection.MatrixOrder.COL_MAJOR);
+                        } else if (wc >= 5) {
+                            int val = words[idx + 4];
+                            if (dec == DECORATION_OFFSET) {
+                                memberOffsets.computeIfAbsent(target, _ -> new HashMap<>()).put(memberIdx, val);
+                            } else if (dec == DECORATION_MATRIX_STRIDE) {
+                                memberMatrixStrides.computeIfAbsent(target, _ -> new HashMap<>()).put(memberIdx, val);
+                            }
                         }
                     }
                 }
@@ -284,6 +295,7 @@ public final class SpirvInspector {
             }
             Map<Integer, String> fieldNames = memberNames.getOrDefault(structId, Map.of());
             Map<Integer, Integer> mStrides = memberMatrixStrides.getOrDefault(structId, Map.of());
+            Map<Integer, ShaderReflection.MatrixOrder> mOrders = memberMatrixOrders.getOrDefault(structId, Map.of());
             List<ShaderReflection.StructField> fields = new ArrayList<>(members.length);
             int memberSum = 0;
             int maxMemberEnd = 0;
@@ -292,9 +304,17 @@ public final class SpirvInspector {
                 if (offset == null) {
                     continue;
                 }
-                int fieldSize = sizer.resolveMemberSize(members[m], mStrides.get(m));
+                Integer matrixStride = mStrides.get(m);
+                ShaderReflection.MatrixOrder matrixOrder = mOrders.getOrDefault(m, ShaderReflection.MatrixOrder.NONE);
+                int fieldSize = sizer.resolveMemberSize(members[m], matrixStride);
                 String fieldName = fieldNames.getOrDefault(m, "field_" + m);
-                fields.add(new ShaderReflection.StructField(m, fieldName, offset, fieldSize));
+                fields.add(new ShaderReflection.StructField(
+                        m,
+                        fieldName,
+                        offset,
+                        fieldSize,
+                        matrixOrder,
+                        matrixStride != null ? matrixStride : 0));
                 memberSum += fieldSize;
                 maxMemberEnd = Math.max(maxMemberEnd, offset + fieldSize);
             }
@@ -506,6 +526,16 @@ public final class SpirvInspector {
             case OP_MEMBER_DECORATE -> {
                 if (wc >= 5 && words[idx + 3] == DECORATION_OFFSET) {
                     yield "OpMemberDecorate %" + words[idx + 1] + " " + words[idx + 2] + " Offset " + words[idx + 4];
+                }
+                if (wc >= 5 && words[idx + 3] == DECORATION_MATRIX_STRIDE) {
+                    yield "OpMemberDecorate %" + words[idx + 1] + " " + words[idx + 2]
+                            + " MatrixStride " + words[idx + 4];
+                }
+                if (wc >= 4 && words[idx + 3] == DECORATION_ROW_MAJOR) {
+                    yield "OpMemberDecorate %" + words[idx + 1] + " " + words[idx + 2] + " RowMajor";
+                }
+                if (wc >= 4 && words[idx + 3] == DECORATION_COL_MAJOR) {
+                    yield "OpMemberDecorate %" + words[idx + 1] + " " + words[idx + 2] + " ColMajor";
                 }
                 yield "OpMemberDecorate %" + words[idx + 1] + " " + words[idx + 2] + " " + words[idx + 3];
             }

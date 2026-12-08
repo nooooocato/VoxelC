@@ -80,16 +80,40 @@ public record ShaderReflection(
     }
 
     /**
+     * Matrix memory layout order extracted from SPIR-V {@code OpMemberDecorate} ({@code wc == 4}).
+     */
+    public enum MatrixOrder {
+        NONE,
+        ROW_MAJOR,
+        COL_MAJOR
+    }
+
+    /**
      * Reflected member field inside a GPU struct.
      *
-     * @param index     0-based member index
-     * @param name      member symbol name from {@code OpMemberName} (or fallback {@code field_N})
-     * @param offset    byte offset from {@code OpMemberDecorate Offset}
-     * @param sizeBytes member byte size
+     * @param index        0-based member index
+     * @param name         member symbol name from {@code OpMemberName} (or fallback {@code field_N})
+     * @param offset       byte offset from {@code OpMemberDecorate Offset}
+     * @param sizeBytes    member byte size
+     * @param matrixOrder  reflected matrix storage order ({@link MatrixOrder#NONE} for non-matrices)
+     * @param matrixStride reflected {@code MatrixStride} in bytes ({@code 0} when undecorated)
      */
-    public record StructField(int index, String name, int offset, int sizeBytes) {
+    public record StructField(
+            int index,
+            String name,
+            int offset,
+            int sizeBytes,
+            MatrixOrder matrixOrder,
+            int matrixStride
+    ) {
         public StructField {
             Objects.requireNonNull(name, "name");
+            Objects.requireNonNull(matrixOrder, "matrixOrder");
+        }
+
+        /** Backwards-compatible constructor for non-matrix fields. */
+        public StructField(int index, String name, int offset, int sizeBytes) {
+            this(index, name, offset, sizeBytes, MatrixOrder.NONE, 0);
         }
     }
 

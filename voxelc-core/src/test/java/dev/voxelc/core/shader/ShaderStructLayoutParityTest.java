@@ -256,6 +256,8 @@ final class ShaderStructLayoutParityTest {
                 "edgeCornerBits", RasterQuadLayout.OFFSET_EDGE_CORNER_BITS
         ));
 
+        assertStd140Ubo("ShadingUniforms", ShadingUniformsLayout.BYTE_SIZE, null, null);
+
         assertLayout("FrameUniforms", FrameUniformsLayout.BYTE_SIZE, Map.of(
                 "camRelViewProj", FrameUniformsLayout.OFFSET_CAM_REL_VIEW_PROJ,
                 "frustumPlanes", FrameUniformsLayout.OFFSET_FRUSTUM_PLANES,
@@ -267,6 +269,9 @@ final class ShaderStructLayoutParityTest {
                 "hiZParams", FrameUniformsLayout.OFFSET_HIZ_PARAMS,
                 "tuningParams", FrameUniformsLayout.OFFSET_TUNING_PARAMS
         ));
+        // Slang compiles with column-major HLSL/JOML convention (row-vector mul), which lowers in
+        // SPIR-V to OpMemberDecorate RowMajor + MatrixStride 16 (4 consecutive float4 columns).
+        assertStd140Ubo("FrameUniforms", FrameUniformsLayout.BYTE_SIZE, "camRelViewProj", ShaderReflection.MatrixOrder.ROW_MAJOR);
 
         assertLayout("SkyAndCloudUniforms", SkyAndCloudUniformsLayout.BYTE_SIZE, Map.ofEntries(
                 Map.entry("invCamRelViewProj", SkyAndCloudUniformsLayout.OFFSET_INV_CAM_REL_VIEW_PROJ),
@@ -288,9 +293,37 @@ final class ShaderStructLayoutParityTest {
                 Map.entry("cloudGeomParams", SkyAndCloudUniformsLayout.OFFSET_CLOUD_GEOM_PARAMS)
         ));
 
+        assertStd140Ubo("SkyAndCloudUniforms", SkyAndCloudUniformsLayout.BYTE_SIZE, "invCamRelViewProj", ShaderReflection.MatrixOrder.ROW_MAJOR);
+
         assertLayout("LodProfileGpu", LodProfileLayout.BYTE_SIZE, Map.of(
                 "actionAndDist", 0,
                 "extraParams", 16
         ));
+    }
+
+    private static void assertStd140Ubo(
+            String slangName,
+            int expectedBytes,
+            String matrixFieldName,
+            ShaderReflection.MatrixOrder expectedMatrixOrder) {
+        ShaderReflection.StructLayout actual = findStruct(slangName);
+        assertEquals(expectedBytes, actual.arrayStride(), slangName + " total std140 byte size mismatch");
+        assertEquals(0, actual.paddingBytes(),
+                slangName + " has implicit std140 padding holes (memberBytesSum="
+                        + actual.memberBytesSum() + ", stride=" + actual.arrayStride() + ")");
+        for (ShaderReflection.StructField f : actual.fields()) {
+            assertEquals(0, f.offset() % 16,
+                    slangName + "." + f.name() + " offset " + f.offset() + " violates 16-byte std140 alignment");
+        }
+        if (matrixFieldName != null) {
+            ShaderReflection.StructField matField = actual.fields().stream()
+                    .filter(f -> f.name().equals(matrixFieldName))
+                    .findFirst()
+                    .orElseThrow(() -> new AssertionError(slangName + " missing matrix field " + matrixFieldName));
+            assertEquals(16, matField.matrixStride(),
+                    slangName + "." + matrixFieldName + " MatrixStride must be 16");
+            assertEquals(expectedMatrixOrder, matField.matrixOrder(),
+                    slangName + "." + matrixFieldName + " MatrixOrder mismatch");
+        }
     }
 }
